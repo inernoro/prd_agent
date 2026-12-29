@@ -19,6 +19,36 @@ import { EntrySpend } from './CalendarSpend';
 import { canAccessPage, canUseCapability, type ConsolePage } from '@/lib/access';
 import { useThemePreference } from '@/lib/theme';
 import { canOpenTutorials, resolveMapHomeHref, resolveTutorialHref, usePlatformMapHome } from '@/lib/mapNavigation';
+import { MobileTabBar } from '@/components/a3/MobileTabBar';
+import '@/components/a3/mobile-shell.css';
+
+function resolveMobilePageTitle(pathname: string, search: string): string {
+  if (pathname === '/') return '概览';
+  if (pathname === '/quickstart') return '对话接入';
+  if (pathname === '/logs/trace') return '调用链排查';
+  if (pathname === '/logs' || pathname.startsWith('/logs/')) return '请求记录';
+  if (pathname === '/app-callers' || pathname.startsWith('/app-callers/')) return '调用方';
+  if (pathname === '/logical-models') return '公开模型';
+  if (pathname === '/models' || pathname.startsWith('/models/')) return '上游模型';
+  if (pathname === '/exchanges') return '转接上游';
+  if (pathname === '/platforms' || pathname.startsWith('/platforms/')) {
+    const view = new URLSearchParams(search).get('view');
+    if (view === 'exchange') return '转接上游';
+    if (view === 'catalog') return '模型名录';
+    if (view === 'imagegen') return '生图契约';
+    return '上游';
+  }
+  if (pathname === '/service-keys') return '接入密钥';
+  if (pathname === '/learn') return '学习中心';
+  if (pathname === '/organization') return '团队与成员';
+  if (pathname === '/usage') return '预算与用量';
+  if (pathname === '/audits') return '操作审计';
+  if (pathname === '/governance') return '防中断检查';
+  if (pathname === '/gateway-settings') return '服务网关设置';
+  if (pathname === '/settings') return '提醒与费用校准';
+  if (pathname === '/account') return '账号与安全';
+  return 'LLM Gateway';
+}
 
 /** also：同属这一入口的其他路由（例如「上游」下的上游模型 /models、转接上游 /exchanges），在这些页面同样高亮该入口 */
 type NavItem = { to: string; label: string; icon: ReactNode; page: ConsolePage; end?: boolean; also?: string[] };
@@ -50,13 +80,13 @@ const NAV_GROUPS: NavGroup[] = [
   { label: '治理', items: [
     { to: '/usage', label: '预算与用量', icon: <CircleDollarSign size={16} />, page: 'usage' },
     { to: '/audits', label: '审计', icon: <FileClock size={16} />, page: 'audits' },
-    { to: '/governance', label: '系统运维', icon: <ShieldCheck size={16} />, page: 'governance' },
+    { to: '/governance', label: '防中断检查', icon: <ShieldCheck size={16} />, page: 'governance' },
   ] },
   { label: '设置', items: [
-    // 服务网关设置排在控制台设置之前：它管的是「网关自己怎么调模型」，
+    // 服务网关设置排在提醒与控制台之前：它管的是「网关自己怎么调模型」，
     // 比个人偏好更常被找（401 类问题的唯一自救入口就在这一页）。
     { to: '/gateway-settings', label: '服务网关设置', icon: <SlidersHorizontal size={16} />, page: 'gatewaySettings' },
-    { to: '/settings', label: '控制台设置', icon: <Settings size={16} />, page: 'settings' },
+    { to: '/settings', label: '提醒与控制台', icon: <Settings size={16} />, page: 'settings' },
   ] },
 ];
 
@@ -201,7 +231,8 @@ export function ConsoleLayout() {
         <div className="lg-console-brand">
           <button className="lg-mobile-menu-button" type="button" aria-label="打开导航" aria-expanded={mobileOpen} onClick={() => setMobileOpen(true)}><Menu size={18} /></button>
           <span className="lg-brand-mark"><Activity size={17} /></span>
-          <span>LLM Gateway</span>
+          <span className="lg-brand-text-desktop">LLM Gateway</span>
+          <span className="lg-mobile-page-title">{resolveMobilePageTitle(location.pathname, location.search)}</span>
         </div>
 
         {isQuickstart && canAccessPage(tenant, 'home') && (
@@ -274,10 +305,18 @@ export function ConsoleLayout() {
               aria-label="按 requestId 搜索"
               value={search}
               onChange={(event) => setSearch(event.target.value)}
-              placeholder="输入 requestId"
+              placeholder="输入 requestId 定位请求"
               autoFocus
             />
             <button type="submit">查找</button>
+            <button
+              type="button"
+              className="lg-mobile-search-button"
+              aria-label="关闭请求搜索"
+              onClick={() => setMobileSearchOpen(false)}
+            >
+              <X size={18} />
+            </button>
           </form>
         ) : null}
       </header>
@@ -324,6 +363,15 @@ export function ConsoleLayout() {
         </aside>
         <main className={`lg-console-content${location.pathname === '/quickstart' ? ' is-quickstart' : ''}`}><Outlet /></main>
       </div>
+      <MobileTabBar
+        tenant={tenant}
+        tenants={tenants}
+        switchingTenant={switching}
+        theme={theme}
+        onSwitchTenant={(tenantId) => void changeTenant(tenantId)}
+        onToggleTheme={toggleTheme}
+        onLogout={logout}
+      />
     </div>
   );
 }

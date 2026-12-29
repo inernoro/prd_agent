@@ -36,8 +36,8 @@ export function serveMemberWidget(req: Request, res: Response, cluster: ClusterI
   if (!branch) { res.sendStatus(403); return true; }
   if (req.path === '/api/branches') {
     const { id, status, githubCommitSha, ciTargetSha, ciImageStatus, ciWorkflowConclusion,
-      lastDeployDispatchStatus, lastDeployDispatchCommitSha, lastDeployDispatchAt } = branch;
-    const { previewRuntime, previewDeployment, verifiedServingManifest, runningCommitSha, targetCommitSha } =
+      lastDeployDispatchCommitSha, lastDeployDispatchAt } = branch;
+    const { previewRuntime, previewDeployment, verifiedServingManifest, runningCommitSha, targetCommitSha, lastDeployDispatchStatus } =
       branchDeliveryFacts(branch, state, runs);
     const failure = previewDeployment?.failure;
     res.json({ ...(alternateConsole && { alternateConsole }), branches: [{

@@ -1,0 +1,12 @@
+{
+  "manifest_version": 3,
+  "name": "CDSIdentity",
+  "version": "1.0.1",
+  "description": "在你开启的站点使用当前 CDS 身份自动登录已绑定的账号。",
+  "permissions": ["activeTab", "scripting", "storage"],
+  "optional_host_permissions": ["https://*/*"],
+  "action": {
+    "default_title": "管理 CDS 自动登录",
+    "default_popup": "popup.html"
+  }
+}

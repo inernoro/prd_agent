@@ -1,4 +1,5 @@
-import { projectBranchPreviewSlugs } from './preview-entrypoints.js';
+import { previewBackdrop } from './preview-backdrop.js';
+import { PreviewLabelCache, projectBranchPreviewSlugs } from './preview-entrypoints.js';
 import { widgetReadKind } from './widget-read-scope.js';
 import http from 'node:http';
 import { refusePublicApiDocs } from '../forwarder/private-api-docs.js';
@@ -95,6 +96,8 @@ const PROXY_LOG_BUFFER_MAX = 500;
  * based on routing rules (header, domain, pattern matching).
  */
 export class ProxyService {
+  private readonly previewLabels = new PreviewLabelCache();
+
   /** Callback: resolve a branch slug to its upstream URL, or null */
   private resolveUpstream: ((branchId: string, profileId?: string) => string | null) | null = null;
   /** Callback: trigger auto-build for a branch that isn't running yet */
@@ -248,13 +251,14 @@ export class ProxyService {
     const state = this.stateService.getState();
     const projects = this.stateService.getProjects?.() ?? [];
     const projectById = new Map(projects.map((p) => [p.id, p]));
+    const labels = this.previewLabels.reader();
 
     // ① v3 前向匹配
     const previewMatches: BranchEntry[] = [];
     for (const entry of Object.values(state.branches)) {
       if (!entry.branch) continue;
       const project = entry.projectId ? projectById.get(entry.projectId) : undefined;
-      for (const previewSlug of projectBranchPreviewSlugs(entry, project)) {
+      for (const previewSlug of labels(entry, project)) {
         if (previewSlug === slug) {
           previewMatches.push(entry);
           break;
@@ -523,13 +527,14 @@ export class ProxyService {
       // 命名子域兜底:`<previewSlug>-<subdomain>.<root>` 直达声明了该 subdomain 的服务容器。
       // 转发模式(CDS_USE_FORWARDER=1,生产数据面)下 forwarder 已按 host 精确命中,不会走到这里;
       // 本兜底只服务非转发部署 + master 反代路径,避免命名 host 落到 auto-build。
-      const svcTarget = this.resolvePreviewServiceSubdomain(previewSlug);
+      const primary = this.resolveBranchEntry(previewSlug);
+      const svcTarget = primary ? undefined : this.findNamedService(previewSlug);
       if (svcTarget) {
-        // 直接传已解析的 entry(forcedEntry),避免 routeToBranch 二次 resolveBranchEntry 命中错分支。
-        this.routeToBranch(svcTarget.previewSlug, svcTarget.entry.branch, req, res, svcTarget.profileId, svcTarget.entry);
+        // 命名服务沿用按最长前缀选出的同一分支，避免重选同名分支。
+        this.routeToBranch(svcTarget.previewSlug, svcTarget.entry.branch, req, res, svcTarget.entry, svcTarget.profileId);
         return;
       }
-      this.routeToBranch(previewSlug, previewSlug, req, res);
+      this.routeToBranch(previewSlug, previewSlug, req, res, primary);
       return;
     }
 
@@ -587,7 +592,7 @@ export class ProxyService {
     // branchRef may be original name (e.g. "claude/fix-login-password-issue-CQBMO")
     // State keys are always slugified (e.g. "claude-fix-login-password-issue-cqbmo")
     const branchSlug = StateService.slugify(branchRef);
-    this.routeToBranch(branchSlug, branchRef, req, res);
+    this.routeToBranch(branchSlug, branchRef, req, res, this.resolveBranchEntry(branchSlug));
   }
 
   /**
@@ -605,9 +610,14 @@ export class ProxyService {
   ): { entry: BranchEntry; profileId: string; previewSlug: string } | undefined {
     // slug 本身就能解析到分支 → 不是命名子域,交回常规路径。
     if (this.resolveBranchEntry(slug)) return undefined;
+    return this.findNamedService(slug);
+  }
+
+  private findNamedService(slug: string): { entry: BranchEntry; profileId: string; previewSlug: string } | undefined {
     const state = this.stateService.getState();
     const projects = this.stateService.getProjects?.() ?? [];
     const projectById = new Map(projects.map((p) => [p.id, p]));
+    const labels = this.previewLabels.reader();
     // 收集所有候选,取「previewSlug 最长(最具体)」者——slug `abc-demo-llmgw` 可能同时被
     // (previewSlug=`abc`, subdomain=`demo-llmgw`) 和 (previewSlug=`abc-demo`, subdomain=`llmgw`) 命中,
     // 必须按最长 previewSlug 消歧,否则 Object.values 迭代顺序决定胜者→同一 URL 路由不确定(Cursor Bugbot)。
@@ -617,7 +627,7 @@ export class ProxyService {
       if (!entry.branch) continue;
       const project = entry.projectId ? projectById.get(entry.projectId) : undefined;
       let profiles: BuildProfile[] | undefined;
-      for (const ps of projectBranchPreviewSlugs(entry, project)) {
+      for (const ps of labels(entry, project)) {
         if (!ps || !slug.startsWith(`${ps}-`)) continue;
         const sub = slug.slice(ps.length + 1); // 去掉 `<ps>-`
         if (!sub) continue;
@@ -645,15 +655,9 @@ export class ProxyService {
     return best;
   }
 
-  private routeToBranch(branchSlug: string, branchRef: string, req: http.IncomingMessage, res: http.ServerResponse, forcedProfileId?: string, forcedEntry?: BranchEntry): void {
-    // 命名子域命中时，调用方已解析出确切 entry（resolvePreviewServiceSubdomain 按最长 previewSlug 消歧）；
-    // 直接用它，**不再** resolveBranchEntry(slug) 二次解析——多分支共享同一 v3 slug 时二次解析可能命中
-    // 另一个 entry，导致 forcedProfileId 被丢、命名 host 路由到错分支（Cursor Bugbot）。
-    // Use canonical-id fallback so subdomain hits on non-legacy projects
-    // (entries stored as `${projectSlug}-${slug}`) match the bare-slug
-    // request without falling through to auto-build on every reload.
-    const branch = forcedEntry ?? this.resolveBranchEntry(branchSlug);
-
+  private routeToBranch(branchSlug: string, branchRef: string, req: http.IncomingMessage, res: http.ServerResponse, branch: BranchEntry | undefined, forcedProfileId?: string): void {
+    // Routing resolved the primary or named service synchronously. Reuse even
+    // a miss; the auto-build and tombstone decisions below remain authoritative.
     // Loading states — serve friendly waiting page instead of 502/503 so
     // users never see a raw Cloudflare gateway error during build/restart.
     // See `.claude/rules/cds-auto-deploy.md` + doc/design.cds.resilience.md.
@@ -1341,6 +1345,9 @@ export class ProxyService {
    * `Sec-Fetch-Mode: navigate` / `Sec-Fetch-Dest: document`).
    */
   private hasBrowserNavSignal(req: http.IncomingMessage): boolean {
+    // A verified HTML probe may race cooling or an interrupted deployment.
+    // It must not wake or redeploy the branch it is observing.
+    if (isTrustedProbeRequest(req.headers)) return false;
     // Prefetch / prerender / link-preview fetches carry Accept: text/html but
     // are NOT an actual visit — waking a cooled container for them defeats
     // scheduler cooling. Reject them before accepting any HTML signal.
@@ -1589,69 +1596,7 @@ void main(){
 }
 </script>
 <script>
-(function(){
-  var canvas=document.getElementById('light-pillar');
-  if(!canvas)return;
-  var reduced=window.matchMedia&&window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  var gl=canvas.getContext('webgl',{alpha:true,antialias:false,depth:false,stencil:false});
-  if(!gl){canvas.className='light-pillar is-static';return;}
-  function source(id){var n=document.getElementById(id);return n?n.textContent:'';}
-  function shader(type,src){var s=gl.createShader(type);gl.shaderSource(s,src);gl.compileShader(s);if(!gl.getShaderParameter(s,gl.COMPILE_STATUS)){throw new Error(gl.getShaderInfoLog(s)||'shader failed');}return s;}
-  function hex(v){var r=String(v).replace('#','');var n=parseInt(r.length===3?r.replace(/(.)/g,'$1$1'):r,16);return [(n>>16&255)/255,(n>>8&255)/255,(n&255)/255];}
-  var program;
-  try{
-    program=gl.createProgram();
-    gl.attachShader(program,shader(gl.VERTEX_SHADER,source('light-pillar-vertex')));
-    gl.attachShader(program,shader(gl.FRAGMENT_SHADER,source('light-pillar-fragment')));
-    gl.linkProgram(program);
-    if(!gl.getProgramParameter(program,gl.LINK_STATUS))throw new Error(gl.getProgramInfoLog(program)||'link failed');
-  }catch(e){canvas.className='light-pillar is-static';return;}
-  gl.useProgram(program);
-  var buffer=gl.createBuffer();
-  gl.bindBuffer(gl.ARRAY_BUFFER,buffer);
-  gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,1,-1,-1,1,-1,1,1,-1,1,1]),gl.STATIC_DRAW);
-  var pos=gl.getAttribLocation(program,'aPosition');
-  gl.enableVertexAttribArray(pos);
-  gl.vertexAttribPointer(pos,2,gl.FLOAT,false,0,0);
-  var loc={};
-  ['uTime','uResolution','uTopColor','uBottomColor','uIntensity','uGlowAmount','uPillarWidth','uPillarHeight','uNoiseIntensity','uRotCos','uRotSin','uPillarRotCos','uPillarRotSin','uWaveSin','uWaveCos'].forEach(function(name){loc[name]=gl.getUniformLocation(program,name);});
-  var top=hex('#5227FF');
-  var bottom=hex('#FF9FFC');
-  var pillarRot=25*Math.PI/180;
-  gl.uniform3f(loc.uTopColor,top[0],top[1],top[2]);
-  gl.uniform3f(loc.uBottomColor,bottom[0],bottom[1],bottom[2]);
-  gl.uniform1f(loc.uIntensity,1);
-  gl.uniform1f(loc.uGlowAmount,.002);
-  gl.uniform1f(loc.uPillarWidth,3);
-  gl.uniform1f(loc.uPillarHeight,.4);
-  gl.uniform1f(loc.uNoiseIntensity,.5);
-  gl.uniform1f(loc.uPillarRotCos,Math.cos(pillarRot));
-  gl.uniform1f(loc.uPillarRotSin,Math.sin(pillarRot));
-  gl.uniform1f(loc.uWaveSin,Math.sin(.4));
-  gl.uniform1f(loc.uWaveCos,Math.cos(.4));
-  function resize(){
-    var d=Math.min(window.devicePixelRatio||1,2);
-    canvas.width=Math.max(1,Math.floor(window.innerWidth*d));
-    canvas.height=Math.max(1,Math.floor(window.innerHeight*d));
-    canvas.style.width='100%';
-    canvas.style.height='100%';
-    gl.viewport(0,0,canvas.width,canvas.height);
-    gl.uniform2f(loc.uResolution,canvas.width,canvas.height);
-  }
-  function draw(t){
-    var time=reduced?0:t*.001*.3;
-    gl.clearColor(0,0,0,0);
-    gl.clear(gl.COLOR_BUFFER_BIT);
-    gl.uniform1f(loc.uTime,time);
-    gl.uniform1f(loc.uRotCos,Math.cos(time*.3));
-    gl.uniform1f(loc.uRotSin,Math.sin(time*.3));
-    gl.drawArrays(gl.TRIANGLES,0,6);
-    requestAnimationFrame(draw);
-  }
-  resize();
-  window.addEventListener('resize',resize);
-  requestAnimationFrame(draw);
-}());
+${previewBackdrop('light-pillar')}
 </script>
 </body></html>`;
 
@@ -1783,6 +1728,7 @@ body::before{
       transparent calc(46vmin - 1px),var(--ring-line) 46vmin,transparent calc(46vmin + 1px),
       transparent calc(57vmin - 1px),var(--ring-line) 57vmin,transparent calc(57vmin + 1px));
 }
+.magic-rings-bg.is-static{display:none}
 .magic-rings-bg{position:fixed;inset:0;width:100%;height:100%;display:block;z-index:0;pointer-events:none}
 body::after{content:"";position:fixed;inset:0;pointer-events:none;background:linear-gradient(90deg,rgba(var(--veil),.8),rgba(var(--veil),var(--veil-center)) 60%,rgba(var(--veil),.7));z-index:1}
 .shell{position:relative;z-index:2;min-height:100vh;min-height:100svh;padding:48px clamp(28px,5.5vw,112px);display:flex;align-items:center}
@@ -1907,76 +1853,7 @@ void main(){
 }
 </script>
 	<script>
-(function(){
-  var canvas=document.getElementById('magic-rings');
-  if(!canvas) return;
-  var reduced=window.matchMedia&&window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  var gl=canvas.getContext('webgl',{alpha:true,antialias:false});
-  if(!gl) return;
-  function source(id){var node=document.getElementById(id);return node?node.textContent:'';}
-  function shader(type,src){var s=gl.createShader(type);gl.shaderSource(s,src);gl.compileShader(s);if(!gl.getShaderParameter(s,gl.COMPILE_STATUS)){throw new Error(gl.getShaderInfoLog(s)||'shader compile failed');}return s;}
-  function hex(hexColor){var raw=String(hexColor).replace('#','');var n=parseInt(raw.length===3?raw.replace(/(.)/g,'$1$1'):raw,16);return [(n>>16&255)/255,(n>>8&255)/255,(n&255)/255];}
-  var program;
-  try{
-    program=gl.createProgram();
-    gl.attachShader(program,shader(gl.VERTEX_SHADER,source('magic-rings-vertex')));
-    gl.attachShader(program,shader(gl.FRAGMENT_SHADER,source('magic-rings-fragment')));
-    gl.linkProgram(program);
-    if(!gl.getProgramParameter(program,gl.LINK_STATUS))throw new Error(gl.getProgramInfoLog(program)||'program link failed');
-  }catch(err){
-    return;
-  }
-  var buffer=gl.createBuffer();
-  gl.bindBuffer(gl.ARRAY_BUFFER,buffer);
-  gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,1,-1,-1,1,-1,1,1,-1,1,1]),gl.STATIC_DRAW);
-  gl.useProgram(program);
-  var position=gl.getAttribLocation(program,'aPosition');
-  gl.enableVertexAttribArray(position);
-  gl.vertexAttribPointer(position,2,gl.FLOAT,false,0,0);
-  var loc={};
-  ['uTime','uAttenuation','uLineThickness','uBaseRadius','uRadiusStep','uScaleRate','uOpacity','uNoiseAmount','uRotation','uRingGap','uFadeIn','uFadeOut','uMouseInfluence','uHoverAmount','uHoverScale','uParallax','uBurst','uResolution','uMouse','uColor','uColorTwo','uRingCount'].forEach(function(name){loc[name]=gl.getUniformLocation(program,name);});
-  var color=hex('#f8fafc');
-  var colorTwo=hex('#aeb4bd');
-  gl.uniform1f(loc.uAttenuation,10);
-  gl.uniform1f(loc.uLineThickness,2);
-  gl.uniform1f(loc.uBaseRadius,.35);
-  gl.uniform1f(loc.uRadiusStep,.1);
-  gl.uniform1f(loc.uScaleRate,.1);
-  gl.uniform1f(loc.uOpacity,1);
-  gl.uniform1f(loc.uNoiseAmount,.1);
-  gl.uniform1f(loc.uRotation,0);
-  gl.uniform1f(loc.uRingGap,1.5);
-  gl.uniform1f(loc.uFadeIn,.7);
-  gl.uniform1f(loc.uFadeOut,.5);
-  gl.uniform1f(loc.uMouseInfluence,0);
-  gl.uniform1f(loc.uHoverAmount,0);
-  gl.uniform1f(loc.uHoverScale,1.2);
-  gl.uniform1f(loc.uParallax,.05);
-  gl.uniform1f(loc.uBurst,0);
-  gl.uniform3f(loc.uColor,color[0],color[1],color[2]);
-  gl.uniform3f(loc.uColorTwo,colorTwo[0],colorTwo[1],colorTwo[2]);
-  gl.uniform1i(loc.uRingCount,6);
-  function resize(){
-    var d=Math.min(window.devicePixelRatio||1,2);
-    canvas.width=Math.max(1,Math.floor(window.innerWidth*d));
-    canvas.height=Math.max(1,Math.floor(window.innerHeight*d));
-    canvas.style.width='100%';
-    canvas.style.height='100%';
-    gl.viewport(0,0,canvas.width,canvas.height);
-    gl.uniform2f(loc.uResolution,canvas.width,canvas.height);
-  }
-  function draw(t){
-    gl.clearColor(0,0,0,0);
-    gl.clear(gl.COLOR_BUFFER_BIT);
-    gl.uniform1f(loc.uTime,reduced?0:t*.001);
-    gl.uniform2f(loc.uMouse,0,0);
-    gl.drawArrays(gl.TRIANGLES,0,6);
-    requestAnimationFrame(draw);
-  }
-  resize();
-  window.addEventListener('resize',resize);
-  requestAnimationFrame(draw);
-}());
+${previewBackdrop('magic-rings')}
 ${shouldAutoRefresh ? `;(function(){
   var statusUrl='/_cds/waiting-status${waitingProfileId ? `?profile=${encodeURIComponent(waitingProfileId)}` : ''}';
   var labels={building:'构建中',starting:'启动中',restarting:'重启中',running:'已就绪',error:'失败',stopping:'停止中',stopped:'已停止',idle:'准备中'};

@@ -1,10 +1,12 @@
 import { planningPressure } from './planning-pressure.js';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
+import { confirmationDraft, confirmationStatus, issueConfirmation, requireActiveConfirmation, requireConfirmationAgent } from './engineering-planning-confirmations.js';
 import {
   decisionSubjectKinds, debtPriorities, planningClosureDays, planningDebtSorts, planningDebtViews, planningPermissions, planningSourceTypes, planningVerificationState,
   type PlanningActor, type PlanningBoard, type PlanningCapabilities, type PlanningDebtView,
   type PlanningCheckup, type PlanningCheckupRead, type PlanningCheckupReadResult,
   type PlanningCounts, type PlanningDebt, type PlanningDebtDetail, type PlanningDebtList, type PlanningDecisionSearch,
+  type DecisionRecap, type PlanningDecisionHistory, type DecisionConfirmationReview, type DecisionConfirmationStatus,
   type PlanningDesignLink, type PlanningPlan, type PlanningReceipt, type PlanningStats,
 } from '../shared/engineering-planning.js';
 import { PlanningMutation, planningSweepActor, planningToday, sharesRepaymentCriteria, unpaid, type GithubRemovalCheck, type PlanningState } from './engineering-planning-domain.js';
@@ -20,6 +22,14 @@ import { applyPullRequestObservation, planningPullRequestKey, projectPlanningPul
 import { fileAnchorPath, type PlanningFileAnchorProbe } from './engineering-planning-file-anchors.js';
 export { FileEngineeringPlanningStore, MongoEngineeringPlanningStore } from './engineering-planning-store.js';
 
+function decisionAcceptances(events: PlanningState['events']) {
+  const accepted = new Map<string, string>();
+  for (const event of events) {
+    if (event.entity === 'decision' && event.type === 'accepted') accepted.set(event.entityId, event.at);
+  }
+  return accepted;
+}
+
 const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const DAY = 86_400_000;
 
@@ -32,6 +42,7 @@ function draft(base: PlanningState) {
     revision: base.revision, debts: new Map(base.debts), decisions: new Map(base.decisions),
     plans: new Map(base.plans), proposals: new Map(base.proposals), events: [...base.events], receipts: new Map(base.receipts),
     assets: new Map(base.assets), pullRequests: new Map(base.pullRequests),
+    decisionConfirmations: new Map(base.decisionConfirmations),
     notices: new Map(base.notices), duplicateBaselineRevision: base.duplicateBaselineRevision,
     reportedDuplicatePairs: new Set(base.reportedDuplicatePairs),
   };
@@ -43,6 +54,7 @@ function applyOne(state: ReturnType<typeof draft>, commit: EngineeringPlanningCo
   for (const row of commit.decisions) state.decisions.set(row.id, row);
   for (const row of commit.plans) state.plans.set(row.id, row);
   for (const row of commit.proposals) state.proposals.set(row.id, row);
+  if (commit.decisionConfirmation) state.decisionConfirmations.set(commit.decisionConfirmation.proposalId, commit.decisionConfirmation);
   for (const { id, mime, base64 } of commit.assets ?? []) state.assets.set(id, {
     id, mime, revision: commit.revision, ...(retainEvidenceBytes ? { base64 } : {}),
   });
@@ -179,6 +191,7 @@ export class EngineeringPlanningService {
 
   capabilities(projectId: string, actor: PlanningActor): PlanningCapabilities {
     return { projectId, protocolVersion: 1,
+      ...(actor.kind === 'agent' && actor.permissions.includes('propose') ? { decisionConfirmation: true } : {}),
       permissions: planningPermissions.filter(permission => actor.permissions.includes(permission) && (permission !== 'approve' || actor.kind === 'human')) };
   }
 
@@ -481,29 +494,82 @@ export class EngineeringPlanningService {
     return rejectPlanning(409, 'write_contention', '通知正在更新，请稍后重试');
   }
 
-  async command(projectId: string, actor: PlanningActor, input: unknown, context?: { designSourceRef: string }): Promise<PlanningReceipt> {
+  async requestDecisionConfirmation(projectId: string, actor: PlanningActor, proposalId: string, expectedVersion: number) {
+    requireConfirmationAgent(actor);
+    for (let attempts = 0; attempts < 10; attempts++) {
+      const state = await this.load(projectId);
+      const now = this.now();
+      const { confirmation, ticket, proposal } = issueConfirmation(state, actor.id, proposalId, expectedVersion, now);
+      if (await this.publish(state, { projectId, revision: state.revision + 1, decisionConfirmation: confirmation,
+        debts: [], decisions: [], plans: [], proposals: [], events: [] })) {
+        const { title, rationale, summary } = confirmationDraft(state, proposal);
+        return { ...confirmationStatus(projectId, state, confirmation, now), ticket, title, rationale: rationale || summary };
+      }
+    }
+    return rejectPlanning(409, 'write_contention', '项目正在更新，请稍后重新发起确认');
+  }
+
+  async decisionConfirmationStatus(projectId: string, actor: PlanningActor, proposalId: string, requestId: string) {
+    requireConfirmationAgent(actor);
+    const state = await this.load(projectId);
+    const link = state.decisionConfirmations?.get(proposalId);
+    if (!link || link.issuerId !== actor.id) return rejectPlanning(404, 'not_found', '未找到当前 Agent 发起的确认请求');
+    if (link.requestId !== requestId) return rejectPlanning(409, 'replaced', '已有新的确认链接，请跟进最新请求');
+    return confirmationStatus(projectId, state, link, this.now());
+  }
+
+  async reviewDecisionConfirmation(projectId: string, actor: PlanningActor, proposalId: string, ticket: string): Promise<DecisionConfirmationReview> {
+    const state = await this.load(projectId);
+    const now = this.now();
+    const { link, proposal } = requireActiveConfirmation(state, actor, proposalId, ticket, now);
+    const { type, ref } = proposal.source;
+    return { ...confirmationStatus(projectId, state, link, now), member: { id: actor.id, label: actor.label },
+      draft: confirmationDraft(state, proposal), source: { type, ref }, change: proposal.decisionChange };
+  }
+
+  async confirmDecision(projectId: string, actor: PlanningActor, proposalId: string, ticket: string, memberId: string): Promise<DecisionConfirmationStatus> {
+    if (actor.id !== memberId) return rejectPlanning(409, 'member_changed', '登录账号已切换，请刷新后重新核对');
+    const state = await this.load(projectId);
+    const { link } = requireActiveConfirmation(state, actor, proposalId, ticket, this.now());
+    await this.command(projectId, actor, { type: 'proposal.confirm-decision', proposalId, expectedVersion: link.expectedVersion,
+      requestId: randomUUID() }, { ticket });
+    const latest = await this.load(projectId);
+    const saved = latest.decisionConfirmations?.get(proposalId);
+    if (!saved || saved.requestId !== link.requestId) return rejectPlanning(409, 'changed', '请重新核对确认结果');
+    return confirmationStatus(projectId, latest, saved, this.now());
+  }
+
+  async command(projectId: string, actor: PlanningActor, input: unknown, context?: { designSourceRef: string } | { ticket: string }): Promise<PlanningReceipt> {
     const command = parsePlanningCommand(input);
     if (command.type === 'debt.create' && command.assignToSelf && actor.kind !== 'human') {
       rejectPlanning(403, 'write_forbidden', '请由已认证的项目成员选择由自己负责');
     }
-    const approval = command.type === 'proposal.accept' || command.type === 'proposal.reject';
-    const need = approval ? 'approve' : command.type === 'proposal.submit' ? 'propose' : 'write';
-    if (!actor.permissions.includes(need) || (actor.kind === 'agent' && !actor.projectCollaborator
-      && command.type !== 'proposal.submit' && command.type !== 'debt.create')) {
-      rejectPlanning(403, 'write_forbidden', approval ? '请由该项目有确认权限的成员处理提案' : '当前授权不允许此操作，请检查项目权限');
+    const approval = command.type === 'proposal.accept' || command.type === 'proposal.reject'
+      || command.type === 'proposal.confirm-decision' || (command.type === 'decision.change' && command.change === 'accepted');
+    const proposing = command.type === 'proposal.submit' || command.type === 'proposal.withdraw';
+    const need = approval ? 'approve' : proposing ? 'propose' : 'write';
+    // A project writer must not be able to replace or retire an approved decision outside member review.
+    const memberOnly = approval || command.type === 'decision.change';
+    if (!actor.permissions.includes(need) || (memberOnly && actor.kind !== 'human') || (actor.kind === 'agent' && !actor.projectCollaborator
+      && !proposing && command.type !== 'debt.create')) {
+      rejectPlanning(403, 'write_forbidden', memberOnly ? '请由该项目有确认权限的成员处理' : '当前授权不允许此操作，请检查项目权限');
     }
     const key = hash([actor.kind, actor.id, command.requestId]);
     const fingerprint = hash(command);
     let designIds: Set<string> | undefined;
     for (let attempts = 0; attempts < 10; attempts++) {
       const state = await this.load(projectId);
+      // Revalidate after every optimistic write conflict. A new link, edit, timeout or withdrawal
+      // between preview and commit must invalidate this exact operation.
+      const confirmation = context && 'ticket' in context && command.type === 'proposal.confirm-decision'
+        ? requireActiveConfirmation(state, actor, command.proposalId, context.ticket, this.now()).link : undefined;
       const previous = state.receipts.get(key);
       if (previous) {
         if (previous.fingerprint !== fingerprint) rejectPlanning(409, 'idempotency_conflict', '该请求编号已用于其他内容，请检查原提交');
         return { ...previous.receipt, reused: true };
       }
 
-      if (context) {
+      if (context && 'designSourceRef' in context) {
         const source = (row: { source: { type: string; ref: string } }) => row.source.type === 'test' && row.source.ref === context.designSourceRef;
         const established = [...state.debts.values()].find(row => row.status !== 'dropped' && source(row))
           ?? [...state.proposals.values()].find(row => row.kind === 'debt' && row.status === 'pending' && source(row));
@@ -515,10 +581,14 @@ export class EngineeringPlanningService {
       }
       const githubFiles = command.type === 'debt.sweep' ? await this.recheckGithubRemovals(projectId, state, command.branch) : undefined;
       const mutation = new PlanningMutation(state, projectId, actor, this.now().toISOString(), designIds);
-      const result = mutation.run(command, { ...context, githubFiles });
+      const result = mutation.run(command, { ...(context && 'designSourceRef' in context ? context : {}), githubFiles });
       const receipt = { projectId, result, reused: mutation.reused };
       const commit: EngineeringPlanningCommit = { projectId, revision: state.revision + 1,
         request: { key, fingerprint, receipt }, ...mutation.changes };
+      if (confirmation) {
+        if (!('result' in result) || result.result?.kind !== 'decision') throw new Error('Missing decision receipt');
+        commit.decisionConfirmation = { ...confirmation, confirmedDecisionId: result.result.id };
+      }
       if (await this.publish(state, commit)) return receipt;
     }
     return rejectPlanning(409, 'write_contention', '项目正在接收其他更新，请用相同请求编号重试');
@@ -529,6 +599,7 @@ export class EngineeringPlanningService {
     const now = this.now();
     const today = planningToday(now);
     const pullRequests = this.projectPullRequests(projectId, state, now);
+    const acceptances = decisionAcceptances(state.events);
     const designById = new Map(designs?.map(design => [design.id, design]));
     const repository = this.github?.repositoryFor(projectId);
     const hasCurrentSignature = (signature: NonNullable<PlanningDesignLink['signed']>) => signature.target === 'installed'
@@ -555,7 +626,8 @@ export class EngineeringPlanningService {
       proposals: match ? proposals.map(row => projectProposalSuggestion(row, match)) : proposals,
       decisions: [...state.decisions.values()].sort(order).map(decision => {
         const linked = pullRequests.filter(row => row.decisionIds.includes(decision.id));
-        return linked.length ? { ...decision, pullRequests: linked } : decision;
+        const acceptedAt = acceptances.get(decision.id);
+        return { ...decision, ...(acceptedAt ? { acceptedAt } : {}), ...(linked.length ? { pullRequests: linked } : {}) };
       }),
       ...(pullRequests.length ? { pullRequests } : {}),
       ...(designs?.length ? { designs } : {}),
@@ -564,6 +636,24 @@ export class EngineeringPlanningService {
       pendingReviewCount: [...state.decisions.values()].filter(row => row.status === 'accepted' && row.reviewAt && row.reviewAt <= today
         && (!row.reviewedAt || planningToday(new Date(row.reviewedAt)) < row.reviewAt)).length,
     };
+  }
+
+  async decisionHistory(projectId: string): Promise<PlanningDecisionHistory> {
+    const state = await this.load(projectId);
+    const accepted = decisionAcceptances(state.events);
+    const decisions: DecisionRecap[] = [];
+    for (const row of state.decisions.values()) {
+      // A draft can be retired without ever having been adopted.
+      const at = accepted.get(row.id);
+      if (row.status === 'proposed' || (row.status !== 'accepted' && !at)) continue;
+      const { id, title, summary, chosenOption, rationale, status, aliases, appliesTo } = row;
+      const occurred = row.provenance?.level !== 'inferred' ? row.provenance?.occurredOn : undefined;
+      decisions.push({ id, title, summary, chosenOption, rationale, status, aliases, appliesTo,
+        day: occurred ?? planningToday(new Date(at ?? row.createdAt)),
+        dateSource: occurred ? 'decision' : at ? 'acceptance' : 'entry' });
+    }
+    decisions.sort((a, b) => b.day.localeCompare(a.day) || a.id.localeCompare(b.id));
+    return { projectId, decisions };
   }
 
   async decisions(projectId: string, query: DecisionQuery): Promise<PlanningDecisionSearch> {

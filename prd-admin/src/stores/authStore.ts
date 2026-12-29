@@ -53,7 +53,9 @@ type AuthState = {
   setCdnBaseUrl: (url: string, legacyUrl?: string | null) => void;
   setPermFingerprint: (fp: string) => void;
   patchUser: (patch: Partial<AuthUser>) => void;
-  logout: () => void;
+  /** 主动退出后暂停 CDSIdentity，直到用户自己重新登录。 */
+  cdsAutoLoginPaused: boolean;
+  logout: (reason?: 'manual') => void;
 };
 
 const INITIAL_STATE = {
@@ -63,6 +65,7 @@ const INITIAL_STATE = {
   refreshToken: null,
   sessionKey: null,
   authSessionEpoch: 0,
+  cdsAutoLoginPaused: false,
   permissions: [] as string[],
   permissionsLoaded: false,
   isRoot: false,
@@ -151,6 +154,8 @@ export const useAuthStore = create<AuthState>()(
         set((state) => ({
           ...(switchedUser ? INITIAL_STATE : {}),
           isAuthenticated: true,
+          // MAP still has to check admin access before a sign-in counts.
+          cdsAutoLoginPaused: state.cdsAutoLoginPaused,
           user,
           token,
           authSessionEpoch: state.authSessionEpoch + 1,
@@ -158,7 +163,12 @@ export const useAuthStore = create<AuthState>()(
       },
       setTokens: (token, refreshToken, sessionKey) => set({ token, refreshToken, sessionKey }),
       setPermissions: (permissions) => set({ permissions: Array.isArray(permissions) ? permissions : [] }),
-      setPermissionsLoaded: (loaded) => set({ permissionsLoaded: !!loaded }),
+      // The initial login and a page reload both finish admission here. A stale
+      // completion after logout must not cancel a manual pause.
+      setPermissionsLoaded: (loaded) => set((state) => ({
+        permissionsLoaded: !!loaded,
+        cdsAutoLoginPaused: loaded && state.isAuthenticated ? false : state.cdsAutoLoginPaused,
+      })),
       setIsRoot: (isRoot) => set({ isRoot: !!isRoot }),
       setMenuCatalog: (items) => set({ menuCatalog: Array.isArray(items) ? items : [], menuCatalogLoaded: true }),
       setMenuCatalogLoaded: (loaded) => set({ menuCatalogLoaded: !!loaded }),
@@ -169,11 +179,14 @@ export const useAuthStore = create<AuthState>()(
       setPermFingerprint: (fp) => set({ permFingerprint: fp || '' }),
       patchUser: (patch) =>
         set((s) => (s.user ? { user: { ...s.user, ...patch } } : ({} as Partial<AuthState>))),
-      logout: () => {
+      logout: (reason) => {
         // 清什么、为什么清，都在 runUserScopedCleanup 里。登出与换号共用同一段，
         // 别在这里再补一份——那正是这件事被修了四次的原因。
         runUserScopedCleanup();
-        set((state) => ({ ...INITIAL_STATE, authSessionEpoch: state.authSessionEpoch + 1 }));
+        set((state) => ({
+          ...INITIAL_STATE, authSessionEpoch: state.authSessionEpoch + 1,
+          cdsAutoLoginPaused: reason === 'manual' || state.cdsAutoLoginPaused,
+        }));
       },
     }),
     {

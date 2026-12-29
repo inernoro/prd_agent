@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useSearchParams } from 'react-router-dom';
-import { ArrowLeft, ArrowRight, ArrowUp, BookOpen, ChevronRight, CornerDownLeft, Download, Ellipsis, FilePen, History, Maximize2, Minimize2, Orbit, Paperclip, Plus, Sparkles, Square, X } from 'lucide-react';
+import { ArrowLeft, ArrowRight, ArrowUp, ArrowUpRight, BookOpen, ChevronRight, Download, Ellipsis, FilePen, History, Maximize2, MessageCircleQuestion, Minimize2, Orbit, Paperclip, Plus, Sparkles, Square, X } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
 import { Button } from '@/components/design/Button';
 import ContextMenu from '@/components/ui/ContextMenu';
 import { StreamingText } from '@/components/streaming/StreamingText';
-import { ReadAgain } from '@/components/emergence/ReadAgain';
 import { whereOf } from '@/components/emergence/paragraph';
+import { ReadAgain } from '@/components/emergence/ReadAgain';
 import { MapSectionLoader, MapSpinner } from '@/components/ui/VideoLoader';
 import { useIsMobile } from '@/hooks/useBreakpoint';
 import { useHistoryBackedView } from '@/hooks/useHistoryBackedView';
@@ -15,7 +15,8 @@ import { useLayoutStore } from '@/stores/layoutStore';
 import { systemDialog } from '@/lib/systemDialog';
 import type { EmergenceTreeSummary } from '@/services/contracts/emergence';
 import { DirectionMap, DriveChip, ProbeMark } from './DirectionMap';
-import { PRIMARY_WIDTH } from './treeLayout';
+import { pathTo, PRIMARY_WIDTH } from './treeLayout';
+import { forgetStop, HomeIdeas, useLastStop, ResumeStop, saveStop, stopsOf } from './HomeIdeas';
 import { DirectionPanel } from './DirectionPanel';
 import { rememberEditor, resumeEditor, type Bookmark } from './drafts';
 import { HistoryDialog } from './HistoryDialog';
@@ -25,7 +26,7 @@ import { LensRail } from './LensRail';
 import { OriginPanel } from './OriginPanel';
 import { ScopePicker } from './ScopePicker';
 import { answerPoints, clip, halfRead, kidsOf, ORIGIN, paragraphCount, refKey, rootsOf, STANCE_REGISTRY, toneVar, WORK_LABEL, type Direction, type Session } from './model';
-import { CitedText, ExportDialog, ReviseDialog, QuoteRef, RunClock, SourceReader, tone, toneOf, useOpenWork } from './pieces';
+import { AnswerQuote, CitedText, ExportDialog, ReviseDialog, QuoteRef, RunClock, SourceReader, tone, toneOf, useOpenWork } from './pieces';
 import { WORK_REGISTRY } from '@/components/emergence/works';
 import { TrialSheet } from './TrialSheet';
 import { PosterSheet } from './PosterSheet';
@@ -35,10 +36,17 @@ import { Core, DirectionFace, Planet, planetOf } from './Stars';
 import { growingRun, probingRun, runningOf, useSession, useWorkbench } from './store';
 import { useKeyboardInset } from './useKeyboardInset';
 import { Hero, type Flight } from './hero/Hero';
+import { Inscription } from './hero/Inscription';
+import { OrbitHistory } from './hero/OrbitHistory';
+import { Galaxy } from './hero/Galaxy';
+import { departure, ReturnToTree, type Passage } from './hero/ReturnToTree';
+import './hero/skyline.css';
+import { captureIdea, GrowingTree, type Idea } from './hero/GrowingTree';
 import { useStill } from './hero/motion';
 import { Slide } from './Slide';
 import { useRiverLines } from './hero/useRiverLines';
 import './workbench.css';
+const NO_LINES: never[] = [];
 
 /** 全屏：收起左边的系统导航，再请浏览器铺满屏幕。浏览器不肯时至少导航已经收起；按 Esc 退出时导航跟着回来 */
 function useWholeScreen() {
@@ -102,27 +110,31 @@ function singleClick(send: () => void) {
   return (event: React.MouseEvent<HTMLButtonElement>) => { if (event.detail <= 1) send(); };
 }
 
-/* 回车继续提问，右下角箭头带着当前问题发起涌现。 */
-function Composer({ studio, onLaunch }: { studio: boolean; onLaunch: () => void }) {
+/* 回车和发送箭头都留在讨论里，只有文字按钮发起涌现。 */
+function Composer({ studio, onLaunch, leaving, busy, adding, onUpload }: {
+  studio: boolean; leaving?: string; onLaunch: () => void; busy: boolean; adding: boolean; onUpload: (files: File[]) => Promise<void>;
+}) {
   const session = useSession();
   const mobileHome = useIsMobile() && !studio;
-  const { draft, note, waiting } = useWorkbench(useShallow(s => ({ draft: s.draft, note: s.note, waiting: s.busy })));
-  const { patch, ask, addFiles, removeMaterial, setSystem } = useWorkbench.getState();
+  const { draft, note } = useWorkbench(useShallow(s => ({ draft: leaving ?? s.draft, note: s.note })));
+  const { patch, ask, removeMaterial, setSystem } = useWorkbench.getState();
   const [picking, setPicking] = useState(false);
-  const [adding, setAdding] = useState(false);
+  const [preview, setPreview] = useState('');
   const file = useRef<HTMLInputElement>(null);
-  const run = runningOf(session), busy = waiting || adding || Boolean(run);
+  const run = runningOf(session);
   const own = session.materials.filter(m => m.kind !== 'system');
   const asked = session.messages.filter(m => m.role === 'user').map(m => m.text);
-  const typed = draft.trim(), again = session.directions.length > 0, canLaunch = session.canEdit && run?.kind !== 'discuss';
+  const typed = draft.trim(), again = session.directions.length > 0;
   const suggestions = own.length && !typed && !asked.length ? QUESTIONS.slice(own.length > 1 ? 0 : 1) : [];
   const partial = halfRead(session);
   const compact = mobileHome && !own.length && !draft && !note;
-  const onAsk = singleClick(() => void ask(draft));
-  const launchLabel = typed ? (again ? '用这句再涌现一次' : '用这句开始涌现') : again ? '再涌现一次' : '开始涌现';
-  const hint = again ? '已有方向会保留在历史里' : typed ? '用这个问题生成方向' : `留空也能从${own.length ? '所选材料' : '本系统'}生成方向`;
+  const canSend = session.canEdit && !busy && Boolean(typed);
+  const send = () => { if (canSend) void ask(draft); };
+  const launchLabel = again ? '再次涌现' : '开始涌现';
+  const hint = again ? '已有方向会保留在历史里' : typed ? '用输入的内容作为目标生成方向' : asked.length ? '根据讨论和材料生成方向' : `留空也能从${own.length ? '所选材料' : '本系统'}生成方向`;
 
-  return (
+  const examples = !studio && !own.length && !asked.length && !note && !busy && !typed && !leaving && session.canEdit;
+  return (<>
     <div className="emw-compose" data-studio={studio || undefined} data-empty={compact || undefined} data-tour-id="emergence-seed-input">
       {own.length > 0 && <Slide className="emw-scope" data-testid="scope" aria-label="本次范围" role="group" data-count={session.materials.length}>
         {/* 范围只有两种：你放进来的资料，和本系统自己能做什么。没放资料就只看本系统；放了资料就只看资料，要连本系统一起看再点开 */}
@@ -137,48 +149,65 @@ function Composer({ studio, onLaunch }: { studio: boolean; onLaunch: () => void 
       </Slide>}
       {partial.length > 0 && <p className="emw-partial" data-testid="partial">材料太长，一次读不完：{partial.map(m => `《${clip(m.title, 14)}》读到第 ${m.readTo} 段，共 ${m.paragraphs} 段`).join('；')}。没读到的不会被引用。</p>}
       {own.some(m => m.state !== 'ok') && <p className="emw-error" role="alert">{own.filter(m => m.state !== 'ok').map(m => `《${m.title}》：${m.message}`).join('；')}</p>}
-      <label className="emw-question"><span className="sr-only">围绕材料提问</span>
-        <textarea data-testid="question" rows={1} value={draft} placeholder={!canLaunch ? '接着问' : asked.length ? '接着问，或写下新的问题' : mobileHome ? '想解决什么问题？' : '这次想解决什么问题？'} onChange={e => patch({ draft: e.target.value })}
-          onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); if (!busy && !e.repeat) void ask(draft); } }} /></label>
+      <div className="emw-question">
+        <textarea data-testid="question" aria-label="围绕材料提问" rows={1} value={draft} placeholder={examples && preview ? preview : asked.length ? '接着问，或写下新的问题' : mobileHome ? '想解决什么问题？' : '这次想解决什么问题？'} onChange={e => patch({ draft: e.target.value })}
+          onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); if (!e.repeat) send(); } }} />
+      </div>
       {suggestions.length > 0 && <Slide className="emw-suggest">{suggestions.map(q => <button type="button" key={q} data-testid="suggestion" disabled={busy} onClick={() => patch({ draft: q })}>{q}</button>)}</Slide>}
       <div className="emw-tools" data-tour-id="emergence-steps">
         <MaterialMenu busy={busy} adding={adding} hasMaterials={own.length > 0} onPick={() => setPicking(true)} onUpload={() => file.current?.click()} />
-        {typed && canLaunch && <Button variant="ghost" size="sm" data-testid="ask" disabled={busy} onClick={onAsk}>问一句<CornerDownLeft size={14} aria-hidden /></Button>}
-        {canLaunch
-          ? <Button variant="primary" className="emw-round rounded-full" data-testid="compose-launch" data-tour-id={studio ? undefined : 'emergence-dimensions'}
-              aria-label={launchLabel} title={`${launchLabel}，${hint}`} disabled={busy} onClick={singleClick(onLaunch)}><ArrowUp size={21} strokeWidth={2.3} aria-hidden /></Button>
-          : <Button variant="primary" className="emw-round rounded-full" data-testid="ask" aria-label="问一句" title="问一句" disabled={busy || !typed} onClick={onAsk}>
-              {run?.kind === 'discuss' ? <MapSpinner size={16} /> : <ArrowUp size={21} aria-hidden />}</Button>}
+        {session.canEdit && <Button variant="secondary" className="emw-launch" data-testid="compose-launch" data-tour-id={studio ? undefined : 'emergence-dimensions'}
+          title={`${launchLabel}，${hint}`} disabled={busy} onClick={singleClick(onLaunch)}><Sparkles size={16} aria-hidden />{launchLabel}</Button>}
+        {!compact && <Button variant="primary" className="emw-send emw-round rounded-full" data-testid="ask" aria-label="发送问题" title="发送问题（Enter）" disabled={!canSend} onClick={singleClick(send)}>
+          {run?.kind === 'discuss' ? <MapSpinner size={16} /> : <ArrowUp size={21} strokeWidth={2.3} aria-hidden />}</Button>}
       </div>
-      <input ref={file} data-testid="files" hidden type="file" multiple accept=".txt,.md,.markdown,.csv,.json,.yaml,.yml,.log,.pdf,.docx" onChange={async e => { const list = Array.from(e.currentTarget.files ?? []); e.currentTarget.value = ''; setAdding(true); try { await addFiles(list); } finally { setAdding(false); } }} />
+      <input ref={file} data-testid="files" hidden type="file" multiple accept=".txt,.md,.markdown,.csv,.json,.yaml,.yml,.log,.pdf,.docx" onChange={e => { const list = Array.from(e.currentTarget.files ?? []); e.currentTarget.value = ''; void onUpload(list); }} />
       {note && <p className="emw-error" role="alert" data-testid="upload-error">{note}</p>}
       {picking && <ScopePicker onClose={() => setPicking(false)} />}
     </div>
+    {!studio && <div className="emw-ideas-space">{examples && <HomeIdeas onPreview={setPreview} onPick={text => {
+      if (useWorkbench.getState().draft.trim()) return;
+      patch({ draft: text });
+      document.querySelector<HTMLTextAreaElement>('.emw-hero textarea')?.focus({ preventScroll: true });
+    }} />}</div>}
+    </>
   );
 }
 
-/** 回答拆成几条要点，一条一行。后面的小圆点是它用到的原文，点一下就在这条下面展开，不用往别处看 */
+/** 只展示模型给出的下一步问题，正文和引用始终留在回答里。 */
+function DiscussionAnswer({ session, message, busy }: { session: Session; message: Session['messages'][number]; busy: boolean }) {
+  const ask = useWorkbench(s => s.ask);
+  const { text, refs, followUps = [] } = message;
+  if (!followUps.length) return <AnswerPoints session={session} text={text} refs={refs} />;
+  return <>
+    <CitedText session={session} text={text} refs={refs} />
+    {refs.length > 0 && <AnswerRefs session={session} refs={refs} />}
+    {session.canEdit && <div className="emw-follow-ups" role="group" aria-label="接着问" data-testid="follow-ups">
+      <span><MessageCircleQuestion size={15} aria-hidden />接着问</span>
+      {followUps.map(question => (
+        <button key={question} type="button" data-testid="follow-up" disabled={busy} onClick={singleClick(() => void ask(question, 'followUp'))}>
+          <span>{question}</span><ArrowUpRight size={16} aria-hidden />
+        </button>
+      ))}
+    </div>}
+  </>;
+}
+
+/** 没有追问的历史回答保留原有分点和引用，陈述句不作为按钮。 */
 function AnswerPoints({ session, text, refs }: { session: Session; text: string; refs: Session['messages'][number]['refs'] }) {
-  const patch = useWorkbench(s => s.patch);
   const [open, setOpen] = useState<string>();
   const points = answerPoints(text);
   if (points.length < 2) return <><CitedText session={session} text={text} refs={refs} />{refs.length > 0 && <AnswerRefs session={session} refs={refs} />}</>;
   const used = new Set(points.flatMap(p => p.refs)).size;
-  const canLaunch = session.canEdit && runningOf(session)?.kind !== 'discuss';
-  /* 拿这条涌现：填进下面的输入框，用户再看一眼，点「用这句开始涌现」 */
-  const take = (text: string) => { patch({ draft: text }); requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>('[data-testid=question]')?.focus()); };
   return <>
     <ol className="emw-points" data-testid="answer-points">{points.map((p, i) => {
       const shown = p.refs.map(n => ({ n, ref: refs[n - 1] })).filter(x => x.ref), at = shown.find(x => open === `${i}-${x.n}`);
       return <li key={i}>
-        <div className="emw-point"><span aria-hidden>{i + 1}</span><p>{p.text}</p>
-          {shown.length > 0 && <span className="emw-point-refs">{shown.map(({ n, ref }) => (
-            <button type="button" key={n} className="emw-sup" data-testid="citation" style={tone(session, ref.materialId)} disabled={!ref.quote} aria-pressed={open === `${i}-${n}`} aria-label={`看原文 ${n}：${whereOf(ref)}`} title={whereOf(ref)}
-              onClick={() => setOpen(open === `${i}-${n}` ? undefined : `${i}-${n}`)}>{n}</button>))}</span>}
-          {canLaunch && <button type="button" className="emw-take" data-testid="take-point" onClick={() => take(p.text)}>拿这条涌现</button>}
-        </div>
-        {at && <blockquote className="emw-point-quote" data-testid="point-quote" style={tone(session, at.ref.materialId)}>{at.ref.quote}
-          <small>{whereOf(at.ref)} · <button type="button" data-testid="read-context" onClick={() => patch({ reading: at.ref })}>在原文里看上下文</button></small></blockquote>}
+        <div className="emw-point"><span className="emw-point-index" aria-hidden>{i + 1}</span><span className="emw-point-text">{p.text}</span></div>
+        {shown.length > 0 && <span className="emw-point-refs">{shown.map(({ n, ref }) => (
+          <button type="button" key={n} className="emw-sup" data-testid="citation" style={tone(session, ref.materialId)} disabled={!ref.quote} aria-pressed={open === `${i}-${n}`} aria-label={`看原文 ${n}：${whereOf(ref)}`} title={whereOf(ref)}
+            onClick={() => setOpen(open === `${i}-${n}` ? undefined : `${i}-${n}`)}>{n}</button>))}</span>}
+        {at && <AnswerQuote session={session} value={at.ref} />}
       </li>;
     })}</ol>
     {used > 0 && <small className="emw-points-from">{points.length} 点，依据 {used} 段原文</small>}
@@ -271,7 +300,7 @@ export function EmergenceWorkbench() {
   const { view, selected, reading, settling, opening, missingReason, missingId, history, historyError } = useWorkbench(useShallow(s => ({
     view: s.view, selected: s.selected, reading: s.reading, settling: s.settling, opening: s.opening, missingReason: s.missingReason, missingId: s.missingId, history: s.history, historyError: s.historyError,
   })));
-  const { patch, open, startNew, launch, loadHistory, refresh, stop, remove } = useWorkbench.getState();
+  const { patch, open, startNew, launch, loadHistory, refresh, stop, remove, addFiles } = useWorkbench.getState();
   const isMobile = useIsMobile();
   const [whole, toggleWhole] = useWholeScreen();
   const [params] = useSearchParams();
@@ -320,33 +349,90 @@ export function EmergenceWorkbench() {
   useLayoutEffect(() => { document.body.dataset.emwMotion = still ? 'still' : 'on'; return () => { delete document.body.dataset.emwMotion; }; }, [still]);
 
   const run = runningOf(session);
+  // 材料上传完成前，追问、手写提问和涌现都不能先读取旧材料。
+  const [adding, setAdding] = useState(false);
+  const busy = useWorkbench(s => s.busy) || adding || Boolean(run);
+  const composer = { busy, adding, onUpload: async (files: File[]) => {
+    setAdding(true);
+    try { await addFiles(files); } finally { setAdding(false); }
+  } };
   const launching = run?.kind === 'launch' || settling;
-  const inMap = view === 'map' && session.directions.length > 0 && !launching;
+  // 只有亲手从首页发起的这一轮带着标题和问题。重开历史、讨论后再涌现仍用原流程。
+  const [idea, setIdea] = useState<Idea>();
+  const launchedTree = useRef<string>();
+  const [prepareTree, setPrepareTree] = useState<string>();
+  const growingIdea = launching ? idea : undefined;
+  const inMap = view === 'map' && session.directions.length > 0 && (!launching || Boolean(growingIdea && !run && prepareTree === session.id));
   const studio = Boolean(session.id);
   const turns = session.messages.length, written = run?.kind === 'discuss' ? run.revision : 0;
   useEffect(() => { if (log.current) log.current.scrollTop = log.current.scrollHeight; }, [turns, written, view, session.id]);
 
-  /* 只放了材料、还没问也没涌现，就还在首页：选进来的句子当场流进河里，点那颗太阳就从它们长出来 */
+  /* 只放了材料、还没问也没涌现，就还在首页。 */
   const untouched = !session.messages.length && !session.directions.length && !run;
   const mode = launching ? 'gather' : inMap ? 'map' : studio && (opening === 'loading' || !untouched) ? 'discussion' : 'home';
   /* 从首页点进汇聚：画布还在动就走转场，走完换成静态的核，整页始终最多一块画布在动 */
   const [live, setLive] = useState(false), [held, setHeld] = useState(false);
   const [from, setFrom] = useState<{ mode: string; home: boolean; flying: boolean }>({ mode, home: false, flying: false });
   if (from.mode !== mode) setFrom({ mode, home: from.mode === 'home', flying: from.mode === 'home' && mode === 'gather' && live });
-  const flying = mode === 'gather' && from.mode === 'gather' && from.flying, flight = useRef<Flight>({ at: 1 });
+  const flying = mode === 'gather' && (growingIdea ? live && !still : from.mode === 'gather' && from.flying), flight = useRef<Flight>({ at: 1 });
   const landed = useCallback(() => setFrom(f => ({ ...f, flying: false })), []);
   const river = useRiverLines(session, mode === 'home', isMobile);
   /* 地址里写着要打开哪一次，正要去读：不先亮一下首页 */
   const arriving = !session.id && opening === 'idle' && Boolean(params.get('tree'));
-  const go = async () => { setHeld(true); await launch(); setHeld(false); };
+  const go = async () => {
+    if (held || useWorkbench.getState().busy) return;
+    setPrepareTree(undefined);
+    setIdea(captureIdea(page.current, useWorkbench.getState().draft));
+    setHeld(true);
+    try { await launch(); } finally { setHeld(false); }
+  };
+  useLayoutEffect(() => {
+    if (!idea) return;
+    if (launching) { launchedTree.current ??= session.id; return; }
+    if (held) return;
+    // 提交后原草稿会被清掉。只有本轮停在首页且还没有方向时，才把原话交还给输入框。
+    if (mode === 'home' && launchedTree.current === session.id && idea.prompt && !useWorkbench.getState().draft) {
+      patch({ draft: idea.prompt });
+    }
+    launchedTree.current = undefined;
+    setIdea(undefined);
+  }, [idea, held, launching, session.id, mode, patch]);
   const past = useMemo(() => (history ?? []).filter(s => s.id !== session.id).slice(0, 4), [history, session.id]);
   const userId = useAuthStore(state => state.user?.userId);
+  const [trailSlot, setTrailSlot] = useState<HTMLDivElement | null>(null);
+  const resume = useLastStop(mode === 'home' && !historyError ? userId : undefined, history);
+  const [highlight, mark] = useState<string>();
+  const [trip, setTrip] = useState<Passage>();
+  const finishTrip = useCallback(() => { setTrip(undefined); mark(undefined); }, []);
+  const stops = useMemo(() => mode === 'home' && history ? stopsOf(userId) : [], [userId, mode, history]);
+  const orbit = mode === 'home' && !arriving && !historyError && past.length > 0;
+  const markCard = (el: EventTarget | null) => mark(el instanceof Element ? el.closest<HTMLElement>('[data-session]')?.dataset.session : undefined);
+  const atNode = run?.kind === 'explore' ? run.nodeId : selected;
+  useEffect(() => {
+    if (!inMap || !userId || !atNode || !session.canEdit) return;
+    const depth = pathTo(session, atNode).length;
+    if (depth) saveStop(userId, { tree: session.id, node: atNode, depth });
+  }, [userId, inMap, session, atNode]);
   const canvasPreviews = useMemo<{ userId?: string; cache: CanvasPreviewCache }>(() => ({ userId, cache: new Map() }), [userId]);
   const picked = session.directions.find(d => d.id === selected), rooted = selected === ORIGIN;
-  const pickHistory = (id: string) => { setAllHistory(false); void open(id); };
+  const pickHistory = (id: string, color?: number) => {
+    if (trip) return;
+    const node = stopsOf(userId).find(s => s.tree === id)?.node;
+    const i = color ?? past.findIndex(row => row.id === id);
+    const journey = !still && orbit && !allHistory && page.current && i >= 0 && departure(page.current, id, i, node);
+    setAllHistory(false);
+    mark(undefined);
+    if (journey) setTrip(journey);
+    else void open(id, { node });
+  };
   const drop = async (item: EmergenceTreeSummary) => {
     const sure = await systemDialog.confirm({ title: `删除「${item.title}」？`, message: '材料清单、讨论和方向都会删掉，不能恢复。已经存进知识库的条目和做好的网页会留着。', confirmText: '删除', cancelText: '留着', tone: 'danger' });
-    return sure ? remove(item.id) : false;
+    if (!sure || !await remove(item.id)) return false;
+    forgetStop(userId, item.id);
+    mark(undefined);
+    // 第一页删空时仍可能有更早的记录，把后续星球补回近轨。
+    void loadHistory();
+    return true;
   };
   const growing = growingRun(session), probing = probingRun(session);
 
@@ -388,20 +474,30 @@ export function EmergenceWorkbench() {
   }, [screen, isMobile, session.id, slide]);
   const mobileHome = isMobile && mode === 'home';
   const newSessionButton = studio && <Button variant="ghost" size="sm" data-testid="new-session" data-tour-id="emergence-create-tree"
-    aria-label="新的涌现" onClick={() => { startNew(); void loadHistory(); }}>
+    aria-label="新的涌现" onClick={() => {
+      if (trip) return;
+      const index = history?.slice(0, 4).findIndex(t => t.id === session.id) ?? -1;
+      const journey = !still && !run && inMap && index >= 0 && page.current && departure(page.current, session.id, index, selected, true);
+      if (journey) setTrip(journey);
+      else { startNew(); void loadHistory(); }
+    }}>
     <Plus size={isMobile ? 19 : 15} aria-hidden />{!(isMobile && (growing || probing)) && '新的涌现'}
   </Button>;
+  const galaxy = orbit && <Galaxy key={userId} recent={past} stops={stops} exclude={session.id} still={still} busy={!!trip || held || !!reading || allHistory} onPick={pickHistory} />;
   const historyButton = <Button variant="ghost" size="sm" data-testid="all-history" onClick={() => setAllHistory(true)}>
     {mobileHome ? <>全部历史<ChevronRight size={15} aria-hidden /></> : <><History size={16} />历史</>}
   </Button>;
 
   return (
-    <main ref={page} className="emw surface-tone-dark" data-typing={keyboard || undefined} style={keyboard ? { height: `calc(100% - ${keyboard}px)` } : undefined} data-testid="emergence-workbench" data-mode={mode} data-flying={flying || undefined} data-held={held || undefined} data-phase={launching ? gatherPhase : undefined} data-session-id={session.id}>
+    <main ref={page} className="emw surface-tone-dark" data-typing={keyboard || undefined} style={keyboard ? { height: `calc(100% - ${keyboard}px)` } : undefined} data-testid="emergence-workbench" data-mode={mode} data-flying={flying || undefined} data-held={held || undefined} data-phase={launching ? gatherPhase : undefined} data-session-id={session.id}
+      data-no-motion={still || undefined} data-sprout={growingIdea ? flying ? 'live' : 'still' : undefined}
+      data-riding={trip && (trip.back ? 'home' : 'tree')} data-recalling={orbit && highlight || undefined}>
       <Sky />
-      {(mode === 'home' || flying) && !arriving && <Hero phone={isMobile} lines={river.lines} fed={river.fed} held={held} flying={flying} flight={flight} onLive={setLive} onLanded={landed} />}
+      {(mode === 'home' || flying) && !arriving && <Hero phone={isMobile} lines={orbit && !river.fed ? NO_LINES : river.lines} fed={river.fed} held={held} flying={flying} flight={flight} onLive={setLive} onLanded={landed} growing={Boolean(growingIdea)} />}
       <Core />
       {!mobileHome && <header className="emw-top">
         <span className="emw-brand" data-tour-id="emergence-about"><Orbit size={19} strokeWidth={1.5} aria-hidden />涌现探索</span>
+        {inMap && !isMobile && <div className="emw-trail-slot" ref={setTrailSlot} />}
         {growing && <span className="emw-top-run" role="status"><MapSpinner size={13} />正在写第 {Math.min(growing.expected, growing.landed + 1)} 条，<RunClock /></span>}
         {probing && <span className="emw-top-run"><MapSpinner size={13} />{probing.asking ? `正在用「${probing.asking}」追问` : '正在追问'}，<RunClock /></span>}
         <span className="emw-top-actions">
@@ -409,20 +505,26 @@ export function EmergenceWorkbench() {
           {inMap && session.canEdit && <Button variant="ghost" size="sm" data-testid="back-to-talk" onClick={() => patch({ view: 'discussion', selected: undefined })}><ArrowLeft size={15} />讨论</Button>}
           {inMap && !isMobile && <Button variant="ghost" size="sm" data-testid="revise-open" title="把加固过的、收进袋子的写成修订清单，拿回去改原文档" onClick={() => setRevising(true)}><FilePen size={15} />改回原文</Button>}
           {inMap && !isMobile && <Button variant="ghost" size="sm" data-testid="export" onClick={() => setExporting(true)}><Download size={15} />导出</Button>}
+          {galaxy}
           {newSessionButton}
           {inMap && isMobile ? <MobileMapMenu onHistory={() => setAllHistory(true)} onRevise={() => setRevising(true)} /> : historyButton}
           {!isMobile && <Button variant="ghost" size="sm" data-testid="whole-screen" aria-pressed={whole} title={whole ? '退出全屏（Esc）' : '全屏'} onClick={toggleWhole}>{whole ? <Minimize2 size={15} /> : <Maximize2 size={15} />}{whole ? '退出全屏' : '全屏'}</Button>}
         </span>
       </header>}
 
-      {mode === 'home' && <div className="emw-home" onScroll={e => slide(e.currentTarget.scrollTop)}>
+      {(mode === 'home' || (growingIdea && flying)) && <div className="emw-home" onScroll={e => slide(e.currentTarget.scrollTop)}>
         {mobileHome && newSessionButton}
         {opening === 'missing' && (missingId ? <ReadAgain text={missingReason} onRetry={() => void open(missingId)} /> : <p className="emw-error" role="alert">{missingReason}</p>)}
         <section className="emw-hero">
-          <div><h1 data-tour-id="emergence-hero-title"><span>一念起，</span><span>万象生。</span></h1><Composer studio={false} onLaunch={() => void go()} /></div>
+          <div><Inscription /><Composer {...composer} studio={false} leaving={growingIdea?.prompt} onLaunch={() => void go()} /></div>
         </section>
-        <section className="emw-recent" aria-label="最近涌现" data-tour-id="emergence-tree-list">
-          {mobileHome ? <div className="emw-recent-heading"><h2>最近涌现</h2>{historyButton}</div> : <h2>最近涌现</h2>}
+        {orbit && <OrbitHistory items={past} highlight={highlight} mark={mark} stops={stops} onPick={pickHistory} disabled={!!trip || held} />}
+        <section className="emw-recent" aria-label="最近涌现" data-tour-id="emergence-tree-list" data-orbit={past.findIndex(row => row.id === highlight) + 1}
+          onPointerOver={e => { if (e.pointerType !== 'touch') markCard(e.target); }} onPointerLeave={() => mark(undefined)}
+          onFocus={e => markCard(e.target)} onBlur={() => mark(undefined)}>
+          <div className="emw-recent-heading"><h2>最近涌现</h2>{mobileHome && <>{galaxy}{historyButton}</>}
+            {resume && !historyError && <ResumeStop stop={resume} onOpen={() => pickHistory(resume.tree)} />}
+          </div>
           {historyError ? <ReadAgain text={historyError} onRetry={() => void loadHistory()} /> : !history ? <MapSectionLoader text="正在读取" /> : past.length ? <RecentCanvasHistory key={canvasPreviews.userId} cache={canvasPreviews.cache} items={past} onOpen={pickHistory} onRemove={item => void drop(item)} /> : <p>做过的涌现会出现在这里。</p>}
         </section>
       </div>}
@@ -432,20 +534,21 @@ export function EmergenceWorkbench() {
         <div className="emw-talk-main">
           <div className="emw-log" ref={log} role="log" aria-label="讨论记录">
             {session.messages.map(m => m.role === 'user' ? <p key={m.id} className="emw-user">{m.text}</p> : (
-              <article key={m.id} className="emw-assistant" data-testid="answer"><AnswerPoints session={session} text={m.text} refs={m.refs} /></article>))}
+              <article key={m.id} className="emw-assistant" data-testid="answer"><DiscussionAnswer session={session} message={m} busy={busy} /></article>))}
             <Answering session={session} />
             {session.directions.length > 0 && <ResultCard />}
           </div>
-          <Composer studio onLaunch={() => void launch()} />
+          <Composer {...composer} studio onLaunch={() => void launch()} />
         </div>
         {reading && <SourceReader />}
       </div>)}
 
-      {mode === 'gather' && <GatherStage key={session.id} session={session} onPhase={onPhase} lines={from.home || session.materials.every(m => m.kind === 'system') ? river.lines : []} flight={flight} />}
+      {growingIdea ? <GrowingTree key={session.id} session={session} idea={growingIdea} still={!flying} phone={isMobile} flight={flight} onPrepare={setPrepareTree} />
+        : mode === 'gather' && <GatherStage key={session.id} session={session} onPhase={onPhase} lines={from.home || session.materials.every(m => m.kind === 'system') ? river.lines : []} flight={flight} />}
 
-      {mode === 'map' && <div key={userId} className="emw-canvas" data-detail={!isMobile && picked && !reading ? '' : undefined}>
+      {inMap && <div key={userId} className="emw-canvas" data-detail={!isMobile && picked && !reading ? '' : undefined}>
         {!isMobile && session.canEdit && <LensRail />}
-        {isMobile ? (!picked && !rooted && <DirectionList session={session} onScroll={slide} onPick={openItem} />) : <DirectionMap session={session} narrow={Boolean(picked || rooted || reading)} />}
+        {isMobile ? (!picked && !rooted && <DirectionList session={session} onScroll={slide} onPick={openItem} />) : <DirectionMap session={session} trailSlot={trailSlot} preparing={!!growingIdea} arriving={!!trip} narrow={Boolean(picked || rooted || reading)} />}
         {reading ? <SourceReader /> : null}
         {/* 手机上方向占一整屏，能做成什么排在最上面一行 */}
         {rooted && <aside className="emw-side" aria-label="参考的原文" hidden={Boolean(reading) && !isMobile}><OriginPanel onClose={() => patch({ selected: undefined })} /></aside>}
@@ -456,6 +559,7 @@ export function EmergenceWorkbench() {
       {exporting && <ExportDialog onClose={() => setExporting(false)} />}
       {revising && <ReviseDialog onClose={() => setRevising(false)} />}
       {allHistory && <HistoryDialog current={session.id} onOpen={pickHistory} onRemove={drop} onClose={() => setAllHistory(false)} />}
+      {trip && <ReturnToTree trip={trip} onEnd={finishTrip} />}
     </main>
   );
 }

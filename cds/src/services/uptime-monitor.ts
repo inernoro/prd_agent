@@ -42,6 +42,7 @@ import { isPreviewInstance } from './preview-instance.js';
 import { isSelfCheckEndpoint, SELF_PROJECT_ID } from './self-monitoring-bootstrap.js';
 import http from 'node:http';
 import path from 'node:path';
+import { compactPausedHistory, samplesInWindow, historyBuffers } from './uptime-paused-history.js';
 import { historyFileMatches, writeUptimeHistory } from './uptime-history-write.js';
 import type { BranchEntry, MonitorObservation, Project, ReleaseRun, ReleaseTarget, UptimeCustomMonitor } from '../types.js';
 import { normalizeReleaseEnvironment, type ReleaseEnvironment } from './release-environment.js';
@@ -857,7 +858,7 @@ export const defaultUserViewProbe: UserViewProbeFn = async (url, timeoutMs) => {
       redirect: 'manual',
       cache: 'no-store',
       signal: ctrl.signal,
-      headers: { 'user-agent': 'cds-uptime-monitor', ...probeRequestHeaders(), accept: 'text/html,*/*;q=0.8' },
+      headers: { 'user-agent': 'cds-uptime-monitor', ...probeRequestHeaders(), 'x-purpose': 'preview', accept: 'text/html,*/*;q=0.8' },
     });
     await res.body?.cancel().catch(() => undefined);
     const code = res.status;
@@ -1302,6 +1303,7 @@ function* historyRecords(input: string | Buffer, maxSamples: number): Generator<
     record.daily = Array.isArray(record.daily) ? record.daily.slice(-MAX_DAILY_ROLLUPS) : [];
     record.incidents = Array.isArray(record.incidents) ? record.incidents.slice(-MAX_INCIDENTS_PER_TARGET) : [];
     if (!record.source) record.source = probeSourceOfId(record.id);
+    compactPausedHistory(record, Date.now() - DAY_MS);
     yield [record.id, record];
   }
 }
@@ -2331,7 +2333,8 @@ export class UptimeMonitorService {
 
     for (const record of [...this.records.values()].sort(compareTargetsForDisplay)) {
       const measured = this.isMeasured(record);
-      const a24 = availabilityOverRange(record, dayMs, now);
+      const samples = samplesInWindow(record, now - dayMs);
+      const a24 = availabilityOverRange({ samples, daily: record.daily }, dayMs, now);
       const a7 = availabilityOverRange(record, 7 * dayMs, now);
       const open = record.incidents.find((i) => i.endedAt === null) || null;
       const lastClosed = [...record.incidents].reverse().find((i) => i.endedAt !== null) || null;
@@ -2361,7 +2364,7 @@ export class UptimeMonitorService {
         availability7d: a7.ratio,
         avgLatencyMs24h: a24.avgLatencyMs,
         sampleCount24h: a24.upCount + a24.downCount,
-        buckets: bucketizeSamples(record.samples, now - dayMs, now, barSegments),
+        buckets: bucketizeSamples(samples, now - dayMs, now, barSegments),
         openIncidentSince: open ? open.startedAt : null,
         statusSince,
         incidentCount: record.incidents.length,
@@ -2618,7 +2621,7 @@ export class UptimeMonitorService {
     this.persistTask = Promise.resolve().then(async () => {
       while (this.persistDirty) {
         this.persistDirty = false;
-        this.savedHistory = await writeUptimeHistory(this.deps.config.storePath, this.now(), [...this.records.values()]);
+        this.savedHistory = await writeUptimeHistory(this.deps.config.storePath, this.now(), [...this.records.values()], historyBuffers);
       }
     }).catch(err => {
       this.persistDirty = true;

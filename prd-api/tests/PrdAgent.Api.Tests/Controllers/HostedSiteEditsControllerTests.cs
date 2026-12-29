@@ -447,6 +447,7 @@ public sealed class HostedSiteEditsControllerTests
         Assert.DoesNotContain("不得返回的权威正文", payload.ToString(), StringComparison.Ordinal);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task CreateRun_ShouldRejectSerializedRemotePackageOverOneMegabyteBeforeQueueing()
     {
@@ -969,6 +970,7 @@ public sealed class HostedSiteEditsControllerTests
         Assert.Contains("revision-draft", stream, StringComparison.Ordinal);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task ListRevisions_ShouldReadMarkdownWrapperBaselineAndExposeRollbackTargetSeparatelyFromParentRevision()
     {
@@ -1425,7 +1427,7 @@ public sealed class HostedSiteEditsControllerTests
         var revisions = new Mock<IHostedSiteRevisionService>(MockBehavior.Strict);
         var parent = new HostedSiteRevision { Id = "published", KnowledgeEntryIds = ["private-doc"] };
         revisions.Setup(x => x.EnsureCurrentSnapshotAsync("site", "owner", entry, CancellationToken.None)).ReturnsAsync(parent);
-        revisions.Setup(x => x.CreateDraftAsync("site", "owner", "<p>after</p>", "微替换", "text-change",
+        revisions.Setup(x => x.CreateDraftAsync("site", "owner", "<p>after</p>", "AI 改写", "text-change",
             It.IsAny<string>(), parent.Id, parent.KnowledgeEntryIds, version, CancellationToken.None,
             new TextChangeDetail(3, 0, "before", "after", false)))
             .ReturnsAsync(new HostedSiteRevision { Id = "draft-to-inspect" });
@@ -1460,7 +1462,7 @@ public sealed class HostedSiteEditsControllerTests
         revisions.Setup(x => x.GetAsync("site", "old", "owner", CancellationToken.None))
             .ReturnsAsync(new HostedSiteRevision { Html = original, PublishedContentVersion = prior });
         var draft = new HostedSiteRevision { Id = "undo", Runtime = "text-change-undo" };
-        revisions.Setup(x => x.CreateDraftAsync("site", "owner", original, "撤回微替换", "text-change-undo",
+        revisions.Setup(x => x.CreateDraftAsync("site", "owner", original, "撤回 AI 改写", "text-change-undo",
             It.IsAny<string>(), latest.Id, latest.KnowledgeEntryIds, version, CancellationToken.None, null)).ReturnsAsync(draft);
         revisions.Setup(x => x.PublishAsync("site", "undo", "owner", CancellationToken.None))
             .ReturnsAsync(new HostedSiteRevisionMutationResult(draft, site, true));

@@ -157,6 +157,30 @@ describe('human project grants through the production server', () => {
     vi.unstubAllEnvs();
   });
 
+  it('applies site-wide access to a stored administrator without replacing grants, including after revocation', async () => {
+    await grant(['project-a']);
+    const visible = async (session: string) => (await call('GET', '/api/projects?view=grant-picker', session))
+      .body.projects.map((p: { id: string }) => p.id).sort();
+    expect(await visible(member)).toEqual(['project-a']);
+    const grants = structuredClone(state.getProjectGrants());
+    await store.setUserAdministrator(memberId, true);
+    const project = state.getProject('project-a')!;
+    state.addProject({ ...project, id: 'later', name: 'later', slug: 'later' });
+    expect(await visible(member)).toEqual(await visible(owner));
+    expect(await visible(member)).toEqual(expect.arrayContaining(['project-a', 'project-b', 'later']));
+    expect((await call('GET', '/api/cds-system/operator/requests?view=inbox', member)).status).toBe(200);
+    const action = await call('POST', '/api/auth/account-actions', owner, {
+      action: 'revoke-admin', targetId: memberId, reason: 'Restore the original member permissions',
+    });
+    expect(action.status).toBe(201);
+    const done = await call('POST', `/api/auth/account-actions/${action.body.request.id}/confirm`, owner, { targetName: 'guest' });
+    expect(done.status).toBe(200);
+    expect((await call('GET', '/api/cds-system/operator/requests?view=inbox', member)).status).toBe(401);
+    const resumed = await call('POST', '/api/auth/login', '', { username: 'guest', password: 'test-guest-password' });
+    expect(await visible(resumed.cookie)).toEqual(['project-a']);
+    expect(state.getProjectGrants()).toEqual(grants);
+  });
+
   it('persists an independent future policy, retaining existing grants and respecting explicit exclusions', async () => {
     const route = `/api/auth/users/${memberId}/projects`;
     const select = (projectIds: string[], includeFutureProjects: boolean, knownProjectIds?: string[]) =>
@@ -1051,7 +1075,7 @@ describe('human project grants through the production server', () => {
           expect(text).toContain('部署调度进度');
           expect(text).not.toContain('fake-remote-map-secret');
           expect(text).not.toContain('fake-remote-chunk-secret');
-          expect(text).toContain('原始输出仅系统所有者可查看');
+          expect(text).toContain('原始输出仅系统管理员可查看');
         } else {
           expect(text).toContain(executorAddress);
           expect(text).toContain('fake-remote-map-secret');
@@ -1599,7 +1623,10 @@ describe('human project grants through the production server', () => {
     expect((await call('PUT', `/api/auth/users/${memberId}/projects`, member, { projectIds: ['project-a'] })).status).toBe(403);
     expect((await call('GET', '/api/auth/users/not-a-user/projects')).status).toBe(404);
     const elevated = await call('POST', '/api/auth/users', owner, { username: 'other-owner', password: 'owner-password', isSystemOwner: true });
-    expect((await call('PUT', `/api/auth/users/${elevated.body.user.id}/projects`, owner, { projectIds: [] })).status).toBe(400);
+    expect(elevated.body.user).toMatchObject({ role: 'admin', isSystemOwner: true });
+    expect(await store.findUserById(elevated.body.user.id)).toMatchObject({ isSystemOwner: false, isAdministrator: true });
+    const initial = await store.createLocalUser({ username: 'bootstrap', passwordHash: 'unused', passwordSalt: 'unused', isSystemOwner: true });
+    expect((await call('PUT', `/api/auth/users/${initial.id}/projects`, owner, { projectIds: [] })).status).toBe(400);
     await grant(['project-a']);
     await setMemberStatus('disabled');
     expect((await call('GET', '/api/projects', member)).status).toBe(401);
@@ -2219,6 +2246,7 @@ describe('human project grants through the production server', () => {
     expect((await credentialCall('GET', project + '/planning/capabilities', rwKey)).status).toBe(403);
     expect((await credentialCall('GET', project + '/design', rwKey)).status).toBe(403);
 
+    expect((await credentialCall('GET', '/api/cds-system/operator/requests?view=inbox', adminKey)).status).toBe(403);
     const listed = await credentialCall('GET', keys, adminKey);
     expect(listed.status).toBe(200);
     expect(listed.body.canIssueRestrictedPermissions).toBe(false);
@@ -2382,10 +2410,50 @@ describe('human project grants through the production server', () => {
       source: { type: 'manual', ref: 'fixture-read-role-1' },
     };
     expect((await credentialCall('POST', scope + '/commands', key, command)).status).toBe(403);
+    expect((await credentialCall('POST', scope + '/decision-confirmations', key,
+      { proposalId: 'PRO-example', expectedVersion: 1 })).status).toBe(403);
     expect((await credentialCall('GET', '/api/projects/project-b/planning/debts', key)).status).toBe(403);
     expect((await credentialCall('GET', '/api/projects/project-a/design', key)).status).toBe(403);
     expect((await credentialCall('POST', keys, key, { label: 'Must not mint a wider key' })).status).toBe(403);
     expect((await call('GET', scope + '/debts')).body.items).toEqual([]);
+  });
+
+  it.each(['owner', 'member'])('keeps link issuance and readback on the project credential and confirmation on the %s session', async role => {
+    const scope = '/api/projects/project-a/planning';
+    const links = scope + '/decision-confirmations';
+    const issued = await call('POST', '/api/projects/project-a/agent-keys', owner, { label: 'Link proposer', planningAccess: 'propose' });
+    const key = issued.body.plaintext;
+    const proposal = await credentialCall('POST', scope + '/commands', key, { type: 'proposal.submit', kind: 'decision',
+      requestId: 'member-confirms-export', source: { type: 'manual', ref: 'export-result' }, draft: { title: '导出后再通知' } });
+    const proposalId = proposal.body.result.id;
+    const target = { proposalId, expectedVersion: 1 };
+    const link = await credentialCall('POST', links, key, target);
+    expect(link.status).toBe(201);
+    expect((await credentialCall('POST', '/api/projects/project-b/planning/decision-confirmations', key, target)).status).toBe(403);
+    const proof = { proposalId, ticket: link.body.ticket };
+    const session = role === 'member' ? member : owner;
+    if (role === 'member') {
+      expect((await call('POST', links + '/review', session, proof)).status).toBe(404);
+      expect((await grant(['project-a'])).status).toBe(200);
+      expect((await call('POST', links, session, target)).status).toBe(404);
+    }
+    const review = await call('POST', links + '/review', session, proof);
+    expect(review.status).toBe(200);
+    const click = { ...proof, memberId: review.body.member.id };
+    expect((await credentialCall('POST', links + '/confirm', key, click)).status).toBe(403);
+    const poll = links + '/' + proposalId + '?requestId=' + link.body.requestId;
+    if (role === 'member') {
+      expect(click.memberId).toBe(memberId);
+      expect((await call('GET', poll, session)).status).toBe(404);
+      expect((await grant(['project-b'])).status).toBe(200);
+      expect((await call('POST', links + '/confirm', session, click)).status).toBe(404);
+      expect((await grant(['project-a'])).status).toBe(200);
+    }
+    expect((await credentialCall('GET', poll, key)).body.status).toBe('pending');
+    const confirmed = await call('POST', links + '/confirm', session, click);
+    expect(confirmed.status).toBe(200);
+    expect(confirmed.body).toMatchObject({ status: 'confirmed', decisionId: expect.any(String) });
+    expect((await credentialCall('GET', poll, key)).body).toEqual(confirmed.body);
   });
 
   it('lets a planning proposer open a proposal without recording or confirming debt', async () => {

@@ -195,7 +195,7 @@ export async function inspectDeploymentArtifacts(
     let active = grants.get(image);
     if (!active) {
       active = authorizeRegistryImage(shell, options.registryStore, options.projectId, image,
-        { beforeStart: checkInspection, timeout: options.remainingMs?.() }, options.registryRunId);
+        { beforeStart: checkInspection, timeout: options.remainingMs?.() }, options.registryRunId, measurement);
       grants.set(image, active);
     }
     return active;
@@ -247,7 +247,13 @@ export async function inspectDeploymentArtifacts(
   }
   type Inspection = (PullFailure & { absent?: boolean }) | { image: string; revision: string; platform: string; pendingLocal?: boolean };
   const inspections = new Map<string, Promise<Inspection>>();
-  const inspect = (image: string, needsPull: boolean, exactTarget = false, allowPendingFallback = false, registryHint = false): Promise<Inspection> => {
+  // Bound optional registry reads across all services. Stop on the first
+  // inconclusive lookup. A later, required use of the same tag must still pull.
+  let aliasLookups = 6;
+  const missingAliases = new Set<string>();
+  const inspect = (image: string, needsPull: boolean, exactTarget = false, fallback: 'none' | 'alias' | 'fallback' | 'digest' = 'none'): Promise<Inspection> => {
+    const allowPendingFallback = fallback === 'alias' || fallback === 'fallback';
+    const registryHint = fallback === 'digest';
     const key = JSON.stringify([image, needsPull, exactTarget, allowPendingFallback, registryHint]);
     const cached = inspections.get(key); if (cached) return cached;
     const promise = (async (): Promise<Inspection> => {
@@ -261,6 +267,21 @@ export async function inspectDeploymentArtifacts(
         return { reason: 'verification-unavailable' };
       }
       checkInspection();
+      if (fallback === 'alias' && auth === undefined && cache && options.projectId && options.remainingMs) {
+        if (!missingAliases.has(image) && aliasLookups > 0 && options.remainingMs() >= 12_000) {
+          aliasLookups--;
+          const projectId = options.projectId;
+          const missing = await time('inspect', () => cache.optionalAliasMissing(image, projectId, checkInspection))
+            .catch(() => undefined);
+          checkInspection();
+          if (missing) missingAliases.add(image);
+          else if (missing === undefined) aliasLookups = 0;
+        }
+        if (missingAliases.has(image)) {
+          inspections.delete(key);
+          return { reason: 'missing' };
+        }
+      }
       let pin: { token: string } | undefined;
       let confirmedImage = needsPull && (exactTarget || !allowPendingFallback && options.replayImages?.has(image))
         ? reused.get(image) : undefined;
@@ -440,7 +461,13 @@ export async function inspectDeploymentArtifacts(
       for (const [index, selectedImage] of allowed.entries()) {
         if (index && !allowFallback) break;
         const exactTarget = !index && primaryNeedsTarget(profile, primary);
-        const result = await inspect(selectedImage, index > 0 || !profile.localArtifact, exactTarget, index > 0);
+        // Only after the exact SHA is missing, and only if another configured
+        // same-repository candidate remains. Never fast-forward the last tag.
+        const optionalAlias = index === 1 && allowed.length > 2 && !profile.localArtifact && !prior
+          && !options.retry && !options.conflictProfileId && !options.replayImages?.size
+          && !!scope && !!options.isComponentUnchangedSince && primary === imageRepositoryOf(primary) + ':sha-' + target;
+        const result = await inspect(selectedImage, index > 0 || !profile.localArtifact, exactTarget,
+          optionalAlias ? 'alias' : index ? 'fallback' : 'none');
         assertCurrent();
         if ('reason' in result) {
           // An optional alias cannot establish why the required primary is unavailable.
@@ -466,7 +493,7 @@ export async function inspectDeploymentArtifacts(
           if (fixed && fixed !== result.image && imageRepositoryOf(fixed) === imageRepositoryOf(selectedImage)
             && /^.+@sha256:[a-f0-9]{64}$/.test(fixed)) {
             measurement?.signal('registry-digest-rechecked');
-            const live = await inspect(fixed, true, false, false, true);
+            const live = await inspect(fixed, true, false, 'digest');
             checkInspection();
             if ('reason' in live) {
               if (live.reason !== 'missing' && live.reason !== 'access-denied') {

@@ -1,3 +1,4 @@
+import { retirementDigest } from '../../src/services/branch-retirement.js';
 import { webhookCleanupRevision } from '../../src/services/webhook-branch-cleanup.js';
 import { ObservationExecutionError, OperationSlotsBusyError } from '../../src/services/isolated-shell-executor.js';
 import {unitBindMountInspector} from '../helpers/storage-bind-fixture.js';
@@ -39,7 +40,7 @@ import type { ServerEventLogSink, ServerEventRecord } from '../../src/services/s
 
 import { ShellExecutor, MockShellExecutor } from '../../src/services/shell-executor.js';
 import { IsolatedShellExecutor } from '../../src/services/isolated-shell-executor.js';
-import type { BranchEntry, CdsConfig, ExecOptions } from '../../src/types.js';
+import type { BranchEntry, CdsConfig, ExecOptions, ServiceState } from '../../src/types.js';
 import { computePreviewSlug } from '../../src/services/preview-slug.js';
 import { namedServiceLabel } from '../../src/services/preview-entrypoints.js';
 
@@ -1411,6 +1412,137 @@ describe('Branch Routes', () => {
    * 并且开关缺省关闭时老项目零变化（predicate-and-wiring-discipline 形状 2：删掉接线必须变红）。
    * 测试中间件把 X-Test-Key 盖成 cdsProjectKey，等价于机器凭据；不带 key 就是真人 cookie 路径。
    */
+  describe('MAP GitHub 极速版锁', () => {
+    const projectId = 'prd-agent';
+    const id = 'api-prd-agent';
+    const repo = 'ghcr.io/inernoro/prd_agent/prdagent-server';
+    const dockerImage = repo + ':sha-${CDS_COMMIT_SHA}';
+    const sha = 'a'.repeat(40);
+    const digest = '@sha256:' + 'b'.repeat(64);
+    const now = '2026-12-28T00:00:00.000Z';
+    function seed() {
+      stateService.addProject({id:projectId, slug:projectId, name:'MAP', kind:'git', createdAt:now, updatedAt:now,
+        githubRepoFullName:'inernoro/prd_agent', agentPrebuiltOnly:false, defaultDeployModes:{[id]:'express'}});
+      stateService.addBuildProfile({id, projectId, name:'api',dockerImage:'node:20', workDir:'.', containerPort:5000,
+        command:'pnpm build', activeDeployMode:'express', deployModes:{
+          express:{label:'极速版',dockerImage,prebuilt:true,fallbackImage:[repo+':branch-main']},
+          static:{label:'发布版',command:'pnpm build'},
+        }});
+      stateService.addBranch({id:'map-1',projectId,branch:'feat/map',worktreePath:path.join(tmpDir,'map-1'),
+        githubCommitSha:sha,services:{},status:'idle',createdAt:now});
+      return stateService.getBranch('map-1')!;
+    }
+
+    it.each(['dev', 'static', ''])('加载旧项目默认值 %j 后，创建、导入和 webhook 都读取极速版', async old => {
+      seed();
+      stateService.getProject(projectId)!.defaultDeployModes = {[id]:old, removed:'static'};
+      stateService.save();
+      await flushAllJsonStateStores();
+      stateService.load();
+      expect(stateService.getProject(projectId)?.defaultDeployModes).toEqual({[id]:'express'});
+      const result = await request(server, 'POST', '/api/branches?project=prd-agent', {
+        branch:'feature/test-express', projectId, autoDeploy:false,
+      });
+      expect(result.status).toBeLessThan(300);
+      const created = stateService.getAllBranches().find(b=>b.branch==='feature/test-express');
+      expect(created?.profileOverrides?.[id]?.activeDeployMode).toBe('express');
+    });
+
+    it('额外服务只允许本组件的完整 GitHub 模板，环境更新保留镜像约束', async () => {
+      seed();
+      const url = '/api/branches/map-1/extra-services';
+      const worker = {id:'worker-prd-agent',name:'worker',containerPort:8040,prebuiltImage:true,
+        dockerImage:dockerImage.replace('prdagent-server','prdagent-worker')};
+      for (const bad of [dockerImage,worker.dockerImage + '-other',worker.dockerImage.replace('CDS_COMMIT_SHA','OTHER')]) {
+        expect((await request(server,'PUT',url,{extraProfiles:[{...worker,dockerImage:bad}]})).status).toBe(400);
+      }
+      for (const env of [{}, {MODE:'fast'}]) {
+        expect((await request(server,'PUT',url,{extraProfiles:[{...worker,env}]})).status).toBe(200);
+      }
+      expect(stateService.getBranch('map-1')?.extraProfiles?.[0]).toMatchObject({
+        activeDeployMode:'express', env:{MODE:'fast'},deployModes:{express:{dockerImage:worker.dockerImage,prebuilt:true}},
+      });
+    });
+
+    it.each(['static', '', ' express '])('人、内部调用都不能写入分支模式 %j', async activeDeployMode => {
+      const b = seed();
+      const res = await request(server, 'PUT', '/api/branches/map-1/profile-overrides/' + id, {activeDeployMode});
+      expect(res.status).toBe(409);
+      expect(res.body).toMatchObject({error:'github_express_required',requiredMode:'express'});
+      expect(b.profileOverrides?.[id]).toBeUndefined();
+      expect(() => stateService.setBranchProfileOverride(b.id, id, {activeDeployMode})).toThrow(/GitHub 极速版/);
+    });
+    it('禁改默认、伪造镜像、项目换绑和混合导入，不影响普通环境变量', async () => {
+      const b = seed();
+      expect((await request(server, 'PUT', '/api/build-profiles/' + id + '/deploy-mode', {mode:'static'})).status).toBe(409);
+      const raw = stateService.getBuildProfile(id)!;
+      for (const invalid of [
+        {activeDeployMode:'dev'}, {deployModes:{express:{label:'极速版',prebuilt:true,dockerImage:'node:20'}}},
+        {deployModes:{express:{label:'极速版',prebuilt:true,dockerImage,command:'npm run build'}}},
+        {deployModes:{express:{label:'极速版',prebuilt:true,dockerImage,fallbackImage:['evil.invalid/a:main']}}},
+        {localArtifact:true}, {entrypoint:'/bin/sh'}, {projectId:'other'},
+      ]) {
+        expect(() => stateService.updateBuildProfile(id, invalid)).toThrow(/GitHub 极速版/);
+        expect(() => stateService.assertBuildProfileBatchStorageAllowed([{...raw,...invalid}])).toThrow(/GitHub 极速版/);
+      }
+      expect(() => stateService.updateProject(projectId,{githubRepoFullName:'example/other'})).toThrow(/GitHub 极速版/);
+      expect(() => stateService.updateProject(projectId,{defaultDeployModes:{}})).toThrow(/GitHub 极速版/);
+      expect(() => stateService.setBranchExtraProfiles(b.id,[{...raw,id:'other',activeDeployMode:'static'}])).toThrow(/GitHub 极速版/);
+      stateService.setBranchProfileOverride(b.id, id, {env:{FEATURE:'ok'}});
+      expect(resolveEffectiveProfile(raw,b)).toMatchObject({env:{FEATURE:'ok'},prebuiltImage:true,command:''});
+    });
+    it('Compose 新服务只声明 express 模式时，预检、预览与正式写入统一选择它且不修改输入',async () => {
+      const b=seed();
+      const {parseCdsCompose}=await import('../../src/services/compose-parser.js');
+      const parsed=parseCdsCompose([
+        'x-cds-deploy-modes:', '  worker:', '    express:', '      prebuilt: true',
+        '      image: "ghcr.io/inernoro/prd_agent/prdagent-worker:sha-${CDS_COMMIT_SHA}"',
+        'services:', '  worker:', '    image: node:20', '    ports: ["3000"]', '    volumes: [".:/repo"]', '    command: pnpm build',
+      ].join('\n'))!;
+      expect(parsed.buildProfiles).toHaveLength(1);
+      const incoming: import('../../src/types.js').BuildProfile={...parsed.buildProfiles[0],id:'worker-prd-agent',projectId};
+      expect(incoming.activeDeployMode).toBeUndefined();
+      stateService.assertBuildProfileBatchStorageAllowed([incoming]);
+      expect(stateService.previewImportedProfilesForProject(projectId,[incoming]).find(p=>p.id===incoming.id)?.activeDeployMode).toBe('express');
+      stateService.addBuildProfile(incoming);
+      expect(incoming.activeDeployMode).toBeUndefined();
+      const saved=stateService.getBuildProfile(incoming.id)!;
+      expect(saved.activeDeployMode).toBe('express');
+      expect(resolveEffectiveProfile(saved,b)).toMatchObject({command:'',prebuiltImage:true,
+        dockerImage:'ghcr.io/inernoro/prd_agent/prdagent-worker:sha-'+sha});
+      expect(()=>stateService.updateBuildProfile(incoming.id,{activeDeployMode:''})).toThrow(/GitHub 极速版/);
+    });
+    it('旧回执必须属于同一服务并含固定摘要，停机不误报源码或正在运行', async () => {
+      const b = seed();
+      b.status = 'running';
+      b.services[id] = {profileId:id,hostPort:23123,containerName:'cds-test',status:'running',
+        deployedMode:'',deployedImage:repo+':sha-'+sha+digest};
+      const runtime = async () => {
+        const response = await request(server, 'GET', '/api/branches?project=prd-agent&fresh=1');
+        return (response.body as any).branches.find((item:any)=>item.id===b.id).deployRuntime;
+      };
+      expect(await runtime()).toMatchObject({githubExpressLocked:true,runningProfiles:1,kind:'release',pendingPublish:false});
+      expect(b.services[id].deployedMode).toBe('');
+      b.services[id].deployedImage = repo + '-other:sha-' + sha + digest;
+      expect((await runtime()).pendingPublish).toBe(true);
+      b.services[id].status = 'stopped';
+      expect(await runtime()).toMatchObject({kind:'inactive',runningProfiles:0,sourceProfiles:0,releaseProfiles:0,label:'未运行',pendingPublish:true});
+    });
+    it('历史部署及单服务不在宿主构建，阻断发生在申请构建槽和执行命令之前', async () => {
+      const b = seed();
+      const service = new ContainerService(mock,config,{getDockerNetwork:()=>undefined,
+        isGithubExpressLocked:pid=>pid===projectId},undefined,undefined,undefined,unitBindMountInspector);
+      const p = resolveEffectiveProfile(stateService.getBuildProfile(id)!,b);
+      const local = {...p,activeDeployMode:'static',prebuiltImage:false};
+      await expect(service.preflightDeploymentStorage(b,[local])).rejects.toThrow(/GitHub 极速版/);
+      await expect(service.preflightProfileStorage(b,{...p,dockerImage:'node:20'})).rejects.toThrow(/GitHub 极速版/);
+      b.profileOverrides = {[id]:{activeDeployMode:'static'}}; // 模拟上线前的持久化任务
+      const resp = await request(server,'POST','/api/branches/map-1/deploy',{});
+      expect(resp.status).toBe(409);
+      expect(resp.body).toMatchObject({error:'github_express_required'});
+    });
+  });
+
   describe('Agent 极速版门禁 agentPrebuiltOnly', () => {
     function seedGateProject(agentPrebuiltOnly: boolean): void {
       const now = new Date().toISOString();
@@ -1921,6 +2053,66 @@ describe('Branch Routes', () => {
       stateService.setBranchSubdomainAliases('outside', []);
       stateService.setBranchCustomDomains('outside', []);
       expect(await read()).toEqual(first);
+    });
+
+    it('归档行按需精简，筛选与数据库目录不缺项，原卡片、详情和快照相互隔离', async () => {
+      seedProject('proj-a', 'a');
+      seedProfiles('proj-a');
+      seedRunningBranch('active', 'proj-a', 'main', ['web']);
+      seedRunningBranch('old', 'proj-a', 'archive', ['web']);
+      const archived = stateService.getBranch('old')!;
+      archived.archive = { archivedAt: '2026-01-02T10:00:00Z', retireAt: '2099-01-01T00:00:00Z', reason: 'manual', actor: 'user' };
+      archived.status = 'idle';
+      archived.tags = ['red'];
+      archived.isFavorite = true;
+      archived.githubPrNumber = 781;
+      archived.retirementNeedsDeploy = true;
+      archived.extraProfiles = [{ id: 'test-notify', projectId: 'proj-a', name: '旧服务', dockerImage: 'redis', workDir: '.', containerPort: 6379, pathPrefixes: [] }];
+      archived.retiredExtraCount = 1;
+      archived.retiredExtraDigest = retirementDigest(['test-notify']);
+      archived.retirementSnapshotDigest = 'a'.repeat(64);
+      archived.services.web.status = 'stopped';
+      archived.services.web.containerId = 'c'.repeat(64);
+      stateService.addInfraService({ id: 'mongo', projectId: 'proj-a', name: 'DB', dockerImage: 'mongo:8', containerName: 'mongo-a',
+        hostPort: 13570, containerPort: 27017, status: 'running', env: { EXAMPLE: 'ARCHIVE_CONFIG' }, volumes: [], createdAt: new Date().toISOString() });
+      const base = '/api/branches?project=proj-a&live=false&view=cards';
+      const read = (suffix: string, headers = {}) => request(server, 'GET', base + suffix, undefined, headers);
+      const query = '&archives=rows';
+      const [compact, cards] = await Promise.all([read(query), read('')]);
+      const rows = (response: typeof cards) => (response.body as any).branches;
+      const snapshot = compact.headers['x-cds-cards-snapshot'];
+      expect(snapshot).toMatch(/^[a-f0-9]{64}$/);
+      const conditional = { 'X-CDS-If-Cards-Snapshot': String(snapshot) };
+      expect(rows(compact).map((b: any) => b.id)).toEqual(['old', 'active']);
+      expect(rows(compact)[1]).toEqual(rows(cards)[1]);
+      const row = rows(compact)[0];
+      expect(row).toMatchObject({ archive: archived.archive, id: 'old', branch: 'archive', projectId: 'proj-a', tags: ['red'],
+        githubPrNumber: 781, isFavorite: true, retirementNeedsDeploy: true, retirementSnapshotPreserved: true, retiredExtraProfileIds: ['test-notify'],
+        services: { web: { status: 'stopped', profileId: 'web', hostPort: 18100, containerName: 'web-container' } } });
+      expect(row.resources).toEqual(rows(cards)[0].resources.filter((r: any) => r.source === 'infra'));
+      expect(row.resources).toEqual([expect.objectContaining({ id: 'infra:mongo', kind: 'database' })]);
+      expect(row.services.web).not.toHaveProperty('containerId');
+      expect(row).not.toHaveProperty('worktreePath');
+      expect(JSON.stringify(compact.body)).not.toContain('ARCHIVE_CONFIG');
+      expect((await read(query, conditional)).body).toEqual({ unchanged: true, cardsSnapshot: snapshot });
+      expect((await read('', conditional)).body).toEqual(cards.body);
+      expect(rows(cards)[0].services.web.containerId).toBe('c'.repeat(64));
+      expect(rows(await read(query + '&branch=old'))[0]).toEqual(rows(cards)[0]);
+      const scoped = await read(query, { 'X-Test-Key': 'A', ...conditional });
+      expect(scoped.headers['x-cds-cards-snapshot']).toBeUndefined();
+      expect((scoped.body as any).capacity).toBeUndefined();
+      expect(rows(scoped)[0].services.web).not.toHaveProperty('containerId');
+      expect((await read(query, { 'X-Test-Key': 'B' })).status).toBe(403);
+      const widget = await read(query, { 'X-Test-Resolved-Source': 'proj-a', ...conditional });
+      expect(widget.headers['x-cds-cards-snapshot']).toBeUndefined();
+      expect(rows(widget)[0]).toEqual(row);
+      expect(stateService.getBranch('old')!.services.web.containerId).toBe('c'.repeat(64));
+
+      archived.services.web.status = 'running';
+      const changed = await read(query + '&fresh=1', conditional);
+      expect(rows(changed)[0].services.web.containerId).toBe('c'.repeat(64));
+      expect(rows(changed)[0].resources.some((r: any) => r.source === 'app')).toBe(true);
+      expect(changed.headers['x-cds-cards-snapshot']).toBeUndefined();
     });
 
     it('卡片和完整分支并发读取时共用计算，详情仍有原始资源，项目密钥仍受限', async () => {
@@ -2579,6 +2771,388 @@ describe('Branch Routes', () => {
 
       const foreign = await request(server, 'GET', '/api/branches/branch-a/web-entry-config', undefined, { 'X-Test-Key': 'B' });
       expect(foreign.status).toBe(403);
+    });
+  });
+
+  describe('容器日志按内容归档和读取故障隔离', () => {
+    const endpoint = '/api/branches/log-watch/container-logs';
+    const seed = () => {
+      const service = (profileId: string): ServiceState => ({ profileId, containerName: 'log-' + profileId, status: 'running', hostPort: 18450 });
+      stateService.addBranch({ id: 'log-watch', projectId: 'default', branch: 'log-watch', worktreePath: path.join(tmpDir, 'log-watch'),
+        status: 'running', createdAt: new Date().toISOString(), services: { api: service('api'), web: service('web') } });
+      return stateService.getBranch('log-watch')!;
+    };
+    const read = (profileId = 'api', query = '') => request(server, 'POST', endpoint + query, { profileId });
+    const archive = () => stateService.getContainerLogArchives('log-watch');
+    it.each(['save', 'appendContainerLogArchive'] as const)('读取成功但 %s 抛错，结束响应并允许持久化重试', async op => {
+      seed();
+      const secret = 'synthetic-private-fixture';
+      const failure = Object.assign(new Error(secret), { code: 'ENOSPC' });
+      const events = vi.spyOn(serverEventLogStore, 'record');
+      vi.spyOn(stateService, op).mockImplementationOnce(() => { throw failure; });
+      const result = await Promise.race([read(), new Promise<never>((_, reject) => {
+        setTimeout(() => reject(new Error('归档发生错误后未结束请求')), 1500).unref();
+      })]);
+      expect(result.status).toBe(500);
+      expect(result.body).toMatchObject({ code: 'runtime.logs_archive_failed', requestId: expect.any(String), retryable: true });
+      expect(archive()).toHaveLength(0);
+      const failures = events.mock.calls.map(([e]) => e).filter(e => e.action === 'container.logs.archive-failed');
+      expect(failures).toMatchObject([{ requestId: (result.body as any).requestId, details: { stage: 'archive', storageCode: 'ENOSPC' } }]);
+      expect(JSON.stringify([failures, result.body])).not.toContain(secret);
+      expect((await read()).status).toBe(200);
+      expect(archive()).toHaveLength(1);
+    });
+    it.each([0, 4, 17, 33, 260000])('裁剪点在多行凭据附近 %i 字节，归档与审计始终脱敏', async offset => {
+      seed();
+      const secret = 'fixture-private-body-7654321';
+      const events = vi.spyOn(serverEventLogStore, 'record');
+      const head = '-----BEGIN OPENSSH PRIVATE KEY-----\n';
+      const end = secret + '\n-----END OPENSSH PRIVATE KEY-----\nsafe-last-message\n';
+      const padding = 'y'.repeat(256 * 1024 + offset - head.length - end.length - 1) + '\n';
+      const start = 'x'.repeat(98) + '\n' + head;
+      vi.spyOn(containerService, 'streamLogs').mockImplementation((_name, data, close) => {
+        queueMicrotask(() => {
+          data(start.slice(0, 107)); data(start.slice(107)); data(padding); data(end);
+          close({ reason: 'closed' });
+        });
+        return new AbortController();
+      });
+      expect((await request(server, 'GET', endpoint + '-stream/api?unmask=1')).status).toBe(200);
+      const closed = events.mock.calls.map(([e]) => e).filter(e => e.action === 'container.logs.stream-closed');
+      expect(closed).toHaveLength(1);
+      expect(archive()[0]?.logs).toContain('safe-last-message');
+      expect(JSON.stringify([closed, archive()]).includes(secret)).toBe(false);
+    });
+    it('晚加入的日志查看者从私钥中间恢复，跨字节和行窗口继续遮蔽，清空后不串流', async () => {
+      const { BoundedLogTail } = await import('../../src/services/bounded-log-tail.js');
+      const { maskSecrets } = await import('../../src/services/secret-masker.js');
+      const original = '-----BEGIN RSA PRIVATE KEY-----\nfirst\nsecond\n';
+      for (const capacity of [12, 32, 58, 200]) {
+        const replay = new BoundedLogTail(capacity);
+        for (const c of original) replay.append(c);
+        const follower = new BoundedLogTail();
+        follower.append(replay.text(1));
+        follower.append('private-last-line\n');
+        expect(maskSecrets(follower.text(undefined, true))).not.toContain('private-last-line');
+        follower.append('-----END RSA PRIVATE KEY-----\nordinary\n');
+        const closed = maskSecrets(follower.text(undefined, true));
+        expect(closed).not.toContain('second');
+        expect(closed).toContain('ordinary');
+        replay.clear();
+        replay.append('normal\n');
+        expect(replay.text(1)).toBe('normal\n');
+      }
+    });
+    it('磁盘写满不会挤掉已保存的历史现场，异常信息不回显', async () => {
+      seed();
+      for (let i = 0; i < 10; i++) stateService.appendContainerLogArchive('log-watch', {
+        profileId: 'web', source: 'deploy-finalize', masked: true, logs: 'incident-' + i,
+      });
+      const ids = archive().map(x => x.id);
+      vi.spyOn(stateService, 'save').mockImplementationOnce(() => { throw new Error('readonly-private-path'); });
+      vi.spyOn(serverEventLogStore, 'record').mockImplementationOnce(() => { throw new Error('audit-private-path'); });
+      const response = await read();
+      expect(response.status).toBe(500);
+      expect(JSON.stringify(response.body)).not.toContain('private-path');
+      expect(archive().map(x => x.id)).toEqual(ids);
+    });
+    it('双栏跟随每次仍读并审计，相同正文不挤掉故障现场或反复写入全局状态', async () => {
+      const branch = seed();
+      stateService.appendContainerLogArchive(branch.id, {
+        projectId: 'default', profileId: 'api', source: 'crash-detected', masked: true, logs: 'original-incident',
+      });
+      const save = vi.spyOn(stateService, 'save');
+      const events = vi.spyOn(serverEventLogStore, 'record');
+      const first = mock.commands.length;
+      for (let i = 0; i < 6; i++) {
+        const responses = await Promise.all([read(), read('web')]);
+        for (const r of responses) expect(r.body).toMatchObject({ logs: 'log output' });
+      }
+      const reads = events.mock.calls.map(([r]) => r).filter(r => r.action === 'container.logs.read');
+      expect(reads).toHaveLength(12);
+      expect(archive().map(a => a.source)).toEqual(['crash-detected', 'container-logs-api', 'container-logs-api']);
+      expect(save).toHaveBeenCalledTimes(2);
+      for (const [hints] of save.mock.calls) expect(hints).toEqual([{ kind: 'global' }]);
+      expect(reads.filter(r => (r.details as any)?.reused)).toHaveLength(10);
+      expect(reads.filter(r => r.logs)).toHaveLength(2);
+      expect(mock.commands.slice(first).filter(c => c.includes('docker logs'))).toHaveLength(12);
+      expect(mock.commands.slice(first).some(c => c.includes('docker inspect'))).toBe(false);
+      branch.services.api = { ...branch.services.api };
+      await read();
+      expect(archive()).toHaveLength(4);
+      branch.services.api.status = 'stopped';
+      await read();
+      expect(archive()).toHaveLength(5);
+      mock.addResponsePatternFirst(/docker logs/, () => ({ stdout: 'new body', stderr: '', exitCode: 0 }));
+      await read();
+      expect(archive()[5]).toMatchObject({ profileId: 'api', logs: 'new body' });
+    });
+    it('重复刷新不会从已淘汰归档复用旧索引，非连续内容仍会记录', async () => {
+      seed();
+      const bodies = ['first', 'second', 'first'];
+      mock.addResponsePatternFirst(/docker logs/, () => ({ stdout: bodies.shift() ?? 'first', stderr: '', exitCode: 0 }));
+      await read(); await read(); await read();
+      expect(archive().map(a => a.logs)).toEqual(['first', 'second', 'first']);
+      for (let i = 0; i < 10; i++) stateService.appendContainerLogArchive('log-watch', { profileId: 'web', source: 'deploy-finalize', masked: true, logs: String(i) });
+      const prior = archive().map(a => a.id);
+      await read();
+      expect(prior).not.toContain(archive().at(-1)?.id);
+      expect(archive().at(-1)?.logs).toBe('first');
+    });
+    it('授权查看原文不把未遮蔽值写入持久记录，保留可见截断提示和响应全文', async () => {
+      seed();
+      const secret = 'fixture-original-diagnostic-012345';
+      const text = 'x'.repeat(310_000) + '\nPASSWORD=' + secret + '\nlast-message';
+      mock.addResponsePatternFirst(/docker logs/, () => ({ stdout: text, stderr: '', exitCode: 0 }));
+      const events = vi.spyOn(serverEventLogStore, 'record');
+      const result = await read('api', '?unmask=1');
+      expect((result.body as any).logs).toContain(secret);
+      expect(archive()[0].masked).toBe(true);
+      expect(archive()[0].logs).toContain('已截断');
+      expect(archive()[0].logs).toContain('last-message');
+      expect(archive()[0].byteLength).toBeLessThan(256 * 1024 + 128);
+      expect(JSON.stringify(archive())).not.toContain(secret);
+      expect(JSON.stringify(events.mock.calls)).not.toContain(secret);
+    });
+    it('按读取逐次查回脱敏失败证据，持久层区分命令失败和未收到响应', async () => {
+      seed();
+      const file = path.join(tmpDir, 'observations.ndjson');
+      serverEventLogStore.recordImmediate = async record => {
+        await fs.promises.appendFile(file, JSON.stringify(record) + '\n');
+      };
+      serverEventLogStore.findRecent = async filter => (await fs.promises.readFile(file, 'utf8'))
+        .trim().split('\n').map(row => JSON.parse(row)).filter(e => e.requestId === filter?.requestId);
+      const secret = 'fixture-private-never-persist';
+      for (const [message, signature] of [
+        ['permission denied while trying to connect', 'permission_denied'],
+        ['Cannot connect to the Docker daemon', 'daemon_unreachable'],
+        ['daemon timed out', 'timeout'],
+        ['Error response from daemon: No such container: wrong', 'container_not_found'],
+        ['logging driver does not support reading', 'unsupported_driver'],
+        ['unfamiliar message', 'unclassified'],
+      ]) {
+        const stderr = message + ' password=' + secret + '\n' + 'y'.repeat(50_000);
+        mock.addResponsePatternFirst(/docker logs/, () => ({ stdout: secret, stderr, exitCode: 17 }));
+        const r = await read();
+        expect(r.status).toBe(503);
+        const body = r.body as { requestId: string };
+        expect(body.requestId).toBeTruthy();
+        const saved = await serverEventLogStore.findRecent!({ requestId: body.requestId });
+        expect(saved).toHaveLength(1);
+        expect(saved[0]).toMatchObject({
+          action: 'container.logs.unavailable', category: 'container', branchId: 'log-watch', profileId: 'api',
+          projectId: 'default', requestId: body.requestId,
+          details: { code: 'runtime.logs_unavailable', observation: {
+            received: true, operation: 'docker.logs', timeoutMs: 7000, exitCode: 17, stage: 'command',
+            stderrBytes: Buffer.byteLength(stderr), stdoutBytes: secret.length, signature,
+            truncated: true, sampleLimit: 4096, omitted: 'untrusted-command-output',
+          } },
+        });
+        expect(JSON.stringify(saved).length).toBeLessThan(1800);
+        expect(JSON.stringify([r.body, saved])).not.toContain(secret);
+      }
+      const timeout = new ObservationExecutionError('deadline');
+      timeout.timing = { phase: 'queued', timeoutMs: 7000, queuedMs: 7000, runningMs: 0 };
+      mock.addResponsePatternFirst(/docker logs/, () => { throw timeout; });
+      const result = await read();
+      const [row] = await serverEventLogStore.findRecent!({ requestId: (result.body as any).requestId });
+      expect(row.details?.observation).toMatchObject({
+        received: false, exitCode: null, stage: 'queued', signature: 'deadline', queuedMs: 7000, runningMs: 0,
+      });
+      expect(row.details?.observation).not.toHaveProperty('stderrBytes');
+      expect(archive()).toHaveLength(0);
+    });
+    it('保留执行器错误类型和排队计时，API 按每次请求只记一份', async () => {
+      seed();
+      const timeout = new ObservationExecutionError('deadline');
+      timeout.timing = { phase: 'queued', timeoutMs: 7000, queuedMs: 7000, runningMs: 0 };
+      mock.addResponsePatternFirst(/docker logs/, () => { throw timeout; });
+      await expect(containerService.getLogs('log-api')).rejects.toBe(timeout);
+      expect((await read()).status).toBe(503);
+      expect(operationEvents.filter(r => r.action === 'container.logs.unavailable')).toHaveLength(1);
+    });
+    it.each(['stdout', 'stderr'])('从 %s 尾部识别失败且不保存原文', async channel => {
+      seed();
+      const secret = 'PRIVATE_FINAL_LINE';
+      const output = 'unknown '.repeat(5000) + '\n' + secret + ' no space left on device';
+      mock.addResponsePatternFirst(/docker logs/, () => ({ stdout: '', stderr: '', exitCode: 1, [channel]: output }));
+      expect((await read()).status).toBe(503);
+      const saved = operationEvents.filter(r => r.action === 'container.logs.unavailable');
+      expect(saved).toHaveLength(1);
+      expect(saved[0]).toMatchObject({ details: { observation: {
+        channel, truncated: true, diagnostic: 'no space left on device', signature: 'storage_full',
+      } } });
+      expect(JSON.stringify(saved)).not.toContain(secret);
+    });
+    it('故障证据写入阻塞时有界返回，不重复插入，另一个服务仍可读', async () => {
+      seed();
+      let release!: () => void;
+      const delayed = vi.fn(() => new Promise<void>(resolve => { release = resolve; }));
+      serverEventLogStore.recordImmediate = delayed;
+      mock.addResponsePatternFirst(/docker logs .* (log-api|log-web)/, ([, target]) => target === 'log-api'
+        ? { stdout: '', stderr: 'permission denied', exitCode: 1 } : { stdout: 'healthy', stderr: '', exitCode: 0 });
+      const fallback = vi.spyOn(serverEventLogStore, 'record');
+      const [a, b] = await Promise.all([read(), read('web')]);
+      expect(a.status).toBe(503);
+      expect((b.body as any).logs).toBe('healthy');
+      expect(delayed).toHaveBeenCalledTimes(1);
+      expect(fallback.mock.calls.some(([event]) => event.action === 'container.logs.unavailable')).toBe(false);
+      release();
+    }, 3000);
+    it('故障证据立即写入失败后转入原持久队列，回执省略任意异常文本', async () => {
+      seed();
+      serverEventLogStore.recordImmediate = async () => { throw Error('not recorded yet'); };
+      mock.addResponsePatternFirst(/docker logs/, () => { throw Error('PRIVATE_CAUSE'); });
+      const r = await read();
+      expect(r.status).toBe(503);
+      const rows = operationEvents.filter(e => e.action === 'container.logs.unavailable');
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toMatchObject({ requestId: (r.body as any).requestId, details: {
+        observation: { received: false, exitCode: null, stage: 'execution', signature: 'transport_unconfirmed' },
+      } });
+      expect(JSON.stringify([r, rows])).not.toContain('PRIVATE_CAUSE');
+    });
+    it.each(['permission denied', 'daemon timed out', 'Error response from daemon: No such container: wrong'])('执行器异常 %s 不得冒充清理或日志正文', async stderr => {
+      seed();
+      mock.addResponsePatternFirst(/docker (logs|inspect)/, () => ({ stdout: '', stderr: stderr + '\nPRIVATE_TEST', exitCode: 1 }));
+      const events = vi.spyOn(serverEventLogStore, 'record');
+      const response = await read();
+      expect(response.status).toBe(503);
+      expect(response.body).toMatchObject({ code: 'runtime.logs_unavailable', retryable: true });
+      expect(archive()).toHaveLength(0);
+      expect(JSON.stringify([events.mock.calls, response.body])).not.toContain('PRIVATE_TEST');
+      expect(events.mock.calls.some(([r]) => r.action === 'container.logs.unavailable')).toBe(true);
+      mock.addResponsePatternFirst(/docker logs/, () => ({ stdout: 'ok', stderr: '', exitCode: 0 }));
+      expect((await read('web')).body).toMatchObject({ logs: 'ok' });
+    });
+    it('只有明确的目标缺失可提示清理，每次查看记录都保留', async () => {
+      seed();
+      mock.addResponsePatternFirst(/docker (logs|inspect)/, () => ({ stdout: '', stderr: 'Error response from daemon: No such container: log-api\n', exitCode: 1 }));
+      const events = vi.spyOn(serverEventLogStore, 'record');
+      for (let i = 0; i < 2; i++) {
+        const r = await read();
+        expect((r.body as any).logs).toContain('可能已被清理');
+      }
+      expect(archive()).toHaveLength(1);
+      expect(events.mock.calls.filter(([r]) => r.action === 'container.logs.missing')).toHaveLength(2);
+    });
+    it('读取期间切换目标，不把旧日志发布到新服务', async () => {
+      const b = seed();
+      mock.addResponsePatternFirst(/docker logs/, () => {
+        b.services.api = { ...b.services.api, containerName: 'new-runtime' };
+        return { stdout: 'old-log', stderr: '', exitCode: 0 };
+      });
+      expect((await read()).status).toBe(409);
+      expect(archive()).toHaveLength(0);
+    });
+    it('双次日志流关闭只保存一次遮蔽后的尾部，分别保留两次查看事件', async () => {
+      seed();
+      const secret = 'fixture-original-diagnostic-012345';
+      const events = vi.spyOn(serverEventLogStore, 'record');
+      vi.spyOn(containerService, 'streamLogs').mockImplementation((_name, data, close) => {
+        queueMicrotask(() => { data('PASSWORD=' + secret + '\nlast-message\n'); close({ reason: 'closed' }); });
+        return new AbortController();
+      });
+      const url = '/api/branches/log-watch/container-logs-stream/api?unmask=1';
+      for (let i = 0; i < 2; i++) expect((await request(server, 'GET', url)).status).toBe(200);
+      const closed = events.mock.calls.map(([r]) => r).filter(r => r.action === 'container.logs.stream-closed');
+      expect(closed).toHaveLength(2);
+      expect(archive()).toHaveLength(1);
+      expect(archive()[0].masked).toBe(true);
+      expect(archive()[0].logs).toContain('last-message');
+      expect(JSON.stringify([closed, archive()])).not.toContain(secret);
+    });
+    it('同名换代使用不同的容器标识，即使正文没变也独立留痕', async () => {
+      const b = seed();
+      b.services.api.containerId = 'a'.repeat(64);
+      await read();
+      b.services.api.containerId = 'b'.repeat(64);
+      await read();
+      expect(archive()).toHaveLength(2);
+      expect(mock.commands.filter(c => c.includes('docker logs')).at(-1)).toContain('b'.repeat(64));
+    });
+    it('Docker 成功时完整保留 stderr，容量异常时不回传执行细节', async () => {
+      seed();
+      mock.addResponsePatternFirst(/docker logs/, () => ({ stdout: 'start', stderr: 'process notice', exitCode: 0 }));
+      expect((await read()).body).toMatchObject({ logs: expect.stringContaining('process notice') });
+      mock.addResponsePatternFirst(/docker logs/, () => { throw new Error('OPERATION_TEST_PRIVATE'); });
+      const r = await read();
+      expect(r.status).toBe(503);
+      expect(JSON.stringify(r)).not.toContain('OPERATION_TEST_PRIVATE');
+      expect(archive()).toHaveLength(1);
+    });
+    it('更换复制集成员时不复用原成员留痕', async () => {
+      const b = seed();
+      const member = { id: 'replica-1', containerName: 'replica-a', hostPort: 19032, status: 'running' };
+      b.replicaSets = { api: { members: [member] } } as unknown as BranchEntry['replicaSets'];
+      const readMember = () => request(server, 'POST', endpoint, { profileId: 'api', memberId: member.id });
+      await readMember(); await readMember();
+      expect(archive()).toHaveLength(1);
+      b.replicaSets!.api.members[0] = { ...b.replicaSets!.api.members[0] };
+      await readMember();
+      expect(archive()).toHaveLength(2);
+    });
+    it('旧流的超长首行截断后无足够上下文脱敏，整行不入档。跟随新容器时使用实际标识', async () => {
+      const b = seed();
+      const id = 'a'.repeat(64);
+      b.services.api.containerId = id;
+      const secret = 'fixture-end-of-private-value-000013';
+      const open = vi.spyOn(containerService, 'streamLogs').mockImplementation((_name, data, close) => {
+        queueMicrotask(() => { data('PASSWORD=' + 'x'.repeat(300 * 1024)); data(secret + '\nlast-message\n'); close({ reason: 'closed' }); });
+        return new AbortController();
+      });
+      const url = '/api/branches/log-watch/container-logs-stream/api';
+      expect((await request(server, 'GET', url)).status).toBe(200);
+      expect(archive()[0]?.logs).toContain('已截断');
+      expect(archive()[0]?.logs).toContain('last-message');
+      expect(archive()[0]?.logs?.includes(secret)).toBe(false);
+      expect(open.mock.calls[0][0]).toBe(id);
+    });
+    it('跟随中项目被替换，不能将旧日志写进同名新分支', async () => {
+      const branch = seed();
+      const events = vi.spyOn(serverEventLogStore, 'record');
+      vi.spyOn(containerService, 'streamLogs').mockImplementation((_name, data, close) => {
+        queueMicrotask(() => {
+          data('last-message\n');
+          stateService.removeBranch(branch.id);
+          stateService.addBranch({ ...branch, projectId: 'new-project' });
+          close({ reason: 'closed' });
+        });
+        return new AbortController();
+      });
+      const url = '/api/branches/log-watch/container-logs-stream/api';
+      expect((await request(server, 'GET', url)).status).toBe(200);
+      expect(archive()).toHaveLength(0);
+      expect(events.mock.calls.some(([r]) => r.action === 'container.logs.stream-target-changed' && r.projectId === 'default')).toBe(true);
+    });
+    it('获取结果后服务换代应提示重试，旧日志不进入新服务快照', async () => {
+      const b = seed();
+      mock.addResponsePatternFirst(/docker logs/, () => {
+        b.services.api.containerId = 'c'.repeat(64);
+        return { stdout: 'old-log-must-not-be-returned', stderr: '', exitCode: 0 };
+      });
+      const r = await read();
+      expect(r.status).toBe(409);
+      expect(r.body).toMatchObject({ code: 'runtime.logs_changed', retryable: true });
+      expect(archive()).toHaveLength(0);
+    });
+    it('无效的服务名和行数不会进入命令，启动诊断保留观察命令格式', async () => {
+      const first = mock.commands.length;
+      for (const name of ['', '-other', 'contains space', 'bad\nline', "demo'quote", 'bad/path', 'bad;name']) {
+        await expect(containerService.getLogs(name, 30)).rejects.toMatchObject({ reason: 'unavailable' });
+      }
+      for (const tail of [-1, Number.NaN, 1.5, Number.POSITIVE_INFINITY]) {
+        await expect(containerService.getLogs('normal-1', tail)).rejects.toMatchObject({ reason: 'unavailable' });
+      }
+      await containerService.getLogs('normal-1', 30);
+      expect(mock.commands.slice(first)).toEqual(['docker logs --timestamps --tail 30 normal-1']);
+    });
+    it('远端执行器目标不能读取同名本机日志', async () => {
+      const b = seed(); b.executorId = 'remote-node';
+      const first = mock.commands.length;
+      expect((await read()).status).toBe(409);
+      expect(archive()).toHaveLength(0);
+      expect(mock.commands.slice(first).some(c => c.includes('docker'))).toBe(false);
     });
   });
 
@@ -4228,7 +4802,223 @@ describe('Branch Routes', () => {
     });
   });
 
+  describe('运行清单缺失隔离', () => {
+    function seed(id = 'live-local', executorId?: string) {
+      stateService.addBranch({ id, executorId, projectId: 'default', branch: id, worktreePath: path.join(tmpDir, id),
+        status: 'running', services: { api: { profileId: 'api', containerName: id + '-api', hostPort: 18450, status: 'running' } },
+        createdAt: new Date().toISOString() });
+      return stateService.getBranch(id)!;
+    }
+    function infra(id: string) {
+      stateService.addInfraService({ id, projectId: 'default', name: id, dockerImage: 'mongo', status: 'running', env: {},
+        volumes: [], hostPort: 13450, containerPort: 27017, containerName: 'db-' + id, createdAt: new Date().toISOString() });
+      return stateService.getInfraService(id)!;
+    }
+
+    it.each([
+      '/api/branches?project=default&live=true',
+      '/api/branches/live-local/resources?live=1',
+      '/api/infra?project=default&live=1',
+      '/api/branches/cleanup-damaged-containers?project=default',
+    ])('Docker 不能确认时 %s 不得改账或触发清理', async url => {
+      const row = seed();
+      row.services.test = { profileId: 'test', containerName: 'test-stale', hostPort: 19001, status: 'error' };
+      const db = infra('primary');
+      const before = structuredClone([row, db]);
+      const save = vi.spyOn(stateService, 'save');
+      const ps = vi.spyOn(containerService, 'getRunningContainerNamesSnapshot').mockResolvedValue(null);
+      const removal = vi.spyOn(containerService, 'remove').mockResolvedValue(undefined);
+      const live = await request(server, url.includes('cleanup') ? 'POST' : 'GET', url);
+      expect(live.status).toBe(503);
+      expect(live.body).toMatchObject({ code: 'runtime.inventory_unavailable', retryable: true });
+      expect(ps).toHaveBeenCalledOnce();
+      expect([row, db]).toEqual(before);
+      expect(removal).not.toHaveBeenCalled();
+      expect(save).not.toHaveBeenCalled();
+      const passive = await request(server, 'GET', '/api/branches?project=default');
+      expect(passive.status).toBe(200);
+      expect((passive.body as any).branches[0].services.api.status).toBe('running');
+      expect(ps).toHaveBeenCalledOnce();
+    });
+
+    it('异常抛出不泄漏执行器细节，第二次显式刷新独立恢复', async () => {
+      const row = seed();
+      vi.spyOn(containerService, 'getRunningContainerNamesSnapshot')
+        .mockRejectedValueOnce(new Error('PRIVATE_ARG')).mockResolvedValueOnce(new Set());
+      const save = vi.spyOn(stateService, 'save');
+      const path = '/api/branches?project=default&live=true';
+      const failed = await request(server, 'GET', path);
+      expect(failed.status).toBe(503);
+      expect(JSON.stringify(failed.body)).not.toContain('PRIVATE_ARG');
+      expect(row.status).toBe('running');
+      expect(save).not.toHaveBeenCalled();
+      const ok = await request(server, 'GET', path);
+      expect(ok.status).toBe(200);
+      expect(row.services.api.status).toBe('stopped');
+      expect(save).toHaveBeenCalledTimes(1); expect(save).toHaveBeenCalledWith([{ kind: 'branches', id: row.id }]);
+    });
+
+    it('本机对账不影响远程执行器、静态监听或采样期间已换代的服务', async () => {
+      const remote = seed('remote', 'worker-a');
+      const replaced = seed('changed');
+      const local = seed('local-app');
+      const site = seed('static-web');
+      site.services.api.runtimeKind = 'static';
+      const db = infra('other');
+      vi.spyOn(containerService, 'getRunningStaticServiceNames').mockReturnValue(new Set(['static-web-api']));
+      vi.spyOn(containerService, 'getRunningContainerNamesSnapshot').mockImplementation(async () => {
+        replaced.services.api.containerName = 'new-deploy';
+        return new Set();
+      });
+      const save = vi.spyOn(stateService, 'save');
+      const ok = await request(server, 'GET', '/api/branches?project=default&live=true');
+      expect(ok.status).toBe(200);
+      expect([remote, replaced, site].map(b => b.services.api.status)).toEqual(['running', 'running', 'running']);
+      expect(local.services.api.status).toBe('stopped');
+      expect(db.status).toBe('running');
+      expect(save).toHaveBeenCalledTimes(1); expect(save).toHaveBeenCalledWith([{ kind: 'branches', id: local.id }]);
+    });
+
+    it('基础设施只采一次且不做逐服务串行检查，无变更不请求全量保存', async () => {
+      const dbs = Array.from({ length: 10 }, (_, n) => infra('primary-' + n));
+      const names = new Set(dbs.map(d => d.containerName));
+      const ps = vi.spyOn(containerService, 'getRunningContainerNamesSnapshot').mockResolvedValue(names);
+      const inspect = vi.spyOn(containerService, 'isRunning').mockResolvedValue(true);
+      const save = vi.spyOn(stateService, 'save');
+      const path = '/api/infra?project=default&live=true';
+      expect((await request(server, 'GET', path)).status).toBe(200);
+      expect(ps).toHaveBeenCalledOnce();
+      expect(inspect).not.toHaveBeenCalled();
+      expect(save).not.toHaveBeenCalled();
+      names.delete(dbs[2].containerName);
+      expect((await request(server, 'GET', path)).status).toBe(200);
+      expect(dbs.filter(s => s.status === 'stopped')).toEqual([dbs[2]]);
+      expect(save).toHaveBeenCalledTimes(1); expect(save).toHaveBeenCalledWith([{ kind: 'global' }]);
+    });
+
+    it('批量清理不含不可见分支的跳过记录，也不采样其他项目', async () => {
+      seed('hidden');
+      const ps = vi.spyOn(containerService, 'getRunningContainerNamesSnapshot').mockResolvedValue(null);
+      const response = await request(server, 'POST', '/api/branches/cleanup-damaged-containers',
+        undefined, { 'X-Test-Resolved-Source': 'other-project' });
+      expect(response.status).toBe(200);
+      expect(response.body).toMatchObject({ removedCount: 0, skippedBusy: [], skippedRunning: [] });
+      expect(ps).not.toHaveBeenCalled();
+    });
+
+    it('已发布的当前版本仍需对账，独立旧入口及正在切换的版本不受清理影响', async () => {
+      const current = seed('published');
+      const separate = seed('switching');
+      const pending = seed('advertised');
+      const svc = current.services.api;
+      svc.servingRuntime = { containerName: svc.containerName, hostPort: svc.hostPort };
+      separate.services.api.servingRuntime = { containerName: 'old', hostPort: 18457 };
+      pending.services.api.pendingRuntime = { containerName: 'new', hostPort: 18458 };
+      vi.spyOn(containerService, 'getRunningContainerNamesSnapshot').mockResolvedValue(new Set(['old']));
+      const removal = vi.spyOn(containerService, 'remove').mockResolvedValue(undefined);
+      const live = await request(server, 'GET', '/api/branches?project=default&live=true');
+      expect(live.status).toBe(200);
+      expect(svc.status).toBe('stopped');
+      expect(separate.services.api.status).toBe('running');
+      expect(pending.services.api.status).toBe('running');
+      const result = await request(server, 'POST', '/api/branches/cleanup-damaged-containers?project=default');
+      expect(result.body).toMatchObject({ removedCount: 1, skippedRunningCount: 2 });
+      expect(removal.mock.calls.map(args => args[0])).toEqual(['published-api']);
+    });
+
+    it.each(['master-preview', 'embedded'])('内嵌执行器 %s 仍对账和清理，采样期间换代则跳过', async executor => {
+      const row = seed('local-app', executor);
+      const next = seed('next-master', executor);
+      const ps = vi.spyOn(containerService, 'getRunningContainerNamesSnapshot').mockImplementationOnce(async () => {
+        next.executorId = 'master-other';
+        return new Set();
+      }).mockResolvedValue(new Set());
+      const removal = vi.spyOn(containerService, 'remove').mockResolvedValue(undefined);
+      const live = await request(server, 'GET', '/api/branches?project=default&live=true');
+      expect(live.status).toBe(200);
+      expect(row.services.api.status).toBe('stopped');
+      expect(next.services.api.status).toBe('running');
+      const result = await request(server, 'POST', '/api/branches/cleanup-damaged-containers?project=default');
+      expect(result.body).toMatchObject({ removedCount: 1, skippedBusyCount: 0 });
+      expect(ps).toHaveBeenCalledTimes(2);
+      expect(removal).toHaveBeenCalledOnce();
+      expect(removal.mock.calls[0][0]).toBe('local-app-api');
+    });
+
+    it('仅刷新远程分支时不等待故障中的本机 Docker', async () => {
+      const remote = seed('remote', 'worker-a');
+      const ps = vi.spyOn(containerService, 'getRunningContainerNamesSnapshot').mockResolvedValue(null);
+      const response = await request(server, 'GET', '/api/branches?project=default&branch=remote&live=1');
+      expect(response.status).toBe(200);
+      expect(remote.services.api.status).toBe('running');
+      expect(ps).not.toHaveBeenCalled();
+    });
+
+    it('同名基础设施换代时不覆盖旧对象或新对象', async () => {
+      const original = infra('replace');
+      const next = structuredClone(original);
+      vi.spyOn(containerService, 'getRunningContainerNamesSnapshot').mockImplementation(async () => {
+        const rows = stateService.getInfraServices();
+        rows[rows.indexOf(original)] = next;
+        return new Set();
+      });
+      const save = vi.spyOn(stateService, 'save');
+      expect((await request(server, 'GET', '/api/infra?project=default&live=true')).status).toBe(200);
+      expect(original.status).toBe('running');
+      expect(next.status).toBe('running');
+      expect(save).not.toHaveBeenCalled();
+    });
+
+    it('项目凭证不指定项目也仅核对和返回自己可见的设施，跨项目不得采样', async () => {
+      const foreign = infra('private');
+      const own = infra('owned');
+      own.projectId = 'proj-a';
+      const ps = vi.spyOn(containerService, 'getRunningContainerNamesSnapshot').mockResolvedValue(new Set());
+      const key = { 'X-Test-Key': 'A' };
+      const rejected = await request(server, 'GET', '/api/infra?project=default&live=true', undefined, key);
+      expect(rejected.status).toBe(403);
+      expect(ps).not.toHaveBeenCalled();
+      const response = await request(server, 'GET', '/api/infra?live=true', undefined, key);
+      expect(response.status).toBe(200);
+      expect((response.body as any).services.map((s: { id: string }) => s.id)).toEqual(['owned']);
+      expect(ps).toHaveBeenCalledOnce();
+      expect(foreign.status).toBe('running');
+      expect(own.status).toBe('stopped');
+    });
+  });
+
   describe('POST /api/branches/cleanup-damaged-containers', () => {
+    it('一个服务删除失败仍清理已证实的其他目标，保留失败服务和所有在途、旧入口', async () => {
+      const service = (name: string, extra: Partial<ServiceState> = {}): ServiceState => ({
+        profileId: name, containerName: name + '-app', hostPort: 18450, status: 'error', ...extra });
+      stateService.addBranch({ id: 'partial', projectId: 'default', branch: 'partial', worktreePath: path.join(tmpDir, 'partial'),
+        status: 'error', createdAt: new Date().toISOString(), services: {
+          api: service('api'), web: service('web'), late: service('late'),
+          draining: service('draining', { status: 'stopping' }),
+          old: service('old', { servingRuntime: { containerName: 'serving', hostPort: 18456 } }),
+          retained: service('retained', { retainedRuntimes: [{ containerName: 'candidate', hostPort: 19456 }] }),
+          waiting: service('waiting', { pendingRuntime: { containerName: 'starting', hostPort: 19457 } }),
+        } });
+      const entry = stateService.getBranch('partial')!;
+      vi.spyOn(containerService, 'getRunningContainerNamesSnapshot').mockResolvedValue(new Set(['serving']));
+      const removal = vi.spyOn(containerService, 'remove').mockImplementation(async (name) => {
+        if (name === 'api-app') throw new Error('PRIVATE_REMOVE_DIAGNOSTIC');
+        if (name === 'late-app') entry.services.late = service('late', { status: 'running', containerName: 'new' });
+      });
+      const res = await request(server, 'POST', '/api/branches/cleanup-damaged-containers?project=default');
+      expect(res.status).toBe(200);
+      expect(res.body).toMatchObject({ ok: false, removedCount: 1, failedCount: 2, skippedRunningCount: 4, code: 'runtime.cleanup_incomplete' });
+      expect(res.body.failed.map((item: { reason: string }) => item.reason)).toEqual(['operation_failed', 'target_changed']);
+      expect(JSON.stringify(res.body)).not.toContain('PRIVATE_REMOVE_DIAGNOSTIC');
+      expect(removal.mock.calls.map(args => args[0])).toEqual(['api-app', 'web-app', 'late-app']);
+      expect(removal.mock.calls.every(([, ctx]) => ctx?.stoppedApp && ctx.assertCurrent)).toBe(true);
+      expect(Object.keys(entry.services).sort()).toEqual(['api', 'draining', 'late', 'old', 'retained', 'waiting']);
+      expect(entry.services.late.status).toBe('running');
+      expect(entry.status).toBe('error');
+      expect(operationEvents.some(e => e.branchId === entry.id && e.action === 'branch.operation.failed')).toBe(true);
+      expect(operationEvents.find(e => e.source === 'bulk-damaged-container-cleanup')?.details?.failed).toHaveLength(2);
+    });
+
     it('removes only non-running damaged services and records branch operations', async () => {
       const now = new Date().toISOString();
       stateService.addBranch({
@@ -4259,6 +5049,9 @@ describe('Branch Routes', () => {
         exitCode: 0,
       });
 
+      mock.addResponsePatternFirst(/docker inspect .*missing-(api|container)/, cmd => ({
+        exitCode: 1, stdout: '', stderr: 'Error: No such container: ' + (cmd.input?.includes('missing-api') ? 'missing-api' : 'missing-container'),
+      }));
       const res = await request(server, 'POST', '/api/branches/cleanup-damaged-containers');
 
       expect(res.status).toBe(200);
@@ -4330,6 +5123,9 @@ describe('Branch Routes', () => {
         exitCode: 0,
       });
 
+      mock.addResponsePatternFirst(/docker inspect .*missing-(api|container)/, cmd => ({
+        exitCode: 1, stdout: '', stderr: 'Error: No such container: ' + (cmd.input?.includes('missing-api') ? 'missing-api' : 'missing-container'),
+      }));
       const res = await request(server, 'POST', '/api/branches/cleanup-damaged-containers');
 
       expect(res.status).toBe(200);
@@ -4342,7 +5138,8 @@ describe('Branch Routes', () => {
         'staleButRunning',
         'starting',
       ]);
-      expect(mock.commands.some((command) => command.includes('docker rm missing-container'))).toBe(true);
+      expect(mock.commands.some((command) => command.includes('docker inspect') && command.includes('missing-container'))).toBe(true);
+      expect(mock.commands.some((command) => command.includes('docker rm missing-container'))).toBe(false);
       expect(mock.commands.some((command) => command.includes('docker rm building-container'))).toBe(false);
       expect(mock.commands.some((command) => command.includes('docker rm starting-container'))).toBe(false);
       expect(mock.commands.some((command) => command.includes('docker rm restarting-container'))).toBe(false);
@@ -5977,6 +6774,27 @@ describe('Branch Routes', () => {
       expect(mock.commands.some(isAppLaunchCommand)).toBe(false);
     });
 
+    it.each(['authorize', 'pull'])('一次性预检区分清单读取和拉取，仅返回可信阶段 %s', async lastStep => {
+      const { id, target, now } = remoteRegistryFixture();
+      const privateValue = 'synthetic-secret-manifest';
+      vi.stubGlobal('fetch', async () => Response.json({
+        state: 'waiting', targetCommitSha: target, checkedAt: now, reason: 'verification-unavailable',
+        artifacts: [], profileIds: ['api'],
+        probe: { lastStep, stepsMs: { authorize: 4050, [privateValue]: 99 }, pullRequests: 0, pullsSucceeded: 0,
+          reusedImages: 0, signals: [privateValue, 'registry-manifest-unavailable'], stderr: privateValue },
+      }));
+      try {
+        const response = await request(server, 'POST', `/api/branches/${id}/deploy?force=1`, { commitSha: target });
+        const result = JSON.parse(String(response.body).split('data: ')[1]);
+        expect(result).toMatchObject({ code: 'deployment.artifact_preflight_rejected', operationStatus: 'rejected',
+          artifactCheck: { reason: 'verification-unavailable' } });
+        expect(result.artifactCheck.stage).toBe(lastStep === 'authorize' ? 'manifest' : undefined);
+        expect(result.message.includes('镜像清单')).toBe(lastStep === 'authorize');
+        expect(JSON.stringify([result, operationEvents])).not.toContain(privateValue);
+        expect(deploymentRunService.list({ branchId: id })).toEqual([]);
+      } finally { vi.unstubAllGlobals(); }
+    });
+
     it('一次性预检仅传递允许的核验信号，不转发远端原始字段', async () => {
       const { id, target, now } = remoteRegistryFixture();
       const secret = '/private/synthetic-secret';
@@ -6181,7 +6999,9 @@ describe('Branch Routes', () => {
       } finally { github.mockRestore(); }
     });
 
-    it.each([false, true])('执行器持续核验失败时结束原等待，保留现有服务，容量证据=%s', async capacity => {
+    it.each(['pull', 'capacity', 'manifest'])('执行器持续核验失败时结束原等待，保留现有服务，阶段=%s', async stage => {
+      const capacity = stage === 'capacity';
+      vi.stubEnv('CDS_ARTIFACT_VERIFICATION_MONITOR', '1');
       const target = 'b'.repeat(40);
       const id = 'artifact-verifier-stalled';
       const image = `ghcr.io/owned/api:sha-${target}`;
@@ -6192,6 +7012,10 @@ describe('Branch Routes', () => {
         services: { api: { profileId: 'api', containerName: 'old-api', hostPort: 10031, status: 'running' } } });
       mock.addResponsePatternFirst(/docker info/, () => ({ stdout: JSON.stringify({ Architecture: 'x86_64', OSType: 'linux' }), stderr: '', exitCode: 0 }));
       mock.addResponsePatternFirst(/docker pull /, () => ({ stdout: '', stderr: 'daemon did not respond', exitCode: 1 }));
+      if (stage === 'manifest') vi.spyOn(containerService, 'inspectDeploymentArtifacts').mockImplementation(async (_profiles, target, _assert, options) => {
+        await options?.measurement?.time('authorize', async () => options.measurement?.signal('registry-manifest-unavailable'));
+        return { state: 'waiting', targetCommitSha: target, reason: 'verification-unavailable', checkedAt: new Date().toISOString(), artifacts: [] };
+      });
       if (capacity) vi.spyOn(containerService, 'inspectDeploymentArtifacts').mockResolvedValueOnce({
         state: 'waiting', targetCommitSha: target, checkedAt: new Date().toISOString(), reason: 'cache-budget', artifacts: [],
       });
@@ -6206,6 +7030,14 @@ describe('Branch Routes', () => {
         const run = deploymentRunService.get(String(response.headers['x-cds-deployment-run-id']))!;
         expect(run).toMatchObject({ status: 'failed', failure: { code: 'deployment.artifact_verification_stalled', owner: 'unknown' } });
         expect(run.failure?.suggestedAction?.includes('容量预算不足')).toBe(capacity);
+        expect(run.failure?.summary.includes('镜像清单')).toBe(stage === 'manifest');
+        if (stage === 'manifest') {
+          expect(run.failure?.suggestedAction).toContain('仓库访问');
+          expect(run.failure?.suggestedAction).not.toContain('宿主预留');
+          expect(run.events.find(event => event.phase === 'artifact-check')?.message).toContain('镜像清单');
+          expect(operationEvents.find(event => event.action === 'artifact-verification.attempt')?.details)
+            .toMatchObject({ lastStep: 'authorize', signals: ['registry-manifest-unavailable'], pullRequests: 0 });
+        }
         expect(branchOperationCoordinator.getArtifactWaiters()).toEqual([]);
         expect(stateService.getBranch(id)?.services.api).toMatchObject({ containerName: 'old-api', status: 'running' });
         expect(mock.commands.some(command => isAppLaunchCommand(command))).toBe(false);
@@ -6272,6 +7104,58 @@ describe('Branch Routes', () => {
       expect(executions).toBe(2);
       expect(await refreshArtifactWaiters({ coordinator: branchOperationCoordinator, containerService, getBranch: id => stateService.getBranch(id), recheckMs: 0 })).toEqual([]);
       expect(mock.commands.filter(command => isAppLaunchCommand(command))).toHaveLength(executions);
+    });
+
+    it('本次准入超时仅阻断依赖链，保留旧版、根因和无关服务的就绪检查', async () => {
+      const id = 'wait-dependencies', target = 'a'.repeat(40);
+      const branch: BranchEntry = { id, projectId: 'default', branch: 'feature/edges', worktreePath: path.join(tmpDir, id),
+        status: 'running', createdAt: new Date().toISOString(), githubCommitSha: target, services: {} };
+      // 消费方先登记，最终诊断也必须指向真实超时的 api。
+      const graph: Record<string, string[]> = { page: ['web'], web: ['side', 'api'], api: [], side: [], other: ['side'] };
+      const roles = Object.keys(graph);
+      for (const [i, role] of roles.entries()) {
+        const dockerImage = `ghcr.io/owned/${role}:sha-${target}`;
+        await request(server, 'POST', '/api/build-profiles', { id: role, name: role, dockerImage, prebuiltImage: true,
+          workDir: '.', command: '', containerPort: 3000, dependsOn: graph[role] });
+        branch.services[role] = { profileId: role, containerName: 'old-' + role, hostPort: 11000 + i, status: 'running',
+          deployedImage: dockerImage + '@sha256:' + 'a'.repeat(64) };
+      }
+      stateService.addBranch(branch);
+      const version = deploymentVersionService.create({ projectId: 'default', branchId: id, commitSha: target, configHash: 'c'.repeat(64),
+        profiles: roles.map(role => stateService.getBuildProfile(role)!), branch, createdByRunId: 'old' });
+      readyArtifactFixture();
+      const starts: string[] = [], probes: string[] = [];
+      const original = deploymentPhaseBudget.acquire.bind(deploymentPhaseBudget);
+      const admission = vi.spyOn(deploymentPhaseBudget, 'acquire').mockImplementation(async (phase, owner, options) => {
+        if (phase === 'start' && owner.branchId === id) {
+          starts.push(owner.profileId!);
+          if (owner.profileId === 'api') throw new DeploymentPhaseTimeout('start', { profileId: 'api', reason: 'memory-headroom',
+            enqueuedAt: 0, memory: { availableMB: 1100, requiredMB: 1536, requestedMB: 512, headroomMB: 1024,
+              reservedMB: 0, deficitMB: 436 } }, 1200001);
+        }
+        return original(phase, owner, options);
+      });
+      (containerService as any).waitForReadinessUnbudgeted = async (port: number) => {
+        probes.push(roles.find(r => branch.services[r].hostPort === port)!);
+        return true;
+      };
+      setDeploymentPhaseMemoryProvider(() => 10000);
+      setBuildGateHostLoadProvider(() => ({ cores: 18, load1: 0 }));
+      try {
+        const run = await waitForAcceptedRun(await request(server, 'POST', `/api/branches/${id}/deploy`, { versionId: version.id }));
+        expect(starts.sort()).toEqual(['api', 'other', 'side']);
+        expect(probes.sort()).toEqual(['other', 'side']);
+        expect(run).toMatchObject({ status: 'failed', phase: 'start-admission',
+          failure: { serviceId: 'api', code: 'cds.start.memory_timeout', summary: expect.stringContaining('可用 1100 MB') } });
+        expect(branch.services.web.errorMessage).toContain('api');
+        expect(branch.services.page.errorMessage).toContain('web');
+        expect(branch.services.page.pendingRuntime).toBeUndefined();
+        expect(branch.services.web.pendingRuntime).toBeUndefined();
+        expect(deploymentPhaseBudget.snapshot().start.queued.some(item => item.branchId === id)).toBe(false);
+        expect(deploymentPhaseBudget.memorySnapshot().some(item => item.owner.branchId === id)).toBe(false);
+        expect(run.events.some(e => e.phase === 'build-page' && e.status === 'error')).toBe(true);
+        for (const role of roles) expect(branch.services[role].servingRuntime?.containerName).toBe('old-' + role);
+      } finally { admission.mockRestore(); setDeploymentPhaseMemoryProvider(null); setBuildGateHostLoadProvider(null); }
     });
 
     it('整组预构建按实际依赖启动，所有健康检查结束前不切换', async () => {
@@ -6477,6 +7361,42 @@ describe('Branch Routes', () => {
         expect(mock.commands.some(command => /^git fetch|^docker (run|create)/.test(command))).toBe(false);
         expect(deploymentRunService.get(String(response.headers['x-cds-deployment-run-id']))?.status).not.toBe('running');
       } finally { release(); await requestArtifactWaitRefresh(branchOperationCoordinator); }
+    });
+
+    it('同批后项仍在核验时，已就绪项已由分支路由交回原入口', async () => {
+      const first = 'a'.repeat(40), second = 'b'.repeat(40);
+      for (const [id, sha] of [['handoff-first', first], ['handoff-second', second]]) {
+        stateService.addBranch({ id, projectId: 'default', branch: id, worktreePath: path.join(tmpDir, id),
+          status: 'idle', createdAt: new Date().toISOString(), githubCommitSha: sha, ciTargetSha: sha, services: {} });
+        const pending = branchOperationCoordinator.begin({ branchId: id, projectId: 'default', kind: 'deploy',
+          trigger: 'manual', source: 'api.deploy-branch', commitSha: sha, commitPinned: true, configHash: 'cfg' },
+        { waitForArtifacts: true });
+        branchOperationCoordinator.rememberDeploymentInput(pending.operationId, pending.generation, {
+          profiles: [{ id: 'api', name: 'API', dockerImage: 'ghcr.io/owned/api:sha-' + sha, prebuiltImage: true,
+            workDir: '.', command: '', containerPort: 3000 }],
+          profileOverrides: undefined, configuredEnv: {}, targetCommitSha: sha, ciTargetSha: sha, configHash: 'cfg',
+          artifactAdmission: { state: 'waiting', targetCommitSha: sha, checkedAt: '', reason: 'missing', artifacts: [] },
+        });
+      }
+      const sent: string[] = [];
+      let beforeSecondFinished: string[] = [];
+      const post = vi.spyOn(globalThis, 'fetch').mockImplementation(async url => {
+        sent.push(new URL(String(url)).pathname);
+        return new Response(null, { status: 200 });
+      });
+      const inspect = vi.spyOn(containerService, 'inspectDeploymentArtifacts').mockImplementation(async (_profiles, sha) => {
+        if (sha === second) {
+          await new Promise<void>(resolve => setImmediate(resolve));
+          beforeSecondFinished = [...sent];
+        }
+        return { state: 'ready', targetCommitSha: sha, checkedAt: new Date().toISOString(), artifacts: [] };
+      });
+      try {
+        await requestArtifactWaitRefresh(branchOperationCoordinator);
+        expect(sent).toEqual(['/api/branches/handoff-first/deploy', '/api/branches/handoff-second/deploy']);
+        expect(beforeSecondFinished).toEqual(sent.slice(0, 1));
+        expect(branchOperationCoordinator.drainReady()).toEqual([]);
+      } finally { inspect.mockRestore(); post.mockRestore(); }
     });
 
     it.each(['/deploy', '/deploy/api'])('增量镜像%s从真实准入入口复用A而原任务/版本仍锁定B', async endpoint => {
@@ -8274,6 +9194,154 @@ describe('Branch Routes', () => {
         : { status: 'error', errorMessage: '测试准备源码失败' });
     });
 
+    describe('环境变量保存范围', () => {
+      it.each(['default', 'scoped-preview', '_global'] as const)('%s 单项、替换和删除只写配置与所属审计，重开后一致', async scope => {
+        const { MongoSplitStateBackingStore } = await import('../../src/infra/state-store/mongo-split-store.js');
+        const { FakeSplitHandle } = await import('../helpers/split-mongo.js');
+        const handle = new FakeSplitHandle();
+        const backing = new MongoSplitStateBackingStore(handle);
+        await backing.init();
+        const original = stateService.getBackingStore();
+        stateService.setBackingStore(backing);
+        try {
+          stateService.addBranch({ id: 'scoped-preview', projectId: 'default', branch: 'feature/env',
+            worktreePath: path.join(tmpDir, 'worktrees', 'env'), status: 'idle', createdAt: new Date().toISOString(), services: {} });
+          stateService.setCustomEnv({ UNRELATED: 'untouched' }, scope === '_global' ? 'default' : '_global');
+          stateService.save(); await stateService.flush();
+          const writes = vi.spyOn(backing, 'save');
+          const expected = scope === 'default' ? ['projects:default']
+            : scope === '_global' ? ['global'] : ['global', 'projects:default'];
+          const verify = async (method: string, key: string, body: unknown, env: Record<string, string>, op: string) => {
+            writes.mockClear();
+            expect((await request(server, method, '/api/env' + key + '?scope=' + scope, body)).status).toBe(200);
+            await stateService.flush();
+            expect(writes.mock.calls).toHaveLength(1);
+            expect(writes.mock.calls[0][1]?.map(h => h.kind + (h.id ? ':' + h.id : '')).sort()).toEqual(expected);
+            const next = new MongoSplitStateBackingStore(handle);
+            await next.init();
+            try {
+              const data = next.load()!;
+              const project = data.projects!.find(x => x.id === 'default')!;
+              const current = scope === 'default' ? project.customEnv : data.customEnv![scope];
+              expect(current).toEqual(env);
+              if (scope === 'default') expect(project.defaultEnv).toEqual(env);
+              expect(scope === '_global' ? project.customEnv : data.customEnv!._global).toEqual({ UNRELATED: 'untouched' });
+              const logs = scope === '_global' ? data.globalEnvironmentChangeLog : project.envChangeLog;
+              const entry = logs?.find(row => row.op === op && row.keys.includes(key.slice(1) || 'SECOND'));
+              expect(entry).toBeDefined();
+              expect(entry?.facts?.[0]?.scope).toBe(scope === 'default' ? 'project' : scope === '_global' ? 'global' : 'branch');
+              expect(JSON.stringify(logs)).not.toContain('fixture-only-content');
+            } finally { await next.close(); }
+          };
+          await verify('PUT', '/FIRST', { value: 'fixture-only-content' }, { FIRST: 'fixture-only-content' }, 'set');
+          await verify('PUT', '', { SECOND: 'other' }, { SECOND: 'other' }, 'bulk-replace');
+          await verify('DELETE', '/SECOND', undefined, {}, 'delete');
+        } finally {
+          stateService.setBackingStore(original);
+          await backing.close();
+        }
+      });
+
+      it('旧项目删除全局兼容桶中的键也保留项目模板和审计的修改', async () => {
+        const project = stateService.getProject('default')!;
+        delete project.customEnv;
+        project.defaultEnv = { LEGACY: 'old' };
+        stateService.getState().customEnv!.default = { LEGACY: 'old' };
+        const saves = vi.spyOn(stateService, 'save');
+        try {
+          expect((await request(server, 'DELETE', '/api/env/LEGACY?scope=default')).status).toBe(200);
+          expect(saves).toHaveBeenCalledTimes(1);
+          expect(saves.mock.calls[0][0]).toEqual(expect.arrayContaining([
+            { kind: 'projects', id: 'default' }, { kind: 'global' },
+          ]));
+          expect(stateService.getCustomEnvScope('default')).toEqual({});
+          expect(project.defaultEnv).toEqual({});
+          expect(project.envChangeLog?.some(row => row.op === 'delete' && row.keys.includes('LEGACY'))).toBe(true);
+        } finally { saves.mockRestore(); }
+      });
+
+      it('没有可记的键时仍保存空的项目配置和模板', async () => {
+        const project = stateService.getProject('default')!;
+        project.customEnv = {};
+        project.defaultEnv = { OLD: 'old' };
+        const saves = vi.spyOn(stateService, 'save');
+        try {
+          expect((await request(server, 'PUT', '/api/env?scope=default', {})).status).toBe(200);
+          expect(saves.mock.calls).toEqual([[[{ kind: 'projects', id: 'default' }]]]);
+          expect(project.defaultEnv).toEqual({});
+        } finally { saves.mockRestore(); }
+      });
+    });
+
+    it('迁移环境变量时先确认目标，拒写保留全局原件，再次提交成功后才能删除', async () => {
+      const { MongoSplitStateBackingStore } = await import('../../src/infra/state-store/mongo-split-store.js');
+      const { FakeSplitHandle } = await import('../helpers/split-mongo.js');
+      const handle = new FakeSplitHandle();
+      const backing = new MongoSplitStateBackingStore(handle);
+      await backing.init();
+      const original = stateService.getBackingStore();
+      stateService.setBackingStore(backing);
+      try {
+        stateService.setCustomEnv({ TEST_ACCOUNT_REGION: 'zone' });
+        stateService.save();
+        await stateService.flush();
+        handle.projects.failNextBulkWrite = Object.assign(Error('oversized'), { code: 10334 });
+        const move = () => request(server, 'POST', '/api/env/categorize', { targetProjectId: 'default' });
+        expect((await move()).status).toBe(503);
+        expect(handle.global.docs.get('global')?.state.customEnv?._global?.TEST_ACCOUNT_REGION).toBe('zone');
+        stateService.getProject('default')!.name += ' repaired';
+        expect((await move()).status).toBe(200);
+        const reopened = new MongoSplitStateBackingStore(handle);
+        await reopened.init();
+        const cold = reopened.load()!;
+        expect(cold.projects!.find(p => p.id === 'default')!.customEnv?.TEST_ACCOUNT_REGION).toBe('zone');
+        expect(cold.customEnv?._global?.TEST_ACCOUNT_REGION).toBeUndefined();
+      } finally {
+        stateService.setBackingStore(original);
+        await backing.close().catch(() => {});
+      }
+    });
+
+    it('项目 A 保存未返回，项目 B 仍能通过部署入口、分配端口、完成 SSE 并重开', async () => {
+      const { MongoSplitStateBackingStore } = await import('../../src/infra/state-store/mongo-split-store.js');
+      const { FakeSplitHandle } = await import('../helpers/split-mongo.js');
+      const handle = new FakeSplitHandle();
+      const backing = new MongoSplitStateBackingStore(handle);
+      await backing.init();
+      const original = stateService.getBackingStore();
+      stateService.setBackingStore(backing);
+      const id = 'independent';
+      stateService.addBuildProfile({ id: 'api', projectId: 'default', name: 'API', dockerImage: 'node',
+        workDir: '.', command: 'node server.js', containerPort: 3000 });
+      stateService.addBranch({ id, projectId: 'default', branch: 'feature/independent',
+        worktreePath: path.join(tmpDir, 'worktrees', id), status: 'idle', createdAt: new Date().toISOString(), services: {} });
+      stateService.save();
+      await stateService.flush();
+      let release!: () => void;
+      handle.projects.bulkWriteGate = new Promise(resolve => { release = resolve; });
+      stateService.addProject({ id: 'blocked', name: 'Blocked', slug: 'blocked', kind: 'git', createdAt: 't', updatedAt: 't' });
+      const blocked = stateService.flush('blocked');
+      try {
+        const response = await request(server, 'POST', '/api/branches/' + id + '/deploy', { commitSha: 'a'.repeat(40) });
+        expect(String(response.body)).toContain('event: complete');
+        expect(handle.projects.docs.has('blocked')).toBe(false);
+        // complete 确认服务已就绪。路由随后执行自动冒烟，最后才结算运行记录。
+        expect(handle.branches.docs.get(id)?.doc.status).toBe('running');
+        await stateService.flush('default');
+        const reopened = new MongoSplitStateBackingStore(handle);
+        await reopened.init();
+        const branch = reopened.load()!.branches[id];
+        expect(branch.status).toBe('running');
+        expect(branch.services.api.hostPort).toBeGreaterThan(0);
+        expect(reopened.load()!.deploymentRuns![branch.lastDeploymentRunId!].status).toBe('running');
+      } finally {
+        release();
+        await blocked;
+        await backing.close();
+        stateService.setBackingStore(original);
+      }
+    });
+
     it('记录部署活动后发生异常时仍保存已修改的项目计数与活动', async () => {
       const id = 'deploy-late-error';
       stateService.addBuildProfile({ id: 'api', projectId: 'default', name: 'API', dockerImage: 'node',
@@ -8728,6 +9796,14 @@ describe('Branch Routes', () => {
       }
     });
 
+    function retainStoppedExtra(entry: NonNullable<ReturnType<typeof stateService.getBranch>>) {
+      entry.extraProfiles=[{id:'legacy',name:'Legacy',dockerImage:'node',command:'node server',workDir:'.',containerPort:3001}];
+      entry.retiredExtraCount=1;
+      entry.retiredExtraDigest=retirementDigest(['legacy']);
+      entry.retirementNeedsDeploy=true;
+      entry.services.legacy={profileId:'legacy',containerName:'stopped-legacy',hostPort:10088,status:'stopped'};
+    }
+
     it('remote executor deploy completes the branch operation lease so later webhook deploys are not merged into a stale active op', async () => {
       await request(server, 'POST', '/api/build-profiles', {
         id: 'api',
@@ -8790,6 +9866,8 @@ describe('Branch Routes', () => {
       }) as typeof fetch;
 
       try {
+        const retained = stateService.getBranch('remote-lease')!;
+        retainStoppedExtra(retained);
         const first = await request(
           server,
           'POST',
@@ -8800,6 +9878,8 @@ describe('Branch Routes', () => {
         expect(first.status).toBe(200);
         expect(String(first.body)).toContain('event: deployment-run');
         const firstRunId = String(first.headers['x-cds-deployment-run-id']);
+        expect(retained.retirementNeedsDeploy).toBeUndefined();
+        expect(retained.services.legacy.status).toBe('stopped');
         expect(deploymentRunService.get(firstRunId)).toMatchObject({
           branchId: 'remote-lease',
           status: 'running',
@@ -8926,6 +10006,7 @@ describe('Branch Routes', () => {
       const id = `remote-terminal-${mode}`, now = new Date().toISOString(), controls: string[] = [];
       stateService.addBranch({ id, projectId: 'default', branch: `feature/${id}`, worktreePath: path.join(tmpDir, id), createdAt: now, status: 'idle', services: {} });
       const entry = stateService.getBranch(id)!, originalFlush = stateService.flush.bind(stateService);
+      retainStoppedExtra(entry);
       let payload: any, flushRejected = false;
       const flush = vi.spyOn(stateService, 'flush').mockImplementation(async () => {
         if (mode === 'post-complete-flush' && !flushRejected && entry.services.api?.containerName === 'remote-final-api') {
@@ -8955,6 +10036,7 @@ describe('Branch Routes', () => {
       try {
         const response = await request(server, 'POST', `/api/branches/${id}/deploy`, { commitSha: 'a'.repeat(40), targetExecutorId: 'exec-terminal' });
         expect(response.status).toBe(200); expect(deploymentRunService.get(payload.deploymentRunId)?.status).toBe('failed');
+        if (mode !== 'post-complete-flush') expect(entry.retirementNeedsDeploy).toBe(true);
         if (mode === 'remote-error') {
           expect(entry.errorMessage).toBe('真实执行器git失败'); expect(String(response.body)).not.toContain('没有返回完整部署回执');
           expect(entry.remoteDeployment?.revoked).toBe(true); expect(controls).toEqual(['claim', 'revoke']);
@@ -8972,6 +10054,7 @@ describe('Branch Routes', () => {
             } } as any,
           } });
           expect(entry.services.api.hostPort).toBe(10002);
+          expect(entry.services.legacy.status).toBe('stopped');
         }
       } finally { flush.mockRestore(); remote.closeAllConnections(); await new Promise<void>(resolve => remote.close(() => resolve())); }
     });
@@ -9108,7 +10191,12 @@ describe('Branch Routes', () => {
       branch.errorMessage = 'build failed';
       stateService.save();
 
+      const saves = vi.spyOn(stateService, 'save');
       const res = await request(server, 'POST', '/api/branches/feature-test/reset');
+      const scopes = saves.mock.calls.map(([hints]) => hints);
+      saves.mockRestore();
+      expect(scopes).toContainEqual([{ kind: 'branches', id: 'feature-test' }]);
+      expect(scopes.every(hints => !!hints?.length)).toBe(true);
       expect(res.status).toBe(200);
       expect((res.body as any).operationId).toMatch(/^op_/);
 
@@ -9551,19 +10639,43 @@ describe('Branch Routes', () => {
       expect(stop).not.toHaveBeenCalled();
       expect(stateService.getInfraService('old-db')).toEqual(before);
     });
-    it('导入部署被镜像仓库拒绝时在启动业务服务前返回结构化错误', async () => {
+    it.each(['access-denied', 'verification-unavailable'] as const)('导入部署在仓库检查 %s 时返回结构化错误且不启动服务', async reason => {
       vi.stubEnv('CDS_ARTIFACT_VERIFICATION_MONITOR', '1');
       vi.spyOn(containerService, 'inspectDeploymentArtifacts').mockImplementationOnce(async (_profiles, target, _assert, options) => {
-        options?.measurement?.signal('registry-no-credentials');
-        return { state: 'waiting', targetCommitSha: target, checkedAt: new Date().toISOString(), reason: 'access-denied', artifacts: [] };
+        if (reason === 'access-denied') options?.measurement?.signal('registry-no-credentials');
+        else await options?.measurement?.time('authorize', async () => options.measurement?.signal('registry-manifest-unavailable'));
+        return { state: 'waiting', targetCommitSha: target, checkedAt: new Date().toISOString(), reason, artifacts: [] };
       });
       const launch = vi.spyOn(containerService, 'runService');
       const result = await request(server, 'POST', '/api/import-and-init', { config: { $schema: 'cds-config', buildProfiles: [
         { id: 'imported', projectId: 'default', name: 'imported', dockerImage: 'fixture:image', prebuiltImage: true, containerPort: 8080, workDir: '.', command: '' },
       ] } });
-      expect(String(result.body)).toContain('"code":"registry.authentication_required"');
+      expect(String(result.body)).toContain(reason === 'access-denied'
+        ? '"code":"registry.authentication_required"' : '"code":"registry.manifest_unavailable"');
       expect(launch).not.toHaveBeenCalled();
     });
+    it('初始化部署已确认依赖准入超时后不再启动该依赖的下游', async () => {
+      const sha = 'abc1234' + '0'.repeat(33);
+      vi.spyOn(containerService, 'inspectDeploymentArtifacts').mockImplementation(async profiles => ({
+        state: 'ready', targetCommitSha: sha, checkedAt: new Date().toISOString(),
+        artifacts: profiles.map(p => ({ profileIds: [p.id], requestedImage: p.dockerImage,
+          image: 'fixture@sha256:' + 'd'.repeat(64), revision: sha, platform: 'linux/amd64' })),
+      }));
+      vi.spyOn(containerService, 'preflightProfileStorage').mockImplementation(async (_, p) => p);
+      const launch = vi.spyOn(containerService, 'runService').mockImplementation(async (_, profile) => {
+        if (profile.id === 'api') throw new DeploymentPhaseTimeout('start',
+          { enqueuedAt: 0, profileId: profile.id, reason: 'cpu-startup-capacity' }, 1200001);
+      });
+      const result = await request(server, 'POST', '/api/import-and-init', {
+        config: { $schema: 'cds-config', buildProfiles: ['api', 'web', 'other'].map(id => ({
+          id, projectId: 'default', name: id, dockerImage: 'fixture:image', prebuiltImage: true,
+          containerPort: 8080, workDir: '.', command: '', dependsOn: id === 'web' ? ['api'] : [],
+        })) },
+      });
+      expect(launch.mock.calls.map(call => call[1].id).sort()).toEqual(['api', 'other']);
+      expect(String(result.body)).toContain('依赖服务 api');
+    });
+
     it('first import supplies the admitted full target even when the new branch has no cached SHA', async () => {
       const sha='abc1234'+'0'.repeat(33), image='fixture:image', digest='fixture@sha256:'+'d'.repeat(64);
       vi.spyOn(containerService,'inspectDeploymentArtifacts').mockImplementation(async profiles=>({state:'ready',targetCommitSha:sha,checkedAt:new Date().toISOString(),
@@ -9665,7 +10777,54 @@ describe('Branch Routes', () => {
   });
 
   describe('GET /api/branches/state-audit', () => {
+    it('区分静态监听、旧版兜底及同名异容器，部署失败仍告警', async () => {
+      const id = 'a'.repeat(64);
+      const services = Object.fromEntries(['web','stale','api','other','unknown'].map((p, i) => {
+        const live = { containerName: 'active-' + p, hostPort: 12000 + i, containerId: id };
+        return [p, { ...live, profileId: p, status: i === 1 ? 'running' as const : 'error' as const,
+          ...(i < 2 ? { runtimeKind: 'static' as const } : {
+            servingRuntime: live, pendingRuntime: { ...live, containerName: 'next-' + p, containerId: 'b'.repeat(64) }
+          }) }];
+      }));
+      stateService.addBranch({
+        id: 'audit', projectId: 'default', branch: 'audit', status: 'error',
+        worktreePath: path.join(tmpDir, 'worktrees', 'audit'), createdAt: new Date().toISOString(), services,
+      });
+      // 同名 Docker 不等于静态监听，容器核对需要不可变 ID。
+      vi.spyOn(containerService, 'getRunningContainerNamesSnapshot').mockResolvedValue(new Set(['active-stale','active-api','active-other','active-unknown']));
+      vi.spyOn(containerService, 'getRunningStaticServiceNames').mockReturnValue(new Set(['active-web']));
+      vi.spyOn(containerService, 'discoverAppContainersWithStatus').mockResolvedValue({ ok: true, containers: new Map(['api','other','unknown'].map((p, i) => [
+        'audit/' + p, { running: true, containerName: 'active-' + p, profileId: p, branchId: 'audit',
+          containerId: i === 0 ? id : i === 1 ? 'c'.repeat(64) : undefined },
+      ])) });
+      const res = await request(server, 'GET', '/api/branches/state-audit?project=default');
+      expect(res.status).toBe(200);
+      const issues = (res.body as any).issues;
+      expect(issues.filter((f: any) => f.severity === 'warn').map((f: any) => [f.service, f.kind])).toEqual([
+        ['web', 'service-state-not-running-static-listener-active'],
+        ['stale', 'service-state-running-static-listener-missing'],
+        ['api', 'deployment-failed-previous-runtime-running'],
+        ['other', 'service-state-not-running-docker-running'],
+        ['unknown', 'service-state-not-running-docker-running'],
+      ]);
+      expect((res.body as any).ok).toBe(false);
+      expect(JSON.stringify(issues)).not.toContain(id);
+    });
+
+    it('Docker 盘点失败时不把未知当作未运行', async () => {
+      stateService.addBranch({ id:'uncertain', branch:'uncertain', projectId:'default', status:'running',
+        createdAt: new Date().toISOString(), worktreePath: path.join(tmpDir,'worktrees','uncertain'),
+        services: { api:{ profileId:'api', status:'running', containerName:'active-api', hostPort:12345 } } });
+      vi.spyOn(containerService, 'getRunningContainerNamesSnapshot').mockResolvedValue(null);
+      const res = await request(server, 'GET', '/api/branches/state-audit?project=default');
+      expect(res.status).toBe(200);
+      const issues = (res.body as any).issues;
+      expect(issues.map((i:any)=>i.kind)).toContain('docker-running-observation-unavailable');
+      expect(issues.map((i:any)=>i.kind)).not.toContain('service-state-running-docker-not-running');
+    });
+
     it('counts only warning-severity findings as issues while preserving info totals', async () => {
+      mock.addResponsePattern(/docker ps/, () => ({ stdout: '', stderr: '', exitCode: 0 }));
       const now = new Date().toISOString();
       stateService.addBranch({
         id: 'info-main',
@@ -10295,7 +11454,7 @@ describe('Branch Routes', () => {
         createdAt: '2026-02-12T00:00:00Z',
         projectId: 'default',
       });
-      mock.addResponsePattern(/docker restart restart-api/, () => ({ stdout: 'restart-api', stderr: '', exitCode: 0 }));
+      mock.addResponsePattern(/docker restart -- 'restart-api'/, () => ({ stdout: 'restart-api', stderr: '', exitCode: 0 }));
 
       const res = await request(server, 'POST', '/api/branches/feat-restart/restart');
 
@@ -10308,7 +11467,7 @@ describe('Branch Routes', () => {
       const completed = operationEvents.find((event) => event.branchId === 'feat-restart' && event.action === 'branch.operation.completed');
       expect(started?.details).toMatchObject({ kind: 'restart', source: 'api.restart-branch' });
       expect(completed?.operationId).toBe(started?.operationId);
-      expect(mock.commands.some((command) => command.includes('docker restart restart-api'))).toBe(true);
+      expect(mock.commands.some((command) => command.includes("docker restart -- 'restart-api'"))).toBe(true);
     });
 
   });

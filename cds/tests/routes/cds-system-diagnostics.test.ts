@@ -106,7 +106,7 @@ describe('主线程诊断路由', () => {
     expect(JSON.stringify(res.body.experience)).not.toContain('/home/');
   });
 
-  it('健康失败阶段仅人类系统所有者可见，混入项目密钥也拒绝', async () => {
+  it('健康失败阶段仅人类系统管理员可见，混入项目密钥也拒绝', async () => {
     const path = '/api/cds-system/diagnostics/main-thread';
     expect((await call(server, 'GET', path)).body).not.toHaveProperty('readiness');
     const owner = await call(server, 'GET', path, { 'x-test-owner': '1' });
@@ -241,7 +241,7 @@ describe('正式浏览器样本收据', () => {
   });
   afterAll(async () => { await new Promise<void>(resolve => server.close(() => resolve())); });
 
-  it('历史和实测证据只对系统所有者开放，拒绝任意时间范围和数据源',async()=>{
+  it('历史和实测证据只对系统管理员开放，拒绝任意时间范围和数据源',async()=>{
     const base='/api/cds-system/diagnostics/ops-';
     for (const view of ['trend','visits','events']) {
       for (const role of ['project','member','unknown','sso','both']) {
@@ -256,7 +256,7 @@ describe('正式浏览器样本收据', () => {
     expect((await call(server,'GET',base+'benchmark',owner)).status).toBe(404);
   });
 
-  it('操作热点仅允许系统所有者读取，拒绝混合身份、重复项目参数，不回传路径和追踪信息', async () => {
+  it('操作热点仅允许系统管理员读取，拒绝混合身份、重复项目参数，不回传路径和追踪信息', async () => {
     const url = '/api/cds-system/diagnostics/operation-hotspots';
     for (const role of ['project', 'member', 'unknown', 'sso', 'both']) {
       expect((await call(server, 'GET', url, { role })).status).toBe(403);
@@ -268,8 +268,14 @@ describe('正式浏览器样本收据', () => {
     recordMainThreadSection('api.branches.compute', 42);
     recordMainThreadSection('private-branch', 66);
     recordMainThreadSection('state.snapshot.global.runs', 37);
+    recordMainThreadSection('state.snapshot.slice.projects', 23);
+    recordMainThreadSection('state.snapshot.slice.private-branch', 66);
+    recordMainThreadSection('state.history.envChangeLog', 18);
+    recordMainThreadSection('state.history.private-branch', 37);
+    recordMainThreadSection('state.history.private', 15);
     await mongoReadMeter.read('cds_design_workspace_commits', { toArray: async () => [{ note: 'private-branch' }] });
     const res = await call(server, 'GET', url + '?project=proj_1', owner);
+    expect(res.body).toHaveProperty('hostMemory');
     expect(res.status).toBe(200);
     const text = JSON.stringify(res.body);
     expect(text).not.toMatch(/private-branch|caller|stream-server|proj_1|\/api\/branches/);
@@ -278,6 +284,11 @@ describe('正式浏览器样本收据', () => {
     expect([...data.thread.current.rows, ...data.thread.previous?.rows ?? []]).toContainEqual(expect.objectContaining({name:'计算分支列表'}));
     expect([...data.thread.current.rows, ...data.thread.previous?.rows ?? []]).toContainEqual(
       expect.objectContaining({name:'快照细分 · 发布与任务记录'}));
+    const displayed = [...data.thread.current.rows, ...data.thread.previous?.rows ?? []];
+    for (const name of ['增量快照 · 项目', '历史编码 · 项目环境变更', '历史编码 · 受限记录']) {
+      expect(displayed).toContainEqual(expect.objectContaining({ name }));
+    }
+    expect(res.body.r2).toMatchObject({ startedAt: expect.any(Number), rows: expect.any(Array) });
     expect(res.body.database).toMatchObject({ current: expect.any(Object), startup: expect.any(Object) });
     expect(res.body.libraryCheckpoints).toMatchObject({ restored: expect.any(Number), written: expect.any(Number) });
     expect(Object.values(res.body.libraryCheckpoints).every(Number.isSafeInteger)).toBe(true);
@@ -285,7 +296,7 @@ describe('正式浏览器样本收据', () => {
     expect(res.body.services).toBeNull();
   });
 
-  it('仅系统所有者可回读，旧标签和接收版本分列，拒绝项不阻塞其他样本', async () => {
+  it('仅系统管理员可回读，旧标签和接收版本分列，拒绝项不阻塞其他样本', async () => {
     const rejected = 'f'.repeat(32);
     expect((await post([event, { ...event, id: rejected, sample: { ...event.sample, route: 'unwanted' } }])).body)
       .toEqual({ acknowledged: [id], rejected: [rejected] });

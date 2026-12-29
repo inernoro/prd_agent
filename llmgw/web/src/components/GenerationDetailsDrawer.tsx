@@ -15,7 +15,9 @@ import type { LlmLogDetail } from '@/lib/types';
 import { Chip, SectionLoader } from './ui';
 import { AppEntityIcon, ModelEntityIcon, ProviderEntityIcon } from './LogEntityIcon';
 import './GenerationDetailsDrawer.css';
-import { MODEL_FALLBACK_LABEL, MODEL_FALLBACK_SCOPE, formatModelFallback, DASH, appDisplayName, gatewayRejection, describeGatewayAuthDetail, computeTokPerSec, costKindBadgeLabel, costKindLabel, spendEvidence, fmtCost, fmtMs, deriveLifecycle, getProtocolMeta, requestPurposeLabel } from '@/lib/logsHelpers';
+import './a3/proactive.css';
+import { MODEL_FALLBACK_LABEL, MODEL_FALLBACK_SCOPE, formatModelFallback, upstreamModelName, DASH, appDisplayName, gatewayRejection, describeGatewayAuthDetail, computeTokPerSec, costKindBadgeLabel, costKindLabel, spendEvidence, fmtCost, fmtMs, deriveLifecycle, getProtocolMeta, requestPurposeLabel } from '@/lib/logsHelpers';
+import { diagnoseFailure } from '@/lib/failureDiagnosis';
 
 function MetricCard({ title, value, note, icon }: { title: string; value: string; note?: ReactNode; icon: ReactNode }) {
   return (
@@ -168,12 +170,25 @@ function ImageResponseGallery({ detail }: { detail: LlmLogDetail }) {
 
 function RouterTracePanel({ detail }: { detail: LlmLogDetail }) {
   const trace = detail.routerTrace;
+  const actual = upstreamModelName(detail);
+  const requested = trace?.requestedModel || detail.expectedModel;
+  const route = trace?.logicalModelPublicId || detail.logicalModelPublicId;
+  const routeId = trace?.logicalModelId || detail.logicalModelId;
+  // 只有明确命中同一个路由的请求值才合并。真正的跨型号回退仍并排显示请求与实际型号。
+  const routeAlias = route && requested === route && route !== actual ? route : null;
   const steps = trace?.steps?.length
     ? trace.steps
     : [
-        { order: 1, stage: 'provider', label: 'actual model', value: detail.model, status: 'info' },
+        { order: 1, stage: 'provider', label: 'actual model', value: actual, status: 'info' },
         { order: 2, stage: 'transport', label: 'transport', value: detail.transport, status: 'info' },
       ].filter((step) => step.value);
+  const visibleSteps = routeAlias ? steps.filter(step => {
+    if (step.status !== 'info') return true;
+    if (step.stage === 'policy' && step.label === 'requested model') return step.value !== routeAlias;
+    if (step.stage === 'model' && step.label === 'logical model')
+      return step.value !== routeAlias && step.value !== `${routeAlias} (${routeId})`;
+    return true;
+  }) : steps;
   return (
     <div
       style={{
@@ -201,16 +216,23 @@ function RouterTracePanel({ detail }: { detail: LlmLogDetail }) {
         <TraceMini label="入口" value={trace?.ingressProtocol || detail.ingressProtocol} />
         <TraceMini label="运行 ID" value={trace?.runId || detail.runId} mono />
         <TraceMini label="路由策略" value={trace?.modelPolicy || detail.modelPolicy || trace?.mode || detail.modelResolutionType} />
-        <TraceMini label="期望模型" value={trace?.requestedModel || detail.expectedModel} mono />
-        <TraceMini label="逻辑模型" value={trace?.logicalModelPublicId || detail.logicalModelPublicId || trace?.logicalModelId || detail.logicalModelId} mono />
+        {!routeAlias && <TraceMini label="请求指定值" value={requested} mono />}
+        {!routeAlias && <TraceMini label="路由标识" value={route || routeId} mono />}
         <TraceMini label="Offering" value={trace?.offeringId || detail.offeringId} mono />
-        <TraceMini label="实际模型" value={trace?.actualModel || detail.model} mono />
+        <TraceMini label="实际模型" value={actual} mono />
         <TraceMini label="请求模型池" value={trace?.modelPoolId || detail.modelPoolId} mono />
         <TraceMini label="实际模型池" value={trace?.modelGroupName || detail.modelGroupName || trace?.modelGroupId || detail.modelGroupId} />
         <TraceMini label="Provider" value={trace?.platformName || detail.platformName || trace?.platformId || detail.platformId} />
       </div>
+      {routeAlias && (
+        <details key={detail.id} className="pg-details" style={{ margin: '0 0 10px' }}>
+          <summary><ChevronRight size={14} className="pg-details-chev" aria-hidden="true" />查看原始路由标识</summary>
+          <TraceMini label="请求原值与路由标识" value={routeAlias} mono />
+          {routeId && <TraceMini label="路由 ID" value={routeId} mono />}
+        </details>
+      )}
       <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-        {steps.map((step) => {
+        {visibleSteps.map((step) => {
           const warning = step.status === 'warning' || step.stage === 'fallback';
           return (
             <div key={`${step.order}-${step.stage}-${step.label}`} style={{ display: 'grid', gridTemplateColumns: '78px 120px minmax(0, 1fr)', gap: 8, alignItems: 'start' }}>
@@ -357,11 +379,12 @@ export function GenerationDetailsDrawer({
   onClose: () => void;
   onPrevious?: () => void;
   onNext?: () => void;
-  presentation?: 'drawer' | 'page';
+  presentation?: 'drawer' | 'page' | 'split';
   returnLabel?: string;
   navigationContext?: LogTaskContext;
 }) {
   const isPage = presentation === 'page';
+  const isSplit = presentation === 'split';
   const location = useLocation();
   const context = { ...(navigationContext || getLogTaskContext(location.search)), selectedLogId: getLogTaskContext(location.search).selectedLogId || logId };
   const auth = typeof AuthModule.useOptionalAuth === 'function'
@@ -433,16 +456,31 @@ export function GenerationDetailsDrawer({
 
   useEffect(() => {
     if (isPage) return;
+    const isEditableElement = (node: EventTarget | null): boolean => {
+      if (!(node instanceof HTMLElement)) return false;
+      const tag = node.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
+      if (node.isContentEditable) return true;
+      return Boolean(node.closest('input, textarea, select, [contenteditable="true"]'));
+    };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-      if (e.key === 'ArrowLeft' && onPrevious) onPrevious();
-      if (e.key === 'ArrowRight' && onNext) onNext();
+      if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.key === 'Escape') {
+        onClose();
+        return;
+      }
+      if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+        if (isEditableElement(e.target) || isEditableElement(document.activeElement)) return;
+        if (e.key === 'ArrowLeft' && onPrevious) onPrevious();
+        if (e.key === 'ArrowRight' && onNext) onNext();
+      }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [isPage, onClose, onNext, onPrevious]);
 
   const streaming = detail?.isStreaming == null ? DASH : detail.isStreaming ? '是' : '否';
+  const upstreamModel = detail && upstreamModelName(detail);
   const promptBody = detail ? [detail.questionText, detail.systemPromptText].filter(Boolean).join('\n\n---\n\n') || null : null;
   const responseBody = detail
     ? [detail.answerText, detail.thinkingText ? `Thinking\n${detail.thinkingText}` : null, detail.responseToolCalls ? `Tool calls\n${prettyJson(detail.responseToolCalls)}` : null]
@@ -454,46 +492,42 @@ export function GenerationDetailsDrawer({
         `id: ${detail.id}`,
         `requestId: ${detail.requestId}`,
         `status: ${detail.status}`,
-        `model: ${detail.model}`,
+        `model: ${upstreamModel || DASH}`,
         `provider: ${detail.provider}`,
         '',
         prettyJson(detail.requestBodyRedacted) || '',
       ].join('\n')
     : null;
 
-  const node = (
+  const panel = (
     <div
-      className={isPage ? 'lg-generation-page' : undefined}
-      style={isPage
-        ? { position: 'relative', height: '100%', minHeight: 0, background: 'var(--bg-page)' }
-        : { position: 'fixed', inset: 0, zIndex: 100, background: 'rgba(0,0,0,0.58)', backdropFilter: 'blur(2px)' }}
-      onClick={isPage ? undefined : onClose}
+      role={isPage ? undefined : isSplit ? 'region' : 'dialog'}
+      aria-modal={isPage || isSplit ? undefined : true}
+      aria-label={isPage ? undefined : '请求详情'}
+      data-a3="log-drawer"
+      data-testid={isSplit ? 'log-split-pane' : undefined}
+      className={isSplit ? 'pg-logs-pane' : undefined}
+      onClick={(e) => e.stopPropagation()}
+      style={isPage ? {
+        position: 'relative',
+        height: '100%',
+        width: '100%',
+        display: 'flex',
+        flexDirection: 'column',
+        background: 'var(--bg-page)',
+      } : isSplit ? undefined : {
+        position: 'absolute',
+        top: 0,
+        right: 0,
+        height: '100vh',
+        width: 'min(820px, 100vw)',
+        display: 'flex',
+        flexDirection: 'column',
+        background: 'var(--bg-page)',
+        borderLeft: '1px solid var(--border-subtle)',
+        boxShadow: 'var(--shadow-drawer)',
+      }}
     >
-      <div
-        role={isPage ? undefined : 'dialog'}
-        aria-modal={isPage ? undefined : true}
-        aria-label={isPage ? undefined : '请求详情'}
-        onClick={(e) => e.stopPropagation()}
-        style={isPage ? {
-          position: 'relative',
-          height: '100%',
-          width: '100%',
-          display: 'flex',
-          flexDirection: 'column',
-          background: 'var(--bg-page)',
-        } : {
-          position: 'absolute',
-          top: 0,
-          right: 0,
-          height: '100vh',
-          width: 'min(820px, 100vw)',
-          display: 'flex',
-          flexDirection: 'column',
-          background: 'var(--bg-page)',
-          borderLeft: '1px solid var(--border-subtle)',
-          boxShadow: 'var(--shadow-drawer)',
-        }}
-      >
         <div
           style={{
             flexShrink: 0,
@@ -511,7 +545,7 @@ export function GenerationDetailsDrawer({
               <h2 style={{ margin: 0, fontSize: 'var(--fs-metric)', fontWeight: 'var(--fw-strong)', color: 'var(--text-primary)' }}>请求详情</h2>
             )}
             {detail ? <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 6, marginTop: 5 }}>
-              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '2px 8px', border: '1px solid var(--border-subtle)', borderRadius: 999, color: 'var(--text-primary)', fontSize: 'var(--fs-secondary)' }} title={detail.logicalModelPublicId ? `实际上游模型：${detail.model}` : undefined}><ModelEntityIcon model={detail.logicalModelPublicId || detail.model} />{detail.logicalModelPublicId || detail.model || DASH}</span>
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '2px 8px', border: '1px solid var(--border-subtle)', borderRadius: 999, color: 'var(--text-primary)', fontSize: 'var(--fs-secondary)' }} title={upstreamModel || '未记录上游型号'}><ModelEntityIcon model={upstreamModel || DASH} />{upstreamModel || DASH}</span>
               <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '2px 8px', border: '1px solid var(--border-subtle)', borderRadius: 999, color: 'var(--text-secondary)', fontSize: 'var(--fs-secondary)' }}><ProviderEntityIcon provider={detail.platformName || detail.provider} />{detail.platformName || detail.provider || '上游未记录'}</span>
               {detail.appCallerCode ? <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '2px 8px', border: '1px solid var(--border-subtle)', borderRadius: 999, color: 'var(--text-secondary)', fontSize: 'var(--fs-secondary)' }}><AppEntityIcon app={generationAppName(detail)} sourceSystem={detail.sourceSystem} />{generationAppName(detail)}</span> : null}
               <span className="tabular" style={{ color: 'var(--text-muted)', fontSize: 'var(--fs-secondary)' }}>{new Date(detail.startedAt).toLocaleString('zh-CN', { hour12: false })}</span>
@@ -601,16 +635,52 @@ export function GenerationDetailsDrawer({
               </div>
 
                   {hasFailureEvidence ? (() => {
+                    const diag = diagnoseFailure(detail);
                     const authHint = rejection?.hint || describeGatewayAuthDetail(detail);
                     const isGatewayAuth = detail.provider === 'gateway-auth';
                     return (
-                      <div className="lg-generation-error">
-                        <div>{deriveLifecycle(detail).label}{detail.statusCode != null ? ` · HTTP ${detail.statusCode}` : ''}</div>
-                        {authHint && <div>{authHint}</div>}
-                        <pre>{detail.error || '错误原因未记录，请核对逐次上游尝试的状态与证据。'}</pre>
-                        <Link to={buildLogTraceHref(detail.id, context)}>
-                          {isGatewayAuth ? '查看完整关联调用链' : '核对上游尝试与失败依据'}
-                        </Link>
+                      <div className="lg-generation-error" data-testid="plain-failure-diagnosis">
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+                          <strong>{diag.whatHappened}</strong>
+                          <span style={{ fontSize: 'var(--fs-caption)', color: 'var(--text-muted)' }}>
+                            责任归属：{diag.ownerLabel}{detail.statusCode != null ? ` · HTTP ${detail.statusCode}` : ''}
+                          </span>
+                        </div>
+                        <div style={{ color: 'var(--text-secondary)', fontSize: 'var(--fs-secondary)', marginTop: 4 }}>
+                          {authHint || diag.explanation}
+                        </div>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap', marginTop: 10 }}>
+                          {diag.actionLabel && diag.actionTo ? (
+                            <Link
+                              to={diag.actionTo}
+                              onClick={onClose}
+                              style={{
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                height: 'var(--control-h-sm)',
+                                padding: '0 12px',
+                                borderRadius: 'var(--radius)',
+                                background: 'var(--accent-fill)',
+                                color: 'var(--accent-contrast)',
+                                fontWeight: 600,
+                                fontSize: 'var(--fs-secondary)',
+                                textDecoration: 'none',
+                              }}
+                            >
+                              {diag.actionLabel}
+                            </Link>
+                          ) : null}
+                          <Link to={buildLogTraceHref(detail.id, context)}>
+                            {isGatewayAuth ? '查看完整关联调用链' : '核对上游尝试与失败依据'}
+                          </Link>
+                        </div>
+                        <details className="pg-details" style={{ marginTop: 10 }}>
+                          <summary>
+                            <ChevronRight size={14} className="pg-details-chev" aria-hidden="true" />
+                            <span>查看技术详情与原始错误（供研发核对）</span>
+                          </summary>
+                          <pre style={{ marginTop: 6 }}>{detail.error || '错误原因未记录，请核对逐次上游尝试的状态与证据。'}</pre>
+                        </details>
                       </div>
                     );
                   })() : null}
@@ -701,15 +771,13 @@ export function GenerationDetailsDrawer({
                   {(!detail.firstByteAt || generationSpeed(detail) === DASH || detail.durationMs == null) ? <p className="lg-generation-missing">未记录：{[!detail.firstByteAt ? '首字节' : null, generationSpeed(detail) === DASH ? '生成速度' : null, detail.durationMs == null ? '上游耗时' : null].filter(Boolean).join('、')}</p> : null}
                   <section className="lg-generation-identity">
                     <div style={{ fontSize: 'var(--fs-secondary)', fontWeight: 600, marginBottom: 4, color: 'var(--text-primary)' }}>请求信息</div>
-                    {detail.logicalModelPublicId && detail.logicalModelPublicId !== detail.model ? <Row k="实际上游模型" v={detail.model} mono copy /> : null}
-                    {detail.expectedModel && detail.expectedModel !== detail.model ? <Row k="期望模型" v={detail.expectedModel} mono /> : null}
                     {!detail.appCallerCode ? <Row k="应用" v={generationAppName(detail)} /> : null}
                     {detail.requestPurpose ? <Row k="请求用途" v={requestPurposeLabel(detail.requestPurpose) ?? detail.requestPurpose} /> : null}
                     <Row k="操作类型" v={operationLabel(detail.operation)} />
                     <Row k="协议" v={detail.protocol || detail.ingressProtocol} />
                     <Row k="结束原因" v={detail.finishReason} />
                   </section>
-                  {!hasFailureEvidence ? <Link to={buildLogTraceHref(detail.id, context)}>查看完整关联调用链</Link> : null}
+                  {!hasFailureEvidence ? <Link className="lg-trace-link" to={buildLogTraceHref(detail.id, context)}>查看完整关联调用链</Link> : null}
                   <ProviderResponses detail={detail} />
 
                 </div>
@@ -867,7 +935,20 @@ export function GenerationDetailsDrawer({
             <button type="button" disabled={!onNext} onClick={onNext} aria-label="下一条请求">下一条<ChevronRight size={17} /></button>
           </div>
         ) : null}
-      </div>
+    </div>
+  );
+
+  if (isSplit) return panel;
+
+  const node = (
+    <div
+      className={isPage ? 'lg-generation-page' : undefined}
+      style={isPage
+        ? { position: 'relative', height: '100%', minHeight: 0, background: 'var(--bg-page)' }
+        : { position: 'fixed', inset: 0, zIndex: 100, background: 'rgba(0,0,0,0.58)', backdropFilter: 'blur(2px)' }}
+      onClick={isPage ? undefined : onClose}
+    >
+      {panel}
     </div>
   );
 

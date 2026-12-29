@@ -58,7 +58,7 @@ interface Props {
   isBusy: boolean;
   phaseMessage: string;
   elapsedSeconds: number;
-  onCancel: () => void;
+  onCancel?: () => void;
   /** 起手态（长条）下不渲染开场白那段引导——长条自己已经写了「只依据本页正文」 */
   hideIntro?: boolean;
 }
@@ -140,7 +140,7 @@ export default function AskThread({
   const empty = !editing && messages.length === 0;
   const showOpening = empty && openingQuestions.length > 0 && !refusal;
   const completedAnswer = !isBusy && latest?.role === 'assistant'
-    && !latest.streaming && !latest.error && latest.content.trim() ? latest : null;
+    && !latest.streaming && !latest.error && !latest.stopped && latest.content.trim() ? latest : null;
 
   return (
     <div
@@ -203,6 +203,12 @@ export default function AskThread({
               </div>}
             </AskAnswer>
           )}
+          {m.stopped && <div className="ask-response-stopped">
+            <span role="status">已停止</span>
+            {/* 独立历史浮窗没有草稿恢复。共享提问框由原来的发送键负责重发。 */}
+            {onCancel && !editing && m === latest && m.retryable && !refusal && !isBusy &&
+              <button type="button" onClick={onRetry}><RotateCcw size={13} aria-hidden="true" />重新回答</button>}
+          </div>}
         </div>
       ))}
       </div>
@@ -210,10 +216,10 @@ export default function AskThread({
       {isBusy && <div role="status" aria-live="polite"
         style={{ marginTop: 10, flexShrink: 0, display: 'flex', alignItems: 'center', gap: 8, color: 'var(--text-secondary)', fontSize: 12 }}>
         <span>{phaseMessage || '正在思考…'}{elapsedSeconds > 0 ? ` · 已等待 ${elapsedSeconds} 秒` : ''}</span>
-        <button type="button" onClick={onCancel} aria-label="停止回答"
+        {onCancel && <button type="button" onClick={onCancel} aria-label="停止回答"
           style={{ display: 'inline-flex', alignItems: 'center', gap: 5, minHeight: 28, marginLeft: 'auto' }}>
           <Square size={10} fill="currentColor" />停止
-        </button>
+        </button>}
       </div>}
       {!editing && afterMessages}
       {!editing && !hideActions && completedAnswer && <AskAnswerFooter key={completedAnswer.id} answer={completedAnswer}

@@ -140,7 +140,7 @@ export function ExtraServicesPanel({
   const compactEmpty = compactWhenEmpty && state.status === 'ok' && state.profiles.length === 0;
   return (
     <div className={compactEmpty ? 'flex flex-wrap items-center justify-end gap-2' : 'rounded-md border border-[hsl(var(--hairline))] bg-card px-4 py-3'}>
-      {compactEmpty ? (canManageConsole ? <Button size="sm" variant="outline" onClick={() => { setEditing(null); setDialogOpen(true); }}><Plus />添加临时服务</Button> : <p className="text-sm text-muted-foreground">没有临时服务；添加请联系系统所有者。</p>) : <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+      {compactEmpty ? (canManageConsole ? <Button size="sm" variant="outline" onClick={() => { setEditing(null); setDialogOpen(true); }}><Plus />添加临时服务</Button> : <p className="text-sm text-muted-foreground">没有临时服务；添加请联系系统管理员。</p>) : <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <div className="min-w-0">
           <div className="flex items-center gap-1.5 text-xs font-medium uppercase tracking-wide text-muted-foreground">
             <FlaskConical className="h-3.5 w-3.5" />
@@ -193,7 +193,7 @@ export function ExtraServicesPanel({
         <div className="rounded-md border border-dashed border-[hsl(var(--hairline))] px-4 py-5 text-center text-sm text-muted-foreground">
           <div>本分支还没有临时服务。</div>
           <div className="mt-1 text-xs">
-            {canManageConsole ? '这个分支要试 Nacos / Kafka / MinIO 时，可以添加临时服务。' : '添加或修改临时服务请联系系统所有者。'}
+            {canManageConsole ? '这个分支要试 Nacos / Kafka / MinIO 时，可以添加临时服务。' : '添加或修改临时服务请联系系统管理员。'}
           </div>
         </div>
       ) : null}

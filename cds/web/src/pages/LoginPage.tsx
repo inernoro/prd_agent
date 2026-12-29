@@ -25,6 +25,7 @@ import { Button } from '@/components/ui/button';
 import {
   apiUrl,
   exchangeTicketSso,
+  type CdsAuthPublicStatus,
   fetchAuthPublicStatus,
   apiRequest,
   fetchBootstrapStatus,
@@ -52,7 +53,11 @@ export function redirectTarget(): string {
   return raw.includes('#') || !params.get('redirect') ? raw : raw + window.location.hash;
 }
 
-function AuthForm({ preview }: { preview?: PreviewLoginContext }): JSX.Element {
+function AuthForm({ preview, status, needsBootstrap }: {
+  preview?: PreviewLoginContext;
+  status: CdsAuthPublicStatus | null;
+  needsBootstrap: boolean;
+}): JSX.Element {
   const navigate = useNavigate();
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
@@ -63,21 +68,17 @@ function AuthForm({ preview }: { preview?: PreviewLoginContext }): JSX.Element {
   const [error, setError] = useState('');
   // 登录失败时卡片 shake 一次;onAnimationEnd 复位保证连续出错可重播。
   const [shake, setShake] = useState(false);
-  // First-run bootstrap: when the system has zero users, the login form turns
-  // into a "create the first system-owner account" form instead.
-  const [needsBootstrap, setNeedsBootstrap] = useState(false);
-  const [bootstrapReady, setBootstrapReady] = useState(false);
-  const [loginMethodsReady, setLoginMethodsReady] = useState(false);
-  const [localLoginEnabled, setLocalLoginEnabled] = useState(false);
-  const [githubLoginEnabled, setGithubLoginEnabled] = useState(false);
-  const [accountGithubLogin, setAccountGithubLogin] = useState(false);
-  const [googleLoginEnabled, setGoogleLoginEnabled] = useState(false);
-  const [passkeyEnabled, setPasskeyEnabled] = useState(false);
+  // 旧实例可能没有 public-status。只有读取失败时沿用原有本地登录回退。
+  const localLoginEnabled = status === null || status.loginMethods.local;
+  const githubLoginEnabled = status?.loginMethods.github ?? false;
+  const accountGithubLogin = status?.accountProviders?.github === true && status.mode !== 'github';
+  const googleLoginEnabled = status?.accountProviders?.google === true;
+  const passkeyEnabled = status?.loginMethods.passkey === true && Boolean(window.PublicKeyCredential);
+  const ssoLogin = {
+    enabled: status?.loginMethods.sso === true && status.sso?.enabled === true,
+    label: status?.sso?.label || '使用 SSO 登录',
+  };
   const [signInNotice, setSignInNotice] = useState<{ action: string; at: string; receiptId?: string } | null>(null);
-  const [ssoLogin, setSsoLogin] = useState<{ enabled: boolean; label: string }>({
-    enabled: false,
-    label: '使用 SSO 登录',
-  });
   const [bootstrapName, setBootstrapName] = useState('');
   const [showAccountHelp, setShowAccountHelp] = useState(false);
   const target = useMemo(() => redirectTarget(), []);
@@ -88,37 +89,18 @@ function AuthForm({ preview }: { preview?: PreviewLoginContext }): JSX.Element {
 
   useEffect(() => {
     let alive = true;
-    fetchAuthPublicStatus()
-      .then((s) => {
-        if (!alive) return;
-        setLocalLoginEnabled(s.loginMethods.local);
-        setGithubLoginEnabled(s.loginMethods.github);
-        setAccountGithubLogin(s.accountProviders?.github === true && s.mode !== 'github');
-        setGoogleLoginEnabled(s.accountProviders?.google === true);
-        setPasskeyEnabled(s.loginMethods.passkey === true && Boolean(window.PublicKeyCredential));
-        setSsoLogin({
-          enabled: s.loginMethods.sso === true && s.sso?.enabled === true,
-          label: s.sso?.label || '使用 SSO 登录',
-        });
-        setLoginMethodsReady(true);
-      })
-      .catch(() => {
-        if (!alive) return;
-        // 旧版 CDS 可能没有 public-status；保留原有本地登录回退能力。
-        setLocalLoginEnabled(true);
-        setGithubLoginEnabled(false);
-        setSsoLogin({ enabled: false, label: '使用 SSO 登录' });
-        setLoginMethodsReady(true);
-      });
     apiRequest<{ notice: { action: string; at: string; receiptId?: string } | null }>('/api/auth/sign-in-notice')
       .then(result => { if (alive) setSignInNotice(result.notice); })
       .catch(() => {});
-    fetchBootstrapStatus()
-      .then((s) => { if (alive) setNeedsBootstrap(s.needsBootstrap); })
-      .catch(() => { /* endpoint absent in non-github modes — ignore */ })
-      .finally(() => { if (alive) setBootstrapReady(true); });
     return () => { alive = false; };
   }, []);
+
+  // 表单可用后仅预取实际目标，避免登录首屏同时加载两个无关页面。
+  useEffect(() => {
+    const path = target.split(/[?#]/)[0];
+    if (path === '/project-list') void import('@/pages/ProjectListPage').catch(() => {});
+    if (path === '/') void import('@/pages/HomePage').catch(() => {});
+  }, [target]);
 
   const showLocalLogin = needsBootstrap || localLoginEnabled;
   const hasExternalLogin = ssoLogin.enabled || githubLoginEnabled || googleLoginEnabled || passkeyEnabled;
@@ -196,7 +178,6 @@ function AuthForm({ preview }: { preview?: PreviewLoginContext }): JSX.Element {
     }
   }
 
-  if (!loginMethodsReady || !bootstrapReady) return <AuthFormSkeleton />;
 
   const personalPasswordField = needsPersonalPassword && <>
     <p className={preview ? undefined : 'cds-auth-hint'} role="status">请设置与初始口令不同的个人口令。</p>
@@ -251,7 +232,7 @@ function AuthForm({ preview }: { preview?: PreviewLoginContext }): JSX.Element {
       <h1 className="cds-auth-title">{needsBootstrap ? '创建管理员账号' : '登录 CDS 控制台'}</h1>
       <p className="cds-auth-sub">
         {needsBootstrap
-          ? '首次启动：先创建系统所有者账号，随后直接进入控制台。'
+          ? '首次启动：先创建系统管理员账号，随后直接进入控制台。'
           : showLocalLogin
             ? '使用操作员账号进入分支预览控制台。'
             : '使用已配置的身份提供方进入分支预览控制台。'}
@@ -277,7 +258,7 @@ function AuthForm({ preview }: { preview?: PreviewLoginContext }): JSX.Element {
           第三方登录未完成。可重试，或先用个人口令登录并在「我的账号」完成绑定。
         </div>
       ) : null}
-      {loginMethodsReady && showLocalLogin ? <div className="cds-auth-fields">
+      {showLocalLogin ? <div className="cds-auth-fields">
         <label className="cds-auth-field">
           <span>用户名</span>
           <input
@@ -337,7 +318,7 @@ function AuthForm({ preview }: { preview?: PreviewLoginContext }): JSX.Element {
         </div>
       ) : null}
 
-      {loginMethodsReady && showLocalLogin ? (
+      {showLocalLogin ? (
         <Button type="submit" disabled={busy} className="cds-auth-submit h-10">
           {busy ? <Loader2 className="animate-spin" /> : null}
           {busy
@@ -347,7 +328,7 @@ function AuthForm({ preview }: { preview?: PreviewLoginContext }): JSX.Element {
         </Button>
       ) : null}
 
-      {!loginMethodsReady || needsBootstrap || !hasExternalLogin ? null : (
+      {needsBootstrap || !hasExternalLogin ? null : (
         <div className="grid gap-2">
           {passkeyEnabled ? (
             <Button type="button" variant="outline" className="cds-auth-github" disabled={busy}
@@ -439,19 +420,23 @@ export function LoginPage(): JSX.Element {
   const [recovery] = useState(() => new URLSearchParams(window.location.search).get('recovery') === '1');
   const [authPhase, setAuthPhase] = useState<'checking' | 'anon'>('checking');
   const [preview, setPreview] = useState<PreviewLoginContext | undefined>(() => isChildPreviewCdsInstance() ? {} : undefined);
+  const [status, setStatus] = useState<CdsAuthPublicStatus | null>();
+  const [needsBootstrap, setNeedsBootstrap] = useState<boolean>();
+  // 与会话并行，只在本页共享本次读取。恢复入口不请求首启状态。
   useEffect(() => {
     let mounted = true;
-    void fetchAuthPublicStatus().then(status => {
-      if (mounted && (status.preview || status.sso?.providerId === 'cds-preview')) setPreview(status.preview ?? {});
-    }).catch(() => {});
+    void fetchAuthPublicStatus().then(result => {
+      if (!mounted) return;
+      if (result.preview || result.sso?.providerId === 'cds-preview') setPreview(result.preview ?? {});
+      setStatus(result);
+    }).catch(() => { if (mounted) setStatus(null); });
+    if (!recovery) {
+      void fetchBootstrapStatus()
+        .then(result => { if (mounted) setNeedsBootstrap(result.needsBootstrap === true); })
+        .catch(() => { if (mounted) setNeedsBootstrap(false); });
+    }
     return () => { mounted = false; };
-  }, []);
-  // 登录成功后要跳的内容页(默认控制台)是 lazy chunk:登录页一挂载就预取,
-  // 提交成功 navigate 时不会触发 Suspense 白屏,配合 viewTransition 丝滑进内容页。
-  useEffect(() => {
-    void import('@/pages/ProjectListPage');
-    void import('@/pages/HomePage');
-  }, []);
+  }, [recovery]);
 
   // 直接访问 /login 时,若会话 cookie 仍有效,跳过登录框直达目标页
   // (默认 /project-list,或 ?redirect= 指定的合法内部路径)。
@@ -487,7 +472,11 @@ export function LoginPage(): JSX.Element {
     };
   }, [navigate, recovery]);
 
-  const content = recovery ? <RecoveryRequestForm /> : authPhase === 'checking' ? <AuthFormSkeleton /> : <AuthForm preview={preview} />;
+  const loginMethodsReady = status !== undefined;
+  const bootstrapReady = needsBootstrap !== undefined;
+  const content = recovery ? <RecoveryRequestForm />
+    : authPhase === 'checking' || !loginMethodsReady || !bootstrapReady ? <AuthFormSkeleton />
+      : <AuthForm preview={preview} status={status} needsBootstrap={needsBootstrap} />;
   return preview ? <PreviewAccessFrame>{content}</PreviewAccessFrame> : <AuthPageFrame>{content}</AuthPageFrame>;
 }
 

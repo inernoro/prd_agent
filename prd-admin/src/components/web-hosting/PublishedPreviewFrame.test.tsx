@@ -37,6 +37,7 @@ it('加载期间保留正文，发布和撤回均在新版绘制后切换一次�
   show(undefined, '37');
   for (const [version, text] of [['v2', '55'], ['v3', '37']]) {
     const before = ref.current!;
+    expect(before.style.colorScheme).toBe('light dark');
     show(version);
     expect(frames()).toEqual([before]);
     expect(ref.current).toBeNull();
@@ -46,6 +47,8 @@ it('加载期间保留正文，发布和撤回均在新版绘制后切换一次�
     const next = ref.current!;
     expect(next).not.toBe(before);
     expect(frames()).toEqual([before, next]);
+    expect(before.style.colorScheme).toBe('light dark');
+    expect(next.style.colorScheme).toBe('light dark');
     expect(next.style.opacity).toBe('0');
     expect(next.style.transitionProperty).toBe('none');
     next.dispatchEvent(new Event('load'));
@@ -55,6 +58,7 @@ it('加载期间保留正文，发布和撤回均在新版绘制后切换一次�
     expect(frames()).toEqual([next]);
     expect(next.getAttribute('srcdoc')).toBe(text);
     expect(next.style.opacity).toBe('');
+    expect(next.style.colorScheme).toBe('light dark');
     expect(next.style.transitionProperty).toBe('none');
     expect(ref.current).toBe(next);
   }

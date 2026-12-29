@@ -55,6 +55,10 @@ public class LLMAttachment
 /// </summary>
 public class LLMStreamChunk
 {
+    // 仅限受鉴权的网关内部首帧与本次业务核验。默认序列化不输出此字段。
+    [System.Text.Json.Serialization.JsonIgnore]
+    public StreamRouteReceipt? RouteReceipt { get; set; }
+
     public IReadOnlyList<PrdAgent.Core.LlmGateway.GatewayBillingAlert> BillingAlerts { get; set; } = [];
 
     public string Type { get; set; } = string.Empty; // start, delta, done, error
@@ -72,4 +76,14 @@ public class LLMStreamChunk
     /// 调用方据它区分「配置没配好」与「上游暂时抖动」，不要去猜 <see cref="ErrorMessage"/> 的措辞。
     /// </summary>
     public string? ErrorCode { get; set; }
+}
+
+public sealed record StreamRouteReceipt(string Fingerprint, bool HalfOpen, bool Fallback)
+{
+    // 完整物理身份仅做一致性比较，不把平台 ID 或供应商地址带出网关。
+    public static StreamRouteReceipt Create(string? publicId, string platform, string model, bool halfOpen, bool fallback)
+    {
+        var bytes = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new[] { publicId, platform, model });
+        return new(Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes)), halfOpen, fallback);
+    }
 }

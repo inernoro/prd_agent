@@ -136,7 +136,7 @@ grep -l "关键词" doc/*.md  # 不知道在哪篇时全文搜
 |---|---|
 | 日报、周报 | 知识库的「日报知识库」「周报知识库」（周报同时留一份底稿在 `doc/report.YYYY-WNN.md`） |
 | 验收报告、截图证据 | CDS 验收中心（每份报告自带可分享链接） |
-| 更新记录 | `changelogs/` 碎片文件，发版时合并进 `CHANGELOG.md` |
+| 更新记录 | Git 与 PR 记录普通变更，版本说明见 `CHANGELOG.md`，重要选择见[决策指南](./guide.platform.decision-practice.md) |
 | AI 开发纪律 | `CLAUDE.md` + `.claude/rules/*.md` |
 | 技能怎么用 | `.claude/skills/*/SKILL.md` |
 

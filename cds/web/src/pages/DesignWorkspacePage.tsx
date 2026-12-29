@@ -1,3 +1,4 @@
+import { DesignRelations } from './design-workspace/DesignRelations';
 import { useExperienceReady } from '@/lib/experience-diagnostics';
 import { useCallback, useEffect, useRef, useState, type DragEvent as ReactDragEvent, type FormEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
@@ -13,7 +14,7 @@ import { DesignBoardStudioSkeleton, DesignWorkspaceSkeleton } from '@/components
 import { ApiError, apiRequest, apiUrl } from '@/lib/api';
 import { requestAgentAccess } from '@/lib/agent-onboarding';
 import type { DesignComment, DesignEntry, DesignReviewer, DesignScreen, DesignTheme, DesignUpgrade, DesignVersion, DesignViewerState, DesignWorkspace } from '../../../src/shared/design-workspace';
-import { adoptedFrameworkVersion, currentDesignRun, designProgramEvidenceRequired, frameworkInUse, frameworkMaterialCandidates, isDesignRecordDelivery, latestDesignFeedbackAt, latestDesignRecordAt, type DesignMaterialKey, type FrameworkResolutions } from '../../../src/shared/design-workspace';
+import { adoptedFrameworkVersion, currentDesignRun, designProgramEvidenceRequired, frameworkInUse, frameworkMaterialCandidates, isDesignRecordDelivery, latestDesignRecordAt, type DesignMaterialKey, type FrameworkResolutions } from '../../../src/shared/design-workspace';
 import { workspaceProjects, type PlanningProject, type WorkspaceProjectList, usePlanningRead } from './engineering-planning/planning-ui';
 import type { SidePin } from './design-workspace/DesignCanvas';
 import { arrangeScreens, DesignDeliverySide, readScreenOrder, saveScreenOrder, type DesignFullView, type ScreenOrder, type SideTab } from './design-workspace/DesignDeliverySide';
@@ -61,7 +62,7 @@ import {
   DesignFrameworkView, DesignRecord, DesignReviewDialog, FrameworkFullscreenCanvas, RecordTimeline, useDesignPanelStatus,
 } from './design-workspace/DesignPanels';
 import { CopyDesignBuildPrompt, designBuildPrompt, DesignDemoOnboardingTutorial, DesignSkillsMenu, SkillGuide } from './design-workspace/SkillGuide';
-import { defaultDesignScreen, designDate, designDetailPath, designFeedbackAwaitsViewer, designPath, designPublisherLabel, designSourceNames, designStatus, emptyDesignViewer, failedBaseline, latestDesign, legacyRequirementGroup, materialNames, openReviews, scopePath, statusNames, type DesignCommand } from './design-workspace/design-ui';
+import { defaultDesignScreen, designDate, designDetailPath, designFeedbackAwaitsViewer, designPath, designPublisherLabel, designSourceNames, designStatus, effectiveDesignFeedbackAt, emptyDesignViewer, failedBaseline, latestDesign, legacyRequirementGroup, materialNames, openReviews, scopePath, statusNames, type DesignCommand } from './design-workspace/design-ui';
 import './engineering-planning/planning.css';
 import './design-workspace/design.css';
 import './design-workspace/design-v17-delivery.css';
@@ -1521,11 +1522,13 @@ export function DesignWorkspacePage() {
     const baseViewer = read?.key === readKey && read ? read.viewer : workspace.viewer ?? emptyDesignViewer;
     const unreadEntries: Array<{ id: string; version: number; feedbackAt?: string; recordAt?: string }> = [];
     const optimisticDesigns = { ...baseViewer.designs };
+    const cachedSummaryDesigns = previousList?.summary?.projectId === project ? previousList.summary.designs : undefined;
     for (const item of workspace.designs) {
       if (item.readOnlyDemo) continue;
       if (allowedDesigns && !allowedDesigns.has(item.id)) continue;
       const latestVer = latestDesign(item).version;
-      const fbAt = latestDesignFeedbackAt(item) || item.librarySummary?.latestFeedbackAt || undefined;
+      const cachedSummaryFeedbackAt = cachedSummaryDesigns?.find(row => row.id === item.id)?.librarySummary?.latestFeedbackAt;
+      const fbAt = effectiveDesignFeedbackAt(item, cachedSummaryFeedbackAt);
       const recAt = latestDesignRecordAt(item) || undefined;
       const old = optimisticDesigns[item.id];
       if (
@@ -1584,7 +1587,7 @@ export function DesignWorkspacePage() {
         }
       })();
     }
-  }, [boardReadStorageKey, boards, project, read, readKey, serverReading, workspace]);
+  }, [boardReadStorageKey, boards, previousList, project, read, readKey, serverReading, workspace]);
   const dismissedStatusStorageKey = project ? `cds.design.dismissed-status.${project}.${permissions?.actorId ?? 'anon'}` : '';
   const [dismissedStatusState, setDismissedStatusState] = useState<{
     key: string;
@@ -1638,8 +1641,16 @@ export function DesignWorkspacePage() {
   const isViewingLatestVersion = Boolean(version && currentVersion !== undefined && version.version >= currentVersion);
   const viewedVersion = draftVisible ? version?.version : undefined;
   const viewedDesign = draftVisible ? entry?.id : undefined;
+  const summaryEntryForViewed = entry
+    ? (previousList?.summary?.projectId === project
+      ? previousList.summary.designs.find(row => row.id === entry.id)
+      : undefined)
+      ?? workspace?.designs.find(row => row.id === entry.id)
+    : undefined;
   const viewedFeedback = draftVisible && entry && isViewingLatestVersion
-    && (params.get('part') !== 'files' && !params.has('file')) ? latestDesignFeedbackAt(entry) || undefined : undefined;
+    && (params.get('part') !== 'files' && !params.has('file'))
+    ? effectiveDesignFeedbackAt(entry, summaryEntryForViewed?.librarySummary?.latestFeedbackAt)
+    : undefined;
   const viewedRecord = draftVisible && entry && isViewingLatestVersion ? latestDesignRecordAt(entry) || undefined : undefined;
   const viewedBrief = requirement?.designKey;
   const viewedBriefAt = requirement?.sharedAt;
@@ -1875,7 +1886,7 @@ export function DesignWorkspacePage() {
       return true;
     } catch (error) {
       setIssue(error instanceof Error ? error.message : '未能保存操作，请重试');
-      if (type === 'implementation.switch' || type === 'framework.adopt') refreshWorkspace();
+      if (type === 'implementation.switch' || type === 'framework.adopt' || type === 'design.parent') refreshWorkspace();
       return false;
     }
     finally { writing.current = false; setBusy(false); }
@@ -1918,9 +1929,9 @@ export function DesignWorkspacePage() {
     <span className="dw-select-shell dw-crumb-project-shell">
       <span className="dw-select-shell-display" aria-hidden="true">
         <span className="dw-select-shell-text">{activeProjectLabel}</span>
-        <ChevronDown size={13} className="dw-select-shell-arrow" />
+        <span className="dw-select-shell-arrow" />
       </span>
-      <select className="dw-crumb-project appearance-none dw-select-shell-native" aria-label="设计项目" value={authorized ? project : ''}
+      <select className="dw-crumb-project dw-select-shell-native" aria-label="设计项目" value={authorized ? project : ''}
         onChange={event => setParams(new URLSearchParams({ project: event.target.value }))}>
         {!authorized && <option value="" disabled>选择设计项目</option>}
         {options.map(option => <option key={option.id} value={option.id}>{option.aliasName || option.name}</option>)}
@@ -2036,14 +2047,14 @@ export function DesignWorkspacePage() {
     return { version: row.version, label: `V${row.version}${row.version === currentVersion ? ' · 最新' : ''}${implementation}` };
   }) : [];
   const activeVersionLabel = versionOptions.find(row => row.version === version?.version)?.label ?? (version ? `V${version.version}` : '');
-  const draftActions = entry && version && <div className="dw-tools dw-draft-actions">
+  const renderDraftActions = (reminder: ReactNode) => entry && version && <div className="dw-tools dw-draft-actions">
     <span className="dw-select-shell dw-version-select-shell" data-disabled={comparing || undefined}
       title={comparing ? '对比时请在画布选择左右版本' : undefined}>
       <span className="dw-select-shell-display" aria-hidden="true">
         <span className="dw-select-shell-text">{activeVersionLabel}</span>
-        <ChevronDown size={13} className="dw-select-shell-arrow" />
+        <span className="dw-select-shell-arrow" />
       </span>
-      <select className="dw-version-select appearance-none dw-select-shell-native" value={version.version} aria-label="稿件版本" disabled={comparing}
+      <select className="dw-version-select dw-select-shell-native" value={version.version} aria-label="稿件版本" disabled={comparing}
         title={comparing ? '对比时请在画布选择左右版本' : undefined}
         onChange={event => onChange({ version: event.target.value, screen: '', compareFrom: '', from: '', run: '', panel: '',
           ...deliveryQuery, ...(fullView === 'need' || fullView === 'notes' ? { full: fullView } : {}) })}>
@@ -2057,8 +2068,11 @@ export function DesignWorkspacePage() {
       <summary className="ep-button ep-icon-button" aria-label="更多稿件操作" title="稿件信息和更多操作" data-action="design-info"><MoreHorizontal /></summary>
       <div className="dw-info-body dw-info-panel" role="dialog" aria-label="稿件信息和操作">
         <header className="dw-row"><strong>{entry.id}</strong><small>V{version.version} · {designDate(version.createdAt)}</small></header>
+        {reminder}
         <dl>
           <dt>稿件</dt><dd>{version.title}</dd>
+          <DesignRelations key={entry.id + '/' + (entry.parentLink?.revision ?? 0)} entry={entry}
+            write={!!permissions?.write && !demo} busy={busy} command={command} />
           <dt>发布</dt><dd>{designPublisherLabel(version.publisher.label)}</dd>
           <dt>来源</dt><dd><code>{version.sourceCommit.slice(0, 12)}</code> · {designSourceNames[version.sourceVerification ?? 'declared']}</dd>
           <dt>{activeUpgrade ? '实施' : '基线'}</dt><dd>{activeUpgrade ? `正在实施 V${activeUpgrade.targetVersion}`
@@ -2104,13 +2118,13 @@ export function DesignWorkspacePage() {
     </details>
   </div>;
   const timeline = tab === 'log' && logView === 'timeline';
-  const draftHeader = entry && version && <header className="dw-head dw-head--draft dw-head--v18">
+  const renderDraftHeader = (reminder: ReactNode) => entry && version && <header className="dw-head dw-head--draft dw-head--v18">
     <div className="dw-draft-bar">
       <div className="dw-draft-heading">
         <h1 title={version.title}>{version.title}</h1>
         <span className="dw-status" data-state={draftState}>{statusText}</span>
       </div>
-      {draftActions}
+      {renderDraftActions(reminder)}
     </div>
     <div className="dw-draft-tabbar">
       {summaryTabLinks}
@@ -2145,7 +2159,7 @@ export function DesignWorkspacePage() {
   const isEntryReminderDismissed = Boolean(
     entry && dismissedStatusMap[entry.id] === designStatusReminderSignature(entry),
   );
-  const quickStatusStrip = (() => {
+  const quickStatus = (() => {
     if (!draftVisible || !entry || !version || isEntryReminderDismissed) return null;
     const ctl = entry.control;
     const waitingMine = Boolean(
@@ -2302,7 +2316,11 @@ export function DesignWorkspacePage() {
             type="button"
             className="ep-button ep-button--primary"
             data-testid="quick-status-jump-accept-btn"
-            onClick={() => onChange({ ...deliveryQuery, tab: 'accept', version: String(failingVersion) })}
+            onClick={event => {
+              const menu = event.currentTarget.closest<HTMLDetailsElement>('details[data-design-panel="design-info"]');
+              if (menu) menu.open = false;
+              onChange({ ...deliveryQuery, tab: 'accept', version: String(failingVersion), panel: '' });
+            }}
           >
             查看未通过验收项
           </button>,
@@ -2337,7 +2355,7 @@ export function DesignWorkspacePage() {
       return null;
     }
 
-    return (
+    const strip = (
       <section
         className="dw-quick-status-strip"
         data-tone={tone}
@@ -2366,7 +2384,11 @@ export function DesignWorkspacePage() {
         </div>
       </section>
     );
+    // 记录和验收页已展示失败状态，重复告警保留在稿件菜单。接手和评审操作仍然常驻。
+    return { strip, inMenu: (timeline || tab === 'accept') && tone === 'warn' };
   })();
+  const draftHeader = renderDraftHeader(quickStatus?.inMenu ? quickStatus.strip : null);
+  const quickStatusStrip = quickStatus?.inMenu ? null : quickStatus?.strip;
   const messages = <>
     {issue && <div className="dw-message ep-error" role="alert">{issue}</div>}
     {notice && <p className="dw-message" role="status">{notice}</p>}

@@ -6,6 +6,7 @@ import { ReviewSidebarResizeHandle, useReviewSidebarWidth } from '@/components/w
 import { HostedCollectionEditor } from '@/components/web-hosting/HostedCollectionManager';
 import HostedShareCollection from '@/components/web-hosting/HostedShareCollection';
 import RelatedDocumentsBar from '@/components/web-hosting/RelatedDocumentsBar';
+import { RelatedPreview } from '@/components/web-hosting/RelatedPreview';
 import SitePreviewModal from '@/components/web-hosting/SitePreviewModal';
 import { useRelatedSiteOpener } from '@/components/web-hosting/useRelatedSiteOpener';
 import type { RelatedDocument } from '@/services/real/relatedDocuments';
@@ -238,7 +239,9 @@ function ShareViewContent({ tokenOverride, siteIdOverride, passwordOverride, emb
     if (isAuthenticated && currentUserId && openedSiteId) void recordSiteView(openedSiteId);
   }, [isAuthenticated, currentUserId, openedSiteId]);
   const [loadError, setError] = useState<{ code: string; message: string } | null>(null);
-  const error = loadError ?? (fullData && requestedRelatedSiteId && !selectedSite ? { code: 'NOT_FOUND', message: '文档不存在或无权访问' } : null);
+  const relatedRoot = fullData?.shareType === 'single' && fullData.sites.length === 1 && !fullData.revisionId && !fixedRevisionId
+    && !fullData.collectionId && !fullData.documentCollectionId && requestedRelatedSiteId && !selectedSite ? fullData.sites[0] : null;
+  const error = loadError ?? (fullData && requestedRelatedSiteId && !selectedSite && !relatedRoot ? { code: 'NOT_FOUND', message: '文档不存在或无权访问' } : null);
   const [loading, setLoading] = useState(true);
   const [needPassword, setNeedPassword] = useState(false);
   const [password, setPassword] = useState(passwordOverride ?? '');
@@ -344,10 +347,9 @@ function ShareViewContent({ tokenOverride, siteIdOverride, passwordOverride, emb
     token && readsSingleSite && !fixedRevisionId && !data!.sites[0].wrappedAssetType ? { mode: 'share', token, siteId: data.sites[0].id, password: password || undefined } : null,
     () => setShowComments(true), handleOwnerSitePublished, { dualColumn: true, pinOpensDiscussion: isMobile });
   const textEdit = useSiteTextEdit(review, !!readsSingleSite && data?.sites[0]?.viewerCanEdit === true && !data.sites[0].wrappedAssetType,
-    !sideBySide, open => {
-      if (open) { setShowComments(false); setAskEverOpened(true); }
-      setShowAsk(open);
-    });
+    () => {
+      setShowComments(false); setAskEverOpened(true);
+    }, isMobile ? () => setShowAsk(false) : undefined);
   useEffect(() => { if (showComments || review.historical) setShowAsk(false); }, [showComments, review.historical]);
   const pdfDownload = useHostedPdfDownload(review.historical || data?.sites.length !== 1 ? null : { ...data.sites[0], ...review.liveSite },
     token ? { token, password: password || undefined } : undefined, reviewFrameRef);
@@ -873,6 +875,15 @@ function ShareViewContent({ tokenOverride, siteIdOverride, passwordOverride, emb
   }
 
   // ── Success: show site(s) ──
+  // 新标签打开关联内容仍以原分享为入口。通过原分享门禁后才取当前关联，且只渲染阅读器。
+  if (relatedRoot && requestedRelatedSiteId && token) {
+    return <div className="flex h-dvh flex-col bg-token-card text-token-primary">
+      <a className="flex h-11 shrink-0 items-center gap-2 px-4 text-sm" href={`/s/wp/${encodeURIComponent(token)}`}>
+        <ArrowLeft size={16} /><span className="truncate">{relatedRoot.title}</span>
+      </a>
+      <RelatedPreview key={requestedRelatedSiteId} siteId={relatedRoot.id} targetId={requestedRelatedSiteId} source={{ token, password: password || undefined }} />
+    </div>;
+  }
   if (!data) return null;
 
   if (data.revisionId && data.previewUrl) return (
@@ -999,7 +1010,7 @@ function ShareViewContent({ tokenOverride, siteIdOverride, passwordOverride, emb
           zIndex: pageFullscreen ? 2147483000 : undefined,
           display: 'grid',
           gridTemplateRows: isFullscreen ? 'minmax(0, 1fr)' : 'auto minmax(0, 1fr)',
-          gridTemplateColumns: !isFullscreen && (showComments || showAsk) && sideBySide ? `minmax(0, 1fr) ${reviewSidebar.width}px` : 'minmax(0, 1fr)',
+          gridTemplateColumns: !isFullscreen && (showComments || (showAsk && !textEdit.editing)) && sideBySide ? `minmax(0, 1fr) ${reviewSidebar.width}px` : 'minmax(0, 1fr)',
           overflow: 'hidden',
         }}
       >
@@ -1177,7 +1188,7 @@ function ShareViewContent({ tokenOverride, siteIdOverride, passwordOverride, emb
           )}
         </div>
         <div id={documentPanelId} role={readerTabs ? 'tabpanel' : mobileFilm ? 'region' : undefined} aria-label={mobileFilm ? '影片' : undefined} aria-labelledby={readerTabs ? `${documentPanelId}-tab` : undefined}
-          aria-hidden={isMobile && (showComments || showAsk) && !isFullscreen ? true : undefined}
+          aria-hidden={isMobile && (showComments || (showAsk && !textEdit.editing)) && !isFullscreen ? true : undefined}
           className="review-document-stage" style={{ position: 'relative', minHeight: 0, minWidth: 0, gridColumn: 1, gridRow: isFullscreen ? 1 : 2, background: 'var(--review-b-paper)' }}>
           <AnnotationModeBar annotations={annotations} onCancel={() => setShowComments(true)} />
           {pageFullscreen && (
@@ -1239,7 +1250,7 @@ function ShareViewContent({ tokenOverride, siteIdOverride, passwordOverride, emb
             allow="fullscreen"
             allowFullScreen
           />
-          <AnnotationBubble annotations={annotations} hidden={isFullscreen || showComments || isMobile} />
+          <AnnotationBubble annotations={annotations} onRewrite={textEdit.onRewrite} hidden={isFullscreen || showComments || isMobile} />
           {/* 既没有取回的正文、也没有入口地址 —— iframe 会停在 about:blank，
               用户看到的就是标题栏下面一片白、控制台一条错都没有，无从判断发生了什么。
               这种时候必须把「为什么是空的」说出来（no-rootless-tree / expectation-management）。 */}
@@ -1338,11 +1349,11 @@ function ShareViewContent({ tokenOverride, siteIdOverride, passwordOverride, emb
         {/* 提问面板：从页头右上角的「提问」打开，占右栏、不浮在网页上 */}
         {token && askEverOpened && (data.ask?.enabled || textEdit.edit) && (
           <aside className="review-sidebar review-b-surface" aria-label="提问"
-            data-ask-visible={showAsk && !isFullscreen && !review.historical || undefined}
+            data-ask-visible={!textEdit.editing && showAsk && !isFullscreen && !review.historical || undefined}
             style={{ position: 'relative', zIndex: 3, gridColumn: sideBySide ? 2 : 1, gridRow: 2, minHeight: 0, width: isMobile ? '100%' : reviewSidebar.width, justifySelf: 'end', height: '100%',
               background: 'var(--ask-edit-background, var(--review-b-panel))',
-              display: showAsk && !isFullscreen && !review.historical ? 'flex' : 'none', flexDirection: 'column' }}>
-            {data.ask?.enabled ? <AskPanel hidden={!showAsk || isFullscreen || review.historical} source={{ mode: 'share', token, siteId: data.ask.siteId, password: password || undefined }}
+              display: !textEdit.editing && showAsk && !isFullscreen && !review.historical ? 'flex' : 'none', flexDirection: 'column' }}>
+            {data.ask?.enabled ? <AskPanel hidden={textEdit.editing || !showAsk || isFullscreen || review.historical} source={{ mode: 'share', token, siteId: data.ask.siteId, password: password || undefined }}
               title={site.title || data.title || '这个页面'} welcome={data.ask.welcome} openingQuestions={data.ask.openingQuestions ?? []}
               edit={textEdit.edit}
               allowAnonymous={data.ask.allowAnonymous} isMobile={isMobile} onClose={() => setShowAsk(false)} embedded />

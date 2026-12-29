@@ -65,6 +65,10 @@ public sealed class SpeechGenerationService(
         => route.SpeechRouteContract ?? DoubaoSpeech.RouteContract(route.ExchangeTransformerType,
             route.ExchangeTransformerConfig, route.ExchangeAuthScheme, route.ApiUrl);
 
+    // 旧能力绑定仍用原值核验线路。对外型号与网关日志一致，不能改写配置或任务快照。
+    internal static string? ProviderModel(SpeechProfile? profile, string? model) =>
+        profile?.Protocol == "doubao-tts" && model == "doubao-tts-1.0" ? "seed-tts-1.0" : model;
+
     internal async Task<List<SpeechProfile>> GetDoubaoStartersAsync(IEnumerable<AvailableModelPool> pools, CancellationToken ct)
     {
         var starters = new List<SpeechProfile>();
@@ -494,7 +498,7 @@ public sealed class SpeechGenerationService(
                 catch (Exception ex) when (ex is SpeechException or HttpRequestException or TimeoutException or TaskCanceledException)
                 { reason = "网关路由当前无法满足该语音能力，请检查模型和协议配置。"; }
             }
-            profiles.Add(new { p.Id, p.Name, p.Protocol, p.Model, p.ModelPoolId, p.Revision, p.IsDefault, available = reason == null,
+            profiles.Add(new { p.Id, p.Name, p.Protocol, Model = ProviderModel(p, p.Model), p.ModelPoolId, p.Revision, p.IsDefault, available = reason == null,
                 unavailableReason = reason, p.MaxTextChars, entry.QuickCreation, entry.Voices, p.Formats, p.SupportsInstructions, p.SupportsEmotion,
                 p.Emotions, p.MinSpeed, p.MaxSpeed, p.DefaultVoiceId, p.DefaultFormat, dailyCharacterQuota = quotas[p.Id].Daily,
                 quota = quotas[p.Id], maxRequestChars = SpeechCapabilityPolicy.MaxRequestChars(p), p.MaxConcurrentRuns });
@@ -559,12 +563,15 @@ public sealed class SpeechGenerationService(
                 throw new SpeechException("PRESET_PROFILE_MISMATCH", "声音预设与指定语音能力不一致。");
         }
         var settings = await GetSettingsAsync();
-        var profile = SelectProfile(settings, request.ProfileId ?? preset?.ProfileId);
+        var (profile, resolvedVoiceId) = SelectProfileAndVoice(
+            settings,
+            request.ProfileId ?? preset?.ProfileId,
+            request.VoiceId ?? preset?.VoiceId);
         if (preset != null && preset.ProfileRevision != profile.Revision)
             throw new SpeechException("PRESET_STALE", "声音预设绑定的能力已更新，请检查并重新保存预设。", 409);
         var options = SpeechCapabilityPolicy.ResolveOptions(profile, new SpeechOptions
         {
-            ProfileRevision = request.ProfileRevision ?? preset?.ProfileRevision, VoiceId = request.VoiceId ?? preset?.VoiceId,
+            ProfileRevision = request.ProfileRevision ?? preset?.ProfileRevision, VoiceId = resolvedVoiceId,
             Format = request.Format ?? preset?.Format, Speed = request.Speed ?? preset?.Speed,
             Instructions = request.Instructions ?? preset?.Instructions, Emotion = request.Emotion ?? preset?.Emotion,
         });
@@ -585,7 +592,7 @@ public sealed class SpeechGenerationService(
             ProfileId = profile.Id, ProfileName = profile.Name, ProfileRevision = profile.Revision, ProfileSnapshot = profile,
             VoiceId = options.VoiceId!, Format = options.Format!, Speed = options.Speed!.Value,
             Instructions = options.Instructions, Emotion = options.Emotion, CharacterCount = chars,
-            OfferingId = metadata.OfferingId, ActualModel = metadata.ActualModel, ActualPlatformName = metadata.ActualPlatformName };
+            OfferingId = metadata.OfferingId, ActualModel = ProviderModel(profile, metadata.ActualModel), ActualPlatformName = metadata.ActualPlatformName };
         try { await db.SpeechRuns.InsertOneAsync(run, cancellationToken: CancellationToken.None); }
         catch (MongoWriteException ex) when (idem != null && ex.WriteError.Category == ServerErrorCategory.DuplicateKey)
         {
@@ -605,6 +612,45 @@ public sealed class SpeechGenerationService(
         => (id == null ? settings.Profiles.FirstOrDefault(x => x.Enabled && x.IsDefault) : settings.Profiles.FirstOrDefault(x => x.Id == id))
             ?? throw new SpeechException("PROFILE_NOT_FOUND", "当前环境未配置默认语音能力，或所选能力不存在。请在智能体接入台的语音设置中配置。", 503);
 
+    /// <summary>
+    /// 统一解析语音能力与音色：
+    /// 1. 显式传了 profileId 时锁定该能力，并支持用音色 ID 或精确名称匹配该能力内的音色；
+    /// 2. 未传 profileId 但传了 voiceId（ID 或名称）时，跨所有已启用能力（默认能力优先）按 ID -> 名称精确查找对应能力，
+    ///    避免智能体必须额外查一遍 profileId/profileRevision；找不到时仍回退默认能力并保留原 voiceId，由 ResolveOptions 明确报错，绝不静默替换音色。
+    /// </summary>
+    internal static (SpeechProfile Profile, string? VoiceId) SelectProfileAndVoice(
+        SpeechSettings settings, string? requestedProfileId, string? requestedVoiceId)
+    {
+        var query = string.IsNullOrWhiteSpace(requestedVoiceId) ? null : requestedVoiceId.Trim();
+        if (requestedProfileId != null)
+        {
+            var explicitProfile = SelectProfile(settings, requestedProfileId);
+            if (query == null) return (explicitProfile, null);
+            var exactId = explicitProfile.Voices.FirstOrDefault(v => string.Equals(v.Id, query, StringComparison.OrdinalIgnoreCase));
+            if (exactId != null) return (explicitProfile, exactId.Id);
+            var byName = explicitProfile.Voices.Where(v => string.Equals(v.Name, query, StringComparison.OrdinalIgnoreCase)).ToList();
+            if (byName.Count == 1) return (explicitProfile, byName[0].Id);
+            return (explicitProfile, query);
+        }
+
+        if (query != null)
+        {
+            var enabled = settings.Profiles.Where(p => p.Enabled).OrderByDescending(p => p.IsDefault).ToList();
+            foreach (var p in enabled)
+            {
+                var exactId = p.Voices.FirstOrDefault(v => string.Equals(v.Id, query, StringComparison.OrdinalIgnoreCase));
+                if (exactId != null) return (p, exactId.Id);
+            }
+            foreach (var p in enabled)
+            {
+                var exactName = p.Voices.FirstOrDefault(v => string.Equals(v.Name, query, StringComparison.OrdinalIgnoreCase));
+                if (exactName != null) return (p, exactName.Id);
+            }
+        }
+
+        return (SelectProfile(settings, null), query);
+    }
+
     public Task<SpeechRun?> GetRunAsync(string owner, string id) => db.SpeechRuns
         .Find(x => x.Id == id && x.OwnerUserId == owner && x.Environment == EnvironmentId).FirstOrDefaultAsync()!;
 
@@ -616,7 +662,7 @@ public sealed class SpeechGenerationService(
     {
         run.Id, runId = run.Id, run.Title, run.Status, run.Stage, run.Text, run.Environment, run.ProfileId, run.ProfileName,
         run.ProfileRevision, run.VoiceId, run.Format, run.Speed, run.Instructions, run.Emotion, run.CharacterCount,
-        run.CreatedAt, run.UpdatedAt, run.CompletedAt, run.ActualModel, run.ActualPlatformName, run.OfferingId,
+        run.CreatedAt, run.UpdatedAt, run.CompletedAt, ActualModel = ProviderModel(run.ProfileSnapshot, run.ActualModel), run.ActualPlatformName, run.OfferingId,
         userId = openApi ? null : run.OwnerUserId,
         usageSource = SpeechUsageSources.Of(run), usageSourceName = SpeechUsageSources.Title(run), run.BillingMode,
         run.Segments,
@@ -771,7 +817,7 @@ public sealed class SpeechGenerationService(
             var resolution = await gateway.ResolveOfferingAsync(AppCallerRegistry.McpSpeech.Synthesize, ModelTypes.Tts,
                 run.OfferingId ?? throw new SpeechException("ROUTE_NOT_PINNABLE", "任务缺少已绑定的语音资源，无法执行。"), CancellationToken.None);
             ValidateResolution(run.ProfileSnapshot, resolution);
-            run.ActualModel = resolution.ActualModel;
+            run.ActualModel = ProviderModel(run.ProfileSnapshot, resolution.ActualModel);
             run.ActualPlatformName = resolution.ActualPlatformName;
             run.OfferingId = resolution.OfferingId;
             var audio = await GeneratePartsAsync(run, workerId, resolution, queue, taskExecutionAttempt.Lease);

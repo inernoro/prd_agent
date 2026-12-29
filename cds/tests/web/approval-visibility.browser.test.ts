@@ -33,7 +33,7 @@ it('通知先到或后到均不挡住运维决定，稍后处理不代批且保�
   const browser = await chromium.launch(process.env.CDS_CHROMIUM_PATH
     ? { executablePath: process.env.CDS_CHROMIUM_PATH } : { channel: 'chrome' });
   try {
-    for (const first of ['project', 'operator', 'center']) {
+    for (const first of ['project', 'operator', 'center', 'index', 'upgrade', 'upgrade-light']) {
       const page = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true });
       page.setDefaultTimeout(6_000);
       const writes: string[] = [], errors: string[] = [];
@@ -49,7 +49,7 @@ it('通知先到或后到均不挡住运维决定，稍后处理不代批且保�
         }
         if (r.resourceType() === 'document') return route.fulfill({ contentType: 'text/html', body:
           '<!doctype html><html><head><meta charset="utf-8"><style>' + css + '</style></head>' +
-          '<body><div id="cds-information-center-host"></div><div id="root"></div>' +
+          '<body data-theme="' + (first.endsWith('light') ? 'light' : 'dark') + '"><div id="cds-information-center-host"></div><div id="root"></div>' +
           '<script type="module" src="/fixture.js"></script></body></html>' });
         if (url.pathname === '/fixture.js') return route.fulfill({ contentType: 'text/javascript', body: bundle.outputFiles[0].text });
         if (url.pathname.endsWith('/access-requests')) {
@@ -64,6 +64,18 @@ it('通知先到或后到均不挡住运维决定，稍后处理不代批且保�
             args: { mode: 'existing', login: 'app_ro', readTables: ['dbo.Activity', 'dbo.Extend'],
               databaseTarget: { runtime: 'sqlserver', database: 'demo', migrationLogin: 'cds_migrate_demo',
                 owner: 'demo|feature-branch|infra:sql', commitSha: 'a'.repeat(40), binding: 'private-fixture' } },
+          } : first.startsWith('upgrade') ? {
+            opId: 'database.sqlserver-upgrade', opName: '升级已绑定的 SQL Server 预览库', opDanger: 'destructive',
+            args: { projectId: 'demo', branchId: 'feature/upgrade', profileId: 'api',
+              tables: { 'dbo.Activity': ['Id'], 'dbo.Prize': ['Id', 'Title'] }, readTables: ['dbo.Activity', 'dbo.Prize'],
+              databaseTarget: { runtime: 'sqlserver', database: 'demo', commitSha: 'a'.repeat(40),
+                pending: ['20261228085654_ExpandActivityTables'], applied: ['Initial'], previous: ['dbo.Activity'],
+                binding: 'private-fixture' } },
+          } : first === 'index' ? {
+            opId: 'maintenance.build-index', opName: '查询索引', opDanger: 'destructive',
+            args: { projectId:'prd-agent', branchId:'prd-agent-main', dbName:'demo', docCount:1_002_000,
+              indexId:'apirequestlogs.idx_api_request_logs_running_deadline', revision:'private-fixture',
+              definition:'{"key":{"Status":1}}', impact:'低峰确认', profileId:'api', catalogSha:'01' },
           } : { opId: 'host.stats', opName: '主机概览', opDanger: 'safe' };
           return route.fulfill({ json: { pending: [{ id: 'operation', status: 'pending', ...op,
             requestedBy: 'fixture', requestedAt: new Date().toISOString() }] } });
@@ -101,6 +113,26 @@ it('通知先到或后到均不挡住运维决定，稍后处理不代批且保�
           expect(await modal.getByRole('button', { name: '允许本次' }).count()).toBe(1);
           expect(await modal.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
         }
+        if (first.startsWith('upgrade')) {
+          const text = await modal.innerText();
+          expect(text).toContain('追加 1 条');
+          expect(text).toContain('2 张表、3 列');
+          expect(text).toContain('dbo.Prize');
+          expect(text).toContain('先备份并校验原库');
+          expect(text).not.toContain('private-fixture');
+          expect(text).not.toContain('授权 7 天');
+          expect(await modal.getByRole('button', { name: '允许本次' }).count()).toBe(1);
+          expect(await modal.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+        }
+        if (first === 'index') {
+          const text = await modal.innerText();
+          expect(text).toContain('仅建 1 条');
+          expect(text).toContain('apirequestlogs.idx_api_request_logs_running_deadline');
+          expect(text).not.toContain('授权 7 天');
+          expect(text).not.toContain('private-fixture');
+          expect(await modal.getByRole('button', {name:'允许本次'}).count()).toBe(1);
+          expect(await modal.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+        }
         await later.tap();
         await modal.waitFor({ state: 'hidden' });
         await notice.waitFor();
@@ -116,4 +148,4 @@ it('通知先到或后到均不挡住运维决定，稍后处理不代批且保�
   } finally {
     await browser.close();
   }
-}, 35_000);
+}, 75_000);

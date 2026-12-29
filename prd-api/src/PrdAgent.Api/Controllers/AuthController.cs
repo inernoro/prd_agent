@@ -92,13 +92,6 @@ public class AuthController : ControllerBase
             || IsTruthy(_cfg["MIDUO_SSO_PASSWORD_LOGIN_BREAK_GLASS"]);
     }
 
-    private async Task<bool> IsPasswordLoginDisabledAsync(CancellationToken ct)
-    {
-        if (IsPasswordLoginBreakGlassEnabled()) return false;
-        var settings = await _db.AppSettings.Find(x => x.Id == "global").FirstOrDefaultAsync(ct);
-        return settings?.PasswordLoginDisabled == true;
-    }
-
     /// <summary>
     /// 用户注册
     /// </summary>
@@ -178,9 +171,9 @@ public class AuthController : ControllerBase
             return BadRequest(ApiResponse<object>.Fail(ErrorCodes.INVALID_FORMAT, errorMessage!));
         }
 
-        // 检查是否被锁定
-        if (await _loginAttemptService.IsLockedAsync(request.Username))
+        async Task<IActionResult?> CheckLockoutAsync()
         {
+            if (!await _loginAttemptService.IsLockedAsync(request.Username)) return null;
             var remainingSeconds = await _loginAttemptService.GetLockoutRemainingSecondsAsync(request.Username);
             return StatusCode(StatusCodes.Status429TooManyRequests,
                 ApiResponse<object>.Fail(
@@ -188,10 +181,12 @@ public class AuthController : ControllerBase
                     $"账号已被锁定，请在 {remainingSeconds} 秒后重试"));
         }
 
+        if (!request.EmergencyPassword && await CheckLockoutAsync() is { } locked) return locked;
+
         var ct = (request.ClientType ?? string.Empty).Trim().ToLowerInvariant();
 
         // root 破窗账户：不落库，固定“账号+密码”来自环境变量，重启生效
-        if (ct == "admin" && IsRootCredential(request.Username, request.Password))
+        if (!request.EmergencyPassword && ct == "admin" && IsRootCredential(request.Username, request.Password))
         {
             var rootUser = new User
             {
@@ -230,18 +225,35 @@ public class AuthController : ControllerBase
             return Ok(ApiResponse<LoginResponse>.Ok(responseRoot));
         }
 
-        if (ct == "admin" && await IsPasswordLoginDisabledAsync(HttpContext.RequestAborted))
+        var cancellation = HttpContext.RequestAborted;
+        var settings = ct != "admin" || IsPasswordLoginBreakGlassEnabled() ? null
+            : await _db.AppSettings.Find(x => x.Id == "global").FirstOrDefaultAsync(cancellation);
+        var restricted = settings?.PasswordLoginDisabled == true;
+        var emergency = request.EmergencyPassword && ct == "admin" && restricted
+            ? EmergencyPasswordLogin.Read(HttpContext, settings?.UpdatedAt) : null;
+        if (request.EmergencyPassword && emergency == null)
+            return StatusCode(403, ApiResponse<object>.Fail(EmergencyPasswordLogin.Expired, "应急入口已失效，请重新使用米多星球登录。"));
+        if (restricted && emergency == null)
         {
             return StatusCode(StatusCodes.Status403Forbidden,
                 ApiResponse<object>.Fail("PASSWORD_LOGIN_DISABLED", "当前环境已禁用密码登录，请使用 SSO 登录"));
         }
 
+        // 输错用户名允许在有效期内更正，不能查询其他账号的锁定状态或累计其失败次数。
+        if (emergency != null && !emergency.MatchesUsername(request.Username))
+            return Unauthorized(ApiResponse<object>.Fail(ErrorCodes.INVALID_CREDENTIALS, "用户名或密码错误"));
+        if (emergency != null && await CheckLockoutAsync() is { } emergencyLocked) return emergencyLocked;
+
+        // 回执签发后账号可能改名，校验密码及累计失败次数前再次确认归属。
+        if (emergency != null && (await _userService.GetByUsernameAsync(request.Username))?.UserId != emergency.UserId)
+            return StatusCode(403, ApiResponse<object>.Fail(EmergencyPasswordLogin.Expired, "应急入口已失效，请重新使用米多星球登录。"));
+
         var user = await _userService.ValidateCredentialsAsync(request.Username, request.Password);
         
-        if (user == null)
+        if (user == null || (emergency is { } proof && user.UserId != proof.UserId))
         {
             // 记录失败尝试
-            await _loginAttemptService.RecordFailedAttemptAsync(request.Username);
+            if (user == null) await _loginAttemptService.RecordFailedAttemptAsync(request.Username);
             
             _logger.LogWarning("Failed login attempt for user: {Username}", request.Username);
             
@@ -256,18 +268,51 @@ public class AuthController : ControllerBase
                 ApiResponse<object>.Fail(ErrorCodes.ACCOUNT_DISABLED, "账号已被禁用"));
         }
 
-        // 登录成功，重置失败次数
-        await _loginAttemptService.ResetAttemptsAsync(request.Username);
-
-        // 更新最后登录时间
-        await _userService.UpdateLastLoginAsync(user.UserId);
-        // 同步 touch “最后操作时间”（登录也算一次操作）
-        await _userService.UpdateLastActiveAsync(user.UserId);
+        var requestId = HttpContext.Items["RequestId"]?.ToString() ?? HttpContext.TraceIdentifier;
+        if (emergency is { } permit)
+        {
+            EmergencyPasswordLogin.Clear(HttpContext);
+            if (user.MiduoSsoSubjectHash != permit.SubjectHash || !EmergencyPasswordLogin.Approved(user, permit.ExternalIdHash)
+                || user.EmergencyPasswordGeneration != permit.Generation
+                || !await EmergencyPasswordLogin.CanUseAsync(HttpContext, user, cancellation))
+                return StatusCode(403, ApiResponse<object>.Fail(EmergencyPasswordLogin.Expired, "应急入口已失效，请重新使用米多星球登录。"));
+            if (EmergencyPasswordLogin.Remaining(user) == 0)
+                return StatusCode(403, ApiResponse<object>.Fail(EmergencyPasswordLogin.Exhausted, "3 次应急登录已用完，请联系管理员解锁。"));
+            if (await _db.Users.Find(x => x.MiduoSsoUserIdHash == permit.ExternalIdHash
+                    || (x.UserId != permit.UserId && x.EmergencyPasswordIdentity == permit.ExternalIdHash && x.EmergencyPasswordUntil > DateTime.UtcNow)).AnyAsync(cancellation)
+                || !await EmergencyPasswordLogin.ClaimAsync(_db.ApiRequestLogs, permit.AuditId, requestId, cancellation))
+                return StatusCode(403, ApiResponse<object>.Fail(EmergencyPasswordLogin.Expired, "应急入口已失效，请重新使用米多星球登录。"));
+        }
 
         var tokenVersion = await _authSessionService.GetTokenVersionAsync(user.UserId, ct);
-        var (sessionKey, refreshToken) = await _authSessionService.CreateRefreshSessionAsync(user.UserId, ct);
-        var accessToken = _jwtService.GenerateAccessToken(user, ct, sessionKey, tokenVersion);
-        if (ct == "admin" && user.UserType == UserType.Human && !user.MustResetPassword
+        int? remaining = null;
+        if (emergency != null)
+        {
+            remaining = await EmergencyPasswordLogin.ConsumeAsync(_db.Users, user, requestId, cancellation);
+            if (remaining == null)
+                return StatusCode(403, ApiResponse<object>.Fail("EMERGENCY_PASSWORD_UNAVAILABLE", "应急登录次数已用完或账号状态已变化，请联系管理员。"));
+        }
+
+        string sessionKey, refreshToken, accessToken;
+        try
+        {
+            (sessionKey, refreshToken) = await _authSessionService.CreateRefreshSessionAsync(user.UserId, ct);
+            accessToken = _jwtService.GenerateAccessToken(user, ct, sessionKey, tokenVersion);
+            await _loginAttemptService.ResetAttemptsAsync(request.Username);
+            await _userService.UpdateLastLoginAsync(user.UserId);
+            await _userService.UpdateLastActiveAsync(user.UserId);
+        }
+        catch when (remaining.HasValue)
+        {
+            await EmergencyPasswordLogin.ReleaseAsync(_db.Users, user, requestId);
+            throw;
+        }
+        if (remaining.HasValue && PrdAgent.Infrastructure.Security.DeploymentAuthority.IsAuthoritativeDeployment(_cfg))
+            await EmergencyPasswordLogin.NotifyAsync(HttpContext.RequestServices.GetRequiredService<AdminNotificationEventService>(),
+                _logger, user.UserId, requestId, remaining.Value);
+        if (emergency == null && ct == "admin")
+            HttpContext?.RequestServices?.GetService<MapLoginProof>()?.Record(Request, user, sessionKey);
+        if (emergency == null && ct == "admin" && user.UserType == UserType.Human && !user.MustResetPassword
             && HttpContext?.RequestServices?.GetService<CdsSsoSettings>() is { IsProjectClient: false } cds
             && HttpContext.RequestServices.GetService<IDataProtectionProvider>() is { } bindingProtection)
         {
@@ -298,6 +343,7 @@ public class AuthController : ControllerBase
                 AvatarFileName = user.AvatarFileName,
                 AvatarUrl = avatarUrl
             },
+            EmergencyPasswordRemaining = remaining,
             MustResetPassword = user.MustResetPassword
         };
 

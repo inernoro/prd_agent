@@ -1,3 +1,6 @@
+import { ownershipFormat, parseOwnershipHints } from './host-memory-inventory.js';
+import { retiredExtraIds } from './branch-retirement.js';
+import { GithubExpressError, validExpressRuntime } from './github-express-policy.js';
 import { pullRegistryCandidate, registryStore } from './registry-access.js';
 import {withWritableSourceLayer, sourceWorkspaceCommand} from './source-workspace.js';
 import { nativeBindMountInspector, guardBindMountShell, type BindMountInspector } from './deployment-bind-mount-proof.js';
@@ -13,6 +16,7 @@ import { deploymentPhaseBudget, type DeploymentPhaseOwner, type SourceStartAdmis
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import type { ContainerLogStreamHub, ContainerLogStreamEnd } from './container-log-stream-hub.js';
+import { ObservationExecutionError } from './isolated-shell-executor.js';
 import type { ObservationStreamExecutor } from './observation-stream-executor.js';
 import { shellQuoteArg } from './secure-database-cli.js';
 import { worktreePathActivity } from './worktree-path-activity.js';
@@ -81,6 +85,7 @@ export interface ProjectNetworkResolver {
    * fallback 到 projectId)。
    */
   getProjectSlug?(projectId: string): string | undefined;
+  isGithubExpressLocked?(projectId: string): boolean;
   /**
    * 返回「本分支已发布入口表」的 env 片段(CDS_PREVIEW_URL / CDS_SERVICE_URLS)。
    *
@@ -105,7 +110,15 @@ export interface ProjectNetworkResolver {
   resolveProfileStorage?(entry: Pick<BranchEntry,'id'|'projectId'>,profile: BuildProfile): BuildProfile;
 }
 
+export class StoppedAppCleanupError extends Error {
+  constructor(readonly reason: 'identity_unconfirmed' | 'target_changed' | 'state_unconfirmed' | 'inspect_unavailable'
+    | 'removal_unconfirmed' | 'absence_unconfirmed') {
+    super('未能确认旧服务已安全清理，已保留服务记录');
+  }
+}
+
 export interface ContainerRemoveContext {
+  stoppedApp?: Pick<ServiceState, 'containerId' | 'runtimeKind' | 'staticWeb' | 'creationIssued'>;
   beforeRemove?: () => Promise<void>;
   requiredRunningContainerId?: string;
   assertCurrent?: (step: string) => void;
@@ -137,6 +150,23 @@ function classifyRemoveCompletion(rmResult: { exitCode: number; stderr?: string;
   if (rmResult.exitCode === 0) return { severity: 'info', status: 'removed' };
   if (isDockerNoSuchContainer(rmResult)) return { severity: 'warn', status: 'already-absent' };
   return { severity: 'error', status: 'failed' };
+}
+
+/** 一个自动唤醒操作中的单个服务。只交给本次重启，不能跨服务复用。 */
+export interface WakeHttpConfirmation {
+  service: Pick<ServiceState, 'containerId' | 'hostPort' | 'runtimeKind' | 'staticWeb'>;
+  profile: Pick<BuildProfile, 'readinessProbe'> | undefined;
+  verify?: () => Promise<boolean>;
+}
+
+/** 仅适用于随后还要做 HTTP 就绪检查、身份明确的本地容器。 */
+function wakeHttpTarget({ service, profile }: WakeHttpConfirmation) {
+  const expectedId = service.containerId;
+  const intervalSeconds = profile?.readinessProbe?.intervalSeconds ?? 1;
+  if (!profile || profile.readinessProbe?.noHttp || service.runtimeKind === 'static' || service.staticWeb
+      || typeof expectedId !== 'string' || !/^[a-f0-9]{12}(?:[a-f0-9]{52})?$/.test(expectedId)
+      || !(service.hostPort > 0) || !Number.isFinite(intervalSeconds) || intervalSeconds <= 0) return undefined;
+  return { expectedId, intervalMs: Math.min(2, Math.max(1, intervalSeconds)) * 1000 };
 }
 
 /**
@@ -706,6 +736,61 @@ export function niceBuildCommands(command: string): string {
   return `NICE=$(command -v nice >/dev/null 2>&1 && echo 'nice -n ${n}'); ${out}`;
 }
 
+const LOG_OBSERVATION_TIMEOUT_MS = 7000;
+const LOG_DIAGNOSTIC_LIMIT = 4096;
+
+// Docker stderr may contain the application's own output and credentials.
+// Keep only known diagnostic phrases, never arbitrary substrings or exception text.
+function logFailureEvidence(started: number, result?: ExecResult, cause?: unknown) {
+  const common = {
+    operation: 'docker.logs', attempt: 1, timeoutMs: LOG_OBSERVATION_TIMEOUT_MS,
+    startedAt: new Date(started).toISOString(), elapsedMs: Math.max(0, Date.now() - started),
+  };
+  if (!result) {
+    const error = cause instanceof ObservationExecutionError ? cause : undefined;
+    const timing = error?.timing;
+    const stage = timing?.phase === 'queued' || timing?.phase === 'running' ? timing.phase : 'execution';
+    const signature = error && ['capacity', 'deadline', 'cancelled', 'unavailable', 'cleanup', 'closed', 'callback'].includes(error.code)
+      ? error.code : 'transport_unconfirmed';
+    return { ...common, received: false, stage, signature, exitCode: null,
+      ...(timing && Number.isSafeInteger(timing.queuedMs) && Number.isSafeInteger(timing.runningMs)
+        ? { queuedMs: timing.queuedMs, runningMs: timing.runningMs } : {}) };
+  }
+  const stderr = typeof result.stderr === 'string' ? result.stderr : '';
+  const stdout = typeof result.stdout === 'string' ? result.stdout : '';
+  const stdoutBytes = Buffer.byteLength(stdout);
+  const stderrBytes = Buffer.byteLength(stderr);
+  const perStream = LOG_DIAGNOSTIC_LIMIT / 2;
+  const tail = (value: string) => Buffer.from(value.slice(-perStream)).subarray(-perStream).toString('utf8').toLowerCase();
+  const signatures = [
+    ['permission denied', 'permission_denied'], ['access denied', 'permission_denied'],
+    ['cannot connect to the docker daemon', 'daemon_unreachable'], ['connection refused', 'daemon_unreachable'],
+    ['timed out', 'timeout'], ['deadline exceeded', 'timeout'], ['i/o timeout', 'timeout'],
+    ['no such container', 'container_not_found'], ['logging driver does not support reading', 'unsupported_driver'],
+    ['no space left on device', 'storage_full'], ['too many open files', 'descriptor_limit'],
+  ] as const;
+  // The final line is often the only useful information. Inspect both tails
+  // before checking a known Docker error prefix, never keep the raw text.
+  const classify = (value: string) => {
+    const suffix = tail(value);
+    return signatures.find(([phrase]) => suffix.includes(phrase))
+      ?? signatures.find(([phrase]) => new RegExp('^(?:Error response from daemon: |docker: |daemon )?' + phrase, 'i').test(value));
+  };
+  const fromError = classify(stderr);
+  const match = fromError ?? classify(stdout);
+  return { ...common, received: true, stage: 'command', exitCode: Number.isSafeInteger(result.exitCode) ? result.exitCode : null,
+    stderrBytes, stdoutBytes, sampleLimit: LOG_DIAGNOSTIC_LIMIT,
+    truncated: stderrBytes > perStream || stdoutBytes > perStream, omitted: 'untrusted-command-output',
+    signature: match?.[1] ?? (stderrBytes || stdoutBytes ? 'unclassified' : 'empty_output'),
+    ...(match && { diagnostic: match[0], channel: fromError ? 'stderr' : 'stdout' }) };
+}
+
+export class ContainerLogReadError extends Error {
+  constructor(readonly reason: 'missing' | 'unavailable', readonly observation?: ReturnType<typeof logFailureEvidence>) {
+    super(reason === 'missing' ? '目标容器不存在。' : '容器日志暂时不可用，请稍后重试。');
+  }
+}
+
 export class ContainerStopUnconfirmedError extends Error {
   constructor(readonly running: boolean | undefined) {
     super('容器停止结果未确认，请查看状态并重试');
@@ -785,7 +870,8 @@ export class ContainerService {
           try {
             if (runtime.staticWeb.branchId !== branch.id || runtime.staticWeb.projectId !== branch.projectId
               || runtime.staticWeb.profileId !== service.profileId || runtime.containerId !== runtime.staticWeb.id) throw new Error('静态预览恢复归属不一致');
-            if (['idle', 'stopped', 'stopping'].includes(service.status)) {
+            if (branch.archive || branch.retirementNeedsDeploy || retiredExtraIds(branch).includes(service.profileId)
+              || ['idle', 'stopped', 'stopping'].includes(service.status)) {
               this.stoppedStaticSites.set(runtime.staticWeb.id, { runtime: runtime.staticWeb, port: runtime.hostPort });
             } else await this.staticWebService().start(runtime.staticWeb, runtime.hostPort);
             restored.add(runtime.staticWeb.id);
@@ -1667,6 +1753,7 @@ export class ContainerService {
       return copy;
     });
     const accepted: BuildProfile[] = [];
+    if (this.networkResolver?.isGithubExpressLocked?.(entry.projectId) && !profiles.every(validExpressRuntime)) throw new GithubExpressError();
     for (let profile of profiles) {
       if (profile.managedBuild) {
         if (!context.sourceCommitSha || !/^[a-f0-9]{40}$/.test(context.sourceCommitSha)) throw new UnsafeDeploymentStorageError(profile.id, 'storage-runtime-artifact-required');
@@ -1708,6 +1795,10 @@ export class ContainerService {
     const prior = this.admittedProfileStorage.get(input);
     const initial = structuredClone(input), acceptedEntry = {...entry};
     const profile = this.networkResolver?.resolveProfileStorage?.(acceptedEntry,initial) || initial;
+    if (this.networkResolver?.isGithubExpressLocked?.(acceptedEntry.projectId)) {
+      if (!validExpressRuntime(profile)) throw new GithubExpressError();
+      delete profile.sourceFallbackProfile;
+    }
     const shell = this.qualifiedShell(context.assertCurrent);
     assertProfileStorageBoundary(profile, acceptedEntry.worktreePath);
     if (profile.managedBuild) throw new UnsafeDeploymentStorageError(profile.id, 'storage-runtime-artifact-required');
@@ -1804,6 +1895,10 @@ export class ContainerService {
     profile = structuredClone(profile);
     entry = {...entry};
     profile = this.networkResolver?.resolveProfileStorage?.(entry,profile) || profile;
+    if (this.networkResolver?.isGithubExpressLocked?.(entry.projectId)) {
+      if (!validExpressRuntime(profile)) throw new GithubExpressError();
+      delete profile.sourceFallbackProfile;
+    }
     const resourceFlags = [...workloadCgroupFlags(), ...dockerRuntimeResourceFlags(profile.resources)];
     if (customEnv) customEnv = {...customEnv};
     if (profile.staticWeb) {
@@ -2778,7 +2873,7 @@ export class ContainerService {
       assertCurrent?: (step: string) => void;
       pinnedHttp?: { id: string; intervalMs: number };
     } = {},
-  ): Promise<void> {
+  ): Promise<string | undefined> {
     const required = 3;
     const pinned = options.pinnedHttp;
     const format = '{{.State.Status}}|{{.State.ExitCode}}' + (pinned ? '|{{.Id}}|{{.State.StartedAt}}|{{.RestartCount}}' : '');
@@ -2809,7 +2904,7 @@ export class ContainerService {
         }
         running++;
         onOutput?.(`── 存活检查 ${running}/${required}: 容器运行中 ──\n`);
-        if (running === required) return;
+        if (running === required) return generation;
       } else if (status === 'exited' || status === 'dead') {
         const logs = await this.getLogs(pinned?.id || containerName, 30).catch(() => '（容器日志暂时没有查到）');
         throw new Error(`容器 "${containerName}" 启动后退出 (exit code: ${exitCode}):\n${logs}`);
@@ -3120,12 +3215,17 @@ export class ContainerService {
   async restartServiceInPlace(
     containerName: string,
     onOutput?: (chunk: string) => void,
-    context: Pick<ContainerRemoveContext, 'projectId' | 'branchId' | 'profileId' | 'requestId' | 'operationId' | 'actor' | 'trigger' | 'operation' | 'source' | 'reason' | 'assertCurrent'> = {},
+    context: Pick<ContainerRemoveContext, 'projectId' | 'branchId' | 'profileId' | 'requestId' | 'operationId' | 'actor' | 'trigger' | 'operation' | 'source' | 'reason' | 'assertCurrent'> & {
+      wakeHttp?: WakeHttpConfirmation;
+    } = {},
   ): Promise<boolean> {
     const activeStatic = this.staticSites?.inspect(containerName);
     const stoppedStatic = [...this.stoppedStaticSites.values()].find(site => site.runtime.id === containerName || site.runtime.serviceName === containerName);
     const staticSite = activeStatic || stoppedStatic;
     if (staticSite) {
+      if (context.operation === 'branch-auto-wake' && (!context.projectId || !context.branchId || !context.profileId
+        || staticSite.runtime.projectId !== context.projectId || staticSite.runtime.branchId !== context.branchId
+        || staticSite.runtime.profileId !== context.profileId)) return false;
       context.assertCurrent?.('before static preview restart');
       await this.staticWebService().stop(staticSite.runtime.id);
       context.assertCurrent?.('after static preview stop');
@@ -3135,9 +3235,31 @@ export class ContainerService {
       this.stoppedStaticSites.delete(staticSite.runtime.id);
       return true;
     }
+    // Every later diagnostic helper expects one Docker name or ID. Reject malformed or option-shaped targets.
+    if (typeof containerName !== 'string' || !/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/.test(containerName)) return false;
     const shell = this.qualifiedShell(context.assertCurrent);
     context.assertCurrent?.('before restart identity');
-    const inspect = await shell.exec(`docker inspect --format="{{.State.Status}}" ${containerName}`);
+    const waking = context.operation === 'branch-auto-wake';
+    const probe = waking ? context.wakeHttp : undefined;
+    const http = probe && wakeHttpTarget(probe);
+    // 只有三次同代存活均确认后，才安装能够放行的最终检查。
+    if (probe && http) probe.verify = async () => false;
+    const format = '{"id":{{json .Id}},"managed":{{json (index .Config.Labels "cds.managed")}},"type":{{json (index .Config.Labels "cds.type")}},"project":{{json (index .Config.Labels "cds.project.id")}},"branch":{{json (index .Config.Labels "cds.branch.id")}},"profile":{{json (index .Config.Labels "cds.profile.id")}},"instance":{{json (index .Config.Labels "cds.instance")}}}';
+    const inspect = await shell.exec(waking
+      ? `docker inspect --type container --format ${this.shellQuote(format)} -- ${this.shellQuote(containerName)}`
+      : `docker inspect --format="{{.State.Status}}" ${this.shellQuote(containerName)}`);
+    let target = containerName;
+    if (waking && inspect.exitCode === 0) {
+      // Resolve once, verify the managed service, then restart that immutable container ID only.
+      let value;
+      try { value = JSON.parse(inspect.stdout); } catch { return false; }
+      if (!context.branchId || !context.projectId || !context.profileId || typeof value?.id !== 'string'
+          || !/^[a-f0-9]{64}$/.test(value.id) || value.managed !== 'true' || value.type !== 'app'
+          || value.instance !== computeCdsInstanceId(this.config.repoRoot)
+          || value.project !== context.projectId || value.branch !== context.branchId || value.profile !== context.profileId) return false;
+      if (http && !value.id.startsWith(http.expectedId)) return false;
+      target = value.id;
+    }
     context.assertCurrent?.('after restart identity');
     if (inspect.exitCode !== 0) {
       onOutput?.(`── 容器 ${containerName} 不存在，无法原地重启 ──\n`);
@@ -3168,7 +3290,7 @@ export class ContainerService {
     let restartIntent: ReturnType<typeof recordContainerLifecycleIntent>;
     let result: Awaited<ReturnType<IShellExecutor['exec']>>;
     try {
-      result = await shell.exec(`docker restart ${containerName}`, {
+      result = await shell.exec(`docker restart -- ${this.shellQuote(target)}`, {
         beforeStart: () => {
           context.assertCurrent?.('restart execution admitted');
           restartIntent = this.noteLifecycleIntent(containerName, 'cds-restart', context.reason || '原地重启现有容器', context);
@@ -3208,8 +3330,22 @@ export class ContainerService {
       return false;
     }
     try {
-      await this.waitForContainerAlive(containerName, onOutput, { assertCurrent: context.assertCurrent });
+      // 有身份回执且随后还会走 HTTP 就绪检查，才从 Docker 应答时开始采样。
+      // 三次都要来自同一启动代。未设间隔的唤醒默认每秒观察一次，显式间隔沿用部署规则。
+      const pinnedHttp = http ? { id: target, intervalMs: http.intervalMs } : undefined;
+      const generation = await this.waitForContainerAlive(containerName, onOutput, { assertCurrent: context.assertCurrent, pinnedHttp });
       context.assertCurrent?.('after restart liveness');
+      if (pinnedHttp && probe) {
+        if (!generation) throw new Error('无法确认唤醒容器的启动时间');
+        probe.verify = async () => {
+          context.assertCurrent?.('before wake process verification');
+          const check = await execDeploymentCheck(this.shell,
+            `docker inspect --format="{{.State.Status}}|{{.Id}}|{{.State.StartedAt}}|{{.RestartCount}}" ${containerName}`,
+            { timeout: 5000 }, context.assertCurrent);
+          context.assertCurrent?.('after wake process verification');
+          return check.exitCode === 0 && check.stdout.trim() === `running|${pinnedHttp.id}|${generation}`;
+        };
+      }
       const diagnostics = await this.captureContainerDiagnostics(containerName, 80);
       context.assertCurrent?.('after restart diagnostics');
       this.recordContainerEvent({
@@ -3422,7 +3558,80 @@ export class ContainerService {
    * force-rebuild / janitor 回收)。停止后还想唤醒请用 stop()。
    * (这是 2026-05 重构前 stop() 的原始行为,改名以显式暴露"删"的语义。)
    */
+  // 清理“损坏”服务不是普通停服。清单只能选出候选，实际删除必须核实实例、
+  // 项目和旧容器身份。只用不可变 ID 执行非强制 rm，让 Docker 兜住并发启动。
+  private async removeStoppedApp(containerName: string, context: ContainerRemoveContext): Promise<void> {
+    const saved = context.stoppedApp!;
+    const fail = (reason: StoppedAppCleanupError['reason'] = 'identity_unconfirmed') => new StoppedAppCleanupError(reason);
+    if (!context.projectId || !context.branchId || !context.profileId || !context.assertCurrent) throw fail();
+    const check = context.assertCurrent;
+    check('before stopped service inspection');
+    if (this.staticSites?.has(containerName)) throw fail('state_unconfirmed');
+    if (saved.runtimeKind === 'static' || containerName.startsWith('static:') || saved.staticWeb) {
+      const runtime = saved.staticWeb;
+      if (!runtime || runtime.id !== saved.containerId || runtime.serviceName !== containerName
+        || runtime.projectId !== context.projectId || runtime.branchId !== context.branchId
+        || runtime.profileId !== context.profileId || this.staticSites?.has(runtime.id)) throw fail();
+      const tracked = this.stoppedStaticSites.get(runtime.id);
+      if (!tracked || tracked.runtime.serviceName !== runtime.serviceName || tracked.runtime.projectId !== runtime.projectId
+        || tracked.runtime.branchId !== runtime.branchId || tracked.runtime.profileId !== runtime.profileId) throw fail();
+      check('before stopped static artifact discard');
+      await this.staticWebService().discard(tracked.runtime);
+      check('after stopped static artifact discard');
+      if (this.staticSites?.has(runtime.id) || this.stoppedStaticSites.get(runtime.id) !== tracked) throw fail();
+      this.stoppedStaticSites.delete(runtime.id);
+      return;
+    }
+    const validId = (id: string) => /^[a-f0-9]{64}$/.test(id);
+    if (!/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,255}$/.test(containerName)
+      || (saved.containerId && !validId(saved.containerId)) || (saved.creationIssued && !saved.containerId)) throw fail();
+    const shell = this.qualifiedShell(check);
+    const releaseMemory = deploymentPhaseBudget.captureMemoryRelease(containerName);
+    const format = '{"id":{{json .Id}},"name":{{json .Name}},"running":{{json .State.Running}},"restarting":{{json .State.Restarting}},"status":{{json .State.Status}},"managed":{{json (index .Config.Labels "cds.managed")}},"type":{{json (index .Config.Labels "cds.type")}},"project":{{json (index .Config.Labels "cds.project.id")}},"branch":{{json (index .Config.Labels "cds.branch.id")}},"profile":{{json (index .Config.Labels "cds.profile.id")}},"instance":{{json (index .Config.Labels "cds.instance")}}}';
+    const inspect = async (target: string): Promise<string | null> => {
+      const result = await shell.exec(`docker inspect --type container --format ${this.shellQuote(format)} -- ${this.shellQuote(target)}`,
+        { executionLane: 'observation', timeout: 5000 });
+      check('after stopped service inspection');
+      if (result.exitCode !== 0) {
+        const missing = /^(?:error(?::| response from daemon:)\s*)?no such (?:container|object):\s*([^\s]+)$/i.exec(result.stderr.trim());
+        if (result.exitCode === 1 && ['', '[]'].includes(result.stdout.trim()) && missing?.[1] === target) return null;
+        throw fail('inspect_unavailable');
+      }
+      let value;
+      try { value = JSON.parse(result.stdout); } catch { throw fail('inspect_unavailable'); }
+      if (!value || typeof value.id !== 'string' || !validId(value.id) || value.name !== '/' + containerName
+        || (saved.containerId && saved.containerId !== value.id)
+        || value.instance !== computeCdsInstanceId(this.config.repoRoot) || value.type !== 'app' || value.managed !== 'true'
+        || value.project !== context.projectId || value.branch !== context.branchId || value.profile !== context.profileId) throw fail();
+      if (value.running !== false || value.restarting !== false || !['exited', 'dead'].includes(value.status)) {
+        throw fail('state_unconfirmed');
+      }
+      return value.id;
+    };
+    const id = await inspect(containerName);
+    if (id) {
+      check('before stopped service removal');
+      const result = await shell.exec('docker rm ' + id, {
+        executionLane: 'operation', executionPurpose: 'temporary-cleanup', timeout: 10000,
+      });
+      check('after stopped service removal');
+      if (result.exitCode !== 0 && !(result.exitCode === 1 && !result.stdout.trim()
+        && result.stderr.trim() === 'Error response from daemon: No such container: ' + id)) throw fail('removal_unconfirmed');
+      if (await inspect(containerName)) throw fail('absence_unconfirmed');
+    }
+    const expected = id || saved.containerId;
+    if (expected && await inspect(expected)) throw fail('absence_unconfirmed');
+    check('after stopped service absence confirmed');
+    releaseMemory();
+  }
+
   async remove(containerName: string, context: ContainerRemoveContext = {}): Promise<void> {
+    if (context.stoppedApp) {
+      return deploymentPhaseBudget.run('cleanup', { projectId: context.projectId || undefined,
+        branchId: context.branchId || undefined, profileId: context.profileId || undefined,
+        operationId: context.operationId, operationGeneration: context.operationGeneration },
+      () => this.removeStoppedApp(containerName, context), { check: () => context.assertCurrent?.('stopped cleanup admission') });
+    }
     if (this.staticSites?.has(containerName) || containerName.startsWith('static:')
       || [...this.stoppedStaticSites.values()].some(site => site.runtime.serviceName === containerName)) {
       context.assertCurrent?.('before static site removal');
@@ -3566,6 +3775,10 @@ export class ContainerService {
     return (await this.getRunningContainerNamesSnapshot()) ?? new Set<string>();
   }
 
+  getRunningStaticServiceNames(): Set<string> {
+    return new Set(this.staticSites?.names() || []);
+  }
+
   /** Application liveness includes static listeners; physical container accounting remains Docker-only. */
   async getRunningServiceNames(): Promise<Set<string>> {
     const names = await this.getRunningContainerNames();
@@ -3577,6 +3790,12 @@ export class ContainerService {
    * 与 getRunningContainerNames 相同的单次运行态采样，但保留 Docker 不可读的 unknown。
    * 健康检查必须区分“确认没有运行”和“根本没读到”，不能把探测失败伪装成空集合。
    */
+  async getRunningOwnershipHints() {
+    const result = await this.shell.exec('docker ps --format ' + this.shellQuote(ownershipFormat),
+      { timeout: 5000, executionLane: 'observation' });
+    return result.exitCode === 0 ? parseOwnershipHints(result.stdout) : null;
+  }
+
   async getRunningContainerNamesSnapshot(): Promise<Set<string> | null> {
     const result = await this.shell.exec(`docker ps --format "{{.Names}}"`, { timeout: 5000, executionLane: 'observation' });
     if (result.exitCode !== 0) return null;
@@ -3682,10 +3901,37 @@ export class ContainerService {
     return undefined;
   }
 
-  async getLogs(containerName: string, tail = 500): Promise<string> {
+  async getLogs(containerName: string, tail = 500, onFailure?: (error: ContainerLogReadError) => Promise<void>): Promise<string> {
     const staticMessage = this.staticWebLogMessage(containerName);
     if (staticMessage !== undefined) return staticMessage;
-    const result = await this.shell.exec(`docker logs --timestamps --tail ${tail} ${containerName}`, { timeout: 7000, executionLane: 'observation' });
+    // Keep the same simple Docker argument used by startup diagnostics. Validate
+    // the complete token and count before composing any observation command.
+    if (typeof containerName !== 'string' || !/^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/.test(containerName) ||
+        !Number.isSafeInteger(tail) || tail < 0) {
+      throw new ContainerLogReadError('unavailable');
+    }
+    // Docker can read a stopped container's log directly. Inspecting first adds
+    // a shell round trip and lets an observation failure masquerade as removal.
+    const started = Date.now();
+    const fail = async (result?: ExecResult, cause?: unknown): Promise<never> => {
+      const observation = logFailureEvidence(started, result, cause);
+      const missing = result?.exitCode === 1 && typeof result.stdout === 'string' && !result.stdout.trim() &&
+        typeof result.stderr === 'string' && result.stderr.trim() === 'Error response from daemon: No such container: ' + containerName;
+      const error = new ContainerLogReadError(missing ? 'missing' : 'unavailable', observation);
+      if (onFailure) await onFailure(error);
+      else this.serverEventLogStore?.record({ category: 'container', severity: 'warn', source: 'container-logs',
+        action: missing ? 'container.logs.missing' : 'container.logs.unavailable', message: error.message,
+        containerName, details: { observation, tail } });
+      // Observation retries depend on the typed cause and its queued/running clock.
+      if (cause instanceof ObservationExecutionError) throw cause;
+      throw error;
+    };
+    let result: ExecResult;
+    try {
+      result = await this.shell.exec(`docker logs --timestamps --tail ${tail} ${containerName}`,
+        { timeout: LOG_OBSERVATION_TIMEOUT_MS, executionLane: 'observation' });
+    } catch (error) { return fail(undefined, error); }
+    if (result.exitCode !== 0) return fail(result);
     return combinedOutput(result);
   }
 

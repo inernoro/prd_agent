@@ -180,6 +180,16 @@ db.users.createIndex(
   { sparse: true }
 )
 
+// 同一星球身份只能绑定一个账号。仅限制已经建立双重绑定的记录，兼容存量空值。
+db.users.createIndex(
+  { "MiduoSsoUserIdHash": 1 },
+  { name: "uniq_users_miduo_user_id", unique: true, partialFilterExpression: { "MiduoSsoUserIdHash": { $type: "string" } } }
+)
+db.users.createIndex(
+  { "MiduoSsoSubjectHash": 1 },
+  { name: "uniq_users_miduo_bound_mobile", unique: true, partialFilterExpression: { "MiduoSsoUserIdHash": { $type: "string" } } }
+)
+
 // collection: console_sso_tickets
 // 一次性票据按哈希原子消费；明文授权码不进入数据库。
 db.console_sso_tickets.createIndex(
@@ -326,6 +336,12 @@ db.behavior_events.createIndex({ "OccurredAt": 1 })
 db.behavior_events.createIndex({ "Route": 1, "OccurredAt": 1 })
 
 // collection: apirequestlogs
+// ApiRequestLogWatchdog 按状态、结束时间等值匹配，再按开始时间找出超时项。
+// 历史请求结束后立即退出部分索引。保留正文和审计记录，不设 TTL。
+db.apirequestlogs.createIndex(
+  { "Status": 1, "EndedAt": 1, "StartedAt": 1 },
+  { name: "idx_api_request_logs_running_deadline", partialFilterExpression: { "Status": "running" } }
+)
 db.apirequestlogs.createIndex({ "StartedAt": -1 })
 db.apirequestlogs.createIndex({ "RequestId": 1 })
 db.apirequestlogs.createIndex({ "UserId": 1 })

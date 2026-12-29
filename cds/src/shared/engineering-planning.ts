@@ -1,5 +1,6 @@
 export const planningPermissions = ['read', 'propose', 'write', 'approve'] as const;
-export const PLANNING_MCP_TOOLS = ['cds_planning_read', 'cds_planning_propose', 'cds_planning_record_debt'] as const;
+export const PLANNING_MCP_TOOLS = ['cds_planning_read', 'cds_planning_propose', 'cds_planning_record_debt',
+  'cds_planning_request_confirmation', 'cds_planning_wait_confirmation'] as const;
 export type PlanningPermission = typeof planningPermissions[number];
 export type PlanningActor = { kind: 'human' | 'agent'; id: string; label: string; permissions: readonly PlanningPermission[];
   projectCollaborator?: true };
@@ -166,9 +167,25 @@ export type PlanningDecision = RecordBase & DecisionDraft & {
   status: 'proposed' | 'accepted' | 'superseded' | 'deprecated';
   supersededBy?: string;
   reviewedAt?: string;
+  /** The acceptance event can predate the board's recent event window. */
+  acceptedAt?: string;
   pullRequests?: PlanningPullRequest[];
 };
 export type PlanningDecisionSearch = { projectId: string; total: number; items: PlanningDecision[] };
+export type DecisionRecap = Pick<PlanningDecision, 'id' | 'title' | 'summary' | 'chosenOption' | 'rationale' | 'status' | 'aliases' | 'appliesTo'>
+  & { day: string; dateSource: 'decision' | 'acceptance' | 'entry' };
+export type PlanningDecisionHistory = { projectId: string; decisions: DecisionRecap[] };
+
+export type DecisionConfirmationStatus = {
+  projectId: string; proposalId: string; expectedVersion: number; requestId: string; expiresAt: string;
+} & ({ status: 'confirmed'; decisionId: string }
+  | { status: 'pending' | 'expired' | 'changed' | 'withdrawn' | 'rejected' | 'handled' });
+export type DecisionConfirmationReview = DecisionConfirmationStatus & {
+  member: { id: string; label: string };
+  draft: DecisionDraft;
+  source: PlanningSource;
+  change?: ProposalDecisionChange;
+};
 
 export type PlanningDesignLink = {
   id: string; title: string; version: number; decisionIds: string[]; frozen?: number;
@@ -197,7 +214,7 @@ export type PlanningRecordKind = ProposalDraft['kind'];
 export type PlanningProposal = RecordBase & ProposalDraft & ProposalMetadata & {
   source: PlanningProposalSource;
   author: PlanningIdentity;
-  status: 'pending' | 'accepted' | 'rejected';
+  status: 'pending' | 'accepted' | 'rejected' | 'withdrawn';
   suggest?: { dupOf: string; dupTitle: string };
   handledBy?: PlanningIdentity;
   reason?: string;
@@ -208,7 +225,7 @@ export type PlanningEventKind =
   | 'created' | 'imported' | 'updated' | 'deferred' | 'started' | 'progress' | 'repaid' | 'reopened'
   | 'dropped' | 'extinct' | 'merged' | 'merged_into' | 'hit' | 'branch_moved'
   | 'verified' | 'anchor_bound' | 'anchor_kept' | 'extinct_pending' | 'not_duplicate' | 'dup_flagged' | 'planned'
-  | 'proposed' | 'accepted' | 'rejected' | 'amended' | 'reviewed' | 'superseded' | 'deprecated' | 'step_added' | 'step_changed';
+  | 'proposed' | 'accepted' | 'rejected' | 'withdrawn' | 'amended' | 'reviewed' | 'superseded' | 'deprecated' | 'step_added' | 'step_changed';
 export type PlanningEvent = {
   id: string;
   projectId: string;
@@ -239,7 +256,7 @@ export type PlanningEvent = {
   toDecisionId?: string;
 };
 
-export type PlanningCapabilities = { projectId: string; protocolVersion: 1; permissions: PlanningPermission[] };
+export type PlanningCapabilities = { projectId: string; protocolVersion: 1; permissions: PlanningPermission[]; decisionConfirmation?: true };
 export type PlanningDebtBranch = {
   unpaid: number; repaid: number; extinct: number; other: number; planned: number; highInterest: number; created: number; closed: number;
 };
@@ -400,6 +417,8 @@ type PlanningCommandFields =
   | ({ type: 'proposal.submit'; source: PlanningProposalSource } & ProposalDraft & ProposalMetadata)
   | { type: 'proposal.accept'; proposalId: string; as?: 'hit' | 'new'; debtId?: string }
   | { type: 'proposal.reject'; proposalId: string; reason: string }
+  | { type: 'proposal.withdraw'; proposalId: string; expectedVersion: number; reason: string }
+  | { type: 'proposal.confirm-decision'; proposalId: string; expectedVersion: number }
   | ({ type: 'debt.create'; source: PlanningSource; distinction?: PlanningDebtDistinction; assignToSelf?: boolean } & DebtDraft)
   | { type: 'debt.import'; items: PlanningImportRow[] }
   | ({ type: 'debt.update'; patch: DebtPatch } & VersionedDebt)

@@ -53,6 +53,8 @@ describe('mobile web hosting layout', () => {
   it('gives every preview-header action at least a 44px touch target', () => {
     expect(previewSource).toContain('<ReviewToolbarControls');
     expect(reviewStyles).toMatch(/\.related-trigger\s*\{[^}]*min-width:\s*44px; min-height:\s*44px/);
+    expect(reviewStyles).toMatch(/\[data-review-layout="mobile"\] \.review-reader-toolbar \.related-video-pin \{[^}]*width: 44px; height: 44px/);
+    expect(reviewStyles).not.toMatch(/\.related-video-pin\s*[,{}][^}]*display:\s*none/);
     expect(reviewStyles).toMatch(/\.share-more-menu\[data-theme\] \.share-topbar-btn\s*\{ min-height:\s*44px/);
     // 2026-12-07：不允许在网页详情里修改网页，「帮我修改」只留在列表的更多菜单
     expect(previewSource).not.toContain('帮我修改');
@@ -85,7 +87,7 @@ describe('mobile web hosting layout', () => {
   it('switches the mobile reader between full-width document and discussion panels', () => {
     expect(previewSource).toContain('relative flex-1 min-h-0 flex overflow-hidden');
     expect(previewSource).toContain('<ReviewReaderTabs');
-    expect(previewSource).toContain("aria-hidden={isMobile && rightPanel !== 'none' ? true : undefined}");
+    expect(previewSource).toContain("aria-hidden={isMobile && !textEdit.editing && rightPanel !== 'none' ? true : undefined}");
     expect(previewSource).toContain("width: isMobile ? '100%' : reviewSidebar.width");
     expect(previewSource).toContain('!isMobile && <ReviewSidebarResizeHandle');
     const askStyles = readFileSync(path.resolve(__dirname, '../context-ask/contextAsk.css'), 'utf8');

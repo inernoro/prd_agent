@@ -1167,7 +1167,7 @@ public class AiToolboxController : ControllerBase
         var userId = GetUserId();
 
         // 验证
-        var message = (request.Message ?? string.Empty).Trim();
+        var message = ReadingSkills.Question(request.Message, request.ReadingSkill);
         if (string.IsNullOrWhiteSpace(message))
         {
             await WriteSseEventAsync("error", new { code = "INVALID", message = "消息内容不能为空" });

@@ -1,12 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { DeploymentPhaseTimeout } from '../../src/services/deployment-admission.js';
+import { DeploymentAdmissionFailures, DeploymentPhaseTimeout, startupWarnings, type QueuedPhase } from '../../src/services/deployment-admission.js';
 import { DEPLOYMENT_PHASE_WAIT_TIMEOUT_MS } from '../../src/services/deployment-phase-budget.js';
 import { calculatePreviewMemoryCapacity, DeploymentPhaseBudget, restoreDeploymentMemoryReservations } from '../../src/services/deployment-phase-budget.js';
 
 import { acquireBuildSlot, buildGateStatus, __resetBuildGateForTest, setMaxConcurrentBuildsProvider,
   setBuildGateHostLoadProvider, type BuildLoadPressure } from '../../src/services/build-gate.js';
 import { MockShellExecutor } from '../../src/services/shell-executor.js';
-import type { BranchEntry } from '../../src/types.js';
+import type { BranchEntry, ServiceState } from '../../src/types.js';
 
 describe('部署阶段容量准入', () => {
   beforeEach(() => { __resetBuildGateForTest(); setBuildGateHostLoadProvider(() => ({ load1: 0, cores: 18 })); });
@@ -591,6 +591,40 @@ describe('重启后的部署内存预留', () => {
 const owner = { projectId: 'p1', branchId: 'b1', profileId: 'api', operationId: 'op-old', operationGeneration: 1 };
 const idlePressure = (): BuildLoadPressure => ({ load1: 0, cores: 18, ratio: 0, factor: 1.2, saturated: false });
 
+describe('部署依赖准入失败传播', () => {
+  const web = { id: 'web', dependsOn: ['api'] };
+  const create = (): ServiceState => ({ profileId: 'web', containerName: 'old', hostPort: 8080, status: 'running',
+    pendingRuntime: { containerName: 'next', hostPort: 9090 } });
+  const timeout = new DeploymentPhaseTimeout('start', { enqueuedAt: 0, profileId: 'api', reason: 'pid-headroom' }, 1200001);
+
+  it('只响应同一轮的结构化错误，忽略已满足的基础设施依赖，下一轮仍可重试', () => {
+    const plan = new DeploymentAdmissionFailures(), service = create();
+    plan.record('api', new Error(timeout.message));
+    expect(plan.blockDependent(web, service, new Set())).toBeUndefined();
+    plan.record('api', timeout);
+    expect(plan.blockDependent(web, service, new Set(['api']))).toBeUndefined();
+    expect(new DeploymentAdmissionFailures().blockDependent(web, service, new Set())).toBeUndefined();
+    expect(service.status).toBe('running');
+  });
+
+  it.each(['new', 'old', 'changed', 'issued', 'identified'])('所有任务收敛后只归还本轮尚未创建的预约 %s', scenario => {
+    const plan = new DeploymentAdmissionFailures(), service = create(), reserved = service.pendingRuntime!;
+    plan.record('api', timeout);
+    expect(plan.blockDependent(web, service, new Set())?.detail).toEqual({
+      profileId: 'web', dependency: 'api', blockedBy: 'api', code: 'cds.start.pid_timeout',
+    });
+    expect(plan.get('web')).toBe(timeout);
+    expect(service.pendingRuntime).toBe(reserved);
+    if (scenario === 'changed') service.pendingRuntime = { ...reserved };
+    if (scenario === 'issued') reserved.creationIssued = true;
+    if (scenario === 'identified') reserved.containerId = 'existing';
+    const current = service.pendingRuntime;
+    plan.releaseSkipped(new Set(scenario === 'old' ? [] : [reserved]));
+    expect(service.pendingRuntime).toBe(scenario === 'new' ? undefined : current);
+    expect(service.containerName).toBe('old');
+  });
+});
+
 describe('阶段队列超时证据', () => {
   it.each([
     [320.24, 256, 'memory_timeout', '可用 320 MB，需要 1536 MB'],
@@ -689,5 +723,31 @@ describe('启动期CPU占位与物理责任分离', () => {
     const rejected = expect(task).rejects.toThrow('superseded');
     await started; current = false; finish(); await rejected;
     expect(budget.snapshot().ready.active).toEqual([]);
+  });
+});
+
+describe('启动等待诊断', () => {
+  const blocked = (availableMB: number | null, reservedMB: number): QueuedPhase => ({
+    enqueuedAt: 1, reason: 'memory-headroom',
+    memory: { availableMB, requestedMB: 512, reservedMB, headroomMB: 1024, requiredMB: 1536 + reservedMB,
+      deficitMB: availableMB == null ? null : 1536 + reservedMB - availableMB },
+  });
+  it('同一服务的申请、余量、其他预留和余额才能相减，CPU 及缺采样分列', () => {
+    const warnings = startupWarnings([blocked(1089, 0), blocked(1948.5, 512), blocked(null, 0),
+      { enqueuedAt: 1, reason: 'cpu-startup-capacity' }, { enqueuedAt: 1, reason: 'phase-capacity' }]);
+    expect(warnings.map(w => w.code)).toEqual(['startup-memory', 'startup-sample', 'startup-cpu']);
+    expect(warnings[0].message).toContain('2 个服务');
+    expect(warnings[0].message).toContain('还差 100 MB');
+    expect(warnings[0].message).toContain('其他预留 512 MB');
+    expect(warnings[1].message).toContain('1 个服务');
+    expect(warnings[2].message).not.toContain('内存');
+    expect(startupWarnings([blocked(null, 0)]).map(w => w.code)).toEqual(['startup-sample']);
+  });
+  it('历史降温决定不能代替当前采样，也不向新队列报告过期结论', () => {
+    const report = { observedAt: 1, trigger: 'startup', outcome: 'no-candidate', idleSeconds: 86400,
+      availableMB: 0, scope: 'host', candidates: { eligible: 0, busy: 1, unknown: 1, protected: 1, unobserved: 0, recent: 3 } } as const;
+    expect(startupWarnings([], report, 3)).toEqual([]);
+    expect(startupWarnings([{ ...blocked(1089, 0), enqueuedAt: 2 }], report, 3)[0].message).not.toContain('没有符合条件');
+    for (const at of [0, 120_001]) expect(startupWarnings([blocked(1089, 0)], report, at)[0].message).not.toContain('没有符合条件');
   });
 });

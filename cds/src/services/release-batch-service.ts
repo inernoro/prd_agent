@@ -43,7 +43,7 @@ export class ReleaseBatchService {
     const existing = this.state.getReleaseBatches(input.projectId).find(batch => batch.creationKey === input.idempotencyKey);
     if (existing) {
       if (existing.creationFingerprint !== fingerprint) throw new Error('同一请求标识不能更改版本或目标顺序');
-      await this.state.flush();
+      await this.state.flush(input.projectId);
       return existing;
     }
     if (input.targetIds.length < 2 || input.targetIds.length > 20 || new Set(input.targetIds).size !== input.targetIds.length) {
@@ -71,7 +71,7 @@ export class ReleaseBatchService {
       status: 'draft', createdAt: now, updatedAt: now, operator: input.operator,
       creationKey: input.idempotencyKey, creationFingerprint: fingerprint, requests: {}, targets };
     this.state.saveReleaseBatch(batch);
-    await this.state.flush();
+    await this.state.flush(input.projectId);
     return this.get(batch.id);
   }
 
@@ -157,7 +157,7 @@ export class ReleaseBatchService {
       }
       this.update(batchId, batch => { batch.status = batch.cancelRequested ? 'cancelled'
         : batch.targets.every(row => row.status === 'ready') ? 'ready' : 'blocked'; });
-      await this.state.flush();
+      await this.state.flush(this.get(batchId).projectId);
       return this.get(batchId);
     } finally { this.active.delete(batchId); }
   }
@@ -188,7 +188,7 @@ export class ReleaseBatchService {
   async start(batchId: string, key: string, targetId?: string, rollback = false, operator?: string): Promise<ReleaseBatch> {
     const batch = this.get(batchId);
     const action = rollback ? 'rollback' : targetId ? 'retry' : 'start';
-    if (this.replay(batch, key, action, targetId)) { await this.state.flush(); return this.get(batchId); }
+    if (this.replay(batch, key, action, targetId)) { await this.state.flush(this.get(batchId).projectId); return this.get(batchId); }
     if (this.active.has(batchId) || this.cancelling.has(batchId)) throw new Error('批次操作仍在执行，请等待本次结果');
     if (!targetId && batch.status !== 'ready') throw new Error('请先完成所有目标的发布前检查');
     const rows = targetId ? [this.target(batch, targetId)] : batch.targets;
@@ -202,7 +202,7 @@ export class ReleaseBatchService {
     if (!rollback) this.assertSource(batch);
     this.active.add(batchId);
     this.update(batchId, batch => { batch.requests = { ...batch.requests, [key]: { action, targetId, operator: operator || batch.operator } }; batch.cancelRequested = false; batch.status = 'running'; });
-    try { await this.state.flush(); }
+    try { await this.state.flush(this.get(batchId).projectId); }
     catch (error) {
       this.update(batchId, batch => {
         batch.status = 'interrupted';
@@ -235,7 +235,7 @@ export class ReleaseBatchService {
         row.attempts.push(attempt); row.status = rollback ? 'rollback_running' : 'running'; row.error = undefined;
         row.observedCommitSha = undefined; row.observationError = undefined;
       });
-      await this.state.flush();
+      await this.state.flush(this.get(batchId).projectId);
       try {
         batch = this.get(batchId);
         const row = this.target(batch, targetId);
@@ -275,13 +275,13 @@ export class ReleaseBatchService {
         });
       }
       await this.observe(batchId, targetId);
-      await this.state.flush();
+      await this.state.flush(this.get(batchId).projectId);
     }
     // Earlier targets may have changed while later targets were deploying. The
     // final verdict must use a fresh read of every target, including untouched successes.
     for (const row of this.get(batchId).targets) await this.observe(batchId, row.targetId);
     this.update(batchId, batch => { batch.status = summarizeReleaseBatch(batch); });
-    await this.state.flush();
+    await this.state.flush(this.get(batchId).projectId);
   }
 
   private applyRun(row: ReleaseBatchTarget, run: ReleaseRun, rollback: boolean): void {
@@ -314,7 +314,7 @@ export class ReleaseBatchService {
       for (const run of this.state.getReleaseRuns().filter(run => run.batchId === batchId && !isReleaseRunTerminal(run.status))) {
         this.releases.cancelRelease(run.releaseId, operator);
       }
-      await this.state.flush();
+      await this.state.flush(this.get(batchId).projectId);
       return this.get(batchId);
     } finally { this.cancelling.delete(batchId); }
   }
@@ -342,7 +342,7 @@ export class ReleaseBatchService {
     this.update(batchId, batch => {
       if (!['draft', 'ready', 'blocked', 'checking'].includes(batch.status)) batch.status = summarizeReleaseBatch(batch);
     });
-    await this.state.flush();
+    await this.state.flush(this.get(batchId).projectId);
     return this.get(batchId);
   }
 

@@ -47,7 +47,7 @@ export function createIdentityConnectionsRouter({ stateService: state, authServi
   const callbackKey = randomBytes(32);
   const owner = (req: Request, res: Response): boolean => {
     if (isHumanSystemOwner(req)) return true;
-    res.status(403).json({ error: 'human_owner_required', message: '请系统所有者登录后核对原账号与原项目。' }); return false;
+    res.status(403).json({ error: 'human_owner_required', message: '请系统管理员登录后核对原账号与原项目。' }); return false;
   };
   const actor = (req: Request) => (req as Request & { cdsUser?: { username?: string; githubLogin?: string } }).cdsUser?.username
     || (req as Request & { cdsUser?: { githubLogin?: string } }).cdsUser?.githubLogin || 'owner';

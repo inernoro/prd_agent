@@ -15,6 +15,10 @@ const basePath = `/api/projects/${projectId}/planning`;
 const readTool = 'cds_planning_read';
 const proposeTool = 'cds_planning_propose';
 const recordTool = 'cds_planning_record_debt';
+const linkTool = 'cds_planning_request_confirmation';
+const waitTool = 'cds_planning_wait_confirmation';
+const target = { proposalId: 'PRO-export', expectedVersion: 1 };
+const confirmation = { ...target, requestId: 'ae7ffc52-55a0-4e87-ae6c-b635c580ef45', expiresAt: '2030-03-03T12:15:00.000Z' };
 const source = { type: 'manual', ref: 'fixture:confirmed-tradeoff-1' };
 const proposal = {
   requestId: 'planning-fixture:proposal-1',
@@ -51,7 +55,15 @@ async function fixture(t) {
     const debt = { id: 'D-0001', projectId: state.responseProject, title: directDebt.title };
     switch (url.pathname) {
       case `${basePath}/capabilities`:
-        send(200, { projectId, protocolVersion: state.protocolVersion, permissions: state.permissions });
+        send(200, { projectId, protocolVersion: state.protocolVersion, permissions: state.permissions,
+          decisionConfirmation: state.decisionConfirmation });
+        break;
+      case basePath + '/decision-confirmations':
+        send(201, { projectId: state.responseProject, ...confirmation, title: '导出完成再通知', ticket: 't'.repeat(43),
+          status: 'pending', confirmationUrl: 'https://example.invalid' });
+        break;
+      case basePath + '/decision-confirmations/PRO-export':
+        send(200, { projectId: state.responseProject, ...confirmation, ...state.receipts.shift() });
         break;
       case basePath:
         send(200, { projectId, capabilities: state.permissions, decisions: [], proposals: [], plans: [] });
@@ -118,6 +130,39 @@ test('discovers read and proposal tools from current permissions and refreshes o
   await assert.rejects(bridge.call(recordTool, directDebt));
   assert.equal(state.requests.filter(call => call.method === 'POST').length, 1);
   assert.deepEqual(await names(), [readTool]);
+});
+
+test('scopes one-time links to the bound CDS and waits without issuing or approving again', async t => {
+  const { state, bridge, credentials } = await fixture(t);
+  state.decisionConfirmation = true;
+  const tools = await bridge.listTools();
+  const issue = tools.find(row => row.name === linkTool);
+  const read = tools.find(row => row.name === waitTool);
+  assert.equal(issue.annotations.idempotentHint, false);
+  assert.equal(read.annotations.readOnlyHint, true);
+  assert.match(issue.description, /最终回复/);
+  assert.match(read.description, /回复「可以了」后/);
+  await assert.rejects(bridge.call(linkTool, { ...target, memberId: 'other' }));
+  const link = await bridge.call(linkTool, target);
+  assert.deepEqual(state.requests.at(-1).body, target);
+  assert.equal(link.status, 'pending');
+  assert.deepEqual(state.requests.filter(row => row.url.pathname.includes('/decision-confirmations')).map(row => row.method), ['POST']);
+  const url = new URL(link.confirmationUrl);
+  assert.equal(url.origin, credentials.host);
+  assert.equal(url.pathname, '/confirm-decision');
+  assert.equal(new URLSearchParams(url.hash.slice(1)).get('ticket'), 't'.repeat(43));
+  assert.equal(link.ticket, undefined);
+  const poll = { ...target, requestId: link.requestId, seconds: 1 };
+  state.receipts = [{ status: 'pending' }, { status: 'confirmed', decisionId: 'ADR-result' },
+    { status: 'confirmed' }, { status: 'pending', expectedVersion: 2 }, { status: 'expired' }];
+  assert.equal((await bridge.call(waitTool, poll)).decisionId, 'ADR-result');
+  assert.equal(state.requests.at(-1).url.searchParams.get('requestId'), confirmation.requestId);
+  await assert.rejects(bridge.call(waitTool, poll));
+  await assert.rejects(bridge.call(waitTool, poll));
+  assert.equal((await bridge.call(waitTool, poll)).status, 'expired');
+  state.permissions = ['read'];
+  await assert.rejects(bridge.call(linkTool, target));
+  assert.equal(state.requests.filter(call => call.method === 'POST').length, 1);
 });
 
 test('submits real skill context and ADR links through the existing proposal tool', async t => {

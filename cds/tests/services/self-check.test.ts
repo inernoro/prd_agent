@@ -75,6 +75,44 @@ function healthyDeps(overrides: Partial<SelfCheckDeps> = {}): SelfCheckDeps {
 
 const URL_ = selfCheckUrl(7000);
 
+describe('资源采样探针', () => {
+  const id = 'host.resource-sample';
+  const ready = { sampledAt: NOW - 1000, intervalMs: 30_000 };
+  const check = async (frame: ReturnType<NonNullable<SelfCheckDeps['resourceSample']>>) =>
+    (await buildSelfCheck(healthyDeps({ resourceSample: () => frame }))).checks[id];
+  it('只在启用了采样的主控声明，可发现，启动首轮不能给成功', async () => {
+    expect((await buildSelfCheck(healthyDeps())).checks[id]).toBeUndefined();
+    const doc = await buildSelfCheck(healthyDeps({ resourceSample: () => null, processStartedAt: () => NOW - 15_000 }));
+    const parsed = discoverMonitors(doc, URL_);
+    expect(parsed.rejected).toEqual([]);
+    expect(parsed.monitors.find(m => m.componentId === id)).toMatchObject({ intervalSeconds: 300, failuresToAlarm: 1 });
+    expect(doc.checks[id]).toMatchObject({ status: 'warn', observedValue: null });
+    expect(doc.checks['host.resource-sample-ready'].observedValue).toBe(0);
+    const entry = readFileSync(fileURLToPath(new URL('../../src/index.ts', import.meta.url)), 'utf8');
+    expect(entry).toContain('resourceUsageSampler ? { resourceSample: getLatestResourceUsage }');
+  });
+  it('过期、缺测、未来时间和无效间隔均报警，当前读数可用后恢复', async () => {
+    for (const sample of [null, { ...ready, sampledAt: NOW - MIN }, { ...ready, sampledAt: NOW + 1 },
+      { ...ready, intervalMs: Infinity }, { ...ready, lastIncompleteAt: NaN }]) {
+      expect(await check(sample)).toMatchObject({ status:'fail', observedValue:1 });
+    }
+    expect(await check(ready)).toMatchObject({ status:'pass', observedValue:0 });
+  });
+  it('等待其他探针期间到达的新帧不能被判作未来时间', async () => {
+    let newest = ready;
+    const doc = await buildSelfCheck(healthyDeps({
+      resourceSample: () => newest,
+      httpStats: async () => { newest = { ...ready, sampledAt: NOW + 25 }; return null; },
+    }));
+    expect(newest.sampledAt).toBeGreaterThan(NOW);
+    expect(doc.checks[id]).toMatchObject({ status:'pass', observedValue:0 });
+  });
+  it('单次不完整跨过两轮常设检查，后续好帧不能马上抹去失败', async () => {
+    expect(await check({ ...ready, lastIncompleteAt: NOW - 10 * MIN + 1 })).toMatchObject({ status:'fail', observedValue:1 });
+    expect(await check({ ...ready, lastIncompleteAt: NOW - 10 * MIN })).toMatchObject({ status:'pass', observedValue:0 });
+  });
+});
+
 it('流恢复的200不抵消原上游失败，声明六小时常设监控且未知日志不能报零', async () => {
   const doc = await buildSelfCheck(healthyDeps({ httpStats: async () => ({ requests: 5, serverErrors: 0,
     branchesP95Ms: 1, branchesRequests: 5, widgetStreamFailures: 1 }) }));
@@ -566,5 +604,42 @@ describe('自检依赖预算', () => {
       expect(doc.checks['self.bundle-stale'].observedValue).toBeNull();
       expect(doc.checks['deploy.stuck'].observedValue).toBe(0);
     } finally { vi.useRealTimers(); }
+  });
+});
+
+it('内存报告单独发现、报警并恢复，不暴露探针异常', async () => {
+  const id = 'ops.memory-report';
+  const memoryReport = vi.fn().mockResolvedValueOnce(false).mockRejectedValueOnce(new Error('hidden')).mockResolvedValue(true);
+  const check = () => buildSelfCheck(healthyDeps({ memoryReport }));
+  const doc = await check();
+  expect(doc.checks[id]).toMatchObject({status:'fail', observedValue:1});
+  expect(discoverMonitors(doc, URL_).monitors.find(m => m.componentId === id)).toMatchObject({intervalSeconds:300, failuresToAlarm:1});
+  const unavailable = (await check()).checks[id];
+  expect(unavailable.status).toBe('fail');
+  expect(JSON.stringify(unavailable)).not.toContain('hidden');
+  expect((await check()).checks[id]).toMatchObject({status:'pass', observedValue:0});
+});
+
+describe('运维历史告警', () => {
+  const id = 'ops.history-storage';
+  it('只在启用历史的主控声明，走常设监控发现，失败和恢复使用同一个检查项', async () => {
+    expect((await buildSelfCheck(healthyDeps())).checks[id]).toBeUndefined();
+    const opsHistory = vi.fn().mockResolvedValueOnce(true)
+      .mockRejectedValueOnce(new Error('private-driver-message')).mockResolvedValue(false);
+    const read = () => buildSelfCheck(healthyDeps({ opsHistory }));
+    const doc = await read();
+    expect(opsHistory).toHaveBeenCalledWith(NOW - 10 * MIN);
+    expect(doc.checks[id]).toMatchObject({ status:'fail', observedValue:1 });
+    const parsed = discoverMonitors(doc,URL_);
+    expect(parsed.rejected).toEqual([]);
+    expect(parsed.monitors.find(m=>m.componentId === id)).toMatchObject({ intervalSeconds:300, failuresToAlarm:1 });
+    const missing = (await read()).checks[id];
+    expect(missing.status).toBe('fail');
+    expect(JSON.stringify(missing)).not.toContain('private-driver-message');
+    expect((await read()).checks[id]).toMatchObject({ status:'pass',observedValue:0 });
+    const entry = readFileSync(fileURLToPath(new URL('../../src/index.ts',import.meta.url)), 'utf8');
+    expect(entry).toContain('opsHistory: opsHistoryCheck');
+    expect(readFileSync(fileURLToPath(new URL('../../src/server.ts',import.meta.url)), 'utf8'))
+      .toContain('operations.opsHistoryDegraded(since)');
   });
 });

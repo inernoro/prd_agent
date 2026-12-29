@@ -75,6 +75,8 @@ public class MongoDbContext
         _database.GetCollection<ProductPermissionConfiguration>("product_permission_configurations");
     public IMongoCollection<BsonDocument> ConsoleSsoTickets =>
         _database.GetCollection<BsonDocument>("console_sso_tickets");
+    public IMongoCollection<MapLoginBinding> MapLoginBindings =>
+        _database.GetCollection<MapLoginBinding>("map_login_bindings");
     public IMongoCollection<CdsSsoSession> CdsSsoSessions =>
         _database.GetCollection<CdsSsoSession>("cds_sso_sessions");
     public IMongoCollection<CdsSsoAccountBinding> CdsSsoAccountBindings =>
@@ -596,6 +598,13 @@ public class MongoDbContext
                     .Ascending(u => u.MiduoSsoSubjectType)
                     .Ascending(u => u.MiduoSsoSubjectHash),
                 new CreateIndexOptions { Sparse = true }));
+            var linked = Builders<User>.Filter.Type(u => u.MiduoSsoUserIdHash, MongoDB.Bson.BsonType.String);
+            Users.Indexes.CreateOne(new CreateIndexModel<User>(
+                Builders<User>.IndexKeys.Ascending(u => u.MiduoSsoUserIdHash),
+                new CreateIndexOptions<User> { Name = "uniq_users_miduo_user_id", Unique = true, PartialFilterExpression = linked }));
+            Users.Indexes.CreateOne(new CreateIndexModel<User>(
+                Builders<User>.IndexKeys.Ascending(u => u.MiduoSsoSubjectHash),
+                new CreateIndexOptions<User> { Name = "uniq_users_miduo_bound_mobile", Unique = true, PartialFilterExpression = linked }));
         }
         catch (MongoCommandException ex) when (IsIndexConflict(ex))
         {

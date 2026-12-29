@@ -48,14 +48,15 @@ def backup_mount_references():
  check()
  if attempt:mount_inventory['recovered']+=1
  return result
-if req['action']=='source':
- def query(args):
-  p=subprocess.run(['docker',*args],capture_output=True,text=True,timeout=8)
-  if p.returncode:raise ValueError('backup-source-query-unconfirmed')
-  return json.loads(p.stdout)
- rows=query(['inspect',req['containerName']])
- if not isinstance(rows,list) or len(rows)!=1 or (rows[0].get('Name','').removeprefix('/')!=req['containerName'].removeprefix('/') and rows[0].get('Id')!=req['containerName']):raise ValueError('backup-source-identity-unconfirmed')
- value=rows[0];mounts=value.get('Mounts')
+def query(args):
+ p=subprocess.run(['docker',*args],capture_output=True,text=True,timeout=8)
+ if p.returncode:raise ValueError('backup-source-query-unconfirmed')
+ return json.loads(p.stdout)
+def require_daemon(value):
+ if not isinstance(value,str) or not value.strip():raise ValueError('backup-daemon-unconfirmed')
+ return value
+def source_id(value,daemon=None):
+ mounts=value.get('Mounts')
  # Docker 20 omits --tmpfs entries from Mounts on some hosts. A container ID
  # survives restart while its tmpfs does not, so it cannot prove this lineage.
  if value.get('HostConfig',{}).get('Tmpfs'):raise ValueError('backup-source-volatile-mount-lineage-unconfirmed')
@@ -71,20 +72,47 @@ if req['action']=='source':
    data.append([mount['Type'],mount.get('Destination'),birth])
   elif mount.get('Type')=='tmpfs':raise ValueError('backup-source-volatile-mount-lineage-unconfirmed')
   else:raise ValueError('backup-source-driver-unconfirmed')
- info=query(['info','--format','{{json .}}'])
- source={'daemon':info['ID'],'data':sorted(data),'layer':value['Id'] if not data else None}
- print(json.dumps({'sourceFingerprint':hashlib.sha256(json.dumps(source,sort_keys=True).encode()).hexdigest()}));sys.exit(0)
+ # Check the mount lineage before any extra Docker call. A failed info query
+ # must not obscure a known volatile source in the standalone adapter.
+ if daemon is None:
+  info=query(['info','--format','{{json .ID}}'])
+  daemon=require_daemon(info)
+ source={'daemon':daemon,'data':sorted(data),'layer':value['Id'] if not data else None}
+ return hashlib.sha256(json.dumps(source,sort_keys=True).encode()).hexdigest()
+if action=='source':
+ rows=query(['inspect',req['containerName']])
+ if not isinstance(rows,list) or len(rows)!=1 or (rows[0].get('Name','').removeprefix('/')!=req['containerName'].removeprefix('/') and rows[0].get('Id')!=req['containerName']):raise ValueError('backup-source-identity-unconfirmed')
+ print(json.dumps({'sourceFingerprint':source_id(rows[0])}));sys.exit(0)
+if action=='cadence':
+ # One read-only Docker sample, before taking the catalog lock. Do not read
+ # container environment, commands, credentials or file contents.
+ wanted=req['targets']
+ if not 0<len(wanted)<=128:raise ValueError('backup-target-count-unconfirmed')
+ names=[t['containerName'] for t in wanted]
+ if len(set(names))!=len(names) or any(not re.fullmatch(r'[a-zA-Z0-9][a-zA-Z0-9_.-]*',n) for n in names):raise ValueError('backup-source-name-unconfirmed')
+ # Docker omits HostConfig.Tmpfs on ordinary containers. Strict dot access fails the entire batch.
+ fmt='{"Id":{{json .Id}},"Name":{{json .Name}},"Mounts":{{json .Mounts}},"HostConfig":{"Tmpfs":{{json (index .HostConfig "Tmpfs")}}},"Running":{{json .State.Running}}}'
+ daemon=require_daemon(query(['info','--format','{{json .ID}}']))
+ inspected=subprocess.run(['docker','inspect','--type','container','--format',fmt,'--',*names],capture_output=True,text=True,timeout=8)
+ rows=[json.loads(line) for line in inspected.stdout.splitlines() if line.strip()]
+ sources={}
+ if inspected.returncode or len(rows)!=len(wanted):raise ValueError('backup-inventory-unconfirmed')
+ for row in rows:
+  check()
+  name=row['Name'].removeprefix('/')
+  if name not in names or name in sources or row.get('Running') is not True or not row.get('Id'):raise ValueError('backup-source-identity-unconfirmed')
+  sources[name]=source_id(row,daemon)
 try:directory(req['directories'][0])
 except FileNotFoundError:
  if req['action'] not in ['preview','reconcile']:raise
  print(json.dumps({'scanStatus':'complete','directoryMissing':True,'counts':{}}));sys.exit(0)
-try:root,root_identity=directory(req['catalog'],req['action']!='preview')
+try:root,root_identity=directory(req['catalog'],action not in ('preview','cadence'))
 except FileNotFoundError:
  print(json.dumps({'scanStatus':'partial','unknown':[{'path':req['directories'][0],'reason':'retention-catalog-not-initialized'}],'counts':{'unknown':1},'usageBytes':None}));sys.exit(0)
 if root.stat().st_uid!=os.getuid() or root.stat().st_mode&0o077:raise ValueError('catalog-ownership-unconfirmed')
 root_fd=os.open(root,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
 if (os.fstat(root_fd).st_dev,os.fstat(root_fd).st_ino)!=root_identity:raise ValueError('catalog-directory-replaced')
-lock=os.open('lock',(os.O_RDONLY if req['action']=='preview' else os.O_CREAT|os.O_RDWR)|os.O_NOFOLLOW,0o600,dir_fd=root_fd)
+lock=os.open('lock',(os.O_RDONLY if action in ('preview','cadence') else os.O_CREAT|os.O_RDWR)|os.O_NOFOLLOW,0o600,dir_fd=root_fd)
 mount_references=[];mount_query_error=False
 if retention_scan:
  # The initial Docker inventory only classifies candidates. A fresh inventory
@@ -102,29 +130,76 @@ def acquire_catalog(seconds,cancellable=True):
    time.sleep(.1)
 # Background inventory yields. Foreground backup/restore steps can wait for a
 # bounded metadata operation instead of treating incidental contention as loss.
-acquire_catalog(0 if retention_scan else 60 if lease_request else 15)
+acquire_catalog(0 if retention_scan or action=='cadence' else 60 if lease_request else 15)
 db=root/'backups.json';state={'schema':1,'files':{},'leases':{}}
 if db.exists():
  if db.is_symlink():raise ValueError('catalog-alias')
  db_fd=os.open('backups.json',os.O_RDONLY|os.O_NOFOLLOW,dir_fd=root_fd)
  with os.fdopen(db_fd,'r') as source:state=json.load(source)
  if state.get('schema')!=1:raise ValueError('catalog-schema-unknown')
+def pinned_catalog():
+ current=os.stat('lock',dir_fd=root_fd,follow_symlinks=False)
+ original=os.fstat(lock)
+ if (original.st_dev,original.st_ino)!=(current.st_dev,current.st_ino) or directory(root)[1]!=root_identity:
+  raise ValueError('catalog-directory-replaced')
+ try:
+  v=os.stat('backups.json',dir_fd=root_fd,follow_symlinks=False)
+  if not stat.S_ISREG(v.st_mode):raise ValueError('catalog-alias')
+  return signature(v)+[v.st_ctime_ns]
+ except FileNotFoundError:return None
+planning=retention_scan
+if planning:
+ # The preview can never write. Reconcile builds its plan against one
+ # generation and defers all catalog edits until after the equality check.
+ generation=pinned_catalog()
+ fcntl.flock(lock,fcntl.LOCK_UN)
+if action=='cadence':
+ # Check only immutable claims from successful exports. Manual files and
+ # incomplete recovery points never postpone the startup export.
+ checked=set()
+ for target in wanted:
+  check()
+  p=str(pathlib.Path(req['directories'][0])/target['fileName'])
+  if pathlib.Path(p).name!=target['fileName'] or p in checked:raise ValueError('backup-file-unconfirmed')
+  owner=json.dumps([target['projectId'],target['id']],separators=(',',':'))
+  if owner in state.get('leases',{}):raise ValueError('backup-maintenance-unconfirmed')
+  row=state['files'].get(p) or {}
+  if (row.get('path')!=p or row.get('origin')!='automatic' or row.get('instanceId')!=req['instanceId'] or
+      row.get('projectId')!=target['projectId'] or row.get('serviceId')!=target['id'] or
+      row.get('recoveryVerified') is not True or row.get('sha256')!=target['sha256']):
+   raise ValueError('backup-catalog-unconfirmed')
+  current=sources[target['containerName']]
+  if target.get('stateDatabase'):
+   current=hashlib.sha256(json.dumps([current,'control-plane-mongo',target['stateDatabase']],ensure_ascii=False,separators=(',',':')).encode()).hexdigest()
+  if not current or current!=row.get('sourceFingerprint'):raise ValueError('backup-source-changed')
+  q=proof(p)
+  if q['signature']!=row['signature'] or q['signature'][2]!=target['bytes']:raise ValueError('backup-file-changed')
+  checked.add(p)
+ if directory(root)[1]!=root_identity:raise ValueError('catalog-directory-replaced')
+ print(json.dumps({'confirmed':len(checked)}));sys.exit(0)
 def save():
+ if action=='preview':raise ValueError('preview-write-refused')
+ if planning:return
  if directory(root)[1]!=root_identity:raise ValueError('catalog-directory-replaced')
  temp='write-'+secrets.token_hex(12);fd=os.open(temp,os.O_CREAT|os.O_EXCL|os.O_WRONLY|os.O_NOFOLLOW,0o600,dir_fd=root_fd)
  with os.fdopen(fd,'w') as f:json.dump(state,f,separators=(',',':'));f.flush();os.fsync(f.fileno())
  os.replace(temp,'backups.json',src_dir_fd=root_fd,dst_dir_fd=root_fd);os.fsync(root_fd)
-def unlocked_proof(p,verify):
- global state
- # Integrity work must not prevent backup/restore leases from renewing.
+def release_catalog():
  fcntl.flock(lock,fcntl.LOCK_UN)
- try:return proof(p,verify)
- finally:
-  try:acquire_catalog(5,False)
-  except BaseException:os._exit(2) # Never let the caller continue with an unlocked, stale catalog.
+ return state.get('activeExecution')
+def resume_catalog(previous):
+ global state
+ try:
+  acquire_catalog(5,False)
+  pinned_catalog()
   fd=os.open('backups.json',os.O_RDONLY|os.O_NOFOLLOW,dir_fd=root_fd)
   with os.fdopen(fd) as f:state=json.load(f)
-  if state.get('schema')!=1:os._exit(2)
+  if state.get('schema')!=1 or (action=='reconcile' and state.get('activeExecution')!=previous):os._exit(2)
+ except BaseException:os._exit(2) # No caller may save a stale catalog after a failed reacquisition.
+def unlocked_proof(p,verify):
+ previous=release_catalog()
+ try:return proof(p,verify)
+ finally:resume_catalog(previous)
 def execution_owner(pid):
  try:
   p=pathlib.Path('/proc',str(pid));parts=(p/'stat').read_text().split(') ',1)[1].split()
@@ -171,14 +246,22 @@ if action=='promote-output':
   os.fsync(source_fd);os.fsync(target_fd)
  finally:os.close(source_fd);os.close(target_fd)
  row['promotedAt']=now;save();print(json.dumps({'promoted':True}));sys.exit(0)
-if action=='lease':
+if lease_request:
  owner=key(req['projectId'],req['serviceId']);token=req['token'];old=state['leases'].get(owner)
- if old and old['until']>now and old['token']!=token:raise ValueError('backup-or-restore-lease-held')
- state['leases'][owner]={'token':token,'until':now+600000,'kind':req['kind']};save();print(json.dumps({'leased':True}));sys.exit(0)
-if action=='release':
- owner=key(req['projectId'],req['serviceId']);old=state['leases'].get(owner)
- if old and old['token']==req['token']:del state['leases'][owner];save()
- print(json.dumps({'released':True}));sys.exit(0)
+ # Acquire, renewal and final proof all run under the same catalog lock. Never
+ # silently replace an expired or missing lease after a lost response.
+ ack={}
+ if req.get('requireCurrent'):
+  if not old or old['token']!=token or old['kind']!=req['kind'] or old['until']<=now:
+   raise ValueError('lease-continuity-unconfirmed')
+  ack['continued']=True
+ if action=='lease':
+  if old and old['until']>now and old['token']!=token:raise ValueError('backup-or-restore-lease-held')
+  state['leases'][owner]={'token':token,'until':now+600000,'kind':req['kind']};save();ack['leased']=True
+ else:
+  if old and old['token']==token:del state['leases'][owner];save()
+  ack['released']=True
+ print(json.dumps(ack));sys.exit(0)
 if action=='register':
  p=str(pathlib.Path(req['path']));parent,_=directory(pathlib.Path(p).parent)
  if not any(parent==pathlib.Path(v) or pathlib.Path(v) in parent.parents for v in req['directories']):raise ValueError('outside-declared-backup-directories')
@@ -385,6 +468,16 @@ for p,row in list(state['outputs'].items()):
   if action=='reconcile' and row['stage']=='created' and (row.get('closedAt') or now-row['createdAt']>DAY) and key(row['projectId'],row['serviceId']) not in leases:del state['outputs'][p];save()
   else:hold(p,'temporary-output-birth-or-parent-unconfirmed')
  except Exception as e:hold(p,str(e));out['scanStatus']='partial'
+if planning:
+ if action=='reconcile':acquire_catalog(0)
+ if generation!=pinned_catalog():
+  # A concurrent promotion, restore or lease wins. Discard the entire stale
+  # plan, including proofs that might otherwise trigger historical adoption.
+  out.update(scanStatus='partial',stopReason='catalog-changed-during-inventory',historicalCandidates=[],candidates=[],pending=[])
+  hold(str(root),'catalog-changed-during-inventory')
+  out['counts']={k:len(out[k]) for k in ['candidates','held','removed','failed','pending','unknown','policyConflicts']}
+  print(json.dumps(out));sys.exit(0)
+ planning=False
 maximum=max(0,min(20,int(req.get('maxRemovals',8))))
 ordered=sorted(out['candidates'],key=lambda r:r['path']);cursor=next((i for i,r in enumerate(ordered) if r['path']>state.get('scanAfterPath','')),0)
 ordered=ordered[cursor:]+ordered[:cursor];selected=ordered[:maximum]
@@ -411,13 +504,37 @@ if action=='reconcile':
  identifier=req.get('executionId') or secrets.token_hex(16)
  state['activeExecution']={'id':identifier,'startedAt':now,'owner':execution_owner(os.getpid())};save()
  verified_replacements={}
+ def refresh_references(row):
+  global mount_references
+  # Docker discovery can take multiple seconds. The read does not grant
+  # authority to delete. Reload the catalog before inspecting the result.
+  previous=release_catalog()
+  try:mount_references=backup_mount_references()
+  finally:resume_catalog(previous)
+  check()
+  path=row['path']
+  owner=key(row['projectId'],row['serviceId'])
+  if state['leases'].get(owner,{}).get('until',0)>req.get('nowMs',int(time.time()*1000)):
+   hold(path,'active-backup-or-restore-lease');return None
+  latest=state['outputs' if row.get('kind')=='temporary-output' else 'files'].get(path)
+  if latest!=row:raise ValueError('catalog-object-changed-during-verification')
+  return latest
+ def still_recoverable(row):
+  if row.get('offsiteHistoricalCopy'):
+   return offsite_proof(row['path'],row['signature']) and retained_recovery_points(row['projectId'],row['serviceId'],row['signature'][3])
+  if row.get('disposition','business-backup')=='reproducible-artifact' or (row.get('kind')=='temporary-output' and row['signature'][2]==0):return True
+  point=verified_replacements.get(lineage(row))
+  return (point and point['path']!=row['path'] and state['files'].get(point['path'])==point and
+          req.get('nowMs',int(time.time()*1000))-point['createdAt']<=MAX_AGE and
+          proof(point['path'])['signature']==point['signature'])
  for row_index,row in enumerate(selected):
   p=row['path'];parent=pathlib.Path(p).parent;fd=None
   state['scanAfterPath']=p;save()
   try:
    check();owner=key(row['projectId'],row['serviceId'])
    if mount_query_error:hold(p,'container-or-stopped-container-references-unconfirmed');continue
-   mount_references=backup_mount_references()
+   row=refresh_references(row)
+   if row is None:continue
    if backup_is_mounted(actual_location(row)):hold(p,'running-or-stopped-container-mount');continue
    group=lineage(row)
    if not row.get('offsiteHistoricalCopy') and row.get('disposition','business-backup')!='reproducible-artifact' and (row.get('kind')!='temporary-output' or row['signature'][2]>0):
@@ -428,7 +545,7 @@ if action=='reconcile':
       try:
        candidate=unlocked_proof(replacement['path'],'hash')
        latest=state['files'].get(replacement['path'])
-       if latest and candidate['signature']==latest['signature']==replacement['signature'] and candidate['sha256']==latest['sha256']==replacement['sha256'] and proof(replacement['path'])['signature']==candidate['signature']:valid=True;break
+       if latest and candidate['signature']==latest['signature']==replacement['signature'] and candidate['sha256']==latest['sha256']==replacement['sha256'] and proof(replacement['path'])['signature']==candidate['signature']:valid=latest;break
       except Exception:continue
      verified_replacements[group]=valid
     if not verified_replacements[group]:
@@ -446,7 +563,9 @@ if action=='reconcile':
    if row.get('offsiteHistoricalCopy') and (not evidence or evidence['sha256']!=q['sha256'] or not retained_recovery_points(row['projectId'],row['serviceId'],q['signature'][3])):
     hold(p,'historical-offsite-copy-needs-fresh-proof');continue
    if tuple(q['signature'][:2]) in live_files():hold(p,'file-still-open');continue
-   mount_references=backup_mount_references()
+   row=refresh_references(row)
+   if row is None:continue
+   if not still_recoverable(row):hold(p,'replacement-changed-during-inventory');continue
    if backup_is_mounted(physical):hold(p,'running-or-stopped-container-mount');continue
    expected_parent=tuple(row['parentIdentity']) if row.get('kind')=='temporary-output' else parents[str(parent)]
    if directory(parent)[1]!=expected_parent:raise ValueError('parent-directory-replaced')
@@ -461,9 +580,14 @@ if action=='reconcile':
    if signature(os.stat(quarantine,dir_fd=fd,follow_symlinks=False))!=row['signature']:raise ValueError('retirement-identity-unconfirmed')
    # A bind may have appeared while hashing or renaming. Once quarantined, new
    # users of the original name cannot acquire this inode. Keep on any doubt.
-   mount_references=backup_mount_references()
+   row=refresh_references(row)
+   if row is None:continue
    if backup_is_mounted(parent/quarantine):hold(p,'running-or-stopped-container-mount');continue
    if tuple(q['signature'][:2]) in live_files():hold(p,'file-still-open');continue
+   check()
+   if not still_recoverable(row):hold(p,'replacement-changed-during-inventory');continue
+   if directory(parent)[1]!=expected_parent:raise ValueError('parent-directory-replaced')
+   if signature(os.stat(quarantine,dir_fd=fd,follow_symlinks=False))!=row['signature']:raise ValueError('retirement-identity-unconfirmed')
    os.unlink(quarantine,dir_fd=fd);os.fsync(fd);del state['outputs' if row.get('kind')=='temporary-output' else 'files'][p]
    state.setdefault('retired',[]).append({'path':p,'sha256':row.get('sha256'),'at':now,**({'offsiteAuditId':evidence['auditId']} if evidence else {})});state['retired']=state['retired'][-2000:]
    save();out['removed'].append(p)

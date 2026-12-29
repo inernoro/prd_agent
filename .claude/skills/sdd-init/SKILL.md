@@ -55,10 +55,9 @@ done
 
 | 产物 | 来源模板 | 说明 |
 |---|---|---|
-| 共用规则与适用的宿主入口 | `reference/claude-md-template.md` | 项目信息、八项约束、动态发现入口 |
+| 共用规则与适用的宿主入口 | `reference/claude-md-template.md` | 项目信息、九项约束、动态发现入口 |
 | `{{DOC_DIR}}/rule.doc.naming.md` | `reference/doc-naming-rule.md` | 文档命名规范，SDD 的地基 |
 | `{{DOC_DIR}}/guide.list.directory.md` | 见下方「文档索引怎么写」 | 人类可读的文档清单 |
-| `changelogs/.gitkeep` | 空文件 | 变更记录碎片目录 |
 | `{{DOC_DIR}}/spec.<项目名>.md` | `reference/doc-templates.md` 的 spec 模板 | 第一份文档，让用户有地方下笔 |
 
 以下占位符只替换到已确认的共用正文和文档模板中。
@@ -105,7 +104,6 @@ SDD 初始化完成
   <DOC_DIR>/rule.doc.naming.md        文档命名规范
   <DOC_DIR>/guide.list.directory.md   文档索引
   <DOC_DIR>/spec.<项目>.md             第一份需求文档（骨架）
-  changelogs/                   变更记录目录
 
 【已跳过】（文件已存在，未覆盖）
   <逐条列出>

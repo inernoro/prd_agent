@@ -48,6 +48,7 @@ function LoginEntry(): JSX.Element {
     : <LoginPage />;
 }
 const DeviceConnectPage = lazy(() => import('@/pages/DeviceConnectPage').then((m) => ({ default: m.DeviceConnectPage })));
+const DecisionConfirmationPage = lazy(() => import('@/pages/DecisionConfirmationPage').then(m => ({ default: m.DecisionConfirmationPage })));
 const TicketSsoPage = lazy(() => import('@/pages/LoginPage').then((m) => ({ default: m.TicketSsoPage })));
 const PreviewAccessPage = lazy(() => import('@/pages/PreviewAccessPage').then(m => ({ default: m.PreviewAccessPage })));
 const PreviewPreparingPage = lazy(() => import('@/pages/PreviewPreparingPage').then((m) => ({ default: m.PreviewPreparingPage })));
@@ -58,6 +59,7 @@ const ReleaseApprovalPage = lazy(() => import('@/pages/release-center/ReleaseApp
 const ReleaseCenterPage = lazy(() => import('@/pages/ReleaseCenterPage').then((m) => ({ default: m.ReleaseCenterPage })));
 const ReleaseConsolePage = lazy(() => import('@/pages/ReleaseConsolePage').then((m) => ({ default: m.ReleaseConsolePage })));
 const ReportsPage = lazy(() => import('@/pages/ReportsPage').then((m) => ({ default: m.ReportsPage })));
+const PerceptionPage = lazy(() => import('@/pages/PerceptionPage').then(m => ({ default: m.PerceptionPage })));
 const PerfPage = lazy(() => import('@/pages/PerfPage').then(m => ({ default: m.PerfPage })));
 const DtsPage = lazy(() => import('@/pages/DtsPage').then(m => ({ default: m.DtsPage })));
 const CodeReviewsPage = lazy(() => import('@/pages/CodeReviewsPage').then((m) => ({ default: m.CodeReviewsPage })));
@@ -286,6 +288,7 @@ function shouldAutoReloadAfterChunkFailure(): boolean {
  *   /release-center         Release targets, runs, logs and rollback
  *   /release-console        发布控制台三栏版：左项目环境 / 中发布实况 / 右历史与 Agent
  *   /reports                CDS self-hosted acceptance reports (HTML / Markdown)
+ *   /perception             感知（部署信号、关联和结果核验）
  *   /status                 监控中心（存活探测 / 可用率与响应曲线 / 故障时间线 / 自定义监控）
  *   /task-schedule          Project scheduled jobs
  *   /settings/:projectId    Project settings
@@ -302,6 +305,7 @@ export function App(): JSX.Element {
             <Route path="/login" element={<LoginEntry />} />
             <Route path="/activate" element={<AccountActivationPage />} />
             <Route path="/connect-device" element={<DeviceConnectPage />} />
+            <Route path="/confirm-decision" element={<DecisionConfirmationPage />} />
             <Route path="/preview-access" element={<PreviewAccessPage />} />
             <Route path="/auth/sso" element={<TicketSsoPage />} />
             <Route path="/preview-preparing" element={<PreviewPreparingPage />} />
@@ -341,6 +345,7 @@ export function App(): JSX.Element {
               </Route>
               <Route path="/improvements" element={<ImprovementsMovedRoute />} />
               <Route element={<OwnerConsoleRoute />}>
+              <Route path="/perception" element={<PerceptionPage />} />
               <Route path="/branch-topology" element={<BranchTopologyPage />} />
               <Route path="/release-console" element={<ReleaseConsolePage />} />
               <Route path="/settings/:projectId" element={<ProjectSettingsPage />} />

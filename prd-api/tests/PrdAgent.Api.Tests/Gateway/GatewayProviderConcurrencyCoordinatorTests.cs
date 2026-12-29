@@ -9,13 +9,13 @@ using PrdAgent.Core.LlmGateway;
 
 namespace PrdAgent.Api.Tests.Gateway;
 
+[Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
 public sealed class GatewayProviderConcurrencyCoordinatorTests
 {
     [Fact]
     public async Task TwoServingInstances_CannotExceedSharedPlatformSlot()
     {
-        var testDatabase = await TryCreateDatabaseAsync();
-        if (testDatabase is null) return;
+        var testDatabase = await CreateDatabaseAsync();
         await using var scope = testDatabase;
 
         var coordinators = Enumerable.Range(0, 8)
@@ -43,8 +43,7 @@ public sealed class GatewayProviderConcurrencyCoordinatorTests
     [Fact]
     public async Task TwoModels_SharePlatformLimit_ButUseIndependentModelSlots()
     {
-        var testDatabase = await TryCreateDatabaseAsync();
-        if (testDatabase is null) return;
+        var testDatabase = await CreateDatabaseAsync();
         await using var scope = testDatabase;
 
         var first = new GatewayProviderConcurrencyCoordinator(
@@ -65,8 +64,7 @@ public sealed class GatewayProviderConcurrencyCoordinatorTests
     [Fact]
     public async Task SameProviderLimits_AreIndependentAcrossTenants()
     {
-        var testDatabase = await TryCreateDatabaseAsync();
-        if (testDatabase is null) return;
+        var testDatabase = await CreateDatabaseAsync();
         await using var scope = testDatabase;
         var first = new GatewayProviderConcurrencyCoordinator(scope.Context, NullLogger<GatewayProviderConcurrencyCoordinator>.Instance);
         var second = new GatewayProviderConcurrencyCoordinator(scope.Context, NullLogger<GatewayProviderConcurrencyCoordinator>.Instance);
@@ -84,8 +82,7 @@ public sealed class GatewayProviderConcurrencyCoordinatorTests
     [Fact]
     public async Task BackfilledLegacySlotId_IsAcquiredAndReleasedWithoutDuplicateInsert()
     {
-        var testDatabase = await TryCreateDatabaseAsync();
-        if (testDatabase is null) return;
+        var testDatabase = await CreateDatabaseAsync();
         await using var scope = testDatabase;
         var slots = scope.Context.Database.GetCollection<GatewayProviderConcurrencySlotRecord>(
             "llmgw_provider_concurrency_slots");
@@ -128,8 +125,7 @@ public sealed class GatewayProviderConcurrencyCoordinatorTests
     [Fact]
     public async Task OfferingRateLimit_IsAtomicAcrossServingInstances_AndIsolatedByOffering()
     {
-        var testDatabase = await TryCreateDatabaseAsync();
-        if (testDatabase is null) return;
+        var testDatabase = await CreateDatabaseAsync();
         await using var scope = testDatabase;
         var windows = scope.Context.Database.GetCollection<GatewayOfferingRateWindowRecord>(
             "llmgw_offering_rate_windows");
@@ -169,8 +165,7 @@ public sealed class GatewayProviderConcurrencyCoordinatorTests
     [Fact]
     public async Task OfferingConcurrency_IsAtomicAndDoesNotCollideForSameUpstreamModel()
     {
-        var testDatabase = await TryCreateDatabaseAsync();
-        if (testDatabase is null) return;
+        var testDatabase = await CreateDatabaseAsync();
         await using var scope = testDatabase;
         var first = new GatewayProviderConcurrencyCoordinator(
             scope.Context,
@@ -217,26 +212,19 @@ public sealed class GatewayProviderConcurrencyCoordinatorTests
             OfferingMaxConcurrency = offeringMaxConcurrency,
         };
 
-    private static async Task<TestDatabase?> TryCreateDatabaseAsync()
+    private static async Task<TestDatabase> CreateDatabaseAsync()
     {
         var connectionString = Environment.GetEnvironmentVariable("MONGODB_TEST_CONNECTION")
                                ?? "mongodb://localhost:27017";
         var settings = MongoClientSettings.FromConnectionString(connectionString);
         settings.ServerSelectionTimeout = TimeSpan.FromSeconds(2);
         var client = new MongoClient(settings);
-        try
-        {
-            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(3));
-            await client.GetDatabase("admin").RunCommandAsync<BsonDocument>(
-                new BsonDocument("ping", 1),
-                cancellationToken: cts.Token);
-            var databaseName = $"llmgw_concurrency_test_{Guid.NewGuid():N}";
-            return new TestDatabase(client, databaseName, new LlmGatewayDataContext(connectionString, databaseName));
-        }
-        catch
-        {
-            return null;
-        }
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+        await client.GetDatabase("admin").RunCommandAsync<BsonDocument>(
+            new BsonDocument("ping", 1),
+            cancellationToken: cts.Token);
+        var databaseName = $"llmgw_concurrency_test_{Guid.NewGuid():N}";
+        return new TestDatabase(client, databaseName, new LlmGatewayDataContext(connectionString, databaseName));
     }
 
     private sealed class TestDatabase : IAsyncDisposable

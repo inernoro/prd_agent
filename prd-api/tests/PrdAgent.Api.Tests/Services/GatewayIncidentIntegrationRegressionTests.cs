@@ -7,6 +7,7 @@ namespace PrdAgent.Api.Tests.Services;
 
 public sealed partial class GatewayIncidentEpisodeDeliveryTests
 {
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task Integration_ReopenedGatewayEpisodeUsesUrgentBudgetAfterOrdinaryBudgetExhaustion()
     {

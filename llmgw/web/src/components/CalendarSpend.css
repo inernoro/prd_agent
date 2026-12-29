@@ -64,19 +64,29 @@
 .lg-spend-edit p { margin-block: 8px 0; }
 .lg-spend-edit p[role="alert"] { color: var(--err); }
 @media (max-width: 800px) {
-  .lg-calendar-spend { padding: 14px; }
-  .lg-calendar-spend dl { grid-template-columns: minmax(0, 1fr); margin: 8px 0; }
-  .lg-calendar-spend dl > div {
-    padding: 10px 0;
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    align-items: baseline;
-    border: 0;
-    border-block-start: 1px solid var(--border-subtle);
+  .lg-calendar-spend { padding: 12px 14px; border-radius: var(--radius-lg); }
+  .lg-calendar-spend dl {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    margin: 10px 0 8px;
+    gap: 0;
   }
-  .lg-calendar-spend dt span { display: block; margin: 3px 0 0; }
-  .lg-calendar-spend dd { margin: 0; text-align: right; max-width: 48vw; }
-  .lg-calendar-spend .lg-calendar-detail { grid-column: 1/-1; max-width: none; margin-top: 4px; }
+  .lg-calendar-spend dl > div {
+    padding: 2px 8px 0;
+    border: 0;
+    border-inline-start: 1px solid var(--border-subtle);
+  }
+  .lg-calendar-spend dl > div:first-child { padding-left: 0; border-inline-start: 0; }
+  .lg-calendar-spend dl > div:last-child { padding-right: 0; }
+  .lg-calendar-spend dt { font-size: var(--fs-caption); line-height: 1.25; color: var(--text-muted); }
+  .lg-calendar-spend dt span { display: none; }
+  .lg-calendar-spend dd {
+    margin: 4px 0 0;
+    font-size: var(--fs-metric);
+    line-height: 1.25;
+  }
+  .lg-calendar-spend dd small { font-size: var(--fs-micro); line-height: 1.25; margin-top: 2px; }
+  .lg-calendar-spend .lg-calendar-detail { display: none; }
+  .lg-calendar-spend .lg-calendar-caption { padding-top: 8px; font-size: var(--fs-caption); line-height: 1.3; }
   .lg-spend-edit .lg-spend-threshold { flex-wrap: wrap; }
 }
 
@@ -109,8 +119,15 @@
 }
 @media (max-width: 680px) {
   .is-entry-workspace .lg-console-header:has(.lg-entry-spend) { gap: 8px; padding-inline: 12px; }
-  .is-entry-workspace .lg-console-header:has(.lg-entry-spend) .lg-console-brand { flex: none; }
-  .is-entry-workspace .lg-console-header:has(.lg-entry-spend) .lg-console-brand > span,
+  .is-entry-workspace .lg-console-header:has(.lg-entry-spend) .lg-console-brand {
+    flex: 0 1 auto;
+    gap: 6px;
+    white-space: normal;
+    letter-spacing: normal;
+    font-size: var(--fs-secondary);
+    line-height: 1.2;
+  }
+  .is-entry-workspace .lg-console-header:has(.lg-entry-spend) .lg-brand-mark,
   .lg-entry-spend svg { display: none; }
   .lg-entry-spend { margin-inline: auto; gap: 8px; padding: 4px 9px; min-width: 0; line-height: 1.45; }
   .lg-entry-spend span + span { padding-left: 8px; }
@@ -119,6 +136,8 @@
   .is-entry-workspace .lg-entry-spend + .lg-header-actions { gap: 6px; margin-left: 0; }
 }
 @media (max-width: 360px) {
+  .is-entry-workspace .lg-console-header:has(.lg-entry-spend) { gap: 4px; padding-inline: 6px; }
+  .is-entry-workspace .lg-console-header:has(.lg-entry-spend) .lg-console-brand { gap: 4px; font-size: var(--fs-caption); }
   .lg-entry-spend { padding: 4px 7px; gap: 6px; }
   .lg-entry-spend span + span { padding-left: 6px; }
   .lg-entry-spend strong { font-size: var(--fs-caption); }

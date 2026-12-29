@@ -976,6 +976,7 @@ export function getOperationAudits(params?: {
   success?: boolean;
   search?: string;
   sinceHours?: number;
+  includeSystem?: boolean;
 }): Promise<ApiResponse<OperationAuditsData>> {
   return apiRequest<OperationAuditsData>('/audits', {
     query: {
@@ -987,6 +988,7 @@ export function getOperationAudits(params?: {
       success: params?.success === undefined ? undefined : String(params.success),
       search: params?.search,
       sinceHours: params?.sinceHours,
+      includeSystem: params?.includeSystem === undefined ? undefined : String(params.includeSystem),
     },
   });
 }
@@ -1325,6 +1327,22 @@ export async function saveBarkAlertSettings(body: import('./types').SaveBarkAler
   return apiRequest('/bark-alerts', { method: 'PUT', body });
 }
 
-export async function testBarkAlert(body: { kind: 'pocket_switch' | 'all_unavailable' | 'refill_recovered'; deviceId?: string }): Promise<ApiResponse<import('./types').TestBarkAlertResult>> {
+export async function testBarkAlert(body: { kind: 'pocket_switch' | 'all_unavailable' | 'refill_recovered' | 'caller_anomaly'; deviceId?: string }): Promise<ApiResponse<import('./types').TestBarkAlertResult>> {
   return apiRequest('/bark-alerts/test', { method: 'POST', body });
+}
+
+export async function getFailoverReadiness(): Promise<ApiResponse<import('./types').FailoverReadinessResponse>> {
+  return apiRequest('/governance/failover-readiness');
+}
+
+export async function runFailoverDrill(body?: { callerCode?: string }): Promise<ApiResponse<import('./types').FailoverDrillResult>> {
+  return apiRequest('/governance/failover-drill', { method: 'POST', body: body ?? {} });
+}
+
+export async function getUnpricedModels(): Promise<ApiResponse<import('./types').UnpricedModelsResponse>> {
+  return apiRequest('/usage/unpriced-models');
+}
+
+export async function applyReferencePrices(items: import('./types').ApplyReferencePriceItem[]): Promise<ApiResponse<import('./types').ApplyReferencePricesResult>> {
+  return apiRequest('/usage/apply-reference-prices', { method: 'POST', body: { items } });
 }

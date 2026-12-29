@@ -11,6 +11,27 @@ export function logicalForDetail(items: readonly LogicalModelItem[], logicalId: 
 export function physicalForDetail(items: readonly ModelItem[], id: string, platformId: string, name: string) {
   return items.filter((item) => (id ? item.id === id : item.id === name || item.modelName === name || item.name === name) && (!platformId || item.platformId === platformId));
 }
+/** 请求里的型号可能由具体线路覆写。不能用路由下第一条模型的价格代表这次请求。 */
+export function modelForRequest(items: readonly ModelItem[], logical: LogicalModelItem | null, platformId: string, model: string) {
+  const matches = items.filter((item) => {
+    if (platformId && item.platformId !== platformId) return false;
+    if (!logical) return item.modelName === model;
+    return logical.offerings.some((route) => route.targetKind === 'model' && route.targetId === item.id
+      && (route.upstreamModelId?.trim() || item.modelName) === model);
+  });
+  return matches.length === 1 ? matches[0] : null;
+}
+/** 交换站的配置值可能是路由别名。仅给日志命中的那条线路标注本次型号。 */
+export function detailRouteTarget(route: ModelOfferingItem, request: { offeringId: string; model: string } | null) {
+  if (!request || route.targetKind !== 'exchange') {
+    return { name: route.upstreamModelId || route.targetName, fromRequest: false };
+  }
+  if (request.offeringId && route.id === request.offeringId && request.model) {
+    return { name: request.model, fromRequest: true };
+  }
+  const name = route.targetName && route.targetName !== route.targetId ? route.targetName : '交换站';
+  return { name, fromRequest: false };
+}
 export function traceRouteStatus(route: ModelOfferingItem) {
   return route.skipReason || (route.healthStatus === 1 ? `降级 · 连续失败 ${route.consecutiveFailures} 次` : '健康');
 }

@@ -235,11 +235,23 @@ describe('CDS Agent 接入口令', () => {
     expect(CDS_AGENT_CAPABILITY_DEFINITIONS.every((item) => item.access && item.risk && item.agentUse)).toBe(true);
     expect(CDS_AGENT_CAPABILITY_DEFINITIONS.find((item) => item.id === 'executor-agent')?.agentUse).toBe('internal-only');
     expect(CDS_AGENT_CAPABILITY_DEFINITIONS.find((item) => item.id === 'bridge')?.agentUse).toBe('protocol-only');
+    expect(CDS_AGENT_CAPABILITY_DEFINITIONS.find(item => item.id === 'healing')).toMatchObject({
+      routeSource: 'healing.ts', scope: 'system', access: 'human-only', risk: 'write',
+      agentUse: 'internal-only', mcpExposure: 'not-exposed',
+    });
+    const perception = CDS_AGENT_CAPABILITY_DEFINITIONS.find(item => item.id === 'perception');
+    expect(perception).toMatchObject({
+      routeSource: 'perception.ts', scope: 'system', access: 'human-only', risk: 'read-only',
+      agentUse: 'internal-only', mcpExposure: 'not-exposed',
+    });
+    expect(perception?.cliFamily).toBeUndefined();
+    expect(perception?.mcpTools).toBeUndefined();
+    expect(perception?.note).toContain('系统所有者本人');
     const monitorOnboarding = CDS_AGENT_CAPABILITY_DEFINITIONS.find(item => item.id === 'monitor-onboarding');
     expect(monitorOnboarding).toMatchObject({ routeSource: 'monitor-onboarding.ts', scope: 'system', access: 'protocol-token', risk: 'write', agentUse: 'protocol-only', mcpExposure: 'not-exposed' });
     expect(monitorOnboarding?.cliFamily).toBeUndefined();
     expect(monitorOnboarding?.mcpTools).toBeUndefined();
-    expect(monitorOnboarding?.note).toContain('只有所有者确认才持久化');
+    expect(monitorOnboarding?.note).toContain('经系统管理员确认后才持久化');
     expect(monitorOnboarding?.note).toContain('GET 只读说明和 POST 监控提议草案');
   });
 
@@ -272,8 +284,9 @@ describe('CDS Agent 接入口令', () => {
   it('账号身份、恢复、Key 通知交接和系统改密保留人工确认且不暴露工具', () => {
     const accountRoutes = [
       { id: 'account-identities', access: 'human-only', risk: 'protocol', agentUse: 'protocol-only', confirmation: '本人会话' },
+      { id: 'hosted-google', access: 'human-only', risk: 'protocol', agentUse: 'protocol-only', confirmation: '已绑定的 MAP 账号' },
       { id: 'account-recovery', access: 'public', risk: 'write', agentUse: 'guided', confirmation: '核实人与批准人必须不同' },
-      { id: 'key-notification-owners', access: 'human-only', risk: 'write', agentUse: 'guided', confirmation: '系统所有者确认交接' },
+      { id: 'key-notification-owners', access: 'human-only', risk: 'write', agentUse: 'guided', confirmation: '系统管理员确认交接' },
       { id: 'system-password', access: 'human-only', risk: 'destructive', agentUse: 'guided', confirmation: '发起人逐次确认' },
     ];
     for (const { id, confirmation, ...boundary } of accountRoutes) {
@@ -292,7 +305,7 @@ describe('CDS Agent 接入口令', () => {
       cliFamily: 'account', mcpExposure: 'available', mcpTools: ['cds_account_propose', 'cds_account_receipt'],
     });
     expect(capability?.note).toContain('仅提交提案和回读同一设备的回执');
-    expect(capability?.note).toContain('系统所有者在页面批准');
+    expect(capability?.note).toContain('系统管理员在页面批准');
   });
 
   it('为 MCP 适配明确登记候选、审批或禁止暴露状态', () => {
@@ -324,7 +337,8 @@ describe('CDS Agent 接入口令', () => {
       mcpExposure: 'available',
       preferredSkill: 'cds',
       cliFamily: 'planning / debt',
-      mcpTools: ['cds_planning_read', 'cds_planning_propose', 'cds_planning_record_debt'],
+      mcpTools: ['cds_planning_read', 'cds_planning_propose', 'cds_planning_record_debt',
+        'cds_planning_request_confirmation', 'cds_planning_wait_confirmation'],
     }]);
     for (const id of ['passkeys', 'hosted-sso']) {
       expect(CDS_AGENT_CAPABILITY_DEFINITIONS.find(capability => capability.id === id))

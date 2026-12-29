@@ -30,6 +30,7 @@ import { execFileSync } from 'node:child_process';
 import { StateService } from '../../src/services/state.js';
 import { DeploymentVersionService } from '../../src/services/deployment-version.js';
 import { WorktreeService } from '../../src/services/worktree.js';
+import { DeploymentPhaseTimeout } from '../../src/services/deployment-admission.js';
 import { ContainerService } from '../../src/services/container.js';
 import { ShellExecutor, MockShellExecutor } from '../../src/services/shell-executor.js';
 import { createExecutorRouter } from '../../src/executor/routes.js';
@@ -820,6 +821,27 @@ describe('Executor /exec/deploy', () => {
     expect(entry!.worktreePath).not.toContain('/worktrees/default/');
   });
 
+  it('远端执行器按项目后缀追溯准入超时，独立服务继续启动', async () => {
+    const now = new Date().toISOString();
+    stateService.addProject({ id: 'sample', slug: 'sample', name: 'Sample', kind: 'git', createdAt: now, updatedAt: now });
+    const launch = vi.spyOn(containerService, 'runService').mockImplementation(async (_, profile) => {
+      if (profile.id === 'api-sample') throw new DeploymentPhaseTimeout('start',
+        { enqueuedAt: 0, profileId: profile.id, reason: 'pid-headroom' }, 1200001);
+    });
+    try {
+      const result = await postSse(server, '/exec/deploy', {
+        branchId: 'sample-test', branchName: 'feature/test', projectId: 'sample', env: {},
+        profiles: ['web', 'api', 'other'].map(role => ({ id: role + '-sample', name: role, dockerImage: 'node:22',
+          workDir: '.', command: 'node index.js', containerPort: 3000, dependsOn: role === 'web' ? ['api'] : [] })),
+      });
+      expect(result.status).toBe(200);
+      expect(launch.mock.calls.map(call => call[1].id).sort()).toEqual(['api-sample', 'other-sample']);
+      expect(result.events.some(e => e.data?.status === 'error' && e.data?.step === 'build-web-sample'
+        && String(e.data.log).includes('api-sample'))).toBe(true);
+      expect(stateService.getBranch('sample-test')?.status).toBe('error');
+    } finally { launch.mockRestore(); }
+  });
+
   it('honors dependency layers even when the remote payload is out of order', async () => {
     const now = new Date().toISOString();
     stateService.addProject({
@@ -1101,6 +1123,35 @@ describe('Executor /exec/deploy', () => {
     const entry = stateService.getBranch('realproj-omit-profiles');
     expect(entry!.services['extra-api']).toBeUndefined();
     expect(entry!.status).toBe('idle');
+  });
+
+  it('rejects stale plans and deploys only the surviving services while preserving stopped retirement identities', async () => {
+    const now = new Date().toISOString();
+    const projectId = 'realproj', branchId = 'realproj-retired', branchName = 'feature/retired';
+    stateService.addProject({ id: projectId, slug: projectId, name: 'Real', kind: 'git', createdAt: now, updatedAt: now });
+    const api = { id: 'api', name: 'API', projectId, dockerImage: 'node', workDir: '.', command: 'node server.js', containerPort: 3000 };
+    const extra = { ...api, id: 'old-slot' };
+    const held = { profileId:extra.id,containerName:'cds-realproj-retired-old-slot',containerId:'7'.repeat(64),hostPort:12000,status:'stopped' as const };
+    stateService.addBuildProfile(api);
+    const b: BranchEntry = { id:branchId,projectId,branch:branchName,worktreePath:path.join(tmpDir,'worktrees',projectId,branchId),
+      status:'idle',services:{[extra.id]:structuredClone(held)},extraProfiles:[extra],createdAt:now };
+    stateService.addBranch(b);
+    stateService.setBranchServiceIsolation(branchId,{expectedRevision:stateService.getBranchServiceIsolationRevision(b),
+      excludedProjectProfileIds:[],retireExtraProfileIds:[extra.id]});
+    mock.commands.length=0;
+    const send=(profiles:typeof api[])=>postSse(server,'/exec/deploy',{branchId,branchName,projectId,profiles,env:{}});
+    for (const payload of [[api,extra],[]]) {
+      const old=await send(payload);
+      expect(old.events.find(e=>e.event==='error')?.data?.accepted).toBe(false);
+      expect(b.retirementNeedsDeploy).toBe(true);
+    }
+    const fresh=await send([api]);
+    expect(fresh.events.find(e=>e.event==='error')?.data?.message).toBeUndefined();
+    expect(fresh.events.some(e=>e.event==='complete')).toBe(true);
+    expect(b.services.api?.status).toBe('running');
+    expect(b.retirementNeedsDeploy).toBeUndefined();
+    expect(b.services[extra.id]).toEqual(held);
+    expect(mock.commands.some(x=>x.includes(held.containerName)||x.includes(held.containerId))).toBe(false);
   });
 
   it('threads operationId/requestId from master into executor docker run events', async () => {

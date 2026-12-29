@@ -246,3 +246,15 @@ describe('评分、表格和公共流式状态', () => {
     expect(footer()).not.toBeNull();
   });
 });
+
+it.each(['', '保留已生成的片段'])('主动停止显示普通状态，默认和自定义消息都不报错、不推荐追问（%s）', content => {
+  for (const renderMessage of [undefined, (i: number) => i === 1 ? content : messages[0].content]) {
+    render({ messages: [messages[0], { ...messages[1], content, stopped: true, retryable: true }],
+      onCancel: undefined, renderMessage });
+    expect(container.querySelector('[role=status]')?.textContent).toBe('已停止');
+    expect(container.querySelector('[role=alert],.ask-response-error,.ask-answer-followup')).toBeNull();
+    expect(container.querySelector('.ask-response-stopped button')).toBeNull();
+    expect(footer()).toBeNull();
+    if (content) expect(container.textContent).toContain(content);
+  }
+});

@@ -28,6 +28,8 @@
  *   - **阈值是常量，写在最上面**，一处改全局动；不散在各条 check 里。
  */
 import type { selfStatusCache } from './self-status-cache.js';
+import type { HealingService } from './healing.js';
+import type { UptimeMonitorConfig } from './uptime-monitor.js';
 import { SELF_CHECK_PATH } from './self-check-path.js';
 import type { SchedulerService, PreviewActivityStatus } from './scheduler.js';
 import type { ServerEventLogSink } from './server-event-log-store.js';
@@ -39,6 +41,10 @@ export { SELF_CHECK_PATH };
 
 /** 自检端点每条监控的探测间隔。5 分钟：够密到脉搏墙连成线，又不至于把日志刷满。 */
 export const SELF_MONITOR_INTERVAL_SECONDS = 300;
+// Hold a short-lived fallback across two discovery cycles, even after the next good frame.
+const RESOURCE_SAMPLE_WINDOW_MS = SELF_MONITOR_INTERVAL_SECONDS * 2 * 1000;
+const HEALING_MONITOR_SECONDS = 60;
+const RESOURCE_SAMPLE_STARTUP_MS = 90_000;
 
 /** 一次部署在途多久算「卡住」。CDS 自己的硬超时是 45 分钟，超过它还没终态就是卡了。 */
 export const DEPLOY_STUCK_AFTER_MS = 45 * 60 * 1000;
@@ -120,6 +126,10 @@ export interface SelfCheckDeps {
   cycleHealth: () => { sinceLastCycleMs: number | null; stale: boolean; running: boolean; watchdogResets: number } | null;
   /** 进程启动时刻（毫秒）。拿不到传 null。 */
   processStartedAt: () => number | null;
+  /** Present on controllers running the background sampler only. Never probe Docker from here. */
+  resourceSample?: () => { sampledAt: number; intervalMs: number; lastIncompleteAt?: number } | null;
+  /** Only the real collector registers this synchronous, storage-independent snapshot. */
+  healingHealth?: { read: HealingService['health']; config: Pick<UptimeMonitorConfig, 'intervalMs' | 'failureThreshold'> };
   diskUsage: () => { totalBytes: number; freeBytes: number } | null;
   dockerPing: () => Promise<{ ok: boolean; ms: number; detail?: string }>;
   /** 最近一段时间主进程的请求统计。没有日志存储时返回 null。 */
@@ -129,6 +139,8 @@ export interface SelfCheckDeps {
   /** `ready=false` 表示自身状态缓存还没算过一次——刚起来的进程会有几十秒这样。 */
   selfStatus: () => SelfCheckRuntimeStatus | null | Promise<SelfCheckRuntimeStatus | null>;
   storeBackend: () => string;
+  opsHistory?: (sinceMs: number) => Promise<boolean>;
+  memoryReport?: () => Promise<boolean>;
   previewActivity?: (sinceMs: number) => Promise<{ current: PreviewActivityStatus | undefined;
     schedulerEnabled: boolean; recentUnknownCount: number | null }>;
 }
@@ -136,22 +148,26 @@ export interface SelfCheckDeps {
 /** 初始化未成功时真实日志类会返回空数组；必须保留未知，不能把不可读解释为零故障。 */
 export async function readHttpSelfCheckStats(store: HttpLogSink | null, initialized: boolean, sinceMs: number,
   nowMs = Date.now()): Promise<Awaited<ReturnType<SelfCheckDeps['httpStats']>>> {
-  if (!initialized || !store?.findRecent) return null;
+  if (!initialized || !store) return null;
+  const read = store.findRecentForSelfCheck?.bind(store) ?? store.findRecent?.bind(store);
+  if (!read) return null;
   // 上限 5000 条：30 分钟里超过这个量的实例，统计会截到最近 5000 条，
   // 比例仍然成立，只是样本量少报——宁可少报也不拉整个集合。
-  const rows = await store.findRecent({ layer: 'master', since: new Date(sinceMs), limit: 5000, sort: 'recent' });
+  const since = new Date(sinceMs);
+  const summary = await store.masterSelfCheckSummary?.(since, 5000);
+  const rows = summary ? [] : await read({ layer: 'master', since, limit: 5000, sort: 'recent' });
   // 恢复流可能给浏览器200，但原上游失败必须被常设监控读到；有限查询不扫描整个集合。
-  const streamErrors = await store.findRecent({ layer: 'forwarder', minStatus: 500,
+  const streamErrors = await read({ layer: 'forwarder', minStatus: 500,
     pathContains: '/_cds/api/', since: new Date(nowMs - 6 * 60 * 60_000), limit: 5000, sort: 'recent' });
-  const branches = rows
+  const branches = (summary?.durations ?? rows
     .filter((r) => r.method === 'GET' && (r.path === '/api/branches' || r.path.startsWith('/api/branches?')))
-    .map((r) => r.durationMs)
+    .map((r) => r.durationMs))
     .filter((ms) => Number.isFinite(ms));
   const sorted = [...branches].sort((a, b) => a - b);
   const p95 = sorted.length === 0 ? null : sorted[Math.min(sorted.length - 1, Math.max(0, Math.ceil(0.95 * sorted.length) - 1))];
   return {
-    requests: rows.length,
-    serverErrors: rows.filter((r) => r.status >= 500).length,
+    requests: summary?.requests ?? rows.length,
+    serverErrors: summary?.serverErrors ?? rows.filter((r) => r.status >= 500).length,
     branchesP95Ms: p95,
     branchesRequests: branches.length,
     widgetStreamFailures: streamErrors.filter(r => /^\/_cds\/api\/(?:branches\/stream|activity-stream)(?:\?|$)/.test(r.path)).length,
@@ -271,14 +287,62 @@ async function boundedSelfRead<T>(read: () => T | Promise<T>, fallback: T): Prom
 }
 
 export async function buildSelfCheck(deps: SelfCheckDeps): Promise<SelfCheckDoc> {
+  // One synchronous observation. A frame arriving during async checks belongs to the next read.
+  const resourceFrame = deps.resourceSample?.();
+  const healing = deps.healingHealth?.read();
   const now = deps.now();
   const time = new Date(now).toISOString();
   const checks: SelfCheckItem[] = [];
   const httpRead = boundedSelfRead(() => deps.httpStats(now - HALF_HOUR_MS), null);
   const dockerRead = boundedSelfRead(() => deps.dockerPing(), { ok: false, ms: 3000, detail: 'Docker 检查超时或读取失败' });
   const selfRead = boundedSelfRead(() => deps.selfStatus(), null);
+  // Overlap the existing probes. A missing read is never a healthy zero.
+  const historyRead = deps.opsHistory
+    ? boundedSelfRead(() => deps.opsHistory!(now - 10 * 60_000), null) : null;
+  const reportRead = deps.memoryReport ? boundedSelfRead(deps.memoryReport, false) : null;
   const activityRead = deps.previewActivity
     ? boundedSelfRead(() => deps.previewActivity!(now - PREVIEW_ACTIVITY_WINDOW_MS), null) : null;
+
+  if (healing && deps.healingHealth) {
+    // The uptime loop debounces using its actual configured threshold. A custom
+    // check can be due just after a global tick, so budget one extra tick per sample.
+    const { failureThreshold, intervalMs } = deps.healingHealth.config;
+    const windowMs = (HEALING_MONITOR_SECONDS * 1000 + intervalMs) * failureThreshold;
+    const failed = healing.degraded || (healing.lastDegradedAt !== undefined
+      && now - healing.lastDegradedAt < windowMs);
+    checks.push(monitored({
+      componentId: 'healing.collector', componentType: 'self', observedValue: failed ? 1 : 0,
+      observedUnit: 'flag', status: failed ? 'fail' : 'pass',
+      output: failed
+        ? `异常采集、历史读取或诊断近期降级，待写入 ${healing.pending} 次，本次启动后丢弃 ${healing.dropped} 次，写入未确认 ${healing.unconfirmed} 次。请检查运行记录、问题存储、缓冲区和诊断任务。`
+        : '近期未发现采集或诊断故障',
+      publicMessage: failed ? '异常记录可能不完整，请检查采集存储与诊断队列。' : '异常采集与诊断监控已恢复。',
+    }, { name: 'CDS · 自愈采集与诊断', publicName: '异常采集与诊断', op: 'eq', value: 0,
+      intervalSeconds: HEALING_MONITOR_SECONDS, failuresToAlarm: Math.min(failureThreshold, 10), severity: 'P1' }, time));
+  }
+
+  if (reportRead) {
+    const valid = await reportRead;
+    const message = valid ? '内存报告读数格式正常' : '内存报告缺失或格式异常，请检查主控、采样与历史读取';
+    checks.push(monitored({
+      componentId:'ops.memory-report', componentType:'self', observedUnit:'flag',
+      observedValue:valid ? 0 : 1, status:valid ? 'pass' : 'fail', output:message, publicMessage:message,
+    }, {name:'CDS · 内存报告可用性', publicName:'内存报告可用性', op:'eq', value:0,
+      intervalSeconds:300, failuresToAlarm:1, severity:'P1'}, time));
+  }
+
+  if (historyRead) {
+    const degraded = await historyRead;
+    const message = degraded === null ? '无法确认运维历史，请检查主控与存储连接'
+      : degraded ? '近十分钟运维历史读写曾降级，历史可能不完整，请检查主控存储'
+        : '运维历史读写正常';
+    checks.push(monitored({
+      componentId: 'ops.history-storage', componentType: 'self', observedUnit: 'flag',
+      observedValue: degraded === false ? 0 : 1, status: degraded === false ? 'pass' : 'fail',
+      output: message, publicMessage: message,
+    }, { name: 'CDS · 运维历史', publicName: '运维历史', op: 'eq', value: 0,
+      intervalSeconds: 300, failuresToAlarm: 1, severity: 'P1' }, time));
+  }
 
   if (activityRead) {
     const activity = await activityRead;
@@ -452,6 +516,27 @@ export async function buildSelfCheck(deps: SelfCheckDeps): Promise<SelfCheckDoc>
   // ── 探测器 ─────────────────────────────────────────────────────────
   const cycle = deps.cycleHealth();
   const startedAt = deps.processStartedAt();
+  if (deps.resourceSample) {
+    const frame = resourceFrame;
+    const warming = !frame && startedAt !== null && now >= startedAt && now - startedAt < RESOURCE_SAMPLE_STARTUP_MS;
+    const fresh = frame && Number.isFinite(frame.intervalMs) && frame.intervalMs > 0
+      && now >= frame.sampledAt && now - frame.sampledAt < 2 * frame.intervalMs;
+    const last = frame?.lastIncompleteAt;
+    const historyValid = last === undefined || (Number.isFinite(last) && last > 0 && last <= now);
+    const recent = last !== undefined && now - last < RESOURCE_SAMPLE_WINDOW_MS;
+    const observed = warming ? null : Number(!fresh || !historyValid || recent);
+    const message = warming ? '资源采样启动中，等待首轮读数'
+      : !fresh || !historyValid ? '资源采样过期或时间无效，请检查容器盘点与采集任务'
+      : recent ? '本次启动后近 10 分钟内有资源采样不完整，请检查资源热点和采集告警'
+      : '资源采样正常';
+    checks.push({ componentId: 'host.resource-sample-ready', componentType: 'host', time,
+      observedValue: warming ? 0 : 1, observedUnit: 'count', status: warming ? 'warn' : 'pass' });
+    checks.push(monitored({ componentId: 'host.resource-sample', componentType: 'host',
+      observedValue: observed, observedUnit: 'flag', status: warming ? 'warn' : observed === 0 ? 'pass' : 'fail',
+      output: message, publicMessage: message,
+    }, { name: 'CDS · 资源采样完整性', publicName: '资源采样完整性', op: 'eq', value: 0, failuresToAlarm: 1,
+      severity: 'P1', observeMode: 'passive', sampleComponentId: 'host.resource-sample-ready' }, time));
+  }
   const processAgeSec = startedAt === null ? null : Math.max(0, Math.round((now - startedAt) / 1000));
   const sinceSec = cycle?.sinceLastCycleMs === null || cycle?.sinceLastCycleMs === undefined
     ? null : Math.round(cycle.sinceLastCycleMs / 1000);

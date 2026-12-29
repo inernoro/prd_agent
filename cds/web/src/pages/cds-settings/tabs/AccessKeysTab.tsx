@@ -265,7 +265,12 @@ export function AccessKeysTab({ onToast }: { onToast: (message: string) => void 
     } catch (err) {
       const unknown = !knownRejection(err);
       setSignUnknown(unknown); setListSnapshotAvailable(false);
-      if (unknown) setUnknownAttempt({ label, summary: describeAgentKey(describe).headline, startedAt });
+      if (unknown) {
+        // Once the request leaves the dialog, the page owns its warning.
+        // Keep the unknown outcome until an explicit operator decision.
+        setSignOpen(false);
+        setUnknownAttempt({ label, summary: describeAgentKey(describe).headline, startedAt });
+      }
       setSignError(`${unknown ? '签发结果未确认，可能已生成 Key。请先重新读取列表核对名称、编号和时间，勿重复签发；丢失的明文无法读回，确认无用后可吊销再签发' : '签发被拒绝，输入已保留'}：${err instanceof Error ? err.message : String(err)}`);
     } finally { setSigning(false); }
   }
@@ -351,10 +356,10 @@ export function AccessKeysTab({ onToast }: { onToast: (message: string) => void 
         </section>
       ) : null}
 
-      {signError && !signOpen ? (
+      {signUnknown || (signError && !signOpen) ? (
         <div className="space-y-2">
           <p role="alert" className={`text-sm ${signUnknown ? 'text-warn' : 'text-destructive'}`}>{signUnknown ? '签发结果未确认，可能已生成 Key。明文无法再次读取，请先核对原请求与现有记录，勿重复提交。' : signError}</p>
-          {signUnknown ? <details><summary className="min-h-[3.25rem] cursor-pointer py-3 text-sm text-muted-foreground lg:min-h-0 lg:py-1">查看签发错误详情</summary><p className="break-words text-sm text-muted-foreground">{signError}</p></details> : null}
+          {signUnknown && signError ? <details><summary className="min-h-[3.25rem] cursor-pointer py-3 text-sm text-muted-foreground lg:min-h-0 lg:py-1">查看签发错误详情</summary><p className="break-words text-sm text-muted-foreground">{signError}</p></details> : null}
         </div>
       ) : null}
       {unknownAttempt && signUnknown ? <p className="break-words text-sm text-muted-foreground">未确认的请求：{unknownAttempt.label}，{formatKeyDateTime(unknownAttempt.startedAt)}，{unknownAttempt.summary}。</p> : null}
@@ -448,7 +453,7 @@ export function AccessKeysTab({ onToast }: { onToast: (message: string) => void 
             <p role={signError ? 'alert' : undefined} className={`min-w-0 flex-1 basis-40 text-sm ${signError ? 'text-destructive' : 'text-muted-foreground'}`}>{signWay === 'sign' ? signError || blocker : ''}</p>
             <Button type="button" variant="outline" className={actionClass} disabled={signing} onClick={() => { setSignOpen(false); setSignError(''); }}>{signWay === 'sign' ? '取消' : '关闭'}</Button>
             {signWay === 'sign' ? (
-              <Button type="button" className={actionClass} disabled={signing || Boolean(blocker) || !ready || Boolean(ready.readError)} onClick={() => void signKey()}>
+              <Button type="button" className={actionClass} disabled={signing || signUnknown || Boolean(blocker) || !ready || Boolean(ready.readError)} onClick={() => void signKey()}>
                 {signing ? <Loader2 className="animate-spin" /> : <KeyRound />}{signing ? '正在签发' : '签发'}
               </Button>
             ) : null}
@@ -682,7 +687,7 @@ function SignForm(props: FormProps & { canRestrict: boolean }): JSX.Element {
                     options={levels(DESIGN_LEVELS)} onChange={(value) => grant('designAccess', value)} />
                 </div>
               ) : <button type="button" className="min-h-[2.75rem] text-sm text-primary hover:underline lg:min-h-0" onClick={() => setMore(true)}>再加上工程规划或设计稿的权限</button>}
-              {canRestrict ? null : <p className="text-sm text-muted-foreground">项目管理员、工程规划和设计稿权限只能由登录的系统所有者签发。</p>}
+              {canRestrict ? null : <p className="text-sm text-muted-foreground">项目管理员、工程规划和设计稿权限只能由登录的系统管理员签发。</p>}
             </div>
           ) : <p className="text-sm">读写</p>}
           {canAlsoCreate ? (

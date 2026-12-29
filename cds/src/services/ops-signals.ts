@@ -5,6 +5,18 @@ import type { OpsSignals } from '../shared/ops-history.js';
 const round = (v:number) => Math.round(v * 100) / 100;
 const mib = 1024 ** 2;
 
+// Count only scheduled transfers, never keep project, path, or credentials.
+let backupTransfers = 0;
+export function beginOffsiteBackup(): () => void {
+  backupTransfers++;
+  let active = true;
+  return () => {
+    if (!active) return;
+    active = false;
+    backupTransfers--;
+  };
+}
+
 export function pressure(text?: string): number | undefined {
   const m = text?.match(/^some\s+avg10=(\d+(?:\.\d+)?)\s/m);
   return m && Number(m[1]) <= 100 ? Number(m[1]) : undefined;
@@ -121,7 +133,8 @@ export class SignalSampler {
       net:route && dev ? netCounters(route,dev) : undefined,done:t.done,errors:t.errors,aborts:t.aborts,
     };
     const out:OpsSignals = { ...memorySignals(mem || ''), ...intervalSignals(this.previous,counters),
-      rss:round(memory.rss/mib), heap:round(memory.heapUsed/mib), requests:t.requests, streams:t.streams };
+      rss:round(memory.rss/mib), heap:round(memory.heapUsed/mib),
+      buffers:round(memory.arrayBuffers/mib), backupTransfers, requests:t.requests, streams:t.streams };
     this.previous=counters;
     for (const [key,raw] of [['cpuPressure',cpu],['ioPressure',io],['memoryPressure',ram]] as const) {
       const value = pressure(raw);

@@ -256,7 +256,7 @@ export default function KnowledgeInlineBrowser({
         type="button"
         aria-pressed={active}
         onClick={() => chooseStore(id)}
-        className="flex min-h-10 w-full items-center justify-between gap-2 rounded-lg px-3 py-2 text-left text-[13px] transition-colors hover-bg-soft focus-visible:outline-none focus-visible:ring-2"
+        className="flex min-h-10 w-full items-center justify-between gap-2 rounded-lg px-3 py-2 text-left text-[13px] transition-colors hover-bg-soft focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset"
         style={{
           background: active ? 'var(--selection-bg)' : undefined,
           color: active ? 'var(--text-primary)' : 'var(--text-secondary)',
@@ -346,7 +346,7 @@ export default function KnowledgeInlineBrowser({
                   disabled={disabled}
                   onClick={() => toggle(selection)}
                   title={`${selection.storeName} / ${selection.title}`}
-                  className="flex w-full items-center gap-3 rounded-lg px-2.5 py-3 text-left transition-colors hover-bg-soft disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2"
+                  className="flex w-full items-center gap-3 rounded-lg px-2.5 py-3 text-left transition-colors hover-bg-soft disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset"
                   style={{
                     background: checked ? 'var(--bg-card-hover)' : undefined,
                     opacity: blocked ? 0.55 : undefined,

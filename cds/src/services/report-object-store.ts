@@ -99,7 +99,7 @@ export interface ReportObjectStore {
   /** 写入并回读校验；返回对象键。未配置时返回 null（调用方必须据此如实标注）。 */
   put(meta: { id: string; format: 'html' | 'md'; projectId?: string | null }, content: string): Promise<string | null>;
   /** 取回正文；未配置或对象不存在返回 null。网络/校验故障照常抛，不许吞成 null。 */
-  get(objectKey: string): Promise<string | null>;
+  get(objectKey: string, signal?: AbortSignal): Promise<string | null>;
   /** 幂等删除。 */
   remove(objectKey: string): Promise<void>;
 }
@@ -172,21 +172,21 @@ export function createReportObjectStore(
       // 与其写一个取回来也没用的对象，不如让调用方拿到 null 走「只在本地」那条路。
       const body = Buffer.from(content, 'utf-8');
       if (body.byteLength === 0) return null;
-      await upload({ config, objectKey, body, contentType: contentTypeOf(meta.format) });
+      await upload({ purpose: 'report', config, objectKey, body, contentType: contentTypeOf(meta.format) });
       return objectKey;
     },
 
-    async get(objectKey) {
+    async get(objectKey, signal) {
       const config = current();
       if (!config || !objectKey) return null;
-      const buf = await fetchObject({ config, objectKey });
+      const buf = await fetchObject({ purpose: 'report', config, objectKey, signal });
       return buf ? buf.toString('utf-8') : null;
     },
 
     async remove(objectKey) {
       const config = current();
       if (!config || !objectKey) return;
-      await removeObject({ config, objectKey });
+      await removeObject({ purpose: 'report', config, objectKey });
     },
   };
 }

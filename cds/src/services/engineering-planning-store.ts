@@ -9,6 +9,11 @@ import type { PlanningNoticeRecord } from './engineering-planning-checkup.js';
 
 export type PlanningEvidenceAsset = ProjectRevisionAsset;
 export type EngineeringPlanningCommandRequest = { key: string; fingerprint: string; receipt: PlanningReceipt };
+// Private revision data, never part of a planning board, event or command receipt.
+export type DecisionConfirmation = {
+  proposalId: string; expectedVersion: number; requestId: string; issuerId: string;
+  ticketHash: string; expiresAt: string; confirmedDecisionId?: string;
+};
 
 export interface EngineeringPlanningCommit {
   projectId: string;
@@ -18,6 +23,7 @@ export interface EngineeringPlanningCommit {
   decisions: PlanningDecision[];
   plans: PlanningPlan[];
   proposals: PlanningProposal[];
+  decisionConfirmation?: DecisionConfirmation;
   events: PlanningEvent[];
   assets?: PlanningEvidenceAsset[];
   pullRequests?: PlanningPullRequestSnapshot[];
@@ -39,7 +45,7 @@ type PlanningIndexRow = Omit<EngineeringPlanningCommit, 'pullRequests'> & {
 type SnapshotRow = Pick<EngineeringPlanningCommit, 'projectId' | 'revision' | 'pullRequests'>;
 const planningFields = {
   projectId: 1, revision: 1, request: 1, debts: 1, decisions: 1, plans: 1, proposals: 1, events: 1,
-  notices: 1, duplicateBaselineRevision: 1, reportedDuplicatePairs: 1,
+  notices: 1, duplicateBaselineRevision: 1, reportedDuplicatePairs: 1, decisionConfirmation: 1,
 } satisfies Record<Exclude<keyof EngineeringPlanningCommit, 'assets' | 'pullRequests'>, 1>;
 
 export class FileEngineeringPlanningStore extends FileProjectRevisionStore<EngineeringPlanningCommit> {}

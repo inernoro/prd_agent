@@ -28,10 +28,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { cdsEventsBus } from './cds-events-bus.js';
 import { HostStatsIncomplete, operatorOpRegistry, type OperatorOpContext } from './operator-console.js';
+import { PUBLISHED_INDEX, prepareIndexRequest } from './mongo-index-approval.js';
 import type { IShellExecutor } from '../types.js';
 import type { StateService } from './state.js';
 import type { ServerEventLogSink } from './server-event-log-store.js';
-import { SQLSERVER_PREVIEW, isDatabaseOp, DatabaseApprovalError, interruptedMessage, messages, operatorReceipt, type ExecutionReason, type PreflightReason } from './operator-receipt.js';
+import { SQLSERVER_UPGRADE, SQLSERVER_PREVIEW, isDatabaseOp, DatabaseApprovalError, interruptedMessage, messages, operatorReceipt, type ExecutionReason, type PreflightReason } from './operator-receipt.js';
 export { DatabaseApprovalError } from './operator-receipt.js';
 
 /**
@@ -51,7 +52,7 @@ function argsHashFor(args: Record<string, unknown> | undefined): string {
 }
 
 function onceOnly(req: PendingRequest): boolean {
-  if (req.opId === RESTORE_LOGS || req.opId === SQLSERVER_PREVIEW) return true;
+  if (req.opId === RESTORE_LOGS || req.opId === SQLSERVER_PREVIEW || req.opId === SQLSERVER_UPGRADE || req.opId === PUBLISHED_INDEX) return true;
   const target = req.args?.databaseTarget as { runtime?: string } | undefined;
   return req.opId === 'database.sql' && target?.runtime === 'sqlserver';
 }
@@ -189,6 +190,9 @@ export class OperatorApprovalService {
       if (op.id === RESTORE_LOGS) {
         if (!this.stateService) throw new Error('state not initialized');
         req.args = prepareLogRestore(this.stateService, opts.args);
+      } else if (op.id === PUBLISHED_INDEX) {
+        if (!this.stateService) throw new Error('state not initialized');
+        req.args = await prepareIndexRequest({ stateService: this.stateService, repoRoot: this.repoRoot }, opts.args);
       } else if (op.prepareArgs) req.args = await op.prepareArgs(opts.args);
     } catch (error) {
       return this.block(req, error instanceof DatabaseApprovalError ? error.code
@@ -371,7 +375,7 @@ export class OperatorApprovalService {
       stateService: this.stateService,
       repoRoot: this.repoRoot,
       serverEventLogStore: this.logStore,
-      actor: req.requestedBy,
+      actor: req.opId === PUBLISHED_INDEX ? req.approvedBy || '' : req.requestedBy,
       log,
     };
     try {

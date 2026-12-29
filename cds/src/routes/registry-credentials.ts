@@ -59,7 +59,7 @@ export function createRegistryCredentialsRouter({ state, store, shell, authMode 
         res.status(status).json({ error: code, code, message });
       };
       const actor = authMode !== 'disabled' && registryActor(req);
-      if (!actor) return reject(403, 'registry_owner_required', '请由 CDS 系统所有者在项目设置中管理镜像仓库凭据。');
+      if (!actor) return reject(403, 'registry_owner_required', '请由 CDS 系统管理员在项目设置中管理镜像仓库凭据。');
       const project = state.getProject(req.params.id);
       if (!project) return reject(404, 'project_not_found', '找不到该项目，请刷新项目列表后重试。');
       const audit: RegistryAudit = { projectId: project.id, actor, requestId: res.locals.cdsRequestId };

@@ -48,6 +48,7 @@ export interface StorageModeContext {
   mongoUri: string | null;
   /** Database name. */
   mongoDb: string | null;
+  onStorageChanged?: (store?: MongoSplitStateBackingStore) => void;
 }
 
 export interface StorageModeRouterDeps {
@@ -251,7 +252,18 @@ export function createStorageModeRouter(deps: StorageModeRouterDeps): Router {
   // On failure at any step we close the new handle and leave the
   // running store untouched — the operator sees an error and can
   // retry without corrupting anything.
-  router.post('/storage-mode/switch-to-mongo', async (req, res) => {
+  // Hold the lock through completion, even if the HTTP client disconnects.
+  let switching = false;
+  function exclusive(task: (req: import('express').Request, res: import('express').Response) => Promise<void>): import('express').RequestHandler {
+    return async (req, res, next) => {
+      if (switching) { res.status(409).json({ ok: false, message: '存储切换正在进行' }); return; }
+      switching = true;
+      try { await task(req, res); }
+      catch (error) { next(error); }
+      finally { switching = false; }
+    };
+  }
+  router.post('/storage-mode/switch-to-mongo', exclusive(async (req, res) => {
     const { uri, databaseName } = (req.body || {}) as { uri?: string; databaseName?: string };
     if (!uri || typeof uri !== 'string') {
       res.status(400).json({ ok: false, message: 'uri 不能为空' });
@@ -298,14 +310,15 @@ export function createStorageModeRouter(deps: StorageModeRouterDeps): Router {
     // into the new store's write-behind cache; flush() waits for
     // the upsert to land before we return success.
     const oldHandle = context.mongoHandle;
+    const previous = stateService.getBackingStore();
     stateService.setBackingStore(newStore);
-    stateService.save();
     try {
+      stateService.save();
       await newStore.flush();
     } catch (err) {
       // Revert on flush failure so the operator isn't left with a
       // store that "switched" but doesn't persist.
-      stateService.setBackingStore(new JsonStateBackingStore(stateFile));
+      stateService.setBackingStore(previous);
       try { await newStore.close(); } catch { /* */ }
       res.status(500).json({ ok: false, message: 'flush 失败: ' + (err as Error).message });
       return;
@@ -316,6 +329,7 @@ export function createStorageModeRouter(deps: StorageModeRouterDeps): Router {
     context.mongoHandle = handle;
     context.mongoUri = uri;
     context.mongoDb = dbName;
+    context.onStorageChanged?.(newStore);
     if (oldHandle) {
       try { await oldHandle.close(); } catch { /* */ }
     }
@@ -335,7 +349,7 @@ export function createStorageModeRouter(deps: StorageModeRouterDeps): Router {
         ? '切换成功，已将当前 state 一次性导入 mongo-split'
         : '切换成功，mongo-split 已有数据，未重复导入',
     });
-  });
+  }));
 
   // POST /api/storage-mode/switch-to-json — rollback to file mode.
   //
@@ -345,7 +359,7 @@ export function createStorageModeRouter(deps: StorageModeRouterDeps): Router {
   //   3. Build a JsonStateBackingStore + save current state to disk
   //   4. Swap + update context
   //   5. Close the mongo handle
-  router.post('/storage-mode/switch-to-json', async (_req, res) => {
+  router.post('/storage-mode/switch-to-json', exclusive(async (_req, res) => {
     if (context.resolvedMode !== 'mongo' && context.resolvedMode !== 'mongo-split') {
       res.status(409).json({
         ok: false,
@@ -394,6 +408,7 @@ export function createStorageModeRouter(deps: StorageModeRouterDeps): Router {
     context.mongoHandle = null;
     context.mongoUri = null;
     context.mongoDb = null;
+    context.onStorageChanged?.();
 
     if (oldHandle) {
       try { await oldHandle.close(); } catch { /* */ }
@@ -412,7 +427,7 @@ export function createStorageModeRouter(deps: StorageModeRouterDeps): Router {
       persistNote: cleaned.note,
       message: '已切回 JSON 模式，state.json 已重新写入',
     });
-  });
+  }));
 
   return router;
 }

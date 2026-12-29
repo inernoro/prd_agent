@@ -76,7 +76,7 @@ export function ReportSectionComments({
                 style={{
                   borderRadius: 'var(--radius-control)',
                   transition: 'box-shadow 0.3s',
-                  boxShadow: flashCommentId === comment.id ? `0 0 0 2px ${underlineStroke(isLight, true)}` : undefined,
+                  boxShadow: flashCommentId === comment.id ? `inset 0 0 0 2px ${underlineStroke(isLight, true)}` : undefined,
                 }}
               >
                 <CommentItem

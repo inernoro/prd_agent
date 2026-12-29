@@ -7,6 +7,7 @@ import { chromium, type Browser } from 'playwright';
 import { afterAll, describe, expect, it } from 'vitest';
 import type { PlanningBoard } from '../../src/shared/engineering-planning.js';
 import { PlanningTimelineLanes, useTimelineModel } from '../../web/src/pages/engineering-planning/PlanningTimelineLanes.js';
+import { parseStrikethroughSegments, stripStrikethroughSyntax } from '../../web/src/pages/engineering-planning/planning-ui.js';
 import { ReviewTaskList } from '../../web/src/pages/CodeReviewsPage.js';
 import { FindingDetail } from '../../web/src/pages/code-reviews/ReviewReportReader.js';
 import { ReviewPagination } from '../../web/src/pages/code-reviews/ReviewUi.js';
@@ -100,6 +101,12 @@ describe('CDS Wave 2 borderless surface & data parity guards (Engineering Planni
         source,
         draft: { title: '清理历史冗余横线样式', priority: 'mid' },
       },
+      {
+        id: 'PRP-decision', projectId: 'prd-agent', kind: 'decision', status: 'pending',
+        version: 1, createdAt, updatedAt: createdAt, source,
+        author: { kind: 'agent', id: 'agent-1', label: '规划巡检智能体' },
+        draft: { title: '由成员在对话之外单独确认的记录' },
+      },
     ],
     events: [],
     timeline: {
@@ -116,13 +123,23 @@ describe('CDS Wave 2 borderless surface & data parity guards (Engineering Planni
         },
         {
           id: 'DEBT-PAID-1',
-          title: '修复设计下拉框双箭头（无关联但刚还清）',
+          title: '~~看板不可拖拽改状态~~',
           status: 'repaid',
           priority: 'mid',
           createdAt,
           updatedAt: '2026-12-22T10:00:00+08:00',
           discoveredAt: '2026-12-18',
           closedAt: '2026-12-22',
+        },
+        {
+          id: 'DEBT-DROP-1',
+          title: '~~不再需要的历史兼容方案~~',
+          status: 'dropped',
+          priority: 'low',
+          createdAt,
+          updatedAt: '2026-12-21T10:00:00+08:00',
+          discoveredAt: '2026-12-17',
+          closedAt: '2026-12-21',
         },
         {
           id: 'DEBT-DEFER-1',
@@ -161,25 +178,32 @@ describe('CDS Wave 2 borderless surface & data parity guards (Engineering Planni
   it('aligns attention count with pending proposals, explains debt unpaid/closed counts, and folds unscheduled backlog debts out of Gantt bars', () => {
     const html = renderToStaticMarkup(createElement(MemoryRouter, null, createElement(TimelineHarness, { board, unpaidTotal: 1555 })));
 
-    // 1. Attention card counts pending proposals (1 instead of contradictory "要关注 0") and makes it actionable
+    // 待处理数只含可在看板确认的计划和债务，决策提案不进入工作队列。
     expect(html).toContain('<h2>待你处理 <small>1</small></h2>');
     expect(html).not.toContain('要关注 <small>0</small>');
-    expect(html).toMatch(/<button type="button">[\s\S]*1 条提议等确认，在「推进」里处理[\s\S]*<\/button>/);
+    expect(html).toMatch(/<button type="button">[\s\S]*1 条提议等确认，在「看板」里处理[\s\S]*<\/button>/);
 
-    // 2. Debt lane gutter aligns with top-bar 1,555 unpaid count and explicitly notes closed count
-    expect(html).toContain('1,555 未还');
-    expect(html).toContain('已结 1');
+    // 2. Debt lane gutter avoids repeating the top-bar 1,555 count and shows concise closed count
+    expect(html).not.toContain('1,555 未还');
+    expect(html).toContain('已结 2');
 
     // 3. Scheduled, explicitly deferred-with-review, & recent closed debts render on .pt-track,
-    //    while unscheduled open debts fold into compact .pt-backlog
+    //    settled Markdown strikethrough renders semantic <del> instead of raw ~~ syntax,
+    //    closed debts preserve their actual state (已还 vs 已放弃) instead of conflating all as 已结,
+    //    while unscheduled open debts fold into compact .pt-backlog without repeating open counts
     expect(html).toContain('data-key="debt:DEBT-SCHED-1"');
     expect(html).toContain('data-key="debt:DEBT-PAID-1"');
+    expect(html).toContain('data-key="debt:DEBT-DROP-1"');
+    expect(html).toContain('<del class="pt-del">看板不可拖拽改状态</del>');
+    expect(html).not.toContain('~~看板不可拖拽改状态~~');
+    expect(html).toContain('<span class="pt-settled-badge">已还</span>');
+    expect(html).toContain('<span class="pt-settled-badge">已放弃</span>');
     expect(html).toContain('data-key="debt:DEBT-DEFER-1"');
     expect(html).not.toContain('data-key="debt:DEBT-BACKLOG-1"');
     expect(html).not.toContain('data-key="debt:DEBT-BACKLOG-2"');
     expect(html).toContain('aria-label="未排期积压债务"');
-    expect(html).toContain('未排期积压债务 · 2 笔已折叠');
-    expect(html).toContain('去债务分支查看全部 1,555 笔未还');
+    expect(html).toContain('未排期积压债务（已折叠，不铺满时间轴）');
+    expect(html).toContain('前往债务分支查看全部');
     expect(EMOJI_OR_CIRCLED_RE.test(html)).toBe(false);
 
     // 4. Demo / read-only mode (no onOpenUnscheduledDebts) omits the debts jump button,
@@ -196,7 +220,7 @@ describe('CDS Wave 2 borderless surface & data parity guards (Engineering Planni
         }),
       ),
     );
-    expect(demoFocusedHtml).not.toContain('去债务分支查看全部');
+    expect(demoFocusedHtml).not.toContain('前往债务分支查看全部');
     expect(demoFocusedHtml).not.toContain('打开详情');
     expect(demoFocusedHtml).toContain('data-key="debt:DEBT-BACKLOG-1"');
     expect(demoFocusedHtml).toContain('aria-label="DEBT-BACKLOG-1 的因果和关联"');
@@ -222,21 +246,88 @@ describe('CDS Wave 2 borderless surface & data parity guards (Engineering Planni
       },
     };
     const closedDefaultHtml = renderToStaticMarkup(createElement(MemoryRouter, null, createElement(TimelineHarness, { board: manyClosedBoard })));
-    expect(closedDefaultHtml).toContain('展开其余 3 笔已结记录');
+    expect(closedDefaultHtml).toContain('展开其余 4 笔已结记录');
     expect(closedDefaultHtml).toContain('data-key="debt:DEBT-PAID-1"');
     expect(closedDefaultHtml).not.toContain('data-key="debt:DEBT-PAID-4"');
 
     const closedFocusPreviewHtml = renderToStaticMarkup(
       createElement(MemoryRouter, null, createElement(TimelineHarness, { board: manyClosedBoard, focus: 'debt:DEBT-PAID-1' })),
     );
-    expect(closedFocusPreviewHtml).toContain('展开其余 3 笔已结记录');
+    expect(closedFocusPreviewHtml).toContain('展开其余 4 笔已结记录');
     expect(closedFocusPreviewHtml).not.toContain('data-key="debt:DEBT-PAID-4"');
 
     const closedFocusHiddenHtml = renderToStaticMarkup(
       createElement(MemoryRouter, null, createElement(TimelineHarness, { board: manyClosedBoard, focus: 'debt:DEBT-PAID-5' })),
     );
     expect(closedFocusHiddenHtml).toContain('data-key="debt:DEBT-PAID-5"');
-    expect(closedFocusHiddenHtml).toContain('展开其余 2 笔已结记录');
+    expect(closedFocusHiddenHtml).toContain('展开其余 3 笔已结记录');
+  });
+
+  it('displays today date inside mobile WeekList whether or not the current week has scheduled items', () => {
+    const prevWindow = globalThis.window;
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      value: {
+        matchMedia: () => ({
+          matches: true,
+          addEventListener: () => undefined,
+          removeEventListener: () => undefined,
+        }),
+      },
+    });
+    try {
+      const withThisWeekBoard: PlanningBoard = {
+        ...board,
+        decisions: [
+          ...board.decisions,
+          {
+            id: 'ADR-THIS-WEEK',
+            projectId: 'prd-agent',
+            version: 1,
+            title: '本周新决策',
+            status: 'proposed',
+            createdAt: '2026-12-22T09:00:00+08:00',
+            updatedAt: '2026-12-22T09:00:00+08:00',
+            source,
+          },
+        ],
+      };
+      const withThisWeekHtml = renderToStaticMarkup(
+        createElement(MemoryRouter, null, createElement(TimelineHarness, { board: withThisWeekBoard, unpaidTotal: 1555 })),
+      );
+      expect(withThisWeekHtml).toContain('本周 · 今天 12月23日');
+      expect(withThisWeekHtml).not.toContain('pt-weeklist-today');
+
+      const earlierWeeksOnlyHtml = renderToStaticMarkup(
+        createElement(MemoryRouter, null, createElement(TimelineHarness, { board, unpaidTotal: 1555 })),
+      );
+      expect(earlierWeeksOnlyHtml).toContain('class="pt-weeklist-today">今天 12月23日</p>');
+
+      const emptyTimelineBoard: PlanningBoard = {
+        ...board,
+        decisions: [],
+        plans: [],
+        timeline: { debts: [], debtEvents: [] },
+      };
+      const withoutThisWeekHtml = renderToStaticMarkup(
+        createElement(MemoryRouter, null, createElement(TimelineHarness, { board: emptyTimelineBoard })),
+      );
+      expect(withoutThisWeekHtml).toContain('class="pt-weeklist-today">今天 12月23日</p>');
+    } finally {
+      Object.defineProperty(globalThis, 'window', { configurable: true, value: prevWindow });
+    }
+  });
+
+  it('parses Markdown ~~strikethrough~~ segments across plain, full, partial, and unmatched titles', () => {
+    expect(parseStrikethroughSegments('普通未结债务标题')).toEqual([{ text: '普通未结债务标题', struck: false }]);
+    expect(parseStrikethroughSegments('~~看板不可拖拽改状态~~')).toEqual([{ text: '看板不可拖拽改状态', struck: true }]);
+    expect(parseStrikethroughSegments('前缀 ~~旧方案~~ 后缀')).toEqual([
+      { text: '前缀 ', struck: false },
+      { text: '旧方案', struck: true },
+      { text: ' 后缀', struck: false },
+    ]);
+    expect(parseStrikethroughSegments('未闭合 ~~ 保持原样')).toEqual([{ text: '未闭合 ~~ 保持原样', struck: false }]);
+    expect(stripStrikethroughSyntax('前缀 ~~旧方案~~ 后缀')).toBe('前缀 旧方案 后缀');
   });
 
   it('suppresses mechanical single-page ReviewPagination footers while preserving multi-page and out-of-range pagination', () => {
@@ -377,6 +468,14 @@ describe('CDS Wave 2 borderless surface & data parity guards (Engineering Planni
           const debtBacklogBox = debtBacklog.getBoundingClientRect();
           const debtLaneBox = debtLane.getBoundingClientRect();
           const planLaneBox = planLane.getBoundingClientRect();
+          const todayLabel = document.querySelector<HTMLElement>('.pt-today-label')!;
+          const todayBox = todayLabel.getBoundingClientRect();
+          const weekTickTops = Array.from(document.querySelectorAll<HTMLElement>('.pt-weeks > span'), s => {
+            const range = document.createRange();
+            range.selectNodeContents(s);
+            return range.getBoundingClientRect().top;
+          });
+          const minTickTop = Math.min(...weekTickTops);
           const maxDebtLiBottom = Math.max(
             ...Array.from(debtTrack.querySelectorAll<HTMLElement>('li'), li => li.getBoundingClientRect().bottom),
           );
@@ -394,6 +493,7 @@ describe('CDS Wave 2 borderless surface & data parity guards (Engineering Planni
             backlogBelowTrack: debtBacklogBox.top >= debtTrackBox.bottom - 1,
             debtLisInsideTrack: maxDebtLiBottom <= debtTrackBox.bottom + 1,
             planLaneBelowDebtLane: planLaneBox.top >= debtLaneBox.bottom - 1,
+            todayAboveWeekTicks: todayBox.bottom <= minTickTop + 1,
           };
         });
 
@@ -410,6 +510,7 @@ describe('CDS Wave 2 borderless surface & data parity guards (Engineering Planni
         expect(desktopStyles.backlogBelowTrack, `${theme} .pt-backlog must stack below .pt-track without overlapping`).toBe(true);
         expect(desktopStyles.debtLisInsideTrack, `${theme} absolute debt bars must stay inside .pt-track`).toBe(true);
         expect(desktopStyles.planLaneBelowDebtLane, `${theme} plan lane must sit cleanly below debt lane`).toBe(true);
+        expect(desktopStyles.todayAboveWeekTicks, `${theme} .pt-today-label must sit cleanly above week tick text`).toBe(true);
       }
 
       // 375x812 mobile check: single-line "12月20日" and zero horizontal overflow with long unbroken tokens

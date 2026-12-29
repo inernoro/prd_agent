@@ -119,12 +119,14 @@ function published(version: number): DesignVersion {
 
 async function setup(version = 22, captureAcceptance?: DesignAcceptanceCapture,
   options: { bothThemes?: boolean; unbound?: boolean; privatePreview?: boolean; scoped?: boolean; visual?: boolean; programPrototype?: Buffer;
-    handoffCheck?: DesignHandoffExecutor; declaredDataset?: boolean; scopedProbe?: boolean;
+    handoffCheck?: DesignHandoffExecutor; declaredDataset?: boolean; scopedProbe?: boolean; framework?: string;
+    seedProgramEvidence?: boolean;
     scenes?: NonNullable<DesignVersion['handoffPlan']>['cases'] } = {}) {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'cds-design-evidence-'));
   directories.push(directory);
   const store = new FileProjectRevisionStore<DesignWorkspaceCommit>(directory);
   const draft = published(version);
+  if (options.framework) draft.framework = options.framework;
   if (options.declaredDataset) draft.demoData = demoData;
   if (options.scenes) draft.handoffPlan = { cases: options.scenes };
   const source = options.programPrototype ?? prototype;
@@ -147,6 +149,11 @@ async function setup(version = 22, captureAcceptance?: DesignAcceptanceCapture,
   }
   const run: DesignRun = {
     id: runId, version, target: 'installed', commit, previewUrl, createdAt: frozenAt, verdict: 'passed', issues: {},
+    ...(options.seedProgramEvidence ? {
+      programEvidence: {
+        'main/desktop-light': { commit, fixtureDigest, digest: 'a'.repeat(64), by: implementer.id, at: frozenAt },
+      },
+    } : {}),
     cells: draft.acceptance.flatMap(rule => rule.slots.map(slot => ({
       itemId: rule.id, slot,
       ...(version === 23 ? { status: 'unverified' as const, actual: '待程序取证。' } : {
@@ -553,6 +560,54 @@ describe('程序验收的签收门槛', () => {
     expect((await fixture.entry()).runs[0]).toEqual(before);
   });
 
+  it('非 CDS 外部应用框架（如 FW-LLMGW）的 program-v1 稿件允许回填真实预览实拍，但不得覆盖已有程序取证槽位', async () => {
+    const result = observed();
+    const image = `data:image/png;base64,${result.implementation.toString('base64')}`;
+    const measured = { width: 1280, height: 800, theme: 'light' as const, path: implementation };
+
+    // 1. 外部应用框架（FW-LLMGW）在无程序取证槽位时允许回填真实页面实拍并点亮对照
+    const externalFixture = await setup(23, async () => result, { framework: 'FW-LLMGW' });
+    const uploaded = await externalFixture.command('acceptance.visual', implementer, {
+      ...comparison, commit, image, measured, checks,
+    });
+    expect(uploaded.result).toMatchObject({ type: 'acceptance.visual', screenId: 'main', slot });
+    const updatedRun = (await externalFixture.entry()).runs[0]!;
+    expect(updatedRun.visual?.['main/desktop-light']).toMatchObject({
+      imageId: expect.any(String),
+      measured,
+      checks,
+    });
+    // 已有外部实拍的槽位，后续 acceptance.capture 也不得覆盖该实拍（返回 409）
+    await expect(externalFixture.command('acceptance.capture', implementer, comparison))
+      .rejects.toMatchObject({ status: 409 });
+    expect((await externalFixture.entry()).runs[0]?.visual?.['main/desktop-light']?.imageId)
+      .toBe(updatedRun.visual?.['main/desktop-light']?.imageId);
+    // 仍不得绕过其他 program-v1 写操作
+    await expect(externalFixture.command('acceptance.record', implementer, {
+      commit, cells: [{ itemId: 'A-1', slot, status: 'passed', actual: '手工读数用于说明', image, measured }],
+    })).rejects.toMatchObject({ status: 409 });
+
+    // 2. 已有 CDS 程序取证的槽位，即便属于外部框架也不得被外部实拍覆盖
+    const capturedExternal = await setup(22, async () => result, { framework: 'FW-LLMGW' });
+    await capturedExternal.command('acceptance.capture', implementer, comparison);
+    await expect(capturedExternal.command('acceptance.visual', implementer, {
+      ...comparison, commit, image, measured, checks,
+    })).rejects.toMatchObject({ status: 409 });
+
+    // 3. CDS 自身框架（FW-CDS-UI）仍严格拒绝 acceptance.visual
+    const cdsSelfFixture = await setup(23, async () => result, { framework: 'FW-CDS-UI' });
+    await expect(cdsSelfFixture.command('acceptance.visual', implementer, {
+      ...comparison, commit, image, measured, checks,
+    })).rejects.toMatchObject({ status: 409 });
+
+    // 4. 普通非 program-v1 稿件即使已有 programEvidence，仍允许正常 visual 编辑
+    const nonProgramFixture = await setup(21, async () => result, { framework: 'FW-LLMGW', seedProgramEvidence: true });
+    const manualVisual = await nonProgramFixture.command('acceptance.visual', implementer, {
+      ...comparison, commit, image, measured, checks,
+    });
+    expect(manualVisual.result).toMatchObject({ type: 'acceptance.visual', screenId: 'main', slot });
+  });
+
   it('多个画面的演示数据指纹不一致时停止复验并拒绝签收', async () => {
     const result = observed();
     const capture = vi.fn(async () => result)
@@ -881,6 +936,34 @@ describe('V37 锁题后的程序取证', () => {
     await expect(judge(implementer)).rejects.toMatchObject({ status: 403 });
     await expect(judge(designer)).resolves.toBeDefined();
   }, 30_000);
+
+  it('部分视觉实测保留两张程序图和原值，只允许独立判断，缺测和失败不转为待判', async () => {
+    const actual = '扫描 8 个可见控件，文字裁切 0 处。浮层遮挡和断词待核对。';
+    const capture = vi.fn<DesignAcceptanceCapture>().mockResolvedValue({ ...observed(), checks: { ...checks,
+      'V-03': { status: 'missing', evidence: actual },
+      'V-04': { status: 'missing', evidence: '尚未测量' },
+      'V-05': { status: 'failed', evidence: '扫描后发现 1 处原样 Markdown。' },
+      'V-06': { status: 'missing', evidence: '' },
+      'V-09': { status: 'missing', evidence: '仍有声明画面尚未取得证据。' },
+    } });
+    const fixture = await setup(37, capture, { privatePreview: true, scoped: true, visual: true });
+    const { input, read } = await startRound(fixture);
+    await fixture.command('acceptance.capture', implementer, input);
+    const prefix = 'visual/main/desktop-light/';
+    const itemId = prefix + 'V-03';
+    const results = read().results;
+    expect(results[itemId]).toMatchObject({ status: 'judging', submittedBy: 'cds:program', actual,
+      comparisonReview: { capturedBy: implementer.id },
+      evidence: [expect.objectContaining({ kind: 'image', commit }), expect.objectContaining({ kind: 'image', commit })] });
+    expect(results[prefix + 'V-05'].status).toBe('fail');
+    for (const id of ['V-04', 'V-06', 'V-09']) expect(results[prefix + id]?.status ?? 'not-run').toBe('not-run');
+    const judge = (actor: DesignActor) => fixture.command('acceptance.judge', actor, {
+      runId: input.runId, itemId, state: 'failed', actual: '独立核对同轮图片，发现弹层遮住标题。',
+    });
+    await expect(judge(implementer)).rejects.toMatchObject({ status: 403 });
+    await judge(designer);
+    expect(read().results[itemId]).toMatchObject({ status: 'fail', judgedBy: designer.id, assertions: [{ actual, passed: false }] });
+  });
 
   it('重新取证的数据不同后，不能批准等待独立判定的旧双图', async () => {
     const capture = vi.fn<DesignAcceptanceCapture>()

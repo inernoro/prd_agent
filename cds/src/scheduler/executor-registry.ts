@@ -2,7 +2,9 @@
  * ExecutorRegistry — manages registered executor nodes.
  * Tracks heartbeats, selects optimal executor for deployments.
  */
+import { retiredExtraIds } from '../services/branch-retirement.js';
 import os from 'node:os';
+import { isRemoteExecutorOwned } from '../services/executor-ownership.js';
 import type { StateSaveHint } from '../infra/state-store/backing-store.js';
 import type { ExecutorNode, ClusterCapacity } from '../types.js';
 import type { StateService } from '../services/state.js';
@@ -264,11 +266,11 @@ export class ExecutorRegistry {
     branches: Record<string, { status: string; services: Record<string, unknown>; remoteDeployment?: RemoteDeploymentOwner }>;
   }): boolean {
     const node = this.stateService.getExecutor(executorId);
-    if (!node) return false;
+    if (!node || !isRemoteExecutorOwned(executorId) || node.role === 'embedded' || node.id !== executorId) return false;
 
     node.status = 'online';
     node.load = data.load;
-    node.branches = Object.keys(data.branches);
+    node.branches = [];
 
     // Count actual running containers across all branches. A branch may
     // have 1-10 services (containers) so branches.length would understate
@@ -288,8 +290,6 @@ export class ExecutorRegistry {
 
     node.lastHeartbeat = new Date().toISOString();
 
-    this.stateService.setExecutor(node);
-
     const changed: StateSaveHint[] = [{ kind: 'global' }];
     // ── Sync heartbeat-reported branches to master state ──
     //
@@ -301,11 +301,14 @@ export class ExecutorRegistry {
     for (const [branchId, bStatus] of Object.entries(data.branches)) {
       const existing = this.stateService.getBranch(branchId);
       // 宿主容量仍按真实盘点；运行态只能由当前项目、分支、执行器和原代次更新。
+      // A heartbeat refreshes a lease; it cannot transfer a local branch or another peer's assignment.
+      if (existing && (existing.executorId !== executorId || existing.mirror)) continue;
       if (existing?.remoteDeployment && (existing.remoteDeployment.revoked || existing.executorId !== executorId
         || (existing.projectId || 'default') !== existing.remoteDeployment.projectId
         || branchId !== existing.remoteDeployment.branchId || executorId !== existing.remoteDeployment.executorId
         || bStatus.remoteDeployment?.revoked || !sameRemoteOwner(existing.remoteDeployment, remoteIdentity(bStatus.remoteDeployment)))) continue;
       if (!existing && bStatus.remoteDeployment) continue;
+      node.branches.push(branchId);
       changed.push({ kind: 'branches', id: branchId });
       if (!existing) {
         // Stub entry: minimal metadata so the UI can list + navigate. The
@@ -346,11 +349,18 @@ export class ExecutorRegistry {
               svc.deployedMode = prev[pid].deployedMode;
             }
           }
-          existing.services = incoming;
+          // Retired local runtimes are retained for audit and are never owned by the remote plan.
+          const retired = retiredExtraIds(existing);
+          existing.services = retired.length ? { ...incoming } : incoming;
+          for (const id of retired) {
+            if (prev[id]) existing.services[id] = prev[id];
+            else delete existing.services[id];
+          }
         }
       }
     }
 
+    this.stateService.setExecutor(node);
     this.stateService.save(changed);
     return true;
   }

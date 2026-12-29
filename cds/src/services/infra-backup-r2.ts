@@ -1,8 +1,9 @@
+import { r2RequestMeter } from './r2-request-meter.js';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { Readable, Transform } from 'node:stream';
-import { pipeline } from 'node:stream/promises';
+import { finished, pipeline } from 'node:stream/promises';
 
 export interface R2BackupConfig {
   endpoint: string;
@@ -24,7 +25,7 @@ export async function inspectR2BackupObject(opts: {
 }): Promise<VerifiedRemoteBackup> {
   const objectKey = [opts.config.prefix, opts.fileName].filter(Boolean).join('/');
   const url = objectUrl(opts.config, objectKey);
-  const response = await (opts.fetchImpl ?? fetch)(url, {
+  const response = await r2RequestMeter.observe('backup', opts.fetchImpl ?? fetch)(url, {
     method: 'HEAD', redirect: 'error', signal: AbortSignal.timeout(8000),
     headers: {
       ...signedHeaders({ config: opts.config, method: 'HEAD', url, now: new Date(),
@@ -41,7 +42,22 @@ export async function inspectR2BackupObject(opts: {
 }
 
 async function r2HttpFailure(action: string, response: Response): Promise<Error> {
-  const body = await response.text().catch(() => '');
+  // A failed upload must not turn into an unbounded read of an error page.
+  const reader = response.body?.getReader();
+  let body = '';
+  if (reader) {
+    const decoder = new TextDecoder();
+    try {
+      for (let left = 8192; left > 0;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        body += decoder.decode(value.subarray(0, left), { stream: true });
+        left -= value.byteLength;
+      }
+      body += decoder.decode();
+    } catch { /* report the HTTP status even if the error body failed */ }
+    finally { await reader.cancel().catch(() => undefined); }
+  }
   const code = body.match(/<Code>([^<]+)<\/Code>/i)?.[1]?.trim();
   const message = body.match(/<Message>([^<]+)<\/Message>/i)?.[1]?.trim();
   const detail = [code, message].filter(Boolean).join(': ');
@@ -70,7 +86,7 @@ export async function downloadAndVerifyR2Backup(opts: {
   if (pinned && (!Number.isSafeInteger(pinned.bytes) || pinned.bytes <= 0 || !/^[a-f0-9]{64}$/.test(pinned.sha256))) {
     throw new Error('已核对备份的大小或 sha256 无效');
   }
-  const fetchImpl = opts.fetchImpl ?? fetch;
+  const fetchImpl = r2RequestMeter.observe('backup', opts.fetchImpl ?? fetch);
   const url = objectUrl(opts.config, opts.objectKey);
   const now = opts.now ?? new Date();
   const emptyHash = crypto.createHash('sha256').update('').digest('hex');
@@ -147,6 +163,7 @@ export async function downloadAndVerifyR2Backup(opts: {
 }
 
 export async function uploadAndVerifyR2Object(opts: {
+  purpose?: 'report' | 'audit';
   config: R2BackupConfig;
   objectKey: string;
   body: Buffer;
@@ -155,12 +172,12 @@ export async function uploadAndVerifyR2Object(opts: {
   fetchImpl?: typeof fetch;
 }): Promise<VerifiedRemoteBackup> {
   if (opts.body.byteLength <= 0) throw new Error('拒绝上传空对象');
-  const fetchImpl = opts.fetchImpl ?? fetch;
+  const fetchImpl = r2RequestMeter.observe(opts.purpose ?? 'object', opts.fetchImpl ?? fetch, opts.body.byteLength);
   const sha256 = crypto.createHash('sha256').update(opts.body).digest('hex');
   const url = objectUrl(opts.config, opts.objectKey);
   const now = opts.now ?? new Date();
   const put = await fetchImpl(url, {
-    method: 'PUT',
+    method: 'PUT', redirect: 'error',
     headers: signedHeaders({
       config: opts.config,
       method: 'PUT',
@@ -176,8 +193,9 @@ export async function uploadAndVerifyR2Object(opts: {
     body: opts.body as unknown as BodyInit,
   });
   if (!put.ok) throw await r2HttpFailure('离机对象上传失败', put);
+  await put.body?.cancel().catch(() => undefined);
   const head = await fetchImpl(url, {
-    method: 'HEAD',
+    method: 'HEAD', redirect: 'error',
     headers: {
       ...signedHeaders({
         config: opts.config,
@@ -220,17 +238,20 @@ export async function uploadAndVerifyR2Object(opts: {
  * 前者是历史数据，后者是故障，两者绝不能混成同一条错误。
  */
 export async function fetchR2ObjectBuffer(opts: {
+  purpose?: 'report';
   config: R2BackupConfig;
   objectKey: string;
+  signal?: AbortSignal;
   now?: Date;
   fetchImpl?: typeof fetch;
 }): Promise<Buffer | null> {
-  const fetchImpl = opts.fetchImpl ?? fetch;
+  const fetchImpl = r2RequestMeter.observe(opts.purpose ?? 'object', opts.fetchImpl ?? fetch);
   const url = objectUrl(opts.config, opts.objectKey);
   const now = opts.now ?? new Date();
   const emptyHash = crypto.createHash('sha256').update('').digest('hex');
   const get = await fetchImpl(url, {
     method: 'GET',
+    signal: opts.signal,
     headers: signedHeaders({ config: opts.config, method: 'GET', url, payloadHash: emptyHash, now }),
   });
   if (get.status === 404) return null;
@@ -250,12 +271,13 @@ export async function fetchR2ObjectBuffer(opts: {
  * 否则「删一半失败重试」会卡在一个已经达成的目标上。
  */
 export async function deleteR2Object(opts: {
+  purpose?: 'report';
   config: R2BackupConfig;
   objectKey: string;
   now?: Date;
   fetchImpl?: typeof fetch;
 }): Promise<void> {
-  const fetchImpl = opts.fetchImpl ?? fetch;
+  const fetchImpl = r2RequestMeter.observe(opts.purpose ?? 'object', opts.fetchImpl ?? fetch);
   const url = objectUrl(opts.config, opts.objectKey);
   const now = opts.now ?? new Date();
   const emptyHash = crypto.createHash('sha256').update('').digest('hex');
@@ -351,14 +373,15 @@ export async function sha256File(filePath: string): Promise<{ sha256: string; by
 }
 
 export async function uploadAndVerifyR2Backup(opts: {
+  purpose?: 'verification';
   config: R2BackupConfig;
   filePath: string;
   fileName: string;
   now?: Date;
   fetchImpl?: typeof fetch;
 }): Promise<VerifiedRemoteBackup> {
-  const fetchImpl = opts.fetchImpl ?? fetch;
   const digest = await sha256File(opts.filePath);
+  const fetchImpl = r2RequestMeter.observe(opts.purpose ?? 'backup', opts.fetchImpl ?? fetch, digest.bytes);
   if (digest.bytes <= 0) throw new Error('离机备份拒绝上传空文件');
   const objectKey = [opts.config.prefix, opts.fileName].filter(Boolean).join('/');
   const url = objectUrl(opts.config, objectKey);
@@ -374,16 +397,40 @@ export async function uploadAndVerifyR2Backup(opts: {
       'x-amz-meta-sha256': digest.sha256,
     },
   });
-  const put = await fetchImpl(url, {
-    method: 'PUT',
-    headers: putHeaders,
-    body: fs.createReadStream(opts.filePath) as unknown as BodyInit,
-    duplex: 'half',
-  } as RequestInit & { duplex: 'half' });
-  if (!put.ok) throw await r2HttpFailure('离机备份上传失败', put);
+  // Node fetch clones the stream for redirect replay by default. The unread
+  // copy retains every chunk until PUT finishes. The signature binds the
+  // original host and path, so never follow or replay a signed write.
+  const stream = fs.createReadStream(opts.filePath);
+  // Register before fetch: the server may reject the request before the
+  // asynchronous file open completes. Never leave a late open error unhandled.
+  const closed = finished(stream, { cleanup: true }).catch(() => undefined);
+  try {
+    const put = await fetchImpl(url, {
+      method: 'PUT', redirect: 'error',
+      headers: putHeaders,
+      body: stream as unknown as BodyInit,
+      duplex: 'half',
+    } as RequestInit & { duplex: 'half' });
+    if (!put.ok) throw await r2HttpFailure('离机备份上传失败', put);
+    await put.body?.cancel().catch(() => undefined);
+    // A peer may reply after Content-Length bytes, before the async EOF read.
+    // Only wait once all expected bytes have actually left the local queue.
+    if (stream.bytesRead !== digest.bytes || stream.readableLength) throw new Error('离机备份上传未完整读取文件');
+    if (!stream.readableEnded) {
+      // An additional byte means the file changed. Do not drain a growing file.
+      stream.once('data', () => stream.destroy(new Error('离机备份上传期间文件增长')));
+      stream.resume();
+    }
+    await closed;
+    if (stream.errored) throw stream.errored;
+    if (!stream.readableEnded || stream.bytesRead !== digest.bytes) throw new Error('离机备份上传未完整读取文件');
+  } finally {
+    stream.destroy();
+    await closed;
+  }
 
   const head = await fetchImpl(url, {
-    method: 'HEAD',
+    method: 'HEAD', redirect: 'error',
     headers: signedHeaders({
       config: opts.config,
       method: 'HEAD',

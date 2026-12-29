@@ -4,15 +4,23 @@ import { RESTORE_LOGS } from './release-log-repair.js';
 import type { PendingRequest } from './operator-approval.js';
 import { hostProbeNames, operatorOpRegistry } from './operator-console.js';
 
+export const SQLSERVER_UPGRADE = 'database.sqlserver-upgrade';
+export const sqlServerUpgradeArgs = ['projectId', 'branchId', 'profileId', 'resourceId', 'database',
+  'commitSha', 'history', 'tables', 'readTables'] as const;
 export const SQLSERVER_PREVIEW = 'database.sqlserver-preview';
 export const sqlServerPreviewArgs = ['projectId', 'branchId', 'profileId', 'resourceId', 'configResourceId',
   'redisResourceId', 'database', 'mode', 'login', 'ownerProperty', 'readTables'] as const;
 
 export function isDatabaseOp(id: string) {
-  return id === 'database.sql' || id === 'database.mongo' || id === SQLSERVER_PREVIEW;
+  return id === 'database.sql' || id === 'database.mongo' || id === SQLSERVER_PREVIEW || id === SQLSERVER_UPGRADE;
 }
 
 const databaseMessages = {
+  sqlserver_upgrade_binding: '未找到已完成初始化的原库绑定。请核对项目、分支、服务和库名，勿重新初始化。',
+  sqlserver_upgrade_drift: '实际迁移历史或表结构与升级计划不一致。请重新核验原库和目标迁移，保留原数据。',
+  sqlserver_upgrade_active: '该库已有待交付或执行中的升级。请核对原申请和部署结果，勿重复提交。',
+  sqlserver_upgrade_backup: '原库备份或校验未通过，未交付迁移连接。请核查 SQL Server 备份目录和可用空间。',
+  sqlserver_upgrade_unknown: '升级结果未确认。请核实备份、迁移历史和授权，勿重复执行。',
   sqlserver_preview_invalid: '请检查预览库、登录名、归属属性与 dbo 表名。仅接受结构化参数，禁止提交 SQL 或凭据。',
   sqlserver_preview_config: '请核对预览分支、提交镜像、迁移开关、业务配置与项目 Redis 资源。',
   sqlserver_preview_local_only: '预览库初始化和迁移仅支持主控本机。请先核对分支所在的执行器。',
@@ -95,6 +103,9 @@ export function unreadableReceipt(code: 'request_not_found' | 'forbidden' | 'una
 function verification(req: PendingRequest) {
   if (req.status !== 'completed' && req.status !== 'failed') return;
   const details = req.result?.details;
+  if (req.opId === SQLSERVER_UPGRADE && req.status === 'completed' && details?.prepared === true) {
+    return { kind: 'sqlserver_upgrade', prepared: true } as const;
+  }
   if (req.opId === SQLSERVER_PREVIEW && req.status === 'completed' && details?.prepared === true) {
     return { kind: 'sqlserver_preview', prepared: true } as const;
   }
@@ -107,7 +118,11 @@ function verification(req: PendingRequest) {
   }
   if (req.opId === 'shell.run') {
     const exitCode = details?.exitCode;
-    if (typeof exitCode === 'number' && Number.isSafeInteger(exitCode)) return { kind: 'process_exit', exitCode } as const;
+    if (typeof exitCode === 'number' && Number.isSafeInteger(exitCode)) {
+      const stderr = details?.stderr;
+      return { kind: 'process_exit', exitCode,
+        ...(typeof stderr === 'string' && stderr.trim() ? { stderrPresent: true } : {}) } as const;
+    }
   }
   if (req.opId === 'host.stats' && (req.status === 'completed' || req.executionReason === 'host_stats_incomplete')) {
     const missing = hostProbeNames.filter(name => {
@@ -125,6 +140,7 @@ function requestOutcome(req: PendingRequest, proof: ReturnType<typeof verificati
     case 'approved': return outcome(req.status, req.status, 'poll');
     case 'completed': {
       if ((req.opId === RESTORE_LOGS && proof?.kind !== 'release_log_window') ||
+          (req.opId === SQLSERVER_UPGRADE && proof?.kind !== 'sqlserver_upgrade') ||
           (req.opId === SQLSERVER_PREVIEW && proof?.kind !== 'sqlserver_preview')) {
         return outcome('unknown', 'execution_unknown', 'verify_result');
       }
@@ -132,6 +148,10 @@ function requestOutcome(req: PendingRequest, proof: ReturnType<typeof verificati
       if (req.opId === 'shell.run') {
         if (proof?.kind !== 'process_exit') return outcome('unknown', 'execution_unknown', 'verify_result');
         if (proof.exitCode !== 0) return outcome('failed', 'shell_exit_nonzero', 'verify_result');
+        if (proof.stderrPresent) return {
+          ...outcome('completed', 'completed', 'verify_result'),
+          message: '进程退出码为零，但有标准错误输出。请核实目标是否生效，勿直接重放。',
+        };
       }
       if (proof?.kind === 'host_samples' && proof.missing.length > 0) {
         return outcome('failed', 'host_stats_incomplete', 'verify_result');
@@ -149,7 +169,7 @@ function requestOutcome(req: PendingRequest, proof: ReturnType<typeof verificati
       return outcome('rejected', req.approvedBy ? 'rejected' : 'rejection_unknown', 'stop');
     case 'failed': {
       const code = req.executionReason;
-      if (code === 'sqlserver_execution_failed' || code === 'sqlserver_preview_unknown') return outcome('unknown', code, 'verify_result');
+      if (code === 'sqlserver_execution_failed' || code === 'sqlserver_preview_unknown' || code === 'sqlserver_upgrade_unknown') return outcome('unknown', code, 'verify_result');
       if (code === 'execution_unknown' || req.error === interruptedMessage) {
         return outcome('unknown', 'execution_unknown', 'verify_result');
       }

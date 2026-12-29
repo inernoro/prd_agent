@@ -187,7 +187,7 @@ function buildPlainTextIndexUncached(source: string): PlainTextIndex {
 }
 
 /**
- * 在源码里找出「这段渲染文本」的全部出现位置（非重叠）。
+ * 在源码里找出「这段渲染文本」的全部出现位置（与 DOM 同样计入重叠选区）。
  * 返回的区间是源码区间，可直接用于替换。
  */
 export function findRenderedTextRanges(source: string, renderedText: string): SourceRange[] {
@@ -202,7 +202,7 @@ export function findRenderedTextRanges(source: string, renderedText: string): So
     // 映射异常（理论不该发生）时整体放弃，不产出可疑区间
     if (start == null || end == null || end <= start) return [];
     out.push({ start, end });
-    i = plain.indexOf(needle, i + needle.length);
+    i = plain.indexOf(needle, i + 1);
   }
   return out;
 }

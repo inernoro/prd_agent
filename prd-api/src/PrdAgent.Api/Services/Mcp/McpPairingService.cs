@@ -13,11 +13,11 @@ namespace PrdAgent.Api.Services.Mcp;
 /// </summary>
 public sealed class McpPairingService(IDatabase cache, IAgentApiKeyService keys)
 {
-    public static readonly TimeSpan Lifetime = TimeSpan.FromMinutes(10);
+    public static readonly TimeSpan Lifetime = TimeSpan.FromHours(48);
     private static string CacheKey(byte[] secret) =>
         $"map:pair:v1:{DeploymentScope.Current}:{Convert.ToHexString(SHA256.HashData(secret))}";
 
-    public async Task<string> IssueAsync(string apiKey)
+    public async Task<string> IssueAsync(string apiKey, TimeSpan? lifetime = null)
     {
         var secret = RandomNumberGenerator.GetBytes(32);
         var name = CacheKey(secret);
@@ -27,7 +27,8 @@ public sealed class McpPairingService(IDatabase cache, IAgentApiKeyService keys)
         using var aes = new AesGcm(secret, 16);
         aes.Encrypt(envelope.AsSpan(0, 12), clear, envelope.AsSpan(28), envelope.AsSpan(12, 16),
             Encoding.UTF8.GetBytes(name));
-        await cache.StringSetAsync(name, envelope, Lifetime);
+        var ttl = lifetime is { } custom && custom > TimeSpan.Zero && custom < Lifetime ? custom : Lifetime;
+        await cache.StringSetAsync(name, envelope, ttl);
         return WebEncoders.Base64UrlEncode(secret);
     }
 
@@ -51,6 +52,9 @@ public sealed class McpPairingService(IDatabase cache, IAgentApiKeyService keys)
         catch (CryptographicException) { return null; }
         var apiKey = Encoding.UTF8.GetString(clear);
         // 配对期间可能已撤销、停用或删除。这里只交付原客户端，绝不另发一把钥匙。
-        return await keys.LookupByPlaintextAsync(apiKey, ct) == null ? null : apiKey;
+        var lookup = await keys.LookupByPlaintextAsync(apiKey, ct);
+        if (lookup == null) return null;
+        await keys.MarkPairedAsync(lookup.Key.Id, ct);
+        return apiKey;
     }
 }

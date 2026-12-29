@@ -1,3 +1,6 @@
+import { PROBE_MARKER_HEADER } from '../../src/services/probe-marker.js';
+import { PreviewCanaryService, branchProbeTarget } from '../../src/services/preview-canary.js';
+import { buildPreviewUrlForProject } from '../../src/services/comment-template.js';
 import { describe, it, expect, beforeEach } from 'vitest';
 import { ProxyService, resolveBranchUpstream } from '../../src/services/proxy.js';
 import { StateService } from '../../src/services/state.js';
@@ -253,6 +256,43 @@ describe('ProxyService', () => {
       });
       stateService.save();
     }
+
+    it('真实主代理不为巡检续期、不向业务转发标记，伪装巡检的普通访问仍然续期', async () => {
+      addBranch('demo', 'running', { api: { profileId: 'api', status: 'running' } });
+      let touches = 0, visits = 0;
+      proxy.setScheduler({ touch() { touches++; } } as never);
+      proxy.setOnAccess(() => { visits++; });
+      const flags: boolean[] = [];
+      const upstream = http.createServer((req, res) => {
+        flags.push(PROBE_MARKER_HEADER in req.headers);
+        res.statusCode = 400;
+        res.end('fixture');
+      });
+      const server = http.createServer((req, res) => proxy.handleRequest(req, res));
+      try {
+        await new Promise<void>(resolve => upstream.listen(0, '127.0.0.1', resolve));
+        proxy.setResolveUpstream(() => `http://127.0.0.1:${(upstream.address() as { port: number }).port}`);
+        await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+        const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+        const built = buildPreviewUrlForProject('example.test', 'demo', { slug: 'site' });
+        const service = new PreviewCanaryService({
+          getTargets: () => [branchProbeTarget('example.test', built, 'demo')!],
+          fetchImpl: (_target, init) => fetch(base, { ...init, headers: { ...init?.headers, 'x-branch': 'demo' } }),
+        });
+        expect((await service.runOnce())[0].status).toBe(400);
+        expect([touches, visits]).toEqual([0, 0]);
+        const normal = await fetch(base, { headers: { 'x-branch': 'demo', 'user-agent': 'CDS-Preview-Canary/1.0',
+          'x-cds-poll': 'true', [PROBE_MARKER_HEADER]: '0'.repeat(48) } });
+        await normal.text();
+        expect([touches, visits]).toEqual([1, 1]);
+        expect(flags).toEqual([false, false]);
+      } finally {
+        for (const instance of [server, upstream]) {
+          instance.closeAllConnections();
+          await new Promise<void>(resolve => instance.close(() => resolve()));
+        }
+      }
+    });
 
     it('主控预览代理拦截接口文档及升级请求，不转发到运行中的分支', async () => {
       addBranch('demo', 'running', { api: { profileId: 'api', status: 'running' } });
@@ -1411,5 +1451,87 @@ describe('ProxyService', () => {
       addBranch('feat-a', ['demo']);
       expect(p.extractPreviewBranch('demo.preview.example.com:8080')).toBe('feat-a');
     });
+  });
+});
+
+describe('预览代理按当前项目选择入口', () => {
+  function fixture(count = 1) {
+    let scans = 0;
+    const project: any = {
+      id: 'p', slug: 'atlas', previewAddresses: {},
+      get identityHistory() { scans += 1; return []; },
+      mirror: { routingIdentity: { historicalSlugs: ['old'] } },
+    };
+    const entries = Array.from({ length: count }, (_, i): any => ({
+      id: 'id' + i, projectId: 'p', branch: 'topic' + i, status: 'running',
+      services: { web: { status: 'running', hostPort: 3000 + i } },
+    }));
+    const branches = Object.fromEntries(entries.map(e => [e.id, e]));
+    const state = {
+      getState: () => ({ branches }), getProjects: () => [project],
+      getEffectiveProfilesForBranch: () => [{ id: 'web', subdomain: 'app' }],
+      findBranchByAlias: () => undefined,
+    };
+    const proxy = new ProxyService(state as any, { previewDomain: 'preview.test' } as any);
+    return { proxy, entries, project, branches, scans: () => scans };
+  }
+
+  it('实际回源时项目历史名称只需计算一轮，不能给每个分支复制项目对象', () => {
+    const { proxy, project, scans } = fixture(145);
+    let copied = 0;
+    Object.defineProperty(project, 'unrelatedSettings', { enumerable: true, get() { copied++; return {}; } });
+    let target = '';
+    proxy.setResolveUpstream(id => { target = id; return 'http://127.0.0.1:1234'; });
+    (proxy as any).proxyRequest = () => {};
+    proxy.handleRequest({
+      method: 'GET', url: '/index.html', headers: { host: 'topic144-old.preview.test' },
+    } as any, {} as any);
+    expect(target).toBe('id144');
+    expect(copied).toBe(0);
+    expect(scans()).toBe(1);
+  });
+
+  it('重用同一分支对象时跟随改名、覆盖地址、历史替换、分支迁移、停用和删除', () => {
+    const { proxy, project, entries, branches } = fixture();
+    const primary = (slug: string) => (proxy as any).resolveBranchEntry(slug);
+    const named = (slug: string) => (proxy as any).resolvePreviewServiceSubdomain(slug);
+    const entry = entries[0];
+    expect(primary('topic0-atlas')).toBe(entry);
+    expect(named('topic0-old-app')?.entry).toBe(entry);
+    project.slug = 'new';
+    project.mirror.routingIdentity.historicalSlugs[0] = 'archive';
+    expect(primary('topic0-old')).toBeUndefined();
+    expect(primary('topic0-atlas')).toBeUndefined();
+    expect(primary('topic0-new')).toBe(entry);
+    expect(primary('topic0-archive')).toBe(entry);
+    project.previewAddresses.topic0 = { branchName: 'fix' };
+    expect(primary('topic0-new')).toBeUndefined();
+    expect(primary('fix-archive')).toBe(entry);
+    project.previewAddresses.topic0.customSubdomain = 'custom';
+    expect(primary('custom')).toBe(entry);
+    expect(primary('fix-archive')).toBeUndefined();
+    delete project.previewAddresses.topic0;
+    expect(primary('topic0-new')).toBe(entry);
+    entry.branch = 'changed';
+    expect(primary('topic0-new')).toBeUndefined();
+    expect(named('changed-new-app')?.entry).toBe(entry);
+    entry.services.web.status = 'stopped';
+    expect(named('changed-new-app')).toBeUndefined();
+    entry.projectId = 'b';
+    expect(primary('changed-new')).toBeUndefined();
+    expect(primary('changed-b')).toBe(entry);
+    delete branches[entry.id];
+    expect(primary('changed-b')).toBeUndefined();
+  });
+
+  it('同名冲突以当前运行状态决定，地址计算结果不能固定路由归属', () => {
+    const { proxy, entries } = fixture(2);
+    const resolve = () => (proxy as any).resolveBranchEntry('topic0-atlas');
+    entries[1].branch = entries[0].branch;
+    entries[1].status = 'stopped';
+    expect(resolve()).toBe(entries[0]);
+    entries[0].status = 'stopped';
+    entries[1].status = 'running';
+    expect(resolve()).toBe(entries[1]);
   });
 });

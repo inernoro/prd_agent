@@ -764,7 +764,7 @@ export function createRemoteHostsRouter(deps: RemoteHostsRouterDeps): Router {
 
   router.post('/projects/:id/agent-runtime-version', async (req, res) => {
     if (!isHumanSystemOwner(req)) {
-      res.status(403).json({ error: { code: 'scope_denied', message: 'CDS 系统所有者才能切换工作区版本' } });
+      res.status(403).json({ error: { code: 'scope_denied', message: 'CDS 系统管理员才能切换工作区版本' } });
       return;
     }
     const project = deps.stateService.getProject(req.params.id);
@@ -2750,7 +2750,7 @@ async function startCdsManagedRuntimeContainer(
       container: options.containerService, portStart: serviceState.hostPort, assertCurrent });
     if (target !== serviceState) {
       serviceState.pendingRuntime = runtimeRef(target);
-      stateService.save([{ kind: 'branches', id: branch.id }]); await stateService.flush();
+      stateService.save([{ kind: 'branches', id: branch.id }]); await stateService.flush(branch.projectId);
     }
     await options.containerService.runService(
       replacementLaunchEntry(branch),
@@ -2764,7 +2764,7 @@ async function startCdsManagedRuntimeContainer(
       { preserveContainerNames: preserveReplacementNames(branch, target), assertCurrent, readinessFollows: true,
         onRuntimeCreated: target !== serviceState ? async runtime => {
           assertCurrent();
-          serviceState.pendingRuntime = runtimeRef(runtime); stateService.save([{ kind: 'branches', id: branch.id }]); await stateService.flush();
+          serviceState.pendingRuntime = runtimeRef(runtime); stateService.save([{ kind: 'branches', id: branch.id }]); await stateService.flush(branch.projectId);
           assertCurrent();
         } : undefined },
     );

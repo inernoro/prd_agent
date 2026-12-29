@@ -124,7 +124,17 @@ public static class DataSyncScope
             new DataSyncCollection("user_collections", System.Array.Empty<string>()),
             new DataSyncCollection("user_preferences", System.Array.Empty<string>()),
             new DataSyncCollection("user_report_template_preferences", System.Array.Empty<string>()),
-            new DataSyncCollection("users", new[] { "PasswordHash", "NotificationIdentityProtected" }),
+            new DataSyncCollection("users", new[] { "PasswordHash", "NotificationIdentityProtected" })
+            {
+                // 主身份和备用身份必须成组保留，不能把来源站手机号接到本站星球 ID。
+                PreserveFields = new[]
+                {
+                    "MiduoSsoSubjectType", "MiduoSsoSubjectHash", "MiduoSsoSubjectMasked",
+                    "MiduoSsoDisplayNameSnapshot", "MiduoSsoBoundAt", "MiduoSsoUserIdHash",
+                    "EmergencyPasswordIdentity", "EmergencyPasswordUntil",
+                    "EmergencyPasswordUses", "EmergencyPasswordGeneration", "EmergencyPasswordHistory"
+                },
+            },
         }),
         new DataSyncGroup("llm-config", "平台与模型配置", new[]
         {
@@ -406,6 +416,7 @@ public static class DataSyncScope
         ["chat_agent_messages"] = "运行时会话/缓存/派生数据：跨实例没有意义，重新跑一次即可",
         ["chat_agent_sessions"] = "运行时会话/缓存/派生数据：跨实例没有意义，重新跑一次即可",
         ["console_sso_tickets"] = "凭据/票据/分享令牌：跨实例复制等于复制访问权",
+        ["map_login_bindings"] = "MAP 通行密钥和 Google 绑定仅对本站有效，不随用户资料跨实例迁移",
         ["cds_sso_sessions"] = "CDS 委托登录凭据，绑定本部署的站点、签发方和本地会话",
         ["cds_sso_account_bindings"] = "CDS 登录账号绑定仅在当前站点和签发方范围有效，不随跨实例数据同步",
         ["defect_automation_runs"] = "运行时会话/缓存/派生数据：跨实例没有意义，重新跑一次即可",

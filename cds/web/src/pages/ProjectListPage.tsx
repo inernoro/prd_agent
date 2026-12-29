@@ -987,7 +987,9 @@ export function ProjectListPage(): JSX.Element {
           ) : null}
         </section>
         {state.status === 'ok' && projects.length > 0 ? <footer className="cds-project-inventory-footer" aria-live="polite">
-          <span>显示 {visibleProjects.length} 个项目，共 {projects.length} 个</span>
+          {visibleProjects.length < projects.length
+            ? <span>显示 {visibleProjects.length} 个项目，共 {projects.length} 个</span>
+            : <span />}
           <ProjectInventoryFreshness updatedAt={lastRefreshedAt} />
         </footer> : null}
 

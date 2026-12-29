@@ -21,7 +21,7 @@ describe('项目设置中的 CNB 拉取凭据', () => {
         value: { status: { user: { isSystemOwner: true }, approvalCapabilities: { operator, accessRequests: true } }, pending: false, retry() {} },
       }, createElement(RegistryCredentialsSection, { projectId: 'sample' })));
     }
-    expect(render(false)).toContain('仅已登录的系统所有者');
+    expect(render(false)).toContain('仅已登录的系统管理员');
     expect(render(false)).not.toContain('正在读取镜像拉取凭据');
     expect(render(true)).toContain('正在读取镜像拉取凭据');
   });
@@ -58,7 +58,7 @@ describe('项目设置中的 CNB 拉取凭据', () => {
     expect(() => registryMetadata({ ...defaults, repositories: ['invalid'] })).toThrow();
     expect(registryIssue('registry_denied')).toContain('核对');
     expect(registryIssue('registry_scope_denied')).toContain('授权范围');
-    expect(registryIssue('registry_owner_required')).toContain('系统所有者');
+    expect(registryIssue('registry_owner_required')).toContain('系统管理员');
     expect(registryIssue(JSON.stringify(raw))).not.toMatch(/test-login|test-secret/);
   });
 

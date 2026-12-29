@@ -190,6 +190,42 @@ public sealed class AdminPermissionMiddleware
             return;
         }
 
+        if (isAgentKey
+            && context.User!.HasClaim(Authentication.ApiKeyAuthenticationHandler.ReadOnlyClaim, "1"))
+        {
+            var matchedRoute = context.GetEndpoint()?.Metadata
+                .GetMetadata<Microsoft.AspNetCore.Mvc.Controllers.ControllerActionDescriptor>()?.AttributeRouteInfo?.Template;
+            var isGatewayLoopback = context.RequestServices
+                .GetService<Services.Mcp.McpLoopbackSignal>()?.IsGatewayContinuation(context.Request) == true;
+            if (!McpDestructiveActions.IsAllowedDirectReadOnlyRequest(method, path, matchedRoute, isGatewayLoopback))
+            {
+                var rip = context.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+                _logger.LogWarning("[403] AgentApiKey 仅只读模式拦截 - Path: {Path}, Method: {Method}, IP: {IP}",
+                    path, method, rip);
+                context.Response.StatusCode = StatusCodes.Status403Forbidden;
+                context.Response.ContentType = "application/json; charset=utf-8";
+                var blocked = ApiResponse<object>.Fail(ErrorCodes.PERMISSION_DENIED,
+                    "当前客户端为仅只读模式，仅允许访问已登记的只读开放接口，已拦截该操作。如需调整，请在智能体接入台修改权限。");
+                await context.Response.WriteAsync(JsonSerializer.Serialize(blocked, _jsonOptions));
+                return;
+            }
+        }
+
+        if (isAgentKey
+            && context.User!.HasClaim(Authentication.ApiKeyAuthenticationHandler.BlockDestructiveClaim, "1")
+            && McpDestructiveActions.IsBlockedUnderNoDelete(method, path))
+        {
+            var ndip = context.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+            _logger.LogWarning("[403] AgentApiKey 防破坏保护拦截 - Path: {Path}, Method: {Method}, IP: {IP}",
+                path, method, ndip);
+            context.Response.StatusCode = StatusCodes.Status403Forbidden;
+            context.Response.ContentType = "application/json; charset=utf-8";
+            var blocked = ApiResponse<object>.Fail(ErrorCodes.PERMISSION_DENIED,
+                "当前客户端已开启防破坏保护（禁删除），已拦截此删除、撤销或公开覆盖操作。如需放行，请在智能体接入台调整该客户端权限。");
+            await context.Response.WriteAsync(JsonSerializer.Serialize(blocked, _jsonOptions));
+            return;
+        }
+
         if (isAgentKey && UsesNativeShareSettings(context.Request.Path, method))
         {
             context.Response.StatusCode = StatusCodes.Status403Forbidden;

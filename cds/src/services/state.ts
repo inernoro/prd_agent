@@ -1,3 +1,6 @@
+import { resolveBranchEnvLayers } from './branch-env-layers.js';
+import { retiredExtraIds, retirementDigest } from './branch-retirement.js';
+import { assertExpressDefinition, expressBaseline, GithubExpressError, githubExpressLocked, validExpressDefaults, validExpressOverride } from './github-express-policy.js';
 import { normalizeDeployModeImages } from './deploy-mode-image.js';
 import { compactEnvironmentAudit } from './environment-audit-retention.js';
 import { isNoRestartUpdateMode } from './self-restart-wait.js';
@@ -82,6 +85,7 @@ import { sealToken, unsealToken, isSealedSecret } from '../infra/secret-seal.js'
 import { pruneWebhookDeliveries, WEBHOOK_DELIVERY_GLOBAL_MAX } from './webhook-delivery-retention.js';
 import { sanitizeProfileOverride, resolveEffectiveProfile } from './container.js';
 import { normalizeCacheHostPath, resolveCacheBase } from './cache-paths.js';
+import { reportHasVideo, reportHasVideoAsync } from './report-video.js';
 import { createReportObjectStore, type ReportObjectStore } from './report-object-store.js';
 import { retireGeneratedCatalogCaches, mergeRetiredCatalogCaches } from './cache-catalog.js';
 import { isLegacySelfCache } from './legacy-self-cache.js';
@@ -434,6 +438,16 @@ export class StateService {
    * 幽灵报告。未配置对象存储时它 isConfigured()=false，写入方如实标 storage='local'。
    */
   private reportObjects: ReportObjectStore = createReportObjectStore();
+  private readonly reportWrites = new Map<string, Promise<void>>();
+  private lastVideoDetectionFailure?: number;
+
+  reportVideoDetectionFailedSince(since: number): boolean {
+    return this.lastVideoDetectionFailure !== undefined && this.lastVideoDetectionFailure >= since;
+  }
+
+  isReportWritePending(id: string): boolean {
+    return this.reportWrites.has(id);
+  }
   /** Project slug derived from repoRoot directory name, used for cache isolation */
   readonly projectSlug: string;
   /**
@@ -525,6 +539,17 @@ export class StateService {
       .toLowerCase();
   }
 
+  /**
+   * These startup migrations only update configuration (including log archives),
+   * project metadata and branches. Include all three: split snapshots are taken
+   * at flush, after load has also removed stale queues and normalized defaults.
+   * Deployment records, approvals, activity and delivery history are read-only
+   * here. A migration that edits them must supply its own complete scope.
+   */
+  private saveStartupConfiguration(): void {
+    this.save([{ kind: 'projects' }, { kind: 'branches' }, ...HINT_GLOBAL]);
+  }
+
   load(): void {
     // P3: delegate to the backing store. JsonStateBackingStore preserves
     // the legacy file-I/O + .bak.* recovery semantics; Mongo/DualWrite
@@ -603,7 +628,7 @@ export class StateService {
           identityBaselineAdded = true;
         }
       }
-      if (identityBaselineAdded) this.save();
+      if (identityBaselineAdded) this.saveStartupConfiguration();
       this.migrateProjectSlugs();
       // PR_A: 把旧的 4 个全局字段 seed 到所有项目（首次启动只跑一遍，
       // 已经有项目级值的字段会被跳过）。详见方法顶部注释。
@@ -621,6 +646,9 @@ export class StateService {
       // 如果 activity log 已经能证明触发源是 webhook / AI / 系统，则修正
       // lastStopSource，避免卡片统计继续把系统清理误报成用户操作。
       this.migrateLegacyStopAttribution();
+      // Normalize before the branch creation and webhook paths copy persisted defaults.
+      // This does not rewrite any deployed service or its previous receipt.
+      for (const project of this.state.projects || []) this.normalizeLockedDefaults(project);
       // 2026-07-09: 黑匣子归档历史上无任何上限（对比 logs 有 MAX_LOGS_PER_BRANCH），
       // 且分支删除后永久留在 state 里。启动时统一裁剪：存量按 per-branch 上限收敛，
       // 已删分支的孤儿归档超过保留窗口后移除。
@@ -747,7 +775,7 @@ export class StateService {
       profile.retiredCatalogCacheMounts = mergeRetiredCatalogCaches(profile.retiredCatalogCacheMounts || [], result.retired);
       changed = true;
     }
-    if (changed) this.save();
+    if (changed) this.saveStartupConfiguration();
   }
 
   /**
@@ -800,7 +828,7 @@ export class StateService {
       }
       changed = true;
     }
-    if (changed) this.save();
+    if (changed) this.saveStartupConfiguration();
   }
 
   /**
@@ -836,7 +864,7 @@ export class StateService {
         changed = true;
       }
     }
-    if (changed) this.save();
+    if (changed) this.saveStartupConfiguration();
   }
 
   /**
@@ -873,7 +901,7 @@ export class StateService {
       createdAt: now,
       updatedAt: now,
     });
-    this.save();
+    this.saveStartupConfiguration();
   }
 
   private dropEmptyLegacyDefaultProject(): void {
@@ -891,7 +919,7 @@ export class StateService {
       changed = true;
     }
     if (changed) {
-      this.save();
+      this.saveStartupConfiguration();
     }
   }
 
@@ -929,7 +957,7 @@ export class StateService {
         changed = true;
       }
     }
-    if (changed) this.save();
+    if (changed) this.saveStartupConfiguration();
   }
 
   /**
@@ -1004,7 +1032,7 @@ export class StateService {
       if (ensureProjectId(rule)) changed = true;
     }
 
-    if (changed) this.save();
+    if (changed) this.saveStartupConfiguration();
   }
 
   /**
@@ -1029,7 +1057,7 @@ export class StateService {
       project.dockerNetwork = `cds-proj-${project.id}`;
       changed = true;
     }
-    if (changed) this.save();
+    if (changed) this.saveStartupConfiguration();
   }
 
   /**
@@ -1080,7 +1108,7 @@ export class StateService {
         changed = true;
       }
     }
-    if (changed) this.save();
+    if (changed) this.saveStartupConfiguration();
   }
 
   /** Listeners notified after every save() */
@@ -1159,11 +1187,13 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     }
   }
 
-  async flush(): Promise<void> {
+  /** No argument waits for all owners. A project also waits for shared
+   * settings. null is reserved for changes to shared state alone. */
+  async flush(projectId?: string | null): Promise<void> {
     this.flushPendingReleaseLogs();
-    const maybeFlush = (this.backingStore as { flush?: () => Promise<void> }).flush;
+    const maybeFlush = (this.backingStore as { flush?: (projectId?: string | null) => Promise<void> }).flush;
     if (typeof maybeFlush === 'function') {
-      await maybeFlush.call(this.backingStore);
+      await maybeFlush.call(this.backingStore, projectId);
     }
   }
 
@@ -1212,7 +1242,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     // Retry the same identity after a synchronous save failure; RAM alone is never an ACK.
     this.save(HINT_GLOBAL);
     // An unknown/failed ACK prevents startup, so no allocator can use an unconfirmed owner.
-    await this.flush();
+    await this.flush(null);
     return selected;
   }
 
@@ -1225,7 +1255,9 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
       const branch = this.getBranch(target.branchId);
       if (!branch || (branch.projectId || 'default') !== target.projectId || !this.getProject(target.projectId))
           return;
-      const raw = mergeBranchProfiles(this.getBuildProfilesForProject(target.projectId), branch).find(p => p.id === target.serviceId);
+      // Retiring a service changes the runnable plan only. Keep its storage identity auditable.
+      const raw = mergeBranchProfiles(this.getBuildProfilesForProject(target.projectId),
+          branch.retiredExtraCount ? { ...branch, retiredExtraCount: undefined, retiredExtraDigest: undefined } : branch).find(p => p.id === target.serviceId);
       if (!raw || raw.projectId !== target.projectId)
           return;
       const effective = resolveEffectiveProfile(raw, branch);
@@ -1234,7 +1266,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
   assertFreshProfileStorageTarget(target: ProfileStorageTarget): void {
       const branch = this.getBranch(target.branchId);
       // First creation only. Existing, pending, failed or retained runtime identities are not "fresh".
-      if (!branch || branch.services[target.serviceId] || this.state.profileStorageBindings?.[profileStorageTargetKey(target)])
+      if (!branch || retiredExtraIds(branch).includes(target.serviceId) || branch.services[target.serviceId] || this.state.profileStorageBindings?.[profileStorageTargetKey(target)])
           throw new Error('storage_provision_unconfirmed');
   }
   getProfileStorageBirths(target: ProfileStorageTarget): StorageBirth[] {
@@ -1248,6 +1280,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
       return row && structuredClone(row);
   }
   resolvePublishedProfileStorage(entry: Pick<BranchEntry, 'id' | 'projectId'>, profile: BuildProfile): BuildProfile {
+      if (retiredExtraIds(this.getBranch(entry.id)).includes(profile.id)) throw new Error('storage_provision_unconfirmed');
       const target: ProfileStorageTarget = { kind: 'profile', projectId: entry.projectId || 'default', branchId: entry.id, serviceId: profile.id };
       const key = profileStorageTargetKey(target), row = this.getProfileStorageBinding(target);
       if (!row) {
@@ -1279,11 +1312,11 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
       this.profileStorageDrafts.set(key, row);
       try {
           this.save(HINT_GLOBAL);
-          await this.flush();
+          await this.flush(target.projectId);
           fence();
           this.committingProfileStorage.add(key);
           this.save(HINT_GLOBAL);
-          await this.flush();
+          await this.flush(target.projectId);
           fence();
           this.state.profileStorageBindings ??= {};
           this.state.profileStorageBindings[key] = row;
@@ -1298,7 +1331,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
           // Roll back the private/public projection; retain a hold if ACK of compensation is unknown.
           try {
               this.save(HINT_GLOBAL);
-              await this.flush();
+              await this.flush(null);
           }
           catch {
               this.state.profileStoragePublications ??= {};
@@ -1364,7 +1397,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
       if (!allowed || previous.createIssued && !row.createIssued || storageProvisionDigest(unchanged) !== storageProvisionDigest(previous)) throw new Error('storage_provision_unconfirmed');
     }
     this.state.storageBirths ??= {}; this.state.storageBirths[row.name] = row;
-    this.save(HINT_GLOBAL); await this.flush(); assertCurrent();
+    this.save(HINT_GLOBAL); await this.flush(row.binding.projectId); assertCurrent();
     if (this.state.storageBirths[row.name] !== row) throw new Error('storage_provision_unconfirmed');
   }
 
@@ -1383,14 +1416,14 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     if (this.storageProvisionDrafts.has(key) || this.state.storageProvisionPublications?.[key]) throw new Error('storage_provision_unconfirmed');
     this.storageProvisionDrafts.set(key,draft);
     try {
-      this.save(HINT_GLOBAL); await this.flush(); fence();
-      this.committingStorageProvisions.add(key); this.save(HINT_GLOBAL); await this.flush(); fence();
+      this.save(HINT_GLOBAL); await this.flush(service.projectId); fence();
+      this.committingStorageProvisions.add(key); this.save(HINT_GLOBAL); await this.flush(service.projectId); fence();
       this.state.infraServices.push(structuredClone(draft.service));
       for (const row of births) this.state.storageBirths![row!.name] = {...row!,seq:row!.seq+1,stage:'published',updatedAt:new Date().toISOString()};
       this.storageProvisionDrafts.delete(key); this.committingStorageProvisions.delete(key);
     } catch (error) {
       this.storageProvisionDrafts.delete(key); this.committingStorageProvisions.delete(key);
-      try { this.save(HINT_GLOBAL); await this.flush(); }
+      try { this.save(HINT_GLOBAL); await this.flush(null); }
       catch { this.state.storageProvisionPublications ??= {}; this.state.storageProvisionPublications[key] = draft; }
       throw error;
     }
@@ -1636,6 +1669,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     // 没传 / 传空时产生孤儿引用，跟 migrateProjectScoping 一致语义。
     if (!entry.projectId) entry.projectId = this.resolveOrphanFallbackProject()?.id ?? 'default';
     const project = this.getProject(entry.projectId);
+    if (githubExpressLocked(project)) this.assertExpressBranch(entry);
     if (project && !project.mirror && !Object.values(this.state.branches).some(branch => branch.projectId === entry.projectId && branch.branch === entry.branch)) {
       this.releasePreviewAddress(project, entry.branch, entry.id, '重新创建分支前释放遗留地址配置');
     }
@@ -1666,6 +1700,26 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     return this.state.branches[branchId]?.profileOverrides?.[profileId];
   }
 
+  private normalizeLockedDefaults(project: Project): void {
+    if (!githubExpressLocked(project)) return;
+    const profiles = (this.state.buildProfiles || []).filter(p => p.projectId === project.id);
+    project.defaultDeployModes = Object.fromEntries(profiles.map(p => [p.id, 'express']));
+  }
+
+  private assertExpressBranch(branch: Pick<BranchEntry, 'extraProfiles' | 'profileOverrides'>): void {
+    for (const extra of branch.extraProfiles || []) assertExpressDefinition(extra);
+    if (!Object.values(branch.profileOverrides || {}).every(validExpressOverride)) throw new GithubExpressError();
+  }
+
+  private guardExpressProfile(next: BuildProfile, previous?: BuildProfile): BuildProfile {
+    if (previous && githubExpressLocked(this.getProject(previous.projectId))
+      && (next.projectId !== previous.projectId || next.id !== previous.id)) throw new GithubExpressError();
+    if (!githubExpressLocked(this.getProject(next.projectId))) return next;
+    const normalized = expressBaseline(next);
+    assertExpressDefinition(normalized);
+    return normalized;
+  }
+
   /** Simulate every import prefix before publishing the first profile or allocating storage. */
   assertBuildProfileBatchStorageAllowed(incoming: readonly BuildProfile[]): void {
     let rows = [...this.state.buildProfiles];
@@ -1674,7 +1728,8 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
       const index = rows.findIndex(p=>p.id===input.id);
       const candidate = index >= 0 ? {...rows[index],...input} : {...input,
         projectId:input.projectId || this.resolveOrphanFallbackProject()?.id || 'default'};
-      rows = index >= 0 ? rows.map((p,i)=>i===index?candidate:p) : [...rows,candidate];
+      const normalized = this.guardExpressProfile(candidate, rows[index]);
+      rows = index >= 0 ? rows.map((p,i)=>i===index?normalized:p) : [...rows,normalized];
       this.assertProfileStorageDeclarationsPreserved(undefined,rows);
     }
   }
@@ -1683,13 +1738,19 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
   assertProfileStorageDeclarationsPreserved(
     branches: readonly BranchEntry[] = Object.values(this.state.branches || {}),
     profiles: readonly BuildProfile[] = this.state.buildProfiles,
+    effectiveEnv?: ReadonlyMap<string, readonly string[]>,
   ): void {
     for (const branch of branches) {
       const projectId = branch.projectId || 'default';
       const slug = this.getProject(projectId)?.slug;
       assertBranchServiceIsolation(profiles.filter(p => (p.projectId || 'default') === projectId), branch,
         (this.state.infraServices || []).filter(s => !s.projectId || s.projectId === projectId).map(s => s.id),
-        slug ? `-${slug}` : '');
+        slug ? `-${slug}` : '', p => {
+          if (!effectiveEnv) return Object.values(resolveEffectiveProfile(p, branch).env || {});
+          const values = effectiveEnv.get(p.id);
+          if (!values) throw new Error('无法核对服务的运行环境');
+          return values;
+        });
     }
     const targets = new Map<string, ProfileStorageTarget>();
     const add = (t: ProfileStorageTarget) => targets.set(profileStorageTargetKey(t), t);
@@ -1751,6 +1812,8 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
   setBranchProfileOverride(branchId: string, profileId: string, override: BuildProfileOverride): void {
     const branch = this.state.branches[branchId];
     if (!branch) throw new Error(`分支 "${branchId}" 不存在`);
+    if (retiredExtraIds(branch).includes(profileId)) throw new Error('已退役的服务不可修改');
+    if (githubExpressLocked(this.getProject(branch.projectId)) && !validExpressOverride(override)) throw new GithubExpressError();
     const candidate={...branch,profileOverrides:{...branch.profileOverrides,[profileId]:sanitizeProfileOverride(override) ?? {}}};
     this.assertProfileStorageDeclarationsPreserved(Object.values(this.state.branches).map(b=>b===branch?candidate:b));
     if (!branch.profileOverrides) branch.profileOverrides = {};
@@ -1767,6 +1830,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
   clearBranchProfileOverride(branchId: string, profileId: string): void {
     const branch = this.state.branches[branchId];
     if (!branch?.profileOverrides) return;
+    if (retiredExtraIds(branch).includes(profileId)) throw new Error('已退役的服务不可修改');
     const candidate={...branch,profileOverrides:{...branch.profileOverrides}};
     delete candidate.profileOverrides[profileId];
     this.assertProfileStorageDeclarationsPreserved(Object.values(this.state.branches).map(b=>b===branch?candidate:b));
@@ -2097,15 +2161,20 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     // PR_B.1: 兜底到 legacy project 的真实 id（不是硬编码 'default'）。
     if (!profile.projectId) profile.projectId = this.resolveOrphanFallbackProject()?.id ?? 'default';
     if (profile.deployModes) profile.deployModes = normalizeDeployModeImages(profile.deployModes);
+    profile = this.guardExpressProfile(profile);
     this.assertBuildProfileRuntimeBoundary(profile);
     this.assertProfileStorageDeclarationsPreserved(undefined,[...this.state.buildProfiles,profile]);
     this.state.buildProfiles.push(profile);
+    const owner = this.getProject(profile.projectId);
+    if (owner) this.normalizeLockedDefaults(owner);
   }
 
   updateBuildProfile(id: string, updates: Partial<BuildProfile>): void {
     const idx = this.state.buildProfiles.findIndex(p => p.id === id);
     if (idx === -1) throw new Error(`构建配置 "${id}" 不存在`);
     if (updates.deployModes) updates = { ...updates, deployModes: normalizeDeployModeImages(updates.deployModes) };
+    const normalized = this.guardExpressProfile({ ...this.state.buildProfiles[idx], ...updates }, this.state.buildProfiles[idx]);
+    if (githubExpressLocked(this.getProject(normalized.projectId))) updates = { ...updates, activeDeployMode: normalized.activeDeployMode };
     this.assertBuildProfileRuntimeBoundary({ ...this.state.buildProfiles[idx], ...updates });
     this.assertProfileStorageDeclarationsPreserved(undefined,this.state.buildProfiles.map((p,i)=>i===idx?{...p,...updates}:p));
     Object.assign(this.state.buildProfiles[idx], updates);
@@ -2113,7 +2182,10 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
 
   removeBuildProfile(id: string): void {
     this.assertProfileStorageDeclarationsPreserved(undefined,this.state.buildProfiles.filter(p => p.id !== id));
+    const removed = this.state.buildProfiles.find(p => p.id === id);
     this.state.buildProfiles = this.state.buildProfiles.filter(p => p.id !== id);
+    const owner = removed && this.getProject(removed.projectId);
+    if (owner) this.normalizeLockedDefaults(owner);
   }
 
   private assertBuildProfileRuntimeBoundary(profile: BuildProfile): void {
@@ -2612,6 +2684,10 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     if (!project.mirror || !project.identityHistory?.length) {
       project.identityHistory = [identityRecord(project, project.mirror ? 'baseline' : 'created', context)];
     }
+    if (githubExpressLocked(project)) {
+      project = { ...project };
+      this.normalizeLockedDefaults(project);
+    }
     this.state.projects.push(project);
     const granted = this.grantNewProject(project);
     this.save(granted ? [{ kind: 'projects', id: project.id }, ...HINT_GLOBAL] : [{ kind: 'projects', id: project.id }]);
@@ -2670,7 +2746,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
       list.splice(idx, 1);
     }
     this.state.pendingContainerTeardowns = list;
-    this.save();
+    this.save(HINT_GLOBAL);
   }
 
   getContainerTeardownTombstones(): ContainerTeardownTombstone[] {
@@ -2683,7 +2759,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     for (const item of networks) {
       if (!list.some(n => n.name === item.name && n.projectId === item.projectId)) list.push(item);
     }
-    this.save();
+    this.save(HINT_GLOBAL);
   }
 
   getNetworkTeardowns(): Array<{ name: string; projectId: string }> {
@@ -2693,7 +2769,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
   removeNetworkTeardown(name: string, projectId: string): void {
     this.state.pendingNetworkTeardowns = (this.state.pendingNetworkTeardowns || [])
       .filter(n => n.name !== name || n.projectId !== projectId);
-    this.save();
+    this.save(HINT_GLOBAL);
   }
 
   /**
@@ -2717,7 +2793,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
       list.splice(idx, 1);
     }
     this.state.deletedProjectWorktreeBuckets = list;
-    this.save();
+    this.save(HINT_GLOBAL);
   }
 
   getDeletedProjectWorktreeBuckets(): DeletedProjectWorktreeTombstone[] {
@@ -2732,7 +2808,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     if (this.state.deletedProjectWorktreeBuckets.length === 0) {
       delete this.state.deletedProjectWorktreeBuckets;
     }
-    this.save();
+    this.save(HINT_GLOBAL);
   }
 
   /** 共享实例隔离库待清理台账（Codex 第二十五轮 P1）：drop 失败入队，收敛循环重试。 */
@@ -2742,7 +2818,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
       list.push(item);
     }
     this.state.pendingReplicaDbDrops = list;
-    this.save();
+    this.save(HINT_GLOBAL);
   }
 
   getPendingReplicaDbDrops(): Array<{ snapshot: ReplicaDbSnapshot; projectId: string; requestedAt: string }> {
@@ -2754,14 +2830,14 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     if (!list?.length) return;
     this.state.pendingReplicaDbDrops = list.filter((x) => !(x.snapshot.dbName === dbName && x.snapshot.infraContainer === infraContainer));
     if (this.state.pendingReplicaDbDrops.length === 0) delete this.state.pendingReplicaDbDrops;
-    this.save();
+    this.save(HINT_GLOBAL);
   }
 
   removeContainerTeardownTombstone(containerName: string): void {
     const list = this.state.pendingContainerTeardowns;
     if (!list?.length) return;
     this.state.pendingContainerTeardowns = list.filter((t) => t.containerName !== containerName);
-    this.save();
+    this.save(HINT_GLOBAL);
   }
 
   /**
@@ -2884,6 +2960,8 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
         [...current, ...previous.filter(p => !current.some(c => c.id === p.id))];
       this.state.projects = restore(this.state.projects || [], [snapshot.project]);
       this.state.buildProfiles = restore(this.state.buildProfiles || [], snapshot.buildProfiles);
+      const restoredOwner = this.getProject(snapshot.project.id);
+      if (restoredOwner) this.normalizeLockedDefaults(restoredOwner);
       this.state.infraServices = restore(this.state.infraServices || [], snapshot.infraServices);
       this.state.routingRules = restore(this.state.routingRules || [], snapshot.routingRules);
       this.state.dbLedger = restore(this.state.dbLedger || [], snapshot.dbLedger);
@@ -3028,6 +3106,9 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
       ...updates,
       updatedAt: new Date().toISOString(),
     };
+    if (githubExpressLocked(current) && (!githubExpressLocked(next) || next.deliveryMode === 'managed'
+      || next.gitRepoUrl !== current.gitRepoUrl || (Object.hasOwn(updates, 'defaultDeployModes')
+        && !validExpressDefaults(this.getBuildProfilesForProject(id), next.defaultDeployModes)))) throw new GithubExpressError();
     if (identityChanged(current, next)) {
       const history = current.identityHistory?.length ? current.identityHistory : [
         identityRecord(current, 'baseline', { actor: 'system:history-baseline' }),
@@ -3925,7 +4006,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
   addPrincipal(entry: Principal): void {
     if (!this.state.principals) this.state.principals = [];
     this.state.principals.push(entry);
-    this.save();
+    this.save(HINT_GLOBAL);
   }
 
   /** 停用一个主体：它名下所有凭证立刻不可用，但记录保留（审计）。 */
@@ -3940,7 +4021,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
       delete entry.disabledAt;
       delete entry.disabledBy;
     }
-    this.save();
+    this.save(HINT_GLOBAL);
     return true;
   }
 
@@ -3948,7 +4029,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     const entry = (this.state.principals || []).find((p) => p.id === id);
     if (!entry) return;
     entry.lastSeenAt = new Date().toISOString();
-    try { this.save(); } catch { /* best-effort */ }
+    try { this.save(HINT_GLOBAL); } catch { /* best-effort */ }
   }
 
   getUserCredentials(): UserCredential[] {
@@ -3958,7 +4039,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
   addUserCredential(entry: UserCredential): void {
     if (!this.state.userCredentials) this.state.userCredentials = [];
     this.state.userCredentials.push(entry);
-    this.save();
+    this.save(HINT_GLOBAL);
   }
 
   /**
@@ -3989,7 +4070,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     if (!entry) return;
     entry.lastUsedAt = new Date().toISOString();
     if (newExpiresAt) entry.expiresAt = newExpiresAt;
-    try { this.save(); } catch { /* best-effort */ }
+    try { this.save(HINT_GLOBAL); } catch { /* best-effort */ }
   }
 
   /** 记一次签发（签发留痕：留痕是这套设计唯一的安全收益，看不见就等于没留）。 */
@@ -3998,7 +4079,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     if (!entry) return;
     entry.issuedCount = (entry.issuedCount || 0) + 1;
     entry.lastIssuedAt = new Date().toISOString();
-    try { this.save(); } catch { /* best-effort */ }
+    try { this.save(HINT_GLOBAL); } catch { /* best-effort */ }
   }
 
   revokeUserCredential(id: string, actor?: string): boolean {
@@ -4007,7 +4088,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     if (!entry.revokedAt) {
       entry.revokedAt = new Date().toISOString();
       if (actor) entry.revokedBy = actor;
-      this.save();
+      this.save(HINT_GLOBAL);
     }
     return true;
   }
@@ -4024,7 +4105,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     );
     if (existing) return;
     this.state.projectGrants.push(entry);
-    this.save();
+    this.save(HINT_GLOBAL);
   }
 
   revokeProjectGrant(id: string, actor?: string): boolean {
@@ -4033,7 +4114,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     if (!entry.revokedAt) {
       entry.revokedAt = new Date().toISOString();
       if (actor) entry.revokedBy = actor;
-      this.save();
+      this.save(HINT_GLOBAL);
     }
     return true;
   }
@@ -4065,7 +4146,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     if (!project.agentKeys) project.agentKeys = [];
     project.agentKeys.push(entry);
     project.updatedAt = new Date().toISOString();
-    this.save();
+    this.save([{ kind: 'projects', id: projectId }]);
   }
 
   /** List all AgentKey entries for a project (revoked entries included for audit). */
@@ -4087,7 +4168,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     if (!entry.revokedAt) {
       entry.revokedAt = new Date().toISOString();
       project.updatedAt = new Date().toISOString();
-      this.save();
+      this.save([{ kind: 'projects', id: projectId }]);
     }
     return true;
   }
@@ -4217,14 +4298,14 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
       selfService: Boolean(r.selfService || r.loopback || r.expectedAccountId),
     }));
     this.state.identityConnections = [...history, ...current, item];
-    this.save();
+    this.save(HINT_GLOBAL);
   }
 
   updateIdentityConnection(id: string, updates: Partial<IdentityConnection>): void {
     const item = this.getIdentityConnections().find(r => r.id === id);
     if (!item) throw new Error('接入申请不存在');
     Object.assign(item, updates);
-    this.save();
+    this.save(HINT_GLOBAL);
   }
 
   addAccessRequest(item: AccessRequest): void {
@@ -4312,7 +4393,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
   addGlobalAgentKey(entry: GlobalAgentKey): void {
     if (!this.state.globalAgentKeys) this.state.globalAgentKeys = [];
     this.state.globalAgentKeys.push(entry);
-    this.save();
+    this.save(HINT_GLOBAL);
   }
 
   /** List all GlobalAgentKey entries (revoked entries included for audit). */
@@ -4331,7 +4412,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     if (!entry) return false;
     if (!entry.revokedAt) {
       entry.revokedAt = new Date().toISOString();
-      this.save();
+      this.save(HINT_GLOBAL);
     }
     return true;
   }
@@ -4599,9 +4680,10 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
   getBuildProfilesForProject(projectId: string): BuildProfile[] {
     const project = this.getProject(projectId);
     if (project?.deliveryMode === 'managed') return project.managedProfiles || [];
-    return (this.state.buildProfiles || []).filter(
+    const profiles = (this.state.buildProfiles || []).filter(
       (p) => (p.projectId || 'default') === projectId,
     );
+    return githubExpressLocked(project) ? profiles.map(expressBaseline) : profiles;
   }
 
   /** Preview the same upserts and orphan fallback as import, without publishing metadata. */
@@ -4611,7 +4693,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
       const existing = profiles.get(profile.id);
       const next = {...existing, ...structuredClone(profile)} as BuildProfile;
       if (!existing && !next.projectId) next.projectId = this.resolveOrphanFallbackProject()?.id ?? 'default';
-      profiles.set(profile.id, next);
+      profiles.set(profile.id, githubExpressLocked(this.getProject(next.projectId)) ? expressBaseline(next) : next);
     }
     return [...profiles.values()];
   }
@@ -4642,14 +4724,22 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
       projectId: branch.projectId, profiles: this.getBuildProfilesForProject(branch.projectId),
       extraProfiles: branch.extraProfiles || [], overrides: branch.profileOverrides || {},
       excluded: branch.excludedProjectProfileIds || [],
+      retired: retiredExtraIds(branch), retiredAt: branch.retiredExtraProfilesAt,
+      archive: branch.archive, snapshot: branch.retirementSnapshotDigest,
+      retiredPending: branch.retirementNeedsDeploy, accessed: branch.lastAccessedAt,
+      branch: [branch.id, branch.branch, branch.createdAt],
+      services: Object.entries(branch.services || {}).map(([id, s]) => [id, s.containerId, s.containerName, s.status]),
+      operations: [branch.lastDeploymentRunId, branch.lastDeployStartedAt],
     });
   }
 
   /** One atomic branch-only change; no deployment, container or volume operation. */
   setBranchServiceIsolation(branchId: string, input: {
     expectedRevision: string; excludedProjectProfileIds: string[];
+    retireExtraProfileIds?: string[];
+    retirementSnapshotId?: string;
     dependsOnOverrides?: Record<string, string[] | null>;
-  }): BranchEntry {
+  }, runtimeEnv: { jwtIssuer: string; previewHost?: string } = { jwtIssuer: 'cds' }): BranchEntry {
     const branch = this.getBranch(branchId);
     if (!branch) throw new Error('分支不存在');
     if (input.expectedRevision !== this.getBranchServiceIsolationRevision(branch)) throw new Error('分支配置已变化，请重新读取');
@@ -4661,12 +4751,55 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
       || input.excludedProjectProfileIds.some(id => !isValidExtraProfileId(id))) throw new Error('排除清单必须是服务标识数组');
     const candidate = structuredClone(branch);
     candidate.excludedProjectProfileIds = [...input.excludedProjectProfileIds];
+    const retire = input.retireExtraProfileIds;
+    if (input.retirementSnapshotId !== undefined && !retire) throw new Error('只能为退役操作保留配置快照');
+    if (retire !== undefined) {
+      if (!Array.isArray(retire) || !retire.length || retire.some(id => !isValidExtraProfileId(id))
+        || retire.length > (branch.extraProfiles?.length || 0)) throw new Error('请指定要退役的分支额外服务');
+      if (branch.executorId || branch.mirror || branch.buildQueue || branch.maintenanceDeferredDeploy
+        || branch.pinnedByUser || branch.pinnedCommit || branch.isColorMarked || branch.userPin || branch.colorMarkPin
+        || branch.configPinReview || branch.isFavorite || branch.customDomains?.length
+        || [branch.id, branch.branch].includes(this.getDefaultBranchFor(branch.projectId) || '')
+        || /^(?:main|master)$/i.test(branch.branch) || Object.keys(branch.replicaSets || {}).length
+        || branch.replicaPlans?.length || Object.values(branch.services || {}).some(s => s.pendingRuntime)) {
+        throw new Error('仅支持已停用、无保护和在途操作的本机普通预览');
+      }
+      if (input.retirementSnapshotId !== undefined || branch.archive || branch.retirementSnapshotDigest) {
+        const snapshot = typeof input.retirementSnapshotId === 'string' && this.getConfigSnapshot(input.retirementSnapshotId);
+        // Moving retired declarations to the tail changes order, never their content.
+        // A later operation may use a fresh proof without unpinning the original backup.
+        const contents = (rows: BuildProfile[] = []) => storageProvisionDigest(
+          branch.retirementSnapshotDigest ? rows.map(p => storageProvisionDigest(p)).sort() : rows);
+        if (!snapshot || snapshot.projectId !== branch.projectId || snapshot.trigger !== 'manual'
+          || contents(snapshot.payload.branchConfigs?.[branch.id]?.extraProfiles) !== contents(branch.extraProfiles)
+          || (branch.retirementSnapshotDigest && !this.getConfigSnapshots(branch.projectId)
+            .some(s => s.trigger === 'manual' && storageProvisionDigest(s.id) === branch.retirementSnapshotDigest))) {
+          throw new Error('请提供包含本分支当前额外服务的项目手动快照');
+        }
+        const pins = this.retirementSnapshotDigests();
+        candidate.retirementSnapshotDigest ??= storageProvisionDigest(snapshot.id);
+        pins.add(candidate.retirementSnapshotDigest);
+        if (pins.size >= StateService.CONFIG_SNAPSHOT_LIMIT) throw new Error('请至少保留一个普通快照位置');
+      }
+      const extra = branch.extraProfiles || [];
+      const previous = retiredExtraIds(branch);
+      const selected = new Set([...previous, ...retire]);
+      if (selected.size !== previous.length + retire.length
+        || retire.some(id => !extra.some(p => p.id === id))) throw new Error('退役标识须为尚未退役的额外服务且不能重复');
+      const keep = extra.filter(p => selected.has(p.id));
+      candidate.extraProfiles = [...extra.filter(p => !selected.has(p.id)), ...keep];
+      candidate.retiredExtraCount = keep.length;
+      candidate.retiredExtraDigest = retirementDigest(keep.map(p => p.id));
+      candidate.retiredExtraProfilesAt = new Date().toISOString();
+      candidate.retirementNeedsDeploy = true;
+    }
     const changes = input.dependsOnOverrides || {};
     if (typeof changes !== 'object' || Array.isArray(changes)) throw new Error('依赖覆盖必须是对象');
     const available = new Set(mergeBranchProfiles(this.getBuildProfilesForProject(branch.projectId),
       { ...branch, excludedProjectProfileIds: [] }).map(p => p.id));
     for (const [id, deps] of Object.entries(changes)) {
       if (!available.has(id) || !isValidExtraProfileId(id) || candidate.excludedProjectProfileIds.includes(id)
+        || retiredExtraIds(candidate).includes(id)
         || (deps !== null && (!Array.isArray(deps) || new Set(deps).size !== deps.length || deps.some(d => !isValidExtraProfileId(d))))) {
         throw new Error('依赖覆盖包含非法服务或依赖');
       }
@@ -4679,10 +4812,28 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     for (const id of candidate.excludedProjectProfileIds) {
       if (branch.services?.[id] || branch.replicaSets?.[id]) throw new Error('被排除服务仍有容器或复制集记录，请先对账');
     }
-    this.assertProfileStorageDeclarationsPreserved([candidate]);
+    // Resolve once under the same operation lease, immediately before committing
+    // the draft. Never return merged variables, template names or credentials.
+    let effective: Map<string, string[]> | undefined;
+    if (retire) {
+      try {
+        const result = resolveBranchEnvLayers(this, candidate, runtimeEnv);
+        if (result.profiles.some(r => r.envError != null)) throw new Error('unresolved');
+        effective = new Map(result.profiles.map(r => [r.baseline.id, r.provenance.map(v => v.value)]));
+      } catch { throw new Error('无法核对运行环境，请先检查配置及所需的基础设施'); }
+    }
+    this.assertProfileStorageDeclarationsPreserved([candidate], undefined, effective);
     if (candidate.excludedProjectProfileIds.length) branch.excludedProjectProfileIds = candidate.excludedProjectProfileIds;
     else delete branch.excludedProjectProfileIds;
     if (Object.keys(changes).length) branch.profileOverrides = candidate.profileOverrides;
+    if (retire) {
+      branch.extraProfiles = candidate.extraProfiles;
+      branch.retiredExtraCount = candidate.retiredExtraCount;
+      branch.retiredExtraDigest = candidate.retiredExtraDigest;
+      branch.retiredExtraProfilesAt = candidate.retiredExtraProfilesAt;
+      if (candidate.retirementSnapshotDigest) branch.retirementSnapshotDigest = candidate.retirementSnapshotDigest;
+      branch.retirementNeedsDeploy = true;
+    }
     try { this.save([{ kind: 'branches', id: branch.id }]); }
     catch { throw new Error('service_isolation_save_unconfirmed'); }
     return branch;
@@ -4698,6 +4849,13 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     const sanitized = (extraProfiles || []).filter(
       (p) => p && isValidExtraProfileId(p.id),
     );
+    if (githubExpressLocked(this.getProject(branch.projectId))) {
+      for (const extra of sanitized) assertExpressDefinition(extra);
+    }
+    const retired = new Set(retiredExtraIds(branch));
+    const retained = branch.extraProfiles?.filter(p => retired.has(p.id)) || [];
+    if (sanitized.some(p => retired.has(p.id))) throw new Error('已退役的标识不可复用');
+    sanitized.push(...retained);
     this.assertProfileStorageDeclarationsPreserved([{...branch,extraProfiles:sanitized}]);
     if (sanitized.length === 0) {
       delete branch.extraProfiles;
@@ -5032,7 +5190,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
       const compacted = this.compactEnvChangeLog('_global', globalLog);
       if (compacted !== globalLog) { this.state.globalEnvironmentChangeLog = compacted; changed = true; }
     }
-    if (changed) this.save();
+    if (changed) this.saveStartupConfiguration();
   }
 
   recordEnvironmentAuditEffect(run: DeploymentRun): void {
@@ -5827,7 +5985,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     list.push(delivery);
     this.state.githubWebhookDeliveries = pruneWebhookDeliveries(list);
     try {
-      this.save([{ kind: 'webhookDeliveries' }]);
+      this.save([{ kind: 'webhookDeliveries', id: delivery.id }]);
     } catch (err) {
       // 写盘失败不影响 webhook 主链路 - 顶多丢这条日志
       console.warn('[state] recordGithubWebhookDelivery save failed:', (err as Error).message);
@@ -6547,6 +6705,14 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
   /** 保留最近多少条配置快照。越多越占 state.json，30 够常规回滚用。 */
   static readonly CONFIG_SNAPSHOT_LIMIT = 30;
 
+  private retirementSnapshotDigests(): Set<string> {
+    return new Set(Object.values(this.state.branches || {}).flatMap(b => b.retirementSnapshotDigest ? [b.retirementSnapshotDigest] : []));
+  }
+
+  isRetirementSnapshot(id: string): boolean {
+    return this.retirementSnapshotDigests().has(storageProvisionDigest(id));
+  }
+
   getConfigSnapshots(projectId?: string | null): ConfigSnapshot[] {
     const all = this.state.configSnapshots || [];
     if (projectId === undefined) return all.slice();
@@ -6613,7 +6779,9 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     this.state.configSnapshots.push(snapshot);
     // LRU 淘汰
     if (this.state.configSnapshots.length > StateService.CONFIG_SNAPSHOT_LIMIT) {
-      this.state.configSnapshots = this.state.configSnapshots.slice(-StateService.CONFIG_SNAPSHOT_LIMIT);
+      const pins = this.retirementSnapshotDigests();
+      const ordinary = this.state.configSnapshots.findIndex(s => !pins.has(storageProvisionDigest(s.id)));
+      if (ordinary >= 0) this.state.configSnapshots.splice(ordinary, 1);
     }
     this.save();
     return snapshot;
@@ -6627,12 +6795,23 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
    * This is a pure preflight before even the pre-rollback backup snapshot.
    */
   private assertStorageSnapshotRollbackAllowed(target: ConfigSnapshot): void {
+    for (const p of target.payload.buildProfiles) this.guardExpressProfile(p, this.getBuildProfile(p.id));
+    for (const [id, snap] of Object.entries(target.payload.branchConfigs || {})) {
+      const b = this.getBranch(id);
+      if (b && (!target.projectId || b.projectId === target.projectId) && githubExpressLocked(this.getProject(b.projectId))) {
+        this.assertExpressBranch(snap);
+      }
+    }
     // A global snapshot cannot silently reinstate a deliberately omitted legacy service.
     for (const branch of Object.values(this.state.branches)) {
       if (target.projectId && branch.projectId !== target.projectId) continue;
       const before = branch.excludedProjectProfileIds || [];
       const after = target.payload.branchConfigs?.[branch.id]?.excludedProjectProfileIds || [];
-      if (before.length || after.length) {
+      const retired = retiredExtraIds(branch);
+      if (retired.length && !(Date.parse(target.createdAt) > Date.parse(branch.retiredExtraProfilesAt || ''))) {
+        throw new Error('快照与当前退役清单不一致，请使用当前项目配置重新部署');
+      }
+      if (before.length || after.length || retired.length) {
         const snap = target.payload.branchConfigs?.[branch.id];
         if (JSON.stringify(before) !== JSON.stringify(after)
           || JSON.stringify(branch.profileOverrides || {}) !== JSON.stringify(snap?.profileOverrides || {})
@@ -6751,7 +6930,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
   }
 
   deleteConfigSnapshot(id: string): boolean {
-    if (!this.state.configSnapshots) return false;
+    if (!this.state.configSnapshots || this.isRetirementSnapshot(id)) return false;
     const before = this.state.configSnapshots.length;
     this.state.configSnapshots = this.state.configSnapshots.filter(s => s.id !== id);
     const changed = this.state.configSnapshots.length !== before;
@@ -6930,6 +7109,14 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     } catch {
       return undefined;
     }
+  }
+
+  /** 回填只读权威正文。对象读取失败不能用过期缓存代替，也不创建或刷新缓存。 */
+  async readReportForVideoBackfill(meta: AcceptanceReportMeta, signal: AbortSignal): Promise<string | undefined> {
+    if (meta.storage === 'object' || meta.objectKey) {
+      return meta.objectKey ? (await this.reportObjects.get(meta.objectKey, signal)) ?? undefined : undefined;
+    }
+    return fs.promises.readFile(this.reportFilePath(meta), { encoding: 'utf8', signal });
   }
 
   /**
@@ -7160,7 +7347,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
      */
     createdAt?: string;
   }): AcceptanceReportMeta {
-    const meta = this.buildAcceptanceReportMeta(input);
+    const meta = this.buildAcceptanceReportMeta(input, reportHasVideo(input.content, input.format));
     fs.mkdirSync(this.getReportsBase(), { recursive: true });
     fs.writeFileSync(this.reportFilePath(meta), input.content, 'utf-8');
     // 同步路径只剩首启种子数据在用（对象存储是异步的，塞不进同步签名）。
@@ -7172,6 +7359,17 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     return meta;
   }
 
+  /** 识别结果独立于正文是否成功归档。null 表示识别失败，不能写成 false。 */
+  private async videoForReportWrite(content: string, format: 'html' | 'md'): Promise<boolean | null> {
+    try {
+      return await reportHasVideoAsync(content, format);
+    } catch {
+      this.lastVideoDetectionFailure = Date.now();
+      console.warn('[reports] 视频识别失败，标记留空。请检查解析线程并在恢复后重新统计缺失标记。');
+      return null;
+    }
+  }
+
   /**
    * Async variant of createAcceptanceReport — HTTP 请求路径必须用这个
    * （报告 HTML 可达 MB 级，同步写会阻塞单进程服务器）。
@@ -7179,7 +7377,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
   async createAcceptanceReportAsync(
     input: Parameters<StateService['createAcceptanceReport']>[0],
   ): Promise<AcceptanceReportMeta> {
-    const meta = this.buildAcceptanceReportMeta(input);
+    const meta = this.buildAcceptanceReportMeta(input, await this.videoForReportWrite(input.content, input.format));
     // 顺序是有讲究的：先把正文写进对象存储，成功了才落元数据。
     // 反过来（先落元数据后传正文）一旦上传失败，就又造出一条点不开的幽灵记录——
     // 正是这次要根除的形状。上传抛错就整个归档失败，让调用方知道没存上。
@@ -7241,6 +7439,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
   /** create 的元数据构建（sync/async 变体共享，无 IO）。 */
   private buildAcceptanceReportMeta(
     input: Parameters<StateService['createAcceptanceReport']>[0],
+    hasVideo: boolean | null,
   ): AcceptanceReportMeta {
     if (!this.state.acceptanceReports) this.state.acceptanceReports = [];
     const now = new Date().toISOString();
@@ -7262,6 +7461,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
       branchId: input.branchId ?? null,
       folderId,
       sizeBytes: Buffer.byteLength(input.content, 'utf8'),
+      ...(hasVideo === null ? {} : { hasVideo }),
       verdict: input.verdict ?? null,
       tier: input.tier ?? null,
       defectCounts: input.defectCounts ?? null,
@@ -7310,6 +7510,11 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     const meta = this.getAcceptanceReport(id);
     if (!meta) return null;
     const previousPath = this.reportFilePath(meta);
+    let hasVideo: boolean | null | undefined;
+    if (updates.content !== undefined || (updates.format !== undefined && updates.format !== meta.format)) {
+      const source = updates.content ?? this.readAcceptanceReportContent(id);
+      hasVideo = source === undefined ? null : reportHasVideo(source, updates.format ?? meta.format);
+    }
     if (typeof updates.title === 'string') meta.title = updates.title;
     let formatChanged = false;
     if (updates.format !== undefined && updates.format !== meta.format) {
@@ -7338,7 +7543,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
         fs.renameSync(previousPath, nextPath);
       }
     }
-    this.applyAcceptanceReportFieldUpdates(meta, updates);
+    this.applyAcceptanceReportFieldUpdates(meta, updates, hasVideo);
     this.save(HINT_GLOBAL);
     return meta;
   }
@@ -7351,29 +7556,51 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     id: string,
     updates: Parameters<StateService['updateAcceptanceReport']>[1],
   ): Promise<AcceptanceReportMeta | null> {
-    const meta = this.getAcceptanceReport(id);
-    if (!meta) return null;
-    const previousPath = this.reportFilePath(meta);
-    /*
-     * meta 就是 state 里那个**活对象**。下面任何一步抛出，路由会回 500 且不 save()，
-     * 但内存里的它已经被改过了：同一个进程里后续的列表与详情会读到那个被拒绝的标题；
-     * 格式更糟，reportFilePath 跟着扩展名走，本地缓存会去找另一个扩展名的文件、
-     * 或者拿旧对象配上新 MIME 端出去（Codex review 抓到）。
-     * 所以先拍一张快照，IO 段失败就整组回滚，让内存回到这次 PATCH 之前。
-     */
-    const before = {
-      title: meta.title, format: meta.format,
-      objectKey: meta.objectKey, storage: meta.storage, sizeBytes: meta.sizeBytes,
-    };
+    // 同一报告从取当前格式到保存标记都要按序执行。后续请求只等待完成，不继承前次错误。
+    const previous = this.reportWrites.get(id);
+    let release!: () => void;
+    const pending = new Promise<void>(resolve => { release = resolve; });
+    this.reportWrites.set(id, pending);
     try {
-      await this.rewriteAcceptanceReportPayloadAsync(meta, updates, previousPath);
-    } catch (err) {
-      Object.assign(meta, before);
-      throw err;
+      if (previous) await previous;
+      const meta = this.getAcceptanceReport(id);
+      if (!meta) return null;
+      const previousPath = this.reportFilePath(meta);
+      let hasVideo: boolean | null | undefined;
+      // 同一段代码在 HTML 中是播放器，在 Markdown 代码围栏里则只是示例。
+      if (updates.content !== undefined || (updates.format !== undefined && updates.format !== meta.format)) {
+        // 仅改格式时，补读正文只用于识别视频，读取失败不应阻止保存格式。
+        const source = updates.content ?? await this.readAcceptanceReportContentAsync(id).catch(() => {
+          this.lastVideoDetectionFailure = Date.now();
+          console.warn('[reports] 切换格式时未能读取正文，视频标记留空。请检查对象存储并在恢复后重新统计缺失标记。');
+          return undefined;
+        });
+        hasVideo = source === undefined ? null : await this.videoForReportWrite(source, updates.format ?? meta.format);
+      }
+      /*
+       * meta 就是 state 里那个**活对象**。下面任何一步抛出，路由会回 500 且不 save()，
+       * 但内存里的它已经被改过了：同一个进程里后续的列表与详情会读到那个被拒绝的标题；
+       * 格式更糟，reportFilePath 跟着扩展名走，本地缓存会去找另一个扩展名的文件、
+       * 或者拿旧对象配上新 MIME 端出去（Codex review 抓到）。
+       * 所以先拍一张快照，IO 段失败就整组回滚，让内存回到这次 PATCH 之前。
+       */
+      const before = {
+        title: meta.title, format: meta.format,
+        objectKey: meta.objectKey, storage: meta.storage, sizeBytes: meta.sizeBytes,
+      };
+      try {
+        await this.rewriteAcceptanceReportPayloadAsync(meta, updates, previousPath);
+      } catch (err) {
+        Object.assign(meta, before);
+        throw err;
+      }
+      this.applyAcceptanceReportFieldUpdates(meta, updates, hasVideo);
+      this.save(HINT_GLOBAL);
+      return meta;
+    } finally {
+      release();
+      if (this.reportWrites.get(id) === pending) this.reportWrites.delete(id);
     }
-    this.applyAcceptanceReportFieldUpdates(meta, updates);
-    this.save(HINT_GLOBAL);
-    return meta;
   }
 
   /** 异步更新的 IO 段：改标题/格式、重写正文、清理旧对象与旧缓存。抛出即由调用方回滚。 */
@@ -7431,7 +7658,10 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
   private applyAcceptanceReportFieldUpdates(
     meta: AcceptanceReportMeta,
     updates: Parameters<StateService['updateAcceptanceReport']>[1],
+    hasVideo: boolean | null | undefined,
   ): void {
+    if (hasVideo === null) delete meta.hasVideo;
+    else if (hasVideo !== undefined) meta.hasVideo = hasVideo;
     if (updates.classification !== undefined) meta.classification = updates.classification;
     if (updates.monitorEvent !== undefined) meta.monitorEvent = updates.monitorEvent;
     if (updates.verdict !== undefined) meta.verdict = updates.verdict;

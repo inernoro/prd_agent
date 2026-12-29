@@ -1,14 +1,11 @@
 .context-ask-viewport { flex:1; display:flex; flex-direction:column; min-height:0; min-width:0; container:ask / size; }
 .context-ask-input { flex: none; position:relative; padding: 10px 14px max(12px, env(safe-area-inset-bottom)); color:var(--text-primary); }
-.context-ask-viewport > .context-ask-input {
-  padding-left:max(var(--ask-inset,14px),var(--ask-preview-left,0px));
-  padding-right:max(var(--ask-inset,14px),var(--ask-preview-right,0px));
-  padding-bottom:max(12px,env(safe-area-inset-bottom),var(--ask-preview-bottom,0px));
-}
 .context-ask-row,.context-ask-tools,.context-ask-hint,.context-skills label { display:flex; align-items:center; gap:8px; }
 .context-ask-tools { gap:4px; margin-bottom:7px; }
 .context-ask-tools button,.context-ask-row button { display:inline-flex; flex:none; align-items:center; justify-content:center; gap:5px; font-size:12px; font-weight:500; padding:5px 8px; border-radius:var(--radius-control); min-height:30px; cursor:pointer; color:var(--text-secondary); }
 .context-ask-tools button:first-child { min-width:0; flex:0 1 auto; }
+.context-ask-tools button[data-selected] { color:var(--text-primary); background:var(--bg-tertiary); }
+.context-ask-tools button[data-selected] svg { color:var(--accent-primary); flex:none; }
 .context-ask-tools button span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .context-ask-tools button:hover,.context-ask-tools button[aria-pressed=true],.context-ask-tools button[aria-expanded=true],.context-skill-results button:hover { color:var(--text-primary); background:var(--bg-tertiary); }
 .context-skills button[aria-pressed=true] { font-weight:600; }
@@ -16,7 +13,7 @@
 .context-ask-row { position:relative; --ask-button:36px; min-width:0; }
 .context-ask-row[data-wide] { --ask-button:84px; }
 .context-ask-row textarea,.context-skills label { font:inherit; font-size:14px; border-radius:var(--radius-control); border:1px solid transparent; padding:9px 11px; background:var(--nested-block-bg); color:var(--text-primary); min-width:0; flex:1; min-height:44px; box-sizing:border-box; resize:none; line-height:1.5; outline:none; }
-.context-ask-row textarea:focus,.context-skills label:focus-within { border-color:var(--border-focus); }
+.context-ask-row textarea:focus,.context-skills label:focus-within { border-color:var(--border-strong); background:var(--panel-solid); }
 .context-ask-row textarea {
   field-sizing:content; width:100%; min-height:46px; max-height:112px; padding:11px calc(var(--ask-button) + 17px) 11px 12px;
   line-height:22px; scrollbar-width:thin; overflow-y:auto; border-radius:var(--radius-panel);
@@ -29,7 +26,7 @@
 .context-ask-row button span:not(.sr-only) { text-overflow:ellipsis; overflow:hidden; white-space:nowrap; }
 .context-ask-row button:disabled { color:var(--text-secondary); background:var(--bg-tertiary); }
 .context-ask-row button:not(:disabled):hover { filter:brightness(1.08); }
-.context-ask-row button:focus-visible { outline:2px solid var(--accent-primary); outline-offset:1px; }
+.context-ask-row button:focus-visible { outline:2px solid var(--accent-primary); outline-offset: -2px; }
 .context-ask-input button:disabled { opacity:.55; cursor:default; }
 .context-ask-hint { justify-content:space-between; flex:none; margin-top:6px; min-height:17px; line-height:17px; font-size:12px; color:var(--text-muted); }
 .context-ask-hint span { min-width:0; overflow-wrap:anywhere; }
@@ -55,7 +52,7 @@
   .reader-ask-paper button[aria-haspopup="menu"] { min-width:44px; min-height:44px; }
   /* 图标底保持 36，触控范围在输入框内扩展至 44。 */
   .context-ask-row button::before { content:""; position:absolute; inset:-4px; }
-  .context-ask-row textarea,.context-skills input { font-size:16px; } .context-ask-input { --ask-inset:10px; } }
+  .context-ask-row textarea,.context-skills input { font-size:16px; } .context-ask-viewport > .context-ask-input { padding-inline:10px; } }
 @container ask (height < 440px) {
   .context-ask-row textarea { max-height:68px; }
   .context-skills { padding-block:6px; max-height:min(240px, calc(100cqh - 135px)); }
@@ -65,6 +62,13 @@
 }
 @container ask (height < 380px) {
   .context-skill-results { max-height:var(--skill-row); }
+}
+/* 键盘把对话压到不足一屏时，候选借用工具栏的位置，保留一条完整结果和原来的输入落点。 */
+@container ask (height < 325px) {
+  .context-ask-input:has(.context-skills) > .context-ask-tools { visibility:hidden; }
+  .context-skills { bottom:calc(100% - 44px); padding-block:4px; max-height:none; }
+  .context-skills .context-ask-tools { margin-bottom:2px; }
+  .context-skill-results { margin:3px 0 0; }
 }
 
 /* 两个阅读器共用纸面层级。纸面比输入框暗一档，保留宿主文档和网页的底色。 */

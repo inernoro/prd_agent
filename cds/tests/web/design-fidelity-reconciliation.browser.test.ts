@@ -1,4 +1,6 @@
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
+import { promisify } from 'node:util';
+const execFileAsync = promisify(execFile);
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -25,6 +27,8 @@ import {
 import { projectKeyAllowsRequest } from '../../src/server.js';
 import { designContentDigest, inspectDesignPublication } from '../../src/shared/design-publication-rules.mjs';
 import { normalizedDesignPath } from '../../src/routes/design-workspace.js';
+import { concreteVisualEvidence, designVisualStandard, type DesignVisualCheckId } from '../../src/shared/design-visual.js';
+import http from 'node:http';
 
 const tmpDirs: string[] = [];
 afterEach(async () => {
@@ -829,7 +833,11 @@ describe('草稿到正式稿全链路保真闭环（Phase 1-3）', () => {
     const driftedHtml = dualThemeLight
       .replace('<a href="#/12">防中断检查</a>', '')
       .replace('<a href="#/14">提醒与控制台</a>', '')
-      .replace('<h1>概览</h1>', '<h1>概览</h1><button type="button">未样式化原生按钮</button>')
+      .replace('<h1>概览</h1>', `<h1>概览</h1>
+        <button type="button">未样式化原生按钮</button>
+        <button type="button" style="color-scheme:dark" disabled>深色原生按钮</button>
+        <button type="button" style="background:ButtonFace;border:0;border-radius:8px">已定制的灰色按钮</button>
+        <button type="button" hidden>隐藏按钮</button>`)
       .replace('<div class="bar"></div>'.repeat(24), '<div class="bar" style="width:55px"></div>'.repeat(12));
     await fs.writeFile(path.join(driftedDir, 'design.json'), JSON.stringify(manifest), 'utf8');
     await fs.writeFile(path.join(driftedDir, 'dist', 'index.html'), driftedHtml, 'utf8');
@@ -849,6 +857,8 @@ describe('草稿到正式稿全链路保真闭环（Phase 1-3）', () => {
     const driftIds = driftedReceipt.unexplainedDrifts.map((d: { id: string }) => d.id);
     expect(driftIds).toContain('nav-items-missing');
     expect(driftIds).toContain('layout-unstyled-controls');
+    expect(driftedReceipt.unexplainedDrifts.find((d: { id: string }) => d.id === 'layout-unstyled-controls').actual)
+      .toBe('2 个原生灰底按钮');
     expect(driftIds).toContain('layout-chart-density-drift');
 
     // (c) 显式标记的黑色主按钮（无根强调色变量）改为浅灰时，不得退回默认橙色掩盖漂移
@@ -894,5 +904,390 @@ describe('草稿到正式稿全链路保真闭环（Phase 1-3）', () => {
     expect(monoFailed).toBe(true);
     const monoReceipt = JSON.parse(await fs.readFile(path.join(monoDir, 'checks', 'fidelity.json'), 'utf8'));
     expect(monoReceipt.unexplainedDrifts.some((d: { id: string; expected: string; actual: string }) => d.id === 'palette-accent-drift' && d.expected === '#111111' && d.actual === '#bbbbbb')).toBe(true);
+  }, 30_000);
+
+  it('真实线上预览页保真（--live-url）与 0.27.38 实测反馈修复：BOM 兼容、summary CTA、exemptLabels 精细豁免、溢出/黑三角探针与 V-01..V-10 实测证据', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'cds-live-url-fidelity-'));
+    tmpDirs.push(dir);
+    await fs.mkdir(path.join(dir, 'dist'), { recursive: true });
+    await fs.mkdir(path.join(dir, 'tools'), { recursive: true });
+
+    const protoHtml = `<!doctype html>
+<html lang="zh-CN" data-theme="light"><head><meta charset="utf-8" /><style>
+  body { margin: 0; background: #f8fafc; color: #111827; font-family: sans-serif; display: flex; min-height: 100vh; }
+  aside.sb { width: 200px; min-height: 100vh; display: flex; flex-direction: column; padding: 12px; gap: 6px; }
+  main { flex: 1; padding: 20px; }
+  .a3-btn.is-primary { background: #7c3aed; color: #fff; border: 0; padding: 8px 14px; text-decoration: none; display: inline-block; }
+  details summary { list-style: none; cursor: pointer; }
+</style></head><body>
+  <aside class="sb"><a href="#/">概览</a><a href="#/logs">请求记录</a><a href="#/gov">防中断检查</a></aside>
+  <main>
+    <header><details><summary>组织 MAP Internal</summary></details><button type="button">蒋云峰</button><button type="button">关键操作</button><button type="button">排查失败</button></header>
+    <h1>概览</h1>
+    <a class="a3-btn is-primary" href="#/logs">排查失败请求</a>
+    <details><summary>高级选项</summary><p>内容</p></details>
+  </main>
+</body></html>`;
+
+    const manifest = {
+      project: 'prd-agent',
+      title: '真实预览页保真测试',
+      prototype: 'dist/index.html',
+      screens: [
+        { id: 'overview', name: '概览', route: '#/', impl: '/overview', viewport: 'desktop', themes: ['light'] },
+        { id: 'overview-phone', name: '概览手机', route: '#/', impl: '/phone-broken', viewport: 'phone', themes: ['light'] },
+      ],
+    };
+    await fs.writeFile(path.join(dir, 'design.json'), JSON.stringify(manifest), 'utf8');
+    await fs.writeFile(path.join(dir, 'dist', 'index.html'), protoHtml, 'utf8');
+
+    // 带 Windows UTF-8 BOM 的偏离声明，仅精细豁免「蒋云峰」脱敏，不得打包放过其他真实缺失按钮
+    const bomDev = '\uFEFF' + JSON.stringify({
+      deviations: [
+        {
+          screenId: 'overview',
+          dimension: 'copy',
+          exemptLabels: ['蒋云峰'],
+          what: '将演示账号姓名蒋云峰脱敏为演示管理员',
+          why: '对外展示需去除个人真实姓名',
+        },
+      ],
+    });
+    await fs.writeFile(path.join(dir, 'tools', 'fidelity-deviations.json'), bomDev, 'utf8');
+
+    // 启动真实本地 HTTP 预览服务：/overview 干净匹配（脱敏蒋云峰为演示管理员），/phone-broken 故意带横向溢出 + 原生黑三角 details
+    const liveOkHtml = protoHtml.replace('蒋云峰', '演示管理员');
+    const liveBrokenPhoneHtml = protoHtml
+      .replace('details summary { list-style: none; cursor: pointer; }', '')
+      .replace('<h1>概览</h1>', '<h1>概览</h1><div style="width:900px;height:20px;background:#ccc">超宽溢出块</div>');
+
+    const liveServer = http.createServer((req, res) => {
+      const p = (req.url ?? '/').split('?')[0];
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      res.end(p === '/phone-broken' ? liveBrokenPhoneHtml : liveOkHtml);
+    });
+    await new Promise<void>(ok => liveServer.listen(0, '127.0.0.1', ok));
+    const port = (liveServer.address() as { port: number }).port;
+
+    try {
+      const repoRoot = path.resolve(process.cwd(), '..');
+      const fidelityScript = path.join(repoRoot, '.claude', 'skills', 'cds', 'scripts', 'design', 'fidelity.mjs');
+
+      // 1. 干净真页面（overview）应 0 误报通过（识别 summary + 精细豁免 蒋云峰 + UTF-8 BOM 兼容）
+      const { stdout: okOut } = await execFileAsync(
+        process.execPath,
+        [fidelityScript, '--dir', dir, '--live-url', `http://127.0.0.1:${port}`, '--screens', 'overview', '--checkout', repoRoot],
+        { encoding: 'utf8' },
+      );
+      const okSummary = JSON.parse(okOut.trim().split('\n').pop()!);
+      expect(okSummary.fidelity).toBe('passed');
+      expect(okSummary.overallScore).toBeGreaterThanOrEqual(90);
+
+      const okReport = JSON.parse(await fs.readFile(path.join(dir, 'checks', 'real-page-fidelity.json'), 'utf8'));
+      const checks = okReport.screenReports[0].visualChecks;
+      // 核对自动产出的全部 V-01..V-10 仅含服务端 parseVisualChecks 允许的 { status, evidence } 键，
+      // 通过 concreteVisualEvidence 严检，且未单独执行的 V-02/V-07(浅)/V-08/V-09/V-10 诚实标为 missing
+      for (const [vid] of designVisualStandard) {
+        const entry = checks[vid as DesignVisualCheckId];
+        expect(entry).toBeTruthy();
+        expect(Object.keys(entry).sort()).toEqual(['evidence', 'status']);
+        expect(concreteVisualEvidence(vid as DesignVisualCheckId, entry.evidence)).toBe(true);
+      }
+      expect(checks['V-01'].status).toBe('passed');
+      expect(checks['V-04'].status).toBe('passed');
+      expect(checks['V-07'].status).toBe('missing');
+      expect(checks['V-09'].status).toBe('missing');
+
+      // 2. 存在横向溢出 + 原生黑三角 <details> 的手机真页面必须被自动阻断并报精确问题 ID
+      let brokenFailed = false;
+      try {
+        await execFileAsync(
+          process.execPath,
+          [fidelityScript, '--dir', dir, '--live-url', `http://127.0.0.1:${port}`, '--screens', 'overview-phone', '--checkout', repoRoot],
+          { encoding: 'utf8' },
+        );
+      } catch (err: unknown) {
+        brokenFailed = (err as { code?: number })?.code === 1;
+      }
+      expect(brokenFailed).toBe(true);
+      const brokenReport = JSON.parse(await fs.readFile(path.join(dir, 'checks', 'real-page-fidelity.json'), 'utf8'));
+      const driftIds = brokenReport.screenReports[0].unexplainedDrifts.map((d: { id: string }) => d.id);
+      expect(driftIds).toContain('layout-horizontal-overflow');
+      expect(driftIds).toContain('layout-native-details-marker');
+      expect(brokenReport.screenReports[0].visualChecks['V-04'].status).toBe('failed');
+    } finally {
+      liveServer.close();
+    }
+  }, 30_000);
+
+  it('验收弹窗长清单下 .dw-vc-swipe 与 .dw-fid-stage 卷帘画布在真实 Chromium 布局中不塌陷为 0 高度', async () => {
+    const designCss = await fs.readFile(path.resolve('web/src/pages/design-workspace/design.css'), 'utf8');
+    const acceptCss = await fs.readFile(path.resolve('web/src/pages/design-workspace/design-v17-acceptance.css'), 'utf8');
+    const browser = await chromium.launch(
+      process.env.CDS_CHROMIUM_PATH
+        ? { executablePath: process.env.CDS_CHROMIUM_PATH }
+        : { channel: 'chrome' },
+    );
+    try {
+      const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+      const svgA = "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='1280' height='800'><rect width='1280' height='800' fill='%23224488'/></svg>";
+      const svgB = "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='1280' height='800'><rect width='1280' height='800' fill='%23228844'/></svg>";
+
+      // 1. 复现 Radix DialogContent（max-height + overflow-y:auto CSS Grid）下带 1200px 验收项清单的 .dw-vc-swipe
+      await page.setContent(`<!doctype html><html><head><style>${designCss}\n${acceptCss}</style></head><body>
+        <div role="dialog" class="dw-modal dw-surface dw-vc" style="position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);display:flex;flex-direction:column;width:1264px;max-height:720px;background:#181a1f;">
+          <div style="display:grid;min-height:0px;grid-template-columns:minmax(0px,1fr);overflow-y:auto;gap:16px;padding:24px;">
+            <h2>提醒与费用校准 · 桌面深色</h2>
+            <div class="dw-vc-mode">对照方式</div>
+            <div class="dw-vc-swipe">
+              <img width="1280" height="800" src="${svgA}" alt="对照图" />
+              <img width="1280" height="800" src="${svgB}" alt="实现图" style="clip-path:inset(0 0 0 50%)" />
+              <span class="dw-vc-swipe-tag dw-vc-swipe-tag--left">对照图</span>
+              <span class="dw-vc-swipe-tag dw-vc-swipe-tag--right">实现图</span>
+              <div class="dw-vc-swipe-line" style="left:50%"><span class="dw-vc-swipe-handle"></span></div>
+            </div>
+            <h4 id="vc-next">稿件验收项</h4>
+            <div style="height:1200px">长验收清单内容</div>
+          </div>
+        </div>
+      </body></html>`);
+      const vcSwipeBox = await page.locator('.dw-vc-swipe').boundingBox();
+      const vcImg0Box = await page.locator('.dw-vc-swipe img').nth(0).boundingBox();
+      const vcImg1Box = await page.locator('.dw-vc-swipe img').nth(1).boundingBox();
+      const vcNextBox = await page.locator('#vc-next').boundingBox();
+      expect(vcSwipeBox?.height ?? 0).toBeGreaterThanOrEqual(500);
+      expect(vcImg0Box?.height ?? 0).toBeGreaterThanOrEqual(500);
+      expect(vcImg1Box?.height ?? 0).toBeGreaterThanOrEqual(500);
+      // 必须真实撑开 CSS Grid 行轨，不得与下方「稿件验收项」发生重叠遮挡
+      expect(vcNextBox!.y).toBeGreaterThanOrEqual(vcSwipeBox!.y + vcSwipeBox!.height);
+
+      // 2. 手机竖屏 data-portrait 应限制在自然手机宽度（<= 420px），避免被 54rem 拉伸成 2 倍巨图
+      const svgPhone = "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='375' height='812'><rect width='375' height='812' fill='%23224488'/></svg>";
+      await page.setContent(`<!doctype html><html><head><style>${designCss}\n${acceptCss}</style></head><body>
+        <div role="dialog" class="dw-modal dw-surface dw-vc" style="position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);display:flex;flex-direction:column;width:1264px;max-height:720px;background:#181a1f;">
+          <div style="display:grid;min-height:0px;grid-template-columns:minmax(0px,1fr);overflow-y:auto;gap:16px;padding:24px;">
+            <div class="dw-vc-swipe" data-portrait="true">
+              <img width="375" height="812" src="${svgPhone}" alt="对照图" />
+              <img width="375" height="812" src="${svgPhone}" alt="实现图" style="clip-path:inset(0 0 0 50%)" />
+            </div>
+            <h4 id="phone-next">稿件验收项</h4>
+          </div>
+        </div>
+      </body></html>`);
+      const phoneSwipeBox = await page.locator('.dw-vc-swipe').boundingBox();
+      const phoneNextBox = await page.locator('#phone-next').boundingBox();
+      expect(phoneSwipeBox!.width).toBeLessThanOrEqual(420);
+      expect(phoneNextBox!.y).toBeGreaterThanOrEqual(phoneSwipeBox!.y + phoneSwipeBox!.height);
+
+      // 3. 同类高内容 Grid 滚动容器下的 .dw-fid-stage（源草稿 vs 正式稿卷帘）同样不塌陷且不与下方清单重叠
+      await page.setContent(`<!doctype html><html><head><style>${designCss}\n${acceptCss}</style></head><body>
+        <div style="display:flex;flex-direction:column;width:1200px;max-height:720px;">
+          <div style="display:grid;min-height:0px;grid-template-columns:minmax(0px,1fr);overflow-y:auto;gap:16px;">
+            <div class="dw-fid-stage dw-fid-stage--swipe">
+              <div class="dw-fid-layer dw-fid-layer--base">
+                <div class="dw-fid-scaled-host" style="aspect-ratio:1280/800">
+                  <img class="dw-fid-render-img" src="${svgA}" alt="源草稿" />
+                </div>
+              </div>
+              <div class="dw-fid-layer" style="clip-path:inset(0 0 0 50%)">
+                <div class="dw-fid-scaled-host" style="aspect-ratio:1280/800">
+                  <img class="dw-fid-render-img" src="${svgB}" alt="正式稿" />
+                </div>
+              </div>
+            </div>
+            <div id="fid-next" style="height:1200px">长保真检查项内容</div>
+          </div>
+        </div>
+      </body></html>`);
+      const fidStageBox = await page.locator('.dw-fid-stage').boundingBox();
+      const fidNextBox = await page.locator('#fid-next').boundingBox();
+      expect(fidStageBox?.height ?? 0).toBeGreaterThanOrEqual(500);
+      expect(fidNextBox!.y).toBeGreaterThanOrEqual(fidStageBox!.y + fidStageBox!.height);
+    } finally {
+      await browser.close();
+    }
+  }, 30_000);
+
+  it('fidelity.mjs --live-url 检出反向冗余控件（多余筛选药丸与吸底厚操作条）及表格单元格硬裁切', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'cds-fidelity-extra-chrome-'));
+    tmpDirs.push(dir);
+    await fs.mkdir(path.join(dir, 'dist'), { recursive: true });
+    await fs.mkdir(path.join(dir, 'checks'), { recursive: true });
+
+    const cleanProtoHtml = `<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head><meta charset="utf-8" /><style>
+  body { margin: 0; background: #f8fafc; color: #0f172a; font-family: sans-serif; }
+  main { padding: 24px; max-width: 1100px; margin: 0 auto; }
+  header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; }
+  button.primary { background: #7c3aed; color: #fff; border: 0; border-radius: 8px; padding: 8px 14px; }
+  .tabs { display: flex; gap: 8px; margin-bottom: 12px; }
+  .tabs div { background: #e2e8f0; border-radius: 999px; padding: 6px 12px; }
+  table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+  th, td { text-align: left; padding: 10px 12px; }
+</style></head>
+<body>
+  <main>
+    <header>
+      <h1>常用模型单价</h1>
+      <button type="button" class="primary">按参考价一键填好</button>
+    </header>
+    <div class="tabs">
+      <div>全部</div>
+      <div>文本</div>
+    </div>
+    <table>
+      <thead><tr><th>模型名称</th><th>近 30 天调用</th><th>操作</th></tr></thead>
+      <tbody><tr><td>doubao-tts-1.0</td><td>1.1k 次</td><td><a href="#edit">去模型页</a></td></tr></tbody>
+    </table>
+  </main>
+</body>
+</html>`;
+
+    // 洁净且补全 ARIA + 首屏下方含正常 top-sticky 分节条的候选页：不得因把 div 页签改为 button[role="tab"] 或首屏外 sticky 工具栏被误报
+    const accessibleCleanLiveHtml = `<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head><meta charset="utf-8" /><style>
+  body { margin: 0; background: #f8fafc; color: #0f172a; font-family: sans-serif; }
+  main { padding: 24px; max-width: 1100px; margin: 0 auto; }
+  header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; }
+  button.primary { background: #7c3aed; color: #fff; border: 0; border-radius: 8px; padding: 8px 14px; }
+  .tabs { display: flex; gap: 8px; margin-bottom: 12px; }
+  .tabs button { background: #e2e8f0; border: 0; border-radius: 999px; padding: 6px 12px; }
+  table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+  th, td { text-align: left; padding: 10px 12px; }
+  .below-fold-sticky { margin-top: 1100px; position: sticky; top: 0; height: 56px; background: #ffffff; display: flex; align-items: center; gap: 12px; padding: 0 16px; }
+  .below-fold-sticky button { background: #e2e8f0; border: 0; border-radius: 6px; padding: 6px 12px; }
+</style></head>
+<body>
+  <main>
+    <header>
+      <h1>常用模型单价</h1>
+      <button type="button" class="primary">按参考价一键填好</button>
+    </header>
+    <div class="tabs" role="tablist">
+      <button type="button" role="tab" aria-pressed="true">全部</button>
+      <button type="button" role="tab" aria-pressed="false">文本</button>
+    </div>
+    <table>
+      <thead><tr><th>模型名称</th><th>近 30 天调用</th><th>操作</th></tr></thead>
+      <tbody><tr><td>doubao-tts-1.0</td><td>1.1k 次</td><td><a href="#edit">去模型页</a></td></tr></tbody>
+    </table>
+    <section class="below-fold-sticky"><button type="button">分节筛选</button></section>
+  </main>
+</body>
+</html>`;
+
+    // 劣化实现页：额外堆出 7 个冗余筛选控件 + 透明 fixed <nav> 外壳包裹底色内条 + 位于第 180+ 单元格后由 td 内 div 承担的 3 处无 ellipsis 硬裁切
+    const fillerDivs = '<div class="pad-node"></div>'.repeat(350);
+    const fillerRows = '<tr><td>ok</td><td>1</td><td><a href="#ok">ok</a></td></tr>'.repeat(60);
+    const bloatedLiveHtml = `<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head><meta charset="utf-8" /><style>
+  body { margin: 0; background: #f8fafc; color: #0f172a; font-family: sans-serif; padding-bottom: 84px; }
+  main { padding: 24px; max-width: 1100px; margin: 0 auto; }
+  header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; }
+  button.primary { background: #7c3aed; color: #fff; border: 0; border-radius: 8px; padding: 8px 14px; }
+  .extra-filters { display: flex; gap: 8px; margin-bottom: 12px; }
+  .extra-filters button { background: #e2e8f0; border: 0; border-radius: 999px; padding: 6px 12px; }
+  table { width: 320px; border-collapse: collapse; table-layout: fixed; }
+  th, td { text-align: left; padding: 6px; width: 64px; }
+  .cell-clip { width: 52px; white-space: nowrap; overflow: hidden; }
+  .pad-node { display: none; }
+  nav.heavy-bottom-wrap { position: fixed; left: 0; right: 0; bottom: 0; height: 64px; background: transparent; display: flex; }
+  nav.heavy-bottom-wrap > .bar-inner { width: 100%; height: 100%; background: #ffffff; border-top: 1px solid #cbd5e1; display: flex; align-items: center; justify-content: flex-end; padding: 0 24px; gap: 12px; }
+</style></head>
+<body>
+  <main>
+    <header>
+      <h1>常用模型单价</h1>
+      <button type="button" class="primary">按参考价一键填好</button>
+    </header>
+    <div class="extra-filters">
+      <button type="button" aria-pressed="true">全部</button>
+      <button type="button" aria-pressed="false">文本</button>
+      <button type="button" aria-pressed="false">仅语音</button>
+      <button type="button" aria-pressed="false">仅图像</button>
+      <button type="button" aria-pressed="false">高耗费</button>
+      <button type="button" aria-pressed="false">仅禁用</button>
+      <button type="button" aria-pressed="false">最近报错</button>
+      <select aria-label="额外排序"><option>默认排序</option></select>
+    </div>
+    ${fillerDivs}
+    <table>
+      <thead><tr><th>名称</th><th>调用</th><th>操作</th></tr></thead>
+      <tbody>
+        ${fillerRows}
+        <tr>
+          <td><div class="cell-clip">doubao-tts-1.0-very-long-identifier</div></td>
+          <td><div class="cell-clip">1123456 次调用超长无省略</div></td>
+          <td><div class="cell-clip"><a href="#edit">打开模型配置详情页入口</a></div></td>
+        </tr>
+      </tbody>
+    </table>
+    <nav class="heavy-bottom-wrap">
+      <div class="bar-inner">
+        <button type="button" class="primary">批量导出全部数据</button>
+      </div>
+    </nav>
+  </main>
+</body>
+</html>`;
+
+    await fs.writeFile(path.join(dir, 'dist', 'index.html'), cleanProtoHtml, 'utf8');
+    await fs.writeFile(path.join(dir, 'design.json'), JSON.stringify({
+      project: 'prd-agent',
+      title: '反向冗余与表格硬裁切探针回归',
+      prototype: 'dist/index.html',
+      screens: [
+        { id: 'clean-page', name: '洁净对照页', route: '#/', viewport: 'desktop', themes: ['light'], impl: '/clean' },
+        { id: 'bloated-page', name: '冗余裁切劣化页', route: '#/', viewport: 'desktop', themes: ['light'], impl: '/bloated' },
+      ],
+    }), 'utf8');
+
+    const server = http.createServer((req, res) => {
+      const p = (req.url ?? '/').split('?')[0];
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      res.end(p === '/bloated' ? bloatedLiveHtml : accessibleCleanLiveHtml);
+    });
+    await new Promise<void>(ok => server.listen(0, '127.0.0.1', ok));
+    const port = (server.address() as { port: number }).port;
+
+    try {
+      const repoRoot = path.resolve(process.cwd(), '..');
+      const fidelityScript = path.join(repoRoot, '.claude', 'skills', 'cds', 'scripts', 'design', 'fidelity.mjs');
+
+      // 1. 洁净真页面：零误报通过，V-03 明确通过
+      const { stdout: cleanOut } = await execFileAsync(
+        process.execPath,
+        [fidelityScript, '--dir', dir, '--live-url', `http://127.0.0.1:${port}`, '--screens', 'clean-page', '--checkout', repoRoot],
+        { encoding: 'utf8' },
+      );
+      const cleanSummary = JSON.parse(cleanOut.trim().split('\n').pop()!);
+      expect(cleanSummary.fidelity).toBe('passed');
+      const cleanReport = JSON.parse(await fs.readFile(path.join(dir, 'checks', 'real-page-fidelity.json'), 'utf8'));
+      expect(cleanReport.screenReports[0].visualChecks['V-03'].status).toBe('passed');
+
+      // 2. 冗余控件 + 吸底条 + 表格硬裁切页面：必须被阻断并命中全部 3 个探针 ID，同时 V-03 判 failed
+      let bloatedFailed = false;
+      try {
+        await execFileAsync(
+          process.execPath,
+          [fidelityScript, '--dir', dir, '--live-url', `http://127.0.0.1:${port}`, '--screens', 'bloated-page', '--checkout', repoRoot],
+          { encoding: 'utf8' },
+        );
+      } catch (err: unknown) {
+        bloatedFailed = (err as { code?: number })?.code === 1;
+      }
+      expect(bloatedFailed).toBe(true);
+      const bloatedReport = JSON.parse(await fs.readFile(path.join(dir, 'checks', 'real-page-fidelity.json'), 'utf8'));
+      const driftIds = bloatedReport.screenReports[0].unexplainedDrifts.map((d: { id: string }) => d.id);
+      expect(driftIds).toContain('layout-extra-bottom-bar');
+      expect(driftIds).toContain('layout-extra-controls');
+      expect(driftIds).toContain('layout-table-cell-clip');
+      expect(bloatedReport.screenReports[0].visualChecks['V-03'].status).toBe('failed');
+    } finally {
+      server.close();
+    }
   }, 30_000);
 });

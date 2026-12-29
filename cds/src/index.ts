@@ -1,5 +1,6 @@
+import { githubExpressLocked } from './services/github-express-policy.js';
 import { RouteProbeTiming, scheduleHandoffMonitor } from './services/readiness-monitor.js';
-import { dashboardParkedAt, registerDashboard, takeDashboard } from './services/dashboard-handoff.js';
+import { dashboardParkedAt, registerDashboard, registerPreview, takeDashboard, takePreview } from './services/dashboard-handoff.js';
 import { logLauncherStages, logStartupStage, restoreWithPools, watchFirstDashboardRequest } from './services/startup-timing.js';
 import { notificationFunction } from './shared/notification-templates.js';
 import { HOLE_ICON } from './loading-pages/gem.js';
@@ -41,11 +42,12 @@ import { ContainerLogStreamHub } from './services/container-log-stream-hub.js';
 import { ObservationStreamExecutor } from './services/observation-stream-executor.js';
 import { StateService } from './services/state.js';
 import { DEPLOYMENT_RUN_TERMINAL_STATUSES, DeploymentRunService } from './services/deployment-run.js';
+import { activeBranchServices } from './services/branch-extra-services.js';
 import { isAutoWakeEligible } from './services/branch-wake-eligibility.js';
 import { branchUsesPrebuiltMode } from './services/deploy-runtime.js';
 import { runEntrypointSelfCheck, resolveSelfCheckBaseUrl } from './services/entrypoint-reachability.js';
 import { WorktreeService } from './services/worktree.js';
-import { ContainerService, resolveEffectiveProfile, computeProfileAliases } from './services/container.js';
+import { ContainerService, type WakeHttpConfirmation, resolveEffectiveProfile, computeProfileAliases } from './services/container.js';
 import { deploymentInputBranch } from './services/deployment-input.js';
 import { branchEntrypointDepsFromState, resolveBranchPublishedEntrypoints } from './services/preview-entrypoints.js';
 import { hostedPreviewEntrypointsEnv } from './services/hosted-sso.js';
@@ -85,6 +87,7 @@ import { OwnedResourceLifecycle } from './services/owned-resource-task.js';
 import { IMAGE_CACHE_DISK_RESERVE_BYTES, ImageCacheGovernance, collectImageCacheReferences, configureImageCacheGovernance } from './services/image-cache-governance.js';
 import { rememberReclaim } from './services/preview-reclaim.js';
 import { startReclaimSchedule } from './services/reclaim-lock.js';
+import { beginOffsiteBackup } from './services/ops-signals.js';
 import { r2BackupConfigFromEnv, uploadAndVerifyR2Backup } from './services/infra-backup-r2.js';
 import { evaluateInfrastructureHealth, infrastructureContainerHealth } from './services/infrastructure-health.js';
 import {
@@ -104,6 +107,9 @@ import { AutoLifecycleService } from './services/auto-lifecycle.js';
 import { InfraFlapWatchdog } from './services/infra-flap-watchdog.js';
 import { InfraLifecycleWatcher } from './services/infra-lifecycle-watcher.js';
 import { BackupRetentionOperationError } from './services/backup-retention.js';
+import { mysqlMemoryFindings, mysqlMemoryIssues, mysqlMemoryObservation } from './services/infra-backup-memory.js';
+import { runMysqlExport, type ExportProgress } from './services/infra-backup-progress.js';
+import { scheduleInfraBackups, startupInspector, StartupAuditUnavailable, verifyBackupResume, type BackupResume } from './services/infra-backup-resume.js';
 import { runBackupTargetWithLease } from './services/infra-backup-target.js';
 import { BridgeService } from './services/bridge.js';
 import { buildPreviewUrlForProject } from './services/comment-template.js';
@@ -126,6 +132,7 @@ import { runMonitorDiscovery, type DiscoveryRunSummary } from './services/monito
 import { customProbeTargetId } from './services/uptime-custom-monitor.js';
 import { observeScheduledJobs } from './services/scheduled-job-health.js';
 import { UptimeHistoryPrefetch, UptimeMonitorService, uptimeConfigFromEnv, type UptimeAlertEventType, type UptimeAlertEventData } from './services/uptime-monitor.js';
+import { StateCapacity, type CapacityAlert } from './services/state-capacity.js';
 import { cdsEventsBus } from './services/cds-events-bus.js';
 import { setReleaseHealthSource } from './services/release-health-snapshot.js';
 import { availabilityOverRange } from './services/uptime-metrics.js';
@@ -136,7 +143,7 @@ import { updateEnvFile, defaultEnvFilePath } from './services/env-file.js';
 import { getCdsAiAccessKey } from './config/known-env-keys.js';
 import { createGracefulShutdownController } from './services/graceful-shutdown.js';
 import { ForwarderRoutePublisher } from './services/forwarder-route-publisher.js';
-import { PreviewCanaryService, type PreviewCanaryTarget } from './services/preview-canary.js';
+import { PreviewCanaryService, type PreviewCanaryTarget, branchProbeTarget, selectCanaryTargets } from './services/preview-canary.js';
 import { syncAllSystemdUnits } from './services/systemd-sync.js';
 import { resolveWorkloadCgroup } from './services/workload-cgroup.js';
 import { startEventLoopLagMonitor } from './services/event-loop-lag.js';
@@ -149,7 +156,7 @@ import { hasYoungActiveLease } from './services/deploy-stuck-reconciler.js';
 import { AsyncStuckDeployReconciler, stuckDeploySaveHints } from './services/async-stuck-deploy-reconciler.js';
 import { createReleaseGitRunner } from './services/release-git-reader.js';
 import { shouldRetryInterruptedWebhookDispatch, isDeployDispatchRetryEnabled } from './services/deploy-dispatch-retry.js';
-import { ResourceUsageSampler, getObservedRunningContainerNames, forgetConfirmedStoppedContainers } from './services/resource-usage-sampler.js';
+import { ResourceUsageSampler, getLatestResourceUsage, getObservedRunningContainerNames, forgetConfirmedStoppedContainers } from './services/resource-usage-sampler.js';
 import { serviceRuntimeRefs, servingRuntime } from './services/service-runtime.js';
 import { stopServiceForCooling } from './services/scheduler-service-stop.js';
 import { deploymentPhaseBudget, deploymentPreviewMemoryCapacity, restoreDeploymentMemoryReservations } from './services/deployment-phase-budget.js';
@@ -401,6 +408,7 @@ const ENTRYPOINT_SELF_CHECK_STARTUP_DELAY_MS = 90_000;
 // 启动后延迟首备：等 infra 起齐，也避开自更新重启时的资源尖峰。
 const INFRA_BACKUP_STARTUP_DELAY_MS = 10 * 60_000;
 // 单个库的导出超时。大库慢，但卡住不放会拖住后面所有目标。
+// 周期 MySQL 只有在同一文件继续增长时可续时，最长为这里的两倍。
 const INFRA_BACKUP_TIMEOUT_MS = 20 * 60_000;
 const INFRA_HEALTH_INTERVAL_MS = 15 * 60_000;
 const INFRA_HEALTH_STARTUP_DELAY_MS = 2 * 60_000;
@@ -696,7 +704,7 @@ function startInfraExposureAudit(store: ServerEventLogSink | null): NodeJS.Timeo
  * 磁盘闸在最前面：宿主根盘写满会同时打死所有预览、构建和 CDS 自己，那比这一轮
  * 没有新备份糟得多。读不到可用空间也按「不够」处理。
  */
-function startInfraAutoBackup(store: ServerEventLogSink | null): NodeJS.Timeout | null {
+function startInfraAutoBackup(store: ServerEventLogSink | null): ReturnType<typeof scheduleInfraBackups> | null {
   // 「定时备份实际停摆」是这件事最糟的失败方式，整轮炸掉必须留痕（E36 同族）。
   const backupLiveness = new AuditLiveness(INFRA_BACKUP_INTERVAL_MS);
   if (config.mode === 'executor') return null;
@@ -717,6 +725,7 @@ function startInfraAutoBackup(store: ServerEventLogSink | null): NodeJS.Timeout 
    */
   let holder: { roundId: string; startedAt: number } | null = null;
   let consecutiveSkips = 0;
+  let startup = true;
   /** 超过这个时长仍未放闸，基本可以认定不是「跑得慢」而是「卡住了」。 */
   const STUCK_AFTER_MS = INFRA_BACKUP_INTERVAL_MS;
 
@@ -740,6 +749,8 @@ function startInfraAutoBackup(store: ServerEventLogSink | null): NodeJS.Timeout 
       });
       return;
     }
+    const firstAttempt = startup;
+    startup = false;
     consecutiveSkips = 0;
     holder = { roundId: `bk-${new Date().toISOString().replace(/[-:.]/g, '').slice(0, 15)}`, startedAt: Date.now() };
     try {
@@ -780,7 +791,7 @@ function startInfraAutoBackup(store: ServerEventLogSink | null): NodeJS.Timeout 
       // 可能把真正可用的旧副本挤掉；备份历史也会把它列出来供人恢复。
       // 放子目录而不是加后缀，这样上层 ls 既看不到它，也不会把它算进份数。
       const tmpDir = `${dir}/.tmp/${holder.roundId}-${crypto.randomBytes(8).toString('hex')}`;
-      await shell.exec(`mkdir -p ${shq(tmpDir)}`, { timeout: 15_000 });
+
 
       /**
        * 磁盘闸。**每个目标之前都要重跑一次**，不是每轮开头查一次就完事——
@@ -817,22 +828,81 @@ function startInfraAutoBackup(store: ServerEventLogSink | null): NodeJS.Timeout 
       // `running === false` 这一档永远不成立——首轮实跑就撞上了：一个已停止的
       // mongo 被当成目标，`docker exec` 报 No such container。字段名对不上是
       // 编译器发现不了的那种错（可选字段缺省即 undefined），只能靠真跑一轮。
-      const plan = planInfraBackups(
+      const definition = () => createHash('sha256').update(JSON.stringify(stateService.getInfraServices())).digest('hex');
+      const planned = firstAttempt ? definition() : '';
+      const buildPlan = () => planInfraBackups(
         (stateService.getInfraServices() || []).map((s) => ({ ...s, running: s.status === 'running' })),
         { now: new Date() },
       );
-      const coverageGaps = backupCoverageGaps(plan);
+      let plan = buildPlan();
+      let coverageGaps = backupCoverageGaps(plan);
       if (plan.targets.length === 0 && coverageGaps.length === 0) return;
 
+      // This is the extra startup tick, not a scheduled full export. A restart
+      // never makes an old artifact newer. Never reuse a failed target.
+      let resumed: BackupResume | null = null;
+      const offsite = firstAttempt ? r2BackupConfigFromEnv() : null;
+      const roundId = holder.roundId;
+      if (offsite) {
+        try {
+          const candidate = await verifyBackupResume({
+            inspect: startupInspector({ config: offsite, roundId, store,
+              repoRoot: config.repoRoot, instanceId: config.storageInstanceId }),
+            directory: dir, candidates, plan, retention: backupRetentionService,
+            startupDelay: INFRA_BACKUP_STARTUP_DELAY_MS, prefix: offsite.prefix,
+            stateDatabase: process.env.CDS_MONGO_URI ? process.env.CDS_MONGO_DB || 'cds_state_db' : undefined,
+            current: () => definition() === planned,
+            onFallback: stage => store?.record({
+              category: 'system', severity: 'info', source: 'infra-backup', action: 'infra.backup.startup-full',
+              message: '启动时未复用上一轮副本，将按完整清单执行备份。',
+              details: { roundId, stage, targetCount: plan.targets.length },
+            }),
+          });
+          if (candidate && timer.advance(candidate.due)) resumed = candidate;
+        } catch (error) {
+          store?.record({
+            category: 'system', severity: 'warn', source: 'infra-backup', action: 'infra.backup.resume-unconfirmed',
+            message: '缺少可信的上轮凭据，按完整清单执行本轮备份。',
+            details: { roundId, ...(error instanceof BackupRetentionOperationError ? error.diagnostic
+              : { stage: error instanceof StartupAuditUnavailable ? 'offsite-audit' : 'startup-verify' }) },
+          });
+        }
+      }
+      if (firstAttempt && planned !== definition()) {
+        // A changed project or new target cannot inherit a stale plan during storage checks.
+        resumed = null;
+        plan = buildPlan();
+        coverageGaps = backupCoverageGaps(plan);
+        if (!plan.targets.length && !coverageGaps.length) return;
+      }
+      const work = resumed?.retry ?? plan.targets;
+      if (resumed) {
+        const due = new Date(resumed.due).toISOString();
+        const attention = !!(work.length || coverageGaps.length);
+        const message = `已核对 ${resumed.retained.length} 份现有副本，未重复导出。待补 ${work.length} 项，覆盖缺口 ${coverageGaps.length} 项。下轮完整备份 ${due}。`;
+        store?.record({
+          category: 'system', severity: attention ? 'warn' : 'info', source: 'infra-backup',
+          action: 'infra.backup.resumed', message, details: { roundId, previousCompletedAt: resumed.completedAt, due,
+            retainedCount: resumed.retained.length, retainedBytes: resumed.retainedBytes, retryCount: work.length,
+            coverageGapCount: coverageGaps.length },
+        });
+        if (!work.length) {
+          await resumed.syncDeadline();
+          platformTasks.report('infra-backup', attention ? 'attention' : 'success', message);
+          return;
+        }
+      }
+      await shell.exec(`mkdir -p ${shq(tmpDir)}`, { timeout: 15_000 });
       const outcomes: BackupOutcome[] = [];
       // 本轮离机连续失败计数。离机整体挂掉时用它止损，别对每个目标都重试一次
       // 注定失败的大文件上传；成功一次即归零，避免个别超时误伤整轮。
       let offsiteConsecutiveFailures = 0;
       for (const t of plan.targets) {
+        if (resumed && !work.includes(t)) continue;
         // 前一个目标可能刚写掉几个 GiB，这个目标的前提要重新确认一次。
         const pressure = await diskGate();
         if (pressure) {
-          const remaining = plan.targets.slice(plan.targets.indexOf(t));
+          const remaining = work.slice(work.indexOf(t));
           for (const r of remaining) {
             outcomes.push({ id: r.id, projectId: r.projectId, ok: false, error: `磁盘不足，未执行：${pressure}` });
           }
@@ -842,6 +912,8 @@ function startInfraAutoBackup(store: ServerEventLogSink | null): NodeJS.Timeout 
         const finalOut = `${dir}/${t.fileName}`;
         let maintenanceJobId: string | null = null;
         let maintenanceCompleted = false;
+        let exportProgress: ExportProgress | undefined;
+        const measureMysqlMemory = t.kind === 'mysql' && process.env.CDS_MYSQL_BACKUP_MEMORY !== '0';
         await runBackupTargetWithLease({ retention: backupRetentionService, directory: dir, projectId: t.projectId, serviceId: t.id, outcomes,
         onUnconfirmed: error => store?.record({
           category: 'system', severity: 'warn', source: 'infra-backup', action: 'infra.backup.target-unconfirmed',
@@ -906,11 +978,13 @@ function startInfraAutoBackup(store: ServerEventLogSink | null): NodeJS.Timeout 
             // 密码在容器内展开；用 MYSQL_PWD 而不是 -p，避免它出现在容器自己的
             // 进程列表里。--single-transaction 保证 InnoDB 一致性快照。
             //
-            // 容器里**不摆管道**。`mysqldump | gzip` 的退出码默认是 gzip 的：
+            // `mysqldump | gzip` 的退出码默认是 gzip 的。
             // 判据与脚本都在 buildMysqlDumpScript()：容器内流式压缩、零中转文件，
             // 同时用 fd 腾挪保住 mysqldump 自己的退出码（管道默认只给最后一环的，
             // 而 dash 没有 pipefail）。三次踩坑的经过写在那个函数的注释里。
-            cmd = `docker exec ${shq(t.containerName)} sh -c ${shq(buildMysqlDumpScript())} > ${shq(out)}`;
+            // Only scheduled exports are observed. Disable sampling without changing backup/restore scope.
+            const script = measureMysqlMemory ? buildMysqlDumpScript({ measureMemory: true }) : buildMysqlDumpScript();
+            cmd = `docker exec ${shq(t.containerName)} sh -c ${shq(script)} > ${shq(out)}`;
           } else if (t.kind === 'postgres') {
             // postgres 此前完全不在备份范围里——不是失败，是压根没被当成目标（判据只认
             // mongo/redis/mysql）。它一直被记进覆盖缺口让整轮健康红着，但红着不等于有备份。
@@ -996,7 +1070,12 @@ function startInfraAutoBackup(store: ServerEventLogSink | null): NodeJS.Timeout 
           if (!capped) {
             throw new Error(`可用空间 ${(lastFreeBytes / 1024 / 1024 / 1024).toFixed(1)} GiB 不足以在保留安全余量后写入，跳过`);
           }
-          const r = await shell.exec(capped.command, { timeout: INFRA_BACKUP_TIMEOUT_MS, stdin: commandStdin });
+          if (t.kind === 'mysql') exportProgress = {};
+          const r = exportProgress
+            ? await runMysqlExport(out, INFRA_BACKUP_TIMEOUT_MS,
+              options => shell.exec(capped.command, { ...options, stdin: commandStdin }), exportProgress, measureMysqlMemory)
+            : await shell.exec(capped.command, { timeout: INFRA_BACKUP_TIMEOUT_MS, stdin: commandStdin });
+          if (exportProgress) Object.assign(exportProgress, mysqlMemoryObservation(measureMysqlMemory, r.stderr || ''));
           if (r.exitCode !== 0) {
             if (stateMongoDatabase) throw new Error('状态库备份导出失败，请检查控制面 MongoDB 的连接、权限及可用空间。');
             const capGiB = (capped.capBytes / 1024 / 1024 / 1024).toFixed(1);
@@ -1050,12 +1129,15 @@ function startInfraAutoBackup(store: ServerEventLogSink | null): NodeJS.Timeout 
           } else if (shouldSkipOffsiteThisRound(offsiteConsecutiveFailures)) {
             offsiteError = `本轮离机已连续失败 ${offsiteConsecutiveFailures} 次，跳过后续上传（下一轮会重试）`;
           } else {
+            const endTransfer = beginOffsiteBackup();
             try {
               remote = await uploadAndVerifyR2Backup({ config: r2, filePath: out, fileName: t.fileName });
               offsiteConsecutiveFailures = 0;
             } catch (err) {
               offsiteConsecutiveFailures += 1;
               offsiteError = (err as Error).message;
+            } finally {
+              endTransfer();
             }
           }
 
@@ -1084,6 +1166,7 @@ function startInfraAutoBackup(store: ServerEventLogSink | null): NodeJS.Timeout 
               ? undefined
               : `离机副本缺失：${offsiteError}（本地副本已保留：${t.fileName}）`,
             fileName: t.fileName,
+            ...(exportProgress && { exportProgress }),
             bytes,
             pruned: [],
             remoteObjectKey: remote?.objectKey,
@@ -1095,7 +1178,8 @@ function startInfraAutoBackup(store: ServerEventLogSink | null): NodeJS.Timeout 
           // 走到这里说明**本地这份就没成**（导出失败/空文件/gzip 校验不过），
           // 那才是真残骸，删掉；离机失败已经在上面单独处理，不会落到这条路径。
           // Retire only the registered native output identity; unknown replacements remain protected.
-          outcomes.push({ id: t.id, projectId: t.projectId, ok: false, error: (err as Error).message });
+          outcomes.push({ id: t.id, projectId: t.projectId, ok: false, error: (err as Error).message,
+            ...(exportProgress && { exportProgress }) });
         } finally {
           await backupRetentionService.closeOutput(out).catch(() => undefined);
           if (maintenanceJobId) {
@@ -1110,10 +1194,23 @@ function startInfraAutoBackup(store: ServerEventLogSink | null): NodeJS.Timeout 
 
       await shell.exec(`rmdir ${shq(tmpDir)}`, { timeout: 15_000 }).catch(() => undefined);
 
-      const summary = summarizeBackupRound(outcomes, plan.skipped.length);
+      const summary = resumed
+        ? `启动时保留 ${resumed.retained.length} 份已核对的副本，只重做缺口目标。${summarizeBackupRound(outcomes, plan.skipped.length)}`
+        : summarizeBackupRound(outcomes, plan.skipped.length);
       const failed = outcomes.filter((o) => !o.ok);
-      const coverageComplete = isBackupRoundHealthy(plan, outcomes);
-      platformTasks.report('infra-backup', coverageComplete ? 'success' : 'attention', summary);
+      const previous = readPreviousBackupStamps(dir + '/' + INFRA_BACKUP_HEALTH_FILE);
+      const missingMemory = mysqlMemoryIssues(outcomes, resumed?.retained ?? [], previous.mysqlMemoryIssues);
+      const memoryGaps = missingMemory.length;
+      if (memoryGaps) {
+        const message = `${memoryGaps} 个 MySQL 导出进程的内存采样不完整，缺失值不能按 0 计算。备份结果另行核验。`;
+        try {
+          store?.record({ category: 'system', severity: 'warn', source: 'infra-backup',
+            action: 'infra.backup.memory.incomplete', message, details: { roundId, memoryGaps } });
+        } catch { console.warn('[infra-backup]', message); }
+      }
+      const coverageComplete = isBackupRoundHealthy(plan, [...(resumed?.retained || []), ...outcomes]);
+      platformTasks.report('infra-backup', coverageComplete && !memoryGaps ? 'success' : 'attention',
+        memoryGaps ? summary + ' · MySQL 内存采样不完整 ' + memoryGaps + ' 项' : summary);
       // 缺口有两种来源，落盘时必须合起来：计划阶段就知道备不了的（按服务类型判），
       // 和**跑完才知道只备到一部分**的（导出脚本自己报的范围限制，如 postgres 只导了
       // POSTGRES_DB 那一个库）。后者原来只挂在 outcome.note 上、没有任何判据读它，
@@ -1121,7 +1218,8 @@ function startInfraAutoBackup(store: ServerEventLogSink | null): NodeJS.Timeout 
       // 备份是缺的（Codex review P1）。
       const allCoverageGaps = [...coverageGaps, ...backupScopeGaps(outcomes)];
       if (outcomes.length > 0 || allCoverageGaps.length > 0) {
-        const completedAt = new Date().toISOString();
+        const attemptedAt = new Date().toISOString();
+        const completedAt = resumed?.completedAt ?? attemptedAt;
         // 「这一轮什么时候跑完的」和「这一轮备全了没有」是**两个事实**，必须分开存。
         //
         // 原来两个时间戳都写成 `coverageComplete ? completedAt : null`，于是只要有一个
@@ -1147,14 +1245,16 @@ function startInfraAutoBackup(store: ServerEventLogSink | null): NodeJS.Timeout 
         //
         // 三个都遵守同一条：本轮没资格前进就**保留上一轮的值**，不抹成 null。
         // 「本地备份是 3 天前」可行动，「本地备份时间未知」只会让人怀疑监控本身。
-        const previous = readPreviousBackupStamps(`${dir}/${INFRA_BACKUP_HEALTH_FILE}`);
         // 本地这一份成没成，只看它是不是「本地就没导出来」。离机没上去（localOnly）
         // 不算本地失败——那份本地副本已经过 gzip 校验并转正，就在盘上。
         const localFailures = failed.filter((outcome) => !outcome.localOnly);
         const offsiteOnlyFailures = failed.filter((outcome) => outcome.localOnly);
         const health = {
           coverageComplete,
+          mysqlMemoryIssues: missingMemory,
           completedAt,
+          nextFullAt: new Date(timer.next()).toISOString(),
+          ...(resumed && { startupRetryAt: attemptedAt }),
           localVerifiedAt: localFailures.length === 0 ? completedAt : previous.localVerifiedAt,
           remoteVerifiedAt: failed.length === 0 ? completedAt : previous.remoteVerifiedAt,
           coverageGaps: allCoverageGaps,
@@ -1183,7 +1283,7 @@ function startInfraAutoBackup(store: ServerEventLogSink | null): NodeJS.Timeout 
           })),
           // objects 是「这一轮尝试过的全部目标」，面板靠它算出「哪些是正常的」。
           // 同样要带 projectId，否则按项目筛不出来。
-          objects: outcomes.map((outcome) => ({
+          objects: [...(resumed?.retained || []), ...outcomes].map((outcome) => ({
             id: outcome.id,
             projectId: outcome.projectId,
             fileName: outcome.fileName,
@@ -1206,14 +1306,14 @@ function startInfraAutoBackup(store: ServerEventLogSink | null): NodeJS.Timeout 
         store?.record({
           category: 'system', severity: 'warn', source: 'infra-backup',
           action: 'infra.backup.partial-failure', message: summary, status: 'warn',
-          details: { outcomes, skipped: plan.skipped, coverageGaps: allCoverageGaps, directory: dir },
+          details: { roundId, mode: resumed ? 'startup-retry' : 'full', outcomes, skipped: plan.skipped, coverageGaps: allCoverageGaps, directory: dir },
         });
       } else {
         console.log(`[infra-backup] ${summary}`);
         store?.record({
           category: 'system', severity: 'info', source: 'infra-backup',
           action: 'infra.backup.completed', message: summary, status: 'info',
-          details: { outcomes, skipped: plan.skipped, directory: dir },
+          details: { roundId, mode: resumed ? 'startup-retry' : 'full', outcomes, skipped: plan.skipped, directory: dir },
         });
       }
     } catch (err) {
@@ -1232,11 +1332,9 @@ function startInfraAutoBackup(store: ServerEventLogSink | null): NodeJS.Timeout 
     }
   };
 
+  const timer = scheduleInfraBackups(() => { void tracked(); }, INFRA_BACKUP_STARTUP_DELAY_MS);
   const tracked = platformTasks.track({ id: 'infra-backup', name: '基础设施备份', group: '备份',
-    intervalMs: INFRA_BACKUP_INTERVAL_MS, firstDelayMs: INFRA_BACKUP_STARTUP_DELAY_MS }, run);
-  setTimeout(() => { void tracked(); }, INFRA_BACKUP_STARTUP_DELAY_MS).unref?.();
-  const timer = setInterval(() => { void tracked(); }, INFRA_BACKUP_INTERVAL_MS);
-  timer.unref?.();
+    intervalMs: INFRA_BACKUP_INTERVAL_MS, firstDelayMs: INFRA_BACKUP_STARTUP_DELAY_MS }, run, timer.next);
   return timer;
 }
 
@@ -1347,14 +1445,17 @@ function toBackupTargetRefs(list?: Array<{ id?: string; projectId?: string | nul
 }
 
 function readPreviousBackupStamps(healthFilePath: string): {
+  mysqlMemoryIssues?: unknown;
   localVerifiedAt: string | null;
   remoteVerifiedAt: string | null;
 } {
   try {
     const value = JSON.parse(fs.readFileSync(healthFilePath, 'utf8')) as {
       localVerifiedAt?: string | null; remoteVerifiedAt?: string | null; completedAt?: string | null;
+      mysqlMemoryIssues?: unknown;
     };
     return {
+      mysqlMemoryIssues: value.mysqlMemoryIssues,
       localVerifiedAt: value.localVerifiedAt || value.completedAt || null,
       remoteVerifiedAt: value.remoteVerifiedAt || null,
     };
@@ -1573,7 +1674,9 @@ function startPlatformDailyHealthCheck(store: ServerEventLogSink | null): NodeJS
         infra,
         infraExemptions: exemptions,
         platformStores,
-        backup: { lastCompletedAt, coverageGaps, failedTargets, offsiteOnlyTargets, supplementalFindings: supplementalBackupFindings(supplemental) },
+        backup: { lastCompletedAt, coverageGaps, failedTargets, offsiteOnlyTargets, supplementalFindings: [
+          ...supplementalBackupFindings(supplemental), ...mysqlMemoryFindings(value),
+        ] },
         lastRestoreDrillAt: null,
       });
 
@@ -1658,6 +1761,16 @@ function startInfrastructureHealthWatchdog(store: ServerEventLogSink | null): No
   return timer;
 }
 
+function resumeAfterMaintenance(state: StateService, store: ServerEventLogSink | null): void {
+  const draining = () => !dashboardHttpServer?.listening || shutdownInProgress || isSelfUpdateDraining(Date.now());
+  if (config.mode === 'executor' || draining()) return;
+  void resumeMaintenanceDeploys(state, {
+    draining, dispatch: defaultLocalhostDeploy(config, state),
+    record: (branchId, message) => store?.record({ category: 'system', severity: 'info', source: 'webhook-maintenance-retry',
+      action: 'webhook.maintenance-retry', branchId, message }),
+  }).catch(() => console.warn('[webhook] 部分项目的自更新补发记录持久化失败'));
+}
+
 function startBuildGateWatchdog(store: ServerEventLogSink | null, state: StateService): NodeJS.Timeout | null {
   let lastSeverity: ServerEventSeverity | null = null;
   let lastRecordedAt = 0;
@@ -1665,6 +1778,8 @@ function startBuildGateWatchdog(store: ServerEventLogSink | null, state: StateSe
   const sample = () => {
     try {
       if (config.mode !== 'executor' && !isSelfUpdateDraining(Date.now())) {
+        // 取消更新、释放闸门或队列迟到时也能恢复，不另设轮询器。
+        resumeAfterMaintenance(state, store);
         void requestArtifactWaitRefresh(branchOperationCoordinator);
         for (const pending of branchOperationCoordinator.drainReady()) dispatchBackgroundPendingWebhookDeploy(pending);
       }
@@ -1775,11 +1890,6 @@ function startStaleDeployDispatchReconciler(
       // action/source，否则卡死收敛的异常被误记成 `branch.deploy-dispatch.reconcile.failed`
       // +「stale webhook dispatch」文案，排障时张冠李戴（Bugbot Low）。
       if (isMaster) {
-        void resumeMaintenanceDeploys(state, {
-          draining: () => isSelfUpdateDraining(Date.now()), dispatch: defaultLocalhostDeploy(config, state),
-          record: (branchId, message) => store?.record({ category: 'system', severity: 'info', source: 'webhook-maintenance-retry',
-            action: 'webhook.maintenance-retry', branchId, message }),
-        }).catch(() => console.warn('[webhook] 自更新补发记录持久化失败，停止本轮补发'));
         try {
           const reconciled = reconcileStaleDeployDispatches(state, {
             source: 'deploy-dispatch-reconciler.interval',
@@ -2075,6 +2185,10 @@ let stateService!: StateService;
 /** When mongo is active (either mode=mongo or mode=auto + connected)
  *  we stash the handle here so the Settings panel / shutdown hook
  *  can flush + close it without reaching back into StateService. */
+type CapacitySource = import('./infra/state-store/mongo-split-store.js').MongoSplitStateBackingStore;
+let capacitySource: CapacitySource | undefined;
+let restartStorageMonitor: (() => void) | undefined;
+let stateCapacity: StateCapacity | undefined;
 let activeMongoHandle: { close: () => Promise<void> } | null = null;
 /** Records which backend actually ended up running — surfaced via
  *  GET /api/storage-mode for the Settings panel and startup logs. */
@@ -2176,9 +2290,10 @@ async function initStateService(): Promise<void> {
     }
     stateService = new StateService(stateFile, config.repoRoot, splitStore);
     stateService.load();
-    await stateService.flush();
+    await splitStore.flushStartup();
     storageModeResolved = 'mongo-split';
     activeMongoHandle = splitHandle;
+    capacitySource = splitStore;
     console.log(
       `  [storage] mongo-split backend active (uri=${uri.replace(/\/\/[^@]*@/, '//***:***@')}, db=${dbName}, collections=cds_projects/cds_branches/cds_global_state)`,
     );
@@ -2813,6 +2928,7 @@ const containerService = new ContainerService(shell, config, {
   // 短别名启发式比对(profile.id 形如 `mysql-mdimp`,projectId 是
   // `defd4695ab5f`,slug 才是 `mdimp`)。adapter 把 slug 暴露给容器层。
   getProjectSlug: (projectId) => stateService.getProject(projectId)?.slug,
+  isGithubExpressLocked: projectId => githubExpressLocked(stateService.getProject(projectId)),
   // 2026-07-29：把「本分支实际发布了哪几个公网入口」注入容器 env,取消应用侧
   // 自己按 hostname 拼兄弟服务域名的权力（根 CLAUDE.md 规则 #11）。previewDomain
   // 缺失时退到首个 rootDomain,与 /api/branches 下发 previewUrls 的口径一致。
@@ -3005,20 +3121,17 @@ if (config.mode !== 'executor' && !isPreviewInstance()) {
   const explicitCanaryUrls = parseCsv(process.env.CDS_PREVIEW_CANARY_URLS || '') ?? [];
   previewCanaryService = new PreviewCanaryService({
     getTargets: (): PreviewCanaryTarget[] => {
-      if (explicitCanaryUrls.length) {
-        return explicitCanaryUrls.map((url) => ({ url, label: url }));
-      }
       const previewHost = config.previewDomain || config.rootDomains?.[0];
-      if (!previewHost) return [];
+      if (!previewHost) return selectCanaryTargets([], explicitCanaryUrls);
       const targets: PreviewCanaryTarget[] = [];
       for (const branch of stateService.getAllBranches()) {
         if (branch.status !== 'running' || !branch.branch) continue;
         const project = stateService.getProject(branch.projectId);
         const built = buildPreviewUrlForProject(previewHost, branch.branch, project, branch.projectId);
-        if (!built.url) continue;
-        targets.push({ url: built.url, label: branch.id });
+        const target = branchProbeTarget(previewHost, built, branch.id);
+        if (target) targets.push(target);
       }
-      return targets;
+      return selectCanaryTargets(targets, explicitCanaryUrls);
     },
     intervalMs: Math.max(10_000, Number.parseInt(process.env.CDS_PREVIEW_CANARY_INTERVAL_MS || '', 10) || 30_000),
     timeoutMs: Math.max(2_000, Number.parseInt(process.env.CDS_PREVIEW_CANARY_TIMEOUT_MS || '', 10) || 8_000),
@@ -3138,8 +3251,20 @@ deploymentPhaseBudget.setRecoveredMemoryPressureHandler(reconcileRecoveredMemory
 const schedulerService = new SchedulerService(stateService, config.scheduler);
 schedulerService.setRuntimePresenceProvider(getObservedRunningContainerNames);
 schedulerService.setResourcePressureProvider(schedulerResourcePressure);
+schedulerService.setCoolingReporter(report => {
+  const waiting = deploymentPhaseBudget.startQueueSnapshot().filter(item => item.reason === 'memory-headroom');
+  const deficit = waiting.flatMap(item => item.memory?.deficitMB == null ? [] : [item.memory.deficitMB]);
+  activeServerEventLogStore?.record({
+    category: 'system', source: 'preview-retention', action: 'preview.memory-decision',
+    severity: report.outcome === 'no-candidate' || report.outcome === 'failed' ? 'warn' : 'info',
+    message: { 'no-candidate': '预览内存紧张，暂无符合休眠条件的分支', cooled: '预览内存调度已休眠一个分支',
+      failed: '预览内存调度未能确认休眠', clear: '预览内存压力已解除' }[report.outcome],
+    details: { ...report, waiting: waiting.length, minDeficitMB: deficit.length ? Math.ceil(Math.min(...deficit)) : null },
+  });
+});
 schedulerService.setMemoryCapacityProvider(deploymentPreviewMemoryCapacity,
-  (limitMB, requestedWakeMB) => deploymentPhaseBudget.hasStartupMemoryPressure(limitMB, requestedWakeMB));
+  (limitMB, requestedWakeMB) => deploymentPhaseBudget.hasStartupMemoryPressure(limitMB, requestedWakeMB),
+  limitMB => deploymentPhaseBudget.blockedStartupWait(limitMB));
 schedulerService.setOperationProtection(slug => branchOperationCoordinator.getActiveOperations(slug)
   .some(operation => operation.request.kind !== 'scheduler-cooling'));
 let previewActivitySelfCheck: SelfCheckDeps['previewActivity'];
@@ -3151,7 +3276,7 @@ if (process.env.CDS_USE_FORWARDER === '1') {
 // coolFn: stop all containers of a branch but keep the branch entry in state.
 // A later explicit deploy/webhook/cdscli action can bring it back to HOT;
 // passive preview requests must only show state and must not start containers.
-schedulerService.setCoolFn(async (slug: string, cause = 'capacity') => {
+schedulerService.setCoolFn(async (slug: string, cause = 'capacity', policy) => {
   const branch = stateService.getBranch(slug);
   if (!branch) return;
   const explicit = cause === 'manual' || cause === 'api';
@@ -3161,7 +3286,7 @@ schedulerService.setCoolFn(async (slug: string, cause = 'capacity') => {
     manual: '用户手动休眠', api: '通过 API 请求休眠',
     idle: '调度器自动降温，超过空闲时间上限', capacity: '调度器自动降温，热分支数量达到上限',
     memory: '调度器自动降温，预览内存达到上限', startup: '调度器自动降温，为等待启动的部署释放内存',
-  }[cause];
+  }[cause] + (policy ? `（同一服务等待内存 ${policy.blockedSeconds} 秒，本次空闲门槛 ${policy.idleSeconds / 3600} 小时，常规 ${policy.configuredIdleSeconds / 60} 分钟）` : '');
   const branchOperationLease = beginBackgroundBranchOperation({
     branchId: slug,
     kind: 'scheduler-cooling',
@@ -3278,7 +3403,7 @@ schedulerService.setCoolFn(async (slug: string, cause = 'capacity') => {
   rememberReclaim(branch, { at: branch.lastStoppedAt, cause, result: 'cooled', reason: branch.lastStopReason, operationId });
   activeServerEventLogStore?.record({ category: 'container', severity: 'info', source: 'preview-retention',
     action: 'preview.cooled', projectId: branch.projectId, branchId: branch.id, message: branch.lastStopReason,
-    operationId, details: { cause, actor, trigger, services: Object.keys(branch.services) } });
+    operationId, details: { cause, actor, trigger, ...policy, services: Object.keys(branch.services) } });
   // This field identifies the cooling mechanism for wake/reconciliation. The
   // bounded receipt above identifies who requested it, even after revival.
   branch.lastStopSource = 'scheduler';
@@ -3344,7 +3469,7 @@ if (process.env.CDS_PREVIEW_AUTOWAKE !== '0') {
       });
       return;
     }
-    const services = Object.values(branch.services);
+    const services = Object.values(activeBranchServices(branch));
 
     // executorId（远端执行器）那一条已经在 isAutoWakeEligible 里了，不在这里重复判——
     // 理由是本机 restartServiceInPlace 对跑在别处的容器是注定失败的空操作，失败还会把
@@ -3394,7 +3519,8 @@ if (process.env.CDS_PREVIEW_AUTOWAKE !== '0') {
       for (const svc of services) {
         if (svc.status === 'stopped' || svc.status === 'idle') svc.status = 'starting';
       }
-      stateService.save();
+      // 唤醒各阶段只改当前分支。一次无范围保存会迫使同一批写入复制整站状态。
+      stateService.save([{ kind: 'branches', id: branch.id }]);
 
       // Check the full branch before restarting any service. Insufficient
       // headroom is a retryable deferral that preserves the prior state.
@@ -3415,7 +3541,7 @@ if (process.env.CDS_PREVIEW_AUTOWAKE !== '0') {
           branch.status = previousWake.status;
           branch.lastDeployStartedAt = previousWake.lastDeployStartedAt;
           for (const entry of previousWake.services) entry.svc.status = entry.status;
-          stateService.save();
+          stateService.save([{ kind: 'branches', id: branch.id }]);
           return;
         }
       }
@@ -3427,7 +3553,9 @@ if (process.env.CDS_PREVIEW_AUTOWAKE !== '0') {
         if (!autoWakeAdmission.hasHeadroom()) {
           throw new Error('宿主资源不足，已停止继续唤醒；请稍后重新启动分支');
         }
+        const wakeHttp: WakeHttpConfirmation = { service: svc, profile };
         const ok = await containerService.restartServiceInPlace(svc.containerName, undefined, {
+          wakeHttp,
           projectId: branch.projectId,
           branchId: branch.id,
           profileId: svc.profileId,
@@ -3465,6 +3593,15 @@ if (process.env.CDS_PREVIEW_AUTOWAKE !== '0') {
           ready = await containerService.waitForReadiness(svc.hostPort, profile?.readinessProbe, undefined, undefined, svc.containerName);
         }
         lease?.assertCurrent(`auto-wake readiness ${svc.profileId}`);
+        // HTTP 可能由后来启动的进程响应。原容器或启动代变更时不能放行。
+        const confirmed = !ready || !wakeHttp.verify || await wakeHttp.verify();
+        lease?.assertCurrent(`auto-wake final readiness ${svc.profileId}`);
+        if (!confirmed) {
+          svc.status = 'error';
+          svc.errorMessage = `容器 ${svc.containerName} 的身份或启动时间未能复核，无法确认就绪`;
+          failed.push(svc.containerName);
+          continue;
+        }
         if (ready) {
           svc.status = 'running';
           svc.errorMessage = undefined;
@@ -3556,7 +3693,7 @@ if (process.env.CDS_PREVIEW_AUTOWAKE !== '0') {
         } else {
           branch.status = 'idle';
         }
-        stateService.save();
+        stateService.save([{ kind: 'branches', id: branch.id }]);
         activeServerEventLogStore?.record({
           category: 'system',
           severity: stillRunning.length > 0 ? 'error' : 'warn',
@@ -3605,12 +3742,13 @@ if (process.env.CDS_PREVIEW_AUTOWAKE !== '0') {
             note: '预览访问自动唤醒（docker restart，未重建代码）',
           });
         } catch { /* activity log 是辅助手段，失败不影响主流程 */ }
-        stateService.save();
+        // recordDeployDuration 自行保存全局样本，活动日志由调用者与分支一起提交。
+        stateService.save([{ kind: 'branches', id: branch.id }, { kind: 'activityLogs' }]);
       } else {
         branchOperationFinalStatus = 'failed';
         branch.status = 'error';
         branch.errorMessage = `${failed.length} 个容器自动唤醒失败：${failed.join(', ')}`;
-        stateService.save();
+        stateService.save([{ kind: 'branches', id: branch.id }]);
       }
     } catch (err) {
       const superseded = (err as Error).name === 'BranchOperationSupersededError';
@@ -3633,7 +3771,7 @@ if (process.env.CDS_PREVIEW_AUTOWAKE !== '0') {
               fresh.status = 'error';
               fresh.errorMessage = `预览自动唤醒异常：${(err as Error).message}`;
             }
-            stateService.save();
+            stateService.save([{ kind: 'branches', id: fresh.id }]);
           }
         } catch { /* 状态恢复尽力而为，不掩盖原始错误 */ }
         throw err;
@@ -3796,10 +3934,10 @@ const autoLifecycleService = new AutoLifecycleService(
           const prev = prevSvcStatus.get(s.profileId);
           if (prev) s.status = prev;
         }
-        stateService.save();
+        stateService.save([{ kind: 'branches', id: branch.id }]);
       };
       branch.status = 'stopping';
-      stateService.save();
+      stateService.save([{ kind: 'branches', id: branch.id }]);
 
       // 2026-05-14 Codex review P2 修复：cluster 部署下分支可能跑在远端
       // executor 上，master 本地没有它的容器。这里复刻手动 stop 路径的
@@ -3826,7 +3964,7 @@ const autoLifecycleService = new AutoLifecycleService(
         for (const svc of Object.values(branch.services)) {
           if (svc.status === 'running' || svc.status === 'starting') svc.status = 'stopping';
         }
-        stateService.save();
+        stateService.save([{ kind: 'branches', id: branch.id }]);
         // 连接失败与"远端拒绝"分开处理，各自给准确错误信息，且不让
         // !ok 的 throw 被同一个 catch 二次包装成误导性的"无法连接"。
         let upstream: Awaited<ReturnType<typeof fetch>>;
@@ -3862,7 +4000,7 @@ const autoLifecycleService = new AutoLifecycleService(
         branch.heatState = 'cold';
         stateService.incrementBranchStat(slug, 'stopCount');
         branchOperationLease?.assertCurrent('auto-lifecycle stop before remote final save');
-        stateService.save();
+        saveBranchStop(stateService, branch, 'remote-stop');
         return;
       }
 
@@ -3955,7 +4093,7 @@ const autoLifecycleService = new AutoLifecycleService(
       branch.heatState = 'cold';
       stateService.incrementBranchStat(slug, 'stopCount');
       branchOperationLease?.assertCurrent('auto-lifecycle stop before final save');
-      stateService.save();
+      saveBranchStop(stateService, branch, 'local-stop');
       } catch (err) {
         branchOperationFinalStatus = 'failed';
         throw err;
@@ -4127,7 +4265,8 @@ janitorService.setOrphanInfraScan(async () => {
 
 const removeExpiredLifecycleBranch = async (id: string): Promise<void> => {
   const branch = stateService.getBranch(id);
-  if (!branch?.archive || Date.now() < Date.parse(branch.archive.retireAt)) return;
+  if (!branch?.archive || (branch.retirementNeedsDeploy && branch.retirementSnapshotDigest)
+    || Date.now() < Date.parse(branch.archive.retireAt)) return;
   if (isRemoteExecutorOwned(branch.executorId)) throw new Error('远端分支归档仍保留，需要在所属执行器确认回收，未删除本地记录');
   stateService.assertBranchStorageRemovalAllowed(id);
   const lease = beginBackgroundBranchOperation({ branchId: id, kind: 'janitor-remove', trigger: 'janitor',
@@ -4654,7 +4793,9 @@ janitorService.setRemoveFn(async id => {
       for (const branch of stateService.getAllBranches()) {
         if (!canInspectPreview(branch)) continue;
         for (const [profileId, svc] of Object.entries(branch.services)) {
-          if (branch.replicaSets?.[profileId] || svc.pendingRuntime || svc.profileId !== profileId) continue;
+          // A queued replacement can outlive the observation TTL. Keep checking
+          // the exact current ID and name. Only repairAfterInventory must wait.
+          if (branch.replicaSets?.[profileId] || svc.profileId !== profileId) continue;
           observeRuntime(svc, discovery.ok, discovery.containers.get(branch.id + '/' + profileId));
         }
       }
@@ -4718,7 +4859,7 @@ janitorService.setRemoveFn(async id => {
                   branchName: branch.branch, actor: 'auto-restart', note: profileId + ' 已恢复并通过就绪检查' });
                 stateService.save([{ kind: 'activityLogs' }]);
               }
-              await stateService.flush();
+              await stateService.flush(branch.projectId);
               check();
               activeServerEventLogStore?.record({ category: 'container', source: 'auto-restart',
                 severity: progress.phase === 'failed' ? 'error' : progress.phase === 'backoff' ? 'warn' : 'info',
@@ -5016,12 +5157,13 @@ async function shutdown(signal: string): Promise<void> {
   // Stop capability producers immediately, while observation and reserved cleanup
   // slots remain available; cancelling a CLI alone cannot revoke daemon creation.
   const resourceShutdown = Promise.allSettled([...resourceShutdownTasks].map(close => close()));
+  stateCapacity?.stop();
   if (masterMemoryMonitor) clearInterval(masterMemoryMonitor);
   if (buildGateWatchdog) clearInterval(buildGateWatchdog);
   if (artifactReceiptTimer) clearInterval(artifactReceiptTimer);
   if (staleDeployDispatchReconciler) clearInterval(staleDeployDispatchReconciler);
   if (infraExposureAudit) clearInterval(infraExposureAudit);
-  if (infraAutoBackup) clearInterval(infraAutoBackup);
+  infraAutoBackup?.stop();
   stopBackupRetention?.();
   stopAcceptanceRetention?.();
   stopImageCacheRetention?.();
@@ -5774,6 +5916,14 @@ let clusterStrategy: 'least-branches' | 'least-load' | 'round-robin' = 'least-lo
 // runtime. initStateService() seeded the mutable fields above; we
 // just wrap them in a plain object the router can hold by reference.
 const storageModeContext = {
+  onStorageChanged(store?: CapacitySource) {
+    if (capacitySource) {
+      capacitySource.onCapacityWrite = undefined;
+      capacitySource.onHistoryCleanup = undefined;
+    }
+    capacitySource = store;
+    restartStorageMonitor?.();
+  },
   resolvedMode: storageModeResolved,
   mongoHandle: activeMongoHandle as { close: () => Promise<void>; ping: () => Promise<boolean> } | null,
   mongoUri: process.env.CDS_MONGO_URI || null,
@@ -5799,7 +5949,13 @@ startEventLoopLagMonitor();
 // ── Master server (dashboard + API on masterPort) ──
 // serverDeps 保留引用：uptimeMonitor 在下面才构造，建好后回填给 /healthz 用。
 const routeProbeTiming = new RouteProbeTiming();
+let healingHealth: SelfCheckDeps['healingHealth'];
+let opsHistoryCheck: SelfCheckDeps['opsHistory'];
+let memoryReportCheck: SelfCheckDeps['memoryReport'];
+let startPlanningCatchUp: (() => void) | undefined;
 const serverDeps: ServerDeps = {
+  deferPlanningSweep: config.mode === 'executor' ? undefined : start => { startPlanningCatchUp = start; },
+  registerHealingHealth: read => { healingHealth = { read, config: uptimeConfig }; },
   routeProbeTiming,
   branchLifecycleService,
   getPublishedRoutes: host => forwarderRoutePublisher?.getPublishedRoutes(host) ?? [],
@@ -5822,10 +5978,13 @@ const serverDeps: ServerDeps = {
   authStore: activeAuthStore,
   gracefulShutdown: gracefulShutdownController,
   registerResourceShutdown: close => resourceShutdownTasks.add(close),
+  registerOpsHistoryCheck: check => { opsHistoryCheck = check; },
+  registerMemoryReportCheck: check => { memoryReportCheck = check; },
   httpLogStore: activeHttpLogStore,
   speedStore: activeHttpLogStore?.speedStore,
   agentActivityStore,
   serverEventLogStore: activeServerEventLogStore,
+  healingLogStatus: () => !localServerEventLogStore ? 'disabled' : localServerEventLogReady ? 'available' : 'failed',
   branchOperationCoordinator,
   offhostAudit: activeServerEventLogStore instanceof OffHostAuditLogSink ? activeServerEventLogStore : null,
 };
@@ -5959,8 +6118,8 @@ function listenWithRetry(
     const inherited = attempt === 0 && opts.handoff?.listener;
     const ready = () => {
       if (inherited) {
-        logStartupStage('dashboard-adopted', listenStartedAt);
-        watchFirstDashboardRequest(s, dashboardParkedAt(inherited));
+        logStartupStage(`${label.toLowerCase()}-adopted`, listenStartedAt);
+        if (label === 'Dashboard') watchFirstDashboardRequest(s, dashboardParkedAt(inherited));
       }
       listening = true;
       // 监听地址永远不该靠猜：直连裸端口失败时，这一行就是答案。
@@ -6132,6 +6291,8 @@ ${masterUrl ? `<a class="btn" href="${escHtmlSafe(masterUrl)}" target="_blank" r
 } else {
   // ── Standalone or Scheduler mode: start dashboard + proxy ──
   const bind = currentListenDecision();
+  // A dashboard claim closes any unclaimed preview handle for rollback compatibility.
+  const previewListener = await takePreview(path.join(config.repoRoot, 'cds'), bind.host, config.workerPort);
   const listener = await takeDashboard(path.join(config.repoRoot, 'cds'), bind.host, config.masterPort);
   listenWithRetry(app, config.masterPort, 'Dashboard', () => {
     // 只以 Dashboard 成功监听为交接终点，Worker、Executor 端口就绪不能代替主控。
@@ -6139,6 +6300,8 @@ ${masterUrl ? `<a class="btn" href="${escHtmlSafe(masterUrl)}" target="_blank" r
     catch (err) { console.warn('[self-update] 监听时间写入失败', (err as Error).message); }
     void reconcileSelfUpdateAfterRestart();
     confirmMaintenanceBoot(config.repoRoot);
+    // 交接完成且本机部署端点已经监听，立即消费旧进程保存的请求。
+    resumeAfterMaintenance(stateService, activeServerEventLogStore);
     console.log(`  Dashboard:  http://localhost:${config.masterPort}`);
     console.log(`  Worker:     http://localhost:${config.workerPort}`);
     console.log(`  Bridge:     http://localhost:${config.masterPort}/api/bridge/ (HTTP polling)`);
@@ -6188,7 +6351,10 @@ ${masterUrl ? `<a class="btn" href="${escHtmlSafe(masterUrl)}" target="_blank" r
     console.log(`  Worker proxy listening on :${config.workerPort}`);
     console.log(`  Route via X-Branch header or configure routing rules in dashboard.`);
     console.log('');
-  }, { optional: true, onServer: (server) => { workerHttpServer = server; } });
+  }, { optional: true, handoff: { bind, listener: previewListener }, onServer: (server) => {
+    workerHttpServer = server;
+    registerPreview(server);
+  } });
 
   // ── Always-on scheduler router (standalone + scheduler modes) ──
   //
@@ -6445,7 +6611,7 @@ ${masterUrl ? `<a class="btn" href="${escHtmlSafe(masterUrl)}" target="_blank" r
     return hosts;
   };
 
-  const alarmEventFor = (type: UptimeAlertEventType, data: UptimeAlertEventData): AlarmEvent => {
+  const alarmEventFor = (type: UptimeAlertEventType, data: CapacityAlert): AlarmEvent => {
     return {
         notificationFacts: { environment: data.notificationEnvironment || 'unknown', system: systemForProject(data.projectId === '__self__' ? 'cds' : stateService.getProject(data.projectId)?.slug),
           function: notificationFunction(data.targetName) },
@@ -6456,7 +6622,8 @@ ${masterUrl ? `<a class="btn" href="${escHtmlSafe(masterUrl)}" target="_blank" r
         incidentId: data.incidentId,
         targetId: data.targetId,
         urgency: data.urgency,
-        kind: classifyAlert(type, data.source),
+        storage: data.storage,
+        kind: data.storage ? (type === 'uptime.target.down' ? 'infra-down' : 'infra-recovered') : classifyAlert(type, data.source),
         businessName: data.businessName, finding: data.finding, assessment: data.assessment, affectedChecks: data.affectedChecks, environmentLabel: data.environmentLabel,
         projectId: data.projectId,
         targetName: data.targetName,
@@ -6491,7 +6658,8 @@ ${masterUrl ? `<a class="btn" href="${escHtmlSafe(masterUrl)}" target="_blank" r
       getPreviewUrl: (branch) => {
         const previewHost = config.previewDomain || config.rootDomains?.[0];
         if (!previewHost || !branch.branch) return '';
-        return buildPreviewUrlForProject(previewHost, branch.branch, stateService.getProject(branch.projectId), branch.projectId).url;
+        const built = buildPreviewUrlForProject(previewHost, branch.branch, stateService.getProject(branch.projectId), branch.projectId);
+        return branchProbeTarget(previewHost, built, branch.id)?.url ?? '';
       },
     },
     config: uptimeConfig,
@@ -6513,13 +6681,30 @@ ${masterUrl ? `<a class="btn" href="${escHtmlSafe(masterUrl)}" target="_blank" r
       void notificationReports.record(alarmEventFor(type, data))
         .catch(() => console.warn('[alarm] 未发送通知的状态事实归档失败，请检查报告存储。'));
     },
-    onAlert: async (type, data) => {
-      // 第三个出口：用户自己配的通知通道（Bark / Webhook / MAP）。
-      // 同样不 await、不重试——理由与上面那条一致（探测轮次不该被投递拖住；
-      // 上游已去抖，重试会把一次翻转变成多条通知）。
-      const event = alarmEventFor(type, data);
-      let boardUrl = alarmBoardUrl(data.targetId, data.incidentId, data.detectedAt);
-      try {
+    onAlert: dispatchMonitorAlarm,
+  });
+  restartStorageMonitor = () => {
+    stateCapacity?.stop();
+    stateCapacity = undefined;
+    const read = capacitySource?.capacityReader;
+    if (!read || !capacitySource) return;
+    const monitor = stateCapacity = new StateCapacity(read, activeServerEventLogStore, dispatchMonitorAlarm);
+    capacitySource.onCapacityWrite = monitor.writeResult.bind(monitor);
+    capacitySource.onHistoryCleanup = monitor.cleanupResult.bind(monitor);
+    monitor.start();
+    for (const id of capacitySource.quarantinedProjects) monitor.historyUnavailable(id);
+  };
+  restartStorageMonitor();
+  async function dispatchMonitorAlarm(type: UptimeAlertEventType, data: CapacityAlert) {
+    // 第三个出口：用户自己配的通知通道（Bark / Webhook / MAP）。
+    // 同样不 await、不重试——理由与上面那条一致（探测轮次不该被投递拖住；
+    // 上游已去抖，重试会把一次翻转变成多条通知）。
+    const event = alarmEventFor(type, data);
+    let boardUrl = data.storage ? undefined : alarmBoardUrl(data.targetId, data.incidentId, data.detectedAt);
+    try {
+      // Storage evidence belongs to the independent server event log. A
+      // capacity alert must never append report snapshots to the stressed global document.
+      if (!data.storage) {
         const record = await notificationReports.record(event);
         event.reportId = record.reportId;
         event.eventId = record.eventId;
@@ -6529,60 +6714,61 @@ ${masterUrl ? `<a class="btn" href="${escHtmlSafe(masterUrl)}" target="_blank" r
         // 已有更晚的失败事实时，保留迟到恢复记录，但不把它外发成当前恢复。
         if (type === 'uptime.target.recovered' && Date.parse(record.lastOccurredAt) > Date.parse(data.detectedAt)) return;
         if (boardUrl) { boardUrl = monitorReportUrl(boardUrl, record.reportId); }
-      } catch { console.warn('[alarm] 监控事件报告归档失败，通知继续发送，详情保留监控入口。'); }
-      cdsEventsBus.publish(type, data);
-      // 第二个出口：站内通知。不 await——探测轮次不该被一次通知投递拖住；
-      // 也不重试——上游已经去抖，只在真翻转时调一次，重试会把一次翻转变成多条通知。
-      // 投递失败只留日志（MapNotifier 内部已把异常转成结果值，这里的 catch 是兜底）。
-      if (notificationChannelSelected(stateService.getMonitorNotifications(), data.targetId, 'legacy-map') && (!data.recoveryChannelIds || data.recoveryChannelIds.includes('legacy-map'))) void sendLegacyAlarm({
-        type,
-        urgency: data.urgency,
-        businessName: data.businessName, finding: data.finding, assessment: data.assessment, affectedChecks: data.affectedChecks, environmentLabel: data.environmentLabel,
-        targetId: data.targetId,
-        targetName: data.targetName,
-        projectId: data.projectId,
-        branchId: data.branchId,
-        probeUrl: data.probeUrl,
-        boardUrl,
-        notificationFacts: event.notificationFacts,
-        eventId: event.eventId, firstOccurredAt: event.firstOccurredAt, lastOccurredAt: event.lastOccurredAt, occurrenceCount: event.occurrenceCount,
-        message: data.message,
-        consecutiveFailures: data.consecutiveFailures,
-        detectedAt: data.detectedAt,
-      }, 'alert')
-        // 每一次投递都记账：面板上「铃通不通」这句话的唯一数据源。
-        ?.then((r) => {
-          alarmChannel.record(r, 'alert', Date.now());
-          if (r.ok && type === 'uptime.target.down') return uptimeMonitor.markAlarmDelivered(data.targetId, 'legacy-map', data.detectedAt)
+      }
+    } catch { console.warn('[alarm] 监控事件报告归档失败，通知继续发送，详情保留监控入口。'); }
+    cdsEventsBus.publish(type, data);
+    // 第二个出口：站内通知。不 await——探测轮次不该被一次通知投递拖住；
+    // 也不重试——上游已经去抖，只在真翻转时调一次，重试会把一次翻转变成多条通知。
+    // 投递失败只留日志（MapNotifier 内部已把异常转成结果值，这里的 catch 是兜底）。
+    if (notificationChannelSelected(stateService.getMonitorNotifications(), data.targetId, 'legacy-map') && (!data.recoveryChannelIds || data.recoveryChannelIds.includes('legacy-map'))) void sendLegacyAlarm({
+      type,
+      urgency: data.urgency,
+      storage: data.storage,
+      businessName: data.businessName, finding: data.finding, assessment: data.assessment, affectedChecks: data.affectedChecks, environmentLabel: data.environmentLabel,
+      targetId: data.targetId,
+      targetName: data.targetName,
+      projectId: data.projectId,
+      branchId: data.branchId,
+      probeUrl: data.probeUrl,
+      boardUrl,
+      notificationFacts: event.notificationFacts,
+      eventId: event.eventId, firstOccurredAt: event.firstOccurredAt, lastOccurredAt: event.lastOccurredAt, occurrenceCount: event.occurrenceCount,
+      message: data.message,
+      consecutiveFailures: data.consecutiveFailures,
+      detectedAt: data.detectedAt,
+    }, 'alert')
+      // 每一次投递都记账：面板上「铃通不通」这句话的唯一数据源。
+      ?.then((r) => {
+        alarmChannel.record(r, 'alert', Date.now());
+        if (!data.storage && r.ok && type === 'uptime.target.down') return uptimeMonitor.markAlarmDelivered(data.targetId, 'legacy-map', data.detectedAt)
+          .catch(() => console.warn('[uptime] 已投递通知的历史回执保存未确认。'));
+      })
+      .catch((err) => {
+        const reason = `未捕获的投递异常: ${(err as Error).message}`;
+        alarmChannel.record({ ok: false, reason }, 'alert', Date.now());
+        console.warn(`[map-notifier] ${reason}`);
+      });
+
+    for (const channel of routeAlarm(stateService.listAlarmChannels(), event, stateService.getMonitorNotifications())) {
+      if (data.recoveryChannelIds && !data.recoveryChannelIds.includes(channel.id)) continue;
+      if (alarmRelay.owns(channel.id)) {
+        alarmRelay.enqueue(channel.id, { ...event, recoveryConfirmed: data.recoveryChannelIds?.includes(channel.id) }, boardUrl);
+        continue;
+      }
+      void sendAlarm(channel, event, { boardUrl, history: activeServerEventLogStore })
+        .then((r) => {
+          alarmLedger.record(channel.id, r, 'alert', Date.now());
+          if (!r.ok) console.warn(`[alarm] 通道「${channel.name}」投递失败: ${r.reason ?? '原因不明'}`);
+          if (!data.storage && r.ok && type === 'uptime.target.down') return uptimeMonitor.markAlarmDelivered(data.targetId, channel.id, data.detectedAt)
             .catch(() => console.warn('[uptime] 已投递通知的历史回执保存未确认。'));
         })
         .catch((err) => {
           const reason = `未捕获的投递异常: ${(err as Error).message}`;
-          alarmChannel.record({ ok: false, reason }, 'alert', Date.now());
-          console.warn(`[map-notifier] ${reason}`);
+          alarmLedger.record(channel.id, { ok: false, reason }, 'alert', Date.now());
+          console.warn(`[alarm] 通道「${channel.name}」${reason}`);
         });
-
-      for (const channel of routeAlarm(stateService.listAlarmChannels(), event, stateService.getMonitorNotifications())) {
-        if (data.recoveryChannelIds && !data.recoveryChannelIds.includes(channel.id)) continue;
-        if (alarmRelay.owns(channel.id)) {
-          alarmRelay.enqueue(channel.id, { ...event, recoveryConfirmed: data.recoveryChannelIds?.includes(channel.id) }, boardUrl);
-          continue;
-        }
-        void sendAlarm(channel, event, { boardUrl, history: activeServerEventLogStore })
-          .then((r) => {
-            alarmLedger.record(channel.id, r, 'alert', Date.now());
-            if (!r.ok) console.warn(`[alarm] 通道「${channel.name}」投递失败: ${r.reason ?? '原因不明'}`);
-            if (r.ok && type === 'uptime.target.down') return uptimeMonitor.markAlarmDelivered(data.targetId, channel.id, data.detectedAt)
-              .catch(() => console.warn('[uptime] 已投递通知的历史回执保存未确认。'));
-          })
-          .catch((err) => {
-            const reason = `未捕获的投递异常: ${(err as Error).message}`;
-            alarmLedger.record(channel.id, { ok: false, reason }, 'alert', Date.now());
-            console.warn(`[alarm] 通道「${channel.name}」${reason}`);
-          });
-      }
-    },
-  });
+    }
+  }
   configurePhoneDispatch(path.join(config.repoRoot, '.cds', 'phone-dispatch.json'), activeServerEventLogStore, async (item, result) => {
     alarmLedger.record(item.channel.id, result, item.event.drill ? 'drill' : 'alert', Date.now());
     if (result.ok && !item.event.drill && item.event.targetId && !item.event.kind.endsWith('-recovered')) {
@@ -6662,8 +6848,12 @@ ${masterUrl ? `<a class="btn" href="${escHtmlSafe(masterUrl)}" target="_blank" r
    * 一律 401，文档一个字都不吐。用户 2026-09-16：「免登录不行，泄漏数据。」
    */
   const selfCheckDeps: SelfCheckDeps = {
+    healingHealth,
     now: () => Date.now(),
     ...(previewActivitySelfCheck ? { previewActivity: previewActivitySelfCheck } : {}),
+    opsHistory: opsHistoryCheck,
+    memoryReport: memoryReportCheck,
+    ...(resourceUsageSampler ? { resourceSample: getLatestResourceUsage } : {}),
     deploymentRuns: () => stateService.getDeploymentRuns(),
     unresolvedWebhookDispatches: () => unresolvedWebhookDispatches(stateService.getAllBranches()),
     webhookDeliveries: (limit) => stateService.getGithubWebhookDeliveries(limit),
@@ -6914,12 +7104,20 @@ ${masterUrl ? `<a class="btn" href="${escHtmlSafe(masterUrl)}" target="_blank" r
   }
   // 只有继承监听端口的主控需要先消化接管期间的请求。冷启动仍立即探测。
   const monitorQueuedAt = performance.now();
-  const pendingMonitor = listener && uptimeMonitor.config.enabled
-    ? scheduleHandoffMonitor(uptimeMonitor.config.intervalMs, reason => {
-      serverDeps.onLocalDashboardReady = undefined;
+  // 首轮工程巡检会冷读各项目历史。和存活巡检一起让出首轮本机路由检查，
+  // 超时仍启动。关闭存活监控不影响工程巡检的执行。
+  const startBackground = (reason: 'ready' | 'deadline' | 'cold') => {
+    serverDeps.onLocalDashboardReady = undefined;
+    logStartupStage(`planning-start-${reason}`, monitorQueuedAt);
+    startPlanningCatchUp?.();
+    startPlanningCatchUp = undefined;
+    if (reason !== 'cold' && uptimeMonitor.config.enabled) {
       logStartupStage(`uptime-handoff-${reason}`, monitorQueuedAt);
-      uptimeMonitor.start();
-    })
+    }
+    uptimeMonitor.start();
+  };
+  const pendingMonitor = listener
+    ? scheduleHandoffMonitor(uptimeMonitor.config.intervalMs, startBackground)
     : undefined;
   if (pendingMonitor) serverDeps.onLocalDashboardReady = pendingMonitor.ready;
   // 停止新增探测、等在途结果，再确认历史写链；不延长既有关键保存的3秒预算。
@@ -6932,9 +7130,9 @@ ${masterUrl ? `<a class="btn" href="${escHtmlSafe(masterUrl)}" target="_blank" r
       })]);
     } finally { if (timer) clearTimeout(timer); }
   });
-  if (!pendingMonitor) uptimeMonitor.start();
+  if (!pendingMonitor) startBackground('cold');
   console.log(
-    pendingMonitor ? '  Uptime: 等待本机深度检查完成后启动首轮巡检（最多 6 秒）' :
+    pendingMonitor && uptimeMonitor.config.enabled ? '  Uptime: 等待本机深度检查完成后启动首轮巡检（最多 6 秒）' :
     uptimeMonitor.config.enabled
       ? `  Uptime: 存活监控已启动（间隔 ${Math.round(uptimeMonitor.config.intervalMs / 1000)}s，状态页 /status）`
       : `  Uptime: 存活监控已按 CDS_UPTIME_ENABLED=0 关闭`,

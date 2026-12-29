@@ -9,8 +9,13 @@ afterEach(async () => { for (const server of servers.splice(0)) { server.closeAl
 async function fixture(identity = {}) {
   const service = { inspect: vi.fn(async () => ({ scanStatus: 'partial', usageBytes: null })), getSnapshot: vi.fn(() => null), startReconcile: vi.fn(), cancel: vi.fn() };
   const images = { options: { budgetBytes: 0 }, inspect: vi.fn(async () => ({ scanStatus: 'partial', held: [{ reason: 'legacy-image-ownership-needs-review' }] })),
-    getSnapshot: vi.fn(() => null), adopt: vi.fn(async () => ({ adopted: true })), startReconcile: vi.fn() };
-  const state = { getProjects: () => [{ id: 'p', name: 'Owned project' }], getLegacyDataCases: () => [] };
+    getSnapshot: vi.fn(() => null), previewAdoption: vi.fn(), adopt: vi.fn(async () => ({ adopted: true })), startReconcile: vi.fn() };
+  const state = { getProjects: () => [{ id: 'p', name: 'Owned project' }], getLegacyDataCases: () => [],
+    getDeploymentVersions: () => ['p', 'other'].map(projectId => ({ projectId, id: projectId, profiles: {
+      live: { artifactImage: 'app/image:v1@sha256:' + '1'.repeat(64) },
+      head: { artifactImage: projectId === 'p' ? 'app/image:latest' : 'other/repo@sha256:' + '2'.repeat(64) },
+      duplicate: { artifactImage: 'app/image@sha256:' + '1'.repeat(64) },
+    } })) };
   const app = express();app.use(express.json());app.use((req, _res, next) => { Object.assign(req, identity);next(); });app.use(createOwnedResourceRetentionRouter(service as any, state as any, images as any));
   const server = app.listen(0, '127.0.0.1');servers.push(server);await once(server, 'listening');
   const url = `http://127.0.0.1:${(server.address() as any).port}/janitor/tasks`;
@@ -46,5 +51,58 @@ describe('host-wide task and image ownership authorization', () => {
     expect((await f.post('/images/adopt', { ...f.adoption, dataDisposition: 'business-data' })).status).toBe(400);expect(f.images.adopt).not.toHaveBeenCalled();
     f.images.adopt.mockRejectedValueOnce(new Error('upstream secret should remain private'));
     const response = await f.post('/images/adopt');expect(response.status).toBe(409);expect(await response.text()).not.toContain('secret');
+  });
+});
+
+describe('owner-only targeted image preview', () => {
+  const id = 'sha256:' + '1'.repeat(64), second = 'sha256:' + '2'.repeat(64);
+  const preview = (base: string, identities: unknown = [id, second], projectId = 'p') => fetch(base + '/images/adopt/preview', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ identities, projectId }),
+  });
+  it('does not grant agents, project keys or ordinary members the owner route', async () => {
+    for (const who of [{}, { cdsProjectKey: { projectId: 'p' } }, { cdsSession: {}, cdsUser: { id: 'member', isSystemOwner: false } }]) {
+      const f = await fixture(who);
+      expect((await preview(f.url)).status).toBe(403);
+      expect(f.images.previewAdoption).not.toHaveBeenCalled();
+    }
+  });
+  it('reads only retained immutable references for the selected project, without accepting a caller source', async () => {
+    const f = await fixture({ cdsSession: {}, cdsUser: { id: 'owner', isSystemOwner: true } });
+    const read = (historyOffset: number, extra = {}) => fetch(f.url + '/images/adopt/preview', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ projectId: 'p', historyOffset, ...extra }),
+    });
+    expect((await read(-1)).status).toBe(400);
+    expect((await read(0, { identities: [id] })).status).toBe(400);
+    const lookups = [{ source: 'app/image@' + id, reason: 'image-not-found' }];
+    f.images.previewAdoption.mockResolvedValueOnce({ items: [], lookups });
+    expect(await (await read(0, { adoptionSources: ['other/repo@' + second] })).json()).toEqual({
+      projectId: 'p', history: { offset: 0, total: 1, lookups }, items: [],
+    });
+    expect(f.images.previewAdoption).toHaveBeenCalledWith(['app/image@' + id], true);
+    expect(await (await read(8)).json()).toEqual({ projectId: 'p', history: { offset: 8, total: 1, lookups: [] }, items: [] });
+    expect(f.images.previewAdoption).toHaveBeenCalledTimes(1);
+    expect(f.images.adopt).not.toHaveBeenCalled();
+  });
+  it('checks a real project and a bounded set of immutable IDs, without invoking writes', async () => {
+    const f = await fixture({ cdsSession: {}, cdsUser: { id: 'owner', isSystemOwner: true } });
+    expect((await preview(f.url, [id], 'unknown')).status).toBe(400);
+    for (const invalid of [[], [id, id], ['tag:latest'], [id.slice(0, 18)], [null], Array.from({ length: 9 }, (_, i) => 'sha256:' + String(i).repeat(64))]) {
+      expect((await preview(f.url, invalid)).status).toBe(400);
+    }
+    expect(f.images.previewAdoption).not.toHaveBeenCalled();
+    const items = [{ identity: id, reason: 'legacy-image-ownership-needs-review', digests: ['app/image@' + id] }, { identity: second, reason: 'image-not-found' }];
+    f.images.previewAdoption.mockResolvedValueOnce({ items });
+    expect(await (await preview(f.url)).json()).toEqual({ projectId: 'p', items: [
+      { ...items[0], projectVersionCount: 1 }, { ...items[1], projectVersionCount: 0 },
+    ] });
+    expect((await f.post('/images/adopt', { ...f.adoption, reviewProjectId: 'other' } as any)).status).toBe(409);
+    expect(f.images.previewAdoption).toHaveBeenCalledWith([id, second]);
+    f.images.previewAdoption.mockRejectedValueOnce(new Error('private detail'));
+    const response = await preview(f.url);
+    expect(response.status).toBe(503);
+    expect(await response.text()).not.toContain('private detail');
+    expect(f.images.adopt).not.toHaveBeenCalled();
+    expect(f.images.startReconcile).not.toHaveBeenCalled();
   });
 });

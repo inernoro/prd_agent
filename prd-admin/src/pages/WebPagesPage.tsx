@@ -4,7 +4,7 @@ import '@/components/web-hosting/web-hosting-toolbar.css';
 import { HostedCollectionEditor, HostedCollectionLibrary, HostedCollectionPanel } from '@/components/web-hosting/HostedCollectionManager';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type CompositionEvent, type CSSProperties } from 'react';
 import { useHostedSiteSelection } from '@/components/web-hosting/useHostedSiteSelection';
-import { Play } from 'lucide-react';
+import { RelatedVideoPin } from '@/components/web-hosting/RelatedPreview';
 import { Button } from '@/components/design/Button';
 import RelatedDocumentsBar from '@/components/web-hosting/RelatedDocumentsBar';
 import { UploadSiteDialog } from '@/components/web-hosting/upload/UploadSiteDialog';
@@ -1097,10 +1097,15 @@ export default function WebPagesPage() {
     if (!current.data.canManage) { toast.error('没法关联', '只能关联你自己上传的网页'); return; }
     // 只沿用已有的手动成员：评论引用（isManual === false）是自动发现的，用户没选过，不能借批量关联写成成员
     const merged = [...new Set([...current.data.items.filter(item => item.isManual !== false).map(item => item.id), ...ids])];
-    const saved = await saveRelatedDocuments(base, { siteIds: merged, mainSiteId: current.data.mainSiteId || base, version: current.data.version });
+    const existing = current.data.items.filter(item => item.isManual !== false && !ids.includes(item.id));
+    if (existing.length || current.data.readerPreviewPending) {
+      const extra = existing.length ? `还包含已有的 ${existing.length} 项（${existing.slice(0, 3).map(item => item.title).join('、')}${existing.length > 3 ? '等' : ''}）。` : '';
+      if (!confirm(`允许读者预览这 ${merged.length} 项吗？${extra}\n组内任一网页的读者都可预览，已发出的分享也生效。受保护资料除外。`)) return;
+    }
+    const saved = await saveRelatedDocuments(base, { siteIds: merged, mainSiteId: current.data.mainSiteId || base, version: current.data.version, allowReaderPreview: true });
     if (!saved.success) { toast.error('关联失败', saved.error?.message || '请稍后重试'); return; }
     window.dispatchEvent(new Event('hosted-relations-changed'));
-    toast.success('已关联', `这 ${ids.length} 个网页互相关联了，卡片左上角会显示「关联」`);
+    toast.success('已关联', `已关联 ${ids.length} 个网页，读者可从任一网页预览组内其他内容`);
   };
   const selection = useHostedSiteSelection({ container: selectionContainer, enabled: !isMobile && workspaceTab === 'library',
     mode: false, selected: selectedIds, onChange: setSelectedIds, visibleIds: displaySites.map(site => site.id) });
@@ -1158,7 +1163,7 @@ export default function WebPagesPage() {
         <Button size="xs" variant="secondary" onClick={handleBatchShare}><Share2 size={12} className="mr-1" /> 创建合集</Button>
       )}
       {selectedIds.size > 1 && (
-        <Button size="xs" variant="secondary" onClick={() => void handleBatchRelate()}><Link2 size={12} className="mr-1" /> 关联</Button>
+        <Button size="xs" variant="secondary" title="任一网页的读者可预览组内其他内容，已发出的分享也生效。受保护资料除外。" onClick={() => void handleBatchRelate()}><Link2 size={12} className="mr-1" /> 关联并允许预览</Button>
       )}
       {batchGroupPicker}
       {(teamScope.scope !== 'team' || myWebHostingRole === 'owner') && (
@@ -3249,9 +3254,7 @@ export function SiteListItem({ site, showFolder = false, pauseLivePreview, selec
             onNavigate={onNavigateRelated ? item => onNavigateRelated(item.id) : undefined} />
           {/* 和卡片上一样：关联里有视频就单独给一个「视频」标 */}
           {relatedSummary?.video && !site.isCodeVideo && site.wrappedAssetType !== 'video' && onNavigateRelated && (
-            <button type="button" className="site-list__video-pin" data-site-card-video
-              title={`看视频：${relatedSummary.video.title}`} aria-label={`看视频：${relatedSummary.video.title}`}
-              onClick={() => onNavigateRelated(relatedSummary.video!.id)}><Play size={10} fill="currentColor" />视频</button>
+            <RelatedVideoPin key={relatedSummary.video.id} siteId={site.id} video={relatedSummary.video} onNavigate={onNavigateRelated} list />
           )}
         </div>
         <div className="site-list__meta">

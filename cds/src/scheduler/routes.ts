@@ -10,6 +10,7 @@
  */
 import crypto from 'node:crypto';
 import { Router } from 'express';
+import { isRemoteExecutorOwned } from '../services/executor-ownership.js';
 import type { CdsConfig } from '../types.js';
 import type { ExecutorRegistry } from './executor-registry.js';
 import type { BranchDispatcher, DispatchStrategy } from './dispatcher.js';
@@ -138,11 +139,7 @@ export function createSchedulerRouter(deps: SchedulerRouterDeps): Router {
       };
     }
 
-    // Path 4: backward-compat — no auth required (same as pre-bootstrap behavior)
-    if (!config.executorToken && !config.bootstrapToken) {
-      return { ok: true, consumedBootstrap: false };
-    }
-
+    // Cookie/agent authentication is intentionally not a cluster enrollment grant.
     return { ok: false, consumedBootstrap: false, error: 'Missing bootstrap or executor token' };
   }
 
@@ -178,13 +175,20 @@ export function createSchedulerRouter(deps: SchedulerRouterDeps): Router {
     }
 
     // Snapshot "is this a fresh cluster" before mutating the registry.
+    // A local master is created only by registerEmbeddedMaster(), never over HTTP.
+    if (!isRemoteExecutorOwned(id) || (role !== undefined && role !== 'remote')
+        || registry.getAll().some(n => n.id === id && n.role === 'embedded')) {
+      res.status(403).json({ error: 'Reserved executor identity' });
+      return;
+    }
+
     // We only count remote nodes — the master always self-registers as
     // embedded so its presence shouldn't suppress the upgrade.
     const remoteCountBefore = registry
       .getAll()
       .filter(n => n.role !== 'embedded').length;
 
-    const node = registry.register({ id, host, port, capacity, labels, role });
+    const node = registry.register({ id, host, port, capacity, labels, role: 'remote' });
     console.log(`  [scheduler] Executor registered: ${id} (${host}:${port})`);
 
     // If a bootstrap token was consumed, mint a permanent token and persist
@@ -239,8 +243,22 @@ export function createSchedulerRouter(deps: SchedulerRouterDeps): Router {
   });
 
   // ── POST /api/executors/:id/heartbeat — executor heartbeat ──
-  router.post('/:id/heartbeat', verifyPermanentToken, (req, res) => {
+  router.post('/:id/heartbeat', (req, res) => {
     const { id } = req.params;
+    // Unlike dashboard actions, peer heartbeats have no upstream session guard.
+    if (!config.executorToken || req.headers['x-executor-token'] !== config.executorToken) {
+      res.status(401).json({ error: 'Executor authentication required' });
+      return;
+    }
+    if (!isRemoteExecutorOwned(id) || registry.getAll().some(n => n.id === id && n.role === 'embedded')) {
+      res.status(403).json({ error: 'Reserved executor identity' });
+      return;
+    }
+    if (!req.body?.load || !req.body.branches || typeof req.body.branches !== 'object' || Array.isArray(req.body.branches)
+        || Object.values(req.body.branches).some(v => !v || typeof v !== 'object' || Array.isArray(v))) {
+      res.status(400).json({ error: 'Invalid heartbeat' });
+      return;
+    }
     const { load, branches } = req.body;
     const ok = registry.heartbeat(id, { load, branches });
     if (!ok) {

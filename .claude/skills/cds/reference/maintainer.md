@@ -93,11 +93,7 @@ Agent 提交 + push
 CDS 下次 self-update 拉到新代码 → 已接入项目下次通过 Agent 使用时按绑定自动升级
 ```
 
-**关键属性**：
-- Agent **不会擅自改代码**：步骤 2 必须等你确认
-- Agent **不会跳过自检**：改完必须跑 `--help` 和 `sync-from-cds` 复测
-- Agent **不会自动 commit**：commit 明确由你发指令（CLAUDE.md §5 硬规定）
-- Agent **全程透明**：每步告诉你在读什么写什么，不是黑箱
+上例先确认方案再改动，按当次委托执行。只要诊断时交付差异与依据。获准修改时按根 `AGENTS.md` §5 处理提交与 PR，复测 `--help` 和 `sync-from-cds`，核对版本、分发清单与命令影响。涉及长期接口或权限取舍时先查项目工程规划。
 
 ## 改技能的三种常见场景
 
@@ -191,7 +187,7 @@ VERSION 字符串现在住在两个地方，**都要 bump**：
       然后解到别的目录 → cdscli.py 独立跑得通（测通用 skills/ 包结构）
 
 push 前：
-- [ ] changelogs/YYYY-MM-DD_cds-skill-xxx.md 加碎片
+- [ ] 在 PR 中说明用户可见的变化。涉及长期兼容或授权取舍时附决策依据。
 - [ ] commit 消息写明新 VERSION + 主要变更
 
 push 后：

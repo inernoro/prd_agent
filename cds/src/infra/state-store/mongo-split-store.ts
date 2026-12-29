@@ -36,7 +36,7 @@
  *
  * 顺序保证
  * --------
- * 写入用单 flushChain 串行化，保证后写覆盖前写（与单文档版语义一致）。
+ * 同一个项目按代次写入。各项目与共享状态独立排队，全量 flush 等待所有队列。
  *
  * Fallback
  * --------
@@ -70,6 +70,8 @@ import type { StateBackingStore, StateDirtyKind, StateSaveHint } from './backing
 import { performance } from 'node:perf_hooks';
 import { setImmediate as yieldToIO } from 'node:timers/promises';
 import { pruneWebhookDeliveries } from '../../services/webhook-delivery-retention.js';
+import { isSizeError, ProjectPartition, ProjectIds, ProjectWrites, mergeSlice, type EntitySlice } from './project-writes.js';
+import { HistoryIntegrityError, StateHistory, type HistoryPlan, type HistoryPart } from './state-history.js';
 import { ReleaseLogWindows, type ReleaseRunOverflow, type WindowProjection, type WindowPart } from './release-log-windows.js';
 import { withReleaseLogWindow } from '../../services/release-log-buffer.js';
 import { isReleaseRunInFlight, isSuccessfulReleaseRun } from '../../services/release-retention.js';
@@ -102,11 +104,14 @@ class ProjectKeyUsageSnapshot {
 }
 
 export interface ISplitMongoHandle {
+  capacityPage?: import('../../services/state-capacity.js').CapacityReader;
   /** 不新建项目或 Key。返回 false 表示存储中已无对应的有效记录。 */
   recordProjectKeyUse?(projectId: string, stamp: ProjectKeyStamp, updatedAt: string): Promise<boolean>;
   /** 单文档、禁止 upsert，必须返回旧版本是否匹配。未提供时沿用 replaceOne。 */
   updateGlobal?(filter: { _id: string; updatedAt: string }, update: GlobalUpdate): Promise<boolean>;
   connect(): Promise<void>;
+  migrationAuthCollection?(): ISplitMongoCollection<HistoryPart>;
+  historyPartsCollection?(): ISplitMongoCollection<HistoryPart>;
   releaseLogWindowsCollection?(): ISplitMongoCollection<WindowPart>;
   globalCollection(): ISplitMongoCollection<{ _id: string; state: GlobalRest; updatedAt: string }>;
   projectsCollection(): ISplitMongoCollection<{ _id: string; doc: Project; updatedAt: string }>;
@@ -441,7 +446,7 @@ function exceedsLogBudget(runs: GlobalRest['releaseRuns'], budget: number): bool
   return false;
 }
 
-function compactGlobalRestToFit(restOfState: GlobalRest, fields: GlobalFields, windows?: WindowProjection): GlobalRest {
+function compactGlobalRestToFit(restOfState: GlobalRest, fields: GlobalFields, windows?: WindowProjection, batches = restOfState.releaseBatches): GlobalRest {
   const projectionStarted = performance.now();
   let historyMs = 0;
   const logs = historyTail(restOfState.logs || {}, entries =>
@@ -530,7 +535,7 @@ function compactGlobalRestToFit(restOfState: GlobalRest, fields: GlobalFields, w
   // 尽量保留每笔最后一行。连一行都放不下时，先试无日志账本。
   restOfState.releaseRuns = compactReleaseRuns(restOfState.releaseRuns, 0, windows);
   if (fits(0)) return finish(0);
-  const inline = essentialReleaseRuns(restOfState);
+  const inline = essentialReleaseRuns({ ...restOfState, releaseBatches: batches });
   windows?.spill(restOfState.releaseRuns, inline);
   restOfState.releaseRuns = inline;
   // 固定部分已超预算时最后一档也可能没有比较 runs。不得复用上一个档位。
@@ -539,7 +544,7 @@ function compactGlobalRestToFit(restOfState: GlobalRest, fields: GlobalFields, w
   return finish(0);
 }
 
-function globalRestOf(state: CdsState, fields: GlobalFields, windows?: WindowProjection): GlobalRest {
+function globalRestOf(state: CdsState, fields: GlobalFields, windows?: WindowProjection, batches = state.releaseBatches): GlobalRest {
   const restOfState: GlobalRest = { ...state } as CdsState;
   // A submitted state cannot supply Mongo pointers. An interrupted read can only
   // carry references forward from the store that opened the original document.
@@ -572,7 +577,7 @@ function globalRestOf(state: CdsState, fields: GlobalFields, windows?: WindowPro
       }),
     ) as CdsState['executors'];
   }
-  const rest = compactGlobalRestToFit(restOfState, fields, windows);
+  const rest = compactGlobalRestToFit(restOfState, fields, windows, batches);
   windows?.finish(rest.releaseRuns);
   if (windows?.overflow.size) {
     rest.releaseRunOverflow = Object.fromEntries(windows.overflow);
@@ -627,6 +632,7 @@ const ENTITY_SCOPED_KINDS: ReadonlySet<StateDirtyKind> = new Set([
   'deploymentRuns',
   'deploymentVersions',
   'acceptanceTasks',
+  'webhookDeliveries',
 ]);
 
 /**
@@ -634,11 +640,6 @@ const ENTITY_SCOPED_KINDS: ReadonlySet<StateDirtyKind> = new Set([
  * 只需要 id 集不需要实体内容，所以哪怕 hint 只点名一个实体，同 kind 内的
  * prune/删除也能被正确落库。entities 只含本 tick 被点名克隆的实体。
  */
-interface EntitySlice<T> {
-  ids: Set<string>;
-  entities: Map<string, T>;
-}
-
 interface RunWithIntent { run: DeploymentRun; intent?: PersistedDeploymentIntent }
 
 function runWithIntent(state: CdsState, id: string, run: DeploymentRun): RunWithIntent {
@@ -659,7 +660,7 @@ function globalPatchGroup(changed: string[]): string {
   }
 }
 
-type GlobalSnapshot = { windows?: WindowProjection } & (
+type GlobalSnapshot = { windows?: WindowProjection; history?: HistoryPlan } & (
   | { kind: 'replace'; state: GlobalRest; fields: GlobalFields }
   | { kind: 'patch'; expectedAt: string; update: GlobalUpdate; fields: GlobalFields; bytes: number; group: string });
 
@@ -669,17 +670,21 @@ function changedRoots(before: GlobalFields, after: GlobalFields): string[] {
   );
 }
 
+type DeliverySnapshot = GithubWebhookDelivery[] | EntitySlice<GithubWebhookDelivery>;
+
 /** 一次待落盘的写入。full 非空 = 全量快照路径，忽略所有切片字段。 */
 interface PendingWrite {
   generation: number;
+  initialBatch?: Promise<boolean>;
   full: CdsState | null;
   projects?: EntitySlice<Project | ProjectKeyUsageSnapshot>;
   branches?: EntitySlice<BranchEntry>;
   deploymentRuns?: EntitySlice<RunWithIntent>;
   deploymentVersions?: EntitySlice<DeploymentVersion>;
   selfUpdateHistory?: SelfUpdateRecord[];
-  webhookDeliveries?: GithubWebhookDelivery[];
+  webhookDeliveries?: DeliverySnapshot;
   activityLogs?: Record<string, ProjectActivityLog[]>;
+  activity?: EntitySlice<{ projectId: string; log: ProjectActivityLog }>;
   acceptanceTasks?: EntitySlice<StoredAcceptanceTask>;
   globalRest?: GlobalSnapshot;
 }
@@ -706,11 +711,6 @@ function sliceEntities<T>(source: Record<string, T>, dirtyIds: Set<string> | nul
  * 列表/global 切片整体以新值替换（它们本身就是整 kind 克隆）。
  */
 function mergePendingPartials(target: PendingWrite, next: PendingWrite): PendingWrite {
-  const mergeSlice = <T>(a: EntitySlice<T> | undefined, b: EntitySlice<T> | undefined): EntitySlice<T> | undefined => {
-    if (!b) return a;
-    if (!a) return b;
-    return { ids: b.ids, entities: new Map([...a.entities, ...b.entities]) };
-  };
   return {
     generation: next.generation,
     full: null,
@@ -721,6 +721,7 @@ function mergePendingPartials(target: PendingWrite, next: PendingWrite): Pending
     selfUpdateHistory: next.selfUpdateHistory ?? target.selfUpdateHistory,
     webhookDeliveries: next.webhookDeliveries ?? target.webhookDeliveries,
     activityLogs: next.activityLogs ?? target.activityLogs,
+    activity: mergeSlice(target.activity, next.activity),
     acceptanceTasks: mergeSlice(target.acceptanceTasks, next.acceptanceTasks),
     globalRest: next.globalRest ?? target.globalRest,
   };
@@ -767,17 +768,21 @@ export class MongoSplitStateBackingStore implements StateBackingStore {
   private persistedGeneration = 0;
   private failedGeneration = 0;
   private lastWriteError: unknown = null;
+  private unreportedSharedFailure = false;
+  private oversizedGlobal?: { fields: GlobalFields; error: unknown };
   private flushWaiters: Array<{
     generation: number;
     resolve: () => void;
     reject: (err: unknown) => void;
   }> = [];
   private deploymentRunReceipts: Array<{
-    id: string; generation: number; expected: string;
+    id: string; projectId: string; generation: number; expected: string;
     resolve: () => void; reject: (err: unknown) => void;
   }> = [];
   // 内容 diff 缓存不证明多数持久确认；凭据还必须覆盖最后一次相关逻辑变更。
   private confirmedDeploymentRuns = new Map<string, { json: string; generation: number; epoch: number }>();
+  private readonly rejectedRunPairs = new Map<string, string>();
+  private readonly oversized = new Map<string, { json: string | SerializedProject; error: unknown }>();
   private deploymentRunDirtyGeneration = 0;
   private deploymentRunDirtyIds = new Map<string, number>();
   private deploymentRunConfirmationEpoch = 0;
@@ -838,7 +843,64 @@ export class MongoSplitStateBackingStore implements StateBackingStore {
   // init() 从 global doc 读到还没搬家的验收记录：重写 global 之前必须先把它们写进独立 collection。
   private unsavedAcceptanceTasks = false;
 
+  private readonly partition = {
+    projects: new ProjectPartition<Project | ProjectKeyUsageSnapshot>(id => id),
+    branches: new ProjectPartition<BranchEntry>((_, entry) => entry.projectId || 'default'),
+    deploymentRuns: new ProjectPartition<RunWithIntent>((_, pair) => pair.run.projectId),
+    deploymentVersions: new ProjectPartition<DeploymentVersion>((_, version) => version.projectId),
+    activity: new ProjectPartition<{ projectId: string; log: ProjectActivityLog }>((_, entry) => entry.projectId),
+    acceptanceTasks: new ProjectPartition<StoredAcceptanceTask>((_, task) => task.projectId),
+  };
+
+  private readonly writes = new ProjectWrites<PendingWrite>(
+    async (id, pending, done) => {
+      const waits = new Set<Promise<unknown>>();
+      this.partition.branches.reserve(id, pending.branches, done, waits);
+      this.partition.deploymentRuns.reserve(id, pending.deploymentRuns, done, waits);
+      this.partition.deploymentVersions.reserve(id, pending.deploymentVersions, done, waits);
+      this.partition.activity.reserve(id, pending.activity, done, waits);
+      this.partition.acceptanceTasks.reserve(id, pending.acceptanceTasks, done, waits);
+      if (waits.size) await Promise.all(waits);
+      await this.persistProject(id, pending);
+      this.onCapacityWrite?.('project/' + id, false);
+    },
+    mergePendingPartials,
+    (id, pending, error) => {
+      if (isSizeError(error)) this.onCapacityWrite?.('project/' + id, true);
+      const failed = this.deploymentRunReceipts.filter(r => r.projectId === id && r.generation <= pending.generation);
+      this.deploymentRunReceipts = this.deploymentRunReceipts.filter(r => !failed.includes(r));
+      for (const receipt of failed) {
+        // A failed admission cannot become a runnable intent on a background retry.
+        if (pending.deploymentRuns?.entities.get(receipt.id)?.intent &&
+          this.persistedJson.deploymentRuns.get(receipt.id) !== receipt.expected) {
+          this.rejectedRunPairs.set(receipt.id, receipt.expected);
+        }
+        receipt.reject(error);
+      }
+      console.error('[state] project persistence failed, isolated for reconciliation');
+    },
+  );
+
   private windows?: ReleaseLogWindows;
+  private history?: StateHistory;
+  private readonly quarantined = new Set<string>();
+  private readonly quarantineError = new HistoryIntegrityError('Project CDS history is unavailable; writes suspended');
+
+  get quarantinedProjects(): readonly string[] { return [...this.quarantined]; }
+
+  // Only a verified per-project integrity error may leave unrelated projects
+  // serving. Shared IO, dependencies and all other startup failures stay fatal.
+  async flushStartup() {
+    try { await this.flush(); }
+    catch (error) {
+      if (error !== this.quarantineError) throw error;
+      console.error('[state] project history integrity failure, affected projects paused:', this.quarantined.size);
+    }
+  }
+
+  get capacityReader() { return this.handle.capacityPage?.bind(this.handle); }
+  onHistoryCleanup?: (owner: string, deferred: boolean) => void;
+  onCapacityWrite?: (scope: string, rejected: boolean) => void;
 
   constructor(private readonly handle: ISplitMongoHandle) {}
 
@@ -879,6 +941,10 @@ export class MongoSplitStateBackingStore implements StateBackingStore {
       return result;
     };
     await measure('mongo-connect', () => this.handle.connect());
+    if (this.handle.historyPartsCollection && this.handle.migrationAuthCollection) {
+      this.history = new StateHistory(this.handle.historyPartsCollection(), this.handle.migrationAuthCollection(),
+        (owner, failed) => this.onHistoryCleanup?.(owner, failed));
+    }
     if (this.handle.releaseLogWindowsCollection) {
       this.windows = new ReleaseLogWindows(this.handle.releaseLogWindowsCollection());
     }
@@ -901,6 +967,7 @@ export class MongoSplitStateBackingStore implements StateBackingStore {
       measure('mongo-activity', () => this.handle.activityLogsCollection().find().toArray()),
       measure('mongo-tasks', () => this.handle.acceptanceTasksCollection().find().toArray()),
       measure('mongo-indexes', () => this.prepareIndexes()),
+      measure('mongo-import', async () => this.history?.checkImport()),
     ] as const;
     const [
       globalDoc,
@@ -957,19 +1024,25 @@ export class MongoSplitStateBackingStore implements StateBackingStore {
         });
       const legacyDeliveries = restOfState.githubWebhookDeliveries || [];
 
-      const splitActivityLogs: Record<string, ProjectActivityLog[]> = {};
-      for (const doc of activityDocs) {
-        if (!doc.doc) continue;
-        (splitActivityLogs[doc.projectId] ||= []).push(doc.doc);
+      // The collection may contain an interrupted insert-before-delete batch.
+      // Include every physical id in the cache and trim only after sorting.
+      const savedActivity = new Map(activityDocs.filter(d => d.doc)
+        .map(d => [d._id, { projectId: d.projectId, log: d.doc }] as const));
+      const mergedActivity = new Map<string, { projectId: string; log: ProjectActivityLog }>();
+      for (const [projectId, rows] of Object.entries(restOfState.activityLogs ?? {})) {
+        for (const log of rows) mergedActivity.set(activityLogDocId(projectId, log), { projectId, log });
       }
-      for (const logs of Object.values(splitActivityLogs)) {
+      for (const entry of savedActivity.values()) mergedActivity.set(activityLogDocId(entry.projectId, entry.log), entry);
+      const activityLogs: Record<string, ProjectActivityLog[]> = Object.create(null);
+      for (const { projectId, log } of mergedActivity.values()) (activityLogs[projectId] ??= []).push(log);
+      for (const logs of Object.values(activityLogs)) {
         logs.sort((a, b) => {
           const [ta, sa] = activityLogSortKey(a);
           const [tb, sb] = activityLogSortKey(b);
           return ta !== tb ? ta - tb : sa - sb;
         });
+        if (logs.length > MAX_ACTIVITY_LOGS_PER_PROJECT) logs.splice(0, logs.length - MAX_ACTIVITY_LOGS_PER_PROJECT);
       }
-      const legacyActivityLogs = restOfState.activityLogs || {};
 
       if (
         restOfState.selfUpdateHistory !== undefined ||
@@ -997,18 +1070,17 @@ export class MongoSplitStateBackingStore implements StateBackingStore {
           splitDeliveries.length > 0 ? splitDeliveries : legacyDeliveries,
         ),
         activityLogs: Object.fromEntries(
-          Object.entries(activityDocs.length > 0 ? splitActivityLogs : legacyActivityLogs).map(
+          Object.entries(activityLogs).map(
             ([projectId, logs]) => [projectId, (logs || []).slice(-MAX_ACTIVITY_LOGS_PER_PROJECT)],
           ),
         ),
-        projects: projectDocs.map((pd) => pd.doc),
+        projects: projectDocs.map((pd) => ({ ...pd.doc })),
         branches,
         deploymentRuns: Object.fromEntries(deploymentRunDocs.map((record) => [record.doc.id, sanitizeDeploymentRun(record.doc)])),
         deploymentIntents: Object.fromEntries(deploymentRunDocs.filter((record) => record.executionIntent).map((record) => [record.doc.id, record.executionIntent!])),
         deploymentVersions: Object.fromEntries(deploymentVersionDocs.map((record) => [record.doc.id, record.doc])),
         ...(acceptanceTasks.length > 0 || restOfState.acceptanceTasks ? { acceptanceTasks } : {}),
       } as CdsState;
-      this.cache = rebuilt;
       record('mongo-rebuild', rebuildStarted);
       const cacheStarted = performance.now();
 
@@ -1019,17 +1091,30 @@ export class MongoSplitStateBackingStore implements StateBackingStore {
       this.rebuildSerializedCaches(rebuilt, {
         includeSelfUpdate: splitSelfUpdateHistory.length > 0,
         includeDeliveries: splitDeliveries.length > 0,
-        includeActivity: activityDocs.length > 0,
+        savedActivity,
         savedAcceptanceTasks: splitTasks,
       });
       record('mongo-serialized-cache', cacheStarted);
+      if (this.history) {
+        const history = this.history;
+        await measure('mongo-global-history', () => history.reopen(rebuilt));
+        this.quarantined.clear();
+        await measure('mongo-project-history', () => history.reopenProjects(rebuilt.projects ?? [], project => {
+          this.quarantined.add(project.id);
+          history.hideReferences(project);
+          project.paused = true;
+        }));
+      }
       // Project the exact on-disk suffix before replacing it with the verified window in memory.
-      if (this.windows && (rebuilt.releaseRuns || restOfState.releaseRunOverflow)) {
+      const overflow = (rebuilt as GlobalRest).releaseRunOverflow;
+      if (this.windows && (rebuilt.releaseRuns || overflow)) {
         const windowStarted = performance.now();
         delete (rebuilt as GlobalRest).releaseRunOverflow;
-        rebuilt.releaseRuns = await this.windows.reopen(rebuilt.releaseRuns, restOfState.releaseRunOverflow);
+        rebuilt.releaseRuns = await this.windows.reopen(rebuilt.releaseRuns, overflow);
         record('mongo-release-windows', windowStarted);
       }
+      // A rejected history/window read must never expose an unverified partial state via load().
+      this.cache = rebuilt;
     }
     this.bootStages = stages;
     this.initialized = true;
@@ -1042,8 +1127,15 @@ export class MongoSplitStateBackingStore implements StateBackingStore {
    */
   private rebuildSerializedCaches(
     state: CdsState,
-    opts: { includeSelfUpdate: boolean; includeDeliveries: boolean; includeActivity: boolean; savedAcceptanceTasks?: ReadonlyMap<string, StoredAcceptanceTask>; storedFields?: GlobalFields | null },
+    opts: { includeSelfUpdate: boolean; includeDeliveries: boolean; savedActivity?: Map<string, { projectId: string; log: ProjectActivityLog }>; savedAcceptanceTasks?: ReadonlyMap<string, StoredAcceptanceTask>; storedFields?: GlobalFields | null },
   ): void {
+    this.partition.projects.reset((state.projects ?? []).map(p => [p.id, p]));
+    this.partition.branches.reset(Object.entries(state.branches ?? {}));
+    this.partition.deploymentRuns.reset(Object.entries(state.deploymentRuns ?? {}).map(([id, run]) => [id, { run }]));
+    this.partition.deploymentVersions.reset(Object.entries(state.deploymentVersions ?? {}));
+    const activity = opts.savedActivity ?? new Map(activityLogCandidates(state.activityLogs));
+    this.partition.activity.reset(activity);
+    this.partition.acceptanceTasks.reset(opts.savedAcceptanceTasks ?? acceptanceTaskEntries(state.acceptanceTasks));
     this.persistedJson.projects = new Map(
       (state.projects || []).map((project): [string, SerializedProject] => [project.id, SerializedProject.from(project)]),
     );
@@ -1070,11 +1162,7 @@ export class MongoSplitStateBackingStore implements StateBackingStore {
           ([id, delivery]): [string, string] => [id, stableJson(delivery)],
         ))
       : new Map();
-    this.persistedJson.activityLogs = opts.includeActivity
-      ? new Map(activityLogCandidates(state.activityLogs).map(
-          ([id, entry]): [string, string] => [id, stableJson(entry.log)],
-        ))
-      : new Map();
+    this.persistedJson.activityLogs = new Map([...activity].map(([id, entry]) => [id, stableJson(entry.log)]));
     this.persistedJson.acceptanceTasks = new Map(
       [...(opts.savedAcceptanceTasks ?? new Map(acceptanceTaskEntries(state.acceptanceTasks)))].map(([id, task]): [string, string] => [id, stableJson(task)]),
     );
@@ -1188,8 +1276,10 @@ export class MongoSplitStateBackingStore implements StateBackingStore {
       const snapshot = this.cloneFullState(live, fullReason, caller);
       this.cache = snapshot;
       this.pendingWrite = { generation, full: snapshot };
+      this.dispatchProjects(this.pendingWrite);
     } else {
       const partial = timeMainThreadSection('state.snapshot.partial-clone', () => this.buildPartial(live, kinds, idMap, generation, usageOnly, writers));
+      this.dispatchProjects(partial);
       this.pendingWrite = this.pendingWrite
         ? mergePendingPartials(this.pendingWrite, partial)
         : partial;
@@ -1225,6 +1315,7 @@ export class MongoSplitStateBackingStore implements StateBackingStore {
     }
     if (this.unsavedAcceptanceTasks && kinds.has('global')) { kinds.add('acceptanceTasks'); idMap.set('acceptanceTasks', null); }
     for (const kind of kinds) {
+      const started = performance.now();
       const dirtyIds = idMap.get(kind) ?? null;
       switch (kind) {
         case 'projects': {
@@ -1236,7 +1327,7 @@ export class MongoSplitStateBackingStore implements StateBackingStore {
             const keyId = dirtyIds && usageOnly.get(id);
             // 若前一份排队的修改尚未落库，使用时间不能盖掉设置更新、签发或另一把 Key 的使用记录。
             const key = keyId && this.handle.recordProjectKeyUse && this.persistedJson.projects.has(id)
-              && !this.pendingWrite?.projects?.entities.has(id) && project.agentKeys?.find(k => k.id === keyId);
+              && !this.writes.busy(id) && project.agentKeys?.find(k => k.id === keyId);
             if (key && key.lastUsedAt && key.hash && !key.revokedAt) {
               entities.set(id, new ProjectKeyUsageSnapshot({ id: key.id, hash: key.hash, lastUsedAt: key.lastUsedAt }));
             } else {
@@ -1271,7 +1362,7 @@ export class MongoSplitStateBackingStore implements StateBackingStore {
           pending.selfUpdateHistory = structuredClone(live.selfUpdateHistory || []);
           break;
         case 'webhookDeliveries':
-          pending.webhookDeliveries = structuredClone(live.githubWebhookDeliveries || []);
+          pending.webhookDeliveries = this.snapshotDeliveries(live.githubWebhookDeliveries || [], dirtyIds);
           break;
         case 'activityLogs':
           pending.activityLogs = structuredClone(live.activityLogs || {});
@@ -1282,7 +1373,11 @@ export class MongoSplitStateBackingStore implements StateBackingStore {
         case 'global':
           pending.globalRest = this.snapshotGlobal(live);
           break;
+        default:
+          continue;
       }
+      // 只记上面明确匹配的分区。外层 partial-clone 已计入卡顿，不重复归因。
+      recordMainThreadBreakdown('state.snapshot.slice.' + kind, performance.now() - started);
     }
     return pending;
   }
@@ -1300,6 +1395,7 @@ export class MongoSplitStateBackingStore implements StateBackingStore {
     candidates: Iterable<[string, T]>;
     serialize: (id: string, entity: T) => { json: Encoding; replacement: Record<string, unknown> };
     onRemoved?: (id: string) => void;
+    prepare?: () => Promise<void>;
   }): Promise<void> {
     const ops: unknown[] = [];
     const upserts: Array<[string, Encoding]> = [];
@@ -1327,6 +1423,8 @@ export class MongoSplitStateBackingStore implements StateBackingStore {
       if (!input.currentIds.has(id)) continue;
       const { json, replacement } = input.serialize(id, entity);
       serializedBytes += json.length;
+      const blocked = this.oversized.get(input.label + '/' + id);
+      if (blocked && (typeof json === 'string' ? blocked.json === json : json.equals(blocked.json))) throw blocked.error;
       const previous = input.cache.get(id);
       if (typeof json === 'string' ? previous === json : json.equals(previous)) continue;
       ops.push({ replaceOne: { filter: { _id: id }, replacement, upsert: true } });
@@ -1334,7 +1432,7 @@ export class MongoSplitStateBackingStore implements StateBackingStore {
     }
     // 即使只保存一个实体也要扫描缓存键以识别删除。查键很轻，只按时间让出。
     let checked = 0;
-    for (const id of input.cache.keys()) {
+    for (const id of input.currentIds instanceof ProjectIds ? input.currentIds.removed : input.cache.keys()) {
       if (++checked % 128 === 0 && overBudget()) await nextSlice();
       if (input.currentIds.has(id)) continue;
       ops.push({ deleteOne: { filter: { _id: id } } });
@@ -1342,23 +1440,55 @@ export class MongoSplitStateBackingStore implements StateBackingStore {
     }
     recordSlice();
     if (ops.length === 0) return;
-    await input.collection.bulkWrite(ops, input.label === 'deploymentRuns' ? { ignoreUndefined: true } : undefined);
-    for (const [id, json] of upserts) input.cache.set(id, json);
+    // An unchanged oversize document must not restage its history on other saves.
+    if (input.prepare) await input.prepare();
+    try {
+      await input.collection.bulkWrite(ops, input.label === 'deploymentRuns' ? { ignoreUndefined: true } : undefined);
+    } catch (error) {
+      // The server may already have applied part of a batch. Even a revert to
+      // the old value must write again. Preserve keys for deletion detection.
+      if (isSizeError(error) && upserts.length === 1) {
+        const [[id, json]] = upserts;
+        this.oversized.set(input.label + '/' + id, { json, error });
+      }
+      for (const [id] of upserts) input.cache.set(id, '' as Encoding);
+      for (const id of removals) input.cache.set(id, '' as Encoding);
+      throw error;
+    }
+    for (const [id, json] of upserts) {
+      this.oversized.delete(input.label + '/' + id);
+      input.cache.set(id, json);
+    }
+    for (const id of removals) this.oversized.delete(input.label + '/' + id);
     for (const id of removals) { input.cache.delete(id); input.onRemoved?.(id); }
   }
 
   private async persistProjects(currentIds: ReadonlySet<string>, candidates: Iterable<[string, Project]>, now: string): Promise<void> {
+    const plans: HistoryPlan[] = [];
+    const rows = new Map<string, Project>();
+    for (const [id, project] of candidates) {
+      const projection = this.history?.project(project, id);
+      if (projection) plans.push(projection.plan);
+      rows.set(id, projection?.value ?? project);
+    }
     await this.syncCollection({
       label: 'projects',
       collection: this.handle.projectsCollection(),
       cache: this.persistedJson.projects,
       currentIds,
-      candidates,
+      candidates: rows,
+      prepare: async () => {
+        for (const plan of plans) await this.history!.prepare(plan);
+      },
       serialize: (id, project) => ({
         json: SerializedProject.from(project),
         replacement: { _id: id, doc: project, updatedAt: now },
       }),
     });
+    for (const plan of plans) await this.history?.committed(plan);
+    if (currentIds instanceof ProjectIds) {
+      for (const id of currentIds.removed) await this.history?.removed(id);
+    }
   }
 
   private async persistBranches(currentIds: ReadonlySet<string>, candidates: Iterable<[string, BranchEntry]>, now: string): Promise<void> {
@@ -1375,7 +1505,7 @@ export class MongoSplitStateBackingStore implements StateBackingStore {
     });
   }
 
-  private async persistDeploymentRuns(currentIds: ReadonlySet<string>, candidates: Iterable<[string, RunWithIntent]>, now: string, generation: number): Promise<void> {
+  private async persistDeploymentRuns(projectId: string, currentIds: ReadonlySet<string>, candidates: Iterable<[string, RunWithIntent]>, now: string, generation: number): Promise<void> {
     const collection = this.handle.deploymentRunsCollection();
     const serialize = (id: string, { run, intent }: RunWithIntent) => {
       const sanitized = sanitizeDeploymentRun(run);
@@ -1387,6 +1517,12 @@ export class MongoSplitStateBackingStore implements StateBackingStore {
     const ordinary: Array<[string, RunWithIntent]> = [];
     for (const [id, entity] of candidates) {
       const critical = this.deploymentRunReceipts.some((receipt) => receipt.id === id && receipt.generation <= generation);
+      if (this.rejectedRunPairs.has(id)) {
+        if (!critical && this.rejectedRunPairs.get(id) === serialize(id, entity).json) {
+          throw new Error('Rejected deployment requires cancellation or a new receipt');
+        }
+        this.rejectedRunPairs.delete(id);
+      }
       if (!critical || !currentIds.has(id)) { ordinary.push([id, entity]); continue; }
       const { json, replacement } = serialize(id, entity);
       if (!this.hasConfirmedDeploymentRun(id, json)) {
@@ -1413,13 +1549,14 @@ export class MongoSplitStateBackingStore implements StateBackingStore {
       candidates: ordinary,
       serialize,
       onRemoved: (id) => {
+        this.rejectedRunPairs.delete(id);
         if (this.liveStateRef?.deploymentRuns?.[id]) return;
         this.confirmedDeploymentRuns.delete(id);
         this.deploymentRunDirtyIds.delete(id);
       },
     });
     for (const receipt of [...this.deploymentRunReceipts]) {
-      if (receipt.generation <= generation) this.settleDeploymentRunReceipts(receipt.id, generation, this.confirmedDeploymentRuns.get(receipt.id)?.json);
+      if (receipt.projectId === projectId && receipt.generation <= generation) this.settleDeploymentRunReceipts(receipt.id, generation, this.confirmedDeploymentRuns.get(receipt.id)?.json);
     }
   }
 
@@ -1469,14 +1606,35 @@ export class MongoSplitStateBackingStore implements StateBackingStore {
     });
   }
 
-  private async persistWebhookDeliveries(list: GithubWebhookDelivery[] | undefined, now: string): Promise<void> {
-    const candidates = webhookDeliveryCandidates(list);
+  // An append can also evict older deliveries. Always retain the complete
+  // post-prune ID set for removals, without copying the other payloads.
+  private snapshotDeliveries(list: GithubWebhookDelivery[], dirty: Set<string> | null): DeliverySnapshot {
+    // A prior unacknowledged write may own another delivery. Snapshot the
+    // entire list in that case so a forced flush cannot overwrite its changes.
+    if (!dirty || this.writeInFlight || this.pendingWrite) return structuredClone(list);
+    const ids = new Set<string>();
+    const entities = new Map<string, GithubWebhookDelivery>();
+    for (const row of pruneWebhookDeliveries(list)) {
+      const id = webhookDeliveryDocId(row);
+      // Legacy IDs may collide after normalization. Preserve full list ordering.
+      if (id !== row.id || ids.has(id)) return structuredClone(list);
+      ids.add(id);
+      if (dirty.has(id) || !this.persistedJson.webhookDeliveries.get(id)) {
+        entities.set(id, structuredClone(row));
+      }
+    }
+    return { ids, entities };
+  }
+
+  private async persistWebhookDeliveries(list: DeliverySnapshot | undefined, now: string): Promise<void> {
+    const slice = list && !Array.isArray(list) ? list : undefined;
+    const all = slice ? [] : webhookDeliveryCandidates(Array.isArray(list) ? list : undefined);
     await this.syncCollection({
       label: 'webhookDeliveries',
       collection: this.handle.webhookDeliveriesCollection(),
       cache: this.persistedJson.webhookDeliveries,
-      currentIds: new Set(candidates.map(([id]) => id)),
-      candidates,
+      currentIds: slice?.ids ?? new Set(all.map(([id]) => id)),
+      candidates: slice?.entities ?? all,
       serialize: (id, delivery) => ({
         json: stableJson(delivery),
         replacement: { _id: id, receivedAt: delivery.receivedAt || '', doc: delivery, updatedAt: now },
@@ -1484,14 +1642,13 @@ export class MongoSplitStateBackingStore implements StateBackingStore {
     });
   }
 
-  private async persistActivityLogs(logs: Record<string, ProjectActivityLog[]> | undefined, now: string): Promise<void> {
-    const candidates = activityLogCandidates(logs);
+  private async persistActivityLogs(slice: NonNullable<PendingWrite['activity']>, now: string): Promise<void> {
     await this.syncCollection({
       label: 'activityLogs',
       collection: this.handle.activityLogsCollection(),
       cache: this.persistedJson.activityLogs,
-      currentIds: new Set(candidates.map(([id]) => id)),
-      candidates,
+      currentIds: slice.ids,
+      candidates: slice.entities,
       serialize: (id, entry) => ({
         json: stableJson(entry.log),
         replacement: { _id: id, projectId: entry.projectId, at: entry.log.at || '', doc: entry.log, updatedAt: now },
@@ -1520,11 +1677,14 @@ export class MongoSplitStateBackingStore implements StateBackingStore {
     const windows = this.windows?.projection(mode === 'import', idle);
     const source = mode !== 'import' && this.windows && live.releaseRuns
       ? { ...live, releaseRuns: this.windows.pending(live.releaseRuns) } : live;
-    const rest = globalRestOf(source, fields, windows);
+    const projection = this.history?.project(source);
+    const history = projection?.plan;
+    const rest = globalRestOf(projection?.value ?? source, fields, windows, source.releaseBatches);
+    if (history) this.history!.finishLedgers(rest, fields, history);
     // flush 可在上一次写尚未确认时排入新的快照（包括 A→B→A）。此时不能相对 A 做差分。
     if (idle && this.persistedGlobalFields) {
       const changed = changedRoots(this.persistedGlobalFields, fields);
-      if (!changed.length && !(windows && this.windows!.needsWrite(windows))) return;
+      if (!changed.length && !(windows && this.windows!.needsWrite(windows)) && !this.history?.needsCleanup('global')) return;
       if (changed.length && this.confirmedGlobalAt && this.handle.updateGlobal
         && changed.every(key => /^[a-zA-Z][a-zA-Z0-9_]*$/.test(key) && key !== 'constructor' && key !== 'prototype')) {
         const set: Record<string, unknown> = {};
@@ -1541,16 +1701,21 @@ export class MongoSplitStateBackingStore implements StateBackingStore {
         }
         const update: GlobalUpdate = { $set: structuredClone(set) };
         if (Object.keys(unset).length) update.$unset = unset;
-        return { kind: 'patch', windows, expectedAt: this.confirmedGlobalAt, fields, update, bytes, group: globalPatchGroup(changed) };
+        return { kind: 'patch', windows, history, expectedAt: this.confirmedGlobalAt, fields, update, bytes, group: globalPatchGroup(changed) };
       }
     }
     // 全量路径的输入已是独立快照；其余情况不能让异步写持有 live 里的对象。
-    return { kind: 'replace', windows, state: full ? rest : structuredClone(rest), fields };
+    return { kind: 'replace', windows, history, state: full ? rest : structuredClone(rest), fields };
   }
 
   private async persistGlobalRest(snapshot: GlobalSnapshot, now: string): Promise<void> {
+    if (this.oversizedGlobal && !changedRoots(this.oversizedGlobal.fields, snapshot.fields).length) {
+      throw this.oversizedGlobal.error;
+    }
+    this.oversizedGlobal = undefined;
     try {
       if (snapshot.windows) await this.windows!.prepare(snapshot.windows);
+      if (snapshot.history && (snapshot.history.parts.size || snapshot.history.auth.size)) await this.history!.prepare(snapshot.history);
       if (snapshot.kind === 'patch') {
         if (this.confirmedGlobalAt !== snapshot.expectedAt || !this.handle.updateGlobal) {
           throw new Error('global snapshot baseline changed');
@@ -1565,6 +1730,7 @@ export class MongoSplitStateBackingStore implements StateBackingStore {
         if (!this.forceGlobalRewrite && this.persistedGlobalFields
           && !changedRoots(this.persistedGlobalFields, snapshot.fields).length) {
           if (snapshot.windows) await this.windows!.committed(snapshot.windows);
+          if (snapshot.history) await this.history!.committed(snapshot.history);
           return;
         }
         await this.handle.globalCollection().replaceOne(
@@ -1574,11 +1740,13 @@ export class MongoSplitStateBackingStore implements StateBackingStore {
         );
       }
       if (snapshot.windows) await this.windows!.committed(snapshot.windows);
+      if (snapshot.history) await this.history!.committed(snapshot.history);
       this.persistedGlobalFields = snapshot.fields;
       this.confirmedGlobalAt = now;
       this.forceGlobalRewrite = false;
       this.unsavedAcceptanceTasks = false;
     } catch (error) {
+      if (isSizeError(error)) this.oversizedGlobal = { fields: snapshot.fields, error };
       // 断线可能发生在服务器写入后。即使内存已回到旧值，恢复也必须重新确认整份文档。
       this.persistedGlobalFields = null;
       this.confirmedGlobalAt = null;
@@ -1586,46 +1754,73 @@ export class MongoSplitStateBackingStore implements StateBackingStore {
     }
   }
 
-  /** 全量快照落库：所有 kind 走同一套「当前侧 stringify vs 序列化缓存」diff。 */
-  private async persistFull(snapshot: CdsState, generation: number): Promise<void> {
+  /** Dispatch at snapshot time, even while global IO or another project is stalled.
+   * Per-entity ids are partitioned before issuing writes, including tombstones. */
+  private dispatchProjects(pending: PendingWrite) {
+    const full = pending.full;
+    const groups = new Map<string, PendingWrite>();
+    const group = (id: string) => {
+      let work = groups.get(id);
+      if (!work) groups.set(id, work = { full: null, generation: pending.generation });
+      return work;
+    };
+    function all<T>(entries: [string, T][]): EntitySlice<T> {
+      const entities = new Map(entries);
+      return { ids: new Set(entities.keys()), entities };
+    }
+    const activity = full ? full.activityLogs ?? {} : pending.activityLogs;
+    this.partition.projects.split(full ? all((full.projects ?? []).map(p => [p.id, p])) : pending.projects,
+      (id, slice) => { group(id).projects = slice; });
+    this.partition.branches.split(full ? all(Object.entries(full.branches ?? {})) : pending.branches,
+      (id, slice) => { group(id).branches = slice; });
+    this.partition.deploymentRuns.split(full ? all(Object.entries(full.deploymentRuns ?? {}).map(([id, run]) =>
+      [id, runWithIntent(full, id, run)])) : pending.deploymentRuns, (id, slice) => { group(id).deploymentRuns = slice; });
+    this.partition.deploymentVersions.split(full ? all(Object.entries(full.deploymentVersions ?? {})) : pending.deploymentVersions,
+      (id, slice) => { group(id).deploymentVersions = slice; });
+    this.partition.activity.split(activity && all(activityLogCandidates(activity)),
+      (id, slice) => { group(id).activity = slice; });
+    this.partition.acceptanceTasks.split(full ? all(acceptanceTaskEntries(full.acceptanceTasks)) : pending.acceptanceTasks,
+      (id, slice) => { group(id).acceptanceTasks = slice; });
+    // Preserve one yielding bulk insert on a large empty-store bootstrap.
+    // Fall back to the individual queues if that write was only partly applied.
+    if (groups.size >= 128 && !this.persistedJson.projects.size && !this.deploymentRunReceipts.length &&
+      [...groups].every(([id, work]) => work.projects?.ids.has(id) && !this.writes.busy(id))) {
+      const rows = new Map<string, Project>();
+      for (const [id, work] of groups) rows.set(id, work.projects!.entities.get(id) as Project);
+      const batch = yieldToIO().then(() => this.persistProjects(new ProjectIds(rows.keys()), rows, new Date().toISOString()))
+        .then(() => true, () => false);
+      for (const work of groups.values()) work.initialBatch = batch;
+    }
+    for (const [id, work] of groups) {
+      if (!this.quarantined.has(id)) this.writes.enqueue(id, work);
+    }
+    delete pending.projects;
+    delete pending.branches;
+    delete pending.deploymentRuns;
+    delete pending.deploymentVersions;
+    delete pending.activityLogs;
+    delete pending.acceptanceTasks;
+  }
+
+  private async persistShared(pending: PendingWrite) {
     const now = new Date().toISOString();
-    const projects = snapshot.projects || [];
-    await this.persistProjects(
-      new Set(projects.map((project) => project.id)),
-      projects.map((project): [string, Project] => [project.id, project]),
-      now,
-    );
-    await this.persistBranches(
-      new Set(Object.keys(snapshot.branches || {})),
-      Object.entries(snapshot.branches || {}),
-      now,
-    );
-    await this.persistDeploymentRuns(
-      new Set(Object.keys(snapshot.deploymentRuns || {})),
-      Object.entries(snapshot.deploymentRuns || {}).map(([id, run]) => [id, runWithIntent(snapshot, id, run)]),
-      now,
-      generation,
-    );
-    await this.persistDeploymentVersions(
-      new Set(Object.keys(snapshot.deploymentVersions || {})),
-      Object.entries(snapshot.deploymentVersions || {}),
-      now,
-    );
-    await this.persistSelfUpdateHistory(snapshot.selfUpdateHistory, now);
-    await this.persistWebhookDeliveries(snapshot.githubWebhookDeliveries, now);
-    await this.persistActivityLogs(snapshot.activityLogs, now);
-    const tasks = acceptanceTaskEntries(snapshot.acceptanceTasks);
-    await this.persistAcceptanceTasks(new Set(tasks.map(([id]) => id)), tasks, now);
-    // global 刻意放最后：legacy 迁移首启时先把日志类数据 upsert 进 split
-    // collection，再从 global doc 剥离，中途崩溃也不丢。
-    const global = timeMainThreadSection('state.persist.serialize.global', () => this.snapshotGlobal(snapshot, 'full'));
+    const full = pending.full;
+    if (full || pending.selfUpdateHistory) await this.persistSelfUpdateHistory(full?.selfUpdateHistory ?? pending.selfUpdateHistory, now);
+    if (full || pending.webhookDeliveries) await this.persistWebhookDeliveries(full?.githubWebhookDeliveries ?? pending.webhookDeliveries, now);
+    // Do not remove legacy inline data until every destination has acknowledged it.
+    if (this.forceGlobalRewrite || this.unsavedAcceptanceTasks) {
+      if (this.quarantined.size) throw new Error('Legacy migration requires all project histories');
+      await this.writes.barrier();
+    }
+    const global = full
+      ? timeMainThreadSection('state.persist.serialize.global', () => this.snapshotGlobal(full, 'full'))
+      : pending.globalRest;
     if (global) await this.persistGlobalRest(global, now);
   }
 
-  /** 部分快照落库：只处理本次被标脏的 kind，顺序与全量路径一致（global 最后）。 */
-  private async persistPartial(pending: PendingWrite): Promise<void> {
+  private async persistProject(projectId: string, pending: PendingWrite): Promise<void> {
     const now = new Date().toISOString();
-    if (pending.projects) {
+    if (pending.projects && !(pending.initialBatch && await pending.initialBatch)) {
       const { ids, entities } = pending.projects;
       const replacements = new Map<string, Project>();
       for (const [id, value] of entities) {
@@ -1642,13 +1837,10 @@ export class MongoSplitStateBackingStore implements StateBackingStore {
       await this.persistProjects(ids, replacements, now);
     }
     if (pending.branches) await this.persistBranches(pending.branches.ids, pending.branches.entities, now);
-    if (pending.deploymentRuns) await this.persistDeploymentRuns(pending.deploymentRuns.ids, pending.deploymentRuns.entities, now, pending.generation);
     if (pending.deploymentVersions) await this.persistDeploymentVersions(pending.deploymentVersions.ids, pending.deploymentVersions.entities, now);
-    if (pending.selfUpdateHistory) await this.persistSelfUpdateHistory(pending.selfUpdateHistory, now);
-    if (pending.webhookDeliveries) await this.persistWebhookDeliveries(pending.webhookDeliveries, now);
-    if (pending.activityLogs) await this.persistActivityLogs(pending.activityLogs, now);
+    if (pending.deploymentRuns) await this.persistDeploymentRuns(projectId, pending.deploymentRuns.ids, pending.deploymentRuns.entities, now, pending.generation);
+    if (pending.activity) await this.persistActivityLogs(pending.activity, now);
     if (pending.acceptanceTasks) await this.persistAcceptanceTasks(pending.acceptanceTasks.ids, pending.acceptanceTasks.entities, now);
-    if (pending.globalRest) await this.persistGlobalRest(pending.globalRest, now);
   }
 
   private drainWrites(): void {
@@ -1661,15 +1853,18 @@ export class MongoSplitStateBackingStore implements StateBackingStore {
           const pending = this.pendingWrite;
           generation = pending.generation;
           this.pendingWrite = null;
-          if (pending.full) await this.persistFull(pending.full, generation);
-          else await this.persistPartial(pending);
+          await this.persistShared(pending);
+          if (pending.full || pending.globalRest) this.onCapacityWrite?.('global', false);
           this.persistedGeneration = generation;
           this.lastWriteError = null;
+          this.unreportedSharedFailure = false;
           this.resolveFlushWaiters();
         }
       } catch (err) {
         this.failedGeneration = Math.max(this.failedGeneration, generation);
         this.lastWriteError = err;
+        if (isSizeError(err)) this.onCapacityWrite?.('global', true);
+        this.unreportedSharedFailure = !this.flushWaiters.length;
         console.error('[state] mongo-split persistence failed; unsaved state retained for retry');
         // 失败的 pending 已被消费丢弃，其中的变更无法靠后续 hint 快照找回；
         // 序列化缓存只在写成功后更新、仍反映 DB 真实内容，下一次 takeSnapshot
@@ -1697,13 +1892,10 @@ export class MongoSplitStateBackingStore implements StateBackingStore {
           this.dirtyGeneration = this.writeGeneration;
         }
         this.rejectFlushWaiters(err);
-        const failedReceipts = this.deploymentRunReceipts.filter((receipt) => receipt.generation <= generation);
-        this.deploymentRunReceipts = this.deploymentRunReceipts.filter((receipt) => receipt.generation > generation);
-        for (const receipt of failedReceipts) receipt.reject(err);
       } finally {
         this.writeInFlight = false;
         if (this.pendingWrite) this.drainWrites();
-        else this.scheduleSnapshot();
+        else if (generation < this.writeGeneration || !isSizeError(this.lastWriteError)) this.scheduleSnapshot();
       }
     })();
   }
@@ -1724,9 +1916,29 @@ export class MongoSplitStateBackingStore implements StateBackingStore {
   }
 
   async forceFullSave(state: CdsState): Promise<void> {
+    if (this.quarantined.size) throw this.quarantineError;
+    // A concurrent majority confirmation for the exact imported pair can
+    // finish after import. Its previous epoch can no longer satisfy a receipt.
+    await this.writes.barrier(undefined, false, work => {
+      // Only a standalone confirmation of this exact pair is harmless. Every
+      // unrelated owner, tombstone and queued successor must still drain.
+      const slice = work.deploymentRuns;
+      if (work.projects || work.branches || work.deploymentVersions || work.activity || work.acceptanceTasks ||
+          !slice || slice.entities.size !== 1 || !(slice.ids instanceof ProjectIds) || slice.ids.removed.size) return false;
+      const [id, pair] = slice.entities.entries().next().value!;
+      const run = state.deploymentRuns?.[id];
+      if (!run) return false;
+      const json = stableJson({ run: sanitizeDeploymentRun(run), intent: state.deploymentIntents?.[id] });
+      return this.deploymentRunReceipts.some(r => r.id === id && r.expected === json && r.generation <= work.generation) &&
+        json === stableJson({ run: sanitizeDeploymentRun(pair.run), intent: pair.intent });
+    });
+    if (this.writeInFlight || this.pendingWrite) await this.flushShared();
     // 导入走普通批量写；不能继承导入前凭据，也不能被迟到的旧确认重新激活。
     this.deploymentRunConfirmationEpoch++;
     this.confirmedDeploymentRuns.clear();
+    this.rejectedRunPairs.clear();
+    this.oversized.clear();
+    this.oversizedGlobal = undefined;
     // 全量写覆盖任何挂起的增量快照，避免 takeSnapshot 再做一次冗余落盘。
     this.liveStateRef = state;
     this.dirtyState = null;
@@ -1759,7 +1971,10 @@ export class MongoSplitStateBackingStore implements StateBackingStore {
 
     const newProjectIds = new Set((snapshot.projects || []).map((p) => p.id));
     const existingProjects = await this.handle.projectsCollection().find().toArray();
-    const projectOps: unknown[] = (snapshot.projects || []).map((project) => ({
+    const projected = (snapshot.projects || []).map(project => this.history?.project(project, project.id));
+    for (const item of projected) if (item) await this.history!.prepare(item.plan);
+    const storedProjects = (snapshot.projects || []).map((project, i) => projected[i]?.value ?? project);
+    const projectOps: unknown[] = storedProjects.map((project) => ({
       replaceOne: {
         filter: { _id: project.id },
         replacement: { _id: project.id, doc: project, updatedAt: now },
@@ -1770,6 +1985,8 @@ export class MongoSplitStateBackingStore implements StateBackingStore {
       if (!newProjectIds.has(id)) projectOps.push({ deleteOne: { filter: { _id: id } } });
     }
     if (projectOps.length > 0) await this.handle.projectsCollection().bulkWrite(projectOps);
+    for (const item of projected) if (item) await this.history!.committed(item.plan);
+    for (const { _id } of existingProjects) if (!newProjectIds.has(_id)) await this.history?.removed(_id);
 
     const newBranchIds = new Set(Object.keys(snapshot.branches || {}));
     const existingBranches = await this.handle.branchesCollection().find().toArray();
@@ -1898,18 +2115,33 @@ export class MongoSplitStateBackingStore implements StateBackingStore {
     this.forceGlobalRewrite = false; // 全量写已重写 global doc，legacy 剥离完成。
     this.unsavedAcceptanceTasks = false;
     // 全量写之后序列化缓存与 DB 强一致，按快照重建（口径同持久化路径）。
-    this.rebuildSerializedCaches(snapshot, {
+    this.rebuildSerializedCaches({ ...snapshot, projects: storedProjects }, {
       storedFields: this.persistedGlobalFields,
       includeSelfUpdate: true,
       includeDeliveries: true,
-      includeActivity: true,
     });
     this.needFullResync = false;
     this.persistedGeneration = this.writeGeneration;
     this.lastWriteError = null;
   }
 
-  async flush(): Promise<void> {
+  /** Scoped barriers still require shared writes (e.g. the port allocator).
+   * Shutdown, health and explicit full flush retain whole-store semantics. */
+  async flush(projectId?: string | null): Promise<void> {
+    if (this.unreportedSharedFailure && this.failedGeneration === this.writeGeneration && !this.writeInFlight) {
+      this.unreportedSharedFailure = false;
+      throw this.lastWriteError;
+    }
+    if (this.dirtyState) this.takeSnapshot();
+    const results = await Promise.allSettled([
+      this.flushShared(),
+      projectId === null ? Promise.resolve() : this.writes.barrier(projectId, true),
+    ]);
+    for (const outcome of results) if (outcome.status === 'rejected') throw outcome.reason;
+    if (projectId === undefined ? this.quarantined.size : projectId !== null && this.quarantined.has(projectId)) throw this.quarantineError;
+  }
+
+  private async flushShared(): Promise<void> {
     // 有未落盘的 dirty live state 时，先强制做一次快照入队——否则合并写推迟了
     // structuredClone，flush 等的 generation 永远进不了写管线、会一直挂起。
     if (this.dirtyState) this.takeSnapshot();
@@ -1933,11 +2165,12 @@ export class MongoSplitStateBackingStore implements StateBackingStore {
     const state = this.liveStateRef;
     const run = state?.deploymentRuns?.[id];
     if (!state || !run) throw new Error('Deployment run not found for critical persistence');
+    if (this.quarantined.has(run.projectId)) throw this.quarantineError;
     const expected = stableJson({ run: sanitizeDeploymentRun(run), intent: state.deploymentIntents?.[id] });
-    if (this.hasConfirmedDeploymentRun(id, expected)) return;
+    if (!this.writes.busy(run.projectId) && !this.dirtyState && this.hasConfirmedDeploymentRun(id, expected)) return;
     this.save(state, [{ kind: 'deploymentRuns', id }]);
     await new Promise<void>((resolve, reject) => {
-      this.deploymentRunReceipts.push({ id, generation: this.writeGeneration, expected, resolve, reject });
+      this.deploymentRunReceipts.push({ id, projectId: run.projectId, generation: this.writeGeneration, expected, resolve, reject });
       this.takeSnapshot();
       this.drainWrites();
     });
@@ -1947,12 +2180,13 @@ export class MongoSplitStateBackingStore implements StateBackingStore {
     try {
       await this.flush();
     } finally {
+      this.writes.reset();
       await this.handle.close();
     }
   }
 
   async isHealthy(): Promise<boolean> {
-    if (this.lastWriteError) return false;
+    if (this.quarantined.size || this.lastWriteError || this.writes.unhealthy()) return false;
     try {
       return await this.handle.ping();
     } catch {
@@ -1965,6 +2199,17 @@ export class MongoSplitStateBackingStore implements StateBackingStore {
    * 仅在所有 split 集合都为空时执行，避免覆盖已迁数据。
    */
   async seedIfEmpty(state: CdsState): Promise<boolean> {
+    if (!(await this.emptyTarget())) {
+      await this.history?.checkImport();
+      return false;
+    }
+    if (this.history) {
+      await this.history.initialImport(() => this.emptyTarget(), () => this.forceFullSave(state));
+    } else await this.forceFullSave(state);
+    return true;
+  }
+
+  private async emptyTarget(): Promise<boolean> {
     const [
       globalCount,
       projectsCount,
@@ -1998,7 +2243,6 @@ export class MongoSplitStateBackingStore implements StateBackingStore {
       acceptanceTaskCount > 0
     ) return false;
 
-    await this.forceFullSave(state);
     return true;
   }
 }

@@ -14,6 +14,7 @@ import { formatDuration } from '@/components/monitoring/metrics';
 import { consoleAccountIdentity } from '@/lib/consoleIdentity';
 import { rememberRelationReturn, relationRestoreForVisit, consumeRelationRestore } from '@/lib/relationReturn';
 import { SurfaceCard, findSurfaceCard, useCardDrawer } from '@/components/layout/SurfaceCard';
+import { BranchPortMenu } from '@/components/branch/BranchPortMenu';
 import { ArchivedBranchCard, BranchLifecycleControls, type BranchArchiveView } from '@/components/branch/BranchLifecycleControls';
 import { CiImageNotice } from '@/components/branch/CiImageNotice';
 import { ciImageNotice, type CiDiagnosisView, type CiImageNoticeInput } from '@/lib/ci-image-notice';
@@ -22,7 +23,7 @@ import type { ReleasePreflightResult } from './release-center/types';
 import { projectUnavailable } from '../lib/project-availability.js';
 import { BranchListOverview } from '@/components/branch/BranchListOverview';
 import { Fragment, lazy, memo, Suspense, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
+import { CoolPolicyEditorModal } from '@/components/branch/CoolPolicyEditorModal';
 import { Navigate, useLocation, useParams } from 'react-router-dom';
 import {
   Activity,
@@ -73,6 +74,7 @@ import {
 import { AppShell, Crumb, PaletteHint, TopBar, Workspace, ConsoleAuthContext, useCanManageConsole, canUseConsolePreview, MEMBER_PREVIEW_MODE_NOTICE, isPaletteShortcut, openCommandPalette } from '@/components/layout/AppShell';
 import { BranchListSkeleton } from '@/components/skeletons/PageSkeletons';
 import type { BranchDeploymentItem, BranchDetailSnapshot, BranchDrawerNavContext, BranchResourceDetailTab } from '@/components/BranchDetailDrawer';
+import { isDamagedCleanupCandidate, type CleanupService } from '../../../src/shared/cleanup-eligibility';
 import { startDrawerRead, type FirstDrawerRead } from '@/components/useDrawerRead';
 import { showBranchOpenFeedback } from '@/lib/branchOpenFeedback';
 import { DatabaseDirectoryDialog } from '@/components/branch/DatabaseDirectoryDialog';
@@ -123,7 +125,7 @@ import { DropdownDivider, DropdownItem, DropdownLabel, DropdownMenu } from '@/co
 import { apiRequest, ApiError, apiUrl, postSse } from '@/lib/api';
 import { consumeSse } from '@/lib/sse';
 import { canQuickStartBranch } from '@/lib/branch-quick-actions';
-import { branchCardPhase, deployOutcome, deployingServiceIds, isDeployPhase, isDeployStartedPhase, type BranchCardPhase } from '@/lib/branchCardPhase';
+import { branchCardPhase, deployOutcome, deployingServiceIds, dispatchFromSnapshot, isDeployPhase, isDeployStartedPhase, type BranchCardPhase } from '@/lib/branchCardPhase';
 import { profileColor, profileShortName } from '@/lib/replica-colors';
 import { branchSnapshotEmpty, reduceBranchListState, type BranchSnapshotFrame, type BranchListAction, type BranchListSlice } from '@/lib/branch-list-state';
 import { releaseCenterHref } from '@/lib/releaseCenter';
@@ -205,19 +207,7 @@ const EMPTY_ACTIVITY: ActivityEvent[] = [];
 
 // BranchListSkeleton 的 SSOT 在 @/components/skeletons/PageSkeletons（路由切换骨架与本页数据骨架共用同一副）。
 
-/* 基础容器托盘里的短名:托盘空间金贵,MongoDB → Mongo 这种通行缩写不损失辨识。 */
-const INFRA_RUNTIME_SHORT_NAME: Record<string, string> = {
-  MongoDB: 'Mongo',
-  PostgreSQL: 'Postgres',
-  'SQL Server': 'MSSQL',
-  RabbitMQ: 'Rabbit',
-};
-
-function infraShortName(runtime: string): string {
-  return INFRA_RUNTIME_SHORT_NAME[runtime] || runtime;
-}
-
-interface ServiceState {
+interface ServiceState extends CleanupService {
   profileId: string;
   containerName: string;
   hostPort: number;
@@ -250,6 +240,8 @@ interface BranchSummary {
   lastPullAt?: string;
   lastDeployAt?: string;
   lastDeployStartedAt?: string;
+  lastDeployDispatchStatus?: string;
+  lastDeployDispatchCommitSha?: string;
   /** 构建并发闸排队快照（2026-07-09）：存在 = 有服务仍在排队等构建槽位。 */
   buildQueue?: {
     queuedAt: string;
@@ -299,8 +291,11 @@ interface BranchSummary {
   ciDiagnosis?: CiDiagnosisView | null;
   lastDeploymentCiFailure?: CiImageNoticeInput['lastDeploymentCiFailure'];
   archive?: BranchArchiveView | null;
+  retiredExtraProfileIds?: string[];
+  retirementNeedsDeploy?: boolean;
+  retirementSnapshotPreserved?: boolean;
   deployRuntime?: {
-    kind: 'source' | 'release' | 'mixed';
+    kind: 'source' | 'release' | 'mixed' | 'inactive';
     label: string;
     title: string;
     activeProfiles: number;
@@ -313,6 +308,8 @@ interface BranchSummary {
     /** 走极速版的 profile id；阶段条按这次正在部署的服务选步骤 */
     prebuiltProfileIds?: string[];
     /** 2026-10-08 极速版覆盖程度：只有 all 才显示「极速版」与闪电 */
+    githubExpressLocked?: boolean;
+    runningProfiles?: number;
     prebuiltCoverage?: 'all' | 'partial' | 'none';
     // P0 止血：期望态 vs 实际态漂移（后端 summarizeBranchDeployRuntime 计算）
     drift?: {
@@ -472,7 +469,7 @@ type LoadState =
       /** 构建配置这一轮真的取到了。取失败时 buildProfiles 是空数组，不能拿它去认「僵尸服务」。 */
       buildProfilesLoaded: boolean;
       infraServices: InfraServiceSummary[];
-      infraRequest?: { version: number; url: string };
+      infraRequest?: { version: number; url: string; live: boolean };
       capacity?: BranchesResponse['capacity'];
       projectWarning?: string;
       // Codex review(PR #590):banner 条件需要 infra service dockerImage,而非 branch.services 的 key。
@@ -1456,13 +1453,18 @@ function runningServiceCount(branch: BranchSummary): number {
   return Object.values(branch.services || {}).filter((svc) => svc.status === 'running').length;
 }
 
+function maintenanceQueued(branch: BranchSummary): boolean {
+  return branch.lastDeployDispatchStatus === 'queued' && !!branch.lastDeployDispatchCommitSha
+    && branch.lastDeployDispatchCommitSha === (branch.githubCommitSha || branch.ciTargetSha);
+}
+
 /**
  * 「未运行」分组的判据（2026-09-29）：停下的、从没部署过的分支收到网格下方一个可折叠分组里，
  * 真有服务或部署操作在跑的留在活跃区；CI等待/失败但没有任何活跃服务的归入未运行。
  */
 function isDormantBranch(branch: BranchSummary, action?: BranchAction): boolean {
   if (branch.archive || action?.status === 'running') return false;
-  if (branch.status !== 'idle' || branch.buildQueue) return false;
+  if (branch.status !== 'idle' || branch.buildQueue || maintenanceQueued(branch)) return false;
   // 从停止状态单独部署一个服务时，分支聚合状态到结束前一直是 idle，只有那个服务在 building / starting；
   // 这时它在部署，不许收进「未运行」分组被折叠藏起来（Codex P2，PR #1646）。
   if (deployingServiceIds(branch.services).length > 0) return false;
@@ -1500,6 +1502,7 @@ function summarizeBranchStates(
       status: branch.status,
       services: branch.services,
       buildQueue: branch.buildQueue,
+      maintenanceQueued: maintenanceQueued(branch),
       ciImageStatus: branch.ciImageStatus,
       prebuilt: branch.deployRuntime?.prebuilt,
       prebuiltProfileIds: branch.deployRuntime?.prebuiltProfileIds,
@@ -1510,8 +1513,8 @@ function summarizeBranchStates(
     // 只有被动的「等 CI 镜像」让位给真实失败（Codex P2，PR #1646）
     const failed = branchHasDeployFailure(branch, projectProfileIds);
     const cardPhase = phase?.key === 'ci-waiting' && failed ? null : phase;
-    if (branch.status === 'error' || (failed && !cardPhase)) errored += 1;
-    else if (cardPhase?.key === 'queued') queued += 1;
+    if (cardPhase?.key === 'queued') queued += 1;
+    else if (branch.status === 'error' || (failed && !cardPhase)) errored += 1;
     else if (cardPhase && isDeployPhase(cardPhase)) building += 1;
     else if (branch.status === 'running') running += 1;
   }
@@ -1954,7 +1957,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
   const groupSaveBatchRef = useRef(0);
   const saveBranchGroups = useCallback((update: (groups: BranchGroup[]) => BranchGroup[]): Promise<boolean> => {
     if (!canManageConsole) {
-      setGroupsSaveError('分组仅供查看，修改请联系系统所有者');
+      setGroupsSaveError('分组仅供查看，修改请联系系统管理员');
       return Promise.resolve(false);
     }
     const requestProject = projectId;
@@ -2180,7 +2183,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
     try {
       const check = !fresh && typeof initialSnapshot === 'string' && /^[a-f0-9]{64}$/.test(initialSnapshot);
       const branchesRes = await apiRequest<BranchesResponse | { unchanged: true; cardsSnapshot: string }>(
-        `/api/branches?project=${encodeURIComponent(projectId)}&view=cards&live=false${fresh ? '&fresh=1' : ''}`,
+        `/api/branches?project=${encodeURIComponent(projectId)}&view=cards&live=false${fresh ? '&fresh=1' : ''}&archives=rows`,
         { signal, headers: check ? { 'X-CDS-If-Cards-Snapshot': initialSnapshot } : undefined });
       if (signal?.aborted) return;
       // Never replace newer SSE patches with the initial snapshot. Reconnects,
@@ -2242,7 +2245,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
     const snapshot = trackBranchSnapshot(projectId);
     pendingSnapshots.current.add(snapshot);
     try {
-      const branchUrl = `/api/branches?project=${encodeURIComponent(projectId)}&view=cards&live=${forceLive ? 'true' : 'false'}&fresh=${fresh ? '1' : '0'}`;
+      const branchUrl = `/api/branches?project=${encodeURIComponent(projectId)}&view=cards&live=${forceLive ? 'true' : 'false'}&fresh=${fresh ? '1' : '0'}${forceLive ? '' : '&archives=rows'}`;
       const infraUrl = `/api/infra?project=${encodeURIComponent(projectId)}&live=${forceLive ? 'true' : 'false'}`;
       const profilesUrl = `/api/build-profiles?project=${encodeURIComponent(projectId)}`;
       let cardsSnapshot: string | undefined;
@@ -2330,7 +2333,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
           ...applied.state,
           project,
           previewMode, config,
-          infraRequest: { version, url: infraUrl },
+          infraRequest: { version, url: infraUrl, live: forceLive },
           capacity: branchesRes.capacity,
           projectWarning: applied.state.projectWarning || projectWarning,
         };
@@ -2378,7 +2381,11 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
         if (!infraServices.length && !previous.infraServices.length && !previous.hasSchemafulInfra) return previous;
         return { ...previous, infraServices, hasSchemafulInfra };
       });
-    }).catch(() => { /* Retain the last successful infrastructure snapshot. */ });
+    }).catch(() => {
+      if (!signal.aborted && version === refreshVersion.current && request.live) {
+        setToast('基础设施刷新失败，已保留上次状态。请稍后重试。');
+      }
+    });
   }, [authPending, canManageConsole]);
 
   useEffect(() => {
@@ -2619,6 +2626,9 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
     source.onopen = diagnostics.open;
     source.onerror = () => handleFailure('transport');
     const applySseAction = (action: BranchListAction<BranchSummary>) => {
+      if (action.type === 'sseBranchUpsert') {
+        action = { ...action, branch: { ...action.branch, ...dispatchFromSnapshot(action.branch) } };
+      }
       for (const pending of pendingSnapshots.current) pending.accept(action);
       let needsEmptyRecheck = false;
       setState((current) => {
@@ -2829,13 +2839,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
     return targets;
   }, [branches, projectProfileIds]);
   const damagedContainerCount = useMemo(() => branches.reduce((count, branch) => (
-    count + Object.values(branch.services || {}).filter((service) => (
-      Boolean(service.containerName)
-      && service.status !== 'running'
-      && service.status !== 'building'
-      && service.status !== 'starting'
-      && service.status !== 'restarting'
-    )).length
+    count + (branch.archive || branch.mirror ? 0 : Object.values(branch.services || {}).filter(isDamagedCleanupCandidate).length)
   ), 0), [branches]);
   const baseSortedBranches = useMemo(
     () => sortBranchList(branches, activeTagFilter, projectProfileIds),
@@ -4007,14 +4011,20 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
     }
     setCleanupDamagedRunning(true);
     try {
-      const result = await apiRequest<{ removedCount?: number; skippedRunningCount?: number }>(
+      const result = await apiRequest<{ removedCount?: number; failedCount?: number; skippedBusyCount?: number }>(
         `/api/branches/cleanup-damaged-containers?project=${encodeURIComponent(projectId)}`,
         { method: 'POST' },
       );
       const removed = result.removedCount || 0;
-      setToast(removed > 0
-        ? `已删除 ${removed} 个未运行的损坏容器`
-        : '没有可删除的损坏容器，运行中的容器已保留');
+      if (result.failedCount) {
+        setToast(`已清理 ${removed} 个，另有 ${result.failedCount} 个未能确认，已保留记录。请在运维活动中核对。`);
+      } else if (result.skippedBusyCount) {
+        setToast(`已清理 ${removed} 个，跳过 ${result.skippedBusyCount} 条正在操作或需在远程核对的分支。`);
+      } else {
+        setToast(removed > 0
+          ? `已删除 ${removed} 个未运行的损坏容器`
+          : '没有可删除的损坏容器，运行中的容器已保留');
+      }
       await refresh(false);
     } catch (err) {
       const message = err instanceof ApiError ? err.message : String(err);
@@ -4986,7 +4996,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
         />
       }
     >
-      <Workspace fluid>
+      <Workspace fluid className="cds-borderless-main">
         {/* Hero: search-or-paste branch with autocomplete dropdown — replaces
             the old left "tracked / remote" two-list panel which the user
             said wasn't useful. Daily flow: focus the input, see all branches,
@@ -5155,10 +5165,10 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
                   {viewMode === 'groups' && groupsReadOnly ? (
                     <span
                       className="inline-flex h-8 items-center rounded-md border border-dashed border-border px-2.5 text-xs text-muted-foreground"
-                      title={canManageConsole ? '这是从父实例镜像来的项目，分组跟着镜像走，要在父实例上改' : '分组仅供查看，修改请联系系统所有者'}
+                      title={canManageConsole ? '这是从父实例镜像来的项目，分组跟着镜像走，要在父实例上改' : '分组仅供查看，修改请联系系统管理员'}
                       data-branch-groups-readonly
                     >
-                      {canManageConsole ? '分组只读（镜像项目）' : '分组只读（仅系统所有者可编辑）'}
+                      {canManageConsole ? '分组只读（镜像项目）' : '分组只读（仅系统管理员可编辑）'}
                     </span>
                   ) : viewMode === 'groups' && groupList.length > 0 ? (
                     <DropdownMenu
@@ -5224,7 +5234,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
               <div className={masterRailOpen ? 'mb-4 flex min-h-8 flex-wrap items-center justify-between gap-1.5' : 'mb-4 flex h-8 items-center justify-between gap-2'} data-testid="branch-quick-filter-bar" data-keep-drawer-open>
                 <div className="flex min-w-0 flex-1 items-center gap-1.5">
                   {!masterRailOpen ? (
-                    <div className="relative flex h-8 min-w-0 max-w-[15.5rem] flex-1 items-center rounded-md border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-raised))] px-2.5 focus-within:border-primary sm:max-w-[17.5rem]">
+                    <div className="relative flex h-8 min-w-0 max-w-[15.5rem] flex-1 items-center rounded-md border border-transparent bg-[hsl(var(--surface-sunken))] px-2.5 transition-colors focus-within:border-primary/50 focus-within:bg-[hsl(var(--surface-raised))] sm:max-w-[17.5rem]">
                       <Search className="mr-2 h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden />
                       <input
                         type="search"
@@ -5236,7 +5246,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
                             setGridFilterQuery('');
                           }
                         }}
-                        placeholder="过滤：名称 / 作者 / SHA / :端口 / #PR…"
+                        placeholder="过滤名称 / 作者 / SHA / #PR"
                         aria-label="即时过滤当前分支列表"
                         className="h-full w-full min-w-0 bg-transparent text-xs font-medium text-foreground outline-none placeholder:font-normal placeholder:text-muted-foreground"
                       />
@@ -5255,7 +5265,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
                   ) : null}
 
                   <div
-                    className="inline-flex h-8 shrink-0 items-center gap-0.5 rounded-md border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))]/55 p-0.5 text-xs"
+                    className="inline-flex h-8 shrink-0 items-center gap-0.5 rounded-md border-0 bg-[hsl(var(--surface-sunken))] p-0.5 text-xs"
                     role="group"
                     aria-label="分支展示密度"
                     data-testid="branch-density-switcher"
@@ -5305,13 +5315,14 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
                       }}
                       className={`inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md border px-2.5 text-xs font-medium transition-colors ${
                         batchSelectMode || selectedBranchIds.length > 0
-                          ? 'border-primary/50 bg-primary/10 font-semibold text-primary'
-                          : 'border-[hsl(var(--hairline))] bg-[hsl(var(--surface-raised))] text-muted-foreground hover:text-foreground'
+                          ? 'border-primary/45 bg-primary/10 font-semibold text-primary'
+                          : 'border-transparent bg-[hsl(var(--surface-sunken))] text-muted-foreground hover:bg-[hsl(var(--accent))]/75 hover:text-foreground'
                       }`}
                       title="开启批量勾选：可一键批量停止闲置分支腾容量或批量重部署"
                     >
                       <CheckSquare className="h-3.5 w-3.5 shrink-0" />
-                      <span className={masterRailOpen ? 'hidden 2xl:inline' : 'hidden lg:inline'}>批量选择</span>
+                      <span className={masterRailOpen ? 'hidden' : 'sm:hidden'}>批量</span>
+                      <span className={masterRailOpen ? 'hidden 2xl:inline' : 'hidden sm:inline'}>批量选择</span>
                       {selectedBranchIds.length > 0 ? (
                         <span className="font-mono font-semibold tabular-nums">({selectedBranchIds.length})</span>
                       ) : null}
@@ -5420,7 +5431,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
                       <h2 className="mt-5 text-lg font-semibold">还没有分支</h2>
                       <p className="mt-2 max-w-sm text-sm leading-6 text-muted-foreground">
                         {state.buildProfilesLoaded && state.buildProfiles.length === 0 && !canManageConsole
-                          ? '请联系系统所有者完成项目构建配置，再创建分支预览。'
+                          ? '请联系系统管理员完成项目构建配置，再创建分支预览。'
                           : '在顶部搜索框粘贴远程分支名，或在下拉中选择已有远程分支，CDS 会自动创建工作树并打开预览。'}
                       </p>
                     </>
@@ -5479,7 +5490,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
                   ) : !branchGroups ? (
                     <ContentLoading label="读取分支分组" />
                   ) : groupList.length === 0 && groupsReadOnly ? (
-                    <div className="px-2 text-sm text-muted-foreground">{canManageConsole ? '这是从父实例镜像来的项目，父实例上还没有建分组；分组要在父实例上建。' : '项目还没有分组，请联系系统所有者创建；你可以按状态查看分支。'}</div>
+                    <div className="px-2 text-sm text-muted-foreground">{canManageConsole ? '这是从父实例镜像来的项目，父实例上还没有建分组；分组要在父实例上建。' : '项目还没有分组，请联系系统管理员创建；你可以按状态查看分支。'}</div>
                   ) : groupList.length === 0 ? (
                     <BranchGroupSuggestions
                       /* 建出来的前缀规则作用于项目全部分支，建议也按全部分支数（Codex P2，PR #1647） */
@@ -6491,88 +6502,6 @@ interface BranchCardHandlers {
  * 名称固定 <branch>-replicaset-N；操作面收敛为「打开详情 / 预览本组」，
  * 不提供删除/部署等分支级动作（避免误伤真分支）。
  */
-/**
- * 降温条件快捷编辑弹窗（2026-07-26 用户拍板）：调度器降温提示条悬浮出的入口。
- * 改的是 CDS 系统设置里的调度器空闲阈值（全部分支生效）——调度器每 tick 读
- * 配置，保存即刻生效，下一轮降温判定就按新阈值走。
- */
-function CoolPolicyEditorModal({ onClose }: { onClose: () => void }): JSX.Element {
-  const [minutes, setMinutes] = useState('');
-  const [enabled, setEnabled] = useState(true);
-  const [phase, setPhase] = useState<'loading' | 'ready' | 'saving' | 'error'>('loading');
-  const [message, setMessage] = useState('');
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent): void => { if (e.key === 'Escape') onClose(); };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
-  useEffect(() => {
-    apiRequest<{ config?: { idleTTLSeconds?: number; enabled?: boolean } | null }>('/api/scheduler/state?view=display')
-      .then((snap) => {
-        setMinutes(String(Math.max(1, Math.round((snap.config?.idleTTLSeconds ?? 900) / 60))));
-        setEnabled(snap.config?.enabled ?? true);
-        setPhase('ready');
-      })
-      .catch((err) => {
-        setMessage(err instanceof ApiError ? err.message : String(err));
-        setPhase('error');
-      });
-  }, []);
-  const save = async (): Promise<void> => {
-    const m = Number(minutes);
-    if (!Number.isInteger(m) || m < 1 || m > 1440) { setMessage('阈值必须是 1-1440 的整数分钟'); return; }
-    setPhase('saving');
-    setMessage('');
-    try {
-      await apiRequest('/api/scheduler/config', { method: 'PUT', body: { enabled, idleTTLSeconds: m * 60 } });
-      setMessage('已保存并即刻生效：下一轮降温判定按新阈值执行');
-      setPhase('ready');
-      window.setTimeout(onClose, 1200);
-    } catch (err) {
-      setMessage(err instanceof ApiError ? err.message : String(err));
-      setPhase('ready');
-    }
-  };
-  return createPortal(
-    <div className="fixed inset-0 z-[300] flex items-center justify-center bg-black/50 p-4" onClick={onClose}>
-      <div className="w-full max-w-sm rounded-xl border border-[hsl(var(--hairline))] bg-background p-4 shadow-2xl" onClick={(e) => e.stopPropagation()}>
-        <div className="mb-1 text-sm font-semibold">设置降温条件</div>
-        <p className="mb-3 text-xs text-muted-foreground">
-          CDS 系统设置 · 调度器空闲阈值（对全部分支生效）。保存即刻生效——调度器下一轮判定就按新值执行；被降温的分支访问预览或手动启动即回温。
-        </p>
-        {phase === 'loading' ? <ContentLoading label="读取降温配置" variant="rows" /> : (
-          <>
-            <div className="flex items-center gap-2">
-              <label className="text-xs text-muted-foreground" htmlFor="cool-idle-minutes">空闲超过</label>
-              <input
-                id="cool-idle-minutes"
-                className="h-9 w-24 rounded-md border border-input bg-background px-3 font-mono text-sm outline-none focus:ring-2 focus:ring-ring"
-                value={minutes}
-                inputMode="numeric"
-                onChange={(e) => setMinutes(e.target.value)}
-              />
-              <span className="text-xs text-muted-foreground">分钟自动降温</span>
-            </div>
-            <label className="mt-3 flex items-center gap-2 text-xs text-muted-foreground">
-              <input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />
-              启用调度器自动降温（关闭 = 所有分支永不自动降温）
-            </label>
-          </>
-        )}
-        {message ? <div className={`mt-3 text-xs ${message.startsWith('已保存') ? 'text-ok' : 'text-destructive'}`}>{message}</div> : null}
-        <div className="mt-4 flex justify-end gap-2">
-          <Button type="button" size="sm" variant="outline" onClick={onClose}>取消</Button>
-          <Button type="button" size="sm" disabled={phase !== 'ready'} onClick={() => void save()}>
-            {phase === 'saving' ? <Loader2 className="animate-spin" /> : null}
-            保存并生效
-          </Button>
-        </div>
-      </div>
-    </div>,
-    document.body,
-  );
-}
-
 function ReplicaGroupCard({ branch, groupIndex, group, previewBase, onDetail }: {
   branch: BranchSummary;
   groupIndex: number;
@@ -6728,6 +6657,7 @@ const BranchCard = memo(function BranchCard({
     status: branch.status,
     services: branch.services,
     buildQueue: branch.buildQueue,
+    maintenanceQueued: maintenanceQueued(branch),
     ciImageStatus: branch.ciImageStatus,
     prebuilt: branch.deployRuntime?.prebuilt,
     prebuiltProfileIds: branch.deployRuntime?.prebuiltProfileIds,
@@ -6768,7 +6698,8 @@ const BranchCard = memo(function BranchCard({
      历史 bug:这里曾 slice(0, 6) 硬砍 chips,5 应用 + Mongo 恰好 6 个,Redis
      排第 7 被静默切掉(排序 应用→数据库→缓存)。现改为全部显示;仅应用 chips
      超过 8 个时折叠为「+N」,基础托盘永远完整。 */
-  const portedResources = resources.filter((resource) => resource.port);
+  const portedResources = resources.filter(resource => resource.port && (resource.source !== 'app'
+    || !branch.retiredExtraProfileIds?.some(id => resource.id === `app:${id}`)));
   const appResources = portedResources.filter((resource) => resource.source !== 'infra');
   const infraResources = portedResources.filter((resource) => resource.source === 'infra');
   const [portsPopoverOpen, setPortsPopoverOpen] = useState(false);
@@ -6831,7 +6762,8 @@ const BranchCard = memo(function BranchCard({
     // 停止 / 重启 / 前端占位不是部署，不拿部署中位值去比。
     const estimate = isDeployPhase(buildPhase) ? pickDeployEstimate(branch, phaseIsSourceSequence) : null;
     if (buildPhase.key === 'queued') {
-      return { elapsedMs: 0, estimate, overdue: false, text: `已等 ${formatElapsedFrom(branch.buildQueue?.queuedAt, now)}`, estimateText: '' };
+      const queuedAt = maintenanceQueued(branch) ? branch.lastDeployDispatchAt : branch.buildQueue?.queuedAt;
+      return { elapsedMs: 0, estimate, overdue: false, text: `已等 ${formatElapsedFrom(queuedAt, now)}`, estimateText: '' };
     }
     if (buildPhase.key === 'ci-waiting') {
       return { elapsedMs: 0, estimate: null, overdue: false, text: `已等 ${formatElapsedFrom(branch.ciWaitingSince || branch.lastPushAt, now)}`, estimateText: '' };
@@ -6849,7 +6781,9 @@ const BranchCard = memo(function BranchCard({
     };
   })() : null;
   const buildTitle = buildPhase && buildClock
-    ? buildPhase.key === 'queued' && branch.buildQueue
+    ? maintenanceQueued(branch)
+      ? '部署已排队，CDS 自更新结束后自动继续，无需重复部署。'
+      : buildPhase.key === 'queued' && branch.buildQueue
       ? `构建并发已满（${branch.buildQueue.active}/${branch.buildQueue.max} 进行中），本分支排在第 ${branch.buildQueue.ahead + 1} 位；已等待 ${formatElapsedFrom(branch.buildQueue.queuedAt, now)}。排队时间不计入构建耗时对比。`
       : buildPhase.key === 'ci-waiting'
         ? `极速版：等待 GitHub Actions 把 commit ${(branch.ciTargetSha || '').slice(0, 7)} 编译成镜像，完成后自动拉取部署。${isRunning ? '期间旧版本继续服务，预览照常可用。' : ''}`
@@ -7672,19 +7606,17 @@ const BranchCard = memo(function BranchCard({
               const chipRebuilding = Boolean(buildPhase) && ['building', 'starting', 'restarting'].includes(resource.status);
               const showPort = chipDisplay.port && typeof resource.port === 'number';
               const chipToneClass = chipStatus === 'running'
-                ? 'border-ok/25 bg-ok-soft text-foreground/85 hover:border-ok/40 hover:bg-ok-soft hover:text-foreground'
+                ? 'border-transparent bg-ok-soft text-foreground/85 hover:bg-ok-soft hover:text-foreground'
                 : chipStatus === 'error'
-                  ? 'border-destructive/30 bg-destructive/10 text-foreground/85 hover:border-destructive/45 hover:bg-destructive/15 hover:text-foreground'
+                  ? 'border-transparent bg-destructive/10 text-foreground/85 hover:bg-destructive/15 hover:text-foreground'
                   : isInterim
-                    ? 'border-info/30 bg-info-soft text-foreground/85 hover:border-info/45 hover:bg-info-soft hover:text-foreground'
-                    : 'border-[hsl(var(--hairline-strong))] bg-[hsl(var(--surface-raised))]/75 text-foreground/75 hover:border-primary/30 hover:bg-[hsl(var(--surface-raised))]/90 hover:text-foreground';
+                    ? 'border-transparent bg-info-soft text-foreground/85 hover:bg-info-soft hover:text-foreground'
+                    : 'border-transparent bg-[hsl(var(--surface-sunken))] text-foreground/75 hover:bg-[hsl(var(--accent))]/80 hover:text-foreground';
               return (
                 <button
                   key={resource.id}
                   type="button"
-                  className={`inline-flex h-6 shrink-0 items-center gap-1.5 rounded-md border px-2 text-xs shadow-[inset_0_1px_0_rgba(255,255,255,0.035)] transition-[background-color,border-color,color,box-shadow] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/30 ${chipToneClass} ${
-                    resource.access === 'external' ? 'ring-1 ring-[hsl(var(--hairline))]' : ''
-                  }${finishAnimating ? ' cds-finish-chip' : ''}${chipRebuilding ? ' opacity-55' : ''}`}
+                  className={`inline-flex h-6 shrink-0 items-center gap-1.5 rounded-md border px-2 text-xs transition-[background-color,border-color,color,box-shadow] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/30 ${chipToneClass}${finishAnimating ? ' cds-finish-chip' : ''}${chipRebuilding ? ' opacity-55' : ''}`}
                   style={finishAnimating ? { animationDelay: `${700 + chipIndex * 40}ms` } : undefined}
                   title={`${resource.displayName}\n${resource.serviceName}${resource.containerName ? ` · ${resource.containerName}` : ''}${typeof resource.port === 'number' ? `\n端口 :${resource.port}` : ''}\n点击打开资源面板`}
                   aria-label={`打开 ${resource.displayName} 资源面板`}
@@ -7734,8 +7666,8 @@ const BranchCard = memo(function BranchCard({
               >
                 <button
                   type="button"
-                  className="inline-flex h-6 shrink-0 items-center rounded-md border border-[hsl(var(--hairline-strong))] bg-[hsl(var(--surface-raised))]/75 px-2 text-xs text-muted-foreground transition-colors hover:border-primary/30 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/30"
-                  title={`还有 ${foldedAppCount} 个服务端口${infraResources.length > 0 ? `、${infraResources.length} 个基础设施` : ''}，点击或悬浮展开`}
+                  className="inline-flex h-6 shrink-0 items-center rounded-md border border-transparent bg-[hsl(var(--surface-sunken))] px-2 text-xs text-muted-foreground transition-colors hover:bg-[hsl(var(--accent))]/80 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/30"
+                  title={`还有 ${foldedAppCount} 个服务端口${infraResources.length > 0 ? `、${infraResources.length} 项项目共享设施` : ''}，点击或悬浮展开`}
                   aria-haspopup="menu"
                   aria-expanded={portsPopoverOpen}
                   onClick={(event) => {
@@ -7754,51 +7686,11 @@ const BranchCard = memo(function BranchCard({
                     className="z-[300] pt-1.5" role="menu" aria-label="全部服务端口"
                     onClick={(event) => event.stopPropagation()}
                   >
-                    <div
-                      className="flex max-w-[min(20rem,calc(100vw-3rem))] flex-wrap gap-1.5 rounded-md border border-[hsl(var(--hairline-strong))] bg-[hsl(var(--surface-raised))] p-2 shadow-2xl"
-                    >
-                      {appResources.map((resource) => (
-                        <button
-                          key={resource.id}
-                          type="button"
-                          role="menuitem"
-                          className="inline-flex h-6 shrink-0 items-center gap-1.5 rounded-md border border-[hsl(var(--hairline-strong))] bg-[hsl(var(--surface-sunken))] px-2 text-xs text-foreground/80 transition-colors hover:border-primary/40 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/30"
-                          title={`${resource.displayName}${typeof resource.port === 'number' ? `\n端口 :${resource.port}` : ''}\n点击打开资源面板`}
-                          onClick={(event) => {
-                            event.stopPropagation();
-                            setPortsPopoverOpen(false);
-                            onResourcePanel?.(resource);
-                          }}
-                        >
-                          <ResourceIcon resource={resource} className="h-3.5 w-3.5 shrink-0 opacity-85" />
-                          {typeof resource.port === 'number' ? <span className="font-mono text-foreground/80">:{resource.port}</span> : null}
-                        </button>
-                      ))}
-                      {infraResources.length > 0 ? (
-                        <>
-                          <span className="basis-full pt-1 text-[0.625rem] font-semibold tracking-wider text-muted-foreground/75">基础设施 · 项目共享</span>
-                          {infraResources.map((resource) => (
-                            <button
-                              key={resource.id}
-                              type="button"
-                              role="menuitem"
-                              className="inline-flex h-6 shrink-0 items-center gap-1.5 rounded-md border border-dashed border-[hsl(var(--hairline-strong))] bg-[hsl(var(--surface-sunken))] px-2 text-xs text-foreground/80 transition-colors hover:border-primary/40 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/30"
-                              title={`${resource.displayName}（基础设施 · 项目共享）${typeof resource.port === 'number' ? `\n端口 :${resource.port}` : ''}\n点击打开资源面板`}
-                              onClick={(event) => {
-                                event.stopPropagation();
-                                setPortsPopoverOpen(false);
-                                onResourcePanel?.(resource);
-                              }}
-                            >
-                              {resource.status === 'error' ? <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-destructive" aria-hidden /> : null}
-                              <ResourceIcon resource={resource} className="h-3.5 w-3.5 shrink-0 opacity-85" />
-                              <span className="font-semibold">{infraShortName(resource.runtime)}</span>
-                              {typeof resource.port === 'number' ? <span className="font-mono text-foreground/70">:{resource.port}</span> : null}
-                            </button>
-                          ))}
-                        </>
-                      ) : null}
-                    </div>
+                    <BranchPortMenu applications={appResources} shared={infraResources}
+                      onSelect={resource => {
+                        setPortsPopoverOpen(false);
+                        onResourcePanel?.(resource);
+                      }} />
                   </AnchoredPopover>
                 ) : null}
               </span>
@@ -8054,7 +7946,7 @@ const BranchCard = memo(function BranchCard({
 
       {handlers.canManageConsole && coolEditOpen ? <CoolPolicyEditorModal onClose={() => setCoolEditOpen(false)} /> : null}
       <footer
-        className={`relative mt-auto flex h-[3.5rem] shrink-0 items-center gap-2.5 border-t border-transparent px-5 ${buildPhase ? 'bg-[hsl(var(--surface-sunken))]' : 'bg-[hsl(var(--surface-sunken))]/32'}`}
+        className={`relative mt-auto flex h-[3.5rem] shrink-0 items-center gap-2.5 border-t-0 px-5 ${buildPhase ? 'bg-[hsl(var(--surface-sunken))]' : 'bg-[hsl(var(--surface-sunken))]/28'}`}
         onClick={(event) => {
           const target = event.target as HTMLElement;
           if (target.closest('button,a,input,textarea,select,[role="menuitem"]')) {
@@ -8062,11 +7954,7 @@ const BranchCard = memo(function BranchCard({
           }
         }}
       >
-        {!phaseBarSource ? (
-          <span aria-hidden className="pointer-events-none absolute inset-x-4 top-0 h-px bg-[hsl(var(--hairline)_/_0.68)]" />
-        ) : null}
-        {/* 阶段条：页脚顶边一条细线。构建中 / 刚失败 / 刚完成三种时刻才有，平时不画
-            （一条不表示任何进度的线只是噪音）。样式与读法见 index.css 的 .cds-phase-bar。 */}
+        {/* 阶段条：页脚顶边一条细线。构建中 / 刚失败 / 刚完成三种时刻才有，平时不画（Wave 5 去卡底横切线）。 */}
         {phaseBarSource ? (
           <div
             className={`cds-phase-bar${buildClock?.overdue ? ' cds-phase-bar--overdue' : ''}${failedPhase ? ' cds-phase-bar--failed' : ''}${finishing ? (finishAnimating ? ' cds-phase-bar--finish' : ' cds-phase-bar--done') : ''}`}
@@ -8131,7 +8019,7 @@ const BranchCard = memo(function BranchCard({
             data-footer-status
           >
             <span className={`h-1.5 w-1.5 shrink-0 animate-pulse rounded-full ${buildClock.overdue ? 'bg-warn' : 'bg-info'}`} aria-hidden />
-            {buildPhase.key === 'queued' ? (
+            {buildPhase.key === 'queued' && branch.buildQueue && !maintenanceQueued(branch) ? (
               <span className="shrink-0 whitespace-nowrap font-medium text-foreground">
                 排队中 · 第{' '}
                 <span className="inline-block overflow-hidden align-bottom font-mono">
@@ -8531,7 +8419,7 @@ function branchRuntimeBadge(branch: BranchSummary): { kind: 'release' | 'mixed' 
       return {
         kind: 'pending',
         prebuilt: true,
-        label: '极速版·待生效',
+        label: runtime.githubExpressLocked && runtime.runningProfiles === 0 ? '极速版·未运行' : '极速版·待生效',
         title: runtime.title || '已配置极速版（CI 预构建），但容器还没以极速版跑起来（重部署后生效）',
         className: 'border-warn/40 bg-warn/10 text-warn',
       };

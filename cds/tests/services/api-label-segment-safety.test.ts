@@ -18,6 +18,13 @@
 import { describe, it, expect } from 'vitest';
 import { resolveApiLabel } from '../../src/server.js';
 
+it('labels only the SQL Server web read action', () => {
+  const path = '/branches/feature/resources/infra%3Asql/data/sqlserver-read';
+  expect(resolveApiLabel('POST', path)).toBe('只读查表');
+  expect(resolveApiLabel('POST', '/branches/:id/resources/:resourceId/data/sqlserver-read')).toBe('只读查表');
+  expect(resolveApiLabel('GET', path)).not.toBe('只读查表');
+});
+
 it('labels the exact fixed design share handoff route at startup and at runtime', () => {
   const route = '/projects/demo-a/design/shares/SHARE-a/handoff';
   expect(resolveApiLabel('POST', '/projects/:projectId/design/shares/:preparationId/handoff')).toBe('交接稿件分享');

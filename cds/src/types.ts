@@ -1110,6 +1110,14 @@ export interface BranchEntry {
    * (保护底座,要按分支改项目服务请用 profileOverrides,不是这里)。
    */
   extraProfiles?: BuildProfile[];
+  /** Inactive branch-local declarations keep their original storage identity and stopped runtime. */
+  retiredExtraCount?: number;
+  retiredExtraDigest?: string;
+  retiredExtraProfilesAt?: string;
+  /** Digest of an optional matching project backup. The raw snapshot id is not a branch capability. */
+  retirementSnapshotDigest?: string;
+  /** Only a full, healthy deploy of the current plan may re-enable in-place starts. */
+  retirementNeedsDeploy?: boolean;
   /** Explicit branch-local omission of baseline services; absent/empty preserves inheritance. */
   excludedProjectProfileIds?: string[];
   /**
@@ -1177,8 +1185,8 @@ export interface BranchEntry {
   lastDeployDispatchCommitSha?: string;
   /** Source that created the last deploy dispatch request. */
   lastDeployDispatchSource?: 'webhook' | 'manual' | 'system';
-  /** Whether the last deploy dispatch was accepted by the deploy endpoint. */
-  lastDeployDispatchStatus?: 'dispatching' | 'accepted' | 'failed' | 'interrupted';
+  /** queued 表示自更新暂缓，部署端尚未接收。 */
+  lastDeployDispatchStatus?: 'dispatching' | 'queued' | 'accepted' | 'failed' | 'interrupted';
   /** Failure reason when the deploy dispatch itself failed before deployment started. */
   lastDeployDispatchError?: string;
   /** 自更新入口明确返回 503 后的持久化补发；最多 3 次/30 分钟。 */
@@ -3048,6 +3056,8 @@ export interface PeerPairingCode {
  * 存储位置，可选地通过 projectId 关联到某个项目以便过滤）。
  */
 export interface AcceptanceReportMeta {
+  /** 正文含带视频源的播放器。旧报告可能尚未识别。 */
+  hasVideo?: boolean;
   scheduledJobRunId?: string;
   classification?: import('./shared/notification-templates.js').ReportClassification;
   monitorEvent?: import('./shared/notification-templates.js').ReportMonitorEvent;
@@ -3559,8 +3569,8 @@ export interface GithubWebhookDelivery {
   githubWhitelistCommentPosted?: boolean;
   /** HMAC 验签是否通过。失败的也记录下来,便于排查"GitHub webhook secret 漂移" */
   signatureValid: boolean;
-  /** dispatcher 实际做了啥:branch-created / deploy / skipped / ignored / error */
-  dispatchAction: 'branch-created' | 'deploy' | 'skipped' | 'ignored' | 'error';
+  /** 本次投递的处理结果。queued 仅表示已加入自更新等待队列。 */
+  dispatchAction: 'branch-created' | 'deploy' | 'queued' | 'skipped' | 'ignored' | 'error';
   /** dispatch 决策的简短原因,展示在列表行 */
   dispatchReason?: string;
   /** dispatcher 解析出的 CDS branchId。用于分支详情抽屉按分支过滤 webhook 触发日志。 */

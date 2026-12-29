@@ -51,7 +51,7 @@ export function registryIssue(code: unknown): string {
     case 'registry_invalid_input': return '输入格式有误，请检查仓库路径和填写的内容。';
     case 'registry_unbound': return '此仓库尚未关联凭据，请将它加入默认清单或添加专用凭据。';
     case 'registry_scope_denied': return '此镜像不在项目授权范围内，请核对仓库路径和默认清单。';
-    case 'registry_owner_required': return '当前身份无法管理此项目的凭据，请使用系统所有者账号重新登录。';
+    case 'registry_owner_required': return '当前身份无法管理此项目的凭据，请使用系统管理员账号重新登录。';
     case 'registry_read_only': return '预览实例或只读项目无法管理凭据，请回到原项目操作。';
     case 'project_not_found': return '未找到项目，请刷新项目列表后重试。';
     case 'registry_unavailable': return '暂时无法访问镜像服务，请检查服务状态后重试。';
@@ -88,7 +88,7 @@ export function RegistryCredentialsSection({ projectId }: { projectId: string })
   const { status, pending } = useContext(ConsoleAuthContext);
   if (pending) return null;
   if (status?.approvalCapabilities?.operator !== true) {
-    return <p className="mt-5 border-t border-border pt-5 text-sm text-muted-foreground">仅已登录的系统所有者可管理本项目的{title}。</p>;
+    return <p className="mt-5 border-t border-border pt-5 text-sm text-muted-foreground">仅已登录的系统管理员可管理本项目的{title}。</p>;
   }
   return <RegistryManager key={JSON.stringify([projectId, status.user?.id])} projectId={projectId} />;
 }

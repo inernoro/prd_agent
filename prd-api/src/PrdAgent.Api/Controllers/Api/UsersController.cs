@@ -288,6 +288,7 @@ public class UsersController : ControllerBase
                 IsLocked = remaining > 0,
                 LockoutRemainingSeconds = remaining,
                 SystemRoleKey = u.SystemRoleKey,
+                EmergencyPasswordRemaining = EmergencyPasswordLogin.Eligible(u) ? EmergencyPasswordLogin.Remaining(u) : null,
                 MiduoSsoSubjectType = u.MiduoSsoSubjectType,
                 MiduoSsoSubjectMasked = u.MiduoSsoSubjectMasked,
                 MiduoSsoDisplayNameSnapshot = u.MiduoSsoDisplayNameSnapshot,
@@ -983,6 +984,32 @@ public class UsersController : ControllerBase
         return Ok(ApiResponse<object>.Ok(payload2));
     }
 
+    public sealed record EmergencyApproval(string PlanetUserId);
+
+    /// <summary>独立核验星球用户 ID 后限时授权，不修改正式绑定或密码错误锁定。</summary>
+    [HttpPost("{userId}/emergency-password/unlock")]
+    public async Task<IActionResult> UnlockEmergencyPassword(string userId, [FromBody] EmergencyApproval approval, CancellationToken ct)
+    {
+        if (User.FindFirstValue("clientType") != "admin" || User.FindFirstValue("authType") == "agent-apikey")
+            return Forbid();
+        var actor = GetAdminId();
+        var requestId = HttpContext.Items["RequestId"]?.ToString() ?? HttpContext.TraceIdentifier;
+        var settings = await _db.AppSettings.Find(x => x.Id == "global").FirstOrDefaultAsync(ct);
+        var url = new[] { settings?.MiduoSsoBaseUrl, _cfg["MiduoSso:BaseUrl"], _cfg["MIDUO_SSO_BASE_URL"],
+            _cfg["MiduoPlanetSso:BaseUrl"], _cfg["MIDUO_PLANET_SSO_BASE_URL"] }.FirstOrDefault(v => !string.IsNullOrWhiteSpace(v));
+        var hash = MiduoPlanetIdentity.IdentityHash(approval.PlanetUserId, NormalizeAbsoluteHttpUrl(url, true),
+            await GetConfiguredMiduoAppCodeAsync(ct));
+        var account = await _db.Users.Find(x => x.UserId == userId).FirstOrDefaultAsync(ct);
+        if (hash == null || account == null || settings?.PasswordLoginDisabled != true
+            || !await EmergencyPasswordLogin.CanUseAsync(HttpContext, account, ct)
+            || await _db.Users.Find(x => x.MiduoSsoUserIdHash == hash
+                || (x.UserId != userId && x.EmergencyPasswordIdentity == hash && x.EmergencyPasswordUntil > DateTime.UtcNow)).AnyAsync(ct)
+            || !await EmergencyPasswordLogin.UnlockAsync(_db.Users, account, hash, actor, requestId, ct))
+            return Conflict(ApiResponse<object>.Fail("EMERGENCY_UNLOCK_DENIED", "未授权，请核对星球用户 ID、账号权限、登录策略及剩余次数。"));
+        _logger.LogInformation("Emergency password unlocked. actor={Actor} userId={UserId} requestId={RequestId}", actor, userId, requestId);
+        return Ok(ApiResponse<bool>.Ok(true));
+    }
+
     /// <summary>
     /// 解除登录锁定（管理员）
     /// </summary>
@@ -1574,15 +1601,26 @@ public class UsersController : ControllerBase
                 continue;
             }
 
-            await _db.Users.UpdateOneAsync(
-                u => u.UserId == user.UserId,
-                Builders<User>.Update
-                    .Set(u => u.MiduoSsoSubjectType, subjectType)
-                    .Set(u => u.MiduoSsoSubjectHash, hash)
-                    .Set(u => u.MiduoSsoSubjectMasked, MaskMiduoSubject(subjectType, normalized))
-                    .Set(u => u.MiduoSsoDisplayNameSnapshot, string.IsNullOrWhiteSpace(displayName) ? user.DisplayName : displayName)
-                    .Set(u => u.MiduoSsoBoundAt, DateTime.UtcNow),
-                cancellationToken: ct);
+            var update = Builders<User>.Update
+                .Set(u => u.MiduoSsoSubjectType, subjectType)
+                .Set(u => u.MiduoSsoSubjectHash, hash)
+                .Set(u => u.MiduoSsoSubjectMasked, MaskMiduoSubject(subjectType, normalized))
+                .Set(u => u.MiduoSsoDisplayNameSnapshot, string.IsNullOrWhiteSpace(displayName) ? user.DisplayName : displayName)
+                .Set(u => u.MiduoSsoBoundAt, DateTime.UtcNow);
+            // 换绑时同时吊销旧身份。重复导入同一手机号保留已验证的用户 ID。
+            if (user.MiduoSsoSubjectType != subjectType || user.MiduoSsoSubjectHash != hash)
+                update = update.Unset(u => u.MiduoSsoUserIdHash)
+                    .Unset(u => u.EmergencyPasswordIdentity).Unset(u => u.EmergencyPasswordUntil)
+                    .Unset(u => u.EmergencyPasswordGeneration);
+            var result = await _db.Users.UpdateOneAsync(
+                u => u.UserId == user.UserId && u.MiduoSsoSubjectType == user.MiduoSsoSubjectType
+                    && u.MiduoSsoSubjectHash == user.MiduoSsoSubjectHash, update, cancellationToken: ct);
+            if (result.MatchedCount != 1)
+            {
+                response.FailedItems.Add(new MiduoSsoBindingImportError { Line = raw, Username = username,
+                    Code = "SSO_BINDING_CHANGED", Message = "绑定已变更，请核对后重试" });
+                continue;
+            }
 
             response.ImportedItems.Add(new MiduoSsoBindingImportItem
             {

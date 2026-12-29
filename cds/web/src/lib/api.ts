@@ -10,6 +10,7 @@
  */
 
 import { consumeSse } from './sse';
+import { observeTransportFailure } from './healing-observations';
 import { acknowledgeChange, isConfirmedChange } from './navigationReceipt';
 
 export class ApiError extends Error {
@@ -99,7 +100,7 @@ function looksTransient(res: Response, parsed: unknown, requestId?: string): boo
 function isListSnapshot(path: string): boolean {
   return path === '/api/projects?view=cards'
     || /^\/api\/projects\/[a-zA-Z0-9_-]+\?view=branch-list(?:&projection=header)?$/.test(path)
-    || /^\/api\/branches\?project=[a-zA-Z0-9_-]+&view=cards&live=false&fresh=0$/.test(path);
+    || /^\/api\/branches\?project=[a-zA-Z0-9_-]+&view=cards&live=false&fresh=0(?:&archives=rows)?$/.test(path);
 }
 
 export async function apiRequest<T = unknown>(
@@ -228,7 +229,10 @@ async function fetchAndParse(
   init: RequestInit,
   headersReceived?: () => void,
 ): Promise<{ res: Response; parsed: unknown; requestId?: string }> {
-  const res = await fetch(url, init);
+  const res = await fetch(url, init).catch(error => {
+    if (!init.signal?.aborted) observeTransportFailure(url, error);
+    throw error;
+  });
   headersReceived?.();
   const text = await res.text();
   let parsed: unknown = text;
@@ -310,6 +314,8 @@ export type ReportFormat = 'html' | 'md';
 export type ReportVerdict = 'pass' | 'conditional' | 'fail';
 
 export interface AcceptanceReport {
+  /** 正文含带视频源的播放器。旧报告可能尚未识别。 */
+  hasVideo?: boolean;
   classification?: import('../../../src/shared/notification-templates').ReportClassification;
   monitorEvent?: import('../../../src/shared/notification-templates').ReportMonitorEvent;
   reportType?: 'acceptance' | 'code-review';
@@ -973,6 +979,7 @@ function throwApiError(
   parsed: unknown,
   requestId: string | undefined
 ): never {
+  if (res.status >= 500 && !requestId) observeTransportFailure(url);
   const details: string[] = [];
   if (typeof parsed === 'object' && parsed !== null) {
     const body = parsed as Record<string, unknown>;

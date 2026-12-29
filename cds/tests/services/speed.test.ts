@@ -3,12 +3,13 @@ import express from 'express';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import {
-  addStat, bucketOf, curve, defaultStandards, diagnose, emptyStat, judge, normalizePath, okPercent, parsePageReport, quantile, requestTarget, dayStart,
+  addStat, bucketOf, curve, defaultStandards, diagnose, emptyStat, judge, normalizePath, meetsGoal, okPercent, parsePageReport, quantile, requestTarget, dayStart,
   type DayReading, type SpeedOverview,
 } from '../../src/shared/speed.js';
 import { SpeedRecorder } from '../../src/services/speed-recorder.js';
 import { MemorySpeedStore } from '../../src/services/speed-store.js';
 import { SpeedService } from '../../src/services/speed.js';
+import { readMemoryProgress } from '../../src/services/memory-progress.js';
 import { createSpeedRouter } from '../../src/routes/speed.js';
 
 const HOUR = 3_600_000, DAY = 24 * HOUR;
@@ -53,6 +54,20 @@ describe('接口归到哪类标准', () => {
 });
 
 describe('直方图与结论', () => {
+  it('占比显示不会让不足 95% 的项目、类别或某一天跨过目标', () => {
+    expect(okPercent({ ok: 0, slow: 0 })).toBeNull();
+    expect(meetsGoal(okPercent({ ok: 18, slow: 1 })!)).toBe(false);
+    expect(meetsGoal(okPercent({ ok: 19, slow: 1 })!)).toBe(true);
+    for (let total = 1; total <= 1000; total++) {
+      const threshold = Math.ceil(95 * total / 100);
+      for (const ok of [threshold - 1, threshold]) {
+        const shown = okPercent({ ok, slow: total - ok })!;
+        expect(meetsGoal(shown)).toBe(100 * ok >= total * 95);
+        expect(shown === 100).toBe(ok === total);
+      }
+    }
+  });
+
   const stat = (...ms: number[]) => { const s = emptyStat(); for (const v of ms) { s.n++; const b = bucketOf(v); s.h[b] = (s.h[b] ?? 0) + 1; } return s; };
   it('分位数误差不超过一格（约 8%）', () => {
     const values = Array.from({ length: 200 }, (_, i) => 100 + i * 10);
@@ -121,6 +136,16 @@ describe('从转发记录到页面', () => {
     const day = [...store.docs.values()];
     expect(day.map(d => [d.k, d.n, d.kind, d.p, d.bn])).toEqual([['GET /Order/List', 40, 'read', 'imp', 'main'], ['GET /', 5, 'doc', 'imp', 'main']]);
     await recorder.close();
+  });
+
+  it('每个系统、每类标准各有自己的走势，看不到的系统不出现', async () => {
+    const s = setup();
+    s.hit('/Order/List', 1800); s.hit('/', 20, 6, 'imp-main', { response: { headers: { 'content-type': 'text/html' }, bodyBytes: 100 } }); await s.recorder.flush();
+    const o = await s.service.overview([P, { id: 'idle', name: '没人用' }], true);
+    expect(o.systems.map(x => [x.id, x.curve.map(okPercent)])).toEqual([['imp', [50]]]);
+    expect(Object.fromEntries(o.kinds.map(k => [k.kind, k.curve.map(okPercent)]))).toEqual({ read: [0], doc: [100] });
+    expect((await s.service.overview([{ id: 'idle', name: '没人用' }], true)).systems).toEqual([]);
+    await s.recorder.close();
   });
 
   it('变慢 → 给出原因 → 改好 → 曲线回升', async () => {
@@ -222,7 +247,9 @@ describe('从转发记录到页面', () => {
     const s = setup();
     s.hit('/Order/List', 700); await s.recorder.flush();
     const app = express();
-    app.use('/api', createSpeedRouter({ service: s.service, projects: req => req.get('who') ? [P] : [], canEditStandards: req => req.get('who') === 'owner', host: () => 'https://cds.test',
+    app.use('/api', createSpeedRouter({ service: s.service,
+      memory:(ids,host,all,period)=>readMemoryProgress(ids,host,all,()=>[],period),
+      projects: req => req.get('who') ? [P] : [], canEditStandards: req => req.get('who') === 'owner', host: () => 'https://cds.test',
       access: (req, id) => ({ read: req.get('who') && id === 'imp' ? P : null, write: req.get('who') !== 'agent' }) }));
     const server = createServer(app); await new Promise<void>(r => server.listen(0, '127.0.0.1', r));
     const call = (path: string, who: string, body?: unknown) => fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/api${path}`,
@@ -231,6 +258,15 @@ describe('从转发记录到页面', () => {
       expect(((await (await call('/speed', 'agent')).json()) as SpeedOverview).items).toHaveLength(1);
       expect(((await (await call('/speed', '')).json()) as SpeedOverview).items).toHaveLength(0);
       expect((await call('/speed?project=other', 'agent')).status).toBe(404);
+      for (const path of ['/speed/memory?period=all','/speed/memory?project=imp&project=other']) {
+        expect((await call(path,'owner')).status).toBe(400);
+      }
+      expect((await call('/speed/memory?project=other','agent')).status).toBe(404);
+      expect((await call('/speed/memory','')).status).toBe(404);
+      const memory = await call('/speed/memory?project=imp&period=now','member');
+      expect(memory.headers.get('Cache-Control')).toContain('no-store');
+      expect((await memory.json()).current).not.toHaveProperty('budget');
+      expect((await (await call('/speed/memory?project=imp','owner')).json()).current).toHaveProperty('budget');
       expect((await call('/projects/other/speed/report', 'agent')).status).toBe(404);
       expect(await (await call('/projects/imp/speed/report', 'agent')).text()).toContain('/Order/List');
       expect((await call('/projects/imp/speed/kind', 'agent', { key: 'GET /Order/List', kind: 'heavy' })).status).toBe(403);

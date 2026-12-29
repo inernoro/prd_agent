@@ -67,7 +67,7 @@ describe('peer migration process lifecycle', () => {
       const response = await fetch(`http://127.0.0.1:${port}${route}`, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
       expect(response.status).toBe(409); expect(response.headers.get('content-type')).toContain('application/json');
       const result = await response.json() as { code: string; error: string };
-      expect(result.code).toBe('migration_peer_push_requires_target_pull'); expect(result.error).toContain('目标系统所有者发起拉取');
+      expect(result.code).toBe('migration_peer_push_requires_target_pull'); expect(result.error).toContain('目标系统管理员发起拉取');
     }
     expect(stateService.getDataMigration('legacy-push')?.status).toBe('pending');
     expect(stateService.getDataMigration('legacy-push')?.startedAt).toBeUndefined();

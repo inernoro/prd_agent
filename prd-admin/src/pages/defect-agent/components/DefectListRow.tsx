@@ -203,7 +203,7 @@ export function DefectListRow({ defect, isRead }: DefectListRowProps) {
           {imageAttachments.slice(0, 2).map((att, idx) => (
             <div
               key={att.id}
-              className="w-6 h-6 rounded overflow-hidden flex-shrink-0 cursor-pointer transition-all hover:ring-2 hover:ring-primary-500/50 hover:scale-110"
+              className="w-6 h-6 rounded overflow-hidden flex-shrink-0 cursor-pointer transition-all surface-thumb-hover"
               style={{ background: 'rgba(128,128,128,0.1)', border: '1px solid rgba(128,128,128,0.15)' }}
               onClick={(e) => { e.stopPropagation(); setPreviewIndex(idx); setPreviewOpen(true); }}
               title="点击预览图片"

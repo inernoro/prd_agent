@@ -255,7 +255,7 @@ export function createTicketSsoConfigRouter(deps: {
     if (!deps.canWriteConfig(req)) {
       res.status(403).json({
         error: 'human_owner_required',
-        message: 'SSO 属于系统级登录配置，只允许已验证的系统所有者读取。',
+        message: 'SSO 属于系统级登录配置，只允许已验证的系统管理员读取。',
       });
       return;
     }
@@ -272,7 +272,7 @@ export function createTicketSsoConfigRouter(deps: {
     if (!deps.canWriteConfig(req)) {
       res.status(403).json({
         error: 'human_owner_required',
-        message: 'SSO 属于系统级登录配置，只允许已验证的系统所有者修改。',
+        message: 'SSO 属于系统级登录配置，只允许已验证的系统管理员修改。',
       });
       return;
     }

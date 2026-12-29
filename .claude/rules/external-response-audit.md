@@ -1,3 +1,13 @@
+---
+paths:
+  - "prd-api/src/**/*{Webhook,Sso,LlmRequestLog,ExternalAuthorization}*.cs"
+  - "cds/src/{routes,services}/*-sso.ts"
+  - "llmgw/serving/GatewayHttpEndpoints.cs"
+  - "llmgw/console-api/UpstreamProxyService.cs"
+  - "llmgw/console-api/KeyLoop/UpstreamEvidenceRedactor.cs"
+  - "doc/design.platform.external-authorization.md"
+---
+
 # 第三方服务器响应审计原则
 
 **一句话**：第三方返回必须先形成可查询的脱敏审计证据，再转换为本系统结果；只记状态码或笼统错误不能算可追溯。

@@ -12,6 +12,9 @@ public class ApiRequestLog
 
     public string RequestId { get; set; } = string.Empty;
 
+    /// <summary>手机号为空时申领应急密码登录的关联请求，防止同一回执重复使用。</summary>
+    public string? EmergencyLoginRequestId { get; set; }
+
     public DateTime StartedAt { get; set; }
     public DateTime? EndedAt { get; set; }
     public long? DurationMs { get; set; }

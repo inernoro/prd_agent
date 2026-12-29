@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { projectDestination, projectDestinations } from '../../web/src/lib/projectNavigation';
-import { barScale, nameOf } from '../../web/src/pages/perf/speed-view';
+import { laneLayout, laneX, nameOf, overBar, overText, splitPath } from '../../web/src/pages/perf/speed-view';
 import { resolveFixture } from '../../scripts/fixtures/mobile-layout-fixtures.mjs';
 
 const CDS = path.join(path.dirname(fileURLToPath(import.meta.url)), '../..');
@@ -22,7 +22,7 @@ describe('持续优化入口', () => {
     const app = read('web/src/App.tsx');
     expect(app).toMatch(/<Route path="\/perf" element=\{<PerfPage \/>\} \/>/);
     expect(app).toMatch(/<Route path="\/improvements" element=\{<ImprovementsMovedRoute \/>\} \/>/);
-    expect(read('web/src/components/layout/MonitorViewNav.tsx')).toContain('<Link to="/perf">持续优化</Link>');
+    expect(read('web/src/components/layout/MonitorViewNav.tsx')).not.toContain('持续优化');
   });
 
   it('线上真的把存储交给了页面：少了这一行，页面永远显示没在记录', () => {
@@ -43,18 +43,63 @@ describe('持续优化入口', () => {
 });
 
 describe('列表画法', () => {
-  const item = (p75: number, std: number) => ({ std, now: { n: 9, p50: p75, p75, p95: p75 } });
-  it('同组标准线在同一位置，刚过线的条一定越过标准线，极端值封顶', () => {
-    const s = barScale([item(900, 500), item(60_000, 500)]);
-    expect(s.standard).toBe(20);
-    expect(s.width(1.05)).toBeGreaterThan(s.standard);
-    expect(s.width(120)).toBe(100);
-    const ok = barScale([item(100, 500)]);
-    expect(ok.width(0.2)).toBeLessThan(ok.standard);
+  it('超过 100 个同值和超出横轴上限的样本仍能分辨，后面的点会复用空闲行', () => {
+    for (const [width, size] of [[320, 8], [950, 11]]) {
+      const ratios = Array.from({ length: 160 }, (_, i) => i % 2 ? 8 + i : 8);
+      const { dots, height } = laneLayout([...ratios, ...ratios.map(() => 0.4)], width, size);
+      expect(new Set(dots.map(p => p.x + ',' + p.y)).size).toBe(320);
+      expect(dots[0].x).toBe(width - size);
+      expect(dots[160].y).toBe(0);
+      expect(height).toBeLessThan(165 * size);
+      const ys = dots.slice(0, 160).map(p => p.y).sort((a, b) => a - b);
+      expect(ys.slice(1).every((y, i) => y - ys[i] >= size)).toBe(true);
+    }
+  });
+
+  it('慢接口的条从标准线出发：越慢越长，刚过线也看得见，极端值封顶，刻度落在条的同一把尺上', () => {
+    const { width, ticks } = overBar([1.05, 1.4, 6.5, 120]);
+    expect(width(1.0001)).toBeGreaterThan(1);
+    expect(width(1.4)).toBeGreaterThan(width(1.05));
+    expect(width(120)).toBe(100);
+    expect(ticks.map(t => t.name)).toEqual(['2 倍', '5 倍']);
+    expect(ticks[0].at).toBeCloseTo(width(2));
+    expect(overBar([1.2]).ticks).toEqual([]);
+    expect(overText(1.386)).toBe('超 39%');
+    expect(overText(1.001)).toBe('超 1%');
+    expect(overText(6.54)).toBe('标准的 6.5 倍');
+  });
+  it('路径只淡化公共前缀，两段拼回来还是原路径', () => {
+    expect(splitPath('/health-api/api/acceptance_orders/:id')).toEqual(['/health-api/api/', 'acceptance_orders/:id']);
+    expect(splitPath('/vendor/api/portal/tasks')).toEqual(['/vendor/api/', 'portal/tasks']);
+    expect(splitPath('/login')).toEqual(['', '/login']);
+    for (const p of ['/', '/a/api', '/a/b/api', '/a/b/:id', '/api/v1/api/v2', '/a/b/']) expect(splitPath(p).join('')).toBe(p);
   });
   it('GET 不写方法，页面写「打开页面」', () => {
     expect(nameOf('GET /a/:id')).toEqual({ path: '/a/:id', tag: '' });
     expect(nameOf('PAGE /login')).toEqual({ path: '/login', tag: '打开页面' });
     expect(nameOf('POST /a').tag).toBe('POST');
+  });
+  it('密集与稀疏区间交替时，半行与同行分别到期，仍和原始接口一一对应', () => {
+    const ratios = Array.from({ length: 260 }, (_, i) => 0.01 * (1.023 ** ((i * 157) % 260)));
+    for (const [width, size] of [[300, 8], [740, 11]]) {
+      const { dots } = laneLayout(ratios, width, size);
+      dots.forEach(({ x, y }, i) => {
+        expect(x).toBeCloseTo(laneX(ratios[i]) * width);
+        expect(dots.slice(i + 1).every(p => Math.hypot(p.x - x, p.y - y) >= size - 1e-8)).toBe(true);
+      });
+    }
+  });
+  it('泳道里过标准的点一定画在标准线右边，点与点不重叠，也不出界', () => {
+    for (const width of [320, 1050]) {
+      const ratios = [...Array.from({ length: 90 }, () => 0.3), 0.0001, 0.99, 1.05, 1.3, 400];
+      const { dots, height } = laneLayout(ratios, width, 8);
+      const line = laneX(1) * width;
+      ratios.forEach((r, i) => { if (r > 1) expect(dots[i].x).toBeGreaterThan(line); else expect(dots[i].x).toBeLessThan(line); });
+      for (const [i, a] of dots.entries()) {
+        expect(a.x).toBeGreaterThanOrEqual(8); expect(a.x).toBeLessThanOrEqual(width - 8);
+        expect(Math.abs(a.y) + 4).toBeLessThanOrEqual(height / 2);
+        for (const b of dots.slice(i + 1)) expect(Math.hypot(a.x - b.x, a.y - b.y)).toBeGreaterThan(7.99);
+      }
+    }
   });
 });

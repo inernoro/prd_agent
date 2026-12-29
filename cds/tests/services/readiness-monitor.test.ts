@@ -159,6 +159,42 @@ describe('真实回环阶段观测', () => {
     }
   });
 
+  it('超时窗口只统计本面板的接入增量，完成后不带到下次检查', async () => {
+    const tracker = new RouteProbeTiming();
+    let observed!: () => void;
+    const started = new Promise<void>(resolve => { observed = resolve; });
+    const server = http.createServer((req, res) => {
+      tracker.observe(req, res);
+      if (req.url === '/cds-settings') { observed(); return; }
+      res.writeHead(200).end('private-canary');
+    });
+    server.on('connection', socket => tracker.accepted(socket));
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+    try {
+      const address = server.address();
+      if (!address || typeof address === 'string') throw new Error('missing fixture port');
+      const probe = (path: typeof expectedSpaPaths[number]) => probeRouteHttp(address.port, path, tracker);
+      const slow = probe('/cds-settings');
+      await started;
+      const first = await probe('/project-list');
+      expect(first.ok).toBe(true);
+      expect(first.stages).toMatchObject({ connections: 1, requests: 1, activeMs: expect.any(Number) });
+      const expired = await slow;
+      expect(expired).toMatchObject({ outcome: 'timeout', ok: false, stages: { connections: 2, requests: 2 } });
+      const monitor = new ReadinessMonitor({ exec: async () => success });
+      monitor.record({ routesHttp: { ok: false } }, await monitor.checkDocker(), false, [expired]);
+      const later = await probe('/branch-list');
+      expect(later.stages).toMatchObject({ connections: 1, requests: 1 });
+      const original = monitor.snapshot().firstDeep!.routes![0];
+      expect(original.stages).toMatchObject({ connections: 2, requests: 2, activeMs: expect.any(Number) });
+      if (original.stages?.turns !== undefined) expect(original.stages.turns).toBeGreaterThan(0);
+      expect(JSON.stringify(original)).not.toMatch(/private-canary|127\.0\.0\.1/);
+    } finally {
+      server.closeAllConnections();
+      await new Promise<void>(resolve => server.close(() => resolve()));
+    }
+  });
+
   it('同路径并发关联独立，区分应用未接入、已接入未写回和完成响应', async () => {
     const tracker = new RouteProbeTiming();
     let visits = 0;

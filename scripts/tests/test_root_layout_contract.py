@@ -51,7 +51,6 @@ ALLOWED_ROOT_DIRECTORIES = {
     ".github",
     "assets",
     "cds",
-    "changelogs",
     "claude-sdk-sidecar",
     "deploy",
     # 独立部署的设计执行服务（每种引擎一个子目录，实现 map-design-executor-v1），见 doc/design.platform.design-runtime.md。
@@ -59,6 +58,8 @@ ALLOWED_ROOT_DIRECTORIES = {
     "doc",
     "e2e",
     "llmgw",
+    # 独立感知进程，消费 MAP 预览摘要并交付给 CDS 自愈队列。
+    "perception",
     "prd-admin",
     "prd-api",
     "scripts",

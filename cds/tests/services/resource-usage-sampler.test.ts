@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { computeResourceSnapshot, ResourceUsageSampler, countReservedContainers, forgetConfirmedStoppedContainers, __setLatestResourceUsageForTests } from '../../src/services/resource-usage-sampler.js';
+import { computeResourceSnapshot, observedBranchMiB, ResourceUsageSampler, countReservedContainers, forgetConfirmedStoppedContainers, __setLatestResourceUsageForTests } from '../../src/services/resource-usage-sampler.js';
 import type { StateService } from '../../src/services/state.js';
 import type { BranchEntry } from '../../src/types.js';
 import type { BuildActivitySummary } from '../../src/services/build-activity-tracker.js';
@@ -22,6 +22,35 @@ const MB = 1024 * 1024;
 afterEach(() => __setLatestResourceUsageForTests(null));
 
 describe('computeResourceSnapshot', () => {
+  it('休眠估算复用同一份采样，不截在前五名，漏项、同名换代、停止和过期均为未知', async () => {
+    const names = Array.from({length:7}, (_, i) => 'svc-' + i);
+    const a = branch('alpha', names.map(containerName => ({ status:'running', containerName })));
+    const ids = names.map((_, i) => String(i + 1).repeat(64));
+    for (const [i, s] of Object.values(a.services).entries()) {
+      s.hostPort = 20001 + i;
+      s.containerId = ids[i];
+    }
+    const rows = new Map(names.map((name,i) => [name,{ id:ids[i].slice(0,12), memUsedBytes:(i+1)*MB, cpuPercent:i }]));
+    const getServiceStats = vi.fn(async () => rows);
+    const sampler = new ResourceUsageSampler({ getAllBranches: () => [a] } as unknown as StateService,
+      { getRunningContainerNames:async () => new Set(names), getServiceStats });
+    const frame = (await sampler.sampleOnce())!;
+    const now = frame.sampledAt;
+    expect(observedBranchMiB(a, now)).toBe(28);
+    expect(observedBranchMiB(a, now + 2 * frame.intervalMs)).toBeNull();
+    expect(observedBranchMiB(a, now - 1)).toBeNull();
+    expect(observedBranchMiB({...a, projectId:'beta'},now)).toBeNull();
+    a.services.svc0.containerId = 'f'.repeat(64);
+    expect(observedBranchMiB(a,now)).toBeNull();
+    a.services.svc0.containerId = ids[0];
+    forgetConfirmedStoppedContainers([names[6]]);
+    expect(observedBranchMiB(a,now)).toBeNull();
+    expect(getServiceStats).toHaveBeenCalledTimes(1);
+    rows.delete(names[0]);
+    const next = await sampler.sampleOnce();
+    expect(observedBranchMiB(a, next!.sampledAt)).toBeNull();
+  });
+
   it('分支额度只计已知驻留身份，不把基础设施与无关宿主容器算入', async () => {
     const branches = [branch('p1', [{ status: 'error', containerName: 'resident' }])];
     branches[0].replicaSets = { db: { members: [{ id: 'r', containerName: 'replica', status: 'error' }] } } as BranchEntry['replicaSets'];

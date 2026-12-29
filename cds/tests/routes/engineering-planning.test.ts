@@ -128,6 +128,130 @@ describe('engineering planning HTTP contracts', () => {
     return response.body.result;
   }
 
+  describe('决策确认链接', () => {
+    const route = '/decision-confirmations';
+    const agent = { actor: 'agent' } as const;
+    const draft = { title: '导出完成后再通知', rationale: '大家不用守着页面等' };
+    async function pending() {
+      const created = await call('/commands', { type: 'proposal.submit', requestId: 'export-confirm', kind: 'decision',
+        source: { type: 'manual', ref: 'export-note' }, draft }, agent);
+      expect(created.status).toBe(201);
+      return { proposalId: created.body.result.id, expectedVersion: created.body.result.version };
+    }
+    async function issue(target: { proposalId: string; expectedVersion: number }) {
+      const link = await call(route, target, agent);
+      expect(link.status).toBe(201);
+      const { ticket, requestId } = link.body;
+      expect(link.body).toMatchObject({ projectId: projectA, ...target, ...draft, status: 'pending' });
+      expect(ticket).toMatch(/^[A-Za-z0-9_-]{43}$/);
+      const proof = { proposalId: target.proposalId, ticket };
+      return { proof, submit: { ...proof, memberId: 'test-owner' },
+        poll: route + '/' + target.proposalId + '?requestId=' + requestId };
+    }
+
+    it('查看不生效，服务恢复后并发点击只写入一条成员确认，原 Agent 可回读', async () => {
+      const target = await pending();
+      const { proof, submit, poll } = await issue(target);
+      await stop();
+      await start();
+      const review = await call(route + '/review', proof);
+      expect(review.body).toMatchObject({ draft, member: { id: 'test-owner' }, status: 'pending' });
+      expect((await call('?view=history')).body.decisions).toEqual([]);
+      expect((await call(poll, undefined, agent)).body.status).toBe('pending');
+      expect((await call(poll, undefined, { actor: 'agent-with-approve' })).status).toBe(404);
+      const clicks = await Promise.all([call(route + '/confirm', submit), call(route + '/confirm', submit)]);
+      expect(clicks.map(x => x.status).sort()).toEqual([200, 409]);
+      const receipt = clicks.find(x => x.status === 200)!.body;
+      expect(receipt).toMatchObject({ ...target, status: 'confirmed', decisionId: expect.any(String) });
+      expect((await call(route + '/confirm', submit)).body.error).toBe('already_confirmed');
+      await stop();
+      await start();
+      now = new Date(now.getTime() + 16 * 60_000);
+      expect((await call(poll, undefined, agent)).body).toEqual(receipt);
+      const board = (await call('')).body;
+      expect(board.proposals[0]).toMatchObject({ version: 2, status: 'accepted', handledBy: { kind: 'human', id: 'test-owner' } });
+      expect(board.decisions).toHaveLength(1);
+      expect((await call('?view=history')).body.decisions).toMatchObject([{ id: receipt.decisionId, status: 'accepted' }]);
+      const output = JSON.stringify([board, review.body, receipt]);
+      expect(output).not.toContain(proof.ticket);
+      expect(output).not.toContain('ticketHash');
+    });
+
+    it('不接受错版本、错项目、猜测票据、身份变更、代理或无权限的成员', async () => {
+      const target = await pending();
+      expect((await call(route, target)).status).toBe(403);
+      expect((await call(route, { ...target, expectedVersion: 2 }, agent)).status).toBe(409);
+      const debt = await call('/commands', submitCommand('debt-confirmation'), agent);
+      expect((await call(route, { ...target, proposalId: debt.body.result.id }, agent)).status).toBe(404);
+      const { proof, submit } = await issue(target);
+      expect((await call(route + '/review', proof, { project: projectB })).status).toBe(404);
+      expect((await call(route + '/review', proof, { actor: 'anonymous' })).status).toBe(404);
+      expect((await call(route + '/review', proof, { actor: 'reader' })).status).toBe(403);
+      expect((await call(route + '/confirm', { ...submit, ticket: 'x'.repeat(43) })).status).toBe(404);
+      expect((await call(route + '/confirm', proof)).status).toBe(400);
+      expect((await call(route + '/confirm', { ...submit, memberId: 'other' })).body.error).toBe('member_changed');
+      expect((await call(route + '/confirm', { ...submit, memberId: 'test-agent-legacy' }, { actor: 'agent-with-approve' })).status).toBe(403);
+      expect((await call('?view=history')).body.decisions).toEqual([]);
+    });
+
+    it('新链接替换旧链接，过期后保留待确认提案', async () => {
+      const target = await pending();
+      const old = await issue(target);
+      const next = await issue(target);
+      expect((await call(old.poll, undefined, agent)).body.error).toBe('replaced');
+      expect((await call(route + '/confirm', old.submit)).status).toBe(404);
+      now = new Date(now.getTime() + 15 * 60_000);
+      expect((await call(next.poll, undefined, agent)).body.status).toBe('expired');
+      expect((await call(route + '/confirm', next.submit)).status).toBe(410);
+      expect((await call('')).body.proposals[0]).toMatchObject({ version: 1, status: 'pending' });
+    });
+
+    it.each(['withdraw', 'reject', 'accept'])('提案提前被 %s，Agent 不误报链接确认成功', async action => {
+      const target = await pending();
+      const { submit, poll } = await issue(target);
+      const result = await call('/commands', { type: 'proposal.' + action, requestId: 'external-' + action,
+        proposalId: target.proposalId, ...(action === 'accept' ? {} : { reason: '已作其他处理' }),
+        ...(action === 'withdraw' ? { expectedVersion: 1 } : {}) }, action === 'withdraw' ? agent : {});
+      expect(result.status).toBe(201);
+      expect((await call(route + '/confirm', submit)).status).toBe(409);
+      expect((await call(poll, undefined, agent)).body.status).toBe(action === 'accept' ? 'handled' : result.body.result.status);
+      expect((await call('?view=history')).body.decisions).toEqual([]);
+    });
+  });
+
+  it('回顾只返回本项目确实采纳过的记录，成员确认后一次可见，草稿和债务不混入', async () => {
+    const draft = { title: '导出完成时发通知', rationale: '不用守在页面前等',
+      provenance: { level: 'original', url: 'https://example.com/notes/1', occurredOn: '2026-01-17' } };
+    const submitted = await call('/commands', { type: 'proposal.submit', requestId: 'recap-draft-new', kind: 'decision',
+      source: { type: 'manual', ref: 'export-notice' }, draft }, { actor: 'agent' });
+    expect(submitted.status).toBe(201);
+    const proposalId = submitted.body.result.id;
+    const confirm = { type: 'proposal.confirm-decision', requestId: 'recap-confirm-new', proposalId, expectedVersion: 1 };
+    const retired = await call('/commands', { type: 'decision.create', requestId: 'recap-unadopted',
+      title: '未确认过的草稿', source: { type: 'manual', ref: 'unadopted' } });
+    expect((await call('/commands', { type: 'decision.change', requestId: 'recap-retire-draft', expectedVersion: 1,
+      decisionId: retired.body.result.id, change: 'deprecated', reason: '停止讨论' })).status).toBe(201);
+    const history = '?view=history';
+    expect((await call(history, undefined, { actor: 'anonymous' })).status).toBe(404);
+    expect((await call(history)).body).toEqual({ projectId: projectA, decisions: [] });
+    for (const actor of ['agent', 'agent-with-approve', 'reader']) {
+      expect((await call('/commands', confirm, { actor })).status).toBe(403);
+    }
+    expect((await call('/commands', { ...confirm, expectedVersion: 3 })).status).toBe(409);
+    const confirmed = await call('/commands', confirm);
+    expect(confirmed.status).toBe(201);
+    expect((await call('/commands', confirm)).status).toBe(200);
+    const id = confirmed.body.result.result.id;
+    expect((await call(history, undefined, { actor: 'reader' })).body).toEqual({ projectId: projectA,
+      decisions: [{ id, title: draft.title, rationale: draft.rationale, status: 'accepted', day: '2026-01-17', dateSource: 'decision' }] });
+    expect((await call(history, undefined, { project: projectB })).body.decisions).toEqual([]);
+    expect((await call('/commands', { type: 'proposal.withdraw', proposalId, requestId: 'recap-after-confirm',
+      expectedVersion: 2, reason: '已经确认' }, { actor: 'agent' })).status).toBe(409);
+    expect((await call('/commands', { type: 'decision.change', requestId: 'recap-retire-accepted', expectedVersion: 1,
+      decisionId: id, change: 'deprecated', reason: '流程已变更' })).status).toBe(201);
+    expect((await call(history)).body.decisions).toMatchObject([{ id, status: 'deprecated' }]);
+  });
+
   it('finds decisions by everyday language and applicable objects within the authorized project', async () => {
     const historical = {
       title: '隔离子实例的登录凭据',

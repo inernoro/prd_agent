@@ -145,6 +145,186 @@ def test_sqlserver_database_approval_and_owner_recovery(site):
         ("GET", BASE + "/mine?limit=2", {}), ("GET", BASE + "/requests/req-1", {})]
 
 
+def preview_site(site, *, peer=None, available=True, second_redis=False):
+    def config(branch, env):
+        return {"branchId": branch, "projectId": "p", "profiles": [{
+            "profileId": "api", "prebuilt": True, "isExtra": False,
+            "dockerImage": "test/api:sha-" + "a" * 40,
+            "envProvenance": [{"key": k, "value": v} for k, v in env.items()],
+        }]}
+
+    def service(name, port):
+        return {"id": name, "projectId": "p", "scope": "project", "status": "running",
+                "containerName": "container-" + name, "containerPort": port, "dockerImage": name + ":7",
+                "env": {"DB_PASSWORD": PRIVATE}}
+
+    env = {"CDS_SQL_RESOURCE": "infra:sql", "DatabaseMigration__TargetDatabase": "trial",
+           "DatabaseMigration__Enabled": "false", "DatabaseMigration__SeedEnabled": "false",
+           "apollo__MetaServer": f"http://container-config:8080/?hidden={PRIVATE}",
+           "CDS_PROJECT_ID": "p", "CDS_BRANCH": "b", "DatabaseMigration__Server": "sql,1433",
+           "ASPNETCORE_ENVIRONMENT": "CdsPreview", "DOTNET_ENVIRONMENT": "CdsPreview", "current_env": "cds"}
+    redis = service("redis", 6379)
+    services = [service("sql", 1433), service("config", 8080), redis]
+    if second_redis:
+        services.append({**redis, "id": "redis2", "containerName": "another"})
+    branches = [{"projectId": "p", "id": "b", "branch": "feature/test"},
+                {"projectId": "p", "id": "old", "status": "idle"}]
+    fields = ["projectId", "branchId", "profileId", "resourceId", "configResourceId", "redisResourceId",
+              "database", "mode", "login", "ownerProperty", "readTables"]
+    site.replies.extend([(200, {"branches": branches}), (200, config("b", env)),
+                         (200, {"services": services}), (200, config("old", peer or {})),
+                         (200, {"ok": True, "ops": [{**DB, "id": "database.sqlserver-preview",
+                                                     "requiredArgs": fields, "requestable": available}]})])
+
+
+def upgrade_site(site, *, history=None, tables=None, phase="initialized", capabilities=True):
+    preview_site(site)
+    del site.replies[2:]
+    target = {"projectId": "p", "branchId": "b", "profileId": "api", "database": "trial", "resourceId": "infra:sql"}
+    site.replies.append((200, {**target, "tables": tables or {"dbo.Activity": ["Id"]},
+                               "history": history or ["20261224065337_Initial"], "readTables": ["dbo.Activity"],
+                               "authorizedTables": ["dbo.Activity"], "commitSha": "a" * 40,
+                               "status": phase, "private": PRIVATE}))
+    if capabilities:
+        fields = list(target) + ["commitSha", "history", "tables", "readTables"]
+        site.replies.append((200, {"ok": True, "ops": [{**DB, "id": "database.sqlserver-upgrade", "requiredArgs": fields}]}))
+
+
+def test_upgrade_plan_only_inspects_approved_metadata(site):
+    upgrade_site(site, capabilities=False)
+    result = site.run(0, "db", "upgrade-plan", "--branch", "b")
+    assert result["tableCount"] == result["columnCount"] == 1
+    assert result["history"] == ["20261224065337_Initial"]
+    assert site.calls[-1][1] == "/api/branches/b/resources/infra%3Asql/data/sqlserver-schema?profile=api&database=trial"
+    assert all(method == "GET" for method, *_ in site.calls)
+
+
+def test_upgrade_schema_error_and_backup_are_sanitized(site):
+    upgrade_site(site, phase="verify", capabilities=False)
+    site.replies[-1][1]["upgrade"] = {"expires": 12345, "commitSha": "a"*40, "backupId": "b"*32, "extra": PRIVATE}
+    result = site.run(0, "db", "upgrade-plan", "--branch", "b")
+    assert result["upgrade"] == {"expires": 12345, "commitSha": "a"*40, "backupId": "b"*32}
+
+
+def test_upgrade_binding_problem_is_actionable(site):
+    upgrade_site(site, capabilities=False)
+    site.replies[-1] = (409, {"code": "sqlserver_upgrade_binding", "error": PRIVATE})
+    result = site.run(2, "db", "upgrade-plan", "--branch", "b")
+    assert result["code"] == "sqlserver_upgrade_binding"
+
+
+@pytest.mark.parametrize("submit", [False, True])
+def test_upgrade_uses_committed_baselines_and_submits_only_when_requested(site, monkeypatch, submit):
+    upgrade_site(site)
+    names = ["20261224065337_Initial", "20261228085654_Expand"]
+    def git(cmd, **kw):
+        if "rev-parse" in cmd:
+            return str(site.file.parent)
+        assert cmd[-1].startswith("a" * 40 + ":")
+        if "ls-tree" in cmd:
+            return "\n".join(n + ext for n in names for ext in (".cs", ".Designer.cs"))
+        assert cmd[-1].endswith(":Baseline.json")
+        return json.dumps({"Schema": "dbo", "Tables": [
+            {"Name": t, "Columns": [{"Name": "Id"}]} for t in ("Activity", "Prize")]})
+    monkeypatch.setattr(cdscli.subprocess, "check_output", git)
+    if submit:
+        site.replies.append((200, {"receipt": receipt("completed", opId="database.sqlserver-upgrade",
+                                                       verification={"kind": "sqlserver_upgrade", "prepared": True})}))
+    result = site.run(0, "db", "upgrade-plan", "--branch", "b", "--migrations", "Migrations", "--baseline", "Baseline.json",
+                      "--read-table", "dbo.Prize", *(["--submit"] if submit else []))
+    posts = [body for method, _, body in site.calls if method == "POST"]
+    if not submit:
+        assert result["pending"] == names[1:] and not posts
+        assert result["targetColumns"] == 2
+        return
+    assert result["status"] == "completed" and "尚未迁移" in result["message"]
+    assert len(posts) == 1 and posts[0]["opId"] == "database.sqlserver-upgrade"
+    assert posts[0]["args"]["readTables"] == ["dbo.Activity", "dbo.Prize"]
+    assert posts[0]["args"]["history"] == names
+
+
+@pytest.mark.parametrize("phase,history,code", [("upgraded", ["Initial", "Next"], None),
+                                                ("initialized", ["Other"], "sqlserver_upgrade_drift"),
+                                                ("verify", ["Initial"], "sqlserver_upgrade_active")])
+def test_upgrade_repeat_or_conflict_never_submits(site, monkeypatch, phase, history, code):
+    upgrade_site(site, phase=phase, history=history, capabilities=False)
+    monkeypatch.setattr(cdscli, "_upgrade_baseline", lambda *_: (["Initial", "Next"], {"dbo.Activity": ["Id"]}))
+    result = site.run(2 if code else 0, "db", "upgrade-plan", "--branch", "b", "--migrations", "M",
+                      "--baseline", "B", "--submit")
+    assert result["code"] == code if code else result["pending"] == []
+    assert all(method == "GET" for method, *_ in site.calls)
+
+
+def test_preview_plan_discovers_from_current_branch_without_files_or_approval(site, monkeypatch):
+    monkeypatch.setattr(cdscli.subprocess, "check_output", lambda *a, **kw: "feature/test\n")
+    preview_site(site)
+    result = site.run(0, "db", "preview-plan")
+    assert result["status"] == "draft" and result["requestable"] is True
+    assert result["args"] == {"projectId": "p", "branchId": "b", "profileId": "api", "database": "trial",
+                              "resourceId": "infra:sql", "configResourceId": "infra:config", "redisResourceId": "infra:redis"}
+    assert set(result["unresolved"]) == {"mode", "login", "ownerProperty", "readTables"}
+    assert [path for _, path, _ in site.calls] == [
+        "/api/branches?project=p", "/api/branches/b/effective-config", "/api/infra?project=p",
+        "/api/branches/old/effective-config", BASE + "/capabilities"]
+    assert all(method == "GET" for method, *_ in site.calls)
+
+
+@pytest.mark.parametrize("peer", [{"APOLLO:MetaServer": "http://config:8080"},
+                                  {"CDS_SQL_RESOURCE": "infra:sql", "DatabaseMigration__TargetDatabase": "TRIAL"}])
+def test_preview_plan_reports_idle_peer_without_requesting_more_access(site, peer):
+    preview_site(site, peer=peer, available=False)
+    result = site.run(2, "db", "preview-plan", "--branch", "b")
+    assert result["code"] == "sqlserver_preview_shared" and "old" in result["message"]
+    assert all(method == "GET" and not path.startswith(BASE) for method, path, _ in site.calls)
+
+
+def test_preview_plan_human_shows_impact_without_a_permission_prompt_or_form(site):
+    preview_site(site, available=False)
+    summary = site.run(0, "--human", "db", "preview-plan", "--branch", "b")
+    assert "trial" in summary and "未提交申请" in summary
+    assert not any(key in summary for key in ("requestable", "readTables", "configResourceId", "授权", "同意"))
+    assert all(method == "GET" for method, *_ in site.calls)
+
+
+def test_preview_plan_does_not_guess_redis_or_request_access(site):
+    preview_site(site, available=False, second_redis=True)
+    result = site.run(0, "db", "preview-plan", "--branch", "b")
+    assert result["requestable"] is False and "redisResourceId" in result["unresolved"]
+    assert "redisResourceId" not in result["args"]
+    assert all(method == "GET" for method, *_ in site.calls)
+
+
+def test_preview_plan_rejects_mismatched_scope_and_incomplete_inspection(site):
+    preview_site(site)
+    assert site.run(2, "db", "preview-plan", "--project", "other", "--branch", "b")["code"] == "project_mismatch"
+    assert not site.calls
+    site.replies[3][1]["projectId"] = "other"
+    assert site.run(2, "db", "preview-plan", "--branch", "b")["code"] == "project_mismatch"
+    assert all(method == "GET" for method, *_ in site.calls)
+
+
+@pytest.mark.parametrize("status,code", [(403, "check_access"), (503, "check_unavailable")])
+def test_preview_plan_read_failure_is_not_a_pending_request(site, status, code):
+    preview_site(site)
+    site.replies[3] = status, {"message": PRIVATE}
+    result = site.run(2, "db", "preview-plan", "--branch", "b")
+    assert result["code"] == code and "未提交申请" in result["message"]
+    assert all(method == "GET" for method, *_ in site.calls)
+
+
+def test_preview_plan_never_picks_the_first_profile_or_a_conflicting_apollo_alias(site):
+    preview_site(site)
+    profiles = site.replies[1][1]["profiles"]
+    profiles.append({**profiles[0], "profileId": "worker"})
+    assert "多个服务" in site.run(2, "db", "preview-plan", "--branch", "b")["message"]
+    assert len(site.calls) == 2
+    site.replies.clear()
+    preview_site(site)
+    site.replies[1][1]["profiles"][0]["envProvenance"].append({"key": "apollo:MetaServer", "value": "http://other"})
+    assert "Apollo" in site.run(2, "db", "preview-plan", "--branch", "b", "--profile", "api")["message"]
+    assert all(method == "GET" for method, *_ in site.calls)
+
+
 def test_sqlserver_preview_requires_preparation_proof(site):
     op = "database.sqlserver-preview"
     proof = {"kind": "sqlserver_preview", "prepared": True}
@@ -159,6 +339,35 @@ def test_sqlserver_preview_requires_preparation_proof(site):
     assert site.run(3, "operator", "status", "req-1")["status"] == "unknown"
     assert site.run(1, "db", "status", "req-1")["code"] == "sqlserver_preview_shared"
     assert "主控本机" in site.run(1, "db", "status", "req-1")["message"]
+
+
+def test_shell_stderr_requires_verification_without_replay(site):
+    proof = dict(kind="process_exit", exitCode=0, stderrPresent=True)
+    warning = receipt("completed", opId="shell.run", verification={**proof, "stderr": PRIVATE})
+    legacy = receipt("completed", opId="shell.run", result={"details": {"exitCode": 0, "stderr": PRIVATE}})
+    old = receipt("completed", opId="shell.run", verification=dict(kind="process_exit", exitCode=0))
+    for payload in [{"request": legacy}, {"request": legacy, "receipt": old}, {"receipt": warning}]:
+        site.replies.append((200, payload))
+        data = site.run(0, "operator", "wait", "req-1")
+        assert data["verification"] == proof
+        assert data["nextAction"] == "verify_result" and "标准错误" in data["message"]
+        assert data["status"] == data["code"] == "completed" and not data["retryable"]
+    site.replies.append((200, {"ok": True, "receipts": [warning, {**old, "id": "req-2"}]}))
+    a, b = site.run(0, "operator", "mine")["receipts"]
+    assert a["nextAction"] == "verify_result" and a["verification"] == proof
+    assert b["nextAction"] == "done" and "stderrPresent" not in b["verification"]
+    assert [r[0] for r in site.calls] == ["GET"] * 4
+
+
+def test_shell_missing_or_bad_evidence_does_not_confirm_execution(site):
+    valid = dict(kind="process_exit", exitCode=0)
+    for extra in [{}, {"verification": {**valid, "stderrPresent": PRIVATE}},
+                  {"verification": {**valid, "stderrPresent": 1}}, {"verification": None}]:
+        site.replies.append((200, {"receipt": receipt("completed", opId="shell.run", **extra)}))
+        data = site.run(3, "operator", "status", "req-1")
+        assert data["nextAction"] == "verify_result" and data["status"] == "unknown"
+        assert not data["retryable"] and "verification" not in data
+    assert [r[0] for r in site.calls] == ["GET"] * 4
 
 
 def test_legacy_exit_code_ambiguous_receipt_and_old_site(site):

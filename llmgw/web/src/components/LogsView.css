@@ -35,8 +35,18 @@
 .lg-logs-title-line { display: flex; align-items: baseline; gap: 12px; }
 .lg-logs-title-line > span { color: var(--text-secondary); font-size: var(--fs-secondary); }
 @media (max-width: 767px) {
-  .lg-logs-view .lg-log-page-actions { grid-template-areas: 'filter range refresh'; grid-template-columns: 44px minmax(0, 1fr) 44px; }
+  .lg-logs-view .lg-log-page-actions { grid-template-areas: 'filter range refresh'; grid-template-columns: 44px minmax(0, 1fr) 44px; gap: 6px; }
   .lg-logs-view .lg-log-page-actions > button { justify-self: end; }
+  .lg-logs-view .lg-logs-heading { gap: 4px; }
+  .lg-logs-view .lg-log-summary-strip {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+    padding: 8px 12px;
+    gap: 0;
+  }
+  .lg-logs-view .lg-log-summary-strip::-webkit-scrollbar { display: none; }
+  .lg-logs-view .lg-log-summary-strip > span + span { margin-left: 12px; padding-left: 12px; }
 }
 
 /* Empty results carry guidance, not a viewport-sized placeholder. */
@@ -246,11 +256,17 @@
 }
 .lg-log-summary-strip button.lg-log-trend-toggle,
 .lg-log-summary-strip > button {
+  position: static;
+  top: auto;
+  right: auto;
+  width: auto;
+  height: auto;
   display: inline-flex;
   align-items: center;
   gap: 5px;
   color: var(--text-secondary);
   font: inherit;
+  white-space: nowrap;
   padding: 4px;
   border: none;
   background: transparent;

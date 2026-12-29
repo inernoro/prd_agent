@@ -17,9 +17,10 @@ export type LoginResponse = {
   sessionKey: string;
   /** 是否需要重置密码（首次登录时为 true） */
   mustResetPassword?: boolean;
+  emergencyPasswordRemaining?: number | null;
 };
 
-export type LoginContract = (username: string, password: string) => Promise<ApiResponse<LoginResponse>>;
+export type LoginContract = (username: string, password: string, emergencyPassword?: boolean) => Promise<ApiResponse<LoginResponse>>;
 
 export type SsoLoginOption = {
   provider: 'miduo-planet' | string;
@@ -32,6 +33,8 @@ export type SsoLoginOption = {
 export type SsoOptionsResponse = {
   items: SsoLoginOption[];
   passwordLoginDisabled: boolean;
+  passkeyEnabled?: boolean;
+  googleEnabled?: boolean;
   cdsEnabled?: boolean;
   cdsProjectStatusUrl?: string | null;
   cdsPreviewBindingCheck?: boolean;

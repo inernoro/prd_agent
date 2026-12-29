@@ -18,6 +18,21 @@ export type AskRole = 'user' | 'assistant';
 
 export type ReadingSkill = { kind: 'market' | 'quick' | 'toolbox'; id: string; label: string };
 
+/** 选中只形成草稿。只有明确提交时才会使用这个判据。 */
+export function hasQuestion(text: string, skill?: ReadingSkill) {
+  return !!(text.trim() || skill?.id);
+}
+
+/** 只有原问题、原技能完全一致时，才可重发刚刚主动停止的那一轮。 */
+export function matchesQuestion(original: AskMessage | undefined, text: string, skill?: ReadingSkill) {
+  return original?.role === 'user' && original.content === text.trim()
+    && original.skill?.kind === skill?.kind && original.skill?.id === skill?.id;
+}
+
+export function questionText(text: string, skill?: ReadingSkill) {
+  return skill ? [`@${skill.label}`, text.trim()].filter(Boolean).join('\n') : text.trim();
+}
+
 export interface AskMessage {
   followUps?: string[];
   skill?: ReadingSkill;
@@ -26,6 +41,8 @@ export interface AskMessage {
   content: string;
   /** 仅 assistant：这条是不是还在流式输出中 */
   streaming?: boolean;
+  /** 读者主动停止，保留片段，但不作为完整回答引用。 */
+  stopped?: boolean;
   thinking?: string;
   retryable?: boolean;
   messageId?: string;

@@ -173,6 +173,9 @@ public sealed class DocumentStorePublisherController : ControllerBase
         var parentId = parentResult.Parent?.Id;
 
         var existing = matches.SingleOrDefault();
+        if (User.HasClaim(Authentication.ApiKeyAuthenticationHandler.BlockDestructiveClaim, "1")
+            && await DocumentStoreOpenApiController.IsExternallyAccessibleAsync(_db, store, existing?.Id, matchAnyEntryShare: false, ct))
+            return DocumentStoreOpenApiController.BlockDestructiveKnowledgeBaseResponse();
         var kind = request.Kind.Trim().ToLowerInvariant();
         var isFolder = kind == "folder";
         var targetContent = isFolder ? string.Empty : request.Content ?? string.Empty;
@@ -264,6 +267,9 @@ public sealed class DocumentStorePublisherController : ControllerBase
         [FromQuery] string expectedMetadataSha256,
         CancellationToken ct)
     {
+        if (User.HasClaim(Authentication.ApiKeyAuthenticationHandler.BlockDestructiveClaim, "1"))
+            return DocumentStoreOpenApiController.BlockDestructiveKnowledgeBaseResponse();
+
         if (!DocumentStorePublisherPolicy.IsSafeToken(publisher)
             || !DocumentStorePublisherPolicy.IsSafeToken(sourceId)
             || !DocumentStorePublisherPolicy.IsSafeToken(runId)
@@ -351,6 +357,9 @@ public sealed class DocumentStorePublisherController : ControllerBase
 
         var store = await LoadOwnedGenericStoreAsync(storeId, ct);
         if (store == null) return NotFoundResult();
+        if (User.HasClaim(Authentication.ApiKeyAuthenticationHandler.BlockDestructiveClaim, "1")
+            && await DocumentStoreOpenApiController.IsExternallyAccessibleAsync(_db, store, null, matchAnyEntryShare: false, ct))
+            return DocumentStoreOpenApiController.BlockDestructiveKnowledgeBaseResponse();
         if (store.UpdatedAt != request.ExpectedStoreUpdatedAt)
             return ConflictResult("知识库配置已变化，expectedStoreUpdatedAt 不匹配");
 

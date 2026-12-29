@@ -102,10 +102,14 @@ describe('human project access UI wiring', () => {
     const page = read('pages/CdsSettingsPage.tsx');
     expect(page).toContain('canManageSystemSettings(viewerStatus)');
   });
-  it('lets account administrators reach account settings without enabling system settings', () => {
-    expect(settingsTabForViewer('users', false, true)).toBe('users');
-    expect(settingsTabForViewer('auth', false, true)).toBe('auth');
-    expect(settingsTabForViewer('maintenance', false, true)).toBe('users');
+  it('uses the same verified site capability for existing administrators and bootstrap accounts', () => {
+    for (const role of ['owner', 'admin'] as const) {
+      const status = { enabled: true, user: { isSystemOwner: true, role } };
+      expect(canManageSystemSettings(status)).toBe(true);
+      for (const tab of ['auth', 'users', 'maintenance'] as const) {
+        expect(settingsTabForViewer(tab, canManageSystemSettings(status))).toBe(tab);
+      }
+    }
     expect(settingsTabForViewer('my-account', false)).toBe('my-account');
     expect(canManageSystemSettings({
       enabled: true,
@@ -125,7 +129,7 @@ describe('human project access UI wiring', () => {
     expect(branches).toContain('const canManageConsole = useCanManageConsole();');
     expect(branches).toContain('if (canManageConsole) void apiRequest<{ services: InfraServiceSummary[] }>(infraUrl,');
     expect(drawer).toContain('showingDeployments && canManageConsole ? `/api/deployment-versions?');
-    expect(drawer).toContain('不可变部署版本仅系统所有者可用');
+    expect(drawer).toContain('不可变部署版本仅系统管理员可用');
   });
   it('opens the global activity stream only after the owner capability is confirmed', () => {
     const branches = read('pages/BranchListPage.tsx');
@@ -156,7 +160,7 @@ describe('human project access UI wiring', () => {
     const drawer = read('components/BranchDetailDrawer.tsx');
     expect(drawer.match(/<ReplicaSetPanel\b/g)).toHaveLength(1);
     expect(drawer).toMatch(/\{canManageConsole \? \(\s*<Suspense fallback=\{<ContentLoading [^>]+\/>\}>\s*<ReplicaSetPanel\b/);
-    expect(drawer).toMatch(/<\/Suspense>\s*\) : <section [^>]+>\s*副本管理仅系统所有者可用/);
+    expect(drawer).toMatch(/<\/Suspense>\s*\) : <section [^>]+>\s*副本管理仅系统管理员可用/);
     expect(drawer).toContain('onQuickReplica={canManageConsole ? quickAddReplicas : undefined}');
     expect(drawer).toContain('onDbGuard={canManageConsole ? startDbGuard : undefined}');
     const settings = drawer.slice(drawer.indexOf('function SettingsPanel('));
@@ -201,6 +205,17 @@ describe('human project access UI wiring', () => {
     expect(owner.match(/<select[^>]*disabled=""/g)).toBeNull();
     expect(owner).toContain('恢复继承');
     expect(owner).toContain('href="/settings/project');
+    props.branch!.deployRuntime={kind:'inactive', label:'未运行', title:'已锁定', githubExpressLocked:true};
+    for (const canManage of [true,false]) {
+      const locked = render(canManage);
+      expect(locked).toContain('GitHub 极速版 · 已锁定');
+      expect(locked).toContain('未运行');
+      expect(locked).not.toContain('热加载 / 源码');
+      expect(locked).not.toContain('验收发布模式');
+      expect(locked.match(/<select\b/g)).toHaveLength(1);
+      expect(locked).toContain('value="per-branch"');
+      expect(!!locked.match(/<select[^>]*disabled=""/)).toBe(!canManage);
+    }
   });
   it.each(['multi', 'simple', 'port'] as const)('keeps owner previews and limits member controls to supported %s mode', mode => {
     expect(canUseConsolePreview(mode, true)).toBe(true);
@@ -226,7 +241,7 @@ describe('human project access UI wiring', () => {
     const save = branches.slice(branches.indexOf('const saveBranchGroups ='), branches.indexOf('const openExistingGroupEditor ='));
     expect(save).toContain('if (!canManageConsole)');
     expect(save.indexOf('if (!canManageConsole)')).toBeLessThan(save.indexOf('pendingGroupUpdatesRef.current = [...'));
-    expect(branches).toContain('分组只读（仅系统所有者可编辑）');
+    expect(branches).toContain('分组只读（仅系统管理员可编辑）');
   });
   it('preserves member read-only SQL execution but guards write, initialization and migration affordances', () => {
     const drawer = read('components/BranchDetailDrawer.tsx');
@@ -236,7 +251,7 @@ describe('human project access UI wiring', () => {
     expect(sqlPanel).toContain('!canManageConsole && !sqlReadOnly');
     expect(sqlPanel).toContain('if (!canManageConsole || !basePath || !initSql.trim()) return;');
     expect(sqlPanel).toContain('if (!canManageConsole || !resource.branchId || !migrationCommand.trim()) return;');
-    expect(sqlPanel).toContain('普通账号仅支持只读查询；写入、初始化和迁移请联系系统所有者。');
+    expect(sqlPanel).toContain('普通账号仅支持只读查询；写入、初始化和迁移请联系系统管理员。');
   });
   it('keeps masked variables readable without member editing, reveal, secret copy or cached plaintext', () => {
     const props = {
@@ -276,7 +291,8 @@ describe('human project access UI wiring', () => {
             createElement(Route, { element: createElement(OwnerConsoleRoute) },
               createElement(Route, { path: '/', element: createElement('div', null, 'owner-content-mounted') }))))));
     const member = render({ enabled: true, user: { isSystemOwner: false } });
-    expect(member).toContain('此页面仅系统所有者可用');
+    expect(member).toContain('此页面仅系统管理员可用');
+    expect(member).toContain('data-access-boundary="system-admin"');
     expect(member).not.toContain('owner-content-mounted');
     expect(member).not.toContain('打开命令面板');
     const pending = render(null, true);
@@ -295,7 +311,7 @@ describe('human project access UI wiring', () => {
   it('wires branch detail and shared configuration editors to the same owner capability', () => {
     const detail = read('pages/BranchDetailPage.tsx');
     expect(detail).toContain('const canManageConsole = useCanManageConsole();');
-    expect(detail).toContain('配置仅供查看，修改请联系系统所有者。');
+    expect(detail).toContain('配置仅供查看，修改请联系系统管理员。');
     expect(detail).toContain('canManageConsole ? apiRequest<ProxyLogResponse>');
     expect(detail).toContain("if (state.status !== 'ok' || !canManageConsole) return;");
     for (const component of ['ExtraServicesPanel', 'EffectiveConfigPanel', 'ReferencesPanel']) {
@@ -318,7 +334,7 @@ describe('human project access UI wiring', () => {
 });
 
 
-describe('项目管理等待轮廓不等同于系统所有者', () => {
+describe('项目管理等待轮廓不等同于系统管理员', () => {
   it('未知身份和普通成员不画管理操作，既有SSO管理项目但不获得系统设置权限', () => {
     expect(canShowProjectActions(null)).toBe(false);
     expect(canShowProjectActions({ enabled: true, user: { isSystemOwner: false } })).toBe(false);

@@ -126,6 +126,22 @@ it('以前引用了标题的，打开时标出那个标题，不说原文改过'
 const material: EmergenceMaterial = { id: 'm', kind: 'document', title: '客服问题整理', state: 'ok', paragraphs: 2, readTo: 2, used: [] };
 const session = () => useWorkbench.getState().session;
 
+it('在原点详情读完整原话和分歧，并用这条分歧继续涌现', async () => {
+  const saved = useWorkbench.getState();
+  const grow = vi.fn().mockResolvedValue(true);
+  const asked = '想把一次灵感变成周末实验。'.repeat(10);
+  const gap = '怎样验证大家愿意参加？';
+  try {
+    useWorkbench.setState({ session: { ...saved.session, id: 't', canEdit: true, materials: [], directions: [],
+      origin: { title: '周末实验', asked, stated: '找到同行的人', gap, refs: [], notes: [] } }, grow });
+    await show(<OriginPanel onClose={vi.fn()} />);
+    expect($('goal-asked')!.textContent).toBe(asked);
+    expect($('goal-stated')!.textContent).toBe('找到同行的人');
+    await act(async () => $('grow-gap')!.click());
+    expect(grow).toHaveBeenCalledWith({ kind: 'root', prompt: gap });
+  } finally { useWorkbench.setState(saved); }
+});
+
 it.each(['接着写', '改回原文', '未改动'])('离开工作台再回来，旧回执按提交时的版本清稿（%s）', async scenario => {
   const initial = useWorkbench.getState();
   let accept!: (ok: boolean) => void;

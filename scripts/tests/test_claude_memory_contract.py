@@ -3,7 +3,7 @@
 
 Why this exists
 ---------------
-`.claude/rules/*.md` scope themselves with a `paths:` frontmatter key. Two failure
+`.claude/rules/*.md` scope themselves with a `paths:` frontmatter key. These failure
 modes are silent — nothing errors, nothing goes red, the rule just stops working:
 
   1. Wrong key name. The repo used `globs:` for months. Claude Code only honours
@@ -13,6 +13,9 @@ modes are silent — nothing errors, nothing goes red, the rule just stops worki
   2. Dead glob. A pattern matching zero files turns an always-loaded rule into a
      never-loaded one. That is strictly worse than having no frontmatter at all,
      and it is invisible without a check like this one.
+
+  3. Missing task route. A merge, deployment query or diagnosis may never open
+     a matching file. The shared entry point must still identify the rule.
 
 Run: python3 scripts/tests/test_claude_memory_contract.py
 """
@@ -32,6 +35,25 @@ RULES_DIR = REPO / ".claude" / "rules"
 MAX_INJECTED_LINES = 200
 
 FRONTMATTER_KEY = "paths"
+UNCONDITIONAL_RULES = {"self-imposed-blockers"}
+
+# One representative entry per rule that needs both file and task discovery.
+TASK_ROUTES = {
+    "blocked-state-circuit-breaker": ".claude/skills/work-budget/SKILL.md",
+    "cds-auto-deploy": "cds/src/routes/github-webhook.ts",
+    "cds-first-verification": ".github/workflows/ci.yml",
+    "cross-project-isolation": "cds/src/services/env-provenance.ts",
+    "degradation-must-alarm": "llmgw/serving/ServingFaultTracker.cs",
+    "durable-payload-storage": "cds/src/services/report-object-store.ts",
+    "e2e-verification": "e2e/specs/cds-dashboard.spec.ts",
+    "expectation-management": "prd-admin/src/components/ui/WorkflowProgressBar.tsx",
+    "external-cause-first": "prd-admin/src/lib/userReadableError.ts",
+    "external-response-audit": "llmgw/console-api/UpstreamProxyService.cs",
+    "miduo-review-lens": ".claude/skills/map-design/SKILL.md",
+    "pre-merge-recheck": ".claude/skills/game-over/SKILL.md",
+    "predicate-and-wiring-discipline": "scripts/tests/test_claude_memory_contract.py",
+}
+
 # Keys seen in the wild that Claude Code does NOT honour. Listing them by name
 # gives a far better failure message than a generic "unknown key".
 BAD_KEYS = {
@@ -70,11 +92,12 @@ def expand_braces(pattern: str) -> list[str]:
     return out
 
 
-def glob_hits(pattern: str) -> int:
-    total = 0
-    for expanded in expand_braces(pattern):
-        total += len(glob.glob(str(REPO / expanded), recursive=True))
-    return total
+def glob_hits(pattern: str) -> set[str]:
+    return {
+        pathlib.Path(path).as_posix()
+        for expanded in expand_braces(pattern)
+        for path in glob.iglob(expanded, root_dir=REPO, recursive=True)
+    }
 
 
 def check_rules() -> None:
@@ -84,12 +107,15 @@ def check_rules() -> None:
         return
 
     scoped = 0
+    unconditional: set[str] = set()
+    routes: dict[str, set[str]] = {}
     for f in rule_files:
         rel = f.relative_to(REPO)
         text = f.read_text(encoding="utf-8")
         fm = split_frontmatter(text)
 
         if fm is None:
+            unconditional.add(f.stem)
             # Unconditional rule: allowed on purpose for cross-cutting behaviour
             # rules, but it must not *look* scoped.
             for bad in BAD_KEYS:
@@ -111,14 +137,41 @@ def check_rules() -> None:
             fail(f'{rel}: `{FRONTMATTER_KEY}:` has no quoted patterns (each entry must be `- "glob"`).')
             continue
 
+        hits: set[str] = set()
         for pattern in patterns:
-            if glob_hits(pattern) == 0:
+            matches = glob_hits(pattern)
+            hits.update(matches)
+            if not matches:
                 fail(
                     f"{rel}: dead glob {pattern!r} matches no file. "
                     "The rule would never load - worse than leaving it unconditional."
                 )
+        if f.stem in TASK_ROUTES:
+            routes[f.stem] = hits
+
+    if unconditional != UNCONDITIONAL_RULES:
+        fail(f"Expected unconditional rules {sorted(UNCONDITIONAL_RULES)}, found {sorted(unconditional)}.")
+
+    for name, example in TASK_ROUTES.items():
+        hits = routes.get(name, set())
+        if example not in hits:
+            fail(f"{name}: missing path trigger for {example}.")
+        if "README.md" in hits:
+            fail(f"{name}: reading the project README should not trigger this rule.")
 
     print(f"  rules: {len(rule_files)} total, {scoped} path-scoped, {len(rule_files) - scoped} unconditional")
+
+
+def check_task_links() -> None:
+    """Fileless tasks and hosts without paths support rely on the shared links."""
+    agents = REPO / "AGENTS.md"
+    if not agents.is_file():
+        fail("Missing AGENTS.md task entry point.")
+        return
+    text = strip_html_comments(agents.read_text(encoding="utf-8"))
+    links = set(re.findall(r"\]\(\.claude/rules/([a-z0-9-]+)\.md(?:#[^)]*)?\)", text))
+    for name in sorted((TASK_ROUTES.keys() | UNCONDITIONAL_RULES) - links):
+        fail(f"AGENTS.md: missing task link for {name} (no file access required).")
 
 
 def check_intro_lines() -> None:
@@ -180,6 +233,15 @@ CUMULATIVE_CEILINGS = {
 def check_claude_md_size() -> None:
     root = REPO / "CLAUDE.md"
     root_lines = len(resolve_imports(root).splitlines()) if root.exists() else 0
+
+    # Include the rules loaded for every conversation, even without a path match.
+    resident = [root, *(RULES_DIR / f"{name}.md" for name in sorted(UNCONDITIONAL_RULES))]
+    expanded = [resolve_imports(md) for md in resident if md.exists()]
+    line_count = sum(len(body.splitlines()) for body in expanded)
+    chars = sum(len(line) for body in expanded for line in body.splitlines())
+    print(f"  resident: {line_count} lines, {chars} characters (imports + unconditional rules)")
+    if line_count > 118 or chars > 9000:
+        fail("Resident budget exceeded (118 lines / 9000 characters). Move details to their task or module.")
 
     for md in [root, *sorted(REPO.glob("*/CLAUDE.md"))]:
         if not md.exists():
@@ -332,7 +394,7 @@ def check_host_specific_rules_are_announced() -> None:
 # refactor it governs. Nothing went red; a reviewer caught it three rounds later.
 REQUIRED_CLAUSES = [
     "1", "2", "3", "4", "5", "5.1", "5.2", "5.3", "5.4", "5.5",
-    "6", "7", "8", "8.1", "9", "10", "11",
+    "6", "6.1", "7", "8", "8.1", "9", "10", "11", "12",
 ]
 
 
@@ -363,6 +425,7 @@ def main() -> int:
     check_agents_md_clauses_intact()
     check_host_specific_rules_are_announced()
     check_rules()
+    check_task_links()
     check_intro_lines()
     check_claude_md_size()
     check_no_stale_index()

@@ -253,7 +253,7 @@ public sealed class CdsSsoSessions(CdsSsoSettings settings, CdsSsoClient client,
     {
         if (localAccount == AdminPermissionCatalog.RootUserId) return null;
         var user = await db.Users.Find(u => u.UserId == localAccount).FirstOrDefaultAsync(ct);
-        return user is { Status: UserStatus.Active, UserType: UserType.Human, MustResetPassword: false } ? user : null;
+        return MapLoginSettings.Eligible(user) ? user : null;
     }
 
     private CdsSsoDelegation? Read(CdsSsoSession? session) => session is null ? null

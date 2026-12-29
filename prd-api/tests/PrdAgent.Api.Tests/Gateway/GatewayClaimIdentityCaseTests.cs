@@ -24,6 +24,7 @@ namespace PrdAgent.Api.Tests.Gateway;
 /// 判据只能是行为：这是一次 Mongo 查询，collation 是查询选项不是过滤器，
 /// 扫源码只能证明那几个字还在，证明不了两边算出同一个答案。
 /// </summary>
+[Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
 public sealed class GatewayClaimIdentityCaseTests
 {
     private const string PlatformId = "openai-platform";

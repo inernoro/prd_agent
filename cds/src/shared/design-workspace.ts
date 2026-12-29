@@ -244,6 +244,18 @@ export function designProgramEvidenceRequired(version: DesignVersion): boolean {
     && rule.expected?.includes('证据只认程序产生') && rule.expected.includes('独立重跑'));
 }
 
+/**
+ * Whether a formal design belongs to an external/sibling application outside CDS's own
+ * `cds/web/dist` bundle (for example `FW-LLMGW`, `FW-MAP-ADMIN`, `FW-FIELD-MOBILE`).
+ * CDS's built-in `installedWebDist` capture only renders CDS itself (`FW-CDS-UI` or legacy
+ * unscoped CDS designs), so external-app designs allow live-preview visual backfill
+ * (`acceptance.visual`) for slots that do not already carry CDS `programEvidence`.
+ */
+export function designExternalAppVisualBackfillAllowed(version: Pick<DesignVersion, 'framework'>): boolean {
+  const framework = version.framework?.trim().toUpperCase();
+  return Boolean(framework && framework !== 'FW-CDS-UI');
+}
+
 export function designDatasetRequired(version: DesignVersion): boolean {
   return Boolean(version.demoData) || version.acceptance.some(rule => rule.id === 'A-71' && rule.expected?.includes('demoData.sha256'));
 }
@@ -304,7 +316,19 @@ export function designVersionGap(baseline?: number, implemented?: number): Desig
   return { direction: difference > 0 ? 'behind' : difference < 0 ? 'ahead' : 'aligned', count: Math.abs(difference) };
 }
 
+// Only the child's parent link is stored. The two directions and their version labels
+// are projected together when the reader opens a draft, never copied into a version.
+export type DesignParentLink = { parentId: string | null; revision: number };
+export type DesignPeer = {
+  handoff?: { role: string; received: boolean };
+  designId: string; title: string; latestVersion: number; targetVersion: number | null;
+  implementedVersion?: number; framework?: string; frameworkVersion?: number;
+};
+export type DesignRelations = { parent?: DesignPeer; children: DesignPeer[] };
+
 export type DesignEntry = {
+  parentLink?: DesignParentLink;
+  relations?: DesignRelations;
   readOnlyDemo?: true;
   recordTopics?: import('./design-record.js').RecordTopic[];
   /** 详情读取时由 CDS 核对。commit 仅指本次查到的实际部署，runId 指被比对的验收轮次。 */
@@ -408,6 +432,7 @@ export type DesignIntake = {
   requirements: DesignRequirement[];
   designs: Array<{
     designId: string; designKey?: string; title: string; latestVersion: number;
+    parentLink?: DesignParentLink;
     sourceCommit: string; sourcePaths: string[]; scope?: DesignScope; canRevise: boolean; openFeedbackCount?: number;
     baselineVersion?: number; implementationTargetVersion: number | null; handoffStatus?: DesignHandoffState['status'];
     implementedVersion?: number; versionGap?: DesignVersionGap; upgrade?: DesignUpgrade;
@@ -433,6 +458,7 @@ export function latestDesignFeedbackAt(entry: DesignEntry): string {
   return latest;
 }
 
+// 旧稿与精简读取可能未携带 resolves。缺省表示未声明，不能据此生成记录或允许核对。
 export function latestDesignRecordAt(entry: DesignEntry): string {
   let latest = latestDesignFeedbackAt(entry);
   if (entry.recordAt && entry.recordAt > latest) latest = entry.recordAt;
@@ -441,7 +467,7 @@ export function latestDesignRecordAt(entry: DesignEntry): string {
       if (at && at > latest) latest = at;
     }
   }
-  for (const version of entry.versions) if (version.createdAt > latest && Object.keys(version.resolves).length) latest = version.createdAt;
+  for (const version of entry.versions) if (version.createdAt > latest && Object.keys(version.resolves ?? {}).length) latest = version.createdAt;
   return latest;
 }
 

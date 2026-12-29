@@ -1,0 +1,874 @@
+/* LLMGW 手机端壳层与通用移动组件（对齐 MAP 移动端设计规范 R-24~R-36 + FW-LLMGW 令牌）。
+ * 严格使用 theme.css 七档 --fs-* 字阶与语义令牌，桌面端 (> 860px) 保持零改动。 */
+
+/* 默认桌面端隐藏手机专有元素 */
+.lg-mobile-page-title {
+  display: none;
+}
+
+.lg-mobile-tabbar-shell {
+  display: none;
+}
+
+.lg-drawer-grip {
+  display: none;
+}
+
+.lg-mobile-only-list {
+  display: none;
+}
+
+.lg-mobile-filter-trigger {
+  display: none;
+}
+
+/* ---------- MobileBottomSheet（R-28：拖动手柄 + 原生滚动 + 44px 关闭热区） ---------- */
+.lg-mbs-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  background: var(--drawer-backdrop);
+}
+
+.lg-mbs-sheet {
+  width: 100%;
+  max-height: 86dvh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-radius: 20px 20px 0 0;
+  border-top: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  outline: none;
+}
+
+.lg-mbs-grip {
+  flex: 0 0 auto;
+  padding: 8px 16px 6px;
+  touch-action: none;
+  user-select: none;
+}
+
+.lg-mbs-bar {
+  display: block;
+  width: 36px;
+  height: 4px;
+  margin: 0 auto 6px;
+  border-radius: var(--radius-pill);
+  background: var(--border-strong);
+}
+
+.lg-mbs-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.lg-mbs-head strong {
+  font-size: var(--fs-heading);
+  font-weight: 650;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lg-mbs-close {
+  width: 44px;
+  height: 44px;
+  margin-right: -10px;
+  flex: 0 0 44px;
+  display: inline-grid;
+  place-items: center;
+  border: 0;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--text-secondary);
+}
+
+.lg-mbs-close:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.lg-mbs-note {
+  margin: 2px 0 0;
+  font-size: var(--fs-secondary);
+  color: var(--text-muted);
+  line-height: 1.4;
+}
+
+.lg-mbs-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 8px 16px calc(18px + env(safe-area-inset-bottom, 0px));
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.lg-mbs-action-list {
+  display: grid;
+  gap: 8px;
+}
+
+.lg-mbs-action {
+  width: 100%;
+  min-height: 52px;
+  padding: 10px 12px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  border: 0;
+  border-radius: var(--radius-lg);
+  background: var(--bg-page);
+  color: var(--text-primary);
+  text-align: left;
+}
+
+.lg-mbs-action:hover {
+  background: var(--bg-hover);
+}
+
+.lg-mbs-action-ic {
+  width: 34px;
+  height: 34px;
+  flex: 0 0 34px;
+  display: inline-grid;
+  place-items: center;
+  border-radius: var(--radius);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.lg-mbs-action strong {
+  display: block;
+  font-size: var(--fs-body);
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.lg-mbs-action small {
+  display: block;
+  margin-top: 2px;
+  font-size: var(--fs-caption);
+  line-height: 1.3;
+  color: var(--text-muted);
+}
+
+.lg-mbs-module-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.lg-mbs-module-tile {
+  min-height: 62px;
+  padding: 10px 6px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border: 0;
+  border-radius: var(--radius-lg);
+  background: var(--bg-page);
+  color: var(--text-secondary);
+  font-size: var(--fs-caption);
+  line-height: 1.25;
+  text-align: center;
+}
+
+.lg-mbs-module-tile.is-active {
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.lg-mbs-section {
+  display: grid;
+  gap: 6px;
+}
+
+.lg-mbs-section-label {
+  font-size: var(--fs-caption);
+  line-height: 1.3;
+  color: var(--text-muted);
+  font-weight: 600;
+}
+
+.lg-mbs-tenant-list {
+  display: grid;
+  gap: 6px;
+}
+
+.lg-mbs-tenant-item {
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  text-align: left;
+}
+
+.lg-mbs-tenant-item.is-selected {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.lg-mbs-tenant-item strong {
+  display: block;
+  font-size: var(--fs-secondary);
+}
+
+.lg-mbs-tenant-item small {
+  display: block;
+  font-size: var(--fs-micro);
+  line-height: 1.2;
+  color: var(--text-muted);
+}
+
+.lg-mbs-footer-row {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  padding-top: 4px;
+}
+
+.lg-mbs-pill-btn {
+  min-height: 44px;
+  padding: 0 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  border: 0;
+  border-radius: var(--radius);
+  background: var(--bg-page);
+  color: var(--text-secondary);
+  font-size: var(--fs-secondary);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.lg-mbs-pill-btn.is-danger {
+  color: var(--err);
+}
+
+/* ---------- 手机端（<= 860px）外壳重构：48px 单行顶栏 + 原位搜索 + 五槽底栏 ---------- */
+@media (max-width: 860px) {
+  .lg-console-shell {
+    height: 100dvh;
+    overflow: hidden;
+  }
+
+  .lg-console-header {
+    height: 48px !important;
+    min-height: 48px !important;
+    flex: 0 0 48px !important;
+    padding: 0 6px 0 8px !important;
+    gap: 6px !important;
+    position: relative;
+  }
+
+  .lg-console-brand {
+    flex: 1 1 auto !important;
+    min-width: 0;
+    gap: 8px !important;
+  }
+
+  .lg-console-brand > .lg-brand-text-desktop {
+    display: none !important;
+  }
+
+  .lg-console-brand > .lg-mobile-page-title {
+    display: block !important;
+    min-width: 0;
+    flex: 1;
+    font-size: var(--fs-heading);
+    font-weight: 650;
+    color: var(--text-primary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  /* R-24 / R-32：手机端页面名已归属 48px 顶栏，正文不再视觉重复大标题（保留可访问语义） */
+  .a3-head > div > h1,
+  .lg-app-caller-header h1,
+  .lg-page-heading h1,
+  .lg-logs-title-line > h1 {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
+  }
+
+  .a3-head {
+    padding-top: 10px;
+  }
+
+  .lg-header-actions {
+    margin-left: auto !important;
+    gap: 2px !important;
+    flex-shrink: 0;
+  }
+
+  /* R-32：搜索在 48px 顶栏原位展开，绝不向下遮盖页面标题与内容 */
+  .lg-mobile-search-panel {
+    position: absolute !important;
+    inset: 0 !important;
+    top: 0 !important;
+    min-height: 48px !important;
+    height: 48px !important;
+    padding: 4px 8px !important;
+    gap: 6px !important;
+    background: var(--bg-surface) !important;
+    box-shadow: none !important;
+    border-bottom: 1px solid var(--border-subtle);
+    z-index: 36;
+  }
+
+  .lg-mobile-search-panel input {
+    height: 38px !important;
+  }
+
+  .lg-mobile-search-panel button {
+    height: 38px !important;
+    min-width: 48px !important;
+  }
+
+  /* R-27：手机端清除所有桌面键盘快捷键提示 */
+  .lg-sidebar-footer kbd,
+  .a3-kbd {
+    display: none !important;
+  }
+
+  /* R-33 / R-34 / R-35：五槽镜片底栏作为正常底部 flex 槽位，不遮挡内容 */
+  .lg-mobile-tabbar-shell {
+    display: flex;
+    flex: 0 0 auto;
+    align-items: center;
+    justify-content: center;
+    padding: 6px 10px calc(6px + env(safe-area-inset-bottom, 0px));
+    background: var(--bg-page);
+    border-top: 1px solid var(--border-subtle);
+    z-index: 25;
+  }
+
+  .lg-mobile-tabbar {
+    width: 100%;
+    max-width: 460px;
+    height: 54px;
+    padding: 3px 4px;
+    border-radius: var(--radius-pill);
+    background: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    align-items: center;
+  }
+
+  .lg-mtab-item {
+    min-height: 46px;
+    min-width: 44px;
+    border: 0;
+    border-radius: var(--radius-pill);
+    background: transparent;
+    color: var(--text-muted);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+    font-size: var(--fs-micro);
+    line-height: 1.15;
+    font-weight: 500;
+    padding: 0 2px;
+  }
+
+  .lg-mtab-item:disabled {
+    opacity: 0.35;
+  }
+
+  .lg-mtab-item.is-active {
+    background: var(--accent-soft);
+    color: var(--accent);
+    font-weight: 650;
+  }
+
+  .lg-mtab-plus {
+    min-height: 46px;
+    min-width: 46px;
+    border: 0;
+    background: transparent;
+    display: grid;
+    place-items: center;
+    padding: 0;
+  }
+
+  .lg-mtab-plus > span {
+    width: 40px;
+    height: 40px;
+    border-radius: var(--radius-pill);
+    background: var(--accent-fill);
+    color: var(--accent-contrast);
+    display: grid;
+    place-items: center;
+  }
+
+  /* Quickstart 对话页：顶栏不再被消费双金额挤成两行 */
+  .is-entry-workspace .lg-console-header .lg-entry-spend {
+    display: none !important;
+  }
+
+  /* R-28：A3 右侧抽屉在手机端顶部展示柔和手柄与 44px 关闭按钮 */
+  .lg-drawer-grip {
+    display: flex;
+    justify-content: center;
+    padding-bottom: 6px;
+  }
+
+  .lg-drawer-grip > span {
+    width: 36px;
+    height: 4px;
+    border-radius: var(--radius-pill);
+    background: var(--border-strong);
+  }
+
+  .a3-drawer {
+    border-left: 0;
+    border-radius: 16px 16px 0 0;
+    top: 12px;
+  }
+
+  .a3-dr-head {
+    padding: 10px 16px 0;
+  }
+
+  .a3-dr-body {
+    padding: 0 16px 20px;
+  }
+
+  .a3-dr-foot {
+    padding: 12px 16px calc(12px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .a3-dr-foot .a3-sp {
+    display: none;
+  }
+
+  .a3-dr-foot > .a3-btn {
+    flex: 1 1 auto;
+    min-height: 42px;
+  }
+
+  .a3-iconbtn,
+  .a3-iconbtn.is-sm {
+    width: 40px;
+    height: 40px;
+  }
+
+  /* R-06：手机端常规按钮与分段触控高度提升 */
+  .a3-btn {
+    min-height: 38px;
+  }
+
+  .a3-btn.is-sm {
+    min-height: 36px;
+  }
+
+  .a3-seg button {
+    min-height: 32px;
+  }
+
+  /* R-36：桌面宽表与手机卡片的统一响应切换 */
+  .lg-app-caller-mobile-facts > div {
+    overflow: hidden;
+  }
+
+  .lg-app-caller-mobile-facts dd .lg-app-caller-stack,
+  .lg-app-caller-mobile-facts dd select {
+    width: 100%;
+    min-width: 0;
+    max-width: 100% !important;
+    box-sizing: border-box;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .lg-app-caller-mobile-facts dd .lg-app-caller-stack {
+    white-space: normal;
+  }
+
+  .lg-desktop-only-table {
+    display: none !important;
+  }
+
+  .lg-mobile-only-list {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 4px 16px 16px;
+  }
+
+  .lg-mobile-only-list.is-flush {
+    padding: 0;
+  }
+
+  .lg-mobile-filter-trigger {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    min-height: 40px;
+    padding: 0 12px;
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius);
+    background: var(--bg-surface);
+    color: var(--text-primary);
+    font-size: var(--fs-secondary);
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+
+  .lg-mobile-filter-badge {
+    min-width: 18px;
+    height: 18px;
+    padding: 0 5px;
+    border-radius: var(--radius-pill);
+    background: var(--accent-soft);
+    color: var(--accent);
+    font-size: var(--fs-micro);
+    line-height: 1.2;
+    font-weight: 650;
+    display: inline-grid;
+    place-items: center;
+  }
+
+  /* 手机端卡片通用样式（MAP R-11 / R-13 / R-31：无外阴影、柔和边界、舒适留白） */
+  .lg-mcard {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 12px 14px;
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-lg);
+    background: var(--bg-surface);
+    flex-shrink: 0;
+  }
+
+  .lg-mcard-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 10px;
+  }
+
+  .lg-mcard-title-col {
+    min-width: 0;
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .lg-mcard-title {
+    font-size: var(--fs-body);
+    font-weight: 600;
+    color: var(--text-primary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .lg-mcard-sub {
+    font-size: var(--fs-caption);
+    line-height: 1.3;
+    color: var(--text-muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .lg-mcard-meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 12px;
+    font-size: var(--fs-secondary);
+    color: var(--text-secondary);
+  }
+
+  .lg-mcard-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    padding-top: 6px;
+    border-top: 1px solid var(--border-subtle);
+  }
+
+  .lg-mcard-actions > .a3-btn {
+    flex: 1 1 auto;
+    min-height: 38px;
+  }
+
+  /* OpenAI 四口袋在手机上每槽独立全宽一行，零裁切 */
+  .lg-mpocket-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .lg-mpocket-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 8px 10px;
+    border-radius: var(--radius);
+    background: var(--bg-page);
+    font-size: var(--fs-secondary);
+    min-height: 38px;
+  }
+
+  .lg-mpocket-row.is-ok {
+    background: var(--ok-bg);
+  }
+
+  .lg-mpocket-row.is-warn {
+    background: var(--warn-bg);
+  }
+
+  .lg-mpocket-row.is-err {
+    background: var(--err-bg);
+  }
+
+  .lg-mpocket-label {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--text-primary);
+  }
+
+  .lg-mpocket-state {
+    flex-shrink: 0;
+    font-size: var(--fs-caption);
+    line-height: 1.2;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+
+  /* 口袋组抽屉耗尽提示条：手机上下堆叠，彻底消除中文 3 字竖排挤压 */
+  .pg-exhausted-notice {
+    flex-direction: column !important;
+    align-items: stretch !important;
+    gap: 10px !important;
+  }
+
+  .pg-exhausted-notice > .a3-btn {
+    width: 100%;
+    min-height: 44px;
+    justify-content: center;
+  }
+
+  /* P0 防中断检查手机诊断卡（消除 390px 表头重叠与第 4 列操作消失） */
+  .pg-gov-mobile-card {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 12px 14px;
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-lg);
+    background: var(--bg-surface);
+  }
+
+  .pg-gov-mobile-main {
+    min-width: 0;
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .pg-gov-mobile-top {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .pg-gov-mobile-name {
+    font-size: var(--fs-body);
+    font-weight: 600;
+    color: var(--text-primary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .pg-gov-mobile-calls {
+    flex-shrink: 0;
+    font-size: var(--fs-caption);
+    line-height: 1.2;
+    color: var(--text-muted);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .pg-gov-mobile-action {
+    flex-shrink: 0;
+    min-height: 40px;
+    padding: 0 12px;
+    border: 0;
+    border-radius: var(--radius);
+    background: var(--accent-soft);
+    color: var(--accent);
+    font-size: var(--fs-secondary);
+    font-weight: 600;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    white-space: nowrap;
+    text-decoration: none;
+  }
+
+  /* P0 补齐模型单价手机单列填价卡（消除 560px 宽表操作列裁切） */
+  .pg-price-mobile-card {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 12px 14px;
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-lg);
+    background: var(--bg-surface);
+  }
+
+  .pg-price-mobile-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .pg-price-mobile-inputs {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+    gap: 8px;
+    align-items: center;
+  }
+
+  .pg-price-mobile-inputs .pg-price-box {
+    width: 100%;
+    height: 40px;
+  }
+
+  .pg-price-mobile-inputs .pg-price-box input {
+    width: 100%;
+    min-width: 0;
+  }
+
+  .pg-price-mobile-save {
+    min-height: 40px;
+    min-width: 64px;
+    padding: 0 12px;
+    border: 0;
+    border-radius: var(--radius);
+    background: var(--accent-fill);
+    color: var(--accent-contrast);
+    font-size: var(--fs-secondary);
+    font-weight: 600;
+    white-space: nowrap;
+  }
+
+  .pg-price-mobile-save:disabled {
+    opacity: 0.45;
+  }
+
+  /* R-06：手机端开关热区通过外扩负边距扩大至 44px 触控区，保持精致胶囊视觉 */
+  .pg-switch {
+    position: relative;
+  }
+
+  .pg-switch::before {
+    content: '';
+    position: absolute;
+    inset: -11px -6px;
+  }
+
+  /* P1 公开模型：手机端拆掉外层大框（消除卡片套卡片，对齐 R-11/R-13） */
+  .lg-logical-model-list {
+    border: 0 !important;
+    border-radius: 0 !important;
+    background: transparent !important;
+  }
+
+  /* P1 操作审计：手机端隐藏 5 个堆叠下拉，改为搜索+筛选底部面板 */
+  .lg-audits-desktop-filters {
+    display: none !important;
+  }
+
+  .lg-audits-toolbar {
+    flex-wrap: wrap !important;
+  }
+
+  .lg-audits-toolbar > .a3-seg {
+    flex: 1 0 100%;
+    max-width: 100%;
+  }
+
+  .lg-audits-toolbar > input {
+    flex: 1 1 140px !important;
+    width: auto !important;
+    min-width: 0 !important;
+    height: 40px !important;
+  }
+
+  /* P1 概览最近请求表在手机端允许清爽两行展示并消除多余右侧空白 */
+  .lg-home-recent-wrap {
+    margin-inline: -16px;
+    padding-inline: 16px;
+  }
+
+  /* P1 供应方与上游模型页头动作收紧 */
+  .lg-mobile-hide-secondary {
+    display: none !important;
+  }
+
+  /* 手机端批量操作条（如上游模型批量维护）抬升到五槽底栏之上，避免与底部导航或安全区碰撞 */
+  .a3-bulk {
+    left: 12px;
+    right: 12px;
+    bottom: calc(74px + env(safe-area-inset-bottom, 0px));
+    transform: none;
+    max-width: none;
+  }
+
+  /* 手机矮屏或横屏下更多操作菜单限制视口高度并允许内部滚动，避免底部停用/删除项被裁切 */
+  .a3-menu {
+    max-height: calc(100dvh - 24px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+}

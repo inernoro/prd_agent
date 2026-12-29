@@ -8,8 +8,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { AcceptanceTaskService } from '../../src/services/acceptance-tasks.js';
+import { ReportVideoBackfill, videoInventory } from '../../src/services/report-video-backfill.js';
 import { describe, expect, it, vi } from 'vitest';
-import { MongoSplitStateBackingStore, type GlobalUpdate, type ISplitMongoCollection, type ISplitMongoHandle } from '../../src/infra/state-store/mongo-split-store.js';
+import { MongoSplitStateBackingStore, type GlobalUpdate, type ISplitMongoHandle } from '../../src/infra/state-store/mongo-split-store.js';
 import type { BranchEntry, CdsState, DeploymentRun, DeploymentVersion, GithubWebhookDelivery, Project, ProjectActivityLog, SelfUpdateRecord, PersistedDeploymentIntent } from '../../src/types.js';
 import { getExperienceSamples } from '../../src/services/experience-diagnostics.js';
 import { MAX_DEPLOYMENT_RUNS_PER_PROJECT, StateService } from '../../src/services/state.js';
@@ -22,96 +23,12 @@ import { captureDeploymentInput } from '../../src/services/deployment-input.js';
 import { readDeploymentIntent } from '../../src/services/deployment-intent.js';
 import { BSON } from 'mongodb';
 
-function emptyState(): CdsState {
-  return {
-    routingRules: [],
-    buildProfiles: [],
-    branches: {},
-    nextPortIndex: 0,
-    logs: {},
-    defaultBranch: null,
-    customEnv: {},
-    infraServices: [],
-    previewMode: 'multi',
-    projects: [],
-  };
-}
+import { emptyState, FakeSplitCollection, FakeSplitHandle } from '../helpers/split-mongo.js';
 
-class FakeSplitCollection<TDoc extends { _id: string }> implements ISplitMongoCollection<TDoc> {
-  docs = new Map<string, TDoc>();
-  bulkWrites: unknown[][] = [];
-  replaceWrites: TDoc[] = [];
-  findCalls = 0;
-  bulkWriteGate: Promise<void> | null = null;
-  failNextBulkWrite: Error | null = null;
-
-  async findOne(filter: { _id: string }, _options?: Parameters<ISplitMongoCollection<TDoc>['findOne']>[1]): Promise<TDoc | null> {
-    return this.docs.get(filter._id) || null;
-  }
-
-  find(): { toArray(): Promise<TDoc[]> } {
-    this.findCalls++;
-    return { toArray: async () => [...this.docs.values()] };
-  }
-
-  async replaceOne(filter: { _id: string }, doc: TDoc, _options?: Parameters<ISplitMongoCollection<TDoc>['replaceOne']>[2]): Promise<void> {
-    this.docs.set(filter._id, doc);
-    this.replaceWrites.push(doc);
-  }
-
-  async deleteOne(filter: { _id: string }): Promise<void> {
-    this.docs.delete(filter._id);
-  }
-
-  async bulkWrite(operations: Array<unknown>, _options?: { ignoreUndefined: boolean }): Promise<void> {
-    if (this.bulkWriteGate) {
-      const gate = this.bulkWriteGate;
-      this.bulkWriteGate = null;
-      await gate;
-    }
-    if (this.failNextBulkWrite) {
-      const err = this.failNextBulkWrite;
-      this.failNextBulkWrite = null;
-      throw err;
-    }
-    this.bulkWrites.push(operations);
-    for (const op of operations as Array<any>) {
-      if (op.replaceOne) {
-        this.docs.set(op.replaceOne.filter._id, op.replaceOne.replacement);
-      } else if (op.deleteOne) {
-        this.docs.delete(op.deleteOne.filter._id);
-      }
-    }
-  }
-
-  async countDocuments(): Promise<number> {
-    return this.docs.size;
-  }
-}
-
-class FakeSplitHandle implements ISplitMongoHandle {
-  global = new FakeSplitCollection<{ _id: string; state: Omit<CdsState, 'projects' | 'branches'>; updatedAt: string }>();
-  projects = new FakeSplitCollection<{ _id: string; doc: Project; updatedAt: string }>();
-  branches = new FakeSplitCollection<{ _id: string; projectId: string; doc: BranchEntry; updatedAt: string }>();
-  deploymentRuns = new FakeSplitCollection<{ _id: string; projectId: string; branchId: string; doc: DeploymentRun; executionIntent?: PersistedDeploymentIntent; updatedAt: string }>();
-  deploymentVersions = new FakeSplitCollection<{ _id: string; projectId: string; doc: DeploymentVersion; updatedAt: string }>();
-  selfUpdateHistory = new FakeSplitCollection<{ _id: string; ts: string; doc: SelfUpdateRecord; updatedAt: string }>();
-  webhookDeliveries = new FakeSplitCollection<{ _id: string; receivedAt: string; doc: GithubWebhookDelivery; updatedAt: string }>();
-  activityLogs = new FakeSplitCollection<{ _id: string; projectId: string; at: string; doc: ProjectActivityLog; updatedAt: string }>();
-  acceptanceTasks = new FakeSplitCollection<{ _id: string; projectId: string; doc: StoredAcceptanceTask; updatedAt: string }>();
-
-  async connect(): Promise<void> {}
-  globalCollection() { return this.global; }
-  projectsCollection() { return this.projects; }
-  branchesCollection() { return this.branches; }
-  deploymentRunsCollection() { return this.deploymentRuns; }
-  deploymentVersionsCollection() { return this.deploymentVersions; }
-  selfUpdateHistoryCollection() { return this.selfUpdateHistory; }
-  webhookDeliveriesCollection() { return this.webhookDeliveries; }
-  activityLogsCollection() { return this.activityLogs; }
-  acceptanceTasksCollection() { return this.acceptanceTasks; }
-  async close(): Promise<void> {}
-  async ping(): Promise<boolean> { return true; }
+async function coldState(handle: FakeSplitHandle) {
+  const reopened = new MongoSplitStateBackingStore(handle);
+  await reopened.init();
+  return reopened.load()!;
 }
 
 function makeRun(id: string, branchId: string, updatedAt = '2026-07-21T00:00:01.000Z'): DeploymentRun {
@@ -537,6 +454,48 @@ async function globalFixture() {
 }
 
 describe('global 文档按确认过的根字段写入', () => {
+  it('验收报告视频标记经版本检查落库，冷读仅多出 hasVideo，已有报告和其他字段不变', async () => {
+    const handle = new PatchHandle();
+    const store = new MongoSplitStateBackingStore(handle);
+    await store.init();
+    const at = '2026-11-10T06:02:03.000Z';
+    const body = '<video src="walkthrough.webm"></video>';
+    const report = { id: 'legacy', title: '旧验收', format: 'html' as const, storage: 'object' as const,
+      objectKey: 'legacy.html', sizeBytes: Buffer.byteLength(body), createdAt: at, updatedAt: at, verdict: 'pass' as const };
+    const known = { ...report, id: 'existing', objectKey: 'existing.html', hasVideo: false };
+    store.save({ ...emptyState(), acceptanceReports: structuredClone([report, known]) });
+    await store.flush();
+    const state = new StateService('/unused/state.json', undefined, store);
+    state.load();
+    state.setReportObjectStore({ isConfigured: () => true, get: async () => body, put: vi.fn(), remove: vi.fn() });
+    state.save();
+    await state.flush();
+    handle.updates.length = 0;
+    const replaced = handle.global.replaceWrites.length;
+    const stored = handle.global.docs.get('global')!.state;
+    expect(stored).not.toHaveProperty('acceptanceReports');
+    const history = structuredClone((stored as { historyV1: Record<string, string> }).historyV1);
+    expect(history.acceptanceReports).toMatch(/^[a-f0-9]{64}$/);
+    const readback = new MongoSplitStateBackingStore(handle);
+    try {
+      const plan = videoInventory(state, null, '', 1);
+      expect(plan.missing).toBe(1);
+      await new ReportVideoBackfill(state).apply(null, plan.candidates, new AbortController().signal);
+      expect(handle.global.replaceWrites).toHaveLength(replaced);
+      expect(handle.updates).toHaveLength(1);
+      const patch = handle.updates[0].$set;
+      expect(Object.keys(patch).sort()).toEqual(['state.historyV1', 'updatedAt']);
+      expect(patch['state.historyV1']).toStrictEqual({ ...history, acceptanceReports: expect.stringMatching(/^[a-f0-9]{64}$/) });
+      expect(patch['state.historyV1']).not.toEqual(history);
+      expect(handle.updates[0].$unset).toBeUndefined();
+      await readback.init();
+      expect(readback.load()!.acceptanceReports).toStrictEqual([{ ...report, hasVideo: true }, known]);
+    } finally {
+      await readback.close();
+      await store.close();
+    }
+  });
+
   it('只发变化字段，删除使用 unset，更新与旧值都不受异步期间的 live 变化影响', async () => {
     const { handle, state, save, doc } = await globalFixture();
     await save();
@@ -796,7 +755,8 @@ describe('MongoSplitStateBackingStore', () => {
         expect(claims).toEqual(sends ? [{ commitSha: 'abc', createdAt, attempts: 1, claimed: true }] : []);
         const durable = await readDurable();
         const branch = durable.branches.b;
-        expect(branch.lastDeployDispatchStatus).toBe(mode === 'accepted' || mode === 'pending-full' ? 'accepted' : 'failed');
+        expect(branch.lastDeployDispatchStatus).toBe(mode === 'accepted' || mode === 'pending-full' ? 'accepted'
+          : mode === 'deferred' ? 'queued' : mode === 'obsolete' ? undefined : 'failed');
         expect(branch.maintenanceDeferredDeploy).toEqual(mode === 'deferred'
           ? { commitSha: 'abc', createdAt, attempts: 1, claimed: false } : undefined);
         expect(durable.branches.other.status).toBe('running');
@@ -1060,7 +1020,9 @@ describe('MongoSplitStateBackingStore', () => {
     const handle = new FakeSplitHandle(), store = new MongoSplitStateBackingStore(handle);
     await store.init();
     const seed = emptyState();
-    seed.branches.kept = { id: 'kept', branch: 'kept', worktreePath: '/unused', status: 'idle', services: {},
+    // 这条回归验证远程心跳的持久化。显式声明原归属，避免依赖心跳隐式接管本机分支。
+    const owner = 'remote';
+    seed.branches.kept = { id: 'kept', branch: 'kept', executorId: owner, worktreePath: '/unused', status: 'idle', services: {},
       createdAt: '2026-07-21T00:00:00Z', projectId: 'default' };
     seed.deploymentRuns = { retained: makeRun('retained', 'kept') };
     store.save(seed); await store.flush();
@@ -1075,7 +1037,7 @@ describe('MongoSplitStateBackingStore', () => {
       }
       const local = registry.registerEmbeddedMaster(9900, 'demo');
       await state.flush();
-      const node = registry.register({ id: 'remote', host: 'localhost', port: 9901,
+      const node = registry.register({ id: owner, host: 'localhost', port: 9901,
         capacity: { maxBranches: 4, memoryMB: 4096, cpuCores: 2 } });
       await state.flush();
       const load = { memoryUsedMB: 13, cpuPercent: 5 };
@@ -1083,6 +1045,7 @@ describe('MongoSplitStateBackingStore', () => {
       expect(registry.heartbeat(node.id, { load, branches })).toBe(true);
       await state.flush();
       expect(handle.branches.docs.get('kept')?.doc.status).toBe('running');
+      expect(handle.branches.docs.get('kept')?.doc.executorId).toBe(owner);
       expect(handle.branches.docs.get('fresh')?.doc.executorId).toBe(node.id);
       state.getExecutor(node.id)!.lastHeartbeat = new Date(Date.now() - 3_600_000).toISOString();
       registry['checkHealth']();
@@ -1936,10 +1899,11 @@ describe('MongoSplitStateBackingStore', () => {
 
     const global = handle.global.docs.get('global')!.state;
     expect(Buffer.byteLength(JSON.stringify(global), 'utf8')).toBeLessThanOrEqual(12 * 1024 * 1024);
-    expect((global.scheduledJobRuns || []).length).toBeLessThan(4000);
+    expect(global.scheduledJobRuns).toBeUndefined();
     // 留下来的必须是最新的那些（越新越该留）
-    const kept = global.scheduledJobRuns || [];
+    const kept = (await coldState(handle)).scheduledJobRuns || [];
     expect(kept.length).toBeGreaterThan(0);
+    expect(kept.length).toBeLessThan(4000);
     expect(kept[0].id).toBe('run-3999');
   });
 
@@ -1980,7 +1944,7 @@ describe('MongoSplitStateBackingStore', () => {
 
     const global = handle.global.docs.get('global')!.state;
     expect(Buffer.byteLength(JSON.stringify(global), 'utf8')).toBeLessThanOrEqual(12 * 1024 * 1024);
-    const kept = global.scheduledJobRuns || [];
+    const kept = (await coldState(handle)).scheduledJobRuns || [];
     expect(kept.filter((r: { jobId: string }) => r.jobId === 'job_rare').length,
       '低频活任务的历史在落库时被全局排序抹掉了').toBe(3);
   });
@@ -2218,10 +2182,11 @@ describe('MongoSplitStateBackingStore', () => {
     const persisted = handle.global.docs.get('global')!.state;
     expect(Buffer.byteLength(JSON.stringify(persisted))).toBeLessThanOrEqual(12 * 1024 * 1024);
     for (const runId of ['rel-0', 'rel-1', 'rel-2', 'rel-3']) expect(persisted.releaseRuns?.[runId]).toBeDefined();
-    expect(persisted.releaseBatches?.batch.requests['start-request']).toEqual({ action: 'start' });
+    expect(persisted.releaseBatches).toBeUndefined();
     const reopened = new MongoSplitStateBackingStore(handle);
     await reopened.init();
     expect(reopened.load()?.releaseBatches?.batch.status).toBe('interrupted');
+    expect(reopened.load()?.releaseBatches?.batch.requests['start-request']).toEqual({ action: 'start' });
   });
 
   it.each(['global', 'full'] as const)('keeps release receipts through the zero-log tier and restarts (%s)', async (mode) => {
@@ -2529,6 +2494,83 @@ describe('MongoSplitStateBackingStore', () => {
     return { handle, state, store, write, project: state.getProject('p')! };
   }
 
+  it('签发及撤销项目凭据只保存所属项目，合并使用时间也保留撤销记录', async () => {
+    const { handle, state, store, write } = await keyStampFixture();
+    const entry = { id: 'local', label: 'test', scope: 'rw', hash: 'fixture', createdAt: new Date().toISOString() } as const;
+    const clone = vi.spyOn(globalThis, 'structuredClone');
+    try {
+      state.addAgentKey('p', { ...entry });
+      await state.flush();
+      const issued = await coldState(handle);
+      expect(issued.projects!.find(p => p.id === 'p')!.agentKeys!.find(k => k.id === entry.id)).toEqual(entry);
+      state.touchAgentKeyLastUsed('p', entry.id);
+      expect(state.revokeAgentKey('p', entry.id)).toBe(true);
+      await state.flush();
+      const cold = await coldState(handle);
+      const project = cold.projects!.find(p => p.id === 'p')!;
+      const key = project.agentKeys!.find(k => k.id === entry.id)!;
+      expect(key.lastUsedAt).toBeTruthy();
+      expect(key.revokedAt).toBeTruthy();
+      expect(project).toEqual(state.getProject('p'));
+      expect(write).not.toHaveBeenCalled();
+      expect(handle.deploymentRuns.bulkWrites).toHaveLength(0);
+      expect(clone.mock.calls.some(([value]) => value === state.getState())).toBe(false);
+    } finally { clone.mockRestore(); await store.close(); }
+  });
+
+  it('接入授权、签发留痕、续期及撤销按归属保存，重开后仍可验证', async () => {
+    const { handle, state, store } = await hotMutatorFixture();
+    const createdAt = new Date().toISOString();
+    const expiresAt = new Date(Date.now() + 60000).toISOString();
+    const renewed = new Date(Date.now() + 180000).toISOString();
+    const clone = vi.spyOn(globalThis, 'structuredClone');
+    try {
+      state.addIdentityConnection({ id: 'c', agentName: 'test', repository: 'org/test', pollTokenHash: 'fixture',
+        createdAt, expiresAt, status: 'pending' });
+      await state.flush();
+      expect((await coldState(handle)).identityConnections?.find(c => c.id === 'c')?.status).toBe('pending');
+      state.addPrincipal({ id: 'u', kind: 'human', name: 'fixture', status: 'active', createdAt });
+      state.addUserCredential({ id: 'user', principalId: 'u', hash: 'fixture', createdAt, expiresAt });
+      state.addProjectGrant({ id: 'grant', principalId: 'u', projectId: 'p', origin: 'approved', grantedAt: createdAt });
+      state.addAgentKey('p', { id: 'local', label: 'test', scope: 'rw', hash: 'fixture', createdAt });
+      state.addGlobalAgentKey({ id: 'system', label: 'test', scope: 'rw', hash: 'fixture', createdAt });
+      state.updateIdentityConnection('c', { status: 'approved' });
+      await state.flush();
+      const approved = await coldState(handle);
+      expect(approved.identityConnections?.find(c => c.id === 'c')?.status).toBe('approved');
+      expect(approved.projects!.find(p => p.id === 'p')!.agentKeys?.some(k => k.id === 'local')).toBe(true);
+      expect(approved.projectGrants?.find(g => g.id === 'grant')?.principalId).toBe('u');
+      expect(approved.userCredentials?.find(k => k.id === 'user')?.expiresAt).toBe(expiresAt);
+      expect(approved.globalAgentKeys?.some(k => k.id === 'system')).toBe(true);
+      state.touchUserCredential('user', renewed);
+      state.touchPrincipalSeen('u');
+      state.recordUserCredentialIssue('user');
+      state.updateIdentityConnection('c', { status: 'delivered' });
+      await state.flush();
+      const user = (await coldState(handle)).userCredentials?.find(k => k.id === 'user');
+      expect(user).toMatchObject({ issuedCount: 1, expiresAt: renewed });
+      expect(user?.lastIssuedAt).toBeTruthy();
+      expect(user?.lastUsedAt).toBeTruthy();
+      expect(state.setPrincipalStatus('u', 'disabled', 'owner')).toBe(true);
+      expect(state.revokeUserCredential('user', 'owner')).toBe(true);
+      expect(state.revokeProjectGrant('grant', 'owner')).toBe(true);
+      expect(state.revokeAgentKey('p', 'local')).toBe(true);
+      expect(state.revokeGlobalAgentKey('system')).toBe(true);
+      await state.flush();
+      const cold = await coldState(handle);
+      expect(cold.identityConnections?.find(c => c.id === 'c')?.status).toBe('delivered');
+      const principal = cold.principals?.find(p => p.id === 'u');
+      expect(principal).toMatchObject({ status: 'disabled', disabledBy: 'owner' });
+      expect(principal?.lastSeenAt).toBeTruthy();
+      expect(cold.globalAgentKeys?.find(k => k.id === 'system')?.revokedAt).toBeTruthy();
+      expect(cold.userCredentials?.find(k => k.id === 'user')?.revokedBy).toBe('owner');
+      expect(cold.projectGrants?.find(g => g.id === 'grant')?.revokedBy).toBe('owner');
+      expect(cold.projects!.find(p => p.id === 'p')!.agentKeys?.find(k => k.id === 'local')?.revokedAt).toBeTruthy();
+      expect(handle.deploymentRuns.bulkWrites).toHaveLength(0);
+      expect(clone.mock.calls.some(([value]) => value === state.getState())).toBe(false);
+    } finally { clone.mockRestore(); await store.close(); }
+  });
+
   it('keeps an acknowledged key use through full checkpoints without a second project write', async () => {
     const { handle, state, store, project, write } = await keyStampFixture();
     for (let i = 0; i < 3; i++) {
@@ -2538,11 +2580,11 @@ describe('MongoSplitStateBackingStore', () => {
     }
     expect(write).toHaveBeenCalledTimes(3);
     expect(handle.projects.bulkWrites).toHaveLength(0);
-    expect(handle.projects.docs.get('p')!.doc).toEqual(project);
+    expect((await coldState(handle)).projects!.find(p => p.id === 'p')).toEqual(project);
     // A real project change still has to go through the ordinary write path.
     state.updateProject('p', { name: 'changed' }); await state.flush();
     expect(handle.projects.bulkWrites).toHaveLength(1);
-    expect(handle.projects.docs.get('p')!.doc).toEqual(state.getProject('p'));
+    expect((await coldState(handle)).projects!.find(p => p.id === 'p')).toEqual(state.getProject('p'));
     await store.close();
   });
 
@@ -2562,7 +2604,7 @@ describe('MongoSplitStateBackingStore', () => {
     keys[1].lastUsedAt = '2020-01-01T00:00:00.000Z';
     state.save(); await state.flush();
     expect(handle.projects.bulkWrites).toHaveLength(1);
-    expect(handle.projects.docs.get('p')!.doc).toEqual(project);
+    expect((await coldState(handle)).projects!.find(p => p.id === 'p')).toEqual(project);
     await store.close();
   });
 
@@ -2578,7 +2620,7 @@ describe('MongoSplitStateBackingStore', () => {
     state.save(); const next = state.flush();
     resume(); await Promise.all([first, next]);
     expect(handle.projects.bulkWrites).toHaveLength(1);
-    expect(handle.projects.docs.get('p')!.doc).toEqual(project);
+    expect((await coldState(handle)).projects!.find(p => p.id === 'p')).toEqual(project);
     await store.close();
   });
 
@@ -2591,7 +2633,7 @@ describe('MongoSplitStateBackingStore', () => {
     // An explicit settings edit is a full project operation.
     state.updateProject('p', { name: 'new settings' }); await state.flush();
     expect(handle.projects.bulkWrites).toHaveLength(1);
-    expect(handle.projects.docs.get('p')!.doc).toEqual(state.getProject('p'));
+    expect((await coldState(handle)).projects!.find(p => p.id === 'p')).toEqual(state.getProject('p'));
     await store.close();
   });
 
@@ -2614,7 +2656,7 @@ describe('MongoSplitStateBackingStore', () => {
     // A restore to the bytes from before the stamp must not hit the stale diff cache.
     Object.assign(project, base);
     state.save([{ kind: 'projects', id: 'p' }]); await state.flush();
-    expect(handle.projects.docs.get('p')!.doc).toEqual(base);
+    expect((await coldState(handle)).projects!.find(p => p.id === 'p')).toEqual(base);
     expect(handle.projects.bulkWrites).toHaveLength(1);
     await store.close();
   });
@@ -2633,7 +2675,7 @@ describe('MongoSplitStateBackingStore', () => {
       if (mode === 'revoke') state.revokeAgentKey('p', 'key');
       await state.flush();
       expect(write).not.toHaveBeenCalled();
-      expect(handle.projects.docs.get('p')!.doc).toEqual(state.getProject('p'));
+      expect((await coldState(handle)).projects!.find(p => p.id === 'p')).toEqual(state.getProject('p'));
       if (mode === 'renew') expect(Date.parse(project.agentKeys![0].expiresAt!)).toBeGreaterThan(Date.now() + 86400000);
       if (mode === 'revoke') expect(handle.projects.docs.get('p')!.doc.agentKeys![0].revokedAt).toBeTruthy();
       await store.close();
@@ -2649,7 +2691,7 @@ describe('MongoSplitStateBackingStore', () => {
     state.touchAgentKeyLastUsed('p', 'key'); const third = state.flush();
     release(); await Promise.all([first, second, third]);
     expect(write).not.toHaveBeenCalled();
-    expect(handle.projects.docs.get('p')!.doc).toEqual(state.getProject('p'));
+    expect((await coldState(handle)).projects!.find(p => p.id === 'p')).toEqual(state.getProject('p'));
     expect(handle.projects.docs.get('p')!.doc.name).toBe('latest');
     await store.close();
   });
@@ -2675,7 +2717,7 @@ describe('MongoSplitStateBackingStore', () => {
     state.touchAgentKeyLastUsed('p', 'key');
     await expect(state.flush()).rejects.toThrow('stamp IO');
     await state.flush();
-    expect(handle.projects.docs.get('p')!.doc).toEqual(state.getProject('p'));
+    expect((await coldState(handle)).projects!.find(p => p.id === 'p')).toEqual(state.getProject('p'));
     await store.close();
   });
 
@@ -3159,4 +3201,243 @@ describe('Mongo 分片冷启动', () => {
     ]));
     expect(store.startupStages.every(row => Object.keys(row).sort().join() === 'endedAt,name,startedAt')).toBe(true);
   });
+});
+
+describe('投递回执按 ID 持久化', () => {
+  const at = (n: number) => new Date(Date.UTC(2026, 1, 1, 0, 0, n)).toISOString();
+  async function start(n: number) {
+    const handle = new FakeSplitHandle();
+    const store = new MongoSplitStateBackingStore(handle);
+    await store.init();
+    const live = emptyState();
+    live.githubWebhookDeliveries = Array.from({ length: n }, (_, i) => makeDelivery('d' + i, at(i)));
+    store.save(live);
+    await store.flush();
+    handle.webhookDeliveries.bulkWrites.length = 0;
+    return { store, live, handle };
+  }
+
+  it('真实回执追加跨过全局上限时只删被裁剪的项，不复制幸存历史正文', async () => {
+    const { store, handle } = await start(1000);
+    const state = new StateService('/tmp/cds-delivery-unused/state.json', undefined, store);
+    state.load();
+    await state.flush();
+    let reads = 0;
+    const prior = state.getGithubWebhookDeliveries(1)[0];
+    Object.defineProperty(prior, 'payloadSnippet', { enumerable: true, get() { reads++; return undefined; } });
+    state.recordGithubWebhookDelivery(makeDelivery('next', at(1001)));
+    await state.flush();
+    expect(reads).toBe(0);
+    expect(handle.webhookDeliveries.docs.size).toBe(1000);
+    expect(handle.webhookDeliveries.docs.has('d0')).toBe(false);
+    expect(handle.webhookDeliveries.docs.has('d999')).toBe(true);
+    const result = await coldState(handle);
+    expect(result.githubWebhookDeliveries?.at(-1)?.id).toBe('next');
+  });
+
+  it('一个批次保留多个追加、未入库记录和删除，未点名的全量变更优先', async () => {
+    const { store, handle, live } = await start(3);
+    const list = live.githubWebhookDeliveries!;
+    list.shift();
+    list.push(makeDelivery('prior', at(4)));
+    for (const id of ['aa', 'bb']) {
+      list.push(makeDelivery(id, at(list.length + 2)));
+      store.save(live, [{ kind: 'webhookDeliveries', id }]);
+    }
+    await store.flush();
+    expect([...handle.webhookDeliveries.docs.keys()].sort()).toEqual(['aa', 'bb', 'd1', 'd2', 'prior']);
+    list[0].payloadSnippet = 'revised';
+    store.save(live, [{ kind: 'webhookDeliveries' }]);
+    list.push(makeDelivery('cc', at(10)));
+    store.save(live, [{ kind: 'webhookDeliveries', id: 'cc' }]);
+    await store.flush();
+    expect(handle.webhookDeliveries.docs.get('d1')?.doc.payloadSnippet).toBe('revised');
+    expect(handle.webhookDeliveries.docs.has('cc')).toBe(true);
+  });
+
+  it('相同时间有多次强制刷新时，以最后一次快照为准，异步落库不读后续改动', async () => {
+    const { store, handle, live } = await start(1);
+    let resume!: () => void;
+    handle.webhookDeliveries.bulkWriteGate = new Promise(resolve => { resume = resolve; });
+    const saves = ['a', 'b', 'c'].map((id, i) => {
+      live.githubWebhookDeliveries!.push(makeDelivery(id, at(i + 1)));
+      store.save(live, [{ kind: 'webhookDeliveries', id }]);
+      return store.flush();
+    });
+    live.githubWebhookDeliveries![1].error = 'later';
+    live.githubWebhookDeliveries!.pop();
+    resume();
+    await Promise.all(saves);
+    const durable = await coldState(handle);
+    expect(durable.githubWebhookDeliveries?.map(row => row.id)).toEqual(['d0', 'a', 'b', 'c']);
+    expect(durable.githubWebhookDeliveries?.[1].error).toBeUndefined();
+  });
+
+  it('真实写失败后，下个不同 ID 的回执会带回未确认的投递', async () => {
+    const { store, handle, live } = await start(1);
+    handle.webhookDeliveries.failNextBulkWrite = new Error('delivery retry');
+    live.githubWebhookDeliveries!.push(makeDelivery('x', at(1)));
+    store.save(live, [{ kind: 'webhookDeliveries', id: 'x' }]);
+    await expect(store.flush()).rejects.toThrow('delivery retry');
+    live.githubWebhookDeliveries!.push(makeDelivery('y', at(2)));
+    store.save(live, [{ kind: 'webhookDeliveries', id: 'y' }]);
+    await store.flush();
+    expect((await coldState(handle)).githubWebhookDeliveries?.map(row => row.id)).toEqual(['d0', 'x', 'y']);
+  });
+
+  it('旧 ID 与归一化值不同时保留原始记录和写入顺序', async () => {
+    const { store, handle, live } = await start(1);
+    live.githubWebhookDeliveries!.push(makeDelivery('odd/id', at(1)));
+    store.save(live, [{ kind: 'webhookDeliveries', id: 'odd/id' }]);
+    await store.flush();
+    expect(handle.webhookDeliveries.docs.get('odd-id')?.doc.id).toBe('odd/id');
+  });
+});
+
+describe('启动配置迁移的保存边界', () => {
+  const service = (store: MongoSplitStateBackingStore) => new StateService('/unused/state.json', undefined, store);
+  const at = '2026-07-21T00:00:01.000Z';
+  const base = (): CdsState => {
+    const seed = emptyState();
+    seed.projects = ['p', 'q'].map(id => ({
+      id, name: id, slug: 'repo-' + id, kind: 'git', createdAt: at, updatedAt: at,
+    }));
+    seed.branches.b = {
+      id: 'b', branch: 'preview', projectId: 'p', worktreePath: '', status: 'idle', createdAt: at, services: {},
+    };
+    seed.deploymentRuns = { retained: { ...makeRun('retained', 'b'), projectId: 'p' } };
+    seed.githubWebhookDeliveries = [makeDelivery('history', at)];
+    seed.activityLogs = { p: [makeActivityLog('p', 1, at)] };
+    return seed;
+  };
+
+  async function persist(handle: FakeSplitHandle, seed: CdsState) {
+    const store = new MongoSplitStateBackingStore(handle);
+    await store.init();
+    store.save(seed); await store.flush(); await store.close();
+  }
+
+  // Open a real split-store startup path. Observe the caller and the physical
+  // clone boundary separately, then discard all live references before reading.
+  async function migrate(handle: FakeSplitHandle, changes: boolean, logs = base().activityLogs!.p) {
+    const store = new MongoSplitStateBackingStore(handle);
+    await store.init();
+    // The fake driver normally returns references. Detach its documents before
+    // migration so a missing write cannot be hidden by a live object alias.
+    for (const collection of Object.values(handle)) {
+      if (collection instanceof FakeSplitCollection) collection.docs = structuredClone(collection.docs);
+    }
+    const state = service(store);
+    const saves = vi.spyOn(store, 'save');
+    const clones = vi.spyOn(globalThis, 'structuredClone');
+    try {
+      state.load();
+      await state.flush();
+      expect(saves.mock.calls.length > 0).toBe(changes);
+      expect(clones.mock.calls.some(([input]) => input === state.getState()
+        || input === state.getState().deploymentRuns?.retained || input === state.getState().githubWebhookDeliveries)).toBe(false);
+      for (const [, hints] of saves.mock.calls) {
+        expect(hints?.length).toBeGreaterThan(0);
+        expect(hints?.every(hint => ['projects', 'branches', 'global'].includes(hint.kind))).toBe(true);
+      }
+    } finally {
+      clones.mockRestore(); saves.mockRestore(); await store.close();
+    }
+    const reopened = new MongoSplitStateBackingStore(handle);
+    await reopened.init();
+    try {
+      const result = reopened.load()!;
+      expect(result.deploymentRuns?.retained).toEqual({ ...makeRun('retained', 'b'), projectId: 'p' });
+      expect(result.githubWebhookDeliveries).toEqual([makeDelivery('history', at)]);
+      expect(result.activityLogs?.p).toEqual(logs);
+      return result;
+    } finally { await reopened.close(); }
+  }
+
+  it('新项目缺少预览偏好，单次迁移不复制无关历史，重启不重复写', async () => {
+    const handle = new FakeSplitHandle();
+    await persist(handle, base());
+    const store = new MongoSplitStateBackingStore(handle);
+    await store.init();
+    const state = service(store); state.load(); await state.flush(); await store.close();
+    const ready = await coldState(handle);
+    const p = ready.projects!.find(project => project.id === 'p')!;
+    delete p.previewMode;
+    delete p.defaultBranch;
+    ready.defaultBranch = 'b';
+    ready.commentTemplate = { body: 'legacy' };
+    const q = ready.projects!.find(project => project.id === 'q')!;
+    q.commentTemplate = { body: 'own' };
+    const before = q.updatedAt;
+    await persist(handle, ready);
+    const after = await migrate(handle, true);
+    expect(after.projects?.find(x => x.id === 'p')).toMatchObject({
+      previewMode: 'multi', defaultBranch: 'b', commentTemplate: { body: 'legacy' },
+    });
+    const unchanged = after.projects?.find(x => x.id === 'q');
+    expect(unchanged).toMatchObject({ updatedAt: before, commentTemplate: { body: 'own' } });
+    expect(unchanged?.defaultBranch).toBeFalsy();
+    await migrate(handle, false);
+  });
+
+  it('同时保留分支修复、项目历史和全局归档裁剪，已删除的历史不会随重启复活', async () => {
+    const handle = new FakeSplitHandle(), seed = base();
+    const b = seed.branches.b;
+    b.lastStopSource = 'user';
+    b.buildQueue = { queuedAt: at, ahead: 1, active: 1, max: 1, serviceIds: ['api'] };
+    seed.activityLogs!.p[0] = { ...seed.activityLogs!.p[0], type: 'stop', actor: 'system:webhook', branchId: 'b' };
+    const archived = (branchId: string) => ({
+      id: branchId, branchId, profileId: 'api', source: 'manual-stop' as const, capturedAt: '2000-01-01T00:00:00Z',
+      sha256: 'test', byteLength: 2, lineCount: 1, masked: true, logs: 'ok',
+    });
+    seed.containerLogArchives = { orphan: [archived('orphan')], b: [archived('b')] };
+    await persist(handle, seed);
+    const after = await migrate(handle, true, seed.activityLogs!.p);
+    expect(after.branches.b.lastStopSource).toBe('webhook');
+    expect(after.branches.b.buildQueue).toBeUndefined();
+    expect(after.projects?.every(p => p.dockerNetwork === 'cds-proj-' + p.id && p.identityHistory?.length === 1)).toBe(true);
+    expect(after.containerLogArchives).toEqual({ b: [archived('b')] });
+    await migrate(handle, false, seed.activityLogs!.p);
+  });
+});
+
+it('清理待办登记和结清只更新全局文档，重启保留容器、网络、工作树和派生库的准确状态', async () => {
+  const handle = new FakeSplitHandle(), backing = new MongoSplitStateBackingStore(handle);
+  await backing.init();
+  const state = new StateService('/unused/state.json', undefined, backing);
+  state.load();
+  const at = '2026-07-21T00:00:00.000Z';
+  state.addProject({ id: 'repo', name: 'Repo', slug: 'repo', kind: 'git', createdAt: at, updatedAt: at });
+  state.save(); await state.flush();
+  const owner = { projectId: 'repo', requestedAt: at };
+  const snapshot = {
+    id: 'replica', profileId: 'api', memberId: '1', engine: 'mongo' as const,
+    sourceDb: 'base', dbName: 'copy', infraContainer: 'store', clonedAt: at,
+  };
+  const saves = vi.spyOn(backing, 'save');
+  try {
+    state.addContainerTeardownTombstones([{ ...owner, containerName: 'old', removeVolumes: true }]);
+    state.addNetworkTeardowns([{ projectId: 'repo', name: 'net' }]);
+    state.addDeletedProjectWorktreeBucket('repo');
+    state.addPendingReplicaDbDrop({ ...owner, snapshot });
+    await state.flush();
+    const pending = await coldState(handle);
+    expect(pending.pendingContainerTeardowns).toEqual([{ ...owner, containerName: 'old', removeVolumes: true }]);
+    expect(pending.pendingNetworkTeardowns).toEqual([{ projectId: 'repo', name: 'net' }]);
+    expect(pending.deletedProjectWorktreeBuckets?.[0].projectId).toBe('repo');
+    expect(pending.pendingReplicaDbDrops).toEqual([{ ...owner, snapshot }]);
+
+    state.removeContainerTeardownTombstone('old');
+    state.removeNetworkTeardown('net', 'repo');
+    state.removeDeletedProjectWorktreeBucket('repo');
+    state.removePendingReplicaDbDrop('copy', 'store');
+    await state.flush();
+    const cleared = await coldState(handle);
+    expect(cleared.pendingContainerTeardowns ?? []).toEqual([]);
+    expect(cleared.pendingNetworkTeardowns ?? []).toEqual([]);
+    expect(cleared.deletedProjectWorktreeBuckets ?? []).toEqual([]);
+    expect(cleared.pendingReplicaDbDrops ?? []).toEqual([]);
+    expect(cleared.projects?.map(p => p.id)).toContain('repo');
+    expect(saves.mock.calls.map(([, hints]) => hints)).toEqual(Array.from({ length: 8 }, () => [{ kind: 'global' }]));
+  } finally { saves.mockRestore(); await backing.close(); }
 });

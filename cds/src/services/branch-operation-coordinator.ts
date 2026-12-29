@@ -1,4 +1,6 @@
 import { randomUUID } from 'node:crypto';
+import type { QueuedPhase } from './deployment-admission.js';
+import type { DeploymentPhaseBudget } from './deployment-phase-budget.js';
 import type { ServerEventLogSink } from './server-event-log-store.js';
 import type { DeploymentInputSnapshot } from './deployment-input.js';
 import type { ArtifactAdmission } from './artifact-admission.js';
@@ -293,6 +295,7 @@ export class BranchOperationCoordinator {
   private generations = new Map<string, number>();
 
   private readonly operationEndListeners = new Set<(operationId: string, generation: number, status: 'cancelled' | 'failed' | 'interrupted') => void>();
+  private readonly restartHolds = new Set<(pending: PendingWebhookDeploy) => boolean>();
   private readonly normalShutdownPendingGuards = new Set<(pending: PendingWebhookDeploy) => boolean>();
 
   constructor(private readonly events?: ServerEventLogSink | null) {}
@@ -691,6 +694,49 @@ export class BranchOperationCoordinator {
     return this.drainReady(lease.branchId, lease.request.projectId, limit);
   }
 
+  /**
+   * 空闲窗口排空时，上一代等内存失败会立即把同分支的下一次推送拉进新一轮等待。
+   * 只延后领取在本轮亲眼观察到的、已可靠落盘的原待办。已有执行资格一概不动。
+   */
+  holdForMemoryDrain(until: number, budget: Pick<DeploymentPhaseBudget, 'hasKnownStartupShortage'>) {
+    const seen = new WeakMap<PendingWebhookDeploy, number>();
+    const held = new Set<PendingWebhookDeploy>();
+    const hold = (pending: PendingWebhookDeploy) => {
+      const request = seen.get(pending);
+      if (!request || Date.now() >= until || !budget.hasKnownStartupShortage(request)
+        || !this.canPreserveOnShutdown(pending)) return false;
+      held.add(pending);
+      return true;
+    };
+    this.restartHolds.add(hold);
+    return {
+      observe: (starts: readonly QueuedPhase[]) => {
+        for (const r of starts) {
+          const m = r.memory;
+          if (r.reason !== 'memory-headroom' || !r.branchId || !r.operationId || !r.operationGeneration
+            || !m || m.availableMB === null || !(m.availableMB < m.requiredMB) || !(m.requestedMB > 0)) continue;
+          const next = this.getPendingWebhookDeploy(r.branchId);
+          if (!next || next.request.trigger !== 'webhook' || next.request.kind !== 'deploy' || next.request.profileId
+            || next.generation <= r.operationGeneration || next.operationId === r.operationId
+            || !r.projectId || r.projectId !== (next.request.projectId || 'default')) continue;
+          const active = this.getActiveOperations(r.branchId).some(a => !a.cancelled && a.request.kind === 'deploy'
+            && a.operationId === r.operationId && a.generation === r.operationGeneration
+            && (a.request.projectId || 'default') === r.projectId);
+          if (active) seen.set(next, Math.min(seen.get(next) ?? Infinity, m.requestedMB));
+        }
+      },
+      count: () => [...held].filter(p => this.getUnclaimedPending(p.operationId, p.generation) === p).length,
+      dispose: () => { this.restartHolds.delete(hold); held.clear(); },
+    };
+  }
+
+  private canPreserveOnShutdown(pending: PendingWebhookDeploy): boolean {
+    return this.getUnclaimedPending(pending.operationId, pending.generation) === pending
+      && [...this.normalShutdownPendingGuards].some(guard => {
+        try { return guard(pending); } catch { return false; }
+      });
+  }
+
   /** 领取可执行意图；用于完成、派发失败及定时对账，领取后仍由凭据保护。 */
   drainReady(branchId?: string, projectId?: string | null, limit = Infinity): PendingWebhookDeploy[] {
     this.prunePendingReplayClaims();
@@ -705,6 +751,7 @@ export class BranchOperationCoordinator {
       if (this.pendingWebhookDeploys.get(key) !== pending) continue;
       if (this.findWaitingBarrier(pending.request, pending.generation)) continue;
       if (ready.some(item => this.operationsConflict(item.request, pending.request))) continue;
+      if (this.restartHolds.size && [...this.restartHolds].some(hold => hold(pending))) continue;
       this.pendingWebhookDeploys.delete(key);
       this.pendingReplayClaims.set(this.replayKey(pending), { pending, expiresAt: Date.now() + 5 * 60_000 });
       ready.push(pending);
@@ -767,10 +814,7 @@ export class BranchOperationCoordinator {
     }
     for (const [key, pending] of this.pendingWebhookDeploys) {
       const { operationId, generation } = pending;
-      const unclaimed = this.getUnclaimedPending(operationId, generation) === pending;
-      const preserved = options.normalShutdown === true && unclaimed && [...this.normalShutdownPendingGuards].some(guard => {
-        try { return guard(pending); } catch { return false; }
-      });
+      const preserved = options.normalShutdown === true && this.canPreserveOnShutdown(pending);
       if (preserved && this.pendingWebhookDeploys.get(key) === pending
         && pending.operationId === operationId && pending.generation === generation) {
         this.pendingWebhookDeploys.delete(key);
@@ -1095,8 +1139,12 @@ export class BranchOperationCoordinator {
   }
 
   /** HTTP 派发失败或分支消失后释放凭据，迟到回调不能释放另一个代次。 */
-  releasePendingReplay(pending: PendingWebhookDeploy, reason: string): PendingWebhookDeploy[] {
+  failPendingReplay(pending: PendingWebhookDeploy, reason: string): void {
     this.cancelPendingReplayClaim(this.replayKey(pending), reason);
+  }
+
+  releasePendingReplay(pending: PendingWebhookDeploy, reason: string): PendingWebhookDeploy[] {
+    this.failPendingReplay(pending, reason);
     return this.drainReady(pending.branchId, pending.request.projectId);
   }
 

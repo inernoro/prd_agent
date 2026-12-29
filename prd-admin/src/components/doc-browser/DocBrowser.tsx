@@ -83,7 +83,7 @@ function TagColorSwatchPicker({
               height: 16,
               background: spec.dot,
               border: selected ? '2px solid #fff' : '2px solid transparent',
-              boxShadow: selected ? `0 0 0 1.5px ${spec.dot}` : 'none',
+              boxShadow: selected ? `inset 0 0 0 1.5px ${spec.dot}` : 'none',
             }}
           />
         );
@@ -166,7 +166,7 @@ function TagRowChips({ tags, onToggleTag, activeTags, max = 2 }: { tags: string[
             style={{
               height: 15, lineHeight: '15px', background: c.bg, color: c.text,
               border: `1px solid ${active ? c.text : c.border}`,
-              boxShadow: active ? `0 0 0 1px ${c.border}` : 'none',
+              boxShadow: active ? `inset 0 0 0 1px ${c.border}` : 'none',
             }}
             title={onToggleTag ? `#${t} · 点击${active ? '取消筛选' : '按此标签筛选'}` : `#${t}`}
           >
@@ -248,6 +248,7 @@ import {
   stripDuplicatedBlockPrefix,
   type ResolvedRange,
 } from './selectionEdit';
+import { documentOccurrence, takeDocumentRange } from '../context-ask/rewriteSelection';
 import { useScrollFollowTransform, usePaneRect } from './useOverlayFollow';
 import { buildInlineDiffBody } from './selectionDiffMarkup';
 import {
@@ -1882,19 +1883,7 @@ export function DocBrowser({
     const container = contentAreaRef.current;
     if (range && container && liveSelection.selectedText) {
       try {
-        const pre = document.createRange();
-        pre.selectNodeContents(container);
-        pre.setEnd(range.startContainer, range.startOffset);
-        const prefixText = pre.toString();
-        const fullText = container.textContent ?? '';
-        const needle = liveSelection.selectedText;
-        const countIn = (s: string) => {
-          let i = 0; let n = 0;
-          while ((i = s.indexOf(needle, i)) >= 0) { n += 1; i += needle.length; }
-          return n;
-        };
-        domOccurrenceIndex = countIn(prefixText);
-        domOccurrenceTotal = countIn(fullText);
+        ({ domOccurrenceIndex, domOccurrenceTotal } = documentOccurrence(container, range, liveSelection.selectedText));
       } catch { /* 序号算不出就不带，resolveSelectionRange 会按"无法定位"禁用替换 */ }
     }
     return {
@@ -2866,10 +2855,10 @@ export function DocBrowser({
   // 直接用阅读器当前选中的条目。与目录右键共用正文判定，分享阅读器不传 onReprocess。
   const askAction = !editMode && onReprocess && selectedEntryData && canReprocess(selectedEntryData) ? (
     isMobile ? (
-      <button type="button" aria-label="问问 AI" aria-haspopup="dialog" title="向当前文档提问"
+      <button type="button" aria-label="提问" aria-haspopup="dialog" title="向当前文档提问"
         className="reader-ask inline-grid h-11 min-w-11 shrink-0 place-items-center"
         onClick={() => onReprocess(selectedEntryData.id)}>
-        <span><MessageCircleQuestion size={16} aria-hidden />AI</span>
+        <span>提问</span>
       </button>
     ) : <Button variant="primary" size="xs" className="shrink-0 whitespace-nowrap gap-1.5 min-h-[34px] max-md:h-11 max-md:w-11 max-md:px-0"
       title="问问 AI，可引用技能向当前文档提问" aria-haspopup="dialog"
@@ -3959,7 +3948,7 @@ export function DocBrowser({
                 )}
                 {/* 划词选中时的浮层动作条——评论按钮仅有评论权限时出现（只读访客不弹，
                     避免写了提交才 403，Codex P2）；AI 改写/配图按钮仅可写 + 文本类条目时出现 */}
-                {liveSelection && !composer && !aiPopover && !imagePopover && !rewrite && !editMode
+                {liveSelection && !contentAreaRef.current?.hasAttribute('data-rewrite-pick') && !composer && !aiPopover && !imagePopover && !rewrite && !editMode
                   && (commentsCanCreate || selectionAiAvailable) && (
                   <SelectionActionPopover
                     selection={liveSelection}
@@ -3972,30 +3961,6 @@ export function DocBrowser({
                       setComposer(snap);
                       clearLiveSelection();
                     } : undefined}
-                    onMicroReplace={selectionAiAvailable && onReprocess ? () => {
-                      const snap = captureSelectionSnapshot();
-                      if (!snap) return;
-                      const body = selectionRawContent ?? '';
-                      const range = resolveSelectionRange(body, snap.sel);
-                      if (!range || !isReplaceSafe(body, range)) {
-                        toast.warning('无法安全定位', '请重新划选不跨越链接的文字。');
-                        return;
-                      }
-                      const offset = frontmatterPrefixOf(preview?.text ?? '', body).length + range.start;
-                      const selected = window.getSelection();
-                      const live = selected?.rangeCount ? selected.getRangeAt(0).cloneRange() : undefined;
-                      const text = body.slice(range.start, range.end);
-                      onReprocess(snap.entryId, { offset, text, reveal: paragraph => {
-                        const viewport = contentAreaRef.current;
-                        if (viewport?.dataset.documentEntry === snap.entryId) scrollToTextInContainer(viewport, paragraph, true);
-                      }, locate: () => {
-                        const viewport = contentAreaRef.current;
-                        if (!live || !viewport?.contains(live.commonAncestorContainer) || live.toString() !== text) return null;
-                        const rect = live.getBoundingClientRect(), bounds = viewport.getBoundingClientRect();
-                        return rect.top >= bounds.top && rect.bottom <= bounds.bottom ? rect : null;
-                      } });
-                      clearLiveSelection();
-                    } : undefined}
                     onAiRewrite={selectionAiAvailable ? () => {
                       const snap = captureSelectionSnapshot();
                       if (!snap) return;
@@ -4005,6 +3970,23 @@ export function DocBrowser({
                       const body = selectionRawContent ?? '';
                       const range = resolveSelectionRange(body, snap.sel);
                       if (range && isReplaceSafe(body, range)) {
+                        if (onReprocess) {
+                          const offset = frontmatterPrefixOf(preview?.text ?? '', body).length + range.start;
+                          const live = takeDocumentRange(contentAreaRef.current, snap.sel.selectedText);
+                          const text = body.slice(range.start, range.end);
+                          onReprocess(snap.entryId, { offset, text, reveal: paragraph => {
+                            const viewport = contentAreaRef.current;
+                            if (viewport?.dataset.documentEntry === snap.entryId) scrollToTextInContainer(viewport, paragraph, true);
+                          }, locate: () => {
+                            const viewport = contentAreaRef.current;
+                            if (!live || !viewport?.contains(live.commonAncestorContainer)
+                              || live.toString().trim() !== snap.sel.selectedText.trim()) return null;
+                            const rect = live.getBoundingClientRect(), bounds = viewport.getBoundingClientRect();
+                            return rect.top >= bounds.top && rect.bottom <= bounds.bottom ? rect : null;
+                          } });
+                          clearLiveSelection();
+                          return;
+                        }
                         setRewrite({
                           entryId: snap.entryId,
                           sel: snap.sel,
@@ -4467,7 +4449,6 @@ function SelectionActionPopover({
   selection,
   onAddComment,
   onAiRewrite,
-  onMicroReplace,
   onAiImage,
 }: {
   selection: ContentSelectionInfo;
@@ -4475,13 +4456,11 @@ function SelectionActionPopover({
   onAddComment?: () => void;
   /** 可写 + 文本类条目时提供：划词 AI 改写 */
   onAiRewrite?: () => void;
-  onMicroReplace?: () => void;
   /** 可写 + 文本类条目时提供：为选中内容配图 */
   onAiImage?: () => void;
 }) {
   const actions = [
     onAddComment && { key: 'comment', icon: <MessageSquarePlus size={13} />, label: '评论', onClick: onAddComment },
-    onMicroReplace && { key: 'micro', icon: <MessageCircleQuestion size={13} />, label: '微替换', onClick: onMicroReplace },
     onAiRewrite && { key: 'rewrite', icon: <Sparkles size={13} />, label: 'AI 改写', onClick: onAiRewrite },
     onAiImage && { key: 'image', icon: <ImagePlus size={13} />, label: '配图', onClick: onAiImage },
   ].filter(Boolean) as Array<{ key: string; icon: ReactNode; label: string; onClick: () => void }>;

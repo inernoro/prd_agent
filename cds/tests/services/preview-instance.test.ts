@@ -71,6 +71,9 @@ describe('scrubParentSecretsFromEnv', () => {
       CDS_PASSWORD: 'parent-gate-leak',
       // 子实例专用凭据 → 清洗后重映射
       CDS_PREVIEW_USERNAME: 'child-admin',
+      CDS_IDENTITY_GOOGLE_PROJECT_ID: 'parent',
+      CDS_IDENTITY_GOOGLE_PREVIEW_CLIENT_ID: 'parent-only',
+      CDS_IDENTITY_GOOGLE_PRODUCTION_CLIENT_SECRET: 'parent-secret',
       CDS_PREVIEW_PASSWORD: 'child-gate',
       CDS_PUBLIC_BASE_URL: 'https://parent-cds.example',
       CDS_PREVIEW_PUBLIC_BASE_URL: 'https://preview-cds.example/some/path',
@@ -84,7 +87,8 @@ describe('scrubParentSecretsFromEnv', () => {
     };
     const scrubbed = scrubParentSecretsFromEnv(env);
     expect(scrubbed.sort()).toEqual([
-      'AI_ACCESS_KEY', 'CDS_JWT_SECRET', 'CDS_MONGO_URI', 'CDS_PASSWORD',
+      'AI_ACCESS_KEY', 'CDS_IDENTITY_GOOGLE_PREVIEW_CLIENT_ID', 'CDS_IDENTITY_GOOGLE_PRODUCTION_CLIENT_SECRET',
+      'CDS_IDENTITY_GOOGLE_PROJECT_ID', 'CDS_JWT_SECRET', 'CDS_MONGO_URI', 'CDS_PASSWORD',
       'CDS_PREVIEW_PASSWORD', 'CDS_PREVIEW_PUBLIC_BASE_URL',
       'CDS_PREVIEW_SSO_AUTHORIZATION_URL',
       'CDS_PREVIEW_SSO_CLIENT_SECRET', 'CDS_PREVIEW_SSO_TOKEN_URL', 'CDS_PUBLIC_BASE_URL',
@@ -128,7 +132,7 @@ describe('scrubParentSecretsFromEnv', () => {
    * 所以扫描范围就是残留真出现过的那几处，而不是只扫 preview-instance.ts 一个文件
    * —— 只扫它自己的守卫恰好防不住它自己记录的那三次复发（第十四轮指出）。
    * 覆盖现行指引：cds/src 全部源码、两份 compose、隔离规则、债务登记指南和
-   * changelog 碎片。每个扫描清单项都对应仓库内可读的文件。
+   * 当前版本记录。合并旧分支时，若仍有历史碎片也要检查。
    * 红绿闭环：把那段注释改回「必须为它单独生成一把」（或写进上述任一文件），本用例立刻红。
    */
   it('仓库里不许再有「给子实例生成 AI 静态钥匙」的指示', () => {
@@ -139,6 +143,7 @@ describe('scrubParentSecretsFromEnv', () => {
       'cds-compose.yml',
       '.claude/rules/cross-project-isolation.md',
       'doc/guide.doc.pri.debt.md',
+      'CHANGELOG.md',
     ];
     for (const rel of anchors) {
       expect(fs.existsSync(path.join(repoRoot, rel)), `扫描清单里的 ${rel} 不在了，改名后要同步这里`)
@@ -156,8 +161,7 @@ describe('scrubParentSecretsFromEnv', () => {
     const targets = [
       ...anchors.map((rel) => path.join(repoRoot, rel)),
       ...walk(path.join(repoRoot, 'cds/src'), []),
-      ...fs
-        .readdirSync(changelogDir)
+      ...(fs.existsSync(changelogDir) ? fs.readdirSync(changelogDir) : [])
         .filter((name) => name.endsWith('.md'))
         .map((name) => path.join(changelogDir, name)),
     ];

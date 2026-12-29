@@ -1,7 +1,7 @@
 /* 从涌现交出来的内容在各个页面上的样子：交代、依据、原文、出处。颜色只取语义变量和 tokens.css 里的 --emw-* */
 :is(.emw-handoff, .emw-handoff-bar, .emw-trace, .emw-evidence, .emw-reader-body), :is(.emw-handoff, .emw-trace, .emw-evidence, .emw-reader-body) * { box-sizing: border-box; }
 :is(.emw-handoff, .emw-handoff-bar, .emw-trace, .emw-evidence) button:where(:not(.map-btn)) { font: inherit; cursor: pointer; color: inherit; background: transparent; border: 0; padding: 0; text-align: left; }
-:is(.emw-handoff, .emw-handoff-bar, .emw-trace, .emw-evidence) :is(button, select):focus-visible { outline: 2px solid var(--emw-core); outline-offset: 2px; }
+:is(.emw-handoff, .emw-handoff-bar, .emw-trace, .emw-evidence) :is(button, select):focus-visible { outline: 2px solid var(--emw-core); outline-offset: -2px; }
 :is(.emw-handoff, .emw-handoff-bar, .emw-trace, .emw-evidence) button:disabled { cursor: default; }
 .emw-reader-body p { position: relative; margin: 0 0 8px; padding: 10px 12px 10px 38px; border-radius: var(--radius-item); font-size: 14px; line-height: 1.8; color: var(--text-secondary); }
 .emw-reader-body p > span { position: absolute; left: 12px; font-size: 12px; color: var(--text-muted); font-variant-numeric: tabular-nums; }

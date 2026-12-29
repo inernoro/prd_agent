@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { ImageAdoptionChangedError } from '../services/image-cache-governance.js';
 import { isAuthenticatedHuman, isHumanSystemOwner } from '../services/human-auth.js';
 import type { OwnedResourceLifecycle } from '../services/owned-resource-task.js';
 import type { StateService } from '../services/state.js';
@@ -11,7 +12,7 @@ export function createOwnedResourceRetentionRouter(service?: OwnedResourceLifecy
   router.use('/janitor/tasks', (req, res, next) => {
     if (!service) { res.status(503).json({ error: '验收资源清单未接入，占用未知。' });return; }
     if ((req as any).cdsProjectKey || (isAuthenticatedHuman(req) && !isHumanSystemOwner(req)) || (req.method !== 'GET' && !isHumanSystemOwner(req))) {
-      res.status(403).json({ error: '全局验收资源退役需要系统所有者操作，Agent不能自批。' });return;
+      res.status(403).json({ error: '全局验收资源退役需要系统管理员操作，Agent不能自批。' });return;
     }
     next();
   });
@@ -27,15 +28,64 @@ export function createOwnedResourceRetentionRouter(service?: OwnedResourceLifecy
   });
   router.get('/janitor/tasks/images/state', (req, res) => res.json({ execution: images?.getSnapshot(), canAdopt: isHumanSystemOwner(req), canExecute: isHumanSystemOwner(req) && Boolean(images?.options.budgetBytes) }));
   router.get('/janitor/tasks/images/owners', (_req, res) => res.json({ projects: state?.getProjects().map(project => ({ id: project.id, name: project.name })) || [] }));
+  router.post('/janitor/tasks/images/adopt/preview', async (req, res) => {
+    if (!images || !state) { res.status(503).json({ error: '镜像或项目清单未接入。' }); return; }
+    const { projectId, identities, historyOffset } = req.body || {};
+    const history = historyOffset !== undefined;
+    if (typeof projectId !== 'string' || !/^[A-Za-z0-9_.-]{1,128}$/.test(projectId)
+      || !state.getProjects().some(p => p.id === projectId)
+      || (history ? identities !== undefined || !Number.isSafeInteger(historyOffset) || historyOffset < 0
+        : !Array.isArray(identities) || !identities.length || identities.length > 8
+          || !identities.every(id => typeof id === 'string' && /^sha256:[a-f0-9]{64}$/.test(id))
+          || new Set(identities).size !== identities.length)) {
+      res.status(400).json({ error: '请选择已有项目，再从历史版本查找或填写 1 至 8 个不重复的完整镜像 ID。' }); return;
+    }
+    try {
+      // Oldest retained versions first. Only compare pinned artifacts of this project.
+      // A mutable branch tag does not prove an image is the original build.
+      const fixed = new Map<string, Set<string>>();
+      for (const version of [...state.getDeploymentVersions({ projectId })].reverse()) {
+        if (version.projectId !== projectId) continue;
+        for (const { artifactImage } of Object.values(version.profiles || {})) {
+          const ref = artifactImage?.replace(/:[^/:@]+(?=@sha256:)/, '');
+          if (!ref || !/^[a-z0-9][a-z0-9._:/-]{0,438}@sha256:[a-f0-9]{64}$/.test(ref)) continue;
+          const versions = fixed.get(ref) || new Set<string>();
+          versions.add(version.id); fixed.set(ref, versions);
+        }
+      }
+      const sources = history ? [...fixed.keys()].slice(historyOffset, historyOffset + 8) : [];
+      const { items, lookups } = history
+        ? sources.length ? await images.previewAdoption(sources, true) : { items: [], lookups: [] }
+        : await images.previewAdoption(identities);
+      res.json({ projectId, ...(history && { history: { offset: historyOffset, total: fixed.size, lookups } }),
+        items: items.map(item => {
+          const matches = new Set<string>();
+          for (const ref of item.digests ?? []) fixed.get(ref)?.forEach(id => matches.add(id));
+          return { ...item, projectVersionCount: matches.size };
+        }) });
+    } catch {
+      res.status(503).json({ error: '宿主机或容器引用未核实，请稍后重新预检。未变更镜像归属。' });
+    }
+  });
   router.post('/janitor/tasks/images/adopt', async (req, res) => {
     const { identity, created, aliases, digests, projectId, ownershipEvidence, dataDisposition } = req.body || {};
     if (!images || typeof identity !== 'string' || !/^sha256:[a-f0-9]{64}$/.test(identity) || typeof created !== 'string'
       || ![aliases,digests].every(values=>Array.isArray(values)&&values.length<=100&&values.every(item=>typeof item==='string'&&item.length<=512))
       || typeof projectId !== 'string' || !/^[A-Za-z0-9_.-]{1,128}$/.test(projectId) || typeof ownershipEvidence !== 'string' || !ownershipEvidence.trim() || ownershipEvidence.length>2000
       || dataDisposition !== 'reproducible-artifact') { res.status(400).json({ error: '需要固定镜像身份、完整别名、项目和不含业务数据的可再生成产物依据。' });return; }
+    // Existing single-image reviews can still identify a retired project.
+    if (req.body.reviewProjectId !== undefined && (req.body.reviewProjectId !== projectId
+      || !state?.getProjects().some(p => p.id === projectId))) {
+      res.status(409).json({ code: 'review-project-changed', error: '预检项目已变化，请重新预检。' }); return;
+    }
     try { res.json(await images.adopt({ identity, created, aliases, digests, projectId, ownershipEvidence, dataDisposition,
       attestedBy: String((req as any).cdsUser.id || (req as any).cdsUser.username || 'system-owner') })); }
-    catch { res.status(409).json({ error: '归属、身份、registry 内容或持久审计未确认，镜像保持保护。' }); }
+    catch (error) {
+      if (error instanceof ImageAdoptionChangedError) {
+        res.status(409).json({ code: 'review-image-changed', error: error.message }); return;
+      }
+      res.status(409).json({ error: '归属、身份、registry 内容或持久审计未确认，请先核对记录并重新预检。' });
+    }
   });
   router.post('/janitor/tasks/images/reconcile', (_req, res) => {
     if (!images?.options.budgetBytes) { res.status(409).json({ error: '宿主镜像预算尚未启用，需先审查容量与保留需求。' });return; }
@@ -50,7 +100,7 @@ export function createOwnedResourceRetentionRouter(service?: OwnedResourceLifecy
   router.get('/janitor/tasks/data-cases', (_req, res) => res.json({ cases: state?.getLegacyDataCases() || [], notice: '仅记录归属与处置队列，不授予业务数据删除或生产迁移权限。' }));
   router.post('/janitor/tasks/data-cases/:id/confirm', async (req, res) => {
     const { disposition, note } = req.body || {};
-    if (!state || !['business-data', 'ephemeral-test', 'unknown'].includes(disposition) || typeof note !== 'string' || !note.trim() || note.length > 2000) { res.status(400).json({ error: '需要明确归属、处置说明及系统所有者身份。' });return; }
+    if (!state || !['business-data', 'ephemeral-test', 'unknown'].includes(disposition) || typeof note !== 'string' || !note.trim() || note.length > 2000) { res.status(400).json({ error: '需要明确归属、处置说明及系统管理员身份。' });return; }
     try {
       const entry = state.getLegacyDataCases().find(item => item.id === String(req.params.id));
       if (!entry || !worktreeBase || !entry.birthtimeMs || !Number.isSafeInteger(entry.device) || !Number.isSafeInteger(entry.inode)) throw new Error('identity-unconfirmed');

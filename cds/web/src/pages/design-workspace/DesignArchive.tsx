@@ -5,6 +5,7 @@ import type { DesignEntry, DesignVersion } from '../../../../src/shared/design-w
 import { colorsOf, typeOf } from './DesignFrameworkCards';
 import { designArtifact } from './design-ui';
 import { slotNames } from './record-model';
+import { DesignLinks } from './DesignRelations';
 import './design-archive.css';
 
 const viewLabels = { passed: '通过', missing: '缺检查', unverified: '待核对', failed: '未通过', no_image: '缺实拍', no_reference: '缺对照' };
@@ -34,6 +35,7 @@ export function DesignArchive({ entry, version, onOriginal, onScreen, evidence, 
     <div className="da-meta">V{archive.version} · {archive.screens.length} 个画面
       {archive.framework && <span>{archive.framework}{archive.frameworkVersion && ' v' + archive.frameworkVersion}</span>}
       <code title={archive.sourceCommit}>{archive.sourceCommit?.slice(0, 9)}</code></div>
+    <DesignLinks entry={entry} />
     {archive.latestVersion !== archive.version && <div className="da-warning">正在查历史版本。续稿前先对照 V{archive.latestVersion} 的同页更新。</div>}
     {archive.reason && <div className="da-reason">{archive.reason}</div>}
     {!!archive.intent.length && <details><summary>目标与完成条件 {archive.intent.length}</summary>

@@ -4,8 +4,8 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { DropdownItem, DropdownMenu } from '@/components/ui/dropdown-menu';
 import { ContentLoading } from '@/components/skeletons/ContentLoading';
 import type {
-  Criterion, CriterionResult, DebtDraft, DebtPatch, DecisionStructure, PlanningBoard, PlanningBriefCitation, PlanningBriefTarget, PlanningDebt, PlanningDebtDetail, PlanningDecision, PlanningDecisionLink, PlanningEvidence, PlanningPlan,
-  PlanningDebtList, PlanningDuplicateCandidate, PlanningProposal, PlanningRecordKind, PlanningRepaymentProof, PlanningSource, PlanningStep, PlanningStepDraft, RootCause,
+  Criterion, CriterionResult, DebtDraft, DebtPatch, PlanningBoard, PlanningBriefCitation, PlanningBriefTarget, PlanningDebt, PlanningDebtDetail, PlanningEvidence, PlanningPlan,
+  PlanningDebtList, PlanningDuplicateCandidate, PlanningProposal, PlanningRepaymentProof, PlanningSource, PlanningStep, PlanningStepDraft, RootCause,
 } from '../../../../src/shared/engineering-planning';
 import { closedDebt, dateLabel, events, kindLabels, planningPath, priorityLabels, shortId, sourceLabels, stepKindLabels, usePlanningRead, type PlanningInput } from './planning-ui';
 import { DebtCoin, DebtDeadline, DebtPriorityBadge, debtState, PlanningBadge, PlanningEmpty, type PlanningSelection } from './PlanningViews';
@@ -17,20 +17,18 @@ import { PlanningImportForm } from './PlanningImport';
 import { PlanningPullRequestList } from './PlanningPullRequests';
 
 export type PlanningAction =
-  | { kind: 'create'; record: PlanningRecordKind; decisionId?: string }
+  | { kind: 'create'; record: 'plan' | 'debt'; decisionId?: string }
   | { kind: 'import' }
   | { kind: 'reject'; proposal: PlanningProposal }
   | { kind: 'debt'; action: 'edit' | 'branch' | 'defer' | 'review' | 'start' | 'progress' | 'repay' | 'reopen' | 'drop' | 'hit' | 'merge' | 'not-duplicate';
       debt: PlanningDebt; collateralCandidates?: PlanningDebtDetail['collateralCandidates']; duplicateCandidates?: PlanningDebtDetail['duplicateCandidates'] }
   | { kind: 'health'; mode: DebtHealthMode; debt: PlanningDebt }
-  | { kind: 'decision'; action: 'accepted' | 'amended' | 'reviewed' | 'superseded' | 'deprecated'; decision: PlanningDecision }
   | { kind: 'step'; plan: PlanningPlan; step?: PlanningStep; initialStatus?: 'todo' | 'doing' | 'done';
       initialKind?: PlanningStep['kind']; initialRelatedId?: string; initialTitle?: string }
   | { kind: 'schedule'; debt: PlanningDebt };
 
 const debtActions = { edit: '补齐内容', branch: '调整决策归属', defer: '暂缓', review: '到期回看', start: '开始处理', progress: '记录进展', repay: '核对偿还标准', reopen: '重开债务', drop: '标记失效', hit: '我也踩到了',
   merge: '对比并合并', 'not-duplicate': '标记为不同问题' };
-const decisionActions = { accepted: '采纳决策', amended: '补充决策说明', reviewed: '完成复核', superseded: '取代决策', deprecated: '废弃决策' };
 const evidenceLabels: Record<PlanningEvidence['type'], string> = {
   test: '测试结果', change: '变更记录', acceptance: '验收记录', metric: '监控指标', log: '运行记录', doc: '文档', screenshot: '截图引用',
 };
@@ -112,12 +110,11 @@ function debtPatch(form: FormData, debt: PlanningDebt): DebtPatch {
 
 function actionTitle(action: PlanningAction) {
   switch (action.kind) {
-    case 'create': return action.record === 'debt' ? '记一笔债' : action.record === 'plan' ? '新建落地计划' : '记一个决策';
+    case 'create': return action.record === 'debt' ? '记一笔债' : '新建落地计划';
     case 'import': return '批量导入债务';
     case 'reject': return '驳回提案';
     case 'health': return debtHealthTitle(action.debt, action.mode);
     case 'debt': return debtActions[action.action];
-    case 'decision': return decisionActions[action.action];
     case 'step': return action.step ? '更新步骤' : '添加步骤';
     case 'schedule': return '排进落地计划';
   }
@@ -125,90 +122,6 @@ function actionTitle(action: PlanningAction) {
 
 function decisionOptions(board: PlanningBoard) {
   return board.decisions.filter(row => row.status !== 'superseded' && row.status !== 'deprecated').map(row => [row.id, row.title] as const);
-}
-
-function DecisionFields({ decision }: { decision?: PlanningDecision }) {
-  const [options, setOptions] = useState((decision?.options ?? []).map((option, idx) => ({ ...option, id: idx + 1 })));
-  const [chosen, setChosen] = useState(decision?.chosenOption ?? '');
-  const nextOption = useRef(options.length + 1);
-  return <>
-    <Field name="decisionKind" label="决策类型" initial={decision?.decisionKind ?? 'forward'} choices={[[ 'forward', '正向决策' ], ['debt', '债务决策' ]]} />
-    <fieldset className="ep-decision-options-form">
-      <legend>候选方案</legend>
-      {options.map((option, index) => <div className="ep-decision-option-fields" key={option.id}>
-        <label className="ep-field"><span>方案 {index + 1}</span><input name="optionTitle" value={option.title} maxLength={120}
-          onChange={event => {
-            const title = event.target.value;
-            setOptions(current => current.map(row => row.id === option.id ? { ...row, title } : row));
-            if (option.title && chosen === option.title) setChosen(title);
-          }} required /></label>
-        <div className="ep-form-pair">
-          <Field name="optionBenefits" label="好处" initial={option.benefits} max={2000} multiline />
-          <Field name="optionDrawbacks" label="代价" initial={option.drawbacks} max={2000} multiline />
-        </div>
-        <button className="ep-text-button" type="button" onClick={() => {
-          setOptions(current => current.filter(row => row.id !== option.id));
-          if (option.title === chosen) setChosen('');
-        }}>移除此方案</button>
-      </div>)}
-      {options.length < 12 && <button className="ep-button" type="button" onClick={() => {
-        const id = nextOption.current++;
-        setOptions(current => [...current, { id, title: '', benefits: undefined, drawbacks: undefined }]);
-      }}>添加方案</button>}
-      <label className="ep-field"><span>决定采用</span><select name="chosenOption" value={chosen} onChange={event => setChosen(event.target.value)}>
-        <option value="">仍在比较</option>{options.filter(row => row.title).map(row => <option key={row.id} value={row.title}>{row.title}</option>)}
-      </select></label>
-    </fieldset>
-    <Field name="consequences" label="预期后果" initial={decision?.consequences} multiline />
-    <Field name="aliases" label="日常说法（每行一个）" initial={decision?.aliases?.join('\n')} multiline />
-    <Field name="appliesTo" label="适用对象（每行填类型和名称）" initial={decision?.appliesTo?.map(item => item.kind + ' ' + item.ref).join('\n')}
-      placeholder="例如 config PREVIEW_PASSWORD" multiline />
-    <div className="ep-form-pair">
-      <Field name="provenanceLevel" label="证据等级" initial={decision?.provenance?.level ?? ''}
-        choices={[[ '', '未填写' ], ['original','原始记录'], ['backfilled','补录'], ['inferred','推断']]} />
-      <Field name="provenanceUrl" label="原始依据链接" initial={decision?.provenance?.url} />
-      <Field name="occurredOn" label="原始日期" initial={decision?.provenance?.occurredOn} date />
-      <Field name="decidedBy" label="原决定者" initial={decision?.provenance?.decidedBy} />
-    </div>
-    <Field name="evidenceBasis" label="推断或补录依据" initial={decision?.provenance?.basis} multiline />
-    <Field name="decisionLinks" label="决策文档（每行一个链接）" initial={decision?.links?.map(item => item.url).join('\n')} multiline />
-    <Field name="pullRequestUrl" label="GitHub PR 链接" initial={decision?.pullRequest?.url} />
-    <div className="ep-form-pair">
-      <Field name="destinationLabel" label="预览目的地" initial={decision?.pullRequest?.target?.label} max={160} />
-      <Field name="destinationPath" label="预览页面路径" initial={decision?.pullRequest?.target?.path} />
-    </div>
-  </>;
-}
-
-function decisionInput(form: FormData, previous?: PlanningDecision) {
-  const benefits = form.getAll('optionBenefits').map(value => String(value).trim());
-  const drawbacks = form.getAll('optionDrawbacks').map(value => String(value).trim());
-  const options = form.getAll('optionTitle').map((value, index) => ({
-    title: String(value).trim(), benefits: benefits[index] || undefined, drawbacks: drawbacks[index] || undefined,
-  }));
-  const aliases = lines(optional(form, 'aliases')) ?? [];
-  const subjects = (lines(optional(form, 'appliesTo')) ?? []).map(value => {
-    const [kind, ...name] = value.split(/\s+/);
-    if (!['feature','config','preview','module'].includes(kind) || !name.length) throw new Error('适用对象每行填写类型和名称');
-    return { kind: kind as 'feature' | 'config' | 'preview' | 'module', ref: name.join(' ') };
-  });
-  const level = optional(form, 'provenanceLevel') as NonNullable<DecisionStructure['provenance']>['level'] | undefined;
-  const provenanceUrl = optional(form, 'provenanceUrl');
-  const basis = optional(form, 'evidenceBasis');
-  if ((level || provenanceUrl) && (!level || !provenanceUrl)) throw new Error('请同时填写原始依据和证据等级');
-  if (level === 'inferred' && !basis) throw new Error('推断需要说明依据');
-  const structure: DecisionStructure = { decisionKind: field(form, 'decisionKind') as DecisionStructure['decisionKind'],
-    options, chosenOption: optional(form, 'chosenOption'), consequences: optional(form, 'consequences'),
-    aliases, appliesTo: subjects,
-    provenance: level && provenanceUrl ? { level, url: provenanceUrl, occurredOn: optional(form, 'occurredOn'),
-      decidedBy: optional(form, 'decidedBy'), basis } : undefined };
-  const links: PlanningDecisionLink[] = (lines(optional(form, 'decisionLinks')) ?? []).map(url =>
-    previous?.links?.find(link => link.url === url) ?? { type: /\/adr(?:\/|[-_])/i.test(url) ? 'adr' : 'doc', title: url.slice(0, 200), url });
-  const url = optional(form, 'pullRequestUrl');
-  const label = optional(form, 'destinationLabel');
-  const path = optional(form, 'destinationPath');
-  if ((label || path) && (!url || !label || !path)) throw new Error('请填写预览目的地、页面路径和对应的 GitHub PR 链接');
-  return { structure, links, pullRequest: url ? { url, ...(label && path ? { target: { label, path } } : {}) } : undefined };
 }
 
 function RepaymentCheck({ criterion, number, verdict, onChange }: {
@@ -352,12 +265,10 @@ function actionFields(action: PlanningAction, board: PlanningBoard, duplicateChe
       <SourceFields />
       {action.record === 'debt' ? <><Field name="decisionId" label="所属决策" initial={action.decisionId} choices={[[ '', '未归属决策' ], ...decisionOptions(board)]} /><DebtFields /></>
         : <><Field name="summary" label="概况" multiline /><Field name="owner" label="负责人" max={120} />
-          {action.record === 'decision' ? <><Field name="rationale" label="决策与取舍" multiline /><Field name="reviewAt" label="复核日期" date />
-            <DecisionFields /><LinkedDebtsField projectId={board.projectId} legend="计划解决的债务" /></>
-            : <><Field name="decisionId" label="关联决策" choices={[[ '', '未关联' ], ...decisionOptions(board)]} />
-              <div className="ep-form-pair"><Field name="startAt" label="开始日期" date /><Field name="dueAt" label="计划期限" date /></div>
-              <Field name="initialTasks" label="初始步骤（每行一个任务）" multiline />
-              <LinkedDebtsField projectId={board.projectId} legend="要还的债" /></>}</>}
+          <Field name="decisionId" label="关联决策" choices={[[ '', '未关联' ], ...decisionOptions(board)]} />
+          <div className="ep-form-pair"><Field name="startAt" label="开始日期" date /><Field name="dueAt" label="计划期限" date /></div>
+          <Field name="initialTasks" label="初始步骤（每行一个任务）" multiline />
+          <LinkedDebtsField projectId={board.projectId} legend="要还的债" /></>}
     </>;
     case 'reject': return <Field name="reason" label="驳回原因" required multiline />;
     case 'health': return null;
@@ -390,15 +301,6 @@ function actionFields(action: PlanningAction, board: PlanningBoard, duplicateChe
       }
       break;
     }
-    case 'decision': return <>
-      {action.action === 'superseded' && <>
-        <Field name="successorId" label="已采纳的接替决策" required choices={[[ '', '选择接替决策' ], ...board.decisions
-          .filter(row => row.status === 'accepted' && row.id !== action.decision.id).map(row => [row.id, row.title] as const)]} />
-        <label className="ep-check"><input type="checkbox" name="transfer" defaultChecked /> 转移未还债务</label>
-      </>}
-      <Field name="reason" label="说明" required multiline />
-      {action.action === 'amended' && <DecisionFields decision={action.decision} />}
-    </>;
     case 'step': return action.step ? <>
       <Field name="status" label="步骤状态" initial={action.initialStatus ?? action.step.status} choices={[[ 'todo', '待处理' ], ['doing', '进行中'], ['done', '完成']]} />
       <Field name="note" label="状态变化依据" required multiline />
@@ -430,11 +332,6 @@ function actionCommand(action: PlanningAction, form: FormData, board: PlanningBo
         decisionId: optional(form, 'decisionId'), ...(form.has('assignToSelf') ? { assignToSelf: true } : {}) };
       const common = { title, source, summary: optional(form, 'summary'), owner: optional(form, 'owner') };
       const linked = JSON.parse(field(form, 'linkedDebts') || '[]') as Pick<PlanningDebt, 'id' | 'title'>[];
-      if (action.record === 'decision') {
-        const { structure, ...links } = decisionInput(form);
-        return { type: 'decision.create', ...common, ...structure, ...links, rationale: optional(form, 'rationale'),
-          reviewAt: optional(form, 'reviewAt'), ...(linked.length ? { resolves: linked.map(row => row.id) } : {}) };
-      }
       const dueAt = optional(form, 'dueAt');
       const initialSteps: PlanningStepDraft[] = [...(lines(optional(form, 'initialTasks')) ?? []).map(task => ({ kind: 'task' as const, title: task })),
         ...linked.map(row => ({ kind: 'debt' as const, title: row.title, relatedId: row.id, dueAt }))];
@@ -442,13 +339,6 @@ function actionCommand(action: PlanningAction, form: FormData, board: PlanningBo
         ...(initialSteps.length ? { initialSteps } : {}) };
     }
     case 'reject': return { type: 'proposal.reject', proposalId: action.proposal.id, reason };
-    case 'decision': {
-      const draft = action.action === 'amended' ? decisionInput(form, action.decision) : undefined;
-      return { type: 'decision.change', change: action.action, decisionId: action.decision.id, expectedVersion: action.decision.version, reason,
-        ...(action.action === 'superseded' ? { successorId: field(form, 'successorId'), transfer: form.has('transfer') } : {}),
-        ...(draft ? { ...draft, pullRequest: draft.pullRequest ?? null } : {}),
-      };
-    }
     case 'schedule': {
       const target = board.plans.find(plan => plan.id === field(form, 'planId'));
       if (!target) throw new Error('请选择当前项目的落地计划');
@@ -566,7 +456,7 @@ export function PlanningActionDialog({ action, board, busy, error, returnFocusTo
   const title = actionTitle(action);
   const description = repayment ? '逐条核对标准并写明实际结果。达标或说明不适用后，用带标记的偿还后截图证明问题已解决。'
     : action.kind === 'debt' || action.kind === 'health' ? action.debt.title : action.kind === 'reject' ? action.proposal.draft.title
-    : action.kind === 'decision' ? action.decision.title : action.kind === 'step' ? action.plan.title : '变更保存到当前项目';
+    : action.kind === 'step' ? action.plan.title : '变更保存到当前项目';
   return <Dialog open onOpenChange={open => { if (!open && !busy) onClose(); }}>
     <DialogContent className={`ep-dialog ep-dialog--form${repayment ? ' ep-dialog--repay' : ''}${action.kind === 'debt' && action.action === 'defer' ? ' ep-dialog--defer' : ''}`} overlayClassName="ep-dialog-overlay" frame
       style={repayment ? { maxHeight: 'var(--ep-repay-max-height, 90dvh)' } : undefined}
@@ -692,7 +582,7 @@ export function PlanningDetailDialog({
     <DialogContent frame data-surface-dialog="" className={`ep-dialog ep-dialog--detail${item.kind === 'debt' ? ' ep-dialog--debt-detail' : ''}`} overlayClassName="ep-dialog-overlay">
       <div className="ep-detail-strip">
         <PlanningBadge tone={item.kind === 'debt' ? 'accent' : 'info'}>{kindLabels[item.kind]}</PlanningBadge>
-        <code title={item.id}>{shortId(item.id)}</code>
+        {item.kind !== 'decision' && <code title={item.id}>{shortId(item.id)}</code>}
         {onBack && <button type="button" onClick={onBack}>返回上一项</button>}
         {item.kind === 'debt' && <button type="button" className="ep-open-in-list" onClick={() => onOpenList(item.id)}>在「清单」上打开</button>}
         <span className="ep-escape-help">Esc 关闭</span>
@@ -708,8 +598,7 @@ export function PlanningDetailDialog({
             : !record ? <PlanningEmpty>没有可访问的记录</PlanningEmpty> : null}
           {record && write && actionsDisabled && <p className="ep-caption" role="status">正在同步记录</p>}
           {item.kind === 'debt' && detail && <DebtDetails data={detail} board={board} write={write} actionsDisabled={actionsDisabled} onSelect={follow} onAction={onAction} />}
-          {decision && <DecisionDetails key={decision.id} row={decision} board={board} write={write}
-            actionsDisabled={actionsDisabled} onSelect={follow} onAction={onAction} onBranch={onBranch} />}
+          {decision && <DecisionDetails key={decision.id} row={decision} board={board} onSelect={follow} onBranch={onBranch} />}
           {plan && <PlanDetails key={plan.id} plan={plan} board={board} write={write} actionsDisabled={actionsDisabled} onSelect={follow} onAction={onAction} />}
         </div>
       </div>

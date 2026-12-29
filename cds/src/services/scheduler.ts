@@ -4,7 +4,9 @@ import type { StateService } from './state.js';
 import { resolveBranchProtection } from './branch-protection.js';
 import { resolvePreviewActivity, type PreviewActivityUnknownReason } from '../forwarder/preview-activity.js';
 import { serviceRuntimeRefs } from './service-runtime.js';
+import type { SleepEstimate } from '../shared/memory-progress.js';
 import type { PreviewMemoryCapacity } from './deployment-phase-budget.js';
+import { isRemoteExecutorOwned } from './executor-ownership.js';
 import { isAutoWakeEligible } from './branch-wake-eligibility.js';
 
 /**
@@ -46,7 +48,26 @@ export interface PreviewActivityTransition {
   lastUnknownAt?: string;
 }
 
+/** Bounded operational evidence. No branch names, people or deployment IDs. */
+export interface CoolingReport {
+  observedAt: number;
+  scope: PreviewMemoryCapacity['scope'];
+  availableMB: number;
+  idleSeconds: number;
+  configuredIdleSeconds?: number;
+  blockedSeconds?: number;
+  trigger: 'startup' | 'memory';
+  outcome: 'no-candidate' | 'cooled' | 'failed' | 'clear';
+  candidates?: CoolingCandidates;
+}
+
+function emptyCandidates() {
+  return { eligible: 0, busy: 0, unknown: 0, protected: 0, unobserved: 0, recent: 0 };
+}
+type CoolingCandidates = ReturnType<typeof emptyCandidates>;
+
 export interface SchedulerSnapshot {
+  lastCooling?: CoolingReport;
   enabled: boolean;
   config: SchedulerConfig;
   hot: Array<{ slug: string; lastAccessedAt: string | undefined; pinned: boolean }>;
@@ -61,7 +82,17 @@ export interface SchedulerSnapshot {
 
 export type WakeFn = (slug: string) => Promise<void>;
 export type CoolingCause = Exclude<PreviewReclaimRecord['cause'], 'disk'>;
-export type CoolFn = (slug: string, cause: CoolingCause) => Promise<void>;
+export type CoolFn = (slug: string, cause: CoolingCause, policy?: CoolingPolicy) => Promise<void>;
+type CoolingPolicy = { idleSeconds: number; configuredIdleSeconds: number; blockedSeconds: number };
+
+// Only continuous, measured demand may borrow a shorter idle window. A single
+// normal wake or a high utilization gauge never qualifies. Keep shorter settings.
+const STARTUP_IDLE_TIERS = [
+  { wait: 600, idle: 2 * 3600 },
+  { wait: 300, idle: 4 * 3600 },
+  { wait: 120, idle: 12 * 3600 },
+];
+const RELAXED_COOLING_INTERVAL_MS = 60_000;
 
 /**
  * Minimal clock interface so tests can inject deterministic time.
@@ -85,6 +116,23 @@ const ACTIVITY_RECOVERY_GRACE_MS = 60_000;
 export const MAX_HOT_BRANCHES = 25;
 
 export class SchedulerService {
+  private lastCooling?: CoolingReport;
+  private coolingReporter?: (report: CoolingReport) => void;
+  private reportedAt?: number;
+
+  setCoolingReporter(reporter: (report: CoolingReport) => void): void { this.coolingReporter = reporter; }
+
+  private recordCooling(report: CoolingReport): void {
+    const last = this.lastCooling;
+    this.lastCooling = report;
+    if (report.outcome === 'no-candidate' && last?.outcome === report.outcome && last.trigger === report.trigger
+      && last.idleSeconds === report.idleSeconds && this.reportedAt !== undefined && report.observedAt >= this.reportedAt && report.observedAt - this.reportedAt < 300_000) return;
+    try {
+      this.coolingReporter?.(report);
+      this.reportedAt = report.observedAt;
+    } catch { console.warn('[scheduler] 无法记录内存调度决策'); }
+  }
+
   private tickHandle: NodeJS.Timeout | null = null;
   private wakeFn: WakeFn | null = null;
   private coolFn: CoolFn | null = null;
@@ -103,6 +151,9 @@ export class SchedulerService {
   private observedPressure: SchedulerSnapshot['resourcePressure'] = 'unknown';
   private memoryCapacityProvider?: () => Promise<PreviewMemoryCapacity | null>;
   private hasStartupMemoryPressure?: (limitMB: number, requestedWakeMB?: number) => boolean;
+  private blockedStartupWait?: (limitMB: number) => string | undefined;
+  private waitingSince?: { id: string; first: number; last: number };
+  private lastRelaxedAttempt?: number;
   private deferredWake?: { slug: string; memoryMB: number; expiresAt: number };
   private memoryCapacity: PreviewMemoryCapacity | null = null;
   private displayRead?: Promise<PreviewMemoryCapacity | null>;
@@ -191,7 +242,10 @@ export class SchedulerService {
   setOperationProtection(provider: (slug: string) => boolean): void { this.operationProtection = provider; }
   setResourcePressureProvider(provider: NonNullable<SchedulerService['pressure']>): void { this.pressure = provider; }
   setMemoryCapacityProvider(provider: NonNullable<SchedulerService['memoryCapacityProvider']>,
-    hasStartupMemoryPressure?: NonNullable<SchedulerService['hasStartupMemoryPressure']>): void {
+    hasStartupMemoryPressure?: NonNullable<SchedulerService['hasStartupMemoryPressure']>,
+    blockedStartupWait?: NonNullable<SchedulerService['blockedStartupWait']>): void {
+    this.waitingSince = undefined;
+    this.blockedStartupWait = blockedStartupWait;
     this.displayRead = undefined;
     this.memoryCapacityProvider = provider;
     this.hasStartupMemoryPressure = hasStartupMemoryPressure;
@@ -296,6 +350,7 @@ export class SchedulerService {
    */
   setEnabled(enabled: boolean): void {
     if (this.config.enabled === enabled) return;
+    this.waitingSince = undefined;
     this.config.enabled = enabled;
     if (enabled) {
       this.start();
@@ -314,6 +369,7 @@ export class SchedulerService {
    */
   setIdleTTLSeconds(seconds: number): void {
     if (this.config.idleTTLSeconds === seconds) return;
+    this.waitingSince = undefined;
     this.config.idleTTLSeconds = seconds;
     console.log(`[scheduler] idleTTLSeconds set to ${seconds} at runtime (via UI)`);
   }
@@ -424,14 +480,14 @@ export class SchedulerService {
    * The coolFn is responsible for stopping containers and updating service statuses.
    * Pinned branches are never cooled — the call is a silent no-op.
    */
-  async markCold(slug: string, cause: CoolingCause = 'capacity'): Promise<void> {
+  async markCold(slug: string, cause: CoolingCause = 'capacity', policy?: CoolingPolicy): Promise<void> {
     if (this.coolingTasks.has(slug)) return;
-    const task = this.performCold(slug, cause);
+    const task = this.performCold(slug, cause, policy);
     this.coolingTasks.set(slug, task);
     try { await task; } finally { this.coolingTasks.delete(slug); }
   }
 
-  private async performCold(slug: string, cause: CoolingCause): Promise<void> {
+  private async performCold(slug: string, cause: CoolingCause, policy?: CoolingPolicy): Promise<void> {
     if (!this.isEnabled()) return;
     const branch = this.stateService.getBranch(slug);
     if (!branch) return;
@@ -445,7 +501,8 @@ export class SchedulerService {
 
     try {
       if (this.coolFn) {
-        await this.coolFn(slug, cause);
+        if (policy) await this.coolFn(slug, cause, policy);
+        else await this.coolFn(slug, cause);
       }
       branch.heatState = 'cold';
       this.stateService.save([{ kind: 'branches', id: slug }]);
@@ -570,12 +627,22 @@ export class SchedulerService {
    * Find the LRU (least-recently-accessed) non-pinned HOT branch.
    * Returns null if there's nothing to evict.
    */
-  selectLruVictim(excludeSlug?: string, idleThrough?: number): BranchEntry | null {
-    const hotBranches = this.getHotBranches().filter(b => {
-      const accessedAt = Date.parse(b.lastAccessedAt || '');
-      return b.id !== excludeSlug && !this.isPinned(b) && this.occupancy(b).state === 'resident'
-        && !this.cooling.has(b.id) && !this.reservations.has(b.id)
-        && (idleThrough === undefined || (accessedAt > 0 && accessedAt <= idleThrough));
+  selectLruVictim(excludeSlug?: string, idleThrough?: number, counts = emptyCandidates(),
+    relaxed = false): BranchEntry | null {
+    const hotBranches = this.stateService.getAllBranches().filter(b => {
+      const { state } = this.occupancy(b);
+      if (state === 'nonresident') return false;
+      if (state === 'reserved' || b.id === excludeSlug || this.cooling.has(b.id)) { counts.busy++; return false; }
+      if (state === 'unknown') { counts.unknown++; return false; }
+      if (this.isPinned(b)) { counts.protected++; return false; }
+      if (idleThrough !== undefined) {
+        const accessedAt = Date.parse(b.lastAccessedAt || '');
+        if (!(accessedAt > 0)) { counts.unobserved++; return false; }
+        if (accessedAt > idleThrough) { counts.recent++; return false; }
+        if (relaxed && !this.canRelaxIdle(b, idleThrough)) { counts.busy++; return false; }
+      }
+      counts.eligible++;
+      return true;
     });
     if (hotBranches.length === 0) return null;
 
@@ -630,31 +697,137 @@ export class SchedulerService {
     try { await this.tickInFlight; } finally { this.tickInFlight = undefined; }
   }
 
+  private canRelaxIdle(branch: BranchEntry, through: number): boolean {
+    // Never evict a static-only placeholder, remote host, failed deploy, or
+    // config-only row. Require a local running container and an open project.
+    const project = this.stateService.getProject(branch.projectId);
+    if (!project || project.paused || branch.archive || branch.status !== 'running'
+      || isRemoteExecutorOwned(branch.executorId) || branch.remoteDeployment || branch.mirror
+      || !(Date.parse(branch.lastAccessedAt || '') > 0)
+      || this.waking.has(branch.id) || !this.hasResidentRuntime(branch)) return false;
+    const services = Object.values(branch.services || {});
+    if (!services.length || services.some(s => s.status !== 'running' || s.pendingRuntime)) return false;
+    return [branch.createdAt, branch.lastAccessedAt, branch.lastPushAt, branch.lastDeployDispatchAt,
+      branch.lastDeployAt, branch.lastDeployStartedAt, branch.lastReadyAt, branch.restoredFromArchiveAt,
+      branch.lastAiOccupantAt, branch.lastPullAt].every(t => t == null || Date.parse(t) <= through);
+  }
+
+  /** 供已展开的内存报告使用。与实际调度共用压力分档和保护判断，不触发采样、策略推进或休眠。 */
+  sleepEstimate(projects: ReadonlySet<string>, memory: (branch: BranchEntry) => number | null): SleepEstimate | undefined {
+    if (!this.memoryCapacityProvider) return;
+    const now = this.clock.now();
+    const ttl = this.config.idleTTLSeconds || 900;
+    const tickSeconds = Math.max(1, this.config.tickIntervalSeconds || 60);
+    const activity = this.previewActivityStatus();
+    const age = now - Date.parse(activity?.observedAt ?? '');
+    const known = activity?.status === 'ready' && age >= 0 && age <= tickSeconds * 2000;
+    const status = !this.isEnabled() ? 'disabled' : known && this.readRunningNames() ? 'enabled' : 'unknown';
+    const tiers = [{ wait: 0, idle: ttl }, ...STARTUP_IDLE_TIERS.filter(t => t.idle < ttl).reverse()]
+      .map(({ wait, idle }) => ({
+        waitSeconds: wait, idleSeconds: idle, candidates: status === 'enabled' ? 0 : null,
+        measured: 0, observedMiB: null as number | null,
+      }));
+    if (status !== 'enabled') return { status, tickSeconds, tiers };
+    // 即使常规门槛也采用严格初筛。真正执行时须重新检查活动、部署和可用预算。
+    for (const branch of this.stateService.getAllBranches()) {
+      if (!projects.has(branch.projectId || 'default') || this.cooling.has(branch.id)
+        || this.occupancy(branch).state !== 'resident' || this.isPinned(branch)) continue;
+      const first = tiers.findIndex(t => this.canRelaxIdle(branch, now - t.idleSeconds * 1000));
+      if (first < 0) continue;
+      const mib = memory(branch);
+      for (let i = first; i < tiers.length; i++) {
+        const tier = tiers[i];
+        tier.candidates = (tier.candidates ?? 0) + 1;
+        if (mib != null && Number.isFinite(mib) && mib > 0) {
+          tier.measured++;
+          tier.observedMiB = (tier.observedMiB ?? 0) + mib;
+        }
+      }
+    }
+    for (const tier of tiers) {
+      if (tier.candidates !== tier.measured) tier.observedMiB = null;
+      else if (tier.observedMiB !== null) tier.observedMiB = Math.ceil(tier.observedMiB);
+    }
+    return { status, tickSeconds, tiers };
+  }
+
+  private startupPolicy(id: string | undefined, configured: number): CoolingPolicy | undefined {
+    if (!id) { this.waitingSince = undefined; return; }
+    const now = this.activityMonotonicNow();
+    const previous = this.waitingSince;
+    const maxGap = Math.max(90_000, 2 * (this.config.tickIntervalSeconds || 60) * 1000);
+    if (!previous || previous.id !== id || now < previous.last || now - previous.last > maxGap) {
+      this.waitingSince = { id, first: now, last: now };
+      return;
+    }
+    previous.last = now;
+    const blockedSeconds = Math.floor((now - previous.first) / 1000);
+    const tier = STARTUP_IDLE_TIERS.find(t => blockedSeconds >= t.wait);
+    if (!tier || configured <= tier.idle || (this.lastRelaxedAttempt !== undefined
+      && now - this.lastRelaxedAttempt < RELAXED_COOLING_INTERVAL_MS)) return;
+    return { idleSeconds: tier.idle, configuredIdleSeconds: configured, blockedSeconds };
+  }
+
   private async runTick(): Promise<void> {
     if (!this.isEnabled()) return;
-    if (!await this.refreshPreviewActivity()) return;
+    if (!await this.refreshPreviewActivity()) { this.waitingSince = undefined; return; }
     await this.refreshResourcePressure();
 
     const now = this.clock.now();
     const idleTTLMs = (this.config.idleTTLSeconds || 900) * 1000;
     if (this.memoryCapacityProvider) {
       const capacity = await this.refreshMemoryCapacity();
-      if (!capacity) return;
+      if (!capacity || !this.isEnabled()) { this.waitingSince = undefined; return; }
       const requestedWakeMB = this.requestedWakeMemory();
       const startupPressure = this.hasStartupMemoryPressure?.(capacity.limitMB, requestedWakeMB);
       if (!startupPressure) this.deferredWake = undefined;
+      const wait = startupPressure ? this.blockedStartupWait?.(capacity.limitMB) : undefined;
+      const relaxed = this.startupPolicy(wait, idleTTLMs / 1000);
+      const sample = {
+        observedAt: now, scope: capacity.scope, idleSeconds: idleTTLMs / 1000,
+        availableMB: Math.max(0, Math.floor(capacity.limitMB - capacity.usedMB)),
+      };
       if (capacity.usedMB < capacity.limitMB && !startupPressure) {
         this.failedCooling.clear();
+        if (this.lastCooling && this.lastCooling.outcome !== 'clear') {
+          this.recordCooling({ ...sample, trigger: this.lastCooling.trigger, outcome: 'clear' });
+        }
         return;
       }
       this.observedPressure = 'pressure';
-      const victim = this.selectLruVictim(undefined, now - idleTTLMs);
+      const trigger = startupPressure ? 'startup' : 'memory';
+      let candidates = emptyCandidates();
+      let victim = this.selectLruVictim(undefined, now - idleTTLMs, candidates);
+      let policy: CoolingPolicy | undefined;
+      if (!victim && relaxed) {
+        candidates = emptyCandidates();
+        policy = relaxed;
+        victim = this.selectLruVictim(undefined, now - 1000 * relaxed.idleSeconds, candidates, true);
+        if (victim) {
+          // Re-read activity and budget after selection. Dispatch synchronously
+          // after checking the current object, operation leases and wake queue.
+          if (!await this.refreshPreviewActivity()) { this.waitingSince = undefined; return; }
+          const fresh = await this.refreshMemoryCapacity();
+          if (!fresh || !this.isEnabled() || !this.waitingSince || this.waitingSince.id !== wait
+            || this.blockedStartupWait?.(fresh.limitMB) !== wait) { this.waitingSince = undefined; return; }
+          if (this.stateService.getBranch(victim.id) !== victim || this.isPinned(victim)
+            || this.occupancy(victim).state !== 'resident' || this.cooling.has(victim.id)
+            || !this.canRelaxIdle(victim, this.clock.now() - 1000 * relaxed.idleSeconds)) return;
+          this.lastRelaxedAttempt = this.activityMonotonicNow();
+        }
+      }
+      const decision = { ...sample, ...policy };
       if (!victim || this.failedCooling.has(victim.id)) this.failedCooling.clear();
-      if (!victim) return;
+      if (!victim) {
+        this.recordCooling({ ...decision, trigger, candidates, outcome: 'no-candidate' });
+        return;
+      }
       try {
-        await this.markCold(victim.id, startupPressure ? 'startup' : 'memory');
+        await this.markCold(victim.id, trigger, policy);
+        this.recordCooling({ ...decision, trigger, candidates, outcome: victim.heatState === 'cold' ? 'cooled' : 'failed' });
       } catch (error) {
         this.failedCooling.add(victim.id);
+        this.recordCooling({ ...decision, trigger, candidates, outcome: 'failed' });
         throw error;
       }
       return;
@@ -709,7 +882,8 @@ export class SchedulerService {
   /** A health read needs one occupancy pass, no pins, protection details or cold inventory. */
   getHealthSummary(capacity = this.memoryCapacity) {
     return { enabled:this.isEnabled(), maxHotBranches:this.maxHot(), idleTTLSeconds:this.config.idleTTLSeconds,
-      hotCount:this.getHotBranches().length, memoryCapacity:this.memoryCapacityProvider ? capacity : undefined };
+      hotCount:this.getHotBranches().length, lastCooling:this.lastCooling, previewActivity:this.previewActivityStatus(),
+      memoryCapacity:this.memoryCapacityProvider ? capacity : undefined };
   }
 
   /**
@@ -735,6 +909,7 @@ export class SchedulerService {
       config: { ...this.config, maxHotBranches: this.maxHot() },
       hot,
       cold,
+      lastCooling: this.lastCooling,
       capacityUsage: {
         current: this.hotIds().size,
         max: this.memoryCapacityProvider ? null : this.maxHot(),

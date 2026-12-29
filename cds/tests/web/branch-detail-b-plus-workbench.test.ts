@@ -535,7 +535,7 @@ describe('分支详情 B+ 六域工业工作台契约', () => {
     expect(varsHtml.indexOf('MongoDB')).toBeLessThan(varsHtml.indexOf('CDS_HOST'));
 
     // 6. 权限徽标完整区分 admin / developer / member，SSH 折叠面板不使用受控 open={Boolean(sshGuide)}，且单屏与对照双屏均接入就地重部署
-    expect(formatResourcePermissionRoleLabel('admin')).toBe('系统所有者');
+    expect(formatResourcePermissionRoleLabel('admin')).toBe('系统管理员');
     expect(formatResourcePermissionRoleLabel('developer')).toBe('开发者权限');
     expect(formatResourcePermissionRoleLabel('member')).toBe('只读成员');
     expect(formatResourcePermissionRoleLabel(null)).toBe('权限待确认');
@@ -715,8 +715,13 @@ describe('分支详情 B+ 六域工业工作台契约', () => {
     expect(listPage).toContain('className="cds-master-rail-search-dock"');
     expect(listPage).toContain('initialBranch={');
     expect(listPage).toContain('rounded-full border border-primary/25');
-    expect(listPage).toContain('bg-[hsl(var(--hairline)_/_0.68)]');
+    // 分支卡片空闲时没有横切线，阶段条只在有进度来源时出现。
+    const footer = listPage.slice(listPage.indexOf('const BranchCard = memo(')).match(/<footer\b[\s\S]*?<\/footer>/)?.[0] ?? '';
+    expect(footer).toMatch(/<footer\s+className=[^>]*\bborder-t-0\b/);
+    expect(footer).not.toMatch(/<span\b[^>]*\bh-px\b[^>]*var\(--hairline\)/);
     expect(listPage).not.toContain('bg-[hsl(var(--hairline))/0.68]');
+    expect(footer).not.toMatch(/\{\s*!phaseBarSource\s*\?/);
+    expect(footer).toMatch(/\{phaseBarSource\s*\?\s*\(\s*<div\s+className=\{`cds-phase-bar\b/);
     expect(listPage).toContain('deleteConfirmTriggerRef.current?.click()');
     expect(listPage).toContain('focus-visible:opacity-100');
     expect(drawer).toContain('const branch = liveBranch ?? seededBranch');

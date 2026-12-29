@@ -1,4 +1,4 @@
-import { SelfUpdateDeferredError } from '../../src/services/webhook-maintenance-retry.js';
+import { SelfUpdateDeferredError, resumeMaintenanceDeploys } from '../../src/services/webhook-maintenance-retry.js';
 /**
  * Integration tests for the /api/github/webhook receiver.
  *
@@ -309,7 +309,7 @@ describe('GitHub webhook route', () => {
     expect(deployCalls).toEqual([{ branchId: 'sample-feature-x', commitSha: 'deadbeef01234567890abcdef1234567890abcde' }]);
     // JSON 存储会忽略 hints。单独核对派发中、已接收和响应结束后的投递历史。
     const dispatch = [{ kind: 'branches', id: res.body.branchId }, { kind: 'global' }];
-    expect(save.mock.calls.slice(-3).map(([hints]) => hints)).toEqual([dispatch, dispatch, [{ kind: 'webhookDeliveries' }]]);
+    expect(save.mock.calls.slice(-3).map(([hints]) => hints)).toEqual([dispatch, dispatch, [{ kind: 'webhookDeliveries', id: stateService.getGithubWebhookDeliveries(1)[0].id }]]);
   });
 
   it('filters a signed dependabot push before branch creation and deploy dispatch', async () => {
@@ -388,7 +388,7 @@ describe('GitHub webhook route', () => {
     expect(stateService.getActivityLogs('pDispatch')[0]).toMatchObject({ type: 'deploy-failed', branchId: branch!.id });
     const dispatch = [{ kind: 'branches', id: branch!.id }, { kind: 'global' }];
     expect(save.mock.calls.slice(-3).map(([hints]) => hints)).toEqual([
-      dispatch, [...dispatch, { kind: 'activityLogs' }], [{ kind: 'webhookDeliveries' }],
+      dispatch, [...dispatch, { kind: 'activityLogs' }], [{ kind: 'webhookDeliveries', id: stateService.getGithubWebhookDeliveries(1)[0].id }],
     ]);
   });
 
@@ -620,13 +620,63 @@ describe('GitHub webhook route', () => {
     const res = await request(server, 'POST', '/api/github/webhook', body, {
       'X-GitHub-Event': 'push', 'X-Hub-Signature-256': sign('whsec-test', body),
     });
-    expect(res.status).toBe(200); expect(stateService.getGithubWebhookDeliveries(1)[0].dispatchAction, JSON.stringify(res.body)).toBe('skipped');
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ deployQueued: true, deployDispatched: false });
+    expect(stateService.getGithubWebhookDeliveries(1)[0].dispatchAction, JSON.stringify(res.body)).toBe('queued');
     expect(stateService.getGithubWebhookDeliveries(1)[0].dispatchReason).toContain('自动补发');
     const saved = JSON.parse(fs.readFileSync(path.join(tmp, 'state.json'), 'utf8'));
     const savedBranch = Object.values(saved.branches)[0] as any;
     expect(savedBranch.maintenanceDeferredDeploy).toMatchObject({ commitSha: 'a'.repeat(40), attempts: 0 });
+    expect(savedBranch.lastDeployDispatchStatus).toBe('queued');
+    expect(savedBranch.lastDeployDispatchError).toBeUndefined();
     expect(savedBranch.status).not.toBe('error');
     expect(save.mock.calls.at(-2)?.[0]).toEqual([{ kind: 'branches', id: savedBranch.id }]);
+  });
+
+  it('重启后同一提交重复送达，排队、领取中与已接收三个窗口共计只接收一次', async () => {
+    stateService.setGithubAppWhitelistOwners(['octocat']);
+    stateService.addProject({ id: 'pZ', slug: 'sample', name: 'Sample', kind: 'git', createdAt: '', updatedAt: '',
+      githubRepoFullName: 'octocat/repo', githubInstallationId: 42 });
+    const deploy = vi.fn(async () => {});
+    deploy.mockRejectedValueOnce(new SelfUpdateDeferredError('draining'));
+    server = startServer(undefined, deploy);
+    const body = JSON.stringify({ ref: 'refs/heads/restart', after: 'a'.repeat(40), repository: { full_name: 'octocat/repo' }, installation: { id: 42 } });
+    const push = async () => {
+      __resetWebhookDedupForTests();
+      const res = await request(server, 'POST', '/api/github/webhook', body, {
+        'X-GitHub-Event': 'push', 'X-Hub-Signature-256': sign('whsec-test', body),
+      });
+      expect(res.status).toBe(200);
+      return res.body;
+    };
+    expect(await push()).toMatchObject({ deployQueued: true });
+    await stateService.flush();
+    await new Promise<void>(resolve => server.close(() => resolve()));
+    stateService = new StateService(path.join(tmp, 'state.json'), tmp);
+    stateService.load();
+    server = startServer(undefined, deploy);
+    const branch = stateService.getAllBranches()[0];
+    const pending = branch.maintenanceDeferredDeploy;
+    expect(await push()).toMatchObject({ deployQueued: true, deployDedupSkipped: true });
+    const dispatch = vi.fn(async () => {
+      expect(await push()).toMatchObject({ deployQueued: true, deployDedupSkipped: true });
+      expect(branch.maintenanceDeferredDeploy).toBe(pending);
+      expect(pending?.claimed).toBe(true);
+    });
+    const resume = () => resumeMaintenanceDeploys(stateService, { draining: () => false, dispatch });
+    await Promise.all([resume(), resume()]);
+    await resume();
+    expect(branch.lastDeployDispatchStatus).toBe('accepted');
+    expect(await push()).toMatchObject({ deployDispatched: false, deployDedupSkipped: true });
+    const startedAt = new Date(Date.now() - 60_000).toISOString();
+    branch.lastDeployDispatchAt = startedAt;
+    stateService.addDeploymentRun({ id: 'dr_restart', projectId: 'pZ', branchId: branch.id, trigger: 'webhook',
+      status: 'starting', phase: 'starting', seq: 0, firstEventSeq: 0, commitSha: 'a'.repeat(40),
+      startedAt, updatedAt: startedAt, events: [] });
+    expect(await push()).toMatchObject({ deployDispatched: false, deployDedupSkipped: true });
+    expect(deploy).toHaveBeenCalledTimes(1); // 唯一的初次请求，已明确拒绝
+    expect(dispatch).toHaveBeenCalledTimes(1);
+    expect(branch.maintenanceDeferredDeploy).toBeUndefined();
   });
 
   it('补发队列落盘失败不谎报排队成功，也不抛出异步未处理异常', async () => {
@@ -643,6 +693,7 @@ describe('GitHub webhook route', () => {
     flush.mockRestore();
     expect(res.status).toBe(200);
     expect(res.body.deployDispatchError).toContain('保存失败');
+    expect(stateService.getAllBranches()[0].lastDeployDispatchStatus).toBe('failed');
     expect(stateService.getAllBranches()[0].maintenanceDeferredDeploy).toBeUndefined();
     const deferred = [{ kind: 'branches', id: res.body.branchId }];
     expect(save.mock.calls.slice(-3, -1).map(([hints]) => hints)).toEqual([deferred, deferred]);
