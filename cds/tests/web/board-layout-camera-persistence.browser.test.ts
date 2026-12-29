@@ -698,10 +698,11 @@ describe('CDS 设计草稿结构化排布预设、人类坐标原位刷新与永
       await f5mVpLoc.scrollIntoViewIfNeeded();
       const f5mBoxLive = (await f5mVpLoc.boundingBox())!;
       await page.mouse.move(f5mBoxLive.x + f5mBoxLive.width / 2, f5mBoxLive.y + 120);
+      const beforeWheel = await f5mVpLoc.evaluate(el => el.scrollTop);
       await page.mouse.wheel(0, 360);
-      await page.waitForTimeout(100);
-      const f5mScrollTop = await f5mVpLoc.evaluate(el => el.scrollTop);
-      expect(f5mScrollTop).toBeGreaterThan(0);
+      // Wheel dispatch can finish before the compositor scrolls. Observe the
+      // same frame moving from its initial position, without another input.
+      await expect.poll(() => f5mVpLoc.evaluate(el => el.scrollTop)).toBeGreaterThan(Math.max(0, beforeWheel));
 
       // 6b. Clicking per-frame "全屏" in narrow mode opens Present theater on that exact frame
       await page.getByTestId('frame-present-btn-5a').click();

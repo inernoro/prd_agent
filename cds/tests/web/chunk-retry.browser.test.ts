@@ -67,7 +67,15 @@ it('父页面从空 400 恢复后能打开共享状态的子页面，不再访�
     fs.mkdirSync(path.join(root, 'src/pages'), { recursive: true });
     const write = (file: string, code: string) => fs.writeFileSync(path.join(root, file), code);
     write('index.html', '<html><head><script type="module" src="/entry.js"></script></head><body></body></html>');
-    write('entry.js', 'window.loadList = () => import("./src/pages/BranchListPage");');
+    // A partial entry can see another lazy route in the graph but never use it.
+    // Its CSS must not become a dangling dependency of a manual page chunk.
+    write('entry.js', [
+      'const unusedRoute = () => import("./src/pages/UnusedPage");',
+      'window.loadList = () => import("./src/pages/BranchListPage");',
+    ].join('\n'));
+    write('src/pages/UnusedPage.tsx', 'import "./unused.css"; export const load = () => import("./UnusedPanel");');
+    write('src/pages/UnusedPanel.js', 'import "./unused.css"; export const status = "hidden";');
+    write('src/pages/unused.css', '.unused { color: red }');
     // A real stateful import used by both chunks. Rollup previously exported
     // it from the route, making the drawer depend on the failed original URL.
     write('src/store.js', 'export const state = { opened: 0 };');
@@ -79,6 +87,7 @@ it('父页面从空 400 恢复后能打开共享状态的子页面，不再访�
     const out = path.join(root, 'out');
     execFileSync(process.execPath, [vite, 'build', root, '--config', path.resolve('web/vite.config.ts'),
       '--outDir', out], { stdio: 'pipe', timeout: 20_000 });
+    expect(fs.readdirSync(path.join(out, 'assets')).filter(name => /^Unused(Page|Panel)-/.test(name))).toEqual([]);
     const browser = await chromium.launch(process.env.CDS_CHROMIUM_PATH
       ? { executablePath: process.env.CDS_CHROMIUM_PATH } : { channel: 'chrome' });
     try {
