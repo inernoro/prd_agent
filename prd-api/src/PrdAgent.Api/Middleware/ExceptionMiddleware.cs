@@ -47,6 +47,15 @@ public class ExceptionMiddleware
                     context.Request.Method, preview.Path, ex.GetType().Name);
             else
                 _logger.LogError(ex, "Unhandled exception occurred");
+            // 已发送的响应无法改写。让服务器中止传输，避免给半段业务结果追加错误 JSON。
+            if (context.Response.HasStarted || context.Response.Body is ApiLogResponseStream { Forwarding: true })
+                throw;
+            if (context.Response.Body is ApiLogResponseStream pending)
+            {
+                pending.DiscardPending();
+                context.Response.ContentLength = null;
+                context.Response.Headers.Remove("Content-Encoding");
+            }
             await HandleExceptionAsync(context, ex);
         }
     }

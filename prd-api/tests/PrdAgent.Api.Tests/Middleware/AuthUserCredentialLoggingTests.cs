@@ -277,6 +277,63 @@ public sealed class AuthUserCredentialLoggingTests
         Assert.Null(final.Curl);
     }
 
+    [Theory]
+    [InlineData("/api/example", true)]
+    [InlineData("/api/v1/auth/login", false)]
+    public async Task ErrorAfterPartialJsonReplacesPendingSuccess(string path, bool inspect)
+    {
+        var fixture = new LogFixture();
+        var context = NewContext(path, false);
+        var output = (MemoryStream)context.Response.Body;
+        var errors = new ExceptionMiddleware(async ctx =>
+        {
+            ctx.Response.ContentLength = 5000;
+            await ctx.Response.WriteAsync("{\"success\":true,\"data\":\"partial");
+            await ctx.Response.Body.FlushAsync();
+            throw new ArgumentException("invalid input");
+        }, NullLogger<ExceptionMiddleware>.Instance);
+        await new RequestResponseLoggingMiddleware(errors.InvokeAsync,
+            NullLogger<RequestResponseLoggingMiddleware>.Instance, fixture.Db, fixture.Cache.Object).InvokeAsync(context);
+
+        Assert.Same(output, context.Response.Body);
+        Assert.Equal(400, context.Response.StatusCode);
+        Assert.Null(context.Response.ContentLength);
+        var json = Encoding.UTF8.GetString(output.ToArray());
+        using var doc = JsonDocument.Parse(json);
+        Assert.False(doc.RootElement.GetProperty("success").GetBoolean());
+        Assert.DoesNotContain("partial", json);
+        var log = Assert.Single(fixture.Completed);
+        Assert.Equal("failed", log.Status);
+        Assert.Equal(inspect ? json : null, log.ResponseBody);
+    }
+
+    [Fact]
+    public async Task ErrorAfterOverflowDoesNotAppendErrorJsonOrLogSuccess()
+    {
+        var fixture = new LogFixture();
+        var context = NewContext("/api/example", false);
+        var output = (MemoryStream)context.Response.Body;
+        var prefix = new string('a', 65536);
+        var errors = new ExceptionMiddleware(async ctx =>
+        {
+            await ctx.Response.Body.WriteAsync(Encoding.UTF8.GetBytes(prefix));
+            Assert.Equal(0, output.Length);
+            await ctx.Response.Body.WriteAsync("b"u8.ToArray());
+            Assert.Equal(65537, output.Length);
+            throw new InvalidOperationException("interrupted");
+        }, NullLogger<ExceptionMiddleware>.Instance);
+        var middleware = new RequestResponseLoggingMiddleware(errors.InvokeAsync,
+            NullLogger<RequestResponseLoggingMiddleware>.Instance, fixture.Db, fixture.Cache.Object);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => middleware.InvokeAsync(context));
+        Assert.Same(output, context.Response.Body);
+        Assert.Equal(prefix + "b", Encoding.UTF8.GetString(output.ToArray()));
+        var log = Assert.Single(fixture.Completed);
+        Assert.Equal("failed", log.Status);
+        Assert.Equal("RESPONSE_INCOMPLETE", log.ErrorCode);
+        Assert.Null(log.ResponseBody);
+        Assert.Equal(65537, log.ResponseBodyBytes);
+    }
+
     private static async Task<ApiRequestLog> RecordAsync(string path, int code, string response, string? request = null)
     {
         var fixture = new LogFixture();

@@ -328,24 +328,31 @@ public class RequestResponseLoggingMiddleware
                 return;
             }
 
-            // 透传响应。只旁路采集可检查的小正文，避免日志列表、大文件在中间件里整份缓冲。
+            // 只允许在检查上限内暂存。敏感及排除路径不解码、不提取摘要或长度。
             var originalBodyStream = context.Response.Body;
             var inspect = shouldPersistApiLog && !carriesCredential;
-            using var capture = inspect ? new ApiLogResponseStream(originalBodyStream, MaxInspectResponseBytes) : null;
-            if (capture != null) context.Response.Body = capture;
+            using var capture = new ApiLogResponseStream(originalBodyStream, MaxInspectResponseBytes);
+            context.Response.Body = capture;
+            var sent = false;
             try
             {
                 await _next(context);
+                if (!context.RequestAborted.IsCancellationRequested)
+                {
+                    await capture.CommitAsync(context.RequestAborted);
+                    sent = true;
+                }
             }
             finally
             {
-                if (capture != null) context.Response.Body = originalBodyStream;
+                context.Response.Body = originalBodyStream;
                 sw.Stop();
                 preInsertCts?.Cancel();
 
                 var statusCode = context.Response.StatusCode;
-                var responseBody = capture?.Text;
-                var apiSummary = SummarizeApiResponse(responseBody);
+                var responseBody = sent && inspect ? capture.Text : null;
+                var apiSummary = sent ? SummarizeApiResponse(responseBody) : "success=false errorCode=RESPONSE_INCOMPLETE";
+                long? responseBytes = inspect ? capture.Bytes : null;
 
                 if (shouldPersistApiLog && requestCtx != null)
                 {
@@ -364,7 +371,7 @@ public class RequestResponseLoggingMiddleware
                         apiSummary: apiSummary,
                         ctx: finalCtx,
                         responseBodyText: carriesCredential ? null : responseBody,
-                        responseLength: capture?.Bytes);
+                        responseLength: responseBytes);
                 }
 
                 WriteSummaryLog(
@@ -378,7 +385,7 @@ public class RequestResponseLoggingMiddleware
                     context.Response.ContentType,
                     clientIp,
                     apiSummary,
-                    responseBytes: capture?.Bytes);
+                    responseBytes: responseBytes);
             }
         }
     }
