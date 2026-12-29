@@ -152,6 +152,35 @@ function classifyRemoveCompletion(rmResult: { exitCode: number; stderr?: string;
   return { severity: 'error', status: 'failed' };
 }
 
+interface WakeHttpConfirmation {
+  expectedId: string;
+  intervalSeconds: number;
+  onConfirmed(check: () => Promise<boolean>): void;
+}
+
+/**
+ * 仅供代理自动唤醒即将做 HTTP 就绪检查的本地容器。
+ * 保留三次存活采样，并在应用就绪后核对启动代。没有证据时不能通过。
+ */
+export function createWakeHttpCheck(
+  service: Pick<ServiceState, 'containerId' | 'hostPort' | 'runtimeKind' | 'staticWeb'>,
+  profile: Pick<BuildProfile, 'readinessProbe'> | undefined,
+): (WakeHttpConfirmation & { verify(): Promise<boolean> }) | undefined {
+  const id = service.containerId;
+  const intervalSeconds = profile?.readinessProbe?.intervalSeconds ?? 1;
+  if (!profile || profile.readinessProbe?.noHttp || service.runtimeKind === 'static' || service.staticWeb
+      || typeof id !== 'string' || !/^[a-f0-9]{12}(?:[a-f0-9]{52})?$/.test(id)
+      || !(service.hostPort > 0) || !Number.isFinite(intervalSeconds) || intervalSeconds <= 0) return undefined;
+  let verify: (() => Promise<boolean>) | undefined;
+  return {
+    expectedId: id,
+    intervalSeconds,
+    onConfirmed(check: () => Promise<boolean>) { verify = check; },
+    async verify() { return verify ? verify() : false; },
+  };
+}
+
+
 /**
  * 2026-04-22 —— 热更新命令模板。enabled 时由 resolveProfileWithMode 优先应用。
  * 依据 hotReload.mode 生成 watcher 命令；mode='custom' 时用 hotReload.command。
@@ -2856,7 +2885,7 @@ export class ContainerService {
       assertCurrent?: (step: string) => void;
       pinnedHttp?: { id: string; intervalMs: number };
     } = {},
-  ): Promise<void> {
+  ): Promise<string | undefined> {
     const required = 3;
     const pinned = options.pinnedHttp;
     const format = '{{.State.Status}}|{{.State.ExitCode}}' + (pinned ? '|{{.Id}}|{{.State.StartedAt}}|{{.RestartCount}}' : '');
@@ -2887,7 +2916,7 @@ export class ContainerService {
         }
         running++;
         onOutput?.(`── 存活检查 ${running}/${required}: 容器运行中 ──\n`);
-        if (running === required) return;
+        if (running === required) return generation;
       } else if (status === 'exited' || status === 'dead') {
         const logs = await this.getLogs(pinned?.id || containerName, 30).catch(() => '（容器日志暂时没有查到）');
         throw new Error(`容器 "${containerName}" 启动后退出 (exit code: ${exitCode}):\n${logs}`);
@@ -3198,7 +3227,9 @@ export class ContainerService {
   async restartServiceInPlace(
     containerName: string,
     onOutput?: (chunk: string) => void,
-    context: Pick<ContainerRemoveContext, 'projectId' | 'branchId' | 'profileId' | 'requestId' | 'operationId' | 'actor' | 'trigger' | 'operation' | 'source' | 'reason' | 'assertCurrent'> = {},
+    context: Pick<ContainerRemoveContext, 'projectId' | 'branchId' | 'profileId' | 'requestId' | 'operationId' | 'actor' | 'trigger' | 'operation' | 'source' | 'reason' | 'assertCurrent'> & {
+      wakeHttp?: WakeHttpConfirmation;
+    } = {},
   ): Promise<boolean> {
     const activeStatic = this.staticSites?.inspect(containerName);
     const stoppedStatic = [...this.stoppedStaticSites.values()].find(site => site.runtime.id === containerName || site.runtime.serviceName === containerName);
@@ -3221,6 +3252,8 @@ export class ContainerService {
     const shell = this.qualifiedShell(context.assertCurrent);
     context.assertCurrent?.('before restart identity');
     const waking = context.operation === 'branch-auto-wake';
+    const http = waking ? context.wakeHttp : undefined;
+    if (http && (!Number.isFinite(http.intervalSeconds) || http.intervalSeconds <= 0)) return false;
     const format = '{"id":{{json .Id}},"managed":{{json (index .Config.Labels "cds.managed")}},"type":{{json (index .Config.Labels "cds.type")}},"project":{{json (index .Config.Labels "cds.project.id")}},"branch":{{json (index .Config.Labels "cds.branch.id")}},"profile":{{json (index .Config.Labels "cds.profile.id")}},"instance":{{json (index .Config.Labels "cds.instance")}}}';
     const inspect = await shell.exec(waking
       ? `docker inspect --type container --format ${this.shellQuote(format)} -- ${this.shellQuote(containerName)}`
@@ -3234,6 +3267,7 @@ export class ContainerService {
           || !/^[a-f0-9]{64}$/.test(value.id) || value.managed !== 'true' || value.type !== 'app'
           || value.instance !== computeCdsInstanceId(this.config.repoRoot)
           || value.project !== context.projectId || value.branch !== context.branchId || value.profile !== context.profileId) return false;
+      if (http && (!/^[a-f0-9]{12}(?:[a-f0-9]{52})?$/.test(http.expectedId) || !value.id.startsWith(http.expectedId))) return false;
       target = value.id;
     }
     context.assertCurrent?.('after restart identity');
@@ -3306,8 +3340,23 @@ export class ContainerService {
       return false;
     }
     try {
-      await this.waitForContainerAlive(containerName, onOutput, { assertCurrent: context.assertCurrent });
+      // 有身份回执且随后还会走 HTTP 就绪检查，才从 Docker 应答时开始采样。
+      // 三次都要来自同一启动代。未设间隔的唤醒默认每秒观察一次，显式间隔沿用部署规则。
+      const pinnedHttp = http
+        ? { id: target, intervalMs: Math.min(2, Math.max(1, http.intervalSeconds)) * 1000 } : undefined;
+      const generation = await this.waitForContainerAlive(containerName, onOutput, { assertCurrent: context.assertCurrent, pinnedHttp });
       context.assertCurrent?.('after restart liveness');
+      if (pinnedHttp && http) {
+        if (!generation) throw new Error('无法确认唤醒容器的启动时间');
+        http.onConfirmed(async () => {
+          context.assertCurrent?.('before wake process verification');
+          const check = await execDeploymentCheck(this.shell,
+            `docker inspect --format="{{.State.Status}}|{{.Id}}|{{.State.StartedAt}}|{{.RestartCount}}" ${containerName}`,
+            { timeout: 5000 }, context.assertCurrent);
+          context.assertCurrent?.('after wake process verification');
+          return check.exitCode === 0 && check.stdout.trim() === `running|${pinnedHttp.id}|${generation}`;
+        });
+      }
       const diagnostics = await this.captureContainerDiagnostics(containerName, 80);
       context.assertCurrent?.('after restart diagnostics');
       this.recordContainerEvent({
