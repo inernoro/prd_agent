@@ -58,14 +58,23 @@ const home=async p=>{
     const b=n?.querySelector('button.mobile-dock-tab');
     const rect=b?.getBoundingClientRect();
     const hit=rect&&document.elementFromPoint(rect.x+rect.width/2,rect.y+rect.height/2);
-    return {nav:!!n,hidden:!!b?.closest('[aria-hidden=true]'),hit:!!b?.contains(hit),
+    const dockTop=n?.getBoundingClientRect().top;
+    const host=document.querySelector('#cds-v13-widget');
+    const entry=host?.shadowRoot?.querySelector('.cds-entry');
+    const bar=entry?.getBoundingClientRect();
+    const above=bar?Math.round(dockTop-bar.bottom):null;
+    const live=bar?host===document.elementFromPoint(bar.x+bar.width/2,bar.y+bar.height/2):null;
+    const navButtons=Array.from(n?.querySelectorAll('button')||[]).filter(el=>el.getBoundingClientRect().width>0);
+    const centers=navButtons.map(el=>{const box=el.getBoundingClientRect();return el.contains(document.elementFromPoint(box.x+box.width/2,box.y+box.height/2));});
+    return {above,live,centers,nav:!!n,hidden:!!b?.closest('[aria-hidden=true]'),hit:!!b?.contains(hit),
       top:hit?.tagName,widget:!!hit?.closest('[data-cds-widget-root]'),button:!!hit?.closest('button'),
       over:!!hit?.closest('[role=dialog],.mh-overlay,.mh-sheet'),pe:getComputedStyle(document.body).pointerEvents,
       row:rect&&Math.round(rect.y),w:innerWidth,h:innerHeight,modal:document.querySelectorAll('.mh-sheet,[role=dialog]').length};
   });
-  console.log('home action',JSON.stringify(await info()));
+  const before=await info();console.log('home action',JSON.stringify(before));
   try{await go.tap({timeout:5300})}catch(err){console.log('stalled home',JSON.stringify(await info()));throw err}
-  await p.locator('.mobile-home .mh-grid').first().waitFor();await pause(p)
+  await p.locator('.mobile-home .mh-grid').first().waitFor();await pause(p);
+  assert.equal(before.hit,true);assert.ok(before.above===null||before.above>=0);assert.ok(before.centers.length>=5&&before.centers.every(Boolean));
 };
 async function readHome(p,engine){
   await pause(p,1700);
@@ -82,6 +91,9 @@ async function measureDOM(p,name,delay=950){
     for (const el of main.querySelectorAll('button,input,select,textarea,[role=button]')) {
       const rect=el.getBoundingClientRect();
       if(!rect.width||rect.bottom<0||rect.top>=innerHeight) continue;
+      let scroller=el.parentElement;
+      while(scroller && !(['auto','scroll'].includes(getComputedStyle(scroller).overflowX)&&scroller.scrollWidth>scroller.clientWidth))scroller=scroller.parentElement;
+      if(scroller&&scroller!==document.body&&scroller!==document.documentElement)continue;
       if(rect.left<-1 || rect.right>innerWidth+1)clipped.push([el.tagName,Math.round(rect.x),Math.round(rect.width),el.closest('.surface-nav-tabs')?'tab':'']);
     }
     const area=Array.from(main.querySelectorAll('[data-work-content], [data-tour-id=report-overview] section, [data-testid=monthly-report-list] h3,textarea')).find(el=>el.getBoundingClientRect().height>0);
@@ -108,6 +120,7 @@ async function measureDOM(p,name,delay=950){
       if(kind)metrics.add([kind,row.sz,row.wt,row.cr].join('/'));
     }
     console.log('style metrics',name,[...metrics].slice(0,16).join(' '));
+    if(name.endsWith('-grid'))assert.ok(types.filter(r=>['card-title','card-meta'].includes(r.key)).every(r=>r.cr>=4.5));
   }
   if(info.clipped.length>0) console.log('offscreen controls',name,info.clipped.length,JSON.stringify(info.clipped.slice(0,2)));
   if(info.guard) {
@@ -393,7 +406,7 @@ async function check(p,engine){
     if(await btn(shelf,'看全部作品').isVisible()){
       await btn(shelf,'看全部作品').tap();await item.waitFor();await measureStep('video-back',1000);checkstate('video-back',true);
     }
-    await home(p);checkstate('widget-returns',await p.locator('[data-cds-widget-root]').evaluate(el=>[getComputedStyle(el).visibility,getComputedStyle(el).pointerEvents,getComputedStyle(el).opacity]).catch(()=>null));
+    await home(p);checkstate('widget-returns',await p.locator('#cds-v13-widget').evaluate(el=>[getComputedStyle(el).visibility,getComputedStyle(el).pointerEvents,getComputedStyle(el).opacity]).catch(()=>null));
   });
   if(!small)await part('desktop',async()=>{
     const ctx=await p.context().browser().newContext({viewport:{width:1440,height:940},storageState:await p.context().storageState(),locale:'zh-CN'});
