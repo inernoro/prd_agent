@@ -173,3 +173,58 @@ describe('内存历史读写健康', () => {
     expect(record).toHaveBeenCalledWith(expect.objectContaining({action:'degraded',details:{lane:'write'}}));
   });
 });
+
+describe('持续优化仅在有回执时标记实际休眠来源', () => {
+  const iso = (sec: number) => new Date(at + sec * 1000).toISOString();
+  const request = { ...receipt, at: iso(34), operationId: 'private-api', cause: 'api' };
+  const automatic = { ...receipt, at: iso(61), operationId: 'auto-id' };
+  const event = (cause: string, sec: number) => ({ ...receipt, cause, operationId: 'private-' + cause, at: iso(sec) });
+  const branch = (rows: unknown[], projectId = 'one', id = 'private-branch', mirror = false) =>
+    ({ projectId, id, previewReclaims: rows, ...(mirror ? { mirror: {} } : {}) }) as unknown as BranchEntry;
+  const view = (branches: BranchEntry[], host = true) =>
+    memoryTimeline(history, '1h', new Set(['one']), host, false, branches);
+
+  it('同一笔操作重复回执只计一次。保留原来的内存统计和时间对，分开显示手动与接口请求', () => {
+    const t = view([branch([request, request, automatic, event('manual', 71), event('idle', 80),
+      event('disk', 81), event('capacity', 82)])]);
+    expect(t.points[0]).toMatchObject({ cooled: 0, otherCooling: { api: 1 } });
+    expect(t.points[1]).toMatchObject({ cooled: 1, otherCooling: { manual: 1, idle: 1, disk: 1, capacity: 1 } });
+    expect(t.lastCooling?.at).toBe(at + 61_000);
+    expect(t.lastOtherCooling).toEqual({
+      at: at + 82_000, cause: 'capacity',
+      before: { at: at + 60_000, freeMiB: 297, waiting: 2 },
+      after: { at: at + 90_000, freeMiB: null, waiting: 0 },
+    });
+    expect(hasMemoryHistory(t)).toBe(true);
+    expect(JSON.stringify(t)).not.toContain('private');
+  });
+  it('按实际分支去重，原有自动口径优先，未确认、镜像、无权及边界外记录不计入', () => {
+    const t = view([
+      branch([request, { ...request, result: 'cancelled' }, { ...automatic, cause: 'api' }, automatic, event('manual', 120),
+        event('idle', -1), event('untrusted', 95), { ...event('capacity', 20), result: 'pending' }]),
+      branch([request], 'one', 'private-2'),
+      branch([event('idle', 69)], 'other', 'secret'),
+      branch([event('disk', 50)], 'one', 'private-mirror', true),
+    ], false);
+    expect(t.points[0]).toMatchObject({ cooled: 0, otherCooling: { api: 2 } });
+    expect(t.points[1].otherCooling).toBeUndefined();
+    expect(t.points[1].cooled).toBe(1);
+    expect(t.lastOtherCooling).toMatchObject({ at: at + 34_000, cause: 'api', before: null, after: { freeMiB: null, waiting: 2 } });
+    expect(JSON.stringify(t)).not.toMatch(/private|untrusted|secret|297|286/);
+  });
+  it('只有接口休眠、无主机帧时也保留事件，两边均为缺测，不能记作自动回收', () => {
+    const t = memoryTimeline({ ...history, frames: [] }, '1h', new Set(['one']), true, true, [branch([request])]);
+    expect(t.points).toHaveLength(1);
+    expect(t.points[0]).toMatchObject({ samples: 0, cooled: 0, peak: null, otherCooling: { api: 1 } });
+    expect(t.lastCooling).toBeNull();
+    expect(t.lastOtherCooling).toEqual({ at: at + 34_000, cause: 'api', before: null, after: null });
+  });
+  it('旧控制面无需提供新字段，坏计数或未知原因不能被渲染为有效测量', () => {
+    const t = view([branch([automatic])]);
+    expect(hasMemoryHistory(t)).toBe(true);
+    for (const invalid of [[], { manual: -1 }, { requests: 1 }, { api: 1.5 }, { capacity: null }]) {
+      expect(hasMemoryHistory({ ...t, points: [{ ...t.points[0], otherCooling: invalid }] } as any)).toBe(false);
+    }
+    expect(hasMemoryHistory({ ...t, lastOtherCooling: { ...t.lastCooling, cause: 'bad' } } as any)).toBe(false);
+  });
+});
