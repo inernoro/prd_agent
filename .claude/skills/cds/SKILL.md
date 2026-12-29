@@ -2,7 +2,7 @@
 name: cds
 description: "CDS (Cloud Dev Space) 的唯一入口：用户说「/cds <一句话>」，按 CDS 左侧菜单路由到对应任务，例如 /cds 建项目、/cds 部署这个分支、/cds 发布到 xx 环境、/cds 回滚、/cds 添加一个任务调度、/cds 加一个 xx 的监控、/cds 审查这次改动、/cds 记下这个决策、/cds 记一笔债、/cds 改 xx 模块的设计、/cds 领一个验收任务、/cds 给智能体授权、/cds 更新 CDS。也用于“帮我初始化预览库”、CDS 授权接入、cdscli 命令、预览地址、部署记录和版本回滚。页面验收和验收报告的取证仍用 create-visual-test-to-kb；报告上传只是传输，不等于验收执行。"
 metadata:
-  version: 0.27.43
+  version: 0.27.44
 ---
 
 # CDS — 核心技能：安全接入 / cdscli / 托管交付 / self-update / 分诊器
@@ -11,7 +11,7 @@ metadata:
 
 接续设计时，先核对回执里的 `archive`（稿件「记录 → 设计延续档案」）。按画面回读原依据、同页取舍和证据缺口，见[设计接入](reference/design-intake.md#设计延续档案)。实施目标与最新稿可能不同。
 
-> **版本**：v0.27.43 | **状态**：已落地 | **触发**：`/cds <一句话>`（按菜单路由，见下表）、`/cds`、`/cds-auth`、"接入 CDS"、"CDS 授权"、"部署记录"、"版本回滚"、"预览地址"、"工程规划"、"CDS 设计接入"
+> **版本**：v0.27.44 | **状态**：已落地 | **触发**：`/cds <一句话>`（按菜单路由，见下表）、`/cds`、`/cds-auth`、"接入 CDS"、"CDS 授权"、"部署记录"、"版本回滚"、"预览地址"、"工程规划"、"CDS 设计接入"
 
 > **冷热分离**：
 > - 接入新项目、生成 compose、上传 YAML → **`cds-project-scan`**（冷路径）
@@ -111,7 +111,7 @@ cdscli operator mine --limit 20
 - 等待运维审批时，只给出申请编号、操作影响和入口。请任一 CDS 系统管理员点击主站左侧栏底部的铃铛，在「信息中心 → 运维操作待授权」按编号核对原申请。手机先展开左上角导航菜单。现有和新设的系统管理员与历史 Owner 同权。项目级授权不包含系统审批。看不到入口时，先核实站点版本和当前登录身份。管理员刷新页面后仍看不到时，核对本人登录状态中的 `approvalCapabilities.operator`。不要索要登录凭据、要求另找 Owner 或重复申请。
 - 提交后读取 `data.id`、`status`、`code`、`nextAction` 和 `retryable`。仅 `completed` 表示已执行成功。收到编号和 `pending` 才能报告已进入待审批，无法证明通知已送达或已读。`approved` 表示已批准且结果待确认。两者均返回 `ok:false`、退出码 3。Agent 必须用原编号主动 `wait`，不要让用户查状态。提交时可用 `--wait 60` 一并等待。`wait` 只读，默认等 60 秒。超时保留原申请和编号，报告当前阶段，稍后按编号继续查。
 - `release.restore-logs` 只补齐终态发布记录的日志前缀。先从 `operator capabilities` 确认当前身份能申请。使用可信原始备份在受限环境提交 `projectId` 与 `windows`，一次至多四笔同项目、同目标记录，合计不超过 512 KiB，每笔含 `releaseId`、`targetId`、`commitSha`、`startedAt` 和原始 `logs`，保留完整窗口与当前尾部。窗口摘要为每行按序取 `[seq, at, level, message, phase ?? null]`，用 `JSON.stringify` 序列化这些数组组成的列表，再对 UTF-8 字节计算 SHA-256。禁止推测、生成或替换日志。只允许系统管理员在站内逐次批准。审批前如主控重启，待批原文失效，先核实原编号再决定是否重新申请。完成后验证 `data.verification` 中的 `runs`、`restored` 和 `checked`，逐笔回读对照原文，下一次重启后再次核对。申请参数和日志不得贴入评论或报告。
-- 读取 `data.verification` 核对执行证据。`shell.run` 的 `exitCode` 是进程退出码，业务效果仍需按实际目标回读。`host.stats` 的 `observed` 是有记录的项目数，`missing` 列出缺失项。`host_stats_incomplete` 时检查对应采集项，不能按零负载继续。`checked=false` 仅表示旧记录中有文本。旧站没有证据字段时也要单独核实，禁止自动重放。
+- 读取 `data.verification` 核对执行证据。`shell.run` 的 `exitCode` 是进程退出码，业务效果仍需按实际目标回读。收到 `stderrPresent=true` 时，即使退出码为零也要按 `verify_result` 核对效果。标准错误可能只是提示，禁止据此直接重放。`host.stats` 的 `observed` 是有记录的项目数，`missing` 列出缺失项。`host_stats_incomplete` 时检查对应采集项，不能按零负载继续。`checked=false` 仅表示旧记录中有文本。旧站没有证据字段时也要单独核实，禁止自动重放。
 - `not_accepted` 说明未进入审批，可能有诊断编号。失败时按 `nextAction` 主动处理。`discover` 查目录，`fix_request` 核对参数和资源，`check_access` 或 `use_project_key` 核对站点和凭据范围，`verify_result` 先验证实际影响，`retry_later` 等待准入条件恢复。`rejected` 停止重复提交。`expired` 需重核任务和权限。`failed` 或 `unknown` 先核实实际状态，尤其注意部分生效。上述情况均非零退出。不能将非零退出或 `retryable` 当成自动重发指令。
 - `operator wait`、`operator request --wait` 和 `db wait` 遇到短暂断线、超时或 HTTP 502/503/504，会在原等待期限内退避查询同一编号。查询恢复后，`interruptedReads` 和 `lastReadError` 说明曾经中断的次数和最近原因。鉴权失败、明确的业务失败、编号或操作不符都立即停止。单次 `status` 和写请求不会自动重发。
 - 等待结束时若 `timedOut=true` 且 `status=unknown`，不能用 `lastKnownStatus` 推断当前结果。Agent 在原站点用原凭据与原编号继续 `operator wait` 或 `db wait`，不要重新提交。仅在响应丢失且没有可靠编号时，先查 `operator mine`，按编号、动作与时间核实，再查原记录。列表查询成功只证明读取成功。多笔相似或未查到时，不能认定未执行。旧站没有目录或最近记录时，已有编号仍可查 `status`，禁止改查管理员收件箱、切站重放或重建同一申请。
