@@ -64,3 +64,12 @@ it('Markdown 保留各轮正文和独立的脚注，保留中断前的内容并�
   expect(markdown).toContain('AI 助手（回答未完成）\n\n未完成的正文');
   expect(markdown).not.toMatch(/\[引用:|private-rating-token|internal-thinking/);
 });
+
+it('导出区分主动停止和实际错误，保留可读的片段', () => {
+  for (const format of ['html', 'md'] as const) {
+    const text = formatAskChat('读本', [{ id: 'a', role: 'assistant', content: '交付 24 项[引用:4][引用:5', stopped: true }], format);
+    expect(text).toContain('已停止');
+    expect(text).toContain('交付 24 项');
+    expect(text).not.toMatch(/回答未完成|\[引用:/);
+  }
+});

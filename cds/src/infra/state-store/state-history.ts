@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { recordMainThreadBreakdown } from '../../services/main-thread-diagnostics.js';
 import { publicDataMigration } from '../../services/secure-database-cli.js';
 import type { CdsState, DataMigration, Project } from '../../types.js';
 import type { ISplitMongoCollection } from './mongo-split-store.js';
@@ -57,7 +58,10 @@ function* detachAuth(rows: DataMigration[], auth: MigrationAuth[]) {
 }
 
 function encode(plan: HistoryPlan, field: Field, rows: Iterable<unknown>, previous?: HistoryPart[], serialized = false) {
-  const parts = privateFields.has(field) ? plan.auth : plan.parts;
+  // field 只来自固定的字段表。私有字段合并计时，不记录内容、长度、所有者或记录数。
+  const started = performance.now();
+  const restricted = privateFields.has(field);
+  const parts = restricted ? plan.auth : plan.parts;
   const pages: HistoryPart[] = [];
   plan.pages.set(field, pages);
   let body = '';
@@ -79,9 +83,11 @@ function encode(plan: HistoryPlan, field: Field, rows: Iterable<unknown>, previo
       if (pos < line.length || body.length === PAGE) flush();
     }
   }
+  const section = 'state.history.' + (restricted ? 'private' : field);
   // A single unfinished ledger page stays in the existing inline window.
   if (serialized && !pages.length) {
     plan.pages.delete(field);
+    recordMainThreadBreakdown(section, performance.now() - started);
     return undefined;
   }
   if (body) flush();
@@ -95,19 +101,51 @@ function encode(plan: HistoryPlan, field: Field, rows: Iterable<unknown>, previo
     }
     ids = next;
   } while (ids.length > 1);
+  recordMainThreadBreakdown(section, performance.now() - started);
   return ids[0];
 }
 
 export class HistoryIntegrityError extends Error {}
 function invalid() { return new HistoryIntegrityError('Incomplete or inconsistent CDS history'); }
 
-async function* readPages(collection: ISplitMongoCollection<HistoryPart>, plan: HistoryPlan, field: Field,
+type ReadParts = (ids: string[]) => Promise<Parts>;
+
+function readFrom(collection: ISplitMongoCollection<HistoryPart>): ReadParts {
+  return async ids => {
+    const docs = await collection.find({ _id: { $in: ids } }).toArray();
+    return new Map(docs.map(doc => [doc._id, doc]));
+  };
+}
+
+/**
+ * Independent roots and short histories usually ask for one part at a time.
+ * Combine independent requests up to the existing page limit before issuing
+ * one query. A transport failure rejects all waiting reads, never an empty map.
+ */
+function batchPartReads(read: ReadParts): ReadParts {
+  let open: { keys: string[]; result: Promise<Parts> } | undefined;
+  let previous: Promise<unknown> = Promise.resolve();
+  return ids => {
+    if (!open || open.keys.length + ids.length > BATCH) {
+      const keys: string[] = [];
+      const result = previous.then(() => {
+        if (open?.keys === keys) open = undefined;
+        return read(keys);
+      });
+      open = { keys, result };
+      previous = result;
+    }
+    open.keys.push(...ids);
+    return open.result;
+  };
+}
+
+async function* readPages(read: ReadParts, plan: HistoryPlan, field: Field,
   ids: string[], depth = 0): AsyncGenerator<string> {
   if (depth > 6 || ids.length > FANOUT || !ids.every(id => typeof id === 'string' && /^[a-f0-9]{64}$/.test(id))) throw invalid();
   for (let i = 0; i < ids.length; i += BATCH) {
     const batch = ids.slice(i, i + BATCH);
-    const docs = await collection.find({ _id: { $in: batch } }).toArray();
-    const byId = new Map(docs.map(doc => [doc._id, doc]));
+    const byId = await read(batch);
     for (const id of batch) {
       const doc = byId.get(id);
       if (!doc || typeof doc.body !== 'string' || part(plan.owner, field, doc.kind, doc.body)._id !== id) throw invalid();
@@ -115,7 +153,7 @@ async function* readPages(collection: ISplitMongoCollection<HistoryPart>, plan: 
       if (doc.kind === 'index') {
         const children = JSON.parse(doc.body);
         if (!Array.isArray(children)) throw invalid();
-        yield* readPages(collection, plan, field, children, depth + 1);
+        yield* readPages(read, plan, field, children, depth + 1);
       } else if (depth && doc.kind === 'page') {
         plan.pages.get(field)!.push(doc);
         yield doc.body;
@@ -262,7 +300,20 @@ export class StateHistory {
   // A quarantined project may expose current settings, never internal pointers.
   hideReferences(stored: object) { delete (stored as Stored).historyV1; }
 
-  async reopen(input: object, projectId?: string) {
+  async reopenProjects(projects: Project[], quarantine: (project: Project) => void) {
+    const read = batchPartReads(readFrom(this.history));
+    for (let i = 0; i < projects.length; i += BATCH) {
+      const owners = projects.slice(i, i + BATCH);
+      const results = await Promise.allSettled(owners.map(p => this.reopen(p, p.id, read)));
+      results.forEach((result, index) => {
+        if (result.status === 'fulfilled') return;
+        if (!(result.reason instanceof HistoryIntegrityError)) throw result.reason;
+        quarantine(owners[index]);
+      });
+    }
+  }
+
+  async reopen(input: object, projectId?: string, readProjectParts?: ReadParts) {
     const stored = input as Stored & Partial<Record<Field, unknown>>;
     const plan = makePlan(projectId);
     const allowed: readonly Field[] = projectId === undefined ? [...globalFields, ...registers, ...ledgers, 'migrationAuth'] : projectFields;
@@ -270,10 +321,10 @@ export class StateHistory {
     if (refs === undefined) return;
     if (!refs || typeof refs !== 'object' || !Object.keys(refs).length) throw invalid();
     const result: Partial<Record<Field, unknown[]>> = {};
-    for (const field of Object.keys(refs) as Field[]) {
+    const fields = Object.keys(refs) as Field[];
+    for (const field of fields) {
       if (!allowed.includes(field)) throw invalid();
-      // Older readers may write back default empty lists alongside a preserved
-      // pointer. Always verify the pointer. Never silently discard nonempty data.
+      // Keep the old empty-default compatibility without hiding conflicting inline data.
       if (field !== 'migrationAuth') {
         const inline = stored[field];
         if (inline !== undefined) {
@@ -283,18 +334,34 @@ export class StateHistory {
           if (!empty) throw invalid();
         }
       }
-      const collection = privateFields.has(field) ? this.currentAuth : this.history;
       plan.pages.set(field, []);
-      const rows: unknown[] = [];
+      result[field] = [];
+    }
+    const restoreField = async (field: Field, read: ReadParts) => {
+      const rows = result[field]!;
       let partial = '';
-      for await (const page of readPages(collection, plan, field, [refs[field]!])) {
+      for await (const page of readPages(read, plan, field, [refs[field]!])) {
         const lines = page.split('\n');
         lines[0] = partial + lines[0];
         partial = lines.pop()!;
         for (const line of lines) rows.push(JSON.parse(line));
       }
       if (partial) throw invalid();
-      result[field] = rows;
+    };
+    if (projectId !== undefined) {
+      // Projects share a bounded reader across owners. Keep the order within each project.
+      for (const field of fields) await restoreField(field, readProjectParts ?? readFrom(this.history));
+    } else {
+      // Global lists share many short roots. Group their lookups within one collection,
+      // never across the private boundary. Finish the batch before propagating failure.
+      for (const isPrivate of [false, true]) {
+        const read = batchPartReads(readFrom(isPrivate ? this.currentAuth : this.history));
+        const group = fields.filter(field => privateFields.has(field) === isPrivate);
+        for (let i = 0; i < group.length; i += BATCH) {
+          const loaded = await Promise.allSettled(group.slice(i, i + BATCH).map(field => restoreField(field, read)));
+          for (const item of loaded) if (item.status === 'rejected') throw item.reason;
+        }
+      }
     }
     for (const { index, id, ...credentials } of (result.migrationAuth ?? []) as MigrationAuth[]) {
       const row = (result.dataMigrations as DataMigration[] | undefined)?.[index];

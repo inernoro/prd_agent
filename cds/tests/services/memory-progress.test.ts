@@ -6,6 +6,23 @@ import { __setLatestResourceUsageForTests } from '../../src/services/resource-us
 import type { BranchEntry } from '../../src/types.js';
 import { collectMemoryStarts, memoryTimeline, readMemoryProgress, type MemoryHistory } from '../../src/services/memory-progress.js';
 import { deploymentPhaseBudget } from '../../src/services/deployment-phase-budget.js';
+import { hasMemorySnapshot, validSleepEstimate, hasMemoryHistory, type MemoryReport } from '../../src/shared/memory-progress.js';
+
+it('旧版本、空响应和损坏的历史不伪装成零排队，负预算和未知内存均是合法读数', () => {
+  const report: MemoryReport = {now:100, projects:1, current:{
+    waiting:0, unknown:0, longestMs:0, measured:0, running:null, sampledAt:null, serviceMiB:null,
+    budget:{ scope:'host', headroomMiB:-3, limitMiB:200 } },
+    timeline:{ from:10,to:100,bucketMs:10,persistence:'stored',truncated:false, limited:false, lastCooling:null,
+      points:[{at:10,samples:0,waitingSamples:0,cooled:0,peak:null,freeMin:null,rssPeak:null}] } };
+  expect(hasMemorySnapshot(report)).toBe(true);
+  expect(hasMemoryHistory(report.timeline)).toBe(true);
+  for (const v of [{},undefined,null,{current:{}},{...report,current:{...report.current,waiting:'0'}}])
+    expect(hasMemorySnapshot(v as MemoryReport)).toBe(false);
+  for (const t of [null,{}, {points:'none'}, {...report.timeline,points:[null]},
+    {...report.timeline,lastCooling:{at:10,before:{waiting:{}},after:null}}, {...report.timeline,to:10}]) {
+    expect(hasMemoryHistory(t as MemoryReport['timeline'])).toBe(false);
+  }
+});
 import type { QueuedPhase } from '../../src/services/deployment-admission.js';
 
 const at=Date.parse('2026-12-28T09:00:00Z');
@@ -71,6 +88,35 @@ describe('持续优化中的内存证据',()=>{
     expect((await read(2,130)).current).toMatchObject({serviceMiB:130,measured:2,running:4});
     expect((await read(2,130,61000)).current).toMatchObject({serviceMiB:null,sampledAt:null});
   });
+  it('休眠估算仅在系统授权者展开后按可见项目执行，坏的估算不影响实时队列和历史',async()=>{
+    const summary = {status:'enabled',tickSeconds:60,
+      tiers:[{waitSeconds:0,idleSeconds:3600,candidates:1,measured:1,observedMiB:1400}]} as const;
+    const sleepEstimate = vi.fn(()=>structuredClone(summary));
+    const read=(owner:boolean,period:'now'|'24h')=>readMemoryProgress(['one'],owner,false,()=>branches,
+      period,{memoryFrames:async()=>history},{sleepEstimate} as never);
+    expect((await read(true,'now')).current).not.toHaveProperty('sleep');
+    expect((await read(false,'24h')).current).not.toHaveProperty('sleep');
+    expect(sleepEstimate).not.toHaveBeenCalled();
+    const result = await read(true,'24h');
+    expect(sleepEstimate).toHaveBeenCalledWith(new Set(['one']), expect.any(Function));
+    expect(result.current.sleep).toEqual(summary);
+    expect(validSleepEstimate(result.current.sleep)).toBe(true);
+    sleepEstimate.mockImplementationOnce(()=>{ throw new Error('bad inventory'); });
+    const partial = await read(true,'24h');
+    expect(partial.current.sleep).toBeNull();
+    expect(hasMemorySnapshot(partial)).toBe(true);
+    expect(partial.timeline).toEqual(result.timeline);
+    for(const broken of [
+      {...summary,tiers:[]}, {...summary,status:'unknown'},
+      {...summary,tiers:[{...summary.tiers[0],measured:0}]},
+      {...summary,tiers:[{...summary.tiers[0],observedMiB:-1}]},
+      {...summary,tiers:[summary.tiers[0],summary.tiers[0]]},
+    ]) {
+      expect(validSleepEstimate(broken as never)).toBe(false);
+      expect(hasMemorySnapshot({...result,current:{...result.current,sleep:broken}} as never)).toBe(true);
+    }
+  });
+
   it('首屏不查历史，权限过滤后显示采集异常，切换时段才拉对应样本',async()=>{
     const memoryFrames=vi.fn(async()=>history);
     vi.spyOn(deploymentPhaseBudget,'startQueueSnapshot').mockReturnValue([waiting,{...waiting,memory:undefined},other]);

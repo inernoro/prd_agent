@@ -27,6 +27,24 @@ describe('operator receipt evidence', () => {
     expect(interrupted.verification).toBeUndefined();
   });
 
+  it.each([['', false], ['  \n', false], ['private-warning', true]] as const)(
+    '退出码为零时仅提示存在标准错误输出，不导出内容（%s）', (stderr, warn) => {
+      const completed = operatorReceipt({ ...record, opId: 'shell.run',
+        result: { summary: 'private-summary', details: { exitCode: 0, stdout: 'private-output', stderr } } });
+      expect(completed).toMatchObject({ status: 'completed', code: 'completed', retryable: false,
+        nextAction: warn ? 'verify_result' : 'done' });
+      expect(completed.verification).toEqual({ kind: 'process_exit', exitCode: 0, ...(warn ? { stderrPresent: true } : {}) });
+      if (warn) expect(completed.message).toContain('核实');
+      expect(JSON.stringify(completed)).not.toContain('private');
+    });
+
+  it('非零退出和在途状态不会被错误输出改成已完成', () => {
+    const req = { ...record, opId: 'shell.run', result: { summary: 'private', details: { exitCode: 14, stderr: 'private' } } };
+    expect(operatorReceipt(req)).toMatchObject({ status: 'failed', code: 'shell_exit_nonzero', nextAction: 'verify_result',
+      verification: { kind: 'process_exit', exitCode: 14, stderrPresent: true } });
+    expect(operatorReceipt({ ...req, status: 'approved' }).verification).toBeUndefined();
+  });
+
   it('非整数退出码不能证明命令成功', () => {
     const invalid = operatorReceipt({ ...record, opId: 'shell.run', result: { summary: '', details: { exitCode: 1.1 } } });
     expect(invalid.status).toBe('unknown');

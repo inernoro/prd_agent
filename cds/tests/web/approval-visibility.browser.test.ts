@@ -33,7 +33,7 @@ it('通知先到或后到均不挡住运维决定，稍后处理不代批且保�
   const browser = await chromium.launch(process.env.CDS_CHROMIUM_PATH
     ? { executablePath: process.env.CDS_CHROMIUM_PATH } : { channel: 'chrome' });
   try {
-    for (const first of ['project', 'operator', 'center']) {
+    for (const first of ['project', 'operator', 'center', 'index']) {
       const page = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true });
       page.setDefaultTimeout(6_000);
       const writes: string[] = [], errors: string[] = [];
@@ -64,6 +64,11 @@ it('通知先到或后到均不挡住运维决定，稍后处理不代批且保�
             args: { mode: 'existing', login: 'app_ro', readTables: ['dbo.Activity', 'dbo.Extend'],
               databaseTarget: { runtime: 'sqlserver', database: 'demo', migrationLogin: 'cds_migrate_demo',
                 owner: 'demo|feature-branch|infra:sql', commitSha: 'a'.repeat(40), binding: 'private-fixture' } },
+          } : first === 'index' ? {
+            opId: 'maintenance.build-index', opName: '查询索引', opDanger: 'destructive',
+            args: { projectId:'prd-agent', branchId:'prd-agent-main', dbName:'demo', docCount:1_002_000,
+              indexId:'apirequestlogs.idx_api_request_logs_running_deadline', revision:'private-fixture',
+              definition:'{"key":{"Status":1}}', impact:'低峰确认', profileId:'api', catalogSha:'01' },
           } : { opId: 'host.stats', opName: '主机概览', opDanger: 'safe' };
           return route.fulfill({ json: { pending: [{ id: 'operation', status: 'pending', ...op,
             requestedBy: 'fixture', requestedAt: new Date().toISOString() }] } });
@@ -99,6 +104,15 @@ it('通知先到或后到均不挡住运维决定，稍后处理不代批且保�
           expect(text).not.toContain('private-fixture');
           expect(text).not.toContain('授权 7 天');
           expect(await modal.getByRole('button', { name: '允许本次' }).count()).toBe(1);
+          expect(await modal.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+        }
+        if (first === 'index') {
+          const text = await modal.innerText();
+          expect(text).toContain('仅建 1 条');
+          expect(text).toContain('apirequestlogs.idx_api_request_logs_running_deadline');
+          expect(text).not.toContain('授权 7 天');
+          expect(text).not.toContain('private-fixture');
+          expect(await modal.getByRole('button', {name:'允许本次'}).count()).toBe(1);
           expect(await modal.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
         }
         await later.tap();

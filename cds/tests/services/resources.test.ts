@@ -3,6 +3,27 @@ import { buildUnifiedBranchResources, getUnifiedResourceInternalRaw } from '../.
 import type { BranchEntry, InfraService } from '../../src/types.js';
 
 describe('buildUnifiedBranchResources', () => {
+  it('identifies project SQL Server instances without relying on their display names or port', () => {
+    const createdAt = new Date().toISOString();
+    const service: InfraService = {
+      id: 'pv-cac-sql-35540212', name: 'shared', projectId: 'activities',
+      dockerImage: 'mcr.microsoft.com/mssql/server:2022-latest', containerPort: 1433,
+      hostPort: 11433, containerName: 'sql', status: 'running', env: {}, volumes: [], createdAt,
+    };
+    const resources = buildUnifiedBranchResources({
+      branch: { id: 'feature', branch: 'feature', projectId: 'activities', worktreePath: '', status: 'running', services: {}, createdAt },
+      profiles: [],
+      infraServices: [service, { ...service, id: 'custom', dockerImage: 'private/image', basePresetId: 'sqlserver' },
+        { ...service, id: 'client', dockerImage: 'mcr.microsoft.com/mssql/server-tools' }],
+    });
+    const databases = resources.filter(item => item.kind === 'database');
+    expect(databases.map(r => r.id).sort()).toEqual(['infra:custom', 'infra:pv-cac-sql-35540212']);
+    for (const db of databases) expect(db).toMatchObject({
+      runtime: 'SQL Server', isolation: 'project-shared', branchId: 'feature',
+      capabilities: { data: true, backups: false, clone: false, dangerousActions: false },
+    });
+  });
+
   it('uses branch-scoped database names and users in infra connection strings', () => {
     const branch: BranchEntry = {
       id: 'main-branch',

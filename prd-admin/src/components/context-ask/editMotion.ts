@@ -15,8 +15,10 @@ export function showEditLocation(area: HTMLElement | null, locate?: EditTarget) 
     if (!locate || !area.animate || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
     const target = locate();
     const card = area.closest('.context-ask-input')?.getBoundingClientRect();
-    if (!target || !card || !target.width || !target.height || target.right > card.left || target.left < 0
+    if (!target || !card || !target.width || !target.height || target.left < 0 || target.right > window.innerWidth
       || target.top < 0 || target.bottom > window.innerHeight) return;
+    // 选区浮层可能在段落正上方或下方。只在原文完整可见时把差异送到正文旁。
+    if (target.right > card.left && target.left < card.right && target.bottom > card.top && target.top < card.bottom) return;
 
     // 同一组前后值落到选区旁边，不遮住选中的句子。长改稿与多处变动只在原句演示，避免截断或指错。
     if (area.querySelectorAll('.micro-change').length !== 1) return;
@@ -42,10 +44,12 @@ export function showEditLocation(area: HTMLElement | null, locate?: EditTarget) 
     };
     cleanup = clear;
     const width = flight.offsetWidth, height = flight.offsetHeight;
-    const beside = target.right + width + 20 < card.left;
-    const x = beside ? target.right + 10 : Math.max(8, Math.min(card.left - width - 8, target.left + (target.width - width) / 2));
-    const y = beside ? target.top + (target.height - height) / 2 : target.top > height + 8 ? target.top - height - 6 : target.bottom + 6;
-    if (width > card.left - 16 || y < 0 || y + height > window.innerHeight || height > 66) { clear(); return; }
+    const limit = card.left >= target.right ? card.left : window.innerWidth;
+    const beside = target.right + width + 20 < limit;
+    const x = beside ? target.right + 10 : Math.max(8, Math.min(limit - width - 8, target.left + (target.width - width) / 2));
+    const above = target.top > height + 8 && card.bottom > target.top;
+    const y = beside ? target.top + (target.height - height) / 2 : above ? target.top - height - 6 : target.bottom + 6;
+    if (width > limit - 16 || y < 0 || y + height > window.innerHeight || height > 66) { clear(); return; }
     flight.style.left = x + 'px';
     flight.style.top = y + 'px';
     const dx = from.left + (from.width - width) / 2 - x;

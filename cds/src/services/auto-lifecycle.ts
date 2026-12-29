@@ -199,7 +199,7 @@ export class AutoLifecycleService {
         // 策略可接受；好处是覆盖当前 + 未来任何 running 转移路径，无需逐处埋点。
         const runningBranches = stateService.getAllBranches()
           .filter(b => b.projectId === project.id && b.status === 'running');
-        let backfilled = false;
+        const backfilled: string[] = [];
         for (const b of runningBranches) {
           const readyMs = b.lastReadyAt ? Date.parse(b.lastReadyAt) : NaN;
           const stoppedMs = b.lastStoppedAt ? Date.parse(b.lastStoppedAt) : NaN;
@@ -224,10 +224,10 @@ export class AutoLifecycleService {
             (Number.isFinite(deployMs) && readyMs < deployMs);
           if (stale) {
             b.lastReadyAt = new Date(this.clock.now()).toISOString();
-            backfilled = true;
+            backfilled.push(b.id);
           }
         }
-        if (backfilled) stateService.save();
+        if (backfilled.length) stateService.save(backfilled.map(id => ({ kind: 'branches', id })));
 
         const branches = runningBranches.filter(b => b.lastReadyAt);
         if (branches.length === 0) continue;
@@ -334,7 +334,7 @@ export class AutoLifecycleService {
       if (fresh) {
         fresh.lastStopReason = `项目设置：${minutes} 分钟后自动切发布版，但没有可用的发布版模式（请到「项目设置→新分支默认运行模式」检查 deployModes）`;
         fresh.lastStopSource = 'system';
-        stateService.save();
+        stateService.save([{ kind: 'branches', id: fresh.id }]);
       }
       return;
     }
@@ -361,7 +361,7 @@ export class AutoLifecycleService {
           activeDeployMode: prevOverrides.get(item.profileId),
         });
       }
-      stateService.save();
+      stateService.save([{ kind: 'branches', id: branch.id }]);
     };
 
     const switchedModes: string[] = plan.map((p) => p.label);
@@ -375,7 +375,7 @@ export class AutoLifecycleService {
           activeDeployMode: item.releaseMode,
         });
       }
-      stateService.save();
+      stateService.save([{ kind: 'branches', id: branch.id }]);
       operationLease?.assertCurrent('auto-publish after override write');
     } catch (err) {
       operationStatus = 'cancelled';
@@ -427,7 +427,6 @@ export class AutoLifecycleService {
         fresh.lastPublishAt = new Date(this.clock.now()).toISOString();
         fresh.lastPublishReason = note;
       }
-      stateService.save();
       try {
         stateService.appendActivityLog(fresh.projectId, {
           type: 'deploy',
@@ -437,6 +436,7 @@ export class AutoLifecycleService {
           note,
         });
       } catch { /* 辅助信息，失败不影响 */ }
+      stateService.save([{ kind: 'branches', id: fresh.id }, { kind: 'activityLogs' }]);
     }
   }
 

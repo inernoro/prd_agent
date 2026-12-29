@@ -39,8 +39,8 @@ export type VersionApi = {
 
 const SOURCE_LABEL: Record<string, string> = {
   edit: '编辑',
-  'text-change': '微替换',
-  'text-change-undo': '撤回微替换',
+  'text-change': 'AI 改写',
+  'text-change-undo': '撤回 AI 改写',
   restore: '恢复',
   sync: '外部同步',
   import: '导入',

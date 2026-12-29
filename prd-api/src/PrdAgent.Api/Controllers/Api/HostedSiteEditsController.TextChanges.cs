@@ -173,7 +173,7 @@ public sealed partial class HostedSiteEditsController
             }
 
             // 沿用版本发布的权限、私有资料检查和基于内容版本的并发保护。撤回也产生新版本。
-            var draft = await _revisions.CreateDraftAsync(siteId, userId, html, undo ? "撤回微替换" : "微替换",
+            var draft = await _revisions.CreateDraftAsync(siteId, userId, html, undo ? "撤回 AI 改写" : "AI 改写",
                 undo ? "text-change-undo" : "text-change", Guid.NewGuid().ToString("N"), parent.Id,
                 parent.KnowledgeEntryIds, current.ContentVersion, ct, detail);
             // 新客户端先检查这份草稿的资料来源，再走原有版本发布接口。旧客户端仍受同一发布检查约束。

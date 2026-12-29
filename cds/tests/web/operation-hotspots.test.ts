@@ -72,5 +72,11 @@ it('本机盘点标明全项目范围与缺测，不把未登记容器当成垃�
   const html=render({data:{...data,hostMemory},local,hasProject:false});
   for(const text of ['本机内存归属','全项目','2.00 GiB','缺读数','未匹配登记','清理前需核实归属'])expect(html).toContain(text);
   expect(html).not.toContain('与容器合计相差');
+  expect(html).not.toContain('按标签核对');
+  const marked = render({data:{...data,hostMemory:{...hostMemory,
+    unmatchedByLabel:{compose:{running:1,measured:0,memMiB:0}}}},local,hasProject:false});
+  expect(marked).toContain('有 Compose 标记');
+  expect(marked).not.toContain('CDS 任务标记');
+  expect(marked).toContain('无法证明容器可停');
   expect(render({data:{...data,hostMemory:null},local,hasProject:true})).toContain('尚无近期盘点');
 });

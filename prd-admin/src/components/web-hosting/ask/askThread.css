@@ -16,10 +16,10 @@
 .ask-answer .markdown-table-scroll > table:not(:has(tr > :nth-child(4))) [data-markdown-column="compact"]:first-child {
   inline-size: 25%;
 }
-.ask-heading { display:var(--ask-heading-display, flex); align-items:center; gap:8px; padding:12px 14px; flex-shrink:0; }
+.ask-heading { display:var(--ask-heading-display, flex); align-items:center; gap:7px; padding:8px 14px; min-height:50px; flex-shrink:0; }
 .ask-heading-label { min-width:0; flex:1; }
 .ask-heading-label > * { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.ask-heading-label strong { display:block; font-size:14px; font-weight:600; color:var(--text-primary); }
+.ask-heading-label strong { display:block; font-size:13px; font-weight:500; color:var(--text-primary); }
 .ask-heading-label div { font-size:12px; color:var(--text-secondary); }
 .ask-heading .ask-new-chat { min-height:32px; display:inline-flex; gap:3px; align-items:center; padding-inline:5px;
   color:var(--text-secondary); font-size:12px; border-radius:var(--radius-control); }
@@ -51,15 +51,18 @@
   overflow-wrap: anywhere;
 }
 
-.ask-response-error {
+.ask-response-error,
+.ask-response-stopped {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 6px 10px;
-  color: var(--semantic-danger-text);
 }
+.ask-response-error { color: var(--semantic-danger-text); }
+.ask-response-stopped { margin-top: 6px; color: var(--text-secondary); font-size: 12px; }
 
-.ask-response-error button {
+.ask-response-error button,
+.ask-response-stopped button {
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -71,7 +74,8 @@
   cursor: pointer;
 }
 
-.ask-response-error button:hover {
+.ask-response-error button:hover,
+.ask-response-stopped button:hover {
   background: var(--bg-tertiary);
   color: var(--text-primary);
 }

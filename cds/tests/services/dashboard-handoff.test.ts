@@ -23,6 +23,7 @@ function setup() {
 async function run(dir: string, source: string, args: string[] = []) {
   const script = `
     import { parkDashboard,takeDashboard,registerDashboard,dashboardParkedAt,scheduleDashboardExit } from './dist/services/dashboard-handoff.js';
+    import {registerPreview,takePreview} from './dist/services/dashboard-handoff.js';
     import http from 'node:http';
     import { once } from 'node:events';
     const host = '127.0.0.1';
@@ -170,6 +171,132 @@ describe.skipIf(process.platform !== 'linux')('主控跨进程交接', () => {
     expect(reply).toContain('200 OK');
     expect(reply).toContain('POST /task abc');
   });
+  const leavePair = `
+    const dashboard=http.createServer((_,res)=>res.end('old controller'));
+    const worker=http.createServer((_,res)=>res.end('old preview'));
+    dashboard.listen(0,host); await once(dashboard,'listening');
+    worker.listen(0,host); await once(worker,'listening');
+    const ports = [dashboard.address().port,worker.address().port];
+    registerDashboard(dashboard);
+    registerPreview(worker);
+    const handoff=parkDashboard(process.cwd());
+    if(!handoff) throw new Error('not parked');
+    await handoff.listening;
+    console.log(JSON.stringify(ports));
+    process.exit(0);
+  `;
+
+  it('主控和预览均可在进程空窗收包，新进程按原端口只处理一次', async () => {
+    const root=setup();
+    const ports: number[]=JSON.parse(await run(root,leavePair));
+    const replies=ports.map(()=> '');
+    const pending = ports.map(async (port,i) => {
+      const conn=createConnection(port,'127.0.0.1');
+      conn.setTimeout(5000,()=>conn.destroy());
+      conn.on('data',part=>{replies[i]+=part;});
+      const closed=once(conn,'close');
+      await once(conn,'connect');
+      conn.write('POST /'+i+' HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nContent-Length: 3\r\n\r\nabc');
+      return { closed };
+    });
+    const connections=await Promise.all(pending);
+    expect(replies).toEqual(['','']);
+    expect(await run(root,`
+      const worker=await takePreview(process.cwd(),host,Number(process.argv[2]));
+      const controller=await takeDashboard(process.cwd(),host,Number(process.argv[1]));
+      if(!controller || !worker) throw new Error('lost a listener');
+      let n=0;
+      for(const [i,h] of [controller,worker].entries()) {
+        const server=http.createServer(async(req,res)=>{
+          const chunks=[];
+          for await (const part of req) chunks.push(part);
+          res.end(i+':'+req.method+':'+req.url+':'+Buffer.concat(chunks).toString());
+          n++;
+          server.close(()=>{ if(n===2) process.exitCode=0; });
+        });
+        server.listen(h);
+      }
+      process.on('exit',()=>console.log(n));
+    `,ports.map(String))).toBe('2');
+    await Promise.all(connections.map(c=>c.closed));
+    expect(replies[0]).toContain('0:POST:/0:abc');
+    expect(replies[1]).toContain('1:POST:/1:abc');
+  });
+
+  it.each(['legacy','wrong-bind','wrong-port'])('回滚或预览监听配置变化时释放旧端口且不影响主控 %s',async mode=>{
+    const root=setup();
+    const ports: number[]=JSON.parse(await run(root,leavePair));
+    expect(await run(root,`
+      const [master,port]=process.argv.slice(1,3).map(Number);
+      const mode=process.argv[3];
+      if(mode!=='legacy' && await takePreview(process.cwd(),mode==='wrong-bind'?'0.0.0.0':host,
+          mode==='wrong-port'?master:port))throw new Error('accepted an incompatible worker');
+      const h=await takeDashboard(process.cwd(),host,master);
+      if(!h)throw new Error('missing dashboard');
+      const server=http.createServer();
+      server.listen(port,host);await once(server,'listening');
+      h.close();server.close();console.log('bound');
+    `,[...ports.map(String),mode])).toBe('bound');
+  });
+
+  it('已经接收的预览响应在控制台请求完成后仍有排空机会',async()=>{
+    const root=setup();
+    const result=await run(root,`
+      const controller=http.createServer();
+      let done=false;
+      const worker=http.createServer((_,res)=>{
+        const h=parkDashboard(process.cwd());
+        if (!h)throw new Error('missing pair');
+        res.once('finish',()=>{done=true;});
+        setTimeout(()=>res.end('finished'),145);
+        h.listening.then(()=>h(()=>{ console.log(JSON.stringify({ports,done}));process.exit(0); }));
+      });
+      controller.listen(0,host);await once(controller,'listening');
+      worker.listen(0,host);await once(worker,'listening');
+      const ports=[controller.address().port,worker.address().port];
+      registerDashboard(controller);registerPreview(worker);
+      http.get({host,port:ports[1],agent:false},r=>r.resume());
+    `);
+    const status=JSON.parse(result.split('\n').at(-1)!);
+    await run(root,`
+      const h=await takeDashboard(process.cwd(),host,Number(process.argv[1]));
+      if(!h)throw new Error('missing dashboard');
+      h.close();
+    `,status.ports.map(String));
+    expect(status.done).toBe(true);
+  });
+
+  it('进程按预览、主控顺序领取，预览交给 Worker 并单独记录接管，不盖主控时间',()=>{
+    const code=readFileSync('src/index.ts','utf8');
+    const preview=code.indexOf('await takePreview(');
+    const dashboard=code.indexOf('await takeDashboard(');
+    expect(preview).toBeGreaterThan(0);
+    expect(dashboard).toBeGreaterThan(preview);
+    const section=code.slice(code.indexOf('listenWithRetry(workerServer'),code.indexOf('// ── Always-on scheduler router'));
+    expect(section).toContain('registerPreview(server)');
+    expect(section).toContain('listener: previewListener');
+    expect(section).not.toContain('recordDaemonReady');
+  });
+
+  it('预览交接路径被占用时保留原文件，控制台仍可接管', async () => {
+    const root=setup();
+    const dir=path.join(root,'.cds/listener');
+    mkdirSync(dir,{recursive:true,mode:0o700});
+    const marker=path.join(dir,process.pid+'.prev');
+    writeFileSync(marker,'occupied');
+    const ports: number[]=JSON.parse(await run(root,leavePair));
+    expect(await run(root,`
+      const [master,port]=process.argv.slice(1).map(Number);
+      if(await takePreview(process.cwd(),host,port)) throw new Error('conflicting listener');
+      const h=await takeDashboard(process.cwd(),host,master);
+      if(!h)throw new Error('missing dashboard');
+      const server=http.createServer();
+      server.listen(port,host);await once(server,'listening');
+      h.close();server.close();console.log('bound');
+    `,ports.map(String))).toBe('bound');
+    expect(readFileSync(marker,'utf8')).toBe('occupied');
+  });
+
   it('监听范围或端口变化就丢弃旧句柄，可正常重新绑定',async()=>{
     const root=setup();
     // Make the sender hold its copy long enough to reproduce a preemption after sendmsg.

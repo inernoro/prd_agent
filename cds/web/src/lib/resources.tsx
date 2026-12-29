@@ -1,3 +1,4 @@
+import { isSqlServerResource } from '../../../src/shared/sqlserver-resource';
 import type { ReactNode } from 'react';
 import {
   Braces,
@@ -47,6 +48,7 @@ export interface BranchResourceProfileInput {
 }
 
 export interface BranchResourceInfraInput {
+  basePresetId?: string;
   id: string;
   name?: string;
   dockerImage?: string;
@@ -212,9 +214,9 @@ export function inferAppRuntime(profile?: BranchResourceProfileInput, service?: 
 
 export function inferInfraRuntime(service: BranchResourceInfraInput): { runtime: string; kind: ResourceKind; envKeys: string[] } {
   const raw = text([service.id, service.name, service.dockerImage]);
+  if (isSqlServerResource(service)) return { runtime: 'SQL Server', kind: 'database', envKeys: ['MSSQL_HOST', 'MSSQL_PORT', 'MSSQL_DATABASE', 'DATABASE_URL'] };
   if (/mysql|mariadb/.test(raw)) return { runtime: 'MySQL', kind: 'database', envKeys: ['MYSQL_HOST', 'MYSQL_PORT', 'MYSQL_DATABASE', 'DATABASE_URL'] };
   if (/postgres|postgresql|postgis|pgvector/.test(raw)) return { runtime: 'PostgreSQL', kind: 'database', envKeys: ['POSTGRES_HOST', 'POSTGRES_PORT', 'POSTGRES_DB', 'DATABASE_URL'] };
-  if (/mssql|sqlserver|sql-server|microsoft.*sql/.test(raw)) return { runtime: 'SQL Server', kind: 'database', envKeys: ['MSSQL_HOST', 'MSSQL_PORT', 'MSSQL_DATABASE', 'DATABASE_URL'] };
   if (/mongo/.test(raw)) return { runtime: 'MongoDB', kind: 'database', envKeys: ['MONGODB_HOST', 'MONGODB_PORT', 'MONGODB_URL'] };
   if (/redis/.test(raw)) return { runtime: 'Redis', kind: 'cache', envKeys: ['REDIS_HOST', 'REDIS_PORT', 'REDIS_URL'] };
   if (/rabbit/.test(raw)) return { runtime: 'RabbitMQ', kind: 'queue', envKeys: ['RABBITMQ_HOST', 'RABBITMQ_PORT', 'RABBITMQ_URL'] };
@@ -236,7 +238,7 @@ function infraConnectionString(runtime: string, service: BranchResourceInfraInpu
   const host = typeof window === 'undefined' ? '127.0.0.1' : window.location.hostname || '127.0.0.1';
   if (runtime === 'MySQL') return `mysql://${env.MYSQL_USER || 'user'}:******@${host}:${port}/${db}`;
   if (runtime === 'PostgreSQL') return `postgres://${env.POSTGRES_USER || 'user'}:******@${host}:${port}/${db}`;
-  if (runtime === 'SQL Server') return `sqlserver://${env.MSSQL_USER || env.SA_USER || 'sa'}:******@${host}:${port}/${env.MSSQL_DATABASE || db}`;
+  if (runtime === 'SQL Server') return port ? `${host}:${port}` : '';
   if (runtime === 'MongoDB') return `mongodb://${env.MONGO_INITDB_ROOT_USERNAME || 'user'}:******@${host}:${port}/${db}`;
   if (runtime === 'Redis') return `redis://:******@${host}:${port}`;
   if (runtime === 'RabbitMQ') return `amqp://${env.RABBITMQ_DEFAULT_USER || 'user'}:******@${host}:${port}`;
@@ -289,6 +291,9 @@ export function buildBranchResources(input: BuildBranchResourcesInput): BranchRe
     return {
       id: `infra:${service.id}`,
       source: 'infra' as const,
+      isolation: 'project-shared' as const,
+      branchId: input.branchId,
+      branchName: input.branchName,
       kind: inferred.kind,
       runtime: inferred.runtime,
       displayName: port ? `${inferred.runtime} :${port}` : inferred.runtime,
@@ -313,6 +318,11 @@ export function buildBranchResources(input: BuildBranchResourcesInput): BranchRe
     const rank: Record<ResourceKind, number> = { app: 0, database: 1, cache: 2, queue: 3, storage: 4, service: 5 };
     return rank[left.kind] - rank[right.kind] || left.displayName.localeCompare(right.displayName);
   });
+}
+
+/** Only the engines with a branch-database adapter support copies or credential changes. */
+export function supportsBranchDatabase(resource: Pick<BranchResource, 'kind' | 'runtime'>) {
+  return resource.kind === 'database' && ['MySQL', 'PostgreSQL', 'MongoDB'].includes(resource.runtime);
 }
 
 export function resourceKindLabel(kind: ResourceKind): string {

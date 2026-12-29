@@ -140,6 +140,7 @@ export interface SelfCheckDeps {
   selfStatus: () => SelfCheckRuntimeStatus | null | Promise<SelfCheckRuntimeStatus | null>;
   storeBackend: () => string;
   opsHistory?: (sinceMs: number) => Promise<boolean>;
+  memoryReport?: () => Promise<boolean>;
   previewActivity?: (sinceMs: number) => Promise<{ current: PreviewActivityStatus | undefined;
     schedulerEnabled: boolean; recentUnknownCount: number | null }>;
 }
@@ -147,22 +148,26 @@ export interface SelfCheckDeps {
 /** 初始化未成功时真实日志类会返回空数组；必须保留未知，不能把不可读解释为零故障。 */
 export async function readHttpSelfCheckStats(store: HttpLogSink | null, initialized: boolean, sinceMs: number,
   nowMs = Date.now()): Promise<Awaited<ReturnType<SelfCheckDeps['httpStats']>>> {
-  if (!initialized || !store?.findRecent) return null;
+  if (!initialized || !store) return null;
+  const read = store.findRecentForSelfCheck?.bind(store) ?? store.findRecent?.bind(store);
+  if (!read) return null;
   // 上限 5000 条：30 分钟里超过这个量的实例，统计会截到最近 5000 条，
   // 比例仍然成立，只是样本量少报——宁可少报也不拉整个集合。
-  const rows = await store.findRecent({ layer: 'master', since: new Date(sinceMs), limit: 5000, sort: 'recent' });
+  const since = new Date(sinceMs);
+  const summary = await store.masterSelfCheckSummary?.(since, 5000);
+  const rows = summary ? [] : await read({ layer: 'master', since, limit: 5000, sort: 'recent' });
   // 恢复流可能给浏览器200，但原上游失败必须被常设监控读到；有限查询不扫描整个集合。
-  const streamErrors = await store.findRecent({ layer: 'forwarder', minStatus: 500,
+  const streamErrors = await read({ layer: 'forwarder', minStatus: 500,
     pathContains: '/_cds/api/', since: new Date(nowMs - 6 * 60 * 60_000), limit: 5000, sort: 'recent' });
-  const branches = rows
+  const branches = (summary?.durations ?? rows
     .filter((r) => r.method === 'GET' && (r.path === '/api/branches' || r.path.startsWith('/api/branches?')))
-    .map((r) => r.durationMs)
+    .map((r) => r.durationMs))
     .filter((ms) => Number.isFinite(ms));
   const sorted = [...branches].sort((a, b) => a - b);
   const p95 = sorted.length === 0 ? null : sorted[Math.min(sorted.length - 1, Math.max(0, Math.ceil(0.95 * sorted.length) - 1))];
   return {
-    requests: rows.length,
-    serverErrors: rows.filter((r) => r.status >= 500).length,
+    requests: summary?.requests ?? rows.length,
+    serverErrors: summary?.serverErrors ?? rows.filter((r) => r.status >= 500).length,
     branchesP95Ms: p95,
     branchesRequests: branches.length,
     widgetStreamFailures: streamErrors.filter(r => /^\/_cds\/api\/(?:branches\/stream|activity-stream)(?:\?|$)/.test(r.path)).length,
@@ -294,6 +299,7 @@ export async function buildSelfCheck(deps: SelfCheckDeps): Promise<SelfCheckDoc>
   // Overlap the existing probes. A missing read is never a healthy zero.
   const historyRead = deps.opsHistory
     ? boundedSelfRead(() => deps.opsHistory!(now - 10 * 60_000), null) : null;
+  const reportRead = deps.memoryReport ? boundedSelfRead(deps.memoryReport, false) : null;
   const activityRead = deps.previewActivity
     ? boundedSelfRead(() => deps.previewActivity!(now - PREVIEW_ACTIVITY_WINDOW_MS), null) : null;
 
@@ -313,6 +319,16 @@ export async function buildSelfCheck(deps: SelfCheckDeps): Promise<SelfCheckDoc>
       publicMessage: failed ? '异常记录可能不完整，请检查采集存储与诊断队列。' : '异常采集与诊断监控已恢复。',
     }, { name: 'CDS · 自愈采集与诊断', publicName: '异常采集与诊断', op: 'eq', value: 0,
       intervalSeconds: HEALING_MONITOR_SECONDS, failuresToAlarm: Math.min(failureThreshold, 10), severity: 'P1' }, time));
+  }
+
+  if (reportRead) {
+    const valid = await reportRead;
+    const message = valid ? '内存报告读数格式正常' : '内存报告缺失或格式异常，请检查主控、采样与历史读取';
+    checks.push(monitored({
+      componentId:'ops.memory-report', componentType:'self', observedUnit:'flag',
+      observedValue:valid ? 0 : 1, status:valid ? 'pass' : 'fail', output:message, publicMessage:message,
+    }, {name:'CDS · 内存报告可用性', publicName:'内存报告可用性', op:'eq', value:0,
+      intervalSeconds:300, failuresToAlarm:1, severity:'P1'}, time));
   }
 
   if (historyRead) {
