@@ -2286,6 +2286,53 @@ describe('Projects router — multi-repo clone (P4 Part 18 G1.3)', () => {
       )).toBe(true);
     });
 
+    it('导入配置时保留项目环境和全局构建档案，不触发全量保存', async () => {
+      shell.addResponsePattern(/^mkdir -p /, () => ({ stdout: '', stderr: '', exitCode: 0 }));
+      shell.addResponsePattern(/^test -d /, () => ({ stdout: '', stderr: '', exitCode: 1 }));
+      const create = await request(server, 'POST', '/api/projects', {
+        name: 'Scoped Import', gitRepoUrl: 'https://github.com/example/scoped.git',
+      });
+      expect(create.status).toBe(201);
+      const pid = create.body.project.id;
+      const repoPath = path.join(tmpDir, 'repos', pid);
+      stateService.updateProject(pid, { repoPath });
+      shell.addResponsePattern(/git clone /, () => {
+        fs.mkdirSync(repoPath, { recursive: true });
+        fs.writeFileSync(path.join(repoPath, 'cds-compose.yml'), [
+          'x-cds-env:', '  REGION: staging', 'services:', '  web:', '    image: node:20', '    volumes:', '      - ./web:/app',
+          '    command: pnpm start', '    ports:', '      - "3000:3000"',
+        ].join('\n'));
+        return { stdout: '', stderr: '', exitCode: 0 };
+      });
+
+      const { MongoSplitStateBackingStore } = await import('../../src/infra/state-store/mongo-split-store.js');
+      const { FakeSplitHandle } = await import('../helpers/split-mongo.js');
+      const handle = new FakeSplitHandle(), backing = new MongoSplitStateBackingStore(handle);
+      const original = stateService.getBackingStore();
+      await backing.init();
+      stateService.setBackingStore(backing);
+      try {
+        stateService.save(); await stateService.flush();
+        const saves = vi.spyOn(backing, 'save');
+        const clone = await sseRequest(server, 'POST', `/api/projects/${pid}/clone`);
+        expect(clone.events.some(e => e.event === 'complete')).toBe(true);
+        await stateService.flush();
+        const reopened = new MongoSplitStateBackingStore(handle);
+        await reopened.init();
+        try {
+          const data = reopened.load()!;
+          const project = data.projects!.find(p => p.id === pid)!;
+          expect(project.customEnv?.REGION).toBe('staging');
+          expect(project.defaultEnv?.REGION).toBe('staging');
+          expect(project.cloneStatus).toBe('ready');
+          expect(data.buildProfiles.some(p => p.projectId === pid && p.command === 'pnpm start')).toBe(true);
+          expect(saves.mock.calls.every(([, hints]) => !!hints?.length)).toBe(true);
+          expect(saves.mock.calls.some(([, hints]) =>
+            hints?.some(h => h.kind === 'global') && hints.some(h => h.kind === 'projects' && h.id === pid))).toBe(true);
+        } finally { await reopened.close(); }
+      } finally { stateService.setBackingStore(original); await backing.close(); }
+    });
+
     it('auto-detects the cloned stack and creates a default build profile', async () => {
       shell.addResponsePattern(/^mkdir -p /, () => ({ stdout: '', stderr: '', exitCode: 0 }));
       shell.addResponsePattern(/^test -d /, () => ({ stdout: '', stderr: '', exitCode: 1 }));

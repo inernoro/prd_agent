@@ -54,7 +54,7 @@ it('历史模块挂起或返回空 400 时，内存准入和告警仍能查看�
       if (url.pathname.endsWith('/perf-health')) return route.fulfill({ json:{
         host:{loadPercent:39,cores:2,loadAvg1:0.8,memPercent:60}, containers:{running:5}, build:[],
         generatedAt:new Date().toISOString(),
-        scheduler:{wired:true,enabled:true,hotCount:2,idleTTLSeconds:86400,
+        scheduler:{wired:true,enabled:true,hotCount:2,idleTTLSeconds:requests >= 2 ? 61 : 86400,
           memoryCapacity: ++requests > 2 ? null : {usedMB:requests === 1 ? 2048 : 3072,limitMB:4096}},
         warnings:[{level:'warning', code:'build-throttled-by-load', message:'任务等待内存'}],
       } });
@@ -73,9 +73,12 @@ it('历史模块挂起或返回空 400 时，内存准入和告警仍能查看�
     await dialog.getByText(/按内存准入.*3\.0.*4\.0/).waitFor();
     expect(await dialog.getByText('预览调度',{exact:true}).count()).toBe(1);
     expect(await dialog.getByText(/空闲回收.*1440/).count()).toBe(1);
+    expect(await dialog.getByText(/热池记录/).count()).toBe(1);
+    expect(await dialog.getByText(/达到空闲门槛后，内存紧张才休眠/).count()).toBe(1);
     expect(requests).toBe(2);
     await dialog.getByRole('button', {name:'刷新',exact:true}).click();
     await dialog.getByText('正在等待内存容量读数').waitFor();
+    expect(await dialog.getByText(/空闲回收.*61 秒/).count()).toBe(1);
     expect(await dialog.getByText(/按内存准入/).count()).toBe(0);
     expect(history).toBe(1);
     await expect.poll(() => observations).toEqual([{ area:'other', code:'render' }]);
@@ -86,4 +89,46 @@ it('历史模块挂起或返回空 400 时，内存准入和告警仍能查看�
     release();
     await browser.close();
   }
+}, 30_000);
+
+it('手机展开休眠估算，区分已测占用和缺数，坏的读数只影响该区', async () => {
+  const bundle = await build({
+    stdin: { resolveDir: path.resolve('web'), loader: 'tsx', contents: `
+      import { createRoot } from 'react-dom/client';
+      import { MemoryDetails } from './src/pages/perf/MemoryProgress';
+      const root = createRoot(document.getElementById('root'));
+      window.show = sleep => root.render(<MemoryDetails report={{timeline:null,current:{
+        waiting:2, longestMs:4000, sampledAt:null, sleep,
+      }}}/>);
+    ` },
+    alias: { '@': path.resolve('web/src') }, define: { 'process.env.NODE_ENV': '"production"', 'import.meta.env': '{}' },
+    loader: { '.css': 'css', '.svg': 'dataurl' }, jsx:'automatic', bundle:true, write:false, outdir:'out',
+  });
+  const browser = await chromium.launch(process.env.CDS_CHROMIUM_PATH
+    ? { executablePath: process.env.CDS_CHROMIUM_PATH } : { channel: 'chrome' });
+  try {
+    const page = await browser.newPage({ viewport:{width:360,height:800}, offline:true });
+    const errors: string[] = [];
+    page.on('pageerror', e => errors.push(e.message));
+    await page.setContent('<main id="root" class="sp-memory" style="padding:16px"></main>');
+    await page.addStyleTag({content:bundle.outputFiles.find(x=>x.path.endsWith('.css'))!.text});
+    await page.addScriptTag({content:bundle.outputFiles.find(x=>x.path.endsWith('.js'))!.text});
+    const show = (value:unknown) => page.evaluate(v=>(window as any).show(v),value);
+    await show({status:'enabled',tickSeconds:60,tiers:[
+      {waitSeconds:0,idleSeconds:86400,candidates:1,measured:1,observedMiB:1400},
+      {waitSeconds:120,idleSeconds:43200,candidates:5,measured:4,observedMiB:null},
+    ]});
+    const table = page.getByRole('table',{name:'当前休眠候选占用'});
+    await table.waitFor({timeout:4000});
+    expect(await table.innerText()).toMatch(/1\.4 GiB/);
+    expect(await table.innerText()).toContain('已测 4/5');
+    expect(await page.evaluate(()=>document.body.scrollWidth<=innerWidth)).toBe(true);
+    await show({status:'enabled',tickSeconds:60,tiers:[null]});
+    await page.getByText('休眠估算暂时不可用。').waitFor({timeout:3000});
+    expect(await page.getByText('4 秒').count()).toBe(1);
+    expect(await table.count()).toBe(0);
+    await show(undefined);
+    await page.getByText('休眠估算暂时不可用。').waitFor({state:'detached',timeout:3000});
+    expect(errors).toEqual([]);
+  } finally { await browser.close(); }
 }, 30_000);

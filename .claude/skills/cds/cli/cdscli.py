@@ -61,7 +61,7 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any, NoReturn, Optional
 
-VERSION = "0.27.43"  # ← bundled cli 变更时 bump；服务端自动读这一行
+VERSION = "0.27.45"  # ← bundled cli 变更时 bump；服务端自动读这一行
 
 CDS_SKILLS = ("cds", "cds-design", "cds-build", "cds-project-scan", "cds-deploy-pipeline", "cds-release", "preview-url")
 
@@ -1775,8 +1775,13 @@ def _operator_verification(raw, status, code):
         return {"kind": "sqlserver_preview", "prepared": True}
     if raw["opId"] == "shell.run" and proof.get("kind") == "process_exit":
         value = proof.get("exitCode")
+        if "stderrPresent" in proof and type(proof["stderrPresent"]) is not bool:
+            return None
         if type(value) is int and abs(value) < 2 ** 53 and (value == 0) == (status == "completed"):
-            return {"kind": "process_exit", "exitCode": value}
+            result = {"kind": "process_exit", "exitCode": value}
+            if proof.get("stderrPresent") is True:
+                result["stderrPresent"] = True
+            return result
     if raw["opId"] == "release.restore-logs" and proof.get("kind") == "release_log_window":
         runs, restored = proof.get("runs"), proof.get("restored")
         if (status == "completed" and proof.get("checked") is True and type(runs) is int and
@@ -1822,6 +1827,8 @@ def _operator_receipt(payload: Any, *, expected_op: str | None = None, expected_
             status, code = "not_accepted", raw.get("preflightReason")
         else:
             code = "rejection_unknown"
+    shell_warning = False
+    legacy_exit = None
     if op == "shell.run" and status == "completed" and (not modern or "result" in legacy):
         result = legacy.get("result")
         details = result.get("details") if isinstance(result, dict) else None
@@ -1830,6 +1837,10 @@ def _operator_receipt(payload: Any, *, expected_op: str | None = None, expected_
             status, code = "unknown", "execution_unknown"
         elif exit_code != 0:
             status, code = "failed", "shell_exit_nonzero"
+        else:
+            legacy_exit = exit_code
+            stderr = details.get("stderr")
+            shell_warning = isinstance(stderr, str) and bool(stderr.strip())
     default_code, action, message = _OPERATOR_STATES[status]
     if status == "expired" and code == "release_log_source_expired" and op == "release.restore-logs":
         message = "主控重启，待核对的日志原文已清除，未执行。请用原始备份重新申请。"
@@ -1846,8 +1857,10 @@ def _operator_receipt(payload: Any, *, expected_op: str | None = None, expected_
             "nextAction": action, "message": message,
             "retryable": modern and raw.get("retryable") is True and status in ("expired", "not_accepted")}
     if ((modern and "verification" in raw and op in ("shell.run", "host.stats") and status in ("completed", "failed"))
-            or (op in ("release.restore-logs", "database.sqlserver-preview") and status == "completed")):
+            or (op in ("shell.run", "release.restore-logs", "database.sqlserver-preview") and status == "completed")):
         proof = _operator_verification(raw, status, code)
+        if op == "shell.run" and legacy_exit == 0 and (not modern or "verification" not in raw):
+            proof = {"kind": "process_exit", "exitCode": 0}
         if proof is not None and op == "shell.run" and "result" in legacy:
             result = legacy["result"]
             details = result.get("details") if isinstance(result, dict) else None
@@ -1856,6 +1869,13 @@ def _operator_receipt(payload: Any, *, expected_op: str | None = None, expected_
                 proof = None
         if proof is not None:
             data["verification"] = proof
+            if proof["kind"] == "process_exit" and status == "completed":
+                if shell_warning or proof.get("stderrPresent"):
+                    proof["stderrPresent"] = True
+                    data.update(nextAction="verify_result", retryable=False,
+                                message="进程退出码为零，但有标准错误输出。请核实目标是否生效，勿直接重放。")
+                elif modern and raw.get("nextAction") == "verify_result":
+                    data.update(nextAction="verify_result", message="命令已结束。请核实实际结果，勿直接重放。")
             if proof["kind"] == "sqlserver_preview":
                 data["message"] = "预览库与账号已准备。请在授权窗口内按批准的提交部署，核实迁移、授权和业务结果。"
         elif status == "completed":

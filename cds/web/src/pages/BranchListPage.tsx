@@ -23,7 +23,7 @@ import type { ReleasePreflightResult } from './release-center/types';
 import { projectUnavailable } from '../lib/project-availability.js';
 import { BranchListOverview } from '@/components/branch/BranchListOverview';
 import { Fragment, lazy, memo, Suspense, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
+import { CoolPolicyEditorModal } from '@/components/branch/CoolPolicyEditorModal';
 import { Navigate, useLocation, useParams } from 'react-router-dom';
 import {
   Activity,
@@ -74,6 +74,7 @@ import {
 import { AppShell, Crumb, PaletteHint, TopBar, Workspace, ConsoleAuthContext, useCanManageConsole, canUseConsolePreview, MEMBER_PREVIEW_MODE_NOTICE, isPaletteShortcut, openCommandPalette } from '@/components/layout/AppShell';
 import { BranchListSkeleton } from '@/components/skeletons/PageSkeletons';
 import type { BranchDeploymentItem, BranchDetailSnapshot, BranchDrawerNavContext, BranchResourceDetailTab } from '@/components/BranchDetailDrawer';
+import { isDamagedCleanupCandidate, type CleanupService } from '../../../src/shared/cleanup-eligibility';
 import { startDrawerRead, type FirstDrawerRead } from '@/components/useDrawerRead';
 import { showBranchOpenFeedback } from '@/lib/branchOpenFeedback';
 import { DatabaseDirectoryDialog } from '@/components/branch/DatabaseDirectoryDialog';
@@ -206,7 +207,7 @@ const EMPTY_ACTIVITY: ActivityEvent[] = [];
 
 // BranchListSkeleton 的 SSOT 在 @/components/skeletons/PageSkeletons（路由切换骨架与本页数据骨架共用同一副）。
 
-interface ServiceState {
+interface ServiceState extends CleanupService {
   profileId: string;
   containerName: string;
   hostPort: number;
@@ -466,7 +467,7 @@ type LoadState =
       /** 构建配置这一轮真的取到了。取失败时 buildProfiles 是空数组，不能拿它去认「僵尸服务」。 */
       buildProfilesLoaded: boolean;
       infraServices: InfraServiceSummary[];
-      infraRequest?: { version: number; url: string };
+      infraRequest?: { version: number; url: string; live: boolean };
       capacity?: BranchesResponse['capacity'];
       projectWarning?: string;
       // Codex review(PR #590):banner 条件需要 infra service dockerImage,而非 branch.services 的 key。
@@ -2174,7 +2175,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
     try {
       const check = !fresh && typeof initialSnapshot === 'string' && /^[a-f0-9]{64}$/.test(initialSnapshot);
       const branchesRes = await apiRequest<BranchesResponse | { unchanged: true; cardsSnapshot: string }>(
-        `/api/branches?project=${encodeURIComponent(projectId)}&view=cards&live=false${fresh ? '&fresh=1' : ''}`,
+        `/api/branches?project=${encodeURIComponent(projectId)}&view=cards&live=false${fresh ? '&fresh=1' : ''}&archives=rows`,
         { signal, headers: check ? { 'X-CDS-If-Cards-Snapshot': initialSnapshot } : undefined });
       if (signal?.aborted) return;
       // Never replace newer SSE patches with the initial snapshot. Reconnects,
@@ -2236,7 +2237,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
     const snapshot = trackBranchSnapshot(projectId);
     pendingSnapshots.current.add(snapshot);
     try {
-      const branchUrl = `/api/branches?project=${encodeURIComponent(projectId)}&view=cards&live=${forceLive ? 'true' : 'false'}&fresh=${fresh ? '1' : '0'}`;
+      const branchUrl = `/api/branches?project=${encodeURIComponent(projectId)}&view=cards&live=${forceLive ? 'true' : 'false'}&fresh=${fresh ? '1' : '0'}${forceLive ? '' : '&archives=rows'}`;
       const infraUrl = `/api/infra?project=${encodeURIComponent(projectId)}&live=${forceLive ? 'true' : 'false'}`;
       const profilesUrl = `/api/build-profiles?project=${encodeURIComponent(projectId)}`;
       let cardsSnapshot: string | undefined;
@@ -2324,7 +2325,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
           ...applied.state,
           project,
           previewMode, config,
-          infraRequest: { version, url: infraUrl },
+          infraRequest: { version, url: infraUrl, live: forceLive },
           capacity: branchesRes.capacity,
           projectWarning: applied.state.projectWarning || projectWarning,
         };
@@ -2372,7 +2373,11 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
         if (!infraServices.length && !previous.infraServices.length && !previous.hasSchemafulInfra) return previous;
         return { ...previous, infraServices, hasSchemafulInfra };
       });
-    }).catch(() => { /* Retain the last successful infrastructure snapshot. */ });
+    }).catch(() => {
+      if (!signal.aborted && version === refreshVersion.current && request.live) {
+        setToast('基础设施刷新失败，已保留上次状态。请稍后重试。');
+      }
+    });
   }, [authPending, canManageConsole]);
 
   useEffect(() => {
@@ -2823,13 +2828,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
     return targets;
   }, [branches, projectProfileIds]);
   const damagedContainerCount = useMemo(() => branches.reduce((count, branch) => (
-    count + Object.values(branch.services || {}).filter((service) => (
-      Boolean(service.containerName)
-      && service.status !== 'running'
-      && service.status !== 'building'
-      && service.status !== 'starting'
-      && service.status !== 'restarting'
-    )).length
+    count + (branch.archive || branch.mirror ? 0 : Object.values(branch.services || {}).filter(isDamagedCleanupCandidate).length)
   ), 0), [branches]);
   const baseSortedBranches = useMemo(
     () => sortBranchList(branches, activeTagFilter, projectProfileIds),
@@ -4001,14 +4000,20 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
     }
     setCleanupDamagedRunning(true);
     try {
-      const result = await apiRequest<{ removedCount?: number; skippedRunningCount?: number }>(
+      const result = await apiRequest<{ removedCount?: number; failedCount?: number; skippedBusyCount?: number }>(
         `/api/branches/cleanup-damaged-containers?project=${encodeURIComponent(projectId)}`,
         { method: 'POST' },
       );
       const removed = result.removedCount || 0;
-      setToast(removed > 0
-        ? `已删除 ${removed} 个未运行的损坏容器`
-        : '没有可删除的损坏容器，运行中的容器已保留');
+      if (result.failedCount) {
+        setToast(`已清理 ${removed} 个，另有 ${result.failedCount} 个未能确认，已保留记录。请在运维活动中核对。`);
+      } else if (result.skippedBusyCount) {
+        setToast(`已清理 ${removed} 个，跳过 ${result.skippedBusyCount} 条正在操作或需在远程核对的分支。`);
+      } else {
+        setToast(removed > 0
+          ? `已删除 ${removed} 个未运行的损坏容器`
+          : '没有可删除的损坏容器，运行中的容器已保留');
+      }
       await refresh(false);
     } catch (err) {
       const message = err instanceof ApiError ? err.message : String(err);
@@ -6485,88 +6490,6 @@ interface BranchCardHandlers {
  * 名称固定 <branch>-replicaset-N；操作面收敛为「打开详情 / 预览本组」，
  * 不提供删除/部署等分支级动作（避免误伤真分支）。
  */
-/**
- * 降温条件快捷编辑弹窗（2026-07-26 用户拍板）：调度器降温提示条悬浮出的入口。
- * 改的是 CDS 系统设置里的调度器空闲阈值（全部分支生效）——调度器每 tick 读
- * 配置，保存即刻生效，下一轮降温判定就按新阈值走。
- */
-function CoolPolicyEditorModal({ onClose }: { onClose: () => void }): JSX.Element {
-  const [minutes, setMinutes] = useState('');
-  const [enabled, setEnabled] = useState(true);
-  const [phase, setPhase] = useState<'loading' | 'ready' | 'saving' | 'error'>('loading');
-  const [message, setMessage] = useState('');
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent): void => { if (e.key === 'Escape') onClose(); };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
-  useEffect(() => {
-    apiRequest<{ config?: { idleTTLSeconds?: number; enabled?: boolean } | null }>('/api/scheduler/state?view=display')
-      .then((snap) => {
-        setMinutes(String(Math.max(1, Math.round((snap.config?.idleTTLSeconds ?? 900) / 60))));
-        setEnabled(snap.config?.enabled ?? true);
-        setPhase('ready');
-      })
-      .catch((err) => {
-        setMessage(err instanceof ApiError ? err.message : String(err));
-        setPhase('error');
-      });
-  }, []);
-  const save = async (): Promise<void> => {
-    const m = Number(minutes);
-    if (!Number.isInteger(m) || m < 1 || m > 1440) { setMessage('阈值必须是 1-1440 的整数分钟'); return; }
-    setPhase('saving');
-    setMessage('');
-    try {
-      await apiRequest('/api/scheduler/config', { method: 'PUT', body: { enabled, idleTTLSeconds: m * 60 } });
-      setMessage('已保存并即刻生效：下一轮降温判定按新阈值执行');
-      setPhase('ready');
-      window.setTimeout(onClose, 1200);
-    } catch (err) {
-      setMessage(err instanceof ApiError ? err.message : String(err));
-      setPhase('ready');
-    }
-  };
-  return createPortal(
-    <div className="fixed inset-0 z-[300] flex items-center justify-center bg-black/50 p-4" onClick={onClose}>
-      <div className="w-full max-w-sm rounded-xl border border-[hsl(var(--hairline))] bg-background p-4 shadow-2xl" onClick={(e) => e.stopPropagation()}>
-        <div className="mb-1 text-sm font-semibold">设置降温条件</div>
-        <p className="mb-3 text-xs text-muted-foreground">
-          CDS 系统设置 · 调度器空闲阈值（对全部分支生效）。保存即刻生效——调度器下一轮判定就按新值执行；被降温的分支访问预览或手动启动即回温。
-        </p>
-        {phase === 'loading' ? <ContentLoading label="读取降温配置" variant="rows" /> : (
-          <>
-            <div className="flex items-center gap-2">
-              <label className="text-xs text-muted-foreground" htmlFor="cool-idle-minutes">空闲超过</label>
-              <input
-                id="cool-idle-minutes"
-                className="h-9 w-24 rounded-md border border-input bg-background px-3 font-mono text-sm outline-none focus:ring-2 focus:ring-ring"
-                value={minutes}
-                inputMode="numeric"
-                onChange={(e) => setMinutes(e.target.value)}
-              />
-              <span className="text-xs text-muted-foreground">分钟自动降温</span>
-            </div>
-            <label className="mt-3 flex items-center gap-2 text-xs text-muted-foreground">
-              <input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />
-              启用调度器自动降温（关闭 = 所有分支永不自动降温）
-            </label>
-          </>
-        )}
-        {message ? <div className={`mt-3 text-xs ${message.startsWith('已保存') ? 'text-ok' : 'text-destructive'}`}>{message}</div> : null}
-        <div className="mt-4 flex justify-end gap-2">
-          <Button type="button" size="sm" variant="outline" onClick={onClose}>取消</Button>
-          <Button type="button" size="sm" disabled={phase !== 'ready'} onClick={() => void save()}>
-            {phase === 'saving' ? <Loader2 className="animate-spin" /> : null}
-            保存并生效
-          </Button>
-        </div>
-      </div>
-    </div>,
-    document.body,
-  );
-}
-
 function ReplicaGroupCard({ branch, groupIndex, group, previewBase, onDetail }: {
   branch: BranchSummary;
   groupIndex: number;

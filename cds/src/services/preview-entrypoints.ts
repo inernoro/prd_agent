@@ -270,12 +270,58 @@ function primaryPreviewSlug(entry: Pick<BranchEntry, 'branch' | 'projectId'>, pr
   return buildPreviewUrlForProject('', entry.branch, project, entry.projectId).previewSlug;
 }
 
+type PreviewEntry = Pick<BranchEntry, 'branch' | 'projectId'>;
+
+function routingNames(project: PreviewProjectIdentity | undefined, fallback: PreviewEntry['projectId']) {
+  // The URL builder also resolves the project identity when no branch is provided.
+  const primary = buildPreviewUrlForProject('', undefined, project, fallback).projectIdentity.slug;
+  return [primary, ...projectHistoricalSlugs(project).filter(name => name !== primary)];
+}
+
+function labels(entry: PreviewEntry, project: PreviewProjectIdentity | undefined, names: readonly string[]) {
+  if (!entry.branch) return [];
+  // Historical names use the same branch override as the primary. Pass only
+  // the resolved slug and overrides, never copy an entire project.
+  const previewAddresses = project?.previewAddresses;
+  const label = (slug: string) =>
+    buildPreviewUrlForProject('', entry.branch, { slug, previewAddresses }, entry.projectId).previewSlug;
+  if (names.length === 1) return [label(names[0])].filter(Boolean);
+  return [...new Set(names.map(label).filter(Boolean))];
+}
+
 /** 发布器与项目改名校验共用新旧入口的枚举口径。 */
-export function projectBranchPreviewSlugs(entry: Pick<BranchEntry, 'branch' | 'projectId'>, project: PreviewProjectIdentity | undefined): string[] {
-  return [...new Set([
-    primaryPreviewSlug(entry, project),
-    ...projectHistoricalSlugs(project).map(slug => buildPreviewUrlForProject('', entry.branch, { ...project, slug }, entry.projectId).previewSlug),
-  ].filter(Boolean))];
+export function projectBranchPreviewSlugs(entry: PreviewEntry, project: PreviewProjectIdentity | undefined): string[] {
+  return labels(entry, project, routingNames(project, entry.projectId));
+}
+
+/** Memoize DNS strings only. A scan still chooses a live branch and service
+ * from the current state. No request host, target, project or port is retained. */
+export class PreviewLabelCache {
+  private readonly saved = new WeakMap<BranchEntry, {
+    branch: string; names: readonly string[]; labels: readonly string[];
+  }>();
+
+  // One synchronous scan. State can be edited in place between requests.
+  reader() {
+    const projects = new Map<PreviewProjectIdentity, readonly string[]>();
+    return (entry: BranchEntry, project: PreviewProjectIdentity | undefined): readonly string[] => {
+      let names = project && projects.get(project);
+      if (!names) {
+        names = routingNames(project, entry.projectId);
+        if (project) projects.set(project, names);
+      }
+      // Do not cache overrides. A nested edit must take effect immediately.
+      if (project?.previewAddresses && Object.hasOwn(project.previewAddresses, entry.branch)) {
+        return labels(entry, project, names);
+      }
+      const hit = this.saved.get(entry);
+      if (hit && entry.branch === hit.branch && names.length === hit.names.length &&
+          names.every((name, i) => name === hit.names[i])) return hit.labels;
+      const result = labels(entry, project, names);
+      this.saved.set(entry, { branch: entry.branch, names, labels: result });
+      return result;
+    };
+  }
 }
 
 /** Named service collisions affect serviceUrls only. A primary-origin check

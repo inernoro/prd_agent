@@ -107,7 +107,11 @@ function verification(req: PendingRequest) {
   }
   if (req.opId === 'shell.run') {
     const exitCode = details?.exitCode;
-    if (typeof exitCode === 'number' && Number.isSafeInteger(exitCode)) return { kind: 'process_exit', exitCode } as const;
+    if (typeof exitCode === 'number' && Number.isSafeInteger(exitCode)) {
+      const stderr = details?.stderr;
+      return { kind: 'process_exit', exitCode,
+        ...(typeof stderr === 'string' && stderr.trim() ? { stderrPresent: true } : {}) } as const;
+    }
   }
   if (req.opId === 'host.stats' && (req.status === 'completed' || req.executionReason === 'host_stats_incomplete')) {
     const missing = hostProbeNames.filter(name => {
@@ -132,6 +136,10 @@ function requestOutcome(req: PendingRequest, proof: ReturnType<typeof verificati
       if (req.opId === 'shell.run') {
         if (proof?.kind !== 'process_exit') return outcome('unknown', 'execution_unknown', 'verify_result');
         if (proof.exitCode !== 0) return outcome('failed', 'shell_exit_nonzero', 'verify_result');
+        if (proof.stderrPresent) return {
+          ...outcome('completed', 'completed', 'verify_result'),
+          message: '进程退出码为零，但有标准错误输出。请核实目标是否生效，勿直接重放。',
+        };
       }
       if (proof?.kind === 'host_samples' && proof.missing.length > 0) {
         return outcome('failed', 'host_stats_incomplete', 'verify_result');

@@ -1,3 +1,4 @@
+import { ExpiringReadCache } from './expiring-read-cache.js';
 import * as os from 'node:os';
 import { MongoClient, type Db } from 'mongodb';
 import type { CdsState } from '../types.js';
@@ -137,7 +138,7 @@ export class OpsHistory {
   private pendingEvents = new Map<string, OpsEvent>();
   private saved = new Map<string, string>();
   private writing?: Promise<void>;
-  private cache = new Map<string, { at: number; work: Promise<unknown> }>();
+  private readonly cache = new ExpiringReadCache<Promise<unknown>>(14_000, 64);
 
   constructor(private readonly state: () => Readonly<CdsState>, private readonly uri?: string,
     private readonly database = 'cds_state_db', private readonly browserArchive = true,
@@ -228,9 +229,9 @@ export class OpsHistory {
 
   private once<T>(key: string, fn: () => Promise<T>): Promise<T> {
     const hit = this.cache.get(key);
-    if (hit && Date.now() - hit.at < 14_000) return hit.work as Promise<T>;
+    if (hit) return hit as Promise<T>;
     const work = fn();
-    this.cache.set(key,{at:Date.now(),work});
+    this.cache.set(key, work);
     return work;
   }
 
@@ -386,6 +387,7 @@ export class OpsHistory {
   }
 
   async close(): Promise<void> {
+    this.cache.clear();
     if (this.timer) clearInterval(this.timer);
     if (this.boot) clearTimeout(this.boot);
     this.timer = undefined;

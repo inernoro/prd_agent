@@ -263,6 +263,35 @@ def test_sqlserver_preview_requires_preparation_proof(site):
     assert "主控本机" in site.run(1, "db", "status", "req-1")["message"]
 
 
+def test_shell_stderr_requires_verification_without_replay(site):
+    proof = dict(kind="process_exit", exitCode=0, stderrPresent=True)
+    warning = receipt("completed", opId="shell.run", verification={**proof, "stderr": PRIVATE})
+    legacy = receipt("completed", opId="shell.run", result={"details": {"exitCode": 0, "stderr": PRIVATE}})
+    old = receipt("completed", opId="shell.run", verification=dict(kind="process_exit", exitCode=0))
+    for payload in [{"request": legacy}, {"request": legacy, "receipt": old}, {"receipt": warning}]:
+        site.replies.append((200, payload))
+        data = site.run(0, "operator", "wait", "req-1")
+        assert data["verification"] == proof
+        assert data["nextAction"] == "verify_result" and "标准错误" in data["message"]
+        assert data["status"] == data["code"] == "completed" and not data["retryable"]
+    site.replies.append((200, {"ok": True, "receipts": [warning, {**old, "id": "req-2"}]}))
+    a, b = site.run(0, "operator", "mine")["receipts"]
+    assert a["nextAction"] == "verify_result" and a["verification"] == proof
+    assert b["nextAction"] == "done" and "stderrPresent" not in b["verification"]
+    assert [r[0] for r in site.calls] == ["GET"] * 4
+
+
+def test_shell_missing_or_bad_evidence_does_not_confirm_execution(site):
+    valid = dict(kind="process_exit", exitCode=0)
+    for extra in [{}, {"verification": {**valid, "stderrPresent": PRIVATE}},
+                  {"verification": {**valid, "stderrPresent": 1}}, {"verification": None}]:
+        site.replies.append((200, {"receipt": receipt("completed", opId="shell.run", **extra)}))
+        data = site.run(3, "operator", "status", "req-1")
+        assert data["nextAction"] == "verify_result" and data["status"] == "unknown"
+        assert not data["retryable"] and "verification" not in data
+    assert [r[0] for r in site.calls] == ["GET"] * 4
+
+
 def test_legacy_exit_code_ambiguous_receipt_and_old_site(site):
     for exit_code, status, expected in [(0, "completed", 0), (1, "failed", 1), (None, "unknown", 3)]:
         event = receipt("completed", opId="shell.run", result={"details": {"stdout": PRIVATE, "exitCode": exit_code}})

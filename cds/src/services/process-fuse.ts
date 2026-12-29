@@ -1,3 +1,5 @@
+import { types } from 'node:util';
+import { isSensitiveKey, maskSecrets } from './secret-masker.js';
 import type { ServerEventLogSink } from './server-event-log-store.js';
 
 /**
@@ -45,59 +47,128 @@ export interface ProcessFuseHandle {
   lastRejection: () => { at: string; message: string } | null;
 }
 
-function describe(reason: unknown): { message: string; stack?: string } {
-  if (reason instanceof Error) return { message: reason.message, stack: reason.stack };
-  try {
-    return { message: typeof reason === 'string' ? reason : JSON.stringify(reason) };
-  } catch {
-    return { message: String(reason) };
+// Never keep the rejected object or invoke its toJSON/toString hook. It can
+// hold an entire response, circular references, credentials or throwing getters.
+function bounded(value: string, limit: number): string {
+  if (value.length > limit) return '[超长错误内容已省略，共 ' + value.length + ' 字符]';
+  // Exceptions are unstructured. Adjacent labels, quoted JSON keys and
+  // URL parameters can defeat the line-oriented KEY=value matcher.
+  for (const [, key] of value.matchAll(/\b([a-zA-Z_][a-zA-Z0-9_-]*)["']?\s*[:=]/g)) {
+    if (isSensitiveKey(key) || /^(?:cookie|set-cookie|authorization)$/i.test(key)) return '[异常含认证字段，内容已隐藏]';
   }
+  return maskSecrets(value.replace(/\?[^\s]*/g, '?[参数已隐藏]'), { mask: true }).slice(0, limit);
+}
+
+const nativeStackGetter = Object.getOwnPropertyDescriptor(new Error(), 'stack')?.get;
+const nativePrototypes = new Set<unknown>([Error, TypeError, RangeError, ReferenceError,
+  SyntaxError, URIError, EvalError, AggregateError].map(type => type.prototype));
+
+function readableStack(reason: Error): string | undefined {
+  // Accessing V8's lazy stack normally formats reason.name + reason.message.
+  // Never run getters or conversion hooks attached by the rejected service.
+  const name = Object.getOwnPropertyDescriptor(reason, 'name');
+  if (name && typeof name.value !== 'string') return;
+  if (!nativePrototypes.has(Object.getPrototypeOf(reason))) return;
+  const trace = Object.getOwnPropertyDescriptor(reason, 'stack');
+  if (trace?.get && trace.get === nativeStackGetter) return reason.stack;
+  return typeof trace?.value === 'string' ? trace.value : undefined;
+}
+
+function describe(reason: unknown, stackLimit: number): { message: string; stack?: string } {
+  try {
+    if (typeof reason === 'string') return { message: bounded(reason, 2048) };
+    if (types.isNativeError(reason)) {
+      const text: unknown = Object.getOwnPropertyDescriptor(reason, 'message')?.value;
+      if (typeof text === 'string') {
+        const message = bounded(text, 2048);
+        if (text.length > 2048) return { message };
+        try {
+          const trace = readableStack(reason);
+          // V8 repeats the raw message and name before the first frame.
+          // Rebuild that part from the bounded message, keeping frames only.
+          if (typeof trace !== 'string' || trace.length > 64 * 1024) return { message };
+          const frames = trace.split('\n').filter(line => /^\s+at\s/.test(line)).join('\n');
+          const stack = [message, bounded(frames, stackLimit)].join('\n').slice(0, stackLimit);
+          return { message, stack };
+        } catch { return { message }; }
+      }
+    }
+  } catch { /* A failing accessor must not become an uncaught exception itself. */ }
+  return { message: '[无法安全展开的异常，类型 ' + typeof reason + ']' };
+}
+
+function observe(write: () => unknown, failed: () => void) {
+  try {
+    const result = write();
+    if (types.isPromise(result)) void Promise.resolve(result).catch(failed);
+  } catch { failed(); }
 }
 
 export function installProcessFuse(opts: ProcessFuseOptions): ProcessFuseHandle {
   const target = opts.target ?? process;
   const exit = opts.exit ?? ((code: number) => process.exit(code));
   const logger = opts.logger ?? console;
+  const log = (message: string) => observe(() => logger.error(message), () => { /* Console may be closed. */ });
+  const report = (event: Parameters<ServerEventLogSink['record']>[0]) =>
+    observe(() => opts.store?.record(event), () => log('[process-fuse] 异常事件未写入，请检查事件库可用性'));
+  let terminating = false;
   let rejections = 0;
   let last: { at: string; message: string } | null = null;
 
   target.on('unhandledRejection', (reason: unknown) => {
     rejections += 1;
-    const d = describe(reason);
+    const d = describe(reason, 4000);
     last = { at: new Date().toISOString(), message: d.message };
     // 先 console：落事件本身也可能失败（今天失败的恰好就是事件外发），
     // 那时至少 journal 里还留得下一行。
-    logger.error(`[process-fuse] 兜住一个无人处理的 promise 拒绝（第 ${rejections} 次）：${d.message}`);
-    opts.store?.record({
+    log(`[process-fuse] 兜住一个无人处理的 promise 拒绝（第 ${rejections} 次）：${d.message}`);
+    report({
       category: 'system',
       severity: 'error',
       source: 'process-fuse',
       action: 'process.unhandled-rejection',
       message: `${opts.processName} 兜住一个无人处理的 promise 拒绝，进程继续运行`,
       error: { message: d.message },
-      details: { processName: opts.processName, count: rejections, stack: d.stack?.slice(0, 4000) },
+      details: { processName: opts.processName, count: rejections, stack: d.stack },
     });
   });
 
   target.on('uncaughtException', (err: Error) => {
-    const d = describe(err);
-    logger.error(`[process-fuse] 未捕获异常，进程即将退出：${d.message}\n${d.stack || ''}`);
-    opts.store?.record({
+    if (terminating) return;
+    terminating = true;
+    const d = describe(err, 8000);
+    log(`[process-fuse] 未捕获异常，进程即将退出：${d.message}\n${d.stack || ''}`);
+    report({
       category: 'system',
       severity: 'error',
       source: 'process-fuse',
       action: 'process.uncaught-exception',
       message: `${opts.processName} 未捕获异常，进程退出`,
       error: { message: d.message },
-      details: { processName: opts.processName, stack: d.stack?.slice(0, 8000) },
+      details: { processName: opts.processName, stack: d.stack },
     });
-    // 尽量把这条冲出去再走——留证据是这个分支唯一的目的。
-    const flushed = opts.store?.flush?.();
-    if (flushed && typeof (flushed as Promise<void>).then === 'function') {
-      (flushed as Promise<void>).catch(() => undefined).then(() => exit(1));
-      return;
-    }
-    exit(1);
+    // The process state is no longer trustworthy. Neither a blocked
+    // diagnostics database nor a failed flush may keep it serving forever.
+    let finished = false;
+    const finish = () => {
+      if (finished) return;
+      finished = true;
+      clearTimeout(timer);
+      exit(1);
+    };
+    const timer = setTimeout(() => {
+      log('[process-fuse] 事件库刷新超时，进程退出，请检查事件库可用性');
+      finish();
+    }, 2000);
+    const failed = () => {
+      log('[process-fuse] 事件库刷新失败，进程退出，请检查事件库可用性');
+      finish();
+    };
+    try {
+      const flushed = opts.store?.flush?.();
+      if (flushed) void Promise.resolve(flushed).then(finish, failed);
+      else finish();
+    } catch { failed(); }
   });
 
   return { rejectionCount: () => rejections, lastRejection: () => last };

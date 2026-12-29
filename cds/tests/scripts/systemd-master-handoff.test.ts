@@ -61,7 +61,7 @@ it('只对直属 systemd 托管进程的计划交接使用 85', () => {
   expect(plannedMasterExitCode('unexpected')).toBe(0);
 });
 
-it.runIf(process.platform === 'linux')('systemd 交接期间保留 TCP 写请求，新主控只接收一次并通过独立深度探针', async () => {
+it.runIf(process.platform === 'linux')('systemd 交接期间保留预览读请求和控制台写请求，新主控只接收一次并通过独立深度探针', async () => {
   const { start, read, write } = fixture();
   write('dist/index.js', `
     import fs from 'node:fs';
@@ -69,12 +69,16 @@ it.runIf(process.platform === 'linux')('systemd 交接期间保留 TCP 写请求
     import { once } from 'node:events';
     import { spawn } from 'node:child_process';
     import { setTimeout as pause } from 'node:timers/promises';
-    import { registerDashboard, parkDashboard, takeDashboard } from './services/dashboard-handoff.js';
+    import { registerDashboard, registerPreview, parkDashboard, takeDashboard, takePreview } from './services/dashboard-handoff.js';
     const host = '127.0.0.1';
     if (!fs.existsSync('port')) {
       const server = http.createServer((req,res) => res.end('old'));
       server.listen(0, host); await once(server, 'listening');
       registerDashboard(server);
+      const worker = http.createServer((req,res) => res.end('stale preview'));
+      worker.listen(0, host); await once(worker, 'listening');
+      registerPreview(worker);
+      fs.writeFileSync('workerPort', String(worker.address().port));
       const port = server.address().port;
       fs.writeFileSync('port', String(port));
       spawn('bash', ['./exec_cds.sh','daemon'], {detached:true, stdio:'inherit',
@@ -87,6 +91,8 @@ it.runIf(process.platform === 'linux')('systemd 交接期间保留 TCP 写请求
     fs.writeFileSync('waiting', String(process.ppid));
     fs.writeFileSync('launcher', JSON.stringify([process.pid, process.env.CDS_MASTER_LAUNCH_TIMING]));
     while (!fs.existsSync('continue')) await pause(20);
+    const preview = await takePreview(process.cwd(), host, Number(fs.readFileSync('workerPort','utf8')));
+    if (!preview) process.exit(9);
     const handle = await takeDashboard(process.cwd(), host, Number(fs.readFileSync('port','utf8')));
     if (!handle) process.exit(8);
     const next = http.createServer(async(req,res) => {
@@ -99,6 +105,11 @@ it.runIf(process.platform === 'linux')('systemd 交接期间保留 TCP 写请求
       res.end('new');
     });
     next.listen(handle);
+    http.createServer((req,res) => {
+      fs.appendFileSync('previewRequests', req.method + ' ' + req.url);
+      res.setHeader('content-type', 'application/json');
+      res.end(JSON.stringify({version:'unchanged'}));
+    }).listen(preview);
   `);
   const proc = start();
   let logs = '';
@@ -111,10 +122,20 @@ it.runIf(process.platform === 'linux')('systemd 交接期间保留 TCP 写请求
   client.on('data', chunk => { body += chunk; });
   await once(client, 'connect');
   client.write('POST /job HTTP/1.1\r\nHost: localhost\r\nContent-Length: 3\r\nConnection: close\r\n\r\none');
+  const preview = createConnection(Number(read('workerPort')), '127.0.0.1');
+  const previewClosed = once(preview, 'close');
+  let version = '';
+  preview.on('data', chunk => { version += chunk; });
+  await once(preview, 'connect');
+  preview.write('GET /api/version HTTP/1.1\r\nHost: preview.invalid\r\nConnection: close\r\n\r\n');
   await pause(40);
+  expect(version).toBe('');
   expect(body).toBe('');
   write('continue', 'yes');
-  await closed;
+  await Promise.all([closed, previewClosed]);
+  expect(version).toContain('200 OK');
+  expect(version.endsWith('{"version":"unchanged"}')).toBe(true);
+  expect(read('previewRequests')).toBe('GET /api/version');
   expect(body).toContain('200 OK');
   expect(body.endsWith('new')).toBe(true);
   await vi.waitFor(() => expect(logs).toContain('保活探针通过'), { timeout: 4500 });

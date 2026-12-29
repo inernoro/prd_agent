@@ -39,10 +39,13 @@ export function OpsLiveStatus({data, show}: {data?: PerfHealth; show: (tab: stri
     </section>
     {scheduler && data && <section className="ops-card">
       <div className="ops-row"><h3>预览调度</h3><span>{scheduler.enabled?'已启用':scheduler.wired?'已停用':'未接入'}</span></div>
-      <div className="ops-stat"><span>热分支 <b>{scheduler.hotCount}</b></span><span>运行容器 <b>{data.containers?.running ?? '暂无读数'}</b></span>
-        <span>空闲回收 <b>{Number.isFinite(scheduler.idleTTLSeconds) ? Math.round(scheduler.idleTTLSeconds/60) + ' 分' : '暂无读数'}</b></span></div>
+      <div className="ops-stat"><span>热池记录 <b>{Number.isInteger(scheduler.hotCount) && scheduler.hotCount >= 0 ? scheduler.hotCount : '暂无读数'}</b></span><span>运行容器 <b>{data.containers?.running ?? '暂无读数'}</b></span>
+        <span>空闲回收门槛 <b>{Number.isInteger(scheduler.idleTTLSeconds) && scheduler.idleTTLSeconds > 0
+          ? scheduler.idleTTLSeconds % 60 === 0 ? scheduler.idleTTLSeconds / 60 + ' 分' : scheduler.idleTTLSeconds + ' 秒'
+          : '暂无读数'}</b></span></div>
       <p>{haveBudget ? `按内存准入 · 已用 ${(capacity.usedMB/1024).toFixed(1)} / ${(capacity.limitMB/1024).toFixed(1)} GiB`
         : capacity !== undefined ? '正在等待内存容量读数' : '热分支上限 ' + (scheduler.maxHotBranches || '不限')}</p>
+      {scheduler.enabled && capacity !== undefined && <p>达到空闲门槛后，内存紧张才休眠。启动持续等内存时可能提前。</p>}
     </section>}
   </div>;
 }

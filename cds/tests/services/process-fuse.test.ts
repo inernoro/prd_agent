@@ -127,3 +127,114 @@ describe('离机审计失败不再产生无人处理的拒绝', () => {
     expect(s.lastFailure()).toContain('401');
   });
 });
+
+describe('进程异常留痕隔离', () => {
+  function wire(record = vi.fn(), flush = vi.fn(async () => {}), logger = vi.fn()) {
+    const handlers: Record<string, (reason: unknown) => void> = {};
+    const exit = vi.fn();
+    const fuse = installProcessFuse({
+      processName: 'cds-master', target: { on: ((ev: string, fn: (r: unknown) => void) => { handlers[ev] = fn; }) as never },
+      store: { record, flush } as never, exit, logger: { error: logger },
+    });
+    return { ...handlers, fuse, record, logger, exit, flush } as typeof handlers & { fuse: typeof fuse; record: typeof record; logger: typeof logger; exit: typeof exit; flush: typeof flush };
+  }
+  it('日志输出和事件库同时失败时，局部拒绝仍被隔离且可计数', async () => {
+    const { unhandledRejection, fuse, record, exit, logger } = wire(
+      vi.fn(() => { throw Error('offline'); }), undefined, vi.fn(() => { throw Error('closed'); }),
+    );
+    expect(() => unhandledRejection(new Error('busy'))).not.toThrow();
+    expect(() => unhandledRejection('again')).not.toThrow();
+    expect(record).toHaveBeenCalledTimes(2);
+    expect(logger).toHaveBeenCalled();
+    expect(fuse.rejectionCount()).toBe(2);
+    expect(fuse.lastRejection()?.message).toContain('again');
+    expect(exit).not.toHaveBeenCalled();
+  });
+  it('不序列化第三方拒绝对象，不保留巨型正文和凭据', () => {
+    const { unhandledRejection, fuse, exit, record, logger } = wire();
+    const toJSON = vi.fn(() => 'unused');
+    unhandledRejection({ toJSON });
+    expect(toJSON).not.toHaveBeenCalled();
+    const invalid = Object.create(null);
+    invalid.self = invalid;
+    expect(() => unhandledRejection(invalid)).not.toThrow();
+    const unavailable = Error('test');
+    Object.defineProperty(unavailable, 'stack', { get() { throw Error('unavailable'); } });
+    expect(() => unhandledRejection(unavailable)).not.toThrow();
+    unhandledRejection(new Error('TOKEN=synthetic-access-value'));
+    unhandledRejection(new Error('huge'.repeat(300000)));
+    expect(fuse.rejectionCount()).toBe(5);
+    expect(fuse.lastRejection()!.message.length).toBeLessThanOrEqual(2048);
+    expect(exit).not.toHaveBeenCalled();
+    const evidence = JSON.stringify([record.mock.calls, logger.mock.calls]);
+    expect(evidence).not.toContain('synthetic-access-value');
+    expect(evidence.length).toBeLessThan(20000);
+  });
+  it('记录与日志异步拒绝时也不产生新的无人处理拒绝', async () => {
+    const failure = () => Promise.reject(Error('synthetic failed sink'));
+    const { unhandledRejection, record, logger, exit, fuse } = wire(vi.fn(failure), undefined, vi.fn(failure));
+    unhandledRejection(new TypeError('Error: TOKEN=synthetic-access-value'));
+    await new Promise(resolve => setTimeout(resolve, 20));
+    expect(exit).not.toHaveBeenCalled();
+    expect(record).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify([record.mock.calls, logger.mock.calls, fuse.lastRejection()])).not.toContain('synthetic-access-value');
+  });
+  it('致命异常时日志或刷新同步抛错也只退出一次', () => {
+    const { uncaughtException, exit } = wire(
+      vi.fn(() => { throw Error('write failed'); }),
+      vi.fn(() => { throw Error('flush failed'); }),
+      vi.fn(() => { throw Error('closed'); }),
+    );
+    expect(() => uncaughtException(Error('broken'))).not.toThrow();
+    uncaughtException(Error('again'));
+    expect(exit).toHaveBeenCalledTimes(1); expect(exit).toHaveBeenCalledWith(1);
+  });
+  it('事件库不返回时，留痕到期后退出，迟到的刷新不重复退出', async () => {
+    vi.useFakeTimers();
+    try {
+      let release!: () => void;
+      const { uncaughtException, exit, record } = wire(undefined, vi.fn(() => new Promise<void>(r => { release = r; })));
+      uncaughtException(new Error('crash'));
+      expect(record).toHaveBeenCalledTimes(1);
+      expect(exit).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(2500);
+      expect(exit).toHaveBeenCalledTimes(1); expect(exit).toHaveBeenCalledWith(1);
+      release();
+      await vi.advanceTimersByTimeAsync(3000);
+      expect(exit).toHaveBeenCalledTimes(1);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('原生错误挂载的派生字段不在全局异常回调执行，普通错误的栈仍可诊断', () => {
+    const { unhandledRejection, record, logger, fuse } = wire();
+    const get = vi.fn(() => { throw Error('unexpected call to override'); });
+    for (const key of ['message', 'name', 'stack']) {
+      const reason = Error('regular');
+      Object.defineProperty(reason, key, { get, configurable: true });
+      unhandledRejection(reason);
+    }
+    const asText = vi.fn(() => 'should not format');
+    const reason = Error('regular');
+    Object.defineProperty(reason, 'name', { value: { toString: asText } });
+    unhandledRejection(reason);
+    unhandledRejection(new Error('service temporarily down'));
+    expect(fuse.rejectionCount()).toBe(5);
+    expect(get).not.toHaveBeenCalled();
+    expect(asText).not.toHaveBeenCalled();
+    expect(logger).toHaveBeenCalled();
+    expect(JSON.stringify(record.mock.calls)).toContain('process-fuse.test.');
+  });
+  it('带查询串、JSON 或前置标签的异常不泄露认证参数，保留普通原因', () => {
+    const { unhandledRejection, record, logger, fuse } = wire();
+    for (const message of [
+      'fetch failed https://example.invalid/api?token=opaque-test-value&retry=1',
+      'response: {"apiKey":"opaque-test-value"}',
+      'request failed: TOKEN=opaque-test-value',
+      'request failed: Authorization: Bearer opaque-test-value',
+      'service temporarily down',
+    ]) unhandledRejection(new Error(message));
+    expect(fuse.rejectionCount()).toBe(5);
+    expect(fuse.lastRejection()?.message).toBe('service temporarily down');
+    expect(JSON.stringify([record.mock.calls, logger.mock.calls])).not.toContain('opaque-test-value');
+  });
+});
