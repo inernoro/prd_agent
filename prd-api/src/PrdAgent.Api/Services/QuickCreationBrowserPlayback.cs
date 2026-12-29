@@ -342,8 +342,8 @@ internal static class QuickCreationBrowserPlayback
         .control-row button:hover,.control-row button[aria-pressed="true"]{background:#ffffff24}
         #elapsed{margin-right:auto;font-variant-numeric:tabular-nums}
 
-        /* 手机转屏或竖片内框不足 320px 时，时间与进度同排，六个触区独占下一行。 */
-        @media(pointer:coarse),(max-width:319px){
+        /* 画面宽度取视口宽和高度 × 9/16 的较小值。触屏或画面小于 320px 时，时间与进度同排。 */
+        @media(pointer:coarse),(max-width:319px),(max-height:568px){
           main:not(.capture) .portrait{
             --bar-width:min(100vw,28rem);
             --bar-bottom:max(4px,env(safe-area-inset-bottom,0px));
