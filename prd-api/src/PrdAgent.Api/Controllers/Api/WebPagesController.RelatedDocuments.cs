@@ -13,7 +13,7 @@ namespace PrdAgent.Api.Controllers.Api;
 
 public partial class WebPagesController
 {
-    public record RelatedDocumentsRequest(List<string> SiteIds, string MainSiteId, long Version);
+    public record RelatedDocumentsRequest(List<string> SiteIds, string MainSiteId, long Version, bool? AllowReaderPreview = null);
     public record RelatedPermissionRequest(string Fingerprint, bool RevokeTargetShares = false);
 
     [HttpGet("{siteId}/related-documents")]
@@ -45,8 +45,10 @@ public partial class WebPagesController
     {
         var permitted = new Dictionary<string, HostedSite>(StringComparer.Ordinal);
         if (group == null || string.IsNullOrWhiteSpace(source.OwnerUserId) || group.OwnerUserId != source.OwnerUserId
-            || !group.SiteIds.Contains(source.Id) || _privateSources == null || _reviewStorage == null) return permitted;
-        var ids = requested.Intersect(group.SiteIds, StringComparer.Ordinal).Where(id => id != source.Id).ToList();
+            || !group.SiteIds.Contains(source.Id) || group.ReaderPreviewSiteIds?.Contains(source.Id) != true
+            || _privateSources == null || _reviewStorage == null) return permitted;
+        var ids = requested.Intersect(group.SiteIds, StringComparer.Ordinal)
+            .Intersect(group.ReaderPreviewSiteIds, StringComparer.Ordinal).Where(id => id != source.Id).ToList();
         if (ids.Count == 0) return permitted;
         var ct = HttpContext.RequestAborted;
         var members = await _db.HostedSites.Find(x => ids.Contains(x.Id) && x.OwnerUserId == source.OwnerUserId).ToListAsync(ct);
@@ -109,6 +111,8 @@ public partial class WebPagesController
             version = canManage ? group?.Version ?? 0 : 0,
             mainSiteId,
             canManage,
+            readerPreviewPending = canManage && group != null && manualSites.Count > 1
+                && manualSites.Any(x => group.ReaderPreviewSiteIds?.Contains(x.Id) != true),
             hasPermissionDifferences = canManage && manualSites.Any(x => !HostedDocumentPermissionPolicy.SamePageAccess(current, x)),
             items = ordered.Select(x => new
             {
@@ -173,6 +177,13 @@ public partial class WebPagesController
             }
             return await GetRelatedDocuments(siteId);
         }
+        // 旧客户端只调整导航，不能让新成员沿用之前的授权。删除的成员也从授权名单移除。
+        List<string> previewIds = req.AllowReaderPreview switch
+        {
+            true => ids,
+            false => [],
+            null => (group?.ReaderPreviewSiteIds ?? []).Intersect(ids, StringComparer.Ordinal).ToList(),
+        };
         try
         {
             // 生产不自动执行 MongoDbContext.CreateIndexes；首次写入也建立唯一性约束。
@@ -182,12 +193,13 @@ public partial class WebPagesController
             if (group == null)
             {
                 await _db.HostedDocumentGroups.InsertOneAsync(new HostedDocumentGroup
-                { OwnerUserId = userId, SiteIds = ids, MainSiteId = req.MainSiteId });
+                { OwnerUserId = userId, SiteIds = ids, MainSiteId = req.MainSiteId, ReaderPreviewSiteIds = previewIds });
             }
             else
             {
                 var changed = await _db.HostedDocumentGroups.UpdateOneAsync(x => x.Id == group.Id && x.Version == req.Version,
                     Builders<HostedDocumentGroup>.Update.Set(x => x.SiteIds, ids).Set(x => x.MainSiteId, req.MainSiteId)
+                        .Set(x => x.ReaderPreviewSiteIds, previewIds)
                         .Inc(x => x.Version, 1).Set(x => x.UpdatedAt, DateTime.UtcNow));
                 if (changed.MatchedCount == 0) return RelatedConflict();
             }

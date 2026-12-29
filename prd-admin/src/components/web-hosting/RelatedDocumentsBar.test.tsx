@@ -325,6 +325,54 @@ describe('顶部关联文档', () => {
     // 两份关联文档 + 一个所属合集
     expect(container.querySelector('.related-trigger .related-count')?.textContent).toBe('3');
   });
+  it.each([true, false])('旧关联需作者明确允许，保留顺序且不带入评论引用，分享阅读器 %s', async reviewReader => {
+    const legacy = { ...data, readerPreviewPending: true, items: [data.items[1], data.items[0], { id: 'ref', title: '评论提及', isManual: false }] };
+    const approved = { ...legacy, version: 4, readerPreviewPending: false };
+    vi.mocked(getRelatedDocuments).mockResolvedValueOnce({ success: true, data: legacy, error: null })
+      .mockResolvedValue({ success: true, data: approved, error: null });
+    vi.mocked(saveRelatedDocuments).mockResolvedValue({ success: true, data: approved, error: null });
+    await act(async () => root.render(<RelatedDocumentsBar siteId="a" variant="toolbar" reviewReader={reviewReader} />));
+    await open();
+    expect(container.querySelector('.related-trigger')?.getAttribute('title')).toContain('允许读者预览');
+    expect(document.querySelector('.related-popover')?.textContent).toContain('已发出的分享');
+    expect(saveRelatedDocuments).not.toHaveBeenCalled();
+    await clickText('允许读者预览');
+    expect(saveRelatedDocuments).toHaveBeenCalledTimes(1);
+    expect(saveRelatedDocuments).toHaveBeenCalledWith('a', { siteIds: ['b', 'a'], mainSiteId: 'a', version: 3, allowReaderPreview: true });
+    expect([...document.querySelectorAll('.related-popover button')].some(node => node.textContent === '允许读者预览')).toBe(false);
+    expect(container.querySelector('.related-trigger')?.getAttribute('title') ?? '').not.toContain('允许读者预览');
+    if (reviewReader) expect(document.querySelector('.related-popover footer')?.textContent).toContain('已允许读者预览');
+  });
+
+  it('授权失败留在原处并说明原因，不提前显示已生效', async () => {
+    const legacy = { ...data, readerPreviewPending: true };
+    vi.mocked(getRelatedDocuments).mockResolvedValue({ success: true, data: legacy, error: null });
+    vi.mocked(saveRelatedDocuments).mockResolvedValue({ success: false, data: null as never, error: { code: 'RELATED_GROUP_CHANGED', message: '关联已变化' } });
+    await act(async () => root.render(<RelatedDocumentsBar siteId="a" variant="toolbar" reviewReader />));
+    await open(); await clickText('允许读者预览');
+    expect(document.querySelector('.related-popover [role="alert"]')?.textContent).toContain('关联已变化');
+    expect(document.querySelector('.related-popover')?.textContent).toContain('重新加载');
+  });
+
+  it('管理旧关联时仅保存顺序不扩大预览权限', async () => {
+    const legacy = { ...data, readerPreviewPending: true };
+    vi.mocked(getRelatedDocuments).mockResolvedValue({ success: true, data: legacy, error: null });
+    vi.mocked(saveRelatedDocuments).mockResolvedValue({ success: true, data: legacy, error: null });
+    await act(async () => root.render(<RelatedDocumentsBar siteId="a" />));
+    await open(); await clickText('管理关联');
+    await clickText('仅保存关联');
+    expect(saveRelatedDocuments).toHaveBeenCalledWith('a', { siteIds: ['a', 'b'], mainSiteId: 'a', version: 3, allowReaderPreview: undefined });
+  });
+
+  it('普通读者没有更改旧关联权限的入口', async () => {
+    const denied = { ...data, canManage: false, readerPreviewPending: true };
+    vi.mocked(getRelatedDocuments).mockResolvedValue({ success: true, data: denied, error: null });
+    await act(async () => root.render(<RelatedDocumentsBar siteId="a" variant="toolbar" reviewReader />));
+    await open();
+    expect(document.querySelector('.related-popover')?.textContent).not.toContain('允许读者预览');
+    expect(saveRelatedDocuments).not.toHaveBeenCalled();
+  });
+
   it.each([true, false])('直接打开随文视频，重新核对关联，不请求视频的独立权限，分享页 %s', async shared => {
     const source = shared ? { token: 'original', password: 'pw' } : undefined;
     const preview = { id: 'v', relatedFromSiteId: 'a', useShareAccess: shared, siteUrl: 'https://assets.example/v/index.html', entryFile: 'index.html', wrappedAssetType: 'video' };
@@ -504,8 +552,8 @@ describe('顶部关联文档', () => {
     expect(document.querySelector('[aria-label="按标签筛选"]')).toBeNull();
     await clickText('评论引用');
     expect(document.querySelectorAll('.related-document-card')).toHaveLength(1);
-    await clickText('管理关联');await clickText('保存关联');
-    expect(saveRelatedDocuments).toHaveBeenCalledWith('a', { siteIds: ['a', 'b'], mainSiteId: 'a', version: 3 });
+    await clickText('管理关联');await clickText('保存并允许预览');
+    expect(saveRelatedDocuments).toHaveBeenCalledWith('a', { siteIds: ['a', 'b'], mainSiteId: 'a', version: 3, allowReaderPreview: true });
   });
   it('文档标签通过现有文档接口保存，并在评论变化后重新读取关联列表', async () => {
     vi.mocked(getRelatedDocuments).mockResolvedValue({ success: true, data: { ...data, items: [{ ...data.items[0], canEditTags: true, tags: ['原标签'] }] }, error: null });
@@ -544,8 +592,8 @@ describe('顶部关联文档', () => {
     await act(async () => root.render(<RelatedDocumentsBar siteId="a" />));
     await open(); await clickText('管理关联'); await clickText('测试方案');
     await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="设为主文档：测试方案"]')!.click());
-    await clickText('保存关联');
-    expect(saveRelatedDocuments).toHaveBeenCalledWith('a', { siteIds: ['a', 'b', 'c'], mainSiteId: 'c', version: 3 });
+    await clickText('保存并允许预览');
+    expect(saveRelatedDocuments).toHaveBeenCalledWith('a', { siteIds: ['a', 'b', 'c'], mainSiteId: 'c', version: 3, allowReaderPreview: true });
   });
   it('取消权限预览没有写操作，确认时使用后端指纹并默认保留分享链接', async () => {
     vi.mocked(syncRelatedPermissions).mockResolvedValue({ success: true, data: { results: [{ id: 'b', title: '技术设计', success: true, message: '页面权限已同步' }], sharesRevoked: 0 }, error: null });

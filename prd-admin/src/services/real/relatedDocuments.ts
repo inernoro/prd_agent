@@ -24,6 +24,7 @@ export interface RelatedDocuments {
   version: number;
   mainSiteId: string | null;
   canManage: boolean;
+  readerPreviewPending?: boolean;
   hasPermissionDifferences: boolean;
   items: RelatedDocument[];
 }
@@ -60,7 +61,7 @@ export async function getRelatedDocuments(id: string, source?: RelatedDocumentSo
     return { success: false, data: null as never, error: { code: 'NETWORK_ERROR', message: '关联文档加载失败，请重试' } };
   }
 }
-export function saveRelatedDocuments(id: string, body: { siteIds: string[]; mainSiteId: string; version: number }) {
+export function saveRelatedDocuments(id: string, body: { siteIds: string[]; mainSiteId: string; version: number; allowReaderPreview?: boolean }) {
   return apiRequest<RelatedDocuments>(path(id), { method: 'PUT', body });
 }
 export function getRelatedCandidates(id: string) {

@@ -99,7 +99,7 @@ public partial class WebPagesController
                 if (targets.TryGetValue(comment.Id, out var refs) && refs.Contains(id)) related.Add(comment.SiteId);
             related.Remove(id);
             var inherited = new Dictionary<string, HostedSite>();
-            if (group != null && group.OwnerUserId == readable[id].OwnerUserId)
+            if (group != null && group.OwnerUserId == readable[id].OwnerUserId && group.ReaderPreviewSiteIds?.Contains(id) == true)
             {
                 if (!previews.TryGetValue(group.Id, out inherited))
                     previews[group.Id] = inherited = await ReadManualMembersAsync(readable[id], group, group.SiteIds.Except(readable.Keys));
