@@ -1,15 +1,15 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   X, Eye, ChevronLeft, ChevronRight, FileText, Wand2,
   ImageIcon, Palette, Brush, Layers, Sparkles, Maximize,
-  Droplets, ImagePlus,
+  Droplets, ImagePlus, Ellipsis, Check,
 } from 'lucide-react';
 import { HeartLikeButton } from '@/components/effects/HeartLikeButton';
 import { glassPanel } from '@/lib/glassStyles';
 import { resolveAvatarUrl } from '@/lib/avatar';
 import { PersonAvatar } from '@/components/ui/PersonAvatar';
-import { SegmentPills } from '@/components/design/SegmentPills';
+import { MobileBottomSheet } from '@/components/mobile/MobileBottomSheet';
 import { ImageLightbox } from '@/components/ui/ImageLightbox';
 import { useHistoryBackedView } from '@/hooks/useHistoryBackedView';
 import { MobileWorkImages } from './MobileWorkImages';
@@ -51,6 +51,9 @@ export function SubmissionDetailModal({ submissionId, onClose, onLikeChanged }: 
   const [liked, setLiked] = useState(false);
   const [likeCount, setLikeCount] = useState(0);
   const [liking, setLiking] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
+  const reading = useRef<HTMLDivElement>(null);
+  const offsets = useRef<Record<string, number>>({});
   const [selectedTab, setRightTab] = useState('');
   const [wmForkingId, setWmForkingId] = useState<string | null>(null);
   const watermarkForkCtx: MarketplaceCardContext = {
@@ -64,6 +67,8 @@ export function SubmissionDetailModal({ submissionId, onClose, onLikeChanged }: 
 
   useEffect(() => {
     setDetail(null);
+    setMoreOpen(false);
+    offsets.current = {};
     setError('');
     setExpanded('');
     setLoading(true);
@@ -89,7 +94,7 @@ export function SubmissionDetailModal({ submissionId, onClose, onLikeChanged }: 
   }, [submissionId, attempt]);
 
   useEffect(() => {
-    if (!submissionId || expanded) return;
+    if (!submissionId || expanded || moreOpen) return;
     const handleKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
       else if (e.key === 'ArrowLeft') setSelectedAssetIndex((i) => Math.max(0, i - 1));
@@ -98,7 +103,7 @@ export function SubmissionDetailModal({ submissionId, onClose, onLikeChanged }: 
     };
     window.addEventListener('keydown', handleKey);
     return () => window.removeEventListener('keydown', handleKey);
-  }, [submissionId, onClose, detail, expanded]);
+  }, [submissionId, onClose, detail, expanded, moreOpen]);
 
   const handleLike = useCallback(async () => {
     if (liking || !submissionId) return;
@@ -121,6 +126,11 @@ export function SubmissionDetailModal({ submissionId, onClose, onLikeChanged }: 
     }
   }, [liking, liked, submissionId, onLikeChanged]);
 
+  const attachReading = useCallback((node: HTMLDivElement | null) => {
+    if (node && isMobile) node.scrollTop = offsets.current[selectedTab] ?? 0;
+    reading.current = node;
+  }, [isMobile, selectedTab]);
+
   if (!submissionId) return null;
 
   const sub = detail?.submission;
@@ -142,10 +152,19 @@ export function SubmissionDetailModal({ submissionId, onClose, onLikeChanged }: 
   const rightTab = selectedTab && (isMobile || selectedTab !== 'image')
     ? selectedTab : isMobile ? mobileTabs[0].value : 'prompts';
 
+  const mainView = mobileTabs[0];
+  const alternate = rightTab === 'article' ? mobileTabs.find(tab => tab.value === 'image')
+    : rightTab !== mainView.value ? mainView : undefined;
+  const switchView = (key: string) => {
+    offsets.current[rightTab] = reading.current?.scrollTop ?? 0;
+    setRightTab(key);
+    setMoreOpen(false);
+  };
+
   return createPortal(
     <div
       role="dialog" aria-modal="true" aria-label="作品详情"
-      className="fixed inset-0 z-[200] flex items-center justify-center max-md:z-[2100]"
+      className="fixed inset-0 z-[200] flex items-center justify-center max-md:z-[1900]"
       style={{ background: 'rgba(0, 0, 0, 0.88)', backdropFilter: 'blur(8px)' }}
       onClick={onClose}
     >
@@ -174,7 +193,24 @@ export function SubmissionDetailModal({ submissionId, onClose, onLikeChanged }: 
             <button type="button" aria-label="关闭作品" onClick={onClose} className="grid size-11 shrink-0 place-items-center rounded-full hover-bg-soft">
               <ChevronLeft size={22} />
             </button>
-            <h2 className="m-0 min-w-0 flex-1 truncate pr-3 text-base font-semibold">{sub?.title || '作品详情'}</h2>
+            <h2 className="m-0 min-w-0 flex-1 truncate text-base font-semibold">{sub?.title || '作品详情'}</h2>
+            {detail && alternate && (
+              <button type="button" className="min-h-11 min-w-11 text-sm font-medium text-token-secondary active:opacity-60"
+                onClick={() => switchView(alternate.value)}>{alternate.label}</button>
+            )}
+            {detail && <button type="button" aria-label="作品更多" aria-haspopup="dialog" aria-expanded={moreOpen}
+              onClick={() => setMoreOpen(true)} className="grid size-11 shrink-0 place-items-center"><Ellipsis size={20} /></button>}
+            <MobileBottomSheet open={moreOpen} onClose={() => setMoreOpen(false)} title="作品信息">
+              <div className="px-5 pb-4">
+                <p className="pb-3 text-sm leading-relaxed text-token-secondary [overflow-wrap:anywhere]">{sub?.title}</p>
+                {mobileTabs.map(tab => (
+                  <button type="button" key={tab.value} className="flex min-h-12 w-full items-center justify-between text-[15px] text-token-primary"
+                    aria-pressed={rightTab === tab.value} onClick={() => switchView(tab.value)}>
+                    {tab.label}{rightTab === tab.value && <Check size={16} />}
+                  </button>
+                ))}
+              </div>
+            </MobileBottomSheet>
           </header>
         )}
         {expanded && <ImageLightbox images={[expanded]} index={0} onClose={() => setExpanded('')} />}
@@ -320,7 +356,7 @@ export function SubmissionDetailModal({ submissionId, onClose, onLikeChanged }: 
                     </span>
                     <div className="flex items-center gap-1">
                       <HeartLikeButton
-                        size={36}
+                        size={isMobile ? 44 : 36}
                         liked={liked}
                         heartColor="#F43F5E"
                         onClick={handleLike}
@@ -340,11 +376,8 @@ export function SubmissionDetailModal({ submissionId, onClose, onLikeChanged }: 
               {/* 内容区域：右上角 = 输入物 tabs + 右下角 = 输出物 */}
               <div className="flex-1 min-h-0 flex flex-col">
                 {/* ── 右上角：输入配方 Tabs（正文 | 提示词 | 参考图 | 水印） ── */}
-                <div className="shrink-0 px-5 pt-3 pb-1 max-md:px-4 max-md:pt-2">
-                  {isMobile ? (
-                    <SegmentPills ariaLabel="查看作品" value={rightTab} options={mobileTabs} onChange={setRightTab}
-                      className="w-full [&>button]:min-h-9 [&>button]:flex-1 [&>button]:px-1!" />
-                  ) : <Tabs
+                {!isMobile && <div className="shrink-0 px-5 pt-3 pb-1">
+                  <Tabs
                     items={[
                       ...(isLiterary ? [{ key: 'article', label: '正文', icon: <FileText size={12} /> }] : []),
                       { key: 'prompts', label: '提示词', icon: <Wand2 size={12} /> },
@@ -353,11 +386,11 @@ export function SubmissionDetailModal({ submissionId, onClose, onLikeChanged }: 
                     ]}
                     activeKey={rightTab}
                     onChange={setRightTab}
-                  />}
-                </div>
+                  />
+                </div>}
 
-                <div key={rightTab} data-work-content={rightTab}
-                  className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-5 py-3 max-md:px-4 max-md:pb-14 [overflow-wrap:anywhere]">
+                <div key={rightTab} ref={attachReading} data-work-content={rightTab}
+                  className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-5 py-3 max-md:px-4 max-md:pb-12 max-md:pt-2 [overflow-wrap:anywhere]">
                   {isMobile && rightTab === 'image' && (
                     <MobileWorkImages assets={assets} title={sub?.title || '作品'} index={selectedAssetIndex} promptText={promptText}
                       onChange={setSelectedAssetIndex} onExpand={setExpanded} />
@@ -464,7 +497,7 @@ export function SubmissionDetailModal({ submissionId, onClose, onLikeChanged }: 
                                   background: i === selectedAssetIndex ? 'rgba(200, 98, 58,0.1)' : 'var(--nested-block-bg)',
                                   border: i === selectedAssetIndex ? '1px solid rgba(200, 98, 58,0.3)' : '1px solid var(--border-subtle)',
                                 }}
-                                onClick={() => { setSelectedAssetIndex(i); if (isMobile) setRightTab('image'); }}
+                                onClick={() => { setSelectedAssetIndex(i); if (isMobile) switchView('image'); }}
                               >
                                 <div className="flex items-start gap-2">
                                   <WorkImage src={asset.url} alt="" className="w-10 h-10 rounded-md object-cover shrink-0" />

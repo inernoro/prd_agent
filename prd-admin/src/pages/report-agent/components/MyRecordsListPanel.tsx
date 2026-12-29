@@ -1,3 +1,4 @@
+import { MobileBottomSheet } from '@/components/mobile/MobileBottomSheet';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Search, Calendar, ChevronLeft, ChevronRight, RefreshCw, Inbox,
@@ -107,7 +108,8 @@ function buildCategoryConfig(isLight: boolean): Record<string, { label: string; 
   };
 }
 
-export function MyRecordsListPanel() {
+export function MyRecordsListPanel({ onToday }: { onToday?: () => void }) {
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const dataTheme = useDataTheme();
   const isLight = dataTheme === 'light';
   const CATEGORY_CONFIG = useMemo(() => buildCategoryConfig(isLight), [isLight]);
@@ -177,6 +179,7 @@ export function MyRecordsListPanel() {
   const onKeywordSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     setKeyword(keywordInput.trim());
+    setFiltersOpen(false);
     setPage(1);
   };
 
@@ -227,11 +230,9 @@ export function MyRecordsListPanel() {
     setCollapsedDays((prev) => ({ ...prev, [date]: !prev[date] }));
   };
 
-  return (
-    <div className="flex flex-col gap-3 h-full min-h-0 max-md:h-auto">
-      {/* ── Filter bar ── */}
-      <GlassCard variant="subtle" className="px-4 py-3 max-md:px-1!">
-        <div className="flex flex-col gap-3">
+  const filters = (
+      <GlassCard mobileFlush variant="subtle" className="px-4 py-3 max-md:px-1!">
+        <div className="flex flex-col gap-3 max-md:[&_button]:min-h-11 max-md:[&_button]:min-w-11">
           {/* 搜索 + 时间范围 */}
           <div className="flex items-center gap-2 flex-wrap">
             <form onSubmit={onKeywordSubmit} className="flex items-center gap-1.5 flex-1 min-w-[240px] max-md:min-w-0 max-md:basis-full">
@@ -255,7 +256,7 @@ export function MyRecordsListPanel() {
                   <button
                     type="button"
                     onClick={onClearKeyword}
-                    className="opacity-60 hover:opacity-100"
+                    aria-label="清空搜索" className="opacity-60 hover:opacity-100"
                     style={{ color: 'var(--text-muted)' }}
                   >
                     <X size={13} />
@@ -268,7 +269,7 @@ export function MyRecordsListPanel() {
             </form>
 
             <div
-              className="inline-flex items-center p-0.5 rounded-lg"
+              className="inline-flex items-center p-0.5 rounded-lg max-md:flex-wrap max-md:bg-transparent! max-md:border-0!"
               style={{
                 background: isLight ? 'rgba(15, 23, 42, 0.05)' : 'var(--bg-tertiary)',
                 border: isLight ? '1px solid var(--hairline)' : '1px solid var(--border-primary)',
@@ -301,13 +302,13 @@ export function MyRecordsListPanel() {
           {datePreset === 'custom' && (
             <div className="flex items-center gap-2 flex-wrap">
               <div
-                className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg"
+                className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg max-md:flex-wrap max-md:[&_input]:min-h-11"
                 style={{ background: 'var(--bg-secondary)', border: '1px solid var(--border-primary)' }}
               >
                 <Calendar size={13} style={{ color: 'var(--text-muted)' }} />
                 <input
                   type="date"
-                  value={customStart}
+                  value={customStart} aria-label="开始日期"
                   onChange={(e) => { setCustomStart(e.target.value); setPage(1); }}
                   className="text-[12px] bg-transparent outline-none"
                   style={{ color: 'var(--text-primary)' }}
@@ -315,7 +316,7 @@ export function MyRecordsListPanel() {
                 <span className="text-[12px]" style={{ color: 'var(--text-muted)' }}>至</span>
                 <input
                   type="date"
-                  value={customEnd}
+                  value={customEnd} aria-label="结束日期"
                   onChange={(e) => { setCustomEnd(e.target.value); setPage(1); }}
                   className="text-[12px] bg-transparent outline-none"
                   style={{ color: 'var(--text-primary)' }}
@@ -400,6 +401,30 @@ export function MyRecordsListPanel() {
           </div>
         </div>
       </GlassCard>
+  );
+
+  return (
+    <div className="flex flex-col gap-3 h-full min-h-0 max-md:h-auto">
+      {/* ── Filter bar ── */}
+      {onToday ? (
+        <>
+          <div className="flex items-center gap-2 px-2">
+            <button type="button" onClick={onToday} className="flex min-h-11 min-w-11 items-center gap-1 text-sm font-medium text-token-primary">
+              <ChevronLeft size={16} />今日打点
+            </button>
+            <button type="button" aria-label="搜索和筛选记录" aria-haspopup="dialog" onClick={() => setFiltersOpen(true)}
+              className="ml-auto flex min-h-11 min-w-11 max-w-[55%] items-center gap-2 text-sm text-token-secondary">
+              <Search size={16} className="shrink-0" /><span className="truncate">{keyword || DATE_RANGE_LABELS[datePreset]}</span>
+              {hasActiveFilter && <Check size={15} className="shrink-0" />}
+            </button>
+          </div>
+          <MobileBottomSheet open={filtersOpen} title="搜索和筛选记录" onClose={() => setFiltersOpen(false)}>
+            <div className="px-4 pb-5">{filters}
+              <button type="button" className="mt-3 min-h-11 w-full text-sm font-semibold text-token-primary" onClick={() => setFiltersOpen(false)}>查看记录</button>
+            </div>
+          </MobileBottomSheet>
+        </>
+      ) : filters}
 
       {/* ── List ── */}
       <div className="flex-1 min-h-0 overflow-y-auto pr-1 max-md:flex-none max-md:overflow-visible" style={{ overscrollBehavior: 'contain', scrollbarWidth: 'thin' }}>
@@ -421,7 +446,7 @@ export function MyRecordsListPanel() {
         )}
 
         {!loading && logs.length === 0 && !error && (
-          <div className="flex flex-col items-center justify-center py-16 gap-3">
+          <div className="flex flex-col items-center justify-center py-16 gap-3 max-md:[&>div]:bg-transparent!">
             <div
               className="w-14 h-14 rounded-2xl flex items-center justify-center"
               style={{ background: 'var(--bg-tertiary)' }}

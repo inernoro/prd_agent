@@ -1,8 +1,13 @@
+import { MobileBottomSheet, MobileSheetRow } from '@/components/mobile/MobileBottomSheet';
+import { useIsMobile } from '@/hooks/useBreakpoint';
+import { ReportChoice } from './MobileReportControls';
 import { useShallow } from 'zustand/react/shallow';
 import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import {
   AlertCircle,
+  ChevronDown,
+  Ellipsis,
   CheckCircle2,
   Clock,
   ExternalLink,
@@ -96,6 +101,8 @@ function getMemberPriority(status?: string): number {
 type ViewMode = 'report_list' | 'ai_summary' | 'issues';
 
 export function TeamDashboard() {
+  const mobile = useIsMobile();
+  const [panel, setPanel] = useState<'week' | 'actions' | null>(null);
   const { teams, teamsLoaded, loadTeams } = useReportAgentStore(useShallow((s) => ({ teams: s.teams, teamsLoaded: s.teamsLoaded, loadTeams: s.loadTeams })));
   const userId = useAuthStore((s) => s.user?.userId);
   const navigate = useNavigate();
@@ -629,10 +636,7 @@ export function TeamDashboard() {
     );
   }
 
-  return (
-    // 手机端上下堆叠（周导航收成紧凑卡在顶部），lg 起恢复左右双栏——
-    // 曾因固定 280px 侧栏把手机端内容挤成 70px 竖条（2026-07-12 用户真机截图）。
-    <div className="h-full min-h-0 flex flex-col gap-3 lg:flex-row lg:gap-4">
+  const calendar = (
       <WeekNavRail
         selectedYear={weekYear}
         selectedWeek={weekNumber}
@@ -641,9 +645,42 @@ export function TeamDashboard() {
         currentWeekLoading={reportsLoading}
         hasTeam={!!selectedTeamId}
         teamName={selectedTeam?.name}
-        onSelectWeek={jumpToWeek}
-        onSelectMember={handleSelectMember}
+        onSelectWeek={(year, week) => { jumpToWeek(year, week); setPanel(null); }}
+        onSelectMember={member => { handleSelectMember(member); setPanel(null); }}
       />
+  );
+
+  return (
+    <div className="h-full min-h-0 flex flex-col gap-3 lg:flex-row lg:gap-4 max-md:gap-1 max-md:px-2">
+      {mobile ? !selectedMemberUserId && (
+        <div className="flex shrink-0 items-center gap-3">
+          <ReportChoice title="选择团队" className="mr-auto font-medium text-token-primary"
+            value={teamScope + ':' + selectedTeamId}
+            items={[
+              ...managedTeams.map(t => ({ key: 'managed:' + t.id, label: t.name, group: '我管理的团队' })),
+              ...joinedTeams.map(t => ({ key: 'joined:' + t.id, label: t.name, group: '我加入的团队' })),
+            ]}
+            onChange={key => updateParams({
+              scope: key.startsWith('joined:') ? 'joined' : null, teamId: key.slice(key.indexOf(':') + 1), memberUserId: null,
+            })} />
+          <button type="button" aria-label="团队周次" aria-haspopup="dialog"
+            className="flex min-h-11 shrink-0 items-center gap-1 text-sm text-token-secondary" onClick={() => setPanel('week')}>
+            {formatWeekDateRange({ weekYear, weekNumber })}<ChevronDown size={14} />
+          </button>
+          {selectedTeamId && <button type="button" className="grid size-11 shrink-0 place-items-center text-token-primary"
+            aria-label="团队更多" aria-haspopup="dialog" onClick={() => setPanel('actions')}><Ellipsis size={20} /></button>}
+          <MobileBottomSheet open={panel === 'week'} onClose={() => setPanel(null)} title="团队周次">
+            {calendar}
+          </MobileBottomSheet>
+          <MobileBottomSheet open={panel === 'actions'} onClose={() => setPanel(null)} title="团队操作">
+            <MobileSheetRow icon={<Users size={17} />} label="团队成员" onClick={() => { setPanel(null); openMemberDrawer(); }} />
+            {canAccessTeamAiSummary && <>
+              <MobileSheetRow icon={<Share2 size={17} />} label="分享" onClick={() => { setPanel(null); setShareDialogOpen(true); }} />
+              <MobileSheetRow icon={<Sparkles size={17} />} label="团队周报 AI 分析" onClick={() => { setPanel(null); void handleEnterSummary(); }} />
+            </>}
+          </MobileBottomSheet>
+        </div>
+      ) : calendar}
       <div
         className="flex-1 min-w-0 min-h-0 flex flex-col gap-4 max-md:gap-2 overflow-y-auto lg:pr-1"
         style={{ overscrollBehavior: 'contain' }}
@@ -810,7 +847,7 @@ export function TeamDashboard() {
         />
       ) : (
       <>
-      <GlassCard variant="subtle" className="px-5 py-3 max-md:!px-1 max-md:!py-0 max-md:shrink-0">
+      {!mobile && <GlassCard variant="subtle" className="px-5 py-3 max-md:!px-1 max-md:!py-0 max-md:shrink-0">
         <div className="flex items-center justify-between gap-3 flex-wrap max-md:gap-2">
           <div className="surface-inset rounded-xl p-1 flex items-center gap-1 max-md:w-full">
             <button
@@ -864,7 +901,7 @@ export function TeamDashboard() {
             )}
           </div>
         </div>
-      </GlassCard>
+      </GlassCard>}
 
       {selectedTeamId && selectedTeam && (
         <ShareTeamWeekDialog
@@ -911,8 +948,28 @@ export function TeamDashboard() {
       )}
 
       {hasScopedTeams && selectedTeamId && (viewMode === 'report_list' || viewMode === 'issues') && (
-        <GlassCard variant="subtle" className="p-0 overflow-hidden flex-1 min-h-0 flex flex-col max-md:flex-none">
-          <div className="px-5 py-4 flex items-center justify-between gap-3 flex-wrap max-md:px-1 max-md:py-2" style={{ borderBottom: '1px solid var(--border-primary)' }}>
+        <GlassCard mobileFlush variant="subtle" className="p-0 overflow-hidden flex-1 min-h-0 flex flex-col max-md:flex-none">
+          {mobile ? (
+            <div>
+              <div className="flex items-center gap-5">
+                {(['report_list', 'issues'] as const).map(key => (
+                  <button type="button" key={key} aria-pressed={viewMode === key} onClick={() => setViewMode(key)}
+                    className="min-h-11 min-w-11 text-left text-[15px] text-token-muted aria-pressed:font-semibold aria-pressed:text-token-primary">
+                    {key === 'report_list' ? '团队周报' : '问题'}
+                  </button>
+                ))}
+              </div>
+              {reportsView && (
+                <p className="flex flex-wrap gap-x-3 gap-y-1 text-[13px] text-token-secondary">
+                  <span>成员 {reportsView.stats.totalMembers}</span>
+                  {typeof reportsView.stats.expectedCount === 'number' && <span>应交 {reportsView.stats.expectedCount}</span>}
+                  <span>已交 {reportsView.stats.submittedCount}</span>
+                  <span>待交 {reportsView.stats.pendingCount}</span>
+                  {!!reportsView.submissionDeadline && <span>超时 {overdueCount}</span>}
+                </p>
+              )}
+            </div>
+          ) : <div className="px-5 py-4 flex items-center justify-between gap-3 flex-wrap max-md:px-1 max-md:py-2" style={{ borderBottom: '1px solid var(--border-primary)' }}>
             <div className="min-w-0">
               <div className="flex items-center gap-2.5">
                 {viewMode === 'issues' ? <AlertCircle size={16} /> : <FileText size={16} />}
@@ -1003,7 +1060,7 @@ export function TeamDashboard() {
                 </Button>
               )}
             </div>
-          </div>
+          </div>}
           <div
             className="px-5 py-4 flex-1 min-h-0 overflow-y-auto max-md:flex-none max-md:px-1 max-md:py-2"
             style={{ overscrollBehavior: 'contain' }}
@@ -1020,7 +1077,7 @@ export function TeamDashboard() {
                   </div>
                 )}
                 {(reportsView?.items ?? []).length === 0 ? (
-                  <div className="surface-inset rounded-xl px-4 py-8 text-center text-[12px]" style={{ color: 'var(--text-muted)' }}>
+                  <div className="surface-inset rounded-xl px-4 py-8 text-center text-[12px] max-md:py-14 max-md:text-sm max-md:bg-transparent!" style={{ color: 'var(--text-muted)' }}>
                     本周暂无可查看的已提交周报
                   </div>
                 ) : (

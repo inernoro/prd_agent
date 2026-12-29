@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useIsMobile } from '@/hooks/useBreakpoint';
+import { ReportChoice, ReportCreate } from '../components/MobileReportControls';
 import { useNavigate } from 'react-router-dom';
 import { CalendarRange, FilePlus2, Link2, Users, ArrowRight, Trash2, Pencil } from 'lucide-react';
 import { GlassCard } from '@/components/design/GlassCard';
@@ -22,6 +24,8 @@ type ViewMode = 'mine' | 'team';
 
 export function MonthlyReportListView() {
   const navigate = useNavigate();
+  const mobile = useIsMobile();
+  const [failed, setFailed] = useState(false);
   const teams = useReportAgentStore((s) => s.teams);
   const myTeams = useMemo(() => teams.filter((t) => !!t.myRole), [teams]);
   const managedTeams = useMemo(
@@ -38,11 +42,12 @@ export function MonthlyReportListView() {
   const [deletingId, setDeletingId] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!teamId && myTeams.length > 0) setTeamId(myTeams[0].id);
+    if (!myTeams.some(team => team.id === teamId)) setTeamId(myTeams[0]?.id ?? '');
   }, [myTeams, teamId]);
 
   const load = useCallback(async () => {
     const res = await listMonthlyReports({ scope: 'my' });
+    setFailed(!res.success || !res.data);
     if (res.success && res.data) setItems(res.data.items);
     else {
       setItems([]);
@@ -97,6 +102,64 @@ export function MonthlyReportListView() {
       ? `继续编辑 ${ym.month} 月月报`
       : `查看 ${ym.month} 月月报`
     : `写 ${ym.month} 月月报`;
+
+  if (mobile) {
+    const team = myTeams.find(t => t.id === teamId);
+    const month = `${ym.year} 年 ${ym.month} 月`;
+    const canCreate = !!team && !creating && items !== null && !failed;
+    const history = items?.filter(report => report.id !== existing?.id) ?? [];
+    const scope = managedTeams.length ? (
+      <ReportChoice title="月报范围" className="shrink-0 font-medium text-token-primary" value={mode}
+        items={[{ key: 'mine', label: '我的月报' }, { key: 'team', label: '团队月报' }]}
+        onChange={key => setMode(key as ViewMode)} />
+    ) : null;
+    const row = (report: MonthlyReport) => (
+      <MonthlyReportCard key={report.id} report={report} deleting={deletingId === report.id}
+        onOpen={() => navigate(monthlyReportPath(report, true))}
+        onEdit={() => navigate(`/report-agent/monthly/${report.id}/edit`)}
+        onDelete={() => void handleDelete(report)} />
+    );
+    return (
+      <div className="flex h-full min-h-0 flex-col px-2" data-testid="monthly-report-list">
+        {mode === 'team' && managedTeams.length ? <MonthlyTeamView managedTeams={managedTeams} scope={scope} /> : (
+          <>
+            <div className="flex shrink-0 items-center gap-3">
+              {scope}
+              {team && (myTeams.length > 1 ? (
+                <ReportChoice title="选择团队" value={teamId} onChange={setTeamId}
+                  items={myTeams.map(t => ({ key: t.id, label: t.name }))} className="text-token-secondary" />
+              ) : <span className="truncate text-sm text-token-secondary">{team.name}</span>)}
+              <ReportChoice title="选择月份" value={`${ym.year}-${ym.month}`} className="ml-auto shrink-0 text-token-secondary"
+                items={months.map(m => ({ key: `${m.year}-${m.month}`, label: formatYearMonth(m.year, m.month) }))}
+                onChange={key => {
+                  const [year, month] = key.split('-').map(Number);
+                  setYm({ year, month });
+                }}>{ym.year}年{ym.month}月</ReportChoice>
+            </div>
+            {team && !existing && <ReportCreate label="写月报" context={`${month} · ${team.name}`} onCreate={handlePrimary} disabled={!canCreate} />}
+            {items === null ? <MapSectionLoader text="正在加载月报…" /> : failed ? (
+              <button type="button" className="min-h-11 text-sm text-token-secondary" onClick={() => void load()}>未能读取月报，点此重试</button>
+            ) : (
+              <div key={teamId + month} className="min-h-0 flex-1 overflow-y-auto overscroll-contain pb-6">
+                {existing ? row(existing) : (
+                  <div className={`flex flex-col items-center justify-center gap-2 text-center ${history.length ? 'py-6' : 'min-h-[70%]'}`}>
+                    <CalendarRange size={28} strokeWidth={1.5} className="mb-2 text-token-muted" aria-hidden />
+                    <h3 className="text-base font-semibold text-token-primary">{team ? `${ym.month} 月还没有月报` : '还没有加入团队'}</h3>
+                    <p className="text-sm text-token-secondary">{team ? '可以直接从本月周报整理工作成果' : '加入团队后即可撰写月报'}</p>
+                    {team && <button type="button" disabled={!canCreate} onClick={handlePrimary}
+                      className="flex min-h-11 items-center gap-1.5 px-3 text-sm font-medium text-token-primary active:opacity-60 disabled:opacity-50">
+                      {creating ? <MapSpinner size={16} /> : <Pencil size={15} />} {creating ? '正在创建' : '写月报'}
+                    </button>}
+                  </div>
+                )}
+                {history.length > 0 && <><h3 className="mt-4 text-[13px] text-token-muted">其他月报</h3>{history.map(row)}</>}
+              </div>
+            )}
+          </>
+        )}
+      </div>
+    );
+  }
 
   const selectStyle: React.CSSProperties = {
     background: 'var(--bg-secondary)',
@@ -227,7 +290,7 @@ function MonthlyReportCard({
       onKeyDown={(e) => {
         if (e.key === 'Enter') onOpen();
       }}
-      className="group text-left rounded-xl p-4 flex flex-col gap-3 transition-colors hover-bg-soft cursor-pointer"
+      className="group text-left rounded-xl p-4 flex flex-col gap-3 transition-colors hover-bg-soft cursor-pointer max-md:bg-transparent! max-md:border-0! max-md:px-0 max-md:min-h-0! max-md:gap-2 max-md:[&_button]:min-h-11"
       style={{ background: 'var(--bg-card)', border: '1px solid var(--border-primary)', minHeight: 148 }}
       data-testid="monthly-report-card"
     >

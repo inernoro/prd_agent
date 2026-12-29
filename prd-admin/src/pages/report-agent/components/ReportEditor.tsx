@@ -1,8 +1,9 @@
-import { useBreakpoint } from '@/hooks/useBreakpoint';
+import { MobileBottomSheet } from '@/components/mobile/MobileBottomSheet';
+import { useBreakpoint, useIsMobile } from '@/hooks/useBreakpoint';
 import { MobileReportRows } from './MobileReportRows';
 import { useShallow } from 'zustand/react/shallow';
 import { useState, useEffect, useCallback, useRef, type ClipboardEvent, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react';
-import { ArrowLeft, Save, Send, Plus, Trash2, Sparkles, FileText, Check, AlertCircle, Upload, GripVertical } from 'lucide-react';
+import { Ellipsis, ArrowLeft, Save, Send, Plus, Trash2, Sparkles, FileText, Check, AlertCircle, Upload, GripVertical } from 'lucide-react';
 import { formatWeekDateRange } from '../utils/weekRange';
 import { MapSpinner } from '@/components/ui/VideoLoader';
 import { GlassCard } from '@/components/design/GlassCard';
@@ -574,6 +575,8 @@ function TableSectionEditor({
 }
 
 export function ReportEditor({ reportId, weekYear, weekNumber, onClose }: Props) {
+  const mobile = useIsMobile();
+  const [actionsOpen, setActionsOpen] = useState(false);
   const { teams, templates, updateReportInList, addReportToList, removeReportFromList } = useReportAgentStore(useShallow((s) => ({ teams: s.teams, templates: s.templates, updateReportInList: s.updateReportInList, addReportToList: s.addReportToList, removeReportFromList: s.removeReportFromList })));
   const [report, setReport] = useState<WeeklyReport | null>(null);
   const [sections, setSections] = useState<SectionDraft[]>([]);
@@ -1192,7 +1195,7 @@ export function ReportEditor({ reportId, weekYear, weekNumber, onClose }: Props)
   // Create flow
   if (isNew && !report) {
     return (
-      <div className="flex flex-col gap-6 max-md:gap-3 max-md:pb-5">
+      <div className="flex flex-col gap-6 max-md:gap-3 max-md:pb-5 max-md:px-2 max-md:[&_button]:min-h-11">
         {/* Back + title */}
         <div className="flex items-center gap-3">
           <Button variant="ghost" size="sm" aria-label="返回周报列表" onClick={onClose}>
@@ -1216,8 +1219,8 @@ export function ReportEditor({ reportId, weekYear, weekNumber, onClose }: Props)
 
         {/* Create card */}
         <div className="min-w-0 max-w-lg">
-          <GlassCard className="p-6 max-md:px-2! max-md:py-3!">
-            <div className="flex items-center gap-3 mb-5">
+          <GlassCard mobileFlush className="p-6 max-md:py-3!">
+            <div className="flex items-center gap-3 mb-5 max-md:hidden">
               <div
                 className="w-10 h-10 rounded-xl flex items-center justify-center"
                 style={{ background: isLight ? 'var(--accent-claude-soft)' : 'rgba(59, 130, 246, 0.08)' }}
@@ -1233,7 +1236,7 @@ export function ReportEditor({ reportId, weekYear, weekNumber, onClose }: Props)
               <div>
                 <label className="text-[12px] font-medium mb-2 block" style={{ color: 'var(--text-secondary)' }}>所属团队</label>
                 <select aria-label="所属团队"
-                  className="w-full px-3.5 py-2.5 rounded-xl text-[13px]"
+                  className="w-full px-3.5 py-2.5 rounded-xl text-[13px] max-md:min-h-11 max-md:text-[15px] max-md:border-0! max-md:appearance-none max-md:bg-token-card!"
                   style={{ background: 'var(--bg-secondary)', color: 'var(--text-primary)', border: '1px solid var(--border-primary)' }}
                   value={selectedTeamId}
                   onChange={(e) => setSelectedTeamId(e.target.value)}
@@ -1247,7 +1250,7 @@ export function ReportEditor({ reportId, weekYear, weekNumber, onClose }: Props)
               <div>
                 <label className="text-[12px] font-medium mb-2 block" style={{ color: 'var(--text-secondary)' }}>周报模板</label>
                 <select aria-label="周报模板"
-                  className="w-full px-3.5 py-2.5 rounded-xl text-[13px]"
+                  className="w-full px-3.5 py-2.5 rounded-xl text-[13px] max-md:min-h-11 max-md:text-[15px] max-md:border-0! max-md:appearance-none max-md:bg-token-card!"
                   style={{ background: 'var(--bg-secondary)', color: 'var(--text-primary)', border: '1px solid var(--border-primary)' }}
                   value={selectedTemplateId}
                   onChange={(e) => setSelectedTemplateId(e.target.value)}
@@ -1267,7 +1270,7 @@ export function ReportEditor({ reportId, weekYear, weekNumber, onClose }: Props)
                   })}
                 </select>
               </div>
-              <div className="grid grid-cols-2 gap-2 mt-1">
+              <div className="grid grid-cols-2 gap-2 mt-1 max-md:[&_button]:px-1! max-md:[&_button]:shadow-none!">
                 <Button
                   variant="secondary"
                   onClick={() => { void handleCreate(WeeklyReportCreationMode.Manual); }}
@@ -1385,8 +1388,47 @@ export function ReportEditor({ reportId, weekYear, weekNumber, onClose }: Props)
   return (
     // 手机只保留一层纵向滚动，让提示、工具和正文一起移动，表格仅拦截横向滚动。
     <div className="flex flex-col gap-2 md:gap-5 h-full min-h-0 max-md:overflow-y-auto max-md:overscroll-y-contain max-md:[&>*]:shrink-0">
-      {/* Header toolbar — now in a card */}
-      <GlassCard variant="subtle" className="px-5 py-3 max-md:!px-1 max-md:!py-1 max-md:shrink-0">
+      {mobile ? (
+        <>
+          <div className="flex items-center gap-1">
+            <button type="button" className="grid size-11 shrink-0 place-items-center text-token-primary" onClick={onClose} aria-label="返回周报列表"><ArrowLeft size={18} /></button>
+            <div className="min-w-0 flex-1">
+              <h2 className="truncate text-[15px] font-semibold text-token-primary">{report.teamName}</h2>
+              <p className="truncate text-xs text-token-secondary">
+                {formatWeekDateRange({ weekYear: report.weekYear, weekNumber: report.weekNumber })}
+                {canEdit && totalItems > 0 && ` · ${filledItems}/${totalItems}`}
+              </p>
+            </div>
+            {canEdit && <button type="button" className="min-h-11 min-w-11 text-sm text-token-secondary disabled:opacity-50"
+              disabled={saving || generating || deleting} onClick={handleSave}>{saving ? '保存中' : '保存'}</button>}
+            {canSubmit && <button type="button" className="grid min-h-11 min-w-11 place-items-center disabled:opacity-50"
+              disabled={saving || generating || deleting} onClick={handleSubmit}>
+              <span className="rounded-xl px-3 py-1.5 text-sm font-medium" style={{ background: 'var(--text-primary)', color: 'var(--bg-base)' }}>提交</span>
+            </button>}
+            {(canGenerate || canDelete) && <button type="button" className="grid size-11 shrink-0 place-items-center" aria-haspopup="dialog"
+              aria-label="周报更多" onClick={() => setActionsOpen(true)}><Ellipsis size={20} /></button>}
+          </div>
+          <div className="flex flex-wrap items-center gap-2 px-2 text-xs text-token-secondary empty:hidden" role="status">
+            {generating && <span className="flex items-center gap-1"><MapSpinner size={13} /> 正在生成草稿</span>}
+            {usedRuleFallback ? <span>{fallbackReasonLabel}，已按规则生成草稿，请核对后提交。</span>
+              : report.autoGeneratedAt && <span>AI 草稿 · {generationModelLabel}</span>}
+            {canEdit && <AutosaveIndicator status={autosave.status} lastSavedAt={autosave.lastSavedAt}
+              lastError={autosave.lastError} onRetry={() => { void autosave.flush(); }} />}
+          </div>
+          <MobileBottomSheet open={actionsOpen} title="周报操作" onClose={() => setActionsOpen(false)}>
+            <div className="flex flex-col px-5 pb-4 text-[15px]">
+              {canGenerate && <button type="button" className="flex min-h-12 items-center gap-3 disabled:opacity-50"
+                onClick={() => { setActionsOpen(false); void handleGenerate(); }} disabled={generating || saving || deleting}>
+                <Sparkles size={17} />AI 重新生成草稿
+              </button>}
+              {canDelete && <button type="button" className="flex min-h-12 items-center gap-3 text-[color:var(--accent-fg-danger)] disabled:opacity-50"
+                onClick={() => { setActionsOpen(false); void handleDelete(); }} disabled={generating || saving || deleting}>
+                <Trash2 size={17} />删除周报
+              </button>}
+            </div>
+          </MobileBottomSheet>
+        </>
+      ) : <GlassCard variant="subtle" className="px-5 py-3 max-md:!px-1 max-md:!py-1 max-md:shrink-0">
         {/* flex-wrap + gap-3:窄屏 / zoom 放大 / 多按钮场景下,「提交」按钮不再被挤出可视区 */}
         <div className="flex items-center justify-between gap-3 flex-wrap">
           <div className="flex items-center gap-3 min-w-0">
@@ -1494,9 +1536,9 @@ export function ReportEditor({ reportId, weekYear, weekNumber, onClose }: Props)
             </div>
           )}
         </div>
-      </GlassCard>
+      </GlassCard>}
 
-      {usedRuleFallback && (
+      {!mobile && usedRuleFallback && (
         <div
           className="flex items-start gap-2.5 text-[12px] px-4 py-3 rounded-xl"
           style={{
@@ -1615,8 +1657,8 @@ export function ReportEditor({ reportId, weekYear, weekNumber, onClose }: Props)
               <section
                 key={sIdx}
                 ref={(el) => { sectionRefs.current[sIdx] = el; }}
-                className="relative rounded-2xl overflow-hidden scroll-mt-3"
-                style={{
+                className="relative rounded-2xl overflow-hidden scroll-mt-3 max-md:rounded-none"
+                style={mobile ? undefined : {
                   // 提高卡片与主背景对比：暗色稍微亮一档，浅色保持纯白
                   background: isLight ? 'var(--bg-card)' : 'var(--nested-block-bg)',
                   border: `1px solid ${isLight ? 'var(--hairline)' : 'rgba(148, 163, 184, 0.16)'}`,
@@ -1628,7 +1670,7 @@ export function ReportEditor({ reportId, weekYear, weekNumber, onClose }: Props)
                 }}
               >
                 {/* Section header — 编号 pill + 标题 + 描述 + 右上计数 */}
-                <header className="px-6 pt-5 pb-4 max-md:px-4 max-md:pt-4 max-md:pb-2">
+                <header className="px-6 pt-5 pb-4 max-md:px-2 max-md:pt-3 max-md:pb-1">
                   <div className="flex items-start gap-3">
                     {/* 编号 pill：mono 数字嵌在 28×24 圆角矩形里，灰底克制配色 */}
                     <span
@@ -1690,12 +1732,12 @@ export function ReportEditor({ reportId, weekYear, weekNumber, onClose }: Props)
                 </header>
 
                 {/* Header 与 items 之间的细分隔线 */}
-                <div
+                <div className="max-md:hidden"
                   style={{ borderTop: `1px solid ${isLight ? 'var(--hairline)' : 'rgba(148, 163, 184, 0.10)'}` }}
                 />
 
                 {/* Items */}
-                <div className="px-3 py-2 flex flex-col">
+                <div className="px-3 py-2 flex flex-col max-md:px-2">
                   {section.templateSection.inputType === ReportInputType.Table ? (
                     <TableSectionEditor
                       columns={sections[sIdx]?.tableColumns ?? DEFAULT_TABLE_COLUMNS}

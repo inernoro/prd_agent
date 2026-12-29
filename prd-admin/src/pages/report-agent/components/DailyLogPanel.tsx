@@ -207,7 +207,7 @@ function dedupePreserveOrder(tags: string[]): string[] {
 
 // ── Main Component ─────────────────────────────────────
 
-export function DailyLogPanel() {
+export function DailyLogPanel({ onRecords }: { onRecords?: () => void }) {
   const dataTheme = useDataTheme();
   const isLight = dataTheme === 'light';
   const CATEGORY_CONFIG = useMemo(() => buildCategoryConfig(isLight), [isLight]);
@@ -1197,11 +1197,11 @@ export function DailyLogPanel() {
   // ── Render ──
 
   return (
-    <div className="flex min-w-0 flex-col gap-4 max-md:gap-2">
+    <div className="flex min-w-0 flex-col gap-4 max-md:gap-2 max-md:px-2">
       {/* ── Top Bar: Date nav + streak ── */}
-      <GlassCard variant="subtle" className="px-4 py-3 max-md:px-1! max-md:py-1!">
+      <GlassCard mobileFlush variant="subtle" className="px-4 py-3 max-md:px-1! max-md:py-1!">
         <div className="flex items-center justify-between max-md:flex-col max-md:items-stretch max-md:gap-1">
-          <div className="flex items-center gap-3 max-md:gap-1 max-md:justify-between max-md:whitespace-nowrap max-md:[&>button]:min-h-10">
+          <div className="flex items-center gap-3 max-md:gap-0 max-md:whitespace-nowrap max-md:[&_button]:min-h-11 max-md:[&_button]:min-w-11 max-md:[&_button]:px-1!">
             <Calendar className="max-md:hidden" size={16} style={{ color: 'var(--text-muted)' }} />
             <Button variant="ghost" size="sm" aria-label="前一天" onClick={() => navigateDate(-1)}>
               <ChevronLeft size={14} />
@@ -1254,13 +1254,16 @@ export function DailyLogPanel() {
             <Button variant="ghost" size="sm" aria-label="后一天" onClick={() => navigateDate(1)}>
               <ChevronRight size={14} />
             </Button>
-            {!isToday && (
+            {!isToday && !onRecords && (
               <Button variant="ghost" size="sm" onClick={() => setSelectedDate(formatDate(new Date()))}>
                 今天
               </Button>
             )}
+            {onRecords && <button type="button" className="ml-auto text-sm font-medium text-token-primary" onClick={onRecords}>我的记录</button>}
           </div>
           <div className="flex items-center gap-3 max-md:flex-wrap max-md:gap-2 max-md:px-1">
+            {!isToday && onRecords && <button type="button" className="min-h-11 min-w-11 text-sm text-token-primary"
+              onClick={() => setSelectedDate(formatDate(new Date()))}>今天</button>}
             {items.length > 0 && (
               <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
                 {items.length} 条记录{todayMinutes > 0 && ` · ${formatMinutes(todayMinutes)}`}
@@ -1290,14 +1293,14 @@ export function DailyLogPanel() {
         {/* ── Left: Main Content ── */}
         <div className="flex min-w-0 flex-col gap-4 md:flex-1">
           {/* Quick input area */}
-          <GlassCard variant="subtle" className="px-4 py-3 max-md:px-1!">
+          <GlassCard mobileFlush variant="subtle" className="px-4 py-3 max-md:px-1!">
             <div className="flex flex-col gap-2.5">
               <div className="flex items-start gap-2">
                 <div className="flex-1 flex flex-col gap-1.5 min-w-0">
                   <textarea
                     ref={inputRef}
                     rows={1}
-                    className="w-full px-3 py-2 rounded-xl text-[13px] outline-none resize-none max-md:text-base"
+                    className="w-full px-3 py-2 rounded-xl text-[13px] outline-none resize-none max-md:min-h-11 max-md:border-0! max-md:text-base"
                     style={{
                       background: 'var(--bg-secondary)',
                       color: 'var(--text-primary)',
@@ -1326,7 +1329,7 @@ export function DailyLogPanel() {
                     variant="primary"
                     size="sm"
                     aria-label="添加记录"
-                    className="max-md:min-h-10 max-md:min-w-10"
+                    className="max-md:min-h-11 max-md:min-w-11"
                     onClick={handleQuickAdd}
                     disabled={!quickInput.trim() || saving || totalSelectedTagCount === 0}
                     style={{ borderRadius: 'var(--radius-control)' }}
@@ -1336,7 +1339,8 @@ export function DailyLogPanel() {
                   <Button
                     variant="ghost"
                     size="sm"
-                    title="AI 润色当前输入"
+                    className="max-md:min-h-11 max-md:min-w-11 max-md:disabled:hidden"
+                    aria-label="AI 润色当前输入" title="AI 润色当前输入"
                     onClick={() => setPolishTarget({ scope: 'quick', text: quickInput.trim() })}
                     disabled={!quickInput.trim() || saving}
                     style={{ borderRadius: 'var(--radius-control)' }}
@@ -1474,8 +1478,8 @@ export function DailyLogPanel() {
                   // 正常模式：点击切换选中
                   return (
                     <button
-                      key={`tag-${entry.kind}-${tag}`}
-                      className="flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-medium transition-all duration-150"
+                      key={`tag-${entry.kind}-${tag}`} aria-pressed={isActive}
+                      className="flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-medium transition-all duration-150 max-md:min-h-11 max-md:min-w-11 max-md:px-2 max-md:text-[13px] max-md:border-0! max-md:[overflow-wrap:anywhere]"
                       style={{
                         background: chipBg,
                         color: chipColor,
@@ -1514,10 +1518,10 @@ export function DailyLogPanel() {
                   />
                 )}
                 </div>
-                <div className="h-4 w-px" style={{ background: 'var(--border-primary)' }} />
+                <div className="h-4 w-px max-md:hidden" style={{ background: 'var(--border-primary)' }} />
                 <div className="flex items-center">
                 <button
-                  className="px-2.5 py-1 rounded-lg text-[11px] font-medium transition-all duration-150 whitespace-nowrap"
+                  className="px-2.5 py-1 rounded-lg text-[11px] font-medium transition-all duration-150 whitespace-nowrap max-md:border-0! max-md:min-h-11 max-md:text-[13px]"
                   style={{
                     background: showTagManager ? 'rgba(16, 185, 129, 0.12)' : 'transparent',
                     color: showTagManager ? 'var(--accent-fg-success)' : 'var(--text-muted)',
@@ -1530,8 +1534,8 @@ export function DailyLogPanel() {
                 </button>
                 </div>
               </div>
-              <div className="text-[10px] mt-0.5" style={{ color: 'var(--text-muted)' }}>
-                已选标签 {totalSelectedTagCount} 个，提交前至少选择 1 个
+              <div className="text-[10px] mt-0.5 max-md:text-xs" style={{ color: 'var(--text-muted)' }}>
+                {isMobile ? totalSelectedTagCount ? `已选 ${totalSelectedTagCount} 个标签` : '选择至少一个标签后可添加记录' : `已选标签 ${totalSelectedTagCount} 个，提交前至少选择 1 个`}
               </div>
               {hasTodoSelected && (
                 <div className="flex items-center gap-2 flex-wrap">

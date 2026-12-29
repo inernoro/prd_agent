@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import { ArrowLeft, CheckCircle2, Link2, Send, Trash2, AlertCircle, Eye } from 'lucide-react';
+import { useIsMobile } from '@/hooks/useBreakpoint';
+import { MobileBottomSheet } from '@/components/mobile/MobileBottomSheet';
+import { Ellipsis, ArrowLeft, CheckCircle2, Link2, Send, Trash2, AlertCircle, Eye } from 'lucide-react';
 import { GlassCard } from '@/components/design/GlassCard';
 import { Button } from '@/components/design/Button';
 import { MapSectionLoader, MapSpinner } from '@/components/ui/VideoLoader';
@@ -51,6 +53,8 @@ export default function MonthlyReportEditorPage() {
   const [pickerOpen, setPickerOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
+  const mobile = useIsMobile();
 
   /** 最新表单快照（自动保存定时器里读，避免闭包拿到旧值） */
   const formRef = useRef<FormState | null>(null);
@@ -219,15 +223,15 @@ export default function MonthlyReportEditorPage() {
 
   return (
     <div className="h-full min-h-0 flex flex-col gap-4" data-testid="monthly-report-editor">
-      <GlassCard variant="subtle" className="px-4 sm:px-5 py-3 shrink-0">
-        <div className="flex items-center gap-3 flex-wrap">
+      <GlassCard mobileFlush variant="subtle" className="px-4 sm:px-5 py-3 shrink-0 max-md:[&_button]:min-h-11 max-md:[&_button]:min-w-11 max-md:[&_button]:px-1! max-md:[&_button]:shadow-none!">
+        <div className="flex items-center gap-3 flex-wrap max-md:flex-nowrap max-md:gap-1">
           <Button variant="ghost" size="sm" onClick={handleBack} aria-label="返回">
             <ArrowLeft size={16} />
           </Button>
           <div className="min-w-0 flex-1">
-            <div className="flex items-center gap-2 flex-wrap">
-              <span className="text-[18px] font-semibold" style={{ color: 'var(--text-primary)' }}>
-                {formatYearMonth(report.year, report.month)}月报
+            <div className="flex items-center gap-2 flex-wrap max-md:gap-1">
+              <span className="text-[18px] font-semibold max-md:text-[15px]" style={{ color: 'var(--text-primary)' }}>
+                {mobile ? `${report.year}年${report.month}月` : formatYearMonth(report.year, report.month) + '月报'}
               </span>
               <span
                 className="text-[11px] px-2 py-0.5 rounded-full"
@@ -237,13 +241,22 @@ export default function MonthlyReportEditorPage() {
               </span>
             </div>
             <div className="text-[12px] mt-0.5 flex items-center gap-1.5" style={{ color: saveState === 'error' ? 'var(--accent-fg-error)' : 'var(--text-muted)' }}>
-              {report.teamName} ·
+              <span className="min-w-0 truncate">{report.teamName}</span> ·
               {saveState === 'saving' && <MapSpinner size={11} />}
               <span data-testid="monthly-save-state">{saveLabel[saveState]}</span>
             </div>
           </div>
-          <div className="flex items-center gap-2">
-            {isDraft ? (
+          <div className="flex items-center gap-2 max-md:gap-0">
+            {isDraft && mobile ? (
+              <>
+                <button type="button" className="order-last grid size-11 place-items-center" aria-label="月报更多"
+                  aria-haspopup="dialog" onClick={() => setMoreOpen(true)}><Ellipsis size={19} /></button>
+                <MobileBottomSheet open={moreOpen} title="月报操作" onClose={() => setMoreOpen(false)}>
+                  <button type="button" className="min-h-12 w-full px-5 pb-3 text-left text-[color:var(--accent-fg-danger)]"
+                    disabled={deleting || submitting} onClick={() => { setMoreOpen(false); void handleDelete(); }}>删除草稿</button>
+                </MobileBottomSheet>
+              </>
+            ) : isDraft ? (
               <Button variant="ghost" size="sm" onClick={handleDelete} disabled={deleting}>
                 <Trash2 size={13} /> 删除草稿
               </Button>
@@ -256,7 +269,7 @@ export default function MonthlyReportEditorPage() {
               保存
             </Button>
             {isDraft && (
-              <Button variant="primary" size="sm" onClick={handleSubmit} disabled={submitting || (issues.length > 0 && saveState !== 'dirty')} data-testid="monthly-submit">
+              <Button variant="primary" size="sm" onClick={handleSubmit} disabled={submitting || (issues.length > 0 && saveState !== 'dirty')} className="max-md:[&_svg:not(.animate-spin)]:hidden" data-testid="monthly-submit">
                 {submitting ? <MapSpinner size={13} /> : <Send size={13} />} 提交
               </Button>
             )}
@@ -265,7 +278,7 @@ export default function MonthlyReportEditorPage() {
       </GlassCard>
 
       <div className="flex-1 min-h-0 overflow-y-auto" style={{ overscrollBehavior: 'contain' }}>
-        <div className="max-w-[920px] mx-auto flex flex-col gap-4 pb-8">
+        <div className="max-w-[920px] mx-auto flex flex-col gap-4 pb-8 max-md:px-2 max-md:[&_textarea]:text-base">
           {isDraft && (
             <div
               className="rounded-xl px-4 py-3 text-[12px] flex items-start gap-2"

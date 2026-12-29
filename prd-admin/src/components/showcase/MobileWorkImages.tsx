@@ -21,7 +21,7 @@ export function MobileWorkImages({ assets, index, title, promptText, onChange, o
     <div className="flex flex-col gap-2">
       <WorkImage primary src={current.url} alt={title} onExpand={onExpand} promptText={promptText}
         className="max-w-full rounded-xl object-contain"
-        style={{ maxHeight: assets.length > 1 ? 'max(160px, calc(100dvh - 320px))' : 'max(160px, calc(100dvh - 206px))' }} />
+        style={{ maxHeight: assets.length > 1 ? 'max(160px, calc(100dvh - 270px - env(safe-area-inset-top) - env(safe-area-inset-bottom)))' : 'max(160px, calc(100dvh - 154px - env(safe-area-inset-top) - env(safe-area-inset-bottom)))' }} />
       {assets.length > 1 && (
         <>
           <div className="flex items-center justify-center gap-3 text-sm text-token-secondary">
@@ -31,7 +31,7 @@ export function MobileWorkImages({ assets, index, title, promptText, onChange, o
             <button type="button" className="grid size-11 place-items-center disabled:opacity-30" aria-label="下一张"
               disabled={index === assets.length - 1} onClick={() => onChange(index + 1)}><ChevronRight size={20} /></button>
           </div>
-          <div ref={strip} className="flex gap-2 overflow-x-auto overscroll-x-contain pb-3">
+          <div ref={strip} className="flex gap-2 overflow-x-auto overscroll-x-contain no-scrollbar pb-3">
             {assets.map((asset, i) => (
               <button key={asset.id} type="button" aria-label={`查看第 ${i + 1} 张`} aria-pressed={index === i}
                 className="size-14 shrink-0 overflow-hidden rounded-lg p-0.5 opacity-65 aria-pressed:opacity-100 aria-pressed:inset-ring-2"

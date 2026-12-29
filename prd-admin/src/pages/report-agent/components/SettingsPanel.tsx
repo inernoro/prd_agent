@@ -117,14 +117,14 @@ export function SettingsPanel() {
   // Overview — section cards
   if (activeSection === 'overview') {
     return (
-      <div className="flex flex-col gap-4">
+      <div className="flex flex-col gap-4 max-md:px-2 max-md:gap-2 max-md:pb-5">
         {/* Personal section */}
         <div className="px-1">
           <span className="text-[12px] font-medium" style={{ color: 'var(--text-muted)' }}>
             个人设置
           </span>
         </div>
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 max-md:gap-0">
           {visibleSections.filter((s) => s.isPersonal).map((section) => (
             <SettingSectionCard
               key={section.key}
@@ -142,7 +142,7 @@ export function SettingsPanel() {
                 管理设置
               </span>
             </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 max-md:gap-0">
               {visibleSections.filter((s) => !s.isPersonal).map((section) => (
                 <SettingSectionCard
                   key={section.key}
@@ -164,7 +164,7 @@ export function SettingsPanel() {
     <div className="flex flex-col gap-3 h-full">
       <button
         onClick={() => setActiveSection('overview')}
-        className="flex items-center gap-2 px-2 py-1 rounded hover-bg-soft text-[13px] font-medium cursor-pointer"
+        className="flex items-center gap-2 px-2 py-1 rounded hover-bg-soft text-[13px] font-medium cursor-pointer max-md:min-h-11"
         style={{ color: 'var(--text-secondary)' }}
       >
         <ChevronRight size={14} className="rotate-180" />
@@ -287,19 +287,19 @@ function DefaultTabSettingPanel() {
 function SettingSectionCard({ section, onClick }: { section: SectionDef; onClick: () => void }) {
   const Icon = section.icon;
   return (
-    <GlassCard interactive padding="none" onClick={onClick} className="group cursor-pointer">
-      <div className="flex items-start gap-3 p-4">
+    <GlassCard mobileFlush interactive padding="none" onClick={onClick} className="group cursor-pointer">
+      <div className="flex items-start gap-3 p-4 max-md:px-0 max-md:py-3 max-md:items-center">
         <div
-          className="w-9 h-9 rounded-lg flex items-center justify-center flex-shrink-0"
+          className="w-9 h-9 rounded-lg flex items-center justify-center flex-shrink-0 max-md:bg-transparent! max-md:[&_svg]:text-token-secondary!"
           style={{ background: `${section.color}15` }}
         >
           <Icon size={18} style={{ color: section.color }} />
         </div>
         <div className="flex-1 min-w-0">
-          <div className="text-[13px] font-semibold mb-0.5" style={{ color: 'var(--text-primary)' }}>
+          <div className="text-[13px] font-semibold mb-0.5 max-md:text-[15px] max-md:font-medium" style={{ color: 'var(--text-primary)' }}>
             {section.label}
           </div>
-          <div className="text-[11px] leading-relaxed" style={{ color: 'var(--text-muted)' }}>
+          <div className="text-[11px] leading-relaxed max-md:text-[13px]" style={{ color: 'var(--text-muted)' }}>
             {section.desc}
           </div>
         </div>

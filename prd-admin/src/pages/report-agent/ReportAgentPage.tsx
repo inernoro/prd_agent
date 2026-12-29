@@ -1,5 +1,8 @@
 import { useShallow } from 'zustand/react/shallow';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { MobilePageTitle } from '@/components/mobile/pageTitle';
+import { MobileBottomSheet } from '@/components/mobile/MobileBottomSheet';
+import { ReportChoiceRows } from './components/MobileReportControls';
+import { useContext, useLayoutEffect, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useSearchParams } from 'react-router-dom';
 import { FileText, Users, Settings, RefreshCw, CalendarCheck, CalendarRange } from 'lucide-react';
 import { MapSpinner } from '@/components/ui/VideoLoader';
@@ -181,22 +184,41 @@ export default function ReportAgentPage() {
   // Resolve current tab — default to 'report' if current tab not in items
   const currentTab = tabItems.find((t) => t.key === activeTab) ? activeTab : 'report';
 
+  const setHeader = useContext(MobilePageTitle);
+  const [sectionsOpen, setSectionsOpen] = useState(false);
+  const title = tabItems.find(item => item.key === currentTab)?.label ?? '周报';
+  const editorOpen = currentTab === 'report' && showReportEditor;
+  useLayoutEffect(() => {
+    if (!isMobile || !setHeader) return;
+    setHeader({
+      title,
+      switcher: editorOpen ? undefined : {
+        label: `切换报告栏目，当前${title}`, run: () => setSectionsOpen(true), expanded: sectionsOpen,
+      },
+    });
+    return () => setHeader(null);
+  }, [isMobile, setHeader, title, sectionsOpen, editorOpen]);
+
+  const selectTab = (key: string) => {
+    setSectionsOpen(false);
+    setActiveTab(key as typeof activeTab);
+    if (searchParams.has('tab') || (key !== 'report' && searchParams.has('report'))) {
+      const next = new URLSearchParams(searchParams);
+      next.delete('tab');
+      if (key !== 'report') next.delete('report');
+      setSearchParams(next, { replace: true });
+    }
+  };
+
   return (
-    <div className="h-full min-h-0 min-w-0 flex flex-col gap-2 md:gap-4 max-md:[&>.surface-nav-bar_.surface-segment]:min-h-9 max-md:[&>.surface-nav-bar_.surface-segment]:flex-1 max-md:[&>.surface-nav-bar_.surface-segment]:px-1!">
-      <TabBar
-        items={isMobile ? tabItems.map(({ key, label }) => ({ key, label })) : tabItems}
-        activeKey={currentTab}
-        onChange={(key) => {
-          setActiveTab(key as typeof activeTab);
-          if (searchParams.has('tab') || (key !== 'report' && searchParams.has('report'))) {
-            const next = new URLSearchParams(searchParams);
-            next.delete('tab');
-            if (key !== 'report') next.delete('report');
-            setSearchParams(next, { replace: true });
-          }
-        }}
-        actions={isMobile ? undefined : usageGuideActions}
-      />
+    <div className="h-full min-h-0 min-w-0 flex flex-col md:gap-4">
+      {isMobile && setHeader ? (
+        <MobileBottomSheet open={sectionsOpen} onClose={() => setSectionsOpen(false)} title="报告栏目">
+          <ReportChoiceRows items={tabItems} value={currentTab} onChange={selectTab} />
+        </MobileBottomSheet>
+      ) : (
+        <TabBar items={tabItems} activeKey={currentTab} onChange={selectTab} actions={usageGuideActions} />
+      )}
 
       {error && (
         <GlassCard className="py-2 px-3">

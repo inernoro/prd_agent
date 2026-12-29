@@ -13,6 +13,7 @@ import { useIsMobile } from '@/hooks/useBreakpoint';
 import { useReportAgentStore } from '@/stores/reportAgentStore';
 import type { WeeklyReport } from '@/services/contracts/reportAgent';
 import { WeeklyReportStatus } from '@/services/contracts/reportAgent';
+import { ReportChoice, ReportCreate } from './MobileReportControls';
 import { ReportEditor } from './ReportEditor';
 import { useDataTheme } from '../hooks/useDataTheme';
 import { useStatusChipConfig } from '../hooks/useStatusChipConfig';
@@ -217,9 +218,8 @@ export function ReportMainView() {
   }
 
   // "写周报" 常驻显示,无模板时禁用 + 可见提示文字(title 在移动端不可达),避免普通成员看不到入口。
-  // 周次选择收进一个原生下拉框，避免窄屏把写周报推到屏幕外。
   const writeReportControl = hasTeam ? (
-    <div className={isMobile ? 'contents' : 'flex flex-col items-end gap-1'}>
+    <div className="flex flex-col items-end gap-1">
       <Button
         variant="primary"
         size="sm"
@@ -241,28 +241,31 @@ export function ReportMainView() {
 
   // ── Main workspace ──
   return (
-    <div ref={listRef} data-tour-id="report-overview" className="flex flex-col gap-4 h-full overflow-y-auto pb-6 max-md:gap-3 max-md:overscroll-contain max-md:[&>*]:shrink-0" style={{ scrollbarWidth: 'thin' }}>
+    <div ref={listRef} data-tour-id="report-overview" className="flex flex-col gap-4 h-full overflow-y-auto pb-6 max-md:px-2 max-md:gap-2 max-md:overscroll-contain max-md:[&>*]:shrink-0" style={{ scrollbarWidth: 'thin' }}>
       {isMobile ? (
-        <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2">
-          <select
-            aria-label="周次范围"
-            className="toolbar-fill h-10 min-w-0 w-full px-2 text-[14px]"
-            value={weekFilterMode === 'all' ? 'all' : selectedWeekKey}
-            onChange={(e) => {
-              const key = e.target.value;
-              setWeekFilterMode(key === 'all' ? 'all' : 'specific');
-              if (key !== 'all') setSelectedWeekKey(key);
-            }}
-          >
-            <option value="all">全部周报</option>
-            {weekOptions.map((week) => {
-              const key = getWeekKey(week);
-              const prefix = key === getWeekKey(now) ? '本周' : key === getWeekKey(prevWeek) ? '上周' : week.weekYear;
-              return <option key={key} value={key}>{prefix} · {formatWeekLabel(week)}</option>;
-            })}
-          </select>
-          {writeReportControl}
-        </div>
+        <>
+          <div className="flex items-center justify-between gap-3">
+            <ReportChoice title="周次范围" value={weekFilterMode === 'all' ? 'all' : selectedWeekKey}
+              className="font-medium text-token-primary"
+              items={[{ key: 'all', label: '全部周报' }, ...weekOptions.map(week => {
+                const key = getWeekKey(week);
+                const prefix = key === getWeekKey(now) ? '本周' : key === getWeekKey(prevWeek) ? '上周' : week.weekYear;
+                return { key, label: `${prefix} · ${formatWeekLabel(week)}` };
+              })]}
+              onChange={(key) => {
+                setWeekFilterMode(key === 'all' ? 'all' : 'specific');
+                if (key !== 'all') setSelectedWeekKey(key);
+                if (listRef.current) listRef.current.scrollTop = 0;
+              }} />
+            {hasTeam && (
+              <>
+                <span className="shrink-0 text-[13px] text-token-muted">{filteredReports.length} 份</span>
+                <ReportCreate label="写周报" context={`周报 · ${formatWeekDateRange(createWeek)}`} disabled={!hasTemplate} onCreate={handleCreateReport} />
+              </>
+            )}
+          </div>
+          {hasTeam && !hasTemplate && <p className="text-sm text-token-muted">团队还没有周报模板，请联系负责人配置。</p>}
+        </>
       ) : (
         <div className="flex items-start justify-between flex-wrap gap-3 pt-1">
           <div className="flex flex-col gap-3">
@@ -364,7 +367,7 @@ export function ReportMainView() {
               </div>
               <div className="text-[12px] leading-relaxed" style={{ color: 'var(--text-muted)' }}>
                 {weekFilterMode === 'all'
-                  ? '还没有任何周报，点击「写周报」开始创建'
+                  ? isMobile ? '点底部加号写第一份周报' : '还没有任何周报，点击「写周报」开始创建'
                   : `${formatWeekLabel(parseWeekKey(selectedWeekKey))} 暂无周报`}
               </div>
             </div>
@@ -389,7 +392,7 @@ function MobileReportList({ groups, onOpen }: {
     <div className="flex min-w-0 flex-col gap-5">
       {groups.map(({ week, items }) => (
         <section key={getWeekKey(week)}>
-          <h3 className="mb-1 flex items-baseline gap-2 text-[15px] font-semibold text-token-primary">
+          <h3 className="mb-1 flex items-baseline gap-2 text-[16px] font-semibold text-token-primary">
             {formatWeekDateRange(week)}
             <span className="text-xs font-normal text-token-muted">{week.weekYear} · 第 {week.weekNumber} 周</span>
           </h3>
@@ -398,7 +401,7 @@ function MobileReportList({ groups, onOpen }: {
             const updated = new Date(report.updatedAt).toLocaleDateString('zh-CN', { month: 'numeric', day: 'numeric' });
             return (
               <button key={report.id} type="button" onClick={() => onOpen(report.id)}
-                className="flex w-full min-w-0 items-center gap-2 rounded-xl py-2.5 text-left hover-bg-soft active:opacity-70">
+                className="flex w-full min-w-0 items-center gap-2 py-2.5 text-left active:opacity-60">
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-[15px] text-token-primary">{report.teamName || '未命名团队'}</span>
                   <span className="mt-0.5 block text-xs text-token-muted">{updated} 更新</span>
