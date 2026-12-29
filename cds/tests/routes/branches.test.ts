@@ -2966,6 +2966,17 @@ describe('Branch Routes', () => {
       expect(r.body).toMatchObject({ code: 'runtime.logs_changed', retryable: true });
       expect(archive()).toHaveLength(0);
     });
+    it('无效的服务名和行数不会进入命令，启动诊断保留观察命令格式', async () => {
+      const first = mock.commands.length;
+      for (const name of ['', '-other', 'contains space', 'bad\nline', "demo'quote", 'bad/path', 'bad;name']) {
+        await expect(containerService.getLogs(name, 30)).rejects.toMatchObject({ reason: 'unavailable' });
+      }
+      for (const tail of [-1, Number.NaN, 1.5, Number.POSITIVE_INFINITY]) {
+        await expect(containerService.getLogs('normal-1', tail)).rejects.toMatchObject({ reason: 'unavailable' });
+      }
+      await containerService.getLogs('normal-1', 30);
+      expect(mock.commands.slice(first)).toEqual(['docker logs --timestamps --tail 30 normal-1']);
+    });
     it('远端执行器目标不能读取同名本机日志', async () => {
       const b = seed(); b.executorId = 'remote-node';
       const first = mock.commands.length;

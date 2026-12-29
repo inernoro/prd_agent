@@ -3816,12 +3816,15 @@ export class ContainerService {
   async getLogs(containerName: string, tail = 500): Promise<string> {
     const staticMessage = this.staticWebLogMessage(containerName);
     if (staticMessage !== undefined) return staticMessage;
-    if (!/^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/.test(containerName) || !Number.isSafeInteger(tail) || tail < 0) {
+    // Keep the same simple Docker argument used by startup diagnostics. Validate
+    // the complete token and count before composing any observation command.
+    if (typeof containerName !== 'string' || !/^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/.test(containerName) ||
+        !Number.isSafeInteger(tail) || tail < 0) {
       throw new ContainerLogReadError('unavailable');
     }
     // Docker can read a stopped container's log directly. Inspecting first adds
     // a shell round trip and lets an observation failure masquerade as removal.
-    const result = await this.shell.exec(`docker logs --timestamps --tail ${tail} ${this.shellQuote(containerName)}`,
+    const result = await this.shell.exec(`docker logs --timestamps --tail ${tail} ${containerName}`,
       { timeout: 7000, executionLane: 'observation' });
     if (result.exitCode !== 0) {
       const missing = result.exitCode === 1 && !result.stdout.trim() &&
