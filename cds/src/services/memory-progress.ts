@@ -2,7 +2,8 @@ import type { BranchEntry } from '../types.js';
 import { opsPeriods } from '../shared/ops-history.js';
 import type { QueuedPhase } from './deployment-admission.js';
 import { deploymentPhaseBudget, deploymentPreviewMemoryCapacity } from './deployment-phase-budget.js';
-import { getLatestResourceUsage } from './resource-usage-sampler.js';
+import type { SchedulerService } from './scheduler.js';
+import { getLatestResourceUsage, observedBranchMiB } from './resource-usage-sampler.js';
 
 import type { MemoryPeriod, MemoryReport, MemoryBucket, MemoryReading } from '../shared/memory-progress.js';
 export type { MemoryPeriod };
@@ -100,7 +101,8 @@ export function memoryTimeline(input: MemoryHistory, period: MemoryPeriod, proje
 }
 
 export async function readMemoryProgress(projectIds: string[], host: boolean, global: boolean, branches: () => BranchEntry[],
-  period: MemoryPeriod | 'now', history?: { memoryFrames(period: MemoryPeriod): Promise<MemoryHistory> }): Promise<MemoryReport> {
+  period: MemoryPeriod | 'now', history?: { memoryFrames(period: MemoryPeriod): Promise<MemoryHistory> },
+  scheduler?: Pick<SchedulerService, 'sleepEstimate'>): Promise<MemoryReport> {
   const projects = new Set(projectIds);
   const data = period === 'now' ? undefined : await history?.memoryFrames(period);
   // Read current queue only after the potentially slower history lookup.
@@ -116,8 +118,18 @@ export async function readMemoryProgress(projectIds: string[], host: boolean, gl
   const mib = active.reduce((n,p)=>n+p.memUsedMB,0);
   const deficits = waiting.flatMap(q => q.memory?.deficitMB != null ? [q.memory.deficitMB] : []);
   const timeline = data && period !== 'now' && memoryTimeline(data,period,projects,host,global,branches());
+  let sleep: MemoryReport['current']['sleep'];
+  if (host && period !== 'now') {
+    try {
+      sleep = scheduler?.sleepEstimate?.(projects, branch => observedBranchMiB(branch, now));
+    } catch {
+      // Explicit null is rejected by the report monitor and client validator.
+      // Keep the live queue and timeline available even if inventory is malformed.
+      sleep = null;
+    }
+  }
   return { now, projects:projects.size, timeline:timeline || null,
-    current: { waiting:waiting.length, unknown:waiting.length-deficits.length,
+    current: { ...(sleep !== undefined && { sleep }), waiting:waiting.length, unknown:waiting.length-deficits.length,
       longestMs:waiting.reduce((t,q)=>Math.max(t,now-q.enqueuedAt),0),
       measured, sampledAt:active.length ? usage!.sampledAt : null,
       serviceMiB:measured > 0 && Number.isFinite(mib) && mib > 0 ? Math.round(mib) : null,

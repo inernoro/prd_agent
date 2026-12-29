@@ -12,6 +12,7 @@ export interface MemoryReport {
     waiting:number;
     unknown:number;
     longestMs:number;
+    sleep?:SleepEstimate|null;
     serviceMiB:number|null;
     running:number|null;
     measured:number;
@@ -29,6 +30,31 @@ export interface MemoryReport {
 
 const count = (n: number) => Number.isSafeInteger(n) && n >= 0;
 const reading = (n: number|null) => n === null || (Number.isFinite(n) && n >= 0);
+
+// 当前时点的压力情景。各档有重叠，不能把占用量相加或作为已回收量。
+export interface SleepEstimate {
+  status: 'enabled' | 'disabled' | 'unknown';
+  tickSeconds: number;
+  tiers: Array<{
+    waitSeconds: number;
+    idleSeconds: number;
+    candidates: number | null;
+    measured: number;
+    observedMiB: number | null;
+  }>;
+}
+
+export function validSleepEstimate(report: SleepEstimate | null | undefined): report is SleepEstimate {
+  return !!report && ['enabled', 'disabled', 'unknown'].includes(report.status)
+    && count(report.tickSeconds) && report.tickSeconds > 0
+    && Array.isArray(report.tiers) && report.tiers.length > 0 && report.tiers.length <= 4
+    && report.tiers.every((t, i, all) => t && count(t.waitSeconds) && count(t.idleSeconds) && t.idleSeconds > 0
+      && (i === 0 ? t.waitSeconds === 0 : t.waitSeconds > all[i-1].waitSeconds && t.idleSeconds < all[i-1].idleSeconds)
+      && (report.status === 'enabled' ? count(t.candidates!) : t.candidates === null)
+      && count(t.measured) && t.measured <= (t.candidates ?? 0)
+      && (t.candidates && t.measured === t.candidates
+        ? Number.isFinite(t.observedMiB) && t.observedMiB! > 0 : t.observedMiB === null));
+}
 
 // A proxy or an earlier controller may return an empty object with a 200.
 // Missing observations must not look like a measured zero or break other panels.

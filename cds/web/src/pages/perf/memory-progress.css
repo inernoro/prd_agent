@@ -27,3 +27,18 @@
 
 .sp-memory-pair { display: grid; gap: .35rem; padding: .75rem 0; font-variant-numeric: tabular-nums; }
 .sp-memory-pair p { margin: 0; overflow-wrap: anywhere; }
+
+.sp-memory-sleep { display: grid; gap: .4rem; padding: .5rem 0; border-block: 1px solid hsl(var(--hairline)); }
+.sp-memory-sleep .sp-memory-key { margin: 0; gap: .25rem 1rem; }
+.sp-memory-sleep table { width: 100%; font-size: .8125rem; line-height: 1.5; }
+.sp-memory-sleep th { font-weight: 500; color: hsl(var(--muted-foreground)); }
+.sp-memory-sleep :is(td, th) { text-align: end; padding: .25rem 0 .25rem .35rem; }
+.sp-memory-sleep :is(td, th):first-child { text-align: start; padding-left: 0; }
+.sp-memory-sleep tbody tr:hover { background: hsl(var(--foreground) / .035); }
+.sp-memory-detail { container-type: inline-size; }
+.sp-memory-sleep .sp-memory-key > small:last-child { margin-left: 0; }
+@container (min-width: 45rem) {
+  .sp-memory-sleep { grid-template-columns: minmax(19rem, 25rem) minmax(21rem, 32rem); column-gap: 2rem; align-items: start; }
+  .sp-memory-sleep > :not(table) { grid-column: 1; }
+  .sp-memory-sleep table { grid-area: 1 / 2 / 4 / 3; }
+}
