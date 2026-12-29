@@ -3193,7 +3193,7 @@ app.MapGet("/gw/logs/summary", async (
         .Include("Provider")
         .Include("ProviderAttempts.ReachedProvider")
         .Include("ProviderAttempts.SpeechBillingResourceId");
-    // 物理计数分支只需要操作类型与 ProviderAttempts 的 Stage/ReachedProvider，绝不拖取完整上游响应体。
+    // 物理计数分支只需要操作类型与 ProviderAttempts 的 Stage/ReachedProvider/Model/Provider，绝不拖取完整上游响应体。
     var physicalProjection = Builders<BsonDocument>.Projection
         .Include("Operation")
         .Include("RequestType")
@@ -3201,9 +3201,13 @@ app.MapGet("/gw/logs/summary", async (
         .Include("Path")
         .Include("IsHealthProbe")
         .Include("Status")
+        .Include("Model")
+        .Include("ExchangeTransformerType")
         .Include("Provider")
         .Include("ProviderAttempts.Stage")
-        .Include("ProviderAttempts.ReachedProvider");
+        .Include("ProviderAttempts.ReachedProvider")
+        .Include("ProviderAttempts.Model")
+        .Include("ProviderAttempts.Provider");
     var docsTask = logs.Aggregate().Match(filter).AppendStage<BsonDocument>(LogTaskQuery.SummaryPreProjectStage).ForSummary().Project<BsonDocument>(projection).ToListAsync(http.RequestAborted);
     var physicalDocsTask = logs.Find(physicalFilter).Project(physicalProjection).ToListAsync(http.RequestAborted);
     await Task.WhenAll(docsTask, physicalDocsTask);

@@ -91,6 +91,110 @@ test('全站矢量等宽字体与成员/预算/审计三页 A3 升级契约', ()
 
   const auditsPage = read('src/pages/AuditsPage.tsx');
   assert.ok(auditsPage.includes('audits-scope-seg'), '操作审计页应支持配置变更与系统巡检分流');
+  assert.ok(auditsPage.includes('audits-desktop-filter'), '操作审计页桌面端也必须保留完整筛选入口，避免只能点击当前页已有值');
   assert.ok(auditsPage.includes('<AuditDetailDrawer'), '操作审计页应使用右侧 A3 详情抽屉替代行内原始 JSON');
   assert.ok(auditsPage.includes('lg-audit-cell-btn'), '操作审计页各字段应支持直接点击筛选');
+});
+
+test('评审修复回归守卫：移动端快捷新建参数、全耗尽/停用口袋、系统审计文案、多币种账单与金额列精简', async () => {
+  const tabbar = read('src/components/a3/MobileTabBar.tsx');
+  assert.ok(tabbar.includes('/platforms?open=create'), '移动端新建供应方必须使用 open=create 与 PlatformsPage 对齐');
+  assert.ok(!tabbar.includes('/platforms?open=add'), '不应残留无效的 open=add 查询参数');
+
+  const usagePage = read('src/pages/UsagePage.tsx');
+  assert.ok(usagePage.includes('secondaryBills'), '预算页供应商实付账单必须展示除主币种外的其余币种汇总');
+
+  const { createServer } = await import('vite');
+  const router = await import('react-router-dom');
+  globalThis.__mobileSpecRouter = { ...router.default, ...router };
+  const server = await createServer({
+    root: ROOT,
+    server: { middlewareMode: true },
+    appType: 'custom',
+    logLevel: 'silent',
+    optimizeDeps: { noDiscovery: true },
+    ssr: { noExternal: ['react-router-dom'] },
+    plugins: [{
+      name: 'mobile-spec-router',
+      enforce: 'pre',
+      resolveId(id) { if (id === 'react-router-dom') return '\0mobile-spec-router'; },
+      load(id) {
+        if (id === '\0mobile-spec-router') {
+          return Object.keys(globalThis.__mobileSpecRouter)
+            .filter((n) => n !== 'default')
+            .map((n) => `export const ${n}=globalThis.__mobileSpecRouter.${n};`)
+            .join('\n');
+        }
+      },
+    }],
+  });
+  try {
+    const logsHelpers = await server.ssrLoadModule('/src/lib/logsHelpers.ts');
+    const costCol = logsHelpers.GENERATIONS_COLUMNS.find((c) => c.key === 'cost');
+    assert.equal(costCol?.tipIcon, '?', '金额列表头必须挂 ? 帮助图标说明计价口径');
+    assert.ok(costCol?.tip && costCol.tip.includes('公开价估算'), '金额列表头提示应解释默认按公开价估算');
+    const logsView = read('src/components/LogsView.tsx');
+    assert.ok(logsView.includes('const showSubLabel = amount == null'), '已计价请求行不应每行重复输出公开价估算');
+
+    const subrail = await server.ssrLoadModule('/src/components/a3/ProviderPocketSubrail.tsx');
+    const activeSummary = subrail.resolvePrimaryPocketSummary([{
+      id: 'g1',
+      platformId: 'p1',
+      name: '默认组',
+      isDefault: true,
+      enabled: true,
+      allExhausted: false,
+      pockets: [
+        { slot: 1, label: '主卡', keyFingerprint: 'sk-1…aaaa', state: 'exhausted', isActiveCurrent: false, refillScheduleText: '每月 18 日' },
+        { slot: 2, label: '备用卡', keyFingerprint: 'sk-2…bbbb', state: 'ready', isActiveCurrent: true, refillScheduleText: '每月 8 日' },
+      ],
+    }]);
+    assert.equal(activeSummary?.activeSlot?.slot, 2, '1号耗尽2号顶班时应返回2号槽');
+
+    const exhaustedSummary = subrail.resolvePrimaryPocketSummary([{
+      id: 'g2',
+      platformId: 'p1',
+      name: '全耗尽组',
+      isDefault: true,
+      enabled: true,
+      allExhausted: true,
+      pockets: [
+        { slot: 1, label: '主卡', keyFingerprint: 'sk-1…aaaa', state: 'exhausted', isActiveCurrent: false, refillScheduleText: '每月 18 日' },
+        { slot: 2, label: '备用卡', keyFingerprint: 'sk-2…bbbb', state: 'exhausted', isActiveCurrent: false, refillScheduleText: '每月 8 日' },
+      ],
+    }]);
+    assert.equal(exhaustedSummary?.activeSlot, null, '全耗尽口袋组不得把失效槽标成当前在用');
+    assert.equal(exhaustedSummary?.allExhausted, true);
+
+    const disabledSummary = subrail.resolvePrimaryPocketSummary([{
+      id: 'g3',
+      platformId: 'p1',
+      name: '全停用组',
+      isDefault: true,
+      enabled: true,
+      allExhausted: false,
+      pockets: [
+        { slot: 1, label: '主卡', keyFingerprint: 'sk-1…aaaa', state: 'disabled', isActiveCurrent: true, refillScheduleText: '' },
+      ],
+    }]);
+    assert.equal(disabledSummary?.activeSlot, null, '全停用口袋组不得把停用槽标成当前在用');
+    assert.equal(disabledSummary?.allDisabled, true);
+
+    const drawer = await server.ssrLoadModule('/src/components/a3/AuditDetailDrawer.tsx');
+    assert.match(
+      drawer.summarizeAuditItem({ id: 'a1', action: 'map.preview-session-check', success: true, reason: 'active' }),
+      /MAP 单点会话状态/,
+    );
+    const upgradeSummary = drawer.summarizeAuditItem({
+      id: 'a2',
+      action: 'model-upgrade.check',
+      targetName: 'gpt-4o',
+      success: true,
+    });
+    assert.doesNotMatch(upgradeSummary, /单点会话/, '模型升级巡检不得误报为单点会话核对');
+    assert.match(upgradeSummary, /模型升级版本巡检/);
+  } finally {
+    await server.close();
+    delete globalThis.__mobileSpecRouter;
+  }
 });

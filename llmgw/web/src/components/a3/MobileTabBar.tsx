@@ -185,7 +185,7 @@ export function MobileTabBar({
       >
         <div className="lg-mbs-action-list">
           {canRoutes && canWriteConfig ? (
-            <button type="button" className="lg-mbs-action" onClick={() => go('/platforms?open=add')}>
+            <button type="button" className="lg-mbs-action" onClick={() => go('/platforms?open=create')}>
               <span className="lg-mbs-action-ic"><Server size={16} /></span>
               <span>
                 <strong>添加上游供应方</strong>

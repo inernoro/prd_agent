@@ -36,18 +36,21 @@ export function resolvePrimaryPocketSummary(groups: PocketGroupItem[]) {
   if (groups.length === 0) return null;
   const primary = groups.find((g) => g.isDefault) ?? groups[0];
   const pockets = primary.pockets ?? [];
+  const isUsable = (s: PocketSlotItem) => s.state !== 'exhausted' && s.state !== 'disabled';
   const activeSlot =
-    pockets.find((s) => s.isActiveCurrent)
-    ?? pockets.find((s) => s.state === 'active')
-    ?? pockets[0]
+    pockets.find((s) => s.isActiveCurrent && isUsable(s))
+    ?? pockets.find((s) => isUsable(s))
     ?? null;
   const exhaustedSlot = pockets.find((s) => s.state === 'exhausted') ?? null;
+  const allDisabled = pockets.length > 0 && pockets.every((s) => s.state === 'disabled');
+  const allExhausted = primary.allExhausted || (pockets.length > 0 && pockets.every((s) => s.state === 'exhausted'));
   return {
     primary,
     activeSlot,
     exhaustedSlot,
     totalPockets: pockets.length,
-    allExhausted: primary.allExhausted,
+    allExhausted,
+    allDisabled,
   };
 }
 
@@ -64,17 +67,29 @@ export function ProviderKeyCell({
 }) {
   const summary = resolvePrimaryPocketSummary(groups);
   if (summary) {
-    const { activeSlot, exhaustedSlot, totalPockets, allExhausted } = summary;
+    const { activeSlot, exhaustedSlot, totalPockets, allExhausted, allDisabled } = summary;
     const fpText = activeSlot?.keyFingerprint || keyFingerprint || '多口袋已配置';
     const refillCompact = exhaustedSlot ? compactRefillText(exhaustedSlot.refillScheduleText) : '';
     return (
       <div className="a3-vcell">
-        <span className="a3-key-inline">
-          <span className="a3-mono-main" data-a3="fingerprint">{fpText}</span>
-          {activeSlot ? <span className="a3-t3 a3-small">· {activeSlot.slot}号在用</span> : null}
-        </span>
+        {activeSlot ? (
+          <span className="a3-key-inline">
+            <span className="a3-mono-main" data-a3="fingerprint">{fpText}</span>
+            <span className="a3-t3 a3-small">· {activeSlot.slot}号在用</span>
+          </span>
+        ) : allExhausted ? (
+          <Tag tone="err">无可用口袋</Tag>
+        ) : allDisabled ? (
+          <Tag>全部停用</Tag>
+        ) : (
+          <Tag tone="warn">无在用口袋</Tag>
+        )}
         {allExhausted ? (
           <small className="a3-err">全部口袋耗尽 · 池已自动切他处</small>
+        ) : allDisabled ? (
+          <small>全部口袋已停用 · 当前无接力密钥</small>
+        ) : !activeSlot ? (
+          <small className="a3-warn">当前无可用口袋 · 请检查轮换组</small>
         ) : exhaustedSlot ? (
           <small className="a3-warn">
             {exhaustedSlot.slot}号耗尽{refillCompact ? ` · ${refillCompact} 自动充` : ''}

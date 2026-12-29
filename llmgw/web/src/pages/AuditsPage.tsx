@@ -39,6 +39,7 @@ export function AuditsPage() {
   const [refresh, setRefresh] = useState(0);
   const [selectedItem, setSelectedItem] = useState<OperationAuditItem | null>(null);
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
+  const [desktopFiltersOpen, setDesktopFiltersOpen] = useState(false);
 
   const activeFilters = useMemo(() => {
     const list: Array<{ key: string; label: string; valueText: string; clear: () => void }> = [];
@@ -144,11 +145,40 @@ export function AuditsPage() {
           <select aria-label="审计时间范围" value={sinceHours} onChange={(e) => { setPage(1); setSinceHours(e.target.value); }} style={selectStyle}>
             {SINCE_OPTIONS.map((x) => <option key={x.value || 'all'} value={x.value}>{x.label}</option>)}
           </select>
+          <button
+            type="button"
+            className={`lg-audits-desktop-filter-btn${desktopFiltersOpen || activeFilterCount > 0 ? ' is-active' : ''}`}
+            data-a3="audits-desktop-filter"
+            aria-expanded={desktopFiltersOpen}
+            onClick={() => setDesktopFiltersOpen((v) => !v)}
+          >
+            <SlidersHorizontal size={14} aria-hidden="true" />
+            <span>筛选</span>
+            {activeFilterCount > 0 ? <span className="lg-mobile-filter-badge">{activeFilterCount}</span> : null}
+          </button>
         </div>
         <span className="lg-audits-count">
           {data ? `共 ${data.total} 条` : error ? '读取失败' : '加载中'}
         </span>
       </div>
+
+      {desktopFiltersOpen ? (
+        <div className="lg-audits-desktop-panel" data-a3="audits-desktop-filter-panel">
+          <FilterSelect label="全部动作" value={action} options={data?.actions ?? []} format={auditActionLabel} onChange={(v) => { setPage(1); setAction(v); }} />
+          <FilterSelect label="全部对象" value={targetType} options={data?.targetTypes ?? []} format={auditTargetTypeLabel} onChange={(v) => { setPage(1); setTargetType(v); }} />
+          <FilterSelect label="全部操作者" value={actor} options={data?.actors ?? []} onChange={(v) => { setPage(1); setActor(v); }} />
+          <select aria-label="执行结果" value={success} onChange={(e) => { setPage(1); setSuccess(e.target.value); }} style={selectStyle}>
+            <option value="">全部结果</option>
+            <option value="true">成功</option>
+            <option value="false">失败</option>
+          </select>
+          {activeFilterCount > 0 ? (
+            <button type="button" className="a3-link a3-small" onClick={clearAllFilters}>
+              重置筛选
+            </button>
+          ) : null}
+        </div>
+      ) : null}
 
       {activeFilterCount > 0 ? (
         <div className="lg-audit-chips" data-a3="audits-active-chips">

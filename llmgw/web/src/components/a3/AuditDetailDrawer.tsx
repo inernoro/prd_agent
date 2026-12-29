@@ -114,9 +114,13 @@ export function summarizeAuditItem(item: OperationAuditItem): string {
   const actor = item.actorUsername || item.actorUserId || '系统';
   const action = auditActionLabel(item.action);
   const target = item.targetName || item.targetId || auditTargetTypeLabel(item.targetType);
-  if (isSystemAuditAction(item.action)) {
+  if (item.action === 'map.preview-session-check') {
     const outcome = item.reason === 'active' ? '会话有效' : item.reason ? `核验结果：${item.reason}` : '已完成核验';
     return `预览环境自动核对 MAP 单点会话状态（${outcome}），属系统例行巡检。`;
+  }
+  if (item.action === 'model-upgrade.check' || item.action === 'model-upgrade.discovery.response') {
+    const suffix = item.reason ? `（${item.reason}）` : '';
+    return `后台定时执行「${action}」（${target}），状态：${item.success ? '完成' : '未通过'}${suffix}，属系统例行巡检。`;
   }
   const suffix = item.reason ? `；备注：${item.reason}` : '';
   return `${actor} 对「${target}」执行了「${action}」，执行${item.success ? '成功' : '未通过'}${suffix}。`;

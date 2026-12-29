@@ -241,7 +241,12 @@ export function UsagePage() {
 
   const primaryCost = summary?.estimatedCosts?.find((c) => c.currency === 'USD') ?? summary?.estimatedCosts?.[0] ?? null;
   const secondaryCosts = (summary?.estimatedCosts ?? []).filter((c) => primaryCost && c.currency !== primaryCost.currency);
-  const primaryBill = reconciliation?.providerActualCosts?.[0] ?? null;
+  const primaryBill = reconciliation?.providerActualCosts?.find((c) => c.currency === 'USD')
+    ?? reconciliation?.providerActualCosts?.[0]
+    ?? null;
+  const secondaryBills = (reconciliation?.providerActualCosts ?? []).filter(
+    (c) => primaryBill && c.currency !== primaryBill.currency,
+  );
   const pendingPriceCount = summary ? Math.max(0, summary.unknownCostRequests - (summary.noUsageRequests ?? 0)) : null;
 
   return (
@@ -320,13 +325,15 @@ export function UsagePage() {
 
           <div className="lg-usage-kpi">
             <small>
-              供应商实付账单{importUncertain ? <span className="lg-usage-last-read">上次读取</span> : null}
+              供应商实付账单{primaryBill ? `（${primaryBill.currency}）` : ''}
+              {importUncertain ? <span className="lg-usage-last-read">上次读取</span> : null}
             </small>
             <strong className="a3-mono">
               {reconciliationLoading ? '正在读取' : reconciliationError || !reconciliation ? '未知' : primaryBill ? fmtCost(primaryBill.amount, primaryBill.currency) : reconciliation.totalRecords ? '未返回金额' : '尚无账单'}
             </strong>
             <div className="lg-usage-kpi-sub">
               可比较账单 {reconciliationStateValue(reconciliation, reconciliationLoading, reconciliationError, () => reconciledCount)}
+              {secondaryBills.map((item) => ` · 另有 ${item.currency} ${fmtCost(item.amount, item.currency)}`).join('')}
             </div>
           </div>
         </div>
