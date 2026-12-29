@@ -279,7 +279,7 @@ def render(
     plan,
     output,
     *,
-    auto_accelerate_idle: bool = True,
+    auto_accelerate_idle: bool = False,
     max_static: float = 0.85,
     accel_rate: float = 6.0,
     max_accel_span: float = 0.50,
@@ -515,7 +515,11 @@ def render(
             acceleratedIdleCount=total_accelerated_count,
             burnedAccelBadge=bool(coalesce_badge_windows(speed_segments)),
             speedSegments=speed_segments,
-            freezeDetector="freezedetect-fallback" if detector_degradations else "pixel-tblend",
+            freezeDetector=(
+                "disabled"
+                if not auto_accelerate_idle
+                else ("freezedetect-fallback" if detector_degradations else "pixel-tblend")
+            ),
             freezeDetectorDegraded=bool(detector_degradations),
             degradations=detector_degradations,
             crops=[run.get("crop") for run in plan["runs"]],
@@ -528,13 +532,18 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--plan", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--card-sec", type=float, default=None, help="可选：覆盖首尾卡片时长（2~10 秒，建议 3~4 秒减少开场干等）")
-    parser.add_argument("--no-accelerate-idle", action="store_true", help="关闭超 1 秒闲置等待自动快进（保留全片原速）")
+    parser.add_argument("--card-sec", type=float, default=None, help="可选：覆盖首尾卡片时长（2~10 秒，缺省保持 10 秒）")
+    parser.add_argument("--accelerate-idle", action="store_true", help="可选：开启超 1 秒闲置等待自动快进（默认关闭，维持全片原速稳定输出）")
+    parser.add_argument("--no-accelerate-idle", action="store_true", help="保持全片原速（默认已关闭闲置快进，保留本参数以兼容旧命令）")
     args = parser.parse_args()
     try:
         plan_obj = json.loads(args.plan.read_text(encoding="utf-8"))
         if args.card_sec is not None:
             plan_obj["cardSec"] = args.card_sec
-        render(plan_obj, args.output, auto_accelerate_idle=not args.no_accelerate_idle)
+        render(
+            plan_obj,
+            args.output,
+            auto_accelerate_idle=bool(args.accelerate_idle and not args.no_accelerate_idle),
+        )
     except (KeyError, TypeError, ValueError, OSError, subprocess.CalledProcessError) as exc:
         parser.error(str(exc))
