@@ -75,7 +75,7 @@ export function HealingDay({ data, rows, day, filtered, offline, onPick }: Props
           <p>发现 {number(day.grouped.size)} 个问题，合并 {number(day.total - day.grouped.size)} 次重复异常。
             完成诊断 {diagnosed.length} 个，核验恢复 {verified.length} 个。</p>
           <p>{followed.length} 个问题有后续成功记录。分支再次部署或请求成功，仍需核实原故障是否恢复。核验恢复仅计入有明确核验记录、且此后没有复发的问题。</p>
-          {past.length > 0 && <p>含 {past.length} 个有历史记录的问题。历史观察只供回看，不触发派单，也不计入 Agent 的诊断次数。</p>}
+          {past.length > 0 && <p>含 {past.length} 个有历史记录的问题。历史观察不计入只读诊断次数。隔离修复进度见问题详情。</p>}
           {coverage?.deploymentLimit && <p>启动时已有项目达到 {coverage.deploymentLimit} 次部署的留存上限。更早清理的记录无法补回，实际异常次数可能更高。</p>}
           {(data.truncated || day.partial) && <p>当前只统计看板中可确认的记录，实际次数可能更高。</p>}
         </section>

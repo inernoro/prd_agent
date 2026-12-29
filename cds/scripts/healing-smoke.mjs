@@ -223,8 +223,19 @@ try {
     assert.deepEqual(await page.locator('.pulse-metrics strong').allInnerTexts(), ['3', '2', '1']);
     await page.getByRole('button', { name: '查看 24 小时感知与成效' }).click();
     await page.locator('.pulse-review summary').filter({ hasText: '启动等待内存超时 · 2 个分支 · 3 次' }).waitFor();
+    // Exercise a proposal receipt entirely offline without changing the live sample or the verified totals.
+    await page.route('**/api/healing/issues/*', async route => {
+      const response = await route.fetch();
+      const issue = await response.json();
+      await route.fulfill({ response, json: { ...issue, investigation: {
+        stage: 'submitted', pr: { number: 123, sha: 'a'.repeat(40) },
+      } } });
+    }, { times: 1 });
     await page.locator('.pulse-review details button').first().click();
     await page.getByText('历史记录未进入实时诊断队列', { exact: true }).waitFor();
+    const link = page.getByRole('dialog').getByRole('link', { name: 'PR #123' });
+    assert.equal(await link.getAttribute('href'), 'https://github.com/inernoro/prd_agent/pull/123');
+    await page.getByRole('dialog').getByText(/线上恢复尚未核验/).waitFor();
     assert.equal(await page.locator('.heal-evidence li').count(), 2);
     await page.keyboard.press('Escape');
     await page.getByRole('dialog').waitFor({ state: 'hidden' });

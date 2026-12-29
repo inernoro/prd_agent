@@ -5,6 +5,8 @@ import { HealingService } from '../../src/services/healing.js';
 import { HealingQueue, LEASE_MS, type HealingSignal } from '../../src/services/healing-queue.js';
 import { MongoHealingStore } from '../../src/services/healing-store.js';
 import { localDiagnosticAgent } from '../../src/services/healing-agent.js';
+import { investigationDatabase, openInvestigations } from '../../src/services/healing-investigations.js';
+import type { HealingLiveIssue } from '../../src/shared/healing.js';
 import policy from '../lint/storage/policy.json';
 
 const uri = process.env.CDS_TEST_MONGO_URI;
@@ -35,6 +37,34 @@ describe.skipIf(!uri)('自愈中心 · 真实 MongoDB', () => {
     await Promise.all(services.splice(0).map(s => s.close()));
     await client.db(database).dropDatabase();
     await client.close();
+  });
+
+  it('隔离调查跨连接持久化，两个并发领取方只有一个能处理，回执可回读', async () => {
+    const producer = openInvestigations(uri!, database);
+    const a = openInvestigations(uri!, database), b = openInvestigations(uri!, database);
+    const row: HealingLiveIssue = {
+      id: 'historical', projectId: database, branchId: 'old', code: 'runtime.network.unconfirmed',
+      source: 'deployment', operation: '分支部署', state: 'watching', attempts: 0, count: 3,
+      firstSeenAt: clock, lastSeenAt: clock, activity: [], priority: 1, dayActivity: [[clock, 3]],
+    };
+    try {
+      await producer.observe([row], clock);
+      await producer.close();
+      const claimed = (await Promise.all([a.claim(database), b.claim(database)])).filter(Boolean);
+      expect(claimed).toHaveLength(1);
+      const lease = claimed[0]!;
+      expect(lease.work).toMatchObject({ occurrences: 3, deployments: 3, branches: 1 });
+      for (const step of ['reproduced', 'verifying', 'verified'] as const) expect(await lease.advance(step)).toBe(true);
+      const pr = { number: 101, sha: 'e'.repeat(40) };
+      expect(await lease.submit(pr)).toBe(true);
+      await b.observe([row], clock);
+      expect(await a.claim(database)).toBeUndefined();
+      expect(await b.status(row)).toEqual({ stage: 'submitted', pr });
+      expect((await open().service.list({})).matching).toBe(0);
+    } finally {
+      await Promise.all([producer.close(), a.close(), b.close()]);
+      await client.db(investigationDatabase(database)).dropDatabase();
+    }
   });
 
   it('完整 BSON 达到预算仍可写入，新增或替换超出一字节即拒绝且保留上一版', async () => {

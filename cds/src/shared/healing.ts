@@ -24,12 +24,47 @@ const deploymentReasons = new Map([
 ]);
 export const deploymentReason = (code: string) => deploymentReasons.get(code);
 
+export const stopRoute = '/branches/:id/stop';
+export const queryRoute = '/branches/:id/resources/:resourceId/data/mongo/command';
+/** Fixed instructions only. Neither request text nor a deployment log is a work order. */
+export const investigations = {
+  branch_stop_partial: {
+    title: '部分服务停止未确认',
+    finding: '本次停止已有部分结果，仍有服务或副本未确认。不能根据 503 判定整组都没停。',
+    nextStep: '按本次操作逐项核对回执和之后的部署。保留未确认状态，不重放停止请求。',
+  },
+  'runtime.network.unconfirmed': {
+    title: '旧服务主网络未确认',
+    finding: '旧服务的主网络无法唯一确定，CDS 保留了原入口。',
+    nextStep: '在隔离环境对照运行记录、容器归属和网络别名。归属不明时保留旧入口，禁止猜选网络。',
+  },
+  'cds.operation.busy': {
+    title: '任务执行繁忙',
+    finding: '执行请求因繁忙被拒绝。该信号不能证明数据库不可用或应用故障。',
+    nextStep: '对照同项目受影响的查询和部署，核对拒绝阶段。不要重放命令、调整资源策略或提高并发。',
+  },
+} as const;
+export type InvestigationCode = keyof typeof investigations;
+export type ReviewProgress = 'diagnosing' | 'reproduced' | 'verifying' | 'verified';
+export interface HealingProposal {
+  number: number;
+  sha: string;
+  proof?: { reproduction: string; fix: string; assertions: number };
+}
+export interface InvestigationStatus {
+  stage: ReviewProgress | 'queued' | 'submitted' | 'needs-human';
+  pr?: HealingProposal;
+}
+
 export interface HealingEvidence {
   at: number;
   requestId?: string;
   status?: number;
   runId?: string;
   commit?: string;
+  stop?: { confirmed: number; unconfirmed: number };
+  /** Aggregate from the separate investigation queue, never a copy of request details. */
+  scope?: { occurrences: number; branches: number; deployments: number };
 }
 
 export interface HealingDiagnosis {
@@ -38,6 +73,7 @@ export interface HealingDiagnosis {
   nextStep: string;
   /** A proposed area to investigate, never authorization to perform a change. */
   area: 'storage' | 'application' | 'infrastructure' | 'client' | 'unknown';
+  proposal?: HealingProposal;
 }
 
 export interface HealingAttempt {
@@ -50,6 +86,7 @@ export interface HealingAttempt {
   agent: string;
   observedCount: number;
   diagnosis?: HealingDiagnosis;
+  progress?: ReviewProgress;
 }
 
 export interface HealingIssueSummary {
@@ -78,6 +115,7 @@ export interface HealingIssueSummary {
 export const pastOnly = (issue: HealingIssueSummary) => !!issue.pastCount && issue.count === issue.pastCount;
 
 export interface HealingIssue extends HealingIssueSummary {
+  investigation?: InvestigationStatus;
   evidence: HealingEvidence[];
   history: HealingAttempt[];
 }
