@@ -1885,6 +1885,7 @@ describe('已发布的演示、评论和交付布局', () => {
       expect(await dialog.evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0);
       await button('返回同轮图证').click();
       expect(await dialog.locator('select').inputValue()).toBe('page/phone-light');
+      await dialog.locator('p').filter({ hasText: longName }).waitFor({ state: 'visible' });
       expect(await dialog.locator('select option:checked').innerText()).toMatch(/^手机浅色/);
       expect(await dialog.locator('p').filter({ hasText: longName }).isVisible()).toBe(true);
       expect(await dialog.evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0);
