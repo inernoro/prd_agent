@@ -18,6 +18,33 @@ function runWithError(message: string, detail?: Record<string, unknown>): Deploy
 }
 
 describe('classifyDeploymentFailure', () => {
+  const network = '旧服务网络关系无法确认，保持旧入口';
+  it.each(['deploy', 'deploy-profile'])('旧服务主网络不明时给出明确核对步骤，不能靠重试放行 %s', phase => {
+    const failure = classifyDeploymentFailure({ phase, message: network, run: runWithError('error TS2307') });
+    expect(failure).toMatchObject({ code: 'runtime.network.unconfirmed', owner: 'cds', retryable: false, phase });
+    expect(failure.suggestedAction).toMatch(/归属.*别名/);
+    expect(failure.evidenceRefs).toContain('container:b1:api');
+  });
+  it('旧部署只读纠正终态分类，保留事件和证据，忽略中途日志及带前缀的业务消息', () => {
+    const old = runWithError(network);
+    old.phase = 'deploy';
+    old.status = 'failed';
+    old.failure = { code: 'deploy.unknown', owner: 'unknown', retryable: true, summary: network,
+      serviceId: 'api', evidenceRefs: ['old-ref'] };
+    const before = structuredClone(old);
+    const result = deploymentRunForDisplay(old);
+    expect(result.failure).toMatchObject({ code: 'runtime.network.unconfirmed', retryable: false,
+      serviceId: 'api', evidenceRefs: ['old-ref'] });
+    expect(result.events).toEqual(before.events);
+    expect(old).toEqual(before);
+    for (const message of ['其他错误', 'app: ' + network, network + ' · more']) {
+      expect(classifyDeploymentFailure({ phase: 'deploy', run: old, message }).code).toBe('deploy.unknown');
+    }
+    expect(classifyDeploymentFailure({ phase: 'build', message: network }).code).toBe('deploy.unknown');
+    expect(deploymentRunForDisplay({ ...old, failure: { ...old.failure, code: 'build.compile.csharp' } }).failure?.code)
+      .toBe('build.compile.csharp');
+  });
+
   it.each([
     ['storage-bind-pin-required', 'config.storage.bind_pin_required'],
     ['storage-contract-required', 'config.storage.contract_required'],

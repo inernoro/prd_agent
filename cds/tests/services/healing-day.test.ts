@@ -54,6 +54,24 @@ afterEach(async () => {
 });
 
 describe('24 小时只读归集', () => {
+  it('旧网络失败在近一天、实时回调和跨分支统计中按同一原因读取，旧账本不变', async () => {
+    const runs = [deployment(1, 'a', 'deploy.unknown'), deployment(2, 'b', 'deploy.unknown'),
+      deployment(3, 'c', 'deploy.unknown', now - hour, 'other')];
+    for (const run of runs) {
+      run.phase = 'deploy';
+      run.failure!.summary = '旧服务网络关系无法确认，保持旧入口';
+    }
+    const item = deploymentSignal(runs[0], now - hour);
+    expect(item.code).toBe('runtime.network.unconfirmed');
+    const source = state(runs);
+    const service = open();
+    service.start(healingDayReader(source, tasks, null, now));
+    const data = await service.live();
+    expect(data.issues.map(i => issueTitle(i))).toEqual(Array(3).fill('旧服务主网络未确认'));
+    expect(relatedDeployments(source, item as unknown as HealingTask, now)).toEqual({ branches: 2, occurrences: 2 });
+    expect(runs.every(run => run.failure?.code === 'deploy.unknown')).toBe(true);
+  });
+
   it('历史停止失败只信本次操作的结构化计数，缺失、相互矛盾和其他 503 均不推测为部分完成', async () => {
     const rows = [5, 0, -1, undefined, 3].map((confirmed, i) => {
       const row = incident('7111baf' + i, 'failed', now - hour - i, i === 4 ? '/other' : '/branches/:id/stop');
