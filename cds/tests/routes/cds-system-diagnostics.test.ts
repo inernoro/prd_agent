@@ -288,6 +288,7 @@ describe('正式浏览器样本收据', () => {
     for (const name of ['增量快照 · 项目', '历史编码 · 项目环境变更', '历史编码 · 受限记录']) {
       expect(displayed).toContainEqual(expect.objectContaining({ name }));
     }
+    expect(res.body.r2).toMatchObject({ startedAt: expect.any(Number), rows: expect.any(Array) });
     expect(res.body.database).toMatchObject({ current: expect.any(Object), startup: expect.any(Object) });
     expect(res.body.libraryCheckpoints).toMatchObject({ restored: expect.any(Number), written: expect.any(Number) });
     expect(Object.values(res.body.libraryCheckpoints).every(Number.isSafeInteger)).toBe(true);
