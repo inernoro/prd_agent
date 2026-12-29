@@ -3,7 +3,16 @@ import { useEffect, useRef } from 'react';
 const LOAD_TIMEOUT = 1800;
 const STALL_TIMEOUT = 1950;
 const FADE_DURATION = 140;
+const TAIL_SAMPLE_MS = 300;
+const FRAME_SECONDS = 1 / 60;
 let prepared: HTMLVideoElement | undefined;
+
+function covers(ranges: TimeRanges, start: number, end: number) {
+  for (let i = 0; i < ranges.length; i++) {
+    if (ranges.start(i) <= start && ranges.end(i) >= end) return true;
+  }
+  return false;
+}
 
 function createVideo(src: string) {
   const video = document.createElement('video');
@@ -52,12 +61,16 @@ export function ArrivalVideo({ src }: { src: string }) {
     const video = prepared?.getAttribute('src') === src ? prepared : createVideo(src);
     if (prepared === video) prepared = undefined;
     let timer: number;
+    let firstFrame: number;
+    let tailTimer: number;
     let finished = false;
     let lastPosition = 0;
 
     const finish = () => {
       if (finished) return;
       finished = true;
+      window.cancelAnimationFrame(firstFrame);
+      window.clearTimeout(tailTimer);
       window.clearTimeout(timer);
       video.removeEventListener('playing', playing);
       video.removeEventListener('timeupdate', progress);
@@ -66,6 +79,7 @@ export function ArrivalVideo({ src }: { src: string }) {
       release(video);
     };
     const fade = () => {
+      window.clearTimeout(tailTimer);
       window.clearTimeout(timer);
       video.dataset.playback = 'leaving';
       timer = window.setTimeout(finish, FADE_DURATION);
@@ -78,11 +92,30 @@ export function ArrivalVideo({ src }: { src: string }) {
       window.clearTimeout(timer);
       timer = window.setTimeout(fade, STALL_TIMEOUT);
     };
+    // A buffered video can stop just short of EOS without emitting an error.
+    // Check the actual clock twice, only after the nominal end. Re-decode one
+    // frame at most once. Never advance the clock or manufacture an ended event.
+    const checkTail = (sample?: number) => {
+      if (document.hidden || video.paused || video.seeking || video.ended) return;
+      const position = video.currentTime;
+      if (sample === undefined || position > sample) {
+        tailTimer = window.setTimeout(() => checkTail(position), TAIL_SAMPLE_MS);
+        return;
+      }
+      if (position !== sample || position < FRAME_SECONDS || video.duration - position > TAIL_SAMPLE_MS / 1000) return;
+      const previous = position - FRAME_SECONDS;
+      if (!covers(video.buffered, previous, video.duration) || !covers(video.seekable, previous, position)) return;
+      console.warn('[gateway] 入场短片尾段已缓冲但播放停滞，重新解码上一帧');
+      video.currentTime = previous;
+    };
     const playing = () => {
       if (video.dataset.playback !== 'loading') return;
       video.dataset.playback = 'playing';
       window.clearTimeout(timer);
       timer = window.setTimeout(fade, STALL_TIMEOUT);
+      if (Number.isFinite(video.duration)) {
+        tailTimer = window.setTimeout(checkTail, (video.duration - video.currentTime) * 1000);
+      }
     };
     video.dataset.playback = 'loading';
     video.addEventListener('playing', playing);
@@ -91,7 +124,8 @@ export function ArrivalVideo({ src }: { src: string }) {
     video.addEventListener('error', finish);
     host.append(video);
     timer = window.setTimeout(finish, LOAD_TIMEOUT);
-    void video.play().catch(finish);
+    // Mount the workspace controls before starting the short native media clock.
+    firstFrame = window.requestAnimationFrame(() => { void video.play().catch(finish); });
 
     return finish;
   }, [src]);
