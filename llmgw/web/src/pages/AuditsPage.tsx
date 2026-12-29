@@ -1,9 +1,11 @@
 // GW 操作审计：只读展示 llm_gateway.llmgw_operation_audits，追溯控制台配置动作。
 import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
+import { SlidersHorizontal } from 'lucide-react';
 import { getOperationAudits } from '@/lib/api';
 import type { OperationAuditItem, OperationAuditsData } from '@/lib/types';
 import { Button, Chip, SectionLoader } from '@/components/ui';
+import { MobileBottomSheet } from '@/components/a3/MobileBottomSheet';
 import { fmtDate } from '@/lib/logsHelpers';
 import './AuditsPage.css';
 import { TABLE_CELL, TABLE_HEAD_CELL, TOOLBAR_CONTROL } from '@/lib/typography';
@@ -29,6 +31,8 @@ export function AuditsPage() {
   const [sinceHours, setSinceHours] = useState(() => searchParams.get('sinceHours') || '');
   const [refresh, setRefresh] = useState(0);
   const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
+  const activeFilterCount = [action, targetType, actor, success, sinceHours].filter(Boolean).length;
 
   useEffect(() => {
     let alive = true;
@@ -67,7 +71,7 @@ export function AuditsPage() {
           <details><summary>记录与隐私范围</summary><p>请求内容和提示词正文不会出现在这里；提示词策略只记录策略 id、版本和 hash，其他配置只展示排查所需的状态差异。</p></details>
         </div>
       </header>
-      <div style={{ flexShrink: 0, display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+      <div className="lg-audits-toolbar" style={{ flexShrink: 0, display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
         <input
           aria-label="搜索审计记录"
           value={search}
@@ -78,19 +82,70 @@ export function AuditsPage() {
           placeholder="搜索 action / target / actor"
           style={{ ...selectStyle, width: 260 }}
         />
-        <FilterSelect label="全部动作" value={action} options={data?.actions ?? []} onChange={(v) => { setPage(1); setAction(v); }} />
-        <FilterSelect label="全部对象" value={targetType} options={data?.targetTypes ?? []} onChange={(v) => { setPage(1); setTargetType(v); }} />
-        <FilterSelect label="全部操作者" value={actor} options={data?.actors ?? []} onChange={(v) => { setPage(1); setActor(v); }} />
-        <select aria-label="执行结果" value={success} onChange={(e) => { setPage(1); setSuccess(e.target.value); }} style={selectStyle}>
-          <option value="">全部结果</option>
-          <option value="true">成功</option>
-          <option value="false">失败</option>
-        </select>
-        <select aria-label="审计时间范围" value={sinceHours} onChange={(e) => { setPage(1); setSinceHours(e.target.value); }} style={selectStyle}>
-          {SINCE_OPTIONS.map((x) => <option key={x.value || 'all'} value={x.value}>{x.label}</option>)}
-        </select>
+        <button
+          type="button"
+          className="lg-mobile-filter-trigger"
+          data-a3="audits-mobile-filter"
+          onClick={() => setMobileFiltersOpen(true)}
+        >
+          <SlidersHorizontal size={15} aria-hidden="true" />
+          <span>筛选</span>
+          {activeFilterCount > 0 ? <span className="lg-mobile-filter-badge">{activeFilterCount}</span> : null}
+        </button>
+        <div className="lg-audits-desktop-filters" style={{ display: 'contents' }}>
+          <FilterSelect label="全部动作" value={action} options={data?.actions ?? []} onChange={(v) => { setPage(1); setAction(v); }} />
+          <FilterSelect label="全部对象" value={targetType} options={data?.targetTypes ?? []} onChange={(v) => { setPage(1); setTargetType(v); }} />
+          <FilterSelect label="全部操作者" value={actor} options={data?.actors ?? []} onChange={(v) => { setPage(1); setActor(v); }} />
+          <select aria-label="执行结果" value={success} onChange={(e) => { setPage(1); setSuccess(e.target.value); }} style={selectStyle}>
+            <option value="">全部结果</option>
+            <option value="true">成功</option>
+            <option value="false">失败</option>
+          </select>
+          <select aria-label="审计时间范围" value={sinceHours} onChange={(e) => { setPage(1); setSinceHours(e.target.value); }} style={selectStyle}>
+            {SINCE_OPTIONS.map((x) => <option key={x.value || 'all'} value={x.value}>{x.label}</option>)}
+          </select>
+        </div>
         <span style={{ marginLeft: 'auto', fontSize: 'var(--fs-caption)', color: 'var(--text-muted)' }}>{data ? `共 ${data.total} 条` : error ? '读取失败' : '加载中'}</span>
       </div>
+
+      <MobileBottomSheet
+        open={mobileFiltersOpen}
+        onClose={() => setMobileFiltersOpen(false)}
+        title="筛选操作审计"
+        testid="audits-filter-sheet"
+      >
+        <div style={{ display: 'grid', gap: 10 }}>
+          <FilterSelect label="全部动作" value={action} options={data?.actions ?? []} onChange={(v) => { setPage(1); setAction(v); }} />
+          <FilterSelect label="全部对象" value={targetType} options={data?.targetTypes ?? []} onChange={(v) => { setPage(1); setTargetType(v); }} />
+          <FilterSelect label="全部操作者" value={actor} options={data?.actors ?? []} onChange={(v) => { setPage(1); setActor(v); }} />
+          <select aria-label="手机端执行结果" value={success} onChange={(e) => { setPage(1); setSuccess(e.target.value); }} style={selectStyle}>
+            <option value="">全部结果</option>
+            <option value="true">成功</option>
+            <option value="false">失败</option>
+          </select>
+          <select aria-label="手机端审计时间范围" value={sinceHours} onChange={(e) => { setPage(1); setSinceHours(e.target.value); }} style={selectStyle}>
+            {SINCE_OPTIONS.map((x) => <option key={x.value || 'all'} value={x.value}>{x.label}</option>)}
+          </select>
+          <div style={{ display: 'flex', gap: 8, paddingTop: 4 }}>
+            {activeFilterCount > 0 ? (
+              <Button
+                variant="ghost"
+                onClick={() => {
+                  setPage(1);
+                  setAction('');
+                  setTargetType('');
+                  setActor('');
+                  setSuccess('');
+                  setSinceHours('');
+                }}
+              >
+                清除筛选
+              </Button>
+            ) : null}
+            <Button variant="primary" style={{ flex: 1 }} onClick={() => setMobileFiltersOpen(false)}>完成</Button>
+          </div>
+        </div>
+      </MobileBottomSheet>
 
       {error ? <div role="alert">{error} <Button variant="ghost" onClick={() => setRefresh(value => value + 1)}>重新读取</Button></div> : !data ? <SectionLoader text="正在加载操作审计…" /> : data.items.length === 0 ? <Empty text="暂无操作审计" /> : (
         <div style={{ flex: data.total > PAGE_SIZE ? 1 : '0 1 auto', minHeight: 0, overflow: 'auto', overscrollBehavior: 'contain', background: 'var(--bg-surface)', border: '1px solid var(--border-subtle)', borderRadius: 'var(--radius)' }}>

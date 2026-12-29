@@ -106,6 +106,7 @@ import {
   PocketGroupDrawerSection,
   PocketGroupSummaryBar,
 } from '@/components/a3/PocketGroupDrawer';
+import { MobileProvidersList } from '@/components/a3/MobileProvidersList';
 
 type PlatformSection = 'provider' | 'catalog' | 'imagegen';
 type ProviderFilter = 'all' | 'attn' | 'off';
@@ -712,10 +713,12 @@ export function PlatformsPage({ section = 'provider' }: { section?: PlatformSect
         }
         actions={
           <>
-            {canWrite ? <BarkHeaderLink summary={barkSummary} /> : null}
-            <button type="button" className="a3-btn is-ghost" data-a3="open-netdiag" onClick={() => q.set({ open: 'netdiag', tab: null, rt: null })}>
-              <Globe className="a3-ic-sm" />网络诊断
-            </button>
+            <span className="lg-mobile-hide-secondary" style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+              {canWrite ? <BarkHeaderLink summary={barkSummary} /> : null}
+              <button type="button" className="a3-btn is-ghost" data-a3="open-netdiag" onClick={() => q.set({ open: 'netdiag', tab: null, rt: null })}>
+                <Globe className="a3-ic-sm" />网络诊断
+              </button>
+            </span>
             {canWrite ? (
               <button type="button" className="a3-btn" data-a3="verify-all-keys" disabled={verifyingAll || mergedRows.length === 0} onClick={() => void handleVerifyAll()}>
                 {verifyingAll ? <Loader2 className="a3-ic-sm a3-kf-spin" /> : <Zap className="a3-ic-sm" />}
@@ -821,7 +824,8 @@ export function PlatformsPage({ section = 'provider' }: { section?: PlatformSect
           ) : null}
         </div>
       ) : (
-        <div className="a3-table-wrap">
+        <>
+        <div className="a3-table-wrap lg-desktop-only-table">
           <table className="a3-table is-tall">
             <colgroup>
               <col style={{ width: '22%' }} />
@@ -1012,6 +1016,19 @@ export function PlatformsPage({ section = 'provider' }: { section?: PlatformSect
             </tbody>
           </table>
         </div>
+
+        <MobileProvidersList
+          rows={filteredRows}
+          pocketGroups={pocketGroups}
+          canWrite={canWrite}
+          busyId={busyId}
+          onOpenDetail={(id) => q.set({ open: `pv-${id}`, tab: null, providerId: null, providerTab: null })}
+          onOpenPockets={(id, pgId) => q.set({ open: `pockets-${id}`, pg: pgId ?? null, tab: null, rt: null })}
+          onOpenTest={(id) => q.set({ open: `test-${id}`, tab: null, rt: null })}
+          onOpenReplace={(id) => q.set({ open: `replace-${id}`, tab: null, rt: null })}
+          onClaim={(platform) => void claimPlatform(platform)}
+        />
+        </>
       )}
 
       <div className="a3-help is-two">

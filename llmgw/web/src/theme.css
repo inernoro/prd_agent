@@ -6851,9 +6851,10 @@ a:focus-visible {
 }
 
 .lg-app-caller-mobile-card {
+  flex-shrink: 0;
   overflow: hidden;
   border: 1px solid var(--border-subtle);
-  border-radius: var(--radius);
+  border-radius: var(--radius-lg);
   background: var(--bg-surface);
 }
 

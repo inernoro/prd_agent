@@ -2015,7 +2015,7 @@ export function ServiceKeysPage() {
             </span>
           </div>
 
-          <div className="a3-table-wrap lg-collection-list" style={{ overflowX: 'auto', overflowY: 'visible' }}>
+          <div className="a3-table-wrap lg-collection-list lg-desktop-only-table" style={{ overflowX: 'auto', overflowY: 'visible' }}>
             {shownKeys.length === 0 ? (
               <div className="a3-notice is-neutral" style={{ margin: '8px 32px 16px' }}>
                 <span className="a3-grow">当前筛选条件下没有匹配的接入密钥。</span>
@@ -2226,6 +2226,63 @@ export function ServiceKeysPage() {
                   })}
                 </tbody>
               </table>
+            )}
+          </div>
+
+          <div className="lg-mobile-only-list" data-a3="keys-mobile-list">
+            {shownKeys.length === 0 ? (
+              <div className="a3-notice is-neutral" style={{ margin: 0 }}>
+                <span className="a3-grow">当前筛选条件下没有匹配的接入密钥。</span>
+                <button
+                  type="button"
+                  className="a3-link"
+                  onClick={() => {
+                    setSearch('');
+                    setStatusFilter('all');
+                    setEnvFilter('all');
+                    setTeamFilter('all');
+                    setSourceFilter('all');
+                  }}
+                >
+                  显示全部
+                </button>
+              </div>
+            ) : (
+              shownKeys.map((k) => {
+                const teamDisplay = resolveTeamDisplay(k, teams);
+                return (
+                  <article
+                    key={k.id}
+                    className="lg-mcard"
+                    data-a3="key-mobile-card"
+                    onClick={() => openDetailDrawer(k.id)}
+                  >
+                    <div className="lg-mcard-head">
+                      <div className="lg-mcard-title-col">
+                        <span className="lg-mcard-title">{k.name}</span>
+                        <span className="lg-mcard-sub a3-mono">
+                          {k.keyPrefix}
+                          {k.environment && k.environment !== 'unknown' ? ` · ${ENV_LABELS[k.environment] || k.environment}` : ''}
+                          {teamDisplay ? ` · ${teamDisplay}` : ''}
+                        </span>
+                      </div>
+                      <span className="lg-collection-key-status">{renderStatusCell(k)}</span>
+                    </div>
+                    <div className="lg-mcard-meta">
+                      <span>
+                        {k.appCallerCodes.length === 0
+                          ? '用途未限定'
+                          : k.appCallerCodes.length === 1
+                            ? k.appCallerCodes[0]
+                            : `${k.appCallerCodes.length} 个调用用途`}
+                      </span>
+                      <span className="a3-t3 a3-num">
+                        {k.lastUsedAt ? `最近使用 ${fmtWhen(k.lastUsedAt)}` : '从未使用'}
+                      </span>
+                    </div>
+                  </article>
+                );
+              })
             )}
           </div>
 

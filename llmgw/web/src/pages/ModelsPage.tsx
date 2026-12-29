@@ -721,7 +721,7 @@ export function ModelsPage() {
           <>
             <button
               type="button"
-              className="a3-btn is-ghost"
+              className="a3-btn is-ghost lg-mobile-hide-secondary"
               disabled={reloading}
               onClick={() => reloadAll()}
             >
@@ -850,7 +850,7 @@ export function ModelsPage() {
         ) : null}
       </div>
 
-      <div className="a3-table-wrap">
+      <div className="a3-table-wrap lg-desktop-only-table">
         <table className="a3-table">
           <colgroup>
             <col style={{ width: 56 }} />
@@ -1093,6 +1093,69 @@ export function ModelsPage() {
             ) : null}
           </tbody>
         </table>
+      </div>
+
+      <div className="lg-mobile-only-list" data-a3="models-mobile-list">
+        {visibleRows.length === 0 ? (
+          <div className="a3-notice is-neutral" style={{ margin: 0 }}>
+            <span className="a3-grow">
+              {counts.all === 0 && !hasActiveFilters ? '还没有登记任何上游模型。' : '没有符合条件的型号。'}
+            </span>
+            {hasActiveFilters ? (
+              <button type="button" className="a3-link" onClick={clearFilters}>清除筛选</button>
+            ) : null}
+          </div>
+        ) : (
+          groups.map((g) => {
+            const showAll = normalizedSearch.length > 0 || expandedAllGroups.has(g.key);
+            const hiddenCount = !showAll && g.visibleRows.length > GROUP_DEFAULT_LIMIT
+              ? g.visibleRows.length - GROUP_DEFAULT_LIMIT
+              : 0;
+            const displayedRows = hiddenCount > 0 ? g.visibleRows.slice(0, GROUP_DEFAULT_LIMIT) : g.visibleRows;
+            return (
+              <div key={`${g.key}-mobile`} style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, paddingTop: 4 }}>
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+                    <span className={`a3-pv is-${g.tone}`}>{g.letter}</span>
+                    <strong style={{ fontSize: 'var(--fs-body)' }}>{g.name}</strong>
+                  </span>
+                  <span className="a3-t3 a3-small a3-num">{g.visibleRows.length} 个型号</span>
+                </div>
+                {displayedRows.map((row) => {
+                  const m = row.model;
+                  return (
+                    <article
+                      key={`${m.id}-mobile`}
+                      className="lg-mcard"
+                      data-a3="model-mobile-card"
+                      onClick={() => openModel(m.id)}
+                    >
+                      <div className="lg-mcard-head">
+                        <div className="lg-mcard-title-col">
+                          <span className="lg-mcard-title a3-mono-main">{m.name && m.name !== m.modelName ? m.name : m.modelName}</span>
+                          <span className="lg-mcard-sub">
+                            {row.caps.length > 0 ? row.caps.slice(0, 3).map(capDisplayLabel).join(' · ') : '未标注能力'}
+                            {row.usage?.calls7d ? ` · 7天 ${fmtCalls(row.usage.calls7d)} 次` : ''}
+                          </span>
+                        </div>
+                        <StatusCell row={row} />
+                      </div>
+                      <div className="lg-mcard-meta" onClick={(e) => e.stopPropagation()}>
+                        <PriceCell row={row} canWrite={canWrite} onFill={() => openPricing(m.id)} />
+                        <KeyCell row={row} showFingerprint={showFingerprint} />
+                      </div>
+                    </article>
+                  );
+                })}
+                {hiddenCount > 0 ? (
+                  <button type="button" className="a3-btn is-sm" onClick={() => toggleGroupShowAll(g.key)}>
+                    显示其余 {hiddenCount} 个型号
+                  </button>
+                ) : null}
+              </div>
+            );
+          })
+        )}
       </div>
 
       {picked.size > 0 ? <div style={{ height: 84 }} aria-hidden="true" /> : null}

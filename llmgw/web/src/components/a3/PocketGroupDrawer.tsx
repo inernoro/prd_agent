@@ -576,7 +576,7 @@ export function PocketGroupDrawer({
             <p className="a3-hint" style={{ marginTop: 0, marginBottom: 10 }}>{meta.desc}</p>
 
             {savedSlot?.state === 'exhausted' ? (
-              <div className="a3-notice" style={{ margin: '0 0 10px' }}>
+              <div className="a3-notice pg-exhausted-notice" style={{ margin: '0 0 10px' }}>
                 <span className="a3-grow">
                   此口袋因上游返回余额/额度不足（{savedSlot.lastErrorCode || 'QUOTA_EXCEEDED'}）暂歇；
                   计划按「{savedSlot.refillScheduleText}」自动探测归位。
