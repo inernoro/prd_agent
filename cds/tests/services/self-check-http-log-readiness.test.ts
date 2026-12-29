@@ -171,3 +171,66 @@ it('巡检读取失败时保留未知，不退回全文读取，也不把断开�
   expect((await directHelperDoc(store, true)).checks['api.requests-30m']).toMatchObject({ status: 'warn', observedValue: null });
   expect(full).not.toHaveBeenCalled();
 });
+
+it('主控巡检在数据库端合计最近窗口，原始时长仍按原规则计算，恢复流另查六小时', async () => {
+  const store = new HttpLogStore({ uri: 'mongodb://unused' });
+  const durations = [3, 9, 0.2, NaN, Infinity, 17.75, 5, 6, 12, 46];
+  const aggregate = vi.fn((_pipeline: unknown[], _options: unknown) => ({
+    toArray: async () => [{ requests: 3700, serverErrors: 8, durations }],
+  }));
+  const cursor = { sort: vi.fn().mockReturnThis(), limit: vi.fn().mockReturnThis(), project: vi.fn().mockReturnThis(),
+    toArray: async () => [{ path: '/_cds/api/branches/stream?t=service' }, { path: '/_cds/api/branches/stream-other' }] };
+  const find = vi.fn((_filter: unknown) => cursor);
+  Object.assign(store, { collection: { aggregate, find } });
+  const now = Date.UTC(2026, 11, 23);
+  const since = now - 30 * 60_000;
+  const stats = await readHttpSelfCheckStats(store, true, since, now);
+  expect(stats).toEqual({ requests: 3700, serverErrors: 8, branchesP95Ms: 46, branchesRequests: 8, widgetStreamFailures: 1 });
+  expect(aggregate).toHaveBeenCalledTimes(1);
+  const [pipeline, options] = aggregate.mock.calls[0];
+  expect(pipeline.slice(0, 3)).toEqual([
+    { $match: { layer: 'master', ts: { $gte: new Date(since) } } },
+    { $sort: { ts: -1 } }, { $limit: 5000 },
+  ]);
+  expect(options).toMatchObject({ allowDiskUse: false, maxTimeMS: 1800 });
+  expect(JSON.stringify(pipeline)).toContain('$convert');
+  expect(JSON.stringify(pipeline)).toContain('$indexOfBytes');
+  expect(JSON.stringify(pipeline)).not.toMatch(/bodyPreview|requestId|headers|\$\$ROOT/);
+  expect(find).toHaveBeenCalledTimes(1);
+  expect(find.mock.calls[0][0]).toMatchObject({
+    layer: 'forwarder', status: { $gte: 500 }, ts: { $gte: new Date(now - 6 * 60 * 60_000) },
+  });
+  expect(cursor.limit).toHaveBeenCalledWith(5000);
+  expect(cursor.project).toHaveBeenCalledWith({ _id: 0, method: 1, path: 1, status: 1, durationMs: 1 });
+});
+
+it('聚合超时、缺字段、错误类型或计数越界时报告未知，不追加扫描也不假报健康', async () => {
+  const store = new HttpLogStore({ uri: 'mongodb://unused' });
+  const ok = { requests: 2, serverErrors: 0, durations: [21] };
+  const find = vi.fn(() => { throw Error('no additional query'); });
+  for (const reply of [
+    null, [{}], [ok, ok], [{ ...ok, requests: 5001 }], [{ ...ok, requests: 0 }], [{ ...ok, serverErrors: 3 }],
+    [{ ...ok, durations: [1,2,3] }], [{ ...ok, durations: ['2'] }], [{ ...ok, durations: undefined }],
+  ]) {
+    const aggregate = vi.fn(() => ({ toArray: async () => {
+      if (!reply) throw new Error('fixture: deadline');
+      return reply;
+    } }));
+    Object.assign(store, { collection: { aggregate, find } });
+    expect((await directHelperDoc(store, true)).checks['api.requests-30m']).toMatchObject({ status: 'warn', observedValue: null });
+    expect(aggregate).toHaveBeenCalledTimes(1);
+    expect(find).not.toHaveBeenCalled();
+  }
+});
+
+it('聚合确实返回空集时照常检查恢复流，不把空的摘要视为通信错误', async () => {
+  const store = new HttpLogStore({ uri: 'mongodb://unused' });
+  const cursor = { sort: vi.fn().mockReturnThis(), limit: vi.fn().mockReturnThis(), project: vi.fn().mockReturnThis(),
+    toArray: async () => [] };
+  const aggregate = vi.fn(() => ({ toArray: async () => [] }));
+  Object.assign(store, { collection: { aggregate, find: () => cursor } });
+  expect(await readHttpSelfCheckStats(store, true, 1)).toEqual({
+    requests: 0, serverErrors: 0, branchesP95Ms: null, branchesRequests: 0, widgetStreamFailures: 0,
+  });
+  expect(aggregate).toHaveBeenCalledTimes(1);
+});

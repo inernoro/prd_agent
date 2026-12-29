@@ -105,7 +105,10 @@ export interface HttpLogStoreOptions {
 
 type SelfCheckHttpRow = Pick<HttpLogRecord, 'method' | 'path' | 'status' | 'durationMs'>;
 
+type MasterWindow = { requests: number; serverErrors: number; durations: number[] };
+
 export interface HttpLogSink {
+  masterSelfCheckSummary?(since: Date, limit: number): Promise<MasterWindow | null>;
   record(record: Omit<HttpLogRecord, '_id' | 'ts'> & { ts?: Date | string }): void;
   beginActive?(record: Omit<ActiveHttpRequestRecord, 'id' | 'startedAt' | 'ageMs'> & { startedAt?: Date | string }): string;
   completeActive?(id: string): void;
@@ -838,6 +841,50 @@ export class HttpLogStore {
   async findRecent(filter: HttpRecentLogFilter = {}): Promise<HttpLogRecord[]> {
     const cursor = this.recentCursor(filter);
     return cursor ? mongoReadMeter.read('http-history', cursor) : [];
+  }
+
+  /** Count the same bounded recent window on Mongo. The only values needed
+   * outside the database are individual finite GET /api/branches durations.
+   * Do not round, bin or approximate the P95 tail. */
+  async masterSelfCheckSummary(since: Date, limit: number): Promise<MasterWindow | null> {
+    if (!this.collection) throw new Error('HTTP 日志库尚未连接，巡检暂时无法读取');
+    // Test adapters and legacy stores may only implement the projection read.
+    if (typeof this.collection.aggregate !== 'function') return null;
+    const count = Math.max(1, Math.min(Number.isFinite(limit) ? Math.trunc(limit) : 5000, 5000));
+    const status = { $convert: {
+      input: { $cond: [{ $eq: [{ $type: '$status' }, 'string'] }, { $trim: { input: '$status' } }, '$status'] },
+      to: 'double', onError: null, onNull: null,
+    } };
+    // $indexOfBytes rejects non-string values. Missing legacy paths must
+    // not drop the other rows from the request/error totals.
+    const path = { $cond: [{ $eq: [{ $type: '$path' }, 'string'] }, '$path', ''] };
+    const pipeline = [
+      { $match: { layer: 'master', ts: { $gte: since } } },
+      { $sort: { ts: -1 } },
+      { $limit: count },
+      { $group: {
+        _id: null,
+        requests: { $sum: 1 },
+        // Keep numeric comparison semantics for old string-valued status codes.
+        serverErrors: { $sum: { $cond: [{ $gte: [status, 500] }, 1, 0] } },
+        durations: { $push: { $cond: [{ $and: [
+          { $eq: ['$method', 'GET'] }, { $isNumber: '$durationMs' },
+          { $or: [{ $eq: ['$path', '/api/branches'] }, { $eq: [{ $indexOfBytes: [path, '/api/branches?'] }, 0] }] },
+        ] }, '$durationMs', '$$REMOVE'] } },
+      } },
+      { $project: { _id: 0, requests: 1, serverErrors: 1, durations: 1 } },
+    ];
+    const rows = await mongoReadMeter.read('http-self-check',
+      this.collection.aggregate<MasterWindow>(pipeline, { allowDiskUse: false, maxTimeMS: 1800 }));
+    if (rows.length === 0) return { requests: 0, serverErrors: 0, durations: [] };
+    const result = rows[0];
+    if (rows.length !== 1 || !Number.isInteger(result.requests) || result.requests < 1 ||
+        result.requests > count || !Number.isInteger(result.serverErrors) || result.serverErrors < 0 ||
+        result.serverErrors > result.requests || !Array.isArray(result.durations) || result.durations.length > result.requests ||
+        result.durations.some(value => typeof value !== 'number')) {
+      throw new Error('HTTP 巡检聚合结果不完整');
+    }
+    return result;
   }
 
   async findRecentForSelfCheck(filter: HttpRecentLogFilter): Promise<SelfCheckHttpRow[]> {
