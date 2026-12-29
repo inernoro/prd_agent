@@ -105,6 +105,7 @@ export function ArrivalVideo({ src }: { src: string }) {
       if (position !== sample || position < FRAME_SECONDS || video.duration - position > TAIL_SAMPLE_MS / 1000) return;
       const previous = position - FRAME_SECONDS;
       if (!covers(video.buffered, previous, video.duration) || !covers(video.seekable, previous, position)) return;
+      video.dataset.playbackRecovery = 'tail-resync';
       console.warn('[gateway] 入场短片尾段已缓冲但播放停滞，重新解码上一帧');
       video.currentTime = previous;
     };
@@ -117,6 +118,7 @@ export function ArrivalVideo({ src }: { src: string }) {
         tailTimer = window.setTimeout(checkTail, (video.duration - video.currentTime) * 1000);
       }
     };
+    video.dataset.playbackRecovery = 'none';
     video.dataset.playback = 'loading';
     video.addEventListener('playing', playing);
     video.addEventListener('timeupdate', progress);

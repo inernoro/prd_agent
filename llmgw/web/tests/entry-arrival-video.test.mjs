@@ -58,6 +58,7 @@ test('网关入场短片仅在已缓冲的片尾停滞时重新同步一次', as
       }
       const stalledAt = mode === 'stalled' ? 1.433 : mode === 'late-stall' ? 1.52 : 0;
       assert.deepEqual(seeks, stalledAt ? [stalledAt - 1 / 60] : [], mode);
+      assert.equal(video.dataset.playbackRecovery, stalledAt ? 'tail-resync' : 'none', mode);
       if (mode === 'unmounted' || mode === 'ended') {
         assert.equal(video.isConnected, false);
         continue;
