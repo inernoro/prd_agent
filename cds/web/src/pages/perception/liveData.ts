@@ -18,7 +18,7 @@ const clock = new Intl.DateTimeFormat('zh-CN', {
   minute: '2-digit',
   second: '2-digit',
 });
-const calendar = new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', month: 'numeric', day: 'numeric' });
+const calendar = new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', month: 'long', day: 'numeric' });
 export const dayOf = (at: number) => calendar.format(at);
 export const timeOf = (at?: number | null) => (at ? clock.format(at) : '—');
 export const seconds = (a: number, b: number) => (Math.max(0, a - b) / 1000).toFixed(1) + ' 秒';
@@ -217,7 +217,7 @@ export function guardState(s: Live) {
       }
     }
     if (s.focus?.lastQuotaAt) return '上次额度用尽 · 待核对';
-    if (s.focus?.probeEligible) return '等待真实创作请求';
+    if (s.focus?.probeEligible || (receipt && s.focus?.unavailable === 0)) return '等待真实创作请求';
     return s.focus?.unavailable ? '等待网关开放原线路' : '缺少原模型回执';
   }
   if (j.state === 'diagnosing') return '正在接入专项探针';

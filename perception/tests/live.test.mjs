@@ -548,7 +548,15 @@ test('a dedicated credential only reaches the pinned literary probe and never ap
     failures: 1,
     literaryChat: { ...bad, probeEligible: 1 },
     lastQuotaAt: iso(now - 86_400_000),
-    recovery: { phase: 'waiting', observedAt: iso(now), startedAt: null, completedAt: null, markers: 0, body: token },
+    recovery: {
+      phase: 'waiting',
+      observedAt: iso(now),
+      startedAt: null,
+      completedAt: null,
+      markers: 0,
+      modelCode: 'test/model-1.0',
+      body: token,
+    },
   };
   const get = (readerToken) =>
     mapReader(config, {
@@ -569,6 +577,11 @@ test('a dedicated credential only reaches the pinned literary probe and never ap
   const focus = await reader.focus();
   assert.equal(focus.lastQuotaAt, now - 86_400_000);
   assert.equal(focus.recovery.phase, 'waiting');
+  assert.equal(focus.recovery.modelCode, 'test/model-1.0');
+  assert.ok(!JSON.stringify(audit).includes('test/model-1.0'));
+  for (const modelCode of ['../value', 'a/b/c', 'file://server', 'user secret', 'x'.repeat(65), '', 123]) {
+    assert.throws(() => parseFocus({ ...source, recovery: { ...source.recovery, modelCode } }, revision, now));
+  }
   assert.equal(JSON.stringify([audit, focus]).includes(token), false);
   const publicRead = await get(undefined).focus();
   assert.equal(publicRead.recovery, undefined);

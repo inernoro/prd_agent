@@ -126,6 +126,7 @@ export function parseFocus(body, revision, now) {
     // 时间戳与故障都来自同一 MAP 进程。绝不转送上游原对象。
     const stamp = (v) => (v === null ? null : time(v, at, Infinity));
     const proof = {
+      ...(r.modelCode != null ? { modelCode: r.modelCode } : {}),
       phase: r.phase,
       observedAt: stamp(r.observedAt),
       startedAt: stamp(r.startedAt),

@@ -1,4 +1,4 @@
-// 感知进程与 CDS 的单向契约。只允许可验证的枚举、计数、时间和版本，不透传日志、地址和诊断文本。
+// 感知进程与 CDS 的单向契约。只允许可验证的枚举、计数、时间、版本和选择器中的公开编码，不透传日志、地址和诊断文本。
 export const observationKinds = [
   'version',
   'poll',
@@ -39,6 +39,7 @@ export type ObservationFault = (typeof observationFaults)[number];
 
 export const recoveryPhases = ['waiting', 'running', 'failed', 'fallback', 'delivered', 'confirmed'] as const;
 export interface RecoveryReceipt {
+  modelCode?: string;
   phase: (typeof recoveryPhases)[number];
   observedAt: number;
   startedAt: number | null;
@@ -140,7 +141,12 @@ const modelKeys = 'at total available unavailable probeEligible defaultAvailable
 export function isRecoveryReceipt(x: unknown, at: number): x is RecoveryReceipt {
   if (
     !record(x) ||
-    !fields(x, 'phase observedAt startedAt completedAt markers') ||
+    !(
+      fields(x, 'phase observedAt startedAt completedAt markers') ||
+      (fields(x, 'phase observedAt startedAt completedAt markers modelCode') &&
+        typeof x.modelCode === 'string' &&
+        /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}(?:\/[A-Za-z0-9][A-Za-z0-9_.-]{0,63})?$/.test(x.modelCode))
+    ) ||
     !oneOf(recoveryPhases, x.phase) ||
     !n(x.observedAt) ||
     !x.observedAt ||

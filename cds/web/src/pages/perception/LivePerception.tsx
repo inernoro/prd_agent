@@ -273,8 +273,8 @@ export function HealingReceipt({ issue }: { issue: string | null }) {
               ? 'MAP 收到一笔指定原模型的文学创作请求。'
               : quotaAt
                 ? '请管理员核对供应商额度。额度可用后，用原模型发起一次真实创作。'
-                : s.focus?.probeEligible
-                  ? '冷却已结束，等待下一笔指定原模型的创作请求。'
+                : s.focus?.probeEligible || (latest && s.focus?.unavailable === 0)
+                  ? '等待下一笔指定原模型的文学创作请求。'
                   : '等待网关开放原线路。',
           ],
           [
@@ -309,6 +309,11 @@ export function HealingReceipt({ issue }: { issue: string | null }) {
             </div>
             <div className="ps-source">MAP · 文学创作 / 自愈回执</div>
             <h1>{offline ? '处置证据待更新' : guardState(s)}</h1>
+            {latest?.modelCode && (
+              <p>
+                原模型 <code className="ps-modelCode">{latest.modelCode}</code>
+              </p>
+            )}
             <p>
               {titleFor(feed).title}。
               {quotaAt

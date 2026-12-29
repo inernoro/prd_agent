@@ -164,6 +164,7 @@ export function acceptFocus(state, row) {
   else if (
     !issue.firstGoodAt ||
     last?.phase !== 'confirmed' ||
+    proof.modelCode !== last.modelCode ||
     proof.startedAt !== last.startedAt ||
     proof.observedAt !== last.observedAt ||
     proof.completedAt !== last.completedAt ||

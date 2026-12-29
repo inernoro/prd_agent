@@ -123,7 +123,7 @@ export function liveMeters(
       height = rh * 0.69;
     label(pad(n + 1), x, yy + rh * 0.135, fs * 0.85, mute, 550, 'left', true);
     label(heading[n], x + fs * 1.68, yy + rh * 0.135, fs, ink, 690);
-    const tint = quiet ? mute : n === 4 ? text[1] : n === 5 && j ? text[3] : tone;
+    const tint = quiet ? mute : n === 4 ? text[1] : n === 5 && j ? text[j.verifiedAt ? 3 : 4] : tone;
     label(legends[n], x + inner - 2, yy + rh * 0.135, fs * 0.91, tint, 610, 'right', true, 1, inner * 0.48);
     if (n === 0) {
       const step = height / 5;

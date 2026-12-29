@@ -1,6 +1,6 @@
 import type { ObservationKind } from '../../../../src/shared/perception';
 import { wires, type FieldPoint } from './geometry';
-import { describe, guardState, intervalLabel, timeOf, type Feed, type Live } from './liveData';
+import { dayOf, describe, guardState, intervalLabel, timeOf, type Feed, type Live } from './liveData';
 
 export const nodes = ['poll', 'ready', 'traffic', 'catalog', 'risk', 'queue', 'focus', 'customer'] as const;
 export type PointName = (typeof nodes)[number];
@@ -60,7 +60,10 @@ export function describeNodes(s: Live, inactive: boolean): Layout {
         ? 'dim'
         : i?.closedAt
           ? 'teal'
-          : j.state === 'needs-human' || f?.recovery?.phase === 'failed' || f?.recovery?.phase === 'fallback'
+          : f?.lastQuotaAt ||
+              j.state === 'needs-human' ||
+              f?.recovery?.phase === 'failed' ||
+              f?.recovery?.phase === 'fallback'
             ? 'ember'
             : 'violet',
       '自愈中心',
@@ -170,7 +173,12 @@ function readings(s: Live): FieldReading[][] {
       focus('chat.available', f ? '可用 ' + items(f.available) : null),
       focus('chat.unavailable', f ? '不可用 ' + items(f.unavailable) : null),
       focus('probe.eligible', f ? '可复测 ' + items(f.probeEligible) : null),
-      focus('chat.default', f?.defaultAvailable == null ? null : f.defaultAvailable ? '默认项可用' : '默认项不可用'),
+      f?.lastQuotaAt
+        ? source('focus', f.lastQuotaAt)('quota.last', dayOf(f.lastQuotaAt) + '额度用尽')
+        : focus(
+            'chat.default',
+            f?.defaultAvailable == null ? null : f.defaultAvailable ? '默认项可用' : '默认项不可用',
+          ),
       source('focus', j?.verifiedAt)('probe.verified', j?.verifiedAt ? '原线路已恢复' : null),
     ],
     [

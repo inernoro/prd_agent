@@ -100,6 +100,9 @@ describe('实时感知的判据', () => {
     expect(titleFor(f).sub).toContain('曾因额度用尽被拒');
     expect(label({ id: 1, at, kind: 'quota', value: rejected, extra: null })).toContain('曾因额度用尽被拒');
     expect(describeNodes(s, false).focus.hint).toContain('管理员');
+    const clue = liveScene(f).ports[3].find((p) => p.key === 'quota.last');
+    expect(clue?.on).toBe(true);
+    expect(describeNodes(s, false).queue.tone).toBe('ember');
     expect(s.ticket!.verifiedAt).toBeNull();
   });
   it('原线路真实交付后两次复查才可解除预警，接手、替代和目录健康都不算自愈', () => {

@@ -90,6 +90,7 @@
 .ps-receiptTools { margin-bottom:1.75rem; }
 .ps-source,.ps-receiptFoot { color:hsl(var(--muted-foreground)); font-size:.875rem; }
 .ps-receipt h1 { margin-top:.5rem; }
+.ps-receipt .ps-modelCode { color:hsl(var(--foreground)); font-weight:600; overflow-wrap:anywhere; }
 .ps-receipt ol { margin:1.5rem 0; display:grid; gap:1.5rem; background:hsl(var(--surface-raised)); border-radius:.875rem; padding:1.5rem; }
 .ps-receipt li { display:grid; grid-template-columns:1.5rem auto 1fr; align-items:start; gap:1rem; }
 .ps-receipt li time { color:hsl(var(--muted-foreground)); padding-top:.125rem; font-size:.875rem; }
