@@ -4,6 +4,20 @@ on:
   # 选定目标环境和 perf_ref 后显式运行性能对比。
   workflow_dispatch:
     inputs:
+      access_target:
+        type: choice
+        options: [preview]
+        default: preview
+      access_commit:
+        description: '本次验收的 MAP 完整前端版本号'
+        type: string
+        required: false
+        default: ''
+      access_entry:
+        type: string
+        required: false
+        default: ''
+        description: '从已核对部署记录的 CDS 页面抄取入口文件指纹'
       smoke_host:
         description: '冒烟测试目标 URL；留空则跳过 smoke'
         required: false
@@ -301,3 +315,40 @@ jobs:
           name: dsn-1400e277-v6-preview-evidence
           path: ${{ runner.temp }}/dsn-1400e277-evidence/
           retention-days: 14
+
+  mobile-access:
+    strategy:
+      fail-fast: false
+      matrix:
+        theme: [chromium]
+    if: github.event_name == 'workflow_dispatch' && inputs.access_commit != '' && github.ref == 'refs/heads/codex/mobile-report-works-access-evidence'
+    permissions:
+      contents: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    env:
+      MAP_THEME: ${{ matrix.theme }}
+      ACCESS_TARGET: ${{ inputs.access_target }}
+      ACCESS_ENTRY: ${{ inputs.access_entry }}
+      ACCESS_COMMIT: ${{ inputs.access_commit }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Prepare mobile browsers in CI
+        run: |
+          pnpm -C e2e install --frozen-lockfile --ignore-scripts
+          pnpm -C e2e exec playwright install --only-shell chromium
+          sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=18 install -y fonts-noto-cjk
+      - name: Exercise the CDS homepage with the existing preview account
+        if: inputs.access_target != 'production'
+        env:
+          E2E_USER: ${{ secrets.E2E_USER }}
+          E2E_PASSWORD: ${{ secrets.E2E_PASSWORD }}
+        run: node e2e/mobile-access.mjs
