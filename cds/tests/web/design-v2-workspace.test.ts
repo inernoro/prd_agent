@@ -1850,6 +1850,7 @@ describe('已发布的演示、评论和交付布局', () => {
     const latest: DesignRun = { ...run, id: 'RUN-102', commit: second.sourceCommit, visual: {
       'page/desktop-light': { imageId: 'desk', checks: {}, by: author.id, at },
       'page/phone-light': { imageId: 'phone', checks: {}, by: author.id, at },
+      'short/phone-light': { imageId: 'short', checks: {}, by: author.id, at },
     } };
     const review = { id: 'review', topic: 't', goal: 'g', milestone: 'm', round: run.id, version: 2,
       kind: '复验' as const, author, at, matched: false, refs: [run.id], parents: [], commit: run.commit, lead: '首次复验不符' };
@@ -1858,7 +1859,7 @@ describe('已发布的演示、评论和交付布局', () => {
       (body, i) => ({ author: reporter, body, at: '2026-11-21T00:0' + i + ':00.000Z' })) }];
     const longName = '长标题保留主题'.repeat(12);
     const draft = { ...historyDraft, versions: historyDraft.versions.map(v => ({ ...v,
-      screens: [...v.screens, historyScreen('page', longName)] })), runs: [run, latest], feedback, recordTopics: [
+      screens: [...v.screens, historyScreen('page', longName), historyScreen('short', '原话')] })), runs: [run, latest], feedback, recordTopics: [
       { start: review, latest: review, review, facts: [review], count: 1, next: [] },
     ] };
     const input = { ...historyWorkspace, designs: [draft] };
@@ -1888,6 +1889,9 @@ describe('已发布的演示、评论和交付布局', () => {
       expect(await dialog.locator('p').filter({ hasText: longName }).isVisible()).toBe(true);
       expect(await dialog.evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0);
       expect(await button('查看讨论原话').evaluate(el => el === document.activeElement)).toBe(true);
+      await dialog.locator('select').selectOption('short/phone-light');
+      expect(await dialog.locator('select option:checked').innerText()).toBe('原话 · 手机浅色');
+      expect(await dialog.locator('p[aria-live]').count()).toBe(0);
       await button('查看其他轮次').click();
       await dialog.locator('.rt-run').filter({ hasText: run.id }).click();
       await button('查看复验原话').click();

@@ -524,8 +524,8 @@ export class AcceptanceTaskService {
           && item.wayId === 'human' ? ownResult(source.results, item.caseId) : undefined;
         const reviewed = prior?.status === 'pass' && prior.judgedBy && prior.judgedBy !== prior.submittedBy && prior.judgedAt ? prior : undefined;
         const comparisonReview = answer.comparisonReview;
-        const reviewable = comparisonReview?.capturedBy && item.assertions.length === 1 && (comparisonReview.kind === 'visual'
-          ? item.wayId === 'visual' && item.assertions[0].type === 'number' && answer.evidence.length === 2
+        const reviewable = comparisonReview?.capturedBy && item.assertions.length === 1 && (item.wayId === 'visual'
+          ? item.assertions[0].type === 'number' && answer.evidence.length === 2
             && answer.evidence.every(evidence => evidence.kind === 'image' && evidence.assertionId === item.assertions[0].id
               && evidence.url?.startsWith(designQuestionArtifactPrefix(task.projectId)))
           : item.wayId === 'compare' && item.assertions[0].type === 'image'

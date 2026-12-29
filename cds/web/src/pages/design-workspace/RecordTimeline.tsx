@@ -154,6 +154,40 @@ function CoeditDetail({ note, project, open }: { note: CoeditNote; project: stri
   </div>;
 }
 
+function ShotPicker({ value, change, labels }: {
+  value: string; change: (key: string) => void; labels: { key: string; name: string; theme: string }[];
+}) {
+  const select = useRef<HTMLSelectElement>(null);
+  const [clipped, setClipped] = useState(false);
+  const selected = labels.find(option => option.key === value)!;
+  const text = selected.name + ' · ' + selected.theme;
+  useLayoutEffect(() => {
+    const field = select.current!;
+    const context = document.createElement('canvas').getContext('2d');
+    if (!context) return;
+    const measure = () => {
+      const style = getComputedStyle(field);
+      context.font = style.fontWeight + ' ' + style.fontSize + ' ' + style.fontFamily;
+      const padding = parseFloat(style.paddingLeft) + parseFloat(style.paddingRight);
+      // 原生选择框的箭头占用约一个字宽，scrollWidth 不包含截断的选项。
+      setClipped(context.measureText(text).width + padding + parseFloat(style.fontSize) * 1.5 > field.clientWidth);
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(field);
+    document.fonts.addEventListener('loadingdone', measure);
+    return () => { observer.disconnect(); document.fonts.removeEventListener('loadingdone', measure); };
+  }, [text]);
+  return <>
+    <select ref={select} aria-label="画面和主题" value={value} onChange={e => change(e.target.value)}>
+      {labels.map(({ key, name, theme }) => <option key={key} value={key}>
+        {clipped ? theme + ' · ' + name : name + ' · ' + theme}
+      </option>)}
+    </select>
+    {clipped && <p aria-live="polite">{selected.name}</p>}
+  </>;
+}
+
 function TopicLines({ lines, render }: { lines: Line[]; render: (line: Line) => ReactNode }) {
   const [page, setPage] = useState(0);
   const size = 10;
@@ -516,7 +550,7 @@ export function RecordTimeline({ renderHeader, entry, version, requirement, onVi
   const reviewNote = previousRule && source(previousRule).cited;
   const label = (key: string) => {
     const [id, slot] = key.split('/');
-    return (slotNames[slot] ?? slot) + ' · ' + (proofVersion.screens.find(screen => screen.id === id)?.name ?? id);
+    return { key, name: proofVersion.screens.find(screen => screen.id === id)?.name ?? id, theme: slotNames[slot] ?? slot };
   };
   const tools = <>
     <button data-search aria-label="搜索原话" title="搜索原话" onClick={() => setPanel('搜索原话')}><Search /></button>
@@ -765,9 +799,7 @@ export function RecordTimeline({ renderHeader, entry, version, requirement, onVi
         <button className="rt-run" key={row.id} onClick={() => openRun(row, 'CDS 判定依据')}>{date(row.createdAt)}
           <small>{row.id} · {row.commit.slice(0, 10)}</small><b>{roundFacts(version, row).result} · {row.signed ? '已签收' : '未签收'}</b></button>)}</>}
       {panel === '同轮图证' && <><p>{run ? 'V' + run.version + ' · ' + run.id + ' · 构建 ' + run.commit : '本版还没有验收运行。'}</p>
-        {pair ? <><select aria-label="画面和主题" value={pair[0]} onChange={e => setProofKey(e.target.value)}>
-          {shots.map(([key]) => <option key={key} value={key}>{label(key)}</option>)}</select>
-          {label(pair[0]).length > 18 && <p aria-live="polite">{label(pair[0])}</p>}
+        {pair ? <><ShotPicker value={pair[0]} change={setProofKey} labels={shots.map(([key]) => label(key))} />
           <h3>{selectedReview ? selectedReview.matched ? '这组图证复验一致' : '这组图证重拍不符' : '这组图证还没有复验结论'}</h3>
           {selectedReview?.matched === false && <div className="rt-warning">下方是同一轮的参考图和页面实拍，缺少独立复验时的重拍图。仅凭这两张图无法判断重拍时哪一处发生了变化。</div>}
           <p>{pair[1].dataset && '数据集 ' + pair[1].dataset}</p>

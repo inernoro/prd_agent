@@ -953,7 +953,7 @@ describe('V37 锁题后的程序取证', () => {
     const itemId = prefix + 'V-03';
     const results = read().results;
     expect(results[itemId]).toMatchObject({ status: 'judging', submittedBy: 'cds:program', actual,
-      comparisonReview: { kind: 'visual', capturedBy: implementer.id },
+      comparisonReview: { capturedBy: implementer.id },
       evidence: [expect.objectContaining({ kind: 'image', commit }), expect.objectContaining({ kind: 'image', commit })] });
     expect(results[prefix + 'V-05'].status).toBe('fail');
     for (const id of ['V-04', 'V-06', 'V-09']) expect(results[prefix + id]?.status ?? 'not-run').toBe('not-run');

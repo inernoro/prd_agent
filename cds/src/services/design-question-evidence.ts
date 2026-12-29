@@ -131,7 +131,7 @@ export function designProgramAnswer(version: DesignVersion, run: DesignRun, task
         || !path || row.measured?.path !== path || row.measured.width !== width || row.measured.height !== height
         || row.measured.theme !== visualSlotTheme(slot) || item.slot !== slot
         || item.caseId !== 'visual/' + designVisualKey(screen.id, slot) + '/' + checkId) return;
-      comparisonReview = { kind: 'visual', capturedBy: source.by };
+      comparisonReview = { capturedBy: source.by };
       assertions = [{ id: 'observed', actual: partial.evidence }];
       sceneEvidence.push({ kind: 'image', assertionId: 'observed', caption: '同轮设计图。请核实剩余条件并写明依据。',
         url: designQuestionArtifactPrefix(task.projectId) + encodeURIComponent(row.referenceImageId), commit: run.commit });
