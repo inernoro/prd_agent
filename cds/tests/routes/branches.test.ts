@@ -2055,6 +2055,66 @@ describe('Branch Routes', () => {
       expect(await read()).toEqual(first);
     });
 
+    it('归档行按需精简，筛选与数据库目录不缺项，原卡片、详情和快照相互隔离', async () => {
+      seedProject('proj-a', 'a');
+      seedProfiles('proj-a');
+      seedRunningBranch('active', 'proj-a', 'main', ['web']);
+      seedRunningBranch('old', 'proj-a', 'archive', ['web']);
+      const archived = stateService.getBranch('old')!;
+      archived.archive = { archivedAt: '2026-01-02T10:00:00Z', retireAt: '2099-01-01T00:00:00Z', reason: 'manual', actor: 'user' };
+      archived.status = 'idle';
+      archived.tags = ['red'];
+      archived.isFavorite = true;
+      archived.githubPrNumber = 781;
+      archived.retirementNeedsDeploy = true;
+      archived.extraProfiles = [{ id: 'test-notify', projectId: 'proj-a', name: '旧服务', dockerImage: 'redis', workDir: '.', containerPort: 6379, pathPrefixes: [] }];
+      archived.retiredExtraCount = 1;
+      archived.retiredExtraDigest = retirementDigest(['test-notify']);
+      archived.retirementSnapshotDigest = 'a'.repeat(64);
+      archived.services.web.status = 'stopped';
+      archived.services.web.containerId = 'c'.repeat(64);
+      stateService.addInfraService({ id: 'mongo', projectId: 'proj-a', name: 'DB', dockerImage: 'mongo:8', containerName: 'mongo-a',
+        hostPort: 13570, containerPort: 27017, status: 'running', env: { EXAMPLE: 'ARCHIVE_CONFIG' }, volumes: [], createdAt: new Date().toISOString() });
+      const base = '/api/branches?project=proj-a&live=false&view=cards';
+      const read = (suffix: string, headers = {}) => request(server, 'GET', base + suffix, undefined, headers);
+      const query = '&archives=rows';
+      const [compact, cards] = await Promise.all([read(query), read('')]);
+      const rows = (response: typeof cards) => (response.body as any).branches;
+      const snapshot = compact.headers['x-cds-cards-snapshot'];
+      expect(snapshot).toMatch(/^[a-f0-9]{64}$/);
+      const conditional = { 'X-CDS-If-Cards-Snapshot': String(snapshot) };
+      expect(rows(compact).map((b: any) => b.id)).toEqual(['old', 'active']);
+      expect(rows(compact)[1]).toEqual(rows(cards)[1]);
+      const row = rows(compact)[0];
+      expect(row).toMatchObject({ archive: archived.archive, id: 'old', branch: 'archive', projectId: 'proj-a', tags: ['red'],
+        githubPrNumber: 781, isFavorite: true, retirementNeedsDeploy: true, retirementSnapshotPreserved: true, retiredExtraProfileIds: ['test-notify'],
+        services: { web: { status: 'stopped', profileId: 'web', hostPort: 18100, containerName: 'web-container' } } });
+      expect(row.resources).toEqual(rows(cards)[0].resources.filter((r: any) => r.source === 'infra'));
+      expect(row.resources).toEqual([expect.objectContaining({ id: 'infra:mongo', kind: 'database' })]);
+      expect(row.services.web).not.toHaveProperty('containerId');
+      expect(row).not.toHaveProperty('worktreePath');
+      expect(JSON.stringify(compact.body)).not.toContain('ARCHIVE_CONFIG');
+      expect((await read(query, conditional)).body).toEqual({ unchanged: true, cardsSnapshot: snapshot });
+      expect((await read('', conditional)).body).toEqual(cards.body);
+      expect(rows(cards)[0].services.web.containerId).toBe('c'.repeat(64));
+      expect(rows(await read(query + '&branch=old'))[0]).toEqual(rows(cards)[0]);
+      const scoped = await read(query, { 'X-Test-Key': 'A', ...conditional });
+      expect(scoped.headers['x-cds-cards-snapshot']).toBeUndefined();
+      expect((scoped.body as any).capacity).toBeUndefined();
+      expect(rows(scoped)[0].services.web).not.toHaveProperty('containerId');
+      expect((await read(query, { 'X-Test-Key': 'B' })).status).toBe(403);
+      const widget = await read(query, { 'X-Test-Resolved-Source': 'proj-a', ...conditional });
+      expect(widget.headers['x-cds-cards-snapshot']).toBeUndefined();
+      expect(rows(widget)[0]).toEqual(row);
+      expect(stateService.getBranch('old')!.services.web.containerId).toBe('c'.repeat(64));
+
+      archived.services.web.status = 'running';
+      const changed = await read(query + '&fresh=1', conditional);
+      expect(rows(changed)[0].services.web.containerId).toBe('c'.repeat(64));
+      expect(rows(changed)[0].resources.some((r: any) => r.source === 'app')).toBe(true);
+      expect(changed.headers['x-cds-cards-snapshot']).toBeUndefined();
+    });
+
     it('卡片和完整分支并发读取时共用计算，详情仍有原始资源，项目密钥仍受限', async () => {
       seedProject('proj-a', 'a');
       seedProfiles('proj-a');

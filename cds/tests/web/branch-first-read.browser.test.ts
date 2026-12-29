@@ -81,10 +81,10 @@ it.each(['持续失败后手动重试', '单次文本 503 后自动恢复'] as c
       await expect.poll(() => events.some(e => e.kind === 'page' && e.from === 'navigation' && e.phase === 'ready'
         && e.resources?.some(r => r.resource === 'branches' && r.httpStatus === 503))).toBe(true);
       expect(events.some(e => e.kind === 'page' && e.phase === 'error')).toBe(false);
-      const initial = '?project=demo&view=cards&live=false&fresh=0';
+      const initial = '?project=demo&view=cards&live=false&fresh=0&archives=rows';
       expect(branchQueries.slice(0, 2)).toEqual([initial, initial]);
       // 断线补读仅允许在首屏成功后启动，不属于首屏重试。
-      expect(branchQueries.slice(2).every(q => q === '?project=demo&view=cards&live=false')).toBe(true);
+      expect(branchQueries.slice(2).every(q => q === '?project=demo&view=cards&live=false&archives=rows')).toBe(true);
       expect(disconnected).toBe(true);
     } else {
       const retry = page.getByRole('button', { name: '重试加载分支' });
@@ -457,4 +457,62 @@ it('管理权限迟到只补读设施，角色或账号变化、项目切换重�
     expect(await page.evaluate(() => (window as any).schemas)).not.toContain('demo');
     expect(errors).toEqual([]);
   } finally { release(); await browser.close(); }
+}, 30_000);
+
+it('归档行无需打开详情即可按服务端口过滤、核对退役项和返回分支', async () => {
+  const bundle = await buildBranchApp(`
+    createRoot(document.getElementById('root')).render(
+      <MemoryRouter initialEntries={['/branches/demo']}>
+        <ConsoleAuthContext.Provider value={{status:{enabled:true,user:{isSystemOwner:true}},pending:false}}>
+          <Routes><Route path="/branches/:projectId" element={<BranchListPage />} /></Routes>
+        </ConsoleAuthContext.Provider>
+      </MemoryRouter>);
+  `);
+  const browser = await chromium.launch(process.env.CDS_CHROMIUM_PATH
+    ? { executablePath: process.env.CDS_CHROMIUM_PATH } : { channel: 'chrome' });
+  try {
+    const page = await browser.newPage();
+    page.setDefaultTimeout(8_000);
+    const errors: string[] = [], writes: string[] = [], views: string[] = [];
+    page.on('pageerror', error => errors.push(error.message));
+    const base = { projectId: 'demo', createdAt: '2026-01-01T10:00:00Z', status: 'idle', services: {} };
+    const archive = { archivedAt: '2026-01-02T10:00:00Z', retireAt: '2099-01-01T00:00:00Z', reason: '历史验收' };
+    await page.route('**/*', route => {
+      const req = route.request();
+      const url = new URL(req.url());
+      const api = url.pathname.replace(/^\/_cds\//, '/');
+      if (req.resourceType() === 'document') return route.fulfill({ contentType: 'text/html', body: '<div id="root"></div><script type="module" src="/ui.js"></script>' });
+      if (api === '/ui.js') return route.fulfill({ contentType: 'application/javascript', body: bundle.outputFiles[0].text });
+      if (req.method() !== 'GET' && api.startsWith('/api/branches')) writes.push(api);
+      if (api === '/api/projects/demo') return route.fulfill({ json: { id: 'demo', name: 'demo', branchPreview: { mode: 'multi', address: {} } } });
+      if (api === '/api/branches') {
+        views.push(url.searchParams.get('archives') ?? '');
+        return route.fulfill({ json: { branches: [
+          { ...base, id: 'latest', branch: 'latest' },
+          { ...base, id: 'other', branch: 'earlier', archive },
+          { ...base, id: 'old', branch: 'archived', archive, services: { web: { profileId: 'web', status: 'stopped', hostPort: 18100, containerName: 'web' } },
+            retirementNeedsDeploy: true, retirementSnapshotPreserved: true, retiredExtraProfileIds: ['retired-web'] },
+        ] } });
+      }
+      return route.fulfill({ json: {} });
+    });
+    await page.goto('http://cds.test/branches/demo');
+    const active = page.locator('[data-branch-card-id="latest"]');
+    await active.waitFor();
+    await page.getByLabel('更多分支操作').first().click();
+    await page.getByText(/^归档 2$/).first().click();
+    const card = page.locator('[data-archived-branch-id="old"]');
+    await card.waitFor();
+    await page.getByLabel('即时过滤当前分支列表').first().fill(':18100');
+    await page.locator('[data-archived-branch-id="other"]').waitFor({ state: 'detached' });
+    await card.locator('summary').click();
+    await card.getByText('retired-web').waitFor();
+    expect(await card.innerText()).toContain('按当前配置完整部署');
+    await page.getByLabel('即时过滤当前分支列表').first().fill('');
+    await page.getByRole('button', { name: '返回分支' }).click();
+    await active.waitFor();
+    expect(views[0]).toBe('rows');
+    expect(writes).toEqual([]);
+    expect(errors).toEqual([]);
+  } finally { await browser.close(); }
 }, 30_000);

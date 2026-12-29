@@ -119,7 +119,7 @@ describe('dashboard api url routing', () => {
 });
 
 describe('项目和分支列表首次读取遇到非结构化网关响应', () => {
-  const branch = '/api/branches?project=team-1&view=cards&live=false&fresh=0';
+  const branch = '/api/branches?project=team-1&view=cards&live=false&fresh=0&archives=rows';
   const opaque = (status: number) => new Response('Service Temporarily Unavailable'.padEnd(100), {
     status, headers: { 'Content-Type': 'text/plain; charset=utf-8' },
   });
