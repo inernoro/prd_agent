@@ -1206,3 +1206,70 @@ test('账务角色普通登录默认落在可访问概览', async ({ page }) => 
   await expect(page.getByText('当前角色不包含此页面')).toHaveCount(0);
   await expect(page.locator('.lg-console-sidebar nav a').first()).toHaveAttribute('href',/\/llmgw\/?$/);
 });
+
+// 仅限独立诊断分支。保留原始检查，再对同一入口逐次采集原生时钟。
+for (let trial = 0;trial<9;trial++) {
+test('入场媒体时钟独立取样 ' + trial, async ({ page }) => {
+  const origin = process.env.VITE_ENTRY_SHORT_MEDIA_CDN_ORIGIN?.trim();
+  if (!origin) return test.skip(true, '短片 CDN 未配置');
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'no-preference' });
+  await installOperationsFixtures(page, { quickstart: true });
+  await installEntryMediaFixture(page, new URL(shortEntryAssets.light.path, origin).href, shortEntryAssets.light);
+  await page.goto('http://127.0.0.1:8200/llmgw/login');
+  await page.locator('#llmgw-username').fill('demo');
+  await page.locator('#llmgw-password').fill('demo');
+  page.on('console', m => { if(m.text().startsWith('film:')) console.log(m.text()); });
+  await page.evaluate(() => {
+    const base = performance.now();
+    const samples: string[] = [];
+    let timer = 0;
+    const stamp = (type: string, v: HTMLVideoElement) => {
+      const q=v.getVideoPlaybackQuality?.();
+      const t=Math.round(performance.now()-base);
+      samples.push([t, type, Math.round(1000*v.currentTime),v.readyState,v.buffered.length?Math.round(1000*v.buffered.end(v.buffered.length-1)):0,v.ended,v.paused,q?.totalVideoFrames,q?.droppedVideoFrames].join('/'));
+      if(type==='ended'||type==='emptied'||t>3000){
+        console.log('film:'+samples.join(' ')); samples.length=0;
+        clearInterval(timer);
+      }
+    };
+    for (const kind of ['play','playing','pause','timeupdate','stalled','suspend','waiting','seeking','seeked','ended','emptied','error']) {
+      document.addEventListener(kind,e=>{
+        const v=e.target;
+        if(!(v instanceof HTMLVideoElement)||!v.matches('.portrait-arrival'))return;
+        if(kind==='playing'&&!timer) timer=window.setInterval(()=>stamp('t',v),140);
+        stamp(kind,v);
+      },true);
+    }
+  });
+  const start = await page.evaluateHandle(() => {
+    const state = { started: false, ended: false, duration: 0 };
+    document.addEventListener('playing', event => {
+      if (!(event.target instanceof HTMLVideoElement) || !event.target.matches('.portrait-arrival')) return;
+      state.started = true;
+      state.duration = event.target.duration;
+    }, true);
+    document.addEventListener('ended', event => {
+      if (event.target instanceof HTMLVideoElement && event.target.matches('.portrait-arrival')) state.ended = true;
+    }, true);
+    return state;
+  });
+  await page.getByRole('button', { name: '开始身份确认', exact: true }).click();
+  await expect(page).toHaveURL(/\/quickstart$/);
+  const movie = page.locator('video.portrait-arrival');
+  await expect(movie).toHaveAttribute('data-playback', 'playing', { timeout: 2100 });
+  const input = page.getByRole('textbox', { name: '我想做什么', exact: true });
+  await input.fill('接入知识库');
+  await page.getByLabel('打开用户菜单', { exact: true }).click();
+  await expect(movie).toHaveAttribute('data-playback', 'playing');
+  await expect(page.locator('details.lg-user-menu')).toHaveAttribute('open', '');
+  await expect(page.getByRole('complementary', { name: '主导航', exact: true })).toBeVisible();
+  await expect(page.locator('html')).not.toHaveAttribute('data-entry-arriving', '');
+  await expect(movie).toHaveCount(0, { timeout: 2500 });
+  const playback = await start.evaluate(state => state);
+  expect(playback.started && playback.ended).toBe(true);
+  expect(playback.duration).toBeCloseTo(1.6, 1);
+  await expect(input).toHaveValue('接入知识库');
+  await expect(page.locator('details.lg-user-menu')).toHaveAttribute('open', '');
+});
+}
