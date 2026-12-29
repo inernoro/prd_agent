@@ -3,6 +3,8 @@ import { BSON } from 'mongodb';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { expect, it } from 'vitest';
+import { MongoSplitStateBackingStore } from '../../../src/infra/state-store/mongo-split-store.js';
+import { emptyState, FakeSplitHandle } from '../../helpers/split-mongo.js';
 import { inspect, evaluate } from './schema.mjs';
 import policy from './policy.json';
 import legacy from './legacy.json';
@@ -17,16 +19,51 @@ it('主干新增的缓冲区和备份指标满足每份采样记录的增量预�
 
 // The legacy inventory is frozen at 6191c81f0. Add explicit reviewed policy
 // entries, never regenerate this file from the PR head to make a check pass.
-it('每项持久化模型变动都经过容量、保留周期和超限处置评审', () => {
+it('每项持久化模型变动都经过容量、保留周期和超限处置评审', async () => {
   const raw = readFileSync(new URL('./legacy.json', import.meta.url), 'utf8').replaceAll('\r\n', '\n');
   expect(createHash('sha256').update(raw).digest('hex')).toBe('4bf892708fd0e2eb6631d84f620855204bbf75e25a0229ab270a28bda0d92d8d');
   const access = readFileSync(new URL('./driver-legacy.json', import.meta.url), 'utf8').replaceAll('\r\n', '\n');
   expect(createHash('sha256').update(access).digest('hex')).toBe('56681c34a3dfb90a13f9eed1acd5a7dc77e32d5468e3bb5a9a579ea034319b60');
   const before = Object.fromEntries(Object.entries({ ...JSON.parse(raw), ...driverLegacy }).map(([key, shape]) => [key, { shape }]));
   const current = inspect(process.cwd());
-  const { issues, list } = evaluate(before, current, policy);
+  const verified = await verifyReportHistory();
+  const { issues, list } = evaluate(before, current, policy, verified);
   expect(issues, JSON.stringify(list)).toEqual([]);
+  // 单凭声明不能把内联数组当作分片，也不能自行扩大页预算。
+  const path = 'CdsState.acceptanceReports';
+  expect(evaluate(before, current, policy).issues).toContainEqual(expect.objectContaining({ path }));
+  const larger = { ...policy, [path]: { ...policy[path], maxBytes: policy[path].maxBytes + 1 } };
+  expect(evaluate(before, current, larger, verified).issues).toContainEqual(expect.objectContaining({ path }));
 }, 90_000);
+
+async function verifyReportHistory() {
+  const handle = new FakeSplitHandle();
+  const store = new MongoSplitStateBackingStore(handle);
+  const cold = new MongoSplitStateBackingStore(handle);
+  const reports = Array.from({ length: 600 }, (_, i) => ({
+    id: String(i), title: '测试'.repeat(256), createdAt: 't', updatedAt: 't', sizeBytes: 1,
+    format: 'html' as const, storage: 'object' as const, objectKey: i + '.html', hasVideo: i % 2 === 0,
+  }));
+  try {
+    await store.init();
+    store.save({ ...emptyState(), acceptanceReports: reports });
+    await store.flush();
+    const raw = handle.global.docs.get('global')!.state;
+    expect(raw).not.toHaveProperty('acceptanceReports');
+    const refs = (raw as { historyV1: Record<string, string> }).historyV1;
+    const root = handle.history.docs.get(refs.acceptanceReports)!;
+    expect(root.kind).toBe('index');
+    expect(JSON.parse(root.body).length).toBeGreaterThan(1);
+    for (const page of handle.history.docs.values())
+      expect(BSON.calculateObjectSize(page)).toBeLessThanOrEqual(policy['CdsState.acceptanceReports'].maxBytes);
+    await cold.init();
+    expect(cold.load()!.acceptanceReports).toStrictEqual(reports);
+    return new Set(['CdsState.acceptanceReports']);
+  } finally {
+    await cold.close();
+    await store.close();
+  }
+}
 
 it('检查穿透别名和已有嵌套对象，缺任何声明或将历史装进配置都不能通过', () => {
   const types = resolve('src/types.ts');
