@@ -3924,6 +3924,7 @@ html select:not([multiple]):not([size]):not(.appearance-none):dir(rtl) {
   .cds-project-inventory-search input { min-width: 0; width: 100%; border: 0; outline: 0; background: transparent; color: hsl(var(--foreground)); font-size: 0.8125rem; }
   .cds-project-inventory-tools select { height: 2.25rem; min-width: 0; max-width: 12rem; border: 1px solid hsl(var(--hairline)); border-radius: 0.3125rem; padding: 0 0.5rem; background: hsl(var(--surface-raised)); color: hsl(var(--foreground-muted)); font-size: 0.8125rem; }
   .cds-project-inventory-tools select:disabled { opacity: 0.65; }
+  .cds-project-mobile-view { display: none; }
   .cds-project-view-switch { display: inline-flex; height: 2.25rem; padding: 0.125rem; flex-shrink: 0; border: 1px solid hsl(var(--hairline)); border-radius: 0.3125rem; }
   .cds-project-view-switch button { display: grid; place-items: center; width: 2rem; border-radius: 0.1875rem; color: hsl(var(--muted-foreground)); }
   .cds-project-view-switch button svg { width: 1.1875rem; height: 1.1875rem; }
@@ -3962,7 +3963,7 @@ html select:not([multiple]):not([size]):not(.appearance-none):dir(rtl) {
     .cds-project-inventory-heading-main { display: contents; }
     .cds-project-inventory-title { grid-column: 1; grid-row: 1; }
     .cds-project-inventory-title h1 { font-size: 1.375rem; }
-    .cds-project-inventory-heading p { display: none; }
+    .cds-project-inventory-heading p { grid-column: 1 / -1; grid-row: 2; min-width: 0; margin: 0; font-size: 0.8125rem; line-height: 1.5; }
     .cds-project-inventory-actions { grid-column: 2; grid-row: 1; gap: 0.375rem; }
     .cds-project-inventory-actions button { padding-inline: 0.625rem; }
     .cds-project-status-filters { width: 100%; min-width: 0; overflow-x: auto; gap: 1.125rem; padding-bottom: 0.25rem; scrollbar-width: none; }
@@ -3973,8 +3974,9 @@ html select:not([multiple]):not([size]):not(.appearance-none):dir(rtl) {
     .cds-project-inventory-tools { flex-wrap: wrap; gap: 0.5rem; }
     .cds-project-inventory-search { flex-basis: 100%; width: 100%; }
     .cds-project-inventory-tools select { flex: 1; max-width: none; }
-    /* 手机单列卡流下隐藏无意义的「网格/列表」切换器，减少工具栏噪点（BRD-F7D9AE 03 标杆） */
+    /* 单列时只显示切换到另一种视图的操作，列表仍可收起服务详情。 */
     .cds-project-view-switch { display: none; }
+    .cds-project-mobile-view { display: inline-flex; flex: none; }
     .cds-project-repository-import { flex-wrap: wrap; }
     .cds-project-repository-import > div { flex-basis: 100%; }
     .cds-project-inventory--list .cds-project-services { display: none; }
