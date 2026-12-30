@@ -129,14 +129,26 @@ public class GatewayBatchReplaceUpstreamTests
         Assert.Empty(asrStreamPinned.AllowedEndpoints);
         Assert.False(asrStreamPinned.SupportsAutoFallback);
 
-        var video = GatewayModelCatalogPolicy.BuildRequestContract("video-gen");
-        Assert.Equal("POST /gw/v1/raw", video.PreferredEndpoint);
-        Assert.Single(video.AllowedEndpoints, "POST /gw/v1/raw");
-        Assert.DoesNotContain(video.AllowedEndpoints, x => x.Contains("/requests/{requestId}/status", StringComparison.Ordinal));
-        Assert.Contains("ExpectedModel", video.RequiredParameters);
-        Assert.Contains(video.RequiredParameters, x => x.Contains("RequiredOfferingId", StringComparison.Ordinal));
-        Assert.Contains("_gateway_operation", video.ResponseMode);
-        Assert.Contains("RequestBody.task_id", video.SupportedParameters);
+        var videoPhysical = GatewayModelCatalogPolicy.BuildRequestContract("video-gen", primaryTargetKind: "model", primaryProtocol: "openai");
+        Assert.Equal("POST /gw/v1/raw", videoPhysical.PreferredEndpoint);
+        Assert.Equal("gw-native", videoPhysical.Protocol);
+        Assert.Single(videoPhysical.AllowedEndpoints, "POST /gw/v1/raw");
+        Assert.DoesNotContain(videoPhysical.AllowedEndpoints, x => x.Contains("/requests/{requestId}/status", StringComparison.Ordinal));
+        Assert.Contains("ExpectedModel", videoPhysical.RequiredParameters);
+        Assert.Contains(videoPhysical.RequiredParameters, x => x.Contains("Resolution.OfferingId", StringComparison.Ordinal));
+        Assert.Contains(videoPhysical.RequiredParameters, x => x.Contains("/videos", StringComparison.Ordinal));
+        Assert.Contains("/videos/{jobId}", videoPhysical.ResponseMode);
+        Assert.DoesNotContain("_gateway_operation", videoPhysical.ResponseMode);
+        Assert.DoesNotContain("RequestBody.task_id", videoPhysical.SupportedParameters);
+
+        var videoVolc = GatewayModelCatalogPolicy.BuildRequestContract("video-gen", primaryTargetKind: "exchange", primaryExchangeTransformerType: "volcengine-video");
+        Assert.Equal("POST /gw/v1/raw", videoVolc.PreferredEndpoint);
+        Assert.Equal("gw-native-exchange", videoVolc.Protocol);
+        Assert.Single(videoVolc.AllowedEndpoints, "POST /gw/v1/raw");
+        Assert.Contains("ExpectedModel", videoVolc.RequiredParameters);
+        Assert.Contains(videoVolc.RequiredParameters, x => x.Contains("RequiredOfferingId", StringComparison.Ordinal) && x.Contains("Resolution.OfferingId", StringComparison.Ordinal));
+        Assert.Contains("_gateway_operation", videoVolc.ResponseMode);
+        Assert.Contains("RequestBody.task_id", videoVolc.SupportedParameters);
     }
 
     [Fact]
