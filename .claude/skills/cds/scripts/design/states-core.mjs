@@ -677,10 +677,7 @@ export const MOBILE_AESTHETIC_FN = (scope = 'body', opts = {}) => {
     const tabs = [...list.querySelectorAll('[role="tab"], button, a')].filter(visible);
     if (tabs.length < 2) continue;
     const tops = tabs.map((t) => Math.round(t.getBoundingClientRect().top));
-    const lefts = tabs.map((t) => Math.round(t.getBoundingClientRect().left));
-    const isMultiRow = Math.max(...tops) - Math.min(...tops) >= 20;
-    const hasHorizontalSpread = Math.max(...lefts) - Math.min(...lefts) >= 16;
-    if (isMultiRow && hasHorizontalSpread) {
+    if (Math.max(...tops) - Math.min(...tops) >= 20) {
       wrappedTablists.push(`${label(list)}(${tabs.length}项折行)`);
     }
   }
