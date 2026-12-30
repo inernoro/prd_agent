@@ -46,6 +46,7 @@ fi
 #   - PRD_AGENT_RELEASE_ASSET_BASE_URL：显式兼容固定 ref 的公开下载目录；默认使用持久 Release asset-ID API
 #   - PAGES_BASE_URL：仅覆盖兼容 latest 的 GitHub Pages 根地址
 #   - PRD_AGENT_PUBLIC_BASE_URL：发布后公网表面验收与网关返回 MAP 的权威根地址，必须显式配置
+#   - MAP_CDS_SSO_ENABLED=false：显式停用正式站的 CDSIdentity 登录。已有站点配置始终优先。
 #   - PRD_AGENT_API_SERVICE：正式 Compose 中的 API service 名，默认 api
 #   - PRD_AGENT_ASSET_STORAGE_READINESS_INTERNAL_URL：API 容器内强制存储探针地址
 #   - PRD_AGENT_ASSET_STORAGE_READINESS_ATTEMPTS / INTERVAL_SECONDS / TIMEOUT_SECONDS：存储发布门禁重试参数
@@ -629,6 +630,33 @@ fi
 
 compose_dotenv_file="${PRD_AGENT_DOTENV_FILE:-.env}"
 compose_project_directory="${PRD_AGENT_COMPOSE_PROJECT_DIRECTORY:-}"
+
+# 仅为已在 CDSIdentity 登记的 MAP 正式目标提供整组公开参数。
+# 发布元数据来自 CDS，不能从请求头、分支域名或其他项目推断信任关系。
+configure_map_production_login() {
+  [ "${CDS_PROJECT_ID:-}" = "prd-agent" ] || return 0
+  [ "${CDS_TARGET_ID:-}" = "rt_map_prod_managed_20260720" ] || return 0
+  [ "${PRD_AGENT_PUBLIC_BASE_URL%/}" = "https://map.ebcone.net" ] || return 0
+
+  # 即便是空值、显式关闭或只配置了部分参数，也不能与另一套登记混用。
+  if [ -n "${MAP_CDS_SSO_ENABLED+x}${MAP_CDS_SSO_ISSUER+x}${MAP_CDS_SSO_CLIENT_ID+x}${MAP_CDS_SSO_REDIRECT_URI+x}${MapLogin__Origin+x}" ]; then
+    return 0
+  fi
+  # 未指定可检查的文件时，Compose 可能隐式读取其他文件，保持其现有行为。
+  [ -f "$compose_dotenv_file" ] || return 0
+  if grep -Eq '^[^#]*(MAP_CDS_SSO_|MapLogin__Origin)' "$compose_dotenv_file"; then
+    return 0
+  elif [ "$?" -ne 1 ]; then
+    echo "ERROR: 无法核对 MAP 登录配置，请检查发布环境文件的读取权限。" >&2
+    return 1
+  fi
+  export MAP_CDS_SSO_ENABLED=true
+  export MAP_CDS_SSO_ISSUER=https://cds.miduo.org/api/oidc
+  export MAP_CDS_SSO_CLIENT_ID=cds-site:project:prd-agent
+  export MAP_CDS_SSO_REDIRECT_URI="${PRD_AGENT_PUBLIC_BASE_URL%/}/api/v1/auth/cds/callback"
+  echo "MAP 登录使用已登记的正式站 CDSIdentity 配置。"
+}
+
 # Keep host logging policy even for a rollback to a release without Compose limits.
 if [ -f /etc/prd-agent/compose.logging.yml ]; then
   case ":${COMPOSE_FILE:-}:" in
@@ -2045,8 +2073,11 @@ else
     exit 1
   fi
   echo "Starting non-gateway services while preserving the gateway container IP..."
-  # shellcheck disable=SC2086
-  compose_run up -d --force-recreate $release_services
+  (
+    configure_map_production_login
+    # shellcheck disable=SC2086
+    compose_run up -d --force-recreate $release_services
+  )
 
   # Refresh existing DNS resolutions immediately after the API container is
   # replaced. This uses the currently active config and static release, so the
