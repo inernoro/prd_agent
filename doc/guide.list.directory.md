@@ -352,6 +352,8 @@
 - [CDS 数据库隔离三档收敛 · 计划](./plan.cds.database-isolation.md) `plan.cds.database-isolation`
 - [CDS 工程规划与债务交付验收 · 计划](./plan.cds.engineering-planning.md) `plan.cds.engineering-planning`
 - [录音交付页设计稿还原工程](./plan.prd-admin.recording-design-restoration.md) `plan.prd-admin.recording-design-restoration`
+- [CDS 自愈中心从异常到修复提案 · 计划](./plan.cds.healing.md) `plan.cds.healing`
+  > 用三组真实异常验证项目内归集、隔离修复、回归检查与送审边界。
 - [CDS 基础设施加固 · 计划](./plan.cds.infra-hardening.md) `plan.cds.infra-hardening`
 - [CDS 本地多用户认证解耦 · 计划](./plan.cds.local-multi-user-auth.md) `plan.cds.local-multi-user-auth`
 - [CDS 监控独立运行与业务提醒 · 计划](./plan.cds.monitor.runtime.md) `plan.cds.monitor.runtime`

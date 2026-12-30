@@ -5,6 +5,8 @@ import { HealingService } from '../../src/services/healing.js';
 import { HealingQueue, LEASE_MS, type HealingSignal } from '../../src/services/healing-queue.js';
 import { MongoHealingStore } from '../../src/services/healing-store.js';
 import { localDiagnosticAgent } from '../../src/services/healing-agent.js';
+import { investigationDatabase, openInvestigations } from '../../src/services/healing-investigations.js';
+import type { HealingLiveIssue } from '../../src/shared/healing.js';
 import policy from '../lint/storage/policy.json';
 
 const uri = process.env.CDS_TEST_MONGO_URI;
@@ -35,6 +37,45 @@ describe.skipIf(!uri)('自愈中心 · 真实 MongoDB', () => {
     await Promise.all(services.splice(0).map(s => s.close()));
     await client.db(database).dropDatabase();
     await client.close();
+  });
+
+  it('隔离调查跨连接持久化，两个并发领取方只有一个能处理，回执可回读', async () => {
+    const producer = openInvestigations(uri!, database);
+    const a = openInvestigations(uri!, database), b = openInvestigations(uri!, database);
+    const row: HealingLiveIssue = {
+      id: 'historical', projectId: database, branchId: 'old', code: 'runtime.network.unconfirmed',
+      source: 'deployment', operation: '分支部署', state: 'watching', attempts: 0, count: 3,
+      firstSeenAt: clock, lastSeenAt: clock, activity: [], priority: 1, dayActivity: [[clock, 3]],
+    };
+    try {
+      await producer.observe([row], clock);
+      await producer.close();
+      const claimed = (await Promise.all([a.claim(database), b.claim(database)])).filter(Boolean);
+      expect(claimed).toHaveLength(1);
+      const lease = claimed[0]!;
+      expect(lease.work).toMatchObject({ occurrences: 3, deployments: 3, branches: 1 });
+      for (const step of ['reproduced', 'verifying', 'verified'] as const) expect(await lease.advance(step)).toBe(true);
+      const pr = { number: 101, sha: 'e'.repeat(40) };
+      const proof = { reproduction: 'a'.repeat(40), fix: pr.sha, assertions: 3 };
+      expect(await lease.prepare(pr.sha, proof)).toBe(true);
+      expect(await lease.submit(pr)).toBe(true);
+      await b.observe([row], clock);
+      expect(await a.claim(database)).toBeUndefined();
+      expect(await b.status(row)).toEqual({ stage: 'submitted', pr: { ...pr, proof } });
+      expect((await open().service.list({})).matching).toBe(0);
+      const saved = await client.db(investigationDatabase(database)).collection('cds_healing_issues').findOne({});
+      expect(saved?.history[0].submission).toEqual({ sha: pr.sha, proof });
+      expect(saved?.purgeAt.getTime() - saved?.history[0].endedAt).toBe(30 * 86_400_000);
+      // Exercise the full document budget, including the atomic submission and the remote receipt.
+      const bins = (count: number, ms: number) => Array.from({ length: count }, (_, i) => [clock - i * ms, 1]);
+      const full = { ...saved, activity: bins(720, 5000), dayActivity: bins(1440, 60_000),
+        evidence: Array(100).fill(saved!.evidence[0]), history: Array(10).fill(saved!.history[0]),
+        recentBatches: Array(64).fill(randomUUID()) };
+      expect(BSON.serialize(full).byteLength).toBeLessThan(policy['Mongo.src/services/healing-store.ts#connect.1'].maxBytes);
+    } finally {
+      await Promise.all([producer.close(), a.close(), b.close()]);
+      await client.db(investigationDatabase(database)).dropDatabase();
+    }
   });
 
   it('完整 BSON 达到预算仍可写入，新增或替换超出一字节即拒绝且保留上一版', async () => {

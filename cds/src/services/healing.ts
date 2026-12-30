@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { HealingLive, HealingOverview, HealingTask } from '../shared/healing.js';
 import { projectDay, withPast, type DaySnapshot } from './healing-day.js';
 import { localDiagnosticAgent, type DiagnosticAgent } from './healing-agent.js';
+import type { HealingInvestigations } from './healing-investigations.js';
 import { HealingQueue, HealingReceiptExpired, HEARTBEAT_MS, fingerprint, type HealingBatch, type HealingSignal } from './healing-queue.js';
 import { HealingCapacityError, type HealingQuery, type HealingStore } from './healing-store.js';
 
@@ -9,6 +10,7 @@ const MAX_PENDING = 4096;
 type Batch = HealingBatch & { key: string; successAt?: number; appended?: boolean };
 
 export interface HealingOptions {
+  investigations?: Map<string, HealingInvestigations> | (() => Map<string, HealingInvestigations> | undefined);
   now?: () => number;
   agent?: DiagnosticAgent;
   related?: (task: HealingTask, now: number, day?: DaySnapshot) => HealingTask['related'];
@@ -38,6 +40,10 @@ export class HealingService {
   private dayTimer?: NodeJS.Timeout;
   private firstDay?: Promise<void>;
   private dayFailed = false;
+  private investigations?: Map<string, HealingInvestigations>;
+  private scanTimer?: NodeJS.Timeout;
+  private scanning?: Promise<void>;
+  private scanFailed = false;
   private active?: AbortController;
   private closed = false;
   private started = false;
@@ -144,7 +150,7 @@ export class HealingService {
 
   private collector() {
     return { pending: this.pendingCount, dropped: this.dropped,
-      degraded: this.failures > 0 || this.workerError || this.dayFailed, paused: Boolean(this.options.paused) };
+      degraded: this.failures > 0 || this.workerError || this.dayFailed || this.scanFailed, paused: Boolean(this.options.paused) };
   }
 
   /** Independent of the issue database, including while all reads and writes fail. */
@@ -170,6 +176,20 @@ export class HealingService {
   }
 
   async detail(id: string, includeDay = false) {
+    const issue = await this.issue(id, includeDay);
+    const desk = issue?.projectId && this.investigations?.get(issue.projectId);
+    if (!issue || !desk) return issue;
+    try {
+      const investigation = await desk.status(issue);
+      if (investigation) return { ...issue, investigation };
+    } catch {
+      this.scanFailed = true;
+      this.markDegraded();
+    }
+    return issue;
+  }
+
+  private async issue(id: string, includeDay: boolean) {
     const stored = await this.queue.detail(id);
     if (!includeDay || !this.firstDay) return stored;
     const data = await this.live();
@@ -177,6 +197,20 @@ export class HealingService {
     const extra = this.extras.get(data)?.get(id);
     if (!row || !extra || (stored?.count ?? 0) !== row.count - (row.pastCount ?? 0)) return stored;
     return withPast(row, stored, extra);
+  }
+
+  // Independent of dashboard reads. Shares the bounded day projection and never runs a command.
+  private async scan() {
+    try {
+      const snapshot = await this.live();
+      if (this.closed) return;
+      if (snapshot.coverage?.stale) throw new Error('stale_healing_snapshot');
+      const results = await Promise.allSettled([...this.investigations!.values()].map(
+        desk => desk.observe(snapshot.issues, snapshot.asOf)));
+      this.scanFailed = results.some(result => result.status === 'rejected');
+    } catch { this.scanFailed = true; }
+    if (this.scanFailed) this.markDegraded();
+    if (!this.closed) this.scanTimer = setTimeout(() => { this.scanning = this.scan(); }, 300_000).unref();
   }
 
   start(readDay?: (at: number) => Promise<DaySnapshot>) {
@@ -205,6 +239,14 @@ export class HealingService {
       this.firstDay = refresh();
     }
     if (this.options.paused) return;
+    try {
+      const configured = this.options.investigations;
+      this.investigations = typeof configured === 'function' ? configured() : configured;
+      if (this.investigations?.size) this.scanning = this.scan();
+    } catch {
+      this.scanFailed = true;
+      this.markDegraded();
+    }
     const tick = async () => {
       let delay = 5000;
       try {
@@ -262,12 +304,15 @@ export class HealingService {
   async close() {
     this.closed = true;
     clearTimeout(this.dayTimer);
+    clearTimeout(this.scanTimer);
     clearTimeout(this.workerTimer);
     clearTimeout(this.flushTimer);
     this.active?.abort();
     try {
-      await Promise.allSettled([this.working, this.flush()]);
+      await Promise.allSettled([this.working, this.scanning, this.flush()]);
       if (this.pendingCount) console.warn('[healing] 关闭时仍有未写入的观测', this.pendingCount);
-    } finally { await this.store.close(); }
+    } finally {
+      await Promise.all([this.store.close(), ...[...(this.investigations?.values() ?? [])].map(desk => desk.close())]);
+    }
   }
 }
