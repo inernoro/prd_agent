@@ -1,5 +1,5 @@
 import { useShallow } from 'zustand/react/shallow';
-import { useState, useMemo, useCallback, useEffect, useRef } from 'react';
+import { useState, useMemo, useCallback, useEffect, useLayoutEffect, useRef } from 'react';
 import { useLocation, useSearchParams } from 'react-router-dom';
 import { SegmentPills } from '@/components/design/SegmentPills';
 import { useHistoryBackedView } from '@/hooks/useHistoryBackedView';
@@ -13,6 +13,7 @@ import { useIsMobile } from '@/hooks/useBreakpoint';
 import { useReportAgentStore } from '@/stores/reportAgentStore';
 import type { WeeklyReport } from '@/services/contracts/reportAgent';
 import { WeeklyReportStatus } from '@/services/contracts/reportAgent';
+import { ReportChoice, ReportCreate } from './MobileReportControls';
 import { ReportEditor } from './ReportEditor';
 import { useDataTheme } from '../hooks/useDataTheme';
 import { useStatusChipConfig } from '../hooks/useStatusChipConfig';
@@ -60,6 +61,9 @@ const STATUS_LABELS: Record<string, { label: string; icon: React.ElementType }> 
   [WeeklyReportStatus.Reviewed]:   { label: '已审阅', icon: CheckCircle2 },
   [WeeklyReportStatus.Returned]:   { label: '已退回', icon: AlertCircle },
   [WeeklyReportStatus.NotStarted]: { label: '未开始', icon: Clock },
+  [WeeklyReportStatus.Overdue]:    { label: '逾期',   icon: AlertCircle },
+  [WeeklyReportStatus.Vacation]:   { label: '休假',   icon: Clock },
+  [WeeklyReportStatus.Viewed]:     { label: '已查看', icon: CheckCircle2 },
 };
 
 // ────── component ──────
@@ -75,10 +79,10 @@ export function ReportMainView() {
     && Number.isInteger(requestedWeek) && requestedWeek >= 1 && requestedWeek <= 53;
   const {
     reports, teams, templates,
-    showReportEditor, setShowReportEditor,
-    setSelectedReportId, loadReports,
+    showReportEditor, selectedReportId,
+    loadReports,
     setActiveTab,
-  } = useReportAgentStore(useShallow((s) => ({ reports: s.reports, teams: s.teams, templates: s.templates, showReportEditor: s.showReportEditor, setShowReportEditor: s.setShowReportEditor, setSelectedReportId: s.setSelectedReportId, loadReports: s.loadReports, setActiveTab: s.setActiveTab })));
+  } = useReportAgentStore(useShallow((s) => ({ reports: s.reports, teams: s.teams, templates: s.templates, showReportEditor: s.showReportEditor, selectedReportId: s.selectedReportId, loadReports: s.loadReports, setActiveTab: s.setActiveTab })));
 
   const isMobile = useIsMobile();
 
@@ -86,7 +90,6 @@ export function ReportMainView() {
   const prevWeek = useMemo(() => getPreviousIsoWeek(now), [now]);
   const [weekFilterMode, setWeekFilterMode] = useState<'all' | 'specific'>(hasRequestedWeek ? 'specific' : 'all');
   const [selectedWeekKey, setSelectedWeekKey] = useState(getWeekKey(hasRequestedWeek ? { weekYear: requestedYear, weekNumber: requestedWeek } : now));
-  const [editingReportId, setEditingReportId] = useState<string | null>(null);
   useEffect(() => {
     if (!hasRequestedWeek) { appliedWeek.current = null; return; }
     const week = getWeekKey({ weekYear: requestedYear, weekNumber: requestedWeek });
@@ -164,36 +167,32 @@ export function ReportMainView() {
 
   const hasReports = filteredReports.length > 0;
 
-  const handleCreateReport = useCallback(() => {
-    setEditingReportId(null);
-    setShowReportEditor(true);
-  }, [setShowReportEditor]);
+  const listRef = useRef<HTMLDivElement>(null);
+  const savedScroll = useRef(0);
+  useLayoutEffect(() => {
+    if (!showReportEditor && listRef.current) listRef.current.scrollTop = savedScroll.current;
+  }, [showReportEditor]);
 
-  const handleEditReport = useCallback((id: string) => {
-    setEditingReportId(id);
-    setSelectedReportId(id);
-    setShowReportEditor(true);
-  }, [setSelectedReportId, setShowReportEditor]);
+  // 浏览器前进与手动打开走同一个入口，始终记录最近一次离开列表的位置。
+  const handleEditReport = useCallback((id: string | null) => {
+    if (listRef.current) savedScroll.current = listRef.current.scrollTop;
+    // 同一份状态同时打开编辑器并选中报告，避免恢复旧稿时先写入 report=new。
+    useReportAgentStore.setState({ selectedReportId: id, showReportEditor: true });
+  }, []);
+  const handleCreateReport = () => handleEditReport(null);
 
-  // 列表 -> 周报编辑器是全屏切换，必须进浏览器历史：右滑/浏览器返回 = 关编辑器回列表。
-  // 新建（editingReportId 为 null）用哨兵值 'new' 承载。
+  const closeEditor = () => {
+    useReportAgentStore.setState({ showReportEditor: false, selectedReportId: null });
+    void loadReports();
+  };
+
+  // 右滑或浏览器返回先回列表，只有明确新建时才使用 'new'。
   useHistoryBackedView({
     param: 'report',
-    value: showReportEditor ? (editingReportId ?? 'new') : null,
-    onExit: () => {
-      setShowReportEditor(false);
-      setEditingReportId(null);
-      void loadReports();
-    },
-    onRestore: (v) => {
-      if (v === 'new') {
-        setEditingReportId(null);
-      } else {
-        setEditingReportId(v);
-        setSelectedReportId(v);
-      }
-      setShowReportEditor(true);
-    },
+    rememberPushedEntry: isMobile,
+    value: showReportEditor ? (selectedReportId ?? 'new') : null,
+    onExit: closeEditor,
+    onRestore: (value) => handleEditReport(value === 'new' ? null : value),
   });
 
   // 兼容旧入口：外部派发的 'report-agent:open-daily-log' 事件改为切到顶级「日常记录」Tab
@@ -211,29 +210,24 @@ export function ReportMainView() {
   if (showReportEditor) {
     return (
       <ReportEditor
-        reportId={editingReportId}
+        reportId={selectedReportId}
         weekYear={createWeek.weekYear}
         weekNumber={createWeek.weekNumber}
-        onClose={() => {
-          setShowReportEditor(false);
-          setEditingReportId(null);
-          void loadReports();
-        }}
+        onClose={closeEditor}
       />
     );
   }
 
   // "写周报" 常驻显示,无模板时禁用 + 可见提示文字(title 在移动端不可达),避免普通成员看不到入口。
-  // 周次选择收进一个原生下拉框，避免窄屏把写周报推到屏幕外。
   const writeReportControl = hasTeam ? (
-    <div className={isMobile ? 'contents' : 'flex flex-col items-end gap-1'}>
+    <div className="flex flex-col items-end gap-1">
       <Button
         variant="primary"
         size="sm"
         data-tour-id="report-template-picker"
         onClick={handleCreateReport}
         disabled={!hasTemplate}
-        className="whitespace-nowrap shrink-0"
+        className="whitespace-nowrap shrink-0 max-md:min-h-10"
         title={hasTemplate ? undefined : '当前团队还未配置周报模板，请联系团队负责人在"设置"中绑定模板'}
       >
         <Plus size={14} /> 写周报
@@ -248,28 +242,31 @@ export function ReportMainView() {
 
   // ── Main workspace ──
   return (
-    <div data-tour-id="report-overview" className="flex flex-col gap-4 h-full overflow-y-auto pb-6" style={{ scrollbarWidth: 'thin' }}>
+    <div ref={listRef} data-tour-id="report-overview" className="flex flex-col gap-4 h-full overflow-y-auto pb-6 max-md:px-2 max-md:gap-2 max-md:overscroll-contain max-md:[&>*]:shrink-0" style={{ scrollbarWidth: 'thin' }}>
       {isMobile ? (
-        <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2">
-          <select
-            aria-label="周次范围"
-            className="toolbar-fill h-9 min-w-0 w-full px-2 text-[13px]"
-            value={weekFilterMode === 'all' ? 'all' : selectedWeekKey}
-            onChange={(e) => {
-              const key = e.target.value;
-              setWeekFilterMode(key === 'all' ? 'all' : 'specific');
-              if (key !== 'all') setSelectedWeekKey(key);
-            }}
-          >
-            <option value="all">全部周报</option>
-            {weekOptions.map((week) => {
-              const key = getWeekKey(week);
-              const prefix = key === getWeekKey(now) ? '本周' : key === getWeekKey(prevWeek) ? '上周' : week.weekYear;
-              return <option key={key} value={key}>{prefix} · {formatWeekLabel(week)}</option>;
-            })}
-          </select>
-          {writeReportControl}
-        </div>
+        <>
+          <div className="flex items-center justify-between gap-3">
+            <ReportChoice title="周次范围" value={weekFilterMode === 'all' ? 'all' : selectedWeekKey}
+              className="text-[15px]! font-semibold text-token-primary"
+              items={[{ key: 'all', label: '全部周报' }, ...weekOptions.map(week => {
+                const key = getWeekKey(week);
+                const prefix = key === getWeekKey(now) ? '本周' : key === getWeekKey(prevWeek) ? '上周' : week.weekYear;
+                return { key, label: `${prefix} · ${formatWeekLabel(week)}` };
+              })]}
+              onChange={(key) => {
+                setWeekFilterMode(key === 'all' ? 'all' : 'specific');
+                if (key !== 'all') setSelectedWeekKey(key);
+                if (listRef.current) listRef.current.scrollTop = 0;
+              }} />
+            {hasTeam && (
+              <>
+                <span className="shrink-0 text-[13px] text-token-muted">{filteredReports.length} 份</span>
+                <ReportCreate label="写周报" context={`周报 · ${formatWeekDateRange(createWeek)}`} disabled={!hasTemplate} onCreate={handleCreateReport} />
+              </>
+            )}
+          </div>
+          {hasTeam && !hasTemplate && <p className="text-sm text-token-muted">团队还没有周报模板，请联系负责人配置。</p>}
+        </>
       ) : (
         <div className="flex items-start justify-between flex-wrap gap-3 pt-1">
           <div className="flex flex-col gap-3">
@@ -338,12 +335,14 @@ export function ReportMainView() {
         </div>
       )}
 
-      {!hasTeam && !hasTemplate && (
+      {!hasTeam && (!hasTemplate || (isMobile && !hasReports)) && (
         <OnboardingGuide hasTeam={hasTeam} hasTemplate={hasTemplate} />
       )}
 
       {hasReports ? (
-        effectiveViewMode === 'cards' ? (
+        isMobile ? (
+          <MobileReportList showDates={weekFilterMode === 'all'} groups={groupedReports} onOpen={handleEditReport} />
+        ) : effectiveViewMode === 'cards' ? (
           <ReportHistoryStrip
             groupedReports={groupedReports}
             onOpen={handleEditReport}
@@ -358,7 +357,7 @@ export function ReportMainView() {
         <div className="flex-1 flex items-center justify-center" style={{ minHeight: 240 }}>
           <div className="flex flex-col items-center gap-4 text-center max-w-sm">
             <div
-              className="w-16 h-16 rounded-2xl flex items-center justify-center"
+              className="w-16 h-16 rounded-2xl flex items-center justify-center max-md:bg-transparent!"
               style={{ background: 'var(--bg-tertiary)' }}
             >
               <FileText size={28} style={{ color: 'var(--text-muted)', opacity: 0.4 }} />
@@ -369,11 +368,11 @@ export function ReportMainView() {
               </div>
               <div className="text-[12px] leading-relaxed" style={{ color: 'var(--text-muted)' }}>
                 {weekFilterMode === 'all'
-                  ? '还没有任何周报，点击「写周报」开始创建'
+                  ? isMobile ? '点底部加号写第一份周报' : '还没有任何周报，点击「写周报」开始创建'
                   : `${formatWeekLabel(parseWeekKey(selectedWeekKey))} 暂无周报`}
               </div>
             </div>
-            {hasTeam && hasTemplate && (
+            {!isMobile && hasTeam && hasTemplate && (
               <Button variant="primary" onClick={handleCreateReport}>
                 <Plus size={14} /> 写周报
               </Button>
@@ -381,6 +380,43 @@ export function ReportMainView() {
           </div>
         </div>
       ) : null}
+    </div>
+  );
+}
+
+/** 手机按周合并重复的日期。整行可点，同一周有多份时以团队名区分。 */
+function MobileReportList({ groups, onOpen, showDates }: {
+  showDates: boolean;
+  groups: { week: WeekRef; items: WeeklyReport[] }[];
+  onOpen: (id: string) => void;
+}) {
+  return (
+    <div className="flex min-w-0 flex-col gap-5">
+      {groups.map(({ week, items }) => (
+        <section key={getWeekKey(week)}>
+          {showDates && <h3 className="mb-1 flex items-baseline gap-2 text-sm font-medium text-token-secondary">
+            {formatWeekDateRange(week)}
+            <span className="text-[13px] font-normal text-token-muted">{week.weekYear} · 第 {week.weekNumber} 周</span>
+          </h3>}
+          {items.map((report) => {
+            const status = STATUS_LABELS[report.status];
+            const updated = new Date(report.updatedAt).toLocaleDateString('zh-CN', { month: 'numeric', day: 'numeric' });
+            return (
+              <button key={report.id} type="button" onClick={() => onOpen(report.id)}
+                className="flex w-full min-w-0 items-center gap-2 py-2.5 text-left active:opacity-60">
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-base font-semibold text-token-primary">{report.teamName || '未命名团队'}</span>
+                  <span className="mt-1 block text-[13px] text-token-muted">{updated} 更新</span>
+                </span>
+                <span className="shrink-0 text-sm font-medium" style={{ color: report.status === WeeklyReportStatus.Returned || report.status === WeeklyReportStatus.Overdue ? 'var(--accent-fg-danger)' : 'var(--text-secondary)' }}>
+                  {status?.label ?? report.status}
+                </span>
+                <ChevronRight size={15} className="shrink-0 text-token-muted" aria-hidden />
+              </button>
+            );
+          })}
+        </section>
+      ))}
     </div>
   );
 }
@@ -1071,7 +1107,7 @@ function OnboardingGuide({ hasTeam, hasTemplate }: { hasTeam: boolean; hasTempla
   ];
 
   return (
-    <div className="flex flex-1 flex-col justify-center p-6">
+    <div className="flex flex-1 flex-col justify-center p-6 max-md:px-1 max-md:py-3">
       <div className="flex flex-col items-center text-center mb-6">
         <FileText
           size={32}
@@ -1091,13 +1127,13 @@ function OnboardingGuide({ hasTeam, hasTemplate }: { hasTeam: boolean; hasTempla
       </div>
 
       {/* Steps */}
-      <div className="flex items-start justify-center gap-3 mb-6">
+      <div className="flex items-start justify-center gap-3 mb-6 max-md:flex-col max-md:items-stretch">
         {steps.map((step, i) => (
           <div key={i} className="flex items-start gap-3">
             <button
               onClick={step.action}
               disabled={!step.action}
-              className="flex w-[140px] cursor-pointer flex-col items-center gap-2 rounded-xl p-4 transition-colors hover-bg-soft disabled:cursor-default"
+              className="flex w-[140px] cursor-pointer flex-col items-center gap-2 rounded-xl p-4 max-md:w-full max-md:flex-row max-md:text-left max-md:p-3 transition-colors hover-bg-soft disabled:cursor-default"
               style={{ background: step.done ? 'var(--semantic-success-soft)' : 'var(--bg-secondary)', opacity: step.action ? 1 : 0.5 }}
             >
               <div
@@ -1117,7 +1153,7 @@ function OnboardingGuide({ hasTeam, hasTemplate }: { hasTeam: boolean; hasTempla
               </div>
             </button>
             {i < steps.length - 1 && (
-              <ArrowRight size={14} className="mt-6 flex-shrink-0" style={{ color: 'var(--text-muted)', opacity: 0.3 }} />
+              <ArrowRight size={14} className="mt-6 flex-shrink-0 max-md:hidden" style={{ color: 'var(--text-muted)', opacity: 0.3 }} />
             )}
           </div>
         ))}

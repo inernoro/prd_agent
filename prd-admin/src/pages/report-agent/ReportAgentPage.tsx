@@ -1,5 +1,9 @@
 import { useShallow } from 'zustand/react/shallow';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import './mobile-report.css';
+import { MobilePageTitle } from '@/components/mobile/pageTitle';
+import { MobileBottomSheet } from '@/components/mobile/MobileBottomSheet';
+import { ReportChoiceRows } from './components/MobileReportControls';
+import { useContext, useLayoutEffect, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useSearchParams } from 'react-router-dom';
 import { FileText, Users, Settings, RefreshCw, CalendarCheck, CalendarRange } from 'lucide-react';
 import { MapSpinner } from '@/components/ui/VideoLoader';
@@ -81,14 +85,14 @@ export default function ReportAgentPage() {
   // 这样能精确区分「外部进入」与「内部跳转/back」，避免 location.key 每次 navigate 变化导致的误触发。
   const [defaultTabPref, setDefaultTabPref] = useState<DefaultTabKey | null | undefined>(undefined);
   useEffect(() => {
-    void (async () => {
-      const res = await getMyDefaultTab();
-      if (res.success && res.data) {
-        setDefaultTabPref(res.data.tab ?? null);
-      } else {
-        setDefaultTabPref(null);
-      }
-    })();
+    let active = true;
+    void getMyDefaultTab().then(res => {
+      const initial = res.success ? res.data?.tab ?? null : null;
+      if (active) setDefaultTabPref(prev => prev === undefined ? initial : prev);
+    }).catch(() => {
+      if (active) setDefaultTabPref(prev => prev ?? null);
+    });
+    return () => { active = false; };
   }, []);
   useEffect(() => {
     // 通知的明确目标优先于用户的通用落地偏好，已有报告编辑器由 report query 恢复。
@@ -127,9 +131,12 @@ export default function ReportAgentPage() {
       const stillInReportAgent = pn === '/report-agent' || pn.startsWith('/report-agent/');
       if (!stillInReportAgent) {
         window.sessionStorage.removeItem('report-agent:session-landed');
+        // 编辑对象由 report 参数恢复，离开后不把“正在编辑”带到下次首页点周报。
+        setShowReportEditor(false);
+        setSelectedReportId(null);
       }
     };
-  }, []);
+  }, [setShowReportEditor, setSelectedReportId]);
 
   // 兼容旧 tab key —— 如果用户通过外部导航到旧 tab, 映射到新 tab
   useEffect(() => {
@@ -178,22 +185,49 @@ export default function ReportAgentPage() {
   // Resolve current tab — default to 'report' if current tab not in items
   const currentTab = tabItems.find((t) => t.key === activeTab) ? activeTab : 'report';
 
+  const setHeader = useContext(MobilePageTitle);
+  const [sectionsOpen, setSectionsOpen] = useState(false);
+  const title = tabItems.find(item => item.key === currentTab)?.label ?? '周报';
+  const editorOpen = currentTab === 'report' && showReportEditor;
+  // 前进、通知或换到另一个栏目时，旧页面打开的菜单不能跟到新页面。
+  useLayoutEffect(() => { setSectionsOpen(false); }, [editorOpen, currentTab, isMobile, location.key]);
+  useLayoutEffect(() => {
+    if (!isMobile || !setHeader) return;
+    setHeader({
+      title,
+      switcher: editorOpen ? undefined : {
+        label: `切换报告栏目，当前${title}`, run: () => setSectionsOpen(true), expanded: sectionsOpen,
+      },
+    });
+    return () => setHeader(null);
+  }, [isMobile, setHeader, title, sectionsOpen, editorOpen]);
+
+  const handleDefaultTabChange = (tab: DefaultTabKey) => {
+    // 保存的是下次进入时的栏目。初始请求晚到或跨过手机断点时，都留在当前设置页。
+    window.sessionStorage.setItem('report-agent:session-landed', '1');
+    setDefaultTabPref(tab);
+  };
+
+  const selectTab = (key: string) => {
+    setSectionsOpen(false);
+    setActiveTab(key as typeof activeTab);
+    if (searchParams.has('tab') || (key !== 'report' && searchParams.has('report'))) {
+      const next = new URLSearchParams(searchParams);
+      next.delete('tab');
+      if (key !== 'report') next.delete('report');
+      setSearchParams(next, { replace: true });
+    }
+  };
+
   return (
-    <div className="h-full min-h-0 flex flex-col gap-2 md:gap-4">
-      <TabBar
-        items={isMobile ? tabItems.map(({ key, label }) => ({ key, label })) : tabItems}
-        activeKey={currentTab}
-        onChange={(key) => {
-          setActiveTab(key as typeof activeTab);
-          if (searchParams.has('tab')) {
-            const next = new URLSearchParams(searchParams);
-            next.delete('tab');
-            if (key !== 'report') next.delete('report');
-            setSearchParams(next, { replace: true });
-          }
-        }}
-        actions={isMobile ? undefined : usageGuideActions}
-      />
+    <div className="mobile-report h-full min-h-0 min-w-0 flex flex-col md:gap-4">
+      {isMobile && setHeader ? (
+        <MobileBottomSheet open={sectionsOpen && !editorOpen} onClose={() => setSectionsOpen(false)} title="报告栏目">
+          <ReportChoiceRows items={tabItems} value={currentTab} onChange={selectTab} />
+        </MobileBottomSheet>
+      ) : (
+        <TabBar items={tabItems} activeKey={currentTab} onChange={selectTab} actions={isMobile ? undefined : usageGuideActions} />
+      )}
 
       {error && (
         <GlassCard className="py-2 px-3">
@@ -216,14 +250,14 @@ export default function ReportAgentPage() {
       )}
 
       <div
-        className="flex-1 min-h-0"
-        style={{ zoom: ZOOM_SCALE[zoom] }}
+        className="flex-1 min-h-0 min-w-0 max-md:overflow-y-auto max-md:overscroll-contain"
+        style={{ zoom: isMobile ? undefined : ZOOM_SCALE[zoom] }}
       >
         {currentTab === 'dailyLog' && <DailyLogInline />}
         {currentTab === 'report' && <ReportMainView />}
         {currentTab === 'monthly' && <MonthlyReportListView />}
         {currentTab === 'team' && <TeamDashboard />}
-        {currentTab === 'settings' && <SettingsPanel />}
+        {currentTab === 'settings' && <SettingsPanel defaultTab={defaultTabPref === null ? hasTeamWorkspace ? 'team' : 'report' : defaultTabPref} onDefaultTabChange={handleDefaultTabChange} />}
       </div>
     </div>
   );

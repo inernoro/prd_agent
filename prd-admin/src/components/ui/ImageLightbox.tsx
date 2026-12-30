@@ -28,6 +28,7 @@ const MAX_SCALE = 8;
 export function ImageLightbox({
   images,
   index: initialIndex,
+  onIndexChange,
   onClose,
   captions,
 }: {
@@ -35,6 +36,7 @@ export function ImageLightbox({
   images: string[];
   /** 初始展示哪一张 */
   index: number;
+  onIndexChange?: (index: number) => void;
   onClose: () => void;
   /** 可选 caption（与 images 同序），鼠标悬停或始终显示在底部 */
   captions?: (string | undefined)[];
@@ -72,13 +74,17 @@ export function ImageLightbox({
   }, []);
 
   const prev = useCallback(() => {
-    setIdx((i) => Math.max(0, Math.min(i, total - 1) - 1));
+    if (!hasPrev) return;
+    setIdx(safeIdx - 1);
+    onIndexChange?.(safeIdx - 1);
     resetView();
-  }, [total, resetView]);
+  }, [hasPrev, safeIdx, onIndexChange, resetView]);
   const next = useCallback(() => {
-    setIdx((i) => Math.min(total - 1, Math.min(i, total - 1) + 1));
+    if (!hasNext) return;
+    setIdx(safeIdx + 1);
+    onIndexChange?.(safeIdx + 1);
     resetView();
-  }, [total, resetView]);
+  }, [hasNext, safeIdx, onIndexChange, resetView]);
 
   // 仅在"打开了另一张图"（initialIndex 变化）时复位到该图；不依赖 total，
   // 这样列表实时增减不会打断用户当前浏览位置（越界由渲染时的 safeIdx 兜底）。
@@ -156,7 +162,7 @@ export function ImageLightbox({
   };
 
   const iconBtn =
-    'rounded-lg p-1.5 transition-colors hover-bg-soft disabled:opacity-30 disabled:cursor-not-allowed';
+    'rounded-lg p-1.5 transition-colors hover-bg-soft disabled:opacity-30 disabled:cursor-not-allowed max-md:inline-grid max-md:size-11 max-md:place-items-center';
 
   const lightbox = (
     <div
@@ -166,15 +172,15 @@ export function ImageLightbox({
     >
       {/* 计数 + 缩放控件 + 关闭按钮 */}
       <div
-        className="absolute top-0 left-0 right-0 flex items-center justify-between px-6 py-4"
+        className="absolute top-0 left-0 right-0 flex items-center justify-between px-6 py-4 max-md:px-2 max-md:pt-[max(8px,env(safe-area-inset-top))]"
         // zIndex 必须高于图片：图片有 transform 会生成层叠上下文，放大/拖拽后可能盖住工具条并拦截点击
         style={{ zIndex: 10, background: 'linear-gradient(180deg, rgba(0,0,0,0.55) 0%, rgba(0,0,0,0) 100%)' }}
         onClick={(e) => e.stopPropagation()}
       >
-        <span className="text-sm tabular-nums" style={{ color: 'rgba(255,255,255,0.8)' }}>
+        <span className="text-sm tabular-nums max-md:font-semibold max-md:whitespace-nowrap" style={{ color: 'rgba(255,255,255,0.8)' }}>
           {safeIdx + 1} / {total}
         </span>
-        <div className="flex items-center gap-1.5" style={{ color: 'rgba(255,255,255,0.85)' }}>
+        <div className="flex items-center gap-1.5 max-md:gap-0" style={{ color: 'rgba(255,255,255,0.85)' }}>
           <button
             type="button"
             onClick={(e) => { e.stopPropagation(); zoomBy(0.8); }}
@@ -188,7 +194,7 @@ export function ImageLightbox({
           <button
             type="button"
             onClick={(e) => { e.stopPropagation(); resetView(); }}
-            className="rounded-lg px-2 py-1 text-xs tabular-nums transition-colors hover-bg-soft"
+            className="rounded-lg px-2 py-1 text-xs tabular-nums transition-colors hover-bg-soft max-md:h-11 max-md:px-0 max-md:text-sm"
             aria-label="复位"
             title="复位 (0)"
             style={{ minWidth: 48 }}
@@ -209,14 +215,14 @@ export function ImageLightbox({
             <button
               type="button"
               onClick={(e) => { e.stopPropagation(); resetView(); }}
-              className={iconBtn}
+              className="rounded-lg p-1.5 transition-colors hover-bg-soft max-md:hidden"
               aria-label="还原"
               title="还原 (0)"
             >
               <RotateCcw size={16} />
             </button>
           )}
-          <span className="mx-1 w-px self-stretch bg-token-nested"  />
+          <span className="mx-1 w-px self-stretch bg-token-nested max-md:hidden"  />
           <a
             href={src}
             download
@@ -244,7 +250,7 @@ export function ImageLightbox({
         <button
           type="button"
           onClick={(e) => { e.stopPropagation(); prev(); }}
-          className="absolute left-4 top-1/2 -translate-y-1/2 rounded-full p-3 transition-all hover-bg-soft"
+          className="absolute left-4 max-md:left-1 top-1/2 -translate-y-1/2 rounded-full p-3 transition-all hover-bg-soft max-md:p-2"
           style={{ zIndex: 10, color: 'rgba(255,255,255,0.85)', background: 'rgba(0,0,0,0.4)' }}
           aria-label="上一张 (←)"
           title="上一张 (←)"
@@ -256,7 +262,7 @@ export function ImageLightbox({
         <button
           type="button"
           onClick={(e) => { e.stopPropagation(); next(); }}
-          className="absolute right-4 top-1/2 -translate-y-1/2 rounded-full p-3 transition-all hover-bg-soft"
+          className="absolute right-4 max-md:right-1 top-1/2 -translate-y-1/2 rounded-full p-3 transition-all hover-bg-soft max-md:p-2"
           style={{ zIndex: 10, color: 'rgba(255,255,255,0.85)', background: 'rgba(0,0,0,0.4)' }}
           aria-label="下一张 (→)"
           title="下一张 (→)"
