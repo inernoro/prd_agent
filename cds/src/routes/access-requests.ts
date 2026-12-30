@@ -1,7 +1,8 @@
 /**
  * 被动授权(Passive Access Grant)— 最短路径,用户只点一次「批准」。
  *
- * 链路(用户只碰 1 处):
+ * 单份草稿走独立 draft-access-requests。经过人类审批后仅限指定目标，不签项目密钥。
+ * 普通项目链路(用户只碰 1 处):
  *   1. Agent 需要权限时,直接 POST /api/projects/:id/access-requests 发起申请。
  *      **无需任何预置密钥**(免密 + 按项目限量防刷);接口当场返回一个一次性
  *      「轮询票据」(pollToken)只给发起方。
@@ -19,9 +20,11 @@
  */
 
 import { Router } from 'express';
+import { closeDraftTask, registerDraftRequests, type DraftTargetResolver } from './draft-task-access.js';
 import { randomBytes, createHash, timingSafeEqual } from 'node:crypto';
 import type { StateService } from '../services/state.js';
 import type { AccessRequest, AgentKey, GlobalAgentKey } from '../types.js';
+import { maskSecrets } from '../services/secret-masker.js';
 import { cdsEventsBus } from '../services/cds-events-bus.js';
 import { inspectAccessRecovery, principalRecoveryBlock, recoveryMessage } from '../services/access-recovery.js';
 import { bootstrapTarget } from '../services/bootstrap-target.js';
@@ -33,6 +36,7 @@ import { accessRequestNotificationRecipient, findNotificationKey, keyNotificatio
 import type { NotificationKeyRef } from '../types.js';
 
 export interface AccessRequestsRouterDeps {
+  resolveDraftTarget?: DraftTargetResolver;
   stateService: StateService;
   /**
    * CDS 鉴权模式。disabled 模式(本地 dev,全站无鉴权)下没有任何中间件会标记
@@ -125,6 +129,8 @@ export function createAccessRequestsRouter(deps: AccessRequestsRouterDeps): Rout
     next();
   });
 
+  if (deps.resolveDraftTarget) registerDraftRequests(router, stateService, deps.resolveDraftTarget, MAX_PENDING_PER_PROJECT);
+
   router.get('/projects/:id/access-status', (req, res) => {
     const project = stateService.getProject(req.params.id);
     const proof = project && inspectAccessRecovery(stateService, project.id, presentedKey(req));
@@ -174,7 +180,7 @@ export function createAccessRequestsRouter(deps: AccessRequestsRouterDeps): Rout
     const agentName = typeof body.agentName === 'string' && body.agentName.trim()
       ? body.agentName.trim().slice(0, 100) : 'AI Agent';
     const purpose = typeof body.purpose === 'string' && body.purpose.trim()
-      ? body.purpose.trim().slice(0, 500) : designAccess ? '请求当前项目的设计访问权限。' : '请求项目访问权限。';
+      ? maskSecrets(body.purpose.trim().slice(0, 500)) : designAccess ? '请求当前项目的设计访问权限。' : '请求项目访问权限。';
 
     // 这条路由是免鉴权的（鸡生蛋：还没凭据才来申请），所以主体身份只能在这里
     // 核对原身份：已知身份停用或项目撤权时只等待恢复，不能退成匿名申请。
@@ -241,7 +247,7 @@ export function createAccessRequestsRouter(deps: AccessRequestsRouterDeps): Rout
     const agentName = typeof body.agentName === 'string' && body.agentName.trim()
       ? body.agentName.trim().slice(0, 100) : 'AI Agent';
     const purpose = typeof body.purpose === 'string' && body.purpose.trim()
-      ? body.purpose.trim().slice(0, 500) : '申请一次性创建新项目权限。';
+      ? maskSecrets(body.purpose.trim().slice(0, 500)) : '申请一次性创建新项目权限。';
     const target = bootstrapTarget(body.requestedProject);
     if (!target) {
       res.status(400).json({ error: 'bootstrap_target_required', message: '请让 Agent 提供1至60字符的项目名称和完整 Git 仓库，再提交接入申请；不需要复制密钥。' });
@@ -280,7 +286,7 @@ export function createAccessRequestsRouter(deps: AccessRequestsRouterDeps): Rout
     // project.id,调用方可能用 slug 轮询,直接字面比对会误判 404。
     const project = stateService.getProject(req.params.id);
     const item = stateService.getAccessRequest(req.params.reqId);
-    if (!project || !item || item.projectId !== project.id) {
+    if (!project || !item || item.draftTask || item.projectId !== project.id) {
       res.status(404).json({ error: 'request_not_found', message: `Access request '${req.params.reqId}' not found.` });
       return;
     }
@@ -520,6 +526,24 @@ export function createAccessRequestsRouter(deps: AccessRequestsRouterDeps): Rout
       res.status(404).json({ error: 'project_not_found', message: `Project '${item.projectId}' no longer exists.` });
       return;
     }
+    if (item.draftTask) {
+      if (!isHumanSystemOwner(req)) {
+        res.status(403).json({ error: 'system_owner_required', message: '请系统管理员审批这份草稿。' });
+        return;
+      }
+      if (!deps.resolveDraftTarget || project.mirror || req.body?.draftBoardId !== item.draftTask.boardId) {
+        res.status(409).json({ error: 'draft_target_changed', message: '请刷新申请并核对草稿目标。' });
+        return;
+      }
+      const expiresAt = new Date(now.getTime() + 24 * 60 * 60 * 1000).toISOString();
+      stateService.updateAccessRequest(item.id, { status: 'approved', decidedAt: now.toISOString(),
+        decidedBy: decider(req), approvedByAccountId: verifiedHumanAccountId(req), expiresAt });
+      cdsEventsBus.publish('access-request.decided', {
+        requestId: item.id, projectId: item.projectId, status: 'approved',
+      });
+      res.json({ approved: true, requestId: item.id, expiresAt });
+      return;
+    }
     if (item.designAccess && project.mirror) {
       res.status(409).json({ error: 'design_project_mirrored', message: '请在原 CDS 项目批准设计权限' });
       return;
@@ -612,6 +636,20 @@ export function createAccessRequestsRouter(deps: AccessRequestsRouterDeps): Rout
       requestId: item.id, projectId: project.id, status: 'approved',
     });
     res.json({ approved: true, requestId: item.id });
+  });
+
+  router.post('/access-requests/:reqId/revoke', (req, res) => {
+    if (!isHumanSystemOwner(req)) {
+      res.status(403).json({ error: 'system_owner_required', message: '请系统管理员收回草稿授权。' });
+      return;
+    }
+    const item = stateService.getAccessRequest(req.params.reqId);
+    if (!item?.draftTask || item.status !== 'approved') {
+      res.status(409).json({ error: 'draft_task_unavailable', message: '此授权已不可用，请刷新列表。' });
+      return;
+    }
+    closeDraftTask(stateService, item, decider(req));
+    res.json({ cancelled: true });
   });
 
   router.post('/access-requests/:reqId/reject', (req, res) => {

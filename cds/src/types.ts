@@ -2556,6 +2556,8 @@ export interface CdsState {
    * 标记 rejected。与 pendingImports 平级放顶层,审批盒一次列出所有项目的待批申请。
    */
   accessRequests?: AccessRequest[];
+  /** Paged separately from legacy requests, which can hold an undelivered project credential. */
+  draftAccessRequests?: DraftAccessRequest[];
   /** 批准式设备接入/全失联恢复；凭据交付信封由发起方票据加密。 */
   identityConnections?: IdentityConnection[];
   /**
@@ -4777,6 +4779,28 @@ export interface IdentityConnection {
   projectCredentialId?: string;
   /** AES-GCM；只有持有pollToken的发起方请求时才能解封。 */
   envelope?: { iv: string; tag: string; ciphertext: string };
+}
+
+export interface DraftTask {
+  title: string;
+  topicKey: string;
+  boardId: string;
+  /** A pre-existing board is bound to its original creation, even if someone reuses its ID. */
+  existing?: { title: string; createdAt: string };
+}
+
+export interface AccessInboxItem extends AccessRequest {
+  draftTask?: DraftTask;
+  closedAt?: string;
+  closedBy?: string;
+}
+
+/** Draft grants never issue project keys or change project membership. */
+export interface DraftAccessRequest extends AccessInboxItem {
+  kind: 'project';
+  draftTask: DraftTask;
+  issuedKeyPlaintext?: never;
+  issuedKeyId?: never;
 }
 
 export interface AccessRequest {

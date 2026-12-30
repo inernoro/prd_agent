@@ -32,8 +32,11 @@ interface AccessRequest {
   projectId: string;
   projectName?: string;
   agentName: string;
+  principalId?: string;
   purpose: string;
-  status: 'pending' | 'approved' | 'rejected';
+  status: 'pending' | 'approved' | 'rejected' | 'expired' | 'cancelled';
+  draftTask?: { boardId: string; title: string; topicKey: string; existing?: { title: string } };
+  expiresAt?: string;
   createdAt: string;
   decidedAt?: string;
   creationReceiptEnabled?: boolean;
@@ -57,15 +60,31 @@ const designApprovalLabels = {
 } as const;
 
 function approveLabel(request: AccessRequest): string {
+  if (request.draftTask) return '允许做这份草稿';
   if (request.kind === 'bootstrap') return '批准一次建项目';
   return request.designAccess ? `批准${designApprovalLabels[request.designAccess]}` : '批准项目访问';
 }
 
 function RequestTarget({ request }: { request: AccessRequest }): JSX.Element | null {
+  const task = request.draftTask;
+  if (task) {
+    return <>
+      <dl className="mt-3 grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-2 rounded-lg bg-[hsl(var(--surface-sunken))] p-3 text-[1rem] leading-6 [overflow-wrap:anywhere]">
+        <dt className="text-muted-foreground">项目</dt><dd>{request.projectName || request.projectId}</dd>
+        <dt className="text-muted-foreground">草稿</dt>
+        <dd>{task.existing ? <>续改《{task.existing.title}》<span className="block text-xs text-muted-foreground">{task.boardId}</span></> : <>新建《{task.title}》</>}</dd>
+        <dt className="text-muted-foreground">范围</dt><dd>只能查看和编辑这份草稿。项目成员和同仓联合项目可见。</dd>
+        <dt className="text-muted-foreground">期限</dt><dd>任务结束即失效，最长 24 小时。可随时在信息中心收回。</dd>
+      </dl>
+      <p className="mt-2 text-[0.875rem] leading-5 text-muted-foreground">不含其他草稿、对外分享、正式发布、部署和环境变量。</p>
+    </>;
+  }
   if (request.designAccess) {
     return <p className="mt-2 text-xs text-muted-foreground">申请范围为当前项目的{designApprovalLabels[request.designAccess]}。</p>;
   }
-  if (request.kind !== 'bootstrap') return null;
+  if (request.kind !== 'bootstrap') return <p className="mt-2 text-xs leading-5 text-muted-foreground">
+    将授予整个项目的读写权限，包括查看项目环境变量。{request.principalId ? '同一身份可在其他工作区恢复授权。' : '该申请未绑定个人身份。'}
+  </p>;
   return (
     <div className="mt-2 rounded-md bg-[hsl(var(--surface-sunken))] px-3 py-2 text-xs leading-5 break-all">
       <p>申请目标：{request.requestedProject?.name || '未提供项目名称'}</p>
@@ -85,6 +104,8 @@ export function AccessRequestInbox({
   queue?: 'inbox' | 'all';
 } = {}): JSX.Element | null {
   const location = useLocation();
+  const [activeDrafts, setActiveDrafts] = useState<AccessRequest[]>([]);
+  const [decisionError, setDecisionError] = useState('');
   const [pending, setPending] = useState<AccessRequest[]>([]);
   const [receipts, setReceipts] = useState<AccessRequest[]>([]);
   const [dismissed, setDismissed] = useState<string[]>(() => readDismissedReceipts());
@@ -119,16 +140,17 @@ export function AccessRequestInbox({
       const result = await (fresh ? refreshGate.runFresh(read) : refreshGate.run(read));
       if (!mounted.current) return;
       setRefreshError('');
-      if (result.kind === 'forbidden') { setPending([]); setReceipts([]); return; }
+      if (result.kind === 'forbidden') { setPending([]); setActiveDrafts([]); setReceipts([]); return; }
       const data = result.data;
       const requests = data.requests || [];
+      setActiveDrafts(requests.filter(r => r.draftTask && r.status === 'approved' && Date.parse(r.expiresAt || '') > Date.now()));
       setPending(requests.filter((r) => r.status === 'pending'));
       setReceipts(requests.filter((r) => r.kind === 'bootstrap' && r.status === 'approved' && r.creationReceiptEnabled
         && Date.now() - Date.parse(r.decidedAt || r.createdAt) < 24 * 60 * 60 * 1000)
         .sort((a, b) => (b.decidedAt || b.createdAt).localeCompare(a.decidedAt || a.createdAt)));
     } catch (error) {
       if (!mounted.current) return;
-      if (error instanceof ApiError && error.status === 401) { setPending([]); setReceipts([]); }
+      if (error instanceof ApiError && error.status === 401) { setPending([]); setActiveDrafts([]); setReceipts([]); }
       setRefreshError(error instanceof Error ? error.message : '请求失败，请稍后重试');
     }
   }, [refreshGate, queue]);
@@ -139,12 +161,33 @@ export function AccessRequestInbox({
     if (busy) return;
     setBusy(reqId);
     try {
-      await apiRequest(`/api/access-requests/${encodeURIComponent(reqId)}/approve`, { method: 'POST' });
+      setDecisionError('');
+      const task = pending.find(item => item.id === reqId)?.draftTask;
+      await apiRequest(`/api/access-requests/${encodeURIComponent(reqId)}/approve`, {
+        method: 'POST', ...(task ? { body: { draftBoardId: task.boardId } } : {}),
+      });
+      await refresh(true);
+    } catch {
+      setDecisionError('暂未确认批准结果，已重新核对申请状态。');
       await refresh(true);
     } finally {
       setBusy(null);
     }
-  }, [busy, refresh]);
+  }, [busy, pending, refresh]);
+
+  const revoke = async (id: string) => {
+    if (busy) return;
+    setBusy(id);
+    setDecisionError('');
+    try {
+      await apiRequest(`/api/access-requests/${encodeURIComponent(id)}/revoke`, { method: 'POST', body: {} });
+    } catch {
+      setDecisionError('暂未确认是否收回，请核对授权列表。');
+    } finally {
+      await refresh(true);
+      setBusy(null);
+    }
+  };
 
   const reject = useCallback(async (reqId: string) => {
     if (busy) return;
@@ -152,10 +195,14 @@ export function AccessRequestInbox({
     try {
       await apiRequest(`/api/access-requests/${encodeURIComponent(reqId)}/reject`, { method: 'POST', body: {} });
       setPending((prev) => prev.filter((r) => r.id !== reqId));
+      setDecisionError('');
+    } catch {
+      setDecisionError('暂未确认拒绝结果，已重新核对申请状态。');
+      await refresh(true);
     } finally {
       setBusy(null);
     }
-  }, [busy]);
+  }, [busy, refresh]);
 
   const count = pending.length;
   useEffect(() => {
@@ -180,9 +227,22 @@ export function AccessRequestInbox({
     );
     return placement === 'floating' ? createPortal(errorNotice, document.body) : errorNotice;
   }
-  if (count === 0 && !receipt) return null;
+  const active = placement !== 'floating' && activeDrafts.length > 0 ? (
+    <section className="space-y-2 rounded-lg bg-[hsl(var(--surface-sunken))] p-3 text-sm" aria-label="生效中的草稿授权">
+      <h3 className="font-medium">生效中的草稿授权</h3>
+      {activeDrafts.map(r => <div key={r.id} className="flex flex-wrap items-center gap-2">
+        <div className="min-w-0 flex-1 [overflow-wrap:anywhere]">
+          {r.projectName || r.projectId} · {r.draftTask?.existing?.title || r.draftTask?.title}
+          <p className="text-xs text-muted-foreground">{new Date(r.expiresAt!).toLocaleString('zh-CN')} 到期</p>
+        </div>
+        <Button className="cds-touch-target min-h-10" variant="outline" disabled={Boolean(busy)} onClick={() => void revoke(r.id)}>收回授权</Button>
+      </div>)}
+      {decisionError && <p role="alert">{decisionError}</p>}
+    </section>
+  ) : null;
+  if (count === 0 && !receipt) return active;
   const primary = pending.find((item) => placement !== 'floating' || !deferredRequests.includes(item.id));
-  if (!primary && !receipt) return null;
+  if (!primary && !receipt) return active;
   const primaryBusy = primary && busy === primary.id;
 
   const receiptCard = receipt ? (
@@ -219,42 +279,45 @@ export function AccessRequestInbox({
       <div className="absolute inset-y-0 left-0 w-1 bg-warn" aria-hidden />
       <div className="p-4 pl-5">
         <div className="flex items-start gap-3">
-          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full
-                          bg-warn-soft text-warn">
+          <div className={primary.draftTask ? 'hidden sm:flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-warn-soft text-warn'
+            : 'flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-warn-soft text-warn'}>
             <ShieldAlert className="h-5 w-5" />
           </div>
           <div className="min-w-0 flex-1">
             <div className="flex items-center justify-between gap-3">
-              <h2 className="text-base font-semibold text-foreground">需要你的授权</h2>
+              <h2 className="text-[1.175rem] font-semibold text-foreground">{primary.draftTask ? '允许设计助手做这份草稿？' : '需要你的授权'}</h2>
               <span className="inline-flex h-6 min-w-6 items-center justify-center rounded-full
                                bg-warn px-2 text-xs font-bold text-black">
                 {count}
               </span>
             </div>
-            <p className="mt-1 text-sm leading-5 text-muted-foreground">
+            {primary.draftTask ? <p className="mt-1 text-[0.975rem] leading-6 text-muted-foreground [overflow-wrap:anywhere]">
+              {primary.purpose || '将方案保存到 CDS，方便项目成员查看和讨论。'}
+            </p> : <p className="mt-1 text-[0.975rem] leading-6 text-muted-foreground [overflow-wrap:anywhere]">
               <strong className="text-foreground">{primary.agentName || '未知 Agent'}</strong>
               {' '}申请
               {primary.kind === 'bootstrap' ? '创建一个新项目' : (
                 <>访问项目 <code className="font-mono text-foreground">{primary.projectName || primary.projectId}</code></>
               )}
-            </p>
+            </p>}
             <RequestTarget request={primary} />
-            {primary.purpose ? (
+            {!primary.draftTask && primary.purpose ? (
               <p className="mt-2 rounded-md bg-[hsl(var(--surface-sunken))] px-3 py-2
                             text-xs leading-5 text-foreground/85">
                 {primary.purpose}
               </p>
             ) : null}
-            <p className="mt-2 text-[0.6875rem] text-muted-foreground">
-              {new Date(primary.createdAt).toLocaleString('zh-CN')}，授权内容只会交付给发起方一次
+            <p className="mt-2 text-[0.8125rem] text-muted-foreground">
+              {new Date(primary.createdAt).toLocaleString('zh-CN')} · {primary.draftTask ? '实例接入，未绑定个人账号' : '授权内容只交付一次'}
             </p>
           </div>
         </div>
+        {decisionError && <p role="alert" className="mt-2 text-sm text-destructive">{decisionError}</p>}
         <div className="mt-4 grid grid-cols-[auto_minmax(0,1fr)] gap-2">
           <Button
             type="button"
             variant="outline"
-            className="min-h-10"
+            className="cds-touch-target min-h-10 h-auto whitespace-normal px-3 text-[0.975rem]"
             onClick={() => { void reject(primary.id); }}
             disabled={primaryBusy}
           >
@@ -264,7 +327,7 @@ export function AccessRequestInbox({
           <Button
             type="button"
             variant="default"
-            className="min-h-10"
+            className="cds-touch-target min-h-10 h-auto whitespace-normal px-3 text-[0.975rem]"
             onClick={() => { void approve(primary.id); }}
             disabled={primaryBusy || (primary.kind === 'bootstrap' && !primary.targetBound)}
           >
@@ -275,17 +338,17 @@ export function AccessRequestInbox({
         {placement === 'floating' ? <Button
           type="button"
           variant="ghost"
-          className="mt-2 min-h-10 w-full"
+          className="cds-touch-target mt-3 min-h-10 w-full"
           onClick={() => setDeferredRequests((current) => [...new Set([...current, ...pending.map((item) => item.id)])])}
         >稍后在信息中心处理</Button> : null}
-        <button
+        {(!primary.draftTask || count > 1) && <button
           type="button"
           onClick={() => setOpen(true)}
-          className="mt-2 min-h-10 w-full rounded-md text-xs font-medium text-muted-foreground
+          className="cds-touch-target mt-3 min-h-10 w-full rounded-md text-xs font-medium text-muted-foreground
                      transition-colors hover:bg-[hsl(var(--surface-sunken))] hover:text-foreground"
         >
           {count > 1 ? `查看全部 ${count} 条申请` : '查看申请详情'}
-        </button>
+        </button>}
       </div>
     </section>
   ) : receiptCard;
@@ -306,6 +369,7 @@ export function AccessRequestInbox({
   return (
     <>
       {primarySurface}
+      {active}
 
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent
@@ -318,8 +382,7 @@ export function AccessRequestInbox({
               需要你的明确授权
             </DialogTitle>
             <DialogDescription>
-              外部 Agent 可以在没有预置密钥时发起申请。已有项目会签发该项目的授权；首次接入
-              只签发一次性建项目权限，项目创建后自动失效。授权内容只交付给发起方一次，此处不显示。
+              请核对每条申请的目标和范围。单份草稿授权只能用于指定草稿，创建新项目的授权用完即失效。
             </DialogDescription>
           </DialogHeader>
 
@@ -330,7 +393,7 @@ export function AccessRequestInbox({
               pending.map((item) => {
                 const isBusy = busy === item.id;
                 return (
-                  <div key={item.id} className="cds-surface-sunken cds-hairline rounded-md p-3">
+                  <div key={item.id} className="cds-surface-sunken cds-hairline rounded-md p-3 [overflow-wrap:anywhere]">
                     <div className="text-sm">
                       <div className="font-semibold text-foreground">{item.agentName || '未知 Agent'}</div>
                       <div className="text-xs text-muted-foreground mt-0.5">
@@ -347,12 +410,12 @@ export function AccessRequestInbox({
                         <div className="mt-1 text-xs text-foreground/80">{item.purpose}</div>
                       ) : null}
                     </div>
-                    <div className="mt-3 flex justify-end gap-2">
-                      <Button type="button" variant="outline" size="sm" onClick={() => reject(item.id)} disabled={isBusy}>
+                    <div className="mt-3 flex flex-wrap justify-end gap-2 [&_button]:min-h-10">
+                      <Button className="cds-touch-target" type="button" variant="outline" size="sm" onClick={() => reject(item.id)} disabled={isBusy}>
                         {isBusy ? <Loader2 className="animate-spin" /> : null}
                         拒绝
                       </Button>
-                      <Button type="button" variant="default" size="sm" onClick={() => approve(item.id)} disabled={isBusy || (item.kind === 'bootstrap' && !item.targetBound)}>
+                      <Button className="cds-touch-target" type="button" variant="default" size="sm" onClick={() => approve(item.id)} disabled={isBusy || (item.kind === 'bootstrap' && !item.targetBound)}>
                         {isBusy ? <Loader2 className="animate-spin" /> : null}
                         {approveLabel(item)}
                       </Button>

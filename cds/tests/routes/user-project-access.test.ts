@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
 import { createHash, createDecipheriv } from 'node:crypto';
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import express from 'express';
 import * as sqlConsole from '../../src/services/sql-console-executor.js';
 import { broadcastActivity, createServer, nextActivitySeq } from '../../src/server.js';
@@ -1944,6 +1944,152 @@ describe('human project grants through the production server', () => {
         .toMatchObject({ status: 200, body: { projectId: 'project-a', permissions: { implementation: true } } });
     }
     expect((await credentialCall('GET', '/api/projects/project-b/design/intake', issued.body.plaintext)).status).toBe(403);
+  });
+
+  function draftClient() {
+    const key = 'fixture-instance-design-task';
+    vi.stubEnv('CDS_AI_ACCESS_KEY', key);
+    const requests = '/api/projects/project-a/draft-access-requests';
+    const boards = '/api/projects/project-a/design/boards';
+    const target = { title: '手机审批页面', topicKey: '审批页面' };
+    const agent = async (method: string, url: string, body?: unknown, id?: string, token = 'a'.repeat(43)) => {
+      const res = await fetch(base + url, { method, headers: {
+        'Content-Type': 'application/json', 'X-AI-Access-Key': key, 'X-Poll-Token': token,
+        ...(id && { 'X-CDS-Draft-Request': id }),
+      }, ...(body && { body: JSON.stringify(body) }) });
+      return { status: res.status, body: await res.json() };
+    };
+    return { agent, requests, boards, target };
+  }
+
+  it('resumes the real draft CLI after an interrupted wait, verifies the link and finishes the task', async () => {
+    const key = 'fixture-instance-draft-cli';
+    vi.stubEnv('CDS_AI_ACCESS_KEY', key);
+    const cli = path.resolve('../.claude/skills/cds/cli/cdscli.py');
+    const run = (...args: string[]) => new Promise<any>((resolve, reject) => {
+      execFile('python3', [cli, 'design', 'draft', ...args], {
+        cwd: dir, env: { PATH: process.env.PATH, HOME: dir, CDS_HOST: base, AI_ACCESS_KEY: key,
+          CDSCLI_NO_AUTO_UPDATE: '1', PYTHONUTF8: '1' }, timeout: 12000,
+      }, (_err, out, err) => {
+        if ((out + err).includes(key)) return reject(new Error('The CLI printed an instance secret.'));
+        try { resolve(JSON.parse(out)); } catch { reject(new Error('CLI returned no JSON: ' + err.slice(-250))); }
+      });
+    });
+    const project = ['--project', 'project-a'];
+    const create = ['create', ...project, '--title', '审批演示', '--html', 'demo.html', '--approval-wait', '0'];
+    execFileSync('git', ['init', '-q', dir]);
+    fs.writeFileSync(path.join(dir, 'demo.html'), '<!doctype html><html><body>第一版</body></html>');
+    const start = await run(...create);
+    expect(start, start.error).toMatchObject({ ok: false, reason: 'draft_approval_pending' });
+    expect((await run(...create)).requestId).toBe(start.requestId);
+    const request = state.getAccessRequest(start.requestId)!;
+    const board = request.draftTask!.boardId;
+    await call('POST', '/api/access-requests/' + request.id + '/approve', owner, { draftBoardId: board });
+    const done = await run(...create);
+    expect(done).toMatchObject({ ok: true, data: { verified: true, board: { id: board },
+      draftUrl: base + '/design?project=project-a&board=' + board } });
+    expect((await run(...create)).data.reused).toBe(true);
+    expect((await run('sheet-create', 'active', ...project, '--title', '第二版')).data.verified).toBe(true);
+    expect((await run('sheets', 'active', ...project)).data.sheets).toHaveLength(2);
+    expect((await run('finish', 'active', ...project)).data.status).toBe('cancelled');
+    expect((await run(...create)).reason).toBe('cancelled');
+    expect(state.listAccessRequests()).toHaveLength(1);
+    expect(fs.existsSync(path.join(dir, '.cds/credentials.json'))).toBe(false);
+  }, 60000);
+
+  it('limits draft task approval to the selected board without issuing a project key', async () => {
+    const { agent, requests, boards, target } = draftClient();
+    const grants = structuredClone(state.getProjectGrants());
+    const [first, again] = await Promise.all([agent('POST', requests, target), agent('POST', requests, target)]);
+    expect([first.status, again.status].sort()).toEqual([200, 201]);
+    const id = first.body.requestId;
+    expect(again.body.requestId).toBe(id);
+    expect((await agent('POST', requests, { ...target, topicKey: 'another' })).status).toBe(409);
+    const poll = requests + '/' + id;
+    const approve = '/api/access-requests/' + id + '/approve';
+    const inbox = (await call('GET', '/api/access-requests')).body.requests;
+    expect(inbox).toHaveLength(1);
+    expect(inbox[0].pollTokenHash).toBeUndefined();
+    const board = inbox[0].draftTask.boardId;
+    const decision = { draftBoardId: board };
+    expect((await agent('POST', boards, target, id)).status).toBe(403);
+    expect((await agent('POST', approve, decision)).status).toBe(403);
+    expect((await call('POST', approve, member, decision)).status).toBe(403);
+    expect((await call('POST', approve, owner)).status).toBe(409);
+    expect((await call('POST', approve, owner, decision)).status).toBe(200);
+    expect((await agent('GET', poll, undefined, id, 'b'.repeat(43))).status).toBe(403);
+    const status = await agent('GET', poll);
+    expect(status.body).toMatchObject({ status: 'approved', boardId: board });
+    expect(status.body.authorizationKey).toBeUndefined();
+    expect(state.getAgentKeys('project-a')).toHaveLength(0);
+    expect(state.getProjectGrants()).toEqual(grants);
+    await state.flush();
+    const restored = new StateService(path.join(dir, 'state.json'), dir);
+    restored.load();
+    expect(restored.getAccessRequest(id)).toMatchObject({ status: 'approved', draftTask: { boardId: board } });
+    expect(() => restored.updateAccessRequest(id, { issuedKeyPlaintext: 'invalid' })).toThrow();
+    const create = { ...target, empty: true, requestId: 'first' };
+    const result = await agent('POST', boards, create, id);
+    expect(result).toMatchObject({ status: 201, body: { board: { id: board } } });
+    expect((await agent('POST', boards, create, id)).body.reused).toBe(true);
+    const boardPath = boards + '/' + board;
+    expect((await agent('GET', boardPath, undefined, id)).status).toBe(200);
+    for (const i of [1, 2, 3, 4, 5]) {
+      expect((await agent('POST', boardPath + '/sheets', { title: '第' + i + '轮', requestId: 'edit' + i }, id)).status).toBe(201);
+    }
+    expect(state.listAccessRequests()).toHaveLength(1);
+    expect((await agent('GET', boardPath + '/sheets', undefined, id)).body.sheets).toHaveLength(6);
+    for (const url of [boards, boards + '/BRD-FFFF', boardPath.replace('project-a', 'project-b'), boardPath + '?version=1']) {
+      expect((await agent('GET', url, undefined, id)).status).toBe(403);
+    }
+    for (const url of [boardPath + '/shares', boardPath + '/merge', boards + '-mcp', boardPath + '/frames/f/decide',
+      '/api/projects/project-a/design/commands']) {
+      expect((await agent('POST', url, {}, id)).status).toBe(403);
+    }
+    for (const extra of [{ title: '别的任务' }, { topicKey: 'other' }, { forceNew: true }, { ownerId: 'member' }]) {
+      expect((await agent('POST', boards, { ...target, ...extra }, id)).status).toBe(403);
+    }
+    expect((await call('POST', '/api/access-requests/' + id + '/revoke')).status).toBe(200);
+    expect((await agent('GET', boardPath, undefined, id)).status).toBe(403);
+    expect((await agent('POST', requests, target)).body.status).toBe('cancelled');
+  });
+
+  it('resolves an existing topic before approval and stops if its original board changes', async () => {
+    const { agent, requests, boards, target } = draftClient();
+    const original = await call('POST', boards, owner, { ...target, empty: true, requestId: 'original' });
+    const board = original.body.board.id;
+    const start = await agent('POST', requests, { ...target, title: '第二阶段', purpose: '在原方案上验证手机易用性' });
+    const id = start.body.requestId;
+    expect(start.body.boardId).toBeUndefined();
+    const item = state.getAccessRequest(id)!;
+    expect(item.draftTask).toMatchObject({ boardId: board, existing: { title: target.title } });
+    expect(item.purpose).toBe('在原方案上验证手机易用性');
+    await store.setUserAdministrator(memberId, true);
+    expect((await call('POST', '/api/access-requests/' + id + '/approve', member, { draftBoardId: board })).status).toBe(200);
+    const next = await agent('POST', boards, { ...target, title: '第二阶段', requestId: 'next' }, id);
+    expect(next.body.board.id).toBe(board);
+    const rename = await call('PUT', boards + '/' + board, owner, { topicKey: 'different-topic', requestId: 'rename' });
+    expect(rename.status).toBe(200);
+    expect((await agent('GET', boards + '/' + board, undefined, id)).status).toBe(409);
+    expect((await agent('POST', boards, { ...target, title: '第二阶段', requestId: 'another' }, id)).status).toBe(409);
+    expect((await call('GET', boards)).body.boards).toHaveLength(1);
+  });
+
+  it('keeps rejection, expiry and completion final for the original draft request', async () => {
+    const { agent, requests, target } = draftClient();
+    for (const status of ['rejected', 'expired', 'cancelled']) {
+      const token = status[0].repeat(43);
+      const id = (await agent('POST', requests, target, undefined, token)).body.requestId;
+      if (status === 'rejected') await call('POST', '/api/access-requests/' + id + '/reject');
+      if (status === 'expired') state.updateAccessRequest(id, { expiresAt: new Date(0).toISOString() });
+      if (status === 'cancelled') await agent('POST', requests + '/' + id + '/finish', {}, id, token);
+      expect((await agent('GET', requests + '/' + id, undefined, id, token)).body.status).toBe(status);
+      expect((await agent('POST', requests, target, undefined, token)).body.requestId).toBe(id);
+      expect(state.getAccessRequest(id)?.decidedAt).toBeTruthy();
+    }
+    expect(state.countPendingAccessRequests('project-a')).toBe(0);
+    expect(state.pruneAccessRequests(0)).toBe(3);
+    expect(state.listAccessRequests()).toHaveLength(0);
   });
 
   it('reports an authenticated instance key without implying that a private project exists', async () => {

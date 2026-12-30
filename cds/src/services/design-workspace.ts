@@ -59,7 +59,10 @@ import {
   type ModuleGovernanceBinding,
 } from '../shared/design-framework-profile.js';
 
-export type DesignActor = PlanningActor & { steward?: boolean; feedbackSupplement?: boolean; gitPublishOnly?: boolean; requireGitSource?: boolean; feedback?: boolean;
+export type DesignActor = PlanningActor & {
+  draftTask?: import('../types.js').DraftTask;
+  checkDraftGrant?: () => void;
+  steward?: boolean; feedbackSupplement?: boolean; gitPublishOnly?: boolean; requireGitSource?: boolean; feedback?: boolean;
   designRole?: 'design-agent' | 'impl-agent';
   /** 签发或认领该 Agent Key 的已验证成员编号（个人画板默认绑定到该成员空间）。 */
   ownerUserId?: string;

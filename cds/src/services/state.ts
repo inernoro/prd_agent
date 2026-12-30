@@ -42,6 +42,8 @@ import type {
   UserCredential,
   ProjectGrant,
   AccessRequest,
+  AccessInboxItem,
+  DraftAccessRequest,
   IdentityConnection,
   CustomEnvStore,
   ConfigSnapshot,
@@ -4314,9 +4316,20 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     this.save(HINT_GLOBAL);
   }
 
-  /** 申请者离线后仍关闭过期审批与未领取的一次授权，清除待交付明文。 */
+  addDraftAccessRequest(item: DraftAccessRequest): void {
+    (this.state.draftAccessRequests ??= []).push(item);
+    this.save(HINT_GLOBAL);
+  }
+
+  /** 申请者离线后仍关闭过期草稿任务和一次建项目授权，清除待交付明文。 */
   expireBootstrapAccessRequests(now = Date.now()): void {
     const expiredIds: string[] = [];
+    for (const item of this.state.draftAccessRequests || []) {
+      if (!['pending', 'approved'].includes(item.status) || Date.parse(item.expiresAt || '') > now) continue;
+      item.status = 'expired';
+      item.decidedAt ??= new Date(now).toISOString();
+      expiredIds.push(item.id);
+    }
     for (const item of this.state.accessRequests || []) {
       if (item.kind !== 'bootstrap' || item.createdProject
         || !['pending', 'approved'].includes(item.status)) continue;
@@ -4340,22 +4353,34 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     }
   }
 
-  listAccessRequests(): AccessRequest[] {
-    return this.state.accessRequests || [];
+  listAccessRequests(): AccessInboxItem[] {
+    const legacy = this.state.accessRequests || [];
+    const drafts = this.state.draftAccessRequests || [];
+    return drafts.length ? [...legacy, ...drafts].sort((a, b) => a.createdAt.localeCompare(b.createdAt)) : legacy;
   }
 
   /** 某项目当前 pending 的授权申请数,用于免密发起的限量防刷。 */
   countPendingAccessRequests(projectId: string): number {
-    return (this.state.accessRequests || []).filter(
-      (r) => r.projectId === projectId && r.status === 'pending',
-    ).length;
+    const pending = (r: AccessRequest) => r.projectId === projectId && r.status === 'pending';
+    return (this.state.accessRequests || []).filter(pending).length
+      + (this.state.draftAccessRequests || []).filter(pending).length;
   }
 
-  getAccessRequest(id: string): AccessRequest | undefined {
-    return (this.state.accessRequests || []).find((r) => r.id === id);
+  getAccessRequest(id: string): AccessInboxItem | undefined {
+    return this.state.accessRequests?.find(r => r.id === id) ?? this.state.draftAccessRequests?.find(r => r.id === id);
   }
 
-  updateAccessRequest(id: string, updates: Partial<AccessRequest>): void {
+  updateAccessRequest(id: string, updates: Partial<AccessInboxItem>): void {
+    const draft = this.state.draftAccessRequests?.find(r => r.id === id);
+    if (draft) {
+      // A decision may update lifecycle fields only. The target, proof and original purpose are immutable.
+      const allowed = ['status', 'decidedAt', 'decidedBy', 'approvedByAccountId', 'expiresAt', 'deliveredAt',
+        'closedAt', 'closedBy', 'rejectReason'];
+      if (Object.keys(updates).some(k => !allowed.includes(k))) throw new Error('Invalid draft authorization update');
+      Object.assign(draft, updates);
+      this.save(HINT_GLOBAL);
+      return;
+    }
     const list = this.state.accessRequests || [];
     const idx = list.findIndex((r) => r.id === id);
     if (idx === -1) throw new Error(`Access request '${id}' not found`);
@@ -4365,17 +4390,19 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
 
   /** Drop decided access requests older than olderThanMs. Returns dropped count. */
   pruneAccessRequests(olderThanMs: number): number {
-    const list = this.state.accessRequests;
-    if (!list || list.length === 0) return 0;
     const now = Date.now();
-    const kept = list.filter((r) => {
-      if (r.status === 'pending') return true;
-      if (!r.decidedAt) return true;
-      return now - new Date(r.decidedAt).getTime() < olderThanMs;
-    });
-    const dropped = list.length - kept.length;
+    const keep = (r: AccessRequest) => r.status === 'pending' || !r.decidedAt
+      || now - new Date(r.decidedAt).getTime() < olderThanMs;
+    const legacy = this.state.accessRequests;
+    const drafts = this.state.draftAccessRequests;
+    const keptLegacy = legacy?.filter(keep);
+    const keptDrafts = drafts?.filter(keep);
+    const dropped = (legacy?.length ?? 0) - (keptLegacy?.length ?? 0)
+      + (drafts?.length ?? 0) - (keptDrafts?.length ?? 0);
     if (dropped > 0) {
-      this.state.accessRequests = kept;
+      if (keptLegacy) this.state.accessRequests = keptLegacy;
+      if (keptDrafts?.length) this.state.draftAccessRequests = keptDrafts;
+      else delete this.state.draftAccessRequests;
       this.save(HINT_GLOBAL);
     }
     return dropped;

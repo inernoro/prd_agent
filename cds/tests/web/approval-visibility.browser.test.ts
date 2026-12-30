@@ -2,6 +2,7 @@ import path from 'node:path';
 import { createRequire } from 'node:module';
 import { readFile } from 'node:fs/promises';
 import { build } from 'esbuild';
+import { MOBILE_AESTHETIC_FN } from '../../../.claude/skills/cds/scripts/design/states-core.mjs';
 import { chromium } from 'playwright';
 import { expect, it } from 'vitest';
 
@@ -10,7 +11,10 @@ const web = createRequire(path.resolve('web/package.json'));
 // Use the production Dialog portal, both approval consumers and the real CSS.
 // Radix deliberately locks background clicks. The inbox used to override that
 // lock and float above the operation awaiting a decision on a narrow screen.
-it('通知先到或后到均不挡住运维决定，稍后处理不代批且保留项目提醒', async () => {
+it.each([
+  ['单份草稿可在深色、浅色和窄屏上核对、批准并收回', ['draft', 'draft-light', 'draft-compact']],
+  ['通知先到或后到均不挡住运维决定，稍后处理不代批且保留项目提醒', ['project', 'operator', 'center', 'index', 'upgrade', 'upgrade-light']],
+] as const)('%s', async (_, scenarios) => {
   const bundle = await build({
     stdin: { resolveDir: path.resolve('web'), loader: 'tsx', contents: `
       import { createRoot } from 'react-dom/client';
@@ -30,11 +34,15 @@ it('通知先到或后到均不挡住运维决定，稍后处理不代批且保�
     ...web('tailwindcss/loadConfig')(path.resolve('web/tailwind.config.js')),
     content: ['web/src/components/{SiteNoticeInbox,AccessRequestInbox,OperatorApprovalModal,ui/dialog,ui/button}.tsx'],
   })]).process(await readFile('web/src/index.css', 'utf8'), { from: path.resolve('web/src/index.css') });
+  const touchCss = await readFile('web/src/styles/cds-borderless-surface.css', 'utf8');
   const browser = await chromium.launch(process.env.CDS_CHROMIUM_PATH
     ? { executablePath: process.env.CDS_CHROMIUM_PATH } : { channel: 'chrome' });
   try {
-    for (const first of ['project', 'operator', 'center', 'index', 'upgrade', 'upgrade-light']) {
-      const page = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true });
+    for (const first of scenarios) {
+      const draft = first.startsWith('draft');
+      const page = await browser.newPage({ viewport: first === 'draft-compact'
+        ? { width: 320, height: 568 } : { width: 390, height: 844 }, hasTouch: true });
+      let draftStatus = 'pending';
       page.setDefaultTimeout(6_000);
       const writes: string[] = [], errors: string[] = [];
       page.on('pageerror', e => errors.push(e.message));
@@ -44,20 +52,36 @@ it('通知先到或后到均不挡住运维决定，稍后处理不代批且保�
         const r = route.request();
         const url = new URL(r.url());
         if (r.method() !== 'GET') {
+          if (draft && url.pathname.endsWith('/access-requests/req-draft/approve')) {
+            writes.push(r.postDataJSON().draftBoardId);
+            draftStatus = 'approved';
+            return route.fulfill({ json: { approved: true } });
+          }
+          if (draft && url.pathname.endsWith('/access-requests/req-draft/revoke')) {
+            writes.push('revoke');
+            draftStatus = 'cancelled';
+            return route.fulfill({ json: { cancelled: true } });
+          }
           writes.push(r.method());
           return route.abort();
         }
         if (r.resourceType() === 'document') return route.fulfill({ contentType: 'text/html', body:
-          '<!doctype html><html><head><meta charset="utf-8"><style>' + css + '</style></head>' +
+          '<!doctype html><html><head><meta charset="utf-8"><style>' + css + touchCss + '</style></head>' +
           '<body data-theme="' + (first.endsWith('light') ? 'light' : 'dark') + '"><div id="cds-information-center-host"></div><div id="root"></div>' +
           '<script type="module" src="/fixture.js"></script></body></html>' });
         if (url.pathname === '/fixture.js') return route.fulfill({ contentType: 'text/javascript', body: bundle.outputFiles[0].text });
         if (url.pathname.endsWith('/access-requests')) {
+          if (draft) return route.fulfill({ json: { requests: [{ id: 'req-draft', status: draftStatus,
+            projectId: 'demo', projectName: 'CDS Self', agentName: '设计助手', purpose: '让项目成员核对手机上能否看清申请范围并一键处理。', createdAt: new Date().toISOString(),
+            expiresAt: new Date(Date.now() + 86400000).toISOString(),
+            draftTask: { boardId: 'BRD-1234', title: first === 'draft-compact' ? '手机审批'.repeat(20) : '手机审批改版',
+              topicKey: 'mobile' } }] } });
           if (first === 'operator') await second;
           return route.fulfill({ json: { requests: [{ id: 'project', status: 'pending', agentName: 'fixture',
             projectId: 'demo', purpose: '测试', createdAt: new Date().toISOString() }] } });
         }
         if (url.pathname.endsWith('/operator/requests')) {
+          if (draft) return route.fulfill({ json: { pending: [] } });
           if (first !== 'operator') await second;
           const op = first === 'operator' ? {
             opId: 'database.sqlserver-preview', opName: '初始化 SQL Server 预览库', opDanger: 'destructive',
@@ -85,6 +109,38 @@ it('通知先到或后到均不挡住运维决定，稍后处理不代批且保�
       try {
         await page.goto('https://cds.example.test/project-list');
         const notice = page.getByTestId('cds-access-request-floating').locator('section');
+        if (draft) {
+          await notice.waitFor();
+          const approve = notice.getByRole('button', { name: '允许做这份草稿' });
+          expect(await notice.innerText()).toContain('最长 24 小时');
+          expect(await notice.innerText()).toContain('不含其他草稿');
+          expect(await notice.innerText()).toContain('同仓联合项目可见');
+          expect(await notice.innerText()).toContain('CDS Self');
+          expect(await notice.innerText()).toContain('核对手机上能否看清申请范围');
+          expect(await notice.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
+          const metrics = await page.evaluate(MOBILE_AESTHETIC_FN, '[data-testid="cds-access-request-floating"]');
+          expect(metrics.issues).toEqual([]);
+          for (const button of await notice.getByRole('button').all()) {
+            const hit = await button.evaluate(node => {
+              const rect = node.getBoundingClientRect();
+              const style = getComputedStyle(node, '::after');
+              return { width: Math.max(rect.width, parseFloat(style.minWidth) || 0),
+                height: Math.max(rect.height, parseFloat(style.minHeight) || 0) };
+            });
+            expect(Math.min(hit.height, hit.width)).toBeGreaterThanOrEqual(44);
+          }
+          if (process.env.CDS_TASK_SCREENSHOTS) await page.screenshot({ path: path.join(process.env.CDS_TASK_SCREENSHOTS, first + '.png') });
+          await approve.tap();
+          await notice.waitFor({ state: 'hidden' });
+          expect(writes).toEqual(['BRD-1234']);
+          await page.getByRole('button', { name: /^信息中心/ }).tap();
+          const active = page.getByRole('region', { name: '生效中的草稿授权' });
+          await active.getByRole('button', { name: '收回授权' }).tap();
+          await active.waitFor({ state: 'hidden' });
+          expect(writes).toEqual(['BRD-1234', 'revoke']);
+          expect(errors).toEqual([]);
+          continue;
+        }
         const modal = page.getByRole('dialog', { name: '需要你的明确授权', exact: true });
         const later = modal.getByRole('button', { name: '稍后处理', exact: true });
         await (first === 'operator' ? later : notice).waitFor();

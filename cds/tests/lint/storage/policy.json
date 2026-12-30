@@ -11,6 +11,18 @@
     "evidence": "每条元数据最多新增一个布尔值。报告按既有历史页拆分，全局文档仅保存根摘要。schema.test.ts 验证跨页大小上限和冷读，mongo-split-store.test.ts 验证回填只变更报告引用。",
     "shape": "d48309ccf7c11078faf54310e2f273348e48c215d4e9d714b69b7e7819113f6b"
   },
+  "CdsState.draftAccessRequests": {
+    "owner": "cds/routes/draft-task-access",
+    "location": "collection",
+    "growth": "history",
+    "collection": "cds_state_history",
+    "partition": "global + draftAccessRequests + kind + content digest",
+    "maxBytes": 1048576,
+    "retentionDays": "while-referenced",
+    "overflow": "chunk",
+    "evidence": "单份草稿只记录审批目标、用途、凭证摘要和状态。每项目最多 10 笔待批，申请和授权各最长 24 小时。已决定的申请沿用审批箱清理规则。schema.test.ts 验证分页、字节上限与重启回读，原项目密钥交付记录不迁移。",
+    "shape": "291db0de48596148dd64d72e902fa76b2aaa957e5eab5a11fb244d2ca43983ab"
+  },
   "Mongo.src/services/identity-quorum.ts#read.3": {
     "owner": "cds/services/identity-quorum",
     "location": "collection",
@@ -21,7 +33,7 @@
     "retentionDays": "while-current",
     "overflow": "reject-before-change",
     "evidence": "身份服务只投影 globalFields，不读取报告或历史页。此次仅 Partial<CdsState> 的嵌套类型变化，底层全局文档维持 MAX_GLOBAL_REST_BYTES 上限。",
-    "shape": "4ef56bfbef45e8ef1e879221c0c35ad7371fe5407b82ff389b25df1d1795d26c"
+    "shape": "fbad755d54d49469ab1bca95e71b11ceab1c0be71023df46c1dda915c9477682"
   },
   "BranchEntry.lastDeployDispatchStatus": {
     "owner": "cds/services/webhook-maintenance-retry",
@@ -135,8 +147,8 @@
     "maxBytes": 4096,
     "retentionDays": "while-current",
     "overflow": "external-reference",
-    "evidence": "项目最多 3 个引用，全局最多 21 个，每个摘要为 64 个 ASCII 字符。storage-boundaries.test.ts 验证所有引用同时存在时的实际 BSON。",
-    "shape": "6bc91427ac190f70838b8c010b4a63b42b8fe9c33a5943685396c52d757a5b46"
+    "evidence": "项目最多 3 个引用，全局最多 22 个，每个摘要为 64 个 ASCII 字符。storage-boundaries.test.ts 验证所有引用同时存在时的实际 BSON。",
+    "shape": "ca7db30a57540b3fc959cc24110aa5a2847b6d5b55981dda8044dfe8bfbd72f2"
   },
   "ISplitMongoHandle.historyPartsCollection": {
     "owner": "cds/infra/state-store",

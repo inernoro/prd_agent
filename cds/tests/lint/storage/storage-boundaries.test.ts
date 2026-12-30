@@ -81,7 +81,7 @@ describe('持久化架构验收', () => {
   it('主控全局历史合读不串字段或私有数据，重复值与增量保存不丢', async () => {
     const { handle, store, state, reopen } = await fixture();
     const publicKeys = ['globalEnvironmentChangeLog', 'configSnapshots', 'dbLedger', 'destructiveOps',
-      'codeReviewTasks', 'acceptanceReports', 'agentRequestHistory', 'indexApplyAudits', 'mcpMonitorAudits',
+      'codeReviewTasks', 'acceptanceReports', 'draftAccessRequests', 'agentRequestHistory', 'indexApplyAudits', 'mcpMonitorAudits',
       'resourceCloneTasks', 'infraMaintenanceJobs', 'legacyDataCases'];
     const values = Object.fromEntries(publicKeys.map((name, i) => [name,
       i === 1 ? [{ id: name, payload: 'x'.repeat(18 * 256 * 1024) }] : [{ id: name }, { id: name }]]));
@@ -329,7 +329,7 @@ describe('持久化架构验收', () => {
     const ledger = 'x'.repeat(280_000);
     const endpoint = { type: 'remote', host: 'example.invalid', password: 'synthetic' };
     Object.assign(state, {
-      codeReviewTasks: entries, acceptanceReports: entries, pendingImports: [{ composeYaml: 'private-marker' }],
+      codeReviewTasks: entries, acceptanceReports: entries, draftAccessRequests: entries, pendingImports: [{ composeYaml: 'private-marker' }],
       releaseBatches: { batch: { id: 'batch', targets: [], note: text } }, releasePreflights: {},
       releaseRuns: { run: { releaseId: 'run', logs: [], details: ledger } },
       scheduledJobRuns: [{ id: 'job', details: ledger }],
@@ -342,7 +342,7 @@ describe('持久化架构验收', () => {
     await store.flush();
     const raw = handle.global.docs.get('global')!;
     const { historyV1 } = raw.state as { historyV1?: Record<string, string> };
-    expect(Object.keys(historyV1!)).toHaveLength(20);
+    expect(Object.keys(historyV1!)).toHaveLength(21);
     expect(BSON.calculateObjectSize({ ...historyV1, releaseRunOverflow: '0'.repeat(64) }))
       .toBeLessThanOrEqual(policy['Stored.historyV1'].maxBytes);
     expect(BSON.calculateObjectSize(raw)).toBeLessThan(4096);
@@ -352,6 +352,7 @@ describe('持久化架构验收', () => {
     expect(cold.projects![0].identityHistory).toHaveLength(100);
     expect(cold.codeReviewTasks).toHaveLength(100);
     expect(cold.acceptanceReports).toHaveLength(100);
+    expect(cold.draftAccessRequests).toHaveLength(100);
     expect(cold.pendingImports![0]).toHaveProperty('composeYaml', 'private-marker');
     expect(cold.releaseRuns!.run).toHaveProperty('details', ledger);
     expect(cold.scheduledJobRuns![0]).toHaveProperty('details', ledger);

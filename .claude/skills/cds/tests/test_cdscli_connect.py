@@ -980,3 +980,34 @@ def test_recovery_ticket_for_other_git_service_port_is_not_reused(workspace):
         'repository': cdscli._repository_identity('ssh://git@git.example:2222/team/original.git'),
         'expires': cdscli.time.time() + 100, 'requestId': 'ic_old-port', 'pollToken': 'fake-ticket'}))
     assert cdscli._pending_identity_request('https://cds.example', 'ssh://git@git.example:2223/team/original.git') == {}
+
+
+def test_project_connect_resumes_pending_request_after_interrupt(workspace, monkeypatch):
+    monkeypatch.setattr(cdscli, "_USER_CREDENTIALS_PATH", str(workspace / "private" / "user.json"))
+    calls = []
+    ticket = "fixture-poll-secret"
+    received = "cdsp_fixture_private_grant"
+
+    def request(method, path, **options):
+        calls.append((method, path))
+        if method == "POST":
+            return 201, {"requestId": "saved", "pollToken": ticket, "projectId": "canonical"}, {}
+        if path.endswith("/saved"):
+            assert options["extra_headers"] == {"X-Poll-Token": ticket}
+            if len(calls) == 2:
+                raise KeyboardInterrupt()
+            return 200, {"status": "approved", "authorizationKey": received}, {}
+        return 200, {"id": "canonical"}, {}
+
+    monkeypatch.setattr(cdscli, "_request", request)
+    command = ["connect", "--host", "https://cds.example", "--project", "app"]
+    with pytest.raises(KeyboardInterrupt):
+        run_command(command)
+    saved, = (workspace / ".git/cds-approvals/project-approvals").glob("*.json")
+    assert not (workspace / "private").exists()
+    assert saved.stat().st_mode & 0o777 == 0o600
+    code, output = run_command(command)
+    assert code == 0 and ticket not in output and received not in output
+    assert not saved.exists()
+    assert len([method for method, _ in calls if method == "POST"]) == 1
+    assert calls[-1] == ("GET", "/api/projects/canonical")
