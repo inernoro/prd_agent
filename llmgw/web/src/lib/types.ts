@@ -1291,41 +1291,42 @@ export type BatchReplaceUpstreamRequest = {
   targetId: string;
   upstreamModelId?: string;
   protocol?: string;
-  endpointPath?: string;
   priority?: number;
-  weight?: number;
   disablePreviousOfferings?: boolean;
   dryRun?: boolean;
-  reason?: string;
 };
 
-export type BatchReplaceUpstreamItemOutcome = {
+export type BatchReplaceUpstreamItemResult = {
   logicalModelId: string;
   publicId: string;
   name: string;
   modelType: string;
-  status: 'would_replace' | 'replaced' | 'skipped' | string;
-  reason?: string | null;
-  previousPrimaryUpstream?: string | null;
-  nextPrimaryUpstream?: string | null;
-  previousOfferingCount: number;
+  catalogTier: string;
+  previousUpstreamModel?: string | null;
+  targetUpstreamModel: string;
+  offeringId?: string | null;
   disabledOfferingCount: number;
-  targetOfferingId?: string | null;
-  boundCallers: string[];
+  boundCallerCount: number;
+  isDefaultForType: boolean;
+  status: 'planned' | 'replaced' | 'unchanged' | 'skipped' | 'failed' | string;
+  action: string;
+  reason: string;
 };
 
 export type BatchReplaceUpstreamResult = {
   dryRun: boolean;
   targetKind: 'model' | 'exchange' | string;
   targetId: string;
-  targetName: string;
-  targetUpstreamModel?: string | null;
-  targetProviderName?: string | null;
+  targetLabel: string;
+  targetProviderName: string;
+  targetUpstreamModel: string;
   disablePreviousOfferings: boolean;
-  requestedCount: number;
+  plannedCount: number;
   replacedCount: number;
+  unchangedCount: number;
   skippedCount: number;
-  items: BatchReplaceUpstreamItemOutcome[];
+  failedCount: number;
+  items: BatchReplaceUpstreamItemResult[];
 };
 export type CreateModelOfferingRequest = {
   targetKind: 'model' | 'exchange';

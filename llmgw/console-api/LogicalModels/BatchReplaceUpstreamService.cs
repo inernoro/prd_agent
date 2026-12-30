@@ -45,6 +45,29 @@ public static class BatchReplaceUpstreamService
         return Math.Max(0, lowest - 10);
     }
 
+    /// <summary>
+    /// 校验「保留旧线路作备」是否与当前路由策略兼容。
+    /// 运行时 GatewayRouteSelection.QueueByStrategy 仅在 priority 策略下按 Priority 严格决定主备；
+    /// weighted / round_robin / least_latency 策略下保留已启用旧线路会让旧型号继续参与首发分流，
+    /// 无法兑现「仅作备用」语义，因此拒绝该选项并明确告知运维动作。
+    /// </summary>
+    public static string? ValidateStandbySemantics(
+        string? routingStrategy,
+        bool disablePreviousOfferings,
+        int otherEnabledOfferingCount)
+    {
+        if (disablePreviousOfferings || otherEnabledOfferingCount <= 0)
+            return null;
+
+        var normalized = string.IsNullOrWhiteSpace(routingStrategy)
+            ? "priority"
+            : routingStrategy.Trim().ToLowerInvariant();
+        if (string.Equals(normalized, "priority", StringComparison.Ordinal))
+            return null;
+
+        return $"当前路由策略为 {normalized}，保留旧线路时旧型号仍会参与首发分流，无法保证仅作备用；请勾选「停用旧线路」或先将策略切换为 priority";
+    }
+
     /// <summary>检查兑换所别名的声明用途是否与目标逻辑模型用途冲突。</summary>
     public static string? ValidateExchangeModelTypeCompatibility(
         string logicalModelType,
@@ -267,6 +290,27 @@ public static class BatchReplaceUpstreamService
                 .Where(x => x.AsNullableBool("Enabled") == true
                     && !string.Equals(x.GetStringOrEmpty("_id"), matchedId, StringComparison.Ordinal))
                 .ToList();
+            var routingStrategy = logical.AsNullableString("RoutingStrategy")?.Trim().ToLowerInvariant() ?? "priority";
+            var standbyError = ValidateStandbySemantics(routingStrategy, disablePrevious, otherEnabled.Count);
+            if (standbyError is not null)
+            {
+                items.Add(new BatchReplaceUpstreamItemResult
+                {
+                    LogicalModelId = logicalId,
+                    PublicId = publicId,
+                    Name = name,
+                    ModelType = modelType,
+                    CatalogTier = catalogTier,
+                    PreviousUpstreamModel = oldPrimaryModel,
+                    TargetUpstreamModel = targetUpstreamModel,
+                    BoundCallerCount = boundCallers,
+                    IsDefaultForType = isDefault,
+                    Status = "skipped",
+                    Action = "skip",
+                    Reason = standbyError,
+                });
+                continue;
+            }
             var targetPriority = ComputeTargetPriority(body.Priority, disablePrevious, existing, matchedId);
             var action = matchedExisting is not null ? "promote_existing" : "create_and_promote";
 
@@ -274,7 +318,9 @@ public static class BatchReplaceUpstreamService
             var alreadyPrimaryAndClean = matchedExisting is not null
                 && matchedExisting.AsNullableBool("Enabled") == true
                 && (!disablePrevious || otherEnabled.Count == 0)
-                && (otherEnabled.Count == 0 || (matchedExisting.AsNullableInt("Priority") ?? 100) < otherEnabled.Min(x => x.AsNullableInt("Priority") ?? 100));
+                && (otherEnabled.Count == 0
+                    || (string.Equals(routingStrategy, "priority", StringComparison.Ordinal)
+                        && (matchedExisting.AsNullableInt("Priority") ?? 100) < otherEnabled.Min(x => x.AsNullableInt("Priority") ?? 100)));
 
             if (alreadyPrimaryAndClean)
             {

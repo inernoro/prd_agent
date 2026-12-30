@@ -804,7 +804,7 @@ export function LogicalModelsPage() {
             onClose={() => setReplaceOpen(false)}
             onApplied={async (result) => {
               await reload();
-              okNotice(`已将 ${result.replacedCount} 个公开模型对照切换至 ${result.targetUpstreamModel || result.targetName}${result.skippedCount > 0 ? `（跳过 ${result.skippedCount} 项）` : ''}`);
+              okNotice(`已将 ${result.replacedCount} 个公开模型对照切换至 ${result.targetUpstreamModel || result.targetLabel}${result.skippedCount > 0 ? `（跳过 ${result.skippedCount} 项）` : ''}`);
             }}
           />
         ) : null}

@@ -56,7 +56,6 @@ export function BatchReplaceUpstreamPanel({
   const [targetId, setTargetId] = useState('');
   const [upstreamModelId, setUpstreamModelId] = useState('');
   const [disablePreviousOfferings, setDisablePreviousOfferings] = useState(true);
-  const [reason, setReason] = useState('');
   const [busy, setBusy] = useState<'preview' | 'apply' | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [preview, setPreview] = useState<BatchReplaceUpstreamResult | null>(null);
@@ -122,7 +121,6 @@ export function BatchReplaceUpstreamPanel({
         upstreamModelId: upstreamModelId.trim() || undefined,
         disablePreviousOfferings,
         dryRun: true,
-        reason: reason.trim() || undefined,
       });
       if (!res.success) {
         setError(res.error?.message || '预览替换影响失败');
@@ -139,7 +137,7 @@ export function BatchReplaceUpstreamPanel({
   }
 
   async function runApply() {
-    if (!preview || preview.replacedCount === 0 || !targetId) return;
+    if (!preview || preview.plannedCount === 0 || !targetId) return;
     setBusy('apply');
     setError(null);
     try {
@@ -150,7 +148,6 @@ export function BatchReplaceUpstreamPanel({
         upstreamModelId: upstreamModelId.trim() || undefined,
         disablePreviousOfferings,
         dryRun: false,
-        reason: reason.trim() || undefined,
       });
       if (!res.success) {
         setError(res.error?.message || '批量替换未完成');
@@ -274,16 +271,6 @@ export function BatchReplaceUpstreamPanel({
             style={FIELD_INPUT}
           />
         </label>
-        <label style={FIELD_LABEL}>
-          <span>变更备注（可选）</span>
-          <input
-            aria-label="替换备注"
-            value={reason}
-            placeholder="例如：统一升级至最新对话主力型号"
-            onChange={(event) => setReason(event.target.value)}
-            style={FIELD_INPUT}
-          />
-        </label>
       </FormGrid>
 
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: GAP.normal, flexWrap: 'wrap', marginTop: GAP.normal }}>
@@ -296,7 +283,7 @@ export function BatchReplaceUpstreamPanel({
               resetPreview();
             }}
           />
-          <span>停用旧线路（新型号成为唯一主力；取消勾选则保留旧线路作备）</span>
+          <span>停用旧线路（新型号成为唯一主力；取消勾选仅在 priority 策略下保留旧线路作备）</span>
         </label>
         <div style={{ display: 'flex', alignItems: 'center', gap: GAP.tight }}>
           <Button size="sm" disabled={busy !== null || selectedItems.length === 0 || !targetId} onClick={() => void runPreview()}>
@@ -305,10 +292,10 @@ export function BatchReplaceUpstreamPanel({
           <Button
             size="sm"
             variant="primary"
-            disabled={busy !== null || !preview || preview.replacedCount === 0}
+            disabled={busy !== null || !preview || preview.plannedCount === 0}
             onClick={() => void runApply()}
           >
-            {busy === 'apply' ? '替换中…' : `确认一键替换（${preview?.replacedCount ?? 0}）`}
+            {busy === 'apply' ? '替换中…' : `确认一键替换（${preview?.plannedCount ?? 0}）`}
           </Button>
         </div>
       </div>
@@ -319,55 +306,74 @@ export function BatchReplaceUpstreamPanel({
         <div style={{ ...INSET_BLOCK, marginTop: GAP.normal, display: 'flex', flexDirection: 'column', gap: GAP.tight }} data-testid="batch-replace-preview">
           <div style={{ display: 'flex', alignItems: 'center', gap: GAP.normal, flexWrap: 'wrap' }}>
             <strong style={{ fontSize: 'var(--fs-secondary)' }}>
-              预览结果：{preview.replacedCount} 项将替换，{preview.skippedCount} 项跳过
+              预览结果：{preview.plannedCount} 项待替换，{preview.unchangedCount} 项已是目标，{preview.skippedCount} 项跳过
             </strong>
             <span style={HINT_TEXT}>
-              目标：{preview.targetProviderName ? `${preview.targetProviderName} · ` : ''}{preview.targetUpstreamModel || preview.targetName}
+              目标：{preview.targetProviderName ? `${preview.targetProviderName} · ` : ''}{preview.targetUpstreamModel || preview.targetLabel}
             </span>
           </div>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-            {preview.items.map((item) => (
-              <div
-                key={item.logicalModelId}
-                style={{
-                  display: 'grid',
-                  gridTemplateColumns: 'minmax(160px, 1.4fr) minmax(200px, 2fr) auto',
-                  gap: GAP.normal,
-                  alignItems: 'center',
-                  padding: '6px 8px',
-                  borderRadius: 'var(--radius-sm)',
-                  background: 'var(--bg-surface)',
-                  border: '1px solid var(--border-subtle)',
-                  fontSize: 'var(--fs-caption)',
-                }}
-              >
-                <div style={{ minWidth: 0 }}>
-                  <div style={{ fontWeight: 600, color: 'var(--text-primary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{item.name}</div>
-                  <div style={{ ...MONO_META, color: 'var(--text-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{item.publicId}</div>
+            {preview.items.map((item) => {
+              const unchangedOrSkipped = item.status === 'skipped' || item.status === 'failed' || item.status === 'unchanged';
+              const statusLabel = item.status === 'skipped'
+                ? '已跳过'
+                : item.status === 'failed'
+                  ? '失败'
+                  : item.status === 'unchanged'
+                    ? '已是目标'
+                    : item.status === 'replaced'
+                      ? '已替换'
+                      : '待替换';
+              const statusColor = item.status === 'skipped' || item.status === 'failed'
+                ? 'var(--warn)'
+                : item.status === 'unchanged'
+                  ? 'var(--text-secondary)'
+                  : 'var(--ok)';
+              const statusBg = item.status === 'skipped' || item.status === 'failed'
+                ? 'var(--warn-bg)'
+                : item.status === 'unchanged'
+                  ? 'var(--bg-elevated)'
+                  : 'var(--ok-bg)';
+              return (
+                <div
+                  key={item.logicalModelId}
+                  style={{
+                    display: 'grid',
+                    gridTemplateColumns: 'minmax(160px, 1.4fr) minmax(200px, 2fr) auto',
+                    gap: GAP.normal,
+                    alignItems: 'center',
+                    padding: '6px 8px',
+                    borderRadius: 'var(--radius-sm)',
+                    background: 'var(--bg-surface)',
+                    border: '1px solid var(--border-subtle)',
+                    fontSize: 'var(--fs-caption)',
+                  }}
+                >
+                  <div style={{ minWidth: 0 }}>
+                    <div style={{ fontWeight: 600, color: 'var(--text-primary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{item.name}</div>
+                    <div style={{ ...MONO_META, color: 'var(--text-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{item.publicId}</div>
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0, flexWrap: 'wrap' }}>
+                    <span style={{ ...MONO_META, color: 'var(--text-secondary)' }}>{item.previousUpstreamModel || '未绑定'}</span>
+                    <ArrowRight size={13} aria-hidden />
+                    <span style={{ ...MONO_META, color: unchangedOrSkipped ? 'var(--text-muted)' : 'var(--accent)' }}>
+                      {item.status === 'skipped' || item.status === 'failed'
+                        ? '保持不变'
+                        : (item.targetUpstreamModel || preview.targetUpstreamModel)}
+                    </span>
+                    {item.boundCallerCount > 0 ? (
+                      <span style={HINT_TEXT}>· {item.boundCallerCount} 个指定调用方</span>
+                    ) : null}
+                  </div>
+                  <div style={{ textAlign: 'right' }}>
+                    <Chip label={statusLabel} color={statusColor} bg={statusBg} title={item.reason || undefined} />
+                    {item.reason && (item.status === 'skipped' || item.status === 'failed' || item.status === 'unchanged') ? (
+                      <div style={{ color: item.status === 'unchanged' ? 'var(--text-muted)' : 'var(--warn)', marginTop: 2 }}>{item.reason}</div>
+                    ) : null}
+                  </div>
                 </div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0, flexWrap: 'wrap' }}>
-                  <span style={{ ...MONO_META, color: 'var(--text-secondary)' }}>{item.previousPrimaryUpstream || '未绑定'}</span>
-                  <ArrowRight size={13} aria-hidden />
-                  <span style={{ ...MONO_META, color: item.status === 'skipped' ? 'var(--text-muted)' : 'var(--accent)' }}>
-                    {item.status === 'skipped' ? '保持不变' : (item.nextPrimaryUpstream || preview.targetUpstreamModel)}
-                  </span>
-                  {item.boundCallers.length > 0 ? (
-                    <span style={HINT_TEXT}>· {item.boundCallers.length} 个指定调用方</span>
-                  ) : null}
-                </div>
-                <div style={{ textAlign: 'right' }}>
-                  <Chip
-                    label={item.status === 'skipped' ? '已跳过' : '待替换'}
-                    color={item.status === 'skipped' ? 'var(--warn)' : 'var(--ok)'}
-                    bg={item.status === 'skipped' ? 'var(--warn-bg)' : 'var(--ok-bg)'}
-                    title={item.reason || undefined}
-                  />
-                  {item.status === 'skipped' && item.reason ? (
-                    <div style={{ color: 'var(--warn)', marginTop: 2 }}>{item.reason}</div>
-                  ) : null}
-                </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </div>
       ) : null}

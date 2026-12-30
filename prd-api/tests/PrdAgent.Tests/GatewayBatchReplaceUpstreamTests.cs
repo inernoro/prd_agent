@@ -129,4 +129,60 @@ public class GatewayBatchReplaceUpstreamTests
         Assert.NotNull(mismatch);
         Assert.Contains("tts", mismatch);
     }
+
+    [Theory]
+    [InlineData("priority", false, 2, false)]
+    [InlineData("weighted", false, 2, true)]
+    [InlineData("round_robin", false, 1, true)]
+    [InlineData("least_latency", false, 1, true)]
+    [InlineData("weighted", true, 2, false)]
+    [InlineData("round_robin", false, 0, false)]
+    public void ValidateStandbySemantics_RejectsRetainingOldOfferingsOnNonPriorityStrategies(
+        string strategy,
+        bool disablePrevious,
+        int otherEnabledCount,
+        bool shouldReject)
+    {
+        var error = BatchReplaceUpstreamService.ValidateStandbySemantics(strategy, disablePrevious, otherEnabledCount);
+        if (shouldReject)
+        {
+            Assert.NotNull(error);
+            Assert.Contains(strategy, error);
+        }
+        else
+        {
+            Assert.Null(error);
+        }
+    }
+
+    [Fact]
+    public void FrontendBatchReplacePanel_MatchesBackendDtoContract()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null && !Directory.Exists(Path.Combine(dir.FullName, ".git")) && !File.Exists(Path.Combine(dir.FullName, ".git")))
+            dir = dir.Parent;
+        Assert.NotNull(dir);
+
+        var types = File.ReadAllText(Path.Combine(dir!.FullName, "llmgw", "web", "src", "lib", "types.ts"));
+        var panel = File.ReadAllText(Path.Combine(dir.FullName, "llmgw", "web", "src", "components", "a3", "BatchReplaceUpstreamPanel.tsx"));
+        var catalog = File.ReadAllText(Path.Combine(dir.FullName, "llmgw", "serving", "GatewayModelCatalogEndpoint.cs"));
+
+        // 前端必须使用后端真实的 BatchReplaceUpstreamResult / BatchReplaceUpstreamItemResult 字段名
+        Assert.Contains("plannedCount:", types);
+        Assert.Contains("boundCallerCount:", types);
+        Assert.Contains("previousUpstreamModel?:", types);
+        Assert.Contains("targetUpstreamModel:", types);
+        Assert.Contains("targetLabel:", types);
+        Assert.Contains("preview.plannedCount", panel);
+        Assert.Contains("item.boundCallerCount", panel);
+        Assert.Contains("item.previousUpstreamModel", panel);
+        Assert.Contains("item.targetUpstreamModel", panel);
+        Assert.DoesNotContain("boundCallers", panel);
+        Assert.DoesNotContain("previousPrimaryUpstream", panel);
+        Assert.DoesNotContain("nextPrimaryUpstream", panel);
+
+        // /v1/models 必须区分显式 fallback_target 与 opt-in auto_fallback_target，不把未配置的默认误报成必然回退
+        Assert.Contains("[\"fallback_target\"] = configuredFallback", catalog);
+        Assert.Contains("[\"auto_fallback_target\"] = autoFallbackTarget", catalog);
+    }
 }

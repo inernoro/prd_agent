@@ -155,21 +155,32 @@ test('公开模型分层页签、对照展示、人民币用量、调用契约�
             return `export async function batchReplaceLogicalModelUpstream(req){
               const f=globalThis.__catalogReplaceFixture;
               f.replaceCalls.push(req);
-              if(!req.dryRun){
+              const isDryRun = req.dryRun !== false;
+              const plannedItems = req.logicalModelIds.map(id=>{
+                const row=f.items.find(i=>i.id===id);
+                return {
+                  logicalModelId:id,publicId:row.publicId,name:row.name,modelType:row.modelType,
+                  catalogTier:row.catalogTier||"builtin_service",
+                  previousUpstreamModel:row.primaryUpstreamModel,targetUpstreamModel:"gpt-6.3-astra",
+                  offeringId:isDryRun?null:"off-new",
+                  disabledOfferingCount:1,boundCallerCount:(row.defaultForAppCallerCodes||[]).length,
+                  isDefaultForType:!!row.isDefaultForType,
+                  status:isDryRun?"planned":"replaced",
+                  action:"create_and_promote",
+                  reason:isDryRun?"新增目标线路（P100），同时停用 1 条旧线路":"已切换至 gpt-6.3-astra（P100），并停用 1 条旧线路",
+                };
+              });
+              if(!isDryRun){
                 f.items=f.items.map(x=>req.logicalModelIds.includes(x.id)?{...x,primaryUpstreamModel:"gpt-6.3-astra"}:x);
               }
               return {success:true,data:{
-                dryRun:req.dryRun!==false,targetKind:req.targetKind,targetId:req.targetId,
-                targetName:"GPT-6.3 Astra",targetUpstreamModel:"gpt-6.3-astra",targetProviderName:"OpenAI",
+                dryRun:isDryRun,targetKind:req.targetKind,targetId:req.targetId,
+                targetLabel:"OpenAI · gpt-6.3-astra",targetProviderName:"OpenAI",targetUpstreamModel:"gpt-6.3-astra",
                 disablePreviousOfferings:req.disablePreviousOfferings!==false,
-                requestedCount:req.logicalModelIds.length,replacedCount:req.logicalModelIds.length,skippedCount:0,
-                items:req.logicalModelIds.map(id=>{
-                  const row=f.items.find(i=>i.id===id);
-                  return {logicalModelId:id,publicId:row.publicId,name:row.name,modelType:row.modelType,
-                    status:req.dryRun===false?"replaced":"would_replace",
-                    previousPrimaryUpstream:row.primaryUpstreamModel,nextPrimaryUpstream:"gpt-6.3-astra",
-                    previousOfferingCount:1,disabledOfferingCount:1,targetOfferingId:"off-new",boundCallers:row.defaultForAppCallerCodes};
-                })
+                plannedCount:isDryRun?plannedItems.length:0,
+                replacedCount:isDryRun?0:plannedItems.length,
+                unchangedCount:0,skippedCount:0,failedCount:0,
+                items:plannedItems,
               }};
             }`;
           }

@@ -301,7 +301,7 @@ public static class GatewayModelCatalogEndpoint
             .GroupBy(x => x.LogicalModelId, StringComparer.Ordinal)
             .ToDictionary(x => x.Key, x => x.OrderBy(r => r.Priority).ToList(), StringComparer.Ordinal);
 
-        // 先过滤出真正有可用线路的模型集合，以便准确推导同用途默认回退目标（只指向当前 key 真正可用的模型）。
+        // 先统计可用公开标识与同用途默认，便于准确标注同用途回退目标（只指向当前 key 真正可用的模型）。
         var usableLogicals = visible
             .Where(logical => routesByLogical.TryGetValue(logical.Id, out var r) && r.Count > 0)
             .ToList();
@@ -320,9 +320,10 @@ public static class GatewayModelCatalogEndpoint
                 StringComparer.OrdinalIgnoreCase);
 
         var data_ = new JsonArray();
-        foreach (var logical in usableLogicals)
+        foreach (var logical in visible)
         {
-            var logicalRoutes = routesByLogical[logical.Id];
+            if (!routesByLogical.TryGetValue(logical.Id, out var logicalRoutes) || logicalRoutes.Count == 0)
+                continue;
             var primaryRoute = logicalRoutes[0];
             string? mappedUpstreamModel = null;
             string? primaryProviderName = null;
@@ -365,18 +366,24 @@ public static class GatewayModelCatalogEndpoint
                 primaryProtocol,
                 primaryExchangeTransformer);
 
-            string? fallbackTarget = null;
+            // fallback_target 只报管理员显式配置且当前可用的同用途继任目标，与运行时无条件继任回退严格一致；
+            // 未显式配置继任目标的模型严格 fail-closed，只有在调用方显式携带 X-Gateway-Model-Fallback: auto
+            // 时才会落到 auto_fallback_target（同用途默认）。两者拆开上报，绝不把未配置的默认误报为默认会回退。
+            string? configuredFallback = null;
             if (!string.IsNullOrWhiteSpace(logical.FallbackTargetPublicId)
                 && usablePublicIdByType.TryGetValue(logical.ModelType, out var sameTypeIds)
                 && sameTypeIds.Contains(logical.FallbackTargetPublicId.Trim())
                 && !string.Equals(logical.FallbackTargetPublicId.Trim(), logical.PublicId, StringComparison.OrdinalIgnoreCase))
             {
-                fallbackTarget = logical.FallbackTargetPublicId.Trim();
+                configuredFallback = logical.FallbackTargetPublicId.Trim();
             }
-            else if (defaultByType.TryGetValue(logical.ModelType, out var typeDefault)
+
+            string? autoFallbackTarget = configuredFallback;
+            if (autoFallbackTarget is null
+                && defaultByType.TryGetValue(logical.ModelType, out var typeDefault)
                 && !string.Equals(typeDefault, logical.PublicId, StringComparison.OrdinalIgnoreCase))
             {
-                fallbackTarget = typeDefault;
+                autoFallbackTarget = typeDefault;
             }
 
             var entry = new JsonObject
@@ -489,7 +496,8 @@ public static class GatewayModelCatalogEndpoint
             entry["deprecated"] = logical.Deprecated;
             entry["recommended_rank"] = logical.RecommendedRank;
             entry["is_default_for_type"] = logical.IsDefaultForType;
-            entry["fallback_target"] = fallbackTarget;
+            entry["fallback_target"] = configuredFallback;
+            entry["auto_fallback_target"] = autoFallbackTarget;
             entry["auto_fallback_header"] = GatewayModelCatalogPolicy.FallbackHeaderName + ": " + GatewayModelCatalogPolicy.FallbackHeaderAutoValue;
             entry["request_contract"] = SerializeContract(requestContract);
 

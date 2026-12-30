@@ -21443,16 +21443,16 @@ static class LogCostAggregation
         new BsonDocument("$ifNull", new BsonArray { "$EstimatedCostUsd", 0 }),
     }));
 
-    /// <summary>累加人民币原币已计价部分（严格与美元分列，不混入 USD 字段）。</summary>
+    /// <summary>累加人民币原币已计价部分（与 UsdSum 共用同一套 NotPricedStatuses 排除口径，并严格与美元分列）。</summary>
     public static BsonDocument CnySum() => new("$sum", new BsonDocument("$cond", new BsonArray
     {
-        new BsonDocument("$and", new BsonArray
+        new BsonDocument("$or", new BsonArray
         {
-            new BsonDocument("$eq", new BsonArray { "$EstimatedCostCurrency", "CNY" }),
-            new BsonDocument("$eq", new BsonArray { "$CostStatus", GatewayCostStatusNames.Priced }),
+            new BsonDocument("$in", new BsonArray { "$CostStatus", NotPricedStatuses }),
+            new BsonDocument("$ne", new BsonArray { "$EstimatedCostCurrency", "CNY" }),
         }),
-        new BsonDocument("$ifNull", new BsonArray { "$EstimatedCost", 0 }),
         0,
+        new BsonDocument("$ifNull", new BsonArray { "$EstimatedCost", 0 }),
     }));
 
     /// <summary>
