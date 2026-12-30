@@ -356,6 +356,57 @@ describe('CDS 移动端七项美学硬公约与机检守卫（FW-CDS-UI R-07）'
     expect(ids).toContain('M-04-TYPE-INVERSION');
   });
 
+  it('MOBILE_AESTHETIC_FN 兼容安全区下移顶栏、长滚动页底部主 CTA 与不同几何 SVG 图标', () => {
+    const moreH = makeEl('svg', {
+      rect: { left: 280, top: 64, width: 16, height: 16 },
+      children: [
+        makeEl('circle', { attrs: { cx: '12', cy: '12', r: '1' } }),
+        makeEl('circle', { attrs: { cx: '19', cy: '12', r: '1' } }),
+        makeEl('circle', { attrs: { cx: '5', cy: '12', r: '1' } }),
+      ],
+    });
+    const moreV = makeEl('svg', {
+      rect: { left: 320, top: 64, width: 16, height: 16 },
+      children: [
+        makeEl('circle', { attrs: { cx: '12', cy: '12', r: '1' } }),
+        makeEl('circle', { attrs: { cx: '12', cy: '5', r: '1' } }),
+        makeEl('circle', { attrs: { cx: '12', cy: '19', r: '1' } }),
+      ],
+    });
+
+    const tallInsetRoot = makeEl('div', {
+      // 模拟长滚动页（高 2000，可视视口 812）且顶部有 56px 状态栏/安全区偏移
+      rect: { left: 0, top: 0, width: 375, height: 2000 },
+      children: [
+        makeEl('header', {
+          attrs: { class: 'cds-topbar' },
+          rect: { left: 12, top: 56, width: 351, height: 64 },
+          children: [
+            makeEl('button', { rect: { left: 276, top: 70, width: 32, height: 32 }, children: [moreH] }),
+            makeEl('button', { rect: { left: 316, top: 70, width: 32, height: 32 }, children: [moreV] }),
+          ],
+        }),
+        makeEl('div', {
+          attrs: { 'data-mobile-toolbar': '1' },
+          rect: { left: 12, top: 120, width: 351, height: 60 },
+        }),
+        // 固定在 812 可视视口底部（y=720）的全宽 44 主 CTA，不应因 body 高 2000 被误判
+        makeEl('button', {
+          text: '确认保存',
+          style: { fontSize: '14px' },
+          rect: { left: 12, top: 720, width: 351, height: 44 },
+        }),
+      ],
+    });
+
+    const report = withMockDom(tallInsetRoot, () => MOBILE_AESTHETIC_FN('body'));
+    const ids = report.issues.map((i: { ruleId: string }) => i.ruleId);
+    expect(report.metrics.headerStackHeight).toBe(124);
+    expect(ids).toContain('M-02-HEADER-BUDGET');
+    expect(ids).not.toContain('M-02-DUPLICATE-ICON');
+    expect(ids).not.toContain('M-03-BLOATED-BUTTON');
+  });
+
   it('全仓规范、规则、技能与 CSS 原语保持同步（.cds-touch-target + R-07 + mobile-first-density + DesignFramework 标本）', () => {
     const borderlessCss = fs.readFileSync(path.join(REPO, 'cds/web/src/styles/cds-borderless-surface.css'), 'utf-8');
     expect(borderlessCss).toContain(':where(.cds-touch-target)');

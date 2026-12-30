@@ -427,9 +427,11 @@ export const MOBILE_AESTHETIC_FN = (scope = 'body', opts = {}) => {
   };
 
   const rootRect = root.getBoundingClientRect();
-  const vpW = rootRect.width > 0 ? rootRect.width : (typeof innerWidth === 'number' ? innerWidth : 375);
-  const vpH = rootRect.height > 0 ? rootRect.height : (typeof innerHeight === 'number' ? innerHeight : 812);
-  const rootTop = rootRect.top || 0;
+  const winW = typeof innerWidth === 'number' && innerWidth > 0 ? innerWidth : 375;
+  const winH = typeof innerHeight === 'number' && innerHeight > 0 ? innerHeight : 812;
+  const vpW = rootRect.width > 0 ? Math.min(rootRect.width, winW) : winW;
+  const vpH = rootRect.height > 0 ? Math.min(rootRect.height, winH) : winH;
+  const rootTop = Math.max(rootRect.top || 0, 0);
   const issues = [];
 
   // 1. 顶栏与工具条总高预算（<= 112），区分页面级顶栏与区块内标题栏，仅统计顶部连续叠层栏栈
@@ -452,10 +454,8 @@ export const MOBILE_AESTHETIC_FN = (scope = 'body', opts = {}) => {
   for (const el of candidateHeaders) {
     const r = el.getBoundingClientRect();
     if (headerEls.length === 0) {
-      if ((r.top - rootTop) <= 48) {
-        headerEls.push(el);
-        stackBottom = r.bottom;
-      }
+      headerEls.push(el);
+      stackBottom = r.bottom;
     } else if (r.top <= stackBottom + 16) {
       headerEls.push(el);
       stackBottom = Math.max(stackBottom, r.bottom);
@@ -574,7 +574,17 @@ export const MOBILE_AESTHETIC_FN = (scope = 'body', opts = {}) => {
     const txt = visibleText(btn);
     const svg = btn.querySelector('svg');
     if (txt.length > 0 || !svg) continue;
-    const sig = btn.getAttribute('data-icon-name') || [...svg.querySelectorAll('path, circle, line, polyline, polygon')].map((p) => p.getAttribute('d') || p.getAttribute('points') || p.tagName).join('|');
+    const sig = btn.getAttribute('data-icon-name') || [...svg.querySelectorAll('path, circle, line, polyline, polygon, rect, ellipse')].map((p) => {
+      const tag = p.tagName.toLowerCase();
+      const attrs = ['d', 'points', 'cx', 'cy', 'r', 'rx', 'ry', 'x', 'y', 'x1', 'y1', 'x2', 'y2', 'width', 'height']
+        .map((k) => {
+          const v = p.getAttribute(k);
+          return v != null ? `${k}=${v}` : '';
+        })
+        .filter(Boolean)
+        .join(',');
+      return attrs ? `${tag}(${attrs})` : tag;
+    }).join('|');
     if (!sig) continue;
     const prev = topIconSigs.get(sig);
     if (prev) duplicateIcons.push(`${prev} <-> ${label(btn)}`);
