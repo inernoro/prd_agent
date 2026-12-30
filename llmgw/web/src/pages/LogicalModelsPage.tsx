@@ -585,6 +585,11 @@ export function LogicalModelsPage() {
                               style={{ ...inputStyle, width: 184 }}
                             >
                               <option value="">不指定（严格模式）</option>
+                              {item.fallbackTargetPublicId && !sameTypeFallbackCandidates.some((c) => c.publicId === item.fallbackTargetPublicId) ? (
+                                <option value={item.fallbackTargetPublicId}>
+                                  {item.fallbackTargetPublicId}（已失效/不存在）
+                                </option>
+                              ) : null}
                               {sameTypeFallbackCandidates.map((candidate) => (
                                 <option key={candidate.id} value={candidate.publicId}>
                                   {candidate.publicId} · {candidate.name}

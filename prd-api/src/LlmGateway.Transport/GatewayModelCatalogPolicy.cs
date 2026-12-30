@@ -304,7 +304,8 @@ public static class GatewayModelCatalogPolicy
                 SupportsAutoFallback: true,
                 FallbackHeader: FallbackHeaderName + ": " + FallbackHeaderAutoValue),
 
-            // /gw/v1/raw 始终返回 JSON 封装的 GatewayRawResponse，音频字节位于 Base64 编码的 binaryContent 字段中。
+            // /gw/v1/raw 始终返回 JSON 封装的 GatewayRawResponse，音频字节位于 Base64 编码的 binaryContent 字段中；
+            // OpenAI TTS 与豆包 TTS 转换器均强制要求传入 voice 音色参数。
             "tts" => new GatewayModelRequestContract(
                 ModelType: "tts",
                 PreferredEndpoint: "POST /gw/v1/raw",
@@ -312,8 +313,8 @@ public static class GatewayModelCatalogPolicy
                 Protocol: "gw-native",
                 ContentType: "application/json",
                 ResponseMode: "json_base64_audio (GatewayRawResponse.binaryContent)",
-                RequiredParameters: ["AppCallerCode", "ModelType", "ExpectedModel", "RequestBody.input"],
-                SupportedParameters: ["RequestBody.voice", "RequestBody.response_format", "RequestBody.speed", "RequestBody.emotion"],
+                RequiredParameters: ["AppCallerCode", "ModelType", "ExpectedModel", "RequestBody.input", "RequestBody.voice"],
+                SupportedParameters: ["RequestBody.response_format", "RequestBody.speed", "RequestBody.emotion"],
                 ForbiddenParameters: ["messages", "tools", "size", "audio_url", "pinned_platform_id", "pinned_model_id"],
                 SupportsAutoFallback: true,
                 FallbackHeader: FallbackHeaderName + ": " + FallbackHeaderAutoValue),
@@ -373,15 +374,15 @@ public static class GatewayModelCatalogPolicy
                 SupportsAutoFallback: true,
                 FallbackHeader: FallbackHeaderName + ": " + FallbackHeaderAutoValue),
 
-            // 物理转写模型（whisper / gpt-4o-transcribe）经 /gw/v1/raw 指定 /v1/audio/transcriptions + MultipartFields/MultipartFile 上传音频。
+            // 物理转写模型（whisper / gpt-4o-transcribe）经 /gw/v1/raw 置 IsMultipart=true，指定 /v1/audio/transcriptions + MultipartFields/MultipartFiles（或 MultipartFileRefs）上传音频。
             "asr" => new GatewayModelRequestContract(
                 ModelType: "asr",
                 PreferredEndpoint: "POST /gw/v1/raw",
                 AllowedEndpoints: ["POST /gw/v1/raw"],
                 Protocol: "gw-native-multipart",
-                ContentType: "application/json (GatewayRawRequest with MultipartFields + MultipartFile)",
+                ContentType: "application/json (GatewayRawRequest with IsMultipart=true, MultipartFields + MultipartFiles/MultipartFileRefs)",
                 ResponseMode: "sync_json",
-                RequiredParameters: ["AppCallerCode", "ModelType", "ExpectedModel", "EndpointPath ('/v1/audio/transcriptions')", "MultipartFields.model", "MultipartFile (audio binary)"],
+                RequiredParameters: ["AppCallerCode", "ModelType", "ExpectedModel", "IsMultipart (true)", "EndpointPath ('/v1/audio/transcriptions')", "MultipartFields.model", "MultipartFiles | MultipartFileRefs (file field)"],
                 SupportedParameters: ["MultipartFields.response_format", "MultipartFields.language", "MultipartFields.timestamp_granularities[]"],
                 ForbiddenParameters: ["audio_url", "audio_data", "messages", "prompt", "tools", "size", "pinned_platform_id", "pinned_model_id"],
                 SupportsAutoFallback: true,

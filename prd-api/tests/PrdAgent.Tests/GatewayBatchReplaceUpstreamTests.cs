@@ -84,6 +84,7 @@ public class GatewayBatchReplaceUpstreamTests
         var tts = GatewayModelCatalogPolicy.BuildRequestContract("tts");
         Assert.Equal("POST /gw/v1/raw", tts.PreferredEndpoint);
         Assert.Contains("ExpectedModel", tts.RequiredParameters);
+        Assert.Contains("RequestBody.voice", tts.RequiredParameters);
         Assert.Contains("binaryContent", tts.ResponseMode);
         Assert.DoesNotContain(tts.AllowedEndpoints, x => x.Contains("/v1/audio/speech", StringComparison.OrdinalIgnoreCase));
 
@@ -99,8 +100,9 @@ public class GatewayBatchReplaceUpstreamTests
 
         var asrWhisper = GatewayModelCatalogPolicy.BuildRequestContract("asr", primaryTargetKind: "model", primaryUpstreamModel: "whisper-1", primaryProtocol: "openai");
         Assert.Equal("gw-native-multipart", asrWhisper.Protocol);
+        Assert.Contains("IsMultipart (true)", asrWhisper.RequiredParameters);
         Assert.Contains(asrWhisper.RequiredParameters, x => x.Contains("/v1/audio/transcriptions", StringComparison.Ordinal));
-        Assert.Contains(asrWhisper.RequiredParameters, x => x.Contains("MultipartFile", StringComparison.Ordinal));
+        Assert.Contains(asrWhisper.RequiredParameters, x => x.Contains("MultipartFiles", StringComparison.Ordinal));
 
         var asrChatAudio = GatewayModelCatalogPolicy.BuildRequestContract("asr", primaryTargetKind: "model", primaryUpstreamModel: "gpt-4o-audio-preview", primaryProtocol: "openai");
         Assert.Equal("gw-native-chat-audio", asrChatAudio.Protocol);
@@ -329,6 +331,17 @@ public class GatewayBatchReplaceUpstreamTests
         Assert.Equal("gpt-5.0-old", retry.ExpectedModel);
         Assert.Equal("gpt-6.3-astra", retry.LogicalModelPublicId);
         Assert.Equal("configured_successor:gpt-5.0-old->gpt-6.3-astra", retry.FallbackReason);
+
+        // 已停用但带调用方白名单的源模型对越权调用方必须保持 fail-closed，不能经由版本回退绕过授权
+        var restrictedDisabled = new PrdAgent.Core.Models.GatewayLogicalModel
+        {
+            PublicId = "private-disabled-model",
+            Enabled = false,
+            ModelType = "chat",
+            AllowedAppCallerCodes = ["allowed.caller::chat"],
+        };
+        Assert.False(ModelResolver.CanFallbackFromRequestedModel(restrictedDisabled, "other.caller::chat"));
+        Assert.True(ModelResolver.CanFallbackFromRequestedModel(restrictedDisabled, "allowed.caller::chat"));
     }
 
     [Fact]

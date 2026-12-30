@@ -1369,19 +1369,27 @@ public class ModelResolver : IModelResolver
         var logicalModels = _gatewayDb.Context.Database.GetCollection<GatewayLogicalModel>("llmgw_logical_models");
         var fb = Builders<GatewayLogicalModel>.Filter;
 
-        // 查同租户、同用途的匹配记录（含已停用记录，以便读取管理员配置的继任回退目标）。
-        var matchedRequested = await logicalModels.Find(fb.And(
+        // 查同租户、同用途的匹配记录（含已停用记录及旧池迁移别名，以便读取管理员配置的继任回退目标并校验授权边界）。
+        var matchedRequestedList = await logicalModels.Find(fb.And(
                 fb.Eq(x => x.TenantId, CurrentTenantId),
                 fb.Eq(x => x.ModelType, modelType),
                 fb.Or(
                     fb.Eq(x => x.PublicIdNormalized, normalized),
                     fb.Eq(x => x.PublicId, key),
-                    fb.AnyEq(x => x.Aliases, normalized))))
-            .FirstOrDefaultAsync(ct);
+                    fb.AnyEq(x => x.Aliases, normalized),
+                    fb.AnyEq(x => x.MigratedFromPoolIds, key))))
+            .Limit(2)
+            .ToListAsync(ct);
+        if (matchedRequestedList.Count > 1)
+            return null;
+        var matchedRequested = matchedRequestedList.FirstOrDefault();
 
-        var configuredTarget = matchedRequested is not null && SupportsAppCallerScenario(matchedRequested, appCallerCode)
-            ? matchedRequested.FallbackTargetPublicId?.Trim()
-            : null;
+        // 无论源模型是否已停用，只要它明确对该调用方不在允许名单或场景能力不匹配，必须保持 fail-closed，
+        // 绝不允许经由版本回退（显式继任或 auto）绕过授权拦截。
+        if (matchedRequested is not null && !CanFallbackFromRequestedModel(matchedRequested, appCallerCode))
+            return null;
+
+        var configuredTarget = matchedRequested?.FallbackTargetPublicId?.Trim();
         if (string.IsNullOrWhiteSpace(configuredTarget) && !allowCallerOptIn)
             return null;
 
@@ -1403,11 +1411,19 @@ public class ModelResolver : IModelResolver
         if (!allowCallerOptIn)
             return null;
 
-        // 调用方显式开启 X-Gateway-Model-Fallback: auto：先走同用途默认，再走同用途推荐序最高的可用模型。
+        var candidates = await logicalModels.Find(fb.And(
+                fb.Eq(x => x.TenantId, CurrentTenantId),
+                fb.Eq(x => x.Enabled, true),
+                fb.Eq(x => x.ModelType, modelType),
+                fb.Ne(x => x.Deprecated, true)))
+            .ToListAsync(ct);
+
+        // 调用方显式开启 X-Gateway-Model-Fallback: auto：先走非废弃的同用途默认，再走同用途推荐序最高的可用模型。
         var defaultResolution = await TryResolveDefaultLogicalModelAsync(
             appCallerCode, modelType, ct, readOnlyMetadata: readOnlyMetadata);
         if (defaultResolution is { Success: true }
-            && !string.Equals(defaultResolution.LogicalModelPublicId, key, StringComparison.OrdinalIgnoreCase))
+            && !string.Equals(defaultResolution.LogicalModelPublicId, key, StringComparison.OrdinalIgnoreCase)
+            && candidates.Any(x => string.Equals(x.Id, defaultResolution.LogicalModelId, StringComparison.Ordinal)))
         {
             return MarkVersionFallback(
                 defaultResolution,
@@ -1415,12 +1431,6 @@ public class ModelResolver : IModelResolver
                 $"auto_type_default:{key}->{defaultResolution.LogicalModelPublicId ?? defaultResolution.ActualModel}");
         }
 
-        var candidates = await logicalModels.Find(fb.And(
-                fb.Eq(x => x.TenantId, CurrentTenantId),
-                fb.Eq(x => x.Enabled, true),
-                fb.Eq(x => x.ModelType, modelType),
-                fb.Ne(x => x.Deprecated, true)))
-            .ToListAsync(ct);
         var ordered = candidates
             .Where(x => !string.Equals(x.PublicId, key, StringComparison.OrdinalIgnoreCase))
             .OrderBy(x => x.RecommendedRank is > 0 ? x.RecommendedRank.Value : int.MaxValue)
@@ -1429,6 +1439,8 @@ public class ModelResolver : IModelResolver
             .ThenBy(x => x.PublicId, StringComparer.Ordinal);
         foreach (var candidate in ordered)
         {
+            if (!CanFallbackFromRequestedModel(candidate, appCallerCode))
+                continue;
             var candidateResolution = await ResolveFromLogicalModelAsync(
                 candidate, appCallerCode, candidate.PublicId, allowedGroups: null, ct, readOnlyMetadata);
             if (candidateResolution is { Success: true })
@@ -1441,6 +1453,14 @@ public class ModelResolver : IModelResolver
         }
 
         return null;
+    }
+
+    internal static bool CanFallbackFromRequestedModel(GatewayLogicalModel logical, string appCallerCode)
+    {
+        if (logical.AllowedAppCallerCodes.Count > 0
+            && !logical.AllowedAppCallerCodes.Contains(appCallerCode, StringComparer.OrdinalIgnoreCase))
+            return false;
+        return SupportsAppCallerScenario(logical, appCallerCode);
     }
 
     internal static ModelResolutionResult MarkVersionFallback(
