@@ -398,8 +398,10 @@ test.afterEach(async ({}, testInfo) => {
 for (const route of ['release-console', 'release-center']) {
   test(`${route} 失效项目不能冒用首项或读取别的发布上下文`, async ({ page }) => {
     const invalidRequests: string[] = [];
+    const releaseReads: string[] = [];
     page.on('request', (request) => {
       const url = new URL(request.url());
+      if (url.pathname === '/api/releases/center' || url.pathname === '/api/releases/targets') releaseReads.push(url.search);
       if (url.pathname.startsWith('/api/') && (url.searchParams.get('project') === 'missing-project' || url.searchParams.get('projectId') === 'missing-project' || url.pathname.includes('/missing-project/'))) invalidRequests.push(url.pathname);
     });
     await installOperationsFixtures(page);
@@ -408,17 +410,82 @@ for (const route of ['release-console', 'release-center']) {
     const project = page.getByRole('combobox', { name: route === 'release-console' ? '当前项目' : '项目', exact: true });
     await expect(page.getByRole('alert')).toContainText('项目不在此实例中');
     await expect(project).toHaveValue('');
+    await expect(page.getByRole('heading', { name: '全部项目环境矩阵' })).toHaveCount(0);
+    expect(releaseReads).toEqual([]);
     if (route === 'release-console') await expect(page.getByRole('note')).toContainText('真实发布请在有发布数据与权限的 CDS 实例中操作');
     expect(invalidRequests).toEqual([]);
-    const validProjectId = await project.locator('option:not([value=""])').first().getAttribute('value');
-    expect(validProjectId).toBeTruthy();
-    await project.selectOption(validProjectId!);
-    await expect(project).toHaveValue(validProjectId!);
-    await expect.poll(() => new URL(page.url()).searchParams.get('project')).toBe(validProjectId);
+    await project.selectOption(target.projectId);
+    await expect(project).toHaveValue(target.projectId);
+    await expect.poll(() => new URL(page.url()).searchParams.get('project')).toBe(target.projectId);
     if (route === 'release-console') await expect(page.getByRole('heading', { name: '选择版本与目标', exact: true })).toBeVisible();
-    else await expect(page.getByRole('button', { name: '新建环境', exact: true })).toBeEnabled();
+    else {
+      await expect(page.getByRole('button', { name: '新建环境', exact: true })).toBeEnabled();
+      await expect(page.getByRole('region', { name: '全部环境', exact: true })).toBeVisible();
+    }
     expect(invalidRequests).toEqual([]);
   });
+}
+
+test('失效项目可主动回到全部项目，切换期间不显示旧环境或空态', async ({ page }) => {
+  await installOperationsFixtures(page);
+  await page.route('**/api/projects', route => route.fulfill({ json: { projects: [
+    { id: target.projectId, name: '原项目' }, { id: 'second', name: '新项目' },
+  ] } }));
+  await page.goto('http://127.0.0.1:5273/release-center?project=missing-project');
+  const project = page.getByRole('combobox', { name: '项目', exact: true });
+  await expect(page.getByRole('alert')).toContainText('项目不在此实例中');
+  await project.selectOption({ label: '全部项目' });
+  await expect(page.getByRole('heading', { name: '全部项目环境矩阵' })).toBeVisible();
+  await expect.poll(() => new URL(page.url()).searchParams.has('project')).toBe(false);
+  await project.selectOption(target.projectId);
+  const fleet = page.getByRole('region', { name: '全部环境', exact: true });
+  await expect(fleet).toContainText(targetName);
+
+  // 轮询只能看见稳定后的画面，额外捕获切换期间一闪而过的错误空态。
+  const flashedEmpty = await page.evaluateHandle(() => {
+    let seen = false;
+    const observer = new MutationObserver(records => {
+      for (const record of records) record.addedNodes.forEach(node => {
+        if (node.textContent?.includes('没有发布环境')) seen = true;
+      });
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
+    return () => { observer.disconnect(); return seen; };
+  });
+  let finish!: () => void;
+  const waiting = new Promise<void>(resolve => { finish = resolve; });
+  const nextTarget = { ...target, id: 'second-target', projectId: 'second', name: '新项目环境' };
+  await page.route('**/api/releases/center?project=second', async route => {
+    await waiting;
+    await route.fulfill({ json: { rows: [{ target: nextTarget, healthStatus: 'healthy', canRollback: false }], runs: [], plans: [] } });
+  });
+  await page.route('**/api/releases/targets?project=second', route => route.fulfill({ json: { targets: [nextTarget], archivedTargets: [], remoteHosts: [] } }));
+  try {
+    await project.selectOption('second');
+    await expect(page.getByRole('status', { name: '正在加载发布环境' })).toBeVisible();
+    await expect(fleet).toHaveCount(0);
+    await expect(page.getByRole('heading', { name: '没有发布环境' })).toHaveCount(0);
+  } finally {
+    finish();
+  }
+  await expect(fleet).toContainText(nextTarget.name);
+  await expect(fleet).not.toContainText(targetName);
+  expect(await flashedEmpty.evaluate(read => read())).toBe(false);
+});
+
+async function openProjectReleaseConsole(page: Page) {
+  await expect(page).toHaveURL(/\/release-center/);
+  const matrix = page.locator('section').filter({ has: page.getByRole('heading', { name: '全部项目环境矩阵', exact: true }) });
+  await expect(matrix).toBeVisible();
+  await matrix.getByRole('button').filter({ has: page.getByText(targetName, { exact: true }) }).click();
+  await expect.poll(() => new URL(page.url()).searchParams.get('project')).toBe(target.projectId);
+  await expect(page.getByRole('region', { name: '全部环境', exact: true })).toBeVisible();
+  const workbench = page.getByRole('link', { name: '发布工作台', exact: true }).filter({ visible: true });
+  if (!await workbench.isVisible()) await page.getByRole('button', { name: '更多操作', exact: true }).click();
+  await workbench.click();
+  await expect(page.getByRole('heading', { name: '选择版本与目标', exact: true })).toBeVisible();
+  await expect(page.getByRole('combobox', { name: '当前项目', exact: true })).toHaveValue(target.projectId);
+  await page.getByRole('navigation', { name: '发布方式' }).getByRole('link', { name: '逐目标发布', exact: true }).click();
 }
 async function reachable(locator: Locator) {
   await locator.scrollIntoViewIfNeeded();
@@ -496,14 +563,7 @@ for (const viewport of [
       if (await page.getByLabel("打开导航菜单").isVisible())
         await page.getByLabel("打开导航菜单").click();
       await page.getByRole("link", { name: "发布中心", exact: true }).first().click();
-      await expect(page).toHaveURL(/\/release-center/);
-      await expect(page.getByRole('region', { name: '全部环境', exact: true })).toBeVisible();
-      if (!await page.getByRole('link', { name: '发布工作台', exact: true }).filter({ visible: true }).last().isVisible()) {
-        await page.getByRole('button', { name: '更多操作', exact: true }).click();
-      }
-      await page.getByRole('link', { name: '发布工作台', exact: true }).filter({ visible: true }).last().click();
-      await expect(page.getByRole('heading', { name: '选择版本与目标', exact: true })).toBeVisible();
-      await page.getByRole('navigation', { name: '发布方式' }).getByRole('link', { name: '逐目标发布', exact: true }).click();
+      await openProjectReleaseConsole(page);
       await reachable(page.getByLabel("要发布的版本"));
       await page.getByRole("button", { name: "发布前检查", exact: true }).click();
       await expect(
@@ -672,8 +732,9 @@ for (const theme of ["light", "dark"])
       await page.locator(`nav a[href="/llmgw/${path}"]`).click();
     }
     await nav("platforms");
-    const providerEntry = page.locator('[data-a3="provider-row"]').first();
-    await providerEntry.locator("td:first-child").click();
+    const providerEntry = page.locator('[data-a3="provider-mobile-card"]').first();
+    await providerEntry.click();
+    await expect(providerEntry).toHaveAttribute('aria-expanded', 'true');
     let pane = page.locator('[data-a3="provider-drawer"]');
     await pane.getByRole("tab", { name: "连接", exact: true }).click();
     await reachable(
@@ -683,9 +744,8 @@ for (const theme of ["light", "dark"])
     await expect(providerEntry).toBeFocused();
     await nav("service-keys");
     await page
-      .locator('[data-a3="key-row"]')
+      .locator('[data-a3="key-mobile-card"]')
       .first()
-      .locator("td:nth-child(2)")
       .click();
     pane = page.locator('[data-a3="key-drawer"]');
     await pane.getByRole("tab", { name: "轮换与使用", exact: true }).click();
@@ -736,14 +796,7 @@ for (const theme of ["light", "dark"]) {
     await page.goto("http://127.0.0.1:5273/project-list");
     await page.getByLabel("打开导航菜单").click();
     await page.getByRole("link", { name: "发布中心", exact: true }).click();
-    await expect(page).toHaveURL(/\/release-center/);
-    await expect(page.getByRole('region', { name: '全部环境', exact: true })).toBeVisible();
-    if (!await page.getByRole('link', { name: '发布工作台', exact: true }).filter({ visible: true }).last().isVisible()) {
-      await page.getByRole('button', { name: '更多操作', exact: true }).click();
-    }
-    await page.getByRole('link', { name: '发布工作台', exact: true }).filter({ visible: true }).last().click();
-    await expect(page.getByRole('heading', { name: '选择版本与目标', exact: true })).toBeVisible();
-    await page.getByRole('navigation', { name: '发布方式' }).getByRole('link', { name: '逐目标发布', exact: true }).click();
+    await openProjectReleaseConsole(page);
     await expect(page.getByLabel("要发布的版本")).toBeVisible();
     await page.evaluate(() => {
       document.documentElement.style.fontSize = "200%";
@@ -806,14 +859,7 @@ test("390 隔离发布成功闭环", async ({ page }) => {
   await page.goto("http://127.0.0.1:5273/project-list");
   await page.getByLabel("打开导航菜单").click();
   await page.getByRole("link", { name: "发布中心", exact: true }).click();
-  await expect(page).toHaveURL(/\/release-center/);
-  await expect(page.getByRole('region', { name: '全部环境', exact: true })).toBeVisible();
-  if (!await page.getByRole('link', { name: '发布工作台', exact: true }).filter({ visible: true }).last().isVisible()) {
-    await page.getByRole('button', { name: '更多操作', exact: true }).click();
-  }
-  await page.getByRole('link', { name: '发布工作台', exact: true }).filter({ visible: true }).last().click();
-  await expect(page.getByRole('heading', { name: '选择版本与目标', exact: true })).toBeVisible();
-  await page.getByRole('navigation', { name: '发布方式' }).getByRole('link', { name: '逐目标发布', exact: true }).click();
+  await openProjectReleaseConsole(page);
   await page.getByRole("button", { name: "发布前检查", exact: true }).click();
   await page.getByRole("button", { name: "开始发布", exact: true }).click();
   const confirm = page.getByRole("button", {
@@ -1037,7 +1083,8 @@ for (const width of [390, 1440])
       const organizations = page.locator("details.gateway-account-organizations");
       await expect(organizations).toHaveAttribute("open", "");
       await expect(userMenu).toHaveAttribute("open", "");
-      await page.locator(".lg-console-brand > span:last-child").click();
+      const outsideMenu = page.locator('.lg-console-brand').getByText(width === 390 ? '对话接入' : 'LLM Gateway', { exact: true });
+      await outsideMenu.click();
       await expect(userMenu).not.toHaveAttribute("open", "");
       await expect(organizations).not.toHaveAttribute("open", "");
       await userToggle.click();
@@ -1045,7 +1092,7 @@ for (const width of [390, 1440])
       await expect(userMenu).not.toHaveAttribute("open", "");
       await expect(userToggle).toBeFocused();
       await page.locator(".gateway-entry-help > summary").click();
-      await page.locator(".lg-console-brand > span:last-child").click();
+      await outsideMenu.click();
       await expect(page.locator(".gateway-entry-help")).not.toHaveAttribute("open", "");
       const hoverTarget = page.locator(".gateway-intent-starters button").first();
       const idleBackground = await hoverTarget.evaluate(el => getComputedStyle(el).backgroundColor);

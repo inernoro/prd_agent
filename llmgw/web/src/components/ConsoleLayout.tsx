@@ -231,8 +231,8 @@ export function ConsoleLayout() {
         <div className="lg-console-brand">
           <button className="lg-mobile-menu-button" type="button" aria-label="打开导航" aria-expanded={mobileOpen} onClick={() => setMobileOpen(true)}><Menu size={18} /></button>
           <span className="lg-brand-mark"><Activity size={17} /></span>
-          <span className="lg-brand-text-desktop">LLM Gateway</span>
           <span className="lg-mobile-page-title">{resolveMobilePageTitle(location.pathname, location.search)}</span>
+          <span className="lg-brand-text-desktop">LLM Gateway</span>
         </div>
 
         {isQuickstart && canAccessPage(tenant, 'home') && (

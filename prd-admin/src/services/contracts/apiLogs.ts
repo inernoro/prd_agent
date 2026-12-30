@@ -1,6 +1,11 @@
 import type { ApiResponse } from '@/types/api';
 
 export type ApiLogsListParams = {
+  /** 仅历史第一页分开读取列表和总数，省略时保持原来的完整分页。 */
+  phase?: 'page' | 'total';
+  previewKey?: string;
+  /** 只在同一次历史查询翻页时传回，刷新和切换筛选不复用。 */
+  historyKey?: string;
   page?: number;
   pageSize?: number;
   from?: string;
@@ -59,7 +64,11 @@ export type ApiLogsListItem = {
 
 export type ApiLogsListData = {
   items: ApiLogsListItem[];
-  total: number;
+  total: number | null;
+  hasMore?: boolean;
+  historyKey?: string;
+  previewKey?: string;
+  replacePage?: boolean;
   page: number;
   pageSize: number;
 };

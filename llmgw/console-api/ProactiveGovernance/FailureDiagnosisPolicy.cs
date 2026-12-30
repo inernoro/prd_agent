@@ -467,13 +467,23 @@ public static class ReferencePricingCatalog
 {
     private static readonly (string Prefix, decimal InputUsd, decimal OutputUsd, string Source)[] Rules =
     [
-        // OpenAI
+        // OpenAI (含新一代 Astra/Sol/Image 与语音/向量模型；更长前缀必须排在短前缀前)
+        ("gpt-6.3-astra", 8.00m, 40.00m, "OpenAI 官方参考价"),
+        ("gpt-6.2-sol", 2.00m, 10.00m, "OpenAI 官方参考价"),
+        ("gpt-6.1-sol", 2.00m, 10.00m, "OpenAI 官方参考价"),
+        ("gpt-5.6-sol", 5.00m, 30.00m, "OpenAI 官方参考价"),
+        ("gpt-image-2.6", 8.00m, 30.00m, "OpenAI 官方参考价"),
+        ("gpt-image-2.5", 8.00m, 30.00m, "OpenAI 官方参考价"),
+        ("gpt-image-1", 10.00m, 40.00m, "OpenAI 官方参考价"),
         ("gpt-5-nano", 0.05m, 0.40m, "OpenAI 官方参考价"),
         ("gpt-5-mini", 0.25m, 2.00m, "OpenAI 官方参考价"),
         ("gpt-5", 1.25m, 10.00m, "OpenAI 官方参考价"),
         ("gpt-4.1-nano", 0.10m, 0.40m, "OpenAI 官方参考价"),
         ("gpt-4.1-mini", 0.40m, 1.60m, "OpenAI 官方参考价"),
         ("gpt-4.1", 2.00m, 8.00m, "OpenAI 官方参考价"),
+        ("gpt-4o-mini-tts", 0.60m, 12.00m, "OpenAI 官方参考价"),
+        ("gpt-4o-mini-transcribe", 3.00m, 5.00m, "OpenAI 官方参考价"),
+        ("gpt-4o-transcribe", 6.00m, 10.00m, "OpenAI 官方参考价"),
         ("gpt-4o-mini", 0.15m, 0.60m, "OpenAI 官方参考价"),
         ("gpt-4o", 2.50m, 10.00m, "OpenAI 官方参考价"),
         ("o4-mini", 1.10m, 4.40m, "OpenAI 官方参考价"),
@@ -483,6 +493,7 @@ public static class ReferencePricingCatalog
         ("o1", 15.00m, 60.00m, "OpenAI 官方参考价"),
         ("text-embedding-3-large", 0.13m, 0.00m, "OpenAI 官方参考价"),
         ("text-embedding-3-small", 0.02m, 0.00m, "OpenAI 官方参考价"),
+        ("text-embedding-ada-002", 0.10m, 0.00m, "OpenAI 官方参考价"),
         // Anthropic Claude
         ("claude-opus-4", 15.00m, 75.00m, "Anthropic 官方参考价"),
         ("claude-sonnet-4", 3.00m, 15.00m, "Anthropic 官方参考价"),
@@ -496,20 +507,30 @@ public static class ReferencePricingCatalog
         ("gemini-2.5-flash", 0.30m, 2.50m, "Google 官方参考价"),
         ("gemini-2.0-flash", 0.10m, 0.40m, "Google 官方参考价"),
         // DeepSeek
+        ("deepseek-v4.1-flash", 0.30m, 1.20m, "DeepSeek 官方参考价"),
+        ("deepseek-v4-pro", 1.32m, 3.96m, "DeepSeek 官方参考价"),
+        ("deepseek-flash", 0.30m, 1.20m, "DeepSeek 官方参考价"),
         ("deepseek-reasoner", 0.55m, 2.19m, "DeepSeek 官方参考价"),
         ("deepseek-r1", 0.55m, 2.19m, "DeepSeek 官方参考价"),
         ("deepseek-chat", 0.27m, 1.10m, "DeepSeek 官方参考价"),
         ("deepseek-v3", 0.27m, 1.10m, "DeepSeek 官方参考价"),
-        // Qwen
+        // Qwen / 阿里云百炼（美元折算参考价，原币人民币见日志自动单列核算）
+        ("qwen-vl-max", 0.22m, 0.56m, "阿里云百炼参考价"),
+        ("qwen-vl-plus", 0.11m, 0.28m, "阿里云百炼参考价"),
         ("qwen-max", 1.60m, 6.40m, "通义千问参考价"),
         ("qwen-plus", 0.40m, 1.20m, "通义千问参考价"),
         ("qwen-turbo", 0.05m, 0.20m, "通义千问参考价"),
         ("qwen3", 0.40m, 1.20m, "通义千问参考价"),
-        // Doubao / Volcengine
-        ("doubao-1-5-pro", 0.12m, 0.30m, "火山方舟参考价"),
-        ("doubao-1-5-lite", 0.05m, 0.10m, "火山方舟参考价"),
-        ("doubao-1-5-vision", 0.45m, 1.30m, "火山方舟参考价"),
-        ("doubao-seed-1-6", 0.12m, 0.30m, "火山方舟参考价"),
+        // Doubao / 火山方舟（美元折算参考价，原币人民币已由网关日志自动按官方阶梯价单列核算）
+        ("doubao-seed-2-0-pro", 0.45m, 2.25m, "火山方舟 2.0 参考价"),
+        ("doubao-seed-2-0-code", 0.45m, 2.25m, "火山方舟 2.0 参考价"),
+        ("doubao-seed-2-0-lite", 0.085m, 0.50m, "火山方舟 2.0 参考价"),
+        ("doubao-seed-2-0-mini", 0.03m, 0.28m, "火山方舟 2.0 参考价"),
+        ("doubao-seed-1-6-flash", 0.02m, 0.21m, "火山方舟 1.6 参考价"),
+        ("doubao-seed-1-6", 0.11m, 1.12m, "火山方舟 1.6 参考价"),
+        ("doubao-1-5-vision", 0.42m, 1.25m, "火山方舟 1.5 视觉参考价"),
+        ("doubao-1-5-pro", 0.11m, 0.28m, "火山方舟 1.5 参考价"),
+        ("doubao-1-5-lite", 0.04m, 0.085m, "火山方舟 1.5 参考价"),
         ("doubao-tts", 0.80m, 1.60m, "豆包语音估算参考价"),
         ("doubao-seed-tts", 0.80m, 1.60m, "豆包语音估算参考价"),
     ];

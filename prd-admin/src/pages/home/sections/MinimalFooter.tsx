@@ -1,4 +1,5 @@
 import { Github } from 'lucide-react';
+import { GooglePrivacyLink } from '@/components/GooglePrivacyLink';
 import { useLanguage } from '../contexts/LanguageContext';
 import { HERO_GRADIENT, HERO_GRADIENT_FG } from './HeroSection';
 
@@ -37,7 +38,8 @@ export function MinimalFooter() {
         </div>
 
         {/* Links */}
-        <div className="flex items-center gap-7 text-[11.5px] text-token-muted">
+        <div className="flex flex-wrap items-center justify-center gap-x-5 gap-y-1 text-[12px] text-token-muted">
+          <GooglePrivacyLink>{t.footer.privacy}</GooglePrivacyLink>
           <a
             href="https://github.com/inernoro/prd_agent"
             target="_blank"

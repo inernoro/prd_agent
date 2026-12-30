@@ -3,6 +3,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Fingerprint, Link2, Loader2 } from 'lucide-react';
 import { Button } from '@/components/design/Button';
 import { GlassCard } from '@/components/design/GlassCard';
+import { GooglePrivacyLink } from '@/components/GooglePrivacyLink';
 import {
   beginGoogle, bindGoogle, cancelPasskey, createPasskey, getLoginMethods, googleError,
   removeLoginMethod, supportsPasskeys, type LoginMethod, type LoginMethods,
@@ -132,6 +133,12 @@ export function LoginMethodsCard() {
           </>
         )}
       </div>
+      {(methods.googleEnabled || methods.items.some(item => item.provider === 'google')) && (
+        <p className="mt-1 text-xs leading-relaxed text-token-secondary">
+          绑定 Google 后，MAP 会保存绑定标识和脱敏邮箱（如有）。你可随时移除绑定。{' '}
+          <GooglePrivacyLink>Google 登录隐私政策</GooglePrivacyLink>
+        </p>
+      )}
       {methods.passkeyEnabled && !passkeysAllowed && (
         <p className="mt-2 text-[12px] text-token-secondary">当前浏览器不支持通行密钥，请换用支持的浏览器。</p>
       )}

@@ -430,6 +430,7 @@ export interface TranslationShape {
   film: FilmTranslation;
   footer: {
     brand: string;
+    privacy: string;
     github: string;
     backToTop: string;
     copyright: string;
@@ -1080,6 +1081,7 @@ const zh: TranslationShape = {
   },
   footer: {
     brand: '米多智能体生态平台',
+    privacy: '隐私政策',
     github: 'GitHub',
     backToTop: '回到顶部',
     copyright: '© 2026 MAP',
@@ -1723,6 +1725,7 @@ const en: TranslationShape = {
   },
   footer: {
     brand: 'Midoo Agentic Platform',
+    privacy: 'Privacy Policy',
     github: 'GitHub',
     backToTop: 'Back to top',
     copyright: '© 2026 MAP',
