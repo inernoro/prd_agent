@@ -477,6 +477,41 @@ public class GatewayModelCatalogRecommendationsTests
         result["data"]!.AsArray()[0]!["id"]!.GetValue<string>().ShouldBe("caller-claimed-chat");
     }
 
+    [Fact]
+    public void SelectUnnamedCatcher_MatchesClaimedCallerCaseInsensitively()
+    {
+        var typeDefault = new GatewayLogicalModel
+        {
+            Id = "lm-default",
+            PublicId = "default-asr",
+            ModelType = "asr",
+            DisplayOrder = 1,
+            IsDefaultForType = true,
+            DefaultForAppCallerCodes = [],
+        };
+        var claimed = new GatewayLogicalModel
+        {
+            Id = "lm-claimed",
+            PublicId = "doubao-asr-live",
+            ModelType = "asr",
+            DisplayOrder = 2,
+            IsDefaultForType = false,
+            DefaultForAppCallerCodes = ["Voice-Studio.Live::ASR"],
+        };
+
+        var picked = GatewayServingReadinessProbe.SelectUnnamedCatcher(
+            [typeDefault, claimed],
+            "voice-studio.live::asr");
+        picked.ShouldNotBeNull();
+        picked.Id.ShouldBe("lm-claimed");
+
+        var fallbackToTypeDefault = GatewayServingReadinessProbe.SelectUnnamedCatcher(
+            [typeDefault, claimed],
+            "other-app::asr");
+        fallbackToTypeDefault.ShouldNotBeNull();
+        fallbackToTypeDefault.Id.ShouldBe("lm-default");
+    }
+
     private static WebApplication BuildHost(
         ILlmGateway gateway,
         ILLMRequestContextAccessor? contextAccessor = null,
