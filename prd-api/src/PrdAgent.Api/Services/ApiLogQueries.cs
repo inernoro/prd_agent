@@ -13,7 +13,7 @@ internal static class ApiLogQueries
     // 按数据库对象隔离，同一进程内并发刷新共享一次读取。只缓存筛选值，不缓存用户名或正文。
     private static readonly ConditionalWeakTable<IMongoDatabase, TeamActivityQueryCache<BsonDocument>> Metadata = new();
 
-    // 页面会同时请求筛选项和首屏。错开同一实例、同一库的全历史聚合，等待计入调用方时限。
+    // 多个页面可能同时请求筛选项和首屏。错开同一实例、同一库的全历史聚合，等待计入调用方时限。
     // 缓存命中、进行中轮询和当页预览不排队。
     private static readonly ConditionalWeakTable<IMongoDatabase, SemaphoreSlim> Scans = new();
 
@@ -106,8 +106,8 @@ internal static class ApiLogQueries
         }
     });
 
-    // 深页先按时间定位。只对目标页覆盖的小时排序，避免全库排序、跳过几十万条再重复计数。
-    private static async Task<(BsonArray Ids, long Total)> DeepPageAsync(
+    // 大范围首屏和深页均先按时间定位。精确计数时不做排名，只对目标页覆盖的小时排序。
+    private static async Task<(BsonArray Ids, long Total)> PageByHourAsync(
         IMongoCollection<ApiRequestLog> logs, FilterDefinition<ApiRequestLog> filter, long offset, int size, CancellationToken ct)
     {
         var options = new AggregateOptions { MaxTime = TimeLimit, AllowDiskUse = false };
@@ -157,7 +157,7 @@ internal static class ApiLogQueries
 
     internal static async Task<(List<ApiRequestLog> Items, long Total)> PageAsync(
         IMongoCollection<ApiRequestLog> logs, FilterDefinition<ApiRequestLog> filter,
-        bool running, int page, int size, CancellationToken ct)
+        bool running, int page, int size, CancellationToken ct, bool targeted = false)
     {
         var offset = (long)(page - 1) * size;
         var options = new FindOptions { MaxTime = TimeLimit };
@@ -180,9 +180,9 @@ internal static class ApiLogQueries
 
         BsonArray ids;
         long count;
-        if (offset + size <= MaxRankedIds)
+        if (targeted && offset + size <= MaxRankedIds)
         {
-            // 常用历史页一次遍历完成精确计数和排序，只保留有界的原生 _id（兼容历史 ObjectId）。
+            // 定向查某个请求、用户或应用时，命中较少，一次计数和排名省去第二次匹配。
             var ranked = await ScanAsync(logs.Database, ct, () =>
                 logs.Aggregate(new AggregateOptions { MaxTime = TimeLimit, AllowDiskUse = false })
                     .Match(filter).AppendStage<BsonDocument>(RankIds((int)offset + size)).FirstOrDefaultAsync(ct));
@@ -192,7 +192,7 @@ internal static class ApiLogQueries
         }
         else
         {
-            (ids, count) = await ScanAsync(logs.Database, ct, () => DeepPageAsync(logs, filter, offset, size, ct));
+            (ids, count) = await ScanAsync(logs.Database, ct, () => PageByHourAsync(logs, filter, offset, size, ct));
         }
         if (ids.Count == 0) return ([], count);
         var pageFilter = filter & new BsonDocument("_id", new BsonDocument("$in", ids));

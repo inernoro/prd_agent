@@ -190,8 +190,11 @@ public class ApiLogsController : ControllerBase
         if (excludeNoise) filter &= Builders<ApiRequestLog>.Filter.Nin(x => x.Path, NoisePaths);
         if (excludeRunning) filter &= Builders<ApiRequestLog>.Filter.Ne(x => x.Status, "running");
 
+        // 仅按日期、状态、请求方式等过滤仍可能命中大部分历史。
+        var targeted = new[] { requestId, sessionId, groupId, clientId, userId, path, appName }
+            .Any(value => !string.IsNullOrWhiteSpace(value));
         var (rawItems, total) = await ApiLogQueries.PageAsync(
-            _db.ApiRequestLogs, filter, status == "running", page, pageSize, ct);
+            _db.ApiRequestLogs, filter, status == "running", page, pageSize, ct, targeted);
 
         // 批量解析用户名（避免 N+1 查询）
         if (rawItems.Count == 0)
