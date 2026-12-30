@@ -175,14 +175,14 @@ public static class GatewayModelCatalogPolicy
 
         return type switch
         {
-            "chat" or "code" or "intent" or "long-context" => new GatewayModelRequestContract(
-                ModelType: type,
+            "chat" => new GatewayModelRequestContract(
+                ModelType: "chat",
                 PreferredEndpoint: proto is "claude" or "anthropic" or "claude-compatible"
                     ? "POST /v1/messages"
                     : "POST /v1/chat/completions",
                 AllowedEndpoints: proto is "claude" or "anthropic" or "claude-compatible"
                     ? ["POST /v1/messages", "POST /v1/chat/completions", "POST /v1/responses", "POST /gw/v1/invoke", "POST /gw/v1/stream"]
-                    : ["POST /v1/chat/completions", "POST /v1/responses", "POST /gw/v1/invoke", "POST /gw/v1/stream"],
+                    : ["POST /v1/chat/completions", "POST /v1/responses", "POST /v1/messages", "POST /gw/v1/invoke", "POST /gw/v1/stream"],
                 Protocol: proto is "claude" or "anthropic" or "claude-compatible" ? "claude-compatible" : "openai-compatible",
                 ContentType: "application/json",
                 ResponseMode: "sync_json_or_sse",
@@ -192,15 +192,31 @@ public static class GatewayModelCatalogPolicy
                 SupportsAutoFallback: true,
                 FallbackHeader: FallbackHeaderName + ": " + FallbackHeaderAutoValue),
 
+            // /v1/chat/completions 固定路由至 chat，/v1/messages 与 /v1/responses 仅区分 chat/vision；
+            // code / intent / long-context 必须通过显式携带 ModelType 的原生入口调用，避免调用方按契约请求却命中 MODEL_NOT_FOUND。
+            "code" or "intent" or "long-context" => new GatewayModelRequestContract(
+                ModelType: type,
+                PreferredEndpoint: "POST /gw/v1/invoke",
+                AllowedEndpoints: ["POST /gw/v1/invoke", "POST /gw/v1/stream"],
+                Protocol: "gw-native",
+                ContentType: "application/json",
+                ResponseMode: "sync_json_or_sse",
+                RequiredParameters: ["AppCallerCode", "ModelType", "ExpectedModel", "RequestBody.messages"],
+                SupportedParameters: ["RequestBody.temperature", "RequestBody.top_p", "RequestBody.max_tokens", "RequestBody.tools", "RequestBody.response_format"],
+                ForbiddenParameters: ["prompt", "size", "voice", "audio_url", "pinned_platform_id", "pinned_model_id"],
+                SupportsAutoFallback: true,
+                FallbackHeader: FallbackHeaderName + ": " + FallbackHeaderAutoValue),
+
+            // /v1/chat/completions 固定按 chat 解析；视觉模型在兼容层走带图片输入的 /v1/responses 或 /v1/messages，或直接走原生入口。
             "vision" => new GatewayModelRequestContract(
                 ModelType: "vision",
-                PreferredEndpoint: "POST /v1/chat/completions",
-                AllowedEndpoints: ["POST /v1/chat/completions", "POST /v1/responses", "POST /gw/v1/invoke", "POST /gw/v1/stream"],
+                PreferredEndpoint: "POST /v1/responses",
+                AllowedEndpoints: ["POST /v1/responses", "POST /v1/messages", "POST /gw/v1/invoke", "POST /gw/v1/stream"],
                 Protocol: "openai-compatible",
                 ContentType: "application/json",
                 ResponseMode: "sync_json_or_sse",
-                RequiredParameters: ["model", "messages (with image_url content part)"],
-                SupportedParameters: ["temperature", "max_tokens", "max_completion_tokens", "stream", "response_format"],
+                RequiredParameters: ["model", "input (with image_url content part)"],
+                SupportedParameters: ["temperature", "max_output_tokens", "stream", "instructions"],
                 ForbiddenParameters: ["prompt", "size", "voice", "audio_url", "pinned_platform_id", "pinned_model_id"],
                 SupportsAutoFallback: true,
                 FallbackHeader: FallbackHeaderName + ": " + FallbackHeaderAutoValue),

@@ -252,9 +252,23 @@ test('公开模型分层页签、对照展示、人民币用量、调用契约�
     assert.match(document.querySelector('[data-testid="batch-replace-preview"]').textContent, /gpt-5\.4-legacy/);
     assert.match(document.querySelector('[data-testid="batch-replace-preview"]').textContent, /gpt-6\.3-astra/);
 
-    await clickButton('确认一键替换（1）');
+    // 预览后在下方列表变更勾选必须立即作废旧预览并禁用确认按钮，避免未预览模型被替换
+    const ttsCheckbox = document.querySelector('input[type="checkbox"][aria-label="选择 语音合成默认池"]');
+    assert.ok(ttsCheckbox);
+    await act(async () => ttsCheckbox.click());
+    assert.equal(document.querySelector('[data-testid="batch-replace-preview"]'), null, '修改勾选后旧预览必须立即失效');
+    const confirmDisabled = [...document.querySelectorAll('button')].find(btn => btn.textContent.trim().startsWith('确认一键替换'));
+    assert.equal(confirmDisabled.disabled, true, '预览失效后确认按钮必须禁用');
+    // 取消刚刚多选的 TTS 并重新预览后再确认执行
+    await act(async () => ttsCheckbox.click());
+    await clickButton('预览替换影响');
     assert.equal(fixture.replaceCalls.length, 2);
-    assert.equal(fixture.replaceCalls[1].dryRun, false);
+    assert.equal(fixture.replaceCalls[1].dryRun, true);
+
+    await clickButton('确认一键替换（1）');
+    assert.equal(fixture.replaceCalls.length, 3);
+    assert.equal(fixture.replaceCalls[2].dryRun, false);
+    assert.deepEqual(fixture.replaceCalls[2].logicalModelIds, ['lm-chat']);
     assert.match(bodyText(), /对照 gpt-6\.3-astra/);
 
     // 5. CSS 等高锁断言：桌面端 68px 等高不起伏，窄屏恢复 auto 不裁切

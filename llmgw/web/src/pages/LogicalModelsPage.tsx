@@ -804,6 +804,10 @@ export function LogicalModelsPage() {
             onClose={() => setReplaceOpen(false)}
             onApplied={async (result) => {
               await reload();
+              if (result.failedCount > 0) {
+                failNotice(`部分对照模型替换失败：已替换 ${result.replacedCount} 项，失败 ${result.failedCount} 项${result.skippedCount > 0 ? `，跳过 ${result.skippedCount} 项` : ''}`);
+                return;
+              }
               okNotice(`已将 ${result.replacedCount} 个公开模型对照切换至 ${result.targetUpstreamModel || result.targetLabel}${result.skippedCount > 0 ? `（跳过 ${result.skippedCount} 项）` : ''}`);
             }}
           />

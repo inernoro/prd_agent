@@ -1,7 +1,8 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowRight, RefreshCw, X } from 'lucide-react';
 import { batchReplaceLogicalModelUpstream } from '@/lib/api';
 import type {
+  BatchReplaceUpstreamRequest,
   BatchReplaceUpstreamResult,
   ExchangeItem,
   LogicalModelItem,
@@ -58,12 +59,42 @@ export function BatchReplaceUpstreamPanel({
   const [disablePreviousOfferings, setDisablePreviousOfferings] = useState(true);
   const [busy, setBusy] = useState<'preview' | 'apply' | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [preview, setPreview] = useState<BatchReplaceUpstreamResult | null>(null);
+  const [previewSnapshot, setPreviewSnapshot] = useState<{
+    fingerprint: string;
+    request: BatchReplaceUpstreamRequest;
+    result: BatchReplaceUpstreamResult;
+  } | null>(null);
+  const [appliedResult, setAppliedResult] = useState<BatchReplaceUpstreamResult | null>(null);
 
   const selectedItems = useMemo(
     () => items.filter((item) => selectedIds.has(item.id)),
     [items, selectedIds],
   );
+
+  const currentFingerprint = useMemo(() => {
+    const ids = selectedItems.map((item) => item.id).sort().join(',');
+    return JSON.stringify({
+      ids,
+      targetKind,
+      targetId,
+      upstreamModelId: upstreamModelId.trim(),
+      disablePreviousOfferings,
+    });
+  }, [selectedItems, targetKind, targetId, upstreamModelId, disablePreviousOfferings]);
+
+  const latestFingerprintRef = useRef(currentFingerprint);
+  latestFingerprintRef.current = currentFingerprint;
+
+  // 任何选择或参数变动（含父列表复选框、选择已停用等）立即作废旧预览，避免未预览模型被带入确认提交。
+  useEffect(() => {
+    setPreviewSnapshot((current) => (current && current.fingerprint !== currentFingerprint ? null : current));
+    setAppliedResult(null);
+  }, [currentFingerprint]);
+
+  const preview = previewSnapshot && previewSnapshot.fingerprint === currentFingerprint
+    ? previewSnapshot.result
+    : null;
+  const displayedOutcome = appliedResult ?? preview;
 
   const platformNameById = useMemo(
     () => new Map(platforms.map((platform) => [platform.id, platform.name])),
@@ -98,7 +129,8 @@ export function BatchReplaceUpstreamPanel({
   );
 
   function resetPreview() {
-    setPreview(null);
+    setPreviewSnapshot(null);
+    setAppliedResult(null);
     setError(null);
   }
 
@@ -111,42 +143,50 @@ export function BatchReplaceUpstreamPanel({
       setError('请选择要切换到的目标上游模型。');
       return;
     }
+    const requestSnapshot: BatchReplaceUpstreamRequest = {
+      logicalModelIds: selectedItems.map((item) => item.id),
+      targetKind,
+      targetId,
+      upstreamModelId: upstreamModelId.trim() || undefined,
+      disablePreviousOfferings,
+      dryRun: true,
+    };
+    const sentFingerprint = currentFingerprint;
     setBusy('preview');
     setError(null);
+    setAppliedResult(null);
     try {
-      const res = await batchReplaceLogicalModelUpstream({
-        logicalModelIds: selectedItems.map((item) => item.id),
-        targetKind,
-        targetId,
-        upstreamModelId: upstreamModelId.trim() || undefined,
-        disablePreviousOfferings,
-        dryRun: true,
-      });
+      const res = await batchReplaceLogicalModelUpstream(requestSnapshot);
+      // 预览在途期间若勾选或参数已变化，丢弃过期预览并要求重新预览。
+      if (latestFingerprintRef.current !== sentFingerprint) {
+        setPreviewSnapshot(null);
+        return;
+      }
       if (!res.success) {
         setError(res.error?.message || '预览替换影响失败');
-        setPreview(null);
+        setPreviewSnapshot(null);
       } else {
-        setPreview(res.data);
+        setPreviewSnapshot({
+          fingerprint: sentFingerprint,
+          request: requestSnapshot,
+          result: res.data,
+        });
       }
     } catch {
       setError('预览请求中断，请重试。');
-      setPreview(null);
+      setPreviewSnapshot(null);
     } finally {
       setBusy(null);
     }
   }
 
   async function runApply() {
-    if (!preview || preview.plannedCount === 0 || !targetId) return;
+    if (!previewSnapshot || previewSnapshot.fingerprint !== currentFingerprint || previewSnapshot.result.plannedCount === 0) return;
     setBusy('apply');
     setError(null);
     try {
       const res = await batchReplaceLogicalModelUpstream({
-        logicalModelIds: selectedItems.map((item) => item.id),
-        targetKind,
-        targetId,
-        upstreamModelId: upstreamModelId.trim() || undefined,
-        disablePreviousOfferings,
+        ...previewSnapshot.request,
         dryRun: false,
       });
       if (!res.success) {
@@ -154,6 +194,12 @@ export function BatchReplaceUpstreamPanel({
         return;
       }
       await onApplied(res.data);
+      if (res.data.failedCount > 0) {
+        setPreviewSnapshot(null);
+        setAppliedResult(res.data);
+        setError(`部分模型替换失败：已替换 ${res.data.replacedCount} 项，失败 ${res.data.failedCount} 项，跳过 ${res.data.skippedCount} 项，请查看下方逐项原因。`);
+        return;
+      }
       onClose();
     } catch {
       setError('替换请求未确认，请刷新列表核对。');
@@ -302,18 +348,20 @@ export function BatchReplaceUpstreamPanel({
 
       {error ? <div style={{ marginTop: GAP.normal }}><InlineAlert tone="error">{error}</InlineAlert></div> : null}
 
-      {preview ? (
+      {displayedOutcome ? (
         <div style={{ ...INSET_BLOCK, marginTop: GAP.normal, display: 'flex', flexDirection: 'column', gap: GAP.tight }} data-testid="batch-replace-preview">
           <div style={{ display: 'flex', alignItems: 'center', gap: GAP.normal, flexWrap: 'wrap' }}>
             <strong style={{ fontSize: 'var(--fs-secondary)' }}>
-              预览结果：{preview.plannedCount} 项待替换，{preview.unchangedCount} 项已是目标，{preview.skippedCount} 项跳过
+              {displayedOutcome.dryRun
+                ? `预览结果：${displayedOutcome.plannedCount} 项待替换，${displayedOutcome.unchangedCount} 项已是目标，${displayedOutcome.skippedCount} 项跳过`
+                : `执行结果：已替换 ${displayedOutcome.replacedCount} 项，失败 ${displayedOutcome.failedCount} 项，跳过 ${displayedOutcome.skippedCount} 项`}
             </strong>
             <span style={HINT_TEXT}>
-              目标：{preview.targetProviderName ? `${preview.targetProviderName} · ` : ''}{preview.targetUpstreamModel || preview.targetLabel}
+              目标：{displayedOutcome.targetProviderName ? `${displayedOutcome.targetProviderName} · ` : ''}{displayedOutcome.targetUpstreamModel || displayedOutcome.targetLabel}
             </span>
           </div>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-            {preview.items.map((item) => {
+            {displayedOutcome.items.map((item) => {
               const unchangedOrSkipped = item.status === 'skipped' || item.status === 'failed' || item.status === 'unchanged';
               const statusLabel = item.status === 'skipped'
                 ? '已跳过'
@@ -324,16 +372,20 @@ export function BatchReplaceUpstreamPanel({
                     : item.status === 'replaced'
                       ? '已替换'
                       : '待替换';
-              const statusColor = item.status === 'skipped' || item.status === 'failed'
-                ? 'var(--warn)'
-                : item.status === 'unchanged'
-                  ? 'var(--text-secondary)'
-                  : 'var(--ok)';
-              const statusBg = item.status === 'skipped' || item.status === 'failed'
-                ? 'var(--warn-bg)'
-                : item.status === 'unchanged'
-                  ? 'var(--bg-elevated)'
-                  : 'var(--ok-bg)';
+              const statusColor = item.status === 'failed'
+                ? 'var(--err)'
+                : item.status === 'skipped'
+                  ? 'var(--warn)'
+                  : item.status === 'unchanged'
+                    ? 'var(--text-secondary)'
+                    : 'var(--ok)';
+              const statusBg = item.status === 'failed'
+                ? 'var(--err-bg)'
+                : item.status === 'skipped'
+                  ? 'var(--warn-bg)'
+                  : item.status === 'unchanged'
+                    ? 'var(--bg-elevated)'
+                    : 'var(--ok-bg)';
               return (
                 <div
                   key={item.logicalModelId}
@@ -359,7 +411,7 @@ export function BatchReplaceUpstreamPanel({
                     <span style={{ ...MONO_META, color: unchangedOrSkipped ? 'var(--text-muted)' : 'var(--accent)' }}>
                       {item.status === 'skipped' || item.status === 'failed'
                         ? '保持不变'
-                        : (item.targetUpstreamModel || preview.targetUpstreamModel)}
+                        : (item.targetUpstreamModel || displayedOutcome.targetUpstreamModel)}
                     </span>
                     {item.boundCallerCount > 0 ? (
                       <span style={HINT_TEXT}>· {item.boundCallerCount} 个指定调用方</span>
@@ -368,7 +420,7 @@ export function BatchReplaceUpstreamPanel({
                   <div style={{ textAlign: 'right' }}>
                     <Chip label={statusLabel} color={statusColor} bg={statusBg} title={item.reason || undefined} />
                     {item.reason && (item.status === 'skipped' || item.status === 'failed' || item.status === 'unchanged') ? (
-                      <div style={{ color: item.status === 'unchanged' ? 'var(--text-muted)' : 'var(--warn)', marginTop: 2 }}>{item.reason}</div>
+                      <div style={{ color: item.status === 'failed' ? 'var(--err)' : item.status === 'unchanged' ? 'var(--text-muted)' : 'var(--warn)', marginTop: 2 }}>{item.reason}</div>
                     ) : null}
                   </div>
                 </div>

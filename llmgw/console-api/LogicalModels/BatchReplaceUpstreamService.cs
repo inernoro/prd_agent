@@ -12,7 +12,7 @@ namespace PrdAgent.LlmGw.LogicalModels;
 ///
 /// 复用 <see cref="OfferingTargetEligibility"/>、<see cref="AsrOfferingContractPolicy"/> 与
 /// <see cref="OfferingIdentityPolicy"/> 的唯一判据，不另写第二套校验。
-/// 默认 <c>DryRun = true</c> 先预览全部受影响模型与旧线路处理计划，确认后再原子落地。
+/// 默认 <c>DryRun = true</c> 先预览全部受影响模型与旧线路处理计划；确认后逐项应用，单条失败不影响其余项与审计记录。
 /// </summary>
 public static class BatchReplaceUpstreamService
 {
@@ -25,12 +25,6 @@ public static class BatchReplaceUpstreamService
         IReadOnlyCollection<BsonDocument> existingOfferings,
         string? matchedOfferingId)
     {
-        if (requestedPriority.HasValue)
-            return Math.Clamp(requestedPriority.Value, 0, 10000);
-
-        if (disablePreviousOfferings)
-            return 100;
-
         var otherEnabledPriorities = existingOfferings
             .Where(x => !x.Contains("SupersededByOfferingId")
                 && x.AsNullableBool("Enabled") == true
@@ -38,11 +32,19 @@ public static class BatchReplaceUpstreamService
             .Select(x => x.AsNullableInt("Priority") ?? 100)
             .ToList();
 
+        // 保留旧线路作备时，将新主线优先级上界限制在 9990，确保顺移后的旧线路（<= 10000）始终严格排在其后。
+        var maxAllowed = !disablePreviousOfferings && otherEnabledPriorities.Count > 0 ? 9990 : 10000;
+        if (requestedPriority.HasValue)
+            return Math.Clamp(requestedPriority.Value, 0, maxAllowed);
+
+        if (disablePreviousOfferings)
+            return 100;
+
         if (otherEnabledPriorities.Count == 0)
             return 100;
 
         var lowest = otherEnabledPriorities.Min();
-        return Math.Max(0, lowest - 10);
+        return Math.Clamp(lowest - 10, 0, maxAllowed);
     }
 
     /// <summary>
@@ -343,6 +345,9 @@ public static class BatchReplaceUpstreamService
                 continue;
             }
 
+            var matchedCircuitBroken = matchedExisting is not null && (matchedExisting.AsNullableInt("HealthStatus") ?? 0) == 2;
+            var circuitBrokenHint = matchedCircuitBroken ? "（既有线路当前处于熔断态，不强行清空健康状态，需待冷却试探或手动恢复）" : string.Empty;
+
             if (dryRun)
             {
                 items.Add(new BatchReplaceUpstreamItemResult
@@ -359,28 +364,28 @@ public static class BatchReplaceUpstreamService
                     IsDefaultForType = isDefault,
                     Status = "planned",
                     Action = action,
-                    Reason = action == "promote_existing"
+                    Reason = (action == "promote_existing"
                         ? (disablePrevious && otherEnabled.Count > 0
                             ? $"启用并置顶既有目标线路（P{targetPriority}），同时停用 {otherEnabled.Count} 条旧线路"
                             : $"启用并置顶既有目标线路（P{targetPriority}），保留旧线路作备")
                         : (disablePrevious && otherEnabled.Count > 0
                             ? $"新增目标线路（P{targetPriority}），同时停用 {otherEnabled.Count} 条旧线路"
-                            : $"新增目标线路（P{targetPriority}），保留旧线路作备"),
+                            : $"新增目标线路（P{targetPriority}），保留旧线路作备")) + circuitBrokenHint,
                 });
                 continue;
             }
 
+            var targetWritten = false;
             try
             {
                 string activeOfferingId;
                 if (matchedExisting is not null)
                 {
                     activeOfferingId = matchedId!;
+                    // 不强行重置 HealthStatus / ConsecutiveFailures，避免熔断线路绕过半开试探恢复机制。
                     var upd = Builders<BsonDocument>.Update
                         .Set("Enabled", true)
                         .Set("Priority", targetPriority)
-                        .Set("HealthStatus", 0)
-                        .Set("ConsecutiveFailures", 0)
                         .Set("UpdatedAt", now);
                     if (normalizedProtocol is not null)
                         upd = upd.Set("Protocol", normalizedProtocol);
@@ -416,6 +421,7 @@ public static class BatchReplaceUpstreamService
                     };
                     await gwModelOfferings.InsertOneAsync(doc, cancellationToken: ct);
                 }
+                targetWritten = true;
 
                 var disabledCount = 0;
                 if (disablePrevious && otherEnabled.Count > 0)
@@ -429,7 +435,7 @@ public static class BatchReplaceUpstreamService
                 }
                 else if (!disablePrevious && otherEnabled.Count > 0)
                 {
-                    // 保留旧线路作备时，把任何优先级 <= targetPriority 的旧线路顺移，确保新线路稳居队首。
+                    // 保留旧线路作备时，把任何优先级 <= targetPriority 的旧线路顺移，确保新线路严格居于队首。
                     var collidingIds = otherEnabled
                         .Where(x => (x.AsNullableInt("Priority") ?? 100) <= targetPriority)
                         .Select(x => x.GetStringOrEmpty("_id"))
@@ -460,9 +466,9 @@ public static class BatchReplaceUpstreamService
                     IsDefaultForType = isDefault,
                     Status = "replaced",
                     Action = action,
-                    Reason = disablePrevious && disabledCount > 0
+                    Reason = (disablePrevious && disabledCount > 0
                         ? $"已切换至 {targetUpstreamModel}（P{targetPriority}），并停用 {disabledCount} 条旧线路"
-                        : $"已切换至 {targetUpstreamModel}（P{targetPriority}），旧线路已保留作备",
+                        : $"已切换至 {targetUpstreamModel}（P{targetPriority}），旧线路已保留作备") + circuitBrokenHint,
                 });
             }
             catch (MongoWriteException ex) when (ex.WriteError?.Category == ServerErrorCategory.DuplicateKey)
@@ -481,6 +487,26 @@ public static class BatchReplaceUpstreamService
                     Status = "failed",
                     Action = action,
                     Reason = "并发写入或旧版唯一索引冲突，请刷新后重试",
+                });
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                items.Add(new BatchReplaceUpstreamItemResult
+                {
+                    LogicalModelId = logicalId,
+                    PublicId = publicId,
+                    Name = name,
+                    ModelType = modelType,
+                    CatalogTier = catalogTier,
+                    PreviousUpstreamModel = oldPrimaryModel,
+                    TargetUpstreamModel = targetUpstreamModel,
+                    BoundCallerCount = boundCallers,
+                    IsDefaultForType = isDefault,
+                    Status = "failed",
+                    Action = action,
+                    Reason = targetWritten
+                        ? "目标线路已写入，但旧线路停用或优先级调整未完成，请刷新核对线路状态"
+                        : "目标线路写入失败，请刷新后重试",
                 });
             }
         }

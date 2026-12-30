@@ -324,7 +324,9 @@ public static class GatewayModelCatalogEndpoint
         {
             if (!routesByLogical.TryGetValue(logical.Id, out var logicalRoutes) || logicalRoutes.Count == 0)
                 continue;
-            var primaryRoute = logicalRoutes[0];
+            // 按逻辑模型的实际路由策略选出代表性主线（weighted 按权重优先，least_latency 按健康态+优先级，priority/round_robin 按优先级）。
+            var orderedRoutes = OrderRoutesByStrategy(logical.RoutingStrategy, logicalRoutes);
+            var primaryRoute = orderedRoutes[0];
             string? mappedUpstreamModel = null;
             string? primaryProviderName = null;
             string? primaryProtocol = primaryRoute.Protocol;
@@ -488,6 +490,7 @@ public static class GatewayModelCatalogEndpoint
                 };
             entry["capabilities"] = new JsonArray(logical.Capabilities.Select(x => (JsonNode)x!).ToArray());
             entry["model_type"] = logical.ModelType;
+            entry["routing_strategy"] = string.IsNullOrWhiteSpace(logical.RoutingStrategy) ? "priority" : logical.RoutingStrategy.Trim().ToLowerInvariant();
             entry["classification"] = classification;
             entry["mapped_upstream_model"] = mappedUpstreamModel;
             entry["provider"] = primaryProviderName;
@@ -609,6 +612,30 @@ public static class GatewayModelCatalogEndpoint
         ["supports_auto_fallback"] = contract.SupportsAutoFallback,
         ["fallback_header"] = contract.FallbackHeader,
     };
+
+    private static List<GatewayModelOffering> OrderRoutesByStrategy(
+        string? routingStrategy,
+        List<GatewayModelOffering> routes)
+    {
+        var strategy = (routingStrategy ?? "priority").Trim().ToLowerInvariant();
+        return strategy switch
+        {
+            "weighted" => routes
+                .OrderByDescending(r => r.Weight)
+                .ThenBy(r => r.Priority)
+                .ThenBy(r => r.Id, StringComparer.Ordinal)
+                .ToList(),
+            "least_latency" => routes
+                .OrderBy(r => r.HealthStatus)
+                .ThenBy(r => r.Priority)
+                .ThenBy(r => r.Id, StringComparer.Ordinal)
+                .ToList(),
+            _ => routes
+                .OrderBy(r => r.Priority)
+                .ThenBy(r => r.Id, StringComparer.Ordinal)
+                .ToList(),
+        };
+    }
 
     private static decimal? ReadDecimal(BsonDocument doc, string field)
     {

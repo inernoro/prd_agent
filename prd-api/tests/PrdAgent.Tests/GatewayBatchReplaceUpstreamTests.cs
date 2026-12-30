@@ -49,6 +49,16 @@ public class GatewayBatchReplaceUpstreamTests
         Assert.Equal("POST /v1/messages", claude.PreferredEndpoint);
         Assert.Equal("claude-compatible", claude.Protocol);
 
+        // code / intent / long-context 必须推荐能显式传递 ModelType 的原生入口，避免走 /v1/chat/completions 被固定为 chat
+        var code = GatewayModelCatalogPolicy.BuildRequestContract("code");
+        Assert.Equal("POST /gw/v1/invoke", code.PreferredEndpoint);
+        Assert.DoesNotContain(code.AllowedEndpoints, x => x.Contains("/v1/chat/completions", StringComparison.OrdinalIgnoreCase));
+        Assert.Contains("ModelType", code.RequiredParameters);
+
+        var vision = GatewayModelCatalogPolicy.BuildRequestContract("vision");
+        Assert.Equal("POST /v1/responses", vision.PreferredEndpoint);
+        Assert.DoesNotContain(vision.AllowedEndpoints, x => x.Contains("/v1/chat/completions", StringComparison.OrdinalIgnoreCase));
+
         var generation = GatewayModelCatalogPolicy.BuildRequestContract("generation");
         Assert.Equal("POST /v1/images/generations", generation.PreferredEndpoint);
         Assert.Contains("prompt", generation.RequiredParameters);
@@ -106,9 +116,11 @@ public class GatewayBatchReplaceUpstreamTests
         Assert.Equal(100, BatchReplaceUpstreamService.ComputeTargetPriority(null, true, existing, null));
         // 保留旧线路作备时必须排在所有已启用旧线路之前（50 - 10 = 40，忽略已停用的 5）
         Assert.Equal(40, BatchReplaceUpstreamService.ComputeTargetPriority(null, false, existing, null));
-        // 显式指定优先级时做边界收敛
+        // 显式指定优先级时做边界收敛；保留旧线路作备时上界为 9990，保证顺移旧线路（<=10000）严格靠后
         Assert.Equal(0, BatchReplaceUpstreamService.ComputeTargetPriority(-20, false, existing, null));
         Assert.Equal(25, BatchReplaceUpstreamService.ComputeTargetPriority(25, true, existing, null));
+        Assert.Equal(9990, BatchReplaceUpstreamService.ComputeTargetPriority(10000, false, existing, null));
+        Assert.Equal(10000, BatchReplaceUpstreamService.ComputeTargetPriority(10000, true, existing, null));
     }
 
     [Fact]
@@ -184,5 +196,16 @@ public class GatewayBatchReplaceUpstreamTests
         // /v1/models 必须区分显式 fallback_target 与 opt-in auto_fallback_target，不把未配置的默认误报成必然回退
         Assert.Contains("[\"fallback_target\"] = configuredFallback", catalog);
         Assert.Contains("[\"auto_fallback_target\"] = autoFallbackTarget", catalog);
+        Assert.Contains("OrderRoutesByStrategy(", catalog);
+
+        // 提升既有线路时绝不强行重置 HealthStatus / ConsecutiveFailures（避免绕过熔断半开恢复）
+        var service = File.ReadAllText(Path.Combine(dir.FullName, "llmgw", "console-api", "LogicalModels", "BatchReplaceUpstreamService.cs"));
+        var promoteStart = service.IndexOf("if (matchedExisting is not null)", StringComparison.Ordinal);
+        var promoteEnd = service.IndexOf("else\n                {", promoteStart, StringComparison.Ordinal);
+        if (promoteEnd < 0) promoteEnd = service.IndexOf("else\r\n                {", promoteStart, StringComparison.Ordinal);
+        Assert.True(promoteStart > 0 && promoteEnd > promoteStart);
+        var promoteBlock = service[promoteStart..promoteEnd];
+        Assert.DoesNotContain("\"HealthStatus\"", promoteBlock);
+        Assert.DoesNotContain("\"ConsecutiveFailures\"", promoteBlock);
     }
 }
