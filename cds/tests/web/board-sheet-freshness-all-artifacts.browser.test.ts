@@ -679,19 +679,43 @@ describe('独立草稿顶栏减法、稿纸新旧与 Agent 改动感知，以及
       expect(
         await page.locator('[data-testid="present-filmstrip"] iframe.db-live-thumb-iframe').count(),
       ).toBeGreaterThan(0);
-      // Advance across sheet boundary: sheet-1 (2 frames) -> 3rd frame crosses into sheet-2 cleanly!
+      // Advance across sheet boundary: sheet-1 (2 frames) -> 3rd & 4th frame inside sheet-2 cleanly!
       await page.getByTestId('present-next-btn').click();
       expect(await page.getByTestId('present-frame-counter').textContent()).toContain('2 / 7');
       await page.getByTestId('present-next-btn').click();
       expect(await page.getByTestId('present-frame-counter').textContent()).toContain('3 / 7');
       expect(await page.getByTestId('present-sheet-switcher').inputValue()).toBe(sheet2.sheet.id);
+      await page.getByTestId('present-next-btn').click();
+      expect(await page.getByTestId('present-frame-counter').textContent()).toContain('4 / 7');
+      // Narrow from 「全部」 to 「本纸」 while on sheet-2's 2nd frame (sheet-2 has 4 frames) -> must stay on 2 / 4 (NOT jump back to entry frame!)
+      await page.getByTestId('present-scope-sheet').click();
+      await page.waitForFunction(() => {
+        const btn = document.querySelector('[data-testid="present-scope-sheet"]');
+        const counter = document.querySelector('[data-testid="present-frame-counter"]');
+        return btn?.getAttribute('aria-pressed') === 'true' && (counter?.textContent ?? '').includes('2 / 4');
+      });
+      // Bridge message arrow-step from focused iframe must update activePresentKey cleanly (2 / 4 -> 1 / 4)
+      await page.evaluate(() => {
+        window.postMessage({ __cdsBoardBridge: true, kind: 'arrow-step', key: 'ArrowLeft' }, '*');
+      });
+      await page.waitForFunction(() =>
+        (document.querySelector('[data-testid="present-frame-counter"]')?.textContent ?? '').includes('1 / 4'),
+      );
+      // Expanding back to 「全部」 keeps us on sheet-2's 1st frame (3 / 7)
+      await page.getByTestId('present-scope-all').click();
+      await page.waitForFunction(() => {
+        const btn = document.querySelector('[data-testid="present-scope-all"]');
+        const counter = document.querySelector('[data-testid="present-frame-counter"]');
+        return btn?.getAttribute('aria-pressed') === 'true' && (counter?.textContent ?? '').includes('3 / 7');
+      });
       // Exit Present -> returns directly back to 「全部稿件」 instead of losing overview context!
       await page.getByTestId('present-exit-btn').click();
       await page.getByTestId('board-all-artifacts-view').waitFor();
 
-      // Search -> jump straight to sheet-3's frame!
+      // Search -> button count matches actual cross-sheet playback total (7), and clicking card jumps straight to sheet-3's frame!
       await page.getByTestId('all-artifacts-search').fill('移动端首屏');
       expect(await page.locator('[data-testid^="all-artifacts-card-"]').count()).toBe(1);
+      expect(await page.getByTestId('all-artifacts-present-btn').textContent()).toContain('7 屏');
       await page.getByTestId(`all-artifacts-card-${sheet3.sheet.id}-01-mob`).click();
       await page.getByTestId('board-frame-01-mob').waitFor();
       expect(await page.getByTestId('board-all-artifacts-view').count()).toBe(0);

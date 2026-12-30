@@ -231,7 +231,6 @@ export function BoardAllArtifactsView({
     !normalizedQuery && activeTab === 'all' && deckFirstSheet
       ? deckFirstSheet.frames[0]
       : firstVisibleFrame;
-  const filteredFrameTotal = filteredSections.reduce((sum, sec) => sum + sec.frames.length, 0);
 
   return (
     <div
@@ -351,11 +350,23 @@ export function BoardAllArtifactsView({
                 type="button"
                 className="db-dock-btn db-dock-btn--outline db-mobile-fill-ctrl"
                 data-testid="all-artifacts-present-btn"
-                title={sheets.length > 1 ? `跨全部 ${sheets.length} 张纸连续演示 ${filteredFrameTotal} 屏` : '全屏逐帧演示'}
+                title={
+                  sheets.length > 1
+                    ? normalizedQuery || activeTab !== 'all'
+                      ? `从当前筛出的首屏起，跨全部 ${sheets.length} 张纸连续演示共 ${stats.totalFrames} 屏`
+                      : `跨全部 ${sheets.length} 张纸连续演示共 ${stats.totalFrames} 屏`
+                    : '全屏逐帧演示'
+                }
                 onClick={() => onPresentFrame(deckStartSheetId, deckStartFrame.code, sheets.length > 1 ? 'all' : 'sheet')}
               >
                 <Play size={14} />
-                <span>{sheets.length > 1 ? `演示全部 (${filteredFrameTotal} 屏)` : '演示首屏'}</span>
+                <span>
+                  {sheets.length > 1
+                    ? normalizedQuery || activeTab !== 'all'
+                      ? `连播全部 (${stats.totalFrames} 屏)`
+                      : `演示全部 (${stats.totalFrames} 屏)`
+                    : '演示首屏'}
+                </span>
               </button>
             )}
           </div>

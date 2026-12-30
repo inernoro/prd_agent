@@ -1326,6 +1326,16 @@ export function DesignBoardCanvas({
   }, [presentPlaylist, displayedSheetId, presentSheets, initialFrameCode, selectedFrame]);
 
   const [activePresentKey, setActivePresentKey] = useState<string>(() => resolveInitialPresentKey());
+  const pendingSheetNarrowRef = useRef<{ sheetId: string; key: string } | null>(null);
+  const prevPresentSeedRef = useRef<{
+    boardId: string;
+    initialFrameCode: string | undefined;
+    displayedSheetId: string | undefined;
+  }>({
+    boardId: activeBoard.id,
+    initialFrameCode,
+    displayedSheetId,
+  });
   useEffect(() => {
     if (!presentMode) return;
     setActivePresentKey(prev => {
@@ -1336,8 +1346,40 @@ export function DesignBoardCanvas({
 
   useEffect(() => {
     if (!presentMode) return;
-    setActivePresentKey(resolveInitialPresentKey());
-  }, [presentMode, activeBoard.id, displayedSheetId, initialFrameCode]);
+    const prevSeed = prevPresentSeedRef.current;
+    const boardOrInitialChanged =
+      prevSeed.boardId !== activeBoard.id || prevSeed.initialFrameCode !== initialFrameCode;
+    const sheetChanged = prevSeed.displayedSheetId !== displayedSheetId;
+    prevPresentSeedRef.current = {
+      boardId: activeBoard.id,
+      initialFrameCode,
+      displayedSheetId,
+    };
+
+    const pendingNarrow = pendingSheetNarrowRef.current;
+    if (pendingNarrow && displayedSheetId === pendingNarrow.sheetId) {
+      pendingSheetNarrowRef.current = null;
+      setPresentScope('sheet');
+      setActivePresentKey(pendingNarrow.key);
+      return;
+    }
+
+    if (boardOrInitialChanged) {
+      pendingSheetNarrowRef.current = null;
+      setActivePresentKey(resolveInitialPresentKey());
+      return;
+    }
+
+    if (sheetChanged && effectivePresentScope === 'sheet') {
+      const targetSheet = presentSheets.find(s => s.id === displayedSheetId);
+      const firstFrame = targetSheet?.frames[0];
+      if (targetSheet && firstFrame) {
+        setActivePresentKey(`${targetSheet.id}::${firstFrame.id}`);
+      } else {
+        setActivePresentKey(resolveInitialPresentKey());
+      }
+    }
+  }, [presentMode, activeBoard.id, displayedSheetId, initialFrameCode, effectivePresentScope, presentSheets, resolveInitialPresentKey]);
 
   const activePresentItem = useMemo(
     () =>
@@ -1453,7 +1495,11 @@ export function DesignBoardCanvas({
     pan,
     zoom,
     activeBoard,
+    displayedSheetId,
     presentMode,
+    presentPlaylist,
+    activePresentItem,
+    presentReturnToOverview,
     allArtifactsOpen,
     selectedFrame,
     canWrite,
@@ -1469,7 +1515,11 @@ export function DesignBoardCanvas({
     pan: { x: cameraRef.current.x, y: cameraRef.current.y },
     zoom: cameraRef.current.zoom,
     activeBoard,
+    displayedSheetId,
     presentMode,
+    presentPlaylist,
+    activePresentItem,
+    presentReturnToOverview,
     allArtifactsOpen,
     selectedFrame,
     canWrite,
@@ -1901,7 +1951,10 @@ export function DesignBoardCanvas({
         }
       } else if (data.kind === 'escape') {
         if (gestureCtxRef.current.presentMode) {
-          gestureCtxRef.current.onTogglePresent(false);
+          const curItem = gestureCtxRef.current.activePresentItem;
+          gestureCtxRef.current.onTogglePresent(false, curItem?.frame.code, curItem?.sheet.id, {
+            fromOverview: gestureCtxRef.current.presentReturnToOverview,
+          });
         } else {
           exitInteractiveAndTweak();
         }
@@ -1910,22 +1963,29 @@ export function DesignBoardCanvas({
         (data.key === 'ArrowLeft' || data.key === 'ArrowRight') &&
         gestureCtxRef.current.presentMode
       ) {
-        const frames = gestureCtxRef.current.activeBoard.frames;
-        if (!frames.length) return;
-        const curId = gestureCtxRef.current.selectedFrame?.id ?? frames[0].id;
-        const idx = Math.max(0, frames.findIndex(f => f.id === curId));
+        const list = gestureCtxRef.current.presentPlaylist;
+        if (!list.length) return;
+        const curKey = gestureCtxRef.current.activePresentItem?.key ?? list[0].key;
+        const idx = Math.max(0, list.findIndex(item => item.key === curKey));
         const nextIdx =
           data.key === 'ArrowRight'
-            ? (idx + 1) % frames.length
-            : (idx - 1 + frames.length) % frames.length;
-        const nextFrame = frames[nextIdx];
-        if (nextFrame) setSelectedFrameId(nextFrame.id);
+            ? (idx + 1) % list.length
+            : (idx - 1 + list.length) % list.length;
+        const nextItem = list[nextIdx];
+        if (nextItem) {
+          setActivePresentKey(nextItem.key);
+          if (nextItem.sheet.id === gestureCtxRef.current.displayedSheetId) {
+            setSelectedFrameId(nextItem.frame.id);
+          }
+        }
       } else if (data.kind === 'proto-nav') {
-        const board = gestureCtxRef.current.activeBoard;
+        const ctx = gestureCtxRef.current;
+        const curPresentSheet = ctx.presentMode ? ctx.activePresentItem?.sheet : undefined;
+        const siblingFrames = curPresentSheet ? curPresentSheet.frames : ctx.activeBoard.frames;
         const sourceFrameId =
           typeof data.frameId === 'string'
             ? data.frameId
-            : (gestureCtxRef.current.selectedFrame?.id ?? '');
+            : (ctx.presentMode ? ctx.activePresentItem?.frame.id : ctx.selectedFrame?.id) ?? '';
         const navInput: BoardProtoNavInput = {
           navKind: data.navKind,
           href: typeof data.href === 'string' ? data.href : '',
@@ -1933,12 +1993,17 @@ export function DesignBoardCanvas({
           label: typeof data.label === 'string' ? data.label : '',
           isNav: Boolean(data.isNav),
         };
-        const resolved = resolveBoardSiblingFrameTarget(board.frames, sourceFrameId, navInput);
+        const resolved = resolveBoardSiblingFrameTarget(siblingFrames, sourceFrameId, navInput);
         if (resolved?.kind === 'switch') {
           const target = resolved.frame;
           const cleanTitle = cleanFrameDisplayTitle(target.code, target.title);
-          setSelectedFrameId(target.id);
-          if (!gestureCtxRef.current.presentMode) {
+          if (ctx.presentMode && curPresentSheet) {
+            setActivePresentKey(`${curPresentSheet.id}::${target.id}`);
+            if (curPresentSheet.id === ctx.displayedSheetId) {
+              setSelectedFrameId(target.id);
+            }
+          } else {
+            setSelectedFrameId(target.id);
             setInteractiveFrameId(target.id);
             focusSingleFrameRef.current(target.id);
           }
@@ -3943,12 +4008,23 @@ export function DesignBoardCanvas({
       }
     }
 
-    // Optimistic / offline prototype state update
+    // Optimistic / offline prototype state update (sheet-aware for cross-sheet Present mode)
     const now = new Date().toISOString();
-    let nextWinner = activeBoard.winnerFrameId;
+    const currentDisplayedSheetId =
+      activeBoard.viewedSheetId ?? activeBoard.sheetId ?? activeBoard.activeSheetId;
+    const targetSheetId = input.sheetId ?? currentDisplayedSheetId;
+    const allSheets = ensureBoardSheets(activeBoard);
+    const targetSheet =
+      (targetSheetId ? allSheets.find(s => s.id === targetSheetId) : undefined) ?? allSheets[0];
+    if (!targetSheet || !targetSheet.frames.some(f => f.id === frame.id)) {
+      announce('未在目标纸张找到该画框，决策未生效');
+      return false;
+    }
+
+    let nextWinner = targetSheet.winnerFrameId;
     let nextPromoted = activeBoard.promotedDesignKey;
 
-    const nextFrames = activeBoard.frames.map(f => {
+    const nextTargetFrames = targetSheet.frames.map(f => {
       if (f.id !== frame.id) return f;
       let votes = f.votes ? [...f.votes] : [];
       let comments = f.comments ? [...f.comments] : [];
@@ -3985,13 +4061,24 @@ export function DesignBoardCanvas({
       nextPromoted = input.designKey || nextPromoted || `${mod}/${activeBoard.id.toLowerCase()}-${frame.code.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`;
     }
 
-    onUpdateBoard({
+    const isTargetDisplayed = !currentDisplayedSheetId || targetSheet.id === currentDisplayedSheetId;
+    const nextSheets = allSheets.map(s =>
+      s.id === targetSheet.id
+        ? { ...s, updatedAt: now, frames: nextTargetFrames, winnerFrameId: nextWinner }
+        : s,
+    );
+    const nextBoard: DesignBoardEntry = {
       ...activeBoard,
       updatedAt: now,
-      winnerFrameId: nextWinner,
       promotedDesignKey: nextPromoted,
-      frames: nextFrames,
-    });
+      sheets: nextSheets,
+      ...(isTargetDisplayed ? { winnerFrameId: nextWinner, frames: nextTargetFrames } : {}),
+    };
+    if (isTargetDisplayed) {
+      onUpdateBoard(nextBoard);
+    } else {
+      rawOnUpdateBoard(nextBoard);
+    }
     announce(
       input.action === 'promote-requirement'
         ? `已将拍板方案 ${frame.code} 一键生成正式待出稿需求（${nextPromoted}）`
@@ -4471,18 +4558,37 @@ export function DesignBoardCanvas({
                     aria-pressed={effectivePresentScope === 'sheet'}
                     title={`仅放映当前纸张（${currentPresentSheet.frames.length} 屏）`}
                     onClick={() => {
-                      setPresentScope('sheet');
-                      if (currentPresentSheet.id !== displayedSheetId) {
-                        if (canWrite && onUpdateSheet && !isOfflineSandboxHost()) {
-                          void onUpdateSheet(currentPresentSheet.id, { activate: true });
-                        } else if (onSelectSheetUrl && !isOfflineSandboxHost()) {
-                          onSelectSheetUrl(currentPresentSheet.id);
+                      const stayKey = `${currentPresentSheet.id}::${currentPresentFrame.id}`;
+                      if (currentPresentSheet.id === displayedSheetId) {
+                        pendingSheetNarrowRef.current = null;
+                        setPresentScope('sheet');
+                        setActivePresentKey(stayKey);
+                        return;
+                      }
+                      // 先完成目标纸张切换再收窄播放列表，确保停留在当前放映画框而非跳回入口画面
+                      pendingSheetNarrowRef.current = { sheetId: currentPresentSheet.id, key: stayKey };
+                      if (canWrite && onUpdateSheet && !isOfflineSandboxHost()) {
+                        void onUpdateSheet(currentPresentSheet.id, { activate: true })
+                          .then(updated => {
+                            if (!updated && pendingSheetNarrowRef.current?.key === stayKey) {
+                              pendingSheetNarrowRef.current = null;
+                            }
+                          })
+                          .catch(() => {
+                            if (pendingSheetNarrowRef.current?.key === stayKey) {
+                              pendingSheetNarrowRef.current = null;
+                            }
+                          });
+                      } else if (onSelectSheetUrl && !isOfflineSandboxHost()) {
+                        onSelectSheetUrl(currentPresentSheet.id);
+                      } else {
+                        const switched = activateBoardSheet(activeBoard, currentPresentSheet.id);
+                        if (switched) {
+                          rawOnUpdateBoard(switched);
                         } else {
-                          const switched = activateBoardSheet(activeBoard, currentPresentSheet.id);
-                          if (switched) rawOnUpdateBoard(switched);
+                          pendingSheetNarrowRef.current = null;
                         }
                       }
-                      setActivePresentKey(`${currentPresentSheet.id}::${currentPresentFrame.id}`);
                     }}
                   >
                     {`本纸 ${currentPresentSheet.frames.length} 屏`}
