@@ -24,7 +24,7 @@ import { useSearchParams } from 'react-router-dom';
 import { Plus, RefreshCw, Rocket } from 'lucide-react';
 import { AppShell, Crumb, PaletteHint, TopBar, Workspace, useCanManageConsole } from '@/components/layout/AppShell';
 import { TopBarProjectSwitcher } from '@/components/layout/TopBarProjectSwitcher';
-import { readGlobalProjectScope, useGlobalProjectScope } from '@/lib/globalProjectScope';
+import { resolveScopedProjectId, useGlobalProjectScope } from '@/lib/globalProjectScope';
 import { ReleaseAllProjectsView } from '@/pages/release-center/ReleaseAllProjectsView';
 import { Button } from '@/components/ui/button';
 import { ApiError, apiRequest } from '@/lib/api';
@@ -37,7 +37,6 @@ import {
   normalizeProductionOrigin,
   rememberReleaseCenterProject,
   resolveReleaseProject,
-  resolveInitialReleaseProject,
 } from '@/lib/releaseCenter';
 import type { ReleaseCenterSection } from '@/lib/releaseCenter';
 import {
@@ -112,13 +111,9 @@ export function ReleaseCenterPage(): JSX.Element {
   const [searchParams, setSearchParams] = useSearchParams();
   const globalProjectScope = useGlobalProjectScope();
   const urlProjectParam = searchParams.get('project');
-  const initialProject = urlProjectParam !== null
-    ? initialReleaseCenterProject(
-        searchParams,
-        typeof window === 'undefined' ? undefined : window.localStorage,
-      )
-    : readGlobalProjectScope();
-  const [projectId, setProjectId] = useState(initialProject);
+  // 保留链接或全局选择的原始项目。失效 ID 仍有明确指向，不能变成「全部项目」。
+  const requestedProject = urlProjectParam?.trim() ? initialReleaseCenterProject(searchParams) : urlProjectParam;
+  const projectId = resolveScopedProjectId(requestedProject, globalProjectScope);
   const [projects, setProjects] = useState<ProjectLite[]>([]);
   const [projectsLoaded, setProjectsLoaded] = useState(false);
   const [projectListAttempt, setProjectListAttempt] = useState(0);
@@ -154,7 +149,7 @@ export function ReleaseCenterPage(): JSX.Element {
   const [historyFilter, setHistoryFilter] = useState<TimelineFilter>('all');
   const [toast, setToast] = useState('');
 
-  const [draft, setDraft] = useState<SiteDraft>(() => emptySiteDraft(initialProject));
+  const [draft, setDraft] = useState<SiteDraft>(() => emptySiteDraft(projectId));
   const [wizardStep, setWizardStep] = useState<WizardStep>('server');
   const [wizardOpen, setWizardOpen] = useState(false);
   const [savingSite, setSavingSite] = useState(false);
@@ -247,15 +242,13 @@ export function ReleaseCenterPage(): JSX.Element {
     rememberReleaseCenterProject(projectId, typeof window === 'undefined' ? undefined : window.localStorage);
   }, [projectId, projectAvailable]);
 
-  // 响应从其他模块或顶栏同步的全局项目切换（仅当 URL 未强指定其他项目时跟随）。
+  const previousProject = useRef(projectId);
   useEffect(() => {
-    if (urlProjectParam !== null) return;
-    if (globalProjectScope !== projectId) {
-      setProjectId(globalProjectScope);
-      setSelectedTargetId('');
-      setDraft((current) => ({ ...current, projectId: globalProjectScope }));
-    }
-  }, [globalProjectScope, urlProjectParam, projectId]);
+    if (previousProject.current === projectId) return;
+    previousProject.current = projectId;
+    setSelectedTargetId('');
+    setDraft((current) => ({ ...current, projectId }));
+  }, [projectId]);
 
   // 当前分区回写 URL，「我在看这一屏」就能整条链接发给别人（设计稿 Interactions）。
   // replace 而不是 push：切分区不是导航，不该在浏览器后退键上堆五层历史。
@@ -277,21 +270,7 @@ export function ReleaseCenterPage(): JSX.Element {
     apiRequest<{ projects?: ProjectLite[] }>('/api/projects')
       .then((res) => {
         if (cancelled) return;
-        const list = res.projects ?? [];
-        setProjects(list);
-        const explicitUrl = searchParams.get('project')?.trim();
-        let resolved = '';
-        if (explicitUrl) {
-          resolved = resolveInitialReleaseProject(searchParams, window.localStorage, list);
-        } else {
-          const globalPinned = readGlobalProjectScope();
-          resolved = globalPinned ? resolveReleaseProject(globalPinned, list) : '';
-        }
-        if (resolved !== projectId) {
-          setProjectId(resolved);
-          setSelectedTargetId('');
-          setDraft((current) => ({ ...current, projectId: resolved }));
-        }
+        setProjects(res.projects ?? []);
       })
       .catch((error) => { if (!cancelled) { setProjects([]); setState({ status: 'error', message: error instanceof Error ? error.message : '项目列表读取失败' }); } })
       .finally(() => { if (!cancelled) setProjectsLoaded(true); });
@@ -334,7 +313,7 @@ export function ReleaseCenterPage(): JSX.Element {
     return () => controller.abort();
   }, [projectId, projectAvailable, section, sectionRefresh]);
 
-  const center = state.status === 'ok' ? state.center : undefined;
+  const center = projectAvailable && loadedScope.current === projectId && state.status === 'ok' ? state.center : undefined;
   const rows = useMemo(() => center?.rows ?? [], [center]);
   const runs = useMemo(() => center?.runs ?? [], [center]);
   const commitMeta = useMemo(() => center?.commitMeta ?? {}, [center]);
@@ -716,9 +695,6 @@ export function ReleaseCenterPage(): JSX.Element {
                       unavailableValue={projectsLoaded && Boolean(projectId) && !projectAvailable}
                       placeholderLabel="请选择当前实例中的项目"
                       onChange={(next) => {
-                        setProjectId(next);
-                        setSelectedTargetId('');
-                        setDraft((current) => ({ ...current, projectId: next }));
                         setSearchParams((current) => {
                           const updated = new URLSearchParams(current);
                           if (next) updated.set('project', next);
@@ -767,9 +743,6 @@ export function ReleaseCenterPage(): JSX.Element {
                 refreshToken={sectionRefresh}
                 onRetry={() => setSectionRefresh((value) => value + 1)}
                 onSelectProject={(nextId, nextSection) => {
-                  setProjectId(nextId);
-                  setSelectedTargetId('');
-                  setDraft((current) => ({ ...current, projectId: nextId }));
                   if (nextSection) setSection(nextSection);
                   setSearchParams((current) => {
                     const updated = new URLSearchParams(current);
