@@ -187,6 +187,48 @@ select.cds-bl-fill {
 }
 
 /* 6. 移动端触控与窄屏防溢出底线 (< 768px) */
+/* 外观与热区严格分离（Apple HIG x FW-CDS-UI R-07）：
+   行内与分页按钮保持 2rem-2.25rem（32-36）轻盈视觉高度，由 ::after 透明伪元素按当前根字号尺度
+   补偿外扩至 >= 44x44 CSS 像素标准触控热区（85% 尺度 3.25rem = 44.2；80% 尺度 3.4375rem = 44；
+   100% 尺度 2.75rem = 44），禁止把次级按钮拉成 48 肥方块。 */
+:root {
+  --cds-touch-min: 3.25rem;
+}
+
+html[data-ui-scale='80'] {
+  --cds-touch-min: 3.4375rem;
+}
+
+html[data-ui-scale='100'] {
+  --cds-touch-min: 2.75rem;
+}
+
+/* 零权重兜底定位，确保 Tailwind 的 absolute / fixed / sticky 等定位类始终优先生效 */
+:where(.cds-touch-target) {
+  position: relative;
+}
+
+.cds-touch-target::after {
+  content: '';
+  position: absolute;
+  inset: 50% auto auto 50%;
+  transform: translate(-50%, -50%);
+  min-width: var(--cds-touch-min, 3.25rem);
+  min-height: var(--cds-touch-min, 3.25rem);
+  width: 100%;
+  height: 100%;
+  border-radius: 0.625rem;
+}
+
+.cds-touch-target:is(:disabled, [aria-disabled='true'])::after {
+  pointer-events: none;
+}
+
+[data-cds-mobile-inspect='true'] .cds-touch-target::after {
+  border: 1.5px dashed hsl(var(--ok));
+  background: hsl(var(--ok) / 0.12);
+}
+
 @media (max-width: 767px) {
   .cds-bl-fill,
   .cds-bl-rail-item {
