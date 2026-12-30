@@ -1,6 +1,6 @@
 import { recordSnapshot } from './record-snapshot';
 import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { useLocation } from 'react-router-dom';
+import { useLocation, useSearchParams } from 'react-router-dom';
 import { flushSync } from 'react-dom';
 import { Archive, ArrowRight, ArrowUp, BookOpen, ChevronDown, ChevronRight, CircleCheck, CircleDashed, CircleX, Clock3, Code2, CornerUpLeft, Diamond,
   GitBranch, GitFork, History, Images, Layers, List, Map as MapIcon, MessagesSquare, Network, PenTool, ScanEye, Search, ShieldCheck, Target, User, X } from 'lucide-react';
@@ -255,6 +255,7 @@ type Props = {
 
 export function RecordTimeline({ renderHeader, entry, version, requirement, onView, onAccept, onOriginal, onScreen, initialProof, onProofVersion }: Props) {
   const location = useLocation();
+  const [, setParams] = useSearchParams();
   const wideMap = useMemo(() => typeof window === 'undefined' ? undefined : window.matchMedia?.('(min-width: 63.8125rem) and (min-height: 41.3125rem)'), []);
   const [sidebar, setSidebar] = useState(wideMap?.matches ?? false);
   useLayoutEffect(() => {
@@ -376,10 +377,19 @@ export function RecordTimeline({ renderHeader, entry, version, requirement, onVi
     go(fromPlan ? -2 : -1, true);
   }, []);
   useLayoutEffect(() => {
-    if (panel || !restorePlanFocus.current) return;
+    if (panel) return;
+    // 只在退出整组图证对话框后消费深链。保留记录版次与计划位置，刷新不再重开刚关闭的图证。
+    if (initialProof) {
+      setParams(current => {
+        const next = new URLSearchParams(current);
+        next.delete('recordProof');
+        return next;
+      }, { replace: true, state: location.state, preventScrollReset: true });
+    }
+    if (!restorePlanFocus.current) return;
     restorePlanFocus.current = false;
     scroll.current?.querySelector<HTMLButtonElement>('[data-accept-link]')?.focus({ preventScroll: true });
-  }, [panel]);
+  }, [panel, initialProof, location.state, setParams]);
   function locate() {
     const box = scroll.current!;
     const jump = bottomJump.current;

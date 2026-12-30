@@ -1,6 +1,6 @@
 import { Fragment, type ReactNode } from 'react';
 import { marked, type Token, type Tokens } from 'marked';
-import { markdownTableColumns } from '@/lib/markdown';
+import { markdownInlineText, markdownTableColumns } from '@/lib/markdown';
 import '@/lib/markdown-table.css';
 
 function safeLink(href: string) {
@@ -56,11 +56,13 @@ function renderToken(token: Token): ReactNode {
     case 'table': {
       const table = token as Tokens.Table;
       const columns = markdownTableColumns(table);
+      const headings = table.header.map(cell => markdownInlineText(cell.tokens));
       return <div className="markdown-table-scroll" role="region" aria-label="文档表格" tabIndex={0}>
         <table><thead><tr>{table.header.map((cell, column) =>
           <th scope="col" key={column} align={cell.align ?? undefined} data-markdown-column={columns[column]}>{renderTokens(cell.tokens)}</th>)}</tr></thead>
           <tbody>{table.rows.map((row, index) => <tr key={index}>{row.map((cell, column) =>
-            <td key={column} align={cell.align ?? undefined} data-markdown-column={columns[column]}>{renderTokens(cell.tokens)}</td>)}</tr>)}</tbody></table>
+            <td key={column} align={cell.align ?? undefined} data-markdown-column={columns[column]}
+              data-heading={headings[column]}>{renderTokens(cell.tokens)}</td>)}</tr>)}</tbody></table>
       </div>;
     }
     default: return null;

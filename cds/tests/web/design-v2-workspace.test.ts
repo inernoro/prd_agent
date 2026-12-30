@@ -1884,9 +1884,16 @@ describe('已发布的演示、评论和交付布局', () => {
         if (exit === 'Escape') await page.keyboard.press('Escape');
         else await proof.getByRole('button', { name: exit, exact: true }).click();
         await proof.waitFor({ state: 'hidden' });
+        await expect.poll(() => new URL(page.url()).searchParams.get('recordProof'), { timeout: 1500 }).toBeNull();
         expect(await enter.evaluate(el => el === document.activeElement), exit).toBe(true);
         expect(await page.locator('.rt-scroll').evaluate(el => el.scrollTop)).toBeLessThanOrEqual(1);
       }
+      await page.reload();
+      await applyFixtureStyles(page, css);
+      await enter.waitFor();
+      expect(await proof.count()).toBe(0);
+      expect(new URL(page.url()).searchParams.get('version')).toBe('2');
+      expect(await enter.evaluate(el => el === document.activeElement)).toBe(true);
       await page.locator('[data-future]').click();
       const search = page.locator('[data-search]');
       await search.click();
@@ -2596,6 +2603,40 @@ describe('设计的导航与状态', () => {
     });
   });
 
+  it('记录原话的多列表格在手机逐行可读，桌面保留表头和原链接', async () => {
+    const body = ['请复核日期', '', '| 现在 | 改成 | 例外 | **怎么查** |', '| --- | --- | --- | --- |',
+      '| 确认后仍待复看 | 回到同一条记录 | 暂无结论的画面 | [查看依据](/design?topic=proof) |',
+      '| 窄屏 | 保留原文 | 调整为长标题时也应能读到末尾 | 一条足够长的文字用于复核长内容 |'].join('\n');
+    const draft = { ...historyDraft, feedback: [{ ...currentFeedback, body }] };
+    const input = { ...historyWorkspace, designs: [draft] };
+    const params = { design: draft.id, version: '2', tab: 'log' };
+    const css = await layoutStyles(design('&' + new URLSearchParams(params), input),
+      [...draftHeaderStyles, 'web/src/lib/markdown-table.css', 'web/src/pages/design-workspace/record-timeline.css']);
+    await withDesignBrowser(() => input, async page => {
+      await page.goto(browserDesignUrl(params));
+      await applyFixtureStyles(page, css);
+      await page.locator('[data-search]').click();
+      await page.getByRole('searchbox').fill('复核日期');
+      await page.locator('dialog [data-row]').first().click();
+      const table = page.locator('dialog .markdown-table-scroll');
+      await table.waitFor();
+      expect(await table.locator('th').allTextContents()).toEqual(['现在', '改成', '例外', '怎么查']);
+      expect(await table.locator('tbody td').count()).toBe(8);
+      for (const width of [320, 375, 1280]) {
+        await page.setViewportSize({ width, height: 812 });
+        const layout = await table.evaluate(el => {
+          const [first, last] = [el.querySelector('td')!, el.querySelector('td:last-child')!].map(cell => cell.getBoundingClientRect());
+          return { fits: el.scrollWidth <= el.clientWidth + 1, stacked: last.top >= first.bottom,
+            label: getComputedStyle(el.querySelector('td:last-child')!, '::before').content };
+        });
+        expect.soft(layout.fits, String(width)).toBe(true);
+        expect.soft(layout.stacked).toBe(width < 768);
+        if (width < 768) expect.soft(layout.label).toContain('怎么查');
+        await table.getByRole('link', { name: '查看依据' }).click({ trial: true });
+      }
+    }, { viewport: { width: 375, height: 812 } });
+  }, 30_000);
+
   it('记录工具复用稿件页头，手机和桌面都能切换记录、打开旧入口和选版', async () => {
     const input = { ...historyWorkspace, designs: [historyDraft] };
     const params = { design: historyDraft.id, version: '2', tab: 'log' };
@@ -2611,6 +2652,16 @@ describe('设计的导航与状态', () => {
       for (const width of [320, 375, 768, 853, 1024, 1280, 1440]) {
         await page.setViewportSize({ width, height: 800 });
         if (width <= 375) expect.soft((await tools.boundingBox())?.height, String(width)).toBeLessThanOrEqual(44);
+        const sizes = await tools.locator('button').evaluateAll(nodes => nodes.map(node => {
+          const { top, bottom, height } = node.getBoundingClientRect();
+          return { top, bottom, height };
+        }).filter(rect => rect.height > 0));
+        expect(sizes.length).toBeGreaterThan(2);
+        for (const key of ['top', 'bottom', 'height'] as const) {
+          const edges = sizes.map(rect => rect[key]);
+          expect.soft(Math.max(...edges) - Math.min(...edges), width + ' ' + key).toBeLessThanOrEqual(1);
+        }
+        if (width <= 375) expect.soft(sizes.every(rect => rect.height >= 34)).toBe(true);
         const result = await page.locator('.rt-bar').evaluate(head => {
           const bounds = head.getBoundingClientRect();
           const rects = [...head.querySelectorAll('button,select,summary')].map(el => el.getBoundingClientRect())

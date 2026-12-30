@@ -1,10 +1,10 @@
 import { Marked, type Token, type Tokens } from 'marked';
 
-function inlineText(tokens: Token[]): string {
+export function markdownInlineText(tokens: Token[]): string {
   return tokens.map(token => {
     if (token.type === 'br' || token.type === 'image') return '\n';
     if (token.type === 'html') return /<\s*br\b/i.test(token.raw) ? '\n' : '';
-    if ('tokens' in token && Array.isArray(token.tokens)) return inlineText(token.tokens);
+    if ('tokens' in token && Array.isArray(token.tokens)) return markdownInlineText(token.tokens);
     return 'text' in token && typeof token.text === 'string' ? token.text : token.raw;
   }).join('');
 }
@@ -12,7 +12,7 @@ function inlineText(tokens: Token[]): string {
 export function markdownTableColumns(table: Tokens.Table) {
   const rows = [table.header, ...table.rows];
   const short = table.header.map((_, column) => rows.every(row => {
-    const text = inlineText(row[column].tokens);
+    const text = markdownInlineText(row[column].tokens);
     return !text.includes('\n') && Array.from(text.trim()).length <= 12;
   }));
   const hasTextColumn = short.includes(false);
