@@ -370,7 +370,20 @@ export const MOBILE_AESTHETIC_FN = (scope = 'body', opts = {}) => {
   const maxBaselineBuckets = Number(opts.maxBaselineBuckets ?? 3);
 
   const root = typeof scope === 'string' ? document.querySelector(scope) : scope;
-  if (!root) return { passed: true, score: 6, total: 6, metrics: {}, issues: [] };
+  if (!root) {
+    return {
+      passed: false,
+      status: 'missing_target',
+      score: 0,
+      total: 6,
+      metrics: { targetFound: false, scope: typeof scope === 'string' ? scope : null },
+      issues: [{
+        ruleId: 'M-00-MISSING-TARGET',
+        severity: 'error',
+        summary: `未找到移动端审计目标容器（${typeof scope === 'string' ? scope : 'element'}），已按未通过处理以防止静默放行`,
+      }],
+    };
+  }
 
   const num = (v) => parseFloat(v) || 0;
   const visible = (el) => {

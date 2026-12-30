@@ -59,7 +59,7 @@
     "cds/scripts/design/release.mjs": "099f4008fed81766146d02590a3f62b34f7e905d50131bc601821ba972f74ff1",
     "cds/scripts/design/resume.mjs": "6ade9b88b21d79afab5ce46a2f7051dbd6504704833b3cf2fb787b5e317ef91b",
     "cds/scripts/design/resume.test.mjs": "af3477e26385d5d931e3ccd4779431a0a3de35efa7d476d7e517f2b25bab3c4d",
-    "cds/scripts/design/states-core.mjs": "51b2b039de760d307fae0d936d1c64b7f5ef743a5ec1dc00d7ec46411aef1a87",
+    "cds/scripts/design/states-core.mjs": "189d8dda8fe84acdcf24938884567b0e49be202d5557c2c68ef7d8095d732883",
     "cds/scripts/design/states.mjs": "0e09d788de9b7f1d8d921ae5d3cb46ccc9ee045fc2d68c147acf5fa2a1870d05",
     "cds/scripts/design/states.test.mjs": "1c90d6ee8474501b554b40157e82e3d931f8b451a83a42134f223b067d5b0f67",
     "cds/scripts/design/sync.mjs": "c06f75301071590bad5813f6702e0a6c774964460a29a69bfd1e5e25e4986bd8",
@@ -126,5 +126,5 @@
   },
   "updatePolicy": "reuse-existing",
   "updateProtocol": "cds-skill-update.v2",
-  "generatedAt": "2026-12-30T09:39:14.159Z"
+  "generatedAt": "2026-12-30T09:51:01.019Z"
 }

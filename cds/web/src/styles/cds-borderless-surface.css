@@ -203,7 +203,8 @@ html[data-ui-scale='100'] {
   --cds-touch-min: 2.75rem;
 }
 
-.cds-touch-target {
+/* 零权重兜底定位，确保 Tailwind 的 absolute / fixed / sticky 等定位类始终优先生效 */
+:where(.cds-touch-target) {
   position: relative;
 }
 
@@ -217,7 +218,10 @@ html[data-ui-scale='100'] {
   width: 100%;
   height: 100%;
   border-radius: 0.625rem;
-  pointer-events: auto;
+}
+
+.cds-touch-target:is(:disabled, [aria-disabled='true'])::after {
+  pointer-events: none;
 }
 
 [data-cds-mobile-inspect='true'] .cds-touch-target::after {

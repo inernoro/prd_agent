@@ -140,7 +140,7 @@ function makeEl(
   return node;
 }
 
-function withMockDom<T>(root: MockNode, fn: () => T): T {
+function withMockDom<T>(root: MockNode | null, fn: () => T): T {
   const prevDoc = (globalThis as Record<string, unknown>).document;
   const prevGetCS = (globalThis as Record<string, unknown>).getComputedStyle;
   const prevInnerWidth = (globalThis as Record<string, unknown>).innerWidth;
@@ -315,9 +315,20 @@ describe('CDS 移动端七项美学硬公约与机检守卫（FW-CDS-UI R-07）'
     expect(ids).not.toContain('M-04-TYPE-INVERSION');
   });
 
+  it('MOBILE_AESTHETIC_FN 在目标容器缺失时返回失败而非满分，防止静默放行', () => {
+    const report = withMockDom(null, () => MOBILE_AESTHETIC_FN('#missing-mobile-workspace'));
+    expect(report.passed).toBe(false);
+    expect(report.status).toBe('missing_target');
+    expect(report.score).toBe(0);
+    expect(report.issues.map((i: { ruleId: string }) => i.ruleId)).toContain('M-00-MISSING-TARGET');
+  });
+
   it('全仓规范、规则、技能与 CSS 原语保持同步（.cds-touch-target + R-07 + mobile-first-density + DesignFramework 标本）', () => {
     const borderlessCss = fs.readFileSync(path.join(REPO, 'cds/web/src/styles/cds-borderless-surface.css'), 'utf-8');
+    expect(borderlessCss).toContain(':where(.cds-touch-target)');
     expect(borderlessCss).toContain('.cds-touch-target::after');
+    expect(borderlessCss).toContain(".cds-touch-target:is(:disabled, [aria-disabled='true'])::after");
+    expect(borderlessCss).not.toContain('pointer-events: auto');
     expect(borderlessCss).toContain('--cds-touch-min: 3.25rem');
     expect(borderlessCss).toContain('--cds-touch-min: 3.4375rem');
     expect(borderlessCss).toContain('--cds-touch-min: 2.75rem');
