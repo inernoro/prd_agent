@@ -27,6 +27,8 @@ export interface SpeedDoc extends SpeedStat {
   /** 那天最后一次访问时运行的提交。 */
   c?: string;
 }
+/** 读出来的一行：当天一次都没成功过的接口，写入时不产生直方图，读回来就没有 h。 */
+export type SpeedReadDoc = Omit<SpeedDoc, 'h'> & Partial<Pick<SpeedDoc, 'h'>>;
 export interface BranchInfo { projectId: string; branch: string; commit?: string; /** 当前版本部署完成的时间。 */ deployedAt?: number }
 export interface SpeedConfig { standards?: Partial<Record<SpeedKind, number>>; kinds?: Record<string, SpeedKind> }
 /** hist 只要直方图，last 只要最近几次访问；给了 keys 就只读这些接口。 */
@@ -34,7 +36,7 @@ export interface SpeedQuery { from: number; to: number; keys?: readonly string[]
 
 export interface SpeedStore extends SpeedSink {
   ready(): boolean;
-  read(q: SpeedQuery): Promise<SpeedDoc[]>;
+  read(q: SpeedQuery): Promise<SpeedReadDoc[]>;
   configs(ids: readonly string[]): Promise<Map<string, SpeedConfig>>;
   saveConfig(id: string, patch: SpeedConfig): Promise<void>;
   /** 主进程告诉存储：分支属于哪个项目、跑的是哪个提交。 */
@@ -90,7 +92,7 @@ export class MongoSpeedStore implements SpeedStore {
     }
   }
 
-  async read({ from, to, keys, only }: SpeedQuery): Promise<SpeedDoc[]> {
+  async read({ from, to, keys, only }: SpeedQuery): Promise<SpeedReadDoc[]> {
     const at = { $gte: new Date(from), $lt: new Date(to) };
     return mongoReadMeter.read('speed', this.col().find(keys ? { k: { $in: [...keys] }, at } : { at }, only ? { projection: FIELDS[only] } : {}));
   }
@@ -140,9 +142,11 @@ export class MemorySpeedStore implements SpeedStore {
       this.docs.set(doc._id, doc);
     }
   }
-  async read(q: SpeedQuery): Promise<SpeedDoc[]> {
+  async read(q: SpeedQuery): Promise<SpeedReadDoc[]> {
     this.reads.push(q);
-    return structuredClone([...this.docs.values()].filter(d => +d.at >= q.from && +d.at < q.to && (!q.keys || q.keys.includes(d.k))));
+    // 和 Mongo 一致：没有成功访问的行不带 h。
+    return structuredClone([...this.docs.values()].filter(d => +d.at >= q.from && +d.at < q.to && (!q.keys || q.keys.includes(d.k))))
+      .map(({ h, ...d }): SpeedReadDoc => Object.keys(h).length ? { ...d, h } : d);
   }
   async configs(ids: readonly string[]): Promise<Map<string, SpeedConfig>> {
     return structuredClone(new Map([...this.saved].filter(([id]) => ids.includes(id))));
