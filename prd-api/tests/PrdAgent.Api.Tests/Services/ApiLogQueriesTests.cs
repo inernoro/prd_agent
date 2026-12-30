@@ -406,10 +406,18 @@ public class ApiLogQueriesTests
     }
 
     [Theory]
-    [InlineData(false, false)]
-    [InlineData(true, false)]
-    [InlineData(false, true)]
-    public async Task RecentPreviewDoesNotCountAndTheFullRankingOnlyReloadsChangedRows(bool changed, bool filtered)
+    [InlineData(false, false, null, null, true)]
+    [InlineData(true, false, null, null, true)]
+    [InlineData(false, true, null, null, false)]
+    [InlineData(true, false, 0, 129600, true)]
+    [InlineData(false, false, 0, 43200, true)]
+    [InlineData(false, false, 0, 43199, false)]
+    [InlineData(false, false, 0, 15, false)]
+    [InlineData(false, false, 0, null, false)]
+    [InlineData(false, false, null, 0, false)]
+    [InlineData(false, true, 0, 129600, false)]
+    public async Task RecentPreviewDoesNotCountAndTheFullRankingOnlyReloadsChangedRows(
+        bool changed, bool filtered, int? startMinutes, int? endMinutes, bool reverseScan)
     {
         var logs = new Mock<IMongoCollection<ApiRequestLog>>(MockBehavior.Strict);
         var serializer = BsonSerializer.LookupSerializer<ApiRequestLog>();
@@ -419,6 +427,9 @@ public class ApiLogQueriesTests
         var f = Builders<ApiRequestLog>.Filter;
         var filter = f.Ne(x => x.Status, "running") & f.Nin(x => x.Path, new[] { "/api/logs/api" });
         if (filtered) filter &= f.Eq(x => x.Method, "GET");
+        static DateTime? At(int? minutes) => minutes.HasValue ? DateTime.UnixEpoch.AddMinutes(minutes.Value) : null;
+        var range = new ApiLogQueries.TimeRange(At(startMinutes), At(endMinutes));
+        var expected = range.Apply(filter).Render(renderer);
         var ids = new BsonArray { "new", "old" };
         var exact = changed ? new BsonArray { "late", "new" } : ids;
         var calls = 0;
@@ -428,25 +439,25 @@ public class ApiLogQueriesTests
             {
                 var stages = pipeline.Render(renderer).Documents;
                 Assert.False(options.AllowDiskUse);
-                if (++calls == 1)
+                if (++calls == 2)
                 {
-                    Assert.Equal(new BsonDocument("$natural", -1), options.Hint);
-                    Assert.Equal(512, stages[0]["$limit"].ToInt32());
-                    Assert.Equal(filter.Render(renderer), stages[1]["$match"]);
-                    Assert.Equal(new BsonDocument { { "_id", 1 }, { "StartedAt", 1 } }, stages[2]["$project"]);
-                    Assert.Equal(new BsonDocument { { "StartedAt", -1 }, { "_id", -1 } }, stages[3]["$sort"]);
-                    Assert.Equal(3, stages[4]["$limit"].ToInt32());
-                    Assert.DoesNotContain(stages, s => s.Contains("$group") || s.Contains("$count"));
-                    return Task.FromResult(Cursor(new[] { "new", "old", "older" }.Select(id => new BsonDocument("_id", id)).ToArray()));
+                    if (reverseScan) Assert.Equal(new BsonDocument("$natural", -1), options.Hint);
+                    else Assert.Null(options.Hint);
+                    Assert.Equal(expected, stages[0]["$match"]);
+                    Assert.Equal(ApiLogQueries.RankIds(30001, true), stages[1]);
+                    var keys = exact.Concat(Enumerable.Range(3, 498).Select(i => (BsonValue)$"older-{i}"));
+                    return Task.FromResult(Cursor([Ranked(keys.Select((id, i) => Pair(id, -i)), 500)]));
                 }
-                if (filtered) Assert.Null(options.Hint);
-                else Assert.Equal(new BsonDocument("$natural", -1), options.Hint);
-                Assert.Equal(filter.Render(renderer), stages[0]["$match"]);
-                Assert.Equal(ApiLogQueries.RankIds(41, withTime: true), stages[1]);
-                var keys = exact.Select(id => id.AsString).Concat(Enumerable.Range(3, 39).Select(i => $"older-{i}"));
-                return Task.FromResult(Cursor(new[] { Ranked(keys, 500) }));
+                Assert.Equal(new BsonDocument("$natural", -1), options.Hint);
+                Assert.Equal(endMinutes.HasValue ? 131072 : 512, stages[0]["$limit"].ToInt32());
+                Assert.Equal(expected, stages[1]["$match"]);
+                Assert.Equal(512, stages[2]["$limit"].ToInt32());
+                Assert.Equal(new BsonDocument { { "_id", 1 }, { "StartedAt", 1 } }, stages[3]["$project"]);
+                Assert.Equal(new BsonDocument { { "StartedAt", -1 }, { "_id", -1 } }, stages[4]["$sort"]);
+                Assert.Equal(3, stages[5]["$limit"].ToInt32());
+                Assert.DoesNotContain(stages, s => s.Contains("$group") || s.Contains("$count"));
+                return Task.FromResult(Cursor(new[] { "new", "old", "older" }.Select(id => new BsonDocument("_id", id)).ToArray()));
             });
-
         var reads = 0;
         logs.Setup(x => x.FindAsync(It.IsAny<FilterDefinition<ApiRequestLog>>(),
                 It.IsAny<FindOptions<ApiRequestLog, ApiRequestLog>>(), It.IsAny<CancellationToken>()))
@@ -455,14 +466,14 @@ public class ApiLogQueriesTests
                 var selected = ++reads == 1 ? ids : exact;
                 Assert.Equal(selected, query.Render(renderer)["_id"]["$in"]);
                 Assert.Equal(ApiLogQueries.ListProjection(), options.Projection.Render(renderer).Document);
-                return Task.FromResult(Cursor(selected.Select(id => new ApiRequestLog { Id = id.AsString }).ToArray()));
+                return Task.FromResult(Cursor(selected.Select((id, i) => new ApiRequestLog { Id = id.AsString, StartedAt = DateTime.UnixEpoch.AddMilliseconds(-i) }).ToArray()));
             });
-        var first = await ApiLogQueries.FirstPageAsync(logs.Object, filter, default, false, 2, "viewer", default);
+        var first = await ApiLogQueries.FirstPageAsync(logs.Object, filter, range, false, 2, "viewer", default);
         Assert.Null(first.Total);
         Assert.NotNull(first.PreviewKey);
         Assert.Equal(1, calls);
         Assert.Equal("new", first.Items[0].Id);
-        var total = await ApiLogQueries.TotalAsync(logs.Object, filter, default, false, 2, first.PreviewKey, "viewer", default);
+        var total = await ApiLogQueries.TotalAsync(logs.Object, filter, range, false, 2, first.PreviewKey, "viewer", default);
         Assert.Equal(500, total.Total);
         Assert.NotNull(total.HistoryKey);
         Assert.Equal(changed, total.ReplacePage);
@@ -492,24 +503,25 @@ public class ApiLogQueriesTests
                 It.IsAny<AggregateOptions>(), It.IsAny<CancellationToken>()))
             .Returns((PipelineDefinition<ApiRequestLog, BsonDocument> pipeline, AggregateOptions options, CancellationToken _) =>
             {
-                if (++calls == 1 && !dated) return Task.FromResult(Cursor<BsonDocument>([]));
-                Assert.Null(options.Hint);
+                if (++calls == 1) return Task.FromResult(Cursor<BsonDocument>([]));
                 var stages = pipeline.Render(renderer).Documents;
+                Assert.False(options.AllowDiskUse);
+                Assert.Null(options.Hint);
                 Assert.Equal(expected, stages[0]["$match"]);
-                var group = stages[1]["$group"].AsBsonDocument;
-                Assert.Equal(1, group["total"]["$sum"].AsInt32);
-                Assert.Equal(41, group["ids"]["$topN"]["n"].AsInt32);
-                var ids = Enumerable.Range(1, returned).Select(i => $"row-{i}");
-                return Task.FromResult(Cursor<BsonDocument>(returned == 0 ? [] : [Ranked(ids, returned)]));
+                Assert.Equal(ApiLogQueries.RankIds(30001, true), stages[1]);
+                if (returned == 0) return Task.FromResult(Cursor<BsonDocument>([]));
+                var keys = Enumerable.Range(1, returned).Select(i => Pair($"row-{i}", 100 - i));
+                return Task.FromResult(Cursor([Ranked(keys, returned)]));
             });
         logs.Setup(x => x.FindAsync(It.IsAny<FilterDefinition<ApiRequestLog>>(),
                 It.IsAny<FindOptions<ApiRequestLog, ApiRequestLog>>(), It.IsAny<CancellationToken>()))
             .Callback<FilterDefinition<ApiRequestLog>, FindOptions<ApiRequestLog, ApiRequestLog>, CancellationToken>(
                 (query, _, _) => Assert.Equal(new BsonArray { "row-1", "row-2" }, query.Render(renderer)["_id"]["$in"]))
-            .ReturnsAsync(Cursor([new ApiRequestLog { Id = "row-1" }, new ApiRequestLog { Id = "row-2" }]));
+            .ReturnsAsync(Cursor([new ApiRequestLog { Id = "row-1", StartedAt = DateTime.UnixEpoch.AddMilliseconds(99) },
+                new ApiRequestLog { Id = "row-2", StartedAt = DateTime.UnixEpoch.AddMilliseconds(98) }]));
         var first = await ApiLogQueries.FirstPageAsync(logs.Object, filter, range, false, 2, "viewer", default);
         Assert.Null(first.PreviewKey);
-        Assert.Equal(dated ? 1 : 2, calls);
+        Assert.Equal(2, calls);
         Assert.Equal(returned, first.Total);
         Assert.Equal(returned > 2, first.HistoryKey != null);
     }
@@ -537,39 +549,102 @@ public class ApiLogQueriesTests
         Assert.False(total.ReplacePage);
     }
 
-    private static BsonDocument Ranked(IEnumerable<string> ids, long total, DateTime? date = null) => new()
+    private static BsonArray Pair(BsonValue id, long time) => [id, new BsonDateTime(time)];
+
+    private static BsonDocument Ranked(IEnumerable<BsonArray> keys, long total) =>
+        new() { { "total", total }, { "ids", new BsonArray(keys) } };
+
+    [Fact]
+    public void MongoDefinesTheOrderAndKeepsOriginalTypesAndUndatedKeys()
     {
-        { "total", total },
-        { "ids", new BsonArray(ids.Select(id => new BsonDocument
-            { { "id", id }, { "time", date.HasValue ? new BsonDateTime(date.Value) : BsonNull.Value } })) }
-    };
+        var stage = ApiLogQueries.RankIds(30001, true)["$group"];
+        Assert.Equal(1, stage["total"]["$sum"].ToInt32());
+        var top = stage["ids"]["$topN"];
+        Assert.Equal(30001, top["n"].ToInt32());
+        Assert.Equal(new BsonDocument { { "StartedAt", -1 }, { "_id", -1 } }, top["sortBy"]);
+        Assert.Equal(new BsonArray { "$_id", "$StartedAt" }, top["output"]);
+        BsonValue[] ids = [new BsonObjectId(new ObjectId("507f1f77bcf86cd799439011")),
+            "ffffffffffffffffffffffffffffffff", "ABCDEF0123456789ABCDEF0123456789", "00000000000000000000000000000000"];
+        var ranked = Ranked(ids.Select(id => Pair(id, 42)).Append(new BsonArray { "undated", BsonNull.Value }), 5);
+        var (keys, count, bytes) = ApiLogQueries.ReadWindow(ranked, 30001);
+        Assert.Equal(5, count);
+        Assert.Equal(ids.Append("undated"), keys.Select(k => k.Id));
+        Assert.Equal(42, keys[0].Time);
+        Assert.Null(keys[^1].Time);
+        Assert.Null(keys[1].Original);
+        Assert.NotNull(keys[2].Original);
+        Assert.True(bytes > 5 * 32);
+        Assert.Throws<ApiLogQueries.HistoryExpiredException>(() => ApiLogQueries.ReadWindow(Ranked([Pair("a", 1)], 5), 3));
+    }
+
+    [Fact]
+    public async Task EqualTimeLegacyIdsUseMongoBinaryStringOrderAcrossPages()
+    {
+        var source = new HistorySource(0);
+        // UTF-8 字节降序。补充平面字符排在 BMP 私用区之前，大小写与标点按字节比较。
+        source.Ids.AddRange(["\U00010000", "\uE000"]);
+        source.Ids.AddRange(Enumerable.Range(1, 26).Reverse().Select(i => $"z-{i:D2}"));
+        source.Ids.AddRange(["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "a_1", "a-1",
+            "_", "Z", "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "11111111111111111111111111111111"]);
+        var first = await source.Start();
+        var second = await source.Page(first.HistoryKey!, 2);
+        Assert.Equal(source.Ids, first.Items.Concat(second.Items).Select(row => row.Id));
+        Assert.Equal(1, source.Scans);
+    }
+
+    [Theory]
+    [InlineData(10)]
+    [InlineData(30)]
+    [InlineData(187)]
+    [InlineData(200)]
+    public void RankingReservesOnlyWholePagesWithinKeyBudget(int size)
+    {
+        var capacity = ApiLogQueries.WindowSize(size);
+        Assert.Equal(0, capacity % size);
+        Assert.InRange(capacity, 30_001 - size, 30_000);
+        Assert.True((capacity + 1) * ApiLogQueries.Position.From("ffffffffffffffffffffffffffffffff",
+            new BsonDateTime(42)).Bytes <= 1024 * 1024);
+    }
+
+    [Fact]
+    public async Task CancellationDisposesTheRankCursorAndNeverReturnsAPartialTotal()
+    {
+        using var stop = new CancellationTokenSource();
+        var source = new HistorySource(1000) { OnBatch = stop.Cancel };
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => source.Start(stop.Token));
+        Assert.Equal(1, source.Disposed);
+        Assert.Equal(0, source.Reads);
+        source.OnBatch = null;
+        Assert.Equal(1000, (await source.Start()).Total);
+        Assert.Equal(2, source.Disposed);
+    }
 
     [Fact]
     public async Task HistoricalNavigationFreezesTotalAndReadsOnlyPageKeysAcrossTiesAndNewWrites()
     {
-        var data = new HistorySource(637);
+        var data = new HistorySource(1837);
         var first = await data.Start();
-        Assert.Equal(637, first.Total);
+        Assert.Equal(1837, first.Total);
         var key = Assert.IsType<string>(first.HistoryKey);
         var expected = data.Ids.ToArray();
         // 后写入的记录排在首页之前，重新按偏移定位会导致第二页重复。
         data.Ids.Insert(0, "newer");
         var seen = first.Items.Select(row => row.Id).ToList();
-        for (var page = 2; page <= 22; page++)
+        for (var page = 2; page <= 62; page++)
         {
             var result = await data.Page(key, page);
-            Assert.Equal(637, result.Total);
+            Assert.Equal(1837, result.Total);
             Assert.Equal(key, result.HistoryKey);
-            Assert.Equal(page <= 20 ? 1 : 2, data.Scans);
+            Assert.Equal(1, data.Scans);
             seen.AddRange(result.Items.Select(row => row.Id));
         }
         Assert.Equal(expected, seen);
         Assert.Equal(expected.Length, seen.Distinct().Count());
         Assert.Equal(expected.Skip(570).Take(30), (await data.Page(key, 20)).Items.Select(row => row.Id));
         Assert.Equal(expected.Take(30), (await data.Page(key, 1)).Items.Select(row => row.Id));
+        Assert.Equal(1, data.Scans);
+        Assert.Equal(1838, (await data.Start()).Total);
         Assert.Equal(2, data.Scans);
-        Assert.Equal(638, (await data.Start()).Total);
-        Assert.Equal(3, data.Scans);
     }
 
     [Fact]
@@ -587,7 +662,7 @@ public class ApiLogQueriesTests
         Assert.Equal(637, secondBlock.Total);
         Assert.Equal(source.Ids.Skip(600).Take(30).Select(id => source.StoreId(id).ToString()),
             secondBlock.Items.Select(row => row.Id));
-        Assert.Equal(2, source.Scans);
+        Assert.Equal(1, source.Scans);
     }
 
     [Fact]
@@ -605,7 +680,7 @@ public class ApiLogQueriesTests
         await source.Page(key, 21);
         source.Now = source.Now.AddMinutes(6);
         await Assert.ThrowsAsync<ApiLogQueries.HistoryExpiredException>(() => source.Page(key, 22));
-        Assert.Equal(2, source.Scans);
+        Assert.Equal(1, source.Scans);
     }
 
     [Fact]
@@ -650,7 +725,7 @@ public class ApiLogQueriesTests
             var last = await source.Page(first.HistoryKey!, 21);
             Assert.Equal(source.Ids[600], Assert.Single(last.Items).Id);
             Assert.Equal(count, last.Total);
-            Assert.Equal(2, source.Scans);
+            Assert.Equal(1, source.Scans);
         }
     }
 
@@ -681,13 +756,51 @@ public class ApiLogQueriesTests
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public async Task NextBlockChecksBothBoundaryAndRemainingCount(bool changeCount)
+    public async Task LaterPagesKeepTheirOriginalPositionsOrExpireWhenSelectedRowsDisappear(bool outsidePage)
     {
         var source = new HistorySource(640);
         var key = (await source.Start()).HistoryKey!;
-        source.Ids.RemoveAt(changeCount ? 632 : 600);
-        if (!changeCount) source.Ids.Add("00000");
-        await Assert.ThrowsAsync<ApiLogQueries.HistoryExpiredException>(() => source.Page(key, 21));
+        source.Ids.RemoveAt(outsidePage ? 632 : 600);
+        if (outsidePage)
+        {
+            Assert.Equal(640, (await source.Page(key, 21)).Total);
+            await Assert.ThrowsAsync<ApiLogQueries.HistoryExpiredException>(() => source.Page(key, 22));
+        }
+        else await Assert.ThrowsAsync<ApiLogQueries.HistoryExpiredException>(() => source.Page(key, 21));
+        Assert.Equal(1, source.Scans);
+        Assert.Equal(outsidePage ? 3 : 2, source.Reads);
+    }
+
+    [Theory]
+    [InlineData(30000)]
+    [InlineData(30001)]
+    [InlineData(30047)]
+    public async Task OnlyTheActualWindowEndCanStartAnotherRank(int count)
+    {
+        var source = new HistorySource(count);
+        var key = (await source.Start()).HistoryKey!;
+        var lastFull = await source.Page(key, 1000);
+        Assert.Equal(source.Ids.Skip(29970).Take(30), lastFull.Items.Select(r => r.Id));
+        Assert.Equal(1, source.Scans);
+        if (count == 30000) return;
+        source.Ids.Insert(0, "newer");
+        var next = await source.Page(key, 1001);
+        Assert.Equal(count, next.Total);
+        Assert.Equal(source.Ids.Skip(30001).Take(30), next.Items.Select(r => r.Id));
+        Assert.Equal(lastFull.Items.Select(r => r.Id), (await source.Page(key, 1000)).Items.Select(r => r.Id));
+        Assert.Equal(next.Items.Select(r => r.Id), (await source.Page(key, 1001)).Items.Select(r => r.Id));
+        Assert.Equal(count > 30001 ? 2 : 1, source.Scans);
+    }
+
+    [Theory]
+    [InlineData(30000)]
+    [InlineData(30032)]
+    public async Task NextWindowChecksBothBoundaryAndRemainingCount(int removed)
+    {
+        var source = new HistorySource(30040);
+        var key = (await source.Start()).HistoryKey!;
+        source.Ids.RemoveAt(removed);
+        await Assert.ThrowsAsync<ApiLogQueries.HistoryExpiredException>(() => source.Page(key, 1001));
         Assert.Equal(2, source.Scans);
         Assert.Equal(1, source.Reads);
     }
@@ -716,6 +829,8 @@ public class ApiLogQueriesTests
         private readonly FilterDefinition<ApiRequestLog> _filter = Builders<ApiRequestLog>.Filter.Ne(x => x.Status, "running");
         public List<string> Ids { get; }
         public int Scans { get; private set; }
+        public int Disposed { get; private set; }
+        public Action? OnBatch { get; set; }
         public int Reads { get; private set; }
         public bool ReverseRows { get; set; }
         public bool ShiftTime { get; set; }
@@ -731,23 +846,26 @@ public class ApiLogQueriesTests
                     It.IsAny<AggregateOptions>(), It.IsAny<CancellationToken>()))
                 .Returns((PipelineDefinition<ApiRequestLog, BsonDocument> pipeline, AggregateOptions options, CancellationToken _) =>
                 {
-                    Scans++;
                     var stages = pipeline.Render(renderer).Documents;
                     Assert.False(options.AllowDiskUse);
+                    if (stages[0].Contains("$limit")) return Task.FromResult(Cursor<BsonDocument>([]));
+                    Scans++;
                     var match = stages[0]["$match"].AsBsonDocument;
                     Assert.Equal("running", match["Status"]["$ne"].AsString);
                     Assert.Equal(new BsonDateTime(At), match["StartedAt"]["$lte"]);
                     var remaining = Ids.AsEnumerable();
                     if (match.TryGetValue("$or", out var bounds))
                     {
+                        Assert.Null(options.Hint);
                         var last = bounds[1]["$expr"]["$lte"][1]["$literal"];
                         Assert.Equal(ApiLogQueries.FromBoundary(last, 3600000)["$or"], bounds);
                         remaining = remaining.Where(id => StoreId(id).CompareTo(last) <= 0);
                     }
-                    Assert.Equal(ApiLogQueries.RankIds(601, withTime: true), stages[1]);
-                    var ranked = Ranked(remaining.Take(601), remaining.Count(), At);
-                    foreach (var row in ranked["ids"].AsBsonArray) row["id"] = StoreId(row["id"].AsString);
-                    return Task.FromResult(Cursor(new[] { ranked }));
+                    else Assert.Null(options.Hint);
+                    Assert.Equal(ApiLogQueries.RankIds(30001, true), stages[1]);
+                    var result = Ranked(remaining.Take(30001).Select(id => Pair(StoreId(id), 3600000)), remaining.Count());
+                    return Task.FromResult<IAsyncCursor<BsonDocument>>(new TestCursor<BsonDocument>(
+                        [[result]], OnBatch, () => Disposed++));
                 });
             _logs.Setup(x => x.FindAsync(It.IsAny<FilterDefinition<ApiRequestLog>>(),
                     It.IsAny<FindOptions<ApiRequestLog, ApiRequestLog>>(), It.IsAny<CancellationToken>()))
@@ -767,18 +885,37 @@ public class ApiLogQueriesTests
                 });
         }
 
-        public Task<ApiLogQueries.HistoryPage> Start() =>
-            ApiLogQueries.FirstPageAsync(_logs.Object, _filter, new(null, At), false, 30, "viewer", default, this);
+        public Task<ApiLogQueries.HistoryPage> Start(CancellationToken ct = default) =>
+            ApiLogQueries.FirstPageAsync(_logs.Object, _filter, new(null, At), false, 30, "viewer", ct, this);
 
         public Task<ApiLogQueries.HistoryPage> Page(string key, int page, int size = 30, string viewer = "viewer", int shift = 0) =>
             ApiLogQueries.ContinueAsync(_logs.Object, _filter, new(null, At.AddDays(shift)), false, page, size, viewer, key, default);
     }
 
-    private static IAsyncCursor<T> Cursor<T>(T[] rows)
+    private static IAsyncCursor<T> Cursor<T>(T[] rows) => new TestCursor<T>([rows]);
+
+    private sealed class TestCursor<T>(IEnumerable<T[]> batches, Action? onBatch = null, Action? onDispose = null) : IAsyncCursor<T>
     {
-        var cursor = new Mock<IAsyncCursor<T>>();
-        cursor.SetupGet(x => x.Current).Returns(rows);
-        cursor.SetupSequence(x => x.MoveNextAsync(It.IsAny<CancellationToken>())).ReturnsAsync(true).ReturnsAsync(false);
-        return cursor.Object;
+        private readonly IEnumerator<T[]> _rows = batches.GetEnumerator();
+        private bool _disposed;
+        public IEnumerable<T> Current => _rows.Current;
+        public bool MoveNext(CancellationToken cancellationToken = default)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!_rows.MoveNext()) return false;
+            onBatch?.Invoke();
+            return true;
+        }
+
+        public Task<bool> MoveNextAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult(MoveNext(cancellationToken));
+
+        public void Dispose()
+        {
+            if (_disposed) return;
+            _disposed = true;
+            _rows.Dispose();
+            onDispose?.Invoke();
+        }
     }
 }
