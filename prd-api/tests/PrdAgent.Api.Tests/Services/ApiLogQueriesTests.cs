@@ -406,9 +406,10 @@ public class ApiLogQueriesTests
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task PreviewPagesAndDuplicateTotalsShareOneVerifiedScan(bool reordered)
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task PreviewPagesAndDuplicateTotalsShareOneVerifiedScan(bool reordered, bool upperOnly)
     {
         var logs = new Mock<IMongoCollection<ApiRequestLog>>(MockBehavior.Strict);
         var serializer = BsonSerializer.LookupSerializer<ApiRequestLog>();
@@ -416,10 +417,11 @@ public class ApiLogQueriesTests
         logs.SetupGet(x => x.Database).Returns(Mock.Of<IMongoDatabase>());
         logs.SetupGet(x => x.DocumentSerializer).Returns(serializer);
         var filter = Builders<ApiRequestLog>.Filter.Ne(x => x.Status, "running");
-        var range = new ApiLogQueries.TimeRange(DateTime.UnixEpoch, DateTime.UnixEpoch.AddDays(90));
+        var range = new ApiLogQueries.TimeRange(upperOnly ? null : DateTime.UnixEpoch, DateTime.UnixEpoch.AddDays(90));
         var expected = range.Apply(filter).Render(renderer);
         var ids = Enumerable.Range(1, 30002).Reverse().Select(i => i.ToString("D5")).ToArray();
         var pending = new TaskCompletionSource<IAsyncCursor<BsonDocument>>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var previews = 0;
         var scans = 0;
         logs.Setup(x => x.AggregateAsync(It.IsAny<PipelineDefinition<ApiRequestLog, BsonDocument>>(),
                 It.IsAny<AggregateOptions>(), It.IsAny<CancellationToken>()))
@@ -430,7 +432,7 @@ public class ApiLogQueriesTests
                 Assert.Equal(new BsonDocument("$natural", -1), options.Hint);
                 if (stages[0].Contains("$limit"))
                 {
-                    Assert.Equal(expected, stages[1]["$match"]);
+                    if (++previews == 1) Assert.Equal(expected, stages[1]["$match"]);
                     Assert.Equal(30001, stages[2]["$limit"].ToInt32());
                     Assert.Equal(ApiLogQueries.PreviewPositions(), stages[3]);
                     return Task.FromResult(Cursor([new BsonDocument
@@ -441,7 +443,9 @@ public class ApiLogQueriesTests
                 }
                 scans++;
                 Assert.Equal(expected, stages[0]["$match"]);
-                Assert.Equal(ApiLogQueries.CountCandidates(30001, new BsonDateTime(1000)), stages[1]);
+                var count = ApiLogQueries.CountCandidates(30001, new BsonDateTime(1000));
+                if (upperOnly) count["$group"].AsBsonDocument.Add("oldest", new BsonDocument("$min", "$StartedAt"));
+                Assert.Equal(count, stages[1]);
                 Assert.Equal(32001, stages[1]["$group"]["ids"]["$firstN"]["n"].AsInt32);
                 Assert.Equal(-1, stages[2]["$project"]["ids"]["$sortArray"]["sortBy"].AsInt32);
                 return pending.Task;
@@ -472,7 +476,7 @@ public class ApiLogQueriesTests
         if (reordered) ids[42] += "a"; // 变更只落在第二页，不能仅核对首页。
         pending.SetResult(Cursor([new BsonDocument
         {
-            { "total", 1039350 }, { "included", 30002 },
+            { "total", 1039350 }, { "included", 30002 }, { "oldest", new BsonDateTime(1), upperOnly },
             { "ids", new BsonArray(ids.Select(id => new BsonArray { new BsonDateTime(1000), id })) }
         }]));
         var result = await counting;
@@ -482,6 +486,28 @@ public class ApiLogQueriesTests
         Assert.Equal(result.HistoryKey, (await Total("viewer")).HistoryKey);
         Assert.NotEqual(first.HistoryKey, result.HistoryKey);
         Assert.Equal(ids.Skip(90).Take(30), (await Page(4, result.HistoryKey!)).Items.Select(i => i.Id));
+        Assert.Equal(1, previews);
+        if (upperOnly)
+        {
+            Task<ApiLogQueries.HistoryPage> Refine(int ms, string viewer = "viewer", int days = 90) =>
+                ApiLogQueries.FirstPageAsync(logs.Object, filter, new(DateTime.UnixEpoch.AddMilliseconds(ms),
+                    DateTime.UnixEpoch.AddDays(days)), false, 30, viewer, default, previousKey: result.HistoryKey);
+            foreach (var bound in new[] { 0, 1 })
+            {
+                var same = await Refine(bound);
+                Assert.Equal(result.Total, same.Total);
+                Assert.Equal(result.HistoryKey, same.PreviewKey);
+                Assert.NotEqual(result.HistoryKey, same.HistoryKey);
+                var page = await ApiLogQueries.ContinueAsync(logs.Object, filter,
+                    new(DateTime.UnixEpoch.AddMilliseconds(bound), range.To), false, 2, 30, "viewer", same.HistoryKey!, default);
+                Assert.Equal(ids.Skip(30).Take(30), page.Items.Select(i => i.Id));
+            }
+            Assert.Equal(1, previews);
+            Assert.Null((await Refine(2)).Total); // 只差一毫秒也要重新查，不能拿窗口最早时间代替。
+            Assert.Null((await Refine(0, "other")).Total);
+            Assert.Null((await Refine(0, days: 91)).Total);
+            Assert.Equal(4, previews);
+        }
         Assert.Equal(1, scans);
     }
 

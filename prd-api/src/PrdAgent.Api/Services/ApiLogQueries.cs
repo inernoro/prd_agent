@@ -231,7 +231,7 @@ internal static partial class ApiLogQueries
 
     internal static async Task<HistoryPage> FirstPageAsync(IMongoCollection<ApiRequestLog> logs,
         FilterDefinition<ApiRequestLog> criteria, TimeRange range, bool targeted, int size, string viewer, CancellationToken ct,
-        TimeProvider? clock = null)
+        TimeProvider? clock = null, string? previousKey = null)
     {
         var started = Stopwatch.GetTimestamp();
         var filter = range.Apply(criteria);
@@ -239,6 +239,25 @@ internal static partial class ApiLogQueries
         {
             // 结束时间可能早于最近一次写入。预览限制扫描量和候选量，不足一页时不能据此推断总数。
             var (scope, simple) = Describe(filter, viewer, size, widePreview: true);
+            var cache = History.GetValue(logs.Database, _ => new HistoryCache());
+            // 仅允许在同一份已核对的历史结果上补开始时间。原条件、查看者、页大小和结束时间必须相同。
+            if (simple && range.From is DateTime from && range.To is DateTime to &&
+                Guid.TryParseExact(previousKey, "N", out _) &&
+                BsonUtils.ToMillisecondsSinceEpoch(to) <= (clock ?? TimeProvider.System).GetUtcNow().ToUnixTimeMilliseconds())
+            {
+                var original = new TimeRange(null, to).Apply(criteria);
+                var source = new Address(previousKey!, Describe(original, viewer, size, widePreview: true).Scope);
+                if (cache.TryFind(source, 0) is { Oldest: { } oldest } saved &&
+                    BsonUtils.ToMillisecondsSinceEpoch(from) <= oldest.MillisecondsSinceEpoch)
+                {
+                    // 新条件有自己的分页标识，沿用原过期时间。仍按当前条件核对本页记录。
+                    var address = new Address(Guid.NewGuid().ToString("N"), scope);
+                    cache.Add(saved with { Address = address });
+                    var page = await HistoryAsync(logs, filter, targeted, 1, size, viewer, address.Key, null, started, ct);
+                    return page with { PreviewKey = previousKey };
+                }
+            }
+
             var take = WindowSize(size) + 1;
             var sample = await logs.Aggregate(new AggregateOptions
                 {
@@ -265,7 +284,7 @@ internal static partial class ApiLogQueries
                     var address = new Address(Guid.NewGuid().ToString("N"), scope);
                     // 即使只给出一侧日期，确实取得完整窗口才可选逆写入优化。
                     var floor = simple && sample["n"].ToInt32() == take ? sample["floor"] as BsonDateTime : null;
-                    History.GetValue(logs.Database, _ => new HistoryCache()).Add(new Block(address, 0, null, keys,
+                    cache.Add(new Block(address, 0, null, keys,
                         keys.Sum(k => k.Bytes), new QueryLifetime(clock ?? TimeProvider.System)) { Floor = floor });
                     return new(rows, null, address.Key, HistoryKey: address.Key, PreviewHasMore: keys.Length > size);
                 }
@@ -291,7 +310,7 @@ internal static partial class ApiLogQueries
 
         // 补写和并发完成可能改变按请求时间排列的首页。一次统计同时核对，顺序相同则不重读预览。
         return await HistoryAsync(logs, filter, targeted, 1, size, viewer, null, previewKey, started, ct,
-            widePreview: range.Wide);
+            widePreview: range.Wide, trackOldest: !range.From.HasValue && range.To.HasValue);
     }
 
     internal static async Task<(List<ApiRequestLog> Items, long Total)> PageAsync(

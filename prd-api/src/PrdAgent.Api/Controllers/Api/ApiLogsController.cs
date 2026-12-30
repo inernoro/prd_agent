@@ -212,7 +212,8 @@ public class ApiLogsController : ControllerBase
         else if (page == 1 && status != "running")
         {
             if (phase == "page")
-                history = await ApiLogQueries.FirstPageAsync(logs, filter, range, targeted, pageSize, this.GetRequiredUserId(), ct);
+                history = await ApiLogQueries.FirstPageAsync(logs, filter, range, targeted, pageSize, this.GetRequiredUserId(), ct,
+                    previousKey: previewKey);
             else if (phase == "total")
                 history = await ApiLogQueries.TotalAsync(logs, filter, range, targeted, pageSize, previewKey, this.GetRequiredUserId(), ct);
         }

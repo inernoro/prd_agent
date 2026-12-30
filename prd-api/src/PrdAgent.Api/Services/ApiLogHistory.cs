@@ -18,6 +18,7 @@ internal static partial class ApiLogQueries
     private sealed record Block(Address Address, long Start, long? Total, IReadOnlyList<Position> Keys, long Bytes, QueryLifetime Lifetime)
     {
         // Total 为空时是只读预览。仅在同库 ScanAsync 临界区发布/读取最终地址，重试不再统计。
+        public BsonDateTime? Oldest { get; init; }
         public BsonDateTime? Floor { get; init; }
         public Address? Completed { get; set; }
         public long End => Start + Keys.Count;
@@ -129,7 +130,7 @@ internal static partial class ApiLogQueries
     private static async Task<HistoryPage> HistoryAsync(IMongoCollection<ApiRequestLog> logs,
         FilterDefinition<ApiRequestLog> filter, bool targeted, int page, int size, string viewer,
         string? historyKey, string? previewKey, long started, CancellationToken ct, TimeProvider? clock = null,
-        bool widePreview = false)
+        bool widePreview = false, bool trackOldest = false)
     {
         var offset = (long)(page - 1) * size;
         var cache = History.GetValue(logs.Database, _ => new HistoryCache());
@@ -159,7 +160,7 @@ internal static partial class ApiLogQueries
             var take = WindowSize(size) + 1;
             var hint = (broad || preview?.Floor != null) && prior == null && !targeted ? new BsonDocument("$natural", -1) : null;
             var ranked = preview?.Floor is { } floor && hint != null
-                ? await RankBroadAsync(logs, match, take, started, ct, hint, floor)
+                ? await RankBroadAsync(logs, match, take, started, ct, hint, floor, trackOldest)
                 : await RankAsync(logs, match, take, true, targeted, started, ct, hint);
             ct.ThrowIfCancellationRequested();
             var (keys, count, bytes) = ReadWindow(ranked, take);
@@ -167,7 +168,10 @@ internal static partial class ApiLogQueries
                 throw new HistoryExpiredException();
 
             var next = new Block(address, offset, prior?.Total ?? count, keys, bytes,
-                prior?.Lifetime ?? preview?.Lifetime ?? new QueryLifetime(clock ?? TimeProvider.System));
+                prior?.Lifetime ?? preview?.Lifetime ?? new QueryLifetime(clock ?? TimeProvider.System))
+            {
+                Oldest = ranked?.GetValue("oldest", BsonNull.Value) as BsonDateTime
+            };
             if (next.Total > size || preview != null) cache.Add(next);
             if (preview != null) preview.Completed = next.Address;
             return next;

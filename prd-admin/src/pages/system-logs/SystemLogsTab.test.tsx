@@ -231,6 +231,38 @@ it('uses only full preview pages, retries just the count and discards an in-flig
   expect(host.textContent).not.toContain('GET /shown');
 });
 
+it('offers only the current upper-bound result when filling the start and drops it on explicit refresh', async () => {
+  requests.list.mockImplementation(async p => {
+    if (p?.status === 'running' || !p?.to) return { success: true, data: { items: [], total: 0 } };
+    if (p.phase === 'total') return counted;
+    if (p.phase === 'page' && p.from && p.previewKey === 'verified') {
+      return { success: true, data: { ...counted.data, previewKey: 'verified', historyKey: 'narrowed' } };
+    }
+    if (p.phase === 'page') return pendingPage(1);
+    return { success: true, data: { ...counted.data, historyKey: 'narrowed' } };
+  });
+  await act(async () => root.render(<SystemLogsTab />));
+  await act(async () => button('更多').click());
+  const setTime = async (label: string, value: string) => {
+    const input = host.querySelector<HTMLInputElement>(`input[placeholder="${label}"]`)!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value);
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+  };
+  await setTime('结束时间', '2026-12-29T00:00');
+  await setTime('开始时间', '2026-08-01T00:00');
+  expect(host.textContent).toContain('已沿用该结果');
+  expect(host.textContent).toContain('共 1039350 条');
+  expect(requests.list.mock.calls.filter(([p]) => p?.phase === 'total')).toHaveLength(1);
+  await act(async () => button('下一页').click());
+  expect(requests.list.mock.calls.at(-1)?.[0]).toMatchObject({ historyKey: 'narrowed', page: 2 });
+  await act(async () => button('刷新').click());
+  expect(requests.list.mock.calls.filter(([p]) => p?.phase === 'page').at(-1)?.[0]?.previewKey).toBeUndefined();
+  expect(requests.list.mock.calls.filter(([p]) => p?.phase === 'total')).toHaveLength(2);
+  expect(host.textContent).not.toContain('已沿用该结果');
+});
+
 it('shows a dated preview immediately and waits for the matching order before paging', async () => {
   let complete!: (value: unknown) => void;
   requests.list.mockImplementation(async params => {

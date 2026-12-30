@@ -26,16 +26,19 @@ internal static partial class ApiLogQueries
         new("$sortArray", new BsonDocument { { "input", "$ids" }, { "sortBy", -1 } });
 
     private static async Task<BsonDocument?> RankBroadAsync(IMongoCollection<ApiRequestLog> logs,
-        FilterDefinition<ApiRequestLog> filter, int take, long started, CancellationToken ct, BsonDocument hint, BsonDateTime floor)
+        FilterDefinition<ApiRequestLog> filter, int take, long started, CancellationToken ct, BsonDocument hint, BsonDateTime floor, bool trackOldest)
     {
+        var group = CountCandidates(take, floor);
+        // 只有先选结束时间、再补开始时间时需要整个结果的最早时间。不要用预览或窗口的最早时间。
+        if (trackOldest) group["$group"].AsBsonDocument.Add("oldest", new BsonDocument("$min", "$StartedAt"));
         var ranked = await logs.Aggregate(new AggregateOptions
             {
                 Hint = hint, AllowDiskUse = false, MaxTime = HistoryStageLimit(Stopwatch.GetElapsedTime(started), RequestLimit)
             }).Match(filter)
-            .AppendStage<BsonDocument>(CountCandidates(take, floor))
+            .AppendStage<BsonDocument>(group)
             .AppendStage<BsonDocument>(new BsonDocument("$project", new BsonDocument
             {
-                { "total", 1 }, { "included", 1 }, { "ids", OrderedPositions() }
+                { "total", 1 }, { "included", 1 }, { "oldest", 1 }, { "ids", OrderedPositions() }
             })).FirstOrDefaultAsync(ct);
         if (ranked == null || VerifyCandidates(ranked, take, floor)) return ranked;
 

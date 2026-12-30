@@ -130,6 +130,8 @@ export default function SystemLogsTab() {
   const listRequest = useRef<AbortController | null>(null);
   const countRequest = useRef<AbortController | null>(null);
   const confirmedPreview = useRef<{ preview: string; verified: string } | null>(null);
+  const upperBound = useRef<{ to: string; key: string } | null>(null);
+  const [reusedRange, setReusedRange] = useState(false);
   const [orderChanged, setOrderChanged] = useState(false);
   const [items, setItems] = useState<ApiLogsListItem[]>([]);  // 非进行中的列表
   const [total, setTotal] = useState<number | null>(null);
@@ -245,12 +247,15 @@ export default function SystemLogsTab() {
   }, [qUserId, qPath, qRequestId, qStatusCode, qClientType, qMethod, qAppName, qDirection, qStatus, qFrom, qTo, excludeNoise]);
 
   // 加载非进行中任务（分页）
-  const load = useCallback(async (targetPage = 1, continueKey?: string) => {
+  const load = useCallback(async (targetPage = 1, continueKey?: string, refining = false) => {
     listRequest.current?.abort();
     const controller = new AbortController();
     listRequest.current = controller;
     let awaitingTotal = false;
+    // 只有自动补入开始时间时才提示服务端核对上次结果。主动刷新不带旧标识。
+    const previous = refining && qFrom && upperBound.current?.to === qTo ? upperBound.current.key : undefined;
     if (!continueKey) {
+      upperBound.current = null;
       confirmedPreview.current = null;
       countRequest.current?.abort();
       countRequest.current = null;
@@ -270,6 +275,7 @@ export default function SystemLogsTab() {
       const params: ApiLogsListParams = {
         phase: !continueKey && targetPage === 1 && qStatus !== 'running' ? 'page' : undefined,
         historyKey: continueKey,
+        previewKey: previous,
         page: targetPage,
         pageSize,
         userId: qUserId || undefined,
@@ -308,6 +314,7 @@ export default function SystemLogsTab() {
         setItems(res.data.items);
         setHasMore(res.data.hasMore === true);
         setOrderChanged(false);
+        if (!continueKey) setReusedRange(!!previous && previous === res.data.previewKey && res.data.total != null);
         // 迟到的预览页只更新记录和页码，不能覆盖已核对的总数和分页标识。
         if (!continueKey || res.data.total != null) {
           setHistoryKey(res.data.historyKey);
@@ -386,6 +393,9 @@ export default function SystemLogsTab() {
         setCountQuery({ ...countQuery, failed: true });
         return;
       }
+      if (!params.from && params.to && res.data.historyKey) {
+        upperBound.current = { to: params.to, key: res.data.historyKey };
+      }
       confirmedPreview.current = params.previewKey && res.data.historyKey && !res.data.replacePage
         ? { preview: params.previewKey, verified: res.data.historyKey } : null;
       if (res.data.replacePage) {
@@ -436,12 +446,13 @@ export default function SystemLogsTab() {
     setPage(1);
     setHistoryKey(undefined);
     setOrderChanged(false);
+    setReusedRange(false);
     setHistoryExpired(false);
     setItems([]);
     setTotal(null);
     setHasMore(false);
     setCountQuery(null);
-    void load();
+    void load(1, undefined, true);
     return () => {
       listRequest.current?.abort();
       countRequest.current?.abort();
@@ -500,6 +511,7 @@ export default function SystemLogsTab() {
         </div>
       )}
       <LogArchivePanel />
+      {reusedRange && !historyExpired && <p role="status" className="text-sm text-token-muted">开始时间覆盖了上次查询的全部记录，已沿用该结果。点击刷新可查看更新。</p>}
       {orderChanged && !historyExpired && <p role="status" className="text-sm text-token-muted">日志顺序已更新，已从第一页重新显示。</p>}
       {historyExpired && (
         <div role="status" className="flex flex-wrap items-center gap-2 text-sm text-token-secondary">
