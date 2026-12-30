@@ -259,12 +259,14 @@ internal static partial class ApiLogQueries
             }
 
             var take = WindowSize(size) + 1;
+            DateTime? asOf = range.To.HasValue ? null : (clock ?? TimeProvider.System).GetUtcNow().UtcDateTime;
+            var previewFilter = AtOpen(filter, asOf);
             var sample = await logs.Aggregate(new AggregateOptions
                 {
                     Hint = new BsonDocument("$natural", -1), MaxTime = TimeLimit, AllowDiskUse = false
                 })
                 .Limit(range.To.HasValue || simple ? DatedPreviewLimit : PreviewCandidates)
-                .Match(filter).Limit(simple ? take : PreviewCandidates)
+                .Match(previewFilter).Limit(simple ? take : PreviewCandidates)
                 .AppendStage<BsonDocument>(PreviewPositions())
                 .AppendStage<BsonDocument>(new BsonDocument("$project", new BsonDocument
                 {
@@ -277,7 +279,7 @@ internal static partial class ApiLogQueries
                 var keys = recent.Take(recent.Count / size * size)
                     .Select(row => Position.From(row[1], row[0])).ToArray();
                 var ids = new BsonArray(keys.Take(size).Select(k => k.Id));
-                var rows = await ReadRowsAsync(logs, filter, ids, started, ct);
+                var rows = await ReadRowsAsync(logs, previewFilter, ids, started, ct);
                 if (rows.Count == size && keys.Select(k => k.Id).Distinct().Count() == keys.Length)
                 {
                     ValidateRows(rows, keys.AsSpan(0, size));
@@ -285,7 +287,7 @@ internal static partial class ApiLogQueries
                     // 即使只给出一侧日期，确实取得完整窗口才可选逆写入优化。
                     var floor = simple && sample["n"].ToInt32() == take ? sample["floor"] as BsonDateTime : null;
                     cache.Add(new Block(address, 0, null, keys,
-                        keys.Sum(k => k.Bytes), new QueryLifetime(clock ?? TimeProvider.System)) { Floor = floor });
+                        keys.Sum(k => k.Bytes), new QueryLifetime(clock ?? TimeProvider.System)) { Floor = floor, AsOf = asOf });
                     return new(rows, null, address.Key, HistoryKey: address.Key, PreviewHasMore: keys.Length > size);
                 }
             }

@@ -557,7 +557,11 @@ public class ApiLogQueriesTests
         if (filtered) filter &= f.Eq(x => x.Method, "GET");
         static DateTime? At(int? minutes) => minutes.HasValue ? DateTime.UnixEpoch.AddMinutes(minutes.Value) : null;
         var range = new ApiLogQueries.TimeRange(At(startMinutes), At(endMinutes));
-        var expected = range.Apply(filter).Render(renderer);
+        var clock = new HistorySource(0) { Now = DateTimeOffset.UnixEpoch.AddDays(10) };
+        var captured = clock.Now.UtcDateTime;
+        var expected = ApiLogQueries.AtOpen(range.Apply(filter), range.To.HasValue ? null : captured).Render(renderer);
+        if (!range.To.HasValue)
+            Assert.Equal(new BsonDateTime(captured), expected["StartedAt"]["$not"]["$gt"]);
         var ids = new BsonArray { "new", "old" };
         var exact = changed ? new BsonArray { "late", "new" } : ids;
         var calls = 0;
@@ -595,11 +599,13 @@ public class ApiLogQueriesTests
             .Returns((FilterDefinition<ApiRequestLog> query, FindOptions<ApiRequestLog, ApiRequestLog> options, CancellationToken _) =>
             {
                 var selected = ++reads == 1 ? ids : exact;
+                Assert.Equal(expected["StartedAt"], query.Render(renderer)["StartedAt"]);
                 Assert.Equal(selected, query.Render(renderer)["_id"]["$in"]);
                 Assert.Equal(ApiLogQueries.ListProjection(), options.Projection.Render(renderer).Document);
                 return Task.FromResult(Cursor(selected.Select((id, i) => new ApiRequestLog { Id = id.AsString, StartedAt = DateTime.UnixEpoch.AddMilliseconds(-i) }).ToArray()));
             });
-        var first = await ApiLogQueries.FirstPageAsync(logs.Object, filter, range, false, 2, "viewer", default);
+        var first = await ApiLogQueries.FirstPageAsync(logs.Object, filter, range, false, 2, "viewer", default, clock);
+        clock.Now = clock.Now.AddMinutes(1);
         Assert.Null(first.Total);
         Assert.NotNull(first.PreviewKey);
         Assert.Equal(1, calls);
@@ -614,6 +620,9 @@ public class ApiLogQueriesTests
         var retry = await ApiLogQueries.TotalAsync(logs.Object, filter, range, false, 2, first.PreviewKey, "viewer", default);
         Assert.Equal(total.HistoryKey, retry.HistoryKey);
         Assert.Equal(total.Total, retry.Total);
+        clock.Now = clock.Now.AddMinutes(1);
+        var again = await ApiLogQueries.ContinueAsync(logs.Object, filter, range, false, 1, 2, "viewer", total.HistoryKey!, default);
+        Assert.Equal(exact.Select(x => x.AsString), again.Items.Select(x => x.Id));
         Assert.Equal(2, calls);
     }
 

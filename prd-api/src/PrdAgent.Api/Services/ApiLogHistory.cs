@@ -18,6 +18,7 @@ internal static partial class ApiLogQueries
     private sealed record Block(Address Address, long Start, long? Total, IReadOnlyList<Position> Keys, long Bytes, QueryLifetime Lifetime)
     {
         // Total 为空时是只读预览。仅在同库 ScanAsync 临界区发布/读取最终地址，重试不再统计。
+        public DateTime? AsOf { get; init; }
         public BsonDateTime? Oldest { get; init; }
         public BsonDateTime? Floor { get; init; }
         public Address? Completed { get; set; }
@@ -106,6 +107,13 @@ internal static partial class ApiLogQueries
         return (Convert.ToHexString(SHA256.HashData(fields.ToBson())), broad);
     }
 
+    // 未指定结束时间时，翻页和总数都以打开查询的时刻为准。否定大于保留缺少开始时间的旧日志。
+    internal static FilterDefinition<ApiRequestLog> AtOpen(FilterDefinition<ApiRequestLog> filter, DateTime? asOf)
+    {
+        var f = Builders<ApiRequestLog>.Filter;
+        return asOf is DateTime until ? filter & f.Not(f.Gt(x => x.StartedAt, until)) : filter;
+    }
+
     // 上一批多取一条，用它作为下一批的包含端点。并列时间按 ID 降序，空时间排在最后。
     internal static BsonDocument FromBoundary(BsonValue id, long? time)
     {
@@ -157,6 +165,8 @@ internal static partial class ApiLogQueries
                 match &= FromBoundary(boundary.Id, boundary.Time);
             }
 
+            var asOf = prior?.AsOf ?? preview?.AsOf;
+            match = AtOpen(match, asOf);
             var take = WindowSize(size) + 1;
             var hint = (broad || preview?.Floor != null) && prior == null && !targeted ? new BsonDocument("$natural", -1) : null;
             var ranked = preview?.Floor is { } floor && hint != null
@@ -170,6 +180,7 @@ internal static partial class ApiLogQueries
             var next = new Block(address, offset, prior?.Total ?? count, keys, bytes,
                 prior?.Lifetime ?? preview?.Lifetime ?? new QueryLifetime(clock ?? TimeProvider.System))
             {
+                AsOf = asOf,
                 Oldest = ranked?.GetValue("oldest", BsonNull.Value) as BsonDateTime
             };
             if (next.Total > size || preview != null) cache.Add(next);
@@ -190,7 +201,7 @@ internal static partial class ApiLogQueries
         if (sameOrder)
             return new([], block.Total, HistoryKey: key);
 
-        var rows = await ReadRowsAsync(logs, filter, ids, started, ct);
+        var rows = await ReadRowsAsync(logs, AtOpen(filter, block.AsOf), ids, started, ct);
         ValidateRows(rows, selected);
         return new(rows, block.Total, ReplacePage: previewKey != null, HistoryKey: key,
             PreviewHasMore: block.Total == null && offset + size < block.End);
