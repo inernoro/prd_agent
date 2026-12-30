@@ -150,19 +150,23 @@ it('renders rows before the count, then reconciles insertion order with the exac
   expect(host.textContent).toContain('GET /recent');
   expect(host.textContent).toContain('最近写入');
   expect(host.textContent).not.toContain('共 0 条');
-  expect(button('下一页').disabled).toBe(false);
+  expect(button('下一页').disabled).toBe(true);
+  await act(async () => button('下一页').click());
+  expect(requests.list.mock.calls.some(([p]) => p?.page === 2)).toBe(false);
   await act(async () => finish({ success: true, data: { total: 1039350, items: [row('/first')], replacePage: true } }));
   expect(host.textContent).toContain('共 1039350 条 · 第 1/34645 页');
+  expect(button('下一页').disabled).toBe(false);
   expect(host.textContent).toContain('GET /first');
   expect(host.textContent).not.toContain('/recent');
 });
 
-it('cancels a stale count on navigation and does not let it replace the next page', async () => {
+it('allows paging during count for an already ranked page and ignores the stale total', async () => {
   let finish!: (value: unknown) => void;
   requests.list.mockImplementation(async p => {
     if (p?.status === 'running') return { success: true, data: { items: [] } };
     if (p?.phase === 'total') return new Promise(resolve => { finish = resolve; });
-    return p?.page === 2 ? { success: true, data: { items: [row('/page2')], total: 42 } } : preview;
+    if (p?.page === 2) return { success: true, data: { items: [row('/page2')], total: 42 } };
+    return { success: true, data: { items: [row('/ranked')], total: null, hasMore: true } };
   });
   await act(async () => root.render(<SystemLogsTab />));
   const count = requests.list.mock.calls.find(([p]) => p?.phase === 'total')!;
@@ -171,6 +175,49 @@ it('cancels a stale count on navigation and does not let it replace the next pag
   await act(async () => finish({ success: true, data: { total: 0, items: [], replacePage: true } }));
   expect(host.textContent).toContain('共 42 条 · 第 2/2 页');
   expect(host.textContent).toContain('GET /page2');
+});
+
+it('keeps the displayed page on failed navigation or refresh, but clears it for different filters', async () => {
+  let first = true;
+  requests.list.mockImplementation(async p => {
+    if (p?.status === 'running') return { success: true, data: { items: [] } };
+    if (!first) return { success: false, error: { message: '日志查询超时' } };
+    first = false;
+    return { success: true, data: { items: [row('/saved')], total: 42 } };
+  });
+  await act(async () => root.render(<SystemLogsTab />));
+  for (const action of ['下一页', '应用过滤']) {
+    await act(async () => button(action).click());
+    expect(host.textContent).toContain('日志查询超时');
+    expect(host.textContent).toContain('GET /saved');
+    expect(host.textContent).toContain('共 42 条 · 第 1/2 页');
+    expect(button('下一页').disabled).toBe(false);
+  }
+  const path = host.querySelector<HTMLInputElement>('input[placeholder="path"]')!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(path, '/changed');
+    path.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  expect(host.textContent).not.toContain('GET /saved');
+  expect(host.textContent).not.toContain('共 42 条');
+});
+
+it('can retry reconciliation after a failed reload interrupts the preview count', async () => {
+  let first = true;
+  requests.list.mockImplementation(async p => {
+    if (p?.status === 'running') return { success: true, data: { items: [] } };
+    if (p?.phase === 'total') return first ? new Promise(() => {}) : { success: true, data: { total: 42, items: [] } };
+    if (!first) throw new Error('timeout');
+    return preview;
+  });
+  await act(async () => root.render(<SystemLogsTab />));
+  first = false;
+  await act(async () => button('应用过滤').click());
+  expect(host.textContent).toContain('GET /recent');
+  expect(button('下一页').disabled).toBe(true);
+  await act(async () => button('重试统计').click());
+  expect(host.textContent).toContain('共 42 条 · 第 1/2 页');
+  expect(button('下一页').disabled).toBe(false);
 });
 
 it('drops the old preview key on filter changes and stops both old and current counts', async () => {
@@ -209,6 +256,7 @@ it('preserves the list on a count error and retries only the count', async () =>
   await act(async () => root.render(<SystemLogsTab />));
   expect(host.textContent).toContain('GET /recent');
   expect(host.textContent).not.toContain('database detail');
+  expect(button('下一页').disabled).toBe(true);
   requests.list.mockClear();
   await act(async () => button('重试统计').click());
   expect(requests.list).toHaveBeenCalledTimes(1);

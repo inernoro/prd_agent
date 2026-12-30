@@ -172,7 +172,8 @@ export default function SystemLogsTab() {
   const [relatedLlmLoading, setRelatedLlmLoading] = useState(false);
 
   const totalPages = total == null ? null : Math.max(1, Math.ceil(total / pageSize));
-  const canNext = totalPages == null ? hasMore : page < totalPages;
+  // 最近写入的候选可能与按请求时间排序的第一页不同，核对后才能按偏移翻页。
+  const canNext = totalPages == null ? hasMore && !countQuery?.params.previewKey : page < totalPages;
 
   // 加载进行中任务（独立请求，用于自动刷新）
   const loadRunning = useCallback(async () => {
@@ -237,25 +238,26 @@ export default function SystemLogsTab() {
   }, [qUserId, qPath, qRequestId, qStatusCode, qClientType, qMethod, qAppName, qDirection, qStatus, qFrom, qTo, excludeNoise]);
 
   // 加载非进行中任务（分页）
-  const load = useCallback(async (opts?: { resetPage?: boolean }) => {
-    if (opts?.resetPage && page !== 1) { setPage(1); return; }
+  const load = useCallback(async (targetPage = 1) => {
     listRequest.current?.abort();
     const controller = new AbortController();
     listRequest.current = controller;
     setLoading(true);
-    setCountQuery(null);
-    setTotal(null);
-    setHasMore(false);
-    setItems([]);
     setQueryError('');
+    const fail = (message: string) => {
+      if (controller.signal.aborted) return;
+      setQueryError(message);
+      // 同条件刷新或翻页打断了上次统计。保留原页，重试须使用仍有效的取消信号。
+      setCountQuery((previous) => previous && { ...previous, signal: controller.signal, failed: true });
+    };
     try {
       const statusCodeValue = qStatusCode.trim() ? Number(qStatusCode) : undefined;
       const statusCode = Number.isFinite(statusCodeValue ?? NaN) ? statusCodeValue : undefined;
       // 如果用户筛选了 running，则下栏不显示
       const effectiveStatus = qStatus === 'running' ? '__none__' : (qStatus || undefined);
       const params: ApiLogsListParams = {
-        phase: page === 1 && qStatus !== 'running' ? 'page' : undefined,
-        page: opts?.resetPage ? 1 : page,
+        phase: targetPage === 1 && qStatus !== 'running' ? 'page' : undefined,
+        page: targetPage,
         pageSize,
         userId: qUserId || undefined,
         path: qPath || undefined,
@@ -274,28 +276,27 @@ export default function SystemLogsTab() {
       const res = await getApiLogs(params, controller.signal);
       if (controller.signal.aborted) return;
       if (res.success) {
+        setPage(targetPage);
         setItems(res.data.items);
         setTotal(res.data.total ?? null);
         setHasMore(res.data.hasMore === true);
-        if (params.phase === 'page' && res.data.total == null) {
-          setCountQuery({
-            params: { ...params, phase: 'total', previewKey: res.data.previewKey },
-            signal: controller.signal, failed: false,
-          });
-        }
+        setCountQuery(params.phase === 'page' && res.data.total == null ? {
+          params: { ...params, phase: 'total', previewKey: res.data.previewKey },
+          signal: controller.signal, failed: false,
+        } : null);
         setQueryError('');
       } else {
-        setQueryError(res.error?.message || '日志暂时无法读取，请缩小日期范围后重试。');
+        fail(res.error?.message || '日志暂时无法读取，请缩小日期范围后重试。');
       }
     } catch {
-      if (!controller.signal.aborted) setQueryError('日志暂时无法读取，请稍后重试。');
+      fail('日志暂时无法读取，请稍后重试。');
     } finally {
       if (!controller.signal.aborted) {
         setLoading(false);
         setMetaState((state) => state === 'waiting' ? 'loading' : state);
       }
     }
-  }, [page, pageSize, qUserId, qPath, qRequestId, qStatusCode, qClientType, qMethod, qAppName, qDirection, qStatus, qFrom, qTo, excludeNoise]);
+  }, [pageSize, qUserId, qPath, qRequestId, qStatusCode, qClientType, qMethod, qAppName, qDirection, qStatus, qFrom, qTo, excludeNoise]);
 
   const loadDetail = async (id: string) => {
     setSelectedId(id);
@@ -363,15 +364,16 @@ export default function SystemLogsTab() {
     return () => controller.abort();
   }, [metaState]);
 
-  const listFilterKey = JSON.stringify([pageSize, qUserId, qPath, qRequestId, qStatusCode, qClientType, qMethod, qAppName, qDirection, qStatus, qFrom, qTo, excludeNoise]);
-  const previousListFilter = useRef(listFilterKey);
+  // 只有筛选变化才清空旧结果，翻页和刷新均等成功后再一并更新页码与记录。
   useEffect(() => {
-    const filterChanged = previousListFilter.current !== listFilterKey;
-    previousListFilter.current = listFilterKey;
-    if (filterChanged && page !== 1) { setPage(1); return; }
+    setPage(1);
+    setItems([]);
+    setTotal(null);
+    setHasMore(false);
+    setCountQuery(null);
     void load();
     return () => { listRequest.current?.abort(); listRequest.current = null; };
-  }, [load, listFilterKey, page]);
+  }, [load]);
 
   useEffect(() => {
     void loadRunning();
@@ -398,7 +400,7 @@ export default function SystemLogsTab() {
     color: 'var(--text-primary)',
   };
 
-  const counting = countQuery && (
+  const counting = !loading && countQuery && (
     <span role="status" className="inline-flex items-center gap-1">
       {countQuery.params.previewKey && '最近写入 · '}
       {countQuery.failed ? (
@@ -417,8 +419,8 @@ export default function SystemLogsTab() {
           <span className="ml-auto text-xs tabular-nums text-token-secondary">
             {totalPages == null ? counting : `${page} / ${totalPages} 页`}
           </span>
-          <Button variant="ghost" size="sm" aria-label="上一页" disabled={loading || page <= 1} onClick={() => setPage(page - 1)}><ChevronRight size={16} className="rotate-180" /></Button>
-          <Button variant="ghost" size="sm" aria-label="下一页" disabled={loading || !canNext} onClick={() => setPage(page + 1)}><ChevronRight size={16} /></Button>
+          <Button variant="ghost" size="sm" aria-label="上一页" disabled={loading || page <= 1} onClick={() => void load(page - 1)}><ChevronRight size={16} className="rotate-180" /></Button>
+          <Button variant="ghost" size="sm" aria-label="下一页" disabled={loading || !canNext} onClick={() => void load(page + 1)}><ChevronRight size={16} /></Button>
         </div>
       )}
       <LogArchivePanel />
@@ -600,7 +602,7 @@ export default function SystemLogsTab() {
             </label>
           </div>
           <div className="flex items-center gap-2">
-            <Button variant="secondary" size="sm" onClick={() => { void load({ resetPage: true }); setFiltersOpen(false); }} disabled={loading}>
+            <Button variant="secondary" size="sm" onClick={() => { void load(); setFiltersOpen(false); }} disabled={loading}>
               <Filter size={16} />
               应用过滤
             </Button>
@@ -626,10 +628,10 @@ export default function SystemLogsTab() {
               清空
             </Button>
             {!isMobile && <>
-            <Button variant="secondary" size="sm" onClick={() => setPage((p) => Math.max(1, p - 1))} disabled={loading || page <= 1}>
+            <Button variant="secondary" size="sm" onClick={() => void load(page - 1)} disabled={loading || page <= 1}>
               上一页
             </Button>
-            <Button variant="secondary" size="sm" onClick={() => setPage((p) => p + 1)} disabled={loading || !canNext}>
+            <Button variant="secondary" size="sm" onClick={() => void load(page + 1)} disabled={loading || !canNext}>
               下一页
             </Button>
             </>}
