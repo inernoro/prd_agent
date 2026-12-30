@@ -24,7 +24,7 @@ import { useSearchParams } from 'react-router-dom';
 import { Plus, RefreshCw, Rocket } from 'lucide-react';
 import { AppShell, Crumb, PaletteHint, TopBar, Workspace, useCanManageConsole } from '@/components/layout/AppShell';
 import { TopBarProjectSwitcher } from '@/components/layout/TopBarProjectSwitcher';
-import { readGlobalProjectScope, useGlobalProjectScope } from '@/lib/globalProjectScope';
+import { resolveScopedProjectId, useGlobalProjectScope } from '@/lib/globalProjectScope';
 import { ReleaseAllProjectsView } from '@/pages/release-center/ReleaseAllProjectsView';
 import { Button } from '@/components/ui/button';
 import { ApiError, apiRequest } from '@/lib/api';
@@ -37,7 +37,6 @@ import {
   normalizeProductionOrigin,
   rememberReleaseCenterProject,
   resolveReleaseProject,
-  resolveInitialReleaseProject,
 } from '@/lib/releaseCenter';
 import type { ReleaseCenterSection } from '@/lib/releaseCenter';
 import {
@@ -98,8 +97,8 @@ import { isReleaseTerminal } from '@/pages/release-center/types';
 
 type LoadState =
   | { status: 'loading' }
-  | { status: 'error'; message: string }
-  | { status: 'ok'; center: CenterResponse; hosts: RemoteHostOption[] };
+  | { status: 'error'; message: string; projectId?: string }
+  | { status: 'ok'; projectId: string; center: CenterResponse; hosts: RemoteHostOption[] };
 
 /**
  * 分区。第一屏横着比所有环境，下面接全部环境的最近发布和自动发布（一套系统常要发给
@@ -112,20 +111,18 @@ export function ReleaseCenterPage(): JSX.Element {
   const [searchParams, setSearchParams] = useSearchParams();
   const globalProjectScope = useGlobalProjectScope();
   const urlProjectParam = searchParams.get('project');
-  const initialProject = urlProjectParam !== null
-    ? initialReleaseCenterProject(
-        searchParams,
-        typeof window === 'undefined' ? undefined : window.localStorage,
-      )
-    : readGlobalProjectScope();
-  const [projectId, setProjectId] = useState(initialProject);
+  // 保留链接或全局选择的原始项目。失效 ID 仍有明确指向，不能变成「全部项目」。
+  const requestedProject = urlProjectParam?.trim() ? initialReleaseCenterProject(searchParams) : urlProjectParam;
+  const projectId = resolveScopedProjectId(requestedProject, globalProjectScope);
   const [projects, setProjects] = useState<ProjectLite[]>([]);
   const [projectsLoaded, setProjectsLoaded] = useState(false);
   const [projectListAttempt, setProjectListAttempt] = useState(0);
   const allProjectsMode = projectsLoaded && !projectId && projects.length > 0;
   const projectAvailable = projectsLoaded && Boolean(resolveReleaseProject(projectId, projects));
-  const [state, setState] = useState<LoadState>({ status: 'loading' });
-  const loadedScope = useRef(projectId);
+  const [result, setState] = useState<LoadState>({ status: 'loading' });
+  // 切换后的首帧也必须使用新项目的加载状态，不能用上一项目的结果判断空态。
+  const state: LoadState = result.status !== 'loading' && result.projectId !== undefined && result.projectId !== projectId
+    ? { status: 'loading' } : result;
   const [refreshing, setRefreshing] = useState(false);
   const [sectionRefresh, setSectionRefresh] = useState(0);
   const [refreshError, setRefreshError] = useState('');
@@ -154,7 +151,7 @@ export function ReleaseCenterPage(): JSX.Element {
   const [historyFilter, setHistoryFilter] = useState<TimelineFilter>('all');
   const [toast, setToast] = useState('');
 
-  const [draft, setDraft] = useState<SiteDraft>(() => emptySiteDraft(initialProject));
+  const [draft, setDraft] = useState<SiteDraft>(() => emptySiteDraft(projectId));
   const [wizardStep, setWizardStep] = useState<WizardStep>('server');
   const [wizardOpen, setWizardOpen] = useState(false);
   const [savingSite, setSavingSite] = useState(false);
@@ -201,7 +198,7 @@ export function ReleaseCenterPage(): JSX.Element {
     const controller = new AbortController();
     request.current = controller;
     // silent：后台轮询用——不闪 loading 骨架，数据到了原地替换（变化可感知但不清屏）。
-    if (!opts?.silent) setState(previous => previous.status === 'ok' && loadedScope.current === projectId ? previous : { status: 'loading' });
+    if (!opts?.silent) setState(previous => previous.status === 'ok' && previous.projectId === projectId ? previous : { status: 'loading' });
     if (!opts?.silent) setSectionRefresh(value => value + 1);
     if (!opts?.silent) setRefreshError('');
     // 后台轮询不能禁用手动刷新；用户可以取消卡住的静默请求。
@@ -212,15 +209,14 @@ export function ReleaseCenterPage(): JSX.Element {
         apiRequest<TargetsResponse>(`/api/releases/targets?project=${encodeURIComponent(projectId)}`, {signal:controller.signal}),
       ]);
       if (controller.signal.aborted) return;
-      loadedScope.current = projectId;
-      setState({ status: 'ok', center, hosts: targets.remoteHosts || [] });
+      setState({ status: 'ok', projectId, center, hosts: targets.remoteHosts || [] });
       setArchivedTargets(targets.archivedTargets || []);
     } catch (err) {
       if (controller.signal.aborted) return;
       if (!opts?.silent) {
         const message = err instanceof ApiError ? err.message : String(err);
         setRefreshError(message);
-        setState(previous => previous.status === 'ok' && loadedScope.current === projectId ? previous : {status:'error',message});
+        setState(previous => previous.status === 'ok' && previous.projectId === projectId ? previous : { status: 'error', projectId, message });
       }
     } finally {
       if (request.current === controller) { request.current = null; setRefreshing(false); }
@@ -247,15 +243,13 @@ export function ReleaseCenterPage(): JSX.Element {
     rememberReleaseCenterProject(projectId, typeof window === 'undefined' ? undefined : window.localStorage);
   }, [projectId, projectAvailable]);
 
-  // 响应从其他模块或顶栏同步的全局项目切换（仅当 URL 未强指定其他项目时跟随）。
+  const previousProject = useRef(projectId);
   useEffect(() => {
-    if (urlProjectParam !== null) return;
-    if (globalProjectScope !== projectId) {
-      setProjectId(globalProjectScope);
-      setSelectedTargetId('');
-      setDraft((current) => ({ ...current, projectId: globalProjectScope }));
-    }
-  }, [globalProjectScope, urlProjectParam, projectId]);
+    if (previousProject.current === projectId) return;
+    previousProject.current = projectId;
+    setSelectedTargetId('');
+    setDraft((current) => ({ ...current, projectId }));
+  }, [projectId]);
 
   // 当前分区回写 URL，「我在看这一屏」就能整条链接发给别人（设计稿 Interactions）。
   // replace 而不是 push：切分区不是导航，不该在浏览器后退键上堆五层历史。
@@ -277,21 +271,7 @@ export function ReleaseCenterPage(): JSX.Element {
     apiRequest<{ projects?: ProjectLite[] }>('/api/projects')
       .then((res) => {
         if (cancelled) return;
-        const list = res.projects ?? [];
-        setProjects(list);
-        const explicitUrl = searchParams.get('project')?.trim();
-        let resolved = '';
-        if (explicitUrl) {
-          resolved = resolveInitialReleaseProject(searchParams, window.localStorage, list);
-        } else {
-          const globalPinned = readGlobalProjectScope();
-          resolved = globalPinned ? resolveReleaseProject(globalPinned, list) : '';
-        }
-        if (resolved !== projectId) {
-          setProjectId(resolved);
-          setSelectedTargetId('');
-          setDraft((current) => ({ ...current, projectId: resolved }));
-        }
+        setProjects(res.projects ?? []);
       })
       .catch((error) => { if (!cancelled) { setProjects([]); setState({ status: 'error', message: error instanceof Error ? error.message : '项目列表读取失败' }); } })
       .finally(() => { if (!cancelled) setProjectsLoaded(true); });
@@ -334,7 +314,7 @@ export function ReleaseCenterPage(): JSX.Element {
     return () => controller.abort();
   }, [projectId, projectAvailable, section, sectionRefresh]);
 
-  const center = state.status === 'ok' ? state.center : undefined;
+  const center = projectAvailable && state.status === 'ok' ? state.center : undefined;
   const rows = useMemo(() => center?.rows ?? [], [center]);
   const runs = useMemo(() => center?.runs ?? [], [center]);
   const commitMeta = useMemo(() => center?.commitMeta ?? {}, [center]);
@@ -716,9 +696,6 @@ export function ReleaseCenterPage(): JSX.Element {
                       unavailableValue={projectsLoaded && Boolean(projectId) && !projectAvailable}
                       placeholderLabel="请选择当前实例中的项目"
                       onChange={(next) => {
-                        setProjectId(next);
-                        setSelectedTargetId('');
-                        setDraft((current) => ({ ...current, projectId: next }));
                         setSearchParams((current) => {
                           const updated = new URLSearchParams(current);
                           if (next) updated.set('project', next);
@@ -767,9 +744,6 @@ export function ReleaseCenterPage(): JSX.Element {
                 refreshToken={sectionRefresh}
                 onRetry={() => setSectionRefresh((value) => value + 1)}
                 onSelectProject={(nextId, nextSection) => {
-                  setProjectId(nextId);
-                  setSelectedTargetId('');
-                  setDraft((current) => ({ ...current, projectId: nextId }));
                   if (nextSection) setSection(nextSection);
                   setSearchParams((current) => {
                     const updated = new URLSearchParams(current);

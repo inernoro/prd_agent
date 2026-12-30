@@ -247,6 +247,8 @@ for (const f of [
   'src/pages/PlatformsPage.tsx',
   'src/pages/PlatformsPage.css',
   'src/components/a3/ProviderExtraDrawers.tsx',
+  'src/components/a3/MobileProvidersList.tsx',
+  'src/components/a3/mobile-shell.css',
   'src/components/a3/KeyFlow.tsx',
   'src/components/a3/kit.tsx',
   'src/components/a3/a3.css',
@@ -271,9 +273,13 @@ try {
     await p.locator('form button[type=submit]').click();
     await p.waitForURL(origin + '/quickstart');
 
+    const mobile = width === 390;
+    const providers = p.locator(mobile ? '[data-a3="provider-mobile-card"]' : '[data-a3="provider-row"]');
+    const firstProvider = providers.first();
+    const openDetail = () => firstProvider.locator(mobile ? '.lg-mcard-title' : '.a3-main').click();
     const ready = async () => {
       await p.goto(origin + '/platforms', { waitUntil: 'domcontentloaded' });
-      await p.locator('[data-a3="provider-row"]').first().waitFor();
+      await firstProvider.waitFor();
       await p.evaluate((t) => {
         document.documentElement.dataset.theme = t;
         localStorage.setItem('llmgw-theme', t);
@@ -295,6 +301,9 @@ try {
         return {
           firstRow: rect('[data-a3="provider-row"]'),
           tableWrap: rect('.a3-table-wrap'),
+          cardTitle: rect('[data-a3="provider-mobile-card"] .lg-mcard-head'),
+          cardMeta: rect('[data-a3="provider-mobile-card"] .lg-mcard-meta'),
+          cards: rect('[data-a3="providers-mobile-list"]'),
           drawer: rect('[data-a3="provider-drawer"]'),
           models: rect('.lg-collection-owned-table tbody tr'),
           extras: rect('.lg-provider-maintenance-actions'),
@@ -307,13 +316,17 @@ try {
     };
 
     const listGeometry = await measure('list');
-    const firstProvider = p.locator('[data-a3="provider-row"]').first();
-    check(listGeometry.firstRow.height <= 90, `${width}/${theme}/few suppliers use compact A3 rows`);
+    // 手机把操作另放在信息下方。实际显示的供应方信息区与桌面行共用 90px 上限。
+    const summaryHeight = mobile ? listGeometry.cardMeta.bottom - listGeometry.cardTitle.y : listGeometry.firstRow.height;
+    check(summaryHeight > 0 && summaryHeight <= 90, `${width}/${theme}/few suppliers use compact A3 rows`);
     check(await p.locator('.a3-head .a3-btn.is-primary').count() === 1, `${width}/${theme}/single primary button in page head`);
-    check(await firstProvider.locator('[data-a3="fingerprint"]').innerText() === 'sk-proj-…7Q2f', `${width}/${theme}/fingerprint visible in provider row`);
-    check(await firstProvider.locator('[data-a3="provider-test"]').count() === 1, `${width}/${theme}/row test button present`);
-    check(await firstProvider.locator('[data-a3="provider-replace"]').innerText() === '替换密钥', `${width}/${theme}/row replace key action present`);
-    check(listGeometry.extras.y > listGeometry.tableWrap.y, `${width}/${theme}/global maintenance follows provider data`);
+    const fingerprint = firstProvider.locator(mobile ? '.lg-mcard-meta .a3-mono' : '[data-a3="fingerprint"]');
+    check(await fingerprint.isVisible() && await fingerprint.innerText() === 'sk-proj-…7Q2f', `${width}/${theme}/fingerprint visible in provider row`);
+    const testKey = firstProvider.getByRole('button', { name: '测试', exact: true });
+    const replaceKey = firstProvider.getByRole('button', { name: '替换密钥', exact: true });
+    check(await testKey.count() === 1 && await testKey.isVisible(), `${width}/${theme}/row test button present`);
+    check(await replaceKey.isVisible() && await replaceKey.innerText() === '替换密钥', `${width}/${theme}/row replace key action present`);
+    check(listGeometry.extras.y > (mobile ? listGeometry.cards : listGeometry.tableWrap).y, `${width}/${theme}/global maintenance follows provider data`);
 
     if (width === 1440) {
       await p.setViewportSize({ width: 1024, height: 900 });
@@ -334,15 +347,15 @@ try {
     if (width === 390) {
       await p.setViewportSize({ width: 375, height: 844 });
       const narrowOverflow = await p.evaluate(() => document.documentElement.scrollWidth > innerWidth);
-      const wrapScrollable = await p.locator('.a3-table-wrap').evaluate((el) => el.scrollWidth >= el.clientWidth);
-      check(!narrowOverflow && wrapScrollable, `375/${theme}/provider table scrolls inside container without document overflow`);
-      await p.locator('.a3-table-wrap').evaluate((el) => { el.scrollLeft = el.scrollWidth; });
-      check(await firstProvider.locator('[data-a3="provider-replace"]').isVisible(), `375/${theme}/replace key action reachable on narrow screen`);
+      const cardsFit = await providers.evaluateAll(cards => cards.length > 0 && cards.every(el => el.clientWidth > 0 && el.scrollWidth <= el.clientWidth));
+      check(!narrowOverflow && cardsFit, `375/${theme}/provider cards fit without horizontal scrolling`);
+      await replaceKey.click({ trial: true });
+      check(await replaceKey.isVisible(), `375/${theme}/replace key action reachable on narrow screen`);
       await p.setViewportSize({ width, height: 844 });
     }
 
     // Open provider detail drawer -> key tab (default)
-    await firstProvider.locator('.a3-main').click();
+    await openDetail();
     const drawer = p.locator('[data-a3="provider-drawer"]');
     await drawer.waitFor();
     await measure('detail-key');
@@ -386,12 +399,12 @@ try {
     check(await p.locator('[data-a3="notice-key"]').getByRole('link', { name: '查看失败请求', exact: true }).isVisible(), `${width}/${theme}/failed logs link visible in anomaly notice`);
     check(await firstProvider.getByText('无法解密', { exact: true }).isVisible(), `${width}/${theme}/unreadable key tagged`);
     check(await firstProvider.getByText('待认领', { exact: true }).isVisible(), `${width}/${theme}/legacy MAP authority tagged`);
-    check(await p.locator('[data-a3="provider-row"]').nth(1).getByText('未配置', { exact: true }).isVisible(), `${width}/${theme}/missing key tagged`);
+    check(await providers.nth(1).getByText('未配置', { exact: true }).isVisible(), `${width}/${theme}/missing key tagged`);
 
     // Many models state
     mode = 'many';
     await ready();
-    await firstProvider.locator('.a3-main').click();
+    await openDetail();
     await drawer.waitFor();
     await drawer.locator('[data-tab="mdl"]').click();
     await drawer.locator('.lg-collection-owned-table').waitFor();
