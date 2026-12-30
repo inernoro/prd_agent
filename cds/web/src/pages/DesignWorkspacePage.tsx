@@ -2084,7 +2084,7 @@ export function DesignWorkspacePage() {
           onChange({ tab: value, compareFrom: '', from: '', run: '', panel: '', screen: value === 'delivery' ? screenParam ?? '' : scene?.id ?? '',
             ...(failedBase ? { version: String(failedBase) } : {}), ...deliveryQuery });
         }}>
-        {label}{count ? <small className="dw-tab-todo" data-negative={value === 'accept'} title={details}>{badge}</small> : null}
+        {label}{count ? <small className="dw-tab-todo" data-count={count} data-negative={value === 'accept'} title={details}>{badge}</small> : null}
       </button>;
     })}
   </nav>;
@@ -2108,7 +2108,7 @@ export function DesignWorkspacePage() {
     <span className="dw-select-shell dw-version-select-shell" data-disabled={comparing || undefined}
       title={comparing ? '对比时请在画布选择左右版本' : undefined}>
       <span className="dw-select-shell-display" aria-hidden="true">
-        <span className="dw-select-shell-text">{activeVersionLabel}</span>
+        <span className="dw-select-shell-text" data-version={`V${version.version}`}>{activeVersionLabel}</span>
         <span className="dw-select-shell-arrow" />
       </span>
       <select className="dw-version-select dw-select-shell-native" value={version.version} aria-label="稿件版本" disabled={comparing}
@@ -2179,7 +2179,11 @@ export function DesignWorkspacePage() {
     <div className="dw-draft-bar">
       <div className="dw-draft-heading">
         <h1 title={version.title}>{version.title}</h1>
-        <span className="dw-status" data-state={draftState}>{statusText}</span>
+        <span className="dw-status" data-state={draftState}>
+          {statusText?.startsWith(`V${version.version} `)
+            ? <><span className="dw-same-version">V{version.version} </span>{statusText.slice(statusText.indexOf(' ') + 1)}</>
+            : statusText}
+        </span>
       </div>
       {renderDraftActions(reminder)}
     </div>

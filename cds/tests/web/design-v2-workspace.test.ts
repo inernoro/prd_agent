@@ -2047,11 +2047,13 @@ describe('已发布的演示、评论和交付布局', () => {
       await applyFixtureStyles(page, css);
       const scroll = page.locator('.rt-scroll');
       await scroll.waitFor();
+      if (width === 375) await page.getByRole('button', { name: '更多记录工具' }).click();
       await page.locator('[data-home]').click();
       await expect.poll(() => scroll.evaluate(el => el.scrollTop)).toBeGreaterThan(50);
       expect(await scroll.evaluate(el => el.clientWidth >= el.scrollWidth)).toBe(true);
       expect(await scroll.innerText()).not.toContain(currentComment.body);
       if (width === 375) {
+        await page.getByRole('button', { name: '更多记录工具' }).click();
         await page.getByRole('button', { name: '时间导航' }).click();
         const map = page.getByRole('dialog', { name: '时间导航' });
         expect(await map.getByText('时间导航', { exact: true }).count()).toBe(1);
@@ -2060,11 +2062,12 @@ describe('已发布的演示、评论和交付布局', () => {
       }
       await page.locator('[data-next]').click();
       await expect.poll(() => scroll.evaluate(el => el.scrollTop)).toBeLessThan(50);
+      if (width === 375) await page.getByRole('button', { name: '更多记录工具' }).click();
       await page.locator('[data-home]').click();
       await page.locator('[data-graph]').click();
       const branches = page.locator('.rt-lanes[data-causal-branch] button');
       expect(await branches.count()).toBe(2);
-      expect(await branches.first().innerText()).toContain('第一项调整');
+      expect(await branches.first().evaluate(button => (button.closest('.rt-excerpt') ?? button).textContent)).toContain('第一项调整');
       await branches.last().click();
       expect(await page.locator('dialog h3').first().innerText()).toBe('第二项调整');
       expect(await page.locator('dialog').innerText()).toContain(currentFeedback.body);
@@ -2626,7 +2629,9 @@ describe('设计的导航与状态', () => {
         await page.setViewportSize({ width, height: 812 });
         const layout = await table.evaluate(el => {
           const [first, last] = [el.querySelector('td')!, el.querySelector('td:last-child')!].map(cell => cell.getBoundingClientRect());
-          return { fits: el.scrollWidth <= el.clientWidth + 1, stacked: last.top >= first.bottom,
+          const box = el.closest('.rt-body')!.getBoundingClientRect();
+          return { fits: el.scrollWidth <= el.clientWidth + 1 && last.right <= box.right + 1 && first.left >= box.left - 1,
+            stacked: last.top >= first.bottom,
             label: getComputedStyle(el.querySelector('td:last-child')!, '::before').content };
         });
         expect.soft(layout.fits, String(width)).toBe(true);
@@ -2649,9 +2654,10 @@ describe('设计的导航与状态', () => {
       await tools.waitFor();
       expect(await page.locator('.rt .rt-top').count()).toBe(0);
       expect(await page.getByRole('combobox', { name: '稿件版本' }).count()).toBe(1);
-      for (const width of [320, 375, 768, 853, 1024, 1280, 1440]) {
+      for (const width of [320, 375, 390, 430, 768, 853, 1024, 1280, 1440]) {
         await page.setViewportSize({ width, height: 800 });
-        if (width <= 375) expect.soft((await tools.boundingBox())?.height, String(width)).toBeLessThanOrEqual(44);
+        await expect.poll(() => tools.locator('[data-record-menu]').count()).toBe(width < 768 ? 1 : 0);
+        if (width < 768) expect.soft((await tools.boundingBox())?.height, String(width)).toBeLessThanOrEqual(44);
         const sizes = await tools.locator('button').evaluateAll(nodes => nodes.map(node => {
           const { top, bottom, height } = node.getBoundingClientRect();
           return { top, bottom, height };
@@ -2661,7 +2667,35 @@ describe('设计的导航与状态', () => {
           const edges = sizes.map(rect => rect[key]);
           expect.soft(Math.max(...edges) - Math.min(...edges), width + ' ' + key).toBeLessThanOrEqual(1);
         }
-        if (width <= 375) expect.soft(sizes.every(rect => rect.height >= 34)).toBe(true);
+        if (width < 768) {
+          expect.soft(sizes.every(rect => rect.height >= 34 && rect.height <= 36)).toBe(true);
+          const tabs = await page.locator('.rt-bar .dw-tab').evaluateAll(nodes => nodes.map(node => {
+            const rect = node.getBoundingClientRect();
+            const badge = node.querySelector('.dw-tab-todo');
+            return { center: rect.y + rect.height / 2,
+              clipped: badge && (badge.scrollWidth > badge.clientWidth + 1 || badge.getBoundingClientRect().right > rect.right + 1) };
+          }));
+          expect.soft(tabs.length).toBeGreaterThan(0);
+          for (const tab of tabs) {
+            expect.soft(Math.abs(tab.center - (sizes[0].top + sizes[0].bottom) / 2), String(width)).toBeLessThanOrEqual(1);
+            expect.soft(tab.clipped, String(width)).toBeFalsy();
+          }
+          const misses = await tools.locator('button').evaluateAll(nodes => nodes.filter(node => {
+            const r = node.getBoundingClientRect();
+            if (!r.width) return false;
+            const x = r.x + r.width / 2, y = r.y + r.height / 2;
+            return [-21, 0, 21].some(dx => [-21, 0, 21].some(dy => !node.contains(document.elementFromPoint(x + dx, y + dy))));
+          }).map(node => node.getAttribute('aria-label')));
+          expect.soft(misses, String(width)).toEqual([]);
+          const top = await page.locator('.rt-bar').evaluate(bar => {
+            const select = bar.querySelector('select.dw-version-select')!;
+            const hit = select.getBoundingClientRect();
+            const frame = select.closest('.dw-version-select-shell')!.getBoundingClientRect();
+            return { center: Math.abs(hit.y + hit.height / 2 - frame.y - frame.height / 2), height: hit.height };
+          });
+          expect.soft(top.height, String(width)).toBeGreaterThanOrEqual(44);
+          expect.soft(top.center, String(width)).toBeLessThanOrEqual(1);
+        }
         const result = await page.locator('.rt-bar').evaluate(head => {
           const bounds = head.getBoundingClientRect();
           const rects = [...head.querySelectorAll('button,select,summary')].map(el => el.getBoundingClientRect())
@@ -2678,16 +2712,22 @@ describe('设计的导航与状态', () => {
         expect.soft(result.obscured, String(width)).toBe(false);
         expect.soft(result.overlap, String(width)).toBe(false);
         expect.soft(result.overflow, String(width)).toBe(false);
-        expect.soft(result.height, String(width)).toBeLessThanOrEqual(width >= 1021 ? 48 : width >= 768 ? 92 : 162);
+        expect.soft(result.height, String(width)).toBeLessThanOrEqual(width >= 1021 ? 48 : width >= 768 ? 92 : 112);
       }
       await page.setViewportSize({ width: 375, height: 812 });
       await tools.locator('[data-all]').click();
       expect(await page.locator('.rt-scroll').getAttribute('data-view')).toBe('all');
       await tools.locator('[data-key]').click();
-      await tools.getByRole('button', { name: '按版本' }).click();
+      const menu = tools.getByRole('button', { name: '更多记录工具' });
+      await menu.click();
+      await page.keyboard.press('Escape');
+      await expect.poll(() => menu.evaluate(el => el === document.activeElement)).toBe(true);
+      await menu.click();
+      await page.getByRole('dialog', { name: '记录工具' }).getByRole('button', { name: '按版本' }).click();
       await page.waitForURL(url => url.searchParams.get('log') === 'versions');
       await page.getByRole('tablist', { name: '记录' }).getByRole('tab', { name: '关键决策' }).click();
-      await tools.getByRole('button', { name: '反馈和资料' }).click();
+      await menu.click();
+      await page.getByRole('dialog', { name: '记录工具' }).getByRole('button', { name: '反馈和资料' }).click();
       await page.waitForURL(url => url.searchParams.get('log') === 'delivery');
     });
   }, 30_000);
