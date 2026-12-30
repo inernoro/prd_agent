@@ -168,7 +168,7 @@ export function CodeReviewsPage(): JSX.Element {
       : selectedId ? selected ? <ReviewReportReader key={selected.id} task={selected} projectName={projectName(selected.projectId)} onBack={back} pending={pending} onAction={action => { void act(selected, action); }} />
         : listError ? <div className="cr-stack"><ErrorNotice message={listError} /><ReviewButton onClick={back}>返回审查列表</ReviewButton></div> : <CodeReviewsSkeleton detail />
       : <>
-        <header className="cr-page-header"><div><h1>代码审查</h1><p className="cr-subtitle">选择项目与分支开始审查，在这里跟进进度、查看问题和阅读报告。</p></div><div className="cr-page-actions">
+        <header className="cr-page-header cr-list-header"><div><h1>代码审查</h1><p className="cr-subtitle">选择项目与分支开始审查，在这里跟进进度、查看问题和阅读报告。</p></div><div className="cr-page-actions">
           <span className="cr-desktop"><ReviewButton onClick={() => navigateView('mcp')}><Plug />MCP 接入</ReviewButton></span>
           <ReviewButton onClick={() => navigateView('import')}>导入报告</ReviewButton>
           <ReviewButton tone="primary" onClick={() => navigateView('source')}><Plus />发起审查</ReviewButton>
