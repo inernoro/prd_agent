@@ -98,15 +98,13 @@ internal static partial class ApiLogQueries
 
     private static BsonDocument HistoryOrder() => new() { { "StartedAt", -1 }, { "_id", -1 } };
 
-    internal static BsonDocument RankIds(int take, bool withTime = false) => new("$group", new BsonDocument
+    internal static BsonDocument RankIds(int take) => new("$group", new BsonDocument
     {
         { "_id", BsonNull.Value }, { "total", new BsonDocument("$sum", 1) },
         { "ids", new BsonDocument("$topN", new BsonDocument
             {
                 { "n", take }, { "sortBy", HistoryOrder() },
-                { "output", withTime
-                    ? new BsonDocument { { "id", "$_id" }, { "time", "$StartedAt" } }
-                    : (BsonValue)"$_id" }
+                { "output", "$_id" }
             })
         }
     });
@@ -197,15 +195,14 @@ internal static partial class ApiLogQueries
 
     // 调用方在 ScanAsync 内执行，已缓存的分页不参与全量查询排队。
     private static async Task<BsonDocument?> RankAsync(
-        IMongoCollection<ApiRequestLog> logs, FilterDefinition<ApiRequestLog> filter, int take, bool withTime,
-        bool targeted, long started, CancellationToken ct, BsonDocument? hint = null) =>
+        IMongoCollection<ApiRequestLog> logs, FilterDefinition<ApiRequestLog> filter, int take,
+        bool targeted, long started, CancellationToken ct) =>
         await logs.Aggregate(new AggregateOptions
             {
-                Hint = hint,
                 MaxTime = HistoryStageLimit(Stopwatch.GetElapsedTime(started), targeted ? TimeLimit : RequestLimit),
                 AllowDiskUse = false
             })
-            .Match(filter).AppendStage<BsonDocument>(RankIds(take, withTime)).FirstOrDefaultAsync(ct);
+            .Match(filter).AppendStage<BsonDocument>(RankIds(take)).FirstOrDefaultAsync(ct);
 
     private static async Task<List<ApiRequestLog>> ReadRowsAsync(IMongoCollection<ApiRequestLog> logs,
         FilterDefinition<ApiRequestLog> filter, BsonArray ids, long started, CancellationToken ct)
@@ -230,14 +227,14 @@ internal static partial class ApiLogQueries
     {
         var started = Stopwatch.GetTimestamp();
         var filter = range.Apply(criteria);
-        if (!targeted && !range.To.HasValue)
+        if (!targeted)
         {
-            // 自然顺序只用于找最近写入的候选。先限量再过滤，不足一页不能据此判断没有历史。
+            // 结束时间可能早于最近一次写入。预览限制扫描量和候选量，不足一页时不能据此推断总数。
             var recent = await logs.Aggregate(new AggregateOptions
                 {
                     Hint = new BsonDocument("$natural", -1), MaxTime = TimeLimit, AllowDiskUse = false
                 })
-                .Limit(512).Match(filter)
+                .Limit(range.To.HasValue ? 131072 : 512).Match(filter).Limit(512)
                 .Project<BsonDocument>(new BsonDocument { { "_id", 1 }, { "StartedAt", 1 } })
                 .Sort(HistoryOrder()).Limit(size + 1).ToListAsync(ct);
             if (recent.Count > size)
@@ -248,7 +245,7 @@ internal static partial class ApiLogQueries
             }
         }
 
-        // 历史条件必须遍历匹配集才能排序，同次取得精确总数和后续页的定位键。
+        // 稀疏结果和定向条件直接取精确排序，游标结束才有总数。
         return await HistoryAsync(logs, filter, targeted, 1, size, viewer, null, null, started, ct, clock);
     }
 
@@ -300,7 +297,7 @@ internal static partial class ApiLogQueries
             // 前 2,000 条同时计数和保留页尾之前的 ID，避免先按小时计数再遍历一次历史。
             // 宽范围只有这一次聚合，使用排队后剩余的时间。定向查询保留 5 秒上限。
             var ranked = await ScanAsync(logs.Database, ct, () =>
-                RankAsync(logs, filter, (int)offset + size, false, targeted, started, ct));
+                RankAsync(logs, filter, (int)offset + size, targeted, started, ct));
             if (ranked == null) return ([], 0);
             ids = new BsonArray(ranked["ids"].AsBsonArray.Skip((int)offset));
             count = ranked["total"].ToInt64();
