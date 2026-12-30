@@ -1823,6 +1823,9 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
   const [statusFilter, setStatusFilter] = useState<BranchQuickStatusFilter>('all');
   const [gridFilterQuery, setGridFilterQuery] = useState('');
   const [batchSelectMode, setBatchSelectMode] = useState(false);
+  // 手机端默认收起列表二次过滤框，避免与顶栏分支搜索叠出双搜索框（M-07）；点击「过滤」展开且清空文字时不自动关闭。
+  const [mobileFilterOpen, setMobileFilterOpen] = useState(false);
+  const gridFilterInputRef = useRef<HTMLInputElement | null>(null);
   const [listDensity, setListDensity] = useState<BranchListDensity>(() => readBranchListDensity());
   const persistListDensity = useCallback((next: BranchListDensity) => {
     setListDensity(next);
@@ -5234,38 +5237,71 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
               <div className={masterRailOpen ? 'mb-4 flex min-h-8 flex-wrap items-center justify-between gap-1.5' : 'mb-4 flex h-8 items-center justify-between gap-2'} data-testid="branch-quick-filter-bar" data-keep-drawer-open>
                 <div className="flex min-w-0 flex-1 items-center gap-1.5">
                   {!masterRailOpen ? (
-                    <div className="relative flex h-8 min-w-0 max-w-[15.5rem] flex-1 items-center rounded-md border border-transparent bg-[hsl(var(--surface-sunken))] px-2.5 transition-colors focus-within:border-primary/50 focus-within:bg-[hsl(var(--surface-raised))] sm:max-w-[17.5rem]">
-                      <Search className="mr-2 h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden />
-                      <input
-                        type="search"
-                        value={gridFilterQuery}
-                        onChange={(event) => setGridFilterQuery(event.target.value)}
-                        onKeyDown={(event) => {
-                          if (event.key === 'Escape' && gridFilterQuery) {
-                            event.stopPropagation();
-                            setGridFilterQuery('');
-                          }
-                        }}
-                        placeholder="过滤名称 / 作者 / SHA / #PR"
-                        aria-label="即时过滤当前分支列表"
-                        className="h-full w-full min-w-0 bg-transparent text-xs font-medium text-foreground outline-none placeholder:font-normal placeholder:text-muted-foreground"
-                      />
-                      {gridFilterQuery ? (
+                    <>
+                      {!mobileFilterOpen && !gridFilterQuery ? (
                         <button
                           type="button"
-                          onClick={() => setGridFilterQuery('')}
-                          className="ml-1 inline-flex h-5 w-5 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-[hsl(var(--surface-sunken))] hover:text-foreground"
-                          title="清空过滤条件"
-                          aria-label="清空过滤条件"
+                          onClick={() => {
+                            setMobileFilterOpen(true);
+                            requestAnimationFrame(() => gridFilterInputRef.current?.focus());
+                          }}
+                          className="cds-touch-target inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md bg-[hsl(var(--surface-sunken))] px-2.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-[hsl(var(--accent))]/75 hover:text-foreground sm:hidden"
+                          aria-label="展开列表过滤"
+                          data-testid="mobile-branch-filter-toggle"
                         >
-                          <X className="h-3 w-3" />
+                          <Search className="h-3.5 w-3.5 shrink-0" aria-hidden />
+                          <span>过滤</span>
                         </button>
                       ) : null}
-                    </div>
+                      <div className={`${mobileFilterOpen || gridFilterQuery ? 'flex' : 'hidden sm:flex'} relative h-8 min-w-0 flex-1 items-center rounded-md border border-transparent bg-[hsl(var(--surface-sunken))] px-2.5 transition-colors focus-within:border-primary/50 focus-within:bg-[hsl(var(--surface-raised))] sm:max-w-[17.5rem]`}>
+                        <Search className="mr-2 h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden />
+                        <input
+                          ref={gridFilterInputRef}
+                          type="search"
+                          value={gridFilterQuery}
+                          onChange={(event) => setGridFilterQuery(event.target.value)}
+                          onKeyDown={(event) => {
+                            if (event.key === 'Escape') {
+                              if (gridFilterQuery) {
+                                event.stopPropagation();
+                                setGridFilterQuery('');
+                              } else if (mobileFilterOpen) {
+                                event.stopPropagation();
+                                setMobileFilterOpen(false);
+                              }
+                            }
+                          }}
+                          placeholder="过滤名称 / 作者 / SHA / #PR"
+                          aria-label="即时过滤当前分支列表"
+                          className="h-full w-full min-w-0 bg-transparent text-xs font-medium text-foreground outline-none placeholder:font-normal placeholder:text-muted-foreground"
+                        />
+                        {gridFilterQuery ? (
+                          <button
+                            type="button"
+                            onClick={() => setGridFilterQuery('')}
+                            className="cds-touch-target ml-1 inline-flex h-5 w-5 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-[hsl(var(--surface-sunken))] hover:text-foreground"
+                            title="清空过滤条件"
+                            aria-label="清空过滤条件"
+                          >
+                            <X className="h-3 w-3" />
+                          </button>
+                        ) : mobileFilterOpen ? (
+                          <button
+                            type="button"
+                            onClick={() => setMobileFilterOpen(false)}
+                            className="cds-touch-target ml-1 inline-flex h-5 w-5 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-[hsl(var(--surface-sunken))] hover:text-foreground sm:hidden"
+                            title="收起过滤框"
+                            aria-label="收起过滤框"
+                          >
+                            <X className="h-3 w-3" />
+                          </button>
+                        ) : null}
+                      </div>
+                    </>
                   ) : null}
 
                   <div
-                    className="inline-flex h-8 shrink-0 items-center gap-0.5 rounded-md border-0 bg-[hsl(var(--surface-sunken))] p-0.5 text-xs"
+                    className="hidden h-8 shrink-0 items-center gap-0.5 rounded-md border-0 bg-[hsl(var(--surface-sunken))] p-0.5 text-xs sm:inline-flex"
                     role="group"
                     aria-label="分支展示密度"
                     data-testid="branch-density-switcher"
@@ -5313,7 +5349,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
                           setBatchSelectMode(true);
                         }
                       }}
-                      className={`inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md border px-2.5 text-xs font-medium transition-colors ${
+                      className={`cds-touch-target inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md border px-2.5 text-xs font-medium transition-colors ${
                         batchSelectMode || selectedBranchIds.length > 0
                           ? 'border-primary/45 bg-primary/10 font-semibold text-primary'
                           : 'border-transparent bg-[hsl(var(--surface-sunken))] text-muted-foreground hover:bg-[hsl(var(--accent))]/75 hover:text-foreground'
