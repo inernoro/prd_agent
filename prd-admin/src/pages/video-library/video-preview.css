@@ -1,0 +1,59 @@
+.video-preview-frame {
+  height: min(67dvh, 590px, max(144px, calc(100dvh - 152px)));
+}
+
+/* 手机转横屏会越过 768px，短屏触控设备仍需保留关闭和返回的触区。 */
+@media (max-width: 767px), (pointer: coarse) and (max-height: 520px) {
+  /* 在安全区内居中。横屏两侧的刘海和圆角不能占用关闭、返回或播放器的触区。 */
+  [data-video-preview] {
+    --preview-left: env(safe-area-inset-left, 0px);
+    --preview-right: env(safe-area-inset-right, 0px);
+    left: calc(50% + (var(--preview-left) - var(--preview-right)) / 2);
+    top: calc(50% + (env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)) / 2);
+    max-width: calc(100vw - 24px - var(--preview-left) - var(--preview-right));
+    border: 0;
+    border-radius: 1rem;
+  }
+
+  /* 浮球保留定位尺寸，预览关闭后恢复。直接打开视频页也要生效。 */
+  body:has([data-video-preview]) > #cds-widget[data-cds-widget-root] {
+    display: block !important;
+    opacity: 0 !important;
+    visibility: hidden !important;
+    pointer-events: none !important;
+  }
+
+  [data-video-preview] > header {
+    flex: none;
+    height: 48px;
+    padding: 0 4px 0 16px;
+    border: 0;
+  }
+
+  [data-video-preview] > header button { width: 44px; height: 44px; }
+  [data-video-preview] > footer { padding-bottom: 8px; }
+  [data-video-preview] > footer a { min-height: 44px; font-weight: 500; }
+
+  /* 播放器按片幅决定高度。扣除上下留白、标题、作者入口和安全区，避免竖片需要滚动。 */
+  .video-preview-frame {
+    --frame-space: calc(100dvh - 24px - 48px - var(--owner-space, 0px) - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
+    height: auto;
+    margin-inline: auto;
+    max-width: calc(var(--frame-space) * 16 / 9);
+  }
+
+  .video-preview-frame[data-owner="true"] {
+    --owner-space: 52px;
+  }
+
+  .video-preview-frame[data-aspect="portrait"] {
+    /* 只限制高度。影片在内部等比居中，字幕和工具栏可使用画面两侧的空间。 */
+    max-width: 22rem;
+    height: min(var(--frame-space), calc((100vw - 24px - var(--preview-left) - var(--preview-right)) * 16 / 9), calc(22rem * 16 / 9));
+  }
+
+  .video-preview-frame[data-aspect="portrait"] [data-qc="browser-player"],
+  .video-preview-frame[data-aspect="portrait"] iframe {
+    height: 100%;
+  }
+}

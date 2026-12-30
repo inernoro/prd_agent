@@ -25,7 +25,7 @@
  *   });
  */
 import { useEffect, useRef } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { canGoBackInApp } from './useSmartBack';
 
 export interface HistoryBackedViewOptions {
@@ -41,6 +41,8 @@ export interface HistoryBackedViewOptions {
    * 省略时视为不可恢复。
    */
   onRestore?: (value: string) => boolean | void;
+  /** 允许前进至本视图刚写入的历史条目后，点关闭仍然真退一层。深链和刷新仍只清参数。 */
+  rememberPushedEntry?: boolean;
 }
 
 /** 一次 value/urlValue 变化应执行的动作（纯决策，供单测覆盖） */
@@ -87,13 +89,15 @@ export function resolveHistoryViewAction(s: HistoryViewSnapshot): HistoryViewAct
   return { kind: 'none' };
 }
 
-export function useHistoryBackedView({ param, value, onExit, onRestore }: HistoryBackedViewOptions) {
+export function useHistoryBackedView({ param, value, onExit, onRestore, rememberPushedEntry = false }: HistoryBackedViewOptions) {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const urlValue = searchParams.get(param);
 
   // 本会话内是否由本 hook push 过 param（区分「弹栈关闭」与「深链直达后 replace 清理」）
   const pushedRef = useRef(false);
+  const entryKey = useLocation().key;
+  const lastEntry = useRef<{ param: string; key: string } | null>(null);
   const prevValueRef = useRef<string | null>(null);
   const prevUrlRef = useRef<string | null>(null);
   const mountedRef = useRef(false);
@@ -127,6 +131,7 @@ export function useHistoryBackedView({ param, value, onExit, onRestore }: Histor
 
     switch (action.kind) {
       case 'push':
+        lastEntry.current = null;
         writeParams((p) => p.set(param, value as string), false);
         pushedRef.current = true;
         break;
@@ -144,6 +149,10 @@ export function useHistoryBackedView({ param, value, onExit, onRestore }: Histor
         break;
       case 'restore': {
         const ok = onRestoreRef.current ? onRestoreRef.current(urlValue as string) !== false : false;
+        if (rememberPushedEntry) {
+          // query 可能相同，只有当前实例亲自写过的那条记录才可以弹栈。
+          pushedRef.current = ok && lastEntry.current?.param === param && lastEntry.current.key === entryKey;
+        }
         if (!ok) {
           // 恢复失败：清 param 并回落列表态，避免「URL 说开着、界面是列表」的分裂
           writeParams((p) => p.delete(param), true);
@@ -152,7 +161,11 @@ export function useHistoryBackedView({ param, value, onExit, onRestore }: Histor
         break;
       }
       case 'none':
+        // 路由完成 push 后才会给出新 key。随后打开的子视图不能覆盖父视图的记录。
+        if (rememberPushedEntry && pushedRef.current && !lastEntry.current && value && value === urlValue) {
+          lastEntry.current = { param, key: entryKey };
+        }
         break;
     }
-  }, [value, urlValue, param, navigate, setSearchParams]);
+  }, [value, urlValue, param, navigate, setSearchParams, rememberPushedEntry, entryKey]);
 }

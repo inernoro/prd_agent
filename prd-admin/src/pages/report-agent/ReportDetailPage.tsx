@@ -6,6 +6,7 @@ import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import { ArrowLeft, GitCompare, CheckCircle2, AlertCircle, Clock } from 'lucide-react';
 import { GlassCard } from '@/components/design/GlassCard';
 import { Button } from '@/components/design/Button';
+import { Dialog } from '@/components/ui/Dialog';
 import { toast } from '@/lib/toast';
 import { getWeeklyReport, listComments, createComment, updateComment, deleteComment, reviewWeeklyReport, returnWeeklyReport, recordReportView, getReportViewsSummary, getTeamReportsView } from '@/services';
 import { useAuthStore } from '@/stores/authStore';
@@ -315,31 +316,24 @@ export default function ReportDetailPage(props: ReportDetailPageProps = {}) {
     // 高度约束只给 lg+：手机端三栏改上下堆叠靠页面自然滚动（定高会把堆叠内容压扁，同 team-activity 事故）
     <div className="lg:h-full min-h-0 flex flex-col gap-4">
       {/* Return Dialog */}
-      {showReturnDialog && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center" style={{ background: 'var(--modal-overlay)', backdropFilter: 'blur(4px)', WebkitBackdropFilter: 'blur(4px)' }}>
-          <GlassCard floating className="p-6 w-[440px]">
-            <div className="text-[16px] font-semibold mb-4" style={{ color: 'var(--text-primary)' }}>退回周报</div>
-            <textarea
-              className="w-full text-[13px] px-4 py-3 rounded-3xl resize-none"
-              style={{ background: 'var(--bg-secondary)', color: 'var(--text-primary)', border: '1px solid var(--border-primary)', minHeight: 100 }}
-              placeholder="请输入退回原因（必填）..."
-              value={returnReason}
-              onChange={(e) => setReturnReason(e.target.value)}
-              autoFocus
-            />
-            <div className="flex justify-end gap-2 mt-4">
-              <Button variant="ghost" size="sm" onClick={() => { setShowReturnDialog(false); setReturnReason(''); }}>取消</Button>
-              <Button variant="primary" size="sm" onClick={handleReturn} disabled={!returnReason.trim()}>确认退回</Button>
-            </div>
-          </GlassCard>
-        </div>
-      )}
+      <Dialog open={showReturnDialog} title="退回周报" maxWidth={440}
+        onOpenChange={(open) => { setShowReturnDialog(open); if (!open) setReturnReason(''); }}
+        content={<textarea
+          className="surface-inset w-full resize-none rounded-xl px-4 py-3 text-[13px] max-md:text-base"
+          style={{ minHeight: 100 }} aria-label="退回原因" placeholder="请输入退回原因（必填）..."
+          value={returnReason} onChange={(e) => setReturnReason(e.target.value)} autoFocus
+        />}
+        actions={<>
+          <Button variant="ghost" size="sm" onClick={() => { setShowReturnDialog(false); setReturnReason(''); }}>取消</Button>
+          <Button variant="primary" size="sm" onClick={handleReturn} disabled={!returnReason.trim()}>确认退回</Button>
+        </>}
+      />
 
       {/* Header */}
-      <GlassCard variant="subtle" className="px-5 py-4">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <Button variant="ghost" size="sm" onClick={props.onBack ?? goBack}>
+      <GlassCard variant="subtle" className="px-5 py-4 max-md:px-1! max-md:py-1!">
+        <div className="flex items-center justify-between max-md:flex-wrap max-md:gap-2">
+          <div className="flex min-w-0 items-center gap-3 max-md:gap-1 max-md:[overflow-wrap:anywhere]">
+            <Button variant="ghost" size="sm" aria-label="返回周报列表" onClick={props.onBack ?? goBack}>
               <ArrowLeft size={16} />
             </Button>
             <div>
@@ -379,7 +373,7 @@ export default function ReportDetailPage(props: ReportDetailPageProps = {}) {
               </div>
             </div>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 max-md:ml-auto max-md:flex-wrap max-md:empty:hidden">
             {/* 审阅/退回按钮权限守卫:
                 1. canReview 由后端授权(Leader/Deputy/ReportAgentViewAll)
                 2. 不能审自己的周报(防自审) */}
@@ -421,7 +415,7 @@ export default function ReportDetailPage(props: ReportDetailPageProps = {}) {
         )}
         <div className="flex-1 min-w-0 min-h-0 flex flex-col gap-4">
       {/* Tabs — 选中态仅靠 加粗 + Claude 橙下划线两层信号(去掉背景填充和评论数徽章,避免视觉冗余) */}
-      <div className="flex items-center gap-1 px-1" style={{ borderBottom: '1px solid var(--border-primary)' }}>
+      <div className="flex items-center gap-1 px-1 max-md:flex-wrap max-md:[&>button]:px-2" style={{ borderBottom: '1px solid var(--border-primary)' }}>
         {tabs.map((tab) => {
           const activeUnderline = isLight ? 'var(--accent-claude)' : 'rgba(59, 130, 246, 0.8)';
           return (
@@ -446,7 +440,7 @@ export default function ReportDetailPage(props: ReportDetailPageProps = {}) {
       {/* Content */}
       <div className="flex-1 min-h-0 overflow-auto">
         {activeTab === 'content' && (
-          <GlassCard variant="subtle" className="p-6">
+          <GlassCard variant="subtle" className="p-6 max-md:p-2!">
             {/* relative：划词评论层（下划线/角标/评论按钮）的定位坐标系 */}
             <div ref={contentRef} className="relative">
             {report.sections.map((section, idx) => {
