@@ -110,6 +110,24 @@ export class ReleaseGovernanceGit {
     return !diff.stdout.split('\0').some(file => file && touched.has(file));
   }
 
+  /** 用正式回执到最新主线的净差异判断欠发。只读取仓库，不切换工作树、不创建合并。 */
+  async mainAdvance(projectId: string, baseline: string) {
+    const root = this.root(projectId);
+    if (!root || !FULL_SHA.test(baseline) || this.defaultBranch(projectId) !== 'main') throw new Error('缺少主线或正式版本依据');
+    const read = async (args: string[]) => {
+      const result = await this.run(['-C', root, ...args], root, false,
+        { projectId, purpose: 'main-fetch', candidateSha: baseline });
+      if (result.exitCode !== 0) throw new Error('主线版本或差异未取齐');
+      return result.stdout;
+    };
+    await read(['fetch', '--no-tags', 'origin', '+refs/heads/main:refs/remotes/origin/main']);
+    const sha = (await read(['rev-parse', '--verify', 'refs/remotes/origin/main^{commit}'])).trim();
+    if (!FULL_SHA.test(sha) || !await this.includes(projectId, baseline, sha)) throw new Error('主线不包含当前正式版本');
+    const files = await read(['diff', '--name-only', '--no-renames', '-z', baseline, sha, '--']);
+    if (files && !files.endsWith('\0')) throw new Error('主线差异未完整返回');
+    return { sha, paths: files.split('\0').filter(Boolean), message: await read(['log', '-1', '--format=%B', sha]) };
+  }
+
   async includesPr(projectId: string, sourceSha: string, number: number, headSha: string): Promise<boolean> {
     const root = this.root(projectId);
     if (!root || !Number.isSafeInteger(number) || number < 1 || !FULL_SHA.test(sourceSha) || !FULL_SHA.test(headSha)) throw new Error('PR 版本依据不完整');
