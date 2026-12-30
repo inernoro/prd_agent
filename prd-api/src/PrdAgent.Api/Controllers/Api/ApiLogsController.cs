@@ -224,7 +224,7 @@ public class ApiLogsController : ControllerBase
             ? Ok(ApiResponse<object>.Ok(new { items, total, page, pageSize }))
             : Ok(ApiResponse<object>.Ok(new
             {
-                items, total, page, pageSize, hasMore = !total.HasValue || total > (long)page * pageSize,
+                items, total, page, pageSize, hasMore = total.HasValue ? total > (long)page * pageSize : history.PreviewHasMore,
                 history.PreviewKey, history.ReplacePage, history.HistoryKey
             }));
 
@@ -348,4 +348,3 @@ public class ApiLogsController : ControllerBase
         }));
     }
 }
-

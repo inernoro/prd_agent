@@ -12,6 +12,8 @@ internal static partial class ApiLogQueries
     internal static readonly TimeSpan TimeLimit = TimeSpan.FromSeconds(5);
     internal static readonly TimeSpan RequestLimit = TimeSpan.FromSeconds(10);
     private const int MaxRankedIds = 2000;
+    private const int DatedPreviewLimit = 131072;
+    private const int PreviewCandidates = 2048;
 
     // 按数据库对象隔离，同一进程内并发刷新共享一次读取。只缓存筛选值，不缓存用户名或正文。
     private static readonly ConditionalWeakTable<IMongoDatabase, TeamActivityQueryCache<BsonDocument>> Metadata = new();
@@ -221,7 +223,7 @@ internal static partial class ApiLogQueries
     }
 
     internal sealed record HistoryPage(List<ApiRequestLog> Items, long? Total, string? PreviewKey = null,
-        bool ReplacePage = false, string? HistoryKey = null);
+        bool ReplacePage = false, string? HistoryKey = null, bool PreviewHasMore = false);
 
     // 仅用于核对 ID 和次序。所有查询都重新应用原筛选条件，不从客户端接收待查 ID。
     private static string PageKey(BsonArray ids) =>
@@ -240,14 +242,24 @@ internal static partial class ApiLogQueries
                 {
                     Hint = new BsonDocument("$natural", -1), MaxTime = TimeLimit, AllowDiskUse = false
                 })
-                .Limit(range.To.HasValue ? 131072 : 512).Match(filter).Limit(512)
+                .Limit(range.To.HasValue ? DatedPreviewLimit : PreviewCandidates).Match(filter).Limit(PreviewCandidates)
                 .Project<BsonDocument>(new BsonDocument { { "_id", 1 }, { "StartedAt", 1 } })
-                .Sort(HistoryOrder()).Limit(size + 1).ToListAsync(ct);
+                .Sort(HistoryOrder()).Limit(1500).ToListAsync(ct);
             if (recent.Count > size)
             {
-                var preview = new BsonArray(recent.Take(size).Select(row => row["_id"]));
-                var rows = await ReadRowsAsync(logs, filter, preview, started, ct);
-                if (rows.Count == size) return new(rows, null, PageKey(preview));
+                // 只开放完整页。预览和最终结果使用不同标识，迟到的预览请求不会跨入新排序。
+                var keys = recent.Take(recent.Count / size * size)
+                    .Select(row => Position.From(row["_id"], row.GetValue("StartedAt", BsonNull.Value))).ToArray();
+                var ids = new BsonArray(keys.Take(size).Select(k => k.Id));
+                var rows = await ReadRowsAsync(logs, filter, ids, started, ct);
+                if (rows.Count == size && keys.Select(k => k.Id).Distinct().Count() == keys.Length)
+                {
+                    ValidateRows(rows, keys.AsSpan(0, size));
+                    var address = new Address(Guid.NewGuid().ToString("N"), Describe(filter, viewer, size, range.Wide).Scope);
+                    History.GetValue(logs.Database, _ => new HistoryCache()).Add(new Block(address, 0, null, keys,
+                        keys.Sum(k => k.Bytes), new QueryLifetime(clock ?? TimeProvider.System)));
+                    return new(rows, null, address.Key, HistoryKey: address.Key, PreviewHasMore: keys.Length > size);
+                }
             }
         }
 

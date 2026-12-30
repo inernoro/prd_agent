@@ -139,6 +139,77 @@ const row = (path: string) => ({ id: path, path, method: 'GET', statusCode: 200,
 const preview = { success: true, data: { items: [row('/recent')], total: null, hasMore: true, previewKey: 'order' } };
 const button = (label: string) => Array.from(host.querySelectorAll('button')).find(b => b.textContent === label)!;
 
+const pendingPage = (page: number) => ({ success: true, data: {
+  items: [row('/shown-' + page)], total: null, hasMore: page < 3,
+  historyKey: 'preview', previewKey: page === 1 ? 'preview' : undefined,
+} });
+const counted = { success: true, data: { items: [], total: 1039350, historyKey: 'verified' } };
+
+it.each([true, false])('continues from the verified position regardless of response order (count first %s)', async countFirst => {
+  let finish!: (value: unknown) => void;
+  let second!: (value: unknown) => void;
+  requests.list.mockImplementation(async p => {
+    if (p?.status === 'running') return { success: true, data: { items: [] } };
+    if (p?.phase === 'total') return new Promise(resolve => { finish = resolve; });
+    if (p?.page === 2) return new Promise(resolve => { second = resolve; });
+    if (p?.page === 3) return { ...counted, data: { ...counted.data, items: [row('/third')] } };
+    return pendingPage(1);
+  });
+  await act(async () => root.render(<SystemLogsTab />));
+  expect(host.textContent).toContain('第 1 页');
+  expect(button('下一页').disabled).toBe(false);
+  await act(async () => button('应用过滤').click());
+  await act(async () => button('下一页').click());
+  expect(requests.list.mock.calls.at(-1)?.[0]).toMatchObject({ historyKey: 'preview', page: 2 });
+  expect(requests.list.mock.calls.find(([p]) => p?.phase === 'total')![1]?.aborted).toBe(false);
+  expect(requests.meta).not.toHaveBeenCalled();
+  if (countFirst) await act(async () => finish(counted));
+  await act(async () => second(pendingPage(2)));
+  if (!countFirst) {
+    expect(host.textContent).toContain('第 2 页');
+    expect(host.textContent).toContain('正在统计总数');
+    expect(requests.meta).not.toHaveBeenCalled();
+    await act(async () => finish(counted));
+  }
+  expect(host.textContent).toContain('GET /shown-2');
+  expect(host.textContent).toContain('共 1039350 条 · 第 2/34645 页');
+  await act(async () => button('下一页').click());
+  expect(requests.list.mock.calls.at(-1)?.[0]).toMatchObject({ historyKey: 'verified', page: 3 });
+  expect(host.textContent).toContain('GET /third');
+  expect(requests.list.mock.calls.filter(([p]) => p?.phase === 'total')).toHaveLength(1);
+  expect(requests.meta).toHaveBeenCalledTimes(1);
+});
+
+it('uses only full preview pages, retries just the count and discards an in-flight page on reordering', async () => {
+  let finish!: (value: unknown) => void;
+  let prev!: (value: unknown) => void;
+  let retry = false;
+  requests.list.mockImplementation(async p => {
+    if (p?.status === 'running') return { success: true, data: { items: [] } };
+    if (p?.phase === 'total') return retry ? new Promise(resolve => { finish = resolve; }) : { success: false };
+    if (retry) return new Promise(resolve => { prev = resolve; });
+    return pendingPage(p!.page!);
+  });
+  await act(async () => root.render(<SystemLogsTab />));
+  await act(async () => button('下一页').click());
+  await act(async () => button('下一页').click());
+  expect(host.textContent).toContain('GET /shown-3');
+  expect(button('下一页').disabled).toBe(true);
+  retry = true;
+  await act(async () => button('重试统计').click());
+  expect(requests.list.mock.calls.at(-1)?.[0]).toMatchObject({ previewKey: 'preview', phase: 'total', page: 1 });
+  await act(async () => button('上一页').click());
+  await act(async () => finish({ success: true, data: {
+    items: [row('/correct')], total: 91, historyKey: 'verified', replacePage: true,
+  } }));
+  expect(requests.list.mock.calls.at(-1)?.[1]?.aborted).toBe(true);
+  await act(async () => prev(pendingPage(2)));
+  expect(host.textContent).toContain('日志顺序已更新');
+  expect(host.textContent).toContain('共 91 条 · 第 1/4 页');
+  expect(host.textContent).toContain('GET /correct');
+  expect(host.textContent).not.toContain('GET /shown');
+});
+
 it('shows a dated preview immediately and waits for the matching order before paging', async () => {
   let complete!: (value: unknown) => void;
   requests.list.mockImplementation(async params => {
@@ -183,9 +254,16 @@ it.each([false, true])('reuses the exact query for next and previous, but not re
   await act(async () => button('下一页').click());
   await act(async () => vi.advanceTimersByTime(3000));
   expect(host.textContent).toContain('共 61 条 · 第 2/3 页');
-  await act(async () => button('上一页').click());
   await act(async () => button('应用过滤').click());
+  expect(host.textContent).toContain('第 1/3 页');
+  await act(async () => button('应用过滤').click());
+  expect(calls.filter(p => p.phase === 'page')).toHaveLength(1);
+  expect(calls.filter(p => p.phase === 'total')).toHaveLength(recent ? 1 : 0);
+  await act(async () => button('下一页').click());
+  await act(async () => button('上一页').click());
+  await act(async () => button('刷新').click());
   expect(calls.filter(p => p.historyKey).map(p => [p.page, p.phase, p.historyKey])).toEqual([
+    [2, undefined, 'saved'], [1, undefined, 'saved'],
     [2, undefined, 'saved'], [1, undefined, 'saved'],
   ]);
   expect(calls.filter(p => p.phase === 'page')).toHaveLength(2);
