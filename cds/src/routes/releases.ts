@@ -38,6 +38,8 @@ import { buildReleaseLogSnapshot } from '../services/release-log-buffer.js';
 import { assertProjectAccess } from './projects.js';
 
 export interface ReleasesRouterDeps {
+  /** 与发布中心总览共用一份提交台账；同一个文件只能有一个写入者。 */
+  commitClock?: ReleaseCommitClock;
   history?: ReleaseTargetHistoryStore;
   stateService: StateService;
   shell?: IShellExecutor;
@@ -78,7 +80,7 @@ export function createReleasesRouter(deps: ReleasesRouterDeps): Router {
     storePath: stateRoot ? path.join(stateRoot, '.cds', 'release-target-history.json') : undefined,
     logger: { warn: (m) => console.warn(m) },
   });
-  const commitClock = new ReleaseCommitClock({
+  const commitClock = deps.commitClock ?? new ReleaseCommitClock({
     shell: deps.shell,
     storePath: stateRoot ? path.join(stateRoot, '.cds', 'release-commit-times.json') : undefined,
     logger: { warn: (m) => console.warn(m) },
@@ -265,6 +267,7 @@ export function createReleasesRouter(deps: ReleasesRouterDeps): Router {
       isEnabled: body.isEnabled !== false,
       lifecycle: 'active',
       environment: normalizeReleaseEnvironment(body.environment),
+      ...parseDisplayFields(body),
       governance: { required: true, enabledAt: now, enabledBy: resolveReleaseActorFromRequest(req) },
       isCanonical: body.isCanonical !== false,
       projectIdentity: releaseProjectIdentity(project),
@@ -450,6 +453,7 @@ export function createReleasesRouter(deps: ReleasesRouterDeps): Router {
       name: String(mergedBody.name).trim(),
       isEnabled: mergedBody.isEnabled !== false,
       environment: normalizeReleaseEnvironment(mergedBody.environment),
+      ...parseDisplayFields(body),
       isCanonical: mergedBody.isCanonical !== false,
       projectIdentity: releaseProjectIdentity(project),
       strategy,
@@ -1144,7 +1148,7 @@ function requestProjectKey(req: Request): { projectId: string; keyId: string } |
   return (req as unknown as { cdsProjectKey?: { projectId: string; keyId: string } }).cdsProjectKey;
 }
 
-function rejectProjectMismatch(req: Request, res: Response, projectId: string | undefined): boolean {
+export function rejectProjectMismatch(req: Request, res: Response, projectId: string | undefined): boolean {
   const mismatch = assertProjectAccess(req as unknown as { cdsProjectKey?: { projectId: string; keyId: string } }, projectId);
   if (!mismatch) return false;
   res.status(mismatch.status).json(mismatch.body);
@@ -1157,7 +1161,7 @@ function rejectProjectMismatch(req: Request, res: Response, projectId: string | 
  * 除配置类端点外，执行类端点（发起发布 / 回滚 / 重试 / 取消）同样必须过这道门：
  * 它们能直接改动生产，权限不该比改一行发布目标配置还松。
  */
-function rejectUnscopedAiMutation(req: Request, res: Response): boolean {
+export function rejectUnscopedAiMutation(req: Request, res: Response): boolean {
   const authenticatedUser = (req as Request & { cdsUser?: { id?: string } }).cdsUser;
   if (authenticatedUser?.id || requestProjectKey(req)) return false;
   // trigger / impersonate 都是调用方声明，不能覆盖凭据类型而绕过项目作用域。
@@ -1238,6 +1242,14 @@ function validateSshTargetBody(body: Record<string, unknown>, allowExisting: boo
     return 'id must match [A-Za-z0-9_-]{2,80}';
   }
   return null;
+}
+
+/** 只影响显示的字段：简称和归到内部还是客户。没传就不动原值。 */
+function parseDisplayFields(body: Record<string, unknown>): Pick<ReleaseTarget, 'shortName' | 'audience'> {
+  return {
+    ...(typeof body.shortName === 'string' ? { shortName: body.shortName.trim().slice(0, 6) || undefined } : {}),
+    ...(body.audience === 'internal' || body.audience === 'customer' ? { audience: body.audience } : {}),
+  };
 }
 
 function parseReleaseStrategy(body: Record<string, unknown>): ReleaseStrategy {

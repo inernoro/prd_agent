@@ -19,6 +19,7 @@ import fs from 'node:fs';
 import { worktreePathActivity } from './worktree-path-activity.js';
 import { serviceRuntimeRefs } from './service-runtime.js';
 import { customProbeTargetId } from './uptime-custom-monitor.js';
+import { isReleaseOrderEnded, type ReleaseOrder } from '../domain/release-order.js';
 import type {
   DbLedgerEntry,
   CdsState,
@@ -116,6 +117,7 @@ import {
   isSuccessfulReleaseRun,
   selectReleasePreflightsToPrune,
   selectReleaseRunsToPrune,
+  MAX_RELEASE_ORDERS_PER_PROJECT,
 } from './release-retention.js';
 import { credentialUsability, hasProjectKeyGrant, slideExpiry, PROJECT_CREDENTIAL_TTL_DAYS } from './identity.js';
 import { isHumanProjectGrantUpdatePending, recoverInterruptedHumanAccessUpdates, supportsHumanProjectGrant } from './human-project-access.js';
@@ -3636,6 +3638,35 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
   saveReleaseBatch(batch: import('../domain/release-batch.js').ReleaseBatch): void {
     this.state.releaseBatches ||= {};
     this.state.releaseBatches[batch.id] = structuredClone(batch);
+    this.save(HINT_GLOBAL);
+  }
+
+  getReleaseOrders(projectId?: string): ReleaseOrder[] {
+    return Object.values(this.state.releaseOrders?.byId || {})
+      .filter(order => !projectId || order.projectId === projectId)
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.number - a.number)
+      .map(order => structuredClone(order));
+  }
+
+  getReleaseOrder(id: string): ReleaseOrder | undefined {
+    const byId = this.state.releaseOrders?.byId;
+    return byId && Object.hasOwn(byId, id) ? structuredClone(byId[id]) : undefined;
+  }
+
+  /** 单号按项目递增。计数单独存，旧单淘汰后也不会重号。 */
+  nextReleaseOrderNumber(projectId: string): number {
+    const store = this.state.releaseOrders ||= { byId: {}, seq: {} };
+    store.seq[projectId] = (store.seq[projectId] || 0) + 1;
+    return store.seq[projectId];
+  }
+
+  saveReleaseOrder(order: ReleaseOrder): void {
+    const store = this.state.releaseOrders ||= { byId: {}, seq: {} };
+    store.byId[order.id] = structuredClone(order);
+    // 只淘汰已经结束的旧单；执行记录本身按 release-retention 单独保留。
+    const ended = Object.values(store.byId).filter(item => item.projectId === order.projectId && item.id !== order.id && isReleaseOrderEnded(item))
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.number - a.number);
+    for (const old of ended.slice(MAX_RELEASE_ORDERS_PER_PROJECT - 1)) delete store.byId[old.id];
     this.save(HINT_GLOBAL);
   }
 

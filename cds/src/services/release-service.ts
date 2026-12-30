@@ -123,6 +123,8 @@ export interface ReleaseStartInput {
   batchSource?: import('../domain/release-batch.js').ReleaseBatchSource;
   batchId?: string;
   batchAttemptId?: string;
+  /** 由发布单派发时带上单号，执行记录据此回指。 */
+  orderId?: string;
   assertDispatchAllowed?: () => void;
   branchId: string;
   targetId: string;
@@ -201,6 +203,9 @@ export interface ReleaseHealthProbe {
   sampleCount24h?: number;
   upCount24h?: number;
   avgLatencyMs24h?: number | null;
+  /** 近 24 小时每小时一格的可用率，没有采样的格子是 null。 */
+  hourly24h?: Array<number | null>;
+  p95Ms24h?: number | null;
 }
 
 /**
@@ -577,7 +582,7 @@ export class ReleaseService {
     if (!branch) {
       push({ id: 'branch', label: '分支存在', status: 'fail', message: `分支不存在: ${input.branchId}`, blocking: true });
     } else if (input.batchSource) {
-      push({ id: 'branch', label: '验收版本来源', status: 'pass', message: `${branch.branch} 的固定验收版本；后续分支运行态不影响本批次`, blocking: false });
+      push({ id: 'branch', label: input.orderId ? '固定版本来源' : '验收版本来源', status: 'pass', message: input.orderId ? `${branch.branch} 上部署过的固定版本，分支后续更新不影响` : `${branch.branch} 的固定验收版本；后续分支运行态不影响本批次`, blocking: false });
     } else if (branch.status !== 'running' && input.forceReason && mapRelease) {
       push({ id: 'branch', label: '分支部署状态', status: 'warn', blocking: false,
         message: `分支状态为 ${branch.status}，强制发布按锁定的提交继续` });
@@ -616,7 +621,7 @@ export class ReleaseService {
     const previewUrl = input.previewUrl || '';
     const artifact = branch && commitSha ? buildArtifact(branch, commitSha, previewUrl) : undefined;
     if (branch && commitSha && (previewUrl || input.batchSource)) {
-      push({ id: 'artifact', label: '可发布产物', status: 'pass', message: input.batchSource ? '已验收的固定部署版本已锁定' : 'branch-preview artifact 已就绪', blocking: false });
+      push({ id: 'artifact', label: '可发布产物', status: 'pass', message: input.batchSource ? (input.orderId ? '固定部署版本已锁定' : '已验收的固定部署版本已锁定') : 'branch-preview artifact 已就绪', blocking: false });
     } else {
       push({ id: 'artifact', label: '可发布产物', status: 'fail', message: '缺少预览地址或 commit，无法形成 ReleaseArtifact', blocking: true });
     }
@@ -1084,6 +1089,7 @@ export class ReleaseService {
         releaseId,
         batchId: input.batchId,
         batchAttemptId: input.batchAttemptId,
+        ...(input.orderId ? { orderId: input.orderId } : {}),
         projectId: preflight.target.projectId,
         branchId: input.branchId,
         commitSha: preflight.artifact.commitSha,
@@ -1138,7 +1144,7 @@ export class ReleaseService {
         );
       }
       await this.stateService.flush(run.projectId);
-      if (input.batchId) {
+      if (input.batchId || input.orderId) {
         try { input.assertDispatchAllowed?.(); }
         catch (error) { this.cancelRelease(releaseId, input.operator || 'user'); throw error; }
       }
@@ -1168,7 +1174,7 @@ export class ReleaseService {
   }
 
   async startRollback(releaseId: string, operator?: string, targetReleaseId?: string,
-    batch?: { id: string; attemptId: string; assertDispatchAllowed: () => void }, authorizationId?: string): Promise<ReleaseRun> {
+    batch?: { id: string; attemptId: string; assertDispatchAllowed: () => void }, authorizationId?: string, orderId?: string): Promise<ReleaseRun> {
     const current = this.stateService.getReleaseRun(releaseId);
     if (!current) throw new ReleaseNotStartedError(`ReleaseRun not found: ${releaseId}`);
     const target = this.stateService.getReleaseTarget(current.targetId);
@@ -1207,6 +1213,7 @@ export class ReleaseService {
         releaseId: rollbackId,
         batchId: batch?.id,
         batchAttemptId: batch?.attemptId,
+        ...(orderId ? { orderId } : {}),
         projectId: current.projectId,
         branchId: previous.branchId,
         commitSha: previous.commitSha,

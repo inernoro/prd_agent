@@ -38,12 +38,16 @@ export interface ReleaseHealthSnapshot {
   upCount24h?: number;
   /** 成功采样的平均响应耗时；无数据为 null。 */
   avgLatencyMs24h?: number | null;
+  /** 近 24 小时每小时一格的可用率；这一格没有采样是 null，不是 0。 */
+  hourly24h?: Array<number | null>;
+  /** 近 24 小时成功采样响应耗时的 95 分位。 */
+  p95Ms24h?: number | null;
 }
 
 /** 快照里 24h 那一组字段。原样透传给发布中心，本模块不做任何再计算。 */
 type Availability24h = Pick<
   ReleaseHealthSnapshot,
-  'availability24h' | 'sampleCount24h' | 'upCount24h' | 'avgLatencyMs24h'
+  'availability24h' | 'sampleCount24h' | 'upCount24h' | 'avgLatencyMs24h' | 'hourly24h' | 'p95Ms24h'
 >;
 
 function availability24hOf(record: ReleaseHealthSnapshot): Availability24h {
@@ -52,6 +56,8 @@ function availability24hOf(record: ReleaseHealthSnapshot): Availability24h {
     ...(record.sampleCount24h !== undefined ? { sampleCount24h: record.sampleCount24h } : {}),
     ...(record.upCount24h !== undefined ? { upCount24h: record.upCount24h } : {}),
     ...(record.avgLatencyMs24h !== undefined ? { avgLatencyMs24h: record.avgLatencyMs24h } : {}),
+    ...(record.hourly24h ? { hourly24h: record.hourly24h } : {}),
+    ...(record.p95Ms24h !== undefined ? { p95Ms24h: record.p95Ms24h } : {}),
   };
 }
 
