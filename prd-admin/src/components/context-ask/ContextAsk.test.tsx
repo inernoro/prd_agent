@@ -630,3 +630,163 @@ it.each([['## ', '## 新标题'], ['1. ', '2. 新标题']])('知识库作者没�
     expect(apply).toHaveBeenCalledWith(fragment, prefix.length, fragment.text.length, '新标题');
   } finally { dispose(); }
 });
+
+it('失败后的自动回填不会串给下一个技能，手写改稿仍可与任意技能一起发送', async () => {
+  const { root, input, type, button, dispose } = editor();
+  const monthly = { kind: 'market' as const, id: '1', label: 'monthly-report' };
+  const board = { kind: 'market' as const, id: '2', label: 'goal-pipeline-board' };
+  const run = vi.fn();
+  function Reader() {
+    const [draft, setDraft] = useState('先算月增长');
+    const [skill, setSkill] = useState<import('../web-hosting/ask/askTypes').ReadingSkill | undefined>(monthly);
+    return <ContextAsk title="复盘" placeholder="请提问"
+      messages={[{ role: 'user', id: 'u', skill: monthly, content: '先算月增长' },
+        { role: 'assistant', id: 'a', content: '', error: '没有读取到技能包' }]} draft={draft} onDraft={setDraft}
+      localSkills={[monthly, board]} skill={skill} onSkill={setSkill} allowMarket={false} isBusy={false}
+      onPick={text => run(skill, text)} onCancel={vi.fn()} openingQuestions={[]} refusal={null}
+      onLogin={vi.fn()} onRetry={vi.fn()} phaseMessage="" elapsedSeconds={0} />;
+  }
+  function select(label: string) {
+    act(() => button('选择问答技能').click());
+    act(() => button(label).click());
+  }
+  try {
+    await act(async () => root.render(<Reader />));
+    select(board.label);
+    expect(input().value).toBe('');
+    expect(button('发送').disabled).toBe(false);
+    select(monthly.label);
+    expect(input().value).toBe('先算月增长');
+    type('先看延期事项');
+    select(board.label);
+    expect(run).not.toHaveBeenCalled();
+    act(() => button('发送').click());
+    expect(run).toHaveBeenCalledWith(board, '先看延期事项');
+  } finally { dispose(); }
+});
+
+it('检查项在同一个改写浮层中可试选，点发布才写入，不给模型发送控件源码', async () => {
+  const { root, el, button, dispose } = editor();
+  const group = { type: 'checkbox' as const, first: 0, total: 2, offset: 12, title: '检查项',
+    selected: [0, 1], disabled: [], labels: ['甲', '乙'], renamesFields: false };
+  const apply = vi.fn().mockResolvedValue({ version: 'v2', undo: vi.fn() });
+  try {
+    await act(async () => root.render(<MicroReplace sourceKey="web" web canGenerate startOpen
+      initialHit={{ choice: group, text: '甲' }} load={async () => ({ fragments: [], choices: [group], apply })} />));
+    const radios = el.querySelectorAll<HTMLInputElement>('.rewrite-choice input[type=radio]');
+    expect(radios.length).toBe(2);
+    expect(radios[0].checked).toBe(true);
+    act(() => radios[1].click());
+    expect(radios[0].checked).toBe(false);
+    expect(radios[1].checked).toBe(true);
+    expect(apply).not.toHaveBeenCalled();
+    await act(async () => button('改为单选并发布').click());
+    expect(apply).toHaveBeenCalledTimes(1);
+    expect(apply.mock.calls[0][0].choice).toEqual(group);
+    expect(streamDirectChat).not.toHaveBeenCalled();
+  } finally { dispose(); }
+});
+
+it('把单选转成多选时，预览保留最后一个默认值，试选不改变发布默认值', async () => {
+  const { root, el, button, dispose } = editor();
+  const group = { type: 'radio' as const, first: 0, total: 2, offset: 12, title: '检查项',
+    selected: [0, 1], disabled: [], labels: ['甲', '乙'], renamesFields: false };
+  const apply = vi.fn().mockResolvedValue({ version: 'v2', undo: vi.fn() });
+  try {
+    await act(async () => root.render(<MicroReplace sourceKey="web" web canGenerate startOpen
+      initialHit={{ choice: group, text: '乙' }} load={async () => ({ fragments: [], choices: [group], apply })} />));
+    const boxes = el.querySelectorAll<HTMLInputElement>('.rewrite-choice input[type=checkbox]');
+    expect(Array.from(boxes, (box) => box.checked)).toEqual([false, true]);
+    act(() => boxes[0].click());
+    expect(Array.from(boxes, (box) => box.checked)).toEqual([true, true]);
+    expect(apply).not.toHaveBeenCalled();
+    await act(async () => button('改为多选并发布').click());
+    expect(apply.mock.calls[0][0].choice).toEqual(group);
+    expect(group.selected).toEqual([0, 1]);
+  } finally { dispose(); }
+});
+
+it('回答变长时跟随正文，滚动区自身为对齐文字调整内边距时不再触发尺寸监听', async () => {
+  const { root, el, dispose } = editor();
+  const observed = new Map<Element, { box?: ResizeObserverBoxOptions; notify: () => void }>();
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(private notify: () => void) {}
+    observe(target: Element, options?: ResizeObserverOptions) {
+      observed.set(target, { box: options?.box, notify: this.notify });
+    }
+    disconnect() {}
+    unobserve(target: Element) { observed.delete(target); }
+  });
+  try {
+    await act(async () => root.render(<ContextAsk title="月报" draft="" onDraft={vi.fn()} placeholder="追问"
+      messages={[{ role: 'user', id: 'first', content: '本月交付' }, { role: 'assistant', id: 'reply', streaming: true, content: '交付 24 项' }]}
+      isBusy onPick={vi.fn()} openingQuestions={[]} refusal={null} onLogin={vi.fn()} onRetry={vi.fn()}
+      phaseMessage="正在回答" elapsedSeconds={2} />));
+    const list = el.querySelector('#ask-msg-reply')!.parentElement!;
+    const view = list.parentElement!;
+    expect(observed.get(view)?.box).toBe('border-box');
+    expect(observed.get(list)?.notify).toBe(observed.get(view)?.notify);
+    Object.defineProperties(view, { clientHeight: { value: 300 }, scrollHeight: { value: 480 } });
+    act(() => observed.get(list)!.notify());
+    expect(view.scrollTop).toBe(480);
+    view.scrollTop = 36;
+    act(() => { view.dispatchEvent(new Event('scroll')); });
+    act(() => observed.get(list)!.notify());
+    expect(view.scrollTop).toBe(36);
+  } finally { dispose(); }
+});
+
+it.each([true, false])('手机查看记录只切换内容，返回还可编辑同一份草稿，网页模式 %s', async web => {
+  const { root, type, input, button, el, dispose } = editor();
+  const item = { text: '第二批开放 37 个名额。', offset: 0 };
+  const apply = vi.fn();
+  vi.stubGlobal('innerWidth', 390);
+  window.dispatchEvent(new Event('resize'));
+  try {
+    await act(async () => root.render(<MicroReplace sourceKey="页" web={web} startOpen canGenerate={false}
+      load={async () => ({ fragments: [item], initial: item, apply })} />));
+    const draft = input();
+    type('第二批开放 55 个名额。');
+    const history = el.querySelector<HTMLButtonElement>('.micro-toolbar .rewrite-record')!;
+    const openAndCheck = () => {
+      act(() => history.click());
+      expect(history.getAttribute('aria-expanded')).toBe('true');
+      expect(el.querySelector('.rewrite-log')?.textContent).toContain('待确认');
+      expect(draft.closest('[aria-hidden="true"]')).toBeTruthy();
+      expect(button(web ? '替换并发布' : '替换原文').closest('[aria-hidden="true"]')).toBeTruthy();
+    };
+    openAndCheck();
+    act(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true })));
+    expect(history.getAttribute('aria-expanded')).toBe('false');
+    openAndCheck();
+    act(() => button('返回改写').click());
+    expect(el.querySelector('.rewrite-log')).toBeNull();
+    expect(input()).toBe(draft);
+    expect(input().closest('[aria-hidden="true"]')).toBeNull();
+    expect(input().value).toBe('第二批开放 55 个名额。');
+    expect(apply).not.toHaveBeenCalled();
+  } finally {
+    dispose();
+    window.dispatchEvent(new Event('resize'));
+  }
+});
+
+it('靠近页尾的单选预览留出原选项，滚动时不追着手指移动', () => {
+  const { root, el, dispose } = editor();
+  const view = Object.assign(new EventTarget(), { width: 390, height: 844, offsetTop: 0 });
+  vi.stubGlobal('visualViewport', view);
+  vi.stubGlobal('innerHeight', 844);
+  let y = 624;
+  const measure = vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(316);
+  try {
+    act(() => root.render(<RewriteSurface picking={false} choices locate={() => new DOMRect(20, y, 349, 121)}
+      onCancel={vi.fn()}>选项</RewriteSurface>));
+    const style = el.querySelector<HTMLElement>('.rewrite-surface')!.style;
+    const top = Number.parseFloat(style.top);
+    expect(top).toBeGreaterThanOrEqual(48);
+    expect(top + 316).toBeLessThan(y);
+    y = 569;
+    act(() => window.dispatchEvent(new Event('scroll')));
+    expect(style.top).toBe(top + 'px');
+  } finally { measure.mockRestore(); dispose(); }
+});

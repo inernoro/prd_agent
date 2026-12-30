@@ -1,8 +1,10 @@
-import { MotionLink as Link } from '@/components/layout/RouteMotion';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { MotionLink as Link, useSurfaceNavigate } from '@/components/layout/RouteMotion';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useParams, useSearchParams } from 'react-router-dom';
 import { ArrowRight, Bell, CircleAlert, RefreshCw, ShieldCheck } from 'lucide-react';
 import { AppShell, Crumb, TopBar, Workspace } from '@/components/layout/AppShell';
+import { TopBarProjectSwitcher } from '@/components/layout/TopBarProjectSwitcher';
+import { useAccessibleProjects } from '@/lib/globalProjectScope';
 import { Button } from '@/components/ui/button';
 import { apiRequest } from '@/lib/api';
 import { cn } from '@/lib/utils';
@@ -24,6 +26,8 @@ const SKIP_REASON: Record<string, string> = { 'recovery-stabilizing-10m': '恢�
 export function ProjectStatusPage(): JSX.Element {
   const { projectId = '' } = useParams();
   const [params] = useSearchParams();
+  const navigate = useSurfaceNavigate();
+  const { projects: accessibleProjects, loading: accessibleProjectsLoading } = useAccessibleProjects();
   const branchId = params.get('branchId') || '';
   const [data, setData] = useState<Data | null>(null), [error, setError] = useState<string | null>(null), [busy, setBusy] = useState(false), [query, setQuery] = useState(''), [onlyIssues, setOnlyIssues] = useState(false), [now, setNow] = useState(Date.now());
   const sequence = useRef(0), controller = useRef<AbortController | null>(null);
@@ -61,7 +65,29 @@ export function ProjectStatusPage(): JSX.Element {
   const title = data?.project.aliasName || data?.project.name || projectId;
   const detailUrl = (id: string): string => `/status?target=${encodeURIComponent(id)}`;
   const branchTargets = branchId ? sortHomeTargets(targets.filter(t => t.branchId === branchId), now) : [];
-  return <AppShell active="status" topbar={<TopBar left={<Crumb items={[{ label: '监控中心', href: '/status' }, { label: title }]} />} right={<Button variant="outline" onClick={() => void load()} disabled={busy}><RefreshCw className={busy ? 'animate-spin' : ''} />{busy ? '正在更新' : '刷新'}</Button>} />}>
+  const switcherProjects = useMemo(() => {
+    if (!projectId || accessibleProjects.some(p => p.id === projectId)) return accessibleProjects;
+    return [{ id: projectId, name: title }, ...accessibleProjects];
+  }, [accessibleProjects, projectId, title]);
+  return <AppShell active="status" topbar={<TopBar left={<Crumb items={[
+    { label: 'CDS', href: '/project-list' },
+    { label: '监控中心', href: '/status' },
+    {
+      label: '',
+      dropdown: (
+        <TopBarProjectSwitcher
+          ariaLabel="监控项目"
+          value={projectId}
+          projects={switcherProjects}
+          loading={accessibleProjectsLoading}
+          onChange={(next) => {
+            if (!next) navigate('/status');
+            else navigate(`/status/${encodeURIComponent(next)}`);
+          }}
+        />
+      ),
+    },
+  ]} />} right={<Button variant="outline" onClick={() => void load()} disabled={busy}><RefreshCw className={busy ? 'animate-spin' : ''} />{busy ? '正在更新' : '刷新'}</Button>} />}>
     <Workspace fluid className="cds-workspace--fill">{!data && !error ? <ProjectStatusSkeleton /> : <div className="status-home project-status-page">
       {error && <div role="alert" className="status-home-guidance border-destructive">{error}<Button onClick={() => void load()}>重新读取</Button></div>}
       {data && branchId && <section className="status-home-panel">

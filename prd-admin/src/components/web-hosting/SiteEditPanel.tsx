@@ -860,7 +860,7 @@ export default function SiteEditPanel({ site, onPublished, focusSection = 'compo
                       </div>
                       <p className="mt-1 text-[11px] text-token-secondary">{statusDescription}</p>
                       {item.textChange ? <>
-                        <p className="mt-1 text-xs">{item.versionLabel} · {item.instruction} · 第 {item.textChange.index + 1} 段</p>
+                        <p className="mt-1 text-xs">{item.versionLabel} · {item.instruction} · {item.textChange.kind === 'choice' ? '选项组' : '第 ' + (item.textChange.index + 1) + ' 段'}</p>
                         <ChangeDiff change={item.textChange} />
                       </> : <p className="mt-1.5 line-clamp-2 text-[11px] font-medium leading-relaxed text-token-primary">{changeSummary}</p>}
                       {item.status === 'rejected' && item.rejectionReason && (

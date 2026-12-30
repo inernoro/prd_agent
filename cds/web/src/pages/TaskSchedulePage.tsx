@@ -4,6 +4,8 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { AlarmClock, ArrowDown, ArrowLeft, ArrowUp, CalendarClock, ChevronDown, Globe2, Pencil, Play, Plus, RefreshCw, Rocket, Save, SlidersHorizontal, Terminal, Trash2, type LucideIcon } from 'lucide-react';
 import { useLocation, useSearchParams } from 'react-router-dom';
 import { AppShell, Crumb, PaletteHint, TopBar, Workspace } from '@/components/layout/AppShell';
+import { TopBarProjectSwitcher } from '@/components/layout/TopBarProjectSwitcher';
+import { resolveScopedProjectId, useGlobalProjectScope } from '@/lib/globalProjectScope';
 import { MotionLink } from '@/components/layout/RouteMotion';
 import { Button } from '@/components/ui/button';
 import { DropdownItem, DropdownMenu } from '@/components/ui/dropdown-menu';
@@ -170,13 +172,23 @@ function TaskScheduleWorkspace(): JSX.Element {
     }, { replace: !fromCard });
   }, [setSelectionParams]);
   const closeJob = () => cardOrigin ? navigate(cardOrigin) : setSelectedId('');
+  const globalProjectScope = useGlobalProjectScope();
   // 只改变任务选择不应重拉目录或重新展示整页加载器。
   const projectSearch = useMemo(() => {
     const params = new URLSearchParams(location.search);
     params.delete('job');
     params.delete('section');
+    const explicitProject = params.get('project');
+    if (explicitProject !== null) {
+      const normalized = explicitProject.trim();
+      if (!normalized || normalized.toLowerCase() === 'all') {
+        params.delete('project');
+      }
+    } else if (globalProjectScope) {
+      params.set('project', globalProjectScope);
+    }
     return params.toString();
-  }, [location.search]);
+  }, [location.search, globalProjectScope]);
   const projectFilter = taskScheduleProjectReference(projectSearch);
   const [projects, setProjects] = useState<ProjectLite[]>([]);
   const [rawJobs, setJobs] = useState<ScheduledJob[]>([]);
@@ -640,6 +652,9 @@ function TaskScheduleWorkspace(): JSX.Element {
     jobs, projectName, now, openId: expandedRunId, onOpen: setExpandedRunId, onSelectJob: selectJob, onRecover: recoverRun,
   };
 
+  const selectedTopBarProject = projects.find(p => p.id === projectFilter || p.slug === projectFilter)?.id
+    || resolveScopedProjectId(selectionParams.get('project'), globalProjectScope);
+
   return (
     <AppShell
       active="task-schedule"
@@ -647,9 +662,29 @@ function TaskScheduleWorkspace(): JSX.Element {
       topbar={(
         <TopBar
           left={(
-            <>
-              <Crumb items={[{ label: 'CDS', href: '/project-list' }, { label: '任务中心' }]} />
-            </>
+            <Crumb
+              items={[
+                { label: 'CDS', href: '/project-list' },
+                { label: '任务中心' },
+                {
+                  label: '',
+                  dropdown: (
+                    <TopBarProjectSwitcher
+                      ariaLabel="所属项目"
+                      value={selectedTopBarProject}
+                      projects={projects}
+                      loading={loading && !hasSnapshot}
+                      onChange={(next) => {
+                        const params = new URLSearchParams(selectionParams);
+                        if (next) params.set('project', next); else params.delete('project');
+                        params.delete('job');
+                        setSelectionParams(params);
+                      }}
+                    />
+                  ),
+                },
+              ]}
+            />
           )}
           mobilePrimary={(
             <Button size="sm" disabled={!hasSnapshot} onClick={() => newJob()}>
@@ -683,25 +718,6 @@ function TaskScheduleWorkspace(): JSX.Element {
           section={selectedJob ? 'tasks' : section}
           badgeFor={sectionBadge}
           onSelect={setSection}
-          trailing={section !== 'platform' ? (
-            <div className="flex items-center gap-2 text-xs text-muted-foreground max-sm:w-full">
-              <label htmlFor="schedule-project" className="shrink-0">所属项目</label>
-              <select
-                id="schedule-project"
-                className="cds-bl-fill h-8 min-w-[9.5rem] max-w-[14rem] px-2.5 text-xs text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring max-sm:flex-1 max-sm:max-w-none"
-                value={projects.find(p => p.id === projectFilter || p.slug === projectFilter)?.id || ''}
-                onChange={event => {
-                  const params = new URLSearchParams(selectionParams);
-                  if (event.target.value) params.set('project', event.target.value); else params.delete('project');
-                  params.delete('job');
-                  setSelectionParams(params);
-                }}
-              >
-                <option value="">全部项目</option>
-                {projects.map(p => <option key={p.id} value={p.id}>{projectName(p.id)}</option>)}
-              </select>
-            </div>
-          ) : null}
         />
         <div className={TASK_SECTIONS_CLASS}>
         {error ? <ErrorBlock message={error} /> : null}

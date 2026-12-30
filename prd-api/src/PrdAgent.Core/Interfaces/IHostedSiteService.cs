@@ -116,7 +116,8 @@ public interface IHostedSiteService
         string? uploadId = null,
         string? reuploadRef = null,
         string? zipEntryFile = null,
-        int? zipEntryIndex = null);
+        int? zipEntryIndex = null,
+        DateTime? expectedVersion = null);
 
     /// <summary>
     /// 读取可微调的入口 HTML。会执行站点编辑权限与形态校验，且限制正文最多 2MB。

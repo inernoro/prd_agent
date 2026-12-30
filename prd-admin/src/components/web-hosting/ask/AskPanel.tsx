@@ -76,6 +76,12 @@ export default function AskPanel({
     if (status === 'done' || status === 'error' || status === 'idle') pendingDraft.current = undefined;
   }, [status]);
 
+  useEffect(() => {
+    if (!hidden || edit?.openRequest || isBusy || draft || !skill || status !== 'done') return;
+    const previous = messages.at(-2);
+    if (previous?.skill?.id === skill.id && previous.skill.kind === skill.kind) setSkill(undefined);
+  }, [hidden, edit?.openRequest, isBusy, draft, skill, messages, status]);
+
   // 几种「问不了」各有各的下一步，判定收在 resolveAskRefusal 里（有守卫）
   const refusal = resolveAskRefusal({ isAuthenticated, allowAnonymous, gateErrorCode: gateError?.code });
   // 被拒时输入区一并禁用：留一个能打字却发不出去的输入框，只会让人白写一段
@@ -136,7 +142,7 @@ export default function AskPanel({
       role="dialog"
       aria-label="向我提问"
     >
-      {!embedded && !isMobile && <AskResizeHandle width={clampAskWidth(chatWidth, viewportWidth)} viewportWidth={viewportWidth} onWidth={setChatWidth} />}
+      {!embedded && !isMobile && <AskResizeHandle width={clampAskWidth(chatWidth, viewportWidth)} viewportWidth={viewportWidth} onWidth={setChatWidth} onReset={() => setChatWidth()} />}
       {/* 顶栏：模型名必须可见（ai-model-visibility 规则第 1 条） */}
       <AskHeading source="当前网页" icon={<Globe2 size={15} className="shrink-0 text-token-secondary" />} subtitle={model ? [model.model, model.platform].filter(Boolean).join(' · ') : title}>
         {/* 还剩几次。放顶栏而不是消息区顶部：消息区会随对话滚走，而「还能问几次」

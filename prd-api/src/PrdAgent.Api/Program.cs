@@ -836,6 +836,9 @@ builder.Services.AddSingleton<PrdAgent.Infrastructure.Services.MarketplaceSkills
 var redisConnectionString = builder.Configuration["Redis:ConnectionString"] ?? "localhost:6379";
 var sessionTimeout = builder.Configuration.GetValue<int>("Session:TimeoutMinutes", 30);
 builder.Services.AddSingleton<ICacheManager>(new RedisCacheManager(redisConnectionString, sessionTimeout));
+builder.Services.AddSingleton(sp =>
+    ActivatorUtilities.CreateInstance<PrdAgent.Api.Controllers.Api.MarketplaceSkills.MarketplaceArchiveReader>(
+        sp, sp.GetRequiredService<MongoDbContext>().ApiRequestLogs));
 
 // 注册 Redis ConnectionMultiplexer（用于 ID 生成器等服务）
 builder.Services.AddSingleton<StackExchange.Redis.ConnectionMultiplexer>(sp =>
@@ -1823,6 +1826,7 @@ static IResult HealthCheck()
 /// </summary>
 static async Task<IResult> DeepHealth(
     PrdAgent.Api.Middleware.ApiFaultTracker faults,
+    PrdAgent.Api.Controllers.Api.MarketplaceSkills.MarketplaceArchiveReader skillArchives,
     PrdAgent.Infrastructure.Database.MongoDbContext db,
     PrdAgent.Infrastructure.Database.LlmGatewayDataContext gatewayDb,
     PrdAgent.Api.Services.IVisualModelPolicyService visualModels,
@@ -1835,6 +1839,8 @@ static async Task<IResult> DeepHealth(
     CancellationToken cancellationToken)
 {
     var now = DateTime.UtcNow;
+
+    var archiveDegraded = skillArchives.RecentlyDegraded;
 
     // 关键人工索引：深度自检时现查（五个集合各一次 listIndexes，很便宜），
     // 让 CDS 的常设探针在缺失时响铃——只有启动日志的话，缺了也没人知道（degradation-must-alarm）。
@@ -2130,6 +2136,24 @@ static async Task<IResult> DeepHealth(
                     },
                 },
             },
+            ["marketplace:archive"] = new object[]
+            {
+                new Dictionary<string, object?>
+                {
+                    ["componentId"] = "marketplace.archive",
+                    ["componentType"] = "datastore",
+                    ["observedValue"] = archiveDegraded ? 1 : 0,
+                    ["observedUnit"] = "flag",
+                    ["status"] = archiveDegraded ? "warn" : "pass",
+                    ["time"] = now.ToString("o"),
+                    ["output"] = archiveDegraded ? "近六小时发生技能包读取或缓存异常，请核对日志中的来源和阶段" : "未记录技能包异常",
+                    ["cds:monitor"] = new
+                    {
+                        name = "MAP 技能包读取或缓存异常", field = "observedValue", op = "eq",
+                        value = 0, intervalSeconds = 7200, severity = "P2",
+                    },
+                },
+            },
             ["mongo:required-indexes"] = new object[]
             {
                 new Dictionary<string, object?>
@@ -2407,18 +2431,10 @@ static async Task<IResult> DeepHealth(
                     ["output"] = visualImageRecentRequests > 0
                         ? $"最近 {faults.WindowMinutes} 分钟采样到 {visualImageRecentRequests} 笔生图真实调用"
                         : $"最近 {faults.WindowMinutes} 分钟没有生图真实调用",
-                    ["cds:monitor"] = new
-                    {
-                        name = "MAP 生图近期真实调用数",
-                        field = "observedValue",
-                        op = "gt",
-                        value = 0,
-                        intervalSeconds = 21600,
-                        failuresToAlarm = 2,
-                        severity = "P2",
-                        environment = "production",
-                        publicVisible = false,
-                    },
+                    // 仅作为 visual-image.recent-outcomes 与 visual-image.latency 两条被动监控的
+                    // sampleComponentId 样本量分母保留在自检响应中（与 CDS 自身的 deploy.finished-24h /
+                    // api.requests-30m 一致），不再声明独立的 observedValue > 0 主动告警，避免夜间或
+                    // 低频无人画图窗口反复触发红灯误报；零样本时两条被动监控仍会如实显示无观测而非假绿。
                 },
             },
             ["visual-image:latency"] = new object[]

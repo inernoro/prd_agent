@@ -7,7 +7,8 @@ import {
 } from 'lucide-react';
 import { HeartLikeButton } from '@/components/effects/HeartLikeButton';
 import { glassPanel } from '@/lib/glassStyles';
-import { resolveAvatarUrl, DEFAULT_AVATAR_FALLBACK } from '@/lib/avatar';
+import { resolveAvatarUrl } from '@/lib/avatar';
+import { UserAvatar } from '@/components/ui/UserAvatar';
 import { Tabs } from '@/components/ui/Tabs';
 import { useIsMobile } from '@/hooks/useBreakpoint';
 import {
@@ -255,11 +256,10 @@ export function SubmissionDetailModal({ submissionId, onClose, onLikeChanged }: 
               <div className="shrink-0 px-5 pt-5 pb-3 border-b border-b-token-subtle" >
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-3 min-w-0">
-                    <img
+                    <UserAvatar
                       src={avatarUrl}
                       alt={sub?.ownerUserName || ''}
                       className="w-10 h-10 rounded-full object-cover shrink-0 border border-token-subtle"
-                      onError={(e) => { (e.target as HTMLImageElement).src = DEFAULT_AVATAR_FALLBACK; }}
                     />
                     <div className="min-w-0">
                       <div className="text-sm font-medium truncate" style={{ color: 'var(--text-primary, #fff)' }}>

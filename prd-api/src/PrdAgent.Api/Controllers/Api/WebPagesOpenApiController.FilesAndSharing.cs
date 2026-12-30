@@ -21,21 +21,11 @@ public partial class WebPagesOpenApiController
     /// <summary>MCP 取得受限上传凭证；原文件由客户端直接 multipart 上传，不经过模型转写。</summary>
     [HttpGet("upload-info")]
     [RequireScope(ScopeWrite)]
-    public async Task<IActionResult> GetUploadInfo([FromQuery] string? siteId = null)
+    public async Task<IActionResult> GetUploadInfo([FromQuery] string? siteId = null, [FromQuery] string? uploadId = null)
     {
-        if (siteId != null)
-        {
-            var site = await _sites.GetByIdAsync(siteId, GetBoundUserId(), CancellationToken.None);
-            if (site == null || !await _sites.CanEditSiteAsync(site, GetBoundUserId(), CancellationToken.None))
-                return MissingSite();
-            if (User.HasClaim(Authentication.ApiKeyAuthenticationHandler.BlockDestructiveClaim, "1")
-                && await IsSiteExternallyAccessibleAsync(site, CancellationToken.None))
-            {
-                return StatusCode(StatusCodes.Status403Forbidden, ApiResponse<object>.Fail(
-                    ErrorCodes.PERMISSION_DENIED,
-                    "当前客户端已开启防破坏保护（禁删除），已拦截覆盖公开或对外分享站点内容的操作。如需放行，请在智能体接入台调整该客户端权限。"));
-            }
-        }
+        if (uploadId != null) return await ChunkInfoAsync(uploadId, siteId);
+        var (_, denied) = await CheckUploadTargetAsync(siteId);
+        if (denied != null) return denied;
         var apiKey = PrdAgent.Api.Authentication.ApiKeyCredentialHeaders.Read(Request) ?? string.Empty;
         if (!apiKey.StartsWith("sk-ak-", StringComparison.Ordinal))
             return BadRequest(ApiResponse<object>.Fail(ErrorCodes.INVALID_CREDENTIALS, "请通过已连接的 MAP 智能体密钥获取上传凭证"));
@@ -56,13 +46,23 @@ public partial class WebPagesOpenApiController
             authorization = "Authorization: Bearer <uploadToken>",
             maxPackageBytes = MaxDirectUploadFileBytes,
             maxSingleFileBytes = MaxDirectUploadFileBytes,
+            maxDirectUploadBytes = MaxDirectUploadFileBytes,
+            chunked = new
+            {
+                maxVideoBytes = HostedSiteUploadLimits.MaxVideoFileBytes,
+                maxZipBytes = HostedSiteUploadLimits.MaxPackageBytes,
+                chunkSize = HostedSiteUploadLimits.ChunkSize,
+                startTool = "map_web_start_upload", infoTool = "map_web_get_upload_info",
+                completeTool = "map_web_complete_upload", checksum = "sha256",
+                supportsReupload = true, supportsResume = true,
+            },
             maxExpandedPackageBytes = HostedSiteUploadLimits.MaxPackageBytes,
             maxExtractedFileBytes = HostedSiteUploadLimits.MaxSingleFileBytes,
             supportedExtensions = new[] { ".html", ".htm", ".zip", ".md", ".markdown", ".pdf", ".mp4", ".m4v", ".webm", ".mov", ".ogg", ".ogv" }
                 .Concat(WebPagesController.ImageExtensions).OrderBy(x => x, StringComparer.Ordinal).ToList(),
             fields = siteId == null ? new[] { "file", "title", "description", "folder", "tags", "uploadId", "clientRequestId" }
                 : new[] { "file", "uploadId", "clientRequestId" },
-            instruction = "将原始文件作为 file 字段上传，直传文件最多 29 MiB；更大的文件请使用网页托管的分片上传。不要把 ZIP 重写成单页，不要把文件转为 base64。凭证仅用于本次指定上传路径，十分钟内有效；原密钥撤销或权限变化后立即失效。上传成功后读回 siteId 和文件清单核验。",
+            instruction = "直传最多 29 MiB。大视频（最多 2 GiB）或 ZIP 请调用 map_web_start_upload，原址更新务必带原 siteId。用返回的 uploadId 调本工具获取分片地址。原文件不转 base64。凭证仅限指定路径，十分钟内有效。保存后读回 siteId 和文件清单核验。",
         }));
     }
 
@@ -98,16 +98,9 @@ public partial class WebPagesOpenApiController
         var sourceRef = BuildSourceRef(clientRequestId);
         if (siteId != null)
         {
-            var target = await _sites.GetByIdAsync(siteId, userId, CancellationToken.None);
-            if (target == null || !await _sites.CanEditSiteAsync(target, userId, CancellationToken.None)) return MissingSite();
-            if (User.HasClaim(Authentication.ApiKeyAuthenticationHandler.BlockDestructiveClaim, "1")
-                && await IsSiteExternallyAccessibleAsync(target, CancellationToken.None))
-            {
-                return StatusCode(StatusCodes.Status403Forbidden, ApiResponse<object>.Fail(
-                    ErrorCodes.PERMISSION_DENIED,
-                    "当前客户端已开启防破坏保护（禁删除），已拦截覆盖公开或对外分享站点内容的操作。如需放行，请在智能体接入台调整该客户端权限。"));
-            }
-            if (sourceRef != null && target.LastReuploadRef == sourceRef)
+            var (target, denied) = await CheckUploadTargetAsync(siteId);
+            if (denied != null) return denied;
+            if (sourceRef != null && target?.LastReuploadRef == sourceRef)
                 return Ok(ApiResponse<object>.Ok(SiteDto(target, deduplicated: true)));
         }
         var progressId = ScopedUploadId(uploadId);
@@ -171,7 +164,7 @@ public partial class WebPagesOpenApiController
         if (extension is not ".zip" and not ".html" and not ".htm" && !WebPagesController.IsWrappedUploadExtension(extension))
             return "请上传 HTML、ZIP、图片、PDF、Markdown 或支持的视频文件";
         if (bytes > MaxDirectUploadFileBytes)
-            return "直传文件不能超过 29 MiB，请使用网页托管的分片上传";
+            return "直传文件不能超过 29 MiB。上传视频或 ZIP 请改用 map_web_start_upload 分片上传";
         return WebPagesController.ValidateUploadSize(bytes, extension);
     }
 
@@ -509,6 +502,7 @@ public partial class WebPagesOpenApiController
     private object ShareDto(WebPageShareLink share) => new
     {
         shareId = share.Id, siteIds = share.TargetSiteIds(), title = share.Title,
+        isFixedVersion = share.FixedRevision != null, isCollection = share.CollectionId != null,
         visibility = share.Visibility, expiresAt = share.ExpiresAt, revoked = share.IsRevoked,
         shareUrl = Request.ResolveAbsoluteUrl($"/s/wp/{share.Token}"),
     };

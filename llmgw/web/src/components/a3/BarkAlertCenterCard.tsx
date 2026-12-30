@@ -407,7 +407,7 @@ export const BarkAlertCenterCard = forwardRef<BarkAlertCenterHandle, BarkAlertCe
 
             {devices.length === 0 ? (
               <div className="pg-device-row">
-                <span className="a3-t2">尚未添加接收设备。点右侧「添加接收手机」粘贴 Bark 推送码即可。</span>
+                <span className="a3-t2">尚未添加接收设备。点击「添加接收手机」粘贴 Bark 推送码即可。</span>
               </div>
             ) : (
               devices.map((dev, idx) => (

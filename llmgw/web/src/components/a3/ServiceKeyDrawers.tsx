@@ -154,11 +154,12 @@ export function ServiceKeyLegacyPanel({
   onToggleCallerAllowance: (code: string) => void;
 }) {
   const legacyStepIndex = legacy.status === 'revoked' ? 2 : legacy.status === 'ready' ? 1 : 0;
+  const isNarrowDefault = typeof window !== 'undefined' && Boolean(window.matchMedia?.('(max-width: 860px)').matches);
   return (
     <details
       ref={legacyDetailsRef}
       className="a3-legacy lg-collection-key-legacy"
-      open={legacy.status !== 'revoked'}
+      open={legacy.status !== 'revoked' && !isNarrowDefault}
     >
       <summary>
         <ChevronDown className="a3-ic-sm a3-chev" />

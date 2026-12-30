@@ -7,8 +7,8 @@ import type { EditTarget } from './editMotion';
 export const RewritePortalHost = createContext<HTMLElement | null>(null);
 
 /** 编辑器留在阅读器的上下文中，挂载在正文外避免受 iframe、抽屉滚动和裁切影响。 */
-export function RewriteSurface({ children, locate, picking, onCancel }: {
-  children: ReactNode; locate?: EditTarget; picking: boolean; onCancel: () => void;
+export function RewriteSurface({ children, locate, picking, choices, onCancel }: {
+  children: ReactNode; locate?: EditTarget; picking: boolean; choices?: boolean; onCancel: () => void;
 }) {
   const host = useContext(RewritePortalHost);
   const card = useRef<HTMLDivElement>(null);
@@ -49,6 +49,8 @@ export function RewriteSurface({ children, locate, picking, onCancel }: {
     const box = card.current, highlight = mark.current;
     if (!box || !highlight) return;
     const viewport = window.visualViewport;
+    // 选项组不需要键盘，在页尾可停靠到工具栏下。一次选择只定一次边，滚动不追着手指跑。
+    let above: boolean | undefined;
     const fit = () => {
       const viewTop = viewport?.offsetTop || 0;
       const width = viewport?.width || window.innerWidth, height = viewport?.height || window.innerHeight;
@@ -64,6 +66,15 @@ export function RewriteSurface({ children, locate, picking, onCancel }: {
       // 再等 ResizeObserver 补位时，预览浮标在空隙与底部导航之间反复避让。
       if (mobile && !picking) {
         box.style.left = '0px';
+        if (choices && target && above === undefined) {
+          const h = box.offsetHeight;
+          above = target.bottom + 8 > bottom - h && target.top >= viewTop + 68 + h;
+        }
+        if (above && height >= box.offsetHeight + 68) {
+          box.style.top = viewTop + 60 + 'px';
+          box.style.bottom = 'auto';
+          return;
+        }
         box.style.top = 'auto';
         box.style.bottom = Math.max(0, window.innerHeight - bottom) + 'px';
         return;
@@ -97,7 +108,7 @@ export function RewriteSurface({ children, locate, picking, onCancel }: {
       viewport?.removeEventListener('resize', fit);
       viewport?.removeEventListener('scroll', fit);
     };
-  }, [locate, picking]);
+  }, [locate, picking, choices]);
   return createPortal(<>
     {picking && <div className="rewrite-reticle" ref={reticle} hidden aria-hidden="true"><Crosshair size={20} /></div>}
     <div className="rewrite-highlight" ref={mark} hidden aria-hidden="true" />

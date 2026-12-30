@@ -4,3 +4,13 @@
 .lg-fallback-scope summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .lg-generation-metrics > div > div:last-child { flex-wrap: wrap; gap: 4px; }
 .lg-generation-error a { color: var(--accent); }
+.lg-trace-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 40px;
+  color: var(--accent);
+  font-size: var(--fs-secondary);
+  font-weight: 600;
+  text-decoration: none;
+}
+.lg-trace-link:hover { text-decoration: underline; text-underline-offset: 3px; }

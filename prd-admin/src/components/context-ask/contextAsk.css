@@ -91,3 +91,17 @@
   display: flex;
   min-height: 0;
 }
+
+.reader-resize-handle {
+  position: absolute; inset: 0 auto 0 0; width: 12px; z-index: 10;
+  display: flex; align-items: center; justify-content: center; cursor: col-resize;
+  touch-action: none; user-select: none;
+}
+.reader-resize-handle > span {
+  width: 3px; height: 40px; border-radius: var(--radius-tag);
+  background: color-mix(in srgb, var(--text-secondary) 42%, transparent);
+  transition: background-color 120ms;
+}
+.reader-resize-handle:is(:hover,:focus-visible,.is-dragging) > span { background: var(--accent-fg-amber); }
+.reader-resize-handle:focus-visible { outline: 1px solid var(--border-focus); outline-offset: -1px; }
+.reader-resize-handle.is-dragging::after { content: ''; position: fixed; inset: 0; cursor: col-resize; }

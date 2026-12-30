@@ -1371,6 +1371,21 @@ describe('CDS V3 four-system design framework & custom permission contract', () 
     expect(tokensHtml).toContain('--surface-base');
     expect(tokensHtml).not.toContain('--token-color-1');
     expect(tokensHtml).toContain('data-testid="toggle-raw-tokens-json"');
+    // Plan A compact two-track tab bar + eyebrow02 fix
+    const navMatch = tokensHtml.match(/<nav\b[^>]*aria-label="框架标签"[^>]*>([\s\S]*?)<\/nav>/)?.[1] ?? '';
+    expect(navMatch).toContain('class="fw2-tab-track"');
+    expect(navMatch).toContain('aria-label="规范视图"');
+    expect(navMatch).toContain('aria-label="治理与版本"');
+    expect(navMatch.replace(/<[^>]+>/g, '').trim()).toMatch(/^初衷与范围/);
+    expect(navMatch).not.toContain('00');
+    expect(navMatch).not.toContain('01 交互原则');
+    expect(navMatch).not.toContain('(6)');
+    expect(navMatch).not.toContain('(4)');
+    expect(navMatch).toContain('class="fw2-tab-count">6</span>');
+    expect(navMatch).toContain('class="fw2-tab-count">4</span>');
+    expect(tokensHtml).toContain('令牌与视觉规范');
+    expect(tokensHtml).not.toContain('class="fw2-eyebrow-pill">CDS 公共界面框架 · 交互原则与模块架构');
+    expect(tokensHtml).not.toContain('class="fw2-eyebrow-pill">CDS 公共界面框架 · 标准组件标本');
 
     // 5. 03 components renders live interactive seed specimens and folds long raw components markdown
     const componentsHtml = renderToStaticMarkup(

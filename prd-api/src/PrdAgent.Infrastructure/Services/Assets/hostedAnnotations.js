@@ -140,7 +140,37 @@
     }
     return index >= 0 ? { index: index, total: total } : undefined;
   }
+  var choiceInputs = 'input[type=checkbox i],input[type=radio i]';
+  var choiceContainer = 'fieldset,div,form,ul,ol,section,article,td,[role=group],[role=radiogroup]';
+  function choiceOwner(input) {
+    for (var parent = input.parentElement; parent; parent = parent.parentElement) {
+      if (parent.matches(choiceContainer) && parent.querySelectorAll(choiceInputs).length >= 2) return parent;
+    }
+  }
+  function choiceAt(target) {
+    if (!context?.pickingText || !(target instanceof Element) || target.closest('[data-map-annotation-layer]')) return;
+    var input = target.matches(choiceInputs) ? target : target.closest('label')?.control;
+    var box = input?.matches(choiceInputs) ? choiceOwner(input) : target.matches(choiceContainer) ? target
+      : target.matches('legend,h1,h2,h3,h4,h5,h6,strong') ? target.parentElement : null;
+    if (!box || !selectable(box)) return;
+    var items = Array.from(box.querySelectorAll(choiceInputs));
+    if (items.length < 2 || items.length > 80 || !items.every(function (x) {
+      return x.type === items[0].type && x.form === items[0].form && choiceOwner(x) === box;
+    })) return;
+    return { box: box, items: items };
+  }
+  // 只发回控件的可见标签和页面序号。禁止把 iframe 中的 HTML 或源坐标用于保存。
+  function choiceHit(choice) {
+    var all = Array.from(document.querySelectorAll(choiceInputs));
+    return { first: all.indexOf(choice.items[0]), total: all.length, type: choice.items[0].type,
+      labels: choice.items.map(function (input) {
+        return (input.closest('label')?.textContent || input.labels?.[0]?.textContent || input.getAttribute('aria-label') || '')
+          .trim().replace(/\s+/g, ' ').slice(0, 501);
+      }) };
+  }
   function editBlock(target) {
+    var choice = choiceAt(target);
+    if (choice) return choice.box;
     if (!selectable(target) || !context.pickingText) return target;
     return target.closest('p,li,h1,h2,h3,h4,h5,h6,td,th,pre,blockquote,figcaption') || target;
   }
@@ -149,20 +179,56 @@
     selectionLast = '';
     post('map-annotation-selection', { anchor: null });
   }
+  // 三击时 Chromium 会把选区末端放到下一段的起点。取实际有字的首尾位置，
+  // 使几何、同文序号和段落判断都不受尾部换行或缩进影响，跨段仍不得合并。
+  function trimRange(range) {
+    var root = range.commonAncestorContainer;
+    // 同段原生 Range 保留原容器，换版或替换了子节点时浏览器会自动让定位失效。
+    if (root.nodeType === Node.TEXT_NODE || root.matches?.('p,h1,h2,h3,h4,h5,h6,td,th,pre,figcaption')) return range;
+    var walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    var node = walker.nextNode();
+    var trimmed = null;
+    while (node) {
+      if (range.intersectsNode(node)) {
+        var start = node === range.startContainer ? range.startOffset : 0;
+        var end = node === range.endContainer ? range.endOffset : node.length;
+        var raw = node.data.slice(start, end);
+        if (raw.trim()) {
+          if (!trimmed) {
+            trimmed = document.createRange();
+            trimmed.setStart(node, start + raw.length - raw.trimStart().length);
+          }
+          trimmed.setEnd(node, start + raw.trimEnd().length);
+        }
+      } else if (trimmed) break;
+      node = walker.nextNode();
+    }
+    return trimmed || range;
+  }
   function updateSelectionCandidate() {
     selectionFrame = 0;
     var selection = window.getSelection();
     if (!context?.suggestSelection || context.enabled || context.pending || !selection || selection.isCollapsed || selection.rangeCount !== 1)
       return clearSelectionCandidate();
-    var range = selection.getRangeAt(0), value = range.toString();
-    if (value.trim().length < (context.canRewrite ? 1 : 2) || value.length > 1000) return clearSelectionCandidate();
+    var range = trimRange(selection.getRangeAt(0)), value = range.toString();
+    if (value.trim().length < (context.canRewrite ? 1 : 2) || value.length > (context.canRewrite ? 8000 : 1000)) return clearSelectionCandidate();
     var common = range.commonAncestorContainer;
-    var paragraph = (common.nodeType === Node.ELEMENT_NODE ? common : common.parentElement)?.closest('p');
+    var el = common.nodeType === Node.ELEMENT_NODE ? common : common.parentElement;
+    var paragraph = el?.closest('p');
+    if (context.canRewrite && !paragraph && common.nodeType === Node.TEXT_NODE)
+      paragraph = el.closest('li,h1,h2,h3,h4,h5,h6,td,th,pre,blockquote,figcaption') || el;
     if (!selectable(paragraph)) return clearSelectionCandidate();
     var rect = range.getBoundingClientRect();
     if (!rect.width || !rect.height || rect.bottom < 0 || rect.top > innerHeight) return clearSelectionCandidate();
     var candidate = { anchor: selectedTextAnchor(paragraph, range), rect: previewRect(rect) };
-    if (context.canRewrite) candidate.occurrence = editOccurrence(range, value);
+    if (context.canRewrite) {
+      candidate.occurrence = editOccurrence(range, value);
+      if (value.length > 1000) {
+        if (!candidate.occurrence) return clearSelectionCandidate();
+        candidate.editText = value;
+        candidate.anchor.text = value.slice(0, 1000);
+      }
+    }
     var key = JSON.stringify(candidate);
     if (key !== selectionLast) {
       selectionLast = key;
@@ -616,7 +682,7 @@
     }
     if (hoverDirty && context.enabled && pointer) {
       var target = document.elementFromPoint ? document.elementFromPoint(pointer.x, pointer.y) : currentHover;
-      currentHover = selectable(target) ? editBlock(target) : null;
+      currentHover = selectable(target) || choiceAt(target) ? editBlock(target) : null;
     }
     var hoverRect = currentHover && context.enabled && currentHover.isConnected ? currentHover.getBoundingClientRect() : null;
     var hoverViewportPositioned = !!hoverRect && viewportPositioned(currentHover);
@@ -769,7 +835,15 @@
     pointer = null; currentHover = null; schedule(false);
   });
   document.addEventListener('click', function (event) {
-    if (!context || !selectable(event.target) || event.composedPath().indexOf(host) >= 0) return;
+    if (!context || event.composedPath().indexOf(host) >= 0) return;
+    var choice = context.enabled && choiceAt(event.target);
+    if (!selectable(event.target) && !choice) {
+      if (context.enabled && context.pickingText && event.target instanceof Element && event.target.matches(choiceInputs)) {
+        event.preventDefault(); event.stopImmediatePropagation();
+        post('map-annotation-selected', { anchor: baseAnchor(event.target), editText: '', choice: { unsupported: true } });
+      }
+      return;
+    }
     if (!context.enabled) {
       if (!context.dualColumn || context.displayMode === 'hidden' || event.ctrlKey || event.metaKey || event.shiftKey
         || !window.getSelection()?.isCollapsed) return;
@@ -791,10 +865,16 @@
     event.preventDefault(); event.stopImmediatePropagation();
     var selection = window.getSelection(), anchor, el = event.target;
     if (selection && !selection.isCollapsed && selection.toString().trim()) {
-      var range = selection.getRangeAt(0), common = range.commonAncestorContainer;
+      var range = trimRange(selection.getRangeAt(0)), common = range.commonAncestorContainer;
       el = common.nodeType === Node.ELEMENT_NODE ? common : common.parentElement;
-      if (!selectable(el) || range.toString().length > 1000) return;
+      if (!selectable(el) || range.toString().length > (context.pickingText ? 8000 : 1000)) return;
       anchor = selectedTextAnchor(el, range);
+      choice = null;
+    } else if (choice) {
+      el = choice.box;
+      range = document.createRange();
+      range.selectNodeContents(el);
+      anchor = baseAnchor(el);
     } else if (context.pickingText) {
       el = editBlock(el);
       range = document.createRange();
@@ -813,7 +893,10 @@
     context.enabled = false; currentHover = null;
     // 仅回传本次选择在预览中的位置。保存仍由外层按正文版本和原文校验。
     var result = { anchor: anchor, rect: previewRect((range || el).getBoundingClientRect()) };
-    if (context.pickingText) {
+    if (choice) {
+      result.choice = choiceHit(choice);
+      result.editId = rememberTarget(range);
+    } else if (context.pickingText) {
       result.occurrence = editOccurrence(range, anchor.text);
       if (result.occurrence) result.editId = rememberTarget(range);
       result.editText = result.occurrence ? anchor.text.slice(0, 8001) : '';

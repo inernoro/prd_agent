@@ -2,10 +2,12 @@ import { MicroReplace } from '@/components/context-ask/MicroReplace';
 import { useSiteTextEdit } from '@/components/context-ask/SiteMicroReplace';
 import { PublishedPreviewFrame } from '@/components/web-hosting/PublishedPreviewFrame';
 import { ReviewDiscussionIcon, ReviewHistoryHint, ReviewReaderTabs, reviewReaderTint, useReviewReaderWidth, type ReviewHistoryHintValue } from '@/components/web-hosting/ReviewReaderChrome';
+import { ReaderResizeHandle, useReaderSidebar } from '@/components/context-ask/ReaderSidebar';
 import { ReviewSidebarResizeHandle, useReviewSidebarWidth } from '@/components/web-hosting/ReviewSidebarResizeHandle';
 import { HostedCollectionEditor } from '@/components/web-hosting/HostedCollectionManager';
 import HostedShareCollection from '@/components/web-hosting/HostedShareCollection';
 import RelatedDocumentsBar from '@/components/web-hosting/RelatedDocumentsBar';
+import { RelatedPreview } from '@/components/web-hosting/RelatedPreview';
 import SitePreviewModal from '@/components/web-hosting/SitePreviewModal';
 import { useRelatedSiteOpener } from '@/components/web-hosting/useRelatedSiteOpener';
 import type { RelatedDocument } from '@/services/real/relatedDocuments';
@@ -238,7 +240,9 @@ function ShareViewContent({ tokenOverride, siteIdOverride, passwordOverride, emb
     if (isAuthenticated && currentUserId && openedSiteId) void recordSiteView(openedSiteId);
   }, [isAuthenticated, currentUserId, openedSiteId]);
   const [loadError, setError] = useState<{ code: string; message: string } | null>(null);
-  const error = loadError ?? (fullData && requestedRelatedSiteId && !selectedSite ? { code: 'NOT_FOUND', message: '文档不存在或无权访问' } : null);
+  const relatedRoot = fullData?.shareType === 'single' && fullData.sites.length === 1 && !fullData.revisionId && !fixedRevisionId
+    && !fullData.collectionId && !fullData.documentCollectionId && requestedRelatedSiteId && !selectedSite ? fullData.sites[0] : null;
+  const error = loadError ?? (fullData && requestedRelatedSiteId && !selectedSite && !relatedRoot ? { code: 'NOT_FOUND', message: '文档不存在或无权访问' } : null);
   const [loading, setLoading] = useState(true);
   const [needPassword, setNeedPassword] = useState(false);
   const [password, setPassword] = useState(passwordOverride ?? '');
@@ -270,6 +274,7 @@ function ShareViewContent({ tokenOverride, siteIdOverride, passwordOverride, emb
   /** 打开过一次之后只藏不卸：卸载会丢掉对话和进行中的回答（见 AskPanel hidden 注释） */
   const [askEverOpened, setAskEverOpened] = useState(false);
   const reviewSidebar = useReviewSidebarWidth(readerWidth);
+  const askSidebar = useReaderSidebar(readerWidth);
   const [embeddedHtml, setEmbeddedHtml] = useState<{ siteUrl: string; html: string } | null>(null);
   /**
    * 取正文这一趟走到哪了 —— **必须带上它说的是哪个 siteUrl**。
@@ -872,6 +877,15 @@ function ShareViewContent({ tokenOverride, siteIdOverride, passwordOverride, emb
   }
 
   // ── Success: show site(s) ──
+  // 新标签打开关联内容仍以原分享为入口。通过原分享门禁后才取当前关联，且只渲染阅读器。
+  if (relatedRoot && requestedRelatedSiteId && token) {
+    return <div className="flex h-dvh flex-col bg-token-card text-token-primary">
+      <a className="flex h-11 shrink-0 items-center gap-2 px-4 text-sm" href={`/s/wp/${encodeURIComponent(token)}`}>
+        <ArrowLeft size={16} /><span className="truncate">{relatedRoot.title}</span>
+      </a>
+      <RelatedPreview key={requestedRelatedSiteId} siteId={relatedRoot.id} targetId={requestedRelatedSiteId} source={{ token, password: password || undefined }} />
+    </div>;
+  }
   if (!data) return null;
 
   if (data.revisionId && data.previewUrl) return (
@@ -998,7 +1012,7 @@ function ShareViewContent({ tokenOverride, siteIdOverride, passwordOverride, emb
           zIndex: pageFullscreen ? 2147483000 : undefined,
           display: 'grid',
           gridTemplateRows: isFullscreen ? 'minmax(0, 1fr)' : 'auto minmax(0, 1fr)',
-          gridTemplateColumns: !isFullscreen && (showComments || (showAsk && !textEdit.editing)) && sideBySide ? `minmax(0, 1fr) ${reviewSidebar.width}px` : 'minmax(0, 1fr)',
+          gridTemplateColumns: !isFullscreen && (showComments || (showAsk && !textEdit.editing)) && sideBySide ? `minmax(0, 1fr) ${showComments ? reviewSidebar.width : askSidebar.width}px` : 'minmax(0, 1fr)',
           overflow: 'hidden',
         }}
       >
@@ -1338,9 +1352,10 @@ function ShareViewContent({ tokenOverride, siteIdOverride, passwordOverride, emb
         {token && askEverOpened && (data.ask?.enabled || textEdit.edit) && (
           <aside className="review-sidebar review-b-surface" aria-label="提问"
             data-ask-visible={!textEdit.editing && showAsk && !isFullscreen && !review.historical || undefined}
-            style={{ position: 'relative', zIndex: 3, gridColumn: sideBySide ? 2 : 1, gridRow: 2, minHeight: 0, width: isMobile ? '100%' : reviewSidebar.width, justifySelf: 'end', height: '100%',
+            style={{ position: 'relative', zIndex: 3, gridColumn: sideBySide ? 2 : 1, gridRow: 2, minHeight: 0, width: isMobile ? '100%' : askSidebar.width, justifySelf: 'end', height: '100%',
               background: 'var(--ask-edit-background, var(--review-b-panel))',
               display: !textEdit.editing && showAsk && !isFullscreen && !review.historical ? 'flex' : 'none', flexDirection: 'column' }}>
+            {!isMobile && <ReaderResizeHandle {...askSidebar} />}
             {data.ask?.enabled ? <AskPanel hidden={textEdit.editing || !showAsk || isFullscreen || review.historical} source={{ mode: 'share', token, siteId: data.ask.siteId, password: password || undefined }}
               title={site.title || data.title || '这个页面'} welcome={data.ask.welcome} openingQuestions={data.ask.openingQuestions ?? []}
               edit={textEdit.edit}
