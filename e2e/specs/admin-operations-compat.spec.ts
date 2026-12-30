@@ -414,11 +414,9 @@ for (const route of ['release-console', 'release-center']) {
     expect(releaseReads).toEqual([]);
     if (route === 'release-console') await expect(page.getByRole('note')).toContainText('真实发布请在有发布数据与权限的 CDS 实例中操作');
     expect(invalidRequests).toEqual([]);
-    const validProjectId = await project.locator('option:not([value=""])').first().getAttribute('value');
-    expect(validProjectId).toBeTruthy();
-    await project.selectOption(validProjectId!);
-    await expect(project).toHaveValue(validProjectId!);
-    await expect.poll(() => new URL(page.url()).searchParams.get('project')).toBe(validProjectId);
+    await project.selectOption(target.projectId);
+    await expect(project).toHaveValue(target.projectId);
+    await expect.poll(() => new URL(page.url()).searchParams.get('project')).toBe(target.projectId);
     if (route === 'release-console') await expect(page.getByRole('heading', { name: '选择版本与目标', exact: true })).toBeVisible();
     else {
       await expect(page.getByRole('button', { name: '新建环境', exact: true })).toBeEnabled();
@@ -427,6 +425,54 @@ for (const route of ['release-console', 'release-center']) {
     expect(invalidRequests).toEqual([]);
   });
 }
+
+test('失效项目可主动回到全部项目，切换期间不显示旧环境或空态', async ({ page }) => {
+  await installOperationsFixtures(page);
+  await page.route('**/api/projects', route => route.fulfill({ json: { projects: [
+    { id: target.projectId, name: '原项目' }, { id: 'second', name: '新项目' },
+  ] } }));
+  await page.goto('http://127.0.0.1:5273/release-center?project=missing-project');
+  const project = page.getByRole('combobox', { name: '项目', exact: true });
+  await expect(page.getByRole('alert')).toContainText('项目不在此实例中');
+  await project.selectOption({ label: '全部项目' });
+  await expect(page.getByRole('heading', { name: '全部项目环境矩阵' })).toBeVisible();
+  await expect.poll(() => new URL(page.url()).searchParams.has('project')).toBe(false);
+  await project.selectOption(target.projectId);
+  const fleet = page.getByRole('region', { name: '全部环境', exact: true });
+  await expect(fleet).toContainText(targetName);
+
+  // 轮询只能看见稳定后的画面，额外捕获切换期间一闪而过的错误空态。
+  const flashedEmpty = await page.evaluateHandle(() => {
+    let seen = false;
+    const observer = new MutationObserver(records => {
+      for (const record of records) record.addedNodes.forEach(node => {
+        if (node.textContent?.includes('没有发布环境')) seen = true;
+      });
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
+    return () => { observer.disconnect(); return seen; };
+  });
+  let finish!: () => void;
+  const waiting = new Promise<void>(resolve => { finish = resolve; });
+  const nextTarget = { ...target, id: 'second-target', projectId: 'second', name: '新项目环境' };
+  await page.route('**/api/releases/center?project=second', async route => {
+    await waiting;
+    await route.fulfill({ json: { rows: [{ target: nextTarget, healthStatus: 'healthy', canRollback: false }], runs: [], plans: [] } });
+  });
+  await page.route('**/api/releases/targets?project=second', route => route.fulfill({ json: { targets: [nextTarget], archivedTargets: [], remoteHosts: [] } }));
+  try {
+    await project.selectOption('second');
+    await expect(page.getByRole('status', { name: '正在加载发布环境' })).toBeVisible();
+    await expect(fleet).toHaveCount(0);
+    await expect(page.getByRole('heading', { name: '没有发布环境' })).toHaveCount(0);
+  } finally {
+    finish();
+  }
+  await expect(fleet).toContainText(nextTarget.name);
+  await expect(fleet).not.toContainText(targetName);
+  expect(await flashedEmpty.evaluate(read => read())).toBe(false);
+});
+
 async function openProjectReleaseConsole(page: Page) {
   await expect(page).toHaveURL(/\/release-center/);
   const matrix = page.locator('section').filter({ has: page.getByRole('heading', { name: '全部项目环境矩阵', exact: true }) });

@@ -97,8 +97,8 @@ import { isReleaseTerminal } from '@/pages/release-center/types';
 
 type LoadState =
   | { status: 'loading' }
-  | { status: 'error'; message: string }
-  | { status: 'ok'; center: CenterResponse; hosts: RemoteHostOption[] };
+  | { status: 'error'; message: string; projectId?: string }
+  | { status: 'ok'; projectId: string; center: CenterResponse; hosts: RemoteHostOption[] };
 
 /**
  * 分区。第一屏横着比所有环境，下面接全部环境的最近发布和自动发布（一套系统常要发给
@@ -119,8 +119,10 @@ export function ReleaseCenterPage(): JSX.Element {
   const [projectListAttempt, setProjectListAttempt] = useState(0);
   const allProjectsMode = projectsLoaded && !projectId && projects.length > 0;
   const projectAvailable = projectsLoaded && Boolean(resolveReleaseProject(projectId, projects));
-  const [state, setState] = useState<LoadState>({ status: 'loading' });
-  const loadedScope = useRef(projectId);
+  const [result, setState] = useState<LoadState>({ status: 'loading' });
+  // 切换后的首帧也必须使用新项目的加载状态，不能用上一项目的结果判断空态。
+  const state: LoadState = result.status !== 'loading' && result.projectId !== undefined && result.projectId !== projectId
+    ? { status: 'loading' } : result;
   const [refreshing, setRefreshing] = useState(false);
   const [sectionRefresh, setSectionRefresh] = useState(0);
   const [refreshError, setRefreshError] = useState('');
@@ -196,7 +198,7 @@ export function ReleaseCenterPage(): JSX.Element {
     const controller = new AbortController();
     request.current = controller;
     // silent：后台轮询用——不闪 loading 骨架，数据到了原地替换（变化可感知但不清屏）。
-    if (!opts?.silent) setState(previous => previous.status === 'ok' && loadedScope.current === projectId ? previous : { status: 'loading' });
+    if (!opts?.silent) setState(previous => previous.status === 'ok' && previous.projectId === projectId ? previous : { status: 'loading' });
     if (!opts?.silent) setSectionRefresh(value => value + 1);
     if (!opts?.silent) setRefreshError('');
     // 后台轮询不能禁用手动刷新；用户可以取消卡住的静默请求。
@@ -207,15 +209,14 @@ export function ReleaseCenterPage(): JSX.Element {
         apiRequest<TargetsResponse>(`/api/releases/targets?project=${encodeURIComponent(projectId)}`, {signal:controller.signal}),
       ]);
       if (controller.signal.aborted) return;
-      loadedScope.current = projectId;
-      setState({ status: 'ok', center, hosts: targets.remoteHosts || [] });
+      setState({ status: 'ok', projectId, center, hosts: targets.remoteHosts || [] });
       setArchivedTargets(targets.archivedTargets || []);
     } catch (err) {
       if (controller.signal.aborted) return;
       if (!opts?.silent) {
         const message = err instanceof ApiError ? err.message : String(err);
         setRefreshError(message);
-        setState(previous => previous.status === 'ok' && loadedScope.current === projectId ? previous : {status:'error',message});
+        setState(previous => previous.status === 'ok' && previous.projectId === projectId ? previous : { status: 'error', projectId, message });
       }
     } finally {
       if (request.current === controller) { request.current = null; setRefreshing(false); }
@@ -313,7 +314,7 @@ export function ReleaseCenterPage(): JSX.Element {
     return () => controller.abort();
   }, [projectId, projectAvailable, section, sectionRefresh]);
 
-  const center = projectAvailable && loadedScope.current === projectId && state.status === 'ok' ? state.center : undefined;
+  const center = projectAvailable && state.status === 'ok' ? state.center : undefined;
   const rows = useMemo(() => center?.rows ?? [], [center]);
   const runs = useMemo(() => center?.runs ?? [], [center]);
   const commitMeta = useMemo(() => center?.commitMeta ?? {}, [center]);
