@@ -150,9 +150,12 @@ describe('左轨加载轮廓（防重载瞬时塌缩且不授予权限）', () =
         ),
       ),
     );
-    expect(pendingHtml).toContain('href="/release-center"');
-    expect(pendingHtml).toContain('href="/perception"');
-    expect(pendingHtml).toContain('href="/cds-settings"');
+    expect(pendingHtml.match(/data-rail-placeholder=/g)).toHaveLength(9);
+    expect(pendingHtml).not.toContain('href="/release-center"');
+    expect(pendingHtml).not.toContain('href="/perception"');
+    expect(pendingHtml).not.toContain('href="/cds-settings"');
+    expect(pendingHtml).not.toContain('cds-agent-access-entry');
+    expect(pendingHtml).not.toContain('cds-bug-report-entry');
 
     // /api/auth/status 请求失败或非 OK 返回后（authLoading=false, status=null）必须立刻收回轮廓（fail-closed）
     const failedAuthHtml = renderToStaticMarkup(
@@ -179,6 +182,7 @@ describe('左轨加载轮廓（防重载瞬时塌缩且不授予权限）', () =
     expect(failedAuthHtml).not.toContain('href="/release-center"');
     expect(failedAuthHtml).not.toContain('href="/perception"');
     expect(failedAuthHtml).not.toContain('CDS 系统设置');
+    expect(failedAuthHtml).not.toContain('data-rail-placeholder');
 
     // 认证明确返回未登录或普通成员时绝不复用管理员轮廓
     const resolvedMemberHtml = renderToStaticMarkup(
@@ -201,6 +205,8 @@ describe('左轨加载轮廓（防重载瞬时塌缩且不授予权限）', () =
         ),
       ),
     );
+    expect(resolvedMemberHtml).not.toContain('data-rail-placeholder');
+    expect(resolvedMemberHtml).toContain('href="/release-center"');
     expect(resolvedMemberHtml).not.toContain('href="/perception"');
     expect(resolvedMemberHtml).not.toContain('CDS 系统设置');
 

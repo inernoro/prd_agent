@@ -7,7 +7,8 @@ import assert from 'node:assert/strict';
 const skeleton = 'main .cds-workspace [aria-label="加载项目列表"]';
 const actions = `${skeleton} .cds-project-inventory-actions`;
 /** 只有确认过的系统所有者才有这个导航，它出现即代表登录状态已经生效。 */
-const ownerNav = page => page.locator('a.cds-rail-item[aria-label="发布中心"]').first();
+const ownerNav = page => page.locator('a.cds-rail-item[aria-label="CDS 系统设置"]').first();
+const memberNav = page => page.locator('a.cds-rail-item[aria-label="发布中心"]').first();
 
 export async function verifyProjectListAuthPending(browser, base) {
   const context = await browser.newContext({ viewport: { width: 1440, height: 940 } });
@@ -27,13 +28,17 @@ export async function verifyProjectListAuthPending(browser, base) {
       await page.locator(skeleton).waitFor();
       const read = () => page.locator(skeleton).evaluate(element => ({ html: element.outerHTML, height: element.getBoundingClientRect().height }));
       const pending = await read();
+      assert.equal(await memberNav(page).count(), 0, 'unresolved authentication must not expose member navigation');
+      assert.equal(await page.locator('.cds-agent-access-entry, .cds-bug-report-entry').count(), 0);
       assert.equal(await ownerNav(page).count(), 0, 'unresolved authentication must not expose owner navigation');
       assert.equal(await page.locator(`${skeleton} button:not([disabled])`).count(), 0, 'the waiting contour must stay inert');
       const arrived = page.waitForResponse(response => response.url().endsWith('/api/auth/status'));
       release();
       await arrived;
+      await memberNav(page).waitFor();
       if (owner) await ownerNav(page).waitFor();
       else await page.waitForFunction(selector => !document.querySelector(selector), actions);
+      assert.equal(await ownerNav(page).count(), owner ? 1 : 0);
       const resolved = await read();
       assert.equal(await page.locator(actions).count(), owner ? 1 : 0);
       await page.close();

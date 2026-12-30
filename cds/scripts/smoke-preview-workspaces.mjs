@@ -44,7 +44,8 @@ try {
       await workspace(page, '工程规划', 'planning', decision, mobile);
       assert.equal(workspaceDemoProjectId, demo, '项目列表和工作区必须声明同一个可读演示项目');
       assert.deepEqual(await page.getByRole('combobox', { name: '选择项目' }).locator('option').evaluateAll(rows =>
-        rows.map(option => option.value)), [demo], '工程规划仅应列出当前会话可读的项目');
+        rows.map(option => [option.value, option.disabled, option.selected])),
+        [['', true, false], [demo, false, true]], '工程规划仅应列出禁用的占位项与当前会话可读的演示项目');
       await (mobile ? decision.tap() : decision.click());
       const record = page.getByRole('dialog', { name: planningLabel });
       await record.getByText('为什么这样定', { exact: true }).waitFor();
