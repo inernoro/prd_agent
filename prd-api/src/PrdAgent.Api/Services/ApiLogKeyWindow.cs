@@ -26,45 +26,45 @@ internal static partial class ApiLogQueries
         new("$sortArray", new BsonDocument { { "input", "$ids" }, { "sortBy", -1 } });
 
     private static async Task<BsonDocument?> RankBroadAsync(IMongoCollection<ApiRequestLog> logs,
-        FilterDefinition<ApiRequestLog> filter, int take, long started, CancellationToken ct, BsonDocument hint, BsonDateTime floor, bool trackOldest)
+        FilterDefinition<ApiRequestLog> filter, int take, long started, CancellationToken ct, BsonDateTime floor, bool trackOldest)
     {
         var group = CountCandidates(take, floor);
         // 只有先选结束时间、再补开始时间时需要整个结果的最早时间。不要用预览或窗口的最早时间。
         if (trackOldest) group["$group"].AsBsonDocument.Add("oldest", new BsonDocument("$min", "$StartedAt"));
         var ranked = await logs.Aggregate(new AggregateOptions
             {
-                Hint = hint, AllowDiskUse = false, MaxTime = HistoryStageLimit(Stopwatch.GetElapsedTime(started), RequestLimit)
+                Hint = new BsonDocument("$natural", 1), AllowDiskUse = false,
+                MaxTime = HistoryStageLimit(Stopwatch.GetElapsedTime(started), RequestLimit)
             }).Match(filter)
-            .AppendStage<BsonDocument>(group)
-            .AppendStage<BsonDocument>(new BsonDocument("$project", new BsonDocument
-            {
-                { "total", 1 }, { "included", 1 }, { "oldest", 1 }, { "ids", OrderedPositions() }
-            })).FirstOrDefaultAsync(ct);
-        if (ranked == null || VerifyCandidates(ranked, take, floor)) return ranked;
+            .AppendStage<BsonDocument>(group).FirstOrDefaultAsync(ct);
+        if (ranked == null || VerifyCandidates(ranked, take)) return ranked;
 
-        // 同一时刻的记录过多或有乱序补写时，用完整排序确定页序和总数。
-        return await RankAsync(logs, filter, take, true, false, started, ct, hint);
+        // 例如旧边界内发生删除。候选不足时不拼接两次查询的键或总数。
+        return await RankAsync(logs, filter, take, true, false, started, ct, new BsonDocument("$natural", -1));
     }
 
     internal static BsonDocument CountCandidates(int take, BsonDateTime floor) => new("$group", new BsonDocument
     {
         { "_id", BsonNull.Value }, { "total", new BsonDocument("$sum", 1) },
-        { "included", new BsonDocument("$sum", new BsonDocument("$cond", new BsonArray
-            { new BsonDocument("$gte", new BsonArray { "$StartedAt", floor }), 1, 0 })) },
-        { "ids", FirstPositions(take + 2000) }
+        // 下界只控制进入排序的键。$maxN 忽略 null，保留全体候选中最大的 N 个二元组，
+        // 因此无论并列或补写在什么物理位置，只要填满窗口，未参与排序的旧记录都在窗口之后。
+        { "ids", new BsonDocument("$maxN", new BsonDocument
+            {
+                { "n", take },
+                { "input", new BsonDocument("$cond", new BsonArray
+                    {
+                        new BsonDocument("$gte", new BsonArray { "$StartedAt", floor }),
+                        new BsonArray { "$StartedAt", "$_id" }, BsonNull.Value
+                    }) }
+            }) }
     });
 
-    internal static bool VerifyCandidates(BsonDocument ranked, int take, BsonDateTime floor)
+    internal static bool VerifyCandidates(BsonDocument ranked, int take)
     {
         var ids = ranked["ids"].AsBsonArray;
         var total = ranked["total"].ToInt64();
-        var included = ranked["included"].ToInt64();
-        // 候选是全体的子集。若排序后第 included 条仍达到下界，所有达到下界的键都在候选中，
-        // 即使下界上有并列时间或更老的物理位置有补写，也不会漏掉排在前 take 位的记录。
-        if (total != ids.Count && (included < take || included > ids.Count ||
-            ids[(int)included - 1][0] is not BsonDateTime last || last.MillisecondsSinceEpoch < floor.MillisecondsSinceEpoch))
-            return false;
-        ranked["ids"] = new BsonArray(ids.Take(take).Select(pair => new BsonArray { pair[1], pair[0] }));
+        if (ids.Count != Math.Min(total, take)) return false;
+        ranked["ids"] = new BsonArray(ids.Select(pair => new BsonArray { pair[1], pair[0] }));
         return true;
     }
 
