@@ -405,6 +405,19 @@ describe('已绑定账号的登录方式', () => {
     expect(useAuthStore.getState().cdsAutoLoginPaused).toBe(true);
   });
 
+  it.each([true, false])('Google 登录与隐私说明同时显示，不触发授权，开关为 %s', async (googleEnabled) => {
+    api.getSsoOptions.mockResolvedValue({ success: true, data: { items: [], googleEnabled, passwordLoginDisabled: true } });
+    await mount('/login');
+    const link = host.querySelector<HTMLAnchorElement>('a[href="/privacy.html"]');
+    expect(Boolean(link)).toBe(googleEnabled);
+    if (googleEnabled) {
+      expect(host.textContent).toContain('仅限已绑定的 MAP 账号');
+      expect(link?.target).toBe('_blank');
+      expect(link?.relList.contains('noreferrer')).toBe(true);
+    }
+    expect(methods.loginGoogle).not.toHaveBeenCalled();
+  });
+
   it('Google 未绑定时保留返回目标，不兑换、不登录', async () => {
     await mount('/login?googleLogin=unbound&returnUrl=%2Fsettings');
     expect(host.textContent).toContain('未绑定 MAP');
