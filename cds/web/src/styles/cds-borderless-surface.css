@@ -223,7 +223,6 @@ html[data-ui-scale='100'] {
 [data-cds-mobile-inspect='true'] .cds-touch-target::after {
   border: 1.5px dashed hsl(var(--ok));
   background: hsl(var(--ok) / 0.12);
-  pointer-events: none;
 }
 
 @media (max-width: 767px) {
