@@ -9,7 +9,7 @@
  * 每条都配了反向断言：把判据改掉用例必须变红，否则它是空跑的绿灯。
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { mapVersionUrl, type MapMainEvidence } from '../../src/services/map-main-release.js';
+import type { MapMainEvidence } from '../../src/services/map-main-release.js';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -211,7 +211,7 @@ describe('定时发布 · release 动作', () => {
         githubInstallationId: 3, ciImageStatus: 'ready', ciTargetSha: COMMIT_B });
       runtime(COMMIT_B);
       Object.assign(target(), { environment: 'production', isCanonical: true, projectIdentity: { repository } });
-      target().ssh!.healthcheckUrl = mapVersionUrl;
+      target().ssh!.healthcheckUrl = 'https://map.example.com/api/version';
       const profiles = [{ id: 'web', buildScope: ['prd-admin/**'], activeDeployMode: 'ci', deployModes: { ci: { prebuilt: true } } }];
       vi.spyOn(stateService, 'getBuildProfilesForProject').mockReturnValue(profiles as never);
       vi.spyOn(stateService, 'getEffectiveProfilesForBranch').mockReturnValue(profiles as never);
@@ -351,6 +351,35 @@ describe('定时发布 · release 动作', () => {
       await tick();
       expect(deploy).not.toHaveBeenCalled();
       expect(release.calls.startRelease).toHaveLength(0);
+    });
+
+    it('以正式目标为准，拒绝不合规探针、核对期间的目标变更', async () => {
+      for (const bad of ['invalid', 'http://map.example.com/api/version', 'https://map.example.com/',
+        'https://user@map.example.com/api/version', 'https://map.example.com/api/version?branch=other']) {
+        target().ssh!.healthcheckUrl = bad;
+        await tick();
+      }
+      expect(version).not.toHaveBeenCalled();
+      target().ssh!.healthcheckUrl = 'https://production.example.com/api/version';
+      version.mockImplementationOnce(async () => {
+        target().ssh!.healthcheckUrl = 'https://changed.example.com/api/version';
+        return true;
+      });
+      await tick();
+      expect(version).toHaveBeenCalledWith('demo', COMMIT_A, 'https://production.example.com/api/version');
+      expect(deploy).not.toHaveBeenCalled();
+      expect(release.calls.startRelease).toHaveLength(0);
+    });
+
+    it('目标级审批预检失败时记为失败并通知，不能以跳过清零', async () => {
+      Object.assign(branch(), { githubCommitSha: head, ciTargetSha: head });
+      runtime(head);
+      target().governance = { required: true, enabledAt: '2026-12-01', enabledBy: 'owner' };
+      release.preflightResult = { ok: false, checks: [{ id: 'branch', label: '预览', status: 'fail', message: '未通过', blocking: true }] };
+      expect((await tick())?.status).toBe('failed');
+      expect(events).toContainEqual({ type: 'release.schedule.approval-required', data: expect.objectContaining({ commitSha: head }) });
+      expect(release.calls.startRelease).toHaveLength(0);
+      expect(stateService.getScheduledJob('job_release')?.actions?.[0]).not.toHaveProperty('requireApproval', true);
     });
 
     it('预览已对齐也尊重目标审批、规则停用、失败与回滚', async () => {

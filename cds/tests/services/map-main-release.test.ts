@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ReleaseGovernanceGit } from '../../src/services/release-governance-git.js';
 import { mapReleaseEvidence } from '../../src/services/map-release-evidence.js';
-import { mapVersionUrl } from '../../src/services/map-main-release.js';
+const mapVersionUrl = 'https://map.example.com/api/version';
 
 const base = 'a'.repeat(40);
 const head = 'b'.repeat(40);
@@ -46,9 +46,9 @@ describe('MAP 发布证据', () => {
       expect(fetcher.mock.calls.at(-1)![0]).toContain('event=push');
     }
     fetcher.mockResolvedValueOnce(Response.json({ actualCommit: head, expectedCommit: base, commitMatch: 'mismatch' }));
-    expect(await evidence.version('demo', base)).toBe(false);
+    expect(await evidence.version('demo', base, mapVersionUrl)).toBe(false);
     fetcher.mockResolvedValueOnce(Response.json({ actualCommit: base, expectedCommit: base, commitMatch: 'match' }));
-    expect(await evidence.version('demo', base)).toBe(true);
+    expect(await evidence.version('demo', base, mapVersionUrl)).toBe(true);
     expect(fetcher.mock.calls.at(-1)![0]).toBe(mapVersionUrl);
     expect(records).toHaveLength(9);
     expect(JSON.stringify(records)).not.toContain('test-credential');

@@ -2,7 +2,7 @@ import type { StateService } from './state.js';
 import type { GitHubAppClient } from './github-app-client.js';
 import type { ServerEventLogSink } from './server-event-log-store.js';
 import { createExternalResponseAudit } from './standby-response-audit.js';
-import { mapVersionUrl, type MapMainEvidence } from './map-main-release.js';
+import type { MapMainEvidence } from './map-main-release.js';
 import { verifyProjectReleaseCI } from './project-release-ci.js';
 
 /** 核对只读接口。仅记录判定所用的版本、工作流与状态，不把认证头或 GitHub 原文写入任务日志。 */
@@ -45,9 +45,9 @@ export function mapReleaseEvidence(
   }
   return {
     git, deployPreview,
-    async version(projectId, sha) {
+    async version(projectId, sha, endpoint) {
       const version = await verify(projectId, sha, 'map', async read => {
-        const response = await read(mapVersionUrl, { headers: { 'cache-control': 'no-cache' }, signal: AbortSignal.timeout(10_000) });
+        const response = await read(endpoint, { headers: { 'cache-control': 'no-cache' }, signal: AbortSignal.timeout(10_000) });
         const body = response.ok && await response.json();
         return { ok: body?.commitMatch === 'match' && body.actualCommit === sha && body.expectedCommit === sha };
       });
