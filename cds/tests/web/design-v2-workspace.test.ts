@@ -2346,6 +2346,21 @@ describe('已发布的演示、评论和交付布局', () => {
           const bounds = img.getBoundingClientRect();
           return bounds.top < frame.bottom && bounds.bottom > frame.top;
         }).map(img => img.getAttribute('src')));
+        console.log('cover-sample', width, observer, JSON.stringify(near.map(url => url?.split('/').pop())));
+        if (near.some(url => !url?.includes('/cover-light-'))) {
+          for (let frame = 0; frame < 5; frame++) {
+            const result = await images.evaluateAll(async rows => {
+              await new Promise(requestAnimationFrame);
+              const root = rows[0].closest('.cds-main')!;
+              const box = root.getBoundingClientRect();
+              return [box.top, box.bottom, root.scrollTop, rows.map(el => {
+                const img = el as HTMLImageElement, rect = img.getBoundingClientRect();
+                return [rect.top, rect.bottom, img.getAttribute('src')?.split('/').pop(), img.naturalWidth];
+              }).filter(row => Number(row[0]) < box.bottom && Number(row[1]) > box.top)];
+            });
+            console.log('cover-after', frame, JSON.stringify(result));
+          }
+        }
         expect(near.length).toBeGreaterThan(0);
         expect(near.every(url => url?.includes('/cover-light-'))).toBe(true);
         if (observer) {
