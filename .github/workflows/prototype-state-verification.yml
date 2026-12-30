@@ -1,0 +1,63 @@
+name: Prototype state verification
+on:
+  push:
+    branches: [codex/cds-record-states-p4b2dyj7q]
+    paths: [.github/workflows/prototype-state-verification.yml]
+permissions: {contents: read}
+jobs:
+  states:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            .github/native-display
+            .claude/skills/cds
+      - name: Prepare one-use transport
+        run: node .github/native-display/envelope.cjs init "$RUNNER_TEMP"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: request
+          path: ${{ runner.temp }}/public.der
+          if-no-files-found: error
+          retention-days: 1
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1
+        with:
+          version: 10.12.4
+      - name: Install the locked browser driver in isolation
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/probe"
+          cp .github/native-display/{package.json,pnpm-lock.yaml} "$RUNNER_TEMP/probe/"
+          cd "$RUNNER_TEMP/probe"
+          pnpm install --frozen-lockfile --ignore-scripts
+          pnpm exec playwright-core install chromium-headless-shell
+      - name: Receive offline test input
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          INPUT_HASH: 011cae993d80c9962e0372165c2ffc5a3ebfa72d08e3f8fabc3991d3d0f028e8
+        run: node .github/native-display/envelope.cjs receive "$RUNNER_TEMP"
+      - name: Verify every state with the original G-13 program
+        env:
+          RETURN_KEY: MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEA605x0WdYy/AtFq3LDag8inarP+HF6g+Q59tpCxaxW8JW3DjNqTh8Q3YKYPVCe0EH/gHH0J+HnO+GDJogoK/nJ8YO7kJfLSF+fRmd7LU1GwNiUAHyC4BwuA7DhEz6rqI3bW4jbnOfHSEJJRzXvksCueOy0yaLV5JLwZnqMHmHWGKAbNHBaad/kv/z8/VzdwRZn0WwpUE3Ej0nZup99zk4fslV1ZQIETZ69++N8FfZYmiminnXX9cfj7YgMQ3QMTWtKO/dm4uqfQvuFxZ1DDW7gwMFigUh5W8O10LQ+LBvXRDXfQmhTzMSp+QUbcPqKAAonw/8EX8oVEvvM9TK7s3D2SQqTuwPmazct4zkNKpBP/8e/oyg134L7I1UGuXG4DX0DZDxPJCnA7dP1jFhU37CEBt3ahYlUFFAD+lEXczM2N1DxUJtto4uGoq3WilEB7uUXJdREBOlTdcmlA1+Jk92u/0xBJQYQFfZj5A41KW17vnUZhl+iEB1qBuFvdIhOTevAgMBAAE=
+        run: |
+          set -euo pipefail
+          export CDS_PLAYWRIGHT="$RUNNER_TEMP/probe/node_modules/playwright-core"
+          node .github/native-display/judge.cjs unpack
+          sha256sum .claude/skills/cds/scripts/design/{states,states-core,browser}.mjs
+          status=0
+          node .claude/skills/cds/scripts/design/states.mjs --dir "$RUNNER_TEMP/draft" --all > "$RUNNER_TEMP/result.log" 2>&1 || status=$?
+          node .github/native-display/judge.cjs pack
+          exit "$status"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: evidence
+          path: ${{ runner.temp }}/states.bin
+          if-no-files-found: error
+          retention-days: 1
+      - name: Remove temporary input and evidence
+        if: always()
+        run: rm -rf "$RUNNER_TEMP"/{source.gz,session.pem,public.der,states.bin,draft,result.log}
