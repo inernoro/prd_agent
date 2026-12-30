@@ -268,7 +268,7 @@ type Props = {
 export function RecordTimeline({ renderHeader, entry, version, requirement, onView, onAccept, onOriginal, onScreen, initialProof, onProofVersion }: Props) {
   const location = useLocation();
   const [, setParams] = useSearchParams();
-  const mobile = useMemo(() => typeof window === 'undefined' ? undefined : window.matchMedia?.('(max-width: 767px)'), []);
+  const mobile = useMemo(() => typeof window === 'undefined' ? undefined : window.matchMedia?.('(max-width: 47.9375rem)'), []);
   const [narrowRecord, setNarrowRecord] = useState(mobile?.matches ?? false);
   useLayoutEffect(() => {
     if (!mobile) return;

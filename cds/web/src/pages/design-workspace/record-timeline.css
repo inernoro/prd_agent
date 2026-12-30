@@ -367,7 +367,7 @@
 @media (max-width: 1160px) {
   .rt-tools > button span { display: none; }
 }
-@media (max-width: 767px) {
+@media (max-width: 47.9375rem) {
   .rt-bar .rt-tools { gap: 2px; padding-block: 0; justify-content: space-between; }
   .rt-tools button { min-height: max(34px, 2.5rem); }
   .rt-tools > button { padding-inline: 0; }
@@ -498,7 +498,7 @@
 }
 .rt .da details[open] > summary::before { transform: rotate(45deg); }
 /* 记录与同轮验收共用紧凑页头，常规验收和其他页继续使用主线布局。 */
-@media (max-width: 767px) {
+@media (max-width: 47.9375rem) {
   :is(.rt-bar, .dw-workspace:has(.rt-snapshot)) { --rt-min: max(46px, var(--cds-touch-min, 44px)); }
   :is(.rt-bar, .dw-workspace:has(.rt-snapshot)) .dw-head--draft .dw-draft-bar {
     flex-direction: row;
@@ -509,10 +509,10 @@
   }
   :is(.rt-bar, .dw-workspace:has(.rt-snapshot)) .dw-draft-bar .dw-draft-heading { flex: 1 1 auto; gap: 4px; min-width: 0; }
   :is(.rt-bar, .dw-workspace:has(.rt-snapshot)) .dw-draft-heading h1 { min-width: 0; font-size: 16px; }
-  :is(.rt-bar, .dw-workspace:has(.rt-snapshot)) .dw-draft-heading .dw-status { font-size: 11px; flex: none; }
+  :is(.rt-bar, .dw-workspace:has(.rt-snapshot)) .dw-draft-heading .dw-status { font-size: 12px; flex: none; }
   :is(.rt-bar, .dw-workspace:has(.rt-snapshot)) .dw-draft-heading .dw-same-version { display: none; }
   :is(.rt-bar, .dw-workspace:has(.rt-snapshot)) .dw-draft-bar .dw-draft-actions { height: 44px; padding: 0 5px 0 0; gap: 5px; width: auto; flex: none; align-items: center; }
-  :is(.rt-bar, .dw-workspace:has(.rt-snapshot)) .dw-draft-actions .dw-version-select-shell.dw-select-shell { width: clamp(68px, 20vw, 128px); height: 34px; }
+  :is(.rt-bar, .dw-workspace:has(.rt-snapshot)) .dw-draft-actions .dw-version-select-shell.dw-select-shell { width: clamp(62px, 18vw, 128px); height: 34px; }
   :is(.rt-bar, .dw-workspace:has(.rt-snapshot)) .dw-draft-actions .dw-version-select-shell select.dw-select-shell-native.dw-version-select {
     inset-block-start: 50% !important; height: 46px !important; transform: translateY(-50%);
   }
@@ -541,7 +541,7 @@
   :is(.rt-bar, .dw-workspace:has(.rt-snapshot)) .dw-draft-tabbar .dw-tablinks { gap: 0; align-items: center; }
   :is(.rt-bar, .dw-workspace:has(.rt-snapshot)) .dw-head--draft .dw-tab { height: 34px; min-height: 34px; min-width: 46px; justify-content: center; gap: 3px; }
   :is(.rt-bar, .dw-workspace:has(.rt-snapshot)) .dw-head--draft .dw-tab::after { content: ''; position: absolute; inset: -6px 0 -8px; }
-  :is(.rt-bar, .dw-workspace:has(.rt-snapshot)) .dw-head--draft .dw-tab-todo { max-width: none; font-size: 11px; padding-inline: 4px; }
+  :is(.rt-bar, .dw-workspace:has(.rt-snapshot)) .dw-head--draft .dw-tab-todo { max-width: none; font-size: 12px; padding-inline: 4px; }
   .rt-bar .rt-tools { gap: 0; height: 44px; min-height: 44px; justify-content: end; }
   .rt-bar .rt-tools > button { min-width: var(--rt-min); }
   .rt-bar .rt-tools .rt-switch { gap: 0; margin: 0; padding: 2px; }
@@ -593,7 +593,7 @@
   :is(.rt-bar, .dw-workspace:has(.rt-snapshot)) .dw-head--draft .dw-tab-todo {
     min-width: 16px; font-size: 0; padding: 0 3px; display: inline-flex; justify-content: center; align-items: center;
   }
-  :is(.rt-bar, .dw-workspace:has(.rt-snapshot)) .dw-head--draft .dw-tab-todo::before { content: attr(data-count); font-size: 11px; }
+  :is(.rt-bar, .dw-workspace:has(.rt-snapshot)) .dw-head--draft .dw-tab-todo::before { content: attr(data-count); font-size: 12px; }
 }
 @media (max-width: 359px) {
   .rt-bar .rt-tools .rt-switch button[aria-pressed=true] { display: none; }

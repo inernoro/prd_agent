@@ -2654,7 +2654,7 @@ describe('设计的导航与状态', () => {
       await tools.waitFor();
       expect(await page.locator('.rt .rt-top').count()).toBe(0);
       expect(await page.getByRole('combobox', { name: '稿件版本' }).count()).toBe(1);
-      for (const width of [320, 375, 390, 430, 768, 853, 1024, 1280, 1440]) {
+      for (const width of [320, 375, 390, 430, 767, 768, 853, 1024, 1280, 1440]) {
         await page.setViewportSize({ width, height: 800 });
         await expect.poll(() => tools.locator('[data-record-menu]').count()).toBe(width < 768 ? 1 : 0);
         if (width < 768) expect.soft((await tools.boundingBox())?.height, String(width)).toBeLessThanOrEqual(44);
@@ -2691,8 +2691,11 @@ describe('设计的导航与状态', () => {
             const select = bar.querySelector('select.dw-version-select')!;
             const hit = select.getBoundingClientRect();
             const frame = select.closest('.dw-version-select-shell')!.getBoundingClientRect();
-            return { center: Math.abs(hit.y + hit.height / 2 - frame.y - frame.height / 2), height: hit.height };
+            const status = bar.querySelector('.dw-draft-heading .dw-status')!;
+            return { center: Math.abs(hit.y + hit.height / 2 - frame.y - frame.height / 2), height: hit.height,
+              statusSize: parseFloat(getComputedStyle(status).fontSize) };
           });
+          expect.soft(top.statusSize, String(width)).toBeGreaterThanOrEqual(12);
           expect.soft(top.height, String(width)).toBeGreaterThanOrEqual(44);
           expect.soft(top.center, String(width)).toBeLessThanOrEqual(1);
         }
@@ -2786,8 +2789,12 @@ describe('设计的导航与状态', () => {
     const holder = { id: 'art', label: '设计', kind: 'design-agent' as const };
     const from = { id: 'build', label: '实现', kind: 'impl-agent' as const };
     draft.recordDeployment = { ...draft.recordDeployment!, version: 1, target: 'installed', status: 'changed', runId: 'old' };
-    const next = () => text(design(`&design=${draft.id}&version=1&tab=log`, { ...workspace, designs: [draft] })
-      .split('data-node="-1"')[1].split('data-next')[1].split('</button>')[0]);
+    const next = () => {
+      const card = design(`&design=${draft.id}&version=1&tab=log`, { ...workspace, designs: [draft] })
+        .split('data-node="-1"')[1].split('class="rt-next"')[1].split('</div>')[0];
+      expect(card).toContain('data-next');
+      return text(card);
+    };
     draft.control = { state: 'waiting', control: { id: 'turn', givenAt: at, holder, from, note: '旧提交直接签收' },
       text: '', events: [], needsAttention: false };
     expect(next()).toMatch(/设计智能体.*先接收.*实现智能体.*仅重查变化项/);
