@@ -174,7 +174,7 @@ const CDS_AGENT_CAPABILITY_SEEDS = [
   ['identity-connections', '原账号设备接入与恢复', 'identity-connections.ts', 'mixed', 'public', 'write', 'direct', 'cds', 'connect --recover', '已获项目授权的用户可在 CDS 登录后自助确认本人设备；旧申请和历史匿名凭据由系统管理员核对'],
   ['code-reviews', '代码审查任务与报告上传', 'code-reviews.ts', 'mixed', 'project', 'write', 'direct', 'cds', 'code-review', 'ZIP/GitHub/CDS 项目分支固定快照；list 可附带当前项目分支 ID，submit 三选一且复用项目仓库授权；四个本地 stdio MCP 工具仅限项目任务与报告，复用项目权限，get 可分页读取已保存的问题、覆盖说明和报告链接，不触发分析；settings 仅限无项目作用域的管理员或 bootstrap 配置引擎引用，不暴露 settings MCP 工具；取消可停止任务，报告上传按内容去重，邮件仅在提交者指定时发送'],
   ['instance-catalog', '主备 CDS 实例目录', 'instance-catalog.ts', 'mixed', 'project', 'read-only', 'direct', 'cds', 'instance', '只读公共地址；已登记集群成员沿用统一授权，切换不迁移数据库或接管流量'],
-  ['draft-task-access', '单份草稿授权', 'draft-task-access.ts', 'project', 'system', 'write', 'guided', 'cds-design', 'design draft', '初始实例凭据只能提出申请。系统管理员批准后，原工作区可续改指定草稿，任务结束或 24 小时后失效。'],
+  ['task-access', '按任务申请临时权限', 'task-access.ts', 'project', 'system', 'write', 'guided', 'cds', 'task', '原工作区按需申请一份草稿、一个服务的日志、一张预览表或一版稿件的反馈。系统管理员批准后生效，结束、收回或到期即失效。'],
   ['access-requests', 'Agent 项目授权申请', 'access-requests.ts', 'mixed', 'public', 'write', 'direct', 'cds', 'connect', '发起申请可免密，批准和拒绝必须由人类页面完成'],
   ['auth-local', '本地账号与用户管理', 'auth-local.ts', 'system', 'human-only', 'write', 'guided', 'cds', '', '密码和用户管理不得经对话或普通 Agent 工具传递'],
   ['account-identities', '账号登录方式与邀请激活', 'account-identities.ts', 'system', 'human-only', 'protocol', 'protocol-only', 'cds', '', '本人通过 CDS 页面使用 GitHub、Google 或有效邀请。绑定和解绑须验证本人会话，解绑后须保留可用登录方式。'],
@@ -278,7 +278,7 @@ const MCP_TOOLS_BY_CAPABILITY: Readonly<Partial<Record<string, readonly string[]
 };
 
 const CAPABILITIES_WITHOUT_MCP = new Set([
-  'draft-task-access',
+  'task-access',
   'registry-credentials',
   'improvements',
   'host-capacity-observation',
@@ -322,7 +322,7 @@ export const CDS_AGENT_CAPABILITY_DEFINITIONS: readonly CdsAgentCapabilityDefini
   });
 
 export const AGENT_MISSION_CAPABILITY_BINDINGS: Record<AgentPageContextId, readonly string[]> = {
-  'agent-access': ['access-requests', 'draft-task-access', 'projects', 'operator-console'],
+  'agent-access': ['access-requests', 'task-access', 'projects', 'operator-console'],
   auth: ['auth-local', 'auth-session', 'ticket-sso', 'user-project-access'],
   github: ['github-oauth', 'github-webhook'],
   projects: ['projects', 'managed-projects', 'workspaces', 'project-activity'],
@@ -383,6 +383,7 @@ export const AGENT_MISSION_DEFINITIONS: Record<AgentPageContextId, AgentMissionD
       '运行 cdscli auth check，再用 cdscli project show <projectId> 验证目标项目权限',
       '同一 CDS 主机和目标项目都验证通过时直接继续，不要求用户重复认证',
       '仅做草稿且只有初始实例凭据时，用 design draft create --title <标题> --topic <主题> --purpose <业务用途> 申请单份草稿，回读链接，结束后用 design draft finish active 收回授权',
+      '已有日志权限就直接查。按任务限定容器用 branch logs --task，抽查一张已授权的 SQL Server 预览表用 db table-read，反馈用 design feedback-create 或 feedback-reply 带原版本。按 task status 核对，任务完成后用 task finish 收回',
       '任务确实需要项目读写时才运行 connect --project <projectId> --purpose <业务用途>。等待中断后继续原申请',
       '确需长期跨项目时，引导用户在 CDS 系统设置的 Agent Key 中明确选择授权范围',
     ],
@@ -395,7 +396,7 @@ export const AGENT_MISSION_DEFINITIONS: Record<AgentPageContextId, AgentMissionD
     completion: [
       '目标项目的只读检查通过',
       '实际权限范围与用户预期一致',
-      '项目凭据保存在当前仓库的 .cds/credentials.json。单份草稿授权独立保存在本机，不替换项目绑定。两者均不提交',
+      '项目凭据保存在当前仓库的 .cds/credentials.json。任务授权独立保存在本机，不替换项目绑定。两者均不提交',
     ],
     pagePath: () => '/cds-settings#access-keys',
   },

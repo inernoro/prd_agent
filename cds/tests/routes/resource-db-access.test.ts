@@ -7,6 +7,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { DatabasePassService } from '../../src/services/database-pass.js';
 import { createHumanProjectAccessMiddleware } from '../../src/middleware/human-project-access.js';
+import { createAccessRequestsRouter } from '../../src/routes/access-requests.js';
 import { createBranchRouter } from '../../src/routes/branches.js';
 import { previewReadGrants, attachSqlServerPreview, requiresLocalSqlServerPreview } from '../../src/services/sqlserver-preview.js';
 import { ExecutorRegistry } from '../../src/scheduler/executor-registry.js';
@@ -143,6 +144,9 @@ function makeHarness(): {
     }
     if (req.headers['x-test-project-key']) {
       (req as any).cdsProjectKey = { projectId: req.headers['x-test-project-key'] === '1' ? 'prd-agent' : 'other-project', keyId: 'test-key' };
+    }
+    if (req.headers['x-test-ai-session'] === 'initial') {
+      Object.assign(req, { _aiSession: { id: 'static', token: 'fixture-instance' } });
     }
     if (req.headers['x-test-ai-session'] === '1') {
       (req as any)._aiSession = { id: 'test-ai', agentName: 'test', token: 'token', approvedAt: '', expiresAt: '' };
@@ -1286,6 +1290,68 @@ describe('resource database access', () => {
         expect(run.env).not.toHaveProperty('DatabaseMigration__ConnectionString');
         expect(h.sql()).not.toMatch(/GRANT SELECT|ALTER LOGIN/);
         expect(previewReadGrants(h.stateService, h.entry, args.resourceId)[0].tables).toEqual(args.readTables);
+      });
+
+      it('任务查表复用预览库授权，校验原表、行数、脱敏及到期时间，不签发连接凭据', async () => {
+        const h = await scenario();
+        h.app.use('/api', createAccessRequestsRouter({ stateService: h.stateService, authMode: 'basic',
+          resolveDraftTarget: async () => { throw new Error('unexpected draft'); } }));
+        h.entry.branch = 'feature/goose-migrations';
+        h.shell.addResponsePattern(/^git ls-remote --symref origin HEAD$/, () => ({
+          exitCode: 0, stderr: '', stdout: 'ref: refs/heads/main\tHEAD\n' + sha + '\tHEAD\n',
+        }));
+        const { branchId, resourceId, database, projectId } = args;
+        const target = { kind: 'table-read', branchId, resourceId, database, table: 'dbo.Activity', minutes: 5 };
+        const approvals = '/api/projects/' + projectId + '/task-access-requests';
+        const auth = { 'x-test-ai-session': 'initial', 'x-poll-token': 'h'.repeat(43) };
+        const send = (extra = {}) => request(server!, 'POST', approvals, {
+          purpose: '验证活动列表', target: { ...target, ...extra },
+        }, auth);
+        expect((await send()).body.error).toBe('preview_table_unavailable');
+        expect((await send({ minutes: 60 })).status).toBe(400);
+        expect((await send({ sql: 'SELECT 1' })).status).toBe(400);
+        const submission = await submitPreview();
+        await approve(submission.body.request.id);
+        h.env.DatabaseMigration__Enabled = 'true';
+        const afterStart = await h.attach(h.runtime());
+        await afterStart!();
+        expect((await send({ table: 'dbo.Other' })).status).toBe(403);
+        const created = await send();
+        expect(created.status).toBe(201);
+        const taskId = created.body.requestId;
+        const url = '/api/branches/main-branch/resources/infra%3Asales/data/sqlserver-sample';
+        const input = { database, table: target.table, limit: 10 };
+        const read = (more = {}, headers = {}) => request(server!, 'POST', url, { ...input, ...more },
+          { ...auth, 'x-cds-task-request': taskId, ...headers });
+        expect((await read()).status).toBe(403);
+        const decision = await request(server!, 'POST', '/api/access-requests/' + taskId + '/approve',
+          { taskId, taskKind: target.kind }, owner);
+        expect(decision.status).toBe(200);
+        expect(Date.parse(decision.body.expiresAt) - Date.now()).toBeLessThanOrEqual(5 * 60_000);
+        const count = h.create.mock.calls.length;
+        expect((await read({ table: 'dbo.Extend' })).status).toBe(403);
+        expect((await read({ database: 'Other' })).status).toBe(403);
+        expect((await read({ limit: 51 })).status).toBe(400);
+        expect((await read({ sql: 'SELECT 1' })).status).toBe(400);
+        expect((await read({}, { 'x-poll-token': 'i'.repeat(43) })).status).toBe(403);
+        expect(h.create).toHaveBeenCalledTimes(count);
+        h.create.mockImplementation(script => {
+          const value = script.includes('sp_executesql')
+            ? { columns: [{ name: 'Id', id: 1 }, { name: 'Password', id: 2 }, { name: 'Note', id: 3 }, { name: 'UserEmail', id: 4 }],
+                rows: [{ 1: '1', 2: 'private-value', 3: 'PASSWORD=hidden-value', 4: 'private@example.test' }] }
+            : { guid, tables: [{ id: 7, schema: 'dbo', name: 'Activity' }] };
+          const parts = Buffer.from(JSON.stringify(value), 'utf16le').toString('hex').match(/.{1,480}/g)!;
+          return { exitCode: 0, stderr: '', stdout: parts.map(part => 'CDS_READ:' + part).join('\n') };
+        });
+        const result = await read();
+        expect(result).toMatchObject({ status: 200, body: { projectId, branchId, resourceId, database,
+          table: target.table, masked: true, rows: [['1', '***', expect.any(String), '***']] } });
+        expect(JSON.stringify(result.body)).not.toMatch(/hidden-value|private-value|private@example|preview_ro|authorizationKey|connectionString/i);
+        expect(h.create.mock.calls.at(-1)?.[0]).toContain("EXECUTE AS USER = N'preview_ro'");
+        expect(h.create.mock.calls.at(-1)?.[0]).not.toContain('[Extend]');
+        h.stateService.updateAccessRequest(taskId, { expiresAt: new Date(Date.now() - 1000).toISOString() });
+        expect((await read()).status).toBe(403);
+        expect(h.stateService.getAgentKeys(projectId)).toHaveLength(0);
       });
 
       it.each(['explicit', 'implicit'])('网页查表经项目授权中间件，只放行预览分支的已授权库表并响应撤销（%s）', async source => {

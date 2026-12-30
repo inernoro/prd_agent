@@ -113,7 +113,10 @@ import { RESOURCE_TCP_PROXY_SCRIPT, resourceTcpAccessConfig } from '../services/
 import { databaseApprovalBinding } from '../services/database-approval-binding.js';
 import { UnsupportedDatabaseApproval } from '../services/operator-approval.js';
 import { DatabaseApprovalError } from '../services/operator-receipt.js';
-import { SqlServerWebReads, WebReadError } from '../services/sqlserver-web-read.js';
+import { taskCheck } from './task-access.js';
+import { PlanningError } from '../services/engineering-planning-input.js';
+import { webReadLimits } from '../shared/sqlserver-web-read.js';
+import { maskedTaskSample, SqlServerWebReads, WebReadError } from '../services/sqlserver-web-read.js';
 import { previewReadGrants, attachSqlServerPreview, requiresLocalSqlServerPreview, sqlServerPreviewOperation, sqlServerUpgradeOperation, previewSchema } from '../services/sqlserver-preview.js';
 import { inspectSqlServerTarget, createSqlServerDatabase, resolveSqlServerCreation } from '../services/sqlserver-database-approval.js';
 import { operatorOpRegistry } from '../services/operator-console.js';
@@ -11516,7 +11519,93 @@ export function createBranchRouter(deps: RouterDeps): Router {
     }
   });
 
+  async function readTarget(ctx: NonNullable<Awaited<ReturnType<typeof resolveResourceForRequest>>>,
+    scope: string, admin: boolean, hasProjectAccess: () => boolean) {
+    const { branch, projectId, resource, resourceId } = ctx;
+    const service = structuredClone(getUnifiedResourceInternalRaw(resource) as InfraService);
+    if (service.projectId !== projectId || resourceId !== 'infra:' + service.id) throw new WebReadError(403, '目标实例不属于当前项目。');
+    const grants = admin ? null : previewReadGrants(stateService, branch, resourceId);
+    if (grants && !grants.length) throw new WebReadError(403, '此分支暂无有效的预览库读表授权，请联系项目管理员核对迁移和授权状态。');
+    const project = stateService.getProject(projectId);
+    const branchName = branch.branch;
+    const repoRoot = stateService.getProjectSourceRoot(projectId, config.repoRoot);
+    const gitProject = project?.kind === 'git';
+    const verifyBranch = !admin && gitProject ? () => verifyWebReadBranch(branchName, repoRoot) : undefined;
+    const check = () => {
+      const current = stateService.getBranch(branch.id);
+      const currentProject = stateService.getProject(projectId);
+      if (!hasProjectAccess() || !current || current.projectId !== projectId || current.archive || current.deleting || current.mirror
+          || current.branch !== branchName
+          || (!admin && (isProductionLikeResource(current, resource) || gitProject !== (currentProject?.kind === 'git')
+            || repoRoot !== stateService.getProjectSourceRoot(projectId, config.repoRoot)))
+          || isRemoteExecutorOwned(current.executorId) || !isDeepStrictEqual(service, stateService.getInfraServiceForProjectAndId(projectId, service.id))
+          || (grants && !isDeepStrictEqual(grants, previewReadGrants(stateService, current, resourceId)))) {
+        throw new WebReadError(410, '实例或授权已变化，请重新打开数据库。');
+      }
+    };
+    const containerId = await inspectSqlServerTarget(shell, service, computeCdsInstanceId(config.repoRoot));
+    check();
+    if (verifyBranch) {
+      await verifyBranch();
+      check();
+    }
+    return { shell, containerId, scope, check, grants, verifyBranch };
+  }
+
   const webReads = new SqlServerWebReads();
+  // Use a short-lived server-side read only for the selected table. The browser
+  // session and database credentials never cross the agent API boundary.
+  router.post('/branches/:id/resources/:resourceId/data/sqlserver-sample', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const { database, table, limit } = req.body || {};
+    if (!isDeepStrictEqual(Object.keys(req.body || {}).sort(), ['database', 'limit', 'table'])
+        || !webReadLimits.some(n => n === limit) || Object.keys(req.query).length) {
+      res.status(400).json({ error: 'invalid_sample', message: '只接受指定库表的预设行数，不接受 SQL 或其他参数。' });
+      return;
+    }
+    const branch = stateService.getBranch(req.params.id);
+    const projectId = branch?.projectId;
+    if (!projectId) { res.status(403).json({ error: 'task_unavailable' }); return; }
+    const verify = taskCheck(req, stateService, projectId, 'table-read');
+    let audit: ((result: 'success' | 'failed') => void) | undefined;
+    try {
+      const { id, target } = verify();
+      if (target.kind !== 'table-read' || target.branchId !== req.params.id || target.resourceId !== decodeResourceId(req.params.resourceId)
+          || target.database !== database || target.table !== table) {
+        res.status(403).json({ error: 'task_scope', message: '只能查询获批的预览表。' });
+        return;
+      }
+      const ctx = await resolveResourceForRequest(req, res);
+      if (!ctx) return;
+      if (ctx.projectId !== projectId || ctx.resource.source !== 'infra' || ctx.resource.runtime !== 'SQL Server'
+          || isProductionLikeResource(ctx.branch, ctx.resource)) {
+        res.status(403).json({ error: 'preview_required', message: '只允许查看本项目的 SQL Server 预览库。' });
+        return;
+      }
+      audit = result => recordReadQuery(req, { ...ctx, resourceName: ctx.resource.displayName }, result,
+        '任务只读查表 · ' + id + ' · ' + database + '.' + table);
+      const current = await readTarget(ctx, 'task:' + id, false, () => { verify(); return true; });
+      const allowed = current.grants?.filter(g => g.database === database && g.tables.includes(table));
+      if (allowed?.length !== 1) throw new WebReadError(403, '原读表授权已失效。');
+      const bound = { ...current, grants: [{ ...allowed[0], tables: [table] }] };
+      const access = await webReads.open(bound, database, target.minutes);
+      try {
+        const selected = access.tables.filter(t => t.schema + '.' + t.name === table);
+        if (selected.length !== 1) throw new WebReadError(409, '未能核对预览表。');
+        const result = await webReads.read(bound, access.id, selected[0].id, limit);
+        bound.check();
+        const sample = maskedTaskSample(result, limit);
+        audit('success');
+        res.json({ projectId, branchId: branch.id, resourceId: ctx.resourceId, database, table, ...sample, masked: true });
+      } finally { webReads.close(bound.scope, access.id); }
+    } catch (error) {
+      audit?.('failed');
+      const expected = error instanceof WebReadError || error instanceof PlanningError;
+      res.status(expected ? error.status : 409).json({ error: 'sample_unavailable',
+        message: expected ? error.message : '未能核对预览库及读表授权。未执行其他查询。' });
+    }
+  });
+
   router.post('/branches/:id/resources/:resourceId/data/sqlserver-read', async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     const user = (req as HumanAuthContext).cdsUser;
@@ -11565,34 +11654,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
         res.json(result);
         return;
       }
-      const service = structuredClone(getUnifiedResourceInternalRaw(resource) as InfraService);
-      if (service.projectId !== projectId || resourceId !== 'infra:' + service.id) throw new WebReadError(403, '目标实例不属于当前项目。');
-      const grants = admin ? null : previewReadGrants(stateService, branch, resourceId);
-      if (grants && !grants.length) throw new WebReadError(403, '此分支暂无有效的预览库读表授权，请联系项目管理员核对迁移和授权状态。');
-      const project = stateService.getProject(projectId);
-      const branchName = branch.branch;
-      const repoRoot = stateService.getProjectSourceRoot(projectId, config.repoRoot);
-      const gitProject = project?.kind === 'git';
-      const verifyBranch = !admin && gitProject ? () => verifyWebReadBranch(branchName, repoRoot) : undefined;
-      const check = () => {
-        const current = stateService.getBranch(branch.id);
-        const currentProject = stateService.getProject(projectId);
-        if (!hasProjectAccess() || !current || current.projectId !== projectId || current.archive || current.deleting || current.mirror
-            || current.branch !== branchName
-            || (!admin && (isProductionLikeResource(current, resource) || gitProject !== (currentProject?.kind === 'git')
-              || repoRoot !== stateService.getProjectSourceRoot(projectId, config.repoRoot)))
-            || isRemoteExecutorOwned(current.executorId) || !isDeepStrictEqual(service, stateService.getInfraServiceForProjectAndId(projectId, service.id))
-            || (grants && !isDeepStrictEqual(grants, previewReadGrants(stateService, current, resourceId)))) {
-          throw new WebReadError(410, '实例或授权已变化，请重新打开数据库。');
-        }
-      };
-      const containerId = await inspectSqlServerTarget(shell, service, computeCdsInstanceId(config.repoRoot));
-      check();
-      if (verifyBranch) {
-        await verifyBranch();
-        check();
-      }
-      const target = { shell, containerId, scope, check, grants, verifyBranch };
+      const target = await readTarget(ctx, scope, admin, hasProjectAccess);
       const result = action === 'catalog' ? await webReads.catalog(target)
         : action === 'open' ? await webReads.open(target, body.database, body.minutes)
         : await webReads.read(target, body.id, body.tableId, body.limit);
@@ -19638,6 +19700,21 @@ export function createBranchRouter(deps: RouterDeps): Router {
       return;
     }
 
+    const task = req.get('x-cds-task-request') ? taskCheck(req, stateService, entry.projectId || 'default', 'preview-logs') : null;
+    if (task) {
+      res.setHeader('Cache-Control', 'no-store');
+      try {
+        const { target } = task();
+        if (target.kind !== 'preview-logs' || target.branchId !== id || target.profileId !== profileId
+            || Object.keys(req.query).length || !isDeepStrictEqual(Object.keys(req.body), ['profileId'])) {
+          res.status(403).json({ error: 'task_scope', message: '仅可查看获批服务的脱敏日志。' });
+          return;
+        }
+      } catch {
+        res.status(403).json({ error: 'task_unavailable', message: '日志授权已结束或服务已切换。' });
+        return;
+      }
+    }
     // 复制集成员容器日志（2026-07-25，debt #4 偿还）：memberId 指定时按成员容器取日志，
     // 复用主容器同一条归档/掩码/事件链路（合成 svc 形状即可）。
     let svc = profileId ? entry.services[profileId] : Object.values(entry.services)[0];
@@ -19736,7 +19813,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
       const masked = maskSecretsText(logs, { mask: true });
       const tail = new BoundedLogTail();
       tail.append(masked);
-      const persisted = tail.text();
+      const persisted = tail.text(task ? 500 : undefined);
       tail.clear();
       stage = 'archive';
       const archived = archiveLogView(stateService, id, viewTarget, containerId, {
@@ -19750,6 +19827,14 @@ export function createBranchRouter(deps: RouterDeps): Router {
         ...(!archived.reused ? { logs: normalizeLogText(persisted, 500) } : {}),
         details: { masked: true, hostPort, ...archived, bytes: Buffer.byteLength(logs), elapsedMs: Date.now() - started },
       });
+      if (task) {
+        try { task(); } catch {
+          res.status(403).json({ error: 'task_unavailable', message: '授权或服务已变化，已丢弃日志。' });
+          return;
+        }
+        res.json({ projectId, branchId: id, profileId, logs: persisted, masked: true });
+        return;
+      }
       res.json(logPayloadForHumanView(req, { logs: shouldMask(req) ? masked : logs }));
     } catch (error) {
       const cause = (error as NodeJS.ErrnoException | null)?.code;

@@ -1,3 +1,4 @@
+import type { TaskTarget } from './shared/task-access.js';
 import type { EnvAuditFact } from './shared/engineering-planning.js';
 import type { ProjectInspection } from './shared/project-inspections.js';
 import type { ProjectAgentKeyIssuer, ProjectAgentKeyPermissions } from './shared/project-agent-key.js';
@@ -2557,7 +2558,7 @@ export interface CdsState {
    */
   accessRequests?: AccessRequest[];
   /** Paged separately from legacy requests, which can hold an undelivered project credential. */
-  draftAccessRequests?: DraftAccessRequest[];
+  taskAccessRequests?: TaskAccessRequest[];
   /** 批准式设备接入/全失联恢复；凭据交付信封由发起方票据加密。 */
   identityConnections?: IdentityConnection[];
   /**
@@ -4789,19 +4790,22 @@ export interface DraftTask {
   existing?: { title: string; createdAt: string };
 }
 
+export type { TaskTarget } from './shared/task-access.js';
+export type ResolvedTask = { target: TaskTarget; label: string; binding: string; validUntil?: number };
+
 export interface AccessInboxItem extends AccessRequest {
+  task?: ResolvedTask;
   draftTask?: DraftTask;
   closedAt?: string;
   closedBy?: string;
 }
 
-/** Draft grants never issue project keys or change project membership. */
-export interface DraftAccessRequest extends AccessInboxItem {
+/** Task grants never issue project keys or change project membership. */
+export type TaskAccessRequest = AccessInboxItem & {
   kind: 'project';
-  draftTask: DraftTask;
   issuedKeyPlaintext?: never;
   issuedKeyId?: never;
-}
+} & ({ draftTask: DraftTask; task?: never } | { task: ResolvedTask; draftTask?: never });
 
 export interface AccessRequest {
   /** Random 12-hex id. */

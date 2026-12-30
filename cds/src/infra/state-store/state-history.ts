@@ -7,7 +7,7 @@ import type { ISplitMongoCollection } from './mongo-split-store.js';
 const projectFields = ['envChangeLog', 'previewAddressAudit', 'identityHistory'] as const satisfies readonly (keyof Project)[];
 const globalFields = [
   'globalEnvironmentChangeLog', 'configSnapshots', 'dataMigrations', 'dbLedger', 'destructiveOps',
-  'codeReviewTasks', 'acceptanceReports', 'draftAccessRequests', 'agentRequestHistory', 'indexApplyAudits', 'mcpMonitorAudits',
+  'codeReviewTasks', 'acceptanceReports', 'taskAccessRequests', 'agentRequestHistory', 'indexApplyAudits', 'mcpMonitorAudits',
   'resourceCloneTasks', 'infraMaintenanceJobs', 'legacyDataCases', 'pendingImports', 'peerPairingCodes',
 ] as const satisfies readonly (keyof CdsState)[];
 const registers = ['releaseBatches', 'releasePreflights'] as const satisfies readonly (keyof CdsState)[];

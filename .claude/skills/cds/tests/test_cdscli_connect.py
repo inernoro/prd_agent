@@ -78,7 +78,10 @@ def test_connect_verifies_project_key_belongs_to_selected_user(workspace, monkey
     assert all(key not in output for key in (original_key, member_key, user_key))
 
 
-def test_connect_existing_project_saves_local_credential_without_printing_secret(workspace, monkeypatch):
+@pytest.mark.parametrize("prior", [False, True], ids=["first", "replace-unrelated"])
+def test_connect_existing_project_saves_local_credential_without_printing_secret(workspace, monkeypatch, prior):
+    if prior:
+        cdscli._save_local_credentials(host="https://cds.example", project_id="other", project_key="cdsp_fixture_previous")
     secret = "cdsp_demo_secret-never-print"
     calls: list[tuple[str, str, int]] = []
 

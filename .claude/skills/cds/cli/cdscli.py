@@ -61,7 +61,7 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any, NoReturn, Optional
 
-VERSION = "0.27.51"  # ← bundled cli 变更时 bump；服务端自动读这一行
+VERSION = "0.27.52"  # ← bundled cli 变更时 bump；服务端自动读这一行
 
 CDS_SKILLS = ("cds", "cds-design", "cds-build", "cds-project-scan", "cds-deploy-pipeline", "cds-release", "preview-url")
 
@@ -2774,6 +2774,23 @@ def _check_blocking_pending_import(branch_id: str) -> dict[str, Any] | None:
 
 
 def cmd_branch_logs(args: argparse.Namespace) -> None:
+    if getattr(args, 'task', False):
+        if not 0 <= args.tail <= 500:
+            die("任务日志最多 500 行。", code=2)
+        target = {"kind": "preview-logs", "branchId": args.id, "profileId": args.profile}
+        task = _initial_task(args, branch=args.id)
+        task.start(target, "排查预览服务的运行状态，核对近期报错。", "允许查看日志")
+        result = _read_approved(task, "/container-logs", {"profileId": args.profile})
+        logs = result.get("logs")
+        if result.get("profileId") != args.profile or not isinstance(logs, str):
+            die("日志回执与目标服务不符，已停止。", code=2)
+        lines = logs.splitlines()[-(args.tail or 500):]
+        if _HUMAN:
+            print("任务", task.record["requestId"], "有效至", task.expires, file=sys.stderr)
+            print("\n".join(lines))
+            return
+        ok({**task.summary(), "projectId": task.project, "logs": "\n".join(lines), "lines": len(lines)})
+        return
     body = _call("POST", f"/api/branches/{urllib.parse.quote(args.id)}/container-logs",
                  body={"profileId": args.profile}, timeout=30)
     logs = body.get("logs", "") if isinstance(body, dict) else str(body)
@@ -5686,6 +5703,9 @@ def _design_default_binding(intake: dict, system_id: str, framework_id: str) -> 
 def cmd_design_workspace(args: argparse.Namespace) -> None:
     bound = os.environ.get("CDS_PROJECT_ID", "").strip()
     project = (args.project or bound).strip()
+    initial_feedback = args.design_action in ("feedback-create", "feedback-reply") and _uses_initial_key(args)
+    if not project and initial_feedback:
+        project = _task_project_from_repository(draft=False)
     if not project or (not args.as_user and os.environ.get("CDS_PROJECT_KEY", "").strip() and bound and project != bound):
         die("请使用当前绑定的 CDS 项目或有权限的成员账号")
     base = "/api/projects/" + urllib.parse.quote(project, safe="") + "/design"
@@ -5711,6 +5731,21 @@ def cmd_design_workspace(args: argparse.Namespace) -> None:
         else:
             status, result, response_headers = _request(method, base + endpoint, body, timeout=60,
                     extra_headers=request_headers, follow_redirects=False, fatal_network_errors=False)
+        if (initial_feedback and method == "POST" and endpoint == "/feedback" and status == 403
+                and isinstance(result, dict) and result.get("error") == "design_project_credential_required"):
+            if (not args.version or args.version < 1 or not isinstance(body, dict)
+                    or set(body) & {"revision", "message", "supplement", "handlerId", "confirmerId"}):
+                die("临时反馈请指定原稿版本 --version，仅可新增或普通回复，不包含指派或发布。", code=2)
+            task = _initial_task(args, project=project)
+            target = {"kind": "design-feedback", "designId": args.id, "version": args.version}
+            task.start(target, "向项目成员反馈这版设计的实施问题并跟进回复。", "允许提交反馈")
+            status, result, _ = _request("POST", base + endpoint, body, timeout=60, extra_headers=task.headers(),
+                                         follow_redirects=False, fatal_network_errors=False)
+            saved = result.get("result") if isinstance(result, dict) else None
+            if not (200 <= status < 300 and isinstance(saved, dict) and saved.get("version") == args.version):
+                die("尚未确认这版反馈已保存。请核对原任务并沿用同一请求编号。", code=3,
+                    extra={**task.summary(), "httpStatus": status, "requestId": retry_id})
+            result = {"projectId": result.get("projectId"), "result": saved, "reused": result.get("reused"), **task.summary()}
         if not 200 <= status < 300:
             message = result.get("message") if isinstance(result, dict) else None
             retry = {"retry": {"requestId": retry_id}} if retry_id and (status == 0 or status >= 500) else None
@@ -6647,11 +6682,12 @@ def _approval_directory() -> Path:
     return Path(_USER_CREDENTIALS_PATH).parent
 
 
-def _draft_project_from_repository() -> str:
+def _task_project_from_repository(*, draft: bool = True) -> str:
     """Resolve only a unique repository match. Never guess based on the folder name."""
     repo = _repository_identity(_origin_repository())
+    reason = "draft_project_required" if draft else "task_project_required"
     if not repo:
-        die("无法从当前仓库确定项目，请确认要在哪个项目做草稿。", extra={"reason": "draft_project_required"})
+        die("无法从当前仓库确定项目，请确认本次任务所属的项目。", extra={"reason": reason})
     status, result, _ = _request("GET", "/api/projects", follow_redirects=False, fatal_network_errors=False)
     if status != 200 or not isinstance(result, dict) or not isinstance(result.get("projects"), list):
         die("无法核对当前仓库对应的项目，未申请权限。", code=2)
@@ -6668,28 +6704,35 @@ def _draft_project_from_repository() -> str:
         if len(scoped) == 1:
             matches = scoped
     if len(matches) != 1:
-        die("请确认本次草稿属于哪个项目，尚未申请权限。", code=2, extra={
-            "reason": "draft_project_required",
+        die("请确认本次任务属于哪个项目，尚未申请权限。", code=2, extra={
+            "reason": reason,
             "projects": [{"name": p.get("aliasName") or p.get("name"), "id": p["id"]} for p in matches],
         })
     return str(matches[0]["id"])
 
 
-class _DraftTask:
+class _TaskReceipt:
     """A local, resumable receipt. Never replace the workspace's project credentials."""
 
-    def __init__(self, project: str, args: argparse.Namespace):
+    def __init__(self, project: str, args: argparse.Namespace, *, draft: bool = False):
         self.project = project
         self.args = args
-        self.base = "/api/projects/" + urllib.parse.quote(project, safe="") + "/draft-access-requests"
+        self.draft = draft
+        self.kind = "draft" if draft else "task"
         self.host = _cds_base()
         self.key = os.environ.get("AI_ACCESS_KEY", "").strip()
-        scope = json.dumps([self.host, project, os.path.realpath(_workspace_root())]).encode()
-        self.folder = _approval_directory() / "draft-tasks" / hashlib.sha256(scope).hexdigest()
+        scope = json.dumps([self.host, project if draft else None, os.path.realpath(_workspace_root())]).encode()
+        self.folder = _approval_directory() / ("draft-tasks" if draft else "tasks") / hashlib.sha256(scope).hexdigest()
         self.record: dict[str, Any] = {}
+
+    @property
+    def base(self) -> str:
+        return f"/api/projects/{urllib.parse.quote(self.project, safe='')}/{self.kind}-access-requests"
 
     def _read(self, file: Path) -> dict[str, Any]:
         try:
+            if file.is_symlink():
+                raise ValueError()
             data = json.loads(file.read_text(encoding="utf-8"))
             if (not isinstance(data, dict) or not re.fullmatch(r"[A-Za-z0-9_-]{43}", str(data.get("token") or ""))
                     or ("requestId" in data and not re.fullmatch("[a-f0-9]{12}", str(data["requestId"])))
@@ -6703,7 +6746,7 @@ class _DraftTask:
         try:
             _write_private_json(str(file), self.record)
         except OSError:
-            die("未能保存本机的草稿任务进度，已停止操作。请在原工作区继续。", code=3)
+            die("未能保存本机的任务进度，已停止操作。请在原工作区继续。", code=3)
 
     def existing(self, board_id: str) -> bool:
         if not re.fullmatch("BRD-[A-Z0-9]{4,16}", board_id):
@@ -6719,17 +6762,18 @@ class _DraftTask:
     def headers(self) -> dict[str, str]:
         if not self.record:
             return {}
-        return {"X-Poll-Token": self.record["token"], "X-CDS-Draft-Request": self.record["requestId"]}
+        header = "X-CDS-Draft-Request" if self.draft else "X-CDS-Task-Request"
+        return {"X-Poll-Token": self.record["token"], header: self.record["requestId"]}
 
     def _status(self, finish: bool = False) -> dict[str, Any]:
         req_id = self.record["requestId"]
         status, data, _ = _request(
             "POST" if finish else "GET", self.base + "/" + req_id + ("/finish" if finish else ""),
-            extra_headers=self.headers(), follow_redirects=False, fatal_network_errors=False)
+            extra_headers={"X-Poll-Token": self.record["token"]}, follow_redirects=False, fatal_network_errors=False)
         if (status != 200 or not isinstance(data, dict) or data.get("requestId") != req_id
                 or data.get("projectId") != self.project):
-            die("暂时无法核对草稿授权，请在原工作区继续，系统不会重复申请。", code=3,
-                extra={"requestId": req_id, "reason": "draft_status_unconfirmed"})
+            die("暂时无法核对任务授权，请在原工作区继续，系统不会重复申请。", code=3,
+                extra={"requestId": req_id, "reason": self.kind + "_status_unconfirmed"})
         return data
 
     def finish(self, board_id: str) -> None:
@@ -6750,6 +6794,14 @@ class _DraftTask:
             die("单份草稿申请仅支持按主题新建或续改，不包含改归属、指定编号或强制另建。", code=2)
         body["topicKey"] = topic
         body["title"] = body["title"].strip()
+        self._obtain(file, {"title": body["title"], "topicKey": topic}, None, "允许做这份草稿")
+        return True
+
+    def start(self, target: dict[str, Any], purpose: str, action: str) -> None:
+        digest = hashlib.sha256(json.dumps([self.project, target], sort_keys=True).encode()).hexdigest()
+        self._obtain(self.folder / (digest + ".json"), {"target": target}, purpose, action)
+
+    def _obtain(self, file: Path, payload: dict[str, Any], purpose: str | None, action: str) -> None:
         if file.exists() and getattr(self.args, "new_task", False):
             self.record = self._read(file)
             if self.record.get("requestId") and self._status().get("status") in ("cancelled", "rejected", "expired"):
@@ -6761,17 +6813,20 @@ class _DraftTask:
                 file.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
                 with os.fdopen(os.open(file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as out:
                     json.dump({"token": secrets.token_urlsafe(32), "source": hashlib.sha256(self.key.encode()).hexdigest(),
-                               "title": body["title"], "purpose": getattr(self.args, "purpose", None)}, out)
+                               **payload, "projectId": self.project, "purpose": getattr(self.args, "purpose", None) or purpose}, out)
             except FileExistsError:
                 pass
             except OSError:
                 die("无法在本机安全保存申请进度，未提交申请。", code=3)
         self.record = self._read(file)
-        if self.record.get("title") != body["title"]:
+        if not self.draft and (self.record.get("target") != payload["target"]
+                               or self.record.get("projectId") != self.project):
+            die("本机任务与操作目标不符，已停止。", code=2)
+        if self.draft and self.record.get("title") != payload["title"]:
             die("该主题已有其他名称的申请，请沿用原草稿名称，新方案用纸张名称区分。", code=2)
         if not self.record.get("requestId"):
             status, result, _ = _request(
-                "POST", self.base, {"title": body["title"], "topicKey": topic, "purpose": self.record.get("purpose")},
+                "POST", self.base, {**payload, "purpose": self.record.get("purpose")},
                 extra_headers={"X-Poll-Token": self.record["token"]},
                 follow_redirects=False, fatal_network_errors=False)
             if (status not in (200, 201) or not isinstance(result, dict) or result.get("projectId") != self.project
@@ -6779,11 +6834,21 @@ class _DraftTask:
                 message = {404: "此站点暂未支持单份草稿申请，未改为申请项目读写权限。",
                            409: "当前主题无法唯一对应一份团队草稿，请核对原草稿。",
                            429: "待审申请已满，请等待管理员处理已有申请。"}.get(status)
+                if not self.draft:
+                    message = {400: "任务目标或用途有误，未申请其他权限。",
+                               403: "当前目标不符合预览或稿件的授权条件，未扩大权限。",
+                               404: "站点不支持此任务或未找到目标，请核对站点版本及目标。",
+                               409: "服务、版本或原授权已变化，请核对原任务。",
+                               429: "待审申请已满，请等待管理员处理已有申请。"}.get(status)
+                    if isinstance(result, dict) and result.get("error") == "preview_table_unavailable":
+                        message = "这张表没有可复用的预览库授权。未连接数据库，也未申请写权限。"
                 die(message or "暂未确认申请是否送达，请在原工作区继续原任务。", code=3,
-                    extra={"reason": "draft_request_unconfirmed", "status": status})
+                    extra={"reason": self.kind + "_request_unconfirmed", "status": status})
             self.record["requestId"] = result["requestId"]
             self._save(file)
         req_id = self.record["requestId"]
+        if not self.draft:
+            self._save(self.folder / (req_id + ".json"))
         wait = max(0, min(600, getattr(self.args, "approval_wait", 120)))
         deadline = time.monotonic() + wait
         notified = False
@@ -6791,44 +6856,163 @@ class _DraftTask:
             result = self._status()
             state = result.get("status")
             if state == "approved":
+                if not self.draft:
+                    if result.get("target") != payload["target"] or not result.get("expiresAt"):
+                        die("审批回执与任务目标不符，已停止。", code=2)
+                    self.expires = result["expiresAt"]
+                    return
                 board_id = str(result.get("boardId") or "")
                 if not re.fullmatch("BRD-[A-Z0-9]{4,16}", board_id):
                     die("审批结果缺少草稿目标，已停止写入。", code=2)
                 self.record["boardId"] = board_id
                 self._save(self.folder / (board_id + ".json"))
-                return True
+                return
             if state != "pending":
-                message = {"cancelled": "草稿授权已结束或被收回。", "rejected": "管理员已拒绝申请。",
-                           "expired": "草稿申请或授权已到期。"}.get(state, "无法确认授权状态。")
+                message = {"cancelled": "任务授权已结束或被收回。", "rejected": "管理员已拒绝申请。",
+                           "expired": "任务申请或授权已到期。"}.get(state, "无法确认授权状态。")
                 die(message + "已停止操作，不会自动重发。", code=2, extra={"reason": state, "requestId": req_id})
             if not notified:
-                print(f"申请 {req_id} 等待系统管理员在 CDS 信息中心点击「允许做这份草稿」。"
-                      f"本次最多等待 {wait} 秒，获批后继续保存。", file=sys.stderr)
+                tip = f"最多等待 {wait} 秒，期间获批自动继续。" if wait else "获批后请在原工作区继续原命令。"
+                print(f"申请 {req_id} 等待系统管理员在 CDS 信息中心点击「{action}」。{tip}", file=sys.stderr)
                 notified = True
             remaining = deadline - time.monotonic()
             if remaining <= 0:
-                die("草稿申请仍在等待审批。获批后在原工作区继续同一命令，无需重新申请。", code=3,
-                    extra={"reason": "draft_approval_pending", "requestId": req_id})
+                die("任务申请仍在等待审批。获批后在原工作区继续同一命令，无需重新申请。", code=3,
+                    extra={"reason": self.kind + "_approval_pending", "requestId": req_id,
+                           "projectId": self.project, **({} if self.draft else {"taskId": req_id, "target": payload["target"]})})
             time.sleep(min(2, remaining))
 
-    def bind_write(self, method: str, suffix: str, body: Any) -> None:
+    def summary(self) -> dict[str, Any]:
+        return {"taskId": self.record["requestId"], "expiresAt": self.expires}
+
+    def inspect(self, task_id: str, *, finish: bool) -> None:
+        if not re.fullmatch(r"[0-9a-f]{12}", task_id):
+            die("请使用本次任务的申请编号。", code=2)
+        self.record = self._read(self.folder / (task_id + ".json"))
+        saved = self.record.get("projectId")
+        if (self.record.get("requestId") != task_id or not isinstance(saved, str) or not saved
+                or (self.project and self.project != saved) or not isinstance(self.record.get("target"), dict)):
+            die("本机任务与项目或申请编号不符，已停止。", code=2)
+        self.project = saved
+        data = self._status(finish)
+        if finish and data.get("status") not in ("cancelled", "expired", "rejected"):
+            die("尚未确认授权结束，请继续核对原任务。", code=3)
+        ok({"taskId": task_id, "projectId": self.project, "status": data.get("status"),
+            "expiresAt": data.get("expiresAt"), "target": self.record["target"]})
+
+    def bind_write(self, method: str, suffix: str, body: Any) -> Path | None:
         if not self.record or not isinstance(body, dict) or getattr(self.args, "request_id", None):
-            return
-        # Same input reuses the board service's durable write receipt, including after a lost response.
+            return None
         content = [self.record["requestId"], method, suffix, {k: v for k, v in body.items() if k != "requestId"}]
-        body["requestId"] = hashlib.sha256(json.dumps(content, sort_keys=True).encode()).hexdigest()
+        fingerprint = hashlib.sha256(json.dumps(content, sort_keys=True).encode()).hexdigest()
+        if not suffix:
+            # Creating the task's single board is a stable operation even after a successful delivery.
+            body["requestId"] = fingerprint
+            return None
+        # Only an unconfirmed edit is a retry. After A -> B, restoring A must go
+        # through the normal revision check instead of replaying the first receipt.
+        file = self.folder / (fingerprint + ".pending")
+        try:
+            try:
+                with os.fdopen(os.open(file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as out:
+                    out.write(secrets.token_hex(24))
+                    out.flush()
+                    os.fsync(out.fileno())
+            except FileExistsError:
+                pass
+            if file.is_symlink():
+                raise ValueError()
+            request_id = file.read_text(encoding="utf-8")
+            if not re.fullmatch(r"[a-f0-9]{48}", request_id):
+                raise ValueError()
+        except (ValueError, OSError):
+            die("无法核对本机待确认的草稿写入编号，未提交编辑。", code=3)
+        body["requestId"] = request_id
+        return file
+
+    @staticmethod
+    def confirm_write(file: Path | None, request_id: str) -> None:
+        if not file:
+            return
+        try:
+            if not file.is_symlink() and file.read_text(encoding="utf-8") == request_id:
+                file.unlink()
+        except FileNotFoundError:
+            pass
+        except OSError:
+            die("草稿已保存，但本机写入回执未清理。请先回读原稿。", code=3)
+
+
+def _uses_initial_key(args: argparse.Namespace) -> bool:
+    return (not getattr(args, "as_user", None) and not os.environ.get("CDS_PROJECT_KEY", "").strip()
+            and bool(os.environ.get("AI_ACCESS_KEY", "").strip()))
+
+
+def _initial_task(args: argparse.Namespace, *, branch: str | None = None, project: str = "") -> _TaskReceipt:
+    if not _uses_initial_key(args):
+        die("此任务使用原工作区的初始接入身份。未切换账号，也未修改现有项目授权。", code=2)
+    status, info, _ = _request("GET", "/api/credentials/self-check", follow_redirects=False, fatal_network_errors=False)
+    if status != 200 or not isinstance(info, dict) or info.get("kind") != "static" or info.get("status") != "active":
+        die("未能确认原接入身份有效，未发起申请。", code=2)
+    if getattr(args, "task_action", None) in ("finish", "status"):
+        return _TaskReceipt((args.project or "").strip(), args)
+    project = (project or args.project or os.environ.get("CDS_PROJECT_ID", "")).strip()
+    if not project and branch:
+        path = "/api/branches/" + urllib.parse.quote(branch, safe="")
+        status, data, _ = _request("GET", path, follow_redirects=False, fatal_network_errors=False)
+        found = data.get("branch") if status == 200 and isinstance(data, dict) else None
+        if not isinstance(found, dict) or found.get("id") != branch or not found.get("projectId"):
+            die("无法核对这条预览分支的所属项目，未提交申请。", code=2)
+        project = found["projectId"]
+    return _TaskReceipt(project or _task_project_from_repository(draft=False), args)
+
+
+def _read_approved(task: _TaskReceipt, suffix: str, body: dict[str, Any]) -> dict[str, Any]:
+    branch = task.record["target"]["branchId"]
+    path = "/api/branches/" + urllib.parse.quote(branch, safe="") + suffix
+    status, data, _ = _request("POST", path, body, timeout=60, extra_headers=task.headers(),
+                              follow_redirects=False, fatal_network_errors=False)
+    if (status != 200 or not isinstance(data, dict) or data.get("projectId") != task.project
+            or data.get("branchId") != branch or data.get("masked") is not True):
+        die("未能确认目标、授权或脱敏结果。请核对原任务，未自动重发。", code=3,
+            extra={**task.summary(), "httpStatus": status})
+    return data
+
+
+def cmd_table_read(args: argparse.Namespace) -> None:
+    task = _initial_task(args, branch=args.branch)
+    target = {"kind": "table-read", "branchId": args.branch, "resourceId": args.resource,
+              "database": args.database, "table": args.table, "minutes": args.minutes}
+    task.start(target, "抽查预览表中的样本，核对应用读取的数据。", "允许只读查表")
+    path = "/resources/" + urllib.parse.quote(args.resource, safe="") + "/data/sqlserver-sample"
+    result = _read_approved(task, path, {"database": args.database, "table": args.table, "limit": args.limit})
+    rows, columns = result.get("rows"), result.get("columns")
+    if (any(result.get(k) != target[k] for k in ("resourceId", "database", "table"))
+            or not isinstance(columns, list) or not isinstance(rows, list) or len(rows) > args.limit
+            or any(not isinstance(row, list) or len(row) != len(columns) for row in rows)):
+        die("查表回执与批准的表或行数不符，已停止。", code=2)
+    ok({**task.summary(), "projectId": task.project, "target": target, "columns": columns, "rows": rows, "masked": True})
+
+
+def cmd_task(args: argparse.Namespace) -> None:
+    _initial_task(args).inspect(args.task_id, finish=args.task_action == "finish")
+
+
+def _add_task_options(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--purpose", help="向审批人说明具体目标及用途，勿填写凭据或原始数据")
+    parser.add_argument("--approval-wait", type=int, default=120, help="等待管理员审批的秒数，默认 120，最多 600")
+    parser.add_argument("--new-task", action="store_true", help="原任务结束后明确发起新任务，待审和生效中仍复用")
 
 
 def cmd_design_board(args: argparse.Namespace) -> None:
     bound = os.environ.get("CDS_PROJECT_ID", "").strip()
     project = (getattr(args, "project", None) or bound).strip()
-    initial_key = (not getattr(args, "as_user", None) and not os.environ.get("CDS_PROJECT_KEY", "").strip()
-                   and bool(os.environ.get("AI_ACCESS_KEY", "").strip()))
+    initial_key = _uses_initial_key(args)
     if not project and initial_key:
-        project = _draft_project_from_repository()
+        project = _task_project_from_repository()
     if not project:
         die("请先确认本次设计草稿所属的项目。")
-    task = _DraftTask(project, args) if initial_key else None
+    task = _TaskReceipt(project, args, draft=True) if initial_key else None
     base = "/api/projects/" + urllib.parse.quote(project, safe="") + "/design/boards"
     identity_headers = _human_session_headers(args.as_user) if getattr(args, "as_user", None) else {}
 
@@ -6843,12 +7027,13 @@ def cmd_design_board(args: argparse.Namespace) -> None:
 
     def board_request(method: str, suffix: str = "", body: Any = None) -> dict:
         creating = method == "POST" and suffix == "" and sub_action == "create"
+        pending_write = None
         if task:
             if creating:
                 task.ensure(body, start=False)
             elif suffix.startswith("/"):
                 task.existing(suffix.split("/")[1].split("?")[0])
-            task.bind_write(method, suffix, body)
+            pending_write = task.bind_write(method, suffix, body)
 
         def send():
             return _request(method, base + suffix, body, timeout=60,
@@ -6859,7 +7044,7 @@ def cmd_design_board(args: argparse.Namespace) -> None:
         if (task and creating and not task.record and status == 403 and isinstance(result, dict)
                 and result.get("error") == "design_project_credential_required"):
             task.ensure(body, start=True)
-            task.bind_write(method, suffix, body)
+            pending_write = task.bind_write(method, suffix, body)
             status, result, _ = send()
         if task and task.record and method != "GET" and (status == 0 or status >= 500):
             die("本次草稿保存结果尚未确认。请在原工作区沿用相同内容继续，系统将按原写入编号核对。",
@@ -6882,6 +7067,7 @@ def cmd_design_board(args: argparse.Namespace) -> None:
             verified = board_request("GET", "/" + board_id).get("board") or {}
             if verified.get("id") != board_id or verified.get("revision") != saved.get("revision"):
                 die("草稿已写入，最新版本尚未核实。请先回读原稿。", code=3)
+            task.confirm_write(pending_write, body.get("requestId", ""))
             result["draftUrl"] = task.host + "/design?" + urllib.parse.urlencode({"project": project, "board": board_id})
             result["verified"] = True
         return result
@@ -7937,7 +8123,10 @@ def _register_design_parser(sub: Any) -> None:
                     parser.add_argument("--confirmer-id", help="智能体发起交接时指定的同项目真人确认人")
                 else:
                     parser.add_argument("--feedback-id", required=True)
+                if action in ("feedback-create", "feedback-reply"):
+                    _add_task_options(parser)
                 if action == "feedback-reply":
+                    parser.add_argument("--version", type=int, help="任务授权所需的原反馈稿件版本")
                     parser.add_argument("--revision", type=int, help="由此回复发布的稿件版本")
                     parser.add_argument("--supplement", action="store_true", help="为旧反馈补写诉求和完成标准")
                     parser.add_argument("--message-file", help="本次回复的结构化类型字段 JSON")
@@ -9576,7 +9765,9 @@ def cmd_connect(args: argparse.Namespace) -> None:
     approval_url = host + "/project-list"
     safe_transport = {"follow_redirects": False, "fatal_network_errors": False} if design_access else {}
     read_or_feedback = design_access in ("read", "feedback")
-    preserve_binding = bool(project_receipt) or read_or_feedback or getattr(args, "workspace_credential", False)
+    # An ordinary connection may replace the initial binding, but never a binding
+    # changed by someone else during the approval wait (including a fresh request).
+    check_binding_unchanged = project_receipt is not None or read_or_feedback or getattr(args, "workspace_credential", False)
     pending_path = ""
     pending: dict[str, Any] = project_pending
     design_scope = f"design-{design_access}" if design_access else ""
@@ -9601,7 +9792,7 @@ def cmd_connect(args: argparse.Namespace) -> None:
             if current_key.startswith(("cdsp_", "cdsu_")):
                 saved_user_cred = current_key
         workspace_key = str(local.get("projectKey") or local.get("bootstrapKey") or "").strip()
-        if preserve_binding and workspace_key:
+        if check_binding_unchanged and workspace_key:
             project_status, project_access = 0, None
             if current_key == workspace_key:
                 project_status, project_access, _ = _request(
@@ -9830,7 +10021,7 @@ def cmd_connect(args: argparse.Namespace) -> None:
         verification_path = "/api/projects"
         auth_scope = "create-project-once"
     else:
-        if preserve_binding and (_read_local_credentials_file() != local or _connection_context() != context):
+        if check_binding_unchanged and (_read_local_credentials_file() != local or _connection_context() != context):
             _restore_auth_env(previous)
             die("等待批准期间当前工作区的项目绑定已变化。请保留此绑定，在独立工作区重新自检。",
                 code=2, extra={"reason": "existing_project_binding"})
@@ -15958,7 +16149,23 @@ def _build_parser() -> argparse.ArgumentParser:
     pd.add_argument("id", help="projectId")
     pd.set_defaults(func=cmd_project_delete)
 
-    db = sub.add_parser("db", help="项目数据库：查询或提交具体 SQL 审批").add_subparsers(dest="db_action", required=True)
+    task = sub.add_parser("task", help="查看或结束本工作区的临时任务授权").add_subparsers(dest="task_action", required=True)
+    for operation, help_text in (("status", "查看申请进度"), ("finish", "撤回申请或提前结束授权")):
+        action = task.add_parser(operation, help=help_text)
+        action.add_argument("task_id")
+        action.add_argument("--project")
+        action.set_defaults(func=cmd_task)
+    db = sub.add_parser("db", help="项目数据库：查表、查询或提交具体 SQL 审批").add_subparsers(dest="db_action", required=True)
+    sample = db.add_parser("table-read", help="申请临时抽查 SQL Server 预览库中已授权的一张表")
+    sample.add_argument("branch")
+    sample.add_argument("resource", help="预览资源编号，如 infra:demo")
+    sample.add_argument("--project")
+    sample.add_argument("--database", required=True)
+    sample.add_argument("--table", required=True, help="表名，如 dbo.Activity")
+    sample.add_argument("--minutes", type=int, choices=(5, 15, 30), default=15)
+    sample.add_argument("--limit", type=int, choices=(10, 25, 50), default=10)
+    _add_task_options(sample)
+    sample.set_defaults(func=cmd_table_read)
     plan = db.add_parser("preview-plan", help="只读核对 SQL Server 预览库，自动整理申请草稿")
     plan.add_argument("--project", help="默认使用已绑定的项目")
     plan.add_argument("--branch", help="CDS 分支 ID，默认匹配当前 Git 分支")
@@ -16037,6 +16244,9 @@ def _build_parser() -> argparse.ArgumentParser:
     bcp.add_argument("--timeout", type=int, default=300, help="--deploy 时等待部署完成的秒数")
     bcp.set_defaults(func=cmd_branch_claim_prebuilt)
     blg = br.add_parser("logs"); blg.add_argument("id"); blg.add_argument("--profile", required=True)
+    blg.add_argument("--task", action="store_true", help="按当前预览容器申请 30 分钟脱敏日志，已有读取权限时无需使用")
+    blg.add_argument("--project")
+    _add_task_options(blg)
     blg.add_argument("--tail", type=int, default=100); blg.set_defaults(func=cmd_branch_logs)
     be = br.add_parser("exec"); be.add_argument("id"); be.add_argument("--profile", required=True)
     be.add_argument("command"); be.add_argument("--timeout", type=int, default=30)

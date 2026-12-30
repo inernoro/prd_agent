@@ -140,3 +140,39 @@ def test_terminal_task_needs_an_explicit_new_task(run, monkeypatch):
     for _ in range(2):
         assert run(*CREATE, "--project", "demo", "--new-task")["reason"] == "draft_approval_pending"
     assert len(set(submitted)) == len(submitted) == 2
+
+
+def test_edit_receipt_only_survives_until_verified(run, monkeypatch, tmp_path):
+    task_id = "0123456789ab"
+    board = {"id": "BRD-1234", "revision": 1}
+    target = tmp_path / "demo.html"
+    target.write_text("<main>A</main>")
+    edits = []
+    seen = set()
+
+    def api(method, path, body=None, extra_headers=None, **kwargs):
+        if path == REQUESTS:
+            return 201, {"requestId": task_id, "projectId": "demo"}, {}
+        if path == REQUESTS + "/" + task_id:
+            return 200, {"requestId": task_id, "projectId": "demo", "status": "approved", "boardId": board["id"]}, {}
+        if path == BOARDS and not extra_headers:
+            return DENIED
+        if path.endswith("/frames"):
+            request_id = body["requestId"]
+            edits.append(request_id)
+            if request_id not in seen:
+                board["revision"] += 1
+                seen.add(request_id)
+            if len(edits) == 1:
+                return 0, {}, {}
+        return 200, {"projectId": "demo", "board": board}, {}
+
+    monkeypatch.setattr(cdscli, "_request", api)
+    assert run(*CREATE, "--project", "demo")["data"]["verified"]
+    command = ("put-frame", board["id"], "--project", "demo", "--code", "preview", "--file", str(target))
+    assert run(*command)["reason"] == "draft_write_unconfirmed"
+    assert run(*command)["data"]["verified"]
+    assert run(*command)["data"]["verified"]
+    assert edits[0] == edits[1] != edits[2]
+    assert board["revision"] == 3
+    assert not list((tmp_path / "private").rglob("*.pending"))

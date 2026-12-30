@@ -62,6 +62,7 @@ import {
 export type DesignActor = PlanningActor & {
   draftTask?: import('../types.js').DraftTask;
   checkDraftGrant?: () => void;
+  feedbackTask?: { designId: string; version: number; binding: string; check: () => void };
   steward?: boolean; feedbackSupplement?: boolean; gitPublishOnly?: boolean; requireGitSource?: boolean; feedback?: boolean;
   designRole?: 'design-agent' | 'impl-agent';
   /** 签发或认领该 Agent Key 的已验证成员编号（个人画板默认绑定到该成员空间）。 */
@@ -476,6 +477,10 @@ function readPublicationIntent(params: Record<string, unknown>, targetId: string
     return invalidDesign('续版须提供实际稿件 designId 和读取到的 expectedVersion');
   }
   return { intent, designKey, expectedVersion };
+}
+
+function feedbackBinding(version: DesignVersion) {
+  return designDigest(JSON.stringify([version.version, version.createdAt, version.sha256, version.title]));
 }
 
 function versionOf(design: DesignEntry, value: unknown): DesignVersion {
@@ -1117,12 +1122,22 @@ export class DesignWorkspaceService {
     const at = (this.deps.now ?? (() => new Date()))().toISOString();
     for (let attempt = 0; attempt < 8; attempt++) {
       const state = await this.load(projectId);
+      const task = actor.feedbackTask;
+      if (task) {
+        task.check();
+        const entry = state.designs.get(task.designId);
+        const version = entry?.versions.find(v => v.version === task.version);
+        if (!entry || entry.projectId !== projectId || entry.readOnlyDemo || !version || feedbackBinding(version) !== task.binding) {
+          return rejectPlanning(409, 'task_target_changed', '原稿件版本已变化，未提交反馈。');
+        }
+      }
       const former = state.requests.get(key);
       if (former) {
         if (former.fingerprint !== fingerprint) conflict('同一请求编号已经用于不同的内容');
         return { projectId, reused: true, result: former.result };
       }
       const { changes, result } = await build({ projectId, actor, state, now: at });
+      task?.check();
       if (await this.store.append({ projectId, revision: state.revision + 1, ...changes, request: { key, fingerprint, result } })) {
         return { projectId, reused: false, result };
       }
@@ -2205,9 +2220,26 @@ export class DesignWorkspaceService {
       }) });
   }
 
+  async feedbackTarget(projectId: string, id: string, revision: number) {
+    const entry = (await this.load(projectId)).designs.get(designId(id, '稿件编号'));
+    const version = entry?.versions.find(v => v.version === revision);
+    if (!entry || entry.projectId !== projectId || entry.readOnlyDemo || !version) {
+      return rejectPlanning(409, 'feedback_version_required', '请核对项目、稿件编号和原稿版本。');
+    }
+    return { label: version.title, binding: feedbackBinding(version) };
+  }
+
   async feedback(projectId: string, actor: DesignActor, value: unknown): Promise<Receipt> {
     const input = designRecord(value, '设计反馈');
     const type = input.type;
+    if (actor.feedbackTask) {
+      const task = actor.feedbackTask;
+      task.check();
+      if (input.designId !== task.designId || !(
+        (type === 'feedback.create' && input.version === task.version && input.handlerId === undefined && input.confirmerId === undefined)
+        || (type === 'feedback.reply' && input.revision === undefined && input.supplement === undefined && input.message === undefined)
+      )) return rejectPlanning(403, 'feedback_task_scope', '仅允许在已批准的稿件版本上提出或回复反馈，不能指派成员或变更阶段。');
+    }
     if (type === 'record.append') {
       designRecord(input, '提交记录', ['type', 'designId', 'requestId', 'fact']);
       const id = designId(input.designId, '稿件编号');
@@ -2320,6 +2352,9 @@ export class DesignWorkspaceService {
       }
       const feedbackId = designId(input.feedbackId, '反馈编号');
       const thread = entry.feedback?.find(item => item.id === feedbackId) ?? missing('该反馈不存在');
+      if (actor.feedbackTask && thread.version !== actor.feedbackTask.version) {
+        return rejectPlanning(403, 'feedback_task_scope', '这条反馈不属于获批版本。');
+      }
       if (turnAction) {
         if (type === 'turn.finish') requireDesignControl(state.controls.get(entry.id), controlActor(actor));
         const feedback = await this.advanceFeedbackTurn(type, input, context, entry, thread);
@@ -2394,6 +2429,15 @@ export class DesignWorkspaceService {
         changes: { design: { id: entry.id, feedback } } };
     }, writeFeedback);
     if (turnAction || type === 'feedback.create') await this.feedbackState(projectId);
+    if (actor.feedbackTask) {
+      const updated = (await this.load(projectId)).designs.get(designIdValue);
+      const saved = updated?.feedback?.find(f => f.id === receipt.result.id && f.version === actor.feedbackTask!.version);
+      actor.feedbackTask.check();
+      if (!saved || !updated?.versions.some(v => v.version === saved.version && feedbackBinding(v) === actor.feedbackTask!.binding)) {
+        return rejectPlanning(409, 'feedback_unconfirmed', '暂未核对到原稿反馈，请使用原请求编号继续。');
+      }
+      return receipt;
+    }
     const notice = designControlNotice((await this.load(projectId)).controls.get(designIdValue), controlActor(actor));
     return notice ? { ...receipt, notice } : receipt;
   }

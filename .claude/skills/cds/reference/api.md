@@ -6,6 +6,7 @@
 ## 路径
 
 - [核心分组速查](#核心分组速查)
+- [按任务申请临时权限](#按任务申请临时权限)
 - [AI 配对](#ai-配对)
 - [项目](#项目)
 - [工程规划](#工程规划)
@@ -65,6 +66,22 @@
 
 归档走已有 `POST /api/reports`，携带任务 `sourceId`；规范正文与结果不一致时拒绝归档。
 `acceptance archive-report` 顺序执行报告源、归档、绑定。绑定成功只代表持久化关联，线上打开仍为待验证，不能自动放行发布。
+
+## 按任务申请临时权限
+
+优先用[公共 CLI 的任务流程](auth.md#按任务申请临时权限)。只有初始实例身份时，CLI 自动保存本工作区的私有申请凭证。申请状态和操作都绑定原身份及本地凭证，不签发或替换项目 Key。不要手工复制请求头。仅有项目权限时不能批准，系统管理员可在信息中心处理。关闭登录的开发环境只支持直连本机回环地址的同源页面决定，不接受机器凭据、代理转发或公开预览。
+
+| 操作 | API | 约束 |
+| --- | --- | --- |
+| 申请一份草稿 | `POST /api/projects/:id/draft-access-requests` | 标题、稳定主题、具体用途 |
+| 申请一项临时任务 | `POST /api/projects/:id/task-access-requests` | 仅 `purpose` 和 `target`，使用项目 ID |
+| 核对申请 | `GET <上述申请路径>/:requestId` | 获批后核对目标、状态及到期时间 |
+| 撤回或结束 | `POST <上述申请路径>/:requestId/finish` | 原申请者操作，重复调用不重发 |
+| 受限读取 | `POST /api/branches/:id/container-logs` | `preview-logs` 限 `branchId` 和 `profileId`，只返回脱敏日志 |
+| 临时查表 | `POST /api/branches/:id/resources/:resourceId/data/sqlserver-sample` | `table-read` 限 `branchId`、`resourceId`、`database`、`table`、`minutes`。执行只接收 `database`、`table`、`limit` |
+| 实施反馈 | `POST /api/projects/:id/design/feedback` | `design-feedback` 限 `designId` 和 `version`，仅新增或普通回复 |
+
+管理员决定时由 CDS 页面提交原申请编号和任务类型，草稿核对草稿编号。重试必须沿用原申请凭证。遇到服务切换、原读表授权变化、版本不符或授权收回立即停止，禁止回退到范围更大的操作。
 
 ## AI 配对
 

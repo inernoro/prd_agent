@@ -12,6 +12,7 @@ const web = createRequire(path.resolve('web/package.json'));
 // Radix deliberately locks background clicks. The inbox used to override that
 // lock and float above the operation awaiting a decision on a narrow screen.
 it.each([
+  ['预览日志、临时查表和反馈按具体任务批准与收回', ['logs', 'table-light', 'feedback', 'table-compact']],
   ['单份草稿可在深色、浅色和窄屏上核对、批准并收回', ['draft', 'draft-light', 'draft-compact']],
   ['通知先到或后到均不挡住运维决定，稍后处理不代批且保留项目提醒', ['project', 'operator', 'center', 'index', 'upgrade', 'upgrade-light']],
 ] as const)('%s', async (_, scenarios) => {
@@ -40,9 +41,24 @@ it.each([
   try {
     for (const first of scenarios) {
       const draft = first.startsWith('draft');
-      const page = await browser.newPage({ viewport: first === 'draft-compact'
+      const task = first.startsWith('table') ? {
+        label: 'feature/activity-list', action: '允许只读查表', purpose: '核对活动列表为空的原因，抽查预览库中的活动记录。',
+        agent: '预览助手', time: '15 分钟', key: 'dbo.Activity', restricted: '不能写入',
+        target: { kind: 'table-read', branchId: 'activities', resourceId: 'infra:preview-sql',
+          database: 'activity_preview', table: 'dbo.Activity' + (first.endsWith('compact') ? 'Item'.repeat(20) : ''), minutes: 15 },
+      } : first === 'logs' ? {
+        label: 'feature/activity-list', action: '允许查看日志', purpose: '活动列表加载失败，检查预览服务最近的报错。',
+        agent: '预览助手', time: '30 分钟', key: 'activity-api', restricted: '不能执行命令',
+        target: { kind: 'preview-logs', branchId: 'activities', profileId: 'activity-api' },
+      } : first === 'feedback' ? {
+        label: '活动列表改版', action: '允许提交反馈', purpose: '把手机上筛选按钮被遮挡的问题反馈给设计师，跟进修改。',
+        agent: '实施助手', time: '24 小时', key: 'DSN-ABCD · V3', restricted: '不能改稿',
+        target: { kind: 'design-feedback', designId: 'DSN-ABCD', version: 3 },
+      } : undefined;
+      const scoped = draft || !!task;
+      const page = await browser.newPage({ viewport: first.endsWith('compact')
         ? { width: 320, height: 568 } : { width: 390, height: 844 }, hasTouch: true });
-      let draftStatus = 'pending';
+      let taskStatus = 'pending';
       page.setDefaultTimeout(6_000);
       const writes: string[] = [], errors: string[] = [];
       page.on('pageerror', e => errors.push(e.message));
@@ -52,14 +68,15 @@ it.each([
         const r = route.request();
         const url = new URL(r.url());
         if (r.method() !== 'GET') {
-          if (draft && url.pathname.endsWith('/access-requests/req-draft/approve')) {
-            writes.push(r.postDataJSON().draftBoardId);
-            draftStatus = 'approved';
+          if (scoped && url.pathname.endsWith('/access-requests/req-draft/approve')) {
+            const payload = r.postDataJSON();
+            writes.push(task ? payload.taskId + '/' + payload.taskKind : payload.draftBoardId);
+            taskStatus = 'approved';
             return route.fulfill({ json: { approved: true } });
           }
-          if (draft && url.pathname.endsWith('/access-requests/req-draft/revoke')) {
+          if (scoped && url.pathname.endsWith('/access-requests/req-draft/revoke')) {
             writes.push('revoke');
-            draftStatus = 'cancelled';
+            taskStatus = 'cancelled';
             return route.fulfill({ json: { cancelled: true } });
           }
           writes.push(r.method());
@@ -71,7 +88,11 @@ it.each([
           '<script type="module" src="/fixture.js"></script></body></html>' });
         if (url.pathname === '/fixture.js') return route.fulfill({ contentType: 'text/javascript', body: bundle.outputFiles[0].text });
         if (url.pathname.endsWith('/access-requests')) {
-          if (draft) return route.fulfill({ json: { requests: [{ id: 'req-draft', status: draftStatus,
+          if (task) return route.fulfill({ json: { requests: [{ id: 'req-draft', status: taskStatus,
+            projectId: 'demo', projectName: 'CodeActivityCenter', agentName: task.agent, purpose: task.purpose,
+            createdAt: new Date().toISOString(), expiresAt: new Date(Date.now() + 86400000).toISOString(),
+            task: { label: task.label, target: task.target } }] } });
+          if (draft) return route.fulfill({ json: { requests: [{ id: 'req-draft', status: taskStatus,
             projectId: 'demo', projectName: 'CDS Self', agentName: '设计助手', purpose: '让项目成员核对手机上能否看清申请范围并一键处理。', createdAt: new Date().toISOString(),
             expiresAt: new Date(Date.now() + 86400000).toISOString(),
             draftTask: { boardId: 'BRD-1234', title: first === 'draft-compact' ? '手机审批'.repeat(20) : '手机审批改版',
@@ -81,7 +102,7 @@ it.each([
             projectId: 'demo', purpose: '测试', createdAt: new Date().toISOString() }] } });
         }
         if (url.pathname.endsWith('/operator/requests')) {
-          if (draft) return route.fulfill({ json: { pending: [] } });
+          if (scoped) return route.fulfill({ json: { pending: [] } });
           if (first !== 'operator') await second;
           const op = first === 'operator' ? {
             opId: 'database.sqlserver-preview', opName: '初始化 SQL Server 预览库', opDanger: 'destructive',
@@ -109,14 +130,14 @@ it.each([
       try {
         await page.goto('https://cds.example.test/project-list');
         const notice = page.getByTestId('cds-access-request-floating').locator('section');
-        if (draft) {
+        if (scoped) {
           await notice.waitFor();
-          const approve = notice.getByRole('button', { name: '允许做这份草稿' });
-          expect(await notice.innerText()).toContain('最长 24 小时');
-          expect(await notice.innerText()).toContain('不含其他草稿');
-          expect(await notice.innerText()).toContain('同仓联合项目可见');
-          expect(await notice.innerText()).toContain('CDS Self');
-          expect(await notice.innerText()).toContain('核对手机上能否看清申请范围');
+          const approve = notice.getByRole('button', { name: task?.action || '允许做这份草稿' });
+          const expected = task ? 'req-draft/' + task.target.kind : 'BRD-1234';
+          const content = await notice.innerText();
+          const required = task ? [task.key, task.label, task.restricted, '最长 ' + task.time, task.purpose, 'CodeActivityCenter']
+            : ['最长 24 小时', '不含其他草稿', '同仓联合项目可见', 'CDS Self', '核对手机上能否看清申请范围'];
+          for (const field of required) expect(content).toContain(field);
           expect(await notice.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
           const metrics = await page.evaluate(MOBILE_AESTHETIC_FN, '[data-testid="cds-access-request-floating"]');
           expect(metrics.issues).toEqual([]);
@@ -129,15 +150,21 @@ it.each([
             });
             expect(Math.min(hit.height, hit.width)).toBeGreaterThanOrEqual(44);
           }
+          const box = await approve.boundingBox();
+          expect(box!.y + box!.height).toBeLessThanOrEqual(page.viewportSize()!.height);
+          expect(await approve.evaluate(node => {
+            const rect = node.getBoundingClientRect();
+            return node.contains(document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2));
+          })).toBe(true);
           if (process.env.CDS_TASK_SCREENSHOTS) await page.screenshot({ path: path.join(process.env.CDS_TASK_SCREENSHOTS, first + '.png') });
           await approve.tap();
           await notice.waitFor({ state: 'hidden' });
-          expect(writes).toEqual(['BRD-1234']);
+          expect(writes).toEqual([expected]);
           await page.getByRole('button', { name: /^信息中心/ }).tap();
-          const active = page.getByRole('region', { name: '生效中的草稿授权' });
+          const active = page.getByRole('region', { name: '生效中的任务授权' });
           await active.getByRole('button', { name: '收回授权' }).tap();
           await active.waitFor({ state: 'hidden' });
-          expect(writes).toEqual(['BRD-1234', 'revoke']);
+          expect(writes).toEqual([expected, 'revoke']);
           expect(errors).toEqual([]);
           continue;
         }

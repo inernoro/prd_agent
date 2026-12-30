@@ -17,6 +17,7 @@
 | `/cds 设置环境变量`、`/cds 环境变量没生效` | 项目环境变量排查 | `cds-deploy-pipeline/SKILL.md` | `cdscli branch`、`cdscli project`、`cdscli env`、`cdscli key` | 会写入 |
 | `/cds 构建失败了` | 构建失败排查 | `cds-deploy-pipeline/SKILL.md` | `cdscli branch`、`cdscli deployment-run` | 会写入 |
 | `/cds 服务起不来` | 服务无法启动排查 | `cds-deploy-pipeline/SKILL.md` | `cdscli branch`、`cdscli deployment-run` | 会写入 |
+| `/cds 临时查一张预览表`、`/cds 只看这个预览容器的日志`、`/cds 结束这次授权` | 按任务申请临时权限 | `reference/auth.md`「按任务申请临时权限」 | — | 见文档 |
 | `/cds 查日志` | 项目日志与异常排查 | `cds-deploy-pipeline/SKILL.md` | `cdscli branch`、`cdscli health`、`cdscli auth`、`cdscli self` | 会写入 |
 | `/cds 这个接口有问题` | 项目重要接口排查 | `cds-deploy-pipeline/SKILL.md` | `cdscli branch`、`cdscli db`、`cdscli health`、`cdscli auth`、`cdscli self` | 会写入 |
 | `/cds 预览打不开` | 预览入口异常排查 | `preview-url/SKILL.md`、`cds-deploy-pipeline/SKILL.md` | `cdscli branch` | 会写入 |
@@ -313,10 +314,11 @@
 
 | 你可以说 | 任务 | 先读 | 命令 | 风险 |
 | --- | --- | --- | --- | --- |
-| `/cds 设计一个 xx 的 Demo`、`/cds 做一个 xx 的原型`、`/cds 探索 xx 的前端方案`、`/cds 画一下 xx`、`/cds 在个人画板上画 xx`、`/cds 用 cds-demo 画 xx` | 零、Demo 与前端探索（按主题使用项目草稿） | `reference/design-loop.md`「零、Demo 与前端探索（按主题使用项目草稿）」 | — | 见文档 |
+| `/cds 设计一个 xx 的 Demo`、`/cds 做一个 xx 的原型`、`/cds 探索 xx 的前端方案`、`/cds 画一下 xx`、`/cds 在项目草稿上画 xx`、`/cds 用 cds-demo 画 xx` | 零、Demo 与前端探索（按主题使用项目草稿） | `reference/design-loop.md`「零、Demo 与前端探索（按主题使用项目草稿）」 | — | 见文档 |
 | `/cds 优化 xx 页面`、`/cds 先出前后对照给我看`、`/cds 改 xx 界面体验`、`/cds 去横线改造`、`/cds 界面体检与改版` | 一、什么时候自动走先看草稿与前后对照 | `reference/visual-contrast-workflow.md`「一、什么时候自动走先看草稿与前后对照」 | — | 见文档 |
 | `/cds 帮我设计一个页面`、`/cds 为 xx 提出设计`、`/cds 改 xx 模块的设计`、`/cds 修复 xx 页面的设计`、`/cds 出一版新设计`、`/cds 接入设计框架`、`/cds 更新设计框架并同步给团队` | 发布设计稿件和框架 | `cds-design/SKILL.md`、`reference/design-loop.md` | `cdscli design`、`cdscli framework` | 会写入 |
 | `/cds 首次采用框架并设为系统默认`、`/cds 核对新稿默认框架` | 系统默认框架 | `reference/design-intake.md`「系统默认框架」 | — | 见文档 |
+| `/cds 给这版设计提反馈`、`/cds 回复这版设计的反馈` | 按任务申请临时权限 | `reference/auth.md`「按任务申请临时权限」 | — | 见文档 |
 | `/cds 帮我实现 DSN-xxx`、`/cds 按交接清单实现` | 六、实现方：按交接清单实现 | `reference/design-loop.md`「六、实现方：按交接清单实现」 | — | 见文档 |
 
 ### 发布设计稿件和框架
@@ -344,7 +346,7 @@
 
 | 你可以说 | 任务 | 先读 | 命令 | 风险 |
 | --- | --- | --- | --- | --- |
-| `/cds 给智能体授权`、`/cds 提权到另一个项目` | Agent 授权与提权 | 本技能 | `cdscli connect`、`cdscli operator`、`cdscli project`、`cdscli env`、`cdscli key` | 含删除、覆盖或回滚，执行前要明确授权 |
+| `/cds 给智能体授权`、`/cds 提权到另一个项目` | Agent 授权与提权 | 本技能 | `cdscli task`、`cdscli connect`、`cdscli operator`、`cdscli project`、`cdscli env`、`cdscli key` | 含删除、覆盖或回滚，执行前要明确授权 |
 
 ### Agent 授权与提权
 
@@ -353,10 +355,12 @@
 步骤：
 1. 运行 cdscli auth check，再用 cdscli project show <projectId> 验证目标项目权限
 2. 同一 CDS 主机和目标项目都验证通过时直接继续，不要求用户重复认证
-3. 缺少目标项目权限时才运行 connect --project <projectId> 并等待页面批准
-4. 确需长期跨项目时，引导用户在 CDS 系统设置的 Agent Key 中明确选择授权范围
+3. 仅做草稿且只有初始实例凭据时，用 design draft create --title <标题> --topic <主题> --purpose <业务用途> 申请单份草稿，回读链接，结束后用 design draft finish active 收回授权
+4. 已有日志权限就直接查。按任务限定容器用 branch logs --task，抽查一张已授权的 SQL Server 预览表用 db table-read，反馈用 design feedback-create 或 feedback-reply 带原版本。按 task status 核对，任务完成后用 task finish 收回
+5. 任务确实需要项目读写时才运行 connect --project <projectId> --purpose <业务用途>。等待中断后继续原申请
+6. 确需长期跨项目时，引导用户在 CDS 系统设置的 Agent Key 中明确选择授权范围
 
-完成标准：目标项目的只读检查通过；实际权限范围与用户预期一致；本地凭据只保存在当前仓库的 .cds/credentials.json 且不进入 Git。
+完成标准：目标项目的只读检查通过；实际权限范围与用户预期一致；项目凭据保存在当前仓库的 .cds/credentials.json。任务授权独立保存在本机，不替换项目绑定。两者均不提交。
 
 ## 提交缺陷
 

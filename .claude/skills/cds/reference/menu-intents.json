@@ -11,6 +11,7 @@
    { "say": ["设置环境变量", "环境变量没生效"], "mission": "env-diagnostics" },
    { "say": ["构建失败了"], "mission": "build-diagnostics" },
    { "say": ["服务起不来"], "mission": "startup-diagnostics" },
+   { "say": ["临时查一张预览表", "只看这个预览容器的日志", "结束这次授权"], "doc": { "file": "reference/auth.md", "section": "按任务申请临时权限" } },
    { "say": ["查日志"], "mission": "log-diagnostics" },
    { "say": ["这个接口有问题"], "mission": "api-diagnostics" },
    { "say": ["预览打不开"], "mission": "preview-diagnostics" },
@@ -39,10 +40,11 @@
    { "say": ["确认这条决策", "重新发起决策确认"], "doc": { "file": "SKILL.md", "section": "在对话中确认决策" } }
   ] },
   { "menu": "设计", "say": "设计", "intents": [
-   { "say": ["设计一个 xx 的 Demo", "做一个 xx 的原型", "探索 xx 的前端方案", "画一下 xx", "在个人画板上画 xx", "用 cds-demo 画 xx"], "doc": { "file": "reference/design-loop.md", "section": "零、Demo 与前端探索（免申权直落个人自由画板）" } },
+   { "say": ["设计一个 xx 的 Demo", "做一个 xx 的原型", "探索 xx 的前端方案", "画一下 xx", "在项目草稿上画 xx", "用 cds-demo 画 xx"], "doc": { "file": "reference/design-loop.md", "section": "零、Demo 与前端探索（按主题使用项目草稿）" } },
    { "say": ["优化 xx 页面", "先出前后对照给我看", "改 xx 界面体验", "去横线改造", "界面体检与改版"], "doc": { "file": "reference/visual-contrast-workflow.md", "section": "一、什么时候自动走先看草稿与前后对照" } },
    { "say": ["帮我设计一个页面", "为 xx 提出设计", "改 xx 模块的设计", "修复 xx 页面的设计", "出一版新设计", "接入设计框架", "更新设计框架并同步给团队"], "mission": "design-publish", "read": "reference/design-loop.md" },
    { "say": ["首次采用框架并设为系统默认", "核对新稿默认框架"], "doc": { "file": "reference/design-intake.md", "section": "系统默认框架" } },
+   { "say": ["给这版设计提反馈", "回复这版设计的反馈"], "doc": { "file": "reference/auth.md", "section": "按任务申请临时权限" } },
    { "say": ["帮我实现 DSN-xxx", "按交接清单实现"], "doc": { "file": "reference/design-loop.md", "section": "六、实现方：按交接清单实现" } }
   ] },
   { "menu": "接入 Agent", "say": "授权", "intents": [

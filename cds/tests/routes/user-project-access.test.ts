@@ -97,6 +97,27 @@ describe('human project grants through the production server', () => {
     return { id, plaintext };
   }
 
+  async function listen() {
+    const config: CdsConfig = { repoRoot: dir, worktreeBase: path.join(dir, 'worktrees'),
+      masterPort: 9900, workerPort: 5500, dockerNetwork: 'cds', portStart: 10001,
+      sharedEnv: {}, jwt: { secret: 'test', issuer: 'test' }, rootDomains: ['example.test'] };
+    container = { getRunningContainerNames: async () => new Set(), getTotalMemoryGB: async () => 8,
+      getLogs: async () => 'PASSWORD=fake-diagnostic-secret\nbooting\n' };
+    const monitor = {
+      getSummary: () => ({ targets: ['project-a', 'project-b'].map(projectId => ({ id: projectId, name: projectId, projectId, status: 'up', probeUrl: 'fixture-private-url' })) }),
+      getCoverage: () => ({ total: 1, covered: 1, uncovered: [], byReason: [] }),
+    } as unknown as Parameters<typeof createUptimeRouter>[0]['monitor'];
+    const app = createServer({ stateService: state, uptimeMonitor: monitor, worktreeService: new WorktreeService(shell, dir),
+      shell, config, authStore: store, registry, bridgeService: {} as any,
+      branchOperationCoordinator: new BranchOperationCoordinator(),
+      containerService: container as any,
+      proxyService: { getProxyLog: () => [], setOnProxyLog: () => {}, handleSwitchFromExpress: () => {} } as any });
+    app.use('/api', createUptimeRouter({ monitor, store: state }));
+    server = app.listen(0, '127.0.0.1');
+    await new Promise<void>(resolve => server.once('listening', resolve));
+    base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+  }
+
   beforeEach(async () => {
     vi.stubEnv('CDS_AUTH_MODE', 'basic');
     vi.stubEnv('CDS_USERNAME', 'owner');
@@ -120,24 +141,7 @@ describe('human project grants through the production server', () => {
     store = new MemoryAuthStore();
     registry = new ExecutorRegistry(state);
     shell = new MockShellExecutor();
-    const config: CdsConfig = { repoRoot: dir, worktreeBase: path.join(dir, 'worktrees'),
-      masterPort: 9900, workerPort: 5500, dockerNetwork: 'cds', portStart: 10001,
-      sharedEnv: {}, jwt: { secret: 'test', issuer: 'test' }, rootDomains: ['example.test'] };
-    container = { getRunningContainerNames: async () => new Set(), getTotalMemoryGB: async () => 8,
-      getLogs: async () => 'PASSWORD=fake-diagnostic-secret\nbooting\n' };
-    const monitor = {
-      getSummary: () => ({ targets: ['project-a', 'project-b'].map(projectId => ({ id: projectId, name: projectId, projectId, status: 'up', probeUrl: 'fixture-private-url' })) }),
-      getCoverage: () => ({ total: 1, covered: 1, uncovered: [], byReason: [] }),
-    } as unknown as Parameters<typeof createUptimeRouter>[0]['monitor'];
-    const app = createServer({ stateService: state, uptimeMonitor: monitor, worktreeService: new WorktreeService(shell, dir),
-      shell, config, authStore: store, registry, bridgeService: {} as any,
-      branchOperationCoordinator: new BranchOperationCoordinator(),
-      containerService: container as any,
-      proxyService: { getProxyLog: () => [], setOnProxyLog: () => {}, handleSwitchFromExpress: () => {} } as any });
-    app.use('/api', createUptimeRouter({ monitor, store: state }));
-    server = app.listen(0, '127.0.0.1');
-    await new Promise<void>(resolve => server.once('listening', resolve));
-    base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+    await listen();
     owner = (await call('POST', '/api/auth/login', '', { username: 'owner', password: 'test-owner-password' })).cookie;
     const user = await call('POST', '/api/auth/users', owner, { username: 'guest', password: 'test-guest-password' });
     memberId = user.body.user.id;
@@ -1688,7 +1692,7 @@ describe('human project grants through the production server', () => {
     });
   });
 
-  it('keeps renewal audit identity and lets another approved project publisher revise without taking that identity', async () => {
+  function publicationFixture() {
     const projectId = 'project-a';
     const approval = `/api/projects/${projectId}/access-requests`;
     const designs = `/api/projects/${projectId}/design`;
@@ -1771,6 +1775,48 @@ describe('human project grants through the production server', () => {
         headers: { 'x-ai-access-key': key, 'Content-Type': 'application/zip' } });
     }
 
+    return { projectId, approval, designs, designRevision, issue, expire, publish, begin };
+  }
+
+  it('limits the real feedback CLI to creating and replying on one published version', async () => {
+    const { designRevision, issue, publish, designs } = publicationFixture();
+    const initial = await issue();
+    const first = await publish(initial.key, await designRevision(1), 'feedback-first', { intent: 'create', designKey: 'fixture/main' });
+    const { result: { designId } } = await first.json();
+    const run = taskCli('design');
+    const flags = ['--project', 'project-a', '--approval-wait', '0', '--version', '1', '--body', '请核对间距'];
+    const command = ['feedback-create', designId, '--category', 'gap', '--title', '手机端间距', ...flags];
+    const start = await run(...command);
+    expect(start, start.error).toMatchObject({ reason: 'task_approval_pending' });
+    const taskId = start.requestId;
+    const target = { kind: 'design-feedback', designId, version: 1 };
+    expect(state.getAccessRequest(taskId)?.task?.target).toEqual(target);
+    const approve = '/api/access-requests/' + taskId + '/approve';
+    expect((await call('POST', approve, owner, { taskId, taskKind: target.kind })).status).toBe(200);
+    const created = await run(...command);
+    expect(created, created.error).toMatchObject({ ok: true, data: { taskId, result: { version: 1, designId } } });
+    expect((await run(...command)).data.reused).toBe(true);
+    const feedbackId = created.data.result.id;
+    const reply = await run('feedback-reply', designId, '--feedback-id', feedbackId, ...flags);
+    expect(reply, reply.error).toMatchObject({ ok: true, data: { taskId, result: { version: 1, id: feedbackId } } });
+    expect(state.listAccessRequests().filter(r => r.task)).toHaveLength(1);
+
+    const { agent, requests } = draftClient('task');
+    const extra = await agent('POST', requests, { target, purpose: '核对本版稿件' });
+    const id = extra.body.requestId;
+    await call('POST', '/api/access-requests/' + id + '/approve', owner, { taskId: id, taskKind: target.kind });
+    const input = { requestId: 'not-authorized', type: 'feedback.reply', designId, feedbackId, body: '核对' };
+    for (const change of [{ type: 'feedback.resolve', decision: 'close' }, { revision: 2 }, { supplement: true },
+      { type: 'feedback.create', version: 2 }, { type: 'feedback.create', version: 1, handlerId: 'another' }, { designId: 'DSN-other' }]) {
+      expect((await agent('POST', designs + '/feedback', { ...input, ...change }, id)).status).toBe(403);
+    }
+    expect((await agent('POST', designs + '/commands', input, id)).status).toBe(403);
+    expect((await agent('POST', designs + '/feedback/attachments', input, id)).status).toBe(403);
+    expect(state.getAgentKeys('project-a')).toHaveLength(1);
+  }, 60000);
+
+  it('keeps renewal audit identity and lets another approved project publisher revise without taking that identity', async () => {
+    const { projectId, approval, designs, designRevision, issue, expire, publish, begin } = publicationFixture();
     const initial = await issue();
     const first = await publish(initial.key, await designRevision(1), 'design-recovery-first', { intent: 'create', designKey: 'fixture/main' });
     expect(first.status).toBe(201);
@@ -1946,28 +1992,28 @@ describe('human project grants through the production server', () => {
     expect((await credentialCall('GET', '/api/projects/project-b/design/intake', issued.body.plaintext)).status).toBe(403);
   });
 
-  function draftClient() {
+  function draftClient(scope: 'draft' | 'task' = 'draft') {
     const key = 'fixture-instance-design-task';
     vi.stubEnv('CDS_AI_ACCESS_KEY', key);
-    const requests = '/api/projects/project-a/draft-access-requests';
+    const requests = '/api/projects/project-a/' + scope + '-access-requests';
     const boards = '/api/projects/project-a/design/boards';
     const target = { title: '手机审批页面', topicKey: '审批页面' };
     const agent = async (method: string, url: string, body?: unknown, id?: string, token = 'a'.repeat(43)) => {
       const res = await fetch(base + url, { method, headers: {
         'Content-Type': 'application/json', 'X-AI-Access-Key': key, 'X-Poll-Token': token,
-        ...(id && { 'X-CDS-Draft-Request': id }),
+        ...(id && { [scope === 'draft' ? 'X-CDS-Draft-Request' : 'X-CDS-Task-Request']: id }),
       }, ...(body && { body: JSON.stringify(body) }) });
       return { status: res.status, body: await res.json() };
     };
     return { agent, requests, boards, target };
   }
 
-  it('resumes the real draft CLI after an interrupted wait, verifies the link and finishes the task', async () => {
-    const key = 'fixture-instance-draft-cli';
+  function taskCli(...prefix: string[]) {
+    const key = 'fixture-instance-design-task';
     vi.stubEnv('CDS_AI_ACCESS_KEY', key);
     const cli = path.resolve('../.claude/skills/cds/cli/cdscli.py');
     const run = (...args: string[]) => new Promise<any>((resolve, reject) => {
-      execFile('python3', [cli, 'design', 'draft', ...args], {
+      execFile('python3', [cli, ...prefix, ...args], {
         cwd: dir, env: { PATH: process.env.PATH, HOME: dir, CDS_HOST: base, AI_ACCESS_KEY: key,
           CDSCLI_NO_AUTO_UPDATE: '1', PYTHONUTF8: '1' }, timeout: 12000,
       }, (_err, out, err) => {
@@ -1975,6 +2021,132 @@ describe('human project grants through the production server', () => {
         try { resolve(JSON.parse(out)); } catch { reject(new Error('CLI returned no JSON: ' + err.slice(-250))); }
       });
     });
+    return run;
+  }
+
+  function previewService() {
+    const branch = state.getBranch('branch-project-a')!;
+    const profileId = 'profile-project-a';
+    branch.services[profileId] = {
+      profileId, containerName: 'preview-test', containerId: 'preview-revision-a', hostPort: 5500, status: 'running',
+    };
+    return { kind: 'preview-logs', branchId: branch.id, profileId };
+  }
+
+  it('recognizes a configured instance credential in local development and separates the dashboard decision', async () => {
+    server.closeAllConnections();
+    await new Promise<void>(resolve => server.close(() => resolve()));
+    vi.stubEnv('CDS_AUTH_MODE', 'disabled');
+    vi.stubEnv('CDS_USERNAME', '');
+    vi.stubEnv('CDS_PASSWORD', '');
+    const { agent, requests, target, boards } = draftClient();
+    await listen();
+    const submitted = await agent('POST', requests, target);
+    expect(submitted, submitted.body.message).toMatchObject({ status: 201, body: { status: 'pending' } });
+    const id = submitted.body.requestId;
+    const decision = { draftBoardId: state.getAccessRequest(id)!.draftTask!.boardId };
+    const admin = '/api/access-requests/' + id;
+    const dashboard = (action: string, headers = {}) => fetch(base + admin + action, { method: 'POST',
+      headers: { 'Content-Type': 'application/json', origin: base, 'sec-fetch-site': 'same-origin', ...headers },
+      body: JSON.stringify(decision) });
+    expect((await agent('POST', admin + '/approve', decision)).status).toBe(403);
+    expect((await agent('POST', admin + '/reject', {})).status).toBe(403);
+    expect((await dashboard('/approve', { origin: 'https://other.example' })).status).toBe(403);
+    expect((await dashboard('/approve', { 'x-forwarded-for': '192.0.2.1' })).status).toBe(403);
+    expect((await dashboard('/approve')).status).toBe(200);
+    const input = { ...target, empty: true, requestId: 'first' };
+    expect((await agent('POST', boards, input, id)).status).toBe(201);
+    expect((await agent('POST', admin + '/revoke', {})).status).toBe(403);
+    expect((await dashboard('/revoke')).status).toBe(200);
+    expect((await agent('POST', boards, input, id)).status).toBe(403);
+  });
+
+  it('resumes the real preview log CLI with one decision, then closes the scoped receipt', async () => {
+    const run = taskCli();
+    const target = previewService();
+    const project = ['--project', 'project-a'];
+    const logs = ['branch', 'logs', target.branchId, '--profile', target.profileId];
+    const scoped = [...logs, '--task', '--approval-wait', '0'];
+    expect((await run(...logs)).data.logs).toContain('booting');
+    expect(state.listAccessRequests()).toHaveLength(0);
+    const start = await run(...scoped);
+    expect(start, start.error).toMatchObject({ ok: false, reason: 'task_approval_pending' });
+    const taskId = start.requestId;
+    expect((await run(...scoped)).requestId).toBe(taskId);
+    const approve = '/api/access-requests/' + taskId + '/approve';
+    const inbox = (await call('GET', '/api/access-requests')).body.requests;
+    expect(inbox).toMatchObject([{ task: { target, label: 'feature' } }]);
+    expect(inbox[0].task.binding).toBeUndefined();
+    expect(inbox[0].pollTokenHash).toBeUndefined();
+    const decision = { taskId, taskKind: target.kind };
+    expect((await call('POST', approve, owner, { ...decision, taskKind: 'table-read' })).status).toBe(409);
+    expect((await call('POST', approve, member, decision)).status).toBe(403);
+    expect((await call('POST', approve, owner, decision)).status).toBe(200);
+    const result = await run(...scoped);
+    expect(result, result.error).toMatchObject({ ok: true, data: { taskId, logs: expect.stringContaining('booting') } });
+    expect(result.data.logs).not.toContain('fake-diagnostic-secret');
+    expect((await run('task', 'status', taskId, ...project)).data).toMatchObject({ target, status: 'approved' });
+    expect((await run('task', 'finish', taskId)).data.status).toBe('cancelled');
+    expect((await run(...scoped)).reason).toBe('cancelled');
+    expect(state.listAccessRequests()).toHaveLength(1);
+    expect(state.getAgentKeys('project-a')).toHaveLength(0);
+    expect(fs.existsSync(path.join(dir, '.cds/credentials.json'))).toBe(false);
+  }, 60000);
+
+  it('binds a preview task to a single service and drops observations after revocation or a deployment change', async () => {
+    const { agent, requests } = draftClient('task');
+    const target = previewService();
+    const body = { target, purpose: '定位预览启动失败' };
+    const branch = state.getBranch(target.branchId)!;
+    const endpoint = '/api/branches/' + target.branchId + '/container-logs';
+    const input = { profileId: target.profileId };
+    branch.branch = 'main';
+    expect((await agent('POST', requests, body)).status).toBe(403);
+    branch.branch = 'feature';
+    expect((await agent('POST', requests, { ...body, sql: 'SELECT 1' })).status).toBe(400);
+    expect((await agent('POST', requests, { ...body, target: { ...target, branchId: 'branch-project-b' } })).status).toBe(403);
+    const start = await agent('POST', requests, body);
+    expect(start.status).toBe(201);
+    const taskId = start.body.requestId;
+    expect((await agent('POST', requests, { ...body, purpose: '其他' })).status).toBe(409);
+    const decision = { taskId, taskKind: target.kind };
+    const approve = '/api/access-requests/' + taskId + '/approve';
+    expect((await agent('POST', endpoint, input, taskId)).status).toBe(403);
+    expect((await agent('POST', approve, decision)).status).toBe(403);
+    branch.services[target.profileId].containerId = 'preview-revision-b';
+    expect((await call('POST', approve, owner, decision)).status).toBe(409);
+    branch.services[target.profileId].containerId = 'preview-revision-a';
+    expect((await call('POST', approve, owner, decision)).status).toBe(200);
+    const approved = await agent('GET', requests + '/' + taskId);
+    expect(approved.body.target).toEqual(target);
+    expect(Date.parse(approved.body.expiresAt) - Date.now()).toBeLessThanOrEqual(30 * 60_000);
+    expect(approved.body.authorizationKey).toBeUndefined();
+    expect((await agent('POST', endpoint, input, taskId, 'b'.repeat(43))).status).toBe(403);
+    for (const url of [endpoint + '?unmask=1', endpoint.replace('project-a', 'project-b'),
+      '/api/projects/project-a/design/feedback', '/api/branches/branch-project-a/container-exec']) {
+      expect((await agent('POST', url, input, taskId)).status).toBe(403);
+    }
+    for (const extra of [{ profileId: 'different' }, { memberId: 'r' }, { tail: 5000 }]) {
+      expect((await agent('POST', endpoint, { ...input, ...extra }, taskId)).status).toBe(403);
+    }
+    branch.services[target.profileId].containerId = 'preview-revision-b';
+    expect((await agent('POST', endpoint, input, taskId)).status).toBe(403);
+    branch.services[target.profileId].containerId = 'preview-revision-a';
+    container.getLogs = async () => 'old observation\n' + 'new observation\n'.repeat(500);
+    const limited = await agent('POST', endpoint, input, taskId);
+    expect(limited.body.logs).toBe('new observation\n'.repeat(500));
+    container.getLogs = async () => {
+      await call('POST', '/api/access-requests/' + taskId + '/revoke', owner);
+      return 'discarded observation';
+    };
+    const response = await agent('POST', endpoint, input, taskId);
+    expect(response.status).toBe(403);
+    expect(response.body.logs).toBeUndefined();
+    expect(state.getAccessRequest(taskId)?.status).toBe('cancelled');
+  });
+
+  it('resumes the real draft CLI after an interrupted wait, verifies the link and finishes the task', async () => {
+    const run = taskCli('design', 'draft');
     const project = ['--project', 'project-a'];
     const create = ['create', ...project, '--title', '审批演示', '--html', 'demo.html', '--approval-wait', '0'];
     execFileSync('git', ['init', '-q', dir]);
@@ -1989,6 +2161,21 @@ describe('human project grants through the production server', () => {
     expect(done).toMatchObject({ ok: true, data: { verified: true, board: { id: board },
       draftUrl: base + '/design?project=project-a&board=' + board } });
     expect((await run(...create)).data.reused).toBe(true);
+    const editFrame = async (value: string, revision?: number) => {
+      fs.writeFileSync(path.join(dir, 'demo.html'), '<!doctype html><html><body>' + value + '</body></html>');
+      return run('put-frame', 'active', ...project, '--code', 'preview', '--file', 'demo.html',
+        ...(revision ? ['--expected-revision', String(revision)] : []));
+    };
+    const first = await editFrame('A');
+    expect(first, first.error).toMatchObject({ ok: true, data: { verified: true, reused: false } });
+    const second = await editFrame('B', first.data.board.revision);
+    expect(second, second.error).toMatchObject({ ok: true, data: { verified: true, reused: false } });
+    // Reusing the first payload must not bypass the normal revision check with a historical receipt.
+    expect((await editFrame('A')).error).toContain('board_revision_required');
+    const restored = await editFrame('A', second.data.board.revision);
+    expect(restored, restored.error).toMatchObject({ ok: true, data: { verified: true, reused: false } });
+    const saved = await call('GET', '/api/projects/project-a/design/boards/' + board, owner);
+    expect(saved.body.board.frames.find((row: { code: string }) => row.code === 'preview').html).toContain('>A<');
     expect((await run('sheet-create', 'active', ...project, '--title', '第二版')).data.verified).toBe(true);
     expect((await run('sheets', 'active', ...project)).data.sheets).toHaveLength(2);
     expect((await run('finish', 'active', ...project)).data.status).toBe('cancelled');

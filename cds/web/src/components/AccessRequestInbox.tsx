@@ -26,7 +26,10 @@ import { useApprovalWakeup } from '@/hooks/useApprovalWakeup';
 import { createApprovalPollingGate } from '@/hooks/approvalPolling';
 import { readDismissedReceipts, writeDismissedReceipt, receiptBelongsOnPage, receiptProjectId, RECEIPT_DISMISS_EVENT } from '@/lib/onboarding-receipts';
 
+import { taskSummary, type TaskView } from '../../../src/shared/task-access';
+
 interface AccessRequest {
+  task?: TaskView;
   id: string;
   kind?: 'project' | 'bootstrap';
   projectId: string;
@@ -59,13 +62,50 @@ const designApprovalLabels = {
   publish: '设计发布',
 } as const;
 
+function taskCopy(task: TaskView) {
+  const target = task.target;
+  switch (target.kind) {
+    case 'preview-logs': return {
+      title: '允许查看这项服务的日志？', action: '允许查看日志', time: '30 分钟',
+      fields: [['分支', task.label], ['服务', target.profileId]],
+      scope: '只读当前容器最近 500 行脱敏日志。', excluded: '不能执行命令、重启或重新部署。服务切换后失效。',
+    };
+    case 'table-read': return {
+      title: '允许临时查看这张表？', action: '允许只读查表', time: target.minutes + ' 分钟',
+      fields: [['分支', task.label], ['实例', target.resourceId], ['数据库', target.database], ['表', target.table]],
+      scope: '仅抽查这张预览表，每次最多 50 行。敏感字段会遮盖。', excluded: '不能写入、运行自定义 SQL 或获取连接密码。原读表授权到期即停止。',
+    };
+    case 'design-feedback': return {
+      title: '允许给这版设计提反馈？', action: '允许提交反馈', time: '24 小时',
+      fields: [['稿件', '《' + task.label + '》'], ['版本', target.designId + ' · V' + target.version]],
+      scope: '可在这版稿件上新增或回复反馈，项目成员可见。', excluded: '不能改稿、发布、指派成员或关闭反馈。',
+    };
+  }
+}
+
 function approveLabel(request: AccessRequest): string {
+  if (request.task) return taskCopy(request.task).action;
   if (request.draftTask) return '允许做这份草稿';
   if (request.kind === 'bootstrap') return '批准一次建项目';
   return request.designAccess ? `批准${designApprovalLabels[request.designAccess]}` : '批准项目访问';
 }
 
 function RequestTarget({ request }: { request: AccessRequest }): JSX.Element | null {
+  if (request.task) {
+    const { fields, scope, time, excluded } = taskCopy(request.task);
+    const cutoff = request.task.validUntil;
+    const duration = '最长 ' + time + (cutoff ? '，不晚于 ' + new Date(cutoff).toLocaleString('zh-CN') : '');
+    return <>
+      <dl className="mt-3 space-y-2 rounded-lg bg-[hsl(var(--surface-sunken))] p-3 text-[1rem] leading-6 [overflow-wrap:anywhere]">
+        {[['项目', request.projectName || request.projectId], ...fields, ['范围', scope],
+          ['期限', duration + '，可随时在信息中心收回。']].map(([key, value]) =>
+          <div className="grid grid-cols-[3rem_minmax(0,1fr)] gap-2" key={key}>
+            <dt className="text-muted-foreground">{key}</dt><dd>{value}</dd>
+          </div>)}
+      </dl>
+      <p className="mt-2 text-[0.875rem] leading-5 text-muted-foreground">{excluded}</p>
+    </>;
+  }
   const task = request.draftTask;
   if (task) {
     return <>
@@ -104,7 +144,7 @@ export function AccessRequestInbox({
   queue?: 'inbox' | 'all';
 } = {}): JSX.Element | null {
   const location = useLocation();
-  const [activeDrafts, setActiveDrafts] = useState<AccessRequest[]>([]);
+  const [activeTasks, setActiveTasks] = useState<AccessRequest[]>([]);
   const [decisionError, setDecisionError] = useState('');
   const [pending, setPending] = useState<AccessRequest[]>([]);
   const [receipts, setReceipts] = useState<AccessRequest[]>([]);
@@ -140,17 +180,17 @@ export function AccessRequestInbox({
       const result = await (fresh ? refreshGate.runFresh(read) : refreshGate.run(read));
       if (!mounted.current) return;
       setRefreshError('');
-      if (result.kind === 'forbidden') { setPending([]); setActiveDrafts([]); setReceipts([]); return; }
+      if (result.kind === 'forbidden') { setPending([]); setActiveTasks([]); setReceipts([]); return; }
       const data = result.data;
       const requests = data.requests || [];
-      setActiveDrafts(requests.filter(r => r.draftTask && r.status === 'approved' && Date.parse(r.expiresAt || '') > Date.now()));
+      setActiveTasks(requests.filter(r => (r.task || r.draftTask) && r.status === 'approved' && Date.parse(r.expiresAt || '') > Date.now()));
       setPending(requests.filter((r) => r.status === 'pending'));
       setReceipts(requests.filter((r) => r.kind === 'bootstrap' && r.status === 'approved' && r.creationReceiptEnabled
         && Date.now() - Date.parse(r.decidedAt || r.createdAt) < 24 * 60 * 60 * 1000)
         .sort((a, b) => (b.decidedAt || b.createdAt).localeCompare(a.decidedAt || a.createdAt)));
     } catch (error) {
       if (!mounted.current) return;
-      if (error instanceof ApiError && error.status === 401) { setPending([]); setActiveDrafts([]); setReceipts([]); }
+      if (error instanceof ApiError && error.status === 401) { setPending([]); setActiveTasks([]); setReceipts([]); }
       setRefreshError(error instanceof Error ? error.message : '请求失败，请稍后重试');
     }
   }, [refreshGate, queue]);
@@ -162,9 +202,12 @@ export function AccessRequestInbox({
     setBusy(reqId);
     try {
       setDecisionError('');
-      const task = pending.find(item => item.id === reqId)?.draftTask;
+      const item = pending.find(row => row.id === reqId);
+      if (!item) return;
+      const decision = item.task ? { taskKind: item.task.target.kind, taskId: item.id }
+        : item.draftTask ? { draftBoardId: item.draftTask.boardId } : undefined;
       await apiRequest(`/api/access-requests/${encodeURIComponent(reqId)}/approve`, {
-        method: 'POST', ...(task ? { body: { draftBoardId: task.boardId } } : {}),
+        method: 'POST', ...(decision ? { body: decision } : {}),
       });
       await refresh(true);
     } catch {
@@ -227,12 +270,12 @@ export function AccessRequestInbox({
     );
     return placement === 'floating' ? createPortal(errorNotice, document.body) : errorNotice;
   }
-  const active = placement !== 'floating' && activeDrafts.length > 0 ? (
-    <section className="space-y-2 rounded-lg bg-[hsl(var(--surface-sunken))] p-3 text-sm" aria-label="生效中的草稿授权">
-      <h3 className="font-medium">生效中的草稿授权</h3>
-      {activeDrafts.map(r => <div key={r.id} className="flex flex-wrap items-center gap-2">
+  const active = placement !== 'floating' && activeTasks.length > 0 ? (
+    <section className="space-y-2 rounded-lg bg-[hsl(var(--surface-sunken))] p-3 text-sm" aria-label="生效中的任务授权">
+      <h3 className="font-medium">生效中的任务授权</h3>
+      {activeTasks.map(r => <div key={r.id} className="flex flex-wrap items-center gap-2">
         <div className="min-w-0 flex-1 [overflow-wrap:anywhere]">
-          {r.projectName || r.projectId} · {r.draftTask?.existing?.title || r.draftTask?.title}
+          {r.projectName || r.projectId} · {r.task ? taskSummary(r.task) : r.draftTask?.existing?.title || r.draftTask?.title}
           <p className="text-xs text-muted-foreground">{new Date(r.expiresAt!).toLocaleString('zh-CN')} 到期</p>
         </div>
         <Button className="cds-touch-target min-h-10" variant="outline" disabled={Boolean(busy)} onClick={() => void revoke(r.id)}>收回授权</Button>
@@ -268,6 +311,7 @@ export function AccessRequestInbox({
     </section>
   ) : null;
 
+  const fixedActions = placement === 'floating' && (primary?.task || primary?.draftTask);
   const primaryCard = primary ? (
     <section
       className="relative w-full overflow-hidden rounded-xl border border-warn/45
@@ -277,21 +321,21 @@ export function AccessRequestInbox({
       aria-label={`${count} 个授权申请需要处理`}
     >
       <div className="absolute inset-y-0 left-0 w-1 bg-warn" aria-hidden />
-      <div className="p-4 pl-5">
-        <div className="flex items-start gap-3">
-          <div className={primary.draftTask ? 'hidden sm:flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-warn-soft text-warn'
+      <div className={fixedActions ? 'flex max-h-[calc(100dvh-6.75rem)] flex-col p-4 pl-5' : 'p-4 pl-5'}>
+        <div key={primary.id} className={fixedActions ? 'flex min-h-0 items-start gap-3 overflow-y-auto overscroll-contain' : 'flex items-start gap-3'}>
+          <div className={(primary.task || primary.draftTask) ? 'hidden sm:flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-warn-soft text-warn'
             : 'flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-warn-soft text-warn'}>
             <ShieldAlert className="h-5 w-5" />
           </div>
           <div className="min-w-0 flex-1">
             <div className="flex items-center justify-between gap-3">
-              <h2 className="text-[1.175rem] font-semibold text-foreground">{primary.draftTask ? '允许设计助手做这份草稿？' : '需要你的授权'}</h2>
+              <h2 className="text-[1.175rem] font-semibold text-foreground">{primary.task ? taskCopy(primary.task).title : primary.draftTask ? '允许设计助手做这份草稿？' : '需要你的授权'}</h2>
               <span className="inline-flex h-6 min-w-6 items-center justify-center rounded-full
                                bg-warn px-2 text-xs font-bold text-black">
                 {count}
               </span>
             </div>
-            {primary.draftTask ? <p className="mt-1 text-[0.975rem] leading-6 text-muted-foreground [overflow-wrap:anywhere]">
+            {(primary.task || primary.draftTask) ? <p className="mt-1 text-[0.975rem] leading-6 text-muted-foreground [overflow-wrap:anywhere]">
               {primary.purpose || '将方案保存到 CDS，方便项目成员查看和讨论。'}
             </p> : <p className="mt-1 text-[0.975rem] leading-6 text-muted-foreground [overflow-wrap:anywhere]">
               <strong className="text-foreground">{primary.agentName || '未知 Agent'}</strong>
@@ -301,19 +345,19 @@ export function AccessRequestInbox({
               )}
             </p>}
             <RequestTarget request={primary} />
-            {!primary.draftTask && primary.purpose ? (
+            {!primary.task && !primary.draftTask && primary.purpose ? (
               <p className="mt-2 rounded-md bg-[hsl(var(--surface-sunken))] px-3 py-2
                             text-xs leading-5 text-foreground/85">
                 {primary.purpose}
               </p>
             ) : null}
             <p className="mt-2 text-[0.8125rem] text-muted-foreground">
-              {new Date(primary.createdAt).toLocaleString('zh-CN')} · {primary.draftTask ? '实例接入，未绑定个人账号' : '授权内容只交付一次'}
+              {new Date(primary.createdAt).toLocaleString('zh-CN')} · {(primary.task || primary.draftTask) ? primary.agentName + ' · 未绑定个人账号' : '授权内容只交付一次'}
             </p>
           </div>
         </div>
         {decisionError && <p role="alert" className="mt-2 text-sm text-destructive">{decisionError}</p>}
-        <div className="mt-4 grid grid-cols-[auto_minmax(0,1fr)] gap-2">
+        <div className="mt-4 grid shrink-0 grid-cols-[auto_minmax(0,1fr)] gap-2">
           <Button
             type="button"
             variant="outline"
@@ -341,7 +385,7 @@ export function AccessRequestInbox({
           className="cds-touch-target mt-3 min-h-10 w-full"
           onClick={() => setDeferredRequests((current) => [...new Set([...current, ...pending.map((item) => item.id)])])}
         >稍后在信息中心处理</Button> : null}
-        {(!primary.draftTask || count > 1) && <button
+        {(!(primary.task || primary.draftTask) || count > 1) && <button
           type="button"
           onClick={() => setOpen(true)}
           className="cds-touch-target mt-3 min-h-10 w-full rounded-md text-xs font-medium text-muted-foreground
@@ -382,7 +426,7 @@ export function AccessRequestInbox({
               需要你的明确授权
             </DialogTitle>
             <DialogDescription>
-              请核对每条申请的目标和范围。单份草稿授权只能用于指定草稿，创建新项目的授权用完即失效。
+              请核对每条申请的用途、目标和有效期。临时任务可以在信息中心提前收回。
             </DialogDescription>
           </DialogHeader>
 
@@ -395,7 +439,8 @@ export function AccessRequestInbox({
                 return (
                   <div key={item.id} className="cds-surface-sunken cds-hairline rounded-md p-3 [overflow-wrap:anywhere]">
                     <div className="text-sm">
-                      <div className="font-semibold text-foreground">{item.agentName || '未知 Agent'}</div>
+                      <div className="font-semibold text-foreground">{item.task ? taskCopy(item.task).title : item.agentName || '未知 Agent'}</div>
+                      {item.task && <div className="mt-1 text-sm">{item.agentName} · {item.purpose}</div>}
                       <div className="text-xs text-muted-foreground mt-0.5">
                         {item.kind === 'bootstrap' ? (
                           <span className="font-medium text-foreground">范围: 创建一个新项目</span>
@@ -406,7 +451,7 @@ export function AccessRequestInbox({
                         {new Date(item.createdAt).toLocaleString('zh-CN')}
                       </div>
                       <RequestTarget request={item} />
-                      {item.purpose ? (
+                      {!item.task && item.purpose ? (
                         <div className="mt-1 text-xs text-foreground/80">{item.purpose}</div>
                       ) : null}
                     </div>

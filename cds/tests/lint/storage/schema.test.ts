@@ -44,18 +44,22 @@ async function verifyPagedHistory() {
     id: String(i), title: '测试'.repeat(256), createdAt: 't', updatedAt: 't', sizeBytes: 1,
     format: 'html' as const, storage: 'object' as const, objectKey: i + '.html', hasVideo: i % 2 === 0,
   }));
-  const drafts = Array.from({ length: 600 }, (_, i) => ({
+  const tasks = Array.from({ length: 600 }, (_, i) => ({
     id: String(i), kind: 'project' as const, projectId: 'p', status: 'expired' as const, agentName: '设计助手',
     pollTokenHash: '0'.repeat(64), purpose: '验证'.repeat(120), createdAt: 't', decidedAt: 't', expiresAt: 't',
-    draftTask: { title: '草稿'.repeat(90), topicKey: 'task-' + i, boardId: 'BRD-' + i },
+    ...(i % 2 ? { draftTask: { title: '草稿'.repeat(90), topicKey: 'task-' + i, boardId: 'BRD-' + i } }
+      : { task: { label: '预览分支'.repeat(40), binding: '0'.repeat(64), validUntil: 12345678, target: {
+        kind: 'table-read' as const, minutes: 15 as const, branchId: 'b'.repeat(160), resourceId: 'infra:' + 'r'.repeat(154),
+        database: 'd'.repeat(160), table: 'dbo.' + 'a'.repeat(128),
+      } } }),
   }));
   try {
     await store.init();
-    store.save({ ...emptyState(), acceptanceReports: reports, draftAccessRequests: drafts });
+    store.save({ ...emptyState(), acceptanceReports: reports, taskAccessRequests: tasks });
     await store.flush();
     const raw = handle.global.docs.get('global')!.state;
     const refs = (raw as { historyV1: Record<string, string> }).historyV1;
-    for (const key of ['acceptanceReports', 'draftAccessRequests'] as const) {
+    for (const key of ['acceptanceReports', 'taskAccessRequests'] as const) {
       expect(raw).not.toHaveProperty(key);
       const root = handle.history.docs.get(refs[key])!;
       expect(root.kind).toBe('index');
@@ -65,8 +69,8 @@ async function verifyPagedHistory() {
     }
     await cold.init();
     expect(cold.load()!.acceptanceReports).toStrictEqual(reports);
-    expect(cold.load()!.draftAccessRequests).toStrictEqual(drafts);
-    return new Set(['CdsState.acceptanceReports', 'CdsState.draftAccessRequests']);
+    expect(cold.load()!.taskAccessRequests).toStrictEqual(tasks);
+    return new Set(['CdsState.acceptanceReports', 'CdsState.taskAccessRequests']);
   } finally {
     await cold.close();
     await store.close();

@@ -52,7 +52,7 @@ import { createBootstrapRouter } from './routes/bootstrap.js';
 import { isPublicAgentSetupRoute } from './shared/agent-setup.js';
 import { isMonitorOnboardingAgentRoute } from './shared/monitor-onboarding.js';
 import { SkillProxy } from './services/skill-proxy.js';
-import { draftTaskActor } from './routes/draft-task-access.js';
+import { draftTaskActor, feedbackTaskActor, restrictTaskRoute } from './routes/task-access.js';
 import { createAccessRequestsRouter } from './routes/access-requests.js';
 import { isAuthenticatedHuman, isHumanSystemOwner, verifiedHumanAccountId } from './services/human-auth.js';
 import { humanPrincipalId, isHumanProjectGrantUpdatePending, supportsHumanProjectGrant } from './services/human-project-access.js';
@@ -1902,10 +1902,14 @@ function buildApiLabelIndex() {
     [/^POST \/pending-imports\/(.+)\/approve$/, '批准导入'],
     [/^POST \/pending-imports\/(.+)\/reject$/, '拒绝导入'],
     [/^GET \/projects\/[^/]+\/access-status$/, '核对原项目访问恢复状态'],
+    [/^POST \/projects\/[^/]+\/task-access-requests$/, '申请单项任务授权'],
+    [/^GET \/projects\/[^/]+\/task-access-requests\/[^/]+$/, '核对任务授权'],
+    [/^POST \/projects\/[^/]+\/task-access-requests\/[^/]+\/finish$/, '结束任务授权'],
+    [/^POST \/branches\/[^/]+\/resources\/[^/]+\/data\/sqlserver-sample$/, '按授权查看预览表样本'],
     [/^POST \/projects\/[^/]+\/draft-access-requests$/, '申请草稿授权'],
     [/^GET \/projects\/[^/]+\/draft-access-requests\/[^/]+$/, '核对草稿授权'],
     [/^POST \/projects\/[^/]+\/draft-access-requests\/[^/]+\/finish$/, '结束草稿授权'],
-    [/^POST \/access-requests\/[^/]+\/revoke$/, '收回草稿授权'],
+    [/^POST \/access-requests\/[^/]+\/revoke$/, '收回任务授权'],
     [/^POST \/projects\/[^/]+\/access-requests$/, '发起授权申请'],
     [/^GET \/projects\/[^/]+\/access-requests\/[^/]+$/, '轮询授权结果'],
     [/^POST \/bootstrap-access-requests$/, '发起新项目接入申请'],
@@ -5152,7 +5156,10 @@ export function createServer(deps: ServerDeps): express.Express {
   app.use((req, _res, next) => {
     const h = trustedClusterIdentity(req) ? undefined : presentedAiAccessKey(req);
     // Even on an open controller receipts and approval grants belong to a verified caller.
-    if (authMode === 'disabled' && isOperatorTraffic(req.path) && !isAuthenticatedHuman(req) && !trustedClusterIdentity(req)) {
+    const taskTraffic = req.get('x-cds-task-request') !== undefined || req.get('x-cds-draft-request') !== undefined
+      || /^\/api\/projects\/[^/]+\/(?:(?:draft|task)-access-requests|design\/(?:boards|feedback))(?:\/|$)/.test(req.path);
+    if (authMode === 'disabled' && (isOperatorTraffic(req.path) || taskTraffic)
+        && !isAuthenticatedHuman(req) && !trustedClusterIdentity(req)) {
       const session = resolveAiSession(req, deps.stateService);
       if (session) Object.assign(req, { _aiSession: session });
     }
@@ -5236,6 +5243,8 @@ export function createServer(deps: ServerDeps): express.Express {
     }
     next();
   });
+
+  app.use('/api', restrictTaskRoute);
 
   // ── /api/self-status: 注册在 auth middleware 之后 + 所有 /api router 之前 ──
   //
@@ -6241,6 +6250,7 @@ export function createServer(deps: ServerDeps): express.Express {
   // 被动授权 — agent 免密发起授权申请 + 用户右下角一键批准签发授权密钥。
   // 注意 发起/轮询两个端点的 public 放行在上面的全局认证中间件里(搜 access-requests)。
   app.use('/api', createAccessRequestsRouter({
+    resolveFeedbackTarget: (projectId, id, version) => designWorkspace.feedbackTarget(projectId, id, version),
     resolveDraftTarget: (projectId, topic, title) => designBoards.draftTarget(projectId, topic, title),
     stateService: deps.stateService,
     authMode,
@@ -6907,9 +6917,10 @@ export function createServer(deps: ServerDeps): express.Express {
     },
     resolveAccess: (req, projectId) => {
       if ((req as express.Request & { _aiSession?: ApprovedAiSession })._aiSession?.id === 'static') {
+        if (req.get('x-cds-task-request')) return feedbackTaskActor(req, deps.stateService, projectId);
         if (req.get('x-cds-draft-request')) return draftTaskActor(req, deps.stateService, projectId);
         return rejectPlanning(403, 'design_project_credential_required',
-          '已连接 CDS，本次请求使用的是实例凭据，无法直接操作项目草稿。设计助手可为这份草稿单独申请授权。');
+          '已连接 CDS，当前身份没有项目设计权限。助手可以为单份草稿或指定版本的反馈申请授权。');
       }
       const actor = resolveEngineeringPlanningAccess(req, deps.stateService, projectId, 'design');
       const administrator = isHumanSystemOwner(req);
