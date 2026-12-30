@@ -350,3 +350,197 @@ export const PRINT_FN = (scope) => {
   for (const sheet of document.styleSheets) { try { read(sheet.cssRules, ''); } catch { /* 读不到的外部样式 */ } }
   return [...document.querySelectorAll(scope)].map((el) => el.outerHTML).join('').replace(/\s(data-edge)="\d+"/g, '').replace(/[:«_]r[0-9a-z]+[:»_]/g, '') + rules.join('');
 };
+
+/**
+ * 375px 移动端美学比例硬公约机检（FW-CDS-UI R-07 · Apple HIG 对齐）。
+ * 整段可送进页面执行（不引用外部变量），量出六项客观比例指标：
+ * 1. 顶部栏 + 工具条总高 <= 112；
+ * 2. 行内/分页/工具栏按钮视觉高度 <= 38（豁免底部全宽主 CTA）；
+ * 3. 字阶单调性（禁止正文字号/指标字号反超同区块标题）；
+ * 4. 首屏上部（y <= 220）禁止出现重复图标按钮（如双刷新图标）；
+ * 5. 禁止裸露原生字符三角 ▶/▼/▸/▾（统一使用线性 SVG 图标）；
+ * 6. 单左对齐基线收敛（375 视口内顶级块左边界漂移档数 <= 3）。
+ */
+export const MOBILE_AESTHETIC_FN = (scope = 'body', opts = {}) => {
+  const maxHeaderBudget = Number(opts.maxHeaderBudget ?? 112);
+  const maxInlineButtonHeight = Number(opts.maxInlineButtonHeight ?? 38);
+  const fullWidthRatio = Number(opts.fullWidthRatio ?? 0.72);
+  const topBandMaxY = Number(opts.topBandMaxY ?? 220);
+  const maxBaselineBuckets = Number(opts.maxBaselineBuckets ?? 3);
+
+  const root = typeof scope === 'string' ? document.querySelector(scope) : scope;
+  if (!root) return { passed: true, score: 6, total: 6, metrics: {}, issues: [] };
+
+  const num = (v) => parseFloat(v) || 0;
+  const visible = (el) => {
+    for (let at = el; at && at !== document.documentElement; at = at.parentElement) {
+      if (at.hidden || at.getAttribute?.('aria-hidden') === 'true') return false;
+      const s = getComputedStyle(at);
+      if (s.display === 'none' || s.visibility === 'hidden' || num(s.opacity) < 0.05) return false;
+    }
+    const r = el.getBoundingClientRect();
+    return r.width > 1 && r.height > 1;
+  };
+  const label = (el) => {
+    const id = el.getAttribute?.('data-testid') || el.getAttribute?.('aria-label') || '';
+    const txt = (el.textContent || '').trim().replace(/\s+/g, ' ').slice(0, 20);
+    return `${el.tagName.toLowerCase()}${id ? `[${id}]` : ''}${txt ? `(${txt})` : ''}`;
+  };
+
+  const rootRect = root.getBoundingClientRect();
+  const vpW = rootRect.width > 0 ? rootRect.width : (typeof innerWidth === 'number' ? innerWidth : 375);
+  const rootTop = rootRect.top || 0;
+  const issues = [];
+
+  // 1. 顶栏与工具条总高预算（<= 112）
+  const headerEls = [...root.querySelectorAll('header, [role="banner"], .cds-topbar, [data-mobile-header], [data-mobile-toolbar], [role="tablist"]')].filter((el) => {
+    if (!visible(el)) return false;
+    const r = el.getBoundingClientRect();
+    return (r.top - rootTop) <= maxHeaderBudget + 60 && r.height > 0;
+  });
+  let headerStackHeight = 0;
+  if (headerEls.length > 0) {
+    const minTop = Math.min(...headerEls.map((el) => el.getBoundingClientRect().top));
+    const maxBottom = Math.max(...headerEls.map((el) => el.getBoundingClientRect().bottom));
+    headerStackHeight = Math.round(maxBottom - minTop);
+    if (headerStackHeight > maxHeaderBudget) {
+      issues.push({
+        ruleId: 'M-02-HEADER-BUDGET',
+        rule: '顶部栏与工具条叠层过高',
+        measured: headerStackHeight,
+        limit: maxHeaderBudget,
+        what: headerEls.map(label).slice(0, 4).join(' + '),
+      });
+    }
+  }
+
+  // 2. 行内/分页/工具栏按钮视觉高度（<= 38，豁免宽度占视口 >= 72% 的全宽底部主 CTA 与列表行选项）
+  const bloatedButtons = [];
+  for (const btn of root.querySelectorAll('button, [role="button"]')) {
+    if (!visible(btn) || btn.hasAttribute('data-allow-tall-cta')) continue;
+    if (btn.closest('[role="listbox"], [role="menu"], [data-mobile-sheet-list]')) continue;
+    const r = btn.getBoundingClientRect();
+    const isFullWidthCta = r.width >= vpW * fullWidthRatio;
+    if (!isFullWidthCta && r.height > maxInlineButtonHeight) {
+      bloatedButtons.push({ what: label(btn), height: Math.round(r.height), width: Math.round(r.width) });
+    }
+  }
+  if (bloatedButtons.length > 0) {
+    issues.push({
+      ruleId: 'M-03-BLOATED-BUTTON',
+      rule: '行内或次级按钮视觉高度超标（应 32-36 外观 + 44 透明触区）',
+      measured: Math.max(...bloatedButtons.map((b) => b.height)),
+      limit: maxInlineButtonHeight,
+      what: bloatedButtons.slice(0, 4).map((b) => `${b.what}=${b.height}`).join(', '),
+    });
+  }
+
+  // 3. 字阶单调性（禁止同容器正文/指标/按钮字号反超该容器标题）
+  const typeInversions = [];
+  const containers = [...root.querySelectorAll('section, article, [data-mobile-section]')].filter(visible);
+  const scanContainers = containers.length > 0 ? containers : [root];
+  for (const sec of scanContainers) {
+    const headings = [...sec.querySelectorAll('h1, h2, h3, h4, [data-section-title]')].filter(visible);
+    if (headings.length === 0) continue;
+    const headingMin = Math.min(...headings.map((h) => num(getComputedStyle(h).fontSize)));
+    if (headingMin <= 0) continue;
+    for (const child of sec.querySelectorAll('p, span, div, button, li')) {
+      if (!visible(child) || headings.some((h) => h === child || h.contains(child) || child.contains(h))) continue;
+      const directText = [...child.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim().length > 0);
+      if (!directText) continue;
+      const fs = num(getComputedStyle(child).fontSize);
+      if (fs > headingMin + 1.5) {
+        typeInversions.push({ what: label(child), bodySize: Math.round(fs * 10) / 10, headingSize: Math.round(headingMin * 10) / 10 });
+      }
+    }
+  }
+  if (typeInversions.length > 0) {
+    issues.push({
+      ruleId: 'M-04-TYPE-INVERSION',
+      rule: '正文字号或按钮字号反超所属区块标题（字阶倒挂）',
+      measured: typeInversions.length,
+      limit: 0,
+      what: typeInversions.slice(0, 4).map((t) => `${t.what}:${t.bodySize}>${t.headingSize}`).join(', '),
+    });
+  }
+
+  // 4. 首屏上部重复动作图标（如上下双刷新图标）
+  const topIconSigs = new Map();
+  const duplicateIcons = [];
+  for (const btn of root.querySelectorAll('button, [role="button"]')) {
+    if (!visible(btn)) continue;
+    const r = btn.getBoundingClientRect();
+    if ((r.top - rootTop) > topBandMaxY) continue;
+    const txt = (btn.textContent || '').trim();
+    const svg = btn.querySelector('svg');
+    if (txt.length > 0 || !svg) continue;
+    const sig = btn.getAttribute('data-icon-name') || [...svg.querySelectorAll('path, circle, line, polyline, polygon')].map((p) => p.getAttribute('d') || p.getAttribute('points') || p.tagName).join('|');
+    if (!sig) continue;
+    const prev = topIconSigs.get(sig);
+    if (prev) duplicateIcons.push(`${prev} <-> ${label(btn)}`);
+    else topIconSigs.set(sig, label(btn));
+  }
+  if (duplicateIcons.length > 0) {
+    issues.push({
+      ruleId: 'M-02-DUPLICATE-ICON',
+      rule: '首屏上部出现重复动作图标',
+      measured: duplicateIcons.length,
+      limit: 0,
+      what: duplicateIcons.slice(0, 3).join('; '),
+    });
+  }
+
+  // 5. 裸露原生字符三角 ▶ / ▼ / ▸ / ▾
+  const rawTriHits = [];
+  const rawTriRe = /[▶▼▸▾►◄]/;
+  for (const el of root.querySelectorAll('summary, button, span, div, p, a')) {
+    if (!visible(el)) continue;
+    const directText = [...el.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join('');
+    if (rawTriRe.test(directText)) rawTriHits.push(label(el));
+  }
+  if (rawTriHits.length > 0) {
+    issues.push({
+      ruleId: 'M-06-RAW-TRIANGLE',
+      rule: '混用原生字符三角（应统一使用 Lucide Chevron 线性图标）',
+      measured: rawTriHits.length,
+      limit: 0,
+      what: rawTriHits.slice(0, 4).join(', '),
+    });
+  }
+
+  // 6. 左对齐基线漂移档数（375 视口顶级区块左缘按 4px 桶聚类，超过 3 档即漂移）
+  const leftBuckets = new Set();
+  for (const el of root.querySelectorAll('header, section, article, h1, h2, h3, [data-mobile-header], [data-mobile-toolbar], [data-mobile-block]')) {
+    if (!visible(el)) continue;
+    const r = el.getBoundingClientRect();
+    if (r.width < vpW * 0.45) continue;
+    const relLeft = Math.round((r.left - rootRect.left) / 4) * 4;
+    if (relLeft >= 0 && relLeft <= vpW * 0.3) leftBuckets.add(relLeft);
+  }
+  if (leftBuckets.size > maxBaselineBuckets) {
+    issues.push({
+      ruleId: 'M-05-BASELINE-DRIFT',
+      rule: '同屏左对齐基线漂移过多',
+      measured: leftBuckets.size,
+      limit: maxBaselineBuckets,
+      what: `left buckets: ${[...leftBuckets].sort((a, b) => a - b).join(', ')}`,
+    });
+  }
+
+  const total = 6;
+  const score = Math.max(0, total - issues.length);
+  return {
+    passed: issues.length === 0,
+    score,
+    total,
+    metrics: {
+      headerStackHeight,
+      bloatedButtonCount: bloatedButtons.length,
+      typeInversionCount: typeInversions.length,
+      duplicateIconCount: duplicateIcons.length,
+      rawTriangleCount: rawTriHits.length,
+      leftBaselineBucketCount: leftBuckets.size,
+    },
+    issues,
+  };
+};

@@ -53,6 +53,7 @@ import {
   MoreHorizontal,
   Package,
   PanelLeftClose,
+  Play,
   Plus,
   QrCode,
   RefreshCw,
@@ -4269,6 +4270,8 @@ function Artboard02DesignSpec({
   const swatchMode = manualSwatchMode ?? docTheme;
   const [copiedToken, setCopiedToken] = useState('');
   const [showRawTokens, setShowRawTokens] = useState(false);
+  const [inspectMobile, setInspectMobile] = useState(true);
+  const [searchParams] = useSearchParams();
   useEffect(() => {
     setShowRawTokens(false);
     setManualSwatchMode(null);
@@ -4282,6 +4285,15 @@ function Artboard02DesignSpec({
     0;
   const hasTypeScale = profile.typeScale.length > 0;
   const rawTokens = revision?.material?.tokens;
+  const mobileSpec =
+    rawTokens && typeof rawTokens === 'object' && 'mobileStandards' in rawTokens && rawTokens.mobileStandards && typeof rawTokens.mobileStandards === 'object'
+      ? (rawTokens.mobileStandards as { benchmarkBoardId?: string })
+      : null;
+  const showMobileSpecimen = profile.id === 'FW-CDS-UI' || Boolean(mobileSpec);
+  const benchmarkBoardId = typeof mobileSpec?.benchmarkBoardId === 'string' && mobileSpec.benchmarkBoardId.trim()
+    ? mobileSpec.benchmarkBoardId.trim()
+    : 'BRD-F7D9AE';
+  const activeProjectId = searchParams.get('project') || 'prd-agent';
   const rawRadiiEntries = useMemo(() => tokenEntries(rawTokens?.radius ?? rawTokens?.radii), [rawTokens]);
   const rawFontEntries = useMemo(() => tokenEntries(rawTokens?.font), [rawTokens]);
   const rawSkeletonEntries = useMemo(() => tokenEntries(rawTokens?.skeleton), [rawTokens]);
@@ -4615,6 +4627,144 @@ function Artboard02DesignSpec({
           )}
         </div>
       </div>
+      )}
+
+      {showMobileSpecimen && (
+        <section
+          className="fw2-spec-panel fw2-mobile-ruler-panel"
+          data-testid="fw2-mobile-standards-specimen"
+          data-cds-mobile-inspect={inspectMobile ? 'true' : undefined}
+          aria-label="移动端硬刻度与热区标尺"
+        >
+          <div className="fw2-sec-head">
+            <div className="fw2-sec-heading-stack">
+              <div className="fw2-btn-row">
+                <h3 className="fw2-sec-title">移动端硬刻度与热区标尺（375 窄屏 · R-07）</h3>
+                <span className="fw2-chip" data-ok="true">Apple HIG × CDS</span>
+              </div>
+              <p className="fw2-sec-sub">
+                外观高度（32–36）与触控热区（44×44）严格分离；首屏核心区 &gt;= 60%，顶栏与工具条合计 &lt;= 112，字阶严格单调不倒挂。
+              </p>
+            </div>
+            <div className="fw2-btn-row">
+              <button
+                type="button"
+                className="ep-button"
+                data-testid="toggle-mobile-inspect"
+                aria-pressed={inspectMobile}
+                onClick={() => setInspectMobile(v => !v)}
+              >
+                <Target size={13} />
+                {inspectMobile ? '隐藏触区与基线透视' : '透视 44×44 触区与 12 基线'}
+              </button>
+              <Link
+                className="ep-button"
+                data-testid="mobile-benchmark-board-link"
+                to={`/design?project=${encodeURIComponent(activeProjectId)}&board=${encodeURIComponent(benchmarkBoardId)}`}
+              >
+                活体标杆草稿 {benchmarkBoardId}
+                <ArrowUpRight size={13} />
+              </Link>
+            </div>
+          </div>
+
+          <div className="fw2-mobile-ruler-grid">
+            <div className="fw2-mobile-ruler-card">
+              <div className="fw2-mobile-ruler-card-head">
+                <strong>外观 vs 透明触区解剖</strong>
+                <span className="fw2-mono dw-muted">32–36 / 44×44</span>
+              </div>
+              <p className="fw2-sec-sub">
+                行内按钮靠 <code>.cds-touch-target</code> 伪元素补齐 44×44 触区，严禁直接拉成 48 肥砖块。
+              </p>
+              <div className="fw2-mobile-anatomy-stage">
+                <div className="fw2-mobile-anatomy-row">
+                  <span className="dw-muted">行内主动作（外观 34）</span>
+                  <button type="button" className="fw2-mobile-demo-cta cds-touch-target">
+                    <Play size={13} />
+                    执行
+                  </button>
+                </div>
+                <div className="fw2-mobile-anatomy-row">
+                  <span className="dw-muted">紧凑分页（外观 32）</span>
+                  <span className="fw2-mobile-demo-pager">
+                    <button type="button" className="fw2-mobile-demo-icon cds-touch-target" aria-label="上一页示例">
+                      <ChevronLeft size={14} />
+                    </button>
+                    <span className="fw2-mono dw-muted">1/3</span>
+                    <button type="button" className="fw2-mobile-demo-icon cds-touch-target" aria-label="下一页示例">
+                      <ChevronRight size={14} />
+                    </button>
+                  </span>
+                </div>
+                <div className="fw2-mobile-anatomy-row">
+                  <span className="dw-muted">工具图标（外观 34）</span>
+                  <button type="button" className="fw2-mobile-demo-icon cds-touch-target" aria-label="刷新示例">
+                    <RefreshCw size={14} />
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <div className="fw2-mobile-ruler-card fw2-mobile-baseline-card">
+              <div className="fw2-mobile-ruler-card-head">
+                <strong>单调字阶与单左基线</strong>
+                <span className="fw2-mono dw-muted">16 &gt; 14 &gt;= 13 &gt; 11.5</span>
+              </div>
+              <p className="fw2-sec-sub">
+                子指标与按钮字号严禁大于区块标题；全页单层外距 0.75rem（12），间距走 4 / 8 / 12 / 16。
+              </p>
+              <div className="fw2-mobile-type-stack">
+                <div className="fw2-mobile-type-row">
+                  <span className="fw2-mobile-type-h1">主标题 · MongoDB :27017</span>
+                  <span className="fw2-mono dw-muted">16 · 650</span>
+                </div>
+                <div className="fw2-mobile-type-row">
+                  <span className="fw2-mobile-type-h2">区块标题 · 命令 / 结果</span>
+                  <span className="fw2-mono dw-muted">14 · 650</span>
+                </div>
+                <div className="fw2-mobile-type-row">
+                  <span className="fw2-mobile-type-body">正文与控件 · 执行 / 列表行</span>
+                  <span className="fw2-mono dw-muted">13 · 500</span>
+                </div>
+                <div className="fw2-mobile-type-row">
+                  <span className="fw2-mobile-type-meta">辅助元信息 · 04:07:39 · 第 1–50 条</span>
+                  <span className="fw2-mono dw-muted">11.5 · 400</span>
+                </div>
+              </div>
+            </div>
+
+            <div className="fw2-mobile-ruler-card">
+              <div className="fw2-mobile-ruler-card-head">
+                <strong>首屏预算与双栏三拆法</strong>
+                <span className="fw2-mono dw-muted">核心区 &gt;= 60%</span>
+              </div>
+              <p className="fw2-sec-sub">
+                禁止桌面侧栏直接 flex-col 硬堆正文上方；按场景选用下方三种标准移动拆法：
+              </p>
+              <div className="fw2-mobile-budget-pills">
+                <span className="fw2-chip" data-ok="true">顶栏 + 工具 &lt;= 112</span>
+                <span className="fw2-chip" data-ok="true">单屏主 CTA &lt;= 1</span>
+                <span className="fw2-chip" data-ok="true">禁原生字符三角</span>
+                <span className="fw2-chip" data-ok="true">重图标 = 0</span>
+              </div>
+              <div className="fw2-mobile-split-list">
+                <div className="fw2-mobile-split-item">
+                  <strong>A 顶栏胶囊 + 分段 Tab</strong>
+                  <span className="dw-muted">数据库工作台、监控详情、编辑器</span>
+                </div>
+                <div className="fw2-mobile-split-item">
+                  <strong>B 底部半屏抽屉 Sheet</strong>
+                  <span className="dw-muted">项目/库表切换、多维筛选与低频动作</span>
+                </div>
+                <div className="fw2-mobile-split-item">
+                  <strong>C 列表到详情分步钻取</strong>
+                  <span className="dw-muted">报告台账、审查任务、高密度数据表</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
       )}
 
       {rawOnly && (

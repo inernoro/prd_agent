@@ -1,0 +1,292 @@
+import { describe, expect, it } from 'vitest';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { MOBILE_AESTHETIC_FN } from '../../../.claude/skills/cds/scripts/design/states-core.mjs';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const REPO = path.resolve(HERE, '../../..');
+
+type Rect = { left: number; top: number; right: number; bottom: number; width: number; height: number };
+
+interface MockNode {
+  nodeType: number;
+  tagName: string;
+  textContent: string;
+  hidden: boolean;
+  parentElement: MockNode | null;
+  childNodes: MockNode[];
+  attrs: Record<string, string>;
+  style: Record<string, string>;
+  rect: Rect;
+  getAttribute: (k: string) => string | null;
+  hasAttribute: (k: string) => boolean;
+  getBoundingClientRect: () => Rect;
+  querySelector: (sel: string) => MockNode | null;
+  querySelectorAll: (sel: string) => MockNode[];
+  closest: (sel: string) => MockNode | null;
+  contains: (other: MockNode | null) => boolean;
+}
+
+function makeText(text: string, parent: MockNode): MockNode {
+  return {
+    nodeType: 3,
+    tagName: '',
+    textContent: text,
+    hidden: false,
+    parentElement: parent,
+    childNodes: [],
+    attrs: {},
+    style: {},
+    rect: { left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 },
+    getAttribute: () => null,
+    hasAttribute: () => false,
+    getBoundingClientRect: () => ({ left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 }),
+    querySelector: () => null,
+    querySelectorAll: () => [],
+    closest: () => null,
+    contains: () => false,
+  };
+}
+
+function matchesSingle(el: MockNode, sel: string): boolean {
+  const s = sel.trim();
+  if (!s) return false;
+  if (s.startsWith('.')) return (el.attrs.class || '').split(/\s+/).includes(s.slice(1));
+  if (s.startsWith('[')) {
+    const eq = /^\[([^=\]]+)=["']?([^"'\]]+)["']?\]$/.exec(s);
+    if (eq) return el.attrs[eq[1]] === eq[2];
+    const has = /^\[([^\]]+)\]$/.exec(s);
+    if (has) return Object.prototype.hasOwnProperty.call(el.attrs, has[1]);
+    return false;
+  }
+  return el.tagName.toLowerCase() === s.toLowerCase();
+}
+
+function matchesSelector(el: MockNode, sel: string): boolean {
+  return sel.split(',').some(part => matchesSingle(el, part));
+}
+
+function makeEl(
+  tag: string,
+  opts: {
+    text?: string;
+    attrs?: Record<string, string>;
+    style?: Record<string, string>;
+    rect?: Partial<Rect>;
+    children?: MockNode[];
+  } = {},
+): MockNode {
+  const left = opts.rect?.left ?? 12;
+  const top = opts.rect?.top ?? 0;
+  const width = opts.rect?.width ?? 351;
+  const height = opts.rect?.height ?? 32;
+  const rect: Rect = { left, top, width, height, right: left + width, bottom: top + height };
+  const node: MockNode = {
+    nodeType: 1,
+    tagName: tag.toUpperCase(),
+    textContent: opts.text ?? '',
+    hidden: false,
+    parentElement: null,
+    childNodes: [],
+    attrs: opts.attrs ?? {},
+    style: { display: 'block', visibility: 'visible', opacity: '1', fontSize: '13px', ...(opts.style ?? {}) },
+    rect,
+    getAttribute(k: string) {
+      return Object.prototype.hasOwnProperty.call(this.attrs, k) ? this.attrs[k] : null;
+    },
+    hasAttribute(k: string) {
+      return Object.prototype.hasOwnProperty.call(this.attrs, k);
+    },
+    getBoundingClientRect() {
+      return this.rect;
+    },
+    querySelectorAll(sel: string) {
+      const out: MockNode[] = [];
+      const walk = (n: MockNode) => {
+        for (const c of n.childNodes) {
+          if (c.nodeType !== 1) continue;
+          if (matchesSelector(c, sel)) out.push(c);
+          walk(c);
+        }
+      };
+      walk(this);
+      return out;
+    },
+    querySelector(sel: string) {
+      return this.querySelectorAll(sel)[0] ?? null;
+    },
+    closest(sel: string) {
+      for (let at: MockNode | null = this; at; at = at.parentElement) {
+        if (at.nodeType === 1 && matchesSelector(at, sel)) return at;
+      }
+      return null;
+    },
+    contains(other: MockNode | null) {
+      for (let at = other; at; at = at.parentElement) {
+        if (at === this) return true;
+      }
+      return false;
+    },
+  };
+  if (opts.text) node.childNodes.push(makeText(opts.text, node));
+  for (const child of opts.children ?? []) {
+    child.parentElement = node;
+    node.childNodes.push(child);
+    if (!opts.text && child.textContent) {
+      node.textContent += child.textContent;
+    }
+  }
+  return node;
+}
+
+function withMockDom<T>(root: MockNode, fn: () => T): T {
+  const prevDoc = (globalThis as Record<string, unknown>).document;
+  const prevGetCS = (globalThis as Record<string, unknown>).getComputedStyle;
+  const prevInnerWidth = (globalThis as Record<string, unknown>).innerWidth;
+  (globalThis as Record<string, unknown>).document = {
+    documentElement: null,
+    querySelector: () => root,
+  };
+  (globalThis as Record<string, unknown>).getComputedStyle = (el: MockNode) => el.style;
+  (globalThis as Record<string, unknown>).innerWidth = 375;
+  try {
+    return fn();
+  } finally {
+    (globalThis as Record<string, unknown>).document = prevDoc;
+    (globalThis as Record<string, unknown>).getComputedStyle = prevGetCS;
+    (globalThis as Record<string, unknown>).innerWidth = prevInnerWidth;
+  }
+}
+
+describe('CDS 移动端七项美学硬公约与机检守卫（FW-CDS-UI R-07）', () => {
+  it('MOBILE_AESTHETIC_FN 精准拦截堆叠顶栏、48 肥按钮、字阶倒挂、双刷新图标、原生三角与基线漂移', () => {
+    const refreshSvg1 = makeEl('svg', {
+      rect: { left: 320, top: 80, width: 16, height: 16 },
+      children: [makeEl('path', { attrs: { d: 'M3 12a9 9 0 0 1 9-9' } })],
+    });
+    const refreshSvg2 = makeEl('svg', {
+      rect: { left: 320, top: 130, width: 16, height: 16 },
+      children: [makeEl('path', { attrs: { d: 'M3 12a9 9 0 0 1 9-9' } })],
+    });
+
+    const badRoot = makeEl('div', {
+      rect: { left: 0, top: 0, width: 375, height: 812 },
+      children: [
+        makeEl('header', {
+          attrs: { 'data-mobile-header': '1' },
+          rect: { left: 14, top: 0, width: 347, height: 56 },
+        }),
+        makeEl('div', {
+          attrs: { 'data-mobile-toolbar': '1' },
+          rect: { left: 8, top: 56, width: 359, height: 112 },
+          children: [
+            makeEl('button', {
+              attrs: { 'aria-label': '刷新库' },
+              rect: { left: 320, top: 72, width: 32, height: 32 },
+              children: [refreshSvg1],
+            }),
+            makeEl('button', {
+              attrs: { 'aria-label': '刷新内存' },
+              rect: { left: 320, top: 124, width: 32, height: 32 },
+              children: [refreshSvg2],
+            }),
+          ],
+        }),
+        makeEl('section', {
+          rect: { left: 24, top: 180, width: 327, height: 220 },
+          children: [
+            makeEl('h3', { text: 'MongoDB Console', style: { fontSize: '12px' }, rect: { left: 24, top: 188, width: 180, height: 18 } }),
+            makeEl('p', { text: '进程 RSS 约 185 MiB', style: { fontSize: '15px' }, rect: { left: 24, top: 214, width: 220, height: 22 } }),
+            makeEl('button', { text: '执行', style: { fontSize: '14px' }, rect: { left: 270, top: 184, width: 88, height: 48 } }),
+            makeEl('summary', { text: '▶ 结构化写入', style: { fontSize: '12px' }, rect: { left: 24, top: 260, width: 280, height: 32 } }),
+          ],
+        }),
+        makeEl('article', {
+          rect: { left: 36, top: 420, width: 310, height: 120 },
+        }),
+      ],
+    });
+
+    const report = withMockDom(badRoot, () => MOBILE_AESTHETIC_FN('body'));
+    expect(report.passed).toBe(false);
+    expect(report.score).toBe(0);
+    const ids = report.issues.map((i: { ruleId: string }) => i.ruleId);
+    expect(ids).toContain('M-02-HEADER-BUDGET');
+    expect(ids).toContain('M-03-BLOATED-BUTTON');
+    expect(ids).toContain('M-04-TYPE-INVERSION');
+    expect(ids).toContain('M-02-DUPLICATE-ICON');
+    expect(ids).toContain('M-06-RAW-TRIANGLE');
+    expect(ids).toContain('M-05-BASELINE-DRIFT');
+  });
+
+  it('MOBILE_AESTHETIC_FN 对合规 375 标杆（88 顶栏、34 外观、单调字阶、全宽 44 底部 CTA、单一 12 左基线）全绿通过', () => {
+    const refreshSvg = makeEl('svg', {
+      rect: { left: 320, top: 120, width: 16, height: 16 },
+      children: [makeEl('path', { attrs: { d: 'M3 12a9 9 0 0 1 9-9' } })],
+    });
+    const goodRoot = makeEl('div', {
+      rect: { left: 0, top: 0, width: 375, height: 812 },
+      children: [
+        makeEl('header', {
+          attrs: { class: 'cds-topbar' },
+          rect: { left: 12, top: 0, width: 351, height: 48 },
+        }),
+        makeEl('div', {
+          attrs: { role: 'tablist' },
+          rect: { left: 12, top: 48, width: 351, height: 40 },
+        }),
+        makeEl('section', {
+          rect: { left: 12, top: 100, width: 351, height: 320 },
+          children: [
+            makeEl('h3', { text: '命令', style: { fontSize: '14px' }, rect: { left: 12, top: 108, width: 120, height: 20 } }),
+            makeEl('p', { text: '支持只读查询，每页 1-100 条', style: { fontSize: '12px' }, rect: { left: 12, top: 140, width: 280, height: 18 } }),
+            makeEl('button', { text: '执行', style: { fontSize: '13px' }, rect: { left: 280, top: 104, width: 72, height: 34 } }),
+            makeEl('button', {
+              attrs: { 'aria-label': '刷新' },
+              rect: { left: 320, top: 110, width: 34, height: 34 },
+              children: [refreshSvg],
+            }),
+            // 底部独立全宽 44 主 CTA 例外应被合法放行
+            makeEl('button', { text: '确认提交', style: { fontSize: '14px' }, rect: { left: 12, top: 720, width: 351, height: 44 } }),
+          ],
+        }),
+      ],
+    });
+
+    const report = withMockDom(goodRoot, () => MOBILE_AESTHETIC_FN('body'));
+    expect(report.passed).toBe(true);
+    expect(report.score).toBe(6);
+    expect(report.issues).toEqual([]);
+    expect(report.metrics.headerStackHeight).toBe(88);
+  });
+
+  it('全仓规范、规则、技能与 CSS 原语保持同步（.cds-touch-target + R-07 + mobile-first-density + DesignFramework 标本）', () => {
+    const borderlessCss = fs.readFileSync(path.join(REPO, 'cds/web/src/styles/cds-borderless-surface.css'), 'utf-8');
+    expect(borderlessCss).toContain('.cds-touch-target::after');
+    expect(borderlessCss).toContain('min-width: 2.75rem');
+    expect(borderlessCss).toContain('min-height: 2.75rem');
+
+    const rulesMd = fs.readFileSync(path.join(REPO, '.design/cds-public-v3/rules.md'), 'utf-8');
+    expect(rulesMd).toContain('R-07 窄屏的可达性与移动端美学硬公约');
+    expect(rulesMd).toContain('.cds-touch-target');
+    expect(rulesMd).toContain('BRD-F7D9AE');
+
+    const tokensJson = JSON.parse(fs.readFileSync(path.join(REPO, '.design/cds-public-v3/tokens.json'), 'utf-8'));
+    expect(tokensJson.mobileStandards?.benchmarkBoardId).toBe('BRD-F7D9AE');
+    expect(tokensJson.mobileStandards?.spacingLadder).toEqual([4, 8, 12, 16]);
+
+    const mobileRule = fs.readFileSync(path.join(REPO, '.claude/rules/mobile-first-density.md'), 'utf-8');
+    expect(mobileRule).toContain('cds/web/src/**/*.tsx');
+    expect(mobileRule).toContain('MOBILE_AESTHETIC_FN');
+
+    const contrastSkill = fs.readFileSync(path.join(REPO, '.claude/skills/cds-contrast/SKILL.md'), 'utf-8');
+    expect(contrastSkill).toContain('375px 移动端七项美学硬公约');
+    expect(contrastSkill).toContain('BRD-F7D9AE');
+
+    const fwTsx = fs.readFileSync(path.join(REPO, 'cds/web/src/pages/design-workspace/DesignFramework.tsx'), 'utf-8');
+    expect(fwTsx).toContain('fw2-mobile-standards-specimen');
+    expect(fwTsx).toContain('toggle-mobile-inspect');
+    expect(fwTsx).toContain('mobile-benchmark-board-link');
+  });
+});

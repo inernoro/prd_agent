@@ -187,10 +187,36 @@ select.cds-bl-fill {
 }
 
 /* 6. 移动端触控与窄屏防溢出底线 (< 768px) */
+/* 外观与热区严格分离（Apple HIG x FW-CDS-UI R-07）：
+   行内与分页按钮保持 2rem-2.25rem（32-36）轻盈视觉高度，由 ::after 透明伪元素外扩至
+   2.75rem x 2.75rem（44x44）标准触控热区，禁止把次级按钮拉成 48 肥方块。 */
+.cds-touch-target {
+  position: relative;
+}
+
+.cds-touch-target::after {
+  content: '';
+  position: absolute;
+  inset: 50% auto auto 50%;
+  transform: translate(-50%, -50%);
+  min-width: 2.75rem;
+  min-height: 2.75rem;
+  width: 100%;
+  height: 100%;
+  border-radius: 0.625rem;
+  pointer-events: auto;
+}
+
+[data-cds-mobile-inspect='true'] .cds-touch-target::after {
+  border: 1.5px dashed hsl(var(--ok));
+  background: hsl(var(--ok) / 0.12);
+  pointer-events: none;
+}
+
 @media (max-width: 767px) {
   .cds-bl-fill,
   .cds-bl-rail-item {
-    min-height: 2.5rem;
+    min-height: 2.125rem;
   }
   .cds-bl-compact-row {
     padding: 0.5rem;
