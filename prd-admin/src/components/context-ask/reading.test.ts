@@ -12,6 +12,37 @@ const first: AskMessage = { id: '1', role: 'user', content: '首批开放多少�
 const answer: AskMessage = { id: '2', role: 'assistant', content: '首批开放 37 个名额。[^1]\n\n[^1]: 周五发布，名额 37 个。' };
 
 describe('连续追问', () => {
+  const report = { kind: 'market', id: 'm', label: '月报' } as const;
+  it('只用技能时，推荐围绕主要结论，不把报告里的举例或标题月份当话题', () => {
+    const request = { ...first, content: '', skill: report };
+    const reply = { ...answer, content: '# 青禾计划｜12 月月报\n\n**需求交付量增长，但提醒功能延期。**\n\n典型需求：骑行路线卡的产品需求需要改写。\n\n本月另有两批试点。',
+      followUps: ['如何验收骑行路线卡的产品需求？', '12 月的两批试点各有多少名额？', '提醒功能延期会影响哪次复盘？'] };
+    const messages = [request, reply];
+    expect(contextualQuestions(reply, messages)).toEqual(reply.followUps.slice(2));
+    expect(shownFollowUps(messages)).toEqual(reply.followUps.slice(2));
+  });
+  it('技能附言指定的细节可以继续问，单凭相同数字不能换话题', () => {
+    const request = { ...first, content: '重点看路线卡', skill: report };
+    const reply = { ...answer, content: '12 月交付量增长。\n\n路线卡需要改写。', followUps: [
+      '12 月的缺陷修复率是多少？', '如何验收路线卡？', '交付增长能否抵消顺延的影响？',
+    ] };
+    expect(contextualQuestions(reply, [request, reply])).toEqual(reply.followUps.slice(1));
+  });
+  it('只用技能时保留核心指标的新条件，不用正文里的同义例子补满三条', () => {
+    const request = { ...first, content: '', skill: report };
+    const reply = { ...answer, content: '# 目标看板\r\n\r\n首日完成率尚未达标，提醒功能延期。\r\n\r\n需要把路线卡的产品需求拆成任务。',
+      followUps: ['如何把路线卡的产品需求拆成可验收的功能任务？', '如果首日完成率恰好达到 65%，需要回滚吗？'] };
+    expect(contextualQuestions(reply, [request, reply])).toEqual(reply.followUps.slice(1));
+  });
+  it('技能范围按轮次更新，空结果不凑数，后续普通提问仍可探索相同例子', () => {
+    const request = { ...first, content: '', skill: report };
+    const reply = { ...answer, content: '提醒功能延期。\n\n举例说明路线卡。', followUps: ['如何验收路线卡？'] };
+    expect(contextualQuestions(reply, [request, reply])).toEqual([]);
+    const next = { ...reply, id: '4' };
+    const messages = [request, reply, { ...first, id: '3', content: '介绍一下举例的产品' }, next];
+    expect(contextualQuestions(next, messages)).toEqual(next.followUps);
+    expect(shownFollowUps(messages)).toEqual(next.followUps);
+  });
   it('过滤开场话题、仅出现在脚注中的话题和已问问题', () => {
     const reply = { ...answer, followUps: ['首批开放多少个名额?', '周五几点发布？', '预算分配方案？', '37 个名额怎么申请？', '37 个名额怎么申请?'] };
     expect(contextualQuestions(reply, [first, reply])).toEqual(['37 个名额怎么申请？']);

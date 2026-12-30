@@ -4,12 +4,27 @@ import { createRoot } from 'react-dom/client';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { DEFAULT_AVATAR_FALLBACK, resolveLegacyAvatarUrl } from '@/lib/avatar';
 import { useAuthStore } from '@/stores/authStore';
+import { PersonAvatar } from './PersonAvatar';
 import { UserAvatar } from './UserAvatar';
 
 describe('迁移期间的真实历史头像读取', () => {
   beforeAll(() => { Reflect.set(globalThis, 'IS_REACT_ACT_ENVIRONMENT', true); });
   afterAll(() => { Reflect.deleteProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT'); });
   afterEach(() => useAuthStore.setState({ cdnBaseUrl: '', legacyCdnBaseUrl: '' }));
+
+  it('作品署名先找回旧源头像，两处都无图才显示首字', async () => {
+    useAuthStore.setState({ cdnBaseUrl: 'https://current.example', legacyCdnBaseUrl: 'https://legacy.example' });
+    const container = document.createElement('div');
+    const root = createRoot(container);
+    await act(async () => root.render(<PersonAvatar name="青禾" file="author.jpg" />));
+    const img = container.querySelector('img')!;
+    await act(async () => img.dispatchEvent(new Event('error')));
+    expect(img.src).toBe('https://legacy.example/icon/backups/head/author.jpg');
+    await act(async () => img.dispatchEvent(new Event('error')));
+    expect(container.textContent).toBe('青');
+    expect(container.querySelector('img')).toBeNull();
+    await act(async () => root.unmount());
+  });
 
   it('当前头像优先，加载失败才读取受信旧源，真实图片失败后才兜底', async () => {
     useAuthStore.setState({ cdnBaseUrl: 'https://current.example', legacyCdnBaseUrl: 'https://legacy.example' });

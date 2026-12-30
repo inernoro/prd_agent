@@ -22,6 +22,7 @@ export function UserAvatar({
   style,
   title,
   loading,
+  onUnavailable,
 }: {
   src: string;
   alt?: string;
@@ -29,6 +30,7 @@ export function UserAvatar({
   style?: React.CSSProperties;
   title?: string;
   loading?: 'eager' | 'lazy';
+  onUnavailable?: () => void;
 }) {
   const imageRef = useRef<HTMLImageElement>(null);
   const cdnBaseUrl = useAuthStore((state) => state.cdnBaseUrl);
@@ -65,6 +67,7 @@ export function UserAvatar({
         }
         if (el.getAttribute('data-fallback-applied') === '1') return;
         el.setAttribute('data-fallback-applied', '1');
+        if (onUnavailable) { onUnavailable(); return; }
         el.src = DEFAULT_AVATAR_FALLBACK;
       }}
     />

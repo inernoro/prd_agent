@@ -836,6 +836,9 @@ builder.Services.AddSingleton<PrdAgent.Infrastructure.Services.MarketplaceSkills
 var redisConnectionString = builder.Configuration["Redis:ConnectionString"] ?? "localhost:6379";
 var sessionTimeout = builder.Configuration.GetValue<int>("Session:TimeoutMinutes", 30);
 builder.Services.AddSingleton<ICacheManager>(new RedisCacheManager(redisConnectionString, sessionTimeout));
+builder.Services.AddSingleton(sp =>
+    ActivatorUtilities.CreateInstance<PrdAgent.Api.Controllers.Api.MarketplaceSkills.MarketplaceArchiveReader>(
+        sp, sp.GetRequiredService<MongoDbContext>().ApiRequestLogs));
 
 // 注册 Redis ConnectionMultiplexer（用于 ID 生成器等服务）
 builder.Services.AddSingleton<StackExchange.Redis.ConnectionMultiplexer>(sp =>
@@ -1823,6 +1826,7 @@ static IResult HealthCheck()
 /// </summary>
 static async Task<IResult> DeepHealth(
     PrdAgent.Api.Middleware.ApiFaultTracker faults,
+    PrdAgent.Api.Controllers.Api.MarketplaceSkills.MarketplaceArchiveReader skillArchives,
     PrdAgent.Infrastructure.Database.MongoDbContext db,
     PrdAgent.Infrastructure.Database.LlmGatewayDataContext gatewayDb,
     PrdAgent.Api.Services.IVisualModelPolicyService visualModels,
@@ -1835,6 +1839,8 @@ static async Task<IResult> DeepHealth(
     CancellationToken cancellationToken)
 {
     var now = DateTime.UtcNow;
+
+    var archiveDegraded = skillArchives.RecentlyDegraded;
 
     // 关键人工索引：深度自检时现查（五个集合各一次 listIndexes，很便宜），
     // 让 CDS 的常设探针在缺失时响铃——只有启动日志的话，缺了也没人知道（degradation-must-alarm）。
@@ -2127,6 +2133,24 @@ static async Task<IResult> DeepHealth(
                         // 对外只出业务名与红绿，不出地址、判据、日志——所以这条可以公开。
                         publicVisible = true,
                         publicName = "MAP 后端",
+                    },
+                },
+            },
+            ["marketplace:archive"] = new object[]
+            {
+                new Dictionary<string, object?>
+                {
+                    ["componentId"] = "marketplace.archive",
+                    ["componentType"] = "datastore",
+                    ["observedValue"] = archiveDegraded ? 1 : 0,
+                    ["observedUnit"] = "flag",
+                    ["status"] = archiveDegraded ? "warn" : "pass",
+                    ["time"] = now.ToString("o"),
+                    ["output"] = archiveDegraded ? "近六小时发生技能包读取或缓存异常，请核对日志中的来源和阶段" : "未记录技能包异常",
+                    ["cds:monitor"] = new
+                    {
+                        name = "MAP 技能包读取或缓存异常", field = "observedValue", op = "eq",
+                        value = 0, intervalSeconds = 7200, severity = "P2",
                     },
                 },
             },

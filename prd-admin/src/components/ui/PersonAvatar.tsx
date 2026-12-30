@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { UserAvatar } from './UserAvatar';
 import { resolveAvatarUrl } from '@/lib/avatar';
 import { hueAccent, INK_HUES } from '@/lib/tileAccent';
 
@@ -10,7 +11,7 @@ export function PersonAvatar({ name, file, size = 20 }: { name: string; file?: s
   const shared = { width: size, height: size };
   if (file && failed !== file) {
     const src = /^https?:/.test(file) ? resolveAvatarUrl({ avatarUrl: file }) : resolveAvatarUrl({ avatarFileName: file });
-    return <img src={src} alt="" loading="lazy" {...shared} onError={() => setFailed(file)} className="shrink-0 rounded-full object-cover" style={shared} />;
+    return <UserAvatar src={src} alt="" loading="lazy" onUnavailable={() => setFailed(file)} className="shrink-0 rounded-full object-cover" style={shared} />;
   }
   const label = name.trim();
   const hue = HUES[[...label].reduce((sum, char) => sum + char.codePointAt(0)!, 0) % HUES.length];
