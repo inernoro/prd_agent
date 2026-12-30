@@ -56,19 +56,20 @@ internal sealed class ApiLogResponseStream(Stream destination, HttpResponse resp
     internal ValueTask CommitAsync(CancellationToken ct) =>
         Forwarding ? ValueTask.CompletedTask : SendPendingAsync(ct);
 
-    public override void Write(byte[] buffer, int offset, int count) => Write(buffer.AsSpan(offset, count));
+    // 同步写入器也可能跨越上限，宿主只允许异步 I/O。仅同步入口等待写完，保留背压与顺序。
+    public override void Write(byte[] buffer, int offset, int count) =>
+        WriteAsync(buffer, offset, count, response.HttpContext.RequestAborted).GetAwaiter().GetResult();
 
     public override void Write(ReadOnlySpan<byte> buffer)
     {
         if (Buffer(buffer)) return;
-        if (!Forwarding)
+        // Stream 的 Span 适配器租用数组后调用上方的 Write。分块限制临时数组大小。
+        while (!buffer.IsEmpty)
         {
-            Forwarding = true;
-            if (_pending.Length > 0) destination.Write(_pending.GetBuffer(), 0, (int)_pending.Length);
+            var count = Math.Min(buffer.Length, 16 * 1024);
+            base.Write(buffer[..count]);
+            buffer = buffer[count..];
         }
-        if (buffer.IsEmpty) return;
-        destination.Write(buffer);
-        Bytes += buffer.Length;
     }
 
     public override Task WriteAsync(byte[] buffer, int offset, int count, CancellationToken ct) =>
@@ -81,24 +82,20 @@ internal sealed class ApiLogResponseStream(Stream destination, HttpResponse resp
         if (!Forwarding)
         {
             Forwarding = true;
-            await SendPendingAsync(ct);
+            await SendPendingAsync(ct).ConfigureAwait(false);
         }
         if (buffer.IsEmpty) return;
-        await destination.WriteAsync(buffer, ct);
+        await destination.WriteAsync(buffer, ct).ConfigureAwait(false);
         Bytes += buffer.Length;
     }
 
     // JSON 写入器也会 Flush。仅流式输出和已经越界的响应在处理器返回前提交。
-    public override void Flush()
-    {
-        if (!Forwarding && Streaming) Write(ReadOnlySpan<byte>.Empty);
-        if (Forwarding) destination.Flush();
-    }
+    public override void Flush() => FlushAsync(response.HttpContext.RequestAborted).GetAwaiter().GetResult();
 
     public override async Task FlushAsync(CancellationToken ct)
     {
-        if (!Forwarding && Streaming) await WriteAsync(ReadOnlyMemory<byte>.Empty, ct);
-        if (Forwarding) await destination.FlushAsync(ct);
+        if (!Forwarding && Streaming) await WriteAsync(ReadOnlyMemory<byte>.Empty, ct).ConfigureAwait(false);
+        if (Forwarding) await destination.FlushAsync(ct).ConfigureAwait(false);
     }
     public override bool CanWrite => destination.CanWrite;
     public override bool CanRead => false;

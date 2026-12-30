@@ -259,26 +259,9 @@ public class RequestResponseLoggingMiddleware
         {
             var sw = Stopwatch.StartNew();
 
-            // 启动预插入任务（延迟 3 秒）
-            if (shouldPersistApiLog && requestCtx != null)
-            {
-                var preInsertToken = preInsertCts!.Token;
-                _ = Task.Run(async () =>
-                {
-                    try
-                    {
-                        await Task.Delay(PreInsertDelayMs, preInsertToken);
-                        if (!preInsertToken.IsCancellationRequested)
-                        {
-                            await TryPreInsertApiRequestLogAsync(logId, requestId, startedAt, isEventStream, requestCtx);
-                        }
-                    }
-                    catch (OperationCanceledException)
-                    {
-                        // 预插入被取消（请求已完成）
-                    }
-                }, preInsertToken);
-            }
+            // 在进入处理器前同步注册延时和取消，不让后台任务在请求结束后再注册令牌。
+            if (requestCtx != null)
+                _ = TryPreInsertApiRequestLogAsync(logId, requestId, startedAt, isEventStream, requestCtx, preInsertCts!.Token);
 
             // 预览响应可能是内嵌双音轨的影片，只记录状态与耗时，不能在日志层整份缓存。
             var hostedPreview = IsHostedPreview(context.Request);
@@ -873,10 +856,13 @@ public class RequestResponseLoggingMiddleware
         string requestId,
         DateTime startedAt,
         bool isEventStream,
-        ApiRequestLogContext ctx)
+        ApiRequestLogContext ctx,
+        CancellationToken canceledWhenDone)
     {
         try
         {
+            await Task.Delay(PreInsertDelayMs, canceledWhenDone).ConfigureAwait(false);
+            if (canceledWhenDone.IsCancellationRequested) return;
             var log = new ApiRequestLog
             {
                 Id = logId,
@@ -912,6 +898,10 @@ public class RequestResponseLoggingMiddleware
 
             // 直接插入，如果 Id 已存在（完整插入先完成了），MongoDB 会抛出重复键异常，忽略即可
             await _db.ApiRequestLogs.InsertOneAsync(log);
+        }
+        catch (OperationCanceledException) when (canceledWhenDone.IsCancellationRequested)
+        {
+            // 请求已结束，无需插入进行中记录。
         }
         catch (MongoWriteException ex) when (ex.WriteError?.Category == ServerErrorCategory.DuplicateKey)
         {

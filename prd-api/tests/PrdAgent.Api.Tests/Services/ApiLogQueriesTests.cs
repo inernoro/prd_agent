@@ -43,10 +43,10 @@ public class ApiLogQueriesTests
             {
                 var stages = pipeline.Render(new RenderArgs<ApiRequestLog>(BsonSerializer.LookupSerializer<ApiRequestLog>(),
                     BsonSerializer.SerializerRegistry)).Documents;
-                var group = stages.First()["$group"].AsBsonDocument;
+                var group = Assert.Single(stages)["$group"]["_id"].AsBsonDocument;
                 foreach (var field in new[] { "ClientType", "AppName", "Direction", "Status", "UserId" })
-                    Assert.Equal("$" + field, group[field]["$addToSet"].AsString);
-                Assert.Equal(6, group.ElementCount);
+                    Assert.Equal("$" + field, group[field].AsString);
+                Assert.Equal(5, group.ElementCount);
                 Assert.Equal(ApiLogQueries.TimeLimit, opts.MaxTime);
                 reads++;
                 return result.Task;
@@ -57,8 +57,18 @@ public class ApiLogQueriesTests
         var second = ApiLogQueries.MetadataAsync(logs.Object, default);
         cancel.Cancel();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => first);
-        result.SetResult(Cursor([new BsonDocument("AppName", new BsonArray { "older", "recent" })]));
-        Assert.Equal(2, (await second)["AppName"].AsBsonArray.Count);
+        var groups = Enumerable.Range(0, 205).Select(i => new BsonDocument("_id",
+            new BsonDocument { { "AppName", "recent" }, { "UserId", "user-" + i } })).ToArray();
+        var late = new BsonDocument("_id", new BsonDocument { { "AppName", "older" }, { "UserId", "user-205" } });
+        var batches = new Mock<IAsyncCursor<BsonDocument>>();
+        batches.SetupSequence(x => x.MoveNextAsync(It.IsAny<CancellationToken>())).ReturnsAsync(true)
+            .ReturnsAsync(true).ReturnsAsync(false);
+        batches.SetupSequence(x => x.Current).Returns(groups).Returns(new[] { late });
+        result.SetResult(batches.Object);
+        var metadata = await second;
+        Assert.Equal(200, metadata["UserId"].AsBsonArray.Count);
+        Assert.Equal(2, metadata["AppName"].AsBsonArray.Count);
+        Assert.Contains("older", metadata["AppName"].AsBsonArray.Select(x => x.AsString));
         Assert.Same(await second, await ApiLogQueries.MetadataAsync(logs.Object, default));
         Assert.Equal(1, reads);
 

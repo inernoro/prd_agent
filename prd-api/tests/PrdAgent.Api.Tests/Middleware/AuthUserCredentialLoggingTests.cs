@@ -310,6 +310,59 @@ public sealed class AuthUserCredentialLoggingTests
         Assert.Equal(inspect ? json : null, log.ResponseBody);
     }
 
+    // 模拟只允许异步写入的宿主。同步调用来自业务写入器，不能一路透传到 Kestrel。
+    private sealed class AsyncOnlyOutput : MemoryStream
+    {
+        public int Flushes { get; private set; }
+        public override void Write(byte[] buffer, int offset, int count) => throw new InvalidOperationException("sync write");
+        public override void Write(ReadOnlySpan<byte> buffer) => throw new InvalidOperationException("sync write");
+        public override void Flush() => throw new InvalidOperationException("sync flush");
+        public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken ct = default)
+        {
+            var bytes = buffer.ToArray();
+            base.Write(bytes, 0, bytes.Length);
+            return ValueTask.CompletedTask;
+        }
+        public override Task FlushAsync(CancellationToken ct)
+        {
+            Flushes++;
+            return Task.CompletedTask;
+        }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void SynchronousWriterForwardsInOrderOnAsyncOnlyHost(bool streaming)
+    {
+        var context = NewContext("/api/example", false);
+        using var output = new AsyncOnlyOutput();
+        using var capture = new ApiLogResponseStream(output, context.Response, 65536);
+        if (streaming) capture.DisableBuffering();
+        capture.Write("abc"u8.ToArray(), 0, 3);
+        Assert.Equal(streaming ? 3 : 0, output.Length);
+        var rest = new byte[131073];
+        rest[^1] = 7;
+        capture.Write(rest.AsSpan());
+        capture.Flush();
+        Assert.Equal(1, output.Flushes);
+        Assert.Equal("abc"u8.ToArray().Concat(rest), output.ToArray());
+        Assert.Equal(rest.Length + 3, capture.Bytes);
+        Assert.Null(capture.Text);
+    }
+
+    [Fact]
+    public async Task CompletedRequestsNeverProduceDelayedRunningRows()
+    {
+        var fixture = new LogFixture();
+        var handler = new RequestResponseLoggingMiddleware(ctx => ctx.Response.WriteAsync("done"),
+            NullLogger<RequestResponseLoggingMiddleware>.Instance, fixture.Db, fixture.Cache.Object);
+        for (int i = 0; i < 8; i++) await handler.InvokeAsync(NewContext("/api/example", i % 2 == 0));
+        await Task.WhenAny(fixture.Running.Task, Task.Delay(3500));
+        Assert.False(fixture.Running.Task.IsCompleted);
+        Assert.Equal(8, fixture.Completed.Count);
+    }
+
     [Fact]
     public async Task ErrorAfterOverflowDoesNotAppendErrorJsonOrLogSuccess()
     {
