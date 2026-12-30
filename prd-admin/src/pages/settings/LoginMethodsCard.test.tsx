@@ -39,6 +39,28 @@ async function render(query = '') {
 }
 const click = (text: string) => act(async () => [...host.querySelectorAll('button')].find(b => b.textContent === text)!.click());
 
+it('绑定前提供隐私说明，查看说明无需开始绑定', async () => {
+  service.getLoginMethods.mockResolvedValue({ success: true, data: { ...data, items: [] } });
+  await render();
+  expect(host.textContent).toContain('脱敏邮箱');
+  expect(host.querySelector<HTMLAnchorElement>('a[href="/privacy.html"]')?.target).toBe('_blank');
+  expect(service.bindGoogle).not.toHaveBeenCalled();
+});
+
+it('Google 暂停时保留已有绑定的说明，仍可移除', async () => {
+  service.getLoginMethods.mockResolvedValue({ success: true, data: { ...data, googleEnabled: false } });
+  await render();
+  expect(host.textContent).not.toContain('绑定 Google 账号');
+  expect(host.textContent).toContain('移除');
+  expect(host.querySelector('a[href="/privacy.html"]')).not.toBeNull();
+});
+
+it('只提供通行密钥时不显示 Google 说明', async () => {
+  service.getLoginMethods.mockResolvedValue({ success: true, data: { ...data, googleEnabled: false, items: [] } });
+  await render();
+  expect(host.querySelector('a[href="/privacy.html"]')).toBeNull();
+});
+
 it('Google 绑定回调只消费一次，保留账户管理页签', async () => {
   service.bindGoogle.mockResolvedValue({ success: true });
   await render('&googleBind=complete');
