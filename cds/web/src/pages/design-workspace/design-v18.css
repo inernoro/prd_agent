@@ -102,7 +102,7 @@
   .dw-sp-thumbs li { flex: 0 0 42%; scroll-snap-align: start; }
 }
 @media (max-width: 640px) {
-  .dw-card-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  /* 窄屏卡片网格由 design-library-layout.css 统一收敛为单列图文卡（BRD-F7D9AE 06 标杆），避免双列挤压横向卡片截断标题 */
   .dw-fw-strip > div { grid-template-columns: minmax(0, 1fr); }
   .dw-deliver[data-guided=true] .dw-canvas .dw-single[data-viewport=phone] { height: min(68dvh, 560px); }
   .dw-deliver[data-guided=true] .dw-canvas:has(.dw-single[data-viewport=phone]) {
