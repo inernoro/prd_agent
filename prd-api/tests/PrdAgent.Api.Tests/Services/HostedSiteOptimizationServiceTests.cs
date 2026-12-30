@@ -354,7 +354,7 @@ public class HostedSiteOptimizationServiceTests
                 session.Tags, "video", CancellationToken.None, null, session.Id, null, null)).ReturnsAsync(site);
         else
             sites.Setup(x => x.ReuploadAsync(target, "owner", source, "demo #1.zip",
-                "video", CancellationToken.None, null, session.Id, null, null)).ReturnsAsync(site);
+                "video", CancellationToken.None, null, session.Id, null, null, null)).ReturnsAsync(site);
         (await service.SaveUploadedSiteAsync(session, source)).ShouldBeSameAs(site);
         source.Position.ShouldBe(0);
         sites.VerifyAll();

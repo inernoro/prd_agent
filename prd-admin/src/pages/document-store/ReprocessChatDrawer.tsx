@@ -52,6 +52,8 @@ import { BUILTIN_TOOLS } from '@/stores/toolboxStore';
 import type { ReprocessAgent, DocumentStoreConversation } from '@/services/contracts/documentStore';
 import { DocApplyDiffModal } from './DocApplyDiffModal';
 import type { ApplyMode, FolderNode } from './docApplyPreview';
+import { ReaderResizeHandle, useReaderSidebar } from '@/components/context-ask/ReaderSidebar';
+import { useBreakpoint } from '@/hooks/useBreakpoint';
 import { useAuthStore } from '@/stores/authStore';
 import { hasEffectivePermission } from '@/lib/permissionAccess';
 import { toast } from '@/lib/toast';
@@ -692,6 +694,9 @@ export function ReprocessChatDrawer({
   onOpenEntry,
 }: ReprocessChatDrawerProps) {
   const isShortVideoMode = initialMode === 'short-video';
+  const { width: viewportWidth } = useBreakpoint();
+  const askSidebar = useReaderSidebar(viewportWidth, docked ? 680 : 40, isShortVideoMode ? 560 : undefined);
+  const resizable = viewportWidth >= 768;
   const canUseToolbox = useAuthStore(s => hasEffectivePermission(s.permissions, 'ai-toolbox.use', s.isRoot));
   const globalAsk = initialMode === 'knowledge';
   const documentChatAvailable = (!!entryId || globalAsk) && !isShortVideoMode && canUseToolbox;
@@ -1024,8 +1029,10 @@ export function ReprocessChatDrawer({
           if (ref.kind === 'document' && documentChatAvailable && ref.skill?.kind === 'market'
             && typeof ref.skill.id === 'string' && ref.skill.id.trim()
             && typeof ref.skill.label === 'string' && ref.skill.label.trim()) {
-            // 只恢复这段对话的引用。每次请求仍由服务端按当前账号重新检查技能可见性。
-            setActive({ kind: 'document', skill: { kind: 'market', id: ref.skill.id, label: ref.skill.label } });
+            // 未发送的选择属于草稿。已经用完的临时技能只留在历史气泡，重新打开不替读者选中。
+            const previous = persistedSnapshot.messages.filter(m => m.role === 'user').at(-1);
+            if (drafts?.get(draftKey)?.text || previous?.skill?.kind !== 'market' || previous.skill.id !== ref.skill.id)
+              setActive({ kind: 'document', skill: { kind: 'market', id: ref.skill.id, label: ref.skill.label } });
           } else if (ref.kind === 'toolbox') {
             const tb = ordered.find((t) => t.id === ref.itemId)
               ?? userOwnedToolbox.find((t) => t.id === ref.itemId);
@@ -2080,7 +2087,7 @@ export function ReprocessChatDrawer({
   const modal = (
     <motion.div
       className={docked ? 'reader-ask-docked reader-ask-width' : 'surface-backdrop fixed inset-0 z-[1200] flex justify-end'}
-      style={hidden ? { display: 'none' } : undefined}
+      style={hidden ? { display: 'none' } : docked ? { width: askSidebar.width } : undefined}
       data-drawer="reprocess-chat"
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
@@ -2090,13 +2097,14 @@ export function ReprocessChatDrawer({
     >
       <motion.div
         role={docked ? 'complementary' : 'dialog'} aria-modal={docked ? undefined : true} aria-labelledby="reprocess-title"
-        className={`reader-ask-paper flex min-h-0 w-full flex-col ${!docked ? (isShortVideoMode ? 'md:max-w-[560px]' : 'md:max-w-[440px]') : ''}`}
-        style={{ background: 'var(--reader-paper)', boxShadow: docked ? undefined : 'var(--paper-lift-3)', height: '100dvh', paddingTop: 'env(safe-area-inset-top)', paddingBottom: isImagePanelActive ? 'env(safe-area-inset-bottom)' : undefined }}
+        className="reader-ask-paper relative flex min-h-0 w-full flex-col"
+        style={{ width: resizable ? askSidebar.width : '100%', background: 'var(--reader-paper)', boxShadow: docked ? undefined : 'var(--paper-lift-3)', height: '100dvh', paddingTop: 'env(safe-area-inset-top)', paddingBottom: isImagePanelActive ? 'env(safe-area-inset-bottom)' : undefined }}
         initial={slidePanel ? { x: '100%' } : false}
         animate={{ x: 0 }}
         exit={{ x: slidePanel ? '100%' : 0 }}
         transition={{ type: 'spring', stiffness: 320, damping: 32 }}
       >
+        {resizable && <ReaderResizeHandle {...askSidebar} />}
         <AskHeading id="reprocess-title" source={knowledgeScopes[scope]} title={isShortVideoMode ? '知识库智能体' : undefined}
           icon={isShortVideoMode ? <Wand2 size={17} /> : undefined}
           subtitle={streamModel?.model && !docLoadError ? [streamModel.model, streamModel.platform].filter(Boolean).join(' · ')

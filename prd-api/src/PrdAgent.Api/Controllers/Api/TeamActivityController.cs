@@ -1447,6 +1447,56 @@ public class TeamActivityController : ControllerBase
         return s;
     }
 
+    private sealed class EndpointObservation
+    {
+        public BsonValue Id { get; init; } = BsonNull.Value;
+        public string? Path { get; init; }
+        public int StatusCode { get; init; }
+        public long? DurationMs { get; init; }
+        public bool IsEventStream { get; init; }
+        public string? ErrorCode { get; init; }
+        public DateTime StartedAt { get; init; }
+    }
+
+    // 两个入口共用相同的时间窗、归一化和样本排序。正文只回读最终选中的五条。
+    private async Task<(List<EndpointObservation> Matched, List<ApiRequestLog> Selected)> ReadEndpointSamplesAsync(
+        string method, string normPath, DateTime fromUtc, DateTime endUtc, bool includeCurl)
+    {
+        var rb = Builders<ApiRequestLog>.Filter;
+        var filters = new List<FilterDefinition<ApiRequestLog>>
+        {
+            rb.Gte(x => x.StartedAt, fromUtc),
+            rb.Lte(x => x.StartedAt, endUtc),
+            rb.Ne(x => x.Direction, "outbound"),
+            rb.Eq(x => x.Method, method),
+            // 整路径锚定预过滤（:id 段 → [^/]+），使查询本身就几乎只命中目标端点，5000 上限不再低估广泛 :id 家族
+            rb.Regex(x => x.Path, new BsonRegularExpression(NormalizedPathRegex(normPath))),
+        };
+
+        var ct = HttpContext.RequestAborted;
+        var filter = rb.And(filters);
+        var logs = await _db.ApiRequestLogs.Find(filter, new FindOptions { MaxTime = MainQueryTimeout })
+            .SortByDescending(x => x.StartedAt).Limit(5000)
+            .Project<EndpointObservation>(new BsonDocument
+            {
+                { "_id", 1 }, { "Path", 1 }, { "StatusCode", 1 }, { "DurationMs", 1 },
+                { "IsEventStream", 1 }, { "ErrorCode", 1 }, { "StartedAt", 1 }
+            }).ToListAsync(ct);
+        var matched = logs.Where(x => x.Path != null && NormalizePath(x.Path) == normPath).ToList();
+        var ids = matched.OrderByDescending(x => (x.StatusCode >= 400 && x.StatusCode != 401)
+                || (!x.IsEventStream && x.DurationMs >= 3000))
+            .ThenByDescending(x => x.StartedAt).Take(5).Select(x => x.Id).ToArray();
+        if (ids.Length == 0) return (matched, []);
+
+        var projection = includeCurl ? ApiLogQueries.ReplayProjection()
+            : new BsonDocument { { "_id", 1 }, { "RequestBody", 1 }, { "StatusCode", 1 }, { "DurationMs", 1 }, { "ErrorCode", 1 } };
+        var selected = await _db.ApiRequestLogs.Find(filter & new BsonDocument("_id", new BsonDocument("$in", new BsonArray(ids))),
+                new FindOptions { MaxTime = MainQueryTimeout })
+            .Project<BsonDocument>(projection).ToListAsync(ct);
+        return (matched, selected.OrderBy(doc => Array.IndexOf(ids, doc["_id"]))
+            .Select(doc => MongoDB.Bson.Serialization.BsonSerializer.Deserialize<ApiRequestLog>(doc)).ToList());
+    }
+
     /// <summary>
     /// 端点下钻明细：取该端点（target = METHOD 归一化路径）在窗口内的真实 apirequestlogs，
     /// 聚合错误码分布、慢/错计数，并取最近的代表性请求样本（curl / 请求体 / 状态码 / 耗时）。
@@ -1468,38 +1518,7 @@ public class TeamActivityController : ControllerBase
         var endUtc = to?.ToUniversalTime() ?? DateTime.UtcNow;
         var fromUtc = from?.ToUniversalTime() ?? endUtc.AddDays(-30);
 
-        var rb = Builders<ApiRequestLog>.Filter;
-        var filters = new List<FilterDefinition<ApiRequestLog>>
-        {
-            rb.Gte(x => x.StartedAt, fromUtc),
-            rb.Lte(x => x.StartedAt, endUtc),
-            rb.Ne(x => x.Direction, "outbound"),
-            rb.Eq(x => x.Method, method),
-            // 整路径锚定预过滤（:id 段 → [^/]+），使查询本身就几乎只命中目标端点，5000 上限不再低估广泛 :id 家族
-            rb.Regex(x => x.Path, new BsonRegularExpression(NormalizedPathRegex(normPath))),
-        };
-
-        var logs = await _db.ApiRequestLogs.Find(rb.And(filters))
-            .SortByDescending(x => x.StartedAt)
-            .Limit(5000)
-            .Project(x => new
-            {
-                x.Path,
-                x.Method,
-                x.StatusCode,
-                x.DurationMs,
-                x.IsEventStream,
-                x.ErrorCode,
-                x.Curl,
-                x.RequestBody,
-                x.StartedAt,
-            })
-            .ToListAsync();
-
-        // 内存里归一化路径精确匹配（Path 含真实 id，NormalizePath 后才与 target 同口径）
-        var matched = logs
-            .Where(l => l.Path != null && NormalizePath(l.Path) == normPath)
-            .ToList();
+        var (matched, selected) = await ReadEndpointSamplesAsync(method, normPath, fromUtc, endUtc, includeCurl: true);
 
         var count = matched.Count;
         var errorCount = matched.Count(l => l.StatusCode >= 400 && l.StatusCode != 401);
@@ -1516,15 +1535,12 @@ public class TeamActivityController : ControllerBase
             .ToList();
 
         // 样本：优先报错 / 慢的，其次最近的；最多 5 条，curl 缺失时用 method + path 兜底
-        var samples = matched
-            .OrderByDescending(l => (l.StatusCode >= 400 && l.StatusCode != 401) || (!l.IsEventStream && (l.DurationMs ?? 0) >= 3000) ? 1 : 0)
-            .ThenByDescending(l => l.StartedAt)
-            .Take(5)
+        var samples = selected
             .Select(l => new
             {
                 statusCode = l.StatusCode,
                 durationMs = l.DurationMs,
-                curl = RedactSensitive(string.IsNullOrWhiteSpace(l.Curl) ? $"{l.Method} {l.Path}" : l.Curl),
+                curl = RedactSensitive(ApiLogReplay.Curl(l) ?? $"{l.Method} {l.Path}"),
                 requestBody = RedactSensitive(l.RequestBody),
                 occurredAt = l.StartedAt,
             })
@@ -1684,33 +1700,7 @@ public class TeamActivityController : ControllerBase
 
         await WriteSseAsync("phase", new { message = "正在拉取该端点的真实请求样本…" });
 
-        var rb = Builders<ApiRequestLog>.Filter;
-        var filters = new List<FilterDefinition<ApiRequestLog>>
-        {
-            rb.Gte(x => x.StartedAt, fromUtc),
-            rb.Lte(x => x.StartedAt, endUtc),
-            rb.Ne(x => x.Direction, "outbound"),
-            rb.Eq(x => x.Method, method),
-            // 整路径锚定预过滤（:id 段 → [^/]+），使查询本身就几乎只命中目标端点，5000 上限不再低估广泛 :id 家族
-            rb.Regex(x => x.Path, new BsonRegularExpression(NormalizedPathRegex(normPath))),
-        };
-
-        var logs = await _db.ApiRequestLogs.Find(rb.And(filters))
-            .SortByDescending(x => x.StartedAt)
-            .Limit(5000)
-            .Project(x => new
-            {
-                x.Path,
-                x.StatusCode,
-                x.DurationMs,
-                x.IsEventStream,
-                x.ErrorCode,
-                x.RequestBody,
-                x.StartedAt,
-            })
-            .ToListAsync();
-
-        var matched = logs.Where(l => l.Path != null && NormalizePath(l.Path) == normPath).ToList();
+        var (matched, selected) = await ReadEndpointSamplesAsync(method, normPath, fromUtc, endUtc, includeCurl: false);
         if (matched.Count == 0)
         {
             await WriteSseAsync("error", new { message = "该端点在当前窗口没有可分析的请求记录" });
@@ -1739,10 +1729,7 @@ public class TeamActivityController : ControllerBase
             .TakeLast(10)
             .ToList();
 
-        var sampleSummaries = matched
-            .OrderByDescending(l => (l.StatusCode >= 400 && l.StatusCode != 401) || (!l.IsEventStream && (l.DurationMs ?? 0) >= 3000) ? 1 : 0)
-            .ThenByDescending(l => l.StartedAt)
-            .Take(5)
+        var sampleSummaries = selected
             .Select(l =>
             {
                 // 先脱敏再截断：敏感请求体绝不进入离开服务端的 AI 诊断 prompt

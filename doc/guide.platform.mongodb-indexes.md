@@ -341,6 +341,16 @@ PRD_GATEWAY_DB=1 mongosh "<connection-uri>/<网关库名>" scripts/mongodb-index
 
 操作前必须已有当前三库的异机真实恢复回执，并在独立恢复副本确认日志全文哈希不变、临时状态正常过期。生产运行版本不能在启动时重建日志过期索引。回滚先暂停全局线程；恢复线程需要版本、备份新鲜度、归档指针、独立密钥与保留开关共同通过守卫。仅看到索引名称或压缩文件完整，不能代替这些条件。
 
+## 网关日志翻页与操作审计
+
+网关控制台启动时只按名称检查下列三个非唯一索引。缺失时会提示哪类查询可能变慢，服务仍可启动。按上文的网关库步骤核对目标库和清单，已有同名同定义的索引可沿用。缺失时由有权限的维护者在低负载时段执行网关索引清单，再核对字段顺序、升降序和查询计划。
+
+| 用途 | 网关集合 | 索引名 | 字段顺序与方向 |
+|---|---|---|---|
+| 按时间翻页 | `llmrequestlogs` | `idx_llmgw_logs_tenant_started_id` | `TenantId` 升序、`StartedAt` 降序、`_id` 升序 |
+| 按操作类型筛选 | `llmrequestlogs` | `idx_llmgw_logs_tenant_operation_started` | `TenantId` 升序、`Operation` 升序、`StartedAt` 降序 |
+| 按动作查询审计记录 | `llmgw_operation_audits` | `idx_llmgw_audits_tenant_action_created` | `TenantId` 升序、`Action` 升序、`CreatedAt` 降序 |
+
 ## 调用链排查与写入实例租约（2026-11-12）
 
 调用链通过请求、业务运行、逻辑请求、上游回执／作业及逐次尝试编号覆盖保留期内的日志。网关索引清单对 `RequestId`、`RunId`、`LogicalRequestId`、`ProviderRequestId`、`ProviderTaskId`、`ProviderAttempts.AttemptId`、`ProviderAttempts.ProviderRequestId`、`ProviderAttempts.ProviderTaskId` 分别维护 `TenantId + 字段 + StartedAt + _id` 非唯一索引，名字为 `idx_llmgw_trace_` 加字段名。三个数组字段各建独立多键索引，不将多个数组字段放入同一复合索引。必须覆盖所有 `$or` 身份分支，否则连精确业务编号查询也可能扫描租户历史；`_id` 分支使用原生主键索引。控制台启动只巡检，DBA显式执行清单；缺失时查询仍可用，但可能扫描历史日志。
@@ -362,11 +372,3 @@ serving 持久化写入实例租约。`idx_llmgw_logs_writer_lifecycle` 限定�
 连接默认沿用目标机上运行中 api 容器的 `MongoDB__ConnectionString` 与 `MongoDB__DatabaseName`；配置了 `MAP_INDEX_MONGO_USER` / `MAP_INDEX_MONGO_PASSWORD`（可选 `MAP_INDEX_MONGO_AUTH_DB`）时优先使用这个专用账号，它只需要目标库的读权限与 `createIndex`。输出只写明用了哪一种连接，不打印连接串或口令。大表给出粗估耗时，副本集会说明建索引方式。每次执行把用的连接、执行人、建成与失败的索引写进发布证据目录下与发布记录同名的 `.mongo-indexes.json`。
 
 发布索引脚本的 check 只做比对，不建任何东西，可在发布前单独运行。清单中的数据修补和旧索引迁移不会在发布流程里执行。
-
-## 请求记录与操作审计热路径索引（2026-12-30）
-
-请求记录列表分页、操作类型汇总以及操作审计过滤系统巡检的高频查询依赖以下三条非唯一复合索引，由网关索引清单在发布阶段或 DBA 手动执行建立，控制台启动仅做巡检不自动创建：
-
-- `llmrequestlogs.idx_llmgw_logs_tenant_started_id`（`TenantId + StartedAt 降序 + _id`）：加速请求记录分页与倒序扫描；缺失时分页仍可用但可能扫描更宽范围。
-- `llmrequestlogs.idx_llmgw_logs_tenant_operation_started`（`TenantId + Operation + StartedAt 降序`）：加速 `/gw/logs/summary` 按操作类型汇总与时间窗聚合；缺失时汇总退化为更大范围扫描。
-- `llmgw_operation_audits.idx_llmgw_audits_tenant_action_created`（`TenantId + Action + CreatedAt 降序`）：加速操作审计过滤系统巡检后的配置变更分页；缺失时审计列表仍可用但响应变慢。

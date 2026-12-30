@@ -1944,13 +1944,7 @@ if (gatewayCollectionInfos.length === 0 && !gatewayDbDeclared) {
     "        网关库是空的（第一次建）时集合还不存在，这时用环境变量点名：\n" +
     "        PRD_GATEWAY_DB=1 mongosh <uri>/<网关库名> scripts/mongodb-indexes.js")
 } else {
-  // 调用链查询只使用持久化编号；这些索引由 DBA 执行，应用启动只巡检。
-  for (const field of ["RequestId", "RunId", "LogicalRequestId", "ProviderRequestId", "ProviderTaskId",
-    "ProviderAttempts.AttemptId", "ProviderAttempts.ProviderRequestId", "ProviderAttempts.ProviderTaskId"]) {
-    ensureCatalogIndex("llmrequestlogs",
-      { "TenantId": 1, [field]: 1, "StartedAt": 1, "_id": 1 },
-      { name: "idx_llmgw_trace_" + field })
-  }
+  // 网关日志翻页、操作筛选和审计查询。沿用已有索引名和排序方向。
   ensureCatalogIndex("llmrequestlogs",
     { "TenantId": 1, "StartedAt": -1, "_id": 1 },
     { name: "idx_llmgw_logs_tenant_started_id" })
@@ -1960,6 +1954,13 @@ if (gatewayCollectionInfos.length === 0 && !gatewayDbDeclared) {
   ensureCatalogIndex("llmgw_operation_audits",
     { "TenantId": 1, "Action": 1, "CreatedAt": -1 },
     { name: "idx_llmgw_audits_tenant_action_created" })
+  // 调用链查询只使用持久化编号；这些索引由 DBA 执行，应用启动只巡检。
+  for (const field of ["RequestId", "RunId", "LogicalRequestId", "ProviderRequestId", "ProviderTaskId",
+    "ProviderAttempts.AttemptId", "ProviderAttempts.ProviderRequestId", "ProviderAttempts.ProviderTaskId"]) {
+    ensureCatalogIndex("llmrequestlogs",
+      { "TenantId": 1, [field]: 1, "StartedAt": 1, "_id": 1 },
+      { name: "idx_llmgw_trace_" + field })
+  }
   ensureCatalogIndex("llmrequestlogs",
     { "WriterInstanceId": 1, "Status": 1, "StartedAt": 1 },
     { name: "idx_llmgw_logs_writer_lifecycle" })

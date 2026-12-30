@@ -88,3 +88,15 @@ it('点到连续相同字符的后两个时网页和知识库都不能改前两�
   range.setEnd(paper.firstChild!, 3);
   expect(documentHit(paper, range, text, 0)).toMatchObject({ offset: 1, text: '11' });
 });
+
+it('控件位置、总数、类型和全部可见标签同时吻合才允许转换，失败时不借用同名正文', () => {
+  const group = { type: 'checkbox' as const, first: 2, total: 4, offset: 21, title: '检查项',
+    selected: [], disabled: [], labels: ['第一项', '第二项'], renamesFields: false };
+  const hit = { choice: group, text: '第一项' };
+  const match = (choice: typeof group) => resolveTextHit([{ text: '第一项', offset: 3 }], hit, undefined, [choice]);
+  expect(match(group)?.merged).toEqual({ choice: group, offset: 21, text: '检查项（2 项）多选' });
+  expect(match({ ...group, first: 0 })).toBeUndefined();
+  expect(match({ ...group, total: 5 })).toBeUndefined();
+  expect(match({ ...group, labels: ['第二项', '第一项'] })).toBeUndefined();
+  expect(resolveTextHit([{ text: '第一项', offset: 3 }], hit)).toBeUndefined();
+});

@@ -243,9 +243,13 @@ try {
         assert(await localMethod.getByText('可用', { exact: true }).isVisible(), 'older basic mode must still show password login as available');
       }
       if (!before && scene.kind === 'release-center') {
+        await page.getByRole('heading', { name: '全部项目环境矩阵', exact: true }).waitFor();
+        await page.getByRole('combobox', { name: '项目', exact: true }).selectOption(FIXTURE_PROJECT_ID);
         await page.getByRole('heading', { name: '没有发布环境', exact: true }).waitFor();
       }
       if (!before && scene.kind === 'engineering-planning') {
+        await page.getByRole('heading', { name: '活跃工程规划项目', exact: true }).waitFor();
+        await page.getByRole('combobox', { name: '选择项目', exact: true }).selectOption(FIXTURE_PROJECT_ID);
         const history = page.getByRole('region', { name: '决策回顾', exact: true });
         await history.getByText('还没有确认过的决定。', { exact: true }).waitFor();
         const levels = page.getByRole('navigation', { name: '工程规划分区', exact: true });

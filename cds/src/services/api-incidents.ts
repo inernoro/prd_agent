@@ -1,11 +1,13 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { Request, Response } from 'express';
 import type { ServerEventLogSink } from './server-event-log-store.js';
+import { queryRoute, stopRoute, type HealingEvidence } from '../shared/healing.js';
 
 type Issue = { id: string; first: number; last: number; reported: number; count: number; observation?: string };
 export interface ApiIncidentObserver {
   failure(req: Request, event: {
     method: string; route: string; status: number; at: number; code?: string; requestId?: string;
+    stop?: HealingEvidence['stop'];
     target?: { projectId: string; branchId?: string };
   }): string | undefined;
   success(id: string, at: number): void;
@@ -13,8 +15,20 @@ export interface ApiIncidentObserver {
 const INTERVAL = 60_000;
 const LIMIT = 256;
 
-export function incidentCode(value: unknown) {
-  return ['backup_storage_unavailable', 'backup_storage_unwritable', 'backup_name_conflict'].find(item => item === value);
+// Keep live capture and historical replay on the same closed vocabulary. Never copy the original object.
+export function incidentFacts(method: unknown, route: unknown, status: unknown, value: unknown, counts: unknown):
+  { code?: string; stop?: HealingEvidence['stop'] } {
+  if (method === 'POST' && route === queryRoute && status === 503 && value === 'cds.operation.busy')
+    return { code: value };
+  if (method === 'POST' && route === stopRoute && status === 503 && counts && typeof counts === 'object') {
+    const { confirmed, unconfirmed } = counts as Record<string, unknown>;
+    if (typeof confirmed === 'number' && Number.isSafeInteger(confirmed) && confirmed >= 0 &&
+      typeof unconfirmed === 'number' && Number.isSafeInteger(unconfirmed) && unconfirmed > 0 &&
+      typeof value === 'string' && value === (confirmed ? 'branch_stop_partial' : 'branch_stop_unconfirmed')) {
+      return { code: value, stop: { confirmed, unconfirmed } };
+    }
+  }
+  return { code: ['backup_storage_unavailable', 'backup_storage_unwritable', 'backup_name_conflict'].find(item => item === value) };
 }
 
 export function isIncidentRoute(method: string, route: unknown): route is string {
@@ -31,10 +45,10 @@ export function createApiIncidentRecorder(store?: ServerEventLogSink | null, now
     try {
       if ((!store && !observer) || res.locals.cdsSuppressRequestDetails || res.locals.cdsSuppressRequestBodyLog) return;
       const status = res.statusCode;
-      const code = incidentCode(res.locals.cdsIncidentCode);
+      const method = req.method, route = req.route?.path;
+      const { code, stop } = incidentFacts(method, route, status, res.locals.cdsIncidentCode, res.locals.cdsIncidentStop);
       const failure = status >= 500 || (status === 409 && !!code);
       if (!failure && (issues.size === 0 || status < 200 || status >= 300)) return;
-      const method = req.method, route = req.route?.path;
       if (!isIncidentRoute(method, route)) return;
       const t = now();
       const target = res.locals.cdsIncidentTarget;
@@ -65,7 +79,7 @@ export function createApiIncidentRecorder(store?: ServerEventLogSink | null, now
         issue.count++;
         issue.last = t;
         // Capture every occurrence before either log throttle, independently of the log sink.
-        try { issue.observation = observer?.failure(req, { method, route, status, code, target, at: t, requestId }); }
+        try { issue.observation = observer?.failure(req, { method, route, status, code, stop, target, at: t, requestId }); }
         catch { /* keep the existing incident log even if a collector fails */ }
         if (t - issue.reported < INTERVAL) return;
       } else {
@@ -83,7 +97,7 @@ export function createApiIncidentRecorder(store?: ServerEventLogSink | null, now
         message: `${method} ${route} ${failure ? '异常' : '再次请求成功'} · HTTP ${status} · 累计失败 ${issue.count} 次`,
         requestId: requestId ?? null,
         operationId: issue.id, projectId: target?.projectId, branchId: target?.branchId,
-        details: { method, route, status, code, occurrences: issue.count,
+        details: { method, route, status, code, ...(stop && { stop }), occurrences: issue.count,
           firstSeenAt: new Date(issue.first).toISOString(), lastFailureAt: new Date(issue.last).toISOString() },
       });
     } catch { /* An observation must never interfere with a response or the process. */ }

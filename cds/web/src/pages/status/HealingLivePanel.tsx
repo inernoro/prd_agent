@@ -24,7 +24,7 @@ function SensingHelp() {
         <p>即使服务探活通过，用户打开备份列表时仍可能遇到 500 错误。CDS 会在操作失败时留下脱敏证据，无需等人截图报障。</p>
         <h3>把重复请求归成一个问题</h3>
         <p>左边每格代表一次异常，颜色表示所属问题的当前状态。同一分支、资源和操作连续失败 100 次，可以只排一个诊断任务。另一份资源单独跟踪。</p>
-        <p>时间范围只改变左侧统计。右侧保留当前问题，点开 24 小时摘要可查看跨分支异常、巡检状态和流转记录。上线前的历史观察不重复派单。</p>
+        <p>时间范围只改变左侧统计。右侧保留当前问题，点开 24 小时摘要可查看跨分支异常、巡检状态和流转记录。历史观察不重放原操作。</p>
         <h3>让 Agent 按顺序检查</h3>
         <p>排队时兼顾优先级和等待时间。低频网络异常先观察，诊断连续失败三次会转为需人工跟进。点击卡片可查看证据、判断和下一步建议。</p>
         <h3>区分诊断和恢复</h3>
@@ -151,7 +151,7 @@ export const HealingLivePanel = memo(function HealingLivePanel({ data, paused, e
         {hasDay && <HealingDay data={data} rows={rows} day={day} filtered={!!(active || query)} offline={!!error} onPick={onPick} />}
         <HealingLanes rows={laneRows} filters={filters} compact={compact} asOf={data.asOf} {...pick} />
         <footer className="pulse-footer">
-          <span>{data.preview && '演示数据 · '}只读 Agent · 已诊断仍需验证恢复{data.issues.some(r => r.pastCount) && ' · 历史观察不派单'}</span>
+          <span>{data.preview && '演示数据 · '}只读 Agent · 已诊断仍需验证恢复{data.issues.some(r => r.pastCount) && ' · 含历史观察'}</span>
           <time>{error ? '上次成功读取' : '更新于'} {hhmmss(data.asOf)}</time>
         </footer>
       </section>

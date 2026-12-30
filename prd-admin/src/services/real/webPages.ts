@@ -2242,13 +2242,20 @@ export async function publishHostedSiteRevision(
   });
 }
 
+export type SiteChoiceGroup = {
+  offset: number; first: number; total: number; type: 'radio' | 'checkbox';
+  title: string; labels: string[]; selected: number[]; disabled: number[]; renamesFields: boolean;
+};
+
 export function getSiteTextFragments(siteId: string) {
-  return apiRequest<{ contentVersion: string; fragments: { offset: number; text: string }[] }>(
+  return apiRequest<{ contentVersion: string; fragments: { offset: number; text: string }[]; choices?: SiteChoiceGroup[] }>(
     api.webPages.textFragments(siteId), { method: 'GET' });
 }
 
 export function prepareSiteTextChange(siteId: string, body: { contentVersion: string } & (
-  { offset: number; original: string; replacement: string } | { undoRevisionId: string; onlyFragment?: boolean }
+  { offset: number; original: string; replacement: string }
+  | { offset: number; choice: { first: number; count: number; from: SiteChoiceGroup['type']; to: SiteChoiceGroup['type'] } }
+  | { undoRevisionId: string; onlyFragment?: boolean }
 )) {
   // 更新期间旧版服务会直接返回已发布版本，不可重复发布。
   return apiRequest<{ draftRevisionId: string } | HostedSiteRevisionMutation>(api.webPages.textChange(siteId), {

@@ -1,7 +1,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 
+import { TopBarProjectSwitcher } from '../../web/src/components/layout/TopBarProjectSwitcher';
 import { RELEASE_CENTER_SECTIONS, releaseCenterSection } from '../../web/src/lib/releaseCenter';
 
 /**
@@ -26,11 +29,26 @@ const evidence = read('pages/release-center/EvidenceSection.tsx');
 
 describe('稿子 §0 全局外壳', () => {
   it('顶栏：发布中心 + 项目胶囊 + 新建环境 + 发布工作台，名称与左侧菜单一致', () => {
-    expect(page).toContain("{ label: '发布中心' }]");
+    const topbar = page.match(/<TopBar\b[\s\S]*?(?=<Workspace\b)/)?.[0] ?? '';
+    const crumbs = topbar.match(/<Crumb\b[\s\S]*?\]\}/)?.[0] ?? '';
+    expect(crumbs).toContain("{ label: 'CDS', href: '/project-list' }");
+    expect(crumbs).toMatch(/\{ label: '发布中心' \},\s*\{\s*label: '',\s*dropdown:\s*\(\s*<TopBarProjectSwitcher\b/);
     expect(page).not.toContain('环境生命周期');
-    expect(page).toContain('aria-label="项目"');
-    expect(page).toContain('新建环境');
-    expect(page).toContain('发布工作台');
+    expect(topbar).toMatch(/新建环境\s*<\/Button>/);
+    expect(topbar).toMatch(/发布工作台\s*<\/Link>/);
+
+    // 项目选择器位于标题后。用页面传入的名称核对原生控件，避免只检查组件名。
+    const switcher = crumbs.match(/<TopBarProjectSwitcher\b[\s\S]*?\/>/)?.[0] ?? '';
+    const ariaLabel = switcher.match(/\bariaLabel="([^"]+)"/)?.[1];
+    expect(ariaLabel).toBe('项目');
+    expect(switcher).toContain('projects={projects}');
+    expect(switcher).toContain('onChange=');
+    const html = renderToStaticMarkup(createElement(TopBarProjectSwitcher, {
+      ariaLabel, value: 'map', projects: [{ id: 'map', name: 'MAP' }], onChange() {},
+    }));
+    expect(html).toMatch(/<select\b[^>]*\baria-label="项目"/);
+    expect(html).toContain('全部项目');
+    expect(html).toContain('MAP');
   });
 
   it('分区导航齐全，且带计数角标', () => {

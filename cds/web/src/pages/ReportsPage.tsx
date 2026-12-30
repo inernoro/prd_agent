@@ -15,6 +15,8 @@ import {
 import type { LucideIcon } from 'lucide-react';
 import { buildMarkdownReportDocument } from '@/lib/report-document';
 import { AppShell, Crumb, PaletteHint, TopBar, Workspace, useFocusTrap, type CrumbItem } from '@/components/layout/AppShell';
+import { TopBarProjectSwitcher } from '@/components/layout/TopBarProjectSwitcher';
+import { resolveScopedProjectId, useGlobalProjectScope } from '@/lib/globalProjectScope';
 import { Button } from '@/components/ui/button';
 import { ConfirmAction } from '@/components/ui/confirm-action';
 import { DropdownDivider, DropdownItem, DropdownLabel, DropdownMenu } from '@/components/ui/dropdown-menu';
@@ -198,9 +200,10 @@ export function ReportsPage(): JSX.Element {
   const openedFromList = Boolean((useLocation().state as { reportFromList?: boolean } | null)?.reportFromList);
   const classificationFilters: ClassificationSelection = { categories: searchParams.get('categories')?.split(',').filter(Boolean) || [], systems: searchParams.get('systems')?.split(',').filter(Boolean) || [], environments: searchParams.get('environments')?.split(',').filter(Boolean) || [] };
   const setClassificationFilters = (v: ClassificationSelection) => { const next = new URLSearchParams(searchParams); for (const [key, values] of Object.entries(v)) { if (values.length) next.set(key, values.join(',')); else next.delete(key); } setSearchParams(next, { replace: true }); };
+  const globalProjectScope = useGlobalProjectScope();
   const monitorTarget = searchParams.get('target') || '';
-  // 项目作用域：从 URL ?project= 取（项目卡右上角入口带）。空 = 全局（CDS 自身）报告。
-  const projectId = searchParams.get('project') || '';
+  // 项目作用域：URL ?project= 优先，未指定时沿用全局项目记忆（默认空 = 全部项目）。
+  const projectId = resolveScopedProjectId(searchParams.get('project'), globalProjectScope);
   const branchId = projectId ? searchParams.get('branchId') || '' : '';
   const branchName = projectId ? searchParams.get('branch') || '' : '';
   const branchScoped = Boolean(branchId || branchName);
@@ -240,6 +243,7 @@ export function ReportsPage(): JSX.Element {
 
   const [state, setState] = useState<ListState>({ status: 'loading' });
   const [projects, setProjects] = useState<ProjectLite[]>([]);
+  const [projectsLoading, setProjectsLoading] = useState(true);
   const [folders, setFolders] = useState<ReportFolder[]>([]);
   const [activeProjectFilter, setActiveProjectFilter] = useState<ProjectFilter>('all');
   const [activeFolder, setActiveFolder] = useState<FolderFilter>('all');
@@ -476,9 +480,11 @@ export function ReportsPage(): JSX.Element {
   // 项目列表用于关联下拉 + 当前项目名展示（best-effort，失败不阻断）。
   useEffect(() => {
     let cancelled = false;
+    setProjectsLoading(true);
     apiRequest<{ projects?: ProjectLite[] }>('/api/projects')
       .then((res) => { if (!cancelled) setProjects(res.projects ?? []); })
-      .catch(() => { if (!cancelled) setProjects([]); });
+      .catch(() => { if (!cancelled) setProjects([]); })
+      .finally(() => { if (!cancelled) setProjectsLoading(false); });
     return () => { cancelled = true; };
   }, []);
 
@@ -495,12 +501,6 @@ export function ReportsPage(): JSX.Element {
     const t = window.setTimeout(() => setToast(''), 3000);
     return () => window.clearTimeout(t);
   }, [toast]);
-
-  const projectName = useMemo(() => {
-    if (!projectId) return '';
-    const p = projects.find((x) => x.id === projectId);
-    return p ? (p.name || p.slug || p.id) : projectId;
-  }, [projectId, projects]);
 
   const allReports = state.status === 'ok' ? state.reports : [];
   // 监控告警是系统自动写的，没有验收结论；和验收报告混排时，一次抖动就能把真正的报告挤出首屏。
@@ -913,6 +913,29 @@ export function ReportsPage(): JSX.Element {
   directoryCrumbs.forEach((item, index) => { item.desktopOnly = index < directoryCrumbs.length - 1; });
   if (!selected && directoryCrumbs.length) delete directoryCrumbs[directoryCrumbs.length - 1].onSelect;
 
+  const topBarProjectOptions = useMemo(
+    () => projects.map((project) => ({ id: project.id, name: project.name || project.slug || project.id })),
+    [projects],
+  );
+  const handleTopBarProjectChange = (next: string): void => {
+    reportReadGeneration.current++;
+    setDirectReportState(null);
+    setSelected(null);
+    setNavDrawerOpen(false);
+    setActiveProjectFilter('all');
+    setActiveFolder('all');
+    const paramsNext = new URLSearchParams(searchParams);
+    if (next) paramsNext.set('project', next);
+    else paramsNext.delete('project');
+    paramsNext.delete('branchId');
+    paramsNext.delete('branch');
+    paramsNext.delete('folder');
+    paramsNext.delete('report');
+    paramsNext.delete('task');
+    paramsNext.delete('case');
+    setSearchParams(paramsNext);
+  };
+
   return (
     <AppShell
       active="reports"
@@ -920,8 +943,19 @@ export function ReportsPage(): JSX.Element {
         <TopBar
           left={<Crumb items={[
             { label: 'CDS', href: '/project-list' },
-            ...(projectId ? [{ label: projectName || projectId, href: `/branches/${encodeURIComponent(projectId)}` }] : []),
             reportsRoot,
+            {
+              label: '',
+              dropdown: (
+                <TopBarProjectSwitcher
+                  ariaLabel="验收项目"
+                  value={projectId}
+                  projects={topBarProjectOptions}
+                  loading={projectsLoading}
+                  onChange={handleTopBarProjectChange}
+                />
+              ),
+            },
             ...directoryCrumbs,
           ]} />}
           mobilePrimary={centerView === 'reports' ? (

@@ -1,5 +1,5 @@
 import { DAY_MINUTES, DAY_SLOT_MS, DAY_TREND_MS, HEALING_SLOT_MS, HEALING_SLOTS, TREND_BINS, deploymentReason, healingRank, pastOnly,
-  type HealingLiveIssue, type HealingIssueSummary, type HealingState } from '../../../../src/shared/healing';
+  investigations, type HealingLiveIssue, type HealingIssueSummary, type HealingState } from '../../../../src/shared/healing';
 
 export const windows = [5, 15, 60, DAY_MINUTES] as const;
 export type Minutes = typeof windows[number];
@@ -37,6 +37,8 @@ export function issueTitle(issue: HealingIssueSummary) {
   if (issue.source === 'job') return jobs[issue.code] ?? '计划任务未完成';
   if (issue.source === 'platform') return issue.operation === 'infra-backup' ? '基础设施备份任务失败' : '平台任务失败 · ' + issue.operation;
   if (issue.source === 'deployment') return deploymentReason(issue.code)?.title ?? deployments[issue.code] ?? '分支部署失败 · ' + issue.code;
+  if (issue.code === 'branch_stop_partial' || issue.code === 'cds.operation.busy') return investigations[issue.code].title;
+  if (issue.code === 'branch_stop_unconfirmed') return '服务停止未确认';
   if (issue.operation.endsWith('/backups')) {
     if (issue.code === 'backup_name_conflict') return '备份名称冲突';
     return issue.operation.startsWith('GET ') ? '备份列表查询失败' : '备份操作失败';

@@ -16,7 +16,7 @@ export interface MobileEntry {
 /** 首页两行八个：去看、去接着做。点一下就到。 */
 export const MOBILE_APPS: MobileEntry[] = [
   { key: 'document-store', title: '知识库', route: '/document-store', Icon: BookOpen, hue: INK_HUES.olive },
-  { key: 'report-agent', title: '周报', route: '/report-agent', Icon: FileText, hue: INK_HUES.slate },
+  { key: 'report-agent', title: '周报', route: '/report-agent?tab=report', Icon: FileText, hue: INK_HUES.slate },
   { key: 'visual-agent', title: '生图', route: '/visual-agent', Icon: Image, hue: INK_HUES.clay },
   { key: 'defect-agent', title: '缺陷', route: '/defect-agent', Icon: Bug, hue: INK_HUES.caramel },
   { key: 'literary-agent', title: '文学创作', route: '/literary-agent', Icon: Feather, hue: INK_HUES.pine },

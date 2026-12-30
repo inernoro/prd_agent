@@ -15,6 +15,7 @@ import { createHealingPreview } from './services/healing-preview.js';
 import { LocalHealingStore, MongoHealingStore } from './services/healing-store.js';
 import { healingSources } from './services/healing-sources.js';
 import { healingDayReader, relatedDeployments, type HealingLogStatus } from './services/healing-day.js';
+import { configuredInvestigations } from './services/healing-investigations.js';
 import { platformTasks } from './services/platform-tasks.js';
 import { canInspectHealing, createHealingRouter } from './routes/healing.js';
 import { createPerceptionRouter, perceptionGuard } from './routes/perception.js';
@@ -40,7 +41,7 @@ import { computeCdsInstanceId } from './services/orphan-container-reaper.js';
 import { setReplicaMemberDeathListener } from './services/infra-lifecycle-watcher.js';
 import { createManagedProjectsRouter } from './routes/managed-projects.js';
 import { createCdsEventsRouter, subscribeOwnerCdsEvents, type CdsEventOptions } from './routes/cds-events.js';
-import { createOperatorConsoleRouter, isOperatorSubmission } from './routes/operator-console.js';
+import { createOperatorConsoleRouter, isOperatorSubmission, isProjectMongoApprovalRoute } from './routes/operator-console.js';
 import { createBridgeRouter } from './routes/bridge.js';
 import { createProjectsRouter, assertProjectAccess, isBranchGroupsSaveRequest } from './routes/projects.js';
 import { createRegistryCredentialsRouter } from './routes/registry-credentials.js';
@@ -179,7 +180,7 @@ import { createLegacyCleanupRouter } from './routes/legacy-cleanup.js';
 import { createStorageModeRouter, type StorageModeContext } from './routes/storage-mode.js';
 import { createCommentTemplateRouter } from './routes/comment-template.js';
 import { createGithubOAuthRouter } from './routes/github-oauth.js';
-import { createGithubWebhookRouter, getWebhookNoiseStats, isCountedCiAck } from './routes/github-webhook.js';
+import { defaultLocalhostDeploy, createGithubWebhookRouter, getWebhookNoiseStats, isCountedCiAck } from './routes/github-webhook.js';
 import { buildGateStatus } from './services/build-gate.js';
 import { getEventLoopLag } from './services/event-loop-lag.js';
 import { getWorkloadCgroupStatus } from './services/workload-cgroup.js';
@@ -187,6 +188,7 @@ import { collectControlPlanePressure } from './services/control-plane-pressure.j
 import type { UptimeCycleHealth, UptimeMonitorService } from './services/uptime-monitor.js';
 import type { OffHostAuditBreakerState } from './services/offhost-audit-log.js';
 import { GitHubAppClient } from './services/github-app-client.js';
+import { mapReleaseEvidence } from './services/map-release-evidence.js';
 import { verifyProjectReleaseCI } from './services/project-release-ci.js';
 import { CheckRunRunner } from './services/check-run-runner.js';
 import { resolveGitAuthEnv } from './services/git-auth-env.js';
@@ -2240,6 +2242,9 @@ export function projectKeyAllowsRequest(
     if (!isGlobalDraftMcp && [req.query.project, req.query.projectId].some(target => target !== undefined
       && (typeof target !== 'string' || !matchesTargetOrJointBoard(target)))) return false;
     if (!projectPath) {
+      // The submission body is parsed only after authentication. The operator router
+      // binds the proposal and receipts to this credential, project and MongoDB.
+      if (!member && (hasProjectAccess || legacy) && isProjectMongoApprovalRoute(req.method, req.path)) return true;
       if (isGlobalDraftMcp) {
         return Boolean(key.designAccess) || Boolean(key.planningAccess) || hasProjectAccess || legacy;
       }
@@ -2731,7 +2736,7 @@ export function createServer(deps: ServerDeps): express.Express {
     ? new HealingService(planningMongoUri
       ? new MongoHealingStore(planningMongoUri, process.env.CDS_MONGO_DB || 'cds_state_db')
       : new LocalHealingStore(path.join(workspaceStateDirectory, 'healing', 'issues.json')),
-    { paused: process.env.CDS_HEALING_AGENT === '0',
+    { paused: process.env.CDS_HEALING_AGENT === '0', investigations: configuredInvestigations,
       related: (task, at, day) => relatedDeployments(deps.stateService, task, at, day) }) : undefined);
   const observations = healing && healingSources(healing, deps.stateService);
   if (healing && observations) {
@@ -2846,9 +2851,9 @@ export function createServer(deps: ServerDeps): express.Express {
   // 把「CDS 重启导致执行体丢失」的在途发布收敛成失败并释放在途守卫。
   const releaseHistory = new ReleaseTargetHistoryStore({ storePath: path.join(deps.config.repoRoot, '.cds', 'release-target-history.json') });
   const resolveReleaseRepository = (projectId: string) => resolveReleaseProjectRepository(deps.stateService, projectId, deps.config.repoRoot);
-  const releaseGovernance = new ReleaseGovernanceService(deps.stateService,
-    new ReleaseGovernanceGit(resolveReleaseRepository, projectId => deps.stateService.getProject(projectId)?.gitDefaultBranch || 'main',
-      governanceGitRunner(deps.shell, repoRoot => resolveGitAuthEnv({repoRoot, config:deps.config, stateService:deps.stateService, githubApp:githubAppClient}),deps.serverEventLogStore)),
+  const releaseGit = new ReleaseGovernanceGit(resolveReleaseRepository, projectId => deps.stateService.getProject(projectId)?.gitDefaultBranch || 'main',
+    governanceGitRunner(deps.shell, repoRoot => resolveGitAuthEnv({repoRoot, config:deps.config, stateService:deps.stateService, githubApp:githubAppClient}),deps.serverEventLogStore));
+  const releaseGovernance = new ReleaseGovernanceService(deps.stateService, releaseGit,
     (projectId, number) => releaseMergeBackReader(deps.stateService, githubAppClient, fetch, deps.serverEventLogStore)(projectId, number), undefined, releaseHistory);
   const releaseService = new ReleaseService(deps.stateService, {
     verifyProjectCI: (branch, sha, strategy, event) => verifyProjectReleaseCI(deps.stateService.getProject(branch.projectId), githubAppClient, branch, sha, strategy, undefined, event),
@@ -2937,6 +2942,8 @@ export function createServer(deps: ServerDeps): express.Express {
     // 路由侧曾经自建过第二个（debt #6），2026-07-29 已改为共用本实例 —— 这条不变式
     // 现在由 tests/services/release-service-single-instance.test.ts 守住。
     release: releaseService,
+    mapMain: mapReleaseEvidence(deps.stateService, releaseGit, () => githubAppClient, deps.serverEventLogStore,
+      defaultLocalhostDeploy(deps.config, deps.stateService)),
     // 治理事件（待人工确认 / 自动停用）走同一条总线 → 站内信账本，
     // 不另造通知路径（否则会长出「定时发布一套、发布一套」两条分发逻辑）。
     publishEvent: (type, data) => { cdsEventsBus.publish(type, data); },

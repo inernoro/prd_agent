@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { List } from 'lucide-react';
+import { savedChapterWidth } from './useDockedOutline';
 import { parseMarkdownToc } from '@/lib/markdownToc';
 
 /**
@@ -14,9 +15,11 @@ import { parseMarkdownToc } from '@/lib/markdownToc';
 export function DocToc({
   content,
   scrollContainerRef,
+  fitToReader = false,
 }: {
   content: string | null | undefined;
   scrollContainerRef: React.RefObject<HTMLElement>;
+  fitToReader?: boolean;
 }) {
   const headings = useMemo(() => parseMarkdownToc(content), [content]);
   const [activeId, setActiveId] = useState<string | null>(null);
@@ -24,11 +27,7 @@ export function DocToc({
   activeIdRef.current = activeId;
 
   // 宽度可拖拽 + sessionStorage 持久化（同 sidebar 做法，遵循 no-localstorage 规则）
-  const [tocWidth, setTocWidth] = useState<number>(() => {
-    const saved = sessionStorage.getItem('doc-browser-toc-width');
-    const n = saved ? parseInt(saved, 10) : 210;
-    return Number.isFinite(n) ? Math.min(480, Math.max(160, n)) : 210;
-  });
+  const [tocWidth, setTocWidth] = useState(savedChapterWidth);
   const [resizing, setResizing] = useState(false);
   const widthRef = useRef(tocWidth);
   widthRef.current = tocWidth;
@@ -125,7 +124,7 @@ export function DocToc({
 
   return (
     <nav
-      className="hidden xl:flex flex-shrink-0 flex-col relative"
+      className={`${fitToReader ? 'flex' : 'hidden xl:flex'} flex-shrink-0 flex-col relative`}
       style={{
         width: `${tocWidth}px`,
         borderLeft: '1px solid var(--border-subtle)',

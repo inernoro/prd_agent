@@ -2,7 +2,7 @@ import type { BranchEntry, Project, ReleaseStrategy } from '../types.js';
 import type { GitHubAppClient } from './github-app-client.js';
 import { DEFAULT_RELEASE_CI_WORKFLOW_FILE } from '../domain/release-script-contract.js';
 
-export interface ProjectReleaseCIResult { ok: boolean; message: string }
+export interface ProjectReleaseCIResult { ok: boolean; message: string; runId?: number }
 export type ProjectReleaseCIVerifier = (branch: BranchEntry, sha: string, strategy: ReleaseStrategy,
   event?: 'workflow_dispatch') => Promise<ProjectReleaseCIResult>;
 
@@ -15,7 +15,7 @@ export async function verifyProjectReleaseCI(
   sha: string,
   strategy: ReleaseStrategy,
   fetchImpl: typeof fetch = fetch,
-  event?: 'workflow_dispatch',
+  event?: 'workflow_dispatch' | 'push',
 ): Promise<ProjectReleaseCIResult> {
   const workflow = strategy.ciWorkflowFile || DEFAULT_RELEASE_CI_WORKFLOW_FILE;
   const repo = project?.githubRepoFullName;
@@ -42,7 +42,7 @@ export async function verifyProjectReleaseCI(
     // Rerunning an older run retains its ID: latest state update, not largest ID.
     const run = matching.sort((a,b) => updated(b)-updated(a) || b.id-a.id || (b.run_attempt || 0)-(a.run_attempt || 0))[0];
     const ok = run?.status === 'completed' && run.conclusion === 'success';
-    return { ok, message: `${workflow} · ${sha.slice(0,12)} · ${run ? `run=${run.id}.${run.run_attempt || 1} ${run.status}/${run.conclusion || '等待结果'}` : '没有同分支、同提交的 CI 记录'}` };
+    return { ok, ...(ok && event === 'push' ? { runId: run.id } : {}), message: `${workflow} · ${sha.slice(0,12)} · ${run ? `run=${run.id}.${run.run_attempt || 1} ${run.status}/${run.conclusion || '等待结果'}` : '没有同分支、同提交的 CI 记录'}` };
   } catch {
     return { ok: false, message: `项目发布 CI ${workflow} 读取失败，请检查 GitHub App 的 Actions 权限及网络；未放行发布` };
   }

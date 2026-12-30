@@ -1,6 +1,6 @@
 import type { DeploymentRun, ScheduledJobRun } from '../types.js';
 import type { ApiIncidentObserver } from './api-incidents.js';
-import { deploymentDiagnosticCode } from './deployment-failure-classifier.js';
+import { diagnosticCodeForRun } from './deployment-failure-classifier.js';
 import type { HealingService } from './healing.js';
 import type { HealingSignal } from './healing-queue.js';
 import type { StateService } from './state.js';
@@ -15,7 +15,7 @@ export function jobSignal(run: ScheduledJobRun, at: number): HealingSignal {
 }
 
 export function deploymentSignal(run: DeploymentRun, at: number): HealingSignal {
-  const code = deploymentDiagnosticCode(run.failure?.code);
+  const code = diagnosticCodeForRun(run);
   return { source: 'deployment', projectId: run.projectId, branchId: run.branchId,
     operation: '分支部署', code, target: run.failure?.serviceId,
     priority: code === 'cds.state.persist' ? 0 : 2,
@@ -31,7 +31,7 @@ export function excludedFromHealing(path: string) {
 // server-resolved IDs and a digest discriminator may cross into the queue.
 export function healingSources(service: HealingService, state: Pick<StateService, 'getBranch' | 'getProject'>, now = Date.now) {
   const http: ApiIncidentObserver = {
-    failure(req, { target, method, route, code, at, requestId, status }) {
+    failure(req, { target, method, route, code, at, requestId, status, stop }) {
       const path = req.originalUrl.split('?', 1)[0].replace(/^\/_cds(?=\/api\/)/, '');
       if (excludedFromHealing(path)) return;
       const match = /^\/api\/(branches|projects)\/([^/]{1,512})(?:\/|$)/.exec(path);
@@ -54,8 +54,8 @@ export function healingSources(service: HealingService, state: Pick<StateService
       return service.capture({
         source: 'http', projectId, branchId, operation: method + ' ' + route,
         code: code ?? 'http_' + status, target: resource ? decodeURIComponent(resource) : undefined,
-        priority: code === 'backup_storage_unwritable' ? 1 : poll ? 3 : 2,
-        noisy: poll && !code, evidence: { at, status, requestId },
+        priority: stop || code === 'backup_storage_unwritable' ? 1 : poll ? 3 : 2,
+        noisy: poll && !code, evidence: { at, status, requestId, ...(stop && { stop }) },
       });
     },
     success(id, at) { service.success(id, at); },

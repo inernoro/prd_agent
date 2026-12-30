@@ -1,0 +1,12 @@
+/* 仅覆盖报告工作区。输入提示在纸面和深色背景上均保持独立的语义色。 */
+@media (max-width: 767px) {
+  .mobile-report :is(input, textarea)::placeholder {
+    color: var(--text-secondary);
+    opacity: 1;
+    font-weight: 400;
+  }
+  .mobile-report :is(input:not([type]), input[type="text"], input[type="search"], textarea) {
+    font-size: 16px;
+    line-height: 1.6;
+  }
+}

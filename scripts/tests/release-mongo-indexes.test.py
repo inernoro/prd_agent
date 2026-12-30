@@ -8,6 +8,7 @@ from __future__ import annotations
 import importlib.util
 import io
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -162,9 +163,7 @@ class ReleaseMongoIndexesTest(unittest.TestCase):
         self.assertLess(hook, src.index("capture_production_runtime" + chr(10), block))
         self.assertLess(hook, src.index("compose_run up -d --force-recreate $release_services"))
 
-    @unittest.skipUnless(shutil.which("node"), "node 不可用，跳过真实清单提取")
-    def test_real_catalog_extracts_emergence_indexes(self):
-        catalog = (ROOT / "scripts" / "mongodb-indexes.js").read_text(encoding="utf-8")
+    def _extract_catalog(self, catalog, *, gateway=False):
         lib = (ROOT / "scripts" / "lib" / "mongo-index-plan.js").read_text(encoding="utf-8")
         program = "\n".join([
             lib, "const __rmiCatalog = { indexes: [], otherSteps: [], error: null };",
@@ -174,11 +173,20 @@ class ReleaseMongoIndexesTest(unittest.TestCase):
         with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False, encoding="utf-8") as fh:
             fh.write("globalThis.print = () => {}; globalThis.printjson = () => {};\n" + program)
         try:
-            r = subprocess.run(["node", fh.name], capture_output=True, text=True, check=True)
+            r = subprocess.run(
+                ["node", fh.name], capture_output=True, text=True, check=True,
+                env={**os.environ, "PRD_GATEWAY_DB": "1" if gateway else "0"},
+            )
         finally:
             Path(fh.name).unlink()
         out = json.loads(r.stdout)
         self.assertIsNone(out["error"])
+        return out
+
+    @unittest.skipUnless(shutil.which("node"), "node 不可用，跳过真实清单提取")
+    def test_real_catalog_extracts_emergence_indexes(self):
+        catalog = (ROOT / "scripts" / "mongodb-indexes.js").read_text(encoding="utf-8")
+        out = self._extract_catalog(catalog)
         names = {f"{i['collection']}.{i['options'].get('name')}" for i in out["indexes"]}
         self.assertIn("emergence_runs.idx_emergence_runs_queue", names)
         block = catalog[catalog.index("// collection: emergence_*"):catalog.index("// end collection: emergence_*")]
@@ -188,6 +196,28 @@ class ReleaseMongoIndexesTest(unittest.TestCase):
             self.assertIn(f"{coll}.{name}", names)
         for i in out["indexes"]:
             self.assertEqual(json.loads(json.dumps(i["options"])), i["options"])
+
+    @unittest.skipUnless(shutil.which("node"), "node 不可用，跳过真实清单提取")
+    def test_log_and_audit_indexes_belong_only_to_the_gateway_catalog(self):
+        catalog = (ROOT / "scripts" / "mongodb-indexes.js").read_text(encoding="utf-8")
+        # 复合索引的字段顺序影响排序，逐项比较，不能只比较字典。
+        expected = {
+            "idx_llmgw_logs_tenant_started_id":
+                ("llmrequestlogs", [("TenantId", 1), ("StartedAt", -1), ("_id", 1)]),
+            "idx_llmgw_logs_tenant_operation_started":
+                ("llmrequestlogs", [("TenantId", 1), ("Operation", 1), ("StartedAt", -1)]),
+            "idx_llmgw_audits_tenant_action_created":
+                ("llmgw_operation_audits", [("TenantId", 1), ("Action", 1), ("CreatedAt", -1)]),
+        }
+        for gateway in (False, True):
+            with self.subTest(gateway=gateway):
+                indexes = self._extract_catalog(catalog, gateway=gateway)["indexes"]
+                matches = [i for i in indexes if i["options"].get("name") in expected]
+                self.assertCountEqual([i["options"]["name"] for i in matches], list(expected) if gateway else [])
+                for index in matches:
+                    name = index["options"]["name"]
+                    self.assertEqual((index["collection"], list(index["keys"].items())), expected[name], name)
+                    self.assertFalse(index["options"].get("unique"), name)
 
     def test_required_list_names_exist_in_catalog(self):
         data = json.loads((ROOT / "scripts" / "mongodb-indexes.required.json").read_text(encoding="utf-8"))

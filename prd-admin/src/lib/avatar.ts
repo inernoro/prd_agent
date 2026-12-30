@@ -162,8 +162,10 @@ export function resolveNoHeadAvatarUrl(): string {
 }
 
 /** 当前存储确实加载失败后，按同名文件读取受信旧存储；不重写外部头像或默认头像。 */
-export function resolveLegacyAvatarUrl(failedUrl: string): string | null {
-  const { cdnBaseUrl, legacyCdnBaseUrl } = useAuthStore.getState();
+export function resolveLegacyAvatarUrl(
+  failedUrl: string,
+  { cdnBaseUrl, legacyCdnBaseUrl } = useAuthStore.getState(),
+): string | null {
   const current = normalizePublicAssetBaseUrl(cdnBaseUrl);
   const legacy = normalizePublicAssetBaseUrl(legacyCdnBaseUrl);
   if (!current || !legacy || current === legacy || !legacy.startsWith('https://')) return null;

@@ -1173,7 +1173,12 @@ jobs:
           pnpm exec vitest run tests/lint \
             tests/routes/perception.test.ts tests/routes/notices-scope.test.ts \
             tests/web/perception.test.ts tests/web/perception-live.test.ts \
+            tests/web/release-center-handoff-parity.test.ts \
+            tests/web/rem-scale-guard.test.ts tests/web/button-icon-size-guard.test.ts \
             tests/services/release-run-lifecycle.test.ts tests/services/release-governance.test.ts \
+            tests/services/scheduled-job-release-action.test.ts tests/services/scheduled-job-push-commit-pin.test.ts \
+            tests/routes/scheduled-jobs-release.test.ts tests/services/map-main-release.test.ts \
+            tests/services/runtime-domain-config.test.ts tests/web/release-center-deeplink.test.ts \
             tests/routes/release-governance.test.ts \
             tests/routes/acceptance-task-reports.test.ts tests/services/acceptance-design-task.test.ts \
             tests/web/acceptance-check-item-words.test.ts \

@@ -125,5 +125,5 @@ export type GetApiLogsContract = (params?: ApiLogsListParams, signal?: AbortSign
 
 export type GetApiLogDetailContract = (id: string) => Promise<ApiResponse<ApiRequestLog>>;
 
-export type GetApiLogsMetaContract = (signal?: AbortSignal) => Promise<ApiResponse<ApiLogsMetaData>>;
+export type GetApiLogsMetaContract = (signal?: AbortSignal, options?: { filtersOnly?: boolean }) => Promise<ApiResponse<ApiLogsMetaData>>;
 

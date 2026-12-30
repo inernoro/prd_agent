@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { RefreshCw, ArrowRight, Loader2 } from 'lucide-react';
 import { AppShell, Crumb, TopBar, Workspace } from '@/components/layout/AppShell';
+import { TopBarProjectSwitcher } from '@/components/layout/TopBarProjectSwitcher';
+import { resolveScopedProjectId, useGlobalProjectScope, writeGlobalProjectScope } from '@/lib/globalProjectScope';
 import { Button } from '@/components/ui/button';
 import {
   DTS_ENVIRONMENT_GRID_CLASS, DTS_LAYOUT_CLASS, DTS_PANEL_CLASS as panelClass,
@@ -16,7 +18,8 @@ const active = (r: Run) => !['completed', 'failed', 'cancelled', 'paused'].inclu
 const labels: Record<Run['status'], string> = { preparing: '复核差异', submitting: '提交中', running: '传输中', verifying: '核对数据', pausing: '暂停中', paused: '已暂停', cancelling: '取消中', cancelled: '已取消', completed: '已完成', failed: '未通过', uncertain: '待确认' };
 export function DtsPage(): JSX.Element {
   const [params, setParams] = useSearchParams();
-  const projectId = params.get('project') || '';
+  const globalProjectScope = useGlobalProjectScope();
+  const projectId = resolveScopedProjectId(params.get('project'), globalProjectScope);
   const [projects, setProjects] = useState<{ id: string; name: string; aliasName?: string }[]>();
   const [error, setError] = useState('');
   useEffect(() => {
@@ -24,10 +27,30 @@ export function DtsPage(): JSX.Element {
     void apiRequest<{ projects: typeof projects }>('/api/projects', { signal: c.signal }).then(r => setProjects(r.projects)).catch(() => { if (!c.signal.aborted) setError('项目列表暂不可用，请刷新重试'); });
     return () => c.abort();
   }, []);
-  return <AppShell active="project-list" topbar={<TopBar left={<Crumb items={[{ label: '项目', href: '/project-list' }, { label: '数据同步' }]} />} />}>
+  const selectProject = (next: string) => {
+    setParams(next ? { project: next } : {});
+  };
+  return <AppShell active="project-list" topbar={<TopBar left={<Crumb items={[
+    { label: 'CDS', href: '/project-list' },
+    { label: '数据同步' },
+    {
+      label: '',
+      dropdown: (
+        <TopBarProjectSwitcher
+          ariaLabel="数据同步项目"
+          allowAll={false}
+          placeholderLabel="选择项目"
+          value={projectId}
+          projects={projects ?? []}
+          loading={!projects && !error}
+          onChange={selectProject}
+        />
+      ),
+    },
+  ]} />} />}>
     <Workspace fluid><div className={DTS_LAYOUT_CLASS}>
       <DtsHeading selector={projects || error
-        ? <label className={DTS_PROJECT_LABEL_CLASS}>所属项目<select aria-label="所属项目" className={inputClass} value={projectId} onChange={e => setParams(e.target.value ? { project: e.target.value } : {})}><option value="">选择项目</option>{projects?.map(p => <option key={p.id} value={p.id}>{p.aliasName || p.name}</option>)}</select></label>
+        ? <label className={DTS_PROJECT_LABEL_CLASS}>所属项目<select aria-label="所属项目" className={inputClass} value={projectId} onChange={e => { writeGlobalProjectScope(e.target.value); selectProject(e.target.value); }}><option value="">选择项目</option>{projects?.map(p => <option key={p.id} value={p.id}>{p.aliasName || p.name}</option>)}</select></label>
         : <DtsProjectSelectorSkeleton />} />
       {error && <p role="alert">{error}</p>}
       {projectId ? <ProjectDts key={projectId} projectId={projectId} /> : <DtsEmptySelection />}

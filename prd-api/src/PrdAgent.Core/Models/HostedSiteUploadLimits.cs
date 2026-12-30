@@ -3,6 +3,7 @@ namespace PrdAgent.Core.Models;
 /// <summary>托管包的容量边界；不放宽优化、文本扫描和文件清单预算。</summary>
 public static class HostedSiteUploadLimits
 {
+    public const int ChunkSize = 2 * 1024 * 1024;
     public const long MaxPackageBytes = 5000L * 1024 * 1024;
     public const long MaxSingleFileBytes = 500L * 1024 * 1024;
     public const long MaxVideoFileBytes = 2L * 1024 * 1024 * 1024;

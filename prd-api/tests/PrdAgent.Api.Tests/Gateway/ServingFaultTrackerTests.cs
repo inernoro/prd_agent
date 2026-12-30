@@ -289,7 +289,9 @@ public sealed class ServingFaultTrackerTests
             "sampleComponentId = \"visual-image.requests\"",
             customMessage: "零连续失败必须带真实样本量，否则零调用也会被误判为健康");
         requests.ShouldContain("[\"componentId\"] = \"visual-image.requests\"");
-        requests.ShouldContain("[\"cds:monitor\"]");
+        requests.ShouldNotContain(
+            "[\"cds:monitor\"]",
+            customMessage: "生图样本量分母仅服务于被动监控的 sampleComponentId，不得声明独立主动告警在低流量时段反复误报");
         latency.ShouldContain("[\"componentId\"] = \"visual-image.latency\"");
         latency.ShouldContain("value = visualImageLatencyBudgetMs");
         latency.ShouldContain("severity = \"P1\"");
