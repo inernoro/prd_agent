@@ -64,7 +64,9 @@ public record LlmRequestContext(
     string? TaskLeaseOwnerHash = null,
     long? TaskLeaseFence = null,
     /// <summary>调用方显式授权在点名模型已退场/无可用线路时，仅在同 ModelType 内自动回退到推荐/默认模型。</summary>
-    bool AllowVersionFallback = false);
+    bool AllowVersionFallback = false,
+    /// <summary>运行时签发许可（如 task-sidecar runtime grant）强制禁止一切版本回退（含管理员配置的继任回退与 auto 回退）。</summary>
+    bool ForbidVersionFallback = false);
 
 public interface ILLMRequestContextAccessor
 {

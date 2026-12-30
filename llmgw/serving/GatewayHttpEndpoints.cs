@@ -2370,8 +2370,12 @@ public static class GatewayHttpEndpoints
     {
         var grant = GetVerifiedRuntimeGrant(http);
         if (!GatewayRuntimeGrantPurposePolicy.IsTaskSidecar(grant)) return ingress;
-        // 运行时签发许可锁定已批准的模型与供给，禁止任何版本回退标记绕过授权范围。
-        if (ingress.Context is not null) ingress.Context.AllowVersionFallback = false;
+        // 运行时签发许可锁定已批准的模型与供给，禁止任何版本回退（含管理员配置的继任回退与 auto 回退）。
+        if (ingress.Context is not null)
+        {
+            ingress.Context.AllowVersionFallback = false;
+            ingress.Context.ForbidVersionFallback = true;
+        }
         return new GatewayIngressRequest
         {
             RequestId = ingress.RequestId, SourceSystem = "map", IngressProtocol = ingress.IngressProtocol,
@@ -3568,7 +3572,8 @@ public static class GatewayHttpEndpoints
             UserId = http.Items[GatewayTaskAdmission.HttpContextSubjectKey] as string,
             RunId = authorization.RuntimeGrant?.RunId ?? source.RunId ?? http.Items[GatewayTaskAdmission.HttpContextRunIdKey] as string,
             IsHealthProbe = false,
-            AllowVersionFallback = source.AllowVersionFallback,
+            AllowVersionFallback = authorization.RuntimeGrant is not null ? false : source.AllowVersionFallback,
+            ForbidVersionFallback = authorization.RuntimeGrant is not null || source.ForbidVersionFallback == true,
         };
     }
 
@@ -5481,6 +5486,7 @@ public static class GatewayHttpEndpoints
                 ModelPolicy = ingress.ModelPolicy,
                 ModelPoolId = ingress.ModelPoolId,
                 AllowVersionFallback = ingress.Context?.AllowVersionFallback,
+                ForbidVersionFallback = ingress.Context?.ForbidVersionFallback,
                 ParameterPolicy = ingress.ParameterPolicy,
                 DroppedParameters = ingress.DroppedParameters,
             },
@@ -6180,7 +6186,8 @@ public static class GatewayHttpEndpoints
             SourceTask: ctx?.SourceTask,
             TriggerActorUserId: ctx?.TriggerActorUserId,
             SourceSystem: ctx?.SourceSystem,
-            AllowVersionFallback: ctx?.AllowVersionFallback == true));
+            AllowVersionFallback: ctx?.AllowVersionFallback == true,
+            ForbidVersionFallback: ctx?.ForbidVersionFallback == true));
     }
 
     private static GatewayIngressRequest ToIngress(GatewayRequest request, string ingressProtocol, string sourceSystem)
@@ -6271,6 +6278,7 @@ public static class GatewayHttpEndpoints
                 ModelPolicy = ingress.ModelPolicy,
                 ModelPoolId = ingress.ModelPoolId,
                 AllowVersionFallback = ingress.Context?.AllowVersionFallback,
+                ForbidVersionFallback = ingress.Context?.ForbidVersionFallback,
                 ParameterPolicy = ingress.ParameterPolicy,
                 DroppedParameters = ingress.DroppedParameters,
                 IsHealthProbe = ingress.Context?.IsHealthProbe,
@@ -6340,6 +6348,7 @@ public static class GatewayHttpEndpoints
                 ModelPolicy = ingress.ModelPolicy,
                 ModelPoolId = ingress.ModelPoolId,
                 AllowVersionFallback = ingress.Context?.AllowVersionFallback,
+                ForbidVersionFallback = ingress.Context?.ForbidVersionFallback,
                 ParameterPolicy = ingress.ParameterPolicy,
                 DroppedParameters = ingress.DroppedParameters,
                 IsHealthProbe = ingress.Context?.IsHealthProbe,
@@ -6356,7 +6365,10 @@ public static class GatewayHttpEndpoints
         ingress.Context.TenantId = GetVerifiedTenantId(http);
         ingress.Context.TeamId = GetVerifiedTeamId(http);
         if (GetVerifiedRuntimeGrant(http) is not null)
+        {
             ingress.Context.AllowVersionFallback = false;
+            ingress.Context.ForbidVersionFallback = true;
+        }
         else if (GatewayModelCatalogPolicy.IsAutoFallbackRequested(ResolveHeader(http, GatewayModelCatalogPolicy.FallbackHeaderName)))
             ingress.Context.AllowVersionFallback = true;
         return ApplyIngressRouting(request, ingress);

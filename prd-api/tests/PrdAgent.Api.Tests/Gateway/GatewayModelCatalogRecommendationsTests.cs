@@ -374,7 +374,9 @@ public class GatewayModelCatalogRecommendationsTests
         await using var app = BuildHost(
             stubGateway,
             contextAccessor: accessor,
-            keyAuthorizer: new FixedScopedKeyAuthorizer(["web-hosting::chat"], grant));
+            keyAuthorizer: new FixedScopedKeyAuthorizer(["web-hosting::chat"], grant),
+            runtimeGrantCallCounter: new AllowAllRuntimeGrantCallCounter(),
+            runtimeGrant: grant);
         await app.StartAsync();
         try
         {
@@ -390,6 +392,50 @@ public class GatewayModelCatalogRecommendationsTests
             response.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
             (await response.Content.ReadAsStringAsync()).ShouldContain("GATEWAY_RUNTIME_GRANT_MODEL_DENIED");
             stubGateway.ObservedAllowVersionFallback.ShouldBeFalse();
+        }
+        finally
+        {
+            await app.StopAsync();
+        }
+    }
+
+    [Fact]
+    public async Task TaskSidecarRuntimeGrant_OrdinaryRequestForbidsAllVersionFallbackIncludingConfiguredSuccessors()
+    {
+        var accessor = new LLMRequestContextAccessor();
+        var stubGateway = new RecordingGateway(accessor, emitFallback: false);
+        var grant = new GatewayRuntimeGrantRecord
+        {
+            Id = "grant-forbid-fallback",
+            TenantId = "tenant-test",
+            Purpose = GatewayRuntimeGrantPurposePolicy.TaskSidecar,
+            AppCallerCode = "web-hosting::chat",
+            RunId = "run-2",
+            UserId = "user-1",
+            Model = "default-chat-curated",
+            KeyHash = "hash",
+            MaxCalls = 5,
+            ExpiresAt = DateTime.UtcNow.AddMinutes(5),
+        };
+        await using var app = BuildHost(
+            stubGateway,
+            contextAccessor: accessor,
+            keyAuthorizer: new FixedScopedKeyAuthorizer(["web-hosting::chat"], grant),
+            runtimeGrantCallCounter: new AllowAllRuntimeGrantCallCounter(),
+            runtimeGrant: grant);
+        await app.StartAsync();
+        try
+        {
+            using var req = new HttpRequestMessage(HttpMethod.Post, "/v1/responses")
+            {
+                Content = new StringContent("{\"model\":\"default-chat-curated\",\"input\":\"hi\"}", Encoding.UTF8, "application/json"),
+            };
+            req.Headers.Add("X-Gateway-Key", "gwrg_test_token");
+
+            var response = await GatewayAuthorizedTaskFixture.Client(app).SendAsync(req);
+            response.StatusCode.ShouldBe(HttpStatusCode.OK);
+            stubGateway.ObservedAllowVersionFallback.ShouldBeFalse();
+            stubGateway.ObservedForbidVersionFallback.ShouldBeTrue();
         }
         finally
         {
@@ -434,7 +480,9 @@ public class GatewayModelCatalogRecommendationsTests
     private static WebApplication BuildHost(
         ILlmGateway gateway,
         ILLMRequestContextAccessor? contextAccessor = null,
-        IGatewayScopedKeyAuthorizer? keyAuthorizer = null)
+        IGatewayScopedKeyAuthorizer? keyAuthorizer = null,
+        IGatewayRuntimeGrantCallCounter? runtimeGrantCallCounter = null,
+        GatewayRuntimeGrantRecord? runtimeGrant = null)
     {
         var builder = WebApplication.CreateBuilder();
         builder.Logging.ClearProviders();
@@ -446,8 +494,10 @@ public class GatewayModelCatalogRecommendationsTests
         builder.Services.AddSingleton<GatewayCancellationRegistry>();
         if (keyAuthorizer is not null)
             builder.Services.AddSingleton(keyAuthorizer);
+        if (runtimeGrantCallCounter is not null)
+            builder.Services.AddSingleton(runtimeGrantCallCounter);
 
-        GatewayAuthorizedTaskFixture.Register(builder.Services);
+        GatewayAuthorizedTaskFixture.Register(builder.Services, runtimeGrant);
         var app = builder.Build();
         var pascalJson = new JsonSerializerOptions
         {
@@ -456,6 +506,27 @@ public class GatewayModelCatalogRecommendationsTests
         };
         app.MapGatewayServingEndpoints(pascalJson, TestGatewayKey, "recommendations-contract-test");
         return app;
+    }
+
+    private sealed class AllowAllRuntimeGrantCallCounter : IGatewayRuntimeGrantCallCounter
+    {
+        public Task<GatewayRuntimeGrantCallAdmission> TryReserveAsync(
+            GatewayRuntimeGrantRecord grant, GatewayRuntimeGrantCallRequest request, CancellationToken ct)
+            => Task.FromResult(new GatewayRuntimeGrantCallAdmission(true, StatusCodes.Status200OK, string.Empty, "ok"));
+
+        public Task FinalizeAsync(
+            GatewayRuntimeGrantRecord grant, string requestId, GatewayTokenUsage? usage, string outcomeCode, CancellationToken ct)
+            => Task.CompletedTask;
+
+        public Task<GatewayRuntimeGrantCallAdmission> TryReserveTaskAsync(GatewayTaskBudgetRequest request, CancellationToken ct)
+            => Task.FromResult(new GatewayRuntimeGrantCallAdmission(true, StatusCodes.Status200OK, string.Empty, "ok"));
+
+        public Task FinalizeTaskAsync(GatewayTaskBudgetRequest request, GatewayTokenUsage? usage, string outcomeCode, CancellationToken ct)
+            => Task.CompletedTask;
+
+        public Task<GatewayTaskBudgetPolicy?> ResolveTaskPolicyAsync(
+            string scopeId, string tenantId, string userId, string runId, string appCallerCode, CancellationToken ct)
+            => Task.FromResult<GatewayTaskBudgetPolicy?>(null);
     }
 
     private sealed class FixedScopedKeyAuthorizer : IGatewayScopedKeyAuthorizer
@@ -505,6 +576,7 @@ public class GatewayModelCatalogRecommendationsTests
         private readonly bool _emitFallback;
 
         public bool ObservedAllowVersionFallback { get; private set; }
+        public bool ObservedForbidVersionFallback { get; private set; }
 
         public RecordingGateway(ILLMRequestContextAccessor? accessor, bool emitFallback = false)
         {
@@ -515,6 +587,7 @@ public class GatewayModelCatalogRecommendationsTests
         public Task<GatewayResponse> SendAsync(GatewayRequest request, CancellationToken ct = default)
         {
             ObservedAllowVersionFallback = _accessor?.Current?.AllowVersionFallback == true;
+            ObservedForbidVersionFallback = _accessor?.Current?.ForbidVersionFallback == true;
             var resolution = new GatewayModelResolution
             {
                 ExpectedModel = request.ExpectedModel,

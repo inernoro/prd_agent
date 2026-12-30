@@ -611,11 +611,13 @@ public class ModelResolver : IModelResolver
                 || logical.FailureCode == GatewayRouteFailure.RouteConfigIncompatible))
                 return logical;
 
-            // 当调用方指定了旧版本/已停用/已退场模型时，仅在满足下列两条安全条件之一才触发同用途自动回退：
+            // 当调用方指定了旧版本/已停用/已退场模型时，仅在未受运行时许可锁定（ForbidVersionFallback != true）
+            // 且满足下列两条安全条件之一才触发同用途自动回退：
             //   1) 该同用途逻辑模型配置了显式同用途继任目标 FallbackTargetPublicId（且原模型本身对调用方合法）；
             //   2) 调用方通过 X-Gateway-Model-Fallback: auto 显式授权同用途安全回退。
             // 严格禁止跨 ModelType 替换；未授权且无继任目标的严格指定模型仍保持 fail-closed。
-            if (!string.IsNullOrWhiteSpace(expectedModel))
+            if (!string.IsNullOrWhiteSpace(expectedModel)
+                && _requestContext?.Current?.ForbidVersionFallback != true)
             {
                 var versionFallback = await TryResolveVersionFallbackLogicalModelAsync(
                     appCallerCode,
@@ -1315,7 +1317,9 @@ public class ModelResolver : IModelResolver
         IReadOnlyCollection<ModelGroup>? allowedGroups = null,
         bool readOnlyMetadata = false)
     {
-        if (_gatewayDb is null || string.IsNullOrWhiteSpace(expectedModel))
+        if (_gatewayDb is null
+            || string.IsNullOrWhiteSpace(expectedModel)
+            || _requestContext?.Current?.ForbidVersionFallback == true)
             return null;
 
         var key = expectedModel.Trim();
@@ -1361,7 +1365,9 @@ public class ModelResolver : IModelResolver
         CancellationToken ct,
         bool readOnlyMetadata = false)
     {
-        if (_gatewayDb is null || string.IsNullOrWhiteSpace(expectedModel))
+        if (_gatewayDb is null
+            || string.IsNullOrWhiteSpace(expectedModel)
+            || _requestContext?.Current?.ForbidVersionFallback == true)
             return null;
 
         var key = expectedModel.Trim();
