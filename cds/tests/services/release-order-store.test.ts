@@ -97,6 +97,14 @@ describe('发布单存储', () => {
     expect(written).toEqual(['ord_1:新']);
   });
 
+  it('关闭时先写完手头的改动，之后拒绝再写', async () => {
+    const store = openLocalReleaseOrderStore(file, () => T0);
+    store.save(order(1));
+    await store.close();
+    expect(() => store.save(order(2))).toThrow('已关闭');
+    expect(openLocalReleaseOrderStore(file, () => T0).list().map(row => row.id)).toEqual(['ord_1']);
+  });
+
   it('文件坏了要报错，不当成没有发布单', () => {
     fs.writeFileSync(file, '{"orders": [');
     expect(() => openLocalReleaseOrderStore(file)).toThrow();

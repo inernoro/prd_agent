@@ -2896,7 +2896,7 @@ export function createServer(deps: ServerDeps): express.Express {
   deps.stateService.attachReleaseOrders(projectId => releaseOrderStore.list(projectId));
   const releaseOrders = new ReleaseOrderService(deps.stateService, releaseOrderStore, releaseService, releaseGovernance, deps.config);
   releaseOrders.start();
-  deps.registerResourceShutdown?.(async () => { releaseOrders.stop(); await releaseOrderStore.close(); });
+  deps.registerResourceShutdown?.(async () => { await releaseOrders.stop(); await releaseOrderStore.close(); });
   const releaseLogArchive = new ReleaseLogArchive(path.join(deps.config.repoRoot, '.cds', 'release-archive'), runId => {
     const id = releaseOrderStore.orderIdOfRun(runId);
     const order = id ? releaseOrderStore.get(id) : undefined;

@@ -52,6 +52,7 @@ export class ReleaseOrderStore {
   private pending: Changes = { orders: new Map(), environments: new Map() };
   private writing: Promise<void> | undefined;
   private retry: ReturnType<typeof setTimeout> | undefined;
+  private closed = false;
 
   constructor(private readonly backend: ReleaseOrderBackend, loaded: Snapshot = { orders: [], environments: [] }, private readonly now: () => number = Date.now) {
     for (const order of loaded.orders) {
@@ -76,6 +77,7 @@ export class ReleaseOrderStore {
   }
 
   save(order: ReleaseOrder): void {
+    this.assertOpen();
     const row = structuredClone(order);
     if (BSON.calculateObjectSize({ _id: row.id, order: row }, { ignoreUndefined: true }) > MAX_RELEASE_ORDER_BYTES) throw new ReleaseOrderCapacityError('发布单内容太多，没有保存这次改动');
     this.orders.set(row.id, row);
@@ -93,6 +95,7 @@ export class ReleaseOrderStore {
 
   environment(targetId: string): ReleaseEnvironmentNote | undefined { return structuredClone(this.environments.get(targetId)); }
   patchEnvironment(target: { id: string; projectId: string }, patch: Omit<Partial<ReleaseEnvironmentNote>, 'targetId' | 'projectId'>): void {
+    this.assertOpen();
     const row: ReleaseEnvironmentNote = { ...this.environments.get(target.id), ...structuredClone(patch), targetId: target.id, projectId: target.projectId };
     if (BSON.calculateObjectSize({ ...row, _id: row.targetId }, { ignoreUndefined: true }) > MAX_RELEASE_ENV_BYTES) throw new ReleaseOrderCapacityError('环境显示信息过长，没有保存');
     this.environments.set(target.id, row);
@@ -106,9 +109,13 @@ export class ReleaseOrderStore {
   }
 
   async close(): Promise<void> {
+    if (this.closed) return;
+    this.closed = true;
     if (this.retry) clearTimeout(this.retry);
     try { await this.flush(); } finally { await this.backend.close(); }
   }
+
+  private assertOpen(): void { if (this.closed) throw new Error('发布单存储已关闭，没有保存'); }
 
   /** 只淘汰已经结束的旧单；执行记录本身按 release-retention 单独保留。 */
   private prune(projectId: string): void {
@@ -123,7 +130,7 @@ export class ReleaseOrderStore {
   }
 
   private schedule(): void {
-    if (this.writing || this.retry) return;
+    if (this.writing || this.retry || this.closed) return;
     this.writing = this.pump();
     // 没有人在等这一次写：告警并稍后重试，改动仍留在待写里。
     this.writing.catch(error => {

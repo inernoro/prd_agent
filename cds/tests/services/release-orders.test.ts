@@ -63,7 +63,7 @@ describe('发布单', () => {
       ssh: { host: '127.0.0.1', port: 22, user: 'u', privateKeyRef: 'k', appPath: `/srv/${id}`, deployCommand: '', healthcheckUrl: `https://${id}.example.test/healthz` } });
     releases = stub(); governance = { request: vi.fn() }; orders = build();
   });
-  afterEach(async () => { orders.stop(); setReleaseHealthSource(null); await flushAllJsonStateStores(); fs.rmSync(root, { recursive: true, force: true }); });
+  afterEach(async () => { await orders.stop(); await store.close(); setReleaseHealthSource(null); await flushAllJsonStateStores(); fs.rmSync(root, { recursive: true, force: true }); });
 
   it('第一波全部成功并观察够时间，才发第二波；第二波并行', async () => {
     const order = await create(); await settle(order);
@@ -170,6 +170,18 @@ describe('发布单', () => {
     const second = await create({ waves: [['prod'], ['cust']], observeMin: 0, trigger: 'retry' }); await settle(second);
     orders = build(); finish('prod'); await orders.advance(second.id);
     expect(states(second)).toEqual(['success', 'running']);
+  });
+
+  it('停机时还没开始的退回排队，重启后接着发；停机后不再推进', async () => {
+    const order = await create({ waves: [['dev'], ['prod']], observeMin: 0 });
+    await orders.stop();
+    expect(states(order)).toEqual(['queued', 'queued']);
+    expect(state.getReleaseRuns({ targetId: 'dev' })).toEqual([]);
+    await orders.advance(order.id);
+    expect(states(order)).toEqual(['queued', 'queued']);
+    orders = build(); await settle(order);
+    expect(states(order)).toEqual(['running', 'queued']);
+    expect(state.getReleaseRuns({ targetId: 'dev' })).toHaveLength(1);
   });
 
   it('版本：没有运行证据的提交不能发，成功发过的旧版走固定来源', async () => {

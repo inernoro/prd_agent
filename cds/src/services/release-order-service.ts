@@ -60,7 +60,8 @@ type GovernancePort = Pick<ReleaseGovernanceService, 'request'>;
 export class ReleaseOrderService {
   private timer: ReturnType<typeof setInterval> | undefined;
   /** 每张单同一时刻只有一次推进，避免一个环境被派发两次。 */
-  private readonly advancing = new Set<string>();
+  private readonly advancing = new Map<string, Promise<void>>();
+  private stopped = false;
   private readonly submitting = new Map<string, Promise<void>>();
 
   constructor(private readonly state: StateService, readonly store: ReleaseOrderStore, private readonly releases: ReleasePort,
@@ -75,7 +76,13 @@ export class ReleaseOrderService {
     this.timer = setInterval(() => { void this.tick(); }, TICK_MS);
     this.timer.unref?.();
   }
-  stop(): void { if (this.timer) clearInterval(this.timer); this.timer = undefined; }
+  /** 停止推进，并等手头这一步收尾：之后才能关存储，否则最后一次改动没地方落。 */
+  async stop(): Promise<void> {
+    this.stopped = true;
+    if (this.timer) clearInterval(this.timer);
+    this.timer = undefined;
+    await Promise.allSettled([...this.advancing.values(), ...this.submitting.values()]);
+  }
 
   async tick(): Promise<void> {
     await Promise.all(this.store.list().filter(order => !isReleaseOrderEnded(order)).map(order => this.advance(order.id)));
@@ -278,11 +285,10 @@ export class ReleaseOrderService {
   }
 
   async advance(id: string): Promise<void> {
-    if (this.advancing.has(id)) return;
-    this.advancing.add(id);
-    try { await this.step(id); }
-    catch (error) { console.error(`[release-order] ${id} 推进失败: ${text(error)}`); }
-    finally { this.advancing.delete(id); }
+    if (this.stopped || this.advancing.has(id)) return;
+    const step = this.step(id).catch(error => { console.error(`[release-order] ${id} 推进失败: ${text(error)}`); }).finally(() => { this.advancing.delete(id); });
+    this.advancing.set(id, step);
+    await step;
   }
 
   private async step(id: string): Promise<void> {
@@ -388,6 +394,7 @@ export class ReleaseOrderService {
     const assertDispatchAllowed = () => {
       const drain = selfUpdateDrainBlockReason(this.now());
       if (drain) throw new Error(drain);
+      if (this.stopped) throw new Error('CDS 正在停止，还没有开始');
       if (this.get(id).cancelledAt) throw new Error('发布单已停下，没有开始');
     };
     try {
@@ -409,6 +416,11 @@ export class ReleaseOrderService {
       // 执行一入库就记下了是哪一次；没记下就是根本没开始。
       const run = this.state.getReleaseRun(this.item(this.get(id), targetId).runId || '');
       if (run && !isReleaseRunTerminal(run.status)) { this.update(id, draft => { this.item(draft, targetId).state = 'running'; }); return; }
+      if (!run && this.stopped && !this.get(id).cancelledAt) {
+        // 停机时还没真正开始：退回排队，重启后接着发，不算失败。
+        this.update(id, draft => { const row = this.item(draft, targetId); row.state = 'queued'; row.startedAt = undefined; });
+        return;
+      }
       this.settle(id, targetId, this.get(id).cancelledAt ? 'cancelled' : 'failed', run?.errorMessage || text(error));
     }
   }
