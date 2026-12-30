@@ -1984,6 +1984,77 @@ describe('human project grants through the production server', () => {
       .toEqual([expect.objectContaining({ id: issued.body.keyId, ...permissions })]);
   });
 
+  it('limits collaborative project credentials to MongoDB proposals and their own MongoDB receipts', async () => {
+    const api = '/api/cds-system/operator';
+    const issue = async (permissions: object) => {
+      const r = await call('POST', '/api/projects/project-a/agent-keys', owner, permissions);
+      expect(r.status).toBe(201);
+      return r.body.plaintext as string;
+    };
+    const legacy = seedLegacyProjectKey().plaintext;
+    const rw = await issue({ projectAccess: 'rw' });
+    const admin = await issue({ projectAccess: 'admin' });
+    const design = await issue({ designAccess: 'read' });
+    const plan = await issue({ planningAccess: 'read' });
+    // A previously permitted, unrelated receipt must not become visible in collaboration mode.
+    const earlier = await credentialCall('POST', api + '/request', legacy, { opId: 'host.stats', args: {} });
+    expect(earlier.status).toBe(202);
+    state.updateProject('project-a', { agentKeyCollaboration: true });
+    state.addInfraService({
+      id: 'mongo', projectId: 'project-a', name: 'Mongo', dockerImage: 'mongo:8', containerPort: 27017, hostPort: 27017,
+      containerName: 'fixture-mongo', status: 'running', dbName: 'app', volumes: [], createdAt: new Date().toISOString(),
+      env: { MONGO_INITDB_ROOT_USERNAME: 'app', MONGO_INITDB_ROOT_PASSWORD: 'fixture', MONGO_INITDB_DATABASE: 'app' },
+    });
+    shell.addResponsePattern(/docker inspect --format '\{"id":/, () => ({
+      stdout: JSON.stringify({ id: 'a'.repeat(64), running: true }), stderr: '', exitCode: 0,
+    }));
+    shell.addResponsePattern(/updateMany/, () => ({
+      stdout: '{"acknowledged":true,"matchedCount":1,"modifiedCount":1}\n', stderr: '', exitCode: 0,
+    }));
+    const args = {
+      projectId: 'project-a', branchId: 'branch-project-a', resourceId: 'infra:mongo',
+      write: { database: 'app', action: 'updateMany', collection: 'items', filter: { _id: 'a' }, update: { $unset: { sample: '' } } },
+    };
+    const submit = (key: string, opId = 'database.mongo', params: object = args) =>
+      credentialCall('POST', api + '/request', key, { opId, args: params });
+    for (const key of [legacy, rw, admin]) {
+      const catalog = await credentialCall('GET', api + '/capabilities', key);
+      expect(catalog.status).toBe(200);
+      expect(catalog.body.ops).toMatchObject([{ id: 'database.mongo', requestable: true, requiresProjectKey: true }]);
+      expect((await submit(key, 'host.stats', {})).status).toBe(403);
+      expect((await submit(key, 'shell.run', { command: 'echo fixture' })).status).toBe(403);
+      expect((await submit(key, 'database.sql', { ...args, sql: 'SELECT 1' })).status).toBe(403);
+      expect((await credentialCall('GET', api + '/requests', key)).status).toBe(403);
+      expect((await credentialCall('POST', api + '/run', key, {})).status).toBe(403);
+    }
+    for (const key of [design, plan]) {
+      expect((await credentialCall('GET', api + '/capabilities', key)).status).toBe(403);
+      expect((await submit(key)).status).toBe(403);
+    }
+    expect((await submit(rw, 'database.mongo', { ...args, projectId: 'project-b' })).status).toBe(403);
+    expect((await submit(rw, 'database.mongo', { ...args, branchId: 'branch-project-b' })).status).toBe(400);
+    expect((await submit(rw, 'database.mongo', { ...args, write: 'invalid' })).status).toBe(400);
+    expect((await credentialCall('GET', api + '/requests/' + earlier.body.request.id, legacy)).status).toBe(404);
+    const proposal = await submit(legacy);
+    expect(proposal.status).toBe(202);
+    const id = proposal.body.request.id;
+    const detail = api + '/requests/' + id;
+    expect((await credentialCall('GET', detail, legacy)).body.receipt).toMatchObject({ id, status: 'pending' });
+    expect((await credentialCall('GET', api + '/mine', legacy)).body.receipts).toMatchObject([{ id }]);
+    expect((await credentialCall('GET', api + '/mine', rw)).body.receipts).toEqual([]);
+    expect((await credentialCall('GET', detail, rw)).status).toBe(404);
+    for (const action of ['approve', 'reject']) {
+      expect((await credentialCall('POST', detail + '/' + action, legacy, { scope: 'once' })).status).toBe(403);
+    }
+    const writes = () => shell.commands.filter(line => line.includes('updateMany'));
+    expect(writes()).toHaveLength(0);
+    expect((await call('POST', detail + '/approve', owner, { scope: 'once' })).status).toBe(200);
+    await vi.waitFor(async () => {
+      expect((await credentialCall('GET', detail, legacy)).body.receipt).toMatchObject({ id, status: 'completed' });
+    });
+    expect(writes()).toHaveLength(1);
+  });
+
   it('uses one project grant for existing keys on the project navigation when collaboration is enabled', async () => {
     const project = '/api/projects/project-a';
     const other = '/api/projects/project-b';

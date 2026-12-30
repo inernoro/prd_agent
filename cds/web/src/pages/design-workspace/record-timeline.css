@@ -133,7 +133,7 @@
 .rt time, .rt-row small, .rt-run small { font-family: 'JetBrains Mono Variable', monospace; }
 .rt .rt-photo img { width: 100%; max-height: 45dvh; object-fit: contain; }
 .rt .rt-body > img { max-width: 100%; margin: auto; }
-.rt .rt-body select { width: 100%; background: var(--paper); border: 1px solid var(--line); padding: 8px; }
+.rt .rt-body select { width: 100%; background: var(--paper); border: 1px solid var(--line); border-radius: .4rem; padding: 8px; }
 .rt .rt-body .rt-text { max-height: none; }
 .rt aside button { overflow-wrap: anywhere; }
 .rt aside button i { flex: none; }
