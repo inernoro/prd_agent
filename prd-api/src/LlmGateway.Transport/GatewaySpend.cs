@@ -411,10 +411,10 @@ public static class GatewaySpend
     {
         { "durationMs", Choose(new BsonArray
         {
+            Case(BsonDocument.Parse("""{ "$ne": ["$$streamDur", null] }"""),
+                BsonDocument.Parse("""{ "$toDecimal": { "$arrayElemAt": ["$$streamDur.captures", 0] } }""")),
             Case(BsonDocument.Parse("""{ "$and": [{ "$not": ["$$isStream"] }, { "$ne": ["$$fileDur", null] }] }"""),
                 BsonDocument.Parse("""{ "$toDecimal": { "$arrayElemAt": ["$$fileDur.captures", 0] } }""")),
-            Case(BsonDocument.Parse("""{ "$and": ["$$isStream", { "$ne": ["$$streamDur", null] }] }"""),
-                BsonDocument.Parse("""{ "$toDecimal": { "$arrayElemAt": ["$$streamDur.captures", 0] } }""")),
             Case(BsonDocument.Parse("""{ "$and": ["$$isStream", { "$ne": ["$$pcmBytes", null] }, { "$ne": ["$$sampleRate", null] }, { "$ne": ["$$channels", null] }, { "$ne": ["$$bits", null] }] }"""),
                 BsonDocument.Parse("""
                     { "$divide": [
@@ -453,15 +453,18 @@ public static class GatewaySpend
                     "regex": "$$vrate.hostRegex", "options": "i" } }
                 """) },
             { "isClaude", BsonDocument.Parse("""
-                { "$or": [
-                    { "$in": [{ "$toLower": { "$trim": { "input": { "$convert": { "input": "$Protocol", "to": "string", "onError": "", "onNull": "" } } } } },
-                        ["claude", "anthropic", "claude-compatible"]] },
-                    { "$and": [
-                        { "$eq": ["$$vrate.vendor", "Anthropic"] },
-                        { "$regexMatch": { "input": { "$convert": { "input": "$ApiBase", "to": "string", "onError": "", "onNull": "" } },
-                            "regex": "$$vrate.hostRegex", "options": "i" } }
+                { "$let": {
+                    "vars": { "proto": { "$toLower": { "$trim": { "input": { "$convert": { "input": "$Protocol", "to": "string", "onError": "", "onNull": "" } } } } } },
+                    "in": { "$or": [
+                        { "$in": ["$$proto", ["claude", "anthropic", "claude-compatible"]] },
+                        { "$and": [
+                            { "$eq": ["$$proto", ""] },
+                            { "$eq": ["$$vrate.vendor", "Anthropic"] },
+                            { "$regexMatch": { "input": { "$convert": { "input": "$ApiBase", "to": "string", "onError": "", "onNull": "" } },
+                                "regex": "$$vrate.hostRegex", "options": "i" } }
+                        ] }
                     ] }
-                ] }
+                } }
                 """) },
             { "inRate", BsonDocument.Parse("""
                 { "$cond": [

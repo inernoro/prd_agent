@@ -282,5 +282,8 @@ public sealed class GatewaySpendTests
         // VendorReferencePrice 必须检查 $ServiceTier（至少出现 2 次：ReferencePrice + VendorReferencePrice）
         var tierCount = System.Text.RegularExpressions.Regex.Matches(json, @"\$ServiceTier").Count;
         Assert.True(tierCount >= 2, $"Expected >=2 $ServiceTier checks, found {tierCount}");
+        // Anthropic 主机回退只能在 Protocol 为空时触发，不得覆盖显式 openai 协议
+        Assert.Contains("\"proto\"", json);
+        Assert.Contains("""{ "$eq" : ["$$proto", ""] }""", json);
     }
 }
