@@ -10,12 +10,11 @@ import { preparePrebuiltImageClaim } from './prebuilt-image-claim.js';
 import { runningCommitSha } from './running-version.js';
 
 const repository = 'inernoro/prd_agent';
-export const mapVersionUrl = 'https://map.ebcone.net/api/version';
 const shaPattern = /^[a-f0-9]{40}$/;
 type Action = Extract<ScheduledJobTarget, { type: 'release' }>;
 export interface MapMainEvidence {
   git: Pick<ReleaseGovernanceGit, 'mainAdvance' | 'includes'>;
-  version: (projectId: string, sha: string) => Promise<boolean>;
+  version: (projectId: string, sha: string, endpoint: string) => Promise<boolean>;
   workflow: (branch: BranchEntry, sha: string, workflow: string) => Promise<ProjectReleaseCIResult>;
   deployPreview: (branchId: string, sha: string) => Promise<void>;
 }
@@ -23,9 +22,21 @@ type Result = { skip: string } | {
   branch: BranchEntry; sha: string; summary: string; assertDispatchAllowed: () => void;
 };
 
-export function needsMapMainCheck(target: ReleaseTarget) {
-  return target.ssh?.healthcheckUrl === mapVersionUrl || (target.environment === 'production'
-    && (target.projectId === 'prd-agent' || target.projectIdentity?.repository === repository));
+export function needsMapMainCheck(target: ReleaseTarget, projectRepository?: string) {
+  // 存量目标缺省视为生产，与 StateService 保持一致。身份或环境不全也必须进核对，不能退回普通定时发布。
+  return (target.environment || 'production') === 'production'
+    && (target.projectId === 'prd-agent' || target.projectIdentity?.repository === repository || projectRepository === repository);
+}
+
+/** 只读已登记的正式目标，不能用 CDS 通用连接的地址替代正式站。 */
+function versionEndpoint(target: ReleaseTarget): string | undefined {
+  if (target.type !== 'ssh' || !target.ssh?.healthcheckUrl) return;
+  try {
+    const url = new URL(target.ssh.healthcheckUrl);
+    if (url.protocol !== 'https:' || url.username || url.password || url.port
+      || url.href !== url.origin + '/api/version') return;
+    return url.href;
+  } catch { return; }
 }
 
 function previewBusy(state: StateService, branch: BranchEntry) {
@@ -50,8 +61,9 @@ export async function pendingMapRelease(
   const project = state.getProject(projectId);
   const branch = state.findBranchByProjectAndName(projectId, 'main');
   const baseline = state.getReleaseRuns({ targetId })[0];
+  const endpoint = versionEndpoint(target);
   if (target.environment !== 'production' || !target.isCanonical || !target.isEnabled || target.lifecycle === 'archived'
-    || target.projectIdentity?.repository !== repository || target.ssh?.healthcheckUrl !== mapVersionUrl
+    || target.projectIdentity?.repository !== repository || !endpoint
     || project?.gitDefaultBranch !== 'main' || project.githubRepoFullName !== repository
     || !project.githubInstallationId || !(project.githubEventPolicy?.push ?? project.githubAutoDeploy ?? true)
     || !branch || branch.archive || branch.projectId !== projectId || branch.branch !== 'main'
@@ -86,6 +98,7 @@ export async function pendingMapRelease(
       || !!rule.rollbackOnFailure !== !!action.rollbackOnFailure)) return;
     const destination = state.getReleaseTarget(targetId);
     if (!destination?.isEnabled || destination.lifecycle === 'archived' || !destination.isCanonical
+      || destination.environment !== 'production' || versionEndpoint(destination) !== endpoint
       || destination.projectId !== projectId || destination.projectIdentity?.repository !== repository
       || !current || current.projectId !== projectId || current.branch !== 'main' || current.archive
       || current.status !== initialStatus || current.ciImageStatus !== initialImageStatus || previewBusy(state, current)
@@ -127,7 +140,7 @@ export async function pendingMapRelease(
     .map(file => evidence.workflow(branch, sha, file)));
   const summary = [title, ...checks.map(check => check.message)].join('\n');
   if (checks.some(check => !check.ok)) return { skip: summary + '\n等待同一主线提交的检查全部通过。' };
-  if (!await evidence.version(projectId, baseline.commitSha)) return { skip: title + '，正式站实际版本与回执未能核对。' };
+  if (!live() || !await evidence.version(projectId, baseline.commitSha, endpoint)) return { skip: title + '，正式站实际版本与回执未能核对。' };
   // CI 和版本探测期间可能又有合并。重新读取远端，不能把旧回执借给最新提交。
   if ((await evidence.git.mainAdvance(projectId, baseline.commitSha)).sha !== sha || !live() || busy()) {
     return { skip: title + '，核对期间主线、规则或环境已变化，下次重新判断。' };

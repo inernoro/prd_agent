@@ -930,7 +930,7 @@ export class ScheduledJobService {
 
     // 复用已绑定的间隔任务，不增加可扩展的全局存储项。普通推送、环境提升和其他项目不受影响。
     const isMain = (context.interval || context.mode === 'check') && target.source.kind === 'branch'
-      && needsMapMainCheck(releaseTarget);
+      && needsMapMainCheck(releaseTarget, this.deps.stateService.getProject(releaseTarget.projectId)?.githubRepoFullName);
     if (isMain && !this.deps.mapMain) return fail('主线核对服务未接入，禁止发布。');
     const checked = isMain && this.deps.mapMain
       ? await pendingMapRelease(this.deps.stateService, this.deps.mapMain, releaseTarget, target,
@@ -973,7 +973,9 @@ export class ScheduledJobService {
     if (busy.busy) return skip(`${busy.reason || '发布目标正忙'}，本次按并发策略跳过。`, busy.releaseId);
 
     // e) 需要人工确认：永不自动发布，只把结论摆出来 + 叫醒人。
-    if (target.requireApproval || (checked && releaseTarget.governance?.required)) {
+    // 目标级审批只会加强本轮要求，沿用规则的预检、通知和失败处理，不改存储配置。
+    if (checked && releaseTarget.governance?.required) target = { ...target, requireApproval: true };
+    if (target.requireApproval) {
       logs.push('该规则要求人工确认，已跑完发布前检查但不会自动发布。');
       const preflight = await this.runReleasePreflight(startInput, logs);
       const job = context.jobId ? this.deps.stateService.getScheduledJob(context.jobId) : undefined;
