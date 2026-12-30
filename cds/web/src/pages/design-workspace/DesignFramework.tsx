@@ -4639,11 +4639,11 @@ function Artboard02DesignSpec({
           <div className="fw2-sec-head">
             <div className="fw2-sec-heading-stack">
               <div className="fw2-btn-row">
-                <h3 className="fw2-sec-title">移动端硬刻度与热区标尺（375 窄屏 · R-07）</h3>
-                <span className="fw2-chip" data-ok="true">Apple HIG × CDS</span>
+                <h3 className="fw2-sec-title">全仓移动端公共硬公约（M-01 ~ M-11）与三系统专属特性</h3>
+                <span className="fw2-chip" data-ok="true">公共底座 SSOT · Apple HIG</span>
               </div>
               <p className="fw2-sec-sub">
-                外观高度（32–36）与触控热区（44×44）严格分离；首屏核心区 &gt;= 60%，顶栏与工具条合计 &lt;= 112，字阶严格单调不倒挂。
+                公共措施集中收口于 <code>.design/mobile-common/</code>（外观 32–36 与 44×44 透明触区分离、首屏核心 &gt;= 60%、顶栏 &lt;= 112、单搜索、横滑页签、高危隔离 Sheet），MAP / CDS / LLMGW 只维护各自差异特性。
               </p>
             </div>
             <div className="fw2-btn-row">
@@ -4662,7 +4662,7 @@ function Artboard02DesignSpec({
                 data-testid="mobile-benchmark-board-link"
                 to={`/design?project=${encodeURIComponent(activeProjectId)}&board=${encodeURIComponent(benchmarkBoardId)}`}
               >
-                活体标杆草稿 {benchmarkBoardId}
+                活体标杆草稿 {benchmarkBoardId} · 7 纸 30 帧
                 <ArrowUpRight size={13} />
               </Link>
             </div>
@@ -4671,7 +4671,7 @@ function Artboard02DesignSpec({
           <div className="fw2-mobile-ruler-grid">
             <div className="fw2-mobile-ruler-card">
               <div className="fw2-mobile-ruler-card-head">
-                <strong>外观 vs 透明触区解剖</strong>
+                <strong>外观 vs 透明触区解剖（M-03）</strong>
                 <span className="fw2-mono dw-muted">32–36 / 44×44</span>
               </div>
               <p className="fw2-sec-sub">
@@ -4708,7 +4708,7 @@ function Artboard02DesignSpec({
 
             <div className="fw2-mobile-ruler-card fw2-mobile-baseline-card">
               <div className="fw2-mobile-ruler-card-head">
-                <strong>单调字阶与单左基线</strong>
+                <strong>单调字阶与单左基线（M-04 / M-05）</strong>
                 <span className="fw2-mono dw-muted">16 &gt; 14 &gt;= 13 &gt; 11.5</span>
               </div>
               <p className="fw2-sec-sub">
@@ -4736,17 +4736,19 @@ function Artboard02DesignSpec({
 
             <div className="fw2-mobile-ruler-card">
               <div className="fw2-mobile-ruler-card-head">
-                <strong>首屏预算与双栏三拆法</strong>
-                <span className="fw2-mono dw-muted">核心区 &gt;= 60%</span>
+                <strong>公共秩序红线与三拆法（M-01 / M-07~M-10）</strong>
+                <span className="fw2-mono dw-muted">9 项机检</span>
               </div>
               <p className="fw2-sec-sub">
-                禁止桌面侧栏直接 flex-col 硬堆正文上方；按场景选用下方三种标准移动拆法：
+                禁止桌面侧栏硬竖排、双搜索框套娃、折行页签与多橙砖；按场景选用三拆法：
               </p>
               <div className="fw2-mobile-budget-pills">
-                <span className="fw2-chip" data-ok="true">顶栏 + 工具 &lt;= 112</span>
-                <span className="fw2-chip" data-ok="true">单屏主 CTA &lt;= 1</span>
-                <span className="fw2-chip" data-ok="true">禁原生字符三角</span>
-                <span className="fw2-chip" data-ok="true">重图标 = 0</span>
+                <span className="fw2-chip" data-ok="true">顶栏 &lt;= 112</span>
+                <span className="fw2-chip" data-ok="true">唯一搜索框</span>
+                <span className="fw2-chip" data-ok="true">页签无滚横滑</span>
+                <span className="fw2-chip" data-ok="true">告警 &lt;= 36 折行</span>
+                <span className="fw2-chip" data-ok="true">单屏 CTA &lt;= 1</span>
+                <span className="fw2-chip" data-ok="true">高危隔离 Sheet</span>
               </div>
               <div className="fw2-mobile-split-list">
                 <div className="fw2-mobile-split-item">
@@ -4755,13 +4757,43 @@ function Artboard02DesignSpec({
                 </div>
                 <div className="fw2-mobile-split-item">
                   <strong>B 底部半屏抽屉 Sheet</strong>
-                  <span className="dw-muted">项目/库表切换、多维筛选与低频动作</span>
+                  <span className="dw-muted">侧栏提醒、目录切换、多维筛选与高危确认</span>
                 </div>
                 <div className="fw2-mobile-split-item">
-                  <strong>C 列表到详情分步钻取</strong>
-                  <span className="dw-muted">报告台账、审查任务、高密度数据表</span>
+                  <strong>C 1 列媒体卡 / 2 行黄金流水钻取</strong>
+                  <span className="dw-muted">设计画廊、验收报告、代码审查与遥测日志</span>
                 </div>
               </div>
+            </div>
+          </div>
+
+          <div className="fw2-mobile-ruler-grid" data-testid="fw2-mobile-system-specialties">
+            <div className="fw2-mobile-ruler-card">
+              <div className="fw2-mobile-ruler-card-head">
+                <strong>CDS 专属移动特性</strong>
+                <span className="fw2-mono dw-muted">FW-CDS-UI · R-07</span>
+              </div>
+              <p className="fw2-sec-sub">
+                三档尺度补偿 <code>.cds-touch-target</code>；<code>TopBar.mobilePrimary</code> 直达新建/预览；生产发布与强制更新物理隔离进二次确认 Sheet。
+              </p>
+            </div>
+            <div className="fw2-mobile-ruler-card">
+              <div className="fw2-mobile-ruler-card-head">
+                <strong>MAP 专属移动特性</strong>
+                <span className="fw2-mono dw-muted">FW-MAP-ADMIN · 第四节</span>
+              </div>
+              <p className="fw2-sec-sub">
+                山野白纸面与手作插画；五槽镜片底栏 <code>MobileTabBar</code> + 中央加号两步直达；嵌套卡片自动去框；AI 流式任务切页不断连。
+              </p>
+            </div>
+            <div className="fw2-mobile-ruler-card">
+              <div className="fw2-mobile-ruler-card-head">
+                <strong>LLMGW 专属移动特性</strong>
+                <span className="fw2-mono dw-muted">FW-LLMGW · G-11</span>
+              </div>
+              <p className="fw2-sec-sub">
+                窄屏侧栏切 <code>inert</code> 抽屉护焦；纯冷碳黑无阴影纯平；顶栏唯一 requestId 检索；2 行等宽遥测日志 + 贴底 <code>.a3-drawer</code> 查上游审计。
+              </p>
             </div>
           </div>
         </section>
