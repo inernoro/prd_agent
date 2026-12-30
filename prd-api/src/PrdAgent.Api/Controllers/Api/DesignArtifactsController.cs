@@ -504,6 +504,7 @@ public sealed partial class DesignArtifactsController : ControllerBase
             DeliveryRequestScope = isDelivery ? DeploymentScope.CurrentDurable : null,
             DeliveryMediaFormats = deliveryFormats,
             DeliveryInteractiveLesson = deliverySessions && deliveryTemplate?.Id == "team-tutorial",
+            DeliveryPracticeFocus = deliverySessions && deliveryTemplate?.Id == "team-tutorial",
             DestinationTeamId = destinationTeamId,
             Runtime = runtime,
             LlmRequestPolicy = requestPolicy,
@@ -894,6 +895,7 @@ public sealed partial class DesignArtifactsController : ControllerBase
             {
                 restarted.DeliverySessionContainers = OpenDesignTransportResolver.Resolve(_configuration).Transport == OpenDesignTransport.CdsSession;
                 restarted.DeliveryInteractiveLesson = restarted.DeliverySessionContainers && restarted.DeliveryTemplateId == "team-tutorial";
+                restarted.DeliveryPracticeFocus = restarted.DeliveryInteractiveLesson;
             }
         }
         catch (DesignArtifactModelUnavailableException ex)

@@ -20,6 +20,42 @@ const expected = contract.expectedCorrectionIds;
 assert(Array.isArray(ids) && ids.length === expected.length && ids.every((id, i) => typeof id === 'string' && id === expected[i]),
   '请逐条核对并落实作者裁定，再将 appliedCorrections 写为与 input.deliveryCourse.expectedCorrectionIds 严格一致的字符串数组，不要写对象');
 assert(Array.isArray(course.chapters) && course.chapters.length >= 1 && course.chapters.length <= 12, 'chapters 应有 1 至 12 章');
+function prohibited(line, at) {
+  const clause = line.slice(0, at).split(/[，,。；;！!？?\n]/).at(-1) ?? '';
+  return /禁止|不得|不能|不可|严禁|不要|不允许|不代表|不应|无需|不再|不准|避免|勿|并非|[不未没无非别]\s*$/.test(clause);
+}
+
+function preservesRelation(line, scene) {
+  const { kind, labels } = scene;
+  if (kind === 'decision') return true; // separately validated as a complete pair
+  if (kind === 'handoff' || kind === 'options') {
+    if (kind === 'handoff' && labels.length !== 2) return false;
+    return line.split(/[。！？!?\n；;]/).some(statement => {
+      let end = 0;
+      for (const label of labels) {
+        const at = statement.indexOf(label, end);
+        if (at < 0 || prohibited(statement, at)) return false;
+        if (end && kind === 'handoff' && !/(?:交给|交到|移交|递给|转给|送给|发送至|发给|传给|传递给|转交|通知|告知|交由|交付给|提交给|交至)$/.test(statement.slice(end, at).trimEnd())) return false;
+        end = at + label.length;
+      }
+      return kind !== 'options' || /选择|可选|任选|可以|或|也可|可用|可按|可读|可听|可看|可通过/.test(statement.slice(0, end));
+    });
+  }
+  let offset = 0;
+  for (const label of labels) {
+    const at = line.indexOf(label, offset);
+    if (at < 0 || prohibited(line, at)) return false;
+    if (kind === 'sequence') offset = at + label.length;
+  }
+  return true;
+}
+
+function teachesChoice(focus, p) {
+  const choice = p.choices[p.correct];
+  const at = focus.indexOf(choice);
+  return at >= 0 && !prohibited(focus, at) && /^[。.!！]/.test(p.answer.trimStart().slice(choice.length).trimStart());
+}
+
 let practice = false;
 for (const [i, chapter] of course.chapters.entries()) {
   assert(text(chapter?.title, 100) && text(chapter.narration, 1600) && list(chapter.steps, 1) && list(chapter.basis, 1),
@@ -43,12 +79,33 @@ if (!course.openQuestions.length) {
       && new Set(values.map(norm)).size === values.length;
     const questions = new Set(), covered = new Map(), values = new Set();
     const includesValue = (s, v) => new RegExp('(?<![0-9.:])' + v + '(?![0-9]|[.:][0-9])').test(s);
+    function checkScene(scene, narration, where, checkRelation) {
+      assert(['handoff', 'sequence', 'decision', 'clock', 'split', 'options', 'extract', 'complete'].includes(scene?.kind)
+        && labels(scene.labels, 3, 14) && scene.labels.every(s => narration.includes(s)),
+        where + '的 scene 需有效 kind 和 labels，逐字从本章 narration 选取 2 至 3 个不同短语，每个 1 至 14 字。');
+      if (['extract', 'complete'].includes(scene.kind))
+        assert(scene.labels.length === 2, where + '的 extract 或 complete 仅用两个标签，分别为原件与提炼结果、缺口与补充动作。');
+      if (scene.kind === 'decision') {
+        const pairs = narration.split(/(?<=[。！？!?\n；;])/);
+        assert(scene.labels.length === 2 && pairs.some(s => {
+          const parts = s.replace(/[。！!\n；;]$/, '').split(/[，,]/);
+          return !/[？?]$/.test(s) && parts.length === 2 && parts.every((part, i) => part.trim() === scene.labels[i]);
+        }), where + '的 decision 必须逐字取自完整陈述句“完整条件，完整行动。”，逗号前后各一项，不可截去否定、前提或例外。');
+      }
+      if (checkRelation)
+        assert(preservesRelation(narration, scene),
+          where + '的图解不能反转交接方向或把禁止动作画成可执行操作。交接用主动句“A 把材料交给 B”，并列标签取自同一个明确可选的句子，各动作按讲稿先后写。');
+      const v = scene.value;
+      if (scene.kind === 'split' || scene.kind === 'clock') {
+        assert(typeof v === 'string' && (scene.kind === 'clock'
+          ? /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(v) : /^[1-9]\d{0,2}$/.test(v) && +v >= 2 && +v <= 400)
+          && includesValue(narration, v),
+          where + '的 scene.value 必须是讲稿中实际出现的完整数值字符串，clock 用 HH:mm，split 用 2 至 400 的整数。');
+        values.add(v);
+      } else assert(!('value' in scene), where + '的分镜无需 value，请删去该字段。');
+    }
     for (const [i, ch] of course.chapters.entries()) {
       const where = '第 ' + (i + 1) + ' 章';
-      const scene = ch.scene;
-      assert(['handoff', 'sequence', 'decision', 'clock', 'split'].includes(scene?.kind)
-        && labels(scene.labels, 3, 14) && scene.labels.every(s => ch.narration.includes(s)),
-        where + '的 scene 需有效 kind 和 labels，逐字从本章 narration 选取 2 至 3 个不同短语，每个 1 至 14 字。');
       const sentences = ch.narration.split(/[。！？!?\n]/).map(norm).filter(s => s.length >= 8);
       assert(ch.narration.length <= 120 && new Set(sentences).size === sentences.length,
         where + '的讲稿最多 120 字，勿重复整句。只讲本章必要的条件、动作和例外，完整条文写进步骤和依据。');
@@ -62,26 +119,38 @@ if (!course.openQuestions.length) {
         if (j > 0 && sentences[j - 1].length + sentence.length >= 24)
           checkPassage(sentences[j - 1] + '\n' + sentence);
       }
-      if (scene.kind === 'decision') {
-        const a = ch.narration.indexOf(scene.labels[0]);
-        const b = ch.narration.indexOf(scene.labels[1], a + scene.labels[0].length);
-        assert(scene.labels.length === 2 && [a, b].every(i => i >= 0 && (i === 0 || !/[不未无非禁勿没别]/.test(ch.narration[i - 1]))),
-          where + '的 decision 只画一条规则。请按讲稿顺序使用两个短语，依次为完整的触发条件和对应的行动，不能省略否定词。');
-      }
-      const v = scene.value;
-      if (scene.kind === 'split' || scene.kind === 'clock') {
-        assert(typeof v === 'string' && (scene.kind === 'clock'
-          ? /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(v) : /^[1-9]\d{0,2}$/.test(v) && +v >= 2 && +v <= 400)
-          && includesValue(ch.narration, v),
-          where + '的 scene.value 必须是讲稿中实际出现的完整数值字符串，clock 用 HH:mm，split 用 2 至 400 的整数。');
-        values.add(v);
-      } else assert(!('value' in scene), where + '的分镜无需 value，请删去该字段。');
+      if ('shots' in ch) {
+        const lines = ch.narration.split(/(?<=[。！？!?\n])/).filter(s => s.trim().length);
+        assert(Array.isArray(ch.shots) && ch.shots.length <= 5, where + '的 shots 应为至多五项的数组。');
+        checkScene(ch.scene, lines[0], where + '第一句', true);
+        let last = 1;
+        for (const shot of ch.shots) {
+          assert(Number.isInteger(shot?.sentence) && shot.sentence > last && shot.sentence <= lines.length,
+            where + '的 shots 从第二句起按句子先后填写 sentence，不可重复或越界。');
+          last = shot.sentence;
+          checkScene(shot, lines[last - 1], where + '第 ' + last + ' 句', true);
+        }
+      } else checkScene(ch.scene, ch.narration, where, contract.requirePracticeFocus);
       const p = ch.practice;
       if (p == null) continue;
       assert(text(p.question, 300) && text(p.answer, 800) && labels(p.choices, 4, 48)
         && Number.isInteger(p.correct) && p.correct >= 0 && p.correct < p.choices.length
         && p.answer.trimStart().startsWith(p.choices[p.correct]),
         where + '请核对 practice。给出题目和 2 至 4 个不同选项 choices（各不超过 48 字），correct 是从 0 开始的下标，answer 以对应正确选项的原文起头，再讲原因。没有题请省略 practice。');
+      if (contract.requirePracticeFocus || 'focus' in p) {
+        const at = typeof p.focus === 'string' ? ch.narration.indexOf(p.focus) : -1;
+        const hint = at < 0 ? '' : p.focus;
+        const end = /[。！!]$/;
+        const before = ch.narration.slice(0, at).trimEnd();
+        const count = (hint.match(/[。！!]/g) || []).length + (end.test(hint) ? 0 : 1);
+        assert(text(hint, 76) && hint === hint.trim() && /[\p{L}\p{Nd}]/u.test(hint)
+          && !/[？?\p{Cc}]/u.test(hint) && count <= 2
+          && (!before || /[。！？!?]$/.test(before)) && (end.test(hint) || !ch.narration.slice(at + hint.length).trim()),
+          where + '的 practice.focus 要从本章 narration 逐字引用决定本题行动的一至两句完整陈述句，含句末标点，共不超过 76 字。');
+      }
+      if (contract.requirePracticeFocus)
+        assert(teachesChoice(p.focus, p),
+          where + '的正确选项必须逐字取自 practice.focus 的可执行动作，不能把禁令中的动作判为正确。选项不含句尾标点。answer 第一句写正确选项原文加句号，再解释前提和例外。');
       const q = norm(p.question);
       const spoken = norm(ch.narration), explanation = norm(p.answer);
       assert(!questions.has(q) && !spoken.includes(q) && !/参考答案|正确答案|正确选项|本题(答案|选)|答案是/.test(spoken)

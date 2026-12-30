@@ -18,69 +18,127 @@ internal sealed class DeliveryMotion(FontFamily family)
         Blue = Color.ParseHex("30568B"), Sky = Color.ParseHex("DEEBF9");
     private static readonly PngEncoder Encoder = new() { CompressionLevel = PngCompressionLevel.BestSpeed, FilterMethod = PngFilterMethod.None };
 
-    // Retain exact audio boundaries. Key frames are sparse when only the subtitle changes.
+    // The TTS service returns durations per voice file. Anchor to those boundaries,
+    // interpolating only within one segment. A voice cut is not a new sentence.
+    internal sealed record Beat(double At, int Offset, string Text, bool Focus, DeliveryScene? Scene)
+    {
+        internal bool Diagram => Scene != null;
+    }
+    internal static Beat[] Storyboard(InformationDeliveryChapter ch, IReadOnlyList<(string Text, double Duration)> spans)
+    {
+        var speech = ch.Narration;
+        var scene = ch.Scene!;
+        var focus = ch.Focus == null ? -1 : speech.IndexOf(ch.Focus, StringComparison.Ordinal);
+        var anchor = scene.Value is { } value ? speech.IndexOf(value, StringComparison.Ordinal)
+            : DeliveryLesson.LabelStart(speech, scene.Kind, scene.Labels);
+        var shots = new List<Beat>();
+        double TimeAt(int at)
+        {
+            double start = 0;
+            foreach (var (line, duration) in spans)
+            {
+                if (at < line.Length) return start + duration * at / line.Length;
+                start += duration;
+                at -= line.Length;
+            }
+            return start;
+        }
+        foreach (var (offset, part) in DeliveryLesson.Sentences(speech))
+        {
+            var index = shots.Count;
+            var end = offset + part.Length;
+            var picture = anchor >= offset && anchor < end ? scene : ch.Shots?.GetValueOrDefault(index);
+            var highlighted = focus >= 0 && focus < end && offset < focus + ch.Focus!.Length;
+            shots.Add(new(TimeAt(offset), offset, part, highlighted, picture));
+        }
+        return shots.ToArray();
+    }
+
     public void Draw(string folder, List<string> list, InformationDeliveryChapter ch, int chapter, int count,
         IReadOnlyList<(string Text, double Duration)> spans, CancellationToken ct)
     {
-        var scene = ch.Scene!;
         var total = spans.Sum(p => p.Duration);
+        var shots = Storyboard(ch, spans);
         var captions = new List<(double At, string Text)>();
-        double start = 0;
-        foreach (var (line, duration) in spans)
+        var moments = new SortedSet<double>();
+        var lengths = new double[shots.Length];
+        for (var i = 0; i < shots.Length; i++)
         {
-            var parts = Captions(line);
-            foreach (var (offset, text) in parts) captions.Add((start + duration * offset / line.Length, text));
-            start += duration;
+            var shot = shots[i];
+            var duration = (i + 1 == shots.Length ? total : shots[i + 1].At) - shot.At;
+            // Keep whole sentences in view, including conditions crossing a TTS split.
+            foreach (var (offset, text) in Captions(shot.Text))
+            {
+                var at = shot.At + duration * offset / shot.Text.Length;
+                captions.Add((at, text));
+                moments.Add(at);
+            }
+            var motion = lengths[i] = Math.Min(duration * .82, shot.Diagram ? 4 : 1.3);
+            // Limit generated frames even for a long list of very short sentences.
+            var steps = Math.Min(Math.Clamp(112 / shots.Length, 1, 48), (int)Math.Ceiling(motion * 12));
+            for (var f = 1; f <= steps; f++) moments.Add(shot.At + motion * f / steps);
         }
-        // Move at video frame rate, then hold each new state. Subtitle pages share the corresponding TTS segment.
-        var moments = new SortedSet<double>(captions.Select(c => c.At));
-        var motion = Math.Min(total * .8, 5);
-        for (var i = 0; i / 12d < motion; i++) moments.Add(i / 12d);
         moments.Add(total);
         var times = moments.ToArray();
         using var slide = new Image<Rgba32>(960, 960, Paper);
         slide.Mutate(g =>
         {
             Text(g, $"第 {chapter + 1} 章   /   共 {count} 章", 49, 59, 26, Green, 435, false);
-            Text(g, scene.Kind switch
-            {
-                "clock" => "时间判断", "split" => "拆分示意", "decision" => "条件判断",
-                "handoff" => "角色交接", _ => "操作顺序",
-            }, 814, 59, 28, Muted, 190);
             g.Fill(Track, new RectangleF(48, 99, 864, 6));
             g.Fill(Green, new RectangleF(48, 99, 864f * (chapter + 1) / count, 6));
             Text(g, ch.Title, 480, 171, 55, Ink, 856);
             Pill(g, 36, 729, 888, 200, 26, Ink);
         });
-        var ci = 0;
+        int ci = 0, si = 0;
         for (var i = 0; i < times.Length - 1; i++)
         {
             ct.ThrowIfCancellationRequested();
             while (ci + 1 < captions.Count && captions[ci + 1].At <= times[i]) ci++;
-            var at = (float)Math.Min(1, (times[i] + .08) / motion);
+            while (si + 1 < shots.Length && shots[si + 1].At <= times[i]) si++;
+            var shot = shots[si];
+            var at = (float)Math.Min(1, (times[i] - shot.At + .04) / lengths[si]);
             using var frame = slide.Clone();
             frame.Mutate(g =>
             {
-                switch (scene.Kind)
+                var scene = shot.Scene;
+                var title = scene != null ? scene.Kind switch
+                {
+                    "clock" => "时间判断", "split" => "拆分示意", "decision" => "条件判断", "options" => "并列选择",
+                    "handoff" => "角色交接", "extract" => "对照原文", "complete" => "补全信息", _ => "操作顺序",
+                } : shot.Focus ? "判断依据" : "讲解";
+                Text(g, title, 814, 59, 28, shot.Focus ? Rust : Muted, 190);
+                if (scene == null) Explain(g, shots, si, at);
+                else switch (scene.Kind)
                 {
                     case "split": Split(g, scene, at); break;
                     case "clock": Clock(g, scene, at); break;
                     case "handoff": Transfer(g, scene, at); break;
                     case "decision": Branch(g, scene, at); break;
                     case "sequence": Sequence(g, scene, at); break;
+                    case "options": Options(g, scene, at); break;
+                    case "extract": case "complete": Documents(g, scene, at); break;
                     default: throw new InvalidOperationException("教程分镜类型不可用");
                 }
                 var text = captions[ci].Text;
-                var mid = text.Length <= 20 ? 0 : Boundary(text, (text.Length + 1) / 2);
+                var mid = text.Length <= 20 ? 0 : Wrap(text, (text.Length + 1) / 2);
                 if (mid == text.Length) mid = 0;
-                if (mid > 0) Text(g, text[..mid], 480, 797, 41, Paper, 820);
-                Text(g, text[mid..], 480, mid > 0 ? 860 : 828, 41, Paper, 820);
+                var ink = shot.Focus ? Peach : Paper;
+                if (mid > 0) Text(g, text[..mid], 480, 797, 41, ink, 820);
+                Text(g, text[mid..], 480, mid > 0 ? 860 : 828, 41, ink, 820);
             });
             var file = $"motion-{chapter}-{i}.png";
             frame.SaveAsPng(System.IO.Path.Combine(folder, file), Encoder);
             list.Add($"file '{file}'");
             list.Add("duration " + (times[i + 1] - times[i]).ToString("F6", CultureInfo.InvariantCulture));
         }
+    }
+
+    private static int Wrap(string text, int preferred)
+    {
+        for (int i = 0; i < 5; i++)
+            foreach (var k in new[] { preferred - i, preferred + i })
+                if (k > 0 && k < text.Length && "，、, ；;。".Contains(text[k - 1])) return k;
+        return Boundary(text, preferred);
     }
 
     internal static int Boundary(string s, int n)
@@ -175,6 +233,150 @@ internal sealed class DeliveryMotion(FontFamily family)
         }
     }
 
+    // Retain the actual wording of the rule. A comma does not prove causation.
+    // The preceding sentence stays on the page when an exception is introduced.
+    private void Explain(IImageProcessingContext g, Beat[] shots, int index, float t)
+    {
+        var shot = shots[index];
+        var previous = index > 0 ? shots[index - 1].Text.Trim() : "";
+        var lines = new List<string>();
+        var remaining = shot.Text.Trim();
+        while (remaining.Length > 0)
+        {
+            var length = remaining.Length <= 17 || lines.Count >= 4 ? remaining.Length
+                : Wrap(remaining, (int)Math.Ceiling(remaining.Length / Math.Min(5d - lines.Count, Math.Ceiling(remaining.Length / 17d))));
+            lines.Add(remaining[..length]);
+            remaining = remaining[length..].TrimStart();
+        }
+        var color = shot.Focus ? Rust : Green;
+        var paper = shot.Focus ? Peach : Mint;
+        var y = previous.Length > 0 ? 518 : 467;
+        if (previous.Length > 0)
+        {
+            var mid = previous.Length > 26 ? Wrap(previous, previous.Length / 2) : 0;
+            if (mid == previous.Length) mid = 0;
+            if (mid > 0) Text(g, previous[..mid], 480, 266, 29, Muted, 788);
+            Text(g, previous[mid..], 480, mid > 0 ? 306 : 285, 29, Muted, 788);
+            Line(g, 74, 343, 886, 343, Track, 3);
+        }
+        var progress = Ease(t, .02f, .85f);
+        // The magnifier follows the underlined statement. No answer is inferred.
+        float x = 142, cy = y - 19 + 26 * (1 - progress);
+        Dot(g, x, y, 95, paper);
+        Pill(g, x - 42, y - 60, 88, 120, 8, Color.White);
+        for (int i = 0; i < 5; i++) Line(g, x - 26, y - 39 + i * 19, x + (i == 4 ? 7 : 29), y - 39 + i * 19, Track, 5);
+        var cx = x - 19 + 34 * progress;
+        Line(g, cx + 18, cy + 18, cx + 47, cy + 47, color, 11);
+        Dot(g, cx, cy, 33, color); Dot(g, cx, cy, 27, Color.White);
+        Line(g, cx - 16, cy, cx + 16, cy, color, 7);
+        var spacing = Math.Min(72, 308f / Math.Max(1, lines.Count));
+        var top = y - (lines.Count - 1) * spacing / 2;
+        for (var j = 0; j < lines.Count; j++)
+        {
+            var py = top + spacing * j;
+            var p = Ease(t, j * .65f / lines.Count, .32f + j * .65f / lines.Count);
+            Text(g, lines[j], 272, py, 42, p > .2f || j == 0 ? Ink : Muted, 635, false);
+            if (p > 0) Pill(g, 272, py + 27, 6 + Math.Min(609, 41 * lines[j].Length) * p, 6, 3, j + 1 == lines.Count ? color : paper);
+        }
+    }
+
+    // Different ways of receiving one message. Never imply an order between them.
+    private void Options(IImageProcessingContext g, DeliveryScene scene, float t)
+    {
+        var n = scene.Labels.Length;
+        var p = Ease(t, .05f, .67f);
+        var cell = 896f / n;
+        for (var i = 0; i < n; i++)
+        {
+            var x = 32 + (i + .5f) * cell;
+            Line(g, 480, 312, x, 500, Track, 4);
+            Line(g, 480, 312, 480 + (x - 480) * p, 312 + 188 * p, Green, 5);
+        }
+        Dot(g, 480, 292, 71, Mint);
+        Page(g, 480, 292, .6f, Green);
+        for (var i = 0; i < n; i++)
+        {
+            var x = 32 + (i + .5f) * cell;
+            var u = Ease(t, .35f + .08f * i, .75f + .08f * i);
+            Dot(g, x, 501, 82, u > .5f ? Mint : Color.White);
+            MediaSymbol(g, scene.Labels[i], x, 501, u);
+        }
+        Legend(g, scene.Labels, t < .5f ? 0 : 1);
+    }
+
+    private static void Page(IImageProcessingContext g, float x, float y, float k, Color color)
+    {
+        Pill(g, x - 63 * k, y - 76 * k, 126 * k, 152 * k, 12 * k, color);
+        Pill(g, x - 56 * k, y - 69 * k, 112 * k, 138 * k, 7 * k, Color.White);
+        for (int i = 0; i < 4; i++)
+            Line(g, x - 36 * k, y + (-40 + i * 26) * k, x + (i == 3 ? 10 : 37) * k, y + (-40 + i * 26) * k, color, 7 * k);
+    }
+
+    private static void MediaSymbol(IImageProcessingContext g, string label, float x, float y, float t)
+    {
+        var shape = label.Contains("视频") || label.Contains("影片") || label.Contains("动画") ? "video"
+            : label.Contains("音频") || label.Contains("语音") || label.Contains("听") ? "audio"
+            : label.Contains("读") || label.Contains("文") || label.Contains("网页") ? "text" : "choice";
+        var c = t > .6 ? Green : Muted;
+        switch (shape)
+        {
+            case "video":
+                Pill(g, x - 53, y - 39, 106, 78, 12, c);
+                g.FillPolygon(Paper, new PointF(x - 14, y - 22), new PointF(x + 23, y), new PointF(x - 14, y + 22));
+                Line(g, x - 45, y + 49, x - 45 + t * 90, y + 49, c, 5);
+                break;
+            case "audio":
+                for (int k = -4; k <= 4; k++)
+                {
+                    float h = 12 + MathF.Abs(MathF.Sin((k + t * 3) * 1.2f)) * 32;
+                    Pill(g, x + k * 12 - 4, y - h, 8, h * 2, 4, c);
+                }
+                break;
+            case "text":
+                Page(g, x, y, .68f, c);
+                Line(g, x - 24, y - 10, x - 24 + t * 48, y - 10, Rust, 6);
+                break;
+            default:
+                Dot(g, x, y, 30, c); Dot(g, x, y, 23, Paper);
+                break;
+        }
+    }
+
+    // The reference sheet is never removed. A highlight is copied into the brief,
+    // or the missing line moves into the empty place in the working copy.
+    private void Documents(IImageProcessingContext g, DeliveryScene scene, float t)
+    {
+        var extracting = scene.Kind == "extract";
+        var p = Ease(t, .15f, .82f);
+        var a = 256f;
+        var b = 704f;
+        const float y = 409;
+        Page(g, a, y, 2, Green);
+        Arrow(g, extracting ? 415 : 545, y, extracting ? 545 : 415, y, p);
+        Pill(g, b - 129, y - 103, 258, 206, 20, extracting ? Mint : Peach);
+        var from = extracting ? a : b;
+        var to = extracting ? b : a;
+        var accent = extracting ? Blue : Rust;
+        if (!extracting)
+        {
+            g.Fill(Color.White, new RectangleF(a - 94, y - 49, 188, 45));
+            for (int k = 0; k < 8; k++)
+                Line(g, a - 85 + 22 * k, y - 27, a - 75 + 22 * k, y - 27, Track, 5);
+            Text(g, "补充", b, y + 37, 38, Rust, 208);
+        }
+        else
+        {
+            Pill(g, from - 91, y - 41, 182, 27, 10, accent);
+            Line(g, b - 76, y + 23, b + 76, y + 23, Green, 10);
+            Line(g, b - 76, y + 58, b + 19, y + 58, Green, 10);
+        }
+        var px = from + (to - from) * p;
+        var py = y - 41 - 85 * MathF.Sin(p * MathF.PI);
+        Pill(g, px - 91, py, 182, 27, 10, accent);
+        Line(g, px - 69, py + 13, px + 55, py + 13, Paper, 5);
+        Legend(g, scene.Labels, t);
+    }
+
     private void Split(IImageProcessingContext g, DeliveryScene scene, float t)
     {
         var n = int.Parse(scene.Value!, CultureInfo.InvariantCulture);
@@ -243,7 +445,7 @@ internal sealed class DeliveryMotion(FontFamily family)
             var u = Ease(progress, 0, .91f);
             Arrow(g, x + 110, 415, x + cell - 110, 415, u);
             var doc = x + 41 + u * (cell - 82);
-            var top = 306 - 55 * MathF.Sin(u * MathF.PI);
+            var top = 264 - 32 * MathF.Sin(u * MathF.PI);
             if (progress > 0 || i == 0)
             {
                 Pill(g, doc - 38, top, 76, 86, 9, c);

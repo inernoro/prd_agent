@@ -150,7 +150,7 @@ public static class InformationDeliveryTemplates
         var content = course ?? json!.RootElement;
         var expected = run.DeliveryOutlineRepair?.TurnRevision == revision ? run.DeliveryOutlineRepair.PracticeHash : null;
         return plan?.Problem(content, result.IndexHtml) ?? practice?.Problem(content, expected)
-            ?? (run.DeliveryInteractiveLesson ? DeliveryLesson.Problem(content) : null);
+            ?? (run.DeliveryInteractiveLesson ? DeliveryLesson.Problem(content, requireFocus: run.DeliveryPracticeFocus) : null);
     }
 
     // 只修配音时，输入已核实的题解不能随讲稿一起缩短。新补答及未通过来源校验的题解不锁定。
@@ -443,4 +443,6 @@ public static class InformationDeliveryTemplates
 public sealed record InformationDeliveryChapter(string Title, string Narration, IReadOnlyList<string> Steps)
 {
     internal DeliveryScene? Scene { get; init; }
+    internal string? Focus { get; init; }
+    internal IReadOnlyDictionary<int, DeliveryScene>? Shots { get; init; }
 }

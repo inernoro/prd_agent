@@ -108,6 +108,29 @@ it('真实阅读器入口练习不提前泄题，错答阻止继续、给依据�
   expect(container.textContent).toContain('改正后通过');
   expect(container.textContent).not.toContain('全程首次答对');
 });
+it('错答标出判断所需的原句和上下文，不能把否定切掉或提前泄题', async () => {
+  const data = await vi.mocked(readInformationDeliveryArchive)('store', 'run');
+  if (!data.success) throw Error('测试数据无效');
+  const rule = '每批小于100，先备份再拆批并审核。';
+  const background = '批次处理后要核对交接单。';
+  const input = (focus: string) => JSON.stringify({ ...lesson, chapters: [{
+    ...lesson.chapters[0], narration: background + rule,
+    practice: { ...lesson.chapters[0].practice, answer: '拆批并审核。容量有上限。', focus },
+  }, lesson.chapters[1]] });
+  data.data.course = input(rule);
+  vi.mocked(readInformationDeliveryArchive).mockResolvedValue(data);
+  await render();
+  await click('练习本章');
+  expect(container.textContent).not.toContain(rule);
+  await click('直接导入');
+  await click('提交判断');
+  const message = [...container.querySelectorAll('[role="status"]')].find(el => el.textContent?.includes('再核对'));
+  expect(message?.textContent).toContain(rule);
+  expect(message?.textContent).toContain(background);
+  expect(message?.querySelector('strong')?.textContent).toBe(rule);
+  expect(interactiveCourse(input('先备份。'))?.chapters[0].practice).not.toHaveProperty('focus', '先备份。');
+});
+
 it('刷新恢复练习题与错答次数，稿件之间互不串进度', async () => {
   await render();
   await click('练习本章');
@@ -216,6 +239,16 @@ it('条件和执行动作一一对应，旧的三段短语和被截断的否定�
   const course = (narration: string, labels: string[]) => JSON.stringify({
     ...lesson, chapters: [{ ...lesson.chapters[0], narration, scene: { kind: 'decision', labels } }, lesson.chapters[1]],
   });
+  for (const [line, a, b] of [
+    ['雨停不代表可以返回。', '雨停', '可以返回'],
+    ['尚未下班，请先等待。已经下班，可以离开。', '尚未下班', '可以离开'],
+    ['未下班且尚未交接时，继续值班。', '尚未交接时', '继续值班'],
+    ['交接前，可以离开是错误的。', '交接前', '可以离开'],
+  ]) {
+    const chapter = interactiveCourse(course(line, [a, b]))?.chapters[0];
+    expect(chapter?.narration).toBe(line);
+    expect(chapter?.scene).toBeUndefined();
+  }
   const mismatch = course('逐项确认后，' + name + '，' + action + '。', ['逐项确认后', name, action]);
   expect(interactiveCourse(mismatch)?.chapters[0].scene).toBeUndefined();
   expect(interactiveCourse(course('未确认时，不允许离开。', ['未确认时', '允许离开']))?.chapters[0].scene).toBeUndefined();
@@ -226,6 +259,42 @@ it('条件和执行动作一一对应，旧的三段短语和被截断的否定�
   await render();
   expect(container.querySelector('[data-rule="condition"]')?.textContent).toContain(name);
   expect(container.querySelector('[data-rule="action"]')?.textContent).toContain(action);
+});
+
+it.each([
+  ['options', ['读原文', '听音频', '看视频'], '并列选择'],
+  ['complete', ['找到缺口', '作者补全'], '补全信息'],
+  ['extract', ['保留原文', '提炼要点'], '对照原文'],
+] as const)('按资料画出 %s，不把所有标签排成顺序', async (kind, labels, description) => {
+  const data = await vi.mocked(readInformationDeliveryArchive)('store', 'run');
+  if (!data.success) throw Error('测试数据无效');
+  data.data.course = JSON.stringify({ ...lesson, chapters: [{
+    ...lesson.chapters[0], narration: (kind === 'options' ? '可以选择' : '') + labels.join('，'), scene: { kind, labels },
+  }, lesson.chapters[1]] });
+  vi.mocked(readInformationDeliveryArchive).mockResolvedValue(data);
+  await render();
+  const diagram = container.querySelector('figure svg');
+  expect(diagram?.getAttribute('aria-label')).toContain(description);
+  for (const label of labels) expect(diagram?.textContent).toContain(label);
+  expect(diagram?.querySelector('path[d*="H401"]')).toBeNull();
+});
+
+it('旧讲稿中的禁令和反向交接保留原文但不画成可选动作，答复反驳选项时不能给出正确判定', () => {
+  const line = '领队把名单交给讲解员。讲解员标记缺席者，不能替缺席者签到。';
+  for (const scene of [
+    { kind: 'handoff', labels: ['讲解员', '领队'] },
+    { kind: 'options', labels: ['标记缺席者', '替缺席者签到'] },
+    { kind: 'sequence', labels: ['标记缺席者', '替缺席者签到'] },
+  ]) {
+    const input = { ...lesson.chapters[0], narration: line, scene, practice: {
+      question: '缺席时怎样记录？', choices: ['标记缺席者', '替缺席者签到'], correct: 1,
+      answer: '替缺席者签到是错误的。', focus: line,
+    } };
+    const chapter = interactiveCourse(JSON.stringify({ ...lesson, chapters: [input] }))?.chapters[0];
+    expect(chapter?.narration).toBe(line);
+    expect(chapter?.scene).toBeUndefined();
+    expect(chapter?.practice).toBeUndefined();
+  }
 });
 
 it('网页图解的换行不能把 16:00 变成单独一行的 6:00', async () => {

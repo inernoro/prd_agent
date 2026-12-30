@@ -1439,7 +1439,7 @@ public static class DesignArtifactWorkspaceContract
                 },
             }, JsonOptions);
         if (run.DeliveryInteractiveLesson)
-            semantic = JsonSerializer.SerializeToUtf8Bytes(new { inputRevision = HashBytes(semantic), lessonVersion = DeliveryLesson.Version, brief = DeliveryLesson.Brief }, JsonOptions);
+            semantic = JsonSerializer.SerializeToUtf8Bytes(new { inputRevision = HashBytes(semantic), lessonVersion = DeliveryLesson.Version, requirePracticeFocus = run.DeliveryPracticeFocus, brief = DeliveryLesson.Brief }, JsonOptions);
         if (spokenPractice != null)
             semantic = JsonSerializer.SerializeToUtf8Bytes(new { inputRevision = HashBytes(semantic), spokenPractice }, JsonOptions);
         if (run.PresentationInput != null)
@@ -1646,7 +1646,11 @@ public static class DesignArtifactWorkspaceContract
             }
             if (actionChecks is { HasRules: true }) course["actionChecks"] = actionChecks;
             if (corrections.Length == 0 && InformationDeliverySources.SectionsFor(run) is { } evidence) course["sectionEvidence"] = evidence;
-            if (run.DeliveryInteractiveLesson) course["lessonVersion"] = DeliveryLesson.Version;
+            if (run.DeliveryInteractiveLesson)
+            {
+                course["lessonVersion"] = DeliveryLesson.Version;
+                if (run.DeliveryPracticeFocus) course["requirePracticeFocus"] = true;
+            }
             if (spokenPractice != null) course["spokenPractice"] = spokenPractice;
             input["deliveryCourse"] = course;
         }

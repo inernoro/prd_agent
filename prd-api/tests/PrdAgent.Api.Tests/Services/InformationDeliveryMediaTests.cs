@@ -21,6 +21,57 @@ public sealed class InformationDeliveryMediaTests
     }
 
     [Fact]
+    public void SpokenExceptionsAreNotDroppedOrSplicedAtVoiceBoundaries()
+    {
+        const string rule = "只有值班员确认安全，讲解员才能带学员返回。";
+        const string tail = "迟到者仍留在室内。";
+        const string first = "雨停不代表可以返回。";
+        var ch = new InformationDeliveryChapter("何时返回", first + rule + tail, ["核对"])
+            { Scene = new("decision", ["只有值班员确认安全", "讲解员才能带学员返回"], null), Focus = rule + tail };
+        var shots = DeliveryMotion.Storyboard(ch, [(first, 6), (rule[..6], 1), (rule[6..], 3), (tail, 2)]);
+        Assert.Equal(new[] { first, rule, tail }, shots.Select(s => s.Text));
+        Assert.Equal(new[] { 0d, 6d, 10d }, shots.Select(s => s.At));
+        Assert.Equal(new[] { false, true, false }, shots.Select(s => s.Diagram));
+        Assert.Equal(new[] { false, true, true }, shots.Select(s => s.Focus));
+    }
+
+    [Fact]
+    public async Task LaterConditionsChangeThePictureEvenAfterTheFirstRuleAndWithinASingleVoiceFile()
+    {
+        var dir = Directory.CreateTempSubdirectory("map-teaching-");
+        using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(1));
+        var ct = timeout.Token;
+        try
+        {
+            const string speech = "开始下雨，讲解员停止观测。雨停不代表可以返回。只有值班员确认安全，讲解员才可以带原班学员返回。迟到者仍留在室内。";
+            var ch = new InformationDeliveryChapter("何时能返回", speech, ["核对安全"])
+                { Scene = new("decision", ["开始下雨", "讲解员停止观测"], null) };
+            var font = new SixLabors.Fonts.FontCollection().Add(Path.Combine(AppContext.BaseDirectory, "Assets", "Fonts", "default.ttf"));
+            var list = new List<string>();
+            new DeliveryMotion(font).Draw(dir.FullName, list, ch, 0, 1, [(speech, 16d)], ct);
+            double time = 0;
+            var later = new List<string>();
+            for (int i = 0; i < list.Count; i += 2)
+            {
+                if (time > 6.5)
+                {
+                    later.Add(list[i]);
+                    later.Add(list[i + 1]);
+                }
+                time += double.Parse(list[i + 1].Split(' ')[1], CultureInfo.InvariantCulture);
+            }
+            Assert.InRange(time, 15.999, 16.001);
+            // Compare only the illustrated area. Subtitles, counters and titles are not teaching motion.
+            Assert.True(later.Count >= 12, "The explanation froze after the opening decision.");
+            await File.WriteAllLinesAsync(Path.Combine(dir.FullName, "frames.txt"), later, ct);
+            var raw = await Run(dir, ct, "ffmpeg", "-v", "error", "-nostdin", "-f", "concat", "-i", "frames.txt",
+                "-vf", "crop=840:380:60:264,scale=160:64", "-fps_mode", "passthrough", "-f", "framemd5", "-");
+            Assert.True(raw.Split('\n').Where(s => s.StartsWith("0,")).Select(s => s.Split(',')[^1]).Distinct().Count() >= 6);
+        }
+        finally { dir.Delete(recursive: true); }
+    }
+
+    [Fact]
     public async Task InteractiveCourseDrawsChangingDiagramsWithinOneContinuousVoiceCue()
     {
         var dir = Directory.CreateTempSubdirectory("map-motion-test-");
@@ -36,10 +87,14 @@ public sealed class InformationDeliveryMediaTests
                 new("clock", ["当班", "登记"], "13:45"),
                 new("handoff", ["值班员", "管理员"], null),
                 new("sequence", ["登记", "取单", "交接"], null),
-                new("decision", ["书面确认", "等待确认"], null)
+                new("decision", ["书面确认", "等待确认"], null),
+                new("extract", ["保留原文", "提炼要点"], null),
+                new("complete", ["发现缺口", "请作者补充"], null),
+                new("options", ["读原文", "听音频", "看视频"], null)
             ];
             var chapters = scenes.Select(scene => new InformationDeliveryChapter("现场交接",
-                string.Join("，", scene.Labels) + scene.Value, ["交接"]) { Scene = scene }).ToArray();
+                (scene.Kind == "options" ? "可选择" : "") +
+                string.Join(scene.Kind == "handoff" ? "交给" : "，", scene.Labels) + scene.Value, ["交接"]) { Scene = scene }).ToArray();
             var segments = InformationDeliveryMediaRenderer.MatchNarration(chapters, chapters.Select(c => c.Narration).ToList())!;
             var video = Assert.Single(await InformationDeliveryMediaRenderer.RenderAsync(chapters, segments,
                 Enumerable.Repeat(audio, chapters.Length).ToArray(), ["video"], ct));

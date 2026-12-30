@@ -232,6 +232,10 @@ public class DesignArtifactRun : PrdAgent.Core.Interfaces.ITaskAuthorizedRun
     [MongoDB.Bson.Serialization.Attributes.BsonIgnoreIfDefault]
     public bool DeliveryInteractiveLesson { get; set; }
 
+    /// <summary>新建互动教程要求错答提示引用完整讲稿原句，旧任务和已确认的课程不追加此要求。</summary>
+    [MongoDB.Bson.Serialization.Attributes.BsonIgnoreIfDefault]
+    public bool DeliveryPracticeFocus { get; set; }
+
     [MongoDB.Bson.Serialization.Attributes.BsonIgnoreIfNull]
     public List<InformationDeliveryMediaFile>? DeliveryMediaFiles { get; set; }
 

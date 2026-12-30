@@ -58,11 +58,12 @@ internal static class DeliveryCourseContract
                     if (!item.TryGetProperty(name, out var value)) continue;
                     // Optional exercises can be unfinished. Use the same text fields as the reader.
                     if (name is "practice" or "scene" && value.ValueKind is not (JsonValueKind.Object or JsonValueKind.Null)) continue;
-                    if (name is "question" or "answer" && value.ValueKind != JsonValueKind.String) continue;
+                    if (name is "question" or "answer" or "focus" && value.ValueKind != JsonValueKind.String) continue;
                     if (name is "kind" or "value" && value.ValueKind != JsonValueKind.String) continue;
                     if (name is "choices" or "labels" && (value.ValueKind != JsonValueKind.Array
                         || value.EnumerateArray().Any(v => v.ValueKind != JsonValueKind.String))) continue;
-                    if (name == "correct" && (value.ValueKind != JsonValueKind.Number || !value.TryGetInt32(out _))) continue;
+                    if (name == "shots" && (value.ValueKind != JsonValueKind.Array || value.EnumerateArray().Any(v => v.ValueKind != JsonValueKind.Object))) continue;
+                    if (name is "sentence" or "correct" && (value.ValueKind != JsonValueKind.Number || !value.TryGetInt32(out _))) continue;
                     count++;
                     writer.WritePropertyName(name);
                     if (name == "chapters" && value.ValueKind == JsonValueKind.Array)
@@ -72,14 +73,21 @@ internal static class DeliveryCourseContract
                         {
                             if (chapter.ValueKind == JsonValueKind.Object)
                                 WriteFields(chapter, lesson
-                                    ? ["title", "narration", "steps", "basis", "practice", "scene"]
+                                    ? ["title", "narration", "steps", "basis", "practice", "scene", "shots"]
                                     : ["title", "narration", "steps", "basis", "practice"]);
                             else writer.WriteRawValue(chapter.GetRawText());
                         }
                         writer.WriteEndArray();
                     }
                     else if (name == "practice" && value.ValueKind == JsonValueKind.Object)
-                        WriteFields(value, lesson ? ["question", "answer", "choices", "correct"] : ["question", "answer"]);
+                        WriteFields(value, lesson ? ["question", "answer", "choices", "correct", "focus"] : ["question", "answer"]);
+                    else if (name == "shots")
+                    {
+                        writer.WriteStartArray();
+                        foreach (var shot in value.EnumerateArray())
+                            WriteFields(shot, ["sentence", "kind", "labels", "value"]);
+                        writer.WriteEndArray();
+                    }
                     else if (name == "scene" && value.ValueKind == JsonValueKind.Object)
                         WriteFields(value, ["kind", "labels", "value"]);
                     else writer.WriteRawValue(value.GetRawText());

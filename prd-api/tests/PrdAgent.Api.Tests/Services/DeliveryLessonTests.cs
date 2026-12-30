@@ -62,6 +62,112 @@ public sealed class DeliveryLessonTests
         Assert.NotNull(InformationDeliveryTemplates.OutlineProblem(Course(chapter), NewRun()));
     }
 
+    [Theory]
+    [InlineData("雨停不代表可以返回。", "雨停", "可以返回")]
+    [InlineData("编号不同，不能签收。编号相同，核对外观。", "编号不同", "核对外观")]
+    [InlineData("未确认且尚未到期时，继续等待。", "尚未到期时", "继续等待")]
+    [InlineData("手续齐全，允许离开是错误的。", "手续齐全", "允许离开")]
+    [InlineData("询问能否签收，确认后放行？", "询问能否签收", "确认后放行")]
+    public void ADecisionMayNotBridgeAnOmissionOrDifferentSentence(string line, string condition, string action)
+    {
+        var doc = Course(Decision(line, condition, action));
+        Assert.NotNull(InformationDeliveryTemplates.OutlineProblem(doc, NewRun()));
+        Assert.Equal(line, Assert.Single(InformationDeliveryTemplates.ReadReadyCourse(doc, true)).Narration);
+    }
+
+    [Fact]
+    public void APracticeHintMustQuoteTheWholeRuleFromThisLesson()
+    {
+        const string rule = "只有接班人确认后，交班人才能离开。";
+        string WithFocus(string focus) => Lesson.Replace("接班人须书面确认。", "接班人须书面确认。" + rule)
+            .Replace("\"correct\":1", "\"correct\":1,\"focus\":\"" + focus + "\"");
+        foreach (var bad in new[] { "交班人才能离开。", "接班人确认后，交班人才能离开。", "同事同意即可。", "" })
+            Assert.NotNull(InformationDeliveryTemplates.OutlineProblem(Course(WithFocus(bad)), NewRun()));
+        var ok = WithFocus(rule);
+        Assert.Null(InformationDeliveryTemplates.OutlineProblem(Course(ok), NewRun()));
+        var visible = DeliveryCourseContract.ReadableText(InformationDeliveryTemplates.CoursePath, ok, true);
+        using var doc = JsonDocument.Parse(visible!);
+        Assert.Equal(rule, doc.RootElement.GetProperty("chapters")[0].GetProperty("practice").GetProperty("focus").GetString());
+    }
+
+    [Fact]
+    public void ParallelChoicesAreNotOrderedStepsAndNewRunsRequireAnExactPracticeFocus()
+    {
+        var run = NewRun();
+        run.DeliveryPracticeFocus = true;
+        const string rule = "读者可选择读图文、听音频或看视频。";
+        var choices = Lesson.Replace("交班人通知接班人，接班人须书面确认。", rule)
+            .Replace("书面确认", "听音频")
+            .Replace("\"handoff\"", "\"options\"")
+            .Replace("[\"交班人\",\"接班人\"]", "[\"读图文\",\"听音频\",\"看视频\"]");
+        Assert.Contains("focus", InformationDeliveryTemplates.OutlineProblem(Course(choices), run));
+        var ok = choices.Replace("\"correct\":1", "\"correct\":1,\"focus\":\"" + rule + "\"");
+        Assert.Null(InformationDeliveryTemplates.OutlineProblem(Course(ok), run));
+        var chapter = Assert.Single(InformationDeliveryTemplates.ReadReadyCourse(Course(ok), true));
+        Assert.Equal("options", chapter.Scene!.Kind);
+        Assert.Equal(rule, chapter.Focus);
+        var input = DesignArtifactWorkspaceContract.BuildInputPackage(run, null);
+        using var doc = JsonDocument.Parse(Convert.FromBase64String(input.Files.Single(f => f.Path == "brief/task.json").ContentBase64));
+        Assert.True(doc.RootElement.GetProperty("input").GetProperty("deliveryCourse").GetProperty("requirePracticeFocus").GetBoolean());
+        Assert.Null(Assert.Single(InformationDeliveryTemplates.ReadReadyCourse(Course(Lesson), true)).Focus);
+    }
+
+    [Fact]
+    public void ANewExerciseCannotRewardAForbiddenActOrAnUnrelatedHint()
+    {
+        var run = NewRun();
+        run.DeliveryPracticeFocus = true;
+        const string rule = "如有缺席，讲解员标记缺席者，不能替缺席者签到。";
+        string Build(string correct, string reason, string focus) => Lesson
+            .Replace("交班人通知接班人，接班人须书面确认。", "交班人通知接班人。" + rule + "迟到者留在室内。")
+            .Replace("书面确认。须留下交接记录。", reason)
+            .Replace("\"书面确认\"", "\"" + correct + "\"")
+            .Replace("\"correct\":1", "\"correct\":1,\"focus\":\"" + focus + "\"");
+        Assert.Null(InformationDeliveryTemplates.OutlineProblem(Course(Build("标记缺席者", "标记缺席者。不得代签。", rule)), run));
+        Assert.NotNull(InformationDeliveryTemplates.OutlineProblem(Course(Build("替缺席者签到", "替缺席者签到是错误的。", rule)), run));
+        Assert.NotNull(InformationDeliveryTemplates.OutlineProblem(Course(Build("替缺席者签到", "替缺席者签到。", rule)), run));
+        Assert.NotNull(InformationDeliveryTemplates.OutlineProblem(Course(Build("标记缺席者", "标记缺席者。不得代签。", "迟到者留在室内。")), run));
+    }
+
+    [Theory]
+    [InlineData("领队把名单交给讲解员。", "handoff", "讲解员", "领队")]
+    [InlineData("领队从讲解员处收到名单。", "handoff", "领队", "讲解员")]
+    [InlineData("有人没到，标记缺席者，不能替缺席者签到。", "options", "标记缺席者", "替缺席者签到")]
+    [InlineData("作者打开资料，不能丢弃原文。", "sequence", "打开资料", "丢弃原文")]
+    [InlineData("禁止跳过审核、直接归档。", "options", "跳过审核", "直接归档")]
+    public void AGraphicMayNotTurnAProhibitionIntoAnOptionOrReverseAHandoff(string line, string kind, string a, string b)
+    {
+        var sample = Course(Decision(line, a, b).Replace("\"decision\"", "\"" + kind + "\""));
+        var run = NewRun();
+        run.DeliveryPracticeFocus = true;
+        Assert.Contains("分镜", InformationDeliveryTemplates.OutlineProblem(sample, run));
+        var saved = Assert.Single(InformationDeliveryTemplates.ReadReadyCourse(sample, true));
+        Assert.Equal(line, saved.Narration);
+        Assert.Equal("statement", saved.Scene!.Kind);
+    }
+
+    [Fact]
+    public void ASecondIllustrationMustUseOnlyTheMatchingSpokenSentence()
+    {
+        const string sentence = "交接有疑问时，请作者补充。";
+        const string shot = """{"sentence":2,"kind":"decision","labels":["交接有疑问时","请作者补充"]}""";
+        var json = Lesson.Replace("交班人通知接班人，接班人须书面确认。", "交班人通知接班人。" + sentence)
+            .Replace("\"practice\":", "\"shots\":[" + shot + "],\"practice\":");
+        Assert.Null(InformationDeliveryTemplates.OutlineProblem(Course(json), NewRun()));
+        foreach (var invalid in new[] { shot.Replace(":2,", ":1,"), shot.Replace(":2,", ":8,"),
+            shot.Replace("请作者补充", "交班人通知"), shot + "," + shot, shot.Replace("交接有疑问时", "有疑问时") })
+            Assert.NotNull(InformationDeliveryTemplates.OutlineProblem(Course(json.Replace(shot, invalid)), NewRun()));
+        var ready = Assert.Single(InformationDeliveryTemplates.ReadReadyCourse(Course(json), true));
+        var timeline = DeliveryMotion.Storyboard(ready, [("交班人通知接班人。", 3.9), (sentence, 6.2)]);
+        Assert.Equal(new[] { "handoff", "decision" }, timeline.Select(b => b.Scene?.Kind));
+        Assert.Equal(3.9, timeline[1].At);
+        var clean = DeliveryCourseContract.ReadableText(InformationDeliveryTemplates.CoursePath,
+            json.Replace(shot, shot.Replace("\"sentence\":2", "\"sentence\":2,\"raw\":\"未核实\"")), true);
+        Assert.DoesNotContain("未核实", clean);
+        using var doc = JsonDocument.Parse(clean!);
+        Assert.Equal(2, doc.RootElement.GetProperty("chapters")[0].GetProperty("shots")[0].GetProperty("sentence").GetInt32());
+    }
+
     static string Decision(string line, string condition, string action, string? extra = null) =>
         Lesson.Replace("交班人通知接班人，接班人须书面确认。", line)
             .Replace("\"handoff\"", "\"decision\"")

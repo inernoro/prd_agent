@@ -6,11 +6,11 @@ import { blankPractice, remainingQuestions, restorePractice, wrongQuestions, typ
 import './deliveryInteractiveLesson.css';
 
 type Scene = {
-  kind: 'split' | 'clock' | 'handoff' | 'sequence' | 'decision';
+  kind: 'split' | 'clock' | 'handoff' | 'sequence' | 'decision' | 'options' | 'extract' | 'complete';
   labels: string[];
   value?: string;
 };
-type Practice = { question: string; answer: string; choices: string[]; correct: number };
+type Practice = { question: string; answer: string; choices: string[]; correct: number; focus?: string };
 type Chapter = {
   title: string;
   narration: string;
@@ -23,9 +23,72 @@ export type InteractiveCourse = { chapters: Chapter[]; openQuestions: string[] }
 // One explicit rule per diagram. Older arbitrary keywords must not acquire a causal arrow.
 function pairedRule(line: string, labels: string[]) {
   if (labels.length !== 2) return false;
-  const start = line.indexOf(labels[0]);
-  const end = line.indexOf(labels[1], start + labels[0].length);
-  return start >= 0 && end >= 0 && [start, end].every(i => i === 0 || !/[不未无非禁勿没别]/.test(line[i - 1]));
+  return line.split(/(?<=[。！？!?\n；;])/).some(s => {
+    const parts = s.replace(/[。！!\n；;]$/, '').split(/[，,]/);
+    return !/[？?]$/.test(s) && parts.length === 2 && parts.every((part, i) => part.trim() === labels[i]);
+  });
+}
+
+// Reuse a complete excerpt, never an independent paraphrase of the rule.
+function practiceFocus(line: string, focus?: string) {
+  if (typeof focus !== 'string' || !focus || focus.length > 76 || focus.trim() !== focus ||
+      !/[\p{L}\p{Nd}]/u.test(focus) || /[？?\p{Cc}]/u.test(focus)) return;
+  const at = line.indexOf(focus);
+  if (at < 0) return;
+  const before = line.slice(0, at).trimEnd();
+  const ends = /[。！!]$/.test(focus);
+  if (before && !/[。！？!?]$/.test(before)) return;
+  if (!ends && line.slice(at + focus.length).trim()) return;
+  if ((focus.match(/[。！!]/g) ?? []).length + (ends ? 0 : 1) <= 2) return focus;
+}
+
+function prohibited(line: string, at: number) {
+  const clause = line.slice(0, at).split(/[，,。；;！!？?\n]/).at(-1) ?? '';
+  return /禁止|不得|不能|不可|严禁|不要|不允许|不代表|不应|无需|不再|不准|避免|勿|并非|[不未没无非别]\s*$/.test(clause);
+}
+
+function preservesRelation(line: string, scene: Scene) {
+  const { kind, labels } = scene;
+  if (kind === 'decision') return true; // separately validated as a complete pair
+  if (kind === 'handoff' || kind === 'options') {
+    if (kind === 'handoff' && labels.length !== 2) return false;
+    return line.split(/[。！？!?\n；;]/).some(statement => {
+      let end = 0;
+      for (const label of labels) {
+        const at = statement.indexOf(label, end);
+        if (at < 0 || prohibited(statement, at)) return false;
+        if (end && kind === 'handoff' && !/(?:交给|交到|移交|递给|转给|送给|发送至|发给|传给|传递给|转交|通知|告知|交由|交付给|提交给|交至)$/.test(statement.slice(end, at).trimEnd())) return false;
+        end = at + label.length;
+      }
+      return kind !== 'options' || /选择|可选|任选|可以|或|也可|可用|可按|可读|可听|可看|可通过/.test(statement.slice(0, end));
+    });
+  }
+  let offset = 0;
+  for (const label of labels) {
+    const at = line.indexOf(label, offset);
+    if (at < 0 || prohibited(line, at)) return false;
+    if (kind === 'sequence') offset = at + label.length;
+  }
+  return true;
+}
+
+function teachesChoice(focus: string, p: Practice) {
+  const choice = p.choices[p.correct];
+  const at = focus.indexOf(choice);
+  return at >= 0 && !prohibited(focus, at) && /^[。.!！]/.test(p.answer.trimStart().slice(choice.length).trimStart());
+}
+
+function Hint({ chapter }: { chapter: Chapter }) {
+  const hint = chapter.practice?.focus;
+  const start = hint ? chapter.narration.indexOf(hint) : -1;
+  if (!hint || start < 0) return <>{chapter.narration}</>;
+  return (
+    <>
+      {chapter.narration.slice(0, start)}
+      <strong className="text-token-primary">{hint}</strong>
+      {chapter.narration.slice(start + hint.length)}
+    </>
+  );
 }
 
 export function interactiveCourse(content: string): InteractiveCourse | null {
@@ -50,19 +113,24 @@ export function interactiveCourse(content: string): InteractiveCourse | null {
           p.choices.every((x) => typeof x === 'string') &&
           Number.isInteger(p.correct) &&
           p.correct >= 0 &&
-          p.correct < p.choices.length
-            ? p
+          p.correct < p.choices.length &&
+          p.answer.trimStart().startsWith(p.choices[p.correct]) &&
+          !/^(?:是错|是有误|并非|不对|不可|不正确|是误操作)/.test(p.answer.trimStart().slice(p.choices[p.correct].length).trimStart()) &&
+          !(typeof p.focus === 'string' && practiceFocus(c.narration, p.focus) && !teachesChoice(p.focus, p))
+            ? { ...p, focus: practiceFocus(c.narration, p.focus) }
             : undefined;
         const scene =
           s &&
-          ['split', 'clock', 'handoff', 'sequence', 'decision'].includes(s.kind) &&
+          ['split', 'clock', 'handoff', 'sequence', 'decision', 'options', 'extract', 'complete'].includes(s.kind) &&
           Array.isArray(s.labels) &&
           s.labels.length >= 2 &&
           s.labels.length <= 3 &&
           s.labels.every(
             (x) => typeof x === 'string' && x.length <= 14 && c.narration!.toString().includes(x),
           ) &&
+          (!['complete', 'extract'].includes(s.kind) || s.labels.length === 2) &&
           (s.kind !== 'decision' || pairedRule(c.narration, s.labels)) &&
+          preservesRelation(c.narration, s) &&
           (!['split', 'clock'].includes(s.kind) ||
             (typeof s.value === 'string' && /^(\d+|\d{1,2}:\d{2})$/.test(s.value)))
             ? s
@@ -124,6 +192,10 @@ export function LessonScene({ scene }: { scene: Scene }) {
       </text>
     );
   };
+  const names: Record<Scene['kind'], string> = {
+    split: '拆分', clock: '时间', decision: '条件与行动', options: '并列选择', sequence: '操作顺序',
+    handoff: '角色交接', extract: '对照原文', complete: '补全信息',
+  };
   const [hour, minute] = (scene.value ?? '0:0').split(':').map(Number);
   const hand = (angle: number, length: number) =>
     `${240 + Math.sin(angle) * length} ${73 - Math.cos(angle) * length}`;
@@ -132,7 +204,7 @@ export function LessonScene({ scene }: { scene: Scene }) {
       <svg
         key={replay}
         role="img"
-        aria-label={`${scene.kind === 'split' ? '分包' : scene.kind === 'clock' ? '时间' : scene.kind === 'decision' ? '条件与行动' : scene.kind === 'sequence' ? '操作顺序' : '角色交接'}图解：${scene.labels.join('，')}${scene.value ? '，' + scene.value : ''}`}
+        aria-label={`${names[scene.kind]}图解：${scene.labels.join('，')}${scene.value ? '，' + scene.value : ''}`}
         viewBox="0 0 480 190"
         className="mx-auto w-full max-w-xl"
       >
@@ -196,6 +268,35 @@ export function LessonScene({ scene }: { scene: Scene }) {
               拆分示意
             </text>
           </>
+        ) : scene.kind === 'extract' || scene.kind === 'complete' ? (
+          <g>
+            <rect x="68" y="9" width="104" height="116" rx="7" fill="var(--bg-card)" stroke="var(--text-primary)" />
+            <path d="M83 30 H157 M83 78 H157 M83 102 H133" stroke="var(--text-muted)" strokeWidth="5" />
+            <rect x="306" y="25" width="108" height="85" rx="8" stroke="var(--text-muted)" fill="var(--bg-card)" />
+            {scene.kind === 'extract' ? (
+              <path d="M83 54 H157 M324 78 H366" stroke="var(--text-primary)" strokeWidth="5" />
+            ) : (
+              <path d="M83 54 H157" stroke="var(--text-muted)" strokeWidth="3" strokeDasharray="5 4" />
+            )}
+            <rect className="lesson-transfer" x="82" y="50" width="76" height="8" rx="3"
+              style={{ animationDirection: scene.kind === 'extract' ? 'normal' : 'reverse' }} fill="var(--text-primary)" />
+            {label(scene.labels[0], 120, 159)}
+            {label(scene.labels[1], 360, 159)}
+          </g>
+        ) : scene.kind === 'options' ? (
+          <g>
+            {scene.labels.map((text, i) => {
+              const x = 240 + (i - (scene.labels.length - 1) / 2) * 156;
+              return (
+                <g key={i} className="lesson-motion">
+                  <path d={['M240 30 V48 H', x, ' V72'].join(' ')} stroke="var(--text-muted)" fill="none" strokeWidth="2" />
+                  <rect x={x - 73} y="72" width="146" height="84" rx="12" fill="var(--bg-card)" stroke="var(--text-muted)" />
+                  {label(text, x, 114)}
+                </g>
+              );
+            })}
+            <circle cx="240" cy="30" r="7" fill="var(--text-primary)" />
+          </g>
         ) : scene.kind === 'decision' ? (
           <>
             {scene.labels.map((text, i) => (
@@ -266,7 +367,7 @@ export function LessonScene({ scene }: { scene: Scene }) {
       </svg>
       {scene.kind === 'split' && (
         <p className="text-center text-xs text-token-secondary">
-          点阵按讲稿数字作分包示意。实际分批上限和操作条件以原文为准。
+          点阵表示总数，具体拆分方式请对照原文。
         </p>
       )}
       {['clock', 'split'].includes(scene.kind) && (
@@ -483,7 +584,7 @@ export function DeliveryInteractiveLesson({
             {locked && !answer.passed && (
               <div role="status">
                 <p>还未答对，请再核对条件和依据。</p>
-                <p className="my-2 text-token-secondary">{current.narration}</p>
+                <p className="my-2 text-token-secondary"><Hint chapter={current} /></p>
                 <Button
                   variant="secondary"
                   onClick={() => {

@@ -13,7 +13,7 @@ const answer = '恰好 200 条也要分包，每包必须少于 200 条。少于
 const merged = '提交数量恰好 200 条或超过 200 条时，必须分包。';
 const split = '恰好 200 条也要分包。超过 200 条需分包。';
 
-function check(t, html, { source = policy, sources, correction = answer, previous, ids, link, step = '确认提交条件', questions = [], timeZoneContext, singleTotal, sourceNames, sourceTitles, replyOnlyDuties, sectionEvidence, actionChecks, spokenPractice, lesson, pendingBoundaries } = {}) {
+function check(t, html, { source = policy, sources, correction = answer, previous, ids, link, step = '确认提交条件', questions = [], timeZoneContext, singleTotal, sourceNames, sourceTitles, replyOnlyDuties, sectionEvidence, actionChecks, spokenPractice, lesson, lessonVersion, requirePracticeFocus, pendingBoundaries } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'map-check-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const write = (file, data) => fs.writeFileSync(path.join(root, file), data);
@@ -21,11 +21,11 @@ function check(t, html, { source = policy, sources, correction = answer, previou
   fs.copyFileSync(script, path.join(root, 'brief/check-delivery.cjs'));
   const expected = correction ? ['saved'] : [];
   write('brief/task.json', JSON.stringify({
-    input: { deliveryCourse: { expectedCorrectionIds: expected, timeZoneContext, singleTotal, sourceNames, sourceTitles, replyOnlyDuties, sectionEvidence, actionChecks, spokenPractice }, pendingBoundaries },
+    input: { deliveryCourse: { lessonVersion, requirePracticeFocus, expectedCorrectionIds: expected, timeZoneContext, singleTotal, sourceNames, sourceTitles, replyOnlyDuties, sectionEvidence, actionChecks, spokenPractice }, pendingBoundaries },
     instruction: '补充收到 777 条私信。',
   }));
   write('assets/delivery.json', JSON.stringify({
-    sources, openQuestions: questions, appliedCorrections: ids ?? expected,
+    lessonVersion, sources, openQuestions: questions, appliedCorrections: ids ?? expected,
     chapters: [{ title: '条件', narration: '核对原文', steps: [step], basis: ['操作说明'],
       practice: { question: '先看什么？', answer: '提交条件' }, ...lesson }],
   }));
@@ -702,4 +702,61 @@ test('同名原件没有别名时仍能用标题联合署名', t => {
   const card = '<article><h3>数量</h3><p>超过200条需分包。</p><span>归档要求 · 提交数量</span><span>作者裁定</span></article>';
   assert.equal(check(t, card, { sourceNames: [], sourceTitles: ['归档要求'] }).status, 0);
   assert.equal(check(t, card, { sourceNames: [], sourceTitles: ['其他要求'] }).status, 1);
+});
+
+test('分镜和错题提示必须保留完整规则，不能跳过否定、跨句拼接或截掉前提', t => {
+  const trial = (narration, labels, focus) => check(t, '<p>' + narration + '</p>', {
+    lessonVersion: 2, requirePracticeFocus: true, correction: '', source: narration,
+    lesson: { narration, scene: { kind: 'decision', labels },
+      practice: { question: '开始下雨时讲解员怎么办？', choices: ['讲解员停止观测', '直接返回'], correct: 0,
+        answer: '讲解员停止观测。要有安全确认。', focus } },
+  });
+  const rule = '下雨时，讲解员停止观测。';
+  const good = ['下雨时', '讲解员停止观测'];
+  const ok = trial(rule, good, rule);
+  assert.equal(ok.status, 0, ok.stderr);
+  for (const [line, a, b] of [
+    ['雨停不代表可以返回。', '雨停', '可以返回'],
+    ['雨刚停，先等候。安全已确认，才能返回。', '雨刚停', '才能返回'],
+    ['未到场且未确认时，先等候。', '未确认时', '先等候'],
+    ['手续齐全，允许离开是错误的。', '手续齐全', '允许离开'],
+  ]) assert.notEqual(trial(line, [a, b], line).status, 0, line);
+  for (const focus of [undefined, '讲解员停止观测。', '可以返回。'])
+    assert.notEqual(trial(rule, good, focus).status, 0, focus);
+});
+
+test('教与考一致，禁止代签不能作为正确做法或可选动作', t => {
+  const rule = '如有缺席，讲解员标记缺席者，不能替缺席者签到。';
+  const narration = '领队把名单交给讲解员。' + rule + '迟到者留在室内。';
+  const handoff = { kind: 'handoff', labels: ['领队', '讲解员'] };
+  function trial(correct, answer, focus = rule, scene = handoff) {
+    return check(t, '<p>' + narration + '</p>', { lessonVersion: 2, requirePracticeFocus: true, correction: '', source: narration,
+      lesson: { narration, scene,
+        practice: { question: '有人没来如何操作？', choices: ['标记缺席者', '替缺席者签到'], correct, answer, focus } },
+    });
+  }
+  const ok = trial(0, '标记缺席者。按实际情况操作。');
+  assert.equal(ok.status, 0, ok.stderr);
+  assert.notEqual(trial(1, '替缺席者签到是错误的。').status, 0);
+  assert.notEqual(trial(1, '替缺席者签到。').status, 0);
+  assert.notEqual(trial(0, '标记缺席者。', '迟到者留在室内。').status, 0);
+  assert.notEqual(trial(0, '标记缺席者。', rule, { kind: 'options', labels: ['标记缺席者', '替缺席者签到'] }).status, 0);
+  assert.notEqual(trial(0, '标记缺席者。', rule, { ...handoff, labels: [...handoff.labels].reverse() }).status, 0);
+});
+
+test('一章多镜头随本句配音切换，不允许借用前句、反转否定或重叠', t => {
+  const first = '交班人把记录交给接班人。';
+  const focus = '记录不全时，接班人请作者补充。';
+  const narration = first + focus;
+  const next = { sentence: 2, kind: 'decision', labels: ['记录不全时', '接班人请作者补充'] };
+  const trial = shots => check(t, '<p>' + narration + '</p>', { lessonVersion: 2, requirePracticeFocus: true,
+    correction: '', source: narration, lesson: { narration, shots, scene: { kind: 'handoff', labels: ['交班人', '接班人'] },
+      practice: { question: '遗漏了一条记录怎么办？', choices: ['忽略', '请作者补充'], correct: 1,
+        answer: '请作者补充。保留依据。', focus } },
+  });
+  const ok = trial([next]);
+  assert.equal(ok.status, 0, ok.stderr);
+  for (const bad of [[next, next], [{ ...next, sentence: 1 }], [{ ...next, sentence: 7 }],
+    [{ ...next, labels: ['交班人', '请作者补充'] }], [{ ...next, labels: ['全时', '接班人请作者补充'] }]])
+    assert.notEqual(trial(bad).status, 0);
 });
