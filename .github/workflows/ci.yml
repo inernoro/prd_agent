@@ -46,6 +46,7 @@ jobs:
       admin: ${{ steps.baseline.outputs.full == 'true' || steps.filter.outputs.admin == 'true' }}
       cds: ${{ steps.baseline.outputs.full == 'true' || steps.filter.outputs.cds == 'true' }}
       cds_framework: ${{ steps.filter.outputs.cds_framework }}
+      cds_project_inventory: ${{ steps.filter.outputs.cds_project_inventory }}
       docs: ${{ steps.baseline.outputs.full == 'true' || steps.filter.outputs.docs == 'true' }}
       release_scripts: ${{ steps.baseline.outputs.full == 'true' || steps.filter.outputs.release_scripts == 'true' }}
       playwright_checks: ${{ steps.baseline.outputs.full == 'true' || steps.filter.outputs.playwright_checks == 'true' }}
@@ -149,6 +150,15 @@ jobs:
               - 'scripts/fixtures/generated-html-normalization-v1.json'
               - 'scripts/fixtures/opendesign-task-v1.json'
               - 'scripts/fixtures/opendesign-task-v1-direction.json'
+            cds_project_inventory:
+              - 'cds/web/src/index.css'
+              - 'cds/web/src/components/project/ProjectInventory*.tsx'
+              - 'cds/web/src/components/skeletons/PageSkeletons.tsx'
+              - 'cds/web/src/pages/ProjectListPage.tsx'
+              - 'cds/scripts/mobile-layout-smoke.mjs'
+              - 'cds/tests/web/wave4-darkmode-and-contrast-guard.test.ts'
+              - 'cds/tests/web/cds-mobile-rollout-contract.test.ts'
+              - '.github/workflows/ci.yml'
             cds_framework:
               - 'cds/web/src/pages/design-workspace/*Framework*.tsx'
               - 'cds/web/src/pages/design-workspace/design-framework*.css'
@@ -1197,6 +1207,14 @@ jobs:
             tests/services/identity-quorum.test.ts tests/services/preview-instance.test.ts \
             tests/services/registry-credentials.test.ts tests/services/registry-access.test.ts \
             tests/web/agent-onboarding.test.ts tests/web/auth-sso-readback.test.ts tests/web/settings-taxonomy-guard.test.ts
+      - name: Check CDS project inventory in mobile Chrome
+        if: needs.changes.outputs.cds_project_inventory == 'true'
+        run: |
+          CDS_CHROMIUM_PATH="$(command -v google-chrome)"
+          export CDS_CHROMIUM_PATH
+          pnpm exec vitest run tests/web/wave4-darkmode-and-contrast-guard.test.ts \
+            tests/web/cds-mobile-rollout-contract.test.ts tests/web/project-inventory-header.test.ts
+          CDS_SMOKE_ONLY=project-inventory pnpm run smoke:mobile-layout:offline
       - name: Check framework adoption in desktop and mobile Chrome
         if: needs.changes.outputs.cds_framework == 'true'
         env:
