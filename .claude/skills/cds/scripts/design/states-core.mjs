@@ -666,14 +666,21 @@ export const MOBILE_AESTHETIC_FN = (scope = 'body', opts = {}) => {
     });
   }
 
-  // 8. 多页签禁折行（M-08）：[role="tablist"] / [data-mobile-tabs] 内部页签不得换行成 >= 2 行
+  // 8. 多页签禁折行（M-08）：横向 [role="tablist"] / [data-mobile-tabs] 内部页签不得换行成 >= 2 行；
+  //    显式纵向导航（aria-orientation="vertical" / flex-direction: column / 单列垂直排列）不误报。
   const wrappedTablists = [];
   for (const list of root.querySelectorAll('[role="tablist"], [data-mobile-tabs]')) {
     if (!visible(list)) continue;
+    if (list.getAttribute('aria-orientation') === 'vertical') continue;
+    const listStyle = getComputedStyle(list);
+    if ((listStyle.flexDirection || '').startsWith('column')) continue;
     const tabs = [...list.querySelectorAll('[role="tab"], button, a')].filter(visible);
     if (tabs.length < 2) continue;
     const tops = tabs.map((t) => Math.round(t.getBoundingClientRect().top));
-    if (Math.max(...tops) - Math.min(...tops) >= 20) {
+    const lefts = tabs.map((t) => Math.round(t.getBoundingClientRect().left));
+    const isMultiRow = Math.max(...tops) - Math.min(...tops) >= 20;
+    const hasHorizontalSpread = Math.max(...lefts) - Math.min(...lefts) >= 16;
+    if (isMultiRow && hasHorizontalSpread) {
       wrappedTablists.push(`${label(list)}(${tabs.length}项折行)`);
     }
   }
@@ -687,9 +694,10 @@ export const MOBILE_AESTHETIC_FN = (scope = 'body', opts = {}) => {
     });
   }
 
-  // 9. 单屏实心主 CTA <= 1（M-09）：严禁列表卡片重复堆砌多颗实心主按钮
+  // 9. 单屏实心主 CTA <= 1（M-09）：覆盖 CDS/MAP/LLMGW 真实主按钮类（含 bg-primary / ep-button--primary /
+  //    cr-button-primary / map-btn-primary / is-primary 等），严格排除 bg-primary/10 等半透明软底变体。
   const primaryCtas = [];
-  const primaryClassRe = /(?:^|\s)(?:btn-primary|is-primary|ep-button-primary|cds-btn-primary|primary-cta)(?:\s|$)/;
+  const primaryClassRe = /(?:^|\s)(?:bg-primary|ep-button--primary|ep-button-primary|cr-button-primary|map-btn-primary|btn-primary|is-primary|cds-btn-primary|primary-cta)(?:\s|$)/;
   for (const el of root.querySelectorAll('button, a, [role="button"]')) {
     if (!visible(el)) continue;
     const r = el.getBoundingClientRect();
@@ -698,6 +706,8 @@ export const MOBILE_AESTHETIC_FN = (scope = 'body', opts = {}) => {
     const isPrimary =
       el.hasAttribute('data-primary-cta') ||
       el.hasAttribute('data-mobile-primary-cta') ||
+      el.getAttribute('data-variant') === 'primary' ||
+      el.getAttribute('data-tone') === 'primary' ||
       primaryClassRe.test(cls);
     if (isPrimary) primaryCtas.push(label(el));
   }

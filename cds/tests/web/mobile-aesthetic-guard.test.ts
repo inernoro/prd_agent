@@ -434,8 +434,8 @@ describe('CDS 移动端七项美学硬公约与机检守卫（FW-CDS-UI R-07）'
             makeEl('button', { attrs: { role: 'tab' }, text: '审批与追溯', rect: { left: 12, top: 184, width: 100, height: 30 } }),
           ],
         }),
-        makeEl('button', { attrs: { class: 'btn-primary' }, text: '发布环境 A', rect: { left: 240, top: 320, width: 110, height: 34 } }),
-        makeEl('button', { attrs: { class: 'btn-primary' }, text: '发布环境 B', rect: { left: 240, top: 520, width: 110, height: 34 } }),
+        makeEl('button', { attrs: { class: 'bg-primary text-primary-foreground hover:bg-primary-hover' }, text: '发布环境 A', rect: { left: 240, top: 320, width: 110, height: 34 } }),
+        makeEl('button', { attrs: { class: 'bg-primary text-primary-foreground' }, text: '发布环境 B', rect: { left: 240, top: 520, width: 110, height: 34 } }),
       ],
     });
 
@@ -445,6 +445,29 @@ describe('CDS 移动端七项美学硬公约与机检守卫（FW-CDS-UI R-07）'
     expect(ids).toContain('M-07-DOUBLE-SEARCH');
     expect(ids).toContain('M-08-WRAPPED-TABS');
     expect(ids).toContain('M-09-MULTI-PRIMARY-CTA');
+
+    // 纵向 TabsList（flex-col）与半透明软底按钮（bg-primary/10）不应误报
+    const verticalSafeRoot = makeEl('div', {
+      rect: { left: 0, top: 0, width: 375, height: 812 },
+      children: [
+        makeEl('div', {
+          attrs: { role: 'tablist' },
+          style: { flexDirection: 'column' },
+          rect: { left: 12, top: 56, width: 180, height: 120 },
+          children: [
+            makeEl('button', { attrs: { role: 'tab' }, text: '总览', rect: { left: 12, top: 56, width: 180, height: 34 } }),
+            makeEl('button', { attrs: { role: 'tab' }, text: '更新', rect: { left: 12, top: 96, width: 180, height: 34 } }),
+          ],
+        }),
+        makeEl('button', { attrs: { class: 'bg-primary/10 text-primary' }, text: '发布 A（轻底）', rect: { left: 240, top: 240, width: 110, height: 34 } }),
+        makeEl('button', { attrs: { class: 'bg-primary/15 text-primary' }, text: '发布 B（轻底）', rect: { left: 240, top: 320, width: 110, height: 34 } }),
+        makeEl('button', { attrs: { class: 'bg-primary text-primary-foreground' }, text: '唯一主操作', rect: { left: 240, top: 400, width: 110, height: 34 } }),
+      ],
+    });
+    const safeReport = withMockDom(verticalSafeRoot, () => MOBILE_AESTHETIC_FN('body'));
+    const safeIds = safeReport.issues.map((i: { ruleId: string }) => i.ruleId);
+    expect(safeIds).not.toContain('M-08-WRAPPED-TABS');
+    expect(safeIds).not.toContain('M-09-MULTI-PRIMARY-CTA');
   });
 
   it('全仓公共移动端底座 SSOT 与 MAP / CDS / LLMGW 三系统规范严格同源', () => {
