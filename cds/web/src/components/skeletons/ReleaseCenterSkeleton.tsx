@@ -10,7 +10,7 @@ const RELEASE_SECTIONS: ReadonlyArray<{ id: ReleaseCenterSection; label: string 
   { id: 'trace', label: '审批与追溯' },
 ];
 
-export const RELEASE_CENTER_BODY_CLASS = 'min-h-0 flex-1 overflow-y-auto px-6 pb-7 pt-5';
+export const RELEASE_CENTER_BODY_CLASS = 'min-h-0 flex-1 overflow-y-auto px-3 pb-6 pt-3 sm:px-6 sm:pb-7 sm:pt-5';
 export const RELEASE_CENTER_SECTIONS_CLASS = 'flex flex-col gap-[1.125rem]';
 
 export function ReleaseCenterNavigation({ section, badgeFor, onSelect }: {
@@ -18,7 +18,7 @@ export function ReleaseCenterNavigation({ section, badgeFor, onSelect }: {
   badgeFor?: (id: ReleaseCenterSection) => string;
   onSelect?: (id: ReleaseCenterSection) => void;
 }): JSX.Element {
-  return <nav className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-[hsl(var(--hairline))] px-6 py-2.5">
+  return <nav className="cds-hscroll-clean flex shrink-0 flex-nowrap items-center gap-1.5 overflow-x-auto border-b border-[hsl(var(--hairline))] px-3 py-2 sm:flex-wrap sm:px-6 sm:py-2.5">
     {RELEASE_SECTIONS.map(item => {
       const badge = badgeFor?.(item.id);
       return <button
@@ -27,7 +27,7 @@ export function ReleaseCenterNavigation({ section, badgeFor, onSelect }: {
         aria-pressed={section === item.id}
         onClick={() => onSelect?.(item.id)}
         disabled={!onSelect}
-        className={`flex h-8 items-center gap-1.5 rounded-lg px-3 text-[0.7812rem] transition-colors duration-150 ${
+        className={`cds-touch-target flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-3 text-[0.7812rem] transition-colors duration-150 ${
           section === item.id ? 'bg-primary/[0.12] font-semibold text-primary' : 'text-muted-foreground hover:bg-[hsl(var(--surface-sunken))]'
         }`}
       >

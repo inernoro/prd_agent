@@ -22,13 +22,13 @@ export function CodeReviewsSkeleton({ detail = false, listOnly = false }: { deta
   }
   return <div role="status" aria-label="正在读取代码审查" aria-busy="true" className="cr-stack" data-code-reviews-skeleton>
     {!listOnly && <>
-      <header className="cr-page-header" aria-hidden>
+      <header className="cr-page-header cr-list-header" aria-hidden>
         <div className="min-w-0 flex-1"><div className="cds-loading-skeleton-line cr-skeleton-title" /><div className="cds-loading-skeleton-line cr-skeleton-subtitle" /></div>
         <div className="cr-page-actions">
           <div className="cds-loading-skeleton-panel cr-skeleton-control cr-desktop w-[7.8rem]" />
           <div className="cds-loading-skeleton-panel cr-skeleton-control w-[5.75rem]" />
           <div className="cds-loading-skeleton-panel cr-skeleton-control w-[7.25rem]" />
-          <div className="cds-loading-skeleton-panel cr-skeleton-control cr-mobile w-[3.235294rem]" />
+          <div className="cds-loading-skeleton-panel cr-skeleton-control cr-mobile w-[2.352941rem]" />
         </div>
       </header>
       <section className="cr-filters" aria-hidden>
