@@ -6712,6 +6712,8 @@ app.MapPost("/gw/logical-models", async (HttpContext http, [FromBody] CreateLogi
     var modelType = body?.ModelType?.Trim().ToLowerInvariant() ?? string.Empty;
     if (publicId.Length is < 2 or > 160 || !System.Text.RegularExpressions.Regex.IsMatch(publicId, "^[a-zA-Z0-9][a-zA-Z0-9._:/-]*$"))
         return Json(ApiEnvelope<LogicalModelItem>.Fail("INVALID_PUBLIC_ID", "模型标识只允许字母、数字、点、下划线、冒号、斜杠和连字符"), jsonOptions, 400);
+    if (GatewayModelCatalogPolicy.IsReservedPublicId(publicId))
+        return Json(ApiEnvelope<LogicalModelItem>.Fail("RESERVED_PUBLIC_ID", $"模型标识「{publicId}」为网关静态目录保留路径，请换一个标识"), jsonOptions, 400);
     if (name.Length is < 2 or > 120)
         return Json(ApiEnvelope<LogicalModelItem>.Fail("INVALID_NAME", "模型名称长度必须为 2 到 120"), jsonOptions, 400);
     if (modelType.Length is < 2 or > 40 || !System.Text.RegularExpressions.Regex.IsMatch(modelType, "^[a-z0-9-]+$"))

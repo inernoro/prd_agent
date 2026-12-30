@@ -61,13 +61,63 @@ public static class BatchReplaceUpstreamService
         if (disablePreviousOfferings || otherEnabledOfferingCount <= 0)
             return null;
 
-        var normalized = string.IsNullOrWhiteSpace(routingStrategy)
-            ? "priority"
-            : routingStrategy.Trim().ToLowerInvariant();
-        if (string.Equals(normalized, "priority", StringComparison.Ordinal))
+        var normalized = CallTracePlanner.NormalizeStrategy(routingStrategy) ?? CallTracePlanner.StrategyPriority;
+        if (string.Equals(normalized, CallTracePlanner.StrategyPriority, StringComparison.Ordinal))
             return null;
 
         return $"当前路由策略为 {normalized}，保留旧线路时旧型号仍会参与首发分流，无法保证仅作备用；请勾选「停用旧线路」或先将策略切换为 priority";
+    }
+
+    /// <summary>
+    /// 依据共享路由判据 <see cref="CallTracePlanner.QueueByStrategy"/>（镜像自 GatewayRouteSelection）
+    /// 推演替换后的实际首发队首。即便在 priority 策略下，健康档（Healthy=0 优于 Degraded=1）仍高于 Priority：
+    /// 若既有目标线路处于降级态而保留的旧线路处于健康态，仅调整优先级仍无法让新型号成为主力，必须拒绝保留旧线。
+    /// </summary>
+    public static string? ValidatePostReplacePrimary(
+        string? routingStrategy,
+        bool disablePreviousOfferings,
+        BsonDocument? matchedExisting,
+        IReadOnlyCollection<BsonDocument> otherEnabled,
+        int targetPriority)
+    {
+        var strategyError = ValidateStandbySemantics(routingStrategy, disablePreviousOfferings, otherEnabled.Count);
+        if (strategyError is not null)
+            return strategyError;
+
+        if (disablePreviousOfferings || otherEnabled.Count == 0)
+            return null;
+
+        const string targetCandidateId = "__batch_replace_target__";
+        var candidates = new List<CallTracePlanner.RouteCandidate>(otherEnabled.Count + 1)
+        {
+            new(
+                targetCandidateId,
+                targetPriority,
+                matchedExisting?.AsNullableInt("Weight") ?? 100,
+                matchedExisting?.AsNullableInt("HealthStatus") ?? 0,
+                Enabled: true,
+                TargetUsable: true),
+        };
+        foreach (var other in otherEnabled)
+        {
+            var otherPriority = other.AsNullableInt("Priority") ?? 100;
+            var shiftedPriority = otherPriority <= targetPriority
+                ? Math.Min(10000, targetPriority + 10)
+                : otherPriority;
+            candidates.Add(new CallTracePlanner.RouteCandidate(
+                other.GetStringOrEmpty("_id"),
+                shiftedPriority,
+                other.AsNullableInt("Weight") ?? 100,
+                other.AsNullableInt("HealthStatus") ?? 0,
+                Enabled: true,
+                TargetUsable: true));
+        }
+
+        var queue = CallTracePlanner.QueueByStrategy(candidates, CallTracePlanner.StrategyPriority, seed: 0);
+        if (queue.Count > 0 && string.Equals(queue[0].Id, targetCandidateId, StringComparison.Ordinal))
+            return null;
+
+        return "目标线路当前处于降级态（Degraded），但保留的旧线路处于健康态（Healthy）；运行时按健康档优先仍会先走旧线路，无法保证新型号成为主力，请勾选「停用旧线路」或待目标线路恢复健康后再保留作备";
     }
 
     /// <summary>
@@ -325,8 +375,10 @@ public static class BatchReplaceUpstreamService
                 .Where(x => x.AsNullableBool("Enabled") == true
                     && !string.Equals(x.GetStringOrEmpty("_id"), matchedId, StringComparison.Ordinal))
                 .ToList();
-            var routingStrategy = logical.AsNullableString("RoutingStrategy")?.Trim().ToLowerInvariant() ?? "priority";
-            var standbyError = ValidateStandbySemantics(routingStrategy, disablePrevious, otherEnabled.Count);
+            var routingStrategy = CallTracePlanner.NormalizeStrategy(logical.AsNullableString("RoutingStrategy"))
+                ?? CallTracePlanner.StrategyPriority;
+            var targetPriority = ComputeTargetPriority(body.Priority, disablePrevious, existing, matchedId);
+            var standbyError = ValidatePostReplacePrimary(routingStrategy, disablePrevious, matchedExisting, otherEnabled, targetPriority);
             if (standbyError is not null)
             {
                 items.Add(new BatchReplaceUpstreamItemResult
@@ -346,7 +398,6 @@ public static class BatchReplaceUpstreamService
                 });
                 continue;
             }
-            var targetPriority = ComputeTargetPriority(body.Priority, disablePrevious, existing, matchedId);
             var action = matchedExisting is not null ? "promote_existing" : "create_and_promote";
 
             // 已是唯一启用的主线路且不要求调整，归为 noop（仍视为成功对齐）。
@@ -354,7 +405,7 @@ public static class BatchReplaceUpstreamService
                 && matchedExisting.AsNullableBool("Enabled") == true
                 && (!disablePrevious || otherEnabled.Count == 0)
                 && (otherEnabled.Count == 0
-                    || (string.Equals(routingStrategy, "priority", StringComparison.Ordinal)
+                    || (string.Equals(routingStrategy, CallTracePlanner.StrategyPriority, StringComparison.Ordinal)
                         && (matchedExisting.AsNullableInt("Priority") ?? 100) < otherEnabled.Min(x => x.AsNullableInt("Priority") ?? 100)));
 
             if (alreadyPrimaryAndClean)

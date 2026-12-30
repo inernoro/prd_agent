@@ -189,6 +189,44 @@ public class GatewayBatchReplaceUpstreamTests
     }
 
     [Fact]
+    public void ValidatePostReplacePrimary_RejectsDegradedTargetWhenHealthyStandbyRetained()
+    {
+        var degradedTarget = new BsonDocument { ["_id"] = "off-target", ["Enabled"] = true, ["Priority"] = 10, ["HealthStatus"] = 1 };
+        var healthyTarget = new BsonDocument { ["_id"] = "off-target", ["Enabled"] = true, ["Priority"] = 10, ["HealthStatus"] = 0 };
+        var healthyOld = new List<BsonDocument>
+        {
+            new() { ["_id"] = "off-old", ["Enabled"] = true, ["Priority"] = 100, ["HealthStatus"] = 0 },
+        };
+        var degradedOld = new List<BsonDocument>
+        {
+            new() { ["_id"] = "off-old", ["Enabled"] = true, ["Priority"] = 100, ["HealthStatus"] = 1 },
+        };
+
+        // priority 策略保留健康旧线路时，降级目标无法成为共享判据队首，必须拒绝
+        var err = BatchReplaceUpstreamService.ValidatePostReplacePrimary("priority", disablePreviousOfferings: false, degradedTarget, healthyOld, targetPriority: 10);
+        Assert.NotNull(err);
+        Assert.Contains("降级态", err);
+
+        // 停用旧线路或旧线路同为降级态、或目标线路健康时均允许
+        Assert.Null(BatchReplaceUpstreamService.ValidatePostReplacePrimary("priority", disablePreviousOfferings: true, degradedTarget, healthyOld, targetPriority: 10));
+        Assert.Null(BatchReplaceUpstreamService.ValidatePostReplacePrimary("priority", disablePreviousOfferings: false, degradedTarget, degradedOld, targetPriority: 10));
+        Assert.Null(BatchReplaceUpstreamService.ValidatePostReplacePrimary("priority", disablePreviousOfferings: false, healthyTarget, healthyOld, targetPriority: 10));
+    }
+
+    [Fact]
+    public void ReservedPublicId_BlocksStaticCatalogSubpaths()
+    {
+        Assert.True(GatewayModelCatalogPolicy.IsReservedPublicId("recommendations"));
+        Assert.True(GatewayModelCatalogPolicy.IsReservedPublicId("RECOMMENDATIONS"));
+        Assert.False(GatewayModelCatalogPolicy.IsReservedPublicId("gpt-6.3-astra"));
+        Assert.False(GatewayModelCatalogPolicy.IsReservedPublicId("openai/recommendations"));
+
+        var aliasErr = LogicalModelAliasPolicy.Validate("stable", "default-chat-curated", ["recommendations"]);
+        Assert.NotNull(aliasErr);
+        Assert.Contains("保留路径", aliasErr);
+    }
+
+    [Fact]
     public void FrontendBatchReplacePanel_MatchesBackendDtoContract()
     {
         var dir = new DirectoryInfo(AppContext.BaseDirectory);

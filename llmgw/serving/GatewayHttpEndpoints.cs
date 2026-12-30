@@ -1573,6 +1573,8 @@ public static class GatewayHttpEndpoints
                         cancellation?.Token ?? CancellationToken.None);
                 await foreach (var chunk in stream)
                 {
+                    if (chunk.Type == GatewayChunkType.Start && chunk.Resolution is not null)
+                        ApplyFallbackResponseHeaders(http, routedRequest.ExpectedModel, chunk.Resolution);
                     if (chunk.Type == GatewayChunkType.Done)
                     {
                         taskUsage = chunk.TokenUsage;

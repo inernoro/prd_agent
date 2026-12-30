@@ -44,6 +44,18 @@ public static class GatewayModelCatalogPolicy
         "image-layering",
     };
 
+    private static readonly HashSet<string> ReservedPublicIds = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "recommendations",
+    };
+
+    /// <summary>判断是否与静态目录路由（如 /v1/models/recommendations）冲突的保留模型标识。</summary>
+    public static bool IsReservedPublicId(string? publicId)
+    {
+        var trimmed = (publicId ?? string.Empty).Trim();
+        return trimmed.Length > 0 && ReservedPublicIds.Contains(trimmed);
+    }
+
     private static readonly Regex VersionRegex = new(
         @"(?<ver>(?:20[2-9][0-9]-[01][0-9]-[0-3][0-9]|20[2-9][0-9][01][0-9][0-3][0-9]|v?\d+(?:[.-]\d+){1,2}))",
         RegexOptions.Compiled | RegexOptions.IgnoreCase);

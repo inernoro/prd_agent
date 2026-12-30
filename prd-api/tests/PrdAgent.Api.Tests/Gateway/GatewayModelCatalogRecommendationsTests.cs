@@ -283,6 +283,41 @@ public class GatewayModelCatalogRecommendationsTests
         }
     }
 
+    [Fact]
+    public async Task NativeStreamEndpoint_EmitsFallbackHeadersBeforeFirstSseChunk()
+    {
+        var accessor = new LLMRequestContextAccessor();
+        var stubGateway = new RecordingGateway(accessor, emitFallback: true);
+        await using var app = BuildHost(stubGateway, contextAccessor: accessor);
+        await app.StartAsync();
+        try
+        {
+            using var req = new HttpRequestMessage(HttpMethod.Post, "/gw/v1/stream")
+            {
+                Content = new StringContent(
+                    "{\"AppCallerCode\":\"test.code::stream\",\"ModelType\":\"code\",\"ExpectedModel\":\"gpt-5.0-old\",\"RequestBody\":{\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}}",
+                    Encoding.UTF8,
+                    "application/json"),
+            };
+            req.Headers.Add("X-Gateway-Key", TestGatewayKey);
+            req.Headers.Add(GatewayModelCatalogPolicy.FallbackHeaderName, GatewayModelCatalogPolicy.FallbackHeaderAutoValue);
+
+            var response = await GatewayAuthorizedTaskFixture.Client(app).SendAsync(req);
+            response.StatusCode.ShouldBe(HttpStatusCode.OK);
+            stubGateway.ObservedAllowVersionFallback.ShouldBeTrue();
+            response.Headers.GetValues(GatewayModelCatalogPolicy.FallbackAppliedHeader).ShouldContain("true");
+            response.Headers.GetValues(GatewayModelCatalogPolicy.RequestedModelHeader).ShouldContain("gpt-5.0-old");
+            response.Headers.GetValues(GatewayModelCatalogPolicy.ActualModelHeader).ShouldContain("gpt-6.3-astra");
+            response.Headers.GetValues(GatewayModelCatalogPolicy.FallbackReasonHeader).ShouldContain("auto_type_default:gpt-5.0-old->gpt-6.3-astra");
+            var body = await response.Content.ReadAsStringAsync();
+            body.ShouldContain("gpt-6.3-astra");
+        }
+        finally
+        {
+            await app.StopAsync();
+        }
+    }
+
     private static WebApplication BuildHost(
         ILlmGateway gateway,
         ILLMRequestContextAccessor? contextAccessor = null,
