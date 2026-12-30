@@ -70,7 +70,15 @@ public class GatewayBatchReplaceUpstreamTests
 
         var tts = GatewayModelCatalogPolicy.BuildRequestContract("tts");
         Assert.Equal("POST /gw/v1/raw", tts.PreferredEndpoint);
+        Assert.Contains("ExpectedModel", tts.RequiredParameters);
+        Assert.Contains("binaryContent", tts.ResponseMode);
         Assert.DoesNotContain(tts.AllowedEndpoints, x => x.Contains("/v1/audio/speech", StringComparison.OrdinalIgnoreCase));
+
+        var embedding = GatewayModelCatalogPolicy.BuildRequestContract("embedding");
+        Assert.Contains("ExpectedModel", embedding.RequiredParameters);
+
+        var asrRaw = GatewayModelCatalogPolicy.BuildRequestContract("asr");
+        Assert.Contains("ExpectedModel", asrRaw.RequiredParameters);
 
         var asrStream = GatewayModelCatalogPolicy.BuildRequestContract("asr", primaryExchangeTransformerType: "doubao-asr-stream");
         Assert.Equal("GET /gw/v1/asr/live", asrStream.PreferredEndpoint);
@@ -78,6 +86,7 @@ public class GatewayBatchReplaceUpstreamTests
 
         var video = GatewayModelCatalogPolicy.BuildRequestContract("video-gen");
         Assert.Equal("POST /gw/v1/raw", video.PreferredEndpoint);
+        Assert.Contains("ExpectedModel", video.RequiredParameters);
         Assert.Equal("async_task", video.ResponseMode);
     }
 
@@ -140,6 +149,12 @@ public class GatewayBatchReplaceUpstreamTests
         var mismatch = BatchReplaceUpstreamService.ValidateExchangeModelTypeCompatibility("chat", "exchange", exchange, "doubao-seed-tts-3.0");
         Assert.NotNull(mismatch);
         Assert.Contains("tts", mismatch);
+        Assert.Null(BatchReplaceUpstreamService.ValidateTargetOfferingHealth(null));
+        Assert.Null(BatchReplaceUpstreamService.ValidateTargetOfferingHealth(new BsonDocument { ["HealthStatus"] = 0 }));
+        Assert.Null(BatchReplaceUpstreamService.ValidateTargetOfferingHealth(new BsonDocument { ["HealthStatus"] = 1 }));
+        var brokenErr = BatchReplaceUpstreamService.ValidateTargetOfferingHealth(new BsonDocument { ["HealthStatus"] = 2 });
+        Assert.NotNull(brokenErr);
+        Assert.Contains("熔断", brokenErr);
     }
 
     [Theory]

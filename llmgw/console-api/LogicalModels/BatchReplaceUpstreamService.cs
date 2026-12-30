@@ -70,6 +70,19 @@ public static class BatchReplaceUpstreamService
         return $"当前路由策略为 {normalized}，保留旧线路时旧型号仍会参与首发分流，无法保证仅作备用；请勾选「停用旧线路」或先将策略切换为 priority";
     }
 
+    /// <summary>
+    /// 校验已存在的目标线路健康态：处于熔断态（HealthStatus == 2）的线路在运行时会被
+    /// GatewayRouteSelection.SkipReason 跳过，不得直接切为主力或据此停用健康旧线。
+    /// </summary>
+    public static string? ValidateTargetOfferingHealth(BsonDocument? matchedExisting)
+    {
+        if (matchedExisting is null)
+            return null;
+        if ((matchedExisting.AsNullableInt("HealthStatus") ?? 0) == 2)
+            return "目标线路当前处于熔断态（Unavailable），无法直接设为对照主力；请先在详情页核对上游并「手动恢复」该线路后再替换";
+        return null;
+    }
+
     /// <summary>检查兑换所别名的声明用途是否与目标逻辑模型用途冲突。</summary>
     public static string? ValidateExchangeModelTypeCompatibility(
         string logicalModelType,
@@ -288,6 +301,26 @@ public static class BatchReplaceUpstreamService
                 fb.Not(fb.Exists("SupersededByOfferingId")))).FirstOrDefaultAsync(ct);
 
             var matchedId = matchedExisting?.GetStringOrEmpty("_id");
+            var healthError = ValidateTargetOfferingHealth(matchedExisting);
+            if (healthError is not null)
+            {
+                items.Add(new BatchReplaceUpstreamItemResult
+                {
+                    LogicalModelId = logicalId,
+                    PublicId = publicId,
+                    Name = name,
+                    ModelType = modelType,
+                    CatalogTier = catalogTier,
+                    PreviousUpstreamModel = oldPrimaryModel,
+                    TargetUpstreamModel = targetUpstreamModel,
+                    BoundCallerCount = boundCallers,
+                    IsDefaultForType = isDefault,
+                    Status = "skipped",
+                    Action = "skip",
+                    Reason = healthError,
+                });
+                continue;
+            }
             var otherEnabled = existing
                 .Where(x => x.AsNullableBool("Enabled") == true
                     && !string.Equals(x.GetStringOrEmpty("_id"), matchedId, StringComparison.Ordinal))
@@ -345,9 +378,6 @@ public static class BatchReplaceUpstreamService
                 continue;
             }
 
-            var matchedCircuitBroken = matchedExisting is not null && (matchedExisting.AsNullableInt("HealthStatus") ?? 0) == 2;
-            var circuitBrokenHint = matchedCircuitBroken ? "（既有线路当前处于熔断态，不强行清空健康状态，需待冷却试探或手动恢复）" : string.Empty;
-
             if (dryRun)
             {
                 items.Add(new BatchReplaceUpstreamItemResult
@@ -364,13 +394,13 @@ public static class BatchReplaceUpstreamService
                     IsDefaultForType = isDefault,
                     Status = "planned",
                     Action = action,
-                    Reason = (action == "promote_existing"
+                    Reason = action == "promote_existing"
                         ? (disablePrevious && otherEnabled.Count > 0
                             ? $"启用并置顶既有目标线路（P{targetPriority}），同时停用 {otherEnabled.Count} 条旧线路"
                             : $"启用并置顶既有目标线路（P{targetPriority}），保留旧线路作备")
                         : (disablePrevious && otherEnabled.Count > 0
                             ? $"新增目标线路（P{targetPriority}），同时停用 {otherEnabled.Count} 条旧线路"
-                            : $"新增目标线路（P{targetPriority}），保留旧线路作备")) + circuitBrokenHint,
+                            : $"新增目标线路（P{targetPriority}），保留旧线路作备"),
                 });
                 continue;
             }
@@ -466,9 +496,9 @@ public static class BatchReplaceUpstreamService
                     IsDefaultForType = isDefault,
                     Status = "replaced",
                     Action = action,
-                    Reason = (disablePrevious && disabledCount > 0
+                    Reason = disablePrevious && disabledCount > 0
                         ? $"已切换至 {targetUpstreamModel}（P{targetPriority}），并停用 {disabledCount} 条旧线路"
-                        : $"已切换至 {targetUpstreamModel}（P{targetPriority}），旧线路已保留作备") + circuitBrokenHint,
+                        : $"已切换至 {targetUpstreamModel}（P{targetPriority}），旧线路已保留作备",
                 });
             }
             catch (MongoWriteException ex) when (ex.WriteError?.Category == ServerErrorCategory.DuplicateKey)
