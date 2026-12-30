@@ -1973,6 +1973,7 @@ export function DesignBoardCanvas({
             : (idx - 1 + list.length) % list.length;
         const nextItem = list[nextIdx];
         if (nextItem) {
+          pendingSheetNarrowRef.current = null;
           setActivePresentKey(nextItem.key);
           if (nextItem.sheet.id === gestureCtxRef.current.displayedSheetId) {
             setSelectedFrameId(nextItem.frame.id);
@@ -1998,6 +1999,7 @@ export function DesignBoardCanvas({
           const target = resolved.frame;
           const cleanTitle = cleanFrameDisplayTitle(target.code, target.title);
           if (ctx.presentMode && curPresentSheet) {
+            pendingSheetNarrowRef.current = null;
             setActivePresentKey(`${curPresentSheet.id}::${target.id}`);
             if (curPresentSheet.id === ctx.displayedSheetId) {
               setSelectedFrameId(target.id);
@@ -4016,15 +4018,18 @@ export function DesignBoardCanvas({
     const allSheets = ensureBoardSheets(activeBoard);
     const targetSheet =
       (targetSheetId ? allSheets.find(s => s.id === targetSheetId) : undefined) ?? allSheets[0];
-    if (!targetSheet || !targetSheet.frames.some(f => f.id === frame.id)) {
+    const isTargetDisplayed =
+      Boolean(targetSheet) && (!currentDisplayedSheetId || targetSheet.id === currentDisplayedSheetId);
+    const sourceFrames = isTargetDisplayed ? activeBoard.frames : (targetSheet?.frames ?? []);
+    if (!targetSheet || !sourceFrames.some(f => f.id === frame.id)) {
       announce('未在目标纸张找到该画框，决策未生效');
       return false;
     }
 
-    let nextWinner = targetSheet.winnerFrameId;
+    let nextWinner = isTargetDisplayed ? activeBoard.winnerFrameId : targetSheet.winnerFrameId;
     let nextPromoted = activeBoard.promotedDesignKey;
 
-    const nextTargetFrames = targetSheet.frames.map(f => {
+    const nextTargetFrames = sourceFrames.map(f => {
       if (f.id !== frame.id) return f;
       let votes = f.votes ? [...f.votes] : [];
       let comments = f.comments ? [...f.comments] : [];
@@ -4061,7 +4066,6 @@ export function DesignBoardCanvas({
       nextPromoted = input.designKey || nextPromoted || `${mod}/${activeBoard.id.toLowerCase()}-${frame.code.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`;
     }
 
-    const isTargetDisplayed = !currentDisplayedSheetId || targetSheet.id === currentDisplayedSheetId;
     const nextSheets = allSheets.map(s =>
       s.id === targetSheet.id
         ? { ...s, updatedAt: now, frames: nextTargetFrames, winnerFrameId: nextWinner }
@@ -4485,6 +4489,7 @@ export function DesignBoardCanvas({
         ? presentPlaylist[(currentIndex + 1) % frameTotal]
         : undefined;
     const jumpToPresentItem = (target: (typeof presentPlaylist)[number]) => {
+      pendingSheetNarrowRef.current = null;
       setActivePresentKey(target.key);
       if (target.sheet.id === displayedSheetId) {
         setSelectedFrameId(target.frame.id);
@@ -4544,6 +4549,7 @@ export function DesignBoardCanvas({
                     aria-pressed={effectivePresentScope === 'all'}
                     title={`跨全部 ${presentSheets.length} 张纸连续放映共 ${totalPresentAllFrames} 屏`}
                     onClick={() => {
+                      pendingSheetNarrowRef.current = null;
                       const stayKey = `${currentPresentSheet.id}::${currentPresentFrame.id}`;
                       setPresentScope('all');
                       setActivePresentKey(stayKey);
@@ -4585,6 +4591,7 @@ export function DesignBoardCanvas({
                         const switched = activateBoardSheet(activeBoard, currentPresentSheet.id);
                         if (switched) {
                           rawOnUpdateBoard(switched);
+                          onSelectSheetUrl?.(currentPresentSheet.id);
                         } else {
                           pendingSheetNarrowRef.current = null;
                         }
@@ -4600,6 +4607,7 @@ export function DesignBoardCanvas({
                   className="db-present-sheet-select"
                   value={currentPresentSheet.id}
                   onChange={event => {
+                    pendingSheetNarrowRef.current = null;
                     const targetSheetId = event.target.value;
                     if (effectivePresentScope === 'all') {
                       const firstInTarget = presentPlaylist.find(item => item.sheet.id === targetSheetId);
