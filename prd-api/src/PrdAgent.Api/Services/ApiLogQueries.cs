@@ -198,9 +198,10 @@ internal static partial class ApiLogQueries
     // 调用方在 ScanAsync 内执行，已缓存的分页不参与全量查询排队。
     private static async Task<BsonDocument?> RankAsync(
         IMongoCollection<ApiRequestLog> logs, FilterDefinition<ApiRequestLog> filter, int take, bool withTime,
-        bool targeted, long started, CancellationToken ct) =>
+        bool targeted, long started, CancellationToken ct, BsonDocument? hint = null) =>
         await logs.Aggregate(new AggregateOptions
             {
+                Hint = hint,
                 MaxTime = HistoryStageLimit(Stopwatch.GetElapsedTime(started), targeted ? TimeLimit : RequestLimit),
                 AllowDiskUse = false
             })

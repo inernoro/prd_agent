@@ -194,6 +194,7 @@ it('renders rows before the count, then reconciles insertion order with the exac
   const calls = requests.list.mock.calls.map(([p]) => p).filter(p => p?.status !== 'running');
   expect(calls[0]).toMatchObject({ phase: 'page', page: 1, excludeRunning: true, excludeNoise: true });
   expect(calls[1]).toEqual({ ...calls[0], phase: 'total', previewKey: 'order' });
+  expect(requests.meta).not.toHaveBeenCalled();
   expect(host.textContent).toContain('GET /recent');
   expect(host.textContent).toContain('最近写入');
   expect(host.textContent).not.toContain('共 0 条');
@@ -202,6 +203,7 @@ it('renders rows before the count, then reconciles insertion order with the exac
   expect(requests.list.mock.calls.some(([p]) => p?.page === 2)).toBe(false);
   await act(async () => finish({ success: true, data: { total: 1039350, items: [row('/first')], replacePage: true } }));
   expect(host.textContent).toContain('共 1039350 条 · 第 1/34645 页');
+  expect(requests.meta).toHaveBeenCalledTimes(1);
   expect(button('下一页').disabled).toBe(false);
   expect(host.textContent).toContain('GET /first');
   expect(host.textContent).not.toContain('/recent');
@@ -303,12 +305,14 @@ it('preserves the list on a count error and retries only the count', async () =>
   await act(async () => root.render(<SystemLogsTab />));
   expect(host.textContent).toContain('GET /recent');
   expect(host.textContent).not.toContain('database detail');
+  expect(requests.meta).toHaveBeenCalledTimes(1);
   expect(button('下一页').disabled).toBe(true);
   requests.list.mockClear();
   await act(async () => button('重试统计').click());
   expect(requests.list).toHaveBeenCalledTimes(1);
   expect(requests.list.mock.calls[0][0]?.phase).toBe('total');
   expect(host.textContent).toContain('共 175 条');
+  expect(requests.meta).toHaveBeenCalledTimes(1);
   expect(host.textContent).toContain('GET /recent');
 });
 

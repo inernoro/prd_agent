@@ -37,12 +37,15 @@ internal static partial class ApiLogQueries
         }
     }
 
-    private static string Scope(FilterDefinition<ApiRequestLog> filter, string viewer, int size)
+    private static (string Scope, bool DefaultRange) Describe(FilterDefinition<ApiRequestLog> filter, string viewer, int size)
     {
         var rendered = filter.Render(new RenderArgs<ApiRequestLog>(
             BsonSerializer.LookupSerializer<ApiRequestLog>(), BsonSerializer.SerializerRegistry));
         var fields = new BsonDocument { { "viewer", viewer }, { "size", size }, { "filter", rendered } };
-        return Convert.ToHexString(SHA256.HashData(fields.ToBson()));
+        // 默认列表仅排除进行中和噪声路径。日期、精确筛选和跨批次范围仍由查询规划器决定读取顺序。
+        var defaultRange = rendered.Elements.All(e => e.Value is BsonDocument op && op.ElementCount == 1 &&
+            (e.Name == "Status" && op.Contains("$ne") || e.Name == "Path" && op.Contains("$nin")));
+        return (Convert.ToHexString(SHA256.HashData(fields.ToBson())), defaultRange);
     }
 
     // 上一批多取一条，用它作为下一批的包含端点。并列时间按 ID 降序，空时间排在最后。
@@ -74,7 +77,8 @@ internal static partial class ApiLogQueries
         var offset = (long)(page - 1) * size;
         var start = offset - offset % capacity;
         var cache = History.GetValue(logs.Database, _ => new MemoryCache(new MemoryCacheOptions { SizeLimit = 64 }));
-        var address = new Address(historyKey ?? Guid.NewGuid().ToString("N"), Scope(filter, viewer, size), start);
+        var (scope, defaultRange) = Describe(filter, viewer, size);
+        var address = new Address(historyKey ?? Guid.NewGuid().ToString("N"), scope, start);
 
         async Task<Block> ReadBlock()
         {
@@ -92,7 +96,9 @@ internal static partial class ApiLogQueries
                 match &= FromBoundary(boundary.Id, boundary.Time);
             }
 
-            var ranked = await RankAsync(logs, match, capacity + 1, true, targeted, started, ct);
+            // 默认全范围先遇到新写入的记录，减少 topN 反复替换。排序和计数仍覆盖所有命中项。
+            var hint = defaultRange && prior == null && !targeted ? new BsonDocument("$natural", -1) : null;
+            var ranked = await RankAsync(logs, match, capacity + 1, true, targeted, started, ct, hint);
             var count = ranked?["total"].ToInt64() ?? 0;
             var keys = ranked?["ids"].AsBsonArray.Select(row => new Position(row["id"],
                 row.AsBsonDocument.GetValue("time", BsonNull.Value) is BsonDateTime dt ? dt.MillisecondsSinceEpoch : null))

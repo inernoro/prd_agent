@@ -406,9 +406,10 @@ public class ApiLogQueriesTests
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task RecentPreviewDoesNotCountAndTheFullRankingOnlyReloadsChangedRows(bool changed)
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task RecentPreviewDoesNotCountAndTheFullRankingOnlyReloadsChangedRows(bool changed, bool filtered)
     {
         var logs = new Mock<IMongoCollection<ApiRequestLog>>(MockBehavior.Strict);
         var serializer = BsonSerializer.LookupSerializer<ApiRequestLog>();
@@ -417,6 +418,7 @@ public class ApiLogQueriesTests
         logs.SetupGet(x => x.DocumentSerializer).Returns(serializer);
         var f = Builders<ApiRequestLog>.Filter;
         var filter = f.Ne(x => x.Status, "running") & f.Nin(x => x.Path, new[] { "/api/logs/api" });
+        if (filtered) filter &= f.Eq(x => x.Method, "GET");
         var ids = new BsonArray { "new", "old" };
         var exact = changed ? new BsonArray { "late", "new" } : ids;
         var calls = 0;
@@ -437,7 +439,8 @@ public class ApiLogQueriesTests
                     Assert.DoesNotContain(stages, s => s.Contains("$group") || s.Contains("$count"));
                     return Task.FromResult(Cursor(new[] { "new", "old", "older" }.Select(id => new BsonDocument("_id", id)).ToArray()));
                 }
-                Assert.Null(options.Hint);
+                if (filtered) Assert.Null(options.Hint);
+                else Assert.Equal(new BsonDocument("$natural", -1), options.Hint);
                 Assert.Equal(filter.Render(renderer), stages[0]["$match"]);
                 Assert.Equal(ApiLogQueries.RankIds(41, withTime: true), stages[1]);
                 var keys = exact.Select(id => id.AsString).Concat(Enumerable.Range(3, 39).Select(i => $"older-{i}"));

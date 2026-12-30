@@ -245,6 +245,7 @@ export default function SystemLogsTab() {
     listRequest.current?.abort();
     const controller = new AbortController();
     listRequest.current = controller;
+    let awaitingTotal = false;
     setLoading(true);
     setQueryError('');
     const fail = (message: string) => {
@@ -289,7 +290,8 @@ export default function SystemLogsTab() {
         setItems(res.data.items);
         setTotal(res.data.total ?? null);
         setHasMore(res.data.hasMore === true);
-        setCountQuery(params.phase === 'page' && res.data.total == null ? {
+        awaitingTotal = params.phase === 'page' && res.data.total == null;
+        setCountQuery(awaitingTotal ? {
           params: { ...params, phase: 'total', previewKey: res.data.previewKey },
           signal: controller.signal, failed: false,
         } : null);
@@ -302,7 +304,7 @@ export default function SystemLogsTab() {
     } finally {
       if (!controller.signal.aborted) {
         setLoading(false);
-        setMetaState((state) => state === 'waiting' ? 'loading' : state);
+        if (!awaitingTotal) setMetaState((state) => state === 'waiting' ? 'loading' : state);
       }
     }
   }, [pageSize, qUserId, qPath, qRequestId, qStatusCode, qClientType, qMethod, qAppName, qDirection, qStatus, qFrom, qTo, excludeNoise]);
@@ -350,6 +352,9 @@ export default function SystemLogsTab() {
       setCountQuery(null);
     }).catch(() => {
       if (!signal.aborted) setCountQuery({ ...countQuery, failed: true });
+    }).finally(() => {
+      // 统计与筛选项在服务端串行。统计完成或失败后再请求选项，排队不能耗尽第二个请求的时限。
+      if (!signal.aborted) setMetaState((state) => state === 'waiting' ? 'loading' : state);
     });
   }, [countQuery]);
 
