@@ -68,6 +68,12 @@ function canRequestMaintenance(req: OperatorCaller): boolean {
 export function isOperatorSubmission(method: string, path: string): boolean {
   return method === 'POST' && /^\/api\/cds-system\/operator\/request\/?$/i.test(path);
 }
+
+export function isProjectMongoApprovalRoute(method: string, path: string): boolean {
+  return isOperatorSubmission(method, path) || (method === 'GET'
+    && /^\/api\/cds-system\/operator\/(?:capabilities|mine|requests\/[a-z0-9_-]+)\/?$/i.test(path));
+}
+
 const ordinaryJson = json();
 const recoveryJson = json({
   limit: '516kb', // 512 KiB for the verified batch plus a small envelope
@@ -118,9 +124,19 @@ export function createOperatorConsoleRouter(deps: {
 
   const router = Router();
 
-  router.use('/cds-system/operator', (_req, res, next) => {
+  router.use('/cds-system/operator', (req: OperatorCaller, res, next) => {
     res.set('Cache-Control', 'private, no-store');
     res.locals.cdsSuppressRequestBodyLog = true;
+    const key = req.cdsProjectKey;
+    // A single-project global credential also carries cdsProjectKey. Its existing
+    // authorization is independent of collaboration between local project keys.
+    if (key && !req.cdsAccess && deps.stateService.getProject(key.projectId)?.agentKeyCollaboration) {
+      if (isAuthenticatedHuman(req) || req.cdsLegacyMachineAuth || trustedClusterIdentity(req)) {
+        res.status(403).json({ ok: false, error: 'forbidden', receipt: unreadableReceipt('forbidden') });
+        return;
+      }
+      res.locals.operatorScope = { projectId: key.projectId, opId: 'database.mongo' };
+    }
     next();
   });
 
@@ -154,13 +170,14 @@ export function createOperatorConsoleRouter(deps: {
   };
 
   router.get('/cds-system/operator/capabilities', requireCaller, (req, res) => {
-    res.json({ ok: true, ops: agentCapabilities(req) });
+    const scope = res.locals.operatorScope;
+    res.json({ ok: true, ops: agentCapabilities(req).filter(op => !scope || op.id === scope.opId) });
   });
 
   router.get('/cds-system/operator/mine', requireCaller, (req, res) => {
     const limit = Number(req.query.limit);
     const count = Number.isInteger(limit) && limit > 0 ? Math.min(limit, 100) : 20;
-    res.json({ ok: true, receipts: operatorApprovalService.listReceipts(res.locals.operatorCallerKey, count) });
+    res.json({ ok: true, receipts: operatorApprovalService.listReceipts(res.locals.operatorCallerKey, count, res.locals.operatorScope) });
   });
 
   router.get('/cds-system/operator/ops', requireHuman, (_req, res) => {
@@ -177,6 +194,10 @@ export function createOperatorConsoleRouter(deps: {
       res.status(400).json({ ok: false, error, receipt: noRequestReceipt('invalid_request', opId) });
     };
     if (!opId || typeof opId !== 'string') return invalid('opId 必填');
+    if (res.locals.operatorScope && opId !== res.locals.operatorScope.opId) {
+      res.status(403).json({ ok: false, error: 'forbidden', message: '项目协作凭据只能申请本项目的 MongoDB 结构化写入。' });
+      return;
+    }
     if (args !== undefined && (!args || Array.isArray(args) || typeof args !== 'object')) return invalid('args 必须为 JSON object。');
     if ([RESTORE_LOGS, PUBLISHED_INDEX].includes(opId) && !canRequestMaintenance(req)) {
       res.status(403).json({ ok: false, error: 'forbidden', receipt: unreadableReceipt('forbidden') });
@@ -275,7 +296,11 @@ export function createOperatorConsoleRouter(deps: {
       return;
     }
     const r = operatorApprovalService.get(req.params.id);
-    if (!r) { res.status(404).json({ ok: false, error: 'not found', receipt: unreadableReceipt('request_not_found') }); return; }
+    const scope = res.locals.operatorScope;
+    if (!r || (scope && (r.callerKey !== callerKey || r.opId !== scope.opId || r.args?.projectId !== scope.projectId))) {
+      res.status(404).json({ ok: false, error: 'not found', receipt: unreadableReceipt('request_not_found') });
+      return;
+    }
     const owns = r.callerKey && r.callerKey === callerKey;
     if (!owner && !owns) {
       res.status(403).json({ ok: false, error: 'forbidden', message: messages.forbidden, receipt: unreadableReceipt('forbidden') });

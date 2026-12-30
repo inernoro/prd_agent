@@ -78,7 +78,7 @@ public class ApiLogsController : ControllerBase
     {
         var aborted = HttpContext?.RequestAborted ?? CancellationToken.None;
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(aborted);
-        deadline.CancelAfter(TimeSpan.FromSeconds(10));
+        deadline.CancelAfter(ApiLogQueries.RequestLimit);
         try { return await query(deadline.Token); }
         catch (MongoExecutionTimeoutException) { return QueryTimedOut(); }
         catch (OperationCanceledException) when (!aborted.IsCancellationRequested) { return QueryTimedOut(); }
@@ -88,9 +88,9 @@ public class ApiLogsController : ControllerBase
         ApiResponse<object>.Fail("QUERY_TIMEOUT", "日志查询超时，请缩小日期范围或增加筛选条件后重试。"));
 
     [HttpGet("meta")]
-    public Task<IActionResult> Meta() => WithQueryBudget(async ct =>
+    public Task<IActionResult> Meta([FromQuery] bool filtersOnly = false) => WithQueryBudget(async ct =>
     {
-        var meta = await ApiLogQueries.MetadataAsync(_db.ApiRequestLogs, ct);
+        var meta = await ApiLogQueries.MetadataAsync(_db.ApiRequestLogs, ct, filtersOnly);
         string[] Values(string field) => !meta.TryGetValue(field, out var values) ? [] : values.AsBsonArray
             .Where(x => x.IsString && !string.IsNullOrWhiteSpace(x.AsString)).Select(x => x.AsString.Trim())
             .Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(x => x, StringComparer.OrdinalIgnoreCase).ToArray();
@@ -99,11 +99,10 @@ public class ApiLogsController : ControllerBase
         var methods = new[] { "GET", "POST", "PUT", "PATCH", "DELETE" };
         var rawUserIds = Values("UserId");
 
-        var dbUsers = await _db.Users.Find(u => rawUserIds.Contains(u.UserId))
+        List<MetaUser> users = rawUserIds.Length == 0 ? [] : await _db.Users.Find(u => rawUserIds.Contains(u.UserId))
             .Project(u => new MetaUser { UserId = u.UserId, Username = u.Username })
             .ToListAsync(ct);
 
-        var users = dbUsers.ToList();
         var knownUserIds = new HashSet<string>(users.Select(x => x.UserId), StringComparer.OrdinalIgnoreCase);
         foreach (var uid in rawUserIds)
         {
@@ -174,8 +173,6 @@ public class ApiLogsController : ControllerBase
             return Ok(ApiResponse<object>.Ok(new { items = Array.Empty<object>(), total = 0L, page, pageSize }));
 
         var filter = Builders<ApiRequestLog>.Filter.Empty;
-        if (from.HasValue) filter &= Builders<ApiRequestLog>.Filter.Gte(x => x.StartedAt, from.Value);
-        if (to.HasValue) filter &= Builders<ApiRequestLog>.Filter.Lte(x => x.StartedAt, to.Value);
         if (!string.IsNullOrWhiteSpace(userId)) filter &= Builders<ApiRequestLog>.Filter.Eq(x => x.UserId, userId);
         if (!string.IsNullOrWhiteSpace(method)) filter &= Builders<ApiRequestLog>.Filter.Eq(x => x.Method, method.ToUpperInvariant());
         if (!string.IsNullOrWhiteSpace(path)) filter &= Builders<ApiRequestLog>.Filter.Eq(x => x.Path, path);
@@ -191,8 +188,11 @@ public class ApiLogsController : ControllerBase
         if (excludeNoise) filter &= Builders<ApiRequestLog>.Filter.Nin(x => x.Path, NoisePaths);
         if (excludeRunning) filter &= Builders<ApiRequestLog>.Filter.Ne(x => x.Status, "running");
 
+        // 仅按日期、状态、请求方式等过滤仍可能命中大部分历史。
+        var targeted = new[] { requestId, sessionId, groupId, clientId, userId, path, appName }
+            .Any(value => !string.IsNullOrWhiteSpace(value));
         var (rawItems, total) = await ApiLogQueries.PageAsync(
-            _db.ApiRequestLogs, filter, status == "running", page, pageSize, ct);
+            _db.ApiRequestLogs, filter, status == "running", page, pageSize, ct, targeted, new(from, to));
 
         // 批量解析用户名（避免 N+1 查询）
         if (rawItems.Count == 0)

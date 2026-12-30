@@ -167,7 +167,7 @@
   }
   .dw-workspace--log > .dw-head--draft { flex: none; }
   .dw-head--draft .dw-draft-heading { min-height: 0; flex: 0 0 30px; }
-  .dw-head--draft .dw-draft-heading h1 { font-size: 1.1rem; line-height: 1.4; }
+  .dw-head--draft .dw-draft-heading h1 { font-size: 1.1rem; line-height: 1.4; letter-spacing: -.025em; }
   .dw-head--draft .dw-draft-actions { width: 100%; height: 36px; padding-block: 2px; }
   .dw-head--draft .dw-draft-actions > :is(select, .dw-version-select-shell) { margin-inline-end: auto; }
   .dw-head--draft .dw-draft-actions .dw-info { margin-inline-start: 0; }
