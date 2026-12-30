@@ -1276,6 +1276,15 @@ describe('V17 交付工作区', () => {
           const markup = design(details + tab, input);
           await page.locator('#root').evaluate((scope, html) => { scope.innerHTML = html; }, markup);
           const current = await layout(width);
+          if (width < 768 && tab === 'delivery') {
+            const copy = page.getByRole('button', { name: '复制实现提示词', exact: true });
+            const box = (await copy.boundingBox())!;
+            const last = current.tabBoxes.at(-1)!;
+            expect(box.x).toBeGreaterThanOrEqual(last.x + last.width);
+            expect(box.x + box.width).toBeLessThanOrEqual(current.headerBox.x + current.headerBox.width);
+            expect(Math.abs(box.y + box.height / 2 - last.y - last.height / 2)).toBeLessThanOrEqual(1);
+            await copy.click({ trial: true });
+          }
           if (initial) expect(current, `${width}px ${tab} 页头控件位置`).toEqual(initial);
           else initial = current;
         }
@@ -1598,7 +1607,9 @@ describe('已发布的演示、评论和交付布局', () => {
       expect(await now.innerText()).toContain(draft.versions[0].note);
       expect(await page.locator('.rt footer').innerText()).toContain('当前 3 组 · 共 4 条记录');
       expect(await rows.first().locator('[data-expand]').innerText()).toContain('提议与回复');
-      expect(await rows.first().locator('[data-fork]').innerText()).toContain('2 条后续提议 · 1 条回复');
+      const branchLabel = '2 条后续提议 · 1 条回复';
+      expect(await rows.first().locator('.rt-fork').innerText()).toContain(branchLabel);
+      expect(await rows.first().getByRole('button', { name: branchLabel }).count()).toBe(1);
       expect(await page.locator('[data-future]').innerText()).toContain(width === 375 ? '下拉看计划' : '向上看计划');
       expect(await rows.first().locator('h2').innerText()).toBe(title);
       expect(await rows.first().locator(':scope > small .rt-role[data-role="实现"]').innerText()).toBe('实现人员');
@@ -1666,8 +1677,12 @@ describe('已发布的演示、评论和交付布局', () => {
       expect(await graph.locator('section h3').first().innerText()).toBe(root.start.lead);
       const children = graph.locator('[data-causal-branch] button');
       expect(await children.count()).toBe(2);
-      expect(await children.first().innerText()).toContain('09:00');
-      expect(await children.last().innerText()).toContain('10:00');
+      const replies = graph.locator('[data-causal-branch] .rt-row');
+      expect(await replies.first().innerText()).toContain('09:00');
+      expect(await replies.last().innerText()).toContain('10:00');
+      for (const time of ['09:00', '10:00']) {
+        expect(await graph.locator('[data-causal-branch]').getByRole('button', { name: new RegExp(time) }).count()).toBe(1);
+      }
       expect(await graph.locator('section').first().innerText()).toContain(title);
       const late = graph.locator('.rt-row').filter({ hasText: title });
       expect(await late.innerText()).not.toContain(body);
@@ -1684,7 +1699,10 @@ describe('已发布的演示、评论和交付布局', () => {
       await page.getByText('返回事件关系').click();
       await graph.getByRole('button', { name: '关闭' }).click();
       const nav = page.locator('.rt aside');
-      if (width === 375) await page.getByRole('button', { name: '时间导航' }).click();
+      if (width === 375) {
+        await page.getByRole('button', { name: '更多记录工具' }).click();
+        await page.getByRole('button', { name: '时间导航' }).click();
+      }
       await page.getByRole('button', { name: '查看 12/03 08:00 原提议' }).click();
       await page.getByText('定位到该事件').click();
       expect(await rows.count()).toBe(4);
@@ -1704,7 +1722,10 @@ describe('已发布的演示、评论和交付布局', () => {
       expect(await detail.innerText()).toContain('旧方案无需再验');
       expect(await detail.innerText()).not.toContain('待验收');
       await page.getByRole('dialog').getByRole('button', { name: '关闭' }).click();
-      if (width === 375) await page.getByRole('button', { name: '时间导航' }).click();
+      if (width === 375) {
+        await page.getByRole('button', { name: '更多记录工具' }).click();
+        await page.getByRole('button', { name: '时间导航' }).click();
+      }
       await page.getByRole('button', { name: new RegExp('^' + title + '\\s*12/04 11:00$') }).click();
       await expect.poll(() => scroll.evaluate(el => el.querySelector('[data-node="0"]')!.getBoundingClientRect().top - el.getBoundingClientRect().top),
         { timeout: 4000 }).toBeGreaterThan(1);
@@ -1870,6 +1891,18 @@ describe('已发布的演示、评论和交付布局', () => {
         await page.locator('[data-snapshot-proof]').click();
         await proof.waitFor();
         if (exit === '关闭') {
+          if (width === 375) {
+            const title = proof.locator('header > b');
+            const titlePixels = () => title.screenshot({ animations: 'disabled' });
+            const initial = await titlePixels();
+            const header = proof.locator('header');
+            await header.evaluate(el => { el.style.willChange = 'transform'; });
+            try {
+              expect((await titlePixels()).equals(initial), '手机图证标题独立合成后字形位置应一致').toBe(true);
+            } finally {
+              await header.evaluate(el => { el.style.removeProperty('will-change'); });
+            }
+          }
           // 原型把规划样式打进同一文件，正式站则可能在设计样式之后才加载它。
           const appearance = () => page.evaluate(() => ({
             title: getComputedStyle(document.querySelector('.dw-draft-heading h1')!).letterSpacing,

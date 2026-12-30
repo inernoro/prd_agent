@@ -484,48 +484,53 @@
 }
 .rt .rt-next:has(button:hover), .rt .rt-excerpt:has(button:hover) { color: var(--accent); }
 .rt-tools > [data-time-index] span { display: none; }
-.rt .da summary { list-style: none; }
+.rt .da summary { display: flex; align-items: center; gap: 6px; list-style: none; }
 .rt .da summary::-webkit-details-marker { display: none; }
-.rt .da summary::before {
-  content: '';
-  display: inline-block;
-  width: 7px;
-  height: 7px;
-  margin: 0 9px 2px 2px;
-  border: solid currentColor;
-  border-width: 0 1.5px 1.5px 0;
-  transform: rotate(-45deg);
-}
-.rt .da details[open] > summary::before { transform: rotate(45deg); }
-/* 记录与同轮验收共用紧凑页头，常规验收和其他页继续使用主线布局。 */
+.rt .da summary > svg { flex: none; }
+.rt .da details[open] > summary > svg { transform: rotate(90deg); }
+/* 三个页签共用同一个移动页头，切换时保留版本、标题和原有操作的位置。 */
 @media (max-width: 47.9375rem) {
-  :is(.rt-bar, .dw-workspace:has(.rt-snapshot)) { --rt-min: max(46px, var(--cds-touch-min, 44px)); }
-  :is(.rt-bar, .dw-workspace:has(.rt-snapshot)) .dw-head--draft .dw-draft-bar {
+  .dw-workspace { --rt-min: max(46px, var(--cds-touch-min, 44px)); }
+  .dw-workspace .dw-head--draft .dw-draft-bar {
     flex-direction: row;
     height: 48px;
     min-height: 48px;
     align-items: center;
     gap: 4px;
   }
-  :is(.rt-bar, .dw-workspace:has(.rt-snapshot)) .dw-draft-bar .dw-draft-heading { flex: 1 1 auto; gap: 4px; min-width: 0; }
-  :is(.rt-bar, .dw-workspace:has(.rt-snapshot)) .dw-draft-heading h1 { min-width: 0; font-size: 16px; }
-  :is(.rt-bar, .dw-workspace:has(.rt-snapshot)) .dw-draft-heading .dw-status { font-size: 12px; flex: none; }
-  :is(.rt-bar, .dw-workspace:has(.rt-snapshot)) .dw-draft-heading .dw-same-version { display: none; }
-  :is(.rt-bar, .dw-workspace:has(.rt-snapshot)) .dw-draft-bar .dw-draft-actions { height: 44px; padding: 0 5px 0 0; gap: 5px; width: auto; flex: none; align-items: center; }
-  :is(.rt-bar, .dw-workspace:has(.rt-snapshot)) .dw-draft-actions .dw-version-select-shell.dw-select-shell { width: clamp(62px, 18vw, 128px); height: 34px; }
-  :is(.rt-bar, .dw-workspace:has(.rt-snapshot)) .dw-draft-actions .dw-version-select-shell select.dw-select-shell-native.dw-version-select {
+  .dw-workspace .dw-head--draft .dw-draft-bar .dw-draft-heading { flex: 1 1 auto; gap: 4px; min-width: 0; }
+  .dw-workspace .dw-head--draft .dw-draft-heading h1 { min-width: 0; font-size: 16px; }
+  .dw-workspace .dw-head--draft .dw-draft-heading .dw-status { font-size: 12px; flex: none; }
+  .dw-workspace .dw-head--draft .dw-draft-heading .dw-same-version { display: none; }
+  /* 复制只在交付出现，放到页签行末，避免挤动三个视图的版本与标题。 */
+  .dw-workspace .dw-head--draft { position: relative; }
+  .dw-workspace .dw-head--draft .dw-draft-actions > .dw-copy-build {
+    position: absolute;
+    inset-inline-end: 5px;
+    top: 55px;
+    width: auto;
+    max-width: 108px;
+    padding: 0 8px;
+  }
+  .dw-workspace .dw-head--draft .dw-copy-build svg { display: block; flex: none; }
+  .dw-workspace .dw-head--draft .dw-copy-build-label { display: none; }
+  .dw-workspace .dw-head--draft:has(.dw-copy-build) .dw-draft-tabbar { padding-inline-end: 116px; }
+  .dw-workspace .dw-head--draft .dw-draft-tabbar:has(.dw-ctl, .dw-implementation-mark) { height: auto; }
+  .dw-workspace .dw-head--draft .dw-draft-bar .dw-draft-actions { height: 44px; padding: 0 5px 0 0; gap: 5px; width: auto; flex: none; align-items: center; }
+  .dw-workspace .dw-head--draft .dw-draft-actions .dw-version-select-shell.dw-select-shell { width: clamp(62px, 18vw, 128px); height: 34px; }
+  .dw-workspace .dw-head--draft .dw-draft-actions .dw-version-select-shell select.dw-select-shell-native.dw-version-select {
     inset-block-start: 50% !important; height: 46px !important; transform: translateY(-50%);
   }
-  :is(.rt-bar, .dw-workspace:has(.rt-snapshot)) .dw-version-select-shell .dw-select-shell-text { font-size: 0; }
-  :is(.rt-bar, .dw-workspace:has(.rt-snapshot)) .dw-version-select-shell .dw-select-shell-text::before { content: attr(data-version); font-size: 13px; }
-  :is(.rt-bar, .dw-workspace:has(.rt-snapshot)) .dw-draft-actions > button, :is(.rt-bar, .dw-workspace:has(.rt-snapshot)) .dw-draft-actions details > summary {
+  .dw-workspace .dw-head--draft .dw-version-select-shell .dw-select-shell-text { font-size: 0; }
+  .dw-workspace .dw-head--draft .dw-version-select-shell .dw-select-shell-text::before { content: attr(data-version); font-size: 13px; }
+  .dw-workspace .dw-head--draft .dw-draft-actions > button, .dw-workspace .dw-head--draft .dw-draft-actions details > summary {
     width: 36px; min-width: 36px; height: 34px; min-height: 34px;
   }
-  :is(.rt-bar, .dw-workspace:has(.rt-snapshot)) .dw-draft-bar .dw-draft-actions > :is(button,details.dw-info) { margin-inline-start: 5px; }
-  :is(.rt-bar, .dw-workspace:has(.rt-snapshot)) .dw-draft-actions > button, :is(.rt-bar, .dw-workspace:has(.rt-snapshot)) .dw-draft-actions details > summary,
-  :is(.rt-bar, .dw-workspace:has(.rt-snapshot)) .dw-tab, .rt-tools button, .rt-snapshot button.ep-button,
+  .dw-workspace .dw-head--draft .dw-draft-bar .dw-draft-actions > :is(button,details.dw-info) { margin-inline-start: 5px; }
+  .dw-workspace .dw-head--draft .dw-draft-actions > button, .dw-workspace .dw-head--draft .dw-draft-actions details > summary,
+  .dw-workspace .dw-head--draft .dw-tab, .rt-tools button, .rt-snapshot button.ep-button,
   .rt button:is([data-close], [data-future], .rt-reason-link), .rt .rt-pager button, .rt .rt-links button { position: relative; }
-  :is(.rt-bar, .dw-workspace:has(.rt-snapshot)) .dw-draft-actions > button::after, :is(.rt-bar, .dw-workspace:has(.rt-snapshot)) .dw-draft-actions details > summary::after,
+  .dw-workspace .dw-head--draft .dw-draft-actions > button::after, .dw-workspace .dw-head--draft .dw-draft-actions details > summary::after,
   .rt-tools button::after, .rt-snapshot button.ep-button::after,
   .rt button:is([data-close], [data-future], .rt-reason-link)::after, .rt .rt-pager button::after, .rt .rt-links button::after {
     content: '';
@@ -537,11 +542,11 @@
     min-width: var(--rt-min, 46px);
     min-height: var(--rt-min, 46px);
   }
-  :is(.rt-bar, .dw-workspace:has(.rt-snapshot)) .dw-head--draft :is(.dw-draft-tabbar,.dw-tablinks) { height: 48px; min-height: 48px; }
-  :is(.rt-bar, .dw-workspace:has(.rt-snapshot)) .dw-draft-tabbar .dw-tablinks { gap: 0; align-items: center; }
-  :is(.rt-bar, .dw-workspace:has(.rt-snapshot)) .dw-head--draft .dw-tab { height: 34px; min-height: 34px; min-width: 46px; justify-content: center; gap: 3px; }
-  :is(.rt-bar, .dw-workspace:has(.rt-snapshot)) .dw-head--draft .dw-tab::after { content: ''; position: absolute; inset: -6px 0 -8px; }
-  :is(.rt-bar, .dw-workspace:has(.rt-snapshot)) .dw-head--draft .dw-tab-todo { max-width: none; font-size: 12px; padding-inline: 4px; }
+  .dw-workspace .dw-head--draft :is(.dw-draft-tabbar,.dw-tablinks) { height: 48px; min-height: 48px; }
+  .dw-workspace .dw-head--draft .dw-draft-tabbar .dw-tablinks { gap: 0; align-items: center; }
+  .dw-workspace .dw-head--draft .dw-tab { height: 34px; min-height: 34px; min-width: 46px; justify-content: center; gap: 3px; }
+  .dw-workspace .dw-head--draft .dw-tab::after { content: ''; position: absolute; inset: -6px 0 -8px; }
+  .dw-workspace .dw-head--draft .dw-tab-todo { max-width: none; font-size: 12px; padding-inline: 4px; }
   .rt-bar .rt-tools { gap: 0; height: 44px; min-height: 44px; justify-content: end; }
   .rt-bar .rt-tools > button { min-width: var(--rt-min); }
   .rt-bar .rt-tools .rt-switch { gap: 0; margin: 0; padding: 2px; }
@@ -580,7 +585,9 @@
   .rt .rt-actions button span { display: inline; }
   .rt .rt-links { row-gap: 12px; }
   .rt .rt-links button { min-width: 44px; }
-  .rt dialog header { min-height: 50px; padding-block: 7px; }
+  .rt dialog header { min-height: 51px; padding-block: 7px; }
+  /* 标题不继承正文的 1.62 倍行高，扣除底边后保留偶数高度，避免吸顶前后文字落在不同像素行。 */
+  .rt dialog header > b { line-height: 1.5; }
   .rt :is(.rt-body, .rt-scroll) h2, .rt .rt-scroll[data-view=all] article h2 { font-size: 14px; }
   .rt .rt-scroll article h1, .rt-snapshot h2 { font-size: 16px; }
   .rt dialog header button[data-close] { width: 34px; min-height: 34px; justify-content: center; }
@@ -590,12 +597,12 @@
   .rt .rt-next > button { grid-row: 1 / 3; }
 }
 @media (max-width: 419px) {
-  :is(.rt-bar, .dw-workspace:has(.rt-snapshot)) .dw-head--draft .dw-tab-todo {
+  .dw-workspace .dw-head--draft .dw-tab-todo {
     min-width: 16px; font-size: 0; padding: 0 3px; display: inline-flex; justify-content: center; align-items: center;
   }
-  :is(.rt-bar, .dw-workspace:has(.rt-snapshot)) .dw-head--draft .dw-tab-todo::before { content: attr(data-count); font-size: 12px; }
+  .dw-workspace .dw-head--draft .dw-tab-todo::before { content: attr(data-count); font-size: 12px; }
 }
 @media (max-width: 359px) {
   .rt-bar .rt-tools .rt-switch button[aria-pressed=true] { display: none; }
-  :is(.rt-bar, .dw-workspace:has(.rt-snapshot)) .dw-draft-actions .dw-version-select-shell.dw-select-shell { width: 62px; }
+  .dw-workspace .dw-head--draft .dw-draft-actions .dw-version-select-shell.dw-select-shell { width: 62px; }
 }
