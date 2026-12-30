@@ -68,11 +68,12 @@ export function selectInventoryProjects(
 }
 
 /** Loading and ready states share the same typography, spacing and responsive rows. */
-export function ProjectInventoryLayout({ actions, filters, tools, canManageProjects }: {
+export function ProjectInventoryLayout({ actions, filters, tools, mobileViewAction, canManageProjects }: {
   count?: ReactNode;
   actions: ReactNode;
   filters: ReactNode;
   tools: ReactNode;
+  mobileViewAction?: ReactNode;
   canManageProjects: boolean;
 }): JSX.Element {
   return <>
@@ -85,7 +86,12 @@ export function ProjectInventoryLayout({ actions, filters, tools, canManageProje
     </header>
     <div className="cds-project-inventory-toolbar">
       <div className="cds-project-status-filters" role="group" aria-label="项目状态筛选">{filters}</div>
-      <div className="cds-project-inventory-tools">{tools}</div>
+      <div className="cds-project-inventory-tools">
+        {tools}
+        <span className="cds-project-mobile-view">
+          {mobileViewAction ?? <span className="cds-loading-skeleton-panel size-9" />}
+        </span>
+      </div>
     </div>
   </>;
 }
@@ -121,8 +127,14 @@ export function ProjectInventoryHeader({ projects, selection, onChange, targets,
   const visibleIds = new Set(projects.map(project => project.id));
   const environments = [...new Set(targets.filter(target => visibleIds.has(target.projectId) && target.isEnabled !== false && target.environment)
     .map(target => target.environment!))].sort();
+  const nextView = selection.view === 'grid' ? 'list' : 'grid';
+  const nextViewLabel = nextView === 'list' ? '列表视图' : '卡片视图';
   return (
     <ProjectInventoryLayout count={projects.length} canManageProjects={canManageProjects}
+      mobileViewAction={<Button type="button" size="icon" variant="ghost" className="cds-touch-target"
+        aria-label={nextViewLabel} title={`切换到${nextViewLabel}`} onClick={() => onChange({ ...selection, view: nextView })}>
+        {nextView === 'list' ? <List /> : <LayoutGrid />}
+      </Button>}
       actions={<>
         <Button variant="outline" size="sm" aria-label="管理 Agent Key" title="管理 Agent Key" onClick={onManageAgentKeys}><KeyRound /><span className="hidden sm:inline">Agent Key</span></Button>
         <Button variant="outline" size="sm" onClick={onImport} aria-expanded={importOpen} aria-controls="project-repository-import"><FolderGit2 />导入仓库</Button>

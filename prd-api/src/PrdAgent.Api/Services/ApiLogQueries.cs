@@ -105,7 +105,7 @@ internal static partial class ApiLogQueries
             {
                 { "n", take }, { "sortBy", HistoryOrder() },
                 { "output", withTime
-                    ? new BsonDocument { { "id", "$_id" }, { "time", "$StartedAt" } }
+                    ? new BsonArray { "$_id", "$StartedAt" }
                     : (BsonValue)"$_id" }
             })
         }
@@ -113,6 +113,9 @@ internal static partial class ApiLogQueries
 
     internal readonly record struct TimeRange(DateTime? From, DateTime? To)
     {
+        // 单侧日期不能推断命中量。双侧至少 30 天且确实取得预览才按宽区间优化精确统计。
+        internal bool Wide => From is DateTime from && To is DateTime to && to - from >= TimeSpan.FromDays(30);
+
         internal FilterDefinition<ApiRequestLog> Apply(FilterDefinition<ApiRequestLog> filter)
         {
             if (From.HasValue) filter &= Builders<ApiRequestLog>.Filter.Gte(x => x.StartedAt, From.Value);
@@ -230,14 +233,14 @@ internal static partial class ApiLogQueries
     {
         var started = Stopwatch.GetTimestamp();
         var filter = range.Apply(criteria);
-        if (!targeted && !range.To.HasValue)
+        if (!targeted)
         {
-            // 自然顺序只用于找最近写入的候选。先限量再过滤，不足一页不能据此判断没有历史。
+            // 结束时间可能早于最近一次写入。预览限制扫描量和候选量，不足一页时不能据此推断总数。
             var recent = await logs.Aggregate(new AggregateOptions
                 {
                     Hint = new BsonDocument("$natural", -1), MaxTime = TimeLimit, AllowDiskUse = false
                 })
-                .Limit(512).Match(filter)
+                .Limit(range.To.HasValue ? 131072 : 512).Match(filter).Limit(512)
                 .Project<BsonDocument>(new BsonDocument { { "_id", 1 }, { "StartedAt", 1 } })
                 .Sort(HistoryOrder()).Limit(size + 1).ToListAsync(ct);
             if (recent.Count > size)
@@ -248,7 +251,7 @@ internal static partial class ApiLogQueries
             }
         }
 
-        // 历史条件必须遍历匹配集才能排序，同次取得精确总数和后续页的定位键。
+        // 稀疏结果和定向条件直接取精确排序与总数。
         return await HistoryAsync(logs, filter, targeted, 1, size, viewer, null, null, started, ct, clock);
     }
 
@@ -266,7 +269,8 @@ internal static partial class ApiLogQueries
         }
 
         // 补写和并发完成可能改变按请求时间排列的首页。一次统计同时核对，顺序相同则不重读预览。
-        return await HistoryAsync(logs, filter, targeted, 1, size, viewer, null, previewKey, started, ct);
+        return await HistoryAsync(logs, filter, targeted, 1, size, viewer, null, previewKey, started, ct,
+            widePreview: range.Wide);
     }
 
     internal static async Task<(List<ApiRequestLog> Items, long Total)> PageAsync(
