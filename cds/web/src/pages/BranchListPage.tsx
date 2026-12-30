@@ -5234,7 +5234,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
               <div className={masterRailOpen ? 'mb-4 flex min-h-8 flex-wrap items-center justify-between gap-1.5' : 'mb-4 flex h-8 items-center justify-between gap-2'} data-testid="branch-quick-filter-bar" data-keep-drawer-open>
                 <div className="flex min-w-0 flex-1 items-center gap-1.5">
                   {!masterRailOpen ? (
-                    <div className="relative flex h-8 min-w-0 max-w-[15.5rem] flex-1 items-center rounded-md border border-transparent bg-[hsl(var(--surface-sunken))] px-2.5 transition-colors focus-within:border-primary/50 focus-within:bg-[hsl(var(--surface-raised))] sm:max-w-[17.5rem]">
+                    <div className={`${gridFilterQuery ? 'flex' : 'hidden sm:flex'} relative h-8 min-w-0 max-w-[15.5rem] flex-1 items-center rounded-md border border-transparent bg-[hsl(var(--surface-sunken))] px-2.5 transition-colors focus-within:border-primary/50 focus-within:bg-[hsl(var(--surface-raised))] sm:max-w-[17.5rem]`}>
                       <Search className="mr-2 h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden />
                       <input
                         type="search"
@@ -5254,7 +5254,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
                         <button
                           type="button"
                           onClick={() => setGridFilterQuery('')}
-                          className="ml-1 inline-flex h-5 w-5 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-[hsl(var(--surface-sunken))] hover:text-foreground"
+                          className="cds-touch-target ml-1 inline-flex h-5 w-5 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-[hsl(var(--surface-sunken))] hover:text-foreground"
                           title="清空过滤条件"
                           aria-label="清空过滤条件"
                         >
@@ -5265,7 +5265,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
                   ) : null}
 
                   <div
-                    className="inline-flex h-8 shrink-0 items-center gap-0.5 rounded-md border-0 bg-[hsl(var(--surface-sunken))] p-0.5 text-xs"
+                    className="hidden h-8 shrink-0 items-center gap-0.5 rounded-md border-0 bg-[hsl(var(--surface-sunken))] p-0.5 text-xs sm:inline-flex"
                     role="group"
                     aria-label="分支展示密度"
                     data-testid="branch-density-switcher"
@@ -5313,7 +5313,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
                           setBatchSelectMode(true);
                         }
                       }}
-                      className={`inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md border px-2.5 text-xs font-medium transition-colors ${
+                      className={`cds-touch-target inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md border px-2.5 text-xs font-medium transition-colors ${
                         batchSelectMode || selectedBranchIds.length > 0
                           ? 'border-primary/45 bg-primary/10 font-semibold text-primary'
                           : 'border-transparent bg-[hsl(var(--surface-sunken))] text-muted-foreground hover:bg-[hsl(var(--accent))]/75 hover:text-foreground'
