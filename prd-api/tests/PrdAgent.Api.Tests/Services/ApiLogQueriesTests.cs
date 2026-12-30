@@ -155,6 +155,18 @@ public class ApiLogQueriesTests
         Assert.Equal(0, count);
     }
 
+    [Fact]
+    public void ColdHistoryCountAndSortShareOneDeadlineIncludingQueueTime()
+    {
+        Assert.Equal(TimeSpan.FromSeconds(10), ApiLogQueries.RequestLimit);
+        Assert.Equal(TimeSpan.FromSeconds(7), ApiLogQueries.HistoryStageLimit(TimeSpan.Zero, counting: true));
+        Assert.Equal(TimeSpan.FromSeconds(6), ApiLogQueries.HistoryStageLimit(TimeSpan.FromSeconds(4), counting: true));
+        Assert.Equal(TimeSpan.FromSeconds(5), ApiLogQueries.HistoryStageLimit(TimeSpan.FromSeconds(2), counting: false));
+        Assert.Equal(TimeSpan.FromSeconds(3), ApiLogQueries.HistoryStageLimit(TimeSpan.FromSeconds(7), counting: false));
+        Assert.Throws<OperationCanceledException>(() => ApiLogQueries.HistoryStageLimit(TimeSpan.FromMilliseconds(9999.5), counting: false));
+        Assert.Throws<OperationCanceledException>(() => ApiLogQueries.HistoryStageLimit(TimeSpan.FromSeconds(10), counting: true));
+    }
+
     [Theory]
     [InlineData(1, null, null, 60, 120, "$lt")]
     [InlineData(2, 0, 90, 60, 90, "$lte")]
@@ -183,7 +195,7 @@ public class ApiLogQueriesTests
             .Returns((PipelineDefinition<ApiRequestLog, BsonDocument> pipeline, AggregateOptions opts, CancellationToken _) =>
             {
                 var stages = pipeline.Render(renderer).Documents;
-                Assert.Equal(TimeSpan.FromSeconds(5), opts.MaxTime);
+                Assert.Equal(TimeSpan.FromSeconds(calls == 0 ? 7 : 5), opts.MaxTime);
                 if (++calls == 1)
                 {
                     Assert.Equal(original.Render(renderer), stages[0]["$match"]);
@@ -233,7 +245,7 @@ public class ApiLogQueriesTests
             .Returns((PipelineDefinition<ApiRequestLog, BsonDocument> pipeline, AggregateOptions opts, CancellationToken _) =>
             {
                 var stages = pipeline.Render(renderer).Documents;
-                Assert.Equal(ApiLogQueries.TimeLimit, opts.MaxTime);
+                Assert.Equal(TimeSpan.FromSeconds(queries == 0 ? 7 : 5), opts.MaxTime);
                 Assert.False(opts.AllowDiskUse);
                 Assert.Equal("failed", stages[0]["$match"]["Status"].AsString);
                 if (++queries == 1)

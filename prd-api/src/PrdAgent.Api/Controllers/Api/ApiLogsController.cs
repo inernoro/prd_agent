@@ -78,7 +78,7 @@ public class ApiLogsController : ControllerBase
     {
         var aborted = HttpContext?.RequestAborted ?? CancellationToken.None;
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(aborted);
-        deadline.CancelAfter(TimeSpan.FromSeconds(10));
+        deadline.CancelAfter(ApiLogQueries.RequestLimit);
         try { return await query(deadline.Token); }
         catch (MongoExecutionTimeoutException) { return QueryTimedOut(); }
         catch (OperationCanceledException) when (!aborted.IsCancellationRequested) { return QueryTimedOut(); }

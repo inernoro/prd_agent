@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using MongoDB.Bson;
 using MongoDB.Driver;
@@ -8,6 +9,7 @@ namespace PrdAgent.Api.Services;
 internal static class ApiLogQueries
 {
     internal static readonly TimeSpan TimeLimit = TimeSpan.FromSeconds(5);
+    internal static readonly TimeSpan RequestLimit = TimeSpan.FromSeconds(10);
     private const int MaxRankedIds = 2000;
 
     // 按数据库对象隔离，同一进程内并发刷新共享一次读取。只缓存筛选值，不缓存用户名或正文。
@@ -30,7 +32,7 @@ internal static class ApiLogQueries
         var cache = Metadata.GetValue(logs.Database, _ => new(TimeSpan.FromMinutes(5)));
         return cache.GetAsync(filtersOnly ? "filters" : "api", async () =>
         {
-            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            using var deadline = new CancellationTokenSource(RequestLimit);
             return await ScanAsync(logs.Database, deadline.Token, () => ReadMetadataAsync(logs, deadline.Token, filtersOnly));
         }).WaitAsync(ct);
     }
@@ -139,18 +141,31 @@ internal static class ApiLogQueries
         }
     }
 
+    // 冷读计数曾先于请求截止时间超时。允许它用到 7 秒，排序仍最多 5 秒。
+    // 两步共用含排队时间的请求预算。小于 1 毫秒时不向 MongoDB 发送可能取整为 0 的时限。
+    internal static TimeSpan HistoryStageLimit(TimeSpan elapsed, bool counting)
+    {
+        var remaining = RequestLimit - elapsed;
+        if (remaining < TimeSpan.FromMilliseconds(1)) throw new OperationCanceledException();
+        var limit = counting ? TimeSpan.FromSeconds(7) : TimeLimit;
+        return remaining < limit ? remaining : limit;
+    }
+
     // 大范围首屏和深页均先按时间定位。精确计数时不做排名，只对目标页覆盖的小时排序。
     private static async Task<(BsonArray Ids, long Total)> PageByHourAsync(
         IMongoCollection<ApiRequestLog> logs, FilterDefinition<ApiRequestLog> criteria, TimeRange range,
-        long offset, int size, CancellationToken ct)
+        long offset, int size, long started, CancellationToken ct)
     {
-        var options = new AggregateOptions { MaxTime = TimeLimit, AllowDiskUse = false };
+        AggregateOptions Options(bool counting) => new()
+        {
+            MaxTime = HistoryStageLimit(Stopwatch.GetElapsedTime(started), counting), AllowDiskUse = false
+        };
         var hours = new BsonDocument("$group", new BsonDocument
         {
             { "_id", new BsonDocument("$dateTrunc", new BsonDocument { { "date", "$StartedAt" }, { "unit", "hour" } }) },
             { "count", new BsonDocument("$sum", 1) }
         });
-        using var cursor = await logs.Aggregate(options).Match(range.Apply(criteria)).AppendStage<BsonDocument>(hours)
+        using var cursor = await logs.Aggregate(Options(counting: true)).Match(range.Apply(criteria)).AppendStage<BsonDocument>(hours)
             .Sort(new BsonDocument("_id", -1)).ToCursorAsync(ct);
         long total = 0, skip = 0;
         BsonValue? newest = null, oldest = null;
@@ -172,7 +187,7 @@ internal static class ApiLogQueries
         if (newest == null || oldest == null) return (new BsonArray(), total);
 
         // 原过滤条件保留在两次查询中。先投影两个排序键，整组并列按 MongoDB 原生 ID 顺序切页。
-        var keys = await logs.Aggregate(options).Match(criteria).Match(range.Window(newest, oldest))
+        var keys = await logs.Aggregate(Options(counting: false)).Match(criteria).Match(range.Window(newest, oldest))
             .Project<BsonDocument>(new BsonDocument { { "_id", 1 }, { "StartedAt", 1 } })
             .Sort(HistoryOrder()).Skip(skip).Limit(size).ToListAsync(ct);
         return (new BsonArray(keys.Select(k => k["_id"])), total);
@@ -216,7 +231,8 @@ internal static class ApiLogQueries
         }
         else
         {
-            (ids, count) = await ScanAsync(logs.Database, ct, () => PageByHourAsync(logs, criteria, range, offset, size, ct));
+            var started = Stopwatch.GetTimestamp();
+            (ids, count) = await ScanAsync(logs.Database, ct, () => PageByHourAsync(logs, criteria, range, offset, size, started, ct));
         }
         if (ids.Count == 0) return ([], count);
         var pageFilter = filter & new BsonDocument("_id", new BsonDocument("$in", ids));
