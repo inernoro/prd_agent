@@ -122,6 +122,15 @@ def test_empty_parent_git_placeholder_does_not_bind_sibling_workspaces(tmp_path,
 
 def test_terminal_task_needs_an_explicit_new_task(run, monkeypatch):
     submitted = []
+    # Path.rename refuses to overwrite an existing destination on Windows.
+    rename = Path.rename
+
+    def windows_rename(source, destination):
+        if Path(destination).exists():
+            raise FileExistsError()
+        return rename(source, destination)
+
+    monkeypatch.setattr(Path, "rename", windows_rename)
 
     def api(method, path, body=None, extra_headers=None, **kwargs):
         if path == BOARDS:
@@ -131,15 +140,25 @@ def test_terminal_task_needs_an_explicit_new_task(run, monkeypatch):
             return 201, {"requestId": str(len(submitted)).zfill(12), "projectId": "demo"}, {}
         assert path.startswith(REQUESTS + "/")
         return 200, {"requestId": path.rsplit("/", 1)[-1], "projectId": "demo",
-                     "status": "rejected" if len(submitted) == 1 else "pending"}, {}
+                     "status": ("rejected", "expired", "pending")[len(submitted) - 1]}, {}
 
     monkeypatch.setattr(cdscli, "_request", api)
     assert run(*CREATE, "--project", "demo")["reason"] == "rejected"
     assert run(*CREATE, "--project", "demo")["reason"] == "rejected"
     assert len(submitted) == 1
+    assert run(*CREATE, "--project", "demo", "--new-task")["reason"] == "expired"
+    assert run(*CREATE, "--project", "demo")["reason"] == "expired"
+    with monkeypatch.context() as blocked:
+        def deny_replace(source, destination):
+            raise PermissionError()
+
+        blocked.setattr(Path, "replace", deny_replace)
+        assert run(*CREATE, "--project", "demo", "--new-task")["reason"] == "task_archive_failed"
+    assert run(*CREATE, "--project", "demo")["reason"] == "expired"
+    assert len(submitted) == 2
     for _ in range(2):
         assert run(*CREATE, "--project", "demo", "--new-task")["reason"] == "draft_approval_pending"
-    assert len(set(submitted)) == len(submitted) == 2
+    assert len(set(submitted)) == len(submitted) == 3
 
 
 def test_edit_receipt_only_survives_until_verified(run, monkeypatch, tmp_path):

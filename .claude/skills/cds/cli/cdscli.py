@@ -61,7 +61,7 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any, NoReturn, Optional
 
-VERSION = "0.27.54"  # ← bundled cli 变更时 bump；服务端自动读这一行
+VERSION = "0.27.55"  # ← bundled cli 变更时 bump；服务端自动读这一行
 
 CDS_SKILLS = ("cds", "cds-design", "cds-build", "cds-project-scan", "cds-deploy-pipeline", "cds-release", "preview-url")
 
@@ -6860,7 +6860,12 @@ class _TaskReceipt:
         if file.exists() and getattr(self.args, "new_task", False):
             self.record = self._read(file)
             if self.record.get("requestId") and self._status().get("status") in ("cancelled", "rejected", "expired"):
-                file.rename(file.with_suffix(".closed"))
+                try:
+                    # Retain the last closed receipt, including on Windows where rename cannot overwrite it.
+                    file.replace(file.with_suffix(".closed"))
+                except OSError:
+                    die("无法归档已结束的任务，未发起新申请。请检查工作区的写入权限后重试。", code=3,
+                        extra={"reason": "task_archive_failed"})
         if not file.exists():
             # Persist a private nonce before the first POST. Even if its reply is lost,
             # the service can identify a retry independently of the response.
