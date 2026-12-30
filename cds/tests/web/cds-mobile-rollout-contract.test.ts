@@ -64,6 +64,7 @@ describe('CDS 阶段二移动端真实页面改造不变量', () => {
   it('项目页与分支页在窄屏收敛冗余视图切换，审查与规划与系统设置收敛窄屏对齐、骨架轮廓与防误触', () => {
     const branch = read('pages/BranchListPage.tsx');
     expect(branch).toContain('aria-label="即时过滤当前分支列表"');
+    expect(branch).toContain('data-testid="mobile-branch-filter-toggle"');
     expect(branch).toContain('className="hidden h-8 shrink-0 items-center gap-0.5 rounded-md border-0 bg-[hsl(var(--surface-sunken))] p-0.5 text-xs sm:inline-flex"');
 
     const indexCss = read('index.css');
