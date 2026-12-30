@@ -60,7 +60,9 @@ export function TopBarProjectSwitcher({
   }
 
   const matched = value ? projects.find((item) => item.id === value) : undefined;
-  const effectiveValue = unavailableValue ? '' : matched ? matched.id : allowAll ? '' : '';
+  const effectiveValue = unavailableValue ? '' : matched?.id ?? '';
+  // 失效链接的空占位与「全部项目」需要不同的原生值，否则无法可靠触发切换。
+  const allOptionValue = unavailableValue ? 'scope:all' : '';
   const pinned = Boolean(matched);
   const label = unavailableValue
     ? placeholderLabel
@@ -88,7 +90,7 @@ export function TopBarProjectSwitcher({
         value={effectiveValue}
         disabled={disabled}
         onChange={(event) => {
-          const next = event.target.value.trim();
+          const next = event.target.value === allOptionValue ? '' : event.target.value.trim();
           if (syncGlobal) {
             writeGlobalProjectScope(next);
           }
@@ -100,7 +102,7 @@ export function TopBarProjectSwitcher({
             {placeholderLabel}
           </option>
         ) : null}
-        {allowAll ? <option value="">{allLabel}</option> : null}
+        {allowAll ? <option value={allOptionValue}>{allLabel}</option> : null}
         {projects.map((item) => (
           <option key={item.id} value={item.id}>
             {displayProjectName(item)}
