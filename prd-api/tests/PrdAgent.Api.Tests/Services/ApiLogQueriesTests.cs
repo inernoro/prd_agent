@@ -100,24 +100,56 @@ public class ApiLogQueriesTests
         Assert.Equal(0, count);
     }
 
-    [Fact]
-    public async Task DeepPageKeepsTheOriginalTimeSortAndComputesLastPageTotal()
+    [Theory]
+    [InlineData(2001, 2, 1)]
+    [InlineData(2001, 40, 2)]
+    [InlineData(2101, 2, 1)]
+    [InlineData(2120, 40, 2)]
+    public async Task DeepPageBreaksTimeTiesLikeRankingAndComputesTotal(int total, int equalTimes, int expectedReads)
     {
         var logs = new Mock<IMongoCollection<ApiRequestLog>>(MockBehavior.Strict);
         var filter = Builders<ApiRequestLog>.Filter.Empty;
-        logs.Setup(x => x.FindAsync(filter, It.IsAny<FindOptions<ApiRequestLog, ApiRequestLog>>(), It.IsAny<CancellationToken>()))
+        var renderer = new RenderArgs<ApiRequestLog>(BsonSerializer.LookupSerializer<ApiRequestLog>(),
+            BsonSerializer.SerializerRegistry);
+        var order = ApiLogQueries.RankIds(2000)["$group"]["ids"]["$topN"]["sortBy"].AsBsonDocument;
+        Assert.Equal(new BsonDocument { { "StartedAt", -1 }, { "_id", -1 } }, order);
+        // 最早的一组时间相同，分别跨越页首、页尾。仅按时间排序时数据库可恰好逆序返回整个并列组。
+        var keys = Enumerable.Range(1, total).Select(i => new BsonDocument
+        {
+            { "_id", $"id-{i:D4}" }, { "StartedAt", new BsonDateTime(Math.Max(i, equalTimes)) }
+        }).ToArray();
+        var reads = 0;
+        logs.Setup(x => x.CountDocumentsAsync(filter, It.IsAny<CountOptions>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(total);
+        logs.Setup(x => x.FindAsync(filter, It.IsAny<FindOptions<ApiRequestLog, BsonDocument>>(), It.IsAny<CancellationToken>()))
+            .Returns((FilterDefinition<ApiRequestLog> _, FindOptions<ApiRequestLog, BsonDocument> opts, CancellationToken _) =>
+            {
+                var sort = opts.Sort.Render(renderer);
+                Assert.Equal(reads++ == 0 ? new BsonDocument("StartedAt", -1) : order, sort);
+                Assert.Equal(new BsonDocument { { "_id", 1 }, { "StartedAt", 1 } }, opts.Projection.Render(renderer).Document);
+                var sorted = keys.OrderByDescending(k => k["StartedAt"]);
+                if (sort.Contains("_id")) sorted = sorted.ThenByDescending(k => k["_id"]);
+                return Task.FromResult(Cursor(sorted.Skip(opts.Skip!.Value).Take(opts.Limit!.Value).ToArray()));
+            });
+        logs.Setup(x => x.FindAsync(It.IsAny<FilterDefinition<ApiRequestLog>>(),
+                It.IsAny<FindOptions<ApiRequestLog, ApiRequestLog>>(), It.IsAny<CancellationToken>()))
             .Callback<FilterDefinition<ApiRequestLog>, FindOptions<ApiRequestLog, ApiRequestLog>, CancellationToken>((_, opts, _) =>
             {
-                Assert.Equal(2000, opts.Skip);
-                var sort = opts.Sort.Render(new RenderArgs<ApiRequestLog>(
-                    BsonSerializer.LookupSerializer<ApiRequestLog>(), BsonSerializer.SerializerRegistry));
-                Assert.Equal(new BsonDocument("StartedAt", -1), sort);
+                Assert.Equal(order, opts.Sort.Render(renderer));
             })
-            .ReturnsAsync(Cursor([new ApiRequestLog { Id = "last" }]));
+            .Returns((FilterDefinition<ApiRequestLog> f, FindOptions<ApiRequestLog, ApiRequestLog> _, CancellationToken _) =>
+            {
+                var ids = f.Render(renderer)["_id"]["$in"].AsBsonArray;
+                return Task.FromResult(Cursor(ids.Select(id => new ApiRequestLog { Id = id.AsString }).ToArray()));
+            });
 
         var (rows, count) = await ApiLogQueries.PageAsync(logs.Object, filter, false, 21, 100, default);
-        Assert.Equal("last", Assert.Single(rows).Id);
-        Assert.Equal(2001, count);
+        Assert.Equal(Enumerable.Range(1, total).Reverse().Skip(2000).Take(100).Select(i => $"id-{i:D4}"),
+            rows.Select(r => r.Id));
+        Assert.Equal(expectedReads, reads);
+        Assert.Equal(total, count);
+        logs.Verify(x => x.CountDocumentsAsync(filter, It.IsAny<CountOptions>(), It.IsAny<CancellationToken>()),
+            total <= 2101 ? Times.Never() : Times.Once());
     }
 
     [Fact]

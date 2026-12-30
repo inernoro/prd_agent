@@ -95,14 +95,13 @@ internal static class ApiLogQueries
         var options = new FindOptions { MaxTime = TimeLimit };
         var countOptions = new CountOptions { MaxTime = TimeLimit };
         var byTime = Builders<ApiRequestLog>.Sort.Descending(x => x.StartedAt);
+        var historyOrder = byTime.Descending(x => x.Id);
+        if (offset > int.MaxValue)
+            return ([], await logs.CountDocumentsAsync(filter, countOptions, ct));
 
         // 运行中轮询走 Status 部分索引。常见的空页/不足一页只查一次，不碰历史正文。
-        // 深页保留原来的单字段排序，避免依赖额外的复合索引。
-        if (running || offset + size > MaxRankedIds)
+        if (running)
         {
-            if (offset > int.MaxValue)
-                return ([], await logs.CountDocumentsAsync(filter, countOptions, ct));
-
             var rows = await logs.Find(filter, options).Sort(byTime).Skip((int)offset).Limit(size + 1)
                 .Project<ApiRequestLog>(ListProjection()).ToListAsync(ct);
             var total = rows.Count <= size && (rows.Count > 0 || offset == 0)
@@ -111,15 +110,47 @@ internal static class ApiLogQueries
             return (rows, total);
         }
 
-        // 常用历史页一次遍历完成精确计数和排序，只保留有界的原生 _id（兼容历史 ObjectId）。
-        var ranked = await logs.Aggregate(new AggregateOptions { MaxTime = TimeLimit, AllowDiskUse = false })
-            .Match(filter).AppendStage<BsonDocument>(RankIds((int)offset + size)).FirstOrDefaultAsync(ct);
-        if (ranked == null) return ([], 0);
-        var ids = new BsonArray(ranked["ids"].AsBsonArray.Skip((int)offset));
-        var count = ranked["total"].ToInt64();
+        BsonArray ids;
+        long count;
+        if (offset + size <= MaxRankedIds)
+        {
+            // 常用历史页一次遍历完成精确计数和排序，只保留有界的原生 _id（兼容历史 ObjectId）。
+            var ranked = await logs.Aggregate(new AggregateOptions { MaxTime = TimeLimit, AllowDiskUse = false })
+                .Match(filter).AppendStage<BsonDocument>(RankIds((int)offset + size)).FirstOrDefaultAsync(ct);
+            if (ranked == null) return ([], 0);
+            ids = new BsonArray(ranked["ids"].AsBsonArray.Skip((int)offset));
+            count = ranked["total"].ToInt64();
+        }
+        else
+        {
+            // 深页仍按单字段时间定位。两端各多取少量键，在完整的并列组内用相同的 _id 次序切页。
+            const int margin = 16;
+            var start = (int)offset - margin;
+            var limit = size + 2 * margin;
+            var fields = new BsonDocument { { "_id", 1 }, { "StartedAt", 1 } };
+            var keys = await logs.Find(filter, options).Sort(byTime).Skip(start).Limit(limit)
+                .Project<BsonDocument>(fields).ToListAsync(ct);
+            static BsonValue Time(BsonDocument key) => key.GetValue("StartedAt", BsonNull.Value);
+            var firstTieMayExtend = keys.Count > margin && Time(keys[0]) == Time(keys[margin]);
+            var lastTieMayExtend = keys.Count == limit && Time(keys[^1]) == Time(keys[margin + size - 1]);
+            if (firstTieMayExtend || lastTieMayExtend)
+            {
+                // 并列组可能延伸到窗口外。只在这种情况下由数据库对键做完整排序，不能截断并列组。
+                var exact = await logs.Find(filter, options).Sort(historyOrder).Skip((int)offset).Limit(size)
+                    .Project<BsonDocument>(fields).ToListAsync(ct);
+                ids = new BsonArray(exact.Select(k => k["_id"]));
+            }
+            else
+            {
+                ids = new BsonArray(keys.OrderByDescending(Time).ThenByDescending(k => k["_id"])
+                    .Skip(margin).Take(size).Select(k => k["_id"]));
+            }
+            count = keys.Count > 0 && keys.Count < limit
+                ? (long)start + keys.Count : await logs.CountDocumentsAsync(filter, countOptions, ct);
+        }
         if (ids.Count == 0) return ([], count);
         var pageFilter = filter & new BsonDocument("_id", new BsonDocument("$in", ids));
-        var items = await logs.Find(pageFilter, options).Sort(byTime.Descending(x => x.Id)).Project<ApiRequestLog>(ListProjection()).ToListAsync(ct);
+        var items = await logs.Find(pageFilter, options).Sort(historyOrder).Project<ApiRequestLog>(ListProjection()).ToListAsync(ct);
         return (items, count);
     }
 }
