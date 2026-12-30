@@ -247,6 +247,42 @@ public class GatewayModelCatalogRecommendationsTests
         }
     }
 
+    [Theory]
+    [InlineData("/v1/responses", "{\"model\":\"gpt-5.0-old\",\"input\":\"hi\",\"stream\":true}", "response.created")]
+    [InlineData("/v1/messages", "{\"model\":\"gpt-5.0-old\",\"max_tokens\":64,\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}],\"stream\":true}", "message_start")]
+    public async Task StreamingCompatEndpoints_EmitFallbackHeadersAndActualModelBeforeFirstSseEvent(
+        string path,
+        string payload,
+        string expectedEvent)
+    {
+        var accessor = new LLMRequestContextAccessor();
+        var stubGateway = new RecordingGateway(accessor, emitFallback: true);
+        await using var app = BuildHost(stubGateway, contextAccessor: accessor);
+        await app.StartAsync();
+        try
+        {
+            using var req = new HttpRequestMessage(HttpMethod.Post, path)
+            {
+                Content = new StringContent(payload, Encoding.UTF8, "application/json"),
+            };
+            req.Headers.Add("X-Gateway-Key", TestGatewayKey);
+            req.Headers.Add(GatewayModelCatalogPolicy.FallbackHeaderName, GatewayModelCatalogPolicy.FallbackHeaderAutoValue);
+
+            var response = await GatewayAuthorizedTaskFixture.Client(app).SendAsync(req);
+            response.StatusCode.ShouldBe(HttpStatusCode.OK);
+            response.Headers.GetValues(GatewayModelCatalogPolicy.FallbackAppliedHeader).ShouldContain("true");
+            response.Headers.GetValues(GatewayModelCatalogPolicy.RequestedModelHeader).ShouldContain("gpt-5.0-old");
+            response.Headers.GetValues(GatewayModelCatalogPolicy.ActualModelHeader).ShouldContain("gpt-6.3-astra");
+            var body = await response.Content.ReadAsStringAsync();
+            body.ShouldContain(expectedEvent);
+            body.ShouldContain("gpt-6.3-astra");
+        }
+        finally
+        {
+            await app.StopAsync();
+        }
+    }
+
     private static WebApplication BuildHost(
         ILlmGateway gateway,
         ILLMRequestContextAccessor? contextAccessor = null,
@@ -349,8 +385,20 @@ public class GatewayModelCatalogRecommendationsTests
             GatewayRequest request,
             [EnumeratorCancellation] CancellationToken ct = default)
         {
+            ObservedAllowVersionFallback = _accessor?.Current?.AllowVersionFallback == true;
+            var resolution = new GatewayModelResolution
+            {
+                ExpectedModel = request.ExpectedModel,
+                LogicalModelPublicId = _emitFallback ? "gpt-6.3-astra" : request.ExpectedModel,
+                ActualModel = "gpt-6.3-astra",
+                ActualPlatformName = "OpenAI",
+                IsFallback = _emitFallback,
+                FallbackReason = _emitFallback ? $"auto_type_default:{request.ExpectedModel}->gpt-6.3-astra" : null,
+            };
+            yield return GatewayStreamChunk.Start(resolution);
+            yield return GatewayStreamChunk.Text("ok");
+            yield return GatewayStreamChunk.Done("stop", new GatewayTokenUsage { InputTokens = 10, OutputTokens = 5 });
             await Task.CompletedTask;
-            yield break;
         }
 
         public Task<GatewayRawResponse> SendRawWithResolutionAsync(GatewayRawRequest request, GatewayModelResolution resolution, CancellationToken ct = default)

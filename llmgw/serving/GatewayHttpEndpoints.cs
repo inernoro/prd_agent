@@ -5314,6 +5314,13 @@ public static class GatewayHttpEndpoints
         {
             await foreach (var chunk in gateway.StreamAsync(request, ct))
             {
+                if (chunk.Type == GatewayChunkType.Start && chunk.Resolution != null)
+                {
+                    // 必须在首次 WriteEventAsync 刷出响应头之前设置回退响应头并更新 model。
+                    ApplyFallbackResponseHeaders(http, requestedModel, chunk.Resolution);
+                    model = chunk.Resolution.ActualModel ?? model;
+                }
+
                 if (!started)
                 {
                     started = true;
@@ -5324,10 +5331,9 @@ public static class GatewayHttpEndpoints
                     });
                 }
 
-                if (chunk.Type == GatewayChunkType.Start && chunk.Resolution != null)
+                if (chunk.Type == GatewayChunkType.Start)
                 {
-                    ApplyFallbackResponseHeaders(http, requestedModel, chunk.Resolution);
-                    model = chunk.Resolution.ActualModel ?? model;
+                    continue;
                 }
                 else if ((chunk.Type == GatewayChunkType.Text || chunk.Type == GatewayChunkType.Thinking)
                          && !string.IsNullOrEmpty(chunk.Content))
@@ -5796,6 +5802,13 @@ public static class GatewayHttpEndpoints
         {
             await foreach (var chunk in gateway.StreamAsync(request, ct))
             {
+                if (chunk.Type == GatewayChunkType.Start && chunk.Resolution != null)
+                {
+                    // 必须在首次 WriteEventAsync 刷出响应头之前设置回退响应头，并让 message_start 携带实际模型名。
+                    ApplyFallbackResponseHeaders(http, requestedModel, chunk.Resolution);
+                    model = chunk.Resolution.ActualModel ?? model;
+                }
+
                 if (!started)
                 {
                     started = true;
@@ -5812,10 +5825,9 @@ public static class GatewayHttpEndpoints
                     });
                 }
 
-                if (chunk.Type == GatewayChunkType.Start && chunk.Resolution != null)
+                if (chunk.Type == GatewayChunkType.Start)
                 {
-                    ApplyFallbackResponseHeaders(http, requestedModel, chunk.Resolution);
-                    model = chunk.Resolution.ActualModel ?? model;
+                    continue;
                 }
                 else if ((chunk.Type == GatewayChunkType.Text || chunk.Type == GatewayChunkType.Thinking)
                          && !string.IsNullOrEmpty(chunk.Content))

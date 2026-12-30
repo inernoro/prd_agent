@@ -366,7 +366,8 @@ public static class GatewayModelCatalogEndpoint
                 logical.ModelType,
                 logical.Capabilities,
                 primaryProtocol,
-                primaryExchangeTransformer);
+                primaryExchangeTransformer,
+                publicId: logical.PublicId);
 
             // fallback_target 只报管理员显式配置且当前可用的同用途继任目标，与运行时无条件继任回退严格一致；
             // 未显式配置继任目标的模型严格 fail-closed，只有在调用方显式携带 X-Gateway-Model-Fallback: auto

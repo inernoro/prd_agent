@@ -150,14 +150,18 @@ public static class GatewayModelCatalogPolicy
         IReadOnlyCollection<string>? capabilities = null,
         string? primaryProtocol = null,
         string? primaryExchangeTransformerType = null,
-        bool isOperationOnly = false)
+        bool isOperationOnly = false,
+        string? publicId = null)
     {
         var type = (modelType ?? string.Empty).Trim().ToLowerInvariant();
         var caps = capabilities ?? Array.Empty<string>();
         var proto = (primaryProtocol ?? string.Empty).Trim().ToLowerInvariant();
         var transformer = (primaryExchangeTransformerType ?? string.Empty).Trim().ToLowerInvariant();
+        var normalizedPublicId = (publicId ?? string.Empty).Trim();
 
-        if (isOperationOnly || caps.Any(c => string.Equals(c, "image_layering", StringComparison.OrdinalIgnoreCase)))
+        if (isOperationOnly
+            || string.Equals(normalizedPublicId, "image-layering", StringComparison.OrdinalIgnoreCase)
+            || caps.Any(c => string.Equals(c, "image_layering", StringComparison.OrdinalIgnoreCase)))
         {
             return new GatewayModelRequestContract(
                 ModelType: type.Length > 0 ? type : "generation",
@@ -221,10 +225,11 @@ public static class GatewayModelCatalogPolicy
                 SupportsAutoFallback: true,
                 FallbackHeader: FallbackHeaderName + ": " + FallbackHeaderAutoValue),
 
+            // 图片编辑（/v1/images/edits）为 multipart/form-data 且需上传源图，不混入 JSON 文生图契约。
             "generation" => new GatewayModelRequestContract(
                 ModelType: "generation",
                 PreferredEndpoint: "POST /v1/images/generations",
-                AllowedEndpoints: ["POST /v1/images/generations", "POST /v1/images/edits", "POST /gw/v1/raw"],
+                AllowedEndpoints: ["POST /v1/images/generations", "POST /gw/v1/raw"],
                 Protocol: "openai-compatible",
                 ContentType: "application/json",
                 ResponseMode: "sync_json",
@@ -271,7 +276,7 @@ public static class GatewayModelCatalogPolicy
                 ContentType: transformer == "doubao-asr-stream" ? "audio/pcm (websocket)" : "application/json",
                 ResponseMode: transformer == "doubao-asr-stream" ? "websocket_stream" : "sync_json",
                 RequiredParameters: transformer == "doubao-asr-stream"
-                    ? ["X-Gateway-App-Caller", "pcm_audio_frames"]
+                    ? ["X-Gateway-App-Caller", "start_text_frame ({type:'start', sampleRate:16000, channels:1, bitsPerSample:16})", "pcm_audio_frames"]
                     : ["AppCallerCode", "ModelType", "ExpectedModel", "RequestBody.audio_url | RequestBody.audio_data"],
                 SupportedParameters: ["RequestBody.language", "RequestBody.format"],
                 ForbiddenParameters: ["messages", "prompt", "tools", "size", "pinned_platform_id", "pinned_model_id"],

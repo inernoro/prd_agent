@@ -61,12 +61,17 @@ public class GatewayBatchReplaceUpstreamTests
 
         var generation = GatewayModelCatalogPolicy.BuildRequestContract("generation");
         Assert.Equal("POST /v1/images/generations", generation.PreferredEndpoint);
+        Assert.DoesNotContain(generation.AllowedEndpoints, x => x.Contains("/v1/images/edits", StringComparison.OrdinalIgnoreCase));
         Assert.Contains("prompt", generation.RequiredParameters);
         Assert.Contains("messages", generation.ForbiddenParameters);
 
         var layering = GatewayModelCatalogPolicy.BuildRequestContract("generation", capabilities: ["image_layering"]);
         Assert.Equal("POST /gw/v1/raw", layering.PreferredEndpoint);
         Assert.False(layering.SupportsAutoFallback);
+
+        var layeringByPublicId = GatewayModelCatalogPolicy.BuildRequestContract("generation", publicId: "image-layering");
+        Assert.Equal("POST /gw/v1/raw", layeringByPublicId.PreferredEndpoint);
+        Assert.False(layeringByPublicId.SupportsAutoFallback);
 
         var tts = GatewayModelCatalogPolicy.BuildRequestContract("tts");
         Assert.Equal("POST /gw/v1/raw", tts.PreferredEndpoint);
@@ -83,6 +88,7 @@ public class GatewayBatchReplaceUpstreamTests
         var asrStream = GatewayModelCatalogPolicy.BuildRequestContract("asr", primaryExchangeTransformerType: "doubao-asr-stream");
         Assert.Equal("GET /gw/v1/asr/live", asrStream.PreferredEndpoint);
         Assert.Equal("gw-websocket", asrStream.Protocol);
+        Assert.Contains(asrStream.RequiredParameters, x => x.Contains("sampleRate:16000", StringComparison.Ordinal));
 
         var video = GatewayModelCatalogPolicy.BuildRequestContract("video-gen");
         Assert.Equal("POST /gw/v1/raw", video.PreferredEndpoint);

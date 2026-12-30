@@ -19993,7 +19993,8 @@ static LogicalModelItem MapLogicalModel(
         modelType,
         capabilities,
         primaryProtocol,
-        primaryExchangeTransformer);
+        primaryExchangeTransformer,
+        publicId: publicId);
 
     return new LogicalModelItem
     {
