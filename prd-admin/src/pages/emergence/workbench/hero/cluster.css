@@ -1,0 +1,66 @@
+/* 主题落在星云下沿。缩放以星心为原点，名称和星球共用命中区。 */
+.emw .emw-cluster {
+  position: absolute; height: var(--r); margin: calc(var(--r) * -.5) 0 0 calc(-1 * var(--r));
+  border-radius: 50%; cursor: zoom-in; touch-action: manipulation; z-index: 1;
+}
+.emw .emw-cluster canvas {
+  width: 142%; height: 195%; left: -21%; top: -47.5%; color: var(--dust);
+  pointer-events: none;
+}
+.emw .emw-cluster > span {
+  position: absolute; display: flex; gap: .53em; align-items: baseline; justify-content: center;
+  left: 50%; translate: -50% 0; top: 95%; width: max-content; max-width: 108%;
+  color: var(--text-primary); font-size: clamp(15px, calc(var(--r) * .16), 19px); line-height: 1.65;
+  text-shadow: 0 1px 4px var(--emw-ink), 0 2px 10px var(--emw-ink);
+}
+.emw-cluster strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 540; letter-spacing: .06em; }
+.emw-cluster b { font-weight: 500; font-size: .83em; color: var(--dust); font-variant-numeric: tabular-nums; }
+.emw-cluster[data-pin] > span::before { content: ''; width: .38em; height: .38em; rotate: 45deg; flex: none;
+  align-self: center; background: var(--emw-blast-core); box-shadow: 0 0 9px var(--emw-blast-core); }
+.emw:not([data-no-motion]) .emw-cluster canvas { transition: scale .38s; }
+.emw-cluster:enabled:is(:hover,:focus-visible) canvas { scale: 1.18; }
+.emw-cluster:enabled:is(:hover,:focus-visible) strong { color: var(--dust); }
+.emw .emw-cluster:enabled:is(:hover,:focus-visible) > span { max-width: 165%; }
+.emw .emw-cluster:disabled { pointer-events: none; opacity: .19; }
+.emw .emw-galaxy[data-in] .emw-cluster { opacity: 1; }
+.emw .emw-galaxy-star[data-grouped]:disabled { opacity: 1; }
+.emw .emw-galaxy[data-query] .emw-galaxy-star:disabled { opacity: .13; }
+.emw .emw-galaxy-star:is([data-match],[data-member]) { z-index: 2; }
+.emw .emw-galaxy[data-query] .emw-cluster:disabled b { visibility: hidden; }
+.emw .emw-galaxy-star[data-member] { overflow: visible; }
+.emw .emw-galaxy-star[data-member] .emw-moon { box-shadow: 0 0 2px currentColor, 0 0 25px color-mix(in srgb,currentColor 37%,transparent); }
+.emw .emw-galaxy-star[data-member] .emw-orbit-caption {
+  position: absolute; top: calc(50% + var(--diameter) * .5 + 16px); left: 50%; translate: -50% 0;
+  font-weight: 500; color: var(--text-primary); opacity: var(--caption,0);
+  font-size: clamp(14px,1.04vw,18px); text-wrap: balance; line-height: 1.5; text-align: center;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere;
+  text-shadow: 0 1px 5px var(--emw-ink);
+}
+.emw .emw-galaxy-star[data-glow] .emw-orbit-caption { opacity: 0; }
+.emw .emw-galaxy-star[data-member][data-glow] .emw-moon { scale: 1.19; }
+.emw .emw-galaxy:is(:not([data-ready]),[data-flying]) :is(.emw-cluster,.emw-galaxy-star) { pointer-events: none; }
+.emw-orbit-field { position: absolute; inset: 0; opacity: 0; pointer-events: none; }
+.emw-orbit-field ellipse { fill: none; stroke: color-mix(in srgb,var(--dust) 29%,transparent); stroke-width: 1; stroke-dasharray: 2 4; }
+.emw-orbit-field ellipse + ellipse { stroke-width: .75; stroke-dasharray: 7 8 1 14; stroke-opacity: .6; }
+.emw-orbit-field div { width: max-content; max-width: 45%; position: absolute; translate: -50% -50%; text-align: center; }
+.emw-orbit-field strong {
+  display: block; font-size: clamp(23px, 2.9vw, 54px); font-family: "Songti SC", "STSong", "Noto Serif CJK SC", SimSun, serif;
+  font-weight: 600; letter-spacing: .095em; text-wrap: balance; color: color-mix(in srgb, var(--emw-paper) 87%, var(--dust));
+  text-shadow: 0 0 1.3em color-mix(in srgb, var(--dust) 65%, transparent);
+}
+.emw-orbit-field span { display: block; margin-top: 12px; color: var(--dust); letter-spacing: .16em; font-size: clamp(13px,1.04vw,17px); }
+.emw-galaxy > header em { font-size: .86em; font-weight: 450; margin-left: 1.1em; color: var(--text-secondary); font-style: normal; }
+.emw .emw-galaxy[data-in] :is(.emw-outer-stars > canvas,.emw-orbit-field,.emw-galaxy-star[data-member],.emw-cluster) { will-change: transform, opacity; }
+.emw[data-riding] .emw-galaxy :is(.emw-orbit-field > *, .emw-galaxy-star[data-member] .emw-orbit-caption),
+.emw[data-riding] .emw-galaxy-star[data-pin]::before { opacity: 0; transition: opacity .18s ease-out; }
+@media (width < 1100px) {
+  .emw .emw-cluster > span { font-size: 13px; gap: 4px; max-width: max(108%, 108px); }
+}
+@media (width < 768px) {
+  .emw .emw-cluster > span { font-size: 12px; gap: 4px; max-width: 116%; }
+  .emw .emw-galaxy-star[data-member] .emw-orbit-caption { top: calc(50% + var(--diameter) * .5 + 8px); font-size: 12px; }
+  .emw-orbit-field strong { font-size: 21px; }
+  .emw-orbit-field span { margin-top: 6px; }
+  .emw-galaxy > header em { font-size: 12px; margin-left: .6em; }
+  .emw-galaxy[data-in] > header > span { max-width: calc(100% - 130px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+}

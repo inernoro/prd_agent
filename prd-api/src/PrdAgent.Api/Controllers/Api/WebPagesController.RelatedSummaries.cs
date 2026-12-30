@@ -79,6 +79,8 @@ public partial class WebPagesController
         }
         if (updates.Count > 0) await _db.HostedSiteComments.BulkWriteAsync(updates, new BulkWriteOptions { IsOrdered = false });
         await Load(targets.Values.SelectMany(x => x.Take(50)));
+        // 保持评论发现和种子列表严格受账号权限限制。手动关联只在各自组的最终展示阶段加入。
+        var previews = new Dictionary<string, Dictionary<string, HostedSite>>();
         var summaries = new Dictionary<string, object>();
         foreach (var id in seeds)
         {
@@ -96,13 +98,22 @@ public partial class WebPagesController
                 .OrderByDescending(x => x.CreatedAt).Take(100))
                 if (targets.TryGetValue(comment.Id, out var refs) && refs.Contains(id)) related.Add(comment.SiteId);
             related.Remove(id);
-            var primary = group != null && family.Count > 1 && family.Contains(group.MainSiteId)
-                ? readable[group.MainSiteId] : null;
+            var inherited = new Dictionary<string, HostedSite>();
+            if (group != null && group.OwnerUserId == readable[id].OwnerUserId && group.ReaderPreviewSiteIds?.Contains(id) == true)
+            {
+                if (!previews.TryGetValue(group.Id, out inherited))
+                    previews[group.Id] = inherited = await ReadManualMembersAsync(readable[id], group, group.SiteIds.Except(readable.Keys));
+                related.UnionWith(inherited.Keys);
+            }
+            HostedSite Member(string key) => readable.GetValueOrDefault(key) ?? inherited[key];
+            var primary = group != null && family.Count + inherited.Count > 1
+                && (family.Contains(group.MainSiteId) || inherited.ContainsKey(group.MainSiteId))
+                ? Member(group.MainSiteId) : null;
             // 关联里有视频时单独给出，卡片和阅读页把它当「这篇有视频」显示，而不是混在文档名里。
-            var video = related.Select(x => readable[x]).FirstOrDefault(x => x.IsVideo);
+            var video = related.Select(Member).FirstOrDefault(x => x.IsVideo);
             summaries[id] = new { count = related.Count, mainTitle = primary?.Title, isMain = primary?.Id == id,
-                titles = related.Select(x => readable[x].Title).Take(8).ToList(),
-                video = video == null ? null : new { video.Id, video.Title } };
+                titles = related.Select(x => Member(x).Title).Take(8).ToList(),
+                video = video == null ? null : new { video.Id, video.Title, relatedFromSiteId = inherited.ContainsKey(video.Id) ? id : null } };
         }
         Response.Headers.CacheControl = "no-store";
         return Ok(ApiResponse<object>.Ok(new { items = summaries }));

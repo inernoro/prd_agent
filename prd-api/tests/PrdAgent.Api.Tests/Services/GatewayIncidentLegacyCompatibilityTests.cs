@@ -13,6 +13,7 @@ namespace PrdAgent.Api.Tests.Services;
 
 public sealed partial class GatewayIncidentEpisodeDeliveryTests
 {
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task LegacyClosedRows_LatestRowReceivesSuccessWatermark_BeforeDelayedFailure()
     {
@@ -70,6 +71,7 @@ public sealed partial class GatewayIncidentEpisodeDeliveryTests
         Assert.Equal(receiptSnapshot, (await f.Db.AdminPushDeliveryLogs.Find(_ => true).ToListAsync()).Select(x => x.ToBsonDocument().ToJson()).ToArray());
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Theory]
     [InlineData(0, 0)]
     [InlineData(1, 1)]

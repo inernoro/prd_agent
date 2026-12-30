@@ -409,6 +409,18 @@ class VisualVideoCompactionTests(unittest.TestCase):
             self.assertLessEqual(freezes[0][1], 2.25)
             self.assertGreaterEqual(freezes[1][0], 3.75)
 
+            # 默认 trim 路径使用的内置 freezedetect（高灵敏度阈值）同样不能吞掉小光标移动段
+            out_trim_cursor = tdir / "cursor_trim.mp4"
+            meta_trim_cursor = prepare_video.compact_and_transcode(
+                [(raw_src, 0.0, 6.0)],
+                out_trim_cursor,
+                auto_compact=True,
+                strip_leading_blank=False,
+            )
+            self.assertEqual(meta_trim_cursor["idleMode"], "trim")
+            self.assertEqual(meta_trim_cursor["freezeDetector"], "freezedetect")
+            self.assertGreaterEqual(meta_trim_cursor["compactDurationSec"], 2.3)
+
     def test_pixel_freeze_detector_catches_single_frame_flash_at_25fps(self):
         """回归保护（PR Review P2）：25fps 原片中仅持续 1 帧（40ms）的闪白/报错不得被降帧漏检。"""
         caps = prepare_video.detect_video_capabilities()
@@ -508,6 +520,17 @@ class VisualVideoCompactionTests(unittest.TestCase):
             self.assertLessEqual(meta["maxStaticRunSec"], 1.0)
             if prepare_video.has_ass_filter(ffmpeg_bin):
                 self.assertTrue(meta["burnedAccelBadge"])
+            # 默认模式维持稳定 trim + 内置 freezedetect（无 tblend 降级阻断风险）
+            out_default_trim = tdir / "default_trim.mp4"
+            default_meta = prepare_video.compact_and_transcode(
+                [(raw_src, 0.0, prepare_video.probe_duration(raw_src, ffprobe_bin=caps["ffprobe"]))],
+                out_default_trim,
+                auto_compact=True,
+            )
+            self.assertEqual(default_meta["idleMode"], "trim")
+            self.assertEqual(default_meta["freezeDetector"], "freezedetect")
+            self.assertFalse(default_meta["freezeDetectorDegraded"])
+            self.assertEqual(default_meta["speedSegments"], [])
             # 兼容 trim 模式仍可显式调用且不输出 speedSegments
             out_trim = tdir / "trim.mp4"
             trim_meta = prepare_video.compact_and_transcode(
@@ -565,6 +588,16 @@ class VisualVideoCompactionTests(unittest.TestCase):
                     }
                 ],
             }
+            # 默认 render() 维持原速稳定输出（不默认开启闲置快进与 tblend 探测）
+            out_native_default = tdir / "demo_default_native.mp4"
+            prepare_walkthrough.render(plan, out_native_default)
+            meta_native = json.loads(out_native_default.with_suffix(".meta.json").read_text(encoding="utf-8"))
+            self.assertEqual(meta_native["idleMode"], "native")
+            self.assertEqual(meta_native["acceleratedIdleCount"], 0)
+            self.assertEqual(meta_native["freezeDetector"], "disabled")
+            self.assertFalse(meta_native["freezeDetectorDegraded"])
+            self.assertEqual(meta_native["speedSegments"], [])
+
             out_mp4 = tdir / "demo.mp4"
             prepare_walkthrough.render(plan, out_mp4, auto_accelerate_idle=True)
             self.assertTrue(out_mp4.is_file())

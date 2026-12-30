@@ -17,13 +17,14 @@ export interface RelatedDocument {
   canEditTags?: boolean;
   tags?: string[];
   mentions?: Array<{ commentId: string; authorName: string; sourceSiteId: string; sourceTitle: string; label: string }>;
-  preview?: { id: string; siteUrl: string; entryFile: string; isCodeVideo?: boolean; coverImageUrl?: string | null; wrappedAssetType?: string; contentShape?: 'self-contained-html' | 'multi-file'; requiresPreviewBridge?: boolean; useShareAccess: boolean };
+  preview?: { id: string; siteUrl: string; entryFile: string; relatedFromSiteId?: string; pdfAssetUrl?: string; isCodeVideo?: boolean; coverImageUrl?: string | null; wrappedAssetType?: string; contentShape?: 'self-contained-html' | 'multi-file'; requiresPreviewBridge?: boolean; useShareAccess: boolean };
 }
 export interface RelatedDocuments {
   contextLabel?: string;
   version: number;
   mainSiteId: string | null;
   canManage: boolean;
+  readerPreviewPending?: boolean;
   hasPermissionDifferences: boolean;
   items: RelatedDocument[];
 }
@@ -60,7 +61,7 @@ export async function getRelatedDocuments(id: string, source?: RelatedDocumentSo
     return { success: false, data: null as never, error: { code: 'NETWORK_ERROR', message: '关联文档加载失败，请重试' } };
   }
 }
-export function saveRelatedDocuments(id: string, body: { siteIds: string[]; mainSiteId: string; version: number }) {
+export function saveRelatedDocuments(id: string, body: { siteIds: string[]; mainSiteId: string; version: number; allowReaderPreview?: boolean }) {
   return apiRequest<RelatedDocuments>(path(id), { method: 'PUT', body });
 }
 export function getRelatedCandidates(id: string) {
@@ -79,7 +80,7 @@ export interface RelatedSummary {
   isMain: boolean;
   titles: string[];
   /** 关联里的第一个视频（不含自己）；旧接口没有这个字段 */
-  video?: { id: string; title: string } | null;
+  video?: { id: string; title: string; relatedFromSiteId?: string } | null;
 }
 export function getRelatedSummaries(siteIds: string[]) {
   return apiRequest<{ items: Record<string, RelatedSummary> }>(`/api/web-pages/related-documents/summaries?${new URLSearchParams({ siteIds: siteIds.join(',') })}`);

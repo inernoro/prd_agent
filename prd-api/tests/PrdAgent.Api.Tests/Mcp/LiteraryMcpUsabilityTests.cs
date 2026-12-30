@@ -62,6 +62,7 @@ public class LiteraryMcpUsabilityTests
         Assert.Contains("1-20", LiteraryMcpWorkflow.Validate(null, Article(21), null));
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task 预设尺寸按点名风格的文生图或图生图模型查询()
     {
@@ -281,6 +282,7 @@ public class LiteraryMcpUsabilityTests
             Assert.Contains("McpUsageService.UnqueuedImages(", File.ReadAllText(Path.Combine(root, rel)));
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task 编辑页详情与历史配图_按当前实际挂图返回()
     {
@@ -354,6 +356,7 @@ public class LiteraryMcpUsabilityTests
 
     // ───────────── 端到端：风格 / 水印 / 尺寸 / 批量 ─────────────
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task 风格水印尺寸可按名称指定_批量入队且重试不重复()
     {
@@ -547,6 +550,7 @@ public class LiteraryMcpUsabilityTests
 
     // ───────────── 尺寸契约：按所选模型的真实尺寸能力，入队前判（MCP-LIT-18） ─────────────
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task 默认模型不支持的尺寸入队前就拒_列出可选项_不留失败任务()
     {
@@ -724,6 +728,7 @@ public class LiteraryMcpUsabilityTests
             LiteraryIllustrationChoices.ParseSize("960x640").request!, model, "flux-pro").size);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task 原生取整尺寸重放不冲突_换模型仍沿用同一比例()
     {
@@ -768,6 +773,7 @@ public class LiteraryMcpUsabilityTests
         finally { await new MongoClient(connection).DropDatabaseAsync(name); }
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task 并发同键占位不提前写方案_实际入库任务决定网页尺寸()
     {
@@ -804,6 +810,7 @@ public class LiteraryMcpUsabilityTests
         finally { await new MongoClient(connection).DropDatabaseAsync(name); }
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task 改稿可带标记重新配图_旧图保留进历史()
     {
@@ -864,6 +871,7 @@ public class LiteraryMcpUsabilityTests
         finally { await new MongoClient(connection).DropDatabaseAsync(name); }
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task 网页上重新上传正文_旧标记失效并升版_旧图进历史()
     {
@@ -907,6 +915,7 @@ public class LiteraryMcpUsabilityTests
         finally { await new MongoClient(connection).DropDatabaseAsync(name); }
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task 网页换正文按最新方案版本落库_编辑页入口清空正文同样作废旧方案()
     {
@@ -945,6 +954,7 @@ public class LiteraryMcpUsabilityTests
         finally { await new MongoClient(connection).DropDatabaseAsync(name); }
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task 改一节正文只重画改动的那一节_其余沿用原图()
     {
@@ -992,6 +1002,7 @@ public class LiteraryMcpUsabilityTests
         finally { await new MongoClient(connection).DropDatabaseAsync(name); }
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task 网页改过的描述智能体读得到_整篇重写不冲掉也不错配图()
     {
@@ -1064,6 +1075,7 @@ public class LiteraryMcpUsabilityTests
         finally { await new MongoClient(connection).DropDatabaseAsync(name); }
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task 智能体按当前描述读带标记全文_只改一张描述_能从历史放回旧图()
     {
@@ -1161,6 +1173,7 @@ public class LiteraryMcpUsabilityTests
         finally { await new MongoClient(connection).DropDatabaseAsync(name); }
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task 原样写回拿到的令牌能直接接着写_放回遇到换稿整体不生效()
     {
@@ -1198,6 +1211,7 @@ public class LiteraryMcpUsabilityTests
         finally { await new MongoClient(connection).DropDatabaseAsync(name); }
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task 换稿前在用的那组被存档_带标记写回自动沿用_历史标出换下时间()
     {
@@ -1311,6 +1325,7 @@ public class LiteraryMcpUsabilityTests
         Assert.True(offenders.Count == 0, string.Join("\n", offenders));
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task 网页上重画也按这篇文章的风格水印来_顶栏改的是这篇文章()
     {
@@ -1424,6 +1439,7 @@ public class LiteraryMcpUsabilityTests
 
     // ───────────── 网页定向写：不再整份覆盖 ─────────────
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task 网页改一个标记不会抹掉其它标记的任务与图片指针()
     {

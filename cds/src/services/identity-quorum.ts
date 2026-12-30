@@ -39,7 +39,7 @@ export function checkTopology(hello: { setName?: string; isWritablePrimary?: boo
 // Do not load customEnv, build commands or logs into the identity service.
 export const identityProjectProjection = fields('doc', [
   'id', 'name', 'aliasName', 'slug', 'kind', 'previewAddresses', 'githubRepoFullName', 'gitRepoUrl',
-  'agentKeys', 'agentKeyCollaboration', 'inheritGlobalEnv', 'mirror', 'hostedSso',
+  'agentKeys', 'agentKeyCollaboration', 'inheritGlobalEnv', 'mirror', 'hostedSso', 'productionHostedSso',
 ]);
 const branchFields = ['id', 'projectId', 'branch', 'slug', 'previewSlug', 'subdomainAliases', 'customDomains',
   'archive', 'deleting', 'mirror', 'hostedSso', 'githubPrNumber', 'status', 'excludedProjectProfileIds',
@@ -49,6 +49,21 @@ const globalFields = ['globalAgentKeys', 'principals', 'userCredentials', 'proje
 function fields(prefix: string, paths: string[]) {
   return Object.fromEntries(paths.map(p => [prefix + '.' + p, 1]));
 }
+
+// releaseTargets is keyed by target ID. Project each value inside MongoDB so
+// credentials, commands and deployment settings never enter the replica.
+const identityGlobalProjection = {
+  ...fields('state', globalFields),
+  'state.releaseTargets': { $arrayToObject: { $map: {
+    input: { $objectToArray: { $ifNull: ['$state.releaseTargets', {}] } },
+    as: 'target',
+    in: { k: '$$target.k', v: {
+      projectId: '$$target.v.projectId', isEnabled: '$$target.v.isEnabled',
+      isCanonical: '$$target.v.isCanonical', environment: '$$target.v.environment',
+      lifecycle: '$$target.v.lifecycle', ssh: { healthcheckUrl: '$$target.v.ssh.healthcheckUrl' },
+    } },
+  } } },
+};
 
 export class IdentityQuorum {
   private connected?: MongoClient;
@@ -107,7 +122,7 @@ export class IdentityQuorum {
       // A grant, the corresponding principal and the project must come from one snapshot.
       session.startTransaction({ readConcern: { level: 'snapshot' }, readPreference: 'primary' });
       const global = await db.collection<{ _id: string; state: Partial<CdsState> }>('cds_global_state').findOne(
-        { _id: 'global' }, { projection: fields('state', globalFields), session, maxTimeMS: 2000 });
+        { _id: 'global', state: { $type: 'object' } }, { projection: identityGlobalProjection, session, maxTimeMS: 2000 });
       if (!global?.state) throw new Error('identity_replica_uninitialized');
       const projects = await db.collection<{ doc: Project }>('cds_projects').find({},
         { session, projection: identityProjectProjection, maxTimeMS: 2000 }).toArray();

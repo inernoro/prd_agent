@@ -162,15 +162,15 @@ export default function MonthlyReportDetailPage(props: MonthlyReportDetailPagePr
   const interactive = report.status !== 'draft';
 
   return (
-    <div className="lg:h-full min-h-0 flex flex-col gap-4" data-testid="monthly-report-detail">
-      <GlassCard variant="subtle" className="px-4 sm:px-5 py-3 shrink-0">
-        <div className="flex items-center gap-3 flex-wrap">
+    <div className="lg:h-full min-h-0 flex flex-col gap-4 max-md:gap-2 max-md:px-2 max-md:[overflow-wrap:anywhere]" data-testid="monthly-report-detail">
+      <GlassCard mobileFlush variant="subtle" className="px-4 sm:px-5 py-3 shrink-0 max-md:[&_button]:min-h-11 max-md:[&_button]:min-w-11">
+        <div className="flex items-center gap-3 flex-wrap max-md:gap-1 max-md:flex-nowrap">
           <Button variant="ghost" size="sm" onClick={goBack} aria-label="返回">
             <ArrowLeft size={16} />
           </Button>
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-2 flex-wrap">
-              <span className="text-[18px] font-semibold" style={{ color: 'var(--text-primary)' }}>
+              <span className="text-[18px] font-semibold max-md:text-base" style={{ color: 'var(--text-primary)' }}>
                 {report.userName} 的 {formatYearMonth(report.year, report.month)}月报
               </span>
               <span

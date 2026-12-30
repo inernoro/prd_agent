@@ -55,7 +55,7 @@ done
 
 | 产物 | 来源模板 | 说明 |
 |---|---|---|
-| 共用规则与适用的宿主入口 | `reference/claude-md-template.md` | 项目信息、八项约束、动态发现入口 |
+| 共用规则与适用的宿主入口 | `reference/claude-md-template.md` | 项目信息、九项约束、动态发现入口 |
 | `{{DOC_DIR}}/rule.doc.naming.md` | `reference/doc-naming-rule.md` | 文档命名规范，SDD 的地基 |
 | `{{DOC_DIR}}/guide.list.directory.md` | 见下方「文档索引怎么写」 | 人类可读的文档清单 |
 | `{{DOC_DIR}}/spec.<项目名>.md` | `reference/doc-templates.md` 的 spec 模板 | 第一份文档，让用户有地方下笔 |

@@ -1,16 +1,15 @@
 import './PlatformsPage.css';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
   AlertTriangle,
   ArrowRight,
-  FileText,
   Globe,
   KeyRound,
+  Layers,
   Loader2,
   MoreHorizontal,
   Plus,
-  RotateCw,
   ShieldCheck,
   Trash2,
   Zap,
@@ -78,7 +77,6 @@ import { canUseCapability } from '@/lib/access';
 import {
   Dot,
   Drawer,
-  HelpLink,
   LoadState,
   PageHead,
   SearchBox,
@@ -104,8 +102,9 @@ import {
   BarkHeaderLink,
   PocketGroupDrawer,
   PocketGroupDrawerSection,
-  PocketGroupSummaryBar,
 } from '@/components/a3/PocketGroupDrawer';
+import { ProviderKeyCell, ProviderPocketSubrailRows } from '@/components/a3/ProviderPocketSubrail';
+import { MobileProvidersList } from '@/components/a3/MobileProvidersList';
 
 type PlatformSection = 'provider' | 'catalog' | 'imagegen';
 type ProviderFilter = 'all' | 'attn' | 'off';
@@ -712,10 +711,12 @@ export function PlatformsPage({ section = 'provider' }: { section?: PlatformSect
         }
         actions={
           <>
-            {canWrite ? <BarkHeaderLink summary={barkSummary} /> : null}
-            <button type="button" className="a3-btn is-ghost" data-a3="open-netdiag" onClick={() => q.set({ open: 'netdiag', tab: null, rt: null })}>
-              <Globe className="a3-ic-sm" />网络诊断
-            </button>
+            <span className="lg-mobile-hide-secondary" style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+              {canWrite ? <BarkHeaderLink summary={barkSummary} /> : null}
+              <button type="button" className="a3-btn is-ghost" data-a3="open-netdiag" onClick={() => q.set({ open: 'netdiag', tab: null, rt: null })}>
+                <Globe className="a3-ic-sm" />网络诊断
+              </button>
+            </span>
             {canWrite ? (
               <button type="button" className="a3-btn" data-a3="verify-all-keys" disabled={verifyingAll || mergedRows.length === 0} onClick={() => void handleVerifyAll()}>
                 {verifyingAll ? <Loader2 className="a3-ic-sm a3-kf-spin" /> : <Zap className="a3-ic-sm" />}
@@ -821,21 +822,22 @@ export function PlatformsPage({ section = 'provider' }: { section?: PlatformSect
           ) : null}
         </div>
       ) : (
-        <div className="a3-table-wrap">
+        <>
+        <div className="a3-table-wrap lg-desktop-only-table">
           <table className="a3-table is-tall">
             <colgroup>
-              <col style={{ width: '22%' }} />
-              <col style={{ width: '15%' }} />
-              <col style={{ width: '19%' }} />
-              <col style={{ width: '12%' }} />
+              <col style={{ width: '21%' }} />
+              <col style={{ width: '18%' }} />
+              <col style={{ width: '16%' }} />
               <col style={{ width: '10%' }} />
-              <col style={{ width: '9%' }} />
-              <col style={{ width: 236 }} />
+              <col style={{ width: '11%' }} />
+              <col style={{ width: '7%' }} />
+              <col style={{ width: 224 }} />
             </colgroup>
             <thead>
               <tr>
                 <th>供应方</th>
-                <th>通讯密钥</th>
+                <th>当前生效密钥</th>
                 <th>最近验证</th>
                 <th>型号</th>
                 <th className="a3-r">24 小时调用</th>
@@ -854,180 +856,188 @@ export function PlatformsPage({ section = 'provider' }: { section?: PlatformSect
                 filteredRows.map((row) => {
                   const { p } = row;
                   const primaryLabel = keyPrimaryLabel(row.keyStatus);
+                  const providerGroups = p.authority === 'llm_gateway'
+                    ? pocketGroups.filter((g) => g.platformId === p.id)
+                    : [];
+                  const hasPockets = providerGroups.length > 0;
                   const verifyMeta = [
                     row.verify.at ? fmtWhen(row.verify.at) : null,
                     row.verify.elapsedMs != null ? `${Math.round(row.verify.elapsedMs)} ms` : null,
                   ].filter(Boolean).join(' · ');
                   return (
-                    <tr
-                      key={p.id}
-                      className={`a3-row${expandedModelsFor === p.id ? ' is-open' : ''}`}
-                      data-a3="provider-row"
-                      data-id={p.id}
-                      tabIndex={0}
-                      aria-label={p.name}
-                      aria-expanded={expandedModelsFor === p.id}
-                      onClick={() => q.set({ open: `pv-${p.id}`, tab: null, providerId: null, providerTab: null })}
-                      onKeyDown={(e) => {
-                        if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
-                          e.preventDefault();
-                          q.set({ open: `pv-${p.id}`, tab: null, providerId: null, providerTab: null });
-                        }
-                      }}
-                    >
-                      <td>
-                        <div className="a3-cell2" style={{ alignItems: 'center' }}>
-                          <span className={`a3-pv is-${row.tone}`}>{row.letter}</span>
-                          <span className="a3-main">{p.name}</span>
-                          <span className="a3-sub a3-mono">{row.host}</span>
-                          {p.authority !== 'llm_gateway' ? <Tag tone="warn">待认领</Tag> : null}
-                        </div>
-                        {p.authority === 'llm_gateway' ? (
-                          <PocketGroupSummaryBar
-                            groups={pocketGroups.filter((g) => g.platformId === p.id)}
-                            canWrite={canWrite}
-                            onOpenManage={(pgId) => q.set({ open: `pockets-${p.id}`, pg: pgId ?? null, tab: null, rt: null })}
+                    <Fragment key={p.id}>
+                      <tr
+                        className={`a3-row${expandedModelsFor === p.id ? ' is-open' : ''}${hasPockets ? ' is-has-subrail' : ''}`}
+                        data-a3="provider-row"
+                        data-id={p.id}
+                        tabIndex={0}
+                        aria-label={p.name}
+                        aria-expanded={expandedModelsFor === p.id}
+                        onClick={() => q.set({ open: `pv-${p.id}`, tab: null, providerId: null, providerTab: null })}
+                        onKeyDown={(e) => {
+                          if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
+                            e.preventDefault();
+                            q.set({ open: `pv-${p.id}`, tab: null, providerId: null, providerTab: null });
+                          }
+                        }}
+                      >
+                        <td>
+                          <div className="a3-pv-identity">
+                            <span className={`a3-pv is-${row.tone}`}>{row.letter}</span>
+                            <div className="a3-vcell">
+                              <span className="a3-main">{p.name}</span>
+                              <small className="a3-mono">{row.host}</small>
+                            </div>
+                            {p.authority !== 'llm_gateway' ? <Tag tone="warn">待认领</Tag> : null}
+                          </div>
+                        </td>
+                        <td className="a3-keep">
+                          <ProviderKeyCell
+                            groups={providerGroups}
+                            keyStatus={row.keyStatus}
+                            keyFingerprint={row.keyFingerprint}
+                            keyRecordedAt={row.keyRecordedAt}
                           />
-                        ) : null}
-                      </td>
-                      <td className="a3-keep">
-                        {row.keyStatus === 'unreadable' ? (
-                          <Tag tone="err">无法解密</Tag>
-                        ) : row.keyStatus === 'missing' ? (
-                          <Tag tone="warn">未配置</Tag>
-                        ) : row.keyFingerprint ? (
+                        </td>
+                        <td>
                           <div className="a3-vcell">
-                            <span className="a3-mono-main" data-a3="fingerprint">{row.keyFingerprint}</span>
-                            <small>{row.keyRecordedAt ? `${fmtWhen(row.keyRecordedAt)} 录入` : '已配置'}</small>
-                          </div>
-                        ) : (
-                          <div className="a3-vcell">
-                            <span className="a3-t2">已配置</span>
-                            {row.keyRecordedAt ? <small>{fmtWhen(row.keyRecordedAt)} 录入</small> : null}
-                          </div>
-                        )}
-                      </td>
-                      <td>
-                        <div className="a3-vcell">
-                          <span className="a3-st">
-                            <Dot tone={VERIFY_TONE[row.verify.state]} />
-                            <span
-                              className={
-                                row.verify.state === 'ok'
-                                  ? ''
-                                  : row.verify.state === 'unknown'
-                                    ? 'a3-t3'
-                                    : row.verify.state === 'missing'
-                                      ? 'a3-warn'
-                                      : 'a3-err'
-                              }
-                            >
-                              {row.verify.text}
+                            <span className="a3-st">
+                              <Dot tone={VERIFY_TONE[row.verify.state]} />
+                              <span
+                                className={
+                                  row.verify.state === 'ok'
+                                    ? ''
+                                    : row.verify.state === 'unknown'
+                                      ? 'a3-t3'
+                                      : row.verify.state === 'missing'
+                                        ? 'a3-warn'
+                                        : 'a3-err'
+                                }
+                              >
+                                {row.verify.text}
+                              </span>
                             </span>
-                          </span>
-                          {verifyMeta ? <small>{verifyMeta}</small> : null}
-                        </div>
-                      </td>
-                      <td>
-                        {!row.ov && modelsState === 'error' ? (
-                          <span className="a3-err a3-small">模型信息加载失败</span>
-                        ) : !row.ov && modelsState === 'loading' ? (
-                          <span className="a3-t3 a3-small">加载中…</span>
-                        ) : row.ownKeyCount > 0 ? (
-                          <div className="a3-vcell">
+                            {verifyMeta ? <small>{verifyMeta}</small> : null}
+                          </div>
+                        </td>
+                        <td>
+                          {!row.ov && modelsState === 'error' ? (
+                            <span className="a3-err a3-small">模型信息加载失败</span>
+                          ) : !row.ov && modelsState === 'loading' ? (
+                            <span className="a3-t3 a3-small">加载中…</span>
+                          ) : row.ownKeyCount > 0 ? (
+                            <div className="a3-vcell">
+                              <span className="a3-num">{row.modelCount} 个型号</span>
+                              <small>{row.ownKeyCount} 个用专属密钥</small>
+                            </div>
+                          ) : (
                             <span className="a3-num">{row.modelCount} 个型号</span>
-                            <small>{row.ownKeyCount} 个用专属密钥</small>
-                          </div>
-                        ) : (
-                          <span className="a3-num">{row.modelCount} 个型号</span>
-                        )}
-                      </td>
-                      <td className="a3-r a3-keep">
-                        {row.calls24h && row.calls24h > 0 ? (
-                          <div className="a3-vcell">
-                            <span className="a3-num">{fmtCalls(row.calls24h)} 次</span>
-                            <small>{row.successRate24h != null ? `成功率 ${Number(row.successRate24h.toFixed(1))}%` : '—'}</small>
-                          </div>
-                        ) : (
-                          <span className="a3-t3 a3-num">{row.calls24h === 0 ? '0' : '—'}</span>
-                        )}
-                      </td>
-                      <td className="a3-keep">
-                        {row.statusKind === 'off' ? (
-                          <span className="a3-t3">已停用</span>
-                        ) : row.statusKind === 'err' ? (
-                          <span className="a3-st"><Dot tone="err" /><span className="a3-err">调用异常</span></span>
-                        ) : row.statusKind === 'pending' ? (
-                          <span className="a3-t3">待配置</span>
-                        ) : (
-                          <span className="a3-t2">启用</span>
-                        )}
-                      </td>
-                      <td className="a3-acts" onClick={(e) => e.stopPropagation()}>
-                        <span className="is-always">
-                          <button
-                            type="button"
-                            className="a3-btn is-ghost is-sm"
-                            data-a3="provider-test"
-                            onClick={() => q.set({ open: `test-${p.id}`, tab: null, rt: null })}
-                          >
-                            <Zap className="a3-ic-sm" />测试
-                          </button>
-                          {canWrite ? (
-                            p.authority === 'llm_gateway' ? (
-                              <button
-                                type="button"
-                                className="a3-btn is-sm"
-                                data-a3="provider-replace"
-                                onClick={() => q.set({ open: `replace-${p.id}`, tab: null, rt: null })}
-                              >
-                                <KeyRound className="a3-ic-sm" />{primaryLabel}
-                              </button>
-                            ) : (
-                              <button
-                                type="button"
-                                className="a3-btn is-sm"
-                                data-a3="provider-claim"
-                                disabled={busyId === p.id}
-                                onClick={() => void claimPlatform(p)}
-                              >
-                                <ShieldCheck className="a3-ic-sm" />认领到网关
-                              </button>
-                            )
-                          ) : null}
-                          <button
-                            type="button"
-                            className="a3-iconbtn is-sm"
-                            aria-label="更多操作"
-                            onClick={(e) => setMenu({ el: e.currentTarget, row })}
-                          >
-                            <MoreHorizontal className="a3-ic-sm" />
-                          </button>
-                        </span>
-                      </td>
-                    </tr>
+                          )}
+                        </td>
+                        <td className="a3-r a3-keep">
+                          {row.calls24h && row.calls24h > 0 ? (
+                            <div className="a3-vcell">
+                              <span className="a3-num">{fmtCalls(row.calls24h)} 次</span>
+                              <small>{row.successRate24h != null ? `成功率 ${Number(row.successRate24h.toFixed(1))}%` : '—'}</small>
+                            </div>
+                          ) : (
+                            <span className="a3-t3 a3-num">{row.calls24h === 0 ? '0' : '—'}</span>
+                          )}
+                        </td>
+                        <td className="a3-keep">
+                          {row.statusKind === 'off' ? (
+                            <span className="a3-t3">已停用</span>
+                          ) : row.statusKind === 'err' ? (
+                            <span className="a3-st"><Dot tone="err" /><span className="a3-err">调用异常</span></span>
+                          ) : row.statusKind === 'pending' ? (
+                            <span className="a3-t3">待配置</span>
+                          ) : (
+                            <span className="a3-t2">启用</span>
+                          )}
+                        </td>
+                        <td className="a3-acts" onClick={(e) => e.stopPropagation()}>
+                          <span className="is-always">
+                            <button
+                              type="button"
+                              className="a3-btn is-ghost is-sm"
+                              data-a3="provider-test"
+                              onClick={() => q.set({ open: `test-${p.id}`, tab: null, rt: null })}
+                            >
+                              <Zap className="a3-ic-sm" />测试
+                            </button>
+                            {canWrite ? (
+                              p.authority !== 'llm_gateway' ? (
+                                <button
+                                  type="button"
+                                  className="a3-btn is-sm"
+                                  data-a3="provider-claim"
+                                  disabled={busyId === p.id}
+                                  onClick={() => void claimPlatform(p)}
+                                >
+                                  <ShieldCheck className="a3-ic-sm" />认领到网关
+                                </button>
+                              ) : hasPockets ? (
+                                <button
+                                  type="button"
+                                  className="a3-btn is-sm"
+                                  data-a3="provider-pockets"
+                                  onClick={() => q.set({ open: `pockets-${p.id}`, pg: providerGroups[0]?.id ?? null, tab: null, rt: null })}
+                                >
+                                  <Layers className="a3-ic-sm" />管理口袋
+                                </button>
+                              ) : (
+                                <button
+                                  type="button"
+                                  className="a3-btn is-sm"
+                                  data-a3="provider-replace"
+                                  onClick={() => q.set({ open: `replace-${p.id}`, tab: null, rt: null })}
+                                >
+                                  <KeyRound className="a3-ic-sm" />{primaryLabel}
+                                </button>
+                              )
+                            ) : null}
+                            <button
+                              type="button"
+                              className="a3-iconbtn is-sm"
+                              aria-label="更多操作"
+                              onClick={(e) => setMenu({ el: e.currentTarget, row })}
+                            >
+                              <MoreHorizontal className="a3-ic-sm" />
+                            </button>
+                          </span>
+                        </td>
+                      </tr>
+                      <ProviderPocketSubrailRows
+                        groups={providerGroups}
+                        canWrite={canWrite}
+                        onOpenManage={(pgId) => q.set({ open: `pockets-${p.id}`, pg: pgId ?? null, tab: null, rt: null })}
+                      />
+                    </Fragment>
                   );
                 })
               )}
             </tbody>
           </table>
         </div>
-      )}
 
-      <div className="a3-help is-two">
-        <HelpLink
-          icon={<RotateCw className="a3-ic" />}
-          title="批量维护模型专属密钥"
-          desc="按供应方或勾选的型号一次替换，同样先验证、再自动测试"
-          to="/models"
+        <MobileProvidersList
+          rows={filteredRows}
+          pocketGroups={pocketGroups}
+          canWrite={canWrite}
+          busyId={busyId}
+          onOpenDetail={(id) => q.set({ open: `pv-${id}`, tab: null, providerId: null, providerTab: null })}
+          onOpenPockets={(id, pgId) => q.set({ open: `pockets-${id}`, pg: pgId ?? null, tab: null, rt: null })}
+          onOpenTest={(id) => q.set({ open: `test-${id}`, tab: null, rt: null })}
+          onOpenReplace={(id) => q.set({ open: `replace-${id}`, tab: null, rt: null })}
+          onClaim={(platform) => void claimPlatform(platform)}
+          onToggle={(platform, enabled) => void toggle(platform, enabled)}
+          onOpenMenu={(el, id) => {
+            const target = filteredRows.find((r) => r.p.id === id);
+            if (target) setMenu({ el, row: target });
+          }}
         />
-        <HelpLink
-          icon={<FileText className="a3-ic" />}
-          title="密钥轮换记录"
-          desc="谁在什么时候换了哪把密钥、换完的测试结果"
-          to="/audits"
-        />
-      </div>
+        </>
+      )}
 
       <ProviderBulkMaintenance
         canWrite={canWrite}
@@ -1039,23 +1049,31 @@ export function PlatformsPage({ section = 'provider' }: { section?: PlatformSect
         }}
       />
 
-      {menu ? (
-        <ProviderRowMenu
-          anchor={menu.el}
-          provider={menu.row.p}
-          canWrite={canWrite}
-          busy={busyId === menu.row.p.id}
-          onClose={() => setMenu(null)}
-          onEditConn={() => beginEdit(menu.row.p)}
-          onClaim={() => void claimPlatform(menu.row.p)}
-          onNetDiag={() => q.set({ open: `test-${menu.row.p.id}`, tab: null, rt: null })}
-          onImportModels={() => void openDiscovery(menu.row.p)}
-          onViewFailedLogs={() => navigate(`/logs?platformId=${encodeURIComponent(menu.row.p.id)}&status=failed`)}
-          onProxy={() => q.set({ open: `proxy-${menu.row.p.id}`, tab: null, rt: null })}
-          onToggle={(enabled) => void toggle(menu.row.p, enabled)}
-          onDelete={() => q.set({ open: `delete-${menu.row.p.id}`, tab: null, rt: null })}
-        />
-      ) : null}
+      {menu ? (() => {
+        const menuGroups = menu.row.p.authority === 'llm_gateway'
+          ? pocketGroups.filter((g) => g.platformId === menu.row.p.id)
+          : [];
+        return (
+          <ProviderRowMenu
+            anchor={menu.el}
+            provider={menu.row.p}
+            canWrite={canWrite}
+            busy={busyId === menu.row.p.id}
+            hasPockets={menuGroups.length > 0}
+            onClose={() => setMenu(null)}
+            onOpenPockets={() => q.set({ open: `pockets-${menu.row.p.id}`, pg: menuGroups[0]?.id ?? 'new', tab: null, rt: null })}
+            onReplaceKey={() => q.set({ open: `replace-${menu.row.p.id}`, tab: null, rt: null })}
+            onEditConn={() => beginEdit(menu.row.p)}
+            onClaim={() => void claimPlatform(menu.row.p)}
+            onNetDiag={() => q.set({ open: `test-${menu.row.p.id}`, tab: null, rt: null })}
+            onImportModels={() => void openDiscovery(menu.row.p)}
+            onViewFailedLogs={() => navigate(`/logs?platformId=${encodeURIComponent(menu.row.p.id)}&status=failed`)}
+            onProxy={() => q.set({ open: `proxy-${menu.row.p.id}`, tab: null, rt: null })}
+            onToggle={(enabled) => void toggle(menu.row.p, enabled)}
+            onDelete={() => q.set({ open: `delete-${menu.row.p.id}`, tab: null, rt: null })}
+          />
+        );
+      })() : null}
 
       {activeDetailRow ? (() => {
         const row = activeDetailRow;

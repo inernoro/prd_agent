@@ -47,7 +47,9 @@
   "dependencies": {
     "@simplewebauthn/server": "13.3.2",
     "express": "^4.21.0",
+    "jose": "6.2.18",
     "js-yaml": "^4.1.1",
+    "marked": "18.0.5",
     "mongodb": "^6.21.0",
     "mysql2": "^3.24.6",
     "nodemailer": "^10.3.1",

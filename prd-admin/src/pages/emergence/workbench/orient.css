@@ -1,0 +1,112 @@
+/* 问题的入口。预填前后给输入框留同样的高度，发射的起点不漂移。 */
+.emw-ideas-space { container-type: inline-size; height: 56px; }
+.emw-ideas { display: flex; gap: clamp(10px, 4cqw, 24px); align-items: center; padding: 10px 3px 0; }
+.emw .emw-ideas > button, .emw .emw-resume { display: inline-flex; align-items: center; gap: 7px; min-height: 36px; font-size: 13px; color: var(--text-secondary); white-space: nowrap; border-radius: var(--radius-control); transition: color .18s; }
+.emw .emw-ideas > button { animation: emw-idea-rise .38s both; }
+.emw .emw-ideas > :nth-child(2) { animation-delay: 60ms; }
+.emw .emw-ideas > :nth-child(3) { animation-delay: 120ms; }
+.emw .emw-ideas .emw-planet { transition: transform .38s cubic-bezier(.2,.85,.2,1.4); }
+.emw .emw-ideas button:is(:hover,:focus-visible) { color: var(--text-primary); }
+.emw-ideas button:is(:hover,:focus-visible) .emw-planet { transform: translateY(-3px) rotate(-13deg) scale(1.17); }
+.emw .emw-ideas .emw-ideas-next { margin-left: auto; font-size: 12px; color: var(--text-muted); }
+.emw .emw-ideas-next svg { transition: transform .4s; }
+.emw .emw-ideas-next:hover svg { transform: rotate(110deg); }
+@keyframes emw-idea-rise { from { opacity: 0; transform: translateY(5px); } }
+@container (max-width: 440px) {
+  .emw .emw-ideas .emw-ideas-next span { display: none; }
+  .emw .emw-ideas .emw-ideas-next { width: 32px; justify-content: center; }
+  .emw .emw-ideas { gap: 12px; }
+}
+@container (max-width: 359px) { .emw .emw-ideas > button:nth-child(3) { display: none; } }
+.emw .emw-recent-heading { display: flex; align-items: center; gap: 16px; margin-bottom: 10px; }
+.emw .emw-recent-heading > h2 { margin: 0; flex: none; }
+.emw .emw-resume { min-width: 0; max-width: min(520px, 72%); gap: 10px; min-height: 28px; }
+.emw .emw-resume::before { content: ''; height: 13px; width: 1px; background: var(--border-default); margin-right: 6px; }
+.emw .emw-resume b { min-width: 0; text-overflow: ellipsis; overflow: hidden; font-weight: 500; color: var(--text-primary); }
+.emw .emw-resume > :is(span, svg), .emw .emw-resume:hover b { color: var(--emw-planet-1); }
+@media (max-width: 767px) {
+  .emw .emw-ideas > button { min-height: 44px; }
+  .emw .emw-ideas { padding-top: 4px; }
+  .emw .emw-recent-heading { flex-wrap: wrap; gap: 4px; }
+  .emw .emw-resume { max-width: 100%; width: 100%; min-height: 44px; }
+  .emw .emw-resume::before { display: none; }
+}
+
+/* 顶栏就是走过的路。短屏保留层号，完整标题从路径菜单中读取。 */
+.emw-trail-slot:empty, .emw-top:has(.emw-trail) .emw-brand { display: none; }
+.emw-trail-slot { flex: 1 1 500px; min-width: 0; container: trail / inline-size; }
+.emw-trail { display: flex; align-items: center; min-width: 0; }
+.emw .emw-trail button { display: inline-flex; align-items: center; justify-content: center; height: 36px; border-radius: var(--radius-item); }
+.emw .emw-trail-stop { position: relative; flex: none; width: 36px; margin-right: 10px; }
+.emw-trail-stop::after { content: ''; position: absolute; width: 18px; left: calc(100% - 4px); height: 1px; background: var(--border-default); }
+.emw-trail-stop .emw-star, .emw-trail-choices .emw-star { width: 21px; }
+.emw-trail-stop > * { transition: transform .2s; }
+.emw-trail-stop:hover > * { transform: scale(1.18); }
+.emw .emw-trail-now { padding: 0 8px; gap: 9px; min-width: 0; max-width: 348px; }
+.emw .emw-trail-now > b { font-size: 13px; white-space: nowrap; color: var(--emw-planet-1); font-weight: 600; }
+.emw .emw-trail-now > span:not(.emw-planet) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; font-weight: 550; }
+.emw-trail-now > svg { flex: none; }
+.emw-trail-now > svg:last-child { color: var(--text-muted); }
+@media (min-width: 768px) and (max-width: 1024px) {
+  .emw .emw-top:has(.emw-trail) { gap: 6px; padding-inline: 12px; }
+  .emw .emw-top:has(.emw-trail) .emw-top-actions { gap: 2px; }
+  .emw .emw-top:has(.emw-trail) .emw-top-actions .map-btn { padding-inline: 6px; }
+}
+.emw .emw-trail-now:is(:hover, [aria-expanded=true]) { background: var(--bg-tertiary); }
+.emw-trail-choices button { display: grid; grid-template-columns: 22px 46px 1fr 16px; width: 100%; align-items: center; gap: 10px; min-height: 46px; padding: 8px 10px; color: var(--text-primary); font-size: 14px; text-align: left; line-height: 1.55; overflow-wrap: anywhere; border-radius: var(--radius-control); }
+.emw-trail-choices button:is(:hover, :focus-visible, [aria-current]) { background: var(--bg-tertiary); }
+.emw-trail-choices button[aria-current] small { color: var(--emw-planet-1, var(--warning)); }
+.emw-trail-choices small, .emw-trail-choices svg:last-child { color: var(--text-muted); font-size: 12.5px; }
+.emw-trail-choices .emw-planet { overflow: visible; }
+@container trail (max-width: 500px) { .emw .emw-trail-stop:not(:first-child):nth-last-child(n+4) { display: none; } }
+@container trail (max-width: 360px) { .emw .emw-trail-stop:not(:first-child) { display: none; } }
+@container trail (max-width: 238px) { .emw .emw-trail-now > span, .emw .emw-trail-stop { display: none; } }
+@container trail (max-width: 112px) { .emw .emw-trail-now { padding-inline: 0; gap: 3px; } .emw .emw-trail-now > :first-child { display: none; } }
+.emw-panel-body .emw-trail { container-type: normal; margin-bottom: 8px; }
+.emw .emw-panel-body .emw-trail-stop:not(:first-child):nth-last-child(n+3) { display: none; }
+.emw .emw-panel-body .emw-trail button { min-height: 44px; }
+.emw .emw-panel-body .emw-trail-now > span { display: none; }
+
+/* 旁支仍然可读、可点。经过、键盘聚焦、应用论点时让出视觉优先级。 */
+.emw-map .react-flow__node.emw-enter, .emw-map .react-flow__edge { transition: opacity .38s, filter .38s; }
+.emw-map .react-flow__node.emw-aside:not(:hover,:focus-within,[data-over]) { opacity: .37; filter: saturate(.48); }
+.emw-map .react-flow__edge.emw-aside { opacity: .2; }
+.emw-map .emw-route .emw-strand { stroke-width: 3.2; filter: drop-shadow(0 0 4px color-mix(in srgb, var(--emw-planet-1) 52%, transparent)); }
+.emw .emw-mapbar > .emw-survey.emw-survey { justify-content: center; min-width: 106px; color: var(--emw-planet-1); background: color-mix(in srgb, var(--emw-planet-1) 9%, var(--bg-base)); }
+.emw .emw-mapbar[data-survey] > button:not(.emw-survey) { visibility: hidden; pointer-events: none; }
+@container (max-width: 725px) {
+  .emw .emw-tree.emw-mapbar > button { padding-inline: 7px; gap: 4px; }
+  .emw .emw-tree.emw-mapbar > .emw-survey.emw-survey { min-width: 0; }
+}
+
+/* 缩远后把正文让给星图。节点仍在原画布里，返回时原来的视野和卡片都在。 */
+.emw-map .react-flow__nodes, .emw-map .react-flow__edges { transition: opacity .4s .12s; }
+.emw-map [data-survey].react-flow :is(.react-flow__nodes, .react-flow__edges) { opacity: 0; visibility: hidden; transition: opacity .34s, visibility 0s .34s; }
+.emw-map [data-survey] .react-flow__node { pointer-events: none !important; }
+.emw-atlas { position: absolute; inset: 0; pointer-events: none; animation: emw-orient .39s .12s both; }
+.react-flow:not([data-survey]) .emw-atlas { animation: emw-atlas-leave .34s both; }
+.react-flow:not([data-survey]) .emw-atlas .emw-atlas-star { pointer-events: none; }
+@keyframes emw-atlas-leave { to { opacity: 0; } }
+@keyframes emw-orient { from { opacity: 0; } to { opacity: 1; } }
+.emw-atlas > svg { position: absolute; overflow: visible; fill: none; }
+.emw-atlas > svg path { stroke: color-mix(in srgb, var(--emw-paper) 32%, transparent); stroke-width: 1.4; }
+.emw-atlas > svg path[data-join] { stroke-dasharray: 4 5; }
+.emw-atlas > svg path[data-route] { stroke: var(--emw-planet-1); stroke-width: 2.5; filter: drop-shadow(0 0 5px var(--emw-planet-1)); }
+.emw .emw-atlas-star { position: absolute; display: grid; place-items: center; transform: translate(-50%,-50%) scale(var(--inverse)); pointer-events: auto; width: var(--star-size); height: var(--star-size); border-radius: 50%; background: var(--bg-base); }
+.emw .emw-atlas-sun { width: calc(var(--star-size) * 1.33); height: auto; }
+.emw-atlas-sun .emw-star { width: 100%; }
+.emw-atlas-star::before, .emw-atlas-star[aria-current]::after { content: ''; position: absolute; inset: -4px; border-radius: 50%; border: 1px solid transparent; transition: border-color .25s, box-shadow .25s; }
+.emw-atlas-star[data-route]::before { border-color: color-mix(in srgb, var(--emw-planet-1) 58%, transparent); }
+.emw-atlas-star[aria-current]::after { inset: -10px; border-color: color-mix(in srgb, var(--emw-planet-1) 54%, transparent); box-shadow: 0 0 22px color-mix(in srgb, var(--emw-planet-1) 30%, transparent); }
+.emw-atlas-star:is([aria-current],:hover,:focus-visible)::before { border: 2px solid var(--emw-planet-1); box-shadow: 0 0 18px var(--orbit); }
+.emw-atlas-star strong { position: absolute; top: calc(100% + 9px); max-width: var(--caption); width: max-content; padding: 2px 5px; border-radius: var(--radius-tag); font-size: 13px; font-weight: 500; color: var(--text-secondary); background: var(--bg-base); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.emw-atlas-sun strong { top: auto; bottom: calc(100% + 12px); font-size: 16px; font-weight: 600; max-width: min(400px, 35vw); color: var(--text-primary); }
+.emw-atlas-star[data-route] strong { color: var(--emw-planet-1); }
+.emw-atlas-star[aria-current] strong { top: calc(100% + 13px); font-weight: 650; }
+.emw-atlas[data-roomy] .emw-atlas-star:not(.emw-atlas-sun) strong { white-space: normal; text-align: center; line-height: 1.32; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: anywhere; text-wrap: balance; }
+.emw-atlas[data-compact] .emw-atlas-star:not(.emw-atlas-sun, [aria-current], :hover, :focus-visible) strong { display: none; }
+.emw-atlas-star:is(:hover,:focus-visible) { z-index: 3; }
+.emw-atlas .emw-atlas-star:not(.emw-atlas-sun):is(:hover,:focus-visible) strong { top: auto; bottom: calc(100% + 10px); width: max-content; max-width: min(245px, 27vw, var(--caption)); color: var(--text-primary); background: var(--bg-elevated); box-shadow: var(--emw-lift); white-space: normal; overflow-wrap: anywhere; -webkit-line-clamp: 3; }
+.emw[data-no-motion] :is(.emw-atlas,.emw-ideas > button) { animation: none; }
+.emw[data-no-motion] .emw-map .react-flow :is(.react-flow__edges,.react-flow__nodes,.emw-enter,.react-flow__edge),
+.emw[data-no-motion] :is(.emw-ideas,.emw-trail) button * { transition: none; }

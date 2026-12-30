@@ -18,6 +18,7 @@
 | 列表行 | `ListRow`：标题、第二行补充信息、右侧状态 | components/design/ListPage.tsx |
 | 空状态 | `EmptyState`：说清为什么空、下一步做什么 | components/design/ListPage.tsx |
 | 翻页 | `Pager` | components/design/ListPage.tsx |
+| 侧栏宽度 | 右侧栏用 `SidebarResizeHandle`。问答用 `ReaderResizeHandle` 和 `useReaderSidebar` 复用网页、知识库的宽度偏好 | components/ui/SidebarResizeHandle.tsx、components/context-ask/ReaderSidebar.tsx |
 | 按钮 | `Button`：primary、secondary、ghost、danger | components/design/Button.tsx |
 | 状态小标 | `Badge` | components/design/Badge.tsx |
 | 排序、卡片尺寸这类偶尔才改的 | `ToolbarPopover` 加 `ListDisplayOptions` | components/design/ |

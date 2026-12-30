@@ -210,9 +210,9 @@ describe('hosted page annotation runtime', () => {
     expect(t.messages.some(message => message.type === 'map-annotation-preview' && message.id === 'two')).toBe(true);
     pins[0].dispatchEvent(new t.win.Event('pointerenter')); await tick();
     expect(pins[1].classList.contains('active')).toBe(true);
-    pins[0].click(); await tick();
+    pins[0].click();
+    await expect.poll(() => t.messages.filter(message => message.type === 'map-annotation-preview').at(-1)?.id).toBe('one');
     expect(pins[0].classList.contains('active')).toBe(true);
-    expect(t.messages.filter(message => message.type === 'map-annotation-preview').at(-1)?.id).toBe('one');
   });
   it('编号圆点始终在后插入的高亮边框上方，点击仍能打开对应批注', async () => {
     const t = await setup();
@@ -512,4 +512,69 @@ it('点选改写只向本次选区回传位置，取消和版本切换不重放�
   t.win.dispatchEvent(new t.win.Event('resize'));
   await tick();
   expect(position()).toHaveLength(1);
+});
+
+it.each(['p', 'div', 'h2'])('三击 %s 整行跨到下一段起点时，浮条和定位只取本段', async tag => {
+  const t = await setup();
+  const doc = t.win.document;
+  const intro = doc.createElement(tag);
+  intro.textContent = '把一份骑行产品需求，变成可演示的作品';
+  doc.body.prepend(intro);
+  const next = doc.querySelector('#intro')!;
+  t.send({ type: 'map-annotation-init', siteUrl: 'https://hosting.example/site/', enabled: false, suggestSelection: true, canRewrite: true, threads: [] });
+  const range = doc.createRange();
+  range.setStart(intro.firstChild!, 0);
+  range.setEnd(next.firstChild!, 0);
+  t.win.getSelection()!.addRange(range);
+  doc.dispatchEvent(new t.win.Event('selectionchange'));
+  await expect.poll(() => t.messages.find(m => m.type === 'map-annotation-selection')).toMatchObject({
+    anchor: { text: intro.textContent, tagName: tag }, occurrence: { index: 0, total: 1 },
+  });
+});
+
+it('长段落不截断改写正文，不越过批注锚点长度限制', async () => {
+  const t = await setup();
+  const doc = t.win.document;
+  const intro = doc.querySelector('#intro')!;
+  intro.textContent = '骑行路线和休息点。'.repeat(180);
+  t.send({ type: 'map-annotation-init', siteUrl: 'https://hosting.example/site/', enabled: false, suggestSelection: true, canRewrite: true, threads: [] });
+  const range = doc.createRange();
+  range.selectNodeContents(intro);
+  t.win.getSelection()!.addRange(range);
+  doc.dispatchEvent(new t.win.Event('selectionchange'));
+  await expect.poll(() => t.messages.find(m => m.type === 'map-annotation-selection')).toMatchObject({
+    editText: intro.textContent, occurrence: { index: 0, total: 1 },
+  });
+  expect(isAnnotationAnchor(t.messages.find(m => m.type === 'map-annotation-selection')?.anchor)).toBe(true);
+});
+
+it.each(['div', 'input', 'label', 'h3'])('改写模式点击 %s 能锁定控件组，普通阅读照常勾选', async target => {
+  const t = await setup();
+  const body = t.win.document.body;
+  body.innerHTML = '<div><h3>检查项</h3><label><input type="checkbox" value="im-private"> 甲</label><label><input type=checkbox>乙</label></div><label><input type=checkbox>独立</label>';
+  const input = body.querySelector('input')!;
+  const init = { type: 'map-annotation-init', siteUrl: 'https://hosting.example/site/', threads: [] };
+  t.send({ ...init, enabled: false });
+  input.click();
+  expect(input.checked).toBe(true);
+  t.send({ ...init, enabled: true, pickingText: true });
+  body.querySelector<HTMLElement>(target)!.click();
+  await expect.poll(() => t.messages.find(m => m.type === 'map-annotation-selected')).toMatchObject({
+    choice: { first: 0, total: 3, type: 'checkbox', labels: ['甲', '乙'] },
+  });
+  expect(JSON.stringify(t.messages.find(m => m.type === 'map-annotation-selected'))).not.toContain('im-private');
+  expect(input.checked).toBe(true);
+});
+
+it('不同表单的勾选不是同一个单选组，定位不会误选', async () => {
+  const t = await setup();
+  const body = t.win.document.body;
+  body.innerHTML = '<div><form><label><input type="checkbox">甲</label></form><form><label><input type="checkbox">乙</label></form></div>';
+  t.send({ type: 'map-annotation-init', siteUrl: 'https://hosting.example/site/', threads: [], enabled: true, pickingText: true });
+  const input = body.querySelector('input')!;
+  input.click();
+  await expect.poll(() => t.messages.find(m => m.type === 'map-annotation-selected')).toMatchObject({
+    choice: { unsupported: true },
+  });
+  expect(input.checked).toBe(false);
 });

@@ -1885,6 +1885,7 @@ describe('已发布的演示、评论和交付布局', () => {
       expect(await dialog.evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0);
       await button('返回同轮图证').click();
       expect(await dialog.locator('select').inputValue()).toBe('page/phone-light');
+      await dialog.locator('p').filter({ hasText: longName }).waitFor({ state: 'visible' });
       expect(await dialog.locator('select option:checked').innerText()).toMatch(/^手机浅色/);
       expect(await dialog.locator('p').filter({ hasText: longName }).isVisible()).toBe(true);
       expect(await dialog.evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0);
@@ -4122,6 +4123,78 @@ describe('工程规划与设计 V2 前端回归', () => {
     expect(html).toContain('实施基线');
     expect(html).toContain(unboundTitle);
   });
+
+  it('框架历史按版本说明中的完整视口宽度标注窄屏，避免匹配更大宽度的尾数', () => {
+    const input = structuredClone(workspace);
+    const tags = (note: string) => {
+      input.frameworks[0].versions[1].note = note;
+      return design(`&framework=${frameworkId}&version=2&tab=history`, input).includes('>窄屏可达</span>');
+    };
+    expect(tags('适配 375px 手机')).toBe(true);
+    expect(tags('适配 375 px 手机')).toBe(true);
+    expect(tags('支持窄屏和触控')).toBe(true);
+    expect(tags('桌面 1375px，间距 1.375px')).toBe(false);
+  });
+
+  it('框架更多工具随触发按钮避边，缩放后可键盘返回且点击菜单项不被外部关闭拦截', async () => {
+    await withDesignBrowser(() => workspace, async (page, commands) => {
+      await page.goto(browserDesignUrl({ framework: frameworkId, version: '2' }));
+      const trigger = page.getByRole('button', { name: '更多工具' });
+      await trigger.waitFor();
+      await applyFixtureStyles(page, await layoutStyles(await page.content(), [
+        ...draftStyles, 'web/src/pages/design-workspace/design-framework-v2.css',
+      ]));
+      const menu = page.getByRole('menu');
+      const scaffold = menu.getByRole('menuitem', { name: /生成脚手架/ });
+      await trigger.click();
+      await scaffold.waitFor();
+      for (const [width, height, theme] of [[1440, 900, 'dark'], [340, 600, 'light']] as const) {
+        await page.setViewportSize({ width, height });
+        await page.evaluate(value => { document.documentElement.dataset.theme = value; }, theme);
+        await trigger.scrollIntoViewIfNeeded();
+        await expect.poll(() => menu.evaluate(node => {
+          const rect = node.getBoundingClientRect();
+          return rect.left >= 7 && rect.right <= innerWidth - 7 && rect.top >= 7 && rect.bottom <= innerHeight - 7
+            && node.scrollWidth <= node.clientWidth + 1
+            && node.contains(document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2));
+        })).toBe(true);
+        if (process.env.CDS_FRAMEWORK_EVIDENCE_DIR) await page.screenshot({
+          path: path.join(process.env.CDS_FRAMEWORK_EVIDENCE_DIR, 'framework-more-' + theme + '.png'),
+        });
+      }
+      await page.keyboard.press('Home');
+      expect(await menu.getByRole('menuitem').first().evaluate(el => document.activeElement === el)).toBe(true);
+      await page.keyboard.press('Escape');
+      await menu.waitFor({ state: 'detached' });
+      expect(await trigger.evaluate(el => document.activeElement === el)).toBe(true);
+      await trigger.click();
+      await scaffold.click();
+      await page.getByTestId('copy-framework-mcp-template').waitFor();
+      expect(await menu.count()).toBe(0);
+      expect(commands).toHaveLength(0);
+    }, { viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' });
+  }, 25_000);
+
+  it('采用页缩到窄屏收起框架工具时同时关闭浮层，再次展开不残留旧菜单', async () => {
+    await withDesignBrowser(() => workspace, async (page, commands) => {
+      await page.goto(browserDesignUrl({ framework: frameworkId, version: '2', tab: 'adoption' }));
+      const trigger = page.getByRole('button', { name: '更多工具' });
+      const menu = page.getByRole('menu', { name: '更多工具' });
+      await trigger.waitFor();
+      await applyFixtureStyles(page, await layoutStyles(await page.content(), [
+        ...draftStyles, 'web/src/pages/design-workspace/design-framework-v2.css',
+      ]));
+      await trigger.click();
+      await menu.waitFor();
+      await page.setViewportSize({ width: 375, height: 812 });
+      await trigger.waitFor({ state: 'hidden' });
+      await expect.poll(() => menu.count()).toBe(0);
+      await page.getByRole('button', { name: '框架工具', exact: true }).click();
+      await trigger.waitFor();
+      expect(await trigger.getAttribute('aria-expanded')).toBe('false');
+      expect(commands).toHaveLength(0);
+    }, { viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' });
+  }, 25_000);
 
   it('已发布框架待采用时可读，保留模块默认和稿件绑定，成员采用后才提示升级', async () => {
     const input = structuredClone(workspace);

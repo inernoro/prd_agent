@@ -101,6 +101,7 @@ public class ProductAnnouncementSyncTests
         Assert.Throws<InvalidDataException>(() => ProductAnnouncementSource.ParseCalendar("{\"year\":2026,\"papers\":[],\"days\":[]}", 2026));
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task FullPaginationReusesSuccessfulDetailsAndRematchesLaterImportsWithoutChangingIssuance()
     {
@@ -142,6 +143,7 @@ public class ProductAnnouncementSyncTests
         Assert.Equal(2, await f.Db.ProductAnnouncements.CountDocumentsAsync(x => x.Committed));
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task PartialFailedCrawlNeverAdvancesWatermarkAndConflictsArePreserved()
     {
@@ -163,6 +165,7 @@ public class ProductAnnouncementSyncTests
         Assert.Equal("https://original.example/notice", (await f.Db.ProductReleases.Find(x => x.Id == "v").SingleAsync()).AnnouncementUrl);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task IncompleteListingNeverBackfillsBeforeLaterPageCanRevealAmbiguity()
     {
@@ -184,6 +187,7 @@ public class ProductAnnouncementSyncTests
         Assert.All((await f.Service.RecordsAsync()).Items, item => Assert.Equal("conflict", item.MatchStatus));
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task QueueIsGlobalAndExpiredLeaseRecoversAfterRestart()
     {
@@ -199,6 +203,7 @@ public class ProductAnnouncementSyncTests
         Assert.Equal("succeeded", (await f.Service.StatusAsync()).Status);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task MonthlySlotIsNotRetroactiveAndRunsOnlyOnceAfterEight()
     {
@@ -217,6 +222,7 @@ public class ProductAnnouncementSyncTests
         Assert.Equal("2026-10", (await f.Db.ProductAnnouncementSyncs.Find(_ => true).SingleAsync()).CompletedMonth);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task AdminPermissionAndDeploymentAuthorityAreBothRequiredForManualUpdate()
     {
@@ -233,6 +239,7 @@ public class ProductAnnouncementSyncTests
         Assert.Equal(0, await f.Db.ProductAnnouncementSyncs.CountDocumentsAsync(_ => true));
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task MissingStatutoryCalendarPausesScheduleAndBacksOffEvenWhenSlotIsOverdue()
     {
@@ -247,6 +254,7 @@ public class ProductAnnouncementSyncTests
         Assert.Equal("idle", (await f.Service.StatusAsync()).Status);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task FailedDetailsDoNotBlockOtherItemsAndOnlyFailuresRetryWithDurableAudit()
     {
@@ -289,6 +297,7 @@ public class ProductAnnouncementSyncTests
         Assert.Equal(2, await f.Db.ApiRequestLogs.CountDocumentsAsync(x => x.SessionId == status.RunId && x.ErrorCode != null));
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task IncrementalMixedPageProcessesAllNewItemsBeforeStoppingAtWholeSuccessfulFrontier()
     {
@@ -307,6 +316,7 @@ public class ProductAnnouncementSyncTests
         Assert.Equal("incremental", (await f.Db.ProductAnnouncementSyncs.Find(_ => true).SingleAsync()).ScanMode);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task RestartWithCompletedListResumesPendingDetailsWithoutRepeatingSuccessfulOnes()
     {
@@ -326,6 +336,7 @@ public class ProductAnnouncementSyncTests
         Assert.Equal(2, (await f.Db.ProductAnnouncements.Find(x => x.Id == "todo").SingleAsync()).Attempts);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task ActualDcrmVersionWithTwoAnnouncementPhasesRemainsAmbiguous()
     {
@@ -341,6 +352,7 @@ public class ProductAnnouncementSyncTests
         Assert.Equal(1, (await f.Service.StatusAsync()).Conflicts);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task CompleteSeedIsIdempotentAndMatchesFormalRecordsWithoutFetchingAgain()
     {
@@ -374,6 +386,7 @@ public class ProductAnnouncementSyncTests
         Assert.Equal(1, await f.Db.ProductAnnouncements.CountDocumentsAsync(FilterDefinition<ProductAnnouncement>.Empty));
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task PartialSeedKeepsIncompleteWatermarkAndInvalidSourceWritesNothing()
     {

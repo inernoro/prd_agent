@@ -730,13 +730,19 @@ export default function AppShell() {
             {pageHeader?.back ? <ArrowLeft size={20} /> : <Menu size={20} />}
           </button>
           <div className={cn('min-w-0 flex items-center', !mobileHome && 'justify-center')}>
-            <span
+            {pageHeader?.switcher ? (
+              <button type="button" onClick={pageHeader.switcher.run} aria-label={pageHeader.switcher.label}
+                aria-haspopup="dialog" aria-expanded={pageHeader.switcher.expanded}
+                className="flex h-11 min-w-11 max-w-full items-center justify-center gap-1 text-[16px] font-semibold text-token-primary active:opacity-60">
+                <span className="truncate">{mobileAppName}</span><LucideIcons.ChevronDown size={15} aria-hidden />
+              </button>
+            ) : <span
               className="block max-w-full truncate text-[16px] font-semibold leading-6"
               style={mobileHome ? { fontSize: 18, fontWeight: 700, letterSpacing: '-0.7px' } : { color: 'var(--text-primary)', letterSpacing: 0 }}
               title={mobileAppName}
             >
               {mobileAppName}
-            </span>
+            </span>}
           </div>
           <div className={cn('flex items-center justify-end', !mobileHome && 'gap-1')}>
             {mobileHome ? (
@@ -878,7 +884,7 @@ export default function AppShell() {
               type="button"
               onClick={() => {
                 useAgentSwitcherStore.getState().resetServerSync();
-                logout();
+                logout('manual');
                 setMobileDrawerOpen(false);
                 navigate('/login', { replace: true });
               }}
@@ -1218,7 +1224,7 @@ export default function AppShell() {
                   className={ACCOUNT_MENU_ROW_CLASS}
                   onSelect={() => {
                     useAgentSwitcherStore.getState().resetServerSync();
-                    logout();
+                    logout('manual');
                     navigate('/login', { replace: true });
                   }}
                 >

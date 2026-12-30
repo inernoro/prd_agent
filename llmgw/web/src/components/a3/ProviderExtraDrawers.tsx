@@ -4,7 +4,7 @@
 */
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Activity, AlertTriangle, Download, Globe, Loader2, Pencil, Power, RotateCw, Server, ShieldCheck, Trash2, X } from 'lucide-react';
+import { Activity, AlertTriangle, Download, Globe, KeyRound, Layers, Loader2, Pencil, Power, RotateCw, Server, ShieldCheck, Trash2, X } from 'lucide-react';
 import { bulkRotateApiKeys, createPlatform, deletePlatform, listRotationTests, testUpstreamNetwork, updatePlatform } from '@/lib/api';
 import type {
   CreatePlatformRequest,
@@ -528,7 +528,10 @@ export function ProviderRowMenu({
   provider,
   canWrite,
   busy,
+  hasPockets = false,
   onClose,
+  onOpenPockets,
+  onReplaceKey,
   onEditConn,
   onClaim,
   onNetDiag,
@@ -542,7 +545,10 @@ export function ProviderRowMenu({
   provider: PlatformItem;
   canWrite: boolean;
   busy: boolean;
+  hasPockets?: boolean;
   onClose: () => void;
+  onOpenPockets?: () => void;
+  onReplaceKey?: () => void;
   onEditConn: () => void;
   onClaim: () => void;
   onNetDiag: () => void;
@@ -554,6 +560,16 @@ export function ProviderRowMenu({
 }) {
   return (
     <Menu anchor={anchor} onClose={onClose}>
+      {canWrite && provider.authority === 'llm_gateway' && onOpenPockets ? (
+        <button type="button" onClick={() => { onClose(); onOpenPockets(); }}>
+          <Layers className="a3-ic-sm" />{hasPockets ? '管理多口袋轮换' : '配置多口袋轮换'}
+        </button>
+      ) : null}
+      {canWrite && provider.authority === 'llm_gateway' && hasPockets && onReplaceKey ? (
+        <button type="button" onClick={() => { onClose(); onReplaceKey(); }}>
+          <KeyRound className="a3-ic-sm" />替换兜底单密钥
+        </button>
+      ) : null}
       {canWrite && provider.authority === 'llm_gateway' ? (
         <button type="button" onClick={() => { onClose(); onEditConn(); }}>
           <Pencil className="a3-ic-sm" />编辑连接
@@ -802,50 +818,57 @@ export function ProviderBulkMaintenance({
     <div className="a3-provider-maint lg-provider-maintenance-actions" aria-label="上游全局与批量维护">
       <GlobalUpstreamProxyControl />
       {canWrite && hasProviders ? (
-        <details ref={bulkPopover.ref} onToggle={bulkPopover.onToggle} data-toolbar-popover className="lg-provider-bulk-control">
-          <summary>批量轮换密钥</summary>
-          <div
-            className="lg-provider-bulk-panel"
-            data-toolbar-panel
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: 8,
-              flexWrap: 'wrap',
-              marginTop: 8,
-              padding: '10px 12px',
-              background: 'var(--bg-surface)',
-              border: '1px solid var(--border-subtle)',
-              borderRadius: 'var(--radius)',
-            }}
-          >
-            <div style={popoverHeadingStyle}>
-              <span className="a3-small" style={{ fontWeight: 600 }}>批量维护供应方密钥</span>
-              <Button size="sm" variant="ghost" aria-label="关闭批量轮换" title="关闭" onClick={() => bulkPopover.close()}>
-                <X size={16} aria-hidden="true" />
-              </Button>
+        <>
+          <span className="a3-maint-sep" aria-hidden="true">|</span>
+          <details ref={bulkPopover.ref} onToggle={bulkPopover.onToggle} data-toolbar-popover className="lg-provider-bulk-control">
+            <summary>批量轮换供应方密钥</summary>
+            <div
+              className="lg-provider-bulk-panel"
+              data-toolbar-panel
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 8,
+                flexWrap: 'wrap',
+                marginTop: 8,
+                padding: '10px 12px',
+                background: 'var(--bg-surface)',
+                border: '1px solid var(--border-subtle)',
+                borderRadius: 'var(--radius)',
+              }}
+            >
+              <div style={popoverHeadingStyle}>
+                <span className="a3-small" style={{ fontWeight: 600 }}>批量维护供应方密钥</span>
+                <Button size="sm" variant="ghost" aria-label="关闭批量轮换" title="关闭" onClick={() => bulkPopover.close()}>
+                  <X size={16} aria-hidden="true" />
+                </Button>
+              </div>
+              <input
+                type="password"
+                className="a3-input"
+                style={{ maxWidth: 220 }}
+                autoComplete="new-password"
+                value={bulkKeyValue}
+                onChange={(e) => setBulkKeyValue(e.target.value)}
+                placeholder="新通讯密钥"
+              />
+              <label className="a3-st a3-small">
+                <input type="checkbox" checked={bulkOnlyMissing} onChange={(e) => setBulkOnlyMissing(e.target.checked)} />只补缺失
+              </label>
+              <label className="a3-st a3-small">
+                <input type="checkbox" checked={bulkConfirm} onChange={(e) => setBulkConfirm(e.target.checked)} />确认应用全部供应方（不随清单筛选）
+              </label>
+              <button type="button" className="a3-btn is-sm" disabled={busy} onClick={() => void applyBulk()}>
+                {busy ? '处理中…' : '批量轮换密钥'}
+              </button>
             </div>
-            <input
-              type="password"
-              className="a3-input"
-              style={{ maxWidth: 220 }}
-              autoComplete="new-password"
-              value={bulkKeyValue}
-              onChange={(e) => setBulkKeyValue(e.target.value)}
-              placeholder="新通讯密钥"
-            />
-            <label className="a3-st a3-small">
-              <input type="checkbox" checked={bulkOnlyMissing} onChange={(e) => setBulkOnlyMissing(e.target.checked)} />只补缺失
-            </label>
-            <label className="a3-st a3-small">
-              <input type="checkbox" checked={bulkConfirm} onChange={(e) => setBulkConfirm(e.target.checked)} />确认应用全部供应方（不随清单筛选）
-            </label>
-            <button type="button" className="a3-btn is-sm" disabled={busy} onClick={() => void applyBulk()}>
-              {busy ? '处理中…' : '批量轮换密钥'}
-            </button>
-          </div>
-        </details>
+          </details>
+        </>
       ) : null}
+      <span className="a3-maint-sep" aria-hidden="true">|</span>
+      <Link className="a3-maint-link" to="/models">批量维护模型专属密钥</Link>
+      <span className="a3-maint-sep" aria-hidden="true">|</span>
+      <Link className="a3-maint-link" to="/audits">密钥轮换记录</Link>
     </div>
   );
 }

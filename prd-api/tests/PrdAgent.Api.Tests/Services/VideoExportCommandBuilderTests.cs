@@ -107,6 +107,7 @@ public class VideoExportCommandBuilderTests
             [], null, "export.mp4", "16:9"));
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "FFmpeg")]
     [Fact]
     public async Task Build_ShouldBurnSynchronizedSubtitlesAndKeepNarrationTailAcrossThreeShotsAndReexport()
     {

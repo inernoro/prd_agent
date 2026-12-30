@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Heart, ImageOff, X } from 'lucide-react';
+import { MobileBottomSheet } from '@/components/mobile/MobileBottomSheet';
+import { Ellipsis, Heart, ImageOff, X } from 'lucide-react';
 import { Button } from '@/components/design/Button';
 import { EmptyState } from '@/components/design/ListPage';
 import { PersonAvatar } from '@/components/ui/PersonAvatar';
@@ -12,6 +13,8 @@ import { VideoShelf } from '@/pages/video-library/VideoShelf';
 import { adminWithdrawSubmission, likeSubmission, listPublicSubmissions, unlikeSubmission, type SubmissionItem } from '@/services/real/submissions';
 import { useAuthStore } from '@/stores/authStore';
 import { CreatorFilterRow } from './CreatorFilterRow';
+import { WorkImage } from './WorkImage';
+import { useWorkPreview } from './useWorkPreview';
 import { SubmissionDetailModal } from './SubmissionDetailModal';
 import { distributeToColumns, getAspectRatio } from './waterfall';
 import './showcase.css';
@@ -25,8 +28,8 @@ function WorkCard({ item, onOpen, onLike, onWithdraw }: {
   onLike: (liked: boolean) => Promise<void>;
   onWithdraw?: () => void;
 }) {
-  const [failed, setFailed] = useState(false);
   const [loaded, setLoaded] = useState(false);
+  const [actionsOpen, setActionsOpen] = useState(false);
   const [liking, setLiking] = useState(false);
   const [boxRef, inView] = useInViewport<HTMLDivElement>();
   const title = item.title || '未命名';
@@ -43,9 +46,9 @@ function WorkCard({ item, onOpen, onLike, onWithdraw }: {
       <button type="button" className="work-card-open" onClick={onOpen} aria-label={`打开「${title}」`}>
         <div ref={boxRef} className="site-thumb" style={text ? undefined : { aspectRatio: getAspectRatio(item) }}>
           {text ? <p className="work-card-text">{title}</p>
-            : !item.coverUrl || failed ? <span className="work-card-missing"><ImageOff size={22} aria-hidden /></span>
-              : inView && <img src={item.coverUrl} alt="" loading="lazy" decoding="async" data-loaded={loaded || undefined}
-                onLoad={() => setLoaded(true)} onError={() => setFailed(true)} />}
+            : !item.coverUrl ? <span className="work-card-missing"><ImageOff size={22} aria-hidden /></span>
+              : inView && <WorkImage src={item.coverUrl} alt="" loading="lazy" decoding="async" data-loaded={loaded || undefined}
+                onLoad={() => setLoaded(true)} />}
         </div>
         {!text && <h3 className="work-card-title">{title}</h3>}
       </button>
@@ -55,7 +58,20 @@ function WorkCard({ item, onOpen, onLike, onWithdraw }: {
         <button type="button" className="work-card-like" aria-pressed={item.likedByMe} aria-label={item.likedByMe ? '取消点赞' : '点赞'} disabled={liking} onClick={() => void like()}>
           <Heart size={14} aria-hidden />{item.likeCount > 0 && item.likeCount}
         </button>
+        {onWithdraw && <button type="button" className="grid size-11 shrink-0 place-items-center text-token-secondary md:hidden"
+          aria-label={`更多操作「${title}」`} aria-haspopup="dialog" aria-expanded={actionsOpen} onClick={() => setActionsOpen(true)}>
+          <Ellipsis size={18} aria-hidden />
+        </button>}
       </div>
+      {onWithdraw && actionsOpen && (
+        <MobileBottomSheet open={actionsOpen} onClose={() => setActionsOpen(false)} title="作品操作">
+          <div className="px-5 pb-4">
+            <p className="mb-2 text-base font-semibold text-token-primary [overflow-wrap:anywhere]">{title}</p>
+            <button type="button" className="min-h-12 w-full text-left text-[15px] font-medium text-[color:var(--accent-fg-danger)]"
+              onClick={() => { setActionsOpen(false); onWithdraw(); }}>撤下作品</button>
+          </div>
+        </MobileBottomSheet>
+      )}
       {onWithdraw && (
         <button type="button" className="work-card-withdraw" title="撤下这件作品" aria-label={`撤下「${title}」`} onClick={onWithdraw}>
           <X size={13} aria-hidden />
@@ -78,7 +94,7 @@ export function ShowcaseGallery({ type, search = '', onShowAll }: {
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
   const [failed, setFailed] = useState(false);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedId, setSelectedId] = useWorkPreview('submission');
   const { creators, creatorsLoading, selectedCreatorId, selectedCreatorRef, fetchCreators, selectCreator, resetCreator } = useCreatorFilter();
   const requestRef = useRef(0);
   const keyword = search.trim();
@@ -157,7 +173,7 @@ export function ShowcaseGallery({ type, search = '', onShowAll }: {
         <CreatorFilterRow creators={creators} selectedUserId={selectedCreatorId} loading={creatorsLoading}
           onSelect={(id) => { selectCreator(id); void fetchItems(0); }} />
       )}
-      {(videoOnly || (!type && !selectedCreatorId)) && <VideoShelf scope="showcase" compact={!videoOnly} search={search} hideWhenEmpty={!videoOnly} />}
+      {(videoOnly || (!type && !selectedCreatorId)) && <VideoShelf scope="showcase" onShowAll={() => { selectCreator(null); onShowAll(); }} compact={!videoOnly} search={search} hideWhenEmpty={!videoOnly} />}
       {!videoOnly && (loading ? wall((column) => [0, 1, 2].map((row) => (
         <div key={row} className="site-thumb animate-pulse" style={{ aspectRatio: ['3/4', '16/10', '1/1'][(row + column) % 3] }} />
       ))) : failed && items.length === 0 ? (

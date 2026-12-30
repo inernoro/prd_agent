@@ -1,4 +1,5 @@
 using System.Text;
+using Microsoft.AspNetCore.Http.Features;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Diagnostics;
@@ -21,23 +22,26 @@ namespace PrdAgent.Api.Middleware;
 /// - 统一响应格式(ApiResponse)的 success / error.code / 常见分页 itemsCount / total
 /// 
 /// 说明：
-/// - 默认不记录 request/response 原文 body，避免泄露用户内容（安全约束）
+/// - 成功读取只留统一摘要，敏感路径不采集正文。第三方调用由各自审计链路记录。
 /// - 对 SSE(text/event-stream) 自动跳过响应捕获，避免阻塞流式传输
 /// </summary>
 public class RequestResponseLoggingMiddleware
 {
     private static (string Path, string Query, bool Sensitive) ProjectLogTarget(HttpRequest request) =>
         request.Path.StartsWithSegments(CdsSsoSettings.AuthPath, StringComparison.OrdinalIgnoreCase)
+        || request.Path.StartsWithSegments(MapLoginSettings.Path, StringComparison.OrdinalIgnoreCase)
             ? (request.Path.Value ?? "", "", true)
             : HostedSitePreviewLogPolicy.Project(request.Path.Value ?? "", request.QueryString.Value);
 
     private readonly RequestDelegate _next;
     private readonly ILogger<RequestResponseLoggingMiddleware> _logger;
+    private readonly ApiFaultTracker? _faults;
     private readonly MongoDbContext _db;
     private readonly ICacheManager _cache;
 
     // 只为“摘要提取”读取响应体，避免大响应占用内存
-    private const int MaxInspectResponseBytes = 64 * 1024; // 64KB
+    private const int MaxInspectResponseBytes = 64 * 1024;
+    private const int MaxSuccessfulWriteResponseBytes = 4096;
     private const int MaxInspectRequestBytes = 256 * 1024; // 256KB（用于系统日志 request body）
     private static readonly TimeSpan UserDisplayCacheTtl = TimeSpan.FromMinutes(10);
 
@@ -159,8 +163,10 @@ public class RequestResponseLoggingMiddleware
         RequestDelegate next,
         ILogger<RequestResponseLoggingMiddleware> logger,
         MongoDbContext db,
-        ICacheManager cache)
+        ICacheManager cache,
+        ApiFaultTracker? faults = null)
     {
+        _faults = faults;
         _next = next;
         _logger = logger;
         _db = db;
@@ -179,7 +185,9 @@ public class RequestResponseLoggingMiddleware
         var path = context.Request.Path.Value ?? "";
         var logTarget = ProjectLogTarget(context.Request);
         var carriesCredential = CarriesCredential(path) || logTarget.Sensitive;
-        if (SkipLogPathPrefixes.Any(p => path.StartsWith(p, StringComparison.OrdinalIgnoreCase)))
+        // 监测只读摘要不落入共享请求日志，避免采集本身反复制造流量。
+        if (context.Request.Path.StartsWithSegments("/api/healthz/perception")
+            || SkipLogPathPrefixes.Any(p => path.StartsWith(p, StringComparison.OrdinalIgnoreCase)))
         {
             await _next(context);
             return;
@@ -236,14 +244,14 @@ public class RequestResponseLoggingMiddleware
 
         // 请求体也要一起挡。只挡响应是半个补丁：PKCE verifier、授权码这些都在**请求**里，
         // 拿到它们同样能换出导出令牌。
-        var requestBodyCapture = carriesCredential ? null : await TryCaptureRequestBodyAsync(context);
+        var requestBodyCapture = !shouldPersistApiLog || carriesCredential ? null : await TryCaptureRequestBodyAsync(context);
 
         // 两阶段存储：生成唯一 logId，提取请求上下文
         var logId = Guid.NewGuid().ToString("N");
         var requestCtx = shouldPersistApiLog
             ? ExtractRequestContext(context, requestBodyCapture, resolvedUserId, tokenInfo.ClientType, tokenInfo.SessionKey)
             : null;
-        CancellationTokenSource? preInsertCts = null;
+        using var preInsertCts = requestCtx == null ? null : new CancellationTokenSource();
 
         // 统一前缀通过 Serilog LogContext 注入，避免各处重复拼接前缀
         // 回滚方案：移除 PushProperty("User", ...) 并恢复日志模板即可
@@ -251,27 +259,9 @@ public class RequestResponseLoggingMiddleware
         {
             var sw = Stopwatch.StartNew();
 
-            // 启动预插入任务（延迟 3 秒）
-            if (shouldPersistApiLog && requestCtx != null)
-            {
-                preInsertCts = new CancellationTokenSource();
-                var preInsertToken = preInsertCts.Token;
-                _ = Task.Run(async () =>
-                {
-                    try
-                    {
-                        await Task.Delay(PreInsertDelayMs, preInsertToken);
-                        if (!preInsertToken.IsCancellationRequested)
-                        {
-                            await TryPreInsertApiRequestLogAsync(logId, requestId, startedAt, isEventStream, requestCtx);
-                        }
-                    }
-                    catch (OperationCanceledException)
-                    {
-                        // 预插入被取消（请求已完成）
-                    }
-                }, preInsertToken);
-            }
+            // 在进入处理器前同步注册延时和取消，不让后台任务在请求结束后再注册令牌。
+            if (requestCtx != null)
+                _ = TryPreInsertApiRequestLogAsync(logId, requestId, startedAt, isEventStream, requestCtx, preInsertCts!.Token);
 
             // 预览响应可能是内嵌双音轨的影片，只记录状态与耗时，不能在日志层整份缓存。
             var hostedPreview = IsHostedPreview(context.Request);
@@ -307,6 +297,7 @@ public class RequestResponseLoggingMiddleware
                     }
 
                     WriteSummaryLog(
+                        context.Request,
                         context.Response.StatusCode,
                         sw.ElapsedMilliseconds,
                         requestId,
@@ -321,41 +312,34 @@ public class RequestResponseLoggingMiddleware
                 return;
             }
 
-            // 包装响应流用于“摘要提取”
-            var originalBodyStream = context.Response.Body;
-            await using var responseBodyStream = new MemoryStream();
-            context.Response.Body = responseBodyStream;
-
+            // 只允许在检查上限内暂存。敏感及排除路径不解码、不提取摘要或长度。
+            var originalBody = context.Features.GetRequiredFeature<IHttpResponseBodyFeature>();
+            var inspect = shouldPersistApiLog && !carriesCredential;
+            using var capture = new ApiLogResponseStream(originalBody.Stream, context.Response, MaxInspectResponseBytes);
+            context.Features.Set<IHttpResponseBodyFeature>(new ApiLogBodyFeature(capture, originalBody));
+            var sent = false;
             try
             {
                 await _next(context);
+                if (!context.RequestAborted.IsCancellationRequested)
+                {
+                    await capture.CommitAsync(context.RequestAborted);
+                    sent = true;
+                }
             }
             finally
             {
+                context.Features.Set(originalBody);
                 sw.Stop();
-                // 取消预插入任务
                 preInsertCts?.Cancel();
 
                 var statusCode = context.Response.StatusCode;
-                string? responseBody = null;
-                string apiSummary = "";
-
-                try
-                {
-                    if (!carriesCredential && responseBodyStream.Length > 0 && responseBodyStream.Length <= MaxInspectResponseBytes)
-                    {
-                        responseBodyStream.Seek(0, SeekOrigin.Begin);
-                        using var reader = new StreamReader(responseBodyStream, leaveOpen: true);
-                        responseBody = await reader.ReadToEndAsync();
-                    }
-
-                    apiSummary = SummarizeApiResponse(responseBody);
-                }
-                catch
-                {
-                    // 摘要提取失败不影响请求，只输出最小信息
-                    apiSummary = "";
-                }
+                var streaming = capture.Streaming;
+                var responseBody = sent && inspect && !streaming ? capture.Text : null;
+                var apiSummary = !sent ? "success=false errorCode=RESPONSE_INCOMPLETE"
+                    : capture.IsEventStream ? "stream=text/event-stream"
+                    : streaming ? "stream=unbuffered" : SummarizeApiResponse(responseBody);
+                long? responseBytes = inspect && !streaming ? capture.Bytes : null;
 
                 if (shouldPersistApiLog && requestCtx != null)
                 {
@@ -370,13 +354,15 @@ public class RequestResponseLoggingMiddleware
                         startedAt,
                         endedAt: DateTime.UtcNow,
                         durationMs: sw.ElapsedMilliseconds,
-                        isEventStream: false,
+                        isEventStream: capture.IsEventStream,
                         apiSummary: apiSummary,
                         ctx: finalCtx,
-                        responseBodyText: carriesCredential ? null : responseBody);
+                        responseBodyText: carriesCredential ? null : responseBody,
+                        responseLength: responseBytes);
                 }
 
                 WriteSummaryLog(
+                    context.Request,
                     statusCode,
                     sw.ElapsedMilliseconds,
                     requestId,
@@ -386,17 +372,13 @@ public class RequestResponseLoggingMiddleware
                     context.Response.ContentType,
                     clientIp,
                     apiSummary,
-                    responseBytes: responseBodyStream.Length);
-
-                // 写回原始响应流
-                responseBodyStream.Seek(0, SeekOrigin.Begin);
-                await responseBodyStream.CopyToAsync(originalBodyStream);
-                context.Response.Body = originalBodyStream;
+                    responseBytes: responseBytes);
             }
         }
     }
 
     private void WriteSummaryLog(
+        HttpRequest request,
         int statusCode,
         long durationMs,
         string requestId,
@@ -423,6 +405,9 @@ public class RequestResponseLoggingMiddleware
             absoluteUrl,
             statusCode,
             $"{durationMs:0.####}");
+
+        // 与上方同一条完成日志、相同状态码和耗时。只保留固定聚合值，不复制日志行或 URL。
+        _faults?.RecordSummary(request, statusCode, durationMs);
     }
 
     private static string BuildUserLogPrefix(string? userDisplay, string userId)
@@ -781,8 +766,6 @@ public class RequestResponseLoggingMiddleware
         }
     }
 
-    private const int MaxResponseBodyStoreBytes = 256 * 1024; // 256KB 响应体存储上限
-
     /// <summary>
     /// 提取请求的元数据（用于预插入和完整插入共享）
     /// </summary>
@@ -837,8 +820,11 @@ public class RequestResponseLoggingMiddleware
         var routeGroupId = context.Request.RouteValues.TryGetValue("groupId", out var gid) ? gid?.ToString() : null;
 
         var requestContentType = context.Request.ContentType;
-        var requestBody = requestBodyCapture?.SanitizedJsonText ?? requestBodyCapture?.RawText;
-        var truncated = requestBodyCapture?.Truncated ?? false;
+        // 不完整或无法解析的 JSON 无法确认已脱敏，禁止回写原文。
+        var requestBody = requestBodyCapture?.IsJson == true
+            ? requestBodyCapture.SanitizedJsonText : requestBodyCapture?.RawText;
+        var truncated = requestBodyCapture?.Truncated == true
+            || requestBodyCapture is { IsJson: true, SanitizedJsonText: null, RawText.Length: > 0 };
 
         return new ApiRequestLogContext(
             Path: path,
@@ -870,12 +856,13 @@ public class RequestResponseLoggingMiddleware
         string requestId,
         DateTime startedAt,
         bool isEventStream,
-        ApiRequestLogContext ctx)
+        ApiRequestLogContext ctx,
+        CancellationToken canceledWhenDone)
     {
         try
         {
-            var curl = BuildCurl(ctx.Method, ctx.AbsoluteUrl, ctx.RequestContentType, ctx.RequestBody, isEventStream, ctx.ClientType, ctx.ClientId);
-
+            await Task.Delay(PreInsertDelayMs, canceledWhenDone).ConfigureAwait(false);
+            if (canceledWhenDone.IsCancellationRequested) return;
             var log = new ApiRequestLog
             {
                 Id = logId,
@@ -902,9 +889,8 @@ public class RequestResponseLoggingMiddleware
                 ClientId = ctx.ClientId,
                 AppId = ctx.AppId,
                 AppName = ctx.AppName,
-                RequestBody = ctx.RequestBody,
-                RequestBodyTruncated = ctx.RequestBodyTruncated,
-                Curl = curl,
+                // 慢请求的临时行只写元数据，终态按同一 Id 一次写入正文。
+                RequestBodyTruncated = ctx.RequestBodyTruncated || ctx.RequestBody != null,
                 IsEventStream = isEventStream,
                 Status = "running",  // 进行中
                 Direction = "inbound"
@@ -912,6 +898,10 @@ public class RequestResponseLoggingMiddleware
 
             // 直接插入，如果 Id 已存在（完整插入先完成了），MongoDB 会抛出重复键异常，忽略即可
             await _db.ApiRequestLogs.InsertOneAsync(log);
+        }
+        catch (OperationCanceledException) when (canceledWhenDone.IsCancellationRequested)
+        {
+            // 请求已结束，无需插入进行中记录。
         }
         catch (MongoWriteException ex) when (ex.WriteError?.Category == ServerErrorCategory.DuplicateKey)
         {
@@ -936,7 +926,8 @@ public class RequestResponseLoggingMiddleware
         bool isEventStream,
         string? apiSummary,
         ApiRequestLogContext ctx,
-        string? responseBodyText)
+        string? responseBodyText,
+        long? responseLength = null)
     {
         try
         {
@@ -944,32 +935,15 @@ public class RequestResponseLoggingMiddleware
             var statusCode = ctx.StatusCode;
             var errorCode = ExtractErrorCode(apiSummary);
 
-            var curl = BuildCurl(ctx.Method, ctx.AbsoluteUrl, ctx.RequestContentType, ctx.RequestBody, isEventStream, ctx.ClientType, ctx.ClientId);
-
-            // 处理响应体存储（限制大小）
-            string? responseBodyStored = null;
-            var responseBodyTruncated = false;
-            int? responseBodyBytes = null;
-            if (!string.IsNullOrEmpty(responseBodyText))
+            var businessFailure = apiSummary?.StartsWith("success=false", StringComparison.Ordinal) == true;
+            var completed = statusCode is >= 200 and < 400 && !businessFailure;
+            var status = completed ? "completed" : "failed";
+            var reason = OmitResponseReason(ctx, completed, apiSummary, responseLength);
+            if (reason != null)
             {
-                responseBodyBytes = System.Text.Encoding.UTF8.GetByteCount(responseBodyText);
-                if (responseBodyBytes <= MaxResponseBodyStoreBytes)
-                {
-                    responseBodyStored = responseBodyText;
-                }
-                else
-                {
-                    // 截断到约 256KB
-                    var truncateChars = MaxResponseBodyStoreBytes / 3;
-                    responseBodyStored = responseBodyText.Length > truncateChars
-                        ? responseBodyText[..truncateChars] + "...(truncated)"
-                        : responseBodyText;
-                    responseBodyTruncated = true;
-                }
+                apiSummary = $"{apiSummary} body=omitted({reason})".TrimStart();
+                responseBodyText = null;
             }
-
-            // 确定状态
-            var status = statusCode >= 200 && statusCode < 400 ? "completed" : "failed";
 
             var log = new ApiRequestLog
             {
@@ -999,13 +973,12 @@ public class RequestResponseLoggingMiddleware
                 AppName = ctx.AppName,
                 RequestBody = ctx.RequestBody,
                 RequestBodyTruncated = ctx.RequestBodyTruncated,
-                Curl = curl,
                 IsEventStream = isEventStream,
                 Status = status,
                 Direction = "inbound",
-                ResponseBody = responseBodyStored,
-                ResponseBodyTruncated = responseBodyTruncated,
-                ResponseBodyBytes = responseBodyBytes
+                ResponseBody = responseBodyText,
+                ResponseBodyTruncated = reason != null,
+                ResponseBodyBytes = responseLength is > 0 and <= int.MaxValue ? (int)responseLength : null
             };
 
             // Upsert：有就替换，没有就插入（原子操作）
@@ -1055,47 +1028,20 @@ public class RequestResponseLoggingMiddleware
         return m.Groups[1].Value;
     }
 
-    private static string BuildCurl(
-        string method,
-        string url,
-        string? contentType,
-        string? body,
-        bool isEventStream,
-        string clientType,
-        string? clientId)
+    private static string? OmitResponseReason(ApiRequestLogContext ctx, bool completed, string? summary, long? bytes)
     {
-        var sb = new StringBuilder();
-        sb.Append("curl");
-        sb.Append(" -X ").Append(method.ToUpperInvariant());
-        sb.Append(" '").Append(EscapeSingleQuoted(url)).Append("'");
+        if (bytes is not > 0) return null;
+        if (bytes > MaxInspectResponseBytes) return "size";
+        if (!completed) return null;
 
-        if (!string.IsNullOrWhiteSpace(clientType) && !clientType.Equals("unknown", StringComparison.OrdinalIgnoreCase))
-        {
-            sb.Append(" -H 'X-Client: ").Append(EscapeSingleQuoted(clientType)).Append("'");
-        }
-        if (!string.IsNullOrWhiteSpace(clientId))
-        {
-            sb.Append(" -H 'X-Client-Id: ").Append(EscapeSingleQuoted(clientId)).Append("'");
-        }
-        if (isEventStream)
-        {
-            sb.Append(" -H 'Accept: text/event-stream'");
-        }
-        if (!string.IsNullOrWhiteSpace(contentType))
-        {
-            sb.Append(" -H 'Content-Type: ").Append(EscapeSingleQuoted(contentType)).Append("'");
-        }
-        if (!string.IsNullOrWhiteSpace(body) && !HttpMethods.IsGet(method) && !HttpMethods.IsDelete(method))
-        {
-            sb.Append(" --data-raw '").Append(EscapeSingleQuoted(body)).Append("'");
-        }
-        return sb.ToString();
-    }
-
-    private static string EscapeSingleQuoted(string s)
-    {
-        // bash: close ', escape single quote, reopen
-        return (s ?? string.Empty).Replace("'", "'\\''");
+        // 已知静态资源/版本和日志本身没有可复用的业务正文。非标准返回保留诊断能力。
+        var path = new PathString(ctx.Path);
+        if (path.StartsWithSegments("/api/logs")) return "log";
+        var read = HttpMethods.IsGet(ctx.Method) || HttpMethods.IsHead(ctx.Method);
+        if (read && ctx.Path.TrimEnd('/').ToLowerInvariant() is
+            "/api/web-pages/annotation-runtime.js" or "/api/version" or "/api/v") return "static";
+        if (summary?.StartsWith("success=true", StringComparison.Ordinal) != true) return null;
+        return read || bytes > MaxSuccessfulWriteResponseBytes ? "summary" : null;
     }
 }
 

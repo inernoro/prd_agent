@@ -285,3 +285,155 @@ it('本机拉取提示只在同轮同一项目可见，下一轮与构建唤醒�
   await refreshArtifactWaiters({ ...options, targetKeys: new Set(coordinator.getArtifactWaiterKeys()) });
   expect(seen.sort()).toEqual(['other-0', 'p-0', 'p-1']);
 });
+
+describe('逐项交接与慢任务隔离', () => {
+  afterEach(() => { endSelfUpdateDrain(); vi.useRealTimers(); });
+  it.each([100, 32000, 91000])('独立分支迟到 %i ms 时，就绪分支仍只应派发一次，不等下一次巡检', async ms => {
+    vi.useFakeTimers({ now: 0 });
+    const { coordinator, request, input } = fixture();
+    const pending = coordinator.begin({ ...request, branchId: 'c' }, { waitForArtifacts: true });
+    coordinator.rememberDeploymentInput(pending.operationId, pending.generation, input);
+    const checked: [string, number][] = [], sent: [string, number, string][] = [];
+    const dispatch = (p: { branchId: string }, via = 'inline') => sent.push([p.branchId, Date.now(), via]);
+    const inspect: NonNullable<Parameters<typeof refreshArtifactWaiters>[0]['inspect']> = async p => {
+      if (p.branchId === 'c') await new Promise<void>(yes => setTimeout(yes, ms));
+      return { ...waiting, state: 'ready' };
+    };
+    const options = { coordinator, inspect, getBranch: (id: string) => ({ ...branch, id }),
+      onChecked: (p: { branchId: string }) => { checked.push([p.branchId, Date.now()]); },
+      onReady: dispatch,
+      containerService: { inspectDeploymentArtifacts: async () => waiting } };
+    const timer = setInterval(() => { for (const p of coordinator.drainReady()) dispatch(p, 'watchdog'); }, 60_000);
+    const call = refreshArtifactWaiters(options).then(rows => { for (const p of rows) dispatch(p, 'batch'); });
+    await vi.advanceTimersByTimeAsync(ms + 100);
+    await call;
+    clearInterval(timer);
+    expect(checked).toEqual([['b', 0], ['c', ms]]);
+    expect(sent).toEqual([['b', 0, 'inline'], ['c', ms, 'inline']]);
+    expect(coordinator.drainReady()).toEqual([]);
+  });
+});
+
+describe('就绪派发仍受领取和排空约束', () => {
+  afterEach(() => { endSelfUpdateDrain(); vi.useRealTimers(); });
+  const setup = () => {
+    const f = fixture();
+    const onReady = vi.fn();
+    const inspect = vi.fn(async (): Promise<ArtifactAdmission> => ({ ...waiting, state: 'ready' }));
+    const options = { coordinator: f.coordinator, getBranch: (id: string) => ({ ...branch, id }), inspect,
+      containerService: { inspectDeploymentArtifacts: async () => waiting }, onReady };
+    return { ...f, options, onReady, inspect };
+  };
+  it('检查后立即排空时不提前领取，结束排空仍可按原代次领取', async () => {
+    const { options, onReady, coordinator, decision } = setup();
+    expect(await refreshArtifactWaiters({ ...options, onChecked: () => { beginSelfUpdateDrain(Date.now()); } })).toEqual([]);
+    expect(onReady).not.toHaveBeenCalled();
+    endSelfUpdateDrain();
+    expect(coordinator.drainReady()).toMatchObject([{ operationId: decision.operationId, generation: decision.generation }]);
+  });
+  it('取消后不复活原请求', async () => {
+    const { options, onReady, coordinator } = setup();
+    expect(await refreshArtifactWaiters({ ...options, onChecked: p => coordinator.cancelBranch(p.branchId, 'deleted') })).toEqual([]);
+    expect(onReady).not.toHaveBeenCalled();
+    expect(coordinator.drainReady()).toEqual([]);
+  });
+  it('巡检已领取时不得二次派发', async () => {
+    const { options, onReady, coordinator, decision } = setup();
+    const side: string[] = [];
+    expect(await refreshArtifactWaiters({ ...options, onChecked: () => side.push(...coordinator.drainReady().map(q => q.operationId)) })).toEqual([]);
+    expect(side).toEqual([decision.operationId]);
+    expect(onReady).not.toHaveBeenCalled();
+  });
+  it('两条刷新共用同一轮，只领取一次，领取时仍保留原部署输入', async () => {
+    const { options, inspect, onReady, decision, coordinator } = setup();
+    const first = refreshArtifactWaiters(options);
+    const second = refreshArtifactWaiters(options);
+    expect(first).toBe(second);
+    expect(await first).toEqual([]);
+    expect(inspect).toHaveBeenCalledTimes(1);
+    expect(onReady).toHaveBeenCalledTimes(1);
+    const pending = onReady.mock.calls[0][0];
+    expect(pending).toMatchObject({ operationId: decision.operationId, generation: decision.generation });
+    const replay = { ...pending.request, pendingReplay: { operationId: pending.operationId, generation: pending.generation } };
+    expect(coordinator.getDeploymentInputForReplay(replay)?.targetCommitSha).toBe(target);
+    expect(coordinator.begin(replay)).toMatchObject({ status: 'started', operationId: decision.operationId });
+  });
+  it('核对结果仍需等待时，缺失及版本不一致均不派发', async () => {
+    const { options, onReady, coordinator } = setup();
+    for (const reason of ['missing', 'revision-mismatch'] as const) {
+      expect(await refreshArtifactWaiters({ ...options, inspect: async () => ({ ...waiting, reason, checkedAt: new Date().toISOString() }), recheckMs: 0 })).toEqual([]);
+      expect(coordinator.getArtifactWaiters()).toHaveLength(1);
+    }
+    expect(onReady).not.toHaveBeenCalled();
+  });
+  it('领取限额为一时不顺手领取其他已就绪项', async () => {
+    const { options, request, coordinator, input, decision, onReady } = setup();
+    const other = coordinator.begin({ ...request, branchId: 'other' }, { waitForArtifacts: true });
+    coordinator.rememberDeploymentInput(other.operationId, other.generation, input);
+    const pending = coordinator.getPendingWebhookDeploy('other')!;
+    coordinator.updateArtifactWaiter(pending, { ...waiting, state: 'ready' });
+    expect(await refreshArtifactWaiters({ ...options, limit: 1 })).toEqual([]);
+    expect(onReady).toHaveBeenCalledTimes(1);
+    expect(onReady.mock.calls[0][0].operationId).toBe(decision.operationId);
+    expect(coordinator.drainReady()).toMatchObject([{ operationId: other.operationId }]);
+  });
+  it('旧请求已经可领时先交接旧请求，同轮尾部不能重复使用额度', async () => {
+    const { options, request, coordinator, input, onReady, decision } = setup();
+    const later = coordinator.begin({ ...request, branchId: 'later' }, { waitForArtifacts: true });
+    coordinator.rememberDeploymentInput(later.operationId, later.generation, input);
+    const first = coordinator.getPendingWebhookDeploy(request.branchId)!;
+    coordinator.updateArtifactWaiter(first, { ...waiting, state: 'ready' });
+    expect(await refreshArtifactWaiters({ ...options, limit: 1 })).toEqual([]);
+    expect(onReady).toHaveBeenCalledTimes(1);
+    expect(onReady.mock.calls[0][0].operationId).toBe(decision.operationId);
+    expect(coordinator.drainReady()).toMatchObject([{ operationId: later.operationId }]);
+  });
+  it('已领取首项后进入排空，下一项不领取也不核验', async () => {
+    const { options, request, coordinator, input, onReady, inspect } = setup();
+    const later = coordinator.begin({ ...request, branchId: 'later' }, { waitForArtifacts: true });
+    coordinator.rememberDeploymentInput(later.operationId, later.generation, input);
+    onReady.mockImplementationOnce(() => { beginSelfUpdateDrain(Date.now()); });
+    expect(await refreshArtifactWaiters(options)).toEqual([]);
+    expect(inspect).toHaveBeenCalledTimes(1);
+    expect(onReady).toHaveBeenCalledTimes(1);
+    expect(coordinator.getArtifactWaiters()).toHaveLength(1);
+    endSelfUpdateDrain();
+    await refreshArtifactWaiters(options);
+    expect(onReady).toHaveBeenCalledTimes(2);
+    expect(onReady.mock.calls[1][0].operationId).toBe(later.operationId);
+  });
+  it('目标版本不符时不能用就绪标志领取', async () => {
+    const { options, coordinator, onReady } = setup();
+    expect(await refreshArtifactWaiters({ ...options, inspect: async () => ({
+      ...waiting, state: 'ready', targetCommitSha: 'a'.repeat(40),
+    }) })).toEqual([]);
+    expect(onReady).not.toHaveBeenCalled();
+    expect(coordinator.getArtifactWaiters()).toHaveLength(1);
+  });
+  it('派发同步失败只结清对应领取，诊断回调异常也不阻塞后续项', async () => {
+    const { options, request, coordinator, input, onReady } = setup();
+    const later = coordinator.begin({ ...request, branchId: 'later' }, { waitForArtifacts: true });
+    coordinator.rememberDeploymentInput(later.operationId, later.generation, input);
+    onReady.mockImplementationOnce(() => { throw new Error('dispatch'); });
+    expect(await refreshArtifactWaiters({ ...options, onChecked: () => { throw new Error('diagnostics'); } })).toEqual([]);
+    expect(onReady.mock.calls.map(([p]) => p.branchId)).toEqual(['b', 'later']);
+    const [bad, good] = onReady.mock.calls.map(([p]) => ({
+      ...p.request, pendingReplay: { operationId: p.operationId, generation: p.generation },
+    }));
+    expect(coordinator.getDeploymentInputForReplay(bad)).toBeFalsy();
+    expect(coordinator.getDeploymentInputForReplay(good)?.targetCommitSha).toBe(target);
+  });
+  it('按最大批量共用同一个派发额度，后续轮次再处理剩余项', async () => {
+    const { options, request, coordinator, input, onReady } = setup();
+    for (let i = 0; i < 16; i++) {
+      const next = coordinator.begin({ ...request, branchId: 'batch-' + i }, { waitForArtifacts: true });
+      coordinator.rememberDeploymentInput(next.operationId, next.generation, input);
+    }
+    expect(await refreshArtifactWaiters({ ...options, limit: 100 })).toEqual([]);
+    expect(onReady).toHaveBeenCalledTimes(16);
+    expect(coordinator.getArtifactWaiters()).toHaveLength(1);
+    expect(await refreshArtifactWaiters(options)).toEqual([]);
+    expect(new Set(onReady.mock.calls.map(([p]) => p.operationId)).size).toBe(17);
+    expect(coordinator.getArtifactWaiters()).toHaveLength(0);
+  });
+});

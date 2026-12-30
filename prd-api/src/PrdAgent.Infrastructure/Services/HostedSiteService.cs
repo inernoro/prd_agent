@@ -889,12 +889,13 @@ public class HostedSiteService : IHostedSiteService
     public Task<HostedSite> ReuploadAsync(
         string siteId, string userId, Stream zipStream, string fileName,
         string? wrappedAssetType = null, CancellationToken ct = default,
-        string? uploadId = null, string? reuploadRef = null, string? zipEntryFile = null, int? zipEntryIndex = null)
+        string? uploadId = null, string? reuploadRef = null, string? zipEntryFile = null, int? zipEntryIndex = null,
+        DateTime? expectedVersion = null)
     {
         if (!string.Equals(Path.GetExtension(fileName), ".zip", StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException("流式上传仅支持 ZIP 文件");
         return ReuploadCoreAsync(siteId, userId, zipStream, null, fileName,
-            wrappedAssetType, ct, uploadId, reuploadRef, zipEntryFile, zipEntryIndex);
+            wrappedAssetType, ct, uploadId, reuploadRef, zipEntryFile, zipEntryIndex, expectedVersion);
     }
 
     private async Task<HostedSite> ReuploadCoreAsync(
@@ -905,7 +906,8 @@ public class HostedSiteService : IHostedSiteService
         string? uploadId = null,
         string? reuploadRef = null,
         string? zipEntryFile = null,
-        int? zipEntryIndex = null)
+        int? zipEntryIndex = null,
+        DateTime? expectedVersion = null)
     {
         // 角色门控：editor / owner / 站点创建者可重传内容；viewer 与非成员一律拒绝
         var site = await _db.HostedSites.Find(x => x.Id == siteId).FirstOrDefaultAsync(ct);
@@ -916,6 +918,8 @@ public class HostedSiteService : IHostedSiteService
             throw new KeyNotFoundException("站点不存在"); // 不可见/无编辑权一并按不存在处理，不泄露存在性
 
         var acceptedVersion = EffectiveContentVersion(site);
+        if (expectedVersion.HasValue && acceptedVersion != expectedVersion.Value)
+            throw new InvalidOperationException("上传期间原站已更新，请确认当前版本后重新上传");
         // Open API and optimization also call this common path without opening the review UI.
         await HostedSiteRevisionService.CaptureReviewSnapshotAsync(_db, _storage,
             new HostedSiteRevisionService(_db, this, _storage), site, userId, ct);
@@ -3475,7 +3479,7 @@ public class HostedSiteService : IHostedSiteService
                 FileCount = s.Files.Count,
                 PdfFilePaths = HostedSitePdfFiles.Paths(s),
                 CoverImageUrl = _storage.DirectFilms.Resolve(s.Id, s.CoverImageUrl),
-                PdfAssetUrl = TryBuildPdfAssetUrl(s),
+                PdfAssetUrl = TryBuildPdfAssetUrl(s, _storage),
                 // 前端据此跳过「取正文」——包装站没有可读的 HTML 正文，问了必被拒
                 WrappedAssetType = s.WrappedAssetType,
                 // 编辑权只有服务端算得出来，走编辑端点那同一道角色门；匿名访问恒为 false。
@@ -3570,13 +3574,10 @@ public class HostedSiteService : IHostedSiteService
     internal HostedSite? AttachDerivedFields(HostedSite? site)
     {
         if (site is null) return null;
-        site.PdfAssetUrl = TryBuildPdfAssetUrl(site);
+        PreparePreviewEntry(site, _storage);
         site.PdfFilePaths = HostedSitePdfFiles.Paths(site);
         site.ContentShape = HostedSiteContentShapeRules.Resolve(site);
         var version = EffectiveContentVersion(site);
-        var entryFile = (site.Files ?? []).FirstOrDefault(f => string.Equals(f.Path, site.EntryFile, StringComparison.OrdinalIgnoreCase));
-        if (entryFile != null && !string.IsNullOrWhiteSpace(entryFile.CosKey))
-            site.SiteUrl = AppendBridgeVersion(AppendVersion(_storage.BuildUrlForKey(entryFile.CosKey), version), site.SlideNavCompatVersion);
         foreach (var file in site.Files ?? new List<HostedSiteFile>())
         {
             file.Url = string.IsNullOrWhiteSpace(file.CosKey)
@@ -3602,9 +3603,18 @@ public class HostedSiteService : IHostedSiteService
         return sites;
     }
 
-    private string? TryBuildPdfAssetUrl(HostedSite site)
+    // 调用方已完成阅读鉴权。关联预览与站内预览共用当前存储入口，不生成或返回整份文件清单。
+    public static void PreparePreviewEntry(HostedSite site, IAssetStorage storage)
+    {
+        site.PdfAssetUrl = TryBuildPdfAssetUrl(site, storage);
+        var entry = (site.Files ?? []).FirstOrDefault(f => string.Equals(f.Path, site.EntryFile, StringComparison.OrdinalIgnoreCase));
+        if (!string.IsNullOrWhiteSpace(entry?.CosKey))
+            site.SiteUrl = AppendBridgeVersion(AppendVersion(storage.BuildUrlForKey(entry.CosKey), EffectiveContentVersion(site)), site.SlideNavCompatVersion);
+    }
+
+    private static string? TryBuildPdfAssetUrl(HostedSite site, IAssetStorage storage)
         => IsPdfWrapperSite(site, out var pdf)
-            ? AppendVersion(_storage.BuildUrlForKey(pdf!.CosKey), EffectiveContentVersion(site))
+            ? AppendVersion(storage.BuildUrlForKey(pdf!.CosKey), EffectiveContentVersion(site))
             : null;
 
     // 计算缓存指纹用的内容版本：老文档无 ContentVersion（default）时回退到 CreatedAt

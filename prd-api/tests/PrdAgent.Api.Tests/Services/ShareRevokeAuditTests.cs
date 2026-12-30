@@ -20,6 +20,7 @@ namespace PrdAgent.Api.Tests.Services;
 /// 重发若照样写一遍，撤销时刻会被改成「现在」，不带理由的那次还会把第一次写下的理由抹掉：
 /// 界面上那行历史就成了假的，而且没有任何东西会报错。
 /// </summary>
+[Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
 public sealed class ShareRevokeAuditTests
 {
     [Fact]

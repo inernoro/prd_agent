@@ -374,6 +374,7 @@ public class GatewayKeyGateContractTests
         chunks.ShouldHaveSingleItem().ErrorCode.ShouldBe("GATEWAY_RUNTIME_TASK_BUDGET_EXCEEDED");
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task NativeResponses_PptManualCompletionContract_ReachesOneFakeProviderThroughMongoCounter()
     {
@@ -432,6 +433,7 @@ public class GatewayKeyGateContractTests
         }
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Theory]
     [InlineData(false, false)]
     [InlineData(false, true)]
@@ -529,6 +531,7 @@ public class GatewayKeyGateContractTests
         finally { await client.DropDatabaseAsync(databaseName); }
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Theory]
     [InlineData("missing-completion", GatewayPptCompletionPhases.Generation)]
     [InlineData("insufficient-hold", GatewayPptCompletionPhases.Generation)]
@@ -815,6 +818,64 @@ public class GatewayKeyGateContractTests
             response.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
             resolver.Verify(x => x.ResolveAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string?>(),
                 It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()), Times.Never);
+        }
+        finally { await app.StopAsync(); }
+    }
+
+    [Theory]
+    [InlineData("Key limit exceeded (total limit). Does not reset.", true)]
+    [InlineData("Access denied", false)]
+    public async Task LiteraryChatStream_PersistsStructuredBillingOnTheRejectedAttempt(string message, bool quota)
+    {
+        var payload = JsonSerializer.Serialize(new { error = new { message, code = 403 } });
+        var handler = new NativeResponsesHandler((_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.Forbidden)
+        { Content = new StringContent(payload, System.Text.Encoding.UTF8, "application/json") }));
+        var dones = new List<LlmLogDone>();
+        var gateway = NativeResponsesGateway(NativeResponsesResolver(offeringId: "tracked-route"), handler,
+            NativeResponsesLogWriter([], dones).Object);
+        await foreach (var _ in gateway.StreamAsync(new GatewayRequest
+        {
+            AppCallerCode = AppCallerRegistry.LiteraryAgent.Content.Chat,
+            ModelType = "chat",
+            RequestBody = new JsonObject
+            {
+                ["model"] = "auto",
+                ["messages"] = new JsonArray { new JsonObject { ["role"] = "user", ["content"] = "test" } },
+            },
+            Context = new GatewayRequestContext { ModelPolicy = "auto" },
+        })) { }
+        var attempt = dones.Single().ProviderAttempts!.Single(a => a.ReachedProvider == true);
+        attempt.StatusCode.ShouldBe(403);
+        attempt.BillingErrorCode.ShouldBe(quota ? GatewayBillingFailure.QuotaExceeded : null);
+    }
+
+    [Theory]
+    [InlineData("Key limit exceeded (total limit). Does not reset.", true)]
+    [InlineData("Access denied", false)]
+    public async Task NativeResponses_QuotaDenialPreservesEvidenceAndUsesRecoverableHealth(string message, bool quota)
+    {
+        var payload = JsonSerializer.Serialize(new { error = new { message, code = 403 } });
+        var handler = new NativeResponsesHandler((_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.Forbidden)
+        { Content = new StringContent(payload, System.Text.Encoding.UTF8, "application/json") }));
+        var starts = new List<LlmLogStart>();
+        var dones = new List<LlmLogDone>();
+        var resolver = NativeResponsesResolver(offeringId: "tracked-route");
+        await using var app = BuildHostWithGateway(NativeResponsesGateway(resolver, handler, NativeResponsesLogWriter(starts, dones).Object));
+        await app.StartAsync();
+        try
+        {
+            using var response = await GatewayAuthorizedTaskFixture.Client(app).SendAsync(
+                NativeResponsesRequest(new JsonObject { ["store"] = false, ["input"] = "test" }, "native-403"));
+            response.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+            (await response.Content.ReadAsStringAsync()).ShouldBe(payload);
+            var rejected = dones.Single().ProviderAttempts!.Last(x => x.ReachedProvider == true);
+            rejected.Error.ShouldBe(quota ? GatewayBillingFailure.QuotaExceeded : "NATIVE_RESPONSES_UPSTREAM_FAILED");
+            rejected.BillingErrorCode.ShouldBe(quota ? GatewayBillingFailure.QuotaExceeded : null);
+            resolver.Verify(x => x.RecordFailureAsync(It.Is<ModelResolutionResult>(r => r.OfferingId == "tracked-route"),
+                It.IsAny<CancellationToken>()), quota ? Times.Once() : Times.Never());
+            resolver.Verify(x => x.RecordUnavailableAsync(It.IsAny<ModelResolutionResult>(), It.IsAny<CancellationToken>()),
+                quota ? Times.Never() : Times.Once());
+            resolver.Verify(x => x.RecordSuccessAsync(It.IsAny<ModelResolutionResult>(), It.IsAny<CancellationToken>()), Times.Never);
         }
         finally { await app.StopAsync(); }
     }
@@ -1234,14 +1295,14 @@ public class GatewayKeyGateContractTests
     }
 
     private static Mock<IModelResolver> NativeResponsesResolver(bool? functionCalling = true,
-        string model = "native-model", bool? vision = true, string? logicalModelPublicId = null)
+        string model = "native-model", bool? vision = true, string? logicalModelPublicId = null, string? offeringId = null)
     {
         var resolver = new Mock<IModelResolver>();
         resolver.Setup(x => x.ResolveAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string?>(),
             It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<CancellationToken>())).ReturnsAsync(new ModelResolutionResult
             {
                 Success = true, ActualModel = model, ActualPlatformId = "native-platform", ApiUrl = "https://upstream.test",
-                LogicalModelPublicId = logicalModelPublicId,
+                LogicalModelPublicId = logicalModelPublicId, OfferingId = offeringId,
                 ApiKey = "synthetic-provider-key", PlatformType = "openai", Protocol = "openai",
                 SupportsFunctionCalling = functionCalling, SupportsThinking = true, SupportsVision = vision,
                 InputPricePerMillion = 1, OutputPricePerMillion = 2,
@@ -1451,6 +1512,7 @@ public class GatewayKeyGateContractTests
 
     private const string GatewayKey = "correct-gateway-key";
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task RecognizedDeniedKey_WritesTenantScopedWorkloadLogWithoutSecretMaterial()
     {
@@ -1497,6 +1559,7 @@ public class GatewayKeyGateContractTests
         }
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task AuthorizedFailureWithoutClientRequestId_DoesNotDuplicateLifecycleLog()
     {
@@ -1597,6 +1660,7 @@ public class GatewayKeyGateContractTests
         }
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task ConcurrentTeamDiscovery_OnlyOwnerTeamReachesUpstream()
     {
@@ -1703,6 +1767,7 @@ public class GatewayKeyGateContractTests
             + "说明一批请求耗时接近一分钟，先查运行环境为何这么慢。");
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task ConcurrentAppCallerRateLimit_IsTenantScopedAndOnlyAdmittedRequestsReachFakeUpstream()
     {
@@ -1793,6 +1858,7 @@ public class GatewayKeyGateContractTests
         }
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task ConcurrentTenantRateLimit_AggregatesAppCallersAndEmitsBothLimitLayers()
     {
@@ -3192,6 +3258,7 @@ public class GatewayKeyGateContractTests
         }
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task ResolvePreview_DeniesOtherTeamWithoutMutatingAppCallerActivity()
     {
@@ -4399,6 +4466,7 @@ public class GatewayKeyGateContractTests
         }
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task QuickstartDryRun_UsesChatAndVisionAcrossFourProtocolsWithoutCallingUpstream()
     {

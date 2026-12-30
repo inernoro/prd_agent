@@ -15,6 +15,14 @@
 
 export type BranchCardPhaseKey = 'queued' | 'ci-waiting' | 'build' | 'start' | 'ready' | 'stopping' | 'restarting' | 'working';
 
+/** 完整分支事件会省略已清空的可选字段。合并前补回清除值，局部 patch 不走这里。 */
+export function dispatchFromSnapshot(branch: {
+  lastDeployDispatchStatus?: string; lastDeployDispatchCommitSha?: string; lastDeployDispatchAt?: string;
+}) {
+  const { lastDeployDispatchStatus, lastDeployDispatchCommitSha, lastDeployDispatchAt } = branch;
+  return { lastDeployDispatchStatus, lastDeployDispatchCommitSha, lastDeployDispatchAt };
+}
+
 export interface BranchCardPhaseStep {
   key: BranchCardPhaseKey;
   label: string;
@@ -37,6 +45,7 @@ export interface BranchCardPhaseInput {
   status: string;
   services?: Record<string, { status: string }>;
   buildQueue?: unknown;
+  maintenanceQueued?: boolean;
   ciImageStatus?: string;
   /** deployRuntime.prebuilt。缺省（SSE 推来的原始分支没有它）按 ciImageStatus 是否存在推断。 */
   prebuilt?: boolean;
@@ -128,6 +137,7 @@ export function branchCardPhase(input: BranchCardPhaseInput): BranchCardPhase | 
   if (input.status === 'stopping') {
     return single('stopping', '正在停止');
   }
+  if (input.maintenanceQueued) return single('queued', 'CDS 自更新 · 排队中');
   // 分支已判出错就是终态：服务可能还残留 building（排构建槽时失败，外层只改了分支状态），
   // 不能再按服务状态推出一个构建阶段、挂着计时器把失败操作藏起来（Codex P2，PR #1646）。
   if (input.status === 'error') return null;

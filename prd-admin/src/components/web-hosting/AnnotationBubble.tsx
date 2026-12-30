@@ -208,7 +208,7 @@ export function AnnotationBubble({ annotations, hidden = false, onRewrite }: { a
   } as CSSProperties}>
     <span className="annotation-selection-quote">已选「{candidate.anchor.text}」</span>
     <button type="button" className="annotation-selection-cancel" onClick={annotations.dismissSelection}>取消</button>
-    {annotations.discussionActions?.canReply && <button type="button" className="annotation-selection-confirm" aria-label="批注所选文字"
+    {!candidate.editText && annotations.discussionActions?.canReply && <button type="button" className="annotation-selection-confirm" aria-label="批注所选文字"
       onMouseDown={event => event.preventDefault()} onClick={annotations.acceptSelection}>批注</button>}
     {onRewrite && <button type="button" className="annotation-rewrite" onMouseDown={event => event.preventDefault()}
       onClick={onRewrite}>AI 改写</button>}
