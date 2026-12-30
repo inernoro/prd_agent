@@ -40,7 +40,7 @@ import { computeCdsInstanceId } from './services/orphan-container-reaper.js';
 import { setReplicaMemberDeathListener } from './services/infra-lifecycle-watcher.js';
 import { createManagedProjectsRouter } from './routes/managed-projects.js';
 import { createCdsEventsRouter, subscribeOwnerCdsEvents, type CdsEventOptions } from './routes/cds-events.js';
-import { createOperatorConsoleRouter, isOperatorSubmission } from './routes/operator-console.js';
+import { createOperatorConsoleRouter, isOperatorSubmission, isProjectMongoApprovalRoute } from './routes/operator-console.js';
 import { createBridgeRouter } from './routes/bridge.js';
 import { createProjectsRouter, assertProjectAccess, isBranchGroupsSaveRequest } from './routes/projects.js';
 import { createRegistryCredentialsRouter } from './routes/registry-credentials.js';
@@ -2240,6 +2240,9 @@ export function projectKeyAllowsRequest(
     if (!isGlobalDraftMcp && [req.query.project, req.query.projectId].some(target => target !== undefined
       && (typeof target !== 'string' || !matchesTargetOrJointBoard(target)))) return false;
     if (!projectPath) {
+      // The submission body is parsed only after authentication. The operator router
+      // binds the proposal and receipts to this credential, project and MongoDB.
+      if (!member && (hasProjectAccess || legacy) && isProjectMongoApprovalRoute(req.method, req.path)) return true;
       if (isGlobalDraftMcp) {
         return Boolean(key.designAccess) || Boolean(key.planningAccess) || hasProjectAccess || legacy;
       }
