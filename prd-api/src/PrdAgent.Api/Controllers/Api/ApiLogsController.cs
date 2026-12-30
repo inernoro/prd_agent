@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using MongoDB.Driver;
+using PrdAgent.Api.Services;
 using PrdAgent.Core.Attributes;
 using PrdAgent.Core.Models;
 using PrdAgent.Infrastructure.Database;
@@ -69,10 +70,9 @@ public class ApiLogsController : ControllerBase
         var raw = (s ?? string.Empty).Trim();
         if (string.IsNullOrEmpty(raw)) return string.Empty;
         if (raw.Length <= maxChars) return raw;
-        return raw[..maxChars] + "…";
+        var end = char.IsHighSurrogate(raw[maxChars - 1]) ? maxChars - 1 : maxChars;
+        return raw[..end] + "…";
     }
-
-    private static readonly TimeSpan QueryTimeLimit = TimeSpan.FromSeconds(5);
 
     private async Task<IActionResult> WithQueryBudget(Func<CancellationToken, Task<IActionResult>> query)
     {
@@ -90,25 +90,14 @@ public class ApiLogsController : ControllerBase
     [HttpGet("meta")]
     public Task<IActionResult> Meta() => WithQueryBudget(async ct =>
     {
-        var clientTypes = (await _db.ApiRequestLogs
-                .Distinct(x => x.ClientType, Builders<ApiRequestLog>.Filter.Empty, new DistinctOptions { MaxTime = QueryTimeLimit })
-                .ToListAsync(ct))
-            .Where(x => !string.IsNullOrWhiteSpace(x))
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .OrderBy(x => x, StringComparer.OrdinalIgnoreCase)
-            .ToArray();
+        var meta = await ApiLogQueries.MetadataAsync(_db.ApiRequestLogs, ct);
+        string[] Values(string field) => !meta.TryGetValue(field, out var values) ? [] : values.AsBsonArray
+            .Where(x => x.IsString && !string.IsNullOrWhiteSpace(x.AsString)).Select(x => x.AsString.Trim())
+            .Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(x => x, StringComparer.OrdinalIgnoreCase).ToArray();
 
+        var clientTypes = Values("ClientType");
         var methods = new[] { "GET", "POST", "PUT", "PATCH", "DELETE" };
-
-        // 获取近期活跃的 userIds（最多 200 个），并解析用户名
-        var rawUserIds = (await _db.ApiRequestLogs
-                .Distinct(x => x.UserId, Builders<ApiRequestLog>.Filter.Empty, new DistinctOptions { MaxTime = QueryTimeLimit })
-                .ToListAsync(ct))
-            .Where(x => !string.IsNullOrWhiteSpace(x))
-            .Select(x => x!.Trim())
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .Take(200)
-            .ToArray();
+        var rawUserIds = Values("UserId");
 
         var dbUsers = await _db.Users.Find(u => rawUserIds.Contains(u.UserId))
             .Project(u => new MetaUser { UserId = u.UserId, Username = u.Username })
@@ -129,37 +118,15 @@ public class ApiLogsController : ControllerBase
             .ToList();
 
         // 获取 appNames 并映射中文显示名
-        var rawAppNames = (await _db.ApiRequestLogs
-                .Distinct(x => x.AppName, Builders<ApiRequestLog>.Filter.Empty, new DistinctOptions { MaxTime = QueryTimeLimit })
-                .ToListAsync(ct))
-            .Where(x => !string.IsNullOrWhiteSpace(x))
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .OrderBy(x => x, StringComparer.OrdinalIgnoreCase)
-            .ToArray();
-
+        var rawAppNames = Values("AppName");
         var appNames = rawAppNames.Select(name => new
         {
             value = name,
-            displayName = AppDisplayNames.TryGetValue(name!, out var display) ? display : name
+            displayName = AppDisplayNames.TryGetValue(name, out var display) ? display : name
         }).OrderBy(x => x.displayName, StringComparer.OrdinalIgnoreCase).ToArray();
 
-        // 获取 directions（入站/出站）
-        var directions = (await _db.ApiRequestLogs
-                .Distinct(x => x.Direction, Builders<ApiRequestLog>.Filter.Empty, new DistinctOptions { MaxTime = QueryTimeLimit })
-                .ToListAsync(ct))
-            .Where(x => !string.IsNullOrWhiteSpace(x))
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .OrderBy(x => x, StringComparer.OrdinalIgnoreCase)
-            .ToArray();
-
-        // 获取 statuses（请求状态）
-        var statuses = (await _db.ApiRequestLogs
-                .Distinct(x => x.Status, Builders<ApiRequestLog>.Filter.Empty, new DistinctOptions { MaxTime = QueryTimeLimit })
-                .ToListAsync(ct))
-            .Where(x => !string.IsNullOrWhiteSpace(x))
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .OrderBy(x => x, StringComparer.OrdinalIgnoreCase)
-            .ToArray();
+        var directions = Values("Direction");
+        var statuses = Values("Status");
 
         return Ok(ApiResponse<object>.Ok(new { clientTypes, methods, users, appNames, directions, statuses }));
     });
@@ -202,6 +169,10 @@ public class ApiLogsController : ControllerBase
         page = Math.Max(1, page);
         pageSize = Math.Clamp(pageSize, 10, 200);
 
+        // 系统日志只看进行中时，下方历史区显式请求空页。
+        if (status == "__none__")
+            return Ok(ApiResponse<object>.Ok(new { items = Array.Empty<object>(), total = 0L, page, pageSize }));
+
         var filter = Builders<ApiRequestLog>.Filter.Empty;
         if (from.HasValue) filter &= Builders<ApiRequestLog>.Filter.Gte(x => x.StartedAt, from.Value);
         if (to.HasValue) filter &= Builders<ApiRequestLog>.Filter.Lte(x => x.StartedAt, to.Value);
@@ -220,54 +191,17 @@ public class ApiLogsController : ControllerBase
         if (excludeNoise) filter &= Builders<ApiRequestLog>.Filter.Nin(x => x.Path, NoisePaths);
         if (excludeRunning) filter &= Builders<ApiRequestLog>.Filter.Ne(x => x.Status, "running");
 
-        var total = await _db.ApiRequestLogs.CountDocumentsAsync(filter, new CountOptions { MaxTime = QueryTimeLimit }, ct);
-        var rawItems = await _db.ApiRequestLogs.Find(filter, new FindOptions { MaxTime = QueryTimeLimit })
-            .SortByDescending(x => x.StartedAt)
-            .Skip((page - 1) * pageSize)
-            .Limit(pageSize)
-            .Project(x => new
-            {
-                x.Id,
-                x.RequestId,
-                x.StartedAt,
-                x.EndedAt,
-                x.DurationMs,
-                x.UserId,
-                x.GroupId,
-                x.SessionId,
-                x.Method,
-                x.Path,
-                x.Query,
-                x.AbsoluteUrl,
-                x.StatusCode,
-                x.RequestContentType,
-                x.ResponseContentType,
-                x.ApiSummary,
-                x.ErrorCode,
-                x.ClientType,
-                x.ClientId,
-                x.AppId,
-                x.AppName,
-                x.ClientIp,
-                x.UserAgent,
-                x.IsEventStream,
-                x.RequestBody,
-                x.Curl,
-                x.RequestBodyTruncated,
-                x.Direction,
-                x.Status
-                // 注意：不投影 ResponseBody，避免列表刷新时循环增长
-            })
-            .ToListAsync(ct);
+        var (rawItems, total) = await ApiLogQueries.PageAsync(
+            _db.ApiRequestLogs, filter, status == "running", page, pageSize, ct);
 
         // 批量解析用户名（避免 N+1 查询）
+        if (rawItems.Count == 0)
+            return Ok(ApiResponse<object>.Ok(new { items = Array.Empty<object>(), total, page, pageSize }));
         var listUserIds = rawItems.Select(x => x.UserId).Where(x => !string.IsNullOrWhiteSpace(x)).Distinct().ToArray();
         var listUsers = await _db.Users.Find(u => listUserIds.Contains(u.UserId))
             .Project(u => new { u.UserId, u.Username })
             .ToListAsync(ct);
         var userNameMap = listUsers.ToDictionary(u => u.UserId, u => u.Username, StringComparer.OrdinalIgnoreCase);
-
-        var uaRe = new Regex(@"\s+", RegexOptions.Compiled);
 
         var items = rawItems.Select(x => new
         {
@@ -294,10 +228,10 @@ public class ApiLogsController : ControllerBase
             x.AppId,
             x.AppName,
             x.ClientIp,
-            userAgentPreview = Truncate(uaRe.Replace(x.UserAgent ?? string.Empty, " ").Trim(), 180),
+            userAgentPreview = Truncate(Regex.Replace(x.UserAgent ?? string.Empty, @"\s+", " ").Trim(), 180),
             x.IsEventStream,
             requestBodyPreview = Truncate(x.RequestBody, 800),
-            curlPreview = Truncate(x.Curl, 800),
+            curlPreview = Truncate(ApiLogReplay.Curl(x), 800),
             x.RequestBodyTruncated,
             x.Direction,
             x.Status
@@ -369,7 +303,7 @@ public class ApiLogsController : ControllerBase
             log.AppName,
             log.RequestBody,
             log.RequestBodyTruncated,
-            log.Curl,
+            curl = ApiLogReplay.Curl(log),
             log.IsEventStream,
             log.Direction,
             log.Status,
