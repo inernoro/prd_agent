@@ -34,6 +34,8 @@
 
 `connect`、`setup-check` 和 `design intake` 中的 `actor` 给出当前工作区角色。`design-agent` 负责设计，`impl-agent` 负责实现，`person` 是成员，`agent` 的具体分工待核对。`scope` 是本次检查的范围，`credential.designAccess` 和 `permissions` 表示可用能力。两方都可发布时也按实际角色工作。
 
+涉及登记实施、切换实施目标或绑定实现画面，先按[项目接入](project-lifecycle.md#项目接入)一次核实 `permissions.implementation`。需要内置取证时同时核对页面路径。读取、反馈、发稿和实施管理分别判断，角色名称与历史回执均不能替代当次检查。
+
 用 `design control <稿件编号>` 或 MCP `cds_design_read` 的 `{"view":"control","id":"<稿件编号>"}` 只读核对 `continuation.actor`、`holder`、`action`、`next`。旧实例缺少角色或回执不一致时优先重读原稿。保留原授权和现有指派，勿按项目写权限或智能体名称猜测角色。正式接收仍按下文「从稿件链接接续」办理。
 
 1. 在当前工作区运行 `cdscli --workspace-credential setup-check --host <CDS 地址> --project <项目 ID> --design-access publish`。设计发布用 `publish`，实施反馈用 `feedback`，读取资料用 `read`。自检通过即复用授权。当前工作区缺少所需权限时，保持原主机、项目和角色，运行 `cdscli --workspace-credential connect --host <CDS 地址> --project <项目 ID> --design-access publish --agent <智能体名称>`。系统管理员到「项目」页右下角的「授权申请」核对项目和角色后批准。等待中断时，在同一工作区重跑原接入命令继续领取，保存后再次自检。已有可用普通项目绑定且缺设计权限时，从同一仓库的独立工作区接入设计。

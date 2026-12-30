@@ -45,6 +45,9 @@ export function reader(link, cwd = process.cwd(), remember = false) {
 
 export function readFailure(receipt) {
   const trace = /^[a-f0-9]{8}$/i.test(receipt?.trace) ? receipt.trace : '未返回';
+  if (receipt?.readFailure === 'access_denied' && receipt.httpStatus === 403 && receipt.reason === 'design_project_credential_required') {
+    return '当前已连接 CDS，缺少项目设计访问。先复用同项目授权。已受托登记实施时先核实实施能力，避免重复申请读稿和反馈。请求 ' + trace;
+  }
   const reason = new Map([
     ['empty_response', '连续收到空白 HTTP 400，未收到 CDS 回执。稍后用原授权重试。'],
     ['access_denied', 'CDS 拒绝读取，请核对当前项目和工作区权限。'],

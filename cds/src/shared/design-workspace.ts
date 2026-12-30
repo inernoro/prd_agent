@@ -260,8 +260,11 @@ export function designDatasetRequired(version: DesignVersion): boolean {
   return Boolean(version.demoData) || version.acceptance.some(rule => rule.id === 'A-71' && rule.expected?.includes('demoData.sha256'));
 }
 
+// 接入时声明的内置取证入口要和实际离线回放使用同一条路径。
+export const DESIGN_CAPTURE_PATH = '/design';
+
 export function designDemoImplementationPath(screen: DesignScreen): string | undefined {
-  return screen.route.startsWith('#/design?') ? screen.route.slice(1) : undefined;
+  return screen.route.startsWith(`#${DESIGN_CAPTURE_PATH}?`) ? screen.route.slice(1) : undefined;
 }
 
 export function isDesignRecordDelivery(params: URLSearchParams, hash = ''): boolean {

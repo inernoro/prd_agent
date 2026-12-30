@@ -132,7 +132,7 @@ describe('Agent public bootstrap through the real auth gate', () => {
     expect(instructions).not.toMatch(/git push|推送[^。]*稿件/);
   });
 
-  it('已有项目的实施技能先验证设计只读权限，仅缺权限时申请同范围授权', async () => {
+  it('按实施委托区分登记能力、读稿与取证入口，单独读稿仍沿用原有只读授权', async () => {
     const query = 'target=existing&project=proj-a&skills=cds-build';
     const response = await fetch(`${origin}/api/agent/setup.md?${query}`);
     expect(response.status).toBe(200);
@@ -142,6 +142,9 @@ describe('Agent public bootstrap through the real auth gate', () => {
     expect(guide).toContain(`${origin}/api/skills/cds-pack/download`);
     expect(guide).not.toContain('/api/bootstrap/cds-only');
     expect(guide).toContain('已有该项目的设计只读权限时直接复用');
+    expect(guide).toContain('--design-access implementation');
+    expect(guide).toContain('涉及实施登记或反馈时跳过下方只读申请');
+    expect(guide).not.toMatch(/connect --host .*--design-access implementation/);
     expect(guide).toContain('仅在自检明确报告当前没有可复用凭据或缺少设计只读权限时');
     expect(guide).toContain('批准设计只读');
     expect(guide).toContain('等待中断时，运行同一条命令继续领取原申请');
@@ -162,7 +165,8 @@ describe('Agent public bootstrap through the real auth gate', () => {
     expect(metadata.status).toBe(200);
     const receipt = await metadata.json();
     expect(receipt).toMatchObject({ target: { kind: 'existing', projectId: 'proj-a' }, designAccess: 'read',
-      minCliVersion: '0.26.30', cliVersion: shippedCliVersion, skills: ['cds-build'] });
+      minCliVersion: '0.26.30', cliVersion: shippedCliVersion, skills: ['cds-build'],
+      designCapture: { paths: ['/design'] } });
     expect([...receipt.installedSkills].sort()).toEqual([...distributedSkills].sort());
     expect(receipt).not.toHaveProperty('authorizationKey');
   });
@@ -217,6 +221,11 @@ describe('Agent public bootstrap through the real auth gate', () => {
     expect(instructions).toMatch(/setup-check[^\n]*--skills cds-build --design-access feedback/);
     expect(instructions).toMatch(/connect[^\n]*--design-access feedback/);
     expect(instructions).toContain('批准实施反馈');
+    expect(instructions).toMatch(/setup-check[^\n]*--design-access implementation/);
+    expect(instructions).toContain('permissions.implementation');
+    const lifecycle = execFileSync('tar', ['-xzOf', '-', 'skills/cds/reference/project-lifecycle.md'], { input: archive, encoding: 'utf8' });
+    expect(lifecycle).toContain('capture.routeSupported');
+    expect(lifecycle).toContain('不要把菜单里的所有功能都申请一遍');
     expect(instructions).toContain('design_scope_required');
     expect(instructions).toContain('凭据已吊销时停止申请');
     expect(instructions).toContain('验收写权限');

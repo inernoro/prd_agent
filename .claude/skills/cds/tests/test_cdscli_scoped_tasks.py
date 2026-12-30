@@ -129,6 +129,18 @@ def test_only_a_valid_initial_identity_may_request_scoped_access(cli, monkeypatc
     assert not cli(*READ)["ok"]
 
 
+def test_unauthorized_design_read_only_explains_the_missing_project_scope(cli, monkeypatch):
+    def api(method, path, **kwargs):
+        assert (method, path) == ("GET", "/api/projects/p/design/intake")
+        return 403, {"error": "design_project_credential_required", "message": "internal-only"}, {}
+
+    monkeypatch.setattr(cdscli, "_request", api)
+    result = cli("design", "intake", "--project", "p")
+    assert result["readFailure"] == "access_denied"
+    assert result["reason"] == "design_project_credential_required"
+    assert "--design-access implementation" in result["error"]
+
+
 @pytest.mark.parametrize("case", ["ordinary-denial", "assign", "no-version", "project-key"])
 def test_feedback_never_reinterprets_unrelated_failures_or_requests_more_than_a_plain_reply(cli, monkeypatch, case):
     def api(method, path, body, **kwargs):

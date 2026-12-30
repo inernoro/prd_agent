@@ -61,7 +61,7 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any, NoReturn, Optional
 
-VERSION = "0.27.52"  # ← bundled cli 变更时 bump；服务端自动读这一行
+VERSION = "0.27.53"  # ← bundled cli 变更时 bump；服务端自动读这一行
 
 CDS_SKILLS = ("cds", "cds-design", "cds-build", "cds-project-scan", "cds-deploy-pipeline", "cds-release", "preview-url")
 
@@ -908,7 +908,34 @@ def _design_intake_matches(body: Any, project_id: str) -> bool:
 
 
 def _design_scope_available(body: dict[str, Any], scope: str) -> bool:
-    return scope == "read" or body["permissions"].get("write" if scope == "publish" else "feedback") is True
+    field = {"publish": "write", "feedback": "feedback", "implementation": "implementation"}.get(scope)
+    return scope == "read" or (field is not None and body["permissions"].get(field) is True)
+
+
+_CAPTURE_PATH = r"/[A-Za-z0-9_-]+(?:/[A-Za-z0-9_-]+)*"
+
+
+def _capture_path_check(manifest: dict[str, Any], path: str) -> dict[str, Any]:
+    """只比对站点声明的入口。权限、演示数据、构建和取证结果独立核实。"""
+    declared = manifest.get("designCapture")
+    paths = declared.get("paths") if isinstance(declared, dict) else None
+    if not isinstance(paths, list) or not all(isinstance(p, str) and re.fullmatch(_CAPTURE_PATH, p) for p in paths):
+        return {"routeSupported": None, "nextStep": "站点未明确声明取证入口。核对该版本的取证能力，不申请权限。"}
+    if path not in paths:
+        return {"routeSupported": False, "nextStep": "内置取证不支持此页面。保留预览验证结果，不能用提权解决或记作正式取证。"}
+    return {"routeSupported": True, "nextStep": "入口匹配。继续核实画面绑定、演示数据和构建，再读取实际取证结果。"}
+
+
+def _implementation_project_collaboration(project: str) -> bool | None:
+    """只有同一项目明确开放协作，才建议核对项目接入。保留原设计请求的诊断编号。"""
+    status, detail, _ = _design_read("/api/projects/" + urllib.parse.quote(project, safe=""), 10)
+    if status != 200 or not isinstance(detail, dict):
+        return None
+    target = detail.get("project", detail)
+    if not isinstance(target, dict) or target.get("id") != project:
+        return None
+    enabled = target.get("agentKeyCollaboration")
+    return enabled if isinstance(enabled, bool) else None
 
 
 def _design_role_receipt(intake: dict[str, Any]) -> tuple[dict[str, Any], str]:
@@ -974,13 +1001,14 @@ def cmd_setup_check(args: argparse.Namespace) -> None:
     """接入验收：只读实测，不因配置存在就声称连接成功，绝不打印响应原文。"""
     checks: list[dict[str, Any]] = []
     credential: dict[str, str] = {}
+    evidence: dict[str, Any] = {}
     request_id = None
 
     def fail(stage: str, reason: str, action: str) -> None:
         diagnostics = {"credential": credential} if credential else {}
         if request_id:
             diagnostics["requestId"] = request_id
-        _fail_setup_check(checks, stage, reason, action, **diagnostics)
+        _fail_setup_check(checks, stage, reason, action, **diagnostics, **evidence)
 
     def request(path: str) -> tuple[int, Any, dict[str, str]]:
         nonlocal request_id
@@ -997,6 +1025,9 @@ def cmd_setup_check(args: argparse.Namespace) -> None:
         return response
 
     design_access = getattr(args, "design_access", None)
+    capture_route = getattr(args, "capture_route", None)
+    if capture_route is not None and (not design_access or not re.fullmatch(_CAPTURE_PATH, capture_route)):
+        fail("protocol", "invalid_capture_route", "核对内置取证时需指定设计自检范围和纯页面路径，去掉域名、查询参数和片段。")
     if design_access and not getattr(args, "project", None):
         fail("project", "invalid_project", "设计接入需要已有项目的 ID。")
     summary = _credential_summary(getattr(args, "instance", None), workspace=getattr(args, "workspace_binding", None))
@@ -1079,7 +1110,7 @@ def cmd_setup_check(args: argparse.Namespace) -> None:
     checks.append(skill_check)
 
     print("接入自检：核对服务端协议与版本。", file=sys.stderr)
-    implementation = design_access in ("read", "feedback") and "cds-build" in selected
+    implementation = design_access == "implementation" or (design_access in ("read", "feedback") and "cds-build" in selected)
     setup_path = _design_setup_path(project, implementation=implementation) if design_access else "/api/agent/setup.json"
     status, manifest, _ = request(setup_path)
     incompatible_status = implementation and _implementation_bundle_incompatible(status, manifest)
@@ -1104,6 +1135,9 @@ def cmd_setup_check(args: argparse.Namespace) -> None:
     if _version_compare(VERSION, remote_version) < 0 or _version_compare(VERSION, minimum_version) < 0:
         fail("version", "stale_cli", "当前 CLI 版本落后。" + install_bundle)
     checks.append({"stage": "version", "passed": True, "local": VERSION, "remote": remote_version})
+    if capture_route:
+        evidence["capture"] = _capture_path_check(manifest, capture_route)
+        print(evidence["capture"]["nextStep"], file=sys.stderr)
 
     print("接入自检：验证凭据与目标的真实只读访问。", file=sys.stderr)
     status, identity, _ = request("/api/credentials/self-check")
@@ -1157,10 +1191,23 @@ def cmd_setup_check(args: argparse.Namespace) -> None:
         path += "/design/intake"
     status, body, _ = request(path)
     if design_access and status == 403 and isinstance(body, dict) and body.get("error") == "design_project_credential_required":
-        fail("access", "design_project_credential_required",
-             "CDS 收到的是实例凭据。请核对服务端回显的凭据类型。若工作区已经绑定项目凭据，检查代理是否替换了它，复用原授权即可。")
+        action = "当前身份有效，缺少项目设计访问。先复用同站同项目的工作区授权，核对代理是否替换了凭据。"
+        if design_access == "implementation" and credential.get("kind") in ("static", "global", "user"):
+            collaboration = _implementation_project_collaboration(project)
+            evidence["projectCollaboration"] = collaboration
+            if collaboration is True:
+                action += "项目已开放协作。确需该项目持续读写时按委托一次申请并复检实施登记能力，不逐次申请读稿和反馈。"
+            elif collaboration is False:
+                action += "项目未开放协作，由有权成员接续登记，不申请更宽权限。"
+            else:
+                action += "尚未核实项目协作设置，先核实原项目，不扩大权限。"
+        fail("access", "design_project_credential_required", action)
     if design_access and status in (401, 403, 404):
-        fail("access", "design_scope_required", "当前凭据无法访问所需设计范围。按接入说明核对工作区绑定或继续原授权申请。")
+        evidence["httpStatus"] = status
+        action = {401: "当前身份未通过设计入口验证。", 403: "设计入口拒绝了当前访问。",
+                  404: "没有找到可读取的设计入口。"}[status]
+        fail("access", "implementation_unverified" if design_access == "implementation" else "design_scope_required",
+             action + "请核实原项目、身份和站点能力，不据此申请扩大权限。")
     if status != 200 or not isinstance(body, dict):
         fail("access", "access_denied" if status in (401, 403) else "target_unavailable",
              "目标只读访问未通过，请确认目标存在且当前凭据具有权限。")
@@ -1168,9 +1215,13 @@ def cmd_setup_check(args: argparse.Namespace) -> None:
         if not _design_intake_matches(body, project):
             fail("access", "target_mismatch", "设计接入清单的项目或协议不匹配。")
         permissions = body["permissions"]
+        evidence["permissions"] = {key: permissions.get(key) is True for key in ("feedback", "write", "implementation")}
         credential["designAccess"] = "publish" if permissions.get("write") is True else (
             "feedback" if permissions.get("feedback") is True else "read")
         if not _design_scope_available(body, design_access):
+            if design_access == "implementation":
+                fail("access", "implementation_required",
+                     "当前可读稿，未确认实施登记权限。继续已授权步骤，复用项目协作身份或由有权成员接续。不要重复申请读稿、反馈或发布。")
             fail("access", "design_scope_required", "当前设计权限不足，按接入说明复用匹配的工作区授权或继续原申请。")
     elif project:
         resolved = body.get("project", body)
@@ -1180,7 +1231,7 @@ def cmd_setup_check(args: argparse.Namespace) -> None:
     actor, guidance = _design_role_receipt(body) if design_access else ({}, "")
     ok({"connected": True, "host": expected_host, "projectId": project or None,
         "scope": f"design-{design_access}" if design_access else "project" if project else "system-read", "checks": checks,
-        **({"credential": credential, **actor} if design_access else {})},
+        **({"credential": credential, **actor, **evidence} if design_access else {})},
        note="接入自检通过。" + guidance + "设计稿是否发布以实际提交回执为准。" if design_access
        else "接入自检通过；只证明当前目标的只读访问，业务执行仍需独立验收。")
 
@@ -5764,6 +5815,10 @@ def cmd_design_workspace(args: argparse.Namespace) -> None:
             if method == "GET":
                 reason = "access_denied" if status in (401, 403) else "missing" if status == 404 else "unavailable"
                 retry = {"readFailure": reason, "httpStatus": status}
+                if status == 403 and error == "design_project_credential_required":
+                    retry["reason"] = error
+                    message = ("已连接 CDS，当前身份缺少项目设计访问。先复用同项目授权。"
+                               "需要登记实施时用 setup-check --design-access implementation 核实，不要求用户转发密钥。")
             die(message, code=2 if 400 <= status < 500 else 3, extra=retry)
         if not isinstance(result, dict) or (not artifact_receipt and result.get("projectId") != project):
             die("CDS 返回的设计记录不属于当前项目")
@@ -6454,7 +6509,7 @@ def cmd_design_workspace(args: argparse.Namespace) -> None:
 
     if action in ("coverage", "regress", "known-create"):
         if workspace.get("permissions", {}).get("visual") is not True:
-            die("当前凭据没有验收回填权限，请使用项目写入凭据或以有权项目成员登录")
+            die("缺少本项目验收回填权限。先复用已获准的项目协作身份，无法回填时保留证据，由有权成员接续。")
         required, optional = {
             "coverage": ({"dimension", "ruleIds"}, {"risk", "reason"}),
             "regress": ({"issueId", "status", "evidence"}, set()),
@@ -6478,7 +6533,7 @@ def cmd_design_workspace(args: argparse.Namespace) -> None:
 
     if action in ("flow", "smoke"):
         if workspace.get("permissions", {}).get("visual") is not True:
-            die("当前凭据没有验收回填权限，请使用项目写入凭据或以有权项目成员登录")
+            die("缺少本项目验收回填权限。先复用已获准的项目协作身份，无法回填时保留证据，由有权成员接续。")
         record = read_input(args.file)
         if not isinstance(record, dict) or not isinstance(record.get("id"), str) or not record["id"].strip():
             die("请提供带验收编号 id 的 JSON 记录")
@@ -16116,7 +16171,8 @@ def _build_parser() -> argparse.ArgumentParser:
     setup_target.add_argument("--project", help="目标项目 ID（新建后使用服务端返回的 ID）")
     setup_target.add_argument("--system", action="store_true", help="系统只读任务，不代入项目")
     setup_check.add_argument("--skills", default="cds", help="当前任务需要加载的技能，逗号分隔")
-    setup_check.add_argument("--design-access", choices=("read", "feedback", "publish"), help="核实当前项目的设计权限")
+    setup_check.add_argument("--design-access", choices=("read", "feedback", "publish", "implementation"), help="核实当前项目的设计权限，implementation 只检查实施登记能力")
+    setup_check.add_argument("--capture-route", help="另行核对内置取证入口，仅传路径，如 /release-center，不发起取证")
     setup_check.set_defaults(func=cmd_setup_check)
 
     auth = sub.add_parser("auth", help="认证").add_subparsers(dest="sub", required=True)

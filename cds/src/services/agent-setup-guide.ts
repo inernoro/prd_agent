@@ -24,7 +24,7 @@ export function buildAgentSetupGuide(origin: string, selection: AgentSetupSelect
   const designArg = designAccess ? ` --design-access ${designAccess}` : '';
   const approval = designPublish ? '批准设计发布' : designRead ? '批准设计只读' : '批准';
   const requestCondition = designRead
-    ? '仅在自检明确报告当前没有可复用凭据或缺少设计只读权限时'
+    ? '仅限明确委托接入且只需读稿的任务。仅在自检明确报告当前没有可复用凭据或缺少设计只读权限时'
     : '仅在自检明确报告缺少或失效的目标权限时';
   const host = quote(origin);
   const project = target.kind === 'existing' ? quote(target.projectId) : '<创建后返回的 projectId>';
@@ -54,6 +54,9 @@ export function buildAgentSetupGuide(origin: string, selection: AgentSetupSelect
     '接入阶段只阅读本说明。安装后按任务读取所需的 SKILL.md 和 API reference。',
     '',
     '## 2. 先自检，再决定是否申请授权',
+    ...(target.kind === 'existing' ? [
+      '先按完整委托核对已有项目授权。只申请缺少的范围，等待中断时继续原申请。不要求用户生成或转发密钥。项目接入不含 CDS 自更新、跨项目或生产发布。',
+    ] : []),
     ...(designAccess ? [
       'CLI 0.26.31 起使用以下工作区命令。当前可下载版本见同一接入链接的 JSON 中 cliVersion。低于 0.26.31 的兼容 CLI 可暂时省略 --workspace-credential。遇到环境凭据冲突时先更新完整技能包，再复用该工作区授权。',
       '已有设计授权仅来自进程环境时，可省略 --workspace-credential 自检。通过后在同一环境继续使用该凭据。',
@@ -63,7 +66,11 @@ export function buildAgentSetupGuide(origin: string, selection: AgentSetupSelect
       : designRead
         ? '只读自检核对凭据、主机、技能版本，并实际读取目标项目的设计接入清单。已有该项目的设计只读权限时直接复用。'
         : '只读自检会核对凭据来源与主机、技能版本，并实际请求凭据自检和目标项目；成功时直接复用权限，不要求重新登录或批准。',
-    target.kind === 'new' ? '当前尚无项目 ID，先运行 auth inspect --strict 并核对仓库 remote 与已有绑定；已有匹配项目就复用返回的真实 projectId 自检。没有匹配项目时才按下面的 connect 创建；创建后再用返回的项目 ID 执行以下自检，不执行占位参数。' : '先执行以下自检。',
+    ...(designRead ? [
+      '先按任务选一次自检。只需读稿用下方命令。需要持续反馈时直接检查反馈。要登记实施版本或绑定画面，CLI 0.27.53 起把下方自检末尾的参数换成 --design-access implementation，旧版直接核对设计接入清单中的 permissions.implementation。需要程序取证时另核对入口是否支持。',
+      '涉及实施登记或反馈时跳过下方只读申请，按 cds/reference/project-lifecycle.md 核对项目协作范围。不能靠重复申请读稿解决登记或取证问题。仅收到稿件链接时不提交任何申请。',
+    ] : []),
+    target.kind === 'new' ? '当前尚无项目 ID，先运行 auth inspect --strict 并核对仓库 remote 与已有绑定；已有匹配项目就复用返回的真实 projectId 自检。没有匹配项目时才按下面的 connect 创建；创建后再用返回的项目 ID 执行以下自检，不执行占位参数。' : designRead ? '读稿自检示例。' : '先执行以下自检。',
     '```sh', check, '```',
     target.kind === 'system'
       ? '当前是系统任务，没有项目 ID；不得拿项目列表第一项代替。CLI 只复用已有系统凭据；浏览器登录不能替代 CLI 凭据。没有系统 CLI 权限时由人类在已登录的 CDS 页面处理，不反复要求登录、不执行项目 connect、不自行签发或扩大权限。系统写操作仍按页面审批执行。'
@@ -78,7 +85,7 @@ export function buildAgentSetupGuide(origin: string, selection: AgentSetupSelect
     '',
     '## 3. 自检通过后才执行任务',
     ...(designAccess ? [
-      '在同一工作区读取稿件、执行已获准的同稿发布或回填反馈时，每条 CLI 命令都使用 --workspace-credential，复用自检通过的项目凭据。MCP 确认绑定同一凭据后可复用，无法确认时使用已自检的 CLI 工作区模式。',
+      '在同一工作区读取稿件、执行已获准的同稿发布或回填反馈时，复用自检通过的凭据来源。使用工作区项目凭据时，每条 CLI 命令都使用 --workspace-credential。仅通过进程环境自检时沿用该环境。MCP 确认绑定同一凭据后可复用。',
     ] : []),
     `自检通过后读取本次任务说明：${taskUrl.toString()}。新项目先把链接中的 target 改为 existing 并补上创建后返回的 project 参数，禁止使用占位项目。`,
     `本次只加载这些技能的 SKILL.md：${skills.join('、')}。需要具体接口时再读该技能引用的单份 reference；任务变化时才加载其他技能。`,

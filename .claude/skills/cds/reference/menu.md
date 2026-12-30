@@ -274,6 +274,18 @@
 
 完成标准：异常请求已定位；关联事件和服务状态一致；复现或排除步骤可重复。
 
+## 感知
+
+| 你可以说 | 任务 | 先读 | 命令 | 风险 |
+| --- | --- | --- | --- | --- |
+| `/cds 看部署信号`、`/cds 这次部署为什么这样判定` | 感知与持续优化 | `reference/project-lifecycle.md`「感知与持续优化」 | — | 见文档 |
+
+## 持续优化
+
+| 你可以说 | 任务 | 先读 | 命令 | 风险 |
+| --- | --- | --- | --- | --- |
+| `/cds 哪些接口变慢了`、`/cds 改完有没有变快` | 感知与持续优化 | `reference/project-lifecycle.md`「感知与持续优化」 | — | 见文档 |
+
 ## 代码审查报告
 
 | 你可以说 | 任务 | 先读 | 命令 | 风险 |
@@ -346,7 +358,8 @@
 
 | 你可以说 | 任务 | 先读 | 命令 | 风险 |
 | --- | --- | --- | --- | --- |
-| `/cds 给智能体授权`、`/cds 提权到另一个项目` | Agent 授权与提权 | 本技能 | `cdscli task`、`cdscli connect`、`cdscli operator`、`cdscli project`、`cdscli env`、`cdscli key` | 含删除、覆盖或回滚，执行前要明确授权 |
+| `/cds 给智能体授权`、`/cds 提权到另一个项目` | Agent 授权与提权 | `reference/project-lifecycle.md` | `cdscli task`、`cdscli connect`、`cdscli operator`、`cdscli project`、`cdscli env`、`cdscli key` | 含删除、覆盖或回滚，执行前要明确授权 |
+| `/cds 接手这个项目`、`/cds 为什么登记不了实施版本` | 项目接入 | `reference/project-lifecycle.md`「项目接入」 | — | 见文档 |
 
 ### Agent 授权与提权
 

@@ -32,6 +32,12 @@
    { "say": ["CDS 健康吗"], "mission": "system-health" },
    { "say": ["看慢请求和错误"], "mission": "system-observability" }
   ] },
+  { "menu": "感知", "say": "感知", "intents": [
+   { "say": ["看部署信号", "这次部署为什么这样判定"], "doc": { "file": "reference/project-lifecycle.md", "section": "感知与持续优化" } }
+  ] },
+  { "menu": "持续优化", "say": "优化", "intents": [
+   { "say": ["哪些接口变慢了", "改完有没有变快"], "doc": { "file": "reference/project-lifecycle.md", "section": "感知与持续优化" } }
+  ] },
   { "menu": "代码审查报告", "say": "审查", "intents": [
    { "say": ["审查这次改动", "上传审查报告"], "mission": "code-review" }
   ] },
@@ -48,7 +54,8 @@
    { "say": ["帮我实现 DSN-xxx", "按交接清单实现"], "doc": { "file": "reference/design-loop.md", "section": "六、实现方：按交接清单实现" } }
   ] },
   { "menu": "接入 Agent", "say": "授权", "intents": [
-   { "say": ["给智能体授权", "提权到另一个项目"], "mission": "agent-access" }
+   { "say": ["给智能体授权", "提权到另一个项目"], "mission": "agent-access", "read": "reference/project-lifecycle.md" },
+   { "say": ["接手这个项目", "为什么登记不了实施版本"], "doc": { "file": "reference/project-lifecycle.md", "section": "项目接入" } }
   ] },
   { "menu": "提交缺陷", "say": "缺陷", "intents": [
    { "say": ["提交一个 CDS 缺陷"], "doc": { "file": "SKILL.md", "section": "反馈缺口给上游 CDS 团队" } }

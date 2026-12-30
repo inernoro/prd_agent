@@ -6,7 +6,7 @@ import { designPixelDifference } from '../shared/design-pixels.js';
 import { runDesignHandoffSteps } from './design-handoff-browser.js';
 import type { DesignHandoffCase, DesignHandoffCaseResult } from '../shared/design-handoff.js';
 import previewContract from '../shared/design-preview-contract.json' with { type: 'json' };
-import { designSmokeFailures, designViewports, isDesignRecordDelivery, type DesignRule, type DesignScreen,
+import { DESIGN_CAPTURE_PATH, designSmokeFailures, designViewports, isDesignRecordDelivery, type DesignRule, type DesignScreen,
   type DesignSmokeEnvironment, type DesignSmokeFailure, type DesignTheme } from '../shared/design-workspace.js';
 import { designBrowserPath, designPrototypePageTimeoutMs, launchDesignBrowser, readPrototypeScreen } from './design-framework-browser.js';
 import { designDigest, localDesignPath } from './design-package.js';
@@ -487,7 +487,7 @@ export function createDesignAcceptanceBrowser(webDist: string, executablePath?: 
     const target = new URL(demoPath, renderOrigin);
     const project = target.searchParams.get('project') ?? '';
     const bound = new URL(screen.impl, renderOrigin);
-    if (target.pathname !== '/design' || bound.pathname !== target.pathname || bound.origin !== renderOrigin
+    if (target.pathname !== DESIGN_CAPTURE_PATH || bound.pathname !== target.pathname || bound.origin !== renderOrigin
       || project === projectId || !/^[a-z0-9-]{1,100}$/.test(project)) {
       return rejectPlanning(422, 'design_capture_invalid_scene', '设计方需提供不同于实际项目的演示场景，且与实现绑定使用同一入口。');
     }
