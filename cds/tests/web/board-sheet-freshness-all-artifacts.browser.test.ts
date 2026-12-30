@@ -662,8 +662,34 @@ describe('独立草稿顶栏减法、稿纸新旧与 Agent 改动感知，以及
       expect(await page.getByTestId('all-artifacts-linked-list').textContent()).toContain('DSN-9662CF0F');
       expect(await page.getByTestId('all-artifacts-linked-list').textContent()).toContain('外部审阅只读链接');
 
-      // Filter by All + search -> jump straight to sheet-3's frame!
+      // Filter by All -> verify real scaled HTML thumbnails mount in 「全部稿件」, then launch cross-sheet Present (1/7)!
       await page.getByTestId('all-artifacts-tab-all').click();
+      await page.locator('[data-testid="board-all-artifacts-view"] iframe.db-live-thumb-iframe').first().waitFor();
+      expect(
+        await page.locator('[data-testid="board-all-artifacts-view"] iframe.db-live-thumb-iframe').count(),
+      ).toBeGreaterThan(0);
+
+      // Click topbar 「演示」 while in 「全部稿件」 -> must launch cross-sheet continuous Present (1 / 7, NOT 1 / 2!)
+      await page.getByTestId('board-open-present-btn').click();
+      await page.getByTestId('present-frame-counter').waitFor();
+      expect(await page.getByTestId('present-frame-counter').textContent()).toContain('1 / 7');
+      expect(await page.getByTestId('present-scope-all').getAttribute('aria-pressed')).toBe('true');
+      // Bottom filmstrip mounts real miniature HTML iframes (no blank white squares)
+      await page.locator('[data-testid="present-filmstrip"] iframe.db-live-thumb-iframe').first().waitFor();
+      expect(
+        await page.locator('[data-testid="present-filmstrip"] iframe.db-live-thumb-iframe').count(),
+      ).toBeGreaterThan(0);
+      // Advance across sheet boundary: sheet-1 (2 frames) -> 3rd frame crosses into sheet-2 cleanly!
+      await page.getByTestId('present-next-btn').click();
+      expect(await page.getByTestId('present-frame-counter').textContent()).toContain('2 / 7');
+      await page.getByTestId('present-next-btn').click();
+      expect(await page.getByTestId('present-frame-counter').textContent()).toContain('3 / 7');
+      expect(await page.getByTestId('present-sheet-switcher').inputValue()).toBe(sheet2.sheet.id);
+      // Exit Present -> returns directly back to 「全部稿件」 instead of losing overview context!
+      await page.getByTestId('present-exit-btn').click();
+      await page.getByTestId('board-all-artifacts-view').waitFor();
+
+      // Search -> jump straight to sheet-3's frame!
       await page.getByTestId('all-artifacts-search').fill('移动端首屏');
       expect(await page.locator('[data-testid^="all-artifacts-card-"]').count()).toBe(1);
       await page.getByTestId(`all-artifacts-card-${sheet3.sheet.id}-01-mob`).click();

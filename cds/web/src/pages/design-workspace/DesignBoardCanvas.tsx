@@ -32,6 +32,7 @@ import {
   Upload,
 } from 'lucide-react';
 import {
+  Fragment,
   memo,
   useCallback,
   useEffect,
@@ -52,6 +53,7 @@ import {
   type LinkedDesignBriefItem,
   type LinkedRequirementBriefItem,
 } from './BoardAllArtifactsView';
+import { BoardFrameThumb } from './BoardFrameThumb';
 import {
   collectUnseenSheetFrameCodes,
   detectBackgroundSheetUpdates,
@@ -691,6 +693,10 @@ export function DesignBoardCanvas({
   initialFrameCode,
   initialNoteId,
   initialMinimapOpen = false,
+  initialAllArtifactsOpen = false,
+  onOverviewOpenChange,
+  initialPresentScope = 'sheet',
+  presentReturnToOverview = false,
   presentMode,
   fullscreenMode = true,
   embedMode = false,
@@ -731,6 +737,10 @@ export function DesignBoardCanvas({
   initialFrameCode?: string;
   initialNoteId?: string;
   initialMinimapOpen?: boolean;
+  initialAllArtifactsOpen?: boolean;
+  onOverviewOpenChange?: (open: boolean) => void;
+  initialPresentScope?: 'all' | 'sheet';
+  presentReturnToOverview?: boolean;
   presentMode: boolean;
   fullscreenMode?: boolean;
   embedMode?: boolean;
@@ -742,7 +752,12 @@ export function DesignBoardCanvas({
   panel: BoardPanelKind;
   onSelectBoard: (boardId: string) => void;
   onOpenPanel: (next: BoardPanelKind) => void;
-  onTogglePresent: (present: boolean, frameCode?: string, sheetId?: string) => void;
+  onTogglePresent: (
+    present: boolean,
+    frameCode?: string,
+    sheetId?: string,
+    opts?: { scope?: 'all' | 'sheet'; fromOverview?: boolean },
+  ) => void;
   onToggleFullscreen?: (fullscreen: boolean) => void;
   onBackToLibrary?: () => void;
   onOpenDesign: (designId: string) => void;
@@ -813,7 +828,24 @@ export function DesignBoardCanvas({
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [sheetPopoverOpen, setSheetPopoverOpen] = useState(false);
   const [sheetPopoverSort, setSheetPopoverSort] = useState<'recent' | 'order'>('recent');
-  const [allArtifactsOpen, setAllArtifactsOpen] = useState(false);
+  const [allArtifactsOpen, setAllArtifactsOpenState] = useState(() => Boolean(initialAllArtifactsOpen));
+  const allArtifactsOpenRef = useRef(allArtifactsOpen);
+  allArtifactsOpenRef.current = allArtifactsOpen;
+  const setAllArtifactsOpen = useCallback(
+    (next: boolean | ((prev: boolean) => boolean)) => {
+      const prev = allArtifactsOpenRef.current;
+      const resolved = typeof next === 'function' ? next(prev) : next;
+      allArtifactsOpenRef.current = resolved;
+      setAllArtifactsOpenState(resolved);
+      if (resolved !== prev) onOverviewOpenChange?.(resolved);
+    },
+    [onOverviewOpenChange],
+  );
+  useEffect(() => {
+    const next = Boolean(initialAllArtifactsOpen);
+    allArtifactsOpenRef.current = next;
+    setAllArtifactsOpenState(next);
+  }, [initialAllArtifactsOpen]);
   const [inlineTitleEditing, setInlineTitleEditing] = useState(false);
   const [inlineTitleDraft, setInlineTitleDraft] = useState(rawActiveBoard.title);
   const inlineTitleComposingRef = useRef(false);
@@ -849,11 +881,17 @@ export function DesignBoardCanvas({
     sheets: ensureBoardSheets(rawActiveBoard),
   });
 
+  const boardSessionKeyRef = useRef(`${projectId}:${rawActiveBoard.id}:${actorId}`);
+
   useEffect(() => {
+    const nextSessionKey = `${projectId}:${rawActiveBoard.id}:${actorId}`;
+    if (boardSessionKeyRef.current === nextSessionKey) return;
+    boardSessionKeyRef.current = nextSessionKey;
     setInlineTitleDraft(rawActiveBoard.title);
     setInlineTitleEditing(false);
     setSheetPopoverOpen(false);
-    setAllArtifactsOpen(false);
+    allArtifactsOpenRef.current = Boolean(initialAllArtifactsOpen);
+    setAllArtifactsOpenState(Boolean(initialAllArtifactsOpen));
     setAgentUpdateToast(null);
     setPulsingFrameCodes([]);
     setSheetSeenState(
@@ -933,6 +971,11 @@ export function DesignBoardCanvas({
   const lastInvZRef = useRef<number>(-1);
   const [presentFit, setPresentFit] = useState<'fit' | 'actual'>('fit');
   const [presentZoom, setPresentZoom] = useState<number>(1);
+  const [presentScope, setPresentScope] = useState<'all' | 'sheet'>(() => initialPresentScope);
+  useEffect(() => {
+    setPresentScope(initialPresentScope);
+  }, [initialPresentScope, presentMode, activeBoard.id]);
+  const [reviewingSheetId, setReviewingSheetId] = useState<string | null>(null);
   const presentTheaterRef = useRef<HTMLElement | null>(null);
   const lastPointerRef = useRef<{ x: number; y: number } | null>(null);
   const [presentStageSize, setPresentStageSize] = useState<{ w: number; h: number }>({ w: 1280, h: 720 });
@@ -1192,10 +1235,138 @@ export function DesignBoardCanvas({
     [activeBoard.frames, activeBoard.winnerFrameId, selectedFrameId],
   );
 
-  const reviewingFrame = useMemo(
-    () => (reviewingFrameId ? activeBoard.frames.find(f => f.id === reviewingFrameId) ?? null : null),
-    [activeBoard.frames, reviewingFrameId],
+  // 跨纸张演示播放列表（支持「全部 N 屏」连续跨全部稿纸连播与「本纸 M 屏」切换）
+  const presentSheets = useMemo(() => {
+    const sheets = ensureBoardSheets(activeBoard);
+    const activeId = displayedSheetId ?? sheets[0]?.id;
+    return sheets.map(sheet =>
+      sheet.id === activeId
+        ? { ...sheet, frames: activeBoard.frames, winnerFrameId: activeBoard.winnerFrameId }
+        : sheet,
+    );
+  }, [activeBoard, displayedSheetId]);
+
+  const totalPresentAllFrames = useMemo(
+    () => presentSheets.reduce((sum, sheet) => sum + sheet.frames.length, 0),
+    [presentSheets],
   );
+
+  const effectivePresentScope: 'all' | 'sheet' =
+    presentScope === 'all' && presentSheets.length > 1 ? 'all' : 'sheet';
+
+  const presentPlaylist = useMemo(() => {
+    const out: Array<{
+      key: string;
+      sheet: DesignBoardSheet;
+      sheetIndex: number;
+      frame: DesignBoardFrame;
+      frameIndexInSheet: number;
+      isFirstInSheet: boolean;
+    }> = [];
+    if (effectivePresentScope === 'all') {
+      presentSheets.forEach((sheet, sheetIndex) => {
+        sheet.frames.forEach((frame, frameIndexInSheet) => {
+          out.push({
+            key: `${sheet.id}::${frame.id}`,
+            sheet,
+            sheetIndex,
+            frame,
+            frameIndexInSheet,
+            isFirstInSheet: frameIndexInSheet === 0,
+          });
+        });
+      });
+    } else {
+      const idx = Math.max(
+        0,
+        presentSheets.findIndex(s => s.id === displayedSheetId),
+      );
+      const currentSheet = presentSheets[idx];
+      if (currentSheet) {
+        currentSheet.frames.forEach((frame, frameIndexInSheet) => {
+          out.push({
+            key: `${currentSheet.id}::${frame.id}`,
+            sheet: currentSheet,
+            sheetIndex: idx,
+            frame,
+            frameIndexInSheet,
+            isFirstInSheet: frameIndexInSheet === 0,
+          });
+        });
+      }
+    }
+    return out;
+  }, [effectivePresentScope, presentSheets, displayedSheetId]);
+
+  const resolveInitialPresentKey = useCallback((): string => {
+    if (!presentPlaylist.length) return '';
+    const targetSheetId = displayedSheetId ?? presentSheets[0]?.id;
+    if (initialFrameCode) {
+      const exactInSheet = presentPlaylist.find(
+        item =>
+          item.sheet.id === targetSheetId &&
+          (item.frame.code.toLowerCase() === initialFrameCode.toLowerCase() ||
+            item.frame.id === initialFrameCode),
+      );
+      if (exactInSheet) return exactInSheet.key;
+      const anySheetMatch = presentPlaylist.find(
+        item =>
+          item.frame.code.toLowerCase() === initialFrameCode.toLowerCase() ||
+          item.frame.id === initialFrameCode,
+      );
+      if (anySheetMatch) return anySheetMatch.key;
+    }
+    if (selectedFrame) {
+      const selectedMatch = presentPlaylist.find(
+        item => item.sheet.id === targetSheetId && item.frame.id === selectedFrame.id,
+      );
+      if (selectedMatch) return selectedMatch.key;
+    }
+    return presentPlaylist[0]?.key ?? '';
+  }, [presentPlaylist, displayedSheetId, presentSheets, initialFrameCode, selectedFrame]);
+
+  const [activePresentKey, setActivePresentKey] = useState<string>(() => resolveInitialPresentKey());
+  useEffect(() => {
+    if (!presentMode) return;
+    setActivePresentKey(prev => {
+      if (prev && presentPlaylist.some(item => item.key === prev)) return prev;
+      return resolveInitialPresentKey();
+    });
+  }, [presentMode, presentPlaylist, resolveInitialPresentKey]);
+
+  useEffect(() => {
+    if (!presentMode) return;
+    setActivePresentKey(resolveInitialPresentKey());
+  }, [presentMode, activeBoard.id, displayedSheetId, initialFrameCode]);
+
+  const activePresentItem = useMemo(
+    () =>
+      presentPlaylist.find(item => item.key === activePresentKey) ??
+      presentPlaylist[0] ??
+      null,
+    [presentPlaylist, activePresentKey],
+  );
+
+  const reviewingFrameEntry = useMemo(() => {
+    if (!reviewingFrameId) return null;
+    if (reviewingSheetId) {
+      const s = presentSheets.find(sheet => sheet.id === reviewingSheetId);
+      const f = s?.frames.find(frame => frame.id === reviewingFrameId);
+      if (s && f) return { sheet: s, frame: f };
+    }
+    const local = activeBoard.frames.find(f => f.id === reviewingFrameId);
+    if (local) {
+      const s = presentSheets.find(sheet => sheet.id === displayedSheetId) ?? presentSheets[0];
+      return { sheet: s, frame: local };
+    }
+    for (const s of presentSheets) {
+      const f = s.frames.find(frame => frame.id === reviewingFrameId);
+      if (f) return { sheet: s, frame: f };
+    }
+    return null;
+  }, [activeBoard.frames, displayedSheetId, presentSheets, reviewingFrameId, reviewingSheetId]);
+
+  const reviewingFrame = reviewingFrameEntry?.frame ?? null;
 
   const worldBounds = useMemo(() => {
     let minX = Infinity;
@@ -1603,7 +1774,7 @@ export function DesignBoardCanvas({
     const el = presentSpotlightRef.current;
     if (!el) return undefined;
     const tab = activePresentTabRef.current;
-    const strip = tab?.parentElement;
+    const strip = tab?.closest<HTMLElement>('.db-present-reel-track') ?? tab?.parentElement;
     const measure = () => {
       // 只滚动底部放映滚轮小地图，将当前放映帧平滑居中于放映窗口，绝不卷动整个舞台
       if (tab && strip) {
@@ -1630,15 +1801,15 @@ export function DesignBoardCanvas({
     ro.observe(el);
     if (strip) ro.observe(strip);
     return () => ro.disconnect();
-  }, [presentMode, selectedFrame?.id, activeBoard.frames]);
+  }, [presentMode, activePresentItem?.key, presentPlaylist.length]);
 
   // Reset Present mode pinch multiplier whenever changing frame, fit mode, or exiting Present mode.
   useEffect(() => {
     setPresentZoom(1);
-  }, [presentMode, selectedFrame?.id, presentFit]);
+  }, [presentMode, activePresentItem?.key, presentFit]);
 
   // Present mode Apple Mac trackpad two-finger pinch-to-zoom (Ctrl+Wheel & Safari GestureEvent; per .claude/rules/gesture-unification.md).
-  const hasPresentSelectedFrame = Boolean(selectedFrame);
+  const hasPresentSelectedFrame = Boolean(activePresentItem);
   useEffect(() => {
     if (!presentMode) return undefined;
     const theater = presentTheaterRef.current;
@@ -2845,16 +3016,33 @@ export function DesignBoardCanvas({
       if (modalVisible) return;
 
       if (presentMode) {
-        const idx = activeBoard.frames.findIndex(f => f.id === selectedFrame?.id);
+        if (!presentPlaylist.length) {
+          if (event.key === 'Escape') {
+            onTogglePresent(false, undefined, undefined, { fromOverview: presentReturnToOverview });
+          }
+          return;
+        }
+        const idx = Math.max(0, presentPlaylist.findIndex(item => item.key === activePresentItem?.key));
         if (event.key === 'ArrowRight') {
-          const next = activeBoard.frames[(idx + 1) % activeBoard.frames.length];
-          if (next) setSelectedFrameId(next.id);
+          const next = presentPlaylist[(idx + 1) % presentPlaylist.length];
+          if (next) {
+            setActivePresentKey(next.key);
+            if (next.sheet.id === displayedSheetId) setSelectedFrameId(next.frame.id);
+          }
         } else if (event.key === 'ArrowLeft') {
           const prev =
-            activeBoard.frames[(idx - 1 + activeBoard.frames.length) % activeBoard.frames.length];
-          if (prev) setSelectedFrameId(prev.id);
+            presentPlaylist[(idx - 1 + presentPlaylist.length) % presentPlaylist.length];
+          if (prev) {
+            setActivePresentKey(prev.key);
+            if (prev.sheet.id === displayedSheetId) setSelectedFrameId(prev.frame.id);
+          }
         } else if (event.key === 'Escape') {
-          onTogglePresent(false);
+          onTogglePresent(
+            false,
+            activePresentItem?.frame.code,
+            activePresentItem?.sheet.id,
+            { fromOverview: presentReturnToOverview },
+          );
         }
         return;
       }
@@ -2951,7 +3139,17 @@ export function DesignBoardCanvas({
         );
       } else if (event.altKey && event.code === 'KeyP') {
         event.preventDefault();
-        onTogglePresent(true, selectedFrame?.code);
+        if (allArtifactsOpen) {
+          const firstSheet = presentSheets.find(s => s.frames.length > 0);
+          if (firstSheet && firstSheet.frames[0]) {
+            onTogglePresent(true, firstSheet.frames[0].code, firstSheet.id, {
+              scope: presentSheets.length > 1 ? 'all' : 'sheet',
+              fromOverview: true,
+            });
+            return;
+          }
+        }
+        onTogglePresent(true, selectedFrame?.code, displayedSheetId);
       }
     };
 
@@ -2967,6 +3165,12 @@ export function DesignBoardCanvas({
     };
   }, [
     presentMode,
+    presentPlaylist,
+    activePresentItem,
+    presentSheets,
+    presentReturnToOverview,
+    displayedSheetId,
+    allArtifactsOpen,
     toolMode,
     spaceHeld,
     interactiveFrameId,
@@ -4023,12 +4227,17 @@ export function DesignBoardCanvas({
 
   const allowPromoteToDesign = canPromoteDesign ?? canWrite;
 
+  const reviewingTargetSheetId = reviewingFrameEntry?.sheet?.id ?? displayedSheetId;
+  const reviewingIsWinner =
+    Boolean(reviewingFrame && reviewingFrameEntry?.sheet?.winnerFrameId === reviewingFrame.id);
+
   const frameReviewDialogNode = reviewingFrame ? (
     <Dialog
       open
       onOpenChange={open => {
         if (!open) {
           setReviewingFrameId(null);
+          setReviewingSheetId(null);
           if (panel === 'review') onOpenPanel('');
         }
       }}
@@ -4049,7 +4258,12 @@ export function DesignBoardCanvas({
               <button
                 type="button"
                 className="ep-button"
-                onClick={() => void executeFrameDecision(reviewingFrame, { action: 'vote' })}
+                onClick={() =>
+                  void executeFrameDecision(reviewingFrame, {
+                    action: 'vote',
+                    sheetId: reviewingTargetSheetId,
+                  })
+                }
               >
                 <ThumbsUp size={14} />
                 赞同此方案 ({reviewingFrame.votes?.length ?? 0})
@@ -4061,14 +4275,13 @@ export function DesignBoardCanvas({
                   onClick={() =>
                     void executeFrameDecision(reviewingFrame, {
                       action: 'select-winner',
-                      winner: activeBoard.winnerFrameId !== reviewingFrame.id,
+                      winner: !reviewingIsWinner,
+                      sheetId: reviewingTargetSheetId,
                     })
                   }
                 >
                   <Award size={14} />
-                  {activeBoard.winnerFrameId === reviewingFrame.id
-                    ? '已设为拍板胜出方案'
-                    : '设为拍板胜出方案'}
+                  {reviewingIsWinner ? '已设为拍板胜出方案' : '设为拍板胜出方案'}
                 </button>
               )}
             </div>
@@ -4078,8 +4291,16 @@ export function DesignBoardCanvas({
                 data-testid="dialog-promote-requirement-btn"
                 className="ep-button ep-button--primary"
                 onClick={async () => {
-                  if (!await executeFrameDecision(reviewingFrame, { action: 'promote-requirement' })) return;
+                  if (
+                    !(await executeFrameDecision(reviewingFrame, {
+                      action: 'promote-requirement',
+                      sheetId: reviewingTargetSheetId,
+                    }))
+                  ) {
+                    return;
+                  }
                   setReviewingFrameId(null);
+                  setReviewingSheetId(null);
                   if (panel === 'review') onOpenPanel('');
                 }}
               >
@@ -4128,6 +4349,7 @@ export function DesignBoardCanvas({
                   void executeFrameDecision(reviewingFrame, {
                     action: 'comment',
                     comment: commentDraft.trim(),
+                    sheetId: reviewingTargetSheetId,
                   });
                   setCommentDraft('');
                 }
@@ -4142,6 +4364,7 @@ export function DesignBoardCanvas({
                 void executeFrameDecision(reviewingFrame, {
                   action: 'comment',
                   comment: commentDraft.trim(),
+                  sheetId: reviewingTargetSheetId,
                 });
                 setCommentDraft('');
               }}
@@ -4158,20 +4381,28 @@ export function DesignBoardCanvas({
   // =========================================================================
   // FULL-VIEWPORT IMMERSIVE THEATER PRESENT MODE (CLAUDE DESIGN / FIGMA PRESENT)
   // =========================================================================
-  if (presentMode && selectedFrame) {
+  if (presentMode && activePresentItem) {
+    const currentPresentSheet = activePresentItem.sheet;
+    const currentPresentFrame = activePresentItem.frame;
     const currentIndex = Math.max(
       0,
-      activeBoard.frames.findIndex(f => f.id === selectedFrame.id),
+      presentPlaylist.findIndex(item => item.key === activePresentItem.key),
     );
-    const frameTotal = activeBoard.frames.length;
-    const prevFrame =
+    const frameTotal = presentPlaylist.length;
+    const prevItem =
       frameTotal > 1
-        ? activeBoard.frames[(currentIndex - 1 + frameTotal) % frameTotal]
+        ? presentPlaylist[(currentIndex - 1 + frameTotal) % frameTotal]
         : undefined;
-    const nextFrame =
+    const nextItem =
       frameTotal > 1
-        ? activeBoard.frames[(currentIndex + 1) % frameTotal]
+        ? presentPlaylist[(currentIndex + 1) % frameTotal]
         : undefined;
+    const jumpToPresentItem = (target: (typeof presentPlaylist)[number]) => {
+      setActivePresentKey(target.key);
+      if (target.sheet.id === displayedSheetId) {
+        setSelectedFrameId(target.frame.id);
+      }
+    };
     const availPresentW = Math.max(120, presentStageSize.w - (isMobile ? 24 : 124));
     const availPresentH = Math.max(120, presentStageSize.h - 20);
     const presentScale =
@@ -4179,25 +4410,34 @@ export function DesignBoardCanvas({
         ? Number(
             Math.min(
               1,
-              Math.max(0.08, Math.min(availPresentW / selectedFrame.width, availPresentH / selectedFrame.height)),
+              Math.max(
+                0.08,
+                Math.min(
+                  availPresentW / currentPresentFrame.width,
+                  availPresentH / currentPresentFrame.height,
+                ),
+              ),
             ).toFixed(4),
           )
         : 1;
     const effectivePresentScale = Number((presentScale * presentZoom).toFixed(4));
-    const scaledPresentW = Math.round(selectedFrame.width * effectivePresentScale);
-    const scaledPresentH = Math.round(selectedFrame.height * effectivePresentScale);
-    const cleanSelectedTitle = cleanFrameDisplayTitle(selectedFrame.code, selectedFrame.title);
-    const presentSheets = ensureBoardSheets(activeBoard);
-    const presentIsWinner = activeBoard.winnerFrameId === selectedFrame.id;
-    const presentVoteCount = selectedFrame.votes?.length ?? 0;
-    const presentVotedByMe = Boolean(selectedFrame.votes?.some(v => v.actorId === actorId));
-    const presentCommentCount = selectedFrame.comments?.length ?? 0;
+    const scaledPresentW = Math.round(currentPresentFrame.width * effectivePresentScale);
+    const scaledPresentH = Math.round(currentPresentFrame.height * effectivePresentScale);
+    const cleanSelectedTitle = cleanFrameDisplayTitle(
+      currentPresentFrame.code,
+      currentPresentFrame.title,
+    );
+    const presentIsWinner = currentPresentSheet.winnerFrameId === currentPresentFrame.id;
+    const presentVoteCount = currentPresentFrame.votes?.length ?? 0;
+    const presentVotedByMe = Boolean(currentPresentFrame.votes?.some(v => v.actorId === actorId));
+    const presentCommentCount = currentPresentFrame.comments?.length ?? 0;
 
     const theaterNode = (
       <main
         ref={presentTheaterRef}
         className="cds-main db-present-theater"
         data-board-screen="present"
+        data-present-scope={effectivePresentScope}
         aria-label="草稿逐帧演示舞台"
       >
         <RouteMotionCommit />
@@ -4208,29 +4448,77 @@ export function DesignBoardCanvas({
               <span className="db-present-id">{activeBoard.id} · </span>{activeBoard.title}
             </strong>
             {presentSheets.length > 1 && (
-              <select
-                aria-label="切换演示纸张"
-                data-testid="present-sheet-switcher"
-                className="db-present-sheet-select"
-                value={displayedSheetId ?? presentSheets[0]?.id}
-                onChange={event => {
-                  const targetSheetId = event.target.value;
-                  if (canWrite && onUpdateSheet && !isOfflineSandboxHost()) {
-                    void onUpdateSheet(targetSheetId, { activate: true });
-                  } else if (onSelectSheetUrl && !isOfflineSandboxHost()) {
-                    onSelectSheetUrl(targetSheetId);
-                  } else {
-                    const switched = activateBoardSheet(activeBoard, targetSheetId);
-                    if (switched) rawOnUpdateBoard(switched);
-                  }
-                }}
-              >
-                {presentSheets.map((sheet, idx) => (
-                  <option key={sheet.id} value={sheet.id}>
-                    {cleanBoardSheetTitle(sheet.title, idx)}（{idx + 1}/{presentSheets.length} · {sheet.frames.length} 屏）
-                  </option>
-                ))}
-              </select>
+              <>
+                <div className="db-present-scope-switch" role="group" aria-label="演示范围">
+                  <button
+                    type="button"
+                    className="db-present-scope-btn"
+                    data-testid="present-scope-all"
+                    aria-pressed={effectivePresentScope === 'all'}
+                    title={`跨全部 ${presentSheets.length} 张纸连续放映共 ${totalPresentAllFrames} 屏`}
+                    onClick={() => {
+                      const stayKey = `${currentPresentSheet.id}::${currentPresentFrame.id}`;
+                      setPresentScope('all');
+                      setActivePresentKey(stayKey);
+                    }}
+                  >
+                    {`全部 ${totalPresentAllFrames} 屏`}
+                  </button>
+                  <button
+                    type="button"
+                    className="db-present-scope-btn"
+                    data-testid="present-scope-sheet"
+                    aria-pressed={effectivePresentScope === 'sheet'}
+                    title={`仅放映当前纸张（${currentPresentSheet.frames.length} 屏）`}
+                    onClick={() => {
+                      setPresentScope('sheet');
+                      if (currentPresentSheet.id !== displayedSheetId) {
+                        if (canWrite && onUpdateSheet && !isOfflineSandboxHost()) {
+                          void onUpdateSheet(currentPresentSheet.id, { activate: true });
+                        } else if (onSelectSheetUrl && !isOfflineSandboxHost()) {
+                          onSelectSheetUrl(currentPresentSheet.id);
+                        } else {
+                          const switched = activateBoardSheet(activeBoard, currentPresentSheet.id);
+                          if (switched) rawOnUpdateBoard(switched);
+                        }
+                      }
+                      setActivePresentKey(`${currentPresentSheet.id}::${currentPresentFrame.id}`);
+                    }}
+                  >
+                    {`本纸 ${currentPresentSheet.frames.length} 屏`}
+                  </button>
+                </div>
+                <select
+                  aria-label="切换演示纸张"
+                  data-testid="present-sheet-switcher"
+                  className="db-present-sheet-select"
+                  value={currentPresentSheet.id}
+                  onChange={event => {
+                    const targetSheetId = event.target.value;
+                    if (effectivePresentScope === 'all') {
+                      const firstInTarget = presentPlaylist.find(item => item.sheet.id === targetSheetId);
+                      if (firstInTarget) {
+                        jumpToPresentItem(firstInTarget);
+                        return;
+                      }
+                    }
+                    if (canWrite && onUpdateSheet && !isOfflineSandboxHost()) {
+                      void onUpdateSheet(targetSheetId, { activate: true });
+                    } else if (onSelectSheetUrl && !isOfflineSandboxHost()) {
+                      onSelectSheetUrl(targetSheetId);
+                    } else {
+                      const switched = activateBoardSheet(activeBoard, targetSheetId);
+                      if (switched) rawOnUpdateBoard(switched);
+                    }
+                  }}
+                >
+                  {presentSheets.map((sheet, idx) => (
+                    <option key={sheet.id} value={sheet.id}>
+                      {cleanBoardSheetTitle(sheet.title, idx)}（{idx + 1}/{presentSheets.length} · {sheet.frames.length} 屏）
+                    </option>
+                  ))}
+                </select>
+              </>
             )}
             <span className="db-present-now-meta">
               <code className="db-zoom-readout" data-testid="present-frame-counter">
@@ -4254,7 +4542,12 @@ export function DesignBoardCanvas({
                   data-testid="present-vote-btn"
                   aria-label={`赞同${presentVoteCount > 0 ? ` ${presentVoteCount}` : ''}`}
                   aria-pressed={presentVotedByMe}
-                  onClick={() => void executeFrameDecision(selectedFrame, { action: 'vote' })}
+                  onClick={() =>
+                    void executeFrameDecision(currentPresentFrame, {
+                      action: 'vote',
+                      sheetId: currentPresentSheet.id,
+                    })
+                  }
                   title="为当前演示画面投赞同票"
                 >
                   <ThumbsUp size={15} />
@@ -4266,7 +4559,8 @@ export function DesignBoardCanvas({
                   data-testid="present-comment-btn"
                   aria-label={`简评${presentCommentCount > 0 ? ` ${presentCommentCount}` : ''}`}
                   onClick={() => {
-                    setReviewingFrameId(selectedFrame.id);
+                    setReviewingSheetId(currentPresentSheet.id);
+                    setReviewingFrameId(currentPresentFrame.id);
                     setCommentDraft('');
                   }}
                   title="查看或填写当前画面评审意见（不退出演示）"
@@ -4282,9 +4576,10 @@ export function DesignBoardCanvas({
                     aria-label={presentIsWinner ? '已拍板' : '拍板'}
                     aria-pressed={presentIsWinner}
                     onClick={() =>
-                      void executeFrameDecision(selectedFrame, {
+                      void executeFrameDecision(currentPresentFrame, {
                         action: 'select-winner',
                         winner: !presentIsWinner,
+                        sheetId: currentPresentSheet.id,
                       })
                     }
                     title={presentIsWinner ? '已拍板为胜出方案（再次点击取消）' : '在演示中直接拍板选定此画面'}
@@ -4309,8 +4604,9 @@ export function DesignBoardCanvas({
                       className="db-dock-btn db-dock-btn--outline"
                       data-testid="present-promote-btn"
                       onClick={() =>
-                        void executeFrameDecision(selectedFrame, {
+                        void executeFrameDecision(currentPresentFrame, {
                           action: 'promote-requirement',
+                          sheetId: currentPresentSheet.id,
                         })
                       }
                       title="以该胜出画面一键转为正式待出稿需求"
@@ -4351,10 +4647,12 @@ export function DesignBoardCanvas({
               className="db-dock-btn db-dock-btn--outline db-present-copy-btn"
               data-testid="present-copy-link-btn"
               onClick={() => {
-                const link = `${shareOrigin}/design?project=${encodeURIComponent(projectId)}&board=${encodeURIComponent(activeBoard.id)}&mode=present&frame=${encodeURIComponent(selectedFrame.code)}`;
+                const scopeSuffix = effectivePresentScope === 'all' ? '&scope=all' : '';
+                const sheetSuffix = presentSheets.length > 1 ? `&sheet=${encodeURIComponent(currentPresentSheet.id)}` : '';
+                const link = `${shareOrigin}/design?project=${encodeURIComponent(projectId)}&board=${encodeURIComponent(activeBoard.id)}&mode=present${sheetSuffix}&frame=${encodeURIComponent(currentPresentFrame.code)}${scopeSuffix}`;
                 void copyToClipboard(link);
                 announce(
-                  `已复制演示链接：/design?project=${projectId}&board=${activeBoard.id}&mode=present&frame=${selectedFrame.code}`,
+                  `已复制演示链接：/design?project=${projectId}&board=${activeBoard.id}&mode=present${sheetSuffix}&frame=${currentPresentFrame.code}${scopeSuffix}`,
                 );
               }}
             >
@@ -4364,7 +4662,14 @@ export function DesignBoardCanvas({
               type="button"
               className="db-dock-btn db-dock-btn--primary"
               data-testid="present-exit-btn"
-              onClick={() => onTogglePresent(false)}
+              onClick={() =>
+                onTogglePresent(
+                  false,
+                  currentPresentFrame.code,
+                  currentPresentSheet.id,
+                  { fromOverview: presentReturnToOverview },
+                )
+              }
             >
               退出演示<span className="db-present-shortcut">(Esc)</span>
             </button>
@@ -4379,12 +4684,12 @@ export function DesignBoardCanvas({
             aria-label="上一画面"
             disabled={frameTotal <= 1}
             title={
-              prevFrame
-                ? `上一画面：${cleanFrameDisplayTitle(prevFrame.code, prevFrame.title)}（左方向键）`
+              prevItem
+                ? `上一画面：${cleanFrameDisplayTitle(prevItem.frame.code, prevItem.frame.title)}（左方向键）`
                 : '当前仅一屏'
             }
             onClick={() => {
-              if (prevFrame) setSelectedFrameId(prevFrame.id);
+              if (prevItem) jumpToPresentItem(prevItem);
             }}
           >
             <ChevronLeft size={isMobile ? 20 : 24} />
@@ -4401,12 +4706,12 @@ export function DesignBoardCanvas({
               className="db-frame-viewport"
               data-selected="true"
               style={{
-                width: `${selectedFrame.width}px`,
-                height: `${selectedFrame.height}px`,
+                width: `${currentPresentFrame.width}px`,
+                height: `${currentPresentFrame.height}px`,
                 transform: effectivePresentScale !== 1 ? `scale(${effectivePresentScale})` : undefined,
               }}
             >
-              <MemoBoardFrameIframe frame={selectedFrame} interactive />
+              <MemoBoardFrameIframe frame={currentPresentFrame} interactive />
             </div>
           </div>
 
@@ -4417,12 +4722,12 @@ export function DesignBoardCanvas({
             aria-label="下一画面"
             disabled={frameTotal <= 1}
             title={
-              nextFrame
-                ? `下一画面：${cleanFrameDisplayTitle(nextFrame.code, nextFrame.title)}（右方向键）`
+              nextItem
+                ? `下一画面：${cleanFrameDisplayTitle(nextItem.frame.code, nextItem.frame.title)}（右方向键）`
                 : '当前仅一屏'
             }
             onClick={() => {
-              if (nextFrame) setSelectedFrameId(nextFrame.id);
+              if (nextItem) jumpToPresentItem(nextItem);
             }}
           >
             <ChevronRight size={isMobile ? 20 : 24} />
@@ -4444,57 +4749,72 @@ export function DesignBoardCanvas({
               }
             }}
           >
-            {activeBoard.frames.map((frame, idx) => {
-              const isCurrent = frame.id === selectedFrame.id;
+            {presentPlaylist.map((item, idx) => {
+              const { sheet, sheetIndex, frame, isFirstInSheet } = item;
+              const isCurrent = item.key === activePresentItem.key;
               const reelState: 'past' | 'current' | 'upcoming' =
                 idx < currentIndex ? 'past' : isCurrent ? 'current' : 'upcoming';
               const stateText =
                 reelState === 'past' ? '已放映' : reelState === 'current' ? '当前放映' : '待放映';
               const frameTitle = cleanFrameDisplayTitle(frame.code, frame.title);
               const meta = extractBoardFramePreviewMeta(frame);
+              const sheetTitle = cleanBoardSheetTitle(sheet.title, sheetIndex);
               return (
-                <button
-                  key={frame.id}
-                  ref={isCurrent ? activePresentTabRef : undefined}
-                  type="button"
-                  className="db-present-reel-card"
-                  data-testid={`present-tab-${frame.code}`}
-                  data-reel-state={reelState}
-                  aria-pressed={isCurrent}
-                  title={`${stateText}（${idx + 1}/${frameTotal}）· ${frame.code} ${frameTitle}`}
-                  onClick={() => setSelectedFrameId(frame.id)}
-                >
-                  <span
-                    className="db-present-reel-thumb"
-                    aria-hidden="true"
-                    style={{
-                      background: meta.bg,
-                      borderColor: meta.dark ? 'rgba(255,255,255,0.18)' : 'rgba(28,25,23,0.14)',
-                    }}
+                <Fragment key={item.key}>
+                  {effectivePresentScope === 'all' && isFirstInSheet && (
+                    <span
+                      className="db-present-reel-sheet-sep"
+                      title={`稿纸 ${sheetIndex + 1}：${sheetTitle}`}
+                    >
+                      {sheetTitle}
+                    </span>
+                  )}
+                  <button
+                    ref={isCurrent ? activePresentTabRef : undefined}
+                    type="button"
+                    className="db-present-reel-card"
+                    data-testid={`present-tab-${frame.code}`}
+                    data-sheet-id={sheet.id}
+                    data-reel-state={reelState}
+                    aria-pressed={isCurrent}
+                    title={`${stateText}（${idx + 1}/${frameTotal}）· ${sheetTitle} · ${frame.code} ${frameTitle}`}
+                    onClick={() => jumpToPresentItem(item)}
                   >
-                    <i className="db-present-reel-thumb-bar" style={{ background: meta.accent }} />
-                    <span className="db-present-reel-thumb-card" style={{ background: meta.surface }} />
-                  </span>
-                  <span className="db-present-reel-copy">
-                    <span className="db-present-reel-meta">
-                      <code>{String(idx + 1).padStart(2, '0')}</code>
-                      <span>{stateText}</span>
-                      {activeBoard.winnerFrameId === frame.id && (
-                        <span className="db-present-reel-winner">已拍板</span>
-                      )}
-                      {((frame.votes?.length ?? 0) > 0 || (frame.comments?.length ?? 0) > 0) && (
-                        <span className="db-present-reel-counts">
-                          {(frame.votes?.length ?? 0) > 0 ? `赞${frame.votes!.length}` : ''}
-                          {(frame.votes?.length ?? 0) > 0 && (frame.comments?.length ?? 0) > 0 ? '·' : ''}
-                          {(frame.comments?.length ?? 0) > 0 ? `评${frame.comments!.length}` : ''}
-                        </span>
-                      )}
+                    <span
+                      className="db-present-reel-thumb"
+                      aria-hidden="true"
+                      style={{
+                        borderColor: meta.dark ? 'rgba(255,255,255,0.18)' : 'rgba(28,25,23,0.14)',
+                      }}
+                    >
+                      <BoardFrameThumb
+                        frame={frame}
+                        meta={meta}
+                        variant="reel"
+                        fallbackTitle={frameTitle}
+                      />
                     </span>
-                    <span className="db-present-reel-title">
-                      {frameTitle}
+                    <span className="db-present-reel-copy">
+                      <span className="db-present-reel-meta">
+                        <code>{String(idx + 1).padStart(2, '0')}</code>
+                        <span>{stateText}</span>
+                        {sheet.winnerFrameId === frame.id && (
+                          <span className="db-present-reel-winner">已拍板</span>
+                        )}
+                        {((frame.votes?.length ?? 0) > 0 || (frame.comments?.length ?? 0) > 0) && (
+                          <span className="db-present-reel-counts">
+                            {(frame.votes?.length ?? 0) > 0 ? `赞${frame.votes!.length}` : ''}
+                            {(frame.votes?.length ?? 0) > 0 && (frame.comments?.length ?? 0) > 0 ? '·' : ''}
+                            {(frame.comments?.length ?? 0) > 0 ? `评${frame.comments!.length}` : ''}
+                          </span>
+                        )}
+                      </span>
+                      <span className="db-present-reel-title">
+                        {frameTitle}
+                      </span>
                     </span>
-                  </span>
-                </button>
+                  </button>
+                </Fragment>
               );
             })}
           </div>
@@ -4836,7 +5156,17 @@ export function DesignBoardCanvas({
     return true;
   };
 
-  const handlePresentFromOverview = async (sheetId: string, frameCode: string) => {
+  const handlePresentFromOverview = async (
+    sheetId: string,
+    frameCode: string,
+    scope: 'all' | 'sheet' = boardSheets.length > 1 ? 'all' : 'sheet',
+  ) => {
+    setSheetPopoverOpen(false);
+    if (scope === 'all' && boardSheets.length > 1) {
+      // 跨全部稿纸连播演示：无需先切写单纸状态，直接带 scope=all & fromOverview=true 进入全本演示，Esc 返回「全部稿件」
+      onTogglePresent(true, frameCode, sheetId, { scope: 'all', fromOverview: true });
+      return;
+    }
     if (sheetId !== activeSheet?.id) {
       const usesReadOnlyUrlSwitch =
         !(canWrite && onUpdateSheet && !isOfflineSandboxHost()) &&
@@ -4854,17 +5184,28 @@ export function DesignBoardCanvas({
             setAgentUpdateToast(null);
           }
         }
-        setSheetPopoverOpen(false);
-        setAllArtifactsOpen(false);
-        onTogglePresent(true, frameCode, sheetId);
+        onTogglePresent(true, frameCode, sheetId, { scope: 'sheet', fromOverview: true });
         return;
       }
       const switched = await handleActivateSheet(sheetId);
       if (!switched) return;
-    } else {
-      setAllArtifactsOpen(false);
     }
-    onTogglePresent(true, frameCode);
+    onTogglePresent(true, frameCode, sheetId, { scope: 'sheet', fromOverview: true });
+  };
+
+  const handleEnterPresentFromTopbar = () => {
+    if (allArtifactsOpen) {
+      const firstSheet = boardSheets.find(s => s.frames.length > 0);
+      if (firstSheet && firstSheet.frames[0]) {
+        void handlePresentFromOverview(
+          firstSheet.id,
+          firstSheet.frames[0].code,
+          boardSheets.length > 1 ? 'all' : 'sheet',
+        );
+        return;
+      }
+    }
+    onTogglePresent(true, selectedFrame?.code, displayedSheetId);
   };
 
   const handleCreateSheet = async (fromSheetId?: string, explicitTitle?: string) => {
@@ -5633,7 +5974,7 @@ export function DesignBoardCanvas({
                 type="button"
                 className="db-dock-btn db-dock-btn--outline db-mobile-fill-ctrl"
                 data-testid="board-open-present-btn"
-                onClick={() => onTogglePresent(true, selectedFrame?.code)}
+                onClick={handleEnterPresentFromTopbar}
               >
                 <Play size={15} />
                 <span>演示</span>
@@ -5949,8 +6290,12 @@ export function DesignBoardCanvas({
               type="button"
               className="db-dock-btn db-dock-btn--outline"
               data-testid="board-open-present-btn"
-              title="全屏逐帧交互演示 (Alt+P)"
-              onClick={() => onTogglePresent(true, selectedFrame?.code)}
+              title={
+                allArtifactsOpen && boardSheets.length > 1
+                  ? `跨全部 ${boardSheets.length} 张纸连续演示 ${totalBoardFrameCount} 屏 (Alt+P)`
+                  : '全屏逐帧交互演示 (Alt+P)'
+              }
+              onClick={handleEnterPresentFromTopbar}
             >
               <Play size={17} />
               <span>演示</span>
@@ -5983,7 +6328,9 @@ export function DesignBoardCanvas({
           onOpenSheet={(sheetId, focusCode) =>
             void handleActivateSheet(sheetId, focusCode ? { focusFrameCode: focusCode } : undefined)
           }
-          onPresentFrame={(sheetId, frameCode) => void handlePresentFromOverview(sheetId, frameCode)}
+          onPresentFrame={(sheetId, frameCode, scope) =>
+            void handlePresentFromOverview(sheetId, frameCode, scope)
+          }
           onOpenDesign={onOpenDesign}
           onOpenBrief={onOpenBrief}
           onOpenSharePanel={() => onOpenPanel('share')}

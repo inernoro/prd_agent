@@ -19,6 +19,7 @@ import {
   type DesignBoardNote,
   type DesignBoardSheet,
 } from '../../../../src/shared/design-board';
+import { BoardFrameThumb } from './BoardFrameThumb';
 import { isBoardFrameFresh, type SheetFreshnessMeta } from './boardSheetFreshness';
 
 export interface LinkedDesignBriefItem {
@@ -70,7 +71,7 @@ export function BoardAllArtifactsView({
   linkedDesigns?: LinkedDesignBriefItem[];
   linkedRequirement?: LinkedRequirementBriefItem;
   onOpenSheet: (sheetId: string, focusFrameCode?: string) => void;
-  onPresentFrame: (sheetId: string, frameCode: string) => void;
+  onPresentFrame: (sheetId: string, frameCode: string, scope?: 'all' | 'sheet') => void;
   onOpenDesign: (designId: string) => void;
   onOpenBrief?: (designKey: string) => void;
   onOpenSharePanel: () => void;
@@ -223,6 +224,14 @@ export function BoardAllArtifactsView({
 
   const firstVisibleFrame = filteredSections[0]?.frames[0];
   const firstVisibleSheetId = filteredSections[0]?.sheet.id ?? activeSheetId;
+  const deckFirstSheet = sheets.find(s => s.frames.length > 0);
+  const deckStartSheetId =
+    !normalizedQuery && activeTab === 'all' && deckFirstSheet ? deckFirstSheet.id : firstVisibleSheetId;
+  const deckStartFrame =
+    !normalizedQuery && activeTab === 'all' && deckFirstSheet
+      ? deckFirstSheet.frames[0]
+      : firstVisibleFrame;
+  const filteredFrameTotal = filteredSections.reduce((sum, sec) => sum + sec.frames.length, 0);
 
   return (
     <div
@@ -337,15 +346,16 @@ export function BoardAllArtifactsView({
               </div>
             )}
 
-            {firstVisibleFrame && (
+            {deckStartFrame && (
               <button
                 type="button"
                 className="db-dock-btn db-dock-btn--outline db-mobile-fill-ctrl"
                 data-testid="all-artifacts-present-btn"
-                onClick={() => onPresentFrame(firstVisibleSheetId, firstVisibleFrame.code)}
+                title={sheets.length > 1 ? `跨全部 ${sheets.length} 张纸连续演示 ${filteredFrameTotal} 屏` : '全屏逐帧演示'}
+                onClick={() => onPresentFrame(deckStartSheetId, deckStartFrame.code, sheets.length > 1 ? 'all' : 'sheet')}
               >
                 <Play size={14} />
-                <span>演示首屏</span>
+                <span>{sheets.length > 1 ? `演示全部 (${filteredFrameTotal} 屏)` : '演示首屏'}</span>
               </button>
             )}
           </div>
@@ -623,38 +633,13 @@ export function BoardAllArtifactsView({
                               className="db-all-frame-thumb"
                               data-dark={meta.dark ? 'true' : undefined}
                               data-portrait={isPortrait ? 'true' : undefined}
-                              style={{ background: meta.bg }}
                             >
-                              <div
-                                className="db-all-mini-chrome"
-                                style={{ background: meta.surface }}
-                              >
-                                <span
-                                  className="db-all-mini-dot"
-                                  style={{ background: meta.accent }}
-                                />
-                                <span
-                                  className="db-all-mini-line"
-                                  style={{ background: meta.ink, opacity: 0.24, width: '48%' }}
-                                />
-                              </div>
-                              <div className="db-all-mini-body">
-                                <div
-                                  className="db-all-mini-card"
-                                  style={{ background: meta.surface }}
-                                >
-                                  <span
-                                    className="db-all-mini-heading"
-                                    style={{ color: meta.ink }}
-                                  >
-                                    {meta.headings?.[0] || label}
-                                  </span>
-                                  <span
-                                    className="db-all-mini-bar"
-                                    style={{ background: meta.accent, opacity: 0.78 }}
-                                  />
-                                </div>
-                              </div>
+                              <BoardFrameThumb
+                                frame={frame}
+                                meta={meta}
+                                variant="card"
+                                fallbackTitle={label}
+                              />
 
                               <div className="db-all-frame-badges">
                                 {freshBadge && (
@@ -672,10 +657,10 @@ export function BoardAllArtifactsView({
                                 type="button"
                                 className="db-all-frame-present-btn"
                                 data-testid={`all-artifacts-present-${sheet.id}-${frame.code}`}
-                                title="全屏演示查看此画面"
+                                title="全屏演示查看此画面（支持跨纸连播）"
                                 onClick={event => {
                                   event.stopPropagation();
-                                  onPresentFrame(sheet.id, frame.code);
+                                  onPresentFrame(sheet.id, frame.code, sheets.length > 1 ? 'all' : 'sheet');
                                 }}
                               >
                                 <Maximize2 size={13} />
