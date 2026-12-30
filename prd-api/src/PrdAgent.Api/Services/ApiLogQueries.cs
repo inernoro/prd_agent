@@ -252,13 +252,14 @@ internal static partial class ApiLogQueries
                 {
                     // 新条件有自己的分页标识，沿用原过期时间。仍按当前条件核对本页记录。
                     var address = new Address(Guid.NewGuid().ToString("N"), scope);
-                    cache.Add(saved with { Address = address });
+                    cache.Add(saved with { Address = address, ReadStarted = 0 });
                     var page = await HistoryAsync(logs, filter, targeted, 1, size, viewer, address.Key, null, started, ct);
                     return page with { PreviewKey = previousKey };
                 }
             }
 
             var take = WindowSize(size) + 1;
+            var previousFloor = simple ? cache.PreviousFloor(scope, take) : null;
             var cutoff = new OpenTime(range.To.HasValue ? null : (clock ?? TimeProvider.System).GetUtcNow().UtcDateTime, excludeRunning);
             var previewFilter = cutoff.Apply(filter);
             var sample = await logs.Aggregate(new AggregateOptions
@@ -266,7 +267,7 @@ internal static partial class ApiLogQueries
                     Hint = new BsonDocument("$natural", -1), MaxTime = TimeLimit, AllowDiskUse = false
                 })
                 .Limit(range.To.HasValue || simple ? DatedPreviewLimit : PreviewCandidates)
-                .Match(previewFilter).Limit(simple ? take : PreviewCandidates)
+                .Match(previewFilter).Limit(simple && previousFloor == null ? take : PreviewCandidates)
                 .AppendStage<BsonDocument>(PreviewPositions())
                 .AppendStage<BsonDocument>(new BsonDocument("$project", new BsonDocument
                 {
@@ -284,10 +285,11 @@ internal static partial class ApiLogQueries
                 {
                     ValidateRows(rows, keys.AsSpan(0, size));
                     var address = new Address(Guid.NewGuid().ToString("N"), scope);
-                    // 即使只给出一侧日期，确实取得完整窗口才可选逆写入优化。
-                    var floor = simple && sample["n"].ToInt32() == take ? sample["floor"] as BsonDateTime : null;
+                    var floor = previousFloor ?? (simple && sample["n"].ToInt32() == take
+                        ? sample["floor"] as BsonDateTime : null);
                     cache.Add(new Block(address, 0, null, keys,
-                        keys.Sum(k => k.Bytes), new QueryLifetime(clock ?? TimeProvider.System)) { Floor = floor, Cutoff = cutoff });
+                        keys.Sum(k => k.Bytes), new QueryLifetime(clock ?? TimeProvider.System))
+                        { Floor = floor, Cutoff = cutoff, ReadStarted = started });
                     return new(rows, null, address.Key, HistoryKey: address.Key, PreviewHasMore: keys.Length > size);
                 }
             }

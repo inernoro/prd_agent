@@ -429,7 +429,7 @@ public class ApiLogQueriesTests
             {
                 var stages = pipeline.Render(renderer).Documents;
                 Assert.False(options.AllowDiskUse);
-                Assert.Equal(new BsonDocument("$natural", -1), options.Hint);
+                Assert.Equal(new BsonDocument("$natural", stages[0].Contains("$limit") ? -1 : 1), options.Hint);
                 if (stages[0].Contains("$limit"))
                 {
                     if (++previews == 1) Assert.Equal(expected, stages[1]["$match"]);
@@ -446,8 +446,18 @@ public class ApiLogQueriesTests
                 var count = ApiLogQueries.CountCandidates(30001, new BsonDateTime(1000));
                 if (upperOnly) count["$group"].AsBsonDocument.Add("oldest", new BsonDocument("$min", "$StartedAt"));
                 Assert.Equal(count, stages[1]);
-                Assert.Equal(32001, stages[1]["$group"]["ids"]["$firstN"]["n"].AsInt32);
-                Assert.Equal(-1, stages[2]["$project"]["ids"]["$sortArray"]["sortBy"].AsInt32);
+                var retained = stages[1]["$group"]["ids"]["$maxN"];
+                Assert.Equal(30001, retained["n"].AsInt32);
+                var input = retained["input"]["$cond"].AsBsonArray;
+                Assert.Equal(new BsonArray { "$StartedAt", new BsonDateTime(1000) }, input[0]["$gte"]);
+                Assert.Equal(new BsonArray { "$StartedAt", "$_id" }, input[1]);
+                Assert.True(input[2].IsBsonNull);
+                Assert.Equal(1, stages[1]["$group"]["total"]["$sum"].AsInt32);
+                var ordering = stages[2]["$project"]["ids"]["$sortArray"];
+                Assert.Equal("$ids", ordering["input"].AsString);
+                Assert.Equal(-1, ordering["sortBy"].AsInt32);
+                Assert.Equal(1, stages[2]["$project"]["total"].AsInt32);
+                Assert.Equal(1, stages[2]["$project"]["oldest"].AsInt32);
                 return pending.Task;
             });
         logs.Setup(x => x.FindAsync(It.IsAny<FilterDefinition<ApiRequestLog>>(),
@@ -476,8 +486,8 @@ public class ApiLogQueriesTests
         if (reordered) ids[42] += "a"; // 变更只落在第二页，不能仅核对首页。
         pending.SetResult(Cursor([new BsonDocument
         {
-            { "total", 1039350 }, { "included", 30002 }, { "oldest", new BsonDateTime(1), upperOnly },
-            { "ids", new BsonArray(ids.Select(id => new BsonArray { new BsonDateTime(1000), id })) }
+            { "total", 1039350 }, { "oldest", new BsonDateTime(1), upperOnly },
+            { "ids", new BsonArray(ids.Take(30001).Select(id => new BsonArray { new BsonDateTime(1000), id })) }
         }]));
         var result = await counting;
         Assert.Equal(1039350, result.Total);
@@ -512,24 +522,25 @@ public class ApiLogQueriesTests
     }
 
     [Theory]
-    [InlineData(4, 4, 3, true)]
+    [InlineData(2, 2, 3, true)]
+    [InlineData(4, 3, 3, true)]
     [InlineData(100, 3, 3, true)]
     [InlineData(100, 4, 3, false)]
-    [InlineData(100, 5, 3, false)]
+    [InlineData(0, 0, 3, true)]
     [InlineData(100, 2, 3, false)]
-    public void CandidateProofRequiresAllTiesAtTheFloorOrTheEntireResult(int total, int included, int take, bool valid)
+    public void CandidateProofRequiresAFullWindowOrTheEntireResult(int total, int included, int take, bool valid)
     {
         var doc = new BsonDocument
         {
-            { "total", total }, { "included", included },
-            { "ids", new BsonArray(new[] { 9, 8, 8, 7 }.Select((ts, i) => new BsonArray { new BsonDateTime(ts), 4 - i })) }
+            { "total", total },
+            { "ids", new BsonArray(new[] { 9, 8, 8, 7 }.Take(included).Select((ts, i) => new BsonArray { new BsonDateTime(ts), 4 - i })) }
         };
-        Assert.Equal(valid, ApiLogQueries.VerifyCandidates(doc, take, new BsonDateTime(8)));
+        Assert.Equal(valid, ApiLogQueries.VerifyCandidates(doc, take));
         if (valid)
         {
             var window = ApiLogQueries.ReadWindow(doc, take);
             Assert.Equal(total, window.Count);
-            Assert.Equal(new[] { 4, 3, 2 }, window.Keys.Select(k => k.Id.AsInt32));
+            Assert.Equal(new[] { 4, 3, 2 }.Take(included), window.Keys.Select(k => k.Id.AsInt32));
         }
     }
 
@@ -976,6 +987,55 @@ public class ApiLogQueriesTests
     }
 
     [Fact]
+    public async Task ConcurrentBroadPreviewsShareOnlyAnExactReadStartedAfterBothOpened()
+    {
+        var source = new HistorySource(30040) { Preview = true, Broad = true };
+        var first = await source.Start();
+        var overlapping = await source.Start();
+        Assert.NotEqual(first.PreviewKey, overlapping.PreviewKey);
+        var a = await source.Total(first.PreviewKey!);
+        var b = await source.Total(overlapping.PreviewKey!);
+        Assert.Equal(30040, a.Total);
+        Assert.Equal(a.HistoryKey, b.HistoryKey);
+        Assert.Equal(1, source.Scans);
+
+        // 后续刷新只能缩短预览，新增、删除和同一时间的补写必须重新计算。
+        source.Ids.RemoveAt(25000);
+        source.Ids.Insert(0, "newer");
+        source.Ids.Insert(31, "tied");
+        var fresh = await source.Start();
+        Assert.Equal(new[] { 30001, 30001, 2048 }, source.PreviewLimits);
+        Assert.Null(fresh.Total);
+        var c = await source.Total(fresh.PreviewKey!);
+        Assert.NotEqual(a.HistoryKey, c.HistoryKey);
+        Assert.Equal(30041, c.Total);
+        Assert.Equal(2, source.Scans);
+        var second = await source.Page(c.HistoryKey!, 2);
+        Assert.Equal(source.Ids.Take(60), fresh.Items.Concat(second.Items).Select(x => x.Id));
+        Assert.Equal(source.Ids.Skip(600).Take(30), (await source.Page(c.HistoryKey!, 21)).Items.Select(x => x.Id));
+        Assert.Equal(2, source.Scans);
+
+        source.Now = source.Now.AddMinutes(11);
+        await source.Start();
+        Assert.Equal(30001, source.PreviewLimits[^1]);
+    }
+
+    [Fact]
+    public async Task DeletedCandidatesCannotTurnAPreviousBoundaryIntoACountOrAnIncompletePage()
+    {
+        var source = new HistorySource(30040) { Preview = true, Broad = true };
+        var first = await source.Start();
+        await source.Total(first.PreviewKey!);
+        var refresh = await source.Start();
+        source.Ids.RemoveRange(80, 90);
+        source.Insufficient = true;
+        var result = await source.Total(refresh.PreviewKey!);
+        Assert.Equal(29950, result.Total);
+        Assert.Equal(3, source.Scans);
+        Assert.Equal(source.Ids.Skip(60).Take(30), (await source.Page(result.HistoryKey!, 3)).Items.Select(r => r.Id));
+    }
+
+    [Fact]
     public void ContinuationIncludesTiedIdsAndDoesNotLoseUndatedRows()
     {
         var undated = ApiLogQueries.FromBoundary("z", null);
@@ -1005,6 +1065,9 @@ public class ApiLogQueriesTests
         public bool ReverseRows { get; set; }
         public bool ShiftTime { get; set; }
         public bool Preview { get; init; }
+        public bool Broad { get; init; }
+        public bool Insufficient { get; set; }
+        public List<int> PreviewLimits { get; } = [];
 
         public HistorySource(int count)
         {
@@ -1022,9 +1085,13 @@ public class ApiLogQueriesTests
                     if (stages[0].Contains("$limit"))
                     {
                         if (!Preview) return Task.FromResult(Cursor<BsonDocument>([]));
+                        var limit = stages[2]["$limit"].ToInt32();
+                        PreviewLimits.Add(limit);
                         return Task.FromResult(Cursor([new BsonDocument
                         {
-                            { "n", 60 }, { "ids", new BsonArray(Ids.Take(60).Select(id =>
+                            { "n", Broad ? Math.Min(limit, Ids.Count) : 60 },
+                            { "floor", new BsonDateTime(At), Broad },
+                            { "ids", new BsonArray(Ids.Take(60).Select(id =>
                                 new BsonArray { new BsonDateTime(At), StoreId(id) })) }
                         }]));
                     }
@@ -1033,6 +1100,17 @@ public class ApiLogQueriesTests
                     Assert.Equal("running", match["Status"]["$ne"].AsString);
                     Assert.Equal(new BsonDateTime(At), match["StartedAt"]["$lte"]);
                     var remaining = Ids.AsEnumerable();
+                    if (Broad && stages[1]["$group"]["ids"].AsBsonDocument.Contains("$maxN"))
+                    {
+                        Assert.Equal(new BsonDocument("$natural", 1), options.Hint);
+                        Assert.Equal(new BsonDateTime(At), stages[1]["$group"]["ids"]["$maxN"]["input"]["$cond"][0]["$gte"][1]);
+                        var candidates = Ids.Take(Insufficient ? 50 : 30001);
+                        return Task.FromResult(Cursor([new BsonDocument
+                        {
+                            { "total", Ids.Count },
+                            { "ids", new BsonArray(candidates.Select(id => new BsonArray { new BsonDateTime(At), StoreId(id) })) }
+                        }]));
+                    }
                     if (match.TryGetValue("$or", out var bounds))
                     {
                         Assert.Null(options.Hint);
@@ -1040,6 +1118,7 @@ public class ApiLogQueriesTests
                         Assert.Equal(ApiLogQueries.FromBoundary(last, 3600000)["$or"], bounds);
                         remaining = remaining.Where(id => StoreId(id).CompareTo(last) <= 0);
                     }
+                    else if (Broad) Assert.Equal(new BsonDocument("$natural", -1), options.Hint);
                     else Assert.Null(options.Hint);
                     Assert.Equal(ApiLogQueries.RankIds(30001, true), stages[1]);
                     var result = Ranked(remaining.Take(30001).Select(id => Pair(StoreId(id), 3600000)), remaining.Count());

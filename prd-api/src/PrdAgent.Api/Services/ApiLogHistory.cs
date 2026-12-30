@@ -21,6 +21,7 @@ internal static partial class ApiLogQueries
         public OpenTime Cutoff { get; init; }
         public BsonDateTime? Oldest { get; init; }
         public BsonDateTime? Floor { get; init; }
+        public long ReadStarted { get; init; }
         public Address? Completed { get; set; }
         public long End => Start + Keys.Count;
         public bool Contains(long offset) => offset >= Start && (offset < End || offset == 0 && Total == 0);
@@ -57,6 +58,32 @@ internal static partial class ApiLogQueries
 
         public Block Find(Address address, long offset) =>
             TryFind(address, offset) ?? throw new HistoryExpiredException();
+
+        // 刷新只借用同一查询上次已核对窗口的最后时间，不延长它的寿命，也不复用总数或行。
+        public BsonDateTime? PreviousFloor(string scope, int take)
+        {
+            lock (_blocks)
+            {
+                RemoveExpired();
+                foreach (var block in _blocks)
+                    if (block.Start == 0 && block.Address.Scope == scope && block.Total != null &&
+                        block.Keys.Count == take && block.Keys[^1].Time is long ms)
+                        return new BsonDateTime(ms);
+                return null;
+            }
+        }
+
+        // 两个页面在统计启动前都已打开时，后一位等待者可复用这次读。刷新后不能用已经开始的旧扫描。
+        public Block? OverlappingCount(Block preview)
+        {
+            lock (_blocks)
+            {
+                RemoveExpired();
+                return _blocks.FirstOrDefault(b => b.Start == 0 && b.Total != null &&
+                    b.Address.Scope == preview.Address.Scope && b.Cutoff == preview.Cutoff &&
+                    b.ReadStarted > preview.ReadStarted);
+            }
+        }
 
         public Block? TryFind(Address address, long offset)
         {
@@ -161,6 +188,11 @@ internal static partial class ApiLogQueries
         {
             // 仅统计允许在预览仍有效而统计窗口已被淘汰时重建。普通翻页仍严格拒绝缺失窗口。
             if (preview?.Completed is Address completed && cache.TryFind(completed, 0) is { } saved) return saved;
+            if (preview?.Floor != null && cache.OverlappingCount(preview) is { } shared)
+            {
+                preview.Completed = shared.Address;
+                return shared;
+            }
             var match = filter;
             Block? prior = null;
             if (historyKey != null)
@@ -175,10 +207,12 @@ internal static partial class ApiLogQueries
             var cutoff = prior?.Cutoff ?? preview?.Cutoff ?? default;
             match = cutoff.Apply(match);
             var take = WindowSize(size) + 1;
-            var hint = (broad || preview?.Floor != null) && prior == null && !targeted ? new BsonDocument("$natural", -1) : null;
-            var ranked = preview?.Floor is { } floor && hint != null
-                ? await RankBroadAsync(logs, match, take, started, ct, hint, floor, trackOldest)
-                : await RankAsync(logs, match, take, true, targeted, started, ct, hint);
+            var initial = prior == null && !targeted;
+            var readStarted = Stopwatch.GetTimestamp();
+            var ranked = initial && preview?.Floor is { } floor
+                ? await RankBroadAsync(logs, match, take, started, ct, floor, trackOldest)
+                : await RankAsync(logs, match, take, true, targeted, started, ct,
+                    initial && broad ? new BsonDocument("$natural", -1) : null);
             ct.ThrowIfCancellationRequested();
             var (keys, count, bytes) = ReadWindow(ranked, take);
             if (prior != null && (count != prior.Total - offset || keys.Length == 0 || prior.Keys[^1] != keys[0]))
@@ -188,6 +222,7 @@ internal static partial class ApiLogQueries
                 prior?.Lifetime ?? preview?.Lifetime ?? new QueryLifetime(clock ?? TimeProvider.System))
             {
                 Cutoff = cutoff,
+                ReadStarted = readStarted,
                 Oldest = ranked?.GetValue("oldest", BsonNull.Value) as BsonDateTime
             };
             if (next.Total > size || preview != null) cache.Add(next);
