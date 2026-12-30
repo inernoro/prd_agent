@@ -580,7 +580,23 @@ public class ApiLogQueriesTests
             window.Add(row);
         }
         window.Add(BsonSerializer.Deserialize<KeyRow>(new BsonDocument("_id", "undated")));
-        Assert.Equal(ids.OrderDescending().Append("undated"), window.Finish().Keys.Select(k => k.Id));
+        BsonValue[] expected = [ids[0], ids[5], ids[1], ids[3], ids[2], ids[4], "undated"];
+        Assert.Equal(expected, window.Finish().Keys.Select(k => k.Id));
+    }
+
+    [Fact]
+    public async Task EqualTimeLegacyIdsUseMongoBinaryStringOrderAcrossPages()
+    {
+        var source = new HistorySource(0);
+        // UTF-8 字节降序。补充平面字符排在 BMP 私用区之前，大小写与标点按字节比较。
+        source.Ids.AddRange(["\U00010000", "\uE000"]);
+        source.Ids.AddRange(Enumerable.Range(1, 26).Reverse().Select(i => $"z-{i:D2}"));
+        source.Ids.AddRange(["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "a_1", "a-1",
+            "_", "Z", "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "11111111111111111111111111111111"]);
+        var first = await source.Start();
+        var second = await source.Page(first.HistoryKey!, 2);
+        Assert.Equal(source.Ids, first.Items.Concat(second.Items).Select(row => row.Id));
+        Assert.Equal(1, source.Scans);
     }
 
     [Theory]

@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Text;
 using MongoDB.Bson;
 using MongoDB.Driver;
 using PrdAgent.Core.Models;
@@ -34,9 +35,13 @@ internal static partial class ApiLogQueries
         {
             var time = other.Millis.CompareTo(Millis);
             if (time != 0) return time;
-            return Original == null && other.Original == null
-                ? other.Packed.CompareTo(Packed)
-                : other.Id.CompareTo(Id);
+            if (Original == null && other.Original == null) return other.Packed.CompareTo(Packed);
+            var left = Id;
+            var right = other.Id;
+            if (left is not BsonString a || right is not BsonString b) return right.CompareTo(left);
+            // 与 MongoDB 默认的 UTF-8 字节顺序一致。UTF-16 顺序在补充平面与 BMP 之间会不同。
+            if (Ascii.IsValid(a.Value) && Ascii.IsValid(b.Value)) return string.CompareOrdinal(b.Value, a.Value);
+            return Encoding.UTF8.GetBytes(b.Value).AsSpan().SequenceCompareTo(Encoding.UTF8.GetBytes(a.Value));
         }
     }
 
