@@ -22,9 +22,10 @@ type Result = { skip: string } | {
   branch: BranchEntry; sha: string; summary: string; assertDispatchAllowed: () => void;
 };
 
-export function needsMapMainCheck(target: ReleaseTarget) {
-  return target.environment === 'production'
-    && (target.projectId === 'prd-agent' || target.projectIdentity?.repository === repository);
+export function needsMapMainCheck(target: ReleaseTarget, projectRepository?: string) {
+  // 存量目标缺省视为生产，与 StateService 保持一致。身份或环境不全也必须进核对，不能退回普通定时发布。
+  return (target.environment || 'production') === 'production'
+    && (target.projectId === 'prd-agent' || target.projectIdentity?.repository === repository || projectRepository === repository);
 }
 
 /** 只读已登记的正式目标，不能用 CDS 通用连接的地址替代正式站。 */

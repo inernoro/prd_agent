@@ -930,7 +930,7 @@ export class ScheduledJobService {
 
     // 复用已绑定的间隔任务，不增加可扩展的全局存储项。普通推送、环境提升和其他项目不受影响。
     const isMain = (context.interval || context.mode === 'check') && target.source.kind === 'branch'
-      && needsMapMainCheck(releaseTarget);
+      && needsMapMainCheck(releaseTarget, this.deps.stateService.getProject(releaseTarget.projectId)?.githubRepoFullName);
     if (isMain && !this.deps.mapMain) return fail('主线核对服务未接入，禁止发布。');
     const checked = isMain && this.deps.mapMain
       ? await pendingMapRelease(this.deps.stateService, this.deps.mapMain, releaseTarget, target,

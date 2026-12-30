@@ -353,6 +353,18 @@ describe('定时发布 · release 动作', () => {
       expect(release.calls.startRelease).toHaveLength(0);
     });
 
+    it('未声明环境的旧正式目标与缺少仓库快照的旧项目都不能退回普通定时发布', async () => {
+      delete target().environment;
+      expect((await tick())?.status).toBe('skipped');
+      delete target().projectIdentity;
+      expect((await tick())?.status).toBe('skipped');
+      target().environment = 'production';
+      expect((await tick())?.status).toBe('skipped');
+      expect(version).not.toHaveBeenCalled();
+      expect(deploy).not.toHaveBeenCalled();
+      expect(release.calls.startRelease).toHaveLength(0);
+    });
+
     it('以正式目标为准，拒绝不合规探针、核对期间的目标变更', async () => {
       for (const bad of ['invalid', 'http://map.example.com/api/version', 'https://map.example.com/',
         'https://user@map.example.com/api/version', 'https://map.example.com/api/version?branch=other']) {
