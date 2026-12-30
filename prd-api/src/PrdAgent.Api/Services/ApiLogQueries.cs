@@ -141,24 +141,23 @@ internal static class ApiLogQueries
         }
     }
 
-    // 冷读计数曾先于请求截止时间超时。允许它用到 7 秒，排序仍最多 5 秒。
-    // 两步共用含排队时间的请求预算。小于 1 毫秒时不向 MongoDB 发送可能取整为 0 的时限。
-    internal static TimeSpan HistoryStageLimit(TimeSpan elapsed, bool counting)
+    // 所有阶段共用含排队时间的请求预算。余量不足 1 毫秒时不向 MongoDB 传可能取整为 0 的时限。
+    internal static TimeSpan HistoryStageLimit(TimeSpan elapsed, TimeSpan limit)
     {
         var remaining = RequestLimit - elapsed;
         if (remaining < TimeSpan.FromMilliseconds(1)) throw new OperationCanceledException();
-        var limit = counting ? TimeSpan.FromSeconds(7) : TimeLimit;
         return remaining < limit ? remaining : limit;
     }
 
-    // 大范围首屏和深页均先按时间定位。精确计数时不做排名，只对目标页覆盖的小时排序。
+    // 深页先按时间定位，计数最多 7 秒，只对目标页覆盖的小时排序。
     private static async Task<(BsonArray Ids, long Total)> PageByHourAsync(
         IMongoCollection<ApiRequestLog> logs, FilterDefinition<ApiRequestLog> criteria, TimeRange range,
         long offset, int size, long started, CancellationToken ct)
     {
         AggregateOptions Options(bool counting) => new()
         {
-            MaxTime = HistoryStageLimit(Stopwatch.GetElapsedTime(started), counting), AllowDiskUse = false
+            MaxTime = HistoryStageLimit(Stopwatch.GetElapsedTime(started), counting ? TimeSpan.FromSeconds(7) : TimeLimit),
+            AllowDiskUse = false
         };
         var hours = new BsonDocument("$group", new BsonDocument
         {
@@ -219,11 +218,17 @@ internal static class ApiLogQueries
 
         BsonArray ids;
         long count;
-        if (targeted && offset + size <= MaxRankedIds)
+        var started = Stopwatch.GetTimestamp();
+        if (offset + size <= MaxRankedIds)
         {
-            // 定向查某个请求、用户或应用时，命中较少，一次计数和排名省去第二次匹配。
+            // 前 2,000 条同时计数和保留页尾之前的 ID，避免先按小时计数再遍历一次历史。
+            // 宽范围只有这一次聚合，使用排队后剩余的时间。定向查询保留 5 秒上限。
             var ranked = await ScanAsync(logs.Database, ct, () =>
-                logs.Aggregate(new AggregateOptions { MaxTime = TimeLimit, AllowDiskUse = false })
+                logs.Aggregate(new AggregateOptions
+                    {
+                        MaxTime = HistoryStageLimit(Stopwatch.GetElapsedTime(started), targeted ? TimeLimit : RequestLimit),
+                        AllowDiskUse = false
+                    })
                     .Match(filter).AppendStage<BsonDocument>(RankIds((int)offset + size)).FirstOrDefaultAsync(ct));
             if (ranked == null) return ([], 0);
             ids = new BsonArray(ranked["ids"].AsBsonArray.Skip((int)offset));
@@ -231,10 +236,10 @@ internal static class ApiLogQueries
         }
         else
         {
-            var started = Stopwatch.GetTimestamp();
             (ids, count) = await ScanAsync(logs.Database, ct, () => PageByHourAsync(logs, criteria, range, offset, size, started, ct));
         }
         if (ids.Count == 0) return ([], count);
+        options.MaxTime = HistoryStageLimit(Stopwatch.GetElapsedTime(started), TimeLimit);
         var pageFilter = filter & new BsonDocument("_id", new BsonDocument("$in", ids));
         var items = await logs.Find(pageFilter, options).Sort(historyOrder).Project<ApiRequestLog>(ListProjection()).ToListAsync(ct);
         return (items, count);
