@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using MongoDB.Bson;
 using MongoDB.Driver;
@@ -8,12 +9,13 @@ namespace PrdAgent.Api.Services;
 internal static class ApiLogQueries
 {
     internal static readonly TimeSpan TimeLimit = TimeSpan.FromSeconds(5);
+    internal static readonly TimeSpan RequestLimit = TimeSpan.FromSeconds(10);
     private const int MaxRankedIds = 2000;
 
     // 按数据库对象隔离，同一进程内并发刷新共享一次读取。只缓存筛选值，不缓存用户名或正文。
     private static readonly ConditionalWeakTable<IMongoDatabase, TeamActivityQueryCache<BsonDocument>> Metadata = new();
 
-    // 页面会同时请求筛选项和首屏。错开同一实例、同一库的全历史聚合，等待计入调用方时限。
+    // 多个页面可能同时请求筛选项和首屏。错开同一实例、同一库的全历史聚合，等待计入调用方时限。
     // 缓存命中、进行中轮询和当页预览不排队。
     private static readonly ConditionalWeakTable<IMongoDatabase, SemaphoreSlim> Scans = new();
 
@@ -25,20 +27,20 @@ internal static class ApiLogQueries
         finally { gate.Release(); }
     }
 
-    internal static Task<BsonDocument> MetadataAsync(IMongoCollection<ApiRequestLog> logs, CancellationToken ct)
+    internal static Task<BsonDocument> MetadataAsync(IMongoCollection<ApiRequestLog> logs, CancellationToken ct, bool filtersOnly = false)
     {
         var cache = Metadata.GetValue(logs.Database, _ => new(TimeSpan.FromMinutes(5)));
-        return cache.GetAsync("api", async () =>
+        return cache.GetAsync(filtersOnly ? "filters" : "api", async () =>
         {
-            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-            return await ScanAsync(logs.Database, deadline.Token, () => ReadMetadataAsync(logs, deadline.Token));
+            using var deadline = new CancellationTokenSource(RequestLimit);
+            return await ScanAsync(logs.Database, deadline.Token, () => ReadMetadataAsync(logs, deadline.Token, filtersOnly));
         }).WaitAsync(ct);
     }
 
-    private static async Task<BsonDocument> ReadMetadataAsync(IMongoCollection<ApiRequestLog> logs, CancellationToken ct)
+    private static async Task<BsonDocument> ReadMetadataAsync(IMongoCollection<ApiRequestLog> logs, CancellationToken ct, bool filtersOnly)
     {
-        // 全历史按筛选值组合去重，分批读取。用户只收集 200 个，继续保留后续批次的低频应用。
-        string[] fields = ["ClientType", "UserId", "AppName", "Direction", "Status"];
+        // 日志页有独立的用户选择器，只需要应用与客户端。完整接口仍扫描低频选项并限制用户数。
+        string[] fields = filtersOnly ? ["ClientType", "AppName"] : ["ClientType", "UserId", "AppName", "Direction", "Status"];
         var key = new BsonDocument();
         foreach (var field in fields) key[field] = "$" + field;
         BsonDocument[] stages = [new("$group", new BsonDocument("_id", key))];
@@ -93,26 +95,114 @@ internal static class ApiLogQueries
         { "IsEventStream", 1 }, { "ClientType", 1 }, { "ClientId", 1 }, { "Direction", 1 }
     };
 
+    private static BsonDocument HistoryOrder() => new() { { "StartedAt", -1 }, { "_id", -1 } };
+
     internal static BsonDocument RankIds(int take) => new("$group", new BsonDocument
     {
         { "_id", BsonNull.Value }, { "total", new BsonDocument("$sum", 1) },
         { "ids", new BsonDocument("$topN", new BsonDocument
             {
-                { "n", take }, { "sortBy", new BsonDocument { { "StartedAt", -1 }, { "_id", -1 } } },
+                { "n", take }, { "sortBy", HistoryOrder() },
                 { "output", "$_id" }
             })
         }
     });
 
-    internal static async Task<(List<ApiRequestLog> Items, long Total)> PageAsync(
-        IMongoCollection<ApiRequestLog> logs, FilterDefinition<ApiRequestLog> filter,
-        bool running, int page, int size, CancellationToken ct)
+    internal readonly record struct TimeRange(DateTime? From, DateTime? To)
     {
+        internal FilterDefinition<ApiRequestLog> Apply(FilterDefinition<ApiRequestLog> filter)
+        {
+            if (From.HasValue) filter &= Builders<ApiRequestLog>.Filter.Gte(x => x.StartedAt, From.Value);
+            if (To.HasValue) filter &= Builders<ApiRequestLog>.Filter.Lte(x => x.StartedAt, To.Value);
+            return filter;
+        }
+
+        // 用户起止时间均包含端点。目标时段的下一个整点不属于这一页。
+        // 取交集后只比较一组上下界，避免宽范围中的每条记录重复判断日期。
+        internal BsonDocument Window(BsonValue newest, BsonValue oldest)
+        {
+            var missing = new BsonDocument("StartedAt", BsonNull.Value);
+            if (newest.IsBsonNull) return missing;
+            var until = newest.AsBsonDateTime.MillisecondsSinceEpoch + 3_600_000L;
+            var bounds = new BsonDocument();
+            if (!oldest.IsBsonNull)
+            {
+                var lower = oldest.AsBsonDateTime.MillisecondsSinceEpoch;
+                if (From is DateTime start) lower = Math.Max(lower, BsonUtils.ToMillisecondsSinceEpoch(start));
+                bounds.Add("$gte", new BsonDateTime(lower));
+            }
+            var end = To is DateTime to ? new BsonDateTime(to) : null;
+            if (end != null && end.MillisecondsSinceEpoch < until) bounds.Add("$lte", end);
+            else bounds.Add("$lt", new BsonDateTime(until));
+
+            // 仅不限制时间时，最后一页可能同时包含有时间和缺失时间的历史数据。
+            var window = new BsonDocument("StartedAt", bounds);
+            return oldest.IsBsonNull ? new BsonDocument("$or", new BsonArray { window, missing }) : window;
+        }
+    }
+
+    // 冷读计数曾先于请求截止时间超时。允许它用到 7 秒，排序仍最多 5 秒。
+    // 两步共用含排队时间的请求预算。小于 1 毫秒时不向 MongoDB 发送可能取整为 0 的时限。
+    internal static TimeSpan HistoryStageLimit(TimeSpan elapsed, bool counting)
+    {
+        var remaining = RequestLimit - elapsed;
+        if (remaining < TimeSpan.FromMilliseconds(1)) throw new OperationCanceledException();
+        var limit = counting ? TimeSpan.FromSeconds(7) : TimeLimit;
+        return remaining < limit ? remaining : limit;
+    }
+
+    // 大范围首屏和深页均先按时间定位。精确计数时不做排名，只对目标页覆盖的小时排序。
+    private static async Task<(BsonArray Ids, long Total)> PageByHourAsync(
+        IMongoCollection<ApiRequestLog> logs, FilterDefinition<ApiRequestLog> criteria, TimeRange range,
+        long offset, int size, long started, CancellationToken ct)
+    {
+        AggregateOptions Options(bool counting) => new()
+        {
+            MaxTime = HistoryStageLimit(Stopwatch.GetElapsedTime(started), counting), AllowDiskUse = false
+        };
+        var hours = new BsonDocument("$group", new BsonDocument
+        {
+            { "_id", new BsonDocument("$dateTrunc", new BsonDocument { { "date", "$StartedAt" }, { "unit", "hour" } }) },
+            { "count", new BsonDocument("$sum", 1) }
+        });
+        using var cursor = await logs.Aggregate(Options(counting: true)).Match(range.Apply(criteria)).AppendStage<BsonDocument>(hours)
+            .Sort(new BsonDocument("_id", -1)).ToCursorAsync(ct);
+        long total = 0, skip = 0;
+        BsonValue? newest = null, oldest = null;
+        while (await cursor.MoveNextAsync(ct))
+        {
+            foreach (var row in cursor.Current)
+            {
+                var end = total + row["count"].ToInt64();
+                if (end > offset && total < offset + size)
+                {
+                    if (newest == null) skip = offset - total;
+                    newest ??= row["_id"];
+                    oldest = row["_id"];
+                }
+                total = end;
+            }
+        }
+
+        if (newest == null || oldest == null) return (new BsonArray(), total);
+
+        // 原过滤条件保留在两次查询中。先投影两个排序键，整组并列按 MongoDB 原生 ID 顺序切页。
+        var keys = await logs.Aggregate(Options(counting: false)).Match(criteria).Match(range.Window(newest, oldest))
+            .Project<BsonDocument>(new BsonDocument { { "_id", 1 }, { "StartedAt", 1 } })
+            .Sort(HistoryOrder()).Skip(skip).Limit(size).ToListAsync(ct);
+        return (new BsonArray(keys.Select(k => k["_id"])), total);
+    }
+
+    internal static async Task<(List<ApiRequestLog> Items, long Total)> PageAsync(
+        IMongoCollection<ApiRequestLog> logs, FilterDefinition<ApiRequestLog> criteria,
+        bool running, int page, int size, CancellationToken ct, bool targeted = false, TimeRange range = default)
+    {
+        var filter = range.Apply(criteria);
         var offset = (long)(page - 1) * size;
         var options = new FindOptions { MaxTime = TimeLimit };
         var countOptions = new CountOptions { MaxTime = TimeLimit };
         var byTime = Builders<ApiRequestLog>.Sort.Descending(x => x.StartedAt);
-        var historyOrder = byTime.Descending(x => x.Id);
+        var historyOrder = HistoryOrder();
         if (offset > int.MaxValue)
             return ([], await logs.CountDocumentsAsync(filter, countOptions, ct));
 
@@ -129,9 +219,9 @@ internal static class ApiLogQueries
 
         BsonArray ids;
         long count;
-        if (offset + size <= MaxRankedIds)
+        if (targeted && offset + size <= MaxRankedIds)
         {
-            // 常用历史页一次遍历完成精确计数和排序，只保留有界的原生 _id（兼容历史 ObjectId）。
+            // 定向查某个请求、用户或应用时，命中较少，一次计数和排名省去第二次匹配。
             var ranked = await ScanAsync(logs.Database, ct, () =>
                 logs.Aggregate(new AggregateOptions { MaxTime = TimeLimit, AllowDiskUse = false })
                     .Match(filter).AppendStage<BsonDocument>(RankIds((int)offset + size)).FirstOrDefaultAsync(ct));
@@ -141,30 +231,8 @@ internal static class ApiLogQueries
         }
         else
         {
-            // 深页仍按单字段时间定位。两端各多取少量键，在完整的并列组内用相同的 _id 次序切页。
-            const int margin = 16;
-            var start = (int)offset - margin;
-            var limit = size + 2 * margin;
-            var fields = new BsonDocument { { "_id", 1 }, { "StartedAt", 1 } };
-            var keys = await logs.Find(filter, options).Sort(byTime).Skip(start).Limit(limit)
-                .Project<BsonDocument>(fields).ToListAsync(ct);
-            static BsonValue Time(BsonDocument key) => key.GetValue("StartedAt", BsonNull.Value);
-            var firstTieMayExtend = keys.Count > margin && Time(keys[0]) == Time(keys[margin]);
-            var lastTieMayExtend = keys.Count == limit && Time(keys[^1]) == Time(keys[margin + size - 1]);
-            if (firstTieMayExtend || lastTieMayExtend)
-            {
-                // 并列组可能延伸到窗口外。只在这种情况下由数据库对键做完整排序，不能截断并列组。
-                var exact = await logs.Find(filter, options).Sort(historyOrder).Skip((int)offset).Limit(size)
-                    .Project<BsonDocument>(fields).ToListAsync(ct);
-                ids = new BsonArray(exact.Select(k => k["_id"]));
-            }
-            else
-            {
-                ids = new BsonArray(keys.OrderByDescending(Time).ThenByDescending(k => k["_id"])
-                    .Skip(margin).Take(size).Select(k => k["_id"]));
-            }
-            count = keys.Count > 0 && keys.Count < limit
-                ? (long)start + keys.Count : await logs.CountDocumentsAsync(filter, countOptions, ct);
+            var started = Stopwatch.GetTimestamp();
+            (ids, count) = await ScanAsync(logs.Database, ct, () => PageByHourAsync(logs, criteria, range, offset, size, started, ct));
         }
         if (ids.Count == 0) return ([], count);
         var pageFilter = filter & new BsonDocument("_id", new BsonDocument("$in", ids));

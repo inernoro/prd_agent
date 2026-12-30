@@ -9,7 +9,8 @@ vi.mock('@/services/real/apiClient', () => ({ apiRequest: archiveApi, apiDownloa
 
 const requests = vi.hoisted(() => ({
   list: vi.fn((_params?: ApiLogsListParams, _signal?: AbortSignal): Promise<unknown> => new Promise<never>(() => {})),
-  meta: vi.fn((_signal?: AbortSignal) => Promise.resolve({ success: true, data: { clientTypes: [], methods: [], appNames: [] } })),
+  meta: vi.fn((_signal?: AbortSignal, _options?: { filtersOnly: boolean }): Promise<unknown> =>
+    Promise.resolve({ success: true, data: { clientTypes: [], methods: [], appNames: [] } })),
 }));
 vi.mock('@/services', () => ({ getApiLogs: requests.list, getApiLogsMeta: requests.meta, getApiLogDetail: vi.fn(), getLlmLogs: vi.fn() }));
 vi.mock('react-router-dom', () => ({ useSearchParams: () => [new URLSearchParams()] }));
@@ -40,6 +41,16 @@ afterEach(async () => {
   host.remove(); vi.useRealTimers();
 });
 
+it('requests compact metadata only when the caller opts in and forwards cancellation', async () => {
+  const { getApiLogsMetaReal } = await import('@/services/real/apiLogs');
+  const { signal } = new AbortController();
+  archiveApi.mockResolvedValueOnce({ success: true }).mockResolvedValueOnce({ success: true });
+  await getApiLogsMetaReal();
+  await getApiLogsMetaReal(signal, { filtersOnly: true });
+  expect(archiveApi.mock.calls[0][0]).toBe('/api/logs/api/meta');
+  expect(archiveApi.mock.calls[1]).toEqual(['/api/logs/api/meta?filtersOnly=true', expect.objectContaining({ signal })]);
+});
+
 it('keeps one pending poll, loads the page once, and cancels work when leaving', async () => {
   await act(async () => root.render(<SystemLogsTab />));
   await act(async () => vi.advanceTimersByTime(30000));
@@ -49,7 +60,45 @@ it('keeps one pending poll, loads the page once, and cancels work when leaving',
   expect(signals.every((s) => s && !s.aborted)).toBe(true);
   await act(async () => root.unmount()); unmounted = true;
   expect(signals.every((s) => s?.aborted)).toBe(true);
+  expect(requests.meta).not.toHaveBeenCalled();
+});
+
+it('shows history before reading filter values, ignores an obsolete page and cancels pending options on exit', async () => {
+  const pending: ((result: unknown) => void)[] = [];
+  requests.list.mockImplementation((p) => p?.status === 'running' ? Promise.resolve({ success: true, data: { items: [] } })
+    : new Promise((resolve) => pending.push(resolve)));
+  requests.meta.mockImplementationOnce(() => new Promise<never>(() => {}));
+  await act(async () => root.render(<SystemLogsTab />));
+  expect(requests.meta).not.toHaveBeenCalled();
+  const path = host.querySelector<HTMLInputElement>('input[placeholder="path"]')!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(path, '/test');
+    path.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  const page = { success: true, data: { items: [], total: 42 } };
+  await act(async () => pending[0](page));
+  expect(requests.meta).not.toHaveBeenCalled();
+  await act(async () => pending[1](page));
+  expect(host.textContent).toContain('共 42 条');
+  expect(requests.meta).toHaveBeenCalledWith(expect.any(AbortSignal), { filtersOnly: true });
+  await act(async () => root.unmount()); unmounted = true;
   expect(requests.meta.mock.calls[0][0]?.aborted).toBe(true);
+});
+
+it('lets users retry just the options after a timeout, even if the first history query also failed', async () => {
+  requests.list.mockResolvedValue({ success: false, error: { message: '日志查询超时' } });
+  requests.meta.mockResolvedValueOnce({ success: false, error: { message: 'database diagnostics' } });
+  await act(async () => root.render(<SystemLogsTab />));
+  expect(host.textContent).toContain('日志查询超时');
+  expect(host.textContent).not.toContain('database diagnostics');
+  const retry = Array.from(host.querySelectorAll('button')).find((b) => b.textContent === '重试筛选项')!;
+  expect(retry).toBeDefined();
+  requests.list.mockClear();
+  await act(async () => retry.click());
+  expect(requests.meta).toHaveBeenCalledTimes(2);
+  expect(requests.list).not.toHaveBeenCalled();
+  expect(host.textContent).not.toContain('重试筛选项');
+  expect(host.textContent).toContain('日志查询超时');
 });
 
 it('resets changed filters to the first page while retaining normal pagination', async () => {
