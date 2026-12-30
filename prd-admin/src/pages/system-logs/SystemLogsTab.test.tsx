@@ -51,6 +51,20 @@ it('requests compact metadata only when the caller opts in and forwards cancella
   expect(archiveApi.mock.calls[1]).toEqual(['/api/logs/api/meta?filtersOnly=true', expect.objectContaining({ signal })]);
 });
 
+it('sends the same date range and cancellation signal for deferred statistics', async () => {
+  const { getApiLogsReal } = await import('@/services/real/apiLogs');
+  const { signal } = new AbortController();
+  const params = { page: 1, excludeRunning: true, from: '2026-08-01', to: '2026-12-29' };
+  archiveApi.mockResolvedValueOnce({ success: true }).mockResolvedValueOnce({ success: true });
+  await getApiLogsReal({ ...params, phase: 'page' }, signal);
+  await getApiLogsReal({ ...params, phase: 'total', previewKey: 'order' }, signal);
+  const url = '/api/logs/api?page=1&excludeRunning=true&from=2026-08-01&to=2026-12-29';
+  expect(archiveApi.mock.calls).toEqual([
+    [url + '&phase=page', expect.objectContaining({ signal })],
+    [url + '&phase=total&previewKey=order', expect.objectContaining({ signal })],
+  ]);
+});
+
 it('keeps one pending poll, loads the page once, and cancels work when leaving', async () => {
   await act(async () => root.render(<SystemLogsTab />));
   await act(async () => vi.advanceTimersByTime(30000));
@@ -116,6 +130,91 @@ it('resets changed filters to the first page while retaining normal pagination',
   const filtered = requests.list.mock.calls.filter(([p]) => p?.status !== 'running' && p?.path === '/changed');
   expect(filtered).toHaveLength(1);
   expect(filtered[0][0]?.page).toBe(1);
+});
+
+const row = (path: string) => ({ id: path, path, method: 'GET', statusCode: 200, durationMs: 50 });
+const preview = { success: true, data: { items: [row('/recent')], total: null, hasMore: true, previewKey: 'order' } };
+const button = (label: string) => Array.from(host.querySelectorAll('button')).find(b => b.textContent === label)!;
+
+it('renders rows before the count, then reconciles insertion order with the exact newest page', async () => {
+  let finish!: (value: unknown) => void;
+  requests.list.mockImplementation(async p => {
+    if (p?.status === 'running') return { success: true, data: { items: [] } };
+    if (p?.phase === 'total') return new Promise(resolve => { finish = resolve; });
+    return preview;
+  });
+  await act(async () => root.render(<SystemLogsTab />));
+  const calls = requests.list.mock.calls.map(([p]) => p).filter(p => p?.status !== 'running');
+  expect(calls[0]).toMatchObject({ phase: 'page', page: 1, excludeRunning: true, excludeNoise: true });
+  expect(calls[1]).toEqual({ ...calls[0], phase: 'total', previewKey: 'order' });
+  expect(host.textContent).toContain('GET /recent');
+  expect(host.textContent).toContain('最近写入');
+  expect(host.textContent).not.toContain('共 0 条');
+  expect(button('下一页').disabled).toBe(false);
+  await act(async () => finish({ success: true, data: { total: 1039350, items: [row('/first')], replacePage: true } }));
+  expect(host.textContent).toContain('共 1039350 条 · 第 1/34645 页');
+  expect(host.textContent).toContain('GET /first');
+  expect(host.textContent).not.toContain('/recent');
+});
+
+it('cancels a stale count on navigation and does not let it replace the next page', async () => {
+  let finish!: (value: unknown) => void;
+  requests.list.mockImplementation(async p => {
+    if (p?.status === 'running') return { success: true, data: { items: [] } };
+    if (p?.phase === 'total') return new Promise(resolve => { finish = resolve; });
+    return p?.page === 2 ? { success: true, data: { items: [row('/page2')], total: 42 } } : preview;
+  });
+  await act(async () => root.render(<SystemLogsTab />));
+  const count = requests.list.mock.calls.find(([p]) => p?.phase === 'total')!;
+  await act(async () => button('下一页').click());
+  expect(count[1]?.aborted).toBe(true);
+  await act(async () => finish({ success: true, data: { total: 0, items: [], replacePage: true } }));
+  expect(host.textContent).toContain('共 42 条 · 第 2/2 页');
+  expect(host.textContent).toContain('GET /page2');
+});
+
+it('drops the old preview key on filter changes and stops both old and current counts', async () => {
+  const counts: { params: ApiLogsListParams; signal: AbortSignal; finish: (result: unknown) => void }[] = [];
+  requests.list.mockImplementation(async (params, signal) => {
+    if (params?.status === 'running') return { success: true, data: { items: [] } };
+    if (params?.phase === 'total') return new Promise(finish => counts.push({ params, signal: signal!, finish }));
+    if (!params?.path) return preview;
+    return { success: true, data: { items: [row(params.path)], total: null, hasMore: true } };
+  });
+  await act(async () => root.render(<SystemLogsTab />));
+  const path = host.querySelector<HTMLInputElement>('input[placeholder="path"]')!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(path, '/filtered');
+    path.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  expect(counts).toHaveLength(2);
+  expect(counts[0].signal.aborted).toBe(true);
+  expect(counts[1].params.path).toBe('/filtered');
+  expect(counts[1].params.previewKey).toBeUndefined();
+  await act(async () => counts[0].finish({ success: true, data: { total: 42, items: [], replacePage: true } }));
+  expect(host.textContent).toContain('GET /filtered');
+  expect(host.textContent).not.toContain('共 42 条');
+  await act(async () => root.unmount()); unmounted = true;
+  expect(counts[1].signal.aborted).toBe(true);
+});
+
+it('preserves the list on a count error and retries only the count', async () => {
+  let counts = 0;
+  requests.list.mockImplementation(async p => {
+    if (p?.status === 'running') return { success: true, data: { items: [] } };
+    if (p?.phase !== 'total') return preview;
+    if (++counts === 1) throw new Error('database detail');
+    return { success: true, data: { items: [], total: 175 } };
+  });
+  await act(async () => root.render(<SystemLogsTab />));
+  expect(host.textContent).toContain('GET /recent');
+  expect(host.textContent).not.toContain('database detail');
+  requests.list.mockClear();
+  await act(async () => button('重试统计').click());
+  expect(requests.list).toHaveBeenCalledTimes(1);
+  expect(requests.list.mock.calls[0][0]?.phase).toBe('total');
+  expect(host.textContent).toContain('共 175 条');
+  expect(host.textContent).toContain('GET /recent');
 });
 
 it('cancels obsolete archive queries and ignores late results after filters, close and unmount', async () => {

@@ -8,7 +8,7 @@ import { SearchableSelect } from '@/components/design/SearchableSelect';
 import { Dialog } from '@/components/ui/Dialog';
 import { UserSearchSelect } from '@/components/UserSearchSelect';
 import { getApiLogDetail, getApiLogs, getApiLogsMeta, getLlmLogs } from '@/services';
-import type { ApiLogsListItem, ApiLogsMetaApp, ApiRequestLog } from '@/services/contracts/apiLogs';
+import type { ApiLogsListItem, ApiLogsListParams, ApiLogsMetaApp, ApiRequestLog } from '@/services/contracts/apiLogs';
 import type { LlmRequestLogListItem } from '@/types/admin';
 import {
   AlertTriangle,
@@ -27,7 +27,7 @@ import {
   XCircle,
   Zap,
 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useIsMobile } from '@/hooks/useBreakpoint';
 import { MapSpinner } from '@/components/ui/VideoLoader';
 import { useSearchParams } from 'react-router-dom';
@@ -129,7 +129,11 @@ export default function SystemLogsTab() {
   const runningRequest = useRef<AbortController | null>(null);
   const listRequest = useRef<AbortController | null>(null);
   const [items, setItems] = useState<ApiLogsListItem[]>([]);  // 非进行中的列表
-  const [total, setTotal] = useState(0);
+  const [total, setTotal] = useState<number | null>(null);
+  const [hasMore, setHasMore] = useState(false);
+  const [countQuery, setCountQuery] = useState<{
+    params: ApiLogsListParams; signal: AbortSignal; failed: boolean;
+  } | null>(null);
   const [page, setPage] = useState(1);
   const [pageSize] = useState(30);
 
@@ -167,7 +171,8 @@ export default function SystemLogsTab() {
   const [relatedLlmLogs, setRelatedLlmLogs] = useState<LlmRequestLogListItem[]>([]);
   const [relatedLlmLoading, setRelatedLlmLoading] = useState(false);
 
-  const totalPages = useMemo(() => Math.max(1, Math.ceil(total / pageSize)), [total, pageSize]);
+  const totalPages = total == null ? null : Math.max(1, Math.ceil(total / pageSize));
+  const canNext = totalPages == null ? hasMore : page < totalPages;
 
   // 加载进行中任务（独立请求，用于自动刷新）
   const loadRunning = useCallback(async () => {
@@ -238,12 +243,18 @@ export default function SystemLogsTab() {
     const controller = new AbortController();
     listRequest.current = controller;
     setLoading(true);
+    setCountQuery(null);
+    setTotal(null);
+    setHasMore(false);
+    setItems([]);
+    setQueryError('');
     try {
       const statusCodeValue = qStatusCode.trim() ? Number(qStatusCode) : undefined;
       const statusCode = Number.isFinite(statusCodeValue ?? NaN) ? statusCodeValue : undefined;
       // 如果用户筛选了 running，则下栏不显示
       const effectiveStatus = qStatus === 'running' ? '__none__' : (qStatus || undefined);
-      const res = await getApiLogs({
+      const params: ApiLogsListParams = {
+        phase: page === 1 && qStatus !== 'running' ? 'page' : undefined,
         page: opts?.resetPage ? 1 : page,
         pageSize,
         userId: qUserId || undefined,
@@ -259,11 +270,19 @@ export default function SystemLogsTab() {
         from: qFrom || undefined,
         to: qTo || undefined,
         excludeNoise: excludeNoise || undefined,
-      }, controller.signal);
+      };
+      const res = await getApiLogs(params, controller.signal);
       if (controller.signal.aborted) return;
       if (res.success) {
         setItems(res.data.items);
-        setTotal(res.data.total);
+        setTotal(res.data.total ?? null);
+        setHasMore(res.data.hasMore === true);
+        if (params.phase === 'page' && res.data.total == null) {
+          setCountQuery({
+            params: { ...params, phase: 'total', previewKey: res.data.previewKey },
+            signal: controller.signal, failed: false,
+          });
+        }
         setQueryError('');
       } else {
         setQueryError(res.error?.message || '日志暂时无法读取，请缩小日期范围后重试。');
@@ -271,7 +290,6 @@ export default function SystemLogsTab() {
     } catch {
       if (!controller.signal.aborted) setQueryError('日志暂时无法读取，请稍后重试。');
     } finally {
-      if (listRequest.current === controller) listRequest.current = null;
       if (!controller.signal.aborted) {
         setLoading(false);
         setMetaState((state) => state === 'waiting' ? 'loading' : state);
@@ -305,6 +323,24 @@ export default function SystemLogsTab() {
       setDetailLoading(false);
     }
   };
+
+  // 首批日志提交到页面后再统计。与列表共用取消信号，旧结果不能覆盖新筛选或下一页。
+  useEffect(() => {
+    if (!countQuery || countQuery.failed || countQuery.signal.aborted) return;
+    const { params, signal } = countQuery;
+    void getApiLogs(params, signal).then(res => {
+      if (signal.aborted) return;
+      if (!res.success || res.data.total == null) {
+        setCountQuery({ ...countQuery, failed: true });
+        return;
+      }
+      if (res.data.replacePage) setItems(res.data.items);
+      setTotal(res.data.total);
+      setCountQuery(null);
+    }).catch(() => {
+      if (!signal.aborted) setCountQuery({ ...countQuery, failed: true });
+    });
+  }, [countQuery]);
 
   // 先显示首批日志，再加载应用和客户端选项。筛选失败可独立重试，不重查列表。
   useEffect(() => {
@@ -362,6 +398,15 @@ export default function SystemLogsTab() {
     color: 'var(--text-primary)',
   };
 
+  const counting = countQuery && (
+    <span role="status" className="inline-flex items-center gap-1">
+      {countQuery.params.previewKey && '最近写入 · '}
+      {countQuery.failed ? (
+        <Button variant="ghost" size="sm" onClick={() => setCountQuery({ ...countQuery, failed: false })}>重试统计</Button>
+      ) : <><MapSpinner size={12} />正在统计总数</>}
+    </span>
+  );
+
   return (
     <div className="h-full min-h-0 flex flex-col gap-4 max-md:gap-2 max-md:overflow-y-auto max-md:overscroll-contain">
       {isMobile && (
@@ -369,9 +414,11 @@ export default function SystemLogsTab() {
           <button type="button" className="inline-flex h-10 items-center gap-1.5 text-sm font-medium text-token-primary" aria-expanded={filtersOpen} onClick={() => setFiltersOpen((open) => !open)}>
             <Filter size={15} />{filtersOpen ? '收起筛选' : '筛选日志'}
           </button>
-          <span className="ml-auto text-xs tabular-nums text-token-secondary">{page} / {totalPages} 页</span>
+          <span className="ml-auto text-xs tabular-nums text-token-secondary">
+            {totalPages == null ? counting : `${page} / ${totalPages} 页`}
+          </span>
           <Button variant="ghost" size="sm" aria-label="上一页" disabled={loading || page <= 1} onClick={() => setPage(page - 1)}><ChevronRight size={16} className="rotate-180" /></Button>
-          <Button variant="ghost" size="sm" aria-label="下一页" disabled={loading || page >= totalPages} onClick={() => setPage(page + 1)}><ChevronRight size={16} /></Button>
+          <Button variant="ghost" size="sm" aria-label="下一页" disabled={loading || !canNext} onClick={() => setPage(page + 1)}><ChevronRight size={16} /></Button>
         </div>
       )}
       <LogArchivePanel />
@@ -540,7 +587,7 @@ export default function SystemLogsTab() {
         <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-4">
             <div className="text-xs" style={{ color: 'var(--text-muted)' }}>
-              共 {total} 条 · 第 {page}/{totalPages} 页
+              {totalPages == null ? (!isMobile && counting) : `共 ${total} 条 · 第 ${page}/${totalPages} 页`}
             </div>
             <label className="flex items-center gap-1.5 text-xs cursor-pointer select-none" style={{ color: 'var(--text-secondary)' }}>
               <input
@@ -582,7 +629,7 @@ export default function SystemLogsTab() {
             <Button variant="secondary" size="sm" onClick={() => setPage((p) => Math.max(1, p - 1))} disabled={loading || page <= 1}>
               上一页
             </Button>
-            <Button variant="secondary" size="sm" onClick={() => setPage((p) => Math.min(totalPages, p + 1))} disabled={loading || page >= totalPages}>
+            <Button variant="secondary" size="sm" onClick={() => setPage((p) => p + 1)} disabled={loading || !canNext}>
               下一页
             </Button>
             </>}
@@ -680,7 +727,7 @@ export default function SystemLogsTab() {
                 加载中…
               </div>
             )}
-            {!loading && visibleItems.length === 0 && (
+            {!loading && !queryError && visibleItems.length === 0 && (
               <div className="text-sm" style={{ color: 'var(--text-muted)' }}>暂无数据</div>
             )}
             {visibleItems.map((it) => (
