@@ -310,6 +310,8 @@ public class AuthController : ControllerBase
         if (remaining.HasValue && PrdAgent.Infrastructure.Security.DeploymentAuthority.IsAuthoritativeDeployment(_cfg))
             await EmergencyPasswordLogin.NotifyAsync(HttpContext.RequestServices.GetRequiredService<AdminNotificationEventService>(),
                 _logger, user.UserId, requestId, remaining.Value);
+        if (emergency == null && ct == "admin")
+            HttpContext?.RequestServices?.GetService<MapLoginProof>()?.Record(Request, user, sessionKey);
         if (emergency == null && ct == "admin" && user.UserType == UserType.Human && !user.MustResetPassword
             && HttpContext?.RequestServices?.GetService<CdsSsoSettings>() is { IsProjectClient: false } cds
             && HttpContext.RequestServices.GetService<IDataProtectionProvider>() is { } bindingProtection)

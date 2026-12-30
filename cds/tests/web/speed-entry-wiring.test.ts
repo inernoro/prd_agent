@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { projectDestination, projectDestinations } from '../../web/src/lib/projectNavigation';
-import { barScale, laneLayout, laneX, nameOf } from '../../web/src/pages/perf/speed-view';
+import { laneLayout, laneX, nameOf, overBar, overText, splitPath } from '../../web/src/pages/perf/speed-view';
 import { resolveFixture } from '../../scripts/fixtures/mobile-layout-fixtures.mjs';
 
 const CDS = path.join(path.dirname(fileURLToPath(import.meta.url)), '../..');
@@ -56,14 +56,23 @@ describe('列表画法', () => {
     }
   });
 
-  const item = (p75: number, std: number) => ({ std, now: { n: 9, p50: p75, p75, p95: p75 } });
-  it('同组标准线在同一位置，刚过线的条一定越过标准线，极端值封顶', () => {
-    const s = barScale([item(900, 500), item(60_000, 500)]);
-    expect(s.standard).toBe(20);
-    expect(s.width(1.05)).toBeGreaterThan(s.standard);
-    expect(s.width(120)).toBe(100);
-    const ok = barScale([item(100, 500)]);
-    expect(ok.width(0.2)).toBeLessThan(ok.standard);
+  it('慢接口的条从标准线出发：越慢越长，刚过线也看得见，极端值封顶，刻度落在条的同一把尺上', () => {
+    const { width, ticks } = overBar([1.05, 1.4, 6.5, 120]);
+    expect(width(1.0001)).toBeGreaterThan(1);
+    expect(width(1.4)).toBeGreaterThan(width(1.05));
+    expect(width(120)).toBe(100);
+    expect(ticks.map(t => t.name)).toEqual(['2 倍', '5 倍']);
+    expect(ticks[0].at).toBeCloseTo(width(2));
+    expect(overBar([1.2]).ticks).toEqual([]);
+    expect(overText(1.386)).toBe('超 39%');
+    expect(overText(1.001)).toBe('超 1%');
+    expect(overText(6.54)).toBe('标准的 6.5 倍');
+  });
+  it('路径只淡化公共前缀，两段拼回来还是原路径', () => {
+    expect(splitPath('/health-api/api/acceptance_orders/:id')).toEqual(['/health-api/api/', 'acceptance_orders/:id']);
+    expect(splitPath('/vendor/api/portal/tasks')).toEqual(['/vendor/api/', 'portal/tasks']);
+    expect(splitPath('/login')).toEqual(['', '/login']);
+    for (const p of ['/', '/a/api', '/a/b/api', '/a/b/:id', '/api/v1/api/v2', '/a/b/']) expect(splitPath(p).join('')).toBe(p);
   });
   it('GET 不写方法，页面写「打开页面」', () => {
     expect(nameOf('GET /a/:id')).toEqual({ path: '/a/:id', tag: '' });

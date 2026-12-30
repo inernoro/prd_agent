@@ -20,6 +20,7 @@ namespace PrdAgent.Api.Tests.Services;
 
 public sealed class ImageGenRunTerminalPersistenceTests
 {
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Theory]
     [InlineData(ImageGenRunStatus.Queued, false)]
     [InlineData(ImageGenRunStatus.ScopedQueued, false)]
@@ -55,6 +56,7 @@ public sealed class ImageGenRunTerminalPersistenceTests
         Assert.Equal("Cancelled", payload.RootElement.GetProperty("status").GetString());
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Theory]
     [InlineData(ImageGenRunStatus.Queued)]
     [InlineData(ImageGenRunStatus.ScopedQueued)]
@@ -93,6 +95,7 @@ public sealed class ImageGenRunTerminalPersistenceTests
         Assert.Equal(run.Failed, payload.RootElement.GetProperty("failed").GetInt32());
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Theory]
     [InlineData(ImageGenRunStatus.Completed)]
     [InlineData(ImageGenRunStatus.Failed)]
@@ -116,6 +119,7 @@ public sealed class ImageGenRunTerminalPersistenceTests
         Assert.Empty(await fixture.RunStore.GetEventsAsync(RunKinds.ImageGen, run.Id, 0, 20));
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
@@ -133,6 +137,7 @@ public sealed class ImageGenRunTerminalPersistenceTests
         Assert.Empty(await fixture.RunStore.GetEventsAsync(RunKinds.ImageGen, run.Id, 0, 20));
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Theory]
     [InlineData(ImageGenRunStatus.Completed)]
     [InlineData(ImageGenRunStatus.Failed)]
@@ -150,6 +155,7 @@ public sealed class ImageGenRunTerminalPersistenceTests
         Assert.Equal("Cancelled", payload.RootElement.GetProperty("status").GetString());
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Theory]
     [InlineData("owner")]
     [InlineData("app")]
@@ -175,6 +181,7 @@ public sealed class ImageGenRunTerminalPersistenceTests
         Assert.Empty(await fixture.RunStore.GetEventsAsync(RunKinds.ImageGen, run.Id, 0, 20));
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task CancellationWatcherPropagatesPersistedRequestToUpstreamToken()
     {
@@ -198,6 +205,7 @@ public sealed class ImageGenRunTerminalPersistenceTests
         Assert.True(upstreamCancellation.IsCancellationRequested);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task RejectedItemPersistsSameReasonToRunAndRunDoneEvent()
     {
@@ -231,6 +239,7 @@ public sealed class ImageGenRunTerminalPersistenceTests
         Assert.Contains("调整需求", payload.RootElement.GetProperty("errorMessage").GetString());
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Theory]
     [InlineData(ImageGenRunStatus.Completed)]
     [InlineData(ImageGenRunStatus.Cancelled)]
@@ -286,6 +295,7 @@ public sealed class ImageGenRunTerminalPersistenceTests
             Assert.Null(ImageDeliveryMonitor.Create(Branch, Scope, ReadToken, bad));
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task DeliveryWindowReadsOnlyCommittedScopedRunsAndKeepsPrivateFieldsOut()
     {

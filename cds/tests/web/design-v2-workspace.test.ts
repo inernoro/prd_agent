@@ -919,7 +919,7 @@ describe('V17 交付工作区', () => {
     });
   }, 30_000);
 
-  it('记录页的旧验收提醒只在稿件操作中出现，保留跳转和消除入口', async () => {
+  it('记录页和验收页的旧验收提醒只在稿件操作中出现，保留跳转和消除入口', async () => {
     const draft: DesignEntry = { ...unbound, frozen: 1, runs: [{
       id: 'RUN-previous', version: 1, target: 'installed', commit: 'b'.repeat(40), createdAt: at, verdict: 'failed',
       previewUrl: 'https://preview.fixture.invalid', issues: {},
@@ -939,6 +939,11 @@ describe('V17 交付工作区', () => {
         await strip.getByTestId('quick-status-jump-accept-btn').click();
         await page.waitForURL(url => url.searchParams.get('tab') === 'accept' && url.searchParams.get('version') === '1');
         expect(await page.locator('details[data-design-panel="design-info"][open]').count()).toBe(0);
+        await strip.waitFor({ state: 'attached' });
+        expect(await strip.isVisible()).toBe(false);
+        await page.locator('summary[data-action="design-info"]').click();
+        expect(await strip.getByTestId('dismiss-status-reminder-btn').isVisible()).toBe(true);
+        expect(await strip.getByTestId('quick-status-jump-accept-btn').count()).toBe(0);
       }
       expect(commands).toHaveLength(0);
     });
@@ -1714,7 +1719,7 @@ describe('已发布的演示、评论和交付布局', () => {
     const start = { id: 'first', topic: 'topic-long', kind: '提议' as const, version: 2, round: 'demo',
       author, goal: 'g', milestone: 'm', parents: [], refs: [], lead: '目标', at };
     const facts = [start, ...Array.from({ length: 41 }, (_, i) => ({
-      ...start, kind: '回复' as const, id: 'reply-' + i, lead: '更新到 **版本** ' + (i + 1) + '，核对 `main`',
+      ...start, kind: '回复' as const, id: 'reply-' + i, lead: '更新到 **版本** ' + (i + 1) + '，核对 `main`' + (i === 39 ? '。' + '完整短句，'.repeat(20) : ''),
       at: new Date(Date.parse(at) + (i + 1) * 60_000).toISOString(),
     }))];
     const draft = { ...historyDraft, comments: [], feedback: [],
@@ -1725,6 +1730,18 @@ describe('已发布的演示、评论和交付布局', () => {
     await withDesignBrowser(() => input, async page => {
       await page.goto(browserDesignUrl({ design: draft.id, version: '2', tab: 'log' }));
       await applyFixtureStyles(page, css);
+      await page.locator('[data-expand]').first().click();
+      const thread = page.locator('.rt-reveal');
+      expect(await thread.locator('[data-row]').count()).toBe(10);
+      expect(await thread.innerText()).toContain('1–10 / 42');
+      expect(await thread.innerText()).toContain('完整短句…');
+      for (let i = 0; i < 4; i++) await thread.getByText('较早回复').click();
+      expect(await thread.innerText()).toContain('41–42 / 42');
+      expect(await thread.locator('[data-row]').count()).toBe(2);
+      expect(await thread.getByText('较早回复').isDisabled()).toBe(true);
+      await thread.getByText('较新回复').click();
+      expect(await thread.innerText()).toContain('31–40 / 42');
+      await page.locator('[data-key]').click();
       await page.locator('[data-all]').click();
       const body = page.locator('.rt-scroll');
       expect(await body.locator('.rt-pager small').first().innerText()).toBe('1–20 / 42');
@@ -1833,13 +1850,16 @@ describe('已发布的演示、评论和交付布局', () => {
     const latest: DesignRun = { ...run, id: 'RUN-102', commit: second.sourceCommit, visual: {
       'page/desktop-light': { imageId: 'desk', checks: {}, by: author.id, at },
       'page/phone-light': { imageId: 'phone', checks: {}, by: author.id, at },
+      'short/phone-light': { imageId: 'short', checks: {}, by: author.id, at },
     } };
     const review = { id: 'review', topic: 't', goal: 'g', milestone: 'm', round: run.id, version: 2,
       kind: '复验' as const, author, at, matched: false, refs: [run.id], parents: [], commit: run.commit, lead: '首次复验不符' };
     const reporter = { id: 'tester', label: '实现智能体', kind: 'impl-agent' as const };
     const feedback = [{ ...currentFeedback, replies: ['上一轮 RUN-101', '返回失去筛选，见 RUN-102。', '下一步保留筛选', '补充 RUN-102'].map(
       (body, i) => ({ author: reporter, body, at: '2026-11-21T00:0' + i + ':00.000Z' })) }];
-    const draft = { ...historyDraft, runs: [run, latest], feedback, recordTopics: [
+    const longName = '长标题保留主题'.repeat(12);
+    const draft = { ...historyDraft, versions: historyDraft.versions.map(v => ({ ...v,
+      screens: [...v.screens, historyScreen('page', longName), historyScreen('short', '原话')] })), runs: [run, latest], feedback, recordTopics: [
       { start: review, latest: review, review, facts: [review], count: 1, next: [] },
     ] };
     const input = { ...historyWorkspace, designs: [draft] };
@@ -1865,7 +1885,22 @@ describe('已发布的演示、评论和交付布局', () => {
       expect(await dialog.evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0);
       await button('返回同轮图证').click();
       expect(await dialog.locator('select').inputValue()).toBe('page/phone-light');
+      await dialog.locator('p').filter({ hasText: longName }).waitFor({ state: 'visible' });
+      expect(await dialog.locator('select option:checked').innerText()).toMatch(/^手机浅色/);
+      expect(await dialog.locator('p').filter({ hasText: longName }).isVisible()).toBe(true);
+      expect(await dialog.evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0);
       expect(await button('查看讨论原话').evaluate(el => el === document.activeElement)).toBe(true);
+      await dialog.locator('select').evaluate(el => {
+        // 模拟全局自绘箭头，只给当前文字多留半个字，防止重复扣除箭头宽度。
+        const style = getComputedStyle(el);
+        const ctx = document.createElement('canvas').getContext('2d')!;
+        ctx.font = style.fontWeight + ' ' + style.fontSize + ' ' + style.fontFamily;
+        Object.assign(el.style, { appearance: 'none', paddingRight: '2em', boxSizing: 'content-box',
+          width: Math.ceil(ctx.measureText('原话 · 手机浅色').width + parseFloat(style.fontSize) / 2) + 'px' });
+      });
+      await dialog.locator('select').selectOption('short/phone-light');
+      expect(await dialog.locator('select option:checked').innerText()).toBe('原话 · 手机浅色');
+      expect(await dialog.locator('p[aria-live]').count()).toBe(0);
       await button('查看其他轮次').click();
       await dialog.locator('.rt-run').filter({ hasText: run.id }).click();
       await button('查看复验原话').click();
@@ -4088,6 +4123,78 @@ describe('工程规划与设计 V2 前端回归', () => {
     expect(html).toContain('实施基线');
     expect(html).toContain(unboundTitle);
   });
+
+  it('框架历史按版本说明中的完整视口宽度标注窄屏，避免匹配更大宽度的尾数', () => {
+    const input = structuredClone(workspace);
+    const tags = (note: string) => {
+      input.frameworks[0].versions[1].note = note;
+      return design(`&framework=${frameworkId}&version=2&tab=history`, input).includes('>窄屏可达</span>');
+    };
+    expect(tags('适配 375px 手机')).toBe(true);
+    expect(tags('适配 375 px 手机')).toBe(true);
+    expect(tags('支持窄屏和触控')).toBe(true);
+    expect(tags('桌面 1375px，间距 1.375px')).toBe(false);
+  });
+
+  it('框架更多工具随触发按钮避边，缩放后可键盘返回且点击菜单项不被外部关闭拦截', async () => {
+    await withDesignBrowser(() => workspace, async (page, commands) => {
+      await page.goto(browserDesignUrl({ framework: frameworkId, version: '2' }));
+      const trigger = page.getByRole('button', { name: '更多工具' });
+      await trigger.waitFor();
+      await applyFixtureStyles(page, await layoutStyles(await page.content(), [
+        ...draftStyles, 'web/src/pages/design-workspace/design-framework-v2.css',
+      ]));
+      const menu = page.getByRole('menu');
+      const scaffold = menu.getByRole('menuitem', { name: /生成脚手架/ });
+      await trigger.click();
+      await scaffold.waitFor();
+      for (const [width, height, theme] of [[1440, 900, 'dark'], [340, 600, 'light']] as const) {
+        await page.setViewportSize({ width, height });
+        await page.evaluate(value => { document.documentElement.dataset.theme = value; }, theme);
+        await trigger.scrollIntoViewIfNeeded();
+        await expect.poll(() => menu.evaluate(node => {
+          const rect = node.getBoundingClientRect();
+          return rect.left >= 7 && rect.right <= innerWidth - 7 && rect.top >= 7 && rect.bottom <= innerHeight - 7
+            && node.scrollWidth <= node.clientWidth + 1
+            && node.contains(document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2));
+        })).toBe(true);
+        if (process.env.CDS_FRAMEWORK_EVIDENCE_DIR) await page.screenshot({
+          path: path.join(process.env.CDS_FRAMEWORK_EVIDENCE_DIR, 'framework-more-' + theme + '.png'),
+        });
+      }
+      await page.keyboard.press('Home');
+      expect(await menu.getByRole('menuitem').first().evaluate(el => document.activeElement === el)).toBe(true);
+      await page.keyboard.press('Escape');
+      await menu.waitFor({ state: 'detached' });
+      expect(await trigger.evaluate(el => document.activeElement === el)).toBe(true);
+      await trigger.click();
+      await scaffold.click();
+      await page.getByTestId('copy-framework-mcp-template').waitFor();
+      expect(await menu.count()).toBe(0);
+      expect(commands).toHaveLength(0);
+    }, { viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' });
+  }, 25_000);
+
+  it('采用页缩到窄屏收起框架工具时同时关闭浮层，再次展开不残留旧菜单', async () => {
+    await withDesignBrowser(() => workspace, async (page, commands) => {
+      await page.goto(browserDesignUrl({ framework: frameworkId, version: '2', tab: 'adoption' }));
+      const trigger = page.getByRole('button', { name: '更多工具' });
+      const menu = page.getByRole('menu', { name: '更多工具' });
+      await trigger.waitFor();
+      await applyFixtureStyles(page, await layoutStyles(await page.content(), [
+        ...draftStyles, 'web/src/pages/design-workspace/design-framework-v2.css',
+      ]));
+      await trigger.click();
+      await menu.waitFor();
+      await page.setViewportSize({ width: 375, height: 812 });
+      await trigger.waitFor({ state: 'hidden' });
+      await expect.poll(() => menu.count()).toBe(0);
+      await page.getByRole('button', { name: '框架工具', exact: true }).click();
+      await trigger.waitFor();
+      expect(await trigger.getAttribute('aria-expanded')).toBe('false');
+      expect(commands).toHaveLength(0);
+    }, { viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' });
+  }, 25_000);
 
   it('已发布框架待采用时可读，保留模块默认和稿件绑定，成员采用后才提示升级', async () => {
     const input = structuredClone(workspace);

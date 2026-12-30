@@ -28,11 +28,13 @@ public class RequestResponseLoggingMiddleware
 {
     private static (string Path, string Query, bool Sensitive) ProjectLogTarget(HttpRequest request) =>
         request.Path.StartsWithSegments(CdsSsoSettings.AuthPath, StringComparison.OrdinalIgnoreCase)
+        || request.Path.StartsWithSegments(MapLoginSettings.Path, StringComparison.OrdinalIgnoreCase)
             ? (request.Path.Value ?? "", "", true)
             : HostedSitePreviewLogPolicy.Project(request.Path.Value ?? "", request.QueryString.Value);
 
     private readonly RequestDelegate _next;
     private readonly ILogger<RequestResponseLoggingMiddleware> _logger;
+    private readonly ApiFaultTracker? _faults;
     private readonly MongoDbContext _db;
     private readonly ICacheManager _cache;
 
@@ -159,8 +161,10 @@ public class RequestResponseLoggingMiddleware
         RequestDelegate next,
         ILogger<RequestResponseLoggingMiddleware> logger,
         MongoDbContext db,
-        ICacheManager cache)
+        ICacheManager cache,
+        ApiFaultTracker? faults = null)
     {
+        _faults = faults;
         _next = next;
         _logger = logger;
         _db = db;
@@ -179,7 +183,9 @@ public class RequestResponseLoggingMiddleware
         var path = context.Request.Path.Value ?? "";
         var logTarget = ProjectLogTarget(context.Request);
         var carriesCredential = CarriesCredential(path) || logTarget.Sensitive;
-        if (SkipLogPathPrefixes.Any(p => path.StartsWith(p, StringComparison.OrdinalIgnoreCase)))
+        // 监测只读摘要不落入共享请求日志，避免采集本身反复制造流量。
+        if (context.Request.Path.StartsWithSegments("/api/healthz/perception")
+            || SkipLogPathPrefixes.Any(p => path.StartsWith(p, StringComparison.OrdinalIgnoreCase)))
         {
             await _next(context);
             return;
@@ -307,6 +313,7 @@ public class RequestResponseLoggingMiddleware
                     }
 
                     WriteSummaryLog(
+                        context.Request,
                         context.Response.StatusCode,
                         sw.ElapsedMilliseconds,
                         requestId,
@@ -377,6 +384,7 @@ public class RequestResponseLoggingMiddleware
                 }
 
                 WriteSummaryLog(
+                    context.Request,
                     statusCode,
                     sw.ElapsedMilliseconds,
                     requestId,
@@ -397,6 +405,7 @@ public class RequestResponseLoggingMiddleware
     }
 
     private void WriteSummaryLog(
+        HttpRequest request,
         int statusCode,
         long durationMs,
         string requestId,
@@ -423,6 +432,9 @@ public class RequestResponseLoggingMiddleware
             absoluteUrl,
             statusCode,
             $"{durationMs:0.####}");
+
+        // 与上方同一条完成日志、相同状态码和耗时。只保留固定聚合值，不复制日志行或 URL。
+        _faults?.RecordSummary(request, statusCode, durationMs);
     }
 
     private static string BuildUserLogPrefix(string? userDisplay, string userId)

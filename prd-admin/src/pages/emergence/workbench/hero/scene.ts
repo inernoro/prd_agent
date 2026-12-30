@@ -1,5 +1,6 @@
 /** 首页主视觉：把构图和信号接到河上。只在真的要画的时候才加载这个文件 */
 import { Runner } from './engine';
+import { orbitProgress } from './growth';
 import type { RiverLine } from './lines';
 import { createRiver } from './river';
 import type { Fx, LandStrip, Layout, Rect, Signals } from './types';
@@ -30,14 +31,13 @@ export interface Scene {
 }
 const FAR: Rect = { x0: -9e3, y0: -9e3, x1: -8e3, y1: -8e3 };
 const mix = (a: number, b: number, t: number) => a + (b - a) * t;
-export const ease = (t: number) => t < 0 ? 0 : t > 1 ? 1 : t * t * t * (t * (6 * t - 15) + 10);
 
 /** 转场时的构图：核在前六成时间里走完，句子同时在飞，左边空出来的时候它们已经到了 */
 export function layoutAt(home: Layout, next: Layout['core'], launch: number): Layout {
   if (launch <= 0) return home;
-  const k = ease(Math.min(1, launch / 0.6)), { w, h, phone } = home, side = Math.max(245, w * 0.225);
+  const k = orbitProgress(launch, home.growing), { w, h, phone } = home, side = Math.max(245, w * 0.225);
   const core = { x: mix(home.core.x, next.x, k), y: mix(home.core.y, next.y, k), r: mix(home.core.r, next.r, k) };
-  const quiet: [Rect, Rect] = launch < 0.3 ? home.quiet : phone ? [{ x0: -50, x1: w + 50, y0: h * 0.4, y1: h + 50 }, FAR]
+  const quiet: [Rect, Rect] = launch < 0.3 ? home.quiet : home.growing ? [FAR, FAR] : phone ? [{ x0: -50, x1: w + 50, y0: h * 0.4, y1: h + 50 }, FAR]
     : [{ x0: -50, y0: -50, x1: w / 2 - side + 70, y1: h + 50 }, { x0: w / 2 + side - 70, y0: -50, x1: w + 50, y1: h + 50 }];
   return { ...home, core, quiet, field: mix(home.field, home.field * 0.8, k) };
 }

@@ -29,6 +29,7 @@ using ReportCreationMode = PrdAgent.Api.Controllers.Api.ReportAgentController.Re
 namespace PrdAgent.Api.Tests.Services;
 
 /// <summary>仅连接本轮启动的独立 Mongo 随机库，经过真实准入中间件与发送授权者；零供应商请求。</summary>
+[Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
 public sealed class TaskAdmissionIntegrationTests : IAsyncLifetime
 {
     [DesignScopeMongoTheory]

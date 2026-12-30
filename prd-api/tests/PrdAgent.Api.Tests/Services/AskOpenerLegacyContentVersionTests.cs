@@ -16,6 +16,7 @@ namespace PrdAgent.Api.Tests.Services;
 /// 后就是 default），在 Mongo 里却只匹配显式存了零值的文档——只有让真的数据库来判，
 /// 才能证明这件事。用假 IMongoCollection 或只读源码都测不出来。
 /// </summary>
+[Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
 public sealed class AskOpenerLegacyContentVersionTests
 {
     [Fact]

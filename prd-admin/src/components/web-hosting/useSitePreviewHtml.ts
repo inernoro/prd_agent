@@ -15,7 +15,10 @@ import { canUseSrcDocPreview, filmPreviewError, shouldFetchPreviewHtml, withPrev
  */
 
 /** 已经备好的 srcDoc；`null` 表示确认过、这个站点走不了 srcDoc（包装站 / 模块脚本 / 取不回） */
-type CacheEntry = { srcDoc: string | null; error: string | null };
+type CacheEntry = { srcDoc: string | null; error: string | null; proxyUnavailable?: boolean };
+
+// 仅正文代理的大小、并发和传输限制允许换用静态地址。关联或分享失效等错误不能降级。
+const PROXY_FAILURES = new Set(['INVALID_FORMAT', 'RATE_LIMITED', 'NETWORK_ERROR', 'TIMEOUT', 'DISCONNECTED']);
 
 /**
  * 进程内缓存。键带上 siteUrl —— 它自带 `?v={Ticks}` 缓存击穿参数，站点一重传就换新键，
@@ -37,10 +40,11 @@ export interface SitePreviewHtmlSite {
   contentShape?: 'self-contained-html' | 'multi-file';
   requiresPreviewBridge?: boolean;
   shareAccess?: { token: string; password?: string };
+  relatedFromSiteId?: string;
 }
 
 function cacheKey(site: SitePreviewHtmlSite) {
-  return `${site.shareAccess?.token ?? 'account'}::${site.shareAccess?.password ?? ''}::${site.id}::${!!site.isCodeVideo}::${site.siteUrl}::${site.contentShape ?? ''}::${site.wrappedAssetType ?? ''}::${shouldFetchPreviewHtml(site)}`;
+  return `${site.shareAccess?.token ?? 'account'}::${site.shareAccess?.password ?? ''}::${site.relatedFromSiteId ?? ''}::${site.id}::${!!site.isCodeVideo}::${site.siteUrl}::${site.contentShape ?? ''}::${site.wrappedAssetType ?? ''}::${shouldFetchPreviewHtml(site)}`;
 }
 
 function loadSrcDoc(site: SitePreviewHtmlSite, key: string): PreviewRead {
@@ -50,10 +54,12 @@ function loadSrcDoc(site: SitePreviewHtmlSite, key: string): PreviewRead {
   const controller = site.isCodeVideo ? new AbortController() : undefined;
   const task = (async (): Promise<CacheEntry> => {
     try {
-      const filmOptions: [signal?: AbortSignal, codeFilm?: boolean] = controller ? [controller.signal, true] : [];
+      const relatedFrom = site.relatedFromSiteId;
+      const filmOptions: [signal?: AbortSignal, codeFilm?: boolean, relatedFrom?: string] =
+        relatedFrom ? [controller?.signal, !!controller, relatedFrom] : controller ? [controller.signal, true] : [];
       const res = site.shareAccess
         ? await getShareSiteContent(site.shareAccess.token, site.id, site.shareAccess.password, ...filmOptions)
-        : await getSiteContent(site.id, controller ? { preview: true, codeFilm: true, signal: controller.signal } : { preview: true });
+        : await getSiteContent(site.id, { preview: true, ...(controller && { codeFilm: true, signal: controller.signal }), ...(relatedFrom && { relatedFrom }) });
       if (res.success && res.data?.html) {
         const html = res.data.html;
         // 打包型 SPA（入口是外链 module 脚本）必须留在直链：srcDoc 的不透明源会让模块脚本
@@ -62,9 +68,9 @@ function loadSrcDoc(site: SitePreviewHtmlSite, key: string): PreviewRead {
         return { srcDoc: withPreviewBase(html, site.siteUrl), error: null };
       }
       if (site.isCodeVideo) return { srcDoc: null, error: filmPreviewError(res.error) };
-      return { srcDoc: null, error: res.error?.message || '未能取回网页原文' };
+      return { srcDoc: null, error: res.error?.message || '未能取回网页原文', proxyUnavailable: PROXY_FAILURES.has(res.error?.code ?? '') };
     } catch {
-      return { srcDoc: null, error: site.isCodeVideo ? filmPreviewError() : '未能取回网页原文' };
+      return { srcDoc: null, error: site.isCodeVideo ? filmPreviewError() : '未能取回网页原文', proxyUnavailable: !site.isCodeVideo };
     }
   })();
 
@@ -75,7 +81,7 @@ function loadSrcDoc(site: SitePreviewHtmlSite, key: string): PreviewRead {
     if (inflight.get(key) !== read) return;
     inflight.delete(key);
     // 成片内含完整音轨，关闭后释放。重开时取回最新选帧、配音及重试结果。
-    if (!site.isCodeVideo && !result.error) cache.set(key, result);
+    if (!site.isCodeVideo && !site.relatedFromSiteId && !result.error) cache.set(key, result);
   });
   return read;
 }
@@ -136,6 +142,7 @@ export function useSitePreviewHtml(site: SitePreviewHtmlSite | null, enabled: bo
   return {
     srcDoc: fetchable ? current.srcDoc : null,
     error: fetchable ? current.error : null,
+    proxyUnavailable: fetchable && entry.key === key && !!entry.proxyUnavailable,
     loading: fetchable && loading,
     settled: !enabled || !fetchable || (entry.key === key && !loading),
     retry,

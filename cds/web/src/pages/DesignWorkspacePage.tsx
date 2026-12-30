@@ -5,6 +5,9 @@ import { createPortal } from 'react-dom';
 import { Link, useLocation, useSearchParams } from 'react-router-dom';
 import { Bell, Check, ChevronDown, ChevronLeft, Layers, Link2, Maximize, MoreHorizontal, PanelRightOpen, Upload, X } from 'lucide-react';
 import { AppShell, TopBar, Workspace } from '@/components/layout/AppShell';
+import { TopBarProjectSwitcher } from '@/components/layout/TopBarProjectSwitcher';
+import { resolveScopedProjectId, useGlobalProjectScope } from '@/lib/globalProjectScope';
+import { useAllProjectsDesign } from './design-workspace/useAllProjectsDesign';
 import { CdsGem } from '@/components/brand/CdsGem';
 import { MotionLink, RouteMotionCommit, rememberRouteFocus, useCardOrigin, useCardGroupOrigin, useSurfaceNavigate } from '@/components/layout/RouteMotion';
 import { cardSnapshot } from '@/components/layout/CardVisit';
@@ -73,8 +76,8 @@ import './design-workspace/design-board.css';
 
 const tabs = [['delivery', '交付', '人和智能体'], ['accept', '验收', '人和智能体按规则执行'], ['log', '记录', '操作时自动写入']] as const;
 const deliveryQuery = { full: '', part: '', fb: '', file: '', about: '', compare: '' };
-type ReviewTarget = { entryId: string; commentId: string; version: number; sourceVersion: number };
-type LargeTarget = { entryId: string; version: number; screenId?: string };
+type ReviewTarget = { projectId?: string; entryId: string; commentId: string; version: number; sourceVersion: number };
+type LargeTarget = { projectId?: string; entryId: string; version: number; screenId?: string };
 type ImplementationSwitchNotice = { designId: string; from: number; to: number; upgradeId: string; undoing: boolean };
 type DesignWriteResult = { type?: string; designId?: string; frameworkId?: string; version?: number; upgradeId?: string };
 const validSha = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/i;
@@ -215,28 +218,39 @@ export function DesignWorkspacePage() {
   const query = { search, group, tag, status, system, module, framework: frameworkFilter, view: viewParam, team, focus };
 
   const surfaceNavigate = useSurfaceNavigate();
+  const globalProjectScope = useGlobalProjectScope();
   const previousList = designList.usePrevious();
   const projects = usePlanningRead<WorkspaceProjectList>('/api/projects?view=workspace-picker', 0, previousList?.projects);
   const publicDemo = projects.data?.workspaceDemoProjectId !== undefined;
   const options = workspaceProjects(projects.data);
-  const selector = params.get('project') ?? options[0]?.id ?? '';
-  const option = options.find(row => row.id === selector);
+  const urlProjectParam = params.get('project');
   const draftId = params.get('design');
   const boardId = (params.get('board') || params.get('draft') || '').trim();
   const sheetParam = (params.get('sheet') || '').trim();
   const versionParam = params.get('version');
   const selectedVersion = Number(versionParam);
+  const hasExplicitDetail = Boolean(
+    draftId || boardId || frameworkId || params.has('brief') || params.has('full')
+    || params.get('mode') === 'canvas' || viewParam === 'ways',
+  );
+  const scopedUrlOrGlobal = resolveScopedProjectId(urlProjectParam, globalProjectScope);
+  const selector = publicDemo
+    ? (urlProjectParam ?? options[0]?.id ?? '')
+    : (scopedUrlOrGlobal || (hasExplicitDetail ? (options[0]?.id ?? '') : ''));
+  const allProjectsMode = !publicDemo && !selector && !hasExplicitDetail && options.length > 0;
+  const option = options.find(row => row.id === selector);
   // Never reuse a card projection in a full framework, brief, canvas or board.
   const libraryOnly = !draftId && !boardId && !frameworkId && !params.has('brief') && !params.has('full')
     && params.get('mode') !== 'canvas' && (!viewParam || viewParam === 'library' || viewParam === 'all' || viewParam === 'folders');
   // The design endpoint resolves the selector and checks access. Start deep-link reads
   // alongside the picker while waiting for its project scope before rendering.
-  const loadPath = !selector || (publicDemo && !option) ? null : draftId
+  const loadPath = allProjectsMode || !selector || (publicDemo && !option) ? null : draftId
     ? designDetailPath(selector, draftId, Number.isSafeInteger(selectedVersion) && selectedVersion > 0 ? selectedVersion : undefined) + '&view=content'
     : designPath(selector) + (libraryOnly ? '?view=summary&projection=library&acceptance=detail' : '?view=summary');
   const source = usePlanningRead<DesignWorkspace>(loadPath, reload,
     previousList?.path === loadPath ? previousList.summary : undefined);
-  const alias = usePlanningRead<PlanningProject>(!publicDemo && !option && options.length && selector && source.error
+  const allProjectsDesign = useAllProjectsDesign(allProjectsMode, options, reload);
+  const alias = usePlanningRead<PlanningProject>(!allProjectsMode && !publicDemo && !option && options.length && selector && source.error
     ? `/api/projects/${encodeURIComponent(selector)}` : null, reload);
   const [boardEdits, setBoardEdits] = useState<Record<string, DesignBoardEntry>>({});
   const [createdBoards, setCreatedBoards] = useState<DesignBoardEntry[]>([]);
@@ -248,9 +262,10 @@ export function DesignWorkspacePage() {
       Boolean(typeof document !== 'undefined' && document?.querySelector?.('meta[name="cds-prototype-build"]'))
     );
   const resolvedProjectId = source.data?.projectId ?? alias.data?.id;
-  const project = option?.id ?? (publicDemo ? '' : options.find(row => row.id === resolvedProjectId)?.id ?? '');
-  const authorized = Boolean(project);
-  const workspace = source.data?.projectId === project ? source.data : undefined;
+  const singleProject = option?.id ?? (publicDemo ? '' : options.find(row => row.id === resolvedProjectId)?.id ?? '');
+  const project = allProjectsMode ? (allProjectsDesign.workspace?.projectId ?? options[0]?.id ?? '') : singleProject;
+  const authorized = allProjectsMode ? Boolean(allProjectsDesign.workspace) : Boolean(singleProject);
+  const workspace = allProjectsMode ? allProjectsDesign.workspace : (source.data?.projectId === singleProject ? source.data : undefined);
   const entry = workspace?.designs.find(row => row.id === draftId);
   const demo = publicDemo || entry?.readOnlyDemo === true;
   const offlineCapture = isIsolatedOfflineCapture();
@@ -487,7 +502,8 @@ export function DesignWorkspacePage() {
       ? [hydratedDetail, ...rawBoards]
       : rawBoards.map(item => (hydratedDetail?.id === item.id ? hydratedDetail : item))
     ).map(item => {
-      const bKey = effectiveBoardProject ? boardStateKey(effectiveBoardProject, item.id) : '';
+      const itemProject = (allProjectsMode ? item.projectId : undefined) || effectiveBoardProject;
+      const bKey = itemProject ? boardStateKey(itemProject, item.id) : '';
       const edited = bKey ? boardEdits[bKey] : undefined;
       if (!edited) return item;
       const isDirty = Boolean(dirtyBoardRef.current[bKey] || pendingBoardDraftRef.current[bKey]);
@@ -911,8 +927,9 @@ export function DesignWorkspacePage() {
 
   const libraryPatchQueueRef = useRef<Record<string, Promise<unknown>>>({});
   const patchBoardFromLibrary = useCallback(async (targetBoardId: string, patch: BoardMetaPatch): Promise<boolean> => {
-    if (!project || demo || isIsolatedOfflineCapture()) return false;
-    const bKey = boardStateKey(project, targetBoardId);
+    const targetProject = (allProjectsMode ? rawBoards.find(b => b.id === targetBoardId)?.projectId : undefined) || project;
+    if (!targetProject || demo || isIsolatedOfflineCapture()) return false;
+    const bKey = boardStateKey(targetProject, targetBoardId);
     const prev = libraryPatchQueueRef.current[bKey] ?? Promise.resolve();
     const run = prev
       .catch(() => undefined)
@@ -920,7 +937,7 @@ export function DesignWorkspacePage() {
         setIssue('');
         try {
           const res = await apiRequest<{ projectId: string; board: DesignBoardEntry }>(
-            `${designPath(project)}/boards/${encodeURIComponent(targetBoardId)}`,
+            `${designPath(targetProject)}/boards/${encodeURIComponent(targetBoardId)}`,
             {
               method: 'PUT',
               body: patch,
@@ -941,10 +958,10 @@ export function DesignWorkspacePage() {
       });
     libraryPatchQueueRef.current[bKey] = run;
     return run;
-  }, [demo, project, refreshWorkspace]);
+  }, [allProjectsMode, demo, project, rawBoards, refreshWorkspace]);
 
   const deleteBoardById = useCallback(async (targetBoardId: string): Promise<boolean> => {
-    const targetProject = effectiveBoardProject || project;
+    const targetProject = (allProjectsMode ? rawBoards.find(b => b.id === targetBoardId)?.projectId : undefined) || effectiveBoardProject || project;
     if (!targetProject || demo || isIsolatedOfflineCapture()) return false;
     const bKey = boardStateKey(targetProject, targetBoardId);
     acquireSideMutationLock(bKey);
@@ -983,10 +1000,10 @@ export function DesignWorkspacePage() {
     } finally {
       releaseSideMutationLock(bKey);
     }
-  }, [acquireSideMutationLock, boardId, demo, effectiveBoardProject, project, refreshWorkspace, releaseSideMutationLock]);
+  }, [acquireSideMutationLock, allProjectsMode, boardId, demo, effectiveBoardProject, project, rawBoards, refreshWorkspace, releaseSideMutationLock]);
 
   const mergeBoardFromLibrary = useCallback(async (sourceBoardId: string, targetBoardId: string): Promise<boolean> => {
-    const targetProject = effectiveBoardProject || project;
+    const targetProject = (allProjectsMode ? rawBoards.find(b => b.id === targetBoardId)?.projectId : undefined) || effectiveBoardProject || project;
     if (!targetProject || demo || !sourceBoardId || !targetBoardId || sourceBoardId === targetBoardId || isIsolatedOfflineCapture()) {
       return false;
     }
@@ -1037,7 +1054,7 @@ export function DesignWorkspacePage() {
       releaseSideMutationLock(sourceLockKey);
       releaseSideMutationLock(targetLockKey);
     }
-  }, [acquireSideMutationLock, demo, effectiveBoardProject, ensureCleanBoardBeforeSideAction, project, refreshWorkspace, releaseSideMutationLock]);
+  }, [acquireSideMutationLock, allProjectsMode, demo, effectiveBoardProject, ensureCleanBoardBeforeSideAction, project, rawBoards, refreshWorkspace, releaseSideMutationLock]);
 
   const clearSheetUrlParam = useCallback(() => {
     setParams(
@@ -1520,12 +1537,13 @@ export function DesignWorkspacePage() {
     const allowedDesigns = scope ? new Set(scope.designIds) : null;
     if (allowedDesigns && allowedDesigns.size === 0) return;
     const baseViewer = read?.key === readKey && read ? read.viewer : workspace.viewer ?? emptyDesignViewer;
-    const unreadEntries: Array<{ id: string; version: number; feedbackAt?: string; recordAt?: string }> = [];
+    const unreadEntries: Array<{ projectId: string; id: string; version: number; feedbackAt?: string; recordAt?: string }> = [];
     const optimisticDesigns = { ...baseViewer.designs };
     const cachedSummaryDesigns = previousList?.summary?.projectId === project ? previousList.summary.designs : undefined;
     for (const item of workspace.designs) {
       if (item.readOnlyDemo) continue;
       if (allowedDesigns && !allowedDesigns.has(item.id)) continue;
+      const itemProject = (allProjectsMode ? (allProjectsDesign.entryProjectByRef.get(item)?.id ?? allProjectsDesign.entryProjectMap[item.id]?.id) : undefined) || project;
       const latestVer = latestDesign(item).version;
       const cachedSummaryFeedbackAt = cachedSummaryDesigns?.find(row => row.id === item.id)?.librarySummary?.latestFeedbackAt;
       const fbAt = effectiveDesignFeedbackAt(item, cachedSummaryFeedbackAt);
@@ -1537,7 +1555,7 @@ export function DesignWorkspacePage() {
         (fbAt && fbAt > (old.feedbackAt ?? '')) ||
         (recAt && recAt > (old.recordAt ?? ''))
       ) {
-        unreadEntries.push({ id: item.id, version: latestVer, feedbackAt: fbAt, recordAt: recAt });
+        unreadEntries.push({ projectId: itemProject, id: item.id, version: latestVer, feedbackAt: fbAt, recordAt: recAt });
         optimisticDesigns[item.id] = {
           version: Math.max(old?.version ?? 0, latestVer),
           ...(fbAt ? { feedbackAt: fbAt } : old?.feedbackAt ? { feedbackAt: old.feedbackAt } : {}),
@@ -1554,8 +1572,9 @@ export function DesignWorkspacePage() {
       void (async () => {
         for (const u of unreadEntries) {
           try {
+            const targetProject = u.projectId || project;
             const res = await apiRequest<{ projectId: string; viewer: DesignViewerState }>(
-              designPath(project) + '/viewed',
+              designPath(targetProject) + '/viewed',
               {
                 method: 'POST',
                 body: {
@@ -1567,7 +1586,7 @@ export function DesignWorkspacePage() {
                 },
               },
             );
-            if (res.projectId === project) {
+            if (res.projectId === targetProject) {
               setRead(cur => {
                 if (cur && cur.key === readKey) {
                   return {
@@ -1587,7 +1606,7 @@ export function DesignWorkspacePage() {
         }
       })();
     }
-  }, [boardReadStorageKey, boards, previousList, project, read, readKey, serverReading, workspace]);
+  }, [allProjectsDesign.entryProjectByRef, allProjectsDesign.entryProjectMap, allProjectsMode, boardReadStorageKey, boards, previousList, project, read, readKey, serverReading, workspace]);
   const dismissedStatusStorageKey = project ? `cds.design.dismissed-status.${project}.${permissions?.actorId ?? 'anon'}` : '';
   const [dismissedStatusState, setDismissedStatusState] = useState<{
     key: string;
@@ -1655,12 +1674,24 @@ export function DesignWorkspacePage() {
   const viewedBrief = requirement?.designKey;
   const viewedBriefAt = requirement?.sharedAt;
   const viewingLibrary = !requirementKey && !draftId && !boardId && !activeBoard && !framework && !frameworkList && !waysLibrary;
+  const allProjectsVisitedKey = allProjectsMode && viewingLibrary && serverReading && allProjectsDesign.loadedProjectIds.length > 0
+    ? allProjectsDesign.loadedProjectIds.join(',') : '';
+  useEffect(() => {
+    if (!allProjectsVisitedKey) return;
+    const controller = new AbortController();
+    for (const targetProject of allProjectsVisitedKey.split(',')) {
+      if (!targetProject) continue;
+      void apiRequest<{ projectId: string; viewer: DesignViewerState }>(designPath(targetProject) + '/viewed',
+        { method: 'POST', body: { kind: 'library' }, signal: controller.signal }).catch(() => {});
+    }
+    return () => controller.abort();
+  }, [allProjectsVisitedKey]);
   useEffect(() => {
     if (!readKey) return;
     const mark = viewedDesign && viewedVersion ? { kind: 'design', designId: viewedDesign, version: viewedVersion,
       ...(viewedFeedback ? { feedbackAt: viewedFeedback } : {}), ...(viewedRecord ? { recordAt: viewedRecord } : {}) }
       : viewedBrief && viewedBriefAt ? { kind: 'brief', designKey: viewedBrief, sharedAt: viewedBriefAt }
-        : viewingLibrary ? { kind: 'library' } : undefined;
+        : viewingLibrary && !allProjectsMode ? { kind: 'library' } : undefined;
     if (!mark) return;
     if (viewedDesign && viewedVersion || viewedBrief && viewedBriefAt) {
       setRead(current => {
@@ -1680,10 +1711,14 @@ export function DesignWorkspacePage() {
     const controller = new AbortController();
     void apiRequest<{ projectId: string; viewer: DesignViewerState }>(designPath(project) + '/viewed',
       { method: 'POST', body: mark, signal: controller.signal }).then(result => {
-      if (!controller.signal.aborted && result.projectId === project) setRead({ key: readKey, viewer: result.viewer });
+      if (!controller.signal.aborted && result.projectId === project) {
+        setRead(cur => (cur && cur.key === readKey && allProjectsMode
+          ? { key: readKey, viewer: { ...cur.viewer, designs: { ...cur.viewer.designs, ...result.viewer.designs }, briefs: { ...cur.viewer.briefs, ...result.viewer.briefs } } }
+          : { key: readKey, viewer: result.viewer }));
+      }
     }).catch(() => {});
     return () => controller.abort();
-  }, [readKey, project, serverReading, viewedDesign, viewedVersion, viewedFeedback, viewedRecord, viewedBrief, viewedBriefAt, viewingLibrary]);
+  }, [allProjectsMode, readKey, project, serverReading, viewedDesign, viewedVersion, viewedFeedback, viewedRecord, viewedBrief, viewedBriefAt, viewingLibrary]);
   const objectScope = entry?.scope ?? activeBoard?.scope ?? requirement?.scope;
   const objectSystem = workspace?.systems?.find(row => row.id === objectScope?.systemId);
   const objectModule = objectSystem?.modules.find(row => row.id === objectScope?.moduleId);
@@ -1705,11 +1740,13 @@ export function DesignWorkspacePage() {
   }, [entry?.id, version?.version, recordDelivery]);
   const needsDetail = (id: string, version: number) =>
     !workspace?.designs.some(entry => entry.id === id && entry.versions.some(row => row.version === version && row.prototypeId));
-  const modalSource = usePlanningRead<DesignWorkspace>(authorized && review
+  const modalProjectId = review?.projectId || project;
+  const largeProjectId = large?.projectId || project;
+  const modalSource = usePlanningRead<DesignWorkspace>(authorized && review && modalProjectId
     && (needsDetail(review.entryId, review.version) || needsDetail(review.entryId, review.sourceVersion))
-    ? designDetailPath(project, review.entryId, review.version, review.sourceVersion) : null, reload);
-  const largeSource = usePlanningRead<DesignWorkspace>(authorized && large && needsDetail(large.entryId, large.version)
-    ? designDetailPath(project, large.entryId, large.version) : null, reload);
+    ? designDetailPath(modalProjectId, review.entryId, review.version, review.sourceVersion) : null, reload);
+  const largeSource = usePlanningRead<DesignWorkspace>(authorized && large && largeProjectId && needsDetail(large.entryId, large.version)
+    ? designDetailPath(largeProjectId, large.entryId, large.version) : null, reload);
   const modalEntry = (modalSource.data ?? workspace)?.designs.find(item => item.id === review?.entryId);
   const reviewComment = modalEntry?.comments.find(item => item.id === review?.commentId);
   const reviewVersion = modalEntry?.versions.find(item => item.version === review?.version);
@@ -1817,15 +1854,23 @@ export function DesignWorkspacePage() {
       setIssue(err instanceof Error ? err.message : '复制草稿失败，请稍后重试');
     }
   };
-  const selectFramework = (id: string, targetTab: (typeof frameworkTabs)[number] = 'overview') =>
-    onChange({ design: '', board: '', draft: '', sheet: '', frame: '', framework: id, tab: targetTab, version: '', view: '', compareFrom: '', panel: '', baseline: '', mode: '' });
+  const selectFramework = (id: string, targetTab: (typeof frameworkTabs)[number] = 'overview') => {
+    const fwProject = allProjectsMode ? (allProjectsDesign.frameworkProjectMap[id] || project) : '';
+    onChange({
+      ...(fwProject ? { project: fwProject } : {}),
+      design: '', board: '', draft: '', sheet: '', frame: '', framework: id, tab: targetTab, version: '', view: '', compareFrom: '', panel: '', baseline: '', mode: '',
+    });
+  };
   const changeLibrary = (fields: Record<string, string>) => {
     const keepFrameworkFilter = frameworkId && libraryFilter && fields.framework !== '' && !fields.view;
     onChange(keepFrameworkFilter ? { ...fields, view: 'library' } : fields, Object.hasOwn(fields, 'q'));
   };
   const openReview = (row: DesignEntry, comment: DesignComment, version: DesignVersion) => {
     returnFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    setReview({ entryId: row.id, commentId: comment.id, version: version.version, sourceVersion: comment.version });
+    const ownerId = allProjectsMode
+      ? (allProjectsDesign.entryProjectByRef.get(row)?.id ?? allProjectsDesign.entryProjectMap[row.id]?.id ?? project)
+      : project;
+    setReview({ projectId: ownerId, entryId: row.id, commentId: comment.id, version: version.version, sourceVersion: comment.version });
   };
   const openLarge = (row: DesignEntry, targetVersion: DesignVersion) => {
     returnFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -1833,7 +1878,10 @@ export function DesignWorkspacePage() {
     const root = document.documentElement;
     if (!document.fullscreenElement && root.requestFullscreen) root.requestFullscreen({ navigationUI: 'hide' }).catch(() => undefined);
     const activeScreenId = row.id === entry?.id && targetVersion.version === version?.version ? scene?.id : undefined;
-    setLarge({ entryId: row.id, version: targetVersion.version, ...(activeScreenId ? { screenId: activeScreenId } : {}) });
+    const ownerId = allProjectsMode
+      ? (allProjectsDesign.entryProjectByRef.get(row)?.id ?? allProjectsDesign.entryProjectMap[row.id]?.id ?? project)
+      : project;
+    setLarge({ projectId: ownerId, entryId: row.id, version: targetVersion.version, ...(activeScreenId ? { screenId: activeScreenId } : {}) });
   };
   const replayFocus = () => window.requestAnimationFrame(() => returnFocus.current?.isConnected && returnFocus.current.focus());
   const closeLarge = () => {
@@ -1866,15 +1914,18 @@ export function DesignWorkspacePage() {
     setBusy(true);
     setNotice(''); setIssue('');
     if (type !== 'implementation.switch') setSwitchNotice(undefined);
-    const key = JSON.stringify([project, type, fields]);
+    const commandProject = allProjectsMode && typeof fields.designId === 'string'
+      ? (allProjectsDesign.entryProjectMap[fields.designId]?.id || project)
+      : project;
+    const key = JSON.stringify([commandProject, type, fields]);
     const requestId = pending.current?.key === key ? pending.current.id : crypto.randomUUID();
     pending.current = { key, id: requestId };
     try {
       const endpoint = type === 'handoff.check' ? '/handoff/check' : type === 'feedback.attach' ? '/feedback/attachments'
         : type.startsWith('feedback.') || type.startsWith('turn.') || type.startsWith('control.') || ['brief.reply', 'brief.claim', 'brief.release'].includes(type) ? '/feedback' : '/commands';
-      const response = await apiRequest<{ projectId: string; result?: DesignWriteResult }>(designPath(project) + endpoint,
+      const response = await apiRequest<{ projectId: string; result?: DesignWriteResult }>(designPath(commandProject) + endpoint,
         { method: 'POST', body: { type, requestId, ...fields } });
-      if (response.projectId !== project) throw new Error('操作回执与当前项目不符');
+      if (response.projectId !== commandProject) throw new Error('操作回执与当前项目不符');
       onSaved?.(response.result);
       pending.current = undefined;
       if (!onSaved) setNotice(type === 'reference.generate' ? '已提交补图，请在画廊查看进度。'
@@ -1923,34 +1974,40 @@ export function DesignWorkspacePage() {
     : folder && folder !== '未分组' ? { name: folder, href: scopePath(project, undefined, folder) }
     : undefined;
   const inDetail = authorized && Boolean(entry || activeBoard || (!draftId && boardId) || requirementKey || framework || frameworkList || waysLibrary || group || module);
-  const activeProjectOption = authorized ? options.find(option => option.id === project) : undefined;
-  const activeProjectLabel = activeProjectOption ? (activeProjectOption.aliasName || activeProjectOption.name) : '选择设计项目';
+  const unavailableProject = !allProjectsMode && !authorized && options.length > 0;
   const projectSwitcher = options.length > 0 && (
-    <span className="dw-select-shell dw-crumb-project-shell">
-      <span className="dw-select-shell-display" aria-hidden="true">
-        <span className="dw-select-shell-text">{activeProjectLabel}</span>
-        <span className="dw-select-shell-arrow" />
-      </span>
-      <select className="dw-crumb-project dw-select-shell-native" aria-label="设计项目" value={authorized ? project : ''}
-        onChange={event => setParams(new URLSearchParams({ project: event.target.value }))}>
-        {!authorized && <option value="" disabled>选择设计项目</option>}
-        {options.map(option => <option key={option.id} value={option.id}>{option.aliasName || option.name}</option>)}
-      </select>
-    </span>
+    <TopBarProjectSwitcher
+      ariaLabel="设计项目"
+      allowAll={!publicDemo}
+      value={allProjectsMode ? '' : (authorized ? project : '')}
+      unavailableValue={unavailableProject}
+      placeholderLabel="选择设计项目"
+      projects={options}
+      className="dw-crumb-project-shell"
+      selectClassName="dw-crumb-project"
+      onChange={next => {
+        if (!next) setParams(new URLSearchParams());
+        else setParams(new URLSearchParams({ project: next }));
+      }}
+    />
   );
   const failingVersion = entry && failedBaseline(entry);
   const draftState = entry && designStatus(entry);
   const statusText = draftState === 'failed' && failingVersion
     ? `V${failingVersion} ${statusNames.failed}` : draftState === 'draft' && entry?.upgrade?.status === 'active'
       ? 'V' + entry.upgrade.targetVersion + ' 实施中' : draftState && statusNames[draftState];
-  const breadcrumbs = <TopBar left={<nav className="dw-crumb" aria-label="位置" data-detail={inDetail || undefined}>
-    <span className="dw-crumb-desktop"><MotionLink to="/project-list">CDS</MotionLink><span aria-hidden="true">/</span>
-      {inDetail ? <MotionLink to={libraryPath}>设计</MotionLink> : <span>设计</span>}<span aria-hidden="true">/</span>
-      {projectSwitcher}
-      {parent && <><span aria-hidden="true">/</span><MotionLink className="dw-crumb-parent" to={parent.href}>{parent.name}</MotionLink></>}
-      {waysLibrary && <><span aria-hidden="true">/</span><span aria-current="page">验收方式</span></>}
+  const breadcrumbs = <TopBar left={<nav className="cds-crumb dw-crumb" aria-label="位置" data-detail={inDetail || undefined}>
+    <span className="dw-crumb-desktop">
+      <span data-root="true">
+        <MotionLink to="/project-list">CDS</MotionLink>
+        <span aria-hidden="true" className="cds-crumb-divider" />
+      </span>
+      {inDetail ? <MotionLink to={libraryPath}>设计</MotionLink> : <span className={!projectSwitcher ? 'cds-crumb-active' : undefined}>设计</span>}
+      {projectSwitcher && <><span aria-hidden="true" className="cds-crumb-divider" />{projectSwitcher}</>}
+      {parent && <><span aria-hidden="true" className="cds-crumb-divider" /><MotionLink className="dw-crumb-parent" to={parent.href}>{parent.name}</MotionLink></>}
+      {waysLibrary && <><span aria-hidden="true" className="cds-crumb-divider" /><span className="cds-crumb-active" aria-current="page">验收方式</span></>}
       {activeBoard && !draftVisible && <>
-        <span aria-hidden="true">/</span>
+        <span aria-hidden="true" className="cds-crumb-divider" />
         <MotionLink className="db-topbar-back" to={libraryPath}><ChevronLeft size={14} />返回主页</MotionLink>
         <span className="db-topbar-tag"><BoardCanvasGlyph size={12} />草稿</span>
         {!isMobileViewport && (
@@ -1996,7 +2053,7 @@ export function DesignWorkspacePage() {
           </span>
         )}
       </>}
-      {draftVisible && entry && version && <><span aria-hidden="true">/</span><span className="dw-crumb-draft" aria-current="page">
+      {draftVisible && entry && version && <><span aria-hidden="true" className="cds-crumb-divider" /><span className="dw-crumb-draft" aria-current="page">
         <strong title={version.title}>{version.title}</strong><span className="dw-status" data-state={draftState}>{statusText}</span>
       </span></>}
     </span>
@@ -2384,8 +2441,8 @@ export function DesignWorkspacePage() {
         </div>
       </section>
     );
-    // 记录页已在页头和验收标签展示失败状态。只收起重复提醒，接手和评审操作仍然常驻。
-    return { strip, inMenu: timeline && tone === 'warn' };
+    // 记录和验收页已展示失败状态，重复告警保留在稿件菜单。接手和评审操作仍然常驻。
+    return { strip, inMenu: (timeline || tab === 'accept') && tone === 'warn' };
   })();
   const draftHeader = renderDraftHeader(quickStatus?.inMenu ? quickStatus.strip : null);
   const quickStatusStrip = quickStatus?.inMenu ? null : quickStatus?.strip;
@@ -2657,9 +2714,9 @@ export function DesignWorkspacePage() {
   return <AppShell active="design" topbar={breadcrumbs} wide>
     <Workspace fluid className={`ep-workspace dw-workspace${entry && !demo ? ' dw-workspace--detail' : ''}${activeBoardReady || boardDeepLinkLoading ? ' cds-workspace--fill cds-workspace--bleed dw-board-workspace' : ''}${canvas ? ' cds-workspace--fill dw-workspace--canvas' : ''}${entry && tab === 'log' ? ' cds-workspace--fill dw-workspace--log' : ''}`}>
       {!draftVisible && messages}
-      {!workspace ? (projects.error || (authorized && source.error))
-        ? <p role="alert" className="dw-placeholder">{projects.error ?? source.error} <button type="button" className="ep-button" onClick={() => refresh(value => value + 1)}>重试</button></p>
-        : projects.loading || alias.loading || source.loading ? <DesignWorkspaceSkeleton search={params} />
+      {!workspace ? (projects.error || (allProjectsMode ? allProjectsDesign.error : (authorized && source.error)))
+        ? <p role="alert" className="dw-placeholder">{projects.error ?? (allProjectsMode ? allProjectsDesign.error : source.error)} <button type="button" className="ep-button" onClick={() => refresh(value => value + 1)}>重试</button></p>
+        : projects.loading || alias.loading || (allProjectsMode ? allProjectsDesign.loading : source.loading) ? <DesignWorkspaceSkeleton search={params} />
         : <p className="dw-placeholder">{demo ? '请在页头选择只读演示项目。' : options.length ? '请先在页头选择设计项目，再打开「怎么做？」接入实施智能体。'
           : '当前没有可查看的设计项目。请项目负责人授予访问权限后，再接入实施智能体。'}</p>
       : demo && entry && version && tab === 'log' ? <>
@@ -2831,13 +2888,30 @@ export function DesignWorkspacePage() {
       </p>
       : waysLibrary ? <DesignWays workspace={workspace} way={params.get('way') ?? undefined}
         types={params.get('types') === '1'} canWrite={Boolean(permissions?.write)} onChange={fields => onChange(fields, true)} /> : <>
+        {allProjectsMode && allProjectsDesign.failedProjects.length > 0 && (
+          <div role="alert" data-testid="design-all-projects-partial-error" className="ep-error mb-3 flex flex-wrap items-center justify-between gap-2">
+            <span>
+              有 {allProjectsDesign.failedProjects.length} 个项目的设计库读取失败（{allProjectsDesign.failedProjects.map(p => `${p.name}：${p.error}`).join('；')}），下方仅展示已读通项目的稿件与草稿。
+            </span>
+            <button type="button" className="ep-button" onClick={refreshWorkspace}>重试读取</button>
+          </div>
+        )}
         <DesignLibrary workspace={workspace} boards={boards} kindFilter={kindFilter} query={query} onChange={changeLibrary} mode={mode}
-          viewer={viewer} viewedBoards={viewedBoards} dismissedStatusMap={dismissedStatusMap} onMarkAllChangesRead={markAllChangesRead} frameworkList={frameworkList} onFramework={selectFramework} command={command}
+          allProjectsMode={allProjectsMode}
+          entryProjectByRef={allProjectsMode ? allProjectsDesign.entryProjectByRef : undefined}
+          briefProjectByRef={allProjectsMode ? allProjectsDesign.briefProjectByRef : undefined}
+          entryProjectMap={allProjectsMode ? allProjectsDesign.entryProjectMap : undefined}
+          projectNamesById={allProjectsMode ? allProjectsDesign.projectNamesById : undefined}
+          viewer={viewer} viewedBoards={viewedBoards} dismissedStatusMap={dismissedStatusMap} onMarkAllChangesRead={markAllChangesRead} frameworkList={frameworkList} onFramework={selectFramework}
+          command={allProjectsMode ? undefined : command}
           onPatchBoard={patchBoardFromLibrary}
-          onMergeBoard={mergeBoardFromLibrary}
+          onMergeBoard={allProjectsMode ? undefined : mergeBoardFromLibrary}
           onDeleteBoard={deleteBoardById}
           onOpenTutorial={() => onChange({ panel: 'tutorial' })}
-          onReview={openReview} onLarge={openLarge} headerActions={demo ? <span className="ep-caption">只读演示</span> : <>
+          onReview={openReview} onLarge={openLarge} headerActions={demo ? <span className="ep-caption">只读演示</span> : allProjectsMode && options.length > 1 ? <>
+            <button className="ep-button" type="button" disabled title="当前处于「全部项目」全景浏览模式；请先在顶栏切换到目标项目后再新建草稿"><BoardCanvasGlyph size={14} />新建草稿</button>
+            {permissions?.write && <button className="ep-button ep-button--primary" type="button" disabled title="当前处于「全部项目」全景浏览模式；请先在顶栏切换到目标项目后再发布稿件"><Upload />发布稿件</button>}
+          </> : <>
             <DesignSkillsMenu linked={panel === 'cli' || panel === 'skills'} projectId={workspace.projectId}
               dismiss={() => { if (panel === 'cli' || panel === 'skills') dismissPanel(panel); }} onAccess={() => requestAgentAccess('design-publish')} onOpenTutorial={() => onChange({ panel: 'tutorial' })} />
             {Boolean(permissions) && <button className="ep-button" type="button" data-testid="open-new-board-btn" title="免申请设计发布权限，上传 HTML 一步创建草稿并在内部新增纸张迭代" onClick={() => onChange({ panel: 'new-board' })}><BoardCanvasGlyph size={14} />新建草稿</button>}

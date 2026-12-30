@@ -4,6 +4,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useSearchParams } from 'react-router-dom';
 import { Archive, ChevronLeft, ChevronRight, GitBranch, MoreHorizontal, Plug, Plus, RefreshCw, Search } from 'lucide-react';
 import { AppShell, Crumb, TopBar, Workspace } from '@/components/layout/AppShell';
+import { TopBarProjectSwitcher } from '@/components/layout/TopBarProjectSwitcher';
+import { resolveScopedProjectId, useGlobalProjectScope } from '@/lib/globalProjectScope';
 import { CodeReviewsSkeleton } from '@/components/skeletons/CodeReviewsSkeleton';
 import { apiRequest } from '@/lib/api';
 import { codeReviewAction, getCodeReviewTask, listCodeReviewPage, type CodeReviewTask, type CodeReviewTaskPage, type ReviewListSource, type ReviewListStatus } from '@/lib/codeReviews';
@@ -28,12 +30,13 @@ export function CodeReviewsPage(): JSX.Element {
   const [params, setParams] = useSearchParams();
   const location = useLocation(), navigate = useNavigate();
   const locationState = location.state as ReviewLocationState | null;
-  const projectId = params.get('project') || '', selectedId = params.get('task') || '', view = params.get('view') || '';
+  const globalProjectScope = useGlobalProjectScope();
+  const projectId = resolveScopedProjectId(params.get('project'), globalProjectScope), selectedId = params.get('task') || '', view = params.get('view') || '';
   const history = params.get('history') === '1';
   const source = REVIEW_LIST_SOURCES.includes(params.get('source') as ReviewListSource) ? params.get('source') as ReviewListSource : 'source';
   const status = REVIEW_LIST_STATUSES.includes(params.get('status') as ReviewListStatus) ? params.get('status') as ReviewListStatus : 'all';
   const query = params.get('q') || '', page = positivePage(params.get('page'));
-  const [projects, setProjects] = useState<ReviewProjectOption[]>([]), [capabilities, setCapabilities] = useState<ReviewCapabilities | null>(null);
+  const [projects, setProjects] = useState<ReviewProjectOption[]>([]), [projectsLoading, setProjectsLoading] = useState(true), [capabilities, setCapabilities] = useState<ReviewCapabilities | null>(null);
   const [data, setData] = useState<CodeReviewTaskPage | null>(null), [selected, setSelected] = useState<CodeReviewTask | null>(null);
   const [setupError, setSetupError] = useState(''), [listError, setListError] = useState(''), [actionError, setActionError] = useState('');
   const [notice, setNotice] = useState(''), [pending, setPending] = useState(false), [loading, setLoading] = useState(true);
@@ -44,10 +47,11 @@ export function CodeReviewsPage(): JSX.Element {
   const alive = useRef(true), restored = useRef(''), dataProject = useRef(projectId);
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
   useEffect(() => {
-    const controller = new AbortController(); setSetupError('');
+    const controller = new AbortController(); setSetupError(''); setProjectsLoading(true);
     void Promise.all([apiRequest<{ projects: ReviewProjectOption[] }>('/api/projects', { signal: controller.signal }), apiRequest<ReviewCapabilities>('/api/code-reviews/capabilities', { signal: controller.signal })])
       .then(([result, caps]) => { if (!controller.signal.aborted) { setProjects(result.projects); setCapabilities(caps); } })
-      .catch(() => { if (!controller.signal.aborted) setSetupError('项目与服务信息暂时无法读取，已有报告仍可查看。'); });
+      .catch(() => { if (!controller.signal.aborted) setSetupError('项目与服务信息暂时无法读取，已有报告仍可查看。'); })
+      .finally(() => { if (!controller.signal.aborted) setProjectsLoading(false); });
     return () => controller.abort();
   }, [refresh]);
   useEffect(() => { setSearch(query); }, [query]);
@@ -128,7 +132,33 @@ export function CodeReviewsPage(): JSX.Element {
   };
   const projectName = (id: string): string => { const project = projects.find(p => p.id === id); return project?.aliasName || project?.name || id; };
   const requestRefresh = (): void => { setRefresh(n => n + 1); };
-  const topbar = <TopBar left={<>{selectedId || view ? <button type="button" className="cr-topbar-back" aria-label="返回审查列表" onClick={back}><ChevronLeft /></button> : null}<Crumb items={[{ label: 'CDS', href: '/project-list' }, { label: '代码审查', href: selectedId || view ? '/code-reviews' : undefined }, ...(selectedId ? [{ label: selected?.title || '阅读报告' }] : view ? [{ label: view === 'mcp' ? 'MCP 接入' : view === 'import' ? '导入报告' : '发起审查' }] : [])]} /></>} right={<ReviewButton tone="ghost" disabled={loading} aria-label={loading ? '正在更新审查列表' : '刷新审查列表'} onClick={requestRefresh}><RefreshCw className={loading ? 'animate-spin' : undefined} />刷新</ReviewButton>} />;
+  const topbar = <TopBar left={<>{selectedId || view ? <button type="button" className="cr-topbar-back" aria-label="返回审查列表" onClick={back}><ChevronLeft /></button> : null}<Crumb items={[
+    { label: 'CDS', href: '/project-list' },
+    { label: '代码审查', href: selectedId || view ? (projectId ? `/code-reviews?project=${encodeURIComponent(projectId)}` : '/code-reviews') : undefined },
+    {
+      label: '',
+      dropdown: (
+        <TopBarProjectSwitcher
+          ariaLabel="筛选审查项目"
+          value={projectId}
+          projects={projects}
+          loading={projectsLoading}
+          onChange={(next) => {
+            setActionError('');
+            setNotice('');
+            updateList({
+              project: next || undefined,
+              task: undefined,
+              report: undefined,
+              issue: undefined,
+              tab: undefined,
+            });
+          }}
+        />
+      ),
+    },
+    ...(selectedId ? [{ label: selected?.title || '阅读报告' }] : view ? [{ label: view === 'mcp' ? 'MCP 接入' : view === 'import' ? '导入报告' : '发起审查' }] : []),
+  ]} /></>} right={<ReviewButton tone="ghost" disabled={loading} aria-label={loading ? '正在更新审查列表' : '刷新审查列表'} onClick={requestRefresh}><RefreshCw className={loading ? 'animate-spin' : undefined} />刷新</ReviewButton>} />;
   const rowHref = (task: CodeReviewTask): string => { const next = new URLSearchParams(params); next.set('task', task.id); return `/code-reviews?${next}`; };
   if (!view && !selectedId && !data && loading) return <AppShell active="code-reviews" wide topbar={topbar}><Workspace fluid className="cr-ui"><CodeReviewsSkeleton /></Workspace></AppShell>;
   return <AppShell active="code-reviews" wide topbar={topbar}><Workspace fluid className="cr-ui"><div className="cr-stack cr-fade">
@@ -145,7 +175,6 @@ export function CodeReviewsPage(): JSX.Element {
           <details className="cr-mobile"><summary className="cr-button cr-icon-button" aria-label="更多审查操作"><MoreHorizontal /></summary><div className="cr-overflow-menu"><ReviewButton tone="ghost" onClick={() => navigateView('mcp')}>MCP 接入</ReviewButton></div></details>
         </div></header>
         <div className="cr-filters"><div className="cr-segment" role="group" aria-label="记录来源">{REVIEW_LIST_SOURCES.map(key => <button type="button" key={key} aria-pressed={source === key} onClick={() => updateList({ source: key })}>{sourceLabels[key]}{data ? <span className="cr-muted cr-num">{data.totals[key]}</span> : null}</button>)}</div>
-          <select aria-label="筛选审查项目" className="cr-input cr-filter-project" value={projectId} onChange={e => updateList({ project: e.target.value || undefined })}><option value="">全部项目</option>{projects.map(p => <option key={p.id} value={p.id}>{p.aliasName || p.name}</option>)}</select>
           <select aria-label="筛选任务状态" className="cr-input cr-filter-state" value={status} onChange={e => updateList({ status: e.target.value })}><option value="all">全部状态</option><option value="active">处理中</option><option value="partial">部分覆盖</option><option value="attention">需处理</option><option value="completed">已完成 / 已保存</option><option value="failed">失败</option><option value="cancelled">已取消</option><option value="queued">排队中</option></select>
           <label className="cr-search cr-filter-query"><Search aria-hidden="true" /><span className="sr-only">搜索审查任务</span><input type="search" className="cr-input" value={search} onChange={e => setSearch(e.target.value)} placeholder="搜索报告、分支、SHA" maxLength={300} /></label>
           <ReviewButton tone="ghost" className="cr-end cr-history-pill" onClick={() => updateList({ history: history ? undefined : '1' })}>

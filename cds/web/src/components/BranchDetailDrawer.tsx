@@ -402,7 +402,7 @@ interface GithubWebhookDelivery {
   commitMessage?: string;
   actor?: string;
   signatureValid: boolean;
-  dispatchAction: 'branch-created' | 'deploy' | 'skipped' | 'ignored' | 'error';
+  dispatchAction: 'branch-created' | 'deploy' | 'queued' | 'skipped' | 'ignored' | 'error';
   dispatchReason?: string;
   branchId?: string;
   deployDispatched?: boolean;
@@ -2923,7 +2923,7 @@ export function BranchDetailDrawer({
         className={`cds-branch-detail-drawer cds-drawer-anim pointer-events-auto relative z-10 ml-auto flex h-full w-full flex-col bg-[hsl(var(--surface-base))] shadow-[-0.75rem_0_2rem_-1rem_hsl(var(--scrim)/0.24)] ${effectiveWideDrawer ? 'md:w-[min(96vw,90rem)] md:border-l' : 'md:w-2/3 md:border-l'} md:border-[hsl(var(--hairline-strong))]`}
         style={{ minHeight: 0 }}
       >
-        <header className="cds-branch-detail-header flex min-h-14 shrink-0 items-center justify-between gap-3 border-b border-[hsl(var(--hairline))] px-4 py-2">
+        <header className="cds-branch-detail-header flex min-h-14 shrink-0 items-center justify-between gap-3 px-4 py-2">
           <div className="flex min-w-0 flex-1 items-center gap-2">
             <span className="shrink-0 whitespace-nowrap text-sm font-semibold">分支详情</span>
             {branch ? (
@@ -4916,6 +4916,7 @@ function SystemLogsPanel({ state, query }: { state: SystemLogsState; query: stri
 
 function dispatchActionLabel(action: GithubWebhookDelivery['dispatchAction']): string {
   switch (action) {
+    case 'queued': return '已排队';
     case 'deploy': return '触发部署';
     case 'branch-created': return '新建分支';
     case 'ignored': return '已忽略';
@@ -4927,6 +4928,7 @@ function dispatchActionLabel(action: GithubWebhookDelivery['dispatchAction']): s
 
 function dispatchActionClass(action: GithubWebhookDelivery['dispatchAction']): string {
   switch (action) {
+    case 'queued': return 'border-info/40 bg-info-soft text-info';
     case 'deploy':
     case 'branch-created':
       return 'border-ok/30 bg-ok-soft text-ok';
@@ -5091,7 +5093,7 @@ function TriggerLogsPanel({
                   {item.deployDispatchError ? (
                     <span className="rounded border border-destructive/35 bg-destructive/10 px-1.5 py-0.5 text-destructive">派发失败</span>
                   ) : null}
-                  {item.deployDedupSkipped ? (
+                  {item.deployDedupSkipped && item.dispatchAction !== 'queued' ? (
                     <span className="rounded border border-warn/30 bg-warn-soft px-1.5 py-0.5 text-warn">重复触发已去重</span>
                   ) : null}
                   {item.selfStatusBroadcast ? (

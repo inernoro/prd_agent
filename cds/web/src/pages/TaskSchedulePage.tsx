@@ -4,6 +4,8 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { AlarmClock, ArrowDown, ArrowLeft, ArrowUp, CalendarClock, ChevronDown, Globe2, Pencil, Play, Plus, RefreshCw, Rocket, Save, SlidersHorizontal, Terminal, Trash2, type LucideIcon } from 'lucide-react';
 import { useLocation, useSearchParams } from 'react-router-dom';
 import { AppShell, Crumb, PaletteHint, TopBar, Workspace } from '@/components/layout/AppShell';
+import { TopBarProjectSwitcher } from '@/components/layout/TopBarProjectSwitcher';
+import { resolveScopedProjectId, useGlobalProjectScope } from '@/lib/globalProjectScope';
 import { MotionLink } from '@/components/layout/RouteMotion';
 import { Button } from '@/components/ui/button';
 import { DropdownItem, DropdownMenu } from '@/components/ui/dropdown-menu';
@@ -170,13 +172,23 @@ function TaskScheduleWorkspace(): JSX.Element {
     }, { replace: !fromCard });
   }, [setSelectionParams]);
   const closeJob = () => cardOrigin ? navigate(cardOrigin) : setSelectedId('');
+  const globalProjectScope = useGlobalProjectScope();
   // 只改变任务选择不应重拉目录或重新展示整页加载器。
   const projectSearch = useMemo(() => {
     const params = new URLSearchParams(location.search);
     params.delete('job');
     params.delete('section');
+    const explicitProject = params.get('project');
+    if (explicitProject !== null) {
+      const normalized = explicitProject.trim();
+      if (!normalized || normalized.toLowerCase() === 'all') {
+        params.delete('project');
+      }
+    } else if (globalProjectScope) {
+      params.set('project', globalProjectScope);
+    }
     return params.toString();
-  }, [location.search]);
+  }, [location.search, globalProjectScope]);
   const projectFilter = taskScheduleProjectReference(projectSearch);
   const [projects, setProjects] = useState<ProjectLite[]>([]);
   const [rawJobs, setJobs] = useState<ScheduledJob[]>([]);
@@ -640,6 +652,9 @@ function TaskScheduleWorkspace(): JSX.Element {
     jobs, projectName, now, openId: expandedRunId, onOpen: setExpandedRunId, onSelectJob: selectJob, onRecover: recoverRun,
   };
 
+  const selectedTopBarProject = projects.find(p => p.id === projectFilter || p.slug === projectFilter)?.id
+    || resolveScopedProjectId(selectionParams.get('project'), globalProjectScope);
+
   return (
     <AppShell
       active="task-schedule"
@@ -647,9 +662,35 @@ function TaskScheduleWorkspace(): JSX.Element {
       topbar={(
         <TopBar
           left={(
-            <>
-              <Crumb items={[{ label: 'CDS', href: '/project-list' }, { label: '任务中心' }]} />
-            </>
+            <Crumb
+              items={[
+                { label: 'CDS', href: '/project-list' },
+                { label: '任务中心' },
+                {
+                  label: '',
+                  dropdown: (
+                    <TopBarProjectSwitcher
+                      ariaLabel="所属项目"
+                      value={selectedTopBarProject}
+                      projects={projects}
+                      loading={loading && !hasSnapshot}
+                      onChange={(next) => {
+                        const params = new URLSearchParams(selectionParams);
+                        if (next) params.set('project', next); else params.delete('project');
+                        params.delete('job');
+                        setSelectionParams(params);
+                      }}
+                    />
+                  ),
+                },
+              ]}
+            />
+          )}
+          mobilePrimary={(
+            <Button size="sm" disabled={!hasSnapshot} onClick={() => newJob()}>
+              <Plus />
+              新建
+            </Button>
           )}
           right={(
             <>
@@ -673,21 +714,11 @@ function TaskScheduleWorkspace(): JSX.Element {
       <Workspace fluid className="cds-workspace--fill cds-workspace--bleed">
         <div ref={rootRef} className="flex h-full min-h-0 flex-col">
         {loading && !hasSnapshot ? <TaskScheduleSkeleton section={section} detail={Boolean(selectedId)} /> : <>
-        {section !== 'platform' && <div className="flex items-center gap-3 px-4 pt-3 text-sm">
-          <label htmlFor="schedule-project">所属项目</label>
-          <select id="schedule-project" className={`${compactInputClass} max-w-[65%] sm:max-w-xs`}
-            value={projects.find(p => p.id === projectFilter || p.slug === projectFilter)?.id || ''}
-            onChange={event => {
-              const params = new URLSearchParams(selectionParams);
-              if (event.target.value) params.set('project', event.target.value); else params.delete('project');
-              params.delete('job');
-              setSelectionParams(params);
-            }}>
-            <option value="">全部项目</option>
-            {projects.map(p => <option key={p.id} value={p.id}>{projectName(p.id)}</option>)}
-          </select>
-        </div>}
-        <TaskCenterNavigation section={selectedJob ? 'tasks' : section} badgeFor={sectionBadge} onSelect={setSection} />
+        <TaskCenterNavigation
+          section={selectedJob ? 'tasks' : section}
+          badgeFor={sectionBadge}
+          onSelect={setSection}
+        />
         <div className={TASK_SECTIONS_CLASS}>
         {error ? <ErrorBlock message={error} /> : null}
         {loadError ? <div role="alert" className={`mb-3 flex flex-wrap items-center gap-2 rounded-md border px-3 py-2 ${hasSnapshot ? 'border-warn/30 bg-warn-soft text-warn' : 'border-bad/30 bg-bad-soft text-bad'}`}><p className="min-w-0 flex-1 basis-[15rem] text-sm">{hasSnapshot ? '刷新失败：' : '任务读取失败：'}{loadError}；{hasSnapshot ? '最新状态待确认。' : '尚未确认是否存在任务。'}</p><Button className="min-h-11" size="sm" variant="outline" disabled={loading} onClick={() => void load()}>重试读取</Button></div> : null}

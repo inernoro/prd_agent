@@ -240,6 +240,133 @@ async function check(name: string, run: (page: Page) => Promise<void>, hosted = 
 }
 
 try {
+  for (const width of [375, 1280]) await check('v13-zero-layout-' + width, async page => {
+    // A display:contents outer wrapper alone still leaks the shadow host into a flex/grid layout.
+    const body = page.locator('body');
+    await body.evaluate(el => {
+      el.style.cssText = 'margin:0;display:grid;height:100dvh;grid-auto-rows:1fr;gap:24px';
+      el.querySelector('h1')!.style.margin = '0';
+    });
+    const surface = page.locator('h1');
+    assert.equal((await surface.boundingBox())!.height, 664, '挂件不能占用宿主网格的一行');
+    const anchor = await geometry(page);
+    await body.evaluate(el => {
+      const dock = document.createElement('div');
+      dock.id = 'composer';
+      dock.style.cssText = 'position:fixed;bottom:0;left:0;right:0;padding:10px;display:grid;gap:6px';
+      dock.innerHTML = '<div><button>插入</button></div><textarea style="box-sizing:border-box;height:48px"></textarea><small>输入提示</small>';
+      el.append(dock);
+    });
+    const composer = page.locator('#composer');
+    const input = composer.locator('textarea');
+    const checkDock = async () => {
+      await settle(page);
+      const badge = await geometry(page);
+      const box = (await input.boundingBox())!;
+      assert.deepEqual([box.x, box.width], [10, width - 20]);
+      assert.ok(badge.y + badge.height + 6 <= (await composer.boundingBox())!.y, '连同工具、提示一起避让');
+    };
+    await checkDock();
+    await composer.getByRole('button').click();
+    await input.fill('草稿');
+    await input.evaluate(el => { el.style.height = '94px'; });
+    await checkDock();
+    await composer.evaluate(el => { el.hidden = true; el.style.display = 'none'; });
+    const bar = page.locator('#cds-v13-widget .cds-bar');
+    await settle(page);
+    await bar.evaluate(async el => { await Promise.allSettled(el.getAnimations().map(a => a.finished)); });
+    const back = await geometry(page);
+    assert.deepEqual([back.x, back.y], [anchor.x, anchor.y], '收起后回到原位');
+    await composer.evaluate(el => { el.hidden = false; el.style.display = 'grid'; });
+    await checkDock();
+    assert.equal(await input.inputValue(), '草稿');
+    assert.equal(await page.evaluate(() => localStorage.getItem('cds-pos')), null);
+  }, false, width);
+  await check('v13-pager-above-bottom-nav', async page => {
+    await page.evaluate(() => {
+      const pane = document.createElement('main');
+      pane.style.cssText = 'position:fixed;inset:0 8px 82px;display:flex;flex-direction:column;justify-content:flex-end';
+      pane.innerHTML = '<div style="height:45px;display:flex;align-items:center;justify-content:space-between"><span>第 1 页</span><button>下一页</button></div>';
+      const nav = document.createElement('nav');
+      nav.style.cssText = 'position:fixed;inset:auto 0 0;height:65px';
+      document.body.append(pane, nav);
+    });
+    await settle(page);
+    const badge = await geometry(page);
+    const pager = (await page.locator('main > div').boundingBox())!;
+    assert.ok(badge.y + badge.height + 6 <= pager.y, '星球避开底部导航后也不能挡住分页文字');
+    await page.getByRole('button', { name: '下一页' }).click();
+    await page.locator('main').evaluate(el => {
+      const list = document.createElement('div');
+      list.style.cssText = 'position:absolute;inset:0 0 45px;overflow:auto';
+      list.innerHTML = '<button style="display:block;width:100%;height:96px">记录</button>'.repeat(8);
+      el.prepend(list);
+      const header = document.createElement('header');
+      header.style.cssText = 'position:fixed;inset:0 0 auto;height:48px';
+      header.innerHTML = '<button>返回</button>';
+      document.body.append(header);
+    });
+    await settle(page);
+    const full = await geometry(page);
+    assert.ok(full.y >= 48 && full.y + full.height + 6 <= pager.y, '整屏是卡片时也要保留导航与分页');
+    await page.getByRole('button', { name: '记录' }).nth(4).click();
+    await page.getByRole('button', { name: '下一页' }).click();
+  });
+  await check('v13-stacked-docks-and-reduced-motion', async page => {
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    const anchor = await geometry(page);
+    await page.evaluate(() => {
+      for (const offset of [0, 160, 320]) {
+        const dock = document.createElement('footer');
+        dock.style.cssText = 'position:fixed;bottom:' + offset + 'px;left:0;right:0;height:160px';
+        dock.innerHTML = '<button>操作</button>';
+        document.body.append(dock);
+      }
+    });
+    await settle(page);
+    const clear = await geometry(page);
+    assert.ok(clear.y + clear.height <= 178, '多个操作区相邻时，避让后不能再压住第二个操作区');
+    const widget = page.locator('#cds-v13-widget');
+    await widget.locator('.cds-fold').press('Enter');
+    await widget.locator('.cds.open').waitFor({ state: 'attached' });
+    await settleEntry(page);
+    const panel = (await widget.locator('.cds-panel').boundingBox())!;
+    assert.ok(panel.height > 200 && panel.y + panel.height <= 664, '让到上方后面板仍有展开空间');
+    await widget.locator('.cds-fold').press('Enter');
+    await settleEntry(page);
+    await page.locator('footer').evaluateAll(nodes => nodes.forEach(node => node.remove()));
+    await settle(page);
+    assert.equal(await widget.locator('.cds-bar').evaluate(el => el.getAnimations().length), 0);
+    const back = await geometry(page);
+    assert.deepEqual([back.x, back.y, back.width, back.height], [anchor.x, anchor.y, anchor.width, anchor.height]);
+  });
+  await check('v13-dragged-anchor-avoids-toolbar', async page => {
+    const start = await geometry(page);
+    await page.mouse.move(start.x + 16, start.y + 16);
+    await page.mouse.down();
+    await page.mouse.move(350, 604, { steps: 8 });
+    await page.mouse.up();
+    await settle(page);
+    const anchor = await geometry(page);
+    assert.ok(anchor.x > 300);
+    const saved = await page.evaluate(() => localStorage.getItem('cds-pos'));
+    await page.evaluate(() => {
+      const row = document.createElement('div');
+      row.setAttribute('role', 'toolbar');
+      row.style.cssText = 'position:fixed;bottom:0;left:0;right:0;height:100px;';
+      row.innerHTML = '<button>下一页</button>';
+      document.body.append(row);
+    });
+    await settle(page);
+    const clear = await geometry(page);
+    assert.ok(clear.y + clear.height <= 558);
+    await page.getByRole('toolbar').evaluate(el => el.remove());
+    await settle(page);
+    await page.locator('#cds-v13-widget .cds-bar').evaluate(async el => { await Promise.allSettled(el.getAnimations().map(a => a.finished)); });
+    const back = await geometry(page);
+    assert.deepEqual([back.x, back.y], [anchor.x, anchor.y]);
+    assert.equal(await page.evaluate(() => localStorage.getItem('cds-pos')), saved);
+  });
   for (const width of [390, 1440]) await check(`preview-panel-summary-${width}`, async page => {
     const widget = page.locator('#cds-v13-widget');
     const fold = widget.locator('.cds-fold');
@@ -638,6 +765,36 @@ try {
     await update({ githubCommitSha: null, targetCommitSha: null, ciTargetSha: null, ciImageStatus: null, ciRunTiming: null, previewDeployment: null });
     await expectStatusOnly(page);
   }, false, 390, [], 4);
+  await check('v13-maintenance-queue-resumes', async page => {
+    const target = 'b'.repeat(40);
+    const widget = page.locator('#cds-v13-widget');
+    const badge = widget.locator('.cds-status');
+    await page.evaluate(commitSha => window.widgetFixture.updateDelivery({
+      githubCommitSha: commitSha, targetCommitSha: commitSha, ciTargetSha: commitSha, ciImageStatus: 'ready',
+      lastDeployDispatchCommitSha: commitSha, lastDeployDispatchStatus: 'queued',
+    }), target);
+    await badge.filter({ hasText: '部署排队中' }).waitFor({ state: 'attached', timeout: 5000 });
+    await widget.locator('.cds-open').click();
+    await widget.locator('.cds-sub').filter({ hasText: 'CDS 自更新中' }).waitFor();
+    await widget.locator('.cds-seg [data-all="1"]').click();
+    assert.match(await widget.locator('.cds-sub').innerText(), /自动继续/);
+    assert.equal(await widget.locator('[data-act="redeploy"]').isDisabled(), true);
+    await widget.locator('.cds-seg [data-all=""]').click();
+    assert.match(await widget.locator('.cds-msg').innerText(), /无需重复部署/);
+    assert.equal(await widget.getByText('部署失败', { exact: true }).count(), 0);
+    await settleEntry(page);
+    await page.screenshot({ path: path.join(output, 'queue.png') });
+    await page.evaluate(commitSha => window.widgetFixture.updateDelivery({ lastDeployDispatchStatus: 'accepted',
+      previewDeployment: { id: 'fixture-run', commitSha, status: 'starting' } }), target);
+    await badge.filter({ hasText: '部署中' }).waitFor({ state: 'attached', timeout: 5000 });
+    await page.evaluate(commitSha => {
+      window.widgetFixture.runningSha = commitSha;
+      window.widgetFixture.updateDelivery({ previewDeployment: { id: 'fixture-run', commitSha, status: 'running' } });
+    }, target);
+    await widget.locator('.cds-status').filter({ hasText: '新版本已上线' }).waitFor({ state: 'attached', timeout: 5000 });
+    assert.equal(await widget.locator('[data-act="redeploy"]').isEnabled(), true);
+    assert.equal(await page.evaluate(() => window.widgetFixture.calls.some(url => url.endsWith('/deploy'))), false);
+  }, false, 390);
   await check('v13-missed-deployment-completion', async page => {
     const target = 'b'.repeat(40);
     await page.evaluate(target => {

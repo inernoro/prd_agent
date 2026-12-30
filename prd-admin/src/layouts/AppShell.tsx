@@ -884,7 +884,7 @@ export default function AppShell() {
               type="button"
               onClick={() => {
                 useAgentSwitcherStore.getState().resetServerSync();
-                logout();
+                logout('manual');
                 setMobileDrawerOpen(false);
                 navigate('/login', { replace: true });
               }}
@@ -1224,7 +1224,7 @@ export default function AppShell() {
                   className={ACCOUNT_MENU_ROW_CLASS}
                   onSelect={() => {
                     useAgentSwitcherStore.getState().resetServerSync();
-                    logout();
+                    logout('manual');
                     navigate('/login', { replace: true });
                   }}
                 >

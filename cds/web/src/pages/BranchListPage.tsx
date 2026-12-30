@@ -125,7 +125,7 @@ import { DropdownDivider, DropdownItem, DropdownLabel, DropdownMenu } from '@/co
 import { apiRequest, ApiError, apiUrl, postSse } from '@/lib/api';
 import { consumeSse } from '@/lib/sse';
 import { canQuickStartBranch } from '@/lib/branch-quick-actions';
-import { branchCardPhase, deployOutcome, deployingServiceIds, isDeployPhase, isDeployStartedPhase, type BranchCardPhase } from '@/lib/branchCardPhase';
+import { branchCardPhase, deployOutcome, deployingServiceIds, dispatchFromSnapshot, isDeployPhase, isDeployStartedPhase, type BranchCardPhase } from '@/lib/branchCardPhase';
 import { profileColor, profileShortName } from '@/lib/replica-colors';
 import { branchSnapshotEmpty, reduceBranchListState, type BranchSnapshotFrame, type BranchListAction, type BranchListSlice } from '@/lib/branch-list-state';
 import { releaseCenterHref } from '@/lib/releaseCenter';
@@ -240,6 +240,8 @@ interface BranchSummary {
   lastPullAt?: string;
   lastDeployAt?: string;
   lastDeployStartedAt?: string;
+  lastDeployDispatchStatus?: string;
+  lastDeployDispatchCommitSha?: string;
   /** 构建并发闸排队快照（2026-07-09）：存在 = 有服务仍在排队等构建槽位。 */
   buildQueue?: {
     queuedAt: string;
@@ -1451,13 +1453,18 @@ function runningServiceCount(branch: BranchSummary): number {
   return Object.values(branch.services || {}).filter((svc) => svc.status === 'running').length;
 }
 
+function maintenanceQueued(branch: BranchSummary): boolean {
+  return branch.lastDeployDispatchStatus === 'queued' && !!branch.lastDeployDispatchCommitSha
+    && branch.lastDeployDispatchCommitSha === (branch.githubCommitSha || branch.ciTargetSha);
+}
+
 /**
  * 「未运行」分组的判据（2026-09-29）：停下的、从没部署过的分支收到网格下方一个可折叠分组里，
  * 真有服务或部署操作在跑的留在活跃区；CI等待/失败但没有任何活跃服务的归入未运行。
  */
 function isDormantBranch(branch: BranchSummary, action?: BranchAction): boolean {
   if (branch.archive || action?.status === 'running') return false;
-  if (branch.status !== 'idle' || branch.buildQueue) return false;
+  if (branch.status !== 'idle' || branch.buildQueue || maintenanceQueued(branch)) return false;
   // 从停止状态单独部署一个服务时，分支聚合状态到结束前一直是 idle，只有那个服务在 building / starting；
   // 这时它在部署，不许收进「未运行」分组被折叠藏起来（Codex P2，PR #1646）。
   if (deployingServiceIds(branch.services).length > 0) return false;
@@ -1495,6 +1502,7 @@ function summarizeBranchStates(
       status: branch.status,
       services: branch.services,
       buildQueue: branch.buildQueue,
+      maintenanceQueued: maintenanceQueued(branch),
       ciImageStatus: branch.ciImageStatus,
       prebuilt: branch.deployRuntime?.prebuilt,
       prebuiltProfileIds: branch.deployRuntime?.prebuiltProfileIds,
@@ -1505,8 +1513,8 @@ function summarizeBranchStates(
     // 只有被动的「等 CI 镜像」让位给真实失败（Codex P2，PR #1646）
     const failed = branchHasDeployFailure(branch, projectProfileIds);
     const cardPhase = phase?.key === 'ci-waiting' && failed ? null : phase;
-    if (branch.status === 'error' || (failed && !cardPhase)) errored += 1;
-    else if (cardPhase?.key === 'queued') queued += 1;
+    if (cardPhase?.key === 'queued') queued += 1;
+    else if (branch.status === 'error' || (failed && !cardPhase)) errored += 1;
     else if (cardPhase && isDeployPhase(cardPhase)) building += 1;
     else if (branch.status === 'running') running += 1;
   }
@@ -2618,6 +2626,9 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
     source.onopen = diagnostics.open;
     source.onerror = () => handleFailure('transport');
     const applySseAction = (action: BranchListAction<BranchSummary>) => {
+      if (action.type === 'sseBranchUpsert') {
+        action = { ...action, branch: { ...action.branch, ...dispatchFromSnapshot(action.branch) } };
+      }
       for (const pending of pendingSnapshots.current) pending.accept(action);
       let needsEmptyRecheck = false;
       setState((current) => {
@@ -4985,7 +4996,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
         />
       }
     >
-      <Workspace fluid>
+      <Workspace fluid className="cds-borderless-main">
         {/* Hero: search-or-paste branch with autocomplete dropdown — replaces
             the old left "tracked / remote" two-list panel which the user
             said wasn't useful. Daily flow: focus the input, see all branches,
@@ -5223,7 +5234,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
               <div className={masterRailOpen ? 'mb-4 flex min-h-8 flex-wrap items-center justify-between gap-1.5' : 'mb-4 flex h-8 items-center justify-between gap-2'} data-testid="branch-quick-filter-bar" data-keep-drawer-open>
                 <div className="flex min-w-0 flex-1 items-center gap-1.5">
                   {!masterRailOpen ? (
-                    <div className="relative flex h-8 min-w-0 max-w-[15.5rem] flex-1 items-center rounded-md border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-raised))] px-2.5 focus-within:border-primary sm:max-w-[17.5rem]">
+                    <div className="relative flex h-8 min-w-0 max-w-[15.5rem] flex-1 items-center rounded-md border border-transparent bg-[hsl(var(--surface-sunken))] px-2.5 transition-colors focus-within:border-primary/50 focus-within:bg-[hsl(var(--surface-raised))] sm:max-w-[17.5rem]">
                       <Search className="mr-2 h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden />
                       <input
                         type="search"
@@ -5235,7 +5246,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
                             setGridFilterQuery('');
                           }
                         }}
-                        placeholder="过滤：名称 / 作者 / SHA / :端口 / #PR…"
+                        placeholder="过滤名称 / 作者 / SHA / #PR"
                         aria-label="即时过滤当前分支列表"
                         className="h-full w-full min-w-0 bg-transparent text-xs font-medium text-foreground outline-none placeholder:font-normal placeholder:text-muted-foreground"
                       />
@@ -5254,7 +5265,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
                   ) : null}
 
                   <div
-                    className="inline-flex h-8 shrink-0 items-center gap-0.5 rounded-md border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))]/55 p-0.5 text-xs"
+                    className="inline-flex h-8 shrink-0 items-center gap-0.5 rounded-md border-0 bg-[hsl(var(--surface-sunken))] p-0.5 text-xs"
                     role="group"
                     aria-label="分支展示密度"
                     data-testid="branch-density-switcher"
@@ -5304,13 +5315,14 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
                       }}
                       className={`inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md border px-2.5 text-xs font-medium transition-colors ${
                         batchSelectMode || selectedBranchIds.length > 0
-                          ? 'border-primary/50 bg-primary/10 font-semibold text-primary'
-                          : 'border-[hsl(var(--hairline))] bg-[hsl(var(--surface-raised))] text-muted-foreground hover:text-foreground'
+                          ? 'border-primary/45 bg-primary/10 font-semibold text-primary'
+                          : 'border-transparent bg-[hsl(var(--surface-sunken))] text-muted-foreground hover:bg-[hsl(var(--accent))]/75 hover:text-foreground'
                       }`}
                       title="开启批量勾选：可一键批量停止闲置分支腾容量或批量重部署"
                     >
                       <CheckSquare className="h-3.5 w-3.5 shrink-0" />
-                      <span className={masterRailOpen ? 'hidden 2xl:inline' : 'hidden lg:inline'}>批量选择</span>
+                      <span className={masterRailOpen ? 'hidden' : 'sm:hidden'}>批量</span>
+                      <span className={masterRailOpen ? 'hidden 2xl:inline' : 'hidden sm:inline'}>批量选择</span>
                       {selectedBranchIds.length > 0 ? (
                         <span className="font-mono font-semibold tabular-nums">({selectedBranchIds.length})</span>
                       ) : null}
@@ -6645,6 +6657,7 @@ const BranchCard = memo(function BranchCard({
     status: branch.status,
     services: branch.services,
     buildQueue: branch.buildQueue,
+    maintenanceQueued: maintenanceQueued(branch),
     ciImageStatus: branch.ciImageStatus,
     prebuilt: branch.deployRuntime?.prebuilt,
     prebuiltProfileIds: branch.deployRuntime?.prebuiltProfileIds,
@@ -6749,7 +6762,8 @@ const BranchCard = memo(function BranchCard({
     // 停止 / 重启 / 前端占位不是部署，不拿部署中位值去比。
     const estimate = isDeployPhase(buildPhase) ? pickDeployEstimate(branch, phaseIsSourceSequence) : null;
     if (buildPhase.key === 'queued') {
-      return { elapsedMs: 0, estimate, overdue: false, text: `已等 ${formatElapsedFrom(branch.buildQueue?.queuedAt, now)}`, estimateText: '' };
+      const queuedAt = maintenanceQueued(branch) ? branch.lastDeployDispatchAt : branch.buildQueue?.queuedAt;
+      return { elapsedMs: 0, estimate, overdue: false, text: `已等 ${formatElapsedFrom(queuedAt, now)}`, estimateText: '' };
     }
     if (buildPhase.key === 'ci-waiting') {
       return { elapsedMs: 0, estimate: null, overdue: false, text: `已等 ${formatElapsedFrom(branch.ciWaitingSince || branch.lastPushAt, now)}`, estimateText: '' };
@@ -6767,7 +6781,9 @@ const BranchCard = memo(function BranchCard({
     };
   })() : null;
   const buildTitle = buildPhase && buildClock
-    ? buildPhase.key === 'queued' && branch.buildQueue
+    ? maintenanceQueued(branch)
+      ? '部署已排队，CDS 自更新结束后自动继续，无需重复部署。'
+      : buildPhase.key === 'queued' && branch.buildQueue
       ? `构建并发已满（${branch.buildQueue.active}/${branch.buildQueue.max} 进行中），本分支排在第 ${branch.buildQueue.ahead + 1} 位；已等待 ${formatElapsedFrom(branch.buildQueue.queuedAt, now)}。排队时间不计入构建耗时对比。`
       : buildPhase.key === 'ci-waiting'
         ? `极速版：等待 GitHub Actions 把 commit ${(branch.ciTargetSha || '').slice(0, 7)} 编译成镜像，完成后自动拉取部署。${isRunning ? '期间旧版本继续服务，预览照常可用。' : ''}`
@@ -7590,19 +7606,17 @@ const BranchCard = memo(function BranchCard({
               const chipRebuilding = Boolean(buildPhase) && ['building', 'starting', 'restarting'].includes(resource.status);
               const showPort = chipDisplay.port && typeof resource.port === 'number';
               const chipToneClass = chipStatus === 'running'
-                ? 'border-ok/25 bg-ok-soft text-foreground/85 hover:border-ok/40 hover:bg-ok-soft hover:text-foreground'
+                ? 'border-transparent bg-ok-soft text-foreground/85 hover:bg-ok-soft hover:text-foreground'
                 : chipStatus === 'error'
-                  ? 'border-destructive/30 bg-destructive/10 text-foreground/85 hover:border-destructive/45 hover:bg-destructive/15 hover:text-foreground'
+                  ? 'border-transparent bg-destructive/10 text-foreground/85 hover:bg-destructive/15 hover:text-foreground'
                   : isInterim
-                    ? 'border-info/30 bg-info-soft text-foreground/85 hover:border-info/45 hover:bg-info-soft hover:text-foreground'
-                    : 'border-[hsl(var(--hairline-strong))] bg-[hsl(var(--surface-raised))]/75 text-foreground/75 hover:border-primary/30 hover:bg-[hsl(var(--surface-raised))]/90 hover:text-foreground';
+                    ? 'border-transparent bg-info-soft text-foreground/85 hover:bg-info-soft hover:text-foreground'
+                    : 'border-transparent bg-[hsl(var(--surface-sunken))] text-foreground/75 hover:bg-[hsl(var(--accent))]/80 hover:text-foreground';
               return (
                 <button
                   key={resource.id}
                   type="button"
-                  className={`inline-flex h-6 shrink-0 items-center gap-1.5 rounded-md border px-2 text-xs shadow-[inset_0_1px_0_rgba(255,255,255,0.035)] transition-[background-color,border-color,color,box-shadow] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/30 ${chipToneClass} ${
-                    resource.access === 'external' ? 'ring-1 ring-[hsl(var(--hairline))]' : ''
-                  }${finishAnimating ? ' cds-finish-chip' : ''}${chipRebuilding ? ' opacity-55' : ''}`}
+                  className={`inline-flex h-6 shrink-0 items-center gap-1.5 rounded-md border px-2 text-xs transition-[background-color,border-color,color,box-shadow] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/30 ${chipToneClass}${finishAnimating ? ' cds-finish-chip' : ''}${chipRebuilding ? ' opacity-55' : ''}`}
                   style={finishAnimating ? { animationDelay: `${700 + chipIndex * 40}ms` } : undefined}
                   title={`${resource.displayName}\n${resource.serviceName}${resource.containerName ? ` · ${resource.containerName}` : ''}${typeof resource.port === 'number' ? `\n端口 :${resource.port}` : ''}\n点击打开资源面板`}
                   aria-label={`打开 ${resource.displayName} 资源面板`}
@@ -7652,7 +7666,7 @@ const BranchCard = memo(function BranchCard({
               >
                 <button
                   type="button"
-                  className="inline-flex h-6 shrink-0 items-center rounded-md border border-[hsl(var(--hairline-strong))] bg-[hsl(var(--surface-raised))]/75 px-2 text-xs text-muted-foreground transition-colors hover:border-primary/30 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/30"
+                  className="inline-flex h-6 shrink-0 items-center rounded-md border border-transparent bg-[hsl(var(--surface-sunken))] px-2 text-xs text-muted-foreground transition-colors hover:bg-[hsl(var(--accent))]/80 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/30"
                   title={`还有 ${foldedAppCount} 个服务端口${infraResources.length > 0 ? `、${infraResources.length} 项项目共享设施` : ''}，点击或悬浮展开`}
                   aria-haspopup="menu"
                   aria-expanded={portsPopoverOpen}
@@ -7932,7 +7946,7 @@ const BranchCard = memo(function BranchCard({
 
       {handlers.canManageConsole && coolEditOpen ? <CoolPolicyEditorModal onClose={() => setCoolEditOpen(false)} /> : null}
       <footer
-        className={`relative mt-auto flex h-[3.5rem] shrink-0 items-center gap-2.5 border-t border-transparent px-5 ${buildPhase ? 'bg-[hsl(var(--surface-sunken))]' : 'bg-[hsl(var(--surface-sunken))]/32'}`}
+        className={`relative mt-auto flex h-[3.5rem] shrink-0 items-center gap-2.5 border-t-0 px-5 ${buildPhase ? 'bg-[hsl(var(--surface-sunken))]' : 'bg-[hsl(var(--surface-sunken))]/28'}`}
         onClick={(event) => {
           const target = event.target as HTMLElement;
           if (target.closest('button,a,input,textarea,select,[role="menuitem"]')) {
@@ -7940,11 +7954,7 @@ const BranchCard = memo(function BranchCard({
           }
         }}
       >
-        {!phaseBarSource ? (
-          <span aria-hidden className="pointer-events-none absolute inset-x-4 top-0 h-px bg-[hsl(var(--hairline)_/_0.68)]" />
-        ) : null}
-        {/* 阶段条：页脚顶边一条细线。构建中 / 刚失败 / 刚完成三种时刻才有，平时不画
-            （一条不表示任何进度的线只是噪音）。样式与读法见 index.css 的 .cds-phase-bar。 */}
+        {/* 阶段条：页脚顶边一条细线。构建中 / 刚失败 / 刚完成三种时刻才有，平时不画（Wave 5 去卡底横切线）。 */}
         {phaseBarSource ? (
           <div
             className={`cds-phase-bar${buildClock?.overdue ? ' cds-phase-bar--overdue' : ''}${failedPhase ? ' cds-phase-bar--failed' : ''}${finishing ? (finishAnimating ? ' cds-phase-bar--finish' : ' cds-phase-bar--done') : ''}`}
@@ -8009,7 +8019,7 @@ const BranchCard = memo(function BranchCard({
             data-footer-status
           >
             <span className={`h-1.5 w-1.5 shrink-0 animate-pulse rounded-full ${buildClock.overdue ? 'bg-warn' : 'bg-info'}`} aria-hidden />
-            {buildPhase.key === 'queued' ? (
+            {buildPhase.key === 'queued' && branch.buildQueue && !maintenanceQueued(branch) ? (
               <span className="shrink-0 whitespace-nowrap font-medium text-foreground">
                 排队中 · 第{' '}
                 <span className="inline-block overflow-hidden align-bottom font-mono">

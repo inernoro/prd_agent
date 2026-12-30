@@ -230,6 +230,7 @@ import { listInlineComments, createInlineComment, deleteInlineComment } from '@/
 import { listTranscribeStyles } from '@/services/real/documentStore';
 import { toast } from '@/lib/toast';
 import { DocToc } from './DocToc';
+import { useDockedOutline } from './useDockedOutline';
 import { DocEmptyState } from './DocEmptyState';
 import { InlineCommentOverlay } from './InlineCommentOverlay';
 import { InlineCommentMargin } from './InlineCommentMargin';
@@ -517,6 +518,8 @@ export type DocBrowserProps = {
    * 在 900px 高的屏上要到 63% 处才出现。移动端不受影响（那边已有沉浸单行顶栏）。
    */
   unifiedHeader?: {
+    /** 提问与文档并排时按正文实际余宽显示章节。 */
+    dockedAsk?: boolean;
     /** 标题右侧的安静元信息（来源、索引状态…），宽度不够时先让它们收缩 */
     meta?: React.ReactNode;
     /** 行尾动作（分享、智能生成…）；没有选中文档时这一行仍在，只剩这些动作 */
@@ -1487,12 +1490,7 @@ export function DocBrowser({
     try { localStorage.setItem(HTML_ZOOM_STORAGE_KEY, String(htmlZoom)); } catch { /* ignore */ }
   }, [htmlZoom]);
   // 右侧栏（本页章节 TOC / 批注栏）可收起，给正文让出宽度。纯 UI 偏好，sessionStorage 持久化
-  const [rightPanelCollapsed, setRightPanelCollapsed] = useState(() => sessionStorage.getItem('doc-browser-right-collapsed') === '1');
-  const toggleRightPanel = useCallback(() => setRightPanelCollapsed((v) => {
-    const next = !v;
-    sessionStorage.setItem('doc-browser-right-collapsed', next ? '1' : '0');
-    return next;
-  }), []);
+  const [userCollapsed, setRightPanelCollapsed] = useState(() => sessionStorage.getItem('doc-browser-right-collapsed') === '1');
   // ESC 退出全屏
   useEffect(() => {
     if (!readerFullscreen) return;
@@ -1706,6 +1704,14 @@ export function DocBrowser({
   // 解耦的原因：右侧批注卡点击也会 onActivate，若直接用 activeKey 控制可见性，
   // 点正在读的那张卡会把 key toggle 成 null → 整个面板被卸载（Codex P2）。
   const [commentPanelOpen, setCommentPanelOpen] = useState(false);
+  const dockedAsk = !!unifiedHeader?.dockedAsk && !isMobile && !readerFullscreen;
+  const outline = useDockedOutline(dockedAsk);
+  const rightPanelCollapsed = userCollapsed || (outline.folded && !commentPanelOpen);
+  const toggleRightPanel = () => {
+    if (outline.folded && !commentPanelOpen) outline.reopen();
+    setRightPanelCollapsed(!rightPanelCollapsed);
+    sessionStorage.setItem('doc-browser-right-collapsed', rightPanelCollapsed ? '0' : '1');
+  };
   // 激活态（点正文气泡或点批注卡）：高亮加亮 + 批注卡升起 + 画连线，一次只激活一条
   const [activeCommentKey, setActiveCommentKey] = useState<string | null>(null);
   // 划词后就地输入浮层（取代甩到右侧抽屉）
@@ -3424,6 +3430,7 @@ export function DocBrowser({
           全屏时整列经 ReaderColumnFrame createPortal 到 body 铺满视口。 */}
       <ReaderColumnFrame fullscreen={readerFullscreen}>
       <div
+        ref={outline.column}
         className={`flex-1 min-w-0 flex flex-col overflow-hidden${isCards ? (mobileDetailChromeless ? ' surface-reading' : ' surface-reading rounded-xl') : ''}`}
         style={{ minHeight: 0, display: isMobile && (!mobileDetail || !selectedEntryId) ? 'none' : undefined }}
       >
@@ -4196,7 +4203,7 @@ export function DocBrowser({
                   );
                 }
                 return (!contentLoading && !editMode && tocContent && !isMobile) ? (
-                  <DocToc content={tocContent} scrollContainerRef={contentAreaRef} />
+                  <DocToc content={tocContent} scrollContainerRef={contentAreaRef} fitToReader={dockedAsk} />
                 ) : null;
               })()}
               {/* 激活批注的牵引连线（active-only，业界 Word/Figma 做法）：批注栏展开且有激活项才出现 */}

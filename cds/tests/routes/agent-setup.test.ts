@@ -61,6 +61,7 @@ describe('Agent public bootstrap through the real auth gate', () => {
     expect(guide).not.toContain('--design-access');
     expect(guide).toContain('prebuiltCoverage=all');
     expect(guide).toContain('previewUrl / previewUrls');
+    expect(guide).toContain('cds/reference/visual-contrast-workflow.md');
     expect(guide).not.toContain('sk-ak-');
   });
 
@@ -198,7 +199,7 @@ describe('Agent public bootstrap through the real auth gate', () => {
     }
     expect(manifest.files['cds/cli/cdscli.py']).toMatch(/^[0-9a-f]{64}$/);
     expect(manifest.files['cds/reference/api.md']).toMatch(/^[0-9a-f]{64}$/);
-    for (const file of ['cds/cli/preview_apollo.py', 'cds/cli/preview_apollo.cjs', 'cds/reference/preview-apollo.md']) {
+    for (const file of ['cds/cli/preview_apollo.py', 'cds/cli/preview_apollo.cjs', 'cds/reference/preview-apollo.md', 'cds/reference/visual-contrast-workflow.md']) {
       const content = execFileSync('tar', ['-xzOf', '-', `skills/${file}`], { input: archive });
       expect(manifest.files[file]).toBe(createHash('sha256').update(content).digest('hex'));
     }

@@ -177,6 +177,84 @@ def preview_site(site, *, peer=None, available=True, second_redis=False):
                                                      "requiredArgs": fields, "requestable": available}]})])
 
 
+def upgrade_site(site, *, history=None, tables=None, phase="initialized", capabilities=True):
+    preview_site(site)
+    del site.replies[2:]
+    target = {"projectId": "p", "branchId": "b", "profileId": "api", "database": "trial", "resourceId": "infra:sql"}
+    site.replies.append((200, {**target, "tables": tables or {"dbo.Activity": ["Id"]},
+                               "history": history or ["20261224065337_Initial"], "readTables": ["dbo.Activity"],
+                               "authorizedTables": ["dbo.Activity"], "commitSha": "a" * 40,
+                               "status": phase, "private": PRIVATE}))
+    if capabilities:
+        fields = list(target) + ["commitSha", "history", "tables", "readTables"]
+        site.replies.append((200, {"ok": True, "ops": [{**DB, "id": "database.sqlserver-upgrade", "requiredArgs": fields}]}))
+
+
+def test_upgrade_plan_only_inspects_approved_metadata(site):
+    upgrade_site(site, capabilities=False)
+    result = site.run(0, "db", "upgrade-plan", "--branch", "b")
+    assert result["tableCount"] == result["columnCount"] == 1
+    assert result["history"] == ["20261224065337_Initial"]
+    assert site.calls[-1][1] == "/api/branches/b/resources/infra%3Asql/data/sqlserver-schema?profile=api&database=trial"
+    assert all(method == "GET" for method, *_ in site.calls)
+
+
+def test_upgrade_schema_error_and_backup_are_sanitized(site):
+    upgrade_site(site, phase="verify", capabilities=False)
+    site.replies[-1][1]["upgrade"] = {"expires": 12345, "commitSha": "a"*40, "backupId": "b"*32, "extra": PRIVATE}
+    result = site.run(0, "db", "upgrade-plan", "--branch", "b")
+    assert result["upgrade"] == {"expires": 12345, "commitSha": "a"*40, "backupId": "b"*32}
+
+
+def test_upgrade_binding_problem_is_actionable(site):
+    upgrade_site(site, capabilities=False)
+    site.replies[-1] = (409, {"code": "sqlserver_upgrade_binding", "error": PRIVATE})
+    result = site.run(2, "db", "upgrade-plan", "--branch", "b")
+    assert result["code"] == "sqlserver_upgrade_binding"
+
+
+@pytest.mark.parametrize("submit", [False, True])
+def test_upgrade_uses_committed_baselines_and_submits_only_when_requested(site, monkeypatch, submit):
+    upgrade_site(site)
+    names = ["20261224065337_Initial", "20261228085654_Expand"]
+    def git(cmd, **kw):
+        if "rev-parse" in cmd:
+            return str(site.file.parent)
+        assert cmd[-1].startswith("a" * 40 + ":")
+        if "ls-tree" in cmd:
+            return "\n".join(n + ext for n in names for ext in (".cs", ".Designer.cs"))
+        assert cmd[-1].endswith(":Baseline.json")
+        return json.dumps({"Schema": "dbo", "Tables": [
+            {"Name": t, "Columns": [{"Name": "Id"}]} for t in ("Activity", "Prize")]})
+    monkeypatch.setattr(cdscli.subprocess, "check_output", git)
+    if submit:
+        site.replies.append((200, {"receipt": receipt("completed", opId="database.sqlserver-upgrade",
+                                                       verification={"kind": "sqlserver_upgrade", "prepared": True})}))
+    result = site.run(0, "db", "upgrade-plan", "--branch", "b", "--migrations", "Migrations", "--baseline", "Baseline.json",
+                      "--read-table", "dbo.Prize", *(["--submit"] if submit else []))
+    posts = [body for method, _, body in site.calls if method == "POST"]
+    if not submit:
+        assert result["pending"] == names[1:] and not posts
+        assert result["targetColumns"] == 2
+        return
+    assert result["status"] == "completed" and "尚未迁移" in result["message"]
+    assert len(posts) == 1 and posts[0]["opId"] == "database.sqlserver-upgrade"
+    assert posts[0]["args"]["readTables"] == ["dbo.Activity", "dbo.Prize"]
+    assert posts[0]["args"]["history"] == names
+
+
+@pytest.mark.parametrize("phase,history,code", [("upgraded", ["Initial", "Next"], None),
+                                                ("initialized", ["Other"], "sqlserver_upgrade_drift"),
+                                                ("verify", ["Initial"], "sqlserver_upgrade_active")])
+def test_upgrade_repeat_or_conflict_never_submits(site, monkeypatch, phase, history, code):
+    upgrade_site(site, phase=phase, history=history, capabilities=False)
+    monkeypatch.setattr(cdscli, "_upgrade_baseline", lambda *_: (["Initial", "Next"], {"dbo.Activity": ["Id"]}))
+    result = site.run(2 if code else 0, "db", "upgrade-plan", "--branch", "b", "--migrations", "M",
+                      "--baseline", "B", "--submit")
+    assert result["code"] == code if code else result["pending"] == []
+    assert all(method == "GET" for method, *_ in site.calls)
+
+
 def test_preview_plan_discovers_from_current_branch_without_files_or_approval(site, monkeypatch):
     monkeypatch.setattr(cdscli.subprocess, "check_output", lambda *a, **kw: "feature/test\n")
     preview_site(site)

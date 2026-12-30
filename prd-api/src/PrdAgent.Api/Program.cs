@@ -836,6 +836,9 @@ builder.Services.AddSingleton<PrdAgent.Infrastructure.Services.MarketplaceSkills
 var redisConnectionString = builder.Configuration["Redis:ConnectionString"] ?? "localhost:6379";
 var sessionTimeout = builder.Configuration.GetValue<int>("Session:TimeoutMinutes", 30);
 builder.Services.AddSingleton<ICacheManager>(new RedisCacheManager(redisConnectionString, sessionTimeout));
+builder.Services.AddSingleton(sp =>
+    ActivatorUtilities.CreateInstance<PrdAgent.Api.Controllers.Api.MarketplaceSkills.MarketplaceArchiveReader>(
+        sp, sp.GetRequiredService<MongoDbContext>().ApiRequestLogs));
 
 // 注册 Redis ConnectionMultiplexer（用于 ID 生成器等服务）
 builder.Services.AddSingleton<StackExchange.Redis.ConnectionMultiplexer>(sp =>
@@ -904,6 +907,20 @@ var jwtIssuer = builder.Configuration["Jwt:Issuer"] ?? "prdagent";
 var jwtAudience = builder.Configuration["Jwt:Audience"] ?? "prdagent";
 
 builder.Services.AddSingleton(CdsSsoSettings.Read(builder.Configuration));
+builder.Services.AddSingleton<MapLoginSettings>();
+builder.Services.AddSingleton<MapLoginProof>();
+builder.Services.AddSingleton<IMapLoginStore, MapLoginStore>();
+builder.Services.AddSingleton(sp => new LoginChallenges(
+    sp.GetRequiredService<StackExchange.Redis.ConnectionMultiplexer>().GetDatabase(),
+    sp.GetRequiredService<MapLoginSettings>(), sp.GetRequiredService<IDataProtectionProvider>()));
+builder.Services.AddSingleton<GoogleLoginClient>();
+builder.Services.AddTransient<GoogleLoginAuditHandler>();
+builder.Services.AddHttpClient(nameof(GoogleLoginClient), client =>
+{
+    client.Timeout = OidcAuditHandler.RequestTimeout;
+    client.MaxResponseContentBufferSize = OidcAuditHandler.MaxResponseBytes;
+}).ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false })
+    .AddHttpMessageHandler<GoogleLoginAuditHandler>();
 builder.Services.AddSingleton<CdsSsoClient>();
 builder.Services.AddSingleton<CdsSsoSessions>();
 builder.Services.AddHttpContextAccessor();
@@ -1562,6 +1579,11 @@ foreach (var delegatable in PrdAgent.Core.Models.AgentUniverse.AgentCapabilityRe
 
 // 进程级未处理异常 / 真实请求计数（自检端点的观测值来源，规则 degradation-must-alarm）。
 builder.Services.AddSingleton<PrdAgent.Api.Middleware.ApiFaultTracker>();
+var perceptionHealth = PrdAgent.Api.Services.PerceptionHealth.Create(
+    PrdAgent.Core.Models.DeploymentScope.CurrentDurable,
+    PrdAgent.Core.Models.DeploymentScope.Current,
+    ReadBuildIdentity().ActualCommit);
+if (perceptionHealth != null) builder.Services.AddSingleton(perceptionHealth);
 
 // Agent Tools 注册表 + 反向调用入口（sidecar 收到 tool_use 后回调主服务）
 builder.Services.AddSingleton<PrdAgent.Core.Interfaces.IAgentToolRegistry,
@@ -1754,6 +1776,7 @@ app.MapGet("/health/assets/ready", AssetStorageReadiness);
 // 始终回 200：回 503 会让 CDS 先撞上状态码规则，错误退化成「HTTP 503 不在期望范围」，
 // 而不是「observedValue=3，期望 eq 0」——后者才排得动障。
 app.MapGet("/api/healthz/deep", DeepHealth).AllowAnonymous();
+perceptionHealth?.Map(app);
 // 逐笔交付只向已配置的预览采集器开放，不附加到公开健康检查。
 PrdAgent.Api.Services.ImageDeliveryMonitor.Create(
     PrdAgent.Core.Models.DeploymentScope.CurrentDurable,
@@ -1803,6 +1826,7 @@ static IResult HealthCheck()
 /// </summary>
 static async Task<IResult> DeepHealth(
     PrdAgent.Api.Middleware.ApiFaultTracker faults,
+    PrdAgent.Api.Controllers.Api.MarketplaceSkills.MarketplaceArchiveReader skillArchives,
     PrdAgent.Infrastructure.Database.MongoDbContext db,
     PrdAgent.Infrastructure.Database.LlmGatewayDataContext gatewayDb,
     PrdAgent.Api.Services.IVisualModelPolicyService visualModels,
@@ -1815,6 +1839,8 @@ static async Task<IResult> DeepHealth(
     CancellationToken cancellationToken)
 {
     var now = DateTime.UtcNow;
+
+    var archiveDegraded = skillArchives.RecentlyDegraded;
 
     // 关键人工索引：深度自检时现查（五个集合各一次 listIndexes，很便宜），
     // 让 CDS 的常设探针在缺失时响铃——只有启动日志的话，缺了也没人知道（degradation-must-alarm）。
@@ -2110,6 +2136,24 @@ static async Task<IResult> DeepHealth(
                     },
                 },
             },
+            ["marketplace:archive"] = new object[]
+            {
+                new Dictionary<string, object?>
+                {
+                    ["componentId"] = "marketplace.archive",
+                    ["componentType"] = "datastore",
+                    ["observedValue"] = archiveDegraded ? 1 : 0,
+                    ["observedUnit"] = "flag",
+                    ["status"] = archiveDegraded ? "warn" : "pass",
+                    ["time"] = now.ToString("o"),
+                    ["output"] = archiveDegraded ? "近六小时发生技能包读取或缓存异常，请核对日志中的来源和阶段" : "未记录技能包异常",
+                    ["cds:monitor"] = new
+                    {
+                        name = "MAP 技能包读取或缓存异常", field = "observedValue", op = "eq",
+                        value = 0, intervalSeconds = 7200, severity = "P2",
+                    },
+                },
+            },
             ["mongo:required-indexes"] = new object[]
             {
                 new Dictionary<string, object?>
@@ -2268,6 +2312,15 @@ static async Task<IResult> DeepHealth(
                     ["observedUnit"] = "count",
                     ["targetCount"] = modelCatalogResult.TargetCount,
                     ["catalogEntryCount"] = modelCatalogResult.CatalogEntryCount,
+                    // 不通过 output 解析目标或用去重后的失败种类臆测受影响模型数量。
+                    ["literaryChat"] = modelCatalogResult.LiteraryChat is { } chat ? new
+                    {
+                        total = chat.Total,
+                        available = chat.Available,
+                        unavailable = chat.Unavailable,
+                        probeEligible = chat.ProbeEligible,
+                        defaultAvailable = chat.DefaultAvailable,
+                    } : null,
                     ["status"] = modelCatalogResult.FailureCount == 0 ? "pass" : "fail",
                     ["time"] = now.ToString("o"),
                     ["output"] = modelCatalogResult.Output,
@@ -2378,18 +2431,10 @@ static async Task<IResult> DeepHealth(
                     ["output"] = visualImageRecentRequests > 0
                         ? $"最近 {faults.WindowMinutes} 分钟采样到 {visualImageRecentRequests} 笔生图真实调用"
                         : $"最近 {faults.WindowMinutes} 分钟没有生图真实调用",
-                    ["cds:monitor"] = new
-                    {
-                        name = "MAP 生图近期真实调用数",
-                        field = "observedValue",
-                        op = "gt",
-                        value = 0,
-                        intervalSeconds = 21600,
-                        failuresToAlarm = 2,
-                        severity = "P2",
-                        environment = "production",
-                        publicVisible = false,
-                    },
+                    // 仅作为 visual-image.recent-outcomes 与 visual-image.latency 两条被动监控的
+                    // sampleComponentId 样本量分母保留在自检响应中（与 CDS 自身的 deploy.finished-24h /
+                    // api.requests-30m 一致），不再声明独立的 observedValue > 0 主动告警，避免夜间或
+                    // 低频无人画图窗口反复触发红灯误报；零样本时两条被动监控仍会如实显示无观测而非假绿。
                 },
             },
             ["visual-image:latency"] = new object[]

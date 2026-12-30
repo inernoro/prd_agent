@@ -37,6 +37,51 @@ describe('engineering planning proposal review', () => {
     return planning.command(projectId, reviewer, { type: 'debt.create', requestId, title: draftTitle, source });
   }
 
+  it('采纳已有草稿时核对真实记录，不能用提案名称替代，原决定更新即失效', async () => {
+    const original = { title: '完成后通知', rationale: '无需停留在页面上' };
+    const decisionId = recordId(await planning.command(project, reviewer, {
+      type: 'decision.create', requestId: 'existing-draft', source, ...original,
+    }));
+    const proposalId = recordId(await planning.command(project, author, {
+      type: 'proposal.submit', requestId: 'request-adoption', kind: 'decision', source,
+      decisionChange: { change: 'accepted', decisionId, expectedVersion: 1 },
+      draft: { title: '采纳原有决定', rationale: '仅是提议内容' },
+    }));
+    const link = await planning.requestDecisionConfirmation(project, author, proposalId, 1);
+    expect(link).toMatchObject(original);
+    const review = await open().reviewDecisionConfirmation(project, reviewer, proposalId, link.ticket);
+    expect(review.draft).toMatchObject(original);
+    expect(JSON.stringify(await new FileEngineeringPlanningStore(directory).read(project, 0))).not.toContain(link.ticket);
+    await open().command(project, reviewer, { type: 'decision.change', decisionId, expectedVersion: 1,
+      change: 'accepted', reason: '已通过另一条途径确认', requestId: 'accepted-elsewhere' });
+    await expect(planning.confirmDecision(project, reviewer, proposalId, link.ticket, reviewer.id))
+      .rejects.toMatchObject({ code: 'changed' });
+    expect((await planning.decisionConfirmationStatus(project, author, proposalId, link.requestId)).status).toBe('changed');
+    await expect(planning.requestDecisionConfirmation(project, author, proposalId, 1)).rejects.toMatchObject({ status: 409 });
+  });
+
+  it('旧请求与新链接争用同一版本时重查票据，不能覆盖新链接', async () => {
+    const proposalId = recordId(await planning.command(project, author, {
+      type: 'proposal.submit', requestId: 'submit-conflict', kind: 'decision', source, draft: { title: '完成后通知' },
+    }));
+    const old = await planning.requestDecisionConfirmation(project, author, proposalId, 1);
+    const store = new FileEngineeringPlanningStore(directory);
+    const append = store.append.bind(store);
+    let replaced = false;
+    store.append = async commit => {
+      if (!replaced) {
+        replaced = true;
+        await open().requestDecisionConfirmation(project, author, proposalId, 1);
+      }
+      return append(commit);
+    };
+    const concurrent = new EngineeringPlanningService(store, () => new Date('2026-11-20T09:00:05Z'));
+    await expect(concurrent.confirmDecision(project, reviewer, proposalId, old.ticket, reviewer.id))
+      .rejects.toMatchObject({ code: 'invalid_link' });
+    expect(replaced).toBe(true);
+    expect((await planning.decisionHistory(project)).decisions).toHaveLength(0);
+  });
+
   function propose(requestId: string, draftTitle = similarTitle, metadata = {}) {
     return planning.command(project, author, {
       type: 'proposal.submit', requestId, kind: 'debt', draft: { title: draftTitle }, source, ...metadata,

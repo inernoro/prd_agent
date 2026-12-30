@@ -29,6 +29,7 @@ public sealed class DocumentRecordingArchiveWorkerTests
             .ShouldBe("recording-attachment-session-1");
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task FindRecoveredRecordingEntry_ShouldRecoverBothArchiveFormsAndRequireOwner()
     {
@@ -143,6 +144,7 @@ public sealed class DocumentRecordingArchiveWorkerTests
         completedFastPath.ShouldBeGreaterThan(accessCheck);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task StalePendingLeaseCompensation_ShouldDeleteOnlyItsOwnEntryAndCount()
     {
@@ -207,6 +209,7 @@ public sealed class DocumentRecordingArchiveWorkerTests
             .AsBsonArray.Count.ShouldBe(0);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task PendingLeaseFencedUpsert_ShouldRejectOlderWriterAfterNewLeaseWins()
     {
@@ -308,6 +311,7 @@ public sealed class DocumentRecordingArchiveWorkerTests
             .ShouldBe(DocumentStoreController.RecordingChunkId("session-1", 7));
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task EnsureRecordingChunkAsync_ShouldCollapseConcurrentRetriesToOneDocument()
     {
@@ -330,6 +334,7 @@ public sealed class DocumentRecordingArchiveWorkerTests
         results.ShouldAllBe(result => result.PayloadMatches);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task EnsureRecordingChunkAsync_ShouldRejectDifferentPayloadForSameIndex()
     {
@@ -372,6 +377,7 @@ public sealed class DocumentRecordingArchiveWorkerTests
             .ShouldBeFalse();
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task ArchiveClaim_ShouldOnlyTakeSessionsOwnedByCurrentInstance()
     {
@@ -400,6 +406,7 @@ public sealed class DocumentRecordingArchiveWorkerTests
             .ArchiveStatus.ShouldBe(DocumentRecordingArchiveStatus.Pending);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task ArchiveClaim_ShouldMigrateCompatibleLegacyOwnerToCurrentDeployment()
     {
@@ -426,6 +433,7 @@ public sealed class DocumentRecordingArchiveWorkerTests
             .OwnerInstanceId.ShouldBe(currentOwner);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task ArchiveClaim_AuthorizedProductionShouldAtomicallyAdoptHistoricalBranchOwner()
     {
@@ -478,6 +486,7 @@ public sealed class DocumentRecordingArchiveWorkerTests
             .OwnerInstanceId.ShouldBe(activeOwner);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task LegacyUnownedArchive_ShouldBeAdoptedByOnlyOneExplicitRequester()
     {
@@ -508,6 +517,7 @@ public sealed class DocumentRecordingArchiveWorkerTests
         new[] { "main", "preview" }.ShouldContain(adopted.OwnerInstanceId);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task StaleArchiveRecovery_ShouldNotReleaseAnotherInstancesLease()
     {
@@ -541,6 +551,7 @@ public sealed class DocumentRecordingArchiveWorkerTests
         untouchedMain.ArchiveLeaseId.ShouldBe("main-old");
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Theory]
     [InlineData(DocumentRecordingArchiveStatus.Pending)]
     [InlineData(DocumentRecordingArchiveStatus.Archiving)]
@@ -578,6 +589,7 @@ public sealed class DocumentRecordingArchiveWorkerTests
             .ShouldBeLessThan(TimeSpan.FromMilliseconds(1));
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task CompletionClaim_ShouldIncludeFinalChunkCommittedBeforeClaim()
     {
@@ -621,6 +633,7 @@ public sealed class DocumentRecordingArchiveWorkerTests
             .ShouldBe(new byte[] { 1, 2, 3, 4 });
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task CompletionClaim_ShouldBlockAndExcludeAppendThatHasNotCommitted()
     {
@@ -665,6 +678,7 @@ public sealed class DocumentRecordingArchiveWorkerTests
             .ShouldBe(new byte[] { 1, 2 });
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task CompletionLease_ShouldPreventOldClaimFromReleasingNewClaim()
     {
@@ -707,6 +721,7 @@ public sealed class DocumentRecordingArchiveWorkerTests
         current.CompletionLeaseId.ShouldBe("new-lease");
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task CompletionLeaseHeartbeat_ShouldBlockEarlyReclaimAndFenceExpiredOwner()
     {
@@ -764,6 +779,7 @@ public sealed class DocumentRecordingArchiveWorkerTests
         expiredOwnerRefresh.ShouldBeFalse();
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task StaleCompletedSideEffects_ShouldBeCompensatedOnlyAfterPendingWinnerCommits()
     {
@@ -845,6 +861,7 @@ public sealed class DocumentRecordingArchiveWorkerTests
             .DocumentCount.ShouldBe(0);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task StaleCompletedSideEffects_WithoutCountTokenShouldPreserveOtherEntryCount()
     {
@@ -894,6 +911,7 @@ public sealed class DocumentRecordingArchiveWorkerTests
             .DocumentCount.ShouldBe(3);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task RecordingEntryCount_ShouldApplyExactlyOnceAcrossRetries()
     {
@@ -1023,6 +1041,7 @@ public sealed class DocumentRecordingArchiveWorkerTests
         transcriptWriteAfterTerminal.ShouldBeGreaterThan(terminalWrite);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task PersistCompletedLiveTranscript_ShouldIndexLateNormalArchiveTranscript()
     {
@@ -1070,6 +1089,7 @@ public sealed class DocumentRecordingArchiveWorkerTests
         updated.LastChangedAt.ShouldNotBeNull();
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task PersistCompletedLiveTranscript_ShouldNotDowngradeCalibratedContent()
     {
@@ -1134,6 +1154,7 @@ public sealed class DocumentRecordingArchiveWorkerTests
         updated.LastChangedAt.Value.ShouldBeGreaterThan(calibratedAt);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task InterruptedCompletedEntryRecovery_ShouldRestoreMissingCountExactlyOnce()
     {
@@ -1180,6 +1201,7 @@ public sealed class DocumentRecordingArchiveWorkerTests
             .AsBsonArray.Count.ShouldBe(0);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task RecordingEntryCount_ShouldCommuteWithConcurrentNormalAddition()
     {
@@ -1213,6 +1235,7 @@ public sealed class DocumentRecordingArchiveWorkerTests
             .DocumentCount.ShouldBe(4);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task RecordingEntryCountTokens_ShouldBeTransientAcrossCompletedSessions()
     {
@@ -1256,6 +1279,7 @@ public sealed class DocumentRecordingArchiveWorkerTests
             .AsBsonArray.Count.ShouldBe(0);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task RecordingEntryCountToken_ShouldBeRemovedWithDeletedEntry()
     {
@@ -1297,6 +1321,7 @@ public sealed class DocumentRecordingArchiveWorkerTests
             .DocumentCount.ShouldBe(1);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task DocumentCountDeletion_ShouldCommuteWithConcurrentAddition()
     {
@@ -1330,6 +1355,7 @@ public sealed class DocumentRecordingArchiveWorkerTests
             .DocumentCount.ShouldBe(2);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task DocumentCountDeletion_ShouldClampInsteadOfGoingNegative()
     {
@@ -1406,6 +1432,7 @@ public sealed class DocumentRecordingArchiveWorkerTests
         sessionsDeleted.ShouldBeFalse();
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task ExpiredRecordingCleanupClaim_ShouldBeMutuallyExclusiveWithCompletion()
     {
@@ -1661,6 +1688,7 @@ public sealed class DocumentRecordingArchiveWorkerTests
         run.Phase.ShouldBe("等待完整录音转录");
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task EnsureDeferredTranscriptionRun_ShouldQueueBeforeArchiveAndRemainIdempotent()
     {
@@ -1697,6 +1725,7 @@ public sealed class DocumentRecordingArchiveWorkerTests
             run => run.Id == first.Id)).ShouldBe(1);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Theory]
     [InlineData(DocumentStoreRunStatus.Failed)]
     [InlineData(DocumentStoreRunStatus.Cancelled)]
@@ -1751,6 +1780,7 @@ public sealed class DocumentRecordingArchiveWorkerTests
             run => run.Id == runId)).ShouldBe(1);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Theory]
     [InlineData(DocumentStoreRunStatus.Failed)]
     [InlineData(DocumentStoreRunStatus.Cancelled)]
@@ -1806,6 +1836,7 @@ public sealed class DocumentRecordingArchiveWorkerTests
         closed.ExpiresAt.ShouldBeLessThan(now.AddHours(25));
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Theory]
     [InlineData(true, true)]
     [InlineData(true, false)]
@@ -1853,6 +1884,7 @@ public sealed class DocumentRecordingArchiveWorkerTests
         }
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task ScheduledDeferredRetry_ShouldRequeueOnceAndIncrementPersistentCounter()
     {
@@ -1898,6 +1930,7 @@ public sealed class DocumentRecordingArchiveWorkerTests
         requeued.OwnerInstanceId.ShouldBe("new-instance");
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Theory]
     [InlineData(DocumentStoreRunStatus.Failed, 0, 1)]
     [InlineData(DocumentStoreRunStatus.Failed, 3, -1)]
@@ -1973,6 +2006,7 @@ public sealed class DocumentRecordingArchiveWorkerTests
             .ShouldBe(expected);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task AutomaticRetryBudgetFilter_ShouldTreatLegacyMissingCounterAsZero()
     {
@@ -2004,6 +2038,7 @@ public sealed class DocumentRecordingArchiveWorkerTests
         matchingIds.ShouldBe(["legacy-missing-counter"]);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task EnsureDeferredTranscriptionRun_ShouldNotRequeueCompletedRun()
     {
@@ -2045,6 +2080,7 @@ public sealed class DocumentRecordingArchiveWorkerTests
         existing.EndedAt.ShouldNotBeNull();
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task PendingRecordingAudio_ShouldLoadCompleteMongoChunksWithoutAssetUrl()
     {
@@ -2244,6 +2280,7 @@ public sealed class DocumentRecordingArchiveWorkerTests
         completeBlock.ShouldContain("deferredTranscriptionRunId = deferredRun?.Id");
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Theory]
     [InlineData(DocumentRecordingArchiveStatus.Completed)]
     [InlineData(DocumentRecordingArchiveStatus.Pending)]
@@ -2379,6 +2416,7 @@ public sealed class DocumentRecordingArchiveWorkerTests
         (await fixture.Db.DocumentStoreAgentRuns.CountDocumentsAsync(_ => true)).ShouldBe(1);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task DeferredOutboxAcknowledgement_ShouldRequireMatchingDeterministicRunAndEntry()
     {
@@ -2518,6 +2556,7 @@ public sealed class DocumentRecordingArchiveWorkerTests
             .ShouldBeTrue();
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task SuccessfulTranscriptionCleanup_ShouldWaitForArchiveThenDeleteChunks()
     {
@@ -2573,6 +2612,7 @@ public sealed class DocumentRecordingArchiveWorkerTests
             chunk => chunk.SessionId == sessionId)).ShouldBe(0);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task ExpiredArchiveCleanup_ShouldRunWithoutNewRecordingAndKeepPendingAudio()
     {
@@ -2731,6 +2771,7 @@ public sealed class DocumentRecordingArchiveWorkerTests
             .ShouldBeNull();
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task FinalizeArchivedEntry_ShouldIndexLateLiveTranscriptAndPreserveRunSignal()
     {
@@ -2787,6 +2828,7 @@ public sealed class DocumentRecordingArchiveWorkerTests
         DocumentRecordingArchiveWorker.RequiresDeferredTranscription(updated).ShouldBeTrue();
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task FinalizeArchivedEntry_ShouldPreserveCompletedDeferredTranscriptionContent()
     {

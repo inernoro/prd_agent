@@ -8,6 +8,7 @@
  *   3. 「读不到」的三种成因要分得开——它们的下一步动作完全不同。
  */
 import { describe, it, expect } from 'vitest';
+import { fetchR2ObjectBuffer } from '../../src/services/infra-backup-r2.js';
 import {
   createReportObjectStore, reportObjectKey, reportObjectStoreFromEnv,
 } from '../../src/services/report-object-store.js';
@@ -65,6 +66,19 @@ describe('reportObjectKey', () => {
 });
 
 describe('createReportObjectStore', () => {
+  it('回填中断信号到达实际取回正文的请求，未中断的普通读取仍可使用', async () => {
+    const controller = new AbortController();
+    const store = createReportObjectStore(CONFIG, {
+      fetchObject: opts => fetchR2ObjectBuffer({ ...opts, fetchImpl: async (_url, init) => {
+        init?.signal?.throwIfAborted();
+        return new Response('正文');
+      } }),
+    });
+    controller.abort();
+    await expect(store.get('reports/p/a.md', controller.signal)).rejects.toMatchObject({ name: 'AbortError' });
+    await expect(store.get('reports/p/a.md')).resolves.toBe('正文');
+  });
+
   it('未配置时 put 返回 null——调用方据此标 local，而不是假装存上了', async () => {
     const store = createReportObjectStore(null);
     expect(store.isConfigured()).toBe(false);

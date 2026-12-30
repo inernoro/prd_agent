@@ -777,7 +777,7 @@ export function GenerationDetailsDrawer({
                     <Row k="协议" v={detail.protocol || detail.ingressProtocol} />
                     <Row k="结束原因" v={detail.finishReason} />
                   </section>
-                  {!hasFailureEvidence ? <Link to={buildLogTraceHref(detail.id, context)}>查看完整关联调用链</Link> : null}
+                  {!hasFailureEvidence ? <Link className="lg-trace-link" to={buildLogTraceHref(detail.id, context)}>查看完整关联调用链</Link> : null}
                   <ProviderResponses detail={detail} />
 
                 </div>

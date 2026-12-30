@@ -1113,4 +1113,335 @@ describe('CDS V3 four-system design framework & custom permission contract', () 
     );
     expect(twoSysHubHtml).not.toContain('三大系统如何相得益彰');
   });
+
+  it('Wave 6 framework redesign: conclusion-first adoption, structured rule cards, single current-adopted version, and single-primary Hub', async () => {
+    // Publish two versions of FW-CDS-UI without embedded profile (mirroring live .design/cds-public-v3)
+    expect(
+      (
+        await publishFramework('FW-CDS-UI', 0, 'CDS 公共界面框架', {
+          colors: [{ name: 'Surface', light: '#FAF8F5', dark: '#181715' }],
+        })
+      ).status,
+    ).toBe(201);
+    expect((await postCommand('framework.adopt', { frameworkId: 'FW-CDS-UI', version: 1 })).status).toBe(201);
+
+    const v2Res = await fetch(`${api}/frameworks/publish`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        type: 'framework.publish',
+        requestId: randomUUID(),
+        frameworkId: 'FW-CDS-UI',
+        expectedVersion: 1,
+        title: 'CDS 公共界面框架',
+        sourceCommit: 'd1d9d05336830cba7731b75a82334c671347cf3a',
+        note: '收口第 5 波无横线与窄屏规范',
+        material: {
+          tokens: { colors: [{ name: 'Surface', light: '#FAF8F5', dark: '#181715' }] },
+          rules:
+            '### R-01 公共导航\n复用实际系统壳体。\n\n```md\n### R-99 代码块内示例标题不应拆卡\n```\n\n### R-05 同面无横线\n禁止堆叠通栏横线。',
+          components: '## 标准组件\n卡片与工具栏。',
+        },
+      }),
+    });
+    expect(v2Res.status).toBe(201);
+    expect((await postCommand('framework.adopt', { frameworkId: 'FW-CDS-UI', version: 2 })).status).toBe(201);
+
+    const ws = await getWorkspace();
+    const cdsFw = ws.frameworks.find(f => f.id === 'FW-CDS-UI')!;
+
+    // 1. 01 交互原则 renders structured 2-col rule cards with R-01 / R-05 code pills
+    const principlesHtml = renderToStaticMarkup(
+      createElement(
+        MemoryRouter,
+        { initialEntries: [`/design?project=${projectId}&framework=FW-CDS-UI&tab=principles`] },
+        createElement(DesignFrameworkView, { framework: cdsFw, tab: 'principles', onTab: () => {}, workspace: ws }),
+      ),
+    );
+    expect(principlesHtml).toContain('fw2-raw-rules-grid');
+    expect(principlesHtml).toContain('fw2-rule-code');
+    expect(principlesHtml).toContain('2 条已生效');
+    expect(principlesHtml).toContain('R-01');
+    expect(principlesHtml).toContain('公共导航');
+    expect(principlesHtml).toContain('R-05');
+    expect(principlesHtml).not.toContain('fw2-rule-code">R-99');
+
+    // 2. tab=adoption renders conclusion-first summary, suppresses duplicate adopted white box, removes duplicate constraint trigger, and sorts failed rows first
+    const baseVer = {
+      version: 1,
+      sourceCommit: 'a'.repeat(40),
+      sha256: '1'.repeat(64),
+      prototypeId: 'p1',
+      createdAt: '2026-12-20T00:00:00.000Z',
+      publisher: { id: 'u1', label: '林岚' },
+      rationale: '',
+      screens: [],
+      acceptance: [],
+      spec: {},
+      tags: [],
+      decisionIds: [],
+      resolves: {},
+      framework: 'FW-CDS-UI',
+      frameworkVersion: 1,
+    };
+    const draftDesign: DesignWorkspace['designs'][number] = {
+      id: 'DSN-DRAFT-01',
+      projectId,
+      comments: [],
+      runs: [],
+      versions: [{ ...baseVer, title: '普通设计中稿件' }],
+    };
+    const failedDesign: DesignWorkspace['designs'][number] = {
+      id: 'DSN-FAIL-01',
+      projectId,
+      frozen: 1,
+      comments: [],
+      runs: [{ id: 'run-1', version: 1, target: 'installed', verdict: 'failed', at: '2026-12-21T00:00:00.000Z', by: 'ci', items: [] }],
+      versions: [{ ...baseVer, title: '高危未通过稿件' }],
+    };
+    const adoptionHtml = renderToStaticMarkup(
+      createElement(
+        MemoryRouter,
+        { initialEntries: [`/design?project=${projectId}&framework=FW-CDS-UI&tab=adoption`] },
+        createElement(DesignFrameworkView, {
+          framework: cdsFw,
+          tab: 'adoption',
+          onTab: () => {},
+          designs: [draftDesign, failedDesign],
+          workspace: { ...ws, designs: [draftDesign, failedDesign] },
+        }),
+      ),
+    );
+    expect(adoptionHtml).toContain('fw2-adopt-summary');
+    expect(adoptionHtml).toContain('2 / 2 份稿件落后于 v2');
+    expect(adoptionHtml).toContain('1 份未通过');
+    expect(adoptionHtml).not.toContain('adoption-open-meta-gov');
+    expect(adoptionHtml.indexOf('高危未通过稿件')).toBeLessThan(adoptionHtml.indexOf('普通设计中稿件'));
+
+    // 3. tab=history uses single current-adopted badge (v2 当前采用 vs v1 历史已采用), collapses 0 proposals to empty bar, and demotes proposal button
+    const historyHtml = renderToStaticMarkup(
+      createElement(
+        MemoryRouter,
+        { initialEntries: [`/design?project=${projectId}&framework=FW-CDS-UI&tab=history`] },
+        createElement(DesignFrameworkView, { framework: cdsFw, tab: 'history', onTab: () => {}, workspace: ws }),
+      ),
+    );
+    expect(historyHtml).toContain('fw2-empty-bar');
+    expect(historyHtml).toContain('当前采用');
+    expect(historyHtml).toContain('历史已采用');
+    expect(historyHtml).not.toContain('ep-button--primary" data-testid="new-proposal-btn"');
+
+    // 4. Hub has ONLY 1 primary CTA and renders real CDS compact shell (never CUSTOM) even without embedded profile
+    const hubHtml = renderToStaticMarkup(
+      createElement(
+        MemoryRouter,
+        { initialEntries: [`/design?project=${projectId}&view=frameworks`] },
+        createElement(DesignFrameworkHub, {
+          workspace: ws,
+          frameworks: [cdsFw],
+          designs: [draftDesign, failedDesign],
+          onSelectFramework: () => {},
+        }),
+      ),
+    );
+    expect([...hubHtml.matchAll(/ep-button--primary/g)]).toHaveLength(1);
+    expect(hubHtml).toContain('fw2-cds-real-shell');
+    expect(hubHtml).not.toContain('>CUSTOM<');
+  });
+
+  it('Wave 6.5 attention protection: semantic color bucketing, unified top-right controls, progressive rule/version/hub disclosure, and live raw-material 03/04 specimens', async () => {
+    const richTokens = {
+      colors: [
+        { name: '工作区背景', light: 'hsl(30 28% 96%)', dark: 'hsl(222 14% 6%)', use: '--surface-base · 页面底层' },
+        { name: '卡片和弹层', light: 'hsl(0 0% 100%)', dark: 'hsl(222 12% 13%)', use: '--surface-raised · 抬升表面' },
+        { name: '输入和内嵌区', light: 'hsl(30 24% 91%)', dark: 'hsl(222 16% 4%)', use: '--surface-sunken · 凹陷表面' },
+        { name: '分隔线', light: 'hsl(30 15% 84%)', dark: 'hsl(222 10% 18%)', use: '--hairline · 细边界' },
+        { name: '正文', light: 'hsl(24 20% 15%)', dark: 'hsl(240 6% 90%)', use: '--foreground · 正文和标签' },
+        { name: '辅助文字', light: 'hsl(24 10% 40%)', dark: 'hsl(240 4% 60%)', use: '--muted-foreground · 描述和次级信息' },
+        { name: '主操作', light: 'hsl(24 90% 50%)', dark: 'hsl(24 100% 60%)', use: '--primary · 主操作和主要焦点' },
+        { name: '主操作文字', light: 'hsl(0 0% 100%)', dark: 'hsl(0 0% 100%)', use: '--primary-foreground · 主操作背景上的文本' },
+        { name: '正常', light: 'hsl(161 94% 30%)', dark: 'hsl(158 64% 52%)', use: '--ok · 状态标记' },
+        { name: '图表系列 1', light: 'hsl(21 90% 48%)', dark: 'hsl(21 90% 48%)', use: '--series-1 · 数据图表序列' },
+      ],
+      radius: { control: '0.625rem' },
+      font: { sans: 'Inter Variable', mono: 'JetBrains Mono Variable' },
+      skeleton: { 表面秩序: '同面无横竖线' },
+    };
+    const longRule =
+      '### R-05 同面无横竖线与最多一圈边\n' +
+      '主工作区内部优先用三层暖石表面明度差划分区域，禁止堆叠通栏横线与灰框套娃。模块内的二级分类左轨 `.cds-settings-rail` 与主内容区同底色共面，不画通高竖线，改用 `1.125rem` 留白分组；详情抽屉禁止四层描边盒嵌套；内部标签与计数徽标统一采用 `.cds-bl-pill` 浅底无描边。\n\n' +
+      '### R-01 公共导航\n复用实际系统的壳体。';
+    const longComponentsDoc =
+      '## 公共组件来源\n' + '详细组件源码出处与差异说明段落。'.repeat(40);
+
+    expect(
+      (
+        await fetch(`${api}/frameworks/publish`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            type: 'framework.publish',
+            requestId: randomUUID(),
+            frameworkId: 'FW-CDS-UI',
+            expectedVersion: 0,
+            title: 'CDS 公共界面框架',
+            sourceCommit: 'd1d9d05336830cba7731b75a82334c671347cf3a',
+            note: '正式收录第 1-5 波无横线表面规范（R-05 同面无横竖线、R-06 浅底无描边工具栏、R-12 对照先行、R-07 375px 窄屏可达与 R-13 紧凑边缘呼吸留白）；同步更新 charter 模块覆盖范围、components 原语清单与 tokens 骨架说明。',
+            material: {
+              tokens: richTokens,
+              rules: longRule,
+              components: longComponentsDoc,
+              skeleton: '<div class="cds-shell-preview">CDS Shell</div>',
+            },
+          }),
+        })
+      ).status,
+    ).toBe(201);
+    expect((await postCommand('framework.adopt', { frameworkId: 'FW-CDS-UI', version: 1 })).status).toBe(201);
+    expect((await publishFramework('FW-MAP-ADMIN', 0, 'MAP 产品平台')).status).toBe(201);
+    expect((await publishFramework('FW-LLMGW', 0, 'LLMGW 模型网关')).status).toBe(201);
+
+    const ws = await getWorkspace();
+    const cdsFw = ws.frameworks.find(f => f.id === 'FW-CDS-UI')!;
+    const resolved = resolveFrameworkProfile(cdsFw, cdsFw.versions[0]);
+
+    // 1. Semantic color bucketing extracts real CSS variable names (zero --token-color-*) and keeps --primary-foreground out of primaryColors & stage muted text
+    expect(resolved.primaryColors.map(c => c.cssVar)).toEqual(['--primary']);
+    expect(resolved.neutralColors.map(c => c.cssVar)).toEqual([
+      '--surface-base',
+      '--surface-raised',
+      '--surface-sunken',
+      '--hairline',
+      '--foreground',
+      '--muted-foreground',
+      '--primary-foreground',
+    ]);
+    expect(resolved.semanticColors.map(c => c.cssVar)).toEqual(['--ok']);
+    expect(resolved.specialColors.map(c => c.cssVar)).toEqual(['--series-1']);
+
+    // 2. Detail header moves framework switcher inline left (.fw2-title-switcher), renders compact right constraint trigger,
+    // and keeps 展开全文 even for short multi-sentence notes (<83 chars)
+    const fwShortMultiNote: DesignWorkspace['frameworks'][number] = {
+      ...cdsFw,
+      versions: [
+        ...cdsFw.versions,
+        {
+          ...cdsFw.versions[0],
+          version: 2,
+          note: '首项变更。另一个必须保留的变更说明',
+        },
+      ],
+    };
+    const historyHtml = renderToStaticMarkup(
+      createElement(
+        MemoryRouter,
+        { initialEntries: [`/design?project=${projectId}&framework=FW-CDS-UI&tab=history`] },
+        createElement(DesignFrameworkView, { framework: fwShortMultiNote, tab: 'history', onTab: () => {}, workspace: ws }),
+      ),
+    );
+    expect(historyHtml).toContain('fw2-title-switcher');
+    expect(historyHtml).toContain('约束 · 宽松');
+    expect(historyHtml).toContain('data-testid="empty-proposal-inline-bar"');
+    expect(historyHtml).toContain('data-testid="framework-version-timeline"');
+    expect([...historyHtml.matchAll(/展开全文/g)]).toHaveLength(2);
+
+    // 3. 01 principles protects attention with 1-sentence human lead + keyword pills + expand toggle on verbose rules
+    const principlesHtml = renderToStaticMarkup(
+      createElement(
+        MemoryRouter,
+        { initialEntries: [`/design?project=${projectId}&framework=FW-CDS-UI&tab=principles`] },
+        createElement(DesignFrameworkView, { framework: cdsFw, tab: 'principles', onTab: () => {}, workspace: ws }),
+      ),
+    );
+    expect(principlesHtml).toContain('fw2-rule-lead');
+    expect(principlesHtml).toContain('fw2-rule-pills');
+    expect(principlesHtml).toContain('data-testid="toggle-all-rule-details"');
+    expect(principlesHtml).toContain('复用实际系统的壳体。');
+
+    // 4. 02 tokens displays semantic swatch groups + font/radius/skeleton visual cards and folds raw JSON by default
+    const tokensHtml = renderToStaticMarkup(
+      createElement(
+        MemoryRouter,
+        { initialEntries: [`/design?project=${projectId}&framework=FW-CDS-UI&tab=tokens`] },
+        createElement(DesignFrameworkView, { framework: cdsFw, tab: 'tokens', onTab: () => {}, workspace: ws }),
+      ),
+    );
+    expect(tokensHtml).toContain('表面与中性色');
+    expect(tokensHtml).toContain('数据图表与专用色');
+    expect(tokensHtml).toContain('--surface-base');
+    expect(tokensHtml).not.toContain('--token-color-1');
+    expect(tokensHtml).toContain('data-testid="toggle-raw-tokens-json"');
+    // Plan A compact two-track tab bar + eyebrow02 fix
+    const navMatch = tokensHtml.match(/<nav\b[^>]*aria-label="框架标签"[^>]*>([\s\S]*?)<\/nav>/)?.[1] ?? '';
+    expect(navMatch).toContain('class="fw2-tab-track"');
+    expect(navMatch).toContain('aria-label="规范视图"');
+    expect(navMatch).toContain('aria-label="治理与版本"');
+    expect(navMatch.replace(/<[^>]+>/g, '').trim()).toMatch(/^初衷与范围/);
+    expect(navMatch).not.toContain('00');
+    expect(navMatch).not.toContain('01 交互原则');
+    expect(navMatch).not.toContain('(6)');
+    expect(navMatch).not.toContain('(4)');
+    expect(navMatch).toContain('class="fw2-tab-count">6</span>');
+    expect(navMatch).toContain('class="fw2-tab-count">4</span>');
+    expect(tokensHtml).toContain('令牌与视觉规范');
+    expect(tokensHtml).not.toContain('class="fw2-eyebrow-pill">CDS 公共界面框架 · 交互原则与模块架构');
+    expect(tokensHtml).not.toContain('class="fw2-eyebrow-pill">CDS 公共界面框架 · 标准组件标本');
+
+    // 5. 03 components renders live interactive seed specimens and folds long raw components markdown
+    const componentsHtml = renderToStaticMarkup(
+      createElement(
+        MemoryRouter,
+        { initialEntries: [`/design?project=${projectId}&framework=FW-CDS-UI&tab=components`] },
+        createElement(DesignFrameworkView, { framework: cdsFw, tab: 'components', onTab: () => {}, workspace: ws }),
+      ),
+    );
+    expect(componentsHtml).toContain('fw2-comp-grid');
+    expect(componentsHtml).toContain('data-testid="toggle-raw-components-doc"');
+    expect(componentsHtml).toContain('--fw-stage-muted:hsl(24 10% 40%)');
+    expect(componentsHtml).not.toContain('--fw-stage-muted:hsl(0 0% 100%)');
+
+    // 6. 04 states renders live core feedback state specimens even for raw-material frameworks and drops broken 01 tab label
+    const statesHtml = renderToStaticMarkup(
+      createElement(
+        MemoryRouter,
+        { initialEntries: [`/design?project=${projectId}&framework=FW-CDS-UI&tab=states`] },
+        createElement(DesignFrameworkView, { framework: cdsFw, tab: 'states', onTab: () => {}, workspace: ws }),
+      ),
+    );
+    expect(statesHtml).toContain('fw2-states-grid');
+    expect(statesHtml).not.toContain('01 原则与规则');
+
+    // 7. Hub renders 3-col System Identity Trio (collapsing 9-dim matrix) and collapses 0-override binding table into 1 bar
+    const wsWithModules: DesignWorkspace = {
+      ...ws,
+      systems: [
+        {
+          id: 'cds',
+          name: 'CDS',
+          framework: 'FW-CDS-UI',
+          modules: [
+            { id: 'shell', name: '公共壳' },
+            { id: 'design', name: '设计' },
+          ],
+        },
+      ],
+    };
+    const trioHubHtml = renderToStaticMarkup(
+      createElement(
+        MemoryRouter,
+        { initialEntries: [`/design?project=${projectId}&view=frameworks`] },
+        createElement(DesignFrameworkHub, {
+          workspace: wsWithModules,
+          frameworks: wsWithModules.frameworks,
+          designs: [],
+          onSelectFramework: () => {},
+        }),
+      ),
+    );
+    expect(trioHubHtml).toContain('data-testid="hub-system-identity-trio"');
+    expect(trioHubHtml).toContain('data-testid="hub-toggle-synergy-matrix"');
+    expect(trioHubHtml).not.toContain('09 给智能体的硬契约');
+    expect(trioHubHtml).toContain('data-testid="hub-bindings-collapsed-bar"');
+    expect(trioHubHtml).toContain('0 项特殊覆写');
+  });
 });

@@ -10,11 +10,13 @@ import { resolveKindFilter } from '@/lib/reportKindFilter';
 import { effectiveVerdict, severityCount } from '@/lib/defectCounts';
 import {
   ArrowLeft, ArrowUpDown, Boxes, CalendarDays, ChartColumn, Check, ChevronRight, ChevronsDownUp, ChevronsUpDown, CircleAlert, CircleCheck, CircleX, ClipboardCheck, ClipboardList, Clock3, Database, Download, FileCode2, FileText, FolderOpen,
-  GitPullRequest, History, Inbox, Layers, Link2, Link2Off, Maximize2, Minimize2, MoreVertical, Network, Pencil, Plus, RefreshCw, Save, Search, Share2, SlidersHorizontal, Trash2, Upload, X,
+  GitPullRequest, History, Inbox, Layers, Link2, Link2Off, Maximize2, Minimize2, MoreVertical, Network, Pencil, Plus, RefreshCw, Save, Search, Share2, SlidersHorizontal, Trash2, Upload, Video, X,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { buildMarkdownReportDocument } from '@/lib/report-document';
 import { AppShell, Crumb, PaletteHint, TopBar, Workspace, useFocusTrap, type CrumbItem } from '@/components/layout/AppShell';
+import { TopBarProjectSwitcher } from '@/components/layout/TopBarProjectSwitcher';
+import { resolveScopedProjectId, useGlobalProjectScope } from '@/lib/globalProjectScope';
 import { Button } from '@/components/ui/button';
 import { ConfirmAction } from '@/components/ui/confirm-action';
 import { DropdownDivider, DropdownItem, DropdownLabel, DropdownMenu } from '@/components/ui/dropdown-menu';
@@ -198,9 +200,10 @@ export function ReportsPage(): JSX.Element {
   const openedFromList = Boolean((useLocation().state as { reportFromList?: boolean } | null)?.reportFromList);
   const classificationFilters: ClassificationSelection = { categories: searchParams.get('categories')?.split(',').filter(Boolean) || [], systems: searchParams.get('systems')?.split(',').filter(Boolean) || [], environments: searchParams.get('environments')?.split(',').filter(Boolean) || [] };
   const setClassificationFilters = (v: ClassificationSelection) => { const next = new URLSearchParams(searchParams); for (const [key, values] of Object.entries(v)) { if (values.length) next.set(key, values.join(',')); else next.delete(key); } setSearchParams(next, { replace: true }); };
+  const globalProjectScope = useGlobalProjectScope();
   const monitorTarget = searchParams.get('target') || '';
-  // 项目作用域：从 URL ?project= 取（项目卡右上角入口带）。空 = 全局（CDS 自身）报告。
-  const projectId = searchParams.get('project') || '';
+  // 项目作用域：URL ?project= 优先，未指定时沿用全局项目记忆（默认空 = 全部项目）。
+  const projectId = resolveScopedProjectId(searchParams.get('project'), globalProjectScope);
   const branchId = projectId ? searchParams.get('branchId') || '' : '';
   const branchName = projectId ? searchParams.get('branch') || '' : '';
   const branchScoped = Boolean(branchId || branchName);
@@ -240,6 +243,7 @@ export function ReportsPage(): JSX.Element {
 
   const [state, setState] = useState<ListState>({ status: 'loading' });
   const [projects, setProjects] = useState<ProjectLite[]>([]);
+  const [projectsLoading, setProjectsLoading] = useState(true);
   const [folders, setFolders] = useState<ReportFolder[]>([]);
   const [activeProjectFilter, setActiveProjectFilter] = useState<ProjectFilter>('all');
   const [activeFolder, setActiveFolder] = useState<FolderFilter>('all');
@@ -476,9 +480,11 @@ export function ReportsPage(): JSX.Element {
   // 项目列表用于关联下拉 + 当前项目名展示（best-effort，失败不阻断）。
   useEffect(() => {
     let cancelled = false;
+    setProjectsLoading(true);
     apiRequest<{ projects?: ProjectLite[] }>('/api/projects')
       .then((res) => { if (!cancelled) setProjects(res.projects ?? []); })
-      .catch(() => { if (!cancelled) setProjects([]); });
+      .catch(() => { if (!cancelled) setProjects([]); })
+      .finally(() => { if (!cancelled) setProjectsLoading(false); });
     return () => { cancelled = true; };
   }, []);
 
@@ -495,12 +501,6 @@ export function ReportsPage(): JSX.Element {
     const t = window.setTimeout(() => setToast(''), 3000);
     return () => window.clearTimeout(t);
   }, [toast]);
-
-  const projectName = useMemo(() => {
-    if (!projectId) return '';
-    const p = projects.find((x) => x.id === projectId);
-    return p ? (p.name || p.slug || p.id) : projectId;
-  }, [projectId, projects]);
 
   const allReports = state.status === 'ok' ? state.reports : [];
   // 监控告警是系统自动写的，没有验收结论；和验收报告混排时，一次抖动就能把真正的报告挤出首屏。
@@ -913,6 +913,29 @@ export function ReportsPage(): JSX.Element {
   directoryCrumbs.forEach((item, index) => { item.desktopOnly = index < directoryCrumbs.length - 1; });
   if (!selected && directoryCrumbs.length) delete directoryCrumbs[directoryCrumbs.length - 1].onSelect;
 
+  const topBarProjectOptions = useMemo(
+    () => projects.map((project) => ({ id: project.id, name: project.name || project.slug || project.id })),
+    [projects],
+  );
+  const handleTopBarProjectChange = (next: string): void => {
+    reportReadGeneration.current++;
+    setDirectReportState(null);
+    setSelected(null);
+    setNavDrawerOpen(false);
+    setActiveProjectFilter('all');
+    setActiveFolder('all');
+    const paramsNext = new URLSearchParams(searchParams);
+    if (next) paramsNext.set('project', next);
+    else paramsNext.delete('project');
+    paramsNext.delete('branchId');
+    paramsNext.delete('branch');
+    paramsNext.delete('folder');
+    paramsNext.delete('report');
+    paramsNext.delete('task');
+    paramsNext.delete('case');
+    setSearchParams(paramsNext);
+  };
+
   return (
     <AppShell
       active="reports"
@@ -920,10 +943,27 @@ export function ReportsPage(): JSX.Element {
         <TopBar
           left={<Crumb items={[
             { label: 'CDS', href: '/project-list' },
-            ...(projectId ? [{ label: projectName || projectId, href: `/branches/${encodeURIComponent(projectId)}` }] : []),
             reportsRoot,
+            {
+              label: '',
+              dropdown: (
+                <TopBarProjectSwitcher
+                  ariaLabel="验收项目"
+                  value={projectId}
+                  projects={topBarProjectOptions}
+                  loading={projectsLoading}
+                  onChange={handleTopBarProjectChange}
+                />
+              ),
+            },
             ...directoryCrumbs,
           ]} />}
+          mobilePrimary={centerView === 'reports' ? (
+            <Button size="sm" onClick={() => setCreateOpen(true)}>
+              <Plus />
+              新建
+            </Button>
+          ) : undefined}
           right={(
             <>
               <PaletteHint />
@@ -1501,16 +1541,19 @@ function ReportsHome({
           <h2 tabIndex={-1} className="sr-only">{eventsSection ? '监控告警清单' : '验收报告清单'}</h2>
           {lead}
           {eventsSection ? <Button variant="ghost" size="sm" className="h-7 px-2" onClick={() => onSectionChange('reports')}><ArrowLeft />验收报告</Button> : null}
-          <div className={`flex min-w-0 flex-wrap items-center gap-0.5 ${compact ? 'lg:hidden' : ''}`} role="group" aria-label={eventsSection ? '告警状态' : '验收结论'}>
+          <div className={`flex min-w-0 items-center gap-1 max-lg:w-full max-lg:flex-nowrap max-lg:overflow-x-auto max-lg:pb-0.5 lg:flex-wrap ${compact ? 'lg:hidden' : ''}`} role="group" aria-label={eventsSection ? '告警状态' : '验收结论'}>
             {outcomeTabs.map((tab) => (
-              <button key={tab.id} type="button" aria-pressed={outcomeFilter === tab.id} className={`inline-flex h-[1.875rem] shrink-0 items-center gap-1.5 rounded-md px-2.5 text-sm ${outcomeFilter === tab.id ? 'bg-[hsl(var(--accent))] font-semibold text-foreground' : 'text-[hsl(var(--foreground-muted))] hover:text-foreground'}`} onClick={() => { setOutcomeFilter(tab.id); showFromTop(); }}>
-                {tab.label}<b className={`font-mono text-[0.75rem] font-medium ${tab.count > 0 && (tab.id === 'fail' || tab.id === 'open') ? 'text-bad' : 'text-muted-foreground'}`}>{tab.count}</b>
+              <button key={tab.id} type="button" aria-pressed={outcomeFilter === tab.id} className={`inline-flex h-[1.875rem] shrink-0 items-center gap-1.5 rounded-md px-2.5 text-sm transition-colors ${outcomeFilter === tab.id ? 'bg-[hsl(var(--surface-raised))] font-semibold text-foreground ring-1 ring-primary/45 shadow-sm' : 'text-[hsl(var(--foreground-muted))] hover:bg-[hsl(var(--surface-sunken))] hover:text-foreground'}`} onClick={() => { setOutcomeFilter(tab.id); showFromTop(); }}>
+                {tab.label}<b className={`font-mono text-[0.75rem] font-medium ${tab.count > 0 && (tab.id === 'fail' || tab.id === 'open') ? 'text-bad' : 'text-[hsl(var(--foreground-muted))]'}`}>{tab.count}</b>
               </button>
             ))}
             {!eventsSection && eventCount > 0 ? (
-              <button type="button" className="ml-1 inline-flex h-[1.875rem] shrink-0 items-center gap-1.5 rounded-md px-2.5 text-sm text-[hsl(var(--foreground-muted))] hover:text-foreground" title="监控自动生成的告警记录，不参与验收结论" onClick={() => onSectionChange('events')}>
-                监控告警<b className="font-mono text-[0.75rem] font-medium text-muted-foreground">{eventCount}</b>
-              </button>
+              <>
+                <span className="mx-1 h-4 w-px shrink-0 bg-[hsl(var(--hairline-strong))]" aria-hidden="true" />
+                <button type="button" className="inline-flex h-[1.875rem] shrink-0 items-center gap-1.5 rounded-md bg-warn-soft/75 px-2.5 text-sm font-medium text-warn-ink transition-colors hover:bg-warn-soft" title="监控自动生成的告警记录，不参与验收结论" onClick={() => onSectionChange('events')}>
+                  监控告警<b className="font-mono text-[0.75rem] font-semibold text-warn-ink">{eventCount}</b>
+                </button>
+              </>
             ) : null}
           </div>
           <div className={`flex min-w-0 basis-full flex-wrap items-center gap-1 ${compact ? '' : 'lg:flex-1 lg:basis-[24rem] lg:justify-end'}`}>
@@ -1628,15 +1671,30 @@ function ReportsHome({
               role="button"
               tabIndex={0}
               title={reportTooltip(r, projectLabel)}
-              aria-label={`打开报告：${r.title}（${outcome.label}）`}
+              aria-label={`打开报告：${r.title}（${outcome.label}${r.hasVideo ? '，含视频' : ''}）`}
             >
               <span className={`flex h-5 items-center ${outcome.tone}`} title={outcome.label}>{event
                 ? event.state === 'recovered' ? <CircleCheck className="h-[1.125rem] w-[1.125rem]" /> : <CircleAlert className="h-[1.125rem] w-[1.125rem]" />
                 : <VerdictIcon verdict={rowVerdict} />}</span>
               <span className="min-w-0">
-                <span className={`block break-words text-sm text-foreground ${active ? 'font-semibold' : compact ? '' : 'font-medium'} ${compact ? 'lg:line-clamp-2' : 'lg:truncate'}`}><span>{r.title}</span>{superseded || (ref && ref.version > 1) || r.tier ? <small className="ml-2 text-xs font-normal text-muted-foreground">{superseded ? '已被更新的版本取代' : ref && ref.version > 1 ? `v${ref.version} · 取代 ${ref.supersedes.length} 份早期版本` : ''}{r.tier ? <span className="ml-1" title="验收档位">{r.tier}</span> : null}</small> : null}</span>
+                <span className="flex min-w-0 items-center gap-1.5">
+                  <span className={`min-w-0 break-words text-sm text-foreground ${active ? 'font-semibold' : compact ? '' : 'font-medium'} ${compact ? 'lg:line-clamp-2' : 'max-lg:line-clamp-1 lg:truncate'}`}>
+                    <span>{r.title}</span>
+                    {superseded || (ref && ref.version > 1) || r.tier ? (
+                      <small className="ml-2 text-xs font-normal text-[hsl(var(--foreground-muted))]">
+                        {superseded ? '已被更新的版本取代' : ref && ref.version > 1 ? `v${ref.version} · 取代 ${ref.supersedes.length} 份早期版本` : ''}
+                        {r.tier ? <span className="ml-1.5 inline-flex items-center rounded bg-[hsl(var(--surface-sunken))] px-1.5 py-0.5 font-mono text-[0.6875rem] font-medium text-[hsl(var(--foreground-muted))]" title="验收档位">{r.tier}</span> : null}
+                      </small>
+                    ) : null}
+                  </span>
+                  {r.hasVideo && (
+                    <span title="含视频" className="shrink-0 text-info" aria-hidden="true">
+                      <Video className="h-4 w-4" />
+                    </span>
+                  )}
+                </span>
                 {/* 手机与收窄时的第二行：结论用字写出来，颜色不是唯一线索。 */}
-                <span className={`mt-0.5 flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-0.5 text-xs text-muted-foreground ${compact ? '' : 'lg:hidden'}`}>
+                <span className={`mt-0.5 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[hsl(var(--foreground-muted))] ${compact ? '' : 'lg:hidden'}`}>
                   <span className={`font-medium lg:hidden ${outcome.tone}`}>{outcome.label}</span>
                   {project ? <span>{project}</span> : null}
                   {defectFact}
@@ -1645,10 +1703,10 @@ function ReportsHome({
                 </span>
               </span>
               {compact ? null : <>
-                <span className="hidden truncate text-xs text-muted-foreground lg:block">{project}</span>
-                <span className="hidden text-xs text-muted-foreground lg:block">{defectFact ?? unrecorded}</span>
-                <span className="hidden min-w-0 items-center gap-3 text-xs text-muted-foreground lg:flex">{hasChange ? changeFact : unrecorded}</span>
-                <span className="hidden text-right font-mono text-xs text-muted-foreground lg:block">{time}</span>
+                <span className="hidden truncate text-xs text-[hsl(var(--foreground-muted))] lg:block">{project}</span>
+                <span className="hidden text-xs text-[hsl(var(--foreground-muted))] lg:block">{defectFact ?? unrecorded}</span>
+                <span className="hidden min-w-0 items-center gap-3 text-xs text-[hsl(var(--foreground-muted))] lg:flex">{hasChange ? changeFact : unrecorded}</span>
+                <span className="hidden text-right font-mono text-xs text-[hsl(var(--foreground-muted))] lg:block">{time}</span>
               </>}
               <span className="shrink-0 justify-self-end" onClick={(clicked) => clicked.stopPropagation()}><ReportRowActions
                 folderActionsAvailable={folderActionsAvailable}

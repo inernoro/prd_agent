@@ -239,6 +239,14 @@ describe('CDS Agent 接入口令', () => {
       routeSource: 'healing.ts', scope: 'system', access: 'human-only', risk: 'write',
       agentUse: 'internal-only', mcpExposure: 'not-exposed',
     });
+    const perception = CDS_AGENT_CAPABILITY_DEFINITIONS.find(item => item.id === 'perception');
+    expect(perception).toMatchObject({
+      routeSource: 'perception.ts', scope: 'system', access: 'human-only', risk: 'read-only',
+      agentUse: 'internal-only', mcpExposure: 'not-exposed',
+    });
+    expect(perception?.cliFamily).toBeUndefined();
+    expect(perception?.mcpTools).toBeUndefined();
+    expect(perception?.note).toContain('系统所有者本人');
     const monitorOnboarding = CDS_AGENT_CAPABILITY_DEFINITIONS.find(item => item.id === 'monitor-onboarding');
     expect(monitorOnboarding).toMatchObject({ routeSource: 'monitor-onboarding.ts', scope: 'system', access: 'protocol-token', risk: 'write', agentUse: 'protocol-only', mcpExposure: 'not-exposed' });
     expect(monitorOnboarding?.cliFamily).toBeUndefined();
@@ -276,6 +284,7 @@ describe('CDS Agent 接入口令', () => {
   it('账号身份、恢复、Key 通知交接和系统改密保留人工确认且不暴露工具', () => {
     const accountRoutes = [
       { id: 'account-identities', access: 'human-only', risk: 'protocol', agentUse: 'protocol-only', confirmation: '本人会话' },
+      { id: 'hosted-google', access: 'human-only', risk: 'protocol', agentUse: 'protocol-only', confirmation: '已绑定的 MAP 账号' },
       { id: 'account-recovery', access: 'public', risk: 'write', agentUse: 'guided', confirmation: '核实人与批准人必须不同' },
       { id: 'key-notification-owners', access: 'human-only', risk: 'write', agentUse: 'guided', confirmation: '系统管理员确认交接' },
       { id: 'system-password', access: 'human-only', risk: 'destructive', agentUse: 'guided', confirmation: '发起人逐次确认' },
@@ -328,7 +337,8 @@ describe('CDS Agent 接入口令', () => {
       mcpExposure: 'available',
       preferredSkill: 'cds',
       cliFamily: 'planning / debt',
-      mcpTools: ['cds_planning_read', 'cds_planning_propose', 'cds_planning_record_debt'],
+      mcpTools: ['cds_planning_read', 'cds_planning_propose', 'cds_planning_record_debt',
+        'cds_planning_request_confirmation', 'cds_planning_wait_confirmation'],
     }]);
     for (const id of ['passkeys', 'hosted-sso']) {
       expect(CDS_AGENT_CAPABILITY_DEFINITIONS.find(capability => capability.id === id))

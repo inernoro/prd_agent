@@ -239,7 +239,7 @@ export function NavigationProgressBar() {
   return (
     <div
       aria-hidden
-      className="fixed top-0 inset-x-0 pointer-events-none"
+      className="map-navigation-progress fixed top-0 inset-x-0 pointer-events-none"
       style={{
         height: 2,
         zIndex: 9999,

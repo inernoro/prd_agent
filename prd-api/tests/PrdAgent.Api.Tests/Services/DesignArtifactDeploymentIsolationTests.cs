@@ -32,6 +32,7 @@ namespace PrdAgent.Api.Tests.Services;
 public sealed class DesignDeploymentEnvironmentCollection;
 
 /// <summary>只在显式 loopback 独立 Mongo 上写随机合成库，不读取应用连接或调用模型。</summary>
+[Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
 [Collection("Design deployment environment")]
 public sealed class DesignArtifactDeploymentIsolationTests : IAsyncLifetime
 {

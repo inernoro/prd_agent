@@ -25,6 +25,7 @@ namespace PrdAgent.Api.Tests.Services;
 /// 判据直接从 <see cref="WebPageAskController.RestoreAskSourceFilter"/> 取，不在这里抄一份，
 /// 否则改坏了生产代码这里照样绿。打的是真库，验的是「这一笔到底落不落下去」。
 /// </summary>
+[Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
 public sealed class AskRegenerateRestoreTests
 {
     [Theory]

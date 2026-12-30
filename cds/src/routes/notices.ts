@@ -34,6 +34,8 @@ const ALLOWED_LEVELS = new Set<CdsNoticeLevel>(['info', 'warning', 'danger']);
 
 export interface NoticesRouterDeps {
   ledger: NoticeLedgerService;
+  /** 系统所有者的私有通知与公共账本隔离。写入接口永远不能指定或覆盖私有通知。 */
+  privateLedger?: (req: import('express').Request) => NoticeLedgerService | undefined;
   /** 外发是否已配置凭据；未配置时前端必须如实显示「仅记录在本地」。 */
   getOutboundStatus: () => { configured: boolean; reason?: string };
 }
@@ -47,8 +49,12 @@ export function createNoticesRouter(deps: NoticesRouterDeps): Router {
     const scope = projectScopeOf(req);
     const rawLimit = Number.parseInt(String(req.query.limit ?? ''), 10);
     const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(rawLimit, 200) : 50;
+    const personal = !scope ? deps.privateLedger?.(req) : undefined;
+    if (personal) res.set('Cache-Control', 'private, no-store');
+    const notices = deps.ledger.list({ limit, projectId: scope });
     res.json({
-      notices: deps.ledger.list({ limit, projectId: scope }),
+      notices: personal ? notices.concat(personal.list({ limit }))
+        .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt)).slice(0, limit) : notices,
       outbound: deps.getOutboundStatus(),
       ...(scope ? { projectScope: scope } : {}),
     });
@@ -97,12 +103,14 @@ export function createNoticesRouter(deps: NoticesRouterDeps): Router {
   });
 
   router.post('/notices/read-all', (req, res) => {
-    const changed = deps.ledger.markAllRead(projectScopeOf(req));
+    const scope = projectScopeOf(req);
+    const changed = deps.ledger.markAllRead(scope) + (scope ? 0 : deps.privateLedger?.(req)?.markAllRead() ?? 0);
     res.json({ ok: true, changed });
   });
 
   router.post('/notices/:id/dismiss', (req, res) => {
-    const ok = deps.ledger.dismiss(req.params.id, projectScopeOf(req));
+    const scope = projectScopeOf(req);
+    const ok = (!scope && deps.privateLedger?.(req)?.dismiss(req.params.id)) || deps.ledger.dismiss(req.params.id, scope);
     if (!ok) {
       res.status(404).json({ error: '通知不存在或不在当前作用域内' });
       return;

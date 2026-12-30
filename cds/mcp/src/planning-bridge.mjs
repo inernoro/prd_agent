@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { setTimeout as delay } from 'node:timers/promises';
 import { createProjectApiClient } from './bridge.mjs';
 
 const text = max => z.string().trim().min(1).max(max);
@@ -42,6 +43,12 @@ const provenance = z.object({ level: z.enum(['original', 'backfilled', 'inferred
   occurredOn: day.optional(), decidedBy: text(120).optional(), basis: text(4000).optional() }).strict()
   .refine(value => value.level !== 'inferred' || Boolean(value.basis));
 const distinction = z.object({ debtIds: z.array(id).min(1).max(6), reason: text(2000) }).strict();
+const target = { proposalId: text(160).regex(/^[A-Za-z0-9_-]+$/), expectedVersion: z.number().int().positive() };
+const confirmation = z.object({
+  ...target, projectId: id, requestId: z.uuid(), expiresAt: z.iso.datetime(),
+  status: z.enum(['pending', 'confirmed', 'handled', 'rejected', 'withdrawn', 'expired', 'changed']),
+  decisionId: id.optional(),
+});
 const schemas = {
   cds_planning_read: z.discriminatedUnion('view', [
     z.object({ view: z.literal('board') }).strict(),
@@ -70,17 +77,23 @@ const schemas = {
     }).strict() }).strict(),
   ]),
   cds_planning_record_debt: z.object({ ...submit, ...debt, distinction: distinction.optional() }).strict(),
+  cds_planning_request_confirmation: z.object(target).strict(),
+  cds_planning_wait_confirmation: z.object({ ...target, requestId: z.uuid(), seconds: z.number().int().min(1).max(25).optional() }).strict(),
 };
 
-const permissions = { cds_planning_read: 'read', cds_planning_propose: 'propose', cds_planning_record_debt: 'write' };
+const permissions = { cds_planning_read: 'read', cds_planning_propose: 'propose', cds_planning_record_debt: 'write',
+  cds_planning_request_confirmation: 'propose', cds_planning_wait_confirmation: 'propose' };
 const descriptions = {
+  cds_planning_request_confirmation: '用户明确要确认某条决策时发起一次。保留原请求编号 requestId、提案和版本。立即用本轮最终回复发送 confirmationUrl、标题、原因和到期时间，提示成员本人确认后回复「可以了」。结束本轮，不等待或轮询。新链接会替换旧链接。',
+  cds_planning_wait_confirmation: '仅在用户针对确认链接回复「可以了」后，用原提案、版本和 requestId 查询，seconds 设为 2。pending 时告知仍待确认，停止查询，不自动续查或重发。仅在 confirmed 且有 decisionId 时报告成员已确认。',
   cds_planning_read: '读当前 CDS 项目的推进、债务、证据与历史或演进。decisions 按日常说法及适用对象检索，changes 读配置变更事实，duplicates 按标题查找疑似重复。项目随已授权凭据确定。',
   cds_planning_propose: '提交债务、决策或计划草稿。仅在用户要求记录或已决定长期做法时提交决策。先查已有决定和提案，用 title 写一句结论、rationale 写一句原因，避免按 PR 或文档批量补录。计划可附本项目的未偿债务编号。由成员确认。',
   cds_planning_record_debt: '用户明确要求登记这笔债务时使用。用户确认另记且给出区别时，提交已核对的候选编号和说明。返回正式债务编号。重试沿用原 requestId 与内容。',
 };
 export const PLANNING_TOOLS = Object.entries(schemas).map(([name, schema]) => ({
   name, description: descriptions[name], inputSchema: { ...z.toJSONSchema(schema, { unrepresentable: 'any' }), type: 'object' },
-  annotations: { readOnlyHint: permissions[name] === 'read', destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  annotations: { readOnlyHint: permissions[name] === 'read' || name === 'cds_planning_wait_confirmation',
+    destructiveHint: false, idempotentHint: name !== 'cds_planning_request_confirmation', openWorldHint: false },
 }));
 
 export function createPlanningBridge(credentials, options = {}) {
@@ -98,7 +111,34 @@ export function createPlanningBridge(credentials, options = {}) {
       || allowed.some(permission => !['read', 'propose', 'write', 'approve'].includes(permission))) {
       throw new Error('CDS 工程规划协议与当前 MCP 不兼容，请更新服务或桥接');
     }
-    return PLANNING_TOOLS.filter(tool => allowed.includes(permissions[tool.name]));
+    return PLANNING_TOOLS.filter(tool => allowed.includes(permissions[tool.name])
+      && (!tool.name.endsWith('_confirmation') || result.decisionConfirmation === true));
+  }
+  async function followConfirmation(input) {
+    const route = '/decision-confirmations';
+    const until = Date.now() + (input.seconds ?? 20) * 1000;
+    while (true) {
+      const raw = scope(input.requestId
+        ? await request('GET', route + '/' + input.proposalId + '?requestId=' + input.requestId)
+        : await request('POST', route, input));
+      const checked = confirmation.safeParse(raw);
+      if (!checked.success || checked.data.proposalId !== input.proposalId || checked.data.expectedVersion !== input.expectedVersion
+          || (input.requestId && checked.data.requestId !== input.requestId)
+          || (checked.data.status === 'confirmed') !== Boolean(checked.data.decisionId)) {
+        throw new Error('确认回执不完整或目标不一致，请核对原请求');
+      }
+      const receipt = checked.data;
+      if (!input.requestId) {
+        if (receipt.status !== 'pending' || typeof raw.title !== 'string' || !raw.title.trim()
+            || typeof raw.ticket !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(raw.ticket)) throw new Error('未取得有效确认链接');
+        const url = new URL('/confirm-decision', credentials.host);
+        url.hash = new URLSearchParams({ project: credentials.projectId, proposal: input.proposalId, ticket: raw.ticket }).toString();
+        return { ...receipt, title: raw.title, rationale: typeof raw.rationale === 'string' ? raw.rationale : undefined, confirmationUrl: url.href };
+      }
+      const left = until - Date.now();
+      if (receipt.status !== 'pending' || left <= 0) return receipt;
+      await delay(Math.min(3000, left));
+    }
   }
   async function read(input) {
     if (input.view === 'board') {
@@ -131,6 +171,7 @@ export function createPlanningBridge(credentials, options = {}) {
       if (!parsed.success) throw new Error('工程规划参数无效，请检查工具契约');
       if (!(await listTools()).some(tool => tool.name === name)) throw new Error('当前项目未授权这个工程规划操作');
       if (name === 'cds_planning_read') return read(parsed.data);
+      if (name === 'cds_planning_request_confirmation' || name === 'cds_planning_wait_confirmation') return followConfirmation(parsed.data);
       const type = name === 'cds_planning_propose' ? 'proposal.submit' : 'debt.create';
       let result;
       try { result = scope(await request('POST', '/commands', { type, ...parsed.data })); } catch (error) {

@@ -13,7 +13,7 @@ import { createPortal } from 'react-dom';
 import type { ReactNode } from 'react';
 import { Outlet, useLocation } from 'react-router-dom';
 import { Activity, ChartNoAxesCombined, Check, CircleAlert, Clock, Contrast, Database, Expand, FileText, Gauge, KeyRound, Layers, LayoutGrid,
-  LogOut, Menu, Monitor, Moon, MoreVertical, Plus, RefreshCw, Rocket, Scaling, Search, SearchCode, Settings, ShieldCheck,
+  LogOut, Menu, Monitor, Moon, MoreVertical, Plus, Radar, RefreshCw, Rocket, Scaling, Search, SearchCode, Settings, ShieldCheck,
   ChartColumn, ClipboardList, Shrink, SlidersHorizontal, SquareTerminal, Sun, Target, Upload, UserRound, X } from 'lucide-react';
 import { CommandPalette } from '@/components/CommandPalette';
 import { BugReportDialog, OPEN_BUG_REPORT_EVENT } from '@/components/BugReportDialog';
@@ -37,6 +37,9 @@ import { MonitorViewNav } from './MonitorViewNav';
 import '@/pages/status/monitor-frame.css';
 import { canReadApproval, type OperatorInbox } from '@/hooks/approvalPolling';
 import { readProjectActionsContour, rememberProjectActionsContour } from '@/lib/projectActionsContour';
+import { clearRailContour, readRailContour, rememberRailContour } from '@/lib/railContour';
+import { useGlobalProjectScope } from '@/lib/globalProjectScope';
+import { RouteContentErrorBoundary } from './RouteContentErrorBoundary';
 import { registerPasskey, signInWithPasskey } from '@/lib/passkeys';
 
 /*
@@ -198,6 +201,7 @@ const preloadReportsPage = (): void => { void import('@/pages/ReportsPage'); };
 const preloadCodeReviewsPage = (): void => { void import('@/pages/CodeReviewsPage'); };
 const preloadTaskSchedulePage = (): void => { void import('@/pages/TaskSchedulePage'); };
 const preloadStatusPage = (): void => { void import('@/pages/StatusPage'); };
+const preloadPerceptionPage = (): void => { void import('@/pages/PerceptionPage'); };
 
 function shellLoginHref(mode?: string): string {
   const path = mode === 'github' ? '/api/auth/github/login' : '/login';
@@ -222,6 +226,7 @@ function activeNavKeyFor(pathname: string): AppNavKey {
   if (pathname.startsWith('/release-center') || pathname.startsWith('/release-console')) return 'release-center';
   if (pathname.startsWith('/task-schedule')) return 'task-schedule';
   if (pathname.startsWith('/reports')) return 'reports';
+  if (/^\/perception\/?$/.test(pathname)) return 'perception';
   if (pathname === '/perf') return 'improvements';
   if (pathname.startsWith('/code-reviews')) return 'code-reviews';
   if (pathname.startsWith('/engineering-planning')) return 'engineering-planning';
@@ -238,17 +243,22 @@ function activeNavKeyFor(pathname: string): AppNavKey {
  * keeps the previous page visible until the next chunk is ready.
  */
 export function ConsoleLayout(): JSX.Element {
-  const { pathname } = useLocation();
+  const { pathname, search } = useLocation();
   const listPage = pathname === '/project-list' || pathname === '/branch-list' || pathname.startsWith('/branches/');
   return (
     <ShellFrameContext.Provider value={true}>
       <ShellChrome active={activeNavKeyFor(pathname)}>
         <RouteMotion />
-        <ListLoadingBoundary key={pathname} enabled={listPage}>
-          <Suspense fallback={<ConsoleRouteFallback />}>
-            <Outlet />
-          </Suspense>
-        </ListLoadingBoundary>
+        <RouteContentErrorBoundary
+          resetKey={`${pathname}${search}`}
+          renderTopBar={() => <TopBar left={<Crumb items={[{ label: 'CDS', href: '/project-list' }, { label: '页面恢复' }]} />} />}
+        >
+          <ListLoadingBoundary key={pathname} enabled={listPage}>
+            <Suspense fallback={<ConsoleRouteFallback />}>
+              <Outlet />
+            </Suspense>
+          </ListLoadingBoundary>
+        </RouteContentErrorBoundary>
       </ShellChrome>
     </ShellFrameContext.Provider>
   );
@@ -307,10 +317,11 @@ function OwnerPageLoadingTopBar({ route, search, canManageSettings }: { route: s
   const label = monitor ? '监控中心' : reports ? '验收中心' : '任务中心';
   const refresh = <Button disabled variant="outline" size="sm"><RefreshCw />刷新</Button>;
   return <TopBar
-    left={release ? <span className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1">
-      <Crumb items={[{ label: 'CDS', href: '/project-list' }, { label: '发布中心' }]} />
-      <span className="cds-loading-skeleton-panel h-7 w-[12.75rem] max-w-full rounded-full" aria-hidden="true" />
-    </span> : <Crumb items={[{ label: 'CDS', href: '/project-list' }, { label }]} />}
+    left={release ? <Crumb items={[
+      { label: 'CDS', href: '/project-list' },
+      { label: '发布中心' },
+      { label: '', dropdown: <span className="cds-loading-skeleton-panel cds-topbar-project-skeleton" aria-hidden="true" /> },
+    ]} /> : <Crumb items={[{ label: 'CDS', href: '/project-list' }, { label }]} />}
     center={monitor ? <MonitorViewNav /> : undefined}
     actionsPending
     right={<>
@@ -463,10 +474,14 @@ function ShellChrome({ active, children }: { active: AppNavKey; children: ReactN
       headers: { Accept: 'application/json' },
       signal: ctrl.signal,
     })
-      .then((res) => res.ok ? res.json() as Promise<ShellAuthStatus> : null)
+      .then((res) => {
+        if (res.status === 401 || res.status === 403) clearRailContour();
+        return res.ok ? res.json() as Promise<ShellAuthStatus> : null;
+      })
       .then((data) => {
         if (cancelled) return;
         if (data?.user || data?.enabled === false) rememberProjectActionsContour(canShowProjectActions(data));
+        rememberRailContour(data);
         setHealingEndpoint(data?.healingObservations ? apiUrl('/api/healing/observations') : null);
         setAuthStatus(data);
         setAuthPending(false);
@@ -501,6 +516,7 @@ function ShellChrome({ active, children }: { active: AppNavKey; children: ReactN
         headers: { Accept: 'application/json' },
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      clearRailContour();
       window.location.href = authStatus.postLogoutRedirect || shellLoginHref(authStatus.mode);
     } catch {
       setLogoutState('error');
@@ -521,6 +537,7 @@ function ShellChrome({ active, children }: { active: AppNavKey; children: ReactN
       <AppRail
         active={active}
         authPending={authPending || !authStatus}
+        authLoading={authPending}
         canManageSettings={canManageSettings}
         canLogout={Boolean(authStatus?.logoutEndpoint)}
         authMode={authStatus?.mode}
@@ -536,6 +553,7 @@ function ShellChrome({ active, children }: { active: AppNavKey; children: ReactN
         onClose={() => setNavOpen(false)}
         active={active}
         authPending={authPending || !authStatus}
+        authLoading={authPending}
         canManageSettings={canManageSettings}
         canLogout={Boolean(authStatus?.logoutEndpoint)}
         authMode={authStatus?.mode}
@@ -630,6 +648,8 @@ export function PaletteHint({ inlineSearch }: { inlineSearch?: () => void } = {}
 interface RailNavProps {
   active: AppNavKey;
   authPending?: boolean;
+  /** 仅在 /api/auth/status 请求在途期间为 true；请求失败或返回未登录时立即为 false。 */
+  authLoading?: boolean;
   canManageSettings: boolean;
   canLogout: boolean;
   authMode?: string;
@@ -644,9 +664,10 @@ interface RailNavProps {
  * RailNav — the nav body shared by the desktop rail and the mobile drawer.
  * `onNavigate` lets the mobile drawer close itself when a link is tapped.
  */
-function railProjectId(pathname: string, search: string): string | null {
+function railProjectId(pathname: string, globalScope: string): string | null {
+  if (globalScope) return globalScope;
   const part = pathname.match(/^\/(?:branches|status)\/([^/]+)$/)?.[1];
-  if (!part) return new URLSearchParams(search).get('project');
+  if (!part) return null;
   try { return decodeURIComponent(part); } catch { return null; }
 }
 
@@ -661,6 +682,7 @@ const mobileWidth = () => window.matchMedia(railPhoneQuery).matches;
 function RailNav({
   active,
   authPending = false,
+  authLoading = false,
   canManageSettings,
   canLogout,
   authMode,
@@ -672,8 +694,13 @@ function RailNav({
   onNavigate,
 }: RailNavProps & { onNavigate?: () => void }): JSX.Element {
   const { status } = useContext(ConsoleAuthContext);
-  const { search, pathname } = useLocation();
-  const projectId = railProjectId(pathname, search);
+  const { pathname } = useLocation();
+  const globalProjectScope = useGlobalProjectScope();
+  const projectId = railProjectId(pathname, globalProjectScope);
+  const railContour = authLoading && !status ? readRailContour() : null;
+  const showMemberNav = canManageSettings || Boolean(status?.user?.id) || Boolean(railContour?.memberNav);
+  const showAdminNav = canManageSettings || Boolean(railContour?.adminNav);
+  const showImprovementNav = Boolean(status?.user?.id || status?.improvementAccess || railContour?.improvementNav);
   const mobile = useSyncExternalStore(subscribeRailWidth, mobileWidth, () => false);
   const showUtilities = mobile === Boolean(onNavigate);
   return (
@@ -693,7 +720,7 @@ function RailNav({
           <span className="cds-rail-full">项目列表</span>
           <span className="cds-rail-short">项目</span>
         </Link>
-        {(canManageSettings || status?.user?.id) ? <>
+        {showMemberNav ? <>
         {/*
          * 发布中心先展示线上版本、责任与主干差异；执行发布从中心进入发布控制台。
          * 两页共用一个高亮项，见 activeNavKeyFor。
@@ -755,7 +782,22 @@ function RailNav({
           <span className="cds-rail-short">监控</span>
         </Link>
         </> : null}
-        {(status?.user?.id || status?.improvementAccess) && <Link to={projectDestination('perf', projectId)} className="cds-rail-item" onClick={onNavigate}
+        {showAdminNav && <Link
+          to="/perception"
+          className="cds-rail-item"
+          data-active={active === 'perception' ? 'true' : 'false'}
+          aria-current={active === 'perception' ? 'page' : undefined}
+          aria-label="感知"
+          title="感知（查看部署信号与判定依据）"
+          onClick={onNavigate}
+          onMouseEnter={preloadPerceptionPage}
+          onFocus={preloadPerceptionPage}
+        >
+          <Radar />
+          <span className="cds-rail-full">感知</span>
+          <span className="cds-rail-short">感知</span>
+        </Link>}
+        {showImprovementNav && <Link to={projectDestination('perf', projectId)} className="cds-rail-item" onClick={onNavigate}
           data-active={active === 'improvements' ? 'true' : 'false'} aria-label="持续优化" title="持续优化（哪些接口慢、怎么改、改了有没有变快）">
           <ChartNoAxesCombined />
           <span className="cds-rail-full">持续优化</span>
@@ -796,7 +838,7 @@ function RailNav({
       <div className="flex-1" />
       <div className="cds-rail-dock">
       <div className="cds-rail-tools">
-        {canManageSettings ? <>
+        {showAdminNav ? <>
         <button
           type="button"
           className="cds-rail-item cds-rail-action-entry cds-agent-access-entry"
@@ -1190,6 +1232,8 @@ export interface TopBarProps {
   centerWide?: boolean;
   /** Action buttons or stats, right-aligned. */
   right?: ReactNode;
+  /** Compact primary CTA kept directly visible on narrow/mobile viewports beside the ⋮ action menu. */
+  mobilePrimary?: ReactNode;
   actionsPending?: boolean;
 }
 
@@ -1200,7 +1244,7 @@ export interface TopBarProps {
  *            user can act without the page rendering a separate "hero" card.
  *   right  = action buttons.
  */
-export function TopBar({ left, center, right, centerWide = false, actionsPending = false }: TopBarProps): JSX.Element {
+export function TopBar({ left, center, right, mobilePrimary, centerWide = false, actionsPending = false }: TopBarProps): JSX.Element {
   const { openNav } = useContext(MobileNavContext);
   const [actionsOpen, setActionsOpen] = useState(false);
   const sheetRef = useRef<HTMLDivElement>(null);
@@ -1273,6 +1317,7 @@ export function TopBar({ left, center, right, centerWide = false, actionsPending
       {/* 全局入口和页面动作共用右侧空间。没有页面动作的顶栏也保持靠右。 */}
       <div className="cds-topbar-trailing ml-auto flex shrink-0 items-center gap-2 md:gap-3">
         {right ? <div className="cds-topbar-actions hidden items-center gap-2 xl:flex">{right}</div> : null}
+        {mobilePrimary ? <div className="cds-topbar-mobile-primary flex items-center xl:hidden">{mobilePrimary}</div> : null}
         {right ? (
           <div className="xl:hidden">
             <button
@@ -1349,17 +1394,19 @@ export function Crumb({ items }: CrumbProps): JSX.Element {
             aria-current={isLast ? 'page' : undefined}
             className={cn('min-w-0 items-center', item.desktopOnly ? 'hidden md:inline-flex' : 'inline-flex')}
           >
-            {item.onSelect ? (
-              <button type="button" className={className} onClick={item.onSelect}>{item.label}</button>
-            ) : item.href && !isLast ? (
-              item.href.startsWith('/') && !item.href.startsWith('//') ? <Link to={item.href} className={className}>
-                {item.label}
-              </Link> : <a href={item.href} className={className}>
-                {item.label}
-              </a>
-            ) : (
-              <span className={className}>{item.label}</span>
-            )}
+            {item.label ? (
+              item.onSelect ? (
+                <button type="button" className={className} onClick={item.onSelect}>{item.label}</button>
+              ) : item.href && !isLast ? (
+                item.href.startsWith('/') && !item.href.startsWith('//') ? <Link to={item.href} className={className}>
+                  {item.label}
+                </Link> : <a href={item.href} className={className}>
+                  {item.label}
+                </a>
+              ) : (
+                <span className={className}>{item.label}</span>
+              )
+            ) : null}
             {item.dropdown ?? null}
             {isLast ? null : <span aria-hidden className="cds-crumb-divider" />}
           </span>

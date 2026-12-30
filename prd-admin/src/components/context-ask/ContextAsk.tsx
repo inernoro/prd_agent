@@ -12,7 +12,7 @@ import { listToolboxItems } from '@/services/real/aiToolbox';
 import { MapSpinner } from '@/components/ui/VideoLoader';
 import AskThread from '../web-hosting/ask/AskThread';
 import { useImeSubmit } from '@/hooks/useImeSubmit';
-import { hasQuestion, type ReadingSkill } from '../web-hosting/ask/askTypes';
+import { hasQuestion, matchesQuestion, type ReadingSkill } from '../web-hosting/ask/askTypes';
 import './contextAsk.css';
 
 export type SkillOption = ReadingSkill & { detail?: string; origin?: '内置' | '自建' | '海鲜市场' };
@@ -110,9 +110,26 @@ export function ContextAsk({
     setTrigger({ start, end });
     setFilter(query);
   };
+  // 自动回填的失败请求属于原技能。切换后暂存，切回来才复原，用户手写或编辑过的附言始终跟随输入框。
+  const parked = useRef<{ turn: string; text: string }>();
+  const typed = useRef<string>();
   const choose = (item?: ReadingSkill) => {
-    const position = trigger && trigger.end > trigger.start ? trigger.start : field.current?.selectionStart;
-    if (item && trigger && trigger.end > trigger.start) onDraft(draft.slice(0, trigger.start) + draft.slice(trigger.end));
+    let position = trigger && trigger.end > trigger.start ? trigger.start : field.current?.selectionStart;
+    const last = thread.messages.at(-1), question = thread.messages.at(-2);
+    let next = item && trigger && trigger.end > trigger.start
+      ? draft.slice(0, trigger.start) + draft.slice(trigger.end) : draft;
+    if (item && last?.role === 'assistant' && (last.error || last.stopped) && question?.skill) {
+      if (next.trim() && typed.current !== last.id && matchesQuestion(question, next, skill)
+        && (skill?.kind !== item.kind || skill.id !== item.id)) {
+        parked.current = { turn: last.id, text: next };
+        next = '';
+      } else if (!next.trim() && parked.current?.turn === last.id && matchesQuestion(question, parked.current.text, item)) {
+        next = parked.current.text;
+        parked.current = undefined;
+        position = next.length;
+      }
+    }
+    if (next !== draft) onDraft(next);
     onSkill?.(item && { id: item.id, kind: item.kind, label: item.label });
     setTrigger(null);
     requestAnimationFrame(() => {
@@ -148,6 +165,7 @@ export function ContextAsk({
         maxLength={maxLength} blocked={blocked} busy={thread.isBusy} onStop={onCancel} disabled={disabled || !!trigger}
         sendLabel={sendLabel} onEnter={enter} onSubmit={send}
         onChange={(value, end) => {
+          typed.current = thread.messages.at(-1)?.id;
           onDraft(value);
           if (cursor) cursor.start = cursor.end = end;
           if (dismissed.current && !value.startsWith(dismissed.current)) dismissed.current = undefined;
@@ -170,7 +188,7 @@ export function ContextAsk({
     <AskThread {...thread} editing={!!editor} />
     {editor ?? input(toggle, notice)}
   </>;
-  return <AskViewport visible={visible}>{edit ? <MicroReplace key={edit.sourceKey} {...edit} disabled={edit.disabled || thread.isBusy}
+  return <AskViewport>{edit ? <MicroReplace key={edit.sourceKey} {...edit} disabled={edit.disabled || thread.isBusy}
     skill={skill} onBegin={() => setTrigger(null)}>{conversation}</MicroReplace> : conversation()}</AskViewport>;
 }
 
@@ -184,7 +202,7 @@ function SkillMenu({ local, query, search, selected, onSelect, close, autoFocus,
   autoFocus: boolean;
   allowMarket: boolean;
 }) {
-  const [market, setMarket] = useState(selected?.kind === 'market');
+  const [market, setMarket] = useState(allowMarket && selected?.kind === 'market');
   const [personal, setPersonal] = useState<SkillOption[]>([]);
   const [remote, setRemote] = useState<SkillOption[]>([]);
   const [busy, setBusy] = useState(false);

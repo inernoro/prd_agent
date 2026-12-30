@@ -16,6 +16,7 @@ using Xunit;
 
 namespace PrdAgent.Api.Tests.Services;
 
+[Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
 public class ProductScheduledNotificationLifecycleTests
 {
     // The fake HTTP handler intercepts every request; the URI has a deliberately invalid provider key.

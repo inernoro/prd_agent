@@ -41,6 +41,8 @@ export async function installRecordingPointer(context, { touch = false } = {}) {
         canvas.setAttribute('aria-hidden', 'true');
         canvas.style.cssText =
           'position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:2147483647;';
+      }
+      if (!canvas.isConnected) {
         document.documentElement.append(canvas);
       }
       const scale = window.devicePixelRatio || 1;
@@ -205,6 +207,7 @@ export async function installRecordingPointer(context, { touch = false } = {}) {
 
     window.__setRecordingPointerHidden = (hidden) => {
       if (canvas) canvas.style.opacity = hidden ? '0' : '1';
+      if (!hidden) repaint();
     };
 
     window.addEventListener('pointermove', (event) => mark(event, false), { capture: true, passive: true });
@@ -218,47 +221,95 @@ export async function installRecordingPointer(context, { touch = false } = {}) {
   contexts.set(context, { touch });
 }
 
-// Brisk, human-curved pointer glide + real locator hit check.
-export async function clickWithPointer(page, locator, { timeout = 8000 } = {}) {
+async function waitForPointerPaint(page) {
+  await page.evaluate(
+    () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+  ).catch(() => {});
+}
+
+async function glideToPoint(page, start, target) {
+  const dx = target.x - start.x;
+  const dy = target.y - start.y;
+  const distance = Math.hypot(dx, dy);
+  // 260ms~450ms 平滑移动（16~28 帧 @ ~16ms），让录屏 25fps 完整拍到鼠标移向目标的连续轨迹
+  const steps = distance > 2 ? Math.min(28, Math.max(16, Math.ceil(distance / 32))) : 1;
+  const norm = distance > 1 ? distance : 1;
+  const arcMag = Math.min(28, distance * 0.085);
+  const ctrlX = (start.x + target.x) / 2 - (dy / norm) * arcMag;
+  const ctrlY = (start.y + target.y) / 2 + (dx / norm) * arcMag;
+
+  for (let i = 1; i <= steps; i++) {
+    const linear = i / steps;
+    const t = 1 - Math.pow(1 - linear, 2.2);
+    const inv = 1 - t;
+    const px = inv * inv * start.x + 2 * inv * t * ctrlX + t * t * target.x;
+    const py = inv * inv * start.y + 2 * inv * t * ctrlY + t * t * target.y;
+    await page.mouse.move(px, py);
+    await new Promise((done) => setTimeout(done, 16));
+  }
+  await page.mouse.move(target.x, target.y);
+  lastPositions.set(page, target);
+}
+
+// 将鼠标平滑移动到目标中心并确保画布已渲染到位后短暂停顿，杜绝「鼠标未到、按钮先按」
+export async function movePointerTo(page, locator, { timeout = 8000, settleMs = 150 } = {}) {
+  const recording = contexts.get(page.context());
+  if (!recording || recording.touch) return null;
+
+  const visible = await locator.scrollIntoViewIfNeeded({ timeout }).then(() => true, () => false);
+  if (!visible) return null;
+  const box = await locator.boundingBox({ timeout });
+  const viewport = page.viewportSize();
+  if (!box || !viewport) return null;
+
+  const computeCenter = (b) => ({
+    x: (Math.max(0, b.x) + Math.min(viewport.width, b.x + b.width)) / 2,
+    y: (Math.max(0, b.y) + Math.min(viewport.height, b.y + b.height)) / 2,
+  });
+  let target = computeCenter(box);
+  const observed = await page.evaluate(() => {
+    const canvas = document.querySelector('canvas[data-recording-pointer]');
+    if (!canvas?.hasAttribute('data-mouse-x')) return null;
+    return { x: Number(canvas.dataset.mouseX), y: Number(canvas.dataset.mouseY) };
+  }).catch(() => null);
+  const start = observed || lastPositions.get(page) || {
+    x: Math.round(viewport.width * 0.18),
+    y: Math.round(viewport.height * 0.16),
+  };
+
+  await glideToPoint(page, start, target);
+  await waitForPointerPaint(page);
+
+  // 若悬停或滚动导致元素轻微位移，再补齐一次精准到位
+  const boxAfter = await locator.boundingBox({ timeout: Math.min(timeout, 2000) }).catch(() => null);
+  if (boxAfter) {
+    const updated = computeCenter(boxAfter);
+    if (Math.hypot(updated.x - target.x, updated.y - target.y) > 3) {
+      await glideToPoint(page, target, updated);
+      await waitForPointerPaint(page);
+      target = updated;
+    }
+  }
+  if (settleMs > 0) {
+    await new Promise((done) => setTimeout(done, settleMs));
+  }
+  return { box: boxAfter || box, target };
+}
+
+// 平滑悬停：先让鼠标可见地滑到目标中心再触发 hover，禁止瞬间瞬移
+export async function hoverWithPointer(page, locator, { timeout = 8000, settleMs = 140 } = {}) {
+  const recording = contexts.get(page.context());
+  if (!recording || recording.touch) return locator.hover({ timeout });
+  await movePointerTo(page, locator, { timeout, settleMs });
+  return locator.hover({ timeout });
+}
+
+// 平滑点击：强制等鼠标滑到目标按钮中心、画布渲染到位并停顿 settleMs 后才触发点击
+export async function clickWithPointer(page, locator, { timeout = 8000, settleMs = 150 } = {}) {
   const recording = contexts.get(page.context());
   if (!recording) return locator.click({ timeout });
   if (recording.touch) return locator.tap({ timeout });
 
-  const visible = await locator.scrollIntoViewIfNeeded({ timeout }).then(() => true, () => false);
-  if (!visible) return locator.click({ timeout });
-  const box = await locator.boundingBox({ timeout });
-  const viewport = page.viewportSize();
-  if (box && viewport) {
-    const target = {
-      x: (Math.max(0, box.x) + Math.min(viewport.width, box.x + box.width)) / 2,
-      y: (Math.max(0, box.y) + Math.min(viewport.height, box.y + box.height)) / 2,
-    };
-    const observed = await page.evaluate(() => {
-      const canvas = document.querySelector('canvas[data-recording-pointer]');
-      if (!canvas?.hasAttribute('data-mouse-x')) return null;
-      return { x: Number(canvas.dataset.mouseX), y: Number(canvas.dataset.mouseY) };
-    });
-    const start = observed || lastPositions.get(page) || { x: Math.round(viewport.width * 0.18), y: Math.round(viewport.height * 0.16) };
-    const dx = target.x - start.x;
-    const dy = target.y - start.y;
-    const distance = Math.hypot(dx, dy);
-    const steps = distance > 0 ? Math.min(16, Math.max(8, Math.ceil(distance / 65))) : 0;
-    // Slight perpendicular control point gives a natural human wrist arc instead of a ruler-straight line
-    const norm = distance > 1 ? distance : 1;
-    const arcMag = Math.min(26, distance * 0.085);
-    const ctrlX = (start.x + target.x) / 2 - (dy / norm) * arcMag;
-    const ctrlY = (start.y + target.y) / 2 + (dx / norm) * arcMag;
-
-    for (let i = 1; i <= steps; i++) {
-      const linear = i / steps;
-      const t = 1 - Math.pow(1 - linear, 2.4);
-      const inv = 1 - t;
-      const px = inv * inv * start.x + 2 * inv * t * ctrlX + t * t * target.x;
-      const py = inv * inv * start.y + 2 * inv * t * ctrlY + t * t * target.y;
-      await page.mouse.move(px, py);
-      await new Promise((done) => setTimeout(done, 10));
-    }
-    lastPositions.set(page, target);
-  }
+  await movePointerTo(page, locator, { timeout, settleMs });
   return locator.click({ timeout });
 }

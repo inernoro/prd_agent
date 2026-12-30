@@ -5,7 +5,7 @@ import { MapSpinner } from '@/components/ui/VideoLoader';
 import { SitePreview } from '@/components/SitePreview';
 import { useHostedSiteWindow } from './useHostedSiteWindow';
 import { CodeFilmTitleCover, useCodeFilmPoster } from './AssetCardMedia';
-import type { RelatedDocument, RelatedDocuments, RelatedDocumentSource } from '@/services/real/relatedDocuments';
+import { saveRelatedDocuments, type RelatedDocument, type RelatedDocuments, type RelatedDocumentSource } from '@/services/real/relatedDocuments';
 
 function RelatedFilmCover({ item }: { item: RelatedDocument }) {
   const url = item.preview?.coverImageUrl ?? undefined;
@@ -19,15 +19,41 @@ function useRelatedNavigation(onNavigate: ((item: RelatedDocument) => void) | un
   const navigate = (event: React.MouseEvent, item: RelatedDocument, isLink: boolean) => {
     const modified = event.metaKey || event.ctrlKey || event.shiftKey || event.altKey;
     if (isLink && modified) return;
-    if (onNavigate && !modified) { event.preventDefault(); onNavigate(item); }
+    if (onNavigate && (!modified || item.preview?.relatedFromSiteId)) { event.preventDefault(); onNavigate(item); }
     else if (!isLink) void siteWindow.open(item.id);
     onClose();
   };
   return { navigate, siteWindow };
 }
 
-export function RelatedReaderList({ items, data, error, maxHeight, onReload, onManage, onPermissions, onNavigate, onClose }: {
-  items: RelatedDocument[]; data: RelatedDocuments | null; error: string; maxHeight: number;
+// 只向尚未确认的作者显示。沿用已有成员和版本，不把评论引用写成手动关联。
+function ReaderPreviewConsent({ siteId, data, onReload }: { siteId: string; data: RelatedDocuments; onReload: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const siteIds = data.items.filter(item => item.isManual !== false).map(item => item.id);
+  if (!data.canManage || !data.readerPreviewPending || !data.version || siteIds.length < 2 || !siteIds.includes(siteId)) return null;
+  const enable = async () => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const result = await saveRelatedDocuments(siteId, { siteIds, mainSiteId: data.mainSiteId || siteId, version: data.version, allowReaderPreview: true });
+      if (!result.success) { setError(result.error?.message || '未能开启预览'); return; }
+      if (result.data.readerPreviewPending !== false) { setError('未能确认预览权限'); return; }
+      window.dispatchEvent(new Event('hosted-relations-changed'));
+      onReload();
+    } catch { setError('网络中断，请重新核对关联。'); }
+    finally { setBusy(false); }
+  };
+  return <div className="flex shrink-0 flex-col items-start gap-1 px-3 py-2 text-xs leading-5">
+    {error ? <><span role="alert">{error}</span><Button size="sm" onClick={() => { setError(''); onReload(); }}>重新加载</Button></> : <>
+      <span>开启后，任一网页的读者可预览这 {siteIds.length} 项，已发出的分享也生效。受保护资料除外。</span>
+      <Button size="sm" disabled={busy} onClick={() => void enable()}>{busy ? '正在开启…' : '允许读者预览'}</Button>
+    </>}
+  </div>;
+}
+
+export function RelatedReaderList({ siteId, items, data, error, maxHeight, onReload, onManage, onPermissions, onNavigate, onClose }: {
+  siteId: string; items: RelatedDocument[]; data: RelatedDocuments | null; error: string; maxHeight: number;
   onReload: () => void; onManage: () => void; onPermissions: () => void;
   onNavigate?: (item: RelatedDocument) => void; onClose: () => void;
 }) {
@@ -51,7 +77,9 @@ export function RelatedReaderList({ items, data, error, maxHeight, onReload, onM
         </Link></li>;
       })}
     </ul>}
-    {!error && <footer>当前文档不计入关联</footer>}
+    {!error && data?.canManage && data.readerPreviewPending
+      ? <ReaderPreviewConsent key={siteId} siteId={siteId} data={data} onReload={onReload} />
+      : !error && <footer>{data?.canManage && data.version > 0 && data.readerPreviewPending === false ? '已允许读者预览，受保护资料除外' : '当前文档不计入关联'}</footer>}
   </section>;
 }
 
@@ -86,6 +114,7 @@ export function RelatedDocumentContent({ siteId, data, error = '', loading, sour
         <button type="button" aria-label="列表视图" aria-pressed={view === 'list'} onClick={() => changeView('list')}><List size={15} /></button>
       </div>{compact && data?.canManage && data.version > 0 && <button type="button" className="related-text-button" aria-label={data.hasPermissionDifferences ? '权限不一致' : '权限与分享'} title={data.hasPermissionDifferences ? '权限不一致' : '权限与分享'} onClick={openPermissions}>{data.hasPermissionDifferences ? <ShieldAlert size={14} /> : <ShieldCheck size={14} />}</button>}{data?.canManage && <button className="related-text-button" type="button" onClick={openManager}><FolderPlus size={14} />管理关联</button>}</div>
     </div>
+    {!loading && !error && data?.canManage && data.readerPreviewPending && <ReaderPreviewConsent key={siteId} siteId={siteId} data={data} onReload={onReload} />}
         {data?.items.some(item => item.isManual === false) && <div className="related-tag-filters" aria-label="按关联来源筛选">
           <button type="button" aria-pressed={referenceScope === 'all'} onClick={() => { setReferenceScope('all'); setPage(0); }}>全部</button>
           <button type="button" aria-pressed={referenceScope === 'members'} onClick={() => { setReferenceScope('members'); setPage(0); }}>{data.contextLabel || '手动关联'}</button>
@@ -118,7 +147,7 @@ export function RelatedDocumentContent({ siteId, data, error = '', loading, sour
                   </Card>
                   {item.href?.startsWith('/s/') ? <a className="related-open-new-tab" href={item.href} target="_blank" rel="noopener noreferrer" data-no-drag
                     aria-label={`在新标签页打开：${item.title}`} title="在新标签页打开" onClick={event => event.stopPropagation()}><ExternalLink size={12} /></a>
-                    : <button type="button" className="related-open-new-tab" data-no-drag disabled={siteWindow.opening}
+                    : !item.preview?.relatedFromSiteId && <button type="button" className="related-open-new-tab" data-no-drag disabled={siteWindow.opening}
                       aria-label={`在新标签页打开：${item.title}`} title="在新标签页打开" onClick={event => { event.stopPropagation(); void siteWindow.open(item.id); }}>
                       {siteWindow.opening ? <MapSpinner size={12} /> : <ExternalLink size={12} />}</button>}
                   {item.canEditTags && <button type="button" className="related-tag-edit" aria-label={`编辑标签：${item.title}`} title="编辑文档标签"

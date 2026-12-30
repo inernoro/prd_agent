@@ -15,9 +15,11 @@
 
 ## 公共组件来源
 
-- `ConsoleLayout`、`AppShell`、`TopBar`、`AppRail` 与手机菜单组成 CDS 公共壳。桌面与手机从同一份 `RailNav` 渲染主导航，按路由与权限显示入口和高亮。新增模块内容由壳体承载。[公共壳源码](https://github.com/inernoro/prd_agent/blob/7f0f6e9ff3798985a79e55f64d6ea928b67452df/cds/web/src/components/layout/AppShell.tsx)
-- 系统设置使用公共壳，桌面分组目录与手机 `SettingsDirectory` 连接同一组设置页签。选择权限总览可直接核对两端。[系统设置实站](https://cds.miduo.org/cds-settings#identity) · [手机目录源码](https://github.com/inernoro/prd_agent/blob/7f0f6e9ff3798985a79e55f64d6ea928b67452df/cds/web/src/pages/cds-settings/SettingsDirectory.tsx)
-- 项目、分支和代码审查的页面容器、筛选和控件以正式站为参照。各模块按任务保留已有的列表、卡片与详情布局。[项目](https://cds.miduo.org/project-list) · [分支](https://cds.miduo.org/branches/prd-agent) · [代码审查](https://cds.miduo.org/code-reviews)
+- `ConsoleLayout`、`AppShell`、`TopBar`、`AppRail` 与手机菜单组成 CDS 公共壳。桌面与手机从同一份 `RailNav` 渲染主导航，按路由与权限显示入口和高亮；窄屏核心创建动作通过 `TopBar.mobilePrimary` 直接留在顶栏右侧，不随次级操作折进 `⋮` 溢出菜单。[公共壳源码](https://github.com/inernoro/prd_agent/blob/7f0f6e9ff3798985a79e55f64d6ea928b67452df/cds/web/src/components/layout/AppShell.tsx)
+- **无横线表面共享原语**（`cds/web/src/styles/cds-borderless-surface.css`）：提供 `.cds-bl-toolbar`（无底线贴顶毛玻璃工具条）、`.cds-bl-fill`（浅底无描边搜索/下拉/筛选控件）、`.cds-bl-rail`（同面无竖线左轨）、`.cds-bl-card`（环境影抬升无描边卡片）、`.cds-bl-pill`（浅底无框胶囊）、`.cds-bl-compact-row`（48px 紧凑悬浮行）与 `.cds-bl-fold`（无框折叠区）。全站模块统一复用该套原语，双主题自动翻转，禁止另起套娃描边样式。
+- **紧凑边缘留白刻度**（`cds/web/src/index.css`）：`.cds-main` 固定 `--cds-main-px: 1.125rem`（超宽 `>=1536px` 为 `1.375rem`，窄屏 `<=767px` 为 `0.75rem`）、`--cds-main-pt: 0.75rem`；贴顶模块工具条与满宽工作区不得重复叠加 `--cds-main-pt`。
+- 系统设置使用公共壳，桌面无竖线分组目录（`.cds-settings-rail`）与手机紧凑无框目录 `SettingsDirectory` 连接同一组设置页签，内部卡片统一使用 `.cds-bl-card` 与无横线 `DisclosurePanel`。[系统设置实站](https://cds.miduo.org/cds-settings#identity) · [手机目录源码](https://github.com/inernoro/prd_agent/blob/7f0f6e9ff3798985a79e55f64d6ea928b67452df/cds/web/src/pages/cds-settings/SettingsDirectory.tsx)
+- 项目、分支、任务中心、报告与验收中心及代码审查均采用满宽无横线表面容器，保留各自成熟的业务布局（如分支 4 列卡阵、详情 4 泳道拓扑、报告按日期平铺与任务 30 天趋势条）。[项目](https://cds.miduo.org/project-list) · [分支](https://cds.miduo.org/branches/prd-agent) · [任务中心](https://cds.miduo.org/task-schedule) · [报告与验收](https://cds.miduo.org/reports) · [代码审查](https://cds.miduo.org/code-reviews)
 
 ## 模块差异样例
 
