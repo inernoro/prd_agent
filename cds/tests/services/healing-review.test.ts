@@ -16,6 +16,7 @@ const base = '1'.repeat(40), red = 'a'.repeat(40), fix = 'b'.repeat(40);
 const file = scopes.branch_stop_partial.tests[0];
 const diagnostic = '停止结果未确认';
 const scope = scopes.branch_stop_partial;
+const existing = scope.tests[1] + '\n已有分类规则';
 const ref = { repo: { full_name: 'inernoro/prd_agent' }, ref: 'main', sha: base };
 const remote = { number: 19, state: 'open', merged: false, draft: false, auto_merge: null,
   base: ref, head: { ...ref, ref: branch, sha: fix } };
@@ -24,19 +25,21 @@ const report = (status: string, error = 'AssertionError: expected ...') => ({
   testResults: [{ name: path.resolve('..', file), assertionResults: [{ status, fullName: diagnostic, failureMessages: [error] }] }],
 });
 
-async function fixture() {
+async function fixture(code: 'branch_stop_partial' | 'runtime.network.unconfirmed' = 'branch_stop_partial') {
   const now = Date.now();
   const row: HealingLiveIssue = {
-    source: 'http', projectId: 'first', branchId: 'private', operation: 'POST /branches/:id/stop',
-    id: 'opaque', code: 'branch_stop_partial', firstSeenAt: now, lastSeenAt: now, priority: 1, attempts: 0,
+    source: code === 'branch_stop_partial' ? 'http' : 'deployment', projectId: 'first', branchId: 'private',
+    operation: code === 'branch_stop_partial' ? 'POST /branches/:id/stop' : '分支部署',
+    id: 'opaque', code, firstSeenAt: now, lastSeenAt: now, priority: 1, attempts: 0,
     count: 2, state: 'diagnosed', dayActivity: [[now, 2]], activity: [],
   };
   const queue = new HealingInvestigations(new LocalHealingStore(null));
   await queue.observe([row], now);
   const lease = (await queue.claim('first'))!;
   const request = vi.fn<Adapter>(async msg => msg.stage === 'publish' ? { number: 19 } : { head: msg.stage === 'test' ? red : fix });
-  const verifier = { checkout: vi.fn(async () => {}), checkCommit: vi.fn(async () => [file]),
-    runChecks: vi.fn(async () => [diagnostic]), readProposal: vi.fn(async () => ({ number: 19, sha: fix })) };
+  const verifier = { checkout: vi.fn(async () => {}), checkCommit: vi.fn<typeof checkCommit>(async (_b, _p, _h, allowed) => [allowed[0]]),
+    runChecks: vi.fn<typeof runChecks>(async (_files, expected) => expected === 'baseline' ? [existing] : expected ?? [diagnostic]),
+    readProposal: vi.fn(async () => ({ number: 19, sha: fix })) };
   const run = () => review(branch, base, async () => lease, request, 1, verifier);
   return { lease, verifier, request, run, status: () => queue.status(row) };
 }
@@ -234,10 +237,45 @@ describe('隔离修复凭证', () => {
     expect(JSON.stringify(request.mock.calls)).not.toMatch(/private|projectId|branchId|requestId/);
     expect(verifier.checkCommit.mock.calls).toEqual([[branch, base, red, scope.tests, 'branch_stop_partial', { head: red }],
       [branch, red, fix, scope.fixes, 'branch_stop_partial', { head: fix }]]);
-    expect(verifier.runChecks.mock.calls).toEqual([[scope.tests, 'baseline'], [[file]], [[file], [diagnostic]]]);
+    expect(verifier.runChecks.mock.calls).toEqual([[scope.tests, 'baseline'], [[file]], [scope.tests, [existing, diagnostic]]]);
     expect(verifier.readProposal).toHaveBeenCalledWith(19, branch, fix, [lease.attemptId]);
     expect(await status()).toEqual({ stage: 'submitted', pr: { number: 19, sha: fix,
       proof: { reproduction: red, fix, assertions: 1 } } });
+  });
+  it('只改分类器的复现测试时，未修改的历史归集测试回归也要阻止送审', async () => {
+    const { verifier, run, request } = await fixture('runtime.network.unconfirmed');
+    const [classifier, day] = scopes['runtime.network.unconfirmed'].tests;
+    verifier.runChecks.mockImplementation(async (files, expected) => {
+      if (expected === 'baseline') return [day + '\n归集'];
+      if (!expected) return [classifier + '\n网络'];
+      if (files.includes(day)) throw new Error('history_regression');
+      return expected;
+    });
+    await expect(run()).rejects.toThrow('history_regression');
+    expect(request.mock.calls.map(([m]) => m.stage)).toEqual(['test', 'fix']);
+    expect(verifier.readProposal).not.toHaveBeenCalled();
+  });
+  it('批量送审前合并完整任务范围，后一次修复破坏首单旧断言时整批停止', async () => {
+    const { verifier, lease } = await fixture();
+    const second = await fixture('runtime.network.unconfirmed');
+    const network = scopes['runtime.network.unconfirmed'].tests;
+    const tasks = [lease, second.lease];
+    const heads = [red, fix, 'c'.repeat(40), 'd'.repeat(40)];
+    verifier.readProposal.mockResolvedValue({ number: 19, sha: heads[3] });
+    const request = vi.fn<Adapter>(async msg => msg.stage === 'publish' ? { number: 19 } : { head: heads.shift() });
+    const networkCase = network[0] + '\n网络';
+    const shared = network[1] + '\n归集';
+    verifier.runChecks.mockImplementation(async (files, expected) => {
+      if (expected === 'baseline') return files.includes(file) ? [existing, shared] : [shared];
+      if (!expected) return files.includes(file) ? [diagnostic] : [networkCase];
+      if (files.includes(network[0]) && files.includes(scope.tests[1])) throw new Error('batch_regression');
+      return expected;
+    });
+    await expect(review(branch, base, async () => tasks.shift(), request, 2, verifier)).rejects.toThrow('batch_regression');
+    expect(verifier.runChecks).toHaveBeenLastCalledWith([...new Set([...scope.tests, ...network])],
+      [existing, shared, diagnostic, networkCase]);
+    expect(request.mock.calls.map(([m]) => m.stage)).toEqual(['test', 'fix', 'test', 'fix']);
+    expect(verifier.readProposal).not.toHaveBeenCalled();
   });
   it('无法复现、租约失效、复验失败均不能发起提案', async () => {
     for (const reason of ['baseline', 'red', 'lease', 'green']) {

@@ -11,7 +11,7 @@ import { withReviewRepository } from './healing-github.js';
 import { checkout, checkCommit, type CommitInput, ensure, readProposal, runChecks, scopes } from './healing-verification.js';
 
 type Lease = InvestigationLease;
-type Verified = { lease: Lease; reproduction: string; fix: string; files: string[]; failures: string[] };
+type Verified = { lease: Lease; reproduction: string; fix: string; tests: string[]; required: string[]; assertions: number };
 type Response = CommitInput & { head?: string; number?: number };
 type Request =
   | { stage: 'test' | 'fix'; base: string; task: Lease['work']; allowed: string[] }
@@ -47,7 +47,7 @@ export async function review(branch: string, base: string, claim: () => Promise<
       active.add(lease);
       const task = lease.work;
       const { tests, fixes } = scopes[task.code];
-      await verifier.runChecks(tests, 'baseline');
+      const baseline = await verifier.runChecks(tests, 'baseline');
       await verifier.checkout(branch, head);
       const commit = async (stage: 'test' | 'fix', allowed: string[]) => {
         await renew();
@@ -59,34 +59,37 @@ export async function review(branch: string, base: string, claim: () => Promise<
         head = next;
         return files;
       };
-      const files = await commit('test', tests);
+      const changedTests = await commit('test', tests);
       const reproduction = head;
-      const failures = await verifier.runChecks(files);
+      const failures = await verifier.runChecks(changedTests);
       await verifier.checkout(branch, head);
       ensure(await lease.advance('reproduced'), 'lease_lost');
       await commit('fix', fixes);
       ensure(await lease.advance('verifying'), 'lease_lost');
-      await verifier.runChecks(files, failures);
+      // The writer chooses where to reproduce the issue. The verifier owns the full regression scope.
+      const required = [...new Set([...baseline, ...failures])];
+      await verifier.runChecks(tests, required);
       await verifier.checkout(branch, head);
       ensure(await lease.advance('verified'), 'lease_lost');
-      verified.push({ lease, reproduction, fix: head, files, failures });
+      verified.push({ lease, reproduction, fix: head, tests, required, assertions: failures.length });
     }
     if (!verified.length) return { processed: 0 };
     // A later fix must not invalidate an earlier case in the same proposal.
     if (verified.length > 1) {
-      const files = [...new Set(verified.flatMap(v => v.files))];
-      await verifier.runChecks(files, verified.flatMap(v => v.failures));
+      const tests = [...new Set(verified.flatMap(v => v.tests))];
+      const required = [...new Set(verified.flatMap(v => v.required))];
+      await verifier.runChecks(tests, required);
     }
     await verifier.checkout(branch, head);
     await renew();
-    for (const { lease, reproduction, fix, failures } of verified) {
-      ensure(await lease.prepare(head, { reproduction, fix, assertions: failures.length }), 'lease_lost');
+    for (const { lease, reproduction, fix, assertions } of verified) {
+      ensure(await lease.prepare(head, { reproduction, fix, assertions }), 'lease_lost');
     }
     publishing = true;
     const attempts = verified.map(v => v.lease.attemptId);
     const { number } = await request({ stage: 'publish', base: 'main', repo: 'inernoro/prd_agent', head, branch, attempts,
-      changes: verified.map(({ lease, reproduction, fix, failures }) => ({
-        title: lease.work.title, reproduction, fix, assertions: failures.length,
+      changes: verified.map(({ lease, reproduction, fix, assertions }) => ({
+        title: lease.work.title, reproduction, fix, assertions,
       })) });
     ensure(number && Number.isSafeInteger(number) && number > 0, 'missing_proposal');
     await verifier.checkout(branch, head);
