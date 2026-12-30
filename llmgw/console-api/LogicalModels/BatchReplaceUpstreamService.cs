@@ -124,6 +124,63 @@ public static class BatchReplaceUpstreamService
     /// 校验已存在的目标线路健康态：处于熔断态（HealthStatus == 2）的线路在运行时会被
     /// GatewayRouteSelection.SkipReason 跳过，不得直接切为主力或据此停用健康旧线。
     /// </summary>
+    /// <summary>
+    /// 依据共享路由判据 <see cref="CallTracePlanner.QueueByStrategy"/>（镜像自 GatewayRouteSelection）
+    /// 选出当前生效的代表主线路，用于预览展示与目录分层判定，避免仅按 Priority 取错当前主上游。
+    /// </summary>
+    public static BsonDocument? SelectCurrentPrimaryOffering(
+        string? routingStrategy,
+        IReadOnlyList<BsonDocument> existing)
+    {
+        if (existing.Count == 0) return null;
+        var byId = new Dictionary<string, BsonDocument>(StringComparer.Ordinal);
+        var candidates = new List<CallTracePlanner.RouteCandidate>(existing.Count);
+        foreach (var doc in existing)
+        {
+            var id = doc.GetStringOrEmpty("_id");
+            if (id.Length == 0) continue;
+            byId[id] = doc;
+            candidates.Add(new CallTracePlanner.RouteCandidate(
+                id,
+                doc.AsNullableInt("Priority") ?? 100,
+                doc.AsNullableInt("Weight") ?? 100,
+                doc.AsNullableInt("HealthStatus") ?? 0,
+                doc.AsNullableBool("Enabled") == true,
+                TargetUsable: true,
+                AvgLatencyMs: doc.AsNullableLong("AvgLatencyMs")));
+        }
+
+        var queued = CallTracePlanner.QueueByStrategy(candidates, routingStrategy, seed: 0);
+        if (queued.Count > 0 && byId.TryGetValue(queued[0].Id, out var primary))
+            return primary;
+
+        return existing.FirstOrDefault(x => x.AsNullableBool("Enabled") == true)
+            ?? existing.FirstOrDefault();
+    }
+
+    /// <summary>判定当前目标线路是否已处于目标协议、启用状态且满足主备队首要求。</summary>
+    public static bool IsAlreadyPrimaryAndClean(
+        BsonDocument? matchedExisting,
+        string? routingStrategy,
+        bool disablePreviousOfferings,
+        IReadOnlyCollection<BsonDocument> otherEnabled,
+        string? normalizedProtocol)
+    {
+        if (matchedExisting is null || matchedExisting.AsNullableBool("Enabled") != true)
+            return false;
+        if (disablePreviousOfferings && otherEnabled.Count > 0)
+            return false;
+        if (normalizedProtocol is not null
+            && !string.Equals(matchedExisting.AsNullableString("Protocol")?.Trim(), normalizedProtocol, StringComparison.OrdinalIgnoreCase))
+            return false;
+        if (otherEnabled.Count == 0)
+            return true;
+
+        var strategy = CallTracePlanner.NormalizeStrategy(routingStrategy) ?? CallTracePlanner.StrategyPriority;
+        return string.Equals(strategy, CallTracePlanner.StrategyPriority, StringComparison.Ordinal)
+            && (matchedExisting.AsNullableInt("Priority") ?? 100) < otherEnabled.Min(x => x.AsNullableInt("Priority") ?? 100);
+    }
+
     public static string? ValidateTargetOfferingHealth(BsonDocument? matchedExisting)
     {
         if (matchedExisting is null)
@@ -277,9 +334,11 @@ public static class BatchReplaceUpstreamService
             var modelType = logical.GetStringOrEmpty("ModelType");
             var existing = offeringsByLogical.TryGetValue(logicalId, out var list) ? list : new List<BsonDocument>();
 
-            // 计算当前对照主上游模型，供预览对比展示。
-            var currentPrimary = existing.FirstOrDefault(x => x.AsNullableBool("Enabled") == true)
-                ?? existing.FirstOrDefault();
+            var routingStrategy = CallTracePlanner.NormalizeStrategy(logical.AsNullableString("RoutingStrategy"))
+                ?? CallTracePlanner.StrategyPriority;
+
+            // 依据共享路由判据计算当前对照主上游模型，供预览对比展示。
+            var currentPrimary = SelectCurrentPrimaryOffering(routingStrategy, existing);
             var oldPrimaryModel = DescribeOfferingModel(currentPrimary, modelById, exchangeById);
             var catalogTier = GatewayModelCatalogPolicy.ClassifyTier(
                 logical.AsNullableString("CatalogTier"),
@@ -375,8 +434,6 @@ public static class BatchReplaceUpstreamService
                 .Where(x => x.AsNullableBool("Enabled") == true
                     && !string.Equals(x.GetStringOrEmpty("_id"), matchedId, StringComparison.Ordinal))
                 .ToList();
-            var routingStrategy = CallTracePlanner.NormalizeStrategy(logical.AsNullableString("RoutingStrategy"))
-                ?? CallTracePlanner.StrategyPriority;
             var targetPriority = ComputeTargetPriority(body.Priority, disablePrevious, existing, matchedId);
             var standbyError = ValidatePostReplacePrimary(routingStrategy, disablePrevious, matchedExisting, otherEnabled, targetPriority);
             if (standbyError is not null)
@@ -400,13 +457,13 @@ public static class BatchReplaceUpstreamService
             }
             var action = matchedExisting is not null ? "promote_existing" : "create_and_promote";
 
-            // 已是唯一启用的主线路且不要求调整，归为 noop（仍视为成功对齐）。
-            var alreadyPrimaryAndClean = matchedExisting is not null
-                && matchedExisting.AsNullableBool("Enabled") == true
-                && (!disablePrevious || otherEnabled.Count == 0)
-                && (otherEnabled.Count == 0
-                    || (string.Equals(routingStrategy, CallTracePlanner.StrategyPriority, StringComparison.Ordinal)
-                        && (matchedExisting.AsNullableInt("Priority") ?? 100) < otherEnabled.Min(x => x.AsNullableInt("Priority") ?? 100)));
+            // 已是唯一启用的主线路（且满足目标协议与优先级要求），归为 noop。
+            var alreadyPrimaryAndClean = IsAlreadyPrimaryAndClean(
+                matchedExisting,
+                routingStrategy,
+                disablePrevious,
+                otherEnabled,
+                normalizedProtocol);
 
             if (alreadyPrimaryAndClean)
             {
@@ -470,10 +527,32 @@ public static class BatchReplaceUpstreamService
                         .Set("UpdatedAt", now);
                     if (normalizedProtocol is not null)
                         upd = upd.Set("Protocol", normalizedProtocol);
-                    await gwModelOfferings.UpdateOneAsync(
-                        fb.And(fb.Eq("TenantId", tenantId), fb.Eq("_id", activeOfferingId)),
+                    var updateRes = await gwModelOfferings.UpdateOneAsync(
+                        fb.And(
+                            fb.Eq("TenantId", tenantId),
+                            fb.Eq("_id", activeOfferingId),
+                            fb.Not(fb.Exists("SupersededByOfferingId"))),
                         upd,
                         cancellationToken: ct);
+                    if (updateRes.MatchedCount == 0)
+                    {
+                        items.Add(new BatchReplaceUpstreamItemResult
+                        {
+                            LogicalModelId = logicalId,
+                            PublicId = publicId,
+                            Name = name,
+                            ModelType = modelType,
+                            CatalogTier = catalogTier,
+                            PreviousUpstreamModel = oldPrimaryModel,
+                            TargetUpstreamModel = targetUpstreamModel,
+                            BoundCallerCount = boundCallers,
+                            IsDefaultForType = isDefault,
+                            Status = "failed",
+                            Action = action,
+                            Reason = "目标线路已不存在或已被并发修改，未停用旧线路，请刷新后重试",
+                        });
+                        continue;
+                    }
                 }
                 else
                 {

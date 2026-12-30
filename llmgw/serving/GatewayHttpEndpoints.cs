@@ -3355,6 +3355,21 @@ public static class GatewayHttpEndpoints
         return false;
     }
 
+    private static string SanitizeAsciiHeaderValue(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return string.Empty;
+        var trimmed = raw.Trim();
+        var sb = new System.Text.StringBuilder(trimmed.Length);
+        foreach (var ch in trimmed)
+        {
+            if (ch >= 0x20 && ch <= 0x7E)
+                sb.Append(ch);
+            else if (!char.IsControl(ch))
+                sb.Append(Uri.EscapeDataString(ch.ToString()));
+        }
+        return sb.ToString();
+    }
+
     private static void ApplyFallbackResponseHeaders(
         HttpContext http,
         string? requestedModel,
@@ -3363,16 +3378,17 @@ public static class GatewayHttpEndpoints
         if (resolution is null || !resolution.IsFallback || http.Response.HasStarted)
             return;
         http.Response.Headers[GatewayModelCatalogPolicy.FallbackAppliedHeader] = "true";
-        var req = !string.IsNullOrWhiteSpace(requestedModel) ? requestedModel.Trim() : resolution.ExpectedModel;
-        if (!string.IsNullOrWhiteSpace(req))
+        var req = SanitizeAsciiHeaderValue(!string.IsNullOrWhiteSpace(requestedModel) ? requestedModel : resolution.ExpectedModel);
+        if (req.Length > 0)
             http.Response.Headers[GatewayModelCatalogPolicy.RequestedModelHeader] = req;
-        var actual = !string.IsNullOrWhiteSpace(resolution.LogicalModelPublicId)
+        var actual = SanitizeAsciiHeaderValue(!string.IsNullOrWhiteSpace(resolution.LogicalModelPublicId)
             ? resolution.LogicalModelPublicId
-            : resolution.ActualModel;
-        if (!string.IsNullOrWhiteSpace(actual))
+            : resolution.ActualModel);
+        if (actual.Length > 0)
             http.Response.Headers[GatewayModelCatalogPolicy.ActualModelHeader] = actual;
-        if (!string.IsNullOrWhiteSpace(resolution.FallbackReason))
-            http.Response.Headers[GatewayModelCatalogPolicy.FallbackReasonHeader] = resolution.FallbackReason;
+        var reason = SanitizeAsciiHeaderValue(resolution.FallbackReason);
+        if (reason.Length > 0)
+            http.Response.Headers[GatewayModelCatalogPolicy.FallbackReasonHeader] = reason;
     }
 
     private static readonly string[] GatewayRoutingFieldNames =

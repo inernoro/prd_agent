@@ -318,6 +318,39 @@ public class GatewayModelCatalogRecommendationsTests
         }
     }
 
+    [Fact]
+    public async Task ChatCompletions_SanitizesNonAsciiAndControlCharsInFallbackHeaders()
+    {
+        var accessor = new LLMRequestContextAccessor();
+        var stubGateway = new RecordingGateway(accessor, emitFallback: true);
+        await using var app = BuildHost(stubGateway, contextAccessor: accessor);
+        await app.StartAsync();
+        try
+        {
+            using var req = new HttpRequestMessage(HttpMethod.Post, "/v1/chat/completions")
+            {
+                Content = new StringContent(
+                    "{\"model\":\"旧模型-5.0\\r\\n\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}",
+                    Encoding.UTF8,
+                    "application/json"),
+            };
+            req.Headers.Add("X-Gateway-Key", TestGatewayKey);
+            req.Headers.Add(GatewayModelCatalogPolicy.FallbackHeaderName, GatewayModelCatalogPolicy.FallbackHeaderAutoValue);
+
+            var response = await GatewayAuthorizedTaskFixture.Client(app).SendAsync(req);
+            response.StatusCode.ShouldBe(HttpStatusCode.OK);
+            response.Headers.GetValues(GatewayModelCatalogPolicy.FallbackAppliedHeader).ShouldContain("true");
+            var requestedHeader = response.Headers.GetValues(GatewayModelCatalogPolicy.RequestedModelHeader).Single();
+            requestedHeader.ShouldNotContain("\r");
+            requestedHeader.ShouldNotContain("\n");
+            requestedHeader.All(ch => ch >= 0x20 && ch <= 0x7E).ShouldBeTrue();
+        }
+        finally
+        {
+            await app.StopAsync();
+        }
+    }
+
     private static WebApplication BuildHost(
         ILlmGateway gateway,
         ILLMRequestContextAccessor? contextAccessor = null,

@@ -453,7 +453,7 @@ public sealed class GatewayServingReadinessProbe : IGatewayServingReadinessProbe
     /// 各写一遍的后果不是不一致的代码，是**不一致的结论**：一个组件扫遍全部同用途模型说
     /// 「有能接的」，而运行时按认领只会选中那一条并失败——灯替一条根本不会走的路作了保。
     /// </summary>
-    private static GatewayLogicalModel? SelectUnnamedCatcher(
+    internal static GatewayLogicalModel? SelectUnnamedCatcher(
         IEnumerable<GatewayLogicalModel> sameTypeCandidates,
         string appCallerCode)
     {

@@ -19996,7 +19996,8 @@ static LogicalModelItem MapLogicalModel(
         capabilities,
         primaryProtocol,
         primaryExchangeTransformer,
-        publicId: publicId);
+        publicId: publicId,
+        isDefaultForType: isDefaultForType);
 
     return new LogicalModelItem
     {

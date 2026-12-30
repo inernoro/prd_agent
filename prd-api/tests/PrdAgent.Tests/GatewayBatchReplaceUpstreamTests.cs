@@ -85,10 +85,22 @@ public class GatewayBatchReplaceUpstreamTests
         var asrRaw = GatewayModelCatalogPolicy.BuildRequestContract("asr");
         Assert.Contains("ExpectedModel", asrRaw.RequiredParameters);
 
-        var asrStream = GatewayModelCatalogPolicy.BuildRequestContract("asr", primaryExchangeTransformerType: "doubao-asr-stream");
-        Assert.Equal("GET /gw/v1/asr/live", asrStream.PreferredEndpoint);
-        Assert.Equal("gw-websocket", asrStream.Protocol);
-        Assert.Contains(asrStream.RequiredParameters, x => x.Contains("sampleRate:16000", StringComparison.Ordinal));
+        var asrStreamDefault = GatewayModelCatalogPolicy.BuildRequestContract(
+            "asr",
+            primaryExchangeTransformerType: "doubao-asr-stream",
+            isDefaultForType: true);
+        Assert.Equal("GET /gw/v1/asr/live", asrStreamDefault.PreferredEndpoint);
+        Assert.Equal("gw-websocket", asrStreamDefault.Protocol);
+        Assert.Single(asrStreamDefault.AllowedEndpoints, "GET /gw/v1/asr/live");
+        Assert.False(asrStreamDefault.SupportsAutoFallback);
+        Assert.Contains(asrStreamDefault.RequiredParameters, x => x.Contains("sampleRate:16000", StringComparison.Ordinal));
+
+        var asrStreamPinned = GatewayModelCatalogPolicy.BuildRequestContract(
+            "asr",
+            primaryExchangeTransformerType: "doubao-asr-stream",
+            isDefaultForType: false);
+        Assert.Empty(asrStreamPinned.AllowedEndpoints);
+        Assert.False(asrStreamPinned.SupportsAutoFallback);
 
         var video = GatewayModelCatalogPolicy.BuildRequestContract("video-gen");
         Assert.Equal("POST /gw/v1/raw", video.PreferredEndpoint);
@@ -227,6 +239,28 @@ public class GatewayBatchReplaceUpstreamTests
     }
 
     [Fact]
+    public void SelectCurrentPrimaryAndProtocolNoop_FollowSharedRouteSelection()
+    {
+        var degradedLowPri = new BsonDocument { ["_id"] = "off-1", ["Enabled"] = true, ["Priority"] = 10, ["HealthStatus"] = 1, ["AvgLatencyMs"] = 50L };
+        var healthyHighPri = new BsonDocument { ["_id"] = "off-2", ["Enabled"] = true, ["Priority"] = 100, ["HealthStatus"] = 0, ["AvgLatencyMs"] = 800L };
+        var healthyFast = new BsonDocument { ["_id"] = "off-3", ["Enabled"] = true, ["Priority"] = 200, ["HealthStatus"] = 0, ["AvgLatencyMs"] = 120L };
+
+        // priority 下健康档优先于低 Priority 降级线路
+        var priorityPrimary = BatchReplaceUpstreamService.SelectCurrentPrimaryOffering("priority", [degradedLowPri, healthyHighPri]);
+        Assert.Equal("off-2", priorityPrimary?.GetValue("_id").AsString);
+
+        // least_latency 下健康线路里选 AvgLatencyMs 最低者
+        var latencyPrimary = BatchReplaceUpstreamService.SelectCurrentPrimaryOffering("least_latency", [degradedLowPri, healthyHighPri, healthyFast]);
+        Assert.Equal("off-3", latencyPrimary?.GetValue("_id").AsString);
+
+        // 若请求显式更新 Protocol 且与现有主线不一致，不能被当成 noop 跳过
+        var currentLine = new BsonDocument { ["_id"] = "off-1", ["Enabled"] = true, ["Priority"] = 10, ["Protocol"] = "openai" };
+        Assert.True(BatchReplaceUpstreamService.IsAlreadyPrimaryAndClean(currentLine, "priority", true, [], normalizedProtocol: null));
+        Assert.True(BatchReplaceUpstreamService.IsAlreadyPrimaryAndClean(currentLine, "priority", true, [], normalizedProtocol: "openai"));
+        Assert.False(BatchReplaceUpstreamService.IsAlreadyPrimaryAndClean(currentLine, "priority", true, [], normalizedProtocol: "anthropic"));
+    }
+
+    [Fact]
     public void FrontendBatchReplacePanel_MatchesBackendDtoContract()
     {
         var dir = new DirectoryInfo(AppContext.BaseDirectory);
@@ -256,6 +290,7 @@ public class GatewayBatchReplaceUpstreamTests
         Assert.Contains("[\"fallback_target\"] = configuredFallback", catalog);
         Assert.Contains("[\"auto_fallback_target\"] = autoFallbackTarget", catalog);
         Assert.Contains("OrderRoutesByStrategy(", catalog);
+        Assert.Contains("GatewayRouteSelection.QueueByStrategy(", catalog);
 
         // 提升既有线路时绝不强行重置 HealthStatus / ConsecutiveFailures（避免绕过熔断半开恢复）
         var service = File.ReadAllText(Path.Combine(dir.FullName, "llmgw", "console-api", "LogicalModels", "BatchReplaceUpstreamService.cs"));

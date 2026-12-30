@@ -318,13 +318,21 @@ public static class GatewayModelCatalogEndpoint
                 g => g.Key,
                 g => g.OrderBy(x => x.DisplayOrder).ThenBy(x => x.PublicId, StringComparer.Ordinal).First().PublicId,
                 StringComparer.OrdinalIgnoreCase);
+        // 复用 serving 侧唯一排他认领选择器（与 ModelResolver.TryResolveDefaultLogicalModelAsync 同序）：
+        // 在全量启用模型上先选出该调用方不点名会命中的模型，认领坏掉时绝不回落到其他模型。
+        var unnamedCatcherByType = logicals
+            .GroupBy(x => x.ModelType, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(
+                g => g.Key,
+                g => GatewayServingReadinessProbe.SelectUnnamedCatcher(g, appCallerCode ?? string.Empty)?.Id,
+                StringComparer.OrdinalIgnoreCase);
 
         var data_ = new JsonArray();
         foreach (var logical in visible)
         {
             if (!routesByLogical.TryGetValue(logical.Id, out var logicalRoutes) || logicalRoutes.Count == 0)
                 continue;
-            // 按逻辑模型的实际路由策略选出代表性主线（weighted 按权重优先，least_latency 按健康态+优先级，priority/round_robin 按优先级）。
+            // 复用运行时共享判据 GatewayRouteSelection.QueueByStrategy 选出代表性主线（健康档优先、含 AvgLatencyMs 与策略语义）。
             var orderedRoutes = OrderRoutesByStrategy(logical.RoutingStrategy, logicalRoutes);
             var primaryRoute = orderedRoutes[0];
             string? mappedUpstreamModel = null;
@@ -362,12 +370,15 @@ public static class GatewayModelCatalogEndpoint
                 logicalRoutes.Count > 0,
                 logical.Deprecated,
                 logical.IsDefaultForType || logical.RecommendedRank is > 0 and <= 3);
+            var isDefaultForCaller = unnamedCatcherByType.TryGetValue(logical.ModelType, out var catcherId)
+                && string.Equals(catcherId, logical.Id, StringComparison.Ordinal);
             var requestContract = GatewayModelCatalogPolicy.BuildRequestContract(
                 logical.ModelType,
                 logical.Capabilities,
                 primaryProtocol,
                 primaryExchangeTransformer,
-                publicId: logical.PublicId);
+                publicId: logical.PublicId,
+                isDefaultForType: isDefaultForCaller);
 
             // fallback_target 只报管理员显式配置且当前可用的同用途继任目标，与运行时无条件继任回退严格一致；
             // 未显式配置继任目标的模型严格 fail-closed，只有在调用方显式携带 X-Gateway-Model-Fallback: auto
@@ -618,24 +629,36 @@ public static class GatewayModelCatalogEndpoint
         string? routingStrategy,
         List<GatewayModelOffering> routes)
     {
-        var strategy = (routingStrategy ?? "priority").Trim().ToLowerInvariant();
-        return strategy switch
+        var byId = routes.ToDictionary(x => x.Id, StringComparer.Ordinal);
+        var candidates = routes
+            .Select(r => new GatewayRouteSelection.RouteCandidate(
+                r.Id,
+                r.Priority,
+                r.Weight,
+                (int)r.HealthStatus,
+                r.Enabled,
+                TargetUsable: true,
+                AvgLatencyMs: r.AvgLatencyMs))
+            .ToList();
+        var queued = GatewayRouteSelection.QueueByStrategy(candidates, routingStrategy, seed: 0);
+        if (queued.Count == 0)
         {
-            "weighted" => routes
-                .OrderByDescending(r => r.Weight)
-                .ThenBy(r => r.Priority)
-                .ThenBy(r => r.Id, StringComparer.Ordinal)
-                .ToList(),
-            "least_latency" => routes
-                .OrderBy(r => r.HealthStatus)
-                .ThenBy(r => r.Priority)
-                .ThenBy(r => r.Id, StringComparer.Ordinal)
-                .ToList(),
-            _ => routes
+            return routes
                 .OrderBy(r => r.Priority)
                 .ThenBy(r => r.Id, StringComparer.Ordinal)
-                .ToList(),
-        };
+                .ToList();
+        }
+
+        var ordered = queued.Select(x => byId[x.Id]).ToList();
+        var seen = queued.Select(x => x.Id).ToHashSet(StringComparer.Ordinal);
+        foreach (var rest in routes
+            .Where(r => !seen.Contains(r.Id))
+            .OrderBy(r => r.Priority)
+            .ThenBy(r => r.Id, StringComparer.Ordinal))
+        {
+            ordered.Add(rest);
+        }
+        return ordered;
     }
 
     private static decimal? ReadDecimal(BsonDocument doc, string field)

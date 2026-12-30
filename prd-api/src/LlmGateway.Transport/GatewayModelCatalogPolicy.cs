@@ -163,7 +163,8 @@ public static class GatewayModelCatalogPolicy
         string? primaryProtocol = null,
         string? primaryExchangeTransformerType = null,
         bool isOperationOnly = false,
-        string? publicId = null)
+        string? publicId = null,
+        bool isDefaultForType = false)
     {
         var type = (modelType ?? string.Empty).Trim().ToLowerInvariant();
         var caps = capabilities ?? Array.Empty<string>();
@@ -278,18 +279,41 @@ public static class GatewayModelCatalogPolicy
                 SupportsAutoFallback: true,
                 FallbackHeader: FallbackHeaderName + ": " + FallbackHeaderAutoValue),
 
+            // /gw/v1/asr/live 仅按调用方默认 ASR 路由（不支持按模型 ID 直选），且 doubao-asr-stream 为纯 WebSocket 协议。
+            "asr" when transformer == "doubao-asr-stream" => isDefaultForType
+                ? new GatewayModelRequestContract(
+                    ModelType: "asr",
+                    PreferredEndpoint: "GET /gw/v1/asr/live",
+                    AllowedEndpoints: ["GET /gw/v1/asr/live"],
+                    Protocol: "gw-websocket",
+                    ContentType: "audio/pcm (websocket)",
+                    ResponseMode: "websocket_stream",
+                    RequiredParameters: ["X-Gateway-App-Caller", "start_text_frame ({type:'start', sampleRate:16000, channels:1, bitsPerSample:16})", "pcm_audio_frames"],
+                    SupportedParameters: ["start_text_frame.sampleRate", "start_text_frame.channels", "start_text_frame.bitsPerSample"],
+                    ForbiddenParameters: ["model", "ExpectedModel", "messages", "prompt", "tools", "size", "pinned_platform_id", "pinned_model_id"],
+                    SupportsAutoFallback: false,
+                    FallbackHeader: FallbackHeaderName + ": " + FallbackHeaderAutoValue)
+                : new GatewayModelRequestContract(
+                    ModelType: "asr",
+                    PreferredEndpoint: "N/A (实时 WebSocket 入口 /gw/v1/asr/live 仅路由调用方默认 ASR，不支持按模型 ID 直选)",
+                    AllowedEndpoints: [],
+                    Protocol: "gw-websocket",
+                    ContentType: "audio/pcm (websocket)",
+                    ResponseMode: "websocket_stream",
+                    RequiredParameters: ["需先将本模型设为该调用方默认 ASR，再经 GET /gw/v1/asr/live 接入"],
+                    SupportedParameters: [],
+                    ForbiddenParameters: ["model", "ExpectedModel", "messages", "prompt", "tools", "size", "pinned_platform_id", "pinned_model_id"],
+                    SupportsAutoFallback: false,
+                    FallbackHeader: FallbackHeaderName + ": " + FallbackHeaderAutoValue),
+
             "asr" => new GatewayModelRequestContract(
                 ModelType: "asr",
-                PreferredEndpoint: transformer == "doubao-asr-stream" ? "GET /gw/v1/asr/live" : "POST /gw/v1/raw",
-                AllowedEndpoints: transformer == "doubao-asr-stream"
-                    ? ["GET /gw/v1/asr/live", "POST /gw/v1/raw"]
-                    : ["POST /gw/v1/raw"],
-                Protocol: transformer == "doubao-asr-stream" ? "gw-websocket" : "gw-native",
-                ContentType: transformer == "doubao-asr-stream" ? "audio/pcm (websocket)" : "application/json",
-                ResponseMode: transformer == "doubao-asr-stream" ? "websocket_stream" : "sync_json",
-                RequiredParameters: transformer == "doubao-asr-stream"
-                    ? ["X-Gateway-App-Caller", "start_text_frame ({type:'start', sampleRate:16000, channels:1, bitsPerSample:16})", "pcm_audio_frames"]
-                    : ["AppCallerCode", "ModelType", "ExpectedModel", "RequestBody.audio_url | RequestBody.audio_data"],
+                PreferredEndpoint: "POST /gw/v1/raw",
+                AllowedEndpoints: ["POST /gw/v1/raw"],
+                Protocol: "gw-native",
+                ContentType: "application/json",
+                ResponseMode: "sync_json",
+                RequiredParameters: ["AppCallerCode", "ModelType", "ExpectedModel", "RequestBody.audio_url | RequestBody.audio_data"],
                 SupportedParameters: ["RequestBody.language", "RequestBody.format"],
                 ForbiddenParameters: ["messages", "prompt", "tools", "size", "pinned_platform_id", "pinned_model_id"],
                 SupportsAutoFallback: true,
