@@ -149,6 +149,7 @@ export default function SystemLogsTab() {
   const [metaClientTypes, setMetaClientTypes] = useState<string[]>([]);
   const [metaMethods, setMetaMethods] = useState<string[]>(['GET', 'POST', 'PUT', 'PATCH', 'DELETE']);
   const [metaAppNames, setMetaAppNames] = useState<ApiLogsMetaApp[]>([]);
+  const [metaState, setMetaState] = useState<'waiting' | 'loading' | 'ready' | 'failed'>('waiting');
   const [qClientType, setQClientType] = useState('');
   const [qMethod, setQMethod] = useState('');
   const [qAppName, setQAppName] = useState('');
@@ -167,16 +168,6 @@ export default function SystemLogsTab() {
   const [relatedLlmLoading, setRelatedLlmLoading] = useState(false);
 
   const totalPages = useMemo(() => Math.max(1, Math.ceil(total / pageSize)), [total, pageSize]);
-
-  const loadMeta = useCallback(async (signal: AbortSignal) => {
-    const res = await getApiLogsMeta(signal);
-    if (signal.aborted) return;
-    if (res.success) {
-      setMetaClientTypes(res.data.clientTypes ?? []);
-      setMetaMethods(res.data.methods ?? ['GET', 'POST', 'PUT', 'PATCH', 'DELETE']);
-      setMetaAppNames(res.data.appNames ?? []);
-    }
-  }, []);
 
   // 加载进行中任务（独立请求，用于自动刷新）
   const loadRunning = useCallback(async () => {
@@ -277,9 +268,14 @@ export default function SystemLogsTab() {
       } else {
         setQueryError(res.error?.message || '日志暂时无法读取，请缩小日期范围后重试。');
       }
+    } catch {
+      if (!controller.signal.aborted) setQueryError('日志暂时无法读取，请稍后重试。');
     } finally {
       if (listRequest.current === controller) listRequest.current = null;
-      if (!controller.signal.aborted) setLoading(false);
+      if (!controller.signal.aborted) {
+        setLoading(false);
+        setMetaState((state) => state === 'waiting' ? 'loading' : state);
+      }
     }
   }, [page, pageSize, qUserId, qPath, qRequestId, qStatusCode, qClientType, qMethod, qAppName, qDirection, qStatus, qFrom, qTo, excludeNoise]);
 
@@ -310,12 +306,26 @@ export default function SystemLogsTab() {
     }
   };
 
-  // Each request has one owner; unmount/filter changes cancel pending work.
+  // 先显示首批日志，再加载应用和客户端选项。筛选失败可独立重试，不重查列表。
   useEffect(() => {
+    if (metaState !== 'loading') return;
     const controller = new AbortController();
-    void loadMeta(controller.signal);
+    const { signal } = controller;
+    void getApiLogsMeta(signal, { filtersOnly: true }).then((res) => {
+      if (signal.aborted) return;
+      if (!res.success) {
+        setMetaState('failed');
+        return;
+      }
+      setMetaClientTypes(res.data.clientTypes ?? []);
+      setMetaMethods(res.data.methods ?? ['GET', 'POST', 'PUT', 'PATCH', 'DELETE']);
+      setMetaAppNames(res.data.appNames ?? []);
+      setMetaState('ready');
+    }).catch(() => {
+      if (!signal.aborted) setMetaState('failed');
+    });
     return () => controller.abort();
-  }, [loadMeta]);
+  }, [metaState]);
 
   const listFilterKey = JSON.stringify([pageSize, qUserId, qPath, qRequestId, qStatusCode, qClientType, qMethod, qAppName, qDirection, qStatus, qFrom, qTo, excludeNoise]);
   const previousListFilter = useRef(listFilterKey);
@@ -366,6 +376,12 @@ export default function SystemLogsTab() {
       )}
       <LogArchivePanel />
       {queryError && <p role="status" className="text-sm text-token-muted">{queryError}</p>}
+      {metaState === 'failed' && (
+        <div role="status" className="flex flex-wrap items-center gap-2 text-sm text-token-secondary">
+          应用和客户端筛选项未加载。
+          <Button variant="secondary" size="sm" onClick={() => setMetaState('loading')}>重试筛选项</Button>
+        </div>
+      )}
       {(!isMobile || filtersOpen) && <GlassCard className="p-4 max-md:shrink-0">
         <div className="grid gap-3 grid-cols-2 sm:grid-cols-4 md:grid-cols-8 max-md:[&>*]:min-w-0 max-md:[&>input]:col-span-full">
           <UserSearchSelect
@@ -377,9 +393,10 @@ export default function SystemLogsTab() {
           />
           <SearchableSelect
             value={qAppName}
+            disabled={metaState !== 'ready'}
             onValueChange={setQAppName}
             options={[
-              { value: '', label: '应用' },
+              { value: '', label: metaState === 'loading' ? '应用加载中…' : '应用' },
               ...metaAppNames.map((app) => ({
                 value: app.value,
                 label: app.displayName !== app.value ? `${app.displayName}` : app.value,
@@ -472,9 +489,10 @@ export default function SystemLogsTab() {
             <>
               <SearchableSelect
                 value={qClientType}
+                disabled={metaState !== 'ready'}
                 onValueChange={setQClientType}
                 options={[
-                  { value: '', label: '客户端' },
+                  { value: '', label: metaState === 'loading' ? '客户端加载中…' : '客户端' },
                   ...metaClientTypes.map((t) => ({
                     value: t,
                     label: t,

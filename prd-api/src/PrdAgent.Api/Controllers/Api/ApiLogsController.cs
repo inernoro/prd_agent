@@ -88,9 +88,9 @@ public class ApiLogsController : ControllerBase
         ApiResponse<object>.Fail("QUERY_TIMEOUT", "日志查询超时，请缩小日期范围或增加筛选条件后重试。"));
 
     [HttpGet("meta")]
-    public Task<IActionResult> Meta() => WithQueryBudget(async ct =>
+    public Task<IActionResult> Meta([FromQuery] bool filtersOnly = false) => WithQueryBudget(async ct =>
     {
-        var meta = await ApiLogQueries.MetadataAsync(_db.ApiRequestLogs, ct);
+        var meta = await ApiLogQueries.MetadataAsync(_db.ApiRequestLogs, ct, filtersOnly);
         string[] Values(string field) => !meta.TryGetValue(field, out var values) ? [] : values.AsBsonArray
             .Where(x => x.IsString && !string.IsNullOrWhiteSpace(x.AsString)).Select(x => x.AsString.Trim())
             .Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(x => x, StringComparer.OrdinalIgnoreCase).ToArray();
@@ -99,11 +99,10 @@ public class ApiLogsController : ControllerBase
         var methods = new[] { "GET", "POST", "PUT", "PATCH", "DELETE" };
         var rawUserIds = Values("UserId");
 
-        var dbUsers = await _db.Users.Find(u => rawUserIds.Contains(u.UserId))
+        List<MetaUser> users = rawUserIds.Length == 0 ? [] : await _db.Users.Find(u => rawUserIds.Contains(u.UserId))
             .Project(u => new MetaUser { UserId = u.UserId, Username = u.Username })
             .ToListAsync(ct);
 
-        var users = dbUsers.ToList();
         var knownUserIds = new HashSet<string>(users.Select(x => x.UserId), StringComparer.OrdinalIgnoreCase);
         foreach (var uid in rawUserIds)
         {

@@ -24,8 +24,9 @@ export async function getApiLogDetailReal(id: string): Promise<ApiResponse<ApiRe
   return await apiRequest<ApiRequestLog>(api.logs.api.byId(encodeURIComponent(id)), { method: 'GET' });
 }
 
-export async function getApiLogsMetaReal(signal?: AbortSignal): Promise<ApiResponse<ApiLogsMetaData>> {
-  return await apiRequest<ApiLogsMetaData>(api.logs.api.meta(), { method: 'GET', signal, timeoutMs: 15000 });
+export async function getApiLogsMetaReal(signal?: AbortSignal, options?: { filtersOnly?: boolean }): Promise<ApiResponse<ApiLogsMetaData>> {
+  const url = api.logs.api.meta() + (options?.filtersOnly ? '?filtersOnly=true' : '');
+  return await apiRequest<ApiLogsMetaData>(url, { method: 'GET', signal, timeoutMs: 15000 });
 }
 
 
