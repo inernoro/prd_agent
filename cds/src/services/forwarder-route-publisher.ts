@@ -34,6 +34,7 @@ import { previewLoginHint } from './hosted-sso.js';
 import type { BranchEntry, BuildProfile } from '../types.js';
 import { resolveEffectiveProfile } from './container.js';
 import { namedServiceLabel, occupiedHostOwners, publishedServiceLabels, subdomainWithLegacyAliases, projectBranchPreviewSlugs, replicaMemberLabel } from './preview-entrypoints.js';
+import { separateSites } from './web-entry.js';
 import { isOperationalProbePrefix, pickApiConventionProfile, pickDefaultProfile, ROUTABLE_SERVICE_STATUSES } from './route-conventions.js';
 import type { RouteRecord } from '../forwarder/types.js';
 
@@ -512,6 +513,7 @@ export class ForwarderRoutePublisher {
         // 按 profileId 排序后再去重,保证「保留首个」在 branch.services 对象键序变化时仍确定性命中
         // 同一容器(否则两次发布可能因键序不同把同名 subdomain 指向不同端口)。
         const subdomainCandidates = [...routableServices].sort((a, b) => a.profileId.localeCompare(b.profileId));
+        const sites = separateSites([...profileById.values()]);
         const writtenSubdomains = new Set<string>();
         const claims: Array<{ svc: typeof subdomainCandidates[number]; sub: string }> = [];
         for (const svc of subdomainCandidates) {
@@ -595,6 +597,7 @@ export class ForwarderRoutePublisher {
                 branchName: branch.branch,
                 weight: 100,
                 healthState: svc.status === 'running' ? 'running' : 'unknown',
+                ...(sites.has(svc.profileId) ? { site: sites.get(svc.profileId)!.id } : {}),
                 // 不写 updatedAt(理由同前:dedup 失效防御)
               }, svc.profileId);
             }

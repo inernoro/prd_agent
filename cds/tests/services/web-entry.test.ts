@@ -4,6 +4,7 @@ import {
   normalizeWebEntryPath,
   parseWebEntryLabels,
   selectPrimaryWebEntry,
+  separateSites,
 } from '../../src/services/web-entry.js';
 
 describe('Web 入口契约', () => {
@@ -12,6 +13,14 @@ describe('Web 入口契约', () => {
     expect(normalizeWebEntryPath('/healthz')).toBeNull();
     expect(normalizeWebEntryPath('/api/ready')).toBeNull();
     expect(normalizeWebEntryPath('https://example.com')).toBeNull();
+  });
+
+  it('有自己域名的第二个入口单独算一个网站；没声明入口的跟着主站', () => {
+    const main = { id: 'admin', pathPrefixes: ['/'], webEntry: { name: 'PRD Agent', path: '/' } };
+    const gateway = { id: 'llmgw-web', subdomain: 'llmgw', webEntry: { name: 'LLM Gateway', path: '/' } };
+    expect([...separateSites([main, gateway, { id: 'api', subdomain: 'api' }])]).toEqual([['llmgw-web', { id: 'llmgw', name: 'LLM Gateway' }]]);
+    expect(separateSites([{ ...main, webEntry: undefined }, gateway]).size).toBe(0);
+    expect(separateSites([main, { ...gateway, subdomain: undefined }]).size).toBe(0);
   });
 
   it('入口名称由 compose 声明，路径默认根页面', () => {
