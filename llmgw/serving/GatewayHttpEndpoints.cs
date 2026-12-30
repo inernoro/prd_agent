@@ -1654,6 +1654,7 @@ public static class GatewayHttpEndpoints
                 if (execution.State == GatewayExecutionBeginState.Replay)
                 {
                     var replay = JsonSerializer.Deserialize<GatewayRawResponse>(execution.ResponseJson!, jsonOpts);
+                    ApplyFallbackResponseHeaders(http, request.ExpectedModel ?? replay?.Resolution?.ExpectedModel, replay?.Resolution);
                     return Results.Json(replay, jsonOpts, statusCode: replay?.StatusCode is >= 400 and <= 599 ? replay.StatusCode : 200);
                 }
                 if (execution.State != GatewayExecutionBeginState.Started)
@@ -1722,7 +1723,7 @@ public static class GatewayHttpEndpoints
                         routedRequest.RequiredOfferingId,
                         token);
                 var raw = await gateway.SendRawWithResolutionAsync(routedRequest, res, token);
-                ApplyFallbackResponseHeaders(http, routedRequest.ExpectedModel, res);
+                ApplyFallbackResponseHeaders(http, routedRequest.ExpectedModel, raw.Resolution ?? res);
                 if (!res.Success && !raw.Success)
                     http.Items["llmgw.route.failure-code"] = raw.ErrorCode;
                 if (canonicalOnly)
@@ -4903,6 +4904,7 @@ public static class GatewayHttpEndpoints
             {
                 var replay = JsonSerializer.Deserialize<GatewayRawResponse>(execution.ResponseJson!, JsonSerializerOptions.Default)
                              ?? GatewayRawResponse.Fail("GATEWAY_REPLAY_INVALID", "已保存的幂等响应无法反序列化", 500);
+                ApplyFallbackResponseHeaders(http, request.ExpectedModel ?? replay.Resolution?.ExpectedModel, replay.Resolution);
                 await WriteOpenAiRawCompatAsync(http, replay);
                 return;
             }

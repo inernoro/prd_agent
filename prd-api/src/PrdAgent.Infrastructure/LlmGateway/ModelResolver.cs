@@ -1369,11 +1369,14 @@ public class ModelResolver : IModelResolver
     {
         if (_gatewayDb is null
             || string.IsNullOrWhiteSpace(expectedModel)
-            || _requestContext?.Current?.ForbidVersionFallback == true)
+            || _requestContext?.Current?.ForbidVersionFallback == true
+            || !PrdAgent.GatewayTransport.GatewayModelCatalogPolicy.SupportsVersionFallbackForModelType(modelType))
             return null;
 
         var key = expectedModel.Trim();
         var normalized = key.ToLowerInvariant();
+        if (string.Equals(normalized, "image-layering", StringComparison.OrdinalIgnoreCase))
+            return null;
         var logicalModels = _gatewayDb.Context.Database.GetCollection<GatewayLogicalModel>("llmgw_logical_models");
         var fb = Builders<GatewayLogicalModel>.Filter;
 
@@ -1391,6 +1394,11 @@ public class ModelResolver : IModelResolver
         if (matchedRequestedList.Count > 1)
             return null;
         var matchedRequested = matchedRequestedList.FirstOrDefault();
+
+        // 专用单操作模型（如 image_layering）与普通生图报文不兼容，禁止版本回退。
+        if (matchedRequested is not null
+            && matchedRequested.Capabilities.Any(c => string.Equals(c, "image_layering", StringComparison.OrdinalIgnoreCase)))
+            return null;
 
         // 无论源模型是否已停用，只要它明确对该调用方不在允许名单或场景能力不匹配，必须保持 fail-closed，
         // 绝不允许经由版本回退（显式继任或 auto）绕过授权拦截。

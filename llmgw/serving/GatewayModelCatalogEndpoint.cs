@@ -404,9 +404,11 @@ public static class GatewayModelCatalogEndpoint
 
             // fallback_target 只报管理员显式配置且当前可用的同用途继任目标，与运行时无条件继任回退严格一致；
             // auto_fallback_target 必须取调用方实际的不点名承接模型（先排他认领，无认领才看用途默认），
-            // 与运行时 ModelResolver.TryResolveDefaultLogicalModelAsync 完全对齐。
+            // 与运行时 ModelResolver.TryResolveDefaultLogicalModelAsync 完全对齐；
+            // 对不支持版本回退的异构原生/专职契约（SupportsAutoFallback=false，如 ASR/视频生成/图层拆分），两端统一输出 null。
             string? configuredFallback = null;
-            if (!string.IsNullOrWhiteSpace(logical.FallbackTargetPublicId)
+            if (requestContract.SupportsAutoFallback
+                && !string.IsNullOrWhiteSpace(logical.FallbackTargetPublicId)
                 && usablePublicIdByType.TryGetValue(logical.ModelType, out var sameTypeIds)
                 && sameTypeIds.Contains(logical.FallbackTargetPublicId.Trim())
                 && !string.Equals(logical.FallbackTargetPublicId.Trim(), logical.PublicId, StringComparison.OrdinalIgnoreCase))
@@ -415,7 +417,8 @@ public static class GatewayModelCatalogEndpoint
             }
 
             string? autoFallbackTarget = configuredFallback;
-            if (autoFallbackTarget is null
+            if (requestContract.SupportsAutoFallback
+                && autoFallbackTarget is null
                 && callerAutoFallbackPublicIdByType.TryGetValue(logical.ModelType, out var callerDefault)
                 && !string.Equals(callerDefault, logical.PublicId, StringComparison.OrdinalIgnoreCase))
             {

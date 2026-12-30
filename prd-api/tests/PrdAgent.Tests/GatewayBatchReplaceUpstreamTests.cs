@@ -85,32 +85,40 @@ public class GatewayBatchReplaceUpstreamTests
         Assert.Equal("POST /gw/v1/raw", tts.PreferredEndpoint);
         Assert.Contains("ExpectedModel", tts.RequiredParameters);
         Assert.Contains("RequestBody.voice", tts.RequiredParameters);
-        Assert.Contains("binaryContent", tts.ResponseMode);
+        Assert.Contains("BinaryContent", tts.ResponseMode);
         Assert.DoesNotContain(tts.AllowedEndpoints, x => x.Contains("/v1/audio/speech", StringComparison.OrdinalIgnoreCase));
 
         var embedding = GatewayModelCatalogPolicy.BuildRequestContract("embedding");
         Assert.Single(embedding.AllowedEndpoints, "POST /gw/v1/raw");
         Assert.Contains("ExpectedModel", embedding.RequiredParameters);
 
-        // 非实时 ASR 必须按实际目标拆分为 Exchange JSON / 物理 chat-audio / 物理 multipart 转写
+        // 非实时 ASR 必须按实际目标拆分为 Exchange JSON / 物理 chat-audio / 物理 multipart 转写，且禁止跨异构协议自动回退
+        Assert.False(GatewayModelCatalogPolicy.SupportsVersionFallbackForModelType("asr"));
+        Assert.False(GatewayModelCatalogPolicy.SupportsVersionFallbackForModelType("video-gen"));
+        Assert.True(GatewayModelCatalogPolicy.SupportsVersionFallbackForModelType("chat"));
+
         var asrExchange = GatewayModelCatalogPolicy.BuildRequestContract("asr", primaryTargetKind: "exchange", primaryExchangeTransformerType: "doubao-asr");
         Assert.Equal("gw-native-exchange", asrExchange.Protocol);
+        Assert.False(asrExchange.SupportsAutoFallback);
         Assert.Contains("ExpectedModel", asrExchange.RequiredParameters);
         Assert.Contains(asrExchange.RequiredParameters, x => x.Contains("audio_url", StringComparison.Ordinal));
 
         var asrWhisper = GatewayModelCatalogPolicy.BuildRequestContract("asr", primaryTargetKind: "model", primaryUpstreamModel: "whisper-1", primaryProtocol: "openai");
         Assert.Equal("gw-native-multipart", asrWhisper.Protocol);
+        Assert.False(asrWhisper.SupportsAutoFallback);
         Assert.Contains("IsMultipart (true)", asrWhisper.RequiredParameters);
         Assert.Contains(asrWhisper.RequiredParameters, x => x.Contains("/v1/audio/transcriptions", StringComparison.Ordinal));
         Assert.Contains(asrWhisper.RequiredParameters, x => x.Contains("MultipartFiles", StringComparison.Ordinal));
 
         var asrChatAudio = GatewayModelCatalogPolicy.BuildRequestContract("asr", primaryTargetKind: "model", primaryUpstreamModel: "gpt-4o-audio-preview", primaryProtocol: "openai");
         Assert.Equal("gw-native-chat-audio", asrChatAudio.Protocol);
+        Assert.False(asrChatAudio.SupportsAutoFallback);
         Assert.Contains(asrChatAudio.RequiredParameters, x => x.Contains("input_audio", StringComparison.Ordinal));
 
         // 协议字段为 "unknown" 时按未声明处理，回落到平台类型判定（与 AsrRequestContractPolicy 一致）
         var asrUnknownProto = GatewayModelCatalogPolicy.BuildRequestContract("asr", primaryTargetKind: "model", primaryUpstreamModel: "gpt-4o-audio-preview", primaryProtocol: "unknown", primaryPlatformType: "openai");
         Assert.Equal("gw-native-chat-audio", asrUnknownProto.Protocol);
+        Assert.False(asrUnknownProto.SupportsAutoFallback);
 
         var asrStreamDefault = GatewayModelCatalogPolicy.BuildRequestContract(
             "asr",
@@ -132,9 +140,11 @@ public class GatewayBatchReplaceUpstreamTests
         var videoPhysical = GatewayModelCatalogPolicy.BuildRequestContract("video-gen", primaryTargetKind: "model", primaryProtocol: "openai");
         Assert.Equal("POST /gw/v1/raw", videoPhysical.PreferredEndpoint);
         Assert.Equal("gw-native", videoPhysical.Protocol);
+        Assert.False(videoPhysical.SupportsAutoFallback);
         Assert.Single(videoPhysical.AllowedEndpoints, "POST /gw/v1/raw");
         Assert.DoesNotContain(videoPhysical.AllowedEndpoints, x => x.Contains("/requests/{requestId}/status", StringComparison.Ordinal));
         Assert.Contains("ExpectedModel", videoPhysical.RequiredParameters);
+        Assert.Contains(videoPhysical.RequiredParameters, x => x.Contains("HttpMethod ('GET' poll)", StringComparison.Ordinal));
         Assert.Contains(videoPhysical.RequiredParameters, x => x.Contains("Resolution.OfferingId", StringComparison.Ordinal));
         Assert.Contains(videoPhysical.RequiredParameters, x => x.Contains("/videos", StringComparison.Ordinal));
         Assert.Contains("/videos/{jobId}", videoPhysical.ResponseMode);
@@ -144,11 +154,21 @@ public class GatewayBatchReplaceUpstreamTests
         var videoVolc = GatewayModelCatalogPolicy.BuildRequestContract("video-gen", primaryTargetKind: "exchange", primaryExchangeTransformerType: "volcengine-video");
         Assert.Equal("POST /gw/v1/raw", videoVolc.PreferredEndpoint);
         Assert.Equal("gw-native-exchange", videoVolc.Protocol);
+        Assert.False(videoVolc.SupportsAutoFallback);
         Assert.Single(videoVolc.AllowedEndpoints, "POST /gw/v1/raw");
         Assert.Contains("ExpectedModel", videoVolc.RequiredParameters);
+        Assert.Contains(videoVolc.RequiredParameters, x => x.Contains("HttpMethod ('GET' poll)", StringComparison.Ordinal));
         Assert.Contains(videoVolc.RequiredParameters, x => x.Contains("RequiredOfferingId", StringComparison.Ordinal) && x.Contains("Resolution.OfferingId", StringComparison.Ordinal));
         Assert.Contains("_gateway_operation", videoVolc.ResponseMode);
         Assert.Contains("RequestBody.task_id", videoVolc.SupportedParameters);
+
+        var videoGenericExchange = GatewayModelCatalogPolicy.BuildRequestContract("video-gen", primaryTargetKind: "exchange", primaryExchangeTransformerType: "passthrough");
+        Assert.Equal("POST /gw/v1/raw", videoGenericExchange.PreferredEndpoint);
+        Assert.Equal("gw-native-exchange", videoGenericExchange.Protocol);
+        Assert.False(videoGenericExchange.SupportsAutoFallback);
+        Assert.DoesNotContain("/videos", videoGenericExchange.ResponseMode);
+        Assert.Contains(videoGenericExchange.RequiredParameters, x => x.Contains("Resolution.OfferingId", StringComparison.Ordinal));
+        Assert.Contains(videoGenericExchange.ForbiddenParameters, x => x.Contains("EndpointPath", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -398,5 +418,10 @@ public class GatewayBatchReplaceUpstreamTests
         var promoteBlock = service[promoteStart..promoteEnd];
         Assert.DoesNotContain("\"HealthStatus\"", promoteBlock);
         Assert.DoesNotContain("\"ConsecutiveFailures\"", promoteBlock);
+
+        // /gw/v1/raw 与 OpenAI raw compat 幂等重放分支也必须恢复版本回退响应头
+        var endpoints = File.ReadAllText(Path.Combine(dir.FullName, "llmgw", "serving", "GatewayHttpEndpoints.cs"));
+        Assert.Contains("ApplyFallbackResponseHeaders(http, request.ExpectedModel ?? replay?.Resolution?.ExpectedModel, replay?.Resolution);", endpoints);
+        Assert.Contains("ApplyFallbackResponseHeaders(http, request.ExpectedModel ?? replay.Resolution?.ExpectedModel, replay.Resolution);", endpoints);
     }
 }

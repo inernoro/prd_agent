@@ -179,6 +179,14 @@ public static class GatewayModelCatalogPolicy
     }
 
     /// <summary>
+    /// 判断某个模型用途是否具备统一 wire 契约、允许在未命中原模型时执行同用途版本回退。
+    /// <c>asr</c>（WebSocket / Exchange JSON / chat-audio / multipart）与 <c>video-gen</c>（火山转换器 / 物理 /videos）
+    /// 经由 <c>/gw/v1/raw</c> 透传且网关不做跨协议报文改写，必须关闭自动版本回退以防选中健康模型却因报文格式不兼容调用失败。
+    /// </summary>
+    public static bool SupportsVersionFallbackForModelType(string? modelType)
+        => (modelType ?? string.Empty).Trim().ToLowerInvariant() is not ("asr" or "video-gen");
+
+    /// <summary>
     /// 按真实 serving 端点与模型用途生成严格请求契约，防止外部调用方调错路径或传错参数。
     /// 所列端点均严格对应 <c>GatewayHttpEndpoints.cs</c> 已挂载路由，且 <c>AllowedEndpoints</c> 内所有端点共享同一份请求 Schema。
     /// </summary>
@@ -304,7 +312,7 @@ public static class GatewayModelCatalogPolicy
                 SupportsAutoFallback: true,
                 FallbackHeader: FallbackHeaderName + ": " + FallbackHeaderAutoValue),
 
-            // /gw/v1/raw 始终返回 JSON 封装的 GatewayRawResponse，音频字节位于 Base64 编码的 binaryContent 字段中；
+            // /gw/v1/raw 始终返回 PascalCase JSON 封装的 GatewayRawResponse，音频字节位于 Base64 编码的 BinaryContent 字段中；
             // OpenAI TTS 与豆包 TTS 转换器均强制要求传入 voice 音色参数。
             "tts" => new GatewayModelRequestContract(
                 ModelType: "tts",
@@ -312,7 +320,7 @@ public static class GatewayModelCatalogPolicy
                 AllowedEndpoints: ["POST /gw/v1/raw"],
                 Protocol: "gw-native",
                 ContentType: "application/json",
-                ResponseMode: "json_base64_audio (GatewayRawResponse.binaryContent)",
+                ResponseMode: "json_base64_audio (GatewayRawResponse.BinaryContent)",
                 RequiredParameters: ["AppCallerCode", "ModelType", "ExpectedModel", "RequestBody.input", "RequestBody.voice"],
                 SupportedParameters: ["RequestBody.response_format", "RequestBody.speed", "RequestBody.emotion"],
                 ForbiddenParameters: ["messages", "tools", "size", "audio_url", "pinned_platform_id", "pinned_model_id"],
@@ -347,6 +355,7 @@ public static class GatewayModelCatalogPolicy
                     FallbackHeader: FallbackHeaderName + ": " + FallbackHeaderAutoValue),
 
             // 非实时 Exchange ASR（如豆包语音识别/转写转换器）接受 JSON audio_url/audio_data。
+            // 因 ASR 各路线 wire 格式互不兼容且 /gw/v1/raw 不做跨协议改写，统一关闭自动版本回退。
             "asr" when isExchangeTarget => new GatewayModelRequestContract(
                 ModelType: "asr",
                 PreferredEndpoint: "POST /gw/v1/raw",
@@ -357,7 +366,7 @@ public static class GatewayModelCatalogPolicy
                 RequiredParameters: ["AppCallerCode", "ModelType", "ExpectedModel", "RequestBody.audio_url | RequestBody.audio_data"],
                 SupportedParameters: ["RequestBody.language", "RequestBody.format"],
                 ForbiddenParameters: ["messages", "prompt", "tools", "size", "pinned_platform_id", "pinned_model_id"],
-                SupportsAutoFallback: true,
+                SupportsAutoFallback: false,
                 FallbackHeader: FallbackHeaderName + ": " + FallbackHeaderAutoValue),
 
             // 物理音频对话模型（gpt-4o-audio / gemini audio）经 /gw/v1/raw 指定 /v1/chat/completions 发送 input_audio。
@@ -371,7 +380,7 @@ public static class GatewayModelCatalogPolicy
                 RequiredParameters: ["AppCallerCode", "ModelType", "ExpectedModel", "EndpointPath ('/v1/chat/completions')", "RequestBody.messages (with input_audio content part)"],
                 SupportedParameters: ["RequestBody.modalities", "RequestBody.temperature"],
                 ForbiddenParameters: ["audio_url", "audio_data", "prompt", "tools", "size", "pinned_platform_id", "pinned_model_id"],
-                SupportsAutoFallback: true,
+                SupportsAutoFallback: false,
                 FallbackHeader: FallbackHeaderName + ": " + FallbackHeaderAutoValue),
 
             // 物理转写模型（whisper / gpt-4o-transcribe）经 /gw/v1/raw 置 IsMultipart=true，指定 /v1/audio/transcriptions + MultipartFields/MultipartFiles（或 MultipartFileRefs）上传音频。
@@ -385,11 +394,11 @@ public static class GatewayModelCatalogPolicy
                 RequiredParameters: ["AppCallerCode", "ModelType", "ExpectedModel", "IsMultipart (true)", "EndpointPath ('/v1/audio/transcriptions')", "MultipartFields.model", "MultipartFiles | MultipartFileRefs (file field)"],
                 SupportedParameters: ["MultipartFields.response_format", "MultipartFields.language", "MultipartFields.timestamp_granularities[]"],
                 ForbiddenParameters: ["audio_url", "audio_data", "messages", "prompt", "tools", "size", "pinned_platform_id", "pinned_model_id"],
-                SupportsAutoFallback: true,
+                SupportsAutoFallback: false,
                 FallbackHeader: FallbackHeaderName + ": " + FallbackHeaderAutoValue),
 
             // 火山方舟 Seedance Exchange 视频线路：提交与轮询均走 POST /gw/v1/raw，轮询通过 RequiredOfferingId（取提交响应 PascalCase 的 Resolution.OfferingId）
-            // 锁定原上游线路，并由 VolcengineVideoTransformer 按 _gateway_operation='status' + task_id 组装状态查询 URL。
+            // 与 HttpMethod='GET' 锁定原上游线路，并由 VolcengineVideoTransformer 按 _gateway_operation='status' + task_id 组装状态查询 URL。
             "video-gen" when isExchangeTarget && transformer == "volcengine-video" => new GatewayModelRequestContract(
                 ModelType: "video-gen",
                 PreferredEndpoint: "POST /gw/v1/raw",
@@ -397,10 +406,24 @@ public static class GatewayModelCatalogPolicy
                 Protocol: "gw-native-exchange",
                 ContentType: "application/json",
                 ResponseMode: "async_task (submit via POST /gw/v1/raw with HttpMethod='POST'; poll via POST /gw/v1/raw with HttpMethod='GET', RequiredOfferingId=submit.Resolution.OfferingId, RequestBody._gateway_operation='status', RequestBody.task_id)",
-                RequiredParameters: ["AppCallerCode", "ModelType", "ExpectedModel", "RequestBody.prompt (submit) | RequiredOfferingId (submit.Resolution.OfferingId) + RequestBody._gateway_operation='status' + RequestBody.task_id (poll)"],
+                RequiredParameters: ["AppCallerCode", "ModelType", "ExpectedModel", "RequestBody.prompt (submit) | HttpMethod ('GET' poll) + RequiredOfferingId (submit.Resolution.OfferingId) + RequestBody._gateway_operation='status' + RequestBody.task_id (poll)"],
                 SupportedParameters: ["HttpMethod ('POST' submit / 'GET' status poll)", "RequiredOfferingId (lock polling to submit.Resolution.OfferingId)", "RequestBody.duration", "RequestBody.aspect_ratio", "RequestBody.ratio", "RequestBody.resolution", "RequestBody.frame_images", "RequestBody.generate_audio", "RequestBody.seed", "RequestBody._gateway_operation", "RequestBody.task_id"],
                 ForbiddenParameters: ["messages", "tools", "stream", "voice", "pinned_platform_id", "pinned_model_id"],
-                SupportsAutoFallback: true,
+                SupportsAutoFallback: false,
+                FallbackHeader: FallbackHeaderName + ": " + FallbackHeaderAutoValue),
+
+            // 其他 Exchange 视频线路：Exchange 忽略调用方 EndpointPath，由 Exchange 基础地址与转换器决定目标路径；轮询仍须通过 RequiredOfferingId 锁定原线路。
+            "video-gen" when isExchangeTarget => new GatewayModelRequestContract(
+                ModelType: "video-gen",
+                PreferredEndpoint: "POST /gw/v1/raw",
+                AllowedEndpoints: ["POST /gw/v1/raw"],
+                Protocol: "gw-native-exchange",
+                ContentType: "application/json",
+                ResponseMode: "async_task (submit via POST /gw/v1/raw using Exchange base URL; poll via POST /gw/v1/raw with RequiredOfferingId=submit.Resolution.OfferingId per Exchange protocol)",
+                RequiredParameters: ["AppCallerCode", "ModelType", "ExpectedModel", "RequestBody.prompt (submit) | RequiredOfferingId (submit.Resolution.OfferingId) (poll)"],
+                SupportedParameters: ["HttpMethod ('POST' submit / 'GET' status poll)", "RequiredOfferingId (lock polling to submit.Resolution.OfferingId)", "RequestBody.duration", "RequestBody.aspect_ratio", "RequestBody.resolution", "RequestBody.frame_images", "RequestBody.generate_audio", "RequestBody.seed"],
+                ForbiddenParameters: ["EndpointPath (ignored by Exchange target)", "messages", "tools", "stream", "voice", "pinned_platform_id", "pinned_model_id"],
+                SupportsAutoFallback: false,
                 FallbackHeader: FallbackHeaderName + ": " + FallbackHeaderAutoValue),
 
             // 物理视频线路（如 OpenRouter）：与 OpenRouterVideoClient 一致，经 POST /gw/v1/raw 显式声明 EndpointPath='/videos' 提交，
@@ -412,10 +435,10 @@ public static class GatewayModelCatalogPolicy
                 Protocol: "gw-native",
                 ContentType: "application/json",
                 ResponseMode: "async_task (submit via POST /gw/v1/raw with HttpMethod='POST', EndpointPath='/videos'; poll via POST /gw/v1/raw with HttpMethod='GET', RequiredOfferingId=submit.Resolution.OfferingId, EndpointPath='/videos/{jobId}')",
-                RequiredParameters: ["AppCallerCode", "ModelType", "ExpectedModel", "EndpointPath ('/videos' submit) + RequestBody.prompt (submit) | RequiredOfferingId (submit.Resolution.OfferingId) + EndpointPath ('/videos/{jobId}' poll)"],
+                RequiredParameters: ["AppCallerCode", "ModelType", "ExpectedModel", "EndpointPath ('/videos' submit) + RequestBody.prompt (submit) | HttpMethod ('GET' poll) + RequiredOfferingId (submit.Resolution.OfferingId) + EndpointPath ('/videos/{jobId}' poll)"],
                 SupportedParameters: ["HttpMethod ('POST' submit / 'GET' status poll)", "EndpointPath ('/videos' submit / '/videos/{jobId}' poll)", "RequiredOfferingId (lock polling to submit.Resolution.OfferingId)", "RequestBody.duration", "RequestBody.aspect_ratio", "RequestBody.resolution", "RequestBody.frame_images", "RequestBody.generate_audio", "RequestBody.seed"],
                 ForbiddenParameters: ["messages", "tools", "stream", "voice", "pinned_platform_id", "pinned_model_id"],
-                SupportsAutoFallback: true,
+                SupportsAutoFallback: false,
                 FallbackHeader: FallbackHeaderName + ": " + FallbackHeaderAutoValue),
 
             _ => new GatewayModelRequestContract(
