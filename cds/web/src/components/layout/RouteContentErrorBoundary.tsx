@@ -94,7 +94,7 @@ export class RouteContentErrorBoundary extends React.Component<
               {!autoReloading ? (
                 <div className="flex flex-wrap items-center gap-2 pt-1">
                   <Button size="sm" onClick={() => window.location.reload()}>
-                    <RefreshCw className="h-3.5 w-3.5" />
+                    <RefreshCw />
                     刷新页面
                   </Button>
                   {!isChunkLoad ? (
@@ -103,7 +103,7 @@ export class RouteContentErrorBoundary extends React.Component<
                       variant="outline"
                       onClick={() => this.setState({ error: null, autoReloading: false })}
                     >
-                      <RotateCcw className="h-3.5 w-3.5" />
+                      <RotateCcw />
                       重试本页
                     </Button>
                   ) : null}

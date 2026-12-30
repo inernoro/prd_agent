@@ -387,7 +387,7 @@ export function ReleaseAllProjectsView({
                 className="cds-bl-fill border-0"
                 onClick={() => enterProject(project.id, 'fleet')}
               >
-                <Rocket className="h-3.5 w-3.5" />
+                <Rocket />
                 {project.name || project.id}
               </Button>
             ))}
