@@ -202,6 +202,12 @@ public static class GatewayModelCatalogEndpoint
                 x => x.GetValue("_id", BsonNull.Value).AsString,
                 x => x.GetValue("Name", BsonNull.Value) is { IsString: true } n ? n.AsString : x.GetValue("_id", BsonNull.Value).AsString,
                 StringComparer.Ordinal);
+        var platformTypeById = platformDocs
+            .Where(x => x.GetValue("_id", BsonNull.Value).IsString)
+            .ToDictionary(
+                x => x.GetValue("_id", BsonNull.Value).AsString,
+                x => x.GetValue("PlatformType", BsonNull.Value) is { IsString: true } t ? t.AsString : string.Empty,
+                StringComparer.Ordinal);
         var enabledPlatformIds = platformNameById.Keys.ToHashSet(StringComparer.Ordinal);
         /*
           名录门是运行时的第二道闸，这里也得过一遍。
@@ -320,12 +326,23 @@ public static class GatewayModelCatalogEndpoint
                 StringComparer.OrdinalIgnoreCase);
         // 复用 serving 侧唯一排他认领选择器（与 ModelResolver.TryResolveDefaultLogicalModelAsync 同序）：
         // 在全量启用模型上先选出该调用方不点名会命中的模型，认领坏掉时绝不回落到其他模型。
+        var usableById = usableLogicals.ToDictionary(x => x.Id, StringComparer.Ordinal);
         var unnamedCatcherByType = logicals
             .GroupBy(x => x.ModelType, StringComparer.OrdinalIgnoreCase)
             .ToDictionary(
                 g => g.Key,
                 g => GatewayServingReadinessProbe.SelectUnnamedCatcher(g, appCallerCode ?? string.Empty)?.Id,
                 StringComparer.OrdinalIgnoreCase);
+        var callerAutoFallbackPublicIdByType = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (mType, catcherId) in unnamedCatcherByType)
+        {
+            if (catcherId is not null
+                && usableById.TryGetValue(catcherId, out var catcher)
+                && !catcher.Deprecated)
+            {
+                callerAutoFallbackPublicIdByType[mType] = catcher.PublicId;
+            }
+        }
 
         var data_ = new JsonArray();
         foreach (var logical in visible)
@@ -339,6 +356,7 @@ public static class GatewayModelCatalogEndpoint
             string? primaryProviderName = null;
             string? primaryProtocol = primaryRoute.Protocol;
             string? primaryExchangeTransformer = null;
+            string? primaryPlatformType = null;
             if (string.Equals(primaryRoute.TargetKind, "exchange", StringComparison.OrdinalIgnoreCase)
                 && enabledExchangeById.TryGetValue(primaryRoute.TargetId, out var primaryExchange))
             {
@@ -352,6 +370,7 @@ public static class GatewayModelCatalogEndpoint
             {
                 var pid = primaryModel.GetValue("PlatformId", BsonNull.Value) is { IsString: true } p ? p.AsString : string.Empty;
                 primaryProviderName = platformNameById.TryGetValue(pid, out var pName) ? pName : null;
+                primaryPlatformType = platformTypeById.TryGetValue(pid, out var pType) ? pType : null;
                 primaryProtocol ??= primaryModel.GetValue("Protocol", BsonNull.Value) is { IsString: true } pr ? pr.AsString : null;
                 mappedUpstreamModel = !string.IsNullOrWhiteSpace(primaryRoute.UpstreamModelId)
                     ? primaryRoute.UpstreamModelId.Trim()
@@ -378,11 +397,14 @@ public static class GatewayModelCatalogEndpoint
                 primaryProtocol,
                 primaryExchangeTransformer,
                 publicId: logical.PublicId,
-                isDefaultForType: isDefaultForCaller);
+                isDefaultForType: isDefaultForCaller,
+                primaryTargetKind: primaryRoute.TargetKind,
+                primaryUpstreamModel: mappedUpstreamModel,
+                primaryPlatformType: primaryPlatformType);
 
             // fallback_target 只报管理员显式配置且当前可用的同用途继任目标，与运行时无条件继任回退严格一致；
-            // 未显式配置继任目标的模型严格 fail-closed，只有在调用方显式携带 X-Gateway-Model-Fallback: auto
-            // 时才会落到 auto_fallback_target（同用途默认）。两者拆开上报，绝不把未配置的默认误报为默认会回退。
+            // auto_fallback_target 必须取调用方实际的不点名承接模型（先排他认领，无认领才看用途默认），
+            // 与运行时 ModelResolver.TryResolveDefaultLogicalModelAsync 完全对齐。
             string? configuredFallback = null;
             if (!string.IsNullOrWhiteSpace(logical.FallbackTargetPublicId)
                 && usablePublicIdByType.TryGetValue(logical.ModelType, out var sameTypeIds)
@@ -394,10 +416,10 @@ public static class GatewayModelCatalogEndpoint
 
             string? autoFallbackTarget = configuredFallback;
             if (autoFallbackTarget is null
-                && defaultByType.TryGetValue(logical.ModelType, out var typeDefault)
-                && !string.Equals(typeDefault, logical.PublicId, StringComparison.OrdinalIgnoreCase))
+                && callerAutoFallbackPublicIdByType.TryGetValue(logical.ModelType, out var callerDefault)
+                && !string.Equals(callerDefault, logical.PublicId, StringComparison.OrdinalIgnoreCase))
             {
-                autoFallbackTarget = typeDefault;
+                autoFallbackTarget = callerDefault;
             }
 
             var entry = new JsonObject
@@ -511,6 +533,7 @@ public static class GatewayModelCatalogEndpoint
             entry["deprecated"] = logical.Deprecated;
             entry["recommended_rank"] = logical.RecommendedRank;
             entry["is_default_for_type"] = logical.IsDefaultForType;
+            entry["is_default_for_caller"] = isDefaultForCaller;
             entry["fallback_target"] = configuredFallback;
             entry["auto_fallback_target"] = autoFallbackTarget;
             entry["auto_fallback_header"] = GatewayModelCatalogPolicy.FallbackHeaderName + ": " + GatewayModelCatalogPolicy.FallbackHeaderAutoValue;
@@ -559,7 +582,8 @@ public static class GatewayModelCatalogEndpoint
             if (node is not JsonObject item) continue;
             var itemType = item["model_type"]?.GetValue<string>() ?? string.Empty;
             var isDeprecated = item["deprecated"]?.GetValue<bool>() == true;
-            var isDefault = item["is_default_for_type"]?.GetValue<bool>() == true;
+            var isDefault = item["is_default_for_caller"]?.GetValue<bool>()
+                ?? (item["is_default_for_type"]?.GetValue<bool>() == true);
             var id = item["id"]?.GetValue<string>() ?? string.Empty;
 
             if (isDefault && !isDeprecated && itemType.Length > 0 && id.Length > 0 && !recommendedDefaults.ContainsKey(itemType))
@@ -582,7 +606,8 @@ public static class GatewayModelCatalogEndpoint
         var ordered = candidates
             .OrderBy(item => item["deprecated"]?.GetValue<bool>() == true ? 1 : 0)
             .ThenBy(item => item["recommended_rank"] is JsonValue rankVal && rankVal.TryGetValue<int>(out var rank) && rank > 0 ? rank : int.MaxValue)
-            .ThenByDescending(item => item["is_default_for_type"]?.GetValue<bool>() == true ? 1 : 0)
+            .ThenByDescending(item => (item["is_default_for_caller"]?.GetValue<bool>()
+                ?? (item["is_default_for_type"]?.GetValue<bool>() == true)) ? 1 : 0)
             .ThenBy(item => item["id"]?.GetValue<string>() ?? string.Empty, StringComparer.Ordinal)
             .ToList();
 

@@ -19943,6 +19943,7 @@ static LogicalModelItem MapLogicalModel(
     string? primaryProviderName = null;
     string? primaryProtocol = null;
     string? primaryExchangeTransformer = null;
+    string? primaryPlatformType = null;
     if (primaryOffering is not null)
     {
         primaryProviderName = primaryOffering.ProviderName ?? primaryOffering.TargetName;
@@ -19958,6 +19959,9 @@ static LogicalModelItem MapLogicalModel(
         else if (modelById.TryGetValue(primaryOffering.TargetId, out var primaryModel))
         {
             primaryProtocol ??= primaryModel.AsNullableString("Protocol");
+            if (primaryModel.AsNullableString("PlatformId") is { Length: > 0 } primaryPid
+                && platformById.TryGetValue(primaryPid, out var primaryPlatform))
+                primaryPlatformType = primaryPlatform.AsNullableString("PlatformType");
             primaryUpstreamModel = !string.IsNullOrWhiteSpace(primaryOffering.UpstreamModelId)
                 ? primaryOffering.UpstreamModelId.Trim()
                 : primaryModel.AsNullableString("ModelName") ?? primaryOffering.TargetName;
@@ -19997,7 +20001,10 @@ static LogicalModelItem MapLogicalModel(
         primaryProtocol,
         primaryExchangeTransformer,
         publicId: publicId,
-        isDefaultForType: isDefaultForType);
+        isDefaultForType: isDefaultForType,
+        primaryTargetKind: primaryOffering?.TargetKind,
+        primaryUpstreamModel: primaryUpstreamModel,
+        primaryPlatformType: primaryPlatformType);
 
     return new LogicalModelItem
     {

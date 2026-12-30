@@ -40,6 +40,7 @@ public class GatewayBatchReplaceUpstreamTests
     {
         var chat = GatewayModelCatalogPolicy.BuildRequestContract("chat");
         Assert.Equal("POST /v1/chat/completions", chat.PreferredEndpoint);
+        Assert.All(chat.AllowedEndpoints, ep => Assert.Contains("/chat/completions", ep, StringComparison.Ordinal));
         Assert.Contains("messages", chat.RequiredParameters);
         Assert.Contains("prompt", chat.ForbiddenParameters);
         Assert.Contains("pinned_platform_id", chat.ForbiddenParameters);
@@ -47,6 +48,8 @@ public class GatewayBatchReplaceUpstreamTests
 
         var claude = GatewayModelCatalogPolicy.BuildRequestContract("chat", primaryProtocol: "anthropic");
         Assert.Equal("POST /v1/messages", claude.PreferredEndpoint);
+        Assert.Single(claude.AllowedEndpoints, "POST /v1/messages");
+        Assert.Contains("max_tokens", claude.RequiredParameters);
         Assert.Equal("claude-compatible", claude.Protocol);
 
         // code / intent / long-context 必须推荐能显式传递 ModelType 的原生入口，避免走 /v1/chat/completions 被固定为 chat
@@ -57,11 +60,14 @@ public class GatewayBatchReplaceUpstreamTests
 
         var vision = GatewayModelCatalogPolicy.BuildRequestContract("vision");
         Assert.Equal("POST /v1/responses", vision.PreferredEndpoint);
+        Assert.Single(vision.AllowedEndpoints, "POST /v1/responses");
         Assert.DoesNotContain(vision.AllowedEndpoints, x => x.Contains("/v1/chat/completions", StringComparison.OrdinalIgnoreCase));
 
         var generation = GatewayModelCatalogPolicy.BuildRequestContract("generation");
         Assert.Equal("POST /v1/images/generations", generation.PreferredEndpoint);
+        Assert.Single(generation.AllowedEndpoints, "POST /v1/images/generations");
         Assert.DoesNotContain(generation.AllowedEndpoints, x => x.Contains("/v1/images/edits", StringComparison.OrdinalIgnoreCase));
+        Assert.DoesNotContain(generation.AllowedEndpoints, x => x.Contains("/gw/v1/raw", StringComparison.OrdinalIgnoreCase));
         Assert.Contains("prompt", generation.RequiredParameters);
         Assert.Contains("messages", generation.ForbiddenParameters);
 
@@ -80,10 +86,23 @@ public class GatewayBatchReplaceUpstreamTests
         Assert.DoesNotContain(tts.AllowedEndpoints, x => x.Contains("/v1/audio/speech", StringComparison.OrdinalIgnoreCase));
 
         var embedding = GatewayModelCatalogPolicy.BuildRequestContract("embedding");
+        Assert.Single(embedding.AllowedEndpoints, "POST /gw/v1/raw");
         Assert.Contains("ExpectedModel", embedding.RequiredParameters);
 
-        var asrRaw = GatewayModelCatalogPolicy.BuildRequestContract("asr");
-        Assert.Contains("ExpectedModel", asrRaw.RequiredParameters);
+        // 非实时 ASR 必须按实际目标拆分为 Exchange JSON / 物理 chat-audio / 物理 multipart 转写
+        var asrExchange = GatewayModelCatalogPolicy.BuildRequestContract("asr", primaryTargetKind: "exchange", primaryExchangeTransformerType: "doubao-asr");
+        Assert.Equal("gw-native-exchange", asrExchange.Protocol);
+        Assert.Contains("ExpectedModel", asrExchange.RequiredParameters);
+        Assert.Contains(asrExchange.RequiredParameters, x => x.Contains("audio_url", StringComparison.Ordinal));
+
+        var asrWhisper = GatewayModelCatalogPolicy.BuildRequestContract("asr", primaryTargetKind: "model", primaryUpstreamModel: "whisper-1", primaryProtocol: "openai");
+        Assert.Equal("gw-native-multipart", asrWhisper.Protocol);
+        Assert.Contains(asrWhisper.RequiredParameters, x => x.Contains("/v1/audio/transcriptions", StringComparison.Ordinal));
+        Assert.Contains(asrWhisper.RequiredParameters, x => x.Contains("MultipartFile", StringComparison.Ordinal));
+
+        var asrChatAudio = GatewayModelCatalogPolicy.BuildRequestContract("asr", primaryTargetKind: "model", primaryUpstreamModel: "gpt-4o-audio-preview", primaryProtocol: "openai");
+        Assert.Equal("gw-native-chat-audio", asrChatAudio.Protocol);
+        Assert.Contains(asrChatAudio.RequiredParameters, x => x.Contains("input_audio", StringComparison.Ordinal));
 
         var asrStreamDefault = GatewayModelCatalogPolicy.BuildRequestContract(
             "asr",
@@ -104,8 +123,11 @@ public class GatewayBatchReplaceUpstreamTests
 
         var video = GatewayModelCatalogPolicy.BuildRequestContract("video-gen");
         Assert.Equal("POST /gw/v1/raw", video.PreferredEndpoint);
+        Assert.Single(video.AllowedEndpoints, "POST /gw/v1/raw");
+        Assert.DoesNotContain(video.AllowedEndpoints, x => x.Contains("/requests/{requestId}/status", StringComparison.Ordinal));
         Assert.Contains("ExpectedModel", video.RequiredParameters);
-        Assert.Equal("async_task", video.ResponseMode);
+        Assert.Contains("_gateway_operation", video.ResponseMode);
+        Assert.Contains("RequestBody.task_id", video.SupportedParameters);
     }
 
     [Fact]
@@ -258,6 +280,14 @@ public class GatewayBatchReplaceUpstreamTests
         Assert.True(BatchReplaceUpstreamService.IsAlreadyPrimaryAndClean(currentLine, "priority", true, [], normalizedProtocol: null));
         Assert.True(BatchReplaceUpstreamService.IsAlreadyPrimaryAndClean(currentLine, "priority", true, [], normalizedProtocol: "openai"));
         Assert.False(BatchReplaceUpstreamService.IsAlreadyPrimaryAndClean(currentLine, "priority", true, [], normalizedProtocol: "anthropic"));
+
+        // 指向已停用物理模型/平台的线路不可路由，预览主线与主备校验必须跳过它
+        var unusableLowPri = new BsonDocument { ["_id"] = "off-dead", ["Enabled"] = true, ["Priority"] = 1, ["HealthStatus"] = 0 };
+        var usableFallback = new BsonDocument { ["_id"] = "off-live", ["Enabled"] = true, ["Priority"] = 50, ["HealthStatus"] = 0 };
+        bool Usable(BsonDocument doc) => doc.GetValue("_id").AsString != "off-dead";
+        var primarySkippingDead = BatchReplaceUpstreamService.SelectCurrentPrimaryOffering("priority", [unusableLowPri, usableFallback], Usable);
+        Assert.Equal("off-live", primarySkippingDead?.GetValue("_id").AsString);
+        Assert.Null(BatchReplaceUpstreamService.ValidatePostReplacePrimary("weighted", disablePreviousOfferings: false, usableFallback, [unusableLowPri], targetPriority: 10, Usable));
     }
 
     [Fact]

@@ -73,22 +73,52 @@ public static class BatchReplaceUpstreamService
     /// 推演替换后的实际首发队首。即便在 priority 策略下，健康档（Healthy=0 优于 Degraded=1）仍高于 Priority：
     /// 若既有目标线路处于降级态而保留的旧线路处于健康态，仅调整优先级仍无法让新型号成为主力，必须拒绝保留旧线。
     /// </summary>
+    /// <summary>
+    /// 复用 <see cref="OfferingTargetEligibility.Evaluate"/> 判断线路所指向的上游模型/平台或兑换所别名是否真实可用，
+    /// 与运行时路由一致，避免把已停用/失效目标计入当前主线或主备冲突判定。
+    /// </summary>
+    public static bool IsOfferingTargetUsable(
+        BsonDocument offering,
+        IReadOnlyDictionary<string, BsonDocument> modelById,
+        IReadOnlyDictionary<string, BsonDocument> exchangeById,
+        IReadOnlyDictionary<string, BsonDocument> platformById)
+    {
+        var kind = (offering.AsNullableString("TargetKind") ?? "model").Trim().ToLowerInvariant();
+        var targetId = offering.GetStringOrEmpty("TargetId");
+        var explicitId = offering.AsNullableString("UpstreamModelId");
+        if (string.Equals(kind, "exchange", StringComparison.Ordinal))
+        {
+            exchangeById.TryGetValue(targetId, out var exchange);
+            return OfferingTargetEligibility.Evaluate("exchange", exchange, null, explicitId) is null;
+        }
+
+        modelById.TryGetValue(targetId, out var model);
+        BsonDocument? platform = null;
+        if (model?.AsNullableString("PlatformId") is { Length: > 0 } pid)
+            platformById.TryGetValue(pid, out platform);
+        return OfferingTargetEligibility.Evaluate("model", model, platform, explicitId) is null;
+    }
+
     public static string? ValidatePostReplacePrimary(
         string? routingStrategy,
         bool disablePreviousOfferings,
         BsonDocument? matchedExisting,
         IReadOnlyCollection<BsonDocument> otherEnabled,
-        int targetPriority)
+        int targetPriority,
+        Func<BsonDocument, bool>? isTargetUsable = null)
     {
-        var strategyError = ValidateStandbySemantics(routingStrategy, disablePreviousOfferings, otherEnabled.Count);
+        var usableOthers = isTargetUsable is null
+            ? otherEnabled
+            : otherEnabled.Where(isTargetUsable).ToList();
+        var strategyError = ValidateStandbySemantics(routingStrategy, disablePreviousOfferings, usableOthers.Count);
         if (strategyError is not null)
             return strategyError;
 
-        if (disablePreviousOfferings || otherEnabled.Count == 0)
+        if (disablePreviousOfferings || usableOthers.Count == 0)
             return null;
 
         const string targetCandidateId = "__batch_replace_target__";
-        var candidates = new List<CallTracePlanner.RouteCandidate>(otherEnabled.Count + 1)
+        var candidates = new List<CallTracePlanner.RouteCandidate>(usableOthers.Count + 1)
         {
             new(
                 targetCandidateId,
@@ -96,9 +126,10 @@ public static class BatchReplaceUpstreamService
                 matchedExisting?.AsNullableInt("Weight") ?? 100,
                 matchedExisting?.AsNullableInt("HealthStatus") ?? 0,
                 Enabled: true,
-                TargetUsable: true),
+                TargetUsable: true,
+                AvgLatencyMs: matchedExisting?.AsNullableLong("AvgLatencyMs")),
         };
-        foreach (var other in otherEnabled)
+        foreach (var other in usableOthers)
         {
             var otherPriority = other.AsNullableInt("Priority") ?? 100;
             var shiftedPriority = otherPriority <= targetPriority
@@ -110,7 +141,8 @@ public static class BatchReplaceUpstreamService
                 other.AsNullableInt("Weight") ?? 100,
                 other.AsNullableInt("HealthStatus") ?? 0,
                 Enabled: true,
-                TargetUsable: true));
+                TargetUsable: true,
+                AvgLatencyMs: other.AsNullableLong("AvgLatencyMs")));
         }
 
         var queue = CallTracePlanner.QueueByStrategy(candidates, CallTracePlanner.StrategyPriority, seed: 0);
@@ -121,16 +153,13 @@ public static class BatchReplaceUpstreamService
     }
 
     /// <summary>
-    /// 校验已存在的目标线路健康态：处于熔断态（HealthStatus == 2）的线路在运行时会被
-    /// GatewayRouteSelection.SkipReason 跳过，不得直接切为主力或据此停用健康旧线。
-    /// </summary>
-    /// <summary>
     /// 依据共享路由判据 <see cref="CallTracePlanner.QueueByStrategy"/>（镜像自 GatewayRouteSelection）
     /// 选出当前生效的代表主线路，用于预览展示与目录分层判定，避免仅按 Priority 取错当前主上游。
     /// </summary>
     public static BsonDocument? SelectCurrentPrimaryOffering(
         string? routingStrategy,
-        IReadOnlyList<BsonDocument> existing)
+        IReadOnlyList<BsonDocument> existing,
+        Func<BsonDocument, bool>? isTargetUsable = null)
     {
         if (existing.Count == 0) return null;
         var byId = new Dictionary<string, BsonDocument>(StringComparer.Ordinal);
@@ -146,7 +175,7 @@ public static class BatchReplaceUpstreamService
                 doc.AsNullableInt("Weight") ?? 100,
                 doc.AsNullableInt("HealthStatus") ?? 0,
                 doc.AsNullableBool("Enabled") == true,
-                TargetUsable: true,
+                TargetUsable: isTargetUsable?.Invoke(doc) ?? true,
                 AvgLatencyMs: doc.AsNullableLong("AvgLatencyMs")));
         }
 
@@ -154,7 +183,8 @@ public static class BatchReplaceUpstreamService
         if (queued.Count > 0 && byId.TryGetValue(queued[0].Id, out var primary))
             return primary;
 
-        return existing.FirstOrDefault(x => x.AsNullableBool("Enabled") == true)
+        return existing.FirstOrDefault(x => x.AsNullableBool("Enabled") == true && (isTargetUsable?.Invoke(x) ?? true))
+            ?? existing.FirstOrDefault(x => x.AsNullableBool("Enabled") == true)
             ?? existing.FirstOrDefault();
     }
 
@@ -309,6 +339,11 @@ public static class BatchReplaceUpstreamService
         var exchangeById = exchangeDocs
             .Where(x => x.GetStringOrEmpty("_id").Length > 0)
             .ToDictionary(x => x.GetStringOrEmpty("_id"), StringComparer.Ordinal);
+        var platformDocs = await gwPlatforms.Find(fb.Eq("TenantId", tenantId)).ToListAsync(ct);
+        var platformById = platformDocs
+            .Where(x => x.GetStringOrEmpty("_id").Length > 0)
+            .ToDictionary(x => x.GetStringOrEmpty("_id"), StringComparer.Ordinal);
+        bool TargetUsable(BsonDocument offering) => IsOfferingTargetUsable(offering, modelById, exchangeById, platformById);
 
         var items = new List<BatchReplaceUpstreamItemResult>();
         var now = DateTime.UtcNow;
@@ -338,7 +373,7 @@ public static class BatchReplaceUpstreamService
                 ?? CallTracePlanner.StrategyPriority;
 
             // 依据共享路由判据计算当前对照主上游模型，供预览对比展示。
-            var currentPrimary = SelectCurrentPrimaryOffering(routingStrategy, existing);
+            var currentPrimary = SelectCurrentPrimaryOffering(routingStrategy, existing, TargetUsable);
             var oldPrimaryModel = DescribeOfferingModel(currentPrimary, modelById, exchangeById);
             var catalogTier = GatewayModelCatalogPolicy.ClassifyTier(
                 logical.AsNullableString("CatalogTier"),
@@ -435,7 +470,7 @@ public static class BatchReplaceUpstreamService
                     && !string.Equals(x.GetStringOrEmpty("_id"), matchedId, StringComparison.Ordinal))
                 .ToList();
             var targetPriority = ComputeTargetPriority(body.Priority, disablePrevious, existing, matchedId);
-            var standbyError = ValidatePostReplacePrimary(routingStrategy, disablePrevious, matchedExisting, otherEnabled, targetPriority);
+            var standbyError = ValidatePostReplacePrimary(routingStrategy, disablePrevious, matchedExisting, otherEnabled, targetPriority, TargetUsable);
             if (standbyError is not null)
             {
                 items.Add(new BatchReplaceUpstreamItemResult

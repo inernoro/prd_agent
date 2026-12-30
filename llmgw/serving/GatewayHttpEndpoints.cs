@@ -1014,8 +1014,9 @@ public static class GatewayHttpEndpoints
             }
             // pin 已在上面被拒，这里恒为「没有 pin」——不留两个恒 null 的中间变量当死枝。
             var modelPolicy = ResolveCompatModelPolicy(http, multipartFields, requestedModel, null, null);
-            var allowVersionFallback = GatewayModelCatalogPolicy.IsAutoFallbackRequested(
-                ResolveHeader(http, GatewayModelCatalogPolicy.FallbackHeaderName));
+            var allowVersionFallback = GetVerifiedRuntimeGrant(http) is null
+                && GatewayModelCatalogPolicy.IsAutoFallbackRequested(
+                    ResolveHeader(http, GatewayModelCatalogPolicy.FallbackHeaderName));
             var ingress = new GatewayIngressRequest
             {
                 RequestId = requestId,
@@ -1341,8 +1342,9 @@ public static class GatewayHttpEndpoints
                                    ?? ResolveHeader(http, "X-Gateway-Source")
                                    ?? "map",
                     GatewayTransport = GatewayTransports.Http,
-                    AllowVersionFallback = body.Context?.AllowVersionFallback == true
-                        || GatewayModelCatalogPolicy.IsAutoFallbackRequested(ResolveHeader(http, GatewayModelCatalogPolicy.FallbackHeaderName)),
+                    AllowVersionFallback = GetVerifiedRuntimeGrant(http) is null
+                        && (body.Context?.AllowVersionFallback == true
+                            || GatewayModelCatalogPolicy.IsAutoFallbackRequested(ResolveHeader(http, GatewayModelCatalogPolicy.FallbackHeaderName))),
                 },
             };
             var resolveAuthorization = http.Items["llmgw.key.authorization"] as GatewayKeyAuthorization;
@@ -1389,7 +1391,11 @@ public static class GatewayHttpEndpoints
             [Microsoft.AspNetCore.Mvc.FromServices] IServiceProvider services)
         {
             var ingress = ToIngress(request, "gw-native", "map");
-            if (GatewayModelCatalogPolicy.IsAutoFallbackRequested(ResolveHeader(http, GatewayModelCatalogPolicy.FallbackHeaderName)))
+            if (GetVerifiedRuntimeGrant(http) is not null)
+            {
+                if (ingress.Context is not null) ingress.Context.AllowVersionFallback = false;
+            }
+            else if (GatewayModelCatalogPolicy.IsAutoFallbackRequested(ResolveHeader(http, GatewayModelCatalogPolicy.FallbackHeaderName)))
             {
                 ingress.Context ??= new GatewayRequestContext { RequestId = ingress.RequestId };
                 ingress.Context.AllowVersionFallback = true;
@@ -1495,7 +1501,11 @@ public static class GatewayHttpEndpoints
             [Microsoft.AspNetCore.Mvc.FromServices] IServiceProvider services) =>
         {
             var ingress = ToIngress(request, "gw-native", "map");
-            if (GatewayModelCatalogPolicy.IsAutoFallbackRequested(ResolveHeader(http, GatewayModelCatalogPolicy.FallbackHeaderName)))
+            if (GetVerifiedRuntimeGrant(http) is not null)
+            {
+                if (ingress.Context is not null) ingress.Context.AllowVersionFallback = false;
+            }
+            else if (GatewayModelCatalogPolicy.IsAutoFallbackRequested(ResolveHeader(http, GatewayModelCatalogPolicy.FallbackHeaderName)))
             {
                 ingress.Context ??= new GatewayRequestContext { RequestId = ingress.RequestId };
                 ingress.Context.AllowVersionFallback = true;
@@ -2349,6 +2359,7 @@ public static class GatewayHttpEndpoints
         if (body is null || string.IsNullOrWhiteSpace(grant.Model) || ReadString(body, "model") != grant.Model
             || declaredPolicy is not null && declaredPolicy != expectedPolicy
             || declaredPool is not null && declaredPool != grant.ModelPoolId
+            || HasClientVersionFallbackOptIn(http, body)
             || body is not null && RejectClientSuppliedPinnedTarget(http, body) is not null)
             return GatewayTaskAdmissionDecision.Deny("GATEWAY_RUNTIME_GRANT_MODEL_DENIED",
                 "当前任务的模型选择超出已批准范围，已停止调用；请回到任务入口重新选择后发起。");
@@ -2359,6 +2370,8 @@ public static class GatewayHttpEndpoints
     {
         var grant = GetVerifiedRuntimeGrant(http);
         if (!GatewayRuntimeGrantPurposePolicy.IsTaskSidecar(grant)) return ingress;
+        // 运行时签发许可锁定已批准的模型与供给，禁止任何版本回退标记绕过授权范围。
+        if (ingress.Context is not null) ingress.Context.AllowVersionFallback = false;
         return new GatewayIngressRequest
         {
             RequestId = ingress.RequestId, SourceSystem = "map", IngressProtocol = ingress.IngressProtocol,
@@ -3342,7 +3355,7 @@ public static class GatewayHttpEndpoints
         }
     }
 
-    private static bool ResolveCompatAllowVersionFallback(HttpContext http, JsonObject? body)
+    private static bool HasClientVersionFallbackOptIn(HttpContext http, JsonObject? body)
     {
         if (GatewayModelCatalogPolicy.IsAutoFallbackRequested(ResolveHeader(http, GatewayModelCatalogPolicy.FallbackHeaderName)))
             return true;
@@ -3355,17 +3368,20 @@ public static class GatewayHttpEndpoints
         return false;
     }
 
+    private static bool ResolveCompatAllowVersionFallback(HttpContext http, JsonObject? body)
+        => GetVerifiedRuntimeGrant(http) is null && HasClientVersionFallbackOptIn(http, body);
+
     private static string SanitizeAsciiHeaderValue(string? raw)
     {
         if (string.IsNullOrWhiteSpace(raw)) return string.Empty;
         var trimmed = raw.Trim();
         var sb = new System.Text.StringBuilder(trimmed.Length);
-        foreach (var ch in trimmed)
+        foreach (var rune in trimmed.EnumerateRunes())
         {
-            if (ch >= 0x20 && ch <= 0x7E)
-                sb.Append(ch);
-            else if (!char.IsControl(ch))
-                sb.Append(Uri.EscapeDataString(ch.ToString()));
+            if (rune.Value is >= 0x20 and <= 0x7E)
+                sb.Append((char)rune.Value);
+            else if (!System.Text.Rune.IsControl(rune))
+                sb.Append(Uri.EscapeDataString(rune.ToString()));
         }
         return sb.ToString();
     }
@@ -6339,7 +6355,9 @@ public static class GatewayHttpEndpoints
         ingress.Context ??= new GatewayRequestContext { RequestId = ingress.RequestId };
         ingress.Context.TenantId = GetVerifiedTenantId(http);
         ingress.Context.TeamId = GetVerifiedTeamId(http);
-        if (GatewayModelCatalogPolicy.IsAutoFallbackRequested(ResolveHeader(http, GatewayModelCatalogPolicy.FallbackHeaderName)))
+        if (GetVerifiedRuntimeGrant(http) is not null)
+            ingress.Context.AllowVersionFallback = false;
+        else if (GatewayModelCatalogPolicy.IsAutoFallbackRequested(ResolveHeader(http, GatewayModelCatalogPolicy.FallbackHeaderName)))
             ingress.Context.AllowVersionFallback = true;
         return ApplyIngressRouting(request, ingress);
     }

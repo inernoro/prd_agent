@@ -154,8 +154,28 @@ public static class GatewayModelCatalogPolicy
            || string.Equals(headerOrFlag?.Trim(), "1", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
+    /// 与 <c>AsrRequestContractPolicy.ShouldUseChatAudio</c> 对齐：判定物理 ASR 模型走 chat-audio JSON 还是 multipart 转写。
+    /// </summary>
+    public static bool ShouldUseAsrChatAudio(string? model, string? protocol, string? platformType)
+    {
+        if (string.IsNullOrWhiteSpace(model)) return false;
+        var normalizedModel = model.Trim().ToLowerInvariant();
+        if (normalizedModel.Contains("whisper", StringComparison.Ordinal)
+            || normalizedModel.Contains("transcribe", StringComparison.Ordinal))
+            return false;
+        if (!normalizedModel.Contains("audio", StringComparison.Ordinal)
+            && !normalizedModel.Contains("gemini", StringComparison.Ordinal))
+            return false;
+        var normalizedProtocol = protocol?.Trim().ToLowerInvariant();
+        if (!string.IsNullOrEmpty(normalizedProtocol))
+            return normalizedProtocol is "openai" or "openai-compatible" or "openrouter";
+        var normalizedPlatform = platformType?.Trim().ToLowerInvariant();
+        return normalizedPlatform is not ("google" or "gemini" or "anthropic" or "claude" or "exchange");
+    }
+
+    /// <summary>
     /// 按真实 serving 端点与模型用途生成严格请求契约，防止外部调用方调错路径或传错参数。
-    /// 所列端点均严格对应 <c>GatewayHttpEndpoints.cs</c> 已挂载路由，不虚构未实现的路径。
+    /// 所列端点均严格对应 <c>GatewayHttpEndpoints.cs</c> 已挂载路由，且 <c>AllowedEndpoints</c> 内所有端点共享同一份请求 Schema。
     /// </summary>
     public static GatewayModelRequestContract BuildRequestContract(
         string? modelType,
@@ -164,13 +184,18 @@ public static class GatewayModelCatalogPolicy
         string? primaryExchangeTransformerType = null,
         bool isOperationOnly = false,
         string? publicId = null,
-        bool isDefaultForType = false)
+        bool isDefaultForType = false,
+        string? primaryTargetKind = null,
+        string? primaryUpstreamModel = null,
+        string? primaryPlatformType = null)
     {
         var type = (modelType ?? string.Empty).Trim().ToLowerInvariant();
         var caps = capabilities ?? Array.Empty<string>();
         var proto = (primaryProtocol ?? string.Empty).Trim().ToLowerInvariant();
         var transformer = (primaryExchangeTransformerType ?? string.Empty).Trim().ToLowerInvariant();
         var normalizedPublicId = (publicId ?? string.Empty).Trim();
+        var isExchangeTarget = string.Equals(primaryTargetKind?.Trim(), "exchange", StringComparison.OrdinalIgnoreCase)
+            || transformer.Length > 0;
 
         if (isOperationOnly
             || string.Equals(normalizedPublicId, "image-layering", StringComparison.OrdinalIgnoreCase)
@@ -192,15 +217,24 @@ public static class GatewayModelCatalogPolicy
 
         return type switch
         {
+            "chat" when proto is "claude" or "anthropic" or "claude-compatible" => new GatewayModelRequestContract(
+                ModelType: "chat",
+                PreferredEndpoint: "POST /v1/messages",
+                AllowedEndpoints: ["POST /v1/messages"],
+                Protocol: "claude-compatible",
+                ContentType: "application/json",
+                ResponseMode: "sync_json_or_sse",
+                RequiredParameters: ["model", "max_tokens", "messages"],
+                SupportedParameters: ["system", "temperature", "top_p", "stream", "tools", "tool_choice", "thinking"],
+                ForbiddenParameters: ["prompt", "size", "voice", "audio_url", "pinned_platform_id", "pinned_model_id"],
+                SupportsAutoFallback: true,
+                FallbackHeader: FallbackHeaderName + ": " + FallbackHeaderAutoValue),
+
             "chat" => new GatewayModelRequestContract(
                 ModelType: "chat",
-                PreferredEndpoint: proto is "claude" or "anthropic" or "claude-compatible"
-                    ? "POST /v1/messages"
-                    : "POST /v1/chat/completions",
-                AllowedEndpoints: proto is "claude" or "anthropic" or "claude-compatible"
-                    ? ["POST /v1/messages", "POST /v1/chat/completions", "POST /v1/responses", "POST /gw/v1/invoke", "POST /gw/v1/stream"]
-                    : ["POST /v1/chat/completions", "POST /v1/responses", "POST /v1/messages", "POST /gw/v1/invoke", "POST /gw/v1/stream"],
-                Protocol: proto is "claude" or "anthropic" or "claude-compatible" ? "claude-compatible" : "openai-compatible",
+                PreferredEndpoint: "POST /v1/chat/completions",
+                AllowedEndpoints: ["POST /v1/chat/completions", "POST /gw/v1/chat/completions"],
+                Protocol: "openai-compatible",
                 ContentType: "application/json",
                 ResponseMode: "sync_json_or_sse",
                 RequiredParameters: ["model", "messages"],
@@ -224,11 +258,11 @@ public static class GatewayModelCatalogPolicy
                 SupportsAutoFallback: true,
                 FallbackHeader: FallbackHeaderName + ": " + FallbackHeaderAutoValue),
 
-            // /v1/chat/completions 固定按 chat 解析；视觉模型在兼容层走带图片输入的 /v1/responses 或 /v1/messages，或直接走原生入口。
+            // 视觉模型统一发布 /v1/responses 单一请求 Schema，避免混入字段形状不同的兼容/原生端点。
             "vision" => new GatewayModelRequestContract(
                 ModelType: "vision",
                 PreferredEndpoint: "POST /v1/responses",
-                AllowedEndpoints: ["POST /v1/responses", "POST /v1/messages", "POST /gw/v1/invoke", "POST /gw/v1/stream"],
+                AllowedEndpoints: ["POST /v1/responses"],
                 Protocol: "openai-compatible",
                 ContentType: "application/json",
                 ResponseMode: "sync_json_or_sse",
@@ -238,11 +272,11 @@ public static class GatewayModelCatalogPolicy
                 SupportsAutoFallback: true,
                 FallbackHeader: FallbackHeaderName + ": " + FallbackHeaderAutoValue),
 
-            // 图片编辑（/v1/images/edits）为 multipart/form-data 且需上传源图，不混入 JSON 文生图契约。
+            // 图片生成统一发布 /v1/images/generations 单一 JSON Schema；不混入字段形状不同的 /gw/v1/raw 或 multipart 编辑端点。
             "generation" => new GatewayModelRequestContract(
                 ModelType: "generation",
                 PreferredEndpoint: "POST /v1/images/generations",
-                AllowedEndpoints: ["POST /v1/images/generations", "POST /gw/v1/raw"],
+                AllowedEndpoints: ["POST /v1/images/generations"],
                 Protocol: "openai-compatible",
                 ContentType: "application/json",
                 ResponseMode: "sync_json",
@@ -255,7 +289,7 @@ public static class GatewayModelCatalogPolicy
             "embedding" => new GatewayModelRequestContract(
                 ModelType: "embedding",
                 PreferredEndpoint: "POST /gw/v1/raw",
-                AllowedEndpoints: ["POST /gw/v1/raw", "POST /gw/v1/invoke"],
+                AllowedEndpoints: ["POST /gw/v1/raw"],
                 Protocol: "gw-native",
                 ContentType: "application/json",
                 ResponseMode: "sync_json",
@@ -306,11 +340,12 @@ public static class GatewayModelCatalogPolicy
                     SupportsAutoFallback: false,
                     FallbackHeader: FallbackHeaderName + ": " + FallbackHeaderAutoValue),
 
-            "asr" => new GatewayModelRequestContract(
+            // 非实时 Exchange ASR（如豆包语音识别/转写转换器）接受 JSON audio_url/audio_data。
+            "asr" when isExchangeTarget => new GatewayModelRequestContract(
                 ModelType: "asr",
                 PreferredEndpoint: "POST /gw/v1/raw",
                 AllowedEndpoints: ["POST /gw/v1/raw"],
-                Protocol: "gw-native",
+                Protocol: "gw-native-exchange",
                 ContentType: "application/json",
                 ResponseMode: "sync_json",
                 RequiredParameters: ["AppCallerCode", "ModelType", "ExpectedModel", "RequestBody.audio_url | RequestBody.audio_data"],
@@ -319,15 +354,44 @@ public static class GatewayModelCatalogPolicy
                 SupportsAutoFallback: true,
                 FallbackHeader: FallbackHeaderName + ": " + FallbackHeaderAutoValue),
 
+            // 物理音频对话模型（gpt-4o-audio / gemini audio）经 /gw/v1/raw 指定 /v1/chat/completions 发送 input_audio。
+            "asr" when ShouldUseAsrChatAudio(primaryUpstreamModel, primaryProtocol, primaryPlatformType) => new GatewayModelRequestContract(
+                ModelType: "asr",
+                PreferredEndpoint: "POST /gw/v1/raw",
+                AllowedEndpoints: ["POST /gw/v1/raw"],
+                Protocol: "gw-native-chat-audio",
+                ContentType: "application/json",
+                ResponseMode: "sync_json",
+                RequiredParameters: ["AppCallerCode", "ModelType", "ExpectedModel", "EndpointPath ('/v1/chat/completions')", "RequestBody.messages (with input_audio content part)"],
+                SupportedParameters: ["RequestBody.modalities", "RequestBody.temperature"],
+                ForbiddenParameters: ["audio_url", "audio_data", "prompt", "tools", "size", "pinned_platform_id", "pinned_model_id"],
+                SupportsAutoFallback: true,
+                FallbackHeader: FallbackHeaderName + ": " + FallbackHeaderAutoValue),
+
+            // 物理转写模型（whisper / gpt-4o-transcribe）经 /gw/v1/raw 指定 /v1/audio/transcriptions + MultipartFields/MultipartFile 上传音频。
+            "asr" => new GatewayModelRequestContract(
+                ModelType: "asr",
+                PreferredEndpoint: "POST /gw/v1/raw",
+                AllowedEndpoints: ["POST /gw/v1/raw"],
+                Protocol: "gw-native-multipart",
+                ContentType: "application/json (GatewayRawRequest with MultipartFields + MultipartFile)",
+                ResponseMode: "sync_json",
+                RequiredParameters: ["AppCallerCode", "ModelType", "ExpectedModel", "EndpointPath ('/v1/audio/transcriptions')", "MultipartFields.model", "MultipartFile (audio binary)"],
+                SupportedParameters: ["MultipartFields.response_format", "MultipartFields.language", "MultipartFields.timestamp_granularities[]"],
+                ForbiddenParameters: ["audio_url", "audio_data", "messages", "prompt", "tools", "size", "pinned_platform_id", "pinned_model_id"],
+                SupportsAutoFallback: true,
+                FallbackHeader: FallbackHeaderName + ": " + FallbackHeaderAutoValue),
+
+            // 视频生成提交与状态轮询均走 POST /gw/v1/raw（轮询由 VolcengineVideoTransformer 按 _gateway_operation='status' + task_id 路由上游）。
             "video-gen" => new GatewayModelRequestContract(
                 ModelType: "video-gen",
                 PreferredEndpoint: "POST /gw/v1/raw",
-                AllowedEndpoints: ["POST /gw/v1/raw", "GET /gw/v1/requests/{requestId}/status"],
+                AllowedEndpoints: ["POST /gw/v1/raw"],
                 Protocol: "gw-native",
                 ContentType: "application/json",
-                ResponseMode: "async_task",
-                RequiredParameters: ["AppCallerCode", "ModelType", "ExpectedModel", "RequestBody.prompt"],
-                SupportedParameters: ["RequestBody.duration", "RequestBody.ratio", "RequestBody.resolution", "RequestBody.image_url"],
+                ResponseMode: "async_task (submit via POST /gw/v1/raw; poll via POST /gw/v1/raw with HttpMethod='GET', RequestBody._gateway_operation='status', RequestBody.task_id)",
+                RequiredParameters: ["AppCallerCode", "ModelType", "ExpectedModel", "RequestBody.prompt (submit) | RequestBody._gateway_operation='status' + RequestBody.task_id (poll)"],
+                SupportedParameters: ["HttpMethod ('POST' submit / 'GET' status poll)", "RequestBody.duration", "RequestBody.ratio", "RequestBody.resolution", "RequestBody.frame_images", "RequestBody.generate_audio", "RequestBody.seed", "RequestBody._gateway_operation", "RequestBody.task_id"],
                 ForbiddenParameters: ["messages", "tools", "stream", "voice", "pinned_platform_id", "pinned_model_id"],
                 SupportsAutoFallback: true,
                 FallbackHeader: FallbackHeaderName + ": " + FallbackHeaderAutoValue),

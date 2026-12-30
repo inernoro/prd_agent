@@ -330,7 +330,7 @@ public class GatewayModelCatalogRecommendationsTests
             using var req = new HttpRequestMessage(HttpMethod.Post, "/v1/chat/completions")
             {
                 Content = new StringContent(
-                    "{\"model\":\"旧模型-5.0\\r\\n\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}",
+                    "{\"model\":\"旧模型-5.0\\uD83D\\uDE80\\r\\n\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}",
                     Encoding.UTF8,
                     "application/json"),
             };
@@ -349,6 +349,86 @@ public class GatewayModelCatalogRecommendationsTests
         {
             await app.StopAsync();
         }
+    }
+
+    [Theory]
+    [InlineData(true, "{\"model\":\"default-chat-curated\",\"input\":\"hi\"}")]
+    [InlineData(false, "{\"model\":\"default-chat-curated\",\"model_fallback\":\"auto\",\"input\":\"hi\"}")]
+    public async Task TaskSidecarRuntimeGrant_RejectsVersionFallbackOverride(bool useHeader, string payload)
+    {
+        var accessor = new LLMRequestContextAccessor();
+        var stubGateway = new RecordingGateway(accessor, emitFallback: true);
+        var grant = new GatewayRuntimeGrantRecord
+        {
+            Id = "grant-fallback-denied",
+            TenantId = "tenant-test",
+            Purpose = GatewayRuntimeGrantPurposePolicy.TaskSidecar,
+            AppCallerCode = "web-hosting::chat",
+            RunId = "run-1",
+            UserId = "user-1",
+            Model = "default-chat-curated",
+            KeyHash = "hash",
+            MaxCalls = 5,
+            ExpiresAt = DateTime.UtcNow.AddMinutes(5),
+        };
+        await using var app = BuildHost(
+            stubGateway,
+            contextAccessor: accessor,
+            keyAuthorizer: new FixedScopedKeyAuthorizer(["web-hosting::chat"], grant));
+        await app.StartAsync();
+        try
+        {
+            using var req = new HttpRequestMessage(HttpMethod.Post, "/v1/responses")
+            {
+                Content = new StringContent(payload, Encoding.UTF8, "application/json"),
+            };
+            req.Headers.Add("X-Gateway-Key", "gwrg_test_token");
+            if (useHeader)
+                req.Headers.Add(GatewayModelCatalogPolicy.FallbackHeaderName, GatewayModelCatalogPolicy.FallbackHeaderAutoValue);
+
+            var response = await GatewayAuthorizedTaskFixture.Client(app).SendAsync(req);
+            response.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+            (await response.Content.ReadAsStringAsync()).ShouldContain("GATEWAY_RUNTIME_GRANT_MODEL_DENIED");
+            stubGateway.ObservedAllowVersionFallback.ShouldBeFalse();
+        }
+        finally
+        {
+            await app.StopAsync();
+        }
+    }
+
+    [Fact]
+    public void ProjectRecommendations_PrefersCallerDefaultOverTypeDefault()
+    {
+        var catalog = new JsonObject
+        {
+            ["object"] = "list",
+            ["data"] = new JsonArray
+            {
+                new JsonObject
+                {
+                    ["id"] = "default-chat-curated",
+                    ["model_type"] = "chat",
+                    ["classification"] = GatewayModelCatalogPolicy.BuiltinService,
+                    ["is_default_for_type"] = true,
+                    ["is_default_for_caller"] = false,
+                    ["deprecated"] = false,
+                },
+                new JsonObject
+                {
+                    ["id"] = "caller-claimed-chat",
+                    ["model_type"] = "chat",
+                    ["classification"] = GatewayModelCatalogPolicy.BuiltinService,
+                    ["is_default_for_type"] = false,
+                    ["is_default_for_caller"] = true,
+                    ["deprecated"] = false,
+                },
+            },
+        };
+
+        var result = GatewayModelCatalogEndpoint.ProjectRecommendations(catalog, modelType: "chat");
+        result["recommended_defaults"]!["chat"]!.GetValue<string>().ShouldBe("caller-claimed-chat");
+        result["data"]!.AsArray()[0]!["id"]!.GetValue<string>().ShouldBe("caller-claimed-chat");
     }
 
     private static WebApplication BuildHost(
@@ -381,9 +461,13 @@ public class GatewayModelCatalogRecommendationsTests
     private sealed class FixedScopedKeyAuthorizer : IGatewayScopedKeyAuthorizer
     {
         private readonly IReadOnlyList<string> _allowedCallers;
+        private readonly GatewayRuntimeGrantRecord? _runtimeGrant;
 
-        public FixedScopedKeyAuthorizer(IReadOnlyList<string> allowedCallers)
-            => _allowedCallers = allowedCallers;
+        public FixedScopedKeyAuthorizer(IReadOnlyList<string> allowedCallers, GatewayRuntimeGrantRecord? runtimeGrant = null)
+        {
+            _allowedCallers = allowedCallers;
+            _runtimeGrant = runtimeGrant;
+        }
 
         public Task<GatewayKeyAuthorization> AuthorizeAsync(
             string providedKey,
@@ -410,7 +494,8 @@ public class GatewayModelCatalogRecommendationsTests
                 Environment: "test",
                 KeyPrefixSnapshot: "gw_test",
                 ResolvedAppCallerCode: _allowedCallers.FirstOrDefault(),
-                AuthorizedAppCallerCodes: _allowedCallers));
+                AuthorizedAppCallerCodes: _allowedCallers,
+                RuntimeGrant: _runtimeGrant));
         }
     }
 
