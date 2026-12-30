@@ -121,6 +121,46 @@ public static class GatewaySpend
             { "$or": [{ "$gt": ["$$input", 0] }, { "$gt": ["$$output", 0] },
                 { "$gt": ["$$cached", 0] }, { "$gt": ["$$write", 0] }] }
             """);
+        // 人民币快照（含历史 CostStatus=stale_currency）只有在所有实际产生的用量维度都有对应单价、
+        // 或为按次计费时才视为完整快照；缺失输出/输入/缓存单价的部分快照不得当作已计价，避免漏算费用。
+        var cnyBillableInput = BsonDocument.Parse("""
+            { "$cond": [
+                { "$in": [{ "$toLower": { "$trim": { "input": { "$convert": { "input": "$Protocol", "to": "string", "onError": "", "onNull": "" } } } } },
+                    ["claude", "anthropic", "claude-compatible"]] },
+                "$$input",
+                { "$let": {
+                    "vars": {
+                        "afterCache": { "$cond": [
+                            { "$and": [{ "$gt": ["$$cached", 0] }, { "$lte": ["$$cached", "$$input"] }] },
+                            { "$subtract": ["$$input", "$$cached"] },
+                            "$$input"
+                        ] }
+                    },
+                    "in": { "$cond": [
+                        { "$and": [{ "$eq": ["$CacheCreationCountedInsideInput", true] }, { "$gt": ["$$write", 0] }, { "$lte": ["$$write", "$$afterCache"] }] },
+                        { "$subtract": ["$$afterCache", "$$write"] },
+                        "$$afterCache"
+                    ] }
+                } }
+            ] }
+            """);
+        var cnySnapshotComplete = new BsonDocument("$or", new BsonArray
+        {
+            BsonDocument.Parse("""{ "$eq": ["$CostStatus", "priced"] }"""),
+            BsonDocument.Parse("""{ "$ne": [{ "$ifNull": ["$PricePerCall", null] }, null] }"""),
+            new BsonDocument("$and", new BsonArray
+            {
+                "$$hasUsage",
+                new BsonDocument("$or", new BsonArray
+                {
+                    new BsonDocument("$lte", new BsonArray { cnyBillableInput, 0 }),
+                    BsonDocument.Parse("""{ "$ne": [{ "$ifNull": ["$InputPricePerMillion", null] }, null] }""")
+                }),
+                BsonDocument.Parse("""{ "$or": [{ "$lte": ["$$output", 0] }, { "$ne": [{ "$ifNull": ["$OutputPricePerMillion", null] }, null] }] }"""),
+                BsonDocument.Parse("""{ "$or": [{ "$lte": ["$$cached", 0] }, { "$ne": [{ "$ifNull": ["$CachedInputPricePerMillion", "$InputPricePerMillion"] }, null] }] }"""),
+                BsonDocument.Parse("""{ "$or": [{ "$lte": ["$$write", 0] }, { "$ne": [{ "$ifNull": ["$CacheWritePricePerMillion", "$InputPricePerMillion"] }, null] }] }""")
+            })
+        });
         var branches = new BsonArray
         {
             Case(BsonDocument.Parse("""{"$ne":["$$actual",null]}"""),
@@ -131,7 +171,8 @@ public static class GatewaySpend
             {
                 Currency("EstimatedCostCurrency", "CNY"),
                 new BsonDocument("$in", new BsonArray { "$CostStatus", new BsonArray { "priced", "stale_currency" } }),
-                new BsonDocument("$ne", new BsonArray { Money("EstimatedCost"), BsonNull.Value })
+                new BsonDocument("$ne", new BsonArray { Money("EstimatedCost"), BsonNull.Value }),
+                cnySnapshotComplete
             }), Result("snapshot", "按请求时单价估算，人民币单列").Add("cny", Money("EstimatedCost"))),
             Case(BsonDocument.Parse("""{"$and":[{"$ne":["$$snapshot",null]},{"$not":["$$obsolete"]},{"$not":["$$breakdown"]}]}"""), snapshot),
             Case(BsonDocument.Parse("""
@@ -146,6 +187,7 @@ public static class GatewaySpend
             Case(BsonDocument.Parse("""
                 { "$and": [
                     { "$eq":["$RequestType","tts"] }, { "$eq":["$Status","succeeded"] },
+                    { "$not":["$$hasUsage"] },
                     { "$eq":[{ "$ifNull":["$EstimatedCost",null] },null] },
                     { "$eq":[{ "$ifNull":["$PricePerCall",null] },null] },
                     { "$regexMatch": { "input": { "$convert": { "input": "$ApiBase", "to": "string", "onError": "", "onNull": "" } },
@@ -256,6 +298,12 @@ public static class GatewaySpend
                 "input": { "$cond": [{ "$eq": [{ "$type": "$AnswerText" }, "string"] }, "$AnswerText", ""] },
                 "regex": "\"input_chars\"\\s*:\\s*([1-9][0-9]{0,8})"
             } }
+            """) },
+        { "usageAmbiguous", BsonDocument.Parse("""
+            { "$regexMatch": {
+                "input": { "$cond": [{ "$eq": [{ "$type": "$AnswerText" }, "string"] }, "$AnswerText", ""] },
+                "regex": "\"usage_ambiguous\"\\s*:\\s*true"
+            } }
             """) }
     }, Choose(new BsonArray
     {
@@ -269,7 +317,7 @@ public static class GatewaySpend
                         "cny":{ "$divide": [{ "$multiply": ["$$words", "$$characterRate"] }, 10000] }
                     }
                     """))),
-        Case(BsonDocument.Parse("""{"$and":["$$officialHost",{"$eq":["$$resource","volc.seedtts3.default"]},{"$ne":["$$inputChars",null]},{"$ne":["$$characterRate",null]}]}"""),
+        Case(BsonDocument.Parse("""{"$and":["$$officialHost",{"$eq":["$$resource","volc.seedtts3.default"]},{"$not":["$$usageAmbiguous"]},{"$ne":["$$inputChars",null]},{"$ne":["$$characterRate",null]}]}"""),
             Let(new() { { "words", BsonDocument.Parse("""{"$toDecimal":{"$arrayElemAt":["$$inputChars.captures",0]}}""") } },
                 BsonDocument.Parse("""
                     {
@@ -399,13 +447,21 @@ public static class GatewaySpend
         var invalid = Result("usage_conflict", "缓存或分项用量与总数不一致，未计入");
         return Let(new()
         {
+            { "tier", new BsonDocument("$ifNull", new BsonArray { "$ServiceTier", BsonNull.Value }) },
             { "officialVendor", BsonDocument.Parse("""
                 { "$regexMatch": { "input": { "$convert": { "input": "$ApiBase", "to": "string", "onError": "", "onNull": "" } },
                     "regex": "$$vrate.hostRegex", "options": "i" } }
                 """) },
             { "isClaude", BsonDocument.Parse("""
-                { "$in": [{ "$toLower": { "$trim": { "input": { "$convert": { "input": "$Protocol", "to": "string", "onError": "", "onNull": "" } } } } },
-                    ["claude", "anthropic", "claude-compatible"]] }
+                { "$or": [
+                    { "$in": [{ "$toLower": { "$trim": { "input": { "$convert": { "input": "$Protocol", "to": "string", "onError": "", "onNull": "" } } } } },
+                        ["claude", "anthropic", "claude-compatible"]] },
+                    { "$and": [
+                        { "$eq": ["$$vrate.vendor", "Anthropic"] },
+                        { "$regexMatch": { "input": { "$convert": { "input": "$ApiBase", "to": "string", "onError": "", "onNull": "" } },
+                            "regex": "$$vrate.hostRegex", "options": "i" } }
+                    ] }
+                ] }
                 """) },
             { "inRate", BsonDocument.Parse("""
                 { "$cond": [
@@ -436,20 +492,30 @@ public static class GatewaySpend
                 """) }
         }, Let(new()
         {
+            { "writeRate", BsonDocument.Parse("""{ "$ifNull": ["$$vrate.write", "$$inRate"] }""") },
+            { "writeFlagMissing", BsonDocument.Parse("""
+                { "$and": [
+                    { "$not": ["$$isClaude"] },
+                    { "$gt": ["$$write", 0] },
+                    { "$eq": [{ "$ifNull": ["$CacheCreationCountedInsideInput", null] }, null] }
+                ] }
+                """) },
             { "ordinary", BsonDocument.Parse("""
                 { "$cond": [
                     "$$isClaude",
                     "$$input",
                     { "$subtract": [
-                        { "$subtract": ["$$input", { "$cond": [{ "$lte": ["$$cached", "$$input"] }, "$$cached", 0] }] },
+                        { "$subtract": ["$$input", "$$cached"] },
                         { "$cond": [{ "$eq": ["$CacheCreationCountedInsideInput", true] }, "$$write", 0] }
                     ] }
                 ] }
                 """) }
         }, Choose(new BsonArray
         {
+            Case(BsonDocument.Parse("""{"$not":[{"$in":["$$tier",[null,"auto","default","standard"]]}]}"""),
+                Result("tier", "当前服务档位缺少对应价格")),
             Case(BsonDocument.Parse("""
-                { "$or": [{ "$lt": ["$$input", 0] }, { "$lt": ["$$ordinary", 0] },
+                { "$or": ["$$writeFlagMissing", { "$lt": ["$$input", 0] }, { "$lt": ["$$ordinary", 0] },
                     { "$lt": ["$$cached", 0] }, { "$lt": ["$$output", 0] }, { "$lt": ["$$write", 0] }] }
                 """), invalid)
         }, Let(new()
@@ -458,7 +524,7 @@ public static class GatewaySpend
                 { "$divide": [{ "$add": [
                     { "$multiply": ["$$ordinary", "$$inRate"] },
                     { "$multiply": ["$$cached", "$$cachedRate"] },
-                    { "$multiply": ["$$write", "$$inRate"] },
+                    { "$multiply": ["$$write", "$$writeRate"] },
                     { "$multiply": ["$$output", "$$outRate"] }
                 ] }, 1000000] }
                 """) }

@@ -319,10 +319,17 @@ public sealed class DoubaoTtsTransformer : IRawExchangeResponseTransformer
             if (audio.Length == 0)
                 return Fail("TTS_RESPONSE_EMPTY", "语音服务报告完成，但未返回音频。");
             var inputText = OptionalString(standardRequest, "input");
-            if (!string.IsNullOrEmpty(inputText))
-                audit["input_chars"] = inputText.Length;
-            if (!ambiguousUsage && seed3Words.HasValue)
-                audit["usage"] = new JsonObject { ["text_words"] = seed3Words.Value };
+            if (ambiguousUsage)
+            {
+                audit["usage_ambiguous"] = true;
+            }
+            else
+            {
+                if (seed3Words.HasValue)
+                    audit["usage"] = new JsonObject { ["text_words"] = seed3Words.Value };
+                if (!string.IsNullOrEmpty(inputText))
+                    audit["input_chars"] = inputText.Length;
+            }
             return new ExchangeRawResponse(true, audit.ToJsonString(), audio.ToArray(), format switch
             {
                 "ogg_opus" => "audio/ogg",

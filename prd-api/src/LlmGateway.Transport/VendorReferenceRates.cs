@@ -34,6 +34,7 @@ internal static class VendorReferenceRates
         decimal Input,
         decimal Cached,
         decimal Output,
+        decimal? CacheWrite = null,
         decimal? Tier32kIn = null,
         decimal? Tier32kCached = null,
         decimal? Tier32kOut = null,
@@ -130,19 +131,19 @@ internal static class VendorReferenceRates
         new(@"^(?:deepseek/)?deepseek-(?:chat|v3)(?:-[0-9]{4,8})?$",
             "USD", "DeepSeek", DeepSeekHostRegex, 0.27m, 0.07m, 1.10m),
 
-        // ── Anthropic Claude（USD / 百万 Token） ──
+        // ── Anthropic Claude（USD / 百万 Token，含官方 5 分钟缓存写入 1.25x 刊例价） ──
         new(@"^(?:anthropic/)?claude-opus-4(?:[.-][0-9]+)?(?:-[0-9]{8})?$",
-            "USD", "Anthropic", AnthropicHostRegex, 15.00m, 1.50m, 75.00m),
+            "USD", "Anthropic", AnthropicHostRegex, 15.00m, 1.50m, 75.00m, CacheWrite: 18.75m),
         new(@"^(?:anthropic/)?claude-sonnet-4(?:[.-][0-9]+)?(?:-[0-9]{8})?$",
-            "USD", "Anthropic", AnthropicHostRegex, 3.00m, 0.30m, 15.00m),
+            "USD", "Anthropic", AnthropicHostRegex, 3.00m, 0.30m, 15.00m, CacheWrite: 3.75m),
         new(@"^(?:anthropic/)?claude-haiku-4(?:[.-][0-9]+)?(?:-[0-9]{8})?$",
-            "USD", "Anthropic", AnthropicHostRegex, 1.00m, 0.10m, 5.00m),
+            "USD", "Anthropic", AnthropicHostRegex, 1.00m, 0.10m, 5.00m, CacheWrite: 1.25m),
         new(@"^(?:anthropic/)?claude-3[.-]7-sonnet(?:-[0-9]{8}|-latest)?$",
-            "USD", "Anthropic", AnthropicHostRegex, 3.00m, 0.30m, 15.00m),
+            "USD", "Anthropic", AnthropicHostRegex, 3.00m, 0.30m, 15.00m, CacheWrite: 3.75m),
         new(@"^(?:anthropic/)?claude-3[.-]5-sonnet(?:-[0-9]{8}|-latest)?$",
-            "USD", "Anthropic", AnthropicHostRegex, 3.00m, 0.30m, 15.00m),
+            "USD", "Anthropic", AnthropicHostRegex, 3.00m, 0.30m, 15.00m, CacheWrite: 3.75m),
         new(@"^(?:anthropic/)?claude-3[.-]5-haiku(?:-[0-9]{8}|-latest)?$",
-            "USD", "Anthropic", AnthropicHostRegex, 0.80m, 0.08m, 4.00m),
+            "USD", "Anthropic", AnthropicHostRegex, 0.80m, 0.08m, 4.00m, CacheWrite: 1.00m),
 
         // ── Google Gemini（USD / 百万 Token） ──
         new(@"^(?:google/)?gemini-2\.5-pro(?:-[a-z0-9-]+)?$",
@@ -190,6 +191,7 @@ internal static class VendorReferenceRates
                     { "hostRegex", r.HostRegex },
                     { "input", r.Input },
                     { "cached", r.Cached },
+                    { "write", r.CacheWrite.HasValue ? new BsonDecimal128(r.CacheWrite.Value) : BsonNull.Value },
                     { "output", r.Output },
                     { "t32In", r.Tier32kIn.HasValue ? new BsonDecimal128(r.Tier32kIn.Value) : BsonNull.Value },
                     { "t32Cached", r.Tier32kCached.HasValue ? new BsonDecimal128(r.Tier32kCached.Value) : BsonNull.Value },

@@ -267,6 +267,20 @@ public sealed class GatewaySpendTests
         Assert.Contains("doubao-asr-stream", json);
         Assert.Contains("audio_duration_ms", json);
         Assert.Contains("input_chars", json);
+        Assert.Contains("usage_ambiguous", json);
         Assert.Contains("stale_currency", json);
+        // 复审回归护栏：CNY 部分快照必须核对单价完整性、VendorReference 保留 ServiceTier 校验与缓存写入归属校验、Claude 使用 1.25x 缓存写入费率
+        Assert.Contains("OutputPricePerMillion", json);
+        Assert.Contains("CacheWritePricePerMillion", json);
+        Assert.Contains("writeFlagMissing", json);
+        Assert.Contains("writeRate", json);
+        Assert.Contains("18.75", json);
+        Assert.Contains("3.75", json);
+        // OpenAI TTS 无 token 时才走 OpenAiSpeechPrice，不拦截携带 token 用量的 MP3/其他模型
+        var speechBranchIdx = json.IndexOf("OpenAI PCM", StringComparison.Ordinal);
+        Assert.True(speechBranchIdx > 0);
+        // VendorReferencePrice 必须检查 $ServiceTier（至少出现 2 次：ReferencePrice + VendorReferencePrice）
+        var tierCount = System.Text.RegularExpressions.Regex.Matches(json, @"\$ServiceTier").Count;
+        Assert.True(tierCount >= 2, $"Expected >=2 $ServiceTier checks, found {tierCount}");
     }
 }

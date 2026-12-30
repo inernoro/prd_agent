@@ -374,7 +374,16 @@ public class DoubaoTtsTransformerTests
         var audit = JsonNode.Parse(response.AuditSummary)!;
         if (expectUsage) Assert.Equal(words, audit["usage"]!["text_words"]!.GetValue<int>());
         else Assert.Null(audit["usage"]);
-        Assert.Equal(Request["input"]!.GetValue<string>().Length, audit["input_chars"]!.GetValue<int>());
+        var isAmbiguous = repeated || (location != "none" && words < 0);
+        if (isAmbiguous)
+        {
+            Assert.True(audit["usage_ambiguous"]!.GetValue<bool>());
+            Assert.Null(audit["input_chars"]);
+        }
+        else
+        {
+            Assert.Equal(Request["input"]!.GetValue<string>().Length, audit["input_chars"]!.GetValue<int>());
+        }
         Assert.DoesNotContain("not-for-logs", response.AuditSummary);
     }
 
