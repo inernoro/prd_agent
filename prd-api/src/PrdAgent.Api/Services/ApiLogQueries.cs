@@ -13,38 +13,55 @@ internal static class ApiLogQueries
     // 按数据库对象隔离，同一进程内并发刷新共享一次读取。只缓存筛选值，不缓存用户名或正文。
     private static readonly ConditionalWeakTable<IMongoDatabase, TeamActivityQueryCache<BsonDocument>> Metadata = new();
 
+    // 页面会同时请求筛选项和首屏。错开同一实例、同一库的全历史聚合，等待计入调用方时限。
+    // 缓存命中、进行中轮询和当页预览不排队。
+    private static readonly ConditionalWeakTable<IMongoDatabase, SemaphoreSlim> Scans = new();
+
+    private static async Task<T> ScanAsync<T>(IMongoDatabase database, CancellationToken ct, Func<Task<T>> read)
+    {
+        var gate = Scans.GetValue(database, _ => new SemaphoreSlim(1, 1));
+        await gate.WaitAsync(ct);
+        try { return await read(); }
+        finally { gate.Release(); }
+    }
+
     internal static Task<BsonDocument> MetadataAsync(IMongoCollection<ApiRequestLog> logs, CancellationToken ct)
     {
         var cache = Metadata.GetValue(logs.Database, _ => new(TimeSpan.FromMinutes(5)));
         return cache.GetAsync("api", async () =>
         {
-            // 全历史按筛选值组合去重，分批读取。用户只收集 200 个，继续保留后续批次的低频应用。
-            string[] fields = ["ClientType", "UserId", "AppName", "Direction", "Status"];
-            var key = new BsonDocument();
-            foreach (var field in fields) key[field] = "$" + field;
-            BsonDocument[] stages = [new("$group", new BsonDocument("_id", key))];
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-            var options = new AggregateOptions { MaxTime = TimeLimit, AllowDiskUse = false };
-            using var cursor = await logs.AggregateAsync<BsonDocument>(stages, options, deadline.Token);
-            var values = fields.ToDictionary(k => k, _ => new HashSet<string>(StringComparer.OrdinalIgnoreCase));
-            while (await cursor.MoveNextAsync(deadline.Token))
+            return await ScanAsync(logs.Database, deadline.Token, () => ReadMetadataAsync(logs, deadline.Token));
+        }).WaitAsync(ct);
+    }
+
+    private static async Task<BsonDocument> ReadMetadataAsync(IMongoCollection<ApiRequestLog> logs, CancellationToken ct)
+    {
+        // 全历史按筛选值组合去重，分批读取。用户只收集 200 个，继续保留后续批次的低频应用。
+        string[] fields = ["ClientType", "UserId", "AppName", "Direction", "Status"];
+        var key = new BsonDocument();
+        foreach (var field in fields) key[field] = "$" + field;
+        BsonDocument[] stages = [new("$group", new BsonDocument("_id", key))];
+        var options = new AggregateOptions { MaxTime = TimeLimit, AllowDiskUse = false };
+        using var cursor = await logs.AggregateAsync<BsonDocument>(stages, options, ct);
+        var values = fields.ToDictionary(k => k, _ => new HashSet<string>(StringComparer.OrdinalIgnoreCase));
+        while (await cursor.MoveNextAsync(ct))
+        {
+            foreach (var row in cursor.Current)
             {
-                foreach (var row in cursor.Current)
+                var group = row["_id"].AsBsonDocument;
+                foreach (var field in fields)
                 {
-                    var group = row["_id"].AsBsonDocument;
-                    foreach (var field in fields)
-                    {
-                        if (field == "UserId" && values[field].Count >= 200) continue;
-                        if (group.TryGetValue(field, out var value) && value.IsString && !string.IsNullOrWhiteSpace(value.AsString))
-                            values[field].Add(value.AsString.Trim());
-                    }
+                    if (field == "UserId" && values[field].Count >= 200) continue;
+                    if (group.TryGetValue(field, out var value) && value.IsString && !string.IsNullOrWhiteSpace(value.AsString))
+                        values[field].Add(value.AsString.Trim());
                 }
             }
-            var result = new BsonDocument();
-            foreach (var (field, set) in values)
-                if (set.Count > 0) result[field] = new BsonArray(set);
-            return result;
-        }).WaitAsync(ct);
+        }
+        var result = new BsonDocument();
+        foreach (var (field, set) in values)
+            if (set.Count > 0) result[field] = new BsonArray(set);
+        return result;
     }
 
     // 在 MongoDB 端按 Unicode 码点截取，多取一个用于判断省略号。历史大正文不传给 API。
@@ -115,8 +132,9 @@ internal static class ApiLogQueries
         if (offset + size <= MaxRankedIds)
         {
             // 常用历史页一次遍历完成精确计数和排序，只保留有界的原生 _id（兼容历史 ObjectId）。
-            var ranked = await logs.Aggregate(new AggregateOptions { MaxTime = TimeLimit, AllowDiskUse = false })
-                .Match(filter).AppendStage<BsonDocument>(RankIds((int)offset + size)).FirstOrDefaultAsync(ct);
+            var ranked = await ScanAsync(logs.Database, ct, () =>
+                logs.Aggregate(new AggregateOptions { MaxTime = TimeLimit, AllowDiskUse = false })
+                    .Match(filter).AppendStage<BsonDocument>(RankIds((int)offset + size)).FirstOrDefaultAsync(ct));
             if (ranked == null) return ([], 0);
             ids = new BsonArray(ranked["ids"].AsBsonArray.Skip((int)offset));
             count = ranked["total"].ToInt64();

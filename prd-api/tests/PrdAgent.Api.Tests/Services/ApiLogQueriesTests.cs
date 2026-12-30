@@ -80,6 +80,33 @@ public class ApiLogQueriesTests
     }
 
     [Fact]
+    public async Task ColdMetadataAndHistoryAvoidConcurrentScansAndCancelledWaitsDoNotRun()
+    {
+        var logs = new Mock<IMongoCollection<ApiRequestLog>>(MockBehavior.Strict);
+        logs.SetupGet(x => x.Database).Returns(Mock.Of<IMongoDatabase>());
+        logs.SetupGet(x => x.DocumentSerializer).Returns(BsonSerializer.LookupSerializer<ApiRequestLog>());
+        var metadata = new TaskCompletionSource<IAsyncCursor<BsonDocument>>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var scans = 0;
+        logs.Setup(x => x.AggregateAsync(It.IsAny<PipelineDefinition<ApiRequestLog, BsonDocument>>(),
+                It.IsAny<AggregateOptions>(), It.IsAny<CancellationToken>()))
+            .Returns(() => ++scans == 1 ? metadata.Task : Task.FromResult(Cursor<BsonDocument>([])));
+
+        var pending = ApiLogQueries.MetadataAsync(logs.Object, default);
+        Task<(List<ApiRequestLog> Items, long Total)> History(CancellationToken ct) =>
+            ApiLogQueries.PageAsync(logs.Object, Builders<ApiRequestLog>.Filter.Empty, false, 1, 30, ct);
+        using var cancel = new CancellationTokenSource();
+        var abandoned = History(cancel.Token);
+        var firstPage = History(default);
+        Assert.Equal(1, scans);
+        cancel.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => abandoned);
+        metadata.SetResult(Cursor<BsonDocument>([]));
+        await pending;
+        Assert.Empty((await firstPage.WaitAsync(TimeSpan.FromSeconds(3))).Items);
+        Assert.Equal(2, scans);
+    }
+
+    [Fact]
     public async Task RunningPollDoesNotCountAllRowsOrReadUnboundedPayloads()
     {
         var logs = new Mock<IMongoCollection<ApiRequestLog>>(MockBehavior.Strict);
@@ -156,6 +183,7 @@ public class ApiLogQueriesTests
     public async Task HistoryRanksIdsAndReadsOnlyTheRequestedPage()
     {
         var logs = new Mock<IMongoCollection<ApiRequestLog>>(MockBehavior.Strict);
+        logs.SetupGet(x => x.Database).Returns(Mock.Of<IMongoDatabase>());
         logs.SetupGet(x => x.DocumentSerializer).Returns(BsonSerializer.LookupSerializer<ApiRequestLog>());
         var renderer = new RenderArgs<ApiRequestLog>(BsonSerializer.LookupSerializer<ApiRequestLog>(),
             BsonSerializer.SerializerRegistry);
