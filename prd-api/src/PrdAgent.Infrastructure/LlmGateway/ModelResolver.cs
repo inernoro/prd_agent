@@ -603,6 +603,31 @@ public class ModelResolver : IModelResolver
         if (string.IsNullOrWhiteSpace(pinnedPlatformId) && string.IsNullOrWhiteSpace(pinnedModelId))
         {
             var logical = await TryResolveLogicalModelAsync(appCallerCode, modelType, expectedModel, ct, readOnlyMetadata: readOnlyMetadata);
+            if (logical is not null && logical.Success)
+                return logical;
+
+            // 明确鉴权/能力拒绝或别名冲突必须 fail-closed，绝不触发版本回退绕过授权。
+            if (logical is not null && (logical.FailureCode == GatewayRouteFailure.LogicalModelCapabilityMismatch
+                || logical.FailureCode == GatewayRouteFailure.RouteConfigIncompatible))
+                return logical;
+
+            // 当调用方指定了旧版本/已停用/已退场模型时，仅在满足下列两条安全条件之一才触发同用途自动回退：
+            //   1) 该同用途逻辑模型配置了显式同用途继任目标 FallbackTargetPublicId（且原模型本身对调用方合法）；
+            //   2) 调用方通过 X-Gateway-Model-Fallback: auto 显式授权同用途安全回退。
+            // 严格禁止跨 ModelType 替换；未授权且无继任目标的严格指定模型仍保持 fail-closed。
+            if (!string.IsNullOrWhiteSpace(expectedModel))
+            {
+                var versionFallback = await TryResolveVersionFallbackLogicalModelAsync(
+                    appCallerCode,
+                    modelType,
+                    expectedModel,
+                    allowCallerOptIn: _requestContext?.Current?.AllowVersionFallback == true,
+                    ct,
+                    readOnlyMetadata: readOnlyMetadata);
+                if (versionFallback is not null)
+                    return versionFallback;
+            }
+
             if (logical is not null)
                 return logical;
 
@@ -1322,6 +1347,178 @@ public class ModelResolver : IModelResolver
         if (resolution.Success) resolution.AcceptedModelAliases = [.. logical.Aliases];
         return resolution;
     }
+
+    /// <summary>
+    /// 安全同用途版本回退：当调用方请求的模型已停用/下线/无可用线路且满足「显式配置同用途继任目标」
+    /// 或「调用方携带 X-Gateway-Model-Fallback: auto」时，仅在同一 <paramref name="modelType"/> 内回退至
+    /// 合法授权且有可用线路的继任/默认/最高推荐模型，并在结果中显式标注 <c>IsFallback = true</c> 与回退原因。
+    /// </summary>
+    private async Task<ModelResolutionResult?> TryResolveVersionFallbackLogicalModelAsync(
+        string appCallerCode,
+        string modelType,
+        string expectedModel,
+        bool allowCallerOptIn,
+        CancellationToken ct,
+        bool readOnlyMetadata = false)
+    {
+        if (_gatewayDb is null || string.IsNullOrWhiteSpace(expectedModel))
+            return null;
+
+        var key = expectedModel.Trim();
+        var normalized = key.ToLowerInvariant();
+        var logicalModels = _gatewayDb.Context.Database.GetCollection<GatewayLogicalModel>("llmgw_logical_models");
+        var fb = Builders<GatewayLogicalModel>.Filter;
+
+        // 查同租户、同用途的匹配记录（含已停用记录，以便读取管理员配置的继任回退目标）。
+        var matchedRequested = await logicalModels.Find(fb.And(
+                fb.Eq(x => x.TenantId, CurrentTenantId),
+                fb.Eq(x => x.ModelType, modelType),
+                fb.Or(
+                    fb.Eq(x => x.PublicIdNormalized, normalized),
+                    fb.Eq(x => x.PublicId, key),
+                    fb.AnyEq(x => x.Aliases, normalized))))
+            .FirstOrDefaultAsync(ct);
+
+        var configuredTarget = matchedRequested is not null && SupportsAppCallerScenario(matchedRequested, appCallerCode)
+            ? matchedRequested.FallbackTargetPublicId?.Trim()
+            : null;
+        if (string.IsNullOrWhiteSpace(configuredTarget) && !allowCallerOptIn)
+            return null;
+
+        // 优先走显式同用途继任目标（即使调用方未传回退头，只要管理员显式为已停用/失效旧型号绑定了同用途继任，也可平滑接管）。
+        if (!string.IsNullOrWhiteSpace(configuredTarget)
+            && !string.Equals(configuredTarget, key, StringComparison.OrdinalIgnoreCase))
+        {
+            var targetResolution = await TryResolveLogicalModelAsync(
+                appCallerCode, modelType, configuredTarget, ct, readOnlyMetadata: readOnlyMetadata);
+            if (targetResolution is { Success: true })
+            {
+                return MarkVersionFallback(
+                    targetResolution,
+                    key,
+                    $"configured_successor:{key}->{targetResolution.LogicalModelPublicId ?? configuredTarget}");
+            }
+        }
+
+        if (!allowCallerOptIn)
+            return null;
+
+        // 调用方显式开启 X-Gateway-Model-Fallback: auto：先走同用途默认，再走同用途推荐序最高的可用模型。
+        var defaultResolution = await TryResolveDefaultLogicalModelAsync(
+            appCallerCode, modelType, ct, readOnlyMetadata: readOnlyMetadata);
+        if (defaultResolution is { Success: true }
+            && !string.Equals(defaultResolution.LogicalModelPublicId, key, StringComparison.OrdinalIgnoreCase))
+        {
+            return MarkVersionFallback(
+                defaultResolution,
+                key,
+                $"auto_type_default:{key}->{defaultResolution.LogicalModelPublicId ?? defaultResolution.ActualModel}");
+        }
+
+        var candidates = await logicalModels.Find(fb.And(
+                fb.Eq(x => x.TenantId, CurrentTenantId),
+                fb.Eq(x => x.Enabled, true),
+                fb.Eq(x => x.ModelType, modelType),
+                fb.Ne(x => x.Deprecated, true)))
+            .ToListAsync(ct);
+        var ordered = candidates
+            .Where(x => !string.Equals(x.PublicId, key, StringComparison.OrdinalIgnoreCase))
+            .OrderBy(x => x.RecommendedRank is > 0 ? x.RecommendedRank.Value : int.MaxValue)
+            .ThenByDescending(x => x.IsDefaultForType ? 1 : 0)
+            .ThenBy(x => x.DisplayOrder)
+            .ThenBy(x => x.PublicId, StringComparer.Ordinal);
+        foreach (var candidate in ordered)
+        {
+            var candidateResolution = await ResolveFromLogicalModelAsync(
+                candidate, appCallerCode, candidate.PublicId, allowedGroups: null, ct, readOnlyMetadata);
+            if (candidateResolution is { Success: true })
+            {
+                return MarkVersionFallback(
+                    candidateResolution,
+                    key,
+                    $"auto_recommended:{key}->{candidate.PublicId}");
+            }
+        }
+
+        return null;
+    }
+
+    private static ModelResolutionResult MarkVersionFallback(
+        ModelResolutionResult resolved,
+        string requestedModel,
+        string fallbackReason) => new()
+    {
+        UpstreamProxy = resolved.UpstreamProxy,
+        LogicalModelId = resolved.LogicalModelId,
+        LogicalModelPublicId = resolved.LogicalModelPublicId,
+        AcceptedModelAliases = [.. resolved.AcceptedModelAliases],
+        OfferingId = resolved.OfferingId,
+        OfferingTargetKind = resolved.OfferingTargetKind,
+        OfferingRateLimitPerMinute = resolved.OfferingRateLimitPerMinute,
+        OfferingMaxConcurrency = resolved.OfferingMaxConcurrency,
+        OfferingEndpointPath = resolved.OfferingEndpointPath,
+        Success = resolved.Success,
+        ErrorMessage = resolved.ErrorMessage,
+        FailureCode = resolved.FailureCode,
+        FailureStage = resolved.FailureStage,
+        FailureAppCallerCode = resolved.FailureAppCallerCode,
+        FailureLogicalModelPublicId = resolved.FailureLogicalModelPublicId,
+        FailureOfferingId = resolved.FailureOfferingId,
+        FailureModelPoolId = resolved.FailureModelPoolId,
+        ResolutionType = resolved.ResolutionType,
+        ExpectedModel = requestedModel,
+        ActualModel = resolved.ActualModel,
+        ActualPlatformId = resolved.ActualPlatformId,
+        ActualPlatformName = resolved.ActualPlatformName,
+        PlatformType = resolved.PlatformType,
+        Protocol = resolved.Protocol,
+        ResolutionReason = $"{resolved.ResolutionReason ?? "logical-model"};{fallbackReason}",
+        ApiUrl = resolved.ApiUrl,
+        ApiKey = resolved.ApiKey,
+        PocketGroupId = resolved.PocketGroupId,
+        PocketGroupName = resolved.PocketGroupName,
+        PocketSlot = resolved.PocketSlot,
+        PocketKeyFingerprint = resolved.PocketKeyFingerprint,
+        PocketKeyVersion = resolved.PocketKeyVersion,
+        PocketIsRefillTrial = resolved.PocketIsRefillTrial,
+        BackupPockets = resolved.BackupPockets,
+        ModelGroupId = resolved.ModelGroupId,
+        ModelGroupName = resolved.ModelGroupName,
+        ModelGroupCode = resolved.ModelGroupCode,
+        ModelPriority = resolved.ModelPriority,
+        HealthStatus = resolved.HealthStatus,
+        MaxTokens = resolved.MaxTokens,
+        PlatformMaxConcurrency = resolved.PlatformMaxConcurrency,
+        ModelMaxConcurrency = resolved.ModelMaxConcurrency,
+        SupportsFunctionCalling = resolved.SupportsFunctionCalling,
+        SupportsVision = resolved.SupportsVision,
+        SupportsImageGeneration = resolved.SupportsImageGeneration,
+        SupportsThinking = resolved.SupportsThinking,
+        SupportsStructuredOutput = resolved.SupportsStructuredOutput,
+        SupportsLogprobs = resolved.SupportsLogprobs,
+        SupportsParallelToolCalls = resolved.SupportsParallelToolCalls,
+        ParameterCapabilities = resolved.ParameterCapabilities,
+        InputPricePerMillion = resolved.InputPricePerMillion,
+        OutputPricePerMillion = resolved.OutputPricePerMillion,
+        CachedInputPricePerMillion = resolved.CachedInputPricePerMillion,
+        CacheWritePricePerMillion = resolved.CacheWritePricePerMillion,
+        PricePerCall = resolved.PricePerCall,
+        PriceCurrency = resolved.PriceCurrency,
+        PriceSource = resolved.PriceSource,
+        PriceObservedAt = resolved.PriceObservedAt,
+        IsExchange = resolved.IsExchange,
+        ExchangeId = resolved.ExchangeId,
+        ExchangeName = resolved.ExchangeName,
+        ExchangeTransformerType = resolved.ExchangeTransformerType,
+        ExchangeAuthScheme = resolved.ExchangeAuthScheme,
+        ExchangeTransformerConfig = resolved.ExchangeTransformerConfig,
+        IsFallback = true,
+        FallbackReason = fallbackReason,
+        OriginalPoolId = resolved.OriginalPoolId,
+        OriginalPoolName = resolved.OriginalPoolName,
+        OriginalModels = resolved.OriginalModels,
+        RetryCandidates = resolved.RetryCandidates,
+    };
 
     /// <summary>
     /// 请求没点名模型时该用哪个对外模型。**两层**：先问「有没有模型认领了这个调用方」，

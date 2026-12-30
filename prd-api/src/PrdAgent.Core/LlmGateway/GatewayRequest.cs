@@ -320,6 +320,11 @@ public class GatewayRequestContext
     public bool? IsHealthProbe { get; init; }
 
     /// <summary>
+    /// 调用方显式授权在指定模型版本已停用/退场/不可用时，仅在同 ModelType 内自动回退到推荐/默认模型。
+    /// </summary>
+    public bool? AllowVersionFallback { get; set; }
+
+    /// <summary>
     /// 返回一份把 <see cref="GatewayTransport"/> 覆盖为指定值的副本（其余字段原样拷贝）。
     /// <paramref name="source"/> 为 null 时新建一个仅含传输标记的最小上下文。
     /// 用于 http 模式过线前给请求体的 Context 打上 "http" 传输标记（S2 观测）。
@@ -376,6 +381,7 @@ public class GatewayRequestContext
             ParameterPolicy = source?.ParameterPolicy,
             DroppedParameters = source?.DroppedParameters,
             IsHealthProbe = source?.IsHealthProbe,
+            AllowVersionFallback = source?.AllowVersionFallback,
         };
 }
 
@@ -460,6 +466,7 @@ public sealed class GatewayIngressRequest
                 ParameterPolicy = ParameterPolicy,
                 DroppedParameters = DroppedParameters,
                 IsHealthProbe = Context?.IsHealthProbe,
+                AllowVersionFallback = Context?.AllowVersionFallback,
             },
         };
     }

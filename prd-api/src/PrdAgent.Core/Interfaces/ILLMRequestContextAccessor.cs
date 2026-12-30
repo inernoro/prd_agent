@@ -62,7 +62,9 @@ public record LlmRequestContext(
     string? SourceSystem = null,
     string? TaskLeaseRunId = null,
     string? TaskLeaseOwnerHash = null,
-    long? TaskLeaseFence = null);
+    long? TaskLeaseFence = null,
+    /// <summary>调用方显式授权在点名模型已退场/无可用线路时，仅在同 ModelType 内自动回退到推荐/默认模型。</summary>
+    bool AllowVersionFallback = false);
 
 public interface ILLMRequestContextAccessor
 {

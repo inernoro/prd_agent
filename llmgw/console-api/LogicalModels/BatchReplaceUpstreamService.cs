@@ -1,0 +1,479 @@
+using MongoDB.Bson;
+using MongoDB.Driver;
+using PrdAgent.GatewayTransport;
+using PrdAgent.LlmGw.Governance;
+using PrdAgent.LlmGw.Models;
+using PrdAgent.LlmGw.Mongo;
+
+namespace PrdAgent.LlmGw.LogicalModels;
+
+/// <summary>
+/// 公开模型一键批量替换底层对照上游模型的纯规划与执行服务。
+///
+/// 复用 <see cref="OfferingTargetEligibility"/>、<see cref="AsrOfferingContractPolicy"/> 与
+/// <see cref="OfferingIdentityPolicy"/> 的唯一判据，不另写第二套校验。
+/// 默认 <c>DryRun = true</c> 先预览全部受影响模型与旧线路处理计划，确认后再原子落地。
+/// </summary>
+public static class BatchReplaceUpstreamService
+{
+    public const int MaxBatchSize = 100;
+
+    /// <summary>计算目标线路应采用的优先级，保证替换后新目标稳居队首。</summary>
+    public static int ComputeTargetPriority(
+        int? requestedPriority,
+        bool disablePreviousOfferings,
+        IReadOnlyCollection<BsonDocument> existingOfferings,
+        string? matchedOfferingId)
+    {
+        if (requestedPriority.HasValue)
+            return Math.Clamp(requestedPriority.Value, 0, 10000);
+
+        if (disablePreviousOfferings)
+            return 100;
+
+        var otherEnabledPriorities = existingOfferings
+            .Where(x => !x.Contains("SupersededByOfferingId")
+                && x.AsNullableBool("Enabled") == true
+                && !string.Equals(x.GetStringOrEmpty("_id"), matchedOfferingId, StringComparison.Ordinal))
+            .Select(x => x.AsNullableInt("Priority") ?? 100)
+            .ToList();
+
+        if (otherEnabledPriorities.Count == 0)
+            return 100;
+
+        var lowest = otherEnabledPriorities.Min();
+        return Math.Max(0, lowest - 10);
+    }
+
+    /// <summary>检查兑换所别名的声明用途是否与目标逻辑模型用途冲突。</summary>
+    public static string? ValidateExchangeModelTypeCompatibility(
+        string logicalModelType,
+        string targetKind,
+        BsonDocument target,
+        string? upstreamModelId)
+    {
+        if (!string.Equals(targetKind, "exchange", StringComparison.OrdinalIgnoreCase))
+            return null;
+
+        var effectiveAlias = ExchangeAliasPolicy.EffectiveAlias(target, upstreamModelId);
+        if (effectiveAlias.Length == 0 || !target.TryGetValue("Models", out var modelsVal) || !modelsVal.IsBsonArray)
+            return null;
+
+        foreach (var entry in modelsVal.AsBsonArray)
+        {
+            if (!entry.IsBsonDocument) continue;
+            var doc = entry.AsBsonDocument;
+            var aliasId = doc.AsNullableString("ModelId")?.Trim() ?? string.Empty;
+            if (!string.Equals(aliasId, effectiveAlias, StringComparison.OrdinalIgnoreCase)) continue;
+            var declaredType = doc.AsNullableString("ModelType")?.Trim().ToLowerInvariant();
+            if (!string.IsNullOrEmpty(declaredType)
+                && !string.Equals(declaredType, logicalModelType.Trim().ToLowerInvariant(), StringComparison.OrdinalIgnoreCase))
+            {
+                return $"该转接上游别名「{effectiveAlias}」声明用途为 {declaredType}，与当前公开模型用途 {logicalModelType} 不匹配";
+            }
+            break;
+        }
+        return null;
+    }
+
+    public static async Task<(int StatusCode, string? ErrorCode, string? ErrorMessage, BatchReplaceUpstreamResult? Result)> ExecuteAsync(
+        IMongoCollection<BsonDocument> gwLogicalModels,
+        IMongoCollection<BsonDocument> gwModelOfferings,
+        IMongoCollection<BsonDocument> gwModels,
+        IMongoCollection<BsonDocument> gwModelExchanges,
+        IMongoCollection<BsonDocument> gwPlatforms,
+        string tenantId,
+        BatchReplaceUpstreamRequest? body,
+        CancellationToken ct = default)
+    {
+        if (body is null)
+            return (400, "INVALID_INPUT", "缺少批量替换参数", null);
+
+        var requestedIds = (body.LogicalModelIds ?? new())
+            .Select(x => (x ?? string.Empty).Trim())
+            .Where(x => x.Length > 0)
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+        if (requestedIds.Count == 0)
+            return (400, "EMPTY_SELECTION", "请至少勾选一个要替换对照模型的公开模型", null);
+        if (requestedIds.Count > MaxBatchSize)
+            return (400, "TOO_MANY_ITEMS", $"单次批量替换最多支持 {MaxBatchSize} 个公开模型", null);
+
+        var targetKind = (body.TargetKind ?? "model").Trim().ToLowerInvariant();
+        var targetId = (body.TargetId ?? string.Empty).Trim();
+        if (targetKind is not ("model" or "exchange") || targetId.Length == 0)
+            return (400, "INVALID_TARGET", "必须选择有效的目标物理模型或转接上游", null);
+
+        var fb = Builders<BsonDocument>.Filter;
+        var target = targetKind == "model"
+            ? await gwModels.Find(fb.And(fb.Eq("TenantId", tenantId), fb.Eq("_id", targetId))).FirstOrDefaultAsync(ct)
+            : await gwModelExchanges.Find(fb.And(fb.Eq("TenantId", tenantId), fb.Eq("_id", targetId))).FirstOrDefaultAsync(ct);
+
+        BsonDocument? targetPlatform = null;
+        if (targetKind == "model" && !string.IsNullOrWhiteSpace(target?.AsNullableString("PlatformId")))
+        {
+            var platformId = target!.AsNullableString("PlatformId")!;
+            targetPlatform = await gwPlatforms.Find(fb.And(fb.Eq("TenantId", tenantId), fb.Eq("_id", platformId))).FirstOrDefaultAsync(ct);
+        }
+
+        var eligibilityRejection = OfferingTargetEligibility.Evaluate(targetKind, target, targetPlatform, body.UpstreamModelId);
+        if (eligibilityRejection is { } rejection)
+        {
+            return (rejection.Code == "TARGET_NOT_FOUND" ? 404 : 409, rejection.Code, rejection.Message, null);
+        }
+
+        var eligibleTarget = target!;
+        var targetUpstreamModel = OfferingIdentityPolicy.EffectiveUpstreamModelId(targetKind, eligibleTarget, body.UpstreamModelId);
+        var targetProviderName = targetKind == "model"
+            ? (targetPlatform?.AsNullableString("Name") ?? eligibleTarget.AsNullableString("PlatformId") ?? "未知上游")
+            : (eligibleTarget.AsNullableString("Name") ?? targetId);
+        var targetLabel = targetUpstreamModel.Length > 0
+            ? $"{targetProviderName} · {targetUpstreamModel}"
+            : targetProviderName;
+        var normalizedProtocol = string.IsNullOrWhiteSpace(body.Protocol)
+            ? null
+            : body.Protocol.Trim().ToLowerInvariant();
+        var explicitUpstreamValue = string.IsNullOrWhiteSpace(body.UpstreamModelId)
+            ? BsonNull.Value
+            : (BsonValue)body.UpstreamModelId.Trim();
+        var dryRun = body.DryRun ?? true;
+        var disablePrevious = body.DisablePreviousOfferings ?? true;
+
+        var logicalDocs = await gwLogicalModels
+            .Find(fb.And(fb.Eq("TenantId", tenantId), fb.In("_id", requestedIds)))
+            .ToListAsync(ct);
+        var logicalById = logicalDocs.ToDictionary(x => x.GetStringOrEmpty("_id"), StringComparer.Ordinal);
+
+        var allOfferings = logicalDocs.Count == 0
+            ? new List<BsonDocument>()
+            : await gwModelOfferings
+                .Find(fb.And(
+                    fb.Eq("TenantId", tenantId),
+                    fb.In("LogicalModelId", logicalById.Keys),
+                    fb.Not(fb.Exists("SupersededByOfferingId"))))
+                .ToListAsync(ct);
+        var offeringsByLogical = allOfferings
+            .GroupBy(x => x.GetStringOrEmpty("LogicalModelId"), StringComparer.Ordinal)
+            .ToDictionary(g => g.Key, g => g.OrderBy(o => o.AsNullableInt("Priority") ?? 100).ToList(), StringComparer.Ordinal);
+
+        var modelDocs = await gwModels.Find(fb.Eq("TenantId", tenantId)).ToListAsync(ct);
+        var modelById = modelDocs
+            .Where(x => x.GetStringOrEmpty("_id").Length > 0)
+            .ToDictionary(x => x.GetStringOrEmpty("_id"), StringComparer.Ordinal);
+        var exchangeDocs = await gwModelExchanges.Find(fb.Eq("TenantId", tenantId)).ToListAsync(ct);
+        var exchangeById = exchangeDocs
+            .Where(x => x.GetStringOrEmpty("_id").Length > 0)
+            .ToDictionary(x => x.GetStringOrEmpty("_id"), StringComparer.Ordinal);
+
+        var items = new List<BatchReplaceUpstreamItemResult>();
+        var now = DateTime.UtcNow;
+
+        foreach (var logicalId in requestedIds)
+        {
+            if (!logicalById.TryGetValue(logicalId, out var logical))
+            {
+                items.Add(new BatchReplaceUpstreamItemResult
+                {
+                    LogicalModelId = logicalId,
+                    PublicId = logicalId,
+                    Name = logicalId,
+                    Status = "skipped",
+                    Action = "skip",
+                    Reason = "公开模型不存在或不属于当前租户",
+                });
+                continue;
+            }
+
+            var publicId = logical.GetStringOrEmpty("PublicId");
+            var name = logical.GetStringOrEmpty("Name");
+            var modelType = logical.GetStringOrEmpty("ModelType");
+            var existing = offeringsByLogical.TryGetValue(logicalId, out var list) ? list : new List<BsonDocument>();
+
+            // 计算当前对照主上游模型，供预览对比展示。
+            var currentPrimary = existing.FirstOrDefault(x => x.AsNullableBool("Enabled") == true)
+                ?? existing.FirstOrDefault();
+            var oldPrimaryModel = DescribeOfferingModel(currentPrimary, modelById, exchangeById);
+            var catalogTier = GatewayModelCatalogPolicy.ClassifyTier(
+                logical.AsNullableString("CatalogTier"),
+                publicId,
+                logical.AsNullableString("IdentityKind"),
+                logical.AsNullableBool("IsDefaultForType") == true,
+                oldPrimaryModel);
+            var boundCallers = logical.AsStringList("DefaultForAppCallerCodes").Count;
+            var isDefault = logical.AsNullableBool("IsDefaultForType") == true;
+
+            var exchangeCompatError = ValidateExchangeModelTypeCompatibility(modelType, targetKind, eligibleTarget, body.UpstreamModelId);
+            if (exchangeCompatError is not null)
+            {
+                items.Add(new BatchReplaceUpstreamItemResult
+                {
+                    LogicalModelId = logicalId,
+                    PublicId = publicId,
+                    Name = name,
+                    ModelType = modelType,
+                    CatalogTier = catalogTier,
+                    PreviousUpstreamModel = oldPrimaryModel,
+                    TargetUpstreamModel = targetUpstreamModel,
+                    BoundCallerCount = boundCallers,
+                    IsDefaultForType = isDefault,
+                    Status = "skipped",
+                    Action = "skip",
+                    Reason = exchangeCompatError,
+                });
+                continue;
+            }
+
+            var asrError = AsrOfferingContractPolicy.Validate(
+                modelType,
+                targetKind,
+                AsrOfferingContractPolicy.ResolvePhysicalModel(
+                    body.UpstreamModelId,
+                    eligibleTarget.AsNullableString("ModelName"),
+                    eligibleTarget.AsNullableString("ModelId")),
+                endpointPath: null,
+                normalizedProtocol ?? eligibleTarget.AsNullableString("Protocol"),
+                targetPlatform?.AsNullableString("PlatformType"));
+            if (asrError is not null)
+            {
+                items.Add(new BatchReplaceUpstreamItemResult
+                {
+                    LogicalModelId = logicalId,
+                    PublicId = publicId,
+                    Name = name,
+                    ModelType = modelType,
+                    CatalogTier = catalogTier,
+                    PreviousUpstreamModel = oldPrimaryModel,
+                    TargetUpstreamModel = targetUpstreamModel,
+                    BoundCallerCount = boundCallers,
+                    IsDefaultForType = isDefault,
+                    Status = "skipped",
+                    Action = "skip",
+                    Reason = asrError,
+                });
+                continue;
+            }
+
+            // 查找是否已绑定相同上游（复用 OfferingIdentityPolicy 口径）。
+            var matchedExisting = await gwModelOfferings.Find(fb.And(
+                fb.Eq("TenantId", tenantId),
+                fb.Eq("LogicalModelId", logicalId),
+                fb.Eq("TargetKind", targetKind),
+                fb.Eq("TargetId", targetId),
+                OfferingIdentityPolicy.SameUpstreamFilter(targetKind, eligibleTarget, body.UpstreamModelId),
+                fb.Not(fb.Exists("SupersededByOfferingId")))).FirstOrDefaultAsync(ct);
+
+            var matchedId = matchedExisting?.GetStringOrEmpty("_id");
+            var otherEnabled = existing
+                .Where(x => x.AsNullableBool("Enabled") == true
+                    && !string.Equals(x.GetStringOrEmpty("_id"), matchedId, StringComparison.Ordinal))
+                .ToList();
+            var targetPriority = ComputeTargetPriority(body.Priority, disablePrevious, existing, matchedId);
+            var action = matchedExisting is not null ? "promote_existing" : "create_and_promote";
+
+            // 已是唯一启用的主线路且不要求调整，归为 noop（仍视为成功对齐）。
+            var alreadyPrimaryAndClean = matchedExisting is not null
+                && matchedExisting.AsNullableBool("Enabled") == true
+                && (!disablePrevious || otherEnabled.Count == 0)
+                && (otherEnabled.Count == 0 || (matchedExisting.AsNullableInt("Priority") ?? 100) < otherEnabled.Min(x => x.AsNullableInt("Priority") ?? 100));
+
+            if (alreadyPrimaryAndClean)
+            {
+                items.Add(new BatchReplaceUpstreamItemResult
+                {
+                    LogicalModelId = logicalId,
+                    PublicId = publicId,
+                    Name = name,
+                    ModelType = modelType,
+                    CatalogTier = catalogTier,
+                    PreviousUpstreamModel = oldPrimaryModel,
+                    TargetUpstreamModel = targetUpstreamModel,
+                    DisabledOfferingCount = 0,
+                    BoundCallerCount = boundCallers,
+                    IsDefaultForType = isDefault,
+                    Status = dryRun ? "unchanged" : "unchanged",
+                    Action = "noop",
+                    Reason = "当前主线路已是目标模型，无需重复修改",
+                });
+                continue;
+            }
+
+            if (dryRun)
+            {
+                items.Add(new BatchReplaceUpstreamItemResult
+                {
+                    LogicalModelId = logicalId,
+                    PublicId = publicId,
+                    Name = name,
+                    ModelType = modelType,
+                    CatalogTier = catalogTier,
+                    PreviousUpstreamModel = oldPrimaryModel,
+                    TargetUpstreamModel = targetUpstreamModel,
+                    DisabledOfferingCount = disablePrevious ? otherEnabled.Count : 0,
+                    BoundCallerCount = boundCallers,
+                    IsDefaultForType = isDefault,
+                    Status = "planned",
+                    Action = action,
+                    Reason = action == "promote_existing"
+                        ? (disablePrevious && otherEnabled.Count > 0
+                            ? $"启用并置顶既有目标线路（P{targetPriority}），同时停用 {otherEnabled.Count} 条旧线路"
+                            : $"启用并置顶既有目标线路（P{targetPriority}），保留旧线路作备")
+                        : (disablePrevious && otherEnabled.Count > 0
+                            ? $"新增目标线路（P{targetPriority}），同时停用 {otherEnabled.Count} 条旧线路"
+                            : $"新增目标线路（P{targetPriority}），保留旧线路作备"),
+                });
+                continue;
+            }
+
+            try
+            {
+                string activeOfferingId;
+                if (matchedExisting is not null)
+                {
+                    activeOfferingId = matchedId!;
+                    var upd = Builders<BsonDocument>.Update
+                        .Set("Enabled", true)
+                        .Set("Priority", targetPriority)
+                        .Set("HealthStatus", 0)
+                        .Set("ConsecutiveFailures", 0)
+                        .Set("UpdatedAt", now);
+                    if (normalizedProtocol is not null)
+                        upd = upd.Set("Protocol", normalizedProtocol);
+                    await gwModelOfferings.UpdateOneAsync(
+                        fb.And(fb.Eq("TenantId", tenantId), fb.Eq("_id", activeOfferingId)),
+                        upd,
+                        cancellationToken: ct);
+                }
+                else
+                {
+                    activeOfferingId = $"gw-offering-{Guid.NewGuid():N}";
+                    var doc = new BsonDocument
+                    {
+                        { "_id", activeOfferingId },
+                        { "TenantId", tenantId },
+                        { "LogicalModelId", logicalId },
+                        { "TargetKind", targetKind },
+                        { "TargetId", targetId },
+                        { "UpstreamModelId", explicitUpstreamValue },
+                        { "Protocol", normalizedProtocol is null ? BsonNull.Value : (BsonValue)normalizedProtocol },
+                        { "EndpointPath", BsonNull.Value },
+                        { "Priority", targetPriority },
+                        { "Weight", 100 },
+                        { "Enabled", true },
+                        { "HealthStatus", 0 },
+                        { "ConsecutiveFailures", 0 },
+                        { "ConsecutiveSuccesses", 0 },
+                        { "MaxConcurrency", BsonNull.Value },
+                        { "RateLimitPerMinute", BsonNull.Value },
+                        { "Notes", $"一键批量替换自 {oldPrimaryModel ?? "无主线路"}" },
+                        { "CreatedAt", now },
+                        { "UpdatedAt", now },
+                    };
+                    await gwModelOfferings.InsertOneAsync(doc, cancellationToken: ct);
+                }
+
+                var disabledCount = 0;
+                if (disablePrevious && otherEnabled.Count > 0)
+                {
+                    var otherIds = otherEnabled.Select(x => x.GetStringOrEmpty("_id")).ToList();
+                    var disableRes = await gwModelOfferings.UpdateManyAsync(
+                        fb.And(fb.Eq("TenantId", tenantId), fb.In("_id", otherIds)),
+                        Builders<BsonDocument>.Update.Set("Enabled", false).Set("UpdatedAt", now),
+                        cancellationToken: ct);
+                    disabledCount = (int)disableRes.ModifiedCount;
+                }
+                else if (!disablePrevious && otherEnabled.Count > 0)
+                {
+                    // 保留旧线路作备时，把任何优先级 <= targetPriority 的旧线路顺移，确保新线路稳居队首。
+                    var collidingIds = otherEnabled
+                        .Where(x => (x.AsNullableInt("Priority") ?? 100) <= targetPriority)
+                        .Select(x => x.GetStringOrEmpty("_id"))
+                        .ToList();
+                    if (collidingIds.Count > 0)
+                    {
+                        await gwModelOfferings.UpdateManyAsync(
+                            fb.And(fb.Eq("TenantId", tenantId), fb.In("_id", collidingIds)),
+                            Builders<BsonDocument>.Update
+                                .Set("Priority", Math.Min(10000, targetPriority + 10))
+                                .Set("UpdatedAt", now),
+                            cancellationToken: ct);
+                    }
+                }
+
+                items.Add(new BatchReplaceUpstreamItemResult
+                {
+                    LogicalModelId = logicalId,
+                    PublicId = publicId,
+                    Name = name,
+                    ModelType = modelType,
+                    CatalogTier = catalogTier,
+                    PreviousUpstreamModel = oldPrimaryModel,
+                    TargetUpstreamModel = targetUpstreamModel,
+                    OfferingId = activeOfferingId,
+                    DisabledOfferingCount = disabledCount,
+                    BoundCallerCount = boundCallers,
+                    IsDefaultForType = isDefault,
+                    Status = "replaced",
+                    Action = action,
+                    Reason = disablePrevious && disabledCount > 0
+                        ? $"已切换至 {targetUpstreamModel}（P{targetPriority}），并停用 {disabledCount} 条旧线路"
+                        : $"已切换至 {targetUpstreamModel}（P{targetPriority}），旧线路已保留作备",
+                });
+            }
+            catch (MongoWriteException ex) when (ex.WriteError?.Category == ServerErrorCategory.DuplicateKey)
+            {
+                items.Add(new BatchReplaceUpstreamItemResult
+                {
+                    LogicalModelId = logicalId,
+                    PublicId = publicId,
+                    Name = name,
+                    ModelType = modelType,
+                    CatalogTier = catalogTier,
+                    PreviousUpstreamModel = oldPrimaryModel,
+                    TargetUpstreamModel = targetUpstreamModel,
+                    BoundCallerCount = boundCallers,
+                    IsDefaultForType = isDefault,
+                    Status = "failed",
+                    Action = action,
+                    Reason = "并发写入或旧版唯一索引冲突，请刷新后重试",
+                });
+            }
+        }
+
+        var result = new BatchReplaceUpstreamResult
+        {
+            DryRun = dryRun,
+            TargetKind = targetKind,
+            TargetId = targetId,
+            TargetLabel = targetLabel,
+            TargetProviderName = targetProviderName,
+            TargetUpstreamModel = targetUpstreamModel,
+            DisablePreviousOfferings = disablePrevious,
+            PlannedCount = items.Count(x => x.Status == "planned"),
+            ReplacedCount = items.Count(x => x.Status == "replaced"),
+            UnchangedCount = items.Count(x => x.Status == "unchanged"),
+            SkippedCount = items.Count(x => x.Status == "skipped"),
+            FailedCount = items.Count(x => x.Status == "failed"),
+            Items = items,
+        };
+        return (200, null, null, result);
+    }
+
+    private static string? DescribeOfferingModel(
+        BsonDocument? offering,
+        IReadOnlyDictionary<string, BsonDocument> modelById,
+        IReadOnlyDictionary<string, BsonDocument> exchangeById)
+    {
+        if (offering is null) return null;
+        var kind = offering.AsNullableString("TargetKind") ?? "model";
+        var targetId = offering.GetStringOrEmpty("TargetId");
+        var explicitId = offering.AsNullableString("UpstreamModelId");
+        BsonDocument? target = null;
+        if (string.Equals(kind, "exchange", StringComparison.OrdinalIgnoreCase))
+            exchangeById.TryGetValue(targetId, out target);
+        else
+            modelById.TryGetValue(targetId, out target);
+
+        var resolved = OfferingIdentityPolicy.EffectiveUpstreamModelId(kind, target, explicitId);
+        return resolved.Length > 0 ? resolved : target?.AsNullableString("Name") ?? targetId;
+    }
+}

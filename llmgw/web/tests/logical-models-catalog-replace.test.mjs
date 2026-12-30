@@ -1,0 +1,261 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { JSDOM } from 'jsdom';
+import { createServer } from 'vite';
+import React, { act } from 'react';
+
+test('公开模型分层页签、对照展示、人民币用量、调用契约与一键替换（预览→确认）', async () => {
+  const dom = new JSDOM('<div id="root"></div>', { url: 'http://localhost/logical-models' });
+  const names = ['window', 'document', 'HTMLElement', 'HTMLInputElement', 'HTMLSelectElement', 'Event', 'MouseEvent'];
+  const previous = Object.fromEntries(names.map(name => [name, globalThis[name]]));
+  for (const name of names) globalThis[name] = dom.window[name];
+  const previousNavigator = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  Object.defineProperty(globalThis, 'navigator', { configurable: true, value: dom.window.navigator });
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  dom.window.HTMLElement.prototype.scrollTo = () => {};
+  const { createRoot } = await import('react-dom/client');
+  const router = await import('react-router-dom');
+  globalThis.__catalogReplaceRouter = { ...router.default, ...router };
+
+  const fixture = {
+    replaceCalls: [],
+    items: [
+      {
+        id: 'lm-chat',
+        publicId: 'default-chat-curated',
+        name: '通用对话（旗舰梯队）',
+        modelType: 'chat',
+        catalogTier: 'builtin_service',
+        primaryUpstreamModel: 'gpt-5.4-legacy',
+        primaryProviderName: 'OpenAI',
+        versionTag: '5.4',
+        lifecycle: 'recommended',
+        fallbackTargetPublicId: 'gpt-6.3-astra',
+        deprecated: false,
+        identityKind: 'stable',
+        capabilities: ['chat'],
+        allowedAppCallerCodes: [],
+        defaultForAppCallerCodes: ['quick-create::chat'],
+        isDefaultForType: true,
+        routingStrategy: 'priority',
+        enabled: true,
+        displayOrder: 1,
+        requestContract: {
+          modelType: 'chat',
+          preferredEndpoint: 'POST /v1/chat/completions',
+          allowedEndpoints: ['POST /v1/chat/completions', 'POST /v1/responses'],
+          protocol: 'openai-compatible',
+          contentType: 'application/json',
+          responseMode: 'sync_json_or_sse',
+          requiredParameters: ['model', 'messages'],
+          supportedParameters: ['temperature', 'stream'],
+          forbiddenParameters: ['prompt', 'voice', 'pinned_platform_id'],
+          supportsAutoFallback: true,
+          fallbackHeader: 'X-Gateway-Model-Fallback: auto',
+        },
+        offerings: [{
+          id: 'off-1', targetKind: 'model', targetId: 'm-old', targetName: 'gpt-5.4-legacy',
+          providerName: 'OpenAI', upstreamModelId: 'gpt-5.4-legacy', enabled: true, priority: 100, weight: 100,
+          queuePosition: 1, targetUsable: true, healthStatus: 0,
+        }],
+      },
+      {
+        id: 'lm-tts',
+        publicId: 'default-tts',
+        name: '语音合成默认池',
+        modelType: 'tts',
+        catalogTier: 'builtin_service',
+        primaryUpstreamModel: 'doubao-seed-tts-3.0',
+        primaryProviderName: 'Exchange:豆包语音',
+        versionTag: '3.0',
+        lifecycle: 'recommended',
+        deprecated: false,
+        identityKind: 'fixed',
+        capabilities: ['tts'],
+        allowedAppCallerCodes: [],
+        defaultForAppCallerCodes: [],
+        isDefaultForType: true,
+        routingStrategy: 'priority',
+        enabled: true,
+        displayOrder: 2,
+        offerings: [{
+          id: 'off-tts', targetKind: 'exchange', targetId: 'ex-1', targetName: 'Exchange:豆包语音',
+          providerName: 'Exchange:豆包语音', upstreamModelId: 'doubao-seed-tts-3.0', enabled: true, priority: 100, weight: 100,
+          queuePosition: 1, targetUsable: true, healthStatus: 0,
+        }],
+      },
+      {
+        id: 'lm-pinned',
+        publicId: 'gpt-6.3-astra',
+        name: 'GPT-6.3 Astra',
+        modelType: 'chat',
+        catalogTier: 'pinned_model',
+        primaryUpstreamModel: 'gpt-6.3-astra',
+        primaryProviderName: 'OpenAI',
+        versionTag: '6.3',
+        lifecycle: 'active',
+        deprecated: false,
+        identityKind: 'fixed',
+        capabilities: ['chat'],
+        allowedAppCallerCodes: [],
+        defaultForAppCallerCodes: [],
+        isDefaultForType: false,
+        routingStrategy: 'priority',
+        enabled: true,
+        displayOrder: 3,
+        offerings: [{
+          id: 'off-2', targetKind: 'model', targetId: 'm-new', targetName: 'gpt-6.3-astra',
+          providerName: 'OpenAI', upstreamModelId: 'gpt-6.3-astra', enabled: true, priority: 100, weight: 100,
+          queuePosition: 1, targetUsable: true, healthStatus: 0,
+        }],
+      },
+    ],
+    usage: [
+      { publicId: 'default-chat-curated', days: ['2026-12-29', '2026-12-30'], dailyCalls: [20, 30], totalCalls: 50, totalTokens: 10000, totalCostUsd: 2.98, totalCostCny: 0, unpricedCalls: 0 },
+      { publicId: 'default-tts', days: ['2026-12-29', '2026-12-30'], dailyCalls: [100, 307], totalCalls: 407, totalTokens: 0, totalCostUsd: 0, totalCostCny: 1.45, unpricedCalls: 0 },
+      { publicId: 'gpt-6.3-astra', days: ['2026-12-29', '2026-12-30'], dailyCalls: [5, 10], totalCalls: 15, totalTokens: 4000, totalCostUsd: 1.2, totalCostCny: 0.5, unpricedCalls: 0 },
+    ],
+    models: [
+      { id: 'm-new', name: 'GPT-6.3 Astra', modelName: 'gpt-6.3-astra', platformId: 'p-openai', authority: 'llm_gateway', enabled: true, inputPricePerMillion: 8, outputPricePerMillion: 40, priceCurrency: 'USD' },
+    ],
+    platforms: [{ id: 'p-openai', name: 'OpenAI', authority: 'llm_gateway', enabled: true }],
+  };
+  globalThis.__catalogReplaceFixture = fixture;
+
+  const api = await readFile(new URL('../src/lib/api.ts', import.meta.url), 'utf8');
+  const apiNames = [...api.matchAll(/^export (?:async )?function (\w+)/gm)].map(match => match[1]);
+  const cacheDir = await mkdtemp(join(tmpdir(), 'llmgw-catalog-replace-'));
+  const server = await createServer({
+    cacheDir,
+    root: fileURLToPath(new URL('../', import.meta.url)),
+    server: { middlewareMode: true },
+    appType: 'custom',
+    logLevel: 'silent',
+    optimizeDeps: { noDiscovery: true, include: [] },
+    ssr: { noExternal: ['react-router-dom'] },
+    plugins: [{
+      name: 'catalog-replace-fixture',
+      enforce: 'pre',
+      resolveId(id) { if (id === 'react-router-dom') return '\0catalog-replace-router'; },
+      load(id) {
+        if (id === '\0catalog-replace-router') return Object.keys(globalThis.__catalogReplaceRouter).filter(name => name !== 'default').map(name => `export const ${name}=globalThis.__catalogReplaceRouter.${name};`).join('\n');
+        if (id.endsWith('/src/lib/auth.tsx')) return 'export function useAuth(){return {tenant:{role:"admin"}}}';
+        if (id.endsWith('/src/components/ConfirmDialog.tsx')) return 'export function useDialogs(){return {promptText:async()=>null,confirm:async()=>false}}';
+        if (id.endsWith('/src/lib/api.ts')) return apiNames.map(name => {
+          if (name === 'getLogicalModels') return 'export async function getLogicalModels(){return {success:true,data:{items:structuredClone(globalThis.__catalogReplaceFixture.items),total:3}}}';
+          if (name === 'getLogicalModelUsage') return 'export async function getLogicalModelUsage(){return {success:true,data:{days:30,from:"2026-12-01",to:"2026-12-30",items:globalThis.__catalogReplaceFixture.usage}}}';
+          if (name === 'getModels') return 'export async function getModels(){return {success:true,data:{items:globalThis.__catalogReplaceFixture.models}}}';
+          if (name === 'getPlatforms') return 'export async function getPlatforms(){return {success:true,data:{items:globalThis.__catalogReplaceFixture.platforms}}}';
+          if (name === 'getExchangeMeta') return 'export async function getExchangeMeta(){return {success:true,data:{modelTypes:[{value:"chat",label:"对话"},{value:"tts",label:"语音"}]}}}';
+          if (name === 'batchReplaceLogicalModelUpstream') {
+            return `export async function batchReplaceLogicalModelUpstream(req){
+              const f=globalThis.__catalogReplaceFixture;
+              f.replaceCalls.push(req);
+              if(!req.dryRun){
+                f.items=f.items.map(x=>req.logicalModelIds.includes(x.id)?{...x,primaryUpstreamModel:"gpt-6.3-astra"}:x);
+              }
+              return {success:true,data:{
+                dryRun:req.dryRun!==false,targetKind:req.targetKind,targetId:req.targetId,
+                targetName:"GPT-6.3 Astra",targetUpstreamModel:"gpt-6.3-astra",targetProviderName:"OpenAI",
+                disablePreviousOfferings:req.disablePreviousOfferings!==false,
+                requestedCount:req.logicalModelIds.length,replacedCount:req.logicalModelIds.length,skippedCount:0,
+                items:req.logicalModelIds.map(id=>{
+                  const row=f.items.find(i=>i.id===id);
+                  return {logicalModelId:id,publicId:row.publicId,name:row.name,modelType:row.modelType,
+                    status:req.dryRun===false?"replaced":"would_replace",
+                    previousPrimaryUpstream:row.primaryUpstreamModel,nextPrimaryUpstream:"gpt-6.3-astra",
+                    previousOfferingCount:1,disabledOfferingCount:1,targetOfferingId:"off-new",boundCallers:row.defaultForAppCallerCodes};
+                })
+              }};
+            }`;
+          }
+          return `export async function ${name}(){return {success:true,data:{items:[]}}}`;
+        }).join('\n');
+      },
+    }],
+  });
+
+  let root;
+  const clickButton = async (label) => {
+    const target = [...document.querySelectorAll('button')].find(btn => btn.textContent.trim() === label);
+    assert.ok(target, `缺少按钮：${label}`);
+    await act(async () => target.click());
+  };
+
+  try {
+    const { LogicalModelsPage } = await server.ssrLoadModule('/src/pages/LogicalModelsPage.tsx');
+    root = createRoot(document.getElementById('root'));
+    await act(async () => {
+      root.render(React.createElement(
+        globalThis.__catalogReplaceRouter.MemoryRouter,
+        { initialEntries: ['/logical-models'] },
+        React.createElement(LogicalModelsPage),
+      ));
+    });
+
+    const bodyText = () => document.body.textContent || '';
+    // 1. 显式展示内置服务对照关系与人民币用量（不再误报费用未知）
+    assert.match(bodyText(), /对照 gpt-5\.4-legacy/);
+    assert.match(bodyText(), /¥1\.45/);
+    assert.match(bodyText(), /\$1\.20 \+ ¥0\.50/);
+    assert.doesNotMatch(bodyText(), /费用未知/);
+
+    // 2. 分层页签切换：系统内置标准服务 vs 对外原始型号
+    await clickButton('系统内置标准服务 2');
+    assert.equal(document.querySelectorAll('.lg-logical-model-grid:not(.lg-logical-model-heading)').length, 2);
+    await clickButton('对外原始型号 1');
+    assert.equal(document.querySelectorAll('.lg-logical-model-grid:not(.lg-logical-model-heading)').length, 1);
+    assert.match(bodyText(), /GPT-6\.3 Astra/);
+    await clickButton('全部 3');
+
+    // 3. 调用契约详情页签
+    await clickButton('查看');
+    await clickButton('调用契约');
+    const contractPanel = document.querySelector('[data-testid="model-contract-panel"]');
+    assert.ok(contractPanel, '应展示调用契约面板');
+    assert.match(contractPanel.textContent, /POST \/v1\/chat\/completions/);
+    assert.match(contractPanel.textContent, /pinned_platform_id/);
+    assert.match(contractPanel.textContent, /\/v1\/models\/recommendations\?modelType=chat/);
+    assert.match(contractPanel.textContent, /X-Gateway-Model-Fallback: auto/);
+    await act(async () => document.querySelector('[aria-label="关闭详情"]').click());
+
+    // 4. 一键替换内联面板：先 dryRun=true 预览，再 dryRun=false 确认
+    await clickButton('一键替换');
+    assert.ok(document.querySelector('[data-testid="batch-replace-upstream-panel"]'));
+    await clickButton('内置对话/代码/视觉/意图（1）');
+    const targetSelect = document.querySelector('select[aria-label="新对照上游模型"]');
+    assert.ok(targetSelect);
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(dom.window.HTMLSelectElement.prototype, 'value').set.call(targetSelect, 'm-new');
+      targetSelect.dispatchEvent(new dom.window.Event('change', { bubbles: true }));
+    });
+    await clickButton('预览替换影响');
+    assert.equal(fixture.replaceCalls.length, 1);
+    assert.equal(fixture.replaceCalls[0].dryRun, true);
+    assert.deepEqual(fixture.replaceCalls[0].logicalModelIds, ['lm-chat']);
+    assert.ok(document.querySelector('[data-testid="batch-replace-preview"]'));
+    assert.match(document.querySelector('[data-testid="batch-replace-preview"]').textContent, /gpt-5\.4-legacy/);
+    assert.match(document.querySelector('[data-testid="batch-replace-preview"]').textContent, /gpt-6\.3-astra/);
+
+    await clickButton('确认一键替换（1）');
+    assert.equal(fixture.replaceCalls.length, 2);
+    assert.equal(fixture.replaceCalls[1].dryRun, false);
+    assert.match(bodyText(), /对照 gpt-6\.3-astra/);
+
+    // 5. CSS 等高锁断言：桌面端 68px 等高不起伏，窄屏恢复 auto 不裁切
+    const css = await readFile(new URL('../src/pages/LogicalModelsPage.css', import.meta.url), 'utf8');
+    assert.match(css, /@container \(min-width: 1001px\)[\s\S]*height:\s*68px;[\s\S]*min-height:\s*68px;[\s\S]*max-height:\s*68px;/);
+    assert.match(css, /@container \(max-width: 1000px\)[\s\S]*height:\s*auto;[\s\S]*max-height:\s*none;/);
+  } finally {
+    if (root) await act(async () => root.unmount());
+    await server.close();
+    await rm(cacheDir, { recursive: true, force: true });
+    dom.window.close();
+    for (const name of names) globalThis[name] = previous[name];
+    if (previousNavigator) Object.defineProperty(globalThis, 'navigator', previousNavigator);
+  }
+});

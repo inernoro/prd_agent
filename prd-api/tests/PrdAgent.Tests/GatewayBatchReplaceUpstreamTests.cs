@@ -1,0 +1,132 @@
+using MongoDB.Bson;
+using PrdAgent.GatewayTransport;
+using PrdAgent.LlmGw.LogicalModels;
+using Xunit;
+
+namespace PrdAgent.Tests;
+
+/// <summary>
+/// 公开模型目录分级、强类型请求契约与一键批量替换策略单测。
+/// </summary>
+public class GatewayBatchReplaceUpstreamTests
+{
+    [Theory]
+    [InlineData(null, "default-chat-curated", "pinned", true, "gpt-6.3-astra", GatewayModelCatalogPolicy.BuiltinService)]
+    [InlineData(null, "default-code", "pinned", false, "gpt-6.3-astra", GatewayModelCatalogPolicy.BuiltinService)]
+    [InlineData(null, "document-store-transcribe-summary", "pinned", false, "gpt-6.3-astra", GatewayModelCatalogPolicy.BuiltinService)]
+    [InlineData(null, "image-quality", "stable", false, "gpt-image-2.6-flare", GatewayModelCatalogPolicy.BuiltinService)]
+    [InlineData(null, "quickstart-chat", null, false, "gpt-6.3-astra", GatewayModelCatalogPolicy.BuiltinService)]
+    [InlineData(null, "my-custom-alias", "pinned", false, "gpt-6.3-astra", GatewayModelCatalogPolicy.BuiltinService)]
+    [InlineData(null, "gpt-6.3-astra", "pinned", false, "gpt-6.3-astra", GatewayModelCatalogPolicy.PinnedModel)]
+    [InlineData(null, "gpt-6.3-astra", "pinned", false, "openai/gpt-6.3-astra", GatewayModelCatalogPolicy.PinnedModel)]
+    [InlineData(null, "doubao-seed-tts-3.0", "pinned", false, "doubao-seed-tts-3.0", GatewayModelCatalogPolicy.PinnedModel)]
+    [InlineData("pinned_model", "default-chat-curated", "stable", true, "gpt-6.3-astra", GatewayModelCatalogPolicy.PinnedModel)]
+    [InlineData("builtin_service", "gpt-6.3-astra", "pinned", false, "gpt-6.3-astra", GatewayModelCatalogPolicy.BuiltinService)]
+    public void ClassifyTier_SeparatesBuiltinServicesAndPinnedModels(
+        string? explicitTier,
+        string publicId,
+        string? identityKind,
+        bool isDefaultForType,
+        string? primaryUpstream,
+        string expected)
+    {
+        var actual = GatewayModelCatalogPolicy.ClassifyTier(
+            explicitTier, publicId, identityKind, isDefaultForType, primaryUpstream);
+        Assert.Equal(expected, actual);
+    }
+
+    [Fact]
+    public void BuildRequestContract_EnforcesRealServingRoutesAndForbiddenParams()
+    {
+        var chat = GatewayModelCatalogPolicy.BuildRequestContract("chat");
+        Assert.Equal("POST /v1/chat/completions", chat.PreferredEndpoint);
+        Assert.Contains("messages", chat.RequiredParameters);
+        Assert.Contains("prompt", chat.ForbiddenParameters);
+        Assert.Contains("pinned_platform_id", chat.ForbiddenParameters);
+        Assert.True(chat.SupportsAutoFallback);
+
+        var claude = GatewayModelCatalogPolicy.BuildRequestContract("chat", primaryProtocol: "anthropic");
+        Assert.Equal("POST /v1/messages", claude.PreferredEndpoint);
+        Assert.Equal("claude-compatible", claude.Protocol);
+
+        var generation = GatewayModelCatalogPolicy.BuildRequestContract("generation");
+        Assert.Equal("POST /v1/images/generations", generation.PreferredEndpoint);
+        Assert.Contains("prompt", generation.RequiredParameters);
+        Assert.Contains("messages", generation.ForbiddenParameters);
+
+        var layering = GatewayModelCatalogPolicy.BuildRequestContract("generation", capabilities: ["image_layering"]);
+        Assert.Equal("POST /gw/v1/raw", layering.PreferredEndpoint);
+        Assert.False(layering.SupportsAutoFallback);
+
+        var tts = GatewayModelCatalogPolicy.BuildRequestContract("tts");
+        Assert.Equal("POST /gw/v1/raw", tts.PreferredEndpoint);
+        Assert.DoesNotContain(tts.AllowedEndpoints, x => x.Contains("/v1/audio/speech", StringComparison.OrdinalIgnoreCase));
+
+        var asrStream = GatewayModelCatalogPolicy.BuildRequestContract("asr", primaryExchangeTransformerType: "doubao-asr-stream");
+        Assert.Equal("GET /gw/v1/asr/live", asrStream.PreferredEndpoint);
+        Assert.Equal("gw-websocket", asrStream.Protocol);
+
+        var video = GatewayModelCatalogPolicy.BuildRequestContract("video-gen");
+        Assert.Equal("POST /gw/v1/raw", video.PreferredEndpoint);
+        Assert.Equal("async_task", video.ResponseMode);
+    }
+
+    [Fact]
+    public void ExtractVersionTagAndLifecycle_ReturnsStableMetadata()
+    {
+        Assert.Equal("6.3", GatewayModelCatalogPolicy.ExtractVersionTag("gpt-6.3-astra", "default-chat-curated", GatewayModelCatalogPolicy.BuiltinService));
+        Assert.Equal("rolling", GatewayModelCatalogPolicy.ExtractVersionTag(null, "default-chat-curated", GatewayModelCatalogPolicy.BuiltinService));
+        Assert.Equal("latest", GatewayModelCatalogPolicy.ExtractVersionTag("claude-opus", "claude-opus", GatewayModelCatalogPolicy.PinnedModel));
+        Assert.Equal("2026-03-20", GatewayModelCatalogPolicy.ExtractVersionTag("doubao-seed-2026-03-20", "doubao-seed", GatewayModelCatalogPolicy.PinnedModel));
+
+        Assert.Equal("unavailable", GatewayModelCatalogPolicy.ComputeLifecycle(false, true, false, true));
+        Assert.Equal("unavailable", GatewayModelCatalogPolicy.ComputeLifecycle(true, false, false, true));
+        Assert.Equal("deprecated", GatewayModelCatalogPolicy.ComputeLifecycle(true, true, true, true));
+        Assert.Equal("recommended", GatewayModelCatalogPolicy.ComputeLifecycle(true, true, false, true));
+        Assert.Equal("active", GatewayModelCatalogPolicy.ComputeLifecycle(true, true, false, false));
+
+        Assert.True(GatewayModelCatalogPolicy.IsAutoFallbackRequested("auto"));
+        Assert.True(GatewayModelCatalogPolicy.IsAutoFallbackRequested("AUTO"));
+        Assert.True(GatewayModelCatalogPolicy.IsAutoFallbackRequested("true"));
+        Assert.False(GatewayModelCatalogPolicy.IsAutoFallbackRequested("strict"));
+        Assert.False(GatewayModelCatalogPolicy.IsAutoFallbackRequested(null));
+    }
+
+    [Fact]
+    public void ComputeTargetPriority_PromotesNewTargetAheadOfExistingLines()
+    {
+        var existing = new List<BsonDocument>
+        {
+            new() { ["_id"] = "off-1", ["Enabled"] = true, ["Priority"] = 100 },
+            new() { ["_id"] = "off-2", ["Enabled"] = true, ["Priority"] = 50 },
+            new() { ["_id"] = "off-3", ["Enabled"] = false, ["Priority"] = 5 },
+        };
+
+        // 停用旧线路时直接用默认主线优先级 100
+        Assert.Equal(100, BatchReplaceUpstreamService.ComputeTargetPriority(null, true, existing, null));
+        // 保留旧线路作备时必须排在所有已启用旧线路之前（50 - 10 = 40，忽略已停用的 5）
+        Assert.Equal(40, BatchReplaceUpstreamService.ComputeTargetPriority(null, false, existing, null));
+        // 显式指定优先级时做边界收敛
+        Assert.Equal(0, BatchReplaceUpstreamService.ComputeTargetPriority(-20, false, existing, null));
+        Assert.Equal(25, BatchReplaceUpstreamService.ComputeTargetPriority(25, true, existing, null));
+    }
+
+    [Fact]
+    public void ValidateExchangeModelTypeCompatibility_RejectsMismatchedAliasType()
+    {
+        var exchange = new BsonDocument
+        {
+            ["ModelAlias"] = "doubao-seed-tts-3.0",
+            ["Models"] = new BsonArray
+            {
+                new BsonDocument { ["ModelId"] = "doubao-seed-tts-3.0", ["ModelType"] = "tts" },
+                new BsonDocument { ["ModelId"] = "doubao-seed-asr-2.0", ["ModelType"] = "asr" },
+            },
+        };
+
+        Assert.Null(BatchReplaceUpstreamService.ValidateExchangeModelTypeCompatibility("tts", "exchange", exchange, "doubao-seed-tts-3.0"));
+        var mismatch = BatchReplaceUpstreamService.ValidateExchangeModelTypeCompatibility("chat", "exchange", exchange, "doubao-seed-tts-3.0");
+        Assert.NotNull(mismatch);
+        Assert.Contains("tts", mismatch);
+    }
+}

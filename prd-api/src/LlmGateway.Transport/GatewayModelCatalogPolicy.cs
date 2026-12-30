@@ -1,0 +1,305 @@
+using System.Text.RegularExpressions;
+
+namespace PrdAgent.GatewayTransport;
+
+/// <summary>
+/// 公开模型目录分级、请求契约与版本回退的唯一策略源（console-api 与 serving 共用，杜绝双口径漂移）。
+///
+/// 两类公开模型定位：
+/// - <see cref="BuiltinService"/>：系统内置标准服务（如 default-chat-curated / default-code / image-quality），
+///   对外提供稳定服务标识，由网关管理员按需一键替换底层对照上游型号，调用方无感升级。
+/// - <see cref="PinnedModel"/>：对外原始型号（尽量保留上游原名，如 gpt-6.3-astra / gpt-image-2.6-flare / doubao-seed-tts-3.0），
+///   供视觉创作、文学创作等显性指定模型的业务调用。
+/// </summary>
+public static class GatewayModelCatalogPolicy
+{
+    public const string BuiltinService = "builtin_service";
+    public const string PinnedModel = "pinned_model";
+
+    public const string RecommendationsPath = "/v1/models/recommendations";
+    public const string GwRecommendationsPath = "/gw/v1/models/recommendations";
+    public const string RecommendationsApiVersion = "2026-12-30";
+
+    public const string FallbackHeaderName = "X-Gateway-Model-Fallback";
+    public const string FallbackHeaderAutoValue = "auto";
+    public const string RequestedModelHeader = "X-Gateway-Requested-Model";
+    public const string ActualModelHeader = "X-Gateway-Actual-Model";
+    public const string FallbackAppliedHeader = "X-Gateway-Fallback";
+    public const string FallbackReasonHeader = "X-Gateway-Fallback-Reason";
+
+    private static readonly string[] BuiltinPrefixes =
+    [
+        "default-",
+        "document-store-",
+        "quickstart-",
+        "web-hosting-",
+        "tapd-",
+        "gw-",
+    ];
+
+    private static readonly HashSet<string> BuiltinExactIds = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "image-quality",
+        "image-sunlight",
+        "image-layering",
+    };
+
+    private static readonly Regex VersionRegex = new(
+        @"(?<ver>(?:20[2-9][0-9]-[01][0-9]-[0-3][0-9]|20[2-9][0-9][01][0-9][0-3][0-9]|v?\d+(?:[.-]\d+){1,2}))",
+        RegexOptions.Compiled | RegexOptions.IgnoreCase);
+
+    /// <summary>规范化显式分级字段；空或非法值返回 null。</summary>
+    public static string? NormalizeTier(string? value)
+    {
+        var normalized = value?.Trim().ToLowerInvariant();
+        return normalized switch
+        {
+            BuiltinService => BuiltinService,
+            PinnedModel => PinnedModel,
+            _ => null,
+        };
+    }
+
+    /// <summary>
+    /// 去掉可选供应商前缀（如 <c>openai/gpt-6.3-astra</c> → <c>gpt-6.3-astra</c>），
+    /// 以便准确判断公开标识是否直接沿用原始上游型号名。
+    /// </summary>
+    public static string StripVendorPrefix(string? modelId)
+    {
+        var trimmed = (modelId ?? string.Empty).Trim();
+        var slash = trimmed.IndexOf('/');
+        return slash >= 0 && slash < trimmed.Length - 1
+            ? trimmed[(slash + 1)..].Trim()
+            : trimmed;
+    }
+
+    /// <summary>
+    /// 判定逻辑模型属于「系统内置标准服务」还是「对外原始型号」。
+    /// 优先级：管理员显式设置 &gt; 用途默认/stable 身份/内置前缀 &gt; 公开名与主上游原名不一致（别名） &gt; 原始型号。
+    /// </summary>
+    public static string ClassifyTier(
+        string? explicitTier,
+        string? publicId,
+        string? identityKind,
+        bool isDefaultForType,
+        string? primaryUpstreamModelId)
+    {
+        if (NormalizeTier(explicitTier) is { } configured)
+            return configured;
+
+        if (isDefaultForType)
+            return BuiltinService;
+
+        if (string.Equals(identityKind?.Trim(), "stable", StringComparison.OrdinalIgnoreCase))
+            return BuiltinService;
+
+        var id = (publicId ?? string.Empty).Trim();
+        if (id.Length > 0)
+        {
+            if (BuiltinExactIds.Contains(id))
+                return BuiltinService;
+            if (BuiltinPrefixes.Any(prefix => id.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)))
+                return BuiltinService;
+        }
+
+        var upstream = (primaryUpstreamModelId ?? string.Empty).Trim();
+        if (id.Length > 0 && upstream.Length > 0)
+        {
+            var idCore = StripVendorPrefix(id);
+            var upstreamCore = StripVendorPrefix(upstream);
+            if (!string.Equals(idCore, upstreamCore, StringComparison.OrdinalIgnoreCase))
+                return BuiltinService;
+        }
+
+        return PinnedModel;
+    }
+
+    /// <summary>提取可读版本标签（如 6.3 / 2.6 / 3.0 / 2025-03-20）；内置服务或无版本串时返回 rolling/latest。</summary>
+    public static string ExtractVersionTag(string? upstreamModelId, string? publicId, string classification)
+    {
+        var candidate = !string.IsNullOrWhiteSpace(upstreamModelId) ? upstreamModelId.Trim() : (publicId ?? string.Empty).Trim();
+        if (candidate.Length > 0)
+        {
+            var match = VersionRegex.Match(candidate);
+            if (match.Success)
+                return match.Groups["ver"].Value;
+        }
+        return string.Equals(classification, BuiltinService, StringComparison.Ordinal) ? "rolling" : "latest";
+    }
+
+    /// <summary>计算对外生命周期状态。</summary>
+    public static string ComputeLifecycle(bool enabled, bool hasUsableRoute, bool deprecated, bool isRecommended)
+    {
+        if (!enabled || !hasUsableRoute) return "unavailable";
+        if (deprecated) return "deprecated";
+        return isRecommended ? "recommended" : "active";
+    }
+
+    /// <summary>判断是否显式开启了安全同类型版本回退。</summary>
+    public static bool IsAutoFallbackRequested(string? headerOrFlag)
+        => string.Equals(headerOrFlag?.Trim(), FallbackHeaderAutoValue, StringComparison.OrdinalIgnoreCase)
+           || string.Equals(headerOrFlag?.Trim(), "true", StringComparison.OrdinalIgnoreCase)
+           || string.Equals(headerOrFlag?.Trim(), "1", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// 按真实 serving 端点与模型用途生成严格请求契约，防止外部调用方调错路径或传错参数。
+    /// 所列端点均严格对应 <c>GatewayHttpEndpoints.cs</c> 已挂载路由，不虚构未实现的路径。
+    /// </summary>
+    public static GatewayModelRequestContract BuildRequestContract(
+        string? modelType,
+        IReadOnlyCollection<string>? capabilities = null,
+        string? primaryProtocol = null,
+        string? primaryExchangeTransformerType = null,
+        bool isOperationOnly = false)
+    {
+        var type = (modelType ?? string.Empty).Trim().ToLowerInvariant();
+        var caps = capabilities ?? Array.Empty<string>();
+        var proto = (primaryProtocol ?? string.Empty).Trim().ToLowerInvariant();
+        var transformer = (primaryExchangeTransformerType ?? string.Empty).Trim().ToLowerInvariant();
+
+        if (isOperationOnly || caps.Any(c => string.Equals(c, "image_layering", StringComparison.OrdinalIgnoreCase)))
+        {
+            return new GatewayModelRequestContract(
+                ModelType: type.Length > 0 ? type : "generation",
+                PreferredEndpoint: "POST /gw/v1/raw",
+                AllowedEndpoints: ["POST /gw/v1/raw"],
+                Protocol: "gw-native",
+                ContentType: "application/json",
+                ResponseMode: "sync_json",
+                RequiredParameters: ["AppCallerCode", "ModelType", "ExpectedModel", "RequestBody.image_url"],
+                SupportedParameters: ["RequestBody.num_layers", "RequestBody.resolution", "RequestBody.seed"],
+                ForbiddenParameters: ["messages", "prompt", "pinned_platform_id", "pinned_model_id"],
+                SupportsAutoFallback: false,
+                FallbackHeader: FallbackHeaderName + ": " + FallbackHeaderAutoValue);
+        }
+
+        return type switch
+        {
+            "chat" or "code" or "intent" or "long-context" => new GatewayModelRequestContract(
+                ModelType: type,
+                PreferredEndpoint: proto is "claude" or "anthropic" or "claude-compatible"
+                    ? "POST /v1/messages"
+                    : "POST /v1/chat/completions",
+                AllowedEndpoints: proto is "claude" or "anthropic" or "claude-compatible"
+                    ? ["POST /v1/messages", "POST /v1/chat/completions", "POST /v1/responses", "POST /gw/v1/invoke", "POST /gw/v1/stream"]
+                    : ["POST /v1/chat/completions", "POST /v1/responses", "POST /gw/v1/invoke", "POST /gw/v1/stream"],
+                Protocol: proto is "claude" or "anthropic" or "claude-compatible" ? "claude-compatible" : "openai-compatible",
+                ContentType: "application/json",
+                ResponseMode: "sync_json_or_sse",
+                RequiredParameters: ["model", "messages"],
+                SupportedParameters: ["temperature", "top_p", "max_tokens", "max_completion_tokens", "stream", "tools", "tool_choice", "response_format", "reasoning_effort"],
+                ForbiddenParameters: ["prompt", "size", "voice", "audio_url", "pinned_platform_id", "pinned_model_id"],
+                SupportsAutoFallback: true,
+                FallbackHeader: FallbackHeaderName + ": " + FallbackHeaderAutoValue),
+
+            "vision" => new GatewayModelRequestContract(
+                ModelType: "vision",
+                PreferredEndpoint: "POST /v1/chat/completions",
+                AllowedEndpoints: ["POST /v1/chat/completions", "POST /v1/responses", "POST /gw/v1/invoke", "POST /gw/v1/stream"],
+                Protocol: "openai-compatible",
+                ContentType: "application/json",
+                ResponseMode: "sync_json_or_sse",
+                RequiredParameters: ["model", "messages (with image_url content part)"],
+                SupportedParameters: ["temperature", "max_tokens", "max_completion_tokens", "stream", "response_format"],
+                ForbiddenParameters: ["prompt", "size", "voice", "audio_url", "pinned_platform_id", "pinned_model_id"],
+                SupportsAutoFallback: true,
+                FallbackHeader: FallbackHeaderName + ": " + FallbackHeaderAutoValue),
+
+            "generation" => new GatewayModelRequestContract(
+                ModelType: "generation",
+                PreferredEndpoint: "POST /v1/images/generations",
+                AllowedEndpoints: ["POST /v1/images/generations", "POST /v1/images/edits", "POST /gw/v1/raw"],
+                Protocol: "openai-compatible",
+                ContentType: "application/json",
+                ResponseMode: "sync_json",
+                RequiredParameters: ["model", "prompt"],
+                SupportedParameters: ["size", "n", "quality", "response_format", "background", "output_format"],
+                ForbiddenParameters: ["messages", "tools", "stream", "voice", "audio_url", "pinned_platform_id", "pinned_model_id"],
+                SupportsAutoFallback: true,
+                FallbackHeader: FallbackHeaderName + ": " + FallbackHeaderAutoValue),
+
+            "embedding" => new GatewayModelRequestContract(
+                ModelType: "embedding",
+                PreferredEndpoint: "POST /gw/v1/raw",
+                AllowedEndpoints: ["POST /gw/v1/raw", "POST /gw/v1/invoke"],
+                Protocol: "gw-native",
+                ContentType: "application/json",
+                ResponseMode: "sync_json",
+                RequiredParameters: ["AppCallerCode", "ModelType", "RequestBody.input"],
+                SupportedParameters: ["RequestBody.dimensions", "RequestBody.encoding_format"],
+                ForbiddenParameters: ["messages", "prompt", "stream", "tools", "pinned_platform_id", "pinned_model_id"],
+                SupportsAutoFallback: true,
+                FallbackHeader: FallbackHeaderName + ": " + FallbackHeaderAutoValue),
+
+            "tts" => new GatewayModelRequestContract(
+                ModelType: "tts",
+                PreferredEndpoint: "POST /gw/v1/raw",
+                AllowedEndpoints: ["POST /gw/v1/raw"],
+                Protocol: "gw-native",
+                ContentType: "application/json",
+                ResponseMode: "binary_audio",
+                RequiredParameters: ["AppCallerCode", "ModelType", "RequestBody.input"],
+                SupportedParameters: ["RequestBody.voice", "RequestBody.response_format", "RequestBody.speed", "RequestBody.emotion"],
+                ForbiddenParameters: ["messages", "tools", "size", "audio_url", "pinned_platform_id", "pinned_model_id"],
+                SupportsAutoFallback: true,
+                FallbackHeader: FallbackHeaderName + ": " + FallbackHeaderAutoValue),
+
+            "asr" => new GatewayModelRequestContract(
+                ModelType: "asr",
+                PreferredEndpoint: transformer == "doubao-asr-stream" ? "GET /gw/v1/asr/live" : "POST /gw/v1/raw",
+                AllowedEndpoints: transformer == "doubao-asr-stream"
+                    ? ["GET /gw/v1/asr/live", "POST /gw/v1/raw"]
+                    : ["POST /gw/v1/raw"],
+                Protocol: transformer == "doubao-asr-stream" ? "gw-websocket" : "gw-native",
+                ContentType: transformer == "doubao-asr-stream" ? "audio/pcm (websocket)" : "application/json",
+                ResponseMode: transformer == "doubao-asr-stream" ? "websocket_stream" : "sync_json",
+                RequiredParameters: transformer == "doubao-asr-stream"
+                    ? ["X-Gateway-App-Caller", "pcm_audio_frames"]
+                    : ["AppCallerCode", "ModelType", "RequestBody.audio_url | RequestBody.audio_data"],
+                SupportedParameters: ["RequestBody.language", "RequestBody.format"],
+                ForbiddenParameters: ["messages", "prompt", "tools", "size", "pinned_platform_id", "pinned_model_id"],
+                SupportsAutoFallback: true,
+                FallbackHeader: FallbackHeaderName + ": " + FallbackHeaderAutoValue),
+
+            "video-gen" => new GatewayModelRequestContract(
+                ModelType: "video-gen",
+                PreferredEndpoint: "POST /gw/v1/raw",
+                AllowedEndpoints: ["POST /gw/v1/raw", "GET /gw/v1/requests/{requestId}/status"],
+                Protocol: "gw-native",
+                ContentType: "application/json",
+                ResponseMode: "async_task",
+                RequiredParameters: ["AppCallerCode", "ModelType", "RequestBody.prompt"],
+                SupportedParameters: ["RequestBody.duration", "RequestBody.ratio", "RequestBody.resolution", "RequestBody.image_url"],
+                ForbiddenParameters: ["messages", "tools", "stream", "voice", "pinned_platform_id", "pinned_model_id"],
+                SupportsAutoFallback: true,
+                FallbackHeader: FallbackHeaderName + ": " + FallbackHeaderAutoValue),
+
+            _ => new GatewayModelRequestContract(
+                ModelType: type.Length > 0 ? type : "chat",
+                PreferredEndpoint: "POST /gw/v1/invoke",
+                AllowedEndpoints: ["POST /gw/v1/invoke", "POST /gw/v1/raw"],
+                Protocol: "gw-native",
+                ContentType: "application/json",
+                ResponseMode: "sync_json",
+                RequiredParameters: ["AppCallerCode", "ModelType", "RequestBody"],
+                SupportedParameters: [],
+                ForbiddenParameters: ["pinned_platform_id", "pinned_model_id"],
+                SupportsAutoFallback: true,
+                FallbackHeader: FallbackHeaderName + ": " + FallbackHeaderAutoValue),
+        };
+    }
+}
+
+/// <summary>对外公开模型的强类型调用契约（防止调用方用错路径或传错参数）。</summary>
+public sealed record GatewayModelRequestContract(
+    string ModelType,
+    string PreferredEndpoint,
+    IReadOnlyList<string> AllowedEndpoints,
+    string Protocol,
+    string ContentType,
+    string ResponseMode,
+    IReadOnlyList<string> RequiredParameters,
+    IReadOnlyList<string> SupportedParameters,
+    IReadOnlyList<string> ForbiddenParameters,
+    bool SupportsAutoFallback,
+    string FallbackHeader);

@@ -1180,6 +1180,22 @@ export type CallTraceData = {
 };
 export type PoolRoutingStrategy = 'priority' | 'weighted' | 'round_robin' | 'least_latency';
 
+export type LogicalModelCatalogTier = 'builtin_service' | 'pinned_model';
+
+export type LogicalModelRequestContract = {
+  modelType: string;
+  preferredEndpoint: string;
+  allowedEndpoints: string[];
+  protocol: string;
+  contentType: string;
+  responseMode: string;
+  requiredParameters: string[];
+  supportedParameters: string[];
+  forbiddenParameters: string[];
+  supportsAutoFallback: boolean;
+  fallbackHeader: string;
+};
+
 export type LogicalModelItem = {
   identityKind?: 'fixed' | 'stable';
   aliases?: string[];
@@ -1203,6 +1219,24 @@ export type LogicalModelItem = {
   createdAt?: string | null;
   updatedAt?: string | null;
   offerings: ModelOfferingItem[];
+  /** 目录分层：builtin_service（系统内置标准服务）或 pinned_model（对外原始型号）。 */
+  catalogTier?: LogicalModelCatalogTier | string;
+  /** 当前主线对照的原始上游模型名。 */
+  primaryUpstreamModel?: string | null;
+  /** 当前主线所属供应方或转接上游名。 */
+  primaryProviderName?: string | null;
+  /** 版本标签（如 6.3 / 2.6 / rolling）。 */
+  versionTag?: string | null;
+  /** 生命周期：recommended / active / deprecated / unavailable。 */
+  lifecycle?: string;
+  /** 同用途安全回退目标 publicId。 */
+  fallbackTargetPublicId?: string | null;
+  /** 同用途推荐排序权重。 */
+  recommendedRank?: number | null;
+  /** 是否标记为旧版。 */
+  deprecated?: boolean;
+  /** 强类型调用契约（防止调用方路径或参数误用）。 */
+  requestContract?: LogicalModelRequestContract | null;
 };
 export type LogicalModelsData = { items: LogicalModelItem[]; total: number };
 
@@ -1215,8 +1249,10 @@ export type LogicalModelUsageItem = {
   dailyCalls: number[];
   totalCalls: number;
   totalTokens: number;
-  /** 只累加算得出钱的部分，缺价的不按零成本混进来。 */
+  /** 美元计价调用合计。 */
   totalCostUsd: number;
+  /** 人民币计价调用合计（如豆包 TTS / ASR / 火山方舟）。 */
+  totalCostCny?: number;
   /** 缺价调用次数。大于零要在列表上标出来，否则花费会看着莫名其妙地低。 */
   unpricedCalls: number;
 };
@@ -1239,11 +1275,58 @@ export type CreateLogicalModelRequest = {
   routingStrategy: PoolRoutingStrategy;
   displayOrder?: number;
   description?: string;
+  catalogTier?: LogicalModelCatalogTier;
+  fallbackTargetPublicId?: string | null;
+  recommendedRank?: number | null;
+  deprecated?: boolean;
 };
 export type UpdateLogicalModelRequest =
   Partial<Omit<CreateLogicalModelRequest, 'publicId' | 'modelType' | 'identityKind'>>
   /** 设为 true 会顶掉同用途原来的那个默认，接口会把顶掉了谁回给你。 */
   & { isDefaultForType?: boolean };
+
+export type BatchReplaceUpstreamRequest = {
+  logicalModelIds: string[];
+  targetKind: 'model' | 'exchange';
+  targetId: string;
+  upstreamModelId?: string;
+  protocol?: string;
+  endpointPath?: string;
+  priority?: number;
+  weight?: number;
+  disablePreviousOfferings?: boolean;
+  dryRun?: boolean;
+  reason?: string;
+};
+
+export type BatchReplaceUpstreamItemOutcome = {
+  logicalModelId: string;
+  publicId: string;
+  name: string;
+  modelType: string;
+  status: 'would_replace' | 'replaced' | 'skipped' | string;
+  reason?: string | null;
+  previousPrimaryUpstream?: string | null;
+  nextPrimaryUpstream?: string | null;
+  previousOfferingCount: number;
+  disabledOfferingCount: number;
+  targetOfferingId?: string | null;
+  boundCallers: string[];
+};
+
+export type BatchReplaceUpstreamResult = {
+  dryRun: boolean;
+  targetKind: 'model' | 'exchange' | string;
+  targetId: string;
+  targetName: string;
+  targetUpstreamModel?: string | null;
+  targetProviderName?: string | null;
+  disablePreviousOfferings: boolean;
+  requestedCount: number;
+  replacedCount: number;
+  skippedCount: number;
+  items: BatchReplaceUpstreamItemOutcome[];
+};
 export type CreateModelOfferingRequest = {
   targetKind: 'model' | 'exchange';
   targetId: string;
