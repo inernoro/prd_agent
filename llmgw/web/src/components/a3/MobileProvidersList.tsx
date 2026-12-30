@@ -29,6 +29,7 @@ export function MobileProvidersList({
   pocketGroups,
   canWrite,
   busyId,
+  activeDetailId,
   onOpenDetail,
   onOpenPockets,
   onOpenTest,
@@ -41,6 +42,7 @@ export function MobileProvidersList({
   pocketGroups: PocketGroupItem[];
   canWrite: boolean;
   busyId: string | null;
+  activeDetailId?: string | null;
   onOpenDetail: (platformId: string) => void;
   onOpenPockets: (platformId: string, groupId?: string) => void;
   onOpenTest: (platformId: string) => void;
@@ -58,12 +60,26 @@ export function MobileProvidersList({
           const { p } = row;
           const pGroups = p.authority === 'llm_gateway' ? pocketGroups.filter((g) => g.platformId === p.id) : [];
           const primaryLabel = keyPrimaryLabel(row.keyStatus);
+          const isOpen = activeDetailId === p.id;
           return (
             <article
               key={p.id}
-              className="lg-mcard"
+              className={`lg-mcard${isOpen ? ' is-open' : ''}`}
               data-a3="provider-mobile-card"
-              onClick={() => onOpenDetail(p.id)}
+              data-id={p.id}
+              tabIndex={0}
+              aria-label={p.name}
+              aria-expanded={isOpen}
+              onClick={(e) => {
+                e.currentTarget.focus({ preventScroll: true });
+                onOpenDetail(p.id);
+              }}
+              onKeyDown={(e) => {
+                if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
+                  e.preventDefault();
+                  onOpenDetail(p.id);
+                }
+              }}
             >
               <div className="lg-mcard-head">
                 <span className={`a3-pv is-${row.tone}`}>{row.letter}</span>

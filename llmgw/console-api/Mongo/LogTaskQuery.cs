@@ -88,7 +88,7 @@ public static class LogTaskQuery
             "ProviderAttempts.ReachedProvider": 1,
             "ProviderAttempts.SpeechBillingResourceId": 1,
             "AnswerText": { "$cond": [
-                { "$or": [ { "$eq": ["$RequestType", "tts"] }, { "$ne": ["$IsStreaming", true] } ] },
+                { "$or": [ { "$eq": ["$RequestType", "tts"] }, { "$eq": ["$RequestType", "asr"] }, { "$ne": ["$IsStreaming", true] } ] },
                 "$AnswerText",
                 ""
             ] }

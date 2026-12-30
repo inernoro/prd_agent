@@ -3704,6 +3704,8 @@ public partial class LlmGateway : ILlmGateway, CoreGateway.ILlmGateway
                     ["media_omitted"] = true,
                     ["truncated"] = exceeded,
                 };
+                if (request.RequestBody?["input"] is JsonValue inputVal && inputVal.TryGetValue<string>(out var inputStr) && inputStr.Length > 0)
+                    audit["input_chars"] = inputStr.Length;
                 if (exceeded)
                 {
                     audit["truncation_reason"] = "response_byte_limit";
@@ -4183,20 +4185,33 @@ public partial class LlmGateway : ILlmGateway, CoreGateway.ILlmGateway
             segments.Add(segment);
         }
 
-        var root = new JsonObject
+        var audioInfo = result.Diagnostic?.Audio;
+        long? audioDurationMs = null;
+        if (audioInfo is { PcmBytes: > 0, SampleRate: > 0, Channels: > 0, BitsPerSample: >= 8 })
         {
-            ["text"] = text ?? "",
-            ["segments"] = segments,
-            ["language"] = "zh",
-            ["gateway"] = new JsonObject
-            {
-                ["provider"] = "doubao",
-                ["protocol"] = "websocket",
-                ["success"] = result.Success,
-                ["error"] = result.Error,
-                ["diagnostic"] = JsonSerializer.SerializeToNode(result.Diagnostic),
-            },
+            var bytesPerSec = (double)audioInfo.SampleRate * audioInfo.Channels * (audioInfo.BitsPerSample / 8.0);
+            if (bytesPerSec > 0)
+                audioDurationMs = Math.Max(1L, (long)Math.Round(audioInfo.PcmBytes * 1000.0 / bytesPerSec));
+        }
+
+        var gatewayNode = new JsonObject
+        {
+            ["provider"] = "doubao",
+            ["protocol"] = "websocket",
+            ["success"] = result.Success,
+            ["error"] = result.Error,
+            ["diagnostic"] = JsonSerializer.SerializeToNode(result.Diagnostic),
         };
+        if (audioDurationMs.HasValue)
+            gatewayNode["audio_duration_ms"] = audioDurationMs.Value;
+
+        var root = new JsonObject();
+        if (audioDurationMs.HasValue)
+            root["audio_duration_ms"] = audioDurationMs.Value;
+        root["text"] = text ?? "";
+        root["segments"] = segments;
+        root["language"] = "zh";
+        root["gateway"] = gatewayNode;
 
         return root.ToJsonString();
     }
