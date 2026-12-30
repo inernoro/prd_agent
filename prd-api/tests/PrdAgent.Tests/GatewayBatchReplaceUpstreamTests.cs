@@ -134,6 +134,7 @@ public class GatewayBatchReplaceUpstreamTests
         Assert.Single(video.AllowedEndpoints, "POST /gw/v1/raw");
         Assert.DoesNotContain(video.AllowedEndpoints, x => x.Contains("/requests/{requestId}/status", StringComparison.Ordinal));
         Assert.Contains("ExpectedModel", video.RequiredParameters);
+        Assert.Contains(video.RequiredParameters, x => x.Contains("RequiredOfferingId", StringComparison.Ordinal));
         Assert.Contains("_gateway_operation", video.ResponseMode);
         Assert.Contains("RequestBody.task_id", video.SupportedParameters);
     }

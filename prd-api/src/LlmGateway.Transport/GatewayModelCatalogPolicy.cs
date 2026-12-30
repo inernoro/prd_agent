@@ -388,16 +388,16 @@ public static class GatewayModelCatalogPolicy
                 SupportsAutoFallback: true,
                 FallbackHeader: FallbackHeaderName + ": " + FallbackHeaderAutoValue),
 
-            // 视频生成提交与状态轮询均走 POST /gw/v1/raw（轮询由 VolcengineVideoTransformer 按 _gateway_operation='status' + task_id 路由上游）。
+            // 视频生成提交与状态轮询均走 POST /gw/v1/raw（轮询须回传提交响应的 resolution.offeringId 到 RequiredOfferingId 以锁定原上游线路，并带 _gateway_operation='status' + task_id）。
             "video-gen" => new GatewayModelRequestContract(
                 ModelType: "video-gen",
                 PreferredEndpoint: "POST /gw/v1/raw",
                 AllowedEndpoints: ["POST /gw/v1/raw"],
                 Protocol: "gw-native",
                 ContentType: "application/json",
-                ResponseMode: "async_task (submit via POST /gw/v1/raw; poll via POST /gw/v1/raw with HttpMethod='GET', RequestBody._gateway_operation='status', RequestBody.task_id)",
-                RequiredParameters: ["AppCallerCode", "ModelType", "ExpectedModel", "RequestBody.prompt (submit) | RequestBody._gateway_operation='status' + RequestBody.task_id (poll)"],
-                SupportedParameters: ["HttpMethod ('POST' submit / 'GET' status poll)", "RequestBody.duration", "RequestBody.ratio", "RequestBody.resolution", "RequestBody.frame_images", "RequestBody.generate_audio", "RequestBody.seed", "RequestBody._gateway_operation", "RequestBody.task_id"],
+                ResponseMode: "async_task (submit via POST /gw/v1/raw; poll via POST /gw/v1/raw with HttpMethod='GET', RequiredOfferingId=submit.resolution.offeringId, RequestBody._gateway_operation='status', RequestBody.task_id)",
+                RequiredParameters: ["AppCallerCode", "ModelType", "ExpectedModel", "RequestBody.prompt (submit) | RequiredOfferingId (submit.resolution.offeringId) + RequestBody._gateway_operation='status' + RequestBody.task_id (poll)"],
+                SupportedParameters: ["HttpMethod ('POST' submit / 'GET' status poll)", "RequiredOfferingId (lock polling to submit offering)", "RequestBody.duration", "RequestBody.ratio", "RequestBody.resolution", "RequestBody.frame_images", "RequestBody.generate_audio", "RequestBody.seed", "RequestBody._gateway_operation", "RequestBody.task_id"],
                 ForbiddenParameters: ["messages", "tools", "stream", "voice", "pinned_platform_id", "pinned_model_id"],
                 SupportsAutoFallback: true,
                 FallbackHeader: FallbackHeaderName + ": " + FallbackHeaderAutoValue),

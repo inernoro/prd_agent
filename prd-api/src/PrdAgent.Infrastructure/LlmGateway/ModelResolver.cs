@@ -655,9 +655,13 @@ public class ModelResolver : IModelResolver
         // 读不到就该如实失败，而不是悄悄退回一份可能早就过时的 MAP 配置。
         if (!gatewayConfigRequired)
         {
-            var legacyConfig = await TryResolveLegacyConfigFallbackAsync(modelType, expectedModel, ct);
-            if (legacyConfig is not null)
-                return legacyConfig;
+            // 运行时签发许可（ForbidVersionFallback）批准范围之外绝不回退到旧版 MAP 配置，读不到即如实失败。
+            if (_requestContext?.Current?.ForbidVersionFallback != true)
+            {
+                var legacyConfig = await TryResolveLegacyConfigFallbackAsync(modelType, expectedModel, ct);
+                if (legacyConfig is not null)
+                    return legacyConfig;
+            }
         }
 
         // 都没有。配置面「读不到」与配置「配错了」必须分开：前者是基础设施故障（重试可能恢复），
