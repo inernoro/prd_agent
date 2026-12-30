@@ -767,11 +767,18 @@ jobs:
       - name: Run tests (exclude integration and manual tests)
         run: |
           set -o pipefail
-          dotnet test PrdAgent.sln -c Release --no-build --verbosity detailed \
+          cmp tests/PrdAgent.Api.Tests/xunit.runner.json tests/PrdAgent.Api.Tests/bin/Release/net8.0/xunit.runner.json
+          # 两个测试项目依次运行，项目内部仍并行。报告写入各自的 TestResults。
+          # 60 秒没有测试进展就记录在途用例并失败，留出诊断时间，不生成内存转储。
+          dotnet test PrdAgent.sln -c Release --no-build --verbosity detailed -m:1 \
             --filter "Category!=Integration&Category!=Manual" \
             --logger "trx;LogFileName=test-results.trx" \
             --logger "console;verbosity=detailed" \
-            --results-directory ./TestResults 2>&1 | tee dotnet-test.log
+            --blame-hang-timeout 60s --blame-hang-dump-type none \
+            -- RunConfiguration.TreatNoTestsAsError=true 2>&1 | tee dotnet-test.log
+          for suite in PrdAgent.Tests PrdAgent.Api.Tests; do
+            test -s "tests/$suite/TestResults/test-results.trx" || { echo "::error::Missing test receipt for $suite"; exit 1; }
+          done
         shell: bash
 
       # 失败兜底诊断 —— xunit 失败默认不上 annotation panel,WebFetch 读 HTML 也看不到 raw log,
