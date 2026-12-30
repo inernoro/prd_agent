@@ -2133,11 +2133,12 @@ function ReportRowActions({
         <Button
           variant="ghost"
           size="icon"
-          className="cds-touch-target h-8 w-8 text-muted-foreground opacity-100 transition-opacity [&_svg]:size-[1.125rem] lg:opacity-0 lg:group-hover:opacity-100 lg:focus:opacity-100"
+          className="cds-touch-target h-8 w-8 text-muted-foreground opacity-100 transition-opacity [&_svg]:size-[1.125rem] max-lg:min-h-[var(--cds-touch-min)] max-lg:min-w-[var(--cds-touch-min)] max-lg:hover:bg-transparent max-lg:[&:hover>span]:bg-accent lg:opacity-0 lg:group-hover:opacity-100 lg:focus:opacity-100"
           aria-label="打开报告操作菜单"
           title="更多操作"
         >
-          <MoreVertical />
+          {/* 窄屏网格给按钮本身留出完整热区，图标和悬停底色保持紧凑。 */}
+          <span className="grid size-8 place-items-center rounded-md"><MoreVertical /></span>
         </Button>
       )}
     >
