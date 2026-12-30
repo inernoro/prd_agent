@@ -123,7 +123,7 @@ export interface ReleaseStartInput {
   batchSource?: import('../domain/release-batch.js').ReleaseBatchSource;
   batchId?: string;
   batchAttemptId?: string;
-  /** 由发布单派发时带上单号，执行记录据此回指。 */
+  /** 由发布单派发时带上单号，执行一入库就通知发布单记下是哪一次。 */
   orderId?: string;
   assertDispatchAllowed?: () => void;
   branchId: string;
@@ -436,7 +436,7 @@ export class ReleaseService {
   private readonly resolveProjectRepository: ReleaseServiceOptions['resolveProjectRepository'];
   private readonly inFlight = new Map<string, ReleaseExecutionHandle>();
   private readonly artifactReclaimCursors = new Map<string, { worktree?: string; version?: string }>();
-  private readonly runStartedHooks: Array<(run: ReleaseRun) => void> = [];
+  private readonly runStartedHooks: Array<(run: ReleaseRun, orderId?: string) => void> = [];
 
   constructor(private readonly stateService: StateService, options: ReleaseServiceOptions = {}) {
     this.governance = options.governance;
@@ -461,14 +461,14 @@ export class ReleaseService {
    * 回调必须是旁路语义：任何异常都被吞掉，绝不让一个统计动作把「发布已经启动」
    * 这个既成事实变成异常。
    */
-  onRunStarted(hook: (run: ReleaseRun) => void): void {
+  onRunStarted(hook: (run: ReleaseRun, orderId?: string) => void): void {
     this.runStartedHooks.push(hook);
   }
 
-  private notifyRunStarted(run: ReleaseRun): void {
+  private notifyRunStarted(run: ReleaseRun, orderId?: string): void {
     for (const hook of this.runStartedHooks) {
       try {
-        hook(run);
+        hook(run, orderId);
       } catch {
         /* 旁路，不影响发布 */
       }
@@ -1089,7 +1089,6 @@ export class ReleaseService {
         releaseId,
         batchId: input.batchId,
         batchAttemptId: input.batchAttemptId,
-        ...(input.orderId ? { orderId: input.orderId } : {}),
         projectId: preflight.target.projectId,
         branchId: input.branchId,
         commitSha: preflight.artifact.commitSha,
@@ -1126,7 +1125,7 @@ export class ReleaseService {
       run.progress = buildReleaseRunProgress(preflight.plan, execution.command);
       this.stateService.addReleaseRun(run);
       acceptedRunId = releaseId;
-      this.notifyRunStarted(run);
+      this.notifyRunStarted(run, input.orderId);
       this.emitLog(releaseId, 'info', 'release queued', 'queued');
       if (forceReason) this.emitLog(releaseId, 'warn', `强制发布：${forceReason}`, 'queued');
       for (const check of preflight.checks.filter((item) => item.status === 'warn')) {
@@ -1213,7 +1212,6 @@ export class ReleaseService {
         releaseId: rollbackId,
         batchId: batch?.id,
         batchAttemptId: batch?.attemptId,
-        ...(orderId ? { orderId } : {}),
         projectId: current.projectId,
         branchId: previous.branchId,
         commitSha: previous.commitSha,
@@ -1252,7 +1250,7 @@ export class ReleaseService {
       run.progress = buildRollbackRunProgress(current.planId, rollbackExecution.command, useCustomRollback);
       const persisted = this.stateService.addReleaseRun(run);
       acceptedRollbackId = rollbackId;
-      this.notifyRunStarted(persisted);
+      this.notifyRunStarted(persisted, orderId);
       const strategy = useCustomRollback ? 'rollbackCommand' : '重新发布历史版本';
       // 回滚 run **一落库就是 rollback_running**，不经过 patchStatus，所以整条回滚
       // 在 cds-events-bus 上一个 start 事件都没有 —— 观测方看到的第一条生命周期事件

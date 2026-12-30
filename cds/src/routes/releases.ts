@@ -35,9 +35,12 @@ import {
 import { computeReleaseDora, clampDoraWindowDays, DEFAULT_DORA_WINDOW_DAYS } from '../services/release-dora.js';
 import { isSuccessfulReleaseRun, KEEP_SUCCESSFUL_RELEASE_RUNS } from '../services/release-retention.js';
 import { buildReleaseLogSnapshot } from '../services/release-log-buffer.js';
+import type { ReleaseEnvironmentNote, ReleaseOrderStore } from '../services/release-order-store.js';
 import { assertProjectAccess } from './projects.js';
 
 export interface ReleasesRouterDeps {
+  /** 环境简称和归组存在这里；没给就不保存这两项。 */
+  orderStore?: ReleaseOrderStore;
   /** 与发布中心总览共用一份提交台账；同一个文件只能有一个写入者。 */
   commitClock?: ReleaseCommitClock;
   history?: ReleaseTargetHistoryStore;
@@ -122,6 +125,10 @@ export function createReleasesRouter(deps: ReleasesRouterDeps): Router {
   // 自动发布的 commit 永远进不了台账，DORA 只统计人手点的那些（Codex review P2）。
   // 路由与调度器共用同一个 ReleaseService 实例，所以挂一次两边都覆盖。
   service.onRunStarted(rememberCommitTime);
+  const noteDisplay = (target: ReleaseTarget, body: Record<string, unknown>): void => {
+    const fields = parseDisplayFields(body);
+    if (Object.keys(fields).length) deps.orderStore?.patchEnvironment(target, fields);
+  };
 
   const batchProject = (req: Request, res: Response): string | false => {
     const projectId = typeof req.query.projectId === 'string' ? req.query.projectId : requestProjectKey(req)?.projectId;
@@ -267,7 +274,6 @@ export function createReleasesRouter(deps: ReleasesRouterDeps): Router {
       isEnabled: body.isEnabled !== false,
       lifecycle: 'active',
       environment: normalizeReleaseEnvironment(body.environment),
-      ...parseDisplayFields(body),
       governance: { required: true, enabledAt: now, enabledBy: resolveReleaseActorFromRequest(req) },
       isCanonical: body.isCanonical !== false,
       projectIdentity: releaseProjectIdentity(project),
@@ -287,13 +293,13 @@ export function createReleasesRouter(deps: ReleasesRouterDeps): Router {
     };
     try {
       service.ensureDefaultPlans(target.projectId);
-      res.status(201).json({
-        target: recordReleaseTargetUpsert(
-          { state: deps.stateService, history },
-          target,
-          { actor: resolveActorFromRequest(req) },
-        ),
-      });
+      const saved = recordReleaseTargetUpsert(
+        { state: deps.stateService, history },
+        target,
+        { actor: resolveActorFromRequest(req) },
+      );
+      noteDisplay(saved, body);
+      res.status(201).json({ target: saved });
     } catch (err) {
       res.status(409).json({ error: (err as Error).message });
     }
@@ -453,7 +459,6 @@ export function createReleasesRouter(deps: ReleasesRouterDeps): Router {
       name: String(mergedBody.name).trim(),
       isEnabled: mergedBody.isEnabled !== false,
       environment: normalizeReleaseEnvironment(mergedBody.environment),
-      ...parseDisplayFields(body),
       isCanonical: mergedBody.isCanonical !== false,
       projectIdentity: releaseProjectIdentity(project),
       strategy,
@@ -471,13 +476,13 @@ export function createReleasesRouter(deps: ReleasesRouterDeps): Router {
       },
     };
     try {
-      res.json({
-        target: recordReleaseTargetUpsert(
-          { state: deps.stateService, history },
-          updated,
-          { actor: resolveActorFromRequest(req) },
-        ),
-      });
+      const saved = recordReleaseTargetUpsert(
+        { state: deps.stateService, history },
+        updated,
+        { actor: resolveActorFromRequest(req) },
+      );
+      noteDisplay(saved, body);
+      res.json({ target: saved });
     } catch (err) {
       res.status(409).json({ error: (err as Error).message });
     }
@@ -1244,8 +1249,8 @@ function validateSshTargetBody(body: Record<string, unknown>, allowExisting: boo
   return null;
 }
 
-/** 只影响显示的字段：简称和归到内部还是客户。没传就不动原值。 */
-function parseDisplayFields(body: Record<string, unknown>): Pick<ReleaseTarget, 'shortName' | 'audience'> {
+/** 只影响显示的字段：简称和归到内部还是客户。没传就不动原值。存在发布单存储里，不进发布目标本身。 */
+function parseDisplayFields(body: Record<string, unknown>): Pick<ReleaseEnvironmentNote, 'shortName' | 'audience'> {
   return {
     ...(typeof body.shortName === 'string' ? { shortName: body.shortName.trim().slice(0, 6) || undefined } : {}),
     ...(body.audience === 'internal' || body.audience === 'customer' ? { audience: body.audience } : {}),

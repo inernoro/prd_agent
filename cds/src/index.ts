@@ -135,6 +135,7 @@ import { UptimeHistoryPrefetch, UptimeMonitorService, uptimeConfigFromEnv, type 
 import { StateCapacity, type CapacityAlert } from './services/state-capacity.js';
 import { cdsEventsBus } from './services/cds-events-bus.js';
 import { setReleaseHealthSource } from './services/release-health-snapshot.js';
+import { openMongoReleaseOrderStore } from './services/release-order-store.js';
 import { availabilityOverRange, bucketizeSamples, latencyPercentile } from './services/uptime-metrics.js';
 import { monitorIncidentPath, monitorReportUrl } from './services/monitor-incident-link.js';
 import { setMaxConcurrentBuildsProvider, buildGateStatus } from './services/build-gate.js';
@@ -5988,6 +5989,10 @@ const serverDeps: ServerDeps = {
   branchOperationCoordinator,
   offhostAudit: activeServerEventLogStore instanceof OffHostAuditLogSink ? activeServerEventLogStore : null,
 };
+// 发布单有自己的集合。读不出来就停在启动这一步：带着空列表接管，会让排好的计划悄悄消失。
+if (config.mode !== 'executor' && process.env.CDS_MONGO_URI && storageModeContext.resolvedMode.startsWith('mongo')) {
+  serverDeps.releaseOrderStore = await openMongoReleaseOrderStore(process.env.CDS_MONGO_URI, process.env.CDS_MONGO_DB || 'cds_state_db');
+}
 const app = createServer(serverDeps);
 if (config.mode !== 'executor' && !isPreviewInstance()) {
   branchLifecycleService.start();

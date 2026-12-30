@@ -56,7 +56,7 @@ export function createReleaseHubRouter(deps: ReleaseHubRouterDeps): Router {
   const queryProject = (req: Request): string | undefined => typeof req.query.project === 'string' ? req.query.project
     : (req as unknown as { cdsProjectKey?: { projectId: string } }).cdsProjectKey?.projectId;
   const orderFor = (req: Request, res: Response, write = true): ReleaseOrder | undefined => {
-    const order = state.getReleaseOrder(req.params.id);
+    const order = orders.store.get(req.params.id);
     if (!order) { res.status(404).json({ error: '发布单不存在' }); return undefined; }
     return allowed(req, res, order.projectId, write) ? order : undefined;
   };
@@ -81,11 +81,11 @@ export function createReleaseHubRouter(deps: ReleaseHubRouterDeps): Router {
 
   router.get('/releases/orders', (req, res) => {
     const projectId = queryProject(req);
-    if (allowed(req, res, projectId)) res.json({ orders: state.getReleaseOrders(projectId) });
+    if (allowed(req, res, projectId)) res.json({ orders: orders.store.list(projectId) });
   });
 
   router.post('/releases/orders/preflight', async (req, res) => {
-    const { projectId, commit, envIds } = (req.body || {}) as Record<string, unknown>;
+    const { projectId, commit, envIds, rollback } = (req.body || {}) as Record<string, unknown>;
     if (!allowed(req, res, typeof projectId === 'string' ? projectId : undefined)) return;
     if (typeof commit !== 'string' || !Array.isArray(envIds) || envIds.length === 0 || envIds.length > 30 || !envIds.every(id => typeof id === 'string')) {
       res.status(400).json({ error: '请选择版本和环境' }); return;
@@ -94,21 +94,32 @@ export function createReleaseHubRouter(deps: ReleaseHubRouterDeps): Router {
     if (targets.some(target => !target || target.projectId !== projectId)) { res.status(404).json({ error: '环境不存在' }); return; }
     try {
       const actor = resolveReleaseActorFromRequest(req);
-      const environments = await Promise.all((targets as ReleaseTarget[]).map(target => checkEnvironment(target, commit, actor)));
+      const environments = await Promise.all((targets as ReleaseTarget[]).map(target => checkEnvironment(target, commit, actor, rollback === true)));
       res.json(logPayloadForHumanView(req, { commit, checkedAt: new Date().toISOString(), environments }));
     } catch (error) { fail(res, error); }
   });
 
-  async function checkEnvironment(target: ReleaseTarget, commit: string, operator: string) {
+  /** 回滚用的是这个环境以前成功那次的产物，不看这一版现在还能不能从分支发出来。 */
+  const VERSION_SOURCE_CHECKS = ['branch', 'commit', 'artifact', 'release-ci', 'hotfix-images', 'release-script', 'deploy-command'];
+
+  async function checkEnvironment(target: ReleaseTarget, commit: string, operator: string, rollback = false) {
     const live = state.getLatestSuccessfulReleaseRun(target.id);
     if (live?.commitSha === commit) return { envId: target.id, skip: true, items: [{ id: 'same', label: '版本', status: 'skip', message: '已经是这一版，会跳过', blocking: false }] as HubCheck[] };
     const items: HubCheck[] = [];
     const version = orders.resolveVersion(target.projectId, commit);
-    if (!version.ok) return { envId: target.id, skip: false, items: [{ id: 'version', label: '版本', status: 'fail', message: version.reason, blocking: true }] as HubCheck[] };
-    const result = await releases.preflight({ branchId: version.branchId, targetId: target.id, operator, orderId: 'preflight',
-      previewUrl: version.kind === 'tip' ? version.previewUrl : '', ...(version.kind === 'pinned' ? { batchSource: version.source } : {}) });
+    const previous = rollback ? state.getReleaseRuns({ targetId: target.id }).find(run => run.commitSha === commit && isSuccessfulReleaseRun(run)) : undefined;
+    if (rollback) items.push(previous ? { id: 'version', label: '版本', status: 'pass', message: '这个环境成功发过这一版', blocking: false }
+      : { id: 'version', label: '版本', status: 'fail', message: '这个环境没有成功发过这一版，不能回滚到它', blocking: true });
+    if (rollback && !previous) return { envId: target.id, skip: false, items };
+    if (!version.ok && !previous) return { envId: target.id, skip: false, items: [{ id: 'version', label: '版本', status: 'fail', message: version.reason, blocking: true }] as HubCheck[] };
+    const result = await releases.preflight({ branchId: version.ok ? version.branchId : previous!.branchId, targetId: target.id, operator, orderId: 'preflight',
+      previewUrl: version.ok && version.kind === 'tip' ? version.previewUrl : '', ...(version.ok && version.kind === 'pinned' ? { batchSource: version.source } : {}) });
     // 审批在发布单里单独走，这里只提醒，不算失败。
-    items.push(...result.checks.filter(check => check.id !== 'independent-approval').map(check => ({ ...check })));
+    items.push(...result.checks.filter(check => check.id !== 'independent-approval' && !(rollback && VERSION_SOURCE_CHECKS.includes(check.id))).map(check => ({ ...check })));
+    // 审批要绑定一份留存的部署产物；没有就批不了。先说出来，不要等点了发布才失败。
+    if (!rollback && version.ok && version.kind === 'pinned' && !version.deploymentVersionId && orders.needsApproval({ trigger: 'manual', branchName: '' }, target)) {
+      items.push({ id: 'approval-artifact', label: '审批', status: 'fail', message: '这一版没有留存部署版本，需要审批的环境不能发它', blocking: true });
+    }
     const comparison = live ? await deps.versions.preview(target.projectId, live.commitSha, commit) : undefined;
     if (comparison?.unavailableReason) items.push({ id: 'direction', label: '方向', status: 'warn', message: `没法确认是升级还是回到旧版：${comparison.unavailableReason}`, blocking: false });
     if (comparison?.backwards) items.push({ id: 'direction', label: '方向', status: 'warn', message: `这是回到旧版：撤回 ${comparison.commits.length}${comparison.truncated ? ' 个以上' : ' 个'}提交`, blocking: false });
@@ -117,10 +128,10 @@ export function createReleaseHubRouter(deps: ReleaseHubRouterDeps): Router {
       const seen = stages.some(stage => state.getReleaseRuns({ targetId: stage.id }).some(run => run.commitSha === commit && isSuccessfulReleaseRun(run)));
       if (stages.length && !seen) items.push({ id: 'staging', label: '预发', status: 'warn', message: `预发还没跑过 ${commit.slice(0, 7)}`, blocking: false });
     }
-    const other = state.getReleaseOrders(target.projectId).find(order => ['running', 'awaiting-approval'].includes(order.status)
+    const other = orders.store.list(target.projectId).find(order => ['running', 'awaiting-approval'].includes(order.status)
       && releaseOrderItems(order).some(item => item.targetId === target.id && ['queued', 'awaiting-approval', 'starting', 'running'].includes(item.state)));
     if (other) items.push({ id: 'rival', label: '另一张发布单', status: 'warn', message: `发布单 #${other.number}（${releaseActorName(other.createdBy)}）也要发 ${target.name}（${other.commitSha.slice(0, 7)}）。两边都会执行，最后发完的那版留在线上`, blocking: false });
-    if (result.checks.some(check => check.id === 'independent-approval' && check.status === 'fail')) items.push({ id: 'approval', label: '审批', status: 'warn', message: '提交后要另一位成员批准才会开始', blocking: false });
+    if (!target.governance?.required && result.checks.some(check => check.id === 'independent-approval' && check.status === 'fail')) items.push({ id: 'approval', label: '审批', status: 'warn', message: '提交后要另一位成员批准才会开始', blocking: false });
     return { envId: target.id, skip: false, items };
   }
 
@@ -207,8 +218,8 @@ export function createReleaseHubRouter(deps: ReleaseHubRouterDeps): Router {
       const checked = await checkEnvironment(target, run.commitSha, operator);
       const blocked = checked.items.filter(item => item.status === 'fail');
       const message = blocked.length ? blocked.map(item => `${item.label}：${item.message}`).join('；').slice(0, 300) : '发布前检查都通过了，可以重发。脚本自己的检查要等真正执行时才知道';
-      state.patchReleaseRun(run.releaseId, { recheck: { at: new Date().toISOString(), by: operator, ok: blocked.length === 0, message } });
-      await state.flush(target.projectId);
+      orders.store.patchEnvironment(target, { recheck: { runId: run.releaseId, at: new Date().toISOString(), by: operator, ok: blocked.length === 0, message } });
+      await orders.store.flush();
       res.json({ ok: blocked.length === 0, message });
     } catch (error) { fail(res, error); }
   });
@@ -227,22 +238,23 @@ export function createReleaseHubRouter(deps: ReleaseHubRouterDeps): Router {
     if (!allowed(req, res, projectId)) return;
     const live = new Map(state.getReleaseRuns({ projectId }).filter(run => !isReleaseRunInFlight(run)).map(run => [run.releaseId, run]));
     const summaries = new Map(archive.list(projectId).map(row => [row.releaseId, row]));
-    const orderNumber = new Map(state.getReleaseOrders(projectId).map(order => [order.id, order.number]));
+    const kept = new Map(orders.store.list(projectId).flatMap(order => releaseOrderItems(order).flatMap(item => item.runId ? [[item.runId, order.number] as const] : [])));
+    const orderNumber = (run: ReleaseRun | ReleaseRunSummary) => kept.get(run.releaseId) ?? summaries.get(run.releaseId)?.orderNumber;
     const nameOf = new Map(state.getReleaseTargets(projectId, { includeArchived: true }).map(target => [target.id, target.name]));
-    const { target, status, q, cursor } = req.query as Record<string, string | undefined>;
+    const { target, status, q, cursor, run: only } = req.query as Record<string, string | undefined>;
     const query = looseText(q);
     const subject = (sha: string) => deps.clock.getMeta(projectId, sha)?.subject;
     const all: Array<ReleaseRun | ReleaseRunSummary> = [...live.values(), ...[...summaries.values()].filter(row => !live.has(row.releaseId))]
       .sort((a, b) => b.startedAt.localeCompare(a.startedAt));
-    const matched = all.filter(run => (!target || run.targetId === target)
+    const matched = all.filter(run => (!only || run.releaseId === only) && (!target || run.targetId === target)
       && (!status || (status === 'success') === isSuccessfulReleaseRun(run))
-      && (!query || looseText(run.commitSha).startsWith(query) || [subject(run.commitSha), releaseActorName(run.operator), String(orderNumber.get(run.orderId || '') ?? ''), nameOf.get(run.targetId)]
+      && (!query || looseText(run.commitSha).startsWith(query) || [subject(run.commitSha), releaseActorName(run.operator), String(orderNumber(run) ?? ''), nameOf.get(run.targetId)]
         .some(field => looseText(field).includes(query))));
     const from = Math.max(0, Math.trunc(Number(cursor)) || 0);
     res.json(logPayloadForHumanView(req, {
       total: matched.length, nextCursor: from + PAGE < matched.length ? String(from + PAGE) : null,
       retention: { keepPerTarget: KEEP_RAW_LOGS_PER_TARGET, keepLogsDays: KEEP_RAW_LOG_DAYS, prunedSummaryKept: true },
-      runs: matched.slice(from, from + PAGE).map(run => describeRun(run, summaries.get(run.releaseId))),
+      runs: matched.slice(from, from + PAGE).map(run => ({ ...describeRun(run, summaries.get(run.releaseId)), targetName: nameOf.get(run.targetId) || run.targetId, orderNumber: orderNumber(run) })),
     }));
   });
 
@@ -266,6 +278,7 @@ export function createReleaseHubRouter(deps: ReleaseHubRouterDeps): Router {
     const useRaw = Boolean(raw && raw.length >= stored.length);
     res.setHeader('Cache-Control', 'private, no-store');
     res.json(logPayloadForHumanView(req, { releaseId: req.params.id, running: Boolean(run && isReleaseRunInFlight(run)), logs: useRaw ? raw : stored,
+      ...(!useRaw && run && stored.length ? { firstEventSeq: resolveReleaseFirstEventSeq(run) } : {}),
       complete: useRaw || Boolean(run && stored.length > 0 && resolveReleaseFirstEventSeq(run) <= 1 && !stored.some(log => /truncated/.test(log.message))) }));
   });
 

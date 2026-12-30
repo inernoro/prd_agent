@@ -25,6 +25,7 @@ import { isReleaseRunTerminal, isSuccessfulReleaseRun } from './release-retentio
 import type { ReleaseService } from './release-service.js';
 import type { ReleaseGovernanceService } from './release-governance.js';
 import type { StateService } from './state.js';
+import type { ReleaseOrderStore } from './release-order-store.js';
 import { buildReleaseVersionIndex, type PreviewDomainConfig, type ReleasableVersion } from './release-version-source.js';
 
 const FULL_SHA = /^[0-9a-f]{40}$/i;
@@ -33,6 +34,8 @@ const APPROVAL_TTL_MS = 23 * 60 * MINUTE;
 const MAX_SCHEDULE_MS = 30 * 24 * 60 * MINUTE;
 const MAX_EVENTS = 80;
 const TICK_MS = 1_000;
+/** 报错原文可能很长，单子里只留够看懂的一段，完整内容在执行输出里。 */
+const MAX_ERROR = 1_000;
 const text = (error: unknown): string => error instanceof Error ? error.message : String(error);
 
 export class ReleaseOrderError extends Error {}
@@ -58,12 +61,13 @@ export class ReleaseOrderService {
   private timer: ReturnType<typeof setInterval> | undefined;
   /** 每张单同一时刻只有一次推进，避免一个环境被派发两次。 */
   private readonly advancing = new Set<string>();
+  private readonly submitting = new Map<string, Promise<void>>();
 
-  constructor(private readonly state: StateService, private readonly releases: ReleasePort,
+  constructor(private readonly state: StateService, readonly store: ReleaseOrderStore, private readonly releases: ReleasePort,
     private readonly governance: GovernancePort | undefined, private readonly config: PreviewDomainConfig = {},
     private readonly now: () => number = Date.now) {
     this.recoverInterruptedDispatch();
-    releases.onRunStarted(run => { try { this.adopt(run); } catch (error) { console.warn(`[release-order] 补记发布单失败: ${text(error)}`); } });
+    releases.onRunStarted((run, orderId) => { try { if (orderId) this.linkRun(orderId, run); else this.adopt(run); } catch (error) { console.warn(`[release-order] 记录发布单失败: ${text(error)}`); } });
   }
 
   start(): void {
@@ -74,11 +78,11 @@ export class ReleaseOrderService {
   stop(): void { if (this.timer) clearInterval(this.timer); this.timer = undefined; }
 
   async tick(): Promise<void> {
-    await Promise.all(this.state.getReleaseOrders().filter(order => !isReleaseOrderEnded(order)).map(order => this.advance(order.id)));
+    await Promise.all(this.store.list().filter(order => !isReleaseOrderEnded(order)).map(order => this.advance(order.id)));
   }
 
   get(id: string): ReleaseOrder {
-    const order = this.state.getReleaseOrder(id);
+    const order = this.store.get(id);
     if (!order) throw new ReleaseOrderError('发布单不存在');
     return order;
   }
@@ -96,7 +100,7 @@ export class ReleaseOrderService {
     const fingerprint = JSON.stringify([input.commitSha, waves, observeMin, input.scheduledAt || '', input.trigger]);
     if (input.idempotencyKey !== undefined) {
       if (!/^[A-Za-z0-9_-]{8,128}$/.test(input.idempotencyKey)) throw new ReleaseOrderError('请求标识需为 8 至 128 位字母、数字、短横线或下划线');
-      const existing = this.state.getReleaseOrders(input.projectId).find(order => order.idempotencyKey === input.idempotencyKey);
+      const existing = this.store.list(input.projectId).find(order => order.idempotencyKey === input.idempotencyKey);
       if (existing) {
         if (existing.idempotencyFingerprint !== fingerprint) throw new ReleaseOrderError('同一请求标识不能更改版本或环境');
         return existing;
@@ -157,7 +161,7 @@ export class ReleaseOrderService {
     });
     if (alsoRunning) for (const item of releaseOrderItems(this.get(id))) if (item.runId && item.state === 'running') this.releases.cancelRelease(item.runId, operator);
     await this.advance(id);
-    await this.state.flush(order.projectId);
+    await this.persist(order.projectId);
     return this.get(id);
   }
 
@@ -179,6 +183,7 @@ export class ReleaseOrderService {
   }
 
   /* ── 内部 ── */
+  private async persist(projectId: string): Promise<void> { await Promise.all([this.store.flush(), this.state.flush(projectId)]); }
   private iso(at = this.now()): string { return new Date(at).toISOString(); }
 
   private usableTarget(targetId: string, projectId: string): ReleaseTarget {
@@ -189,13 +194,13 @@ export class ReleaseOrderService {
   }
 
   private async open(seed: Omit<ReleaseOrder, 'id' | 'number' | 'createdAt' | 'status' | 'events'>): Promise<ReleaseOrder> {
-    const order: ReleaseOrder = { ...seed, id: `ord_${crypto.randomBytes(8).toString('hex')}`, number: this.state.nextReleaseOrderNumber(seed.projectId),
+    const order: ReleaseOrder = { ...seed, id: `ord_${crypto.randomBytes(8).toString('hex')}`, number: this.store.nextNumber(seed.projectId),
       createdAt: this.iso(), status: 'running', events: [] };
     const verb: Record<ReleaseOrderTrigger, string> = { manual: '发起', promote: '发起提升', push: '推送触发', schedule: '定时规则触发', rollback: '发起回滚', retry: '发起重发' };
     this.event(order, `${releaseActorName(order.createdBy)} ${verb[order.trigger]}${order.note ? `：${order.note}` : ''}`);
     order.status = summarizeReleaseOrder(order);
-    this.state.saveReleaseOrder(order);
-    await this.state.flush(order.projectId);
+    this.store.save(order);
+    await this.persist(order.projectId);
     await this.requestApprovals(order.id);
     void this.advance(order.id);
     return this.get(order.id);
@@ -207,7 +212,7 @@ export class ReleaseOrderService {
     edit(order);
     order.status = summarizeReleaseOrder(order);
     if (isReleaseOrderEnded(order) && !order.finishedAt) order.finishedAt = this.iso();
-    if (JSON.stringify(order) !== before) this.state.saveReleaseOrder(order);
+    if (JSON.stringify(order) !== before) this.store.save(order);
     return order;
   }
   private item(order: ReleaseOrder, targetId: string): ReleaseOrderItem {
@@ -221,13 +226,22 @@ export class ReleaseOrderService {
     if (order.events.length > MAX_EVENTS) order.events.splice(1, order.events.length - MAX_EVENTS);
   }
 
-  private needsApproval(order: ReleaseOrder, target: ReleaseTarget): boolean {
+  needsApproval(order: Pick<ReleaseOrder, 'trigger' | 'branchName'>, target: ReleaseTarget): boolean {
     return Boolean(target.governance?.required)
       || (order.trigger !== 'rollback' && target.environment === 'production' && isHotfixBranch(order.branchName));
   }
 
   /** 需要审批的环境一建单就提申请，审批人可以提前批；离计划时间太远的等到有效期覆盖得住再提。 */
-  private async requestApprovals(id: string): Promise<void> {
+  private requestApprovals(id: string): Promise<void> {
+    // 建单和定时推进会同时走到这里，而提交申请要先核对 Git、并不快：不合并就会给同一个环境提两张申请。
+    const running = this.submitting.get(id);
+    if (running) return running;
+    const next = this.submitApprovals(id).finally(() => { this.submitting.delete(id); });
+    this.submitting.set(id, next);
+    return next;
+  }
+
+  private async submitApprovals(id: string): Promise<void> {
     const order = this.get(id);
     if (order.adopted || order.cancelledAt) return;
     if (order.scheduledAt && Date.parse(order.scheduledAt) - this.now() > APPROVAL_TTL_MS / 2) return;
@@ -255,12 +269,12 @@ export class ReleaseOrderService {
       } catch (error) {
         this.update(id, draft => {
           const row = this.item(draft, targetId);
-          row.error = text(error);
+          row.error = text(error).slice(0, MAX_ERROR);
           this.event(draft, `${row.targetName} 提交审批申请没成功：${row.error}`, 'warn');
         });
       }
     }
-    await this.state.flush(order.projectId);
+    await this.persist(order.projectId);
   }
 
   async advance(id: string): Promise<void> {
@@ -326,7 +340,7 @@ export class ReleaseOrderService {
     if (order.cancelledAt) return;
     if (!order.waves[index].startedAt) this.update(id, draft => {
       draft.waves[index].startedAt = this.iso();
-      if (draft.waves.length > 1) this.event(draft, `第 ${index + 1} 波「${draft.waves[index].name}」开始`);
+      if (draft.waves.length > 1) this.event(draft, `第 ${index + 1} 波${draft.waves[index].name === `第 ${index + 1} 波` ? '' : `「${draft.waves[index].name}」`}开始`);
     });
     const ready: string[] = [];
     for (const row of order.waves[index].items) {
@@ -358,9 +372,14 @@ export class ReleaseOrderService {
     if (ready.length === 0) return;
     // 先落「正在启动」再派发：万一途中进程没了，重启后能认出来，不会悄悄再发一次。
     this.update(id, draft => { for (const targetId of ready) { const item = this.item(draft, targetId); item.state = 'starting'; item.startedAt = this.iso(); item.error = undefined; } });
-    await this.state.flush(order.projectId);
+    try { await this.persist(order.projectId); }
+    catch (error) {
+      // 没落稳就不派发：退回排队，下一拍再试。
+      this.update(id, draft => { for (const targetId of ready) { const item = this.item(draft, targetId); item.state = draft.cancelledAt ? 'cancelled' : 'queued'; item.startedAt = undefined; } });
+      throw error;
+    }
     await Promise.all(ready.map(targetId => this.dispatch(id, targetId)));
-    await this.state.flush(order.projectId);
+    await this.persist(order.projectId);
   }
 
   private async dispatch(id: string, targetId: string): Promise<void> {
@@ -387,8 +406,8 @@ export class ReleaseOrderService {
       }
       this.update(id, draft => { const row = this.item(draft, targetId); row.runId = run.releaseId; row.startedAt = run.startedAt; if (row.state === 'starting') row.state = 'running'; });
     } catch (error) {
-      const run = this.state.getReleaseRuns({ targetId }).find(candidate => candidate.orderId === id);
-      if (run) this.update(id, draft => { this.item(draft, targetId).runId = run.releaseId; });
+      // 执行一入库就记下了是哪一次；没记下就是根本没开始。
+      const run = this.state.getReleaseRun(this.item(this.get(id), targetId).runId || '');
       if (run && !isReleaseRunTerminal(run.status)) { this.update(id, draft => { this.item(draft, targetId).state = 'running'; }); return; }
       this.settle(id, targetId, this.get(id).cancelledAt ? 'cancelled' : 'failed', run?.errorMessage || text(error));
     }
@@ -398,7 +417,7 @@ export class ReleaseOrderService {
     this.update(id, draft => {
       const item = this.item(draft, targetId);
       if (isReleaseOrderItemSettled(item)) return;
-      item.state = state; item.finishedAt = at || this.iso(); item.error = state === 'success' ? undefined : error;
+      item.state = state; item.finishedAt = at || this.iso(); item.error = state === 'success' ? undefined : error?.slice(0, MAX_ERROR);
       const said = { success: '发布成功，入口检查通过', failed: `发布失败${error ? `：${error.slice(0, 160)}` : ''}`, cancelled: '没有开始，已取消', rejected: `不发了：${error || '审批没通过'}` }[state];
       this.event(draft, `${item.targetName} ${said}`, state === 'success' ? 'ok' : state === 'cancelled' ? 'warn' : 'bad');
     });
@@ -417,36 +436,39 @@ export class ReleaseOrderService {
   }
 
   private recoverInterruptedDispatch(): void {
-    for (const order of this.state.getReleaseOrders()) for (const item of releaseOrderItems(order)) {
+    for (const order of this.store.list()) for (const item of releaseOrderItems(order)) {
       if (item.state !== 'starting') continue;
-      const run = this.state.getReleaseRuns({ targetId: item.targetId }).find(candidate => candidate.orderId === order.id);
+      // 执行记录先入库、发布单后落盘，中间断掉就靠「同一环境、同一版、在启动之后、还没有归属」认回来。
+      const run = this.state.getReleaseRun(item.runId || '') || this.state.getReleaseRuns({ targetId: item.targetId })
+        .find(candidate => candidate.commitSha === order.commitSha && candidate.startedAt >= (item.startedAt || order.createdAt) && !this.store.orderIdOfRun(candidate.releaseId));
       if (run) this.update(order.id, draft => { const row = this.item(draft, item.targetId); row.runId = run.releaseId; row.state = 'running'; });
       else this.settle(order.id, item.targetId, 'failed', '启动途中 CDS 重启，没有执行。请核对后重发');
     }
   }
 
+  private linkRun(id: string, run: ReleaseRun): void {
+    this.update(id, draft => { const row = this.item(draft, run.targetId); row.runId = run.releaseId; row.startedAt = run.startedAt; });
+  }
+
   /** 旧发布页、自动规则和批次发起的执行也补一张单，追溯时每次发布都查得到来处。 */
   private adopt(run: ReleaseRun): void {
-    if (run.orderId) return;
+    if (this.store.orderIdOfRun(run.releaseId)) return;
     const target = this.state.getReleaseTarget(run.targetId);
     const item: ReleaseOrderItem = { targetId: run.targetId, targetName: target?.name || run.targetId, state: 'running', runId: run.releaseId, startedAt: run.startedAt };
-    const batch = run.batchId ? this.state.getReleaseOrders(run.projectId).find(order => order.batchId === run.batchId) : undefined;
-    let id = batch?.id;
+    const batch = run.batchId ? this.store.list(run.projectId).find(order => order.batchId === run.batchId) : undefined;
     if (batch && !releaseOrderItems(batch).some(row => row.targetId === run.targetId)) {
       this.update(batch.id, draft => { draft.finishedAt = undefined; draft.waves[0].items.push(item); });
     } else {
       const jobId = /^system:scheduled-job:(.+)$/.exec(run.operator || '')?.[1];
       const job = jobId ? this.state.getScheduledJob(jobId) : undefined;
       const trigger: ReleaseOrderTrigger = run.rollbackOf ? 'rollback' : job ? (job.schedule.type === 'push' ? 'push' : 'schedule') : 'manual';
-      const order: ReleaseOrder = { id: `ord_${crypto.randomBytes(8).toString('hex')}`, number: this.state.nextReleaseOrderNumber(run.projectId), projectId: run.projectId,
+      const order: ReleaseOrder = { id: `ord_${crypto.randomBytes(8).toString('hex')}`, number: this.store.nextNumber(run.projectId), projectId: run.projectId,
         commitSha: run.commitSha, branchId: run.branchId, branchName: run.artifact.branchName || run.branchId, trigger, createdBy: run.operator || 'unknown',
         createdAt: run.startedAt, startedAt: run.startedAt, note: job?.name || (run.batchId ? '批次发布' : run.forceReason ? `强制发布：${run.forceReason}` : ''),
         ruleId: job?.id, batchId: run.batchId, adopted: true, status: 'running', events: [],
         waves: [{ name: run.batchId ? '批次' : target?.name || '发布', observeMin: 0, startedAt: run.startedAt, items: [item] }] };
       this.event(order, `${releaseActorName(order.createdBy)} ${trigger === 'rollback' ? '发起回滚' : trigger === 'push' ? '推送触发' : trigger === 'schedule' ? '定时规则触发' : '发起'}${order.note ? `：${order.note}` : ''}`);
-      this.state.saveReleaseOrder(order);
-      id = order.id;
+      this.store.save(order);
     }
-    this.state.patchReleaseRun(run.releaseId, { orderId: id });
   }
 }

@@ -62,9 +62,6 @@ export const RELEASE_RUN_RETENTION_MS = 90 * 24 * 3600 * 1000;
  */
 export const KEEP_SUCCESSFUL_RELEASE_RUNS = 20;
 
-/** 每个项目保留最近多少张已结束的发布单。进行中和计划中的不计入，也绝不淘汰。 */
-export const MAX_RELEASE_ORDERS_PER_PROJECT = 120;
-
 export interface ReleaseRunPruneInput {
   /** 同一个发布目标下的全部 run。 */
   runs: ReleaseRun[];

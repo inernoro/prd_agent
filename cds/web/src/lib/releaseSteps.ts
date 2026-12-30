@@ -15,6 +15,8 @@ export interface ReleaseRunStepLike {
   id: string;
   title: string;
   state: ReleaseStepState;
+  startedAt?: string;
+  finishedAt?: string;
 }
 
 export interface ReleaseRunProgressLike {

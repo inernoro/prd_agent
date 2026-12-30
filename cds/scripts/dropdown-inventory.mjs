@@ -24,7 +24,7 @@ function scan(dir){for(const entry of fs.readdirSync(dir,{withFileTypes:true})){
     while(parent){if(ts.isJsxElement(parent)&&parent.openingElement.tagName.getText(ast)==='AnchoredPopover')shared=true;parent=parent.parent;}
     const style=(attrs.get('style')||'').replace(/^\{|\}$/g,'').trim();
     if(boundStyles.has(style))shared=true;
-    const inFlow=relative==='components/AgentAccessMap.tsx';
+    const inFlow=['components/AgentAccessMap.tsx','pages/release-hub/QuickRelease.tsx'].includes(relative);
     const type=role==='combobox'?'search-trigger':inFlow?'in-flow-selection':shared?'shared-floating':'unregistered-floating';
     floats.push({file:relative,line,tag,role:role||undefined,type});
     if(type==='unregistered-floating')errors.push(`${relative}:${line}: ${role} needs shared floating geometry or an explicit in-flow classification`);

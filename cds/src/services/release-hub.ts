@@ -38,13 +38,18 @@ export function runProgress(run: ReleaseRun | undefined): HubProgress | undefine
 
 /** 失败的一句话原因和逐条拦截项。拦截项由项目发布脚本按 [拦住] 前缀输出，这里只照抄。 */
 export function releaseFailureFacts(run: Pick<ReleaseRun, 'logs' | 'failure' | 'errorMessage'>): { reason: string; blocks: string[]; suggestion?: string } {
-  const blocks = [...new Set((run.logs || []).filter(log => /\[拦住\]/.test(log.message)).map(log => log.message.replace(/^.*?\[拦住\]\s*/, '').trim()).filter(Boolean))].slice(0, 12);
+  // 一条日志可能是多行：失败时 CDS 会把脚本输出的尾巴整段附进错误里。按行取，同一项只算一次。
+  const lines = (run.logs || []).flatMap(log => log.message.split('\n'));
+  const pick = (mark: RegExp): string[] => [...new Set(lines.flatMap(line => mark.exec(line)?.[1]?.trim() || []))];
+  const blocks = pick(/\[拦住\]\s*(.+)$/).slice(0, 12);
+  const advice = blocks.length ? pick(/^\s*建议[:：]\s*(.+)$/)[0] : undefined;
   const raw = run.failure?.summary || run.errorMessage || '发布失败，没有留下原因';
   const reason = blocks.length ? `发布脚本拦住了 ${blocks.length} 项` : raw.split('\n')[0].slice(0, 200);
-  return { reason, blocks, ...(run.failure?.suggestedAction ? { suggestion: run.failure.suggestedAction } : {}) };
+  const suggestion = advice || run.failure?.suggestedAction;
+  return { reason, blocks, ...(suggestion ? { suggestion } : {}) };
 }
 
-const shortNameOf = (target: ReleaseTarget): string => target.shortName?.trim() || (target.name.length > 6 ? target.name.slice(0, 5) : target.name);
+const shortNameOf = (target: ReleaseTarget, shortName?: string): string => shortName?.trim() || (target.name.length > 6 ? target.name.slice(0, 5) : target.name);
 const scriptOf = (target: ReleaseTarget): string => target.strategy?.scriptFile || target.strategy?.command || target.strategy?.composeFile || target.ssh?.deployCommand || '';
 const median = (values: number[]): number | undefined => values.length ? [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)] : undefined;
 
@@ -72,8 +77,8 @@ export async function buildReleaseHub(deps: ReleaseHubDeps, projectId: string, v
   const project = state.getProject(projectId)!;
   const targets = state.getReleaseTargets(projectId).filter(target => target.lifecycle !== 'archived' && target.isEnabled);
   const runs = state.getReleaseRuns({ projectId });
-  const orders = state.getReleaseOrders(projectId);
-  const orderById = new Map(orders.map(order => [order.id, order]));
+  const orders = deps.orders.store.list(projectId);
+  const orderOfRun = new Map(orders.flatMap(order => releaseOrderItems(order).flatMap(item => item.runId ? [[item.runId, order] as const] : [])));
   const runById = new Map(runs.map(run => [run.releaseId, run]));
   const liveOf = new Map(targets.map(target => [target.id, runs.find(run => run.targetId === target.id && isSuccessfulReleaseRun(run))]));
 
@@ -83,7 +88,7 @@ export async function buildReleaseHub(deps: ReleaseHubDeps, projectId: string, v
     targets: targets.map(target => ({ targetId: target.id, commitSha: liveOf.get(target.id)?.commitSha || '' })) });
 
   /* ── 环境 ── */
-  const triggerOf = (run: ReleaseRun): ReleaseOrderTrigger => orderById.get(run.orderId || '')?.trigger || (run.rollbackOf ? 'rollback' : 'manual');
+  const triggerOf = (run: ReleaseRun): ReleaseOrderTrigger => orderOfRun.get(run.releaseId)?.trigger || (run.rollbackOf ? 'rollback' : 'manual');
   const activityOf = (targetId: string) => {
     let found: { order: ReleaseOrder; wave: number; item: ReleaseOrderItem } | undefined;
     for (const order of [...orders].reverse()) {
@@ -121,13 +126,14 @@ export async function buildReleaseHub(deps: ReleaseHubDeps, projectId: string, v
     const slow = probe.status === 'healthy' && typeof probe.availability24h === 'number' && probe.availability24h < DEGRADED_AVAILABILITY;
     const missed = (probe.sampleCount24h || 0) - (probe.upCount24h || 0);
     const kind = normalizeReleaseEnvironment(target.environment);
-    const customer = target.audience === 'customer';
+    const note = deps.orders.store.environment(target.id);
+    const customer = note?.audience === 'customer';
     const took = mine.filter(run => isSuccessfulReleaseRun(run) && run.finishedAt).slice(0, 5).map(run => (Date.parse(run.finishedAt!) - Date.parse(run.startedAt)) / 1000);
     const typical = median(took);
     return {
-      id: target.id, name: target.name, short: shortNameOf(target), group: customer ? 'customer' as const : 'internal' as const,
-      kind: customer ? 'customer' : kind, environment: kind, primary: Boolean(target.isCanonical) && kind === 'production' && !customer,
-      host: target.ssh?.host || '', url: target.ssh?.healthcheckUrl || undefined, appPath: target.ssh?.appPath || '', script: scriptOf(target), mode: target.strategy?.mode || 'existing-script',
+      id: target.id, name: target.name, short: shortNameOf(target, note?.shortName), group: customer ? 'customer' as const : 'internal' as const,
+      kind: customer ? 'customer' : kind, environment: kind, canonical: target.isCanonical !== false, primary: Boolean(target.isCanonical) && kind === 'production' && !customer,
+      host: target.ssh?.host || '', user: target.ssh?.user || '', port: target.ssh?.port || 22, hostRef: target.ssh?.privateKeyRef || '', url: target.ssh?.healthcheckUrl || undefined, appPath: target.ssh?.appPath || '', script: scriptOf(target), mode: target.strategy?.mode || 'existing-script',
       ...(target.governance?.required ? { approval: { approver: '另一位成员', note: '这个环境要另一位成员批准才能发' } } : {}),
       health: {
         status: probe.status === 'failed' ? 'down' as const : probe.status === 'healthy' ? (slow ? 'degraded' as const : 'healthy' as const) : 'unknown' as const,
@@ -139,9 +145,9 @@ export async function buildReleaseHub(deps: ReleaseHubDeps, projectId: string, v
       },
       commit: live?.commitSha, releasedAt: live?.finishedAt || live?.startedAt, releasedBy: live ? releaseActorName(live.operator) : undefined,
       behind: live ? rail.positions[target.id]?.behindCount ?? null : undefined, behindReason: rail.positions[target.id]?.reason,
-      ...(failed ? { lastFailure: { runId: failed.releaseId, orderId: failed.orderId || '', commit: failed.commitSha, at: failed.finishedAt, ...releaseFailureFacts(failed), recheck: failed.recheck } } : {}),
+      ...(failed ? { lastFailure: { runId: failed.releaseId, orderId: orderOfRun.get(failed.releaseId)?.id || '', commit: failed.commitSha, at: failed.finishedAt, ...releaseFailureFacts(failed), recheck: note?.recheck?.runId === failed.releaseId ? note.recheck : undefined } } : {}),
       activity: activityOf(target.id), rule: rules.find(rule => rule.envId === target.id),
-      trail: mine.filter(run => isReleaseRunTerminal(run.status)).slice(0, TRAIL).map(run => ({ runId: run.releaseId, orderId: run.orderId || '', number: orderById.get(run.orderId || '')?.number,
+      trail: mine.filter(run => isReleaseRunTerminal(run.status)).slice(0, TRAIL).map(run => ({ runId: run.releaseId, orderId: orderOfRun.get(run.releaseId)?.id || '', number: orderOfRun.get(run.releaseId)?.number,
         commit: run.commitSha, status: isSuccessfulReleaseRun(run) ? 'success' as const : 'failed' as const, at: run.finishedAt, by: releaseActorName(run.operator), trigger: triggerOf(run) })),
       createdAt: target.createdAt, ...(typical ? { typicalSec: Math.max(1, Math.round(typical)) } : {}),
     };
@@ -151,8 +157,11 @@ export async function buildReleaseHub(deps: ReleaseHubDeps, projectId: string, v
   const interesting = [...new Set([...environments.flatMap(env => [env.commit, env.lastFailure?.commit, env.activity?.commit]), ...orders.slice(0, 20).map(order => order.commitSha)])]
     .filter((sha): sha is string => Boolean(sha && FULL_SHA.test(sha)));
   const head = rail.rail.nodes[0]?.sha || '';
-  const history = await deps.versions.list(projectId, head, interesting);
-  const meta = new Map(history.commits.map(commit => [commit.sha, commit]));
+  const otherBranches = state.getBranchesForProject(projectId).filter(branch => branch.branch !== mainBranch && branch.status === 'running' && FULL_SHA.test(branchTip(branch))).slice(0, 60);
+  const history = await deps.versions.list(projectId, head, [...interesting, ...otherBranches.map(branchTip)]);
+  const facts = new Map(history.commits.map(commit => [commit.sha, commit]));
+  // 分支末端只借它的提交说明，不进版本矩阵。
+  const meta = new Map(history.commits.filter((commit, index) => index < (history.mainCount || 0) || interesting.includes(commit.sha)).map(commit => [commit.sha, commit]));
   // 本地仓库里没有的提交，用发布时记下的说明兜底；再没有就只剩提交号。
   for (const sha of interesting) if (!meta.has(sha)) {
     const known = deps.clock.getMeta(projectId, sha);
@@ -160,7 +169,7 @@ export async function buildReleaseHub(deps: ReleaseHubDeps, projectId: string, v
   }
   const releasable = buildReleaseVersionIndex(state, projectId, deps.previewConfig);
   const describe = (sha: string, branch?: string) => {
-    const commit = meta.get(sha);
+    const commit = meta.get(sha) || facts.get(sha);
     const source = releasable.resolve(sha);
     return {
       sha, short: sha.slice(0, 7), tag: history.tags[sha], subject: commit?.subject || '', author: commit?.author || '', at: commit?.at || '',
@@ -170,10 +179,9 @@ export async function buildReleaseHub(deps: ReleaseHubDeps, projectId: string, v
       failed: environments.filter(env => env.lastFailure?.commit === sha && env.commit !== sha).map(env => env.id),
     };
   };
-  const versions = [...meta.keys()].map(sha => describe(sha));
+  const versions = [...meta.keys()].map((sha, index) => ({ ...describe(sha), onMain: index < (history.mainCount || 0) }));
   // 其他分支的最新一版：不进矩阵，只在「选版本」里给，原来能按分支发的照样能发。
-  const branches = state.getBranchesForProject(projectId).filter(branch => branch.branch !== mainBranch && branch.status === 'running' && FULL_SHA.test(branchTip(branch)))
-    .slice(0, 60).map(branch => ({ ...describe(branchTip(branch), branch.branch), at: branch.lastDeployAt || branch.createdAt || '' }));
+  const branches = otherBranches.map(branch => ({ ...describe(branchTip(branch), branch.branch), onMain: false, at: branch.lastDeployAt || branch.createdAt || '' }));
 
   /* ── 发布单 ── */
   const governance = state.getReleaseGovernance().authorizations;
@@ -215,8 +223,8 @@ export async function buildReleaseHub(deps: ReleaseHubDeps, projectId: string, v
     if (env.health.status === 'degraded') attention.push({ id: `slow-${env.id}`, tone: 'warn', detail: env.health.note || '健康检查时好时坏', action: { kind: 'env', envId: env.id } });
   }
 
-  const recent = runs.slice(0, 8).map(run => ({ releaseId: run.releaseId, targetId: run.targetId, commitSha: run.commitSha, status: run.status, startedAt: run.startedAt, finishedAt: run.finishedAt,
-    orderId: run.orderId || '', trigger: triggerOf(run), actor: releaseActorName(run.operator), step: isReleaseRunInFlight(run) ? run.progress?.currentStepId || null : null }));
+  const recent = runs.slice(0, 8).map(run => ({ releaseId: run.releaseId, targetId: run.targetId, commitSha: run.commitSha, status: isReleaseRunInFlight(run) ? 'running' : isSuccessfulReleaseRun(run) ? 'success' : run.failure?.code === 'release.cancelled' ? 'cancelled' : 'failed', startedAt: run.startedAt, finishedAt: run.finishedAt,
+    orderId: orderOfRun.get(run.releaseId)?.id || '', trigger: triggerOf(run), actor: releaseActorName(run.operator), step: isReleaseRunInFlight(run) ? run.progress?.currentStepId || null : null }));
   const windowDays = 30;
   const dora = computeReleaseDora(runs, { windowDays, nowMs });
   const inWindow = runs.filter(run => isReleaseRunTerminal(run.status) && Date.parse(run.startedAt) >= nowMs - windowDays * 86_400_000);

@@ -4,6 +4,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ReleaseOrderService, type CreateReleaseOrderInput } from '../../src/services/release-order-service.js';
 import { StateService } from '../../src/services/state.js';
+import { openLocalReleaseOrderStore, type ReleaseOrderStore } from '../../src/services/release-order-store.js';
 import { setReleaseHealthSource } from '../../src/services/release-health-snapshot.js';
 import { selfUpdateDrainBlockReason } from '../../src/services/deploy-drain.js';
 import { releaseOrderItems, type ReleaseOrder } from '../../src/domain/release-order.js';
@@ -18,7 +19,7 @@ const T0 = Date.parse('2026-11-12T08:00:00.000Z');
 
 describe('发布单', () => {
   let root: string; let state: StateService; let now: number; let counter: number;
-  let hook: ((run: ReleaseRun) => void) | undefined;
+  let hook: ((run: ReleaseRun, orderId?: string) => void) | undefined; let store: ReleaseOrderStore;
   let releases: ReturnType<typeof stub>; let governance: { request: ReturnType<typeof vi.fn> };
   let orders: ReleaseOrderService;
 
@@ -28,22 +29,22 @@ describe('发布单', () => {
 
   function stub() {
     return {
-      onRunStarted: vi.fn((next: (run: ReleaseRun) => void) => { hook = next; }),
+      onRunStarted: vi.fn((next: (run: ReleaseRun, orderId?: string) => void) => { hook = next; }),
       isTargetBusy: vi.fn((_id: string) => ({ busy: false })),
       startRelease: vi.fn(async (input: ReleaseStartInput) => {
         input.assertDispatchAllowed?.();
-        const next = run(input.targetId, { orderId: input.orderId, operator: input.operator });
-        state.addReleaseRun(next); hook?.(next); return next;
+        const next = run(input.targetId, { operator: input.operator });
+        state.addReleaseRun(next); hook?.(next, input.orderId); return next;
       }),
       startRollback: vi.fn(async (_id: string, operator: string, back: string, _batch: unknown, _auth: string | undefined, orderId?: string) => {
         const source = state.getReleaseRun(back)!;
-        const next = run(source.targetId, { orderId, operator, commitSha: source.commitSha, rollbackOf: back, status: 'rolling_back' as never });
-        state.addReleaseRun(next); hook?.(next); return next;
+        const next = run(source.targetId, { operator, commitSha: source.commitSha, rollbackOf: back, status: 'rolling_back' as never });
+        state.addReleaseRun(next); hook?.(next, orderId); return next;
       }),
       cancelRelease: vi.fn((id: string) => { state.patchReleaseRun(id, { status: 'failed', failure: { code: 'release.cancelled' } as never }); return { ok: true }; }),
     };
   }
-  const build = () => new ReleaseOrderService(state, releases as never, governance as never, {}, () => now);
+  const build = () => new ReleaseOrderService(state, store, releases as never, governance as never, {}, () => now);
   const create = (extra: Partial<CreateReleaseOrderInput> = {}) => orders.create({ projectId: 'p1', commitSha: SHA, waves: [['dev'], ['prod', 'cust']], observeMin: 5, trigger: 'manual', operator: 'user:1:lin', ...extra });
   const states = (order: ReleaseOrder) => releaseOrderItems(orders.get(order.id)).map(item => item.state);
   const finish = (targetId: string, status: 'success' | 'failed' = 'success') => {
@@ -55,7 +56,7 @@ describe('发布单', () => {
 
   beforeEach(() => {
     root = fs.mkdtempSync(path.join(os.tmpdir(), 'cds-release-order-')); now = T0; counter = 0; hook = undefined;
-    state = new StateService(path.join(root, 'state.json'), root); state.load();
+    state = new StateService(path.join(root, 'state.json'), root); state.load(); store = openLocalReleaseOrderStore(path.join(root, 'orders.json'), () => now);
     state.addProject({ id: 'p1', name: 'p1', slug: 'p1', kind: 'git', createdAt: '', updatedAt: '' });
     state.addBranch({ id: 'b1', projectId: 'p1', branch: 'main', worktreePath: root, services: {}, status: 'running', githubCommitSha: SHA, createdAt: '' } as BranchEntry);
     for (const id of ['dev', 'prod', 'cust']) state.upsertReleaseTarget({ id, projectId: 'p1', name: id, type: 'ssh', isEnabled: true, createdAt: '', strategy: { mode: 'project-script', scriptFile: 'r.sh' },
@@ -110,6 +111,18 @@ describe('发布单', () => {
     expect(releases.startRelease).toHaveBeenCalledWith(expect.objectContaining({ targetId: 'prod', authorizationId: 'a-prod' }));
   });
 
+  it('提交申请很慢时，建单和定时推进撞在一起也只提一张申请', async () => {
+    state.upsertReleaseTarget({ ...state.getReleaseTarget('prod')!, governance: { required: true, enabledAt: '', enabledBy: 'x' } });
+    let release = () => {}; const slow = new Promise<void>(resolve => { release = resolve; });
+    governance.request.mockImplementation(async () => { await slow; return { id: 'a-prod' }; });
+    const creating = create({ waves: [['prod']] });
+    await vi.waitFor(() => expect(governance.request).toHaveBeenCalled());
+    const ticking = orders.tick(); release();
+    const order = await creating; await ticking; await settle(order);
+    expect(governance.request).toHaveBeenCalledTimes(1);
+    expect(orders.get(order.id).events.filter(event => event.text.includes('已提交申请'))).toHaveLength(1);
+  });
+
   it('提交审批申请失败不会绕过审批直接发', async () => {
     state.upsertReleaseTarget({ ...state.getReleaseTarget('prod')!, governance: { required: true, enabledAt: '', enabledBy: 'x' } });
     governance.request.mockRejectedValue(new Error('主干读取失败'));
@@ -149,7 +162,7 @@ describe('发布单', () => {
     const order = await create(); await settle(order);
     const saved = structuredClone(orders.get(order.id));
     saved.waves[0].items[0] = { targetId: 'dev', targetName: 'dev', state: 'starting' };
-    state.saveReleaseOrder(saved); state.patchReleaseRun('run-1', { orderId: 'other' });
+    store.save(saved); now += 60_000; saved.waves[0].items[0].startedAt = new Date(now).toISOString(); store.save(saved);
     orders = build(); await orders.advance(order.id);
     expect(states(order)).toEqual(['failed', 'paused', 'paused']);
     expect(releases.startRelease).toHaveBeenCalledTimes(1);
@@ -186,9 +199,9 @@ describe('发布单', () => {
 
   it('从别的入口发起的发布也补一张单，且不会被发布单再派发一次', async () => {
     const outside = run('prod', { operator: 'user:2:he' }); state.addReleaseRun(outside); hook!(outside);
-    const [order] = state.getReleaseOrders('p1');
+    const [order] = store.list('p1');
     expect(order).toMatchObject({ adopted: true, trigger: 'manual', status: 'running' });
-    expect(state.getReleaseRun(outside.releaseId)?.orderId).toBe(order.id);
+    expect(store.orderIdOfRun(outside.releaseId)).toBe(order.id);
     finish('prod'); await orders.advance(order.id);
     expect(orders.get(order.id).status).toBe('success');
     expect(releases.startRelease).not.toHaveBeenCalled();

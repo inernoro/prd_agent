@@ -10,7 +10,7 @@ const SEP = '\x1f';
 const FORMAT = ['%H', '%an', '%aI', '%s'].join('%x1f');
 
 export interface ReleaseVersionCommit { sha: string; author: string; at: string; subject: string }
-export interface ReleaseVersionList { commits: ReleaseVersionCommit[]; tags: Record<string, string>; unavailableReason?: string }
+export interface ReleaseVersionList { commits: ReleaseVersionCommit[]; /** 前多少个来自主干，后面的是别处补上来的，先后不能互比。 */ mainCount?: number; tags: Record<string, string>; unavailableReason?: string }
 export interface ReleasePreviewFile { path: string; kind: 'added' | 'modified' | 'deleted'; area: string }
 export interface ReleaseCommitPreview {
   fromCommit: string; toCommit: string; same?: boolean; backwards?: boolean; diverged?: boolean; comparedAt: string;
@@ -78,7 +78,7 @@ export class ReleaseVersionReader {
     this.run = runner ?? createReleaseGitRunner(shell);
   }
 
-  /** head 是主干轴已经解析好的最新提交；extra 是各环境在跑、但可能不在最近 N 条里的提交。 */
+  /** 只沿主干自己走（first-parent）：每一行都是主干曾经停在的一版，先后关系才可靠。head 是主干轴已经解析好的最新提交；extra 是各环境在跑、但可能不在最近 N 条里的提交。 */
   async list(projectId: string, head: string, extra: string[]): Promise<ReleaseVersionList> {
     const root = this.rootOf(projectId);
     if (!root) return { commits: [], tags: {}, unavailableReason: '项目仓库不在本机，读不到提交' };
@@ -94,19 +94,15 @@ export class ReleaseVersionReader {
 
   private async read(root: string, head: string, extra: string[]): Promise<ReleaseVersionList> {
     const git = async (...args: string[]): Promise<string | undefined> => { try { return await this.run(['-C', root, ...args]); } catch { return undefined; } };
-    const recent = FULL_SHA.test(head) ? await git('log', '-n', String(this.limit), `--format=${FORMAT}`, head) : undefined;
+    const recent = FULL_SHA.test(head) ? await git('log', '--first-parent', '-n', String(this.limit), `--format=${FORMAT}`, head) : undefined;
     const commits = parseCommitLines(recent || '');
+    const mainCount = commits.length;
     const known = new Set(commits.map(commit => commit.sha));
     const missing = extra.filter(sha => !known.has(sha));
-    // 某个提交本地没有时，整条命令会失败：逐条退回，能读多少读多少。
-    if (missing.length) {
-      const together = await git('log', '--no-walk=sorted', `--format=${FORMAT}`, ...missing);
-      const rows = together !== undefined ? parseCommitLines(together)
-        : await missing.reduce<Promise<ReleaseVersionCommit[]>>(async (done, sha) => [...await done, ...parseCommitLines(await git('log', '-n', '1', `--format=${FORMAT}`, sha) || '')], Promise.resolve([]));
-      commits.push(...rows.sort((a, b) => b.at.localeCompare(a.at)));
-    }
+    // 某个提交本地没有就跳过它，其余的照常读。
+    if (missing.length) commits.push(...parseCommitLines(await git('log', '--no-walk=sorted', '--ignore-missing', `--format=${FORMAT}`, ...missing) || '').sort((a, b) => b.at.localeCompare(a.at)));
     const tags = parseTags(await git('for-each-ref', '--count=300', '--sort=-creatordate', '--format=%(refname:short)%1f%(objectname)%1f%(*objectname)', 'refs/tags') || '');
-    return { commits, tags, ...(commits.length ? {} : { unavailableReason: '读不到主干提交，请确认项目仓库已同步' }) };
+    return { commits, tags, mainCount, ...(commits.length ? {} : { unavailableReason: '读不到主干提交，请确认项目仓库已同步' }) };
   }
 
   /** 两个固定提交之间的差异不会变，算出来就留着；读取失败的不留。Git 读取是全局单队列，这里也不并发。 */

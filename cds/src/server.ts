@@ -148,6 +148,7 @@ import { createReleasesRouter } from './routes/releases.js';
 import { createReleaseGovernanceRouter } from './routes/release-governance.js';
 import { createReleaseHubRouter } from './routes/release-hub.js';
 import { ReleaseOrderService } from './services/release-order-service.js';
+import { openLocalReleaseOrderStore, type ReleaseOrderStore } from './services/release-order-store.js';
 import { ReleaseLogArchive } from './services/release-log-archive.js';
 import { ReleaseCommitClock } from './services/release-commit-clock.js';
 import { ReleaseCommitRailReader } from './services/release-commit-rail.js';
@@ -662,6 +663,8 @@ async function collectActiveHttpRequests(
 }
 
 export interface ServerDeps {
+  /** 发布单存储。Mongo 模式由启动流程先打开再传进来，缺省用状态目录下的本地文件。 */
+  releaseOrderStore?: ReleaseOrderStore;
   hostCapacityObservation?: HostCapacityObservationService;
   backupRetentionService?: import('./services/backup-retention.js').BackupRetentionService;
   ownedResourceLifecycle?: import('./services/owned-resource-task.js').OwnedResourceLifecycle;
@@ -2889,9 +2892,16 @@ export function createServer(deps: ServerDeps): express.Express {
   });
   const releaseReconciler: ReleaseRunReconciler = releaseService;
   // 发布单只编排顺序，执行仍走上面这同一个 releaseService；归档旁听发布事件，留住完整输出。
-  const releaseOrders = new ReleaseOrderService(deps.stateService, releaseService, releaseGovernance, deps.config);
+  const releaseOrderStore = deps.releaseOrderStore ?? openLocalReleaseOrderStore(path.join(workspaceStateDirectory, 'release-orders.json'));
+  deps.stateService.attachReleaseOrders(projectId => releaseOrderStore.list(projectId));
+  const releaseOrders = new ReleaseOrderService(deps.stateService, releaseOrderStore, releaseService, releaseGovernance, deps.config);
   releaseOrders.start();
-  const releaseLogArchive = new ReleaseLogArchive(path.join(deps.config.repoRoot, '.cds', 'release-archive'));
+  deps.registerResourceShutdown?.(async () => { releaseOrders.stop(); await releaseOrderStore.close(); });
+  const releaseLogArchive = new ReleaseLogArchive(path.join(deps.config.repoRoot, '.cds', 'release-archive'), runId => {
+    const id = releaseOrderStore.orderIdOfRun(runId);
+    const order = id ? releaseOrderStore.get(id) : undefined;
+    return order && { id: order.id, number: order.number };
+  });
   const releaseCommitClock = new ReleaseCommitClock({ shell: deps.shell, storePath: path.join(deps.config.repoRoot, '.cds', 'release-commit-times.json'),
     logger: { warn: (m) => console.warn(m) } });
   startReleaseRunReaper({ service: releaseReconciler });
@@ -6373,6 +6383,7 @@ export function createServer(deps: ServerDeps): express.Express {
     // 分两个实例等于两侧互相看不见对方的在途发布。见 ReleasesRouterDeps.releaseService。
     releaseService,
     commitClock: releaseCommitClock,
+    orderStore: releaseOrderStore,
   }));
   app.use('/api', createReleaseHubRouter({
     state: deps.stateService, orders: releaseOrders, releases: releaseService, governance: releaseGovernance, archive: releaseLogArchive, clock: releaseCommitClock,

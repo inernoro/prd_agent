@@ -21,7 +21,7 @@ const FLUSH_MS = 500;
 const SAFE_ID = /^[A-Za-z0-9_-]{1,80}$/;
 
 export type ReleaseRunSummary = Pick<ReleaseRun, 'releaseId' | 'projectId' | 'branchId' | 'commitSha' | 'targetId' | 'status' | 'startedAt' | 'finishedAt'
-  | 'operator' | 'orderId' | 'planId' | 'rollbackOf' | 'errorMessage'> & { branchName?: string; rawLines: number; keyLines: number; archivedAt: string };
+  | 'operator' | 'planId' | 'rollbackOf' | 'errorMessage'> & { orderId?: string; orderNumber?: number; branchName?: string; rawLines: number; keyLines: number; archivedAt: string };
 
 export const isKeyReleaseLine = (log: Pick<ReleaseLogEntry, 'level' | 'message'>): boolean => log.level !== 'info' || /\[(拦住|告警)\]/.test(log.message);
 
@@ -31,7 +31,9 @@ export class ReleaseLogArchive {
   private readonly summaries = new Map<string, ReleaseRunSummary>();
   private timer: ReturnType<typeof setTimeout> | undefined;
 
-  constructor(private readonly root: string, private readonly now: () => number = Date.now) {
+  /** orderOf：执行属于哪张发布单。单号一并记下，发布单淘汰后历史里仍查得到。 */
+  constructor(private readonly root: string, private readonly orderOf: (runId: string) => { id: string; number: number } | undefined = () => undefined,
+    private readonly now: () => number = Date.now) {
     try {
       const file = this.ledger();
       if (fs.existsSync(file)) for (const line of fs.readFileSync(file, 'utf8').split('\n')) {
@@ -80,8 +82,9 @@ export class ReleaseLogArchive {
   private settle(run: ReleaseRun): void {
     this.flush();
     const logs = this.read(run.releaseId) || run.logs || [];
+    const order = this.orderOf(run.releaseId);
     const row: ReleaseRunSummary = { releaseId: run.releaseId, projectId: run.projectId, branchId: run.branchId, commitSha: run.commitSha, targetId: run.targetId,
-      status: run.status, startedAt: run.startedAt, finishedAt: run.finishedAt, operator: run.operator, orderId: run.orderId, planId: run.planId,
+      status: run.status, startedAt: run.startedAt, finishedAt: run.finishedAt, operator: run.operator, orderId: order?.id, orderNumber: order?.number, planId: run.planId,
       rollbackOf: run.rollbackOf, errorMessage: run.errorMessage?.slice(0, 300), branchName: run.artifact?.branchName,
       rawLines: logs.length, keyLines: logs.filter(isKeyReleaseLine).length, archivedAt: new Date(this.now()).toISOString() };
     // 终态事件会随步骤收尾重复发出：内容没变就不再记一行。

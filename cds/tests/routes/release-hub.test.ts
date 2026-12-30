@@ -13,8 +13,10 @@ import { ReleaseLogArchive } from '../../src/services/release-log-archive.js';
 import { ReleaseCommitClock } from '../../src/services/release-commit-clock.js';
 import { ReleaseCommitRailReader } from '../../src/services/release-commit-rail.js';
 import { ReleaseVersionReader } from '../../src/services/release-version-reader.js';
+import { releaseFailureFacts } from '../../src/services/release-hub.js';
 import { releaseEvents } from '../../src/services/release-events.js';
 import { StateService } from '../../src/services/state.js';
+import { openLocalReleaseOrderStore } from '../../src/services/release-order-store.js';
 import type { BranchEntry, ReleaseRun } from '../../src/types.js';
 import { flushAllJsonStateStores } from '../../src/infra/state-store/json-backing-store.js';
 
@@ -38,13 +40,14 @@ describe('发布中心接口', () => {
     state = new StateService(path.join(root, 'state.json'), root); state.load();
     for (const id of ['p1', 'p2']) state.addProject({ id, name: id, slug: id, kind: 'git', gitDefaultBranch: 'main', createdAt: '', updatedAt: '' } as never);
     state.addBranch({ id: 'b1', projectId: 'p1', branch: 'main', worktreePath: repo, services: {}, status: 'running', githubCommitSha: shas[2], createdAt: '' } as BranchEntry);
-    for (const [id, environment, audience] of [['stage', 'staging'], ['prod', 'production'], ['cust', 'production', 'customer']]) state.upsertReleaseTarget({ id, projectId: 'p1', name: `${id}环境`, type: 'ssh', isEnabled: true, isCanonical: id !== 'cust', environment: environment as never,
-      audience: audience as never, createdAt: '', updatedAt: '', strategy: { mode: 'project-script', scriptFile: 'r.sh' }, ssh: { host: 'h.example.test', port: 22, user: 'u', privateKeyRef: 'k', appPath: `/srv/${id}`, deployCommand: '', healthcheckUrl: `https://${id}.example.test/healthz` } });
+    for (const [id, environment] of [['stage', 'staging'], ['prod', 'production'], ['cust', 'production']]) state.upsertReleaseTarget({ id, projectId: 'p1', name: `${id}环境`, type: 'ssh', isEnabled: true, isCanonical: id !== 'cust', environment: environment as never,
+      createdAt: '', updatedAt: '', strategy: { mode: 'project-script', scriptFile: 'r.sh' }, ssh: { host: 'h.example.test', port: 22, user: 'u', privateKeyRef: 'k', appPath: `/srv/${id}`, deployCommand: '', healthcheckUrl: `https://${id}.example.test/healthz` } });
     addRun('r1', 'prod', shas[0], 'success', '2026-11-01T00:00:00.000Z');
     addRun('r2', 'cust', shas[1], 'failed', '2026-11-02T00:00:00.000Z', { errorMessage: 'exit 1', logs: [{ seq: 1, at: '', level: 'error', message: '[拦住] 索引 a 键不同' }, { seq: 2, at: '', level: 'error', message: '[拦住] 索引 b 键不同' }] as never });
     const releases = { onRunStarted: vi.fn(), isTargetBusy: () => ({ busy: false }), startRelease: vi.fn(async () => { throw new Error('桩不执行'); }), startRollback: vi.fn(), cancelRelease: vi.fn(),
       preflight: vi.fn(async () => ({ ok: true, checks: [{ id: 'ssh', label: '目标主机可连接', status: 'pass', message: 'ok', blocking: true }] })) };
-    orders = new ReleaseOrderService(state, releases as never, undefined, {});
+    const store = openLocalReleaseOrderStore(); orders = new ReleaseOrderService(state, store, releases as never, undefined, {});
+    store.patchEnvironment({ id: 'cust', projectId: 'p1' }, { audience: 'customer' });
     archive = new ReleaseLogArchive(path.join(root, 'archive'));
     const rootOf = (id: string) => id === 'p1' ? repo : undefined;
     const runner = (args: readonly string[]) => execFileSync('git', [...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
@@ -72,13 +75,30 @@ describe('发布中心接口', () => {
     expect(again.body).toEqual({ unchanged: true, etag: body.etag, now: expect.any(String) });
   });
 
+  it('失败原因：错误里附带的整段输出不重复计数，处理办法用脚本自己写的', () => {
+    const tail = 'ssh exec exit=23\n--- stdout(tail) ---\n[拦住] 索引 a 键不同\n[拦住] 索引 b 库里没有\n建议：先迁移索引再重发';
+    const logs = ['[拦住] 索引 a 键不同', '[拦住] 索引 b 库里没有', '建议：先迁移索引再重发', tail, `发布脚本执行失败: ${tail}`].map((message, seq) => ({ seq, at: '', level: 'error', message }));
+    expect(releaseFailureFacts({ logs: logs as never, errorMessage: tail, failure: { summary: tail, suggestedAction: '核对退出码' } as never }))
+      .toEqual({ reason: '发布脚本拦住了 2 项', blocks: ['索引 a 键不同', '索引 b 库里没有'], suggestion: '先迁移索引再重发' });
+  });
+
+  it('其他分支的最新一版带提交说明，但不混进版本矩阵；本机没有的提交不拖累其余', async () => {
+    git('checkout', '-qb', 'feat/points'); const tip = commit('web/points.tsx', 'p', 'feat: 积分中心'); git('checkout', '-q', 'main');
+    state.addBranch({ id: 'b2', projectId: 'p1', branch: 'feat/points', worktreePath: repo, services: {}, status: 'running', githubCommitSha: tip, createdAt: '' } as BranchEntry);
+    state.addBranch({ id: 'b3', projectId: 'p1', branch: 'feat/gone', worktreePath: repo, services: {}, status: 'running', githubCommitSha: 'e'.repeat(40), createdAt: '' } as BranchEntry);
+    const { body } = await call('GET', '/releases/hub?project=p1');
+    expect(body.branches.find((row: any) => row.branch === 'feat/points')).toMatchObject({ sha: tip, subject: 'feat: 积分中心', author: 'Lin', onMain: false });
+    expect(body.branches.find((row: any) => row.branch === 'feat/gone')).toMatchObject({ subject: '' });
+    expect(body.versions.map((row: any) => row.sha)).toEqual([...shas].reverse());
+  });
+
   it('项目隔离：别的项目密钥看不到、动不了；没有项目身份的 AI 不能建单', async () => {
     who = { cdsProjectKey: { projectId: 'p2', keyId: 'k2' } };
     for (const [method, url, body] of [['GET', '/releases/hub?project=p1'], ['GET', '/releases/history?project=p1'], ['GET', '/releases/runs/r1/logs'], ['GET', `/releases/targets/prod/preview?commit=${shas[2]}`],
       ['POST', '/releases/orders', { projectId: 'p1', commit: shas[2], waves: [['prod']] }], ['POST', '/releases/environments/prod/rollback', { commit: shas[0] }], ['POST', '/releases/environments/cust/index-recheck', {}]] as const) {
       expect((await call(method, url, body)).status, `${method} ${url}`).toBe(403);
     }
-    expect(state.getReleaseOrders('p1')).toEqual([]);
+    expect(orders.store.list('p1')).toEqual([]);
   });
 
   it('上线差异：提交、文件、数据库改动、回到旧版', async () => {
@@ -96,6 +116,19 @@ describe('发布中心接口', () => {
     expect(body.environments[0]).toMatchObject({ skip: false, items: expect.arrayContaining([expect.objectContaining({ id: 'ssh', status: 'pass' }), expect.objectContaining({ id: 'staging', status: 'warn' })]) });
     expect((await call('POST', '/releases/orders/preflight', { projectId: 'p1', commit: shas[0], envIds: ['prod'] })).body.environments[0].skip).toBe(true);
     expect((await call('POST', '/releases/orders/preflight', { projectId: 'p1', commit: shas[1], envIds: ['prod'] })).body.environments[0].items[0]).toMatchObject({ id: 'version', status: 'fail' });
+  });
+
+  it('检查：要审批的环境没有留存产物时先说明，回滚不受它影响', async () => {
+    const ids = async (commit: string, rollback = false) => ((await call('POST', '/releases/orders/preflight', { projectId: 'p1', commit, envIds: ['prod'], rollback })).body.environments[0].items as any[]);
+    addRun('r4', 'prod', shas[2], 'success', '2026-11-04T00:00:00.000Z');
+    const resolve = vi.spyOn(orders, 'resolveVersion').mockReturnValue({ ok: true, kind: 'pinned', branchId: 'b1', branchName: 'main', source: {} } as never);
+    expect((await ids(shas[0])).some(item => item.id === 'approval-artifact')).toBe(false);
+    state.upsertReleaseTarget({ ...state.getReleaseTarget('prod')!, governance: { required: true } as never });
+    expect(await ids(shas[0])).toContainEqual(expect.objectContaining({ id: 'approval-artifact', status: 'fail', blocking: true }));
+    expect((await ids(shas[0], true)).filter(item => item.status === 'fail')).toEqual([]);
+    resolve.mockReturnValue({ ok: false, reason: '没有部署过' } as never);
+    expect((await ids(shas[0], true)).filter(item => item.status === 'fail')).toEqual([]);
+    expect(await ids(shas[1], true)).toEqual([expect.objectContaining({ id: 'version', status: 'fail', blocking: true })]);
   });
 
   it('归档：完整输出不受状态库截断影响，记录淘汰后仍能查到摘要和原文', async () => {

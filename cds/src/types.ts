@@ -1948,10 +1948,6 @@ export interface ReleaseTarget {
   archivedBy?: string;
   archiveReason?: string;
   environment?: 'production' | 'staging' | 'other';
-  /** 发布中心矩阵列头用的短名。只影响显示。 */
-  shortName?: string;
-  /** 这个环境是自己用还是给客户用。只影响分组和默认分波，缺省按自己用。 */
-  audience?: 'internal' | 'customer';
   /** 同一项目同一环境最多一个启用的 canonical 目标。 */
   isCanonical?: boolean;
   /** 服务端从 Project 快照生成，禁止由调用方自由指定。 */
@@ -2124,10 +2120,6 @@ export interface ReleaseRun {
   governance?: import('./domain/release-governance.js').ReleaseGovernanceReceipt;
   batchId?: string;
   batchAttemptId?: string;
-  /** 所属发布单。旧记录没有。 */
-  orderId?: string;
-  /** 失败后人工处理完、重新跑过发布前检查的结论。只说明「可以再发」，不改写失败本身。 */
-  recheck?: { at: string; by: string; ok: boolean; message: string };
   releaseId: string;
   projectId: string;
   branchId: string;
@@ -2375,8 +2367,6 @@ export interface CdsState {
   releaseGovernance?: import('./domain/release-governance.js').ReleaseGovernanceState;
   /** Durable ordered batches, including request receipts; old state may omit it. */
   releaseBatches?: Record<string, import('./domain/release-batch.js').ReleaseBatch>;
-  /** 发布单（分波、审批、定时）。seq 是每个项目的单号计数，淘汰旧单后也不回退。 */
-  releaseOrders?: { byId: Record<string, import('./domain/release-order.js').ReleaseOrder>; seq: Record<string, number> };
   /** Immutable release run records keyed by releaseId. */
   releaseRuns?: Record<string, ReleaseRun>;
   /** Per-branch append-only container log archives owned by CDS. */
