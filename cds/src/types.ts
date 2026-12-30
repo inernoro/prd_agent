@@ -2845,6 +2845,8 @@ export type ScheduledJobSchedule =
  * 的新版本——编译和测试都发现不了的语义级错误。
  */
 export type ReleaseJobSource =
+  /** 仅限 MAP 正式环境。由调度器核对累计差异和同一主线版本，旧实例没有 branchId，不能误走普通定时发布。 */
+  | { kind: 'verified-map-main' }
   | { kind: 'branch'; branchId: string }
   | { kind: 'promote'; fromTargetId: string };
 

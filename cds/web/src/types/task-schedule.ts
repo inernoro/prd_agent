@@ -17,7 +17,7 @@ export interface ScheduledJobTarget {
   // 编辑表单在发布中心的「自动发布」页签落地；这些字段必须原样带回后端，
   // 否则用户在本页改个名字就会把发布配置整块抹掉。
   targetId?: string;
-  source?: { kind: 'branch'; branchId: string } | { kind: 'promote'; fromTargetId: string };
+  source?: { kind: 'branch'; branchId: string } | { kind: 'promote'; fromTargetId: string } | { kind: 'verified-map-main' };
   dryRun?: boolean;
   requireApproval?: boolean;
   rollbackOnFailure?: boolean;

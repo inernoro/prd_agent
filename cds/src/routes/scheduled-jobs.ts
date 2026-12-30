@@ -1,5 +1,6 @@
 import { Router, type Request, type Response } from 'express';
 import crypto from 'node:crypto';
+import { isMapDestination } from '../services/map-main-release.js';
 import type { StateService } from '../services/state.js';
 import type { ReleaseJobSource, ScheduledJob, ScheduledJobAction, ScheduledJobSchedule, ScheduledJobTarget } from '../types.js';
 import type { ScheduledJobService } from '../services/scheduled-job-service.js';
@@ -148,6 +149,10 @@ export function createScheduledJobsRouter(deps: ScheduledJobsRouterDeps): Router
     if ('error' in input) { res.status(400).json({ error: input.error }); return; }
     if (!requireProjectTargets(req, res, input.actions)) return;
 
+    // 旧编辑器不认识主线核对来源，不能把它静默降级为无条件定时发布。
+    if (jobTargets(existing).some(isMapReconciliation) && !input.actions.some(isMapReconciliation)) {
+      res.status(400).json({ error: '不能移除主线检查。如需改用普通发布，请先停用本规则并另建任务。' }); return;
+    }
     const preserveNextRunAt = existing.enabled === input.enabled && schedulesEqual(existing.schedule, input.schedule);
     const job = scheduledJobService.normalizeJob({
       ...existing,
@@ -226,6 +231,10 @@ function resolveProjectFilter(
   return projectId;
 }
 
+function isMapReconciliation(action: ScheduledJobTarget | undefined) {
+  return action?.type === 'release' && action.source.kind === 'verified-map-main';
+}
+
 function parseJobInput(body: any, stateService: StateService): {
   projectId: string;
   name: string;
@@ -253,6 +262,9 @@ function parseJobInput(body: any, stateService: StateService): {
     allowDeferredBranch: schedule.type === 'push',
   });
   if ('error' in actions) return actions;
+  if (actions.some(isMapReconciliation) && (actions.length !== 1 || schedule.type !== 'interval')) {
+    return { error: 'MAP 主线核对只允许单独按间隔执行' };
+  }
 
   let completion: ScheduledJob['completion'];
   if (body?.completion != null) {
@@ -351,6 +363,9 @@ function parseTarget(raw: any, ctx: ParseTargetContext): ScheduledJobTarget | { 
     }
     const source = parseReleaseSource(raw.source, ctx);
     if ('error' in source) return source;
+    if (source.kind === 'verified-map-main' && !isMapDestination(releaseTarget)) {
+      return { error: '主线核对仅适用于 MAP 的正式发布目标' };
+    }
     return {
       type: 'release',
       targetId,
@@ -358,7 +373,7 @@ function parseTarget(raw: any, ctx: ParseTargetContext): ScheduledJobTarget | { 
       ...(raw.dryRun === true ? { dryRun: true } : {}),
       ...(raw.requireApproval === true ? { requireApproval: true } : {}),
       ...(raw.rollbackOnFailure === true ? { rollbackOnFailure: true } : {}),
-      ...(raw.skipWhenUnchanged === true ? { skipWhenUnchanged: true } : {}),
+      ...(source.kind === 'verified-map-main' || raw.skipWhenUnchanged === true ? { skipWhenUnchanged: true } : {}),
     };
   }
   if (raw?.type === 'http') {
@@ -389,6 +404,7 @@ function parseTarget(raw: any, ctx: ParseTargetContext): ScheduledJobTarget | { 
 }
 
 function parseReleaseSource(raw: any, ctx: ParseTargetContext): ReleaseJobSource | { error: string } {
+  if (raw?.kind === 'verified-map-main') return { kind: 'verified-map-main' };
   if (raw?.kind === 'promote') {
     const fromTargetId = cleanText(raw.fromTargetId, 120);
     if (!fromTargetId) return { error: '提升来源环境必填' };
@@ -415,7 +431,7 @@ function parseReleaseSource(raw: any, ctx: ParseTargetContext): ReleaseJobSource
     }
     return { kind: 'branch', branchId };
   }
-  return { error: '发布来源无效，必须是 branch 或 promote' };
+  return { error: '发布来源无效，请选择分支、环境提升或 MAP 主线核对' };
 }
 
 function isSafeRelativeCommandCwd(cwd: string): boolean {

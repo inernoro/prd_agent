@@ -100,6 +100,25 @@ describe('/api/scheduled-jobs · release 动作校验', () => {
     ...extra,
   });
 
+  it('MAP 核对必须单独按间隔运行，旧客户端不能静默改回普通定时来源', async () => {
+    const action = { type: 'release', targetId: 'target-prod', source: { kind: 'verified-map-main' } };
+    const job = baseJob(action, { schedule: { type: 'interval', intervalMinutes: 5 } });
+    const create = (body: unknown) => request(server, 'POST', '/api/scheduled-jobs', body);
+    expect((await create(job)).status).toBe(400);
+    const target = stateService.getReleaseTarget('target-prod')!;
+    Object.assign(target, { environment: 'production', isCanonical: true, projectIdentity: { repository: 'inernoro/prd_agent' } });
+    target.ssh!.healthcheckUrl = 'https://map.ebcone.net/api/version';
+    expect((await create(baseJob(action))).status).toBe(400);
+    expect((await create({ ...job, actions: [action, action] })).status).toBe(400);
+    const result = await create(job);
+    expect(result.status).toBe(201);
+    expect(result.body.job.actions[0]).toMatchObject({ ...action, skipWhenUnchanged: true });
+    const path = '/api/scheduled-jobs/' + result.body.job.id;
+    expect((await request(server, 'PATCH', path, { enabled: false })).status).toBe(200);
+    const weaker = { ...action, source: { kind: 'branch', branchId: 'b1' } };
+    expect((await request(server, 'PATCH', path, { actions: [weaker] })).status).toBe(400);
+  });
+
   it('缺 targetId 时 400', async () => {
     const res = await request(server, 'POST', '/api/scheduled-jobs', baseJob({ type: 'release', source: { kind: 'branch', branchId: 'b1' } }));
     expect(res.status).toBe(400);
