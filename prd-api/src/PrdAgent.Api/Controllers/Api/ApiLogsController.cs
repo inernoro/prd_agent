@@ -163,7 +163,9 @@ public class ApiLogsController : ControllerBase
         [FromQuery] string? direction = null,
         [FromQuery] string? status = null,
         [FromQuery] bool excludeNoise = false,
-        [FromQuery] bool excludeRunning = false) => WithQueryBudget(async ct =>
+        [FromQuery] bool excludeRunning = false,
+        [FromQuery] string? phase = null,
+        [FromQuery] string? previewKey = null) => WithQueryBudget(async ct =>
     {
         page = Math.Max(1, page);
         pageSize = Math.Clamp(pageSize, 10, 200);
@@ -191,12 +193,31 @@ public class ApiLogsController : ControllerBase
         // 仅按日期、状态、请求方式等过滤仍可能命中大部分历史。
         var targeted = new[] { requestId, sessionId, groupId, clientId, userId, path, appName }
             .Any(value => !string.IsNullOrWhiteSpace(value));
-        var (rawItems, total) = await ApiLogQueries.PageAsync(
-            _db.ApiRequestLogs, filter, status == "running", page, pageSize, ct, targeted, new(from, to));
+        var range = new ApiLogQueries.TimeRange(from, to);
+        var logs = _db.ApiRequestLogs;
+        ApiLogQueries.FirstPage? first = null;
+        if (page == 1 && status != "running")
+        {
+            if (phase == "page")
+                first = await ApiLogQueries.FirstPageAsync(logs, filter, range, targeted, pageSize, ct);
+            else if (phase == "total")
+                first = await ApiLogQueries.TotalAsync(logs, filter, range, targeted, pageSize, previewKey, ct);
+        }
+        (List<ApiRequestLog> rawItems, long? total) = first != null
+            ? (first.Items, first.Total)
+            : await ApiLogQueries.PageAsync(logs, filter, status == "running", page, pageSize, ct, targeted, range);
+
+        IActionResult Result(object items) => first == null
+            ? Ok(ApiResponse<object>.Ok(new { items, total, page, pageSize }))
+            : Ok(ApiResponse<object>.Ok(new
+            {
+                items, total, page, pageSize, hasMore = !total.HasValue || total > pageSize,
+                first.PreviewKey, first.ReplacePage
+            }));
 
         // 批量解析用户名（避免 N+1 查询）
         if (rawItems.Count == 0)
-            return Ok(ApiResponse<object>.Ok(new { items = Array.Empty<object>(), total, page, pageSize }));
+            return Result(Array.Empty<object>());
         var listUserIds = rawItems.Select(x => x.UserId).Where(x => !string.IsNullOrWhiteSpace(x)).Distinct().ToArray();
         var listUsers = await _db.Users.Find(u => listUserIds.Contains(u.UserId))
             .Project(u => new { u.UserId, u.Username })
@@ -238,7 +259,7 @@ public class ApiLogsController : ControllerBase
             // 注意：responseBody 只在 Detail 接口返回，避免列表循环增长
         }).ToList();
 
-        return Ok(ApiResponse<object>.Ok(new { items, total, page, pageSize }));
+        return Result(items);
     });
 
     private async Task<(ApiRequestLog? Log, IActionResult? Error)> ReadLogAsync(string id)
