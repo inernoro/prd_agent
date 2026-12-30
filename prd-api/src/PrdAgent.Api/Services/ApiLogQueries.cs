@@ -113,6 +113,9 @@ internal static partial class ApiLogQueries
 
     internal readonly record struct TimeRange(DateTime? From, DateTime? To)
     {
+        // 单侧日期不能推断命中量。双侧至少 30 天且确实取得预览才按宽区间优化精确统计。
+        internal bool Wide => From is DateTime from && To is DateTime to && to - from >= TimeSpan.FromDays(30);
+
         internal FilterDefinition<ApiRequestLog> Apply(FilterDefinition<ApiRequestLog> filter)
         {
             if (From.HasValue) filter &= Builders<ApiRequestLog>.Filter.Gte(x => x.StartedAt, From.Value);
@@ -266,7 +269,8 @@ internal static partial class ApiLogQueries
         }
 
         // 补写和并发完成可能改变按请求时间排列的首页。一次统计同时核对，顺序相同则不重读预览。
-        return await HistoryAsync(logs, filter, targeted, 1, size, viewer, null, previewKey, started, ct);
+        return await HistoryAsync(logs, filter, targeted, 1, size, viewer, null, previewKey, started, ct,
+            widePreview: range.Wide);
     }
 
     internal static async Task<(List<ApiRequestLog> Items, long Total)> PageAsync(

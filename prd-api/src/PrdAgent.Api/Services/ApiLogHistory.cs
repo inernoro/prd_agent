@@ -87,14 +87,14 @@ internal static partial class ApiLogQueries
         }
     }
 
-    private static (string Scope, bool Broad) Describe(FilterDefinition<ApiRequestLog> filter, string viewer, int size)
+    private static (string Scope, bool Broad) Describe(FilterDefinition<ApiRequestLog> filter, string viewer, int size, bool widePreview)
     {
         var rendered = filter.Render(new RenderArgs<ApiRequestLog>(
             BsonSerializer.LookupSerializer<ApiRequestLog>(), BsonSerializer.SerializerRegistry));
         var fields = new BsonDocument { { "viewer", viewer }, { "size", size }, { "filter", rendered } };
-        // 仅默认条件和日期区间从新写入侧开始排，减少 topN 替换。其它筛选保留执行计划选择。
+        // 默认条件和已预览的宽区间从新写入侧开始排，减少 topN 替换。其余保留执行计划选择。
         var broad = rendered.Elements.All(e => e.Value is BsonDocument op &&
-            (e.Name == "StartedAt" || e.Name == "Status" && op.Contains("$ne") || e.Name == "Path" && op.Contains("$nin")));
+            (widePreview && e.Name == "StartedAt" || e.Name == "Status" && op.Contains("$ne") || e.Name == "Path" && op.Contains("$nin")));
         return (Convert.ToHexString(SHA256.HashData(fields.ToBson())), broad);
     }
 
@@ -121,11 +121,12 @@ internal static partial class ApiLogQueries
 
     private static async Task<HistoryPage> HistoryAsync(IMongoCollection<ApiRequestLog> logs,
         FilterDefinition<ApiRequestLog> filter, bool targeted, int page, int size, string viewer,
-        string? historyKey, string? previewKey, long started, CancellationToken ct, TimeProvider? clock = null)
+        string? historyKey, string? previewKey, long started, CancellationToken ct, TimeProvider? clock = null,
+        bool widePreview = false)
     {
         var offset = (long)(page - 1) * size;
         var cache = History.GetValue(logs.Database, _ => new HistoryCache());
-        var (scope, broad) = Describe(filter, viewer, size);
+        var (scope, broad) = Describe(filter, viewer, size, widePreview);
         var address = new Address(historyKey ?? Guid.NewGuid().ToString("N"), scope);
 
         async Task<Block> ReadBlock()

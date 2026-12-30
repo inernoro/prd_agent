@@ -406,12 +406,18 @@ public class ApiLogQueriesTests
     }
 
     [Theory]
-    [InlineData(false, false, false)]
-    [InlineData(true, false, false)]
-    [InlineData(false, true, false)]
-    [InlineData(true, false, true)]
-    [InlineData(false, false, true)]
-    public async Task RecentPreviewDoesNotCountAndTheFullRankingOnlyReloadsChangedRows(bool changed, bool filtered, bool dated)
+    [InlineData(false, false, null, null, true)]
+    [InlineData(true, false, null, null, true)]
+    [InlineData(false, true, null, null, false)]
+    [InlineData(true, false, 0, 129600, true)]
+    [InlineData(false, false, 0, 43200, true)]
+    [InlineData(false, false, 0, 43199, false)]
+    [InlineData(false, false, 0, 15, false)]
+    [InlineData(false, false, 0, null, false)]
+    [InlineData(false, false, null, 0, false)]
+    [InlineData(false, true, 0, 129600, false)]
+    public async Task RecentPreviewDoesNotCountAndTheFullRankingOnlyReloadsChangedRows(
+        bool changed, bool filtered, int? startMinutes, int? endMinutes, bool reverseScan)
     {
         var logs = new Mock<IMongoCollection<ApiRequestLog>>(MockBehavior.Strict);
         var serializer = BsonSerializer.LookupSerializer<ApiRequestLog>();
@@ -421,7 +427,8 @@ public class ApiLogQueriesTests
         var f = Builders<ApiRequestLog>.Filter;
         var filter = f.Ne(x => x.Status, "running") & f.Nin(x => x.Path, new[] { "/api/logs/api" });
         if (filtered) filter &= f.Eq(x => x.Method, "GET");
-        var range = dated ? new ApiLogQueries.TimeRange(DateTime.UnixEpoch, DateTime.UnixEpoch.AddDays(90)) : default;
+        static DateTime? At(int? minutes) => minutes.HasValue ? DateTime.UnixEpoch.AddMinutes(minutes.Value) : null;
+        var range = new ApiLogQueries.TimeRange(At(startMinutes), At(endMinutes));
         var expected = range.Apply(filter).Render(renderer);
         var ids = new BsonArray { "new", "old" };
         var exact = changed ? new BsonArray { "late", "new" } : ids;
@@ -434,15 +441,15 @@ public class ApiLogQueriesTests
                 Assert.False(options.AllowDiskUse);
                 if (++calls == 2)
                 {
-                    if (filtered) Assert.Null(options.Hint);
-                    else Assert.Equal(new BsonDocument("$natural", -1), options.Hint);
+                    if (reverseScan) Assert.Equal(new BsonDocument("$natural", -1), options.Hint);
+                    else Assert.Null(options.Hint);
                     Assert.Equal(expected, stages[0]["$match"]);
                     Assert.Equal(ApiLogQueries.RankIds(30001, true), stages[1]);
                     var keys = exact.Concat(Enumerable.Range(3, 498).Select(i => (BsonValue)$"older-{i}"));
                     return Task.FromResult(Cursor([Ranked(keys.Select((id, i) => Pair(id, -i)), 500)]));
                 }
                 Assert.Equal(new BsonDocument("$natural", -1), options.Hint);
-                Assert.Equal(dated ? 131072 : 512, stages[0]["$limit"].ToInt32());
+                Assert.Equal(endMinutes.HasValue ? 131072 : 512, stages[0]["$limit"].ToInt32());
                 Assert.Equal(expected, stages[1]["$match"]);
                 Assert.Equal(512, stages[2]["$limit"].ToInt32());
                 Assert.Equal(new BsonDocument { { "_id", 1 }, { "StartedAt", 1 } }, stages[3]["$project"]);
@@ -854,7 +861,7 @@ public class ApiLogQueriesTests
                         Assert.Equal(ApiLogQueries.FromBoundary(last, 3600000)["$or"], bounds);
                         remaining = remaining.Where(id => StoreId(id).CompareTo(last) <= 0);
                     }
-                    else Assert.Equal(new BsonDocument("$natural", -1), options.Hint);
+                    else Assert.Null(options.Hint);
                     Assert.Equal(ApiLogQueries.RankIds(30001, true), stages[1]);
                     var result = Ranked(remaining.Take(30001).Select(id => Pair(StoreId(id), 3600000)), remaining.Count());
                     return Task.FromResult<IAsyncCursor<BsonDocument>>(new TestCursor<BsonDocument>(
