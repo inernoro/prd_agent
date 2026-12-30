@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using MongoDB.Driver;
+using PrdAgent.Api.Extensions;
 using PrdAgent.Api.Services;
 using PrdAgent.Core.Attributes;
 using PrdAgent.Core.Models;
@@ -80,6 +81,10 @@ public class ApiLogsController : ControllerBase
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(aborted);
         deadline.CancelAfter(ApiLogQueries.RequestLimit);
         try { return await query(deadline.Token); }
+        catch (ApiLogQueries.HistoryExpiredException)
+        {
+            return Conflict(ApiResponse<object>.Fail("LOG_HISTORY_EXPIRED", "日志查询已失效，请重新查询并从第一页查看。"));
+        }
         catch (MongoExecutionTimeoutException) { return QueryTimedOut(); }
         catch (OperationCanceledException) when (!aborted.IsCancellationRequested) { return QueryTimedOut(); }
     }
@@ -165,7 +170,8 @@ public class ApiLogsController : ControllerBase
         [FromQuery] bool excludeNoise = false,
         [FromQuery] bool excludeRunning = false,
         [FromQuery] string? phase = null,
-        [FromQuery] string? previewKey = null) => WithQueryBudget(async ct =>
+        [FromQuery] string? previewKey = null,
+        [FromQuery] string? historyKey = null) => WithQueryBudget(async ct =>
     {
         page = Math.Max(1, page);
         pageSize = Math.Clamp(pageSize, 10, 200);
@@ -195,24 +201,31 @@ public class ApiLogsController : ControllerBase
             .Any(value => !string.IsNullOrWhiteSpace(value));
         var range = new ApiLogQueries.TimeRange(from, to);
         var logs = _db.ApiRequestLogs;
-        ApiLogQueries.FirstPage? first = null;
-        if (page == 1 && status != "running")
+        ApiLogQueries.HistoryPage? history = null;
+        if (historyKey != null)
+        {
+            if (status == "running" || phase != null || !Guid.TryParseExact(historyKey, "N", out _))
+                throw new ApiLogQueries.HistoryExpiredException();
+            history = await ApiLogQueries.ContinueAsync(logs, filter, range, targeted, page, pageSize,
+                this.GetRequiredUserId(), historyKey, ct);
+        }
+        else if (page == 1 && status != "running")
         {
             if (phase == "page")
-                first = await ApiLogQueries.FirstPageAsync(logs, filter, range, targeted, pageSize, ct);
+                history = await ApiLogQueries.FirstPageAsync(logs, filter, range, targeted, pageSize, this.GetRequiredUserId(), ct);
             else if (phase == "total")
-                first = await ApiLogQueries.TotalAsync(logs, filter, range, targeted, pageSize, previewKey, ct);
+                history = await ApiLogQueries.TotalAsync(logs, filter, range, targeted, pageSize, previewKey, this.GetRequiredUserId(), ct);
         }
-        (List<ApiRequestLog> rawItems, long? total) = first != null
-            ? (first.Items, first.Total)
+        (List<ApiRequestLog> rawItems, long? total) = history != null
+            ? (history.Items, history.Total)
             : await ApiLogQueries.PageAsync(logs, filter, status == "running", page, pageSize, ct, targeted, range);
 
-        IActionResult Result(object items) => first == null
+        IActionResult Result(object items) => history == null
             ? Ok(ApiResponse<object>.Ok(new { items, total, page, pageSize }))
             : Ok(ApiResponse<object>.Ok(new
             {
-                items, total, page, pageSize, hasMore = !total.HasValue || total > pageSize,
-                first.PreviewKey, first.ReplacePage
+                items, total, page, pageSize, hasMore = !total.HasValue || total > (long)page * pageSize,
+                history.PreviewKey, history.ReplacePage, history.HistoryKey
             }));
 
         // 批量解析用户名（避免 N+1 查询）
