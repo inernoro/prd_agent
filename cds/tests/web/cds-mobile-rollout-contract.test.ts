@@ -35,6 +35,9 @@ describe('CDS 阶段二移动端真实页面改造不变量', () => {
     const mobileBlock = css.slice(css.indexOf('@media (max-width: 639px)'));
     expect(mobileBlock).toContain('.dw-card-grid { grid-template-columns: minmax(0, 1fr);');
     expect(mobileBlock).toContain('flex-direction: row;');
+
+    const v18Css = read('pages/design-workspace/design-v18.css');
+    expect(v18Css).not.toContain('.dw-card-grid { grid-template-columns: repeat(2,');
   });
 
   it('发布中心窄屏单行可滑页签、索引告警可折叠、卡片列表仅首张待发环境用实心主按钮', () => {
