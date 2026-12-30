@@ -21,6 +21,17 @@ test('收费依据区分上游、原价、补估和未知，零金额也保留',
   assert.equal(spendEvidence({ source: 'channel_reference', usd: .1 }).label, '模型参考价');
   assert.equal(spendEvidence({ source: 'reference_upper', usd: .1 }).label, '按较高价估算');
   assert.match(spendEvidence({ source: 'reference', reason: '补估', referenceDate: '2026-12-22' }).title, /2026-12-22/);
+  const doubaoChat = spendEvidence({ source: 'reference', cny: 0.0023364, reason: '按火山方舟公开价估算（人民币单列）', referenceDate: '2026-12-30' });
+  assert.equal(doubaoChat.amount, '¥0.002336');
+  assert.match(doubaoChat.title, /厂商公开价.*2026-12-30/);
+  assert.doesNotMatch(doubaoChat.title, /OpenAI/);
+  const doubaoAsr = spendEvidence({ source: 'speech_reference', cny: 0.003333, reason: '按豆包录音识别回执时长、每小时 0.8 元估算，未扣除资源包或折扣', referenceDate: '2026-12-30' });
+  assert.equal(doubaoAsr.label, '按时长估算');
+  assert.equal(doubaoAsr.amount, '¥0.003333');
+  const openAiTts = spendEvidence({ source: 'speech_reference', usd: 0.0010125, reason: '按 OpenAI PCM 音频时长与 gpt-4o-mini-tts 官方参考价 $0.015/分钟估算', referenceDate: '2026-12-30' });
+  assert.equal(openAiTts.label, '按时长估算');
+  assert.equal(openAiTts.amount, '$0.001012');
+  assert.match(openAiTts.title, /OpenAI 语音参考价/);
 });
 
 test('自然周和月可查看逐条记录，按本人设置和关闭提醒，失败不显示零消费', async () => {

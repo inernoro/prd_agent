@@ -134,11 +134,47 @@ public class DoubaoAsrTransformer : IAsyncExchangeTransformer
             fullText = directText?.GetValue<string>() ?? "";
         }
 
+        // 将上游明确回报的音频时长置于响应 JSON 顶部，避免长转写日志截断后丢失计费时长证据。
+        var audioDurationMs = ExtractAudioDurationMs(rawResponse);
+        if (audioDurationMs is > 0)
+            response["audio_duration_ms"] = audioDurationMs.Value;
+
         response["text"] = fullText;
         response["segments"] = segments;
         response["language"] = "zh";
 
         return response;
+    }
+
+    private static long? ExtractAudioDurationMs(JsonObject rawResponse)
+    {
+        if (rawResponse.TryGetPropertyValue("audio_info", out var audioInfoNode)
+            && audioInfoNode is JsonObject audioInfo)
+        {
+            var ms = (long)Math.Round(TryGetNodeDouble(audioInfo, "duration"));
+            if (ms > 0) return ms;
+        }
+
+        if (rawResponse.TryGetPropertyValue("result", out var resultNode))
+        {
+            if (resultNode is JsonObject resultObj)
+            {
+                var ms = (long)Math.Round(TryGetDurationSeconds(resultObj) * 1000.0);
+                if (ms > 0) return ms;
+            }
+            else if (resultNode is JsonArray resultArr)
+            {
+                long totalMs = 0;
+                foreach (var item in resultArr)
+                {
+                    if (item is JsonObject itemObj)
+                        totalMs += (long)Math.Round(TryGetDurationSeconds(itemObj) * 1000.0);
+                }
+                if (totalMs > 0) return totalMs;
+            }
+        }
+
+        return null;
     }
 
     private static void AppendResultObject(

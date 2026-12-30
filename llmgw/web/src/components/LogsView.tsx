@@ -1,6 +1,7 @@
 // OpenRouter 风格日志主体：同一字号体系、可比较的完整列、3 个真实数据视图和独立详情页。
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import type { CSSProperties, ReactNode } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { History, RefreshCw, ChartNoAxesCombined, Search, SlidersHorizontal, ScanSearch, X } from 'lucide-react';
@@ -222,6 +223,103 @@ function columnMinWidth(width: string): number {
   return 96;
 }
 
+function ColumnHelpButton({
+  label,
+  tip,
+  icon = '?',
+}: {
+  label: string;
+  tip: string;
+  icon?: 'i' | '?';
+}) {
+  const [open, setOpen] = useState(false);
+  const [pos, setPos] = useState<{ top: number; left: number }>({ top: 0, left: 12 });
+  const btnRef = useRef<HTMLButtonElement>(null);
+  const popRef = useRef<HTMLDivElement>(null);
+
+  const updatePos = useCallback(() => {
+    const el = btnRef.current;
+    if (!el || typeof window === 'undefined') return;
+    const rect = el.getBoundingClientRect();
+    const vw = window.innerWidth || 1024;
+    const vh = window.innerHeight || 768;
+    const width = Math.min(312, Math.max(200, vw - 24));
+    const left = Math.max(12, Math.min(rect.left + rect.width / 2 - width / 2, vw - width - 12));
+    const estimatedHeight = 128;
+    const top = rect.bottom + 8 + estimatedHeight > vh && rect.top > estimatedHeight + 16
+      ? Math.max(12, rect.top - estimatedHeight - 8)
+      : rect.bottom + 8;
+    setPos({ top, left });
+  }, []);
+
+  useEffect(() => {
+    if (!open) return;
+    updatePos();
+    const onPointerDown = (e: PointerEvent | MouseEvent) => {
+      const target = e.target as Node | null;
+      if (!target) return;
+      if (btnRef.current?.contains(target) || popRef.current?.contains(target)) return;
+      setOpen(false);
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setOpen(false);
+        btnRef.current?.focus();
+      }
+    };
+    const onViewportChange = () => updatePos();
+    document.addEventListener('pointerdown', onPointerDown, true);
+    document.addEventListener('keydown', onKeyDown, true);
+    window.addEventListener('resize', onViewportChange);
+    window.addEventListener('scroll', onViewportChange, true);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown, true);
+      document.removeEventListener('keydown', onKeyDown, true);
+      window.removeEventListener('resize', onViewportChange);
+      window.removeEventListener('scroll', onViewportChange, true);
+    };
+  }, [open, updatePos]);
+
+  return (
+    <>
+      <button
+        ref={btnRef}
+        type="button"
+        className={`lg-log-column-info is-clickable${open ? ' is-open' : ''}`}
+        data-tip-icon={icon}
+        data-a3="column-help-trigger"
+        aria-label={`${label}说明`}
+        aria-expanded={open}
+        aria-haspopup="dialog"
+        title={tip}
+        onClick={(e) => {
+          e.stopPropagation();
+          setOpen((prev) => !prev);
+        }}
+      >
+        {icon}
+      </button>
+      {open && typeof document !== 'undefined'
+        ? createPortal(
+            <div
+              ref={popRef}
+              role="dialog"
+              aria-label={`${label}口径说明`}
+              className="lg-log-column-popover"
+              data-a3="column-help-popover"
+              style={{ top: pos.top, left: pos.left }}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <strong>{label}口径说明</strong>
+              <p>{tip}</p>
+            </div>,
+            document.body,
+          )
+        : null}
+    </>
+  );
+}
+
 /**
  * 日志表格。
  *
@@ -340,14 +438,18 @@ export function LogTable<T>({
           {visibleColumns.map((c) => (
             <div
               key={c.key}
-              title={c.tip}
-              style={{ textAlign: alignOf(c.align), cursor: c.tip ? 'help' : undefined }}
+              title={c.tipIcon === '?' ? undefined : c.tip}
+              style={{ textAlign: alignOf(c.align), cursor: c.tip && c.tipIcon !== '?' ? 'help' : undefined }}
             >
               {c.label}
               {c.tip ? (
-                <span className="lg-log-column-info" data-tip-icon={c.tipIcon ?? 'i'} aria-hidden="true">
-                  {c.tipIcon ?? 'i'}
-                </span>
+                c.tipIcon === '?' ? (
+                  <ColumnHelpButton label={c.label} tip={c.tip} icon={c.tipIcon} />
+                ) : (
+                  <span className="lg-log-column-info" data-tip-icon={c.tipIcon ?? 'i'} aria-hidden="true">
+                    {c.tipIcon ?? 'i'}
+                  </span>
+                )
               ) : null}
             </div>
           ))}

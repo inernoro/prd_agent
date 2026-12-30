@@ -374,7 +374,34 @@ public class DoubaoTtsTransformerTests
         var audit = JsonNode.Parse(response.AuditSummary)!;
         if (expectUsage) Assert.Equal(words, audit["usage"]!["text_words"]!.GetValue<int>());
         else Assert.Null(audit["usage"]);
+        var isAmbiguous = repeated || (location != "none" && words < 0);
+        if (isAmbiguous)
+        {
+            Assert.True(audit["usage_ambiguous"]!.GetValue<bool>());
+            Assert.Null(audit["input_chars"]);
+        }
+        else
+        {
+            Assert.Equal(Request["input"]!.GetValue<string>().Length, audit["input_chars"]!.GetValue<int>());
+        }
         Assert.DoesNotContain("not-for-logs", response.AuditSummary);
+    }
+
+    [Theory]
+    [InlineData("""{"event":"usage","characters":55}""", 55)]
+    [InlineData("""{"event":"final","reason":"TTS_STREAM_FINAL_REASON_CLOSED","usage":{"characters":64}}""", 64)]
+    [InlineData("""{"event":"final","reason":"TTS_STREAM_FINAL_REASON_CLOSED","usage":{"billing_chars":72}}""", 72)]
+    public void Seed3_AcceptsAlternativeVolcengineUsageFieldsAndRecordsInputChars(string usageOrFinalFrame, int expected)
+    {
+        var isFinal = usageOrFinalFrame.Contains("\"final\"", StringComparison.Ordinal);
+        var frames = new List<string> { """{"event":"ready"}""", """{"event":"audio","audio":"SUQz"}""", usageOrFinalFrame };
+        if (!isFinal) frames.Add("""{"event":"final","reason":"TTS_STREAM_FINAL_REASON_CLOSED"}""");
+        var response = _transformer.TransformRawResponse(Encoding.UTF8.GetBytes(string.Join('\n', frames)),
+            "application/jsonl", Request, new() { ["resourceId"] = DoubaoSpeech.Resource3 });
+        Assert.True(response.Success);
+        var audit = JsonNode.Parse(response.AuditSummary)!;
+        Assert.Equal(expected, audit["usage"]!["text_words"]!.GetValue<int>());
+        Assert.Equal(Request["input"]!.GetValue<string>().Length, audit["input_chars"]!.GetValue<int>());
     }
 
     [Theory]
