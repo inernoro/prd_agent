@@ -224,7 +224,8 @@ internal static partial class ApiLogQueries
         Convert.ToHexString(SHA256.HashData(new BsonDocument("ids", ids).ToBson()));
 
     internal static async Task<HistoryPage> FirstPageAsync(IMongoCollection<ApiRequestLog> logs,
-        FilterDefinition<ApiRequestLog> criteria, TimeRange range, bool targeted, int size, string viewer, CancellationToken ct)
+        FilterDefinition<ApiRequestLog> criteria, TimeRange range, bool targeted, int size, string viewer, CancellationToken ct,
+        TimeProvider? clock = null)
     {
         var started = Stopwatch.GetTimestamp();
         var filter = range.Apply(criteria);
@@ -247,7 +248,7 @@ internal static partial class ApiLogQueries
         }
 
         // 历史条件必须遍历匹配集才能排序，同次取得精确总数和后续页的定位键。
-        return await HistoryAsync(logs, filter, targeted, 1, size, viewer, null, null, started, ct);
+        return await HistoryAsync(logs, filter, targeted, 1, size, viewer, null, null, started, ct, clock);
     }
 
     internal static async Task<HistoryPage> TotalAsync(IMongoCollection<ApiRequestLog> logs,
