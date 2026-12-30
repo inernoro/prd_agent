@@ -1552,6 +1552,7 @@ a:focus-visible {
   top: 24px;
   left: -8px;
   width: 288px;
+  max-width: calc(100vw - 24px);
   padding: 14px;
   border: 1px solid var(--border-strong);
   border-radius: var(--radius);
