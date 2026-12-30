@@ -118,10 +118,18 @@ public class GatewayProactiveGovernanceTests
     }
 
     [Theory]
+    [InlineData("gpt-6.3-astra", 8.00, 40.00)]
+    [InlineData("openai/gpt-6.3-astra", 8.00, 40.00)]
     [InlineData("gpt-4.1-mini", 0.40, 1.60)]
     [InlineData("openai/gpt-4.1-mini-2025-04-14", 0.40, 1.60)]
+    [InlineData("gpt-4o-mini-tts", 0.60, 12.00)]
+    [InlineData("gpt-4o-mini", 0.15, 0.60)]
+    [InlineData("text-embedding-3-large", 0.13, 0.00)]
     [InlineData("claude-sonnet-4-20250514", 3.00, 15.00)]
     [InlineData("gemini-2.5-pro", 1.25, 10.00)]
+    [InlineData("deepseek/deepseek-v4.1-flash-1017", 0.30, 1.20)]
+    [InlineData("doubao-seed-2-0-lite-260215", 0.085, 0.50)]
+    [InlineData("doubao-seed-2-0-pro", 0.45, 2.25)]
     [InlineData("doubao-tts-3.0", 0.80, 1.60)]
     public void ReferencePricingCatalog_MatchesKnownModelsAndStripsPrefix(string model, decimal expectedIn, decimal expectedOut)
     {

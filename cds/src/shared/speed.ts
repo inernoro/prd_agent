@@ -134,9 +134,10 @@ export interface SpeedStat {
   reqs: number;
 }
 export const emptyStat = (): SpeedStat => ({ n: 0, err: 0, h: {}, bytes: 0, ttfb: 0, kb: 0, reqs: 0 });
-export function addStat(a: SpeedStat, b: SpeedStat): SpeedStat {
+/** b 可以没有直方图：当天只有报错的接口，数据库里那一行不带 h。 */
+export function addStat(a: SpeedStat, b: Omit<SpeedStat, 'h'> & { h?: Hist }): SpeedStat {
   for (const k of ['n', 'err', 'bytes', 'ttfb', 'kb', 'reqs'] as const) a[k] += b[k] || 0;
-  for (const [i, c] of Object.entries(b.h)) a.h[i] = (a.h[i] ?? 0) + c;
+  for (const [i, c] of Object.entries(b.h ?? {})) a.h[i] = (a.h[i] ?? 0) + c;
   return a;
 }
 /** 分位数，格内按比例取，误差不超过一格。 */
