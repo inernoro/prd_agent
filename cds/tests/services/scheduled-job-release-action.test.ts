@@ -256,7 +256,7 @@ describe('定时发布 · release 动作', () => {
     });
 
     it('仅 CDS 净改动、已撤销或提交要求跳过时不推进预览', async () => {
-      for (const change of [{ paths: ['cds/src/server.ts'] }, { paths: [] }, { message: '[skip cds]' }]) {
+      for (const change of [{ paths: ['cds/src/server.ts'] }, { paths: ['prd-admin/README.md'] }, { paths: [] }, { message: '[skip cds]' }]) {
         git.mainAdvance.mockResolvedValueOnce({ ...tip, ...change });
         await tick();
       }
@@ -293,6 +293,36 @@ describe('定时发布 · release 动作', () => {
       await tick();
       expect(release.calls.startRelease).toHaveLength(1);
       expect(release.calls.startRelease[0].expectedCommitSha).toBe(head);
+    });
+
+    it('文档推进展示提交但保留旧 CI 目标时，独立核实祖先，拒绝分叉后再同步预览', async () => {
+      branch().githubCommitSha = head;
+      runtime(COMMIT_A);
+      git.includes.mockResolvedValueOnce(false);
+      await tick();
+      expect(git.includes).toHaveBeenCalledWith('demo', COMMIT_B, head);
+      expect(deploy).not.toHaveBeenCalled();
+      await tick();
+      expect(git.includes).toHaveBeenCalledWith('demo', COMMIT_A, head);
+      expect(deploy).toHaveBeenCalledWith('b1', head);
+      expect(release.calls.startRelease).toHaveLength(0);
+    });
+
+    it('上次部署失败后新提交第一次派发又遭拒绝，旧记录仍可证明是同分支的可恢复失败', async () => {
+      branch().status = 'error';
+      branch().services = {};
+      branch().lastDeploymentRunId = 'failed-b';
+      vi.spyOn(stateService, 'getDeploymentRun').mockReturnValue({
+        branchId: 'b1', projectId: 'demo', status: 'failed', commitSha: COMMIT_B,
+      } as never);
+      deploy.mockRejectedValueOnce(new Error('503'));
+      await tick();
+      expect(branch().githubCommitSha).toBe(head);
+      expect(branch().lastDeployDispatchStatus).toBe('failed');
+      await tick();
+      expect(git.includes).toHaveBeenCalledWith('demo', COMMIT_B, head);
+      expect(deploy).toHaveBeenCalledTimes(2);
+      expect(release.calls.startRelease).toHaveLength(0);
     });
 
     it('人工确认规则先恢复预览，再通知审批人，始终不自动发正式', async () => {

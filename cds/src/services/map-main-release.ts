@@ -4,6 +4,7 @@ import type { ReleaseGovernanceGit } from './release-governance-git.js';
 import type { ProjectReleaseCIResult } from './project-release-ci.js';
 import { releaseTargetConfigFingerprint } from './release-target-history.js';
 import { resolveProjectScope, pathInScope } from './project-scope.js';
+import { analyzeChangeImpact } from './change-impact-analyzer.js';
 import { findSkipMarker } from './github-webhook-dispatcher.js';
 import { preparePrebuiltImageClaim } from './prebuilt-image-claim.js';
 import { runningCommitSha } from './running-version.js';
@@ -101,18 +102,25 @@ export async function pendingMapRelease(
   };
   const { sha, paths, message } = await evidence.git.mainAdvance(projectId, baseline.commitSha);
   if (!shaPattern.test(sha) || findSkipMarker(message)) return { skip: '主线版本无效或提交要求跳过部署。' };
-  if (sha === baseline.commitSha || !paths.some(path => pathInScope(scope, path))) {
+  const relevant = paths.filter(path => pathInScope(scope, path));
+  const impact = analyzeChangeImpact(relevant);
+  if (sha === baseline.commitSha || !relevant.length || (!impact.needsRestart && !impact.hotReloadablePaths.length
+    && impact.irrelevantPaths.length === relevant.length)) {
     return { skip: '正式回执到当前主线没有尚未发布的 MAP 改动。' };
   }
-  // 镜像构建失败时元数据已经指向 B，实际运行的仍是 A。只允许从同一条主线向前恢复。
+  // 文档推送只前移展示版本，构建失败与派发拒收也会让几个指针不同。
+  // 各版本分别核实继承关系，不能要求它们已经相等才能恢复预览。
   const previous = initialRun ? state.getDeploymentRun(initialRun) : undefined;
   const failedPreview = previous?.status === 'failed' && previous.projectId === projectId
-    && previous.branchId === branch.id && previous.commitSha === oldSha;
-  if (!oldSha || !shaPattern.test(oldSha) || (!oldRuntime && !failedPreview)
-    || (initialCI && initialCI !== oldSha) || (initialStatus === 'error' && !failedPreview)
-    || (oldSha !== sha && !await evidence.git.includes(projectId, oldSha, sha))
-    || (oldRuntime && oldRuntime !== oldSha && !await evidence.git.includes(projectId, oldRuntime, sha))) {
-    return { skip: '主线预览缺少运行依据或与待发提交分叉，未推进版本。' };
+    && previous.branchId === branch.id && !!previous.commitSha;
+  if (!oldSha || ((!oldRuntime || initialStatus === 'error') && !failedPreview)
+    || (previous?.status === 'cancelled' && previous.commitSha === sha)) {
+    return { skip: '预览已取消或缺少运行与失败依据，未推进版本。' };
+  }
+  for (const ref of new Set([oldSha, initialCI, oldRuntime, failedPreview ? previous?.commitSha : undefined])) {
+    if (ref && (!shaPattern.test(ref) || (ref !== sha && !await evidence.git.includes(projectId, ref, sha)))) {
+      return { skip: '主线预览与待发提交分叉，未推进版本。' };
+    }
   }
   const title = `MAP 正式版 ${baseline.commitSha} → main ${sha}`;
   const checks = await Promise.all(['ci.yml', 'branch-image.yml', 'web-latest-pages.yml']
