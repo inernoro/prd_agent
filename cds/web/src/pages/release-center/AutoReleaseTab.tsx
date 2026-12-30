@@ -322,8 +322,7 @@ function RuleRow({
           {busy ? <Loader2 className="animate-spin" /> : <Play />}
           立即试跑
         </Button>
-        {action.source?.kind !== 'verified-map-main' &&
-          <Button size="sm" variant="outline" onClick={onEdit} disabled={busy}>编辑</Button>}
+        <Button size="sm" variant="outline" onClick={onEdit} disabled={busy}>编辑</Button>
         <Button size="sm" variant="ghost" onClick={onDelete} disabled={busy}>
           <Trash2 />
           删除
@@ -527,7 +526,6 @@ export function scheduleText(job: ScheduledJobSummary): string {
 
 function sourceText(action: ScheduledJobActionSummary, otherRows: CenterRow[]): string {
   const source = action.source;
-  if (source?.kind === 'verified-map-main') return '核对 MAP 主线未上线的改动，检查通过且预览就绪后发布';
   if (source?.kind === 'promote') {
     const from = otherRows.find((row) => row.target.id === source.fromTargetId);
     return `提升 ${from?.target.name || source.fromTargetId} 正在跑的版本`;

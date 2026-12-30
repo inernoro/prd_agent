@@ -350,7 +350,7 @@ export interface ScheduledJobActionSummary {
   name?: string;
   type: 'http' | 'command' | 'release';
   targetId?: string;
-  source?: { kind: 'branch'; branchId: string } | { kind: 'promote'; fromTargetId: string } | { kind: 'verified-map-main' };
+  source?: { kind: 'branch'; branchId: string } | { kind: 'promote'; fromTargetId: string };
   dryRun?: boolean;
   requireApproval?: boolean;
   rollbackOnFailure?: boolean;

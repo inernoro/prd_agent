@@ -7,7 +7,6 @@ import { resolveProjectScope, pathInScope } from './project-scope.js';
 import { findSkipMarker } from './github-webhook-dispatcher.js';
 import { preparePrebuiltImageClaim } from './prebuilt-image-claim.js';
 import { runningCommitSha } from './running-version.js';
-import { isSuccessfulReleaseRun } from './release-retention.js';
 
 const repository = 'inernoro/prd_agent';
 export const mapVersionUrl = 'https://map.ebcone.net/api/version';
@@ -23,9 +22,22 @@ type Result = { skip: string } | {
   branch: BranchEntry; sha: string; summary: string; assertDispatchAllowed: () => void;
 };
 
-export function isMapDestination(target: ReleaseTarget) {
-  return target.environment === 'production' && target.isCanonical === true
-    && target.projectIdentity?.repository === repository && target.ssh?.healthcheckUrl === mapVersionUrl;
+export function needsMapMainCheck(target: ReleaseTarget) {
+  return target.ssh?.healthcheckUrl === mapVersionUrl || (target.environment === 'production'
+    && (target.projectId === 'prd-agent' || target.projectIdentity?.repository === repository));
+}
+
+function previewBusy(state: StateService, branch: BranchEntry) {
+  const run = branch.lastDeploymentRunId ? state.getDeploymentRun(branch.lastDeploymentRunId) : undefined;
+  if (run && !['running', 'failed', 'cancelled'].includes(run.status)) return true;
+  if (branch.lastDeployDispatchStatus === 'queued') return true;
+  if (branch.lastDeployDispatchStatus === 'dispatching' || branch.lastDeployDispatchStatus === 'accepted') {
+    // 派发请求到部署记录落库之间留出窗口，明确失败的记录允许下次核对时恢复。
+    if (run?.status === 'failed' && run.commitSha === branch.lastDeployDispatchCommitSha
+      && Date.parse(run.finishedAt || '') >= Date.parse(branch.lastDeployDispatchAt || '')) return false;
+    return Date.now() - Date.parse(branch.lastDeployDispatchAt || '') < 90_000;
+  }
+  return false;
 }
 
 /** 只有显式启用的单个定时动作才允许推进预览。预览和正式发布必须分两次观察。 */
@@ -37,22 +49,28 @@ export async function pendingMapRelease(
   const project = state.getProject(projectId);
   const branch = state.findBranchByProjectAndName(projectId, 'main');
   const baseline = state.getReleaseRuns({ targetId })[0];
-  if (!isMapDestination(target) || !target.isEnabled || target.lifecycle === 'archived'
+  if (target.environment !== 'production' || !target.isCanonical || !target.isEnabled || target.lifecycle === 'archived'
+    || target.projectIdentity?.repository !== repository || target.ssh?.healthcheckUrl !== mapVersionUrl
     || project?.gitDefaultBranch !== 'main' || project.githubRepoFullName !== repository
     || !project.githubInstallationId || !(project.githubEventPolicy?.push ?? project.githubAutoDeploy ?? true)
     || !branch || branch.archive || branch.projectId !== projectId || branch.branch !== 'main'
     || branch.githubRepoFullName !== repository || branch.githubInstallationId !== project.githubInstallationId
-    || branch.pinnedCommit || branch.status !== 'running' || busy()) {
+    || action.source.kind !== 'branch' || action.source.branchId !== branch.id || branch.pinnedCommit
+    || !['running', 'error'].includes(branch.status) || previewBusy(state, branch) || busy()) {
     return { skip: '正式目标、项目主线或预览暂不可用，未推进版本。' };
   }
-  if (!baseline || !isSuccessfulReleaseRun(baseline) || baseline.rollbackOf || baseline.rollbackTargetReleaseId
+  if (!baseline || baseline.status !== 'success' || baseline.rollbackOf || baseline.rollbackTargetReleaseId
     || baseline.projectId !== projectId || baseline.branchId !== branch.id || !shaPattern.test(baseline.commitSha)) {
     return { skip: '缺少可核对的主线成功回执，或最近一次发布失败、回滚或不在主线，需先核实正式环境。' };
   }
   const oldSha = branch.githubCommitSha;
   const oldRuntime = runningCommitSha(branch);
   const initialCI = branch.ciTargetSha;
-  const initialTarget = releaseTargetConfigFingerprint(target);
+  const initialTarget = releaseTargetConfigFingerprint(target, true);
+  const initialStatus = branch.status;
+  const initialImageStatus = branch.ciImageStatus;
+  const initialDispatch = branch.lastDeployDispatchAt;
+  const initialRun = branch.lastDeploymentRunId;
   const scope = resolveProjectScope(state.getBuildProfilesForProject(projectId));
   if (!scope.length) return { skip: '未明确声明 MAP 构建范围，未自动发布。' };
   const live = () => {
@@ -62,16 +80,21 @@ export async function pendingMapRelease(
     const actions = job && (job.actions?.length ? job.actions : [job.target]);
     const rule = actions && actions.length === 1 && actions[0];
     if (scheduled && (!job || !job.enabled || job.projectId !== projectId || job.schedule.type !== 'interval'
-      || !rule || rule.type !== 'release' || rule.source.kind !== 'verified-map-main' || rule.targetId !== targetId
+      || !rule || rule.type !== 'release' || rule.source.kind !== 'branch' || rule.source.branchId !== branch.id || rule.targetId !== targetId
       || !!rule.requireApproval !== !!action.requireApproval || !!rule.dryRun !== !!action.dryRun
       || !!rule.rollbackOnFailure !== !!action.rollbackOnFailure)) return;
-    if (!current || current.projectId !== projectId || current.branch !== 'main' || current.archive
-      || current.status !== 'running' || current.pinnedCommit || current.githubCommitSha !== oldSha
+    const destination = state.getReleaseTarget(targetId);
+    if (!destination?.isEnabled || destination.lifecycle === 'archived' || !destination.isCanonical
+      || destination.projectId !== projectId || destination.projectIdentity?.repository !== repository
+      || !current || current.projectId !== projectId || current.branch !== 'main' || current.archive
+      || current.status !== initialStatus || current.ciImageStatus !== initialImageStatus || previewBusy(state, current)
+      || current.lastDeployDispatchAt !== initialDispatch || current.lastDeploymentRunId !== initialRun
+      || current.pinnedCommit || current.githubCommitSha !== oldSha
       || current.ciTargetSha !== initialCI || runningCommitSha(current) !== oldRuntime
       || current.githubRepoFullName !== repository || current.githubInstallationId !== owner?.githubInstallationId
       || owner?.gitDefaultBranch !== 'main' || owner.githubRepoFullName !== repository
       || !(owner.githubEventPolicy?.push ?? owner.githubAutoDeploy ?? true)
-      || releaseTargetConfigFingerprint(state.getReleaseTarget(targetId)) !== initialTarget
+      || releaseTargetConfigFingerprint(destination, true) !== initialTarget
       || state.getReleaseRuns({ targetId })[0]?.releaseId !== baseline.releaseId
       || JSON.stringify(resolveProjectScope(state.getBuildProfilesForProject(projectId))) !== JSON.stringify(scope)) return;
     return current;
@@ -81,10 +104,15 @@ export async function pendingMapRelease(
   if (sha === baseline.commitSha || !paths.some(path => pathInScope(scope, path))) {
     return { skip: '正式回执到当前主线没有尚未发布的 MAP 改动。' };
   }
-  if (!oldSha || !shaPattern.test(oldSha) || !oldRuntime || !shaPattern.test(oldRuntime)
-    || (initialCI && initialCI !== oldSha) || oldRuntime !== oldSha
-    || (sha !== oldSha && !await evidence.git.includes(projectId, oldSha, sha))) {
-    return { skip: '主线预览正在切换、缺少运行版本证据或与待发提交分叉。' };
+  // 镜像构建失败时元数据已经指向 B，实际运行的仍是 A。只允许从同一条主线向前恢复。
+  const previous = initialRun ? state.getDeploymentRun(initialRun) : undefined;
+  const failedPreview = previous?.status === 'failed' && previous.projectId === projectId
+    && previous.branchId === branch.id && previous.commitSha === oldSha;
+  if (!oldSha || !shaPattern.test(oldSha) || (!oldRuntime && !failedPreview)
+    || (initialCI && initialCI !== oldSha) || (initialStatus === 'error' && !failedPreview)
+    || (oldSha !== sha && !await evidence.git.includes(projectId, oldSha, sha))
+    || (oldRuntime && oldRuntime !== oldSha && !await evidence.git.includes(projectId, oldRuntime, sha))) {
+    return { skip: '主线预览缺少运行依据或与待发提交分叉，未推进版本。' };
   }
   const title = `MAP 正式版 ${baseline.commitSha} → main ${sha}`;
   const checks = await Promise.all(['ci.yml', 'branch-image.yml', 'web-latest-pages.yml']
@@ -96,8 +124,9 @@ export async function pendingMapRelease(
   if ((await evidence.git.mainAdvance(projectId, baseline.commitSha)).sha !== sha || !live() || busy()) {
     return { skip: title + '，核对期间主线、规则或环境已变化，下次重新判断。' };
   }
-  if (oldSha !== sha) {
-    if (!scheduled || action.dryRun || action.requireApproval || target.governance?.required) {
+  if (oldSha !== sha || oldRuntime !== sha || initialStatus !== 'running' || failedPreview
+    || initialImageStatus !== 'ready' || initialCI !== sha) {
+    if (!scheduled || action.dryRun) {
       return { skip: summary + '\n预览尚未就绪，本次只核对，不推进预览或发布。' };
     }
     const imageRun = checks[1].runId;
@@ -106,17 +135,35 @@ export async function pendingMapRelease(
       commitSha: sha, workflowRunUrl: `https://github.com/${repository}/actions/runs/${imageRun}`, nowIso: new Date().toISOString(),
     });
     if (!claim.ok) return { skip: claim.message };
-    state.updateBranchGithubMeta(branch.id, claim.patch);
-    state.save([{ kind: 'branches', id: branch.id }]);
-    await evidence.deployPreview(branch.id, sha);
+    // 只标记镜像回执，不改服务运行版本。拒收或后续部署失败均保留重试机会。
+    if (!claim.noChange) state.updateBranchGithubMeta(branch.id, claim.patch);
+    const requestedAt = new Date().toISOString();
+    const mark = (status: 'dispatching' | 'accepted' | 'failed') => {
+      const current = state.getBranch(branch.id);
+      if (!current || current.githubCommitSha !== sha || (status !== 'dispatching'
+        && (current.lastDeployDispatchAt !== requestedAt || current.lastDeployDispatchStatus !== 'dispatching'))) return;
+      current.lastDeployDispatchCommitSha = sha;
+      current.lastDeployDispatchAt = requestedAt;
+      current.lastDeployDispatchStatus = status;
+      current.lastDeployDispatchSource = 'system';
+      state.save([{ kind: 'branches', id: branch.id }]);
+    };
+    mark('dispatching');
+    try {
+      await evidence.deployPreview(branch.id, sha);
+      mark('accepted');
+    } catch {
+      mark('failed');
+      throw new Error('主线预览更新请求未成功，下一轮将重新核实部署状态。');
+    }
     return { skip: summary + '\n已请求更新主线预览，待下一轮核对实际运行版本。' };
   }
-  if (branch.ciTargetSha !== sha || branch.ciImageStatus !== 'ready') return { skip: '等待主线镜像就绪。' };
+  if (Object.values(branch.services || {}).some(service => service.status !== 'running')) return { skip: '等待预览服务就绪。' };
   return {
     branch, sha, summary,
     assertDispatchAllowed() {
       const current = live();
-      if (!scheduled || !current || current.ciImageStatus !== 'ready' || current.ciTargetSha !== sha) {
+      if (!scheduled || !current || Object.values(current.services || {}).some(service => service.status !== 'running') || current.ciImageStatus !== 'ready' || current.ciTargetSha !== sha) {
         throw new Error('主线预览、发布规则或正式版本已变化，本次不发布');
       }
     },

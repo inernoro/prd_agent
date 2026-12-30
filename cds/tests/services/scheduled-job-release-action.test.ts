@@ -182,7 +182,7 @@ describe('定时发布 · release 动作', () => {
   });
 
   describe('MAP 主线累计核对', () => {
-    const action = { type: 'release', source: { kind: 'verified-map-main' }, targetId: 'target-prod' } as const;
+    const action = { type: 'release', source: { kind: 'branch', branchId: 'b1' }, targetId: 'target-prod' } as const;
     const schedule = { type: 'interval', intervalMinutes: 5 } as const;
     const head = 'c'.repeat(40);
     const repository = 'inernoro/prd_agent';
@@ -219,6 +219,7 @@ describe('定时发布 · release 动作', () => {
       seedSuccessfulRun('target-prod', COMMIT_A, 'rel_formal');
       service = new ScheduledJobService({
         stateService, shell: new MockShellExecutor(), release, mapMain: evidence,
+        publishEvent: (type, data) => { events.push({ type, data }); },
         config: { masterPort: 9900, repoRoot: tmpDir, previewDomain: 'preview.test' }, releasePollIntervalMs: 1,
       });
       makeJob(action, { schedule });
@@ -239,6 +240,7 @@ describe('定时发布 · release 动作', () => {
       await tick();
       expect(release.calls.startRelease).toHaveLength(0);
       expect(deploy).toHaveBeenCalledTimes(1);
+      branch().lastDeployDispatchAt = '2026-01-01T00:00:00Z';
       runtime(head);
       await tick();
       expect(release.calls.startRelease).toHaveLength(1);
@@ -263,12 +265,54 @@ describe('定时发布 · release 动作', () => {
       expect(release.calls.startRelease).toHaveLength(0);
     });
 
-    it('试跑、人工触发、待审批、正式版本不符、预览分叉或核对期间主线前进均不发', async () => {
+    it('B 镜像构建失败时 A 仍在运行，后续主线 C 全绿时可恢复，失败的预览派发也能再试', async () => {
+      runtime(COMMIT_A);
+      branch().ciImageStatus = 'failed';
+      deploy.mockRejectedValueOnce(new Error('503'));
+      await tick();
+      expect(deploy).toHaveBeenCalledWith('b1', head);
+      expect(branch().lastDeployDispatchStatus).toBe('failed');
+      await tick();
+      expect(deploy).toHaveBeenCalledTimes(2);
+      expect(branch().lastDeployDispatchStatus).toBe('accepted');
+      branch().lastDeploymentRunId = 'deploy';
+      const run = { branchId: 'b1', projectId: 'demo', status: 'building', commitSha: head };
+      vi.spyOn(stateService, 'getDeploymentRun').mockImplementation(() => run as never);
+      branch().lastDeployDispatchAt = '2026-01-01T00:00:00Z';
+      await tick();
+      expect(deploy).toHaveBeenCalledTimes(2);
+      run.status = 'failed';
+      branch().status = 'error';
+      await tick();
+      expect(deploy).toHaveBeenCalledTimes(3);
+      expect(release.calls.startRelease).toHaveLength(0);
+      run.status = 'running';
+      branch().status = 'running';
+      branch().lastDeployDispatchAt = '2026-01-01T00:00:00Z';
+      runtime(head);
+      await tick();
+      expect(release.calls.startRelease).toHaveLength(1);
+      expect(release.calls.startRelease[0].expectedCommitSha).toBe(head);
+    });
+
+    it('人工确认规则先恢复预览，再通知审批人，始终不自动发正式', async () => {
+      makeJob({ ...action, requireApproval: true }, { schedule });
+      await tick();
+      expect(deploy).toHaveBeenCalledWith('b1', head);
+      expect(events).toHaveLength(0);
+      runtime(head);
+      branch().lastDeployDispatchAt = '2026-01-01T00:00:00Z';
+      await tick();
+      expect(events).toContainEqual({ type: 'release.schedule.approval-required', data: expect.objectContaining({ commitSha: head }) });
+      expect(release.calls.startRelease).toHaveLength(0);
+    });
+
+    it('试跑、人工触发、正式版本不符、预览分叉或核对期间主线前进均不发', async () => {
       await service.checkTarget(action, 30);
       await service.runJob('job_release', 'manual');
-      target().governance = { required: true, enabledAt: '2026-12-01', enabledBy: 'owner' };
+      makeJob({ ...action, dryRun: true }, { schedule });
       await tick();
-      target().governance = undefined;
+      makeJob(action, { schedule });
       version.mockResolvedValueOnce(false);
       await tick();
       git.includes.mockResolvedValueOnce(false);

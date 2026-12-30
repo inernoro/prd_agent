@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { pendingMapRelease, type MapMainEvidence } from './map-main-release.js';
+import { needsMapMainCheck, pendingMapRelease, type MapMainEvidence } from './map-main-release.js';
 import type { StateService } from './state.js';
 import type {
   BranchEntry,
@@ -80,7 +80,8 @@ export interface ScheduledJobTargetCheckResult {
 
 /** 一次动作执行的语境。check = 试运行（安全红线：release 只跑预检，绝不真发）。 */
 interface ScheduledJobExecutionContext {
-  scheduled?: boolean;
+  trigger?: ScheduledJobRun['trigger'];
+  interval?: boolean;
   mode: 'run' | 'check';
   jobId?: string;
   runId?: string;
@@ -405,7 +406,7 @@ export class ScheduledJobService {
         options.overrideBranchId,
         options.overrideCommitSha,
         run.id,
-        trigger === 'schedule',
+        trigger,
       );
       run.exitCode = result.exitCode;
       run.httpStatus = result.httpStatus;
@@ -703,7 +704,7 @@ export class ScheduledJobService {
     overrideBranchId?: string,
     overrideCommitSha?: string,
     runId?: string,
-    scheduled = false,
+    trigger?: ScheduledJobRun['trigger'],
   ): Promise<ScheduledJobTargetCheckResult> {
     const actions = normalizeActions(job.actions, job.target);
     if (actions.length === 0) {
@@ -739,7 +740,8 @@ export class ScheduledJobService {
           action, deadlineMs, sandboxKey, retryCount,
           {
             mode: 'run',
-            scheduled,
+            trigger,
+            interval: job.schedule.type === 'interval',
             jobId: job.id,
             runId,
             ...(overrideBranchId ? { overrideBranchId } : {}),
@@ -926,11 +928,13 @@ export class ScheduledJobService {
     const releaseTarget = this.deps.stateService.getReleaseTarget(target.targetId);
     if (!releaseTarget) return fail(`发布目标不存在：${target.targetId}`);
 
-    const isMain = target.source.kind === 'verified-map-main';
+    // 复用已绑定的间隔任务，不增加可扩展的全局存储项。普通推送、环境提升和其他项目不受影响。
+    const isMain = (context.interval || context.mode === 'check') && target.source.kind === 'branch'
+      && needsMapMainCheck(releaseTarget);
     if (isMain && !this.deps.mapMain) return fail('主线核对服务未接入，禁止发布。');
     const checked = isMain && this.deps.mapMain
       ? await pendingMapRelease(this.deps.stateService, this.deps.mapMain, releaseTarget, target,
-        context.jobId, context.scheduled === true, () => Date.now() >= deadlineMs || this.deps.release.isTargetBusy(target.targetId).busy)
+        context.jobId, context.trigger === 'schedule', () => Date.now() >= deadlineMs || this.deps.release.isTargetBusy(target.targetId).busy)
       : undefined;
     if (checked && 'skip' in checked) return skip(checked.skip);
     const source = checked ? {
@@ -954,8 +958,7 @@ export class ScheduledJobService {
     };
 
     // b) 试运行：这是「点一下测试」的路径，绝不允许它变成一次真发布。
-    if (context.mode === 'check' || (checked && !context.scheduled)) return this.runReleasePreflight(startInput, logs);
-    if (checked && releaseTarget.governance?.required) return skip('正式目标需要独立批准，未自动发布。');
+    if (context.mode === 'check' || (checked && context.trigger !== 'schedule')) return this.runReleasePreflight(startInput, logs);
 
     // c) 版本没变：目标已经跑着这个 commit，再发一次纯属拿生产做无用功。
     if (target.skipWhenUnchanged && source.candidateCommitSha) {
@@ -970,7 +973,7 @@ export class ScheduledJobService {
     if (busy.busy) return skip(`${busy.reason || '发布目标正忙'}，本次按并发策略跳过。`, busy.releaseId);
 
     // e) 需要人工确认：永不自动发布，只把结论摆出来 + 叫醒人。
-    if (target.requireApproval) {
+    if (target.requireApproval || (checked && releaseTarget.governance?.required)) {
       logs.push('该规则要求人工确认，已跑完发布前检查但不会自动发布。');
       const preflight = await this.runReleasePreflight(startInput, logs);
       const job = context.jobId ? this.deps.stateService.getScheduledJob(context.jobId) : undefined;
@@ -1104,7 +1107,6 @@ export class ScheduledJobService {
       };
     }
 
-    if (target.source.kind !== 'branch') return { error: '尚未核对主线，禁止按普通分支发布。' };
     const branch = this.deps.stateService.getBranch(target.source.branchId);
     if (!branch) return { error: `来源分支不存在：${target.source.branchId}` };
     // 定时驱动的分支来源刻意**不**传 expectedCommitSha：它的语义就是「发这个分支的最新版」。

@@ -1338,7 +1338,7 @@ function releaseActionSummary(release: ScheduledJobTarget | undefined, names: Re
     ? `提升 ${nameOf(release.source.fromTargetId)} 正在跑的版本`
     : release.source?.kind === 'branch'
       ? `分支 ${release.source.branchId}`
-      : release.source?.kind === 'verified-map-main' ? '核对 MAP 主线未上线的改动，检查通过且预览就绪后发布' : '来源未配置';
+      : '来源未配置';
   const flags = [
     release.requireApproval ? '需人工确认' : '',
     release.dryRun ? '仅预检' : '',
