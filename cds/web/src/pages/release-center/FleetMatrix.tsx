@@ -161,7 +161,7 @@ function RowActions({ env, onInspect, onExecute, onOpenLogs, tall, allowSolidPri
   /** 窄屏卡片模式下每屏只保留一个实心主按钮（M-09），其余待发环境改用柔底主色描边按钮。 */
   allowSolidPrimary?: boolean;
 }): JSX.Element {
-  const size = tall ? '[&_button]:h-9' : '[&_button]:h-[1.875rem]';
+  const size = tall ? '[&_button]:h-11' : '[&_button]:h-[1.875rem]';
   const promote = Boolean(env.promotableSha);
   // 候选已经不是分支 tip 时后端必然拒发，按钮直接禁用并说明原因。
   const promoteBlocked = promote && env.promotableExecutable === false;

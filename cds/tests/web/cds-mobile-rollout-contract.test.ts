@@ -61,17 +61,23 @@ describe('CDS 阶段二移动端真实页面改造不变量', () => {
     expect(reports).toContain('className="cds-touch-target h-8 w-8 text-muted-foreground');
   });
 
-  it('项目页与分支页在窄屏收敛冗余视图切换/双搜索，审查与规划与系统设置收敛窄屏对齐与防误触', () => {
+  it('项目页与分支页在窄屏收敛冗余视图切换，审查与规划与系统设置收敛窄屏对齐、骨架轮廓与防误触', () => {
     const branch = read('pages/BranchListPage.tsx');
-    expect(branch).toContain("gridFilterQuery ? 'flex' : 'hidden sm:flex'");
+    expect(branch).toContain('aria-label="即时过滤当前分支列表"');
     expect(branch).toContain('className="hidden h-8 shrink-0 items-center gap-0.5 rounded-md border-0 bg-[hsl(var(--surface-sunken))] p-0.5 text-xs sm:inline-flex"');
 
     const indexCss = read('index.css');
     const mobileProject = indexCss.slice(indexCss.indexOf('@media (max-width: 640px)'));
     expect(mobileProject).toContain('.cds-project-view-switch { display: none; }');
 
+    const reviewPage = read('pages/CodeReviewsPage.tsx');
+    expect(reviewPage).toContain('className="cr-page-header cr-list-header"');
+    const reviewSkeleton = read('components/skeletons/CodeReviewsSkeleton.tsx');
+    expect(reviewSkeleton).toContain('className="cr-page-header cr-list-header"');
     const reviewCss = read('pages/code-reviews/review-design.css');
-    expect(reviewCss).toContain('.cr-stack > .cr-page-header > div:first-child');
+    expect(reviewCss).toContain('.cr-page-header.cr-list-header > div:first-child');
+    expect(reviewCss).not.toContain('.cr-stack > .cr-page-header > div:first-child');
+    expect(reviewCss).toContain('.cr-page-actions .cr-skeleton-control, .cr-filters > .cr-end.cr-skeleton-control { height: 2.352941rem; }');
 
     const planCss = read('pages/engineering-planning/planning-workspace-layout.css');
     expect(planCss).toContain('margin-left: auto;');

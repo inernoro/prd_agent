@@ -1410,9 +1410,9 @@ select.cr-input optgroup {
 }
 @media(max-width:819px) {
   .cr-skeleton-title { height: 2.205882rem; }
-  .cr-page-actions .cr-skeleton-control, .cr-filters > .cr-end.cr-skeleton-control { height: 3.235294rem; }
-  .cr-filters > .cr-input.cr-skeleton-control { height: 2.941176rem; }
-  .cr-skeleton-download { width: 3.235294rem; }
+  .cr-page-actions .cr-skeleton-control, .cr-filters > .cr-end.cr-skeleton-control { height: 2.352941rem; }
+  .cr-filters > .cr-input.cr-skeleton-control { height: 2.5rem; }
+  .cr-skeleton-download { width: 2.352941rem; }
   .cr-skeleton-mobile-task { min-height: 12.6rem; }
   .cr-skeleton-meta { min-height: 3.882353rem; }
   .cr-skeleton-meta-date { flex-basis: 100%; }
@@ -1433,8 +1433,8 @@ select.cr-input optgroup {
     align-items: center;
     gap: 0.5rem;
   }
-  /* 列表页窄屏时顶栏面包屑已呈现「代码审查」，收起冗余 H1 与两行说明，把首条审查卡提至首屏（BRD-F7D9AE 04 标杆）；详情页 .cr-reader 保留报告标题 */
-  .cr-stack > .cr-page-header > div:first-child {
+  /* 仅列表页窄屏（顶栏面包屑已显示「代码审查」）隐藏冗余 H1 与说明；报告阅读器 .cr-reader 与发起审查 ReviewComposer 保持完整标题与步骤提示 */
+  .cr-page-header.cr-list-header > div:first-child {
     display: none;
   }
   .cr-page-header .cr-page-actions {
@@ -1758,8 +1758,8 @@ select.cr-input optgroup {
   .cr-reader > .cr-page-header .cr-page-title { min-width: 0; flex: 1; flex-wrap: nowrap; gap: 0.588235rem; }
   .cr-reader > .cr-page-header h1 { font-size: 1.25rem; line-height: 1.838235rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .cr-reader .cr-page-actions { flex-wrap: nowrap; gap: 0.294118rem; }
-  .cr-reader .cr-download { width: 3.235294rem; padding: 0; }
-  .cr-reader .cr-download > svg { width: 1.764706rem; height: 1.764706rem; }
+  .cr-reader .cr-download { width: 2.352941rem; padding: 0; }
+  .cr-reader .cr-download > svg { width: 1.25rem; height: 1.25rem; }
   .cr-reader > .cr-coverage > p { display: none; }
   .cr-reader .cr-source-meta { gap: 0.441176rem 0.588235rem; }
   .cr-mobile-issue-select { gap: 0.588235rem; }

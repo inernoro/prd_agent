@@ -5234,7 +5234,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
               <div className={masterRailOpen ? 'mb-4 flex min-h-8 flex-wrap items-center justify-between gap-1.5' : 'mb-4 flex h-8 items-center justify-between gap-2'} data-testid="branch-quick-filter-bar" data-keep-drawer-open>
                 <div className="flex min-w-0 flex-1 items-center gap-1.5">
                   {!masterRailOpen ? (
-                    <div className={`${gridFilterQuery ? 'flex' : 'hidden sm:flex'} relative h-8 min-w-0 max-w-[15.5rem] flex-1 items-center rounded-md border border-transparent bg-[hsl(var(--surface-sunken))] px-2.5 transition-colors focus-within:border-primary/50 focus-within:bg-[hsl(var(--surface-raised))] sm:max-w-[17.5rem]`}>
+                    <div className="relative flex h-8 min-w-0 flex-1 items-center rounded-md border border-transparent bg-[hsl(var(--surface-sunken))] px-2.5 transition-colors focus-within:border-primary/50 focus-within:bg-[hsl(var(--surface-raised))] sm:max-w-[17.5rem]">
                       <Search className="mr-2 h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden />
                       <input
                         type="search"
