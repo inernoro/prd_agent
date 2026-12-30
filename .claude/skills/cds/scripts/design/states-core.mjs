@@ -432,22 +432,44 @@ export const MOBILE_AESTHETIC_FN = (scope = 'body', opts = {}) => {
   const rootTop = rootRect.top || 0;
   const issues = [];
 
-  // 1. 顶栏与工具条总高预算（<= 112），兼容语义地标与紧接在顶栏下方的未标记叠层标题/工具条 div
-  const explicitHeaders = [...root.querySelectorAll('header, [role="banner"], .cds-topbar, [data-mobile-header], [data-mobile-toolbar], [role="tablist"], [role="toolbar"]')].filter((el) => {
+  // 1. 顶栏与工具条总高预算（<= 112），区分页面级顶栏与区块内标题栏，仅统计顶部连续叠层栏栈
+  const isExplicitPageChrome = (el) =>
+    Boolean(
+      el.hasAttribute?.('data-mobile-header') ||
+      el.hasAttribute?.('data-mobile-toolbar') ||
+      el.getAttribute?.('role') === 'banner' ||
+      (el.getAttribute?.('class') || '').split(/\s+/).includes('cds-topbar'),
+    );
+  const candidateHeaders = [...root.querySelectorAll('header, [role="banner"], .cds-topbar, [data-mobile-header], [data-mobile-toolbar], [role="tablist"], [role="toolbar"]')].filter((el) => {
     if (!visible(el)) return false;
+    const anc = el.closest?.('section, article, main, [role="tabpanel"]');
+    if (!isExplicitPageChrome(el) && anc && anc !== root && root.contains(anc)) return false;
     const r = el.getBoundingClientRect();
     return (r.top - rootTop) <= maxHeaderBudget + 80 && r.height > 0;
-  });
-  const headerEls = [...explicitHeaders];
-  if (explicitHeaders.length > 0) {
-    let stackBottom = Math.max(...explicitHeaders.map((el) => el.getBoundingClientRect().bottom));
+  }).sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top);
+  const headerEls = [];
+  let stackBottom = rootTop;
+  for (const el of candidateHeaders) {
+    const r = el.getBoundingClientRect();
+    if (headerEls.length === 0) {
+      if ((r.top - rootTop) <= 48) {
+        headerEls.push(el);
+        stackBottom = r.bottom;
+      }
+    } else if (r.top <= stackBottom + 16) {
+      headerEls.push(el);
+      stackBottom = Math.max(stackBottom, r.bottom);
+    }
+  }
+  if (headerEls.length > 0) {
     let grew = true;
     while (grew) {
       grew = false;
       for (const el of root.querySelectorAll('div, nav')) {
         if (headerEls.includes(el) || !visible(el)) continue;
         if (headerEls.some((h) => h.contains(el) || el.contains(h))) continue;
-        if (el.closest('section, article, form, table, ul, ol')) continue;
+        const anc = el.closest?.('section, article, form, table, ul, ol');
+        if (anc && anc !== root && root.contains(anc)) continue;
         const r = el.getBoundingClientRect();
         const isAdjacent = r.top >= stackBottom - 2 && r.top <= stackBottom + 8;
         const isBarSized = r.width >= vpW * 0.8 && r.height >= 28 && r.height <= 88;
@@ -503,26 +525,26 @@ export const MOBILE_AESTHETIC_FN = (scope = 'body', opts = {}) => {
     });
   }
 
-  // 3. 字阶单调性：按每个独立容器直属主标题（跳过嵌套子 section/article 与 h4/h5/h6 微标题）核对，
-  //    避免嵌套子标题误伤合规 14 号控件，同时严抓正文/指标反超直属区块标题。
+  // 3. 字阶单调性：同时扫描根容器直属内容与每个独立 section/article，按最近所属容器划分标题与正文，
+  //    避免新增合规子区块屏蔽根容器倒挂，也不受嵌套 h4/h5/h6 微标题误伤。
   const typeInversions = [];
   const containers = [...root.querySelectorAll('section, article, [data-mobile-section]')].filter(visible);
-  const scanContainers = containers.length > 0 ? containers : [root];
-  const nearestSection = (el, fallback) => {
+  const scanContainers = containers.includes(root) ? containers : [root, ...containers];
+  const nearestSection = (el) => {
     for (let at = el.parentElement; at && at !== root; at = at.parentElement) {
       if (containers.includes(at)) return at;
     }
-    return fallback;
+    return root;
   };
   for (const sec of scanContainers) {
     const ownedHeadings = [...sec.querySelectorAll('h1, h2, h3, [data-section-title]')].filter(
-      (h) => visible(h) && nearestSection(h, sec) === sec,
+      (h) => visible(h) && nearestSection(h) === sec,
     );
     if (ownedHeadings.length === 0) continue;
     const ownerHeadingSize = Math.max(...ownedHeadings.map((h) => num(getComputedStyle(h).fontSize)));
     if (ownerHeadingSize <= 0) continue;
     for (const child of sec.querySelectorAll('p, span, div, button, li')) {
-      if (!visible(child) || nearestSection(child, sec) !== sec) continue;
+      if (!visible(child) || nearestSection(child) !== sec) continue;
       if (ownedHeadings.some((h) => h === child || h.contains(child) || child.contains(h))) continue;
       const directText = [...child.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim().length > 0);
       if (!directText) continue;

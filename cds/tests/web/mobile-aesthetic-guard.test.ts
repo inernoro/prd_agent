@@ -323,6 +323,39 @@ describe('CDS 移动端七项美学硬公约与机检守卫（FW-CDS-UI R-07）'
     expect(report.issues.map((i: { ruleId: string }) => i.ruleId)).toContain('M-00-MISSING-TARGET');
   });
 
+  it('MOBILE_AESTHETIC_FN 排除 section 内局部 header，不误判顶栏预算，且继续检查根容器直属字阶倒挂', () => {
+    const rootWithSectionHeader = makeEl('div', {
+      rect: { left: 0, top: 0, width: 375, height: 812 },
+      children: [
+        makeEl('header', {
+          attrs: { class: 'cds-topbar' },
+          rect: { left: 12, top: 0, width: 351, height: 52 },
+        }),
+        // 根容器直属字阶倒挂（h1=12px < p=20px），即使下方存在合规 section 也不得放行
+        makeEl('h1', { text: '顶层小标题', style: { fontSize: '12px' }, rect: { left: 12, top: 64, width: 200, height: 18 } }),
+        makeEl('p', { text: '超大异常正文', style: { fontSize: '20px' }, rect: { left: 12, top: 88, width: 260, height: 28 } }),
+        makeEl('section', {
+          rect: { left: 12, top: 150, width: 351, height: 200 },
+          children: [
+            makeEl('header', {
+              rect: { left: 12, top: 160, width: 351, height: 32 },
+              children: [
+                makeEl('h3', { text: '内容区块标题', style: { fontSize: '15px' }, rect: { left: 12, top: 164, width: 180, height: 22 } }),
+              ],
+            }),
+            makeEl('p', { text: '区块正常正文', style: { fontSize: '13px' }, rect: { left: 12, top: 200, width: 300, height: 20 } }),
+          ],
+        }),
+      ],
+    });
+
+    const report = withMockDom(rootWithSectionHeader, () => MOBILE_AESTHETIC_FN('body'));
+    const ids = report.issues.map((i: { ruleId: string }) => i.ruleId);
+    expect(report.metrics.headerStackHeight).toBe(52);
+    expect(ids).not.toContain('M-02-HEADER-BUDGET');
+    expect(ids).toContain('M-04-TYPE-INVERSION');
+  });
+
   it('全仓规范、规则、技能与 CSS 原语保持同步（.cds-touch-target + R-07 + mobile-first-density + DesignFramework 标本）', () => {
     const borderlessCss = fs.readFileSync(path.join(REPO, 'cds/web/src/styles/cds-borderless-surface.css'), 'utf-8');
     expect(borderlessCss).toContain(':where(.cds-touch-target)');
