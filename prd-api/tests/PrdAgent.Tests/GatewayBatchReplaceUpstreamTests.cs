@@ -1,5 +1,7 @@
 using MongoDB.Bson;
+using PrdAgent.Core.LlmGateway;
 using PrdAgent.GatewayTransport;
+using PrdAgent.Infrastructure.LlmGateway;
 using PrdAgent.LlmGw.LogicalModels;
 using Xunit;
 
@@ -103,6 +105,10 @@ public class GatewayBatchReplaceUpstreamTests
         var asrChatAudio = GatewayModelCatalogPolicy.BuildRequestContract("asr", primaryTargetKind: "model", primaryUpstreamModel: "gpt-4o-audio-preview", primaryProtocol: "openai");
         Assert.Equal("gw-native-chat-audio", asrChatAudio.Protocol);
         Assert.Contains(asrChatAudio.RequiredParameters, x => x.Contains("input_audio", StringComparison.Ordinal));
+
+        // 协议字段为 "unknown" 时按未声明处理，回落到平台类型判定（与 AsrRequestContractPolicy 一致）
+        var asrUnknownProto = GatewayModelCatalogPolicy.BuildRequestContract("asr", primaryTargetKind: "model", primaryUpstreamModel: "gpt-4o-audio-preview", primaryProtocol: "unknown", primaryPlatformType: "openai");
+        Assert.Equal("gw-native-chat-audio", asrUnknownProto.Protocol);
 
         var asrStreamDefault = GatewayModelCatalogPolicy.BuildRequestContract(
             "asr",
@@ -288,6 +294,41 @@ public class GatewayBatchReplaceUpstreamTests
         var primarySkippingDead = BatchReplaceUpstreamService.SelectCurrentPrimaryOffering("priority", [unusableLowPri, usableFallback], Usable);
         Assert.Equal("off-live", primarySkippingDead?.GetValue("_id").AsString);
         Assert.Null(BatchReplaceUpstreamService.ValidatePostReplacePrimary("weighted", disablePreviousOfferings: false, usableFallback, [unusableLowPri], targetPriority: 10, Usable));
+    }
+
+    [Fact]
+    public void MarkVersionFallback_PropagatesFallbackMetadataToRetryCandidates()
+    {
+        var primary = new ModelResolutionResult
+        {
+            Success = true,
+            ExpectedModel = "gpt-6.3-astra",
+            LogicalModelPublicId = "gpt-6.3-astra",
+            ActualModel = "gpt-6.3-astra",
+            OfferingId = "off-primary",
+            RetryCandidates =
+            [
+                new ModelResolutionResult
+                {
+                    Success = true,
+                    ExpectedModel = "gpt-6.3-astra",
+                    LogicalModelPublicId = "gpt-6.3-astra",
+                    ActualModel = "gpt-6.3-astra",
+                    OfferingId = "off-backup",
+                },
+            ],
+        };
+
+        var marked = ModelResolver.MarkVersionFallback(primary, "gpt-5.0-old", "configured_successor:gpt-5.0-old->gpt-6.3-astra");
+        Assert.True(marked.IsFallback);
+        Assert.Equal("gpt-5.0-old", marked.ExpectedModel);
+        Assert.Equal("configured_successor:gpt-5.0-old->gpt-6.3-astra", marked.FallbackReason);
+
+        var retry = Assert.Single(marked.RetryCandidates!);
+        Assert.True(retry.IsFallback);
+        Assert.Equal("gpt-5.0-old", retry.ExpectedModel);
+        Assert.Equal("gpt-6.3-astra", retry.LogicalModelPublicId);
+        Assert.Equal("configured_successor:gpt-5.0-old->gpt-6.3-astra", retry.FallbackReason);
     }
 
     [Fact]

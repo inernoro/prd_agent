@@ -1443,7 +1443,7 @@ public class ModelResolver : IModelResolver
         return null;
     }
 
-    private static ModelResolutionResult MarkVersionFallback(
+    internal static ModelResolutionResult MarkVersionFallback(
         ModelResolutionResult resolved,
         string requestedModel,
         string fallbackReason) => new()
@@ -1517,7 +1517,9 @@ public class ModelResolver : IModelResolver
         OriginalPoolId = resolved.OriginalPoolId,
         OriginalPoolName = resolved.OriginalPoolName,
         OriginalModels = resolved.OriginalModels,
-        RetryCandidates = resolved.RetryCandidates,
+        RetryCandidates = resolved.RetryCandidates is { Count: > 0 } retries
+            ? retries.Select(c => MarkVersionFallback(c, requestedModel, fallbackReason)).ToList()
+            : null,
     };
 
     /// <summary>

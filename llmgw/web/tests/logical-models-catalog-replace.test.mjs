@@ -198,6 +198,18 @@ test('公开模型分层页签、对照展示、人民币用量、调用契约�
   };
 
   try {
+    const { resolveHelpAlign } = await server.ssrLoadModule('/src/components/PageShell.tsx');
+    // 桌面右上角 ? 向左展开防右侧裁切，移动端折行贴左时自动翻向右展开防左侧裁切
+    assert.equal(resolveHelpAlign({
+      preferred: 'end', triggerLeft: 1310, triggerRight: 1328, clipLeft: 220, clipRight: 1440, panelWidth: 288,
+    }), 'end');
+    assert.equal(resolveHelpAlign({
+      preferred: 'end', triggerLeft: 16, triggerRight: 34, clipLeft: 0, clipRight: 390, panelWidth: 288,
+    }), 'start');
+    assert.equal(resolveHelpAlign({
+      preferred: 'start', triggerLeft: 1310, triggerRight: 1328, clipLeft: 220, clipRight: 1440, panelWidth: 288,
+    }), 'end');
+
     const { LogicalModelsPage } = await server.ssrLoadModule('/src/pages/LogicalModelsPage.tsx');
     root = createRoot(document.getElementById('root'));
     await act(async () => {
@@ -207,6 +219,9 @@ test('公开模型分层页签、对照展示、人民币用量、调用契约�
         React.createElement(LogicalModelsPage),
       ));
     });
+
+    const helpSummary = document.querySelector('summary[aria-label="模型帮助说明"]');
+    assert.ok(helpSummary?.closest('.lg-help-popover--end'), '公开模型页右上角帮助浮层必须默认右对齐展开防止被视口右缘裁切');
 
     const bodyText = () => document.body.textContent || '';
     // 1. 显式展示内置服务对照关系与人民币用量（不再误报费用未知）

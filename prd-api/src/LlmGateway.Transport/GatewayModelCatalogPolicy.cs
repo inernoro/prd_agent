@@ -166,10 +166,15 @@ public static class GatewayModelCatalogPolicy
         if (!normalizedModel.Contains("audio", StringComparison.Ordinal)
             && !normalizedModel.Contains("gemini", StringComparison.Ordinal))
             return false;
-        var normalizedProtocol = protocol?.Trim().ToLowerInvariant();
-        if (!string.IsNullOrEmpty(normalizedProtocol))
+        static string? NormalizeToken(string? value)
+        {
+            var token = value?.Trim().ToLowerInvariant();
+            return string.IsNullOrWhiteSpace(token) || token == "unknown" ? null : token;
+        }
+        var normalizedProtocol = NormalizeToken(protocol);
+        if (normalizedProtocol is not null)
             return normalizedProtocol is "openai" or "openai-compatible" or "openrouter";
-        var normalizedPlatform = platformType?.Trim().ToLowerInvariant();
+        var normalizedPlatform = NormalizeToken(platformType);
         return normalizedPlatform is not ("google" or "gemini" or "anthropic" or "claude" or "exchange");
     }
 

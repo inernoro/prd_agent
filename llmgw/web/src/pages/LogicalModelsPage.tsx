@@ -768,7 +768,7 @@ export function LogicalModelsPage() {
       <PageHeader
         title="公开模型"
         actions={<>
-          <HelpPopover label="模型帮助">公开标识供业务请求使用。配置上游后，请核对启用状态、用途与允许范围，并测试线路；删除会检查使用位置和运行中任务。</HelpPopover>
+          <HelpPopover label="模型帮助" align="end">公开标识供业务请求使用。配置上游后，请核对启用状态、用途与允许范围，并测试线路；删除会检查使用位置和运行中任务。</HelpPopover>
           {canWrite ? <Button variant="primary" size="sm" onClick={() => setCreateOpen(value => !value)}>{createOpen ? '收起新建' : '新建模型'}</Button> : null}
         </>}
       />
