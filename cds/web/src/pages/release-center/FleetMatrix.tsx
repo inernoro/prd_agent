@@ -148,12 +148,18 @@ function ActivityCell({ env }: { env: FleetEnv }): JSX.Element {
  * 主色只给「现在该发」的行：落后主干、从没发过、上次没发成功，或有版本可提升。
  * 每一行都是主色等于没有重点。
  */
-function RowActions({ env, onInspect, onExecute, onOpenLogs, tall }: {
+function isEnvDueForRelease(env: FleetEnv): boolean {
+  return Boolean(env.promotableSha) || !env.liveSha || (env.behindMain || 0) > 0 || fleetHasStatus(env, 'releaseFailed');
+}
+
+function RowActions({ env, onInspect, onExecute, onOpenLogs, tall, allowSolidPrimary = true }: {
   env: FleetEnv;
   onInspect: FleetMatrixProps['onInspect'];
   onExecute: FleetMatrixProps['onExecute'];
   onOpenLogs: FleetMatrixProps['onOpenLogs'];
   tall: boolean;
+  /** 窄屏卡片模式下每屏只保留一个实心主按钮（M-09），其余待发环境改用柔底主色描边按钮。 */
+  allowSolidPrimary?: boolean;
 }): JSX.Element {
   const size = tall ? '[&_button]:h-11' : '[&_button]:h-[1.875rem]';
   const promote = Boolean(env.promotableSha);
@@ -165,22 +171,28 @@ function RowActions({ env, onInspect, onExecute, onOpenLogs, tall }: {
     : promoteBlocked
       ? (env.promotableBlockedReason || '这个候选版本现在提升不了')
       : undefined;
-  const due = promote || !env.liveSha || (env.behindMain || 0) > 0 || fleetHasStatus(env, 'releaseFailed');
+  const due = isEnvDueForRelease(env);
+  const useSolidPrimary = due && allowSolidPrimary;
+  const useTintedPrimary = due && !allowSolidPrimary;
   return (
-    <span className={`flex flex-nowrap items-center justify-end gap-1 ${size} [&_button]:rounded-lg [&_button]:px-2.5 ${tall ? 'flex-wrap' : ''}`}>
+    <span className={`flex flex-nowrap items-center justify-end gap-1.5 ${size} [&_button]:rounded-lg [&_button]:px-2.5 ${tall ? 'flex-wrap' : ''}`}>
       {fleetReleasing(env) ? (
-        <Button variant="outline" size="sm" onClick={(event) => { event.stopPropagation(); onOpenLogs(env.id); }}>
+        <Button variant="outline" size="sm" className={tall ? 'cds-touch-target' : undefined} onClick={(event) => { event.stopPropagation(); onOpenLogs(env.id); }}>
           <Loader2 className="animate-spin" />
           发布中
         </Button>
       ) : (
         <Button
           size="sm"
-          variant={due ? 'default' : 'outline'}
+          variant={useSolidPrimary ? 'default' : 'outline'}
           disabled={actionDisabled}
           title={actionTitle}
           onClick={(event) => { event.stopPropagation(); onExecute(env.id, promote ? 'promote' : 'deploy'); }}
-          className={actionDisabled ? 'opacity-45' : undefined}
+          className={[
+            tall ? 'cds-touch-target' : '',
+            useTintedPrimary ? 'border-primary/40 bg-primary/10 text-primary hover:bg-primary/15' : '',
+            actionDisabled ? 'opacity-45' : '',
+          ].filter(Boolean).join(' ') || undefined}
         >
           {promote ? <ArrowUpCircle /> : <Rocket />}
           {promote ? '提升版本' : '发布'}
@@ -192,7 +204,7 @@ function RowActions({ env, onInspect, onExecute, onOpenLogs, tall }: {
         disabled={!env.canRollback}
         title={env.canRollback ? undefined : '这个环境没有可回滚的历史版本'}
         onClick={(event) => { event.stopPropagation(); onExecute(env.id, 'rollback'); }}
-        className={env.canRollback ? undefined : 'opacity-40'}
+        className={[tall ? 'cds-touch-target' : '', env.canRollback ? '' : 'opacity-40'].filter(Boolean).join(' ') || undefined}
       >
         <RotateCcw />
         回滚
@@ -202,6 +214,7 @@ function RowActions({ env, onInspect, onExecute, onOpenLogs, tall }: {
         size="sm"
         aria-label={`${env.name} 的环境与配置`}
         title="环境与配置"
+        className={tall ? 'cds-touch-target' : undefined}
         onClick={(event) => { event.stopPropagation(); onInspect(env.id); }}
       >
         <ListChecks />
@@ -348,8 +361,10 @@ export function FleetMatrix({
         </>
       ) : (
         /* 放不下表格时改成卡片（标签 + 值两列），平板两列、手机一列。不横向滚动。 */
-        <div className="grid gap-3 border-t border-[hsl(var(--hairline)/0.6)] p-3.5 md:grid-cols-2">
-          {visible.map((env) => (
+        <div className="grid gap-3 border-t border-[hsl(var(--hairline)/0.6)] p-3 md:grid-cols-2 md:p-3.5">
+          {(() => {
+            const firstActionableId = visible.find((item) => item.enabled && !fleetReleasing(item) && isEnvDueForRelease(item) && !(item.promotableSha && item.promotableExecutable === false))?.id;
+            return visible.map((env) => (
             <div
               key={env.id}
               className={`flex min-w-0 flex-col rounded-[0.625rem] border p-3 ${
@@ -373,10 +388,11 @@ export function FleetMatrix({
                 <dd className="min-w-0"><ActivityCell env={env} /></dd>
               </dl>
               <div className="mt-auto pt-3">
-                <RowActions env={env} onInspect={onInspect} onExecute={onExecute} onOpenLogs={onOpenLogs} tall />
+                <RowActions env={env} onInspect={onInspect} onExecute={onExecute} onOpenLogs={onOpenLogs} tall allowSolidPrimary={env.id === firstActionableId} />
               </div>
             </div>
-          ))}
+            ));
+          })()}
         </div>
       )}
     </section>

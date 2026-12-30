@@ -139,6 +139,36 @@ const row = (path: string) => ({ id: path, path, method: 'GET', statusCode: 200,
 const preview = { success: true, data: { items: [row('/recent')], total: null, hasMore: true, previewKey: 'order' } };
 const button = (label: string) => Array.from(host.querySelectorAll('button')).find(b => b.textContent === label)!;
 
+it('shows a dated preview immediately and waits for the matching order before paging', async () => {
+  let complete!: (value: unknown) => void;
+  requests.list.mockImplementation(async params => {
+    if (!params?.to || params.status === 'running') return { success: true, data: { items: [], total: 0 } };
+    if (params.phase === 'page') return preview;
+    if (params.phase === 'total') return new Promise(resolve => { complete = resolve; });
+    return { success: true, data: { items: [row('/second')], total: 1039350, historyKey: 'ranked' } };
+  });
+  await act(async () => root.render(<SystemLogsTab />));
+  await act(async () => button('更多').click());
+  const end = host.querySelector<HTMLInputElement>('input[placeholder="结束时间"]')!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(end, '2026-12-29T00:00');
+    end.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  expect(host.textContent).toContain('历史预览');
+  expect(host.textContent).toContain('GET /recent');
+  expect(host.textContent).not.toContain('共 0 条');
+  expect(button('下一页').disabled).toBe(true);
+  await act(async () => complete({ success: true, data: {
+    items: [row('/correct')], total: 1039350, historyKey: 'ranked', replacePage: true,
+  } }));
+  expect(host.textContent).toContain('GET /correct');
+  expect(host.textContent).not.toContain('历史预览');
+  expect(host.textContent).toContain('共 1039350 条 · 第 1/34645 页');
+  await act(async () => button('下一页').click());
+  expect(requests.list.mock.calls.at(-1)?.[0]).toMatchObject({ to: end.value, historyKey: 'ranked', page: 2 });
+  expect(host.textContent).toContain('GET /second');
+});
+
 it.each([false, true])('reuses the exact query for next and previous, but not refresh or polling (preview %s)', async (recent) => {
   const calls: ApiLogsListParams[] = [];
   requests.list.mockImplementation(async params => {

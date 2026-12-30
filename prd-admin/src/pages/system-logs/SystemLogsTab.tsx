@@ -419,7 +419,7 @@ export default function SystemLogsTab() {
 
   const counting = !loading && countQuery && (
     <span role="status" className="inline-flex items-center gap-1">
-      {countQuery.params.previewKey && '最近写入 · '}
+      {countQuery.params.previewKey && (countQuery.params.to ? '历史预览 · ' : '最近写入 · ')}
       {countQuery.failed ? (
         <Button variant="ghost" size="sm" onClick={() => setCountQuery({ ...countQuery, failed: false })}>重试统计</Button>
       ) : <><MapSpinner size={12} />正在统计总数</>}

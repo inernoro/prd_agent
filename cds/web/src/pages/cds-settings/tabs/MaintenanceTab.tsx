@@ -1104,7 +1104,7 @@ export function MaintenanceTab({ onToast, onOpenHistory }: { onToast: (message: 
                   </div>
                 </div>
 
-                <div className="mt-3 flex flex-wrap gap-2">
+                <div className="mt-3 flex flex-wrap items-center gap-2 max-sm:flex-col max-sm:items-stretch max-sm:gap-3">
                   <ConfirmAction
                     title="更新并重启"
                     description={<div className="grid gap-2">{updateComparison}
@@ -1114,7 +1114,7 @@ export function MaintenanceTab({ onToast, onOpenHistory }: { onToast: (message: 
                     pending={runState === 'running'}
                     onConfirm={() => runSelfUpdate('/api/self-update', '更新')}
                     trigger={
-                      <Button type="button" disabled={runState === 'running'}>
+                      <Button type="button" className="max-sm:w-full" disabled={runState === 'running'}>
                         {runState === 'running' ? <RefreshCw className="animate-spin" /> : <RotateCw />}
                         更新
                       </Button>
@@ -1175,7 +1175,7 @@ export function MaintenanceTab({ onToast, onOpenHistory }: { onToast: (message: 
                       }),
                     })}
                     trigger={
-                      <Button type="button" variant="outline" disabled={runState === 'running'}>
+                      <Button type="button" variant="outline" className="max-sm:w-full max-sm:border-destructive/35 max-sm:text-destructive max-sm:hover:bg-destructive/10" disabled={runState === 'running'}>
                         <AlertTriangle />
                         强制更新
                       </Button>
@@ -1630,21 +1630,21 @@ function SelfUpdateStatusPanel({
           </div>
         ) : null}
 
-        <div className="ml-auto flex items-center gap-2">
+        <div className="ml-auto flex flex-wrap items-center gap-2">
           {selfUpdateHistory.length > 0 ? (
             onOpenHistory ? (
               <button
                 type="button"
                 onClick={onOpenHistory}
-                className="text-xs font-medium text-primary transition-colors hover:underline"
+                className="cds-touch-target inline-flex min-h-8 items-center rounded-md px-2 text-xs font-medium text-primary transition-colors hover:bg-primary/10"
               >
-                查看自更新历史（{Math.min(selfUpdateHistory.length, 20)}）-&gt;
+                查看自更新历史（{Math.min(selfUpdateHistory.length, 20)}）
               </button>
             ) : (
               <span className="text-xs text-muted-foreground">可在「自更新历史」查看最近 {Math.min(selfUpdateHistory.length, 20)} 条记录</span>
             )
           ) : null}
-          <Button type="button" size="sm" variant="outline" onClick={onRefresh}>
+          <Button type="button" size="sm" variant="outline" className="cds-touch-target" onClick={onRefresh}>
             <RefreshCw />
             刷新
           </Button>
