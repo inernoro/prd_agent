@@ -6,6 +6,32 @@ on:
 permissions:
   contents: read
 jobs:
+  report:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    defaults:
+      run:
+        working-directory: cds
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: pnpm
+          cache-dependency-path: cds/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile && pnpm run install:web
+      - name: Run the full offline report suite and check the web build
+        run: |
+          CDS_CHROMIUM_PATH="$(command -v google-chrome)"
+          export CDS_CHROMIUM_PATH
+          pnpm run smoke:reports-workflow
+          pnpm --dir web typecheck
+          pnpm --dir web build
   sample:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -25,7 +51,7 @@ jobs:
           cache: pnpm
           cache-dependency-path: cds/pnpm-lock.yaml
       - run: pnpm install --frozen-lockfile && pnpm run install:web
-      - name: Capture the original cover assertion with synthetic cards
+      - name: Require ten consecutive passes with synthetic cards
         run: |
           CDS_CHROMIUM_PATH="$(command -v google-chrome)"
           export CDS_CHROMIUM_PATH

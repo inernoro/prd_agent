@@ -2338,31 +2338,31 @@ describe('已发布的演示、评论和交付布局', () => {
         const firstImage = images.first(), lastImage = images.last();
         const ready = (img: typeof firstImage) => img.evaluate((el: HTMLImageElement) => el.complete && el.naturalWidth > 0);
         await firstImage.scrollIntoViewIfNeeded();
-        await expect.poll(() => ready(firstImage)).toBe(true);
+        // 首图可能在滚动前已预取。滚动后新进入视口的卡片要等下一批观察器通知。
+        // 在原有等待窗口内检查首图和所有可见封面，布局变化也不能漏掉已见过的卡片。
+        const required = new Set<string>();
+        await expect.poll(async () => {
+          const covers = await images.evaluateAll(rows => rows.map(node => {
+            const img = node as HTMLImageElement;
+            const frame = img.closest('.cds-main')!.getBoundingClientRect();
+            const bounds = img.getBoundingClientRect();
+            return {
+              id: img.closest('[data-testid^="design-card-DSN-cover-"]')!.getAttribute('data-testid')!.split('-').pop()!,
+              visible: bounds.top < frame.bottom && bounds.bottom > frame.top,
+              src: img.getAttribute('src'),
+              loaded: img.complete && img.naturalWidth > 0,
+            };
+          }));
+          for (const cover of covers) if (cover.visible) required.add(cover.id);
+          return {
+            count: covers.length,
+            visible: covers.some(cover => cover.visible),
+            pending: covers.filter((cover, index) => (index === 0 || required.has(cover.id))
+              && (!cover.loaded || !cover.src?.endsWith('/cover-light-' + cover.id))),
+          };
+        }, { message: `${width}px 可见稿件应各自加载对应的浅色封面` }).toEqual({ count: drafts.length, visible: true, pending: [] });
         const lastId = (await cards.last().getAttribute('data-testid'))!.split('-').pop();
         const expected = 'cover-light-' + lastId;
-        const near = await images.evaluateAll(rows => rows.filter(img => {
-          const frame = img.closest('.cds-main')!.getBoundingClientRect();
-          const bounds = img.getBoundingClientRect();
-          return bounds.top < frame.bottom && bounds.bottom > frame.top;
-        }).map(img => img.getAttribute('src')));
-        console.log('cover-sample', width, observer, JSON.stringify(near.map(url => url?.split('/').pop())));
-        if (near.some(url => !url?.includes('/cover-light-'))) {
-          for (let frame = 0; frame < 5; frame++) {
-            const result = await images.evaluateAll(async rows => {
-              await new Promise(requestAnimationFrame);
-              const root = rows[0].closest('.cds-main')!;
-              const box = root.getBoundingClientRect();
-              return [box.top, box.bottom, root.scrollTop, rows.map(el => {
-                const img = el as HTMLImageElement, rect = img.getBoundingClientRect();
-                return [rect.top, rect.bottom, img.getAttribute('src')?.split('/').pop(), img.naturalWidth];
-              }).filter(row => Number(row[0]) < box.bottom && Number(row[1]) > box.top)];
-            });
-            console.log('cover-after', frame, JSON.stringify(result));
-          }
-        }
-        expect(near.length).toBeGreaterThan(0);
-        expect(near.every(url => url?.includes('/cover-light-'))).toBe(true);
         if (observer) {
           expect(await lastImage.getAttribute('src')).toBeNull();
           expect(reads).not.toContain(expected);
