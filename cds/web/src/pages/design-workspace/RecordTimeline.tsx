@@ -370,10 +370,16 @@ export function RecordTimeline({ renderHeader, entry, version, requirement, onVi
     box.scrollTo({ top, behavior: instant || reduce ? 'instant' : 'smooth' });
     setActive(n);
   }
+  // 跨页打开图证时，浏览器记住的原按钮已卸载。等整组弹窗退出后只还原一次焦点。
+  const restorePlanFocus = useRef(Boolean(fromPlan));
   useLayoutEffect(() => {
     go(fromPlan ? -2 : -1, true);
-    if (fromPlan && !initialProof) scroll.current?.querySelector<HTMLButtonElement>('[data-accept-link]')?.focus({ preventScroll: true });
   }, []);
+  useLayoutEffect(() => {
+    if (panel || !restorePlanFocus.current) return;
+    restorePlanFocus.current = false;
+    scroll.current?.querySelector<HTMLButtonElement>('[data-accept-link]')?.focus({ preventScroll: true });
+  }, [panel]);
   function locate() {
     const box = scroll.current!;
     const jump = bottomJump.current;
@@ -815,8 +821,8 @@ export function RecordTimeline({ renderHeader, entry, version, requirement, onVi
           {quoteLinks}
           {fromPlan && <button data-return-plan onClick={() => {
             go(-2, true);
-            flushSync(() => setPanel(''));
-            scroll.current?.querySelector<HTMLButtonElement>('[data-accept-link]')?.focus({ preventScroll: true });
+            restorePlanFocus.current = true;
+            setPanel('');
           }}>返回后续计划</button>}
           {run && run.version !== version.version
             ? <button onClick={() => onProofVersion?.(run)}>前往 V{run.version} 查看本轮记录</button>

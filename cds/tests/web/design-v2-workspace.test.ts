@@ -1844,6 +1844,58 @@ describe('已发布的演示、评论和交付布局', () => {
     }, { viewport: { width, height: 812 } });
   }, 30_000);
 
+  it.each([375, 1280])('记录 %i 宽从计划打开同轮图证，关闭后只恢复一次计划入口焦点', async width => {
+    const run: DesignRun = { id: 'RUN-plan', version: 2, createdAt: at, commit: second.sourceCommit,
+      taskId: 'task-plan', upgradeId: 'upgrade-plan', previewUrl: 'https://example.invalid', cells: [], verdict: 'failed',
+      issues: {}, visual: { 'page/phone-light': { imageId: 'actual', referenceImageId: 'design', checks: {}, by: author.id, at } } };
+    const draft = { ...historyDraft, frozen: 2, runs: [run], versions: [first, { ...second, acceptanceMode: 'objective' as const,
+      screens: [historyScreen('page', '核对计划')] }], recordSnapshot: {
+      projectId, designId: historyDraft.id, version: run.version, upgradeId: run.upgradeId, runId: run.id, taskId: run.taskId,
+      commit: run.commit, pairs: ['page/phone-light'], imageId: 'actual', referenceImageId: 'design',
+    } };
+    const input = { ...historyWorkspace, designs: [draft], permissions: { ...workspace.permissions, write: false } };
+    const css = await layoutStyles(design(`&design=${draft.id}&version=2&tab=log`, input),
+      [...draftHeaderStyles, 'web/src/pages/design-workspace/record-timeline.css']);
+    await withDesignBrowser(() => input, async page => {
+      await page.goto(browserDesignUrl({ design: draft.id, version: '2', tab: 'log' }));
+      await applyFixtureStyles(page, css);
+      const enter = page.locator('[data-accept-link]');
+      const proof = page.getByRole('dialog', { name: '同轮图证' });
+      await page.locator('[data-next]').click();
+      await enter.click();
+      await page.locator('[data-back-plan]').click();
+      expect(await enter.evaluate(el => el === document.activeElement)).toBe(true);
+      for (const exit of ['关闭', 'Escape', '返回后续计划']) {
+        await enter.click();
+        await page.locator('[data-snapshot-proof]').click();
+        await proof.waitFor();
+        if (exit === '关闭') {
+          // 原型把规划样式打进同一文件，正式站则可能在设计样式之后才加载它。
+          const appearance = () => page.evaluate(() => ({
+            title: getComputedStyle(document.querySelector('.dw-draft-heading h1')!).letterSpacing,
+            radius: getComputedStyle(document.querySelector('dialog[open] select')!).borderRadius,
+          }));
+          const before = await appearance();
+          await applyFixtureStyles(page, await readFile('web/src/pages/engineering-planning/planning.css', 'utf8'));
+          const after = await appearance();
+          if (width === 375) expect(after.title).toBe(before.title);
+          expect(after.radius).toBe(before.radius);
+        }
+        if (exit === 'Escape') await page.keyboard.press('Escape');
+        else await proof.getByRole('button', { name: exit, exact: true }).click();
+        await proof.waitFor({ state: 'hidden' });
+        expect(await enter.evaluate(el => el === document.activeElement), exit).toBe(true);
+        expect(await page.locator('.rt-scroll').evaluate(el => el.scrollTop)).toBeLessThanOrEqual(1);
+      }
+      await page.locator('[data-future]').click();
+      const search = page.locator('[data-search]');
+      await search.click();
+      await page.keyboard.press('Escape');
+      await page.getByRole('dialog').waitFor({ state: 'hidden' });
+      expect(await search.evaluate(el => el === document.activeElement)).toBe(true);
+    }, { viewport: { width, height: 812 }, reducedMotion: 'reduce' });
+  }, 30_000);
+
   it.each([375, 1280])('记录 %i 宽从图证和判定依据查原话，保留原轮次与选中的画面', async width => {
     const run: DesignRun = { id: 'RUN-101', version: 2, createdAt: at, commit: first.sourceCommit,
       previewUrl: 'https://example.invalid', cells: [], verdict: 'failed', issues: {} };
