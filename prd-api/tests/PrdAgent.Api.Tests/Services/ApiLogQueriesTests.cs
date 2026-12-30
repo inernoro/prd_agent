@@ -5,7 +5,6 @@ using Moq;
 using PrdAgent.Api.Services;
 using PrdAgent.Core.Models;
 using Xunit;
-using KeyRow = PrdAgent.Api.Services.ApiLogQueries.KeyRow;
 
 namespace PrdAgent.Api.Tests.Services;
 
@@ -433,7 +432,15 @@ public class ApiLogQueriesTests
             {
                 var stages = pipeline.Render(renderer).Documents;
                 Assert.False(options.AllowDiskUse);
-                Assert.Equal(1, ++calls);
+                if (++calls == 2)
+                {
+                    if (filtered) Assert.Null(options.Hint);
+                    else Assert.Equal(new BsonDocument("$natural", -1), options.Hint);
+                    Assert.Equal(expected, stages[0]["$match"]);
+                    Assert.Equal(ApiLogQueries.RankIds(30001, true), stages[1]);
+                    var keys = exact.Concat(Enumerable.Range(3, 498).Select(i => (BsonValue)$"older-{i}"));
+                    return Task.FromResult(Cursor([Ranked(keys.Select((id, i) => Pair(id, -i)), 500)]));
+                }
                 Assert.Equal(new BsonDocument("$natural", -1), options.Hint);
                 Assert.Equal(dated ? 131072 : 512, stages[0]["$limit"].ToInt32());
                 Assert.Equal(expected, stages[1]["$match"]);
@@ -444,18 +451,6 @@ public class ApiLogQueriesTests
                 Assert.DoesNotContain(stages, s => s.Contains("$group") || s.Contains("$count"));
                 return Task.FromResult(Cursor(new[] { "new", "old", "older" }.Select(id => new BsonDocument("_id", id)).ToArray()));
             });
-        logs.Setup(x => x.FindAsync(It.IsAny<FilterDefinition<ApiRequestLog>>(),
-                It.IsAny<FindOptions<ApiRequestLog, KeyRow>>(), It.IsAny<CancellationToken>()))
-            .Returns((FilterDefinition<ApiRequestLog> query, FindOptions<ApiRequestLog, KeyRow> options, CancellationToken _) =>
-            {
-                Assert.Equal(2, ++calls);
-                Assert.Equal(expected, query.Render(renderer));
-                AssertKeysOnly(options, renderer);
-                var keys = exact.Concat(Enumerable.Range(3, 498).Select(i => (BsonValue)$"older-{i}"));
-                return Task.FromResult(Cursor(keys.Select((id, i) => new KeyRow
-                    { Id = id, StartedAt = new BsonDateTime(-i) }).Reverse().ToArray()));
-            });
-
         var reads = 0;
         logs.Setup(x => x.FindAsync(It.IsAny<FilterDefinition<ApiRequestLog>>(),
                 It.IsAny<FindOptions<ApiRequestLog, ApiRequestLog>>(), It.IsAny<CancellationToken>()))
@@ -501,18 +496,15 @@ public class ApiLogQueriesTests
                 It.IsAny<AggregateOptions>(), It.IsAny<CancellationToken>()))
             .Returns((PipelineDefinition<ApiRequestLog, BsonDocument> pipeline, AggregateOptions options, CancellationToken _) =>
             {
-                Assert.Equal(1, ++calls);
-                return Task.FromResult(Cursor<BsonDocument>([]));
-            });
-        logs.Setup(x => x.FindAsync(It.IsAny<FilterDefinition<ApiRequestLog>>(),
-                It.IsAny<FindOptions<ApiRequestLog, KeyRow>>(), It.IsAny<CancellationToken>()))
-            .Returns((FilterDefinition<ApiRequestLog> query, FindOptions<ApiRequestLog, KeyRow> options, CancellationToken _) =>
-            {
-                Assert.Equal(2, ++calls);
-                AssertKeysOnly(options, renderer);
-                Assert.Equal(expected, query.Render(renderer));
-                return Task.FromResult(Cursor(Enumerable.Range(1, returned)
-                    .Select(i => new KeyRow { Id = $"row-{i}", StartedAt = new BsonDateTime(100 - i) }).ToArray()));
+                if (++calls == 1) return Task.FromResult(Cursor<BsonDocument>([]));
+                var stages = pipeline.Render(renderer).Documents;
+                Assert.False(options.AllowDiskUse);
+                Assert.Null(options.Hint);
+                Assert.Equal(expected, stages[0]["$match"]);
+                Assert.Equal(ApiLogQueries.RankIds(30001, true), stages[1]);
+                if (returned == 0) return Task.FromResult(Cursor<BsonDocument>([]));
+                var keys = Enumerable.Range(1, returned).Select(i => Pair($"row-{i}", 100 - i));
+                return Task.FromResult(Cursor([Ranked(keys, returned)]));
             });
         logs.Setup(x => x.FindAsync(It.IsAny<FilterDefinition<ApiRequestLog>>(),
                 It.IsAny<FindOptions<ApiRequestLog, ApiRequestLog>>(), It.IsAny<CancellationToken>()))
@@ -550,38 +542,32 @@ public class ApiLogQueriesTests
         Assert.False(total.ReplacePage);
     }
 
-    private static void AssertKeysOnly(FindOptions<ApiRequestLog, KeyRow> options, RenderArgs<ApiRequestLog> renderer)
-    {
-        Assert.Equal(new BsonDocument { { "_id", 1 }, { "StartedAt", 1 } }, options.Projection.Render(renderer).Document);
-        Assert.Equal(8192, options.BatchSize);
-        Assert.Null(options.Sort);
-        Assert.Null(options.Limit);
-        Assert.Null(options.Skip);
-        Assert.Null(options.Hint);
-        Assert.InRange(options.MaxTime!.Value, TimeSpan.FromMilliseconds(1), ApiLogQueries.RequestLimit);
-    }
+    private static BsonArray Pair(BsonValue id, long time) => [id, new BsonDateTime(time)];
+
+    private static BsonDocument Ranked(IEnumerable<BsonArray> keys, long total) =>
+        new() { { "total", total }, { "ids", new BsonArray(keys) } };
 
     [Fact]
-    public void ProjectedBsonKeysRoundTripWithoutChangingIdTypeOrCase()
+    public void MongoDefinesTheOrderAndKeepsOriginalTypesAndUndatedKeys()
     {
+        var stage = ApiLogQueries.RankIds(30001, true)["$group"];
+        Assert.Equal(1, stage["total"]["$sum"].ToInt32());
+        var top = stage["ids"]["$topN"];
+        Assert.Equal(30001, top["n"].ToInt32());
+        Assert.Equal(new BsonDocument { { "StartedAt", -1 }, { "_id", -1 } }, top["sortBy"]);
+        Assert.Equal(new BsonArray { "$_id", "$StartedAt" }, top["output"]);
         BsonValue[] ids = [new BsonObjectId(new ObjectId("507f1f77bcf86cd799439011")),
-            "ffffffffffffffffffffffffffffffff", "8a37ada4f55047e5979fc055c9ae8d42",
-            "ABCDEF0123456789ABCDEF0123456789", "00000000000000000000000000000000", "short"];
-        var window = new ApiLogQueries.KeyWindow(30);
-        foreach (var id in ids)
-        {
-            var row = BsonSerializer.Deserialize<KeyRow>(new BsonDocument { { "_id", id }, { "StartedAt", new BsonDateTime(42) } });
-            Assert.Equal(id, row.Id);
-            var key = ApiLogQueries.Position.From(row);
-            Assert.Equal(id, key.Id);
-            Assert.Equal(42, key.Time);
-            Assert.Equal(id.IsString && id.AsString.Length == 32 && id.AsString.ToLowerInvariant() == id.AsString,
-                key.Original == null);
-            window.Add(row);
-        }
-        window.Add(BsonSerializer.Deserialize<KeyRow>(new BsonDocument("_id", "undated")));
-        BsonValue[] expected = [ids[0], ids[5], ids[1], ids[3], ids[2], ids[4], "undated"];
-        Assert.Equal(expected, window.Finish().Keys.Select(k => k.Id));
+            "ffffffffffffffffffffffffffffffff", "ABCDEF0123456789ABCDEF0123456789", "00000000000000000000000000000000"];
+        var ranked = Ranked(ids.Select(id => Pair(id, 42)).Append(new BsonArray { "undated", BsonNull.Value }), 5);
+        var (keys, count, bytes) = ApiLogQueries.ReadWindow(ranked, 30001);
+        Assert.Equal(5, count);
+        Assert.Equal(ids.Append("undated"), keys.Select(k => k.Id));
+        Assert.Equal(42, keys[0].Time);
+        Assert.Null(keys[^1].Time);
+        Assert.Null(keys[1].Original);
+        Assert.NotNull(keys[2].Original);
+        Assert.True(bytes > 5 * 32);
+        Assert.Throws<ApiLogQueries.HistoryExpiredException>(() => ApiLogQueries.ReadWindow(Ranked([Pair("a", 1)], 5), 3));
     }
 
     [Fact]
@@ -602,30 +588,19 @@ public class ApiLogQueriesTests
     [Theory]
     [InlineData(10)]
     [InlineData(30)]
+    [InlineData(187)]
     [InlineData(200)]
-    public void BoundedWindowTrimsOnlyTheTailAndKeepsOneInclusiveBoundary(int size)
+    public void RankingReservesOnlyWholePagesWithinKeyBudget(int size)
     {
-        const long budget = 32768;
-        var window = new ApiLogQueries.KeyWindow(size, budget);
-        var rows = Enumerable.Range(1, 5003).Select(i => new KeyRow
-        {
-            Id = i % 7 == 0 ? $"legacy-{i}" : i.ToString("x32"),
-            StartedAt = new BsonDateTime(i * 17 % 83)
-        }).ToArray();
-        foreach (var row in rows) window.Add(row);
-        var (keys, bytes) = window.Finish();
-        Assert.Equal(rows.Length, window.Count);
-        Assert.InRange(bytes, 1, budget);
-        Assert.True(keys.Count > size);
-        Assert.Equal(1, keys.Count % size);
-        var ordered = rows.OrderByDescending(r => r.StartedAt).ThenByDescending(r => r.Id).ToArray();
-        Assert.Equal(ordered.Take(keys.Count).Select(r => r.Id), keys.Select(k => k.Id));
-        Assert.Equal(ordered.Select(r => r.Id),
-            keys.SkipLast(1).Select(k => k.Id).Concat(ordered.SkipWhile(r => r.Id != keys[^1].Id).Select(r => r.Id)));
+        var capacity = ApiLogQueries.WindowSize(size);
+        Assert.Equal(0, capacity % size);
+        Assert.InRange(capacity, 30_001 - size, 30_000);
+        Assert.True((capacity + 1) * ApiLogQueries.Position.From("ffffffffffffffffffffffffffffffff",
+            new BsonDateTime(42)).Bytes <= 1024 * 1024);
     }
 
     [Fact]
-    public async Task CancellationDisposesTheKeyCursorAndNeverReturnsAPartialTotal()
+    public async Task CancellationDisposesTheRankCursorAndNeverReturnsAPartialTotal()
     {
         using var stop = new CancellationTokenSource();
         var source = new HistorySource(1000) { OnBatch = stop.Cancel };
@@ -789,6 +764,40 @@ public class ApiLogQueriesTests
         Assert.Equal(outsidePage ? 3 : 2, source.Reads);
     }
 
+    [Theory]
+    [InlineData(30000)]
+    [InlineData(30001)]
+    [InlineData(30047)]
+    public async Task OnlyTheActualWindowEndCanStartAnotherRank(int count)
+    {
+        var source = new HistorySource(count);
+        var key = (await source.Start()).HistoryKey!;
+        var lastFull = await source.Page(key, 1000);
+        Assert.Equal(source.Ids.Skip(29970).Take(30), lastFull.Items.Select(r => r.Id));
+        Assert.Equal(1, source.Scans);
+        if (count == 30000) return;
+        source.Ids.Insert(0, "newer");
+        var next = await source.Page(key, 1001);
+        Assert.Equal(count, next.Total);
+        Assert.Equal(source.Ids.Skip(30001).Take(30), next.Items.Select(r => r.Id));
+        Assert.Equal(lastFull.Items.Select(r => r.Id), (await source.Page(key, 1000)).Items.Select(r => r.Id));
+        Assert.Equal(next.Items.Select(r => r.Id), (await source.Page(key, 1001)).Items.Select(r => r.Id));
+        Assert.Equal(count > 30001 ? 2 : 1, source.Scans);
+    }
+
+    [Theory]
+    [InlineData(30000)]
+    [InlineData(30032)]
+    public async Task NextWindowChecksBothBoundaryAndRemainingCount(int removed)
+    {
+        var source = new HistorySource(30040);
+        var key = (await source.Start()).HistoryKey!;
+        source.Ids.RemoveAt(removed);
+        await Assert.ThrowsAsync<ApiLogQueries.HistoryExpiredException>(() => source.Page(key, 1001));
+        Assert.Equal(2, source.Scans);
+        Assert.Equal(1, source.Reads);
+    }
+
     [Fact]
     public void ContinuationIncludesTiedIdsAndDoesNotLoseUndatedRows()
     {
@@ -828,21 +837,28 @@ public class ApiLogQueriesTests
             _logs.SetupGet(x => x.DocumentSerializer).Returns(serializer);
             _logs.Setup(x => x.AggregateAsync(It.IsAny<PipelineDefinition<ApiRequestLog, BsonDocument>>(),
                     It.IsAny<AggregateOptions>(), It.IsAny<CancellationToken>()))
-                .ReturnsAsync(() => Cursor<BsonDocument>([]));
-            _logs.Setup(x => x.FindAsync(It.IsAny<FilterDefinition<ApiRequestLog>>(),
-                    It.IsAny<FindOptions<ApiRequestLog, KeyRow>>(), It.IsAny<CancellationToken>()))
-                .Returns((FilterDefinition<ApiRequestLog> query, FindOptions<ApiRequestLog, KeyRow> options, CancellationToken _) =>
+                .Returns((PipelineDefinition<ApiRequestLog, BsonDocument> pipeline, AggregateOptions options, CancellationToken _) =>
                 {
+                    var stages = pipeline.Render(renderer).Documents;
+                    Assert.False(options.AllowDiskUse);
+                    if (stages[0].Contains("$limit")) return Task.FromResult(Cursor<BsonDocument>([]));
                     Scans++;
-                    AssertKeysOnly(options, renderer);
-                    var match = query.Render(renderer);
+                    var match = stages[0]["$match"].AsBsonDocument;
                     Assert.Equal("running", match["Status"]["$ne"].AsString);
                     Assert.Equal(new BsonDateTime(At), match["StartedAt"]["$lte"]);
-                    // 各页遍布多个游标批次，输入次序与最终排序相反。
-                    var rows = Ids.AsEnumerable().Reverse().Select(id => new KeyRow
-                        { Id = StoreId(id), StartedAt = new BsonDateTime(At) }).Chunk(73);
-                    return Task.FromResult<IAsyncCursor<KeyRow>>(new TestCursor<KeyRow>(
-                        rows, OnBatch, () => Disposed++));
+                    var remaining = Ids.AsEnumerable();
+                    if (match.TryGetValue("$or", out var bounds))
+                    {
+                        Assert.Null(options.Hint);
+                        var last = bounds[1]["$expr"]["$lte"][1]["$literal"];
+                        Assert.Equal(ApiLogQueries.FromBoundary(last, 3600000)["$or"], bounds);
+                        remaining = remaining.Where(id => StoreId(id).CompareTo(last) <= 0);
+                    }
+                    else Assert.Equal(new BsonDocument("$natural", -1), options.Hint);
+                    Assert.Equal(ApiLogQueries.RankIds(30001, true), stages[1]);
+                    var result = Ranked(remaining.Take(30001).Select(id => Pair(StoreId(id), 3600000)), remaining.Count());
+                    return Task.FromResult<IAsyncCursor<BsonDocument>>(new TestCursor<BsonDocument>(
+                        [[result]], OnBatch, () => Disposed++));
                 });
             _logs.Setup(x => x.FindAsync(It.IsAny<FilterDefinition<ApiRequestLog>>(),
                     It.IsAny<FindOptions<ApiRequestLog, ApiRequestLog>>(), It.IsAny<CancellationToken>()))
@@ -874,6 +890,7 @@ public class ApiLogQueriesTests
     private sealed class TestCursor<T>(IEnumerable<T[]> batches, Action? onBatch = null, Action? onDispose = null) : IAsyncCursor<T>
     {
         private readonly IEnumerator<T[]> _rows = batches.GetEnumerator();
+        private bool _disposed;
         public IEnumerable<T> Current => _rows.Current;
         public bool MoveNext(CancellationToken cancellationToken = default)
         {
@@ -888,6 +905,8 @@ public class ApiLogQueriesTests
 
         public void Dispose()
         {
+            if (_disposed) return;
+            _disposed = true;
             _rows.Dispose();
             onDispose?.Invoke();
         }

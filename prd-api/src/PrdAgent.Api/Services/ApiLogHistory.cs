@@ -31,7 +31,7 @@ internal static partial class ApiLogQueries
 
     private sealed class HistoryCache
     {
-        private const long MaxBytes = 96L * 1024 * 1024;
+        private const long MaxBytes = 32L * 1024 * 1024;
         private readonly LinkedList<Block> _blocks = new();
         private long _bytes;
 
@@ -87,12 +87,15 @@ internal static partial class ApiLogQueries
         }
     }
 
-    private static string Scope(FilterDefinition<ApiRequestLog> filter, string viewer, int size)
+    private static (string Scope, bool Broad) Describe(FilterDefinition<ApiRequestLog> filter, string viewer, int size)
     {
         var rendered = filter.Render(new RenderArgs<ApiRequestLog>(
             BsonSerializer.LookupSerializer<ApiRequestLog>(), BsonSerializer.SerializerRegistry));
         var fields = new BsonDocument { { "viewer", viewer }, { "size", size }, { "filter", rendered } };
-        return Convert.ToHexString(SHA256.HashData(fields.ToBson()));
+        // 仅默认条件和日期区间从新写入侧开始排，减少 topN 替换。其它筛选保留执行计划选择。
+        var broad = rendered.Elements.All(e => e.Value is BsonDocument op &&
+            (e.Name == "StartedAt" || e.Name == "Status" && op.Contains("$ne") || e.Name == "Path" && op.Contains("$nin")));
+        return (Convert.ToHexString(SHA256.HashData(fields.ToBson())), broad);
     }
 
     // 上一批多取一条，用它作为下一批的包含端点。并列时间按 ID 降序，空时间排在最后。
@@ -122,7 +125,8 @@ internal static partial class ApiLogQueries
     {
         var offset = (long)(page - 1) * size;
         var cache = History.GetValue(logs.Database, _ => new HistoryCache());
-        var address = new Address(historyKey ?? Guid.NewGuid().ToString("N"), Scope(filter, viewer, size));
+        var (scope, broad) = Describe(filter, viewer, size);
+        var address = new Address(historyKey ?? Guid.NewGuid().ToString("N"), scope);
 
         async Task<Block> ReadBlock()
         {
@@ -137,14 +141,15 @@ internal static partial class ApiLogQueries
                 match &= FromBoundary(boundary.Id, boundary.Time);
             }
 
-            var window = await ReadKeysAsync(logs, match, size, targeted, started, ct);
+            var take = WindowSize(size) + 1;
+            var hint = broad && prior == null && !targeted ? new BsonDocument("$natural", -1) : null;
+            var ranked = await RankAsync(logs, match, take, true, targeted, started, ct, hint);
             ct.ThrowIfCancellationRequested();
-            var (keys, bytes) = window.Finish();
-            ct.ThrowIfCancellationRequested();
-            if (prior != null && (window.Count != prior.Total - offset || keys.Count == 0 || prior.Keys[^1] != keys[0]))
+            var (keys, count, bytes) = ReadWindow(ranked, take);
+            if (prior != null && (count != prior.Total - offset || keys.Length == 0 || prior.Keys[^1] != keys[0]))
                 throw new HistoryExpiredException();
 
-            var next = new Block(address, offset, prior?.Total ?? window.Count, keys, bytes,
+            var next = new Block(address, offset, prior?.Total ?? count, keys, bytes,
                 prior?.Lifetime ?? new QueryLifetime(clock ?? TimeProvider.System));
             if (next.Total > size) cache.Add(next);
             return next;

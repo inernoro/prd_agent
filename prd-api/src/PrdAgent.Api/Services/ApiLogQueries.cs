@@ -98,13 +98,15 @@ internal static partial class ApiLogQueries
 
     private static BsonDocument HistoryOrder() => new() { { "StartedAt", -1 }, { "_id", -1 } };
 
-    internal static BsonDocument RankIds(int take) => new("$group", new BsonDocument
+    internal static BsonDocument RankIds(int take, bool withTime = false) => new("$group", new BsonDocument
     {
         { "_id", BsonNull.Value }, { "total", new BsonDocument("$sum", 1) },
         { "ids", new BsonDocument("$topN", new BsonDocument
             {
                 { "n", take }, { "sortBy", HistoryOrder() },
-                { "output", "$_id" }
+                { "output", withTime
+                    ? new BsonArray { "$_id", "$StartedAt" }
+                    : (BsonValue)"$_id" }
             })
         }
     });
@@ -195,14 +197,15 @@ internal static partial class ApiLogQueries
 
     // 调用方在 ScanAsync 内执行，已缓存的分页不参与全量查询排队。
     private static async Task<BsonDocument?> RankAsync(
-        IMongoCollection<ApiRequestLog> logs, FilterDefinition<ApiRequestLog> filter, int take,
-        bool targeted, long started, CancellationToken ct) =>
+        IMongoCollection<ApiRequestLog> logs, FilterDefinition<ApiRequestLog> filter, int take, bool withTime,
+        bool targeted, long started, CancellationToken ct, BsonDocument? hint = null) =>
         await logs.Aggregate(new AggregateOptions
             {
+                Hint = hint,
                 MaxTime = HistoryStageLimit(Stopwatch.GetElapsedTime(started), targeted ? TimeLimit : RequestLimit),
                 AllowDiskUse = false
             })
-            .Match(filter).AppendStage<BsonDocument>(RankIds(take)).FirstOrDefaultAsync(ct);
+            .Match(filter).AppendStage<BsonDocument>(RankIds(take, withTime)).FirstOrDefaultAsync(ct);
 
     private static async Task<List<ApiRequestLog>> ReadRowsAsync(IMongoCollection<ApiRequestLog> logs,
         FilterDefinition<ApiRequestLog> filter, BsonArray ids, long started, CancellationToken ct)
@@ -245,7 +248,7 @@ internal static partial class ApiLogQueries
             }
         }
 
-        // 稀疏结果和定向条件直接取精确排序，游标结束才有总数。
+        // 稀疏结果和定向条件直接取精确排序与总数。
         return await HistoryAsync(logs, filter, targeted, 1, size, viewer, null, null, started, ct, clock);
     }
 
@@ -297,7 +300,7 @@ internal static partial class ApiLogQueries
             // 前 2,000 条同时计数和保留页尾之前的 ID，避免先按小时计数再遍历一次历史。
             // 宽范围只有这一次聚合，使用排队后剩余的时间。定向查询保留 5 秒上限。
             var ranked = await ScanAsync(logs.Database, ct, () =>
-                RankAsync(logs, filter, (int)offset + size, targeted, started, ct));
+                RankAsync(logs, filter, (int)offset + size, false, targeted, started, ct));
             if (ranked == null) return ([], 0);
             ids = new BsonArray(ranked["ids"].AsBsonArray.Skip((int)offset));
             count = ranked["total"].ToInt64();
