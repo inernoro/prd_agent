@@ -212,7 +212,8 @@ public class ApiLogsController : ControllerBase
         else if (page == 1 && status != "running")
         {
             if (phase == "page")
-                history = await ApiLogQueries.FirstPageAsync(logs, filter, range, targeted, pageSize, this.GetRequiredUserId(), ct);
+                history = await ApiLogQueries.FirstPageAsync(logs, filter, range, targeted, pageSize, this.GetRequiredUserId(), ct,
+                    previousKey: previewKey, excludeRunning: excludeRunning);
             else if (phase == "total")
                 history = await ApiLogQueries.TotalAsync(logs, filter, range, targeted, pageSize, previewKey, this.GetRequiredUserId(), ct);
         }
@@ -224,7 +225,7 @@ public class ApiLogsController : ControllerBase
             ? Ok(ApiResponse<object>.Ok(new { items, total, page, pageSize }))
             : Ok(ApiResponse<object>.Ok(new
             {
-                items, total, page, pageSize, hasMore = !total.HasValue || total > (long)page * pageSize,
+                items, total, page, pageSize, hasMore = total.HasValue ? total > (long)page * pageSize : history.PreviewHasMore,
                 history.PreviewKey, history.ReplacePage, history.HistoryKey
             }));
 
@@ -348,4 +349,3 @@ public class ApiLogsController : ControllerBase
         }));
     }
 }
-
