@@ -281,10 +281,11 @@ export class OperatorApprovalService {
     return req ?? null;
   }
 
-  listReceipts(callerKey: string, limit: number) {
+  listReceipts(callerKey: string, limit: number, scope?: { projectId: string; opId: string }) {
     if (!callerKey) return [];
     return [...this.requests.values()].reverse()
-      .filter(req => req.callerKey === callerKey)
+      .filter(req => req.callerKey === callerKey && (!scope ||
+        (req.opId === scope.opId && req.args?.projectId === scope.projectId)))
       .map(req => operatorReceipt(this.get(req.id)!))
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
       .slice(0, limit);
