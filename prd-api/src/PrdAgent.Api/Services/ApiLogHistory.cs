@@ -15,9 +15,15 @@ internal static partial class ApiLogQueries
     // 扫描按数据库串行执行，已完成的窗口按最近访问顺序淘汰。锁内只碰少量元数据。
     private static readonly ConditionalWeakTable<IMongoDatabase, HistoryCache> History = new();
     private readonly record struct Address(string Key, string Scope);
-    private sealed record Block(Address Address, long Start, long Total, IReadOnlyList<Position> Keys, long Bytes, QueryLifetime Lifetime)
+    private sealed record Block(Address Address, long Start, long? Total, IReadOnlyList<Position> Keys, long Bytes, QueryLifetime Lifetime)
     {
+        // Total 为空时是只读预览。仅在同库 ScanAsync 临界区发布/读取最终地址，重试不再统计。
+        public OpenTime Cutoff { get; init; }
+        public BsonDateTime? Oldest { get; init; }
+        public BsonDateTime? Floor { get; init; }
+        public Address? Completed { get; set; }
         public long End => Start + Keys.Count;
+        public bool Contains(long offset) => offset >= Start && (offset < End || offset == 0 && Total == 0);
         public bool IsBoundary(long offset) => End < Total && offset == End - 1;
     }
 
@@ -49,7 +55,10 @@ internal static partial class ApiLogQueries
             }
         }
 
-        public Block Find(Address address, long offset)
+        public Block Find(Address address, long offset) =>
+            TryFind(address, offset) ?? throw new HistoryExpiredException();
+
+        public Block? TryFind(Address address, long offset)
         {
             lock (_blocks)
             {
@@ -58,14 +67,14 @@ internal static partial class ApiLogQueries
                 for (var node = _blocks.First; node != null; node = node.Next)
                 {
                     var block = node.Value;
-                    if (block.Address != address || offset < block.Start || offset >= block.End) continue;
+                    if (block.Address != address || !block.Contains(offset)) continue;
                     if (block.IsBoundary(offset)) { prior = block; continue; }
                     block.Lifetime.Touch();
                     _blocks.Remove(node);
                     _blocks.AddFirst(node);
                     return block;
                 }
-                return prior ?? throw new HistoryExpiredException();
+                return prior;
             }
         }
 
@@ -98,6 +107,20 @@ internal static partial class ApiLogQueries
         return (Convert.ToHexString(SHA256.HashData(fields.ToBson())), broad);
     }
 
+    // 未指定结束时间时，翻页和总数都以打开查询的时刻为准。否定大于保留缺少开始时间的旧日志。
+    internal readonly record struct OpenTime(DateTime? At, bool ExcludeRunning)
+    {
+        public FilterDefinition<ApiRequestLog> Apply(FilterDefinition<ApiRequestLog> filter)
+        {
+            if (At is not DateTime until) return filter;
+            var f = Builders<ApiRequestLog>.Filter;
+            filter &= f.Not(f.Gt(x => x.StartedAt, until));
+            // 短请求在结束时才写入。打开时尚未完成的请求不能在统计时插入历史页。
+            if (ExcludeRunning) filter &= f.Not(f.Gt(x => x.EndedAt, until));
+            return filter;
+        }
+    }
+
     // 上一批多取一条，用它作为下一批的包含端点。并列时间按 ID 降序，空时间排在最后。
     internal static BsonDocument FromBoundary(BsonValue id, long? time)
     {
@@ -122,15 +145,22 @@ internal static partial class ApiLogQueries
     private static async Task<HistoryPage> HistoryAsync(IMongoCollection<ApiRequestLog> logs,
         FilterDefinition<ApiRequestLog> filter, bool targeted, int page, int size, string viewer,
         string? historyKey, string? previewKey, long started, CancellationToken ct, TimeProvider? clock = null,
-        bool widePreview = false)
+        bool widePreview = false, bool trackOldest = false)
     {
         var offset = (long)(page - 1) * size;
         var cache = History.GetValue(logs.Database, _ => new HistoryCache());
         var (scope, broad) = Describe(filter, viewer, size, widePreview);
         var address = new Address(historyKey ?? Guid.NewGuid().ToString("N"), scope);
 
+        // 旧客户端可能仍带着上一版本的首页摘要。新预览标识必须属于本次登录用户和原筛选。
+        var preview = Guid.TryParseExact(previewKey, "N", out _)
+            ? cache.Find(new Address(previewKey!, scope), 0) : null;
+        if (preview?.Total != null) throw new HistoryExpiredException();
+
         async Task<Block> ReadBlock()
         {
+            // 仅统计允许在预览仍有效而统计窗口已被淘汰时重建。普通翻页仍严格拒绝缺失窗口。
+            if (preview?.Completed is Address completed && cache.TryFind(completed, 0) is { } saved) return saved;
             var match = filter;
             Block? prior = null;
             if (historyKey != null)
@@ -142,17 +172,26 @@ internal static partial class ApiLogQueries
                 match &= FromBoundary(boundary.Id, boundary.Time);
             }
 
+            var cutoff = prior?.Cutoff ?? preview?.Cutoff ?? default;
+            match = cutoff.Apply(match);
             var take = WindowSize(size) + 1;
-            var hint = broad && prior == null && !targeted ? new BsonDocument("$natural", -1) : null;
-            var ranked = await RankAsync(logs, match, take, true, targeted, started, ct, hint);
+            var hint = (broad || preview?.Floor != null) && prior == null && !targeted ? new BsonDocument("$natural", -1) : null;
+            var ranked = preview?.Floor is { } floor && hint != null
+                ? await RankBroadAsync(logs, match, take, started, ct, hint, floor, trackOldest)
+                : await RankAsync(logs, match, take, true, targeted, started, ct, hint);
             ct.ThrowIfCancellationRequested();
             var (keys, count, bytes) = ReadWindow(ranked, take);
             if (prior != null && (count != prior.Total - offset || keys.Length == 0 || prior.Keys[^1] != keys[0]))
                 throw new HistoryExpiredException();
 
             var next = new Block(address, offset, prior?.Total ?? count, keys, bytes,
-                prior?.Lifetime ?? new QueryLifetime(clock ?? TimeProvider.System));
-            if (next.Total > size) cache.Add(next);
+                prior?.Lifetime ?? preview?.Lifetime ?? new QueryLifetime(clock ?? TimeProvider.System))
+            {
+                Cutoff = cutoff,
+                Oldest = ranked?.GetValue("oldest", BsonNull.Value) as BsonDateTime
+            };
+            if (next.Total > size || preview != null) cache.Add(next);
+            if (preview != null) preview.Completed = next.Address;
             return next;
         }
 
@@ -162,12 +201,22 @@ internal static partial class ApiLogQueries
 
         var selected = block.Keys.Skip((int)(offset - block.Start)).Take(size).ToArray();
         var ids = new BsonArray(selected.Select(k => k.Id));
-        var key = block.Total > size ? address.Key : null;
-        if (previewKey != null && PageKey(ids) == previewKey)
+        var key = block.Total == null || block.Total > size ? block.Address.Key : null;
+        var sameOrder = preview != null
+            ? block.Keys.Take(preview.Keys.Count).SequenceEqual(preview.Keys)
+            : previewKey != null && PageKey(ids) == previewKey;
+        if (sameOrder)
             return new([], block.Total, HistoryKey: key);
 
-        var rows = await ReadRowsAsync(logs, filter, ids, started, ct);
-        // 原条件再次生效。删除、状态改变或顺序漂移时不展示残缺页，也不从后面补一条。
+        var rows = await ReadRowsAsync(logs, block.Cutoff.Apply(filter), ids, started, ct);
+        ValidateRows(rows, selected);
+        return new(rows, block.Total, ReplacePage: previewKey != null, HistoryKey: key,
+            PreviewHasMore: block.Total == null && offset + size < block.End);
+    }
+
+    // 原条件再次生效。删除、状态改变或顺序漂移时不展示残缺页，也不从后面补一条。
+    private static void ValidateRows(List<ApiRequestLog> rows, ReadOnlySpan<Position> selected)
+    {
         if (rows.Count != selected.Length) throw new HistoryExpiredException();
         for (var i = 0; i < rows.Count; i++)
         {
@@ -177,6 +226,5 @@ internal static partial class ApiLogQueries
                     : rows[i].StartedAt != default))
                 throw new HistoryExpiredException();
         }
-        return new(rows, block.Total, ReplacePage: previewKey != null, HistoryKey: key);
     }
 }
