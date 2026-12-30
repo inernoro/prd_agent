@@ -213,7 +213,7 @@ public class ApiLogsController : ControllerBase
         {
             if (phase == "page")
                 history = await ApiLogQueries.FirstPageAsync(logs, filter, range, targeted, pageSize, this.GetRequiredUserId(), ct,
-                    previousKey: previewKey);
+                    previousKey: previewKey, excludeRunning: excludeRunning);
             else if (phase == "total")
                 history = await ApiLogQueries.TotalAsync(logs, filter, range, targeted, pageSize, previewKey, this.GetRequiredUserId(), ct);
         }

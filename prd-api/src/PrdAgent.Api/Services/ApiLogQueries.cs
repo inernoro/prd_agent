@@ -231,7 +231,7 @@ internal static partial class ApiLogQueries
 
     internal static async Task<HistoryPage> FirstPageAsync(IMongoCollection<ApiRequestLog> logs,
         FilterDefinition<ApiRequestLog> criteria, TimeRange range, bool targeted, int size, string viewer, CancellationToken ct,
-        TimeProvider? clock = null, string? previousKey = null)
+        TimeProvider? clock = null, string? previousKey = null, bool excludeRunning = false)
     {
         var started = Stopwatch.GetTimestamp();
         var filter = range.Apply(criteria);
@@ -259,8 +259,8 @@ internal static partial class ApiLogQueries
             }
 
             var take = WindowSize(size) + 1;
-            DateTime? asOf = range.To.HasValue ? null : (clock ?? TimeProvider.System).GetUtcNow().UtcDateTime;
-            var previewFilter = AtOpen(filter, asOf);
+            var cutoff = new OpenTime(range.To.HasValue ? null : (clock ?? TimeProvider.System).GetUtcNow().UtcDateTime, excludeRunning);
+            var previewFilter = cutoff.Apply(filter);
             var sample = await logs.Aggregate(new AggregateOptions
                 {
                     Hint = new BsonDocument("$natural", -1), MaxTime = TimeLimit, AllowDiskUse = false
@@ -287,7 +287,7 @@ internal static partial class ApiLogQueries
                     // 即使只给出一侧日期，确实取得完整窗口才可选逆写入优化。
                     var floor = simple && sample["n"].ToInt32() == take ? sample["floor"] as BsonDateTime : null;
                     cache.Add(new Block(address, 0, null, keys,
-                        keys.Sum(k => k.Bytes), new QueryLifetime(clock ?? TimeProvider.System)) { Floor = floor, AsOf = asOf });
+                        keys.Sum(k => k.Bytes), new QueryLifetime(clock ?? TimeProvider.System)) { Floor = floor, Cutoff = cutoff });
                     return new(rows, null, address.Key, HistoryKey: address.Key, PreviewHasMore: keys.Length > size);
                 }
             }

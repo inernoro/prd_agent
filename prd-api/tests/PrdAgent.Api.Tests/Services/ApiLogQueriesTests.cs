@@ -559,9 +559,14 @@ public class ApiLogQueriesTests
         var range = new ApiLogQueries.TimeRange(At(startMinutes), At(endMinutes));
         var clock = new HistorySource(0) { Now = DateTimeOffset.UnixEpoch.AddDays(10) };
         var captured = clock.Now.UtcDateTime;
-        var expected = ApiLogQueries.AtOpen(range.Apply(filter), range.To.HasValue ? null : captured).Render(renderer);
+        var expected = new ApiLogQueries.OpenTime(range.To.HasValue ? null : captured, true).Apply(range.Apply(filter)).Render(renderer);
         if (!range.To.HasValue)
+        {
             Assert.Equal(new BsonDateTime(captured), expected["StartedAt"]["$not"]["$gt"]);
+            Assert.Equal(new BsonDateTime(captured), expected["EndedAt"]["$not"]["$gt"]);
+            Assert.False(new ApiLogQueries.OpenTime(captured, false).Apply(filter).Render(renderer).Contains("EndedAt"));
+        }
+        else Assert.False(expected.Contains("EndedAt"));
         var ids = new BsonArray { "new", "old" };
         var exact = changed ? new BsonArray { "late", "new" } : ids;
         var calls = 0;
@@ -600,11 +605,12 @@ public class ApiLogQueriesTests
             {
                 var selected = ++reads == 1 ? ids : exact;
                 Assert.Equal(expected["StartedAt"], query.Render(renderer)["StartedAt"]);
+                if (!range.To.HasValue) Assert.Equal(expected["EndedAt"], query.Render(renderer)["EndedAt"]);
                 Assert.Equal(selected, query.Render(renderer)["_id"]["$in"]);
                 Assert.Equal(ApiLogQueries.ListProjection(), options.Projection.Render(renderer).Document);
                 return Task.FromResult(Cursor(selected.Select((id, i) => new ApiRequestLog { Id = id.AsString, StartedAt = DateTime.UnixEpoch.AddMilliseconds(-i) }).ToArray()));
             });
-        var first = await ApiLogQueries.FirstPageAsync(logs.Object, filter, range, false, 2, "viewer", default, clock);
+        var first = await ApiLogQueries.FirstPageAsync(logs.Object, filter, range, false, 2, "viewer", default, clock, excludeRunning: true);
         clock.Now = clock.Now.AddMinutes(1);
         Assert.Null(first.Total);
         Assert.NotNull(first.PreviewKey);
