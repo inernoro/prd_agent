@@ -173,8 +173,6 @@ public class ApiLogsController : ControllerBase
             return Ok(ApiResponse<object>.Ok(new { items = Array.Empty<object>(), total = 0L, page, pageSize }));
 
         var filter = Builders<ApiRequestLog>.Filter.Empty;
-        if (from.HasValue) filter &= Builders<ApiRequestLog>.Filter.Gte(x => x.StartedAt, from.Value);
-        if (to.HasValue) filter &= Builders<ApiRequestLog>.Filter.Lte(x => x.StartedAt, to.Value);
         if (!string.IsNullOrWhiteSpace(userId)) filter &= Builders<ApiRequestLog>.Filter.Eq(x => x.UserId, userId);
         if (!string.IsNullOrWhiteSpace(method)) filter &= Builders<ApiRequestLog>.Filter.Eq(x => x.Method, method.ToUpperInvariant());
         if (!string.IsNullOrWhiteSpace(path)) filter &= Builders<ApiRequestLog>.Filter.Eq(x => x.Path, path);
@@ -194,7 +192,7 @@ public class ApiLogsController : ControllerBase
         var targeted = new[] { requestId, sessionId, groupId, clientId, userId, path, appName }
             .Any(value => !string.IsNullOrWhiteSpace(value));
         var (rawItems, total) = await ApiLogQueries.PageAsync(
-            _db.ApiRequestLogs, filter, status == "running", page, pageSize, ct, targeted);
+            _db.ApiRequestLogs, filter, status == "running", page, pageSize, ct, targeted, new(from, to));
 
         // 批量解析用户名（避免 N+1 查询）
         if (rawItems.Count == 0)
