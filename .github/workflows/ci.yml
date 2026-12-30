@@ -47,6 +47,8 @@ jobs:
       cds: ${{ steps.baseline.outputs.full == 'true' || steps.filter.outputs.cds == 'true' }}
       cds_framework: ${{ steps.filter.outputs.cds_framework }}
       cds_project_inventory: ${{ steps.filter.outputs.cds_project_inventory }}
+      cds_report_actions: ${{ steps.filter.outputs.cds_report_actions }}
+      cds_design_covers: ${{ steps.filter.outputs.cds_design_covers }}
       docs: ${{ steps.baseline.outputs.full == 'true' || steps.filter.outputs.docs == 'true' }}
       release_scripts: ${{ steps.baseline.outputs.full == 'true' || steps.filter.outputs.release_scripts == 'true' }}
       playwright_checks: ${{ steps.baseline.outputs.full == 'true' || steps.filter.outputs.playwright_checks == 'true' }}
@@ -158,6 +160,23 @@ jobs:
               - 'cds/scripts/mobile-layout-smoke.mjs'
               - 'cds/tests/web/wave4-darkmode-and-contrast-guard.test.ts'
               - 'cds/tests/web/cds-mobile-rollout-contract.test.ts'
+              - '.github/workflows/ci.yml'
+            cds_report_actions:
+              - 'cds/web/src/index.css'
+              - 'cds/web/src/pages/ReportsPage.tsx'
+              - 'cds/web/src/components/skeletons/ReportsSkeleton.tsx'
+              - 'cds/web/src/components/ui/button.tsx'
+              - 'cds/web/src/styles/cds-borderless-surface.css'
+              - 'cds/scripts/reports-workflow-smoke.mjs'
+              - '.github/workflows/ci.yml'
+            cds_design_covers:
+              - 'cds/web/src/index.css'
+              - 'cds/web/src/pages/DesignWorkspacePage.tsx'
+              - 'cds/web/src/pages/design-workspace/LibraryCoverImage.tsx'
+              - 'cds/web/src/pages/design-workspace/DesignLibrary.tsx'
+              - 'cds/web/src/pages/design-workspace/design-library-layout.css'
+              - 'cds/web/src/pages/design-workspace/design.css'
+              - 'cds/tests/web/design-v2-workspace.test.ts'
               - '.github/workflows/ci.yml'
             cds_framework:
               - 'cds/web/src/pages/design-workspace/*Framework*.tsx'
@@ -1215,6 +1234,18 @@ jobs:
           pnpm exec vitest run tests/web/wave4-darkmode-and-contrast-guard.test.ts \
             tests/web/cds-mobile-rollout-contract.test.ts tests/web/project-inventory-header.test.ts
           CDS_SMOKE_ONLY=project-inventory pnpm run smoke:mobile-layout:offline
+      - name: Check report menu targets in desktop and mobile Chrome
+        if: needs.changes.outputs.cds_report_actions == 'true'
+        run: |
+          CDS_CHROMIUM_PATH="$(command -v google-chrome)"
+          export CDS_CHROMIUM_PATH
+          pnpm run smoke:reports-workflow
+      - name: Check on-demand design covers in Chrome
+        if: needs.changes.outputs.cds_design_covers == 'true'
+        run: |
+          CDS_CHROMIUM_PATH="$(command -v google-chrome)"
+          export CDS_CHROMIUM_PATH
+          pnpm exec vitest run tests/web/design-v2-workspace.test.ts -t '稿件封面只加载到邻近区域'
       - name: Check framework adoption in desktop and mobile Chrome
         if: needs.changes.outputs.cds_framework == 'true'
         env:
