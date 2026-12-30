@@ -12,6 +12,7 @@ import type { AuthService } from '../../src/services/auth-service.js';
 import type { SkillProxy } from '../../src/services/skill-proxy.js';
 import { buildCdsAgentPrompt, createAgentMissionContext } from '../../web/src/lib/agent-onboarding.js';
 import { isPublicAgentSetupRoute } from '../../src/shared/agent-setup.js';
+import { AGENT_APPROVAL_POLICY, agentApprovalPrompt } from '../../src/shared/agent-approval-policy.js';
 import { AGENT_MISSION_DEFINITIONS, getAgentCapabilitiesForMission } from '../../src/shared/agent-mission-registry.js';
 
 const shippedCliVersion = fs.readFileSync(
@@ -75,6 +76,31 @@ describe('Agent public bootstrap through the real auth gate', () => {
     expect(body.designAccess).toBeUndefined();
     expect(body.authorizationKey).toBeUndefined();
     expect((await fetch(`${origin}/api/private`)).status).toBe(401);
+  });
+
+  it('Agent Key 复制的入口可匿名读取同一审批顺序，接入和任务说明都能发现它', async () => {
+    const url = agentApprovalPrompt(origin).match(/https?:\/\/\S+/)![0];
+    expect(url).toBe(`${origin}/api/agent/setup.json`);
+    const response = await fetch(url);
+    expect(response.status).toBe(200);
+    expect(response.headers.get('cache-control')).toBe('no-store');
+    const { approvalPolicy } = await response.json();
+    expect(approvalPolicy).toEqual(AGENT_APPROVAL_POLICY);
+    const offline = 'reference/approval-policy.json';
+    const snapshot = fs.readFileSync(path.resolve('../.claude/skills/cds', offline), 'utf8');
+    expect(JSON.parse(snapshot), '请运行 pnpm exec tsx scripts/sync-cds-menu-routes.ts 更新审批说明').toEqual(approvalPolicy);
+    expect(agentApprovalPrompt(origin)).toContain(offline);
+    expect(approvalPolicy).toMatchObject({ version: 'cds-agent-approval.v1', match: 'first', fallback: 'stop' });
+    expect(approvalPolicy.rules.map((rule: { id: string }) => rule.id))
+      .toEqual(['stop', 'reuse', 'resume', 'system', 'separate', 'task', 'project']);
+    for (const query of ['target=system', 'target=new&stage=task', 'target=existing&project=proj-a&mission=log-diagnostics&stage=task']) {
+      const guide = await (await fetch(`${origin}/api/agent/setup.md?${query}`)).text();
+      expect(guide).toContain('approvalPolicy');
+      expect(guide).toContain(offline);
+      const manifest = await (await fetch(`${url}?${query}`)).json();
+      expect(manifest.approvalPolicy).toEqual(approvalPolicy);
+      expect(JSON.stringify(manifest.approvalPolicy)).not.toContain('proj-a');
+    }
   });
 
   it('匿名设计发布引导先自检并申请同项目设计发布权限，再进入设计接入清单', async () => {

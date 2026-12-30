@@ -20,6 +20,7 @@ import { promisify } from 'node:util';
 import { SkillProxy, SkillProxyError, isSafeSkillKey, readCappedBody } from '../services/skill-proxy.js';
 import { SKILL_ORIGIN_GUIDANCE } from '../services/cdscli-version.js';
 import { buildAgentSetupGuide, buildAgentTaskGuide } from '../services/agent-setup-guide.js';
+import { AGENT_APPROVAL_POLICY } from '../shared/agent-approval-policy.js';
 import { buildCdsSkillManifest, copyCdsSkillSource, CDS_SKILL_UPDATE_PROTOCOL } from '../services/cds-skill-manifest.js';
 import { AGENT_SETUP_VERSION, CDS_SKILL_KEYS, getAgentSetupDesignAccess, getAgentSetupMinCliVersion, parseAgentSetupSelection } from '../shared/agent-setup.js';
 import { DESIGN_CAPTURE_PATH } from '../shared/design-workspace.js';
@@ -618,6 +619,7 @@ export function createBootstrapRouter(deps: BootstrapRouterDeps): Router {
         ...(designAccess ? { designAccess, designCapture: { paths: [DESIGN_CAPTURE_PATH] } } : {}),
         installedSkills: CDS_SKILL_KEYS,
         authentication: 'existing-page-approval',
+        approvalPolicy: AGENT_APPROVAL_POLICY,
         selfCheck: 'setup-check',
         ...(outdated ? { error: 'skill_bundle_incompatible', message: '技能包低于本实例最低版本，请先恢复兼容的技能分发，再重新自检。' } : {}),
       });

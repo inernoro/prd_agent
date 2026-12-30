@@ -15,13 +15,14 @@ import { AGENT_KEY_ROW_GRID, AgentKeyListSkeleton } from '@/components/skeletons
  */
 import { useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { Bot, ChevronDown, CircleHelp, Copy, KeyRound, Loader2, Plus, RefreshCw, UserRound } from 'lucide-react';
+import { Bot, ChevronDown, CircleHelp, Copy, KeyRound, Loader2, Plus, RefreshCw, ShieldCheck, UserRound } from 'lucide-react';
 
 import { useSettingsSessionOwner, useSettingsSessionState } from '../useSettingsSessionState';
 import { ConsoleAuthContext } from '@/lib/consoleAuthContext';
 import { Button } from '@/components/ui/button';
 import { ConfirmAction } from '@/components/ui/confirm-action';
-import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
+import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
+import { AGENT_APPROVAL_POLICY, agentApprovalPrompt } from '../../../../../src/shared/agent-approval-policy';
 import { ErrorBlock } from '@/pages/cds-settings/components';
 import { apiRequest, ApiError } from '@/lib/api';
 import type { ProjectAgentKeyPermissions } from '../../../../../src/shared/project-agent-key';
@@ -328,12 +329,18 @@ export function AccessKeysTab({ onToast }: { onToast: (message: string) => void 
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="flex items-center justify-between gap-3">
         <div className="min-w-0">
-          <h2 className="flex items-center gap-2 text-base font-semibold"><KeyRound />{filterName ? `${filterName} 的 Agent Key` : 'Agent Key'}</h2>
+          <h2 className="flex items-center gap-2 text-base font-semibold">
+            <KeyRound className="shrink-0" />
+            <span className="truncate" title={filterName || undefined}>{filterName ? `${filterName} 的 Agent Key` : 'Agent Key'}</span>
+          </h2>
           <p className="mt-1 text-sm text-muted-foreground">{ready && allKeys.length > 0 ? catalogHeadline(allKeys) : 'Agent 和脚本访问 CDS 用的凭据。'}</p>
         </div>
-        <Button type="button" className={actionClass} disabled={signing || Boolean(visibleFresh) || signUnknown} onClick={() => openSign()}><Plus />{signUnknown ? '签发待核对' : '签发新 Key'}</Button>
+        <div className="flex shrink-0 flex-col gap-2 sm:flex-row">
+          <ApprovalGuide />
+          <Button type="button" className={actionClass} disabled={signing || Boolean(visibleFresh) || signUnknown} onClick={() => openSign()}><Plus />{signUnknown ? '签发待核对' : '签发新 Key'}</Button>
+        </div>
       </div>
 
       {visibleFresh && freshDescription ? (
@@ -723,12 +730,68 @@ function SignForm(props: FormProps & { canRestrict: boolean }): JSX.Element {
   );
 }
 
+/** 目录加载失败或签发回执待确认时，仍可以独立查看。 */
+function ApprovalGuide(): JSX.Element {
+  const [copy, setCopy] = useState<'idle' | 'copied' | 'manual'>('idle');
+  const policy = AGENT_APPROVAL_POLICY;
+  const prompt = agentApprovalPrompt(window.location.origin);
+  async function copyPrompt(): Promise<void> {
+    try { await navigator.clipboard.writeText(prompt); setCopy('copied'); }
+    catch { setCopy('manual'); }
+  }
+  return (
+    <Dialog onOpenChange={() => setCopy('idle')}>
+      <DialogTrigger asChild>
+        <Button type="button" variant="secondary" className={actionClass}><ShieldCheck />审批方式</Button>
+      </DialogTrigger>
+      <DialogContent frame className="max-w-[38rem]" style={{ width: '38rem' }}>
+        <div className="shrink-0 px-5 pb-3 pt-4">
+          <DialogTitle className="pr-10 text-base font-semibold">审批方式</DialogTitle>
+          <DialogDescription className="mt-1">{policy.summary}</DialogDescription>
+        </div>
+        <div role="region" aria-label="审批规则" tabIndex={0} className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain px-5 py-2 text-sm">
+          <ol className="space-y-3">
+            {policy.rules.map((rule, i) => (
+              <li key={rule.id} className="flex items-start gap-3">
+                <span aria-hidden="true" className="flex size-6 shrink-0 items-center justify-center rounded-full bg-secondary font-medium text-secondary-foreground">{i + 1}</span>
+                <div className="min-w-0">
+                  <h3 className="font-semibold leading-6">{rule.label}</h3>
+                  <p className="leading-relaxed">{rule.when}<span className="text-muted-foreground">{rule.action}</span></p>
+                </div>
+              </li>
+            ))}
+          </ol>
+          <div className="space-y-1 rounded-md bg-[hsl(var(--surface-sunken))] p-3 leading-relaxed">
+            <h3 className="font-semibold">哪些可以一起申请？</h3>
+            <p>{policy.grouping}</p>
+            <p>{policy.duration}</p>
+            <p className="text-muted-foreground">{policy.boundary}</p>
+          </div>
+          {copy === 'manual' ? (
+            <label className="block">请选中下方文字手动复制
+              <textarea autoFocus readOnly rows={4} className="mt-2 w-full rounded-md bg-secondary p-2" onFocus={e => e.currentTarget.select()} value={prompt} />
+            </label>
+          ) : null}
+        </div>
+        <div className="flex shrink-0 items-center justify-between gap-3 px-5 py-3">
+          <p role="status" className="text-sm text-muted-foreground">{copy === 'copied' ? '已复制，不含 Key' : copy === 'manual' ? '复制失败，请手动复制' : 'Agent 可直接读取同一份规则'}</p>
+          <Button type="button" variant="secondary" className={actionClass} onClick={() => void copyPrompt()}><Copy />复制给 Agent</Button>
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 /** 让 Agent 自己申请：用户只需把一句话发给 Agent，再在 CDS 批准，不经手密钥。 */
 function AskForm(props: FormProps): JSX.Element {
   const { draft } = props;
   const [copyHint, setCopyHint] = useState('');
   const target = draft.scope === 'create' ? '--new-project' : draft.projectId ? `--project ${draft.projectId}` : '';
-  const message = target ? `用 cds 技能接入 CDS，运行：cdscli connect --host ${window.location.origin} ${target} --agent "你的名称"` : '';
+  const message = target ? [
+    `用 cds 技能接入 CDS。${agentApprovalPrompt(window.location.origin)}`,
+    `先复用已有授权或跟进原申请。仅在确需${draft.scope === 'create' ? '创建项目' : '项目接入'}时填写实际名称和用途，运行以下命令。`,
+    `cdscli connect --host ${window.location.origin} ${target} --agent "你的名称" --purpose "本次任务、对象和影响"`,
+  ].join('\n') : '';
   useEffect(() => { setCopyHint(''); }, [message]);
   async function copy(): Promise<void> {
     try { await navigator.clipboard.writeText(message); setCopyHint('已复制'); } catch { setCopyHint('复制失败，请选中上面的文字手动复制'); }
@@ -739,14 +802,14 @@ function AskForm(props: FormProps): JSX.Element {
       {message ? (
         <div className="space-y-2">
           <p className="text-sm font-medium">把这句话发给 Agent</p>
-          <p className="select-all break-all rounded-md border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))] p-3 font-mono text-xs leading-relaxed">{message}</p>
+          <p className="select-all whitespace-pre-wrap break-all rounded-md border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))] p-3 font-mono text-xs leading-relaxed">{message}</p>
           <div className="flex flex-wrap items-center gap-3">
             <Button type="button" className={actionClass} onClick={() => void copy()}><Copy />复制</Button>
             {copyHint ? <p role="status" className="text-sm">{copyHint}</p> : null}
           </div>
         </div>
       ) : null}
-      <p className="text-sm text-muted-foreground">Agent 运行后，CDS 右下角会出现申请，点批准就完成。Key 由 Agent 自己保存，你不用复制。</p>
+      <p className="text-sm text-muted-foreground">已有权限够用时，Agent 会直接继续。需要审批时，在 CDS 信息中心核对范围和用途。Key 由 Agent 自己保存。</p>
     </div>
   );
 }

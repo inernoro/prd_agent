@@ -6,6 +6,7 @@ const quote = (value: string): string => `'${value.replace(/'/g, `'"'"'`)}'`;
 
 const upgradeExisting = [
   SKILL_ORIGIN_GUIDANCE,
+  '先读同一接入链接 setup.json 的 approvalPolicy，读不到就看 cds/reference/approval-policy.json。它与「Agent Key → 审批方式」一致。每个操作取首个匹配项，无法判断先核实。说明不授予权限。',
   '原项目使用 /cds 时，0.27.24 和 0.27.25 的项目或分支查询可返回 skillMaintenance。沿用原绑定，由 Agent 按同站 skillPreflight 自动检查一次，无需用户打开接入页。只读或关闭自动更新时跳过，禁止重复业务请求。',
   '已接入的工作区由 Agent 代办升级。先核对原主机、项目、Git 来源和安装授权。明确只读或 CDSCLI_NO_AUTO_UPDATE=1 时只检查。保留项目定制说明，不改写 .agents 和 .claude，不修改 Git 索引。已有 .cds/managed-skills/skills 时优先用它作为技能根。',
   '0.27.25 遗留改动由 0.27.27 起的托管升级器一次性核对原始备份、官方内容和 Git 状态。仅恢复可确认的自动写入，保留个人改动与暂存区。不要手动重置文件。',
