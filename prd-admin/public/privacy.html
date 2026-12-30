@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <meta name="referrer" content="no-referrer">
+  <title>MAP Google 登录隐私政策 | MAP Privacy Policy for Google Sign-In</title>
+  <style>
+    :root { color-scheme: light dark; font: 100%/1.8 system-ui, sans-serif; }
+    body { max-width: 44rem; margin: auto; padding: 1rem clamp(1rem, 5vw, 3rem) 4rem; overflow-wrap: anywhere; }
+    nav { display: flex; align-items: center; justify-content: space-between; font-size: .9375rem; }
+    a { color: LinkText; text-underline-offset: .22em; }
+    nav a, footer a { display: inline-flex; align-items: center; min-height: 44px; }
+    h1, h2 { line-height: 1.4; text-wrap: balance; }
+    h1 { font-size: clamp(1.55rem, 4.5vw, 2.25rem); margin: 1.25rem 0 .3rem; }
+    h2 { font-size: 1.25rem; margin: 2rem 0 .6rem; }
+    p { margin: .6rem 0; }
+    small { font-size: .9rem; }
+    footer { margin-top: 1.5rem; }
+    #en:not(:target), #en:target ~ #zh { display: none; }
+  </style>
+</head>
+<body>
+  <main>
+    <article id="en" lang="en">
+      <nav aria-label="Page navigation"><a href="/home">MAP home</a><a href="#zh" lang="zh-CN">中文</a></nav>
+      <h1>MAP Privacy Policy for Google Sign-In</h1>
+      <small>Last updated <time datetime="2026-12-30">30 December 2026</time></small>
+      <p>This policy covers the optional Google sign-in feature of MAP (Midoo Agentic Platform) and its identity service, CDSIdentity. You can continue to use your existing sign-in method.</p>
+      <p><strong>Only an active, linked MAP account can sign in with Google.</strong> MAP does not create an account or link accounts based on a matching email address. Preview and production links are separate.</p>
+
+      <h2>What happens when you choose Google?</h2>
+      <p>Sign in to MAP with your original method first. In Settings, open Account Management, then Sign-in Methods and choose Link Google Account. Google asks you to select an account. You can cancel before completing the link.</p>
+      <p>CDSIdentity sends Google a sign-in request identifying the app and the permissions it needs. Google verifies your identity and sends CDSIdentity your Google account identifier, email address and email verification status. This feature does not receive your Google password or request access to your mail, contacts or Drive files.</p>
+      <p>CDSIdentity verifies Google's response and generates an identifier specific to the project and environment. MAP uses this identifier to find the link. When available, CDSIdentity also sends MAP a masked version of your verified email address, such as m***@example.com, to help you recognize the account.</p>
+
+      <h2>What do we keep and why?</h2>
+      <p>While linked, MAP keeps your MAP user ID, a derived binding identifier, the sign-in method and environment, the masked email if available, and the dates of linking and last use. The binding record does not contain your full Google email address or Google tokens.</p>
+      <p>We use HTTPS, temporary cookies and one-time checks to protect the sign-in process. Each verification step is valid for up to five minutes. The one-time ticket from CDSIdentity to MAP is valid for 60 seconds.</p>
+      <p>To diagnose failures, CDSIdentity records request times, response status and verification outcomes. These diagnostics are set to expire after seven days. MAP also logs account IDs and link, sign-in and removal events for security. Operational logs and backups follow the retention settings of the deployment. Removing a link does not erase those records.</p>
+
+      <h2>How do I remove the link?</h2>
+      <p>Verify your identity using your original MAP sign-in method. Under Sign-in Methods, choose Remove beside the Google account and confirm. MAP deletes the binding record and blocks future sign-ins with that Google account until you link it again. Your MAP account and original sign-in method remain available. Sign out separately to end your current session.</p>
+      <p>You can also <a href="https://support.google.com/accounts/answer/13533235?hl=en">manage connections in your Google Account</a>. Disconnecting there alone does not delete the data held by MAP.</p>
+
+      <h2>Questions or data requests</h2>
+      <p>To access, correct or delete your link information, including when you cannot sign in, contact your organization's MAP administrator or the support address shown on the Google consent screen for MAP CDSIdentity. Include the site and the type of request. Never send passwords or verification codes.</p>
+      <footer><a href="https://policies.google.com/privacy?hl=en">Google Privacy Policy</a></footer>
+    </article>
+    <article id="zh">
+      <nav aria-label="页面导航"><a href="/home">MAP 首页</a><a href="#en" lang="en">English</a></nav>
+      <h1>MAP 的 Google 登录隐私政策</h1>
+      <small>更新于 <time datetime="2026-12-30">2026 年 12 月 30 日</time></small>
+      <p>本政策说明米多智能体生态平台（MAP）和身份认证服务 CDSIdentity 如何处理您使用 Google 登录时的信息。您可以继续使用原有方式登录 MAP。</p>
+      <p><strong>只有已绑定且可用的 MAP 账号才能用 Google 登录。</strong>即使邮箱相同，MAP 也不会自动注册、合并或绑定账号。预览站和正式站的绑定相互独立。</p>
+
+      <h2>选择 Google 登录后，谁会收到哪些信息？</h2>
+      <p>首次使用前，请用原有方式登录 MAP，进入「设置 → 账户管理 → 登录方式」，选择「绑定 Google 账号」。Google 会请您选择账号。完成绑定前，您可以取消操作。</p>
+      <p>CDSIdentity 向 Google 发送登录请求，说明应用身份和所需权限。Google 核实您的身份后，会将账号标识、邮箱地址和邮箱验证状态发送给 CDSIdentity。此功能只申请身份和邮箱权限，不会获取您的 Google 密码，也不申请读取邮件、联系人或云端硬盘文件。</p>
+      <p>CDSIdentity 验证 Google 的返回信息，为当前项目和环境生成专用标识，供 MAP 查找绑定关系。如果 Google 已验证邮箱，CDSIdentity 还会将脱敏邮箱（如 m***@example.com）提供给 MAP，方便您辨认账号。</p>
+
+      <h2>哪些信息会保留，保留多久？</h2>
+      <p>绑定期间，MAP 保存您的 MAP 账号编号、由专用标识生成的绑定标识、登录方式、适用环境、脱敏邮箱（如有）、绑定时间和最近使用时间。绑定记录不含完整的 Google 邮箱或 Google 登录令牌。</p>
+      <p>为防止登录请求被冒用，我们通过 HTTPS 传输数据，使用临时 Cookie 和一次性验证信息。每次验证最长有效 5 分钟，CDSIdentity 向 MAP 签发的一次性凭据有效 60 秒。</p>
+      <p>为排查故障，CDSIdentity 记录请求时间、响应状态和验证结果。这类诊断记录设为 7 天后过期。为保护账号安全，MAP 还会记录账号编号及绑定、登录和移除操作。系统日志和备份按部署环境的保留设置处理，不会随解绑一同删除。</p>
+
+      <h2>如何解除绑定？</h2>
+      <p>用原有方式验证身份后，进入「设置 → 账户管理 → 登录方式」，在对应的 Google 账号旁选择「移除」，再选择「确认移除」。MAP 会删除这条绑定记录。在重新绑定之前，该 Google 账号无法再登录 MAP。您的 MAP 账号和原有登录方式仍然保留。如要结束当前会话，请另行退出登录。</p>
+      <p>您也可以在 <a href="https://support.google.com/accounts/answer/13533235?hl=zh-Hans">Google 账号中管理关联</a>。仅在 Google 侧解除关联不会删除 MAP 已保存的数据。</p>
+
+      <h2>如何咨询或申请处理个人信息？</h2>
+      <p>如需查询、更正或删除绑定信息，或因无法登录而不能自行解绑，请联系所属组织的 MAP 管理员，或使用 Google 授权页上 MAP CDSIdentity 列出的用户支持邮箱。请说明使用的站点和请求事项，不要发送密码或验证码。</p>
+      <footer><a href="https://policies.google.com/privacy?hl=zh-CN">Google 隐私权政策</a></footer>
+    </article>
+  </main>
+</body>
+</html>
