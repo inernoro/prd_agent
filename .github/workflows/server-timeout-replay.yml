@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        processors: [2, 4]
+        mode: [shared, sequential]
     defaults:
       run:
         working-directory: prd-api
@@ -36,31 +36,41 @@ jobs:
             out="tests/$suite/bin/Release/net8.0"
             if test -f "$out/xunit.runner.json"; then echo "$suite uses runner file"; else echo "$suite missing runner file"; fi
           done
-      - name: Replay regular tests with progress diagnostics only
+      - name: Compare shared and sequential test hosts
         env:
-          DOTNET_PROCESSOR_COUNT: ${{ matrix.processors }}
+          MODE: ${{ matrix.mode }}
+          DOTNET_PROCESSOR_COUNT: 4
         run: |
           set -euo pipefail
+          args=()
+          if [[ "$MODE" = sequential ]]; then
+            args+=(-m:1)
+          fi
+          result=0
           for i in 1 2 3 4; do
-            echo "Replay $i on $DOTNET_PROCESSOR_COUNT logical CPUs"
-            out="$RUNNER_TEMP/round-$i"
-            mkdir -p "$out"
+            echo "Replay $i $MODE"
+            log="$RUNNER_TEMP/round-$i.log"
             failed=0
-            dotnet test PrdAgent.sln -c Release --no-build --verbosity detailed \
+            dotnet test PrdAgent.sln -c Release --no-build --verbosity detailed "${args[@]}" \
               --filter "Category!=Integration&Category!=Manual" \
-              --logger "console;verbosity=detailed" --logger "trx;LogFilePrefix=regular" \
-              --results-directory "$out" --blame-hang-timeout 50s --blame-hang-dump-type none \
-              -- RunConfiguration.TreatNoTestsAsError=true xUnit.DiagnosticMessages=true xUnit.LongRunningTestSeconds=12 >"$out/run.log" 2>&1 || failed=$?
-            grep -Ei 'starting:.*parallel|long running test|long-running|hang timeout|test run (successful|failed|aborted)|total tests:|total time:|\\[FAIL\\]|error [A-Z]+[0-9]+' "$out/run.log" | head -35 || :
+              --logger "console;verbosity=detailed" --logger "trx;LogFileName=regular-$i.trx" \
+              --blame-hang-timeout 50s --blame-hang-dump-type none \
+              -- RunConfiguration.TreatNoTestsAsError=true xUnit.DiagnosticMessages=true xUnit.LongRunningTestSeconds=12 >"$log" 2>&1 || failed=$?
+            python3 - "$log" <<'PY'
+          import re, sys
+          for line in open(sys.argv[1], errors='replace'):
+              if re.search(r"Starting:.*parallel|long running test|long-running|hang timeout|Test Run (Successful|Failed|Aborted)|Total tests:|Total time:|Results File:|\[FAIL\]|^\s+Failed PrdAgent|error [A-Z]+[0-9]+|assertion failed|time span|should be less than|inactivity", line, re.I):
+                  print(line[:210].rstrip())
+          PY
             if [ "$failed" -ne 0 ]; then
-              python3 - "$out" <<'PY'
-          import sys, pathlib, xml.etree.ElementTree as ET
-          for seq in pathlib.Path(sys.argv[1]).rglob('*Sequence*.xml'):
+              python3 - <<'PY'
+          import pathlib, xml.etree.ElementTree as ET
+          for seq in pathlib.Path('tests').rglob('*Sequence*.xml'):
               for test in ET.parse(seq).getroot():
                   if test.get('Completed','').lower() == 'false':
                       print('Unfinished:', test.get('Name','').split('(')[0][:180])
           PY
-              grep -i -A9 'test running when\|test.*active when\|long running test\|test host process crashed' "$out/run.log" | cut -c 1-175 | head -35 || :
-              exit "$failed"
+              result="$failed"
             fi
           done
+          exit "$result"
