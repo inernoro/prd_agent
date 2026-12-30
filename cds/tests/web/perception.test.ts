@@ -1,7 +1,8 @@
 import { createRequire } from 'node:module';
 import path from 'node:path';
+import { PassThrough } from 'node:stream';
 import { createElement } from 'react';
-import { renderToStaticMarkup } from 'react-dom/server';
+import { renderToPipeableStream, renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { AppRail } from '../../web/src/components/layout/AppShell';
 import { layout } from '../../web/src/pages/perception/ink';
@@ -9,12 +10,28 @@ import { isConsoleHref } from '../../web/src/components/layout/RouteMotion';
 import { loadingSceneForPath } from '../../web/src/components/skeletons/loadingScenes';
 import { pageSkeletonForPath } from '../../web/src/components/skeletons/PageSkeletons';
 import { PerceptionPage } from '../../web/src/pages/PerceptionPage';
-import { createNetwork } from '../../web/src/pages/perception/geometry';
+import { createNetwork } from '../../web/src/pages/perception/replayNetwork';
 import { describeSample } from '../../web/src/pages/perception/ReadingDetails';
 import { ports } from '../../web/src/pages/perception/ports';
 import { frame, duration, slot } from '../../web/src/pages/perception/story';
 
 const { MemoryRouter } = createRequire(path.resolve('web/package.json'))('react-router-dom');
+
+// 首次静态渲染只包含 Suspense 轮廓。等真实的记录模块就绪后再检查画布和可访问名称。
+function renderReady(url: string) {
+  return new Promise<string>((resolve, reject) => {
+    const output = new PassThrough();
+    let html = '';
+    output.setEncoding('utf8');
+    output.on('data', (chunk: string) => { html += chunk; });
+    output.on('end', () => resolve(html));
+    output.on('error', reject);
+    const stream = renderToPipeableStream(
+      createElement(MemoryRouter, { initialEntries: [url] }, createElement(PerceptionPage)),
+      { onAllReady: () => stream.pipe(output), onError: reject },
+    );
+  });
+}
 
 describe('感知独立入口', () => {
   it('管理员在监控下方看到感知，进入后只高亮感知，项目成员不显示此项', () => {
@@ -56,13 +73,21 @@ describe('感知独立入口', () => {
     expect((view.tabs * w) / view.w / (view.phone ? 2 : 1)).toBeGreaterThan(32);
   });
 
-  it('挂在控制台外壳里，可从独立地址进入，与监控和自愈分开', () => {
+  it('挂在控制台外壳里，可从独立地址进入，与监控和自愈分开', async () => {
     expect(isConsoleHref('/perception')).toBe(true);
     expect(loadingSceneForPath('/perception/')).toMatchObject({ name: '感知', workspace: 'bleed' });
     expect(renderToStaticMarkup(pageSkeletonForPath('/perception'))).toContain('正在载入感知网络');
-    const html = renderToStaticMarkup(
+    const pending = renderToStaticMarkup(
       createElement(MemoryRouter, { initialEntries: ['/perception'] }, createElement(PerceptionPage)),
     );
+    expect(pending).toContain('正在载入感知网络');
+    const live = await renderReady('/perception');
+    expect(live).toContain('aria-label="感知数据来源"');
+    expect(live).toContain('实时感知');
+    expect(live).toContain('部署回放');
+    expect(live).not.toContain('MAP 测试部署信号网络');
+    const html = await renderReady('/perception?view=history');
+    expect(html).not.toContain('正在载入感知网络');
     expect(html).toContain('aria-label="MAP 测试部署信号网络"');
     expect(html).not.toMatch(/<iframe|自愈中心|监控总览/);
     expect(isConsoleHref('/status?view=healing')).toBe(true);

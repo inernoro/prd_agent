@@ -1,4 +1,4 @@
-import { deploymentReason, type HealingDiagnosis, type HealingTask } from '../shared/healing.js';
+import { deploymentReason, investigations, type HealingDiagnosis, type HealingTask } from '../shared/healing.js';
 
 export interface DiagnosticAgent {
   readonly name: string;
@@ -8,6 +8,15 @@ export interface DiagnosticAgent {
 type Finding = Omit<HealingDiagnosis, 'evidence'>;
 function finding({ source, operation, code }: HealingTask): Finding {
   if (source === 'http') {
+    if (code === 'cds.operation.busy') {
+      const { finding, nextStep } = investigations[code];
+      return { area: 'infrastructure', finding, nextStep };
+    }
+    if (code === 'branch_stop_partial' || code === 'branch_stop_unconfirmed') return {
+      area: 'infrastructure',
+      finding: code === 'branch_stop_partial' ? investigations.branch_stop_partial.finding : '本次停止没有获得明确的成功回执。',
+      nextStep: investigations.branch_stop_partial.nextStep,
+    };
     if (code === 'backup_name_conflict') return { area: 'storage', finding: '备份名称发生冲突。',
       nextStep: '核对备份清单中的同名记录和请求时间，确认是否重复提交。' };
     if (code === 'backup_storage_unwritable') return { area: 'storage', finding: '备份接口报告存储不可写，具体原因仍需核对。',
@@ -63,6 +72,7 @@ function summarizeEvidence(task: HealingTask) {
   const commits = new Set(task.evidence.map(event => event.commit).filter(Boolean));
   if (commits.size > 1) facts.push('涉及 ' + commits.size + ' 个提交');
   if (latest?.status) facts.push('HTTP ' + latest.status);
+  if (latest?.stop) facts.push(`最近一次确认 ${latest.stop.confirmed} 项，未确认 ${latest.stop.unconfirmed} 项`);
   if (latest?.requestId) facts.push('请求 ' + latest.requestId);
   if (latest?.runId) facts.push('运行 ' + latest.runId);
   if (task.lastSuccessAt && task.lastSuccessAt > task.firstSeenAt) {

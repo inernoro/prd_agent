@@ -29,7 +29,7 @@ public class LogArchiveCodecTests
 }
 
 /// <summary>Named integration suite: owns fresh databases in CI Mongo or a loopback process, never uses production credentials.</summary>
-[Trait("Category", "Integration")]
+[Trait("Category", "Integration"), Trait("CIService", "MongoDB")]
 public sealed class LogArchiveIntegrationTests : IAsyncLifetime
 {
     private Process? _process;

@@ -5,8 +5,9 @@ import { adoptedFrameworkVersion } from '../../../../src/shared/design-workspace
 import { ReadableNotes } from './DesignMarkdown';
 import { designDate, isNewDesignRequirement, latestDesign, legacyRequirementGroup, scopePath, type DesignCommand } from './design-ui';
 
-export function DesignRequirementList({ workspace, requirements, viewer }: {
+export function DesignRequirementList({ workspace, requirements, viewer, briefProjectByRef }: {
   workspace: DesignWorkspace; requirements: DesignRequirement[]; viewer: DesignViewerState;
+  briefProjectByRef?: WeakMap<DesignRequirement, { id: string; name: string }>;
 }) {
   const drafts = new Map(workspace.designs.filter(row => row.designKey).map(row => [row.designKey, row]));
   const pending = requirements.filter(row => !drafts.has(row.designKey));
@@ -18,8 +19,9 @@ export function DesignRequirementList({ workspace, requirements, viewer }: {
       <h2>{section as string} <small>{selected.length}</small></h2>
       <ul>{selected.map(row => {
         const draft = drafts.get(row.designKey);
-        return <li key={row.designKey}>
-          <Link className="ep-link" to={'/design?' + new URLSearchParams({ project: workspace.projectId, brief: row.designKey })}>{row.title}</Link>
+        const ownerProject = briefProjectByRef?.get(row)?.id ?? workspace.projectId;
+        return <li key={`${ownerProject}:${row.designKey}`}>
+          <Link className="ep-link" to={'/design?' + new URLSearchParams({ project: ownerProject, brief: row.designKey })}>{row.title}</Link>
           {isNewDesignRequirement(row, viewer) && <small className="dw-new-text">新需求</small>}
           <small>{draft ? 'V' + latestDesign(draft).version : row.assignee?.label ?? '等设计方认领'}</small>
           <small>{draft ? '核对稿件与原需求' : '确认细节并发布首稿'}</small>

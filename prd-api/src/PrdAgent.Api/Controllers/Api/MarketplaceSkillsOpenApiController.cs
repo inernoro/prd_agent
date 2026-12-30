@@ -54,6 +54,7 @@ public class MarketplaceSkillsOpenApiController : ControllerBase
     private readonly IConfiguration _config;
     private readonly ILogger<MarketplaceSkillsOpenApiController> _logger;
     private readonly IMemoryCache _cache;
+    private readonly MarketplaceArchiveReader _archives;
 
     public MarketplaceSkillsOpenApiController(
         MongoDbContext db,
@@ -61,7 +62,8 @@ public class MarketplaceSkillsOpenApiController : ControllerBase
         SkillZipMetadataExtractor zipExtractor,
         IConfiguration config,
         ILogger<MarketplaceSkillsOpenApiController> logger,
-        IMemoryCache cache)
+        IMemoryCache cache,
+        MarketplaceArchiveReader archives)
     {
         _db = db;
         _config = config;
@@ -69,6 +71,7 @@ public class MarketplaceSkillsOpenApiController : ControllerBase
         _zipExtractor = zipExtractor;
         _logger = logger;
         _cache = cache;
+        _archives = archives;
     }
 
     // ======================================================================
@@ -235,10 +238,14 @@ public class MarketplaceSkillsOpenApiController : ControllerBase
         if (skill == null)
             return NotFound(ApiResponse<object>.Fail(ErrorCodes.DOCUMENT_NOT_FOUND, "技能不存在或已下架"));
 
-        var bytes = await _assetStorage.TryDownloadBytesAsync(skill.ZipKey, ct);
-        if (bytes == null || bytes.Length == 0)
+        byte[] bytes;
+        try
         {
-            _logger.LogWarning("[OpenApi] MarketplaceSkill 下载对象不存在 id={SkillId} key={Key}", skill.Id, skill.ZipKey);
+            bytes = await _archives.ReadAsync(skill, ct);
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            _logger.LogWarning("[OpenApi] MarketplaceSkill 读取失败 id={SkillId} reason={Reason}", skill.Id, ex.GetType().Name);
             return StatusCode(StatusCodes.Status502BadGateway,
                 ApiResponse<object>.Fail("SKILL_ARCHIVE_UNAVAILABLE", "技能包暂时不可下载，请稍后重试"));
         }
@@ -424,6 +431,7 @@ public class MarketplaceSkillsOpenApiController : ControllerBase
                 UpdatedAt = DateTime.UtcNow
             };
             await _db.MarketplaceSkills.InsertOneAsync(skill, cancellationToken: ct);
+            await _archives.PrimeAsync(skill, bytes);
             return Ok(ApiResponse<object>.Ok(new
             {
                 item = ToDto(skill, userId),
@@ -456,6 +464,8 @@ public class MarketplaceSkillsOpenApiController : ControllerBase
         await _db.MarketplaceSkills.UpdateOneAsync(x => x.Id == existing.Id, update, cancellationToken: ct);
 
         var refreshed = await _db.MarketplaceSkills.Find(x => x.Id == existing.Id).FirstOrDefaultAsync(ct);
+        if (refreshed?.ZipKey == key && refreshed.ZipUrl == zipUrl)
+            await _archives.PrimeAsync(refreshed, bytes);
         return Ok(ApiResponse<object>.Ok(new
         {
             item = ToDto(refreshed!, userId),

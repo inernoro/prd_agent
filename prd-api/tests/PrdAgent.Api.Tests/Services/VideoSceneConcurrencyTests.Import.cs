@@ -18,6 +18,7 @@ namespace PrdAgent.Api.Tests.Services;
 
 public partial class VideoSceneConcurrencyTests
 {
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task ImportBusy_RejectsBeforeBufferingBodyAndReleasesSlotAfterFailure()
     {
@@ -42,6 +43,7 @@ public partial class VideoSceneConcurrencyTests
         VideoAgentController.ImportMediaSlots.CurrentCount.ShouldBe(1);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -83,6 +85,7 @@ public partial class VideoSceneConcurrencyTests
         Assert.Empty(test.VideoClient.Invocations);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB"), Trait("CIService", "FFmpeg")]
     [Fact]
     public async Task ImportClips_ShouldPersistNewEditableRunAndKeepPreviousRunWithoutAnySupplierCalls()
     {
@@ -138,6 +141,7 @@ public partial class VideoSceneConcurrencyTests
         finally { Directory.Delete(directory, recursive: true); }
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Theory]
     [InlineData("foreign-owner", 404)]
     [InlineData("foreign-app", 404)]

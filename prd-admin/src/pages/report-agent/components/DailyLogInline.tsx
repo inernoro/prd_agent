@@ -1,3 +1,4 @@
+import { useIsMobile } from '@/hooks/useBreakpoint';
 import { useState } from 'react';
 import { ArrowLeft, CalendarCheck, ListChecks } from 'lucide-react';
 import { Button } from '@/components/design/Button';
@@ -23,6 +24,7 @@ const SUB_TAB_ITEMS = [
  * - 我的记录：全部历史记录管理（按天分组、关键词搜索、时间筛选、分页）
  */
 export function DailyLogInline({ onClose }: Props) {
+  const mobile = useIsMobile();
   const [subTab, setSubTab] = useState<SubTabKey>('today');
 
   const backButton = onClose ? (
@@ -33,15 +35,15 @@ export function DailyLogInline({ onClose }: Props) {
 
   return (
     <div className="flex flex-col gap-3 h-full min-h-0">
-      <TabBar
+      {(!mobile || onClose) && <TabBar
         items={SUB_TAB_ITEMS}
         activeKey={subTab}
         onChange={(key) => setSubTab(key as SubTabKey)}
         actions={backButton}
-      />
-      <div className="flex-1 min-h-0">
-        {subTab === 'today' && <DailyLogPanel />}
-        {subTab === 'records' && <MyRecordsListPanel />}
+      />}
+      <div key={subTab} className="flex-1 min-h-0 min-w-0 max-md:overflow-y-auto max-md:overscroll-contain">
+        {subTab === 'today' && <DailyLogPanel onRecords={mobile && !onClose ? () => setSubTab('records') : undefined} />}
+        {subTab === 'records' && <MyRecordsListPanel onToday={mobile && !onClose ? () => setSubTab('today') : undefined} />}
       </div>
     </div>
   );

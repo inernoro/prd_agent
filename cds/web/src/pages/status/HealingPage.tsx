@@ -1,4 +1,4 @@
-import { useCallback, useContext, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { ArrowLeft, ChevronLeft, ChevronRight, RefreshCw, Search, ShieldCheck, X } from 'lucide-react';
 import { AppShell, ConsoleAuthContext, Crumb, TopBar, Workspace } from '@/components/layout/AppShell';
 import { MonitorViewNav } from '@/components/layout/MonitorViewNav';
@@ -6,7 +6,7 @@ import { Button } from '@/components/ui/button';
 import { ApiError, apiRequest } from '@/lib/api';
 import { consoleAccountIdentity } from '@/lib/consoleIdentity';
 import type {
-  HealingAttempt, HealingIssue, HealingLive, HealingOverview, HealingSource, HealingState,
+  HealingAttempt, HealingIssue, HealingLive, HealingOverview, HealingSource, HealingState, InvestigationStatus,
 } from '../../../../src/shared/healing';
 import { deploymentReason, pastOnly } from '../../../../src/shared/healing';
 import { HealingFlow, number, sourcesByKey, stageLabel, statesByKey } from './HealingFlow';
@@ -15,6 +15,20 @@ import { Dialog, DialogBody, DialogContent, DialogTitle } from '@/components/ui/
 import { issueTitle as title } from './healing-live';
 import { HealingLivePanel } from './HealingLivePanel';
 import './healing.css';
+
+function RepairProgress({ stage, pr }: InvestigationStatus) {
+  const labels = {
+    queued: '等待编码 Agent 领取', diagnosing: '正在隔离环境复现', reproduced: '已复现，正在修复',
+    verifying: '正在复验原断言', verified: '隔离验证通过，等待送审', submitting: '正在核对送审回执', submitted: '已提交修复提案',
+    'needs-human': '自动处理已暂停，需人工核对',
+  };
+  return <p className="heal-subtle">{labels[stage]}
+    {stage === 'submitted' && pr && Number.isSafeInteger(pr.number) && pr.number > 0 && <>
+      {' · '}<a href={'https://github.com/inernoro/prd_agent/pull/' + pr.number} target="_blank" rel="noopener noreferrer">
+        PR #{pr.number}</a> · {pr.sha.slice(0, 8)}
+      {pr.proof && <> · {number(pr.proof.assertions)} 项复现断言已通过</>}
+    </>}。线上恢复尚未核验。</p>;
+}
 
 const clock = new Intl.DateTimeFormat('zh-CN', {
   month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false,
@@ -127,7 +141,7 @@ function Detail({ issue, onProject }: { issue: HealingIssue; onProject: (project
     </div>
     <section className="heal-diagnosis">
       <h4><ShieldCheck size={18} />{archived ? '历史观察' : result ? '只读诊断结果' : '诊断进度'}</h4>
-      {!!issue.pastCount && <p>含 {number(issue.pastCount)} 次历史异常，只供回看，未重新派单。</p>}
+      {!!issue.pastCount && <p>含 {number(issue.pastCount)} 次历史异常，未重放原操作。</p>}
       {archived ? reason && <><p>{reason.finding}</p><strong>建议核对</strong><p>{reason.nextStep}</p></>
         : <p>{result?.finding ?? prompt[issue.state]}</p>}
       {result && <><p className="heal-subtle">{result.evidence}</p><strong>建议核对</strong><p>{result.nextStep}</p></>}
@@ -137,7 +151,8 @@ function Detail({ issue, onProject }: { issue: HealingIssue; onProject: (project
         ? issue.source === 'deployment' ? '同一分支后续部署成功，可能涉及其他版本' : '后续请求成功'
         : '上次成功后又出现失败'} · {when(issue.lastSuccessAt)}</p>}
       {issue.verifiedAt ? <p>原计划任务的产物或发布结果已核验恢复 · {when(issue.verifiedAt)}</p>
-        : <p className="heal-subtle">仅分析脱敏证据，未执行修复或验证恢复。</p>}
+        : issue.investigation ? <RepairProgress {...issue.investigation} />
+        : <p className="heal-subtle">只读诊断仅分析脱敏证据，线上恢复尚未核验。</p>}
     </section>
     <dl className="heal-facts">
       <dt>来源</dt><dd>{sourcesByKey[issue.source]}</dd>
@@ -158,6 +173,7 @@ function Detail({ issue, onProject }: { issue: HealingIssue; onProject: (project
       <ol>{issue.evidence.slice().reverse().map((event, index) => <li key={index}>
         <time>{when(event.at)}</time>
         {event.status && <b>HTTP {event.status}</b>}
+        {event.stop && <code>已确认 {event.stop.confirmed} · 未确认 {event.stop.unconfirmed}</code>}
         {event.requestId && <code>请求 {event.requestId}</code>}
         {event.runId && <code>{event.runId}</code>}
         {event.commit && <code>提交 {event.commit}</code>}
@@ -311,6 +327,8 @@ function LiveBoard({ onPool }: { onPool: (projectId?: string) => void }) {
   </>;
 }
 
+const PerceptionReceipt = lazy(() => import('../perception/LivePerception').then(m => ({ default:m.HealingReceipt })));
+
 function HealingAccess() {
   const [params, setParams] = useSearchParams();
   const navigate = (pool: boolean, projectId?: string) => {
@@ -324,6 +342,9 @@ function HealingAccess() {
   if (!status) return <div className="heal-empty" role="alert">无法确认登录状态。<Button onClick={retry}>重新确认</Button></div>;
   if (!status.healingAccess) return <p role="alert">本实例尚未开放自愈中心，或当前账号没有系统所有者权限。</p>;
   const identity = consoleAccountIdentity(status);
+  if (params.get('panel') === 'perception') return <Suspense fallback={<Loading />}>
+    <PerceptionReceipt key={identity} issue={params.get('issue')} />
+  </Suspense>;
   const project = params.get('poolProject') || undefined;
   return params.get('panel') === 'pool'
     ? <HealingBoard key={identity + '/' + project} projectId={project} onLive={() => navigate(false)} />

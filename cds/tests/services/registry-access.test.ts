@@ -165,7 +165,8 @@ describe('managed CNB pull path', () => {
     expect((await checkRegistryAccess(store, projectId, repository, shell)).code).toBe('registry_invalid_input');
     expect((await checkRegistryAccess(store, projectId, 'docker.cnb.cool/team/private:v1', shell)).code).toBe('registry_scope_denied');
   });
-  it('executes the actual private helper with an isolated config and never returns registry output', async () => {
+  // The real worker uses /proc/self/fd to pass an anonymous file to the child. Run on Linux CI.
+  it.runIf(process.platform === 'linux')('executes the actual private helper with an isolated config and never returns registry output', async () => {
     const { store, dir } = setup();
     const docker = path.join(dir, 'docker');
     writeFileSync(docker, `#!/usr/bin/env python3
@@ -190,7 +191,7 @@ sys.exit(1)
     expect(JSON.stringify([outcome, pull])).not.toContain(login.token);
   });
 
-  it.each([
+  it.runIf(process.platform === 'linux').each([
     ['manifest', 'oci', 'manifest', 'ok', null, 'registry_ok'],
     ['manifest', 'untrusted-media', 'manifest', 'ok', null, 'registry_ok'],
     ['manifest', 'malformed', 'parse', 'invalid-json', null, 'registry_unavailable'],

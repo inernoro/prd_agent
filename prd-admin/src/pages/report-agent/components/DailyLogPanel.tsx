@@ -1,3 +1,4 @@
+import { MobileBottomSheet } from '@/components/mobile/MobileBottomSheet';
 import { MapSectionLoader } from '@/components/ui/VideoLoader';
 import { useState, useEffect, useCallback, useRef, useMemo, type ClipboardEvent } from 'react';
 import {
@@ -207,7 +208,7 @@ function dedupePreserveOrder(tags: string[]): string[] {
 
 // ── Main Component ─────────────────────────────────────
 
-export function DailyLogPanel() {
+export function DailyLogPanel({ onRecords }: { onRecords?: () => void }) {
   const dataTheme = useDataTheme();
   const isLight = dataTheme === 'light';
   const CATEGORY_CONFIG = useMemo(() => buildCategoryConfig(isLight), [isLight]);
@@ -1197,13 +1198,13 @@ export function DailyLogPanel() {
   // ── Render ──
 
   return (
-    <div className="flex flex-col gap-4">
+    <div className="flex min-w-0 flex-col gap-4 max-md:gap-2 max-md:px-2">
       {/* ── Top Bar: Date nav + streak ── */}
-      <GlassCard variant="subtle" className="px-4 py-3">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <Calendar size={16} style={{ color: 'var(--text-muted)' }} />
-            <Button variant="ghost" size="sm" onClick={() => navigateDate(-1)}>
+      <GlassCard mobileFlush variant="subtle" className="px-4 py-3 max-md:px-1! max-md:py-1!">
+        <div className="flex items-center justify-between max-md:flex-col max-md:items-stretch max-md:gap-1">
+          <div className="flex items-center gap-3 max-md:gap-0 max-md:whitespace-nowrap max-md:[&_button]:min-h-11 max-md:[&_button]:min-w-11 max-md:[&_button]:px-1!">
+            <Calendar className="max-md:hidden" size={16} style={{ color: 'var(--text-muted)' }} />
+            <Button variant="ghost" size="sm" aria-label="前一天" onClick={() => navigateDate(-1)}>
               <ChevronLeft size={14} />
             </Button>
             <div style={{ position: 'relative', display: 'inline-flex' }}>
@@ -1221,7 +1222,7 @@ export function DailyLogPanel() {
                   el.focus();
                   el.click();
                 }}
-                className="text-[14px] font-medium px-2 py-1 rounded transition-colors"
+                className="text-[14px] font-medium px-2 py-1 rounded transition-colors max-md:min-h-10"
                 style={{
                   color: 'var(--text-primary)',
                   background: 'transparent',
@@ -1251,16 +1252,19 @@ export function DailyLogPanel() {
                 }}
               />
             </div>
-            <Button variant="ghost" size="sm" onClick={() => navigateDate(1)}>
+            <Button variant="ghost" size="sm" aria-label="后一天" onClick={() => navigateDate(1)}>
               <ChevronRight size={14} />
             </Button>
-            {!isToday && (
+            {!isToday && !onRecords && (
               <Button variant="ghost" size="sm" onClick={() => setSelectedDate(formatDate(new Date()))}>
                 今天
               </Button>
             )}
+            {onRecords && <button type="button" className="ml-auto min-h-11 text-[15px] font-semibold text-token-primary" onClick={onRecords}>我的记录</button>}
           </div>
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-3 max-md:flex-wrap max-md:gap-2 max-md:px-1">
+            {!isToday && onRecords && <button type="button" className="min-h-11 min-w-11 text-sm text-token-primary"
+              onClick={() => setSelectedDate(formatDate(new Date()))}>今天</button>}
             {items.length > 0 && (
               <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
                 {items.length} 条记录{todayMinutes > 0 && ` · ${formatMinutes(todayMinutes)}`}
@@ -1290,19 +1294,19 @@ export function DailyLogPanel() {
         {/* ── Left: Main Content ── */}
         <div className="flex min-w-0 flex-col gap-4 md:flex-1">
           {/* Quick input area */}
-          <GlassCard variant="subtle" className="px-4 py-3">
-            <div className="flex flex-col gap-2.5">
+          <GlassCard mobileFlush variant="subtle" className="px-4 py-3 max-md:px-1!">
+            <div className="flex flex-col gap-2.5 max-md:gap-0">
               <div className="flex items-start gap-2">
                 <div className="flex-1 flex flex-col gap-1.5 min-w-0">
                   <textarea
                     ref={inputRef}
                     rows={1}
-                    className="w-full px-3 py-2 rounded-xl text-[13px] outline-none resize-none"
+                    className="w-full px-3 py-2 rounded-xl text-[13px] outline-none resize-none max-md:min-h-11 max-md:border-0! max-md:text-base"
                     style={{
                       background: 'var(--bg-secondary)',
                       color: 'var(--text-primary)',
                       border: '1px solid var(--border-primary)',
-                      minHeight: 38,
+                      minHeight: isMobile ? 44 : 38,
                       maxHeight: 320,
                       overflow: 'auto',
                     }}
@@ -1325,24 +1329,41 @@ export function DailyLogPanel() {
                   <Button
                     variant="primary"
                     size="sm"
+                    aria-label="添加记录"
+                    className="max-md:min-h-11 max-md:min-w-11"
                     onClick={handleQuickAdd}
                     disabled={!quickInput.trim() || saving || totalSelectedTagCount === 0}
                     style={{ borderRadius: 'var(--radius-control)' }}
                   >
                     <Send size={13} />
                   </Button>
-                  <Button
+                  {!isMobile && <Button
                     variant="ghost"
                     size="sm"
-                    title="AI 润色当前输入"
+                    className="max-md:min-h-11 max-md:min-w-11 max-md:disabled:hidden"
+                    aria-label="AI 润色当前输入" title="AI 润色当前输入"
                     onClick={() => setPolishTarget({ scope: 'quick', text: quickInput.trim() })}
                     disabled={!quickInput.trim() || saving}
                     style={{ borderRadius: 'var(--radius-control)' }}
                   >
                     <Sparkles size={13} style={{ color: 'rgba(168, 85, 247, 0.9)' }} />
-                  </Button>
+                  </Button>}
                 </div>
               </div>
+              {isMobile && (
+                <div className="flex min-h-11 items-center justify-between gap-2 px-1">
+                  <p role="status" className="text-sm font-medium text-token-secondary">
+                    {totalSelectedTagCount ? `已选 ${totalSelectedTagCount} 个标签` : '先选一个标签，再添加记录'}
+                  </p>
+                  {quickInput.trim() && (
+                    <button type="button" className="flex min-h-11 shrink-0 items-center gap-1 text-sm font-medium text-token-primary"
+                      aria-label="AI 润色当前输入" disabled={saving}
+                      onClick={() => setPolishTarget({ scope: 'quick', text: quickInput.trim() })}>
+                      <Sparkles size={15} />润色
+                    </button>
+                  )}
+                </div>
+              )}
               {/* Category quick-pick tags（系统 + 自定义统一按 tagOrder 顺序渲染） */}
               <div className="flex items-center gap-2.5 flex-wrap">
                 <div className="flex items-center gap-1.5 flex-wrap">
@@ -1398,7 +1419,7 @@ export function DailyLogPanel() {
                   }
 
                   // 编辑模式：chip 加 mini 默认勾选 + 右上角删除按钮（仅自定义）+ draggable
-                  if (showTagManager) {
+                  if (showTagManager && !isMobile) {
                     return (
                       <div
                         key={`tag-edit-wrap-${entry.kind}-${tag}`}
@@ -1472,11 +1493,11 @@ export function DailyLogPanel() {
                   // 正常模式：点击切换选中
                   return (
                     <button
-                      key={`tag-${entry.kind}-${tag}`}
-                      className="flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-medium transition-all duration-150"
+                      key={`tag-${entry.kind}-${tag}`} aria-pressed={isActive}
+                      className="flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-medium transition-all duration-150 max-md:min-h-11 max-md:min-w-11 max-md:px-2 max-md:text-sm max-md:border-0! max-md:[overflow-wrap:anywhere] max-md:aria-pressed:font-semibold"
                       style={{
-                        background: chipBg,
-                        color: chipColor,
+                        background: isMobile && isActive ? 'var(--bg-tertiary)' : chipBg,
+                        color: isMobile ? (isActive ? 'var(--text-primary)' : 'var(--text-secondary)') : chipColor,
                         border: `1px solid ${chipBorder}`,
                       }}
                       onClick={() => {
@@ -1484,13 +1505,13 @@ export function DailyLogPanel() {
                         else handleCustomTagToggle(tag);
                       }}
                     >
-                      <Icon size={isSystem ? 11 : 10} />
+                      {isMobile && isActive ? <Check size={14} /> : <Icon size={isMobile ? 14 : isSystem ? 11 : 10} />}
                       {isSystem ? sysCfg!.label : tag}
                     </button>
                   );
                 })}
                 {/* 编辑模式下，标签条末尾内联「新增自定义标签」输入框 */}
-                {showTagManager && (
+                {showTagManager && !isMobile && (
                   <input
                     className="w-44 px-2 py-1 rounded-lg text-[11px] outline-none"
                     style={{
@@ -1512,34 +1533,36 @@ export function DailyLogPanel() {
                   />
                 )}
                 </div>
-                <div className="h-4 w-px" style={{ background: 'var(--border-primary)' }} />
+                <div className="h-4 w-px max-md:hidden" style={{ background: 'var(--border-primary)' }} />
                 <div className="flex items-center">
-                <button
-                  className="px-2.5 py-1 rounded-lg text-[11px] font-medium transition-all duration-150 whitespace-nowrap"
-                  style={{
-                    background: showTagManager ? 'rgba(16, 185, 129, 0.12)' : 'transparent',
-                    color: showTagManager ? 'var(--accent-fg-success)' : 'var(--text-muted)',
-                    border: `1px solid ${showTagManager ? 'rgba(16, 185, 129, 0.35)' : 'rgba(148, 163, 184, 0.14)'}`,
-                  }}
-                  onClick={() => setShowTagManager((v) => !v)}
-                  title={showTagManager ? '退出编辑并保存' : '进入编辑模式：拖动排序、勾默认、删除自定义标签'}
-                >
-                  {showTagManager ? '保存' : '管理标签'}
-                </button>
+                  <button
+                    className="px-2.5 py-1 rounded-lg text-[11px] font-medium transition-all duration-150 whitespace-nowrap max-md:border-0! max-md:min-h-11 max-md:text-[13px]"
+                    style={{
+                      background: showTagManager ? 'rgba(16, 185, 129, 0.12)' : 'transparent',
+                      color: showTagManager ? 'var(--accent-fg-success)' : 'var(--text-muted)',
+                      border: `1px solid ${showTagManager ? 'rgba(16, 185, 129, 0.35)' : 'rgba(148, 163, 184, 0.14)'}`,
+                    }}
+                    onClick={() => setShowTagManager((v) => !v)}
+                    aria-haspopup={isMobile ? 'dialog' : undefined} aria-expanded={isMobile ? showTagManager : undefined}
+                    title={isMobile ? undefined : showTagManager ? '退出编辑并保存' : '进入编辑模式：拖动排序、勾默认、删除自定义标签'}
+                  >
+                    {showTagManager && !isMobile ? '保存' : '管理标签'}
+                  </button>
                 </div>
               </div>
-              <div className="text-[10px] mt-0.5" style={{ color: 'var(--text-muted)' }}>
+              {!isMobile && <div className="text-[10px] mt-0.5" style={{ color: 'var(--text-muted)' }}>
                 已选标签 {totalSelectedTagCount} 个，提交前至少选择 1 个
-              </div>
+              </div>}
               {hasTodoSelected && (
                 <div className="flex items-center gap-2 flex-wrap">
-                  <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>计划周次</span>
+                  <span className="text-[11px] max-md:text-sm" style={{ color: 'var(--text-muted)' }}>计划周次</span>
                   {todoPlanOptions.map((opt) => {
                     const isActive = opt.key === selectedTodoPlanTarget;
                     return (
                       <button
                         key={`todo-plan-${opt.key}`}
-                        className="px-2.5 py-1 rounded-lg text-[11px] font-medium transition-all duration-150"
+                        aria-pressed={isActive}
+                        className="px-2.5 py-1 rounded-lg text-[11px] font-medium transition-all duration-150 max-md:min-h-11 max-md:min-w-11 max-md:border-0! max-md:text-sm max-md:aria-pressed:font-semibold"
                         style={{
                           background: isActive ? 'rgba(16, 185, 129, 0.12)' : 'transparent',
                           color: isActive ? 'var(--accent-fg-success)' : 'var(--text-muted)',
@@ -1553,12 +1576,65 @@ export function DailyLogPanel() {
                   })}
                 </div>
               )}
-              {showTagManager && tagDraftTooLong && (
+              {isMobile && (
+                <MobileBottomSheet title="管理标签" open={showTagManager}
+                  note="勾选的标签会在下次记录时自动选中。"
+                  onClose={() => { setShowTagManager(false); if (editingTagSource === 'manage') handleCancelInlineEditTag(); }}>
+                  <div className="px-5 pb-4 text-token-primary">
+                    {orderedTagEntries.map((entry, index) => {
+                      const key = entry.key;
+                      const custom = entry.kind === 'system' ? -1 : customTags.indexOf(key);
+                      const name = custom >= 0 ? key : CATEGORY_CONFIG[key]?.label || key;
+                      const previous = orderedTagEntries[index - 1];
+                      const next = orderedTagEntries[index + 1];
+                      if (custom >= 0 && editingTagSource === 'manage' && editingTagIdx === custom) return (
+                        <div key={`${entry.kind}-${key}`} className="flex min-h-14 items-center gap-1">
+                          <input aria-label="修改标签名称" value={editingTagDraft} autoFocus
+                            onChange={e => setEditingTagDraft(e.target.value)}
+                            className="min-h-11 min-w-0 flex-1 rounded-lg bg-token-nested px-2 text-base" />
+                          <button type="button" className="min-h-11 min-w-11 text-sm font-semibold" disabled={savingTags}
+                            onClick={() => void handleConfirmEditCustomTag()}>保存</button>
+                          <button type="button" className="min-h-11 min-w-11 text-sm text-token-secondary"
+                            onClick={handleCancelInlineEditTag}>取消</button>
+                        </div>
+                      );
+                      return (
+                        <div key={`${entry.kind}-${key}`} className="flex min-h-12 items-center">
+                          <label className="flex min-h-11 min-w-0 flex-1 items-center gap-2 text-[15px] font-medium">
+                            <input type="checkbox" className="size-4 shrink-0" checked={defaultTags.includes(key)}
+                              disabled={savingTags} onChange={() => void handleToggleDefaultTag(key)} />
+                            <span className="[overflow-wrap:anywhere]">{name}</span>
+                          </label>
+                          {custom >= 0 && <>
+                            <button type="button" aria-label={`修改${name}`} className="grid size-11 shrink-0 place-items-center" disabled={savingTags || editingTagSource === 'manage'}
+                              onClick={() => handleStartInlineEditTag(custom, 'manage')}><Pencil size={16} /></button>
+                            <button type="button" aria-label={`删除${name}`} className="grid size-11 shrink-0 place-items-center text-[color:var(--accent-fg-danger)]"
+                              disabled={savingTags || editingTagSource === 'manage'} onClick={() => { if (window.confirm(`删除标签“${name}”？`)) void handleDeleteCustomTag(custom); }}><Trash2 size={16} /></button>
+                          </>}
+                          <button type="button" className="grid size-11 shrink-0 place-items-center disabled:opacity-30" aria-label={`上移${name}`}
+                            disabled={savingTags || !previous} onClick={() => void handleReorderTag(key, previous.key)}><ChevronLeft size={17} className="rotate-90" /></button>
+                          <button type="button" className="grid size-11 shrink-0 place-items-center disabled:opacity-30" aria-label={`下移${name}`}
+                            disabled={savingTags || !next} onClick={() => void handleReorderTag(next.key, key)}><ChevronRight size={17} className="rotate-90" /></button>
+                        </div>
+                      );
+                    })}
+                    <div className="mt-3 flex items-center gap-2">
+                      <input aria-label="新增自定义标签" className="min-h-11 min-w-0 flex-1 rounded-lg bg-token-nested px-3 text-base placeholder:text-[color:var(--text-secondary)]"
+                        value={tagDraft} onChange={e => setTagDraft(e.target.value)} disabled={savingTags || tagLimitReached}
+                        placeholder={tagLimitReached ? `已达上限 ${MAX_CUSTOM_TAG_COUNT} 个` : '新增自定义标签'} />
+                      <button type="button" className="min-h-11 min-w-11 text-sm font-semibold disabled:opacity-50"
+                        disabled={savingTags || !canSubmitTagDraft} onClick={() => void handleAddCustomTag()}>添加</button>
+                    </div>
+                    {tagDraftTooLong && <p role="status" className="mt-1 text-sm text-[color:var(--accent-fg-danger)]">标签最多 {MAX_CUSTOM_TAG_LENGTH} 个字符</p>}
+                  </div>
+                </MobileBottomSheet>
+              )}
+              {showTagManager && !isMobile && tagDraftTooLong && (
                 <span className="text-[10px]" style={{ color: 'rgba(239, 68, 68, 0.9)' }}>
                   超出 {normalizedTagDraft.length - MAX_CUSTOM_TAG_LENGTH} 个字符
                 </span>
               )}
-              {showTagManager && (
+              {showTagManager && !isMobile && (
                 <div className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
                   编辑中：勾选后设为默认；拖动标签可调整顺序；双击自定义标签可重命名；删除仅适用于自定义标签。
                 </div>
@@ -1595,7 +1671,7 @@ export function DailyLogPanel() {
                         来自 {todo.logDate}
                       </div>
                     </div>
-                    <div className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity">
+                    <div className="flex items-center gap-0.5 opacity-0 max-md:opacity-100 group-hover:opacity-100 transition-opacity">
                       <button
                         className="p-1 rounded transition-colors"
                         title="标记完成"
@@ -1628,23 +1704,23 @@ export function DailyLogPanel() {
             <MapSectionLoader />
           ) : items.length === 0 && dayCommits.length === 0 ? (
             /* ── Empty State ── */
-            <div className="flex-1 flex items-center justify-center" style={{ minHeight: 300 }}>
-              <div className="flex flex-col items-center gap-5 text-center max-w-sm">
+            isMobile && quickInput.trim() ? null : <div className="flex-1 flex items-center justify-center max-md:py-6" style={{ minHeight: isMobile ? undefined : 300 }}>
+              <div className="flex flex-col items-center gap-5 text-center max-w-sm max-md:gap-2">
                 <div
-                  className="w-16 h-16 rounded-2xl flex items-center justify-center"
+                  className="w-16 h-16 rounded-2xl flex items-center justify-center max-md:hidden"
                   style={{ background: 'rgba(59, 130, 246, 0.06)', border: '1px solid rgba(59, 130, 246, 0.1)' }}
                 >
                   <Calendar size={28} style={{ color: 'rgba(59, 130, 246, 0.5)' }} />
                 </div>
                 <div>
-                  <div className="text-[15px] font-medium mb-1.5" style={{ color: 'var(--text-primary)' }}>
+                  <div className="text-[15px] font-medium mb-1.5 max-md:text-base max-md:font-semibold" style={{ color: 'var(--text-primary)' }}>
                     {isToday ? '今天还没有记录' : `${getDateDisplayLabel(selectedDate)} 暂无记录`}
                   </div>
-                  <div className="text-[12px] leading-relaxed" style={{ color: 'var(--text-muted)' }}>
-                    在上方输入框快速记一笔，或点击下方标签快速开始
+                  <div className="text-[12px] leading-relaxed max-md:text-sm" style={{ color: 'var(--text-muted)' }}>
+                    {isMobile ? '可从下面的示例开始' : '在上方输入框快速记一笔，或点击下方标签快速开始'}
                   </div>
                 </div>
-                <div className="flex flex-wrap justify-center gap-2">
+                <div className="flex flex-wrap justify-center gap-2 max-md:gap-1">
                   {[
                     { cat: 'development', text: '写了代码' },
                     { cat: 'meeting', text: '开了会' },
@@ -1656,8 +1732,8 @@ export function DailyLogPanel() {
                     return (
                       <button
                         key={cat}
-                        className="flex items-center gap-1.5 px-3 py-2 rounded-xl text-[12px] font-medium transition-all duration-150 hover:scale-[1.03]"
-                        style={{
+                        className="flex items-center gap-1.5 px-3 py-2 rounded-xl text-[12px] font-medium transition-all duration-150 hover:scale-[1.03] max-md:min-h-11 max-md:text-sm max-md:px-2"
+                        style={isMobile ? { color: 'var(--text-secondary)' } : {
                           background: CATEGORY_CONFIG[cat]?.bg || 'var(--bg-tertiary)',
                           color: CATEGORY_CONFIG[cat]?.color || 'var(--text-secondary)',
                           border: `1px solid ${(CATEGORY_CONFIG[cat]?.color || '').replace('0.95', '0.2')}`,
@@ -1674,7 +1750,7 @@ export function DailyLogPanel() {
                   })}
                 </div>
                 <div
-                  className="text-[11px] px-4 py-2 rounded-lg flex items-center gap-1.5"
+                  className="text-[11px] px-4 py-2 rounded-lg flex items-center gap-1.5 max-md:bg-transparent! max-md:text-[13px]"
                   style={{ color: 'var(--text-muted)', background: 'var(--bg-tertiary)' }}
                 >
                   <Lightbulb size={12} />
@@ -1960,7 +2036,7 @@ export function DailyLogPanel() {
 
                         {/* Actions (visible on hover) */}
                         {!isEditing && (
-                          <div className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity">
+                          <div className="flex items-center gap-0.5 opacity-0 max-md:opacity-100 group-hover:opacity-100 transition-opacity">
                             {/* Todo 未完成：显示「标记完成」；已完成：不显示完成按钮；非 todo：显示「编辑」 */}
                             {item.category === DailyLogCategory.Todo ? (
                               !item.completedAt && (
@@ -2061,7 +2137,7 @@ export function DailyLogPanel() {
 
                       {/* Quick add button */}
                       <button
-                        className="p-1 rounded opacity-0 group-hover:opacity-100 transition-opacity hover:bg-[rgba(59,130,246,0.1)]"
+                        className="p-1 rounded opacity-0 max-md:opacity-100 group-hover:opacity-100 transition-opacity hover:bg-[rgba(59,130,246,0.1)]"
                         onClick={() => void handleAddCommitAsLog(commit)}
                         title="补充到日志"
                       >

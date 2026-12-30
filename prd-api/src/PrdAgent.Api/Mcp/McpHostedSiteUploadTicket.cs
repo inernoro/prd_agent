@@ -26,6 +26,16 @@ public static class McpHostedSiteUploadTicket
         return IssueForPath(provider, apiKey, path, now);
     }
 
+    internal static string PartPath(string uploadId)
+    {
+        if (!Guid.TryParseExact(uploadId, "N", out _)) throw new ArgumentException("上传任务标识无效");
+        return $"/api/open/web-pages/chunk-uploads/{uploadId}/part";
+    }
+
+    internal static (string Token, DateTime ExpiresAt) IssuePart(
+        IDataProtectionProvider provider, string apiKey, string uploadId)
+        => IssueForPath(provider, apiKey, PartPath(uploadId));
+
     // 控制器只传入固定模板和经校验的单段标识。不能接受客户端提供的上传地址。
     internal static IActionResult UploadInfo(ControllerBase controller, IDataProtectionProvider provider,
         string path, long maxBytes, string[] fields, string instruction)

@@ -341,10 +341,14 @@ export function LogTable<T>({
             <div
               key={c.key}
               title={c.tip}
-              style={{ textAlign: alignOf(c.align) }}
+              style={{ textAlign: alignOf(c.align), cursor: c.tip ? 'help' : undefined }}
             >
               {c.label}
-              {c.tip ? <span className="lg-log-column-info" aria-hidden="true">i</span> : null}
+              {c.tip ? (
+                <span className="lg-log-column-info" data-tip-icon={c.tipIcon ?? 'i'} aria-hidden="true">
+                  {c.tipIcon ?? 'i'}
+                </span>
+              ) : null}
             </div>
           ))}
           <LogTableSettings
@@ -1248,10 +1252,16 @@ export function LogsView() {
         const amount = spend && it.spend?.source !== 'currency' ? spend.amount : recordedCostAmount(it);
         const fullLabel = spend?.title ?? costKindLabel(it.costKind, it.platformName || it.provider);
         const badgeLabel = spend?.label ?? costKindBadgeLabel(it.costKind, it.platformName || it.provider);
+        const hoverTitle = [badgeLabel, fullLabel && fullLabel !== badgeLabel ? fullLabel : null].filter(Boolean).join(' · ');
+        // 正常已计价行不必每行重复写「公开价估算」；口径由表头「金额 ?」统一说明，
+        // 仅未计价/无用量/原币/待核对等异常或非默认情况保留短说明，悬停与详情抽屉仍保留完整依据。
+        const showSubLabel = amount == null
+          || it.spend?.source === 'currency'
+          || it.spend?.source === 'usage_conflict';
         return (
-          <span className="lg-task-cost" title={fullLabel}>
+          <span className="lg-task-cost" title={hoverTitle}>
             <strong className="tabular">{amount ?? DASH}</strong>
-            <small>{badgeLabel}</small>
+            {showSubLabel ? <small>{badgeLabel}</small> : null}
           </span>
         );
       }

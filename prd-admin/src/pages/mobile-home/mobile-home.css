@@ -124,6 +124,30 @@
 .mh-shelf > button { flex: 0 0 156px; min-width: 0; text-align: left; }
 .mh-shelf-art { position: relative; display: block; aspect-ratio: 16 / 10; margin-bottom: 8px; overflow: hidden; border-radius: var(--radius-control); background: var(--media-card-base); }
 
+/* 保留预览浮球的实测尺寸，避免其定位逻辑在尺寸归零后反复重算。 */
+@media (max-width: 767px) {
+  /* 限定预览挂件的定位区域。即使它在页面切换时量不到底栏，也不能盖住导航。 */
+  body:has(.mobile-dock) > #cds-widget[data-cds-widget-root] {
+    /* 预览站会强制设为 display: contents。没有盒子时底部预留的空间不会生效。 */
+    display: block !important;
+    position: fixed;
+    inset: 0 0 calc(var(--mobile-tab-height, 70px) + env(safe-area-inset-bottom, 0px));
+    contain: layout;
+    z-index: 1800;
+    pointer-events: none;
+  }
+  body:has(.mobile-dock):not(:has(> .mh-sheet, [data-mobile-work], [data-video-preview])) > #cds-widget[data-cds-widget-root] > #cds-v13-widget {
+    pointer-events: auto;
+  }
+  body:has(> .mh-sheet, [data-mobile-work]) > #cds-widget[data-cds-widget-root] {
+    /* 要有实际盒子才能遮住 Shadow DOM 内自设 visibility: visible 的展开面板。 */
+    display: block !important;
+    opacity: 0 !important;
+    visibility: hidden !important;
+    pointer-events: none !important;
+  }
+}
+
 .mh-overlay { position: fixed; inset: 0; z-index: 2000; background: var(--modal-overlay); touch-action: none; }
 .mh-sheet {
   position: fixed;

@@ -1521,6 +1521,8 @@ export type OperationAuditItem = {
 export type OperationAuditsData = {
   items: OperationAuditItem[];
   total: number;
+  configTotal?: number;
+  systemTotal?: number;
   page: number;
   pageSize: number;
   actions: string[];
@@ -1680,7 +1682,18 @@ export type LegacyKeyCutoverData = {
 export type OrganizationData = {
   tenant: { id: string; name: string; slug: string; status: string; isInternal: boolean } | null;
   teams: { id: string; name: string; status: string; createdAt: string; updatedAt: string }[];
-  members: { id: string; userId: string; username?: string | null; displayName?: string | null; role: string; teamIds: string[]; status: string; version: number }[];
+  members: {
+    id: string;
+    userId: string;
+    username?: string | null;
+    displayName?: string | null;
+    identityProvider?: string | null;
+    hasLocalPassword?: boolean;
+    role: string;
+    teamIds: string[];
+    status: string;
+    version: number;
+  }[];
 };
 
 export type CreatedTenant = { id: string; name: string; slug: string; defaultTeamId: string };

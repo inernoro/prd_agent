@@ -293,7 +293,7 @@ public class McpDestructiveActionsTests
             User = new ClaimsPrincipal(new ClaimsIdentity(claims, "ApiKey")),
         };
         httpContext.Request.Headers.Authorization = "Bearer sk-ak-test";
-        var controller = new MarketplaceSkillsOpenApiController(null!, null!, null!, null!, null!, null!)
+        var controller = new MarketplaceSkillsOpenApiController(null!, null!, null!, null!, null!, null!, null!)
         {
             ControllerContext = new ControllerContext { HttpContext = httpContext },
         };

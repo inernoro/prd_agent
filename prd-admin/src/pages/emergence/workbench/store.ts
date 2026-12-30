@@ -116,6 +116,9 @@ const workbench = create<Workbench>((set, get, api) => {
   let watching: { id: string; abort: AbortController } | undefined;
   /** 换了一次涌现以后，上一次迟到的结果不许盖过来 */
   let generation = 0;
+  // 只让更新的成功结果、删除和登出淘汰早先的列表。单次网络失败不丢掉可用记录。
+  let historyRead = 0, historyApplied = 0;
+  const invalidateHistory = () => { historyApplied = ++historyRead; };
   // 回执属于发起时的画布。切换画布和重新编辑是两件事，改回同样的文字也算新稿。
   let submitting: { tree: string; edited: boolean } | undefined;
   const leave = () => {
@@ -125,6 +128,7 @@ const workbench = create<Workbench>((set, get, api) => {
   };
   registerLogoutReset(() => {
     leave();
+    invalidateHistory();
     submitting = undefined;
     set(api.getInitialState(), true);
   });
@@ -286,10 +290,15 @@ const workbench = create<Workbench>((set, get, api) => {
     keep: async (nodeId, on) => { await get().editNode(nodeId, { kept: on }); },
     refresh: async () => { await refresh(); },
     loadHistory: async () => {
+      const read = ++historyRead;
       const result = await listEmergenceTrees(1, 6);
-      if (result.success) set({ history: result.data.items, historyError: undefined });
+      if (read < historyApplied) return;
+      if (result.success) {
+        historyApplied = read;
+        set({ history: result.data.items, historyError: undefined });
+      }
       /* 有旧的先看旧的；一次都没读到就说没读到，不说没做过 */
-      else set((s) => ({ historyError: s.history ? undefined : result.error?.message ?? '最近涌现暂时读不出来' }));
+      else if (read === historyRead) set((s) => ({ historyError: s.history ? undefined : result.error?.message ?? '最近涌现暂时读不出来' }));
     },
     open: async (treeId, at) => {
       leave();
@@ -503,6 +512,7 @@ const workbench = create<Workbench>((set, get, api) => {
       const result = await deleteEmergenceTree(treeId);
       if (!result.success) { fail(result.error?.message); return false; }
       forgetTreeDrafts(treeId);
+      invalidateHistory();
       set((s) => ({ history: s.history?.filter((h) => h.id !== treeId) }));
       if (get().session.id === treeId) get().startNew();
       return true;

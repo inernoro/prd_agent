@@ -78,7 +78,7 @@ public sealed class McpWebHostingCompletionTests
         sites.Setup(x => x.GetByIdAsync("existing", "u", It.IsAny<CancellationToken>())).ReturnsAsync(site);
         sites.Setup(x => x.CanEditSiteAsync(site, "u", It.IsAny<CancellationToken>())).ReturnsAsync(true);
         sites.Setup(x => x.ReuploadAsync("existing", "u", It.IsAny<Stream>(), "new.zip", null,
-            It.IsAny<CancellationToken>(), null, null, null, null)).ReturnsAsync(site);
+            It.IsAny<CancellationToken>(), null, null, null, null, null)).ReturnsAsync(site);
         var bytes = Zip(("index.html", "updated"));
         using var input = new MemoryStream(bytes);
         var response = await Controller(sites.Object).ReuploadFile("existing", new FormFile(input, 0, input.Length, "file", "new.zip"),

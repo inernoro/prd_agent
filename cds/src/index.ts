@@ -107,6 +107,7 @@ import { AutoLifecycleService } from './services/auto-lifecycle.js';
 import { InfraFlapWatchdog } from './services/infra-flap-watchdog.js';
 import { InfraLifecycleWatcher } from './services/infra-lifecycle-watcher.js';
 import { BackupRetentionOperationError } from './services/backup-retention.js';
+import { mysqlMemoryFindings, mysqlMemoryIssues, mysqlMemoryObservation } from './services/infra-backup-memory.js';
 import { runMysqlExport, type ExportProgress } from './services/infra-backup-progress.js';
 import { scheduleInfraBackups, startupInspector, StartupAuditUnavailable, verifyBackupResume, type BackupResume } from './services/infra-backup-resume.js';
 import { runBackupTargetWithLease } from './services/infra-backup-target.js';
@@ -912,6 +913,7 @@ function startInfraAutoBackup(store: ServerEventLogSink | null): ReturnType<type
         let maintenanceJobId: string | null = null;
         let maintenanceCompleted = false;
         let exportProgress: ExportProgress | undefined;
+        const measureMysqlMemory = t.kind === 'mysql' && process.env.CDS_MYSQL_BACKUP_MEMORY !== '0';
         await runBackupTargetWithLease({ retention: backupRetentionService, directory: dir, projectId: t.projectId, serviceId: t.id, outcomes,
         onUnconfirmed: error => store?.record({
           category: 'system', severity: 'warn', source: 'infra-backup', action: 'infra.backup.target-unconfirmed',
@@ -976,11 +978,13 @@ function startInfraAutoBackup(store: ServerEventLogSink | null): ReturnType<type
             // 密码在容器内展开；用 MYSQL_PWD 而不是 -p，避免它出现在容器自己的
             // 进程列表里。--single-transaction 保证 InnoDB 一致性快照。
             //
-            // 容器里**不摆管道**。`mysqldump | gzip` 的退出码默认是 gzip 的：
+            // `mysqldump | gzip` 的退出码默认是 gzip 的。
             // 判据与脚本都在 buildMysqlDumpScript()：容器内流式压缩、零中转文件，
             // 同时用 fd 腾挪保住 mysqldump 自己的退出码（管道默认只给最后一环的，
             // 而 dash 没有 pipefail）。三次踩坑的经过写在那个函数的注释里。
-            cmd = `docker exec ${shq(t.containerName)} sh -c ${shq(buildMysqlDumpScript())} > ${shq(out)}`;
+            // Only scheduled exports are observed. Disable sampling without changing backup/restore scope.
+            const script = measureMysqlMemory ? buildMysqlDumpScript({ measureMemory: true }) : buildMysqlDumpScript();
+            cmd = `docker exec ${shq(t.containerName)} sh -c ${shq(script)} > ${shq(out)}`;
           } else if (t.kind === 'postgres') {
             // postgres 此前完全不在备份范围里——不是失败，是压根没被当成目标（判据只认
             // mongo/redis/mysql）。它一直被记进覆盖缺口让整轮健康红着，但红着不等于有备份。
@@ -1069,8 +1073,9 @@ function startInfraAutoBackup(store: ServerEventLogSink | null): ReturnType<type
           if (t.kind === 'mysql') exportProgress = {};
           const r = exportProgress
             ? await runMysqlExport(out, INFRA_BACKUP_TIMEOUT_MS,
-              options => shell.exec(capped.command, { ...options, stdin: commandStdin }), exportProgress)
+              options => shell.exec(capped.command, { ...options, stdin: commandStdin }), exportProgress, measureMysqlMemory)
             : await shell.exec(capped.command, { timeout: INFRA_BACKUP_TIMEOUT_MS, stdin: commandStdin });
+          if (exportProgress) Object.assign(exportProgress, mysqlMemoryObservation(measureMysqlMemory, r.stderr || ''));
           if (r.exitCode !== 0) {
             if (stateMongoDatabase) throw new Error('状态库备份导出失败，请检查控制面 MongoDB 的连接、权限及可用空间。');
             const capGiB = (capped.capBytes / 1024 / 1024 / 1024).toFixed(1);
@@ -1193,8 +1198,19 @@ function startInfraAutoBackup(store: ServerEventLogSink | null): ReturnType<type
         ? `启动时保留 ${resumed.retained.length} 份已核对的副本，只重做缺口目标。${summarizeBackupRound(outcomes, plan.skipped.length)}`
         : summarizeBackupRound(outcomes, plan.skipped.length);
       const failed = outcomes.filter((o) => !o.ok);
+      const previous = readPreviousBackupStamps(dir + '/' + INFRA_BACKUP_HEALTH_FILE);
+      const missingMemory = mysqlMemoryIssues(outcomes, resumed?.retained ?? [], previous.mysqlMemoryIssues);
+      const memoryGaps = missingMemory.length;
+      if (memoryGaps) {
+        const message = `${memoryGaps} 个 MySQL 导出进程的内存采样不完整，缺失值不能按 0 计算。备份结果另行核验。`;
+        try {
+          store?.record({ category: 'system', severity: 'warn', source: 'infra-backup',
+            action: 'infra.backup.memory.incomplete', message, details: { roundId, memoryGaps } });
+        } catch { console.warn('[infra-backup]', message); }
+      }
       const coverageComplete = isBackupRoundHealthy(plan, [...(resumed?.retained || []), ...outcomes]);
-      platformTasks.report('infra-backup', coverageComplete ? 'success' : 'attention', summary);
+      platformTasks.report('infra-backup', coverageComplete && !memoryGaps ? 'success' : 'attention',
+        memoryGaps ? summary + ' · MySQL 内存采样不完整 ' + memoryGaps + ' 项' : summary);
       // 缺口有两种来源，落盘时必须合起来：计划阶段就知道备不了的（按服务类型判），
       // 和**跑完才知道只备到一部分**的（导出脚本自己报的范围限制，如 postgres 只导了
       // POSTGRES_DB 那一个库）。后者原来只挂在 outcome.note 上、没有任何判据读它，
@@ -1229,13 +1245,13 @@ function startInfraAutoBackup(store: ServerEventLogSink | null): ReturnType<type
         //
         // 三个都遵守同一条：本轮没资格前进就**保留上一轮的值**，不抹成 null。
         // 「本地备份是 3 天前」可行动，「本地备份时间未知」只会让人怀疑监控本身。
-        const previous = readPreviousBackupStamps(`${dir}/${INFRA_BACKUP_HEALTH_FILE}`);
         // 本地这一份成没成，只看它是不是「本地就没导出来」。离机没上去（localOnly）
         // 不算本地失败——那份本地副本已经过 gzip 校验并转正，就在盘上。
         const localFailures = failed.filter((outcome) => !outcome.localOnly);
         const offsiteOnlyFailures = failed.filter((outcome) => outcome.localOnly);
         const health = {
           coverageComplete,
+          mysqlMemoryIssues: missingMemory,
           completedAt,
           nextFullAt: new Date(timer.next()).toISOString(),
           ...(resumed && { startupRetryAt: attemptedAt }),
@@ -1429,14 +1445,17 @@ function toBackupTargetRefs(list?: Array<{ id?: string; projectId?: string | nul
 }
 
 function readPreviousBackupStamps(healthFilePath: string): {
+  mysqlMemoryIssues?: unknown;
   localVerifiedAt: string | null;
   remoteVerifiedAt: string | null;
 } {
   try {
     const value = JSON.parse(fs.readFileSync(healthFilePath, 'utf8')) as {
       localVerifiedAt?: string | null; remoteVerifiedAt?: string | null; completedAt?: string | null;
+      mysqlMemoryIssues?: unknown;
     };
     return {
+      mysqlMemoryIssues: value.mysqlMemoryIssues,
       localVerifiedAt: value.localVerifiedAt || value.completedAt || null,
       remoteVerifiedAt: value.remoteVerifiedAt || null,
     };
@@ -1655,7 +1674,9 @@ function startPlatformDailyHealthCheck(store: ServerEventLogSink | null): NodeJS
         infra,
         infraExemptions: exemptions,
         platformStores,
-        backup: { lastCompletedAt, coverageGaps, failedTargets, offsiteOnlyTargets, supplementalFindings: supplementalBackupFindings(supplemental) },
+        backup: { lastCompletedAt, coverageGaps, failedTargets, offsiteOnlyTargets, supplementalFindings: [
+          ...supplementalBackupFindings(supplemental), ...mysqlMemoryFindings(value),
+        ] },
         lastRestoreDrillAt: null,
       });
 
@@ -1740,6 +1761,16 @@ function startInfrastructureHealthWatchdog(store: ServerEventLogSink | null): No
   return timer;
 }
 
+function resumeAfterMaintenance(state: StateService, store: ServerEventLogSink | null): void {
+  const draining = () => !dashboardHttpServer?.listening || shutdownInProgress || isSelfUpdateDraining(Date.now());
+  if (config.mode === 'executor' || draining()) return;
+  void resumeMaintenanceDeploys(state, {
+    draining, dispatch: defaultLocalhostDeploy(config, state),
+    record: (branchId, message) => store?.record({ category: 'system', severity: 'info', source: 'webhook-maintenance-retry',
+      action: 'webhook.maintenance-retry', branchId, message }),
+  }).catch(() => console.warn('[webhook] 部分项目的自更新补发记录持久化失败'));
+}
+
 function startBuildGateWatchdog(store: ServerEventLogSink | null, state: StateService): NodeJS.Timeout | null {
   let lastSeverity: ServerEventSeverity | null = null;
   let lastRecordedAt = 0;
@@ -1747,6 +1778,8 @@ function startBuildGateWatchdog(store: ServerEventLogSink | null, state: StateSe
   const sample = () => {
     try {
       if (config.mode !== 'executor' && !isSelfUpdateDraining(Date.now())) {
+        // 取消更新、释放闸门或队列迟到时也能恢复，不另设轮询器。
+        resumeAfterMaintenance(state, store);
         void requestArtifactWaitRefresh(branchOperationCoordinator);
         for (const pending of branchOperationCoordinator.drainReady()) dispatchBackgroundPendingWebhookDeploy(pending);
       }
@@ -1857,11 +1890,6 @@ function startStaleDeployDispatchReconciler(
       // action/source，否则卡死收敛的异常被误记成 `branch.deploy-dispatch.reconcile.failed`
       // +「stale webhook dispatch」文案，排障时张冠李戴（Bugbot Low）。
       if (isMaster) {
-        void resumeMaintenanceDeploys(state, {
-          draining: () => isSelfUpdateDraining(Date.now()), dispatch: defaultLocalhostDeploy(config, state),
-          record: (branchId, message) => store?.record({ category: 'system', severity: 'info', source: 'webhook-maintenance-retry',
-            action: 'webhook.maintenance-retry', branchId, message }),
-        }).catch(() => console.warn('[webhook] 部分项目的自更新补发记录持久化失败'));
         try {
           const reconciled = reconcileStaleDeployDispatches(state, {
             source: 'deploy-dispatch-reconciler.interval',
@@ -6272,6 +6300,8 @@ ${masterUrl ? `<a class="btn" href="${escHtmlSafe(masterUrl)}" target="_blank" r
     catch (err) { console.warn('[self-update] 监听时间写入失败', (err as Error).message); }
     void reconcileSelfUpdateAfterRestart();
     confirmMaintenanceBoot(config.repoRoot);
+    // 交接完成且本机部署端点已经监听，立即消费旧进程保存的请求。
+    resumeAfterMaintenance(stateService, activeServerEventLogStore);
     console.log(`  Dashboard:  http://localhost:${config.masterPort}`);
     console.log(`  Worker:     http://localhost:${config.workerPort}`);
     console.log(`  Bridge:     http://localhost:${config.masterPort}/api/bridge/ (HTTP polling)`);

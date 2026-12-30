@@ -40,6 +40,8 @@ jobs:
     timeout-minutes: 2
     outputs:
       main_full: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' }}
+      # 主干及涉及后端测试的 PR 复用同一个带隔离服务的作业，其他分支保留快速编译。
+      server_full: ${{ (github.ref == 'refs/heads/main' && github.event_name != 'pull_request') || steps.filter.outputs.service_tests == 'true' }}
       server: ${{ steps.baseline.outputs.full == 'true' || steps.filter.outputs.server == 'true' }}
       admin: ${{ steps.baseline.outputs.full == 'true' || steps.filter.outputs.admin == 'true' }}
       cds: ${{ steps.baseline.outputs.full == 'true' || steps.filter.outputs.cds == 'true' }}
@@ -81,8 +83,15 @@ jobs:
         with:
           base: ${{ steps.baseline.outputs.sha }}
           filters: |
+            service_tests:
+              - 'prd-api/tests/**'
+              - 'scripts/ci/run-service-tests.py'
+              - 'scripts/ci/normalize-ubuntu-apt-sources.py'
+              - 'scripts/tests/mongo-ci-contract.test.py'
+              - '.github/workflows/ci.yml'
             server:
               - 'prd-api/**'
+              - 'scripts/ci/run-service-tests.py'
               # 用量口径守卫（AdoptionTokenGuardTests / navCoverage 里的 route token 套件）读的是
               # 周报底稿。不登记的话，「只写一份周报、标签写错一个字」的 PR 会整个跳过这道闸——
               # 而那正是它要防的场景（形状 7：守卫自己没接上线）。
@@ -148,6 +157,7 @@ jobs:
               - 'cds/tests/web/design-v2-workspace.test.ts'
             cds:
               - 'cds/**'
+              - 'perception/**'
               - 'cds-instances.json'
               - 'scripts/mongodb-indexes.js'
               - 'scripts/ci/normalize-ubuntu-apt-sources.py'
@@ -641,17 +651,20 @@ jobs:
   server-build:
     name: Server Build & Test (execution)
     needs: changes
-    if: needs.changes.outputs.server == 'true' && needs.changes.outputs.main_full == 'true'
+    if: needs.changes.outputs.server == 'true' && needs.changes.outputs.server_full == 'true'
     # 临时兼容：24.04 镜像 20261018.339.1 的 Azure 7.0 内核被 Mongo 8.0 拒绝。
     # SERVER-131779 修复在 8.0.35；可用并在原 runner 真验后回迁，见 debt.platform.md。
     runs-on: ubuntu-22.04
-    timeout-minutes: 6
+    # 首次拉取服务、编译和按全名分批执行均计时，仍受全流程十分钟上限约束。
+    timeout-minutes: 9
     services:
       mongodb:
         # 与 CDS 的真实 MongoDB 检查使用同一份官方 8.0 镜像，启动时只拉取已核对的摘要。
         image: mirror.gcr.io/library/mongo:8.0@sha256:409c6c0c62512e19f2b24460e17d5114ed147d555ef4b782d72c902cb816c81c
         ports:
           - 27017:27017
+          # 设计任务用例仅接受此回环端口，并为每个用例创建独立临时库。
+          - 27389:27017
         options: >-
           --health-cmd "mongosh --quiet --eval 'db.runCommand({ ping: 1 }).ok'"
           --health-interval 5s
@@ -679,11 +692,13 @@ jobs:
           dotnet-version: ${{ env.DOTNET_VERSION }}
 
       - name: Install video test dependencies
-        timeout-minutes: 10
+        timeout-minutes: 3
         run: |
-          sudo python3 "${{ github.workspace }}/scripts/ci/normalize-ubuntu-apt-sources.py" --root / --mirror canonical
-          sudo apt-get update
-          sudo apt-get install -y ffmpeg
+          if ! command -v ffmpeg || ! command -v ffprobe; then
+            sudo python3 "${{ github.workspace }}/scripts/ci/normalize-ubuntu-apt-sources.py" --root / --mirror canonical
+            sudo apt-get update
+            sudo apt-get install -y ffmpeg --no-install-recommends
+          fi
 
       - name: Cache NuGet packages
         uses: actions/cache@v4
@@ -705,18 +720,21 @@ jobs:
         working-directory: ${{ github.workspace }}
         run: bash scripts/verify-dotnet-test-projects.sh
 
+      - name: Verify LLMGW compatibility harness
+        working-directory: ${{ github.workspace }}
+        run: python3 scripts/tests/llmgw-compat-regression.test.py
+
       - name: Restore dependencies
         run: dotnet restore PrdAgent.sln
 
       - name: Build
         run: dotnet build PrdAgent.sln -c Release --no-restore
 
-      - name: Verify log archive and TTL boundaries in isolated MongoDB fixtures
-        run: |
-          dotnet test tests/PrdAgent.Tests/PrdAgent.Tests.csproj -c Release --no-build --no-restore \
-            --filter 'FullyQualifiedName~PrdAgent.Tests.Services.LogArchive'
-          dotnet test tests/PrdAgent.Api.Tests/PrdAgent.Api.Tests.csproj -c Release --no-build --no-restore \
-            --filter 'FullyQualifiedName~GatewayRuntimeGovernanceTests.Initializer_RestartKeepsExpiredExecutionBodiesAndTemporaryStateTtl|FullyQualifiedName~GatewayRuntimeGovernanceTests.ArchivedDetailFailuresReturnRecoverableError'
+      - name: Run isolated MongoDB and FFmpeg integrations by exact method
+        env:
+          DESIGN_RUN_MONGO_TEST_CONNECTION: mongodb://127.0.0.1:27389
+          LLMGW_TRACE_TEST_MONGO: ${{ env.MONGODB_TEST_CONNECTION }}
+        run: python3 ../scripts/ci/run-service-tests.py
 
       - name: Verify speech model identity and billing in isolated MongoDB
         env:
@@ -832,7 +850,7 @@ jobs:
   server-branch-build:
     name: Server Solution Build
     needs: changes
-    if: needs.changes.outputs.server == 'true' && needs.changes.outputs.main_full != 'true'
+    if: needs.changes.outputs.server == 'true' && needs.changes.outputs.server_full != 'true'
     runs-on: ubuntu-22.04
     timeout-minutes: 6
     steps:
@@ -862,9 +880,9 @@ jobs:
     steps:
       - name: Forward server result
         run: |
-          [[ "${{ needs.changes.result }}" == success && "${{ needs.repository-layout.result }}" == success ]]
+          [[ "${{ needs.changes.result }}" == success && "${{ needs.repository-layout.result }}" == success ]] || exit 1
           if [[ "${{ needs.changes.outputs.server }}" == true ]]; then
-            if [[ "${{ needs.changes.outputs.main_full }}" == true ]]; then
+            if [[ "${{ needs.changes.outputs.server_full }}" == true ]]; then
               [[ "${{ needs.server-build.result }}" == success ]]
             else
               [[ "${{ needs.server-branch-build.result }}" == success ]]
@@ -1060,9 +1078,11 @@ jobs:
       - name: Install Chromium for CDS browser tests
         run: pnpm exec playwright install chromium
 
-      - name: Type check
+      - name: Build and test the independent perception process
         if: matrix.shard == 1
-        run: pnpm exec tsc --noEmit
+        run: |
+          pnpm build
+          node --test ../perception/tests/*.test.mjs
 
       - name: Start isolated loopback OpenSSH for release lifecycle tests
         timeout-minutes: 3
@@ -1140,20 +1160,33 @@ jobs:
           version: ${{ env.PNPM_VERSION }}
       - uses: actions/setup-node@v4
         with:
-          node-version: ${{ env.NODE_VERSION }}
+          # 托管登录只在 Node 22 及以上挂载，低版本会跳过身份中心路由。
+          node-version: '22'
           cache: pnpm
           cache-dependency-path: cds/pnpm-lock.yaml
       - name: Install locked dependencies
         run: pnpm install --frozen-lockfile && pnpm run install:web
       - name: Compile and run repository and release contract tests
         run: |
-          pnpm exec tsc --noEmit
+          pnpm build
+          node --test ../perception/tests/*.test.mjs
           pnpm exec vitest run tests/lint \
+            tests/routes/perception.test.ts tests/routes/notices-scope.test.ts \
+            tests/web/perception.test.ts tests/web/perception-live.test.ts \
+            tests/web/release-center-handoff-parity.test.ts \
+            tests/web/rem-scale-guard.test.ts tests/web/button-icon-size-guard.test.ts \
             tests/services/release-run-lifecycle.test.ts tests/services/release-governance.test.ts \
             tests/routes/release-governance.test.ts \
             tests/routes/acceptance-task-reports.test.ts tests/services/acceptance-design-task.test.ts \
             tests/web/acceptance-check-item-words.test.ts \
             tests/services/build-scope-ci-parity.test.ts tests/services/open-design-runtime-supply-chain.test.ts
+      - name: Verify CDSIdentity and credential storage on Linux
+        run: |
+          pnpm exec vitest run tests/routes/hosted-google.test.ts tests/routes/hosted-sso.test.ts \
+            tests/services/hosted-sso.test.ts tests/middleware/browser-origin.test.ts \
+            tests/services/identity-quorum.test.ts tests/services/preview-instance.test.ts \
+            tests/services/registry-credentials.test.ts tests/services/registry-access.test.ts \
+            tests/web/agent-onboarding.test.ts tests/web/auth-sso-readback.test.ts tests/web/settings-taxonomy-guard.test.ts
       - name: Check framework adoption in desktop and mobile Chrome
         if: needs.changes.outputs.cds_framework == 'true'
         env:

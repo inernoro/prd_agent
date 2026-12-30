@@ -3,6 +3,7 @@ import { RewritePortalHost } from '@/components/context-ask/RewriteSurface';
 import { PublishedPreviewFrame } from './PublishedPreviewFrame';
 import { useSiteTextEdit } from '@/components/context-ask/SiteMicroReplace';
 import { ReviewHistoryHint, ReviewReaderTabs, useReviewReaderWidth, type ReviewHistoryHintValue } from './ReviewReaderChrome';
+import { ReaderResizeHandle, useReaderSidebar } from '@/components/context-ask/ReaderSidebar';
 import { ReviewSidebarResizeHandle, useReviewSidebarWidth } from './ReviewSidebarResizeHandle';
 import RelatedDocumentsBar from './RelatedDocumentsBar';
 import { useHostedSiteWindow } from './useHostedSiteWindow';
@@ -114,6 +115,7 @@ export default function SitePreviewModal({
   }, [review.historical]);
   const showComments = rightPanel === 'comments';
   const reviewSidebar = useReviewSidebarWidth(readerWidth);
+  const askSidebar = useReaderSidebar(readerWidth);
   const setShowComments = (next: boolean | ((v: boolean) => boolean)) => {
     const want = typeof next === 'function' ? next(rightPanel === 'comments') : next;
     setRightPanel(want ? 'comments' : 'none');
@@ -503,10 +505,12 @@ export default function SitePreviewModal({
               data-ask-visible={!textEdit.editing && rightPanel === 'ask' && !review.historical || undefined}
               className={isMobile ? 'absolute inset-0 z-20 flex min-h-0 w-full flex-col' : 'flex min-h-0 flex-col reader-ask-width sm:shrink-0'}
               style={{
+                position: isMobile ? 'absolute' : 'relative', width: isMobile ? '100%' : askSidebar.width,
                 background: 'var(--ask-edit-background, var(--dialog-surface))',
                 display: !textEdit.editing && rightPanel === 'ask' && !review.historical ? 'flex' : 'none',
               }}
             >
+              {!isMobile && <ReaderResizeHandle {...askSidebar} />}
               {!askEnabled && textEdit.edit ? <div className="micro-standalone">
                 <MicroReplace key={site.id} {...textEdit.edit} onDismiss={() => setRightPanel('none')} />
               </div> : <AskPanelInline hidden={textEdit.editing || rightPanel !== 'ask' || review.historical} siteId={site.id} title={site.title}

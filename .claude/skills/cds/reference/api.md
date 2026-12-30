@@ -97,15 +97,15 @@
 | GET | `/api/projects/:id/planning?view=history` | 回顾已确认的决定，按决定日、确认日或录入日倒序，标明日期来源，不含提案、计划或债务 |
 | GET | `/api/projects/:id/planning/decisions` | `decision search` 按日常说法、适用对象查找已有记录，含提议中记录 |
 | GET | `/api/projects/:id/planning/capabilities` | `planning capabilities` |
-| POST | `/api/projects/:id/planning/decision-confirmations` | Agent 用 `decision request-confirmation` 提交提案编号与版本，获得一次性链接和请求编号 |
-| GET | `/api/projects/:id/planning/decision-confirmations/:proposalId?requestId=...` | 发起者用 `decision wait-confirmation` 查询原请求，无需链接票据 |
+| POST | `/api/projects/:id/planning/decision-confirmations` | Agent 用 `decision request-confirmation` 加 `--no-wait`，立即回复一次性链接并结束本轮 |
+| GET | `/api/projects/:id/planning/decision-confirmations/:proposalId?requestId=...` | 用户回复「可以了」后，发起者用 `decision wait-confirmation` 加 `--timeout 2` 查询原请求，无需链接票据 |
 | POST | `/api/projects/:id/planning/decision-confirmations/review` | 登录成员核对提案和当前身份，无写入 |
 | POST | `/api/projects/:id/planning/decision-confirmations/confirm` | 成员主动确认，服务端复核身份、项目、票据和版本，原子保存决定与确认结果 |
 | GET | `/api/projects/:id/planning/duplicates?title=...` | `debt duplicates --title` |
 | GET | `/api/projects/:id/planning/checkup` | `debt checkup` |
 | POST | `/api/projects/:id/planning/commands` | `planning submit --file`、`proposal create`、`debt create` |
 
-确认链接使用当前项目绑定的 CDS 主站。发起只传 `proposalId` 和 `expectedVersion`。`ticket` 只用于成员页核对和确认，不能代替登录。链接 15 分钟有效，同一提案再次发起会替换旧链接。等待用原 `requestId`，只有 `confirmed` 且回读到 `decisionId` 才代表此次确认成功。`handled` 表示已由其他路径处理，应核对原记录。
+确认链接使用当前项目绑定的 CDS 主站。发起只传 `proposalId` 和 `expectedVersion`。`ticket` 只用于成员页核对和确认，不能代替登录。链接 15 分钟有效，同一提案再次发起会替换旧链接。按[对话确认流程](../SKILL.md#在对话中确认决策)用原 `requestId` 回读，只有 `confirmed` 且回读到 `decisionId` 才代表此次确认成功。`handled` 表示已由其他路径处理，应核对原记录。
 
 项目内的技能可以提交结构化 `proposal.submit`。`skill`、`confidence` 和 `source.excerpt` 为可选字段，提案身份由 CDS 授权确定。同一来源编号和标题的同类新提案返回原有记录。待确认的债务提案可能含有 CDS 查出的 `suggest.dupOf`。
 
@@ -174,6 +174,19 @@ HTTP 受理与业务执行分开判断。CLI 从服务端 `receipt` 提取安全
 - 此入口仅限登录的个人账号，在原站访问由主控托管的 SQL Server。系统管理员可选该项目实例中在线的业务库。项目成员需有个人项目授权和当前预览分支有效的已授权预览记录，仅可查询已批准的表。主分支和生产相关资源仅限系统管理员。Git 项目的成员查表时，CDS 会读取仓库远端的默认分支。无法核实时暂停成员查询，仍可结束访问。网页查表不要求外部连接权限。记录到期、未完成迁移授权或实例变更时不会自动扩大权限。
 - 共享实例可能有多个业务库。核对目标库后再查看。仅支持由英文字母或下划线开头、含英文数字下划线的库名。结果仅预览前 50 个受支持的普通列，每格最多 256 个字符。空表、无权访问和当前无表是不同结果。
 - 不支持任意 T-SQL、写入、导出完整数据或 SQL Server 原生客户端通行证。网页访问不依赖公网直连，不会生成登录凭据。不要用项目密钥替代个人登录，也不要将查表需求转交建库审批。
+
+### SQL Server 原库增量升级
+
+用户说「升级当前分支的数据库」时，从原项目使用 `db upgrade-plan`。不索要密码、接入包或内部 ID。仅咨询、核实表结构和排障时停在只读步骤。
+
+1. 运行 `db upgrade-plan`，自动匹配当前项目、Git 分支和已配置的迁移目标。多个候选服务时核对 `--profile`。目标项目凭据或系统管理员可通过 `GET /api/branches/:id/resources/:resourceId/data/sqlserver-schema?profile=…&database=…` 检查已签名的库绑定、数据库标识、归属、账号映射、EF 历史、dbo 表列及直接对象读权。只返回结构和核验信息，不读取业务行。错误时先核实归属，不推断空库，也不改用初始化。
+2. 由 Agent 核对应用启动入口、实际业务连接和部署提交，选择该上下文的 EF 迁移目录和全部结构基线。基线 JSON 使用 `Schema` 为 `dbo`、`Tables[].Name` 和 `Tables[].Columns[].Name`。CLI 通过 Git 读取部署提交中的文件，按数字时间戳排序迁移文件，排除设计器和模型快照。任一来源不明确时停止。只加业务实际需要查询的表，保留原授权，总计最多 16 张。不要将所有迁移表自动授给业务账号。
+3. 重跑 `db upgrade-plan --migrations <目录> --baseline <文件> --read-table dbo.Prize`，多份基线或多张表可重复相应参数。核对待执行迁移、原样本、读权变化和可用备份空间。仅支持可识别的普通 dbo 表、ASCII 标识符和追加式结构。还需人工或代码评审核实类型、约束、数据变换和其他消费者。历史相同且结构与读权匹配时报告新增 0 条，不重提。
+4. 明确要求升级且条件满足时，在同一命令追加 `--submit --wait 60`。只提交一次 `database.sqlserver-upgrade`，由系统管理员在信息中心确认本次升级。超时按原编号 `db wait`。回执中的 `sqlserver_upgrade` 和 `prepared=true` 只表示已获准交付。此时尚未改库。
+5. 获准部署后，在 24 小时内只对指定分支服务打开 `DatabaseMigration__Enabled`，保持 `DatabaseMigration__SeedEnabled=false`，按指定提交部署。CDS 在实例数据目录创建唯一的 COPY_ONLY 备份并执行 RESTORE VERIFYONLY，随后轮换迁移登录、交付一次连接。备份名在活动记录中。备份与实例同盘，须另核对卷持久性和恢复策略。校验不等于恢复演练。禁止自动覆盖、删除备份或重放不明结果。
+6. 应用执行 EF 后，CDS 在授予业务表查询权的事务中核对整组 EF 历史、表名及列名。完成后轮换迁移登录并关闭该交付窗口。部署结束恢复迁移开关为 false。原命令去掉 `--submit` 后复核，核对历史、列数、读权和真实样本。若显示 `verify`，先查部署、备份名和实际库状态，未确认前勿重试。网页个人读权依赖项目授权和表授权，新批准的读权自迁移通过起有效 7 天，原记录不自动续期。
+
+一个服务可以按实例和库名分别保存绑定，每次启动只向当前配置的目标库注入迁移参数。另一个 EF 上下文必须具备自己的应用执行入口、业务配置和已隔离的目标库。不可把不同库的历史混在一份清单中。
 
 ### SQL Server 预览库初始化
 

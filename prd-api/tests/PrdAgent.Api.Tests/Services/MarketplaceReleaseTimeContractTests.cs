@@ -35,7 +35,7 @@ public class MarketplaceReleaseTimeContractTests
             var context = new DefaultHttpContext();
             context.Request.Scheme = "https";
             context.Request.Host = new HostString("example.test");
-            target = new MarketplaceSkillsOpenApiController(null!, null!, null!, null!, null!, null!)
+            target = new MarketplaceSkillsOpenApiController(null!, null!, null!, null!, null!, null!, null!)
             {
                 ControllerContext = new ControllerContext { HttpContext = context }
             };

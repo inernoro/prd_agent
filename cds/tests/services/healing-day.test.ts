@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { HealingService } from '../../src/services/healing.js';
+import { HealingInvestigations } from '../../src/services/healing-investigations.js';
 import { healingDayReader, projectDay, relatedDeployments } from '../../src/services/healing-day.js';
 import { deploymentSignal, jobSignal } from '../../src/services/healing-sources.js';
 import { LocalHealingStore, countActivity, type HealingRow } from '../../src/services/healing-store.js';
@@ -8,7 +9,7 @@ import { dayCutoff, type HealingTask } from '../../src/shared/healing.js';
 import type { CdsState, DeploymentRun, ScheduledJobRun } from '../../src/types.js';
 import type { ServerEventRecord } from '../../src/services/server-event-log-store.js';
 import type { PlatformTaskView } from '../../src/services/platform-tasks.js';
-import { liveWindow, dayReport, orderLane } from '../../web/src/pages/status/healing-live.js';
+import { liveWindow, dayReport, orderLane, issueTitle } from '../../web/src/pages/status/healing-live.js';
 
 const hour = 3600_000;
 const now = Date.now();
@@ -54,6 +55,72 @@ afterEach(async () => {
 });
 
 describe('24 小时只读归集', () => {
+  it('繁忙的两次查询和一次部署只在同项目归为一单，排除停服、伪造路由和其他项目', async () => {
+    const run = deployment(1, 'deployment', 'deploy.unknown');
+    run.phase = 'deploy';
+    run.failure!.summary = '任务执行繁忙，请稍后重试。';
+    const rows = ['query-a', 'query-b', 'down', 'other-project', 'other-route'].map((branchId, i) => {
+      const row = incident('7111baf' + i, 'failed', now - hour - i * 50_000, i === 4 ? '/other' :
+        '/branches/:id/resources/:resourceId/data/mongo/command');
+      row.projectId = i === 3 ? 'other' : 'one';
+      row.branchId = branchId;
+      row.operationId = 'chain-' + i;
+      Object.assign(row.details!, { status: i === 2 ? 500 : 503, method: 'POST', code: 'cds.operation.busy' });
+      return row;
+    });
+    const service = open();
+    service.start(healingDayReader(state([run]), tasks, { findRecent: async () => rows }, now));
+    const { issues } = await service.live();
+    const busy = issues.filter(r => r.projectId === 'one' && r.code === 'cds.operation.busy');
+    expect(busy).toHaveLength(3);
+    expect(busy.map(issueTitle)).toEqual(Array(3).fill('任务执行繁忙'));
+    const desk = new HealingInvestigations(new LocalHealingStore(null), () => now, 'one');
+    await desk.observe(issues, now);
+    expect((await desk.claim('one'))?.work).toMatchObject({ branches: 3, occurrences: 3, deployments: 1 });
+    expect(await desk.claim('one')).toBeUndefined();
+    expect(await desk.claim('other')).toBeUndefined();
+    await desk.close();
+  });
+
+  it('旧网络失败在近一天、实时回调和跨分支统计中按同一原因读取，旧账本不变', async () => {
+    const runs = [deployment(1, 'a', 'deploy.unknown'), deployment(2, 'b', 'deploy.unknown'),
+      deployment(3, 'c', 'deploy.unknown', now - hour, 'other')];
+    for (const run of runs) {
+      run.phase = 'deploy';
+      run.failure!.summary = '旧服务网络关系无法确认，保持旧入口';
+    }
+    const item = deploymentSignal(runs[0], now - hour);
+    expect(item.code).toBe('runtime.network.unconfirmed');
+    const source = state(runs);
+    const service = open();
+    service.start(healingDayReader(source, tasks, null, now));
+    const data = await service.live();
+    expect(data.issues.map(i => issueTitle(i))).toEqual(Array(3).fill('旧服务主网络未确认'));
+    expect(relatedDeployments(source, item as unknown as HealingTask, now)).toEqual({ branches: 2, occurrences: 2 });
+    expect(runs.every(run => run.failure?.code === 'deploy.unknown')).toBe(true);
+  });
+
+  it('历史停止失败只信本次操作的结构化计数，缺失、相互矛盾和其他 503 均不推测为部分完成', async () => {
+    const rows = [5, 0, -1, undefined, 3].map((confirmed, i) => {
+      const row = incident('7111baf' + i, 'failed', now - hour - i, i === 4 ? '/other' : '/branches/:id/stop');
+      row.projectId = 'one';
+      row.branchId = 'a';
+      row.operationId = 'chain-' + i;
+      Object.assign(row.details!, { status: 503, method: 'POST', code: 'branch_stop_partial',
+        stop: confirmed === undefined ? undefined : { confirmed, unconfirmed: 1, raw: 'private' } });
+      return row;
+    });
+    const service = open();
+    service.start(healingDayReader(state([]), tasks, { findRecent: async () => rows }, now));
+    const { issues } = await service.live();
+    const partial = issues.filter(item => item.code === 'branch_stop_partial');
+    expect(partial).toHaveLength(1);
+    expect(issueTitle(partial[0])).toBe('部分服务停止未确认');
+    const detail = await service.detail(partial[0].id, true);
+    expect(detail?.evidence[0].stop).toEqual({ confirmed: 5, unconfirmed: 1 });
+    expect(issues.filter(item => item.code === 'http_503')).toHaveLength(4);
+  });
+
   it('从运行账本还原部署，区分分支、原因、后续成功和核验，不写入、不领取、不泄露原文', async () => {
     const before = [deployment(4), deployment(3), deployment(2, 'b'), deployment(5, 'b', conflict),
       deployment(1, 'a', ''), deployment(25), deployment(0), deployment(6, 'a', 'private-code'),

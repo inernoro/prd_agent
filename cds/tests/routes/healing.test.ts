@@ -9,6 +9,7 @@ import { createHealingRouter } from '../../src/routes/healing.js';
 import { StateService } from '../../src/services/state.js';
 import { WorktreeService } from '../../src/services/worktree.js';
 import { MockShellExecutor } from '../../src/services/shell-executor.js';
+import { OperationExecutionError, OperationSlotsBusyError } from '../../src/services/isolated-shell-executor.js';
 import { HealingService } from '../../src/services/healing.js';
 import { LocalHealingStore } from '../../src/services/healing-store.js';
 import { buildSelfCheck, type SelfCheckDeps } from '../../src/services/self-check.js';
@@ -59,7 +60,8 @@ describe('自愈中心访问边界', () => {
   }
 
   function server(preview = false, withPast = false,
-    log: Pick<ServerDeps, 'serverEventLogStore' | 'healingLogStatus'> = {}) {
+    log: Pick<ServerDeps, 'serverEventLogStore' | 'healingLogStatus'> = {},
+    setup?: (state: StateService, shell: MockShellExecutor) => Partial<ServerDeps['containerService']>) {
     vi.stubEnv('CDS_AUTH_MODE', preview ? 'disabled' : 'basic');
     vi.stubEnv('CDS_PREVIEW_INSTANCE', preview ? '1' : '0');
     vi.stubEnv('CDS_SSO_ENABLED', '0');
@@ -83,7 +85,7 @@ describe('自愈中心访问边界', () => {
       ...log,
       stateService: state, shell, healing: service, registerResourceShutdown: close => cleanup.push(close),
       registerHealingHealth: read => { health = read; },
-      worktreeService: new WorktreeService(shell, root), containerService: {} as ServerDeps['containerService'],
+      worktreeService: new WorktreeService(shell, root), containerService: (setup?.(state, shell) ?? {}) as ServerDeps['containerService'],
       proxyService: { getProxyLog: () => [], setOnProxyLog: () => {}, handleSwitchFromExpress() {} } as unknown as ServerDeps['proxyService'],
       bridgeService: {} as ServerDeps['bridgeService'],
       config: {
@@ -94,6 +96,65 @@ describe('自愈中心访问边界', () => {
     });
     return start(app);
   }
+
+  it.each(['busy', 'capacity', 'text', 'deadline', 'down'])('MongoDB 命令只将类型明确的繁忙拒绝归为平台问题 (%s)', async kind => {
+    const refused = kind === 'busy' || kind === 'capacity';
+    const execute = vi.fn(() => {
+      if (kind === 'text') return { stdout: '', stderr: '任务执行繁忙，请稍后重试。', exitCode: 1 };
+      throw kind === 'busy' ? new OperationSlotsBusyError() :
+        new OperationExecutionError(kind === 'capacity' ? 'capacity' : 'deadline');
+    });
+    const request = await server(false, false, {}, (state, shell) => {
+      const createdAt = new Date().toISOString();
+      state.addProject({ id: 'own', slug: 'own', name: 'Own', kind: 'git', createdAt, updatedAt: createdAt });
+      state.addBranch({ id: 'db', projectId: 'own', branch: 'db', status: 'running', worktreePath: root, createdAt, services: {} });
+      state.addInfraService({ id: 'private', projectId: 'own', name: 'MongoDB 7', dockerImage: 'mongo:7',
+        containerPort: 27017, hostPort: 27017, containerName: 'private-db', status: kind === 'down' ? 'error' : 'running',
+        dbName: 'orders', env: {}, volumes: [] });
+      shell.addResponsePattern(/mongosh/, execute);
+      return {};
+    });
+    const response = await request('/api/branches/db/resources/infra%3Aprivate/data/mongo/command',
+      { 'X-AI-Access-Key': 'fixture-key' }, { database: 'orders', command: 'db.getCollection("users").find({}).limit(5);' });
+    expect(execute).toHaveBeenCalledTimes(kind === 'down' ? 0 : 1);
+    expect(response.status).toBe(refused ? 503 : 500);
+    const body = await response.json();
+    if (refused) expect(body).toMatchObject({ code: 'cds.operation.busy', error: '任务执行繁忙，请稍后重试。' });
+    else expect(body.code).toBeUndefined();
+    await service.flush();
+    const page = await service.list({});
+    expect(page.issues).toMatchObject([{ code: refused ? 'cds.operation.busy' : 'http_500', projectId: 'own',
+      branchId: 'db', count: 1 }]);
+    expect(JSON.stringify(await service.detail(page.issues[0].id))).not.toMatch(/orders|private|users|mongosh/);
+  });
+
+  it.each([5, 0])('停止返回 503 时按本次操作区分已确认的 %i 个服务和未确认的服务', async confirmed => {
+    const stop = vi.fn(async ({ profileId }: { profileId: string }) => {
+      if (profileId === 'unconfirmed') throw new Error('private-daemon-message');
+    });
+    const request = await server(false, false, {}, state => {
+      const createdAt = new Date().toISOString();
+      const services = Object.fromEntries(['unconfirmed', ...Array.from({ length: confirmed }, (_, i) => 'web-' + i)]
+        .map(profileId => [profileId, { profileId, containerName: 'private-' + profileId, status: 'running', hostPort: 10200 }]));
+      state.addProject({ id: 'own', slug: 'own', name: 'Own', kind: 'git', createdAt, updatedAt: createdAt });
+      state.addBranch({ id: 'partial', projectId: 'own', branch: 'partial', status: 'running', worktreePath: root, createdAt, services });
+      return { stopRuntimeGroup: stop, getLogs: async () => '' };
+    });
+    const response = await request('/api/branches/partial/stop', { 'X-AI-Access-Key': 'fixture-key' }, {});
+    expect(response.status).toBe(503);
+    expect(stop).toHaveBeenCalledTimes(confirmed + 1);
+    const code = confirmed ? 'branch_stop_partial' : 'branch_stop_unconfirmed';
+    const result = await response.json();
+    expect(result).toMatchObject({ code, confirmed, unconfirmed: 1, failedServices: ['unconfirmed'] });
+    expect(result.error).not.toContain('重试');
+    await service.flush();
+    const page = await service.list({});
+    expect(page.issues).toMatchObject([{ code, projectId: 'own', branchId: 'partial', count: 1 }]);
+    const detail = await service.detail(page.issues[0].id);
+    expect(detail?.evidence).toMatchObject([{ status: 503, stop: { confirmed, unconfirmed: 1 } }]);
+    expect(JSON.stringify(detail)).not.toContain('private-');
+    expect(stop).toHaveBeenCalledTimes(confirmed + 1);
+  });
 
   it('无需访问看板，存储读写失效和丢弃观测可由常设自检发现，持续健康后通知恢复', async () => {
     await server();

@@ -223,8 +223,9 @@ export const QuickPricingFillPanel = forwardRef<QuickPricingFillHandle, QuickPri
             当前没有缺少单价的近 30 天常用模型，估算账单口径已完整。
           </p>
         ) : data ? (
-          <div className={`a3-table-wrap${flat ? ' pg-table-bleed' : ''}`} style={{ marginTop: 10 }}>
-            <table className={flat ? 'a3-table pg-table-price' : 'a3-table a3-mini pg-table-price'}>
+          <>
+            <div className={`a3-table-wrap lg-desktop-only-table${flat ? ' pg-table-bleed' : ''}`} style={{ marginTop: 10 }}>
+              <table className={flat ? 'a3-table pg-table-price' : 'a3-table a3-mini pg-table-price'}>
               <colgroup>
                 <col style={{ width: '32%' }} />
                 <col style={{ width: '16%' }} />
@@ -322,6 +323,85 @@ export const QuickPricingFillPanel = forwardRef<QuickPricingFillHandle, QuickPri
               </tbody>
             </table>
           </div>
+
+          <div className="lg-mobile-only-list is-flush" style={{ marginTop: 10 }} data-a3="pricing-mobile-list">
+            {data.items.map((item) => {
+              const key = rowKey(item);
+              const draft = drafts[key] ?? { input: '', output: '' };
+              const parsed = parseDraftItem(item);
+              return (
+                <article key={key} className="pg-price-mobile-card" data-a3="pricing-mobile-card">
+                  <div className="pg-price-mobile-head">
+                    <div className="lg-mcard-title-col">
+                      <span className="lg-mcard-title">{item.displayName || item.modelName}</span>
+                      <span className="lg-mcard-sub">
+                        {item.platformName || '上游模型'}
+                        {item.referenceSource ? ` · ${item.referenceSource}` : ''}
+                        {' · '}
+                        {item.calls30d > 0 ? `30天 ${fmtCalls(item.calls30d)} 次` : '已启用'}
+                      </span>
+                    </div>
+                    {draft.applied ? (
+                      <span className="a3-ok a3-small">已填好</span>
+                    ) : !item.canApplyDirectly || !canWrite ? (
+                      <Link className="pg-gov-mobile-action" to={`/models?${new URLSearchParams({ search: item.modelName })}`}>
+                        去模型页
+                      </Link>
+                    ) : null}
+                  </div>
+                  {item.canApplyDirectly && canWrite ? (
+                    <div className="pg-price-mobile-inputs">
+                      <label className="pg-price-box">
+                        <span>$</span>
+                        <input
+                          type="number"
+                          min="0"
+                          step="any"
+                          aria-label={`${item.modelName} 手机端输入单价`}
+                          value={draft.input}
+                          disabled={Boolean(draft.applied)}
+                          placeholder="输入 $/M"
+                          onChange={(e) =>
+                            setDrafts((prev) => ({ ...prev, [key]: { ...draft, input: e.target.value, applied: false } }))
+                          }
+                        />
+                      </label>
+                      <label className="pg-price-box">
+                        <span>$</span>
+                        <input
+                          type="number"
+                          min="0"
+                          step="any"
+                          aria-label={`${item.modelName} 手机端输出单价`}
+                          value={draft.output}
+                          disabled={Boolean(draft.applied)}
+                          placeholder="输出 $/M"
+                          onChange={(e) =>
+                            setDrafts((prev) => ({ ...prev, [key]: { ...draft, output: e.target.value, applied: false } }))
+                          }
+                        />
+                      </label>
+                      <button
+                        type="button"
+                        className="pg-price-mobile-save"
+                        disabled={savingKey !== null || !parsed || Boolean(draft.applied)}
+                        onClick={() => parsed && void applyItems(key, [parsed], [key])}
+                      >
+                        {savingKey === key ? '保存…' : draft.applied ? '已填' : '保存'}
+                      </button>
+                    </div>
+                  ) : (
+                    <span className="a3-t3 a3-small">
+                      {item.suggestedInputPricePerMillion != null
+                        ? `参考 $${item.suggestedInputPricePerMillion} / $${item.suggestedOutputPricePerMillion}（每百万 Token）`
+                        : '需在模型详情页手动填价'}
+                    </span>
+                  )}
+                </article>
+              );
+            })}
+          </div>
+          </>
         ) : null}
       </section>
     );

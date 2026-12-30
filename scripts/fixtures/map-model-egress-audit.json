@@ -107,9 +107,9 @@
     "prd-api/src/PrdAgent.Api/Controllers/Api/MarketplaceSkills/MarketplaceSkillArchive.cs": {
       "calls": {
         "call:CreateClient:3d53ce9546498494b30e4d4b": 1,
-        "call:GetAsync:f70ebf7fc8aaef5ea809b13a": 1
+        "call:GetAsync:02efcf5ce813d6a7db71ff08": 1
       },
-      "purpose": "技能市场预览与阅读问答共用公开技能包下载。仅 SafeOutbound 对已发布记录的 HTTPS 对象地址执行 GET，校验条目路径、大小与超时，禁止重定向，不发送模型请求、凭据或问答正文。"
+      "purpose": "技能市场预览、下载与阅读问答共用公开技能包。仅在跨站取包时由 SafeOutbound 对已发布记录中校验过路径的 HTTPS 对象执行 GET。先读响应头，再限量读取正文，共用 20 秒时限和 20 MiB 上限。禁止重定向，不发送模型请求、凭据或问答正文。"
     },
     "prd-api/src/PrdAgent.Api/Controllers/Api/ModelsController.cs": {
       "calls": {
@@ -223,12 +223,13 @@
       "calls": {
         "new:HttpClientHandler:4cc61a8a363df91e98c0f903": 1,
         "new:HttpClientHandler:7bea2d90c3b06fea1ad75704": 1,
+        "new:HttpClientHandler:900d53de3d1c338ba83184a3": 1,
         "new:HttpClientHandler:95dfdcb86e19ad990ad43f80": 1,
         "new:HttpClientHandler:9c61d19cea3e678653110bcb": 1,
         "new:SocketsHttpHandler:0a19d9f99aa8623e7c16a558": 1,
         "new:SocketsHttpHandler:d00295f24a464f73b6417fea": 1
       },
-      "purpose": "既有非模型出站集成/读取与网络工厂调用；新增或改变调用须重新审计，模型协议由统一出口拒绝；HistoricalAsset 命名客户端仅探测历史附件，禁自动重定向；CdsSsoClient 命名客户端仅访问已配置的 HTTPS CDS 颁发方，禁用重定向和 Cookie。预览分支下的两个既有 CDS 客户端共用 PreviewCdsHandler 工厂，限制系统配对与工作区控制请求，禁用重定向和 Cookie，不增加模型出口。"
+      "purpose": "既有非模型出站集成/读取与网络工厂调用；新增或改变调用须重新审计，模型协议由统一出口拒绝；HistoricalAsset 命名客户端仅探测历史附件，禁自动重定向；CdsSsoClient 命名客户端仅访问已配置的 HTTPS CDS 颁发方，禁用重定向和 Cookie。GoogleLoginClient 仅向已配置的 HTTPS CDSIdentity 查询 Google 登录可用性和兑换一次性凭据，禁用重定向和 Cookie。预览分支下的两个既有 CDS 客户端共用 PreviewCdsHandler 工厂，限制系统配对与工作区控制请求，禁用重定向和 Cookie，不增加模型出口。"
     },
     "prd-api/src/PrdAgent.Api/Services/AdminPushNotificationService.cs": {
       "calls": {
@@ -345,6 +346,14 @@
         "target-new:HttpClient:322584c0561c7d77cace338a": 1
       },
       "purpose": "GitHub 仓库目录、正文和提交时间读取，非模型用途；生产仍复用原 30 秒超时及既有请求头的静态 HttpClient。internal 构造注入仅用于隔离 HTTP 测试，接收变量改为 _http；逐调用更新 5 次 SendAsync 和 1 次 GetStringAsync 的精确指纹，不新增运输或放宽用途"
+    },
+    "prd-api/src/PrdAgent.Api/Services/GoogleLoginClient.cs": {
+      "calls": {
+        "call:CreateClient:ec7653de68e1d42eda4885ce": 2,
+        "call:GetAsync:56218d8cde91f6b0fb78dfde": 1,
+        "call:PostAsJsonAsync:0e241769cadc48bab65b6b06": 1
+      },
+      "purpose": "仅通过专用 HTTPS 客户端向已配置的 CDSIdentity 查询 Google 登录可用性和兑换一次性凭据，沿用统一出口限制和 OIDC 脱敏审计，不调用模型。"
     },
     "prd-api/src/PrdAgent.Api/Services/HistoricalAssetUrlResolver.cs": {
       "calls": {
@@ -910,6 +919,7 @@
       "MongoDB.Bson"
     ],
     "prd-api/src/PrdAgent.Api/PrdAgent.Api.csproj": [
+      "Fido2",
       "Jint",
       "Microsoft.AspNetCore.Authentication.JwtBearer",
       "Microsoft.AspNetCore.DataProtection.Extensions",

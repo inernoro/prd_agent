@@ -32,13 +32,21 @@ import type { ApiResponse, CreateMemberRequest, OrganizationData, UpdateMemberRe
 import { useDialogs } from '@/components/ConfirmDialog';
 import { useAuth } from '@/lib/auth';
 import { invalidateOnboardingCache } from '@/lib/onboarding';
-import { Button, Card, Chip, InlineAlert, SectionLoader } from '@/components/ui';
+import { Button, Chip, InlineAlert, SectionLoader } from '@/components/ui';
 import { DetailsBlock, FormGrid, HelpPopover, PageBody, PageHeader, PageShell, Prose, TutorialLink } from '@/components/PageShell';
+import { Dot, Seg } from '@/components/a3/kit';
+import {
+  classifyMemberKind,
+  describeMemberAuthSource,
+  describeMemberRole,
+  memberAvatarText,
+  type MemberKind,
+} from '@/components/a3/OrganizationMemberHelpers';
 import './OrganizationPage.css';
 import { useDialogFocus } from '@/lib/useDialogFocus';
 import { canUseCapability } from '@/lib/access';
 import { canonicalMemberUsername } from '@/lib/organizationIdentity';
-import { CARD_BODY, GAP } from '@/lib/surface';
+import { GAP } from '@/lib/surface';
 import { FIELD_INPUT, FIELD_LABEL, HINT_TEXT, MONO_META, SECTION_TITLE, TABLE_CELL, TABLE_CELL_MUTED, TABLE_HEAD_CELL } from '@/lib/typography';
 
 async function observedWrite<T>(request: Promise<ApiResponse<T>>): Promise<ApiResponse<T>> { return request.catch(() => ({ success: false, data: null, error: { code: 'NETWORK_ERROR', message: '响应读取中断' } })); }
@@ -90,6 +98,7 @@ export function OrganizationPage() {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [memberSearch, setMemberSearch] = useState('');
+  const [kindFilter, setKindFilter] = useState<'all' | MemberKind>('all');
   const [pageUnknown, setPageUnknown] = useState(false);
   const pendingWrite = useRef<PendingOrganizationWrite | null>(null);
   const [reading, setReading] = useState(false);
@@ -101,10 +110,20 @@ export function OrganizationPage() {
 
   useEffect(() => { if (!notice) return; const timer = window.setTimeout(() => setNotice(null), 5000); return () => window.clearTimeout(timer); }, [notice]);
 
+  const memberCounts = useMemo(() => {
+    const all = data?.members || [];
+    const humans = all.filter((m) => classifyMemberKind(m) === 'human').length;
+    return { total: all.length, humans, bots: all.length - humans };
+  }, [data?.members]);
+
   const visibleMembers = useMemo(() => {
     const term = memberSearch.trim().toLowerCase();
-    return (data?.members || []).filter(member => !term || [member.username, member.displayName, member.userId].some(value => value?.toLowerCase().includes(term)));
-  }, [data?.members, memberSearch]);
+    return (data?.members || []).filter((member) => {
+      if (kindFilter !== 'all' && classifyMemberKind(member) !== kindFilter) return false;
+      if (!term) return true;
+      return [member.username, member.displayName, member.userId].some((value) => value?.toLowerCase().includes(term));
+    });
+  }, [data?.members, memberSearch, kindFilter]);
 
   const currentRole = sessionTenant?.role ?? 'viewer';
   const canManage = canUseCapability(sessionTenant?.role, 'organizationWrite');
@@ -243,14 +262,15 @@ export function OrganizationPage() {
   return (
     <PageShell>
       <PageHeader
-        title="团队与成员"
-        subtitle="用团队和角色决定谁能改什么。"
+        title="成员与登录授权"
+        subtitle="管理成员登录来源、角色与团队。"
         summary={data ? (
           <>
             <span><strong>{data.tenant?.name || '当前租户'}</strong></span>
             <Chip label={roleLabel(currentRole)} color="var(--accent)" bg="var(--accent-soft)" />
+            <span>真人 <strong>{memberCounts.humans}</strong></span>
+            <span>平台/自动化 <strong>{memberCounts.bots}</strong></span>
             <span>团队 <strong>{data.teams.length}</strong></span>
-            <span>成员 <strong>{data.members.length}</strong></span>
           </>
         ) : undefined}
         actions={(
@@ -273,28 +293,40 @@ export function OrganizationPage() {
             : <SectionLoader text="正在加载组织" />
         ) : (
           <>
-            <Card style={CARD_BODY}>
-              <div style={cardHeadStyle}>
-                <h2 style={SECTION_TITLE}>成员</h2>
-                <div style={{ display: 'flex', alignItems: 'center', gap: GAP.normal, flexWrap: 'wrap' }}>
-                  {/* 角色说明放在卡片头而不是 <th> 里：表格外层是 overflow-x:auto，
-                      一旦某个轴不是 visible，另一个轴就按 auto 计算，浮层会被纵向裁掉
-                      （实测第 5 个角色 Billing 被切掉一半）。 */}
-                  <span style={countStyle}>角色<RoleHelp align="end" /></span>
-                  <span style={countStyle}>{data.members.length} 人</span>
-
-                </div>
+            <section className="lg-org-flat-section" aria-label="成员与登录授权列表">
+              <div className="lg-org-toolbar">
+                <Seg
+                  label="账号类型"
+                  testid="org-kind-seg"
+                  value={kindFilter}
+                  onChange={(v) => setKindFilter(v as 'all' | MemberKind)}
+                  items={[
+                    { key: 'all', label: '全部', n: memberCounts.total },
+                    { key: 'human', label: '真人成员', n: memberCounts.humans },
+                    { key: 'bot', label: '平台与自动化账号', n: memberCounts.bots },
+                  ]}
+                />
+                <input
+                  className="lg-member-search"
+                  aria-label="搜索成员姓名或账号"
+                  value={memberSearch}
+                  onChange={(event) => setMemberSearch(event.target.value)}
+                  placeholder="搜索姓名或登录账号"
+                  style={FIELD_INPUT}
+                />
+                <span className="lg-org-toolbar-end">
+                  角色<RoleHelp align="end" />
+                </span>
               </div>
-              {data.members.length > 10 || memberSearch ? <input className="lg-member-search" aria-label="搜索成员姓名或账号" value={memberSearch} onChange={event => setMemberSearch(event.target.value)} placeholder="搜索成员姓名或账号" style={FIELD_INPUT} /> : null}
-              {!visibleMembers.length ? <div role="status">{memberSearch ? '没有匹配的成员，请更换姓名或账号。' : '当前范围还没有成员。'}</div> : null}
+              {!visibleMembers.length ? <div role="status" className="lg-org-empty">{memberSearch ? '没有匹配的成员，请更换姓名或账号。' : '当前分类下还没有成员。'}</div> : null}
               <div className="lg-members-desktop" style={{ overflowX: 'auto' }}>
-                <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+                <table className="a3-table">
                   <thead>
                     <tr>
-                      <th style={TABLE_HEAD_CELL}>成员</th>
-                      <th style={TABLE_HEAD_CELL}>账号</th>
-                      <th style={TABLE_HEAD_CELL}>角色</th>
-                      <th style={TABLE_HEAD_CELL}>团队</th>
+                      <th style={TABLE_HEAD_CELL}>成员 / 账号</th>
+                      <th style={TABLE_HEAD_CELL}>登录授权方式</th>
+                      <th style={TABLE_HEAD_CELL}>权限范围</th>
+                      <th style={TABLE_HEAD_CELL}>所属团队</th>
                       <th style={TABLE_HEAD_CELL}>状态</th>
                       <th style={TABLE_HEAD_CELL} />
                     </tr>
@@ -304,34 +336,57 @@ export function OrganizationPage() {
                       const ownerLocked = member.role === 'owner' && currentRole !== 'owner';
                       const selfLocked = Boolean(user?.username && member.username === user.username);
                       const editable = canManage && !ownerLocked && !selfLocked;
+                      const kind = classifyMemberKind(member);
+                      const authSource = describeMemberAuthSource(member);
+                      const roleMeta = describeMemberRole(member.role);
                       const teamNames = member.teamIds
                         .map((teamId) => data.teams.find((team) => team.id === teamId)?.name || '未知团队')
                         .join('、');
                       return (
                         <tr key={`${member.id}:${member.version}`} data-testid={`member-row-${member.id}`}>
-                          <td style={TABLE_CELL}>{member.displayName || member.username || member.userId}</td>
-                          <td style={{ ...TABLE_CELL, ...MONO_META }}>{member.username || '—'}</td>
-                          <td style={TABLE_CELL}>{roleLabel(member.role)}</td>
+                          <td style={TABLE_CELL}>
+                            <div className="lg-member-id-cell">
+                              <span className={`lg-member-avatar${kind === 'human' ? ' is-human' : ''}`} aria-hidden="true">
+                                {memberAvatarText(member, kind)}
+                              </span>
+                              <div className="a3-vcell">
+                                <span className="lg-member-name-row">
+                                  <strong>{member.displayName || member.username || member.userId}</strong>
+                                  {selfLocked ? <span className="lg-member-badge is-accent">当前登录</span> : null}
+                                  {authSource.tag ? <span className="lg-member-badge">{authSource.tag}</span> : null}
+                                </span>
+                                <small className="a3-mono">{member.username || '—'}</small>
+                              </div>
+                            </div>
+                          </td>
+                          <td style={TABLE_CELL}>
+                            <span className={`lg-auth-pill is-${authSource.tone}`}>{authSource.label}</span>
+                          </td>
+                          <td style={TABLE_CELL}>
+                            <div className="a3-vcell">
+                              <span>{roleMeta.title}</span>
+                              <small>{roleMeta.detail}</small>
+                            </div>
+                          </td>
                           <td style={TABLE_CELL_MUTED}>{teamNames || '—'}</td>
                           <td style={TABLE_CELL}>
-                            <Chip
-                              label={member.status === 'active' ? '启用' : member.status === 'disabled' ? '已停用' : member.status || '未知'}
-                              color={member.status === 'active' ? 'var(--ok)' : 'var(--warn)'}
-                              bg={member.status === 'active' ? 'var(--ok-bg)' : 'var(--warn-bg)'}
-                            />
+                            <span className="a3-st">
+                              <Dot tone={member.status === 'active' ? 'ok' : 'off'} />
+                              <span className={member.status === 'active' ? '' : 'a3-t3'}>
+                                {member.status === 'active' ? '启用' : member.status === 'disabled' ? '已停用' : member.status || '未知'}
+                              </span>
+                            </span>
                           </td>
-                          <td style={{ ...TABLE_CELL, textAlign: 'right' }}>
+                          <td style={{ ...TABLE_CELL, textAlign: 'right', whiteSpace: 'nowrap' }}>
                             {editable ? (
                               <>
                                 <Button size="sm" variant="ghost" disabled={busy || pageUnknown || reading} onClick={() => setDrawer({ mode: 'edit', member })}>编辑</Button>
                                 <Button size="sm" variant="ghost" disabled={busy || pageUnknown || reading} onClick={() => void removeMember(member)}>移出</Button>
                               </>
                             ) : (
-                              // 「不能在这里修改自己」原本是条死路：成员区确实不该改自己的角色，
-                              // 但用户真正想改的口令当时也无处可去。指到账号页，路才通。
                               selfLocked ? (
-                                <Link to="/account" style={{ ...HINT_TEXT, whiteSpace: 'nowrap', color: 'var(--accent)' }}>
-                                  管自己的口令去「账号与安全」
+                                <Link to="/account" className="a3-link is-accent" title="不能在这里修改自己，管口令请前往账号与安全" style={{ whiteSpace: 'nowrap' }}>
+                                  账号安全
                                 </Link>
                               ) : (
                                 <span style={{ ...HINT_TEXT, whiteSpace: 'nowrap' }}>
@@ -351,23 +406,35 @@ export function OrganizationPage() {
                   const ownerLocked = member.role === 'owner' && currentRole !== 'owner';
                   const selfLocked = Boolean(user?.username && member.username === user.username);
                   const editable = canManage && !ownerLocked && !selfLocked;
+                  const authSource = describeMemberAuthSource(member);
+                  const roleMeta = describeMemberRole(member.role);
                   return <article key={member.id} data-testid={`member-mobile-${member.id}`}>
-                    <div className="lg-member-heading"><strong>{member.displayName || member.username || member.userId}</strong><Chip label={member.status === 'active' ? '启用' : member.status === 'disabled' ? '已停用' : member.status || '未知'} color={member.status === 'active' ? 'var(--ok)' : 'var(--warn)'} bg={member.status === 'active' ? 'var(--ok-bg)' : 'var(--warn-bg)'} /></div>
-                    <div>{roleLabel(member.role)} · <code>{member.username || member.userId}</code></div>
-                    <div>团队：{member.teamIds.map(id => data.teams.find(team => team.id === id)?.name || '未知团队').join('、') || '未加入团队'}</div>
-                    <div className="lg-member-actions">{editable ? <><Button size="sm" variant="ghost" disabled={busy || pageUnknown || reading} onClick={() => setDrawer({ mode: 'edit', member })}>编辑成员</Button><Button size="sm" variant="ghost" disabled={busy || pageUnknown || reading} onClick={() => void removeMember(member)}>移出</Button></> : selfLocked ? <Link to="/account">账号与安全</Link> : <span>{ownerLocked ? '只有 Owner 可以修改 Owner' : '只读'}</span>}</div>
+                    <div className="lg-member-heading">
+                      <strong>{member.displayName || member.username || member.userId}</strong>
+                      <span className="a3-st a3-small">
+                        <Dot tone={member.status === 'active' ? 'ok' : 'off'} />
+                        {member.status === 'active' ? '启用' : member.status === 'disabled' ? '已停用' : member.status || '未知'}
+                      </span>
+                    </div>
+                    <div className="lg-member-mobile-sub">
+                      <span className={`lg-auth-pill is-${authSource.tone}`}>{authSource.label}</span>
+                      <span className="a3-mono a3-t3">{member.username || member.userId}</span>
+                    </div>
+                    <div className="a3-small a3-t2">{roleMeta.title} · {roleMeta.detail}</div>
+                    <div className="a3-small a3-t3">团队：{member.teamIds.map(id => data.teams.find(team => team.id === id)?.name || '未知团队').join('、') || '未加入团队'}</div>
+                    <div className="lg-member-actions">{editable ? <><Button size="sm" variant="ghost" disabled={busy || pageUnknown || reading} onClick={() => setDrawer({ mode: 'edit', member })}>编辑成员</Button><Button size="sm" variant="ghost" disabled={busy || pageUnknown || reading} onClick={() => void removeMember(member)}>移出</Button></> : selfLocked ? <Link to="/account" title="不能在这里修改自己">账号安全</Link> : <span>{ownerLocked ? '只有 Owner 可以修改 Owner' : '只读'}</span>}</div>
                   </article>;
                 })}
               </div>
-            </Card>
+            </section>
 
-            <Card style={CARD_BODY}>
+            <section className="lg-org-flat-section" aria-label="团队分组">
               <div style={cardHeadStyle}>
-                <h2 style={SECTION_TITLE}>团队</h2>
+                <h2 style={SECTION_TITLE}>团队分组</h2>
                 <span style={countStyle}>{data.teams.length} 个</span>
               </div>
               {data.teams.length === 0 ? (
-                <Prose style={{ marginBottom: GAP.section }}>还没有团队。团队把成员、appCaller 和接入密钥放进同一工作范围。</Prose>
+                <Prose style={{ marginBottom: GAP.section }}>还没有团队。团队把成员、调用方和接入密钥放进同一工作范围。</Prose>
               ) : (
                 <div className="lg-team-list">
                   {data.teams.map((team) => {
@@ -409,7 +476,7 @@ export function OrganizationPage() {
                   <Button size="sm" disabled={busy || pageUnknown || reading || teamName.trim().length < 2} onClick={() => void addTeam()}>创建团队</Button>
                 </FormGrid>
               ) : null}
-            </Card>
+            </section>
 
             {canCreateTenant ? <DetailsBlock title="租户管理">
               <code style={MONO_META}>{data.tenant?.id}</code>

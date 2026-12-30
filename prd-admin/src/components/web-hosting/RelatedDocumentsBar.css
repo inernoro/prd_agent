@@ -270,3 +270,10 @@
 .related-video-pin:hover { background:var(--accent-primary-solid-hover); }
 .related-video-pin:focus-visible { outline:2px solid var(--border-focus); outline-offset: -2px; }
 .related-reader-kind { margin-right:6px; padding:0 5px; border-radius:var(--radius-tag); background:var(--selection-bg); color:var(--selection-text); font-size:11px; font-weight:600; }
+
+.related-preview-dialog.prd-dialog-content { width: min(94vw, 1400px); --related-preview-height: 91dvh; height: var(--related-preview-height); }
+.related-preview-dialog .prd-dialog-body { padding: 12px 0 0; overflow: hidden; }
+@media (max-width: 767px) {
+  .related-preview-dialog.prd-dialog-content { width: 100vw; --related-preview-height: 100dvh; border-radius: 0; padding-top: env(safe-area-inset-top); padding-bottom: env(safe-area-inset-bottom); }
+  .related-preview-dialog button[aria-label="关闭"] { width: 44px; height: 44px; }
+}

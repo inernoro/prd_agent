@@ -97,6 +97,26 @@ public sealed class QuickCreationBrowserPlaybackTests
     }
 
     [Fact]
+    public void PortraitPreviewSharesTouchLayoutAcrossDirectAndHostedPlayback()
+    {
+        var bundle = """{"version":1,"width":1080,"height":1920,"scenes":[],"aac":"audio","opus":""}"""u8.ToArray();
+        var hosted = QuickCreationBrowserPlayback.BuildHostedHtml("竖屏影片", bundle);
+        var hostedShell = System.Net.WebUtility.HtmlDecode(Encoding.UTF8.GetString(hosted));
+        foreach (var player in new[]
+        {
+            QuickCreationBrowserPlayback.DirectShell(null, false, false),
+            QuickCreationBrowserPlayback.RenderSandbox(bundle),
+            hostedShell,
+        })
+        {
+            Assert.Contains("@media(pointer:coarse),(max-width:319px),(max-height:568px)", player);
+            Assert.Contains("main:not(.capture) .portrait .control-row button{min-width:44px;min-height:44px", player);
+            Assert.Contains("main:not(.capture) .portrait .controls input{height:44px", player);
+            Assert.Contains("aria-label=\"播放进度\"", player);
+        }
+    }
+
+    [Fact]
     public void PlayerOnlyInsertsAValidatedInlineCover()
     {
         var bundle = Encoding.UTF8.GetBytes("{}");

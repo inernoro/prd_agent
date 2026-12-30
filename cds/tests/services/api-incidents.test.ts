@@ -4,6 +4,21 @@ import { once } from 'node:events';
 import { createApiIncidentRecorder } from '../../src/services/api-incidents.js';
 
 describe('API 异常观测', () => {
+  it('停止失败只写安全计数，未确认和部分完成都不记录容器名', () => {
+    for (const confirmed of [0, 5]) {
+      const record = vi.fn(), failure = vi.fn();
+      const observe = createApiIncidentRecorder({ record }, Date.now, { failure, success: vi.fn() });
+      const code = confirmed ? 'branch_stop_partial' : 'branch_stop_unconfirmed';
+      observe({ method: 'POST', route: { path: '/branches/:id/stop' }, originalUrl: '/branches/a/stop' } as Request,
+        { statusCode: 503, locals: { cdsIncidentCode: code,
+          cdsIncidentStop: { confirmed, unconfirmed: 1, list: ['private-container'] } } } as Response);
+      const expected = { code, stop: { confirmed, unconfirmed: 1 } };
+      expect(record.mock.calls[0][0].details).toMatchObject(expected);
+      expect(failure.mock.calls[0][1]).toMatchObject(expected);
+      expect(JSON.stringify([record.mock.calls, failure.mock.calls])).not.toContain('private-container');
+    }
+  });
+
   it('故障合并、同一资源再次成功、不同资源和无权限不误报恢复', async () => {
     const record = vi.fn();
     let t = 0, status = 503;

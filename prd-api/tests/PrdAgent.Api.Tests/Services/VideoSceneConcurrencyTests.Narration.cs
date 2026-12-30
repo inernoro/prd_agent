@@ -15,6 +15,7 @@ namespace PrdAgent.Api.Tests.Services;
 
 public partial class VideoSceneConcurrencyTests
 {
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task NarrationAdoption_PersistsWithRunAndInvalidatesOnlyCurrentExport()
     {
@@ -43,6 +44,7 @@ public partial class VideoSceneConcurrencyTests
         Assert.Empty(test.AssetStorage.Invocations);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task NarrationAdoption_LegacyMissingNarrationAndVersionFieldsAllowsFirstAdoption()
     {
@@ -60,6 +62,7 @@ public partial class VideoSceneConcurrencyTests
         Assert.Empty(test.VideoClient.Invocations);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Theory]
     [InlineData("export-started")]
     [InlineData("cancelled")]

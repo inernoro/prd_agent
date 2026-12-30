@@ -1,4 +1,48 @@
 {
+  "CdsState.acceptanceReports": {
+    "owner": "cds/services/reports",
+    "location": "collection",
+    "growth": "history",
+    "collection": "cds_state_history",
+    "partition": "global + acceptanceReports + kind + content digest",
+    "maxBytes": 1048576,
+    "retentionDays": "while-referenced",
+    "overflow": "chunk",
+    "evidence": "每条元数据最多新增一个布尔值。报告按既有历史页拆分，全局文档仅保存根摘要。schema.test.ts 验证跨页大小上限和冷读，mongo-split-store.test.ts 验证回填只变更报告引用。",
+    "shape": "d48309ccf7c11078faf54310e2f273348e48c215d4e9d714b69b7e7819113f6b"
+  },
+  "Mongo.src/services/identity-quorum.ts#read.3": {
+    "owner": "cds/services/identity-quorum",
+    "location": "collection",
+    "growth": "current",
+    "collection": "cds_global_state",
+    "partition": "global",
+    "maxBytes": 12582912,
+    "retentionDays": "while-current",
+    "overflow": "reject-before-change",
+    "evidence": "身份服务只投影 globalFields，不读取报告或历史页。此次仅 Partial<CdsState> 的嵌套类型变化，底层全局文档维持 MAX_GLOBAL_REST_BYTES 上限。",
+    "shape": "4ef56bfbef45e8ef1e879221c0c35ad7371fe5407b82ff389b25df1d1795d26c"
+  },
+  "BranchEntry.lastDeployDispatchStatus": {
+    "owner": "cds/services/webhook-maintenance-retry",
+    "location": "document",
+    "growth": "current",
+    "maxBytes": 64,
+    "retentionDays": "while-current",
+    "overflow": "reject-before-change",
+    "evidence": "分支只覆盖一个派发状态，新增 queued 不长于已有 dispatching，不追加排队历史。",
+    "shape": "770b232da244b2b95f4733719438678f8cca28d64cc09b7e752bbb923e59caf9"
+  },
+  "GithubWebhookDelivery.dispatchAction": {
+    "owner": "cds/routes/github-webhook",
+    "location": "document",
+    "growth": "current",
+    "maxBytes": 64,
+    "retentionDays": "while-current",
+    "overflow": "reject-before-change",
+    "evidence": "每条投递沿用一个有限枚举，queued 比现有 branch-created 更短，随同一投递记录淘汰。",
+    "shape": "3ffe526445ffa7b541e6f3599f8f3143ae70e14c32e3cdb6e481b232ce099f06"
+  },
   "Mongo.src/services/ops-history.ts#memoryFrames.1": {
     "owner": "cds/services/ops-history",
     "contract": "Mongo.src/services/ops-history.ts#flush.1",
@@ -64,12 +108,12 @@
     "location": "collection",
     "growth": "history",
     "collection": "cds_healing_issues",
-    "partition": "每个项目、分支、来源、操作、错误码及目标的组合按指纹独立成文档",
+    "partition": "每个项目、分支、来源、操作、错误码及目标的组合按指纹独立成文档。隔离修复按项目分库，单条任务内保存验证和送审回执",
     "maxBytes": 131072,
     "retentionDays": 30,
     "overflow": "reject-before-change",
-    "evidence": "每条最多保留 100 条证据、10 次领取、64 个批次标识、720 个五秒计数和 1440 个分钟计数。排队和诊断期间保留，其他状态按 purgeAt 过期。healing-mongo.test.ts 验证整日 17280 次异常的双窗口、滚动过期和含 _id 的 BSON 写入边界，超限保留上一版。",
-    "shape": "fa253502baa75d2ce4fa4b4035373a3bc712d60aa41626a05dfdbdbf8349dd7c"
+    "evidence": "每条最多保留 100 条证据、10 次领取、64 个批次标识、720 个五秒计数和 1440 个分钟计数。每次送审仅增加固定长度的提交标识、计数与 PR 编号。排队和诊断期间保留，其他状态按 purgeAt 过期。healing-mongo.test.ts 验证整日 17280 次异常的双窗口、回执占满历史时的容量、滚动过期和含 _id 的 BSON 写入边界，超限保留上一版。",
+    "shape": "684dddd6f4da4a94cfba1aeb5e83970aaf64853da94ee88bb3170123667b31e1"
   },
   "Mongo.src/services/ops-history.ts#flush.1": {
     "owner": "cds/services/ops-history",

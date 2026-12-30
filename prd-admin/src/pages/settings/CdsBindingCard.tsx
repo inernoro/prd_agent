@@ -122,7 +122,7 @@ export function CdsBindingCard() {
       </div>
       {binding.verification === 'enterprise_required' ? (
         <Button type="button" size="sm" variant="secondary" onClick={() => {
-          logout();
+          logout('manual');
           navigate('/login?' + new URLSearchParams({ returnUrl: '/settings?tab=account' }), { replace: true });
         }}>
           重新登录以验证 MAP 账号

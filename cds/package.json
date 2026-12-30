@@ -21,6 +21,7 @@
     "audit:ui": "node ../scripts/audit-cds-ui-regressions.mjs",
     "smoke:mobile-layout": "node scripts/mobile-layout-smoke.mjs",
     "smoke:healing": "tsx scripts/healing-smoke.mjs",
+    "healing:review": "flock -n \"${CDS_HEALING_REVIEW_AUDIT_DIR:?}/cds-healing-review.lock\" node dist/cli/healing-review.js",
     "smoke:branch-lifecycle": "node scripts/branch-lifecycle-smoke.mjs",
     "smoke:mobile-layout:offline": "node scripts/mobile-layout-smoke.mjs --offline",
     "smoke:card-navigation": "node scripts/card-navigation-smoke.mjs",
@@ -46,7 +47,9 @@
   "dependencies": {
     "@simplewebauthn/server": "13.3.2",
     "express": "^4.21.0",
+    "jose": "6.2.18",
     "js-yaml": "^4.1.1",
+    "marked": "18.0.5",
     "mongodb": "^6.21.0",
     "mysql2": "^3.24.6",
     "nodemailer": "^10.3.1",

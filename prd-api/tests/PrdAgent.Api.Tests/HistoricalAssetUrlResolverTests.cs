@@ -105,6 +105,7 @@ public class HistoricalAssetUrlResolverTests(ITestOutputHelper output)
         never.SetResult();
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task 实际Mongo和既有日志查询能回查成功不匹配网络超时和调用方取消()
     {

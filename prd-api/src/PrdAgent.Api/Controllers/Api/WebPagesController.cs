@@ -1236,8 +1236,15 @@ public partial class WebPagesController : ControllerBase
     /// 服务端代理取回，绕开浏览器跨域限制；供「知识库从网页托管导入」等场景使用。
     /// 仅适用 HTML 入口的站点；包装资产站（pdf/video/markdown）与超大文件拒绝。</summary>
     [HttpGet("{id}/content")]
-    public async Task<IActionResult> GetSiteContent(string id, [FromQuery] bool preview = false)
+    public async Task<IActionResult> GetSiteContent(string id, [FromQuery] bool preview = false, [FromQuery] string? relatedFrom = null)
     {
+        if (relatedFrom != null)
+        {
+            Response.Headers.CacheControl = "private, no-store";
+            var source = preview ? await _siteService.GetByIdAsync(relatedFrom, GetUserId()) : null;
+            var target = source == null ? null : await ResolveManualPreviewAsync(source, id);
+            return target == null ? RelatedNotFound() : await FetchSiteHtmlResultAsync(target, preview: true);
+        }
         var site = await _siteService.GetByIdAsync(id, GetUserId());
         if (site == null) return NotFound(ApiResponse<object>.Fail(ErrorCodes.NOT_FOUND, "站点不存在或无权访问"));
         return await FetchSiteHtmlResultAsync(site, preview);
@@ -1252,14 +1259,23 @@ public partial class WebPagesController : ControllerBase
     /// </summary>
     [HttpGet("shares/view/{token}/content")]
     [AllowAnonymous]
-    public async Task<IActionResult> GetShareSiteContent(string token, [FromQuery] string? siteId, [FromQuery] string? password)
+    public async Task<IActionResult> GetShareSiteContent(string token, [FromQuery] string? siteId, [FromQuery] string? password,
+        [FromQuery] string? relatedFrom = null)
     {
+        Response.Headers.CacheControl = "private, no-store";
         var viewerUserId = User.Identity?.IsAuthenticated == true ? GetUserId() : null;
-        var resolved = await _siteService.ResolveShareSiteAsync(token, siteId, password, viewerUserId);
+        var resolved = await _siteService.ResolveShareSiteAsync(token, relatedFrom ?? siteId, password, viewerUserId);
         if (resolved.Error != null)
             return MapCommentError(resolved.Error, resolved.HttpStatus, resolved.ErrorCode, resolved.RetryAfterSeconds);
         if (resolved.Site == null)
             return NotFound(ApiResponse<object>.Fail(ErrorCodes.NOT_FOUND, "站点不存在"));
+        if (relatedFrom != null)
+        {
+            if (resolved.Share == null || !CanFollowManualLinks(resolved.Share) || relatedFrom != resolved.Site.Id)
+                return RelatedNotFound();
+            var target = await ResolveManualPreviewAsync(resolved.Site, siteId);
+            return target == null ? RelatedNotFound() : await FetchSiteHtmlResultAsync(target, preview: true);
+        }
         return await FetchSiteHtmlResultAsync(resolved.Site, preview: true);
     }
 

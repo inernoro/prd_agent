@@ -39,7 +39,7 @@ interface GithubWebhookDelivery {
   githubWhitelistDecision?: 'allowed' | 'blocked' | 'not-evaluated';
   githubWhitelistCommentPosted?: boolean;
   signatureValid: boolean;
-  dispatchAction: 'branch-created' | 'deploy' | 'skipped' | 'ignored' | 'error';
+  dispatchAction: 'branch-created' | 'deploy' | 'queued' | 'skipped' | 'ignored' | 'error';
   dispatchReason?: string;
   branchId?: string;
   deployDispatched?: boolean;
@@ -78,6 +78,7 @@ const filterTabs: Array<{ key: WebhookLogFilter; label: string; description: str
 
 function isDeployDelivery(d: GithubWebhookDelivery): boolean {
   return d.dispatchAction === 'deploy' ||
+    d.dispatchAction === 'queued' ||
     d.dispatchAction === 'branch-created' ||
     d.deployDispatched === true ||
     d.deployDedupSkipped === true;
@@ -117,6 +118,7 @@ function formatRelativeTime(iso: string): string {
 function dispatchActionTone(action: GithubWebhookDelivery['dispatchAction']): string {
   switch (action) {
     case 'deploy': return 'border-ok/40 bg-ok-soft text-ok';
+    case 'queued':
     case 'branch-created': return 'border-info/40 bg-info-soft text-info';
     case 'skipped':        return 'border-muted bg-muted/20 text-muted-foreground';
     case 'ignored':        return 'border-muted bg-muted/20 text-muted-foreground';
@@ -127,6 +129,7 @@ function dispatchActionTone(action: GithubWebhookDelivery['dispatchAction']): st
 function dispatchActionLabel(action: GithubWebhookDelivery['dispatchAction']): string {
   switch (action) {
     case 'deploy':         return '触发部署';
+    case 'queued':         return '已排队';
     case 'branch-created': return '新建分支';
     case 'skipped':        return '已跳过';
     case 'ignored':        return '不处理';
@@ -137,6 +140,7 @@ function dispatchActionLabel(action: GithubWebhookDelivery['dispatchAction']): s
 /** 鼠标悬浮 chip 时的友好解释,用户不再问"未订阅是什么"。 */
 function dispatchActionTooltip(action: GithubWebhookDelivery['dispatchAction']): string {
   switch (action) {
+    case 'queued':         return '收到提交时 CDS 正在自更新，已排队等待恢复。当前进度请看分支页。';
     case 'deploy':         return 'CDS 已派发部署到目标分支(异步,具体耗时看 Activity Monitor 或部署历史)';
     case 'branch-created': return 'GitHub 通知有新分支被推,CDS 已注册分支条目(未必立即部署)';
     case 'skipped':        return '已订阅但本次没动作 — 比如同 commit 在 dedup 窗口内(2s)被去重,或 PR 状态不需要操作';
@@ -318,7 +322,7 @@ export function GitHubWebhookLogTab({ onToast }: Props): JSX.Element {
                             派发失败
                           </span>
                         ) : null}
-                        {d.deployDedupSkipped ? (
+                        {d.deployDedupSkipped && d.dispatchAction !== 'queued' ? (
                           <span className="rounded border border-warn/40 bg-warn-soft px-1.5 py-0.5 text-[0.6875rem] text-warn">
                             去重跳过
                           </span>
@@ -367,7 +371,7 @@ export function GitHubWebhookLogTab({ onToast }: Props): JSX.Element {
                       <KV label="白名单拦截评论" value={d.githubWhitelistCommentPosted ? '已回复' : '否或无需回复'} />
                       <KV label="dispatchAction" value={d.dispatchAction} mono />
                       {d.branchId ? <KV label="目标 CDS 分支" value={d.branchId} mono /> : null}
-                      <KV label="部署派发" value={d.deployDispatched ? '是' : '否或旧日志未记录'} />
+                      <KV label="部署派发" value={d.dispatchAction === 'queued' ? '已排队，恢复后自动继续' : d.deployDispatched ? '是' : '否或旧日志未记录'} />
                       {d.deployDispatchError ? <KV label="部署派发失败" value={d.deployDispatchError} /> : null}
                       <KV label="部署去重" value={d.deployDedupSkipped ? '是' : '否'} />
                       <KV label="左下角通知" value={d.selfStatusBroadcast ? '是' : '否或旧日志未记录'} />

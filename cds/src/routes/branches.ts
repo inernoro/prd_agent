@@ -114,7 +114,7 @@ import { databaseApprovalBinding } from '../services/database-approval-binding.j
 import { UnsupportedDatabaseApproval } from '../services/operator-approval.js';
 import { DatabaseApprovalError } from '../services/operator-receipt.js';
 import { SqlServerWebReads, WebReadError } from '../services/sqlserver-web-read.js';
-import { previewReadGrants, attachSqlServerPreview, requiresLocalSqlServerPreview, sqlServerPreviewOperation } from '../services/sqlserver-preview.js';
+import { previewReadGrants, attachSqlServerPreview, requiresLocalSqlServerPreview, sqlServerPreviewOperation, sqlServerUpgradeOperation, previewSchema } from '../services/sqlserver-preview.js';
 import { inspectSqlServerTarget, createSqlServerDatabase, resolveSqlServerCreation } from '../services/sqlserver-database-approval.js';
 import { operatorOpRegistry } from '../services/operator-console.js';
 import { explainMissingTable, foreignSchemaRefusal } from '../services/db-error-explain.js';
@@ -1901,7 +1901,7 @@ async function runServiceWithPortRetry(options: RunServiceWithPortRetryOptions):
         options.service.pendingRuntime = runtimeRef(target);
         options.stateService.save([{ kind: 'branches', id: options.entry.id }]); await options.stateService.flush(options.entry.projectId);
       }
-      let grantReads: (() => Promise<void>) | undefined;
+      let grantReads: Awaited<ReturnType<typeof attachSqlServerPreview>>;
       await options.containerService.runService(
         replacing ? replacementLaunchEntry(options.entry) : options.entry,
         options.profile,
@@ -1935,7 +1935,13 @@ async function runServiceWithPortRetry(options: RunServiceWithPortRetryOptions):
             grantReads = await attachSqlServerPreview(options, options.profile.id, runtime);
           },
         },
-      );
+      ).catch(async error => {
+        if (grantReads?.abort) {
+          await grantReads.abort();
+          throw new DatabaseApprovalError('sqlserver_upgrade_unknown');
+        }
+        throw error;
+      });
       if (grantReads) {
         options.onOutput?.('正在核对 SQL Server 预览库迁移历史和业务表。\n');
         await grantReads();
@@ -3505,6 +3511,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
 
   if (branchOperationCoordinator) registerArtifactWaitRefresher(branchOperationCoordinator, async targetKeys => {
     const ready = await refreshArtifactWaiters({ coordinator: branchOperationCoordinator, containerService, targetKeys,
+      onReady: dispatchPendingWebhookDeploy,
       getBranch: id => stateService.getBranch(id), inspect: async (pending, input, entry, assertCurrent, fresh, roundPulls) => {
         // 定时巡检可能先于受理落盘看到 pending。提前结案会使受理方误报被取代、丢失运行编号。
         const candidate = deploymentRunService?.getForOperation(pending.operationId, pending.generation);
@@ -11229,6 +11236,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
   }
 
   operatorOpRegistry.register(sqlServerPreviewOperation({ shell, config, stateService }));
+  operatorOpRegistry.register(sqlServerUpgradeOperation({ shell, config, stateService }));
 
   operatorOpRegistry.register({
     id: 'database.sql',
@@ -11485,6 +11493,28 @@ export function createBranchRouter(deps: RouterDeps): Router {
     if (!remote) throw unknown();
     if (remote === branchName) throw new WebReadError(403, '仓库主干仅限系统管理员查看。');
   }
+
+  router.get('/branches/:id/resources/:resourceId/data/sqlserver-schema', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const branch = stateService.getBranch(req.params.id);
+    if (!branch || !hasProjectScopedOrCookieAuth(req, branch.projectId) || assertProjectAccess(req as any, branch.projectId)) {
+      res.status(403).json({ error: '请使用本项目凭据或系统管理员账号核验预览库。' });
+      return;
+    }
+    const { profile, database } = req.query;
+    if (typeof profile !== 'string' || typeof database !== 'string' || Object.keys(req.query).length !== 2) {
+      res.status(400).json({ error: '请指定已绑定的服务和预览库。' });
+      return;
+    }
+    try {
+      const result = await previewSchema({ shell, config, stateService }, { projectId: branch.projectId, branchId: branch.id,
+        profileId: profile, database, resourceId: decodeResourceId(req.params.resourceId) });
+      res.json(result);
+    } catch (error) {
+      if (error instanceof DatabaseApprovalError) res.status(409).json({ code: error.code, error: error.message });
+      else res.status(409).json({ error: '未能核验原库，请核对服务绑定和资源状态。' });
+    }
+  });
 
   const webReads = new SqlServerWebReads();
   router.post('/branches/:id/resources/:resourceId/data/sqlserver-read', async (req, res) => {
@@ -11832,6 +11862,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
   router.post('/branches/:id/resources/:resourceId/data/mongo/command', async (req, res) => {
     const ctx = await resolveMongoDataResourceForRequest(req, res);
     if (!ctx) return;
+    res.locals.cdsIncidentTarget = { projectId: ctx.projectId, branchId: ctx.branch.id };
     let database = '';
     let command: { collection: string; verb: string; isWrite: boolean; script: string };
     try {
@@ -11856,6 +11887,12 @@ export function createBranchRouter(deps: RouterDeps): Router {
       });
     } catch (err) {
       recordReadQuery(req, ctx, 'failed', `${ctx.resourceName} MongoDB command 失败：${(err as Error).message}`);
+      // Only the executor can establish rejection. Database output may contain the very same text.
+      if (err instanceof OperationExecutionError && err.code === 'capacity') {
+        res.locals.cdsIncidentCode = 'cds.operation.busy';
+        res.status(503).json({ code: res.locals.cdsIncidentCode, error: err.message });
+        return;
+      }
       res.status(500).json({ error: (err as Error).message });
     }
   });
@@ -17608,6 +17645,9 @@ export function createBranchRouter(deps: RouterDeps): Router {
       stateService.save([{ kind: 'branches', id: entry.id }]);
 
       const failedServices: string[] = [];
+      // Count logical service groups and replica members only after this operation confirms them.
+      let confirmed = 0;
+      res.locals.cdsIncidentTarget = { projectId: entry.projectId || 'default', branchId: entry.id };
       // Actually stop containers
       for (const svc of Object.values(entry.services)) {
         assertBranchOperationCurrent(branchOperationLease, `before-stop-${svc.profileId}`);
@@ -17627,12 +17667,13 @@ export function createBranchRouter(deps: RouterDeps): Router {
         } catch (err) {
           assertBranchOperationCurrent(branchOperationLease, `after-failed-stop-${svc.profileId}`);
           svc.status = err instanceof ContainerStopUnconfirmedError && err.running === true ? 'running' : 'error';
-          svc.errorMessage = '服务停止结果未确认，请查看状态并重试';
+          svc.errorMessage = '服务停止结果未确认，请核对最新状态和后续部署';
           failedServices.push(svc.profileId);
           continue;
         }
         assertBranchOperationCurrent(branchOperationLease, `after-stop-${svc.profileId}`);
         svc.status = 'stopped';
+        confirmed++;
         delete svc.errorMessage;
       }
       // 复制集成员级联停止（design.cds.replica-set）：成员容器不在 entry.services
@@ -17666,7 +17707,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
           assertBranchOperationCurrent(branchOperationLease, `after-stop-member-${member.id}`);
           if (stopFailed) {
             member.status = 'error';
-            member.statusMessage = '副本停止结果未确认，请查看状态并重试';
+            member.statusMessage = '副本停止结果未确认，请核对最新状态和后续部署';
             failedServices.push(`${replicaSet.profileId}--${member.id}`);
             continue;
           }
@@ -17689,6 +17730,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
             },
           });
           if (member.status === 'error') failedServices.push(`${replicaSet.profileId}--${member.id}`);
+          else if (member.containerName) confirmed++;
         }
       }
       await archiveBranchContainerLogs({
@@ -17710,7 +17752,12 @@ export function createBranchRouter(deps: RouterDeps): Router {
         stateService.save([{ kind: 'branches', id: entry.id }, { kind: 'global' }]);
         await stateService.flush();
         assertBranchOperationCurrent(branchOperationLease, 'failed-stop-confirmation');
-        res.status(503).json({ error: '部分服务停止结果未确认，请查看服务状态并重试', failedServices });
+        const code = confirmed ? 'branch_stop_partial' : 'branch_stop_unconfirmed';
+        const unconfirmed = failedServices.length;
+        res.locals.cdsIncidentCode = code;
+        res.locals.cdsIncidentStop = { confirmed, unconfirmed };
+        res.status(503).json({ code, confirmed, unconfirmed, failedServices,
+          error: `本次停止已确认 ${confirmed} 项，仍有 ${unconfirmed} 项未确认。请核对最新服务状态和后续部署。` });
         return;
       }
       entry.status = 'idle';

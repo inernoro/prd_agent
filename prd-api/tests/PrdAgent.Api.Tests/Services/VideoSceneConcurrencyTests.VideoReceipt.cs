@@ -30,6 +30,7 @@ public partial class VideoSceneConcurrencyTests
         return run;
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Theory]
     [InlineData("completed", null)]
     [InlineData("failed", 0.0)]
@@ -62,6 +63,7 @@ public partial class VideoSceneConcurrencyTests
         Assert.Single(permit.BoundRunIds); Assert.Single(permit.Executions); Assert.Equal(4, permit.MaxCalls); Assert.Equal(0, permit.CallCount);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Theory]
     [InlineData("actor")]
     [InlineData("credential")]
@@ -101,6 +103,7 @@ public partial class VideoSceneConcurrencyTests
         Assert.Empty(test.VideoClient.Invocations);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task CancelledReceipt_IsFencedImmutableAndCannotMutateExecutionOrOtherRuns()
     {

@@ -85,6 +85,7 @@ import { sealToken, unsealToken, isSealedSecret } from '../infra/secret-seal.js'
 import { pruneWebhookDeliveries, WEBHOOK_DELIVERY_GLOBAL_MAX } from './webhook-delivery-retention.js';
 import { sanitizeProfileOverride, resolveEffectiveProfile } from './container.js';
 import { normalizeCacheHostPath, resolveCacheBase } from './cache-paths.js';
+import { reportHasVideo, reportHasVideoAsync } from './report-video.js';
 import { createReportObjectStore, type ReportObjectStore } from './report-object-store.js';
 import { retireGeneratedCatalogCaches, mergeRetiredCatalogCaches } from './cache-catalog.js';
 import { isLegacySelfCache } from './legacy-self-cache.js';
@@ -437,6 +438,16 @@ export class StateService {
    * 幽灵报告。未配置对象存储时它 isConfigured()=false，写入方如实标 storage='local'。
    */
   private reportObjects: ReportObjectStore = createReportObjectStore();
+  private readonly reportWrites = new Map<string, Promise<void>>();
+  private lastVideoDetectionFailure?: number;
+
+  reportVideoDetectionFailedSince(since: number): boolean {
+    return this.lastVideoDetectionFailure !== undefined && this.lastVideoDetectionFailure >= since;
+  }
+
+  isReportWritePending(id: string): boolean {
+    return this.reportWrites.has(id);
+  }
   /** Project slug derived from repoRoot directory name, used for cache isolation */
   readonly projectSlug: string;
   /**
@@ -7100,6 +7111,14 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     }
   }
 
+  /** 回填只读权威正文。对象读取失败不能用过期缓存代替，也不创建或刷新缓存。 */
+  async readReportForVideoBackfill(meta: AcceptanceReportMeta, signal: AbortSignal): Promise<string | undefined> {
+    if (meta.storage === 'object' || meta.objectKey) {
+      return meta.objectKey ? (await this.reportObjects.get(meta.objectKey, signal)) ?? undefined : undefined;
+    }
+    return fs.promises.readFile(this.reportFilePath(meta), { encoding: 'utf8', signal });
+  }
+
   /**
    * Async variant of readAcceptanceReportContent — offloads disk I/O to the
    * libuv threadpool instead of blocking the event loop. peer-sync export builds
@@ -7328,7 +7347,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
      */
     createdAt?: string;
   }): AcceptanceReportMeta {
-    const meta = this.buildAcceptanceReportMeta(input);
+    const meta = this.buildAcceptanceReportMeta(input, reportHasVideo(input.content, input.format));
     fs.mkdirSync(this.getReportsBase(), { recursive: true });
     fs.writeFileSync(this.reportFilePath(meta), input.content, 'utf-8');
     // 同步路径只剩首启种子数据在用（对象存储是异步的，塞不进同步签名）。
@@ -7340,6 +7359,17 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     return meta;
   }
 
+  /** 识别结果独立于正文是否成功归档。null 表示识别失败，不能写成 false。 */
+  private async videoForReportWrite(content: string, format: 'html' | 'md'): Promise<boolean | null> {
+    try {
+      return await reportHasVideoAsync(content, format);
+    } catch {
+      this.lastVideoDetectionFailure = Date.now();
+      console.warn('[reports] 视频识别失败，标记留空。请检查解析线程并在恢复后重新统计缺失标记。');
+      return null;
+    }
+  }
+
   /**
    * Async variant of createAcceptanceReport — HTTP 请求路径必须用这个
    * （报告 HTML 可达 MB 级，同步写会阻塞单进程服务器）。
@@ -7347,7 +7377,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
   async createAcceptanceReportAsync(
     input: Parameters<StateService['createAcceptanceReport']>[0],
   ): Promise<AcceptanceReportMeta> {
-    const meta = this.buildAcceptanceReportMeta(input);
+    const meta = this.buildAcceptanceReportMeta(input, await this.videoForReportWrite(input.content, input.format));
     // 顺序是有讲究的：先把正文写进对象存储，成功了才落元数据。
     // 反过来（先落元数据后传正文）一旦上传失败，就又造出一条点不开的幽灵记录——
     // 正是这次要根除的形状。上传抛错就整个归档失败，让调用方知道没存上。
@@ -7409,6 +7439,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
   /** create 的元数据构建（sync/async 变体共享，无 IO）。 */
   private buildAcceptanceReportMeta(
     input: Parameters<StateService['createAcceptanceReport']>[0],
+    hasVideo: boolean | null,
   ): AcceptanceReportMeta {
     if (!this.state.acceptanceReports) this.state.acceptanceReports = [];
     const now = new Date().toISOString();
@@ -7430,6 +7461,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
       branchId: input.branchId ?? null,
       folderId,
       sizeBytes: Buffer.byteLength(input.content, 'utf8'),
+      ...(hasVideo === null ? {} : { hasVideo }),
       verdict: input.verdict ?? null,
       tier: input.tier ?? null,
       defectCounts: input.defectCounts ?? null,
@@ -7478,6 +7510,11 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     const meta = this.getAcceptanceReport(id);
     if (!meta) return null;
     const previousPath = this.reportFilePath(meta);
+    let hasVideo: boolean | null | undefined;
+    if (updates.content !== undefined || (updates.format !== undefined && updates.format !== meta.format)) {
+      const source = updates.content ?? this.readAcceptanceReportContent(id);
+      hasVideo = source === undefined ? null : reportHasVideo(source, updates.format ?? meta.format);
+    }
     if (typeof updates.title === 'string') meta.title = updates.title;
     let formatChanged = false;
     if (updates.format !== undefined && updates.format !== meta.format) {
@@ -7506,7 +7543,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
         fs.renameSync(previousPath, nextPath);
       }
     }
-    this.applyAcceptanceReportFieldUpdates(meta, updates);
+    this.applyAcceptanceReportFieldUpdates(meta, updates, hasVideo);
     this.save(HINT_GLOBAL);
     return meta;
   }
@@ -7519,29 +7556,51 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     id: string,
     updates: Parameters<StateService['updateAcceptanceReport']>[1],
   ): Promise<AcceptanceReportMeta | null> {
-    const meta = this.getAcceptanceReport(id);
-    if (!meta) return null;
-    const previousPath = this.reportFilePath(meta);
-    /*
-     * meta 就是 state 里那个**活对象**。下面任何一步抛出，路由会回 500 且不 save()，
-     * 但内存里的它已经被改过了：同一个进程里后续的列表与详情会读到那个被拒绝的标题；
-     * 格式更糟，reportFilePath 跟着扩展名走，本地缓存会去找另一个扩展名的文件、
-     * 或者拿旧对象配上新 MIME 端出去（Codex review 抓到）。
-     * 所以先拍一张快照，IO 段失败就整组回滚，让内存回到这次 PATCH 之前。
-     */
-    const before = {
-      title: meta.title, format: meta.format,
-      objectKey: meta.objectKey, storage: meta.storage, sizeBytes: meta.sizeBytes,
-    };
+    // 同一报告从取当前格式到保存标记都要按序执行。后续请求只等待完成，不继承前次错误。
+    const previous = this.reportWrites.get(id);
+    let release!: () => void;
+    const pending = new Promise<void>(resolve => { release = resolve; });
+    this.reportWrites.set(id, pending);
     try {
-      await this.rewriteAcceptanceReportPayloadAsync(meta, updates, previousPath);
-    } catch (err) {
-      Object.assign(meta, before);
-      throw err;
+      if (previous) await previous;
+      const meta = this.getAcceptanceReport(id);
+      if (!meta) return null;
+      const previousPath = this.reportFilePath(meta);
+      let hasVideo: boolean | null | undefined;
+      // 同一段代码在 HTML 中是播放器，在 Markdown 代码围栏里则只是示例。
+      if (updates.content !== undefined || (updates.format !== undefined && updates.format !== meta.format)) {
+        // 仅改格式时，补读正文只用于识别视频，读取失败不应阻止保存格式。
+        const source = updates.content ?? await this.readAcceptanceReportContentAsync(id).catch(() => {
+          this.lastVideoDetectionFailure = Date.now();
+          console.warn('[reports] 切换格式时未能读取正文，视频标记留空。请检查对象存储并在恢复后重新统计缺失标记。');
+          return undefined;
+        });
+        hasVideo = source === undefined ? null : await this.videoForReportWrite(source, updates.format ?? meta.format);
+      }
+      /*
+       * meta 就是 state 里那个**活对象**。下面任何一步抛出，路由会回 500 且不 save()，
+       * 但内存里的它已经被改过了：同一个进程里后续的列表与详情会读到那个被拒绝的标题；
+       * 格式更糟，reportFilePath 跟着扩展名走，本地缓存会去找另一个扩展名的文件、
+       * 或者拿旧对象配上新 MIME 端出去（Codex review 抓到）。
+       * 所以先拍一张快照，IO 段失败就整组回滚，让内存回到这次 PATCH 之前。
+       */
+      const before = {
+        title: meta.title, format: meta.format,
+        objectKey: meta.objectKey, storage: meta.storage, sizeBytes: meta.sizeBytes,
+      };
+      try {
+        await this.rewriteAcceptanceReportPayloadAsync(meta, updates, previousPath);
+      } catch (err) {
+        Object.assign(meta, before);
+        throw err;
+      }
+      this.applyAcceptanceReportFieldUpdates(meta, updates, hasVideo);
+      this.save(HINT_GLOBAL);
+      return meta;
+    } finally {
+      release();
+      if (this.reportWrites.get(id) === pending) this.reportWrites.delete(id);
     }
-    this.applyAcceptanceReportFieldUpdates(meta, updates);
-    this.save(HINT_GLOBAL);
-    return meta;
   }
 
   /** 异步更新的 IO 段：改标题/格式、重写正文、清理旧对象与旧缓存。抛出即由调用方回滚。 */
@@ -7599,7 +7658,10 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
   private applyAcceptanceReportFieldUpdates(
     meta: AcceptanceReportMeta,
     updates: Parameters<StateService['updateAcceptanceReport']>[1],
+    hasVideo: boolean | null | undefined,
   ): void {
+    if (hasVideo === null) delete meta.hasVideo;
+    else if (hasVideo !== undefined) meta.hasVideo = hasVideo;
     if (updates.classification !== undefined) meta.classification = updates.classification;
     if (updates.monitorEvent !== undefined) meta.monitorEvent = updates.monitorEvent;
     if (updates.verdict !== undefined) meta.verdict = updates.verdict;

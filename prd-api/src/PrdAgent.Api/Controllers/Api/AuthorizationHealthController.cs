@@ -39,6 +39,11 @@ public sealed class AuthorizationHealthController : ControllerBase
             .Find(x => x.StartedAt >= from && (x.StatusCode == 401 || x.StatusCode == 403))
             .SortByDescending(x => x.StartedAt)
             .Limit(50)
+            .Project(x => new ApiRequestLog
+            {
+                RequestId = x.RequestId, StartedAt = x.StartedAt, Path = x.Path, StatusCode = x.StatusCode,
+                ErrorCode = x.ErrorCode, ClientType = x.ClientType, AppName = x.AppName
+            })
             .ToListAsync(ct);
         var activeAgentKeysTask = _db.AgentApiKeys
             .Find(x => x.IsActive && x.RevokedAt == null)
