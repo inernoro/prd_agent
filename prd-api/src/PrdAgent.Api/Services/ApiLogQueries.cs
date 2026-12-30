@@ -238,26 +238,35 @@ internal static partial class ApiLogQueries
         if (!targeted)
         {
             // 结束时间可能早于最近一次写入。预览限制扫描量和候选量，不足一页时不能据此推断总数。
-            var recent = await logs.Aggregate(new AggregateOptions
+            var (scope, simple) = Describe(filter, viewer, size, widePreview: true);
+            var take = WindowSize(size) + 1;
+            var sample = await logs.Aggregate(new AggregateOptions
                 {
                     Hint = new BsonDocument("$natural", -1), MaxTime = TimeLimit, AllowDiskUse = false
                 })
-                .Limit(range.To.HasValue ? DatedPreviewLimit : PreviewCandidates).Match(filter).Limit(PreviewCandidates)
-                .Project<BsonDocument>(new BsonDocument { { "_id", 1 }, { "StartedAt", 1 } })
-                .Sort(HistoryOrder()).Limit(1500).ToListAsync(ct);
-            if (recent.Count > size)
+                .Limit(range.To.HasValue || simple ? DatedPreviewLimit : PreviewCandidates)
+                .Match(filter).Limit(simple ? take : PreviewCandidates)
+                .AppendStage<BsonDocument>(PreviewPositions())
+                .AppendStage<BsonDocument>(new BsonDocument("$project", new BsonDocument
+                {
+                    { "floor", 1 }, { "n", 1 },
+                    { "ids", new BsonDocument("$slice", new BsonArray { OrderedPositions(), 1500 }) }
+                })).FirstOrDefaultAsync(ct);
+            if (sample?["ids"] is BsonArray recent && recent.Count > size)
             {
                 // 只开放完整页。预览和最终结果使用不同标识，迟到的预览请求不会跨入新排序。
                 var keys = recent.Take(recent.Count / size * size)
-                    .Select(row => Position.From(row["_id"], row.GetValue("StartedAt", BsonNull.Value))).ToArray();
+                    .Select(row => Position.From(row[1], row[0])).ToArray();
                 var ids = new BsonArray(keys.Take(size).Select(k => k.Id));
                 var rows = await ReadRowsAsync(logs, filter, ids, started, ct);
                 if (rows.Count == size && keys.Select(k => k.Id).Distinct().Count() == keys.Length)
                 {
                     ValidateRows(rows, keys.AsSpan(0, size));
-                    var address = new Address(Guid.NewGuid().ToString("N"), Describe(filter, viewer, size, range.Wide).Scope);
+                    var address = new Address(Guid.NewGuid().ToString("N"), scope);
+                    // 即使只给出一侧日期，确实取得完整窗口才可选逆写入优化。
+                    var floor = simple && sample["n"].ToInt32() == take ? sample["floor"] as BsonDateTime : null;
                     History.GetValue(logs.Database, _ => new HistoryCache()).Add(new Block(address, 0, null, keys,
-                        keys.Sum(k => k.Bytes), new QueryLifetime(clock ?? TimeProvider.System)));
+                        keys.Sum(k => k.Bytes), new QueryLifetime(clock ?? TimeProvider.System)) { Floor = floor });
                     return new(rows, null, address.Key, HistoryKey: address.Key, PreviewHasMore: keys.Length > size);
                 }
             }

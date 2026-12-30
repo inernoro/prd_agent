@@ -431,10 +431,13 @@ public class ApiLogQueriesTests
                 if (stages[0].Contains("$limit"))
                 {
                     Assert.Equal(expected, stages[1]["$match"]);
-                    if (stages[3].Contains("$group"))
-                        return Task.FromResult(Cursor([new BsonDocument { { "n", 30001 }, { "floor", new BsonDateTime(1000) } }]));
-                    return Task.FromResult(Cursor(ids.Take(95).Select(id => new BsonDocument
-                        { { "_id", id }, { "StartedAt", new BsonDateTime(1000) } }).ToArray()));
+                    Assert.Equal(30001, stages[2]["$limit"].ToInt32());
+                    Assert.Equal(ApiLogQueries.PreviewPositions(), stages[3]);
+                    return Task.FromResult(Cursor([new BsonDocument
+                    {
+                        { "n", 30001 }, { "floor", new BsonDateTime(1000) },
+                        { "ids", new BsonArray(ids.Take(95).Select(id => new BsonArray { new BsonDateTime(1000), id })) }
+                    }]));
                 }
                 scans++;
                 Assert.Equal(expected, stages[0]["$match"]);
@@ -538,15 +541,7 @@ public class ApiLogQueriesTests
             {
                 var stages = pipeline.Render(renderer).Documents;
                 Assert.False(options.AllowDiskUse);
-                if (++calls == 2 && reverseScan)
-                {
-                    Assert.Equal(131072, stages[0]["$limit"].ToInt32());
-                    Assert.Equal(expected, stages[1]["$match"]);
-                    Assert.Equal(30001, stages[2]["$limit"].ToInt32());
-                    Assert.Equal("$StartedAt", stages[3]["$group"]["floor"]["$min"].AsString);
-                    return Task.FromResult(Cursor([new BsonDocument("n", 500)]));
-                }
-                if (calls > 1)
+                if (++calls > 1)
                 {
                     if (reverseScan) Assert.Equal(new BsonDocument("$natural", -1), options.Hint);
                     else Assert.Null(options.Hint);
@@ -556,15 +551,17 @@ public class ApiLogQueriesTests
                     return Task.FromResult(Cursor([Ranked(keys.Select((id, i) => Pair(id, -i)), 500)]));
                 }
                 Assert.Equal(new BsonDocument("$natural", -1), options.Hint);
-                Assert.Equal(endMinutes.HasValue ? 131072 : 2048, stages[0]["$limit"].ToInt32());
+                Assert.Equal(endMinutes.HasValue || !filtered ? 131072 : 2048, stages[0]["$limit"].ToInt32());
                 Assert.Equal(expected, stages[1]["$match"]);
-                Assert.Equal(2048, stages[2]["$limit"].ToInt32());
-                Assert.Equal(new BsonDocument { { "_id", 1 }, { "StartedAt", 1 } }, stages[3]["$project"]);
-                Assert.Equal(new BsonDocument { { "StartedAt", -1 }, { "_id", -1 } }, stages[4]["$sort"]);
-                Assert.Equal(1500, stages[5]["$limit"].ToInt32());
-                Assert.DoesNotContain(stages, s => s.Contains("$group") || s.Contains("$count"));
-                return Task.FromResult(Cursor(new[] { "new", "old", "older" }.Select((id, i) =>
-                    new BsonDocument { { "_id", id }, { "StartedAt", new BsonDateTime(-i) } }).ToArray()));
+                Assert.Equal(filtered ? 2048 : 30001, stages[2]["$limit"].ToInt32());
+                Assert.Equal(ApiLogQueries.PreviewPositions(), stages[3]);
+                Assert.Equal(1500, stages[4]["$project"]["ids"]["$slice"][1].AsInt32);
+                Assert.DoesNotContain(stages, s => s.Contains("$count"));
+                return Task.FromResult(Cursor([new BsonDocument
+                {
+                    { "n", 3 }, { "ids", new BsonArray(new[] { "new", "old", "older" }
+                        .Select((id, i) => new BsonArray { new BsonDateTime(-i), id })) }
+                }]));
             });
         var reads = 0;
         logs.Setup(x => x.FindAsync(It.IsAny<FilterDefinition<ApiRequestLog>>(),
@@ -591,7 +588,7 @@ public class ApiLogQueriesTests
         var retry = await ApiLogQueries.TotalAsync(logs.Object, filter, range, false, 2, first.PreviewKey, "viewer", default);
         Assert.Equal(total.HistoryKey, retry.HistoryKey);
         Assert.Equal(total.Total, retry.Total);
-        Assert.Equal(reverseScan ? 3 : 2, calls);
+        Assert.Equal(2, calls);
     }
 
     [Theory]
@@ -795,6 +792,27 @@ public class ApiLogQueriesTests
     }
 
     [Fact]
+    public async Task RetryCanRebuildAnEvictedResultOnlyWhileItsOriginalPreviewIsLive()
+    {
+        var source = new HistorySource(100) { Preview = true };
+        var preview = (await source.Start()).PreviewKey!;
+        var first = await source.Total(preview);
+        // 64 个缓存槽。持续访问预览，使已完成的窗口先淘汰。
+        await source.Page(preview, 2);
+        for (var i = 0; i < 63; i++) await source.Start();
+        await Assert.ThrowsAsync<ApiLogQueries.HistoryExpiredException>(() => source.Page(first.HistoryKey!, 2));
+        Assert.Equal(1, source.Scans);
+        var rebuilt = await source.Total(preview);
+        Assert.NotEqual(first.HistoryKey, rebuilt.HistoryKey);
+        Assert.Equal(first.Total, rebuilt.Total);
+        Assert.Equal(rebuilt.HistoryKey, (await source.Total(preview)).HistoryKey);
+        Assert.Equal(2, source.Scans);
+        source.Now = source.Now.AddMinutes(11);
+        await Assert.ThrowsAsync<ApiLogQueries.HistoryExpiredException>(() => source.Total(preview));
+        Assert.Equal(2, source.Scans);
+    }
+
+    [Fact]
     public async Task IdleQueryExpiresBeforeReadingOrScanningAnotherPage()
     {
         var source = new HistorySource(650);
@@ -945,6 +963,7 @@ public class ApiLogQueriesTests
         public int Reads { get; private set; }
         public bool ReverseRows { get; set; }
         public bool ShiftTime { get; set; }
+        public bool Preview { get; init; }
 
         public HistorySource(int count)
         {
@@ -959,7 +978,15 @@ public class ApiLogQueriesTests
                 {
                     var stages = pipeline.Render(renderer).Documents;
                     Assert.False(options.AllowDiskUse);
-                    if (stages[0].Contains("$limit")) return Task.FromResult(Cursor<BsonDocument>([]));
+                    if (stages[0].Contains("$limit"))
+                    {
+                        if (!Preview) return Task.FromResult(Cursor<BsonDocument>([]));
+                        return Task.FromResult(Cursor([new BsonDocument
+                        {
+                            { "n", 60 }, { "ids", new BsonArray(Ids.Take(60).Select(id =>
+                                new BsonArray { new BsonDateTime(At), StoreId(id) })) }
+                        }]));
+                    }
                     Scans++;
                     var match = stages[0]["$match"].AsBsonDocument;
                     Assert.Equal("running", match["Status"]["$ne"].AsString);
@@ -998,6 +1025,9 @@ public class ApiLogQueriesTests
 
         public Task<ApiLogQueries.HistoryPage> Start(CancellationToken ct = default) =>
             ApiLogQueries.FirstPageAsync(_logs.Object, _filter, new(null, At), false, 30, "viewer", ct, this);
+
+        public Task<ApiLogQueries.HistoryPage> Total(string preview) =>
+            ApiLogQueries.TotalAsync(_logs.Object, _filter, new(null, At), false, 30, preview, "viewer", default);
 
         public Task<ApiLogQueries.HistoryPage> Page(string key, int page, int size = 30, string viewer = "viewer", int shift = 0) =>
             ApiLogQueries.ContinueAsync(_logs.Object, _filter, new(null, At.AddDays(shift)), false, page, size, viewer, key, default);

@@ -18,6 +18,7 @@ internal static partial class ApiLogQueries
     private sealed record Block(Address Address, long Start, long? Total, IReadOnlyList<Position> Keys, long Bytes, QueryLifetime Lifetime)
     {
         // Total 为空时是只读预览。仅在同库 ScanAsync 临界区发布/读取最终地址，重试不再统计。
+        public BsonDateTime? Floor { get; init; }
         public Address? Completed { get; set; }
         public long End => Start + Keys.Count;
         public bool Contains(long offset) => offset >= Start && (offset < End || offset == 0 && Total == 0);
@@ -52,7 +53,10 @@ internal static partial class ApiLogQueries
             }
         }
 
-        public Block Find(Address address, long offset)
+        public Block Find(Address address, long offset) =>
+            TryFind(address, offset) ?? throw new HistoryExpiredException();
+
+        public Block? TryFind(Address address, long offset)
         {
             lock (_blocks)
             {
@@ -68,7 +72,7 @@ internal static partial class ApiLogQueries
                     _blocks.AddFirst(node);
                     return block;
                 }
-                return prior ?? throw new HistoryExpiredException();
+                return prior;
             }
         }
 
@@ -139,7 +143,8 @@ internal static partial class ApiLogQueries
 
         async Task<Block> ReadBlock()
         {
-            if (preview?.Completed is Address completed) return cache.Find(completed, 0);
+            // 仅统计允许在预览仍有效而统计窗口已被淘汰时重建。普通翻页仍严格拒绝缺失窗口。
+            if (preview?.Completed is Address completed && cache.TryFind(completed, 0) is { } saved) return saved;
             var match = filter;
             Block? prior = null;
             if (historyKey != null)
@@ -152,9 +157,9 @@ internal static partial class ApiLogQueries
             }
 
             var take = WindowSize(size) + 1;
-            var hint = broad && prior == null && !targeted ? new BsonDocument("$natural", -1) : null;
-            var ranked = preview != null && hint != null
-                ? await RankBroadAsync(logs, match, take, started, ct, hint)
+            var hint = (broad || preview?.Floor != null) && prior == null && !targeted ? new BsonDocument("$natural", -1) : null;
+            var ranked = preview?.Floor is { } floor && hint != null
+                ? await RankBroadAsync(logs, match, take, started, ct, hint, floor)
                 : await RankAsync(logs, match, take, true, targeted, started, ct, hint);
             ct.ThrowIfCancellationRequested();
             var (keys, count, bytes) = ReadWindow(ranked, take);

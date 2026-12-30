@@ -11,34 +11,35 @@ internal static partial class ApiLogQueries
     // 额外一条在跨批时作为包含端点。只转存键，不在 API 重新排序，也不保留整个聚合响应。
     internal static int WindowSize(int size) => 30_000 / size * size;
 
-    // 宽查询先在有限的逆写入区间找一个时间下界。下界只用于证明候选是否完整，不截断统计范围。
-    private static async Task<BsonDocument?> RankBroadAsync(IMongoCollection<ApiRequestLog> logs,
-        FilterDefinition<ApiRequestLog> filter, int take, long started, CancellationToken ct, BsonDocument hint)
+    // 预览和时间边界共用一次有限读取。边界只用于证明候选是否完整，不截断统计范围。
+    internal static BsonDocument PreviewPositions() => new("$group", new BsonDocument
     {
-        AggregateOptions Options() => new()
-        {
-            Hint = hint, AllowDiskUse = false, MaxTime = HistoryStageLimit(Stopwatch.GetElapsedTime(started), RequestLimit)
-        };
-        var sample = await logs.Aggregate(Options()).Limit(DatedPreviewLimit).Match(filter).Limit(take)
-            .AppendStage<BsonDocument>(new BsonDocument("$group", new BsonDocument
-            {
-                { "_id", BsonNull.Value }, { "n", new BsonDocument("$sum", 1) },
-                { "floor", new BsonDocument("$min", "$StartedAt") }
-            })).FirstOrDefaultAsync(ct);
-        if (sample != null && sample["n"].ToInt32() == take && sample["floor"] is BsonDateTime floor)
-        {
-            var ranked = await logs.Aggregate(Options()).Match(filter)
-                .AppendStage<BsonDocument>(CountCandidates(take, floor))
-                .AppendStage<BsonDocument>(new BsonDocument("$project", new BsonDocument
-                {
-                    { "total", 1 }, { "included", 1 },
-                    // 对整个二元组做字典序比较，时间与原 BSON ID 均降序。只排序有限的候选。
-                    { "ids", new BsonDocument("$sortArray", new BsonDocument { { "input", "$ids" }, { "sortBy", -1 } }) }
-                })).FirstOrDefaultAsync(ct);
-            if (ranked == null || VerifyCandidates(ranked, take, floor)) return ranked;
-        }
+        { "_id", BsonNull.Value }, { "n", new BsonDocument("$sum", 1) },
+        { "floor", new BsonDocument("$min", "$StartedAt") }, { "ids", FirstPositions(PreviewCandidates) }
+    });
 
-        // 范围稀疏、同一时刻的记录过多或有乱序补写时，用完整排序确定页序和总数。
+    private static BsonDocument FirstPositions(int n) => new("$firstN", new BsonDocument
+        { { "n", n }, { "input", new BsonArray { "$StartedAt", "$_id" } } });
+
+    // 对整个二元组做字典序比较，时间与原 BSON ID 均降序。只排序有限的候选。
+    private static BsonDocument OrderedPositions() =>
+        new("$sortArray", new BsonDocument { { "input", "$ids" }, { "sortBy", -1 } });
+
+    private static async Task<BsonDocument?> RankBroadAsync(IMongoCollection<ApiRequestLog> logs,
+        FilterDefinition<ApiRequestLog> filter, int take, long started, CancellationToken ct, BsonDocument hint, BsonDateTime floor)
+    {
+        var ranked = await logs.Aggregate(new AggregateOptions
+            {
+                Hint = hint, AllowDiskUse = false, MaxTime = HistoryStageLimit(Stopwatch.GetElapsedTime(started), RequestLimit)
+            }).Match(filter)
+            .AppendStage<BsonDocument>(CountCandidates(take, floor))
+            .AppendStage<BsonDocument>(new BsonDocument("$project", new BsonDocument
+            {
+                { "total", 1 }, { "included", 1 }, { "ids", OrderedPositions() }
+            })).FirstOrDefaultAsync(ct);
+        if (ranked == null || VerifyCandidates(ranked, take, floor)) return ranked;
+
+        // 同一时刻的记录过多或有乱序补写时，用完整排序确定页序和总数。
         return await RankAsync(logs, filter, take, true, false, started, ct, hint);
     }
 
@@ -47,8 +48,7 @@ internal static partial class ApiLogQueries
         { "_id", BsonNull.Value }, { "total", new BsonDocument("$sum", 1) },
         { "included", new BsonDocument("$sum", new BsonDocument("$cond", new BsonArray
             { new BsonDocument("$gte", new BsonArray { "$StartedAt", floor }), 1, 0 })) },
-        { "ids", new BsonDocument("$firstN", new BsonDocument
-            { { "n", take + 2000 }, { "input", new BsonArray { "$StartedAt", "$_id" } } }) }
+        { "ids", FirstPositions(take + 2000) }
     });
 
     internal static bool VerifyCandidates(BsonDocument ranked, int take, BsonDateTime floor)

@@ -180,6 +180,27 @@ it.each([true, false])('continues from the verified position regardless of respo
   expect(requests.meta).toHaveBeenCalledTimes(1);
 });
 
+it('finishes the requested page on the verified window when a late preview expires', async () => {
+  let countedPage!: (value: unknown) => void;
+  let expired!: (value: unknown) => void;
+  requests.list.mockImplementation(async p => {
+    if (p?.status === 'running') return { success: true, data: { items: [] } };
+    if (p?.phase === 'total') return new Promise(resolve => { countedPage = resolve; });
+    if (p?.historyKey === 'preview') return new Promise(resolve => { expired = resolve; });
+    if (p?.historyKey === 'verified') return { ...counted, data: { ...counted.data, items: [row('/verified-2')] } };
+    return pendingPage(1);
+  });
+  await act(async () => root.render(<SystemLogsTab />));
+  await act(async () => button('下一页').click());
+  await act(async () => countedPage(counted));
+  await act(async () => expired({ success: false, error: { code: 'LOG_HISTORY_EXPIRED' } }));
+  expect(requests.list.mock.calls.filter(([p]) => p?.page === 2).map(([p]) => p?.historyKey)).toEqual(['preview', 'verified']);
+  expect(host.textContent).toContain('GET /verified-2');
+  expect(host.textContent).toContain('共 1039350 条 · 第 2/34645 页');
+  expect(host.textContent).not.toContain('重新查询');
+  expect(requests.list.mock.calls.filter(([p]) => p?.phase === 'total')).toHaveLength(1);
+});
+
 it('uses only full preview pages, retries just the count and discards an in-flight page on reordering', async () => {
   let finish!: (value: unknown) => void;
   let prev!: (value: unknown) => void;

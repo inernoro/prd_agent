@@ -129,6 +129,7 @@ export default function SystemLogsTab() {
   const runningRequest = useRef<AbortController | null>(null);
   const listRequest = useRef<AbortController | null>(null);
   const countRequest = useRef<AbortController | null>(null);
+  const confirmedPreview = useRef<{ preview: string; verified: string } | null>(null);
   const [orderChanged, setOrderChanged] = useState(false);
   const [items, setItems] = useState<ApiLogsListItem[]>([]);  // 非进行中的列表
   const [total, setTotal] = useState<number | null>(null);
@@ -250,6 +251,7 @@ export default function SystemLogsTab() {
     listRequest.current = controller;
     let awaitingTotal = false;
     if (!continueKey) {
+      confirmedPreview.current = null;
       countRequest.current?.abort();
       countRequest.current = null;
     }
@@ -284,10 +286,18 @@ export default function SystemLogsTab() {
         to: qTo || undefined,
         excludeNoise: excludeNoise || undefined,
       };
-      const res = await getApiLogs(params, controller.signal);
+      let res = await getApiLogs(params, controller.signal);
       if (controller.signal.aborted) return;
+      // 迟到的预览过期响应不能使已核对的窗口失效。仅用新标识再取用户点击的那一页。
+      let requestedKey = continueKey;
+      const confirmed = confirmedPreview.current;
+      if (confirmed && requestedKey === confirmed.preview && !res.success && res.error?.code === 'LOG_HISTORY_EXPIRED') {
+        requestedKey = confirmed.verified;
+        res = await getApiLogs({ ...params, historyKey: requestedKey }, controller.signal);
+        if (controller.signal.aborted) return;
+      }
       // 滚动更新时旧服务可能忽略查询标识，不把它的实时页接到已有结果上。
-      if (continueKey && (res.success ? res.data.historyKey !== continueKey : res.error?.code === 'LOG_HISTORY_EXPIRED')) {
+      if (requestedKey && (res.success ? res.data.historyKey !== requestedKey : res.error?.code === 'LOG_HISTORY_EXPIRED')) {
         countRequest.current?.abort();
         countRequest.current = null;
         setCountQuery(null);
@@ -376,6 +386,8 @@ export default function SystemLogsTab() {
         setCountQuery({ ...countQuery, failed: true });
         return;
       }
+      confirmedPreview.current = params.previewKey && res.data.historyKey && !res.data.replacePage
+        ? { preview: params.previewKey, verified: res.data.historyKey } : null;
       if (res.data.replacePage) {
         // 补写造成页序变化时整体切换，不能把新首页插在旧预览页前面。
         listRequest.current?.abort();
