@@ -11862,6 +11862,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
   router.post('/branches/:id/resources/:resourceId/data/mongo/command', async (req, res) => {
     const ctx = await resolveMongoDataResourceForRequest(req, res);
     if (!ctx) return;
+    res.locals.cdsIncidentTarget = { projectId: ctx.projectId, branchId: ctx.branch.id };
     let database = '';
     let command: { collection: string; verb: string; isWrite: boolean; script: string };
     try {
@@ -11886,6 +11887,12 @@ export function createBranchRouter(deps: RouterDeps): Router {
       });
     } catch (err) {
       recordReadQuery(req, ctx, 'failed', `${ctx.resourceName} MongoDB command 失败：${(err as Error).message}`);
+      // Only the executor can establish rejection. Database output may contain the very same text.
+      if (err instanceof OperationExecutionError && err.code === 'capacity') {
+        res.locals.cdsIncidentCode = 'cds.operation.busy';
+        res.status(503).json({ code: res.locals.cdsIncidentCode, error: err.message });
+        return;
+      }
       res.status(500).json({ error: (err as Error).message });
     }
   });
@@ -17638,6 +17645,9 @@ export function createBranchRouter(deps: RouterDeps): Router {
       stateService.save([{ kind: 'branches', id: entry.id }]);
 
       const failedServices: string[] = [];
+      // Count logical service groups and replica members only after this operation confirms them.
+      let confirmed = 0;
+      res.locals.cdsIncidentTarget = { projectId: entry.projectId || 'default', branchId: entry.id };
       // Actually stop containers
       for (const svc of Object.values(entry.services)) {
         assertBranchOperationCurrent(branchOperationLease, `before-stop-${svc.profileId}`);
@@ -17657,12 +17667,13 @@ export function createBranchRouter(deps: RouterDeps): Router {
         } catch (err) {
           assertBranchOperationCurrent(branchOperationLease, `after-failed-stop-${svc.profileId}`);
           svc.status = err instanceof ContainerStopUnconfirmedError && err.running === true ? 'running' : 'error';
-          svc.errorMessage = '服务停止结果未确认，请查看状态并重试';
+          svc.errorMessage = '服务停止结果未确认，请核对最新状态和后续部署';
           failedServices.push(svc.profileId);
           continue;
         }
         assertBranchOperationCurrent(branchOperationLease, `after-stop-${svc.profileId}`);
         svc.status = 'stopped';
+        confirmed++;
         delete svc.errorMessage;
       }
       // 复制集成员级联停止（design.cds.replica-set）：成员容器不在 entry.services
@@ -17696,7 +17707,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
           assertBranchOperationCurrent(branchOperationLease, `after-stop-member-${member.id}`);
           if (stopFailed) {
             member.status = 'error';
-            member.statusMessage = '副本停止结果未确认，请查看状态并重试';
+            member.statusMessage = '副本停止结果未确认，请核对最新状态和后续部署';
             failedServices.push(`${replicaSet.profileId}--${member.id}`);
             continue;
           }
@@ -17719,6 +17730,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
             },
           });
           if (member.status === 'error') failedServices.push(`${replicaSet.profileId}--${member.id}`);
+          else if (member.containerName) confirmed++;
         }
       }
       await archiveBranchContainerLogs({
@@ -17740,7 +17752,12 @@ export function createBranchRouter(deps: RouterDeps): Router {
         stateService.save([{ kind: 'branches', id: entry.id }, { kind: 'global' }]);
         await stateService.flush();
         assertBranchOperationCurrent(branchOperationLease, 'failed-stop-confirmation');
-        res.status(503).json({ error: '部分服务停止结果未确认，请查看服务状态并重试', failedServices });
+        const code = confirmed ? 'branch_stop_partial' : 'branch_stop_unconfirmed';
+        const unconfirmed = failedServices.length;
+        res.locals.cdsIncidentCode = code;
+        res.locals.cdsIncidentStop = { confirmed, unconfirmed };
+        res.status(503).json({ code, confirmed, unconfirmed, failedServices,
+          error: `本次停止已确认 ${confirmed} 项，仍有 ${unconfirmed} 项未确认。请核对最新服务状态和后续部署。` });
         return;
       }
       entry.status = 'idle';

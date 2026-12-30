@@ -18,6 +18,20 @@ function fixture() {
 }
 
 describe('替换运行身份与回收证明', () => {
+  it('缺少主网络记录时只接受唯一的别名匹配，歧义时保持旧入口且不改变网络', async () => {
+    const f = fixture();
+    const runtime = { ...f.runtime, networkName: undefined };
+    expect((await f.container.inspectOwnedRuntime(f.entry, 'api', runtime))?.networkName).toBe('old-network');
+    Object.assign(f.identity.networks, { candidate: { Aliases: ['api'] } });
+    await expect(f.container.inspectOwnedRuntime(f.entry, 'api', runtime)).rejects.toThrow('旧服务网络关系无法确认，保持旧入口');
+    expect((await f.container.inspectOwnedRuntime(f.entry, 'api', f.runtime))?.networkName).toBe('old-network');
+    f.identity.networks['old-network'].Aliases = [];
+    Object.assign(f.identity.networks, { candidate: { Aliases: ['other'] } });
+    await expect(f.container.inspectOwnedRuntime(f.entry, 'api', runtime)).rejects.toThrow('旧服务网络关系无法确认，保持旧入口');
+    expect(f.shell.commands.every(command => command.startsWith('docker inspect'))).toBe(true);
+    expect(f.remove).not.toHaveBeenCalled();
+  });
+
   it('恢复阶段保留旧入口需要的分支网络，不对数据库发出断开命令', async () => {
     const f = fixture(); const prefix = `${branchAppNetworkName(f.entry.id).slice(0, 27)}-r-`;
     const previous = prefix + 'c'.repeat(32), network = prefix + 'd'.repeat(32);
