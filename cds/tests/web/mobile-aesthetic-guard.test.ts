@@ -261,11 +261,71 @@ describe('CDS 移动端七项美学硬公约与机检守卫（FW-CDS-UI R-07）'
     expect(report.metrics.headerStackHeight).toBe(88);
   });
 
+  it('MOBILE_AESTHETIC_FN 覆盖边界：拦截顶部宽肥按钮/未标记叠层栏/sr-only 双图标，不误报嵌套 h4 子标题', () => {
+    const svg1 = makeEl('svg', {
+      rect: { left: 320, top: 20, width: 16, height: 16 },
+      children: [makeEl('title', { text: '刷新库' }), makeEl('path', { attrs: { d: 'M3 12a9 9 0 0 1 9-9' } })],
+    });
+    const svg2 = makeEl('svg', {
+      rect: { left: 320, top: 80, width: 16, height: 16 },
+      children: [makeEl('path', { attrs: { d: 'M3 12a9 9 0 0 1 9-9' } })],
+    });
+
+    const edgeRoot = makeEl('div', {
+      rect: { left: 0, top: 0, width: 375, height: 812 },
+      children: [
+        makeEl('header', {
+          rect: { left: 12, top: 0, width: 351, height: 52 },
+          children: [
+            makeEl('button', { rect: { left: 320, top: 10, width: 32, height: 32 }, children: [svg1] }),
+          ],
+        }),
+        // 未标记 data-mobile-toolbar 的紧邻叠层栏（52 + 68 = 120 > 112）
+        makeEl('div', {
+          style: { borderBottomWidth: '1px' },
+          rect: { left: 12, top: 52, width: 351, height: 68 },
+          children: [
+            makeEl('button', {
+              rect: { left: 320, top: 68, width: 32, height: 32 },
+              children: [
+                makeEl('span', { attrs: { class: 'sr-only' }, text: '刷新内存', rect: { left: 0, top: 0, width: 1, height: 1 } }),
+                svg2,
+              ],
+            }),
+          ],
+        }),
+        // 顶部宽按钮（351x96）绝不能按底部主 CTA 放行
+        makeEl('section', {
+          rect: { left: 12, top: 130, width: 351, height: 260 },
+          children: [
+            makeEl('h3', { text: '主区块', style: { fontSize: '15px' }, rect: { left: 12, top: 136, width: 200, height: 22 } }),
+            makeEl('h4', { text: '辅助小标签', style: { fontSize: '11px' }, rect: { left: 12, top: 162, width: 120, height: 16 } }),
+            makeEl('button', { text: '顶部异常巨型宽按钮', style: { fontSize: '14px' }, rect: { left: 12, top: 184, width: 351, height: 96 } }),
+          ],
+        }),
+      ],
+    });
+
+    const report = withMockDom(edgeRoot, () => MOBILE_AESTHETIC_FN('body'));
+    const ids = report.issues.map((i: { ruleId: string }) => i.ruleId);
+    expect(ids).toContain('M-02-HEADER-BUDGET');
+    expect(ids).toContain('M-03-BLOATED-BUTTON');
+    expect(ids).toContain('M-02-DUPLICATE-ICON');
+    // 14px 按钮在 15px h3 区块下合规，不能被 11px h4 误判为字阶倒挂
+    expect(ids).not.toContain('M-04-TYPE-INVERSION');
+  });
+
   it('全仓规范、规则、技能与 CSS 原语保持同步（.cds-touch-target + R-07 + mobile-first-density + DesignFramework 标本）', () => {
     const borderlessCss = fs.readFileSync(path.join(REPO, 'cds/web/src/styles/cds-borderless-surface.css'), 'utf-8');
     expect(borderlessCss).toContain('.cds-touch-target::after');
-    expect(borderlessCss).toContain('min-width: 2.75rem');
-    expect(borderlessCss).toContain('min-height: 2.75rem');
+    expect(borderlessCss).toContain('--cds-touch-min: 3.25rem');
+    expect(borderlessCss).toContain('--cds-touch-min: 3.4375rem');
+    expect(borderlessCss).toContain('--cds-touch-min: 2.75rem');
+    expect(borderlessCss).toContain('min-height: 2.5rem');
+
+    const fwCss = fs.readFileSync(path.join(REPO, 'cds/web/src/pages/design-workspace/design-framework-v2.css'), 'utf-8');
+    expect(fwCss).toContain('.fw2-mobile-demo-icon svg');
+    expect(fwCss).toContain('width: 1.25rem');
 
     const rulesMd = fs.readFileSync(path.join(REPO, '.design/cds-public-v3/rules.md'), 'utf-8');
     expect(rulesMd).toContain('R-07 窄屏的可达性与移动端美学硬公约');

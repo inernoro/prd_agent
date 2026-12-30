@@ -4681,7 +4681,7 @@ function Artboard02DesignSpec({
                 <div className="fw2-mobile-anatomy-row">
                   <span className="dw-muted">行内主动作（外观 34）</span>
                   <button type="button" className="fw2-mobile-demo-cta cds-touch-target">
-                    <Play size={13} />
+                    <Play aria-hidden="true" />
                     执行
                   </button>
                 </div>
@@ -4689,18 +4689,18 @@ function Artboard02DesignSpec({
                   <span className="dw-muted">紧凑分页（外观 32）</span>
                   <span className="fw2-mobile-demo-pager">
                     <button type="button" className="fw2-mobile-demo-icon cds-touch-target" aria-label="上一页示例">
-                      <ChevronLeft size={14} />
+                      <ChevronLeft aria-hidden="true" />
                     </button>
                     <span className="fw2-mono dw-muted">1/3</span>
                     <button type="button" className="fw2-mobile-demo-icon cds-touch-target" aria-label="下一页示例">
-                      <ChevronRight size={14} />
+                      <ChevronRight aria-hidden="true" />
                     </button>
                   </span>
                 </div>
                 <div className="fw2-mobile-anatomy-row">
                   <span className="dw-muted">工具图标（外观 34）</span>
                   <button type="button" className="fw2-mobile-demo-icon cds-touch-target" aria-label="刷新示例">
-                    <RefreshCw size={14} />
+                    <RefreshCw aria-hidden="true" />
                   </button>
                 </div>
               </div>

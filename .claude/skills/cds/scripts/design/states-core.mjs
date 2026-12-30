@@ -364,6 +364,7 @@ export const PRINT_FN = (scope) => {
 export const MOBILE_AESTHETIC_FN = (scope = 'body', opts = {}) => {
   const maxHeaderBudget = Number(opts.maxHeaderBudget ?? 112);
   const maxInlineButtonHeight = Number(opts.maxInlineButtonHeight ?? 38);
+  const maxBottomCtaHeight = Number(opts.maxBottomCtaHeight ?? 48);
   const fullWidthRatio = Number(opts.fullWidthRatio ?? 0.72);
   const topBandMaxY = Number(opts.topBandMaxY ?? 220);
   const maxBaselineBuckets = Number(opts.maxBaselineBuckets ?? 3);
@@ -381,6 +382,31 @@ export const MOBILE_AESTHETIC_FN = (scope = 'body', opts = {}) => {
     const r = el.getBoundingClientRect();
     return r.width > 1 && r.height > 1;
   };
+  const isVisuallyHidden = (el) => {
+    if (!el || el.nodeType !== 1) return false;
+    const cls = typeof el.getAttribute === 'function' ? (el.getAttribute('class') || '') : '';
+    if (/\bsr-only\b|\bvisually-hidden\b/.test(cls)) return true;
+    const s = getComputedStyle(el);
+    if (s.display === 'none' || s.visibility === 'hidden' || num(s.opacity) < 0.05) return true;
+    if (s.position === 'absolute' && (num(s.width) <= 1 || num(s.height) <= 1)) return true;
+    return false;
+  };
+  const visibleText = (el) => {
+    let acc = '';
+    const walk = (n) => {
+      for (const c of n.childNodes || []) {
+        if (c.nodeType === 3) {
+          acc += c.textContent || '';
+        } else if (c.nodeType === 1) {
+          const tag = c.tagName.toLowerCase();
+          if (tag === 'svg' || tag === 'title' || tag === 'desc' || c.hidden || c.getAttribute?.('aria-hidden') === 'true' || isVisuallyHidden(c)) continue;
+          walk(c);
+        }
+      }
+    };
+    walk(el);
+    return acc.trim();
+  };
   const label = (el) => {
     const id = el.getAttribute?.('data-testid') || el.getAttribute?.('aria-label') || '';
     const txt = (el.textContent || '').trim().replace(/\s+/g, ' ').slice(0, 20);
@@ -389,15 +415,38 @@ export const MOBILE_AESTHETIC_FN = (scope = 'body', opts = {}) => {
 
   const rootRect = root.getBoundingClientRect();
   const vpW = rootRect.width > 0 ? rootRect.width : (typeof innerWidth === 'number' ? innerWidth : 375);
+  const vpH = rootRect.height > 0 ? rootRect.height : (typeof innerHeight === 'number' ? innerHeight : 812);
   const rootTop = rootRect.top || 0;
   const issues = [];
 
-  // 1. 顶栏与工具条总高预算（<= 112）
-  const headerEls = [...root.querySelectorAll('header, [role="banner"], .cds-topbar, [data-mobile-header], [data-mobile-toolbar], [role="tablist"]')].filter((el) => {
+  // 1. 顶栏与工具条总高预算（<= 112），兼容语义地标与紧接在顶栏下方的未标记叠层标题/工具条 div
+  const explicitHeaders = [...root.querySelectorAll('header, [role="banner"], .cds-topbar, [data-mobile-header], [data-mobile-toolbar], [role="tablist"], [role="toolbar"]')].filter((el) => {
     if (!visible(el)) return false;
     const r = el.getBoundingClientRect();
-    return (r.top - rootTop) <= maxHeaderBudget + 60 && r.height > 0;
+    return (r.top - rootTop) <= maxHeaderBudget + 80 && r.height > 0;
   });
+  const headerEls = [...explicitHeaders];
+  if (explicitHeaders.length > 0) {
+    let stackBottom = Math.max(...explicitHeaders.map((el) => el.getBoundingClientRect().bottom));
+    let grew = true;
+    while (grew) {
+      grew = false;
+      for (const el of root.querySelectorAll('div, nav')) {
+        if (headerEls.includes(el) || !visible(el)) continue;
+        if (headerEls.some((h) => h.contains(el) || el.contains(h))) continue;
+        if (el.closest('section, article, form, table, ul, ol')) continue;
+        const r = el.getBoundingClientRect();
+        const isAdjacent = r.top >= stackBottom - 2 && r.top <= stackBottom + 8;
+        const isBarSized = r.width >= vpW * 0.8 && r.height >= 28 && r.height <= 88;
+        const hasBarHint = Boolean(el.querySelector('button, [role="button"], select, input')) || num(getComputedStyle(el).borderBottomWidth) > 0;
+        if (isAdjacent && isBarSized && hasBarHint) {
+          headerEls.push(el);
+          stackBottom = Math.max(stackBottom, r.bottom);
+          grew = true;
+        }
+      }
+    }
+  }
   let headerStackHeight = 0;
   if (headerEls.length > 0) {
     const minTop = Math.min(...headerEls.map((el) => el.getBoundingClientRect().top));
@@ -414,14 +463,20 @@ export const MOBILE_AESTHETIC_FN = (scope = 'body', opts = {}) => {
     }
   }
 
-  // 2. 行内/分页/工具栏按钮视觉高度（<= 38，豁免宽度占视口 >= 72% 的全宽底部主 CTA 与列表行选项）
+  // 2. 行内/分页/工具栏按钮视觉高度（<= 38）：仅豁免位于屏幕下半区（或显式标记 data-mobile-primary-cta）
+  //    且高度 <= 48、非页头/工具栏内的底部全宽主 CTA，严禁任意宽按钮或超高按钮绕过拦截。
   const bloatedButtons = [];
   for (const btn of root.querySelectorAll('button, [role="button"]')) {
     if (!visible(btn) || btn.hasAttribute('data-allow-tall-cta')) continue;
     if (btn.closest('[role="listbox"], [role="menu"], [data-mobile-sheet-list]')) continue;
     const r = btn.getBoundingClientRect();
-    const isFullWidthCta = r.width >= vpW * fullWidthRatio;
-    if (!isFullWidthCta && r.height > maxInlineButtonHeight) {
+    const inHeaderChrome = Boolean(btn.closest('header, [role="banner"], .cds-topbar, [data-mobile-header], [data-mobile-toolbar], [role="toolbar"]'));
+    const isBottomFullWidthCta =
+      !inHeaderChrome &&
+      r.width >= vpW * fullWidthRatio &&
+      r.height <= maxBottomCtaHeight &&
+      ((r.top - rootTop) >= vpH * 0.55 || btn.hasAttribute('data-mobile-primary-cta'));
+    if (!isBottomFullWidthCta && r.height > maxInlineButtonHeight) {
       bloatedButtons.push({ what: label(btn), height: Math.round(r.height), width: Math.round(r.width) });
     }
   }
@@ -435,22 +490,32 @@ export const MOBILE_AESTHETIC_FN = (scope = 'body', opts = {}) => {
     });
   }
 
-  // 3. 字阶单调性（禁止同容器正文/指标/按钮字号反超该容器标题）
+  // 3. 字阶单调性：按每个独立容器直属主标题（跳过嵌套子 section/article 与 h4/h5/h6 微标题）核对，
+  //    避免嵌套子标题误伤合规 14 号控件，同时严抓正文/指标反超直属区块标题。
   const typeInversions = [];
   const containers = [...root.querySelectorAll('section, article, [data-mobile-section]')].filter(visible);
   const scanContainers = containers.length > 0 ? containers : [root];
+  const nearestSection = (el, fallback) => {
+    for (let at = el.parentElement; at && at !== root; at = at.parentElement) {
+      if (containers.includes(at)) return at;
+    }
+    return fallback;
+  };
   for (const sec of scanContainers) {
-    const headings = [...sec.querySelectorAll('h1, h2, h3, h4, [data-section-title]')].filter(visible);
-    if (headings.length === 0) continue;
-    const headingMin = Math.min(...headings.map((h) => num(getComputedStyle(h).fontSize)));
-    if (headingMin <= 0) continue;
+    const ownedHeadings = [...sec.querySelectorAll('h1, h2, h3, [data-section-title]')].filter(
+      (h) => visible(h) && nearestSection(h, sec) === sec,
+    );
+    if (ownedHeadings.length === 0) continue;
+    const ownerHeadingSize = Math.max(...ownedHeadings.map((h) => num(getComputedStyle(h).fontSize)));
+    if (ownerHeadingSize <= 0) continue;
     for (const child of sec.querySelectorAll('p, span, div, button, li')) {
-      if (!visible(child) || headings.some((h) => h === child || h.contains(child) || child.contains(h))) continue;
+      if (!visible(child) || nearestSection(child, sec) !== sec) continue;
+      if (ownedHeadings.some((h) => h === child || h.contains(child) || child.contains(h))) continue;
       const directText = [...child.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim().length > 0);
       if (!directText) continue;
       const fs = num(getComputedStyle(child).fontSize);
-      if (fs > headingMin + 1.5) {
-        typeInversions.push({ what: label(child), bodySize: Math.round(fs * 10) / 10, headingSize: Math.round(headingMin * 10) / 10 });
+      if (fs > ownerHeadingSize + 1.5) {
+        typeInversions.push({ what: label(child), bodySize: Math.round(fs * 10) / 10, headingSize: Math.round(ownerHeadingSize * 10) / 10 });
       }
     }
   }
@@ -464,14 +529,14 @@ export const MOBILE_AESTHETIC_FN = (scope = 'body', opts = {}) => {
     });
   }
 
-  // 4. 首屏上部重复动作图标（如上下双刷新图标）
+  // 4. 首屏上部重复动作图标（如上下双刷新图标）：使用可见文本判定，不被 sr-only 或 SVG <title> 蒙蔽
   const topIconSigs = new Map();
   const duplicateIcons = [];
   for (const btn of root.querySelectorAll('button, [role="button"]')) {
     if (!visible(btn)) continue;
     const r = btn.getBoundingClientRect();
     if ((r.top - rootTop) > topBandMaxY) continue;
-    const txt = (btn.textContent || '').trim();
+    const txt = visibleText(btn);
     const svg = btn.querySelector('svg');
     if (txt.length > 0 || !svg) continue;
     const sig = btn.getAttribute('data-icon-name') || [...svg.querySelectorAll('path, circle, line, polyline, polygon')].map((p) => p.getAttribute('d') || p.getAttribute('points') || p.tagName).join('|');
