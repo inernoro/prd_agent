@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import type { HealingDiagnosis, HealingEvidence, HealingIssue, HealingPriority, HealingSource, HealingTask } from '../shared/healing.js';
+import type { HealingDiagnosis, HealingEvidence, HealingIssue, HealingPriority, HealingSource, HealingSubmission, HealingTask, ReviewProgress } from '../shared/healing.js';
 import { healingRank } from '../shared/healing.js';
 import { countActivity, issueSummary, type HealingRow, type HealingStore } from './healing-store.js';
 
@@ -69,7 +69,7 @@ function apply(row: HealingRow, event: HealingSignal) {
   if (row.state === 'watching' && (!event.noisy || burst >= 3)) enqueue(row, at);
   // Do not start a new investigation on every refresh of a broken page.
   // A recurrence after the 24 h cooldown admits one new cycle, keeping previous findings.
-  if (row.state === 'diagnosed' && at - (row.history.at(-1)?.endedAt ?? at) >= 86_400_000
+  if (row.state === 'diagnosed' && !row.history.at(-1)?.diagnosis?.proposal && at - (row.history.at(-1)?.endedAt ?? at) >= 86_400_000
     && (!event.noisy || burst >= 3)) enqueue(row, at);
   if (row.state === 'queued') {
     row.rankAt = healingRank(row.queuedAt!, row.priority);
@@ -147,7 +147,8 @@ export class HealingQueue {
         const previous = row.history.at(-1)!;
         previous.status = 'expired';
         previous.endedAt = row.nextAt;
-        if (row.attempts >= MAX_ATTEMPTS) {
+        // A dead publisher may already have created a PR. Its successor must reconcile, not publish again.
+        if (previous.submission || row.attempts >= MAX_ATTEMPTS) {
           finish(row, now, 'needs-human');
           row.revision++;
           await this.store.save(row);
@@ -176,7 +177,8 @@ export class HealingQueue {
     return undefined;
   }
 
-  private async update(lease: HealingLease, action: 'heartbeat' | 'complete' | 'fail', result?: HealingDiagnosis) {
+  private async update(lease: HealingLease, action: 'heartbeat' | 'complete' | 'fail' | 'block', result?: HealingDiagnosis,
+    progress?: ReviewProgress, submission?: HealingSubmission) {
     for (let n = 0; n < MAX_CONFLICTS; n++) {
       const row = await this.store.read(lease.task.id);
       const now = this.now();
@@ -184,6 +186,11 @@ export class HealingQueue {
       if (!row || !this.allowed(row) || row.state !== 'diagnosing' || !attempt || attempt.id !== lease.task.attemptId
         || !row.nextAt || row.nextAt <= now || row.leaseHash !== hash(lease.token)) return false;
       if (action === 'heartbeat') {
+        if (submission) {
+          if (attempt.submission || attempt.progress !== 'verified') return false;
+          attempt.submission = submission;
+        }
+        if (progress) attempt.progress = progress;
         attempt.heartbeatAt = now;
         row.nextAt = now + LEASE_MS;
       } else {
@@ -195,7 +202,7 @@ export class HealingQueue {
           finish(row, now, 'diagnosed');
         } else {
           attempt.status = 'failed';
-          if (row.attempts >= MAX_ATTEMPTS) finish(row, now, 'needs-human');
+          if (action === 'block' || attempt.submission || row.attempts >= MAX_ATTEMPTS) finish(row, now, 'needs-human');
           else {
             row.state = 'queued';
             row.nextAt = now + 30_000 * 2 ** (row.attempts - 1);
@@ -211,7 +218,11 @@ export class HealingQueue {
     return false;
   }
 
-  heartbeat(lease: HealingLease) { return this.update(lease, 'heartbeat'); }
+  heartbeat(lease: HealingLease, progress?: ReviewProgress) { return this.update(lease, 'heartbeat', undefined, progress); }
+  prepare(lease: HealingLease, target: HealingSubmission) {
+    return this.update(lease, 'heartbeat', undefined, 'submitting', target);
+  }
+  block(lease: HealingLease) { return this.update(lease, 'block'); }
   fail(lease: HealingLease) { return this.update(lease, 'fail'); }
   complete(lease: HealingLease, result: HealingDiagnosis) { return this.update(lease, 'complete', result); }
 }

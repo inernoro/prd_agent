@@ -67,6 +67,7 @@ export async function verifyEngineeringPlanningApproval(browser, base) {
     page.setDefaultTimeout(10000);
     await page.goto(`${origin}/project-list`);
     await page.getByRole('link', { name: '工程规划', exact: true }).click();
+    await page.getByRole('combobox', { name: '选择项目', exact: true }).selectOption(projectId);
     await page.getByRole('region', { name: '决策回顾', exact: true }).waitFor();
     assert.equal(await page.getByText(draft.title).count(), 0, '决策记录不能混入待处理计划');
     await page.getByRole('button', { name: '落地计划', exact: true }).click();

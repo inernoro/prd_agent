@@ -15,6 +15,7 @@ import { createHealingPreview } from './services/healing-preview.js';
 import { LocalHealingStore, MongoHealingStore } from './services/healing-store.js';
 import { healingSources } from './services/healing-sources.js';
 import { healingDayReader, relatedDeployments, type HealingLogStatus } from './services/healing-day.js';
+import { configuredInvestigations } from './services/healing-investigations.js';
 import { platformTasks } from './services/platform-tasks.js';
 import { canInspectHealing, createHealingRouter } from './routes/healing.js';
 import { createPerceptionRouter, perceptionGuard } from './routes/perception.js';
@@ -2734,7 +2735,7 @@ export function createServer(deps: ServerDeps): express.Express {
     ? new HealingService(planningMongoUri
       ? new MongoHealingStore(planningMongoUri, process.env.CDS_MONGO_DB || 'cds_state_db')
       : new LocalHealingStore(path.join(workspaceStateDirectory, 'healing', 'issues.json')),
-    { paused: process.env.CDS_HEALING_AGENT === '0',
+    { paused: process.env.CDS_HEALING_AGENT === '0', investigations: configuredInvestigations,
       related: (task, at, day) => relatedDeployments(deps.stateService, task, at, day) }) : undefined);
   const observations = healing && healingSources(healing, deps.stateService);
   if (healing && observations) {
