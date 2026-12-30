@@ -1317,9 +1317,7 @@ public class ModelResolver : IModelResolver
         IReadOnlyCollection<ModelGroup>? allowedGroups = null,
         bool readOnlyMetadata = false)
     {
-        if (_gatewayDb is null
-            || string.IsNullOrWhiteSpace(expectedModel)
-            || _requestContext?.Current?.ForbidVersionFallback == true)
+        if (_gatewayDb is null || string.IsNullOrWhiteSpace(expectedModel))
             return null;
 
         var key = expectedModel.Trim();
