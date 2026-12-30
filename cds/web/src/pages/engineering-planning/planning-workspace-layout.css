@@ -13,6 +13,10 @@
   display: grid; grid-template-columns: auto minmax(110px, 160px) auto minmax(0, 1fr);
   align-items: center; column-gap: 10px; height: 42px; min-height: 42px; padding: 0; border-bottom: 0;
 }
+/* 项目选择器移入顶栏后，分区紧接标题，不能继续挤在原选择器的窄列里。 */
+.ep-workspace .ep-workhead.ep-workhead--v1:has(> h1 + .ep-level-tabs) {
+  grid-template-columns: auto auto minmax(0, 1fr);
+}
 .ep-workhead--v1 > * { min-width: 0; }
 .ep-workspace .ep-workhead--v1 .ep-level-tabs {
   align-self: center; display: flex; align-items: stretch; gap: 2px; padding: 3px;

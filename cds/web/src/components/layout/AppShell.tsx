@@ -679,6 +679,13 @@ function subscribeRailWidth(listener: () => void) {
 }
 const mobileWidth = () => window.matchMedia(railPhoneQuery).matches;
 
+/** 缓存只用于占位。确认身份前不挂载上一账号的链接、预加载或操作。 */
+function railPlaceholders(count: number) {
+  return Array.from({ length: count }, (_, i) => (
+    <span key={i} className="cds-rail-item invisible" aria-hidden="true" data-rail-placeholder="" />
+  ));
+}
+
 function RailNav({
   active,
   authPending = false,
@@ -698,9 +705,9 @@ function RailNav({
   const globalProjectScope = useGlobalProjectScope();
   const projectId = railProjectId(pathname, globalProjectScope);
   const railContour = authLoading && !status ? readRailContour() : null;
-  const showMemberNav = canManageSettings || Boolean(status?.user?.id) || Boolean(railContour?.memberNav);
-  const showAdminNav = canManageSettings || Boolean(railContour?.adminNav);
-  const showImprovementNav = Boolean(status?.user?.id || status?.improvementAccess || railContour?.improvementNav);
+  const showMemberNav = canManageSettings || Boolean(status?.user?.id);
+  const showAdminNav = canManageSettings;
+  const showImprovementNav = Boolean(status?.user?.id || status?.improvementAccess);
   const mobile = useSyncExternalStore(subscribeRailWidth, mobileWidth, () => false);
   const showUtilities = mobile === Boolean(onNavigate);
   return (
@@ -781,8 +788,8 @@ function RailNav({
           <span className="cds-rail-full">监控中心</span>
           <span className="cds-rail-short">监控</span>
         </Link>
-        </> : null}
-        {showAdminNav && <Link
+        </> : railContour?.memberNav && railPlaceholders(4)}
+        {showAdminNav ? <Link
           to="/perception"
           className="cds-rail-item"
           data-active={active === 'perception' ? 'true' : 'false'}
@@ -796,13 +803,13 @@ function RailNav({
           <Radar />
           <span className="cds-rail-full">感知</span>
           <span className="cds-rail-short">感知</span>
-        </Link>}
-        {showImprovementNav && <Link to={projectDestination('perf', projectId)} className="cds-rail-item" onClick={onNavigate}
+        </Link> : railContour?.adminNav && railPlaceholders(1)}
+        {showImprovementNav ? <Link to={projectDestination('perf', projectId)} className="cds-rail-item" onClick={onNavigate}
           data-active={active === 'improvements' ? 'true' : 'false'} aria-label="持续优化" title="持续优化（哪些接口慢、怎么改、改了有没有变快）">
           <ChartNoAxesCombined />
           <span className="cds-rail-full">持续优化</span>
           <span className="cds-rail-short">优化</span>
-        </Link>}
+        </Link> : railContour?.improvementNav && railPlaceholders(1)}
         <Link
           to={projectDestination('code-reviews', projectId)}
           className="cds-rail-item"
@@ -893,7 +900,7 @@ function RailNav({
             <span className="cds-rail-short">痕迹</span>
           </Link>
           </>
-        ) : null}
+        ) : railContour?.adminNav && railPlaceholders(3)}
       </div>
       <div className="cds-rail-footer">
         {showUtilities && <>
