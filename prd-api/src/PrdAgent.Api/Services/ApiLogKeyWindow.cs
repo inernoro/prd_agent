@@ -36,7 +36,12 @@ internal static partial class ApiLogQueries
                 Hint = new BsonDocument("$natural", 1), AllowDiskUse = false,
                 MaxTime = HistoryStageLimit(Stopwatch.GetElapsedTime(started), RequestLimit)
             }).Match(filter)
-            .AppendStage<BsonDocument>(group).FirstOrDefaultAsync(ct);
+            .AppendStage<BsonDocument>(group)
+            // $maxN 只负责选择集合，翻页显式沿用预览的时间、原始 BSON ID 双降序。
+            .AppendStage<BsonDocument>(new BsonDocument("$project", new BsonDocument
+            {
+                { "total", 1 }, { "oldest", 1 }, { "ids", OrderedPositions() }
+            })).FirstOrDefaultAsync(ct);
         if (ranked == null || VerifyCandidates(ranked, take)) return ranked;
 
         // 例如旧边界内发生删除。候选不足时不拼接两次查询的键或总数。

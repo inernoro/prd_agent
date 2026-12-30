@@ -453,6 +453,11 @@ public class ApiLogQueriesTests
                 Assert.Equal(new BsonArray { "$StartedAt", "$_id" }, input[1]);
                 Assert.True(input[2].IsBsonNull);
                 Assert.Equal(1, stages[1]["$group"]["total"]["$sum"].AsInt32);
+                var ordering = stages[2]["$project"]["ids"]["$sortArray"];
+                Assert.Equal("$ids", ordering["input"].AsString);
+                Assert.Equal(-1, ordering["sortBy"].AsInt32);
+                Assert.Equal(1, stages[2]["$project"]["total"].AsInt32);
+                Assert.Equal(1, stages[2]["$project"]["oldest"].AsInt32);
                 return pending.Task;
             });
         logs.Setup(x => x.FindAsync(It.IsAny<FilterDefinition<ApiRequestLog>>(),
