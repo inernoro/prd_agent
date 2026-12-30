@@ -1,0 +1,66 @@
+name: Server timeout replay
+on:
+  push:
+    branches: ['codex/server-test-timeout-recovery']
+    paths: ['.github/workflows/server-timeout-replay.yml']
+permissions:
+  contents: read
+jobs:
+  replay:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 9
+    strategy:
+      fail-fast: false
+      matrix:
+        processors: [2, 4]
+    defaults:
+      run:
+        working-directory: prd-api
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - uses: actions/cache/restore@v4
+        with:
+          path: ~/.nuget/packages
+          key: ${{ runner.os }}-nuget-${{ hashFiles('**/**.csproj') }}
+          restore-keys: ${{ runner.os }}-nuget-
+      - name: Build unchanged solution
+        run: |
+          dotnet restore PrdAgent.sln
+          dotnet build PrdAgent.sln -c Release --no-restore
+          for suite in PrdAgent.Tests PrdAgent.Api.Tests; do
+            out="tests/$suite/bin/Release/net8.0"
+            if test -f "$out/xunit.runner.json"; then echo "$suite uses runner file"; else echo "$suite missing runner file"; fi
+          done
+      - name: Replay regular tests with progress diagnostics only
+        env:
+          DOTNET_PROCESSOR_COUNT: ${{ matrix.processors }}
+        run: |
+          set -euo pipefail
+          for i in 1 2 3 4; do
+            echo "Replay $i on $DOTNET_PROCESSOR_COUNT logical CPUs"
+            out="$RUNNER_TEMP/round-$i"
+            mkdir -p "$out"
+            failed=0
+            dotnet test PrdAgent.sln -c Release --no-build --verbosity detailed \
+              --filter "Category!=Integration&Category!=Manual" \
+              --logger "console;verbosity=detailed" --logger "trx;LogFilePrefix=regular" \
+              --results-directory "$out" --blame-hang-timeout 50s --blame-hang-dump-type none \
+              -- RunConfiguration.TreatNoTestsAsError=true xUnit.DiagnosticMessages=true xUnit.LongRunningTestSeconds=12 >"$out/run.log" 2>&1 || failed=$?
+            grep -Ei 'starting:.*parallel|long running test|long-running|hang timeout|test run (successful|failed|aborted)|total tests:|total time:|\\[FAIL\\]|error [A-Z]+[0-9]+' "$out/run.log" | head -35 || :
+            if [ "$failed" -ne 0 ]; then
+              python3 - "$out" <<'PY'
+          import sys, pathlib, xml.etree.ElementTree as ET
+          for seq in pathlib.Path(sys.argv[1]).rglob('*Sequence*.xml'):
+              for test in ET.parse(seq).getroot():
+                  if test.get('Completed','').lower() == 'false':
+                      print('Unfinished:', test.get('Name','').split('(')[0][:180])
+          PY
+              grep -i -A9 'test running when\|test.*active when\|long running test\|test host process crashed' "$out/run.log" | cut -c 1-175 | head -35 || :
+              exit "$failed"
+            fi
+          done
