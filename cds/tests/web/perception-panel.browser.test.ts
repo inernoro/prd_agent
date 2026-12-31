@@ -199,6 +199,74 @@ it('任务与链路分开判定，轮询不串单，核验未知、缺路由与�
   });
 }, 30_000);
 
+// The parent refreshes at 30 s. The open dialog also reads a much smaller view.
+async function serveMonitor(page: Page) {
+  const calls: string[] = [];
+  await page.route('**/*', async route => {
+    const request = route.request();
+    if (request.isNavigationRequest()) return route.fulfill({ contentType: 'text/html', body: '<div id="root"></div>' });
+    const url = new URL(request.url());
+    calls.push(request.method() + ' ' + url.pathname + url.search);
+    if (url.pathname !== '/api/uptime/perception' || request.method() !== 'GET') return route.abort();
+    const json = await page.evaluate(() => (window as unknown as { reading: object }).reading);
+    await route.fulfill({ json });
+  });
+  await page.goto('http://localhost/status');
+  return calls;
+}
+
+it('只读详情跟上其他进程的接手和核查，关闭后停止请求，不授予处置权限', async () => {
+  const bundle = await build({
+    stdin: { resolveDir: path.resolve('web'), loader: 'tsx', contents: `
+      import { createRoot } from 'react-dom/client';
+      import { PerceptionPanel } from './src/pages/status/PerceptionPanel';
+      const target = { id: 'preview', projectId: 'cds-self-monitor', environment: 'production', overviewIncluded: true };
+      const item = { ...target, id: 'a1b2c3d4e5f6', state: 'check', title: '预览进度曾断连',
+        observedAt: 1, openedAt: 1, targetIds: [target.id], facts: [], taken: false };
+      const summary = { perception: { generatedAt: 10, expiresAt: 180010, cases: [item] } };
+      window.reading = structuredClone(summary);
+      createRoot(document.getElementById('root')).render(
+        <PerceptionPanel summary={summary} targets={[target]} now={10} onOpen={() => {}} />);
+    ` },
+    alias: { '@': path.resolve('web/src') }, define: { 'process.env.NODE_ENV': '"production"' },
+    loader: { '.css': 'empty' }, format: 'iife', jsx: 'automatic', bundle: true, write: false,
+  });
+  const browser = await chromium.launch(process.env.CDS_CHROMIUM_PATH
+    ? { executablePath: process.env.CDS_CHROMIUM_PATH } : { channel: 'chrome' });
+  try {
+    const page = await browser.newPage({ reducedMotion: 'reduce' });
+    page.setDefaultTimeout(5500);
+    const calls = await serveMonitor(page);
+    await page.addScriptTag({ content: bundle.outputFiles[0].text });
+    const open = page.getByRole('button', { name: '查看感知系统研判' });
+    await open.waitFor();
+    expect(calls).toEqual([]);
+    await open.click();
+    const action = page.locator('.pc-next');
+    await action.filter({ hasText: '待接手' }).waitFor();
+    expect(await action.getByRole('button').count()).toBe(0);
+    const change = (patch: object) => page.evaluate(p => {
+      const { reading } = window as unknown as { reading: { perception: { cases: object[]; canRespond?: boolean } } };
+      Object.assign(reading.perception.cases[0], p);
+      // A newer detail response alone must not enable an action in a read-only overview.
+      if ('review' in p) reading.perception.canRespond = true;
+    }, patch);
+    await change({ taken: true, work: 'verify' });
+    await action.filter({ hasText: '已接手' }).waitFor();
+    await change({ review: 'incomplete' });
+    await action.filter({ hasText: '已核查，待补证据' }).waitFor();
+    expect(await action.getByRole('button').count()).toBe(0);
+    await page.keyboard.press('Escape');
+    await page.getByRole('dialog').waitFor({ state: 'detached' });
+    const atClose = calls.length;
+    expect(atClose).toBeGreaterThanOrEqual(2);
+    await page.waitForTimeout(1600);
+    expect(calls).toEqual(Array(atClose).fill('GET /api/uptime/perception'));
+  } finally {
+    await browser.close();
+  }
+}, 25_000);
+
 it('轮询保留正在看的事件，事件消失或摘要过期后不换单、不自动重开', async () => {
   const bundle = await build({
     stdin: {
@@ -212,6 +280,7 @@ it('轮询保留正在看的事件，事件消失或摘要过期后不换单、�
           const cases = ids.map(id => ({ ...scope, id, title: '事件' + id, state: 'warn',
             targetIds: [id], facts: [], observedAt: 1, openedAt: 1 }));
           const summary = { perception: { generatedAt: 1, expiresAt: 100, cases } };
+          window.reading = summary;
           root.render(<PerceptionPanel summary={summary} targets={targets} now={now}
             onOpen={id => { document.title = id; }} />);
         };
@@ -223,6 +292,7 @@ it('轮询保留正在看的事件，事件消失或摘要过期后不换单、�
             firstEvidence: '核验未推进', firstFailureAt: confirmed ? 61000 : undefined } };
           const summary = { perception: { generatedAt: 62000, expiresAt: 180000, cases: [item],
             buildFollowup: { observed: 5, failed: 1, running: 1, pending: 3, cancelled: 0, wait: 1, artifact: 0 } } };
+          window.reading = summary;
           root.render(<PerceptionPanel summary={summary} targets={[target]} now={62000} onOpen={() => {}} />);
         };
         window.refresh(['A','B']);
@@ -236,7 +306,7 @@ it('轮询保留正在看的事件，事件消失或摘要过期后不换单、�
   try {
     const page = await browser.newPage();
     page.setDefaultTimeout(5000);
-    await page.setContent('<div id="root"></div>');
+    await serveMonitor(page);
     await page.addScriptTag({ content: bundle.outputFiles[0].text });
     const open = page.getByRole('button', { name: '查看感知系统研判' });
     const modal = page.getByRole('dialog');
@@ -297,6 +367,7 @@ it('多次交接按可用宽度排列，合计与未匹配数保持单行可读'
           targetIds: ['A'], facts: [], unmatched: 3,
           bursts: Array.from({ length: 13 }, (_, i) => ({ at: (i + 1) * 60000, count: 200 })) };
         const summary = { perception: { generatedAt: 1, expiresAt: 100, cases: [incident] } };
+        window.reading = summary;
         createRoot(document.getElementById('root')).render(
           <PerceptionPanel summary={summary} targets={targets} now={1} onOpen={() => {}} />);
       `,
@@ -309,7 +380,7 @@ it('多次交接按可用宽度排列，合计与未匹配数保持单行可读'
   try {
     const page = await browser.newPage({ reducedMotion: 'reduce' });
     page.setDefaultTimeout(5000);
-    await page.setContent('<div id="root"></div>');
+    await serveMonitor(page);
     await page.addStyleTag({ content: '*{box-sizing:border-box;margin:0;padding:0}' +
       await readFile(path.resolve('web/src/pages/status/perception-panel.css'), 'utf8') });
     await page.addScriptTag({ content: bundle.outputFiles[0].text });

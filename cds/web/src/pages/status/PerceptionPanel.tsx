@@ -201,7 +201,8 @@ export function PerceptionPanel({ summary, targets, now, onOpen }: Props) {
     if (!linked || summary.perception?.literary?.lanes.some(x => x.last?.id === linked)) return;
     return summary.perception?.cases.find(c => c.id === linked)?.id;
   });
-  const { view, reload, issue: connection } = usePerception(Boolean(id && summary.perception?.canRespond), summary.perception);
+  // A read-only operator also needs to see a handoff without waiting for the 30 s overview refresh.
+  const { view, reload, issue: connection } = usePerception(Boolean(id && summary.perception), summary.perception);
   const issue = connection ?? summary.perceptionIssue ?? (view && now >= view.expiresAt ? '感知结果已过期，请检查感知进程。' : '');
   const cases = visiblePerceptionCases({ summary: { ...summary, perception: view }, targets, now });
   const selected = cases.find(c => c.id === id);
@@ -253,7 +254,7 @@ export function PerceptionPanel({ summary, targets, now, onOpen }: Props) {
             <h3>{selected.taken ? <UserRoundCheck size={17} /> : <Radio size={16} />}
               {selected.review ? reviews[selected.review] : selected.trail?.reviewedAt ? '风险有变化，需重新核查' : selected.taken ? '已接手' : '待接手'}{!selected.review && selected.work ? ' · ' + work[selected.work] : ''}</h3>
             <p>{selected.action}</p>
-            <PerceptionDuty item={selected} enabled={view.canRespond} reload={reload} />
+            <PerceptionDuty item={selected} enabled={summary.perception?.canRespond && view.canRespond} reload={reload} />
           </div>
           <footer>
             <span className="pc-id" title={'首次发现于 ' + clock(selected.openedAt)}>
