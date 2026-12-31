@@ -1,7 +1,7 @@
 name: Isolated MAP account recovery
 on:
   push:
-    branches: [codex/map-account-audit]
+    branches: [codex/map-account-audit, codex/map-account-delivery]
   workflow_dispatch:
 permissions:
   contents: read
@@ -9,8 +9,55 @@ concurrency:
   group: map-account-recovery-${{ github.ref }}
   cancel-in-progress: true
 jobs:
+  delivery-contracts:
+    if: github.repository == 'inernoro/prd_agent' && github.ref == 'refs/heads/codex/map-account-delivery'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 14
+    services:
+      mongo:
+        image: mirror.gcr.io/library/mongo:8.0@sha256:409c6c0c62512e19f2b24460e17d5114ed147d555ef4b782d72c902cb816c81c
+        ports:
+          - 27017:27017
+        options: >-
+          --health-cmd "mongosh --quiet --eval 'db.runCommand({ ping: 1 }).ok'"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify journal ancestry, paired receipts and deduplication
+        run: python3 -m unittest discover -s scripts/tests -p test_map_account_ledger.py -v
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Build and run only the named synthetic MongoDB and route cases
+        working-directory: prd-api
+        env:
+          MONGODB_TEST_CONNECTION: mongodb://127.0.0.1:27017
+        run: |
+          set -eu
+          dotnet --version
+          dotnet restore PrdAgent.sln
+          dotnet build PrdAgent.sln -c Release --no-restore
+          dotnet test tests/PrdAgent.Api.Tests/PrdAgent.Api.Tests.csproj -c Release --no-build --no-restore \
+            --filter 'FullyQualifiedName=PrdAgent.Api.Tests.Services.AccountAuditTests.PendingWorkHonorsLeaseScopeAndIsolatesUnconfirmedTargets|FullyQualifiedName=PrdAgent.Api.Tests.Services.AccountAuditTests.RemovalRestoreAndRedeliveryKeepTheSameIdentityAndLaterBusinessData|FullyQualifiedName=PrdAgent.Api.Tests.Services.AccountRouteTests.UsersRoutesPreserveVerifiedOriginAndRefuseUnconfirmedActions' \
+            --logger 'console;verbosity=normal' --logger 'trx;LogFileName=delivery.trx' --results-directory "$RUNNER_TEMP/receipts"
+          grep -q '<Counters total="3" executed="3" passed="3"' "$RUNNER_TEMP/receipts/delivery.trx"
+      - uses: pnpm/action-setup@v4
+        with:
+          version: '9'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Type check and exercise the account audit dialog
+        working-directory: prd-admin
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm tsc --noEmit
+          pnpm exec eslint src/pages/AccountSafetyDialog.tsx src/pages/UsersPage.audit.test.tsx
+          pnpm test src/pages/UsersPage.audit.test.tsx
   preview:
-    if: github.repository == 'inernoro/prd_agent' && github.ref == 'refs/heads/codex/map-account-audit'
+    if: github.repository == 'inernoro/prd_agent' && (github.ref == 'refs/heads/codex/map-account-audit' || github.ref == 'refs/heads/codex/map-account-delivery')
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     outputs:
@@ -57,13 +104,16 @@ jobs:
       - name: Build disposable branch services
         run: |
           set -eu
-          for role in records journey site; do
+          roles=(records journey)
+          if [ "$GITHUB_REF" = refs/heads/codex/map-account-audit ]; then roles+=(site); fi
+          for role in "${roles[@]}"; do
             docker build --file e2e/account-audit/Dockerfile --target "$role" --build-arg REVISION="$GITHUB_SHA" \
               --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" --tag "map-drill:$role" .
           done
       - name: Drive users UI, replace MAP and recover into a new MongoDB
         env:
           DRILL_RUNNER: ${{ runner.environment }}
+          DRILL_RELAY: ${{ github.ref == 'refs/heads/codex/map-account-delivery' && '1' || '0' }}
         run: python3 e2e/account-audit/containers.py
       - name: Bind the selected synthetic records to this run
         id: transfer
@@ -80,6 +130,7 @@ jobs:
           retention-days: 7
           if-no-files-found: warn
       - name: Publish SHA-only images for isolated branch services
+        if: github.ref == 'refs/heads/codex/map-account-audit'
         run: |
           set -eu
           for role in records journey site; do
@@ -88,6 +139,7 @@ jobs:
             docker push "$ref"
           done
   replica:
+    if: github.ref == 'refs/heads/codex/map-account-audit'
     needs: preview
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -119,7 +171,7 @@ jobs:
           test "$(docker inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$image")" = "$GITHUB_SHA"
           docker run --network none --rm -i --entrypoint python "$image" /drill/replica.py "$DIGEST" < evidence/restore/scope.json
   host-loss:
-    if: github.event_name == 'push' && contains(github.event.head_commit.message, '[drill-host]')
+    if: github.ref == 'refs/heads/codex/map-account-audit' && github.event_name == 'push' && contains(github.event.head_commit.message, '[drill-host]')
     needs: preview
     runs-on: ubuntu-24.04
     timeout-minutes: 45

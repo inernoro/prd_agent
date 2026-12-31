@@ -45,10 +45,17 @@ it('从用户管理选人、核对名单、输入确认、查看回执并展开�
   const review = { operationId: 'operation', confirmation: '移除 1 个账号' };
   mocks.prepareAccounts.mockResolvedValue({ success: true, data: { ...review, items: [{ ...target, state: 'Active.QA' }] } });
   mocks.bulkDeleteUsers.mockResolvedValue({ success: true, data: { operationId: 'operation', items: [{ userId: 'b', result: 'removed' }] } });
-  mocks.queryAccounts.mockResolvedValue({ success: true, data: { head: 4, gaps: [], events: [
-    { eventId: 'event', operationId: 'operation', action: 'account.remove', stage: 'completion', result: 'removed',
-      targetId: 'b', identity: { actorId: 'actor-a', effectiveId: 'actor-a', source: 'map', sessionRef: 'ref' }, at: '2026-01-01' },
-  ] } });
+  const base = { operationId: 'operation', action: 'account.remove', targetId: 'b', at: '2026-01-01',
+    identity: { actorId: 'actor-a', effectiveId: 'actor-a', source: 'map', sessionRef: 'ref' } };
+  const events = [
+    { ...base, eventId: 'work', stage: 'work', result: 'persisted' },
+    { ...base, eventId: 'event', parentId: 'work', stage: 'completion', result: 'removed' },
+  ];
+  mocks.queryAccounts.mockResolvedValueOnce({ success: true, data: { head: 4, gaps: ['delivery:work'], events } })
+    .mockResolvedValue({ success: true, data: { head: 6, gaps: [], events: [...events,
+      { ...base, eventId: 'retry', parentId: 'work', stage: 'retry', result: 'resuming' },
+      { ...base, eventId: 'delivery', parentId: 'event', stage: 'delivery', result: 'redelivered' },
+    ] } });
   await act(async () => root.render(<MemoryRouter><UsersPage /></MemoryRouter>));
   await act(async () => host.querySelector<HTMLInputElement>('[aria-label="选择 合成乙"]')!.click());
   await act(async () => button('核对并移除 (1)').click());
@@ -67,6 +74,11 @@ it('从用户管理选人、核对名单、输入确认、查看回执并展开�
   await act(async () => button('查看整次操作').click());
   expect(mocks.queryAccounts).toHaveBeenCalledWith('operationId', 'operation', undefined);
   expect(document.body.textContent).toContain('发起人 actor-a');
+  expect(document.body.textContent).toContain('送达待确认');
+  expect(document.body.textContent).not.toContain('双份回执已确认');
+  await act(async () => button('查询').click());
+  expect(document.body.textContent).toContain('后台接手 1 次 · 双份回执已确认');
+  expect(document.body.textContent).toContain('其他下游结果未知');
   const recovery = { operationId: 'recovery', confirmation: '恢复账号' };
   mocks.prepareAccounts.mockResolvedValue({ success: true, data: { ...recovery, items: [{ ...target, state: 'removed' }] } });
   mocks.restoreAccounts.mockResolvedValue({ success: true, data: { operationId: 'recovery', items: [{ userId: 'b', result: 'restored' }] } });

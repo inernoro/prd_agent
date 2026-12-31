@@ -147,10 +147,13 @@ public sealed class AccountChanges(MongoDbContext db, IAccountLedger ledger, ICa
                 var result = removing ? "removed" : "restored";
                 // Mongo dates round to milliseconds. Use the persisted representation for
                 // both immediate and delayed delivery so identical event IDs are replayable.
-                var committed = intent.Child("completion", result, id, prior, removing ? "removed" : $"{status}.{user.Role}")
+                var work = intent.Child("work", "persisted", id, prior, removing ? "removed" : $"{status}.{user.Role}")
                     with { At = DateTimeOffset.FromUnixTimeMilliseconds(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()).UtcDateTime };
+                var committed = work.Child("completion", result, id, prior, work.After) with { At = work.At };
+                var dispatch = new AccountDispatch(AccountAuditEvent.NewId(), DateTime.UtcNow.AddMinutes(1), work);
                 var update = Builders<User>.Update.Set(u => u.Status, status).Set(u => u.Removal, removal)
                     .Set(u => u.AccountRevision, request.OperationId).Set(u => u.SessionValidFrom, DateTime.UtcNow)
+                    .Set(u => u.PendingAuditDispatch, dispatch)
                     .Set(u => u.PendingAccountAudit, committed).Set(u => u.PendingAuditScope, DeploymentScope.CurrentDurable);
                 var written = await db.Users.WithWriteConcern(WriteConcern.WMajority).UpdateOneAsync(
                     u => u.UserId == id && u.AccountRevision == user.AccountRevision &&
@@ -168,7 +171,7 @@ public sealed class AccountChanges(MongoDbContext db, IAccountLedger ledger, ICa
                 }
                 try
                 {
-                    await DeliverAsync(committed, CancellationToken.None);
+                    await DeliverAsync(committed, dispatch, CancellationToken.None);
                     receipts.Add(new(id, result));
                 }
                 catch (Exception ex)
@@ -186,27 +189,109 @@ public sealed class AccountChanges(MongoDbContext db, IAccountLedger ledger, ICa
                 stop = true;
             }
         }
+        var skipped = receipts.Where(i => i.Result == "notAttempted").Select(i => i.UserId).ToArray();
+        if (skipped.Length > 0)
+        {
+            try
+            {
+                await ledger.AppendAsync(scope.Child("skipped", "notAttempted") with { Targets = skipped },
+                    CancellationToken.None);
+            }
+            catch (LedgerUnavailableException)
+            {
+                logger.LogCritical("Unconfirmed batch tail {OperationId} {Count}", request.OperationId, skipped.Length);
+            }
+        }
         return new(request.OperationId, plan.Snapshots.Count, receipts.Count(i => i.Result == "removed"), receipts.ToArray());
     }
 
-    private async Task DeliverAsync(AccountAuditEvent entry, CancellationToken ct, bool redelivery = false)
+    private Task<UpdateResult> TransitionAsync(AccountAuditEvent entry, AccountDispatch? from,
+        AccountDispatch? to, CancellationToken ct)
     {
-        await ledger.AppendAsync(entry, ct);
-        if (redelivery)
-            await ledger.AppendAsync(entry.Child("delivery", "redelivered"), ct);
-        await db.Users.UpdateOneAsync(u => u.UserId == entry.TargetId && u.PendingAccountAudit != null &&
-            u.PendingAccountAudit.EventId == entry.EventId && u.PendingAuditScope == DeploymentScope.CurrentDurable,
-            Builders<User>.Update.Unset(u => u.PendingAccountAudit).Unset(u => u.PendingAuditScope), cancellationToken: ct);
+        var f = Builders<User>.Filter;
+        var u = Builders<User>.Update;
+        // A timed-out owner cannot acknowledge, release or clear another owner's work.
+        var filter = f.Eq(x => x.UserId, entry.TargetId) & f.Eq(x => x.AccountRevision, entry.OperationId)
+            & f.Eq(x => x.PendingAuditScope, DeploymentScope.CurrentDurable)
+            & f.Eq(x => x.PendingAccountAudit!.EventId, entry.EventId) & f.Eq(x => x.PendingAuditDispatch, from);
+        var update = to == null
+            ? u.Unset(x => x.PendingAccountAudit).Unset(x => x.PendingAuditScope).Unset(x => x.PendingAuditDispatch)
+            : u.Set(x => x.PendingAuditDispatch, to);
+        return db.Users.WithWriteConcern(WriteConcern.WMajority).UpdateOneAsync(filter, update, cancellationToken: ct);
+    }
+
+    private static AccountAuditEvent Marker(AccountAuditEvent parent, string stage, string result) =>
+        parent.Child(stage, result) with
+        {
+            At = DateTimeOffset.FromUnixTimeMilliseconds(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()).UtcDateTime
+        };
+
+    private async Task DeliverAsync(AccountAuditEvent entry, AccountDispatch state, CancellationToken ct, bool worker = false)
+    {
+        try
+        {
+            if (state.Receipt == null)
+            {
+                if (state.Work != null) await ledger.AppendAsync(state.Work, ct);
+                if (state.Retry != null)
+                {
+                    await ledger.AppendAsync(state.Retry, ct);
+                    var attempted = state with { Retry = null };
+                    if ((await TransitionAsync(entry, state, attempted, ct)).MatchedCount != 1)
+                        throw new LedgerUnavailableException();
+                    state = attempted;
+                }
+                await ledger.AppendAsync(entry, ct);
+                // AppendAsync accepts only the exact event ID plus a witnessed positive sequence.
+                // Persist the receipt ID BEFORE sending it, including when the response itself is lost.
+                var confirmed = state with { Receipt = Marker(entry, "delivery", worker ? "redelivered" : "witnessed") };
+                if ((await TransitionAsync(entry, state, confirmed, ct)).MatchedCount != 1)
+                    throw new LedgerUnavailableException();
+                state = confirmed;
+            }
+            await ledger.AppendAsync(state.Receipt!, ct);
+            if ((await TransitionAsync(entry, state, null, ct)).MatchedCount != 1)
+                throw new LedgerUnavailableException();
+        }
+        catch
+        {
+            await TransitionAsync(entry, state, state with { LeaseUntil = DateTime.UtcNow }, CancellationToken.None);
+            throw;
+        }
     }
 
     public async Task DrainAsync(CancellationToken ct)
     {
+        var now = DateTime.UtcNow;
         var pending = await db.Users.Find(u => u.PendingAccountAudit != null &&
-            u.PendingAuditScope == DeploymentScope.CurrentDurable).Limit(50).Project(u => u.PendingAccountAudit!).ToListAsync(ct);
-        foreach (var e in pending)
+            u.PendingAuditScope == DeploymentScope.CurrentDurable &&
+            (u.PendingAuditDispatch == null || u.PendingAuditDispatch.LeaseUntil <= now))
+            .SortBy(u => u.PendingAuditDispatch!.LeaseUntil).Limit(50)
+            .Project(u => new { u.UserId, u.AccountRevision, u.PendingAccountAudit, u.PendingAuditDispatch }).ToListAsync(ct);
+        foreach (var item in pending)
         {
-            logger.LogWarning("Redelivering account audit {EventId}", e.EventId);
-            await DeliverAsync(e, ct, redelivery: true);
+            var e = item.PendingAccountAudit!;
+            var old = item.PendingAuditDispatch;
+            try
+            {
+                if (e.TargetId != item.UserId || e.OperationId != item.AccountRevision ||
+                    e.Stage != "completion" || e.Action is not (Remove or Restore) ||
+                    (old?.Work is { } work && (work.EventId != e.ParentId || work.Identity != e.Identity ||
+                        work.OperationId != e.OperationId || work.TargetId != e.TargetId || work.RequestId != e.RequestId)))
+                    throw new InvalidOperationException("Unbound pending delivery");
+                var retry = old?.Retry;
+                if (old?.Work != null && old.Receipt == null)
+                    retry ??= Marker(old.Work, "retry", "resuming");
+                var claimed = new AccountDispatch(AccountAuditEvent.NewId(), DateTime.UtcNow.AddMinutes(1),
+                    old?.Work, retry, old?.Receipt);
+                if ((await TransitionAsync(e, old, claimed, ct)).MatchedCount != 1) continue;
+                logger.LogWarning("Resuming account audit {EventId}", e.EventId);
+                await DeliverAsync(e, claimed, ct, worker: true);
+            }
+            catch (Exception ex) when (!ct.IsCancellationRequested)
+            {
+                logger.LogCritical("Pending delivery {EventId} {Failure}", e.EventId, ex.GetType().Name);
+            }
         }
     }
 }
@@ -222,7 +307,7 @@ public sealed class AccountAuditDelivery(IServiceScopeFactory scopes, IConfigura
             return;
         }
         using var timer = new PeriodicTimer(TimeSpan.FromMinutes(1));
-        while (await timer.WaitForNextTickAsync(stoppingToken))
+        do
         {
             try
             {
@@ -233,6 +318,6 @@ public sealed class AccountAuditDelivery(IServiceScopeFactory scopes, IConfigura
             {
                 logger.LogCritical("Account audit delivery interrupted {Failure}", ex.GetType().Name);
             }
-        }
+        } while (await timer.WaitForNextTickAsync(stoppingToken));
     }
 }

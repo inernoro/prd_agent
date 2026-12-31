@@ -45,12 +45,14 @@ public sealed class AccountAuditTests
     private sealed class Journal : IAccountLedger
     {
         public string? FailStage { get; set; }
+        public bool LoseReceipt { get; set; }
         public readonly ConcurrentDictionary<string, AccountAuditEvent> Entries = new();
 
         public Task AppendAsync(AccountAuditEvent entry, CancellationToken ct)
         {
             if (entry.Stage == FailStage) throw new LedgerUnavailableException();
             Assert.Equal(entry, Entries.GetOrAdd(entry.EventId, entry));
+            if (entry.Stage == "delivery" && LoseReceipt) throw new LedgerUnavailableException();
             return Task.CompletedTask;
         }
 
@@ -161,7 +163,9 @@ public sealed class AccountAuditTests
         Assert.Equal(UserStatus.Disabled, removed.Status);
         var receipt = Assert.Single(journal.Entries.Values, e => e.Result == "removed");
         Assert.Equal("actor-a", receipt.Identity.ActorId);
-        var scope = journal.Entries[journal.Entries[receipt.ParentId!].ParentId!];
+        var work = journal.Entries[receipt.ParentId!];
+        Assert.Equal("work", work.Stage);
+        var scope = journal.Entries[journal.Entries[work.ParentId!].ParentId!];
         Assert.Equal(req.EventId, scope.ParentId);
         Assert.Equal(plan.Snapshots.Keys.ToArray(), scope.Targets);
         Assert.DoesNotContain("never-record-this", JsonSerializer.Serialize(journal.Entries.Values));
@@ -190,9 +194,19 @@ public sealed class AccountAuditTests
         Assert.Equal("later", (await db.Users.Find(u => u.UserId == "observer-c").SingleAsync()).DisplayName);
         Assert.True(await db.GroupMembers.Find(m => m.GroupId == "project" && m.UserId == after.UserId).AnyAsync());
         journal.FailStage = null;
+        journal.LoseReceipt = true;
         await Service().DrainAsync(default);
         Assert.Equal("restored", journal.Entries[after.PendingAccountAudit!.EventId].Result);
-        Assert.Contains(journal.Entries.Values, e => e.Stage == "delivery" && e.ParentId == after.PendingAccountAudit.EventId);
+        var persisted = (await db.Users.Find(u => u.UserId == "viewer-b").SingleAsync()).PendingAuditDispatch!;
+        Assert.NotNull(persisted.Receipt);
+        Assert.Equal(after.PendingAccountAudit.EventId, persisted.Receipt!.ParentId);
+        Assert.Equal(persisted.Receipt, journal.Entries[persisted.Receipt.EventId]);
+        Assert.Equal("redelivered", persisted.Receipt.Result);
+        Assert.Equal(restore.Identity, persisted.Receipt.Identity);
+        journal.LoseReceipt = false;
+        await Task.WhenAll(Service().DrainAsync(default), Service().DrainAsync(default));
+        Assert.Single(journal.Entries.Values, e => e.Stage == "delivery" && e.ParentId == after.PendingAccountAudit.EventId);
+        Assert.Single(journal.Entries.Values, e => e.Stage == "retry" && e.ParentId == persisted.Work!.EventId);
         Assert.Null((await db.Users.Find(u => u.UserId == "viewer-b").SingleAsync()).PendingAccountAudit);
         Assert.Equal("changed", (await changes.ApplyAsync(plan, req, default)).Items[0].Result);
         var one = Request(AccountChanges.Remove);
@@ -201,6 +215,47 @@ public sealed class AccountAuditTests
         var p2 = await Plan(changes, cache.Object, two, "viewer-b");
         var competing = await Task.WhenAll(changes.ApplyAsync(p1, one, default), changes.ApplyAsync(p2, two, default));
         Assert.Equal(1, competing.Sum(r => r.DeletedCount));
+    }
+
+    [Fact]
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
+    public async Task PendingWorkHonorsLeaseScopeAndIsolatesUnconfirmedTargets()
+    {
+        Assert.False(string.IsNullOrEmpty(Environment.GetEnvironmentVariable("MONGODB_TEST_CONNECTION")));
+        await using var mongo = await RunMongoFixture.CreateAsync("account_dispatch");
+        var db = mongo.Db;
+        var journal = new Journal { FailStage = "completion" };
+        var cache = Cache();
+        AccountChanges Service() => new(db, journal, cache.Object, Mock.Of<ISystemRoleCacheService>(),
+            NullLogger<AccountChanges>.Instance);
+        var changes = Service();
+        var users = new[] { "paused", "wrong-scope", "ready", "invalid", "legacy" };
+        foreach (var id in users)
+        {
+            await db.Users.InsertOneAsync(new User { UserId = id, Username = id, Status = UserStatus.Active });
+            var request = Request(AccountChanges.Remove);
+            var review = await Plan(changes, cache.Object, request, id);
+            Assert.Equal("pending", (await changes.ApplyAsync(review, request, default)).Items[0].Result);
+        }
+        var update = Builders<User>.Update;
+        await db.Users.UpdateOneAsync(u => u.UserId == "paused",
+            update.Set(u => u.PendingAuditDispatch!.LeaseUntil, DateTime.UtcNow.AddMinutes(2)));
+        await db.Users.UpdateOneAsync(u => u.UserId == "wrong-scope",
+            update.Set(u => u.PendingAuditScope, "another-deployment"));
+        await db.Users.UpdateOneAsync(u => u.UserId == "invalid", update.Set(u => u.AccountRevision, "different"));
+        var legacy = await db.Users.Find(u => u.UserId == "legacy").SingleAsync();
+        var original = legacy.PendingAccountAudit! with { ParentId = legacy.PendingAuditDispatch!.Work!.ParentId };
+        await db.Users.UpdateOneAsync(u => u.UserId == "legacy",
+            update.Unset(u => u.PendingAuditDispatch).Set(u => u.PendingAccountAudit, original));
+        journal.FailStage = null;
+        await Task.WhenAll(Service().DrainAsync(default), Service().DrainAsync(default));
+        var all = await db.Users.Find(_ => true).ToListAsync();
+        Assert.All(all.Where(u => u.UserId is "paused" or "wrong-scope" or "invalid"),
+            u => Assert.NotNull(u.PendingAccountAudit));
+        Assert.All(all.Where(u => u.UserId is "ready" or "legacy"), u => Assert.Null(u.PendingAccountAudit));
+        Assert.Equal(original, journal.Entries[original.EventId]);
+        Assert.Single(journal.Entries.Values, e => e.Stage == "delivery" && e.TargetId == "ready");
+        Assert.All(all, u => Assert.Equal(UserStatus.Disabled, u.Status));
     }
 }
 

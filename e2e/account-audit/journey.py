@@ -11,7 +11,7 @@ import urllib.error
 import urllib.request
 from urllib.parse import urlsplit
 
-from runtime import ca, config, mark, proof, run, start, until
+from runtime import ca, children, config, mark, proof, run, start, until
 from replica import select_scope
 from bson import BSON
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
@@ -97,10 +97,11 @@ def restore(db, manifest):
          recoveredThrough=manifest['cut'], restoredCheckpoint=anchor['head'])
 
 
-def boot():
-    start('redis-server', '--bind', '127.0.0.1', '--port', '6379', '--save', '', '--appendonly', 'no')
-    start('nginx', '-g', 'daemon off;')
-    start('/usr/share/dotnet/dotnet', 'PrdAgent.Api.dll', directory='/drill/map',
+def boot(restart=False):
+    if not restart:
+        start('redis-server', '--bind', '127.0.0.1', '--port', '6379', '--save', '', '--appendonly', 'no')
+        start('nginx', '-g', 'daemon off;')
+    process = start('/usr/share/dotnet/dotnet', 'PrdAgent.Api.dll', directory='/drill/map',
           ASPNETCORE_URLS='http://127.0.0.1:8080', ASPNETCORE_ENVIRONMENT='Testing',
           MongoDB__ConnectionString='mongodb://127.0.0.1:27017', MongoDB__DatabaseName=DATABASE,
           LlmGateway__MongoConnectionString='mongodb://127.0.0.1:27017', LlmGateway__DatabaseName='map_gateway_drill',
@@ -113,12 +114,15 @@ def boot():
         with urllib.request.urlopen(FRONT + '/api/v', timeout=3) as response:
             return COMMIT.encode() in response.read()
     until(ready, 120)
+    return process
 
 
-def api(page, path, token=None, data=None, expected=200):
+def api(page, path, token=None, data=None, expected=200, operation=None):
     headers = {'X-Client-Type': 'admin'}
     if token:
         headers['Authorization'] = 'Bearer ' + token
+    if operation:
+        headers['X-Account-Operation'] = operation
     r = page.request.fetch(FRONT + '/api/' + path, method='POST' if data is not None else 'GET',
                            headers=headers, data=data, max_redirects=0)
     if r.status != expected:
@@ -181,7 +185,7 @@ def lookup(page, field, value):
     return response.value.json()['data']
 
 
-def check_chain(page, actor, target, operation, name):
+def check_chain(page, actor, target, operation, name, batch=None):
     mark('target-drilldown', operation=operation)
     click(page, '操作审计')
     result = lookup(page, 'targetId', target)
@@ -199,12 +203,27 @@ def check_chain(page, actor, target, operation, name):
     for e in events.values():
         assert e['operationId'] == operation and e['requestId']
         assert not e.get('parentId') or e['parentId'] in events
-    intent = events[event['parentId']]
+    work = events[event['parentId']]
+    assert work['stage'] == 'work' and work['result'] == 'persisted'
+    receipt, = [e for e in events.values() if e['stage']=='delivery' and e['parentId']==event['eventId']]
+    assert receipt['result'] == ('redelivered' if batch else 'witnessed')
+    intent = events[work['parentId']]
     scope = events[intent['parentId']]
-    assert intent['stage'] == 'intent' and scope['targets'] == [target]
+    assert intent['stage'] == 'intent' and scope['targets'] == (batch or [target])
     assert events[scope['parentId']]['stage'] == 'request'
     assert any(e['stage']=='response' and e['parentId']==scope['parentId'] for e in events.values())
-    page.get_by_text('已确认 1 个目标', exact=True).first.wait_for()
+    if batch:
+        retry, = [e for e in events.values() if e['stage']=='retry']
+        assert retry['parentId']==work['eventId'] and retry['result']=='resuming'
+        assert all(e['identity']==event['identity'] and e['requestId']==event['requestId']
+                   and e['targetId']==target for e in (retry, work, receipt, intent))
+        skipped, = [e for e in events.values() if e['stage']=='skipped']
+        assert skipped['targets']==batch[-1:] and skipped['parentId']==scope['eventId']
+        assert any(e['result']=='self' and e['targetId']==actor for e in events.values())
+        page.get_by_text('后台接手 1 次 · 双份回执已确认', exact=False).first.wait_for()
+        mark('verified-worker', witnessedRetries=1, resumedEvent=event['eventId'], job=work['eventId'],
+             retry=retry['eventId'], receipt=receipt['eventId'], batchOperation=operation)
+    page.get_by_text('已确认 '+str(len(scope['targets']))+' 个目标', exact=True).first.wait_for()
     capture(page, name)
     return event['eventId']
 
@@ -256,7 +275,41 @@ def remove_and_trace(page, actor, target, member, prefix=''):
     return operation, check_chain(page, actor, target, operation, prefix+'trace')
 
 
-def exercise(page, db, manifest, began):
+def interrupted_batch(page, db, actor, target, current, process):
+    mark('partial-batch')
+    token = current['accessToken']
+    tail = api(page, 'users', token, dict(username='drill_tail', password='Tx!'+secrets.token_hex(24)+'6',
+                                          displayName='合成丙', role='QA'))['userId']
+    ids = [actor, target, tail]
+    plan = api(page, 'users/safety/prepare', token, dict(action='account.remove', userIds=ids))
+    op = plan['operationId']
+    batch = api(page, 'users/bulk-delete', token, dict(userIds=ids, confirmation=plan['confirmation']), operation=op)
+    results = [row['result'] for row in batch['items']]
+    assert results == ['self','pending','notAttempted'] and batch['operationId']==op
+    assert not db.users.find_one({'_id':tail}).get('Removal')
+    stored = db.users.find_one({'_id':target})
+    job = stored['PendingAuditDispatch']['Work']['EventId']
+    event = stored['PendingAccountAudit']['EventId']
+    assert stored['AccountRevision']==op and stored['PendingAccountAudit']['ParentId']==job
+    chain = api(page, 'users/safety/audit?field=eventId&value='+event, token)
+    assert chain['gaps']==['delivery:'+job] and sum(e['eventId']==event for e in chain['events'])==1
+    mark('pending-restart', oldPid=process.pid, batchResults=results, pendingEvent=event)
+    process.terminate()
+    process.wait(timeout=30)
+    children.remove(process)
+    fresh = boot(restart=True)
+    assert fresh.pid != process.pid
+    until(lambda: not db.users.find_one({'_id':target}).get('PendingAccountAudit'), 70)
+    member = db.users.find_one({'_id':target})
+    assert member['Removal']==stored['Removal'] and member['SessionValidFrom']==stored['SessionValidFrom']
+    assert not member.get('PendingAuditDispatch') and not db.users.find_one({'_id':tail}).get('Removal')
+    mark('reopened', newPid=fresh.pid)
+    page.evaluate('localStorage.clear(); sessionStorage.clear()')
+    assert login(page)['user']['userId']==actor
+    assert check_chain(page, actor, target, op, 'resumed-batch', batch=ids)==event
+
+
+def exercise(page, db, manifest, began, process):
     mark('administrator-login')
     admin = login(page)
     actor = admin['user']['userId']
@@ -318,7 +371,11 @@ def exercise(page, db, manifest, began):
     assert denied['identity']['actorId']==actor and denied['identity']['effectiveId']==target
     assert denied['identity']['grantId'] and denied['identity']['parentSessionRef']
     if not manifest:
-        first, _ = remove_and_trace(page, actor, target, before, 'first-')
+        if config.get('RELAY')=='1':
+            interrupted_batch(page, db, actor, target, current, process)
+            first = proof['batchOperation']
+        else:
+            first, _ = remove_and_trace(page, actor, target, before, 'first-')
         recovery = recover(page, db, target, rights, group='Before')
         api(page, 'authz/me', before['accessToken'], expected=401)
         mark('first-roundtrip', firstRemoval=first, firstRecovery=recovery)
@@ -385,7 +442,7 @@ def main(restore_site=None):
         mark('restore-empty-database')
         restore(db, manifest)
     mark('start-map')
-    boot()
+    process = boot()
     mark('launch-chromium')
     with sync_playwright() as p:
         browser = p.chromium.launch()
@@ -409,7 +466,7 @@ def main(restore_site=None):
         page.on('requestfailed', lambda r: mark(proof['stage'], exitFailed=True)
                 if urlsplit(r.url).path == '/api/v1/auth/end-view' else None)
         try:
-            exercise(page, db, manifest, began)
+            exercise(page, db, manifest, began, process)
         except Exception:
             if urlsplit(page.url).path == '/users' and not page.locator('input[type=password]').count():
                 capture(page, 'interruption')

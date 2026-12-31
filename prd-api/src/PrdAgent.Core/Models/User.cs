@@ -27,6 +27,9 @@ public class User
     public AccountAuditEvent? PendingAccountAudit { get; set; }
     [System.Text.Json.Serialization.JsonIgnore]
     public string? PendingAuditScope { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    [MongoDB.Bson.Serialization.Attributes.BsonIgnoreIfNull]
+    public AccountDispatch? PendingAuditDispatch { get; set; }
 
     /// <summary>用户名（登录用）</summary>
     public string Username { get; set; } = string.Empty;

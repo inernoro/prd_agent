@@ -58,6 +58,8 @@ def main():
     if os.environ.get('GITHUB_ACTIONS') != 'true' or os.environ.get('DRILL_RUNNER') != 'github-hosted':
         raise RuntimeError('Only GitHub-hosted runners are supported')
     records, app = credentials()
+    if os.environ.get('DRILL_RELAY') == '1':
+        records['DRILL_RELAY'] = app['DRILL_RELAY'] = '1'
     net = 'drill-' + records['DRILL_RUN']
     docker('network','create','--internal',net)
     launched = []
@@ -79,6 +81,9 @@ def main():
         service = launch('records',records)
         wait(service,'ready')
         first = exercise('initial','sealed')
+        if records.get('DRILL_RELAY'):
+            assert first['resumedEvent'] and first['batchResults'] == ['self','pending','notAttempted']
+            assert first['oldPid'] != first['newPid'] and first['witnessedRetries'] == 1
         docker('rm','-f', launched[-1])
         first['sourceRemovedAt'] = int(time.time()*1000)
         first['protectedCutAgeMs'] = first['sourceRemovedAt'] - first['cut']

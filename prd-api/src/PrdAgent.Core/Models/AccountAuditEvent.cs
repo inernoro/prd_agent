@@ -23,3 +23,8 @@ public sealed record AccountAuditEvent(
 // The pending fact and the account change are written in ONE Mongo update. The ledger
 // is authoritative. Clearing an acknowledged delivery never deletes ledger entries.
 public sealed record AccountRemoval(UserStatus PriorStatus, string AccessFingerprint, string OperationId);
+
+// Only the server writes this state. The pending business result never changes on retry.
+// Legacy pending results have no Work event and retain their original parent.
+public sealed record AccountDispatch(string Claim, DateTime LeaseUntil, AccountAuditEvent? Work,
+    AccountAuditEvent? Retry = null, AccountAuditEvent? Receipt = null);

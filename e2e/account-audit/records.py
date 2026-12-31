@@ -21,6 +21,7 @@ from map_account_ledger import Journal, LockedBucket, encode, gaps, verify_check
 BUCKET = 'proof-' + config['RUN']
 FILES = ('base', 'delta', 'manifest')
 guard = threading.Lock()
+unconfirmed = set()
 
 
 def store(port):
@@ -123,6 +124,14 @@ class Receiver(http.server.BaseHTTPRequestHandler):
                 event = call['data']
                 with guard:
                     seq = journal.append(event)
+                    # A real committed pair, then one lost acknowledgement in the synthetic fixture only.
+                    if (config.get('RELAY') == '1' and not unconfirmed and event['stage']=='completion'
+                            and event['result']=='removed' and event.get('targetId')=='user2'):
+                        unconfirmed.add(event['eventId'])
+                        mark('acknowledgement-withheld', acknowledgedPair=seq, delayedEvent=event['eventId'])
+                        return self.reply(503, {})
+                    if event['eventId'] in unconfirmed:
+                        mark('same-event-replayed', repeatedPair=seq)
                 return self.reply(200, dict(head=seq, eventId=event['eventId'], witnessed=True))
             if method == 'read':
                 page = journal.read(call['data'])
