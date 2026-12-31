@@ -568,8 +568,14 @@ public class ImageGenConfigOverrideGuardTests
             .ToArray();
 
         Assert.Contains(lines, x => x.Line.Contains("左侧") && x.Line.Contains("公开模型"));
-        var retired = lines.Where(x => System.Text.RegularExpressions.Regex.IsMatch(x.Line,
-            @"(进入|点击|打开|选择|点开)(左侧)?[“「]模型池[”」]")).Select(x => x.File).Distinct().ToArray();
+        // 入口可能嵌在分组导航中。只匹配当前操作短句，历史说明不算导航指令。
+        static bool Retired(string line) => Regex.IsMatch(line,
+            @"(?:进入|点击|打开|选择|点开)[^。，；！？（）\r\n]*?(?:[“「]|→)\s*模型池\s*[”」]");
+        Assert.True(Retired("打开「模型池」"));
+        Assert.True(Retired("点击左侧“路由”下的“模型池”"));
+        Assert.True(Retired("进入左侧“路由 → 模型池”"));
+        Assert.False(Retired("进入左侧“路由 → 公开模型”（原“模型池”已合并）"));
+        var retired = lines.Where(x => Retired(x.Line)).Select(x => x.File).Distinct().ToArray();
         Assert.True(retired.Length == 0, $"这些教程还在让读者去已下线的「模型池」入口：{string.Join("、", retired)}");
     }
 }
