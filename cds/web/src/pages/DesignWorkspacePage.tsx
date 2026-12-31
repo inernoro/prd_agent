@@ -1767,11 +1767,17 @@ export function DesignWorkspacePage() {
   const reviewVersion = modalEntry?.versions.find(item => item.version === review?.version);
   const largeEntry = (largeSource.data ?? workspace)?.designs.find(item => item.id === large?.entryId);
   const largeVersion = largeEntry?.versions.find(item => item.version === large?.version);
-  /* 大屏里标题、工具和画面列表浮在画面上，2.5 秒不动就收起；动鼠标、按键、点一下就回来 */
+  /* 桌面端大屏里标题、工具和画面列表浮在画面上，2.5 秒不动就收起；动鼠标、按键、点一下就回来；移动端/窄屏禁止自动藏栏，确保退出按钮永驻可点 */
   const largeFull = useRef(false), largeTimer = useRef<number>();
   const [largeIdle, setLargeIdle] = useState(false);
   const wakeLarge = useCallback(() => {
-    setLargeIdle(false); window.clearTimeout(largeTimer.current);
+    setLargeIdle(false);
+    window.clearTimeout(largeTimer.current);
+    const isNarrowOrTouch =
+      typeof window !== 'undefined' &&
+      (window.innerWidth < 768 ||
+        (typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches));
+    if (isNarrowOrTouch) return;
     largeTimer.current = window.setTimeout(() => setLargeIdle(true), 2500);
   }, []);
   const largeOpen = Boolean(large);
@@ -2019,7 +2025,7 @@ export function DesignWorkspacePage() {
       </span>
       {inDetail ? <MotionLink to={libraryPath}>设计</MotionLink> : <span className={!projectSwitcher ? 'cds-crumb-active' : undefined}>设计</span>}
       {projectSwitcher && <><span aria-hidden="true" className="cds-crumb-divider" />{projectSwitcher}</>}
-      {parent && <><span aria-hidden="true" className="cds-crumb-divider" /><MotionLink className="dw-crumb-parent" to={parent.href}>{parent.name}</MotionLink></>}
+      {parent && parent.name !== '设计' && <><span aria-hidden="true" className="cds-crumb-divider" /><MotionLink className="dw-crumb-parent" to={parent.href}>{parent.name}</MotionLink></>}
       {waysLibrary && <><span aria-hidden="true" className="cds-crumb-divider" /><span className="cds-crumb-active" aria-current="page">验收方式</span></>}
       {activeBoard && !draftVisible && <>
         <span aria-hidden="true" className="cds-crumb-divider" />

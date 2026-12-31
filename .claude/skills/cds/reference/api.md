@@ -201,6 +201,25 @@ HTTP 受理与业务执行分开判断。CLI 从服务端 `receipt` 提取安全
 - 共享实例可能有多个业务库。核对目标库后再查看。仅支持由英文字母或下划线开头、含英文数字下划线的库名。结果仅预览前 50 个受支持的普通列，每格最多 256 个字符。空表、无权访问和当前无表是不同结果。
 - 不支持任意 T-SQL、写入、导出完整数据或 SQL Server 原生客户端通行证。网页访问不依赖公网直连，不会生成登录凭据。不要用项目密钥替代个人登录，也不要将查表需求转交建库审批。
 
+### SQL Server 预览库维护
+
+从原仓库运行 `cdscli db preview-data inspect`。默认识别项目、分支和已绑定的预览库。若有多项，智能体用 `--project`、`--branch`、`--profile` 消除歧义。项目 Key 核对结构无需审批。若环境里另有全站 Key，先核实目标站点和工作区绑定，使用 `cdscli --workspace-credential db preview-data inspect`。同一个全局选项适用于 `db status`、`db wait`、`operator capabilities` 和 `operator mine`。项目不符或本机缺少连接时停止，勿借用他人项目凭据、Cookie 或全站权限。
+
+| 当前需要 | 命令（接在 `db preview-data` 后） | 审核人核对 | 完成凭证 |
+| --- | --- | --- | --- |
+| 中文兼容性 | `inspect --column dbo.Activity.Name` | 不发申请。列可重复，最多 16 个。只读系统目录，不读业务行 | `inspection` 含库默认排序、列类型、最大字节数、排序规则、代码页及可安全显示的中文默认值 |
+| 已过期且仍在 verify 的失败单 | `close --failed-run <原失败部署 ID>` | 原备份、未完成事务、旧版结果、原样本、业务读权。仅按失败收尾 | `sqlserver_failed_closed` 且 `closedFailed=true`，回查 `failedUpgrade` |
+| 单独追加业务查询权 | `reads --table dbo.Prize` | 已有读表保留。新增表逐项核对，合计最多 16 张。持续生效，不增加网页查表范围和期限 | `sqlserver_reads` 和新增数，回查实际读表和绑定记录一致 |
+| 独立样本 | `examples --table dbo.Activity --table dbo.Prize --expected-rows 12` | 仅当前运行提交的工具，逐表 SELECT、INSERT，1 至 16 张，预计追加 1 至 1000 行 | `sqlserver_examples`，实际增量和 `revoked=true`。仍要核对原数据、中文和业务接口 |
+| 上次任务中断、撤权回执不明 | `retire` | 先对照原回执和样本。任务开始满 5 分钟后，仅回收原单记录的临时身份 | `sqlserver_example_retired` 和 `revoked=true`。不证明写入成功，不重放同一提交 |
+
+1. 由智能体查原请求、部署与项目版本。先不加 `--submit` 核对计划。仅当用户委托具体变更、站点支持且部署与原库匹配时，给所选命令追加 `--purpose "用途、证据和影响"`、`--submit --wait 60`。每个变更单独由系统管理员批准本次。多张表合在同一请求。超时或连接中断只用 `db status <原申请编号>` 或 `db wait <原申请编号>` 回读。不得通过空迁移、任意命令、重置登录或建库绕行。
+2. 收尾只接受原部署确实失败且交付窗口已结束的记录。CDS 核对原库身份、备份出处及校验和、无迁移会话和未结束的写事务，核对原有 EF 历史、表列和直接 SELECT 基线，重新轮换迁移密码。不会恢复备份或把部署改成成功。结构相同不能证明业务行没变，审批人应先确认原样本和写入结果。缺证据就保留旧单。
+3. `defaultKind=question-mark` 表示发现问号，`undisclosed` 表示表达式或文本未展示。nchar、nvarchar 用 Unicode，即使排序规则关联 1252 也以实际类型为准。varchar 的 1252 无法无损保存中文。还要核对长度、客户端参数和回读。发现异常先停止导入，改结构另走评审。
+4. 独立工具必须与当前服务镜像 `仓库:sha-<40位提交>` 同仓库、同提交。工具用 `仓库:preview-data-<40位提交>`，镜像声明 `org.opencontainers.image.revision` 为完整提交，入口为 `["dotnet","项目名.PreviewData.dll"]`，不声明卷。有可用的 `/bin/sh`，支持非 root、只读文件系统和临时目录。预置审核过的非敏感合成分表配置，禁止内置凭据。若应用使用 CNB，由项目 CI 推送工具到原仓库，智能体从构建结果读出推送摘要，附 `--tool-digest sha256:<64位小写十六进制> --tool-dll 项目名.PreviewData.dll`。只使用推送返回的仓库摘要。系统管理员核对后，CDS 通过项目仓库权限拉取固定标签，核验摘要、提交和入口后才签发临时身份。无法核实时不会换用缓存。其他镜像仓库只支持主控上已准备的同版本工具。禁止给用户转发 Docker 登录信息或索要 SSH。
+5. 仅运行 `dotnet 项目名.PreviewData.dll examples`。CDS 连接独立内部网络，向独立进程注入 `PreviewData__ConnectionString`、`PreviewData__Server` 和原分支归属。API 的迁移和种子开关保持关闭。工具应在同一事务核对归属、原样本、冲突、中文回读并提交，返回零和一行 `Goose AssemblyVersion=主.次.修订.构建 examples 已提交`。任务结束或失败均回收独立账号，核对用户、登录和会话。工具限时最多 75 秒，数据库容器另安排一次延后回收。回执缺失或数量不一致时保留待核实，禁止盲目重试。撤权不回滚已提交的数据。
+6. 业务 API 通过 `reads` 仅获得指定表的查询权。当前没有给业务登录临时开放 INSERT、UPDATE、DELETE 的正式入口。不要拿样本账号给 API 用，也不要给用户制造一张无法执行的审批。后续正向写入要另行落实可清理样本、单项动作、时限和撤权证明。
+
 ### SQL Server 原库增量升级
 
 用户说「升级当前分支的数据库」时，从原项目使用 `db upgrade-plan`。不索要密码、接入包或内部 ID。仅咨询、核实表结构和排障时停在只读步骤。
