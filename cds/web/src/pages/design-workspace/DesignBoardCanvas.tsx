@@ -1944,17 +1944,28 @@ export function DesignBoardCanvas({
 
     const onPointerMove = (event: PointerEvent) => {
       if (!dragState || event.pointerId !== dragState.pointerId) return;
+      if ((event.buttons & 1) === 0) {
+        finishDrag(event);
+        return;
+      }
       const dx = event.clientX - dragState.startX;
       if (!dragState.dragging) {
         if (Math.abs(dx) < 6) return;
         dragState.dragging = true;
         controller.cancel();
+        // 达到拖拽阈值才取消进行中的动画并重新锚定当前滚位，避免跳回 pointerdown 时的旧位置
+        dragState.startX = event.clientX;
+        dragState.startScrollLeft = track.scrollLeft;
+        dragState.lastX = event.clientX;
+        dragState.lastAt = performance.now();
+        dragState.velocity = 0;
         track.dataset.dragging = 'true';
         try {
           track.setPointerCapture(event.pointerId);
         } catch {
           // ignore capture failure on synthetic pointers
         }
+        return;
       }
       const now = performance.now();
       const dt = Math.max(4, now - dragState.lastAt);
@@ -1970,7 +1981,8 @@ export function DesignBoardCanvas({
     const finishDrag = (event: PointerEvent) => {
       if (!dragState || event.pointerId !== dragState.pointerId) return;
       const wasDragging = dragState.dragging;
-      const releaseVelocity = dragState.velocity;
+      const idleMs = performance.now() - dragState.lastAt;
+      const releaseVelocity = idleMs < 80 ? dragState.velocity : 0;
       dragState = null;
       delete track.dataset.dragging;
       if (wasDragging) {
@@ -1982,7 +1994,9 @@ export function DesignBoardCanvas({
         } catch {
           // ignore
         }
-        controller.startCoast(-releaseVelocity);
+        if (Math.abs(releaseVelocity) >= 0.08) {
+          controller.startCoast(-releaseVelocity);
+        }
       }
     };
 
@@ -2034,6 +2048,8 @@ export function DesignBoardCanvas({
     track.addEventListener('pointermove', onPointerMove);
     track.addEventListener('pointerup', finishDrag);
     track.addEventListener('pointercancel', finishDrag);
+    window.addEventListener('pointerup', finishDrag);
+    window.addEventListener('pointercancel', finishDrag);
     track.addEventListener('touchstart', onTouchStart, { passive: true });
 
     return () => {
@@ -2043,6 +2059,8 @@ export function DesignBoardCanvas({
       track.removeEventListener('pointermove', onPointerMove);
       track.removeEventListener('pointerup', finishDrag);
       track.removeEventListener('pointercancel', finishDrag);
+      window.removeEventListener('pointerup', finishDrag);
+      window.removeEventListener('pointercancel', finishDrag);
       track.removeEventListener('touchstart', onTouchStart);
       delete track.dataset.dragging;
       controller.dispose();

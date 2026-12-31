@@ -13,6 +13,7 @@ import {
   clampScrollLeft,
   computeCenteredReelScrollLeft,
   computeReelGlideDuration,
+  createReelMotionController,
   easeOutQuart,
 } from '../../web/src/pages/design-workspace/filmstripSmoothScroll';
 
@@ -82,6 +83,54 @@ describe('演示底栏丝滑缓动数学函数', () => {
     expect(computeReelGlideDuration(20)).toBe(240);
     expect(computeReelGlideDuration(600)).toBeGreaterThan(280);
     expect(computeReelGlideDuration(5000)).toBe(420);
+  });
+
+  it('在整数像素量化 scrollLeft 环境下，滚轮缓动循环可精确收敛并终止（不死循环）', () => {
+    let actualLeft = 0;
+    const fakeTrack = {
+      isConnected: true,
+      clientWidth: 400,
+      scrollWidth: 2000,
+      get scrollLeft() {
+        return actualLeft;
+      },
+      set scrollLeft(v: number) {
+        // 模拟部分浏览器/缩放下 scrollLeft 截断到整数像素
+        actualLeft = Math.trunc(Math.max(0, Math.min(1600, v)));
+      },
+    } as unknown as HTMLElement;
+
+    let nextId = 1;
+    const callbacks = new Map<number, FrameRequestCallback>();
+    const origWindow = globalThis.window;
+    (globalThis as unknown as { window: Record<string, unknown> }).window = {
+      requestAnimationFrame: (cb: FrameRequestCallback) => {
+        const id = nextId++;
+        callbacks.set(id, cb);
+        return id;
+      },
+      cancelAnimationFrame: (id: number) => {
+        callbacks.delete(id);
+      },
+      matchMedia: () => ({ matches: false }),
+    };
+
+    try {
+      const controller = createReelMotionController(() => fakeTrack);
+      controller.impulseWheel(100);
+      let frames = 0;
+      while (callbacks.size > 0 && frames < 100) {
+        const entries = [...callbacks.entries()];
+        callbacks.clear();
+        for (const [, cb] of entries) cb(frames * 16);
+        frames += 1;
+      }
+      expect(callbacks.size).toBe(0);
+      expect(frames).toBeLessThan(50);
+      expect(actualLeft).toBe(100);
+    } finally {
+      (globalThis as unknown as { window: unknown }).window = origWindow;
+    }
   });
 });
 

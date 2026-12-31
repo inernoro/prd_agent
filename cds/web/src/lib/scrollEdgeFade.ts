@@ -192,11 +192,23 @@ export function installScrollEdgeFades(): () => void {
 
   const tracked = new Set<HTMLElement>();
   const stickyTopCache = new WeakMap<HTMLElement, boolean>();
-  const wheelTargets = new WeakMap<HTMLElement, { target: number; raf: number | null }>();
+  const wheelTargets = new Map<HTMLElement, { pos: number; target: number; raf: number | null }>();
   let scanTimer: number | null = null;
   let scanRaf: number | null = null;
   let scrollRaf: number | null = null;
   const dirtyScrollEls = new Set<HTMLElement>();
+
+  function cancelWheelForAncestors(start: EventTarget | null): void {
+    let cur = start instanceof HTMLElement ? start : null;
+    while (cur && cur !== document.body) {
+      const state = wheelTargets.get(cur);
+      if (state) {
+        if (state.raf !== null) window.cancelAnimationFrame(state.raf);
+        wheelTargets.delete(cur);
+      }
+      cur = cur.parentElement;
+    }
+  }
 
   const ro =
     typeof ResizeObserver !== 'undefined'
@@ -288,7 +300,12 @@ export function installScrollEdgeFades(): () => void {
   // 为紧凑单行横向条（非自管滚轮的页签/筛选条）补齐桌面竖滚轮平滑横滑
   const onWheel = (event: WheelEvent) => {
     if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey) return;
-    if (Math.abs(event.deltaY) <= Math.abs(event.deltaX) || event.deltaY === 0) return;
+    if (Math.abs(event.deltaX) >= Math.abs(event.deltaY)) {
+      // 原生横向滚轮或触摸板双指横滑：立刻取消旧竖滚轮追随动画，绝不反向拉扯
+      if (event.deltaX !== 0) cancelWheelForAncestors(event.target);
+      return;
+    }
+    if (event.deltaY === 0) return;
     let cur = event.target instanceof HTMLElement ? event.target : null;
     while (cur && cur !== document.body) {
       if (cur.hasAttribute('data-cds-own-wheel') || cur.hasAttribute('data-cds-no-scroll-fade')) {
@@ -317,8 +334,9 @@ export function installScrollEdgeFades(): () => void {
 
           event.preventDefault();
           const el = cur;
-          const prev = wheelTargets.get(el) ?? { target: el.scrollLeft, raf: null };
+          const prev = wheelTargets.get(el) ?? { pos: el.scrollLeft, target: el.scrollLeft, raf: null };
           const base = prev.raf !== null ? prev.target : el.scrollLeft;
+          if (prev.raf === null) prev.pos = el.scrollLeft;
           const nextTarget = Math.max(0, Math.min(maxScroll, base + delta * 1.1));
           prev.target = nextTarget;
           wheelTargets.set(el, prev);
@@ -327,6 +345,8 @@ export function installScrollEdgeFades(): () => void {
             typeof window.matchMedia === 'function' &&
             window.matchMedia('(prefers-reduced-motion: reduce)').matches;
           if (reduced) {
+            if (prev.raf !== null) window.cancelAnimationFrame(prev.raf);
+            wheelTargets.delete(el);
             el.scrollLeft = nextTarget;
             syncScrollEdgeFade(el, stickyTopCache);
             return;
@@ -339,14 +359,17 @@ export function installScrollEdgeFades(): () => void {
                 wheelTargets.delete(el);
                 return;
               }
-              const diff = state.target - el.scrollLeft;
+              const liveMax = Math.max(0, el.scrollWidth - el.clientWidth);
+              state.target = Math.max(0, Math.min(liveMax, state.target));
+              const diff = state.target - state.pos;
               if (Math.abs(diff) <= 0.6) {
                 el.scrollLeft = state.target;
-                state.raf = null;
+                wheelTargets.delete(el);
                 syncScrollEdgeFade(el, stickyTopCache);
                 return;
               }
-              el.scrollLeft += diff * 0.24;
+              state.pos += diff * 0.24;
+              el.scrollLeft = state.pos;
               syncScrollEdgeFade(el, stickyTopCache);
               state.raf = window.requestAnimationFrame(step);
             };
@@ -359,6 +382,10 @@ export function installScrollEdgeFades(): () => void {
     }
   };
 
+  const onDirectInteract = (event: Event) => {
+    cancelWheelForAncestors(event.target);
+  };
+
   const onResize = () => scheduleScan(40);
 
   const mo =
@@ -368,6 +395,8 @@ export function installScrollEdgeFades(): () => void {
 
   document.addEventListener('scroll', onScrollCapture, { capture: true, passive: true });
   document.addEventListener('wheel', onWheel, { passive: false });
+  document.addEventListener('pointerdown', onDirectInteract, { capture: true, passive: true });
+  document.addEventListener('touchstart', onDirectInteract, { capture: true, passive: true });
   window.addEventListener('resize', onResize, { passive: true });
 
   if (document.body && mo) {
@@ -386,9 +415,15 @@ export function installScrollEdgeFades(): () => void {
     uninstallFn = null;
     document.removeEventListener('scroll', onScrollCapture, true);
     document.removeEventListener('wheel', onWheel);
+    document.removeEventListener('pointerdown', onDirectInteract, true);
+    document.removeEventListener('touchstart', onDirectInteract, true);
     window.removeEventListener('resize', onResize);
     mo?.disconnect();
     ro?.disconnect();
+    for (const state of wheelTargets.values()) {
+      if (state.raf !== null) window.cancelAnimationFrame(state.raf);
+    }
+    wheelTargets.clear();
     if (scanTimer !== null) window.clearTimeout(scanTimer);
     if (scanRaf !== null) window.cancelAnimationFrame(scanRaf);
     if (scrollRaf !== null) window.cancelAnimationFrame(scrollRaf);

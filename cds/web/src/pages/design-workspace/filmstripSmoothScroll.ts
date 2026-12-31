@@ -66,6 +66,7 @@ export function createReelMotionController(
   let rafId: number | null = null;
   let mode: 'idle' | 'glide' | 'wheel' | 'coast' = 'idle';
   let wheelTarget = 0;
+  let wheelPos = 0;
 
   const stop = () => {
     if (rafId !== null && typeof window !== 'undefined') {
@@ -140,6 +141,7 @@ export function createReelMotionController(
 
     if (prefersReducedMotion() || typeof window === 'undefined') {
       stop();
+      wheelPos = wheelTarget;
       applyLeft(track, wheelTarget);
       return;
     }
@@ -148,6 +150,7 @@ export function createReelMotionController(
 
     stop();
     mode = 'wheel';
+    wheelPos = track.scrollLeft;
 
     const tick = () => {
       if (mode !== 'wheel') return;
@@ -156,14 +159,17 @@ export function createReelMotionController(
         stop();
         return;
       }
-      const current = liveTrack.scrollLeft;
-      const diff = wheelTarget - current;
+      const liveMax = Math.max(0, liveTrack.scrollWidth - liveTrack.clientWidth);
+      wheelTarget = clampScrollLeft(wheelTarget, liveMax);
+      const diff = wheelTarget - wheelPos;
       if (Math.abs(diff) <= 0.6) {
+        wheelPos = wheelTarget;
         applyLeft(liveTrack, wheelTarget);
         stop();
         return;
       }
-      applyLeft(liveTrack, current + diff * 0.22);
+      wheelPos += diff * 0.22;
+      applyLeft(liveTrack, wheelPos);
       rafId = window.requestAnimationFrame(tick);
     };
 
@@ -179,6 +185,7 @@ export function createReelMotionController(
     stop();
     mode = 'coast';
     let velocity = Math.max(-2.6, Math.min(2.6, velocityPxPerMs));
+    let coastPos = track.scrollLeft;
     let lastAt = performance.now();
 
     const tick = (now: number) => {
@@ -190,11 +197,14 @@ export function createReelMotionController(
       }
       const dt = Math.min(32, Math.max(4, now - lastAt));
       lastAt = now;
-      const before = liveTrack.scrollLeft;
-      const after = applyLeft(liveTrack, before + velocity * dt);
+      const liveMax = Math.max(0, liveTrack.scrollWidth - liveTrack.clientWidth);
+      const nextPos = clampScrollLeft(coastPos + velocity * dt, liveMax);
+      const moved = Math.abs(nextPos - coastPos);
+      coastPos = nextPos;
+      applyLeft(liveTrack, coastPos);
       const decay = 0.92 ** (dt / 16);
       velocity *= decay;
-      if (Math.abs(velocity) < 0.04 || Math.abs(after - before) < 0.2) {
+      if (Math.abs(velocity) < 0.04 || moved < 0.05) {
         stop();
         return;
       }
