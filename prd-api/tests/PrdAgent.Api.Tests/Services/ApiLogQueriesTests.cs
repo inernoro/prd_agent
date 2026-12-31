@@ -443,7 +443,8 @@ public class ApiLogQueriesTests
             {
                 var stages = pipeline.Render(renderer).Documents;
                 Assert.False(options.AllowDiskUse);
-                Assert.Equal(new BsonDocument("$natural", stages[0].Contains("$limit") || shortSample ? -1 : 1), options.Hint);
+                if (upperOnly && shortSample && !stages[0].Contains("$limit")) Assert.Null(options.Hint);
+                else Assert.Equal(new BsonDocument("$natural", stages[0].Contains("$limit") || shortSample ? -1 : 1), options.Hint);
                 if (stages[0].Contains("$limit"))
                 {
                     if (++previews == 1) Assert.Equal(expected, stages[1]["$match"]);

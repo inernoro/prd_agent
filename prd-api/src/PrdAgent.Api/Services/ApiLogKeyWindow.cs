@@ -38,7 +38,9 @@ internal static partial class ApiLogQueries
         // 一次顺序读取，不再根据集合估值从两端重复读交集。
         IAggregateFluent<ApiRequestLog> Query() => logs.Aggregate(new AggregateOptions
             {
-                Hint = new BsonDocument("$natural", floor == null ? -1 : 1), AllowDiskUse = false,
+                // 单侧结束时间不能推断命中量。没有预览下界时保留原有查询计划选择。
+                Hint = floor == null && trackOldest ? null : new BsonDocument("$natural", floor == null ? -1 : 1),
+                AllowDiskUse = false,
                 MaxTime = HistoryStageLimit(Stopwatch.GetElapsedTime(started), RequestLimit)
             });
         Task<List<BsonDocument>> WithOptions(IAggregateFluent<BsonDocument> counted) =>
