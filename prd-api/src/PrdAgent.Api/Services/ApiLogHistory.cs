@@ -66,12 +66,17 @@ internal static partial class ApiLogQueries
             lock (_blocks)
             {
                 RemoveExpired();
+                Block? newest = null;
                 foreach (var block in _blocks)
                     if (block.Start == 0 && block.Address.Scope == scope && block.Total != null &&
-                        block.Keys.Count == take && block.Keys[^1].Time.HasValue &&
-                        (!checkpointOnly || block.Checkpoint != null))
-                        return block;
-                return null;
+                        block.Keys.Count == take && block.Keys[^1].Time.HasValue)
+                    {
+                        if (!checkpointOnly) return block;
+                        // 翻看旧页会调整 LRU 顺序，不能因此退回更早的核对边界。
+                        if (block.Checkpoint is { Source.Expired: false } &&
+                            (newest == null || block.ReadStarted > newest.ReadStarted)) newest = block;
+                    }
+                return newest;
             }
         }
 
@@ -218,7 +223,7 @@ internal static partial class ApiLogQueries
                 (trackOldest || (broad && (cutoff.At.HasValue || widePreview))) && SupportsCheckpoints(logs))
             {
                 var previous = trackOldest ? null : cache.PreviousWindow(scope, take, checkpointOnly: true);
-                var fresh = await RefreshAsync(logs, filter, cutoff, previous, take, floor, trackOldest, started, ct);
+                var fresh = await RefreshAsync(logs, filter, cutoff, previous, take, floor, trackOldest, preview.Lifetime, started, ct);
                 window = fresh.Window;
                 checkpoint = fresh.Checkpoint;
                 oldestTime = fresh.Oldest;

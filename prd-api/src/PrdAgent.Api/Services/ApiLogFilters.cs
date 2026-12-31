@@ -59,6 +59,37 @@ internal static partial class ApiLogQueries
         return true;
     }
 
+    // 历史行只累加分组计数，不对每条旧日志执行两个去重器和窗口排名。
+    // 保留无候选的组（包括仅出现在排除行中的选项），每组只累加一次总数。
+    internal static BsonDocument[] GroupFilterCandidates(BsonDocument direct)
+    {
+        var fields = direct["$group"];
+        var rank = fields["ids"]["$maxN"];
+        var candidate = rank["input"]["$cond"];
+        return [
+            new("$group", new BsonDocument
+            {
+                { "_id", new BsonDocument { { "visible", fields["_id"] }, { "app", "$AppName" }, { "client", "$ClientType" } } },
+                { "total", new BsonDocument("$sum", 1) },
+                { "keys", new BsonDocument("$push", new BsonDocument("$cond",
+                    new BsonArray { candidate[0], candidate[1], "$$REMOVE" })) }
+            }),
+            new("$unwind", new BsonDocument
+            {
+                { "path", "$keys" }, { "preserveNullAndEmptyArrays", true }, { "includeArrayIndex", "i" }
+            }),
+            new("$group", new BsonDocument
+            {
+                { "_id", "$_id.visible" },
+                { "total", new BsonDocument("$sum", new BsonDocument("$cond", new BsonArray
+                    { new BsonDocument("$gt", new BsonArray { "$i", 0 }), 0, "$total" })) },
+                { "ids", new BsonDocument("$maxN", new BsonDocument { { "n", rank["n"] }, { "input", "$keys" } }) },
+                { "AppName", new BsonDocument("$addToSet", "$_id.app") },
+                { "ClientType", new BsonDocument("$addToSet", "$_id.client") }
+            })
+        ];
+    }
+
     // 排序窗口和两组选项不能共用一个返回文档。先在服务端展开，游标每条只传窗口或一个选项。
     internal static BsonDocument FilterRows() => new("$project", new BsonDocument
     {
