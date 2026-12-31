@@ -41,6 +41,11 @@ const strip = (src: string) =>
 const PAGE = 'src/pages/visual-agent/VisualAgentWorkspaceListPage.tsx';
 const BACKDROP_PANEL = 'src/components/visual-agent/BackdropSettings.tsx';
 
+it('视觉创作的开场幕只在视口内移动，按 End 时不会把输入区滚进屏外空白', () => {
+  const layer = strip(read(PAGE)).match(/<div className="([^"]*)" aria-hidden>\s*<div className="wake-veil"\s*\/>/);
+  expect(layer?.[1].split(' ')).toEqual(expect.arrayContaining(['absolute', 'inset-0', 'overflow-hidden', 'pointer-events-none']));
+});
+
 describe('预设行六格都能点', () => {
   const page = strip(read(PAGE));
 

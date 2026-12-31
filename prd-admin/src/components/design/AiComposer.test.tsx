@@ -34,6 +34,53 @@ describe('统一 AI 输入', () => {
     vi.unstubAllGlobals();
   });
 
+  it('长稿末尾输入让操作区留在视野内，清空、读前文或切换焦点不会拉动页面', () => {
+    let report: () => void = () => { throw new Error('缺少高度观察'); };
+    const cleanup = vi.fn();
+    vi.stubGlobal('CSS', { supports: () => true });
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(cb: () => void) { report = cb; }
+      observe() {}
+      disconnect = cleanup;
+    });
+    render({ manuscript: true });
+    const text = input();
+    const frame = host.querySelector<HTMLElement>('.ai-composer')!;
+    const reveal = vi.fn();
+    frame.scrollIntoView = reveal;
+    let height = 92;
+    Object.defineProperty(text, 'clientHeight', { get: () => height });
+    report();
+    text.focus();
+    text.setSelectionRange(text.value.length, text.value.length);
+    height = 260;
+    report();
+    expect(reveal).toHaveBeenCalledWith({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
+    report();
+    height = 92;
+    report();
+    text.setSelectionRange(0, 0);
+    height = 168;
+    report();
+    text.blur();
+    text.setSelectionRange(text.value.length, text.value.length);
+    height = 260;
+    report();
+    expect(reveal).toHaveBeenCalledTimes(1);
+    render();
+    expect(cleanup).toHaveBeenCalledOnce();
+  });
+
+  it('浏览器不支持内容自适应高度时，长稿仍由稿件样式限制最大高度', () => {
+    vi.stubGlobal('CSS', { supports: () => false });
+    render({ manuscript: true });
+    Object.defineProperty(input(), 'scrollHeight', { value: 260 });
+    render({ manuscript: true, value: '一段需要校对的长稿' });
+    expect(input().style.height).toBe('260px');
+    render({ value: '一段需要校对的长稿' });
+    expect(input().style.height).toBe('116px');
+  });
+
   it('教程直接指向文本框和操作按钮，变为停止时不丢失目标', () => {
     const tour = { inputTourId: 'prompt', submitTourId: 'submit' };
     render({ tour });

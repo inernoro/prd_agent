@@ -6,10 +6,12 @@ import './aiComposer.css';
 
 const useFieldLayout = typeof window === 'undefined' ? useEffect : useLayoutEffect;
 
-export function fitComposerHeight(el: HTMLTextAreaElement) {
+export function fitComposerHeight(el: HTMLTextAreaElement, manuscript = false) {
   const y = el.scrollTop;
   el.style.height = 'auto';
-  el.style.height = (el.value ? Math.max(44, Math.min(el.scrollHeight, 116)) : 44) + 'px';
+  // 稿件的上下限由容器宽度和视口决定，交给 .ai-manuscript 的 min/max-height。
+  const measured = el.value ? el.scrollHeight : 44;
+  el.style.height = (manuscript ? measured : Math.max(44, Math.min(measured, 116))) + 'px';
   el.scrollTop = y;
 }
 
@@ -119,7 +121,7 @@ export function AiComposer({ value, onChange, label, placeholder, inputRef, id, 
   useFieldLayout(() => {
     const el = field.current;
     if (!el || window.CSS?.supports?.('field-sizing', 'content')) return;
-    const resize = () => fitComposerHeight(el);
+    const resize = () => fitComposerHeight(el, manuscript);
     resize();
     if (typeof ResizeObserver === 'undefined') return;
     let width = el.clientWidth;
@@ -128,7 +130,26 @@ export function AiComposer({ value, onChange, label, placeholder, inputRef, id, 
     });
     observer.observe(el);
     return () => observer.disconnect();
-  }, [value, field]);
+  }, [value, field, manuscript]);
+
+  // 窄栏把生成按钮排在稿件下方。浏览器只会跟随光标，粘贴后按钮可能落在滚动区外。
+  useFieldLayout(() => {
+    if (!manuscript || hideSend || typeof ResizeObserver === 'undefined') return;
+    const el = field.current;
+    const frame = el?.closest<HTMLElement>('.ai-composer');
+    if (!el || !frame) return;
+    let height = el.clientHeight;
+    const observer = new ResizeObserver(() => {
+      const current = el.clientHeight;
+      const grew = current > height;
+      height = current;
+      if (grew && el.ownerDocument.activeElement === el && el.selectionStart === el.value.length) {
+        frame.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
+      }
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [field, hideSend, manuscript]);
 
   return <AiComposerFrame {...action} className={manuscript ? `ai-manuscript ${className || ''}` : className} hideSend={hideSend}
     context={context} leading={leading} trailing={trailing} disabled={blocked || action.disabled}>

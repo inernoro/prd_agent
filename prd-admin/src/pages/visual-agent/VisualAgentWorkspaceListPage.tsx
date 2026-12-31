@@ -1556,7 +1556,12 @@ export default function VisualAgentWorkspaceListPage(props: { fullscreenMode?: b
       <PageVignette />
       {/* 唤醒幕。挂在背景与内容之间、不滚动的那一层——它遮的是整屏，不是内容的某一段。
           它退到哪里，背景才第一次在那里显影。 */}
-      {wake && <div className="wake-veil" aria-hidden />}
+      {/* 开场幕大于视口。只裁掉幕布溢出的部分，避免 End / PageDown 把整页滚到空白处。 */}
+      {wake && (
+        <div className="pointer-events-none absolute inset-0 z-[2] overflow-hidden" aria-hidden>
+          <div className="wake-veil" />
+        </div>
+      )}
       <div className="h-full min-h-0 flex flex-col overflow-auto relative" style={{ zIndex: 1 }}>
 
       {/* 顶栏：品牌 + 创作/作品 + 右侧动作，与视频创作同结构。
