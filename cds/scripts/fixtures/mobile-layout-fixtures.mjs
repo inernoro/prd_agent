@@ -287,6 +287,20 @@ const EXACT = {
     runs: [],
     environments: [],
   },
+  // 发布中心首页（GET /api/releases/hub）。形状以 web/src/pages/release-hub/hubModel.ts 的 HubData 为准。
+  '/api/releases/hub': {
+    project: { id: PROJECT_ID, name: 'fixture-project', repo: 'fixture/fixture', mainBranch: 'main' },
+    me: 'fixture-owner', now: '2026-01-01T00:00:00.000Z', etag: 'fixture-hub',
+    environments: [{
+      id: 'fixture-hub-target', name: 'fixture-hub-environment', short: 'fixture-hub-environment', group: 'internal', kind: 'production', environment: 'production',
+      primary: true, canonical: true, mode: 'project-script', host: 'fixture.example.test', user: 'fixture', port: 22, hostRef: 'fixture-host',
+      appPath: '/srv/fixture', script: 'release.sh', health: { status: 'unknown', series: [] }, commit: '0'.repeat(40), behind: 0, trail: [],
+    }],
+    versions: [{ sha: '0'.repeat(40), short: '0000000', subject: '合成版本', author: 'fixture', at: '2026-01-01T00:00:00.000Z',
+      envIds: ['fixture-hub-target'], rolling: [], failed: [], releasable: true, onMain: true }],
+    branches: [], orders: [], rules: [], attention: [], recent: [],
+    stats: { windowDays: 30, total: 0, failed: 0, ratio: null, recoveryP50Ms: null },
+  },
   '/api/deployment-runs': { runs: [] },
   '/api/deployment-versions': { versions: [] },
 };
