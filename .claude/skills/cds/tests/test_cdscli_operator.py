@@ -269,6 +269,7 @@ def test_preview_data_inspection_never_returns_expressions_or_rows(site):
                      "collation": "SQL_Latin1_General_CP1_CI_AS", "codePage": 1252, "defaultKind": "question-mark",
                      "defaultText": "????", "expression": PRIVATE}]}
     info = site.run(0, "db", "preview-data", "inspect", "--branch", "b", "--column", "dbo.Activity.Msg")
+    assert info["approval"] == {"state": "read_only"}
     assert info["inspection"]["columns"][0]["defaultText"] == "????"
     assert site.calls[-1][1].endswith("columns=dbo.Activity.Msg")
     assert all(method == "GET" for method, *_ in site.calls)
@@ -302,15 +303,63 @@ def test_preview_data_separate_requests_and_receipts(site, action, flags, extra,
     prepare()
     plan = site.run(0, *cmd)
     assert plan["operation"] == name
+    assert plan["approval"]["state"] == "preview_only"
+    assert plan["approval"]["whenDelegated"] == "submit_once"
     assert all(method == "GET" for method, *_ in site.calls)
     prepare()
+    site.replies.append((202, {"receipt": receipt("pending", opId=name)}))
     site.replies.append((200, {"receipt": receipt("completed", opId=name, verification={**proof, "private": PRIVATE})}))
-    done = site.run(0, *cmd, "--submit", "--purpose", "保留原样本，已核对预览库")
+    done = site.run(0, *cmd, "--submit", "--purpose", "保留原样本，已核对预览库",
+                    "--expect-plan", plan["approval"]["planId"], "--wait", "60")
     assert done["verification"] == proof
+    assert site.calls[-1] == ("GET", BASE + "/requests/req-1", {})
+    expected_followup = {"close": "原失败记录", "reads": "实际读表", "examples": "业务接口", "retire": "禁止重放"}
+    assert expected_followup[action] in done["message"]
     posts = [payload for method, _, payload in site.calls if method == "POST"]
     assert len(posts) == 1 and posts[0]["opId"] == name
     assert posts[0]["args"] == plan["proposed"]
     assert all(posts[0]["args"][k] == v for k, v in extra.items())
+
+
+def test_preview_submission_rechecks_site_plan_and_project_access(site, monkeypatch):
+    cmd = ("db", "preview-data", "reads", "--branch", "b", "--table", "dbo.Prize")
+    def prepare(requestable=True):
+        upgrade_site(site, tables={"dbo.Activity": ["Id"], "dbo.Prize": ["Id"]}, capabilities=False)
+        actual = site.replies[-1][1]
+        fields = ["projectId", "branchId", "resourceId", "database", "profileId", "commitSha", "readTables"]
+        site.replies.append((200, {"ok": True, "ops": [{**DB, "id": "database.sqlserver-reads",
+                             "requestable": requestable, "requiredArgs": fields}]}))
+        return actual
+    prepare(False)
+    assert site.run(0, *cmd)["approval"] == {"state": "preview_only", "whenDelegated": "check_project_access"}
+    prepare()
+    plan_id = site.run(0, *cmd)["approval"]["planId"]
+    submit = (*cmd, "--submit", "--purpose", "仅补指定表的查询权", "--expect-plan", plan_id)
+    prepare(False)
+    assert site.run(2, *submit)["code"] == "database_project_key_required"
+    for field, value in [("commitSha", "b" * 40), ("history", ["20261224065338_Changed"]),
+                         ("tables", {"dbo.Activity": ["Id"], "dbo.Prize": ["Id", "Name"]})]:
+        prepare()[field] = value
+        site.replies.pop()  # A changed plan stops before capability lookup.
+        assert site.run(2, *submit)["code"] == "sqlserver_plan_changed"
+    prepare()
+    site.replies.pop()
+    # Route the same fixture through a different origin without leaving the loopback server.
+    monkeypatch.setenv("NO_PROXY", "127.0.0.1,localhost")
+    monkeypatch.setenv("CDS_HOST", cdscli._cds_base().replace("127.0.0.1", "localhost"))
+    assert site.run(2, *submit)["code"] == "sqlserver_plan_changed"
+    assert all(method == "GET" for method, *_ in site.calls)
+
+
+def test_preview_maintenance_rejects_missing_time_evidence(site):
+    cmd = ("db", "preview-data")
+    upgrade_site(site, phase="verify", capabilities=False)
+    site.replies[-1][1]["upgrade"] = {"expires": 0, "backupId": "e"*32, "commitSha": "c"*40}
+    site.run(2, *cmd, "close", "--branch", "b", "--failed-run", "dr_" + "d"*24, "--submit")
+    upgrade_site(site, capabilities=False)
+    site.replies[-1][1]["example"] = {"status": "verify", "startedAt": -1, "commitSha": "c"*40}
+    site.run(2, *cmd, "retire", "--branch", "b", "--submit")
+    assert all(method == "GET" for method, *_ in site.calls)
 
 
 def test_preview_examples_cannot_succeed_without_revocation_proof(site):
@@ -321,7 +370,8 @@ def test_preview_examples_cannot_succeed_without_revocation_proof(site):
 
 def test_no_empty_migration_or_repeat_after_uncertain_result(site):
     upgrade_site(site, capabilities=False)
-    site.run(0, "db", "preview-data", "reads", "--branch", "b", "--table", "dbo.Activity", "--submit")
+    done = site.run(0, "db", "preview-data", "reads", "--branch", "b", "--table", "dbo.Activity", "--submit")
+    assert done["approval"] == {"state": "not_required"}
     upgrade_site(site, phase="verify", capabilities=False)
     result = site.run(2, "db", "preview-data", "examples", "--branch", "b", "--table", "dbo.Activity", "--expected-rows", "33", "--submit")
     assert result["code"] == "sqlserver_upgrade_active"

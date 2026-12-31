@@ -61,7 +61,7 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any, NoReturn, Optional
 
-VERSION = "0.27.57"  # ← bundled cli 变更时 bump；服务端自动读这一行
+VERSION = "0.27.58"  # ← bundled cli 变更时 bump；服务端自动读这一行
 
 CDS_SKILLS = ("cds", "cds-design", "cds-build", "cds-project-scan", "cds-deploy-pipeline", "cds-release", "preview-url")
 
@@ -1984,6 +1984,13 @@ def _operator_receipt(payload: Any, *, expected_op: str | None = None, expected_
                 data["message"] = "已授权原库升级，尚未迁移。按获批提交开启迁移并部署，种子保持关闭，随后核验原库。"
             if proof["kind"] == "sqlserver_preview":
                 data["message"] = "预览库与账号已准备。请在授权窗口内按批准的提交部署，核实迁移、授权和业务结果。"
+            if op in _MAINTENANCE_OPS:
+                data["message"] = {
+                    "sqlserver_failed_closed": "已按失败收尾。用 db preview-data inspect 核实原失败记录和原库，按委托范围核对缺失读权。",
+                    "sqlserver_reads": "已补业务查询权。用 db preview-data inspect 比对实际读表和授权记录。若委托还包含样本导入，核验独立工具后另单申请。",
+                    "sqlserver_examples": "样本任务完成，临时账号已回收。核对实际增量、原数据、中文回读和业务接口，勿重放。",
+                    "sqlserver_example_retired": "临时账号已回收。写入结果仍需核实，禁止重放样本任务。",
+                }[proof["kind"]]
         elif status == "completed":
             data.update(status="unknown", code="execution_unknown", nextAction="verify_result",
                         message="回执与执行证据不一致，请核实结果，禁止重放。", retryable=False)
@@ -2337,9 +2344,20 @@ def _inspect_sql_columns(raw, requested):
     return {"databaseCollation": raw["databaseCollation"], "columns": safe}
 
 
+def _preview_plan_id(op, params, result):
+    # Bind the agent's next invocation to the inspected site, target, schema and change.
+    # This is only a local comparison. The server still checks the request and approval.
+    snapshot = {k: result.get(k) for k in ("status", "history", "tables", "authorizedTables", "upgrade",
+                                          "failedUpgrade", "example")}
+    plan = json.dumps([_cds_base(), op, params, snapshot], sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(plan.encode("utf-8")).hexdigest()
+
+
 def _preview_data(args, result, target, env, timeout):
     """Recovery, additive API reads and one-shot imports have separate approvals."""
     action = args.data_action
+    if args.expect_plan is not None and not args.submit:
+        _preview_block("--expect-plan 仅用于核对即将提交的申请。")
     build = None
     if args.tool_digest is not None or args.tool_dll is not None:
         if (action != "examples" or not re.fullmatch(r"sha256:[a-f0-9]{64}", args.tool_digest or "")
@@ -2349,7 +2367,8 @@ def _preview_data(args, result, target, env, timeout):
     if action == "inspect":
         if args.submit or args.table or args.failed_run or args.expected_rows is not None:
             _preview_block("inspect 只核验结构和列信息，不提交操作。")
-        ok(result, note="已核对原库绑定与结构。列编码不保证应用参数、长度和业务行回读正确。")
+        ok(dict(result, approval={"state": "read_only"}),
+           note="已核对原库绑定与结构。未提交申请。列编码仍需结合应用参数、长度和业务行回读验证。")
     if args.column or (action != "examples" and args.expected_rows is not None) or (action != "close" and args.failed_run):
         _preview_block("请分开核验列、收尾失败部署、追加读权和写入样本。")
     if any(env.get("DatabaseMigration__" + k) != "false" for k in ("Enabled", "SeedEnabled")):
@@ -2362,12 +2381,12 @@ def _preview_data(args, result, target, env, timeout):
     if action != "retire" and sample.get("status") == "verify":
         _preview_block("样本结果待核实。先查原回执和业务行，确认后用 retire 回收原账号。", "sqlserver_examples_pending")
     if action == "retire":
-        if args.table or sample.get("status") != "verify" or sample.get("startedAt", 0) > time.time() * 1000 - 300_000:
+        if args.table or sample.get("status") != "verify" or not 0 < sample.get("startedAt", 0) <= time.time() * 1000 - 300_000:
             _preview_block("只有样本结果未确认且已满 5 分钟才能复核并回收原账号。")
         params.update(startedAt=sample["startedAt"])
     elif action == "close":
         old = result.get("upgrade", {})
-        if (result["status"] != "verify" or not old.get("backupId") or old.get("expires", 0) > time.time() * 1000
+        if (result["status"] != "verify" or not old.get("backupId") or not 0 < old.get("expires", 0) <= time.time() * 1000
                 or args.table or not re.fullmatch(r"dr_[0-9a-f]{24}", args.failed_run or "")):
             _preview_block("仅可核实已过期且有备份的失败单。请指定原失败部署 --failed-run。", "sqlserver_review_required")
         params.update(failedRunId=args.failed_run, backupId=old["backupId"])
@@ -2379,7 +2398,7 @@ def _preview_data(args, result, target, env, timeout):
         if action == "reads":
             new = [t for t in args.table if t not in result["authorizedTables"]]
             if not new:
-                ok(result, note="这些表已有业务查询权限，未提交申请。")
+                ok(dict(result, approval={"state": "not_required"}), note="这些表已有业务查询权限，未提交申请。")
             if len(new) + len(result["authorizedTables"]) > 16:
                 _preview_block("含现有读权最多允许 16 张表。")
             params.update(readTables=new)
@@ -2389,12 +2408,21 @@ def _preview_data(args, result, target, env, timeout):
             if result.get("example", {}).get("commitSha") == result["commitSha"]:
                 _preview_block("同一提交已有样本任务，请核对原申请。", "sqlserver_examples_pending")
             params.update(insertTables=args.table, expectedRows=args.expected_rows, toolBuild=build)
+    plan_id = _preview_plan_id(op, params, result)
+    if args.expect_plan is not None and args.expect_plan != plan_id:
+        _preview_block("原站点、目标、结构或变更内容与预演不符。未提交，请重新核对委托范围和计划。", "sqlserver_plan_changed")
     capability = next((item for item in _operator_capabilities() if item["id"] == op), None)
     if not capability or not capability["requiresProjectKey"] or set(capability["requiredArgs"]) != set(params):
-        _preview_block("当前站点未提供此操作，不得改用初始化、空迁移或任意 SQL。", "unsupported")
+        _preview_block("当前凭据的操作目录缺少匹配入口。核对站点版本和原项目连接，不得用初始化、空迁移或任意 SQL 绕行。", "unsupported")
     if not args.submit:
-        ok(dict(result, operation=op, proposed=params, requestable=capability["requestable"]),
-           note="仅核对绑定和目标。提交时平台还会校验备份或工具镜像，未发起申请。")
+        approval = {"state": "preview_only", "whenDelegated": "check_project_access"}
+        note = "本次预演未提交。当前凭据不能申请，请核对或恢复本人在目标项目的连接。"
+        if capability["requestable"]:
+            approval.update(whenDelegated="submit_once", planId=plan_id)
+            note = ("本次预演未提交。仅核查到此结束。已明确委托此变更时，智能体先核对原申请，"
+                    "确认没有在途单且无未明结果再补齐 --purpose，追加 --expect-plan <planId> --submit --wait 60，"
+                    "由 CDS 管理员审批一次。无需在聊天中重复确认。提交时平台还会校验备份或工具镜像。")
+        ok(dict(result, operation=op, proposed=params, requestable=capability["requestable"], approval=approval), note=note)
     if not capability["requestable"]:
         _preview_block("请复用目标项目身份提交。", "database_project_key_required")
     if not args.purpose:
@@ -16842,6 +16870,7 @@ def _build_parser() -> argparse.ArgumentParser:
     data.add_argument("--tool-digest", help="CNB 独立工具在 CI 推送时返回的 sha256 镜像摘要")
     data.add_argument("--tool-dll", help="与构建摘要一起指定工具入口，如 Demo.PreviewData.dll")
     data.add_argument("--submit", action="store_true", help="提交本次申请，默认仅核对")
+    data.add_argument("--expect-plan", help="提交时核对预演返回的 approval.planId，发生变化则停止")
     data.add_argument("--purpose", help="用途、证据与影响，不含凭据")
     data.add_argument("--wait", type=int, dest="timeout")
     data.set_defaults(func=cmd_db_upgrade_plan)

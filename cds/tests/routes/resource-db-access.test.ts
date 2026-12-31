@@ -149,7 +149,8 @@ function makeHarness(): {
       Object.assign(req, { cdsUser: { id: 'viewer', status: 'active', authProvider: 'local' }, cdsSession: { id: 'signed-in' } });
     }
     if (req.headers['x-test-project-key']) {
-      (req as any).cdsProjectKey = { projectId: req.headers['x-test-project-key'] === '1' ? 'prd-agent' : 'other-project', keyId: 'test-key' };
+      (req as any).cdsProjectKey = { projectId: req.headers['x-test-project-key'] === '1' ? 'prd-agent' : 'other-project',
+        keyId: req.headers['x-test-key-id'] || 'test-key' };
     }
     if (req.headers['x-test-ai-session'] === 'initial') {
       Object.assign(req, { _aiSession: { id: 'static', token: 'fixture-instance' } });
@@ -1301,6 +1302,8 @@ describe('resource database access', () => {
           verified = true;
           const submitted = await close();
           expect(submitted.body.receipt.status).toBe('pending');
+          expect(submitted.body.request.id).not.toBe(stale.body.request.id);
+          expect((await close()).body.receipt.id).toBe(submitted.body.request.id);
           const done = await approve(submitted.body.request.id, 'session');
           expect(done.request.approvedScope).toBe('once');
           expect(done.receipt.verification).toMatchObject({ kind: 'sqlserver_failed_closed', closedFailed: true });
@@ -1314,6 +1317,41 @@ describe('resource database access', () => {
           expect((await close()).body.receipt.status).toBe('not_accepted');
           expect((await upgrade()).body.receipt.status).toBe('pending');
         } finally { vi.useRealTimers(); }
+      });
+
+      it('预览库只合并同一凭据、同一目标和用途的待审重试，不延长审批期限', async () => {
+        const h = await initialized();
+        running(h);
+        const original = h.create.getMockImplementation()!;
+        h.create.mockImplementation(input => {
+          const r = original(input);
+          if (input.includes('CDS_SCHEMA_OK')) r.stdout = 'CDS_C:Prize:Id\nCDS_C:Item:Id\n' + r.stdout;
+          return r;
+        });
+        const action = { readTables: ['dbo.Prize'] };
+        const submit = () => maintain('reads', action);
+        const first = (await submit()).body.receipt;
+        expect(first.status).toBe('pending');
+        const another = await maintain('reads', action, { ...project, 'x-test-key-id': 'other-key' });
+        const differentTable = await maintain('reads', { readTables: ['dbo.Item'] });
+        const differentPurpose = await request(server!, 'POST', endpoint, {
+          opId: 'database.sqlserver-reads', purpose: '核实另一项预览测试的查询范围', args: { ...library, ...action },
+        }, project);
+        h.status.history.push('NextMigration');
+        const changedBaseline = await submit();
+        h.status.history.pop();
+        for (const response of [another, differentTable, differentPurpose, changedBaseline]) {
+          expect(response.body.receipt.status).toBe('pending');
+          expect(response.body.receipt.id).not.toBe(first.id);
+        }
+        expect((await submit()).body.receipt).toEqual(first);
+        vi.useFakeTimers({ toFake: ['Date'], now: Date.parse(first.requestedAt) + 86_400_001 });
+        try {
+          const renewed = (await submit()).body.receipt;
+          expect(renewed.status).toBe('pending');
+          expect(renewed.id).not.toBe(first.id);
+        } finally { vi.useRealTimers(); }
+        expect(h.sql()).not.toContain('GRANT SELECT');
       });
 
       it('没有新迁移时单独补业务 SELECT，保留原网页读表范围，不能附带写权或重放', async () => {
@@ -1334,8 +1372,9 @@ describe('resource database access', () => {
           { readTables: ['dbo.Prize; DELETE'] }, { ...action, commitSha: 'f'.repeat(40) }]) {
           expect((await maintain('reads', input)).body.receipt.status).toBe('not_accepted');
         }
-        const submitted = await maintain('reads', action);
+        const [submitted, retry] = await Promise.all([maintain('reads', action), maintain('reads', action)]);
         expect(submitted.body.receipt.status).toBe('pending');
+        expect(retry.body.receipt).toEqual(submitted.body.receipt);
         expect(applied).toBe(false);
         const done = await approve(submitted.body.request.id, 'session');
         expect(done.request.approvedScope).toBe('once');
@@ -1408,6 +1447,7 @@ describe('resource database access', () => {
           toolBuild: cnb ? { digest, dll: 'Demo.PreviewData.dll' } : null });
         const requested = await submit();
         expect(requested.body.receipt.status).toBe('pending');
+        expect((await submit()).body.receipt.id).toBe(requested.body.request.id);
         expect(launched).toBe(0);
         expect(pulls).toBe(0);
         if (mode === '镜像切换') image = 'sha256:' + '4'.repeat(64);
@@ -1451,7 +1491,9 @@ describe('resource database access', () => {
           vi.useFakeTimers({ toFake: ['Date'], now: startedAt + 301000 });
           try {
             canRevoke = true;
-            const cleaned = await approve((await retire()).body.request.id);
+            const pending = (await retire()).body.request.id;
+            expect((await retire()).body.receipt.id).toBe(pending);
+            const cleaned = await approve(pending);
             expect(cleaned.receipt.verification).toEqual({ kind: 'sqlserver_example_retired', revoked: true });
             expect((await submit()).body.receipt.code).toBe('sqlserver_examples_pending');
             expect((await upgrade()).body.receipt.status).toBe('pending');
