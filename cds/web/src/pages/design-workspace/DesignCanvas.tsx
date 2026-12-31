@@ -598,9 +598,6 @@ export function DesignCanvas({ entry, version, comparing, active, full, command,
               data-reel-state={reelState}
               aria-current={isCurrent}
               title={`${stateText}（${i + 1}/${screens.length}）· ${item.name}`}
-              onMouseDown={event => {
-                if (event.button === 0) event.preventDefault();
-              }}
               onClick={() => select(item.id)}
             >
               <span className="db-present-reel-thumb" aria-hidden="true">

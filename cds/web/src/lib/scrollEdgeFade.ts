@@ -95,8 +95,21 @@ function detectStickyTopDescendant(el: HTMLElement): boolean {
     return true;
   }
   const stickyCandidate = el.querySelector('.sticky');
-  if (stickyCandidate instanceof HTMLElement && window.getComputedStyle(stickyCandidate).position === 'sticky') {
-    return true;
+  if (stickyCandidate instanceof HTMLElement) {
+    const s = window.getComputedStyle(stickyCandidate);
+    if (s.position === 'sticky' && s.top !== 'auto' && stickyCandidate.closest('[data-cds-fade-y], .cds-main') !== stickyCandidate) {
+      // 确保该吸顶元素属于当前滚动容器而非更内层的子滚动容器
+      let ancestor = stickyCandidate.parentElement;
+      let belongsToCurrent = true;
+      while (ancestor && ancestor !== el) {
+        if (isScrollableOverflow(window.getComputedStyle(ancestor).overflowY)) {
+          belongsToCurrent = false;
+          break;
+        }
+        ancestor = ancestor.parentElement;
+      }
+      if (belongsToCurrent) return true;
+    }
   }
   const directChildren = el.children;
   for (let i = 0; i < directChildren.length && i < 12; i += 1) {
