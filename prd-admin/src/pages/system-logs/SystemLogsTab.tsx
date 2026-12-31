@@ -128,11 +128,16 @@ export default function SystemLogsTab() {
   const [queryError, setQueryError] = useState('');
   const runningRequest = useRef<AbortController | null>(null);
   const listRequest = useRef<AbortController | null>(null);
+  const countRequest = useRef<AbortController | null>(null);
+  const confirmedPreview = useRef<{ preview: string; verified: string } | null>(null);
+  const upperBound = useRef<{ to: string; key: string } | null>(null);
+  const [reusedRange, setReusedRange] = useState(false);
+  const [orderChanged, setOrderChanged] = useState(false);
   const [items, setItems] = useState<ApiLogsListItem[]>([]);  // 非进行中的列表
   const [total, setTotal] = useState<number | null>(null);
   const [hasMore, setHasMore] = useState(false);
   const [countQuery, setCountQuery] = useState<{
-    params: ApiLogsListParams; signal: AbortSignal; failed: boolean;
+    params: ApiLogsListParams; failed: boolean;
   } | null>(null);
   const [page, setPage] = useState(1);
   const [historyKey, setHistoryKey] = useState<string>();
@@ -174,8 +179,9 @@ export default function SystemLogsTab() {
   const [relatedLlmLoading, setRelatedLlmLoading] = useState(false);
 
   const totalPages = total == null ? null : Math.max(1, Math.ceil(total / pageSize));
-  // 最近写入的候选可能与按请求时间排序的第一页不同，核对后才能继续翻页。
-  const canNext = !loading && !historyExpired && (totalPages == null ? hasMore && !countQuery?.params.previewKey : page < totalPages);
+  // 新版服务给预览分配独立的分页标识。旧服务只提供首页摘要时仍等核对完成。
+  const canNext = !loading && !historyExpired && (totalPages == null
+    ? hasMore && (!!historyKey || !countQuery?.params.previewKey) : page < totalPages);
   const canPrevious = !loading && !historyExpired && page > 1;
 
   // 加载进行中任务（独立请求，用于自动刷新）
@@ -241,18 +247,25 @@ export default function SystemLogsTab() {
   }, [qUserId, qPath, qRequestId, qStatusCode, qClientType, qMethod, qAppName, qDirection, qStatus, qFrom, qTo, excludeNoise]);
 
   // 加载非进行中任务（分页）
-  const load = useCallback(async (targetPage = 1, continueKey?: string) => {
+  const load = useCallback(async (targetPage = 1, continueKey?: string, refining = false) => {
     listRequest.current?.abort();
     const controller = new AbortController();
     listRequest.current = controller;
     let awaitingTotal = false;
+    // 只有自动补入开始时间时才提示服务端核对上次结果。主动刷新不带旧标识。
+    const previous = refining && qFrom && upperBound.current?.to === qTo ? upperBound.current.key : undefined;
+    if (!continueKey) {
+      upperBound.current = null;
+      confirmedPreview.current = null;
+      countRequest.current?.abort();
+      countRequest.current = null;
+    }
     setLoading(true);
     setQueryError('');
     const fail = (message: string) => {
       if (controller.signal.aborted) return;
       setQueryError(message);
-      // 同条件刷新或翻页打断了上次统计。保留原页，重试须使用仍有效的取消信号。
-      setCountQuery((previous) => previous && { ...previous, signal: controller.signal, failed: true });
+      if (!continueKey) setCountQuery((previous) => previous && { ...previous, failed: true });
     };
     try {
       const statusCodeValue = qStatusCode.trim() ? Number(qStatusCode) : undefined;
@@ -262,6 +275,7 @@ export default function SystemLogsTab() {
       const params: ApiLogsListParams = {
         phase: !continueKey && targetPage === 1 && qStatus !== 'running' ? 'page' : undefined,
         historyKey: continueKey,
+        previewKey: previous,
         page: targetPage,
         pageSize,
         userId: qUserId || undefined,
@@ -278,23 +292,43 @@ export default function SystemLogsTab() {
         to: qTo || undefined,
         excludeNoise: excludeNoise || undefined,
       };
-      const res = await getApiLogs(params, controller.signal);
+      let res = await getApiLogs(params, controller.signal);
       if (controller.signal.aborted) return;
+      // 迟到的预览过期响应不能使已核对的窗口失效。仅用新标识再取用户点击的那一页。
+      let requestedKey = continueKey;
+      const confirmed = confirmedPreview.current;
+      if (confirmed && requestedKey === confirmed.preview && !res.success && res.error?.code === 'LOG_HISTORY_EXPIRED') {
+        requestedKey = confirmed.verified;
+        res = await getApiLogs({ ...params, historyKey: requestedKey }, controller.signal);
+        if (controller.signal.aborted) return;
+      }
       // 滚动更新时旧服务可能忽略查询标识，不把它的实时页接到已有结果上。
-      if (continueKey && (res.success ? res.data.historyKey !== continueKey : res.error?.code === 'LOG_HISTORY_EXPIRED')) {
+      if (requestedKey && (res.success ? res.data.historyKey !== requestedKey : res.error?.code === 'LOG_HISTORY_EXPIRED')) {
+        countRequest.current?.abort();
+        countRequest.current = null;
+        setCountQuery(null);
         setHistoryExpired(true);
       } else if (res.success) {
-        setHistoryKey(res.data.historyKey);
         setHistoryExpired(false);
         setPage(targetPage);
         setItems(res.data.items);
-        setTotal(res.data.total ?? null);
         setHasMore(res.data.hasMore === true);
-        awaitingTotal = params.phase === 'page' && res.data.total == null;
-        setCountQuery(awaitingTotal ? {
-          params: { ...params, phase: 'total', previewKey: res.data.previewKey },
-          signal: controller.signal, failed: false,
-        } : null);
+        setOrderChanged(false);
+        if (!continueKey) setReusedRange(!!previous && previous === res.data.previewKey && res.data.total != null);
+        // 迟到的预览页只更新记录和页码，不能覆盖已核对的总数和分页标识。
+        if (!continueKey || res.data.total != null) {
+          setHistoryKey(res.data.historyKey);
+          setTotal(res.data.total ?? null);
+          if (params.phase === 'page' && res.data.total == null) {
+            awaitingTotal = true;
+            setCountQuery({
+              params: { ...params, phase: 'total', previewKey: res.data.previewKey },
+              failed: false,
+            });
+          } else {
+            setCountQuery(null);
+          }
+        }
         setQueryError('');
       } else {
         fail(res.error?.message || '日志暂时无法读取，请缩小日期范围后重试。');
@@ -304,7 +338,7 @@ export default function SystemLogsTab() {
     } finally {
       if (!controller.signal.aborted) {
         setLoading(false);
-        if (!awaitingTotal) setMetaState((state) => state === 'waiting' ? 'loading' : state);
+        if (!awaitingTotal && !countRequest.current) setMetaState((state) => state === 'waiting' ? 'loading' : state);
       }
     }
   }, [pageSize, qUserId, qPath, qRequestId, qStatusCode, qClientType, qMethod, qAppName, qDirection, qStatus, qFrom, qTo, excludeNoise]);
@@ -336,26 +370,54 @@ export default function SystemLogsTab() {
     }
   };
 
-  // 首批日志提交到页面后再统计。与列表共用取消信号，旧结果不能覆盖新筛选或下一页。
+  // 翻预览页不打断同一次统计。切换筛选或离开页面时才取消两条请求。
   useEffect(() => {
-    if (!countQuery || countQuery.failed || countQuery.signal.aborted) return;
-    const { params, signal } = countQuery;
+    if (!countQuery || countQuery.failed) return;
+    const controller = new AbortController();
+    countRequest.current = controller;
+    const { signal } = controller;
+    const { params } = countQuery;
+    // 选项与统计在服务端串行。在清理本轮统计之前启动选项加载。
+    const startOptions = () => setMetaState((state) => state === 'waiting' ? 'loading' : state);
     void getApiLogs(params, signal).then(res => {
       if (signal.aborted) return;
+      startOptions();
+      if (!res.success && res.error?.code === 'LOG_HISTORY_EXPIRED') {
+        setCountQuery(null);
+        setHistoryExpired(true);
+        listRequest.current?.abort();
+        setLoading(false);
+        return;
+      }
       if (!res.success || res.data.total == null) {
         setCountQuery({ ...countQuery, failed: true });
         return;
       }
-      if (res.data.replacePage) setItems(res.data.items);
+      if (!params.from && params.to && res.data.historyKey) {
+        upperBound.current = { to: params.to, key: res.data.historyKey };
+      }
+      confirmedPreview.current = params.previewKey && res.data.historyKey && !res.data.replacePage
+        ? { preview: params.previewKey, verified: res.data.historyKey } : null;
+      if (res.data.replacePage) {
+        // 补写造成页序变化时整体切换，不能把新首页插在旧预览页前面。
+        listRequest.current?.abort();
+        setLoading(false);
+        setItems(res.data.items);
+        setPage(1);
+        setOrderChanged(true);
+      }
       setHistoryKey(res.data.historyKey);
       setTotal(res.data.total);
       setCountQuery(null);
     }).catch(() => {
-      if (!signal.aborted) setCountQuery({ ...countQuery, failed: true });
-    }).finally(() => {
-      // 统计与筛选项在服务端串行。统计完成或失败后再请求选项，排队不能耗尽第二个请求的时限。
-      if (!signal.aborted) setMetaState((state) => state === 'waiting' ? 'loading' : state);
+      if (signal.aborted) return;
+      startOptions();
+      setCountQuery({ ...countQuery, failed: true });
     });
+    return () => {
+      controller.abort();
+      if (countRequest.current === controller) countRequest.current = null;
+    };
   }, [countQuery]);
 
   // 先显示首批日志，再加载应用和客户端选项。筛选失败可独立重试，不重查列表。
@@ -383,13 +445,20 @@ export default function SystemLogsTab() {
   useEffect(() => {
     setPage(1);
     setHistoryKey(undefined);
+    setOrderChanged(false);
+    setReusedRange(false);
     setHistoryExpired(false);
     setItems([]);
     setTotal(null);
     setHasMore(false);
     setCountQuery(null);
-    void load();
-    return () => { listRequest.current?.abort(); listRequest.current = null; };
+    void load(1, undefined, true);
+    return () => {
+      listRequest.current?.abort();
+      countRequest.current?.abort();
+      listRequest.current = null;
+      countRequest.current = null;
+    };
   }, [load]);
 
   useEffect(() => {
@@ -419,7 +488,8 @@ export default function SystemLogsTab() {
 
   const counting = !loading && countQuery && (
     <span role="status" className="inline-flex items-center gap-1">
-      {countQuery.params.previewKey && '最近写入 · '}
+      {!isMobile && countQuery.params.previewKey && (countQuery.params.to ? '历史预览 · ' : '最近写入 · ')}
+      {historyKey && `第 ${page} 页 · `}
       {countQuery.failed ? (
         <Button variant="ghost" size="sm" onClick={() => setCountQuery({ ...countQuery, failed: false })}>重试统计</Button>
       ) : <><MapSpinner size={12} />正在统计总数</>}
@@ -441,6 +511,8 @@ export default function SystemLogsTab() {
         </div>
       )}
       <LogArchivePanel />
+      {reusedRange && !historyExpired && <p role="status" className="text-sm text-token-muted">开始时间覆盖了上次查询的全部记录，已沿用该结果。点击刷新可查看更新。</p>}
+      {orderChanged && !historyExpired && <p role="status" className="text-sm text-token-muted">日志顺序已更新，已从第一页重新显示。</p>}
       {historyExpired && (
         <div role="status" className="flex flex-wrap items-center gap-2 text-sm text-token-secondary">
           本次查询已失效，已保留当前页。请重新查询，从第一页继续查看。
@@ -625,10 +697,20 @@ export default function SystemLogsTab() {
             </label>
           </div>
           <div className="flex items-center gap-2">
-            <Button variant="secondary" size="sm" onClick={() => { void load(); setFiltersOpen(false); }} disabled={loading}>
+            <Button variant="secondary" size="sm" onClick={() => {
+              // 输入改变时已经自动查询。再次应用沿用当前结果，显式刷新才读取新增记录。
+              if (!historyKey || historyExpired) void load();
+              else if (page !== 1 || queryError) void load(1, historyKey);
+              setFiltersOpen(false);
+            }} disabled={loading}>
               <Filter size={16} />
               应用过滤
             </Button>
+            {historyKey && !countQuery && !historyExpired && (
+              <Button variant="ghost" size="sm" disabled={loading} onClick={() => { void load(); setFiltersOpen(false); }}>
+                刷新
+              </Button>
+            )}
             <Button
               variant="ghost"
               size="sm"

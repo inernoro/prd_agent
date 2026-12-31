@@ -15,7 +15,7 @@ import { SqlServerWebReadPanel } from '@/components/branch/SqlServerWebReadPanel
 import { DatabasePassPanel } from '@/components/branch/DatabasePassPanel';
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { deferredPanel } from './DeferredPanel';
-import { AlertCircle, ArrowDownToLine, Braces, CheckCircle2, ChevronDown, ChevronUp, Clock, Columns2, Copy, Database, Eye, EyeOff, ExternalLink, GitBranch, GitPullRequest, HelpCircle, Loader2, Maximize2, Minimize2, MoreHorizontal, Play, PowerOff, RefreshCw, Rocket, RotateCw, Search, Settings, Square, Table2, Terminal, Trash2, WrapText, Wrench, X } from 'lucide-react';
+import { AlertCircle, ArrowDownToLine, Braces, CheckCircle2, ChevronDown, ChevronRight, ChevronUp, Clock, Columns2, Copy, Database, Eye, EyeOff, ExternalLink, GitBranch, GitPullRequest, HelpCircle, Loader2, Maximize2, Minimize2, MoreHorizontal, Play, PowerOff, RefreshCw, Rocket, RotateCw, Search, Settings, Square, Table2, Terminal, Trash2, WrapText, Wrench, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { DropdownDivider, DropdownItem, DropdownLabel, DropdownMenu } from '@/components/ui/dropdown-menu';
@@ -7008,6 +7008,8 @@ function MongoResourceDataPanel({ resource, onWorkbenchDismiss }: { resource: Br
   const selectedDatabaseRef = useRef('');
   const [selectedCollection, setSelectedCollection] = useState('');
   const [mongoTreeFilter, setMongoTreeFilter] = useState('');
+  // 窄屏（< 1024px）采用分段切换「查询与结果 / 库与集合」，让首屏工作区 >= 70% 直接落在查询与结果（BRD-F7D9AE 01 标杆）；桌面 lg:grid 保持双栏常驻零改动。
+  const [mobilePane, setMobilePane] = useState<'console' | 'tree'>('console');
   const [command, setCommand] = useState(defaultMongoCommand(''));
   const [resultMode, setResultMode] = useState<WorkbenchResultMode>('table');
   const [commandState, setCommandState] = useState<MongoCommandState>({ status: 'idle', documents: [] });
@@ -7167,14 +7169,41 @@ function MongoResourceDataPanel({ resource, onWorkbenchDismiss }: { resource: Br
 
   const workbenchBody = (
         <div className="flex min-h-0 flex-col text-sm lg:grid lg:h-full lg:grid-cols-[20rem_minmax(0,1fr)]">
-          <aside className="flex min-h-0 flex-col border-b border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))]/25 lg:border-b-0 lg:border-r">
+          {/* 窄屏分段切换条：默认落在「查询与结果」，点击「库与集合」切换库树且点选集合后自动回切查询 */}
+          <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))]/35 px-3 py-2 lg:hidden" role="tablist" aria-label="MongoDB 视图切换">
+            <div className="inline-flex rounded-lg bg-[hsl(var(--surface-sunken))] p-0.5">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={mobilePane === 'console'}
+                onClick={() => setMobilePane('console')}
+                className={`cds-touch-target inline-flex h-8 items-center gap-1.5 rounded-md px-3 text-xs font-medium transition-colors ${mobilePane === 'console' ? 'bg-[hsl(var(--surface-raised))] font-semibold text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}
+              >
+                <Terminal className="h-3.5 w-3.5 shrink-0" />
+                查询与结果
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={mobilePane === 'tree'}
+                onClick={() => setMobilePane('tree')}
+                className={`cds-touch-target inline-flex h-8 items-center gap-1.5 rounded-md px-3 text-xs font-medium transition-colors ${mobilePane === 'tree' ? 'bg-[hsl(var(--surface-raised))] font-semibold text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}
+              >
+                <Database className="h-3.5 w-3.5 shrink-0" />
+                库与集合{databasesState.databases.length > 0 ? ` (${databasesState.databases.length})` : ''}
+              </button>
+            </div>
+            <span className="min-w-0 truncate font-mono text-[0.6875rem] text-muted-foreground">{mongoTargetText}</span>
+          </div>
+
+          <aside className={`${mobilePane === 'tree' ? 'flex' : 'hidden'} min-h-0 flex-col border-b border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))]/25 lg:flex lg:border-b-0 lg:border-r`}>
             <div className="border-b border-[hsl(var(--hairline))] px-3 py-3">
               <div className="flex items-center justify-between gap-2">
                 <div className="min-w-0 flex-1">
                   <div className="text-xs font-semibold">数据库 / collection</div>
                   <div className="mt-0.5 truncate font-mono text-[0.6875rem] text-muted-foreground" title={formatResourceHeadingWithPort(resource)}>{formatResourceHeadingWithPort(resource)}</div>
                 </div>
-                <Button type="button" size="sm" variant="outline" disabled={databasesState.status === 'loading'} onClick={() => void loadDatabases()}>
+                <Button type="button" size="sm" variant="outline" className="cds-touch-target" aria-label="刷新数据库列表" disabled={databasesState.status === 'loading'} onClick={() => void loadDatabases()}>
                   <RefreshCw className={databasesState.status === 'loading' ? 'animate-spin' : ''} />
                 </Button>
               </div>
@@ -7223,7 +7252,7 @@ function MongoResourceDataPanel({ resource, onWorkbenchDismiss }: { resource: Br
                             setCommandState({ status: 'idle', documents: [] });
                           }}
                         >
-                          <span className="text-muted-foreground">{activeDatabase ? '▾' : '▸'}</span>
+                          {activeDatabase ? <ChevronDown className="h-3.5 w-3.5 shrink-0 text-muted-foreground" /> : <ChevronRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />}
                           <Database className="h-3.5 w-3.5 shrink-0 text-ok" />
                           <span className="min-w-0 flex-1 truncate font-mono">{db.name}</span>
                           {isConfigured ? <span className="rounded-sm bg-primary/10 px-1.5 py-0.5 text-[0.625rem] text-primary">默认</span> : null}
@@ -7244,6 +7273,7 @@ function MongoResourceDataPanel({ resource, onWorkbenchDismiss }: { resource: Br
                                     setSelectedCollection(collection.name);
                                     setCommand(defaultMongoCommand(collection.name));
                                     setSelectedDocumentIndex(0);
+                                    setMobilePane('console');
                                   }}
                                 >
                                   <Table2 className="h-3.5 w-3.5 shrink-0" />
@@ -7273,14 +7303,14 @@ function MongoResourceDataPanel({ resource, onWorkbenchDismiss }: { resource: Br
             </div>
           </aside>
 
-          <main className="flex min-h-0 min-w-0 flex-col lg:grid lg:grid-rows-[15.3125rem_auto_minmax(0,1fr)]">
+          <main className={`${mobilePane === 'console' ? 'flex' : 'hidden'} min-h-0 min-w-0 flex-col lg:grid lg:grid-rows-[15.3125rem_auto_minmax(0,1fr)]`}>
             <section className="flex min-h-0 flex-col overflow-hidden border-b border-[hsl(var(--hairline))] bg-background/30">
               <div className="flex shrink-0 items-center justify-between gap-3 border-b border-[hsl(var(--hairline))] px-3 py-2">
                 <div className="min-w-0">
                   <div className="text-xs font-semibold">MongoDB Console<span className="ml-1.5 rounded-sm bg-muted px-1.5 py-0.5 text-[0.625rem] text-muted-foreground">只读</span></div>
                   <div className="mt-0.5 truncate font-mono text-[0.6875rem] text-muted-foreground">{mongoTargetText}</div>
                 </div>
-                <Button type="button" size="sm" disabled={!selectedDatabase || !command.trim() || commandState.status === 'loading'} onClick={() => void runMongoCommand()}>
+                <Button type="button" size="sm" className="cds-touch-target shrink-0" disabled={!selectedDatabase || !command.trim() || commandState.status === 'loading'} onClick={() => void runMongoCommand()}>
                   {commandState.status === 'loading' ? <Loader2 className="animate-spin" /> : <Play />}
                   执行
                 </Button>
@@ -7390,9 +7420,10 @@ function MongoStructuredWritePanel({
   const jsonCls = `${inputCls} min-h-[4rem] font-mono leading-5`;
   const canSubmit = !disabled && state.status !== 'loading' && (form.collection || selectedCollection).trim().length > 0 && form.confirm.trim().length > 0;
   return (
-    <details className="mt-3 rounded-md border border-warn/35 bg-warn/5">
-      <summary className="cursor-pointer select-none px-3 py-2 text-xs font-semibold text-warn">
-        结构化写入（insertOne / updateMany / deleteMany）
+    <details className="group mt-3 rounded-md border border-warn/35 bg-warn/5">
+      <summary className="cds-touch-target flex cursor-pointer list-none select-none items-center gap-1.5 px-3 py-2 text-xs font-semibold text-warn [&::-webkit-details-marker]:hidden">
+        <ChevronRight className="h-3.5 w-3.5 shrink-0 transition-transform group-open:rotate-90" />
+        <span>结构化写入（insertOne / updateMany / deleteMany）</span>
       </summary>
       <div className="space-y-2 border-t border-[hsl(var(--hairline))] p-3">
         <div className="flex flex-wrap items-center gap-2">
@@ -7493,7 +7524,7 @@ function MongoDocumentsView({
             <button
               key={mode}
               type="button"
-              className={`inline-flex h-7 items-center gap-1.5 rounded px-2 text-[0.6875rem] transition-colors ${activeMode === mode ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:text-foreground'}`}
+              className={`cds-touch-target inline-flex h-7 items-center gap-1.5 rounded px-2 text-[0.6875rem] transition-colors ${activeMode === mode ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:text-foreground'}`}
               onClick={() => onViewModeChange(mode)}
             >
               {mode === 'table' ? <Table2 className="h-3.5 w-3.5" /> : mode === 'json' ? <Braces className="h-3.5 w-3.5" /> : <Terminal className="h-3.5 w-3.5" />}
@@ -8286,7 +8317,7 @@ function DbResultTable({
             <button
               key={mode}
               type="button"
-              className={`inline-flex h-7 items-center gap-1.5 rounded px-2 text-[0.6875rem] transition-colors ${activeMode === mode ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:text-foreground'}`}
+              className={`cds-touch-target inline-flex h-7 items-center gap-1.5 rounded px-2 text-[0.6875rem] transition-colors ${activeMode === mode ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:text-foreground'}`}
               onClick={() => onViewModeChange(mode)}
             >
               {mode === 'table' ? <Table2 className="h-3.5 w-3.5" /> : mode === 'json' ? <Braces className="h-3.5 w-3.5" /> : <Terminal className="h-3.5 w-3.5" />}

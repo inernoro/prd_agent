@@ -5082,6 +5082,7 @@ app.MapGet("/gw/logical-models/usage", async (HttpContext http, int? days) =>
                 new BsonDocument("$ifNull", new BsonArray { "$OutputTokens", 0 }),
             })) },
         { "usd", LogCostAggregation.UsdSum() },
+        { "cny", LogCostAggregation.CnySum() },
         // 「算不出钱的那些」= unpriced + stale_currency，两种都要数。
         //
         // stale_currency 的定义就是「有数字但币种过期或缺失，一律不计入成本」——
@@ -5095,7 +5096,7 @@ app.MapGet("/gw/logical-models/usage", async (HttpContext http, int? days) =>
     var pipeline = new EmptyPipelineDefinition<BsonDocument>()
         .Match(filter)
         .AppendStage<BsonDocument, BsonDocument, BsonDocument>(GatewaySpend.WithSpend())
-        .AppendStage<BsonDocument, BsonDocument, BsonDocument>(GatewaySpend.ForUsdSummary())
+        .AppendStage<BsonDocument, BsonDocument, BsonDocument>(GatewaySpend.ForCurrencySummary())
         .AppendStage<BsonDocument, BsonDocument, BsonDocument>(group);
     var rows = await logs.Aggregate(pipeline).ToListAsync();
 
@@ -5129,6 +5130,7 @@ app.MapGet("/gw/logical-models/usage", async (HttpContext http, int? days) =>
         item.TotalCalls += calls;
         item.TotalTokens += row.AsNullableLong("tokens") ?? 0;
         item.TotalCostUsd += row.AsNullableDecimal("usd") ?? 0m;
+        item.TotalCostCny += row.AsNullableDecimal("cny") ?? 0m;
         item.UnpricedCalls += row.AsNullableLong("unpriced") ?? 0;
         if (dayIndex.TryGetValue(id.GetStringOrEmpty("day"), out var slot))
             item.DailyCalls[slot] += calls;
@@ -6710,6 +6712,8 @@ app.MapPost("/gw/logical-models", async (HttpContext http, [FromBody] CreateLogi
     var modelType = body?.ModelType?.Trim().ToLowerInvariant() ?? string.Empty;
     if (publicId.Length is < 2 or > 160 || !System.Text.RegularExpressions.Regex.IsMatch(publicId, "^[a-zA-Z0-9][a-zA-Z0-9._:/-]*$"))
         return Json(ApiEnvelope<LogicalModelItem>.Fail("INVALID_PUBLIC_ID", "模型标识只允许字母、数字、点、下划线、冒号、斜杠和连字符"), jsonOptions, 400);
+    if (GatewayModelCatalogPolicy.IsReservedPublicId(publicId))
+        return Json(ApiEnvelope<LogicalModelItem>.Fail("RESERVED_PUBLIC_ID", $"模型标识「{publicId}」为网关静态目录保留路径，请换一个标识"), jsonOptions, 400);
     if (name.Length is < 2 or > 120)
         return Json(ApiEnvelope<LogicalModelItem>.Fail("INVALID_NAME", "模型名称长度必须为 2 到 120"), jsonOptions, 400);
     if (modelType.Length is < 2 or > 40 || !System.Text.RegularExpressions.Regex.IsMatch(modelType, "^[a-z0-9-]+$"))
@@ -6780,6 +6784,22 @@ app.MapPost("/gw/logical-models", async (HttpContext http, [FromBody] CreateLogi
 
     var now = DateTime.UtcNow;
     var id = $"gw-logical-{Guid.NewGuid():N}";
+    var explicitCatalogTier = GatewayModelCatalogPolicy.NormalizeTier(body?.CatalogTier);
+    if (!string.IsNullOrWhiteSpace(body?.CatalogTier) && explicitCatalogTier is null)
+        return Json(ApiEnvelope<LogicalModelItem>.Fail("INVALID_CATALOG_TIER", "目录分层仅支持 builtin_service 或 pinned_model"), jsonOptions, 400);
+    var fallbackTargetPublicId = string.IsNullOrWhiteSpace(body?.FallbackTargetPublicId)
+        ? null
+        : body.FallbackTargetPublicId.Trim();
+    if (fallbackTargetPublicId is not null)
+    {
+        if (string.Equals(fallbackTargetPublicId, publicId, StringComparison.OrdinalIgnoreCase))
+            return Json(ApiEnvelope<LogicalModelItem>.Fail("INVALID_FALLBACK_TARGET", "回退目标不能指向模型自身"), jsonOptions, 400);
+        var fallbackTargetDoc = identityNamespace.FirstOrDefault(x =>
+            string.Equals(x.AsNullableString("PublicId"), fallbackTargetPublicId, StringComparison.OrdinalIgnoreCase));
+        if (fallbackTargetDoc is null)
+            return Json(ApiEnvelope<LogicalModelItem>.Fail("FALLBACK_TARGET_NOT_FOUND", $"回退目标「{fallbackTargetPublicId}」不存在或与当前用途（{modelType}）不一致"), jsonOptions, 400);
+        fallbackTargetPublicId = fallbackTargetDoc.GetStringOrEmpty("PublicId");
+    }
     var capabilityNormalization = LogicalModelCapabilityPolicy.NormalizeDetailed(modelType, body?.Capabilities);
     var capabilities = capabilityNormalization.Persisted;
     var appCallers = (body?.AllowedAppCallerCodes ?? new()).Select(x => x.Trim()).Where(x => x.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
@@ -6787,6 +6807,10 @@ app.MapPost("/gw/logical-models", async (HttpContext http, [FromBody] CreateLogi
     {
         { "_id", id }, { "TenantId", tenantId }, { "PublicId", publicId }, { "PublicIdNormalized", normalized },
         { "IdentityKind", identityKind }, { "Aliases", new BsonArray(aliases) },
+        { "CatalogTier", explicitCatalogTier is null ? BsonNull.Value : (BsonValue)explicitCatalogTier },
+        { "FallbackTargetPublicId", fallbackTargetPublicId is null ? BsonNull.Value : (BsonValue)fallbackTargetPublicId },
+        { "RecommendedRank", body?.RecommendedRank is > 0 ? Math.Clamp(body.RecommendedRank.Value, 1, 10000) : BsonNull.Value },
+        { "Deprecated", body?.Deprecated == true },
         { "IdentityKeys", new BsonArray(aliases.Append(normalized).Distinct()) }, { "AliasRevision", 0 },
         { "Name", name }, { "ModelType", modelType }, { "Capabilities", new BsonArray(capabilities) },
         // 写入即打契约版本：没有版本的文档一律被迁移当成存量重算，避免新写入的数据也要靠迁移兜底。
@@ -7227,6 +7251,28 @@ app.MapPut("/gw/logical-models/{id}", async (HttpContext http, string id, [FromB
         updates.Add(string.IsNullOrWhiteSpace(body.Description)
             ? Builders<BsonDocument>.Update.Unset("Description")
             : Builders<BsonDocument>.Update.Set("Description", body.Description.Trim()));
+    if (body.CatalogTier is not null)
+    {
+        if (string.IsNullOrWhiteSpace(body.CatalogTier))
+        {
+            updates.Add(Builders<BsonDocument>.Update.Unset("CatalogTier"));
+        }
+        else
+        {
+            var normalizedTier = GatewayModelCatalogPolicy.NormalizeTier(body.CatalogTier);
+            if (normalizedTier is null)
+                return Json(ApiEnvelope<LogicalModelItem>.Fail("INVALID_CATALOG_TIER", "目录分层仅支持 builtin_service 或 pinned_model"), jsonOptions, 400);
+            updates.Add(Builders<BsonDocument>.Update.Set("CatalogTier", normalizedTier));
+        }
+    }
+    if (body.RecommendedRank is not null)
+    {
+        updates.Add(body.RecommendedRank.Value <= 0
+            ? Builders<BsonDocument>.Update.Unset("RecommendedRank")
+            : Builders<BsonDocument>.Update.Set("RecommendedRank", Math.Clamp(body.RecommendedRank.Value, 1, 10000)));
+    }
+    if (body.Deprecated is not null)
+        updates.Add(Builders<BsonDocument>.Update.Set("Deprecated", body.Deprecated.Value));
     // 「这个用途没点名时用它」——同租户同用途最多一个默认。
     //
     // 顺序是判据：**先把同用途的旧默认清掉，再置新的**。反过来会出现一瞬间两个默认，
@@ -7246,6 +7292,27 @@ app.MapPut("/gw/logical-models/{id}", async (HttpContext http, string id, [FromB
         .FirstOrDefaultAsync();
     if (currentModel is null)
         return Json(ApiEnvelope<LogicalModelItem>.Fail("NOT_FOUND", "逻辑模型不存在"), jsonOptions, 404);
+
+    if (body.FallbackTargetPublicId is not null)
+    {
+        var fallbackTarget = body.FallbackTargetPublicId.Trim();
+        if (fallbackTarget.Length == 0)
+        {
+            updates.Add(Builders<BsonDocument>.Update.Unset("FallbackTargetPublicId"));
+        }
+        else
+        {
+            var selfPublicId = currentModel.GetStringOrEmpty("PublicId");
+            if (string.Equals(fallbackTarget, selfPublicId, StringComparison.OrdinalIgnoreCase))
+                return Json(ApiEnvelope<LogicalModelItem>.Fail("INVALID_FALLBACK_TARGET", "回退目标不能指向模型自身"), jsonOptions, 400);
+            var targetDoc = await gwLogicalModels.Find(TenantAccess.Filter(http, Builders<BsonDocument>.Filter.And(
+                Builders<BsonDocument>.Filter.Eq("ModelType", currentModel.GetStringOrEmpty("ModelType")),
+                Builders<BsonDocument>.Filter.Eq("PublicIdNormalized", fallbackTarget.ToLowerInvariant())))).FirstOrDefaultAsync();
+            if (targetDoc is null)
+                return Json(ApiEnvelope<LogicalModelItem>.Fail("FALLBACK_TARGET_NOT_FOUND", $"回退目标「{fallbackTarget}」不存在或与当前用途（{currentModel.GetStringOrEmpty("ModelType")}）不一致"), jsonOptions, 400);
+            updates.Add(Builders<BsonDocument>.Update.Set("FallbackTargetPublicId", targetDoc.GetStringOrEmpty("PublicId")));
+        }
+    }
 
     if (body.Aliases is not null)
     {
@@ -7527,6 +7594,54 @@ app.MapPut("/gw/logical-models/{id}", async (HttpContext http, string id, [FromB
     var exchangeDocs = await gwModelExchanges.Find(TenantAccess.Filter(http)).ToListAsync();
     var platformDocs = await gwPlatforms.Find(TenantAccess.Filter(http)).ToListAsync();
     return Json(ApiEnvelope<LogicalModelItem>.Ok(MapLogicalModel(updated, offerings, modelDocs, exchangeDocs, platformDocs)), jsonOptions);
+}).RequireAuthorization("ConfigWrite");
+
+// 一键批量替换多个公开模型（常见如系统内置默认池）底层对照的上游型号。
+// 默认 dryRun=true 先返回影响预览与跳过原因，确认后再传 dryRun=false 落地并写操作审计。
+app.MapPost("/gw/logical-models/batch-replace-upstream", async (
+    HttpContext http,
+    [FromBody] BatchReplaceUpstreamRequest? body,
+    CancellationToken ct) =>
+{
+    var tenantId = TenantAccess.GetRequired(http).TenantId;
+    var (statusCode, errorCode, errorMessage, result) = await BatchReplaceUpstreamService.ExecuteAsync(
+        gwLogicalModels,
+        gwModelOfferings,
+        gwModels,
+        gwModelExchanges,
+        gwPlatforms,
+        tenantId,
+        body,
+        ct);
+    if (result is null)
+        return Json(ApiEnvelope<BatchReplaceUpstreamResult>.Fail(errorCode ?? "BATCH_REPLACE_FAILED", errorMessage ?? "批量替换失败"), jsonOptions, statusCode);
+
+    if (!result.DryRun)
+    {
+        await WriteOperationAuditAsync(
+            operationAudits,
+            http,
+            "logical-model.batch-replace-upstream",
+            "llmgw_logical_model",
+            result.TargetId,
+            result.TargetLabel,
+            result.FailedCount == 0,
+            result.FailedCount > 0 ? $"部分替换失败（{result.FailedCount}）" : null,
+            new BsonDocument
+            {
+                { "targetKind", result.TargetKind },
+                { "targetId", result.TargetId },
+                { "targetUpstreamModel", result.TargetUpstreamModel },
+                { "disablePreviousOfferings", result.DisablePreviousOfferings },
+                { "replacedCount", result.ReplacedCount },
+                { "unchangedCount", result.UnchangedCount },
+                { "skippedCount", result.SkippedCount },
+                { "failedCount", result.FailedCount },
+                { "logicalModelIds", new BsonArray(result.Items.Select(x => x.LogicalModelId)) },
+            });
+    }
+
+    return Json(ApiEnvelope<BatchReplaceUpstreamResult>.Ok(result), jsonOptions);
 }).RequireAuthorization("ConfigWrite");
 
 app.MapPost("/gw/logical-models/{id}/offerings", async (HttpContext http, string id, [FromBody] CreateModelOfferingRequest? body) =>
@@ -19821,20 +19936,99 @@ static LogicalModelItem MapLogicalModel(
         offering.QueuePosition = positionById.TryGetValue(offering.Id, out var position) ? position : 0;
     }
 
+    var primaryOffering = offerings.FirstOrDefault(x => x.QueuePosition == 1)
+        ?? offerings.FirstOrDefault(x => x.Enabled)
+        ?? offerings.FirstOrDefault();
+    string? primaryUpstreamModel = null;
+    string? primaryProviderName = null;
+    string? primaryProtocol = null;
+    string? primaryExchangeTransformer = null;
+    string? primaryPlatformType = null;
+    if (primaryOffering is not null)
+    {
+        primaryProviderName = primaryOffering.ProviderName ?? primaryOffering.TargetName;
+        primaryProtocol = primaryOffering.Protocol;
+        if (string.Equals(primaryOffering.TargetKind, "exchange", StringComparison.OrdinalIgnoreCase)
+            && exchangeById.TryGetValue(primaryOffering.TargetId, out var primaryExchange))
+        {
+            primaryExchangeTransformer = primaryExchange.AsNullableString("TransformerType");
+            primaryUpstreamModel = !string.IsNullOrWhiteSpace(primaryOffering.UpstreamModelId)
+                ? primaryOffering.UpstreamModelId.Trim()
+                : primaryExchange.AsNullableString("ModelAlias") ?? primaryOffering.TargetName;
+        }
+        else if (modelById.TryGetValue(primaryOffering.TargetId, out var primaryModel))
+        {
+            primaryProtocol ??= primaryModel.AsNullableString("Protocol");
+            if (primaryModel.AsNullableString("PlatformId") is { Length: > 0 } primaryPid
+                && platformById.TryGetValue(primaryPid, out var primaryPlatform))
+                primaryPlatformType = primaryPlatform.AsNullableString("PlatformType");
+            primaryUpstreamModel = !string.IsNullOrWhiteSpace(primaryOffering.UpstreamModelId)
+                ? primaryOffering.UpstreamModelId.Trim()
+                : primaryModel.AsNullableString("ModelName") ?? primaryOffering.TargetName;
+        }
+        else
+        {
+            primaryUpstreamModel = !string.IsNullOrWhiteSpace(primaryOffering.UpstreamModelId)
+                ? primaryOffering.UpstreamModelId.Trim()
+                : primaryOffering.TargetName;
+        }
+    }
+
+    var publicId = logical.GetStringOrEmpty("PublicId");
+    var identityKind = logical.AsNullableString("IdentityKind") ?? "fixed";
+    var modelType = logical.GetStringOrEmpty("ModelType");
+    var capabilities = logical.AsStringList("Capabilities");
+    var enabled = logical.AsNullableBool("Enabled") ?? true;
+    var isDefaultForType = logical.AsNullableBool("IsDefaultForType") ?? false;
+    var deprecated = logical.AsNullableBool("Deprecated") ?? false;
+    var recommendedRank = logical.AsNullableInt("RecommendedRank");
+    var catalogTier = GatewayModelCatalogPolicy.ClassifyTier(
+        logical.AsNullableString("CatalogTier"),
+        publicId,
+        identityKind,
+        isDefaultForType,
+        primaryUpstreamModel);
+    var hasUsableRoute = offerings.Any(x => x.QueuePosition > 0);
+    var versionTag = GatewayModelCatalogPolicy.ExtractVersionTag(primaryUpstreamModel, publicId, catalogTier);
+    var lifecycle = GatewayModelCatalogPolicy.ComputeLifecycle(
+        enabled,
+        hasUsableRoute,
+        deprecated,
+        isDefaultForType || recommendedRank is > 0 and <= 3);
+    var requestContract = GatewayModelCatalogPolicy.BuildRequestContract(
+        modelType,
+        capabilities,
+        primaryProtocol,
+        primaryExchangeTransformer,
+        publicId: publicId,
+        isDefaultForType: isDefaultForType,
+        primaryTargetKind: primaryOffering?.TargetKind,
+        primaryUpstreamModel: primaryUpstreamModel,
+        primaryPlatformType: primaryPlatformType);
+
     return new LogicalModelItem
     {
         Id = logicalId,
-        PublicId = logical.GetStringOrEmpty("PublicId"),
-        IdentityKind = logical.AsNullableString("IdentityKind") ?? "fixed",
+        PublicId = publicId,
+        IdentityKind = identityKind,
+        CatalogTier = catalogTier,
+        PrimaryUpstreamModel = primaryUpstreamModel,
+        PrimaryProviderName = primaryProviderName,
+        VersionTag = versionTag,
+        Lifecycle = lifecycle,
+        FallbackTargetPublicId = logical.AsNullableString("FallbackTargetPublicId"),
+        RecommendedRank = recommendedRank,
+        Deprecated = deprecated,
+        RequestContract = requestContract,
         Aliases = logical.AsStringList("Aliases"),
         Name = logical.GetStringOrEmpty("Name"),
-        ModelType = logical.GetStringOrEmpty("ModelType"),
-        Capabilities = logical.AsStringList("Capabilities"),
+        ModelType = modelType,
+        Capabilities = capabilities,
         AllowedAppCallerCodes = logical.AsStringList("AllowedAppCallerCodes"),
         RoutingStrategy = logical.AsNullableString("RoutingStrategy") ?? "priority",
-        Enabled = logical.AsNullableBool("Enabled") ?? true,
+        Enabled = enabled,
         // 存量文档没有这个字段，缺失一律按「不是默认」——不能猜，猜错就是悄悄换掉兜底模型
-        IsDefaultForType = logical.AsNullableBool("IsDefaultForType") ?? false,
+        IsDefaultForType = isDefaultForType,
         DefaultForAppCallerCodes = logical.AsStringList("DefaultForAppCallerCodes"),
         DisplayOrder = logical.AsNullableInt("DisplayOrder") ?? 100,
         Description = logical.AsNullableString("Description"),
@@ -21258,6 +21452,18 @@ static class LogCostAggregation
         new BsonDocument("$in", new BsonArray { "$CostStatus", NotPricedStatuses }),
         0,
         new BsonDocument("$ifNull", new BsonArray { "$EstimatedCostUsd", 0 }),
+    }));
+
+    /// <summary>累加人民币原币已计价部分（与 UsdSum 共用同一套 NotPricedStatuses 排除口径，并严格与美元分列）。</summary>
+    public static BsonDocument CnySum() => new("$sum", new BsonDocument("$cond", new BsonArray
+    {
+        new BsonDocument("$or", new BsonArray
+        {
+            new BsonDocument("$in", new BsonArray { "$CostStatus", NotPricedStatuses }),
+            new BsonDocument("$ne", new BsonArray { "$EstimatedCostCurrency", "CNY" }),
+        }),
+        0,
+        new BsonDocument("$ifNull", new BsonArray { "$EstimatedCost", 0 }),
     }));
 
     /// <summary>

@@ -4341,17 +4341,62 @@ export function clampBoardCameraToContent(
   return { x: bestX, y: bestY };
 }
 
-const SAFE_PREVIEW_COLOR = /^(?:#[0-9a-fA-F]{3,8}|rgba?\(\s*\d{1,3}\s*,\s*\d{1,3}\s*,\s*\d{1,3}(?:\s*,\s*(?:0|1|0?\.\d+))?\s*\))$/;
+const SAFE_PREVIEW_COLOR = /^(?:#[0-9a-fA-F]{3,8}|rgba?\(\s*\d{1,3}(?:[\s,]+\d{1,3}){2}(?:\s*[,/]\s*(?:0|1|0?\.\d+|\d{1,3}%))?\s*\)|hsla?\(\s*\d{1,3}(?:\.\d+)?(?:deg)?(?:[\s,]+\d{1,3}(?:\.\d+)?%){2}(?:\s*[,/]\s*(?:0|1|0?\.\d+|\d{1,3}%))?\s*\))$/i;
+const BARE_HSL_TRIPLE = /^(\d{1,3}(?:\.\d+)?)\s+(\d{1,3}(?:\.\d+)?%)\s+(\d{1,3}(?:\.\d+)?%)$/;
 
-function pickSafeCssColor(raw: string | undefined): string | undefined {
-  if (!raw) return undefined;
-  const trimmed = raw.trim().replace(/!important/gi, '').trim();
-  return SAFE_PREVIEW_COLOR.test(trimmed) ? trimmed : undefined;
+function extractCssVarMap(headSlice: string): Map<string, string> {
+  const vars = new Map<string, string>();
+  const re = /(--[a-zA-Z0-9_-]+)\s*:\s*([^;}\n]+)/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(headSlice)) !== null) {
+    const key = m[1].toLowerCase();
+    if (!vars.has(key)) {
+      vars.set(key, m[2].trim().replace(/!important/gi, '').trim());
+    }
+  }
+  return vars;
 }
 
-function isHexColorDark(color: string | undefined): boolean | undefined {
+function resolveCssColorExpr(raw: string | undefined, vars: Map<string, string>, depth = 0): string | undefined {
+  if (!raw || depth > 4) return undefined;
+  let expr = raw.trim().replace(/!important/gi, '').trim();
+  if (!expr) return undefined;
+
+  // 解开 hsl(var(--surface-base)) / hsl(var(--surface-base) / 0.9) 写法
+  const hslVarMatch = expr.match(/^hsla?\(\s*var\(\s*(--[a-zA-Z0-9_-]+)(?:\s*,\s*([^)]+))?\s*\)(?:\s*[,/]\s*([^)]+))?\s*\)$/i);
+  if (hslVarMatch) {
+    const target = vars.get(hslVarMatch[1].toLowerCase()) ?? hslVarMatch[2]?.trim();
+    if (target) {
+      const triple = target.match(BARE_HSL_TRIPLE);
+      if (triple) {
+        const alpha = hslVarMatch[3]?.trim();
+        expr = alpha ? `hsl(${triple[1]} ${triple[2]} ${triple[3]} / ${alpha})` : `hsl(${triple[1]} ${triple[2]} ${triple[3]})`;
+      } else {
+        return resolveCssColorExpr(target, vars, depth + 1);
+      }
+    }
+  }
+
+  // 解开直接 var(--bg-page, #faf9f5) 写法
+  const directVarMatch = expr.match(/^var\(\s*(--[a-zA-Z0-9_-]+)(?:\s*,\s*([^)]+))?\s*\)$/i);
+  if (directVarMatch) {
+    const target = vars.get(directVarMatch[1].toLowerCase()) ?? directVarMatch[2]?.trim();
+    return resolveCssColorExpr(target, vars, depth + 1);
+  }
+
+  // 裸 HSL 三元组（如 --surface-base: 30 28% 96%）自动包成合法 hsl(...)
+  const bareTriple = expr.match(BARE_HSL_TRIPLE);
+  if (bareTriple) {
+    expr = `hsl(${bareTriple[1]} ${bareTriple[2]} ${bareTriple[3]})`;
+  }
+
+  return SAFE_PREVIEW_COLOR.test(expr) ? expr : undefined;
+}
+
+function isPreviewColorDark(color: string | undefined): boolean | undefined {
   if (!color) return undefined;
-  const hex = color.trim().match(/^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/);
+  const trimmed = color.trim();
+  const hex = trimmed.match(/^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/);
   if (hex) {
     const h = hex[1].length === 3 ? hex[1].split('').map(c => c + c).join('') : hex[1];
     const r = parseInt(h.slice(0, 2), 16);
@@ -4360,62 +4405,78 @@ function isHexColorDark(color: string | undefined): boolean | undefined {
     const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
     return lum < 0.36;
   }
-  const rgb = color.trim().match(/^rgba?\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})/);
+  const rgb = trimmed.match(/^rgba?\(\s*(\d{1,3})[\s,]+(\d{1,3})[\s,]+(\d{1,3})/i);
   if (rgb) {
     const lum = (0.299 * Number(rgb[1]) + 0.587 * Number(rgb[2]) + 0.114 * Number(rgb[3])) / 255;
     return lum < 0.36;
+  }
+  const hsl = trimmed.match(/^hsla?\(\s*\d{1,3}(?:\.\d+)?(?:deg)?[\s,]+\d{1,3}(?:\.\d+)?%[\s,]+(\d{1,3}(?:\.\d+)?)%/i);
+  if (hsl) {
+    return Number(hsl[1]) < 38;
   }
   return undefined;
 }
 
 /**
  * 从画框 HTML 源码或内置模板中提取轻量真实视觉摘要（主背景、表面色、强调色、布局结构与真实标题词），
- * 供设计库外层缩略图在省略 HTML 正文后依然呈现每张画板真实的配色、版式与文字轮廓。
+ * 供设计库外层缩略图、全部稿件卡片与演示小地图在加载前或省略正文时依然呈现每张画框真实的配色与轮廓（永不输出空白 undefined 色值）。
  */
 export function extractBoardFramePreviewMeta(
   frame: Pick<DesignBoardFrame, 'code' | 'title' | 'file' | 'width' | 'height' | 'template' | 'html' | 'previewMeta'>,
 ): DesignBoardFramePreviewMeta {
-  if (frame.previewMeta && !frame.html) return frame.previewMeta;
+  const withDefaultColors = (meta: DesignBoardFramePreviewMeta): DesignBoardFramePreviewMeta => {
+    const dark = Boolean(meta.dark);
+    return {
+      ...meta,
+      dark,
+      bg: meta.bg || (dark ? '#14161c' : '#f5f2ec'),
+      surface: meta.surface || (dark ? '#1e212b' : '#ffffff'),
+      accent: meta.accent || (dark ? '#fb923c' : '#e05d26'),
+      ink: meta.ink || (dark ? '#f4f4f5' : '#292524'),
+    };
+  };
+  if (frame.previewMeta && !frame.html) return withDefaultColors(frame.previewMeta);
   const html = frame.html ?? '';
   if (!html) {
     const tpl = frame.template ?? '';
     const isMob = tpl.startsWith('mob-') || frame.width <= 460;
     const isGw = tpl.startsWith('gw-');
     const dark = (isMob || isGw) ? frame.code.toLowerCase() !== '1d' : false;
-    return {
+    return withDefaultColors({
       dark,
-      bg: dark ? '#14161c' : '#faf9f5',
+      bg: dark ? '#14161c' : '#f5f2ec',
       surface: dark ? '#1e212b' : '#ffffff',
       accent: isGw ? '#7c3aed' : isMob ? '#d97757' : '#e05d26',
       ink: dark ? '#f4f4f5' : '#1c1917',
       archetype: isMob ? 'mobile-cards' : tpl === 'gw-split' ? 'split-drawer' : tpl === 'cds-lanes' ? 'kpi-dashboard' : 'sidebar-table',
       headings: [frame.title.slice(0, 18)],
-    };
+    });
   }
   const headSlice = html.slice(0, 24_000);
+  const cssVars = extractCssVarMap(headSlice);
   const bgVar =
-    headSlice.match(/--(?:bg-page|bg-canvas|bg-base|bg-root|page-bg|surface-0|bg)\s*:\s*([^;}\n]+)/i)?.[1] ??
+    headSlice.match(/--(?:surface-base|bg-page|bg-canvas|bg-base|bg-root|page-bg|surface-0|bg)\s*:\s*([^;}\n]+)/i)?.[1] ??
     headSlice.match(/body\s*\{[^}]*?\bbackground(?:-color)?\s*:\s*([^;}\n]+)/i)?.[1] ??
     headSlice.match(/<(?:body|html)\b[^>]*?\bstyle=['"][^'"]*?\bbackground(?:-color)?\s*:\s*([^;'"\n]+)/i)?.[1] ??
     headSlice.match(/<(?:body|html)\b[^>]*?\bclass=['"][^'"]*?\bbg-\[(#[0-9a-fA-F]{3,8})\]/i)?.[1];
   const surfaceVar =
-    headSlice.match(/--(?:bg-card|bg-surface|card-bg|surface-1|panel-bg)\s*:\s*([^;}\n]+)/i)?.[1];
+    headSlice.match(/--(?:surface-raised|bg-card|bg-surface|card-bg|surface-1|panel-bg|card)\s*:\s*([^;}\n]+)/i)?.[1];
   const accentVar =
-    headSlice.match(/--(?:accent|primary|brand|cta|color-primary|theme-accent)\s*:\s*([^;}\n]+)/i)?.[1] ??
+    headSlice.match(/--(?:primary|accent|brand|cta|color-primary|theme-accent)\s*:\s*([^;}\n]+)/i)?.[1] ??
     headSlice.match(/\.(?:btn-primary|primary|cta)[^{]*\{[^}]*?\bbackground(?:-color)?\s*:\s*([^;}\n]+)/i)?.[1];
   const inkVar =
-    headSlice.match(/--(?:text-primary|ink|fg|text-main)\s*:\s*([^;}\n]+)/i)?.[1] ??
+    headSlice.match(/--(?:foreground|text-primary|ink|fg|text-main)\s*:\s*([^;}\n]+)/i)?.[1] ??
     headSlice.match(/body\s*\{[^}]*?(?:^|[;\s])color\s*:\s*([^;}\n]+)/i)?.[1] ??
     headSlice.match(/<(?:body|html)\b[^>]*?\bstyle=['"][^'"]*?(?:^|[;\s'"])color\s*:\s*([^;'"\n]+)/i)?.[1];
 
-  const bg = pickSafeCssColor(bgVar);
-  const surface = pickSafeCssColor(surfaceVar);
-  const accent = pickSafeCssColor(accentVar);
-  const ink = pickSafeCssColor(inkVar);
+  const bg = resolveCssColorExpr(bgVar, cssVars);
+  const surface = resolveCssColorExpr(surfaceVar, cssVars);
+  const accent = resolveCssColorExpr(accentVar, cssVars);
+  const ink = resolveCssColorExpr(inkVar, cssVars);
   const explicitDark =
     /<html[^>]*data-theme=['"]dark['"]/i.test(headSlice.slice(0, 1200)) ||
     /class=['"][^'"]*\b(?:dark|bg-(?:slate|zinc|neutral|stone|gray)-(?:900|950)|bg-black)\b/i.test(headSlice.slice(0, 1500));
-  const dark = explicitDark || (isHexColorDark(bg) ?? (/dark/i.test(frame.file) || /深色|暗色|夜间/.test(frame.title)));
+  const dark = explicitDark || (isPreviewColorDark(bg) ?? (/dark/i.test(frame.file) || /深色|暗色|夜间/.test(frame.title)));
 
   let archetype: DesignBoardFrameArchetype = 'editorial';
   if (frame.width <= 460) {
@@ -4449,7 +4510,7 @@ export function extractBoardFramePreviewMeta(
     headings.push(frame.title.trim().slice(0, 18));
   }
 
-  return {
+  return withDefaultColors({
     dark,
     ...(bg ? { bg } : {}),
     ...(surface ? { surface } : {}),
@@ -4457,7 +4518,7 @@ export function extractBoardFramePreviewMeta(
     ...(ink ? { ink } : {}),
     archetype,
     ...(headings.length ? { headings } : {}),
-  };
+  });
 }
 
 export function alignNotesToFrames(

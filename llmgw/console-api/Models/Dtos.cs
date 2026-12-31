@@ -1401,8 +1401,11 @@ public sealed class LogicalModelUsageItem
     public long TotalCalls { get; set; }
     public long TotalTokens { get; set; }
 
-    /// <summary>只累加 CostStatus=priced 的花费。算不出钱的不按零成本混进来。</summary>
+    /// <summary>只累加 CostStatus=priced 的美元花费。算不出钱或非美元的不按零成本混进来。</summary>
     public decimal TotalCostUsd { get; set; }
+
+    /// <summary>人民币原币已计价花费（与美元严格分列，不换算、不混入 USD 预算）。</summary>
+    public decimal TotalCostCny { get; set; }
 
     /// <summary>缺价调用次数。大于零时列表上要标出来，否则花费会看着莫名其妙地低。</summary>
     public long UnpricedCalls { get; set; }
@@ -1414,6 +1417,24 @@ public sealed class LogicalModelItem
     public string Id { get; set; } = "";
     public string PublicId { get; set; } = "";
     public string IdentityKind { get; set; } = "fixed";
+    /// <summary>目录分层：builtin_service（系统内置标准服务）或 pinned_model（对外原始型号）。</summary>
+    public string CatalogTier { get; set; } = PrdAgent.GatewayTransport.GatewayModelCatalogPolicy.PinnedModel;
+    /// <summary>当前队首可用（或首条）线路实际对照的上游原始型号名。</summary>
+    public string? PrimaryUpstreamModel { get; set; }
+    /// <summary>当前队首可用（或首条）线路所属供应方名称。</summary>
+    public string? PrimaryProviderName { get; set; }
+    /// <summary>版本标签（如 6.3 / 2.6 / rolling）。</summary>
+    public string VersionTag { get; set; } = "latest";
+    /// <summary>生命周期：recommended / active / deprecated / unavailable。</summary>
+    public string Lifecycle { get; set; } = "active";
+    /// <summary>可选同用途继任回退目标（另一个同 ModelType 的 PublicId）。</summary>
+    public string? FallbackTargetPublicId { get; set; }
+    /// <summary>推荐列表排序位次（越小越靠前）。</summary>
+    public int? RecommendedRank { get; set; }
+    /// <summary>是否已标记旧版退场。</summary>
+    public bool Deprecated { get; set; }
+    /// <summary>强类型请求契约（推荐入口、允许入口、必填/支持/禁止参数）。</summary>
+    public PrdAgent.GatewayTransport.GatewayModelRequestContract? RequestContract { get; set; }
     public List<string> Aliases { get; set; } = new();
     public string Name { get; set; } = "";
     public string ModelType { get; set; } = "";
@@ -1647,6 +1668,10 @@ public sealed class CreateLogicalModelRequest
     public string? RoutingStrategy { get; set; }
     public int? DisplayOrder { get; set; }
     public string? Description { get; set; }
+    public string? CatalogTier { get; set; }
+    public string? FallbackTargetPublicId { get; set; }
+    public int? RecommendedRank { get; set; }
+    public bool? Deprecated { get; set; }
 }
 public sealed class UpdateLogicalModelRequest
 {
@@ -1659,9 +1684,62 @@ public sealed class UpdateLogicalModelRequest
     public string? RoutingStrategy { get; set; }
     public int? DisplayOrder { get; set; }
     public string? Description { get; set; }
+    public string? CatalogTier { get; set; }
+    public string? FallbackTargetPublicId { get; set; }
+    public int? RecommendedRank { get; set; }
+    public bool? Deprecated { get; set; }
 
     /// <summary>设为/取消「这个用途的默认」。设为 true 时会顶掉同用途原来的那个默认。</summary>
     public bool? IsDefaultForType { get; set; }
+}
+
+public sealed class BatchReplaceUpstreamRequest
+{
+    public List<string> LogicalModelIds { get; set; } = new();
+    public string TargetKind { get; set; } = "model";
+    public string TargetId { get; set; } = "";
+    public string? UpstreamModelId { get; set; }
+    public string? Protocol { get; set; }
+    /// <summary>是否停用原线路（true=切为主力并停用旧线，false=保留旧线作备）。默认 true。</summary>
+    public bool? DisablePreviousOfferings { get; set; }
+    public int? Priority { get; set; }
+    /// <summary>默认 true：仅预览影响与跳过原因，不写库；确认后再传 false 执行。</summary>
+    public bool? DryRun { get; set; }
+}
+
+public sealed class BatchReplaceUpstreamItemResult
+{
+    public string LogicalModelId { get; set; } = "";
+    public string PublicId { get; set; } = "";
+    public string Name { get; set; } = "";
+    public string ModelType { get; set; } = "";
+    public string CatalogTier { get; set; } = "";
+    public string? PreviousUpstreamModel { get; set; }
+    public string TargetUpstreamModel { get; set; } = "";
+    public string? OfferingId { get; set; }
+    public int DisabledOfferingCount { get; set; }
+    public int BoundCallerCount { get; set; }
+    public bool IsDefaultForType { get; set; }
+    public string Status { get; set; } = "";
+    public string Action { get; set; } = "";
+    public string Reason { get; set; } = "";
+}
+
+public sealed class BatchReplaceUpstreamResult
+{
+    public bool DryRun { get; set; }
+    public string TargetKind { get; set; } = "";
+    public string TargetId { get; set; } = "";
+    public string TargetLabel { get; set; } = "";
+    public string TargetProviderName { get; set; } = "";
+    public string TargetUpstreamModel { get; set; } = "";
+    public bool DisablePreviousOfferings { get; set; }
+    public int PlannedCount { get; set; }
+    public int ReplacedCount { get; set; }
+    public int UnchangedCount { get; set; }
+    public int SkippedCount { get; set; }
+    public int FailedCount { get; set; }
+    public List<BatchReplaceUpstreamItemResult> Items { get; set; } = new();
 }
 public sealed class CreateModelOfferingRequest
 {

@@ -2154,15 +2154,12 @@ main.cds-main {
 .db-present-reel-thumb {
   position: relative;
   flex: none;
-  width: 46px;
+  width: 54px;
   height: 36px;
   border-radius: 6px;
   border: 1px solid var(--db-line);
   overflow: hidden;
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  padding: 4px;
+  display: block;
 }
 
 .db-present-reel-thumb-bar {
@@ -2178,6 +2175,104 @@ main.cds-main {
   flex: 1;
   border-radius: 3px;
   opacity: 0.92;
+}
+
+.db-present-scope-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 0.5rem;
+  background: var(--db-inset);
+  flex: none;
+}
+
+.db-present-scope-btn {
+  height: 1.75rem;
+  padding: 0 0.5625rem;
+  border: 0;
+  border-radius: 0.375rem;
+  background: transparent;
+  color: var(--db-muted);
+  font-size: 0.75rem;
+  font-weight: 550;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+
+.db-present-scope-btn[aria-pressed='true'] {
+  background: var(--db-card-bg);
+  color: var(--db-ink);
+  font-weight: 650;
+  box-shadow: 0 1px 2px rgba(28, 25, 23, 0.08);
+}
+
+.db-present-reel-sheet-sep {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  align-self: stretch;
+  margin-inline-start: 0.25rem;
+  padding: 0 0.5rem;
+  border-radius: 0.5rem;
+  background: var(--db-inset);
+  color: var(--db-muted);
+  font-size: 0.6875rem;
+  font-weight: 600;
+  max-width: 9rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 真实 HTML 微缩缩略图（全部稿件全景卡 + 演示底部放映小地图共用） */
+.db-live-thumb {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+}
+
+.db-live-thumb-fallback {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  pointer-events: none;
+  transition: opacity 0.18s ease;
+}
+
+.db-live-thumb--card .db-live-thumb-fallback {
+  padding: 0.625rem;
+  gap: 0.4375rem;
+}
+
+.db-live-thumb--reel .db-live-thumb-fallback {
+  padding: 0.25rem;
+  gap: 0.1875rem;
+}
+
+.db-live-thumb[data-thumb-loaded='true'] .db-live-thumb-fallback {
+  opacity: 0;
+}
+
+.db-live-thumb-iframe {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: calc(var(--db-thumb-fw, 1280) * 1px);
+  height: calc(var(--db-thumb-fh, 800) * 1px);
+  transform: scale(var(--db-thumb-scale, 0.2));
+  transform-origin: top left;
+  border: 0;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.16s ease;
+}
+
+.db-live-thumb-iframe[data-loaded='true'] {
+  opacity: 1;
 }
 
 .db-present-reel-copy {
@@ -3760,11 +3855,10 @@ main.cds-main {
 .db-all-frame-thumb {
   position: relative;
   aspect-ratio: 16 / 10;
-  padding: 0.625rem;
-  display: flex;
-  flex-direction: column;
-  gap: 0.4375rem;
+  padding: 0;
+  display: block;
   overflow: hidden;
+  border-bottom: 1px solid var(--db-line);
 }
 
 .db-all-mini-chrome {
@@ -3824,6 +3918,7 @@ main.cds-main {
   position: absolute;
   right: 0.5rem;
   top: 0.5rem;
+  z-index: 2;
   display: inline-flex;
   align-items: center;
   gap: 0.25rem;
@@ -3833,6 +3928,7 @@ main.cds-main {
   position: absolute;
   right: 0.5rem;
   bottom: 0.5rem;
+  z-index: 2;
   height: 1.625rem;
   padding: 0 0.5rem;
   border: 0;
