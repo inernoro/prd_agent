@@ -1154,6 +1154,22 @@ button.list-row:focus-visible {
 
 /* 移动端 headbar 统一形态：单行、紧凑、主内容优先。 */
 @media (max-width: 767px) {
+  /* 底部面板中的 Select 把选项挂在 body，定位容器的行内层级须高于面板 (2001)。 */
+  body:has(.mh-sheet [role="combobox"][aria-expanded="true"])
+    [data-radix-popper-content-wrapper]:has([role="listbox"]) {
+    z-index: 2002 !important;
+  }
+  body:has(.mh-sheet [role="combobox"][aria-expanded="true"])
+    [data-radix-popper-content-wrapper] [role="listbox"] {
+    width: var(--radix-select-trigger-width);
+  }
+  body:has(.mh-sheet [role="combobox"][aria-expanded="true"])
+    [data-radix-popper-content-wrapper] [role="option"] {
+    min-height: var(--mobile-min-touch, 44px);
+    white-space: normal;
+    overflow-wrap: anywhere;
+    align-content: center;
+  }
   /* 横滑轨道会裁掉外伸的伪元素。把上下命中区留在轨道内，选中底色仍只有 32px。 */
   .surface-choice-group:has(> .surface-segment) {
     padding: 0;

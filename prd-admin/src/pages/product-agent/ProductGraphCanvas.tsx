@@ -28,6 +28,7 @@ import {
   useNodesState,
   useEdgesState,
   useReactFlow,
+  useStore,
   type Node,
   type Edge,
   type NodeProps,
@@ -216,11 +217,16 @@ function idType(id: string): NodeType {
 function MobileTraceFocus({ id }: { id: string }) {
   const flow = useReactFlow();
   const measured = useNodesInitialized();
+  const width = useStore(state => state.width);
+  const height = useStore(state => state.height);
   useEffect(() => {
-    if (!measured) return;
-    const node = flow.getNode(id);
-    if (node) void flow.fitView({ nodes: [node], padding: 0.12, maxZoom: 1.25 });
-  }, [flow, id, measured]);
+    if (!measured || !width || !height || !flow.viewportInitialized) return;
+    const frame = requestAnimationFrame(() => {
+      const node = flow.getNode(id);
+      if (node) void flow.fitView({ nodes: [node], padding: 0.12, maxZoom: 1.25 });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [flow, id, measured, width, height]);
   return null;
 }
 
@@ -418,6 +424,7 @@ function ProductGraphInner({ productId, overview, focusNodeId }: { productId?: s
   // 可见集合 key（仅成员变化才重排版）
   const visibleKey = useMemo(() => Array.from(visibleIds).sort().join('|'), [visibleIds]);
   const mobileTrace = mobile && drawerFolded && traceAnchor && visibleIds.has(traceAnchor) ? traceAnchor : null;
+  const mobileLayout = mobile ? layout : null;
 
   // ── 成员/布局：可见集合 / 视图 / 布局模式变化时重建节点与边 ──
   useEffect(() => {
@@ -512,7 +519,7 @@ function ProductGraphInner({ productId, overview, focusNodeId }: { productId?: s
       }),
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [traceAnchor, hoverAnchor, traceIds, keyword, matchIds, visibleKey, view, selected, drawing]);
+  }, [traceAnchor, hoverAnchor, traceIds, keyword, matchIds, visibleKey, view, selected, drawing, mobileLayout]);
 
   const onNodeMouseEnter = useCallback((_e: ReactMouseEvent, node: Node) => { setHoverAnchor(node.id); }, []);
   const onNodeMouseLeave = useCallback(() => { setHoverAnchor(null); }, []);
@@ -854,7 +861,7 @@ function ProductGraphInner({ productId, overview, focusNodeId }: { productId?: s
           panActivationKeyCode="Space"
           selectionOnDrag={false}
         >
-          {mobileTrace && <MobileTraceFocus id={mobileTrace} />}
+          {mobileTrace && <MobileTraceFocus key={`${layout}:${view}:${visibleKey}`} id={mobileTrace} />}
           <Background variant={BackgroundVariant.Dots} gap={20} size={1} color="var(--product-graph-dot, rgba(255,255,255,0.04))" />
           <MiniMap
             style={{ background: 'var(--product-graph-minimap, rgba(0,0,0,0.4))', borderRadius: 'var(--radius-control)', border: '1px solid var(--product-graph-dot, rgba(255,255,255,0.08))' }}
