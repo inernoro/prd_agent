@@ -25,6 +25,18 @@ FRESH = "cds/scripts/skill-fresh.mjs"
 TASK_VERSION = re.search(r'^VERSION = "([\d.]+)"', (SOURCE / "cli/cdscli.py").read_text(), re.M)[1]
 
 
+def test_updater_uses_the_same_workspace_as_the_cli_under_empty_git_mount(tmp_path, monkeypatch):
+    (tmp_path / ".git").mkdir()
+    folder = tmp_path / "project"
+    folder.mkdir()
+    monkeypatch.chdir(folder)
+    assert up.workspace() == folder
+    subprocess.run(["git", "init", "-q"], check=True)
+    (folder / "nested").mkdir()
+    monkeypatch.chdir(folder / "nested")
+    assert up.workspace() == folder
+
+
 def package(version, legacy=False):
     files = {name + "/SKILL.md": (name + " " + version + "\n").encode() for name in up.SKILLS}
     files[up.CLI] = re.sub(rb'^VERSION = "[^"]+"', b'VERSION = "' + version.encode() + b'"',

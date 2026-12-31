@@ -34,9 +34,26 @@ describe('describeAgentKey', () => {
     const d = describeAgentKey({ access: project(), expiry: 'never' }, 5, NOW);
     expect(d.scope).toBe('只能访问 Alpha');
     expect(d.can).toContain('修改构建配置与项目环境变量');
-    expect(d.cannot).toEqual(expect.arrayContaining(['不能访问其他项目', '不能签发或吊销 Key', '写数据库时，每次都要等系统管理员批准']));
+    expect(d.cannot).toEqual(expect.arrayContaining(['不能访问其他项目', '不能签发或吊销 Key', '写入数据库需单独审批，已获批的操作按原范围执行']));
     expect(d.expiry).toBe('永久有效，直到被吊销');
     expect(d.risk.level).toBe('mid');
+  });
+
+  it.each([
+    ['preview', '预览与日志'],
+    ['collaboration', '项目协作与预览'],
+  ] as const)('设备 %s 以服务端返回的范围为准，列表和详情不能套用普通项目读写', (deviceAccess, permission) => {
+    const access = { ...project(), deviceAccess };
+    const d = describeAgentKey({ access, expiry: 'fixed', expiresAt: '2026-12-02T00:00:00Z' }, 5, NOW);
+    expect(accessParts(access)).toEqual({ scope: 'Alpha', permission });
+    expect(d.headline).toBe(accessShort(access));
+    expect(d.scope).toBe('只能访问 Alpha');
+    expect(d.can).toContain('查看分支和日志，部署、重启或停止预览');
+    expect(d.can).not.toContain('修改构建配置与项目环境变量');
+    expect(d.can.some(line => /设计.*工程规划.*实施反馈.*验收/.test(line))).toBe(deviceAccess === 'collaboration');
+    expect(d.cannot.join()).toMatch(/生产发布.*其他项目.*所有复用它的工作区/);
+    expect(d.risk.level).toBe('mid');
+    expect(d.expiry).toContain('还剩 7 天');
   });
 
   it('全部项目一律高风险，并说明包括以后新建的项目', () => {
@@ -103,6 +120,15 @@ describe('describeAgentKey', () => {
 describe('来源与状态文案', () => {
   it('Agent 申请经批准：写出 Agent 与批准人', () => {
     expect(sourceSentence({ type: 'agent', via: 'access-request', agentName: 'Codex', approvedBy: 'alice' })).toBe('Codex 申请，alice 批准');
+  });
+  it('设备接入只展示已记录的确认人与连接，不猜测管理员代批或指定页面', () => {
+    const source = { type: 'agent' as const, via: 'device-recovery' as const, credentialId: 'uc_9', agentName: '助手' };
+    expect(sourceSentence(source)).toContain('确认人未记录');
+    expect(sourceSteps(source).join()).toContain('未记录确认人');
+    const known = { ...source, approvedBy: 'alice' };
+    expect(sourceSentence(known)).toBe('助手 设备接入，alice 确认');
+    expect(sourceSteps(known).join()).toMatch(/alice 确认设备接入.*uc_9/);
+    expect([...sourceSteps(source), ...sourceSteps(known)].join()).not.toMatch(/管理员|用户管理|批准/);
   });
   it('来源未记录不推测签发人，只交代账号字段这一事实', () => {
     const source = { type: 'unknown' as const, recordedAccount: 'bob' };
