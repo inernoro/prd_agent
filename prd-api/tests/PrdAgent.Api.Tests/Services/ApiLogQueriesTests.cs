@@ -1322,7 +1322,7 @@ public class ApiLogQueriesTests
             if (scenario == "combined")
             {
                 // 不能先 $match，排除的记录和晚到记录也可能包含唯一的应用和客户端。
-                Assert.Equal(2, stages.Count);
+                Assert.Equal(4, stages.Count);
                 var fields = stages[0]["$group"];
                 Assert.Equal("$ClientType", fields["ClientType"]["$addToSet"]);
                 Assert.Equal("$AppName", fields["AppName"]["$addToSet"]);
@@ -1335,23 +1335,27 @@ public class ApiLogQueriesTests
                 Assert.All(arrays, rule => Assert.Empty(rule[1]["$ne"][1].AsBsonArray));
                 Assert.Contains("/auth", arrays[1][2].ToJson());
                 Assert.Contains("$EndedAt", fields["_id"].ToJson());
-                Assert.Equal(1, stages[1]["$project"]["ClientType"]);
-                Assert.Equal(1, stages[1]["$project"]["AppName"]);
+                var rows = stages[1]["$project"]["rows"]["$concatArrays"].AsBsonArray;
+                Assert.Equal(3, rows.Count);
+                Assert.Equal(new[] { "_id", "total", "ids" }, rows[0][0].AsBsonDocument.Names);
+                Assert.Equal("$AppName", rows[1]["$map"]["input"]);
+                Assert.Equal("$ClientType", rows[2]["$map"]["input"]);
+                Assert.Equal("$rows", stages[2]["$unwind"]);
+                Assert.Equal("$rows", stages[3]["$replaceWith"]);
                 reads++;
                 return Result(new BsonDocument
                 {
-                    { "_id", true }, { "total", 1103700 }, { "ids", positions },
-                    { "AppName", new BsonArray { "Main", " ", BsonNull.Value } }, { "ClientType", new BsonArray { "Web" } }
-                }, new BsonDocument
+                    { "_id", true }, { "total", 1103700 }, { "ids", positions }
+                }, new BsonDocument("AppName", "Main"), new BsonDocument("AppName", " "),
+                    new BsonDocument("AppName", BsonNull.Value), new BsonDocument("ClientType", "Web"), new BsonDocument
                 {
-                    { "_id", false }, { "total", 1 }, { "AppName", new BsonArray { " Later " } },
-                    { "ClientType", new BsonArray { "web" } },
+                    { "_id", false }, { "total", 1 },
                     { "ids", new BsonArray { new BsonArray { new BsonDateTime(2000), "elapsed" } } }
-                }, new BsonDocument
+                }, new BsonDocument("AppName", " Later "), new BsonDocument("ClientType", "web"), new BsonDocument
                 {
-                    { "_id", BsonNull.Value }, { "total", 90 }, { "ids", new BsonArray() },
-                    { "AppName", new BsonArray { "main", "Excluded" } }, { "ClientType", new BsonArray { "Rare" } }
-                });
+                    { "_id", BsonNull.Value }, { "total", 90 }, { "ids", new BsonArray() }
+                }, new BsonDocument("AppName", "main"), new BsonDocument("AppName", "Excluded"),
+                    new BsonDocument("ClientType", "Rare"));
             }
             Assert.Equal("running", stages[0]["$match"]["Status"]["$ne"].AsString);
             var group = stages[1]["$group"];

@@ -43,10 +43,15 @@ internal static partial class ApiLogQueries
                 }),
                 scalar
             });
+        // 大多数请求位于最后一个排除路径之后，先用上界排除这部分比较。
+        var excludedPath = new BsonDocument("$cond", new BsonArray
+        {
+            new BsonDocument("$gt", new BsonArray { "$Path", values[^1] }), false, Contains(0, values.Length)
+        });
         var excluded = new BsonDocument("$or", new BsonArray
         {
             Matches("$Status", new BsonArray { "running" }, new BsonDocument("$eq", new BsonArray { "$Status", "running" })),
-            Matches("$Path", paths, Contains(0, values.Length))
+            Matches("$Path", paths, excludedPath)
         });
         group["_id"] = new BsonDocument("$cond", new BsonArray { excluded, BsonNull.Value, VisibleAt(cutoff) });
         group["AppName"] = new BsonDocument("$addToSet", "$AppName");
@@ -54,17 +59,33 @@ internal static partial class ApiLogQueries
         return true;
     }
 
+    // 排序窗口和两组选项不能共用一个返回文档。先在服务端展开，游标每条只传窗口或一个选项。
+    internal static BsonDocument FilterRows() => new("$project", new BsonDocument
+    {
+        { "_id", 0 },
+        { "rows", new BsonDocument("$concatArrays", new BsonArray
+            {
+                new BsonArray { new BsonDocument { { "_id", "$_id" }, { "total", "$total" }, { "ids", OrderedPositions() } } },
+                Options("AppName"), Options("ClientType")
+            }) }
+    });
+
+    private static BsonDocument Options(string field) => new("$map", new BsonDocument
+    {
+        { "input", "$" + field }, { "in", new BsonDocument(field, "$$this") }
+    });
+
     internal static BsonDocument CollectOptions(List<BsonDocument> groups)
     {
         var result = new BsonDocument();
         foreach (var field in new[] { "AppName", "ClientType" })
         {
-            var values = groups.SelectMany(g => g[field].AsBsonArray)
+            var values = groups.Select(g => g.GetValue(field, BsonNull.Value))
                 .Where(v => v.IsString && !string.IsNullOrWhiteSpace(v.AsString))
                 .Select(v => v.AsString.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
             if (values.Length > 0) result[field] = new BsonArray(values);
-            foreach (var g in groups) g.Remove(field);
         }
+        groups.RemoveAll(g => !g.GetValue("_id", BsonNull.Value).IsBoolean);
         return result;
     }
 }

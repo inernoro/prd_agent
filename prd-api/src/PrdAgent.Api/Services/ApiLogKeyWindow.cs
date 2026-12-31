@@ -41,20 +41,20 @@ internal static partial class ApiLogQueries
                 Hint = new BsonDocument("$natural", 1), AllowDiskUse = false,
                 MaxTime = HistoryStageLimit(Stopwatch.GetElapsedTime(started), RequestLimit)
             });
-        var output = new BsonDocument { { "total", 1 }, { "oldest", 1 }, { "ids", OrderedPositions() } };
-        if (combined)
-        {
-            output["AppName"] = 1;
-            output["ClientType"] = 1;
-        }
-        else query = query.Match(filter);
-        var groups = await query.AppendStage<BsonDocument>(group)
-            .AppendStage<BsonDocument>(new BsonDocument("$project", output)).ToListAsync(ct);
+        if (!combined) query = query.Match(filter);
+        var counted = query.AppendStage<BsonDocument>(group);
+        var groups = combined
+            ? await counted.AppendStage<BsonDocument>(FilterRows())
+                .AppendStage<BsonDocument>(new BsonDocument("$unwind", "$rows"))
+                .AppendStage<BsonDocument>(new BsonDocument("$replaceWith", "$rows")).ToListAsync(ct)
+            : await counted.AppendStage<BsonDocument>(new BsonDocument("$project", new BsonDocument
+                {
+                    { "total", 1 }, { "oldest", 1 }, { "ids", OrderedPositions() }
+                })).ToListAsync(ct);
         if (combined)
         {
             ct.ThrowIfCancellationRequested();
             meta.Publish(CollectOptions(groups));
-            groups.RemoveAll(g => g["_id"].IsBsonNull);
         }
         var ranked = moving?.At == null ? groups.SingleOrDefault() : VisibleGroup(groups);
         if (ranked == null || VerifyCandidates(ranked, take)) return ranked;
