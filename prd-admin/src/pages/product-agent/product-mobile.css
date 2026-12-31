@@ -266,6 +266,16 @@
     overflow-wrap: anywhere;
   }
   .pa-graph :is(.react-flow__minimap, .product-graph-hint) { display: none; }
+  /* 独立图谱没有主导航，预览时让滚动区止于浮球上方，末行也能直接展开。 */
+  body:has(> #cds-widget[data-cds-widget-root] > #cds-v13-widget):not(:has(.mobile-dock)) .pa-graph:has(.pa-graph-list) {
+    padding-bottom: calc(60px + env(safe-area-inset-bottom, 0px));
+  }
+  .pa-graph .react-flow__node { overflow-wrap: anywhere; }
+  .pa-graph .react-flow__edge-text { fill: var(--text-primary) !important; font-size: 12px !important; font-weight: 600; }
+  .pa-graph .react-flow__edge-textbg { fill: var(--panel-solid) !important; fill-opacity: 1 !important; }
+  .pa-graph .react-flow__edge.animated .react-flow__edge-path { stroke: var(--accent-primary) !important; }
+  .pa-graph .react-flow__controls { flex-direction: row; margin: 12px 6px; }
+  .pa-graph .react-flow__controls-button { box-sizing: border-box; width: 44px; height: 44px; }
   .pa-graph .surface-tone-dark.absolute { width: 100%; max-width: 100%; }
   .pa-graph button[aria-label="关闭节点详情"] { min-width: 44px; min-height: 44px; }
 }

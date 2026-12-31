@@ -148,6 +148,19 @@
   }
 }
 
+/* 窄屏预览给收起的 CDS 挂件留一个独立落点。定位盒下沿对齐底栏，
+   让浮球远离滚动正文；留出 58px 后，320px 下四个去向仍各有 48px。
+   只在挂件实际挂载时生效，不改正式站底栏或页面的可滚动高度。 */
+@media (min-width: 320px) and (max-width: 640px) {
+  body:has(> #cds-widget[data-cds-widget-root] > #cds-v13-widget) .mobile-dock {
+    inset-inline-start: 58px;
+    padding-inline-start: 0;
+  }
+  body:has(.mobile-dock) > #cds-widget[data-cds-widget-root]:has(> #cds-v13-widget) {
+    bottom: calc(4px + min(env(safe-area-inset-bottom, 0px), 8px));
+  }
+}
+
 .mh-overlay { position: fixed; inset: 0; z-index: 2000; background: var(--modal-overlay); touch-action: none; }
 .mh-sheet {
   position: fixed;

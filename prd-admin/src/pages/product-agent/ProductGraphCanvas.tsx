@@ -63,6 +63,7 @@ import {
 } from '@/services/real/productAgent';
 import { defectSeverityTierLabel } from './types';
 import { resolveRequirementStateLabel } from './requirementWorkflowUtils';
+import { mobileGraphRelations } from './mobileGraphRelations';
 
 type NodeType = GraphNode['type'];
 
@@ -78,6 +79,7 @@ const ALL_TYPES = Object.keys(TYPE_META) as NodeType[];
 
 /** 边类型 → 中文关系描述（画在连线中间） */
 const EDGE_LABEL: Record<string, string> = {
+  ownership: '产品归属',
   contains: '包含',
   includes: '关联需求',
   'feature-in-version': '纳入功能',
@@ -197,6 +199,7 @@ function scatterLayout(nodes: LayoutNode[], edges: LayoutEdge[], view: 'card' | 
 /** 定义生成树父子关系的边类型（用于展开/收起）：parent = source，child = target；traces 反向（缺陷是子） */
 function parentChildFromEdge(e: GraphEdge): { parent: string; child: string } | null {
   switch (e.type) {
+    case 'ownership':
     case 'contains':
     case 'includes':
     case 'feature-in-version':
@@ -214,7 +217,7 @@ function idType(id: string): NodeType {
 }
 
 // 手机追溯先读所选节点。等画布量完节点再定位，之后由用户自由缩放。
-function MobileTraceFocus({ id }: { id: string }) {
+function MobileTraceFocus({ id, partner }: { id: string; partner?: string }) {
   const flow = useReactFlow();
   const measured = useNodesInitialized();
   const width = useStore(state => state.width);
@@ -223,10 +226,11 @@ function MobileTraceFocus({ id }: { id: string }) {
     if (!measured || !width || !height || !flow.viewportInitialized) return;
     const frame = requestAnimationFrame(() => {
       const node = flow.getNode(id);
-      if (node) void flow.fitView({ nodes: [node], padding: 0.12, maxZoom: 1.25 });
+      const other = partner ? flow.getNode(partner) : undefined;
+      if (node) void flow.fitView({ nodes: other ? [node, other] : [node], padding: 0.12, maxZoom: other ? 1.1 : 1.25 });
     });
     return () => cancelAnimationFrame(frame);
-  }, [flow, id, measured, width, height]);
+  }, [flow, id, partner, measured, width, height]);
   return null;
 }
 
@@ -297,6 +301,11 @@ function ProductGraphInner({ productId, overview, focusNodeId }: { productId?: s
     setSelected(target);
   }, [raw, focusNodeId, setSelected]);
 
+  const displayEdges = useMemo(() => {
+    if (!raw) return [];
+    return mobile ? mobileGraphRelations(raw.nodes, raw.edges, overview ? undefined : productId) : raw.edges;
+  }, [raw, mobile, overview, productId]);
+
   // ── 派生：邻接表、生成树父子、后代计数 ──
   const derived = useMemo(() => {
     const adj = new Map<string, Set<string>>();
@@ -308,7 +317,7 @@ function ProductGraphInner({ productId, overview, focusNodeId }: { productId?: s
         nodeById.set(n.id, n);
         adj.set(n.id, new Set());
       }
-      for (const e of raw.edges) {
+      for (const e of displayEdges) {
         adj.get(e.source)?.add(e.target);
         adj.get(e.target)?.add(e.source);
         const pc = parentChildFromEdge(e);
@@ -328,7 +337,7 @@ function ProductGraphInner({ productId, overview, focusNodeId }: { productId?: s
     };
     for (const id of nodeById.keys()) countDesc(id);
     return { adj, parentOf, childrenOf, descCount, nodeById };
-  }, [raw]);
+  }, [raw, displayEdges]);
 
   // ── 派生：可见集合（折叠 + 过滤）；搜索匹配集合 ──
   const { visibleIds: filteredIds, matchIds } = useMemo(() => {
@@ -434,16 +443,24 @@ function ProductGraphInner({ productId, overview, focusNodeId }: { productId?: s
   const visibleKey = useMemo(() => Array.from(visibleIds).sort().join('|'), [visibleIds]);
   const mobileTrace = mobile && drawerFolded && traceAnchor && visibleIds.has(traceAnchor) ? traceAnchor : null;
   const mobileLayout = mobile ? layout : null;
+  // 两端能在手机上同时读清时，整理视图沿纵向排列，避免只看到连线的一端。
+  const tracePair = mobileTrace && layout === 'tidy' && view === 'card' && traceIds?.size === 2
+    ? displayEdges.find(e => traceIds.has(e.source) && traceIds.has(e.target) && visibleIds.has(e.source) && visibleIds.has(e.target))
+    : undefined;
 
   // ── 成员/布局：可见集合 / 视图 / 布局模式变化时重建节点与边 ──
   useEffect(() => {
     if (!raw || !drawing) return;
     const visNodes = raw.nodes.filter((n) => visibleIds.has(n.id));
-    const visEdges = raw.edges.filter((e) => visibleIds.has(e.source) && visibleIds.has(e.target));
+    const visEdges = displayEdges.filter((e) => visibleIds.has(e.source) && visibleIds.has(e.target));
     // 位置：整理=按类型分列；离散=力导向有机散布
     const pos = layout === 'scatter'
       ? scatterLayout(visNodes, visEdges, view)
       : tidyLayout(visNodes, view);
+    if (tracePair) {
+      pos.set(tracePair.source, { x: -COL_GAP, y: 0 });
+      pos.set(tracePair.target, { x: -COL_GAP, y: 2 * ROW_GAP });
+    }
     const rfNodes: Node[] = visNodes.map((n) => {
       const meta = TYPE_META[n.type];
       const desc = derived.descCount.get(n.id) ?? 0;
@@ -475,7 +492,7 @@ function ProductGraphInner({ productId, overview, focusNodeId }: { productId?: s
     // 重排后重新居中适配
     if (!mobileTrace) requestAnimationFrame(() => rfRef.current?.fitView({ duration: 400, padding: 0.2 }));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [visibleKey, view, layout, drawing]);
+  }, [visibleKey, view, layout, drawing, displayEdges, tracePair]);
 
   // ── 样式：搜索/追溯变化时只改样式，不重排版（拖拽位置得以保留）──
   useEffect(() => {
@@ -528,7 +545,7 @@ function ProductGraphInner({ productId, overview, focusNodeId }: { productId?: s
       }),
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [traceAnchor, hoverAnchor, traceIds, keyword, matchIds, visibleKey, view, selected, drawing, mobileLayout]);
+  }, [traceAnchor, hoverAnchor, traceIds, keyword, matchIds, visibleKey, view, selected, drawing, mobileLayout, tracePair]);
 
   const onNodeMouseEnter = useCallback((_e: ReactMouseEvent, node: Node) => { setHoverAnchor(node.id); }, []);
   const onNodeMouseLeave = useCallback(() => { setHoverAnchor(null); }, []);
@@ -545,17 +562,23 @@ function ProductGraphInner({ productId, overview, focusNodeId }: { productId?: s
   // 关系分析用：从锚点沿关系(无向)收集整条链的节点 + 边（带关系类型），交给后端补全字段后做 AI 分析
   const buildChain = useCallback((anchorId: string) => {
     if (!raw) return { nodes: [], edges: [] };
+    // 分析沿用服务端关系，不把手机列表补显的产品归属发送给模型。
+    const neighbors = new Map(raw.nodes.map(n => [n.id, new Set<string>()]));
+    for (const edge of raw.edges) {
+      neighbors.get(edge.source)?.add(edge.target);
+      neighbors.get(edge.target)?.add(edge.source);
+    }
     const reached = new Set<string>([anchorId]);
     const q = [anchorId];
     while (q.length) {
       const cur = q.shift()!;
-      for (const nb of derived.adj.get(cur) ?? []) { if (!reached.has(nb)) { reached.add(nb); q.push(nb); } }
+      for (const nb of neighbors.get(cur) ?? []) { if (!reached.has(nb)) { reached.add(nb); q.push(nb); } }
     }
     return {
       nodes: raw.nodes.filter((n) => reached.has(n.id)).map((n) => ({ id: n.id, type: n.type, label: n.label, sub: n.sub ?? null })),
       edges: raw.edges.filter((e) => reached.has(e.source) && reached.has(e.target)).map((e) => ({ source: e.source, target: e.target, type: e.type })),
     };
-  }, [raw, derived]);
+  }, [raw]);
 
   // ── 实时拖拽力导向（离散布局）：拖一个点，关联点经弹簧丝滑跟随（Obsidian 关系图谱效果）──
   const simTick = useCallback(() => {
@@ -810,7 +833,7 @@ function ProductGraphInner({ productId, overview, focusNodeId }: { productId?: s
       {/* 画布 */}
       <div className="flex-1 min-h-0 relative">
         {mobile && !showMap ? (
-          <div className="h-full overflow-y-auto overscroll-contain">
+          <div className="pa-graph-list h-full overflow-y-auto overscroll-contain">
             {visibleIds.size === 0 && <p className="py-6 text-sm text-token-secondary">没有匹配的节点</p>}
             {raw?.nodes.filter(node => (keyword.trim() ? matchIds : visibleIds).has(node.id)).map(node => {
               const related = [...(derived.adj.get(node.id) ?? [])].filter(id => keyword.trim() || visibleIds.has(id));
@@ -870,7 +893,8 @@ function ProductGraphInner({ productId, overview, focusNodeId }: { productId?: s
           panActivationKeyCode="Space"
           selectionOnDrag={false}
         >
-          {mobileTrace && <MobileTraceFocus key={`${layout}:${view}:${visibleKey}`} id={mobileTrace} />}
+          {mobileTrace && <MobileTraceFocus key={`${layout}:${view}:${visibleKey}`} id={mobileTrace}
+            partner={tracePair?.source === mobileTrace ? tracePair.target : tracePair?.source} />}
           <Background variant={BackgroundVariant.Dots} gap={20} size={1} color="var(--product-graph-dot, rgba(255,255,255,0.04))" />
           <MiniMap
             style={{ background: 'var(--product-graph-minimap, rgba(0,0,0,0.4))', borderRadius: 'var(--radius-control)', border: '1px solid var(--product-graph-dot, rgba(255,255,255,0.08))' }}
