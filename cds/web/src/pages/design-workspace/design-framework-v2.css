@@ -282,14 +282,6 @@
   font-weight: 650;
 }
 
-.fw2-studio-dropdown {
-  position: absolute;
-  top: calc(100% + 0.375rem);
-  left: 0;
-  min-width: 14rem;
-  z-index: 50;
-}
-
 .fw2-studio-dropdown[hidden] {
   display: none !important;
 }
