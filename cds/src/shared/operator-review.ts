@@ -9,6 +9,10 @@ const fixed = {
   'shell.run': ['在 CDS 主机上执行命令', '可能修改文件、数据或服务。请核对命令，系统无法保证只读。'],
   'maintenance.build-index': ['创建已发布的 MongoDB 索引', '构建索引会占用数据库资源。'],
   'release.restore-logs': ['补回缺失的发布日志', '仅补回已核对的日志前缀，保留现有发布状态。'],
+  'database.sqlserver-retire': ['复核并回收样本任务账号', '只回收原任务的独立账号，不改业务账号，不确认写入成功，不自动重新导入。'],
+  'database.sqlserver-close': ['按失败收尾已过期的预览库升级', '复核备份、事务、结构和读权，轮换迁移密码并解除旧单占用。请另核对原样本，历史部署仍为失败。'],
+  'database.sqlserver-reads': ['给预览服务增加指定表查询权', '保留原授权，持续增加业务账号的 SELECT。网页查表范围和期限不变。'],
+  'database.sqlserver-examples': ['在预览库追加一批样本', '独立工具仅执行一次 examples，临时账号限指定表 SELECT 和 INSERT。核实写入和撤权前禁止重跑。'],
   'database.sqlserver-upgrade': ['升级已绑定的 SQL Server 预览库', '将迁移与当前提交绑定，批准不会自动部署。'],
 } as const;
 
@@ -24,7 +28,8 @@ export function operatorReview(opId: string, args: Record<string, unknown> = {})
   const target = args.databaseTarget as { runtime?: string; database?: string } | undefined;
   const write = args.write as { collection?: string; action?: string; filter?: unknown } | undefined;
   const create = opId === 'database.sql' && target?.runtime === 'sqlserver';
-  const once = create || ['maintenance.build-index', 'release.restore-logs', 'database.sqlserver-preview', 'database.sqlserver-upgrade'].includes(opId);
+  const once = create || ['maintenance.build-index', 'release.restore-logs', 'database.sqlserver-preview',
+    'database.sqlserver-retire', 'database.sqlserver-close', 'database.sqlserver-reads', 'database.sqlserver-examples', 'database.sqlserver-upgrade'].includes(opId);
   const read = ['host.stats', 'nginx.dump-config', 'nginx.tail-error-log'].includes(opId);
   let scope = '当前 CDS 主机';
   let template: readonly [string, string] | undefined = Object.hasOwn(fixed, opId) ? fixed[opId as keyof typeof fixed] : undefined;
@@ -33,6 +38,12 @@ export function operatorReview(opId: string, args: Record<string, unknown> = {})
   if (opId.startsWith('database.') || opId === 'maintenance.build-index' || opId === 'release.restore-logs') {
     scope = [args.projectId, args.branchId, args.profileId, args.resourceId, target?.database || args.dbName || args.database,
       opId === 'database.mongo' && write?.collection].filter(Boolean).map(String).join(' / ') || '目标信息缺失';
+  }
+  if (opId === 'database.sqlserver-examples' && typeof args.expectedRows === 'number' && Array.isArray(args.insertTables)) {
+    template = [fixed[opId][0], `预期给 ${args.insertTables.length} 张表追加 ${args.expectedRows} 行。临时账号仅可查询和新增，结束后核实撤权。结果不明请勿重跑。`];
+  }
+  if (opId === 'database.sqlserver-reads' && Array.isArray(args.readTables)) {
+    template = [fixed[opId][0], `新增只读 ${args.readTables.length} 张表，持续生效。网页查表范围和期限不变。`];
   }
   if (opId === 'database.sqlserver-preview') template = [
     args.mode === 'create' ? '新建并初始化 SQL Server 预览库' : '初始化已有 SQL Server 空库',
