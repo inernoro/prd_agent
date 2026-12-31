@@ -1363,8 +1363,46 @@ public class ApiLogQueriesTests
         Assert.Same(all, cache.Filters);
     }
 
+    [Fact]
+    public void ColdCountRequiresAnActualOverlapAndKeepsTheWholeTimeTieInBsonOrder()
+    {
+        var stamp = ApiLogQueries.ParseStamp(StoreStats(0, 40), ObjectId.GenerateNewId())!;
+        var ids = new[] { "7fffffff", "ffffffff", "00000000", "80000000", "00000001", "00000002" }
+            .Select(x => x.PadRight(32, '0')).ToArray();
+        var rows = new BsonArray(ids.Select((id, i) =>
+            new BsonArray { id, new BsonDateTime(i < 4 ? 200 : 100), i == 2 ? BsonNull.Value : BsonBoolean.True }));
+        var doc = new BsonDocument { { "keys", rows }, { "options", new BsonArray() } };
+        var tail = ApiLogQueries.ParseTail(doc, stamp, 3)!;
+        Assert.Equal(new[] { ids[1], ids[3], ids[0] }, tail.Keys.Select(x => x.Id.AsString));
+        BsonDocument Group(BsonValue state, string id, int n) => new()
+        {
+            { "_id", new BsonDocument("state", state) }, { "last", id }, { "total", n }
+        };
+        var old = Group(true, ids[5], 400);
+        var excluded = Group(BsonNull.Value, ids[4], 4);
+        // 组的返回顺序任意。交界本身已在前段，只加入交界以后的可见行。
+        Assert.Equal(403, ApiLogQueries.JoinedTotal(tail, [old, excluded], 404));
+        Assert.Equal(403, ApiLogQueries.JoinedTotal(tail, [excluded, old], 404));
+        Assert.Null(ApiLogQueries.JoinedTotal(tail, [old, excluded], 405));
+        Assert.Null(ApiLogQueries.JoinedTotal(tail, [Group(false, ids[4], 400)], 400));
+        Assert.Null(ApiLogQueries.JoinedTotal(tail, [Group(true, "other", 400)], 400));
+        Assert.Null(ApiLogQueries.JoinedTotal(tail, [Group(true, ids[3], 400)], 400));
+        rows[5] = rows[0];
+        Assert.Null(ApiLogQueries.ParseTail(doc, stamp, 3));
+        rows[5] = BsonNull.Value;
+        Assert.Null(ApiLogQueries.ParseTail(doc, stamp, 3));
+        rows[5] = new BsonArray { "legacy", new BsonDateTime(20), true };
+        Assert.Null(ApiLogQueries.ParseTail(doc, stamp, 3));
+    }
+
     [Theory]
     [InlineData("valid", 1, 1_103_702)]
+    [InlineData("partition", 1, 1_095_906)]
+    [InlineData("partition-no-boundary", 2, 1_103_702)]
+    [InlineData("partition-tie", 2, 1_103_702)]
+    [InlineData("partition-mutation", 2, 1_103_702)]
+    [InlineData("partition-preview-short", 1, 1_103_702)]
+    [InlineData("partition-preview-reordered", 1, 1_103_702)]
     [InlineData("combined", 1, 1_103_702)]
     [InlineData("resume", 1, 1_103_702)]
     [InlineData("resume-long", 1, 1_106_132)]
@@ -1432,7 +1470,10 @@ public class ApiLogQueriesTests
         var renderer = new RenderArgs<ApiRequestLog>(serializer, BsonSerializer.SerializerRegistry);
         var resume = scenario.StartsWith("resume", StringComparison.Ordinal);
         var recovering = scenario is "combined-recover" or "combined-no-proof";
-        var withOptions = scenario is "combined" or "combined-no-stats" || recovering;
+        var partition = scenario.StartsWith("partition", StringComparison.Ordinal);
+        var changedPreview = scenario.StartsWith("partition-preview-", StringComparison.Ordinal);
+        var previewReads = 0;
+        var withOptions = scenario is "combined" or "combined-no-stats" || recovering || partition;
         var server = scenario.StartsWith("resume-server", StringComparison.Ordinal);
         var browser = resume && scenario != "resume-server-disabled";
         var shared = scenario.StartsWith("resume-redis", StringComparison.Ordinal);
@@ -1457,8 +1498,9 @@ public class ApiLogQueriesTests
         var viewer = "viewer";
         var rebuilt = 0;
         var positions = new BsonArray(Enumerable.Range(1, 30001).Reverse()
-            .Select(i => new BsonArray { new BsonDateTime(1000), i.ToString(resume || scenario == "combined-recover" ? "D32" : "D5") }));
+            .Select(i => new BsonArray { new BsonDateTime(1000), i.ToString(resume || partition || scenario == "combined-recover" ? "D32" : "D5") }));
         int reads = 0, stats = 0, changes = 0, limited = 0;
+        var previewing = false;
         var clock = new HistorySource(0) { Now = DateTimeOffset.UnixEpoch.AddHours(2) };
         logs.Setup(l => l.AggregateAsync(It.IsAny<PipelineDefinition<ApiRequestLog, BsonDocument>>(),
             It.IsAny<AggregateOptions>(), It.IsAny<CancellationToken>())).Returns((PipelineDefinition<ApiRequestLog, BsonDocument> pipe,
@@ -1468,6 +1510,17 @@ public class ApiLogQueriesTests
             Task<IAsyncCursor<BsonDocument>> Result(params BsonDocument[] rows) => Task.FromResult(Cursor(rows));
             if (stages[0].Contains("$collStats"))
             {
+                // 无进行中索引的预览仍须走旧管线。以下序列仅模拟统计和刷新时的采样。
+                if (partition)
+                {
+                    if (!previewing) stats++;
+                    var added = stats >= (changedPreview ? 2 : 3) ? 2 : 0;
+                    var data = StoreStats(added, 40 + added, scenario == "partition-mutation" && stats == 2 ? 1 : 0);
+                    data["storageStats"]["indexDetails"]["idx_api_request_logs_running_deadline"] =
+                        StoreStats(0, 40)["storageStats"]["indexDetails"]["_id_"];
+                    return Result(data);
+                }
+                if (previewing) return Result(StoreStats(0, 40));
                 stats++;
                 if (scenario is "no-stats" or "combined-no-stats" || recovering && stats == 2) return Result(new BsonDocument());
                 var n = stats == 1 || scenario == "unchanged" ? 0 : 2;
@@ -1508,10 +1561,40 @@ public class ApiLogQueriesTests
             }
             if (stages[0].Contains("$limit"))
             {
+                if (partition && stages[1].Contains("$group"))
+                {
+                    if (previewing)
+                    {
+                        Assert.Equal(-1, options.Hint!["$natural"].AsInt32);
+                        Assert.Equal(36000, stages[0]["$limit"].ToInt32());
+                        Assert.False(options.AllowDiskUse);
+                        var keys = new BsonArray(positions.Select(p => new BsonArray { p[1], p[0], true }));
+                        keys.Add(new BsonArray { "00000000000000000000000000000000", new BsonDateTime(10), BsonNull.Value });
+                        return Result(new BsonDocument { { "keys", keys }, { "options", new BsonArray
+                        {
+                            new BsonDocument { { "AppName", "Excluded" }, { "ClientType", "Rare" } },
+                            new BsonDocument { { "AppName", "Later" }, { "ClientType", "Web" } }
+                        } } });
+                    }
+                    Assert.False(changedPreview);
+                    reads++;
+                    Assert.Equal(1, options.Hint!["$natural"].AsInt32);
+                    var limit = stages[0]["$limit"].ToInt64();
+                    Assert.Equal(1100000 - 34097, limit);
+                    var state = stages[1]["$group"]["_id"]["state"]["$cond"][2]["$cond"][2]["$and"];
+                    Assert.Equal(new BsonArray { "$StartedAt", new BsonDateTime(1000) }, state[0]["$lt"]);
+                    Assert.Equal("$EndedAt", state[1]["$lte"][0]);
+                    return Result(new BsonDocument
+                    {
+                        { "_id", new BsonDocument { { "state", scenario != "partition-tie" }, { "AppName", "Main" } } },
+                        { "total", limit },
+                        { "last", scenario == "partition-no-boundary" ? "other" : "00000000000000000000000000000000" }
+                    });
+                }
                 Assert.Equal(-1, options.Hint!["$natural"].AsInt32);
                 if (stages[1].Contains("$project"))
                 {
-                    var edge = new BsonDocument { { "_id", "anchor" }, { "bytes", 123 } };
+                    var edge = new BsonDocument { { "_id", partition ? positions[0][1] : "anchor" }, { "bytes", 123 } };
                     if (stages[1]["$project"].AsBsonDocument.Contains("EndedAt"))
                     {
                         Assert.Equal(2, stages[0]["$limit"].ToInt32());
@@ -1686,6 +1769,7 @@ public class ApiLogQueriesTests
             Assert.Equal(match["StartedAt"], match["EndedAt"]);
             var reopened = scenario == "reopen" && stats >= 4;
             if (reopened) Assert.Equal(new BsonArray { "later", "noise" }, match["_id"]["$in"]);
+            else if (scenario == "partition") Assert.Equal(new BsonArray { "z", "noise" }, match["_id"]["$in"]);
             else Assert.Contains(new BsonString("elapsed"), match["_id"]["$in"].AsBsonArray);
             Assert.Equal(1, opt.Hint!["_id"].AsInt32);
             changes++;
@@ -1699,6 +1783,7 @@ public class ApiLogQueriesTests
                     { { "_id", id }, { "StartedAt", new BsonDateTime(1000) } }).ToArray()));
             }
             var eligible = reopened ? new[] { "later", "noise" } :
+                scenario == "partition" ? new[] { "z", "noise" } :
                 scenario == "unchanged" ? new[] { "elapsed" } : new[] { "elapsed", "z" };
             return Task.FromResult(Cursor(eligible.Select(id => new BsonDocument
                 { { "_id", id }, { "StartedAt", new BsonDateTime(1000) } }).ToArray()));
@@ -1706,8 +1791,16 @@ public class ApiLogQueriesTests
         logs.Setup(l => l.FindAsync(It.IsAny<FilterDefinition<ApiRequestLog>>(),
             It.IsAny<FindOptions<ApiRequestLog, ApiRequestLog>>(), It.IsAny<CancellationToken>())).Returns(
             (FilterDefinition<ApiRequestLog> f, FindOptions<ApiRequestLog, ApiRequestLog> opt, CancellationToken _) =>
-                Task.FromResult(Cursor(f.Render(renderer)["_id"]["$in"].AsBsonArray.Select(id => new ApiRequestLog
-                    { Id = id.AsString, StartedAt = DateTime.UnixEpoch.AddSeconds(1) }).ToArray())));
+        {
+            var rows = f.Render(renderer)["_id"]["$in"].AsBsonArray.Select(id => new ApiRequestLog
+                { Id = id.AsString, StartedAt = DateTime.UnixEpoch.AddSeconds(1) }).ToArray();
+            if (previewing && ++previewReads == 1 && changedPreview)
+            {
+                if (scenario == "partition-preview-short") rows = rows[..^1];
+                else (rows[0], rows[1]) = (rows[1], rows[0]);
+            }
+            return Task.FromResult(Cursor(rows));
+        });
         var criteria = Builders<ApiRequestLog>.Filter.Ne(l => l.Status, "running");
         if (withOptions || scenario == "memory-limit" || resume)
             criteria &= Builders<ApiRequestLog>.Filter.Nin(l => l.Path, new[] { "/auth", "/logs" });
@@ -1715,14 +1808,17 @@ public class ApiLogQueriesTests
             ? new ApiLogQueries.ResumeCache(protection, http, clock, shared ? redis.Object : null, project) : null;
         async Task<ApiLogQueries.HistoryPage> Open()
         {
+            previewing = true;
             var page = await ApiLogQueries.FirstPageAsync(logs.Object, criteria, default, false, 30,
                 viewer, default, clock, excludeRunning: true, resume: Cache());
+            previewing = false;
             return await ApiLogQueries.TotalAsync(logs.Object, criteria, default, false, 30,
                 page.PreviewKey, viewer, default, Cache());
         }
         var before = (long)ApiLogQueries.RefreshHealth(DateTime.UtcNow)["observedValue"];
         var first = await Open();
-        Assert.Equal(1103700, first.Total);
+        if (changedPreview) Assert.Equal(2, previewReads);
+        Assert.Equal(scenario == "partition" ? 1095904 : 1103700, first.Total);
         if (withOptions)
         {
             var fields = await ApiLogQueries.MetadataAsync(logs.Object, default, filtersOnly: true);
@@ -1793,7 +1889,7 @@ public class ApiLogQueriesTests
         var refresh = await Open();
         Assert.Equal(total, refresh.Total);
         Assert.Equal(scans, reads);
-        Assert.Equal(scans == 1 || scenario == "combined-recover", refresh.ReplacePage);
+        Assert.Equal(scans == 1 || partition || scenario == "combined-recover", refresh.ReplacePage);
         Assert.NotEqual(first.HistoryKey, refresh.HistoryKey);
         if (scenario == "combined-no-stats")
         {
