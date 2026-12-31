@@ -4,7 +4,7 @@ import { useIsMobile } from '@/hooks/useBreakpoint';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Mail, User, Plus, Copy, Check, Sparkles, Pencil, Trash2, Files,
-  AlertCircle, ChevronLeft, Star, HelpCircle, X,
+  AlertCircle, Star, HelpCircle, X,
 } from 'lucide-react';
 import { createPortal } from 'react-dom';
 import {
@@ -137,21 +137,18 @@ export function EmailAgentPage() {
 
   return (
     <div className="flex h-full min-h-0 flex-col gap-4">
-      {showDetail ? (
-        <button type="button" onClick={() => setDetailOpen(false)}
-          className="inline-flex min-h-11 shrink-0 items-center gap-1 self-start text-sm font-semibold text-token-primary">
-          <ChevronLeft size={18} />返回模板列表
-        </button>
-      ) : <PageHeader
+      <PageHeader
         title="邮件模板"
+        onBack={showDetail ? () => setDetailOpen(false) : undefined}
+        backLabel="返回模板列表"
         description={`填几个变量就能用，也可以让 AI 起草润色${meta?.authorName ? `。作者 ${meta.authorName}` : ''}`}
-        actions={(
+        actions={!showDetail && (
           <>
             <Button variant="secondary" size="sm" onClick={() => setHelpOpen(true)}><HelpCircle size={14} />使用帮助</Button>
             <Button variant="primary" size="sm" onClick={() => { setEditing(null); setEditorOpen(true); }}><Plus size={14} />新建模板</Button>
           </>
         )}
-      />}
+      />
       <div className="flex min-h-0 flex-1 flex-col gap-8 overflow-hidden md:flex-row">
         {/* 手机保留列表和筛选，只让当前一栏占用高度。 */}
         <div className={showDetail ? 'hidden' : 'flex w-full min-h-0 shrink-0 flex-col gap-3 max-md:flex-1 md:w-[300px]'}>
@@ -165,14 +162,30 @@ export function EmailAgentPage() {
           <div className="min-h-0 flex-1 overflow-auto">
             {loading ? (
               <div className="h-full flex items-center justify-center"><MapSectionLoader /></div>
+            ) : error && mobile ? (
+              <div className="flex flex-col items-center gap-3 px-4 py-5 text-center text-sm text-token-secondary">
+                <p role="alert">模板列表没有更新，请重试。</p>
+                <Button variant="secondary" size="sm" className="min-h-11" onClick={() => void loadTemplates()}>重试</Button>
+                {selected && (
+                  <button type="button" className="min-h-11 max-w-full break-words font-semibold text-token-primary"
+                    onClick={() => setDetailOpen(true)}>
+                    查看上次加载的模板「{selected.title}」
+                  </button>
+                )}
+              </div>
             ) : error ? (
               <div className="h-full flex items-center justify-center text-sm text-red-300/80 px-4 text-center">
                 <AlertCircle className="w-4 h-4 mr-1.5" /> {error}
               </div>
             ) : templates.length === 0 ? (
-              <div className="h-full flex flex-col items-center justify-center text-center px-4 gap-2">
+              <div className="h-full flex flex-col items-center justify-center text-center px-4 gap-2 max-md:h-auto max-md:min-h-full max-md:py-4 max-md:[&_button]:min-h-11">
                 <Mail className="w-8 h-8 text-token-muted-faint" />
                 <p className="text-sm text-token-muted">没有匹配的模板</p>
+                {mobile && (
+                  <Button variant="secondary" size="sm" onClick={() => setAiOpen(true)}>
+                    <Sparkles className="w-3.5 h-3.5" /> 让 AI 起草
+                  </Button>
+                )}
                 <Button variant="secondary" size="sm" onClick={() => { setEditing(null); setEditorOpen(true); }}>
                   <Plus className="w-3.5 h-3.5" /> 新建模板
                 </Button>
