@@ -148,10 +148,20 @@ it.each([1366, 320])('%ipx 页头展示同源审批方式，复制不带项目�
         return [-21, 21].every(dy => document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2 + dy)?.closest('button') === el);
       })).toBe(true);
     }
+    // 固定桌面入场首帧，避免快慢不同的浏览器恰好错过弹窗偏离视口的时刻。
+    const pause = compact ? null : await page.addStyleTag({
+      content: '[role="dialog"][data-state="open"] { animation-play-state: paused !important; }',
+    });
     await trigger.click();
     const dialog = page.getByRole('dialog', { name: '审批方式' });
     const body = dialog.getByRole('region');
     await body.waitFor();
+    if (pause) {
+      const panel = (await dialog.boundingBox())!;
+      expect(panel.x + panel.width / 2).toBeCloseTo(width / 2, 0);
+      expect(panel.y + panel.height / 2).toBeCloseTo(height / 2, 0);
+      await pause.evaluate(el => el.remove());
+    }
     if (compact) {
       const sheet = (await dialog.boundingBox())!;
       expect(sheet.width).toEqual(width);
