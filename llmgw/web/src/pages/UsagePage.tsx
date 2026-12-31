@@ -439,7 +439,7 @@ export function UsagePage() {
           消费优先计入上游金额，其余按请求单价或公开价估算。账单单独保留。
           缺价格保持“未知”，不会显示成 0；CNY 与 USD 只有在提供汇率凭证编号和明确汇率时才计算差额。
         </Prose>
-        <TutorialLink chapter="chapter-23">查看教程：第 23 章 费用与对账</TutorialLink>
+        <TutorialLink chapter="daily-04-budget-pricing-and-billing">查看教程：查成本、补价与月底对账</TutorialLink>
       </DetailsBlock>
       </PageBody>
 

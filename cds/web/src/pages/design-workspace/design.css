@@ -534,6 +534,24 @@
     top: 3.375rem;
     left: 0.5rem;
     right: 0.5rem;
+    max-width: calc(100% - 1rem);
+    padding: 0.1875rem 0.375rem;
+  }
+  .dw-stage > .dw-canvas-tools .dw-tools {
+    gap: 0.25rem;
+    padding-block: 2px;
+  }
+  .dw-stage > .dw-canvas-tools .dw-segments button {
+    padding-inline: 0.375rem;
+    min-width: 0;
+  }
+  .dw-stage > .dw-canvas-tools .dw-canvas-zoom {
+    width: 4.125rem;
+    min-width: 0;
+    padding-inline: 0.375rem 1.25rem;
+  }
+  .dw-stage > .dw-canvas-tools .ep-button {
+    padding-inline: 0.375rem;
   }
   .dw-stage .dw-canvas {
     padding: 6.75rem 0.5rem 4.75rem 0.5rem;

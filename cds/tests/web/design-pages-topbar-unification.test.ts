@@ -57,7 +57,8 @@ describe('4 个同类设计页大小窗口顶栏统一收口与 375 P0 防回归
     const fwCss = read('pages/design-workspace/design-framework-v2.css');
     expect(fwCss).toContain('grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);');
     expect(fwCss).toContain('.fw2-studio-bar--mobile');
-    expect(fwCss).toContain('.fw2-mobile-sheet-backdrop');
+    expect(fwCss).toContain('.fw2-mobile-sheet-overlay');
+    expect(fwCss).toContain('.fw2-mobile-sheet');
     expect(fwCss).toContain('.fw2-studio-stage[data-mobile-single=\'true\']');
     expect(fwCss).toMatch(/\.fw2-more-popover\s*\{[\s\S]*z-index:\s*60;/);
   });
