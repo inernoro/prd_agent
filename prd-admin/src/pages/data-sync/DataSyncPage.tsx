@@ -405,7 +405,7 @@ export default function DataSyncPage() {
   }
 
   return (
-    <div className="flex h-full min-h-0 flex-col gap-4">
+    <div className="flex h-full min-h-0 flex-col gap-4 max-md:gap-2">
       <PageHeader
         title="数据同步"
         description="从另一台 MAP 实例拉一次数据。授权是一次性的：跳过去、对方同意、执行一次。"

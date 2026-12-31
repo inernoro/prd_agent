@@ -303,8 +303,8 @@ function ProductGraphInner({ productId, overview, focusNodeId }: { productId?: s
 
   const displayEdges = useMemo(() => {
     if (!raw) return [];
-    return mobile ? mobileGraphRelations(raw.nodes, raw.edges, overview ? undefined : productId) : raw.edges;
-  }, [raw, mobile, overview, productId]);
+    return mobile ? mobileGraphRelations(raw.nodes, raw.edges, overview ? undefined : productId, versionFilter) : raw.edges;
+  }, [raw, mobile, overview, productId, versionFilter]);
 
   // ── 派生：邻接表、生成树父子、后代计数 ──
   const derived = useMemo(() => {

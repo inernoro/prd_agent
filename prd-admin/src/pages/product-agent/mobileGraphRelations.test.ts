@@ -38,4 +38,13 @@ describe('手机图谱的产品归属', () => {
     ];
     expect(mobileGraphRelations([product, requirement, version], edges)).toEqual(edges);
   });
+
+  it('单独选择版本时，不能经过产品把其他未收录的需求算进两跳范围', () => {
+    const version: GraphNode = { type: 'version', id: 'version:v', label: '版本' };
+    const nodes = [product, requirement, version];
+    const edges = [{ source: product.id, target: version.id, type: 'contains', id: 'a' }];
+    expect(mobileGraphRelations(nodes, edges)).toHaveLength(2);
+    expect(mobileGraphRelations(nodes, edges, undefined, version.id)).toEqual(edges);
+    expect(mobileGraphRelations(nodes, edges, 'p', version.id)).toEqual(edges);
+  });
 });
