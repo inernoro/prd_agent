@@ -498,3 +498,27 @@
 .chat-msg { width: min(100%, 860px); margin-inline: auto; }
 /* 正文居中后宽屏碰不到右下角的通知按钮，中等宽度要给它让位 */
 @media (min-width: 768px) and (max-width: 1359px) { .chat-composer { padding-right: 68px; } }
+
+@media (max-width: 767px) {
+  .chat-page {
+    grid-template-rows: minmax(0, 32%) minmax(0, 1fr);
+    gap: 12px;
+  }
+  .chat-new { margin-bottom: 4px; font-size: 14px; }
+  .chat-starters button, .chat-session-rename input {
+    min-height: var(--mobile-min-touch);
+    font-size: 14px;
+  }
+  .chat-session { padding-block: 4px; }
+  .chat-session-main b { font-size: 14px; font-weight: 600; }
+  .chat-session-main span { font-size: 12px; }
+  .chat-session-ops button, .chat-session-rename button, .chat-send {
+    min-width: var(--mobile-min-touch);
+    min-height: var(--mobile-min-touch);
+  }
+  .chat-session-ops svg, .chat-session-rename svg { width: 16px; height: 16px; }
+  .chat-session-rename input, .chat-composer textarea {
+    min-width: 0;
+    font-size: 16px;
+  }
+}

@@ -494,7 +494,7 @@ function FloatingNavbar({ onStartExplore, onBack }: { onStartExplore: () => void
         {/* Logo */}
         <button
           onClick={onBack}
-          className="flex items-center gap-1.5 md:gap-3 cursor-pointer hover:-translate-y-0.5 transition-transform"
+          className="mobile-tap-target flex items-center gap-1.5 md:gap-3 cursor-pointer hover:-translate-y-0.5 transition-transform"
         >
           <div
             className="size-9 md:size-11 rounded-2xl flex items-center justify-center flex-shrink-0"
@@ -534,7 +534,7 @@ function FloatingNavbar({ onStartExplore, onBack }: { onStartExplore: () => void
 
         {/* Right actions */}
         <div className="flex items-center gap-1 md:gap-3">
-          <TipsEntryButton compact iconOnly={mobile} className="max-md:[--text-muted:currentColor] max-md:[--accent-primary:currentColor]" />
+          <TipsEntryButton compact iconOnly={mobile} className="mobile-tap-target max-md:[--text-muted:currentColor] max-md:[--accent-primary:currentColor]" />
           <button
             onClick={onBack}
             className="hidden md:flex items-center gap-1.5 px-3 py-1.5 text-[14px] font-bold cursor-pointer transition-colors hover:opacity-60"

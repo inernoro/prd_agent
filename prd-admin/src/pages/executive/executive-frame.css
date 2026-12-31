@@ -72,6 +72,9 @@
 }
 
 @media (max-width: 767px) {
+  .executive-dashboard :is(.exec-report-link, .exec-headline, .exec-rail-heading, .exec-group-head, .exec-team-preview) {
+    min-height: var(--mobile-min-touch);
+  }
   .executive-dashboard .exec-page-header { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px; }
   .executive-dashboard .exec-page-tabs { max-width: 100%; min-width: 0; overflow-x: auto; }
   .executive-dashboard .exec-page-tabs .surface-segment { padding-inline: 7px; }

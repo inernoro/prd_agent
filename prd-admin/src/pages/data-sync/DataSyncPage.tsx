@@ -729,7 +729,7 @@ function HistoryCard({
                 <button
                   type="button"
                   onClick={() => onOpen(r.runId)}
-                  className="min-w-0 flex-1 text-left text-sm"
+                  className="min-w-0 flex-1 text-left text-sm max-md:basis-full max-md:min-h-11 max-md:break-all"
                   style={{ color: 'var(--text-primary)' }}
                 >
                   <span className="truncate">{r.sourceLabel || r.sourceOrigin}</span>
@@ -743,7 +743,7 @@ function HistoryCard({
                 <button
                   type="button"
                   onClick={() => onReuse(r.sourceOrigin)}
-                  className="shrink-0 rounded-md px-2 py-1 text-xs"
+                  className="mobile-tap-target shrink-0 rounded-md px-2 py-1 text-xs"
                   style={{ background: 'var(--bg-card)', border: '1px solid var(--border-secondary)', color: 'var(--text-secondary)' }}
                 >
                   再同步一次

@@ -1204,7 +1204,8 @@ button.list-row:focus-visible {
     font-size: 13px;
   }
   .map-btn:is(.map-btn-size-sm,.map-btn-size-xs):not(.absolute,.fixed)::after,
-  .mobile-touch::after {
+  .mobile-touch::after,
+  .mobile-tap-compact::after {
     content: '';
     position: absolute;
     inset-inline: 0;
@@ -1214,6 +1215,19 @@ button.list-row:focus-visible {
     height: 100%;
   }
   .mobile-touch { position: relative; min-width: var(--mobile-min-touch); }
+  /* 留足上下 5px，窄按钮保留 34px 的可见高度。 */
+  .mobile-tap-compact {
+    position: relative;
+    min-width: var(--mobile-min-touch);
+    height: 34px;
+    margin-block: 5px;
+  }
+  /* 相邻操作和可滚动容器要留出真实空间，避免透明热区互相覆盖或被裁剪。 */
+  .mobile-tap-target,
+  .mobile-tap-row > :is(button, a) {
+    min-width: var(--mobile-min-touch);
+    min-height: var(--mobile-min-touch);
+  }
   .toolbar-actions, .surface-nav-actions { min-height: var(--mobile-min-touch); }
   .toolbar-actions > button[aria-label="本页教程"] { min-width: var(--mobile-min-touch); }
   input.toolbar-fill, select.toolbar-fill { min-height: var(--mobile-min-touch); }

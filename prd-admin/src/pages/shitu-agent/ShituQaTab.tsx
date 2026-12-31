@@ -188,7 +188,7 @@ export function ShituQaTab({ categoryKey, categoryLabel, storeId, exampleQuestio
           </>
         )}
         <div className="flex-1" />
-        <Button variant="ghost" onClick={startNewSession} className="!h-6 !px-2 !text-[11px]" disabled={isStreaming}>
+        <Button variant="ghost" onClick={startNewSession} className="mobile-tap-target !h-6 !px-2 md:!text-[11px] max-md:!text-[13px]" disabled={isStreaming}>
           <MessageSquarePlus className="w-3 h-3 mr-1" /> 新对话
         </Button>
       </div>
@@ -260,7 +260,7 @@ function Welcome({
             key={q}
             type="button"
             onClick={() => onPick(q)}
-            className="text-left rounded-xl bg-token-nested hover-bg-soft hover-border-token transition px-3 py-2.5"
+            className="mobile-tap-target text-left rounded-xl bg-token-nested hover-bg-soft hover-border-token transition px-3 py-2.5"
           >
             <div className="text-[12px] text-token-primary line-clamp-2">{q}</div>
           </button>

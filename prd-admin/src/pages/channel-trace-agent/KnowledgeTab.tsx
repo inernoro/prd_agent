@@ -138,7 +138,7 @@ export function KnowledgeTab() {
             <button
               onClick={() => setShowPaste((v) => !v)}
               title="粘贴防窜后台页面 HTML / 文本作为上下文（比截图省 token、字段更全）"
-              className={`shrink-0 inline-flex items-center gap-1 px-2.5 py-2 rounded-lg border text-sm hover-bg-soft ${
+              className={`mobile-tap-target shrink-0 inline-flex items-center gap-1 px-2.5 py-2 rounded-lg border text-sm hover-bg-soft ${
                 showPaste || contextText.trim()
                   ? 'bg-emerald-500/15 border-emerald-500/30 text-[color:var(--accent-fg-success)]'
                   : 'bg-token-nested border-token-subtle text-token-primary'
@@ -150,7 +150,7 @@ export function KnowledgeTab() {
               onClick={() => askFileInputRef.current?.click()}
               disabled={askUploading || askFiles.length >= 8}
               title="上传防窜后台页面截图 / 文档，让 AI 识别页面与操作"
-              className="shrink-0 inline-flex items-center gap-1 px-2.5 py-2 rounded-lg bg-token-nested border border-token-subtle text-sm text-token-primary hover-bg-soft disabled:opacity-40"
+              className="mobile-tap-target shrink-0 inline-flex items-center gap-1 px-2.5 py-2 rounded-lg bg-token-nested border border-token-subtle text-sm text-token-primary hover-bg-soft disabled:opacity-40"
             >
               {askUploading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Paperclip className="w-4 h-4" />}
             </button>
@@ -269,7 +269,7 @@ export function KnowledgeTab() {
           <button
             onClick={() => setImportPwOpen(true)}
             disabled={importing}
-            className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-token-nested border border-token-subtle text-sm text-token-primary hover-bg-soft disabled:opacity-40"
+            className="mobile-tap-compact shrink-0 inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-token-nested border border-token-subtle text-sm text-token-primary hover-bg-soft disabled:opacity-40"
             title="导入文件形成知识（需口令）"
           >
             {importing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Upload className="w-3.5 h-3.5" />}
@@ -280,7 +280,7 @@ export function KnowledgeTab() {
               setEditing(null);
               setEditorOpen(true);
             }}
-            className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-token-nested border border-token-subtle text-sm text-token-primary hover-bg-soft"
+            className="mobile-tap-compact shrink-0 inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-token-nested border border-token-subtle text-sm text-token-primary hover-bg-soft"
           >
             <Plus className="w-3.5 h-3.5" />
             新增

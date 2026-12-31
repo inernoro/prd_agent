@@ -314,7 +314,7 @@ export function ChatPage() {
   return (
     <div className="chat-page">
       <aside className="chat-sidebar">
-        <button type="button" className="chat-new" onClick={() => void handleCreate()}>
+        <button type="button" className="chat-new mobile-touch" onClick={() => void handleCreate()}>
           <Plus size={14} /> 新建会话
         </button>
 

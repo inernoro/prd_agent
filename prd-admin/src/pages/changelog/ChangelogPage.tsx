@@ -1058,7 +1058,7 @@ export default function ChangelogPage() {
               data-tour-id="changelog-status"
               onClick={handleRefresh}
               disabled={anyLoading}
-              className="relative h-8 w-8 shrink-0 rounded-full inline-flex items-center justify-center transition-colors disabled:opacity-50"
+              className="mobile-tap-target relative h-8 w-8 shrink-0 rounded-full inline-flex items-center justify-center transition-colors disabled:opacity-50"
               style={{
                 border: '1px solid var(--border-secondary)',
                 color: 'var(--text-secondary)',

@@ -245,7 +245,7 @@ export function PmAssistantPanel({ prefill }: { prefill?: { text: string; nonce:
             key={p}
             disabled={sse.isStreaming}
             onClick={() => ask(p)}
-            className="text-[12px] px-2.5 py-1 rounded-full text-[color:var(--accent-fg-blue)] bg-blue-500/10 hover:bg-blue-500/20 disabled:opacity-40"
+            className="mobile-tap-compact max-md:shrink-0 max-md:text-[13px] text-[12px] px-2.5 py-1 rounded-full text-[color:var(--accent-fg-blue)] bg-blue-500/10 hover:bg-blue-500/20 disabled:opacity-40"
           >
             {p}
           </button>
@@ -296,7 +296,7 @@ export function PmAssistantPanel({ prefill }: { prefill?: { text: string; nonce:
               {speech.supported && (
                 <button
                   onClick={toggleVoice}
-                  className={`flex items-center justify-center w-8 h-8 rounded-lg border text-sm transition-colors ${
+                  className={`mobile-tap-target flex items-center justify-center w-8 h-8 rounded-lg border text-sm transition-colors ${
                     speech.listening
                       ? 'bg-red-500/20 text-red-300 border-red-400/40 hover:bg-red-500/30'
                       : 'bg-token-nested text-token-secondary border-token-subtle hover-text-primary hover-bg-soft'
@@ -309,7 +309,7 @@ export function PmAssistantPanel({ prefill }: { prefill?: { text: string; nonce:
               <button
                 onClick={() => ask(input)}
                 disabled={!input.trim() || sse.isStreaming}
-                className="flex items-center justify-center w-8 h-8 rounded-lg bg-blue-500/20 text-[color:var(--accent-fg-blue)] text-sm hover:bg-blue-500/30 disabled:opacity-40"
+                className="mobile-tap-target flex items-center justify-center w-8 h-8 rounded-lg bg-blue-500/20 text-[color:var(--accent-fg-blue)] text-sm hover:bg-blue-500/30 disabled:opacity-40"
                 title="发送"
               >
                 {sse.isStreaming ? <MapSpinner size={14} /> : <Send size={14} />}

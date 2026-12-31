@@ -102,6 +102,9 @@ export function UniverseGraphPage({ storeIdOverride, storeNameOverride, loadGrap
   const [nodes, setNodes] = useState<GraphNode[]>([]);
   const [edges, setEdges] = useState<GraphEdge[]>([]);
   const [panelOpen, setPanelOpen] = useState(false);
+  const [toolsOpen, setToolsOpen] = useState(false);
+  const mobileRef = useRef(mobile);
+  useEffect(() => { mobileRef.current = mobile; }, [mobile]);
   const [hoverNodeId, setHoverNodeId] = useState<string | null>(null);
   const [focusNodeId, setFocusNodeId] = useState<string | null>(null);
   const [zoomBadge, setZoomBadge] = useState<number>(100);
@@ -672,21 +675,41 @@ export function UniverseGraphPage({ storeIdOverride, storeNameOverride, loadGrap
       }
 
       // 标签（正文标题模式下显示 frontmatter 派生标题,回退结构名）
-      const showLabels = sc > st.textFade;
+      const narrow = mobileRef.current;
+      const showLabels = sc > (narrow ? st.textFade * 0.5 : st.textFade) || (narrow && !!st.searchQuery);
       if (showLabels || hi) {
+        // 手机上适配全图后标题容易叠在一起。按屏幕像素避让，优先给选中的节点留位置。
+        const placed: { x: number; y: number; half: number }[] = [];
+        const selected = focusId ?? hoverId;
+        const labels = narrow && selected
+          ? [idMap.get(selected), ...ns.filter(n => n.id !== selected)]
+          : ns;
         ctx.font = `${12 / sc}px -apple-system, sans-serif`;
         ctx.textAlign = 'center';
         ctx.textBaseline = 'top';
-        for (const n of ns) {
-          if (!isNodeVisible(n)) continue;
+        for (const n of labels) {
+          if (!n || !isNodeVisible(n)) continue;
           const isHi = hi ? hi.has(n.id) : false;
           const isBig = n.baseR >= 6;
           if (!showLabels && !isHi) continue;
           if (showLabels && !isBig && !isHi && hi) continue;
           const r = n.baseR * st.nodeSize;
-          const fadeAlpha = isHi ? 1 : Math.min(1, (sc - st.textFade) * 2.2);
+          let title = displayTitleOf(n);
+          const y = n.y + r + 4 / sc;
+          if (narrow) {
+            const ptX = n.x * sc + v.tx;
+            const ptY = y * sc + v.ty;
+            if (ptY < 0 || ptY + 14 > H || ptX < 0 || ptX > W) continue;
+            const chars = Array.from(title);
+            if (chars.length > 9 && n.id !== selected) title = chars.slice(0, 8).join('') + '…';
+            const half = ctx.measureText(title).width * sc / 2;
+            if (n.id !== selected && (ptX < half || ptX + half > W)) continue;
+            if (placed.some(p => Math.abs(ptY - p.y) < 18 && Math.abs(ptX - p.x) < p.half + half + 6)) continue;
+            placed.push({ x: ptX, y: ptY, half });
+          }
+          const fadeAlpha = isHi || narrow ? 1 : Math.min(1, (sc - st.textFade) * 2.2);
           ctx.fillStyle = `rgba(220,220,220,${fadeAlpha})`;
-          ctx.fillText(displayTitleOf(n), n.x, n.y + r + 4 / sc);
+          ctx.fillText(title, n.x, y);
         }
       }
 
@@ -874,7 +897,7 @@ export function UniverseGraphPage({ storeIdOverride, storeNameOverride, loadGrap
     <div className="surface-tone-dark h-full flex-1 flex flex-col" style={{ background: '#16161d', color: 'var(--text-secondary)', minHeight: 0 }}>
       {/* ── 实体顶栏（对齐知识星球顶栏 token,不再让控件浮在画布上看不清） ── */}
       <div
-        className="shrink-0 border-b border-b-token-subtle max-md:flex-wrap max-md:[&_button]:min-h-9"
+        className="shrink-0 border-b border-b-token-subtle max-md:flex-wrap max-md:[&_button]:min-h-11"
         style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 12px', background: 'rgba(18,18,26,0.92)', zIndex: 15 }}
       >
         <button
@@ -890,27 +913,35 @@ export function UniverseGraphPage({ storeIdOverride, storeNameOverride, loadGrap
         >
           <ArrowLeft size={13} /> 返回
         </button>
-        <span style={{ flexShrink: mobile ? 1 : 0, fontSize: 13, fontWeight: 600, color: '#eaeaf0', maxWidth: mobile ? 'calc(100% - 80px)' : 160, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={storeName}>
+        <span className="max-md:min-w-0 max-md:flex-1" style={{ flexShrink: mobile ? 1 : 0, fontSize: 13, fontWeight: 600, color: '#eaeaf0', maxWidth: mobile ? 'calc(100% - 80px)' : 160, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={storeName}>
           {storeName || '加载中…'}
         </span>
-        <div className="contents max-md:flex max-md:w-full max-md:items-center max-md:gap-2 max-md:overflow-x-auto max-md:overscroll-x-contain">
-        <span className="max-md:order-last" style={{ flexShrink: 0, fontSize: 11, color: '#8a8a96', whiteSpace: 'nowrap' }}>
+        {mobile && (
+          <button type="button" style={topBtnStyle} aria-expanded={toolsOpen}
+            onClick={() => setToolsOpen(open => !open)}>
+            {toolsOpen ? '收起工具' : '图谱工具'}
+          </button>
+        )}
+        <div className="contents max-md:flex max-md:w-full max-md:min-w-0 max-md:items-center max-md:gap-2">
+        <span className="max-md:order-last max-md:max-w-[52%] max-md:truncate" style={{ flexShrink: 0, fontSize: 11, color: '#8a8a96', whiteSpace: 'nowrap' }}>
           {nodes.length} 节点 · {edges.length} 引用
         </span>
         <span className="bg-token-nested max-md:hidden" style={{ width: 1, height: 16, flexShrink: 0 }} />
 
         {/* 搜索（结构名 + 正文标题双字段过滤,直接作用于画布） */}
         <div
-          className="bg-token-nested border border-token-subtle" style={{ flexShrink: 0, display: 'flex', alignItems: 'center', gap: 6, borderRadius: 'var(--radius-item)', padding: '4px 8px' }}
+          className="bg-token-nested border border-token-subtle max-md:min-w-0 max-md:flex-1" style={{ flexShrink: 0, display: 'flex', alignItems: 'center', gap: 6, borderRadius: 'var(--radius-item)', padding: mobile ? '0 8px' : '4px 8px' }}
         >
           <Search size={13} style={{ color: '#8a8c9a', flexShrink: 0 }} />
           <input
-            placeholder="搜索文档…"
+            placeholder="搜索文档…" aria-label="搜索文档" className="max-md:min-h-11 max-md:min-w-0"
             onChange={(e) => {
               stateRef.current.searchQuery = e.target.value;
             }}
-            style={{ background: 'transparent', border: 'none', outline: 'none', color: '#e8e8ee', fontSize: mobile ? 16 : 12, width: mobile ? 104 : 150 }}
+            style={{ background: 'transparent', border: 'none', outline: 'none', color: '#e8e8ee', fontSize: mobile ? 16 : 12, width: mobile ? '100%' : 150 }}
           />
+        </div>
+
         </div>
 
         <div className="max-md:hidden" style={{ flex: 1, minWidth: 8 }} />
@@ -926,7 +957,8 @@ export function UniverseGraphPage({ storeIdOverride, storeNameOverride, loadGrap
               padding: '5px 9px',
               color: '#9fdcb4',
               fontSize: 12,
-              whiteSpace: 'nowrap',
+              whiteSpace: mobile ? 'normal' : 'nowrap',
+              maxWidth: mobile ? '100%' : undefined,
             }}
           >
             {autoLink.linksAdded > 0
@@ -944,7 +976,7 @@ export function UniverseGraphPage({ storeIdOverride, storeNameOverride, loadGrap
               padding: '5px 9px',
               color: '#ffb4b4',
               fontSize: 12,
-              maxWidth: 280,
+              maxWidth: mobile ? '100%' : 280,
               overflow: 'hidden',
               textOverflow: 'ellipsis',
               whiteSpace: 'nowrap',
@@ -955,6 +987,9 @@ export function UniverseGraphPage({ storeIdOverride, storeNameOverride, loadGrap
           </div>
         )}
 
+        <div className={toolsOpen
+          ? 'contents max-md:flex max-md:max-h-[32dvh] max-md:w-full max-md:flex-wrap max-md:gap-2 max-md:overflow-y-auto'
+          : 'contents max-md:hidden'}>
         {/* 一键生成双链（仅默认认证模式;分享页注入 loadGraph 时不显示） */}
         {!loadGraph && storeId && (
           <button
@@ -1005,7 +1040,7 @@ export function UniverseGraphPage({ storeIdOverride, storeNameOverride, loadGrap
               setStoreId(e.target.value);
               navigate(`/document-store/${e.target.value}/universe`);
             }}
-            className="border border-token-subtle max-md:max-w-48 max-md:min-h-9" style={{ flexShrink: 0, background: 'rgba(45,45,55,0.85)', borderRadius: 'var(--radius-tag)', padding: '5px 8px', color: '#cfcfd6', fontSize: 12 }}
+            className="border border-token-subtle max-md:max-w-full max-md:min-h-11" style={{ flexShrink: 0, background: 'rgba(45,45,55,0.85)', borderRadius: 'var(--radius-tag)', padding: '5px 8px', color: '#cfcfd6', fontSize: 12 }}
           >
             {stores.map((s) => (
               <option key={s.id} value={s.id}>{s.name}</option>
@@ -1057,13 +1092,15 @@ export function UniverseGraphPage({ storeIdOverride, storeNameOverride, loadGrap
 
         {/* 齿轮按钮 */}
         <button
+          aria-label="图谱设置"
+          aria-expanded={panelOpen}
           onClick={() => setPanelOpen(!panelOpen)}
           style={{
             position: 'absolute',
             top: 12,
             left: 12,
-            width: 32,
-            height: 32,
+            width: mobile ? 44 : 32,
+            height: mobile ? 44 : 32,
             background: 'rgba(45,45,45,0.85)',
             border: '1px solid #3a3a3a',
             borderRadius: 'var(--radius-tag)',
@@ -1083,16 +1120,16 @@ export function UniverseGraphPage({ storeIdOverride, storeNameOverride, loadGrap
           <div
             style={{
               position: 'absolute',
-              top: 52,
+              top: mobile ? 64 : 52,
               left: 12,
-              width: 280,
+              width: mobile ? 'min(280px, 100% - 24px)' : 280,
               background: 'rgba(36,36,36,0.96)',
               backdropFilter: 'blur(8px)',
               border: '1px solid #3a3a3a',
               borderRadius: 'var(--radius-item)',
               boxShadow: '0 8px 24px rgba(0,0,0,0.5)',
               zIndex: 12,
-              maxHeight: 'calc(100% - 64px)',
+              maxHeight: mobile ? 'calc(100% - 76px)' : 'calc(100% - 64px)',
               overflowY: 'auto',
               padding: 12,
               fontSize: 12,
@@ -1224,8 +1261,8 @@ export function UniverseGraphPage({ storeIdOverride, storeNameOverride, loadGrap
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
-              width: 28,
-              height: 28,
+              width: mobile ? 44 : 28,
+              height: mobile ? 44 : 28,
               background: 'rgba(36,36,36,0.85)',
               border: '1px solid #3a3a3a',
               borderRadius: 'var(--radius-tag)',

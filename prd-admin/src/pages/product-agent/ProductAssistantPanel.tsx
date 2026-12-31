@@ -251,7 +251,7 @@ export function ProductAssistantPanel({ productId, productName }: { productId: s
             key={p}
             disabled={sse.isStreaming}
             onClick={() => ask(p)}
-            className="text-[12px] px-2.5 py-1 rounded-full border border-cyan-500/30 text-[color:var(--accent-fg-blue)] bg-cyan-500/10 hover:bg-cyan-500/20 disabled:opacity-40"
+            className="mobile-tap-compact max-md:shrink-0 max-md:text-[13px] text-[12px] px-2.5 py-1 rounded-full border border-cyan-500/30 text-[color:var(--accent-fg-blue)] bg-cyan-500/10 hover:bg-cyan-500/20 disabled:opacity-40"
           >
             {p}
           </button>
@@ -301,7 +301,7 @@ export function ProductAssistantPanel({ productId, productName }: { productId: s
               {speech.supported && (
                 <button
                   onClick={toggleVoice}
-                  className={`flex items-center justify-center w-8 h-8 rounded-lg border text-sm transition-colors ${
+                  className={`mobile-tap-target flex items-center justify-center w-8 h-8 rounded-lg border text-sm transition-colors ${
                     speech.listening
                       ? 'bg-red-500/20 text-red-300 border-red-400/40 hover:bg-red-500/30'
                       : 'bg-token-nested text-token-secondary border-token-subtle hover-text-primary hover-bg-soft'
@@ -314,7 +314,7 @@ export function ProductAssistantPanel({ productId, productName }: { productId: s
               <button
                 onClick={() => ask(input)}
                 disabled={!input.trim() || sse.isStreaming}
-                className="flex items-center justify-center w-8 h-8 rounded-lg bg-cyan-500/20 text-[color:var(--accent-fg-blue)] border border-cyan-500/40 text-sm hover:bg-cyan-500/30 disabled:opacity-40"
+                className="mobile-tap-target flex items-center justify-center w-8 h-8 rounded-lg bg-cyan-500/20 text-[color:var(--accent-fg-blue)] border border-cyan-500/40 text-sm hover:bg-cyan-500/30 disabled:opacity-40"
                 title="发送"
               >
                 {sse.isStreaming ? <MapSpinner size={14} /> : <Send size={14} />}

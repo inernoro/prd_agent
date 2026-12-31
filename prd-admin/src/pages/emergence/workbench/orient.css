@@ -25,7 +25,10 @@
 .emw .emw-resume b { min-width: 0; text-overflow: ellipsis; overflow: hidden; font-weight: 500; color: var(--text-primary); }
 .emw .emw-resume > :is(span, svg), .emw .emw-resume:hover b { color: var(--emw-planet-1); }
 @media (max-width: 767px) {
-  .emw .emw-ideas > button { min-height: 44px; }
+  .emw .emw-ideas > button, .emw .emw-recent-heading > button {
+    min-width: var(--mobile-min-touch);
+    min-height: var(--mobile-min-touch);
+  }
   .emw .emw-ideas { padding-top: 4px; }
   .emw .emw-recent-heading { flex-wrap: wrap; gap: 4px; }
   .emw .emw-resume { max-width: 100%; width: 100%; min-height: 44px; }
