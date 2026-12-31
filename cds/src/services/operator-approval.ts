@@ -23,6 +23,7 @@
 //   5. Agent 通过 GET /operator/requests/:id 或 GET /operator/mine 回读脱敏结果
 
 import crypto from 'node:crypto';
+import { operatorReview } from '../shared/operator-review.js';
 import { RESTORE_LOGS, prepareLogRestore, forgetLogRestore, ReleaseLogWriteUnconfirmed } from './release-log-repair.js';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -32,7 +33,7 @@ import { PUBLISHED_INDEX, prepareIndexRequest } from './mongo-index-approval.js'
 import type { IShellExecutor } from '../types.js';
 import type { StateService } from './state.js';
 import type { ServerEventLogSink } from './server-event-log-store.js';
-import { SQLSERVER_UPGRADE, SQLSERVER_PREVIEW, isDatabaseOp, DatabaseApprovalError, interruptedMessage, messages, operatorReceipt, type ExecutionReason, type PreflightReason } from './operator-receipt.js';
+import { isDatabaseOp, DatabaseApprovalError, interruptedMessage, messages, operatorReceipt, type ExecutionReason, type PreflightReason } from './operator-receipt.js';
 export { DatabaseApprovalError } from './operator-receipt.js';
 
 /**
@@ -52,9 +53,7 @@ function argsHashFor(args: Record<string, unknown> | undefined): string {
 }
 
 function onceOnly(req: PendingRequest): boolean {
-  if (req.opId === RESTORE_LOGS || req.opId === SQLSERVER_PREVIEW || req.opId === SQLSERVER_UPGRADE || req.opId === PUBLISHED_INDEX) return true;
-  const target = req.args?.databaseTarget as { runtime?: string } | undefined;
-  return req.opId === 'database.sql' && target?.runtime === 'sqlserver';
+  return operatorReview(req.opId, req.args).once;
 }
 
 export class UnsupportedDatabaseApproval extends Error {
@@ -76,6 +75,8 @@ export interface PendingRequest {
   opName: string;
   opDanger: 'safe' | 'sensitive' | 'destructive';
   args?: Record<string, unknown>;
+  /** Non-executable note, separate from the exact grant binding. */
+  purpose?: string;
   requestedBy: string;     // actor
   requestedFromIp?: string;
   requestedAt: string;
@@ -97,6 +98,12 @@ export interface PendingRequest {
 }
 
 interface SessionApproval {
+  grantId: string;
+  requestId?: string;
+  requestedBy?: string;
+  reviewTitle?: string;
+  purpose?: string;
+  autoApprovals?: number;
   callerKey: string;
   opId: string;
   /** 2026-05-28 SECURITY:args 内容哈希。同 op 不同 args 不复用同一 session */
@@ -151,6 +158,7 @@ export class OperatorApprovalService {
     opId: string;
     args?: Record<string, unknown>;
     actor: string;
+    purpose?: string;
     ip?: string;
     callerKey: string;
   }): Promise<PendingRequest> {
@@ -178,6 +186,7 @@ export class OperatorApprovalService {
       opId: op.id,
       opName: op.name,
       opDanger: op.danger,
+      purpose: opts.purpose,
       args: opts.args,
       requestedBy: opts.actor,
       requestedFromIp: opts.ip,
@@ -198,6 +207,13 @@ export class OperatorApprovalService {
       return this.block(req, error instanceof DatabaseApprovalError ? error.code
         : error instanceof UnsupportedDatabaseApproval ? 'database_engine_unsupported' : 'preflight_failed');
     }
+    // Collapse retries only for the three fixed read probes. A second write may be intentional.
+    const argsHash = argsHashFor(req.args);
+    if (operatorReview(req.opId, req.args).read) {
+      const pending = this.listPending().find(item => item.opId === req.opId && item.callerKey === req.callerKey
+        && argsHashFor(item.args) === argsHash && this.get(item.id)?.status === 'pending');
+      if (pending) return pending;
+    }
     try { this.persist(req); }
     catch (error) {
       if (req.opId === RESTORE_LOGS) forgetLogRestore(req.args);
@@ -206,7 +222,6 @@ export class OperatorApprovalService {
 
     // 检查 session 自动通过 — 2026-05-28 session key 加 argsHash,防止
     // "批一条 dmesg 等于授权 7 天任意 root 命令" 的 High 级漏洞。
-    const argsHash = argsHashFor(req.args);
     const sessionKey = `${opts.callerKey}::${op.id}::${argsHash}`;
     const session = this.sessions.get(sessionKey);
     if (!onceOnly(req) && session && session.expiresAt > Date.now()) {
@@ -214,6 +229,8 @@ export class OperatorApprovalService {
       req.approvedBy = session.approvedBy;
       req.approvedAt = new Date().toISOString();
       req.approvedScope = 'session';
+      // Count approvals, not successful executions. Pre-upgrade grants have no reliable baseline.
+      if (session.autoApprovals !== undefined) session.autoApprovals++;
       this.persist(req);
       this.logEvent('operator.request.auto-approved', req, `session approved by ${session.approvedBy}`);
       // 异步执行
@@ -246,6 +263,8 @@ export class OperatorApprovalService {
       const argsHash = argsHashFor(req.args);
       const sessionKey = `${req.callerKey}::${req.opId}::${argsHash}`;
       this.sessions.set(sessionKey, {
+        grantId: crypto.randomUUID(), requestId: req.id, requestedBy: req.requestedBy,
+        reviewTitle: operatorReview(req.opId, req.args).title, purpose: req.purpose, autoApprovals: 0,
         callerKey: req.callerKey,
         opId: req.opId,
         argsHash,
@@ -319,6 +338,54 @@ export class OperatorApprovalService {
     return [...this.requests.values()]
       .sort((a, b) => b.requestedAt.localeCompare(a.requestedAt))
       .slice(0, limit);
+  }
+
+  /** Explain an actual miss without comparing different identities or disclosing the old arguments. */
+  reuseNotice(req: PendingRequest): string {
+    if (onceOnly(req)) return '这类变更逐次核对，只允许本次。';
+    const hash = argsHashFor(req.args);
+    const matches = [...this.sessions.values()].filter(s => s.callerKey === req.callerKey && s.opId === req.opId);
+    if (matches.some(s => s.argsHash === hash && s.expiresAt > Date.now())) {
+      return '本申请早于现有授权，不会自动补执行。请核对是否重复提交。';
+    }
+    if (matches.some(s => s.argsHash === hash && s.expiresAt <= Date.now())) return '相同操作的 7 天授权已到期。';
+    if (matches.some(s => s.argsHash !== hash && s.expiresAt > Date.now())) {
+      return req.opId === 'shell.run' ? '已有授权的命令或参数与本次不同。' : '本次目标或参数与已有授权不同。';
+    }
+    // The persisted list is newest-first, while live requests append in submission order.
+    // Choose by decision time, including when approvals arrived out of submission order.
+    const previous = [...this.requests.values()]
+      .filter(r => r.approvedScope && r.opId === req.opId && r.callerKey === req.callerKey && argsHashFor(r.args) === hash)
+      .sort((a, b) => (b.approvedAt ?? b.requestedAt).localeCompare(a.approvedAt ?? a.requestedAt)
+        || b.requestedAt.localeCompare(a.requestedAt) || b.id.localeCompare(a.id))[0];
+    if (previous?.approvedScope === 'once') return '上次只允许执行一次。';
+    if (previous?.approvedScope === 'session') return '此前匹配的授权已失效或被撤销。';
+    return '当前发起凭据没有匹配的有效授权。';
+  }
+
+  activeGrants() {
+    return this.listSessions().map(s => ({
+      id: s.grantId, requestId: s.requestId, requestedBy: s.requestedBy,
+      opName: s.reviewTitle ?? operatorOpRegistry.get(s.opId)?.name ?? s.opId,
+      purpose: s.purpose, autoApprovals: s.autoApprovals,
+      approvedAt: s.approvedAt, expiresAt: s.expiresAt,
+    }));
+  }
+
+  revokeGrant(id: string, actor: string): boolean {
+    for (const [key, session] of this.sessions) {
+      if (session.grantId !== id || session.expiresAt <= Date.now()) continue;
+      this.sessions.delete(key);
+      try { this.persistAll(true); } catch (error) {
+        this.sessions.set(key, session);
+        throw error;
+      }
+      this.logStore?.record({ category: 'system', severity: 'info', source: 'operator-approval',
+        action: 'operator.approval.revoked', message: '撤销运维操作授权',
+        details: { actor, opId: session.opId, requestId: session.requestId, grantId: id } });
+      return true;
+    }
+    return false;
   }
 
   listSessions(): SessionApproval[] {
@@ -505,6 +572,7 @@ export class OperatorApprovalService {
       for (const session of Array.isArray(parsed.sessions) ? parsed.sessions : []) {
         if (!session || typeof session.callerKey !== 'string' || typeof session.opId !== 'string') continue;
         if (!Number.isFinite(session.expiresAt) || session.expiresAt <= now) continue;
+        session.grantId ||= crypto.randomUUID();
         this.sessions.set(`${session.callerKey}::${session.opId}::${session.argsHash}`, session);
       }
       this.persistAll();
@@ -518,7 +586,7 @@ export class OperatorApprovalService {
     }
   }
 
-  private persistAll(): void {
+  private persistAll(requireSave = false): void {
     if (!this.storagePath) return;
     try {
       fs.mkdirSync(path.dirname(this.storagePath), { recursive: true, mode: 0o700 });
@@ -541,6 +609,7 @@ export class OperatorApprovalService {
         message: '运维审批状态持久化失败',
         error: { message: (err as Error).message },
       });
+      if (requireSave) throw err;
     }
   }
 

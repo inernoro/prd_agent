@@ -21,6 +21,8 @@ import vm from 'node:vm';
 import ts from 'typescript';
 import { createAccessRequestsRouter } from '../../src/routes/access-requests.js';
 import { resolveEngineeringPlanningAccess } from '../../src/services/engineering-planning-access.js';
+import { DesignWorkspaceService, type DesignWorkspaceCommit } from '../../src/services/design-workspace.js';
+import { FileProjectRevisionStore } from '../../src/services/project-revision-store.js';
 import { StateService } from '../../src/services/state.js';
 import { cdsEventsBus } from '../../src/services/cds-events-bus.js';
 import { isPublicAgentSetupRoute } from '../../src/shared/agent-setup.js';
@@ -205,6 +207,39 @@ describe('Access Requests (被动授权 · 最短路径)', () => {
     expect(typeof res.body.requestId).toBe('string');
     expect(typeof res.body.pollToken).toBe('string');
     expect(res.body.status).toBe('pending');
+  });
+
+  it.each([true, false])('一次项目接入后按当前项目协作设置核实实施登记能力，共享协作 %s', async enabled => {
+    const projectId = 'delivery';
+    const now = new Date().toISOString();
+    stateService.addProject({
+      id: projectId, slug: projectId, name: '交付项目', kind: 'git', agentKeyCollaboration: enabled,
+      dockerNetwork: 'cds-delivery', legacyFlag: false, createdAt: now, updatedAt: now,
+    });
+    const endpoint = `/api/projects/${projectId}/access-requests`;
+    const init = await request(server, 'POST', endpoint, {
+      agentName: '项目助手', purpose: '负责设计实施、分支部署和验收回填',
+    });
+    expect(init.status).toBe(201);
+    expect(stateService.getAgentKeys(projectId)).toHaveLength(0);
+    const decision = await request(server, 'POST', `/api/access-requests/${init.body.requestId}/approve`, {}, { 'x-local-user': '1' });
+    expect(decision.status).toBe(200);
+    const delivery = await request(server, 'GET', `${endpoint}/${init.body.requestId}`, undefined, {
+      'X-Poll-Token': init.body.pollToken,
+    });
+    expect(delivery.status).toBe(200);
+    const identity = stateService.findAgentKeyForAuth(delivery.body.authorizationKey);
+    expect(identity?.projectId).toBe(projectId);
+    const agent = { cdsProjectKey: identity } as unknown as express.Request;
+    const actor = resolveEngineeringPlanningAccess(agent, stateService, projectId, 'design');
+    expect(actor?.kind).toBe('agent');
+    const workspace = new DesignWorkspaceService(new FileProjectRevisionStore<DesignWorkspaceCommit>(tmpDir));
+    const { permissions } = await workspace.intake(projectId, actor!);
+    expect(permissions.feedback).toBe(true);
+    expect(permissions.implementation === true).toBe(enabled);
+    expect(resolveEngineeringPlanningAccess(agent, stateService, 'proj-a', 'design')).toBeNull();
+    expect(stateService.listAccessRequests()).toHaveLength(1);
+    expect(stateService.getAgentKeys(projectId)).toHaveLength(1);
   });
 
   it.each(['read', 'feedback', 'publish'] as const)('免密申请设计 %s，所有者批准后只签发同项目同范围凭据', async designAccess => {

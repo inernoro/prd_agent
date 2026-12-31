@@ -272,8 +272,9 @@ describe('OperatorApprovalService — session args binding', () => {
     for (let i = 0; i < 201; i++) await svc.submitRequest({ ...opts, opId: 'missing' });
     expect(svc.listPending()).toEqual([first]);
     expect(svc.listAlerts()).toHaveLength(20);
-    for (let i = 1; i < 200; i++) await svc.submitRequest(opts);
-    await expect(svc.submitRequest(opts)).rejects.toThrow(OperatorQueueFull);
+    // Each distinct issuer needs its own pending slot. Identical read retries reuse their ID.
+    for (let i = 1; i < 200; i++) await svc.submitRequest({ ...opts, callerKey: 'burst-' + i });
+    await expect(svc.submitRequest({ ...opts, callerKey: 'overflow' })).rejects.toThrow(OperatorQueueFull);
     await expect(svc.submitRequest({ ...opts, opId: 'missing' })).rejects.toThrow(OperatorQueueFull);
     expect(svc.get(first.id)?.status).toBe('pending');
     expect(svc.reject({ requestId: first.id, approver: 'owner' })?.status).toBe('rejected');
@@ -301,7 +302,7 @@ describe('OperatorApprovalService — session args binding', () => {
         opId: 'host.stats', actor: 'ai', callerKey: 'restart-pending',
       });
       const approved = await first.submitRequest({
-        opId: 'shell.run', args: { command: 'echo stable' }, actor: 'ai', callerKey: 'restart-session',
+        purpose: '检查固定输出', opId: 'shell.run', args: { command: 'echo stable' }, actor: 'ai', callerKey: 'restart-session',
       });
       first.approve({ requestId: approved.id, scope: 'session', approver: 'admin' });
 
@@ -312,6 +313,28 @@ describe('OperatorApprovalService — session args binding', () => {
         opId: 'shell.run', args: { command: 'echo stable' }, actor: 'ai', callerKey: 'restart-session',
       });
       expect(reused.approvedScope).toBe('session');
+      const [grant] = second.activeGrants();
+      expect(grant).toMatchObject({ requestId: approved.id, purpose: '检查固定输出', autoApprovals: 1 });
+      expect(second.revokeGrant(grant.id, 'admin')).toBe(true);
+      const third = new OperatorApprovalService();
+      init(third);
+      expect(third.activeGrants()).toEqual([]);
+      const revoked = await third.submitRequest({
+        opId: 'shell.run', args: { command: 'echo stable' }, actor: 'ai', callerKey: 'restart-session',
+      });
+      expect(revoked.status).toBe('pending');
+      expect(third.reuseNotice(revoked)).toContain('失效或被撤销');
+
+      // A newer one-off grant must still be cited after newest-first persistence and restore.
+      third.approve({ requestId: revoked.id, scope: 'once', approver: 'admin' });
+      revoked.approvedAt = new Date(Date.now() + 1000).toISOString();
+      const repeated = await third.submitRequest({
+        opId: 'shell.run', args: { command: 'echo stable' }, actor: 'ai', callerKey: 'restart-session',
+      });
+      expect(third.reuseNotice(repeated)).toContain('上次只允许执行一次');
+      const fourth = new OperatorApprovalService();
+      init(fourth);
+      expect(fourth.reuseNotice(fourth.get(repeated.id)!)).toBe(third.reuseNotice(repeated));
       expect(fs.statSync(storagePath).mode & 0o777).toBe(0o600);
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });

@@ -13,12 +13,38 @@ import type { AgentKeyAccess, IShellExecutor } from '../types.js';
 import type { ServerEventLogSink } from '../services/server-event-log-store.js';
 import { operatorOpRegistry, type OperatorOpContext } from '../services/operator-console.js';
 import { resolveActorFromRequest } from '../services/actor-resolver.js';
-import { operatorApprovalService, OperatorQueueFull } from '../services/operator-approval.js';
+import { operatorApprovalService, OperatorQueueFull, type PendingRequest } from '../services/operator-approval.js';
 import { isAuthenticatedHuman, isHumanSystemOwner } from '../services/human-auth.js';
 import { trustedClusterIdentity } from '../services/cluster-identity-context.js';
 import { isDatabaseOp, SQLSERVER_PREVIEW, SQLSERVER_UPGRADE, sqlServerUpgradeArgs, sqlServerPreviewArgs, messages, noRequestReceipt, operatorReceipt, unreadableReceipt } from '../services/operator-receipt.js';
 import { assertProjectAccess } from './projects.js';
 import { PUBLISHED_INDEX, indexRequestKeys } from '../services/mongo-index-approval.js';
+
+import { isSensitiveKey, looksLikeSecretBearingValue, maskCommandSecrets, maskSecrets } from '../services/secret-masker.js';
+
+// Keep the original execution binding private. Only a human administrator sees this review copy.
+function reviewText(text: string): string {
+  const masked = maskSecrets(maskCommandSecrets(text))
+    .replace(/(\b(?:password|passwd|pwd|token|secret|api[_-]?key)\b["']?\s*(?:[:=]\s*|\s+))("[^"]*"|'[^']*'|[^\s,;]+)/gi, '$1***');
+  return looksLikeSecretBearingValue(masked) ? '***[masked]***' : masked;
+}
+
+function reviewValue(value: unknown, depth = 0, parent = ''): unknown {
+  if (depth > 32) return '***[masked]***';
+  if (typeof value === 'string') return reviewText(value);
+  if (Array.isArray(value)) return value.map(item => reviewValue(item, depth + 1));
+  if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value)
+    .filter(([key]) => !(depth === 1 && parent === 'databaseTarget' && key === 'binding'))
+    .map(([key, item]) => [key, isSensitiveKey(key) ? '***' : reviewValue(item, depth + 1, key)]));
+  return value;
+}
+
+function reviewItem(req: PendingRequest) {
+  const { id, opId, opDanger, opName, requestedBy, requestedAt, requestedFromIp, status, purpose } = req;
+  return { id, opId, opDanger, opName, requestedBy, requestedAt, requestedFromIp, status,
+    purpose: purpose && reviewText(purpose), args: reviewValue(req.args),
+    reuseNotice: operatorApprovalService.reuseNotice(req) };
+}
 
 type OperatorCaller = Request & {
   cdsSession?: { id?: string };
@@ -198,6 +224,11 @@ export function createOperatorConsoleRouter(deps: {
       res.status(403).json({ ok: false, error: 'forbidden', message: '项目协作凭据只能申请本项目的 MongoDB 结构化写入。' });
       return;
     }
+    const purpose = req.body?.purpose;
+    if (purpose !== undefined && (typeof purpose !== 'string' || !purpose.trim() || purpose.length > 300 ||
+        /[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/u.test(purpose) || reviewText(purpose) !== purpose)) {
+      return invalid('请用 1 至 300 字说明本次目的，不要包含凭据或换行。');
+    }
     if (args !== undefined && (!args || Array.isArray(args) || typeof args !== 'object')) return invalid('args 必须为 JSON object。');
     if ([RESTORE_LOGS, PUBLISHED_INDEX].includes(opId) && !canRequestMaintenance(req)) {
       res.status(403).json({ ok: false, error: 'forbidden', receipt: unreadableReceipt('forbidden') });
@@ -239,7 +270,7 @@ export function createOperatorConsoleRouter(deps: {
     const callerKey = res.locals.operatorCallerKey;
     let pending;
     try {
-      pending = await operatorApprovalService.submitRequest({ opId, args, actor, ip, callerKey });
+      pending = await operatorApprovalService.submitRequest({ opId, args, actor, ip, callerKey, purpose: purpose?.trim() });
     } catch (error) {
       if (!(error instanceof OperatorQueueFull)) throw error;
       res.status(429).json({ ok: false, error: 'operator_queue_full', message: messages.operator_queue_full,
@@ -312,7 +343,9 @@ export function createOperatorConsoleRouter(deps: {
   router.get('/cds-system/operator/requests', requireHuman, (req, res) => {
     res.set('Cache-Control', 'private, no-store');
     if (req.query.view === 'inbox') {
-      res.json({ ok: true, pending: operatorApprovalService.listPending(), alerts: operatorApprovalService.listAlerts() });
+      const grants = operatorApprovalService.activeGrants().map(g => ({ ...g, purpose: g.purpose && reviewText(g.purpose) }));
+      res.json({ ok: true, pending: operatorApprovalService.listPending().map(reviewItem),
+        alerts: operatorApprovalService.listAlerts(), ...(grants.length ? { grants } : {}) });
       return;
     }
     res.json({
@@ -321,6 +354,16 @@ export function createOperatorConsoleRouter(deps: {
       recent: operatorApprovalService.listRecent(20),
       sessions: operatorApprovalService.listSessions(),
     });
+  });
+
+  router.post('/cds-system/operator/grants/:id/revoke', requireHuman, (req, res) => {
+    try {
+      const revoked = operatorApprovalService.revokeGrant(req.params.id, resolveActorFromRequest(req) || 'admin');
+      if (!revoked) { res.status(404).json({ error: '该授权已失效或不存在，请刷新信息中心。' }); return; }
+      res.json({ ok: true, revoked });
+    } catch {
+      res.status(503).json({ error: '未能保存撤销结果，授权可能仍然有效，请重试。' });
+    }
   });
 
   router.post('/cds-system/operator/run', requireHuman, async (req: Request, res: Response) => {

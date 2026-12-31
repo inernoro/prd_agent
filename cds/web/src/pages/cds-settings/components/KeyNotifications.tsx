@@ -1,3 +1,4 @@
+import { taskSummary, type TaskView } from '../../../../../src/shared/task-access';
 import { type FormEvent, useEffect, useState } from 'react';
 import { AccessRequestInbox } from '@/components/AccessRequestInbox';
 import { Button } from '@/components/ui/button';
@@ -12,6 +13,8 @@ export interface AccessRequestNotice {
   agentName: string;
   projectName?: string;
   purpose?: string;
+  task?: TaskView;
+  draftTask?: { title: string; existing?: { title: string } };
   status: string;
   notificationAccountId?: string | null;
 }
@@ -82,9 +85,13 @@ export function KeyNotifications({ owner, personal = false }: { owner: boolean; 
             {notices.map(item => <li className="flex flex-wrap justify-between gap-2 p-3" key={item.id}>
               <span className="min-w-0 break-words">
                 <strong>{item.agentName}{item.projectName ? ` · ${item.projectName}` : ''}</strong>
+                {item.task && <small className="block [overflow-wrap:anywhere]">{taskSummary(item.task)}</small>}
+                {item.draftTask && <small className="block [overflow-wrap:anywhere]">单份草稿 · {item.draftTask.existing?.title || item.draftTask.title}</small>}
                 {item.purpose ? <small className="block text-muted-foreground">{item.purpose}</small> : null}
               </span>
-              <span className="text-xs text-muted-foreground">{item.status === 'pending' ? '待处理' : '已处理'} · {item.notificationAccountId === null ? '待接手' : item.notificationAccountId ? '定向通知' : '历史范围'}</span>
+              <span className="text-xs text-muted-foreground">{(item.task || item.draftTask)
+                ? ({ pending: '待处理', approved: '已批准', cancelled: '已结束', rejected: '已拒绝', expired: '已到期' } as Record<string, string>)[item.status] || '已处理'
+                : <>{item.status === 'pending' ? '待处理' : '已处理'} · {item.notificationAccountId === null ? '待接手' : item.notificationAccountId ? '定向通知' : '历史范围'}</>}</span>
             </li>)}
           </ul>
         ) : <EmptyBlock title="暂无 Key 通知" description="后续授权申请会按当前归属出现在这里。" />}

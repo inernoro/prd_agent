@@ -48,6 +48,13 @@ export function createHumanProjectAccessMiddleware(state: StateService, designTa
     try { segments = req.path.replace(/\/+$/, '').split('/').slice(2).map(decodeURIComponent); }
     catch { res.status(400).json({ error: '项目地址无效，请重新从项目列表进入。' }); return; }
     const [kind, id, action] = segments;
+    // The personal device router verifies the local human session and exact ownership.
+    if (!device && !quarantine && !trustedClusterIdentity(req) && (
+      (method === 'GET' && path === '/api/me/devices') ||
+      (method === 'POST' && /^\/api\/me\/devices\/uc_[a-f0-9]{12,24}\/revoke$/.test(path))
+    )) { next(); return; }
+    if (device && !quarantine && method === 'POST' && path === '/api/identity-connections'
+        && req.body?.extendCollaboration === true) { next(); return; }
     // The device route resolves the repository and the member's existing grant from its one-time request.
     if (method === 'POST' && /^\/api\/identity\/connections\/ic_[a-f0-9]{24}\/self-confirm$/.test(path)) {
       next(); return;
