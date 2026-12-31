@@ -22,6 +22,7 @@ import {
 } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { canUseCapability } from '@/lib/access';
+import { readViewCache, writeViewCache } from '@/lib/viewCache';
 import { buildLogListHref } from '@/lib/logNavigation';
 import { useDialogs } from '@/components/ConfirmDialog';
 import { ModelPricingDrawer } from '@/components/ModelPricingDrawer';
@@ -240,11 +241,21 @@ export function ModelsPage() {
   const tab = q.get('tab') ?? 'cfg';
   const editFlag = q.get('edit') === '1';
 
-  // 数据源状态
-  const [models, setModels] = useState<ModelItem[] | null>(null);
-  const [platforms, setPlatforms] = useState<PlatformItem[]>([]);
-  const [usageByModelId, setUsageByModelId] = useState<Map<string, ModelKeyUsage>>(new Map());
-  const [revealFingerprint, setRevealFingerprint] = useState(true);
+  // 数据源状态（带内存 SWR 缓存：切页返回 0ms 秒开，后台静默更新）
+  const modelsCacheKey = `models:${tenant?.id ?? 'default'}:${tenant?.role ?? ''}`;
+  const cachedModels = useMemo(() => readViewCache<{
+    models: ModelItem[];
+    platforms: PlatformItem[];
+    usage: Array<[string, ModelKeyUsage]>;
+    revealFingerprint: boolean;
+  }>(modelsCacheKey)?.value ?? null, [modelsCacheKey]);
+
+  const [models, setModels] = useState<ModelItem[] | null>(() => cachedModels?.models ?? null);
+  const [platforms, setPlatforms] = useState<PlatformItem[]>(() => cachedModels?.platforms ?? []);
+  const [usageByModelId, setUsageByModelId] = useState<Map<string, ModelKeyUsage>>(
+    () => new Map(cachedModels?.usage ?? []),
+  );
+  const [revealFingerprint, setRevealFingerprint] = useState(() => cachedModels?.revealFingerprint ?? true);
   const [capabilityTemplates, setCapabilityTemplates] = useState<ParameterCapabilityTemplateItem[]>([]);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [reloading, setReloading] = useState(false);
@@ -288,16 +299,28 @@ export function ModelsPage() {
           setLoadError(modelsRes.error?.message || '模型目录读取失败');
           return;
         }
-        setModels(modelsRes.data.items ?? []);
+        const nextModels = modelsRes.data.items ?? [];
+        setModels(nextModels);
+        const nextPlatforms = platformsRes.success && platformsRes.data?.items ? platformsRes.data.items : platforms;
         if (platformsRes.success && platformsRes.data?.items) {
           setPlatforms(platformsRes.data.items);
         }
+        let nextUsage = usageByModelId;
+        let nextReveal = revealFingerprint;
         if (usageRes.success && usageRes.data?.items) {
           const nextMap = new Map<string, ModelKeyUsage>();
           for (const u of usageRes.data.items) nextMap.set(u.modelId, u);
+          nextUsage = nextMap;
+          nextReveal = usageRes.data.revealFingerprint !== false;
           setUsageByModelId(nextMap);
-          setRevealFingerprint(usageRes.data.revealFingerprint !== false);
+          setRevealFingerprint(nextReveal);
         }
+        writeViewCache(modelsCacheKey, {
+          models: nextModels,
+          platforms: nextPlatforms,
+          usage: Array.from(nextUsage.entries()),
+          revealFingerprint: nextReveal,
+        });
       })
       .catch(() => {
         if (alive) setLoadError('模型目录读取中断，请重试');
@@ -664,7 +687,7 @@ export function ModelsPage() {
   if (!models) {
     return (
       <div className="a3-page" data-a3="models-page">
-        <LoadState error={loadError} onRetry={loadError ? () => reloadAll() : undefined} />
+        <LoadState error={loadError} onRetry={loadError ? () => reloadAll() : undefined} variant="table" columns={6} />
       </div>
     );
   }
@@ -763,6 +786,13 @@ export function ModelsPage() {
         </div>
       ) : null}
 
+      {loadError ? (
+        <div className="a3-notice is-err" role="alert">
+          <AlertTriangle className="a3-ic" />
+          <span className="a3-grow">读取失败：{loadError}</span>
+          <button type="button" className="a3-link" onClick={() => reloadAll()}>重试</button>
+        </div>
+      ) : null}
       {feedback ? (
         <div className={`a3-notice${feedback.tone === 'warn' ? '' : ' is-neutral'}`} role="status">
           <span className="a3-grow">

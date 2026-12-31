@@ -74,6 +74,7 @@ import { Button, InlineAlert, ReadOnlyNotice } from '@/components/ui';
 import { useDialogs } from '@/components/ConfirmDialog';
 import { useAuth } from '@/lib/auth';
 import { canUseCapability } from '@/lib/access';
+import { readViewCache, writeViewCache } from '@/lib/viewCache';
 import {
   Dot,
   Drawer,
@@ -162,21 +163,35 @@ function platformTypeLabel(value: string) {
 }
 
 export function PlatformsPage({ section = 'provider' }: { section?: PlatformSection }) {
-  const { tenant } = useAuth();
+  const { tenant, user } = useAuth();
   const canWrite = canUseCapability(tenant?.role, 'configWrite');
   const { confirm } = useDialogs();
   const navigate = useNavigate();
   const q = useQuery();
 
-  const [items, setItems] = useState<PlatformItem[] | null>(null);
+  const cacheKey = `platforms:${tenant?.id ?? 'default'}:${tenant?.role ?? ''}:${user?.username ?? ''}`;
+  const cachedView = useMemo(() => readViewCache<{
+    items: PlatformItem[];
+    overview?: Array<[string, ProviderKeyOverview]>;
+    revealFp?: boolean;
+    ownedModels?: ModelItem[];
+    logicalModels?: LogicalModelItem[];
+    pocketGroups?: PocketGroupItem[];
+  }>(cacheKey)?.value ?? null, [cacheKey]);
+
+  const [items, setItems] = useState<PlatformItem[] | null>(() => cachedView?.items ?? null);
   const [error, setError] = useState<string | null>(null);
-  const [overviewMap, setOverviewMap] = useState<Map<string, ProviderKeyOverview>>(() => new Map());
-  const [revealFp, setRevealFp] = useState(true);
+  const [overviewMap, setOverviewMap] = useState<Map<string, ProviderKeyOverview>>(
+    () => new Map(cachedView?.overview ?? []),
+  );
+  const [revealFp, setRevealFp] = useState(() => cachedView?.revealFp ?? true);
   const [presets, setPresets] = useState<ProviderPresetItem[]>([]);
-  const [ownedModels, setOwnedModels] = useState<ModelItem[]>([]);
-  const [modelsState, setModelsState] = useState<'loading' | 'ready' | 'error'>('loading');
-  const [logicalModels, setLogicalModels] = useState<LogicalModelItem[]>([]);
-  const [pocketGroups, setPocketGroups] = useState<PocketGroupItem[]>([]);
+  const [ownedModels, setOwnedModels] = useState<ModelItem[]>(() => cachedView?.ownedModels ?? []);
+  const [modelsState, setModelsState] = useState<'loading' | 'ready' | 'error'>(
+    () => (cachedView?.ownedModels ? 'ready' : 'loading'),
+  );
+  const [logicalModels, setLogicalModels] = useState<LogicalModelItem[]>(() => cachedView?.logicalModels ?? []);
+  const [pocketGroups, setPocketGroups] = useState<PocketGroupItem[]>(() => cachedView?.pocketGroups ?? []);
   const [barkSummary, setBarkSummary] = useState<BarkAlertSettings | null>(null);
 
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -232,12 +247,17 @@ export function PlatformsPage({ section = 'provider' }: { section?: PlatformSect
     try {
       const res = await getPlatforms();
       if (!isAlive()) return;
-      if (res.success) setItems(res.data.items);
-      else setError(res.error?.message || '读取供应方列表没有成功');
+      if (res.success) {
+        setItems(res.data.items);
+        const prev = readViewCache<Record<string, unknown>>(cacheKey)?.value ?? {};
+        writeViewCache(cacheKey, { ...prev, items: res.data.items });
+      } else {
+        setError(res.error?.message || '读取供应方列表没有成功');
+      }
     } catch {
       if (isAlive()) setError('读取供应方列表时网络中断');
     }
-  }, []);
+  }, [cacheKey]);
 
   const loadPocketAndBark = useCallback(async (isAlive: () => boolean = () => true) => {
     try {
@@ -679,7 +699,7 @@ export function PlatformsPage({ section = 'provider' }: { section?: PlatformSect
       <div className="a3-page" data-a3="providers-page">
         <PageHead title="供应方" actions={<GlobalUpstreamProxyControl />} />
         <UpstreamTabs active="providers" />
-        <LoadState error={error} onRetry={reloadAll} />
+        <LoadState error={error} onRetry={reloadAll} variant="table" columns={6} />
       </div>
     );
   }
@@ -735,6 +755,13 @@ export function PlatformsPage({ section = 'provider' }: { section?: PlatformSect
       <UpstreamTabs active="providers" counts={{ providers: mergedRows.length }} />
 
       {!canWrite ? <div style={{ margin: '16px 32px 0' }}><ReadOnlyNotice /></div> : null}
+      {error ? (
+        <div className="a3-notice is-err" role="alert">
+          <AlertTriangle className="a3-ic" />
+          <span className="a3-grow">读取失败：{error}</span>
+          <button type="button" className="a3-link" onClick={reloadAll}>重试</button>
+        </div>
+      ) : null}
       {returnProblem ? (
         <div className="a3-notice is-err" role="alert">
           <AlertTriangle className="a3-ic" />

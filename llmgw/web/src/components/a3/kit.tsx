@@ -11,6 +11,8 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNo
 import { createPortal } from 'react-dom';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { ChevronRight, X } from 'lucide-react';
+import { readViewCache, writeViewCache } from '@/lib/viewCache';
+import { CardsSkeleton, OverviewSkeleton, TableSkeleton } from '@/components/a3/PageSkeleton';
 import './a3.css';
 
 /** 手机键盘弹出（视口变矮）时，把正在输入的框滚到可视区中间，紧挨着的筛选与按钮不被键盘盖住 */
@@ -46,49 +48,80 @@ function sameDeps(a: ReadonlyArray<unknown>, b: ReadonlyArray<unknown>): boolean
   return true;
 }
 
-/** 读取一次数据；reload() 重新读取。查询依赖变化或请求失败时清空旧数据，避免展示旧查询结果。 */
-export function useLoad<T>(load: () => Promise<T>, deps: unknown[] = []) {
-  const [resolved, setResolved] = useState<{ data: T | null; deps: unknown[] }>(() => ({ data: null, deps: [...deps] }));
+/** 读取一次数据；支持 SWR 内存缓存（cacheKey）与保留旧数据局部刷新，切页回来 0ms 呈现上次结果。 */
+export function useLoad<T>(
+  load: () => Promise<T>,
+  deps: unknown[] = [],
+  options?: { cacheKey?: string | null; keepPrevious?: boolean; freshMs?: number; staleMs?: number },
+) {
+  const cacheKey = options?.cacheKey ?? null;
+  const keepPrevious = options?.keepPrevious ?? Boolean(cacheKey);
+  const [resolved, setResolved] = useState<{ data: T | null; deps: unknown[] }>(() => {
+    const cached = cacheKey ? readViewCache<T>(cacheKey) : null;
+    return { data: cached ? cached.value : null, deps: [...deps] };
+  });
   const [error, setError] = useState<string | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
   const [tick, setTick] = useState(0);
 
   const depsMatched = sameDeps(resolved.deps, deps);
-  const data = depsMatched ? resolved.data : null;
+  const cachedFallback = !depsMatched && cacheKey ? readViewCache<T>(cacheKey) : null;
+  const data = depsMatched
+    ? resolved.data
+    : cachedFallback
+      ? cachedFallback.value
+      : keepPrevious
+        ? resolved.data
+        : null;
 
   useEffect(() => {
     let alive = true;
     const targetDeps = [...deps];
+    const cached = cacheKey ? readViewCache<T>(cacheKey) : null;
     setError(null);
-    setResolved(prev => (sameDeps(prev.deps, targetDeps) ? prev : { data: null, deps: targetDeps }));
+    if (cached) {
+      setResolved({ data: cached.value, deps: targetDeps });
+    } else if (!keepPrevious) {
+      setResolved(prev => (sameDeps(prev.deps, targetDeps) ? prev : { data: null, deps: targetDeps }));
+    }
+    setRefreshing(true);
     load()
       .then(d => {
         if (alive) {
+          if (cacheKey) writeViewCache(cacheKey, d, { freshMs: options?.freshMs, staleMs: options?.staleMs });
           setError(null);
+          setRefreshing(false);
           setResolved({ data: d, deps: targetDeps });
         }
       })
       .catch(e => {
         if (alive) {
-          setResolved({ data: null, deps: targetDeps });
+          setRefreshing(false);
+          if (!cached && !keepPrevious) {
+            setResolved({ data: null, deps: targetDeps });
+          }
           setError(e instanceof Error ? e.message : '读取失败，请刷新重试');
         }
       });
     return () => { alive = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [...deps, tick]);
+  }, [...deps, cacheKey, tick]);
 
   const setData = useCallback((updater: T | null | ((prev: T | null) => T | null)) => {
     const snapshotDeps = [...deps];
     setResolved(prev => {
       const base = sameDeps(prev.deps, snapshotDeps) ? prev.data : null;
       const next = typeof updater === 'function' ? (updater as (p: T | null) => T | null)(base) : updater;
+      if (cacheKey && next !== null) {
+        writeViewCache(cacheKey, next, { freshMs: options?.freshMs, staleMs: options?.staleMs });
+      }
       return { data: next, deps: snapshotDeps };
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, deps);
+  }, [...deps, cacheKey]);
 
   const reload = useCallback(() => setTick(t => t + 1), []);
-  return { data, error, reload, setData };
+  return { data, error, refreshing, reload, setData };
 }
 
 export function PageHead({ title, meta, actions }: { title: string; meta?: ReactNode; actions?: ReactNode }) {
@@ -272,14 +305,38 @@ export function HelpLink({ icon, title, desc, to }: { icon: ReactNode; title: st
   return <Link to={to}>{icon}<span><b>{title}</b><small>{desc}</small></span><ChevronRight className="a3-ic-sm a3-go" /></Link>;
 }
 
-/** 读取中 / 读取失败：失败时给可读提示与重试，不白屏（A-06） */
-export function LoadState({ error, onRetry }: { error: string | null; onRetry?: () => void }) {
-  return (
-    <div className="a3-notice is-neutral" role="status" style={{ marginTop: 24 }}>
-      <span className="a3-grow">{error ? `读取失败：${error}` : '正在读取…'}</span>
-      {error && onRetry ? <button type="button" className="a3-link" onClick={onRetry}>重试</button> : null}
-    </div>
-  );
+/** 读取中（结构化骨架屏）/ 读取失败（可读提示与重试，不白屏 A-06） */
+export function LoadState({
+  error,
+  onRetry,
+  variant = 'table',
+  rows = 8,
+  columns = 5,
+}: {
+  error: string | null;
+  onRetry?: () => void;
+  variant?: 'overview' | 'table' | 'cards' | 'inline';
+  rows?: number;
+  columns?: number;
+}) {
+  if (error) {
+    return (
+      <div className="a3-notice is-err" role="alert" style={{ marginTop: 20 }}>
+        <span className="a3-grow">读取失败：{error}</span>
+        {onRetry ? <button type="button" className="a3-link" onClick={onRetry}>重试</button> : null}
+      </div>
+    );
+  }
+  if (variant === 'overview') return <OverviewSkeleton />;
+  if (variant === 'cards') return <CardsSkeleton a3 />;
+  if (variant === 'inline') {
+    return (
+      <div className="a3-notice is-neutral" role="status" style={{ marginTop: 16 }}>
+        <span className="a3-grow">正在同步数据…</span>
+      </div>
+    );
+  }
+  return <TableSkeleton rows={rows} columns={columns} withToolbar a3 />;
 }
 
 /** 搜索框：按 / 聚焦（输入框、文本域里按 / 不抢） */

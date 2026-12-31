@@ -16,8 +16,9 @@ import {
   type TeamGovernanceResponse,
 } from '@/lib/platformOpsApi';
 import type { CostReconciliationItem, CostReconciliationSummary, LogsSummaryData, TenantGovernanceData } from '@/lib/types';
-import { Button, InlineAlert, ReadOnlyNotice, SectionLoader } from '@/components/ui';
+import { Button, InlineAlert, ReadOnlyNotice } from '@/components/ui';
 import { Seg, Tag } from '@/components/a3/kit';
+import { TableSkeleton } from '@/components/a3/PageSkeleton';
 import { MobileBottomSheet } from '@/components/a3/MobileBottomSheet';
 import { DetailsBlock, FormGrid, HelpPopover, PageBody, PageHeader, PageShell, Prose, TutorialLink } from '@/components/PageShell';
 import { QuickPricingFillPanel } from '@/components/a3/QuickPricingFillPanel';
@@ -142,7 +143,7 @@ export function UsagePage() {
   const loadGovernance = useCallback(async (preserveDraft = false) => {
     const seq = ++governanceRead.current;
     setGovernanceSavedAt(null);
-    setGovernanceLoading(true); setGovernance(null); setGovernanceError(null);
+    setGovernanceLoading(true); setGovernanceError(null);
     const res = await getTenantGovernance().catch(() => ({ success: false as const, data: null, error: { code: 'NETWORK_ERROR', message: '租户硬限制连接失败' } }));
     if (seq !== governanceRead.current) return;
     setGovernanceLoading(false);
@@ -193,7 +194,7 @@ export function UsagePage() {
   useEffect(() => {
     let active = true;
     const params = windowRange;
-    setError(null); setSummary(null); setSummaryLoading(true); setReconciliationLoading(true); setReconciliationError(null);
+    setError(null); setSummaryLoading(true); setReconciliationLoading(true); setReconciliationError(null);
     getLogsSummary({ ...params, view: 'logical' }).catch(() => ({ success: false as const, data: null, error: { code: 'NETWORK_ERROR', message: '业务用量读取中断' } })).then((res) => {
       if (!active) return;
       setSummaryLoading(false);
@@ -775,7 +776,7 @@ export function UsagePage() {
         </div>
         {reconciliation && reconciliation.totalRecords > reconciliation.items.length ? <div style={countStyle}>当前范围仅列最新 {reconciliation.items.length} 条，金额与状态按权限内全量统计。</div> : null}
         {reconciliationLoading ? (
-          <SectionLoader text="正在读取供应商账单…" />
+          <TableSkeleton rows={4} columns={4} label="正在读取供应商账单" />
         ) : reconciliationError ? (
           <InlineAlert tone="error">{reconciliationError}。{summary ? '估算仍可查看，供应商对账状态未知。' : '业务用量也未读取，金额保持未知。'} <Button size="sm" variant="ghost" onClick={() => setRefresh(value => value + 1)}>重读账单</Button></InlineAlert>
         ) : reconciliation && reconciliation.items.length > 0 ? (

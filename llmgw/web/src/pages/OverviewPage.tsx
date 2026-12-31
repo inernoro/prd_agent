@@ -5,11 +5,13 @@ import './GovernancePage.css';
 import { Server, Cpu, Tags, Shuffle, KeyRound } from 'lucide-react';
 import { bulkClaimConfigAuthority, getPlatforms, getModels, getGatewayAppCallers, getExchanges, getKeyHealth, getConfigAuthorityReport, getProtocolCoverage } from '@/lib/api';
 import type { ApiResponse, PlatformItem, ModelItem, ExchangeItem, KeyHealthSummary, ConfigAuthoritySummary, ProtocolCoverageData } from '@/lib/types';
-import { Button, InlineAlert, ReadOnlyNotice, SectionLoader } from '@/components/ui';
+import { Button, InlineAlert, ReadOnlyNotice } from '@/components/ui';
 import { HelpPopover, PageBody, PageHeader, PageShell } from '@/components/PageShell';
+import { CardsSkeleton, InlineRefreshBadge } from '@/components/a3/PageSkeleton';
 import { FailoverReadinessPanel } from '@/components/a3/FailoverReadinessPanel';
 import { useAuth } from '@/lib/auth';
 import { canUseCapability } from '@/lib/access';
+import { readViewCache, writeViewCache } from '@/lib/viewCache';
 import { CARD_BODY, GAP } from '@/lib/surface';
 import { BODY_TEXT, METRIC_CAPTION, METRIC_VALUE, SECTION_TITLE } from '@/lib/typography';
 
@@ -20,13 +22,23 @@ async function readable<T>(request: Promise<ApiResponse<T>>): Promise<ApiRespons
 export function GovernancePage() {
   const { tenant } = useAuth();
   const canWrite = canUseCapability(tenant?.role, 'configWrite');
-  const [platforms, setPlatforms] = useState<PlatformItem[] | null>(null);
-  const [models, setModels] = useState<ModelItem[] | null>(null);
-  const [exchanges, setExchanges] = useState<ExchangeItem[] | null>(null);
-  const [keyHealth, setKeyHealth] = useState<KeyHealthSummary | null>(null);
-  const [configAuthority, setConfigAuthority] = useState<ConfigAuthoritySummary | null>(null);
-  const [protocolCoverage, setProtocolCoverage] = useState<ProtocolCoverageData | null>(null);
-  const [appCallerTotal, setAppCallerTotal] = useState<number | null>(null);
+  const govCacheKey = `governance:${tenant?.id ?? 'default'}`;
+  const cachedGov = readViewCache<{
+    platforms: PlatformItem[];
+    models: ModelItem[];
+    exchanges: ExchangeItem[];
+    keyHealth: KeyHealthSummary;
+    configAuthority: ConfigAuthoritySummary;
+    protocolCoverage: ProtocolCoverageData;
+    appCallerTotal: number;
+  }>(govCacheKey)?.value ?? null;
+  const [platforms, setPlatforms] = useState<PlatformItem[] | null>(() => cachedGov?.platforms ?? null);
+  const [models, setModels] = useState<ModelItem[] | null>(() => cachedGov?.models ?? null);
+  const [exchanges, setExchanges] = useState<ExchangeItem[] | null>(() => cachedGov?.exchanges ?? null);
+  const [keyHealth, setKeyHealth] = useState<KeyHealthSummary | null>(() => cachedGov?.keyHealth ?? null);
+  const [configAuthority, setConfigAuthority] = useState<ConfigAuthoritySummary | null>(() => cachedGov?.configAuthority ?? null);
+  const [protocolCoverage, setProtocolCoverage] = useState<ProtocolCoverageData | null>(() => cachedGov?.protocolCoverage ?? null);
+  const [appCallerTotal, setAppCallerTotal] = useState<number | null>(() => cachedGov?.appCallerTotal ?? null);
   const [error, setError] = useState<string | null>(null);
   const [importUncertain, setImportUncertain] = useState(false);
   const [actionMessage, setActionMessage] = useState<string | null>(null);
@@ -46,13 +58,31 @@ export function GovernancePage() {
         if (!alive) return;
         const failed = new Set<string>();
         const unavailableSlice = (key: string, message?: string) => { failed.add(key); setError(current => current || message || '部分状态响应不完整'); };
-        if (platformsRes.success && Array.isArray(platformsRes.data?.items)) setPlatforms(platformsRes.data.items); else { setPlatforms([]); unavailableSlice('platforms', platformsRes.error?.message); }
-        if (modelsRes.success && Array.isArray(modelsRes.data?.items)) setModels(modelsRes.data.items); else { setModels([]); unavailableSlice('models', modelsRes.error?.message); }
-        if (exchangesRes.success && Array.isArray(exchangesRes.data?.items)) setExchanges(exchangesRes.data.items); else { setExchanges([]); unavailableSlice('exchanges', exchangesRes.error?.message); }
-        if (keyHealthRes.success && keyHealthRes.data?.summary) setKeyHealth(keyHealthRes.data.summary); else { setKeyHealth(emptyKeyHealth()); unavailableSlice('keys', keyHealthRes.error?.message); }
-        if (authorityRes.success && authorityRes.data?.summary) setConfigAuthority(authorityRes.data.summary); else { setConfigAuthority(emptyConfigAuthority()); unavailableSlice('authority', authorityRes.error?.message); }
-        if (protocolCoverageRes.success && Array.isArray(protocolCoverageRes.data?.items)) setProtocolCoverage(protocolCoverageRes.data); else { setProtocolCoverage(emptyProtocolCoverage()); unavailableSlice('protocols', protocolCoverageRes.error?.message); }
-        if (appCallersRes.success && Number.isFinite(appCallersRes.data?.total)) setAppCallerTotal(appCallersRes.data.total); else { setAppCallerTotal(0); unavailableSlice('callers', appCallersRes.error?.message); }
+        const nextPlatforms = platformsRes.success && Array.isArray(platformsRes.data?.items) ? platformsRes.data.items : [];
+        const nextModels = modelsRes.success && Array.isArray(modelsRes.data?.items) ? modelsRes.data.items : [];
+        const nextExchanges = exchangesRes.success && Array.isArray(exchangesRes.data?.items) ? exchangesRes.data.items : [];
+        const nextKeyHealth = keyHealthRes.success && keyHealthRes.data?.summary ? keyHealthRes.data.summary : emptyKeyHealth();
+        const nextAuthority = authorityRes.success && authorityRes.data?.summary ? authorityRes.data.summary : emptyConfigAuthority();
+        const nextCoverage = protocolCoverageRes.success && Array.isArray(protocolCoverageRes.data?.items) ? protocolCoverageRes.data : emptyProtocolCoverage();
+        const nextCallerTotal = appCallersRes.success && Number.isFinite(appCallersRes.data?.total) ? appCallersRes.data.total : 0;
+        if (platformsRes.success && Array.isArray(platformsRes.data?.items)) setPlatforms(nextPlatforms); else { setPlatforms(nextPlatforms); unavailableSlice('platforms', platformsRes.error?.message); }
+        if (modelsRes.success && Array.isArray(modelsRes.data?.items)) setModels(nextModels); else { setModels(nextModels); unavailableSlice('models', modelsRes.error?.message); }
+        if (exchangesRes.success && Array.isArray(exchangesRes.data?.items)) setExchanges(nextExchanges); else { setExchanges(nextExchanges); unavailableSlice('exchanges', exchangesRes.error?.message); }
+        if (keyHealthRes.success && keyHealthRes.data?.summary) setKeyHealth(nextKeyHealth); else { setKeyHealth(nextKeyHealth); unavailableSlice('keys', keyHealthRes.error?.message); }
+        if (authorityRes.success && authorityRes.data?.summary) setConfigAuthority(nextAuthority); else { setConfigAuthority(nextAuthority); unavailableSlice('authority', authorityRes.error?.message); }
+        if (protocolCoverageRes.success && Array.isArray(protocolCoverageRes.data?.items)) setProtocolCoverage(nextCoverage); else { setProtocolCoverage(nextCoverage); unavailableSlice('protocols', protocolCoverageRes.error?.message); }
+        if (appCallersRes.success && Number.isFinite(appCallersRes.data?.total)) setAppCallerTotal(nextCallerTotal); else { setAppCallerTotal(nextCallerTotal); unavailableSlice('callers', appCallersRes.error?.message); }
+        if (failed.size === 0) {
+          writeViewCache(govCacheKey, {
+            platforms: nextPlatforms,
+            models: nextModels,
+            exchanges: nextExchanges,
+            keyHealth: nextKeyHealth,
+            configAuthority: nextAuthority,
+            protocolCoverage: nextCoverage,
+            appCallerTotal: nextCallerTotal,
+          });
+        }
         setUnavailable(failed);
         if (importUncertain && !['platforms', 'models', 'exchanges', 'authority'].some(key => failed.has(key))) { setImportUncertain(false); setActionMessage('已重新读取配置，请按当前状态核对导入结果。'); }
       },
@@ -84,9 +114,18 @@ export function GovernancePage() {
 
 
   const loading = platforms === null || models === null || exchanges === null || keyHealth === null || configAuthority === null || protocolCoverage === null || appCallerTotal === null;
-  // 完全没加载出来（都还 null）时才整屏报错/转圈；有部分数据则进入下方渲染，用顶部横幅提示失败（不掩盖故障）。
+  // 冷启动保留真实页头 + 骨架屏（不再整页清空为加载中）；已缓存数据直接渲染并在页头轻刷新。
   if (loading && error) return <Empty text={error} />;
-  if (loading) return <SectionLoader text="正在加载网关概览…" />;
+  if (loading) {
+    return (
+      <PageShell>
+        <PageHeader title="防中断检查" subtitle="检查备用方案、配置、密钥和协议请求状态。" />
+        <PageBody>
+          <CardsSkeleton count={5} label="正在加载防中断检查" />
+        </PageBody>
+      </PageShell>
+    );
+  }
 
   const enabledPlatforms = platforms!.filter((p) => p.enabled).length;
   const enabledModels = models!.filter((m) => m.enabled).length;
@@ -95,7 +134,14 @@ export function GovernancePage() {
   const mapOnlyTotal = configAuthority!.mapOnlyPlatforms + configAuthority!.mapOnlyModels + configAuthority!.mapOnlyExchanges;
   return (
     <PageShell>
-      <PageHeader title="防中断检查" subtitle="检查备用方案、配置、密钥和协议请求状态。" actions={<Button variant="ghost" disabled={refreshing || busyAction !== null} onClick={() => setRefresh(value => value + 1)}>{refreshing ? '正在读取…' : '刷新状态'}</Button>} />
+      <PageHeader
+        title="防中断检查"
+        subtitle="检查备用方案、配置、密钥和协议请求状态。"
+        actions={<>
+          {refreshing ? <InlineRefreshBadge label="正在后台刷新防中断状态" /> : null}
+          <Button variant="ghost" disabled={refreshing || busyAction !== null} onClick={() => setRefresh(value => value + 1)}>刷新状态</Button>
+        </>}
+      />
 
       <PageBody>
         {/* 部分接口失败：明示故障，避免「计数为 0」被误读为网关健康 */}

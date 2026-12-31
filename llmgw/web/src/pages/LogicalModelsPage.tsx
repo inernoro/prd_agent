@@ -48,6 +48,8 @@ import type {
 } from '@/lib/types';
 import { Button, Card, Chip, InlineAlert, ReadOnlyNotice, SectionLoader } from '@/components/ui';
 import { FormGrid, HelpPopover, PageBody, PageHeader, PageShell, Prose } from '@/components/PageShell';
+import { InlineRefreshBadge, TableSkeleton } from '@/components/a3/PageSkeleton';
+import { readViewCache, writeViewCache } from '@/lib/viewCache';
 import { useDialogs } from '@/components/ConfirmDialog';
 import { useAuth } from '@/lib/auth';
 import { canUseCapability } from '@/lib/access';
@@ -83,15 +85,27 @@ export function LogicalModelsPage() {
   const { tenant } = useAuth();
   const canWrite = canUseCapability(tenant?.role, 'configWrite');
   const { promptText } = useDialogs();
-  const [items, setItems] = useState<LogicalModelItem[] | null>(null);
-  const [platforms, setPlatforms] = useState<PlatformItem[]>([]);
-  const [models, setModels] = useState<ModelItem[]>([]);
-  const [exchanges, setExchanges] = useState<ExchangeItem[]>([]);
-  const [modelTypes, setModelTypes] = useState<ExchangeOptionItem[]>([]);
+  const lmCacheKey = `logical-models:${tenant?.id ?? 'default'}`;
+  const cachedLm = useMemo(() => readViewCache<{
+    items: LogicalModelItem[];
+    platforms: PlatformItem[];
+    models: ModelItem[];
+    exchanges: ExchangeItem[];
+    modelTypes: ExchangeOptionItem[];
+    usage: Array<[string, LogicalModelUsageItem]>;
+  }>(lmCacheKey)?.value ?? null, [lmCacheKey]);
+  const [items, setItems] = useState<LogicalModelItem[] | null>(() => cachedLm?.items ?? null);
+  const [platforms, setPlatforms] = useState<PlatformItem[]>(() => cachedLm?.platforms ?? []);
+  const [models, setModels] = useState<ModelItem[]>(() => cachedLm?.models ?? []);
+  const [exchanges, setExchanges] = useState<ExchangeItem[]>(() => cachedLm?.exchanges ?? []);
+  const [modelTypes, setModelTypes] = useState<ExchangeOptionItem[]>(() => cachedLm?.modelTypes ?? []);
   const [modelTypesError, setModelTypesError] = useState<string | null>(null);
+  const [revalidating, setRevalidating] = useState(false);
   // 近 30 天用量：列表那条趋势线与花费列的唯一数据源。拉不到就整列不渲染，
   // 不画一条假的平滑曲线——「没数据」和「用量平稳」是两件事，画成一样会误导。
-  const [usage, setUsage] = useState<Map<string, LogicalModelUsageItem> | null>(null);
+  const [usage, setUsage] = useState<Map<string, LogicalModelUsageItem> | null>(
+    () => (cachedLm?.usage ? new Map(cachedLm.usage) : null),
+  );
   const [expanded, setExpanded] = useState<string | null>(null);
   const [configurationOpen, setConfigurationOpen] = useState(false);
   /** 正在看调用全貌的那个模型。和「展开」分开：一个给配置，一个给推演。 */
@@ -136,13 +150,16 @@ export function LogicalModelsPage() {
   async function reload() {
     const serial = ++reloadSerial.current;
     setError(null);
+    setRevalidating(true);
     try {
     const [logicalRes, modelsRes, exchangesRes, usageRes, metaRes, platformsRes] = await Promise.all([
       getLogicalModels(), getModels({ enabled: true }), getExchanges({ enabled: true }), getLogicalModelUsage(30), getExchangeMeta(), getPlatforms(),
     ]);
     if (serial !== reloadSerial.current) return;
-    if (platformsRes.success) setPlatforms(platformsRes.data.items.filter(item => item.authority === 'llm_gateway'));
-    setModelTypes(metaRes.success ? metaRes.data.modelTypes : []);
+    const nextPlatforms = platformsRes.success ? platformsRes.data.items.filter(item => item.authority === 'llm_gateway') : [];
+    setPlatforms(nextPlatforms);
+    const nextModelTypes = metaRes.success ? metaRes.data.modelTypes : [];
+    setModelTypes(nextModelTypes);
     setModelTypesError(metaRes.success && metaRes.data.modelTypes.length > 0 ? null : '模型用途目录暂不可用，请刷新后再创建。');
     if (!logicalRes.success) {
       setError(logicalRes.error?.message || '加载逻辑模型失败');
@@ -150,10 +167,21 @@ export function LogicalModelsPage() {
     }
     setItems(logicalRes.data.items);
     setRoutingRefreshFailed(false);
-    if (modelsRes.success) setModels(modelsRes.data.items.filter((x) => x.authority === 'llm_gateway'));
-    if (exchangesRes.success) setExchanges(exchangesRes.data.items.filter((x) => x.authority === 'llm_gateway'));
+    const nextModels = modelsRes.success ? modelsRes.data.items.filter((x) => x.authority === 'llm_gateway') : models;
+    if (modelsRes.success) setModels(nextModels);
+    const nextExchanges = exchangesRes.success ? exchangesRes.data.items.filter((x) => x.authority === 'llm_gateway') : exchanges;
+    if (exchangesRes.success) setExchanges(nextExchanges);
     // 用量只是锦上添花，取不到不该让整页报错——列表照常渲染，那一列留空。
-    setUsage(usageRes.success ? new Map(usageRes.data.items.map((x) => [x.publicId, x])) : null);
+    const nextUsage = usageRes.success ? new Map(usageRes.data.items.map((x) => [x.publicId, x])) : null;
+    setUsage(nextUsage);
+    writeViewCache(lmCacheKey, {
+      items: logicalRes.data.items,
+      platforms: nextPlatforms,
+      models: nextModels,
+      exchanges: nextExchanges,
+      modelTypes: nextModelTypes,
+      usage: nextUsage ? Array.from(nextUsage.entries()) : [],
+    });
     if (canWrite) {
       previewCleanupDisabled('offerings').then((r) => {
         if (serial === reloadSerial.current && r.success) setDisabledOfferingCount(r.data.summary.totalDisabledOfferings);
@@ -163,6 +191,7 @@ export function LogicalModelsPage() {
       if (serial === reloadSerial.current && r.success) setPinnedSyncPreview(r.data);
     }).catch(() => {});
     } catch { if (serial === reloadSerial.current) setError('模型目录读取未完成，请重新读取。'); }
+    finally { if (serial === reloadSerial.current) setRevalidating(false); }
   }
 
   // 一条线路的变更会影响所有兄弟线路的排队位置，只读服务端完整队列，不在客户端拼接。
@@ -740,6 +769,7 @@ export function LogicalModelsPage() {
       <PageHeader
         title="公开模型"
         actions={<>
+          {revalidating && items ? <InlineRefreshBadge label="正在同步公开模型列表" /> : null}
           <HelpPopover label="模型帮助" align="end">公开标识供业务请求使用。配置上游后，请核对启用状态、用途与允许范围，并测试线路；删除会检查使用位置和运行中任务。</HelpPopover>
           {canWrite ? <Button variant="primary" size="sm" onClick={() => setCreateOpen(value => !value)}>{createOpen ? '收起新建' : '新建模型'}</Button> : null}
         </>}
@@ -785,7 +815,7 @@ export function LogicalModelsPage() {
           />
         ) : null}
 
-        {items === null && !error ? <SectionLoader text="正在加载逻辑模型目录" /> : null}
+        {items === null && !error ? <TableSkeleton rows={8} columns={5} withToolbar label="正在加载逻辑模型目录" /> : null}
 
         {items !== null && items.length === 0 ? (
           <Card style={{ ...CARD_BODY, flex: 1, display: 'grid', placeItems: 'center', textAlign: 'center' }}>
@@ -902,16 +932,39 @@ export function LogicalModelsPage() {
               const usageSubText = stat
                 ? `${formatCount(stat.totalCalls)} 次${stat.unpricedCalls > 0 ? ` · ${formatCount(stat.unpricedCalls)} 未计价` : ''}`
                 : '';
+              const openModelRow = () => {
+                setConfigurationOpen(false);
+                setTraceFor(null);
+                setUpgradeFor(null);
+                setContractFor(null);
+                setExpanded((x) => (x === item.id ? null : item.id));
+              };
+              const isRowOpen = selectedItem?.id === item.id;
               return (
-                <div key={item.id} style={{
-                  borderTop: '1px solid var(--border-subtle)',
-                  background: selectedItem?.id === item.id ? 'var(--accent-soft)' : health.tone === 'warn' ? 'var(--warn-bg)' : undefined,
-                  // 选中行与详情对应；未选中异常保留风险提示，默认身份仍由标签完整说明。
-                  boxShadow: selectedItem?.id === item.id ? 'inset 3px 0 0 var(--accent)' : health.tone === 'warn' ? 'inset 3px 0 0 var(--warn)' : undefined,
-                }}>
+                <div
+                  key={item.id}
+                  className={`lg-logical-model-row${isRowOpen ? ' is-open' : ''}`}
+                  data-a3="logical-model-row"
+                  data-id={item.id}
+                  tabIndex={0}
+                  aria-expanded={isRowOpen}
+                  onClick={openModelRow}
+                  onKeyDown={(event) => {
+                    if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) {
+                      event.preventDefault();
+                      openModelRow();
+                    }
+                  }}
+                  style={{
+                    borderTop: '1px solid var(--border-subtle)',
+                    background: isRowOpen ? 'var(--accent-soft)' : health.tone === 'warn' ? 'var(--warn-bg)' : undefined,
+                    // 选中行与详情对应；未选中异常保留风险提示，默认身份仍由标签完整说明。
+                    boxShadow: isRowOpen ? 'inset 3px 0 0 var(--accent)' : health.tone === 'warn' ? 'inset 3px 0 0 var(--warn)' : undefined,
+                  }}
+                >
                   <div className="lg-logical-model-grid" style={ROW_GRID}>
                     <span style={{ display: 'flex', alignItems: 'center', gap: GAP.normal, minWidth: 0 }}>
-                      {canWrite && !taskCaller ? <input type="checkbox" aria-label={`选择 ${item.name}`} checked={selectedIds.has(item.id)} onChange={event => setSelectedIds(previous => { const next = new Set(previous); if (event.target.checked) next.add(item.id); else next.delete(item.id); return next; })} /> : null}<UpstreamMark hints={[routes[0]?.providerName, routes[0]?.upstreamModelId, item.publicId]} />
+                      {canWrite && !taskCaller ? <input type="checkbox" aria-label={`选择 ${item.name}`} checked={selectedIds.has(item.id)} onClick={(event) => event.stopPropagation()} onChange={event => setSelectedIds(previous => { const next = new Set(previous); if (event.target.checked) next.add(item.id); else next.delete(item.id); return next; })} /> : null}<UpstreamMark hints={[routes[0]?.providerName, routes[0]?.upstreamModelId, item.publicId]} />
                       <span style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0, flex: '1 1 0' }}>
                         <span className="lg-lm-primary-row">
                           <strong title={item.name} style={{ fontSize: 'var(--fs-body)' }}>{item.name}</strong>
@@ -956,10 +1009,13 @@ export function LogicalModelsPage() {
                       <span className="lg-lm-status-text" style={{ fontSize: 'var(--fs-secondary)', color: health.tone === 'warn' ? 'var(--warn)' : 'var(--text-secondary)' }}>{health.text}</span>
                     </span>
 
-                    <span className="lg-logical-model-actions" style={{ display: 'flex', alignItems: 'center', gap: GAP.tight, justifyContent: 'flex-end', flexWrap: 'wrap' }}>
-                      {/* 「调用全貌」独立于「展开」：展开给的是可改的配置，全貌给的是
-                          「现在发一个请求会落到谁」。后者是人最想确认、而配置项答不出的那件事。 */}
-                      <Button size="sm" variant="ghost" aria-expanded={open} onClick={() => { setConfigurationOpen(false); setTraceFor(null); setUpgradeFor(null); setContractFor(null); setExpanded((x) => (x === item.id ? null : item.id)); }}>
+                    <span
+                      className="lg-logical-model-actions"
+                      style={{ display: 'flex', alignItems: 'center', gap: GAP.tight, justifyContent: 'flex-end', flexWrap: 'wrap' }}
+                      onClick={(event) => event.stopPropagation()}
+                    >
+                      {/* 整行可直接点击打开右侧滑出抽屉，快捷按钮仅在悬停/聚焦时显露，与调用方/接入密钥/上游模型完全统一。 */}
+                      <Button size="sm" variant="ghost" aria-expanded={open} onClick={openModelRow}>
                         <span style={{ whiteSpace: 'nowrap' }}>{open ? '收起' : '查看'}</span>
                       </Button>{canWrite ? <><Button size="sm" variant="ghost" onClick={() => { setTraceFor(null); setUpgradeFor(null); setContractFor(null); setExpanded(item.id); setConfigurationOpen(false); openNewOffering(item.id); }}>绑定上游</Button><Button size="sm" variant="ghost" disabled={!item.offerings.some(offering => offering.enabled)} onClick={() => { setTraceFor(null); setUpgradeFor(null); setContractFor(null); setExpanded(item.id); setConfigurationOpen(false); setOfferingFor(null); setEditingOfferingId(null); setTestingOfferingId(item.offerings.find(offering => offering.enabled)?.id || null); }}>测试</Button><Button size="sm" variant="ghost" disabled={busy !== null} onClick={() => void removeLogical(item)}>删除</Button></> : null}
                     </span>

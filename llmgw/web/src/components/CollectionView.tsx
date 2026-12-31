@@ -91,12 +91,15 @@ export function CollectionDetailPane({ title, identifier, onClose, children, tab
       if (trigger?.isConnected && trigger.getClientRects().length && !trigger.closest('[inert]')) trigger.focus();
     });
   }, [trigger]);
-  return <aside className="lg-collection-pane" aria-label="清单详情" onKeyDown={(event) => { if (event.key === 'Escape') { event.stopPropagation(); onClose(); } }}>
-    <header className="lg-collection-pane-heading">{icon ? <span className="lg-collection-pane-icon">{icon}</span> : null}<div><Heading>{title}</Heading>{identifier ? <code>{identifier}</code> : null}</div>{closeLabel ? <button ref={closeRef} type="button" className="lg-collection-close lg-collection-back" onClick={onClose}><ArrowLeft size={16} aria-hidden="true" />{closeLabel}</button> : <button ref={closeRef} type="button" className="lg-collection-close" aria-label="关闭详情" onClick={onClose}><X size={16} /></button>}</header>
-    {tabs ? <div className="lg-collection-pane-tabs">{tabs}{tabActions ? <div className="lg-collection-pane-tab-actions">{tabActions}</div> : null}</div> : null}
-    <div className="lg-collection-pane-body">{children}</div>
-    {footer}
-  </aside>;
+  return <>
+    <div className="lg-collection-pane-scrim" aria-hidden="true" onClick={onClose} />
+    <aside className="lg-collection-pane" role="dialog" aria-modal="true" aria-label="清单详情" onKeyDown={(event) => { if (event.key === 'Escape') { event.stopPropagation(); onClose(); } }}>
+      <header className="lg-collection-pane-heading">{icon ? <span className="lg-collection-pane-icon">{icon}</span> : null}<div><Heading>{title}</Heading>{identifier ? <code>{identifier}</code> : null}</div>{closeLabel ? <button ref={closeRef} type="button" className="lg-collection-close lg-collection-back" onClick={onClose}><ArrowLeft size={16} aria-hidden="true" />{closeLabel}</button> : <button ref={closeRef} type="button" className="lg-collection-close" aria-label="关闭详情" onClick={onClose}><X size={16} /></button>}</header>
+      {tabs ? <div className="lg-collection-pane-tabs">{tabs}{tabActions ? <div className="lg-collection-pane-tab-actions">{tabActions}</div> : null}</div> : null}
+      <div className="lg-collection-pane-body">{children}</div>
+      {footer}
+    </aside>
+  </>;
 }
 
 /** 页签只切换现有内容，权限与写入回调由原页面负责。 */

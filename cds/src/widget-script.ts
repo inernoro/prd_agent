@@ -1554,9 +1554,11 @@ ${previewSetupScript}
         })||localObstacle(point[0],point[1],w,h,seen,cache);
         if(!r){nx=point[0];ny=point[1];break;}
         if(r.cardEdge&&!cardEdge){cardEdge=point;nx=point[0];ny=point[1];}
+        var isLeftSidebarFoot=point[0]<=left+32&&r.left<=left+24&&r.right<=280&&r.bottom>=bottom-88;
+        if(isLeftSidebarFoot&&r.top-h-8>=top+8)positions.push([point[0],r.top-h-8]);
         if(r.right+12+w<=right)positions.push([r.right+12,point[1]]);
         if(r.left-12-w>=left)positions.push([r.left-12-w,point[1]]);
-        if(r.top-h-8>=top+8)positions.push([point[0],r.top-h-8]);
+        if(!isLeftSidebarFoot&&r.top-h-8>=top+8)positions.push([point[0],r.top-h-8]);
         if(r.bottom+8+h<=bottom-8)positions.push([point[0],r.bottom+8]);
       }
       nearby.forEach(function(el){if(!seen.has(el))resize.unobserve(el);});

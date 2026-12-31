@@ -49,8 +49,9 @@ import type {
   ImageLayeringCapabilityStatus,
   UpdateExchangeRequest,
 } from '@/lib/types';
-import { Button, Card, Chip, InlineAlert, ReadOnlyNotice, SectionLoader } from '@/components/ui';
+import { Button, Card, Chip, InlineAlert, ReadOnlyNotice } from '@/components/ui';
 import { DetailsBlock, FormGrid, HelpPopover, Prose, TutorialLink } from '@/components/PageShell';
+import { CardsSkeleton } from '@/components/a3/PageSkeleton';
 import { EntityPreviewDrawer } from '@/components/EntityPreviewDrawer';
 import { boolChip } from '@/components/poolsHelpers';
 import { useDialogs } from '@/components/ConfirmDialog';
@@ -583,7 +584,7 @@ export function ExchangesPage() {
     else setError('专项能力已确认更新，但映射列表读取失败，请刷新列表核对。');
   }
 
-  if (dataScope !== taskScope) return <SectionLoader text="正在切换组织状态…" />;
+  if (dataScope !== taskScope) return <CardsSkeleton count={3} a3 label="正在切换组织状态" />;
 
   const resolveKeyInfo = (item: ExchangeItem) => {
     const ov = keyOverviewMap.get(item.id);
@@ -683,7 +684,7 @@ export function ExchangesPage() {
               <Button variant="ghost" onClick={() => window.location.reload()}>重新加载</Button>
             </div>
           </Card>
-        ) : <SectionLoader text="正在加载 Exchange…" />) : items.length === 0 ? (
+        ) : <CardsSkeleton count={3} a3 label="正在加载 Exchange" />) : items.length === 0 ? (
           <Card style={CARD_BODY}>
             {/* 出口二：空状态。三步引导只在零数据时出现——有配置的人不需要每次进页面都被教一遍。 */}
             <div style={emptyStyle}>
@@ -847,7 +848,7 @@ export function ExchangesPage() {
           <summary><Layers3 size={16} /><strong>fal.ai 图片分层（专项能力）</strong><span>{capabilityLoading ? '正在读取' : capabilityError ? '状态未知' : layeringCapability?.verified ? '调用已验证' : layeringCapability?.installed ? '已安装，等待验证' : layeringCapability?.state === 'incomplete' ? '配置不完整' : '未安装'}</span></summary>
         <section aria-labelledby="image-layering-title" style={capabilitySectionStyle}>
           {capabilityError ? <InlineAlert tone="error">{capabilityError} <Button size="sm" variant="ghost" onClick={() => setRefresh(value => value + 1)}>重新读取专项能力</Button></InlineAlert> : null}
-          {capabilityLoading ? <SectionLoader text="正在读取专项能力…" /> : layeringCapability ? <Card style={CARD_BODY}>
+          {capabilityLoading ? <CardsSkeleton count={1} label="正在读取专项能力" /> : layeringCapability ? <Card style={CARD_BODY}>
             <div style={capabilityMetaStyle}>
               <span style={metaPairStyle}><span style={HINT_TEXT}>能力</span><code style={MONO_META}>{layeringCapability?.publicId || 'image-layering'}</code></span>
               <span style={metaPairStyle}><span style={HINT_TEXT}>模型</span><code style={MONO_META}>{layeringCapability?.modelId || 'fal-qwen-image-layered'}</code></span>

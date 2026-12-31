@@ -414,7 +414,7 @@ export function OverviewPage() {
           </div>
           <div className="a3-actions">{rangeSeg}</div>
         </header>
-        <LoadState error={error} onRetry={reload} />
+        <LoadState error={error} onRetry={reload} variant="overview" />
       </div>
     );
   }

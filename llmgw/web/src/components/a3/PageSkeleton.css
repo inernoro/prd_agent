@@ -1,0 +1,220 @@
+/* LLMGW 统一骨架屏与局部刷新动效（对齐 CDS skeletons 质感，仅使用 theme.css 语义令牌与 --fs-* 字阶）。 */
+
+@keyframes lg-skeleton-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.48; }
+}
+
+.lg-skel-line,
+.lg-skel-block {
+  display: block;
+  background: color-mix(in srgb, var(--text-primary) 9%, transparent);
+  animation: lg-skeleton-pulse 1.9s ease-in-out infinite;
+}
+
+.lg-skel-line {
+  height: 12px;
+  border-radius: 5px;
+}
+
+.lg-skel-line.is-sm { height: 9px; }
+.lg-skel-line.is-lg { height: 22px; border-radius: 6px; }
+.lg-skel-line.is-pill { height: 22px; border-radius: var(--radius-pill); }
+
+.lg-skel-block {
+  border-radius: var(--radius);
+}
+
+.lg-skel-wrap {
+  width: 100%;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.lg-skel-wrap.is-a3 {
+  padding: 18px 32px 24px;
+}
+
+.lg-skel-wrap.is-padded {
+  padding: 12px 4px 16px;
+}
+
+/* 表格骨架：顶部轻工具栏 + 贴边行列表，与 A3/Logs/Callers 真实几何一致 */
+.lg-skel-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.lg-skel-table {
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.lg-skel-tr {
+  display: grid;
+  align-items: center;
+  gap: 16px;
+  min-height: 50px;
+  padding: 10px 4px;
+  border-bottom: 1px solid color-mix(in srgb, var(--border-subtle) 65%, transparent);
+}
+
+.lg-skel-tr.is-head {
+  min-height: 36px;
+  padding: 8px 4px;
+  border-bottom-color: var(--border-subtle);
+}
+
+.lg-skel-cell-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  min-width: 0;
+}
+
+/* 概览骨架：日历消费三列 + 6 KPI + 图表与待办双列 */
+.lg-skel-cal {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 20px;
+  padding: 16px 0;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.lg-skel-kpis {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 18px;
+  padding: 6px 0 4px;
+}
+
+.lg-skel-kpi {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-left: 16px;
+  border-left: 1px solid color-mix(in srgb, var(--border-subtle) 65%, transparent);
+}
+
+.lg-skel-kpi:first-child {
+  padding-left: 0;
+  border-left: 0;
+}
+
+.lg-skel-ov-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr);
+  gap: 28px 36px;
+  margin-top: 8px;
+}
+
+.lg-skel-bars {
+  display: flex;
+  align-items: flex-end;
+  gap: 6px;
+  height: 184px;
+  padding-top: 12px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.lg-skel-bar {
+  flex: 1;
+  border-radius: 3px 3px 0 0;
+  background: color-mix(in srgb, var(--text-primary) 10%, transparent);
+  animation: lg-skeleton-pulse 1.9s ease-in-out infinite;
+}
+
+.lg-skel-todo-list {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.lg-skel-todo-row {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid color-mix(in srgb, var(--border-subtle) 65%, transparent);
+}
+
+/* 卡片/分组骨架 */
+.lg-skel-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 14px;
+}
+
+.lg-skel-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px;
+  border-radius: var(--radius);
+  border: 1px solid color-mix(in srgb, var(--border-subtle) 75%, transparent);
+  background: color-mix(in srgb, var(--bg-surface) 88%, transparent);
+}
+
+/* 局部后台刷新指示（保留现有数据，仅标题旁轻转圈） */
+.lg-inline-refresh {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--accent);
+  font-size: var(--fs-caption);
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.lg-inline-refresh svg {
+  animation: lg-skel-spin 0.9s linear infinite;
+}
+
+@keyframes lg-skel-spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+@media (max-width: 1100px) {
+  .lg-skel-kpis {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .lg-skel-kpi:nth-child(4) {
+    padding-left: 0;
+    border-left: 0;
+  }
+  .lg-skel-ov-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 860px) {
+  .lg-skel-wrap.is-a3 {
+    padding: 14px 16px 20px;
+  }
+  .lg-skel-cal {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 14px;
+  }
+  .lg-skel-kpis {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .lg-skel-kpi:nth-child(odd) {
+    padding-left: 0;
+    border-left: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lg-skel-line,
+  .lg-skel-block,
+  .lg-skel-bar,
+  .lg-inline-refresh svg {
+    animation: none;
+  }
+}

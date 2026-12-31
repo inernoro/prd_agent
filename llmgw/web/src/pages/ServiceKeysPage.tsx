@@ -38,7 +38,9 @@ import type {
   OrganizationData,
   ServiceKeyItem,
 } from '@/lib/types';
-import { DetailsBlock, HelpPopover, TutorialLink } from '@/components/PageShell';
+import { HelpPopover, TutorialLink } from '@/components/PageShell';
+import { readViewCache, writeViewCache } from '@/lib/viewCache';
+import { InlineRefreshBadge } from '@/components/a3/PageSkeleton';
 import {
   Dot,
   Drawer,
@@ -121,7 +123,11 @@ export function ServiceKeysPage() {
   const [validityNow, setValidityNow] = useState(Date.now);
   const keyValidity = useCallback((item: ServiceKeyItem) => serviceKeyValidity(item, validityNow), [validityNow]);
 
-  const [items, setItems] = useState<ServiceKeyItem[] | null>(null);
+  const keysCacheKey = `service-keys:${accessScope}`;
+  const [items, setItems] = useState<ServiceKeyItem[] | null>(
+    () => readViewCache<ServiceKeyItem[]>(keysCacheKey)?.value ?? null,
+  );
+  const keysSentinelRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const now = Date.now();
     const upcoming = (items ?? [])
@@ -331,6 +337,7 @@ export function ServiceKeysPage() {
       if (res.success) {
         keysRead = true;
         setItems(res.data);
+        writeViewCache(`service-keys:${scope}`, res.data);
         setValidityNow(Date.now());
         setLifecycleReceipt(null);
       } else {
@@ -1622,6 +1629,21 @@ export function ServiceKeysPage() {
     [legacyAllowedCallers],
   );
 
+  useEffect(() => {
+    const sentinel = keysSentinelRef.current;
+    if (!sentinel || shownKeys.length >= filteredKeys.length || typeof IntersectionObserver === 'undefined') return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setVisibleLimit((n) => n + 50);
+        }
+      },
+      { root: pageRootRef.current, rootMargin: '220px 0px' },
+    );
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  }, [shownKeys.length, filteredKeys.length]);
+
   return (
     <div className="a3-page" data-a3="keys-page" data-ready={items !== null ? 'true' : 'false'} ref={pageRootRef}>
       <PageHead
@@ -1638,11 +1660,19 @@ export function ServiceKeysPage() {
               <span>
                 <b>{externalIdentities.length}</b> 个外部身份
               </span>
+              {reading ? <InlineRefreshBadge label="正在后台刷新密钥清单" /> : null}
             </>
           ) : undefined
         }
         actions={
           <>
+            <HelpPopover label="密钥工作原理" align="end">
+              <p style={{ margin: '0 0 8px' }}>
+                MAP 等平台内部服务使用部署级内部身份，不属于当前租户的外部密钥，既不出现在本列表，也不能交给外部系统。
+                轮换期间新旧密钥并行有效，只有确认客户端全部切换后才允许撤销旧密钥，避免调用中断。
+              </p>
+              <TutorialLink chapter="team-02-env-keys-and-rotation">查看教程：分环境授权与密钥零中断轮换</TutorialLink>
+            </HelpPopover>
             <Link className="a3-btn is-ghost" to="/organization">
               <Users className="a3-ic-sm" />
               组织与团队
@@ -1892,7 +1922,7 @@ export function ServiceKeysPage() {
 
       {/* 主列表区 */}
       {!items ? (
-        reading ? <LoadState error={null} /> : null
+        reading ? <LoadState error={null} variant="table" columns={6} /> : null
       ) : items.length === 0 ? (
         <div className="a3-notice is-neutral" style={{ marginTop: 20 }}>
           <KeyRound className="a3-ic" />
@@ -1987,6 +2017,13 @@ export function ServiceKeysPage() {
             ) : null}
 
             <span className="a3-end">
+              <span className="a3-t3 a3-small a3-num" data-testid="keys-loaded-count">
+                {shownKeys.length < filteredKeys.length
+                  ? `已载 ${shownKeys.length} / ${filteredKeys.length}（共 ${items.length} 把）`
+                  : filteredKeys.length < items.length
+                    ? `筛选 ${filteredKeys.length} / 共 ${items.length} 把`
+                    : `共 ${items.length} 把`}
+              </span>
               <button
                 type="button"
                 className="a3-drop"
@@ -2319,34 +2356,22 @@ export function ServiceKeysPage() {
             )}
           </div>
 
-          <div className="a3-toolbar" style={{ paddingTop: 14 }}>
-            <span className="a3-t3 a3-small a3-num">
-              显示 {shownKeys.length} / {filteredKeys.length}（共 {items.length} 把）
-            </span>
-            {shownKeys.length < filteredKeys.length ? (
-              <span className="a3-end">
+          {shownKeys.length < filteredKeys.length ? (
+            <div className="lg-caller-scroll-footer" ref={keysSentinelRef}>
+              <span>
+                已加载 {shownKeys.length} / {filteredKeys.length} 把 · 下滑自动加载{' '}
                 <button
                   type="button"
-                  className="a3-btn is-sm"
+                  className="a3-inline-act"
                   onClick={() => setVisibleLimit((n) => n + 50)}
                 >
-                  加载更多
+                  立即加载
                 </button>
               </span>
-            ) : null}
-          </div>
+            </div>
+          ) : null}
         </>
       )}
-
-      <div style={{ margin: '20px 32px 24px' }}>
-        <DetailsBlock title="密钥怎么工作：谁在用这把密钥、轮换到哪一步才算完">
-          <p style={{ margin: '0 0 8px' }}>
-            MAP 等平台内部服务使用部署级内部身份，不属于当前租户的外部密钥，既不出现在本列表，也不能交给外部系统。
-            轮换期间新旧密钥并行有效，只有确认客户端全部切换后才允许撤销旧密钥，避免调用中断。
-          </p>
-          <TutorialLink chapter="team-02-env-keys-and-rotation">查看教程：分环境授权与密钥零中断轮换</TutorialLink>
-        </DetailsBlock>
-      </div>
 
       {/* 工具栏下拉菜单 */}
       {dropMenu ? (

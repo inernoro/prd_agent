@@ -7,7 +7,8 @@ import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { History, RefreshCw, ChartNoAxesCombined, Search, SlidersHorizontal, ScanSearch, X } from 'lucide-react';
 import { getLogs, getLogsMeta, getLogsSessions, getLogsSummary, getLogsTimeseries, getStoredTenant } from '@/lib/api';
 import type { LlmLogListItem, LogsSummaryData, SessionItem, TimeseriesPoint } from '@/lib/types';
-import { Button, Card, Chip, SectionLoader, Spinner, TabBar } from './ui';
+import { Button, Card, Chip, Spinner, TabBar } from './ui';
+import { TableSkeleton } from './a3/PageSkeleton';
 import { LogTaskRow } from './LogTaskRow';
 import { MiniBarChart } from './MiniBarChart';
 import { GenerationDetailsDrawer } from './GenerationDetailsDrawer';
@@ -366,15 +367,15 @@ function ColumnHelpButton({
  * 也就是说滚到一半时任何一次状态变化都会把用户弹回顶部（分页时代不明显，
  * 因为一页只有 30 行；改成瀑布加载后这会直接变成「越滚越回弹 + 反复触底加载」）。
  *
- * 瀑布加载的接线：底部放一个哨兵，用 IntersectionObserver 以滚动容器为 root 观察它，
- * 进入视野就 onLoadMore。哨兵之外**另有一个常驻的「加载更多」按钮**（见 LogTableFooter）,
+ * 瀑布加载的接线：滚流尾部放一个哨兵，用 IntersectionObserver 以滚动容器为 root 观察它，
+ * 进入视野就 onLoadMore。哨兵同时内嵌「加载更多」按钮，
  * 因为 observer 在键盘操作、reduce-motion、极短列表等场景下不一定会触发——
  * 自动加载是快捷方式，不是唯一入口。
  */
 export function LogTable<T>({
   tableKey, columns, items, rowKey, onRow, render, renderGroup, rowTone, empty,
   preferences, onPreferencesChange, settingsOpen, onSettingsOpenChange, settingsTab, onSettingsTabChange,
-  isNarrowViewport, viewportTier = 'wide', hasMore, loadingMore, onLoadMore, paused, autoLoad = true,
+  isNarrowViewport, viewportTier = 'wide', hasMore, loadingMore, onLoadMore, onRetry, moreError, total, paused, autoLoad = true,
 }: {
   tableKey: LogsSubTab;
   columns: ColumnDef[];
@@ -396,6 +397,9 @@ export function LogTable<T>({
   hasMore: boolean;
   loadingMore: boolean;
   onLoadMore: () => void;
+  onRetry?: () => void;
+  moreError?: string | null;
+  total?: number;
   /** 上一次续取失败：暂停哨兵自动加载，改由用户点「重试」。 */
   paused: boolean;
   /**
@@ -583,8 +587,7 @@ export function LogTable<T>({
                   <span aria-hidden="true" />
                 </div>
               ))}
-          {/* 触底提示条。禁止只放一个静止的「加载中…」——这里给的是三行骨架，
-              让「还在往下取」这件事在屏幕上持续有形（CLAUDE.md 规则 6）。 */}
+          {/* 触底骨架与滚流内嵌加载哨兵：取消常驻底栏，让表格铺满视口底部，同时保留键盘与失败重试入口。 */}
           {loadingMore ? (
             <div className="lg-log-loading-more" role="status" aria-live="polite">
               <span className="lg-log-skeleton-row" />
@@ -592,47 +595,25 @@ export function LogTable<T>({
               <span className="lg-log-skeleton-row" />
               <span className="lg-log-loading-more-text">正在加载更多…</span>
             </div>
+          ) : moreError ? (
+            <div className="lg-log-inline-more is-error" role="alert">
+              <span>已加载 {items.length} 条，继续加载失败：{moreError}</span>
+              <Button variant="ghost" size="sm" disabled={loadingMore} onClick={onRetry ?? onLoadMore}>
+                重试
+              </Button>
+            </div>
+          ) : hasMore ? (
+            <div ref={!paused && autoLoad ? sentinelRef : undefined} className="lg-log-inline-more">
+              <Button variant="ghost" size="sm" disabled={loadingMore} onClick={onLoadMore}>
+                加载更多
+              </Button>
+            </div>
+          ) : items.length > 0 && (total ?? items.length) > 0 ? (
+            <div className="lg-log-inline-more">
+              <span>已全部加载（共 {(total ?? items.length).toLocaleString()} 条）</span>
+            </div>
           ) : null}
-          {hasMore && !paused && autoLoad ? <div ref={sentinelRef} style={{ height: 1 }} aria-hidden="true" /> : null}
         </div>
-      </div>
-    </div>
-  );
-}
-
-/**
- * 表尾：加载进度 + 手动「加载更多」。
- * 常驻在滚动区之外，所以它同时承担两件事——告诉用户「已加载多少 / 还有没有」，
- * 以及给键盘用户和 observer 没触发时留一条确定能用的路。
- */
-function LogTableFooter({ loaded, total, hasMore, busy, error, onLoadMore, onRetry }: {
-  loaded: number; total: number; hasMore: boolean; busy: boolean;
-  error: string | null; onLoadMore: () => void; onRetry: () => void;
-}) {
-  return (
-    <div className="lg-log-table-footer">
-      {error ? (
-        // 续取失败必须说清「失败了 + 下一步」。不能只是停住不动——
-        // 用户看到的会是「滚到底就再也没有了」，把一次可重试的失败误读成数据到头了。
-        <span className="lg-log-footer-error" role="alert">已加载 {loaded} 条，继续加载失败：{error}</span>
-      ) : (
-        <span>
-          {total > 0 ? `已加载 ${loaded} / 共 ${total} 条` : `共 ${loaded} 条`}
-          {!hasMore && loaded > 0 ? ' · 已全部加载' : ''}
-        </span>
-      )}
-      <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-        {error ? (
-          <Button variant="ghost" size="sm" disabled={busy} onClick={onRetry}>
-            {busy ? <Spinner size={14} /> : null}
-            {busy ? '重试中' : '重试'}
-          </Button>
-        ) : hasMore ? (
-          <Button variant="ghost" size="sm" disabled={busy} onClick={onLoadMore}>
-            {busy ? <Spinner size={14} /> : null}
-            {busy ? '加载中' : '加载更多'}
-          </Button>
-        ) : null}
       </div>
     </div>
   );
@@ -829,9 +810,6 @@ export function LogsView() {
   const [showExampleGuide, setShowExampleGuide] = useState(false);
   const [viewportTier, setViewportTier] = useState<LogViewportTier>(readLogViewportTier);
   const isNarrowViewport = viewportTier === 'narrow';
-  const [isDesktopSplit, setIsDesktopSplit] = useState(() => (
-    typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(min-width: 960px)').matches
-  ));
 
   useEffect(() => {
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
@@ -840,16 +818,11 @@ export function LogsView() {
       window.matchMedia('(max-width: 980px)'),
       window.matchMedia('(max-width: 1240px)'),
     ];
-    const splitMedia = window.matchMedia('(min-width: 960px)');
     const update = () => setViewportTier(readLogViewportTier());
-    const updateSplit = () => setIsDesktopSplit(splitMedia.matches);
     update();
-    updateSplit();
     for (const mq of queries) mq.addEventListener?.('change', update);
-    splitMedia.addEventListener?.('change', updateSplit);
     return () => {
       for (const mq of queries) mq.removeEventListener?.('change', update);
-      splitMedia.removeEventListener?.('change', updateSplit);
     };
   }, []);
 
@@ -1823,7 +1796,7 @@ export function LogsView() {
   const detailDrawer = selectedLogId ? (
     <GenerationDetailsDrawer
       logId={selectedLogId}
-      presentation={isDesktopSplit ? 'split' : 'drawer'}
+      presentation="drawer"
       navigationContext={{ ...listContext, selectedLogId }}
       onClose={closeLogDetail}
       onPrevious={(() => {
@@ -1837,12 +1810,22 @@ export function LogsView() {
     />
   ) : null;
 
-  const mainLogsView = (
+  const activeLoadedCount = subtab === 'sessions' ? sessions.length : rows.length;
+  const activeTotalCount = subtab === 'sessions' ? sessTotal : total;
+  const hasVisibleRows = activeLoadedCount > 0;
+
+  return (
     <div className="lg-logs-view" data-a3="logs-page" data-ready="true" style={{ height: '100%', minHeight: 0, display: 'flex', flexDirection: 'column', gap: 12 }}>
       <header className="lg-logs-heading">
         <div className="lg-logs-title-line">
           <h1>请求记录</h1>
-          <span className="tabular">{(subtab === 'sessions' ? sessTotal : total).toLocaleString()} 条</span>
+          <span className="tabular" data-testid="logs-loaded-count">
+            {activeTotalCount > 0
+              ? (activeLoadedCount < activeTotalCount
+                ? `已载 ${activeLoadedCount} / 共 ${activeTotalCount.toLocaleString()} 条`
+                : `共 ${activeTotalCount.toLocaleString()} 条`)
+              : `${activeLoadedCount} 条`}
+          </span>
           <Link className="lg-secondary-link" to={buildLogTraceHref('', listContext)} title="按业务操作或请求编号排查">
             <ScanSearch size={15} /> 请求排查
           </Link>
@@ -2016,7 +1999,7 @@ export function LogsView() {
         </div>
       ) : null}
 
-      <Card className="lg-log-table-card" style={{ flex: '0 1 auto', minHeight: 0, display: 'flex', flexDirection: 'column', padding: 0, overflow: 'hidden' }}>
+      <Card className="lg-log-table-card" style={{ flex: hasVisibleRows ? '1 1 auto' : '0 1 auto', minHeight: 0, display: 'flex', flexDirection: 'column', padding: 0, overflow: 'hidden' }}>
         {subtab === 'generations' && (
           <>
             <div className="lg-log-summary-strip">
@@ -2061,7 +2044,7 @@ export function LogsView() {
               </div>
             )}
             {loading && rows.length === 0 ? (
-              <SectionLoader text="正在加载…" />
+              <TableSkeleton rows={10} columns={6} label="正在加载请求记录" />
             ) : (
               <LogTable
                 tableKey="generations"
@@ -2076,6 +2059,9 @@ export function LogsView() {
                 hasMore={hasMoreRows}
                 loadingMore={loadingMore}
                 onLoadMore={loadMoreRows}
+                onRetry={retryMoreRows}
+                moreError={moreError}
+                total={total}
                 paused={moreError != null}
                 renderGroup={(item, height, columns, gridCols) => item.taskSummary && (
                   <LogTaskRow key={item.id} anchor={item} summary={item.taskSummary}
@@ -2097,13 +2083,12 @@ export function LogsView() {
                 empty={emptyCell('该时间范围内还没有请求记录', true)}
               />
             )}
-            <LogTableFooter loaded={rows.length} total={total} hasMore={hasMoreRows} busy={loadingMore} error={moreError} onLoadMore={loadMoreRows} onRetry={retryMoreRows} />
           </>
         )}
         {subtab === 'upstream' && (
           <>
             {loading && rows.length === 0 ? (
-              <SectionLoader text="正在加载…" />
+              <TableSkeleton rows={10} columns={6} label="正在加载上游调用记录" />
             ) : (
               <LogTable
                 tableKey="upstream"
@@ -2118,6 +2103,9 @@ export function LogsView() {
                 hasMore={hasMoreRows}
                 loadingMore={loadingMore}
                 onLoadMore={loadMoreRows}
+                onRetry={retryMoreRows}
+                moreError={moreError}
+                total={total}
                 paused={moreError != null}
                 columns={UPSTREAM_COLUMNS}
                 items={rows}
@@ -2127,7 +2115,6 @@ export function LogsView() {
                 empty={emptyCell('该时间范围内还没有上游调用记录', true)}
               />
             )}
-            <LogTableFooter loaded={rows.length} total={total} hasMore={hasMoreRows} busy={loadingMore} error={moreError} onLoadMore={loadMoreRows} onRetry={retryMoreRows} />
           </>
         )}
         {subtab === 'sessions' && (
@@ -2139,7 +2126,7 @@ export function LogsView() {
               </div>
             ) : null}
             {sessLoading && sessions.length === 0 ? (
-              <SectionLoader text="正在聚合会话…" />
+              <TableSkeleton rows={8} columns={5} label="正在聚合会话" />
             ) : (
               <LogTable
                 tableKey="sessions"
@@ -2154,6 +2141,9 @@ export function LogsView() {
                 hasMore={hasMoreSessions}
                 loadingMore={sessLoadingMore}
                 onLoadMore={loadMoreSessions}
+                onRetry={retryMoreSessions}
+                moreError={sessMoreError}
+                total={sessTotal}
                 paused={sessMoreError != null}
                 autoLoad={false}
                 columns={SESSIONS_COLUMNS}
@@ -2163,25 +2153,13 @@ export function LogsView() {
                 empty={emptyCell('该时间范围内暂无带会话 ID 的请求')}
               />
             )}
-            <LogTableFooter loaded={sessions.length} total={sessTotal} hasMore={hasMoreSessions} busy={sessLoadingMore} error={sessMoreError} onLoadMore={loadMoreSessions} onRetry={retryMoreSessions} />
           </>
         )}
       </Card>
 
       {showExampleGuide ? <div className="lg-example-guide" role="dialog" aria-modal="true" aria-label="请求记录示例说明"><button className="lg-example-backdrop" type="button" aria-label="关闭示例说明" onClick={() => setShowExampleGuide(false)} /><Card><div className="lg-section-heading"><div><div className="lg-card-kicker">示例说明</div><h2>一条请求记录能回答什么</h2></div><button className="lg-secondary-action" type="button" onClick={() => setShowExampleGuide(false)}>关闭</button></div><div className="lg-example-fields"><div><strong>请求 ID</strong><span>用于从客户端错误定位到这一条调用。</span></div><div><strong>应用与模型</strong><span>说明谁发起请求，以及平台最终选择了哪个模型。</span></div><div><strong>状态与耗时</strong><span>判断调用是否成功、失败发生在哪里、响应用了多久。</span></div><div><strong>Token 与金额口径</strong><span>明确区分实际、估算、未计价和无用量，未知不显示为 0。</span></div></div><p>这只是字段说明，不会在当前租户中写入或伪造示例数据。</p></Card></div> : null}
 
-      {!isDesktopSplit ? detailDrawer : null}
+      {detailDrawer}
     </div>
   );
-
-  if (isDesktopSplit && detailDrawer) {
-    return (
-      <div className="pg-logs-shell">
-        {mainLogsView}
-        {detailDrawer}
-      </div>
-    );
-  }
-
-  return mainLogsView;
 }

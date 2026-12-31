@@ -9,6 +9,33 @@
   grid-template-columns: minmax(204px, 2.5fr) minmax(180px, 2.2fr) minmax(128px, 1.25fr) minmax(76px, 0.8fr) 244px;
 }
 
+.lg-logical-model-row {
+  cursor: pointer;
+  transition: background 0.12s ease;
+}
+
+.lg-logical-model-row:hover {
+  background: var(--bg-hover);
+}
+
+.lg-logical-model-row:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+@container (width > 640px) {
+  .lg-logical-model-row .lg-logical-model-actions {
+    opacity: 0;
+    transition: opacity 0.12s ease;
+  }
+
+  .lg-logical-model-row:hover .lg-logical-model-actions,
+  .lg-logical-model-row:focus-within .lg-logical-model-actions,
+  .lg-logical-model-row.is-open .lg-logical-model-actions {
+    opacity: 1;
+  }
+}
+
 /* 桌面端及常见笔记本/分屏宽（width > 640px 容器）严格锁定单行等高（68px），消除过早塌陷成堆叠卡片与行高起伏。 */
 @container (width > 640px) {
   .lg-collection-list .lg-logical-model-grid:not(.lg-logical-model-heading) {

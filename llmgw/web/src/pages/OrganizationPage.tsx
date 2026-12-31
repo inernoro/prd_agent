@@ -32,9 +32,11 @@ import type { ApiResponse, CreateMemberRequest, OrganizationData, UpdateMemberRe
 import { useDialogs } from '@/components/ConfirmDialog';
 import { useAuth } from '@/lib/auth';
 import { invalidateOnboardingCache } from '@/lib/onboarding';
-import { Button, Chip, InlineAlert, SectionLoader } from '@/components/ui';
+import { readViewCache, writeViewCache } from '@/lib/viewCache';
+import { Button, Chip, InlineAlert } from '@/components/ui';
 import { DetailsBlock, FormGrid, HelpPopover, PageBody, PageHeader, PageShell, Prose, TutorialLink } from '@/components/PageShell';
 import { Dot, Seg } from '@/components/a3/kit';
+import { InlineRefreshBadge, TableSkeleton } from '@/components/a3/PageSkeleton';
 import {
   classifyMemberKind,
   describeMemberAuthSource,
@@ -94,7 +96,10 @@ type DrawerState = { mode: 'create' } | { mode: 'edit'; member: MemberItem } | n
 
 export function OrganizationPage() {
   const { tenant: sessionTenant, user, logout } = useAuth();
-  const [data, setData] = useState<OrganizationData | null>(null);
+  const orgCacheKey = `organization:${sessionTenant?.id ?? 'default'}`;
+  const [data, setData] = useState<OrganizationData | null>(
+    () => readViewCache<OrganizationData>(orgCacheKey)?.value ?? null,
+  );
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [memberSearch, setMemberSearch] = useState('');
@@ -138,6 +143,7 @@ export function OrganizationPage() {
     setReading(false);
     if (response.success) {
       setData(response.data);
+      writeViewCache(orgCacheKey, response.data);
       const pending = pendingWrite.current;
       if (pending && !pending.matches(response.data)) {
         setPageUnknown(true); setError(`${pending.label}仍待核实。${pending.explain?.(response.data) || '当前读取尚未匹配已提交的目标状态，不代表操作未生效，请稍后刷新或联系管理员核对审计，暂不重复提交。'}`);
@@ -147,7 +153,7 @@ export function OrganizationPage() {
       }
     }
     else setError(response.error.message);
-  }, []);
+  }, [orgCacheKey]);
 
   useEffect(() => { void load(); }, [load]);
 
@@ -284,13 +290,13 @@ export function OrganizationPage() {
       <PageBody>
         {error ? <InlineAlert tone="error">{error}</InlineAlert> : null}
         {pageUnknown ? <div role="status">以下为上次读取数据，操作结果仍待核对。</div> : null}
-        {reading && data ? <div role="status">正在读取最新组织状态…</div> : null}
+        {reading && data ? <InlineRefreshBadge label="正在读取最新组织状态" /> : null}
         {notice ? <InlineAlert tone="ok">{notice}</InlineAlert> : null}
 
         {!data ? (
           error
             ? <div role="status">组织信息未读取，请刷新重试。</div>
-            : <SectionLoader text="正在加载组织" />
+            : <TableSkeleton rows={6} columns={5} label="正在加载组织成员" />
         ) : (
           <>
             <section className="lg-org-flat-section" aria-label="成员与登录授权列表">
@@ -350,8 +356,25 @@ export function OrganizationPage() {
                       const teamNames = member.teamIds
                         .map((teamId) => data.teams.find((team) => team.id === teamId)?.name || '未知团队')
                         .join('、');
+                      const openMemberEdit = () => {
+                        if (editable && !busy && !pageUnknown && !reading) {
+                          setDrawer({ mode: 'edit', member });
+                        }
+                      };
                       return (
-                        <tr key={`${member.id}:${member.version}`} data-testid={`member-row-${member.id}`}>
+                        <tr
+                          key={`${member.id}:${member.version}`}
+                          data-testid={`member-row-${member.id}`}
+                          className={editable ? `a3-row${drawer?.mode === 'edit' && drawer.member.id === member.id ? ' is-open' : ''}` : undefined}
+                          tabIndex={editable ? 0 : undefined}
+                          onClick={editable ? openMemberEdit : undefined}
+                          onKeyDown={editable ? (event) => {
+                            if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) {
+                              event.preventDefault();
+                              openMemberEdit();
+                            }
+                          } : undefined}
+                        >
                           <td style={TABLE_CELL}>
                             <div className="lg-member-id-cell">
                               <span className={`lg-member-avatar${kind === 'human' ? ' is-human' : ''}`} aria-hidden="true">
@@ -385,7 +408,7 @@ export function OrganizationPage() {
                               </span>
                             </span>
                           </td>
-                          <td style={{ ...TABLE_CELL, textAlign: 'right', whiteSpace: 'nowrap' }}>
+                          <td style={{ ...TABLE_CELL, textAlign: 'right', whiteSpace: 'nowrap' }} onClick={(event) => event.stopPropagation()}>
                             {editable ? (
                               <>
                                 <Button size="sm" variant="ghost" disabled={busy || pageUnknown || reading} onClick={() => setDrawer({ mode: 'edit', member })}>编辑</Button>

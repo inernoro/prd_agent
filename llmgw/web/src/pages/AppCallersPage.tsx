@@ -26,13 +26,15 @@ import {
   updateLogicalModel,
 } from '@/lib/api';
 import type { GatewayAppCaller, GatewayAppCallersData, LogicalModelItem, ModelPool } from '@/lib/types';
-import { Button, InlineAlert, SectionLoader, ReadOnlyNotice } from '@/components/ui';
+import { Button, InlineAlert, ReadOnlyNotice } from '@/components/ui';
 import { useDialogs } from '@/components/ConfirmDialog';
 import { useAuth } from '@/lib/auth';
 import { callerManagementState } from '@/lib/appCallerIdentity';
 import { appCallerDefaultModel } from '@/lib/appCallerDefaultModel';
 import { canUseCapability } from '@/lib/access';
 import { fmtWhen } from '@/components/a3/kit';
+import { InlineRefreshBadge, TableSkeleton } from '@/components/a3/PageSkeleton';
+import { readViewCache, writeViewCache } from '@/lib/viewCache';
 import { AppCallerConfigDrawer, type AppCallerConfigDraft } from '@/components/AppCallerDetailsDrawer';
 import { formatStrategyLabel } from '@/components/a3/FlatPoolWorkbench';
 
@@ -311,6 +313,11 @@ export function AppCallersPage() {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [drawerTab, setDrawerTab] = useState<'gov' | 'recent'>('gov');
 
+  const callersCacheKey = useMemo(
+    () => JSON.stringify(['app-callers', tenant?.id ?? 'default', search, status, sourceSystem, ingressProtocol, requestType, drift, modelPoolId, sortBy, sortDir]),
+    [tenant?.id, search, status, sourceSystem, ingressProtocol, requestType, drift, modelPoolId, sortBy, sortDir],
+  );
+
   const toggleSort = (key: CallerSortKey) => {
     if (sortBy === key) {
       setSortDir((prev) => (prev === 'asc' ? 'desc' : 'asc'));
@@ -342,6 +349,7 @@ export function AppCallersPage() {
       if (request !== listRequest.current) return;
       if (res.success) {
         setData(res.data);
+        writeViewCache(callersCacheKey, res.data);
         setLoadedPage(1);
       } else {
         setError(res.error?.message || '加载失败');
@@ -351,11 +359,13 @@ export function AppCallersPage() {
     } finally {
       if (request === listRequest.current) setLoadingList(false);
     }
-  }, [search, status, sourceSystem, ingressProtocol, requestType, drift, modelPoolId, sortBy, sortDir]);
+  }, [callersCacheKey, search, status, sourceSystem, ingressProtocol, requestType, drift, modelPoolId, sortBy, sortDir]);
 
   useEffect(() => {
     let alive = true;
     const request = ++listRequest.current;
+    const cached = readViewCache<GatewayAppCallersData>(callersCacheKey);
+    if (cached) setData(cached.value);
     setLoadingList(true);
     setLoadingMore(false);
     setError(null);
@@ -376,6 +386,7 @@ export function AppCallersPage() {
       if (!alive || request !== listRequest.current) return;
       if (res.success) {
         setData(res.data);
+        writeViewCache(callersCacheKey, res.data);
         setLoadedPage(1);
       } else {
         setError(res.error?.message || '加载失败');
@@ -383,7 +394,7 @@ export function AppCallersPage() {
     }).catch(() => { if (alive && request === listRequest.current) setError('调用方读取未完成，请重新读取。'); })
       .finally(() => { if (alive && request === listRequest.current) setLoadingList(false); });
     return () => { alive = false; listRequest.current++; };
-  }, [search, status, sourceSystem, ingressProtocol, requestType, drift, modelPoolId, sortBy, sortDir]);
+  }, [callersCacheKey, search, status, sourceSystem, ingressProtocol, requestType, drift, modelPoolId, sortBy, sortDir]);
 
   const hasMore = Boolean(data && data.items.length < data.total);
 
@@ -526,7 +537,23 @@ export function AppCallersPage() {
     fontSize: 'var(--fs-secondary)',
   };
 
-  if (!data) return error ? <InlineAlert tone="error">{error}<Button size="sm" variant="ghost" onClick={() => void loadFirstPage()}>重新读取</Button></InlineAlert> : <SectionLoader text="正在加载调用方列表…" />;
+  if (!data) {
+    return (
+      <div className="lg-app-caller-page" data-a3="app-callers-page">
+        <header className="lg-app-caller-header">
+          <div>
+            <h1>调用方</h1>
+            <p>点击任意一行打开右侧抽屉，配置默认模型、预算限额、提示词策略与最近调用；鼠标悬停名称查看 appCallerCode。</p>
+          </div>
+        </header>
+        {error ? (
+          <InlineAlert tone="error">{error}<Button size="sm" variant="ghost" onClick={() => void loadFirstPage()}>重新读取</Button></InlineAlert>
+        ) : (
+          <TableSkeleton rows={9} columns={5} withToolbar label="正在加载调用方列表" />
+        )}
+      </div>
+    );
+  }
 
   const focusFound = data.items.some(item => (item.appCallerCode === focusedAppCallerCode || item.appCallerCode === focusedLegacyCode) && (!focusedRequestType || item.requestType === focusedRequestType));
   function findFocusedCaller() {
@@ -679,7 +706,10 @@ export function AppCallersPage() {
           <h1>调用方</h1>
           <p>点击任意一行打开右侧抽屉，配置默认模型、预算限额、提示词策略与最近调用；鼠标悬停名称查看 appCallerCode。</p>
         </div>
-        <span className="a3-num">共 {data.total} 个</span>
+        <span className="lg-app-caller-header-meta a3-num">
+          {loadingList ? <InlineRefreshBadge label="正在同步调用方列表" /> : null}
+          <span>共 {data.total} 个</span>
+        </span>
       </header>
       {error ? <InlineAlert tone="error">筛选结果未更新：{error}<Button size="sm" variant="ghost" onClick={() => void loadFirstPage()}>重新读取</Button></InlineAlert> : null}
       {focusedAppCallerCode && !loadingList && !focusFound ? <InlineAlert tone="info">当前未找到 {focusedAppCallerCode} · {focusedRequestType || '原用途'}，原筛选已保留。<Button size="sm" variant="ghost" onClick={findFocusedCaller}>按此身份查找（切换筛选）</Button></InlineAlert> : null}
@@ -726,37 +756,35 @@ export function AppCallersPage() {
       <div className="lg-app-caller-table-wrap" ref={tableWrapRef} aria-busy={loadingList}>
         <table className="lg-data-table lg-caller-slim-table" style={{ tableLayout: 'fixed' }}>
           <colgroup>
-            <col style={{ width: '27%' }} />
-            <col className="lg-caller-col-cap" style={{ width: '14%' }} />
-            <col style={{ width: '24%' }} />
+            <col style={{ width: '36%' }} />
+            <col style={{ width: '25%' }} />
             <col className="lg-caller-col-gov" style={{ width: '10%' }} />
-            <col className="lg-caller-col-recent" style={{ width: '18%' }} />
-            <col style={{ width: '7%' }} />
+            <col className="lg-caller-col-calls" style={{ width: '10%' }} />
+            <col className="lg-caller-col-recent" style={{ width: '13%' }} />
+            <col className="lg-caller-col-act" style={{ width: '6%' }} />
           </colgroup>
           <thead>
             <tr>
-              <th aria-sort={sortBy === 'name' ? (sortDir === 'asc' ? 'ascending' : 'descending') : 'none'}>
-                <button
-                  type="button"
-                  className={`lg-caller-sort-btn${sortBy === 'name' ? ' is-active' : ''}`}
-                  data-a3="caller-sort-name"
-                  onClick={() => toggleSort('name')}
-                >
-                  调用方 <SortIcon active={sortBy === 'name'} dir={sortDir} />
-                </button>
-              </th>
-              <th
-                className="lg-caller-col-cap"
-                aria-sort={sortBy === 'requestType' ? (sortDir === 'asc' ? 'ascending' : 'descending') : 'none'}
-              >
-                <button
-                  type="button"
-                  className={`lg-caller-sort-btn${sortBy === 'requestType' ? ' is-active' : ''}`}
-                  data-a3="caller-sort-capability"
-                  onClick={() => toggleSort('requestType')}
-                >
-                  能力与协议 <SortIcon active={sortBy === 'requestType'} dir={sortDir} />
-                </button>
+              <th aria-sort={sortBy === 'name' || sortBy === 'requestType' ? (sortDir === 'asc' ? 'ascending' : 'descending') : 'none'}>
+                <span className="lg-caller-sort-pair">
+                  <button
+                    type="button"
+                    className={`lg-caller-sort-btn${sortBy === 'name' ? ' is-active' : ''}`}
+                    data-a3="caller-sort-name"
+                    onClick={() => toggleSort('name')}
+                  >
+                    调用方 <SortIcon active={sortBy === 'name'} dir={sortDir} />
+                  </button>
+                  <span className="a3-t3" aria-hidden="true">·</span>
+                  <button
+                    type="button"
+                    className={`lg-caller-sort-btn lg-caller-sort-sub${sortBy === 'requestType' ? ' is-active' : ''}`}
+                    data-a3="caller-sort-capability"
+                    onClick={() => toggleSort('requestType')}
+                  >
+                    能力 <SortIcon active={sortBy === 'requestType'} dir={sortDir} />
+                  </button>
+                </span>
               </th>
               <th aria-sort={sortBy === 'defaultModel' ? (sortDir === 'asc' ? 'ascending' : 'descending') : 'none'}>
                 <button
@@ -770,30 +798,32 @@ export function AppCallersPage() {
               </th>
               <th className="lg-caller-col-gov">治理状态</th>
               <th
-                className="lg-caller-col-recent"
-                aria-sort={sortBy === 'totalSeen' || sortBy === 'lastSeenAt' ? (sortDir === 'asc' ? 'ascending' : 'descending') : 'none'}
+                className="lg-caller-col-calls"
+                aria-sort={sortBy === 'totalSeen' ? (sortDir === 'asc' ? 'ascending' : 'descending') : 'none'}
               >
-                <span className="lg-caller-sort-pair">
-                  <button
-                    type="button"
-                    className={`lg-caller-sort-btn${sortBy === 'totalSeen' ? ' is-active' : ''}`}
-                    data-a3="caller-sort-calls"
-                    onClick={() => toggleSort('totalSeen')}
-                  >
-                    次数 <SortIcon active={sortBy === 'totalSeen'} dir={sortDir} />
-                  </button>
-                  <span className="a3-t3" aria-hidden="true">/</span>
-                  <button
-                    type="button"
-                    className={`lg-caller-sort-btn${sortBy === 'lastSeenAt' ? ' is-active' : ''}`}
-                    data-a3="caller-sort-recent"
-                    onClick={() => toggleSort('lastSeenAt')}
-                  >
-                    最近活跃 <SortIcon active={sortBy === 'lastSeenAt'} dir={sortDir} />
-                  </button>
-                </span>
+                <button
+                  type="button"
+                  className={`lg-caller-sort-btn${sortBy === 'totalSeen' ? ' is-active' : ''}`}
+                  data-a3="caller-sort-calls"
+                  onClick={() => toggleSort('totalSeen')}
+                >
+                  调用次数 <SortIcon active={sortBy === 'totalSeen'} dir={sortDir} />
+                </button>
               </th>
-              <th className="lg-caller-col-act">操作</th>
+              <th
+                className="lg-caller-col-recent"
+                aria-sort={sortBy === 'lastSeenAt' ? (sortDir === 'asc' ? 'ascending' : 'descending') : 'none'}
+              >
+                <button
+                  type="button"
+                  className={`lg-caller-sort-btn${sortBy === 'lastSeenAt' ? ' is-active' : ''}`}
+                  data-a3="caller-sort-recent"
+                  onClick={() => toggleSort('lastSeenAt')}
+                >
+                  最近活跃 <SortIcon active={sortBy === 'lastSeenAt'} dir={sortDir} />
+                </button>
+              </th>
+              <th className="lg-caller-col-act" />
             </tr>
           </thead>
           <tbody>
@@ -834,19 +864,18 @@ export function AppCallersPage() {
                   <td title={hoverCodeTip}>
                     <div className="lg-caller-id-cell">
                       <div className="lg-caller-id-line1">
+                        <span className="lg-caller-cap-ic" title={cap.label}>{cap.icon}</span>
                         <span className="lg-caller-name" title={hoverCodeTip}>{identity.primary}</span>
+                        <span className="lg-caller-cap-badge">{cap.label}</span>
+                        {observedIngressProtocols[0] ? (
+                          <span className="lg-caller-proto-tag" title={observedIngressProtocols.join('、')}>
+                            {shortProtocol(observedIngressProtocols[0])}
+                          </span>
+                        ) : null}
                         <span className={`a3-tag${isInactive ? ' is-muted' : ''}`} title={stateTitle}>
                           {sourceBadgeLabel(item.sourceSystem)}
                         </span>
                       </div>
-                    </div>
-                  </td>
-                  <td className="lg-caller-col-cap" title={observedIngressProtocols.join('、') || '未观察到协议'}>
-                    <div className="lg-caller-cap-cell">
-                      <span className="lg-caller-cap-chip">{cap.icon}{cap.label}</span>
-                      {observedIngressProtocols[0] ? (
-                        <span className="lg-caller-proto-tag">{shortProtocol(observedIngressProtocols[0])}</span>
-                      ) : null}
                     </div>
                   </td>
                   <td>
@@ -862,24 +891,39 @@ export function AppCallersPage() {
                   <td className="lg-caller-col-gov">
                     <GovernanceIcons item={item} />
                   </td>
-                  <td className="lg-caller-col-recent">
+                  <td className="lg-caller-col-calls">
                     <button
                       type="button"
-                      className="lg-caller-recent-btn"
+                      className="lg-caller-num-btn"
                       title="点击查看最近 requestId / sessionId / runId"
                       onClick={(e) => {
                         e.stopPropagation();
                         openCaller(item, 'recent');
                       }}
                     >
-                      <span className="a3-num">{item.totalSeen} 次</span>
-                      <span className="a3-t3 a3-num"> · {item.lastSeenAt ? fmtWhen(item.lastSeenAt) : '暂无'}</span>
+                      <span className="a3-num">{item.totalSeen.toLocaleString()}</span>
+                      <span className="a3-t3"> 次</span>
+                    </button>
+                  </td>
+                  <td className="lg-caller-col-recent">
+                    <button
+                      type="button"
+                      className="lg-caller-num-btn"
+                      title="点击查看最近 requestId / sessionId / runId"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        openCaller(item, 'recent');
+                      }}
+                    >
+                      <span className="a3-t2 a3-num">{item.lastSeenAt ? fmtWhen(item.lastSeenAt) : '暂无'}</span>
                     </button>
                   </td>
                   <td className="lg-caller-col-act" onClick={(e) => e.stopPropagation()}>
-                    <Button size="sm" variant="ghost" onClick={() => openCaller(item, 'gov')}>
-                      {canWrite ? '配置' : '查看'}
-                    </Button>
+                    <span className="lg-caller-row-hover-act">
+                      <Button size="sm" variant="ghost" onClick={() => openCaller(item, 'gov')}>
+                        {canWrite ? '配置' : '查看'}
+                      </Button>
+                    </span>
                   </td>
                 </tr>
               );

@@ -1,4 +1,4 @@
-.lg-collection-page { overflow: auto; }
+.lg-collection-page { overflow: auto; padding-bottom: 0 !important; }
 .lg-collection-workspace { display: flex; flex: 1; min-height: 360px; gap: 16px; overflow: hidden; }
 .lg-collection-list { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; border: 0; border-top: 1px solid var(--border-subtle); border-radius: 0; background: transparent; box-shadow: none; }
 .lg-collection-view { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; }
@@ -7,14 +7,16 @@
 .lg-collection-toolbar input { width: 100%; min-width: 0; height: 36px; border: 1px solid var(--border-subtle); border-radius: var(--radius-sm); padding: 0 10px; background: var(--bg-input); color: var(--text-primary); font-size: var(--fs-secondary); }
 .lg-collection-toolbar input { flex: 1 1 240px; }
 .lg-collection-toolbar select { flex: 0 0 auto; min-width: 112px; max-width: 200px; height: 36px; padding: 0 8px; border: 1px solid var(--border-subtle); border-radius: var(--radius-sm); background: var(--bg-input); color: var(--text-secondary); font-size: var(--fs-secondary); }
-.lg-collection-scroll { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; }
+.lg-collection-scroll { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; padding-bottom: 14px; }
 .lg-collection-scroll table { width: 100%; border-collapse: collapse; table-layout: fixed; }
 .lg-collection-scroll th { position: sticky; top: 0; z-index: 1; background: var(--bg-surface); }
 .lg-collection-scroll td { overflow-wrap: anywhere; }
 .lg-collection-pagination { display: flex; gap: 8px; flex-shrink: 0; align-items: center; padding: 10px 14px; border-top: 1px solid var(--border-subtle); color: var(--text-muted); font-size: var(--fs-secondary); }
 .lg-collection-spacer { flex: 1; }
 .lg-collection-empty { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 28px 14px; color: var(--text-muted); font-size: var(--fs-body); }
-.lg-collection-pane { display: flex; flex-direction: column; width: 440px; flex-shrink: 0; min-width: 0; min-height: 0; overflow: hidden; background: var(--bg-surface); border: 0; border-left: 1px solid var(--border-subtle); border-radius: 0; }
+/* 统一右侧滑出详情抽屉（对齐 .a3-drawer），绝不挤压底层列表列宽。 */
+.lg-collection-pane-scrim { position: fixed; inset: 0; z-index: 60; background: var(--drawer-backdrop); }
+.lg-collection-pane { position: fixed; top: 0; right: 0; bottom: 0; z-index: 61; display: flex; flex-direction: column; width: min(560px, 100vw); flex-shrink: 0; min-width: 0; min-height: 0; overflow: hidden; background: var(--bg-surface); border: 0; border-left: 1px solid var(--border-subtle); border-radius: 0; box-shadow: var(--shadow-drawer); }
 .lg-collection-pane-heading { display: flex; align-items: flex-start; gap: 10px; padding: 16px; border-bottom: 1px solid var(--border-subtle); flex-shrink: 0; }
 .lg-collection-pane-heading > div { flex: 1; min-width: 0; }
 .lg-collection-pane-heading h2 { margin: 0; font-size: var(--fs-heading); overflow-wrap: anywhere; }
@@ -81,8 +83,9 @@
 .lg-entity-detail-bounded .lg-entity-detail-collection > .lg-collection-view { border: 0; border-top: 1px solid var(--border-subtle); border-radius: 0; background: transparent; }
 .lg-entity-detail-bounded .lg-entity-detail-section details > summary { cursor: pointer; color: var(--text-secondary); font-size: var(--fs-heading); }
 .lg-entity-detail-bounded .lg-entity-detail-section details > div { max-height: 180px; overflow: auto; }
-@media(max-width:1450px) { .lg-collection-pane { width: 370px; } }
-@media(max-width:1000px) { .lg-collection-workspace:has(.lg-collection-pane) > .lg-collection-list { display: none; } .lg-collection-pane { flex: 1; width: 100%; } .lg-collection-workspace { min-height: 360px; } .lg-collection-provider-groups { grid-template-columns: minmax(0,1fr); } }
+@media(max-width:1450px) { .lg-collection-pane { width: min(520px, 100vw); } }
+@media(max-width:1000px) { .lg-collection-pane { width: min(520px, 100vw); } .lg-collection-workspace { min-height: 360px; } .lg-collection-provider-groups { grid-template-columns: minmax(0,1fr); } }
+@media(max-width:860px) { .lg-collection-pane { width: 100vw; } }
 @media(max-width:600px) { .lg-collection-pagination { flex-wrap: wrap; } .lg-collection-toolbar { flex-wrap: wrap; } .lg-collection-toolbar select { width: 100%; max-width: none; } }
 .lg-collection-hidden { display: none; }
 .lg-collection-trace { height: 400px; flex: none; border: 1px solid var(--border-subtle); border-radius: var(--radius); }
@@ -235,7 +238,7 @@
 
 .lg-collection-provider-edit { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .lg-collection-provider-edit input { min-width: 0; max-width: 320px; }
-@media (min-width: 861px) and (max-width: 1450px) { .lg-console-content:has(.lg-collection-page, .lg-entity-detail-bounded) { padding: 16px 20px; } }
+@media (min-width: 861px) and (max-width: 1450px) { .lg-console-content:has(.lg-collection-page, .lg-entity-detail-bounded) { padding: 16px 20px 0; } }
 
 .lg-collection-provider-row .lg-row-actions { flex-wrap: nowrap; gap: 4px; }
 .lg-collection-key-row td:nth-child(3) button { height: 24px !important; }

@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { ArrowRight, RefreshCw, ShieldAlert, ShieldCheck, SlidersHorizontal, X } from 'lucide-react';
-import { getOperationAudits } from '@/lib/api';
+import { getOperationAudits, getStoredTenant } from '@/lib/api';
 import {
   formatHashShort,
   getAuditActors,
@@ -17,8 +17,10 @@ import {
 } from '@/lib/platformOpsApi';
 import { buildLogRequestHref } from '@/lib/logNavigation';
 import type { OperationAuditItem, OperationAuditsData } from '@/lib/types';
-import { Button, SectionLoader } from '@/components/ui';
+import { Button } from '@/components/ui';
 import { Dot, Seg, Tag } from '@/components/a3/kit';
+import { CardsSkeleton, InlineRefreshBadge, TableSkeleton } from '@/components/a3/PageSkeleton';
+import { readViewCache, writeViewCache } from '@/lib/viewCache';
 import { MobileBottomSheet } from '@/components/a3/MobileBottomSheet';
 import {
   AuditDetailDrawer,
@@ -82,6 +84,10 @@ function timelineToOperationItem(entry: UserTimelineItem, actor: string): Operat
 }
 
 export function AuditsPage() {
+  const rawStoredTenant = typeof getStoredTenant === 'function' ? (getStoredTenant() as unknown) : null;
+  const tenantScope = rawStoredTenant && typeof (rawStoredTenant as { id?: unknown }).id === 'string'
+    ? (rawStoredTenant as { id: string }).id
+    : 'default';
   const [searchParams] = useSearchParams();
   const hasExplicitLedgerFilter = Boolean(
     searchParams.get('targetType')
@@ -92,21 +98,41 @@ export function AuditsPage() {
   const [viewMode, setViewMode] = useState<'timeline' | 'ledger'>(hasExplicitLedgerFilter ? 'ledger' : 'timeline');
 
   // 不可篡改哈希链完整性
-  const [integrity, setIntegrity] = useState<AuditChainIntegrityResponse | null>(null);
+  const [integrity, setIntegrity] = useState<AuditChainIntegrityResponse | null>(
+    () => readViewCache<AuditChainIntegrityResponse>(`audits-integrity:${tenantScope}`)?.value ?? null,
+  );
   const [integrityLoading, setIntegrityLoading] = useState(true);
   const [integrityError, setIntegrityError] = useState<string | null>(null);
 
   // 用户全链路轨迹状态
-  const [actors, setActors] = useState<AuditActorOption[]>([]);
+  const [actors, setActors] = useState<AuditActorOption[]>(
+    () => readViewCache<AuditActorOption[]>(`audits-actors:${tenantScope}`)?.value ?? [],
+  );
   const [timelineActor, setTimelineActor] = useState(() => searchParams.get('actor') || '');
   const [timelineHours, setTimelineHours] = useState(168);
   const [timelineCategory, setTimelineCategory] = useState('all');
-  const [timeline, setTimeline] = useState<UserTimelineResponse | null>(null);
+  const [timeline, setTimeline] = useState<UserTimelineResponse | null>(
+    () => readViewCache<UserTimelineResponse>(`audits-timeline:${tenantScope}:${searchParams.get('actor') || ''}:168:all`)?.value ?? null,
+  );
   const [timelineLoading, setTimelineLoading] = useState(false);
   const [timelineError, setTimelineError] = useState<string | null>(null);
 
-  // 全量操作账本状态（平滑下滑自动加载，无翻页栏）
-  const [data, setData] = useState<OperationAuditsData | null>(null);
+  // 全量操作账本状态（平滑下滑自动加载，无翻页栏；筛选切换保留现有数据 + 局部刷新，不白屏）
+  const [includeSystem, setIncludeSystem] = useState(() => searchParams.get('includeSystem') === 'true');
+  const [action, setAction] = useState(() => searchParams.get('action') || '');
+  const [targetType, setTargetType] = useState(() => searchParams.get('targetType') || '');
+  const [actor, setActor] = useState(() => searchParams.get('actor') || '');
+  const [success, setSuccess] = useState(() => searchParams.get('success') || '');
+  const [search, setSearch] = useState(() => searchParams.get('search') || '');
+  const [sinceHours, setSinceHours] = useState(() => searchParams.get('sinceHours') || '');
+  const ledgerCacheKey = useMemo(
+    () => JSON.stringify(['audits-ledger', tenantScope, includeSystem, action, targetType, actor, success, search, sinceHours]),
+    [tenantScope, includeSystem, action, targetType, actor, success, search, sinceHours],
+  );
+  const [data, setData] = useState<OperationAuditsData | null>(
+    () => readViewCache<OperationAuditsData>(ledgerCacheKey)?.value ?? null,
+  );
+  const [ledgerLoading, setLedgerLoading] = useState(false);
   const [chainMap, setChainMap] = useState<Record<string, AuditChainIndexItem>>({});
   const [error, setError] = useState<string | null>(null);
   const [loadedPage, setLoadedPage] = useState(1);
@@ -115,13 +141,6 @@ export function AuditsPage() {
   const ledgerSeqRef = useRef(0);
   const ledgerListRef = useRef<HTMLDivElement>(null);
   const ledgerSentinelRef = useRef<HTMLDivElement>(null);
-  const [includeSystem, setIncludeSystem] = useState(() => searchParams.get('includeSystem') === 'true');
-  const [action, setAction] = useState(() => searchParams.get('action') || '');
-  const [targetType, setTargetType] = useState(() => searchParams.get('targetType') || '');
-  const [actor, setActor] = useState(() => searchParams.get('actor') || '');
-  const [success, setSuccess] = useState(() => searchParams.get('success') || '');
-  const [search, setSearch] = useState(() => searchParams.get('search') || '');
-  const [sinceHours, setSinceHours] = useState(() => searchParams.get('sinceHours') || '');
   const [refresh, setRefresh] = useState(0);
   const [selectedItem, setSelectedItem] = useState<OperationAuditItem | null>(null);
   const [selectedChain, setSelectedChain] = useState<AuditChainIndexItem | null>(null);
@@ -138,7 +157,8 @@ export function AuditsPage() {
       return;
     }
     setIntegrity(res.data);
-  }, []);
+    writeViewCache(`audits-integrity:${tenantScope}`, res.data);
+  }, [tenantScope]);
 
   useEffect(() => {
     void loadIntegrity();
@@ -149,14 +169,18 @@ export function AuditsPage() {
     void getAuditActors().then((res) => {
       if (!alive || !res.success || !res.data) return;
       setActors(res.data);
+      writeViewCache(`audits-actors:${tenantScope}`, res.data);
       setTimelineActor((curr) => curr || res.data![0]?.actor || '');
     });
     return () => { alive = false; };
-  }, [refresh]);
+  }, [refresh, tenantScope]);
 
   useEffect(() => {
     if (viewMode !== 'timeline') return;
     let alive = true;
+    const tlKey = `audits-timeline:${tenantScope}:${timelineActor}:${timelineHours}:${timelineCategory}`;
+    const cached = readViewCache<UserTimelineResponse>(tlKey);
+    if (cached) setTimeline(cached.value);
     setTimelineLoading(true);
     setTimelineError(null);
     const toIso = new Date().toISOString();
@@ -171,6 +195,7 @@ export function AuditsPage() {
       setTimelineLoading(false);
       if (res.success && res.data) {
         setTimeline(res.data);
+        writeViewCache(tlKey, res.data);
         if (!timelineActor && res.data.actor) setTimelineActor(res.data.actor);
       } else {
         setTimelineError(res.error?.message || '加载用户轨迹失败');
@@ -182,7 +207,7 @@ export function AuditsPage() {
       }
     });
     return () => { alive = false; };
-  }, [viewMode, timelineActor, timelineHours, timelineCategory, refresh]);
+  }, [viewMode, tenantScope, timelineActor, timelineHours, timelineCategory, refresh]);
 
   const activeFilters = useMemo(() => {
     const list: Array<{ key: string; label: string; valueText: string; clear: () => void }> = [];
@@ -203,7 +228,9 @@ export function AuditsPage() {
     if (viewMode !== 'ledger') return;
     let alive = true;
     const seq = ++ledgerSeqRef.current;
-    setData(null);
+    const cached = readViewCache<OperationAuditsData>(ledgerCacheKey);
+    if (cached) setData(cached.value);
+    setLedgerLoading(true);
     setError(null);
     setLoadingMore(false);
     setLoadMoreError(null);
@@ -219,8 +246,10 @@ export function AuditsPage() {
       includeSystem,
     }).then((res) => {
       if (!alive || seq !== ledgerSeqRef.current) return;
+      setLedgerLoading(false);
       if (res.success) {
         setData(res.data);
+        writeViewCache(ledgerCacheKey, res.data);
         setLoadedPage(1);
         const ids = res.data.items.map((x) => x.id).filter(Boolean);
         if (ids.length > 0) {
@@ -236,9 +265,14 @@ export function AuditsPage() {
       } else {
         setError(res.error?.message || '加载失败');
       }
-    }).catch(() => { if (alive && seq === ledgerSeqRef.current) setError('连接失败，请重试。'); });
+    }).catch(() => {
+      if (alive && seq === ledgerSeqRef.current) {
+        setLedgerLoading(false);
+        setError('连接失败，请重试。');
+      }
+    });
     return () => { alive = false; ledgerSeqRef.current++; };
-  }, [viewMode, action, targetType, actor, success, search, sinceHours, includeSystem, refresh]);
+  }, [viewMode, ledgerCacheKey, action, targetType, actor, success, search, sinceHours, includeSystem, refresh]);
 
   const hasMoreLedger = Boolean(data && data.items.length < data.total);
 
@@ -473,6 +507,7 @@ export function AuditsPage() {
               </button>
             </div>
             <span className="lg-audits-count">
+              {ledgerLoading && data ? <InlineRefreshBadge label="正在更新审计记录" /> : null}
               {data ? `共 ${data.total} 条` : error ? '读取失败' : '加载中'}
             </span>
           </>
@@ -502,7 +537,7 @@ export function AuditsPage() {
               <Button size="sm" variant="ghost" onClick={() => setRefresh((v) => v + 1)}>重试</Button>
             </div>
           ) : timelineLoading && !timeline ? (
-            <SectionLoader text="正在聚合用户全链路轨迹…" />
+            <CardsSkeleton count={4} label="正在聚合用户全链路轨迹" />
           ) : timeline && timeline.items.length === 0 ? (
             <div className="lg-audits-empty">
               <span>选定时间范围内暂无行为记录</span>
@@ -649,7 +684,7 @@ export function AuditsPage() {
           {error ? (
             <div role="alert">{error} <Button variant="ghost" onClick={() => setRefresh((value) => value + 1)}>重新读取</Button></div>
           ) : !data ? (
-            <SectionLoader text="正在加载操作审计…" />
+            <TableSkeleton rows={8} columns={6} label="正在加载操作审计" />
           ) : data.items.length === 0 ? (
             <div className="lg-audits-empty">
               <span>

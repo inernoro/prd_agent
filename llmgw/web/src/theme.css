@@ -1409,13 +1409,9 @@ a:focus-visible {
   min-height: 0;
   display: flex;
   flex-direction: column;
-  /* 四边内边距一致。**不要**为任何固定浮层在这里预留净空：
-     曾经为右下角的「提交缺陷」FAB 留过 72px，结果是一个本该「浮」在内容之上的
-     东西，在全部 19 个页面永久占掉一条横带——请求记录页的表格因此被顶起一整行，
-     而移动端断点又把这条 padding 覆盖成 12/16px，浮标照样遮挡，两头不讨好。
-     正解是把全局动作放进导航壳（见 ConsoleLayout 的 .lg-sidebar-footer），
-     内容画布之上不放常驻浮标。守卫：scripts/check-overlay-space.mjs。 */
-  padding: 22px 24px;
+  /* 顶部与左右保留呼吸边距，底部归零贴底，彻底消除列表滚动区底部的「门槛」裁切感。
+     不要为固定浮层预留底部净空（守卫：scripts/check-overlay-space.mjs）。 */
+  padding: 20px 24px 0;
   overflow: hidden;
 }
 
@@ -5837,19 +5833,19 @@ a:focus-visible {
   color: var(--warn);
 }
 
-/* 瀑布加载的表尾：加载进度 + 常驻的「加载更多」。
-   沿用原分页器的盒子尺寸（7px 12px / --fs-secondary / 顶部一条细线），
-   这样换掉分页器不会把请求记录页的间距与控件高度基准挪动——
-   那个基准是 e2e/llmgw-layout-drift.mjs 拿来量其余 8 条路由的尺子。 */
-.lg-log-table-footer {
-  flex-shrink: 0;
+/* 瀑布加载表尾已移除固定底栏，改为滚流内嵌加载哨兵与错误重试条，让表格铺满视口底部。 */
+.lg-log-inline-more {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  padding: 7px 12px;
-  border-top: 1px solid var(--border-subtle);
+  justify-content: center;
+  gap: 8px;
+  padding: 10px 12px 16px;
   color: var(--text-muted);
-  font-size: var(--fs-secondary);
+  font-size: var(--fs-caption);
+}
+
+.lg-log-inline-more.is-error {
+  color: var(--err);
 }
 
 /* 触底加载提示：三条骨架 + 一句文字。
@@ -7227,6 +7223,73 @@ a:focus-visible {
   gap: 5px;
 }
 
+.lg-caller-sort-sub {
+  color: var(--text-muted);
+  opacity: 0.85;
+}
+
+.lg-app-caller-header-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.lg-caller-slim-table th.lg-caller-col-calls,
+.lg-caller-slim-table td.lg-caller-col-calls,
+.lg-caller-slim-table th.lg-caller-col-recent,
+.lg-caller-slim-table td.lg-caller-col-recent {
+  text-align: right;
+  white-space: nowrap;
+}
+
+.lg-caller-slim-table th.lg-caller-col-calls .lg-caller-sort-btn,
+.lg-caller-slim-table th.lg-caller-col-recent .lg-caller-sort-btn {
+  margin-left: auto;
+}
+
+.lg-caller-cap-ic {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.lg-caller-cap-badge {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--text-primary) 6%, transparent);
+  color: var(--text-secondary);
+  font-size: var(--fs-caption);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.lg-caller-num-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 2px;
+  padding: 4px 6px;
+  margin-right: -6px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  font-size: var(--fs-secondary);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.lg-caller-num-btn:hover {
+  background: var(--bg-hover);
+}
+
 .lg-caller-scroll-footer {
   display: flex;
   align-items: center;
@@ -7241,6 +7304,19 @@ a:focus-visible {
 .lg-caller-slim-table th.lg-caller-col-act,
 .lg-caller-slim-table td.lg-caller-col-act {
   text-align: right;
+  padding-left: 2px;
+}
+
+.lg-caller-row-hover-act {
+  display: inline-flex;
+  opacity: 0;
+  transition: opacity 0.12s ease;
+}
+
+.lg-caller-slim-row:hover .lg-caller-row-hover-act,
+.lg-caller-slim-row:focus-within .lg-caller-row-hover-act,
+.lg-caller-slim-row.is-open .lg-caller-row-hover-act {
+  opacity: 1;
 }
 
 .lg-caller-slim-table td {
