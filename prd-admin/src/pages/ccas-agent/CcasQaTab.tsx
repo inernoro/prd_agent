@@ -1,6 +1,8 @@
+import { useFollowAnswer } from '@/components/streaming/useFollowAnswer';
+import { AiComposer } from '@/components/design/AiComposer';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Send, StopCircle, Globe, BookOpen, Sparkles, MessageSquarePlus,
+  Globe, BookOpen, Sparkles, MessageSquarePlus,
   AlertCircle, Loader2, X, ChevronUp, ChevronDown,
 } from 'lucide-react';
 import { connectSse } from '@/lib/useSseStream';
@@ -60,11 +62,8 @@ export function CcasQaTab({ meta: _meta }: Props) {
 
   const isStreaming = useMemo(() => messages.some((m) => m.streaming), [messages]);
 
-  // 自动滚到底部（流式更新时）
-  useEffect(() => {
-    if (!scrollRef.current) return;
-    scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
-  }, [messages]);
+  useFollowAnswer(scrollRef, messages.length);
+  useEffect(() => () => abortRef.current?.abort(), []);
 
   const startNewSession = useCallback(() => {
     abortRef.current?.abort();
@@ -136,6 +135,7 @@ export function CcasQaTab({ meta: _meta }: Props) {
       body,
       signal: ac.signal,
       onEvent: (evt) => {
+        if (ac.signal.aborted) return;
         const data = evt.data ? safeJson(evt.data) : null;
         if (!data) return;
         switch (evt.event) {
@@ -178,7 +178,7 @@ export function CcasQaTab({ meta: _meta }: Props) {
       },
     });
 
-    if (!success) {
+    if (!success && !ac.signal.aborted) {
       updateAssistant((m) => ({
         ...m,
         streaming: false,
@@ -187,38 +187,29 @@ export function CcasQaTab({ meta: _meta }: Props) {
     }
   }, [input, isStreaming, messages, referenceSelected, webSearch]);
 
-  const onComposerKeydown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    // Cmd/Ctrl + Enter 发送，单 Enter 换行（与 DeepSeek 一致）
-    if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
-      e.preventDefault();
-      void send();
-    }
-  };
-
   const totalRefChars = referenceSelected.reduce((s, x) => s + x.approxChars, 0);
 
+  const model = messages.at(-1)?.model;
+
   return (
-    <div className="flex-1 min-h-0 flex flex-col">
+    <div className="flex-1 min-h-0 min-w-0 flex flex-col">
       {/* 顶部状态栏 */}
-      <div className="shrink-0 py-2 flex items-center gap-2 text-[11px] text-token-secondary">
-        <Sparkles className="w-3.5 h-3.5 text-token-muted" />
-        <span>智能客服（基于知识库的严格 RAG）</span>
-        <span className="opacity-40">·</span>
-        <span>{webSearch ? '联网检索：开（含模型公开知识）' : '联网检索：关（仅知识库）'}</span>
-        <span className="opacity-40">·</span>
-        <span>已选 {referenceSelected.length} 个知识来源</span>
+      <div className="shrink-0 py-2 flex items-center gap-2 text-xs text-token-secondary">
+        <Sparkles className="w-3.5 h-3.5 shrink-0" />
+        <span className="truncate text-token-primary">{webSearch ? '知识库与模型知识' : '仅参考知识库'}</span>
+        {model?.name && <span className="truncate" title={model.name}>{model.name}{model.platform && ` · ${model.platform}`}</span>}
         <div className="flex-1" />
         <Button
           variant="ghost"
           onClick={startNewSession}
-          className="!h-6 !px-2 !text-[11px]"
+          className="shrink-0 !h-8 !px-2 !text-xs"
           disabled={isStreaming}
         >
-          <MessageSquarePlus className="w-3 h-3 mr-1" /> 新会话
+          <MessageSquarePlus className="w-3 h-3 mr-1" /> 新对话
         </Button>
       </div>
 
-      {/* 已挂载知识库条目折叠面板 */}
+      {/* 已引用知识库条目折叠面板 */}
       {referenceSelected.length > 0 && (
         <div className="shrink-0 py-2 bg-amber-500/[0.04]">
           <button
@@ -263,7 +254,7 @@ export function CcasQaTab({ meta: _meta }: Props) {
       {/* 消息流 */}
       <div
         ref={scrollRef}
-        className="flex-1 px-4 py-4 flex flex-col gap-4"
+        className="flex-1 min-w-0 px-2 py-4 flex flex-col gap-5"
         style={{ minHeight: 0, overflowY: 'auto', overscrollBehavior: 'contain' }}
       >
         {messages.length === 0 ? (
@@ -278,77 +269,22 @@ export function CcasQaTab({ meta: _meta }: Props) {
       </div>
 
       {/* Composer */}
-      <div className="shrink-0 pt-3">
-        <div className="rounded-xl bg-token-nested">
-          <textarea
-            value={input}
-            onChange={(e) => setInput(e.target.value)}
-            onKeyDown={onComposerKeydown}
-            rows={3}
-            placeholder={
-              referenceSelected.length === 0
-                ? '请先点下方「引用知识库」挂载参考资料，再输入问题…（Cmd/Ctrl+Enter 发送）'
-                : '基于已挂载的知识库提问…（Cmd/Ctrl+Enter 发送）'
-            }
-            className="w-full bg-transparent border-0 px-3 py-2.5 text-sm text-token-primary placeholder-token-muted focus:outline-none resize-none"
-            disabled={isStreaming}
-          />
-          <div className="flex items-center gap-2 px-2 py-2 border-t border-token-subtle">
-            <button
-              type="button"
-              onClick={() => setPickerOpen(true)}
-              disabled={isStreaming}
-              className="h-7 px-2 rounded-md border border-token-subtle bg-token-nested hover-bg-soft text-[11px] text-token-primary inline-flex items-center gap-1 disabled:opacity-50"
-              title="从知识库挑选参考条目"
-            >
-              <BookOpen className="w-3 h-3" />
-              {referenceSelected.length > 0 ? `已选 ${referenceSelected.length}` : '引用知识库'}
+      <div className="ai-conversation-width shrink-0 pt-3">
+        <AiComposer value={input} onChange={setInput} placeholder={referenceSelected.length || webSearch ? '输入你的问题' : '选择知识库后提问'}
+          onSubmit={() => void send()} disabled={!input.trim()} busy={isStreaming} onStop={abort}
+          context={<div className="ai-composer-context">
+            <button type="button" className="inline-flex items-center gap-1 min-h-8 px-1 hover:text-token-primary"
+              onClick={() => setPickerOpen(true)} disabled={isStreaming}>
+              <BookOpen size={15} /> {referenceSelected.length ? `已选 ${referenceSelected.length} 个来源` : '引用知识库'}
             </button>
-
-            <button
-              type="button"
-              onClick={() => setWebSearch((v) => !v)}
-              disabled={isStreaming}
-              className={`h-7 px-2 rounded-md border text-[11px] inline-flex items-center gap-1 transition disabled:opacity-50 ${
-                webSearch
-                  ? 'border-emerald-400/40 bg-emerald-500/15 text-[color:var(--accent-fg-success)]'
-                  : 'border-token-subtle bg-token-nested text-token-secondary hover-bg-soft'
-              }`}
-              title={
-                webSearch
-                  ? '联网检索已开：允许 AI 引用模型公开知识（非实时联网）'
-                  : '联网检索已关：严格只用知识库回答'
-              }
-            >
-              <Globe className="w-3 h-3" />
-              {webSearch ? '联网开' : '联网'}
+            <button type="button" className="inline-flex items-center gap-1 min-h-8 px-1 hover:text-token-primary aria-pressed:text-token-primary"
+              title="开启后可补充模型公开知识，不实时联网" aria-pressed={webSearch}
+              onClick={() => setWebSearch((v) => !v)} disabled={isStreaming}>
+              <Globe size={15} /> {webSearch ? '已允许补充' : '补充模型知识'}
             </button>
-
-            <div className="flex-1" />
-
-            <span className="text-[10px] text-token-muted">
-              {webSearch ? '允许引用模型公开知识' : '严格知识库模式'}
-            </span>
-
-            {isStreaming ? (
-              <Button onClick={abort} variant="ghost" className="!h-7 !px-2.5 !text-[11px]">
-                <StopCircle className="w-3 h-3 mr-1" />
-                中止
-              </Button>
-            ) : (
-              <Button
-                onClick={() => void send()}
-                disabled={!input.trim()}
-                variant="primary"
-                className="!h-7 !px-3 !text-[11px]"
-              >
-                <Send className="w-3 h-3 mr-1" /> 发送
-              </Button>
-            )}
-          </div>
-        </div>
+          </div>}
+        />
       </div>
-
       <CcasKnowledgePickerDrawer
         open={pickerOpen}
         onClose={() => setPickerOpen(false)}
@@ -384,23 +320,23 @@ function Welcome({
       </div>
       <h2 className="text-lg font-semibold text-token-primary mb-1.5">CCAS 智能客服</h2>
       <p className="text-sm text-token-secondary mb-1">
-        基于<span className="text-[color:var(--accent-fg-amber)]">米多内部知识库</span>的严格 RAG 问答。
+        基于<span className="text-[color:var(--accent-fg-amber)]">米多内部知识库</span>回答问题。
       </p>
       <p className="text-[12px] text-token-muted mb-6 leading-relaxed">
-        默认只回答知识库覆盖到的内容；若想让 AI 在知识库不足时补充模型公开知识，请打开下方「联网」开关（不接入实时网页爬虫）。
+        默认只回答知识库覆盖到的内容；若想让 AI 在知识库不足时补充模型公开知识，可开启「补充模型知识」。
       </p>
 
       {!hasReference && (
         <div className="mb-5 w-full rounded-lg bg-amber-500/8 px-4 py-3 text-[12px] text-[color:var(--accent-fg-amber)]">
           <div className="flex items-center gap-2 mb-1.5">
             <BookOpen className="w-3.5 h-3.5" />
-            <span className="font-medium">先挂载知识库</span>
+            <span className="font-medium">先选择参考资料</span>
           </div>
           <p className="text-token-secondary">
-            请到「左侧导航 → 知识库」上传或选择资料，回到此处点击下方「引用知识库」挂载到对话上下文。
+            从已有资料中选择要参考的内容。
           </p>
           <Button onClick={onPickRef} variant="primary" className="!h-7 !px-3 !text-[11px] mt-2">
-            <BookOpen className="w-3 h-3 mr-1" /> 挂载知识库
+            <BookOpen className="w-3 h-3 mr-1" /> 引用知识库
           </Button>
         </div>
       )}
@@ -425,16 +361,10 @@ function Welcome({
 function MessageBubble({ msg }: { msg: ChatMessage }) {
   const isUser = msg.role === 'user';
   return (
-    <div className={`flex ${isUser ? 'justify-end' : 'justify-start'}`}>
-      <div
-        className={`max-w-[85%] rounded-2xl px-4 py-2.5 ${
-          isUser
-            ? 'bg-amber-500/15 text-white/95'
-            : 'bg-token-nested border border-token-subtle text-token-primary'
-        }`}
-      >
+    <div className="ai-conversation-width">
+      <div className={isUser ? 'ai-question' : 'min-w-0'}>
         {isUser ? (
-          <div className="text-sm whitespace-pre-wrap">{msg.content}</div>
+          msg.content
         ) : (
           <>
             {msg.errorMsg ? (
@@ -442,7 +372,7 @@ function MessageBubble({ msg }: { msg: ChatMessage }) {
                 <AlertCircle className="w-3.5 h-3.5 mt-0.5 shrink-0" /> <span>{msg.errorMsg}</span>
               </div>
             ) : msg.content ? (
-              <MarkdownContent content={msg.content} variant="compact" />
+              <MarkdownContent content={msg.content} streaming={!!msg.streaming} />
             ) : (
               <div className="text-sm text-token-muted inline-flex items-center gap-1.5">
                 <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -479,7 +409,7 @@ function MessageBubble({ msg }: { msg: ChatMessage }) {
                     {msg.model.platform ? ` · ${msg.model.platform}` : ''}
                   </span>
                 )}
-                {msg.webSearchOn && <span className="text-[color:var(--accent-fg-success)]">· 联网模式</span>}
+                {msg.webSearchOn && <span className="text-[color:var(--accent-fg-success)]">· 已允许补充模型知识</span>}
               </div>
             )}
           </>

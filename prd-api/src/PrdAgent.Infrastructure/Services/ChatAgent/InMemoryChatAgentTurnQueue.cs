@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Threading.Channels;
 using PrdAgent.Core.Interfaces;
 
@@ -13,8 +14,29 @@ public sealed class InMemoryChatAgentTurnQueue : IChatAgentTurnQueue
     private readonly Channel<ChatAgentTurnJob> _channel = Channel.CreateUnbounded<ChatAgentTurnJob>(
         new UnboundedChannelOptions { SingleReader = false, SingleWriter = false });
 
-    public ValueTask EnqueueAsync(ChatAgentTurnJob job, CancellationToken ct) =>
-        _channel.Writer.WriteAsync(job, ct);
+    private readonly ConcurrentDictionary<(string Session, string Turn), bool> _stops = new();
+
+    public async ValueTask EnqueueAsync(ChatAgentTurnJob job, CancellationToken ct)
+    {
+        var key = (job.SessionId, job.TurnId);
+        if (!_stops.TryAdd(key, false)) throw new InvalidOperationException("对话轮次已经入队");
+        try
+        {
+            await _channel.Writer.WriteAsync(job, ct);
+        }
+        catch
+        {
+            _stops.TryRemove(key, out _);
+            throw;
+        }
+    }
+
+    public bool TryStopQueued(string sessionId, string turnId) =>
+        _stops.TryUpdate((sessionId, turnId), true, false)
+        || (_stops.TryGetValue((sessionId, turnId), out var stopped) && stopped);
+
+    public bool TakeStopRequest(string sessionId, string turnId) =>
+        _stops.TryRemove((sessionId, turnId), out var stopped) && stopped;
 
     public IAsyncEnumerable<ChatAgentTurnJob> DequeueAsync(CancellationToken ct) =>
         _channel.Reader.ReadAllAsync(ct);

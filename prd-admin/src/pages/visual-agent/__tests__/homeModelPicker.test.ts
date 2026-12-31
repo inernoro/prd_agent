@@ -168,8 +168,11 @@ describe('首页能看见并选择绘图模型', () => {
     const openTag = PAGE.slice(groupAt, PAGE.indexOf('\n', groupAt));
     expect(openTag, '控件组必须能横滚').toMatch(/overflow-x-auto/);
     expect(openTag, '要能滚，容器自己得允许被压到内容宽度以下').toMatch(/min-w-0/);
+    // 发送在共用组件的固定操作位，工具条横滚不能把它带走。
+    expect(PAGE).toContain("submitProps={{ 'data-tour-id': 'visual-submit-btn' }}");
+    expect(PAGE.indexOf("submitProps={{ 'data-tour-id': 'visual-submit-btn' }}")).toBeLessThan(groupAt);
     // 横滚的前提是子项自己不被压扁——少一个 shrink-0，它就被挤成一坨而不是滚出去。
-    for (const anchor of ['visual-image-btn', 'visual-model-btn', 'visual-size-btn', 'visual-defect-btn', 'visual-submit-btn']) {
+    for (const anchor of ['visual-image-btn', 'visual-model-btn', 'visual-size-btn', 'visual-defect-btn']) {
       const a = PAGE.indexOf(`data-tour-id="${anchor}"`);
       const el = PAGE.slice(PAGE.lastIndexOf('<', a), a + 700);
       const cls = /className="([^"]*)"/.exec(el)?.[1] ?? '';

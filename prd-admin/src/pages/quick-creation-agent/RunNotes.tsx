@@ -1,6 +1,5 @@
+import { AiComposer } from '@/components/design/AiComposer';
 import { useRef, useState, type FormEvent } from 'react';
-import { Send } from 'lucide-react';
-import { Button } from '@/components/design/Button';
 import { addQuickCreationRunNote, retryQuickCreationRun, reviseQuickCreationFilm } from '@/services/real/quickCreation';
 import type { QcRun, QcRunNote } from './types';
 
@@ -68,6 +67,7 @@ export function RunNoteComposer({ run, onSaved, onOpenWebEdit, onChangeNarration
     : finished ? '想改哪里？说一句会做一个新版本'
     : run.kind === 'video' ? '还想改什么？会用在还没做好的幕' : '补充网页要求';
   const attempt = useRef<{ id: string; text: string }>();
+  const form = useRef<HTMLFormElement>(null);
   const send = async (event: FormEvent) => {
     event.preventDefault();
     const submitter = (event.nativeEvent as SubmitEvent).submitter;
@@ -126,7 +126,7 @@ export function RunNoteComposer({ run, onSaved, onOpenWebEdit, onChangeNarration
     }
   };
   return (
-    <form id={'qc-notes-' + run.id} onSubmit={event => void send(event)} className="rounded-xl border border-token-subtle p-2" data-qc="run-note-composer">
+    <form ref={form} id={'qc-notes-' + run.id} onSubmit={event => void send(event)} data-qc="run-note-composer">
       {finished && run.kind === 'video' && (run.sceneCount ?? 0) > 0 && (
         <label className="mb-1 flex items-center gap-2 px-2 text-xs text-token-secondary">
           修改范围
@@ -137,14 +137,9 @@ export function RunNoteComposer({ run, onSaved, onOpenWebEdit, onChangeNarration
           </select>
         </label>
       )}
-      <div className="flex items-end gap-2">
-        <textarea aria-label={placeholder} placeholder={placeholder} rows={2}
-          value={text} onChange={event => setText(event.target.value)} disabled={busy || run.pausing}
-          className="min-h-11 min-w-0 flex-1 resize-y bg-transparent px-2 py-1 text-sm text-token-primary placeholder:text-token-muted" />
-        {canSend && <Button type="submit" size="sm" variant="secondary" className="shrink-0 max-md:min-h-11" disabled={!ready}>
-          <Send size={14} aria-hidden />{busy ? '提交中' : '发送'}
-        </Button>}
-      </div>
+      <AiComposer value={text} onChange={setText} placeholder={placeholder}
+        submitProps={{ type: 'submit' }} showLabel={paused} onSubmit={() => form.current?.requestSubmit()}
+        blocked={busy || run.pausing} hideSend={!canSend} disabled={!ready} busy={busy} busyLabel="提交中" />
       {message && <p className="m-0 px-2 text-xs text-token-muted" role="status">{message}</p>}
     </form>
   );

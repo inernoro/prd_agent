@@ -101,6 +101,13 @@ public class ChatAgentController : ControllerBase
         }
     }
 
+    [HttpPost("sessions/{id}/turns/{turnId}/stop")]
+    public async Task<IActionResult> StopTurn(string id, string turnId, CancellationToken ct)
+    {
+        var accepted = await _chat.StopTurnAsync(this.GetRequiredUserId(), id, turnId, ct);
+        return Ok(ApiResponse<object>.Ok(new { accepted }));
+    }
+
     /// <summary>
     /// 事件流。afterSeq 是断线续订的锚点：给上次收到的最后一个序号，
     /// 服务端把之后的补齐再继续推。空闲且已追平时收流，避免连接白挂着。

@@ -1,3 +1,4 @@
+import { AiComposer } from '@/components/design/AiComposer';
 import { useSmartBack } from '@/hooks/useSmartBack';
 import { glassBadge, glassFloatingButton, glassPanel } from '@/lib/glassStyles';
 import { GlassCard } from '@/components/design/GlassCard';
@@ -84,7 +85,7 @@ import React, { useState, useCallback, useEffect, useRef, useMemo } from 'react'
 import { useAuthStore } from '@/stores/authStore';
 
 import { Markdown } from '@/components/markdown/Markdown';
-import { StreamingText, MapCursor } from '@/components/streaming';
+import { StreamingText } from '@/components/streaming';
 import rehypeRaw from 'rehype-raw';
 import { extractMarkers, type ArticleMarker } from '@/lib/articleMarkerExtractor';
 import { useDebounce } from '@/hooks/useDebounce';
@@ -3282,8 +3283,6 @@ export default function ArticleIllustrationEditorPage({ workspaceId }: { workspa
                           <StreamingText
                             text={tail}
                             streaming={markerStreaming}
-                            mode="blur"
-                            cursorContent={<MapCursor size={12} />}
                           />
                         </div>
                       </div>
@@ -4223,35 +4222,20 @@ export default function ArticleIllustrationEditorPage({ workspaceId }: { workspa
             maxWidth={640}
             content={
               <div className="flex flex-col gap-3">
-                <textarea
-                  autoFocus
-                  value={editItem.draftText}
-                  onChange={(e) => {
-                    const v = e.target.value;
-                    setMarkerRunItems((prev) => prev.map((x) => (x.markerIndex === editingMarkerIdx ? { ...x, draftText: v, planItem: null } : x)));
+                <AiComposer manuscript multilineOnly showLabel label="配图提示词"
+                  textareaProps={{ autoFocus: true }} value={editItem.draftText}
+                  onChange={draftText => {
+                    setMarkerRunItems(prev => prev.map(x => x.markerIndex === editingMarkerIdx ? { ...x, draftText, planItem: null } : x));
                   }}
-                  className="w-full rounded-xl px-3 py-2.5 text-[13px] leading-6 outline-none resize-none font-mono prd-field"
-                  style={{ minHeight: 180 }}
                   placeholder="描述配图内容、风格、构图…"
-                  disabled={editItem.status === 'running' || editItem.status === 'parsing'}
-                />
-                <div className="flex items-center justify-between gap-2">
-                  <Button size="sm" variant="secondary" onClick={() => setEditingMarkerIdx(null)}>
-                    关闭
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    disabled={editItem.status === 'running' || editItem.status === 'parsing' || !imageGenModel}
-                    onClick={() => {
-                      setEditingMarkerIdx(null);
-                      void handleRegenerateOne(editItem.markerIndex);
-                    }}
-                  >
-                    <Sparkles size={14} />
-                    {editItem.assetUrl || editItem.url || editItem.base64 ? '保存并重新生成' : '保存并生成图片'}
-                  </Button>
-                </div>
+                  busy={editItem.status === 'running' || editItem.status === 'parsing'}
+                  blocked={editItem.status === 'running' || editItem.status === 'parsing'}
+                  disabled={!imageGenModel || !editItem.draftText.trim()}
+                  sendLabel={editItem.assetUrl || editItem.url || editItem.base64 ? '保存并重新生成' : '保存并生成图片'}
+                  onSubmit={() => {
+                    setEditingMarkerIdx(null);
+                    void handleRegenerateOne(editItem.markerIndex);
+                  }} />
               </div>
             }
           />

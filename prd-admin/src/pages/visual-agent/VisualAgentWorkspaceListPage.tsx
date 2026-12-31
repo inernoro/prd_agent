@@ -1,4 +1,5 @@
 
+import { AiComposer } from '@/components/design/AiComposer';
 import { GlassCard } from '@/components/design/GlassCard';
 import { SizePickerButton } from '@/components/visual-agent/SizePickerPanel';
 import { VisualModelSettings } from '@/components/visual-agent/VisualModelSettings';
@@ -215,54 +216,6 @@ function HeroSection() {
 }
 
 
-// ============ 打字动效占位符 ============
-const TYPING_TEXTS = [
-  '帮我设计一张活动海报...',
-  '帮我创作一个品牌LOGO...',
-  '帮我设计一张电商主图...',
-  '帮我创作一幅插画作品...',
-];
-
-/** 打字动效每秒更新二十多次，自成一个组件：逐字更新只重绘这一行，不带着整个输入区一起重绘。 */
-function TypingPlaceholder() {
-  const [displayText, setDisplayText] = useState('');
-  const [textIndex, setTextIndex] = useState(0);
-  const [isDeleting, setIsDeleting] = useState(false);
-  const [charIndex, setCharIndex] = useState(0);
-
-  useEffect(() => {
-    const currentText = TYPING_TEXTS[textIndex] || '';
-
-    const timeout = setTimeout(() => {
-      if (!isDeleting) {
-        // 打字中
-        if (charIndex < currentText.length) {
-          setDisplayText(currentText.slice(0, charIndex + 1));
-          setCharIndex(charIndex + 1);
-        } else {
-          // 打完了，等待后开始删除
-          setTimeout(() => setIsDeleting(true), 1500);
-        }
-      } else {
-        // 删除中
-        if (charIndex > 0) {
-          setDisplayText(currentText.slice(0, charIndex - 1));
-          setCharIndex(charIndex - 1);
-        } else {
-          // 删完了，切换到下一个文本
-          setIsDeleting(false);
-          setTextIndex((textIndex + 1) % TYPING_TEXTS.length);
-        }
-      }
-    }, isDeleting ? 25 : 45);
-
-    return () => clearTimeout(timeout);
-  }, [charIndex, isDeleting, textIndex]);
-
-  return <>{displayText}</>;
-}
-
-// ============ 绘图模型选择（工具行 chip） ============
 /**
  * 首页这条工具行上的模型 chip。
  *
@@ -459,9 +412,9 @@ function QuickInputBox(props: {
   const {
     value, onChange, onSubmit, loading, defaultSizeKey, availableSizes, modelOptions, modelId, onModelChange, modelsLoading, inputRef,
   } = props;
-  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const localInputRef = useRef<HTMLTextAreaElement | null>(null);
+  const textareaRef = inputRef ?? localInputRef;
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const [isFocused, setIsFocused] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
   const openDefectDialog = useGlobalDefectStore((s) => s.openDialog);
 
@@ -557,21 +510,9 @@ function QuickInputBox(props: {
     return fromItems ?? null;
   };
 
-  const handleKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === 'Enter' && !e.shiftKey) {
-      e.preventDefault();
-      onSubmit(selectedImage, selectedSize);
-    }
-  };
-
-  // 点击整个输入框区域时聚焦到textarea
-  const handleContainerClick = () => {
-    textareaRef.current?.focus();
-  };
-
   // 处理图片按钮点击
   const handleImageButtonClick = (e: React.MouseEvent) => {
-    e.stopPropagation(); // 阻止冒泡到容器，避免触发 handleContainerClick
+    e.stopPropagation();
     fileInputRef.current?.click();
     previewJob.prepare();
   };
@@ -635,71 +576,16 @@ function QuickInputBox(props: {
 
   const canSubmit = !!value.trim() && !loading && (!selectedImage || !!selectedImage.size);
 
-  // 暗房档的输入区。行为一行没改（粘贴 / 拖入 / 选文件 / 尺寸 / 缺陷 / 回车提交都在），
-  // 换掉的是那套「老」：20px 大圆角 + 靛蓝描边 + 渐变主按钮 + 15px 正文。
-  // 靛蓝是这一页唯一和品牌色无关的颜色，删掉之后整页只剩 #D97757 一种强调色。
-  const focused = isFocused || isDragging;
-  /*
-   * 宽度 880。这是这一页从暗房版式落地起一直用的值，不是新拍的一个数。
-   *
-   * 中间它被我动过两轮，两轮都错在同一处**误判**：用户报「输入框怎么又短又小」，
-   * 我当成宽度值写小了，先后改成 clamp(680,58vw,1180) 和 min(100%,1300px)。
-   * 真正的原因是包裹层的 className 被 `{...rise()}` 覆盖掉、丢了 w-full 之后
-   * 塌成 350（详见 rise 上方那段），**宽度值自始至终是好的**。
-   * 于是两轮「修复」的结果是：塌陷还在，框倒被我越改越宽，
-   * 用户只好再说一次「确实变大了，但我要的是恢复原状」。
-   *
-   * 教训：症状是「变窄了」不等于「宽度写小了」。先量真实盒子，
-   * 判清是值的问题还是链路的问题，再决定改哪一个。
-   */
   return (
     <div className="w-full mx-auto mt-5" style={{ width: 'min(880px, 100%)' }}>
-      <div
-        // 磨砂玻璃：底色、模糊、顶边高光、投影全在 .glass-pane 里（见 globals.css）。
-        // 聚焦态要盖掉 glass-pane 自带的 box-shadow，所以这里把高光那一段一起写回去，
-        // 否则一聚焦玻璃的边就没了。
-        className="glass-pane overflow-hidden cursor-text transition-colors"
-        style={{
-          borderRadius: 'var(--radius-item)',
-          border: `1px solid ${focused ? 'var(--border-focus)' : 'var(--border-subtle)'}`,
-          boxShadow: focused
-            ? 'inset 0 1px 0 var(--glass-edge), var(--edge-focus), var(--glass-shadow)'
-            : undefined,
-        }}
-        onClick={handleContainerClick}
-        onPaste={handlePaste}
-        onDrop={handleDrop}
-        onDragOver={handleDragOver}
-        onDragLeave={handleDragLeave}
-      >
-        {/*
-         * 打字区。
-         *
-         * 上一版这块是 96 高、里面一个 2 行 60px 的 textarea——整块输入框 820x180，
-         * 长宽比 4.6:1 的窄条，真正能打字的只有 60px，比一张项目卡的封面（160px）还矮。
-         * 用户的原话是「是否需要像苹果的触控板一样做大点」，方向对：这块面同时还是
-         * 拖放目标（「把图拖进来当参考图」），窄条不像一块能往上放东西的面。
-         *
-         * 没有做到触控板的 1.6:1——880 宽照那个比例是 550 高，加上顶栏、标题区、
-         * 预设行，「最近项目」会被整个推到折叠线以下。取 190（整块约 3.4:1）：
-         * 打字区从 60 涨到 130，参考图直接落在这块面里，而项目列表第一行仍在首屏。
-         *
-         * 关键前提：**高度必须由内容换来**。空的大框比空的小框更糟（零摩擦那条规则），
-         * 所以参考图从下面那条 30px 的 chip 行搬进来了，占的是这块面本身。
-         */}
-        <div
-          className="relative px-5 pt-4 pb-2 flex flex-col"
-          // 190 是定值，不许改成跟视口走的 clamp。
-          //
-          // 我为此返工过一轮：把宽度误改到 1300 之后，190 的高看着成了细横条，
-          // 于是又拿 clamp(190,19vw,360) 去「配平」——高度跟着一个本来就错的宽度长，
-          // 在宽屏上顶到 360 上限，整块面成了一个空荡荡的大方块，
-          // 用户一眼看出「没有这么高吧」。宽度回到 880 之后，190 本来就是对的。
-          //
-          // 这块面的高度是拿内容换来的（打字区 130 + 参考图槽落在面内），
-          // 不是按屏幕大小分配的空间；视口一宽就跟着长，只会长出空白。
-          style={{ minHeight: 190 }}
-        >
+      <div className="relative" onPaste={handlePaste} onDrop={handleDrop} onDragOver={handleDragOver} onDragLeave={handleDragLeave}>
+        <AiComposer value={value} onChange={onChange} inputRef={textareaRef}
+          placeholder={selectedImage ? '描述要怎么改这张图' : '描述想生成的画面'}
+          onSubmit={() => onSubmit(selectedImage, selectedSize)} disabled={!canSubmit}
+          blocked={loading} busy={loading} busyLabel="正在准备" sendLabel="开始创作" showLabel
+          textareaProps={{ 'data-tour-id': 'visual-prompt-input' }}
+          submitProps={{ 'data-tour-id': 'visual-submit-btn' }}
+          context={<>
           {isDragging && (
             <div
               className="absolute inset-0 z-40 flex items-center justify-center gap-2 pointer-events-none"
@@ -715,78 +601,8 @@ function QuickInputBox(props: {
             </div>
           )}
 
-          <textarea
-            ref={(el) => {
-              textareaRef.current = el;
-              if (inputRef) inputRef.current = el;
-            }}
-            value={value}
-            onChange={(e) => onChange(e.target.value)}
-            onKeyDown={handleKeyDown}
-            onFocus={() => setIsFocused(true)}
-            onBlur={() => setIsFocused(false)}
-            rows={4}
-            data-tour-id="visual-prompt-input"
-            className="w-full bg-transparent resize-none no-focus-ring"
-            style={{
-              color: 'var(--text-primary)',
-              fontSize: 14,
-              lineHeight: 1.65,
-              flex: '1 1 auto',
-              minHeight: 130,
-              border: 'none',
-            }}
-            disabled={loading}
-          />
-          {!value && (
-            <div
-              className="absolute left-5 right-5 pointer-events-none"
-              style={{ top: 16, color: 'var(--text-muted)', fontSize: 14, lineHeight: 1.65 }}
-            >
-              <TypingPlaceholder />
-              <span className="animate-pulse">|</span>
-            </div>
-          )}
-
-          {/* 参考图落在这块面上，而不是挤在一条 30px 的附加行里。
-              没有参考图时同一个位置放一个虚线空槽——把面做大之后，
-              本地取证第一版这里是一片纯粹的空白（浅色下尤其明显），
-              那正是「空的大框比空的小框更糟」。空槽既填住这块地方，
-              又把这块面是个拖放目标这件事说清楚，图一落下它就被真图替换。 */}
-          {!selectedImage && (
-            /*
-             * 空槽本身就是第三条入口：点它 = 打开文件选择器。
-             *
-             * 上一版这里挂着 pointer-events-none，理由是「它只是个提示」——但它长得
-             * 完完全全像一个上传区（虚线框 + 图片图标 + 一句「拖到这里」），
-             * 用户第一反应就是点它，点了没反应。看着能点就必须能点，
-             * 这正是这一轮刚修掉的三个死控件的同一种错，不能自己再造一个。
-             *
-             * 拖放和粘贴原本就由外层容器接着，这里只补「点」这一路。
-             */
-            <button
-              type="button"
-              onClick={handleImageButtonClick}
-              aria-label="选择参考图"
-              className="mt-auto mr-auto pt-2.5 flex items-center gap-2.5 group/slot bg-transparent border-0 p-0 cursor-pointer text-left"
-            >
-              <span
-                className="grid place-items-center shrink-0 transition-colors"
-                style={{
-                  width: 56, height: 56, borderRadius: 'var(--radius-tag)',
-                  border: `1px dashed ${isDragging ? 'var(--border-focus)' : 'var(--border-default)'}`,
-                  color: 'var(--text-muted)',
-                }}
-              >
-                <Image size={16} />
-              </span>
-              <span style={{ color: 'var(--text-muted)', fontSize: 10, lineHeight: 1.6 }}>
-                点这里选参考图<span className="hidden md:inline">，或把图拖进来 / 按 {isMac ? '⌘V' : 'Ctrl+V'} 粘贴</span>
-              </span>
-            </button>
-          )}
           {selectedImage && (
-            <div className="mt-auto pt-2.5 flex items-end gap-2">
+            <div className="flex min-w-0 items-center gap-3 px-2 pt-2">
               <div
                 className="relative group/ref shrink-0"
                 title={`参考图：${selectedImage.file.name}`}
@@ -807,137 +623,88 @@ function QuickInputBox(props: {
                 ) : (
                   <span role="status" className="skeleton-sheen grid place-items-center text-[10px]" style={{ width: 56, height: 56 }}>{selectedImage.failed ? '读取失败' : '读取中'}</span>
                 )}
-                <button
-                  type="button"
-                  aria-label="移除参考图"
-                  disabled={loading}
-                  onClick={(e) => { e.stopPropagation(); onRemoveImage(); }}
-                  className="absolute -top-1.5 -right-1.5 grid place-items-center transition-opacity opacity-0 group-hover/ref:opacity-100 focus-visible:opacity-100"
-                  style={{
-                    width: 18, height: 18, borderRadius: 'var(--radius-item)', border: 0, cursor: 'pointer',
-                    background: 'var(--panel-solid)', color: 'var(--text-secondary)',
-                    boxShadow: '0 1px 4px rgba(0,0,0,0.35)',
-                  }}
-                >
-                  <X size={10} />
-                </button>
               </div>
               <span
                 title="发送时会保存原图及其元数据"
-                className="truncate pb-0.5"
-                style={{ color: 'var(--text-muted)', fontSize: 10, maxWidth: 220 }}
+                className="min-w-0 truncate text-xs text-token-secondary"
               >
                 {selectedImage.failed ? selectedImage.file.name : `将保存原图 · ${selectedImage.file.name}`}
               </span>
+              <button type="button" className="ai-tool ml-auto" aria-label="移除参考图" disabled={loading} onClick={onRemoveImage}>
+                <X size={16} />
+              </button>
             </div>
           )}
-        </div>
 
-        {/* 原来这里有一条独立的「⌘V 粘贴 / 拖图进来」说明行。
-            现在这句话由打字区里的虚线空槽承担——就写在那个槽旁边，
-            说的正是那个槽的用法，比隔着一条分割线在下面另起一行准确，也少一行 chrome。 */}
-
-        {/* 底部工具条：自带底色 + 上边框，与视频创作同结构。 */}
-        <div
-          className="glass-sub flex items-center justify-between gap-2.5"
-          style={{
-            minHeight: 58,
-            padding: '9px 10px 9px 13px',
-            borderTop: '1px solid var(--border-faint)',
-          }}
-        >
-          {/* 375px 上这一排是「参考图 + 模型 + 尺寸 + 反馈」四个控件，加上右边的
-              主按钮已经放不下；而外层面板是 overflow-hidden，放不下不会换行、
-              只会被裁掉——「反馈」直接消失在屏幕外，且没有任何办法够到它。
-              mobile-first-density 二.5 对这种情况写死了做法：单行横滚 +
-              子项 shrink-0 whitespace-nowrap，不换行也不竖排（Codex PR #1476 P1）。
-              两个下拉都 createPortal 到 body，不会被这里的 overflow 裁掉。 */}
-          <div className="flex items-center gap-[3px] min-w-0 flex-1 overflow-x-auto no-scrollbar">
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept="image/*"
-              className="hidden"
-              onChange={handleFileChange}
-              disabled={loading}
-            />
-            <button
-              type="button"
-              data-tour-id="visual-image-btn"
-              onClick={handleImageButtonClick}
-              disabled={loading}
-              className="inline-flex items-center gap-1.5 shrink-0 whitespace-nowrap hover-bg-soft disabled:opacity-50 disabled:cursor-not-allowed"
-              style={{ minHeight: 36, padding: '0 9px', borderRadius: 'var(--radius-item)', border: 0, background: 'transparent', color: 'var(--text-secondary)', fontSize: 10, cursor: 'pointer' }}
-              title="添加参考图（也可粘贴或拖入）"
-            >
-              <Image size={13} />
-              参考图
-            </button>
-            {/* 绘图模型。这条工具行原来没有它——首页是「开始生成」的入口，
-                却看不见也选不了用哪个模型，而换模型是用户能直接感知到结果差异的
-                （ai-model-visibility：这类功能必须让模型可见）。
-                默认值是用户上次生成用的那个，不是每次回到「自动」。 */}
-            {/* 锚点常驻，不跟着「目录拉回来了没有」一起挂载。
-                onboarding-tips 第二节写着 Tour 锚点必须是页面常驻元素（含空状态占位），
-                否则教程走到那一步找不到目标，用户对着一个「正在定位」的气泡等到超时。
-                目录还没回来 / 拉失败时给一个禁用的占位，位置和文案都在，只是点不动
-                （Codex PR #1476 P2；no-rootless-tree：不假装有，但也别装作没这回事）。 */}
-            {onModelChange && (
-              <span data-tour-id="visual-model-btn" className="inline-flex shrink-0 whitespace-nowrap">
-                {modelOptions && modelOptions.length > 0 ? (
-                  <ModelPickerButton options={modelOptions} modelId={modelId} onChange={onModelChange} />
-                ) : (
-                  <button
-                    type="button"
-                    disabled
-                    title={modelsLoading ? '正在读取可用的绘图模型' : '暂时读不到可用的绘图模型'}
-                    className="inline-flex items-center gap-1.5"
-                    style={{ minHeight: 36, padding: '0 9px', borderRadius: 'var(--radius-item)', border: 0, background: 'transparent', color: 'var(--text-muted)', fontSize: 10, opacity: 0.55, cursor: 'not-allowed' }}
-                  >
-                    <Sparkles size={13} className="shrink-0" />
-                    {modelsLoading ? '读取模型…' : '模型暂不可用'}
-                  </button>
-                )}
+          {/* 参考图、模型与尺寸属于本次创作，窄屏独立横滚，发送始终留在输入行。 */}
+          <div className="flex min-h-11 min-w-0 items-center px-1">
+            <div className="flex items-center gap-[3px] min-w-0 flex-1 overflow-x-auto no-scrollbar">
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="image/*"
+                className="hidden"
+                onChange={handleFileChange}
+                disabled={loading}
+              />
+              <button
+                type="button"
+                data-tour-id="visual-image-btn"
+                onClick={handleImageButtonClick}
+                disabled={loading}
+                className="inline-flex items-center gap-1.5 shrink-0 whitespace-nowrap hover-bg-soft disabled:opacity-50 disabled:cursor-not-allowed"
+                style={{ minHeight: 36, padding: '0 9px', borderRadius: 'var(--radius-item)', border: 0, background: 'transparent', color: 'var(--text-secondary)', fontSize: 10, cursor: 'pointer' }}
+                aria-label={selectedImage ? '更换参考图' : '选择参考图'}
+                title={`可点击、拖入或按 ${isMac ? '⌘V' : 'Ctrl+V'} 粘贴参考图`}
+              >
+                <Image size={13} />
+                {selectedImage ? '更换参考图' : '参考图'}
+              </button>
+              {/* 绘图模型。这条工具行原来没有它——首页是「开始生成」的入口，
+                  却看不见也选不了用哪个模型，而换模型是用户能直接感知到结果差异的
+                  （ai-model-visibility：这类功能必须让模型可见）。
+                  默认值是用户上次生成用的那个，不是每次回到「自动」。 */}
+              {/* 锚点常驻，不跟着「目录拉回来了没有」一起挂载。
+                  onboarding-tips 第二节写着 Tour 锚点必须是页面常驻元素（含空状态占位），
+                  否则教程走到那一步找不到目标，用户对着一个「正在定位」的气泡等到超时。
+                  目录还没回来 / 拉失败时给一个禁用的占位，位置和文案都在，只是点不动
+                  （Codex PR #1476 P2；no-rootless-tree：不假装有，但也别装作没这回事）。 */}
+              {onModelChange && (
+                <span data-tour-id="visual-model-btn" className="inline-flex shrink-0 whitespace-nowrap">
+                  {modelOptions && modelOptions.length > 0 ? (
+                    <ModelPickerButton options={modelOptions} modelId={modelId} onChange={onModelChange} />
+                  ) : (
+                    <button
+                      type="button"
+                      disabled
+                      title={modelsLoading ? '正在读取可用的绘图模型' : '暂时读不到可用的绘图模型'}
+                      className="inline-flex items-center gap-1.5"
+                      style={{ minHeight: 36, padding: '0 9px', borderRadius: 'var(--radius-item)', border: 0, background: 'transparent', color: 'var(--text-muted)', fontSize: 10, opacity: 0.55, cursor: 'not-allowed' }}
+                    >
+                      <Sparkles size={13} className="shrink-0" />
+                      {modelsLoading ? '读取模型…' : '模型暂不可用'}
+                    </button>
+                  )}
+                </span>
+              )}
+              <span data-tour-id="visual-size-btn" className="inline-flex shrink-0 whitespace-nowrap">
+                <SizePickerButton size={selectedSize} onSizeChange={onSelectedSizeChange} availableSizes={availableSizes} />
               </span>
-            )}
-            <span data-tour-id="visual-size-btn" className="inline-flex shrink-0 whitespace-nowrap">
-              <SizePickerButton size={selectedSize} onSizeChange={onSelectedSizeChange} availableSizes={availableSizes} />
-            </span>
-            <button
-              type="button"
-              data-tour-id="visual-defect-btn"
-              onClick={(e) => { e.stopPropagation(); openDefectDialog(); }}
-              className="inline-flex items-center gap-1.5 shrink-0 whitespace-nowrap hover-bg-soft"
-              style={{ minHeight: 36, padding: '0 9px', borderRadius: 'var(--radius-item)', border: 0, background: 'transparent', color: 'var(--text-secondary)', fontSize: 10, cursor: 'pointer' }}
-              title="提交缺陷 (Cmd/Ctrl+B)"
-            >
-              <Bug size={13} />
-              反馈
-            </button>
-          </div>
+              <button
+                type="button"
+                data-tour-id="visual-defect-btn"
+                onClick={(e) => { e.stopPropagation(); openDefectDialog(); }}
+                className="inline-flex items-center gap-1.5 shrink-0 whitespace-nowrap hover-bg-soft"
+                style={{ minHeight: 36, padding: '0 9px', borderRadius: 'var(--radius-item)', border: 0, background: 'transparent', color: 'var(--text-secondary)', fontSize: 10, cursor: 'pointer' }}
+                title="提交缺陷 (Cmd/Ctrl+B)"
+              >
+                <Bug size={13} />
+                反馈
+              </button>
+            </div>
 
-          {/* 反色主按钮：视频创作的主操作就是这么做的，也是「控制台感」里最见效的一笔。 */}
-          <button
-            type="button"
-            onClick={(e) => { e.stopPropagation(); onSubmit(selectedImage, selectedSize); }}
-            disabled={!canSubmit}
-            data-tour-id="visual-submit-btn"
-            className="inline-flex items-center gap-[7px] shrink-0 whitespace-nowrap transition-opacity"
-            style={{
-              minHeight: 40,
-              padding: '0 16px',
-              borderRadius: 'var(--radius-item)',
-              border: 0,
-              background: canSubmit ? 'var(--text-primary)' : 'var(--bg-tertiary)',
-              color: canSubmit ? 'var(--bg-base)' : 'var(--text-muted)',
-              fontSize: 12,
-              fontWeight: 650,
-              cursor: canSubmit ? 'pointer' : 'not-allowed',
-            }}
-          >
-            {loading ? '生成中…' : (<><Sparkles size={14} />开始创作</>)}
-          </button>
-        </div>
+          </div>
+        </>} />
       </div>
     </div>
   );

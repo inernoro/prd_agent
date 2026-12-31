@@ -23,7 +23,7 @@ export interface ChatSession {
   updatedAt: string;
 }
 
-export type ChatMessageStatus = 'running' | 'completed' | 'failed';
+export type ChatMessageStatus = 'running' | 'completed' | 'failed' | 'stopped';
 
 export interface ChatMessage {
   id: string;
@@ -122,6 +122,12 @@ export async function sendChatMessage(
   });
 }
 
+export function stopChatTurn(id: string, turnId: string) {
+  return apiRequest<{ accepted: boolean }>(
+    api.chatAgent.stop(encodeURIComponent(id), encodeURIComponent(turnId)), { method: 'POST' },
+  );
+}
+
 /**
  * 订阅会话事件流。afterSeq 给上次收到的最后一个序号，服务端把之后的补齐再继续推——
  * 这就是刷新页面 / 换设备回来内容不丢的机制。
@@ -149,6 +155,7 @@ export async function streamChatEvents(
 
   if (!res.ok) throw new Error(`对话事件流连接失败：HTTP ${res.status}`);
 
+  let terminal = false;
   await readSseStream(
     res,
     (evt) => {
@@ -162,6 +169,9 @@ export async function streamChatEvents(
           payload = {};
         }
       }
+      // A proxy may close a 200 stream at a chunk boundary. Only a business event
+      // can confirm completion. A later turn invalidates an earlier terminal event.
+      terminal = evt.event === 'idle' || evt.event === 'done' || evt.event === 'error';
       onEvent({
         seq: Number(evt.id ?? 0),
         type: evt.event as ChatStreamEvent['type'],
@@ -170,4 +180,5 @@ export async function streamChatEvents(
     },
     signal,
   );
+  if (!terminal && !signal.aborted) throw new Error('连接中断，请继续接收回答。');
 }

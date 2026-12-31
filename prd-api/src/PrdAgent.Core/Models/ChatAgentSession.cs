@@ -145,6 +145,7 @@ public static class ChatAgentRoles
 public static class ChatAgentMessageStatus
 {
     public const string Running = "running";
+    public const string Stopped = "stopped";
     public const string Completed = "completed";
     public const string Failed = "failed";
 }

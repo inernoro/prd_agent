@@ -8,10 +8,11 @@ export type SidebarSize = {
   reset: () => void;
 };
 
-/** 右侧栏统一支持拖边、方向键、双击恢复。指针跨过 iframe 仍属于本次拖动。 */
-export function SidebarResizeHandle({ width, minWidth, maxWidth, setWidth, reset, label, className }: SidebarSize & {
-  label: string; className: string;
+/** 左右侧栏统一支持拖边、方向键、双击恢复。指针跨过 iframe 仍属于本次拖动。 */
+export function SidebarResizeHandle({ width, minWidth, maxWidth, setWidth, reset, label, className, side = 'right' }: SidebarSize & {
+  label: string; className: string; side?: 'left' | 'right';
 }) {
+  const direction = side === 'left' ? -1 : 1;
   const drag = useRef<{ id: number; x: number; width: number } | null>(null);
   const [dragging, setDragging] = useState(false);
   return <div role="separator" aria-orientation="vertical" aria-label={label} tabIndex={0}
@@ -26,7 +27,7 @@ export function SidebarResizeHandle({ width, minWidth, maxWidth, setWidth, reset
     }}
     onPointerMove={event => {
       const start = drag.current;
-      if (start?.id === event.pointerId) setWidth(Math.max(minWidth, Math.min(maxWidth, start.width + start.x - event.clientX)));
+      if (start?.id === event.pointerId) setWidth(Math.max(minWidth, Math.min(maxWidth, start.width + (start.x - event.clientX) * direction)));
     }}
     onPointerUp={event => {
       if (drag.current?.id !== event.pointerId) return;
@@ -39,6 +40,6 @@ export function SidebarResizeHandle({ width, minWidth, maxWidth, setWidth, reset
       if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
       event.preventDefault();
       setWidth(event.key === 'Home' ? minWidth : event.key === 'End' ? maxWidth
-        : Math.max(minWidth, Math.min(maxWidth, width + (event.key === 'ArrowLeft' ? 32 : -32))));
+        : Math.max(minWidth, Math.min(maxWidth, width + (event.key === 'ArrowLeft' ? 32 : -32) * direction)));
     }}><span aria-hidden="true" /></div>;
 }

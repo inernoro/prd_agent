@@ -61,22 +61,28 @@ describe('预设行六格都能点', () => {
   it('选完预设把光标送进输入框——否则「清空」在本来就空时是一次零反馈的点击', () => {
     expect(page).toContain('promptRef');
     expect(page).toContain('inputRef={promptRef}');
-    // 接线的另一头：QuickInputBox 真的把 ref 挂到了 textarea 上。
-    expect(page).toContain('if (inputRef) inputRef.current = el;');
+    // 预设点击与统一输入框必须指向同一个 textarea。
+    expect(page).toContain('const textareaRef = inputRef ?? localInputRef');
+    expect(page).toMatch(/<AiComposer\b[^>]*inputRef=\{textareaRef\}/);
+    const composer = strip(read('src/components/design/AiComposer.tsx'));
+    expect(composer).toContain('const field = inputRef ?? own');
+    expect(composer).toMatch(/<textarea\b[^>]*ref=\{field\}/);
   });
 });
 
 describe('看着能点的必须能点', () => {
-  it('输入框里那个虚线空槽是真按钮，点了会开文件选择器', () => {
-    // 它长得完完全全像一个上传区（虚线框 + 图片图标 + 一句「拖到这里」），
-    // 用户第一反应就是点它。第一版给它挂了 pointer-events-none，
-    // 理由是「它只是个提示」——那就又造了一个死控件。
+  it('参考图只有一个可点击的选择入口，整块输入框仍然支持粘贴和拖入', () => {
     const page = strip(read(PAGE));
-    const slot = page.slice(page.indexOf('{!selectedImage && ('), page.indexOf('{selectedImage && ('));
+    const start = page.indexOf('data-tour-id="visual-image-btn"');
+    expect(start).toBeGreaterThan(-1);
+    const slot = page.slice(start, page.indexOf('</button>', start));
     expect(slot).toContain('onClick={handleImageButtonClick}');
     expect(slot).not.toContain('pointer-events-none');
-    // 剥完注释还剩真代码。
-    expect(slot).toContain('aria-label="选择参考图"');
+    expect(slot).toContain("aria-label={selectedImage ? '更换参考图' : '选择参考图'}");
+    expect(page.match(/onClick=\{handleImageButtonClick\}/g)).toHaveLength(1);
+    expect(page).toContain('fileInputRef.current?.click()');
+    expect(page).toMatch(/onPaste=\{handlePaste\}[^>]*onDrop=\{handleDrop\}/);
+    expect(page).toMatch(/aria-label="移除参考图"[^>]*onClick=\{onRemoveImage\}/);
   });
 });
 
@@ -130,14 +136,16 @@ describe('看得出是什么 / 看得出是空的', () => {
   });
 
   it('输入台的高度是定值，不跟视口长', () => {
-    // 这块面的高度是拿内容换来的（打字区 + 参考图槽都在面内），不是按屏幕分配的空间。
+    // 这块面的高度是拿内容换来的（打字区 + 参考图工具栏都在面内），不是按屏幕分配的空间。
     // 写成 vw/vh/clamp 就会在宽屏上长出一块空白——真出过：clamp(190,19vw,360)
     // 在 1950 的屏上顶到 360 上限，整块成了空荡荡的大方块。
     const page = strip(read(PAGE));
-    const pad = page.slice(page.indexOf('className="relative px-5 pt-4 pb-2 flex flex-col"'));
-    const decl = pad.slice(0, pad.indexOf('>') + 1);
-    expect(decl).toMatch(/minHeight:\s*\d+\s*[,}]/);
-    expect(decl).not.toMatch(/minHeight:[^,}]*(vw|vh|clamp)/);
+    const start = page.indexOf('context={<>', page.indexOf('<AiComposer'));
+    expect(start).toBeGreaterThan(-1);
+    const decl = page.slice(start, page.indexOf('data-tour-id="visual-image-btn"', start));
+    expect(decl).toContain('min-h-11');
+    expect(decl).not.toMatch(/(?:height|minHeight|min-h-|h-)[^"{}]*(vw|[ds]?vh|clamp)/);
+    expect(decl).not.toMatch(/min-h-\[(?:1\d\d|\d{4,})px\]/);
   });
 
   it('输入台与预设行同宽，且只有一个宽度值', () => {

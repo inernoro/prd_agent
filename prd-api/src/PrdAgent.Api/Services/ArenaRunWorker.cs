@@ -158,16 +158,36 @@ public sealed class ArenaRunWorker : BackgroundService
         catch { return null; }
     }
 
+    private async Task FinishQueuedCancellationAsync(RunMeta meta)
+    {
+        meta.CancelRequested = true;
+        meta.Status = RunStatuses.Cancelled;
+        meta.EndedAt = DateTime.UtcNow;
+        await _runStore.SetRunAsync(RunKinds.Arena, meta, ttl: TimeSpan.FromHours(24), ct: CancellationToken.None);
+        await _runStore.AppendEventAsync(RunKinds.Arena, meta.RunId, "run",
+            new { type = "runDone", runId = meta.RunId, status = meta.Status },
+            ttl: TimeSpan.FromHours(24), ct: CancellationToken.None);
+    }
+
     private async Task ProcessRunAsync(string runId, CancellationToken stoppingToken)
     {
         var meta = await _runStore.GetRunAsync(RunKinds.Arena, runId, stoppingToken);
-        if (meta == null) return;
+        if (meta == null || meta.Status is RunStatuses.Done or RunStatuses.Error or RunStatuses.Cancelled) return;
+        // 取消可能先于 worker 领单。许可已撤销时也要写入终态，订阅者才能结束等待。
+        if (meta.CancelRequested || await _runStore.IsCancelRequestedAsync(RunKinds.Arena, runId, stoppingToken))
+        {
+            await FinishQueuedCancellationAsync(meta);
+            return;
+        }
         await using var taskExecutionAttempt = await TaskExecutionAttempt.AcquireAsync(_taskExecutions, meta.TaskPermitId, meta.RunId);
-        if (taskExecutionAttempt.ShouldSkip) return;
+        if (taskExecutionAttempt.ShouldSkip)
+        {
+            if (await _runStore.IsCancelRequestedAsync(RunKinds.Arena, runId, stoppingToken))
+                await FinishQueuedCancellationAsync(meta);
+            return;
+        }
         using var taskExecutionScope = TaskExecutionContext.Enter(taskExecutionAttempt.Lease?.Identity
             ?? TaskExecutionContext.ForRun(meta.TaskPermitId, meta.RunId));
-        if (meta.Status is RunStatuses.Done or RunStatuses.Error or RunStatuses.Cancelled) return;
-
         var input = ParseInput(meta.InputJson);
         if (input == null)
         {
@@ -199,9 +219,9 @@ public sealed class ArenaRunWorker : BackgroundService
 
         // Check for cancel
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
-        _ = Task.Run(async () =>
+        var monitor = Task.Run(async () =>
         {
-            while (!cts.IsCancellationRequested && !stoppingToken.IsCancellationRequested)
+            while (!cts.IsCancellationRequested)
             {
                 try
                 {
@@ -212,7 +232,8 @@ public sealed class ArenaRunWorker : BackgroundService
                     }
                 }
                 catch { /* ignore */ }
-                await Task.Delay(200);
+                try { await Task.Delay(200, cts.Token); }
+                catch (OperationCanceledException) { break; }
             }
         }, CancellationToken.None);
 
@@ -241,7 +262,7 @@ public sealed class ArenaRunWorker : BackgroundService
                     try
                     {
                         using var imgClient = httpClientFactory.CreateClient();
-                        var imgBytes = await imgClient.GetByteArrayAsync(att.Url, CancellationToken.None);
+                        var imgBytes = await imgClient.GetByteArrayAsync(att.Url, cts.Token);
                         var base64 = Convert.ToBase64String(imgBytes);
                         llmAttachments.Add(new LLMAttachment
                         {
@@ -251,6 +272,7 @@ public sealed class ArenaRunWorker : BackgroundService
                             Base64Data = base64,
                         });
                     }
+                    catch (OperationCanceledException) when (cts.IsCancellationRequested) { break; }
                     catch (Exception imgEx)
                     {
                         _logger.LogWarning(imgEx, "ArenaRunWorker failed to download attachment: {Url}", att.Url);
@@ -290,6 +312,7 @@ public sealed class ArenaRunWorker : BackgroundService
                 await sem.WaitAsync(CancellationToken.None);
                 try
                 {
+                    cts.Token.ThrowIfCancellationRequested();
                     successfulSlots[slot.SlotId] = await RunOneSlotAsync(runId, slot, input.Prompt, input.UserId, llmAttachments, db, gateway, ctxAccessor, slotTexts, cts.Token);
                 }
                 catch (OperationCanceledException) { /* expected on cancel */ }
@@ -316,6 +339,12 @@ public sealed class ArenaRunWorker : BackgroundService
             await Task.WhenAll(tasks);
         }
         catch { /* individual errors already handled */ }
+        finally
+        {
+            // 正常结束也释放轮询任务，避免结束后仍在读取消标志。
+            await cts.CancelAsync();
+            await monitor;
+        }
 
         // Write final snapshot with all slot texts
         await WriteFinalSnapshotAsync(runId, slotTexts, input);
@@ -324,6 +353,7 @@ public sealed class ArenaRunWorker : BackgroundService
         var cancel = await _runStore.IsCancelRequestedAsync(RunKinds.Arena, runId, CancellationToken.None);
         if (cancel)
         {
+            meta.CancelRequested = true;
             meta.Status = RunStatuses.Cancelled;
         }
         else

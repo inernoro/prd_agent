@@ -1,3 +1,4 @@
+import { AiComposer } from '@/components/design/AiComposer';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { AudioLines, Check, ChevronRight, X } from 'lucide-react';
@@ -328,7 +329,7 @@ export function TranscribeFlowDrawer({
 
   // 换个整理方式：免重跑 ASR，新 run 只重生成摘要并原地更新笔记的「摘要」小节
   const startRestyle = useCallback(async () => {
-    if (!runId || restyleSubmitting) return;
+    if (!runId || restyleSubmitting || (styleKey === 'custom' && !customPrompt.trim())) return;
     setRestyleSubmitting(true);
     try {
       const res = await restyleTranscribeRun(runId, {
@@ -644,16 +645,6 @@ export function TranscribeFlowDrawer({
               );
             })}
           </div>
-          {styleKey === 'custom' && (
-            <textarea
-              value={customPrompt}
-              onChange={(e) => setCustomPrompt(e.target.value)}
-              rows={3}
-              placeholder="描述你想要的整理方式，例如：按时间线整理成流水记录，标注每件事的相关人。"
-              className="mb-2 w-full resize-none rounded-lg px-3 py-2 text-[12px] text-token-primary outline-none"
-              style={{ background: 'var(--bg-input)', border: '1px solid var(--border-faint)' }}
-            />
-          )}
           {selectedStyle?.contextInput ? (
             <div className="mb-2.5">
               <div className="mb-1.5 flex items-center justify-between gap-2">
@@ -669,14 +660,10 @@ export function TranscribeFlowDrawer({
                 )}
               </div>
               <p className="mb-2 text-[11px] leading-relaxed text-token-muted">{selectedStyle.contextInput.description}</p>
-              <textarea
-                value={styleContext}
-                onChange={(e) => setStyleContext(e.target.value)}
-                rows={6}
-                placeholder={selectedStyle.contextInput.placeholder}
-                className="w-full resize-y rounded-lg px-3 py-2 text-[12px] leading-relaxed text-token-primary outline-none"
-                style={{ background: 'var(--bg-input)', border: '1px solid var(--border-faint)' }}
-              />
+              <AiComposer value={styleContext} onChange={setStyleContext} multilineOnly manuscript
+                label={selectedStyle.contextInput.label} placeholder={selectedStyle.contextInput.placeholder}
+                hideSend={styleKey === 'custom'} showLabel sendLabel="开始整理" onSubmit={startRestyle}
+                busy={restyleSubmitting} busyLabel="正在提交" />
               {meetingContextFields.length > 0 && (
                 <div className="mt-2 rounded-md px-3 py-2" style={{ background: 'var(--bg-elevated)' }}>
                   <p className="mb-1.5 text-[10px] font-semibold text-token-muted">已识别字段</p>
@@ -690,22 +677,22 @@ export function TranscribeFlowDrawer({
                 </div>
               )}
             </div>
+          ) : styleKey === 'custom' ? (
+            <input value={styleContext} onChange={(e) => setStyleContext(e.target.value)}
+              placeholder="补充背景（可选），例如参会人和会议主题" aria-label="补充背景"
+              className="mb-2.5 w-full rounded-lg px-3 py-2 text-base sm:text-sm text-token-primary"
+              style={{ background: 'var(--bg-input)', border: '1px solid var(--border-faint)' }} />
           ) : (
-            <input
-              value={styleContext}
-              onChange={(e) => setStyleContext(e.target.value)}
-              placeholder="补充背景（可选），例如：参会人：张三、李四；主题：季度复盘"
-              className="mb-2.5 w-full rounded-lg px-3 py-2 text-[12px] text-token-primary outline-none"
-              style={{ background: 'var(--bg-input)', border: '1px solid var(--border-faint)' }}
-            />
+            <AiComposer value={styleContext} onChange={setStyleContext} multilineOnly label="补充背景"
+              placeholder="补充背景（可选），例如参会人和会议主题"
+              showLabel sendLabel="开始整理" onSubmit={startRestyle} busy={restyleSubmitting} busyLabel="正在提交" />
           )}
-          <Button
-            variant="secondary"
-            size="sm"
-            disabled={restyleSubmitting || (styleKey === 'custom' && !customPrompt.trim())}
-            onClick={() => { void startRestyle(); }}>
-            {restyleSubmitting ? <MapSpinner size={12} /> : null} 生成{styles.find(style => style.key === styleKey)?.label || '整理结果'}
-          </Button>
+          {styleKey === 'custom' && (
+            <AiComposer value={customPrompt} onChange={setCustomPrompt} multilineOnly label="自定义整理要求"
+              placeholder="想怎么整理？如按人物分段，只保留结论和待办"
+              showLabel sendLabel="开始整理" onSubmit={startRestyle} disabled={!customPrompt.trim()}
+              busy={restyleSubmitting} busyLabel="正在提交" />
+          )}
         </div>
       )}
 

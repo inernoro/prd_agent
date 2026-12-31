@@ -1,3 +1,5 @@
+import { StreamingText } from '@/components/streaming/StreamingText';
+import { AiComposer } from '@/components/design/AiComposer';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ReactFlow,
@@ -16,10 +18,7 @@ import {
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import {
-  Sparkles,
-  Loader2,
   AlertCircle,
-  StopCircle,
   Save,
   RefreshCw,
   Image as ImageIcon,
@@ -132,6 +131,7 @@ function FlowInner({ meta }: Props) {
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([]);
 
   const abortRef = useRef<AbortController | null>(null);
+  useEffect(() => () => { abortRef.current?.abort(); }, []);
 
   // 加载素材库（按 equipmentType 匹配节点）
   useEffect(() => {
@@ -212,6 +212,7 @@ function FlowInner({ meta }: Props) {
       body: { title: title || '未命名流程', associationMode, description },
       signal: ac.signal,
       onEvent: (evt) => {
+        if (ac.signal.aborted) return;
         const data = evt.data ? safeJson(evt.data) : null;
         if (!data) return;
         switch (evt.event) {
@@ -245,11 +246,13 @@ function FlowInner({ meta }: Props) {
         }
       },
     });
-    if (!success && phase !== 'error') {
+    if (ac.signal.aborted) return;
+    abortRef.current = null;
+    if (!success) {
       setPhase('error');
       setErrorMsg(errorMessage || '连接失败');
     }
-  }, [title, associationMode, description, applyParsed, phase]);
+  }, [title, associationMode, description, applyParsed]);
 
   const onAbort = useCallback(() => {
     abortRef.current?.abort();
@@ -366,33 +369,19 @@ function FlowInner({ meta }: Props) {
           </select>
 
           <label className="block text-xs text-token-secondary mb-1">流程描述（设备 + 位置 + 流向）</label>
-          <textarea
-            value={description}
-            onChange={(e) => setDescription(e.target.value)}
-            rows={10}
+          <AiComposer manuscript multilineOnly showLabel value={description} onChange={setDescription}
+            label="流程描述" sendLabel="解析流程图" onSubmit={onParse} disabled={!description.trim()}
+            busy={isStreaming} blocked={isStreaming} onStop={onAbort} stopLabel="停止解析"
             placeholder={`从灌装车间出来的瓶子，进入裹包机；
 裹包机上部装有 4 个工业相机做瓶码采集；
 裹包机后接龙门架（带 1 个工业相机做剔除校验），NC 不通过则剔除；
 继续走 80 米传送带，途经墙体上的工控机展示画面；
 最终到达箱码垛工位，由工业相机做尾箱计数。`}
-            className="w-full mb-1 rounded-md bg-token-nested border border-token-subtle px-3 py-1.5 text-sm text-token-primary placeholder-token-muted focus:outline-none focus:border-amber-400/60"
           />
         </section>
 
         <section className="rounded-xl bg-token-nested p-4 flex flex-col gap-2">
           <div className="flex flex-wrap gap-2">
-            <Button onClick={onParse} disabled={isStreaming || !description.trim()} className="!h-9 !px-3 !text-xs">
-              {isStreaming ? (
-                <><Loader2 className="w-3.5 h-3.5 animate-spin mr-1" /> 解析中…</>
-              ) : (
-                <><Sparkles className="w-3.5 h-3.5 mr-1" /> AI 解析为流程图</>
-              )}
-            </Button>
-            {isStreaming && (
-              <Button variant="ghost" onClick={onAbort} className="!h-9 !px-3 !text-xs">
-                <StopCircle className="w-3.5 h-3.5 mr-1" /> 中止
-              </Button>
-            )}
             <Button variant="primary" onClick={onSave} disabled={nodes.length === 0} className="!h-9 !px-3 !text-xs">
               <Save className="w-3.5 h-3.5 mr-1" /> {savedId ? '更新' : '保存'}
             </Button>
@@ -475,16 +464,16 @@ function FlowInner({ meta }: Props) {
           <div className="absolute inset-0 flex items-center justify-center text-sm text-token-muted pointer-events-none">
             <div className="text-center">
               <Layers className="w-8 h-8 mx-auto mb-2 opacity-50" />
-              填好描述 → 点「AI 解析」即可看到流程图
+              填好描述 → 点「解析流程图」即可看到流程图
             </div>
           </div>
         )}
         {thinkText && phase === 'streaming' && (
           <div
-            className="absolute bottom-2 right-2 max-w-[340px] max-h-[180px] overflow-y-auto rounded bg-black/70 backdrop-blur px-2 py-1.5 text-[10px] text-token-secondary font-mono whitespace-pre-wrap"
+            className="absolute bottom-2 right-2 max-w-[340px] max-h-[180px] overflow-y-auto rounded bg-token-nested px-3 py-2 text-xs text-token-primary font-mono whitespace-pre-wrap"
             style={{ overscrollBehavior: 'contain' }}
           >
-            {thinkText.length > 1200 ? thinkText.slice(-1200) : thinkText}
+            <StreamingText text={thinkText} streaming maxTailChars={1200} />
           </div>
         )}
       </div>

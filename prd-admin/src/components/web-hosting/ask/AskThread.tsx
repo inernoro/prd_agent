@@ -29,7 +29,7 @@ export function AskAnswer({ message, title, children }: {
     <StreamingText
       text={message.streaming ? askStreamingText(visible) : visible}
       streaming={!!message.streaming}
-      markdown
+      markdown paced
       cursor={false}
       renderMarkdown={content => <AskMarkdown content={content} sourceTitle={title} streaming={!!message.streaming} />}
     />
@@ -61,6 +61,7 @@ interface Props {
   phaseMessage: string;
   elapsedSeconds: number;
   onCancel?: () => void;
+  stopInComposer?: boolean;
   /** 起手态（长条）下不渲染开场白那段引导——长条自己已经写了「只依据本页正文」 */
   hideIntro?: boolean;
 }
@@ -106,7 +107,7 @@ function followLatest(view: HTMLDivElement, question: HTMLDivElement | null) {
 export default function AskThread({
   messages, welcome, title, openingQuestions, onPick, onRate,
   refusal, refusalServerMessage, onLogin, onRetry,
-  isBusy, phaseMessage, elapsedSeconds, onCancel, hideIntro, intro, renderMessage, afterMessages, hideActions, scrollRef, editing,
+  isBusy, phaseMessage, elapsedSeconds, onCancel, stopInComposer, hideIntro, intro, renderMessage, afterMessages, hideActions, scrollRef, editing,
 }: Props) {
   const localRef = useRef<HTMLDivElement>(null);
   const innerRef = scrollRef ?? localRef;
@@ -222,7 +223,7 @@ export default function AskThread({
       {isBusy && <div role="status" aria-live="polite"
         style={{ marginTop: 10, flexShrink: 0, display: 'flex', alignItems: 'center', gap: 8, color: 'var(--text-secondary)', fontSize: 12 }}>
         <span>{phaseMessage || '正在思考…'}{elapsedSeconds > 0 ? ` · 已等待 ${elapsedSeconds} 秒` : ''}</span>
-        {onCancel && <button type="button" onClick={onCancel} aria-label="停止回答"
+        {!stopInComposer && onCancel && <button type="button" onClick={onCancel} aria-label="停止回答"
           style={{ display: 'inline-flex', alignItems: 'center', gap: 5, minHeight: 28, marginLeft: 'auto' }}>
           <Square size={10} fill="currentColor" />停止
         </button>}
@@ -249,7 +250,7 @@ export function AskThinking({ text, streaming }: { text: string; streaming: bool
       onScroll={({ currentTarget }) => {
         followsEnd.current = currentTarget.scrollHeight - currentTarget.scrollTop - currentTarget.clientHeight < 24;
       }}>
-      <StreamingText text={visible} mode="typewriter" streaming={streaming} cursor={false} />
+      <StreamingText text={visible} paced streaming={streaming} cursor={false} />
     </div>
   </details>;
 }

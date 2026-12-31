@@ -32,6 +32,9 @@ public interface IChatAgentService
     Task<ChatAgentTurnAccepted> SendMessageAsync(
         string userId, string sessionId, string content, CancellationToken ct);
 
+    /// <summary>明确要求停止自己会话中的指定轮次。接收中断不会调用此接口。</summary>
+    Task<bool> StopTurnAsync(string userId, string sessionId, string turnId, CancellationToken ct);
+
     /// <summary>后台 worker 调用：真正把这一轮转给运行时并把事件写回。</summary>
     Task RunTurnAsync(string sessionId, string turnId, CancellationToken ct);
 
@@ -136,6 +139,12 @@ public interface IChatAgentTurnQueue
     ValueTask EnqueueAsync(ChatAgentTurnJob job, CancellationToken ct);
 
     IAsyncEnumerable<ChatAgentTurnJob> DequeueAsync(CancellationToken ct);
+
+    /// <summary>尚未转交运行时时标记取消。已转交则由运行时决定是否能停止。</summary>
+    bool TryStopQueued(string sessionId, string turnId);
+
+    /// <summary>原子移交，返回移交前是否已收到停止请求。</summary>
+    bool TakeStopRequest(string sessionId, string turnId);
 }
 
 public sealed record ChatAgentTurnJob(string SessionId, string TurnId)

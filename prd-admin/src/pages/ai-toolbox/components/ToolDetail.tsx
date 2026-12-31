@@ -1,3 +1,8 @@
+import { useToolboxTurn } from './useToolboxTurn';
+import { useFollowAnswer } from '@/components/streaming/useFollowAnswer';
+import { AiPending } from '@/components/streaming/AiPending';
+import { AiAnswer } from '@/components/streaming/AiAnswer';
+import { AiComposer } from '@/components/design/AiComposer';
 import { useShallow } from 'zustand/react/shallow';
 import { useState, useRef, useEffect, useCallback, memo } from 'react';
 import { GlassCard } from '@/components/design/GlassCard';
@@ -9,7 +14,6 @@ import { useAuthStore } from '@/stores/authStore';
 import { formatDistanceToNow } from '@/lib/dateUtils';
 import {
   streamDirectChat,
-  uploadAttachment,
   listToolboxSessions,
   createToolboxSession,
   deleteToolboxSession,
@@ -23,20 +27,17 @@ import {
 } from '@/services/real/aiToolbox';
 import type { DirectChatMessage, ToolboxSessionInfo, TokenInfo } from '@/services/real/aiToolbox';
 import {
-  ArrowLeft, Edit, Trash2, Zap, Tag, Calendar, User, Send,
-  FileText, Palette, PenTool, Bug, Code2, Languages, FileSearch, BarChart3,
+  ArrowLeft, Edit, Trash2, Zap, Tag, Calendar, User, FileText, Palette, PenTool, Bug, Code2, Languages, FileSearch, BarChart3,
   Bot, Lightbulb, Target, Wrench, Sparkles, Rocket, MessageSquare,
   Brain, Cpu, Database, Globe, Image, Music, Video, BookOpen,
   GraduationCap, Briefcase, Heart, Star, Shield, Lock, Search, Layers,
   Swords, Paperclip, ImagePlus, X, File,
   Plus, MessageCircle, Link2, Globe2, AlertCircle,
-  Square, Copy, Check, RotateCcw, RefreshCw, Download, Eraser,
+  Copy, Check, RotateCcw, RefreshCw, Download, Eraser,
   ThumbsUp, ThumbsDown, Pencil, Archive, Pin, ChevronDown,
   Eye, ChevronRight,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
-import { Markdown } from '@/components/markdown/Markdown';
-import { MapSpinner } from '@/components/ui/VideoLoader';
 import remarkMath from 'remark-math';
 import rehypeRaw from 'rehype-raw';
 import rehypeSanitize, { defaultSchema } from 'rehype-sanitize';
@@ -47,7 +48,6 @@ import 'katex/dist/katex.min.css';
 import { toast } from '@/lib/toast';
 import { systemDialog } from '@/lib/systemDialog';
 import { SseTypingBlock } from '@/components/sse/SseTypingBlock';
-import { StreamingText } from '@/components/streaming';
 
 // 图标组件映射
 const ICON_MAP: Record<string, LucideIcon> = {
@@ -128,7 +128,13 @@ export function ToolDetail() {
   const [isDeleting, setIsDeleting] = useState(false);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [attachments, setAttachments] = useState<Attachment[]>([]);
-  const [isLoading, setIsLoading] = useState(false);
+  const { begin, stop, busy: isLoading, preparing } = useToolboxTurn();
+  const readVersion = useRef(0);
+  const stopAnswer = () => {
+    stop();
+    setMessages(prev => prev.map(m => m.isStreaming
+      ? { ...m, isStreaming: false, content: m.content || '已停止接收' } : m));
+  };
 
   // Session management
   const [sessions, setSessions] = useState<ToolboxSessionInfo[]>([]);
@@ -162,26 +168,11 @@ export function ToolDetail() {
   // Fork（创建副本）正在执行 — 需要放在所有 early return 之前，避免违反 Rules of Hooks
   const [isForking, setIsForking] = useState(false);
 
-  const messagesEndRef = useRef<HTMLDivElement>(null);
+  const messagesRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const imageInputRef = useRef<HTMLInputElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
-  const abortRef = useRef<(() => void) | null>(null);
-
-  useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages]);
-
-  useEffect(() => {
-    if (textareaRef.current) {
-      textareaRef.current.style.height = 'auto';
-      textareaRef.current.style.height = Math.min(textareaRef.current.scrollHeight, 150) + 'px';
-    }
-  }, [input]);
-
-  useEffect(() => {
-    return () => { abortRef.current?.(); };
-  }, []);
+  useFollowAnswer(messagesRef, `${currentSessionId}-${messages.filter(m => m.role === 'user').length}`);
 
   // Debounce session search
   useEffect(() => {
@@ -208,6 +199,7 @@ export function ToolDetail() {
 
   const loadSessions = useCallback(async () => {
     if (!selectedItem) return;
+    const read = readVersion.current;
     setSessionsLoading(true);
     try {
       const res = await listToolboxSessions(selectedItem.id, {
@@ -218,7 +210,7 @@ export function ToolDetail() {
       if (res.success && res.data) {
         setSessions(res.data.sessions);
         // Auto-select the most recent session if none selected, or none
-        if (!currentSessionId && res.data.sessions.length > 0) {
+        if (!currentSessionId && read === readVersion.current && res.data.sessions.length > 0) {
           await switchToSession(res.data.sessions[0].id);
         }
       }
@@ -227,6 +219,8 @@ export function ToolDetail() {
   }, [selectedItem?.id, debouncedSearch, sessionSortBy, showArchived]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const switchToSession = async (sessionId: string) => {
+    const read = ++readVersion.current;
+    stop();
     setCurrentSessionId(sessionId);
     setMessages([]);
     try {
@@ -258,6 +252,7 @@ export function ToolDetail() {
           });
         }
 
+        if (read !== readVersion.current) return;
         setMessages(res.data.messages.map(m => {
           const ids = m.attachmentIds?.length ? m.attachmentIds : undefined;
           // Build attachments array with real URLs for rendering
@@ -286,7 +281,7 @@ export function ToolDetail() {
   };
 
   async function handleNewSession() {
-    if (!selectedItem) return;
+    if (!selectedItem || isLoading) return;
     try {
       const res = await createToolboxSession(selectedItem.id);
       if (res.success && res.data) {
@@ -417,14 +412,14 @@ export function ToolDetail() {
       } else if (mod && e.shiftKey && e.key === 'E') {
         e.preventDefault();
         handleExportChat();
-      } else if (e.key === 'Escape') {
+      } else if (e.key === 'Escape' && isLoading && !e.isComposing) {
         e.preventDefault();
-        abortRef.current?.();
+        stopAnswer();
       }
     };
     document.addEventListener('keydown', handler);
     return () => document.removeEventListener('keydown', handler);
-  }); // eslint-disable-line react-hooks/exhaustive-deps
+  });
 
   if (!selectedItem) return null;
 
@@ -457,15 +452,22 @@ export function ToolDetail() {
     messagesSnapshot?: ChatMessage[],
     regenerateOnly?: boolean, // true = don't re-add user message, just regenerate assistant
   ) => {
-    const messageText = (overrideMessage || input).trim();
-    if (!messageText && attachments.length === 0 && !overrideAttachmentIds?.length) return;
-    if (!selectedItem) return;
+    const messageText = (overrideMessage ?? input).trim();
+    const includeDraft = !regenerateOnly && overrideAttachmentIds === undefined;
+    const files = includeDraft ? attachments.map(a => a.file) : [];
+    if (!messageText && !files.length && !overrideAttachmentIds?.length) return;
+    if (!selectedItem || isLoading) return;
+    const turn = await begin(files);
+    if (!turn || turn.signal.aborted) return;
+    readVersion.current++;
+    const attachmentIds = overrideAttachmentIds ?? turn.ids;
 
     // Ensure we have a session
     let sessionId = currentSessionId;
     if (!sessionId) {
       try {
         const res = await createToolboxSession(selectedItem.id);
+        if (turn.signal.aborted) return;
         if (res.success && res.data) {
           sessionId = res.data.id;
           setSessions(prev => [res.data!, ...prev]);
@@ -474,6 +476,7 @@ export function ToolDetail() {
       } catch { /* continue without session */ }
     }
 
+    if (turn.signal.aborted) return;
     const assistantId = (Date.now() + 1).toString();
 
     if (regenerateOnly) {
@@ -482,82 +485,32 @@ export function ToolDetail() {
         ...prev,
         { id: assistantId, role: 'assistant', content: '', timestamp: new Date(), isStreaming: true },
       ]);
-      setIsLoading(true);
     } else {
       // Normal send: create user message + assistant placeholder
       const userMessage: ChatMessage = {
         id: Date.now().toString(),
         role: 'user',
         content: messageText,
-        attachments: attachments.map(a => ({ id: a.id, name: a.name, type: a.type, url: a.preview, size: a.file.size })),
-        attachmentIds: [], // will be filled after upload
+        attachments: includeDraft ? attachments.map(a => ({ id: a.id, name: a.name, type: a.type, url: a.preview, size: a.file.size }))
+          : messages.find(m => m.attachmentIds === overrideAttachmentIds)?.attachments,
+        attachmentIds,
         timestamp: new Date(),
       };
-
-      const currentAttachments = [...attachments];
-      const hasNewAttachments = !overrideAttachmentIds && currentAttachments.length > 0;
 
       setMessages(prev => [
         ...prev,
         userMessage,
         { id: assistantId, role: 'assistant', content: '', timestamp: new Date(), isStreaming: true },
       ]);
-      setInput('');
-      setAttachments([]);
-      setIsLoading(true);
-
-      // Handle file uploads for new messages — sequential with per-file progress
-      const uploadedIds: string[] = [];
-      if (hasNewAttachments) {
-        const total = currentAttachments.length;
-        for (let i = 0; i < total; i++) {
-          const att = currentAttachments[i];
-          setMessages(prev => prev.map(m =>
-            m.id === assistantId
-              ? { ...m, content: `⬆ 正在上传 (${i + 1}/${total})：${att.name}  [${formatFileSize(att.file.size)}]` }
-              : m
-          ));
-          try {
-            const res = await uploadAttachment(att.file);
-            if (res.success && res.data?.attachmentId) {
-              uploadedIds.push(res.data.attachmentId);
-            } else {
-              toast.error(`"${att.name}" 上传失败`, res.error?.message || '未知错误');
-            }
-          } catch {
-            toast.error(`"${att.name}" 上传异常`);
-          }
-        }
-        if (uploadedIds.length === 0) {
-          setMessages(prev => prev.map(m =>
-            m.id === assistantId ? { ...m, content: '所有文件上传失败，请重试。', isStreaming: false } : m
-          ));
-          setIsLoading(false);
-          return;
-        }
-        const failCount = total - uploadedIds.length;
-        if (failCount > 0) {
-          toast.warning(`${failCount} 个文件上传失败，已跳过`);
-        }
-        setMessages(prev => prev.map(m =>
-          m.id === assistantId ? { ...m, content: '' } : m
-        ));
-      }
-
-      // Merge uploaded IDs with override IDs
-      if (!overrideAttachmentIds) {
-        overrideAttachmentIds = uploadedIds.length > 0 ? uploadedIds : undefined;
-      }
-
-      // Store attachmentIds on the user message
-      if (overrideAttachmentIds && overrideAttachmentIds.length > 0) {
-        setMessages(prev => prev.map(m => m.id === userMessage.id ? { ...m, attachmentIds: overrideAttachmentIds! } : m));
+      if (includeDraft) {
+        setInput('');
+        setAttachments([]);
       }
 
       // Persist user message to backend
       if (sessionId) {
         appendToolboxMessage(sessionId, {
-          role: 'user', content: messageText, attachmentIds: overrideAttachmentIds ?? [],
+          role: 'user', content: messageText, attachmentIds,
         }).then(() => {
           // Backend auto-sets title from first message — sync locally
           const currentSession = sessions.find(s => s.id === sessionId);
@@ -576,7 +529,6 @@ export function ToolDetail() {
     }
 
     // Build history (include attachmentIds so backend can inject images for multi-turn context)
-    const attachmentIds: string[] = overrideAttachmentIds ? [...overrideAttachmentIds] : [];
     const historySource = messagesSnapshot ?? messages;
     const history: DirectChatMessage[] = historySource.map(m => ({
       role: m.role,
@@ -594,9 +546,11 @@ export function ToolDetail() {
       history,
       attachmentIds: attachmentIds.length > 0 ? attachmentIds : undefined,
       onStart: (info) => {
+        if (turn.signal.aborted) return;
         if (info.model) setCurrentModel(info.model);
       },
       onThinking: (content) => {
+        if (turn.signal.aborted) return;
         setMessages(prev => prev.map(m =>
           m.id === assistantId
             ? { ...m, thinkingContent: (m.thinkingContent || '') + content }
@@ -604,20 +558,21 @@ export function ToolDetail() {
         ));
       },
       onText: (content) => {
+        if (turn.signal.aborted) return;
         fullContent += content;
         setMessages(prev => prev.map(m => m.id === assistantId ? { ...m, content: m.content + content } : m));
       },
       onError: (error) => {
+        if (turn.signal.aborted) return;
         setMessages(prev => prev.map(m =>
           m.id === assistantId ? { ...m, content: m.content || `[错误] ${error}`, isStreaming: false } : m
         ));
-        setIsLoading(false);
-        abortRef.current = null;
+        turn.finish();
       },
       onDone: (tokenInfo?: TokenInfo) => {
+        if (turn.signal.aborted) return;
         setMessages(prev => prev.map(m => m.id === assistantId ? { ...m, isStreaming: false, totalTokens: tokenInfo?.totalTokens } : m));
-        setIsLoading(false);
-        abortRef.current = null;
+        turn.finish();
         // Persist assistant message
         if (sessionId && fullContent) {
           appendToolboxMessage(sessionId, { role: 'assistant', content: fullContent }).then(() => {
@@ -629,11 +584,7 @@ export function ToolDetail() {
       },
     });
 
-    abortRef.current = abort;
-  };
-
-  const handleKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); handleSend(); }
+    turn.receive(abort);
   };
 
   const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>, type: 'file' | 'image') => {
@@ -1108,7 +1059,7 @@ export function ToolDetail() {
             </div>
           )}
           {/* Chat Messages */}
-          <div className="flex-1 min-h-0 overflow-y-auto p-4 space-y-4">
+          <div ref={messagesRef} className="flex-1 min-h-0 overflow-y-auto p-4 space-y-4">
             {messages.length === 0 ? (
               <div className="h-full flex flex-col items-center justify-center text-center px-8">
                 <div
@@ -1173,7 +1124,7 @@ export function ToolDetail() {
                     } : undefined}
                   />
                 ))}
-                <div ref={messagesEndRef} />
+
               </>
             )}
           </div>
@@ -1194,7 +1145,7 @@ export function ToolDetail() {
                     <span className="text-token-secondary text-xs truncate block max-w-[140px]">{attachment.name}</span>
                     <span className="text-token-muted text-[10px]">{formatFileSize(attachment.file.size)}</span>
                   </div>
-                  <button onClick={() => removeAttachment(attachment.id)} className="p-0.5 rounded hover-bg-soft transition-colors flex-shrink-0">
+                  <button disabled={!!preparing} aria-label="移除附件" onClick={() => removeAttachment(attachment.id)} className="p-0.5 rounded hover-bg-soft transition-colors flex-shrink-0">
                     <X size={12} style={{ color: 'var(--text-muted)' }} />
                   </button>
                 </Surface>
@@ -1203,42 +1154,18 @@ export function ToolDetail() {
           )}
 
           {/* Input Area */}
-          <div className="border-token-subtle p-4 border-t">
-            <div className="surface-inset flex items-end gap-2 p-2 rounded-xl">
-              <div className="flex items-center gap-1 pb-1">
-                <button onClick={() => fileInputRef.current?.click()} className="p-1.5 rounded-lg hover-bg-soft transition-colors" title="上传文件">
-                  <Paperclip size={18} style={{ color: 'var(--text-muted)' }} />
-                </button>
-                <button onClick={() => imageInputRef.current?.click()} className="p-1.5 rounded-lg hover-bg-soft transition-colors" title="上传图片">
-                  <ImagePlus size={18} style={{ color: 'var(--text-muted)' }} />
-                </button>
-              </div>
-              <textarea
-                ref={textareaRef}
-                value={input}
-                onChange={(e) => setInput(e.target.value)}
-                onKeyDown={handleKeyDown}
-                placeholder="输入你的消息..."
-                rows={1}
-                className="text-token-primary flex-1 bg-transparent border-none outline-none resize-none text-sm py-1.5 max-h-[150px]"
-              />
-              {isLoading ? (
-                <Button variant="secondary" size="sm" onClick={() => { abortRef.current?.(); setIsLoading(false); }} className="mb-0.5" title="停止生成">
-                  <Square size={14} />
-                </Button>
-              ) : (
-                <Button variant="primary" size="sm" onClick={() => handleSend()} disabled={!input.trim() && attachments.length === 0} className="mb-0.5">
-                  <Send size={16} />
-                </Button>
-              )}
-            </div>
-            <div className="flex items-center justify-between mt-1 px-1">
-              <span className="text-token-muted text-[10px]">
-                Enter 发送 · Shift+Enter 换行 · Ctrl+Shift+N 新对话 · Esc 停止
-              </span>
-              <span className={`text-[10px] ${input.length > 4000 ? 'text-[color:var(--status-error)]' : 'text-token-muted'}`}>
-                {input.length > 0 && `${input.length} 字`}
-              </span>
+          <div className="shrink-0 p-3">
+            {preparing && <AiPending label={preparing} />}
+            <AiComposer inputRef={textareaRef} value={input} onChange={setInput} placeholder="输入你的消息"
+              disabled={!input.trim() && !attachments.length} blocked={!!preparing} busy={isLoading}
+              onSubmit={() => void handleSend()} onStop={stopAnswer} stopLabel={preparing ? '取消发送' : '停止接收'}
+              leading={<button type="button" onClick={() => fileInputRef.current?.click()} className="ai-tool"
+                disabled={!!preparing} title="上传文件" aria-label="上传文件"><Paperclip size={17} /></button>}
+              trailing={<button type="button" onClick={() => imageInputRef.current?.click()} className="ai-tool"
+                disabled={!!preparing} title="上传图片" aria-label="上传图片"><ImagePlus size={17} /></button>} />
+            <div className="mt-1.5 hidden md:flex justify-between text-xs text-token-secondary">
+              <span>Shift+Enter 换行 · Ctrl+Shift+N 新对话 · Esc 停止</span>
+              <span>{input.length > 0 && `${input.length} 字`}</span>
             </div>
             <input ref={fileInputRef} type="file" multiple className="hidden" accept=".pdf,.doc,.docx,.txt,.md,.json,.csv,.xlsx,.xls,.ppt,.pptx" onChange={(e) => handleFileSelect(e, 'file')} />
             <input ref={imageInputRef} type="file" multiple className="hidden" accept="image/*" onChange={(e) => handleFileSelect(e, 'image')} />
@@ -1261,9 +1188,9 @@ const sanitizeSchema = {
   tagNames: [...(defaultSchema.tagNames || []), 'math', 'semantics', 'mrow', 'mi', 'mo', 'mn', 'msup', 'msub', 'mfrac', 'msqrt', 'mover', 'munder', 'mtable', 'mtr', 'mtd', 'mtext', 'annotation'],
 };
 
-const AssistantMarkdown = memo(function AssistantMarkdown({ content }: { content: string }) {
+const AssistantMarkdown = memo(function AssistantMarkdown({ content, streaming }: { content: string; streaming: boolean }) {
   return (
-    <Markdown
+    <AiAnswer text={content} streaming={streaming}
       remarkPlugins={[remarkMath]}
       rehypePlugins={[rehypeRaw, [rehypeSanitize, sanitizeSchema], rehypeKatex]}
       components={{
@@ -1332,9 +1259,7 @@ const AssistantMarkdown = memo(function AssistantMarkdown({ content }: { content
           return <blockquote className="border-l-2 pl-3 my-2 border-token-subtle" style={{ color: 'var(--text-secondary)' }}>{children}</blockquote>;
         },
       }}
-    >
-      {content}
-    </Markdown>
+    />
   );
 });
 
@@ -1442,19 +1367,8 @@ function MessageBubble({ message, accentHue, onCopy, onRegenerate, onRetry, onFe
             )}
           </div>
         )}
-        <div
-          className={`px-3 py-2 rounded-xl text-sm leading-relaxed ${isUser ? 'rounded-tr-sm' : 'rounded-tl-sm'}`}
-          style={{
-            background: isError
-              ? 'rgba(239, 68, 68, 0.1)'
-              : isUser
-                ? 'linear-gradient(135deg, rgba(var(--accent-primary-rgb), 0.15) 0%, rgba(var(--accent-primary-rgb), 0.08) 100%)'
-                : 'var(--nested-block-bg)',
-            color: isError ? 'rgb(248, 113, 113)' : 'var(--text-primary)',
-            border: isError ? '1px solid rgba(239, 68, 68, 0.2)' : undefined,
-            minHeight: '1.5em',
-          }}
-        >
+        <div className={isEditing ? 'min-w-0' : isError ? 'text-sm text-[color:var(--accent-fg-danger)]'
+          : isUser ? 'ai-question' : 'min-w-0'}>
           {isError && <AlertCircle size={14} className="inline mr-1 mb-0.5" />}
           {isEditing ? (
             <div className="flex flex-col gap-2">
@@ -1478,15 +1392,10 @@ function MessageBubble({ message, accentHue, onCopy, onRegenerate, onRetry, onFe
             isUser ? (
               message.content
             ) : (
-              <StreamingText
-                text={message.content}
-                streaming={!!message.isStreaming}
-                markdown
-                renderMarkdown={(c) => <AssistantMarkdown content={c} />}
-              />
+              <AssistantMarkdown content={message.content} streaming={!!message.isStreaming} />
             )
           ) : (
-            message.isStreaming && <MapSpinner size={16} color="var(--text-muted)" />
+            message.isStreaming && <AiPending />
           )}
         </div>
         {/* Action buttons row */}

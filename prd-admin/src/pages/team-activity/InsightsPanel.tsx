@@ -912,7 +912,7 @@ export function InsightsPanel({ from, to }: { from?: string; to?: string }) {
                       <MarkdownContent content={brief.typing} variant="reading" />
                     ) : (
                       <div className="text-[12.5px] leading-relaxed text-token-primary">
-                        <StreamingText text={brief.typing} streaming mode="blur" />
+                        <StreamingText text={brief.typing} streaming />
                       </div>
                     )
                   ) : brief.phase === 'connecting' || brief.phase === 'streaming' ? (

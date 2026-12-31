@@ -197,7 +197,7 @@ describe('单页语音创作工作台', () => {
     await render();
     expect(host.textContent).toContain('当前模型池尚未配置');
     expect(host.textContent).toContain('产品介绍');
-    expect(host.querySelector<HTMLButtonElement>('.speech-generate-button')?.disabled).toBe(true);
+    expect(host.querySelector<HTMLButtonElement>('.ai-composer button[aria-label="生成语音"]')?.disabled).toBe(true);
   });
 
   it('历史查询失败不显示误导性的无成品空态', async () => {
@@ -274,10 +274,10 @@ describe('单页语音创作工作台', () => {
     expect(host.textContent).toContain('今日已用 200 字');
     expect(host.textContent).toContain('剩余 3,800 字');
     expect(host.textContent).toContain('自动分 3 段');
-    expect(host.querySelector<HTMLButtonElement>('.speech-generate-button')!.disabled).toBe(false);
+    expect(host.querySelector<HTMLButtonElement>('.ai-composer button[aria-label="生成语音"]')!.disabled).toBe(false);
     await editStudioText('甲'.repeat(3801));
     expect(host.textContent).toContain('还差 1 字');
-    expect(host.querySelector('.speech-generate-button')).toBeNull();
+    expect(host.querySelector('.ai-composer button[aria-label="生成语音"]')).toBeNull();
   });
 
   it('管理员可一键启用空环境、今日翻倍并进入环境配置', async () => {

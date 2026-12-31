@@ -207,8 +207,8 @@ export async function generateTutorialEmailTemplate(data: {
   language?: string;
   extraRequirements?: string;
   messages?: Array<{ role: string; content: string }>;
-}): Promise<ApiResponse<{ htmlContent: string; model?: string; tokens?: number }>> {
-  return apiRequest(api.tutorialEmail.generate(), { method: 'POST', body: data });
+}, signal?: AbortSignal): Promise<ApiResponse<{ htmlContent: string; model?: string; tokens?: number }>> {
+  return apiRequest(api.tutorialEmail.generate(), { method: 'POST', body: data, signal });
 }
 
 // ========== Quick Send ==========

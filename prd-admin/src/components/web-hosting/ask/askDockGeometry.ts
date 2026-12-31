@@ -16,6 +16,7 @@ export interface AskDockViewport {
   /** iOS 手势条高度（env(safe-area-inset-bottom) 的实测值，非 iOS 为 0） */
   safeBottom: number;
   chatWidth?: number;
+  barHeight?: number;
 }
 
 export interface AskDockBox {
@@ -58,8 +59,8 @@ export function askDockGeometry(state: AskDockState, v: AskDockViewport): AskDoc
         // 桌面端抬高一点给下方的额度小条留位；手机端没有那条，贴着底就行
         bottom: v.isMobile ? floorGap : 39 + floorGap,
         width,
-        height: v.isMobile ? 50 : 54,
-        radius: '999px',
+        height: v.barHeight ?? 54,
+        radius: 'var(--radius-panel)',
       };
     }
     case 'rail':

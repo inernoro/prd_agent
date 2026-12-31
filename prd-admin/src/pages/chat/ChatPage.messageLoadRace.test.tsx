@@ -8,7 +8,7 @@ import { ChatPage } from './ChatPage';
 
 const service = vi.hoisted(() => ({
   listChatSessions: vi.fn(), createChatSession: vi.fn(), renameChatSession: vi.fn(),
-  deleteChatSession: vi.fn(), listChatMessages: vi.fn(), sendChatMessage: vi.fn(), streamChatEvents: vi.fn(),
+  deleteChatSession: vi.fn(), listChatMessages: vi.fn(), sendChatMessage: vi.fn(), stopChatTurn: vi.fn(), streamChatEvents: vi.fn(),
 }));
 vi.mock('@/services/real/chatAgentService', () => service);
 
@@ -100,7 +100,7 @@ describe('ChatPage pending history response ownership', () => {
       expect(container.textContent).not.toContain('在。想聊什么直接说。');
       expect(streams).toHaveLength(2);
       expect(streams[1].signal.aborted).toBe(false);
-      expect(input.disabled).toBe(phase === 'running');
+      expect(input.disabled || input.readOnly).toBe(phase === 'running');
       if (phase !== 'running') expect(container.textContent).toContain('对话运行时还没配置好');
     } finally {
       await act(async () => { root.unmount(); });
@@ -174,6 +174,43 @@ describe('ChatPage pending history response ownership', () => {
       expect(container.textContent).toContain('已保存的历史问题');
       expect(service.streamChatEvents).toHaveBeenCalledWith('session', 7, expect.any(Function), expect.any(AbortSignal));
       expect(service.sendChatMessage).not.toHaveBeenCalled();
+    } finally { await act(async () => { root.unmount(); }); }
+  });
+
+  it.each([true, false])('waits for the authoritative stopped event after stop accepted=%s', async accepted => {
+    service.listChatMessages.mockResolvedValue(wire({ items: [] }));
+    const streams: Array<(evt: ChatStreamEvent) => void> = [];
+    service.streamChatEvents.mockImplementation((_id, _seq, emit) => { streams.push(emit); return Promise.resolve(); });
+    service.stopChatTurn.mockResolvedValue(wire({ accepted }));
+    const container = document.createElement('div');
+    const root = createRoot(container);
+    try {
+      await act(async () => { root.render(<ChatPage />); });
+      const input = container.querySelector('textarea')!;
+      const action = container.querySelector<HTMLButtonElement>('.ai-submit')!;
+      await act(async () => { enterText(input, '只发一次'); });
+      await act(async () => { action.click(); });
+      await act(async () => {
+        streams[0]({ seq: 7, type: 'idle', payload: {} });
+        streams[1]({ seq: 9, type: 'text_delta', payload: { text: '已经返回的回答' } });
+      });
+      expect(container.querySelector('.ai-submit')).toBe(action);
+      expect(action.getAttribute('aria-label')).toBe('停止回答');
+      await act(async () => { action.click(); });
+      expect(service.stopChatTurn).toHaveBeenCalledWith('session', 'turn');
+      await act(async () => {
+        streams[1]({ seq: 10, type: 'turn_started', payload: { turnId: 'turn' } });
+      });
+      expect(action.disabled).toBe(accepted);
+      expect(action.getAttribute('aria-label')).toBe(accepted ? '正在停止' : '停止回答');
+      expect(container.textContent).not.toContain('已停止回答');
+      await act(async () => {
+        streams[1]({ seq: 11, type: 'done', payload: { stopped: accepted, text: '已经返回的回答' } });
+      });
+      expect(container.textContent).toContain('已经返回的回答');
+      expect(container.textContent?.includes('已停止回答')).toBe(accepted);
+      expect(action.getAttribute('aria-label')).toBe('发送');
+      expect(input.disabled || input.readOnly).toBe(false);
     } finally { await act(async () => { root.unmount(); }); }
   });
 });

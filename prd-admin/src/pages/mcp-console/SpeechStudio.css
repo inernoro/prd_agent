@@ -14,7 +14,6 @@
   outline: 2px solid var(--accent-primary);
   outline-offset: -2px;
 }
-.speech-studio .speech-composer-textarea:focus-visible,
 .speech-studio .speech-popover-search input:focus-visible {
   outline: none;
 }
@@ -42,38 +41,9 @@
   gap: 10px;
 }
 
-/* 左侧固定输入盒：参考快速创作 .qc-composer，选音色/调参数均浮动弹出，绝不晃动文本框；
-   采用纯内收 inset 描边（R-11/R-14），在任何滚动容器内四边零裁切 */
-.speech-composer-box {
-  display: flex;
-  flex-direction: column;
-  border-radius: var(--radius-dialog, 18px);
-  background: var(--bg-card);
-  box-shadow: var(--edge-subtle), var(--paper-lift-1);
-  transition: box-shadow .2s ease;
-}
-.speech-composer-box:focus-within {
-  box-shadow: var(--edge-focus), var(--paper-lift-1);
-}
-.speech-composer-textarea {
-  display: block;
-  width: 100%;
-  min-height: 204px;
-  resize: none;
-  border: 0;
-  outline: none;
-  background: transparent;
-  padding: 18px 20px 10px;
-  color: var(--text-primary);
-  caret-color: var(--accent-primary);
-  font-size: 15.5px;
-  line-height: 1.85;
-}
-.speech-composer-textarea::placeholder {
-  color: var(--text-muted);
-}
-
-/* 输入框底部操作栏：左置音色/参数选择芯片，右置字数与主生成按钮 */
+/* 长文输入沿用统一编辑器，音色与计数保持在输入区下方。 */
+.speech-composer-box { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.speech-composer-box .ai-composer textarea { min-height: 204px; }
 .speech-composer-tools {
   display: flex;
   align-items: center;
@@ -153,11 +123,6 @@
   color: var(--text-muted);
   white-space: nowrap;
 }
-.speech-generate-button {
-  flex-shrink: 0;
-  min-width: 108px;
-}
-
 /* 输入框下方安静状态条 */
 .speech-composer-sub {
   display: flex;
@@ -778,7 +743,7 @@
   .speech-composer, .speech-results, .speech-setup { overflow: visible; max-height: none; }
 }
 @media (max-width: 767px) {
-  .speech-composer-textarea { min-height: 164px; padding: 14px 16px 8px; font-size: 16px; }
+  .speech-composer-box .ai-composer textarea { min-height: 164px; }
   .speech-composer-tools { padding: 8px 10px; }
   .speech-picker-chip { min-height: 38px; }
   .speech-composer-submit { width: 100%; justify-content: space-between; }

@@ -1,0 +1,163 @@
+/* 单行 54，实际热区 44，图标底 36。热区在输入框内，不靠扩大伪元素抢占文字选区。 */
+.ai-composer {
+  position: relative;
+  width: 100%;
+  min-width: 0;
+  flex: none;
+  box-sizing: border-box;
+  padding: 5px;
+  border-radius: var(--radius-panel);
+  background: var(--nested-block-bg);
+  color: var(--text-primary);
+  transition: box-shadow 160ms ease;
+}
+.ai-composer:focus-within { box-shadow: var(--edge-focus); }
+.ai-composer-line {
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  min-width: 0;
+  min-height: 44px;
+}
+.ai-composer .ai-composer-line > textarea {
+  field-sizing: content;
+  box-sizing: border-box;
+  flex: 1 1 0%;
+  min-width: 0;
+  width: 100%;
+  min-height: 44px;
+  max-height: var(--ai-input-max-height, 116px);
+  margin: 0;
+  padding: 10px 9px;
+  font: inherit;
+  font-size: 14px;
+  line-height: 24px;
+  color: inherit;
+  background: transparent;
+  border: none;
+  border-radius: var(--radius-item);
+  resize: none;
+  overflow-wrap: anywhere;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  outline: none;
+  box-shadow: none;
+}
+.ai-composer .ai-composer-line > textarea:placeholder-shown {
+  height: 44px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.ai-composer-line > textarea::placeholder { color: var(--text-secondary); opacity: 1; }
+.ai-composer-line > textarea:disabled { cursor: not-allowed; }
+.ai-submit, .ai-composer .ai-tool {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 4px;
+  border: 0;
+  border-radius: var(--radius-control);
+  width: 44px;
+  height: 44px;
+  flex: none;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.ai-submit[data-wide] { width: 96px; }
+.ai-composer .ai-submit[data-wide] { max-width: 40%; }
+.ai-composer .ai-submit:disabled, .ai-composer .ai-tool:disabled { cursor: default; }
+.ai-submit-face {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  width: 100%;
+  height: 36px;
+  font-size: 13px;
+  font-weight: 500;
+  border-radius: var(--radius-control);
+  color: var(--button-primary-fg);
+  background: var(--button-primary-bg);
+  transition: background-color 160ms ease, color 160ms ease;
+}
+.ai-submit-face > span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.ai-submit-face > svg { flex: none; }
+.ai-submit:disabled .ai-submit-face { background: var(--bg-tertiary); color: var(--text-secondary); }
+.ai-composer .ai-tool:not(:disabled):is(:hover,[aria-expanded=true]) { background: var(--bg-tertiary); }
+.ai-submit:not(:disabled):hover .ai-submit-face { background: var(--button-primary-bg-hover); }
+.ai-submit:focus-visible, .ai-tool:focus-visible { outline: 2px solid var(--accent-primary); outline-offset: -2px; }
+.ai-composer-context {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  margin: 2px 6px 4px;
+  min-width: 0;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+.ai-composer-context:empty { display: none; }
+.ai-conversation-width { width: min(100%, 760px); min-width: 0; margin-inline: auto; }
+@media (max-width: 767px) {
+  .ai-composer .ai-composer-line > textarea { font-size: 16px; }
+}
+@media (max-height: 460px) {
+  .ai-composer { --ai-input-max-height: 68px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ai-composer, .ai-submit-face { transition: none; }
+}
+
+/* 结构化编辑器保留图片引用和原生选区，基线与纯文本输入相同。 */
+.ai-composer .ai-composer-rich {
+  flex: 1 1 0%;
+  min-width: 0;
+  padding: 10px 9px !important;
+  overflow-wrap: anywhere;
+}
+.ai-composer-rich [contenteditable], .ai-composer-rich [contenteditable] + div {
+  font-size: 14px !important;
+  line-height: 24px !important;
+}
+.ai-composer-rich [contenteditable] + div {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--text-secondary) !important;
+}
+.ai-composer-rich p { margin: 0; }
+@media (max-width: 767px) {
+  .ai-composer-rich [contenteditable], .ai-composer-rich [contenteditable] + div { font-size: 16px !important; }
+}
+
+/* 长稿需要校对。表单中的 Enter 保留换行，执行仍需明确点击。 */
+.ai-composer.ai-manuscript .ai-composer-line > textarea {
+  min-height: 116px;
+  max-height: min(40dvh, 340px);
+  resize: vertical;
+  white-space: pre-wrap;
+  overflow-y: auto;
+}
+/* 窄侧栏与手机让长稿独占一行，避免整个段落被动作按钮挤到半栏。 */
+.ai-composer.ai-manuscript .ai-composer-line { flex-wrap: wrap; row-gap: 0; }
+.ai-composer.ai-manuscript .ai-submit { margin-inline-start: auto; }
+@container (max-width: 500px) {
+  .ai-composer.ai-manuscript .ai-composer-line > textarea {
+    flex-basis: 100%;
+    min-height: 92px;
+    max-height: clamp(92px, calc(40dvh - 44px), 296px);
+    resize: none;
+  }
+}
+.ai-submit[data-verbose] { width: 124px; min-width: min(104px, 100%); }
+.ai-composer-line { container-type: inline-size; }
+@container (max-width: 352px) {
+  .ai-submit[data-verbose] .ai-submit-face > svg + span { font-size: 12px; }
+  .ai-submit[data-verbose] .ai-submit-face > svg { display: none; }
+}

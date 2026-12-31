@@ -1,11 +1,14 @@
+import { AiComposer } from '@/components/design/AiComposer';
 import { PageHeader } from '@/components/design/PageHeader';
 import { SegmentPills } from '@/components/design/SegmentPills';
 import { Button } from '@/components/design/Button';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Archive, CalendarClock, Copy, Cpu, Download, FileSearch, FileText, GitCompare, GitPullRequest, Globe2, KeyRound, ListChecks, MessageSquare, MousePointerClick, Network, PauseCircle, Play, Plus, RefreshCw, Route, Search, Send, Server, ShieldCheck, Square, Terminal, UserCheck } from 'lucide-react';
+import { Archive, ArrowLeft, History, CalendarClock, Copy, Cpu, Download, FileSearch, FileText, GitCompare, GitPullRequest, Globe2, KeyRound, ListChecks, MessageSquare, MousePointerClick, Network, PauseCircle, Play, Plus, RefreshCw, Route, Search, Server, ShieldCheck, Square, Terminal, UserCheck } from 'lucide-react';
 
 import { MapSpinner, MapSectionLoader } from '@/components/ui/VideoLoader';
-import { StreamingText } from '@/components/streaming/StreamingText';
+import { SidebarResizeHandle } from '@/components/ui/SidebarResizeHandle';
+import { useHistorySidebar } from '@/components/context-ask/ReaderSidebar';
+import { useBreakpoint } from '@/hooks/useBreakpoint';
 import { MarkdownContent } from '@/components/ui/MarkdownContent';
 import { toast } from '@/lib/toast';
 import { listInfraConnections, type InfraConnectionPublicView } from '@/services/real/infraConnections';
@@ -952,6 +955,12 @@ export default function CdsAgentPage() {
   const [bootLoading, setBootLoading] = useState(true);
   // 右侧「准备情况/运行进展」面板折叠:让聊天主区可占满宽度(借鉴 Codex 右侧不占固定栏)。
   const [rightPanelCollapsed, setRightPanelCollapsed] = useState(false);
+  const [pane, setPane] = useState<'chat' | 'history' | 'progress'>('chat');
+  const { width } = useBreakpoint();
+  const narrow = width < 1280;
+  const remaining = Math.max(490, width - 770);
+  const historySize = useHistorySidebar('history', rightPanelCollapsed ? remaining : remaining * .42);
+  const progressSize = useHistorySidebar('details', remaining - historySize.width);
   const [autoScrollPaused, setAutoScrollPaused] = useState(false);
   const [nowTick, setNowTick] = useState(() => Date.now());
   const timelineRef = useRef<HTMLDivElement>(null);
@@ -3550,7 +3559,27 @@ export default function CdsAgentPage() {
     />
   );
 
+  // 两个视图共用同一个输入区。运行中可补充要求，人工接管后仍可记录。
+  const taskComposer = (simple: boolean, disabled: boolean, submit: () => void, context?: React.ReactNode) => {
+    const manual = !!activeSession?.manualTakeoverEnabled;
+    const stopping = activeSession?.status === 'stopping' || simpleRunState?.phase === 'stopping';
+    const live = activeSessionRuntimeState.isLive;
+    const canStop = live && (!prompt.trim() || disabled || stopping);
+    return <AiComposer value={prompt} onChange={setPrompt} disabled={disabled}
+      placeholder={manual ? '记录人工操作' : live ? '补充要求' : simple && simpleTaskMode === 'chat'
+        ? '输入你的问题' : '希望 Agent 做什么？'}
+      textareaProps={{ autoFocus: simple }}
+      onSubmit={submit} sendLabel={manual ? '记录' : live ? '补充要求' : '发送'}
+      blocked={busy || stopping} busy={busy || canStop} stopPending={stopping}
+      onStop={canStop && !busy ? stopSession : undefined} stopLabel="停止任务"
+      context={context} />;
+  };
+
   if (viewMode === 'simple') {
+    const backToChat = narrow && <button type="button" onClick={() => setPane('chat')}
+      className="flex h-11 items-center gap-2 text-sm text-token-primary">
+      <ArrowLeft size={16} /> 返回对话
+    </button>;
     // 过程类事件折叠进「执行过程」块；text_delta / done 的最终文本已由 assistant 消息承载，不重复渲染。
     const PROCESS_TYPES = new Set(['tool_call', 'tool_result', 'error', 'status', 'file', 'diff', 'browser', 'manual', 'hook', 'log']);
     type TimelineItem =
@@ -3803,31 +3832,13 @@ export default function CdsAgentPage() {
 	    const officialPoolReady = Boolean(runtimeStatus && runtimeStatus.instanceCount > 0 && runtimeStatus.healthyCount > 0);
 	    const liteModeActive = Boolean(runtimeStatus?.liteReviewAvailable && !officialPoolReady);
 	    const simpleComposer = (
-	      <div className="mx-auto w-full max-w-[820px] rounded-2xl p-3 transition focus-within:ring-1 focus-within:ring-inset focus-within:ring-[color:var(--border-focus)]" style={{ background: 'var(--nested-block-bg)' }}>
-	        {liteModeActive && (
-	          <div className="mb-2 rounded-lg px-3 py-2 text-[11px] leading-relaxed text-[color:var(--accent-fg-blue)]" style={{ background: 'rgba(59,130,246,0.1)', border: '1px solid transparent' }}>
-	            当前为 <strong>Lite 预览模式</strong>：尚未配置 Claude/Anthropic provider，系统改用现有模型做<strong>只读</strong>代码审查（不修改文件、不执行命令、无需审批）。结果为预览级，配置官方 provider 后自动升级为商业级审查。
-	          </div>
-	        )}
-	        <textarea
-	          value={prompt}
-	          onChange={(e) => setPrompt(e.target.value)}
-	          onKeyDown={(e) => {
-	            // 兑现 placeholder 的「回车发送」承诺。此前没有任何 onKeyDown，回车只换行不发送。
-	            // Shift+Enter 换行；输入法组字中(isComposing)的回车是选词确认，绝不当发送。
-	            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
-	              e.preventDefault();
-	              if (!sendDisabled) void runSimpleReadonlyReview();
-	            }
-	          }}
-	          rows={2}
-	          autoFocus
-	          placeholder={simpleTaskMode === 'code'
-	            ? '在此输入：告诉 Agent 要巡检什么，例如「找出当前仓库最值得修复的一个小问题，并说明如何提交 PR」'
-	            : '在此输入你的问题，回车发送（无需先填仓库）'}
-	          className="no-focus-ring min-h-[60px] max-h-[200px] w-full resize-none bg-transparent px-1 pt-0.5 text-base leading-relaxed text-token-primary outline-none placeholder:text-token-muted"
-	        />
-          {/* 只在失败时显示诊断卡(含 复制诊断/traceId)。正常发送/运行/完成阶段不再弹这张
+      <div className="ai-conversation-width">
+          {liteModeActive && (
+            <div className="mb-2 rounded-lg px-3 py-2 text-[11px] leading-relaxed text-[color:var(--accent-fg-blue)]" style={{ background: 'rgba(59,130,246,0.1)', border: '1px solid transparent' }}>
+              当前为 <strong>Lite 预览模式</strong>：尚未配置 Claude/Anthropic provider，系统改用现有模型做<strong>只读</strong>代码审查（不修改文件、不执行命令、无需审批）。结果为预览级，配置官方 provider 后自动升级为商业级审查。
+            </div>
+          )}
+        {/* 只在失败时显示诊断卡(含 复制诊断/traceId)。正常发送/运行/完成阶段不再弹这张
               「正在发送任务…」开发者卡片——进度已由对话里的用户气泡(sending/sent)+「正在生成回复/思考」
               气泡 + 右栏运行进展承载。修复用户反馈:发出去后冒出奇怪的诊断对话框。 */}
           {simpleRunState && simpleRunState.phase === 'failed' && (
@@ -3870,66 +3881,54 @@ export default function CdsAgentPage() {
               )}
             </div>
           )}
-	        {/* Codex 风:控件融合一行(模式/工作区/模型/停止/发送),不臃肿。代码模式工作区以知识库/文件夹为主,GitHub 降为可选钩子。 */}
-	        <div className="mt-1.5 flex items-center gap-2">
-	          <div className="inline-flex shrink-0 rounded-lg p-0.5" style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }}>
-	            {([{ value: 'chat', label: '对话', icon: MessageSquare }, { value: 'code', label: '代码', icon: Terminal }] as const).map((mode) => {
-	              const Icon = mode.icon;
-	              const active = simpleTaskMode === mode.value;
-	              return (
-	                <button key={mode.value} type="button" onClick={() => setSimpleTaskMode(mode.value)}
-	                  className="inline-flex h-7 items-center gap-1 rounded-md px-2.5 text-xs font-semibold"
-	                  style={active ? { background: 'rgba(96,165,250,0.18)', color: 'var(--accent-fg-blue)' } : { color: 'var(--text-muted)' }}>
-	                  <Icon size={12} />{mode.label}
-	                </button>
-	              );
-	            })}
-	          </div>
-	          {simpleTaskMode === 'code' && (
-	            <>
-	              {/* 知识库注入：UI 先占位但后端尚未支持把知识库灌进 CDS Agent 会话上下文,
-	                  createInfraAgentSession 也没有这个字段。为避免"选了却不生效"误导用户,
-	                  暂时禁用并标注「开发中」。后端 KB 注入设计落地后再启用并接 workspaceKbId。 */}
-	              <select value="" disabled title="知识库注入开发中，暂不生效"
-	                className="h-7 min-w-[150px] flex-1 rounded-md px-2 text-xs text-token-muted outline-none cursor-not-allowed"
-	                style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }}>
-	                <option value="">知识库注入（开发中）</option>
-	              </select>
-	              <input value={draft.gitRepository} onChange={(e) => setDraft((prev) => ({ ...prev, gitRepository: e.target.value }))}
-	                placeholder="可选：GitHub（钩子）"
-	                className="h-7 min-w-[110px] flex-1 rounded-md px-2.5 text-xs text-token-primary outline-none placeholder:text-token-muted"
-	                style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }} />
-	            </>
-	          )}
-	          <div className="flex-1" />
-	          {activeSession && activeSessionRuntimeState.isLive ? (
-	            <span className="hidden sm:inline-flex h-7 max-w-[190px] items-center gap-1 truncate rounded-md px-2.5 text-[11px] text-token-muted"
-	              style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }} title="本会话运行中，模型已固定；新建会话可改">
-	              <ShieldCheck size={11} className="shrink-0 text-[color:var(--accent-fg-success)]" />{activeSessionProfile?.model || activeSession.model || '默认'}
-	            </span>
-	          ) : profiles.length > 0 ? (
-	            <select value={draft.runtimeProfileId} onChange={(e) => setDraft((prev) => ({ ...prev, runtimeProfileId: e.target.value }))}
-	              title="选择模型" className="h-7 max-w-[190px] rounded-md px-2 text-xs text-token-primary outline-none"
-	              style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }}>
-	              {profiles.map((pf) => (<option key={pf.id} value={pf.id}>{pf.model || pf.name}</option>))}
-	            </select>
-	          ) : null}
-	          {activeSessionRuntimeState.isLive && (
-	            <button type="button" onClick={() => void stopSession()} disabled={busy} title="停止"
-	              className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg disabled:opacity-45"
-	              style={{ background: 'rgba(239,68,68,0.12)', border: '1px solid transparent', color: 'var(--accent-fg-danger)' }}>
-	              <Square size={13} />
-	            </button>
-	          )}
-	          <button type="button" onClick={() => void runSimpleReadonlyReview()} disabled={sendDisabled}
-	            title={activeSession?.manualTakeoverEnabled ? '记录' : '发送（回车）'}
-	            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full disabled:opacity-40"
-	            style={{ background: 'rgba(96,165,250,0.95)', color: '#0b1220' }}>
-	            {busy ? <MapSpinner size={14} /> : activeSession?.manualTakeoverEnabled ? <UserCheck size={15} /> : <Send size={15} />}
-	          </button>
-	        </div>
-	      </div>
-	    );
+        {taskComposer(true, sendDisabled, runSimpleReadonlyReview,
+          <div className="ai-composer-context">
+            <div className="inline-flex shrink-0 rounded-lg p-0.5" style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }}>
+              {([{ value: 'chat', label: '对话', icon: MessageSquare }, { value: 'code', label: '代码', icon: Terminal }] as const).map((mode) => {
+                const Icon = mode.icon;
+                const active = simpleTaskMode === mode.value;
+                return (
+                  <button key={mode.value} type="button" onClick={() => setSimpleTaskMode(mode.value)}
+                    className="inline-flex min-h-8 max-md:min-h-11 items-center gap-1 rounded-md px-2.5 text-xs font-semibold"
+                    style={active ? { background: 'var(--bg-tertiary)', color: 'var(--text-primary)' } : { color: 'var(--text-muted)' }}>
+                    <Icon size={12} />{mode.label}
+                  </button>
+                );
+              })}
+            </div>
+            {simpleTaskMode === 'code' && (
+              <>
+                {/* 知识库注入：UI 先占位但后端尚未支持把知识库灌进 CDS Agent 会话上下文,
+                    createInfraAgentSession 也没有这个字段。为避免"选了却不生效"误导用户,
+                    暂时禁用并标注「开发中」。后端 KB 注入设计落地后再启用并接 workspaceKbId。 */}
+                <select value="" disabled title="知识库注入开发中，暂不生效"
+                  className="min-h-8 max-md:min-h-11 min-w-[150px] flex-1 rounded-md px-2 text-xs text-token-muted outline-none cursor-not-allowed"
+                  style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }}>
+                  <option value="">知识库注入（开发中）</option>
+                </select>
+                <input value={draft.gitRepository} onChange={(e) => setDraft((prev) => ({ ...prev, gitRepository: e.target.value }))}
+                  placeholder="可选：GitHub（钩子）"
+                  className="min-h-8 max-md:min-h-11 min-w-[110px] flex-1 rounded-md px-2.5 text-xs text-token-primary outline-none placeholder:text-token-muted"
+                  style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }} />
+              </>
+            )}
+            <div className="flex-1" />
+            {activeSession && activeSessionRuntimeState.isLive ? (
+              <span className="hidden sm:inline-flex h-7 max-w-[190px] items-center gap-1 truncate rounded-md px-2.5 text-[11px] text-token-muted"
+                style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }} title="本会话运行中，模型已固定；新建会话可改">
+                <ShieldCheck size={11} className="shrink-0 text-[color:var(--accent-fg-success)]" />{activeSessionProfile?.model || activeSession.model || '默认'}
+              </span>
+            ) : profiles.length > 0 ? (
+              <select value={draft.runtimeProfileId} onChange={(e) => setDraft((prev) => ({ ...prev, runtimeProfileId: e.target.value }))}
+                title="选择模型" className="h-7 max-w-[190px] rounded-md px-2 text-xs text-token-primary outline-none"
+                style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }}>
+                {profiles.map((pf) => (<option key={pf.id} value={pf.id}>{pf.model || pf.name}</option>))}
+              </select>
+            ) : null}
+          </div>,
+        )}
+      </div>
+    );
     const handleTimelineScroll = () => {
       const el = timelineRef.current;
       if (!el) return;
@@ -3944,8 +3943,14 @@ export default function CdsAgentPage() {
     };
 	    return (
 	      <div className="h-full min-h-0 text-token-primary">
-	        <div className={`grid h-full min-h-0 auto-rows-max gap-8 overflow-y-auto xl:auto-rows-auto xl:overflow-hidden ${rightPanelCollapsed ? "xl:grid-cols-[248px_minmax(0,1fr)]" : "xl:grid-cols-[248px_minmax(0,1fr)_300px]"}`}>
-	          <aside className="min-h-0 overflow-hidden">
+        <div className="grid h-full min-h-0 gap-8 overflow-hidden" style={{
+          gridTemplateColumns: narrow ? 'minmax(0,1fr)' : `${historySize.width}px minmax(0,1fr)${rightPanelCollapsed ? '' : ' ' + progressSize.width + 'px'}`,
+          gridTemplateRows: 'minmax(0,1fr)',
+        }} onKeyDown={event => { if (event.key === 'Escape') setPane('chat'); }}>
+          <aside className={`relative min-h-0 min-w-0 flex-col ${narrow && pane !== 'history' ? 'hidden' : 'flex'}`}>
+            {!narrow && <SidebarResizeHandle {...historySize} side="left" label="调整任务历史宽度" className="reader-resize-handle !left-auto !-right-5" />}
+            {backToChat}
+            <div className="min-h-0 flex-1 overflow-y-auto">
 	            <div className="flex items-center justify-between gap-2 pb-2">
 	              <div className="min-w-0">
 	                <div className="text-[18px] font-semibold leading-7 text-token-primary">CDS Agent</div>
@@ -3953,7 +3958,7 @@ export default function CdsAgentPage() {
 	              </div>
 	              <button
 	                type="button"
-	                onClick={() => void createSession()}
+	                onClick={() => { setPane('chat'); void createSession(); }}
 	                disabled={!canCreateSession || busy}
 	                className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-token-secondary disabled:opacity-45"
 	                style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }}
@@ -4010,7 +4015,7 @@ export default function CdsAgentPage() {
                         <button
                           key={session.id}
 	                          type="button"
-	                          onClick={() => setActiveSessionId(session.id)}
+	                          onClick={() => { setActiveSessionId(session.id); setPane('chat'); }}
 	                          className="block w-full rounded-xl px-3 py-2.5 text-left"
 	                          style={{
 	                            background: selected ? 'var(--bg-tertiary)' : 'transparent',
@@ -4029,9 +4034,9 @@ export default function CdsAgentPage() {
                 ))
 	              )}
 	            </div>
-	          </aside>
-
-	          <main className="relative flex h-[70vh] min-h-0 flex-col overflow-hidden xl:h-auto">
+            </div>
+          </aside>
+          <main className={`relative min-h-0 min-w-0 flex-col overflow-hidden ${narrow && pane !== 'chat' ? 'hidden' : 'flex'}`}>
 	            <div className="flex flex-wrap items-center justify-between gap-3 pb-2">
 	              <div className="min-w-0">
 	                <div className="flex items-center gap-2">
@@ -4043,7 +4048,15 @@ export default function CdsAgentPage() {
 	                </div>
 	              </div>
 	              <div className="flex items-center gap-2">
-	                {viewToggle}
+                  {narrow && <>
+                    <button type="button" className="grid h-11 w-11 place-items-center" onClick={() => setPane('history')} aria-label="任务历史">
+                      <History size={18} />
+                    </button>
+                    <button type="button" className="grid h-11 w-11 place-items-center" onClick={() => setPane('progress')} aria-label="任务进展">
+                      <ListChecks size={18} />
+                    </button>
+                  </>}
+                  {viewToggle}
 	                <button
 	                  type="button"
 	                  onClick={() => void loadAll()}
@@ -4074,21 +4087,10 @@ export default function CdsAgentPage() {
 	                    <Play size={14} /> {primaryActionLabel(activeSessionEffectiveStatus)}
                   </button>
                 )}
-                {activeSession && activeSessionRuntimeState.isLive && (
-                  <button
-	                    type="button"
-	                    onClick={() => void stopSession()}
-	                    disabled={busy}
-	                    className="inline-flex h-8 items-center gap-1.5 rounded-lg px-3 text-xs font-semibold disabled:opacity-45"
-	                    style={{ background: 'rgba(239,68,68,0.1)', border: '1px solid transparent', color: 'var(--accent-fg-danger)' }}
-	                  >
-	                    <Square size={14} /> 停止
-                  </button>
-	                )}
 	              </div>
 	            </div>
 
-	            <div ref={timelineRef} onScroll={handleTimelineScroll} className="mx-auto mt-4 min-h-0 w-full max-w-[980px] flex-1 space-y-3 overflow-y-auto px-4 pb-5 pt-4" style={{ overscrollBehavior: 'contain' }}>
+	            <div ref={timelineRef} onScroll={handleTimelineScroll} className="ai-conversation-width mt-2 min-h-0 flex-1 space-y-3 overflow-y-auto pb-5 pt-4" style={{ overscrollBehavior: 'contain' }}>
 	              {bootLoading && messages.length === 0 && visibleLocalMessages.length === 0 ? (
 	                <div className="flex h-full min-h-[360px] items-center justify-center">
 	                  <MapSectionLoader text="正在加载会话…" />
@@ -4112,31 +4114,12 @@ export default function CdsAgentPage() {
                     return (
 	                      <article key={block.key} className={`flex ${isUser ? 'justify-end' : 'justify-start'}`}>
 	                        <div
-	                          className="max-w-[86%] rounded-2xl px-3.5 py-2.5"
-	                          style={{
-	                            background: isUser ? 'rgba(96,165,250,0.12)' : 'var(--nested-block-bg)',
-	                            border: isUser ? '1px solid transparent' : '1px solid transparent',
-	                          }}
-	                        >
-	                          <div className="mb-1 text-[11px] text-token-muted">{messageRoleLabel(block.msg.role)} · {new Date(block.msg.createdAt).toLocaleTimeString()}</div>
+	                          className={isUser ? 'ai-question' : 'w-full min-w-0'}>
+                          <div className="mb-1 text-[11px] text-token-muted">{messageRoleLabel(block.msg.role)} · {new Date(block.msg.createdAt).toLocaleTimeString()}</div>
                           {block.msg.role === 'assistant' ? (
-                            block.msg.id === 'assistant-stream' ? (
-                              // 同一个 StreamingText 贯穿「流式中→已完成」两阶段：流式时词级动画(纯文本,
-                              // 避免每 chunk 全量 markdown reflow)，done 时由它自身用 blur 过渡切到 markdown 渲染。
-                              // 修复点：旧实现在两阶段间「换组件」(StreamingText↔MarkdownContent)，导致结束瞬间
-                              // 从裸 ** 啪一下跳成粗体。统一成一个组件后是平滑过渡，不再硬切。
-                              <StreamingText
-                                text={block.msg.content}
-                                streaming={block.msg.status === 'streaming'}
-                                mode="blur"
-                                markdown
-                                renderMarkdown={(c) => (
-                                  <MarkdownContent content={c} className="text-sm leading-relaxed text-token-secondary" />
-                                )}
-                              />
-                            ) : (
-                              <MarkdownContent content={displayMessageContent(block.msg)} className="text-sm leading-relaxed text-token-secondary" />
-                            )
+                            <MarkdownContent
+                              content={block.msg.id === 'assistant-stream' ? block.msg.content : displayMessageContent(block.msg)}
+                              streaming={block.msg.status === 'streaming'} />
                           ) : (
                             <div className="whitespace-pre-wrap break-words text-sm leading-relaxed text-token-secondary">{displayMessageContent(block.msg)}</div>
                           )}
@@ -4303,8 +4286,11 @@ export default function CdsAgentPage() {
 	            </div>
 	          </main>
 
-	          {!rightPanelCollapsed && (
-	          <aside className="min-h-0 overflow-y-auto" style={{ overscrollBehavior: 'contain' }}>
+          {(narrow ? pane === 'progress' : !rightPanelCollapsed) && (
+          <aside className="relative flex min-h-0 min-w-0 flex-col">
+            {!narrow && <SidebarResizeHandle {...progressSize} className="reader-resize-handle !-left-5" label="调整任务进展宽度" />}
+            {backToChat}
+            <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
 	            <div className="border-b border-token-subtle px-4 py-4">
 	              <div className="flex items-center justify-between gap-3">
 	                <div>
@@ -4453,8 +4439,9 @@ export default function CdsAgentPage() {
 	              </details>
 	            </div>
 	            </>)}
-	          </aside>
-	          )}
+            </div>
+          </aside>
+          )}
 	        </div>
 	      </div>
     );
@@ -4760,8 +4747,10 @@ export default function CdsAgentPage() {
           </section>
         )}
 
-        <section id="pro-workbench" className="order-3 grid gap-8 lg:grid-cols-[300px_minmax(0,1fr)]">
-          <aside>
+        <section id="pro-workbench" className="order-3 grid gap-8 lg:grid-cols-[var(--cds-history)_minmax(0,1fr)]"
+          style={{ '--cds-history': historySize.width + 'px' } as React.CSSProperties}>
+          <aside className="relative">
+            <SidebarResizeHandle {...historySize} side="left" label="调整任务列表宽度" className="reader-resize-handle !left-auto !-right-5 max-lg:!hidden" />
             <div className="space-y-3">
               <label className="block space-y-1">
                 <span className="text-xs text-token-muted">CDS 连接</span>
@@ -5120,7 +5109,7 @@ export default function CdsAgentPage() {
                   <button
                     key={session.id}
                     type="button"
-                    onClick={() => setActiveSessionId(session.id)}
+                    onClick={() => { setActiveSessionId(session.id); setPane('chat'); }}
                     className="block w-full rounded-lg px-3 py-2 text-left"
                     style={{
                       background: activeSession?.id === session.id ? 'rgba(99,179,237,0.14)' : 'var(--nested-block-bg)',
@@ -5185,7 +5174,8 @@ export default function CdsAgentPage() {
               </div>
             </div>
 
-            <div className="grid flex-1 gap-3 p-4 xl:grid-cols-[minmax(0,1fr)_420px]">
+            <div className="grid flex-1 gap-3 p-4 xl:grid-cols-[minmax(0,1fr)_var(--cds-details)]"
+              style={{ '--cds-details': progressSize.width + 'px' } as React.CSSProperties}>
 	              <section className="flex min-h-0 flex-col gap-3">
 	                {activeSession && (
 	                  <div className="order-1 rounded-lg p-3" style={{ background: activeSession.manualTakeoverEnabled ? 'rgba(99,179,237,0.1)' : 'var(--nested-block-bg)', border: activeSession.manualTakeoverEnabled ? '1px solid transparent' : '1px solid transparent' }}>
@@ -6036,18 +6026,13 @@ export default function CdsAgentPage() {
                           className={`flex ${isUser ? 'justify-end' : 'justify-start'}`}
                         >
                           <div
-                            className="max-w-[82%] rounded-lg px-3 py-2"
-                            style={{
-                              background: isUser ? 'rgba(99,179,237,0.15)' : 'var(--nested-block-bg)',
-                              border: isUser ? '1px solid transparent' : '1px solid transparent',
-                            }}
-                          >
-                            <div className="mb-1 flex items-center justify-between gap-3 text-[11px] text-token-muted">
+                            className={isUser ? 'ai-question' : 'w-full min-w-0'}>
+                          <div className="mb-1 flex items-center justify-between gap-3 text-[11px] text-token-muted">
                               <span>{messageRoleLabel(message.role)} · {message.status}</span>
                               <span>{new Date(message.createdAt).toLocaleTimeString()}</span>
                             </div>
                             {message.role === 'assistant' ? (
-                              <MarkdownContent content={displayMessageContent(message)} className="text-sm leading-relaxed text-token-secondary" />
+                              <MarkdownContent content={displayMessageContent(message)} streaming={message.status === 'streaming'} />
                             ) : (
                               <div className="whitespace-pre-wrap break-words text-sm leading-relaxed text-token-secondary">{displayMessageContent(message)}</div>
                             )}
@@ -6204,22 +6189,13 @@ export default function CdsAgentPage() {
                     </div>
                   </div>
                 </details>
-	                <div className="order-3 flex gap-2 rounded-xl p-2" style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }}>
-	                  <textarea
-	                    value={prompt}
-	                    onChange={(e) => setPrompt(e.target.value)}
-	                    rows={3}
-	                    placeholder="继续要求 Agent，例如：只读巡检当前仓库，找一个最值得修复的小问题"
-	                    className="min-h-[76px] flex-1 resize-none rounded-lg px-3 py-2 text-sm text-token-primary outline-none placeholder:text-token-muted"
-	                    style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }}
-                  />
-                  <button type="button" onClick={() => void sendPrompt()} disabled={!activeSession || busy || !prompt.trim() || (!canSendActiveSession && !canRecordManualInput)} className="inline-flex w-[112px] items-center justify-center gap-2 rounded-lg text-sm font-medium disabled:opacity-45" style={{ background: 'rgba(99,179,237,0.17)', border: '1px solid transparent', color: 'var(--accent-fg-blue)' }}>
-                    {busy ? <MapSpinner size={14} /> : activeSession?.manualTakeoverEnabled ? <UserCheck size={14} /> : <Send size={14} />} {activeSession?.manualTakeoverEnabled ? '记录' : '发送'}
-                  </button>
+                <div className="order-3">
+                  {taskComposer(false, !activeSession || busy || !prompt.trim() || (!canSendActiveSession && !canRecordManualInput), sendPrompt)}
                 </div>
               </section>
 
-              <aside className="min-h-0 space-y-3 pl-3">
+              <aside className="relative min-h-0 min-w-0 space-y-3 pl-3">
+                <SidebarResizeHandle {...progressSize} className="reader-resize-handle max-xl:!hidden" label="调整任务产物宽度" />
                 <section>
                   <div className="mb-2 flex items-center justify-between gap-2">
                     <span className="inline-flex items-center gap-2 text-xs font-semibold text-token-secondary"><FileText size={13} /> 产物</span>

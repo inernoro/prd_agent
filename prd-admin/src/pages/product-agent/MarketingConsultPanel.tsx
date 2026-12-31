@@ -7,10 +7,13 @@
  * 「+问策」→ compose：自由文本输入客户情况，可选「一键问策已有客户」，流式生成后进详情。
  * 不强制选客户：自由文本即可问策。
  */
+import { AiPending } from '@/components/streaming/AiPending';
+import { AiAnswer } from '@/components/streaming/AiAnswer';
+import { AiComposer } from '@/components/design/AiComposer';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
-  Sparkles, Square, X, Cpu, Share2, Link as LinkIcon, Globe, Search,
+  Sparkles, X, Cpu, Share2, Link as LinkIcon, Globe, Search,
   Download, Maximize2, Minimize2, Palette, ExternalLink, Plus, FileText, ArrowLeft,
   ChevronLeft, ChevronRight,
 } from 'lucide-react';
@@ -298,7 +301,14 @@ function ComposeView({
 
   const streaming = phase === 'streaming';
 
+  const stop = () => {
+    abortRef.current?.abort();
+    abortRef.current = null;
+    setPhase('idle');
+    setStageMsg('');
+  };
   const generate = async () => {
+    if (abortRef.current) return;
     if (!pickCustomerId && !input.trim()) { toast.error('请输入客户情况，或选择一个已有客户'); return; }
     setPhase('streaming'); setStageMsg('连接中…'); setModel(''); setThinking(''); setContent('');
     const controller = new AbortController();
@@ -312,7 +322,7 @@ function ComposeView({
         body: { customerId: pickCustomerId || undefined, input: input.trim() || undefined, note: note.trim() || undefined, template },
         signal: controller.signal,
         onEvent: (evt) => {
-          if (!evt.data) return;
+          if (!evt.data || controller.signal.aborted || abortRef.current !== controller) return;
           try {
             const data = JSON.parse(evt.data) as Record<string, string | undefined>;
             if (evt.event === 'stage') setStageMsg(data.message || '');
@@ -325,12 +335,14 @@ function ComposeView({
         },
       });
     } catch { /* aborted / network */ }
-    abortRef.current = null;
+    if (controller.signal.aborted || abortRef.current !== controller) return;
     if (reportId) {
-      const res = await getConsultReport(reportId);
-      if (res.success) { onDone(res.data); return; }
-      failed = res.error?.message || '报告加载失败';
+      const res = await getConsultReport(reportId).catch(() => null);
+      if (controller.signal.aborted || abortRef.current !== controller) return;
+      if (res?.success) { abortRef.current = null; onDone(res.data); return; }
+      failed = res?.error?.message || '报告加载失败';
     }
+    abortRef.current = null;
     if (failed) toast.error('生成失败', failed);
     setPhase('failed');
   };
@@ -338,16 +350,11 @@ function ComposeView({
   return (
     <div className="flex flex-col gap-3">
       <button onClick={onCancel} className="flex items-center gap-1 self-start text-xs text-token-muted hover-text-primary"><ArrowLeft size={13} /> 返回问策列表</button>
-      <div className="flex max-w-3xl flex-col gap-3 rounded-xl border border-token-subtle bg-token-nested p-4">
+      <div className="ai-conversation-width flex flex-col gap-3">
         <div className="flex items-center gap-2">
           <span className="text-sm font-medium text-token-primary">新的营销问策</span>
           {model && <span className="ml-1 flex items-center gap-1 font-mono text-[11px] text-token-muted"><Cpu size={11} />{model}</span>}
         </div>
-        <textarea
-          value={input} onChange={(e) => setInput(e.target.value)} rows={5} disabled={streaming}
-          placeholder="输入客户情况：经营阶段、所在行业/区域、近期动作、遇到的问题、想解决的营销诉求等。也可在下方选择一个已有客户做「一键问策」（自动带入其全部信息与动态跟进）。"
-          className="resize-none rounded-lg border border-token-subtle bg-token-nested px-3 py-2.5 text-sm text-token-primary outline-none focus:border-cyan-500/40 placeholder-token-muted disabled:opacity-50"
-        />
         <div className="flex flex-wrap items-center gap-2">
           <span className="text-xs text-token-muted">一键问策已有客户（可选）：</span>
           <select value={pickCustomerId} onChange={(e) => setPickCustomerId(e.target.value)} disabled={streaming}
@@ -363,23 +370,16 @@ function ComposeView({
           <div className="mb-1.5 text-xs text-token-secondary">报告模版</div>
           <TemplatePicker value={template} onChange={setTemplate} disabled={streaming} />
         </div>
-        {streaming ? (
-          <div className="flex flex-col gap-2 rounded-lg border border-token-subtle bg-token-nested p-3">
-            <div className="flex items-center gap-2 text-xs text-cyan-300"><MapSpinner size={14} /> {stageMsg}</div>
-            {thinking && <div className="max-h-40 overflow-y-auto rounded-md bg-token-nested px-2.5 py-1.5 text-xs text-token-muted"><StreamingText text={thinking} streaming mode="blur" /></div>}
-            {content && <div className="rounded-md bg-token-nested px-2.5 py-1.5 font-mono text-xs text-token-secondary"><StreamingText text={content} streaming mode="blur" /></div>}
-            <div className="flex justify-end">
-              <button onClick={() => { abortRef.current?.abort(); setPhase('idle'); }} className="flex items-center gap-1.5 rounded-lg border border-token-subtle px-3 py-1.5 text-sm text-token-secondary hover-bg-soft"><Square size={13} /> 停止</button>
-            </div>
-          </div>
-        ) : (
-          <div className="flex items-center gap-2">
-            <button onClick={generate} className="flex items-center gap-1.5 rounded-lg border border-cyan-500/40 bg-cyan-500/20 px-4 py-2 text-sm text-[color:var(--accent-fg-blue)] hover:bg-cyan-500/30">
-              <Sparkles size={14} /> {pickCustomerId && !input.trim() ? '一键问策' : '生成问策评估'}
-            </button>
-            {phase === 'failed' && <span className="text-xs text-rose-300/80">上次生成未完成，可重试。</span>}
-          </div>
-        )}
+        <AiComposer value={input} onChange={setInput} label="客户情况" placeholder="描述经营阶段、近期动作和目标"
+          showLabel sendLabel={pickCustomerId && !input.trim() ? '一键问策' : '生成问策'} disabled={!pickCustomerId && !input.trim()}
+          busy={streaming} blocked={streaming} onSubmit={generate} onStop={stop} stopLabel="停止接收" />
+        {streaming && !content && <AiPending label={stageMsg || '正在分析'} />}
+        {thinking && <details className="text-xs text-token-secondary">
+          <summary className="cursor-pointer">分析过程</summary>
+          <div className="max-h-40 overflow-auto whitespace-pre-wrap"><StreamingText text={thinking} streaming={streaming} /></div>
+        </details>}
+        {content && <AiAnswer text={content} streaming={streaming} />}
+        {phase === 'failed' && <span role="alert" className="text-sm text-token-secondary">上次生成未完成，可重试。</span>}
       </div>
     </div>
   );

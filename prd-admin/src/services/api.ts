@@ -923,6 +923,7 @@ export const api = {
     sessions: () => '/api/chat-agent/sessions',
     session: (id: string) => `/api/chat-agent/sessions/${id}`,
     messages: (id: string) => `/api/chat-agent/sessions/${id}/messages`,
+    stop: (id: string, turn: string) => `/api/chat-agent/sessions/${id}/turns/${turn}/stop`,
     stream: (id: string) => `/api/chat-agent/sessions/${id}/stream`,
   },
 

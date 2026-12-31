@@ -28,6 +28,7 @@ public class ChatAgentResponseEnvelopeTests
     [InlineData(4, "deleted")]
     [InlineData(5, "items")]
     [InlineData(6, "turnId")]
+    [InlineData(7, "accepted")]
     public async Task OrdinarySuccessResponsesKeepClientEnvelopeAndDataShape(int action, string dataKey)
     {
         var service = Service();
@@ -40,6 +41,7 @@ public class ChatAgentResponseEnvelopeTests
             3 => await controller.RenameSession("session", new("重命名"), default),
             4 => await controller.DeleteSession("session", default),
             5 => await controller.ListMessages("session", 200, default),
+            7 => await controller.StopTurn("session", "turn", default),
             _ => await controller.SendMessage("session", new("测试消息"), default),
         };
         var (status, wire) = await Format(result, controller.HttpContext);
@@ -50,7 +52,7 @@ public class ChatAgentResponseEnvelopeTests
         Assert.True(data.TryGetProperty(dataKey, out var value));
         if (dataKey == "item") Assert.Equal("session", value.GetProperty("id").GetString());
         if (dataKey == "items") Assert.Equal(JsonValueKind.Array, value.ValueKind);
-        if (dataKey == "deleted") Assert.True(value.GetBoolean());
+        if (dataKey is "deleted" or "accepted") Assert.True(value.GetBoolean());
         if (dataKey == "turnId")
         {
             Assert.Equal("turn", value.GetString());
@@ -130,6 +132,7 @@ public class ChatAgentResponseEnvelopeTests
             .ReturnsAsync(Array.Empty<ChatAgentMessageView>());
         service.Setup(x => x.SendMessageAsync("user", "session", It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new ChatAgentTurnAccepted("turn", "user-message", "assistant-message", 3));
+        service.Setup(x => x.StopTurnAsync("user", "session", "turn", It.IsAny<CancellationToken>())).ReturnsAsync(true);
         return service;
     }
 

@@ -1,5 +1,9 @@
+import { AiComposer } from '@/components/design/AiComposer';
 import JSZip from 'jszip';
-import { ImageGenerationCancelActions } from '@/components/visual-agent/ImageGenerationCancelActions';
+import { AiComposerFrame } from '@/components/design/AiComposer';
+import { useReaderSidebar } from '@/components/context-ask/ReaderSidebar';
+import { SidebarResizeHandle } from '@/components/ui/SidebarResizeHandle';
+import { useImageGenerationActions } from '@/components/visual-agent/ImageGenerationCancelActions';
 import { Button } from '@/components/design/Button';
 import { glassTooltip } from '@/lib/glassStyles';
 import { useBreakpoint } from '@/hooks/useBreakpoint';
@@ -297,17 +301,9 @@ const AI_LAYER_COUNT = LAYER_COUNT_DEFAULT;
  * 常量推导——把「对话有多宽」抄成两份，是这类布局最典型的漂移源。
  */
 const CHAT_PANEL_INSET = 12; // 对话浮层的 right-3
-const CHAT_PANEL_WIDTH = 420; // 对话浮层桌面端宽度
 const PANEL_GAP = 12;
-/** 图层面板距画布右缘多远：让开整个对话浮层。手机端对话是全屏浮层，不参与，见挂载处。 */
-const LAYER_PANEL_RIGHT = CHAT_PANEL_INSET + CHAT_PANEL_WIDTH + PANEL_GAP;
 const LAYER_PANEL_WIDTH = 300;
-/**
- * 图层面板占掉的右侧宽度：视角适配要让出来，不能把产物摆到面板底下。
- * 让位之后这个值必须跟着变大，否则产物会被摆到面板（甚至对话）底下——
- * 面板挪了、预留没挪，是典型的「改一处忘一处」。
- */
-const LAYER_PANEL_RESERVED_WIDTH = LAYER_PANEL_RIGHT + LAYER_PANEL_WIDTH;
+
 
 /** 透明底纹：与图层面板同一套，保证画布和面板里的「透明」长得一样。 */
 const CANVAS_CHECKERBOARD: React.CSSProperties = {
@@ -1006,10 +1002,6 @@ export default function AdvancedVisualAgentTab(props: { workspaceId: string; ini
   useEffect(() => {
     return () => setFullBleedMain(false);
   }, [setFullBleedMain]);
-  const splitKey = userId ? `prdAdmin.visualAgent.splitWidth.${userId}` : '';
-  const SPLIT_MIN = 240;
-  const SPLIT_MAX = 360;
-
   // 模型偏好：按账号持久化到数据库
   const [modelPrefOpen, setModelPrefOpen] = useState(false);
   // 画布智能输入框的模型/尺寸选择面板
@@ -1297,7 +1289,7 @@ export default function AdvancedVisualAgentTab(props: { workspaceId: string; ini
     setSavedDefaultSize(size);
   }, []);
   const inputPanelRef = useRef<HTMLDivElement | null>(null);
-  const MIN_TA_HEIGHT = 132; // 默认高度较之前下降约 1/4（177 -> 132）
+
   const [mentionOpen, setMentionOpen] = useState(false);
   const [mentionQuery, setMentionQuery] = useState('');
   const [mentionAtPos, setMentionAtPos] = useState<number | null>(null);
@@ -1505,7 +1497,7 @@ export default function AdvancedVisualAgentTab(props: { workspaceId: string; ini
 
   // 注：已删除老代码的 selectedImagesForComposer 显示区域
   // TwoPhaseRichComposer 内部自己管理 chip 显示，不需要外部 padding
-  const composerMetaPadTop = 0;
+
 
   const HOVER_MENU_CLOSE_DELAY_MS = 320;
 
@@ -2074,10 +2066,14 @@ export default function AdvancedVisualAgentTab(props: { workspaceId: string; ini
   );
 
 
-  // splitter：右侧宽度（px）
   const containerRef = useRef<HTMLDivElement | null>(null);
-  const [rightWidth, setRightWidth] = useState(0);
-  const dragRef = useRef<{ dragging: boolean; startX: number; startRight: number } | null>(null);
+  // 画布、对话和图层共享一次测量。宽度偏好超过当前可用宽度时只收窄本次显示。
+  const sidebar = useReaderSidebar(stageSize.w || undefined, LAYER_PANEL_WIDTH + 110, 420);
+  const CHAT_PANEL_WIDTH = sidebar.width;
+  const LAYER_PANEL_RIGHT = CHAT_PANEL_INSET + CHAT_PANEL_WIDTH + PANEL_GAP;
+  const LAYER_PANEL_RESERVED_WIDTH = LAYER_PANEL_RIGHT + LAYER_PANEL_WIDTH;
+  const reservedWidthRef = useRef(LAYER_PANEL_RESERVED_WIDTH);
+  reservedWidthRef.current = isMobile ? 0 : LAYER_PANEL_RESERVED_WIDTH;
 
   const [_busy, setBusy] = useState(false);
   const [error, setError] = useState<string>('');
@@ -2643,7 +2639,7 @@ export default function AdvancedVisualAgentTab(props: { workspaceId: string; ini
       const right = Math.max(Number(sourceItem.x ?? 0) + Number(sourceItem.w ?? finalRect.w), finalRect.x + finalRect.w);
       animateCameraToFitRectRef.current?.(
         { x: left - 40, y: finalRect.y - 80, w: right - left + 80, h: finalRect.h + 160 },
-        { maxZoom: 1, rightInset: LAYER_PANEL_RESERVED_WIDTH },
+        { maxZoom: 1, rightInset: reservedWidthRef.current },
       );
       const emptyCount = canvasRef.current.filter((candidate) => candidate.layerGroupId === groupId
         && candidate.layerContentKind === 'empty').length;
@@ -3783,21 +3779,6 @@ export default function AdvancedVisualAgentTab(props: { workspaceId: string; ini
     };
   }, [canvas, pushMsg, workspaceId, workspaceReady, canEditCanvas]);
 
-  // 初始化右侧宽度：sessionStorage 优先，否则默认 20%
-  useEffect(() => {
-    const el = containerRef.current;
-    const cw = el?.clientWidth ?? 0;
-    const fallback = Math.round((cw || 1200) * 0.2);
-    const def = Math.max(SPLIT_MIN, Math.min(SPLIT_MAX, fallback));
-    let next = def;
-    if (splitKey) {
-      const raw = sessionStorage.getItem(splitKey);
-      const n = raw ? Number(raw) : NaN;
-      if (Number.isFinite(n) && n > 0) next = Math.max(SPLIT_MIN, Math.min(SPLIT_MAX, Math.round(n)));
-    }
-    setRightWidth(next);
-  }, [splitKey]);
-
   // 视口持久化改为走服务器：getWorkspaceDetail 返回 viewport；交互时 debounce PUT /viewport
   const viewportSaveTimerRef = useRef<number | null>(null);
   useEffect(() => {
@@ -3847,38 +3828,6 @@ export default function AdvancedVisualAgentTab(props: { workspaceId: string; ini
     };
     // 依赖 zoom/camera state（低频同步后的值），避免每帧触发
   }, [camera, workspaceId, zoom]);
-
-  // 拖拽 splitter
-  useEffect(() => {
-    const onMove = (e: MouseEvent) => {
-      const st = dragRef.current;
-      if (!st?.dragging) return;
-      const dx = e.clientX - st.startX;
-      const next = st.startRight - dx;
-      setRightWidth(Math.max(SPLIT_MIN, Math.min(SPLIT_MAX, Math.round(next))));
-      e.preventDefault();
-    };
-    const onUp = () => {
-      const st = dragRef.current;
-      if (!st?.dragging) return;
-      dragRef.current = { dragging: false, startX: 0, startRight: 0 };
-      if (splitKey) {
-        try {
-          sessionStorage.setItem(splitKey, String(rightWidth));
-        } catch {
-          // ignore
-        }
-      }
-      document.body.style.cursor = '';
-      document.body.style.userSelect = '';
-    };
-    window.addEventListener('mousemove', onMove);
-    window.addEventListener('mouseup', onUp);
-    return () => {
-      window.removeEventListener('mousemove', onMove);
-      window.removeEventListener('mouseup', onUp);
-    };
-  }, [rightWidth, splitKey]);
 
   // 滚动到消息列表底部
   // ResizeObserver 监听消息内容高度变化（图片加载 / 新消息追加），自动滚动到底部
@@ -5711,18 +5660,10 @@ export default function AdvancedVisualAgentTab(props: { workspaceId: string; ini
   }, [initialPrompt, workspace, modelsLoading, uploadingReference, workspaceReady, canEditCanvas, transfer, updateCanvasForSend]);
 
   const insertAtCursor = (text: string) => {
-    const ta = inputRef.current;
-    if (!ta) return;
-    const value = ta.value ?? '';
-    const start = ta.selectionStart ?? value.length;
-    const end = ta.selectionEnd ?? value.length;
-    const next = value.slice(0, start) + text + value.slice(end);
-    setInput(next);
-    requestAnimationFrame(() => {
-      ta.focus();
-      const pos = start + text.length;
-      ta.setSelectionRange(pos, pos);
-    });
+    const editor = richComposerRef.current;
+    if (!editor) return;
+    editor.focus();
+    editor.insertText(text);
   };
 
   const drainGenQueue = () => {
@@ -5904,7 +5845,7 @@ export default function AdvancedVisualAgentTab(props: { workspaceId: string; ini
   // 富文本编辑器发送（入口1）
   // 注意：TwoPhaseRichComposer 的 onSubmit 回调会自动确认 pending chips
   const onSendRich = async () => {
-    if (!canEditCanvas()) return;
+    if (!canEditCanvas() || uploadingReference) return;
     const composer = richComposerRef.current;
     if (!composer) return;
 
@@ -5927,7 +5868,7 @@ export default function AdvancedVisualAgentTab(props: { workspaceId: string; ini
   };
 
   const onSendQuick = async () => {
-    if (!canEditCanvas()) return;
+    if (!canEditCanvas() || uploadingReference) return;
     const raw = quickInput.trim();
     if (!raw) return;
     const clean = String(extractSizeToken(raw).cleanText ?? '').trim();
@@ -6494,6 +6435,15 @@ export default function AdvancedVisualAgentTab(props: { workspaceId: string; ini
   useEffect(() => {
     selectedGeneratorRef.current = selectedGenerator;
   }, [selectedGenerator]);
+
+  const generation = useImageGenerationActions({
+    items: workspaceReady ? canvas : [],
+    onCancelled: runId => {
+      if (workspaceIdRef.current !== workspaceId) return;
+      setCanvas(prev => prev.map(item => item.runId === runId && item.status === 'running'
+        ? { ...item, status: 'error' as const, errorMessage: '已取消' } : item));
+    },
+  }, !!input.trim());
 
   return (
     <div ref={containerRef} data-tour-id="visual-editor-root" className="h-full min-h-0 bg-token-nested">
@@ -8134,53 +8084,22 @@ export default function AdvancedVisualAgentTab(props: { workspaceId: string; ini
                   focusQuickComposer();
                 }}
               >
-                <div className="surface-popover w-[560px] max-w-[82vw] min-h-[148px] rounded-[12px] p-3">
-                  <textarea
-                    ref={quickInputRef}
-                    value={quickInput}
-                    onFocus={() => {
-                      activeComposerRef.current = 'quick';
-                    }}
-                    onCompositionStart={() => {
-                      composingRef.current = true;
-                    }}
-                    onCompositionEnd={() => {
-                      composingRef.current = false;
-                    }}
-                    onChange={(e) => {
-                      setQuickInput(e.target.value);
-                    }}
-                    onKeyDown={(e) => {
-                      // 防止按键冒泡到画布层触发删图/移动等快捷键
-                      e.stopPropagation();
-                      if (e.key === 'Backspace') {
-                        if (applyAtomicDelete(e.currentTarget)) {
+                <div className="surface-popover w-[560px] max-w-[82vw] p-3">
+                  <AiComposer inputRef={quickInputRef} value={quickInput} onChange={setQuickInput}
+                    placeholder="描述想生成的画面" sendLabel="生成"
+                    disabled={!workspaceReady || !quickInput.trim() || uploadingReference}
+                    onSubmit={onSendQuick}
+                    textareaProps={{
+                      onFocus: () => { activeComposerRef.current = 'quick'; },
+                      onKeyDown: e => {
+                        e.stopPropagation();
+                        if ((e.key === 'Backspace' || e.key === 'Delete') && applyAtomicDelete(e.currentTarget)) e.preventDefault();
+                        if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'a') {
                           e.preventDefault();
-                          return;
+                          e.currentTarget.select();
                         }
-                      }
-                      if (e.key === 'Delete') {
-                        if (applyAtomicDelete(e.currentTarget)) {
-                          e.preventDefault();
-                          return;
-                        }
-                      }
-                      if ((e.metaKey || e.ctrlKey) && (e.key === 'a' || e.key === 'A')) {
-                        e.preventDefault();
-                        e.currentTarget.select();
-                        return;
-                      }
-                      if (e.key === 'Enter' && !e.shiftKey) {
-                        // IME 合成输入时：Enter 代表“确认候选”，不应触发发送/生成
-                        const ne = e.nativeEvent as unknown as { isComposing?: boolean; keyCode?: number };
-                        if (composingRef.current || ne.isComposing || ne.keyCode === 229) return;
-                        e.preventDefault();
-                        void onSendQuick();
-                      }
-                    }}
-                    placeholder="请输入你的设计需求（Enter 发送，Shift+Enter 换行）"
-                    className="h-[88px] w-full resize-none border-0 bg-transparent p-0 text-[14px] font-medium leading-5 text-token-primary outline-none shadow-none focus:outline-none focus-visible:outline-none"
-                  />
+                      },
+                    }} />
 
                   <div className="mt-2 flex items-center justify-between gap-2">
                     {/* 尺寸选择器 */}
@@ -9025,7 +8944,7 @@ export default function AdvancedVisualAgentTab(props: { workspaceId: string; ini
           {/* 右侧：浮动对话面板（液态大玻璃效果）— 移动端全屏覆盖 / 桌面端浮动 */}
           <div
             ref={chatPanelRef}
-            className={`${isMobile ? 'surface-tone-dark absolute inset-0' : 'absolute top-3'} z-30 flex flex-col`}
+            className={`${isMobile ? 'surface-tone-dark absolute inset-0 bg-token-card' : 'absolute top-3'} z-30 flex flex-col`}
             style={{
               // right / width 走同一组常量：图层面板要按它们算让位量，抄成两份必漂。
               right: isMobile ? undefined : CHAT_PANEL_INSET,
@@ -9036,18 +8955,8 @@ export default function AdvancedVisualAgentTab(props: { workspaceId: string; ini
               paddingBottom: isMobile ? 60 : undefined,
             }}
           >
-            <div
-              className={`flex h-full flex-col ${isMobile ? 'rounded-[18px] p-3' : 'surface-popover rounded-[14px] p-2.5'}`}
-              style={isMobile
-                ? {
-                  background: 'rgba(24, 25, 31, 0.88)',
-                  border: '1px solid rgba(255,255,255,0.14)',
-                  boxShadow: '0 18px 48px rgba(0,0,0,0.42), inset 0 1px 0 rgba(255,255,255,0.08)',
-                  backdropFilter: 'blur(22px) saturate(155%)',
-                  WebkitBackdropFilter: 'blur(22px) saturate(155%)',
-                }
-                : undefined}
-            >
+            {!isMobile && <SidebarResizeHandle {...sidebar} className="reader-resize-handle !-left-3" label="调整视觉创作对话宽度" />}
+            <div className={`flex h-full min-h-0 flex-col ${isMobile ? 'p-3' : 'surface-popover p-3'}`}>
             <div className="flex items-start justify-between gap-2">
               <div className="min-w-0 flex-1">
                 <div className="text-[13px] font-semibold text-token-primary">
@@ -9124,8 +9033,7 @@ export default function AdvancedVisualAgentTab(props: { workspaceId: string; ini
                     className="surface-row w-full rounded-[10px] border border-token-subtle px-2.5 py-2 text-left transition-colors"
                     onClick={() => {
                       const text = buildTemplate(t.id);
-                      setInput(text);
-                      requestAnimationFrame(() => inputRef.current?.focus());
+                      insertAtCursor(text);
                     }}
                   >
                     <div className="text-[11px] font-semibold text-token-primary">
@@ -9174,12 +9082,7 @@ export default function AdvancedVisualAgentTab(props: { workspaceId: string; ini
               </div>
             ) : null}
 
-            <ImageGenerationCancelActions key={workspaceId || ''} items={workspaceReady ? canvas : []}
-              onCancelled={(runId) => {
-                if (workspaceIdRef.current !== workspaceId) return;
-                setCanvas((prev) => prev.map((item) => item.runId === runId && item.status === 'running'
-                  ? { ...item, status: 'error' as const, errorMessage: '已取消' } : item));
-              }} />
+            {generation.actions}
 
             {!workspaceReady ? (
               <div role="status" className={`mt-2 text-[10px] text-token-muted ${booting ? 'animate-pulse' : ''}`}>
@@ -9207,35 +9110,11 @@ export default function AdvancedVisualAgentTab(props: { workspaceId: string; ini
                 event.preventDefault();
                 event.stopPropagation();
               }}
-              className={`surface-inset relative mt-2 shrink-0 rounded-[12px] p-2 ${directPrompt ? 'border-token-subtle' : ''}`}
-              style={isMobile
-                ? {
-                  background: 'rgba(34, 35, 42, 0.92)',
-                  border: '1px solid rgba(255,255,255,0.14)',
-                  backdropFilter: 'blur(18px) saturate(150%)',
-                  WebkitBackdropFilter: 'blur(18px) saturate(150%)',
-                }
-                : undefined}
+              className="relative mt-2 shrink-0"
             >
-              {/* 智能优化开启时：AUTO 徽章提示，表明 AI 正在自动优化提示词 */}
-              {directPrompt ? (
-                <div
-                  className="absolute z-30 inline-flex items-center gap-1 rounded-full px-2 h-5 text-[10px] font-extrabold tracking-wide"
-                  style={{
-                    left: 12,
-                    top: -10,
-                    background: 'rgba(251,146,60,0.16)',
-                    border: '1px solid rgba(251,146,60,0.42)',
-                    color: 'var(--accent-fg-warning)',
-                    boxShadow: '0 10px 28px rgba(0,0,0,0.35)',
-                    pointerEvents: 'none',
-                  }}
-                >
-                  <Sparkles size={12} className="shrink-0" />
-                  AUTO
-                </div>
-              ) : null}
-
+              {directPrompt && <div className="mb-1 flex items-center gap-1 text-xs text-token-secondary">
+                <Sparkles size={13} /> 自动优化提示词
+              </div>}
               {/* 两阶段选择：待确认计数提示 */}
               {pendingChipKeys.size > 0 ? (
                 <div
@@ -9272,41 +9151,6 @@ export default function AdvancedVisualAgentTab(props: { workspaceId: string; ini
                   </button>
                 </div>
               ) : null}
-
-              {/* 两阶段选择富文本编辑器 - 内置容器点击确认 pending chips
-                  注：已删除老代码的 selectedImagesForComposer chip 显示区域，
-                  现在完全由 TwoPhaseRichComposer 内部管理 chip 显示 */}
-              <TwoPhaseRichComposer
-                ref={richComposerRef}
-                placeholder="请输入你的设计需求（Enter 发送，Shift+Enter 换行）"
-                imageOptions={imageOptions}
-                onChange={(text) => {
-                  activeComposerRef.current = 'right';
-                  setInput(text);
-                }}
-                onSubmit={() => {
-                  // IME 合成输入时不触发发送
-                  if (composingRef.current || !canEditCanvas()) return false;
-                  void onSendRich();
-                  return true;
-                }}
-                onPasteImage={(file) => {
-                  // 粘贴图片到文本框时，上传到画板（与画板粘贴行为一致）
-                  const now = Date.now();
-                  const type = (file.type || 'image/png').toLowerCase();
-                  const ext = type.includes('png') ? 'png' : type.includes('jpeg') || type.includes('jpg') ? 'jpg' : type.includes('webp') ? 'webp' : 'png';
-                  const name = (file.name && file.name.trim()) ? file.name : `clipboard_${now}.${ext}`;
-                  const normalizedFile = new File([file], name, { type });
-                  void onUploadImages([normalizedFile]);
-                  return true;
-                }}
-                onPendingKeysChange={handlePendingKeysChange}
-                style={{
-                  paddingTop: composerMetaPadTop,
-                }}
-                minHeight={MIN_TA_HEIGHT}
-                maxHeight={120}
-              />
 
               {mentionOpen ? (
                 <div
@@ -9411,7 +9255,15 @@ export default function AdvancedVisualAgentTab(props: { workspaceId: string; ini
                 </div>
               ) : null}
 
-              <div className="mt-1 flex items-center justify-between gap-1.5">
+              <AiComposerFrame
+                disabled={!workspaceReady || uploadingReference || !input.trim()}
+                onSubmit={() => {
+                  if (!canEditCanvas()) return;
+                  richComposerRef.current?.confirmPending();
+                  void onSendRich();
+                }}
+                {...generation.submit}
+                context={<div className="ai-composer-context justify-between">
                 {/* 左侧：尺寸/比例选择器 */}
                 <Popover.Root open={sizeSelectorOpen && (!isMobile || mobileShowChat)} onOpenChange={setSizeSelectorOpen}>
                   <Popover.Trigger asChild>
@@ -9802,19 +9654,38 @@ export default function AdvancedVisualAgentTab(props: { workspaceId: string; ini
                     </div>
                   ) : null}
 
-                  {/* 发送按钮 */}
-                  <button
-                    type="button"
-                    className="surface-action-accent inline-flex h-7 w-7 items-center justify-center rounded-full transition-all hover:brightness-110"
-                    aria-label="发送"
-                    disabled={!workspaceReady}
-                    title="发送（Enter）"
-                    onClick={() => void onSendRich()}
-                  >
-                    <Send size={14} />
-                  </button>
                 </div>
-              </div>
+              </div>}>
+              <TwoPhaseRichComposer
+                ref={richComposerRef}
+                className="ai-composer-rich"
+                placeholder="描述想生成的画面"
+                imageOptions={imageOptions}
+                onChange={(text) => {
+                  activeComposerRef.current = 'right';
+                  setInput(text);
+                }}
+                onSubmit={() => {
+                  // IME 合成输入时不触发发送
+                  if (composingRef.current || !canEditCanvas()) return false;
+                  void onSendRich();
+                  return true;
+                }}
+                onPasteImage={(file) => {
+                  // 粘贴图片到文本框时，上传到画板（与画板粘贴行为一致）
+                  const now = Date.now();
+                  const type = (file.type || 'image/png').toLowerCase();
+                  const ext = type.includes('png') ? 'png' : type.includes('jpeg') || type.includes('jpg') ? 'jpg' : type.includes('webp') ? 'webp' : 'png';
+                  const name = (file.name && file.name.trim()) ? file.name : `clipboard_${now}.${ext}`;
+                  const normalizedFile = new File([file], name, { type });
+                  void onUploadImages([normalizedFile]);
+                  return true;
+                }}
+                onPendingKeysChange={handlePendingKeysChange}
+                minHeight={24}
+                maxHeight={96}
+              />
+              </AiComposerFrame>
             </div>
           </div>
         </div>

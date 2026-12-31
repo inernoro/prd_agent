@@ -13,6 +13,7 @@ using PrdAgent.Api.Extensions;
 using PrdAgent.Core.Security;
 using PrdAgent.Infrastructure.Database;
 using PrdAgent.Infrastructure.LlmGateway;
+using PrdAgent.Infrastructure.Services.AssetStorage;
 using PrdAgent.Core.LlmGateway;
 
 namespace PrdAgent.Api.Controllers.Api;
@@ -33,6 +34,8 @@ public class AiToolboxController : ControllerBase
     private readonly IToolboxEventStore _eventStore;
     private readonly IRunQueue _runQueue;
     private readonly ILlmGateway _gateway;
+    private readonly IAssetStorage _assetStorage;
+    private readonly ILLMRequestContextAccessor _llmRequestContext;
     private readonly IConfiguration _configuration;
     private readonly ILogger<AiToolboxController> _logger;
 
@@ -46,6 +49,8 @@ public class AiToolboxController : ControllerBase
         IToolboxEventStore eventStore,
         IRunQueue runQueue,
         ILlmGateway gateway,
+        IAssetStorage assetStorage,
+        ILLMRequestContextAccessor llmRequestContext,
         IConfiguration configuration,
         ILogger<AiToolboxController> logger)
     {
@@ -55,6 +60,8 @@ public class AiToolboxController : ControllerBase
         _eventStore = eventStore;
         _runQueue = runQueue;
         _gateway = gateway;
+        _assetStorage = assetStorage;
+        _llmRequestContext = llmRequestContext;
         _configuration = configuration;
         _logger = logger;
     }
@@ -1167,7 +1174,7 @@ public class AiToolboxController : ControllerBase
         var userId = GetUserId();
 
         // 验证
-        var message = ReadingSkills.Question(request.Message, request.ReadingSkill);
+        var message = ToolboxChatInput.Question(request);
         if (string.IsNullOrWhiteSpace(message))
         {
             await WriteSseEventAsync("error", new { code = "INVALID", message = "消息内容不能为空" });
@@ -1252,119 +1259,11 @@ public class AiToolboxController : ControllerBase
         }
 
         // 构建消息列表
-        var messages = new JsonArray
-        {
-            new JsonObject { ["role"] = "system", ["content"] = systemPrompt }
-        };
+        var input = await PrepareChatInputAsync(request, userId, systemPrompt, message);
+        if (input == null) return;
+        var messages = input.Messages;
+        var hasImageAttachments = input.HasImages;
 
-        var hasImageAttachments = false;
-
-        // 添加历史消息（含图片附件的多模态处理）
-        if (request.History != null)
-        {
-            // 收集历史中所有附件 ID 以批量查询
-            var historyAttIds = request.History
-                .Where(h => h.AttachmentIds is { Count: > 0 })
-                .SelectMany(h => h.AttachmentIds!)
-                .Distinct()
-                .ToList();
-
-            var historyAttMap = new Dictionary<string, Attachment>();
-            if (historyAttIds.Count > 0)
-            {
-                var attFilter = Builders<Attachment>.Filter.In(a => a.AttachmentId, historyAttIds);
-                var atts = await _db.Attachments.Find(attFilter).ToListAsync(CancellationToken.None);
-                historyAttMap = atts.ToDictionary(a => a.AttachmentId);
-            }
-
-            foreach (var h in request.History.TakeLast(20))
-            {
-                // 检查此历史消息是否有图片附件
-                var histImageUrls = new List<string>();
-                if (h.AttachmentIds is { Count: > 0 })
-                {
-                    foreach (var attId in h.AttachmentIds)
-                    {
-                        if (historyAttMap.TryGetValue(attId, out var att)
-                            && att.MimeType.StartsWith("image/")
-                            && !string.IsNullOrWhiteSpace(att.Url))
-                        {
-                            histImageUrls.Add(att.Url);
-                            hasImageAttachments = true;
-                        }
-                    }
-                }
-
-                if (histImageUrls.Count > 0)
-                {
-                    var parts = new JsonArray();
-                    parts.Add(new JsonObject { ["type"] = "text", ["text"] = h.Content });
-                    foreach (var url in histImageUrls)
-                    {
-                        parts.Add(new JsonObject
-                        {
-                            ["type"] = "image_url",
-                            ["image_url"] = new JsonObject { ["url"] = url }
-                        });
-                    }
-                    messages.Add(new JsonObject { ["role"] = h.Role, ["content"] = parts });
-                }
-                else
-                {
-                    messages.Add(new JsonObject { ["role"] = h.Role, ["content"] = h.Content });
-                }
-            }
-        }
-
-        // 如果有附件，加载文件内容并注入上下文
-        var imageUrls = new List<string>();
-        if (request.AttachmentIds is { Count: > 0 })
-        {
-            var attachmentFilter = Builders<Attachment>.Filter.In(a => a.AttachmentId, request.AttachmentIds);
-            var attachments = await _db.Attachments.Find(attachmentFilter).ToListAsync(CancellationToken.None);
-
-            var fileParts = new List<string>();
-            foreach (var att in attachments)
-            {
-                if (att.MimeType.StartsWith("image/") && !string.IsNullOrWhiteSpace(att.Url))
-                {
-                    imageUrls.Add(att.Url);
-                    hasImageAttachments = true;
-                }
-                else if (!string.IsNullOrWhiteSpace(att.ExtractedText))
-                {
-                    fileParts.Add($"=== 文件: {att.FileName} ===\n{att.ExtractedText}");
-                }
-            }
-
-            if (fileParts.Count > 0)
-            {
-                var fileContext = string.Join("\n\n", fileParts);
-                message = $"{message}\n\n以下是用户上传的文件内容，请基于这些内容回答：\n\n{fileContext}";
-            }
-        }
-
-        // 添加当前消息（支持图片 vision 多模态）
-        if (hasImageAttachments)
-        {
-            var contentParts = new JsonArray();
-            contentParts.Add(new JsonObject { ["type"] = "text", ["text"] = message });
-            foreach (var url in imageUrls)
-            {
-                contentParts.Add(new JsonObject
-                {
-                    ["type"] = "image_url",
-                    ["image_url"] = new JsonObject { ["url"] = url }
-                });
-            }
-            messages.Add(new JsonObject { ["role"] = "user", ["content"] = contentParts });
-        }
-        else
-        {
-            messages.Add(new JsonObject { ["role"] = "user", ["content"] = message });
-        }
-
-        // 调用 LLM Gateway（有图片时切换为 Vision AppCallerCode + ModelType）
         var effectiveAppCallerCode = hasImageAttachments
             ? AppCallerRegistry.AiToolbox.Orchestration.Vision
             : appCallerCode;
@@ -1394,6 +1293,11 @@ public class AiToolboxController : ControllerBase
         {
             GatewayTokenUsage? tokenUsage = null;
 
+            using var scope = _llmRequestContext.BeginScope(new LlmRequestContext(
+                RequestId: Guid.NewGuid().ToString("N"), GroupId: null, SessionId: request.SessionId,
+                UserId: userId, ViewRole: null, DocumentChars: message.Length, DocumentHash: null,
+                SystemPromptRedacted: null, RequestType: input.HasImages ? "vision" : "chat",
+                AppCallerCode: gatewayRequest.AppCallerCode));
             await foreach (var chunk in _gateway.StreamAsync(gatewayRequest, CancellationToken.None))
             {
                 if (chunk.Type == GatewayChunkType.Start)
@@ -1469,7 +1373,7 @@ public class AiToolboxController : ControllerBase
         Response.Headers.Connection = "keep-alive";
 
         var userId = GetUserId();
-        var message = (request.Message ?? string.Empty).Trim();
+        var message = ToolboxChatInput.Question(request);
         if (string.IsNullOrWhiteSpace(message))
         {
             await WriteSseEventAsync("error", new { code = "INVALID", message = "消息内容不能为空" });
@@ -1484,19 +1388,14 @@ public class AiToolboxController : ControllerBase
             return;
         }
 
-        var messages = new JsonArray
+        var input = await PrepareChatInputAsync(request, userId, systemPrompt, message);
+        if (input == null) return;
+        var messages = input.Messages;
+        if (input.HasImages)
         {
-            new JsonObject { ["role"] = "system", ["content"] = systemPrompt }
-        };
-
-        if (request.History != null)
-        {
-            foreach (var h in request.History.TakeLast(20))
-            {
-                messages.Add(new JsonObject { ["role"] = h.Role, ["content"] = h.Content });
-            }
+            modelType = ModelTypes.Vision;
+            appCallerCode = AppCallerRegistry.AiToolbox.Orchestration.Vision;
         }
-        messages.Add(new JsonObject { ["role"] = "user", ["content"] = message });
 
         var gatewayRequest = new GatewayRequest
         {
@@ -1514,11 +1413,23 @@ public class AiToolboxController : ControllerBase
 
         try
         {
-            await WriteSseEventAsync("start", new { capability = capabilityKey, timestamp = DateTime.UtcNow });
 
+            using var scope = _llmRequestContext.BeginScope(new LlmRequestContext(
+                RequestId: Guid.NewGuid().ToString("N"), GroupId: null, SessionId: request.SessionId,
+                UserId: userId, ViewRole: null, DocumentChars: message.Length, DocumentHash: null,
+                SystemPromptRedacted: null, RequestType: input.HasImages ? "vision" : "chat",
+                AppCallerCode: gatewayRequest.AppCallerCode));
             await foreach (var chunk in _gateway.StreamAsync(gatewayRequest, CancellationToken.None))
             {
-                if (chunk.Type == GatewayChunkType.Text && !string.IsNullOrEmpty(chunk.Content))
+                if (chunk.Type == GatewayChunkType.Start)
+                {
+                    await WriteSseEventAsync("start", new
+                    {
+                        capability = capabilityKey, timestamp = DateTime.UtcNow,
+                        model = chunk.Resolution?.ActualModel, platform = chunk.Resolution?.ActualPlatformName,
+                    });
+                }
+                else if (chunk.Type == GatewayChunkType.Text && !string.IsNullOrEmpty(chunk.Content))
                 {
                     try
                     {
@@ -1550,6 +1461,18 @@ public class AiToolboxController : ControllerBase
     #endregion
 
     #region Helpers
+
+    private async Task<ToolboxChatInput?> PrepareChatInputAsync(
+        DirectChatRequest request, string userId, string prompt, string question)
+    {
+        var ids = ToolboxChatInput.Ids(request);
+        var files = ids.Count == 0 ? new List<Attachment>() : await _db.Attachments
+            .Find(a => a.UploaderId == userId && ids.Contains(a.AttachmentId)).ToListAsync(CancellationToken.None);
+        var input = ToolboxChatInput.Build(prompt, question, request, userId, files, _assetStorage.BuildUrlForKey);
+        if (input == null)
+            await WriteSseEventAsync("error", new { code = "INVALID", message = "有附件无法读取，请重新上传或移除后发送。" });
+        return input;
+    }
 
     private async Task WriteSseEventAsync(string eventName, object data)
     {

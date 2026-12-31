@@ -411,7 +411,7 @@ function ThinkingBlock({ text, done }: ThinkingBlockProps) {
       </button>
       {open && (
         <pre className="px-3 pb-3 text-[11px] text-amber-100/70 font-mono whitespace-pre-wrap break-words max-h-48 overflow-auto">
-          <StreamingText text={text} streaming={!done} mode="blur" />
+          <StreamingText text={text} streaming={!done} />
         </pre>
       )}
     </div>

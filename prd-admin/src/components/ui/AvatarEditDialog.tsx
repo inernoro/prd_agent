@@ -1,5 +1,6 @@
+import { AiComposer } from '@/components/design/AiComposer';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Check, ImagePlus, RefreshCw, Upload, Wand2 } from 'lucide-react';
+import { Check, ImagePlus, Upload } from 'lucide-react';
 import { Dialog } from '@/components/ui/Dialog';
 import { resolveAvatarUrl } from '@/lib/avatar';
 import { toUserReadableErrorMessage } from '@/lib/userReadableError';
@@ -375,49 +376,29 @@ export function AvatarEditDialog(props: {
                 <label htmlFor="avatar-ai-prompt" className="mb-2 block text-[12px] font-semibold text-token-secondary">
                   描述你想要的头像
                 </label>
-                <div
-                  className="flex min-h-14 items-center gap-2 rounded-2xl px-2"
-                  style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }}
-                >
-                  <button
-                    type="button"
-                    onClick={() => fileInputRef.current?.click()}
-                    disabled={uploading || generating}
-                    className="flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center rounded-xl text-token-muted transition-colors hover-bg-soft focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--border-focus)] disabled:cursor-not-allowed disabled:opacity-50"
-                    aria-label="上传头像图片"
-                    title="上传头像图片"
-                  >
-                    <ImagePlus size={20} />
-                  </button>
-                  <input
-                    id="avatar-ai-prompt"
-                    aria-describedby="avatar-ai-prompt-help"
-                    value={prompt}
-                    onChange={(event) => {
-                      setPrompt(event.target.value.slice(0, 500));
-                      if (error === '请描述想怎么修改头像') setError(null);
-                    }}
-                    onKeyDown={(event) => {
-                      if (event.key === 'Enter' && !event.nativeEvent.isComposing && prompt.trim() && !generating && !uploading) {
-                        event.preventDefault();
-                        void onGeneratePreview();
-                      }
-                    }}
-                    disabled={generating || uploading}
-                    className="h-12 min-w-0 flex-1 bg-transparent px-1 text-[16px] text-token-primary outline-none placeholder:text-token-muted disabled:opacity-60"
-                    placeholder="例如：改成细腻的手绘插画风格"
-                    autoComplete="off"
-                  />
-                  <Button
-                    variant="primary"
-                    className="min-h-11 shrink-0 rounded-xl px-4 max-[420px]:px-3"
-                    onClick={() => void onGeneratePreview()}
-                    disabled={generating || uploading}
-                  >
-                    {generating ? <MapSpinner size={16} /> : <Wand2 size={16} />}
-                    <span className="max-[420px]:sr-only">{generatedUrl ? '重新生成' : '生成预览'}</span>
-                  </Button>
-                </div>
+                <AiComposer id="avatar-ai-prompt" label="描述头像修改要求" value={prompt}
+                  onChange={next => {
+                    setPrompt(next.slice(0, 500));
+                    if (error === '请描述想怎么修改头像') setError(null);
+                  }}
+                  textareaProps={{ 'aria-describedby': 'avatar-ai-prompt-help', autoComplete: 'off' }}
+                  maxLength={500} blocked={generating || uploading}
+                  placeholder="例如：改成细腻的手绘插画风格"
+                  showLabel sendLabel={generatedUrl ? '重新生成' : '生成预览'} onSubmit={onGeneratePreview}
+                  busy={generating} busyLabel="生成中"
+                  leading={
+                    <button
+                      type="button"
+                      onClick={() => fileInputRef.current?.click()}
+                      disabled={uploading || generating}
+                      className="flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center rounded-xl text-token-muted transition-colors hover-bg-soft focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--border-focus)] disabled:cursor-not-allowed disabled:opacity-50"
+                      aria-label="上传头像图片"
+                      title="上传头像图片"
+                    >
+                      <ImagePlus size={20} />
+                    </button>
+                  }
+                />
                 <p id="avatar-ai-prompt-help" className="mt-2 px-1 text-[11px] text-token-muted">
                   {prompt.trim()
                     ? '可以继续补充细节，点击生成预览后再确认替换。'
@@ -429,10 +410,6 @@ export function AvatarEditDialog(props: {
                 <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 pt-1">
                   <div className="text-[11px] text-token-muted">确认后才会替换当前头像</div>
                   <div className="flex gap-2">
-                    <Button variant="secondary" size="sm" className="min-h-11" onClick={() => void onGeneratePreview()} disabled={uploading}>
-                      <RefreshCw size={14} />
-                      重新生成
-                    </Button>
                     <Button variant="primary" size="sm" className="min-h-11" onClick={() => void onApplyGeneratedAvatar()} disabled={uploading || !generatedAssetSha256}>
                       {uploading ? <MapSpinner size={14} /> : <Check size={14} />}
                       {uploadPhase === 'applying' ? '正在替换' : '使用此头像'}

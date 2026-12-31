@@ -1,3 +1,4 @@
+import { AiComposer } from '@/components/design/AiComposer';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Link, useSearchParams } from 'react-router-dom';
@@ -703,20 +704,13 @@ export function SpeechPanel({ refreshToken, toolsHost, endpointUrl, onMobileBack
             ) : (
               <>
                 <div className="speech-composer-box">
-                  <textarea
-                    className="speech-composer-textarea"
-                    aria-label="需要朗读的文字"
-                    value={draft.text}
-                    onFocus={closeAllPopovers}
-                    onMouseDown={closeAllPopovers}
-                    onChange={event => setDraft(current => ({ ...current, text: event.target.value }))}
-                    onKeyDown={event => {
-                      if (event.key === 'Enter' && (event.metaKey || event.ctrlKey) && !event.nativeEvent.isComposing) {
-                        event.preventDefault();
-                        if (!submitting && !issue && !overQuota) void generate();
-                      }
-                    }}
-                    placeholder="输入或粘贴要朗读的文字，点生成即可同屏试听与下载（Ctrl / ⌘ + Enter 快速生成）…"
+                  <AiComposer manuscript submitOnModifier showLabel
+                    label="需要朗读的文字" value={draft.text}
+                    onChange={text => setDraft(current => ({ ...current, text }))}
+                    textareaProps={{ onFocus: closeAllPopovers, onMouseDown: closeAllPopovers }}
+                    placeholder="输入或粘贴要朗读的文字，Ctrl / ⌘ + Enter 快速生成"
+                    onSubmit={() => void generate()} disabled={!!issue || overQuota} busy={submitting}
+                    sendLabel="生成语音" busyLabel="正在生成" hideSend={overQuota && !issue}
                   />
 
                   {/* 输入框底部工具条：左置音色与参数弹窗选项，右置字数与生成按钮 */}
@@ -1028,20 +1022,9 @@ export function SpeechPanel({ refreshToken, toolsHost, endpointUrl, onMobileBack
                       <span className="speech-char-stat tabular-nums">
                         {characterCount} 字{estSeconds > 0 ? ` · 约 ${estSeconds} 秒` : ''}
                       </span>
-                      {overQuota && !issue ? (
+                      {overQuota && !issue && (
                         <Button size="sm" disabled={refreshing} onClick={() => void refresh()}>
                           <RefreshCw size={14} />刷新额度
-                        </Button>
-                      ) : (
-                        <Button
-                          variant="primary"
-                          size="sm"
-                          className="speech-generate-button"
-                          disabled={submitting || !!issue}
-                          onClick={() => void generate()}
-                        >
-                          {submitting ? <MapSpinner size={15} /> : <AudioLines size={15} />}
-                          {submitting ? '正在生成…' : '生成语音'}
                         </Button>
                       )}
                     </div>

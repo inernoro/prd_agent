@@ -312,6 +312,7 @@ export function TranscriptKaraoke({
   const [notice, setNotice] = useState<UnansweredNotice>(NO_UNANSWERED_NOTICE);
   const lastUnanswered = notice.question;
   const cancelQaRef = useRef<(() => void) | null>(null);
+  const [qaStopped, setQaStopped] = useState(false);
   /** 这一问累积到现在的全文；onDone 要读它判断「是不是如实说了没有」 */
   const answerRef = useRef('');
   const seekRef = useRef<((sec: number) => void) | null>(null);
@@ -479,6 +480,7 @@ export function TranscriptKaraoke({
     const userQuestion = question.trim();
     if (!userQuestion || asking) return;
     cancelQaRef.current?.();
+    setQaStopped(false);
     setAnswer('');
     setQaError('');
     setAsking(true);
@@ -494,14 +496,18 @@ export function TranscriptKaraoke({
      * 取证驱到「问一个原文答不上来的问题」那一步才照出来（形状 2：只建了一半）。
      */
     answerRef.current = '';
-    cancelQaRef.current = streamDirectChat({
+    let active = true;
+    const cancel = streamDirectChat({
       message: buildRecordingQuestionPrompt(questionTranscript, userQuestion),
       onText: (chunk) => {
+        if (!active) return;
         answerRef.current += chunk;
         setAnswer(current => current + chunk);
       },
-      onError: error => { setQaError(error || '问答失败，请稍后重试'); setAsking(false); },
+      onError: error => { if (!active) return; active = false; setQaError(error || '问答失败，请稍后重试'); setAsking(false); },
       onDone: () => {
+        if (!active) return;
+        active = false;
         setAsking(false);
         /*
          * 这一问没答上来的话记一笔：稿面 B4 顶部那条琥珀提示要的就是
@@ -515,6 +521,7 @@ export function TranscriptKaraoke({
         setNotice(prev => advanceUnansweredNotice(prev, { question: userQuestion, answer: answerRef.current }));
       },
     });
+    cancelQaRef.current = () => { active = false; cancel(); };
   };
 
   /**
@@ -2044,12 +2051,14 @@ export function TranscriptKaraoke({
                 )}
                 <RecordingAnswer
                   question={askedQuestion}
+                  streaming={asking}
                   answer={answer}
                   segments={timelineSegments}
                   onSeek={sec => seekRef.current?.(sec)}
                   flat={isDesktop}
                 />
               </div>
+              {qaStopped && <p role="status" className="text-xs text-token-secondary">已停止</p>}
               {qaError && <p className="mb-3 text-[12px]" style={{ color: 'var(--semantic-danger)' }}>{qaError}</p>}
               {/*
                 稿面 P4 用一条分隔线把输入区与答案区断开，并把它**钉在下沿**：
@@ -2069,6 +2078,11 @@ export function TranscriptKaraoke({
                 onChange={setQuestion}
                 onSend={askRecording}
                 sending={asking}
+                onStop={() => {
+                  cancelQaRef.current?.();
+                  setAsking(false);
+                  setQaStopped(true);
+                }}
                 onOpenMultiTurn={onAskRecording}
               />
               </div>

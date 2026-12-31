@@ -57,6 +57,11 @@ public sealed class ChatAgentTurnWorker : BackgroundService
                         "[ChatAgent] 轮次 worker 异常 session={SessionId} turn={TurnId}",
                         job.SessionId, job.TurnId);
                 }
+                finally
+                {
+                    // 会话被删、执行许可失效或准备阶段抛错，也必须释放未移交的记录。
+                    _queue.TakeStopRequest(job.SessionId, job.TurnId);
+                }
             }, CancellationToken.None);
             // 先登记再挂摘除回调：反过来的话，任务若已跑完，摘除会早于登记，条目永远留着。
             _inFlight.TryAdd(task, 0);

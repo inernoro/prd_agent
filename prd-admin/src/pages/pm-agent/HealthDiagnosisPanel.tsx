@@ -96,8 +96,8 @@ export function HealthDiagnosisPanel({ projectId, projectNo, onClose }: Props) {
           {phase === 'streaming' && (
             <div className="flex flex-col gap-2">
               <div className="flex items-center gap-2 text-[12px]" style={{ color: ACCENT }}><MapSpinner size={14} /> {stageMsg}</div>
-              {thinking && <div className="rounded-lg px-3 py-2 text-[12px]" style={{ background: 'var(--bg-base)', color: 'var(--text-muted)', maxHeight: 140, overflowY: 'auto' }}><StreamingText text={thinking} streaming mode="blur" /></div>}
-              {content && <div className="rounded-lg px-3 py-2 text-[12.5px]" style={{ background: 'var(--bg-base)', color: 'var(--text-secondary)' }}><StreamingText text={content} streaming mode="blur" /></div>}
+              {thinking && <div className="rounded-lg px-3 py-2 text-[12px]" style={{ background: 'var(--bg-base)', color: 'var(--text-muted)', maxHeight: 140, overflowY: 'auto' }}><StreamingText text={thinking} streaming /></div>}
+              {content && <div className="rounded-lg px-3 py-2 text-[12.5px]" style={{ background: 'var(--bg-base)', color: 'var(--text-secondary)' }}><StreamingText text={content} streaming /></div>}
             </div>
           )}
 

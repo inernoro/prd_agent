@@ -10,7 +10,8 @@
  *
  * 设计风格参考：Sora / Pika —— 黑色沉浸、单焦点画布、prompt 前置
  */
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { AiComposer, AiSubmitButton } from '@/components/design/AiComposer';
+import React, { useCallback, useEffect, useState } from 'react';
 import { Sparkles, Play, Download, RefreshCw, Wand2, Clock, Maximize2, AlertCircle, ChevronDown, ChevronUp, Zap, Scale, Crown, Monitor, Smartphone, Square } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { cn } from '@/lib/cn';
@@ -21,6 +22,7 @@ import { formatVideoGenerationError } from '@/lib/videoGenerationError';
 import { resolveApiUrl } from '@/services/real/apiClient';
 import {
   createVideoGenRunReal,
+  cancelVideoGenRunReal,
   createVideoGenDownloadTicketReal,
   getVideoGenRunReal,
 } from '@/services/real/videoAgent';
@@ -68,22 +70,15 @@ export const VideoGenDirectPanel: React.FC<VideoGenDirectPanelProps> = ({ extern
   const [aspect, setAspect] = useState<AspectRatio>('16:9');
   const [resolution, setResolution] = useState<Resolution>('720p');
 
-  const [currentRun, setCurrentRun] = useState<VideoGenRun | null>(null);
+  const [result, setCurrentRun] = useState<VideoGenRun | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isDownloading, setIsDownloading] = useState(false);
-  const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
-
-  // 清理轮询
-  useEffect(() => {
-    return () => {
-      if (pollRef.current) {
-        clearInterval(pollRef.current);
-        pollRef.current = null;
-      }
-    };
-  }, []);
-
-  const isActive = currentRun && ['Queued', 'Rendering'].includes(currentRun.status);
+  const [createdRunId, setCreatedRunId] = useState<string>();
+  const [stoppingId, setStoppingId] = useState<string>();
+  const [refreshError, setRefreshError] = useState('');
+  const runId = externalRunId || createdRunId;
+  const currentRun = result?.id === runId ? result : null;
+  const isActive = !!runId && (!currentRun || !['Completed', 'Failed', 'Cancelled'].includes(currentRun.status));
   const isCompleted = currentRun?.status === 'Completed' && !!currentRun.videoAssetUrl;
   const isFailed = currentRun?.status === 'Failed' || currentRun?.status === 'Cancelled';
   const isCancelled = currentRun?.status === 'Cancelled';
@@ -117,52 +112,45 @@ export const VideoGenDirectPanel: React.FC<VideoGenDirectPanelProps> = ({ extern
     }
   }, [currentRun?.id, isDownloading]);
 
-  const startPolling = useCallback((runId: string) => {
-    if (pollRef.current) clearInterval(pollRef.current);
-    pollRef.current = setInterval(async () => {
-      const res = await getVideoGenRunReal(runId);
-      if (res.success && res.data) {
-        setCurrentRun(res.data);
-        if (!shouldRefreshRun(res.data)) {
-          if (pollRef.current) {
-            clearInterval(pollRef.current);
-            pollRef.current = null;
-          }
-        }
-      }
-    }, 3000);
-  }, []);
-
-  // 外部 runId 同步：传入 → 拉详情 + 轮询；externalRunId 变 undefined（如父级"新任务"）
-  // → 清 currentRun，回到输入模式（避免显示前一个 run 的播放器和进度，Bugbot R3-2）
+  // 外部选中与独立创建共用一个只读刷新循环。上一轮完成后再排下一轮，切换时丢弃迟到结果。
   useEffect(() => {
-    if (!externalRunId) {
-      // 父级清空了 selectedRunId，本组件回到纯输入态
-      if (pollRef.current) {
-        clearInterval(pollRef.current);
-        pollRef.current = null;
-      }
-      setCurrentRun(null);
-      return;
-    }
+    if (externalRunId) setCreatedRunId(undefined);
+    setRefreshError('');
+    if (!runId) return;
     let cancelled = false;
-    (async () => {
-      const res = await getVideoGenRunReal(externalRunId);
-      if (!cancelled && res.success && res.data) {
-        setCurrentRun(res.data);
-        if (shouldRefreshRun(res.data)) {
-          startPolling(externalRunId);
+    let timer: ReturnType<typeof setTimeout>;
+    const refresh = async () => {
+      try {
+        const res = await getVideoGenRunReal(runId);
+        if (cancelled) return;
+        if (res.success && res.data) {
+          setCurrentRun(res.data);
+          setRefreshError('');
+          if (!shouldRefreshRun(res.data)) return;
+        } else {
+          setRefreshError(res.error?.message || '暂时无法读取任务进度');
         }
+      } catch {
+        if (!cancelled) setRefreshError('暂时无法读取任务进度');
       }
-    })();
-    return () => {
-      cancelled = true;
-      if (pollRef.current) {
-        clearInterval(pollRef.current);
-        pollRef.current = null;
-      }
+      if (!cancelled) timer = setTimeout(refresh, 3000);
     };
-  }, [externalRunId, startPolling]);
+    void refresh();
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [externalRunId, runId]);
+
+  const handleStop = async () => {
+    if (!runId || stoppingId === runId) return;
+    setStoppingId(runId);
+    try {
+      const res = await cancelVideoGenRunReal(runId);
+      if (res.success && res.data) return;
+      toast.error(res.error?.message || '暂时无法停止生成');
+    } catch {
+      toast.error('暂时无法停止生成');
+    }
+    setStoppingId(id => id === runId ? undefined : id);
+  };
 
   const handleGenerate = useCallback(async () => {
     const trimmed = prompt.trim();
@@ -189,9 +177,8 @@ export const VideoGenDirectPanel: React.FC<VideoGenDirectPanelProps> = ({ extern
       }
 
       const runId = res.data.runId;
-      // 不在这里 fetch/startPolling — 直接通知外层 setSelectedRunId，由 externalRunId
-      // useEffect 统一接管 fetch + 轮询，避免双拉双轮询。
-      if (onRunCreated) onRunCreated(runId);
+      setCreatedRunId(runId);
+      onRunCreated?.(runId);
     } catch (e) {
       const msg = e instanceof Error ? e.message : '未知错误';
       toast.error(`提交失败：${msg}`);
@@ -201,10 +188,8 @@ export const VideoGenDirectPanel: React.FC<VideoGenDirectPanelProps> = ({ extern
   }, [prompt, model, aspect, resolution, duration, isSubmitting, isActive, onRunCreated]);
 
   const handleReset = useCallback(() => {
-    if (pollRef.current) {
-      clearInterval(pollRef.current);
-      pollRef.current = null;
-    }
+    setCreatedRunId(undefined);
+    setStoppingId(undefined);
     setCurrentRun(null);
     // 纯输出模式下交给外层回调（通常是"回到输入 Hero"）
     if (isOutputOnly && onReset) {
@@ -213,7 +198,7 @@ export const VideoGenDirectPanel: React.FC<VideoGenDirectPanelProps> = ({ extern
   }, [isOutputOnly, onReset]);
 
   const progressText = (() => {
-    if (!currentRun) return '';
+    if (!currentRun) return runId ? '正在读取任务进度…' : '';
     if (currentRun.cancelRequested && isActive) return currentRun.directVideoJobId ? '已停止后续生成，当前视频正在收尾，可能仍产生费用' : '已请求取消，正在确认处理结果';
     if (currentRun.status === 'Cancelled') return !currentRun.directVideoJobId
       ? '已取消，尚未提交生成'
@@ -227,6 +212,9 @@ export const VideoGenDirectPanel: React.FC<VideoGenDirectPanelProps> = ({ extern
     return currentRun.currentPhase || currentRun.status;
   })();
   const isRecoveryBlocked = currentRun?.currentPhase === 'generation-recovery-blocked';
+  const canStop = isActive && !!currentRun && !isRecoveryBlocked;
+  const stopPending = !!runId && (stoppingId === runId || currentRun?.cancelRequested);
+
 
   return (
     <div className="flex-1 min-h-0 flex flex-col items-center overflow-y-auto px-4 py-6" style={{ background: 'var(--bg-base)' }}>
@@ -305,18 +293,13 @@ export const VideoGenDirectPanel: React.FC<VideoGenDirectPanelProps> = ({ extern
             boxShadow: 'var(--shadow-card)',
           }}
         >
-          <textarea
-            value={prompt}
-            onChange={(e) => setPrompt(e.target.value)}
-            placeholder="例：一只金毛犬在落日的海滩上奔跑追逐海浪，电影级光影，慢动作镜头……"
-            rows={3}
-            disabled={isActive || isSubmitting}
-            className="w-full resize-none rounded-xl px-3 py-2 text-sm focus:outline-none focus:border-[var(--border-strong)]"
-            style={{
-              background: 'var(--bg-base)',
-              border: '1px solid var(--border-default)',
-              color: 'var(--text-primary)',
-            }}
+          <AiComposer manuscript multilineOnly showLabel
+            value={prompt} onChange={setPrompt}
+            label="视频描述" placeholder="例：一只金毛犬在落日的海滩上奔跑追逐海浪，电影级光影，慢动作镜头……"
+            sendLabel="立即生成" onSubmit={handleGenerate} disabled={!prompt.trim()}
+            busy={isActive || isSubmitting} blocked={isActive || isSubmitting} hideSend={isCompleted || isFailed}
+            onStop={canStop ? handleStop : undefined} stopPending={stopPending}
+            busyLabel={isRecoveryBlocked ? '待核对' : isSubmitting ? '正在提交' : '读取中'} stopLabel="停止生成"
           />
 
           {/* ─── 模型档位（3 张卡片，默认推荐；展开"高级"才露出全量 7 个 OpenRouter 模型） ─── */}
@@ -481,21 +464,6 @@ export const VideoGenDirectPanel: React.FC<VideoGenDirectPanelProps> = ({ extern
               </Button>
             )}
 
-            {/* 主按钮 */}
-            {!isCompleted && !isFailed && (
-              <Button
-                size="sm"
-                variant="primary"
-                onClick={handleGenerate}
-                disabled={isActive || isSubmitting || !prompt.trim()}
-              >
-                {isRecoveryBlocked ? <><AlertCircle size={12} /> 待核对</> : isSubmitting || isActive ? (
-                  <><MapSpinner size={12} /> 生成中…</>
-                ) : (
-                  <><Sparkles size={12} /> 立即生成</>
-                )}
-              </Button>
-            )}
           </div>
 
           {/* 费用 + 提示 */}
@@ -512,11 +480,14 @@ export const VideoGenDirectPanel: React.FC<VideoGenDirectPanelProps> = ({ extern
         )}
 
         {/* 纯输出模式的紧凑信息栏（没有输入区时，把关键信息展示在画布下方） */}
+      {refreshError && <p role="status" className="text-xs">{refreshError}，正在重新读取原任务。</p>}
         {isOutputOnly && (
           <div
             className="rounded-xl p-3 flex items-center gap-3 flex-wrap text-xs"
             style={{ background: 'var(--panel)', border: '1px solid var(--border-default)' }}
           >
+            {canStop && <AiSubmitButton showLabel busy onSubmit={handleGenerate} onStop={handleStop}
+              stopPending={stopPending} stopLabel="停止生成" />}
             <span style={{ color: 'var(--text-muted)' }}>{progressText || '—'}</span>
             <div className="flex-1" />
             {currentRun?.directVideoCost != null && (

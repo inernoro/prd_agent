@@ -214,6 +214,24 @@ public sealed class ChatAgentService : IChatAgentService
         return new ChatAgentTurnAccepted(turnId, userMessage.Id, assistantMessage.Id, seq);
     }
 
+    public async Task<bool> StopTurnAsync(string userId, string sessionId, string turnId, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(turnId)) return false;
+        var session = await LoadOwnedAsync(userId, sessionId, ct);
+        if (session?.RunningTurnId != turnId) return false;
+
+        // 锁定当前部署的本轮助手消息。旧标签页和其他预览不能停止后来发出的轮次。
+        var running = AssistantOfTurn(sessionId, turnId)
+            & Builders<ChatAgentMessage>.Filter.Eq(m => m.DeploymentSlug, DeploymentScope.Current)
+            & Builders<ChatAgentMessage>.Filter.Eq(m => m.Status, ChatAgentMessageStatus.Running);
+        if (!await _db.ChatAgentMessages.Find(running).AnyAsync(ct)) return false;
+        if (_queue.TryStopQueued(sessionId, turnId)) return true;
+
+        // 确认接收取消请求后仍由运行时的终态事件结算，避免截断已生成内容。
+        var result = await _runtime.CancelRunAsync(turnId, CancellationToken.None);
+        return result.Cancelled;
+    }
+
     // ──────────────────────────────────────────────────────────────
     // 一轮的执行：转发给运行时 + 翻译事件。没有循环。
     // ──────────────────────────────────────────────────────────────
@@ -266,6 +284,12 @@ public sealed class ChatAgentService : IChatAgentService
         var finished = false;
         var toolNames = new Dictionary<string, string>(StringComparer.Ordinal);
 
+        if (_queue.TakeStopRequest(sessionId, turnId))
+        {
+            await CompleteTurnAsync(sessionId, turnId, string.Empty, null, null, CancellationToken.None, stopped: true);
+            return;
+        }
+
         try
         {
             await foreach (var evt in _runtime.RunStreamAsync(request, ct))
@@ -303,6 +327,11 @@ public sealed class ChatAgentService : IChatAgentService
                         inputTokens = evt.InputTokens ?? inputTokens;
                         outputTokens = evt.OutputTokens ?? outputTokens;
                         await CompleteTurnAsync(sessionId, turnId, text.ToString(), inputTokens, outputTokens, ct);
+                        finished = true;
+                        break;
+
+                    case SidecarEventType.Error when evt.ErrorCode == "cancelled":
+                        await CompleteTurnAsync(sessionId, turnId, text.ToString(), inputTokens, outputTokens, CancellationToken.None, stopped: true);
                         finished = true;
                         break;
 
@@ -646,20 +675,20 @@ public sealed class ChatAgentService : IChatAgentService
     }
 
     private async Task CompleteTurnAsync(
-        string sessionId, string turnId, string content, long? inputTokens, long? outputTokens, CancellationToken ct)
+        string sessionId, string turnId, string content, long? inputTokens, long? outputTokens, CancellationToken ct, bool stopped = false)
     {
         await _db.ChatAgentMessages.UpdateOneAsync(
             AssistantOfTurn(sessionId, turnId),
             Builders<ChatAgentMessage>.Update
                 .Set(m => m.Content, content)
-                .Set(m => m.Status, ChatAgentMessageStatus.Completed)
+                .Set(m => m.Status, stopped ? ChatAgentMessageStatus.Stopped : ChatAgentMessageStatus.Completed)
                 .Set(m => m.InputTokens, inputTokens)
                 .Set(m => m.OutputTokens, outputTokens)
                 .Set(m => m.CompletedAt, DateTime.UtcNow),
             cancellationToken: ct);
 
         await AppendEventAsync(sessionId, turnId, ChatAgentEventTypes.Done,
-            new { text = content, inputTokens, outputTokens }, ct);
+            new { text = content, inputTokens, outputTokens, stopped }, ct);
 
         await ClearRunningAsync(sessionId, turnId, ct);
     }

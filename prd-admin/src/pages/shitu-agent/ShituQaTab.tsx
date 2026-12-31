@@ -1,6 +1,8 @@
+import { useFollowAnswer } from '@/components/streaming/useFollowAnswer';
+import { AiComposer } from '@/components/design/AiComposer';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Send, StopCircle, Sparkles, MessageSquarePlus,
+  Sparkles, MessageSquarePlus,
   AlertCircle, Loader2,
 } from 'lucide-react';
 import { connectSse } from '@/lib/useSseStream';
@@ -43,12 +45,10 @@ export function ShituQaTab({ categoryKey, categoryLabel, storeId, exampleQuestio
     setInput('');
     setPhaseHint(null);
     sessionIdRef.current = `shitu-${categoryKey}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    return () => abortRef.current?.abort();
   }, [categoryKey, onModelChange]);
 
-  useEffect(() => {
-    if (!scrollRef.current) return;
-    scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
-  }, [messages, phaseHint]);
+  useFollowAnswer(scrollRef, messages.length);
 
   const startNewSession = useCallback(() => {
     abortRef.current?.abort();
@@ -111,6 +111,7 @@ export function ShituQaTab({ categoryKey, categoryLabel, storeId, exampleQuestio
       body,
       signal: ac.signal,
       onEvent: (evt) => {
+        if (ac.signal.aborted) return;
         const data = evt.data ? safeJson(evt.data) : null;
         if (!data) return;
         switch (evt.event) {
@@ -156,7 +157,7 @@ export function ShituQaTab({ categoryKey, categoryLabel, storeId, exampleQuestio
       },
     });
 
-    if (!success) {
+    if (!success && !ac.signal.aborted) {
       updateAssistant((m) => ({
         ...m,
         streaming: false,
@@ -166,18 +167,14 @@ export function ShituQaTab({ categoryKey, categoryLabel, storeId, exampleQuestio
     }
   }, [categoryKey, input, isStreaming, messages, onModelChange, storeId]);
 
-  const onComposerKeydown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
-      e.preventDefault();
-      void send();
-    }
-  };
+  const model = messages.at(-1)?.model;
 
   return (
-    <div className="flex-1 min-h-0 flex flex-col">
-      <div className="shrink-0 py-2 flex items-center gap-2 text-[11px] text-token-secondary">
-        <Sparkles className="w-3.5 h-3.5 text-token-muted" />
-        <span>{categoryLabel} · 严格 RAG 问答</span>
+    <div className="flex-1 min-h-0 min-w-0 flex flex-col">
+      <div className="shrink-0 py-2 flex items-center gap-2 text-xs text-token-secondary">
+        <Sparkles className="w-3.5 h-3.5 shrink-0" />
+        <span className="truncate text-token-primary">{categoryLabel} · 仅参考当前分类</span>
+        {model?.name && <span className="truncate" title={model.name}>{model.name}{model.platform && ` · ${model.platform}`}</span>}
         {phaseHint && (
           <>
             <span className="opacity-40">·</span>
@@ -188,14 +185,14 @@ export function ShituQaTab({ categoryKey, categoryLabel, storeId, exampleQuestio
           </>
         )}
         <div className="flex-1" />
-        <Button variant="ghost" onClick={startNewSession} className="!h-6 !px-2 !text-[11px]" disabled={isStreaming}>
+        <Button variant="ghost" onClick={startNewSession} className="shrink-0 !h-8 !px-2 !text-xs" disabled={isStreaming}>
           <MessageSquarePlus className="w-3 h-3 mr-1" /> 新对话
         </Button>
       </div>
 
       <div
         ref={scrollRef}
-        className="flex-1 px-4 py-4 flex flex-col gap-4"
+        className="flex-1 min-w-0 px-2 py-4 flex flex-col gap-5"
         style={{ minHeight: 0, overflowY: 'auto', overscrollBehavior: 'contain' }}
       >
         {messages.length === 0 ? (
@@ -205,31 +202,10 @@ export function ShituQaTab({ categoryKey, categoryLabel, storeId, exampleQuestio
         )}
       </div>
 
-      <div className="shrink-0 pt-3">
-        <div className="rounded-xl bg-token-nested">
-          <textarea
-            value={input}
-            onChange={(e) => setInput(e.target.value)}
-            onKeyDown={onComposerKeydown}
-            rows={3}
-            placeholder={`就「${categoryLabel}」提问…（Cmd/Ctrl+Enter 发送）`}
-            className="w-full bg-transparent border-0 px-3 py-2.5 text-sm text-token-primary placeholder-token-muted focus:outline-none resize-none"
-            disabled={isStreaming}
-          />
-          <div className="flex items-center gap-2 px-2 py-2 border-t border-token-subtle">
-            <span className="text-[10px] text-token-muted flex-1">自动挂载当前分类知识库，知识库无内容时会明确告知</span>
-            {isStreaming ? (
-              <Button onClick={abort} variant="ghost" className="!h-7 !px-2.5 !text-[11px]">
-                <StopCircle className="w-3 h-3 mr-1" />
-                中止
-              </Button>
-            ) : (
-              <Button onClick={() => void send()} disabled={!input.trim()} variant="primary" className="!h-7 !px-3 !text-[11px]">
-                <Send className="w-3 h-3 mr-1" /> 发送
-              </Button>
-            )}
-          </div>
-        </div>
+      <div className="ai-conversation-width shrink-0 pt-3">
+        <AiComposer value={input} onChange={setInput} placeholder={`就「${categoryLabel}」提问`}
+          onSubmit={() => void send()} disabled={!input.trim()} busy={isStreaming} onStop={abort}
+        />
       </div>
     </div>
   );
@@ -252,7 +228,7 @@ function Welcome({
       </div>
       <h2 className="text-lg font-semibold text-token-primary mb-1.5">识途 · {categoryLabel}</h2>
       <p className="text-sm text-token-secondary mb-6 leading-relaxed">
-        基于当前分类知识库的严格 RAG 问答。只回答资料覆盖到的内容；没有就明说，不杜撰。
+        基于当前分类知识库回答问题。只回答资料覆盖到的内容；没有就明说，不杜撰。
       </p>
       <div className="w-full grid grid-cols-1 sm:grid-cols-2 gap-2">
         {samples.map((q) => (
@@ -273,16 +249,10 @@ function Welcome({
 function MessageBubble({ msg }: { msg: ChatMessage }) {
   const isUser = msg.role === 'user';
   return (
-    <div className={`flex ${isUser ? 'justify-end' : 'justify-start'}`}>
-      <div
-        className={`max-w-[85%] rounded-2xl px-4 py-2.5 ${
-          isUser
-            ? 'bg-sky-500/15 text-white/95'
-            : 'bg-token-nested border border-token-subtle text-token-primary'
-        }`}
-      >
+    <div className="ai-conversation-width">
+      <div className={isUser ? 'ai-question' : 'min-w-0'}>
         {isUser ? (
-          <div className="text-sm whitespace-pre-wrap">{msg.content}</div>
+          msg.content
         ) : (
           <>
             {msg.errorMsg ? (
@@ -291,7 +261,7 @@ function MessageBubble({ msg }: { msg: ChatMessage }) {
                 <span>{msg.errorMsg}</span>
               </div>
             ) : msg.content ? (
-              <MarkdownContent content={msg.content} variant="compact" />
+              <MarkdownContent content={msg.content} streaming={!!msg.streaming} />
             ) : (
               <div className="text-sm text-token-muted inline-flex items-center gap-1.5">
                 <Loader2 className="w-3.5 h-3.5 animate-spin" />

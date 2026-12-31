@@ -8,15 +8,20 @@
  * 断线恢复：事件流按 afterSeq 续订。刷新页面、切走再回来、换设备登录，
  * 都从上次收到的序号接着补，内容不丢。
  */
+import { AiPending } from '@/components/streaming/AiPending';
+import { AiAnswer } from '@/components/streaming/AiAnswer';
+import { useFollowAnswer } from '@/components/streaming/useFollowAnswer';
+import { AiComposer } from '@/components/design/AiComposer';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Markdown } from '@/components/markdown/Markdown';
+import { SidebarResizeHandle } from '@/components/ui/SidebarResizeHandle';
+import { useHistorySidebar } from '@/components/context-ask/ReaderSidebar';
 import {
-  MessageSquare, Plus, Trash2, Pencil, Check, X, Send,
+  MessageSquare, Plus, Trash2, Pencil, Check, X, History,
   AlertTriangle, RotateCcw, Sparkles, Wrench, ExternalLink,
 } from 'lucide-react';
 import {
   listChatSessions, createChatSession, renameChatSession, deleteChatSession,
-  listChatMessages, sendChatMessage, streamChatEvents,
+  listChatMessages, sendChatMessage, stopChatTurn, streamChatEvents,
   type ChatSession, type ChatMessage, type ChatToolCard,
 } from '@/services/real/chatAgentService';
 import './chat.css';
@@ -27,9 +32,6 @@ const STARTERS = [
   '把刚才这段结论记进知识库',
   '我之前存过的配色方案是什么来着',
 ];
-
-/** 等待期的阶段文案。屏幕上必须一直有变化，静止的加载中超过两秒就是缺陷。 */
-const WAIT_PHRASES = ['正在理解你的问题', '正在组织回答', '正在斟酌措辞'];
 
 export function ChatPage() {
   const [sessions, setSessions] = useState<ChatSession[]>([]);
@@ -45,15 +47,19 @@ export function ChatPage() {
 
   /** 当前会话是否有轮次在跑。决定输入框禁用与等待动画。 */
   const [running, setRunning] = useState(false);
-  /** 本轮已等待秒数。给用户「还要多久」的量感，而不是一个转圈图标。 */
-  const [waited, setWaited] = useState(0);
+  const [turn, setTurn] = useState('');
+  const [stopping, setStopping] = useState('');
+  const [interrupted, setInterrupted] = useState(false);
+  const [showHistory, setShowHistory] = useState(false);
+  const sidebar = useHistorySidebar();
 
   /** 本轮的工具卡。按 toolUseId 收敛，开始时进来，结束时更新为产物或失败。 */
   const [toolCards, setToolCards] = useState<ChatToolCard[]>([]);
 
   const seqRef = useRef(0);
   const abortRef = useRef<AbortController | null>(null);
-  const streamEndRef = useRef<HTMLDivElement | null>(null);
+  const streamRef = useRef<HTMLDivElement | null>(null);
+  useFollowAnswer(streamRef, activeId + '/' + (messages.at(-1)?.id ?? ''));
   const activeIdRef = useRef<string | null>(null);
   // 发送新轮后，先前启动的历史快照不再拥有消息、运行态或订阅游标。
   const historyVersionRef = useRef(0);
@@ -85,7 +91,14 @@ export function ChatPage() {
     setLoading(false);
   }, []);
 
-  useEffect(() => { void loadSessions(true); }, [loadSessions]);
+  useEffect(() => {
+    const invalidateHistory = () => { historyVersionRef.current++; };
+    void loadSessions(true);
+    return () => {
+      abortRef.current?.abort();
+      invalidateHistory();
+    };
+  }, [loadSessions]);
 
   // ── 切换会话：拉历史 + 接事件流 ──────────────────────────
   useEffect(() => {
@@ -101,6 +114,11 @@ export function ChatPage() {
     setMessages([]);
     setToolCards([]);
     setRunning(false);
+    setSending(false);
+    setTurn('');
+    setStopping('');
+    setNotice(null);
+    setInterrupted(false);
     seqRef.current = 0;
     setHistoryLoading(!!activeId);
     if (!activeId) return;
@@ -118,7 +136,9 @@ export function ChatPage() {
       }
       setMessages(res.data?.items ?? []);
       const session = sessions.find((s) => s.id === activeId);
-      const isRunning = session?.running ?? false;
+      const pending = res.data?.items.at(-1);
+      const isRunning = pending?.role === 'assistant' ? pending.status === 'running' : !!session?.running;
+      setTurn(isRunning ? pending?.turnId ?? '' : '');
       setRunning(isRunning);
       // 历史正文已经由消息接口给全了，事件流只需要补「还没落进消息里的增量」。
       // 在跑：从本轮起始序号起订，正好补齐这一轮（不漏长回答的前半段，
@@ -139,15 +159,26 @@ export function ChatPage() {
     abortRef.current?.abort();
     const ctrl = new AbortController();
     abortRef.current = ctrl;
+    setInterrupted(false);
+    const finish = () => {
+      setRunning(false);
+      setTurn('');
+      setStopping('');
+      setToolCards(cards => cards.filter(c => c.status !== 'running'));
+      setSessions(items => items.map(item => item.id === sessionId && item.running
+        ? { ...item, running: false, runningTurnStartSeq: null } : item));
+    };
 
     void streamChatEvents(sessionId, seqRef.current, (evt) => {
-      if (activeIdRef.current !== sessionId) return;
+      if (ctrl.signal.aborted || activeIdRef.current !== sessionId) return;
       if (evt.seq > seqRef.current) seqRef.current = evt.seq;
 
       switch (evt.type) {
         case 'turn_started': {
           setRunning(true);
-          setWaited(0);
+          const started = String(evt.payload.turnId ?? '');
+          setTurn(started);
+          setStopping(current => current === started ? current : '');
           setToolCards([]);
           break;
         }
@@ -185,41 +216,44 @@ export function ChatPage() {
         }
         case 'done': {
           const text = String(evt.payload.text ?? '');
-          setMessages((prev) => finishAssistant(prev, text));
-          setRunning(false);
+          setMessages((prev) => finishAssistant(prev, text, evt.payload.stopped === true));
+          finish();
           break;
         }
         case 'error': {
+          if (evt.payload.code === 'stream_failed') {
+            setInterrupted(true);
+            break;
+          }
           const message = String(evt.payload.message ?? '这一轮失败了，可以重新发一次。');
           setMessages((prev) => failAssistant(prev, message));
-          setRunning(false);
+          finish();
           break;
         }
         case 'idle': {
-          setRunning(false);
+          finish();
           break;
         }
         default:
           break;
       }
-    }, ctrl.signal).catch((err: unknown) => {
-      if (ctrl.signal.aborted) return;
-      // 流断了要说话，不能装作还在跑让用户干等
-      setRunning(false);
-      setNotice(err instanceof Error ? err.message : '事件流已断开，重新发一条消息可继续。');
+    }, ctrl.signal).catch(() => {
+      if (!ctrl.signal.aborted && activeIdRef.current === sessionId) setInterrupted(true);
     });
   }, []);
 
-  // 等待计时：给「还要多久」一个量感
-  useEffect(() => {
-    if (!running) { setWaited(0); return; }
-    const t = window.setInterval(() => setWaited((n) => n + 1), 1000);
-    return () => window.clearInterval(t);
-  }, [running]);
-
-  useEffect(() => {
-    streamEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
-  }, [messages, running]);
+  // 接受停止请求不等于回答已停止。终态从服务端事件回放，与刷新后的历史一致。
+  const handleStop = async () => {
+    if (!activeId || !turn || stopping === turn) return;
+    const ctrl = abortRef.current;
+    setStopping(turn);
+    const res = await stopChatTurn(activeId, turn).catch(() => null);
+    if (ctrl?.signal.aborted || activeIdRef.current !== activeId) return;
+    if (!res?.success || !res.data?.accepted) {
+      setStopping(current => current === turn ? '' : current);
+      setNotice(res?.error?.message ?? '尚未确认停止，请查看回答状态。');
+    } else if (interrupted) openStream(activeId);
+  };
 
   // ── 动作 ────────────────────────────────────────────────
   const handleCreate = useCallback(async () => {
@@ -231,6 +265,7 @@ export function ChatPage() {
     const item = res.data.item;
     setSessions((prev) => [item, ...prev]);
     setActiveId(item.id);
+    setShowHistory(false);
   }, []);
 
   const handleSend = useCallback(async () => {
@@ -238,18 +273,23 @@ export function ChatPage() {
     if (!content || sending || running || historyLoading) return;
 
     // 不能让这次提交之前的 GET 在接单后擦掉乐观消息，或重开旧游标中断本轮流。
-    historyVersionRef.current++;
+    const version = ++historyVersionRef.current;
+    setSending(true);
+    setNotice(null);
     let sessionId = activeId;
     if (!sessionId) {
-      const created = await createChatSession();
-      if (!created.success || !created.data?.item) {
-        setNotice(created.error?.message ?? '新建会话失败');
+      const created = await createChatSession().catch(() => null);
+      if (version !== historyVersionRef.current || activeIdRef.current !== activeId) return;
+      if (!created?.success || !created.data?.item) {
+        setSending(false);
+        setNotice(created?.error?.message ?? '新建会话失败');
         return;
       }
       sessionId = created.data.item.id;
       setSessions((prev) => [created.data!.item, ...prev]);
       // 先打标记再切 activeId，副作用跑到时才认得出「这一次不用重拉」。
       freshSessionRef.current = sessionId;
+      activeIdRef.current = sessionId;
       setActiveId(sessionId);
       // 切会话的副作用被跳过了，属于它的现场重置在这里补上。
       abortRef.current?.abort();
@@ -258,7 +298,6 @@ export function ChatPage() {
       seqRef.current = 0;
     }
 
-    setSending(true);
     setInput('');
     // 先把这两条画上去，用户立刻看到反馈；服务端事件到了再覆盖助手那条。
     const now = new Date().toISOString();
@@ -268,19 +307,25 @@ export function ChatPage() {
       makeLocal('assistant', '', now),
     ]);
     setRunning(true);
-    setWaited(0);
+    setTurn('');
+    setStopping('');
+    setInterrupted(false);
+    abortRef.current?.abort();
     setToolCards([]);
 
-    const res = await sendChatMessage(sessionId, content);
+    const res = await sendChatMessage(sessionId, content).catch(() => null);
+    if (version !== historyVersionRef.current || activeIdRef.current !== sessionId) return;
     setSending(false);
-    if (!res.success) {
-      setMessages((prev) => failAssistant(prev, res.error?.message ?? '发送失败'));
+    if (!res?.success) {
+      setInput(input);
+      setMessages((prev) => failAssistant(prev, res?.error?.message ?? '发送失败'));
       setRunning(false);
       return;
     }
 
     // 空闲时服务端会推 idle 并收流，所以此刻没有任何流在听。
     // 必须用本轮的起始序号重新起订，否则增量到不了页面（只有刷新才看得见）。
+    setTurn(res.data?.turnId ?? '');
     seqRef.current = res.data?.seq ?? seqRef.current;
     openStream(sessionId);
 
@@ -312,8 +357,12 @@ export function ChatPage() {
 
   // ── 渲染 ────────────────────────────────────────────────
   return (
-    <div className="chat-page">
-      <aside className="chat-sidebar">
+    <div className="chat-page" data-history={showHistory || undefined}
+      style={{ '--chat-history-width': sidebar.width + 'px' } as React.CSSProperties}
+      onKeyDown={event => { if (event.key === 'Escape') setShowHistory(false); }}>
+      <aside className="chat-sidebar" aria-label="对话历史">
+        <SidebarResizeHandle {...sidebar} side="left" label="调整对话历史宽度" className="reader-resize-handle" />
+        <button type="button" className="chat-history-action" onClick={() => setShowHistory(false)} aria-label="返回对话"><X size={18} /></button>
         <button type="button" className="chat-new" onClick={() => void handleCreate()}>
           <Plus size={14} /> 新建会话
         </button>
@@ -321,16 +370,16 @@ export function ChatPage() {
         <div className="chat-session-list">
           {loading && <div className="chat-hint">正在加载会话…</div>}
           {!loading && sessions.length === 0 && (
-            <div className="chat-hint">还没有会话。直接在右边说话就会自动建一个。</div>
+            <div className="chat-hint">发送第一条消息后，会话会保存在这里。</div>
           )}
           {sessions.map((s) => (
             <div
               key={s.id}
               className={`chat-session${s.id === activeId ? ' is-active' : ''}`}
-              onClick={() => setActiveId(s.id)}
+              onClick={() => { setActiveId(s.id); setShowHistory(false); }}
               role="button"
               tabIndex={0}
-              onKeyDown={(e) => { if (e.key === 'Enter') setActiveId(s.id); }}
+              onKeyDown={(e) => { if (e.target === e.currentTarget && e.key === 'Enter') { setActiveId(s.id); setShowHistory(false); } }}
             >
               {renamingId === s.id ? (
                 <div className="chat-session-rename" onClick={(e) => e.stopPropagation()}>
@@ -377,6 +426,9 @@ export function ChatPage() {
 
       <section className="chat-main">
         <header className="chat-head">
+          <button type="button" className="chat-history-action" onClick={() => setShowHistory(true)} aria-label="对话历史">
+            <History size={19} />
+          </button>
           <MessageSquare size={16} />
           <span className="chat-title">{activeSession?.title ?? '通用对话'}</span>
           <span className="chat-model">模型：{activeSession?.effectiveModel ?? '跟随平台默认'}</span>
@@ -390,7 +442,11 @@ export function ChatPage() {
           </div>
         )}
 
-        <div className="chat-stream">
+        {interrupted && <div className="chat-notice" role="alert">
+          回答连接中断
+          <button type="button" onClick={() => activeId && openStream(activeId)}>继续接收</button>
+        </div>}
+        <div className="chat-stream" ref={streamRef}>
           {messages.length === 0 && !running && !historyLoading && (
             <div className="chat-empty">
               <Sparkles size={22} />
@@ -406,9 +462,12 @@ export function ChatPage() {
 
           {messages.map((m, i) => (
             <div key={m.id || `${m.role}-${i}`} className={`chat-msg is-${m.role}`}>
-              <div className="chat-avatar">{m.role === 'user' ? '我' : 'AI'}</div>
               <div className="chat-body">
-                {m.status === 'failed' ? (
+                {m.content && (m.role === 'user'
+                  ? <div className="ai-question">{m.content}</div>
+                  : <AiAnswer text={m.content} streaming={m.status === 'running'} breaks={false} />)}
+                {m.status === 'stopped' && <span className="chat-hint">已停止回答</span>}
+                {m.status === 'failed' && (
                   <div className="chat-bubble is-failed">
                     <div className="chat-fail-head"><AlertTriangle size={14} /> 这一轮没成功</div>
                     <p>{m.error ?? '未知原因'}</p>
@@ -420,18 +479,7 @@ export function ChatPage() {
                       <RotateCcw size={12} /> 把上一句填回输入框
                     </button>
                   </div>
-                ) : m.content ? (
-                  <div className="chat-bubble">
-                    {m.role === 'assistant' ? (
-                      <div className="chat-markdown">
-                        <Markdown breaks={false}>{m.content}</Markdown>
-                      </div>
-                    ) : (
-                      m.content
-                    )}
-                    {m.status === 'running' && <span className="chat-caret" />}
-                  </div>
-                ) : null}
+                )}
               </div>
             </div>
           ))}
@@ -478,20 +526,9 @@ export function ChatPage() {
             </div>
           )}
 
-          {running && lastAssistantIsEmpty(messages) && toolCards.length === 0 && (
-            <div className="chat-msg is-assistant">
-              <div className="chat-avatar">AI</div>
-              <div className="chat-body">
-                <div className="chat-waiting">
-                  <span className="chat-dots"><i /><i /><i /></span>
-                  {WAIT_PHRASES[Math.min(WAIT_PHRASES.length - 1, Math.floor(waited / 4))]}
-                  <span className="chat-waited">已等待 {waited}s</span>
-                </div>
-              </div>
-            </div>
+          {running && !interrupted && lastAssistantIsEmpty(messages) && toolCards.length === 0 && (
+            <div className="ai-conversation-width"><AiPending /></div>
           )}
-
-          <div ref={streamEndRef} />
         </div>
 
         {historyLoading && (
@@ -500,29 +537,12 @@ export function ChatPage() {
             <span>正在加载历史消息，加载完成后可发送</span>
           </div>
         )}
-        <div className="chat-composer">
-          <textarea
-            value={input}
-            placeholder={historyLoading ? '正在加载历史消息，加载完成后可发送' : running ? '这一轮还没跑完，等它说完再发' : '说点什么，回车发送，Shift 加回车换行'}
-            rows={1}
-            disabled={running || historyLoading}
-            onChange={(e) => setInput(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' && !e.shiftKey) {
-                e.preventDefault();
-                void handleSend();
-              }
-            }}
-          />
-          <button
-            type="button"
-            className="chat-send"
-            aria-label="发送"
-            disabled={running || sending || historyLoading || input.trim().length === 0}
-            onClick={() => void handleSend()}
-          >
-            <Send size={15} />
-          </button>
+        <div className="chat-composer ai-conversation-width">
+          <AiComposer value={input} onChange={setInput} onSubmit={handleSend}
+            placeholder={historyLoading ? '正在加载历史消息' : running ? '正在回答…' : messages.length ? '继续追问' : '想聊什么？'}
+            blocked={running || historyLoading || sending} disabled={!input.trim()}
+            busy={running || sending} busyLabel="正在发送" stopPending={!!turn && stopping === turn}
+            onStop={turn ? handleStop : undefined} />
         </div>
       </section>
     </div>
@@ -558,7 +578,7 @@ function appendDelta(prev: ChatMessage[], text: string): ChatMessage[] {
   return next;
 }
 
-function finishAssistant(prev: ChatMessage[], text: string): ChatMessage[] {
+function finishAssistant(prev: ChatMessage[], text: string, stopped: boolean): ChatMessage[] {
   const idx = lastAssistantIndex(prev);
   if (idx < 0) return prev;
   const next = [...prev];
@@ -566,7 +586,7 @@ function finishAssistant(prev: ChatMessage[], text: string): ChatMessage[] {
     ...next[idx],
     // 服务端给了定稿就以定稿为准，避免增量丢包导致正文残缺
     content: text || next[idx].content,
-    status: 'completed',
+    status: stopped ? 'stopped' : 'completed',
     completedAt: new Date().toISOString(),
   };
   return next;
