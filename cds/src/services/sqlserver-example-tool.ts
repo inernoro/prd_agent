@@ -147,9 +147,10 @@ export async function runExampleTool(shell: IShellExecutor, p: Plan, db: Prepare
   const before = await rowTotal(shell, p, db, tool, guard);
   const deadline = Date.now() + 120_000;
   const current = () => { guard(); if (Date.now() > deadline) throw unknown(); };
-  const command = async (cmd: string, timeout: number, beforeStart?: Guard, stdin?: string) => {
-    beforeStart?.();
-    const result = await shell.exec(cmd, { executionLane: 'operation', timeout, beforeStart, stdin });
+  const command = async (cmd: string, timeout: number, admission: Guard | 'cleanup', stdin?: string) => {
+    if (admission !== 'cleanup') admission();
+    const result = await shell.exec(cmd, { executionLane: 'operation', timeout, stdin,
+      ...(admission === 'cleanup' ? { executionPurpose: 'temporary-cleanup' } : { beforeStart: admission }) });
     if (result.exitCode !== 0) throw unknown();
     return result.stdout.trim();
   };
@@ -195,10 +196,10 @@ SELECT 'CDS_EXAMPLE_GRANTED';`, current, true);
     if (started) {
       // Stop only a container from this attempt and immutable tool image.
       try {
-        const existing = await command(`docker ps -aq --no-trunc --filter 'name=^/${task}$' --filter label=cds.example=${attempt} --filter ancestor=${tool.id}`, 5000);
+        const existing = await command(`docker ps -aq --no-trunc --filter 'name=^/${task}$' --filter label=cds.example=${attempt} --filter ancestor=${tool.id}`, 5000, 'cleanup');
         if (existing) {
           if (!/^[a-f0-9]{64}$/.test(existing)) throw unknown();
-          await command(`docker rm -f ${existing}`, 10_000);
+          await command(`docker rm -f ${existing}`, 10_000, 'cleanup');
         }
       } catch { cleaned = false; }
     }
@@ -208,10 +209,10 @@ SELECT 'CDS_EXAMPLE_GRANTED';`, current, true);
       } catch { cleaned = false; }
     }
     if (connected) {
-      try { await command(`docker network disconnect ${network} ${p.containerId}`, 10_000); }
+      try { await command(`docker network disconnect ${network} ${p.containerId}`, 10_000, 'cleanup'); }
       catch { cleaned = false; }
     }
-    try { await command(`docker network rm ${network}`, 10_000); } catch { cleaned = false; }
+    try { await command(`docker network rm ${network}`, 10_000, 'cleanup'); } catch { cleaned = false; }
     if (!cleaned) throw unknown();
   }
   if (await rowTotal(shell, p, db, tool, current) - before !== tool.rows) throw unknown();

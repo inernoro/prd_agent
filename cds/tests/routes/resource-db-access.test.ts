@@ -1232,11 +1232,11 @@ describe('resource database access', () => {
 
       const library = { projectId: args.projectId, branchId: args.branchId, resourceId: args.resourceId,
         database: args.database, profileId: args.profileId, commitSha: sha };
-      function running(h: Awaited<ReturnType<typeof initialized>>, image = 'registry/api:sha-' + sha) {
+      function running(h: Awaited<ReturnType<typeof initialized>>, image = 'registry/api:sha-' + sha, commitSha = sha) {
         h.entry.status = 'running';
         h.entry.currentVersionId = 'dv_' + '9'.repeat(24);
         vi.spyOn(h.stateService, 'getDeploymentVersion').mockReturnValue({
-          ...library, id: h.entry.currentVersionId, profiles: [{ profileId: args.profileId, artifactKind: 'prebuilt-image', artifactImage: image + '@sha256:' + '9'.repeat(64) }],
+          ...library, commitSha, id: h.entry.currentVersionId, profiles: [{ profileId: args.profileId, artifactKind: 'prebuilt-image', artifactImage: image + '@sha256:' + '9'.repeat(64) }],
         } as never);
       }
       const maintain = (action: 'close' | 'reads' | 'examples' | 'retire', params: Record<string, unknown>, headers = project) =>
@@ -1373,7 +1373,13 @@ describe('resource database access', () => {
           });
         }
         h.shell.addResponsePattern(/^docker network create --internal cds-example-/, () => response('8'.repeat(64)));
-        h.shell.addResponsePattern(/^docker network (connect|disconnect|rm) /, () => response());
+        const cleanups: string[] = [];
+        h.shell.addResponsePattern(/^docker network (connect|disconnect|rm) /, (match, opts) => {
+          if (match[1] === 'connect') return opts?.beforeStart ? response() : { ...response(), exitCode: 1 };
+          if (opts?.executionPurpose !== 'temporary-cleanup') return { ...response(), exitCode: 1 };
+          cleanups.push(match[1]);
+          return response();
+        });
         h.shell.addResponsePattern(/^docker run --rm -i --pull=never /, (match, opts) => {
           const cmd = match.input || '';
           if (!cmd.includes('dotnet Demo.PreviewData.dll examples') || cmd.includes('Password=')
@@ -1433,6 +1439,26 @@ describe('resource database access', () => {
           } finally { vi.useRealTimers(); }
         }
         expect(launched).toBe(1);
+        expect(cleanups).toEqual(['disconnect', 'rm']);
+        if (cnb) return;
+        // A -> B -> A must not replay either a completed or a retired attempt.
+        const next = 'f'.repeat(40);
+        const imageB = 'registry/api:sha-' + next;
+        h.entry.profileOverrides = { [args.profileId]: { dockerImage: imageB } };
+        running(h, imageB, next);
+        h.shell.addResponsePattern(/^docker image inspect .* 'registry\/api:sha-f{40}'$/, () => response(imageId));
+        h.shell.addResponsePattern(/^docker image inspect .* 'registry\/api:preview-data-f{40}'$/, () =>
+          response(JSON.stringify([imageId, ['dotnet', 'Demo.PreviewData.dll'], next, null])));
+        const b = await maintain('examples', { commitSha: next, insertTables: ['dbo.Activity'], expectedRows: 33, toolBuild: null });
+        expect(b.body.receipt.status).toBe('pending');
+        expect((await approve(b.body.request.id)).receipt.verification?.rows).toBe(33);
+        h.entry.profileOverrides = {};
+        running(h);
+        expect((await submit()).body.receipt.code).toBe('sqlserver_examples_pending');
+        expect((await request(server!, 'GET', schemaUrl, undefined, project)).body.example).toMatchObject({
+          commitSha: sha, status: mode === '清理失败' ? 'retired' : 'completed',
+        });
+        expect(launched).toBe(2);
       });
 
       it('样本申请禁止自带镜像、命令、全库写或复用迁移账号，缺少工具不能发单', async () => {

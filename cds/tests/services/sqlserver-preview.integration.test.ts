@@ -225,7 +225,9 @@ ENTRYPOINT ["dotnet","Demo.PreviewData.dll"]
     const build = docker(['build', '--pull=false', '--network=none', '-t', image, '-'], source);
     expect(build.exitCode).toBe(0);
     try {
+      const cleanup: string[] = [];
       const runner: IShellExecutor = { async exec(command, options) {
+        if (options?.executionPurpose === 'temporary-cleanup') cleanup.push(command.split(' ').slice(1, 3).join(' '));
         if (command.startsWith('docker exec ')) return shell.exec(command, options);
         if (!/^docker (?:run |ps |rm |image inspect |network )/.test(command)) throw new Error('Unexpected action');
         options?.beforeStart?.();
@@ -240,6 +242,7 @@ ENTRYPOINT ["dotnet","Demo.PreviewData.dll"]
         const execution = runExampleTool(runner, p, db, probes, selected, attempt, guard);
         if (succeeds) await expect(execution).resolves.toBe(1);
         else await expect(execution).rejects.toThrow();
+        expect(cleanup.splice(0)).toEqual([...(succeeds ? [] : ['ps -aq']), 'network disconnect', 'network rm']);
         expect(sql('sa', admin, p.database, `IF SUSER_ID('cds_example_${attempt}') IS NOT NULL
           OR USER_ID('cds_example_${attempt}') IS NOT NULL OR (SELECT COUNT(*) FROM dbo.Prize1)<>1
           THROW 51000, 'Cleanup', 1;`).exitCode).toBe(0);

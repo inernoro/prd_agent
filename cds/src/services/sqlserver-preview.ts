@@ -186,11 +186,15 @@ interface Upgrade extends Schema {
   target: Target; readTables: string[]; baseline: string; expires: number;
   stage: 'approved' | 'running'; backupId?: string;
 }
+interface ExampleRecord {
+  attempt: string; commitSha: string; startedAt: number; status: 'verify' | 'completed' | 'retired'; rows?: number;
+}
 interface RecordData {
   readExpires?: number;
   webTables?: string[];
   failedUpgrade?: { commitSha: string; backupId: string; failedRunId: string; closedAt: number };
-  example?: { attempt: string; commitSha: string; startedAt: number; status: 'verify' | 'completed' | 'retired'; rows?: number };
+  example?: ExampleRecord;
+  exampleHistory?: ExampleRecord[];
   upgrade?: Upgrade;
   lastUpgrade?: { commitSha: string; backupId: string; completedAt: number };
   args: Args; target: Target; db: PreparedDatabase; nonce: string; expires: number; granted: boolean;
@@ -361,6 +365,12 @@ function lookup(deps: Dependencies, keys: Library) {
   return { data, file, check, branch: b };
 }
 
+// A pending attempt blocks the entire library, including after a rollback.
+function exampleFor(data: RecordData, commit: unknown) {
+  if (data.example?.status === 'verify' || data.example?.commitSha === commit) return data.example;
+  return data.exampleHistory?.find(e => e.commitSha === commit);
+}
+
 // A signed record identifies the owner and logins even after the migration
 // window closes. The browser and agent never receive the private record.
 export async function previewSchema(deps: Dependencies, keys: Library, columns?: string[]) {
@@ -376,12 +386,13 @@ export async function previewSchema(deps: Dependencies, keys: Library, columns?:
   const current = service(state, keys.projectId, keys.resourceId);
   if (current.containerName !== sql.containerName || current.createdAt !== sql.createdAt) throw changed();
   const { sha: commitSha } = previewProfile(deps, branch, keys.profileId);
+  const example = exampleFor(data, commitSha) ?? data.example;
   const status = data.upgrade ? data.upgrade.stage === 'running' ? 'verify' :
     data.upgrade.expires > Date.now() ? 'approved' : 'expired' : data.lastUpgrade ? 'upgraded' : 'initialized';
   return { ...keys, ...schema, status, commitSha, readExpires: data.readExpires ?? data.expires,
     authorizedTables: data.args.readTables, lastUpgrade: data.lastUpgrade,
-    failedUpgrade: data.failedUpgrade, inspection, example: data.example && {
-      status: data.example.status, commitSha: data.example.commitSha, rows: data.example.rows, startedAt: data.example.startedAt,
+    failedUpgrade: data.failedUpgrade, inspection, example: example && {
+      status: example.status, commitSha: example.commitSha, rows: example.rows, startedAt: example.startedAt,
     },
     ...(data.upgrade && { upgrade: { commitSha: data.upgrade.target.commitSha, expires: data.upgrade.expires,
       backupId: data.upgrade.backupId } }) };
@@ -417,7 +428,7 @@ export function sqlServerMaintenanceOperations(deps: Dependencies): OperatorOpDe
       if (retire) {
         if (sample?.status !== 'verify' || sample.startedAt !== raw.startedAt
             || Date.now() < sample.startedAt + 300_000) throw review();
-      } else if (sample?.status === 'verify' || (examples && sample?.commitSha === raw.commitSha)) {
+      } else if (sample?.status === 'verify' || (examples && exampleFor(data, raw.commitSha))) {
         throw new DatabaseApprovalError('sqlserver_examples_pending');
       }
       if (!close && u && (u.stage === 'running' || u.expires > Date.now())) throw new DatabaseApprovalError('sqlserver_upgrade_active');
@@ -516,7 +527,9 @@ export function sqlServerMaintenanceOperations(deps: Dependencies): OperatorOpDe
             guard();
             const example = { attempt: randomBytes(16).toString('hex'), commitSha: s.databaseTarget.commitSha!,
               startedAt: Date.now(), status: 'verify' as const };
-            writeRecord(state, file, { ...common, example }, false);
+            // Archive the previous receipt in the same signed write that blocks this attempt.
+            const history = data.example ? [...(data.exampleHistory ?? []), data.example] : data.exampleHistory ?? [];
+            writeRecord(state, file, { ...common, exampleHistory: history, example }, false);
             // Compare the durable JSON representation (omitted optional keys included).
             const locked = readRecord(state, file);
             if (!isDeepStrictEqual(locked.example, example)) throw changed();
