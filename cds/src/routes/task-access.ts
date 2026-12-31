@@ -11,6 +11,7 @@ import type { StateService } from '../services/state.js';
 import type { DesignActor } from '../services/design-workspace.js';
 import { PlanningError, rejectPlanning } from '../services/engineering-planning-input.js';
 import { normalizeDraftTopicKey } from '../shared/design-board.js';
+import { deviceHeader } from '../services/device-label.js';
 import { maskSecrets } from '../services/secret-masker.js';
 import { cdsEventsBus } from '../services/cds-events-bus.js';
 
@@ -199,6 +200,7 @@ export function registerTaskRequests(router: Router, state: StateService, resolv
     try {
       const common = {
         id: randomBytes(6).toString('hex'), kind: 'project' as const, projectId: project.id, purpose,
+        ...deviceHeader(req.get('x-cds-device-label')),
         pollTokenHash: hash, status: 'pending' as const, createdAt: new Date().toISOString(),
         expiresAt: new Date(Date.now() + ttl).toISOString(),
       };

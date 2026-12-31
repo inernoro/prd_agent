@@ -4206,6 +4206,18 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
         return { usable: false, reason: principalCheck.reason === 'principal-missing' ? 'principal-missing' : principalCheck.reason === 'principal-disabled' ? 'principal-disabled' : principalCheck.reason === 'revoked' ? 'revoked' : 'expired' };
       }
       if (!hasProjectKeyGrant(this.state.projectGrants || [], entry, projectId)) return { usable: false, reason: 'grant-revoked' };
+      // The user's device may have been disconnected before the child keys were persisted.
+      if (entry.issuedByCredentialId) {
+        const device = this.getUserCredentials().find(c => c.id === entry.issuedByCredentialId);
+        if (!device && entry.issuedVia === 'device-recovery') return { usable: false, reason: 'revoked' };
+        if (device?.memberScoped) {
+          if (device.principalId !== entry.principalId || !device.projectIds?.includes(projectId)) {
+            return { usable: false, reason: 'grant-revoked' };
+          }
+          const parent = credentialUsability(device, principal, now, true);
+          if (!parent.usable) return parent;
+        }
+      }
     }
     return { usable: true };
   }

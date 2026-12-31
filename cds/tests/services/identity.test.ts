@@ -477,7 +477,7 @@ describe('接线守卫：判可用性的地方都带上主体', () => {
   it('项目级凭据的视图还要看授权（主体正常但授权被撤同样进不来）', () => {
     const idx = source.indexOf('function viewOfProjectCredential(');
     const body = source.slice(idx, idx + 1800);
-    expect(body).toContain('hasActiveGrant');
+    expect(body).toContain('hasProjectKeyGrant');
   });
 });
 

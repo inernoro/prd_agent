@@ -773,6 +773,7 @@ function tokenMatches(actual: string | undefined, expected: string): boolean {
 
 function isAccountCredentialRequest(req: express.Request): boolean {
   const path = req.path.replace(/^\/_cds\/api\//i, '/api/');
+  if (/^\/api\/me\/devices(?:\/[^/]+\/revoke)?\/?$/i.test(path)) return true;
   if (/^\/api\/(?:identity-connections(?:\/|$)|identity\/connections\/[^/]+\/self-confirm\/?$)/i.test(path)) return true;
   if (/^\/api\/auth\/(?:recovery-requests|account-action-audit|my-sessions|account-proposals|key-notification-owners|external\/(?:github|google))(?:\/|$)/i.test(path)) return true;
   if (req.method !== 'POST' && req.method !== 'PATCH') return false;
@@ -1419,6 +1420,7 @@ function buildApiLabelIndex() {
     'POST /auth/account-proposals': '登记智能体账号提案',
     // 用户 / 系统基础信息
     'GET /me': '获取当前用户',
+    'GET /me/devices': '查看本人设备',
     'GET /status': '获取系统状态',
     'GET /healthz': '健康检查',
     'GET /self-check': 'CDS 自检',
@@ -1720,6 +1722,7 @@ function buildApiLabelIndex() {
     [/^(GET|PUT) \/auth\/users\/[^/]+\/projects$/, '管理用户项目授权'],
     [/^GET \/cds-system\/operator\/requests\/(.+)$/, '查询运维审批请求'],
     [/^POST \/cds-system\/operator\/requests\/(.+)\/approve$/, '批准运维操作'],
+    [/^POST \/cds-system\/operator\/grants\/[^/]+\/revoke$/, '撤销运维操作授权'],
     [/^POST \/cds-system\/operator\/requests\/(.+)\/reject$/, '拒绝运维操作'],
     [/^GET \/reports\/(.+)\/raw$/, '查看验收报告内容'],
     [/^GET \/reports\/(.+)\/download$/, '下载验收报告压缩包'],
@@ -1818,6 +1821,7 @@ function buildApiLabelIndex() {
     [/^GET \/projects\/[^/]+\/backup-health$/, '查看周期备份'],
     [/^POST \/infra\/(.+)\/query$/, '查询数据库'],
     [/^POST \/identity\/connections\/[^/]+\/self-confirm$/, '确认本人设备'],
+    [/^POST \/me\/devices\/[^/]+\/revoke$/, '断开本人设备'],
     [/^POST \/identity-connections\/[^/]+\/cancel$/, '取消设备接入'],
     [/^GET \/hosted-sso\/google\/settings\/[^/]+\/[^/]+$/, '读取 Google 登录配置'],
     [/^PUT \/hosted-sso\/google\/settings\/[^/]+\/[^/]+$/, '保存 Google 登录配置'],
@@ -2038,6 +2042,7 @@ function buildApiLabelIndex() {
     [/^GET \/branches\/[^/]+\/resources\/[^/]+\/data\/redis\/memory$/, '查看分支 Redis 内存占用'],
     [/^GET \/branches\/[^/]+\/resources\/[^/]+\/data\/mongo\/databases$/, '列出分支 MongoDB 数据库'],
     [/^GET \/branches\/[^/]+\/resources\/[^/]+\/data\/mongo\/collections$/, '列出分支 MongoDB 集合'],
+    [/^GET \/branches\/[^/]+\/resources\/[^/]+\/data\/mongo\/memory$/, '读取 MongoDB 实例内存'],
     [/^GET \/branches\/[^/]+\/resources\/[^/]+\/data\/mongo\/documents$/, '读取分支 MongoDB 文档'],
     [/^POST \/branches\/[^/]+\/resources\/[^/]+\/data\/mongo\/command$/, '执行分支 MongoDB 命令'],
     [/^POST \/branches\/[^/]+\/resources\/[^/]+\/data\/mongo\/query$/, '查询分支 MongoDB'],
@@ -2191,6 +2196,19 @@ export function projectKeyAllowsRequest(
     // A device key cannot delegate to another node or acquire a separate machine capability.
     const url = req.path.replace(/\/+$/, '');
     if (member || !dtsCredentialAllowed(state, { kind: 'project-key', id: key.keyId }, key.projectId)) return false;
+    // The scoped human middleware still validates each project, command and payload.
+    // Existing preview-only devices do not gain access when the project setting changes.
+    if (req.method === 'POST' && url === '/api/identity-connections') return true;
+    const collaborationPath = /^\/api\/projects\/([^/]+)\/(design|planning)(?:\/|$)/.exec(url);
+    const taskRead = req.method === 'GET' && /^\/api\/acceptance\/tasks\/[^/]+$/.test(url);
+    if (collaborationPath || taskRead) {
+      if (collaborationPath && collaborationPath[1] !== key.projectId) return false;
+      const project = state.getProject(key.projectId);
+      if (!project?.agentKeyCollaboration || project.mirror) return false;
+      const source = state.getAgentKeys(key.projectId).find(k => k.id === key.keyId)?.issuedByCredentialId;
+      if (!source || !state.getUserCredentials().some(c => c.id === source && c.memberScoped && c.projectCollaboration)) return false;
+      return taskRead || ['GET', 'HEAD', 'POST', 'PUT'].includes(req.method);
+    }
     return req.method === 'GET' && (
       /^\/api\/(?:config|credentials\/self-check|remote-branches|build-profiles)$/i.test(url)
       || /^\/api\/projects(?:\/[^/]+(?:\/(?:access-status|preview-mode))?)?$/i.test(url)
@@ -3027,10 +3045,13 @@ export function createServer(deps: ServerDeps): express.Express {
     if (match && !match.memberPrincipalId && req.method === 'POST' && req.path === '/api/cluster/identity/resolve'
       && clusterIdentity.memberOf(req)) return next();
     if (match && !projectKeyAllowsRequest(req, match, deps.stateService)) {
-      const error = match.projectAccess || (match.planningAccess && match.designAccess) ? 'project_key_scope'
+      const error = match.memberPrincipalId ? 'device_key_scope'
+        : match.projectAccess || (match.planningAccess && match.designAccess) ? 'project_key_scope'
         : match.designAccess ? 'design_key_scope' : 'planning_key_scope';
       res.status(403).set('Cache-Control', 'private, no-store').json({
-        error, message: '当前凭据没有此操作权限，请联系项目负责人签发所需权限的项目密钥。',
+        error, message: match.memberPrincipalId
+          ? '当前设备尚未获准此操作。请让智能体核对项目协作范围，只申请缺少的权限。'
+          : '当前项目凭据不含此操作。请让智能体核对原申请并按任务补齐所需范围，无需转发 Key。',
       });
       return;
     }
@@ -6222,7 +6243,7 @@ export function createServer(deps: ServerDeps): express.Express {
   app.use('/api', createCredentialSelfCheckRouter({ stateService: deps.stateService }));
 
   // 身份层：主体 / 用户级凭证 / 项目授权 / 权限总览。
-  app.use('/api', createIdentityRouter({ stateService: deps.stateService, authService: authService ?? undefined }));
+  app.use('/api', createIdentityRouter({ stateService: deps.stateService, authService: authService ?? undefined, publicOrigin: passkeyOrigin }));
   if (authService) app.use('/api', createIdentityConnectionsRouter({ stateService: deps.stateService, authService, publicOrigin: passkeyOrigin }));
   // 项目初始化 —— 匿名可访问（客户拿到任何凭据之前就要能装技能）。
   // 放行清单同步在 github-auth.ts PUBLIC_PATHS 与 isPublicAccessRequestRoute。

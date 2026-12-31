@@ -23,7 +23,7 @@ import { buildAgentSetupGuide, buildAgentTaskGuide } from '../services/agent-set
 import { AGENT_APPROVAL_POLICY } from '../shared/agent-approval-policy.js';
 import { buildCdsSkillManifest, copyCdsSkillSource, CDS_SKILL_UPDATE_PROTOCOL } from '../services/cds-skill-manifest.js';
 import { AGENT_SETUP_VERSION, CDS_SKILL_KEYS, getAgentSetupDesignAccess, getAgentSetupMinCliVersion, parseAgentSetupSelection } from '../shared/agent-setup.js';
-import { DESIGN_CAPTURE_PATH } from '../shared/design-workspace.js';
+import { DESIGN_CAPTURE_PATHS } from '../shared/design-workspace.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -616,7 +616,7 @@ export function createBootstrapRouter(deps: BootstrapRouterDeps): Router {
           ? { existingProjectTask: { entry: 'skills/cds/cli/cdscli.py',
               args: ['project', 'show', selection.target.projectId], skillsRoot: '.cds/managed-skills/skills' } } : {}),
         ...selection,
-        ...(designAccess ? { designAccess, designCapture: { paths: [DESIGN_CAPTURE_PATH] } } : {}),
+        ...(designAccess ? { designAccess, designCapture: { paths: DESIGN_CAPTURE_PATHS } } : {}),
         installedSkills: CDS_SKILL_KEYS,
         authentication: 'existing-page-approval',
         approvalPolicy: AGENT_APPROVAL_POLICY,

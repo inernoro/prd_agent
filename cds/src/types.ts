@@ -4756,6 +4756,7 @@ export interface AgentKey extends ProjectAgentKeyPermissions, KeyNotificationMet
  * pollToken 轮询取走一次;取走后明文清空、deliveredAt 落时间戳(一次性交付)。
  */
 export interface IdentityConnection {
+  deviceLabel?: string;
   id: string;
   approvedByAccountId?: string;
   accountProposals?: boolean;
@@ -4767,6 +4768,10 @@ export interface IdentityConnection {
   expectedAccountId?: string;
   selfService?: boolean;
   memberScoped?: true;
+  /** Explicitly confirmed for this connection, subject to the live project collaboration setting. */
+  projectCollaboration?: true;
+  /** Personal confirmation for an existing device. This request must never issue a key. */
+  extendDevice?: { credentialId: string; keyId: string };
   loopback?: { port: number; state: string; challenge: string; codeHash?: string };
   status: 'pending' | 'approved' | 'delivered' | 'rejected' | 'cancelled';
   createdAt: string;
@@ -4808,6 +4813,8 @@ export type TaskAccessRequest = AccessInboxItem & {
 } & ({ draftTask: DraftTask; task?: never } | { task: ResolvedTask; draftTask?: never });
 
 export interface AccessRequest {
+  deviceLabel?: string;
+  sourceCredentialId?: string;
   /** Random 12-hex id. */
   id: string;
   /** 授权类型；存量记录缺省为 project。 */
@@ -4939,6 +4946,8 @@ export interface UserCredential extends KeyNotificationMetadata {
   projectIds?: string[];
   /** 本人确认的设备凭据及其补发项目凭据限于成员权限。 */
   memberScoped?: true;
+  /** Explicitly confirmed for this connection, subject to the live project collaboration setting. */
+  projectCollaboration?: true;
   /** sha256(明文 `cdsu_<suffix>`) */
   hash: string;
   label?: string;

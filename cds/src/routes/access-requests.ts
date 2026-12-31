@@ -25,6 +25,8 @@ import { randomBytes, createHash, timingSafeEqual } from 'node:crypto';
 import type { StateService } from '../services/state.js';
 import type { AccessRequest, AccessInboxItem, AgentKey, GlobalAgentKey } from '../types.js';
 import { isPreviewInstance } from '../services/preview-instance.js';
+import { collaborationTarget } from '../services/device-collaboration.js';
+import { deviceMetadata } from '../services/device-label.js';
 import { maskSecrets } from '../services/secret-masker.js';
 import { cdsEventsBus } from '../services/cds-events-bus.js';
 import { inspectAccessRecovery, principalRecoveryBlock, recoveryMessage } from '../services/access-recovery.js';
@@ -78,7 +80,7 @@ function extractPollToken(req: import('express').Request): string {
 
 /** Strip the authorization-key plaintext + poll-token hash before returning to operator UI. */
 function publicView(r: AccessInboxItem, state: StateService) {
-  const { issuedKeyPlaintext: _k, pollTokenHash: _t, designRecoveryKeyId: _d, notificationKey: _n, task, ...rest } = r;
+  const { issuedKeyPlaintext: _k, pollTokenHash: _t, designRecoveryKeyId: _d, notificationKey: _n, sourceCredentialId: _source, task, ...rest } = r;
   if (task) return { ...rest, task: { target: task.target, label: task.label, validUntil: task.validUntil } };
   const recipient = accessRequestNotificationRecipient(r, state);
   if (recipient !== undefined) rest.notificationAccountId = recipient;
@@ -141,11 +143,22 @@ export function createAccessRequestsRouter(deps: AccessRequestsRouterDeps): Rout
       res.status(401).json({ error: 'recovery_credential_required', message: '无法核对原访问凭据，未改变任何授权。' }); return;
     }
     const includeProjectPrincipal = req.query.include === 'project-principal';
-    if (includeProjectPrincipal) res.setHeader('Cache-Control', 'no-store');
+    const device = req.query.include === 'device' && proof.kind === 'project' && proof.state === 'ready'
+      ? project!.agentKeys?.find(k => k.id === proof.credentialId && k.issuedByCredentialId) : undefined;
+    const parent = device && stateService.getUserCredentials().find(c => c.id === device.issuedByCredentialId);
+    const deviceScope = parent?.memberScoped && parent.principalId === proof.principalId
+      ? (parent.projectCollaboration && project!.agentKeyCollaboration && !project!.mirror ? 'collaboration' : 'preview')
+      : undefined;
+    if (includeProjectPrincipal || device) res.setHeader('Cache-Control', 'no-store');
     res.json({
       projectId: project!.id,
       state: proof.state,
       message: recoveryMessage(proof.state),
+      ...(device ? { principalId: proof.principalId, sourceCredentialId: device.issuedByCredentialId } : {}),
+      ...(deviceScope && device && proof.principalId ? {
+        deviceScope,
+        canConfirmCollaboration: deviceScope === 'preview' && Boolean(collaborationTarget(stateService, project!.id, device.id, proof.principalId)),
+      } : {}),
       ...(includeProjectPrincipal && proof.kind === 'project' && proof.principalId
         ? { principalId: proof.principalId } : {}),
     });
@@ -218,11 +231,13 @@ export function createAccessRequestsRouter(deps: AccessRequestsRouterDeps): Rout
       kind: 'project',
       projectId: project.id,
       pollTokenHash: sha256(pollToken),
+      ...deviceMetadata(req.body?.deviceLabel),
       agentName,
       purpose,
       status: 'pending',
       createdAt: new Date().toISOString(),
       ...notification,
+      ...(proof?.kind === 'user' ? { sourceCredentialId: proof.credentialId } : {}),
       ...(principalId ? { principalId } : {}),
       ...(designAccess ? { designAccess } : {}),
       ...(designAccess && proof?.design ? { designRecoveryKeyId: proof.design.keyId } : {}),
@@ -267,6 +282,7 @@ export function createAccessRequestsRouter(deps: AccessRequestsRouterDeps): Rout
       targetBound: true,
       projectId: BOOTSTRAP_PROJECT_ID,
       pollTokenHash: sha256(pollToken),
+      ...deviceMetadata(req.body?.deviceLabel),
       agentName,
       purpose,
       status: 'pending',
@@ -583,6 +599,14 @@ export function createAccessRequestsRouter(deps: AccessRequestsRouterDeps): Rout
     if (blocked) {
       res.status(409).json({ error: blocked, message: recoveryMessage(blocked) }); return;
     }
+    const sourceId = item.sourceCredentialId;
+    if (sourceId) {
+      const source = stateService.getUserCredentials().find(c => c.id === sourceId);
+      if (!source || source.principalId !== item.principalId || source.revokedAt ||
+          (source.projectIds && !source.projectIds.includes(project.id)) || Date.parse(source.expiresAt) <= Date.now()) {
+        res.status(409).json({ error: 'device_unavailable', message: '提交申请的设备连接已失效，未签发新凭据。' }); return;
+      }
+    }
     const oldDesignKey = item.designRecoveryKeyId
       ? stateService.getAgentKeys(project.id).find(entry => entry.id === item.designRecoveryKeyId)
       : undefined;
@@ -603,7 +627,8 @@ export function createAccessRequestsRouter(deps: AccessRequestsRouterDeps): Rout
     const approvedByAccountId = verifiedHumanAccountId(req);
     const keyEntry: AgentKey = {
       id: keyId,
-      label: `授权密钥 (申请 ${item.id} · ${item.agentName})`,
+      label: item.deviceLabel ? `${item.deviceLabel} · ${item.agentName}`.slice(0, 100) : `授权密钥 (申请 ${item.id} · ${item.agentName})`,
+      ...(sourceId ? { issuedByCredentialId: sourceId } : {}),
       issuedVia: 'access-request',
       accessRequestId: item.id,
       requesterAgentName: item.agentName,

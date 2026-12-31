@@ -200,6 +200,7 @@ export function SiteNoticeInbox({
   const loading = (previewAccessIdentity && !preview) || (accountApprovalIdentity && !accounts) || (designReviewIdentity && !reviews);
   const [outbound, setOutbound] = useState<{ configured: boolean; reason?: string }>({ configured: true });
   const [open, setOpen] = useState(false);
+  const [accessHost, setAccessHost] = useState<HTMLDivElement | null>(null);
   const [expandedNoticeIds, setExpandedNoticeIds] = useState<Set<string>>(() => new Set());
   const panelPosition = useAnchoredPosition({ open, anchorRef: triggerRef, panelRef, widthRem: 28, align: 'start', maxHeightRem: 48 });
   const [sourceCounts, setSourceCounts] = useState({
@@ -415,7 +416,7 @@ export function SiteNoticeInbox({
         <button
           ref={triggerRef}
           type="button"
-          className={`cds-site-notice-trigger inline-flex h-9 w-9 items-center justify-center rounded-md border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))] text-muted-foreground transition-colors hover:text-foreground ${informationCount > 0 || operatorRead.unread > 0 ? 'cds-site-notice-trigger--active' : ''}`}
+          className={`cds-site-notice-trigger inline-flex h-9 w-9 max-lg:min-h-[44px] max-lg:min-w-[44px] items-center justify-center rounded-md border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))] text-muted-foreground transition-colors hover:text-foreground ${informationCount > 0 || operatorRead.unread > 0 ? 'cds-site-notice-trigger--active' : ''}`}
           aria-label={`信息中心${informationCount ? `，${informationCount} 条待处理` : ''}${alertLabel}`}
           aria-expanded={open}
           title={`信息中心${informationCount ? ` · ${informationCount} 条待处理` : ''}${alertLabel}`}
@@ -439,8 +440,8 @@ export function SiteNoticeInbox({
         </button>
       </div>
 
-      {/* 授权是需要立刻决策的高优先级消息：常驻右下角，同时仍保留在信息中心。 */}
-      {canReadAccessRequests ? <AccessRequestInbox placement="floating" onCountChange={handleAccessCount} /> : null}
+      {/* 同一笔申请只显示一份。打开信息中心时，把右下角的卡片移入面板。 */}
+      {canReadAccessRequests ? <AccessRequestInbox placement="floating" onCountChange={handleAccessCount} inlineHost={accessHost} /> : null}
 
       {open ? createPortal((
         <div
@@ -455,7 +456,7 @@ export function SiteNoticeInbox({
               <div className="text-sm font-semibold">信息中心</div>
               {includeOperations && <div className="mt-0.5 truncate text-[0.6875rem] text-muted-foreground">系统动态、运维操作待授权与站内信</div>}
             </div>
-            <button type="button" className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-muted/30 hover:text-foreground" onClick={() => setOpen(false)} aria-label="关闭信息中心">
+            <button type="button" className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md text-muted-foreground max-lg:min-h-[44px] max-lg:min-w-[44px] hover:bg-muted/30 hover:text-foreground" onClick={() => setOpen(false)} aria-label="关闭信息中心">
               <X className="h-4 w-4" />
             </button>
           </div>
@@ -469,7 +470,7 @@ export function SiteNoticeInbox({
           <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-3" style={{ overscrollBehavior: 'contain' }}>
             {operatorInbox && <OperatorRecords inbox={operatorInbox} read={operatorRead}
               onReview={id => { setOpen(false); onOpenOperatorRequests?.(id); }} />}
-            {canReadAccessRequests ? <AccessRequestInbox /> : null}
+            {canReadAccessRequests ? <div ref={setAccessHost} className="empty:hidden" /> : null}
             {includeOperations && <>
               <PendingImportInbox onCountChange={handleImportCount} />
               <GlobalUpdateBadge onCountChange={handleUpdateCount} />
@@ -511,7 +512,7 @@ export function SiteNoticeInbox({
               {unavailable.join('、')}提醒读取失败，稍后自动重试
             </div>}
             {loading && <ContentLoading label="正在读取更多提醒" variant="inline" />}
-            {activeNotices.length === 0 && informationCount === 0 && !operatorInbox?.alerts.length && !loading && !unavailable.length ? (
+            {activeNotices.length === 0 && informationCount === 0 && !operatorInbox?.alerts.length && !operatorInbox?.grants?.length && !loading && !unavailable.length ? (
               <div className="px-4 py-8 text-center text-sm text-muted-foreground">暂无提醒</div>
             ) : activeNotices.length > 0 ? (
               <section className="overflow-hidden rounded-md border border-[hsl(var(--hairline))]">

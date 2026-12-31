@@ -262,8 +262,11 @@ export function designDatasetRequired(version: DesignVersion): boolean {
 
 // 接入时声明的内置取证入口要和实际离线回放使用同一条路径。
 export const DESIGN_CAPTURE_PATH = '/design';
+export const RELEASE_CAPTURE_PATH = '/release-center';
+export const DESIGN_CAPTURE_PATHS: readonly string[] = [DESIGN_CAPTURE_PATH, RELEASE_CAPTURE_PATH];
 
 export function designDemoImplementationPath(screen: DesignScreen): string | undefined {
+  // 只有原设计工作台允许沿用演示入口。发布中心必须绑定实际项目的实施地址。
   return screen.route.startsWith(`#${DESIGN_CAPTURE_PATH}?`) ? screen.route.slice(1) : undefined;
 }
 

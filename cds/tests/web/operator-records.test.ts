@@ -18,6 +18,15 @@ function render(inbox: OperatorInbox, seen: string[] = []) {
 }
 
 describe('operator inbox', () => {
+  it('有效授权能按原申请编号和到期时间区分，不带入命令和调用凭据', () => {
+    const grant = { id: 'grant-1', requestId: 'req-1', requestedBy: 'fixture', opName: '执行主机命令', purpose: '核对根分区余量', autoApprovals: 2,
+      approvedAt: requestedAt, expiresAt: Date.parse(requestedAt) + 7 * 86400000,
+      args: { command: 'SECRET' }, callerKey: 'SECRET' };
+    const html = render({ pending: [], alerts: [], grants: [grant] });
+    for (const text of ['撤销授权', '到期', 'req-1', '有效的运维授权', '核对根分区余量', '已免确认 2 次']) expect(html).toContain(text);
+    expect(html).not.toMatch(/SECRET|待授权/);
+  });
+
   it('keeps a preflight rejection discoverable without offering approval or exposing raw operation data', () => {
     const row = { ...alert, args: { sql: 'SECRET.SQL' }, error: 'SECRET.ERROR', callerKey: 'SECRET.KEY' };
     const html = render({ pending: [], alerts: [row] });

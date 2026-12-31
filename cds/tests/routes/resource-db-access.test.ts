@@ -5,6 +5,9 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
+import { runInNewContext } from 'node:vm';
+import { Long } from 'mongodb';
+import { mongoMemorySample, mongoMemoryScript } from '../../src/services/mongo-read.js';
 import { DatabasePassService } from '../../src/services/database-pass.js';
 import { createHumanProjectAccessMiddleware } from '../../src/middleware/human-project-access.js';
 import { createAccessRequestsRouter } from '../../src/routes/access-requests.js';
@@ -18,6 +21,8 @@ import { WorktreeService } from '../../src/services/worktree.js';
 import { ContainerService } from '../../src/services/container.js';
 import { executeSqlConsole } from '../../src/services/sql-console-executor.js';
 import { SqlConsoleExecutionError, type SqlConsoleResult } from '../../src/services/sql-console-results.js';
+import { operatorOpRegistry } from '../../src/services/operator-console.js';
+import { operatorReview } from '../../src/shared/operator-review.js';
 import { operatorApprovalService } from '../../src/services/operator-approval.js';
 import { computeCdsInstanceId } from '../../src/services/orphan-container-reaper.js';
 import { MockShellExecutor } from '../../src/services/shell-executor.js';
@@ -215,6 +220,108 @@ describe('resource database access', () => {
     const preparing=request(server!,'POST','/api/branches/main-branch/resources/infra%3Amongo-pass/database-passes',{allowlist:['192.0.2.1/32']},{'x-test-cookie-auth':'1'});
     try{await vi.waitFor(()=>expect(prepare).toHaveBeenCalledOnce());const concurrent=await request(server!,'PUT','/api/branches/other-branch/resources/infra%3Amongo-pass/external-access',{enabled:true,ttlMinutes:30,allowlist:['192.0.2.1/32']},{'x-test-cookie-auth':'1'});expect(concurrent.status).toBe(409);expect(concurrent.body.error).toContain('正在更新');expect(h.shell.commands.some(c=>c.startsWith('docker run -d'))).toBe(false);}finally{release();await preparing;}
   });
+  it('每个实际注册的运维动作都有页面模板与公共技能入口，且单次授权范围一致', () => {
+    const h = makeHarness();
+    tmpDir = h.tmpDir;
+    const catalog = fs.readFileSync(path.resolve('../.claude/skills/cds/reference/approval-prompts.md'), 'utf8');
+    const variants = operatorOpRegistry.list().flatMap(op => {
+      const cases = op.id === 'database.mongo'
+        ? ['insertOne', 'updateMany', 'deleteMany', 'createCollection', 'dropCollection'].map(action => ({ write: { action, collection: 'items' } }))
+        : op.id === 'database.sql' ? ['mysql', 'postgres', 'sqlserver'].map(runtime => ({ databaseTarget: { runtime } }))
+        : op.id === 'database.sqlserver-preview' ? [{ mode: 'existing' }, { mode: 'create' }] : [{}];
+      expect(catalog).toContain('| ' + op.id + ' ');
+      return cases.map(args => operatorReview(op.id, args));
+    });
+    expect(variants).toHaveLength(20);
+    expect(variants.every(item => item.known && item.impact)).toBe(true);
+    expect(variants.filter(item => item.once)).toHaveLength(6);
+    expect(variants.filter(item => item.read)).toHaveLength(3);
+    expect(operatorReview('database.mongo', { write: { action: 'updateMany', filter: {} } }).impact).toContain('整个集合');
+  });
+
+  it('MongoDB 诊断脚本在 JSON 序列化前转换 BSON Long，保留超过 2 GiB 的缓存指标', () => {
+    const gib = 2 ** 30;
+    const cache = {
+      'bytes currently in the cache': Long.fromNumber(3 * gib),
+      'maximum bytes configured': Long.fromNumber(4 * gib),
+      'tracked dirty bytes in the cache': Long.ZERO,
+      'pages read into cache': Long.fromNumber(2 ** 34),
+      'pages written from cache': 73,
+    };
+    const db = { adminCommand: () => ({ mem: { resident: Long.fromNumber(3200) }, wiredTiger: { cache } }) };
+    // Execute the exact fixed script on driver values. A JSON-only fixture would miss the Long boundary.
+    const wire = runInNewContext(mongoMemoryScript, { db });
+    const result = mongoMemorySample(JSON.parse(wire));
+    expect(result).toMatchObject({ rssMiB: 3200, partial: false, wiredTiger: {
+      usedBytes: 3 * gib, maxBytes: 4 * gib, dirtyBytes: 0, pagesRead: 2 ** 34, pagesWritten: 73,
+    } });
+    const partial = runInNewContext(mongoMemoryScript, { db: { adminCommand: () => ({ mem: { resident: 1 } }) } });
+    expect(mongoMemorySample(JSON.parse(partial))).toMatchObject({ partial: true, wiredTiger: { maxBytes: null } });
+  });
+
+  it('MongoDB 内存仅返回实例指标，保留零值，不返回服务端原文或凭据', async () => {
+    const h = makeHarness();
+    tmpDir = h.tmpDir;
+    h.stateService.addInfraService({ id: 'memory', projectId: 'prd-agent', name: 'mongodb', dockerImage: 'mongo:8',
+      containerPort: 27017, hostPort: 27017, containerName: 'cds-mongo-memory', status: 'running', dbName: 'app',
+      env: { MONGO_INITDB_ROOT_USERNAME: 'instance_monitor', MONGO_INITDB_ROOT_PASSWORD: 'private-value' }, volumes: [] });
+    h.stateService.setCustomEnvVar('MONGODB_DATABASE', 'branchdb', 'main-branch');
+    h.stateService.setCustomEnvVar('MONGODB_USERNAME', 'cds_main', 'main-branch');
+    h.stateService.setCustomEnvVar('MONGODB_PASSWORD', 'branch-pw', 'main-branch');
+    let denied = false;
+    h.shell.addResponsePattern(/serverStatus: 1.*wiredTiger/s, () => denied
+      ? { exitCode: 1, stdout: '', stderr: 'not authorized private-value' }
+      : { exitCode: 0, stdout: JSON.stringify({ residentMiB: 180, usedBytes: 25, maxBytes: 100, dirtyBytes: 0,
+        host: 'private-value', pagesRead: -1 }), stderr: '' });
+    h.shell.addResponsePattern(/.*/, () => ({ exitCode: 0, stdout: '', stderr: '' }));
+    await new Promise<void>(resolve => { server = h.app.listen(0, '127.0.0.1', resolve); });
+    const url = '/api/branches/main-branch/resources/infra%3Amemory/data/mongo/memory';
+    const ok = await request(server!, 'GET', url + '?command=private-value');
+    expect(ok.status).toBe(200);
+    expect(ok.body).toMatchObject({ scope: 'instance', rssMiB: 180, partial: true, wiredTiger: {
+      usedBytes: 25, maxBytes: 100, dirtyBytes: 0, pagesRead: null, pagesWritten: null } });
+    denied = true;
+    const error = await request(server!, 'GET', url);
+    expect(error.status).toBe(403);
+    expect(error.body.error).toContain('serverStatus');
+    expect(JSON.stringify([ok.body, error.body, h.shell.commands])).not.toContain('private-value');
+    const probes = h.shell.commands.filter(cmd => cmd.includes('serverStatus: 1'));
+    expect(probes).toHaveLength(2);
+    expect(probes[0]).toMatch(/mongosh.*admin.*instance_monitor.*--authenticationDatabase.*admin/s);
+    expect(probes.join('')).not.toMatch(/branchdb|branch-pw|cds_main/);
+  });
+
+  it('MongoDB 三个只读入口都有界分页，保留用户过滤与排序，非法起点不执行', async () => {
+    const h = makeHarness();
+    tmpDir = h.tmpDir;
+    h.stateService.addInfraService({ id: 'reader', projectId: 'prd-agent', name: 'mongo', dockerImage: 'mongo:8',
+      containerPort: 27017, hostPort: 27017, containerName: 'cds-mongo-reader', status: 'running', dbName: 'qa', env: {}, volumes: [] });
+    h.shell.addResponsePattern(/\.skip\(100\)\.limit\(101\)/, () => ({
+      exitCode: 0, stdout: JSON.stringify({ documents: Array.from({ length: 100 }, (_, i) => i + 101), hasMore: true }), stderr: '',
+    }));
+    h.shell.addResponsePattern(/.*/, () => ({ exitCode: 0, stdout: '', stderr: '' }));
+    await new Promise<void>(resolve => { server = h.app.listen(0, '127.0.0.1', resolve); });
+    const base = '/api/branches/main-branch/resources/infra%3Areader/data/mongo/';
+    const command = 'db.items.find({n:1}).sort({_id:-1}).limit(100);';
+    for (const result of [
+      await request(server!, 'GET', base + 'documents?collection=items&limit=100&offset=100'),
+      await request(server!, 'POST', base + 'command', { command, offset: 100 }),
+      await request(server!, 'POST', base + 'query', { collection: 'items', limit: 100, offset: 100 }),
+    ]) {
+      expect(result.status).toBe(200);
+      expect(result.body).toMatchObject({ offset: 100, limit: 100, nextOffset: 200, hasMore: true });
+      expect(result.body.documents).toHaveLength(100);
+    }
+    expect(h.shell.commands.join('\n')).toContain('find({n:1}).sort({_id:-1})');
+    const before = h.shell.commands.filter(s => s.includes('mongosh')).length;
+    for (const offset of [-1, 0.2, 100001, 'x', null]) {
+      expect((await request(server!, 'POST', base + 'command', { command, offset })).status).toBe(400);
+    }
+    expect((await request(server!, 'POST', base + 'command', { command: 'db.items.findOne({})', offset: 1 })).status).toBe(400);
+    expect((await request(server!, 'POST', base + 'command', { command: 'db.adminCommand({serverStatus:1})', offset: 0 })).status).toBe(400);
+    expect(h.shell.commands.filter(s => s.includes('mongosh'))).toHaveLength(before);
+  });
+
   it('selects an existing business MongoDB database when the configured default is missing', async () => {
     const harness = makeHarness();
     tmpDir = harness.tmpDir;

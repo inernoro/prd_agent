@@ -1,5 +1,6 @@
 import type { DeploymentRun } from '../types.js';
 import type { DeploymentPath } from '../shared/deployment-path.js';
+import { sqlServerUpgradeReview } from '../shared/healing.js';
 import { manifestReadFailed, readArtifactVerificationProbe } from './artifact-verification-probe.js';
 import { ARTIFACT_STALL_FAILURE } from './artifact-verification-stall.js';
 import { ARTIFACT_CONFLICT_FAILURE, explainArtifactConflict } from './artifact-conflict.js';
@@ -12,6 +13,10 @@ type Finding = Pick<DeploymentPath, 'title' | 'handler' | 'evidence' | 'actions'
 
 function identify(run: DeploymentRun, last: DeploymentRun['events'][number] | undefined): Finding {
   const code = run.failure!.code;
+  if (code === sqlServerUpgradeReview.code) {
+    const { title, finding, nextStep } = sqlServerUpgradeReview;
+    return { stop: 'execution', title, handler: '项目负责人和 CDS 管理员', evidence: finding, actions: [nextStep] };
+  }
   const reason = last?.detail?.reason;
   const wait = code === ARTIFACT_STALL_FAILURE || code === 'deployment.artifact_wait_timeout';
   const storage = storageDeclarationFailureByCode(code, run.phase);

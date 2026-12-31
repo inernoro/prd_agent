@@ -117,6 +117,9 @@ class SetupCheckTests(unittest.TestCase):
                     if test.kind == "project":
                         body["projectId"] = "proj-a"
                     body.update(test.identity_metadata)
+                elif self.path == "/api/projects/proj-a/access-status?include=device":
+                    body = {"projectId": "proj-a", "state": "ready", "deviceScope": "preview",
+                            "canConfirmCollaboration": test.can_confirm_collaboration}
                 elif self.path == DESIGN_INTAKE:
                     key = self.headers.get("X-AI-Access-Key")
                     if key in (DESIGN_APPROVAL_KEYS["read"], DESIGN_APPROVAL_KEYS["feedback"]):
@@ -741,6 +744,18 @@ class SetupCheckTests(unittest.TestCase):
         self.assertTrue(payload["data"]["connected"])
         self.assertEqual(payload["data"]["checks"][1]["stage"], "skills")
 
+    def test_preview_device_scope_only_suggests_extension_when_explicitly_supported(self):
+        self.design_result = {"error": "device_key_scope"}
+        self.design_intake_status = 403
+        for available in (False, True):
+            self.can_confirm_collaboration = available
+            result, body = self.run_build_check()
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("device_key_scope", str(body))
+            self.assertEqual("--recover --collaboration" in str(body), available)
+            self.assertEqual(self.requests[-1], ("/api/projects/proj-a/access-status?include=device", SECRET))
+            self.assertNotIn(SECRET, str(body))
+
     def test_build_skill_reuses_existing_project_binding_and_reads_intake(self):
         self.design_result['permissions'] = {'write': False}
         setup, checked = self.run_build_check(skills="cds, cds-build")
@@ -874,6 +889,11 @@ class SetupCheckTests(unittest.TestCase):
         self.assertEqual(result.returncode, 2)
         self.assertEqual(error["reason"], "design_project_credential_required")
         self.assertIs(error["capture"]["routeSupported"], False)
+        self.build_manifest["designCapture"]["paths"].append("/release-center")
+        result, payload = self.run_cli(*cmd, "/release-center")
+        error = payload["data"]["checks"][-1]
+        self.assertEqual(error["reason"], "design_project_credential_required")
+        self.assertIs(error["capture"]["routeSupported"], True)
         del self.build_manifest["designCapture"]
         self.design_intake_status = 404
         result, payload = self.run_cli(*cmd, "/design")

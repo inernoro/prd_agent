@@ -202,8 +202,8 @@ describe('CDS 壳层用户入口与授权提醒契约', () => {
   });
 
   it('将普通提醒放进信息中心，授权申请同时提供右下角决策入口', () => {
-    const floatingAccessIndex = informationCenterSource.indexOf('<AccessRequestInbox placement="floating" onCountChange={handleAccessCount} />');
-    const accessIndex = informationCenterSource.indexOf('<AccessRequestInbox />');
+    const floatingAccessIndex = informationCenterSource.indexOf('<AccessRequestInbox placement="floating" onCountChange={handleAccessCount} inlineHost={accessHost} />');
+    const accessIndex = informationCenterSource.indexOf('<div ref={setAccessHost} className="empty:hidden" />');
     const pendingIndex = informationCenterSource.indexOf('<PendingImportInbox onCountChange={handleImportCount} />');
     const updateIndex = informationCenterSource.indexOf('<GlobalUpdateBadge onCountChange={handleUpdateCount} />');
     const commitIndex = informationCenterSource.indexOf('<CommitInbox onCountChange={handleCommitCount} />');
@@ -241,7 +241,8 @@ describe('CDS 壳层用户入口与授权提醒契约', () => {
 
   it('运维授权弹窗使用更醒目的标题和宽版内容区', () => {
     expect(operatorSource).toContain('需要你的明确授权');
-    expect(operatorSource).toContain('className="max-w-2xl overflow-hidden"');
+    expect(operatorSource).toContain('className="max-w-2xl overflow-hidden');
+    expect(operatorSource).toContain('max-lg:[&_button]:min-h-[44px]');
     expect(operatorSource).toContain("style={{ maxHeight: 'min(47.5rem, calc(100dvh - 2rem))' }}");
   });
 });
