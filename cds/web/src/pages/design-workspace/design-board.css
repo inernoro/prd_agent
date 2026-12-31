@@ -5668,6 +5668,12 @@ button.db-folder-chip:hover {
   font-weight: 600;
 }
 
+@media (max-width: 960px) {
+  .db-layout-menu-trigger > span {
+    display: none;
+  }
+}
+
 .db-layout-popover {
   min-width: 14.5rem;
 }
@@ -6030,6 +6036,10 @@ button.db-folder-chip:hover {
   align-items: center;
   gap: 0.25rem;
   flex: none;
+}
+
+.db-m-present-actions > .db-m-btn::after {
+  inset: -0.375rem -0.125rem;
 }
 
 .db-mobile-sheet-backdrop {
