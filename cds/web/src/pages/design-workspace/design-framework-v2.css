@@ -77,27 +77,200 @@
   background-image: radial-gradient(hsl(var(--foreground) / 0.07) 1px, transparent 1px);
 }
 
-/* 顶部纤薄黑胶/白瓷悬浮工作台栏（参照 CDS「单屏/全部 N 屏 + 适应」与 Claude Design 顶栏） */
+/* 顶部三段单行工作台栏（960/1440/1920 严守单行 3rem 零折行零断带；375 手机收敛为 3rem 单行 + 贴底 Bottom Sheet） */
 .fw2-studio-bar {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
   align-items: center;
-  justify-content: space-between;
-  gap: 0.5rem 0.875rem;
-  padding: 0.5rem 1.25rem;
+  gap: 0.5rem 0.75rem;
+  min-height: 3rem;
+  padding: 0.375rem 1rem;
   background: hsl(var(--surface-raised) / 0.94);
   border-bottom: 1px solid hsl(var(--hairline));
   min-width: 0;
   z-index: 6;
 }
 
-.fw2-studio-left,
+.fw2-studio-left {
+  display: flex;
+  align-items: center;
+  gap: 0.4375rem;
+  min-width: 0;
+  justify-self: start;
+}
+
+.fw2-studio-center {
+  display: flex;
+  align-items: center;
+  gap: 0.4375rem;
+  min-width: 0;
+  justify-self: center;
+}
+
 .fw2-studio-right {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  gap: 0.5rem;
+  gap: 0.4375rem;
   min-width: 0;
+  justify-self: end;
+}
+
+.fw2-studio-bar .ep-button,
+.fw2-studio-bar .fw2-constraint-btn {
+  height: 2rem;
+  min-height: 2rem;
+  padding: 0 0.625rem;
+  border-radius: 0.5rem;
+  border-color: transparent;
+  background: hsl(var(--surface-sunken));
+  color: hsl(var(--foreground));
+  font-size: 0.7813rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.fw2-studio-bar .ep-button:hover:not(:disabled),
+.fw2-studio-bar .fw2-constraint-btn:hover:not(:disabled) {
+  background: hsl(var(--accent) / 0.78);
+}
+
+.fw2-studio-icon-btn {
+  width: 2rem;
+  padding: 0 !important;
+  justify-content: center;
+}
+
+.fw2-studio-fw-trigger {
+  max-width: 14rem;
+}
+
+.fw2-studio-fw-trigger > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fw2-studio-fw-ver {
+  font-size: 0.6875rem;
+  color: var(--dw-muted);
+  font-weight: 550;
+}
+
+.fw2-studio-bar--mobile {
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  padding: 0.375rem 0.625rem;
+  gap: 0.5rem;
+}
+
+.fw2-studio-mobile-picker {
+  width: 100%;
+  min-width: 0;
+  justify-content: center;
+}
+
+.fw2-studio-mobile-picker-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fw2-mobile-sheet-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  align-items: flex-end;
+  background: rgb(0 0 0 / 0.42);
+}
+
+.fw2-mobile-sheet {
+  width: 100%;
+  max-height: 78dvh;
+  overflow-y: auto;
+  scrollbar-width: none;
+  padding: 0.5rem 1rem 1.25rem;
+  border-radius: 1rem 1rem 0 0;
+  background: hsl(var(--surface-raised));
+  color: hsl(var(--foreground));
+  box-shadow: 0 -0.5rem 2rem rgb(0 0 0 / 0.25);
+  display: grid;
+  gap: 0.875rem;
+}
+
+.fw2-mobile-sheet-handle {
+  width: 2.25rem;
+  height: 0.25rem;
+  border-radius: 999rem;
+  background: hsl(var(--hairline-strong));
+  margin: 0 auto;
+}
+
+.fw2-mobile-sheet-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 0.9375rem;
+}
+
+.fw2-mobile-sheet-group {
+  display: grid;
+  gap: 0.4375rem;
+}
+
+.fw2-mobile-sheet-label {
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--dw-muted);
+}
+
+.fw2-mobile-sheet-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4375rem;
+}
+
+.fw2-mobile-sheet-chips .ep-button {
+  height: 2.25rem;
+  min-height: 2.25rem;
+  border-color: transparent;
+  background: hsl(var(--surface-sunken));
+  border-radius: 0.5rem;
+}
+
+.fw2-mobile-sheet-chips .ep-button[data-active='true'],
+.fw2-mobile-sheet-chips .ep-button[aria-pressed='true'] {
+  background: hsl(var(--primary-soft));
+  color: hsl(var(--primary-ink));
+  box-shadow: inset 0 0 0 1px hsl(var(--primary) / 0.35);
+}
+
+.fw2-more-item[data-active='true'] {
+  background: hsl(var(--primary-soft));
+  color: hsl(var(--primary-ink));
+  font-weight: 650;
+}
+
+.fw2-studio-dropdown {
+  position: absolute;
+  top: calc(100% + 0.375rem);
+  left: 0;
+  min-width: 14rem;
+  z-index: 50;
+}
+
+.fw2-studio-dropdown[hidden] {
+  display: none !important;
+}
+
+@media (max-width: 1120px) {
+  .fw2-studio-back-btn > span {
+    display: none;
+  }
+  .fw2-studio-back-btn {
+    width: 2rem;
+    padding: 0 !important;
+    justify-content: center;
+  }
 }
 
 /* 显式展示当前约束状态的胶囊按钮：「约束机制 · 当前【宽松】」 */
@@ -749,7 +922,7 @@
   .fw-adopt-overview, .fw-adopt-compact { grid-template-columns: minmax(0, 1fr); gap: .875rem; }
   .fw-adopt-action { border-inline-start: 0; padding-inline-start: 0; }
   .fw-adopt-details li { grid-template-columns: minmax(0, 1fr); gap: .25rem; }
-  .fw-adopt-details summary, .fw-adopt-copy, .fw2-head-title .fw-adopt-open { min-height: 44px; }
+  .fw-adopt-details summary, .fw-adopt-copy { min-height: 2.75rem; }
 }
 @media (max-width: 767px) {
   .fw2-shell[data-reviewing] .fw2-head-sub { font-size: .75rem; }
@@ -6343,29 +6516,39 @@
  * 严格遵循零十六进制色值与双主题根语义令牌约定
  * ============================================================================ */
 
-/* 左标题内联框架切换器（替代右端重复展示同一标题的下拉框；高于 .dw-workspace select 特异性确保无描边） */
+/* 左标题内联框架切换器与版本变更主按钮：与右侧三控件严格锁死同一 2rem 高度基线，杜绝 24/27/32/44 参差锯齿 */
 .fw2-shell .fw2-title-switcher {
   -webkit-appearance: none;
   -moz-appearance: none;
   appearance: none;
-  height: 1.75rem;
-  min-height: 1.75rem;
+  height: 2rem;
+  min-height: 2rem;
   max-width: 15.5rem;
-  padding: 0 1.625rem 0 0.5625rem;
+  padding: 0 1.6875rem 0 0.625rem;
   border: 1px solid transparent;
-  border-radius: 0.4375rem;
+  border-radius: 0.5rem;
   background-color: hsl(var(--surface-sunken));
   background-image: var(--cds-select-arrow);
   background-repeat: no-repeat;
   background-position: right 0.45rem center;
   background-size: 0.875rem 0.875rem;
-  color: var(--dw-muted);
-  font-size: 0.75rem;
+  color: hsl(var(--foreground));
+  font-size: 0.7813rem;
   font-weight: 600;
   cursor: pointer;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.fw2-head-title .fw-adopt-open {
+  height: 2rem;
+  min-height: 2rem;
+  padding: 0 0.75rem;
+  border-radius: 0.5rem;
+  font-size: 0.7813rem;
+  font-weight: 650;
+  line-height: 1;
 }
 
 .fw2-shell .fw2-title-switcher:hover:not(:disabled) {
@@ -7058,6 +7241,36 @@
 }
 
 @media (max-width: 767px) {
+  .fw2-shell {
+    max-width: 100%;
+    min-width: 0;
+    overflow-x: clip;
+  }
+
+  .fw2-shell .fw2-tabs.dw-tabrow,
+  .fw2-shell .fw2-tabs {
+    max-width: 100%;
+    min-width: 0;
+    overflow-x: auto;
+    flex-wrap: nowrap;
+    scrollbar-width: none;
+  }
+
+  .fw2-canvas-page[data-mobile='true'],
+  .fw2-studio-stage[data-mobile-single='true'] {
+    max-width: 100vw;
+    min-width: 0;
+    overflow-x: hidden;
+  }
+
+  .fw2-studio-stage[data-mobile-single='true'] .fw2-single-track,
+  .fw2-studio-stage[data-mobile-single='true'] .fw2-scroll-track,
+  .fw2-studio-stage[data-mobile-single='true'] .fw2-artboard-col,
+  .fw2-studio-stage[data-mobile-single='true'] .fw2-artboard-card {
+    max-width: 100%;
+    min-width: 0;
+  }
+
   .fw2-shell .fw2-tab {
     height: 2.25rem;
     min-height: 2.25rem;

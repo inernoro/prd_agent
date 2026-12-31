@@ -5843,12 +5843,52 @@ export function FrameworkFullscreenCanvas({
   const customBoards = profile.customBoards ?? [];
   const totalBoards = 5 + customBoards.length;
 
-  const [viewMode, setViewMode] = useState<'board' | 'single' | 'scroll'>('board');
+  const [isMobileCanvas, setIsMobileCanvas] = useState(() =>
+    typeof window !== 'undefined' && window.innerWidth < 768,
+  );
+  useEffect(() => {
+    const sync = () => setIsMobileCanvas(window.innerWidth < 768);
+    sync();
+    window.addEventListener('resize', sync);
+    return () => window.removeEventListener('resize', sync);
+  }, []);
+  const [viewMode, setViewMode] = useState<'board' | 'single' | 'scroll'>(() =>
+    typeof window !== 'undefined' && window.innerWidth < 768 ? 'single' : 'board',
+  );
   const [boardScale, setBoardScale] = useState<'wall' | 'mid' | 'wide'>('wall');
   const [focusedBoard, setFocusedBoard] = useState<string>('00');
   const [agentFirst, setAgentFirst] = useState(false);
   const [metaGovOpen, setMetaGovOpen] = useState(false);
   const [customModalOpen, setCustomModalOpen] = useState(false);
+  const [fwMenuOpen, setFwMenuOpen] = useState(false);
+  const [canvasMoreOpen, setCanvasMoreOpen] = useState(false);
+  const [mobileSheetOpen, setMobileSheetOpen] = useState(false);
+  const fwMenuWrapRef = useRef<HTMLDivElement>(null);
+  const fwMenuBtnRef = useRef<HTMLButtonElement>(null);
+  const canvasMoreBtnRef = useRef<HTMLButtonElement>(null);
+  const fwMenuId = useId();
+  const canvasMoreId = useId();
+
+  useEffect(() => {
+    if (!fwMenuOpen) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (fwMenuWrapRef.current && !fwMenuWrapRef.current.contains(e.target as Node)) {
+        setFwMenuOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setFwMenuOpen(false);
+        fwMenuBtnRef.current?.focus();
+      }
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [fwMenuOpen]);
   const { activeTier, setActiveTier } = useGovernanceState(workspace, command);
   const urlTier = params.get('tier');
   const effectiveTier: GovernanceTierId =
@@ -6039,145 +6079,392 @@ export function FrameworkFullscreenCanvas({
   ];
 
   const visibleBoards = viewMode === 'single' ? boards.filter(b => b.no === focusedBoard) : boards;
+  const activeCatalogItem = catalog.find(item => item.id === profile.id) ?? catalog[0];
 
   return (
-    <main className="fw2-canvas-page" data-fw-screen="canvas" style={frameworkBrandStyle(profile)}>
-      <header className="fw2-studio-bar">
-        <div className="fw2-studio-left">
-          <button type="button" className="ep-button" data-testid="canvas-exit-btn" onClick={exitCanvas}>
-            <ArrowLeft size={14} />
-            返回工作台
+    <main className="fw2-canvas-page" data-fw-screen="canvas" data-mobile={isMobileCanvas ? 'true' : undefined} style={frameworkBrandStyle(profile)}>
+      {isMobileCanvas ? (
+        <header className="fw2-studio-bar fw2-studio-bar--mobile" data-testid="canvas-mobile-topbar">
+          <button
+            type="button"
+            className="ep-button fw2-studio-icon-btn"
+            data-testid="canvas-exit-btn"
+            aria-label="返回工作台"
+            title="返回工作台"
+            onClick={exitCanvas}
+          >
+            <ArrowLeft size={15} />
           </button>
-
-          <div className="fw2-seg" role="group" aria-label="切换系统设计框架">
-            {catalog.map(item => (
-              <button
-                key={item.id}
-                type="button"
-                data-testid={`canvas-sys-${item.id}`}
-                aria-pressed={profile.id === item.id}
-                onClick={() => changeFramework(item.id)}
-              >
-                {item.label}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        <div className="fw2-studio-right">
-          <div className="fw2-seg" role="group" aria-label="画板陈列模式">
-            <button
-              type="button"
-              data-testid="canvas-view-board"
-              aria-pressed={viewMode === 'board'}
-              onClick={() => setViewMode('board')}
-            >
-              <LayoutGrid size={13} style={{ display: 'inline', marginRight: '0.25rem', verticalAlign: '-2px' }} />
-              全部 {totalBoards} 板
-            </button>
-            <button
-              type="button"
-              data-testid="canvas-view-single"
-              aria-pressed={viewMode === 'single'}
-              onClick={() => setViewMode('single')}
-            >
-              单板精读
-            </button>
-            <button
-              type="button"
-              data-testid="canvas-view-scroll"
-              aria-pressed={viewMode === 'scroll'}
-              onClick={() => setViewMode('scroll')}
-            >
-              <Rows3 size={13} style={{ display: 'inline', marginRight: '0.25rem', verticalAlign: '-2px' }} />
-              长卷连读
-            </button>
-          </div>
-
-          {viewMode === 'board' && (
-            <div className="fw2-seg" role="group" aria-label="画板尺度适应">
-              <button
-                type="button"
-                data-testid="canvas-scale-wall"
-                aria-pressed={boardScale === 'wall'}
-                onClick={() => setBoardScale('wall')}
-              >
-                <Columns2 size={13} style={{ display: 'inline', marginRight: '0.25rem', verticalAlign: '-2px' }} />
-                全景 55%
-              </button>
-              <button
-                type="button"
-                data-testid="canvas-scale-mid"
-                aria-pressed={boardScale === 'mid'}
-                onClick={() => setBoardScale('mid')}
-              >
-                适中 75%
-              </button>
-              <button
-                type="button"
-                data-testid="canvas-scale-wide"
-                aria-pressed={boardScale === 'wide'}
-                onClick={() => setBoardScale('wide')}
-              >
-                100% 原寸
-              </button>
-            </div>
-          )}
-
-          {viewMode === 'single' && (
-            <div className="fw2-seg" role="group" aria-label="选择精读画板">
-              {boards.map(b => (
-                <button key={b.no} type="button" aria-pressed={focusedBoard === b.no} onClick={() => setFocusedBoard(b.no)}>
-                  {b.no}
-                </button>
-              ))}
-            </div>
-          )}
-
-          {isLatestRevision ? (
-            <button
-              type="button"
-              className="ep-button"
-              data-testid="open-custom-board-modal"
-              onClick={() => setCustomModalOpen(true)}
-            >
-              <Plus size={14} />
-              自定义扩展画板
-            </button>
-          ) : (
-            <button
-              type="button"
-              className="ep-button"
-              data-testid="switch-latest-for-custom-board"
-              onClick={switchToLatestRevision}
-            >
-              切换到最新 v{latestRev?.version} 后编辑扩展板
-            </button>
-          )}
 
           <button
             type="button"
-            className="ep-button"
-            data-testid="toggle-agent-view"
-            aria-pressed={agentFirst}
-            onClick={() => setAgentFirst(v => !v)}
+            className="ep-button fw2-studio-mobile-picker"
+            data-testid="canvas-mobile-picker-btn"
+            aria-expanded={mobileSheetOpen}
+            onClick={() => setMobileSheetOpen(true)}
           >
-            <Bot size={14} />
-            {agentFirst ? 'Agent 契约置顶' : '人 + Agent'}
+            <span className="fw2-studio-mobile-picker-text">
+              {activeCatalogItem?.label ?? profile.id} · {viewMode === 'single' ? `${focusedBoard} 板` : viewMode === 'scroll' ? '长卷' : `全部 ${totalBoards} 板`}
+            </span>
+            <ChevronDown size={13} />
           </button>
 
-          <ConstraintTriggerButton activeTier={effectiveTier} testId="canvas-open-meta-gov" onClick={() => setMetaGovOpen(true)} />
-
-          <button type="button" className="ep-button" onClick={toggleTheme} aria-label="切换画布主题">
-            {theme === 'dark' ? <Sun size={14} /> : <Moon size={14} />}
-            {theme === 'dark' ? '浅色' : '深色'}
+          <button
+            type="button"
+            className="ep-button fw2-studio-icon-btn"
+            data-testid="canvas-mobile-more-btn"
+            aria-label="展开画板工具"
+            aria-expanded={mobileSheetOpen}
+            onClick={() => setMobileSheetOpen(true)}
+          >
+            <MoreHorizontal size={15} />
           </button>
+        </header>
+      ) : (
+        <header className="fw2-studio-bar fw2-studio-bar--desktop">
+          <div className="fw2-studio-left">
+            <button type="button" className="ep-button fw2-studio-back-btn" data-testid="canvas-exit-btn" onClick={exitCanvas}>
+              <ArrowLeft size={14} />
+              <span>返回工作台</span>
+            </button>
+
+            <div ref={fwMenuWrapRef} className="fw2-more-menu" data-open={fwMenuOpen || undefined}>
+              <button
+                type="button"
+                ref={fwMenuBtnRef}
+                className="ep-button fw2-studio-fw-trigger"
+                data-testid="canvas-fw-switcher"
+                aria-haspopup="menu"
+                aria-expanded={fwMenuOpen}
+                aria-controls={fwMenuId}
+                onClick={() => setFwMenuOpen(open => !open)}
+              >
+                <span>{activeCatalogItem?.label ?? profile.id}</span>
+                {currentRev && <small className="fw2-studio-fw-ver">v{currentRev.version}</small>}
+                <ChevronDown size={13} />
+              </button>
+              <div
+                id={fwMenuId}
+                role="menu"
+                aria-label="切换系统设计框架"
+                className="fw2-more-popover fw2-studio-dropdown"
+                hidden={!fwMenuOpen}
+              >
+                {catalog.map(item => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    role="menuitem"
+                    className="fw2-more-item"
+                    data-testid={`canvas-sys-${item.id}`}
+                    data-active={profile.id === item.id ? 'true' : undefined}
+                    aria-pressed={profile.id === item.id}
+                    onClick={() => {
+                      changeFramework(item.id);
+                      setFwMenuOpen(false);
+                    }}
+                  >
+                    <span>{item.label}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          <div className="fw2-studio-center">
+            <div className="fw2-seg" role="group" aria-label="画板陈列模式">
+              <button
+                type="button"
+                data-testid="canvas-view-board"
+                aria-pressed={viewMode === 'board'}
+                onClick={() => setViewMode('board')}
+              >
+                <LayoutGrid size={13} style={{ display: 'inline', marginRight: '0.25rem', verticalAlign: '-2px' }} />
+                全部 {totalBoards} 板
+              </button>
+              <button
+                type="button"
+                data-testid="canvas-view-single"
+                aria-pressed={viewMode === 'single'}
+                onClick={() => setViewMode('single')}
+              >
+                单板精读
+              </button>
+              <button
+                type="button"
+                data-testid="canvas-view-scroll"
+                aria-pressed={viewMode === 'scroll'}
+                onClick={() => setViewMode('scroll')}
+              >
+                <Rows3 size={13} style={{ display: 'inline', marginRight: '0.25rem', verticalAlign: '-2px' }} />
+                长卷连读
+              </button>
+            </div>
+
+            {viewMode === 'board' && (
+              <div className="fw2-seg" role="group" aria-label="画板尺度适应">
+                <button
+                  type="button"
+                  data-testid="canvas-scale-wall"
+                  aria-pressed={boardScale === 'wall'}
+                  onClick={() => setBoardScale('wall')}
+                >
+                  <Columns2 size={13} style={{ display: 'inline', marginRight: '0.25rem', verticalAlign: '-2px' }} />
+                  55%
+                </button>
+                <button
+                  type="button"
+                  data-testid="canvas-scale-mid"
+                  aria-pressed={boardScale === 'mid'}
+                  onClick={() => setBoardScale('mid')}
+                >
+                  75%
+                </button>
+                <button
+                  type="button"
+                  data-testid="canvas-scale-wide"
+                  aria-pressed={boardScale === 'wide'}
+                  onClick={() => setBoardScale('wide')}
+                >
+                  100%
+                </button>
+              </div>
+            )}
+
+            {viewMode === 'single' && (
+              <div className="fw2-seg" role="group" aria-label="选择精读画板">
+                {boards.map(b => (
+                  <button key={b.no} type="button" aria-pressed={focusedBoard === b.no} onClick={() => setFocusedBoard(b.no)}>
+                    {b.no}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div className="fw2-studio-right">
+            <ConstraintTriggerButton activeTier={effectiveTier} compact testId="canvas-open-meta-gov" onClick={() => setMetaGovOpen(true)} />
+
+            <button
+              type="button"
+              className="ep-button fw2-studio-icon-btn"
+              onClick={toggleTheme}
+              aria-label="切换画布主题"
+              title={theme === 'dark' ? '切换浅色主题' : '切换深色主题'}
+            >
+              {theme === 'dark' ? <Sun size={14} /> : <Moon size={14} />}
+            </button>
+
+            <div className="fw2-more-menu" data-open={canvasMoreOpen || undefined}>
+              <button
+                type="button"
+                ref={canvasMoreBtnRef}
+                className="ep-button fw2-more-trigger"
+                data-testid="canvas-more-tools"
+                aria-label="更多画板工具"
+                aria-haspopup="menu"
+                aria-expanded={canvasMoreOpen}
+                aria-controls={canvasMoreOpen ? canvasMoreId : undefined}
+                onClick={() => setCanvasMoreOpen(open => !open)}
+              >
+                <MoreHorizontal size={14} />
+                <span>更多</span>
+              </button>
+              <AnchoredPopover
+                id={canvasMoreId}
+                role="menu"
+                aria-label="更多画板工具"
+                className="fw2-more-popover"
+                open={canvasMoreOpen}
+                anchorRef={canvasMoreBtnRef}
+                align="end"
+                widthRem={15}
+                onDismiss={() => setCanvasMoreOpen(false)}
+              >
+                {isLatestRevision ? (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="fw2-more-item"
+                    data-testid="open-custom-board-modal"
+                    onClick={() => {
+                      setCanvasMoreOpen(false);
+                      setCustomModalOpen(true);
+                    }}
+                  >
+                    <Plus size={14} />
+                    <span>自定义扩展画板</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="fw2-more-item"
+                    data-testid="switch-latest-for-custom-board"
+                    onClick={() => {
+                      setCanvasMoreOpen(false);
+                      switchToLatestRevision();
+                    }}
+                  >
+                    <RefreshCw size={14} />
+                    <span>切换到最新 v{latestRev?.version} 后编辑扩展板</span>
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="fw2-more-item"
+                  data-testid="toggle-agent-view"
+                  aria-pressed={agentFirst}
+                  onClick={() => {
+                    setAgentFirst(v => !v);
+                    setCanvasMoreOpen(false);
+                  }}
+                >
+                  <Bot size={14} />
+                  <span>{agentFirst ? '切回人 + Agent 并排' : '切为 Agent 契约置顶'}</span>
+                </button>
+              </AnchoredPopover>
+            </div>
+          </div>
+        </header>
+      )}
+
+      {isMobileCanvas && mobileSheetOpen && (
+        <div
+          className="fw2-mobile-sheet-backdrop"
+          role="presentation"
+          onClick={e => {
+            if (e.target === e.currentTarget) setMobileSheetOpen(false);
+          }}
+        >
+          <div className="fw2-mobile-sheet" role="dialog" aria-label="画板控制面板" data-testid="canvas-mobile-sheet">
+            <div className="fw2-mobile-sheet-handle" aria-hidden="true" />
+            <div className="fw2-mobile-sheet-head">
+              <strong>画板工具</strong>
+              <button
+                type="button"
+                className="ep-button fw2-studio-icon-btn"
+                aria-label="关闭画板工具"
+                onClick={() => setMobileSheetOpen(false)}
+              >
+                <X size={14} />
+              </button>
+            </div>
+
+            <div className="fw2-mobile-sheet-group">
+              <span className="fw2-mobile-sheet-label">切换系统框架</span>
+              <div className="fw2-mobile-sheet-chips">
+                {catalog.map(item => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    className="ep-button"
+                    data-testid={`canvas-sys-${item.id}`}
+                    data-active={profile.id === item.id ? 'true' : undefined}
+                    aria-pressed={profile.id === item.id}
+                    onClick={() => {
+                      changeFramework(item.id);
+                      setMobileSheetOpen(false);
+                    }}
+                  >
+                    {item.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="fw2-mobile-sheet-group">
+              <span className="fw2-mobile-sheet-label">选择精读画板</span>
+              <div className="fw2-mobile-sheet-chips">
+                {boards.map(b => (
+                  <button
+                    key={b.no}
+                    type="button"
+                    className="ep-button"
+                    data-active={viewMode === 'single' && focusedBoard === b.no ? 'true' : undefined}
+                    aria-pressed={viewMode === 'single' && focusedBoard === b.no}
+                    onClick={() => {
+                      setFocusedBoard(b.no);
+                      setViewMode('single');
+                      setMobileSheetOpen(false);
+                    }}
+                  >
+                    {b.no} {b.brief.shortTitle}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="fw2-mobile-sheet-group">
+              <span className="fw2-mobile-sheet-label">视图与操作</span>
+              <div className="fw2-mobile-sheet-chips">
+                <button
+                  type="button"
+                  className="ep-button"
+                  data-testid="canvas-view-single"
+                  aria-pressed={viewMode === 'single'}
+                  onClick={() => { setViewMode('single'); setMobileSheetOpen(false); }}
+                >
+                  单板精读
+                </button>
+                <button
+                  type="button"
+                  className="ep-button"
+                  data-testid="canvas-view-scroll"
+                  aria-pressed={viewMode === 'scroll'}
+                  onClick={() => { setViewMode('scroll'); setMobileSheetOpen(false); }}
+                >
+                  长卷连读
+                </button>
+                <button
+                  type="button"
+                  className="ep-button"
+                  data-testid="canvas-open-meta-gov"
+                  onClick={() => { setMobileSheetOpen(false); setMetaGovOpen(true); }}
+                >
+                  约束 · {GOVERNANCE_TIERS.find(t => t.id === effectiveTier)?.name ?? '宽松'}
+                </button>
+                <button
+                  type="button"
+                  className="ep-button"
+                  data-testid="toggle-agent-view"
+                  aria-pressed={agentFirst}
+                  onClick={() => { setAgentFirst(v => !v); setMobileSheetOpen(false); }}
+                >
+                  <Bot size={14} />
+                  {agentFirst ? 'Agent 契约置顶' : '人 + Agent'}
+                </button>
+                <button
+                  type="button"
+                  className="ep-button"
+                  onClick={() => { toggleTheme(); setMobileSheetOpen(false); }}
+                >
+                  {theme === 'dark' ? <Sun size={14} /> : <Moon size={14} />}
+                  {theme === 'dark' ? '浅色主题' : '深色主题'}
+                </button>
+                {isLatestRevision && (
+                  <button
+                    type="button"
+                    className="ep-button"
+                    data-testid="open-custom-board-modal"
+                    onClick={() => { setMobileSheetOpen(false); setCustomModalOpen(true); }}
+                  >
+                    <Plus size={14} />
+                    自定义扩展画板
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
         </div>
-      </header>
+      )}
 
       <div
         ref={stageRef}
         className="fw2-studio-stage"
+        data-mobile-single={isMobileCanvas && viewMode !== 'board' ? 'true' : undefined}
         data-grabbing={grabbing || undefined}
         onMouseDown={e => {
           const target = e.target as HTMLElement;
@@ -6211,6 +6498,17 @@ export function FrameworkFullscreenCanvas({
                 {tag}
               </span>
             ))}
+            {!isLatestRevision && (
+              <button
+                type="button"
+                className="ep-button"
+                data-testid="switch-latest-for-custom-board"
+                onClick={switchToLatestRevision}
+              >
+                <RefreshCw size={13} />
+                切换到最新 v{latestRev?.version} 后编辑扩展板
+              </button>
+            )}
           </div>
           <p>{profile.canvasHeroThesis}</p>
         </section>
@@ -8377,8 +8675,8 @@ export function DesignFrameworkView({
         </div>
       )}
 
-      {/* A-20 回归契约：aria-label="框架标签"，且首项文本以「初衷与范围」开头；双区暖石分段槽紧凑左对齐 */}
-      <nav ref={tabBar} className="fw2-tabs dw-tabrow dw-tablinks" aria-label="框架标签">
+      {/* A-20 回归契约：aria-label="框架标签"，且首项文本以「初衷与范围」开头；双区暖石分段槽紧凑左对齐，窄屏自动动态边缘渐隐 */}
+      <nav ref={tabBar} className="fw2-tabs dw-tabrow dw-tablinks" data-cds-scroll-fade="true" aria-label="框架标签">
         {(['spec', 'gov'] as const).map(groupKey => {
           const groupTabs = PRIMARY_TABS.filter(item => item.group === groupKey);
           return (

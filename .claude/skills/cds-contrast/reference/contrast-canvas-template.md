@@ -14,7 +14,11 @@
 
 ```html
 <style>
-  /* 右上角悬浮审阅 Tips 控制坞（不遮挡顶栏右侧按钮，置于底角或顶栏安全留白区） */
+  /* 为右下角悬浮审阅坞预留安全底距，绝不压盖底栏卷轴、脚注或按钮 */
+  body {
+    padding-bottom: 3.875rem;
+  }
+  /* 右下角悬浮审阅 Tips 控制坞（置于底角安全留白区，绝不遮挡顶栏与底栏控件） */
   .contrast-tips-dock {
     position: fixed;
     right: 1.25rem;
