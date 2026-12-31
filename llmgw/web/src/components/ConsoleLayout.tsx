@@ -24,7 +24,7 @@ import '@/components/a3/mobile-shell.css';
 
 function resolveMobilePageTitle(pathname: string, search: string): string {
   if (pathname === '/') return '概览';
-  if (pathname === '/quickstart') return '对话接入';
+  if (pathname === '/quickstart') return new URLSearchParams(search).get('mode') === 'mcp' ? 'MCP 操作台' : '对话接入';
   if (pathname === '/logs/trace') return '调用链排查';
   if (pathname === '/logs' || pathname.startsWith('/logs/')) return '请求记录';
   if (pathname === '/app-callers' || pathname.startsWith('/app-callers/')) return '调用方';
@@ -97,7 +97,7 @@ export function ConsoleLayout() {
   const menuRoot = useDismissableMenus(location.key);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(readSidebarCollapsed);
-  const isQuickstart = location.pathname === '/quickstart';
+  const isQuickstart = location.pathname === '/quickstart' && new URLSearchParams(location.search).get('mode') !== 'mcp';
   const toggleSidebar = () => setSidebarCollapsed(previous => { const next = !previous; saveSidebarCollapsed(next); return next; });
   useEffect(() => { if (!isQuickstart) finishEntryArrival(); }, [isQuickstart]);
   const headerRef = useRef<HTMLElement>(null);

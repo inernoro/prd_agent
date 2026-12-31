@@ -17,7 +17,7 @@ import { GatewayQuickstartStage } from '@/components/entry/GatewayQuickstartStag
 //     字面量断言（见 scripts/check-source-contracts.mjs），改名前先跑那个守卫。
 import { useEffect, useLayoutEffect, useId, useMemo, useRef, useState } from 'react';
 import { AlertCircle, ArrowRight, ArrowUpRight, Check, CheckCircle2, Copy, KeyRound, Play, Upload } from 'lucide-react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { bulkClaimConfigAuthority, createGatewayAppCaller, createServiceKey, draftAppCallerIntent, getOrganization, getLogicalModels, getGatewayAppCallers, getServiceKeys, updateGatewayAppCaller } from '@/lib/api';
 import { buildLogRequestHref } from '@/lib/logNavigation';
 import { callerWorkspaceReturnHref } from '@/lib/appCallerDefaultModel';
@@ -220,11 +220,14 @@ const TEST_IMAGE_BASE64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQ
 export function QuickstartPage() {
   const { tenant, user } = useAuth();
   const draftScope = quickstartDraftScope(tenant?.id, user?.username);
-  const [workMode, setWorkMode] = useState<'wizard' | 'mcp'>(() =>
-    typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('mode') === 'mcp'
-      ? 'mcp'
-      : 'wizard',
-  );
+  const [searchParams, setSearchParams] = useSearchParams();
+  const workMode: 'wizard' | 'mcp' = searchParams.get('mode') === 'mcp' ? 'mcp' : 'wizard';
+  const setWorkMode = (next: 'wizard' | 'mcp') => {
+    const updated = new URLSearchParams(searchParams);
+    if (next === 'mcp') updated.set('mode', 'mcp');
+    else updated.delete('mode');
+    setSearchParams(updated, { replace: true });
+  };
   const intentField = useRef<HTMLTextAreaElement>(null);
   const chooseIntent = (text: string) => { setIntent(text); intentField.current?.focus(); };
   const canCreateAccess = canUseCapability(tenant?.role, 'appCallerWrite') && canUseCapability(tenant?.role, 'serviceKeyWrite');
