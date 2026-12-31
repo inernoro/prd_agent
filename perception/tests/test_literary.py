@@ -78,6 +78,52 @@ class Literary(LedgerFixture):
         self.assertEqual(self.only(self.feed(40, *task(3, 30)))["state"], "verifying")
         self.assertFalse(self.feed(50, *task(4, 41))["cases"])
 
+    def test_writer_loss_accepts_positive_failure_evidence_but_never_counts_retests(self):
+        def partial(t, *rows):
+            self.pulse(NOW+t, False)
+            with self.log.open("a") as out:
+                for event in rows:
+                    print(json.dumps(event), file=out)
+            with patch("perception.literary.clock", return_value=NOW+t):
+                result = self.run_at(t, literary.read(self.folder))
+            self.assertEqual("loss", result["literary"]["issue"])
+            return self.only(result)
+
+        found = partial(10, *task(1, 0, fail="verify"))
+        self.assertEqual("warn", found["state"])
+        later = partial(40, *task(2, 11), *task(3, 25))
+        self.assertEqual((found["id"], "warn"), (later["id"], later["state"]))
+        self.assertEqual("warn", self.only(self.feed(50))["state"])
+        self.assertEqual("verifying", self.only(self.feed(70, *task(4, 55)))["state"])
+        self.assertFalse(self.feed(90, *task(5, 75))["cases"])
+
+    def test_publisher_restart_does_not_demote_an_existing_failure_or_raise_an_untrusted_one(self):
+        found = self.only(self.feed(10, *task(1, 0, fail="readback")))
+        self.marker.unlink()
+        with self.log.open("a") as out:
+            for event in task(2, 20, draft=True, fail="readback"):
+                print(json.dumps(event), file=out)
+        with patch("perception.literary.clock", return_value=NOW+35):
+            view = self.run_at(35, literary.read(self.folder))
+        self.assertEqual("missing", view["literary"]["feed"])
+        self.assertEqual((found["id"], "failed"), (self.only(view)["id"], self.only(view)["state"]))
+        self.pulse(NOW+40, False)
+        with patch("perception.literary.clock", return_value=NOW+40):
+            restored = self.run_at(40, literary.read(self.folder))
+        self.assertEqual(["failed", "failed"], [c["state"] for c in restored["cases"]])
+        self.assertIn(found["id"], [c["id"] for c in restored["cases"]])
+
+    def test_stable_rejected_row_cannot_mask_new_failures_or_make_a_bad_pulse_trusted(self):
+        self.log.write_bytes(b'{"v":1,"taskKey":"private-\n')
+        result = self.feed(20, *task(1, 0, fail="readback"))
+        self.assertEqual("partial", result["literary"]["feed"])
+        self.assertEqual("loss", result["literary"]["issue"])
+        self.assertEqual("failed", self.only(result)["state"])
+        self.assertNotIn("private-", str(result))
+        self.marker.unlink()
+        with patch("perception.literary.clock", return_value=NOW+21):
+            self.assertNotEqual("loss", literary.read(self.folder).get("issue"))
+
     def test_weak_signal_becomes_one_incident_after_another_task(self):
         first = list(task(1, 0, fail="stream", end="stream", reason="model_error"))
         self.assertEqual(self.feed(10, *first)["cases"], [])

@@ -98,6 +98,37 @@ it('分别核对立案、告警实收和接手时刻，不把核验间隔、恢�
   });
 }, 30_000);
 
+it('日志缺口期间保留明确的回读异常，不把后续任务当成触发任务或恢复', async () => {
+  const now = Date.now(), id = 'd'.repeat(12), signal = 'literary.probe-draft';
+  const names = ['request', 'save', 'verify', 'readback'];
+  const tasks = [1, 5].map(task => ({
+    signal, task, complete: task === 5, ...(task === 1 && { incident: id }),
+    samples: names.map((stage, i) => [now - 8000 + task * 1000 + i, stage, ...(task === 1 && i === 3
+      ? ['fail', 'content_mismatch'] : ['ok', 'ok'])]),
+  }));
+  const lane = {
+    signal, origin: 'probe', flow: 'draft', tasks: 2, complete: 1, pending: 0,
+    stages: names.map(stage => ({ stage, ok: stage === 'readback' ? 1 : 2, fail: stage === 'readback' ? 1 : 0, unknown: 0 })),
+    events: tasks.flatMap(task => task.samples.map(([at, stage, outcome, reason]) => ({ task: task.task, at, stage, outcome, reason }))),
+    last: { id, opened: now - 6000, closed: null, taken: false, deliveries: [] },
+  };
+  await observeLiterary(() => ({ generatedAt: now, expiresAt: now + 180000,
+    cases: [{ id, state: 'failed', taken: false, title: '草稿 · 刷新回读异常', evidence: '保存成功，回读正文不一致。' }],
+    literary: { feed: 'partial', issue: 'loss', windowMs: 900000, at: now, lanes: [lane], activity: { tasks, runs: [] } } }),
+  async page => {
+    const hero = page.locator('.lf-hero');
+    expect(await page.locator('.lf-launch').getAttribute('data-state')).toBe('failed');
+    expect(await page.locator('.lf-launch').textContent()).toContain('刷新回读异常');
+    expect(await hero.innerText()).toContain('部分信号未能接收');
+    expect(await hero.innerText()).not.toContain('保存结果与回读一致');
+    await page.getByText('查看触发任务 #1').click();
+    expect(await hero.innerText()).toContain('刷新回读');
+    expect(await hero.innerText()).toContain('采集不完整');
+    expect(await hero.innerText()).not.toContain('立案早于');
+    expect(await page.locator('.lf-body').getAttribute('data-tone')).toBe('failed');
+  });
+}, 30_000);
+
 it('接手与新证据同时到达，刷新后保留冲突提示且不替值班人重试', async () => {
   const now = Date.now(), id = 'a'.repeat(12);
   const posted: number[] = [];

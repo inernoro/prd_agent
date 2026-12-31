@@ -87,7 +87,7 @@ def read(directory):
     # A write can be between its JSON body and newline, or between rotation and reopen.
     # Retry a torn observation before invalidating a prior independent pass.
     for attempt in range(3):
-        result = _snapshot(directory)
+        result = _snapshot(directory, final_attempt=attempt == 2)
         if result["outcome"] != "partial" or result.get("issue") == "loss" or attempt == 2:
             return result
         time.sleep(.025)
@@ -122,7 +122,7 @@ def _publisher(directory):
     return "ok" if pulse["ok"] else "loss"
 
 
-def _snapshot(directory):
+def _snapshot(directory, *, final_attempt=False):
     """Read bounded current and rotated files, without following links or blocking on FIFOs."""
     started = clock()
     events, rejected, outcome = [], 0, "missing"
@@ -154,7 +154,9 @@ def _snapshot(directory):
         if rejected or (before != after and not appended) or len(events) > MAX_ROWS:
             outcome = "partial"
         publisher = _publisher(directory)
-        if publisher == "loss":
+        # A stable bad row can survive a writer upgrade in the rotated journal. Only
+        # accept the other rows as positive evidence with a fresh, valid heartbeat.
+        if publisher == "loss" or (final_attempt and rejected and before == after and publisher == "ok"):
             outcome, details["issue"] = "partial", "loss"
         elif outcome == "ok":
             outcome = publisher
@@ -233,7 +235,7 @@ def _actions(tasks, draft, now):
     return sorted(actions), starts, outstanding, gap
 
 
-def _observe(db, lane, tasks, now, transition):
+def _observe(db, lane, tasks, now, transition, *, failures_only=False):
     """Decide in event order, even when a prior read saw the later half of a burst first."""
     origin, flow = LANES[lane]
     actions, starts, outstanding, gap = _actions(tasks, flow == "draft", now)
@@ -257,7 +259,7 @@ def _observe(db, lane, tasks, now, transition):
         active = last if last and last["closed"] is None else None
         correction = None
         if complete:
-            if not active or (outstanding is not None and max(at, active["good"]) >= outstanding):
+            if failures_only or not active or (outstanding is not None and max(at, active["good"]) >= outstanding):
                 continue
             started = tasks[task]["request"]["at"]
             if started <= cutoff:
@@ -292,7 +294,7 @@ def _observe(db, lane, tasks, now, transition):
             if last and last["good"] and starts.get(last["good"], last["good"]) <= at <= last["seen"]:
                 # An intervening failure invalidates the first pass. The second can
                 # survive only if its independent request started after that failure.
-                keep = last["closed"] and starts.get(last["seen"], 0) > max(at, cutoff)
+                keep = not failures_only and last["closed"] and starts.get(last["seen"], 0) > max(at, cutoff)
                 correction = (last["id"], last["seen"] if keep else 0)
             elif (weak and count < 2 and not active) or (last and at < last["seen"]):
                 continue
@@ -356,9 +358,17 @@ def project(db, now, record, transition=None):
     for lane, tasks in by_lane.items():
         origin, flow = LANES[lane]
         if transition:
-            if status != "ok":
+            if status == "partial" and record.get("issue") == "loss":
+                # The gap invalidates every pass. A validated, explicit failure (e.g.
+                # a successful save followed by different content) remains actionable.
+                interrupt(db, lane, now, transition, cutoff=now, keep_failure=True)
+                _observe(db, lane, tasks, now, transition, failures_only=True)
+            elif status != "ok":
                 cutoff = record["at"] + healing.FRESH_MS if status == "stale" else now
-                interrupt(db, lane, now, transition, cutoff=cutoff)
+                # Losing the publisher heartbeat during a restart is a source
+                # problem. It cannot revoke an already established failure.
+                # No new decisions are made from an untrusted batch.
+                interrupt(db, lane, now, transition, cutoff=cutoff, keep_failure=status == "missing")
             else:
                 _observe(db, lane, tasks, now, transition)
         events, waiting = [], []
@@ -400,11 +410,11 @@ def project(db, now, record, transition=None):
     return result
 
 
-def interrupt(db, lane, now, transition, *, cutoff, missing=False):
+def interrupt(db, lane, now, transition, *, cutoff, missing=False, keep_failure=False):
     """A later backfill cannot turn pre-gap tasks into new recovery evidence."""
     row = db.execute("SELECT card,good FROM cases WHERE project=? AND signal=? AND closed IS NULL",
                      (MAP, lane)).fetchone()
-    if not row and not missing:
+    if not row and not missing and not keep_failure:
         return
     changed = db.execute("""INSERT INTO literary_boundaries VALUES (?,?)
                          ON CONFLICT(lane) DO UPDATE SET cutoff=excluded.cutoff WHERE cutoff<excluded.cutoff""",
@@ -412,6 +422,8 @@ def interrupt(db, lane, now, transition, *, cutoff, missing=False):
     if not row or not changed.rowcount or (missing and (not row["good"] or row["good"] > cutoff)):
         return
     previous = json.loads(row["card"])
+    if keep_failure and not row["good"] and previous["state"] in ("failed", "warn"):
+        return
     if previous["state"] != "gap":
         evidence = "写后核验缺失，连续恢复计数已中断。" if missing else "采集出现缺口，连续恢复计数已中断。"
         transition(db, dict(previous, state="gap", facts=[], evidence=evidence,

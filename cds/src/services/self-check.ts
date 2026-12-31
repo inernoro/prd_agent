@@ -612,11 +612,26 @@ export async function buildSelfCheck(deps: SelfCheckDeps): Promise<SelfCheckDoc>
   // ── 宿主 ───────────────────────────────────────────────────────────
   // 保留仓库盘，另外纳入部署闸门实际读取的工作盘和 Docker 数据盘。
   // 自检不触碰闸门状态或有效期，缺盘时仍保留已经观察到的高占用。
-  const deployment = deps.deploymentDiskUsage?.();
-  const readings = [deps.diskUsage(), ...(Array.isArray(deployment) ? deployment : deployment === undefined ? [] : [deployment])];
+  const readDisks = (probe: DiskUsageProbe) => {
+    try {
+      const sample = probe();
+      return Array.isArray(sample) ? (sample.length ? sample : [null]) : [sample];
+    } catch { return [null]; }
+  };
+  const readings = [...readDisks(deps.diskUsage), ...(deps.deploymentDiskUsage ? readDisks(deps.deploymentDiskUsage) : [])];
   const values = readings.map(diskUsedPercent).filter((n): n is number => n !== null);
   const usedPercent = values.length ? Math.max(...values) : null;
   const partial = values.length !== readings.length;
+  // 常设监控实际判定 observedValue。读到的最高值只代表已知的盘，不能代替完整性判定。
+  checks.push(monitored({
+    componentId: 'host.disk-sample', componentType: 'host',
+    observedValue: readings.length - values.length, observedUnit: 'count',
+    status: partial ? 'fail' : 'pass',
+    output: partial ? `仅取得 ${values.length}/${readings.length} 个磁盘读数，请检查仓库、工作目录与 Docker 数据目录的挂载和读取权限。`
+      : `${values.length} 个磁盘读数均有效`,
+    publicMessage: '部分磁盘读数缺失，暂时无法确认部署空间是否充足。',
+  }, { name: 'CDS · 磁盘采样完整性', publicName: '部署空间检查', op: 'eq', value: 0,
+    failuresToAlarm: 1, severity: 'P1' }, time));
   checks.push(monitored(
     {
       componentId: 'host.disk-used-percent', componentType: 'host',

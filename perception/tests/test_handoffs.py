@@ -1,4 +1,7 @@
-from perception import ledger, sources
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from perception import __main__ as worker, ledger, sources
 from perception.analysis import HOUR
 from perception.sources import WIDGET
 from perception.tests.test_incidents import LedgerFixture, NOW, PROJECTS, point, record, summary
@@ -15,6 +18,58 @@ def error(at, code="ECONNRESET"):
 
 
 class TestHandoffs(LedgerFixture):
+    def test_watch_follows_a_new_handoff_once_and_keeps_periodic_fallback(self):
+        # Drive the real scheduler on a virtual clock. Forwarder reads can overlap
+        # the small handoff-history read or finish after their own deadline.
+        def watch(delay, once=False):
+            starts, inbox = [], []
+            now = 0
+
+            class ClockQueue:
+                def put(self, msg):
+                    result, at = msg
+                    lag = delay if result["source"] == "streams" and at == 0 else 0
+                    inbox.append((at+lag, result))
+
+                def get(self, timeout):
+                    nonlocal now
+                    if inbox and min(row[0] for row in inbox) <= now + timeout:
+                        index = min(range(len(inbox)), key=lambda i: inbox[i][0])
+                        now, result = inbox.pop(index)
+                        return result, now
+                    now += timeout
+                    raise worker.Empty
+
+            def read(name, *_args, **_kwargs):
+                at = NOW + round(now*1000)
+                if name == "streams":
+                    starts.append(now)
+                    return record(name, sources.streams(dict(logs=[])), at)
+                rows = [receipt(NOW-45_000), receipt(NOW+47_000), receipt(NOW+47_000),
+                        receipt(NOW+111_000), receipt(NOW+125_000, pendingReady=True)]
+                return record(name, sources.handoffs(dict(records=rows), at), at)
+
+            def immediate(*, target, args, **_kwargs):
+                return SimpleNamespace(start=lambda: target(*args))
+
+            with patch.object(worker, "Queue", ClockQueue), patch.object(worker, "Thread", immediate), \
+                    patch.object(worker, "collect", read), patch.object(worker, "signal") as signal, \
+                    patch.object(worker, "time", SimpleNamespace(monotonic=lambda: now)), \
+                    patch.object(worker, "clock", lambda: NOW + round(now*1000)), \
+                    patch.object(worker, "channels", return_value=["streams", "handoffs"]):
+                for _ in worker.readings(PROJECTS, SimpleNamespace(diagnose=True, timeout=15), once=once):
+                    if now >= 750:
+                        break
+                if once:
+                    signal.signal.assert_not_called()
+            return starts
+
+        # The second receipt closes at 119s. Wait for 2s of log settlement.
+        self.assertEqual([0, 60, 121, 721], watch(0))
+        self.assertEqual([0, 75, 121, 721], watch(75))
+        self.assertEqual([0, 130, 730], watch(130))
+        self.assertEqual([0], watch(0, once=True))
+
     def test_disconnect_between_passes_invalidates_recovery_in_any_arrival_order(self):
         for i, order in enumerate(("before", "together", "after")):
             base = 100*i

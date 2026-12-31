@@ -20,7 +20,8 @@ from .ledger import TTL, history, open_db, refresh_delivery, report, review, tak
 from .sources import CDS, MAP, WEBHOOK, clock, collect, identifier
 
 PERIOD = {"admission": 10, "overview": 60, "map": DIRECT_PERIOD, "inspections": 300, "board": 3600, "boardReference": 3600,
-          "janitor": 300, "blocks": 60, "dispatch": 300, "verifier": 60, "builds": 300, "buildOutcomes": 300}
+          "janitor": 300, "blocks": 60, "dispatch": 300, "verifier": 60, "builds": 300, "buildOutcomes": 300,
+          "handoffs": 60, "streams": 600}
 STATIC_SECONDS = 30
 REVIEWS = {"tested": "本地验证通过，待线上复核", "investigated": "已核查，持续观察", "incomplete": "已核查，待补证据"}
 EVENTS = {"opened": "立项", "taken": "接手", "reviewed": "核查", "changed": "变化",
@@ -159,6 +160,7 @@ def readings(projects, options, once=False, receipt_key=None):
     recheck = healing.LocalRecheck()
     due = dict.fromkeys(periods, 0)
     last_dispatch = 0
+    stream_started = stream_after = 0
     active, deadlines = set(), {}
     stopped = object()
     if not once:
@@ -178,6 +180,10 @@ def readings(projects, options, once=False, receipt_key=None):
 
     tick = time.monotonic() + STATIC_SECONDS
     while True:
+        if "streams" in due and stream_after > stream_started:
+            # A request already in flight can predate the handoff. Keep the newest
+            # boundary until that request returns, even if it missed its deadline.
+            due["streams"] = min(due["streams"], time.monotonic() + max(0, stream_after-clock())/1000)
         for name in list(due):
             if name not in active and time.monotonic() >= due[name]:
                 if name == "literary" and folder and not once:
@@ -189,6 +195,8 @@ def readings(projects, options, once=False, receipt_key=None):
                 due.pop(name)
                 active.add(name)
                 deadlines[name] = (clock(), time.monotonic()+options.timeout)
+                if name == "streams":
+                    stream_started = deadlines[name][0]
                 # The reader may persist private HTTP facts. Only the main loop advances a cursor.
                 cursor = remote.cursor() if remote and name == "literary" else None
                 Thread(target=reader, args=(name, cursor), daemon=True, name="read-"+name).start()
@@ -226,6 +234,13 @@ def readings(projects, options, once=False, receipt_key=None):
             yield timed_out(name)
         else:
             deadlines.pop(name)
+            if not once and name == "handoffs" and record["outcome"] == "ok":
+                # Only a completed v2 readiness receipt can advance a large log query.
+                # Leave two seconds for the final forwarder entries to reach the log.
+                ready = max((end for _, end in record["data"] if 0 <= record["at"]-end < PERIOD["streams"]*1000),
+                            default=0)
+                if ready:
+                    stream_after = max(stream_after, ready+2000)
             if name == "dispatch":
                 last_dispatch = record["at"]
             elif "dispatch" in due and not once:

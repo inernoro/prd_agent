@@ -55,6 +55,15 @@ class Coverage(LedgerFixture):
         result = self.run_at(3, fresh(3, CORE, MODELS), records(3, row, plan(MODELS, "pass")))
         self.assertFalse(result["cases"])
 
+    def test_missing_mount_does_not_hide_a_separate_freeze_or_claim_a_customer_outage(self):
+        report = self.run_at(0, summary(point("host.disk-sample", 1, project=CDS, up=False),
+                                        point("host.disk-used-percent", 96, op="lt", limit=90, project=CDS,
+                                              up=False, status="down")))
+        cards = {c["title"]: c for c in report["cases"]}
+        self.assertEqual("check", cards["CDS 磁盘采样完整性"]["state"])
+        self.assertIn("Docker", cards["CDS 磁盘采样完整性"]["action"])
+        self.assertEqual("failed", cards["新部署有被拦截的风险"]["state"])
+
     def test_resource_sampler_and_model_probe_failures_are_not_business_outages(self):
         report = self.run_at(0, summary(point("host.resource-sample", 1, project=CDS, up=False),
                                       point("active-models.route-health", 9999, project=MAP, up=False, status="down")))

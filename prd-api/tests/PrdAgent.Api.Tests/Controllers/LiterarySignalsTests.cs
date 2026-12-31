@@ -196,11 +196,69 @@ public sealed class LiterarySignalsTests : IDisposable
         Assert.DoesNotContain("private", pulse.RootElement.ToString());
     }
 
+    [Theory]
+    [InlineData("")]
+    [InlineData(".1")]
+    public async Task TornJournalIsIsolatedBeforePublishingAndItsLossSurvivesRestart(string suffix)
+    {
+        var line = JsonSerializer.Serialize(new LiterarySignals.Signal(1, Guid.NewGuid().ToString("N"),
+            DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), "draft", "business", "request", "ok", "ok"));
+        File.WriteAllText(FileName + suffix, line + "\n{\"v\":1,\"taskKey\":\"private-");
+        var pulse = Path.Combine(_directory.FullName, "literary.publisher.json");
+        for (var n = 0; n < 2; n++)
+        {
+            if (File.Exists(pulse)) File.Delete(pulse);
+            using var signals = Signals();
+            await signals.StartAsync(default);
+            using (var attempt = signals.Begin(Principal(), Owner, Work(), false)!)
+                attempt.NotSaved(false);
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            while (!File.Exists(pulse)) await Task.Delay(10, timeout.Token);
+            Assert.False(signals.DirectoryHealthy(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()));
+            await signals.StopAsync(default);
+            using var marker = JsonDocument.Parse(File.ReadAllBytes(pulse));
+            Assert.False(marker.RootElement.GetProperty("ok").GetBoolean());
+            Assert.DoesNotContain("private-", File.ReadAllText(pulse));
+            Assert.Equal(line, File.ReadLines(FileName + suffix).First());
+            Assert.Equal((suffix == "" ? 1 : 0) + (n + 1) * 2, Read().Length);
+        }
+    }
+
+    [Fact]
+    public void TornJournalKeepsThePrefixAndDoesNotConsumeTheNextCompleteEvent()
+    {
+        using var signals = Signals();
+        signals.Append("{\"v\":1}"u8.ToArray());
+        File.AppendAllText(FileName, "{\"v\":");
+        signals.Append("{\"v\":2}"u8.ToArray());
+        Assert.Equal("{\"v\":1}\n{\"v\":2}\n", File.ReadAllText(FileName));
+        File.AppendAllText(FileName, "{\"v\":3}");
+        signals.Append("{\"v\":4}"u8.ToArray());
+        Assert.Equal("{\"v\":1}\n{\"v\":2}\n{\"v\":3}\n{\"v\":4}\n", File.ReadAllText(FileName));
+    }
+
+    [Fact]
+    public void TornJournalWithUnwritableLossMarkerPreservesTheEvidenceAndRetriesLater()
+    {
+        using var signals = Signals();
+        File.WriteAllText(FileName, "{}\n{\"v\":");
+        var marker = Path.Combine(_directory.FullName, "literary.incomplete");
+        Directory.CreateDirectory(marker);
+        Assert.ThrowsAny<IOException>(() => signals.Append("{}"u8.ToArray()));
+        Assert.Equal("{}\n{\"v\":", File.ReadAllText(FileName));
+        Directory.Delete(marker);
+        signals.Append("{}"u8.ToArray());
+        Assert.Equal("{}\n{}\n", File.ReadAllText(FileName));
+        Assert.Equal(new byte[] { 1 }, File.ReadAllBytes(marker));
+    }
+
     [Fact]
     public void DedicatedFileRotatesAndRefusesLinkedOrSharedWriteTargets()
     {
         using var signals = Signals();
-        File.WriteAllBytes(FileName, new byte[1024 * 1024]);
+        var full = new byte[1024 * 1024];
+        full[^1] = (byte)'\n';
+        File.WriteAllBytes(FileName, full);
         signals.Append("{}"u8.ToArray());
         Assert.Equal(1024 * 1024, new FileInfo(FileName + ".1").Length);
         Assert.Equal("{}\n", File.ReadAllText(FileName));

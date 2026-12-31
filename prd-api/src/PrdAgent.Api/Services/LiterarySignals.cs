@@ -287,7 +287,21 @@ public sealed class LiterarySignals : BackgroundService
         try
         {
             ValidateDirectory();
-            try { using var journal = OpenJournal(0); }
+            try
+            {
+                var previous = LiterarySignalJournal.LastLoss(_directory);
+                if (previous > NowMs() + 5_000) throw new IOException("采集缺口时间异常。");
+                var loss = Interlocked.Read(ref _directoryLoss);
+                if (previous > loss) Interlocked.CompareExchange(ref _directoryLoss, previous, loss);
+                var archive = new FileInfo(Path.Combine(_directory, "literary.jsonl.1"));
+                if (archive.LinkTarget != null) throw new IOException("轮换文件不可为链接。");
+                if (archive.Exists)
+                {
+                    using var old = new FileStream(archive.FullName, FileMode.Open, FileAccess.ReadWrite, FileShare.Read);
+                    CheckTail(old);
+                }
+                using var journal = OpenJournal(0);
+            }
             catch (Exception) { DirectoryLoss(); Warn(); }
             var at = NowMs();
             var ok = ClearOfLoss(at);
@@ -332,17 +346,30 @@ public sealed class LiterarySignals : BackgroundService
             throw new IOException("请使用独立且只允许宿主写入的绝对目录。");
     }
 
+    private void CheckTail(FileStream journal)
+    {
+        if (!LiterarySignalJournal.PrepareTail(journal, _directory)) return;
+        DirectoryLoss();
+        Warn();
+    }
+
     private FileStream OpenJournal(int bytes)
     {
         var file = new FileInfo(Path.Combine(_directory, "literary.jsonl"));
         if (file.LinkTarget != null) throw new IOException("信号文件不可为链接。");
-        if (bytes > 0 && file.Exists && file.Length + bytes > 1024 * 1024)
-            File.Move(file.FullName, file.FullName + ".1", true);
-        var options = new FileStreamOptions { Mode = FileMode.Append, Access = FileAccess.Write, Share = FileShare.Read };
+        var options = new FileStreamOptions { Mode = FileMode.OpenOrCreate, Access = FileAccess.ReadWrite, Share = FileShare.Read };
         if (!OperatingSystem.IsWindows()) options.UnixCreateMode = FileModeBits;
         var writer = new FileStream(file.FullName, options);
         try
         {
+            CheckTail(writer);
+            if (bytes > 0 && writer.Length + bytes > 1024 * 1024)
+            {
+                writer.Dispose();
+                File.Move(file.FullName, file.FullName + ".1", true);
+                options.Mode = FileMode.CreateNew;
+                writer = new FileStream(file.FullName, options);
+            }
             if (!OperatingSystem.IsWindows() && File.GetUnixFileMode(writer.SafeFileHandle) != FileModeBits)
                 File.SetUnixFileMode(writer.SafeFileHandle, FileModeBits);
             return writer;
@@ -353,9 +380,12 @@ public sealed class LiterarySignals : BackgroundService
     internal void Append(byte[] json)
     {
         ValidateDirectory();
-        using var writer = OpenJournal(json.Length + 1);
-        writer.Write(json);
-        writer.WriteByte((byte)'\n');
+        using (var writer = OpenJournal(json.Length + 1))
+        {
+            writer.Write(json);
+            writer.WriteByte((byte)'\n');
+        }
+        if (Interlocked.Read(ref _directoryPulse) > 0 && !ClearOfLoss(NowMs())) Pulse();
     }
 
     public override async Task StopAsync(CancellationToken cancellationToken)

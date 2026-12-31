@@ -126,7 +126,11 @@ function Journey({ view, data, reload, initial }: { view: PerceptionView; data: 
   const historical = taskId !== undefined && taskId !== latest?.task;
   const verifying = current?.state === 'verifying';
   const issue = data.issue && feedIssues[data.issue];
-  const { heading, tone, status, summary } = !ready ? { tone: 'none', status: '采集待核对',
+  // 缺口阻止恢复，不能遮住这次事件已确认的失败，也不能把失败归给另一笔新任务。
+  const confirmed = !ready && current && (current.state === 'failed' || current.state === 'warn') &&
+    trigger && trigger.task === active &&
+    samples.some(e => e.outcome === 'fail');
+  const { heading, tone, status, summary } = !ready && !confirmed ? { tone: 'none', status: '采集待核对',
     heading: issue?.[0] ?? feedStatus[data.feed], summary: issue?.[1] ?? '无法确认创作是否正常。请核对 MAP 的信号来源和感知进程的采集状态。' }
     : removed ? { tone: 'none', status: '历史任务', heading: '所选任务已移出观测窗口', summary: '返回实时处置可继续跟随最新任务。' }
     : taskResult(lane, samples, showingGap, record?.complete);
@@ -155,7 +159,7 @@ function Journey({ view, data, reload, initial }: { view: PerceptionView; data: 
       <div className="lf-hero">
         <div className="lf-intro">
           <div className="lf-kicker"><i />{lane.origin === 'probe' ? '独立探针' : view.isolated ? '隔离任务' : '实际业务'}<b>／</b>{lane.flow === 'creation' ? '配图标记' : '草稿保存'}<b>／</b>
-            {status}
+            {status}{confirmed && <><b>／</b>采集不完整</>}
             {active ? <><b>／</b>{historical ? '历史任务' : '任务'} #{active}</> : null}</div>
           <h2 aria-live="polite">{heading}</h2>
           <DialogDescription className="lf-summary">{summary}</DialogDescription>
@@ -242,11 +246,15 @@ export function LiteraryPerception({ source }: { source?: PerceptionView }) {
   if (!data || !source || Date.now() >= source.expiresAt) return null;
   const lane = target ?? preferred(data);
   const current = source.cases.find(c => c.id === lane.last?.id);
-  const label = data.feed === 'ok' ? channel(lane) + ' · ' + (current ? states[current.state] + ' · ' + current.title.split(' · ').at(-1) : lane.pending
-    ? lane.pending + ' 次保存缺少核验' : coverage(lane) + '/' + lane.stages.length + ' 个触手有样本') : data.issue ? feedIssues[data.issue][0] : feedStatus[data.feed];
+  const showIncident = data.feed !== 'ok' && (current?.state === 'failed' || current?.state === 'warn');
+  const state = data.feed === 'ok' || showIncident ? current?.state ?? (lane.pending ? 'warn' : 'none') : 'none';
+  const label = data.feed === 'ok' || showIncident
+    ? channel(lane) + ' · ' + (current ? states[current.state] + ' · ' + current.title.split(' · ').at(-1) : lane.pending
+      ? lane.pending + ' 次保存缺少核验' : coverage(lane) + '/' + lane.stages.length + ' 个触手有样本') + (showIncident ? ' · 采集不完整' : '')
+    : data.issue ? feedIssues[data.issue][0] : feedStatus[data.feed];
   return <Dialog open={open} onOpenChange={value => { warn(false); show(value); }}>
     <DialogTrigger asChild>
-      <button type="button" className="lf-launch" data-state={data.feed === 'ok' ? current?.state ?? (lane.pending ? 'warn' : 'none') : 'none'} aria-label="打开感知系统文学创作关系图">
+      <button type="button" className="lf-launch" data-state={state} aria-label="打开感知系统文学创作关系图">
         <GitFork size={16} /><strong>{source.isolated ? '文学创作 · 隔离演练' : '文学创作'}</strong><span role="status">{expired ? '通知对应的事件已不在当前窗口，请核对历史记录' : label}</span><b>查看关联<ArrowUpRight size={15} /></b>
       </button>
     </DialogTrigger>
