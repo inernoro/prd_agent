@@ -24,9 +24,15 @@ using Xunit;
 
 namespace PrdAgent.Api.Tests.Gateway;
 
+// 回环上游与网关共用测试进程的线程池。错开其他集合的负载，避免 600 ms 的
+// 拒绝响应因排队耗尽整秒预算。保留真实 HTTP、计时和用例内部的并发请求。
+[CollectionDefinition(nameof(GatewayRecoveryTiming), DisableParallelization = true)]
+public sealed class GatewayRecoveryTiming;
+
 // 真正的本机 HTTP 上游：先读取付费请求，再延迟、拒绝、截断或断开。
 // 不访问供应商，不标 Integration/Manual，随默认 CI 永久运行。
-public class GatewayRecoveryTests
+[Collection(nameof(GatewayRecoveryTiming))]
+public class GatewayRecoveryTests(Xunit.Abstractions.ITestOutputHelper output)
 {
     [Theory]
     [InlineData("send", 429)]
@@ -205,13 +211,21 @@ public class GatewayRecoveryTests
     public async Task SlowRejectionAndSlowBackup_DoNotRestartTotalDeadline(string entry)
     {
         await using var upstream = await Upstream.StartAsync(429, "slow-rejection");
+        var log = new CapturingLogWriter();
         var watch = Stopwatch.StartNew();
-        var result = await InvokeAsync(entry, upstream, new CapturingLogWriter(), timeout: 1)
+        var result = await InvokeAsync(entry, upstream, log, timeout: 1)
             .WaitAsync(TimeSpan.FromSeconds(4));
+        watch.Stop();
+        var attempts = log.Done?.ProviderAttempts?.Where(a => a.Stage == "send").ToArray() ?? [];
+        output.WriteLine($"{entry} 总耗时 {watch.ElapsedMilliseconds} ms，网关记录 " +
+            string.Join(", ", attempts.Select(a => $"{a.Model} {a.StatusCode} ({a.DurationMs} ms)")));
         Assert.False(result.Success);
         Assert.Equal("UPSTREAM_OUTCOME_UNKNOWN", result.Error);
         Assert.Equal(new[] { "model-a", "model-b" }, upstream.Models);
         Assert.InRange(watch.Elapsed.TotalSeconds, 0.7, 1.5);
+        Assert.Collection(attempts,
+            primary => Assert.Equal(429, primary.StatusCode),
+            backup => Assert.Equal(504, backup.StatusCode));
     }
 
     [Fact]
