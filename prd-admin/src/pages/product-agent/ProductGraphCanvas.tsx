@@ -24,8 +24,10 @@ import {
   Handle,
   Position,
   MarkerType,
+  useNodesInitialized,
   useNodesState,
   useEdgesState,
+  useReactFlow,
   type Node,
   type Edge,
   type NodeProps,
@@ -208,6 +210,18 @@ function parentChildFromEdge(e: GraphEdge): { parent: string; child: string } | 
 
 function idType(id: string): NodeType {
   return id.split(':', 1)[0] as NodeType;
+}
+
+// 手机追溯先读所选节点。等画布量完节点再定位，之后由用户自由缩放。
+function MobileTraceFocus({ id }: { id: string }) {
+  const flow = useReactFlow();
+  const measured = useNodesInitialized();
+  useEffect(() => {
+    if (!measured) return;
+    const node = flow.getNode(id);
+    if (node) void flow.fitView({ nodes: [node], padding: 0.12, maxZoom: 1.25 });
+  }, [flow, id, measured]);
+  return null;
 }
 
 function ProductGraphInner({ productId, overview, focusNodeId }: { productId?: string; overview?: boolean; focusNodeId?: string }) {
@@ -403,6 +417,7 @@ function ProductGraphInner({ productId, overview, focusNodeId }: { productId?: s
 
   // 可见集合 key（仅成员变化才重排版）
   const visibleKey = useMemo(() => Array.from(visibleIds).sort().join('|'), [visibleIds]);
+  const mobileTrace = mobile && drawerFolded && traceAnchor && visibleIds.has(traceAnchor) ? traceAnchor : null;
 
   // ── 成员/布局：可见集合 / 视图 / 布局模式变化时重建节点与边 ──
   useEffect(() => {
@@ -442,7 +457,7 @@ function ProductGraphInner({ productId, overview, focusNodeId }: { productId?: s
     setNodes(rfNodes);
     setEdges(rfEdges);
     // 重排后重新居中适配
-    requestAnimationFrame(() => rfRef.current?.fitView({ duration: 400, padding: 0.2 }));
+    if (!mobileTrace) requestAnimationFrame(() => rfRef.current?.fitView({ duration: 400, padding: 0.2 }));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [visibleKey, view, layout, drawing]);
 
@@ -820,7 +835,7 @@ function ProductGraphInner({ productId, overview, focusNodeId }: { productId?: s
           onNodeDrag={onNodeDrag}
           onNodeDragStop={onNodeDragStop}
           nodeTypes={NODE_TYPES}
-          fitView
+          fitView={!mobileTrace}
           fitViewOptions={{ padding: 0.25 }}
           minZoom={0.12}
           maxZoom={2}
@@ -839,6 +854,7 @@ function ProductGraphInner({ productId, overview, focusNodeId }: { productId?: s
           panActivationKeyCode="Space"
           selectionOnDrag={false}
         >
+          {mobileTrace && <MobileTraceFocus id={mobileTrace} />}
           <Background variant={BackgroundVariant.Dots} gap={20} size={1} color="var(--product-graph-dot, rgba(255,255,255,0.04))" />
           <MiniMap
             style={{ background: 'var(--product-graph-minimap, rgba(0,0,0,0.4))', borderRadius: 'var(--radius-control)', border: '1px solid var(--product-graph-dot, rgba(255,255,255,0.08))' }}
@@ -849,6 +865,11 @@ function ProductGraphInner({ productId, overview, focusNodeId }: { productId?: s
           />
           <Controls showInteractive={false} />
         </ReactFlow>
+        )}
+        {mobileTrace && !derived.adj.get(mobileTrace)?.size && (
+          <div role="status" className="pointer-events-none absolute inset-x-0 top-3 text-center text-sm font-medium text-token-secondary">
+            该节点暂无关联
+          </div>
         )}
         <div className="product-graph-hint absolute bottom-3 left-3 text-[10px] text-white/35 pa-light-text-secondary bg-black/40 border border-token-subtle rounded-md px-2 py-1">
           {mode === 'trace' ? '点击节点：高亮其关系路径' : '点击节点：查看详情'}
