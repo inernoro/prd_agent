@@ -61,10 +61,13 @@ internal static partial class ApiLogQueries
             if (replacements < 0 || replacements > n) return null;
             if (next.Writes - Writes != n + replacements)
             {
-                // 写命令包含零命中更新。只有没有替换、所有变更计数不动且表插入字节
-                // 也完全对上时才允许多余命令。4 是该 CDS 集合实测的记录键开销，变化即重算。
-                if (replacements != 0 || next.Writes - Writes < n || InsertBytes is not long before ||
-                    next.InsertBytes is not long after || after - before - (next.Bytes - Bytes) != n * 4) return null;
+                // 零命中更新也增加命令数。纯追加仍须核对准确的插入字节（含每条 4 字节记录键）。
+                // 有替换时多出的字节包含被替换的旧版本，下面还须逐项证明全部替换都移除了
+                // 进行中索引键，核对成员、尾段原文大小和原始边界，不能仅凭字节差放行。
+                if (next.Writes - Writes < n + replacements || InsertBytes is not long before ||
+                    next.InsertBytes is not long after || after < before) return null;
+                var excess = after - before - (next.Bytes - Bytes);
+                if (replacements == 0 ? excess != n * 4 : excess <= (n + replacements) * 4) return null;
             }
             if (replacements == 0) return (int)n;
             // 慢查询本身会先写 running 再替换。非多键索引每次替换最多移除一个键。
@@ -248,6 +251,9 @@ internal static partial class ApiLogQueries
 
         var ranked = await RankBroadAsync(logs, stamp == null ? cutoff.Apply(filter) : filter, take, started,
             ct, floor, trackOldest, stamp == null ? null : cutoff);
+        Serilog.Log.Information("API 日志完整统计 CutoffMs={CutoffMs} Baseline={Baseline} ElapsedMs={ElapsedMs}",
+            cutoff.At.HasValue ? BsonUtils.ToMillisecondsSinceEpoch(cutoff.At.Value) : 0,
+            previous != null, Stopwatch.GetElapsedTime(started).TotalMilliseconds);
         var window = ReadWindow(ranked, take);
         var deferred = cutoff.At == null ? new BsonArray() : ranked?.GetValue("deferred", BsonNull.Value) as BsonArray;
         var checkpoint = stamp != null && anchor != null && deferred is { Count: <= MaxDeferred } &&
@@ -261,7 +267,7 @@ internal static partial class ApiLogQueries
     {
         var stamp = await ReadStampAsync(logs, started, ct);
         BsonValue? anchor = null;
-        if (stamp != null)
+        for (var attempt = 0; stamp != null; attempt++)
         {
             var baseline = previous?.Checkpoint;
             var delta = baseline?.Stamp.AppendLength(stamp, baseline.RunningIds != null);
@@ -274,15 +280,18 @@ internal static partial class ApiLogQueries
                 {
                     { "_id", 1 }, { "bytes", new BsonDocument("$bsonSize", "$$ROOT") }
                 })).ToListAsync(ct);
-            if (tail.Count > 0) anchor = tail[0]["_id"];
-            if (delta is int n && previous?.Checkpoint is { } saved &&
-                TailMatches(tail, saved.Anchor, n, stamp.Bytes - saved.Stamp.Bytes) &&
+            anchor = tail.Count == 0 ? null : tail[0]["_id"];
+            if (delta is not int n || previous?.Checkpoint is not { } saved) break;
+            WriteStamp? after;
+            if (TailMatches(tail, saved.Anchor, n, stamp.Bytes - saved.Stamp.Bytes) &&
                 (stamp.Inserts - saved.Stamp.Inserts == n ||
                  saved.RunningIds?.Equals(await RunningKeysAsync(logs, cutoff.ExcludeRunning, started, ct)) == true))
             {
                 var additions = tail.Take(n).Select(row => row["_id"]).Concat(saved.Deferred).Distinct();
                 var updated = await RecheckAsync(logs, previous, filter, cutoff, new BsonArray(additions), take, started, ct);
-                if (updated != null && stamp == await ReadStampAsync(logs, started, ct))
+                if (updated == null) break;
+                after = await ReadStampAsync(logs, started, ct);
+                if (stamp == after)
                 {
                     // 只留核对规模与时间边界，便于按同一时刻独立复算。无条件文本、记录 ID 或正文。
                     Serilog.Log.Information("API 日志增量核对 CutoffMs={CutoffMs} Tail={Tail} Deferred={Deferred}",
@@ -290,6 +299,14 @@ internal static partial class ApiLogQueries
                     return (null, null, null, new RefreshResult(updated.Value, null));
                 }
             }
+            else after = await ReadStampAsync(logs, started, ct);
+
+            // 核对中有新的追加时，从原完整基准重新读一次小尾段。不能接着合并未确认的结果。
+            // 复用同一秒预算，既不并发也不在修改、删除或不明变化后重试。
+            if (attempt != 0 || after == null || after == stamp ||
+                stamp.AppendLength(after) == null ||
+                saved.Stamp.AppendLength(after, saved.RunningIds != null) == null) break;
+            stamp = after;
         }
         var running = stamp?.Running == null ? null : await RunningKeysAsync(logs, cutoff.ExcludeRunning, started, ct);
         if (running != null && stamp != await ReadStampAsync(logs, started, ct)) running = null;
@@ -325,19 +342,40 @@ internal static partial class ApiLogQueries
     internal static (Position[] Keys, long Count, long Bytes)? MergeAdditions(IReadOnlyList<Position> keys, long total,
         List<BsonDocument> fresh, int take)
     {
-        var seen = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var key in keys)
-            if (key.Time == null || key.Id is not BsonString id || !System.Text.Ascii.IsValid(id.Value) ||
-                !seen.Add(id.Value)) return null;
+        // ReadWindow 已保证旧窗口有序且键不重复。只为新增部分建集合，常规 GUID 无须逐条还原成字符串。
+        var packed = new HashSet<Guid>();
+        var original = new HashSet<string>(StringComparer.Ordinal);
         var extra = new List<Position>();
         foreach (var row in fresh)
         {
             if (row.GetValue("StartedAt", BsonNull.Value) is not BsonDateTime time ||
-                row["_id"] is not BsonString id || !System.Text.Ascii.IsValid(id.Value) || !seen.Add(id.Value)) return null;
-            extra.Add(Position.From(id, time));
+                row["_id"] is not BsonString id || !System.Text.Ascii.IsValid(id.Value)) return null;
+            var added = Position.From(id, time);
+            if (added.Original == null ? !packed.Add(added.Packed) : !original.Add(id.Value)) return null;
+            extra.Add(added);
         }
-        var result = keys.Concat(extra).OrderByDescending(p => p.Time)
-            .ThenByDescending(p => p.Id.AsString, StringComparer.Ordinal).Take(take).ToArray();
-        return (result, total + fresh.Count, result.Sum(p => p.Bytes));
+        foreach (var key in keys)
+        {
+            if (key.Time == null) return null;
+            if (key.Original == null)
+            {
+                if (packed.Contains(key.Packed)) return null;
+            }
+            else if (key.Original is not BsonString id || !System.Text.Ascii.IsValid(id.Value) ||
+                     original.Contains(id.Value)) return null;
+        }
+        static int Compare(Position a, Position b) => a.Millis != b.Millis
+            ? b.Millis.CompareTo(a.Millis) : string.CompareOrdinal(b.Id.AsString, a.Id.AsString);
+        extra.Sort(Compare);
+        var result = new Position[Math.Min(keys.Count + extra.Count, take)];
+        int old = 0, next = 0;
+        long bytes = 0;
+        for (var i = 0; i < result.Length; i++)
+        {
+            result[i] = next < extra.Count && (old == keys.Count || Compare(extra[next], keys[old]) < 0)
+                ? extra[next++] : keys[old++];
+            bytes += result[i].Bytes;
+        }
+        return (result, total + fresh.Count, bytes);
     }
 }
