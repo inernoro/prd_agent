@@ -22,6 +22,7 @@ import { ContainerService } from '../../src/services/container.js';
 import { executeSqlConsole } from '../../src/services/sql-console-executor.js';
 import { SqlConsoleExecutionError, type SqlConsoleResult } from '../../src/services/sql-console-results.js';
 import { operatorOpRegistry } from '../../src/services/operator-console.js';
+import { OperationExecutionError } from '../../src/services/isolated-shell-executor.js';
 import { operatorReview } from '../../src/shared/operator-review.js';
 import { operatorApprovalService } from '../../src/services/operator-approval.js';
 import { computeCdsInstanceId } from '../../src/services/orphan-container-reaper.js';
@@ -1347,7 +1348,7 @@ describe('resource database access', () => {
         expect((await maintain('reads', action)).body.receipt.status).toBe('not_accepted');
       });
 
-      it.each(['通过', '清理失败', '镜像切换', 'CNB 通过', 'CNB 摘要不符', 'CNB 无权读取'])('独立样本工具%s，批准只生效一次，按真实撤权和数量回执', async mode => {
+      it.each(['通过', '清理槽占满通过', '慢清理通过', '回收定时器失败', '清理失败', '镜像切换', 'CNB 通过', 'CNB 摘要不符', 'CNB 无权读取'])('独立样本工具%s，批准只生效一次，按真实撤权和数量回执', async mode => {
         const h = await initialized();
         const cnb = mode.startsWith('CNB');
         const repository = 'docker.cnb.cool/team/demo/api';
@@ -1374,9 +1375,17 @@ describe('resource database access', () => {
         }
         h.shell.addResponsePattern(/^docker network create --internal cds-example-/, () => response('8'.repeat(64)));
         const cleanups: string[] = [];
+        let exhausted = 0;
         h.shell.addResponsePattern(/^docker network (connect|disconnect|rm) /, (match, opts) => {
           if (match[1] === 'connect') return opts?.beforeStart ? response() : { ...response(), exitCode: 1 };
-          if (opts?.executionPurpose !== 'temporary-cleanup') return { ...response(), exitCode: 1 };
+          if (mode === '清理槽占满通过') {
+            if (opts?.executionPurpose === 'temporary-cleanup') {
+              exhausted++;
+              throw new OperationExecutionError(match[1] === 'disconnect' ? 'capacity' : 'deadline');
+            }
+            if (!opts?.beforeStart) return { ...response(), exitCode: 1 };
+          } else if (opts?.executionPurpose !== 'temporary-cleanup') return { ...response(), exitCode: 1 };
+          if (mode === '慢清理通过' && match[1] === 'disconnect') vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 121000 });
           cleanups.push(match[1]);
           return response();
         });
@@ -1389,7 +1398,7 @@ describe('resource database access', () => {
           return response('Goose AssemblyVersion=1.2.3.4 examples 已提交');
         });
         h.create.mockImplementation(input => {
-          if (input.includes('CDS_EXAMPLE_TIMER')) return response('CDS_EXAMPLE_TIMER');
+          if (input.includes('CDS_EXAMPLE_TIMER')) return response(mode === '回收定时器失败' ? '' : 'CDS_EXAMPLE_TIMER');
           if (input.includes('CDS_EXAMPLE_COUNT:')) return response('CDS_EXAMPLE_COUNT:' + rows);
           if (input.includes('CDS_EXAMPLE_GRANTED')) return response('CDS_EXAMPLE_GRANTED');
           if (input.includes('CDS_EXAMPLE_REVOKED')) return response(canRevoke ? 'CDS_EXAMPLE_REVOKED' : '');
@@ -1402,9 +1411,19 @@ describe('resource database access', () => {
         expect(launched).toBe(0);
         expect(pulls).toBe(0);
         if (mode === '镜像切换') image = 'sha256:' + '4'.repeat(64);
-        const done = await approve(requested.body.request.id, 'session');
+        const done = await approve(requested.body.request.id, 'session').finally(() => {
+          if (mode === '慢清理通过') vi.useRealTimers();
+        });
         expect(done.request.approvedScope).toBe('once');
         expect(h.stored()).not.toContain('Sp9!');
+        if (mode === '回收定时器失败') {
+          expect(done.receipt.code).toBe('sqlserver_examples_timer');
+          expect(launched).toBe(0);
+          expect(h.sql()).not.toContain('CREATE LOGIN');
+          expect((await request(server!, 'GET', schemaUrl, undefined, project)).body.example).toBeUndefined();
+          expect((await submit()).body.receipt.status).toBe('pending');
+          return;
+        }
         if (cnb && mode !== 'CNB 通过') {
           expect(done.request.status).toBe('failed');
           expect(h.sql()).not.toContain('GRANT SELECT, INSERT');
@@ -1440,7 +1459,8 @@ describe('resource database access', () => {
         }
         expect(launched).toBe(1);
         expect(cleanups).toEqual(['disconnect', 'rm']);
-        if (cnb) return;
+        if (mode === '清理槽占满通过') expect(exhausted).toBe(2);
+        if (cnb || mode === '慢清理通过' || mode === '清理槽占满通过') return;
         // A -> B -> A must not replay either a completed or a retired attempt.
         const next = 'f'.repeat(40);
         const imageB = 'registry/api:sha-' + next;

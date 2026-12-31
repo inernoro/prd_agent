@@ -527,19 +527,22 @@ export function sqlServerMaintenanceOperations(deps: Dependencies): OperatorOpDe
             guard();
             const example = { attempt: randomBytes(16).toString('hex'), commitSha: s.databaseTarget.commitSha!,
               startedAt: Date.now(), status: 'verify' as const };
-            // Archive the previous receipt in the same signed write that blocks this attempt.
-            const history = data.example ? [...(data.exampleHistory ?? []), data.example] : data.exampleHistory ?? [];
-            writeRecord(state, file, { ...common, exampleHistory: history, example }, false);
-            // Compare the durable JSON representation (omitted optional keys included).
-            const locked = readRecord(state, file);
-            if (!isDeepStrictEqual(locked.example, example)) throw changed();
-            const same = () => { if (!isDeepStrictEqual(readRecord(state, file), locked)) throw changed(); };
+            let locked = data;
             const current = () => {
-              same();
+              if (!isDeepStrictEqual(readRecord(state, file), locked)) throw changed();
               s.matchRun(s.databaseTarget.image);
               if (snapshot(deps, data.args, false).binding !== s.databaseTarget.binding) throw changed();
             };
-            const rows = await runExampleTool(shell, plan, data.db, s.actual, ready, example.attempt, current);
+            const recordAttempt = () => {
+              guard();
+              // Archive the previous receipt atomically, immediately before issuing the login.
+              const history = data.example ? [...(data.exampleHistory ?? []), data.example] : data.exampleHistory ?? [];
+              example.startedAt = Date.now();
+              writeRecord(state, file, { ...common, exampleHistory: history, example }, false);
+              locked = readRecord(state, file);
+              if (!isDeepStrictEqual(locked.example, example)) throw changed();
+            };
+            const rows = await runExampleTool(shell, plan, data.db, s.actual, ready, example.attempt, current, recordAttempt);
             current();
             writeRecord(state, file, { ...locked, example: { ...example, status: 'completed', rows } }, false);
             details = { rows, revoked: true };
@@ -548,8 +551,8 @@ export function sqlServerMaintenanceOperations(deps: Dependencies): OperatorOpDe
           audit(true, summary);
           return { summary, details: { verified: true, ...details } };
         } catch (error) {
-          if (error instanceof DatabaseApprovalError && error.code === 'sqlserver_examples_unavailable') {
-            try { audit(false, '工具未通过镜像核对，未启动样本程序。'); } catch { /* Preserve the original failure. */ }
+          if (error instanceof DatabaseApprovalError && ['sqlserver_examples_unavailable', 'sqlserver_examples_timer'].includes(error.code)) {
+            try { audit(false, error.message); } catch { /* Preserve the original failure. */ }
             throw error;
           }
           try { audit(false, '执行或回读结果待核实，禁止重放。'); } catch { /* Keep the original uncertain outcome. */ }

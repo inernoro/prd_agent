@@ -1767,6 +1767,7 @@ _OPERATOR_REASONS = {
     "database_engine_unsupported": "当前站点不支持该数据库操作。SQL Server 建库需要支持此能力的控制面。",
     "sqlserver_review_required": "保留原单，核对旧部署、备份、事务、原样本和业务读权。",
     "sqlserver_maintenance_unknown": "执行或回收结果未确认。请核对原单和实际授权，禁止重放。",
+    "sqlserver_examples_timer": "未能安排临时账号自动回收。未创建账号或写入样本，修复回收服务后可重新申请。",
     "sqlserver_examples_unavailable": "请核对同提交独立工具的入口、仓库读权和镜像。CNB 请从构建结果指定 --tool-digest 和 --tool-dll。",
     "sqlserver_examples_pending": "同一提交已执行或上次结果未确认。请核对原单，禁止重放。",
     "sqlserver_upgrade_binding": "请核对已初始化的原库绑定和服务，不要重建。",

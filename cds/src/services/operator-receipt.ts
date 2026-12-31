@@ -30,6 +30,7 @@ export function isDatabaseOp(id: string) {
 const databaseMessages = {
   sqlserver_review_required: '未能核实已过期的失败部署、原备份、事务或授权。保留原记录，核实后再处理。',
   sqlserver_maintenance_unknown: '未确认执行或撤权结果。请核对原申请、库绑定和临时身份，禁止重放。',
+  sqlserver_examples_timer: '未能安排临时账号自动回收。未创建账号或写入样本，请修复回收服务后重新申请。',
   sqlserver_examples_unavailable: '未核实同提交的独立工具。请检查镜像、入口和项目仓库读取权限。CNB 需要构建摘要和 DLL 名。',
   sqlserver_examples_pending: '上次样本写入或撤权结果尚待核实，禁止再次写入。',
   sqlserver_upgrade_binding: '未找到已完成初始化的原库绑定。请核对项目、分支、服务和库名，勿重新初始化。',

@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import type { IShellExecutor } from '../types.js';
+import { OperationExecutionError } from './isolated-shell-executor.js';
 import { DatabaseApprovalError } from './operator-receipt.js';
 import { authorizeRegistryImage, pullRegistryImage, registryStore } from './registry-access.js';
 import { CNB_HOST, normalizeCnbRepository } from './registry-credentials.js';
@@ -89,6 +90,40 @@ function revoke(p: Plan, db: PreparedDatabase, attempt: string) {
 IF EXISTS (SELECT 1 FROM sys.sql_logins WHERE name=N'${login}' AND sid=0x${attempt})
   ALTER LOGIN [${login}] DISABLE;
 ${verify(p, db)}
+-- DISABLE closes admission, not existing sessions. Only drain sessions
+-- originally opened by this random login, never impersonating/admin sessions.
+DECLARE @sessions TABLE (id int PRIMARY KEY, connected datetime);
+DECLARE @transactions TABLE (id bigint PRIMARY KEY);
+IF EXISTS (SELECT 1 FROM sys.sql_logins WHERE name=N'${login}' AND sid=0x${attempt} AND is_disabled=1)
+  INSERT INTO @sessions SELECT session_id,login_time FROM sys.dm_exec_sessions
+    WHERE is_user_process=1 AND session_id<>@@SPID AND original_login_name=N'${login}' AND original_security_id=0x${attempt};
+INSERT INTO @transactions SELECT DISTINCT t.transaction_id
+  FROM sys.dm_tran_session_transactions t JOIN @sessions s ON t.session_id=s.id
+  JOIN sys.dm_exec_sessions e ON e.session_id=s.id AND e.login_time=s.connected
+  WHERE e.original_security_id=0x${attempt};
+DECLARE @id int, @time datetime, @stop nvarchar(32);
+WHILE EXISTS (SELECT 1 FROM @sessions)
+BEGIN
+  SELECT TOP (1) @id=id, @time=connected FROM @sessions;
+  DELETE FROM @sessions WHERE id=@id;
+  SET @stop=N'KILL '+CONVERT(nvarchar(11),@id);
+  IF EXISTS (SELECT 1 FROM sys.dm_exec_sessions WHERE session_id=@id AND login_time=@time
+      AND original_login_name=N'${login}' AND original_security_id=0x${attempt} AND is_user_process=1 AND session_id<>@@SPID)
+  BEGIN TRY
+    EXEC(@stop);
+  END TRY
+  BEGIN CATCH
+    IF ERROR_NUMBER()<>6106 THROW;
+  END CATCH;
+END;
+DECLARE @waits int=0;
+WHILE EXISTS (SELECT 1 FROM sys.dm_exec_sessions WHERE original_security_id=0x${attempt} OR security_id=0x${attempt})
+   OR EXISTS (SELECT 1 FROM sys.dm_tran_active_transactions a JOIN @transactions t ON t.id=a.transaction_id)
+BEGIN
+  IF @waits>=40 THROW 51000, 'Temporary session or rollback still active', 1;
+  WAITFOR DELAY '00:00:00.250';
+  SET @waits+=1;
+END;
 IF EXISTS (SELECT 1 FROM sys.database_principals WHERE name=N'${login}' AND sid=0x${attempt})
   DROP USER [${login}];
 IF EXISTS (SELECT 1 FROM sys.sql_logins WHERE name=N'${login}' AND sid=0x${attempt})
@@ -117,8 +152,8 @@ CDS_RETIRE
 CDS_TIMER
 kill -0 $!
 echo CDS_EXAMPLE_TIMER
-`, 5000, 'sqlserver_examples_unavailable');
-  if (result.exitCode || !result.stdout.split(/\r?\n/).includes('CDS_EXAMPLE_TIMER')) throw unavailable();
+`, 5000, 'sqlserver_examples_timer');
+  if (result.exitCode || !result.stdout.split(/\r?\n/).includes('CDS_EXAMPLE_TIMER')) throw new DatabaseApprovalError('sqlserver_examples_timer');
 }
 
 export async function retireExampleLogin(shell: IShellExecutor, p: Plan, db: PreparedDatabase, attempt: string, guard: Guard) {
@@ -136,7 +171,7 @@ SELECT CONCAT('CDS_EXAMPLE_COUNT:', ${tool.tables.map(t => `(SELECT COUNT_BIG(*)
 }
 
 export async function runExampleTool(shell: IShellExecutor, p: Plan, db: PreparedDatabase,
-  schema: Schema, tool: Tool, attempt: string, guard: Guard) {
+  schema: Schema, tool: Tool, attempt: string, guard: Guard, recordAttempt: () => void) {
   const login = identity(attempt);
   const proof = schemaProof(schema);
   if (tool.registry || !entry.test(tool.dll) || !imageId.test(tool.id) || !/^[a-f0-9]{64}$/.test(p.containerId)
@@ -149,8 +184,17 @@ export async function runExampleTool(shell: IShellExecutor, p: Plan, db: Prepare
   const current = () => { guard(); if (Date.now() > deadline) throw unknown(); };
   const command = async (cmd: string, timeout: number, admission: Guard | 'cleanup', stdin?: string) => {
     if (admission !== 'cleanup') admission();
+    let dispatched = false;
     const result = await shell.exec(cmd, { executionLane: 'operation', timeout, stdin,
-      ...(admission === 'cleanup' ? { executionPurpose: 'temporary-cleanup' } : { beforeStart: admission }) });
+      ...(admission === 'cleanup'
+        ? { executionPurpose: 'temporary-cleanup', beforeStart: () => { dispatched = true; } }
+        : { beforeStart: admission }) }).catch(error => {
+      // The reserved queue also has a hard cap. Only an undispatched cleanup
+      // may wait once for an ordinary slot. Never retry a started command.
+      if (admission !== 'cleanup' || dispatched || !(error instanceof OperationExecutionError)
+          || !['capacity', 'deadline'].includes(error.code)) throw error;
+      return shell.exec(cmd, { executionLane: 'operation', timeout, beforeStart: () => { dispatched = true; } });
+    });
     if (result.exitCode !== 0) throw unknown();
     return result.stdout.trim();
   };
@@ -161,6 +205,9 @@ export async function runExampleTool(shell: IShellExecutor, p: Plan, db: Prepare
     await command(`docker network connect --alias preview-sql ${network} ${p.containerId}`, 10_000, current);
     connected = true;
     await armCleanup(shell, p, db, attempt, current);
+    // Nothing could have touched application rows or issued a login before this point.
+    current();
+    recordAttempt();
     issued = true;
     const created = await batch(shell, p.containerId, `USE [${p.database}];
 BEGIN TRANSACTION;
@@ -215,6 +262,8 @@ SELECT 'CDS_EXAMPLE_GRANTED';`, current, true);
     try { await command(`docker network rm ${network}`, 10_000, 'cleanup'); } catch { cleaned = false; }
     if (!cleaned) throw unknown();
   }
-  if (await rowTotal(shell, p, db, tool, current) - before !== tool.rows) throw unknown();
+  // The launch deadline must not discard a valid receipt after slow cleanup.
+  // The proof has its own bounded SQL timeout and still rechecks the binding.
+  if (await rowTotal(shell, p, db, tool, guard) - before !== tool.rows) throw unknown();
   return tool.rows;
 }

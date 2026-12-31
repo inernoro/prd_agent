@@ -1,5 +1,5 @@
 import { SqlServerWebReads } from '../../src/services/sqlserver-web-read.js';
-import { runExampleTool, prepareExampleTool } from '../../src/services/sqlserver-example-tool.js';
+import { runExampleTool, prepareExampleTool, retireExampleLogin } from '../../src/services/sqlserver-example-tool.js';
 import { inspectPreviewColumns, extendBusinessReads, verifyFailedUpgrade } from '../../src/services/sqlserver-maintenance-batch.js';
 import { spawnSync } from 'node:child_process';
 import { backupPreview, inspectPreviewSchema, pendingMigrations, rotateMigrationLogin, schemaProof } from '../../src/services/sqlserver-upgrade-batch.js';
@@ -239,7 +239,7 @@ ENTRYPOINT ["dotnet","Demo.PreviewData.dll"]
       for (const succeeds of [true, false]) {
         const attempt = randomBytes(16).toString('hex');
         const selected = succeeds ? task : { ...task, tables: ['dbo.Prize2'] };
-        const execution = runExampleTool(runner, p, db, probes, selected, attempt, guard);
+        const execution = runExampleTool(runner, p, db, probes, selected, attempt, guard, guard);
         if (succeeds) await expect(execution).resolves.toBe(1);
         else await expect(execution).rejects.toThrow();
         expect(cleanup.splice(0)).toEqual([...(succeeds ? [] : ['ps -aq']), 'network disconnect', 'network rm']);
@@ -248,6 +248,31 @@ ENTRYPOINT ["dotnet","Demo.PreviewData.dll"]
           THROW 51000, 'Cleanup', 1;`).exitCode).toBe(0);
       }
     } finally { docker(['image', 'rm', image]); }
+
+    // Simulate a disconnected controller leaving its own tool and a live
+    // uncommitted insert. Reclamation must roll back only that exact identity.
+    const abandoned = randomBytes(16).toString('hex'), toolPass = secret();
+    const toolUser = 'cds_example_' + abandoned;
+    expect(sql('sa', admin, p.database, `
+      CREATE LOGIN [${toolUser}] WITH PASSWORD=N'${toolPass}', SID=0x${abandoned}, CHECK_POLICY=ON;
+      CREATE USER [${toolUser}] FOR LOGIN [${toolUser}];
+      GRANT SELECT, INSERT ON dbo.Prize1 TO [${toolUser}];`).exitCode).toBe(0);
+    expect(docker(['exec', '-d', '-e', 'SQLCMDPASSWORD', id, '/opt/mssql-tools18/bin/sqlcmd',
+      '-S', 'tcp:127.0.0.1,1433', '-U', toolUser, '-d', p.database, '-b', '-C', '-Q',
+      "BEGIN TRANSACTION; INSERT dbo.Prize1(Col0) VALUES (817); WAITFOR DELAY '00:01:00'; ROLLBACK;"],
+    '', { SQLCMDPASSWORD: toolPass }).exitCode).toBe(0);
+    let holding = false;
+    for (let i = 0; i < 8 && !holding; i++) {
+      await pause(400);
+      holding = sql('sa', admin, p.database,
+        "IF NOT EXISTS (SELECT 1 FROM dbo.Prize1 WITH (READUNCOMMITTED) WHERE Col0=817) THROW 51000, 'Waiting', 1;").exitCode === 0;
+    }
+    expect(holding).toBe(true);
+    await retireExampleLogin(shell, p, db, abandoned, guard);
+    expect(sql('sa', admin, p.database, `IF SUSER_ID('${toolUser}') IS NOT NULL OR USER_ID('${toolUser}') IS NOT NULL
+      OR EXISTS (SELECT 1 FROM sys.dm_exec_sessions WHERE original_security_id=0x${abandoned})
+      OR (SELECT COUNT(*) FROM dbo.Prize1 WITH (READUNCOMMITTED))<>1 THROW 51000, 'Pending rollback', 1;`).exitCode).toBe(0);
+    expect(read('SELECT TOP (1) Col0 FROM dbo.Activity').exitCode).toBe(0);
 
     // Only in this disposable instance. Never restore over the migrated DB.
     expect(sql('sa', admin, 'master', `
