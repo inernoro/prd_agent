@@ -352,7 +352,7 @@ test('方案A前端闭环：三口袋组抽屉、扁平四策略模型池、调�
     await act(async () => saveBarkBtn.click());
     assert.equal(state.savedBark?.notifyOnCallerAnomaly, true);
 
-    // 5. 学习中心：包含三步操作指南且保留 10 个概念索引
+    // 5. 学习中心：展示四大用户故事入口卡片、展开版三步配好指南且保留 10 个概念索引
     await act(async () => {
       root.render(
         React.createElement(
@@ -362,6 +362,11 @@ test('方案A前端闭环：三口袋组抽屉、扁平四策略模型池、调�
         ),
       );
     });
+    assert.equal(document.querySelectorAll('[data-story-card]').length, 4);
+    assert.match(document.body.textContent, /第一次初始化/);
+    assert.match(document.body.textContent, /日常运营与换模型/);
+    assert.match(document.body.textContent, /异常应急排查/);
+    assert.match(document.body.textContent, /团队与正式上线/);
     assert.match(document.body.textContent, /三步配好不断流网关/);
     assert.equal(document.querySelectorAll('.lg-topic-grid > *').length, 10);
   } finally {

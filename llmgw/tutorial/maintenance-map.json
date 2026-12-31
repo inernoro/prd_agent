@@ -10,104 +10,63 @@
   "globalChangeSources": [
     {
       "glob": "llmgw/web/src/App.tsx",
-      "impact": [
-        "content",
-        "screenshot"
-      ],
+      "impact": ["content", "screenshot"],
       "reason": "路由或页面注册变化会影响教程入口与深链"
     },
     {
       "glob": "llmgw/web/src/components/ConsoleLayout.tsx",
-      "impact": [
-        "content",
-        "screenshot"
-      ],
+      "impact": ["content", "screenshot"],
       "reason": "全局导航变化会影响所有页面的进入路径"
     },
     {
       "glob": "llmgw/web/src/theme.css",
-      "impact": [
-        "screenshot"
-      ],
+      "impact": ["screenshot"],
       "reason": "全局视觉 token 变化会使教程图片失效"
     },
     {
       "glob": "llmgw/web/src/lib/access.ts",
-      "impact": [
-        "content"
-      ],
+      "impact": ["content"],
       "reason": "权限变化会影响教程角色说明与入口可见性"
     },
     {
       "glob": "llmgw/web/src/components/a3/MobileTabBar.tsx",
-      "impact": [
-        "content",
-        "screenshot"
-      ],
+      "impact": ["content", "screenshot"],
       "reason": "移动端五槽底栏和快捷菜单变化会影响窄屏路径"
     }
   ],
   "surfaces": [
     {
       "id": "map-sso",
-      "routes": [
-        "/auth/map"
-      ],
+      "routes": ["/auth/map"],
       "pagePath": "llmgw/web/src/pages/MapSsoPage.tsx",
-      "tutorialSourceIds": [
-        "chapter-02",
-        "chapter-30"
-      ],
+      "tutorialSourceIds": ["init-01-start-and-access", "incident-02-error-triage-and-mobile"],
       "anchors": [
-        {
-          "name": "安全登录过渡",
-          "product": "正在从 MAP 安全登录",
-          "tutorial": "正在从 MAP 安全登录"
-        },
-        {
-          "name": "过期后返回",
-          "product": "返回 MAP 重新打开",
-          "tutorial": "返回 MAP"
-        }
+        {"name": "安全登录过渡", "product": "正在从 MAP 安全登录", "tutorial": "正在从 MAP 安全登录"},
+        {"name": "过期后返回", "product": "返回 MAP 重新打开", "tutorial": "返回 MAP"}
       ]
     },
     {
       "id": "login",
-      "routes": [
-        "/login"
-      ],
+      "routes": ["/login"],
       "pagePath": "llmgw/web/src/pages/LoginPage.tsx",
-      "tutorialSourceIds": [
-        "chapter-02",
-        "chapter-30"
-      ]
+      "tutorialSourceIds": ["init-01-start-and-access", "incident-02-error-triage-and-mobile"]
     },
     {
       "id": "home",
-      "routes": [
-        "/"
-      ],
+      "routes": ["/"],
       "pagePath": "llmgw/web/src/pages/HomePage.tsx",
       "changeSources": [
         "llmgw/web/src/components/CalendarSpend.tsx",
         "llmgw/web/src/components/OnboardingChecklist.tsx"
       ],
-      "tutorialSourceIds": [
-        "chapter-03"
-      ],
+      "tutorialSourceIds": ["init-01-start-and-access", "incident-03-proactive-governance"],
       "anchors": [
-        {
-          "name": "异常横幅2小时静默",
-          "product": "2 小时不再提醒",
-          "tutorial": "2 小时不再提醒"
-        }
+        {"name": "异常横幅2小时静默", "product": "2 小时不再提醒", "tutorial": "2 小时不再提醒"}
       ]
     },
     {
       "id": "logs",
-      "routes": [
-        "/logs"
-      ],
+      "routes": ["/logs"],
       "pagePath": "llmgw/web/src/pages/LogsPage.tsx",
       "changeSources": [
         "llmgw/web/src/components/LogsView.tsx",
@@ -119,22 +78,16 @@
         "llmgw/web/src/lib/logsHelpers.ts"
       ],
       "tutorialSourceIds": [
-        "chapter-13",
-        "chapter-21",
-        "chapter-30",
-        "practical-image-03",
-        "practical-image-04"
+        "init-04-first-key-bark-and-verify",
+        "daily-03-logs-tasks-and-speech",
+        "incident-02-error-triage-and-mobile",
+        "ref-01-visual-gen-end-to-end"
       ],
       "tutorialLinks": [
         {
-          "sourceId": "chapter-21",
-          "stepIds": [
-            "logs-observability-table"
-          ],
-          "impact": [
-            "content",
-            "screenshot"
-          ],
+          "sourceId": "daily-03-logs-tasks-and-speech",
+          "stepIds": ["logs-observability-table"],
+          "impact": ["content", "screenshot"],
           "evidenceIds": [
             "109-logs-table-settings",
             "110-logs-app-hover",
@@ -146,125 +99,86 @@
     },
     {
       "id": "log-trace",
-      "routes": [
-        "/logs/trace"
-      ],
+      "routes": ["/logs/trace"],
       "pagePath": "llmgw/web/src/pages/LogTracePage.tsx",
       "changeSources": [
         "llmgw/web/src/pages/LogTracePage.css",
         "llmgw/console-api/Logs/*.cs"
       ],
-      "tutorialSourceIds": [
-        "chapter-21"
-      ],
+      "tutorialSourceIds": ["daily-03-logs-tasks-and-speech"],
       "tutorialLinks": [
         {
-          "sourceId": "chapter-21",
-          "stepIds": [
-            "operation-call-trace"
-          ],
-          "impact": [
-            "content",
-            "screenshot"
-          ],
-          "evidenceIds": [
-            "117-operation-trace"
-          ]
+          "sourceId": "daily-03-logs-tasks-and-speech",
+          "stepIds": ["operation-call-trace"],
+          "impact": ["content", "screenshot"],
+          "evidenceIds": ["117-operation-trace"]
         }
       ]
     },
     {
       "id": "change-password",
-      "routes": [
-        "/change-password"
-      ],
+      "routes": ["/change-password"],
       "pagePath": "llmgw/web/src/pages/ChangePasswordPage.tsx",
       "tutorialSourceIds": [
-        "chapter-02",
-        "chapter-05",
-        "chapter-26"
+        "init-01-start-and-access",
+        "team-01-tenants-roles-and-audit",
+        "team-02-env-keys-and-rotation"
       ]
     },
     {
       "id": "account-security",
-      "routes": [
-        "/account"
-      ],
+      "routes": ["/account"],
       "pagePath": "llmgw/web/src/pages/AccountSecurityPage.tsx",
       "tutorialSourceIds": [
-        "chapter-02",
-        "chapter-30"
+        "init-01-start-and-access",
+        "incident-02-error-triage-and-mobile"
       ]
     },
     {
       "id": "log-detail",
-      "routes": [
-        "/logs/:id"
-      ],
+      "routes": ["/logs/:id"],
       "pagePath": "llmgw/web/src/pages/LogDetailPage.tsx",
-      "changeSources": [
-        "llmgw/web/src/components/GenerationDetailsDrawer.tsx"
-      ],
+      "changeSources": ["llmgw/web/src/components/GenerationDetailsDrawer.tsx"],
       "tutorialSourceIds": [
-        "chapter-13",
-        "chapter-21"
+        "init-04-first-key-bark-and-verify",
+        "daily-03-logs-tasks-and-speech",
+        "incident-02-error-triage-and-mobile"
       ]
     },
     {
       "id": "log-entity-details",
-      "routes": [
-        "/models/view",
-        "/platforms/view",
-        "/app-callers/view"
-      ],
+      "routes": ["/models/view", "/platforms/view", "/app-callers/view"],
       "pagePath": "llmgw/web/src/pages/EntityDetailsPages.tsx",
       "changeSources": [
         "llmgw/web/src/components/EntityPreviewDrawer.tsx",
         "llmgw/web/src/components/AppCallerDetailsDrawer.tsx"
       ],
       "tutorialSourceIds": [
-        "chapter-06",
-        "chapter-07",
-        "chapter-09",
-        "chapter-13",
-        "chapter-14",
-        "chapter-18",
-        "chapter-21",
-        "practical-image-01",
-        "practical-image-02",
-        "practical-image-03",
-        "practical-image-04"
+        "init-02-provider-pockets",
+        "init-03-public-models-and-callers",
+        "daily-03-logs-tasks-and-speech",
+        "ref-01-visual-gen-end-to-end"
       ]
     },
     {
       "id": "app-callers",
-      "routes": [
-        "/app-callers"
-      ],
+      "routes": ["/app-callers"],
       "pagePath": "llmgw/web/src/pages/AppCallersPage.tsx",
       "tutorialSourceIds": [
-        "chapter-09",
-        "chapter-14",
-        "practical-image-02"
+        "init-03-public-models-and-callers",
+        "daily-01-batch-upgrade-and-contracts",
+        "ref-01-visual-gen-end-to-end"
       ]
     },
     {
       "id": "prompt-policy",
-      "routes": [
-        "/app-callers/:id/prompt-policy"
-      ],
+      "routes": ["/app-callers/:id/prompt-policy"],
       "pagePath": "llmgw/web/src/pages/PromptPolicyPage.tsx",
-      "tutorialSourceIds": [
-        "chapter-20",
-        "chapter-24"
-      ]
+      "tutorialSourceIds": ["daily-02-routing-and-protocols"]
     },
     {
       "id": "logical-models",
-      "routes": [
-        "/logical-models",
-        "/pools"
-      ],
+      "routes": ["/logical-models", "/pools"],
       "pagePath": "llmgw/web/src/pages/LogicalModelsPage.tsx",
       "changeSources": [
         "llmgw/web/src/components/a3/FlatPoolWorkbench.tsx",
@@ -274,43 +188,22 @@
         "llmgw/web/src/components/ModelUpgradePanel.tsx"
       ],
       "tutorialSourceIds": [
-        "chapter-08",
-        "chapter-17",
-        "chapter-18",
-        "practical-image-01",
-        "practical-image-02",
-        "practical-image-03",
-        "practical-image-04"
+        "init-03-public-models-and-callers",
+        "daily-01-batch-upgrade-and-contracts",
+        "daily-02-routing-and-protocols",
+        "ref-01-visual-gen-end-to-end",
+        "ref-02-glossary-and-migration"
       ],
       "anchors": [
-        {
-          "name": "内置标准服务分层",
-          "product": "系统内置标准服务",
-          "tutorial": "系统内置标准服务"
-        },
-        {
-          "name": "对外原始型号分层",
-          "product": "对外原始型号",
-          "tutorial": "对外原始型号"
-        },
-        {
-          "name": "一键替换入口",
-          "product": "一键替换",
-          "tutorial": "一键替换"
-        },
-        {
-          "name": "调用契约页签",
-          "product": "调用契约",
-          "tutorial": "调用契约"
-        }
+        {"name": "内置标准服务分层", "product": "系统内置标准服务", "tutorial": "系统内置标准服务"},
+        {"name": "对外原始型号分层", "product": "对外原始型号", "tutorial": "对外原始型号"},
+        {"name": "一键替换入口", "product": "一键替换", "tutorial": "一键替换"},
+        {"name": "调用契约页签", "product": "调用契约", "tutorial": "调用契约"}
       ]
     },
     {
       "id": "upstreams",
-      "routes": [
-        "/platforms",
-        "/exchanges"
-      ],
+      "routes": ["/platforms", "/exchanges"],
       "pagePath": "llmgw/web/src/pages/UpstreamsPage.tsx",
       "changeSources": [
         "llmgw/web/src/components/a3/PocketGroupDrawer.tsx",
@@ -321,55 +214,36 @@
         "llmgw/web/src/components/ImageGenContractsSection.tsx"
       ],
       "tutorialSourceIds": [
-        "chapter-06",
-        "chapter-07",
-        "chapter-18",
-        "chapter-19",
-        "chapter-30",
-        "practical-image-01"
+        "init-02-provider-pockets",
+        "daily-02-routing-and-protocols",
+        "incident-01-pocket-exhausted-and-bark",
+        "ref-01-visual-gen-end-to-end",
+        "ref-02-glossary-and-migration"
       ],
       "anchors": [
-        {
-          "name": "上游供应方页签",
-          "product": "供应方",
-          "tutorial": "供应方"
-        },
-        {
-          "name": "转接上游页签",
-          "product": "转接上游",
-          "tutorial": "转接上游"
-        },
-        {
-          "name": "模型名录页签",
-          "product": "模型名录",
-          "tutorial": "模型名录"
-        },
-        {
-          "name": "生图契约页签",
-          "product": "生图契约",
-          "tutorial": "生图契约"
-        }
+        {"name": "上游供应方页签", "product": "供应方", "tutorial": "供应方"},
+        {"name": "转接上游页签", "product": "转接上游", "tutorial": "转接上游"},
+        {"name": "模型名录页签", "product": "模型名录", "tutorial": "模型名录"},
+        {"name": "生图契约页签", "product": "生图契约", "tutorial": "生图契约"}
       ]
     },
     {
       "id": "providers",
       "pagePath": "llmgw/web/src/pages/PlatformsPage.tsx",
       "tutorialSourceIds": [
-        "chapter-06",
-        "practical-image-01"
+        "init-02-provider-pockets",
+        "incident-01-pocket-exhausted-and-bark"
       ],
       "embeddedIn": "upstreams"
     },
     {
       "id": "models",
-      "routes": [
-        "/models"
-      ],
+      "routes": ["/models"],
       "pagePath": "llmgw/web/src/pages/ModelsPage.tsx",
       "tutorialSourceIds": [
-        "chapter-07",
-        "practical-image-01",
-        "practical-image-02"
+        "init-02-provider-pockets",
+        "daily-02-routing-and-protocols",
+        "ref-01-visual-gen-end-to-end"
       ]
     },
     {
@@ -383,20 +257,12 @@
         "llmgw/serving/GatewayServingReadinessProbe.cs",
         "prd-api/src/**/*Exchange*.cs"
       ],
-      "tutorialSourceIds": [
-        "chapter-19",
-        "chapter-30"
-      ],
+      "tutorialSourceIds": ["daily-02-routing-and-protocols"],
       "tutorialLinks": [
         {
-          "sourceId": "chapter-19",
-          "stepIds": [
-            "exchange-create-and-wss"
-          ],
-          "impact": [
-            "content",
-            "screenshot"
-          ],
+          "sourceId": "daily-02-routing-and-protocols",
+          "stepIds": ["exchange-create-and-wss"],
+          "impact": ["content", "screenshot"],
           "evidenceIds": [
             "089-nav-Exchange",
             "093-exchange-form",
@@ -406,52 +272,34 @@
         }
       ],
       "anchors": [
-        {
-          "name": "创建入口",
-          "product": "新建 Exchange",
-          "tutorial": "新建 Exchange"
-        },
-        {
-          "name": "WSS 安全边界",
-          "product": "只有豆包流式语音识别可使用公网 WSS",
-          "tutorial": "只有豆包流式 ASR 使用 WSS"
-        },
-        {
-          "name": "运行时固定公网地址",
-          "product": "运行时会固定已验证公网 IP",
-          "tutorial": "运行时会重新解析并固定公网 IP"
-        }
+        {"name": "创建入口", "product": "新建 Exchange", "tutorial": "新建 Exchange"},
+        {"name": "WSS 安全边界", "product": "只有豆包流式语音识别可使用公网 WSS", "tutorial": "只有豆包流式 ASR 使用 WSS"},
+        {"name": "运行时固定公网地址", "product": "运行时会固定已验证公网 IP", "tutorial": "运行时会重新解析并固定公网 IP"}
       ],
       "embeddedIn": "upstreams"
     },
     {
       "id": "audits",
-      "routes": [
-        "/audits"
-      ],
+      "routes": ["/audits"],
       "pagePath": "llmgw/web/src/pages/AuditsPage.tsx",
       "tutorialSourceIds": [
-        "chapter-24"
+        "team-01-tenants-roles-and-audit",
+        "team-02-env-keys-and-rotation",
+        "team-03-rollout-verification-and-rollback"
       ]
     },
     {
       "id": "service-keys",
-      "routes": [
-        "/service-keys"
-      ],
+      "routes": ["/service-keys"],
       "pagePath": "llmgw/web/src/pages/ServiceKeysPage.tsx",
       "tutorialSourceIds": [
-        "chapter-10",
-        "chapter-15",
-        "chapter-16",
-        "chapter-26"
+        "init-04-first-key-bark-and-verify",
+        "team-02-env-keys-and-rotation"
       ]
     },
     {
       "id": "quickstart",
-      "routes": [
-        "/quickstart"
-      ],
+      "routes": ["/quickstart"],
       "pagePath": "llmgw/web/src/pages/QuickstartPage.tsx",
       "changeSources": [
         "scripts/gw-smoke.py",
@@ -459,22 +307,14 @@
         "llmgw/serving/GatewayHttpEndpoints.cs"
       ],
       "tutorialSourceIds": [
-        "chapter-10",
-        "chapter-11",
-        "chapter-12",
-        "chapter-27",
-        "practical-quickstart-05"
+        "init-04-first-key-bark-and-verify",
+        "team-03-rollout-verification-and-rollback"
       ],
       "tutorialLinks": [
         {
-          "sourceId": "practical-quickstart-05",
-          "stepIds": [
-            "quickstart-three-minute"
-          ],
-          "impact": [
-            "content",
-            "screenshot"
-          ],
+          "sourceId": "init-04-first-key-bark-and-verify",
+          "stepIds": ["quickstart-three-minute"],
+          "impact": ["content", "screenshot"],
           "evidenceIds": [
             "060-nav-Quickstart",
             "064-quickstart-generate",
@@ -486,42 +326,30 @@
     },
     {
       "id": "learning-center",
-      "routes": [
-        "/learn"
-      ],
+      "routes": ["/learn"],
       "pagePath": "llmgw/web/src/pages/LearningCenterPage.tsx",
       "tutorialSourceIds": [
-        "chapter-00",
-        "chapter-01",
-        "chapter-32"
+        "init-01-start-and-access",
+        "ref-02-glossary-and-migration"
       ]
     },
     {
       "id": "organization",
-      "routes": [
-        "/organization"
-      ],
+      "routes": ["/organization"],
       "pagePath": "llmgw/web/src/pages/OrganizationPage.tsx",
       "changeSources": [
         "llmgw/console-api/**/*Provision*.cs",
         "llmgw/console-api/**/*Membership*.cs"
       ],
       "tutorialSourceIds": [
-        "chapter-04",
-        "chapter-05",
-        "chapter-25",
-        "chapter-26"
+        "team-01-tenants-roles-and-audit",
+        "team-02-env-keys-and-rotation"
       ],
       "tutorialLinks": [
         {
-          "sourceId": "chapter-05",
-          "stepIds": [
-            "organization-teams-members"
-          ],
-          "impact": [
-            "content",
-            "screenshot"
-          ],
+          "sourceId": "team-01-tenants-roles-and-audit",
+          "stepIds": ["organization-teams-members"],
+          "impact": ["content", "screenshot"],
           "evidenceIds": [
             "016-organization-roles",
             "018-organization-teams",
@@ -533,9 +361,7 @@
     },
     {
       "id": "governance",
-      "routes": [
-        "/governance"
-      ],
+      "routes": ["/governance"],
       "pagePath": "llmgw/web/src/pages/OverviewPage.tsx",
       "changeSources": [
         "llmgw/web/src/components/a3/FailoverReadinessPanel.tsx",
@@ -544,20 +370,15 @@
         "prd-api/src/PrdAgent.Core/LlmGateway/GatewayGovernanceRecords.cs"
       ],
       "tutorialSourceIds": [
-        "chapter-22",
-        "chapter-29",
-        "chapter-31"
+        "daily-04-budget-pricing-and-billing",
+        "incident-03-proactive-governance",
+        "team-03-rollout-verification-and-rollback"
       ],
       "tutorialLinks": [
         {
-          "sourceId": "chapter-22",
-          "stepIds": [
-            "governance-budget-usage"
-          ],
-          "impact": [
-            "content",
-            "screenshot"
-          ],
+          "sourceId": "daily-04-budget-pricing-and-billing",
+          "stepIds": ["governance-budget-usage"],
+          "impact": ["content", "screenshot"],
           "evidenceIds": [
             "013-organization-appcaller-limit",
             "044-appcaller-budget",
@@ -568,71 +389,46 @@
         }
       ],
       "anchors": [
-        {
-          "name": "防中断检查入口",
-          "product": "防中断检查",
-          "tutorial": "防中断检查"
-        }
+        {"name": "防中断检查入口", "product": "防中断检查", "tutorial": "防中断检查"}
       ]
     },
     {
       "id": "settings",
-      "routes": [
-        "/settings"
-      ],
+      "routes": ["/settings"],
       "pagePath": "llmgw/web/src/pages/SettingsPage.tsx",
       "changeSources": [
         "llmgw/web/src/components/a3/BarkAlertCenterCard.tsx",
         "llmgw/web/src/components/a3/QuickPricingFillPanel.tsx"
       ],
       "tutorialSourceIds": [
-        "chapter-02",
-        "chapter-29",
-        "chapter-32"
+        "init-04-first-key-bark-and-verify",
+        "daily-04-budget-pricing-and-billing",
+        "incident-01-pocket-exhausted-and-bark",
+        "incident-03-proactive-governance",
+        "ref-02-glossary-and-migration"
       ],
       "anchors": [
-        {
-          "name": "Bark 提醒页签",
-          "product": "手机提醒（Bark）",
-          "tutorial": "手机提醒（Bark）"
-        },
-        {
-          "name": "补齐模型单价页签",
-          "product": "补齐模型单价",
-          "tutorial": "补齐模型单价"
-        }
+        {"name": "Bark 提醒页签", "product": "手机提醒（Bark）", "tutorial": "手机提醒（Bark）"},
+        {"name": "补齐模型单价页签", "product": "补齐模型单价", "tutorial": "补齐模型单价"}
       ]
     },
     {
       "id": "gateway-settings",
-      "routes": [
-        "/gateway-settings"
-      ],
+      "routes": ["/gateway-settings"],
       "pagePath": "llmgw/web/src/pages/GatewaySettingsPage.tsx",
-      "changeSources": [
-        "llmgw/console-api/Program.cs"
-      ],
+      "changeSources": ["llmgw/console-api/Program.cs"],
       "tutorialSourceIds": [
-        "chapter-30"
+        "init-01-start-and-access",
+        "incident-02-error-triage-and-mobile"
       ],
       "anchors": [
-        {
-          "name": "服务网关设置入口",
-          "product": "服务网关设置",
-          "tutorial": "服务网关设置"
-        },
-        {
-          "name": "测试模型调用",
-          "product": "测试模型调用",
-          "tutorial": "测试模型调用"
-        }
+        {"name": "服务网关设置入口", "product": "服务网关设置", "tutorial": "服务网关设置"},
+        {"name": "测试模型调用", "product": "测试模型调用", "tutorial": "测试模型调用"}
       ]
     },
     {
       "id": "usage",
-      "routes": [
-        "/usage"
-      ],
+      "routes": ["/usage"],
       "pagePath": "llmgw/web/src/pages/UsagePage.tsx",
       "changeSources": [
         "llmgw/console-api/Models/Dtos.cs",
@@ -641,9 +437,8 @@
         "prd-api/src/**/*Usage*.cs"
       ],
       "tutorialSourceIds": [
-        "chapter-22",
-        "chapter-23",
-        "chapter-28"
+        "daily-04-budget-pricing-and-billing",
+        "team-03-rollout-verification-and-rollback"
       ]
     }
   ]

@@ -186,22 +186,38 @@ class TutorialPublisherTests(unittest.TestCase):
     def setUpClass(cls):
         cls.source = publisher.load_and_validate(Path(__file__).with_name("manifest.json"))
 
-    def test_manifest_has_exactly_thirty_three_continuous_chapters(self):
-        chapter_ids = [node.source_id for node in self.source.nodes if node.source_id.startswith("chapter-")]
-        self.assertEqual([f"chapter-{number:02d}" for number in range(33)], chapter_ids)
+    def test_manifest_has_five_story_folders_and_sixteen_ordered_stories(self):
+        folders = tuple(node.source_id for node in self.source.nodes if node.kind == "folder")
+        self.assertEqual(publisher.EXPECTED_STORY_FOLDERS, folders)
+        stories = [
+            node for node in self.source.nodes
+            if node.kind == "document" and node.source_id != self.source.primary_source_id
+        ]
+        self.assertEqual(16, len(stories))
+        self.assertFalse(any(node.source_id.startswith(publisher.LEGACY_SOURCE_PREFIXES) for node in self.source.nodes))
 
-    def test_practical_tutorials_live_in_a_dedicated_folder(self):
-        folder = next(node for node in self.source.nodes if node.source_id == "part-practical")
-        self.assertEqual("folder", folder.kind)
-        practical = [node for node in self.source.nodes if node.source_id.startswith("practical-image-")]
-        self.assertEqual(4, len(practical))
-        self.assertTrue(all(node.parent_source_id == folder.source_id for node in practical))
-        self.assertEqual([400, 401, 402, 403], [node.sort_order for node in practical])
+    def test_story_folders_match_expected_counts_and_strict_sort_order(self):
+        expected_counts = {
+            "story-init": 4,
+            "story-daily": 4,
+            "story-incident": 3,
+            "story-team-prod": 3,
+            "story-reference": 2,
+        }
+        for folder_id, expected_count in expected_counts.items():
+            children = [node for node in self.source.nodes if node.parent_source_id == folder_id]
+            self.assertEqual(expected_count, len(children), folder_id)
+            orders = [node.sort_order for node in children]
+            self.assertEqual(sorted(orders), orders, folder_id)
+            self.assertEqual(len(set(orders)), len(orders), folder_id)
 
-    def test_visual_density_has_no_zero_image_chapter(self):
-        chapters = [node for node in self.source.nodes if node.source_id.startswith("chapter-")]
-        counts = [len(publisher.MARKDOWN_IMAGE_RE.findall(node.content)) for node in chapters]
-        urls = [url for node in chapters for url in publisher.MARKDOWN_IMAGE_RE.findall(node.content)]
+    def test_visual_density_has_no_zero_image_story(self):
+        stories = [
+            node for node in self.source.nodes
+            if node.kind == "document" and node.source_id != self.source.primary_source_id
+        ]
+        counts = [len(publisher.MARKDOWN_IMAGE_RE.findall(node.content)) for node in stories]
+        urls = [url for node in stories for url in publisher.MARKDOWN_IMAGE_RE.findall(node.content)]
         self.assertTrue(all(count >= publisher.MIN_IMAGES_PER_CHAPTER for count in counts))
         self.assertGreaterEqual(len(set(urls)), publisher.MIN_UNIQUE_IMAGES)
         self.assertGreaterEqual(len(urls), publisher.MIN_EVIDENCE_REFERENCES)
@@ -214,16 +230,19 @@ class TutorialPublisherTests(unittest.TestCase):
         self.assertEqual(evidence["minimumEvidenceReferences"], publisher.MIN_EVIDENCE_REFERENCES)
 
     def test_every_numbered_step_has_an_inline_image(self):
-        chapters = [node for node in self.source.nodes if node.source_id.startswith("chapter-")]
-        for chapter in chapters:
-            doing = chapter.content.split("## 跟我做\n", 1)[1].split("## 看到什么算成功\n", 1)[0]
+        stories = [
+            node for node in self.source.nodes
+            if node.kind == "document" and node.source_id != self.source.primary_source_id
+        ]
+        for story in stories:
+            doing = story.content.split("## 跟我一步步做\n", 1)[1].split("## 怎么证明做好了\n", 1)[0]
             steps = list(publisher.NUMBERED_STEP_RE.finditer(doing))
-            self.assertTrue(steps, chapter.source_path)
+            self.assertTrue(steps, story.source_path)
             for index, step in enumerate(steps):
                 end = steps[index + 1].start() if index + 1 < len(steps) else len(doing)
                 self.assertIsNotNone(
                     publisher.MARKDOWN_IMAGE_RE.search(doing[step.end():end]),
-                    f"{chapter.source_path}: {step.group(0)}",
+                    f"{story.source_path}: {step.group(0)}",
                 )
 
     def test_first_apply_second_apply_noop_and_manual_drift_conflict(self):
@@ -248,12 +267,12 @@ class TutorialPublisherTests(unittest.TestCase):
         self.assertEqual("noop", second["linkGraph"]["action"])
         self.assertEqual(1, len(gateway.link_graph["history"]))
 
-        drifted = gateway.nodes["chapter-11"]
+        drifted = gateway.nodes["daily-02-routing-and-protocols"]
         drifted["content"] += "\n人工修改"
         drifted["contentSha256"] = publisher.sha256_text(drifted["content"])
         drifted["updatedAt"] = gateway.store_updated_at + 1
         conflict_plan = publisher.build_plan(self.source, gateway.snapshot("store-a", self.source.publisher))
-        conflict = next(item for item in conflict_plan if item.node.source_id == "chapter-11")
+        conflict = next(item for item in conflict_plan if item.node.source_id == "daily-02-routing-and-protocols")
         self.assertEqual("conflict", conflict.action)
         before_apply = copy.deepcopy(gateway.nodes)
         with self.assertRaises(publisher.ApiConflict):
@@ -467,33 +486,26 @@ class TutorialPublisherTests(unittest.TestCase):
         with self.assertRaises(publisher.ApiConflict):
             publisher.build_plan(self.source, gateway.snapshot("store-a", self.source.publisher))
 
-    def test_placeholder_and_self_reported_tenant_are_rejected(self):
-        chapter = next(node for node in self.source.nodes if node.source_id == "chapter-00")
-        for bad in ("\n{{IMG:missing}}", '\n{"tenantId":"other"}'):
-            changed = publisher.dataclasses.replace(chapter, content=chapter.content + bad)
+    def test_placeholder_secret_and_self_reported_tenant_are_rejected(self):
+        known_titles = {node.title for node in self.source.nodes if node.kind == "document"}
+        story = next(node for node in self.source.nodes if node.source_id == "init-01-start-and-access")
+        next_story = next(node for node in self.source.nodes if node.source_id == "init-02-provider-pockets")
+        for bad in ("\n{{IMG:missing}}", '\n{"tenantId":"other"}', "\n请看第 99 章", "\n[[不存在的目标标题]]"):
+            changed = publisher.dataclasses.replace(story, content=story.content + bad)
             with self.assertRaises(publisher.TutorialError):
-                publisher._validate_chapter(changed, 0, "什么是模型网关")
+                publisher._validate_story(changed, next_story.title, known_titles)
 
-    def test_cross_chapter_references_are_clickable_and_protected_regions_are_unchanged(self):
-        titles = {
-            int(node.source_id.removeprefix("chapter-")): node.title
-            for node in self.source.nodes
-            if node.source_id.startswith("chapter-")
-        }
-        for number, node in titles.items():
-            chapter = next(item for item in self.source.nodes if item.source_id == f"chapter-{number:02d}")
-            self.assertEqual(
-                chapter.content,
-                publisher.link_chapter_references(chapter.content, number, titles),
-                chapter.source_path,
-            )
+    def test_all_wikilinks_resolve_and_no_legacy_chapter_refs_exist(self):
+        known_titles = {node.title for node in self.source.nodes if node.kind == "document"}
+        for node in self.source.nodes:
+            if node.kind != "document":
+                continue
+            self.assertEqual([], publisher.find_unresolved_wikilinks(node.content, known_titles), node.source_path)
+            self.assertEqual([], publisher.find_legacy_chapter_references(node.content), node.source_path)
 
-        sample = "第 20 章；`第 21 章`；[[第 22 章：看懂用量、预算和费用]]\n```text\n第 23 章\n```"
-        linked = publisher.link_chapter_references(sample, 19, titles)
-        self.assertIn("[[第 20 章：配置 PromptPolicy|第 20 章]]", linked)
-        self.assertIn("`第 21 章`", linked)
-        self.assertIn("[[第 22 章：看懂用量、预算和费用]]", linked)
-        self.assertIn("```text\n第 23 章\n```", linked)
+        sample = "[[不存在的故事]]；`[[代码里的忽略]]`\n```text\n第 23 章\n```\n真正遗留的第 20 章"
+        self.assertEqual(["不存在的故事"], publisher.find_unresolved_wikilinks(sample, known_titles))
+        self.assertEqual(["第 20 章"], publisher.find_legacy_chapter_references(sample))
 
 
 if __name__ == "__main__":
