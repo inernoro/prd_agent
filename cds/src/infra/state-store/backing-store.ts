@@ -59,6 +59,9 @@ export interface StateSaveHint {
   id?: string;
   /** 仅限已存项目的单个 Agent Key 只改最近使用时间。续期或其他变更必须保存项目。 */
   projectKeyUsed?: string;
+  /** 仅限 global。runtime 承诺未修改验收报告、代码评审或配置快照。
+   * accessTimes 进一步限定为凭据使用、续期和主体最近访问时间。缺省检查所有全局字段。 */
+  globalChange?: 'runtime' | 'accessTimes';
 }
 
 export interface StateBackingStore {
