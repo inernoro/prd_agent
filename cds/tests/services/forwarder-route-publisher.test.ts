@@ -311,6 +311,22 @@ describe('ForwarderRoutePublisher', () => {
     expect(mainDefault.upstreamPort).toBe(41400);
   });
 
+  it('另一个网站的独立域名带上网站标记，主站和没声明入口的服务不带', () => {
+    ensureProject('demo', 'demo');
+    addMultiProfileBranch({ projectId: 'demo', branch: 'main', services: { web: 41400, llmgw: 41401, api: 41402 } });
+    const add = (p: object) => state.addBuildProfile({ projectId: 'demo', ...p } as Parameters<typeof state.addBuildProfile>[0]);
+    add({ id: 'web', name: 'web', pathPrefixes: ['/'], webEntry: { name: '主站', path: '/' } });
+    add({ id: 'llmgw', name: 'llmgw', subdomain: 'llmgw', webEntry: { name: '网关', path: '/' } });
+    add({ id: 'api', name: 'api', subdomain: 'api' });
+    publisher = new ForwarderRoutePublisher({ state, outputPath: outFile, rootDomains: ['miduo.org'] });
+    publisher.publishNow();
+    const slug = computePreviewSlug('main', 'demo');
+    const site = Object.fromEntries(JSON.parse(fs.readFileSync(outFile, 'utf8')).map((r: { host: string; site?: string }) => [r.host, r.site]));
+    expect(site[`${slug}-llmgw.miduo.org`]).toBe('llmgw');
+    expect(site[`${slug}-api.miduo.org`]).toBeUndefined();
+    expect(site[`${slug}.miduo.org`]).toBeUndefined();
+  });
+
   it('历史别名可用时静默发布，被另一个 profile 占走时才告警且只告警一次（Codex P2）', () => {
     ensureProject('demo', 'demo');
     addMultiProfileBranch({

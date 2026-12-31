@@ -1,3 +1,4 @@
+import { separateSites } from './web-entry.js';
 import { previewBackdrop } from './preview-backdrop.js';
 import { PreviewLabelCache, projectBranchPreviewSlugs } from './preview-entrypoints.js';
 import { widgetReadKind } from './widget-read-scope.js';
@@ -483,8 +484,9 @@ export class ProxyService {
       const previewSlug = this.extractPreviewBranch(host);
       let sourceEntry = previewSlug ? this.resolveBranchEntry(previewSlug) : undefined;
       if (servePageSpeed(req, res, raw => {
-        const entry = sourceEntry ?? (previewSlug ? this.resolvePreviewServiceSubdomain(previewSlug)?.entry : undefined);
-        if (entry) this.httpLogStore?.speed?.page(entry.id, raw);
+        const named = sourceEntry || !previewSlug ? undefined : this.resolvePreviewServiceSubdomain(previewSlug);
+        const entry = sourceEntry ?? named?.entry;
+        if (entry) this.httpLogStore?.speed?.page(entry.id, raw, named?.site);
       })) return;
       // Rewrite path: /_cds/api/branches → /api/branches
       req.url = url.slice(5); // strip "/_cds" prefix
@@ -531,7 +533,7 @@ export class ProxyService {
       const svcTarget = primary ? undefined : this.findNamedService(previewSlug);
       if (svcTarget) {
         // 命名服务沿用按最长前缀选出的同一分支，避免重选同名分支。
-        this.routeToBranch(svcTarget.previewSlug, svcTarget.entry.branch, req, res, svcTarget.entry, svcTarget.profileId);
+        this.routeToBranch(svcTarget.previewSlug, svcTarget.entry.branch, req, res, svcTarget.entry, svcTarget.profileId, svcTarget.site);
         return;
       }
       this.routeToBranch(previewSlug, previewSlug, req, res, primary);
@@ -607,13 +609,13 @@ export class ProxyService {
    */
   private resolvePreviewServiceSubdomain(
     slug: string,
-  ): { entry: BranchEntry; profileId: string; previewSlug: string } | undefined {
+  ): { entry: BranchEntry; profileId: string; previewSlug: string; site?: string } | undefined {
     // slug 本身就能解析到分支 → 不是命名子域,交回常规路径。
     if (this.resolveBranchEntry(slug)) return undefined;
     return this.findNamedService(slug);
   }
 
-  private findNamedService(slug: string): { entry: BranchEntry; profileId: string; previewSlug: string } | undefined {
+  private findNamedService(slug: string): { entry: BranchEntry; profileId: string; previewSlug: string; site?: string } | undefined {
     const state = this.stateService.getState();
     const projects = this.stateService.getProjects?.() ?? [];
     const projectById = new Map(projects.map((p) => [p.id, p]));
@@ -622,7 +624,7 @@ export class ProxyService {
     // (previewSlug=`abc`, subdomain=`demo-llmgw`) 和 (previewSlug=`abc-demo`, subdomain=`llmgw`) 命中,
     // 必须按最长 previewSlug 消歧,否则 Object.values 迭代顺序决定胜者→同一 URL 路由不确定(Cursor Bugbot)。
     // 等长再按 entry.id 字典序稳定 tie-break。
-    let best: { entry: BranchEntry; profileId: string; previewSlug: string } | undefined;
+    let best: { entry: BranchEntry; profileId: string; previewSlug: string; profiles: BuildProfile[] } | undefined;
     for (const entry of Object.values(state.branches)) {
       if (!entry.branch) continue;
       const project = entry.projectId ? projectById.get(entry.projectId) : undefined;
@@ -649,13 +651,15 @@ export class ProxyService {
           !best ||
           ps.length > best.previewSlug.length ||
           (ps.length === best.previewSlug.length && String(entry.id) < String(best.entry.id));
-        if (better) best = { entry, profileId: match.id, previewSlug: ps };
+        if (better) best = { entry, profileId: match.id, previewSlug: ps, profiles };
       }
     }
-    return best;
+    if (!best) return undefined;
+    const { profiles, ...target } = best;
+    return { ...target, site: separateSites(profiles).get(target.profileId)?.id };
   }
 
-  private routeToBranch(branchSlug: string, branchRef: string, req: http.IncomingMessage, res: http.ServerResponse, branch: BranchEntry | undefined, forcedProfileId?: string): void {
+  private routeToBranch(branchSlug: string, branchRef: string, req: http.IncomingMessage, res: http.ServerResponse, branch: BranchEntry | undefined, forcedProfileId?: string, site?: string): void {
     // Routing resolved the primary or named service synchronously. Reuse even
     // a miss; the auto-build and tombstone decisions below remain authoritative.
     // Loading states — serve friendly waiting page instead of 502/503 so
@@ -861,7 +865,7 @@ export class ProxyService {
     if (this.scheduler && !isProbeRequest) {
       try { this.scheduler.touch(branch.id); } catch { /* ignore */ }
     }
-    this.proxyRequest(req, res, upstream, { branchId: branch.id, branchName: branchRef, trackAccess: !isProbeRequest, profileId });
+    this.proxyRequest(req, res, upstream, { branchId: branch.id, branchName: branchRef, trackAccess: !isProbeRequest, profileId, site });
   }
 
   private serveBranchStatusResponse(
@@ -2308,7 +2312,7 @@ ${shouldAutoRefresh ? `;(function(){
     clientReq: http.IncomingMessage,
     clientRes: http.ServerResponse,
     upstream: string,
-    branchCtx?: { branchId: string; branchName: string; trackAccess?: boolean; profileId?: string },
+    branchCtx?: { branchId: string; branchName: string; trackAccess?: boolean; profileId?: string; /** 另一个网站的独立入口，只用来分开计时。 */ site?: string },
   ): void {
     const proxyStart = Date.now();
     const requestId = String(clientReq.headers['x-cds-request-id'] || '').trim() || createRequestId();
@@ -2394,6 +2398,7 @@ ${shouldAutoRefresh ? `;(function(){
           || clientReq.socket?.remoteAddress,
         branchId: branchCtx?.branchId ?? null,
         profileId: branchCtx?.profileId ?? null,
+        ...(branchCtx?.site ? { site: branchCtx.site } : {}),
         upstream,
         request: {
           headers: redactHeaders(clientReq.headers),

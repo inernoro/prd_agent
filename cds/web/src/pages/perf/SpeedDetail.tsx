@@ -4,14 +4,15 @@ import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import { LoadingBlock } from '@/pages/cds-settings/components';
 import { apiRequest } from '@/lib/api';
-import { fmtMs, speedKinds, speedKindName, type SpeedDetail } from '../../../../src/shared/speed';
+import { MIN_SAMPLES, fmtDay, fmtMs, speedKinds, speedKindName, type SpeedDetail, type SpeedItem } from '../../../../src/shared/speed';
 import { usePlanningRead } from '../engineering-planning/planning-ui';
 import { TimeCurve } from './SpeedChart';
-import { nameOf, overText } from './speed-view';
+import { clock, fasterBy, impactOf, nameOf, overText } from './speed-view';
+import { Pips } from './SpeedRows';
 
 /** 点开一个接口：慢了多少、什么时候开始、先改什么、交给谁改。 */
-export function SpeedDetailDialog({ projectId, projectName, endpoint, reload, onClose, onChanged }: {
-  projectId: string; projectName: string; endpoint: string; reload: number; onClose: () => void; onChanged: () => void;
+export function SpeedDetailDialog({ projectId, projectName, scope, endpoint, reload, onClose, onChanged }: {
+  projectId: string; projectName: string; /** 当前页面的范围，用来算改好它能带动多少。 */ scope: { name: string; items: readonly SpeedItem[] }; endpoint: string; reload: number; onClose: () => void; onChanged: () => void;
 }) {
   const [saved, setSaved] = useState(0);
   const base = `/api/projects/${encodeURIComponent(projectId)}/speed`;
@@ -45,18 +46,22 @@ export function SpeedDetailDialog({ projectId, projectName, endpoint, reload, on
             {item.was !== undefined && <><s>{fmtMs(item.was)}</s><span aria-hidden>→</span></>}
             <strong>{item.state === 'few' ? '访问太少' : fmtMs(item.now.p75)}</strong>
             {item.state === 'slow' && <em>{overText(item.now.p75 / item.std)}</em>}
+            {item.state === 'fixed' && <em>快了 {fasterBy(item)}%{item.since ? `，${fmtDay(item.since)}改好` : ''}</em>}
             <label>{data.canEdit ? <select aria-label="归到哪类标准" value={item.kind} onChange={e => void setKind(e.target.value)}>
               {speedKinds.map(k => <option key={k.kind} value={k.kind}>{k.name}{k.kind === data.autoKind ? '（自动）' : ''}</option>)}</select> : speedKindName(item.kind)}
               {item.state === 'few' && <span>标准 {fmtMs(item.std)}</span>}</label>
           </div>
           {data.days.filter(d => d.r).length > 1 ? <TimeCurve days={data.days} std={item.std} slow={item.state === 'slow'} /> : item.state !== 'few' && <Gauge now={item.now.p75} std={item.std} />}
           {data.findings.length > 0 && <section className="sp-why"><h3>慢在哪</h3><ol>{data.findings.map(f => <li key={f.fact}><b>{f.fact}</b><span>{f.todo}</span></li>)}</ol></section>}
+          {item.state === 'slow' && <section className="sp-impact"><h3>改好后的达标率</h3><ul>{impactOf(item, scope).map(i => <li key={i.name}>
+            <span>{i.name}</span><b>{i.from}%</b><i aria-hidden>→</i><strong>{i.to}%</strong></li>)}</ul></section>}
           {data.branches.length > 1 && <section className="sp-branches"><h3>各分支现在</h3><ul>{data.branches.map(b => <li key={b.branch} data-slow={b.p75 > item.std}>
-            <span title={b.branch}>{b.branch}</span><b>{fmtMs(b.p75)}</b><small>{b.n} 次</small></li>)}</ul></section>}
+            <span title={b.branch}>{b.branch}</span><b>{fmtMs(b.p75)}</b><small>{b.fresh === undefined ? `${b.n} 次` : <Pips seen={b.fresh} />}</small></li>)}</ul></section>}
         </>}
       </div>
       {item?.state === 'slow' && <div className="sp-d-foot">
-        <span>{failed || '改完部署，新版本有 5 次访问后这里自动更新'}</span>
+        <span>{failed || (item.pending ? <><Pips seen={item.pending.seen} />{item.pending.branch} 的新版本 {clock(item.pending.at)} 上线，再有 {MIN_SAMPLES - item.pending.seen} 次访问就出新结果</>
+          : `改完部署，新版本有 ${MIN_SAMPLES} 次访问后，约 1 分钟这里就更新`)}</span>
         <Button onClick={() => void copy()}>{copied ? <Check aria-hidden /> : <Copy aria-hidden />}{copied ? '已复制，粘贴给智能体' : '交给智能体改'}</Button>
       </div>}
       {item && item.state !== 'slow' && failed && <div className="sp-d-foot"><span role="alert">{failed}</span></div>}

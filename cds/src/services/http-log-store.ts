@@ -109,7 +109,8 @@ type MasterWindow = { requests: number; serverErrors: number; durations: number[
 
 export interface HttpLogSink {
   masterSelfCheckSummary?(since: Date, limit: number): Promise<MasterWindow | null>;
-  record(record: Omit<HttpLogRecord, '_id' | 'ts'> & { ts?: Date | string }): void;
+  /** site：声明了独立入口的网站，只用来分开计时，不进日志。 */
+  record(record: Omit<HttpLogRecord, '_id' | 'ts'> & { ts?: Date | string; site?: string }): void;
   beginActive?(record: Omit<ActiveHttpRequestRecord, 'id' | 'startedAt' | 'ageMs'> & { startedAt?: Date | string }): string;
   completeActive?(id: string): void;
   findActive?(filter?: HttpActiveRequestFilter): ActiveHttpRequestRecord[];
@@ -662,8 +663,8 @@ export class HttpLogStore {
     }
   }
 
-  record(record: Omit<HttpLogRecord, '_id' | 'ts'> & { ts?: Date | string }): void {
-    this.speed.observe(record);
+  record({ site, ...record }: Omit<HttpLogRecord, '_id' | 'ts'> & { ts?: Date | string; site?: string }): void {
+    this.speed.observe({ ...record, site });
     if (!this.collection && !this.startup) return;
     if (!this.shouldPersist(record)) return;
     const queue = !this.collection ? this.startup : undefined;

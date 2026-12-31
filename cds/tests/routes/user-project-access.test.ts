@@ -237,6 +237,24 @@ describe('human project grants through the production server', () => {
     expect((await call('PUT', '/api/speed/standards', member, { read: 900 })).status).toBe(403);
   });
 
+  it('智能体拿全局钥匙也能读慢接口报告，只限钥匙范围内的项目，不能改归类', async () => {
+    const issue = async (projects: 'all' | string[]) => {
+      const res = await call('POST', '/api/global-agent-keys', owner, { access: { canCreateProjects: false, projects } });
+      expect(res.status).toBe(201);
+      return res.body.plaintext as string;
+    };
+    const report = (key: string, id: string) => fetch(`${base}/api/projects/${id}/speed/report`, { headers: { 'x-ai-access-key': key } });
+    const all = await issue('all');
+    expect((await report(all, 'project-b')).status).toBe(200);
+    expect((await credentialCall('GET', '/api/speed', all)).body.projects.map((p: any) => p.id)).toEqual(expect.arrayContaining(['project-a', 'project-b']));
+    const one = await issue(['project-a']);
+    expect((await report(one, 'project-a')).status).toBe(200);
+    expect((await report(one, 'project-b')).status).toBe(403);
+    expect((await credentialCall('GET', '/api/speed', one)).body.projects.map((p: any) => p.id)).toEqual(['project-a']);
+    expect((await credentialCall('PUT', '/api/projects/project-a/speed/kind', all, { key: 'GET /a', kind: 'read' })).status).toBeGreaterThanOrEqual(403);
+    expect((await credentialCall('PUT', '/api/speed/standards', all, { read: 900 })).status).toBeGreaterThanOrEqual(403);
+  });
+
   it('uses the effective verdict in both member reports and project improvements', async () => {
     expect((await grant(['project-a'])).status).toBe(200);
     for (const severity of ['P0', 'P1', 'P2']) {

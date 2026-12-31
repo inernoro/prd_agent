@@ -39,11 +39,18 @@ describe.skipIf(!uri)('持续优化 · 真实 MongoDB', () => {
       expect((await service.detail(project, 'GET /api/list', true, 'https://cds.example.test')).item.now.n).toBe(6);
       expect(await service.report(project, 'https://cds.example.test')).toContain('/api/list');
 
+      // 第二个网站的同名接口在真实数据库里也各记各的。
+      for (let i = 0; i < 6; i++) recorder.observe({ layer: 'forwarder', method: 'GET', path: '/api/list', status: 200, durationMs: 90, branchId: branch.id, site: 'llmgw',
+        response: { headers: { 'content-type': 'application/json' }, bodyBytes: 100 } });
+      await recorder.flush();
+      const split = await new SpeedService(store, () => [branch]).overview([{ ...project, sites: [{ id: 'llmgw', name: '网关' }] }], true);
+      expect(split.systems.map(x => [x.id, x.visits])).toEqual([['imp', 6], ['imp~llmgw', 6]]);
+
       // 后来有了成功访问，从同一行接着累加。
       hit('/api/broken', 200, 6);
       await recorder.flush();
       const later = await new SpeedService(store, () => [branch]).overview([project], true);
-      expect(later.items.map(i => i.key).sort()).toEqual(['GET /api/broken', 'GET /api/list']);
+      expect(later.items.map(i => i.key).sort()).toEqual(['GET /api/broken', 'GET /api/list', 'llmgw GET /api/list']);
     } finally { await recorder.close(false); }
   });
 });
