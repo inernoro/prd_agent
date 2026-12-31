@@ -207,6 +207,8 @@ def classify(row, now, extra):
     project, name, at = row["project"], row["component"], row["at"]
     level = phase(row, now)
     title = NAMES.get(name, "自检数据源" if row.get("collection") else "订阅目标")
+    if project == CDS and name == "healing.collector":
+        title = "CDS 自愈采集与诊断"
     key = signal_key(row)
     value, limit = row["value"], row["limit"]
     newer = newer_disconnect(row, extra, now) or newer_dispatch(row, extra, now)
@@ -230,6 +232,10 @@ def classify(row, now, extra):
     if name == "release.change-journal" and project == CDS and level in ("warn", "failed"):
         return finding(level, "正式变更日志不可写、积压或已有遗漏。发布与重启通知可能不完整。",
                        "检查挂载和磁盘空间，按发布单和启动时间核对缺口，再核实逐次投递回执。")
+    if project == CDS and name == "healing.collector" and level in ("warn", "failed") and value == 1:
+        # A sticky flag covers a recent failure too. It cannot prove a lost record or a failed repair.
+        return finding(level, "自愈系统近期在采集、读取历史或诊断时遇到故障，记录可能不完整。",
+                       "核对待写入、未确认和丢弃计数，检查历史读取与诊断队列。按原业务请求复测。")
     if name == "host.disk-sample" and project == CDS and level in ("warn", "failed"):
         return finding("check", "磁盘读数不完整，当前最高占用仅涵盖可读取的挂载点。",
                        "检查仓库、工作目录和 Docker 数据目录的挂载与权限，补齐读数后再确认部署空间。")

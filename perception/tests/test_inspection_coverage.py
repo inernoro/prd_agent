@@ -16,6 +16,32 @@ def plan(name, outcome, *, enabled=True, notice="not-triggered"):
 
 
 class Coverage(LedgerFixture):
+    def test_collector_warning_identifies_the_risk_and_survives_escalation(self):
+        def capture(offset, value, status):
+            at = NOW + offset
+            row = point("healing.collector", value, at=at, status=status, up=value == 0, interval=60)
+            healthy = point("active-models.route-health", 0, at=at, project=MAP)
+            return self.run_at(offset, summary(row, healthy, at=at))
+
+        early = self.only(capture(0, 1, "up"))
+        self.assertEqual((early["title"], early["state"]), ("CDS 自愈采集与诊断", "warn"))
+        self.assertIn("可能不完整", early["evidence"])
+        self.assertIn("写入", early["action"])
+        self.assertIn("诊断", early["action"])
+        self.assertNotIn("已丢失", early["evidence"])
+        self.assertEqual(self.only(capture(60_000, 1, "up"))["id"], early["id"])
+        alarm = self.only(capture(120_000, 1, "down"))
+        self.assertEqual((alarm["id"], alarm["state"]), (early["id"], "failed"))
+        self.assertEqual(self.only(capture(180_000, 0, "up"))["state"], "verifying")
+        self.assertEqual(self.only(capture(180_000, 0, "up"))["state"], "verifying")
+        self.assertEqual(capture(240_000, 0, "up")["cases"], [])
+
+    def test_stale_collector_flag_does_not_confirm_a_fresh_degradation(self):
+        stale = point("healing.collector", 1, at=NOW - 180_001, interval=60, up=False, status="down")
+        case = self.only(self.run_at(0, summary(stale)))
+        self.assertEqual((case["title"], case["state"]), ("CDS 自愈采集与诊断", "gap"))
+        self.assertNotIn("可能不完整", case["evidence"])
+
     def test_retirement_keeps_audit_without_opening_or_delivering_an_incident(self):
         state = self.run_at(0, summary(point(value=60), point("active-models.route-health", 0, project=MAP)),
                             records(0, plan(CORE, "skipped", enabled=False, notice="failed"),
