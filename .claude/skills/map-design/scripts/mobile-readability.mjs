@@ -1,23 +1,30 @@
 // 保持为可直接 page.evaluate 的函数。原型和已登录的预览都量浏览器实际画出的 CSS 像素。
 // 只读，不触发点击，不返回正文、输入值或数据格的 title。
 export function probeMobileReadability() {
-  // 窄屏表格把表头只留给读屏软件。看实际裁剪，不按类名跳过宽屏时重新显示的表头。
-  const hidden = new WeakMap();
-  const visuallyHidden = (el) => {
-    if (!el) return false;
-    if (hidden.has(el)) return hidden.get(el);
+  // checkVisibility 不判断祖先滚动区的裁切。求每层可见纵向区间，水平裁切另行报错。
+  const viewport = { top: 0, bottom: innerHeight };
+  const cache = new WeakMap();
+  const contentBounds = (el) => {
+    if (!el || el === document.documentElement) return viewport;
+    if (cache.has(el)) return cache.get(el);
     const style = getComputedStyle(el);
+    // 窄屏表格只给读屏软件的表头。按实际裁剪判断，宽屏重新显示后照常检查。
     const clipped = /^(absolute|fixed)$/.test(style.position) &&
       (style.clip === 'rect(0px, 0px, 0px, 0px)' || style.clipPath === 'inset(50%)');
-    const value = clipped || visuallyHidden(el.parentElement);
-    hidden.set(el, value);
+    let value = style.position === 'fixed' ? viewport : contentBounds(el.parentElement);
+    if (clipped) value = { top: 0, bottom: 0 };
+    else if (style.overflowY !== 'visible' && style.display !== 'inline' && style.display !== 'contents') {
+      const top = el.getBoundingClientRect().top + el.clientTop;
+      value = { top: Math.max(value.top, top), bottom: Math.min(value.bottom, top + el.clientHeight) };
+    }
+    cache.set(el, value);
     return value;
   };
   const visible = (el) => {
     if (el.closest('[inert], [aria-hidden="true"], [hidden]')) return false;
     if (el.checkVisibility && !el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) return false;
-    const box = el.getBoundingClientRect();
-    return box.width > 0 && box.height > 0 && box.bottom > 0 && box.top < innerHeight && !visuallyHidden(el);
+    const box = el.getBoundingClientRect(), bounds = contentBounds(el);
+    return box.width > 0 && box.height > 0 && Math.min(box.bottom, bounds.bottom) > Math.max(box.top, bounds.top);
   };
   const layers = [...document.querySelectorAll('dialog:modal, [aria-modal="true"]')].filter(visible);
   const root = layers.at(-1) ?? document.body;
@@ -77,8 +84,10 @@ export function probeMobileReadability() {
     if (style.pointerEvents === 'none' || (el.matches('a') && style.display === 'inline')) continue;
     const box = el.getBoundingClientRect(), x = box.left + box.width / 2, y = box.top + box.height / 2;
     const clip = horizontalClip(el, box);
-    if (clip === 'scroll' || y < 0 || y >= innerHeight) continue;
+    if (clip === 'scroll') continue;
     const tag = (el.getAttribute('role') || el.localName) + point(box);
+    const { top, bottom } = contentBounds(el);
+    if (y < top || y >= bottom) { deferred.push(tag); continue; }
     tested++;
     if (clip) { controls.push(`${tag} 横向被裁`); continue; }
     if (!hits(el, x, y)) {

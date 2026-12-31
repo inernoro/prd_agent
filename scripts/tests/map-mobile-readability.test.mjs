@@ -93,6 +93,18 @@ test('只给读屏软件的表头不误报，实际可见的窄列和顶栏下�
   assert.match(r.controls.join(' '), /button.*中心被挡/);
 });
 
+test('局部竖滚只量滚入的控件，滚进来的小按钮仍能检出', () => {
+  const list = `<div id="rows" style="height:44px;overflow-y:auto">
+    <button style="display:block">甲</button><button style="display:block;width:26px">乙</button>
+    <button style="display:block">丙</button></div>`;
+  const first = measure(list);
+  assert.equal(first.tested, 1);
+  assert.deepEqual(first.controls, []);
+  const second = measure(list + '<script>document.getElementById("rows").scrollTop = 44</script>');
+  assert.equal(second.tested, 1);
+  assert.match(second.controls.join(' '), /26×44，触区不足/);
+});
+
 test('正式测量入口调用同一检查，覆盖三档手机和桌面，不把缺样本算通过', () => {
   const cli = readFileSync(new URL('../../.claude/skills/map-design/scripts/measure.mjs', import.meta.url), 'utf8');
   assert.match(cli, /await tab\.evaluate\(probeMobileReadability\)/);
