@@ -1,7 +1,6 @@
 using System.Diagnostics;
 using MongoDB.Bson;
 using MongoDB.Driver;
-using MongoDB.Driver.Core.Clusters;
 using PrdAgent.Core.Models;
 
 namespace PrdAgent.Api.Services;
@@ -28,98 +27,27 @@ internal static partial class ApiLogQueries
 
     private static async Task<BsonDocument?> RankBroadAsync(IMongoCollection<ApiRequestLog> logs,
         FilterDefinition<ApiRequestLog> filter, int take, long started, CancellationToken ct, BsonDateTime floor,
-        bool trackOldest, long? previousCount, bool unbounded)
-    {
-        // 只有同一个独立实例的集合，才能从两个方向沿同一份物理顺序读取。
-        // 日期区间的选择性未知，首次不能拿整个集合规模为日期查询分段。
-        if (!trackOldest && (previousCount.HasValue || unbounded) &&
-            logs.Database.Client?.Cluster.Description.Type == ClusterType.Standalone)
-        {
-            var sizeHint = previousCount ?? await logs.EstimatedDocumentCountAsync(new EstimatedDocumentCountOptions
-            {
-                MaxTime = HistoryStageLimit(Stopwatch.GetElapsedTime(started), TimeLimit)
-            }, ct);
-            if (sizeHint >= 250_000 && sizeHint < int.MaxValue)
-            {
-                var limit = sizeHint / 2 + 4096;
-                var parts = await Task.WhenAll(ReadEnd(1), ReadEnd(-1));
-                ct.ThrowIfCancellationRequested();
-                if (JoinEnds(parts[0], parts[1], limit, take) is { } joined) return joined;
-
-                Task<BsonDocument?> ReadEnd(int direction) => ReadCandidatesAsync(logs, filter, take, started, ct,
-                    floor, false, direction, (int)limit);
-            }
-        }
-        var ranked = await ReadCandidatesAsync(logs, filter, take, started, ct, floor, trackOldest, 1, null);
-        if (ranked == null || VerifyCandidates(ranked, take)) return ranked;
-
-        // 例如旧边界内发生删除。候选不足时不拼接两次查询的键或总数。
-        return await RankAsync(logs, filter, take, true, false, started, ct, new BsonDocument("$natural", -1));
-    }
-
-    private static async Task<BsonDocument?> ReadCandidatesAsync(IMongoCollection<ApiRequestLog> logs,
-        FilterDefinition<ApiRequestLog> filter, int take, long started, CancellationToken ct, BsonDateTime floor,
-        bool trackOldest, int direction, int? limit)
+        bool trackOldest, OpenTime? moving = null)
     {
         var group = CountCandidates(take, floor);
-        if (limit.HasValue)
-            group["$group"].AsBsonDocument.Add("edge", new BsonDocument("$lastN", new BsonDocument
-                { { "n", 32768 }, { "input", "$_id" } }));
-        // 只有先选结束时间、再补开始时间时需要整个结果的最早时间。不要用预览或窗口的最早时间。
+        if (moving?.At != null) group["$group"]["_id"] = VisibleAt(moving.Value);
         if (trackOldest) group["$group"].AsBsonDocument.Add("oldest", new BsonDocument("$min", "$StartedAt"));
-        var query = logs.Aggregate(new AggregateOptions
+        // 一次顺序读取，不再根据集合估值从两端重复读交集。
+        var groups = await logs.Aggregate(new AggregateOptions
             {
-                Hint = new BsonDocument("$natural", direction), AllowDiskUse = false,
+                Hint = new BsonDocument("$natural", 1), AllowDiskUse = false,
                 MaxTime = HistoryStageLimit(Stopwatch.GetElapsedTime(started), RequestLimit)
-            }).Match(filter);
-        if (limit.HasValue) query = query.Limit(limit.Value);
-        return await query.AppendStage<BsonDocument>(group)
-            // $maxN 只负责选择集合，翻页显式沿用预览的时间、原始 BSON ID 双降序。
+            }).Match(filter).AppendStage<BsonDocument>(group)
             .AppendStage<BsonDocument>(new BsonDocument("$project", new BsonDocument
             {
-                { "total", 1 }, { "oldest", 1 }, { "ids", OrderedPositions() }, { "edge", 1, limit.HasValue }
-            })).FirstOrDefaultAsync(ct);
-    }
+                { "total", 1 }, { "oldest", 1 }, { "ids", OrderedPositions() }
+            })).ToListAsync(ct);
+        var ranked = moving?.At == null ? groups.SingleOrDefault() : VisibleGroup(groups);
+        if (ranked == null || VerifyCandidates(ranked, take)) return ranked;
 
-    // 若一端未达到上限，该端本身就是一次完整统计。否则两个有序后缀必须在唯一 ID
-    // 上相遇且整个交集逐项镜像相等。不能按预估量补空隙或扣除未经核实的行。
-    internal static BsonDocument? JoinEnds(BsonDocument? left, BsonDocument? right, long limit, int take)
-    {
-        if (left == null || right == null) return null;
-        foreach (var part in new[] { left, right })
-            if (part["total"].ToInt64() < limit)
-                return VerifyCandidates(part, take) ? part : null;
-
-        var a = left["edge"].AsBsonArray;
-        var b = right["edge"].AsBsonArray;
-        if (a.Count == 0 || b.Count == 0) return null;
-        var first = a.IndexOf(b[^1]);
-        var overlap = a.Count - first;
-        if (first < 0 || overlap < 2 || overlap > b.Count) return null;
-        for (var i = 0; i < overlap; i++)
-            if (!a[first + i].Equals(b[b.Count - 1 - i])) return null;
-
-        // 不以物理顺序排页。任一端都有可能含有晚写的旧请求或同毫秒的键。
-        var total = left["total"].ToInt64() + right["total"].ToInt64() - overlap;
-        var older = left["ids"].AsBsonArray;
-        var newer = right["ids"].AsBsonArray;
-        var ids = older.Count == 0 ? newer : older;
-        if (older.Count != 0 && newer.Count != 0)
-        {
-            // 仅在比较规则确定相同的情况下合流，混合或非 ASCII 键保留 Mongo 原生排序。
-            var merged = new Dictionary<BsonValue, BsonValue>();
-            foreach (var pair in older.Concat(newer))
-            {
-                if (pair[0] is not BsonDateTime || pair[1] is not BsonString id || !System.Text.Ascii.IsValid(id.Value))
-                    return null;
-                if (merged.TryGetValue(id, out var other) && !pair[0].Equals(other[0])) return null;
-                merged[id] = pair;
-            }
-            ids = new BsonArray(merged.Values.OrderByDescending(p => p[0].AsBsonDateTime.MillisecondsSinceEpoch)
-                .ThenByDescending(p => p[1].AsString, StringComparer.Ordinal).Take(take));
-        }
-        var result = new BsonDocument { { "total", total }, { "ids", ids } };
-        return VerifyCandidates(result, take) ? result : null;
+        // 删除导致时间下界过高时，重新按完整条件排名。
+        return await RankAsync(logs, moving?.Apply(filter) ?? filter, take, true, false, started, ct,
+            new BsonDocument("$natural", -1));
     }
 
     internal static BsonDocument CountCandidates(int take, BsonDateTime floor) => new("$group", new BsonDocument

@@ -44,15 +44,26 @@ describe('发布单', () => {
       cancelRelease: vi.fn((id: string) => { state.patchReleaseRun(id, { status: 'failed', failure: { code: 'release.cancelled' } as never }); return { ok: true }; }),
     };
   }
-  const build = () => new ReleaseOrderService(state, store, releases as never, governance as never, {}, () => now);
+  const build = () => {
+    const service = new ReleaseOrderService(state, store, releases as never, governance as never, {}, () => now);
+    vi.spyOn(service, 'advance');
+    return service;
+  };
   const create = (extra: Partial<CreateReleaseOrderInput> = {}) => orders.create({ projectId: 'p1', commitSha: SHA, waves: [['dev'], ['prod', 'cust']], observeMin: 5, trigger: 'manual', operator: 'user:1:lin', ...extra });
   const states = (order: ReleaseOrder) => releaseOrderItems(orders.get(order.id)).map(item => item.state);
   const finish = (targetId: string, status: 'success' | 'failed' = 'success') => {
     const live = state.getReleaseRuns({ targetId })[0];
     state.patchReleaseRun(live.releaseId, { status, finishedAt: new Date(now).toISOString(), ...(status === 'failed' ? { errorMessage: '脚本退出 1' } : {}) });
   };
-  // 建单后会自己推进一次；同一张单不会并发推进，所以让出事件循环再推，直到首轮走完。
-  const settle = async (order: ReleaseOrder) => { for (let i = 0; i < 12; i += 1) { await new Promise(resolve => setTimeout(resolve, 2)); await orders.advance(order.id); } };
+  // 建单会异步推进。同一张单并发调用 advance 会直接返回，必须等原来的推进完成。
+  const settle = async (order: ReleaseOrder) => {
+    const { calls, results } = vi.mocked(orders.advance).mock;
+    const steps = results.filter((_, index) => calls[index][0] === order.id);
+    expect(steps.length).toBeGreaterThan(0);
+    await Promise.all(steps.map(step => step.value));
+    // 模拟下一次调度，收取推进期间产生的执行结果（例如回滚启动时被取消）。
+    await orders.advance(order.id);
+  };
 
   beforeEach(() => {
     root = fs.mkdtempSync(path.join(os.tmpdir(), 'cds-release-order-')); now = T0; counter = 0; hook = undefined;
@@ -207,7 +218,7 @@ describe('发布单', () => {
     expect(state.getReleaseRuns({ targetId: 'dev' })).toEqual([]);
     await orders.advance(order.id);
     expect(states(order)).toEqual(['queued', 'queued']);
-    orders = build(); await settle(order);
+    orders = build(); await orders.advance(order.id);
     expect(states(order)).toEqual(['running', 'queued']);
     expect(state.getReleaseRuns({ targetId: 'dev' })).toHaveLength(1);
   });
