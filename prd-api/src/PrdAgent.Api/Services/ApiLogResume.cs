@@ -7,6 +7,7 @@ using Microsoft.AspNetCore.WebUtilities;
 using MongoDB.Bson;
 using MongoDB.Bson.Serialization;
 using MongoDB.Driver;
+using PrdAgent.Core.Interfaces;
 using PrdAgent.Core.Models;
 
 namespace PrdAgent.Api.Services;
@@ -14,13 +15,55 @@ namespace PrdAgent.Api.Services;
 internal static partial class ApiLogQueries
 {
     // 只在同站点的日志接口携带短期凭据。没有正文、分页令牌或整批排序键。
-    internal sealed class ResumeCache(IDataProtectionProvider provider, HttpContext context, TimeProvider? clock = null)
+    internal sealed class ResumeCache(IDataProtectionProvider provider, HttpContext context, TimeProvider? clock = null,
+        ICacheManager? cache = null, string? project = null)
     {
         internal const string Name = "map-log-baseline";
         private const int MaxEncoded = 3500;
         internal const int MaxPayload = 16 * 1024;
         public TimeProvider Clock { get; } = clock ?? TimeProvider.System;
         private readonly IDataProtector _protector = provider.CreateProtector("PrdAgent.ApiLogs.Resume.v1");
+        private readonly IDataProtector _shared = provider.CreateProtector("PrdAgent.ApiLogs.Default.v1");
+        private static readonly TimeSpan CacheBudget = TimeSpan.FromMilliseconds(150);
+
+        // 只给同一 CDS 项目、实际集合、默认谓词的 MAP 实例共享。用途和键都与浏览器隔离。
+        private string? SharedKey(string collection, string scope)
+        {
+            if (cache == null || string.IsNullOrWhiteSpace(project)) return null;
+            var id = new BsonDocument { { "project", project }, { "collection", collection }, { "scope", scope } };
+            return "map:logs:default:v1:" + Convert.ToHexString(SHA256.HashData(id.ToBson()));
+        }
+
+        public async Task<BsonDocument?> ReadSharedAsync(string collection, string scope, CancellationToken ct)
+        {
+            if (SharedKey(collection, scope) is not { } key) return null;
+            try
+            {
+                var data = await cache!.GetAsync<byte[]>(key).WaitAsync(CacheBudget, ct);
+                if (data == null) return null;
+                if (data.Length > MaxPayload + 1024) throw new InvalidDataException();
+                var bytes = _shared.CreateProtector(key).Unprotect(data);
+                if (bytes.Length > MaxPayload) throw new InvalidDataException();
+                return BsonSerializer.Deserialize<BsonDocument>(bytes);
+            }
+            catch (Exception ex)
+            {
+                ct.ThrowIfCancellationRequested();
+                ResumeFailure(ex);
+                return null;
+            }
+        }
+
+        public async Task WriteSharedAsync(string collection, string scope, byte[] payload, DateTimeOffset expires,
+            CancellationToken ct)
+        {
+            var ttl = expires - Clock.GetUtcNow();
+            if (ttl <= TimeSpan.Zero || ttl > TimeSpan.FromMinutes(30) || payload.Length > MaxPayload ||
+                SharedKey(collection, scope) is not { } key) return;
+            var data = _shared.CreateProtector(key).Protect(payload);
+            await cache!.SetAsync(key, data, ttl).WaitAsync(CacheBudget, ct);
+            Serilog.Log.Information("API 日志已保存共享核对摘要 EncodedBytes={EncodedBytes}", data.Length);
+        }
 
         public BsonDocument? Read()
         {
@@ -57,7 +100,7 @@ internal static partial class ApiLogQueries
     private sealed record ResumeProof(byte[] Digest, MetadataCache.Options Options, bool Server);
 
     private sealed record DefaultBaseline(BsonDocument Data, IReadOnlyList<Position> Keys, long Bytes,
-        TimeProvider Clock)
+        TimeProvider Clock, DateTimeOffset SharedAt)
     {
         public bool Expired => Data["expires"].AsInt64 <= Clock.GetUtcNow().ToUnixTimeMilliseconds();
     }
@@ -89,8 +132,8 @@ internal static partial class ApiLogQueries
         return digest.GetHashAndReset();
     }
 
-    private static void Save(HistoryCache history, string defaultScope, IMongoCollection<ApiRequestLog> logs,
-        Block block, ResumeCache? browser)
+    private static async Task SaveAsync(HistoryCache history, string defaultScope, IMongoCollection<ApiRequestLog> logs,
+        Block block, ResumeCache? resume, bool issueCookie, CancellationToken ct)
     {
         if (block.Checkpoint is not { } cp || !Metadata.TryGetValue(logs.Database, out var meta) ||
             meta.At(cp.Stamp) is not { } options || cp.Source.Expired) return;
@@ -110,22 +153,32 @@ internal static partial class ApiLogQueries
             if (cp.Active != null) doc.Add("active", cp.Active.Ids).Add("bytes", cp.Active.Bytes);
             // 只有完成本次精确统计或全部增量核对才更新。保留本次查询 30 分钟的绝对上限，
             // 不延长任何用户的分页、Cookie 或登录有效期。发布后不再改变该文档。
-            var length = doc.ToBson().Length;
-            if (length > ResumeCache.MaxPayload) return;
-            if (block.Bytes + length <= 1024 * 1024)
-                history.DefaultProof = new(doc, block.Keys, block.Bytes, block.Lifetime.Clock);
-            if (browser == null) return;
-            var cookie = doc.Clone().AsBsonDocument;
-            cookie["scope"] = block.Address.Scope;
-            cookie["expires"] = cp.Source.Expires.ToUnixTimeMilliseconds();
-            browser.Write(cookie, cp.Source.Expires);
+            var payload = doc.ToBson();
+            if (payload.Length > ResumeCache.MaxPayload) return;
+            // 完整统计、首次核实、换进程后立即更新。连续普通刷新至多每分钟写一次。
+            var now = block.Lifetime.Clock.GetUtcNow();
+            var last = history.DefaultProof?.SharedAt ?? DateTimeOffset.MinValue;
+            var publish = resume != null && (issueCookie || now - last >= TimeSpan.FromMinutes(1));
+            if (block.Bytes + payload.Length <= 1024 * 1024)
+                history.DefaultProof = new(doc, block.Keys, block.Bytes, block.Lifetime.Clock, publish ? now : last);
+            if (resume == null) return;
+            if (issueCookie)
+            {
+                var cookie = doc.Clone().AsBsonDocument;
+                cookie["scope"] = block.Address.Scope;
+                cookie["expires"] = cp.Source.Expires.ToUnixTimeMilliseconds();
+                resume.Write(cookie, cp.Source.Expires);
+            }
+            if (publish)
+                await resume.WriteSharedAsync(logs.CollectionNamespace.FullName, defaultScope, payload,
+                    block.Lifetime.AbsoluteEnd, ct);
         }
-        catch (Exception ex) { ResumeFailure(ex); }
+        catch (Exception ex) { ct.ThrowIfCancellationRequested(); ResumeFailure(ex); }
     }
 
     // 不放入 History，不发布选项。只有 InspectAsync 验证后的新窗口才可翻页。
     private static Block? Restore(HistoryCache history, string defaultScope, IMongoCollection<ApiRequestLog> logs,
-        string scope, TimeProvider clock, ResumeCache? browser)
+        string scope, TimeProvider clock, ResumeCache? browser, BsonDocument? shared = null)
     {
         try
         {
@@ -133,14 +186,15 @@ internal static partial class ApiLogQueries
                 value != null && value["collection"] == logs.CollectionNamespace.FullName && value["scope"] == expected &&
                 value["expires"].AsInt64 > clock.GetUtcNow().ToUnixTimeMilliseconds();
             var stored = history.DefaultProof;
-            var server = Matches(stored?.Data, defaultScope);
-            var doc = server ? stored!.Data : browser?.Read();
+            var local = Matches(stored?.Data, defaultScope);
+            var server = local || Matches(shared, defaultScope);
+            var doc = local ? stored!.Data : server ? shared : browser?.Read();
             if (doc == null || (!server && !Matches(doc, scope))) return null;
             var source = new QueryLifetime(clock, DateTimeOffset.FromUnixTimeMilliseconds(doc["expires"].AsInt64));
             if (source.Expired) return null;
             var active = doc.TryGetValue("active", out var ids) ? new ActiveRows(ids.AsBsonArray, doc["bytes"].AsInt64) : null;
             return new Block(new Address(string.Empty, scope), 0, doc["total"].AsInt64,
-                server ? stored!.Keys : [], server ? stored!.Bytes : 0, source)
+                local ? stored!.Keys : [], local ? stored!.Bytes : 0, source)
             {
                 Cutoff = new OpenTime(doc["cutoff"].ToUniversalTime(), true),
                 Floor = doc.GetValue("floor", BsonNull.Value) as BsonDateTime,

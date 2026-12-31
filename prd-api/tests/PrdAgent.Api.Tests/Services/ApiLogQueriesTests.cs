@@ -8,6 +8,7 @@ using MongoDB.Driver.Core.Connections;
 using MongoDB.Driver.Core.Servers;
 using Moq;
 using PrdAgent.Api.Services;
+using PrdAgent.Core.Interfaces;
 using PrdAgent.Core.Models;
 using Xunit;
 
@@ -1383,6 +1384,13 @@ public class ApiLogQueriesTests
     [InlineData("resume-server-filter", 2, 1_103_699)]
     [InlineData("resume-server-collection", 2, 1_103_699)]
     [InlineData("resume-server-mutation", 2, 1_103_699)]
+    [InlineData("resume-redis", 1, 1_103_702)]
+    [InlineData("resume-redis-swap", 2, 1_103_699)]
+    [InlineData("resume-redis-mutation", 2, 1_103_699)]
+    [InlineData("resume-redis-expired", 2, 1_103_699)]
+    [InlineData("resume-redis-isolated", 2, 1_103_699)]
+    [InlineData("resume-redis-corrupt", 2, 1_103_699)]
+    [InlineData("resume-redis-down", 2, 1_103_699)]
     [InlineData("partial-stamp", 1, 1_103_702)]
     [InlineData("memory-limit", 1, 1_103_702)]
     [InlineData("reopen", 1, 1_103_702)]
@@ -1422,6 +1430,23 @@ public class ApiLogQueriesTests
         var resume = scenario.StartsWith("resume", StringComparison.Ordinal);
         var server = scenario.StartsWith("resume-server", StringComparison.Ordinal);
         var browser = resume && scenario != "resume-server-disabled";
+        var shared = scenario.StartsWith("resume-redis", StringComparison.Ordinal);
+        var project = "cds-test";
+        var redis = new Mock<ICacheManager>();
+        var saved = new Dictionary<string, byte[]>();
+        var gets = 0;
+        redis.Setup(c => c.GetAsync<byte[]>(It.IsAny<string>())).Returns((string key) =>
+        {
+            gets++;
+            if (gets > 1 && scenario == "resume-redis-down") throw new TimeoutException();
+            return Task.FromResult(saved.GetValueOrDefault(key));
+        });
+        redis.Setup(c => c.SetAsync(It.IsAny<string>(), It.IsAny<byte[]>(), It.IsAny<TimeSpan?>()))
+            .Returns((string key, byte[] value, TimeSpan? _) =>
+            {
+                saved[key] = value;
+                return Task.CompletedTask;
+            });
         var protection = new EphemeralDataProtectionProvider();
         var http = new DefaultHttpContext();
         var viewer = "viewer";
@@ -1447,7 +1472,7 @@ public class ApiLogQueriesTests
                     "later-during-read" or "changed-during-later-check")
                     n = scenario == "continuous" ? stats : 3;
                 if (stats >= 3 && scenario == "append-after-later-check") n = stats == 3 ? 3 : 4;
-                var mutation = scenario is "replacement" or "resume-mutation" or "resume-server-mutation" && stats > 1 ||
+                var mutation = scenario is "replacement" or "resume-mutation" or "resume-server-mutation" or "resume-redis-mutation" && stats > 1 ||
                     scenario == "during-read" && stats == 3;
                 if (scenario == "changed-during-later-check" && stats >= 4) mutation = true;
                 if (scenario == "stats-timeout") throw new TimeoutException();
@@ -1472,7 +1497,8 @@ public class ApiLogQueriesTests
                 if (scenario == "resume-wrong-key") ordered[19832] = new BsonArray { new BsonDateTime(999), "a".PadLeft(32, '0') };
                 if (scenario == "resume-duplicate") ordered[8732] = ordered[8731];
                 if (scenario == "resume-short") ordered.RemoveAt(8732);
-                if (scenario == "resume-swap") (ordered[8731], ordered[8732]) = (ordered[8732], ordered[8731]);
+                if (scenario is "resume-swap" or "resume-redis-swap")
+                    (ordered[8731], ordered[8732]) = (ordered[8732], ordered[8731]);
                 return Result(new BsonDocument("ids", ordered));
             }
             if (stages[0].Contains("$limit"))
@@ -1525,7 +1551,8 @@ public class ApiLogQueriesTests
                 if (resume)
                 {
                     var reusableFloor = reads > 0 && scenario is not ("resume-viewer" or "resume-filter" or "resume-invalid"
-                        or "resume-expired" or "resume-server-expired" or "resume-server-filter" or "resume-server-collection");
+                        or "resume-expired" or "resume-server-expired" or "resume-server-filter" or "resume-server-collection"
+                        or "resume-redis-expired" or "resume-redis-isolated" or "resume-redis-corrupt" or "resume-redis-down");
                     Assert.Equal(reusableFloor ? 2048 : 30001, stages[2]["$limit"].ToInt32());
                 }
                 return Result(new BsonDocument
@@ -1669,13 +1696,14 @@ public class ApiLogQueriesTests
         var criteria = Builders<ApiRequestLog>.Filter.Ne(l => l.Status, "running");
         if (scenario is "combined" or "memory-limit" || resume)
             criteria &= Builders<ApiRequestLog>.Filter.Nin(l => l.Path, new[] { "/auth", "/logs" });
+        ApiLogQueries.ResumeCache? Cache() => browser
+            ? new ApiLogQueries.ResumeCache(protection, http, clock, shared ? redis.Object : null, project) : null;
         async Task<ApiLogQueries.HistoryPage> Open()
         {
             var page = await ApiLogQueries.FirstPageAsync(logs.Object, criteria, default, false, 30,
-                viewer, default, clock, excludeRunning: true,
-                resume: browser ? new ApiLogQueries.ResumeCache(protection, http, clock) : null);
+                viewer, default, clock, excludeRunning: true, resume: Cache());
             return await ApiLogQueries.TotalAsync(logs.Object, criteria, default, false, 30,
-                page.PreviewKey, viewer, default, browser ? new ApiLogQueries.ResumeCache(protection, http, clock) : null);
+                page.PreviewKey, viewer, default, Cache());
         }
         var before = (long)ApiLogQueries.RefreshHealth(DateTime.UtcNow)["observedValue"];
         var first = await Open();
@@ -1713,7 +1741,19 @@ public class ApiLogQueriesTests
             Assert.DoesNotContain("Excluded", cookie);
             Assert.InRange(cookie.Length, 1, 3800);
             http = new DefaultHttpContext();
-            http.Request.Headers.Cookie = cookie.Split(';')[0] + (scenario == "resume-invalid" ? "bad" : "");
+            if (shared)
+            {
+                // 换进程、换查看者且没有 Cookie。即使缓存层错误返回过期数据也必须自行校验。
+                var entry = Assert.Single(saved);
+                Assert.StartsWith("map:logs:default:v1:", entry.Key);
+                Assert.DoesNotContain("Excluded", System.Text.Encoding.UTF8.GetString(entry.Value));
+                redis.Verify(c => c.SetAsync(entry.Key, It.IsAny<byte[]>(), TimeSpan.FromMinutes(30)), Times.Once);
+                if (scenario == "resume-redis-corrupt") entry.Value[^1] ^= 1;
+                if (scenario == "resume-redis-isolated") project = "unrelated";
+                clock.Now = clock.Now.AddMinutes(scenario == "resume-redis-expired" ? 30 : 11);
+                viewer = "someone-else";
+            }
+            else http.Request.Headers.Cookie = cookie.Split(';')[0] + (scenario == "resume-invalid" ? "bad" : "");
             // 另一进程完全没有内存窗口，且不能再用上一进程发的分页标识。
             var cold = new Mock<IMongoDatabase> { DefaultValue = DefaultValue.Mock };
             cold.SetupGet(d => d.Client.Cluster.Description).Returns(db.Object.Client.Cluster.Description);
@@ -1734,12 +1774,14 @@ public class ApiLogQueriesTests
         Assert.NotEqual(first.HistoryKey, refresh.HistoryKey);
         if (resume)
         {
-            Assert.Equal(scenario is "resume" or "resume-long" or "resume-wrong-key" or "resume-duplicate" or "resume-short" or "resume-swap" ? 1 : 0, rebuilt);
+            if (shared) Assert.Equal(2, gets);
+            Assert.Equal(scenario is "resume" or "resume-long" or "resume-wrong-key" or "resume-duplicate" or "resume-short"
+                or "resume-swap" or "resume-redis" or "resume-redis-swap" ? 1 : 0, rebuilt);
             if (scans > 1)
                 Assert.Equal(new BsonArray { "Rebuilt" },
                     (await ApiLogQueries.MetadataAsync(logs.Object, default, filtersOnly: true))["AppName"]);
         }
-        if (scenario is "combined" or "resume" || server && scans == 1)
+        if (scenario is "combined" or "resume" or "resume-redis" || server && scans == 1)
         {
             var updated = await ApiLogQueries.MetadataAsync(logs.Object, default, filtersOnly: true);
             Assert.Contains("new", updated["AppName"].AsBsonArray);
@@ -1767,7 +1809,7 @@ public class ApiLogQueriesTests
         Assert.Equal(scenario switch
         {
             "stats-timeout" or "index-timeout" or "no-stats" => 2L,
-            "second-stamp" or "memory-limit" => 1L,
+            "second-stamp" or "memory-limit" or "resume-redis-corrupt" or "resume-redis-down" => 1L,
             _ => 0L
         }, failures);
         if (failures > 0)

@@ -23,6 +23,7 @@ internal static partial class ApiLogQueries
         public BsonDateTime? Floor { get; init; }
         public Checkpoint? Checkpoint { get; init; }
         public ResumeProof? Proof { get; init; }
+        public BsonDocument? SharedPreview { get; init; }
         public long ReadStarted { get; init; }
         public Address? Completed { get; set; }
         public long End => Start + Keys.Count;
@@ -240,7 +241,7 @@ internal static partial class ApiLogQueries
                 var previous = trackOldest ? null : cache.PreviousWindow(scope, take, checkpointOnly: true);
                 defaultScope = DefaultScope(filter, cutoff, size);
                 if (previous == null && defaultScope != null)
-                    previous = Restore(cache, defaultScope, logs, scope, preview.Lifetime.Clock, resume);
+                    previous = Restore(cache, defaultScope, logs, scope, preview.Lifetime.Clock, resume, preview.SharedPreview);
                 var fresh = await RefreshAsync(logs, filter, cutoff, previous, take, preview.Floor, trackOldest, preview.Lifetime, started, ct);
                 window = fresh.Window;
                 checkpoint = fresh.Checkpoint;
@@ -270,7 +271,7 @@ internal static partial class ApiLogQueries
                 Oldest = oldestTime, Checkpoint = checkpoint
             };
             if (defaultScope != null && checkpoint != null)
-                Save(cache, defaultScope, logs, next, issueCookie ? resume : null);
+                await SaveAsync(cache, defaultScope, logs, next, resume, issueCookie, ct);
             if (next.Total > size || preview != null) cache.Add(next);
             if (preview != null) preview.Completed = next.Address;
             return next;
