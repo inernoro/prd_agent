@@ -415,8 +415,8 @@ test('公开模型分层页签、对照展示、人民币用量、调用契约�
     assert.match(collCss, /@media \(min-width: 861px\) and \(max-width: 1450px\)/);
     assert.match(css, /@container \(width > 820px\) and \(width <= 960px\)/);
     assert.match(css, /@container \(width > 640px\) and \(width <= 820px\)/);
-    assert.match(css, /minmax\(78px,\s*0\.8fr\)\s+244px;/);
-    assert.match(css, /minmax\(60px,\s*0\.65fr\)\s+176px;/);
+    assert.match(css, /minmax\(76px,\s*0\.8fr\)\s+244px;/);
+    assert.match(css, /minmax\(58px,\s*0\.65fr\)\s+176px;/);
   } finally {
     if (root) await act(async () => root.unmount());
     await server.close();

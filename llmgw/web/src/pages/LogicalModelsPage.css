@@ -6,7 +6,7 @@
 }
 
 .lg-logical-model-grid {
-  grid-template-columns: minmax(216px, 2.5fr) minmax(188px, 2.2fr) minmax(132px, 1.25fr) minmax(78px, 0.8fr) 244px;
+  grid-template-columns: minmax(204px, 2.5fr) minmax(180px, 2.2fr) minmax(128px, 1.25fr) minmax(76px, 0.8fr) 244px;
 }
 
 /* 桌面端及常见笔记本/分屏宽（width > 640px 容器）严格锁定单行等高（68px），消除过早塌陷成堆叠卡片与行高起伏。 */
@@ -55,10 +55,10 @@
 }
 
 /* 笔记本中宽档（820px < width <= 960px，如 1120px 窗口展开侧栏）：隐藏装饰迷你图、压缩操作按钮内边距，
-   固定 176px 操作列轨道（与空表头对齐且下限总宽 812px <= 820px，无小数像素空档、绝不压盖状态列）。 */
+   固定 176px 操作列轨道（与空表头对齐且下限总宽 770px <= 800px，预留 20px 经典滚动条余量、绝不压盖状态列）。 */
 @container (width > 820px) and (width <= 960px) {
   .lg-logical-model-grid {
-    grid-template-columns: minmax(244px, 2.8fr) minmax(172px, 2.0fr) minmax(108px, 1.0fr) minmax(60px, 0.65fr) 176px;
+    grid-template-columns: minmax(224px, 2.8fr) minmax(160px, 2.0fr) minmax(100px, 1.0fr) minmax(58px, 0.65fr) 176px;
     gap: 8px !important;
   }
 
@@ -91,10 +91,10 @@
 }
 
 /* 分屏窄桌面档（640px < width <= 820px，如 900px 窗口展开侧栏）：隐藏次级 30 天用量列，
-   固定 176px 操作列轨道（下限总宽 628px <= 640px），确保表头与数据列严格对齐、无小数空档、按钮绝不压盖状态列。 */
+   固定 176px 操作列轨道（下限总宽 596px <= 620px，预留 20px 经典滚动条余量），表头与数据列严格对齐、按钮不压盖状态列。 */
 @container (width > 640px) and (width <= 820px) {
   .lg-logical-model-grid {
-    grid-template-columns: minmax(200px, 2.6fr) minmax(150px, 1.9fr) minmax(58px, 0.65fr) 176px;
+    grid-template-columns: minmax(180px, 2.6fr) minmax(140px, 1.9fr) minmax(56px, 0.65fr) 176px;
     gap: 8px !important;
   }
 
