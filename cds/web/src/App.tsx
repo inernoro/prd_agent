@@ -57,6 +57,7 @@ const ProjectListPage = lazy(() => import('@/pages/ProjectListPage').then((m) =>
 const PublicStatusPage = lazy(() => import('@/pages/PublicStatusPage').then((m) => ({ default: m.PublicStatusPage })));
 const ProjectSettingsPage = lazy(() => import('@/pages/ProjectSettingsPage').then((m) => ({ default: m.ProjectSettingsPage })));
 const ReleaseApprovalPage = lazy(() => import('@/pages/release-center/ReleaseApprovalPage').then(m => ({ default: m.ReleaseApprovalPage })));
+const ReleaseHubPage = lazy(() => import('@/pages/release-hub/ReleaseHubPage').then((m) => ({ default: m.ReleaseHubPage })));
 const ReleaseCenterPage = lazy(() => import('@/pages/ReleaseCenterPage').then((m) => ({ default: m.ReleaseCenterPage })));
 const ReleaseConsolePage = lazy(() => import('@/pages/ReleaseConsolePage').then((m) => ({ default: m.ReleaseConsolePage })));
 const ReportsPage = lazy(() => import('@/pages/ReportsPage').then((m) => ({ default: m.ReportsPage })));
@@ -312,7 +313,8 @@ export function App(): JSX.Element {
               <Route path="/perf" element={<PerfPage />} />
               <Route path="/release-center/approval/:authorizationId?" element={<ReleaseApprovalPage />} />
               <Route element={<ProjectConsoleRoute area="release-center" />}>
-                <Route path="/release-center" element={<ReleaseCenterPage />} />
+                <Route path="/release-center" element={<ReleaseHubPage />} />
+                <Route path="/release-center/advanced" element={<ReleaseCenterPage />} />
               </Route>
               <Route element={<ProjectConsoleRoute area="task-schedule" />}>
                 <Route path="/task-schedule" element={<TaskSchedulePage />} />

@@ -492,3 +492,9 @@ export function parseRange(range: unknown): { key: '24h' | '7d' | '30d'; ms: num
   if (raw === '30d') return { key: '30d', ms: 30 * DAY_MS };
   return { key: '24h', ms: DAY_MS };
 }
+
+/** 成功采样响应耗时的分位值；样本太少（不足 20 次）时返回 null，不拿个别值冒充分位。 */
+export function latencyPercentile(samples: ReadonlyArray<UptimeSample>, ratio: number, fromMs: number): number | null {
+  const values = samples.filter(sample => sample.up && !sample.noData && sample.t >= fromMs && sample.ms > 0).map(sample => sample.ms).sort((a, b) => a - b);
+  return values.length < 20 ? null : Math.round(values[Math.min(values.length - 1, Math.ceil(values.length * ratio) - 1)]);
+}

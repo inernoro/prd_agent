@@ -10,6 +10,7 @@ import scenes from '../../web/src/components/skeletons/loading-scenes.json';
 import { loadingSceneForPath } from '../../web/src/components/skeletons/loadingScenes';
 import { DecisionConfirmationSkeleton, pageSkeletonForPath } from '../../web/src/components/skeletons/PageSkeletons';
 import { AgentRequestsSkeleton, ReleaseCenterSkeleton, TopologyPageSkeleton } from '../../web/src/components/skeletons/WorkspaceSkeletons';
+import { ReleaseHubSkeleton } from '../../web/src/components/skeletons/ReleaseHubSkeleton';
 import { ReleaseConsoleSkeleton } from '../../web/src/components/skeletons/ReleaseConsoleSkeleton';
 import { SettingsPageSkeleton } from '../../web/src/components/skeletons/SettingsSkeleton';
 import { CommonLoadingSkeleton, commonLoadingScenarios } from '../../web/src/pages/cds-settings/tabs/LoadingPagesTab';
@@ -46,10 +47,14 @@ describe('加载场景登记由真实路由约束', () => {
     expect(render(pageSkeletonForPath('/settings/fixture'))).toBe(project);
     expect(render(createElement(CommonLoadingSkeleton, { scenarioId: 'release-console' }))).toBe(release);
     expect(render(createElement(CommonLoadingSkeleton, { scenarioId: 'project-settings' }))).toBe(project);
-    for (const [route, Component, scenarioId] of [['/release-center', ReleaseCenterSkeleton, 'release-center'], ['/branch-topology', TopologyPageSkeleton, 'topology-page'], ['/agent-requests/fixture', AgentRequestsSkeleton, 'agent-requests']] as const) {
+    for (const [route, Component, scenarioId] of [['/release-center/advanced', ReleaseCenterSkeleton, 'release-center'], ['/branch-topology', TopologyPageSkeleton, 'topology-page'], ['/agent-requests/fixture', AgentRequestsSkeleton, 'agent-requests']] as const) {
       expect(render(pageSkeletonForPath(route))).toBe(render(createElement(Component)));
       expect(render(createElement(CommonLoadingSkeleton,{scenarioId}))).toBe(render(createElement(Component)));
     }
+    const hub = render(createElement(ReleaseHubSkeleton));
+    expect(render(pageSkeletonForPath('/release-center'))).toContain(hub);
+    expect(render(createElement(CommonLoadingSkeleton, { scenarioId: 'release-hub' }))).toBe(hub);
+    expect(fs.readFileSync(path.join(src, 'pages/release-hub/ReleaseHubPage.tsx'), 'utf8')).toContain('<ReleaseHubSkeleton />');
     const releasePage = fs.readFileSync(path.join(src, 'pages/ReleaseConsolePage.tsx'), 'utf8');
     expect(releasePage).toContain('initialLoading ? <ReleaseConsoleSkeleton');
     for (const key of ['RELEASE_CONSOLE_LAYOUT_CLASS', 'RELEASE_CONSOLE_LEFT_CLASS', 'RELEASE_CONSOLE_CENTER_CLASS', 'RELEASE_CONSOLE_RIGHT_CLASS']) expect(releasePage).toContain(`className={${key}}`);
