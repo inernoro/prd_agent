@@ -901,6 +901,7 @@ export const api = {
     overview: () => '/api/mcp-console/overview',
     calls: (queryString: string) => `/api/mcp-console/calls${queryString}`,
     callDetail: (id: string) => `/api/mcp-console/calls/${id}`,
+    voiceWrite: (keyId: string) => `/api/mcp-console/keys/${keyId}/voice-write`,
     relief: (keyId: string) => `/api/mcp-console/keys/${keyId}/relief`,
     revokeClients: () => '/api/mcp-console/clients/revoke',
     deleteClients: () => '/api/mcp-console/clients/delete',
