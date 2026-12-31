@@ -1,4 +1,4 @@
-# 第 9 章 创建第一个 appCaller
+# 第 9 章：创建第一个调用方（appCaller）
 
 ## 你在做什么
 
@@ -10,7 +10,7 @@ appCaller 不是人，也不是密钥。它是业务用途的稳定身份证，�
 
 ## 开始前检查
 
-- “客服组”“内容组”和两个默认池均已存在。
+- “客服组”“内容组”和对话、视觉两个默认公开模型均已存在。
 - 当前角色是 Owner、Admin，或属于相应团队的 Developer。
 - code 只使用稳定业务含义，chat 必须以 `::chat` 结尾，vision 必须以 `::vision` 结尾。
 
@@ -30,7 +30,7 @@ appCaller 不是人，也不是密钥。它是业务用途的稳定身份证，�
 
 ![图 063 先选文字对话或图片理解，appCaller 后缀自动同步](https://cds.miduo.org/api/reports/assets/089d63fa6894e6bef38fb7f9c7ab336258891278174aaf6027cf50973e9607a7.png)
 
-3. 暂时不要点击生成，先核对页面自动显示的 Gateway 地址、四协议选项，以及页面内“密钥回答谁、appCaller 回答为什么、模型池回答去哪里”的说明。
+3. 暂时不要点击生成，先核对页面自动显示的 Gateway 地址、四协议选项，以及“密钥回答谁、调用方（appCaller）回答为什么、公开模型回答去哪里”的说明。
 
 **图 061 Quickstart 从自动 Gateway 地址开始，三步完成首个可审计请求**
 
@@ -48,7 +48,7 @@ appCaller 不是人，也不是密钥。它是业务用途的稳定身份证，�
 
 ![图 065 生成结果会把 appCaller 与一次性 key 一起交付](https://cds.miduo.org/api/reports/assets/6dc1b657df8a373550e7064b1b4b904e41a954ff39ae624d06f7f67878d9648b.png)
 
-   Quickstart 此时只建立业务身份，不替你猜月预算。第一把 key 会自动带 60 次/分钟上限；[[第 14 章：理解 key、appCaller 和模型池|第 14 章]]会在任何真实上游请求前，为 appCaller 明确填写测试预算、单次预占和 RPM。
+   Quickstart 此时只建立业务身份，不替你猜月预算。第一把 key 会自动带 60 次/分钟上限；[[第 14 章：理解密钥、调用方与公开模型|第 14 章]]会在任何真实上游请求前，为 appCaller 明确填写测试预算、单次预占和 RPM。
 6. [[第 10 章：一键生成第一把 key|第 10 章]]创建 chat 后，必须回到本页把调用类型改为“图片理解”、团队改为“内容组”、code 改为 `tutorial.gateway-book::vision`，再执行第二次一键生成。不要让后缀与类型不一致。
 
 **图 063 图片理解会自动同步 vision 后缀，避免类型与 code 错配**
@@ -57,7 +57,7 @@ appCaller 不是人，也不是密钥。它是业务用途的稳定身份证，�
 
 ## 看到什么算成功
 
-Quickstart 不再提示 code 后缀错误，团队、调用类型和环境清晰可见。两次创建后，appCaller 注册表分别出现 chat 与 vision，路由方式显示 `auto`；`auto` 表示按请求用途进入相应默认池，不表示显式绑定某个池。对外日志的 App 名可以是 `G-tutorial.gateway-book::chat`，但内部 code 仍没有 `G-`。
+Quickstart 不再提示 code 后缀错误，团队、调用类型和环境清晰可见。两次创建后，appCaller 注册表分别出现 chat 与 vision，路由方式显示 `auto`；`auto` 表示按请求用途进入相应默认公开模型，也可以在「调用方」列表行内直接下拉绑定。对外日志的 App 名可以是 `G-tutorial.gateway-book::chat`，但内部 code 仍没有 `G-`。
 
 ## 失败怎么办
 
