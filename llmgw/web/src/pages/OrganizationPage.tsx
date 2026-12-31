@@ -321,12 +321,20 @@ export function OrganizationPage() {
               {!visibleMembers.length ? <div role="status" className="lg-org-empty">{memberSearch ? '没有匹配的成员，请更换姓名或账号。' : '当前分类下还没有成员。'}</div> : null}
               <div className="lg-members-desktop" style={{ overflowX: 'auto' }}>
                 <table className="a3-table">
+                  <colgroup>
+                    <col style={{ width: '26%' }} />
+                    <col style={{ width: '17%' }} />
+                    <col style={{ width: '21%' }} />
+                    <col className="a3-col-org-team" style={{ width: '16%' }} />
+                    <col style={{ width: '10%' }} />
+                    <col style={{ width: '10%' }} />
+                  </colgroup>
                   <thead>
                     <tr>
                       <th style={TABLE_HEAD_CELL}>成员 / 账号</th>
                       <th style={TABLE_HEAD_CELL}>登录授权方式</th>
                       <th style={TABLE_HEAD_CELL}>权限范围</th>
-                      <th style={TABLE_HEAD_CELL}>所属团队</th>
+                      <th className="a3-col-org-team" style={TABLE_HEAD_CELL}>所属团队</th>
                       <th style={TABLE_HEAD_CELL}>状态</th>
                       <th style={TABLE_HEAD_CELL} />
                     </tr>
@@ -368,7 +376,7 @@ export function OrganizationPage() {
                               <small>{roleMeta.detail}</small>
                             </div>
                           </td>
-                          <td style={TABLE_CELL_MUTED}>{teamNames || '—'}</td>
+                          <td className="a3-col-org-team" style={TABLE_CELL_MUTED}>{teamNames || '—'}</td>
                           <td style={TABLE_CELL}>
                             <span className="a3-st">
                               <Dot tone={member.status === 'active' ? 'ok' : 'off'} />

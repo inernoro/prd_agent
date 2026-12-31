@@ -17,10 +17,12 @@ import {
   Hand,
   Layers,
   LayoutGrid,
+  Link2,
   Map as MapIcon,
   Maximize2,
   MessageSquare,
   Minus,
+  MoreHorizontal,
   MousePointer,
   Play,
   Plus,
@@ -30,6 +32,7 @@ import {
   ThumbsUp,
   Trash2,
   Upload,
+  X,
 } from 'lucide-react';
 import {
   Fragment,
@@ -66,7 +69,7 @@ import {
   type BoardSheetSeenState,
 } from './boardSheetFreshness';
 import { RouteMotionCommit } from '@/components/layout/RouteMotion';
-import { AnchoredPopover } from '@/components/ui/anchored-popover';
+import { AnchoredPopover, useAnchoredPosition } from '@/components/ui/anchored-popover';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 
 function BoardDialog({
@@ -828,6 +831,11 @@ export function DesignBoardCanvas({
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [sheetPopoverOpen, setSheetPopoverOpen] = useState(false);
   const [sheetPopoverSort, setSheetPopoverSort] = useState<'recent' | 'order'>('recent');
+  const [presentSheetMenuOpen, setPresentSheetMenuOpen] = useState(false);
+  const [mobileMoreSheetOpen, setMobileMoreSheetOpen] = useState(false);
+  const presentSheetMenuRef = useRef<HTMLDivElement>(null);
+  const presentSheetPanelRef = useRef<HTMLDivElement>(null);
+  const overviewPresentStartRef = useRef<{ sheetId: string; frameCode: string } | null>(null);
   const [allArtifactsOpen, setAllArtifactsOpenState] = useState(() => Boolean(initialAllArtifactsOpen));
   const allArtifactsOpenRef = useRef(allArtifactsOpen);
   allArtifactsOpenRef.current = allArtifactsOpen;
@@ -923,6 +931,27 @@ export function DesignBoardCanvas({
       window.removeEventListener('resize', syncMobile);
     };
   }, []);
+  useEffect(() => {
+    setPresentSheetMenuOpen(false);
+    setMobileMoreSheetOpen(false);
+  }, [presentMode, rawActiveBoard.id, isMobile]);
+  useEffect(() => {
+    if (!presentSheetMenuOpen || isMobile) return undefined;
+    const onPointerDown = (event: MouseEvent) => {
+      const target = event.target as Node | null;
+      if (target && (presentSheetMenuRef.current?.contains(target) || presentSheetPanelRef.current?.contains(target))) {
+        return;
+      }
+      setPresentSheetMenuOpen(false);
+    };
+    const onWindowBlur = () => setPresentSheetMenuOpen(false);
+    document.addEventListener('mousedown', onPointerDown);
+    window.addEventListener('blur', onWindowBlur);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      window.removeEventListener('blur', onWindowBlur);
+    };
+  }, [presentSheetMenuOpen, isMobile]);
   useEffect(() => {
     if (!isMobile || presentMode) return undefined;
     const measureMobileStage = () => {
@@ -1245,6 +1274,15 @@ export function DesignBoardCanvas({
         : sheet,
     );
   }, [activeBoard, displayedSheetId]);
+
+  const presentSheetPosition = useAnchoredPosition({
+    open: !!presentMode && !isMobile && presentSheetMenuOpen && presentSheets.length > 1,
+    anchorRef: presentSheetMenuRef,
+    panelRef: presentSheetPanelRef,
+    widthRem: 21,
+    align: 'center',
+    gap: 8,
+  });
 
   const totalPresentAllFrames = useMemo(
     () => presentSheets.reduce((sum, sheet) => sum + sheet.frames.length, 0),
@@ -3080,6 +3118,16 @@ export function DesignBoardCanvas({
         [...document.querySelectorAll('[role="dialog"]')].some(
           dialog => !dialog.closest('details:not([open])') && dialog.getClientRects().length > 0,
         );
+      if (event.key === 'Escape') {
+        if (presentSheetMenuOpen) {
+          setPresentSheetMenuOpen(false);
+          return;
+        }
+        if (mobileMoreSheetOpen) {
+          setMobileMoreSheetOpen(false);
+          return;
+        }
+      }
       if (modalVisible) return;
 
       if (presentMode) {
@@ -3104,6 +3152,10 @@ export function DesignBoardCanvas({
             if (prev.sheet.id === displayedSheetId) setSelectedFrameId(prev.frame.id);
           }
         } else if (event.key === 'Escape') {
+          if (presentSheetMenuOpen) {
+            setPresentSheetMenuOpen(false);
+            return;
+          }
           onTogglePresent(
             false,
             activePresentItem?.frame.code,
@@ -3115,6 +3167,10 @@ export function DesignBoardCanvas({
       }
 
       if (event.key === 'Escape') {
+        if (mobileMoreSheetOpen) {
+          setMobileMoreSheetOpen(false);
+          return;
+        }
         if (interactiveFrameId || tweakFrameIdRef.current) {
           exitInteractiveAndTweak();
           return;
@@ -3207,6 +3263,14 @@ export function DesignBoardCanvas({
       } else if (event.altKey && event.code === 'KeyP') {
         event.preventDefault();
         if (allArtifactsOpen) {
+          const filteredStart = overviewPresentStartRef.current;
+          if (filteredStart) {
+            onTogglePresent(true, filteredStart.frameCode, filteredStart.sheetId, {
+              scope: presentSheets.length > 1 ? 'all' : 'sheet',
+              fromOverview: true,
+            });
+            return;
+          }
           const firstSheet = presentSheets.find(s => s.frames.length > 0);
           if (firstSheet && firstSheet.frames[0]) {
             onTogglePresent(true, firstSheet.frames[0].code, firstSheet.id, {
@@ -3236,6 +3300,8 @@ export function DesignBoardCanvas({
     activePresentItem,
     presentSheets,
     presentReturnToOverview,
+    presentSheetMenuOpen,
+    mobileMoreSheetOpen,
     displayedSheetId,
     allArtifactsOpen,
     toolMode,
@@ -4524,6 +4590,91 @@ export function DesignBoardCanvas({
     const presentVotedByMe = Boolean(currentPresentFrame.votes?.some(v => v.actorId === actorId));
     const presentCommentCount = currentPresentFrame.comments?.length ?? 0;
 
+    const currentPresentSheetIndex = Math.max(
+      0,
+      presentSheets.findIndex(s => s.id === currentPresentSheet.id),
+    );
+    const currentPresentSheetTitle = cleanBoardSheetTitle(
+      currentPresentSheet.title,
+      currentPresentSheetIndex,
+    );
+    const handleSelectPresentSheet = (targetSheetId: string) => {
+      pendingSheetNarrowRef.current = null;
+      setPresentSheetMenuOpen(false);
+      if (targetSheetId === currentPresentSheet.id) return;
+      if (effectivePresentScope === 'all') {
+        const firstInTarget = presentPlaylist.find(item => item.sheet.id === targetSheetId);
+        if (firstInTarget) {
+          jumpToPresentItem(firstInTarget);
+          return;
+        }
+      }
+      if (canWrite && onUpdateSheet && !isOfflineSandboxHost()) {
+        void onUpdateSheet(targetSheetId, { activate: true });
+      } else if (onSelectSheetUrl && !isOfflineSandboxHost()) {
+        onSelectSheetUrl(targetSheetId);
+      } else {
+        const switched = activateBoardSheet(activeBoard, targetSheetId);
+        if (switched) {
+          rawOnUpdateBoard(switched);
+          if (!isOfflineSandboxHost()) onSelectSheetUrl?.(targetSheetId);
+        }
+      }
+    };
+    const handleSwitchPresentScopeAll = () => {
+      pendingSheetNarrowRef.current = null;
+      const stayKey = `${currentPresentSheet.id}::${currentPresentFrame.id}`;
+      setPresentScope('all');
+      setActivePresentKey(stayKey);
+    };
+    const handleSwitchPresentScopeSheet = () => {
+      const stayKey = `${currentPresentSheet.id}::${currentPresentFrame.id}`;
+      if (currentPresentSheet.id === displayedSheetId) {
+        pendingSheetNarrowRef.current = null;
+        setPresentScope('sheet');
+        setActivePresentKey(stayKey);
+        return;
+      }
+      // 先完成目标纸张切换再收窄播放列表，确保停留在当前放映画框而非跳回入口画面
+      pendingSheetNarrowRef.current = { sheetId: currentPresentSheet.id, key: stayKey };
+      if (canWrite && onUpdateSheet && !isOfflineSandboxHost()) {
+        void onUpdateSheet(currentPresentSheet.id, { activate: true })
+          .then(updated => {
+            if (!updated && pendingSheetNarrowRef.current?.key === stayKey) {
+              pendingSheetNarrowRef.current = null;
+            }
+          })
+          .catch(() => {
+            if (pendingSheetNarrowRef.current?.key === stayKey) {
+              pendingSheetNarrowRef.current = null;
+            }
+          });
+      } else if (onSelectSheetUrl && !isOfflineSandboxHost()) {
+        onSelectSheetUrl(currentPresentSheet.id);
+      } else {
+        const switched = activateBoardSheet(activeBoard, currentPresentSheet.id);
+        if (switched) {
+          rawOnUpdateBoard(switched);
+          onSelectSheetUrl?.(currentPresentSheet.id);
+        } else {
+          pendingSheetNarrowRef.current = null;
+        }
+      }
+    };
+    const handleCopyPresentLink = () => {
+      const scopeSuffix = effectivePresentScope === 'all' ? '&scope=all' : '';
+      const sheetSuffix = presentSheets.length > 1 ? `&sheet=${encodeURIComponent(currentPresentSheet.id)}` : '';
+      const link = `${shareOrigin}/design?project=${encodeURIComponent(projectId)}&board=${encodeURIComponent(activeBoard.id)}&mode=present${sheetSuffix}&frame=${encodeURIComponent(currentPresentFrame.code)}${scopeSuffix}`;
+      void copyToClipboard(link);
+      announce(
+        `已复制演示链接：/design?project=${projectId}&board=${activeBoard.id}&mode=present${sheetSuffix}&frame=${currentPresentFrame.code}${scopeSuffix}`,
+      );
+    };
+    const handleExitPresent = () =>
+      onTogglePresent(false, currentPresentFrame.code, currentPresentSheet.id, {
+        fromOverview: presentReturnToOverview,
+      });
+
     const theaterNode = (
       <main
         ref={presentTheaterRef}
@@ -4533,126 +4684,43 @@ export function DesignBoardCanvas({
         aria-label="草稿逐帧演示舞台"
       >
         <RouteMotionCommit />
-        <header className="db-present-header">
-          <div className="db-present-group db-present-brand-group">
-            <CdsGem mode="brand" detail="simple" className="db-brand-gem--sm" aria-hidden />
-            <strong data-testid="present-board-heading" title={`${activeBoard.id} · ${activeBoard.title}`}>
-              <span className="db-present-id">{activeBoard.id} · </span>{activeBoard.title}
-            </strong>
-            {presentSheets.length > 1 && (
-              <>
-                <div className="db-present-scope-switch" role="group" aria-label="演示范围">
-                  <button
-                    type="button"
-                    className="db-present-scope-btn"
-                    data-testid="present-scope-all"
-                    aria-pressed={effectivePresentScope === 'all'}
-                    title={`跨全部 ${presentSheets.length} 张纸连续放映共 ${totalPresentAllFrames} 屏`}
-                    onClick={() => {
-                      pendingSheetNarrowRef.current = null;
-                      const stayKey = `${currentPresentSheet.id}::${currentPresentFrame.id}`;
-                      setPresentScope('all');
-                      setActivePresentKey(stayKey);
-                    }}
-                  >
-                    {`全部 ${totalPresentAllFrames} 屏`}
-                  </button>
-                  <button
-                    type="button"
-                    className="db-present-scope-btn"
-                    data-testid="present-scope-sheet"
-                    aria-pressed={effectivePresentScope === 'sheet'}
-                    title={`仅放映当前纸张（${currentPresentSheet.frames.length} 屏）`}
-                    onClick={() => {
-                      const stayKey = `${currentPresentSheet.id}::${currentPresentFrame.id}`;
-                      if (currentPresentSheet.id === displayedSheetId) {
-                        pendingSheetNarrowRef.current = null;
-                        setPresentScope('sheet');
-                        setActivePresentKey(stayKey);
-                        return;
-                      }
-                      // 先完成目标纸张切换再收窄播放列表，确保停留在当前放映画框而非跳回入口画面
-                      pendingSheetNarrowRef.current = { sheetId: currentPresentSheet.id, key: stayKey };
-                      if (canWrite && onUpdateSheet && !isOfflineSandboxHost()) {
-                        void onUpdateSheet(currentPresentSheet.id, { activate: true })
-                          .then(updated => {
-                            if (!updated && pendingSheetNarrowRef.current?.key === stayKey) {
-                              pendingSheetNarrowRef.current = null;
-                            }
-                          })
-                          .catch(() => {
-                            if (pendingSheetNarrowRef.current?.key === stayKey) {
-                              pendingSheetNarrowRef.current = null;
-                            }
-                          });
-                      } else if (onSelectSheetUrl && !isOfflineSandboxHost()) {
-                        onSelectSheetUrl(currentPresentSheet.id);
-                      } else {
-                        const switched = activateBoardSheet(activeBoard, currentPresentSheet.id);
-                        if (switched) {
-                          rawOnUpdateBoard(switched);
-                          onSelectSheetUrl?.(currentPresentSheet.id);
-                        } else {
-                          pendingSheetNarrowRef.current = null;
-                        }
-                      }
-                    }}
-                  >
-                    {`本纸 ${currentPresentSheet.frames.length} 屏`}
-                  </button>
-                </div>
-                <select
-                  aria-label="切换演示纸张"
-                  data-testid="present-sheet-switcher"
-                  className="db-present-sheet-select"
-                  value={currentPresentSheet.id}
-                  onChange={event => {
-                    pendingSheetNarrowRef.current = null;
-                    const targetSheetId = event.target.value;
-                    if (effectivePresentScope === 'all') {
-                      const firstInTarget = presentPlaylist.find(item => item.sheet.id === targetSheetId);
-                      if (firstInTarget) {
-                        jumpToPresentItem(firstInTarget);
-                        return;
-                      }
-                    }
-                    if (canWrite && onUpdateSheet && !isOfflineSandboxHost()) {
-                      void onUpdateSheet(targetSheetId, { activate: true });
-                    } else if (onSelectSheetUrl && !isOfflineSandboxHost()) {
-                      onSelectSheetUrl(targetSheetId);
-                    } else {
-                      const switched = activateBoardSheet(activeBoard, targetSheetId);
-                      if (switched) rawOnUpdateBoard(switched);
-                    }
-                  }}
-                >
-                  {presentSheets.map((sheet, idx) => (
-                    <option key={sheet.id} value={sheet.id}>
-                      {cleanBoardSheetTitle(sheet.title, idx)}（{idx + 1}/{presentSheets.length} · {sheet.frames.length} 屏）
-                    </option>
-                  ))}
-                </select>
-              </>
-            )}
-            <span className="db-present-now-meta">
-              <code className="db-zoom-readout" data-testid="present-frame-counter">
+        {isMobile ? (
+          <header className="db-present-header db-present-header--mobile" data-testid="present-mobile-topbar">
+            <button
+              type="button"
+              className="db-m-btn db-m-btn--icon db-m-btn--ghost"
+              data-testid="present-exit-btn"
+              aria-label="退出演示"
+              title="退出演示 (Esc)"
+              onClick={handleExitPresent}
+            >
+              <ChevronLeft size={18} />
+            </button>
+
+            <button
+              type="button"
+              className="db-m-btn db-m-present-center-btn"
+              data-testid="present-sheet-switcher"
+              data-sheet-id={currentPresentSheet.id}
+              aria-expanded={presentSheetMenuOpen}
+              aria-haspopup="dialog"
+              onClick={() => setPresentSheetMenuOpen(v => !v)}
+              title="切换演示范围、纸张、缩放或复制演示链接"
+            >
+              <span className="db-m-present-center-title">
+                {presentSheets.length > 1 ? currentPresentSheetTitle : activeBoard.title}
+              </span>
+              <code className="db-present-counter-inline" data-testid="present-frame-counter">
                 {currentIndex + 1} / {frameTotal}
               </code>
-              <span className="db-present-now-title" data-testid="present-active-title" title={cleanSelectedTitle}>
-                {cleanSelectedTitle}
-              </span>
-              {presentIsWinner && (
-                <span className="db-winner-pill">已拍板</span>
-              )}
-            </span>
-          </div>
+              <ChevronDown size={13} className="shrink-0" />
+            </button>
 
-          <div className="db-present-group db-present-actions">
             {!embedMode && (
-              <div className="db-present-decision-group" role="group" aria-label="演示选型与拍板">
+              <div className="db-m-present-actions" role="group" aria-label="演示评审">
                 <button
                   type="button"
-                  className="db-dock-btn db-dock-btn--outline"
+                  className={`db-m-btn db-m-btn--icon${presentVotedByMe ? ' db-m-btn--active' : ''}`}
                   data-testid="present-vote-btn"
                   aria-label={`赞同${presentVoteCount > 0 ? ` ${presentVoteCount}` : ''}`}
                   aria-pressed={presentVotedByMe}
@@ -4662,14 +4730,12 @@ export function DesignBoardCanvas({
                       sheetId: currentPresentSheet.id,
                     })
                   }
-                  title="为当前演示画面投赞同票"
                 >
                   <ThumbsUp size={15} />
-                  <span>赞同{presentVoteCount > 0 ? ` ${presentVoteCount}` : ''}</span>
                 </button>
                 <button
                   type="button"
-                  className="db-dock-btn db-dock-btn--outline"
+                  className="db-m-btn db-m-btn--icon"
                   data-testid="present-comment-btn"
                   aria-label={`简评${presentCommentCount > 0 ? ` ${presentCommentCount}` : ''}`}
                   onClick={() => {
@@ -4677,15 +4743,13 @@ export function DesignBoardCanvas({
                     setReviewingFrameId(currentPresentFrame.id);
                     setCommentDraft('');
                   }}
-                  title="查看或填写当前画面评审意见（不退出演示）"
                 >
                   <MessageSquare size={15} />
-                  <span>简评{presentCommentCount > 0 ? ` ${presentCommentCount}` : ''}</span>
                 </button>
                 {canWrite && (
                   <button
                     type="button"
-                    className={`db-dock-btn ${presentIsWinner ? 'db-dock-btn--winner' : 'db-dock-btn--outline'}`}
+                    className={`db-m-btn db-m-btn--icon${presentIsWinner ? ' db-dock-btn--winner' : ''}`}
                     data-testid="present-winner-btn"
                     aria-label={presentIsWinner ? '已拍板' : '拍板'}
                     aria-pressed={presentIsWinner}
@@ -4696,99 +4760,394 @@ export function DesignBoardCanvas({
                         sheetId: currentPresentSheet.id,
                       })
                     }
-                    title={presentIsWinner ? '已拍板为胜出方案（再次点击取消）' : '在演示中直接拍板选定此画面'}
                   >
                     <Award size={15} />
-                    <span>{presentIsWinner ? '已拍板' : '拍板'}</span>
                   </button>
                 )}
-                {presentIsWinner && (
-                  activeBoard.promotedDesignKey && onOpenBrief ? (
+              </div>
+            )}
+          </header>
+        ) : (
+          <header className="db-present-header db-present-header--desktop" data-testid="present-desktop-topbar">
+            <div className="db-present-zone db-present-zone--lead">
+              <CdsGem mode="brand" detail="simple" className="db-brand-gem--sm" aria-hidden />
+              <strong
+                className="db-present-title"
+                data-testid="present-board-heading"
+                title={`${activeBoard.id} · ${activeBoard.title}`}
+              >
+                {activeBoard.title}
+              </strong>
+            </div>
+
+            <div className="db-present-zone db-present-zone--center">
+              {presentSheets.length > 1 && (
+                <>
+                  <div className="db-present-scope-switch" role="group" aria-label="演示范围">
                     <button
                       type="button"
-                      className="db-dock-btn db-dock-btn--outline"
-                      data-testid="present-open-brief-btn"
-                      onClick={() => onOpenBrief(activeBoard.promotedDesignKey!)}
+                      className="db-present-scope-btn"
+                      data-testid="present-scope-all"
+                      aria-pressed={effectivePresentScope === 'all'}
+                      title={`跨全部 ${presentSheets.length} 张纸连续放映共 ${totalPresentAllFrames} 屏`}
+                      onClick={handleSwitchPresentScopeAll}
                     >
-                      看需求
+                      全部
                     </button>
-                  ) : canWrite && allowPromoteToDesign ? (
                     <button
                       type="button"
-                      className="db-dock-btn db-dock-btn--outline"
-                      data-testid="present-promote-btn"
+                      className="db-present-scope-btn"
+                      data-testid="present-scope-sheet"
+                      aria-pressed={effectivePresentScope === 'sheet'}
+                      title={`仅放映当前纸张（${currentPresentSheet.frames.length} 屏）`}
+                      onClick={handleSwitchPresentScopeSheet}
+                    >
+                      本纸
+                    </button>
+                  </div>
+
+                  <div className="db-present-sheet-anchor" ref={presentSheetMenuRef}>
+                    <button
+                      type="button"
+                      className="db-present-sheet-trigger"
+                      data-testid="present-sheet-switcher"
+                      data-sheet-id={currentPresentSheet.id}
+                      aria-expanded={presentSheetMenuOpen}
+                      aria-haspopup="listbox"
+                      aria-label="切换演示纸张"
+                      title={`${currentPresentSheetTitle}（${currentPresentSheetIndex + 1}/${presentSheets.length} · ${currentPresentSheet.frames.length} 屏）`}
+                      onClick={() => setPresentSheetMenuOpen(v => !v)}
+                    >
+                      <Layers size={14} className="shrink-0" />
+                      <span className="db-present-sheet-trigger-title">{currentPresentSheetTitle}</span>
+                      <small className="db-sheet-index-hint">
+                        {`${currentPresentSheetIndex + 1}/${presentSheets.length}`}
+                      </small>
+                      <ChevronDown size={13} className="db-board-select-arrow" />
+                    </button>
+
+                    {/* 顶栏的 backdrop-filter 会改变 fixed 的坐标系。挂到舞台，保留画板主题。 */}
+                    {presentSheetMenuOpen && presentTheaterRef.current && createPortal(
+                      <div
+                        ref={presentSheetPanelRef}
+                        style={presentSheetPosition}
+                        className="db-present-sheet-popover"
+                        data-testid="present-sheet-popover"
+                        role="listbox"
+                        aria-label="选择演示纸张"
+                      >
+                        <div className="db-present-sheet-popover-head">
+                          <span>切换纸张</span>
+                          <small className="db-sheet-index-hint">
+                            {`${presentSheets.length} 张纸 · ${totalPresentAllFrames} 屏`}
+                          </small>
+                        </div>
+                        <div className="db-present-sheet-popover-list">
+                          {presentSheets.map((sheet, idx) => {
+                            const active = sheet.id === currentPresentSheet.id;
+                            const label = cleanBoardSheetTitle(sheet.title, idx);
+                            return (
+                              <button
+                                key={sheet.id}
+                                type="button"
+                                role="option"
+                                aria-selected={active}
+                                data-testid={`present-sheet-option-${sheet.id}`}
+                                className={`db-present-sheet-option${active ? ' db-present-sheet-option--on' : ''}`}
+                                onClick={() => handleSelectPresentSheet(sheet.id)}
+                              >
+                                <span className="db-present-sheet-option-title">{label}</span>
+                                <small className="db-sheet-index-hint">{`${sheet.frames.length} 屏`}</small>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>,
+                      presentTheaterRef.current,
+                    )}
+                  </div>
+                </>
+              )}
+
+              <code
+                className="db-present-counter"
+                data-testid="present-frame-counter"
+                title={cleanSelectedTitle}
+              >
+                {currentIndex + 1} / {frameTotal}
+              </code>
+              {presentIsWinner && <span className="db-winner-pill">已拍板</span>}
+            </div>
+
+            <div className="db-present-zone db-present-zone--actions">
+              {!embedMode && (
+                <div className="db-present-decision-group" role="group" aria-label="演示选型与拍板">
+                  <button
+                    type="button"
+                    className={`db-u-btn db-u-btn--soft${presentVoteCount === 0 ? ' db-u-btn--icon' : ''}`}
+                    data-testid="present-vote-btn"
+                    aria-label={`赞同${presentVoteCount > 0 ? ` ${presentVoteCount}` : ''}`}
+                    aria-pressed={presentVotedByMe}
+                    onClick={() =>
+                      void executeFrameDecision(currentPresentFrame, {
+                        action: 'vote',
+                        sheetId: currentPresentSheet.id,
+                      })
+                    }
+                    title={`赞同${presentVoteCount > 0 ? `（已有 ${presentVoteCount} 票）` : ''}`}
+                  >
+                    <ThumbsUp size={15} />
+                    {presentVoteCount > 0 && <span className="db-present-count-num">{presentVoteCount}</span>}
+                  </button>
+                  <button
+                    type="button"
+                    className={`db-u-btn db-u-btn--soft${presentCommentCount === 0 ? ' db-u-btn--icon' : ''}`}
+                    data-testid="present-comment-btn"
+                    aria-label={`简评${presentCommentCount > 0 ? ` ${presentCommentCount}` : ''}`}
+                    onClick={() => {
+                      setReviewingSheetId(currentPresentSheet.id);
+                      setReviewingFrameId(currentPresentFrame.id);
+                      setCommentDraft('');
+                    }}
+                    title="查看或填写当前画面评审意见（不退出演示）"
+                  >
+                    <MessageSquare size={15} />
+                    {presentCommentCount > 0 && <span className="db-present-count-num">{presentCommentCount}</span>}
+                  </button>
+                  {canWrite && (
+                    <button
+                      type="button"
+                      className={`db-u-btn ${presentIsWinner ? 'db-dock-btn--winner' : 'db-u-btn--soft'}`}
+                      data-testid="present-winner-btn"
+                      aria-label={presentIsWinner ? '已拍板' : '拍板'}
+                      aria-pressed={presentIsWinner}
                       onClick={() =>
                         void executeFrameDecision(currentPresentFrame, {
-                          action: 'promote-requirement',
+                          action: 'select-winner',
+                          winner: !presentIsWinner,
                           sheetId: currentPresentSheet.id,
                         })
                       }
-                      title="以该胜出画面一键转为正式待出稿需求"
+                      title={presentIsWinner ? '已拍板为胜出方案（再次点击取消）' : '在演示中直接拍板选定此画面'}
                     >
-                      转需求
+                      <Award size={15} />
+                      <span>{presentIsWinner ? '已拍板' : '拍板'}</span>
                     </button>
-                  ) : null
-                )}
-                <span className="db-float-divider" aria-hidden="true" />
-              </div>
-            )}
-            {Math.abs(presentZoom - 1) > 0.005 && (
+                  )}
+                  {presentIsWinner && (
+                    activeBoard.promotedDesignKey && onOpenBrief ? (
+                      <button
+                        type="button"
+                        className="db-u-btn db-u-btn--soft"
+                        data-testid="present-open-brief-btn"
+                        onClick={() => onOpenBrief(activeBoard.promotedDesignKey!)}
+                      >
+                        看需求
+                      </button>
+                    ) : canWrite && allowPromoteToDesign ? (
+                      <button
+                        type="button"
+                        className="db-u-btn db-u-btn--soft"
+                        data-testid="present-promote-btn"
+                        onClick={() =>
+                          void executeFrameDecision(currentPresentFrame, {
+                            action: 'promote-requirement',
+                            sheetId: currentPresentSheet.id,
+                          })
+                        }
+                        title="以该胜出画面一键转为正式待出稿需求"
+                      >
+                        转需求
+                      </button>
+                    ) : null
+                  )}
+                </div>
+              )}
+
+              {Math.abs(presentZoom - 1) > 0.005 && (
+                <button
+                  type="button"
+                  className="db-u-btn db-u-btn--soft db-present-zoom-reset-btn"
+                  data-testid="present-zoom-reset-btn"
+                  onClick={() => setPresentZoom(1)}
+                  title="点击复位为默认演示比例"
+                >
+                  {`${Math.round(effectivePresentScale * 100)}% 复位`}
+                </button>
+              )}
+
               <button
                 type="button"
-                className="db-dock-btn db-dock-btn--outline db-present-zoom-reset-btn"
-                data-testid="present-zoom-reset-btn"
-                onClick={() => setPresentZoom(1)}
-                title="点击复位为默认演示比例"
+                className="db-u-btn db-present-fit-btn"
+                data-testid="present-fit-toggle-btn"
+                aria-pressed={presentFit === 'fit'}
+                onClick={() => {
+                  setPresentZoom(1);
+                  setPresentFit(mode => (mode === 'fit' ? 'actual' : 'fit'));
+                }}
+                title={
+                  presentFit === 'fit'
+                    ? `当前适应舞台 ${Math.round(presentScale * 100)}%，点击切至 100% 原始像素`
+                    : '当前 100% 原始像素，点击恢复适应舞台'
+                }
               >
-                {`${Math.round(effectivePresentScale * 100)}% · 复位`}
+                {presentFit === 'fit' ? `${Math.round(presentScale * 100)}%` : '100%'}
               </button>
-            )}
-            <button
-              type="button"
-              className="db-dock-btn db-dock-btn--outline"
-              data-testid="present-fit-toggle-btn"
-              aria-pressed={presentFit === 'fit'}
-              onClick={() => {
-                setPresentZoom(1);
-                setPresentFit(mode => (mode === 'fit' ? 'actual' : 'fit'));
-              }}
-              title="切换适应舞台完整比例或 100% 原始像素"
-            >
-              {presentFit === 'fit' ? `适应 ${Math.round(presentScale * 100)}%` : '100% 像素'}
-            </button>
-            <button
-              type="button"
-              className="db-dock-btn db-dock-btn--outline db-present-copy-btn"
-              data-testid="present-copy-link-btn"
-              onClick={() => {
-                const scopeSuffix = effectivePresentScope === 'all' ? '&scope=all' : '';
-                const sheetSuffix = presentSheets.length > 1 ? `&sheet=${encodeURIComponent(currentPresentSheet.id)}` : '';
-                const link = `${shareOrigin}/design?project=${encodeURIComponent(projectId)}&board=${encodeURIComponent(activeBoard.id)}&mode=present${sheetSuffix}&frame=${encodeURIComponent(currentPresentFrame.code)}${scopeSuffix}`;
-                void copyToClipboard(link);
-                announce(
-                  `已复制演示链接：/design?project=${projectId}&board=${activeBoard.id}&mode=present${sheetSuffix}&frame=${currentPresentFrame.code}${scopeSuffix}`,
-                );
-              }}
-            >
-              复制演示链接
-            </button>
-            <button
-              type="button"
-              className="db-dock-btn db-dock-btn--primary"
-              data-testid="present-exit-btn"
-              onClick={() =>
-                onTogglePresent(
-                  false,
-                  currentPresentFrame.code,
-                  currentPresentSheet.id,
-                  { fromOverview: presentReturnToOverview },
-                )
-              }
-            >
-              退出演示<span className="db-present-shortcut">(Esc)</span>
-            </button>
+
+              <button
+                type="button"
+                className="db-u-btn db-u-btn--icon db-present-copy-btn"
+                data-testid="present-copy-link-btn"
+                aria-label="复制演示链接"
+                title="复制当前演示画面的直达链接"
+                onClick={handleCopyPresentLink}
+              >
+                <Link2 size={16} />
+              </button>
+
+              <button
+                type="button"
+                className="db-u-btn db-u-btn--primary"
+                data-testid="present-exit-btn"
+                title="退出演示 (Esc)"
+                onClick={handleExitPresent}
+              >
+                <X size={15} />
+                <span>退出</span>
+              </button>
+            </div>
+          </header>
+        )}
+
+        {isMobile && presentSheetMenuOpen && (
+          <div
+            className="db-mobile-sheet-backdrop"
+            data-testid="present-mobile-sheet"
+            role="dialog"
+            aria-modal="true"
+            aria-label="演示范围与纸张切换"
+            onClick={() => setPresentSheetMenuOpen(false)}
+          >
+            <div className="db-mobile-bottom-sheet" onClick={e => e.stopPropagation()}>
+              <span className="db-mobile-sheet-grab" aria-hidden="true" />
+              <div className="db-mobile-sheet-head">
+                <strong>演示范围与纸张切换</strong>
+                <button
+                  type="button"
+                  className="db-m-btn db-m-btn--icon db-m-btn--ghost"
+                  aria-label="关闭"
+                  onClick={() => setPresentSheetMenuOpen(false)}
+                >
+                  <X size={16} />
+                </button>
+              </div>
+
+              {presentSheets.length > 1 && (
+                <>
+                  <div className="db-present-scope-switch db-present-scope-switch--full" role="group" aria-label="演示范围">
+                    <button
+                      type="button"
+                      className="db-present-scope-btn"
+                      data-testid="present-scope-all"
+                      aria-pressed={effectivePresentScope === 'all'}
+                      onClick={handleSwitchPresentScopeAll}
+                    >
+                      {`全部 ${totalPresentAllFrames} 屏（${presentSheets.length} 张纸）`}
+                    </button>
+                    <button
+                      type="button"
+                      className="db-present-scope-btn"
+                      data-testid="present-scope-sheet"
+                      aria-pressed={effectivePresentScope === 'sheet'}
+                      onClick={handleSwitchPresentScopeSheet}
+                    >
+                      {`仅看本纸（${currentPresentSheet.frames.length} 屏）`}
+                    </button>
+                  </div>
+
+                  <div className="db-mobile-sheet-list" role="listbox" aria-label="切换纸张">
+                    {presentSheets.map((sheet, idx) => {
+                      const active = sheet.id === currentPresentSheet.id;
+                      return (
+                        <button
+                          key={sheet.id}
+                          type="button"
+                          role="option"
+                          aria-selected={active}
+                          className={`db-present-sheet-option${active ? ' db-present-sheet-option--on' : ''}`}
+                          onClick={() => handleSelectPresentSheet(sheet.id)}
+                        >
+                          <span className="db-present-sheet-option-title">
+                            {cleanBoardSheetTitle(sheet.title, idx)}
+                          </span>
+                          <small className="db-sheet-index-hint">{`${sheet.frames.length} 屏`}</small>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </>
+              )}
+
+              {!embedMode && presentIsWinner && (
+                activeBoard.promotedDesignKey && onOpenBrief ? (
+                  <button
+                    type="button"
+                    className="db-m-btn db-m-btn--primary"
+                    data-testid="present-open-brief-btn"
+                    onClick={() => {
+                      setPresentSheetMenuOpen(false);
+                      onOpenBrief(activeBoard.promotedDesignKey!);
+                    }}
+                  >
+                    看需求
+                  </button>
+                ) : canWrite && allowPromoteToDesign ? (
+                  <button
+                    type="button"
+                    className="db-m-btn db-m-btn--primary"
+                    data-testid="present-promote-btn"
+                    onClick={() => {
+                      setPresentSheetMenuOpen(false);
+                      void executeFrameDecision(currentPresentFrame, {
+                        action: 'promote-requirement',
+                        sheetId: currentPresentSheet.id,
+                      });
+                    }}
+                  >
+                    以胜出方案转需求
+                  </button>
+                ) : null
+              )}
+
+              <div className="db-mobile-sheet-foot-actions">
+                <button
+                  type="button"
+                  className="db-m-btn"
+                  data-testid="present-fit-toggle-btn"
+                  aria-pressed={presentFit === 'fit'}
+                  onClick={() => {
+                    setPresentZoom(1);
+                    setPresentFit(mode => (mode === 'fit' ? 'actual' : 'fit'));
+                  }}
+                >
+                  {presentFit === 'fit' ? `适应舞台 ${Math.round(presentScale * 100)}%` : '100% 原始像素'}
+                </button>
+                <button
+                  type="button"
+                  className="db-m-btn"
+                  data-testid="present-copy-link-btn"
+                  onClick={() => {
+                    handleCopyPresentLink();
+                    setPresentSheetMenuOpen(false);
+                  }}
+                >
+                  <Link2 size={15} />
+                  <span>复制演示链接</span>
+                </button>
+              </div>
+            </div>
           </div>
-        </header>
+        )}
 
         <div ref={presentSpotlightRef} className="db-present-spotlight">
           <button
@@ -5309,6 +5668,15 @@ export function DesignBoardCanvas({
 
   const handleEnterPresentFromTopbar = () => {
     if (allArtifactsOpen) {
+      const filteredStart = overviewPresentStartRef.current;
+      if (filteredStart) {
+        void handlePresentFromOverview(
+          filteredStart.sheetId,
+          filteredStart.frameCode,
+          boardSheets.length > 1 ? 'all' : 'sheet',
+        );
+        return;
+      }
       const firstSheet = boardSheets.find(s => s.frames.length > 0);
       if (firstSheet && firstSheet.frames[0]) {
         void handlePresentFromOverview(
@@ -5994,117 +6362,214 @@ export function DesignBoardCanvas({
         </header>
       )}
       {isMobile && !embedMode && (
-        <header className="db-mobile-flow-bar" data-testid="board-mobile-topbar">
-          <div className="db-mobile-flow-row db-mobile-flow-row--primary">
-            {onBackToLibrary && (
-              <button
-                type="button"
-                className="db-topbar-back db-mobile-fill-ctrl"
-                data-testid="board-back-library-btn"
-                onClick={onBackToLibrary}
-              >
-                <ChevronLeft size={16} />
-                <span>返回</span>
-              </button>
-            )}
-            <div
-              className="db-static-draft-title db-static-draft-title--mobile"
-              data-testid="board-static-title"
-              title={`${activeBoard.id} · ${activeBoard.title}`}
-            >
-              <span className="db-static-draft-name">{activeBoard.title}</span>
-            </div>
-            <button
-              type="button"
-              className={`db-dock-btn db-dock-btn--outline db-mobile-fill-ctrl${allArtifactsOpen ? ' db-dock-btn--active-pill' : ''}`}
-              data-testid="board-all-artifacts-btn"
-              aria-pressed={allArtifactsOpen}
-              onClick={() => {
-                setSheetPopoverOpen(false);
-                setAllArtifactsOpen(v => !v);
-              }}
-            >
-              <LayoutGrid size={15} />
-              <span>{`全部 ${totalBoardFrameCount}`}</span>
-            </button>
-          </div>
-
-          <div className="db-mobile-flow-row db-mobile-flow-row--secondary">
-            <div className="db-sheet-popover-anchor db-sheet-popover-anchor--mobile" ref={isMobile ? sheetPopoverRef : undefined}>
-              <button
-                type="button"
-                className="db-sheet-trigger db-mobile-select-fill"
-                data-testid="board-sheet-switcher"
-                aria-expanded={allArtifactsOpen ? undefined : sheetPopoverOpen}
-                aria-haspopup={allArtifactsOpen ? undefined : 'listbox'}
-                onClick={() => {
-                  if (allArtifactsOpen) {
-                    setAllArtifactsOpen(false);
-                    setSheetPopoverOpen(false);
-                    return;
-                  }
-                  setSheetPopoverOpen(v => !v);
-                }}
-                title={
-                  allArtifactsOpen
-                    ? `返回当前稿纸画布：${cleanBoardSheetTitle(activeSheet?.title, activeSheetIndex)}`
-                    : `切换或管理稿纸（当前：${cleanBoardSheetTitle(activeSheet?.title, activeSheetIndex)}，共 ${boardSheets.length} 页）`
-                }
-              >
-                <Layers size={14} className="shrink-0" />
-                <span className="db-sheet-trigger-title">
-                  {allArtifactsOpen
-                    ? '返回当前稿纸'
-                    : cleanBoardSheetTitle(activeSheet?.title, activeSheetIndex)}
-                </span>
-                <small className="db-sheet-index-hint">{`${activeSheetIndex + 1}/${boardSheets.length}`}</small>
-                {sheetFreshness.unseenOtherCount > 0 && (
-                  <span
-                    className="db-sheet-unread-dot-only"
-                    data-testid="board-sheet-unread-badge"
-                    title={`${sheetFreshness.unseenOtherCount} 页有新更新`}
-                  >
-                    <i className="db-dot-orange" />
-                  </span>
-                )}
-                {!allArtifactsOpen && <ChevronDown size={13} className="db-board-select-arrow" />}
-              </button>
-              {!allArtifactsOpen && renderRichSheetPopover()}
-            </div>
-
-            <div className="db-mobile-flow-actions" role="toolbar" aria-label="窄屏草稿操作">
-              {canWrite && (
+        <>
+          <header className="db-mobile-flow-bar db-mobile-flow-bar--v2" data-testid="board-mobile-topbar">
+            <div className="db-mobile-flow-row db-mobile-flow-row--primary">
+              {onBackToLibrary && (
                 <button
                   type="button"
-                  className="db-dock-btn db-dock-btn--outline db-mobile-fill-ctrl"
-                  data-testid="board-import-html-btn"
-                  onClick={handleImportClick}
+                  className="db-m-btn db-m-btn--icon db-m-btn--ghost"
+                  data-testid="board-back-library-btn"
+                  aria-label="返回《设计》主页"
+                  onClick={onBackToLibrary}
                 >
-                  <Upload size={15} />
-                  <span>导入</span>
+                  <ChevronLeft size={18} />
                 </button>
               )}
+              <div
+                className="db-static-draft-title db-static-draft-title--mobile"
+                data-testid="board-static-title"
+                title={`${activeBoard.id} · ${activeBoard.title}`}
+              >
+                <span className="db-static-draft-name">{activeBoard.title}</span>
+              </div>
               <button
                 type="button"
-                className="db-dock-btn db-dock-btn--outline db-mobile-fill-ctrl"
+                className="db-m-btn db-m-btn--primary"
                 data-testid="board-open-present-btn"
                 onClick={handleEnterPresentFromTopbar}
               >
-                <Play size={15} />
-                <span>演示</span>
+                <Play size={14} />
+                <span>{allArtifactsOpen && boardSheets.length > 1 ? '演示全部' : '演示'}</span>
               </button>
               <button
                 type="button"
-                className="db-dock-btn db-dock-btn--primary"
-                data-testid="board-open-export-btn"
-                onClick={() => onOpenPanel('export')}
+                className="db-m-btn db-m-btn--icon"
+                data-testid="board-mobile-more-btn"
+                aria-label="更多草稿工具"
+                aria-expanded={mobileMoreSheetOpen}
+                onClick={() => setMobileMoreSheetOpen(true)}
               >
-                <Download size={15} />
-                <span>导出</span>
+                <MoreHorizontal size={17} />
               </button>
             </div>
-          </div>
-        </header>
+
+            <div className="db-mobile-flow-row db-mobile-flow-row--secondary">
+              <div className="db-sheet-popover-anchor db-sheet-popover-anchor--mobile" ref={isMobile ? sheetPopoverRef : undefined}>
+                <button
+                  type="button"
+                  className="db-sheet-trigger db-m-sheet-trigger"
+                  data-testid="board-sheet-switcher"
+                  aria-expanded={allArtifactsOpen ? undefined : sheetPopoverOpen}
+                  aria-haspopup={allArtifactsOpen ? undefined : 'listbox'}
+                  onClick={() => {
+                    if (allArtifactsOpen) {
+                      setAllArtifactsOpen(false);
+                      setSheetPopoverOpen(false);
+                      return;
+                    }
+                    setSheetPopoverOpen(v => !v);
+                  }}
+                  title={
+                    allArtifactsOpen
+                      ? `返回当前稿纸画布：${cleanBoardSheetTitle(activeSheet?.title, activeSheetIndex)}`
+                      : `切换或管理稿纸（当前：${cleanBoardSheetTitle(activeSheet?.title, activeSheetIndex)}，共 ${boardSheets.length} 页）`
+                  }
+                >
+                  <Layers size={14} className="shrink-0" />
+                  <span className="db-sheet-trigger-title">
+                    {allArtifactsOpen
+                      ? '返回当前稿纸'
+                      : cleanBoardSheetTitle(activeSheet?.title, activeSheetIndex)}
+                  </span>
+                  <small className="db-sheet-index-hint">{`${activeSheetIndex + 1}/${boardSheets.length}`}</small>
+                  {sheetFreshness.unseenOtherCount > 0 && (
+                    <span
+                      className="db-sheet-unread-dot-only"
+                      data-testid="board-sheet-unread-badge"
+                      title={`${sheetFreshness.unseenOtherCount} 页有新更新`}
+                    >
+                      <i className="db-dot-orange" />
+                    </span>
+                  )}
+                  {!allArtifactsOpen && <ChevronDown size={13} className="db-board-select-arrow" />}
+                </button>
+                {!allArtifactsOpen && renderRichSheetPopover()}
+              </div>
+
+              <button
+                type="button"
+                className={`db-m-btn${allArtifactsOpen ? ' db-m-btn--active' : ''}`}
+                data-testid="board-all-artifacts-btn"
+                aria-pressed={allArtifactsOpen}
+                onClick={() => {
+                  setSheetPopoverOpen(false);
+                  setAllArtifactsOpen(v => !v);
+                }}
+              >
+                <LayoutGrid size={14} />
+                <span>{`全部 ${totalBoardFrameCount}`}</span>
+              </button>
+            </div>
+          </header>
+
+          {mobileMoreSheetOpen && (
+            <div
+              className="db-mobile-sheet-backdrop"
+              data-testid="board-mobile-more-sheet"
+              role="dialog"
+              aria-modal="true"
+              aria-label="草稿工具与分享"
+              onClick={() => setMobileMoreSheetOpen(false)}
+            >
+              <div className="db-mobile-bottom-sheet" onClick={e => e.stopPropagation()}>
+                <span className="db-mobile-sheet-grab" aria-hidden="true" />
+                <div className="db-mobile-sheet-head">
+                  <strong>草稿工具与分享</strong>
+                  <button
+                    type="button"
+                    className="db-m-btn db-m-btn--icon db-m-btn--ghost"
+                    aria-label="关闭"
+                    onClick={() => setMobileMoreSheetOpen(false)}
+                  >
+                    <X size={16} />
+                  </button>
+                </div>
+                <div className="db-mobile-sheet-list">
+                  {canWrite && (
+                    <button
+                      type="button"
+                      className="db-present-sheet-option"
+                      data-testid="board-import-html-btn"
+                      onClick={() => {
+                        setMobileMoreSheetOpen(false);
+                        handleImportClick();
+                      }}
+                    >
+                      <span className="db-mobile-sheet-item-lead">
+                        <Upload size={15} />
+                        <span>导入 HTML / 网页托管</span>
+                      </span>
+                      <small className="db-sheet-index-hint">新增画框</small>
+                    </button>
+                  )}
+                  {!canWrite && onForkBoard && (
+                    <button
+                      type="button"
+                      className="db-present-sheet-option"
+                      data-testid="board-fork-personal-btn"
+                      onClick={() => {
+                        setMobileMoreSheetOpen(false);
+                        void onForkBoard(activeBoard);
+                      }}
+                    >
+                      <span className="db-mobile-sheet-item-lead">
+                        <Copy size={15} />
+                        <span>复制到我的个人空间</span>
+                      </span>
+                      <small className="db-sheet-index-hint">副本</small>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="db-present-sheet-option"
+                    data-testid="board-open-spec-btn"
+                    onClick={() => {
+                      setMobileMoreSheetOpen(false);
+                      onOpenPanel('spec');
+                    }}
+                  >
+                    <span className="db-mobile-sheet-item-lead">
+                      <BookOpen size={15} />
+                      <span>迷你设计规范</span>
+                    </span>
+                    <small className="db-sheet-index-hint">色彩与字阶</small>
+                  </button>
+                  <button
+                    type="button"
+                    className="db-present-sheet-option"
+                    data-testid="board-open-share-btn"
+                    onClick={() => {
+                      setMobileMoreSheetOpen(false);
+                      onOpenPanel('share');
+                    }}
+                  >
+                    <span className="db-mobile-sheet-item-lead">
+                      <Share2 size={15} />
+                      <span>深链与免登录分享</span>
+                    </span>
+                    <small className="db-sheet-index-hint">复制链接</small>
+                  </button>
+                  <button
+                    type="button"
+                    className="db-present-sheet-option"
+                    data-testid="board-open-export-btn"
+                    onClick={() => {
+                      setMobileMoreSheetOpen(false);
+                      onOpenPanel('export');
+                    }}
+                  >
+                    <span className="db-mobile-sheet-item-lead">
+                      <Download size={15} />
+                      <span>导出 .dc.html / PNG / PDF</span>
+                    </span>
+                    <small className="db-sheet-index-hint">打包交付</small>
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+        </>
       )}
 
       {/* Desktop Unified Non-Occluding Single Minimalist Studio Topbar */}
@@ -6161,13 +6626,13 @@ export function DesignBoardCanvas({
             {onBackToLibrary && (
               <button
                 type="button"
-                className="db-topbar-back db-mobile-fill-ctrl"
+                className="db-u-btn db-topbar-back-v2"
                 data-testid="board-back-library-btn"
                 onClick={onBackToLibrary}
                 title="返回《设计》主页（亦支持鼠标侧键返回）"
               >
-                <ChevronLeft size={18} />
-                <span>返回</span>
+                <ChevronLeft size={16} />
+                <span className="db-topbar-back-label">返回</span>
               </button>
             )}
 
@@ -6222,66 +6687,68 @@ export function DesignBoardCanvas({
               </div>
             )}
 
-            <div className="db-sheet-popover-anchor" ref={!isMobile ? sheetPopoverRef : undefined}>
+            <div className="db-topbar-nav-seg" role="group" aria-label="稿纸与全部稿件视图">
+              <div className="db-sheet-popover-anchor" ref={!isMobile ? sheetPopoverRef : undefined}>
+                <button
+                  type="button"
+                  className={`db-topbar-nav-item db-sheet-trigger-v2${!allArtifactsOpen ? ' db-topbar-nav-item--on' : ''}`}
+                  data-testid="board-sheet-switcher"
+                  aria-expanded={allArtifactsOpen ? undefined : sheetPopoverOpen}
+                  aria-haspopup={allArtifactsOpen ? undefined : 'listbox'}
+                  onClick={() => {
+                    if (allArtifactsOpen) {
+                      setAllArtifactsOpen(false);
+                      setSheetPopoverOpen(false);
+                      return;
+                    }
+                    setSheetPopoverOpen(v => !v);
+                  }}
+                  title={
+                    allArtifactsOpen
+                      ? `返回当前稿纸画布：${cleanBoardSheetTitle(activeSheet?.title, activeSheetIndex)}`
+                      : `切换稿纸、查看新旧与 Agent 改动或管理纸张（当前：${cleanBoardSheetTitle(activeSheet?.title, activeSheetIndex)}，共 ${boardSheets.length} 页）`
+                  }
+                >
+                  <Layers size={14} className="shrink-0" />
+                  <span className="db-sheet-trigger-title">
+                    {allArtifactsOpen
+                      ? '返回当前稿纸'
+                      : cleanBoardSheetTitle(activeSheet?.title, activeSheetIndex)}
+                  </span>
+                  <small className="db-sheet-index-hint">{`${activeSheetIndex + 1}/${boardSheets.length}`}</small>
+                  {sheetFreshness.unseenOtherCount > 0 && (
+                    <span
+                      className="db-sheet-unread-pill"
+                      data-testid="board-sheet-unread-badge"
+                    >
+                      <i className="db-dot-orange" aria-hidden="true" />
+                      <span>{`${sheetFreshness.unseenOtherCount} 页有更新`}</span>
+                    </span>
+                  )}
+                  {!allArtifactsOpen && <ChevronDown size={13} className="db-board-select-arrow" />}
+                </button>
+                {!allArtifactsOpen && renderRichSheetPopover()}
+              </div>
+
               <button
                 type="button"
-                className={`db-sheet-trigger${!allArtifactsOpen ? ' db-sheet-trigger--active' : ''}`}
-                data-testid="board-sheet-switcher"
-                aria-expanded={allArtifactsOpen ? undefined : sheetPopoverOpen}
-                aria-haspopup={allArtifactsOpen ? undefined : 'listbox'}
+                className={`db-topbar-nav-item db-all-trigger-btn${allArtifactsOpen ? ' db-topbar-nav-item--on' : ''}`}
+                data-testid="board-all-artifacts-btn"
+                aria-pressed={allArtifactsOpen}
                 onClick={() => {
-                  if (allArtifactsOpen) {
-                    setAllArtifactsOpen(false);
-                    setSheetPopoverOpen(false);
-                    return;
-                  }
-                  setSheetPopoverOpen(v => !v);
+                  setSheetPopoverOpen(false);
+                  setAllArtifactsOpen(v => !v);
                 }}
-                title={
-                  allArtifactsOpen
-                    ? `返回当前稿纸画布：${cleanBoardSheetTitle(activeSheet?.title, activeSheetIndex)}`
-                    : `切换稿纸、查看新旧与 Agent 改动或管理纸张（当前：${cleanBoardSheetTitle(activeSheet?.title, activeSheetIndex)}，共 ${boardSheets.length} 页）`
-                }
+                title="查看本草稿全部稿件（覆盖全部稿纸画面、便签评审与关联正式稿）"
               >
-                <Layers size={15} className="shrink-0" />
-                <span className="db-sheet-trigger-title">
-                  {allArtifactsOpen
-                    ? '返回当前稿纸'
-                    : cleanBoardSheetTitle(activeSheet?.title, activeSheetIndex)}
-                </span>
-                <small className="db-sheet-index-hint">{`${activeSheetIndex + 1}/${boardSheets.length}`}</small>
-                {sheetFreshness.unseenOtherCount > 0 && (
-                  <span
-                    className="db-sheet-unread-pill"
-                    data-testid="board-sheet-unread-badge"
-                  >
-                    <i className="db-dot-orange" aria-hidden="true" />
-                    <span>{`${sheetFreshness.unseenOtherCount} 页有更新`}</span>
-                  </span>
-                )}
-                {!allArtifactsOpen && <ChevronDown size={14} className="db-board-select-arrow" />}
+                <LayoutGrid size={14} />
+                <span>全部</span>
+                <small className="db-sheet-index-hint">{totalBoardFrameCount}</small>
               </button>
-              {!allArtifactsOpen && renderRichSheetPopover()}
             </div>
-
-            <button
-              type="button"
-              className={`db-dock-btn db-dock-btn--outline db-mobile-fill-ctrl db-all-trigger-btn${allArtifactsOpen ? ' db-dock-btn--active-pill' : ''}`}
-              data-testid="board-all-artifacts-btn"
-              aria-pressed={allArtifactsOpen}
-              onClick={() => {
-                setSheetPopoverOpen(false);
-                setAllArtifactsOpen(v => !v);
-              }}
-              title="查看本草稿全部稿件（覆盖全部稿纸画面、便签评审与关联正式稿）"
-            >
-              <LayoutGrid size={15} />
-              <span>全部稿件</span>
-              <small className="db-sheet-index-hint">{totalBoardFrameCount}</small>
-            </button>
           </div>
 
-          <div className="db-canvas-topbar-group" role="toolbar" aria-label="草稿排布与操作">
+          <div className="db-canvas-topbar-group db-canvas-topbar-group--actions" role="toolbar" aria-label="草稿操作">
             {saveStatus !== 'idle' && (
               <span
                 className="db-save-status-pill"
@@ -6296,71 +6763,16 @@ export function DesignBoardCanvas({
                     : '已保存'}
               </span>
             )}
-            {!allArtifactsOpen && (
-              <div className="db-studio-seg" role="group" aria-label="画面排布预设">
-                <button
-                  type="button"
-                  className="db-dock-btn db-dock-btn--preset"
-                  data-testid="layout-preset-compare-2"
-                  aria-label="2×2 双列对比排布"
-                  aria-pressed={!hasManualPins && layoutMode === 'compare-2'}
-                  title="2×2 双列对比排布（固定 2 列，适合前后对照或双方案并排审阅）"
-                  onClick={() => applyPresetLayout('compare-2')}
-                >
-                  <Grid2X2 size={15} />
-                  <span>2×2</span>
-                </button>
-                <button
-                  type="button"
-                  className="db-dock-btn db-dock-btn--preset"
-                  data-testid="layout-preset-grid-4"
-                  aria-label="4×4 四列矩阵排布"
-                  aria-pressed={!hasManualPins && layoutMode === 'grid-4'}
-                  title="4×4 四列矩阵排布（固定 4 列，适合 8–16+ 屏完整业务流全览）"
-                  onClick={() => applyPresetLayout('grid-4')}
-                >
-                  <LayoutGrid size={15} />
-                  <span>4×4</span>
-                </button>
-                <button
-                  type="button"
-                  className="db-dock-btn db-dock-btn--preset"
-                  data-testid="layout-preset-grid"
-                  aria-label="适屏智能排布"
-                  aria-pressed={
-                    !hasManualPins &&
-                    (layoutMode === 'autofit' || layoutMode === 'grid' || layoutMode === 'freeform')
-                  }
-                  title="适屏智能排布（按当前屏幕比例与画框尺寸自动求解最优列数铺满）"
-                  onClick={() => applyPresetLayout('autofit')}
-                >
-                  <Maximize2 size={15} />
-                  <span>适屏</span>
-                </button>
-                <button
-                  type="button"
-                  className="db-dock-btn db-dock-btn--preset"
-                  data-testid="layout-preset-row"
-                  aria-label="单行流程排布"
-                  aria-pressed={!hasManualPins && layoutMode === 'row'}
-                  title="单行横向流程排布（适合 2–5 步连续交互流）"
-                  onClick={() => applyPresetLayout('row')}
-                >
-                  <Rows3 size={15} />
-                  <span>单行</span>
-                </button>
-              </div>
-            )}
 
             {!canWrite && onForkBoard && (
               <button
                 type="button"
-                className="db-dock-btn db-dock-btn--outline"
+                className="db-u-btn db-u-btn--soft db-topbar-wide-only"
                 data-testid="board-fork-personal-btn"
                 onClick={() => void onForkBoard(activeBoard)}
                 title="复制一份到我的个人空间（免申请权限）"
               >
-                <Copy size={17} />
+                <Copy size={15} />
                 <span>复制副本</span>
               </button>
             )}
@@ -6368,61 +6780,126 @@ export function DesignBoardCanvas({
             {canWrite && (
               <button
                 type="button"
-                className="db-dock-btn db-dock-btn--outline"
+                className="db-u-btn db-u-btn--icon db-topbar-wide-only"
                 data-testid="board-import-html-btn"
+                aria-label="导入 HTML / ZIP"
                 onClick={handleImportClick}
                 title="导入本地 HTML / .dc.html / .zip 或从 MAP 网页托管导入"
               >
-                <Upload size={17} />
-                <span>导入</span>
+                <Upload size={16} />
               </button>
             )}
 
             <button
               type="button"
-              className="db-dock-btn db-dock-btn--icon db-dock-btn--outline"
+              className="db-u-btn db-u-btn--icon db-topbar-wide-only"
               data-testid="board-open-spec-btn"
               aria-label="迷你设计规范"
               title="查看项目迷你设计规范（色彩体系、字阶、约束等级与一键提示词）"
               onClick={() => onOpenPanel('spec')}
             >
-              <BookOpen size={18} />
+              <BookOpen size={16} />
             </button>
 
             <button
               type="button"
-              className="db-dock-btn db-dock-btn--icon db-dock-btn--outline"
+              className="db-u-btn db-u-btn--icon db-topbar-wide-only"
               data-testid="board-open-share-btn"
               aria-label="深链与免登录分享"
               title="帧级深链与免登录只读签名分享"
               onClick={() => onOpenPanel('share')}
             >
-              <Share2 size={18} />
+              <Share2 size={16} />
             </button>
+
+            <details className="db-topbar-more-menu">
+              <summary
+                className="db-u-btn db-u-btn--icon db-u-btn--soft"
+                data-testid="board-more-tools-trigger"
+                aria-label="更多草稿工具"
+                title="导入 / 迷你设计规范 / 深链与只读分享"
+              >
+                <MoreHorizontal size={16} />
+              </summary>
+              <div className="db-topbar-more-popover" data-testid="board-more-tools-popover">
+                {canWrite && (
+                  <button
+                    type="button"
+                    className="db-zoom-pop-item"
+                    onClick={event => {
+                      const det = event.currentTarget.closest('details');
+                      if (det) det.open = false;
+                      handleImportClick();
+                    }}
+                  >
+                    <span className="db-mobile-sheet-item-lead"><Upload size={14} /><span>导入 HTML / 网页托管</span></span>
+                  </button>
+                )}
+                {!canWrite && onForkBoard && (
+                  <button
+                    type="button"
+                    className="db-zoom-pop-item"
+                    onClick={event => {
+                      const det = event.currentTarget.closest('details');
+                      if (det) det.open = false;
+                      void onForkBoard(activeBoard);
+                    }}
+                  >
+                    <span className="db-mobile-sheet-item-lead"><Copy size={14} /><span>复制副本</span></span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="db-zoom-pop-item"
+                  onClick={event => {
+                    const det = event.currentTarget.closest('details');
+                    if (det) det.open = false;
+                    onOpenPanel('spec');
+                  }}
+                >
+                  <span className="db-mobile-sheet-item-lead"><BookOpen size={14} /><span>迷你设计规范</span></span>
+                </button>
+                <button
+                  type="button"
+                  className="db-zoom-pop-item"
+                  onClick={event => {
+                    const det = event.currentTarget.closest('details');
+                    if (det) det.open = false;
+                    onOpenPanel('share');
+                  }}
+                >
+                  <span className="db-mobile-sheet-item-lead"><Share2 size={14} /><span>深链与只读分享</span></span>
+                </button>
+              </div>
+            </details>
 
             <button
               type="button"
-              className="db-dock-btn db-dock-btn--outline"
+              className={`db-u-btn ${allArtifactsOpen ? 'db-u-btn--accent' : 'db-u-btn--soft'}`}
               data-testid="board-open-present-btn"
               title={
                 allArtifactsOpen && boardSheets.length > 1
-                  ? `跨全部 ${boardSheets.length} 张纸连续演示 ${totalBoardFrameCount} 屏 (Alt+P)`
+                  ? `跨全部 ${boardSheets.length} 张纸连续演示共 ${totalBoardFrameCount} 屏 (Alt+P)`
                   : '全屏逐帧交互演示 (Alt+P)'
               }
               onClick={handleEnterPresentFromTopbar}
             >
-              <Play size={17} />
-              <span>演示</span>
+              <Play size={14} />
+              <span>
+                {allArtifactsOpen && boardSheets.length > 1
+                  ? `演示全部 ${totalBoardFrameCount} 屏`
+                  : '演示'}
+              </span>
             </button>
 
             <button
               type="button"
-              className="db-dock-btn db-dock-btn--primary"
+              className={`db-u-btn ${allArtifactsOpen ? 'db-u-btn--soft' : 'db-u-btn--primary'}`}
               data-testid="board-open-export-btn"
               title="导出 .dc.html / .zip / 2x PNG / PDF 与 MCP 交接 (Ctrl+Shift+E)"
               onClick={() => onOpenPanel('export')}
             >
-              <Download size={17} />
+              <Download size={14} />
               <span>导出</span>
             </button>
           </div>
@@ -6449,6 +6926,9 @@ export function DesignBoardCanvas({
           onOpenBrief={onOpenBrief}
           onOpenSharePanel={() => onOpenPanel('share')}
           onCloseOverview={() => setAllArtifactsOpen(false)}
+          onStartTargetChange={target => {
+            overviewPresentStartRef.current = target;
+          }}
         />
       )}
 
@@ -7488,6 +7968,104 @@ export function DesignBoardCanvas({
               >
                 <Plus size={18} />
               </button>
+
+              {!embedMode && (
+                <>
+                  <span className="db-float-divider" aria-hidden="true" />
+                  <details className="db-zoom-menu db-layout-menu">
+                    <summary
+                      className="db-zoom-menu-trigger db-layout-menu-trigger"
+                      data-testid="board-layout-menu-trigger"
+                      title="切换画面自动排布方式（2×2 / 4×4 / 适屏 / 单行）"
+                    >
+                      {layoutMode === 'compare-2' ? (
+                        <Grid2X2 size={14} />
+                      ) : layoutMode === 'grid-4' ? (
+                        <LayoutGrid size={14} />
+                      ) : layoutMode === 'row' ? (
+                        <Rows3 size={14} />
+                      ) : (
+                        <Maximize2 size={14} />
+                      )}
+                      <span>
+                        {layoutMode === 'compare-2'
+                          ? '排布 · 2×2'
+                          : layoutMode === 'grid-4'
+                            ? '排布 · 4×4'
+                            : layoutMode === 'row'
+                              ? '排布 · 单行'
+                              : '排布 · 适屏'}
+                      </span>
+                      <ChevronDown size={13} className="db-zoom-menu-chevron" aria-hidden />
+                    </summary>
+                    <div className="db-zoom-popover db-layout-popover" data-testid="board-layout-popover">
+                      <button
+                        type="button"
+                        className="db-zoom-pop-item"
+                        data-testid="layout-preset-compare-2"
+                        aria-label="2×2 双列对比排布"
+                        aria-pressed={!hasManualPins && layoutMode === 'compare-2'}
+                        onClick={event => {
+                          const det = event.currentTarget.closest('details');
+                          if (det) det.open = false;
+                          applyPresetLayout('compare-2');
+                        }}
+                      >
+                        <span className="db-mobile-sheet-item-lead"><Grid2X2 size={14} /><span>2×2 双列对比</span></span>
+                        <small>前后对照</small>
+                      </button>
+                      <button
+                        type="button"
+                        className="db-zoom-pop-item"
+                        data-testid="layout-preset-grid-4"
+                        aria-label="4×4 四列矩阵排布"
+                        aria-pressed={!hasManualPins && layoutMode === 'grid-4'}
+                        onClick={event => {
+                          const det = event.currentTarget.closest('details');
+                          if (det) det.open = false;
+                          applyPresetLayout('grid-4');
+                        }}
+                      >
+                        <span className="db-mobile-sheet-item-lead"><LayoutGrid size={14} /><span>4×4 四列矩阵</span></span>
+                        <small>多屏全览</small>
+                      </button>
+                      <button
+                        type="button"
+                        className="db-zoom-pop-item"
+                        data-testid="layout-preset-grid"
+                        aria-label="适屏智能排布"
+                        aria-pressed={
+                          !hasManualPins &&
+                          (layoutMode === 'autofit' || layoutMode === 'grid' || layoutMode === 'freeform')
+                        }
+                        onClick={event => {
+                          const det = event.currentTarget.closest('details');
+                          if (det) det.open = false;
+                          applyPresetLayout('autofit');
+                        }}
+                      >
+                        <span className="db-mobile-sheet-item-lead"><Maximize2 size={14} /><span>适屏智能排布</span></span>
+                        <small>自动铺满</small>
+                      </button>
+                      <button
+                        type="button"
+                        className="db-zoom-pop-item"
+                        data-testid="layout-preset-row"
+                        aria-label="单行流程排布"
+                        aria-pressed={!hasManualPins && layoutMode === 'row'}
+                        onClick={event => {
+                          const det = event.currentTarget.closest('details');
+                          if (det) det.open = false;
+                          applyPresetLayout('row');
+                        }}
+                      >
+                        <span className="db-mobile-sheet-item-lead"><Rows3 size={14} /><span>单行流程排布</span></span>
+                        <small>2–5 步串联</small>
+                      </button>
+                    </div>
+                  </details>
+                </>
+              )}
             </footer>
 
             {/* Collapsible Radar Minimap */}

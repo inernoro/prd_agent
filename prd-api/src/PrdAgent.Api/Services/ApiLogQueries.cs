@@ -15,8 +15,19 @@ internal static partial class ApiLogQueries
     private const int DatedPreviewLimit = 131072;
     private const int PreviewCandidates = 2048;
 
-    // 按数据库对象隔离，同一进程内并发刷新共享一次读取。只缓存筛选值，不缓存用户名或正文。
-    private static readonly ConditionalWeakTable<IMongoDatabase, TeamActivityQueryCache<BsonDocument>> Metadata = new();
+    // 筛选项先由默认统计填充，独立请求和统计在同一把扫描锁内复查。完整元数据单独保留。
+    private static readonly ConditionalWeakTable<IMongoDatabase, MetadataCache> Metadata = new();
+
+    private sealed class MetadataCache
+    {
+        private static readonly TimeSpan Lifetime = TimeSpan.FromMinutes(5);
+        private sealed record Entry(BsonDocument Values, long Created);
+        private volatile Entry? _filters;
+        public readonly TeamActivityQueryCache<BsonDocument> Full = new(Lifetime);
+        public BsonDocument? Filters => _filters is { } entry && Stopwatch.GetElapsedTime(entry.Created) < Lifetime
+            ? entry.Values : null;
+        public void Publish(BsonDocument filters) => _filters = new(filters, Stopwatch.GetTimestamp());
+    }
 
     // 多个页面可能同时请求筛选项和首屏。错开同一实例、同一库的全历史聚合，等待计入调用方时限。
     // 缓存命中、进行中轮询和当页预览不排队。
@@ -32,11 +43,19 @@ internal static partial class ApiLogQueries
 
     internal static Task<BsonDocument> MetadataAsync(IMongoCollection<ApiRequestLog> logs, CancellationToken ct, bool filtersOnly = false)
     {
-        var cache = Metadata.GetValue(logs.Database, _ => new(TimeSpan.FromMinutes(5)));
-        return cache.GetAsync(filtersOnly ? "filters" : "api", async () =>
+        var cache = Metadata.GetValue(logs.Database, _ => new());
+        if (filtersOnly && cache.Filters is { } ready) return Task.FromResult(ready).WaitAsync(ct);
+        if (filtersOnly) return ScanAsync(logs.Database, ct, async () =>
+        {
+            if (cache.Filters is { } filled) return filled;
+            var values = await ReadMetadataAsync(logs, ct, true);
+            cache.Publish(values);
+            return values;
+        });
+        return cache.Full.GetAsync("api", async () =>
         {
             using var deadline = new CancellationTokenSource(RequestLimit);
-            return await ScanAsync(logs.Database, deadline.Token, () => ReadMetadataAsync(logs, deadline.Token, filtersOnly));
+            return await ScanAsync(logs.Database, deadline.Token, () => ReadMetadataAsync(logs, deadline.Token, false));
         }).WaitAsync(ct);
     }
 
@@ -268,7 +287,7 @@ internal static partial class ApiLogQueries
                 var address = new Address(Guid.NewGuid().ToString("N"), scope);
                 cache.Add(new Block(address, 0, null, keys,
                     keys.Sum(k => k.Bytes), new QueryLifetime(clock ?? TimeProvider.System))
-                    { Floor = floor, PreviousCount = previous?.Total, Cutoff = cutoff, ReadStarted = started });
+                    { Floor = floor, Cutoff = cutoff, ReadStarted = started });
                 return new(rows, null, address.Key, HistoryKey: address.Key, PreviewHasMore: keys.Length > size);
             }
 

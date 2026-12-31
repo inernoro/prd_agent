@@ -2124,6 +2124,7 @@ main.cds-main {
   gap: 8px;
   text-align: left;
   cursor: pointer;
+  overflow: hidden;
   transition: transform 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease, opacity 0.16s ease;
 }
 
@@ -3614,14 +3615,15 @@ main.cds-main {
   display: inline-flex;
   align-items: center;
   gap: 0.1875rem;
+  height: 2.25rem;
   padding: 0.1875rem;
-  border-radius: 0.625rem;
+  border-radius: 0.5625rem;
   background: var(--db-card-alt);
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
 }
 
 .db-all-tab {
-  height: 1.9375rem;
+  height: 1.875rem;
   padding: 0 0.6875rem;
   border: 0;
   border-radius: 0.4375rem;
@@ -3672,7 +3674,7 @@ main.cds-main {
 }
 
 .db-all-search-input {
-  height: 2.125rem;
+  height: 2.25rem;
   width: min(17rem, 62vw);
   padding: 0 1.875rem 0 2.0625rem;
   border-radius: 0.5625rem;
@@ -5468,4 +5470,689 @@ button.db-folder-chip:hover {
   border-radius: 999px;
   background: hsl(var(--primary));
   flex: none;
+}
+
+/* =========================================================================
+   DRAFT WORKSPACE TOPBAR REDESIGN (Approved BRD-F3FAA1 sheet-12)
+   Unified 2.25rem borderless controls on PC, 3-zone Present bar, bottom-dock
+   layout switcher, 960px progressive collapse, & 375px zero-overlap mobile
+   ========================================================================= */
+
+.db-u-btn {
+  height: 2.25rem;
+  min-height: 2.25rem;
+  padding: 0 0.6875rem;
+  border: 0;
+  border-radius: 0.5rem;
+  background: transparent;
+  color: var(--db-ink);
+  font-family: var(--db-font-sans);
+  font-size: 0.8125rem;
+  font-weight: 560;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.3125rem;
+  white-space: nowrap;
+  cursor: pointer;
+  flex: none;
+  transition: background-color 0.14s ease, color 0.14s ease, opacity 0.14s ease;
+}
+
+.db-u-btn:hover {
+  background: var(--db-card-alt);
+}
+
+.db-u-btn--soft {
+  background: var(--db-card-alt);
+}
+
+.db-u-btn--soft:hover {
+  background: var(--db-inset);
+}
+
+.db-u-btn--icon {
+  width: 2.25rem;
+  min-width: 2.25rem;
+  padding: 0;
+}
+
+.db-u-btn--primary {
+  background: var(--db-active-bg);
+  color: var(--db-active-ink);
+  font-weight: 650;
+  padding: 0 0.75rem;
+}
+
+.db-u-btn--primary:hover {
+  background: var(--db-active-bg);
+  opacity: 0.9;
+}
+
+.db-u-btn--accent {
+  background: hsl(var(--primary));
+  color: hsl(var(--primary-foreground, 222 24% 8%));
+  font-weight: 650;
+  padding: 0 0.75rem;
+}
+
+.db-u-btn--accent:hover {
+  background: hsl(var(--primary));
+  opacity: 0.92;
+}
+
+.db-u-btn[aria-pressed='true']:not(.db-dock-btn--winner):not(.db-present-fit-btn) {
+  background: var(--db-seg-on-bg);
+  box-shadow: inset 0 0 0 1px var(--db-line-strong);
+  font-weight: 650;
+}
+
+/* Desktop Studio Topbar: unified borderless nav segment + right-zone tightening */
+.db-canvas-topbar--studio {
+  min-height: 3.125rem;
+  padding: 0.4375rem 0.875rem;
+  gap: 0.625rem;
+}
+
+.db-canvas-topbar-group--actions {
+  gap: 0.375rem;
+}
+
+.db-topbar-nav-seg {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.1875rem;
+  height: 2.25rem;
+  padding: 0.1875rem;
+  border-radius: 0.5625rem;
+  background: var(--db-card-alt);
+  min-width: 0;
+  flex: 0 1 auto;
+}
+
+.db-topbar-nav-seg > .db-sheet-popover-anchor {
+  max-width: min(19rem, 26vw);
+  height: 100%;
+}
+
+.db-topbar-nav-item {
+  height: 1.875rem;
+  min-height: 1.875rem;
+  padding: 0 0.5625rem;
+  border: 0;
+  border-radius: 0.4375rem;
+  background: transparent;
+  color: var(--db-sub);
+  font-family: var(--db-font-sans);
+  font-size: 0.8125rem;
+  font-weight: 560;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  white-space: nowrap;
+  cursor: pointer;
+  max-width: 100%;
+  overflow: hidden;
+  transition: background-color 0.14s ease, color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.db-topbar-nav-item:hover {
+  color: var(--db-ink);
+}
+
+.db-topbar-nav-item--on {
+  background: var(--db-card-bg);
+  color: var(--db-ink);
+  font-weight: 650;
+  box-shadow: 0 1px 2px rgba(28, 25, 23, 0.08);
+}
+
+.db-topbar-more-menu {
+  position: relative;
+  display: none;
+}
+
+.db-topbar-more-menu > summary {
+  list-style: none;
+}
+
+.db-topbar-more-menu > summary::-webkit-details-marker {
+  display: none;
+}
+
+.db-topbar-more-popover {
+  position: absolute;
+  top: calc(100% + 0.5rem);
+  right: 0;
+  z-index: 80;
+  min-width: 13.5rem;
+  padding: 0.375rem;
+  border-radius: 0.75rem;
+  background: var(--db-card-bg);
+  border: 1px solid var(--db-line);
+  box-shadow: var(--db-float-shadow);
+  display: flex;
+  flex-direction: column;
+  gap: 0.125rem;
+}
+
+/* Narrow Desktop (768..1279px): hide inline BRD ID; <1100px collapse low-freq tools into ... */
+@media (max-width: 1279px) {
+  .db-static-draft-id {
+    display: none;
+  }
+}
+
+@media (max-width: 1099px) {
+  .db-topbar-wide-only,
+  .db-topbar-back-label {
+    display: none !important;
+  }
+
+  .db-topbar-back-v2 {
+    width: 2.25rem;
+    min-width: 2.25rem;
+    padding: 0;
+  }
+
+  .db-topbar-more-menu {
+    display: inline-flex;
+  }
+}
+
+/* Bottom Floating Dock Layout Switcher */
+.db-layout-menu-trigger {
+  gap: 0.3125rem;
+  padding: 0 0.5625rem;
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
+
+@media (max-width: 960px) {
+  .db-layout-menu-trigger > span {
+    display: none;
+  }
+}
+
+.db-layout-popover {
+  min-width: 14.5rem;
+}
+
+/* Desktop Present 3-Zone Header (zero native <select>, uniform 2.25rem height) */
+.db-present-header--desktop {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 0.75rem;
+  min-height: 3.125rem;
+  padding: 0.4375rem 0.875rem;
+  border-bottom: 1px solid var(--db-line);
+}
+
+.db-present-zone {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  min-width: 0;
+  white-space: nowrap;
+}
+
+.db-present-zone--lead {
+  justify-self: start;
+  max-width: 100%;
+  overflow: hidden;
+}
+
+.db-present-zone--center {
+  justify-self: center;
+}
+
+.db-present-zone--actions {
+  justify-self: end;
+}
+
+.db-present-title {
+  font-family: var(--db-font-sans);
+  font-size: 0.875rem;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+  color: var(--db-ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.db-present-header--desktop .db-present-scope-switch {
+  height: 2.25rem;
+  padding: 0.1875rem;
+  border-radius: 0.5625rem;
+  background: var(--db-card-alt);
+  gap: 0.125rem;
+}
+
+.db-present-header--desktop .db-present-scope-btn {
+  height: 1.875rem;
+  padding: 0 0.5625rem;
+  border-radius: 0.4375rem;
+  font-size: 0.8125rem;
+}
+
+.db-present-sheet-anchor {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.db-present-sheet-trigger {
+  height: 2.25rem;
+  min-height: 2.25rem;
+  max-width: min(17rem, 26vw);
+  padding: 0 0.5625rem 0 0.6875rem;
+  border: 0;
+  border-radius: 0.5625rem;
+  background: var(--db-card-alt);
+  color: var(--db-ink);
+  font-family: var(--db-font-sans);
+  font-size: 0.8125rem;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  transition: background-color 0.14s ease;
+}
+
+.db-present-sheet-trigger:hover {
+  background: var(--db-inset);
+}
+
+.db-present-sheet-trigger-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.db-present-sheet-popover {
+  z-index: 90;
+  box-sizing: border-box;
+  padding: 0.5rem;
+  border-radius: 0.875rem;
+  background: var(--db-card-bg);
+  border: 1px solid var(--db-line);
+  box-shadow: var(--db-float-shadow);
+  display: flex;
+  flex-direction: column;
+  gap: 0.375rem;
+}
+
+.db-present-sheet-popover-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.1875rem 0.5rem 0.25rem;
+  font-size: 0.75rem;
+  font-weight: 650;
+  color: var(--db-muted);
+}
+
+.db-present-sheet-popover-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.125rem;
+  max-height: 18rem;
+  overflow-y: auto;
+}
+
+.db-present-sheet-option {
+  width: 100%;
+  min-height: 2.25rem;
+  padding: 0.375rem 0.5625rem;
+  border: 0;
+  border-radius: 0.5rem;
+  background: transparent;
+  color: var(--db-ink);
+  font-family: var(--db-font-sans);
+  font-size: 0.8125rem;
+  font-weight: 540;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.625rem;
+  text-align: left;
+  cursor: pointer;
+}
+
+.db-present-sheet-option:hover {
+  background: var(--db-card-alt);
+}
+
+.db-present-sheet-option--on {
+  background: var(--db-card-alt);
+  font-weight: 660;
+}
+
+.db-present-sheet-option-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.db-present-counter {
+  height: 2.25rem;
+  padding: 0 0.4375rem;
+  display: inline-flex;
+  align-items: center;
+  font-family: var(--db-font-mono);
+  font-size: 0.8125rem;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  color: var(--db-ink);
+  white-space: nowrap;
+}
+
+.db-present-count-num {
+  font-family: var(--db-font-mono);
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.db-present-fit-btn {
+  font-family: var(--db-font-mono);
+  font-size: 0.8125rem;
+  font-variant-numeric: tabular-nums;
+  padding: 0 0.5rem;
+}
+
+@media (max-width: 1099px) {
+  .db-present-header--desktop {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    gap: 0.5rem;
+  }
+
+  .db-present-title {
+    max-width: 9rem;
+  }
+
+  .db-present-sheet-trigger {
+    max-width: 11rem;
+  }
+}
+
+/* All-Artifacts Overview Sort Segmented Control: locked to exact 2.25rem */
+.db-all-sort-seg {
+  height: 2.25rem;
+  padding: 0.1875rem;
+  border-radius: 0.5625rem;
+  background: var(--db-card-alt);
+  display: inline-flex;
+  align-items: center;
+  gap: 0.125rem;
+}
+
+.db-all-sort-btn {
+  height: 1.875rem;
+  padding: 0 0.625rem;
+  border: 0;
+  border-radius: 0.4375rem;
+  background: transparent;
+  color: var(--db-sub);
+  font-family: var(--db-font-sans);
+  font-size: 0.8125rem;
+  font-weight: 560;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.db-all-sort-btn--on {
+  background: var(--db-card-bg);
+  color: var(--db-ink);
+  font-weight: 650;
+  box-shadow: 0 1px 2px rgba(28, 25, 23, 0.08);
+}
+
+/* Mobile 375px Canvas (88px dual-row) + Present (48px single-row) + Bottom Sheets */
+.db-m-btn {
+  position: relative;
+  height: 2.375rem;
+  min-height: 2.375rem;
+  padding: 0 0.6875rem;
+  border: 0;
+  border-radius: 0.5rem;
+  background: var(--db-card-alt);
+  color: var(--db-ink);
+  font-family: var(--db-font-sans);
+  font-size: 0.8125rem;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.25rem;
+  white-space: nowrap;
+  flex: none;
+  cursor: pointer;
+}
+
+.db-m-btn::after {
+  content: '';
+  position: absolute;
+  inset: -0.375rem;
+}
+
+.db-m-btn--icon {
+  width: 2.375rem;
+  min-width: 2.375rem;
+  padding: 0;
+}
+
+.db-m-btn--ghost {
+  background: transparent;
+}
+
+.db-m-btn--primary {
+  background: var(--db-active-bg);
+  color: var(--db-active-ink);
+  font-weight: 650;
+}
+
+.db-m-btn--active {
+  background: var(--db-card-bg);
+  box-shadow: 0 1px 2px rgba(28, 25, 23, 0.08), 0 0 0 1px var(--db-line-strong);
+  font-weight: 660;
+}
+
+.db-mobile-flow-bar--v2 {
+  padding: 0.3125rem 0.625rem 0.4375rem;
+  gap: 0.375rem;
+  background: color-mix(in srgb, var(--db-canvas-bg) 94%, transparent);
+  border-bottom: 0;
+}
+
+.db-mobile-flow-bar--v2 .db-mobile-flow-row--primary {
+  min-height: 2.5rem;
+  gap: 0.375rem;
+}
+
+.db-mobile-flow-bar--v2 .db-mobile-flow-row--secondary {
+  min-height: 2.375rem;
+  gap: 0.5rem;
+}
+
+.db-m-sheet-trigger {
+  height: 2.375rem;
+  min-height: 2.375rem;
+  border-radius: 0.5rem;
+  background: var(--db-card-alt);
+  box-shadow: none;
+}
+
+.db-present-header--mobile {
+  height: 3.125rem;
+  min-height: 3.125rem;
+  padding: 0 0.5rem;
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.375rem;
+  border-bottom: 1px solid var(--db-line);
+}
+
+.db-m-present-center-btn {
+  flex: 1 1 0%;
+  min-width: 0;
+  justify-content: center;
+  padding: 0 0.5625rem;
+  gap: 0.375rem;
+  overflow: hidden;
+}
+
+.db-m-present-center-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.db-present-counter-inline {
+  font-family: var(--db-font-mono);
+  font-size: 0.75rem;
+  font-weight: 650;
+  color: var(--db-muted);
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
+
+.db-m-present-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  flex: none;
+}
+
+.db-m-present-actions > .db-m-btn::after {
+  inset: -0.375rem -0.125rem;
+}
+
+.db-mobile-sheet-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 120;
+  background: rgba(15, 13, 11, 0.42);
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+}
+
+.db-mobile-bottom-sheet {
+  width: 100%;
+  max-width: 32rem;
+  max-height: 78vh;
+  overflow-y: auto;
+  border-radius: 1rem 1rem 0 0;
+  background: var(--db-card-bg);
+  color: var(--db-ink);
+  box-shadow: 0 -0.75rem 2rem -0.5rem rgba(15, 13, 11, 0.28);
+  padding: 0.5rem 0.875rem calc(1rem + env(safe-area-inset-bottom, 0px));
+  display: flex;
+  flex-direction: column;
+  gap: 0.625rem;
+}
+
+.db-mobile-sheet-grab {
+  width: 2.25rem;
+  height: 0.25rem;
+  border-radius: 999px;
+  background: var(--db-line-strong);
+  align-self: center;
+}
+
+.db-mobile-sheet-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 0.9375rem;
+}
+
+.db-present-scope-switch--full {
+  width: 100%;
+  height: 2.375rem;
+  padding: 0.1875rem;
+  background: var(--db-card-alt);
+  border-radius: 0.5625rem;
+}
+
+.db-present-scope-switch--full > .db-present-scope-btn {
+  flex: 1 1 0%;
+  height: 2rem;
+  font-size: 0.8125rem;
+}
+
+.db-mobile-sheet-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.1875rem;
+}
+
+.db-mobile-sheet-item-lead {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+}
+
+.db-mobile-sheet-foot-actions {
+  display: flex;
+  gap: 0.5rem;
+  padding-top: 0.25rem;
+}
+
+.db-mobile-sheet-foot-actions > .db-m-btn {
+  flex: 1 1 0%;
+}
+
+/* Filmstrip copy clip guard (prevents "01 当前放映" overflowing card on 375px) */
+.db-present-reel-copy {
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+}
+
+.db-present-reel-meta {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+@media (max-width: 767px) {
+  .db-all-overview {
+    padding: 0.75rem 0.75rem 2.5rem;
+  }
+
+  .db-all-tabs {
+    max-width: 100%;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .db-all-tabs::-webkit-scrollbar {
+    display: none;
+  }
+
+  .db-all-toolbar-right {
+    width: 100%;
+  }
+
+  .db-all-search-wrap {
+    flex: 1 1 10rem;
+    min-width: 0;
+  }
+
+  .db-all-search-input {
+    width: 100%;
+  }
 }

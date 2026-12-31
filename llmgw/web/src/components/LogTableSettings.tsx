@@ -8,13 +8,14 @@ type Props = {
   columns: ColumnDef[];
   preferences: LogTablePreferences;
   onChange: (value: LogTablePreferences) => void;
+  onReset?: () => void;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   tab: 'columns' | 'density';
   onTabChange: (tab: 'columns' | 'density') => void;
 };
 
-export function LogTableSettings({ columns, preferences, onChange, open, onOpenChange, tab, onTabChange }: Props) {
+export function LogTableSettings({ columns, preferences, onChange, onReset, open, onOpenChange, tab, onTabChange }: Props) {
   const rootRef = useRef<HTMLDivElement>(null);
   const popoverRef = useRef<HTMLDivElement>(null);
   const [popoverStyle, setPopoverStyle] = useState<CSSProperties>({ visibility: 'hidden' });
@@ -103,7 +104,7 @@ export function LogTableSettings({ columns, preferences, onChange, open, onOpenC
         <div ref={popoverRef} className="lg-log-table-settings-popover" role="dialog" aria-label="表格设置" style={popoverStyle}>
           <header>
             <strong>表格设置</strong>
-            <button type="button" onClick={() => onChange(defaultLogTablePreferences(columns))}>
+            <button type="button" onClick={() => (onReset ? onReset() : onChange(defaultLogTablePreferences(columns)))}>
               <RotateCcw size={13} />重置
             </button>
           </header>
