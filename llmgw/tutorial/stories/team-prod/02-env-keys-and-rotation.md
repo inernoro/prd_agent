@@ -51,6 +51,7 @@
 ![图 065 生成结果只在当前时刻展示完整 key，并提示立即保存](https://cds.miduo.org/api/reports/assets/6dc1b657df8a373550e7064b1b4b904e41a954ff39ae624d06f7f67878d9648b.png)
 
 ```bash
+export LLMGW_BASE_URL="https://map.ebcone.net" # 若使用其他部署入口，请替换为 Quickstart 显示的 Gateway 地址
 read -s REVOKE_KEY
 curl -sS -o /tmp/llmgw-revoked-result.json -w '%{http_code}\n' \
   "$LLMGW_BASE_URL/v1/chat/completions" \
@@ -60,7 +61,7 @@ curl -sS -o /tmp/llmgw-revoked-result.json -w '%{http_code}\n' \
   -H "X-Gateway-Dry-Run: quickstart" \
   -H "Content-Type: application/json" \
   -d '{"model":"stub-chat","messages":[{"role":"user","content":"revoked-key-check"}]}'
-unset REVOKE_KEY
+unset REVOKE_KEY LLMGW_BASE_URL
 ```
 
 6. **验证成员停用、降权与强制重新登录（会话立刻失效）**：在保留一个 Developer 旧标签页的情况下，由 Owner 去「团队与成员」先后测试：停用（旧会话刷新即踢出）、恢复后降为 Viewer（写请求被后端拒绝，导航收敛）、点「强制重新登录」（既有会话立即失效），最后恢复原角色与团队。若需本人改密走 `/change-password`。全部动作回「审计」核对记录。
