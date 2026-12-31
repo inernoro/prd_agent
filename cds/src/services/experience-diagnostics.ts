@@ -31,14 +31,28 @@ interface ProjectSnapshotExperience {
   caller: string[];
 }
 
-type ExperienceSample = { receivedAt: number } & (BrowserExperience | ServerExperience | SnapshotExperience | ProjectSnapshotExperience);
+export interface GlobalSnapshotTrace {
+  scope: 'general' | 'runtime' | 'accessTimes' | 'implicit';
+  projection: 'rebuild' | 'reuse-eligible' | 'timestamps';
+  caller: string[];
+}
+
+interface GlobalSnapshotExperience extends GlobalSnapshotTrace {
+  kind: 'global-snapshot';
+  cloneMs: number;
+  outcome: 'unchanged' | 'patch' | 'replace';
+  groups: string[];
+}
+
+type ExperienceEvent = BrowserExperience | ServerExperience | SnapshotExperience | ProjectSnapshotExperience | GlobalSnapshotExperience;
+type ExperienceSample = { receivedAt: number } & ExperienceEvent;
 
 const capacity = 200;
 const samples: ExperienceSample[] = [];
 let intakeMinute = -1;
 let intakeCount = 0;
 
-function append(event: BrowserExperience | ServerExperience | SnapshotExperience | ProjectSnapshotExperience): void {
+function append(event: ExperienceEvent): void {
   samples.push({ ...event, receivedAt: Date.now() });
   if (samples.length > capacity) samples.shift();
 }
@@ -74,6 +88,11 @@ export function recordFullSnapshot(reason: FullSnapshotReason, cloneMs: number, 
 // Reuse the same bounded window and sanitized source frames. Partial copies are never counted as full saves.
 export function recordSlowProjectSnapshot(cloneMs: number, caller: string[]): void {
   if (cloneMs >= 50) append({ kind: 'project-snapshot', cloneMs: Math.round(cloneMs), caller });
+}
+
+export function recordSlowGlobalSnapshot(trace: GlobalSnapshotTrace, cloneMs: number,
+  outcome: GlobalSnapshotExperience['outcome'], groups: string[]): void {
+  if (cloneMs >= 50) append({ kind: 'global-snapshot', cloneMs: Math.round(cloneMs), ...trace, outcome, groups });
 }
 
 /** Only the diagnostic subset gets an extra first-write observation. */
