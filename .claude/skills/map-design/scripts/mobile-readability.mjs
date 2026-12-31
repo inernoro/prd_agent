@@ -20,9 +20,13 @@ export function probeMobileReadability() {
     cache.set(el, value);
     return value;
   };
-  const visible = (el) => {
+  const painted = (el) => {
     if (el.closest('[inert], [aria-hidden="true"], [hidden]')) return false;
     if (el.checkVisibility && !el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) return false;
+    return true;
+  };
+  const visible = (el) => {
+    if (!painted(el)) return false;
     const box = el.getBoundingClientRect(), bounds = contentBounds(el);
     return box.width > 0 && box.height > 0 && Math.min(box.bottom, bounds.bottom) > Math.max(box.top, bounds.top);
   };
@@ -48,20 +52,36 @@ export function probeMobileReadability() {
     const hit = document.elementFromPoint(x, y);
     return hit && (el === hit.closest(selector) || hit.closest('label')?.control === el);
   };
-  // 内容经过固定栏时留到滚动后复查。已到对应边界仍被挡住则报错。
+  // 从内向外推算一个点可以到达的纵向区间。外层能滚，不代表内层被裁掉的点能移出来。
+  const reachable = (el, y, min = 0, max = innerHeight, cover = null) => {
+    let from = y, to = y;
+    for (let child = el; child.parentElement; child = child.parentElement) {
+      if (/^(fixed|sticky)$/.test(getComputedStyle(child).position)) break;
+      const p = child.parentElement, style = getComputedStyle(p);
+      const page = p === document.scrollingElement;
+      const scrolls = /^(auto|scroll)$/.test(style.overflowY) || (page && style.overflowY === 'visible');
+      if (scrolls) {
+        from -= Math.max(0, p.scrollHeight - p.clientHeight - p.scrollTop);
+        to += Math.max(0, p.scrollTop);
+      }
+      if (!page && style.overflowY !== 'visible' && style.display !== 'inline' && style.display !== 'contents') {
+        const top = p.getBoundingClientRect().top + p.clientTop;
+        from = Math.max(from, top);
+        to = Math.min(to, top + p.clientHeight - 0.5);
+        if (from > to) return false;
+      }
+      // 吸顶栏与内容一同移动的外层，不能增加两者之间的距离。
+      if (scrolls && cover && p.contains(cover) && getComputedStyle(cover).position === 'sticky') break;
+    }
+    return Math.max(from, min) < max && to >= min;
+  };
   const canScrollPast = (el, hit, y) => {
     let cover = hit;
     while (cover && !/^(fixed|sticky)$/.test(getComputedStyle(cover).position)) cover = cover.parentElement;
     if (!cover) return false;
     const { top, bottom } = cover.getBoundingClientRect();
-    if (top < innerHeight / 2 && bottom > innerHeight / 2) return false;
-    for (let p = el.parentElement; p; p = p.parentElement) {
-      if (p === document.scrollingElement || /^(auto|scroll)$/.test(getComputedStyle(p).overflowY)) {
-        if (top >= innerHeight / 2 && p.scrollHeight - p.clientHeight - p.scrollTop >= y - top + 22) return true;
-        if (bottom <= innerHeight / 2 && p.scrollTop >= bottom - y + 22) return true;
-      }
-      if (getComputedStyle(p).position === 'fixed') break;
-    }
+    if (top >= innerHeight / 2) return reachable(el, y, 0, top - 21.5, cover);
+    if (bottom <= innerHeight / 2) return reachable(el, y, bottom + 22, innerHeight, cover);
     return false;
   };
   let tested = 0;
@@ -87,9 +107,13 @@ export function probeMobileReadability() {
     if (clip === 'scroll') continue;
     const tag = (el.getAttribute('role') || el.localName) + point(box);
     const { top, bottom } = contentBounds(el);
-    if (y < top || y >= bottom) { deferred.push(tag); continue; }
     tested++;
     if (clip) { controls.push(`${tag} 横向被裁`); continue; }
+    if (y < top || y >= bottom) {
+      if (reachable(el, y)) { tested--; deferred.push(tag); }
+      else controls.push(`${tag} 纵向被裁`);
+      continue;
+    }
     if (!hits(el, x, y)) {
       // 非模态菜单会暂时盖住后面的正常控件，只查打开的菜单自身。
       const hit = document.elementFromPoint(x, y);
@@ -123,7 +147,10 @@ export function probeMobileReadability() {
       cells++;
       const label = group.querySelector(':scope > text');
       const text = label?.textContent.trim();
-      if (!text || !visible(label)) counts.blank++;
+      const ink = label?.getBoundingClientRect();
+      // 部分露出的格子，其文字可能还在滚动区内。只把确实没有或无法显示的标签算作缺名。
+      if (!text || !painted(label) || !ink.width || !ink.height ||
+          (!visible(label) && !reachable(label, ink.top + ink.height / 2))) counts.blank++;
       else {
         if (/^.{0,2}(?:…|\.\.\.)$/u.test(text)) counts.short++;
         const matrix = label.getScreenCTM();

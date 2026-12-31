@@ -105,6 +105,38 @@ test('局部竖滚只量滚入的控件，滚进来的小按钮仍能检出', ()
   assert.match(second.controls.join(' '), /26×44，触区不足/);
 });
 
+test('外层滚动不能补救内层硬裁切，能滚入的半行留到滚动后复查', () => {
+  const r = measure(`<div style="height:120px;overflow:auto">
+    <div style="height:15px;overflow:hidden"><button>已裁</button></div>
+    <div style="height:60px;overflow:auto"><button style="display:block">甲</button><button>乙</button></div>
+    <div style="height:500px"></div></div>`);
+  assert.equal(r.deferred.length, 1);
+  assert.equal(r.controls.length, 1);
+  assert.match(r.controls[0], /纵向被裁/);
+});
+
+test('文档已经下滚也不能移走固定控件、吸顶控件或困在顶栏下的局部滚动区', () => {
+  const r = measure(`<div style="height:1800px">
+    <button style="position:fixed;left:0;top:0">固定</button>
+    <button style="position:sticky;margin-left:90px;top:0">吸顶</button>
+    <div style="position:fixed;left:180px;top:0;height:46px;overflow:auto">
+      <div style="height:120px"></div><button>内层</button></div></div>
+    <header style="position:fixed;inset:0 0 auto;height:60px;z-index:2"></header>
+    <script>scrollTo(0,200);document.querySelector('div div').scrollTop=120</script>`);
+  assert.equal(r.deferred.length, 0);
+  assert.equal(r.controls.filter(c => c.includes('中心被挡')).length, 3);
+});
+
+test('图格露出一半时区分可以滚到的文字和真正被隐藏的文字', () => {
+  const chart = overflow => `<div style="height:48px;overflow:${overflow}">
+    <svg width="180" height="112"><g><title>请求</title><rect width="180" height="100"/>
+      <text x="4" y="92" font-size="15">请求</text></g></svg></div>`;
+  const r = measure(chart('auto') + chart('hidden'));
+  assert.equal(r.cells, 2);
+  assert.equal(r.charts.length, 1);
+  assert.match(r.charts[0], /缺名 1 格/);
+});
+
 test('正式测量入口调用同一检查，覆盖三档手机和桌面，不把缺样本算通过', () => {
   const cli = readFileSync(new URL('../../.claude/skills/map-design/scripts/measure.mjs', import.meta.url), 'utf8');
   assert.match(cli, /await tab\.evaluate\(probeMobileReadability\)/);
