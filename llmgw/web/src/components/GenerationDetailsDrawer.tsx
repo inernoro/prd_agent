@@ -14,6 +14,7 @@ import type { UpstreamEvidenceItem } from '@/lib/keyLoopTypes';
 import type { LlmLogDetail } from '@/lib/types';
 import { Chip, SectionLoader } from './ui';
 import { AppEntityIcon, ModelEntityIcon, ProviderEntityIcon } from './LogEntityIcon';
+import { RouteFlowDiagram } from './RouteFlowDiagram';
 import './GenerationDetailsDrawer.css';
 import './a3/proactive.css';
 import { MODEL_FALLBACK_LABEL, MODEL_FALLBACK_SCOPE, formatModelFallback, upstreamModelName, DASH, appDisplayName, gatewayRejection, describeGatewayAuthDetail, computeTokPerSec, costKindBadgeLabel, costKindLabel, spendEvidence, fmtCost, fmtMs, deriveLifecycle, getProtocolMeta, requestPurposeLabel } from '@/lib/logsHelpers';
@@ -55,7 +56,8 @@ function Row({ k, v, mono, copy }: { k: string; v?: string | null; mono?: boolea
           textAlign: 'right',
           wordBreak: 'break-all',
           color: 'var(--text-secondary)',
-          fontFamily: mono ? 'var(--font-mono)' : undefined,
+          fontFamily: 'var(--font-sans)',
+          fontVariantNumeric: mono ? 'tabular-nums' : undefined,
         }}
       >
         {val}
@@ -198,58 +200,47 @@ function RouterTracePanel({ detail }: { detail: LlmLogDetail }) {
         padding: 12,
       }}
     >
-      <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, alignItems: 'center', marginBottom: 10 }}>
-        <div>
-          <div style={{ fontSize: 'var(--fs-body)', fontWeight: 600, color: 'var(--text-primary)' }}>路由过程</div>
-          <div style={{ marginTop: 2, fontSize: 'var(--fs-micro)', color: 'var(--text-muted)' }}>
-            {trace?.mode || detail.modelResolutionType || 'unknown'} · {trace?.transport || detail.transport || 'unknown transport'}
+      <RouteFlowDiagram detail={detail} />
+      <details key={detail.id} className="pg-details lg-route-raw-details">
+        <summary>
+          <ChevronRight size={14} className="pg-details-chev" aria-hidden="true" />
+          <span>查看原始路由字段与技术步骤</span>
+        </summary>
+        <div style={{ marginTop: 10 }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 8, marginBottom: 10 }}>
+            <TraceMini label="来源" value={trace?.sourceSystem || detail.sourceSystem} />
+            <TraceMini label="入口" value={trace?.ingressProtocol || detail.ingressProtocol} />
+            <TraceMini label="运行 ID" value={trace?.runId || detail.runId} mono />
+            <TraceMini label="路由策略" value={trace?.modelPolicy || detail.modelPolicy || trace?.mode || detail.modelResolutionType} />
+            {routeAlias ? <TraceMini label="请求原值与路由标识" value={routeAlias} mono /> : <TraceMini label="请求指定值" value={requested} mono />}
+            {routeAlias ? (routeId ? <TraceMini label="路由 ID" value={routeId} mono /> : null) : <TraceMini label="路由标识" value={route || routeId} mono />}
+            <TraceMini label="Offering" value={trace?.offeringId || detail.offeringId} mono />
+            <TraceMini label="实际模型" value={actual} mono />
+            <TraceMini label="请求模型池" value={trace?.modelPoolId || detail.modelPoolId} mono />
+            <TraceMini label="实际模型池" value={trace?.modelGroupName || detail.modelGroupName || trace?.modelGroupId || detail.modelGroupId} />
+            <TraceMini label="Provider" value={trace?.platformName || detail.platformName || trace?.platformId || detail.platformId} />
           </div>
-        </div>
-        {trace?.isFallback || detail.isFallback ? (
-          <span style={{ borderRadius: 999, padding: '2px 8px', fontSize: 'var(--fs-micro)', fontWeight: 650, color: '#f59e0b', background: 'rgba(245,158,11,0.15)' }}>
-            fallback
-          </span>
-        ) : null}
-      </div>
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 8, marginBottom: 10 }}>
-        <TraceMini label="来源" value={trace?.sourceSystem || detail.sourceSystem} />
-        <TraceMini label="入口" value={trace?.ingressProtocol || detail.ingressProtocol} />
-        <TraceMini label="运行 ID" value={trace?.runId || detail.runId} mono />
-        <TraceMini label="路由策略" value={trace?.modelPolicy || detail.modelPolicy || trace?.mode || detail.modelResolutionType} />
-        {!routeAlias && <TraceMini label="请求指定值" value={requested} mono />}
-        {!routeAlias && <TraceMini label="路由标识" value={route || routeId} mono />}
-        <TraceMini label="Offering" value={trace?.offeringId || detail.offeringId} mono />
-        <TraceMini label="实际模型" value={actual} mono />
-        <TraceMini label="请求模型池" value={trace?.modelPoolId || detail.modelPoolId} mono />
-        <TraceMini label="实际模型池" value={trace?.modelGroupName || detail.modelGroupName || trace?.modelGroupId || detail.modelGroupId} />
-        <TraceMini label="Provider" value={trace?.platformName || detail.platformName || trace?.platformId || detail.platformId} />
-      </div>
-      {routeAlias && (
-        <details key={detail.id} className="pg-details" style={{ margin: '0 0 10px' }}>
-          <summary><ChevronRight size={14} className="pg-details-chev" aria-hidden="true" />查看原始路由标识</summary>
-          <TraceMini label="请求原值与路由标识" value={routeAlias} mono />
-          {routeId && <TraceMini label="路由 ID" value={routeId} mono />}
-        </details>
-      )}
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-        {visibleSteps.map((step) => {
-          const warning = step.status === 'warning' || step.stage === 'fallback';
-          return (
-            <div key={`${step.order}-${step.stage}-${step.label}`} style={{ display: 'grid', gridTemplateColumns: '78px 120px minmax(0, 1fr)', gap: 8, alignItems: 'start' }}>
-              <span style={{ fontSize: 'var(--fs-micro)', color: 'var(--text-muted)', textTransform: 'uppercase' }}>{step.stage}</span>
-              <span style={{ fontSize: 'var(--fs-micro)', color: warning ? '#f59e0b' : 'var(--text-secondary)' }}>{step.label}</span>
-              <span style={{ fontSize: 'var(--fs-micro)', color: 'var(--text-primary)', wordBreak: 'break-word', fontFamily: 'var(--font-mono)' }}>
-                {step.value || DASH}
-              </span>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+            {visibleSteps.map((step) => {
+              const warning = step.status === 'warning' || step.stage === 'fallback';
+              return (
+                <div key={`${step.order}-${step.stage}-${step.label}`} style={{ display: 'grid', gridTemplateColumns: '72px 112px minmax(0, 1fr)', gap: 8, alignItems: 'start' }}>
+                  <span style={{ fontSize: 'var(--fs-micro)', color: 'var(--text-muted)', textTransform: 'uppercase' }}>{step.stage}</span>
+                  <span style={{ fontSize: 'var(--fs-micro)', color: warning ? 'var(--tag-warn-fg)' : 'var(--text-secondary)' }}>{step.label}</span>
+                  <span style={{ fontSize: 'var(--fs-micro)', color: 'var(--text-primary)', wordBreak: 'break-word', fontFamily: 'var(--font-sans)', fontVariantNumeric: 'tabular-nums' }}>
+                    {step.value || DASH}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+          {trace?.fallbackReason || detail.fallbackReason ? (
+            <div style={{ marginTop: 10, fontSize: 'var(--fs-micro)', color: 'var(--tag-warn-fg)', wordBreak: 'break-word' }}>
+              {trace?.fallbackReason || detail.fallbackReason}
             </div>
-          );
-        })}
-      </div>
-      {trace?.fallbackReason || detail.fallbackReason ? (
-        <div style={{ marginTop: 10, fontSize: 'var(--fs-micro)', color: '#f59e0b', wordBreak: 'break-word' }}>
-          {trace?.fallbackReason || detail.fallbackReason}
+          ) : null}
         </div>
-      ) : null}
+      </details>
     </div>
   );
 }
@@ -323,7 +314,8 @@ function TraceMini({ label, value, mono }: { label: string; value?: string | nul
           fontSize: 'var(--fs-micro)',
           color: 'var(--text-secondary)',
           wordBreak: 'break-word',
-          fontFamily: mono ? 'var(--font-mono)' : undefined,
+          fontFamily: 'var(--font-sans)',
+          fontVariantNumeric: mono ? 'tabular-nums' : undefined,
         }}
       >
         {value || DASH}

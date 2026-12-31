@@ -330,3 +330,47 @@
 @container (width <= 640px) {
   .lg-logical-model-field-label { display: inline-block; color: var(--text-muted); font-size: var(--fs-caption); flex-shrink: 0; }
 }
+
+/* 公开模型页语义徽章色系：主/启用(翠绿)、备/轮换/内置(靛紫)、已停用(冷灰虚线)、待验证/降级(琥珀)、熔断/失败(红)。 */
+.lg-logical-model-list .a3-tag.is-ok,
+.lg-lm-primary-row .a3-tag.is-ok {
+  color: var(--tag-ok-fg);
+  background: var(--tag-ok-bg);
+  border: 1px solid var(--tag-ok-border);
+}
+
+.lg-logical-model-list .a3-tag.is-acc,
+.lg-lm-primary-row .a3-tag.is-acc {
+  color: var(--tag-acc-fg);
+  background: var(--tag-acc-bg);
+  border: 1px solid var(--tag-acc-border);
+}
+
+.lg-logical-model-list .a3-tag.is-muted,
+.lg-lm-primary-row .a3-tag.is-muted {
+  color: var(--tag-muted-fg);
+  background: var(--tag-muted-bg);
+  border: 1px dashed var(--tag-muted-border);
+}
+
+.lg-logical-model-list .a3-tag.is-warn,
+.lg-lm-primary-row .a3-tag.is-warn {
+  color: var(--tag-warn-fg);
+  background: var(--tag-warn-bg);
+  border: 1px solid var(--tag-warn-border);
+}
+
+.lg-logical-model-list .a3-tag.is-err,
+.lg-lm-primary-row .a3-tag.is-err {
+  color: var(--tag-err-fg);
+  background: var(--tag-err-bg);
+  border: 1px solid var(--tag-err-border);
+}
+
+/* 业务标识与模型名使用顺滑几何无衬线 + 等宽数字，杜绝 Windows 下退回宋体。 */
+.lg-logical-model-list,
+.lg-lm-primary-row strong,
+.lg-logical-model-routes {
+  font-family: var(--font-sans);
+  font-variant-numeric: tabular-nums;
+}

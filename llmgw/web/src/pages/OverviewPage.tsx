@@ -162,7 +162,7 @@ function StatCard({ icon, label, value, sub, to, color }: { icon: JSX.Element; l
       }}
     >
       <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 'var(--fs-caption)', color: 'var(--text-muted)' }}>{icon}{label}</span>
-      <span style={{ ...METRIC_VALUE, color: color || 'var(--text-primary)', fontFamily: 'var(--font-mono)' }}>{value}</span>
+      <span style={{ ...METRIC_VALUE, color: color || 'var(--text-primary)', fontFamily: 'var(--font-sans)', fontVariantNumeric: 'tabular-nums' }}>{value}</span>
       <span style={METRIC_CAPTION}>{sub}</span>
     </Link>
   );

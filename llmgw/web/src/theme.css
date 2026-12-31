@@ -2,11 +2,10 @@
    暗色为默认；[data-theme="light"] 为浅色。所有颜色走 var()。 */
 
 :root {
-  --font-sans: 'Plus Jakarta Sans Variable', 'PingFang SC', 'Noto Sans SC', 'Microsoft YaHei',
-    -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-  /* 优先使用本地自托管的 JetBrains Mono Variable 矢量等宽字体；禁止把 ui-monospace 排在首位，
-     否则中文 Windows 浏览器会直接命中 11px 点阵新宋体导致模型标识与金额呈现锯齿像素感。 */
-  --font-mono: 'JetBrains Mono Variable', 'JetBrains Mono', 'Cascadia Mono', Consolas, SFMono-Regular, Menlo, 'Liberation Mono', monospace;
+  --font-sans: 'Plus Jakarta Sans Variable', 'Plus Jakarta Sans', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  /* 优先使用本地自托管的 JetBrains Mono Variable 纯无衬线现代矢量等宽字体；
+     绝不退回 serif/新宋体，仅用于代码片段、JSON 原文、密钥明文框与指纹。 */
+  --font-mono: 'JetBrains Mono Variable', 'JetBrains Mono', 'Cascadia Mono', 'SFMono-Regular', Consolas, monospace;
 
   /* ── 字体阶梯（SSOT）────────────────────────────────────────────────
      基准 = 「请求记录」页：那一屏的字号是精心排过的，其余页面一律对齐它，
@@ -80,6 +79,23 @@
   --warn-bg: rgba(234, 179, 8, 0.12);
   --info: #38bdf8;
   --info-bg: rgba(56, 189, 248, 0.12);
+
+  /* 语义徽章色系（深色高对比）：主/启用翠绿、备/轮换/内置靛紫、已停用冷灰虚线、待验证/降级琥珀、熔断/失败红。 */
+  --tag-ok-fg: #4ade80;
+  --tag-ok-bg: rgba(34, 197, 94, 0.14);
+  --tag-ok-border: rgba(34, 197, 94, 0.3);
+  --tag-acc-fg: #c4b5fd;
+  --tag-acc-bg: rgba(139, 92, 246, 0.16);
+  --tag-acc-border: rgba(167, 139, 250, 0.32);
+  --tag-muted-fg: #94a3b8;
+  --tag-muted-bg: rgba(148, 163, 184, 0.08);
+  --tag-muted-border: rgba(148, 163, 184, 0.3);
+  --tag-warn-fg: #fcd34d;
+  --tag-warn-bg: rgba(245, 158, 11, 0.14);
+  --tag-warn-border: rgba(245, 158, 11, 0.32);
+  --tag-err-fg: #fca5a5;
+  --tag-err-bg: rgba(239, 68, 68, 0.14);
+  --tag-err-border: rgba(239, 68, 68, 0.32);
 
   /* 圆角只有四档：控件 6 / 卡片 8 / 浮层 12 / 胶囊 999。新样式不得再写数值圆角。 */
   --radius: 8px;
@@ -616,7 +632,7 @@
 }
 .lg-exchange-card-head > div { display: flex; min-width: 0; flex-direction: column; gap: 3px; }
 .lg-exchange-card-head > div > strong { color: var(--text-primary); font-size: var(--fs-body); }
-.lg-exchange-card-head code { overflow: hidden; color: var(--text-muted); font-size: var(--fs-micro); text-overflow: ellipsis; }
+.lg-exchange-card-head code { overflow: hidden; color: var(--text-muted); font-family: var(--font-sans); font-size: var(--fs-micro); font-variant-numeric: tabular-nums; text-overflow: ellipsis; }
 .lg-exchange-card-head > span { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px; }
 
 .lg-exchange-route {
@@ -631,7 +647,7 @@
   color: var(--text-secondary);
   font-size: var(--fs-micro);
 }
-.lg-exchange-route code { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lg-exchange-route code { overflow: hidden; font-family: var(--font-sans); font-variant-numeric: tabular-nums; text-overflow: ellipsis; white-space: nowrap; }
 
 .lg-exchange-models { display: grid; gap: 6px; }
 .lg-exchange-models > div {
@@ -644,7 +660,7 @@
   border-radius: var(--radius-sm);
 }
 .lg-exchange-models strong { color: var(--text-primary); font-size: var(--fs-caption); }
-.lg-exchange-models span { overflow: hidden; color: var(--text-muted); font-family: var(--font-mono); font-size: var(--fs-micro); text-overflow: ellipsis; }
+.lg-exchange-models span { overflow: hidden; color: var(--text-muted); font-family: var(--font-sans); font-size: var(--fs-micro); font-variant-numeric: tabular-nums; text-overflow: ellipsis; }
 .lg-exchange-models p { margin: 0; color: var(--warn); font-size: var(--fs-micro); }
 
 .lg-exchange-card-footer { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--border-subtle); align-items: flex-start; }
@@ -718,6 +734,23 @@
   /* 浅色底上 #eab308 只有 ~2:1 对比度，警告文字改用深琥珀。 */
   --warn-text: #a16207;
 
+  /* 语义徽章色系（浅色高对比，严格区分主/备/已停用/降级/熔断）。 */
+  --tag-ok-fg: #15803d;
+  --tag-ok-bg: rgba(22, 163, 74, 0.1);
+  --tag-ok-border: rgba(22, 163, 74, 0.28);
+  --tag-acc-fg: #6d28d9;
+  --tag-acc-bg: rgba(124, 58, 237, 0.09);
+  --tag-acc-border: rgba(124, 58, 237, 0.26);
+  --tag-muted-fg: #64748b;
+  --tag-muted-bg: #f1f5f9;
+  --tag-muted-border: #cbd5e1;
+  --tag-warn-fg: #b45309;
+  --tag-warn-bg: rgba(245, 158, 11, 0.11);
+  --tag-warn-border: rgba(217, 119, 6, 0.28);
+  --tag-err-fg: #b91c1c;
+  --tag-err-bg: rgba(239, 68, 68, 0.09);
+  --tag-err-border: rgba(220, 38, 38, 0.26);
+
   --shadow-card: none;
   --shadow-drawer: -18px 0 48px rgba(15, 23, 42, 0.12);
   --drawer-backdrop: rgba(15, 23, 42, 0.16);
@@ -740,7 +773,12 @@ body,
   font-weight: 450;
   line-height: 1.625;
   -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
   text-rendering: optimizeLegibility;
+}
+
+pre, code, kbd, samp {
+  font-family: var(--font-mono);
 }
 
 /* <small> 的浏览器默认值是 font-size: smaller（父级 × 0.8），会把文字挤出字体阶梯
@@ -1735,7 +1773,8 @@ a:focus-visible {
 
 .lg-coverage-row strong,
 .lg-large-value {
-  font: 700 var(--fs-title) var(--font-mono);
+  font: 700 var(--fs-title) var(--font-sans);
+  font-variant-numeric: tabular-nums;
 }
 
 .lg-coverage-row span {
@@ -1773,7 +1812,8 @@ a:focus-visible {
 
 .lg-currency-list strong {
   color: var(--text-primary);
-  font-family: var(--font-mono);
+  font-family: var(--font-sans);
+  font-variant-numeric: tabular-nums;
 }
 
 .lg-cost-note {
@@ -1818,7 +1858,8 @@ a:focus-visible {
 
 .lg-recent-time,
 .lg-recent-meta {
-  font: var(--fs-micro) var(--font-mono);
+  font: var(--fs-micro) var(--font-sans);
+  font-variant-numeric: tabular-nums;
 }
 
 .lg-recent-model {
@@ -1965,7 +2006,8 @@ a:focus-visible {
 .lg-overview-metrics strong {
   margin-top: auto;
   color: var(--text-primary);
-  font: 700 var(--fs-title) var(--font-mono);
+  font: 700 var(--fs-title) var(--font-sans);
+  font-variant-numeric: tabular-nums;
 }
 
 .lg-overview-insights {
@@ -2089,7 +2131,8 @@ a:focus-visible {
 
 .lg-key-overview strong {
   color: var(--text-primary);
-  font: 700 var(--fs-metric) var(--font-mono);
+  font: 700 var(--fs-metric) var(--font-sans);
+  font-variant-numeric: tabular-nums;
 }
 
 .lg-key-overview span {
@@ -2393,7 +2436,8 @@ a:focus-visible {
 
 .lg-distribution-chart strong {
   color: var(--text-secondary);
-  font-family: var(--font-mono);
+  font-family: var(--font-sans);
+  font-variant-numeric: tabular-nums;
   text-align: right;
 }
 
@@ -2433,7 +2477,8 @@ a:focus-visible {
 
 .lg-cost-trust-values strong {
   color: var(--text-primary);
-  font: 600 var(--fs-caption) var(--font-mono);
+  font: 600 var(--fs-caption) var(--font-sans);
+  font-variant-numeric: tabular-nums;
 }
 
 .lg-usage-grid {
@@ -2485,7 +2530,7 @@ a:focus-visible {
 
 .lg-cost-state-card > small {
   color: var(--text-muted);
-  font: 650 var(--fs-micro) var(--font-mono);
+  font: 650 var(--fs-micro) var(--font-sans);
   letter-spacing: 0.05em;
   text-transform: uppercase;
 }
@@ -2494,7 +2539,8 @@ a:focus-visible {
   display: block;
   margin-top: 8px;
   color: var(--text-primary);
-  font: 650 var(--fs-title) var(--font-mono);
+  font: 650 var(--fs-title) var(--font-sans);
+  font-variant-numeric: tabular-nums;
 }
 
 .lg-cost-state-card h3 {
@@ -2557,7 +2603,8 @@ a:focus-visible {
   align-items: center;
   gap: 10px;
   color: var(--text-primary);
-  font: 650 var(--fs-micro) var(--font-mono);
+  font: 650 var(--fs-micro) var(--font-sans);
+  font-variant-numeric: tabular-nums;
 }
 
 .lg-reconciliation-result-values span {
@@ -2609,7 +2656,8 @@ a:focus-visible {
   margin-top: 3px;
   overflow: hidden;
   color: var(--text-muted);
-  font: var(--fs-micro) var(--font-mono);
+  font: var(--fs-micro) var(--font-sans);
+  font-variant-numeric: tabular-nums;
   text-overflow: ellipsis;
 }
 
@@ -2670,7 +2718,8 @@ a:focus-visible {
   margin-top: 6px;
   overflow: hidden;
   color: var(--text-primary);
-  font: 650 var(--fs-caption) var(--font-mono);
+  font: 650 var(--fs-caption) var(--font-sans);
+  font-variant-numeric: tabular-nums;
   text-overflow: ellipsis;
 }
 
@@ -3729,7 +3778,8 @@ a:focus-visible {
   border-radius: var(--radius-sm);
   background: var(--bg-input);
   color: var(--text-primary);
-  font-family: var(--font-mono);
+  font-family: var(--font-sans);
+  font-variant-numeric: tabular-nums;
   font-size: var(--fs-secondary);
 }
 
@@ -3890,7 +3940,8 @@ a:focus-visible {
 .lg-qs-io-link {
   margin-left: auto;
   color: var(--accent);
-  font-family: var(--font-mono);
+  font-family: var(--font-sans);
+  font-variant-numeric: tabular-nums;
   font-size: var(--fs-caption);
 }
 
@@ -4241,7 +4292,8 @@ a:focus-visible {
 .lg-qs-stages small {
   color: var(--text-muted);
   font-size: var(--fs-caption);
-  font-family: var(--font-mono);
+  font-family: var(--font-sans);
+  font-variant-numeric: tabular-nums;
 }
 
 /* ── 产物屏 ─────────────────────────────────────────────────────────
@@ -4459,7 +4511,8 @@ a:focus-visible {
   border-radius: 999px;
   background: var(--bg-elevated);
   color: var(--text-muted);
-  font-family: var(--font-mono);
+  font-family: var(--font-sans);
+  font-variant-numeric: tabular-nums;
   font-size: var(--fs-micro);
 }
 
@@ -5082,7 +5135,8 @@ a:focus-visible {
 
 .lg-provider-response-model {
   margin-top: 3px;
-  font-family: var(--font-mono);
+  font-family: var(--font-sans);
+  font-variant-numeric: tabular-nums;
 }
 
 .lg-provider-response-track {
@@ -5340,7 +5394,8 @@ a:focus-visible {
   box-shadow: none;
   background: transparent;
   color: var(--text-primary);
-  font-family: var(--font-mono);
+  font-family: var(--font-sans);
+  font-variant-numeric: tabular-nums;
   font-size: var(--fs-secondary);
 }
 
@@ -7028,7 +7083,9 @@ a:focus-visible {
 .lg-app-caller-identity code {
   max-width: 100%;
   color: var(--text-secondary);
+  font-family: var(--font-sans);
   font-size: var(--fs-secondary);
+  font-variant-numeric: tabular-nums;
   font-weight: 400;
   overflow-wrap: anywhere;
   white-space: normal;
@@ -7098,6 +7155,323 @@ a:focus-visible {
   padding: 0;
   border-top: 1px solid var(--border-subtle);
   background: var(--bg-elevated);
+}
+
+/* ---------- 调用方瘦身列表与抽屉追溯（#8） ---------- */
+.lg-caller-slim-table {
+  width: 100%;
+  min-width: 0;
+  table-layout: fixed;
+  border-collapse: collapse;
+  font-family: var(--font-sans);
+}
+
+.lg-caller-slim-table th {
+  height: 40px;
+  padding: 0 12px;
+  text-align: left;
+  font-size: var(--fs-caption);
+  font-weight: 500;
+  color: var(--text-muted);
+  white-space: nowrap;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.lg-caller-slim-table th.lg-caller-col-act,
+.lg-caller-slim-table td.lg-caller-col-act {
+  text-align: right;
+}
+
+.lg-caller-slim-table td {
+  height: 52px;
+  padding: 8px 12px;
+  font-size: var(--fs-secondary);
+  color: var(--text-primary);
+  border-bottom: 1px solid var(--border-subtle);
+  vertical-align: middle;
+  overflow: hidden;
+}
+
+.lg-caller-slim-row {
+  cursor: pointer;
+  transition: background 0.12s ease;
+}
+
+.lg-caller-slim-row:hover td {
+  background: var(--bg-hover);
+}
+
+.lg-caller-slim-row.is-open td {
+  background: var(--accent-soft);
+}
+
+.lg-caller-slim-row.is-muted td {
+  color: var(--text-muted);
+}
+
+.lg-caller-id-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.lg-caller-id-line1 {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.lg-caller-name {
+  min-width: 0;
+  font-size: var(--fs-body);
+  font-weight: 600;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lg-caller-code {
+  font-family: var(--font-sans);
+  font-size: var(--fs-caption);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lg-caller-cap-cell {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  white-space: nowrap;
+}
+
+.lg-caller-cap-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: var(--fs-secondary);
+  color: var(--text-secondary);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.lg-caller-proto-tag {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-page);
+  color: var(--text-muted);
+  font-size: var(--fs-caption);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.lg-caller-model-inline {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.lg-caller-model-select {
+  width: 100%;
+  min-width: 0;
+  max-width: 240px;
+  height: 30px;
+  padding: 0 8px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--bg-input);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  font-size: var(--fs-secondary);
+  text-overflow: ellipsis;
+}
+
+.lg-caller-model-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--fs-secondary);
+  color: var(--text-primary);
+}
+
+.lg-caller-warn-dot {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  color: var(--warn-text);
+}
+
+.lg-caller-gov-icons {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.lg-caller-gov-ic {
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: var(--radius-sm);
+  color: var(--text-muted);
+  opacity: 0.36;
+  background: transparent;
+}
+
+.lg-caller-gov-ic.is-set {
+  opacity: 1;
+  color: var(--tag-ok-fg);
+  background: var(--tag-ok-bg);
+}
+
+.lg-caller-recent-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px 6px;
+  margin-left: -6px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: var(--fs-secondary);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.lg-caller-recent-btn:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.lg-caller-trace-item {
+  display: grid;
+  grid-template-columns: 76px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius);
+  background: var(--bg-page);
+  font-size: var(--fs-secondary);
+  text-decoration: none;
+  color: var(--text-primary);
+}
+
+.lg-caller-trace-item:hover {
+  border-color: var(--accent);
+}
+
+.lg-caller-trace-val {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-sans);
+  font-variant-numeric: tabular-nums;
+  color: var(--accent);
+}
+
+.lg-caller-mcard {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 14px;
+  text-align: left;
+  min-height: 44px;
+  cursor: pointer;
+  font-family: var(--font-sans);
+  color: var(--text-primary);
+}
+
+.lg-caller-mcard.is-open {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.lg-caller-mcard-row1,
+.lg-caller-mcard-row2,
+.lg-caller-mcard-row3 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  width: 100%;
+}
+
+.lg-caller-mcard-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: var(--fs-body);
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lg-caller-mcard-model {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: var(--fs-secondary);
+  color: var(--text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lg-caller-mcard-row3 {
+  justify-content: space-between;
+  font-size: var(--fs-caption);
+  color: var(--text-muted);
+}
+
+.lg-caller-mcard-code {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 1120px) {
+  .lg-caller-col-recent {
+    display: none;
+  }
+}
+
+@media (max-width: 860px) {
+  .lg-app-caller-toolbar {
+    flex-wrap: wrap;
+  }
+  .lg-app-caller-toolbar > input {
+    width: 100%;
+    flex: 1 1 100%;
+    min-width: 0;
+  }
+  .lg-app-caller-table-wrap {
+    display: none;
+  }
+  .lg-app-caller-mobile-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
 }
 
 .lg-app-caller-editor {
@@ -7217,9 +7591,10 @@ a:focus-visible {
   cursor: pointer;
 }
 
-/* 生成出来的 appCallerCode：等宽显示，让人一眼看清点和冒号的位置。 */
+/* 生成出来的 appCallerCode：使用几何无衬线 + 等宽数字，保持点和冒号清晰且不退回宋体。 */
 .lg-service-key-generated-caller {
-  font-family: var(--font-mono);
+  font-family: var(--font-sans);
+  font-variant-numeric: tabular-nums;
 }
 
 .lg-service-key-fast-action {
