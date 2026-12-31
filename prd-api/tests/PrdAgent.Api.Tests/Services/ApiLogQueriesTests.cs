@@ -1401,6 +1401,8 @@ public class ApiLogQueriesTests
     [InlineData("partition-no-boundary", 2, 1_103_702)]
     [InlineData("partition-tie", 2, 1_103_702)]
     [InlineData("partition-mutation", 2, 1_103_702)]
+    [InlineData("partition-preview-short", 1, 1_103_702)]
+    [InlineData("partition-preview-reordered", 1, 1_103_702)]
     [InlineData("combined", 1, 1_103_702)]
     [InlineData("resume", 1, 1_103_702)]
     [InlineData("resume-long", 1, 1_106_132)]
@@ -1469,6 +1471,8 @@ public class ApiLogQueriesTests
         var resume = scenario.StartsWith("resume", StringComparison.Ordinal);
         var recovering = scenario is "combined-recover" or "combined-no-proof";
         var partition = scenario.StartsWith("partition", StringComparison.Ordinal);
+        var changedPreview = scenario.StartsWith("partition-preview-", StringComparison.Ordinal);
+        var previewReads = 0;
         var withOptions = scenario is "combined" or "combined-no-stats" || recovering || partition;
         var server = scenario.StartsWith("resume-server", StringComparison.Ordinal);
         var browser = resume && scenario != "resume-server-disabled";
@@ -1510,7 +1514,7 @@ public class ApiLogQueriesTests
                 if (partition)
                 {
                     if (!previewing) stats++;
-                    var added = stats >= 3 ? 2 : 0;
+                    var added = stats >= (changedPreview ? 2 : 3) ? 2 : 0;
                     var data = StoreStats(added, 40 + added, scenario == "partition-mutation" && stats == 2 ? 1 : 0);
                     data["storageStats"]["indexDetails"]["idx_api_request_logs_running_deadline"] =
                         StoreStats(0, 40)["storageStats"]["indexDetails"]["_id_"];
@@ -1572,6 +1576,7 @@ public class ApiLogQueriesTests
                             new BsonDocument { { "AppName", "Later" }, { "ClientType", "Web" } }
                         } } });
                     }
+                    Assert.False(changedPreview);
                     reads++;
                     Assert.Equal(1, options.Hint!["$natural"].AsInt32);
                     var limit = stages[0]["$limit"].ToInt64();
@@ -1786,8 +1791,16 @@ public class ApiLogQueriesTests
         logs.Setup(l => l.FindAsync(It.IsAny<FilterDefinition<ApiRequestLog>>(),
             It.IsAny<FindOptions<ApiRequestLog, ApiRequestLog>>(), It.IsAny<CancellationToken>())).Returns(
             (FilterDefinition<ApiRequestLog> f, FindOptions<ApiRequestLog, ApiRequestLog> opt, CancellationToken _) =>
-                Task.FromResult(Cursor(f.Render(renderer)["_id"]["$in"].AsBsonArray.Select(id => new ApiRequestLog
-                    { Id = id.AsString, StartedAt = DateTime.UnixEpoch.AddSeconds(1) }).ToArray())));
+        {
+            var rows = f.Render(renderer)["_id"]["$in"].AsBsonArray.Select(id => new ApiRequestLog
+                { Id = id.AsString, StartedAt = DateTime.UnixEpoch.AddSeconds(1) }).ToArray();
+            if (previewing && ++previewReads == 1 && changedPreview)
+            {
+                if (scenario == "partition-preview-short") rows = rows[..^1];
+                else (rows[0], rows[1]) = (rows[1], rows[0]);
+            }
+            return Task.FromResult(Cursor(rows));
+        });
         var criteria = Builders<ApiRequestLog>.Filter.Ne(l => l.Status, "running");
         if (withOptions || scenario == "memory-limit" || resume)
             criteria &= Builders<ApiRequestLog>.Filter.Nin(l => l.Path, new[] { "/auth", "/logs" });
@@ -1804,6 +1817,7 @@ public class ApiLogQueriesTests
         }
         var before = (long)ApiLogQueries.RefreshHealth(DateTime.UtcNow)["observedValue"];
         var first = await Open();
+        if (changedPreview) Assert.Equal(2, previewReads);
         Assert.Equal(scenario == "partition" ? 1095904 : 1103700, first.Total);
         if (withOptions)
         {

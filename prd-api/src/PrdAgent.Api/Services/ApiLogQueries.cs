@@ -342,8 +342,10 @@ internal static partial class ApiLogQueries
                 var keys = tail.Keys.Take(1500).ToArray();
                 var ids = new BsonArray(keys.Take(size).Select(k => k.Id));
                 var rows = await ReadRowsAsync(logs, previewFilter, ids, started, ct);
-                ValidateRows(rows, keys.AsSpan(0, size));
-                return SavePreview(keys, rows, new BsonDateTime(tail.Keys[^1].Millis));
+                if (MatchRows(rows, keys.AsSpan(0, size)))
+                    return SavePreview(keys, rows, new BsonDateTime(tail.Keys[^1].Millis));
+                // 两次读取之间缺行或顺序变化，丢弃整段，重新按原条件读取首页。
+                tail = null;
             }
 
             var sample = await logs.Aggregate(new AggregateOptions
