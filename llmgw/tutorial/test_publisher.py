@@ -36,6 +36,7 @@ class MemoryGateway:
         self.lose_put_response_for: set[str] = set()
         self.fail_primary_before_commit = False
         self.lose_primary_response_after_commit = False
+        self.commented_nodes: set[str] = set()
         self.link_graph: dict = {"exists": False, "draft": None, "published": None, "history": []}
 
     def snapshot(self, store_id: str, managed_publisher: str) -> dict:
@@ -148,6 +149,30 @@ class MemoryGateway:
         del self.nodes[source_id]
         self.store_updated_at += 1
         return {"action": "deleted"}
+
+    def retire_node(self, store_id: str, source_id: str, body: dict) -> dict:
+        node = self.nodes[source_id]
+        if self.primary_entry_id == node["id"]:
+            raise publisher.ApiConflict("仍是主文档")
+        if node["updatedAt"] != body["expectedUpdatedAt"]:
+            raise publisher.ApiConflict("expectedUpdatedAt 不匹配")
+        if any(item.get("parentId") == node["id"] for item in self.nodes.values()):
+            raise publisher.ApiConflict("节点仍有子项")
+        if source_id in self.commented_nodes:
+            raise publisher.ApiConflict("节点已有人工评论，拒绝退役删除")
+        metadata = node["metadata"]
+        if node["metadataSha256"] != body["expectedMetadataSha256"]:
+            raise publisher.ApiConflict("metadataSha256 不匹配")
+        if (
+            node["contentSha256"] != body["expectedSha256"]
+            or metadata.get("sourceSha256") != node["contentSha256"]
+            or metadata.get("lastAppliedSha256") != node["contentSha256"]
+            or metadata.get("lastAppliedSha256") != body["expectedLastAppliedSha256"]
+        ):
+            raise publisher.ApiConflict("待退役旧节点被人工修改")
+        del self.nodes[source_id]
+        self.store_updated_at += 1
+        return {"action": "retired", "nodeId": node["id"], "sourceId": source_id}
 
     def get_link_graph(self, store_id: str, managed_publisher: str) -> dict:
         return copy.deepcopy(self.link_graph)
@@ -485,6 +510,149 @@ class TutorialPublisherTests(unittest.TestCase):
         }
         with self.assertRaises(publisher.ApiConflict):
             publisher.build_plan(self.source, gateway.snapshot("store-a", self.source.publisher))
+
+    def _seed_legacy_store(self) -> MemoryGateway:
+        gateway = MemoryGateway()
+        ts = 1
+        index_content = "# 旧版索引"
+        index_sha = publisher.sha256_text(index_content)
+        index_meta = {
+            "publisher": self.source.publisher,
+            "sourceId": "book-index",
+            "sourcePath": "book-index.md",
+            "sourceSha256": index_sha,
+            "manifestSha256": "0" * 64,
+            "sourceRevision": "legacy-rev",
+            "kind": "document",
+            "lastAppliedSha256": index_sha,
+            "createdByRunId": "legacy-run",
+            "lastAppliedRunId": "legacy-run",
+        }
+        gateway.nodes["book-index"] = {
+            "id": "node-book-index",
+            "parentId": None,
+            "isFolder": False,
+            "title": "旧版目录",
+            "metadata": index_meta,
+            "metadataSha256": publisher.sha256_text("\n".join(f"{k}:{index_meta[k]}" for k in sorted(index_meta))),
+            "contentSha256": index_sha,
+            "content": index_content,
+            "managed": True,
+            "sourceId": "book-index",
+            "updatedAt": ts,
+        }
+        gateway.primary_entry_id = "node-book-index"
+        folder_ids = [sid for sid in self.source.retired_source_ids if sid.startswith("part-")]
+        for fid in folder_ids:
+            ts += 1
+            empty_sha = publisher.sha256_text("")
+            meta = {
+                "publisher": self.source.publisher,
+                "sourceId": fid,
+                "sourcePath": fid,
+                "sourceSha256": empty_sha,
+                "manifestSha256": "0" * 64,
+                "sourceRevision": "legacy-rev",
+                "kind": "folder",
+                "lastAppliedSha256": empty_sha,
+                "createdByRunId": "legacy-run",
+                "lastAppliedRunId": "legacy-run",
+            }
+            gateway.nodes[fid] = {
+                "id": f"node-{fid}",
+                "parentId": None,
+                "isFolder": True,
+                "title": fid,
+                "metadata": meta,
+                "metadataSha256": publisher.sha256_text("\n".join(f"{k}:{meta[k]}" for k in sorted(meta))),
+                "contentSha256": empty_sha,
+                "content": "",
+                "managed": True,
+                "sourceId": fid,
+                "updatedAt": ts,
+            }
+        for sid in self.source.retired_source_ids:
+            if sid.startswith("part-"):
+                continue
+            ts += 1
+            parent_sid = "part-practical" if sid.startswith("practical-") else "part-basic"
+            body = f"# {sid}"
+            sha = publisher.sha256_text(body)
+            meta = {
+                "publisher": self.source.publisher,
+                "sourceId": sid,
+                "sourcePath": f"legacy/{sid}.md",
+                "sourceSha256": sha,
+                "manifestSha256": "0" * 64,
+                "sourceRevision": "legacy-rev",
+                "kind": "document",
+                "lastAppliedSha256": sha,
+                "createdByRunId": "legacy-run",
+                "lastAppliedRunId": "legacy-run",
+            }
+            gateway.nodes[sid] = {
+                "id": f"node-{sid}",
+                "parentId": f"node-{parent_sid}",
+                "isFolder": False,
+                "title": sid,
+                "metadata": meta,
+                "metadataSha256": publisher.sha256_text("\n".join(f"{k}:{meta[k]}" for k in sorted(meta))),
+                "contentSha256": sha,
+                "content": body,
+                "managed": True,
+                "sourceId": sid,
+                "updatedAt": ts,
+            }
+        gateway.store_updated_at = ts
+        return gateway
+
+    def test_legacy_upgrade_retires_unmodified_nodes_and_protects_manual_edits(self):
+        # 1. 干净旧库升级：创建 21 个新节点、更新 book-index、自底向上退役 42 个旧节点，二次 apply 全 noop
+        gateway = self._seed_legacy_store()
+        plan = publisher.build_plan(self.source, gateway.snapshot("store-a", self.source.publisher))
+        self.assertEqual(21, sum(1 for item in plan if item.action == "create"))
+        self.assertEqual(1, sum(1 for item in plan if item.action == "update"))
+        self.assertEqual(42, sum(1 for item in plan if item.action == "retire"))
+        retire_actions = [item for item in plan if item.action == "retire"]
+        first_folder_idx = next(i for i, item in enumerate(retire_actions) if item.node.kind == "folder")
+        self.assertTrue(all(item.node.kind == "document" for item in retire_actions[:first_folder_idx]))
+        self.assertTrue(all(item.node.kind == "folder" for item in retire_actions[first_folder_idx:]))
+
+        applied = publisher.apply_plan(gateway, "store-a", self.source, plan)
+        self.assertEqual(21, applied["counts"]["created"])
+        self.assertEqual(1, applied["counts"]["updated"])
+        self.assertEqual(42, applied["counts"]["retired"])
+        self.assertEqual("published", applied["linkGraph"]["action"])
+        self.assertEqual({node.source_id for node in self.source.nodes}, set(gateway.nodes.keys()))
+
+        second_plan = publisher.build_plan(self.source, gateway.snapshot("store-a", self.source.publisher))
+        self.assertTrue(all(item.action == "verify-noop" for item in second_plan))
+        second = publisher.apply_plan(gateway, "store-a", self.source, second_plan)
+        self.assertEqual(0, second["counts"]["retired"])
+        self.assertEqual(len(self.source.nodes), second["counts"]["noop"])
+        self.assertEqual("noop", second["linkGraph"]["action"])
+
+        # 2. 人工编辑过的旧节点必须报 conflict 并拒绝整批写入
+        edited_gateway = self._seed_legacy_store()
+        edited_gateway.nodes["chapter-11"]["content"] += "\n人工补充"
+        edited_gateway.nodes["chapter-11"]["contentSha256"] = publisher.sha256_text(
+            edited_gateway.nodes["chapter-11"]["content"]
+        )
+        before = copy.deepcopy(edited_gateway.nodes)
+        conflict_plan = publisher.build_plan(self.source, edited_gateway.snapshot("store-a", self.source.publisher))
+        conflict = next(item for item in conflict_plan if item.node.source_id == "chapter-11")
+        self.assertEqual("conflict", conflict.action)
+        with self.assertRaises(publisher.ApiConflict):
+            publisher.apply_plan(edited_gateway, "store-a", self.source, conflict_plan)
+        self.assertEqual(before, edited_gateway.nodes)
+
+        # 3. 服务端拒绝退役带评论旧节点时，不得发布新图谱
+        commented_gateway = self._seed_legacy_store()
+        commented_gateway.commented_nodes.add("chapter-05")
+        commented_plan = publisher.build_plan(self.source, commented_gateway.snapshot("store-a", self.source.publisher))
+        with self.assertRaisesRegex(publisher.TutorialError, "迁移退役中断"):
+            publisher.apply_plan(commented_gateway, "store-a", self.source, commented_plan)
+        self.assertIsNone(commented_gateway.link_graph["published"])
 
     def test_placeholder_secret_and_self_reported_tenant_are_rejected(self):
         known_titles = {node.title for node in self.source.nodes if node.kind == "document"}

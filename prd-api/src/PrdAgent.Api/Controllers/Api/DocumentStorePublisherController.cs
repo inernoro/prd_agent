@@ -345,6 +345,87 @@ public sealed class DocumentStorePublisherController : ControllerBase
         return Ok(ApiResponse<object>.Ok(new { action = "deleted", nodeId = entry.Id }));
     }
 
+    [HttpPost("stores/{storeId}/nodes/{sourceId}/retire")]
+    public async Task<IActionResult> RetireManagedNode(
+        string storeId,
+        string sourceId,
+        [FromBody] PublisherRetireNodeRequest request,
+        CancellationToken ct)
+    {
+        if (User.HasClaim(Authentication.ApiKeyAuthenticationHandler.BlockDestructiveClaim, "1"))
+            return DocumentStoreOpenApiController.BlockDestructiveKnowledgeBaseResponse();
+
+        if (!DocumentStorePublisherPolicy.IsSafeToken(request.Publisher)
+            || !DocumentStorePublisherPolicy.IsSafeToken(sourceId)
+            || !DocumentStorePublisherPolicy.IsSafeToken(request.RunId)
+            || !DocumentStorePublisherPolicy.IsSha256(request.ExpectedSha256)
+            || !DocumentStorePublisherPolicy.IsSha256(request.ExpectedMetadataSha256)
+            || !DocumentStorePublisherPolicy.IsSha256(request.ExpectedLastAppliedSha256))
+            return Invalid("publisher、sourceId、runId 或预期 SHA256 无效");
+
+        var store = await LoadOwnedGenericStoreAsync(storeId, ct);
+        if (store == null) return NotFoundResult();
+
+        var all = await _db.DocumentEntries.Find(entry => entry.StoreId == storeId).ToListAsync(ct);
+        var matches = all.Where(entry => DocumentStorePublisherPolicy.IsManagedBy(entry.Metadata, request.Publisher, sourceId)).ToList();
+        if (matches.Count != 1)
+            return matches.Count == 0 ? NotFoundResult() : ConflictResult("受管节点不唯一，拒绝退役删除");
+        var entry = matches[0];
+        if (string.Equals(store.PrimaryEntryId, entry.Id, StringComparison.Ordinal))
+            return ConflictResult("节点仍是知识库主文档，拒绝退役删除");
+        if (entry.UpdatedAt != request.ExpectedUpdatedAt)
+            return ConflictResult("节点已变化，拒绝退役删除");
+        if (all.Any(candidate => candidate.ParentId == entry.Id))
+            return ConflictResult("节点仍有子项，拒绝退役删除");
+
+        var metadataSha256 = DocumentStorePublisherPolicy.MetadataSha256(entry.Metadata);
+        if (!string.Equals(metadataSha256, request.ExpectedMetadataSha256, StringComparison.OrdinalIgnoreCase))
+            return ConflictResult("节点 metadata 已变化，拒绝退役删除");
+
+        var content = entry.IsFolder ? string.Empty : await ReadContentAsync(entry);
+        if (content == null)
+            return ConflictResult("文档正文缺失，拒绝退役删除");
+        var currentSha256 = DocumentStorePublisherPolicy.Sha256(content);
+        if (!string.Equals(currentSha256, request.ExpectedSha256, StringComparison.OrdinalIgnoreCase))
+            return ConflictResult("节点正文已变化，拒绝退役删除");
+        if (!entry.Metadata.TryGetValue(DocumentStorePublisherPolicy.SourceSha256Key, out var sourceSha256)
+            || !entry.Metadata.TryGetValue(DocumentStorePublisherPolicy.LastAppliedSha256Key, out var lastAppliedSha256)
+            || !string.Equals(sourceSha256, currentSha256, StringComparison.OrdinalIgnoreCase)
+            || !string.Equals(lastAppliedSha256, currentSha256, StringComparison.OrdinalIgnoreCase)
+            || !string.Equals(lastAppliedSha256, request.ExpectedLastAppliedSha256, StringComparison.OrdinalIgnoreCase))
+            return ConflictResult("节点正文已被人工修改或发布 hash 不一致，拒绝退役删除");
+
+        var hasComments = await _db.DocumentInlineComments.CountDocumentsAsync(comment => comment.EntryId == entry.Id, cancellationToken: ct) > 0;
+        var hasRuns = await _db.DocumentStoreAgentRuns.CountDocumentsAsync(run => run.SourceEntryId == entry.Id, cancellationToken: ct) > 0;
+        if (hasComments || hasRuns)
+            return ConflictResult("节点已有人工评论或 Agent 运行记录，拒绝退役删除");
+
+        var filter = Builders<DocumentEntry>.Filter.And(
+            Builders<DocumentEntry>.Filter.Eq(item => item.Id, entry.Id),
+            Builders<DocumentEntry>.Filter.Eq(item => item.UpdatedAt, request.ExpectedUpdatedAt),
+            Builders<DocumentEntry>.Filter.Eq("Metadata.publisher", request.Publisher),
+            Builders<DocumentEntry>.Filter.Eq("Metadata.sourceId", sourceId),
+            Builders<DocumentEntry>.Filter.Eq("Metadata.sourceSha256", sourceSha256),
+            Builders<DocumentEntry>.Filter.Eq("Metadata.lastAppliedSha256", lastAppliedSha256),
+            Builders<DocumentEntry>.Filter.Eq(item => item.Metadata, entry.Metadata));
+        var deleted = await _db.DocumentEntries.DeleteOneAsync(filter, CancellationToken.None);
+        if (deleted.DeletedCount != 1) return ConflictResult("节点在退役删除前发生变化，拒绝退役删除");
+
+        await _db.DocumentEntryVersions.DeleteManyAsync(version => version.EntryId == entry.Id, CancellationToken.None);
+        await _db.DocumentSyncLogs.DeleteManyAsync(log => log.EntryId == entry.Id, CancellationToken.None);
+        await _db.DocumentStoreViewEvents.DeleteManyAsync(view => view.EntryId == entry.Id, CancellationToken.None);
+        await _mentions.CascadeDeleteAsync(MentionEntityType.Document, new[] { entry.Id }, CancellationToken.None);
+        if (!string.IsNullOrWhiteSpace(entry.DocumentId))
+        {
+            var otherReferences = await _db.DocumentEntriesIncludingTrash.CountDocumentsAsync(
+                candidate => candidate.DocumentId == entry.DocumentId, cancellationToken: CancellationToken.None);
+            if (otherReferences == 0)
+                await _db.Documents.DeleteOneAsync(document => document.Id == entry.DocumentId, CancellationToken.None);
+        }
+        await RefreshStoreCountAsync(storeId);
+        return Ok(ApiResponse<object>.Ok(new { action = "retired", nodeId = entry.Id, sourceId }));
+    }
+
     [HttpPut("stores/{storeId}/primary")]
     public async Task<IActionResult> SetPrimary(
         string storeId,
@@ -795,6 +876,16 @@ public sealed class PublisherSetPrimaryRequest
     public string Publisher { get; set; } = string.Empty;
     public string SourceId { get; set; } = string.Empty;
     public DateTime ExpectedStoreUpdatedAt { get; set; }
+}
+
+public sealed class PublisherRetireNodeRequest
+{
+    public string Publisher { get; set; } = string.Empty;
+    public string RunId { get; set; } = string.Empty;
+    public DateTime ExpectedUpdatedAt { get; set; }
+    public string ExpectedSha256 { get; set; } = string.Empty;
+    public string ExpectedMetadataSha256 { get; set; } = string.Empty;
+    public string ExpectedLastAppliedSha256 { get; set; } = string.Empty;
 }
 
 public sealed class PublisherSnapshotNode

@@ -44,3 +44,11 @@ python3 llmgw/tutorial/publisher.py apply \
 ```
 
 发布器不会打印 key。中途失败时会自动尝试恢复已更新节点并逆序删除本次运行新建节点；同一版本第二次 `apply` 必须全部为 `noop`。
+
+### 从旧版 33 章受控迁移
+
+`manifest.json` 通过 `retiredSourceIds` 显式列出旧版 4 个目录、33 章与 5 篇独立实战节点（`book-index` 原地更新，不在退役列表中）。对已发布旧版教程的知识库执行 `plan` / `apply` 时：
+
+- 未在 `manifest.json` 的 `nodes` 与 `retiredSourceIds` 中声明的任何受管节点仍会触发 `ApiConflict`（保持 fail-closed）。
+- 若待退役旧节点被人工修改过正文、存在 hash 不一致、仍是主文档，或带有人工评论 / Agent 运行记录，服务端 `POST /api/open/document-store/publisher/stores/{storeId}/nodes/{sourceId}/retire` 会拒绝退役并中断图谱发布。
+- 干净迁移时，发布器先创建/更新新故事线节点并校验 SHA256 与主文档，再自底向上（先文档后目录）安全退役旧节点，最后发布新图谱；第二次 `apply` 全部为 `noop`。

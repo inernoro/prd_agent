@@ -110,6 +110,7 @@ class TutorialSource:
     manifest_sha256: str
     nodes: list[SourceNode]
     category: str = "模型网关权威教程"
+    retired_source_ids: tuple[str, ...] = ()
 
 
 @dataclasses.dataclass(frozen=True)
@@ -119,6 +120,8 @@ class PlanItem:
     expected_updated_at: str | None
     last_applied_sha256: str | None
     reason: str
+    expected_sha256: str | None = None
+    expected_metadata_sha256: str | None = None
 
 
 class PublisherGateway(Protocol):
@@ -126,6 +129,7 @@ class PublisherGateway(Protocol):
     def put_node(self, store_id: str, source_id: str, body: dict[str, Any]) -> dict[str, Any]: ...
     def set_primary(self, store_id: str, body: dict[str, Any]) -> dict[str, Any]: ...
     def delete_created_node(self, store_id: str, source_id: str, query: dict[str, str]) -> dict[str, Any]: ...
+    def retire_node(self, store_id: str, source_id: str, body: dict[str, Any]) -> dict[str, Any]: ...
     def get_link_graph(self, store_id: str, publisher: str) -> dict[str, Any]: ...
     def save_link_graph_draft(self, store_id: str, body: dict[str, Any]) -> dict[str, Any]: ...
     def publish_link_graph(self, store_id: str, body: dict[str, Any]) -> dict[str, Any]: ...
@@ -388,6 +392,20 @@ def load_and_validate(manifest_path: Path = DEFAULT_MANIFEST) -> TutorialSource:
     index_legacy_refs = find_legacy_chapter_references(index_node.content)
     if index_legacy_refs:
         raise TutorialError(f"总目录存在遗留旧版章节引用: {', '.join(index_legacy_refs)}")
+    raw_retired = manifest.get("retiredSourceIds") or []
+    if not isinstance(raw_retired, list):
+        raise TutorialError("manifest.retiredSourceIds 必须是字符串数组")
+    retired_ids: list[str] = []
+    seen_retired: set[str] = set()
+    for retired_id in raw_retired:
+        if not isinstance(retired_id, str) or not re.fullmatch(r"[a-z0-9][a-z0-9._-]{1,127}", retired_id):
+            raise TutorialError(f"retiredSourceIds 含非法 sourceId: {retired_id!r}")
+        if retired_id in source_ids:
+            raise TutorialError(f"retiredSourceIds 与当前受管节点冲突: {retired_id}")
+        if retired_id in seen_retired:
+            raise TutorialError(f"retiredSourceIds 含重复项: {retired_id}")
+        seen_retired.add(retired_id)
+        retired_ids.append(retired_id)
     return TutorialSource(
         manifest_path=manifest_path,
         publisher=publisher,
@@ -396,6 +414,7 @@ def load_and_validate(manifest_path: Path = DEFAULT_MANIFEST) -> TutorialSource:
         manifest_sha256=sha256_text(raw),
         nodes=nodes,
         category=str(manifest.get("category") or manifest.get("title") or "模型网关权威教程"),
+        retired_source_ids=tuple(retired_ids),
     )
 
 
@@ -445,6 +464,9 @@ class HttpPublisherGateway:
         encoded = urllib.parse.urlencode(query)
         return self._request("DELETE", f"{PUBLISHER_PATH}/stores/{urllib.parse.quote(store_id)}/nodes/{urllib.parse.quote(source_id)}?{encoded}")
 
+    def retire_node(self, store_id: str, source_id: str, body: dict[str, Any]) -> dict[str, Any]:
+        return self._request("POST", f"{PUBLISHER_PATH}/stores/{urllib.parse.quote(store_id)}/nodes/{urllib.parse.quote(source_id)}/retire", body)
+
     def get_link_graph(self, store_id: str, publisher: str) -> dict[str, Any]:
         query = urllib.parse.urlencode({"publisher": publisher})
         return self._request(
@@ -475,7 +497,12 @@ def build_plan(source: TutorialSource, snapshot: dict[str, Any]) -> list[PlanIte
         raise TutorialError("远端快照缺少 nodes")
     managed = {node.get("sourceId"): node for node in remote_nodes if node.get("managed")}
     expected_ids = {node.source_id for node in source.nodes}
-    unexpected = sorted(str(source_id) for source_id in managed if source_id not in expected_ids)
+    retired_set = set(source.retired_source_ids)
+    unexpected = sorted(
+        str(source_id)
+        for source_id in managed
+        if source_id not in expected_ids and source_id not in retired_set
+    )
     if unexpected:
         raise ApiConflict(f"远端存在 manifest 未声明的受管节点: {', '.join(unexpected)}")
     plan: list[PlanItem] = []
@@ -497,6 +524,77 @@ def build_plan(source: TutorialSource, snapshot: dict[str, Any]) -> list[PlanIte
             plan.append(PlanItem(node, "verify-noop", remote.get("updatedAt"), last_applied, "正文一致，由服务端核对标题和元数据"))
         else:
             plan.append(PlanItem(node, "update", remote.get("updatedAt"), last_applied, "远端仍是上次发布版本"))
+
+    # 对显式声明退役的旧受管节点生成自底向上的退役计划（先文档后目录），并保留人工修改保护。
+    id_to_parent = {node.get("id"): node.get("parentId") for node in remote_nodes if isinstance(node, dict)}
+
+    def _node_depth(entry: dict[str, Any]) -> int:
+        depth = 0
+        seen: set[str] = set()
+        cursor = entry.get("parentId")
+        while cursor and cursor not in seen:
+            seen.add(str(cursor))
+            depth += 1
+            cursor = id_to_parent.get(cursor)
+        return depth
+
+    retired_remotes = [
+        (source_id, managed[source_id])
+        for source_id in source.retired_source_ids
+        if source_id in managed
+    ]
+    retired_remotes.sort(
+        key=lambda pair: (1 if pair[1].get("isFolder") else 0, -_node_depth(pair[1]), pair[0])
+    )
+    primary_entry_id = snapshot.get("store", {}).get("primaryEntryId")
+    for source_id, remote in retired_remotes:
+        metadata = remote.get("metadata") if isinstance(remote.get("metadata"), dict) else {}
+        current = remote.get("contentSha256")
+        last_applied = metadata.get("lastAppliedSha256")
+        source_sha = metadata.get("sourceSha256")
+        synthetic = SourceNode(
+            source_id=source_id,
+            kind="folder" if remote.get("isFolder") else "document",
+            title=str(remote.get("title") or source_id),
+            source_path=str(metadata.get("sourcePath") or source_id),
+            content="",
+            source_sha256=str(current or ""),
+            parent_source_id=None,
+            summary=None,
+            sort_order=None,
+            tags=[],
+            metadata={},
+        )
+        if not current or not last_applied or current != last_applied or source_sha != current:
+            plan.append(PlanItem(
+                synthetic,
+                "conflict",
+                remote.get("updatedAt"),
+                last_applied,
+                "待退役旧节点已被人工修改或 hash 不一致",
+                expected_sha256=current,
+                expected_metadata_sha256=remote.get("metadataSha256"),
+            ))
+        elif primary_entry_id and remote.get("id") == primary_entry_id and source_id != source.primary_source_id:
+            plan.append(PlanItem(
+                synthetic,
+                "conflict",
+                remote.get("updatedAt"),
+                last_applied,
+                "待退役旧节点仍是知识库主文档",
+                expected_sha256=current,
+                expected_metadata_sha256=remote.get("metadataSha256"),
+            ))
+        else:
+            plan.append(PlanItem(
+                synthetic,
+                "retire",
+                remote.get("updatedAt"),
+                last_applied,
+                "旧版教程节点已声明退役",
+                expected_sha256=current,
+                expected_metadata_sha256=remote.get("metadataSha256"),
+            ))
     return plan
 
 
@@ -805,13 +903,16 @@ def apply_plan(gateway: PublisherGateway, store_id: str, source: TutorialSource,
     if conflicts:
         details = ", ".join(f"{item.node.source_id}({item.reason})" for item in conflicts)
         raise ApiConflict(f"发布计划包含冲突: {details}")
+    active_items = [item for item in plan if item.action != "retire"]
+    retire_items = [item for item in plan if item.action == "retire"]
     run_id = f"run-{dt.datetime.now(dt.timezone.utc).strftime('%Y%m%d%H%M%S')}-{uuid.uuid4().hex[:8]}"
     revision = _source_revision()
     actions: list[dict[str, str]] = []
     initial_snapshot = gateway.snapshot(store_id, source.publisher)
     updated_source_ids: set[str] = set()
+    retired_source_ids: list[str] = []
     try:
-        for item in plan:
+        for item in active_items:
             result = gateway.put_node(store_id, item.node.source_id, _request_body(source, item, run_id, revision))
             action = str(result.get("action") or "unknown")
             actions.append({"sourceId": item.node.source_id, "action": action})
@@ -837,8 +938,32 @@ def apply_plan(gateway: PublisherGateway, store_id: str, source: TutorialSource,
         mismatches = sorted(source_id for source_id, value in expected.items() if actual.get(source_id) != value)
         if mismatches:
             raise TutorialError(f"发布后 SHA256 不一致: {', '.join(mismatches)}")
+        primary_result = (
+            _set_primary_with_reconcile(gateway, store_id, source)
+            if primary_changed
+            else {"action": "noop", "attempts": 0}
+        )
+        for item in retire_items:
+            retire_result = gateway.retire_node(store_id, item.node.source_id, {
+                "publisher": source.publisher,
+                "runId": run_id,
+                "expectedUpdatedAt": item.expected_updated_at,
+                "expectedSha256": item.expected_sha256,
+                "expectedMetadataSha256": item.expected_metadata_sha256,
+                "expectedLastAppliedSha256": item.last_applied_sha256,
+            })
+            retire_action = str(retire_result.get("action") or "unknown")
+            if retire_action != "retired":
+                raise TutorialError(f"{item.node.source_id}: 退役返回未知 action {retire_action}")
+            retired_source_ids.append(item.node.source_id)
+            actions.append({"sourceId": item.node.source_id, "action": "retired"})
         link_graph = sync_link_graph(gateway, store_id, source, revision)
     except Exception as exc:
+        if retired_source_ids:
+            remaining = [item.node.source_id for item in retire_items if item.node.source_id not in retired_source_ids]
+            raise TutorialError(
+                f"迁移退役中断（图谱未发布）: {exc}; 已退役={len(retired_source_ids)} 个; 待处理={', '.join(remaining) or '无'}"
+            ) from exc
         rollback_errors: list[str] = []
         try:
             _restore_updated(gateway, store_id, source, initial_snapshot, updated_source_ids, run_id)
@@ -851,15 +976,13 @@ def apply_plan(gateway: PublisherGateway, store_id: str, source: TutorialSource,
         if rollback_errors:
             raise TutorialError("发布失败，且一致性恢复未完全结束: " + "; ".join(rollback_errors)) from exc
         raise
-    primary_result = (
-        _set_primary_with_reconcile(gateway, store_id, source)
-        if primary_changed
-        else {"action": "noop", "attempts": 0}
-    )
     return {
         "runId": run_id,
         "actions": actions,
-        "counts": {name: sum(1 for item in actions if item["action"] == name) for name in ("created", "updated", "noop")},
+        "counts": {
+            name: sum(1 for item in actions if item["action"] == name)
+            for name in ("created", "updated", "noop", "retired")
+        },
         "primaryChanged": primary_changed,
         "primary": primary_result,
         "snapshotSha256": verified.get("snapshotSha256"),
@@ -938,11 +1061,11 @@ def main(argv: list[str] | None = None) -> int:
         elif args.command == "check":
             print(f"检查通过: {result['storyFolderCount']} 条故事线, {result['storyCount']} 篇实战, {result['nodeCount']} 个受管节点, 图片占位符 0")
         elif args.command == "plan":
-            counts = {name: sum(1 for item in result["plan"] if item["action"] == name) for name in ("create", "update", "verify-noop", "conflict")}
+            counts = {name: sum(1 for item in result["plan"] if item["action"] == name) for name in ("create", "update", "verify-noop", "retire", "conflict")}
             print("发布计划: " + ", ".join(f"{name}={count}" for name, count in counts.items()))
         elif args.command == "apply":
             counts = result["apply"]["counts"]
-            print("发布完成: " + ", ".join(f"{name}={counts[name]}" for name in ("created", "updated", "noop")))
+            print("发布完成: " + ", ".join(f"{name}={counts[name]}" for name in ("created", "updated", "noop", "retired")))
         else:
             print(f"图谱草稿: {result['linkGraph']['action']}, SHA256={result['linkGraph']['graphSha256']}")
         return 0

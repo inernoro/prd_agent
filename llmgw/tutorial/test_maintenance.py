@@ -270,6 +270,26 @@ class TutorialMaintenanceTests(unittest.TestCase):
                 with self.assertRaises(MaintenanceError):
                     self.run_scan([], mapping=mapping, force_audit=True, seed=f"embedded-{name}")
 
+    def test_every_frontend_tutorial_link_is_registered_on_its_surface(self) -> None:
+        """每个页面里的 TutorialLink 目标都必须登记在该页面对应的 tutorialSourceIds 中，否则 MAP 解析会静默落回第一篇。"""
+        import re
+
+        by_page = {s["pagePath"]: s for s in self.mapping["surfaces"]}
+        pages_dir = REPO_ROOT / "llmgw" / "web" / "src" / "pages"
+        for page in sorted(pages_dir.glob("*.tsx")):
+            text = page.read_text(encoding="utf-8")
+            rel = page.relative_to(REPO_ROOT).as_posix()
+            links = set(re.findall(r'TutorialLink\s+chapter="([^"]+)"', text))
+            if page.name == "LearningCenterPage.tsx":
+                links.update(re.findall(r"chapter:\s*'([^']+)'", text))
+            if not links:
+                continue
+            surface = by_page.get(rel)
+            self.assertIsNotNone(surface, f"{rel} 使用了 TutorialLink 但未在 maintenance-map.json 登记")
+            registered = set(surface.get("tutorialSourceIds", []))
+            missing = sorted(links - registered)
+            self.assertEqual([], missing, f"{rel} 存在未登记到 {surface['id']}.tutorialSourceIds 的教程目标: {missing}")
+
 
 if __name__ == "__main__":
     unittest.main()

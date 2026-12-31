@@ -329,7 +329,12 @@
       "routes": ["/learn"],
       "pagePath": "llmgw/web/src/pages/LearningCenterPage.tsx",
       "tutorialSourceIds": [
+        "book-index",
         "init-01-start-and-access",
+        "daily-01-batch-upgrade-and-contracts",
+        "incident-01-pocket-exhausted-and-bark",
+        "team-01-tenants-roles-and-audit",
+        "ref-01-visual-gen-end-to-end",
         "ref-02-glossary-and-migration"
       ]
     },
