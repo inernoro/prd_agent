@@ -69,7 +69,7 @@ import {
   type BoardSheetSeenState,
 } from './boardSheetFreshness';
 import { RouteMotionCommit } from '@/components/layout/RouteMotion';
-import { AnchoredPopover } from '@/components/ui/anchored-popover';
+import { AnchoredPopover, useAnchoredPosition } from '@/components/ui/anchored-popover';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 
 function BoardDialog({
@@ -840,6 +840,7 @@ export function DesignBoardCanvas({
   const [presentSheetMenuOpen, setPresentSheetMenuOpen] = useState(false);
   const [mobileMoreSheetOpen, setMobileMoreSheetOpen] = useState(false);
   const presentSheetMenuRef = useRef<HTMLDivElement>(null);
+  const presentSheetPanelRef = useRef<HTMLDivElement>(null);
   const overviewPresentStartRef = useRef<{ sheetId: string; frameCode: string } | null>(null);
   const [allArtifactsOpen, setAllArtifactsOpenState] = useState(() => Boolean(initialAllArtifactsOpen));
   const allArtifactsOpenRef = useRef(allArtifactsOpen);
@@ -944,7 +945,7 @@ export function DesignBoardCanvas({
     if (!presentSheetMenuOpen || isMobile) return undefined;
     const onPointerDown = (event: MouseEvent) => {
       const target = event.target as Node | null;
-      if (presentSheetMenuRef.current && target && presentSheetMenuRef.current.contains(target)) {
+      if (target && (presentSheetMenuRef.current?.contains(target) || presentSheetPanelRef.current?.contains(target))) {
         return;
       }
       setPresentSheetMenuOpen(false);
@@ -1284,6 +1285,15 @@ export function DesignBoardCanvas({
         : sheet,
     );
   }, [activeBoard, displayedSheetId]);
+
+  const presentSheetPosition = useAnchoredPosition({
+    open: !!presentMode && !isMobile && presentSheetMenuOpen && presentSheets.length > 1,
+    anchorRef: presentSheetMenuRef,
+    panelRef: presentSheetPanelRef,
+    widthRem: 21,
+    align: 'center',
+    gap: 8,
+  });
 
   const totalPresentAllFrames = useMemo(
     () => presentSheets.reduce((sum, sheet) => sum + sheet.frames.length, 0),
@@ -5036,8 +5046,11 @@ export function DesignBoardCanvas({
                       <ChevronDown size={13} className="db-board-select-arrow" />
                     </button>
 
-                    {presentSheetMenuOpen && (
+                    {/* 顶栏的 backdrop-filter 会改变 fixed 的坐标系。挂到舞台，保留画板主题。 */}
+                    {presentSheetMenuOpen && presentTheaterRef.current && createPortal(
                       <div
+                        ref={presentSheetPanelRef}
+                        style={presentSheetPosition}
                         className="db-present-sheet-popover"
                         data-testid="present-sheet-popover"
                         role="listbox"
@@ -5069,7 +5082,8 @@ export function DesignBoardCanvas({
                             );
                           })}
                         </div>
-                      </div>
+                      </div>,
+                      presentTheaterRef.current,
                     )}
                   </div>
                 </>
