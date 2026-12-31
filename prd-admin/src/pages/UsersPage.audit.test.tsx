@@ -4,11 +4,13 @@ import { createRoot, type Root } from 'react-dom/client';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { useAuthStore } from '@/stores/authStore';
+import { ViewingNotice } from '@/app/ViewingNotice';
 import UsersPage from './UsersPage';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const mocks = vi.hoisted(() => ({
   getUsers: vi.fn(), bulkDeleteUsers: vi.fn(), prepareAccounts: vi.fn(), queryAccounts: vi.fn(), restoreAccounts: vi.fn(),
+  getAdminAuthzMe: vi.fn(), getAdminGroups: vi.fn(), endView: vi.fn(),
 }));
 vi.mock('@/services', () => mocks);
 vi.mock('@/services/real/accountSafety', () => mocks);
@@ -84,4 +86,23 @@ it('没有审计和移除权限时不显示相关操作', async () => {
   await act(async () => root.render(<MemoryRouter><UsersPage /></MemoryRouter>));
   expect(button('操作审计')).toBeUndefined();
   expect(host.querySelector('[aria-label="选择 合成乙"]')).toBeNull();
+});
+
+it('查看身份只显示本人有权读取的群组，退出前撤销委托', async () => {
+  useAuthStore.setState({ user: { ...target, role: 'QA', viewing: {
+    actorId: 'actor-a', operationId: 'grant', expiresAt: Date.now() + 60000,
+  } }, isAuthenticated: true });
+  mocks.getAdminAuthzMe.mockResolvedValue({ success: true, data: { userId: 'b', effectivePermissions: ['groups.read'] } });
+  mocks.getAdminGroups.mockResolvedValue({ success: true, data: {
+    items: [{ groupId: 'p', groupName: '合成项目', memberCount: 1, inviteCode: 'hidden-invite' }], total: 1,
+  } });
+  mocks.endView.mockResolvedValue({ success: true, data: { ended: true } });
+  await act(async () => root.render(<MemoryRouter><ViewingNotice /></MemoryRouter>));
+  expect(host.textContent).toContain('发起人 actor-a');
+  expect(host.textContent).toContain('当前身份 合成乙（b）');
+  expect(host.textContent).toContain('合成项目');
+  expect(host.textContent).not.toContain('hidden-invite');
+  await act(async () => button('退出查看并重新登录').click());
+  expect(mocks.endView).toHaveBeenCalledTimes(1);
+  expect(useAuthStore.getState().isAuthenticated).toBe(false);
 });

@@ -153,7 +153,8 @@ export default function App() {
   const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
   const isLoginRoute = location.pathname.replace(/\/$/, '') === '/login';
   // During the authorization callback, the login page exchanges the new session itself.
-  const hasWorkspaceSession = isAuthenticated && !isLoginRoute;
+  const viewOperation = useAuthStore((s) => s.user?.viewing?.operationId);
+  const hasWorkspaceSession = isAuthenticated && !isLoginRoute && !viewOperation;
   const setPermissions = useAuthStore((s) => s.setPermissions);
   const permissionsLoaded = useAuthStore((s) => s.permissionsLoaded);
   const setPermissionsLoaded = useAuthStore((s) => s.setPermissionsLoaded);
@@ -251,10 +252,13 @@ export default function App() {
     })();
   }, [hasWorkspaceSession, menuCatalogLoaded, setMenuCatalog]);
 
+  // A delegated view must not start the normal workspace's writes, subscriptions,
+  // navigation or background retries. Authorize reads again for this grant.
+  if (viewOperation) return <><ToastContainer /><ViewingNotice key={viewOperation} /></>;
+
   return (
     <AgentSwitcherProvider enabled={!isLoginRoute}>
       <ToastContainer />
-      <ViewingNotice />
       <NavigationBridge />
       {!isLoginRoute && <BehaviorTrackerMount />}
       {/* 路由切换顶栏进度条：绕过 Suspense transition 语义，立刻给用户视觉反馈 */}

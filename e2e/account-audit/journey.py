@@ -255,11 +255,16 @@ def exercise(page, db, manifest, began):
     assert view['actorId']==actor and view['user']['userId']==target
     mark('read-only-view', switch=view['operationId'])
     page.get_by_text('只读查看', exact=False).first.wait_for()
+    page.get_by_text('Later' if manifest else 'Before', exact=True).first.wait_for()
+    page.get_by_text('发起人 '+actor, exact=True).first.wait_for()
+    page.get_by_text('当前身份 合成乙（'+target+'）', exact=True).first.wait_for()
     capture(page, 'view')
     assert PROJECT in json.dumps(api(page, 'groups', view['accessToken']))
     api(page, 'users/bulk-delete', view['accessToken'], {'userIds':[target]}, 403)
-    with page.expect_response(lambda r: '/api/v1/auth/end-view' in r.url) as ended:
+    mark('end-view')
+    with page.expect_response(lambda r: urlsplit(r.url).path == '/api/v1/auth/end-view') as ended:
         click(page, '退出查看并重新登录')
+        mark('exit-clicked')
     assert ended.value.status == 200
     page.wait_for_url(lambda u: '/login' in u)
     api(page, 'authz/me', view['accessToken'], expected=401)
@@ -349,11 +354,23 @@ def main():
         page.route('**/*', lambda route: route.continue_() if route.request.url.startswith(FRONT + '/') else route.abort())
         # Only stage and HTTP status. No request body, URL, credential, raw error or response.
         def report(r):
+            if urlsplit(r.url).path == '/api/v1/auth/end-view':
+                mark(proof['stage'], exitStatus=r.status)
             if r.status >= 400 and urlsplit(r.url).path in ('/api/lab/impersonate','/api/users/safety/prepare',
-                '/api/users/bulk-delete','/api/users/safety/audit','/api/users/safety/restore','/api/v1/auth/login'):
+                '/api/users/bulk-delete','/api/users/safety/audit','/api/users/safety/restore','/api/v1/auth/login',
+                '/api/authz/me','/api/groups'):
                 mark(proof['stage'], browserStatus=r.status)
         page.on('response', report)
-        exercise(page, db, manifest, began)
+        page.on('request', lambda r: mark(proof['stage'], exitStarted=True)
+                if urlsplit(r.url).path == '/api/v1/auth/end-view' else None)
+        page.on('requestfailed', lambda r: mark(proof['stage'], exitFailed=True)
+                if urlsplit(r.url).path == '/api/v1/auth/end-view' else None)
+        try:
+            exercise(page, db, manifest, began)
+        except Exception:
+            if urlsplit(page.url).path == '/users' and not page.locator('input[type=password]').count():
+                capture(page, 'interruption')
+            raise
         browser.close()
 
 

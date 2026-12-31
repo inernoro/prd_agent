@@ -14,7 +14,7 @@ export type SafetyMode = { action: AccountAction; ids: string[] } | { action: 'a
 const titles = { 'account.remove': '核对移除名单', 'account.switch': '切换查看身份', 'account.restore': '核对恢复账号', audit: '账号操作审计' };
 const descriptions = {
   'account.remove': '移除后立即停止登录，保留原账号 ID、权限和业务关联。可在操作审计中恢复。',
-  'account.switch': '仅限查看，最长 15 分钟。不能代替对方写入。退出后需重新登录本人账号。',
+  'account.switch': '按对方权限只读查看群组，最长 15 分钟。退出后需重新登录本人账号。',
   'account.restore': '按原 ID 恢复移除前的状态、角色和权限。原会话不会重新生效。',
   audit: '按内部编号查询。展开一条记录可核对同一次操作的其他事件。',
 };
