@@ -65,6 +65,9 @@ import { CollectionView, CollectionDetailPane, CollectionPaneTab } from '@/compo
 import { FlatPoolWorkbench, formatStrategyLabel } from '@/components/a3/FlatPoolWorkbench';
 import { BatchReplaceUpstreamPanel } from '@/components/a3/BatchReplaceUpstreamPanel';
 import { ModelContractSnippetPanel } from '@/components/a3/ModelContractSnippetPanel';
+import { CleanupDisabledDialog, PinnedSyncDialog, SmartDeleteDialog } from '@/components/a3/SmartDeleteDialog';
+import { formatRelativeTimeZh, previewCleanupDisabled, previewPinnedModelSync, resolveRouteBadgeClass, type PinnedSyncPreview } from '@/lib/lifecycleApi';
+import { Sparkles, Trash2 } from 'lucide-react';
 
 const inputStyle: React.CSSProperties = {
   ...FIELD_INPUT,
@@ -98,6 +101,17 @@ export function LogicalModelsPage() {
   const [tierFilter, setTierFilter] = useState<'all' | LogicalModelCatalogTier>('all');
   const [typeFilter, setTypeFilter] = useState<string>('all');
   const [replaceOpen, setReplaceOpen] = useState(false);
+  const [cleanupOpen, setCleanupOpen] = useState(false);
+  const [disabledOfferingCount, setDisabledOfferingCount] = useState(0);
+  const [pinnedSyncPreview, setPinnedSyncPreview] = useState<PinnedSyncPreview | null>(null);
+  const [pinnedSyncOpen, setPinnedSyncOpen] = useState(false);
+  const [smartDeleteTarget, setSmartDeleteTarget] = useState<{
+    entityType: 'logical_model' | 'offering';
+    id: string;
+    name: string;
+    logical?: LogicalModelItem;
+    offering?: ModelOfferingItem;
+  } | null>(null);
   const [batchProgress, setBatchProgress] = useState<string | null>(null);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const [error, setError] = useState<string | null>(null);
@@ -140,6 +154,14 @@ export function LogicalModelsPage() {
     if (exchangesRes.success) setExchanges(exchangesRes.data.items.filter((x) => x.authority === 'llm_gateway'));
     // 用量只是锦上添花，取不到不该让整页报错——列表照常渲染，那一列留空。
     setUsage(usageRes.success ? new Map(usageRes.data.items.map((x) => [x.publicId, x])) : null);
+    if (canWrite) {
+      previewCleanupDisabled('offerings').then((r) => {
+        if (serial === reloadSerial.current && r.success) setDisabledOfferingCount(r.data.summary.totalDisabledOfferings);
+      }).catch(() => {});
+    }
+    previewPinnedModelSync(false).then((r) => {
+      if (serial === reloadSerial.current && r.success) setPinnedSyncPreview(r.data);
+    }).catch(() => {});
     } catch { if (serial === reloadSerial.current) setError('模型目录读取未完成，请重新读取。'); }
   }
 
@@ -324,50 +346,10 @@ export function LogicalModelsPage() {
     setItems((prev) => prev?.map((x) => x.id === item.id ? { ...x, enabled: res.data.enabled } : x) || null);
   }
 
-  // Offering 是逻辑模型自己的下挂路由，没有别处引用，所以删除是连带删而不是阻挡。
-  // 但连带删对运维是「一次点击删掉 N 条」，必须先把 N 报出来再让他确认。
-  async function removeLogical(item: LogicalModelItem) {
-    // 还在接不点名请求的模型，服务端会拒（409）。但把人放进「输 publicId 确认」那一步
-    // 再拒，等于让他白走一趟——在这里先说清它挡在哪、下一步做什么。
-    // 判据与服务端同一对字段，不另写近似。
-    const catching: string[] = [];
-    if (item.isDefaultForType) catching.push(`它是「${item.modelType}」的默认模型`);
-    if (item.defaultForAppCallerCodes.length > 0) {
-      catching.push(`它认领着 ${item.defaultForAppCallerCodes.length} 个调用方`);
-    }
-    if (catching.length > 0) {
-      failNotice(
-        `「${item.name}」还在接不点名的请求：${catching.join('；')}。`
-        + '直接删会让那些请求当场失败，或者悄悄换成另一个模型。'
-        + '先把默认与认领转给别的模型，再回来删',
-      );
-      return;
-    }
-
-    setBusy(`delete-check:${item.id}`);
-    let check;
-    try { check = await checkLogicalModelDeletion(item.id); }
-    catch { failNotice('删除检查未完成，本次未删除，请检查网络后重试。'); return; }
-    finally { setBusy(null); }
-    if (!check.success) { failNotice(check.error?.message || '删除检查未完成，请重试。'); return; }
-    if (!check.data.canDelete) { failNotice(`「${item.name}」已保留：${check.data.reasons.join('；')}`); return; }
-    const typed = await promptText({
-      title: `删除逻辑模型「${item.name}」`,
-      description: `${item.publicId}\n它名下全部 ${check.data.offerings} 条线路（包含已被替换的旧版线路）会一并删除，无法撤销。`,
-      inputLabel: '确认请输入 publicId',
-      requireExact: item.publicId,
-      tone: 'danger',
-      confirmLabel: '删除',
-    });
-    if (typed === null) return;
-    if (typed.trim() !== item.publicId) { failNotice('输入的 publicId 不一致，已取消删除'); return; }
-    setBusy(item.id);
-    setNotice(null);
-    const res = await deleteLogicalModel(item.id);
-    setBusy(null);
-    if (!res.success) { failNotice(res.error?.message || '删除失败'); return; }
-    setItems((prev) => prev?.filter((x) => x.id !== item.id) || null);
-    okNotice(`已删除「${item.name}」，连带 ${res.data.offeringsDeleted} 条 Offering`);
+  // 打开智能删除弹窗：先预检阻断项，无阻断可直接删（复用 deleteLogicalModel），有阻断可一键迁移/解绑并删除。
+  function removeLogical(item: LogicalModelItem) {
+    if (!canWrite || busy !== null) return;
+    setSmartDeleteTarget({ entityType: 'logical_model', id: item.id, name: item.name, logical: item });
   }
 
   async function removeSelected() {
@@ -408,30 +390,15 @@ export function LogicalModelsPage() {
     finally { setBusy(null); setBatchProgress(null); }
   }
 
-  async function removeOffering(logical: LogicalModelItem, offering: ModelOfferingItem) {
+  function removeOffering(logical: LogicalModelItem, offering: ModelOfferingItem) {
     if (!canWrite || busy !== null) return;
-    if (offering.enabled) { failNotice('请先停用这条线路，再确认删除'); return; }
-    setBusy(offering.id); setNotice(null);
-    try {
-      const typed = await promptText({
-        title: '删除已停用线路',
-        description: `${logical.name}（${logical.publicId}）\n${offering.targetName || offering.upstreamModelId || offering.targetId}\n线路 ID：${offering.id}\n仅删除这条已停用线路，无法撤销。公开模型、兼容标识及 MAP 配置会保留；仍会检查业务依赖和进行中的任务。`,
-        inputLabel: '请输入线路 ID 确认',
-        requireExact: offering.id,
-        tone: 'danger',
-        confirmLabel: '删除线路',
-      });
-      if (typed === null) return;
-      if (typed.trim() !== offering.id) { failNotice('线路 ID 不一致，已取消删除'); return; }
-      const result = await deleteModelOffering(logical.id, offering.id);
-      if (!result.success) { failNotice(result.error?.message || '线路未删除，请刷新列表后重试'); return; }
-      setItems(previous => previous?.map(item => item.id === logical.id
-        ? { ...item, offerings: item.offerings.filter(itemOffering => itemOffering.id !== offering.id) }
-        : item) || null);
-      if (!await refreshRoutes()) return;
-      okNotice('已删除停用线路，公开模型和 MAP 配置已保留');
-    } catch { failNotice('线路删除结果未确认，请刷新列表核对后再操作'); }
-    finally { setBusy(null); }
+    setSmartDeleteTarget({
+      entityType: 'offering',
+      id: offering.id,
+      name: offering.upstreamModelId || offering.targetName || offering.id,
+      logical,
+      offering,
+    });
   }
 
   async function toggleOffering(logical: LogicalModelItem, offeringId: string, enabled: boolean) {
@@ -755,9 +722,9 @@ export function LogicalModelsPage() {
                       <CollectionView continuous className={configurationOpen ? "lg-collection-hidden" : "lg-collection-route-list"} filters={[{value: "enabled", label: "线路启用", matches: (route) => route.offering.enabled}, {value: "disabled", label: "线路停用", matches: (route) => !route.offering.enabled}]} allFilterLabel="全部线路" items={routes} placeholder="搜索上游模型、供应方或备注" searchText={(route) => [route.label, route.upstreamModelId, route.providerName, route.offering.targetName, route.offering.notes, route.protocol].filter(Boolean).join(' ')}>
                         {(pageRoutes) => <>{pageRoutes.map((route) => (
                         <div className="lg-logical-model-route-detail" key={`detail-${route.id}`}>
-                          <div className="lg-collection-route-heading"><strong title={route.upstreamModelId || route.offering.targetName || route.label}>{route.upstreamModelId || route.offering.targetName || route.label}</strong><Chip label={route.roleLabel} color="var(--accent)" bg="var(--accent-soft)" /></div>
+                          <div className="lg-collection-route-heading"><strong title={route.upstreamModelId || route.offering.targetName || route.label}>{route.upstreamModelId || route.offering.targetName || route.label}</strong><span className={resolveRouteBadgeClass(route.health)}>{route.roleLabel}</span></div>
                           <div className="lg-collection-route-meta"><span title={route.label}>{route.providerName || route.label} · 优先级 {route.priority}</span><span title={route.priceOrigin}>{route.price}</span></div>
-                          <div className="lg-collection-route-actions"><RouteDot health={route.health} /><span style={HINT_TEXT}>{route.protocol}</span><span style={{flex:1}} />{canWrite ? <><Button size="sm" variant="ghost" onClick={() => setTestingOfferingId(value => value === route.id ? null : route.id)}>{testingOfferingId === route.id ? '收起测试' : '测试'}</Button><Button size="sm" variant="ghost" disabled={busy !== null} onClick={() => openOfferingEditor(item.id, route.offering)}>编辑</Button>{route.health === 'down' ? <Button size="sm" variant="ghost" disabled={busy !== null} onClick={() => void recoverOffering(item, route.id)}>手动恢复</Button> : null}<Button size="sm" variant="ghost" disabled={busy !== null} onClick={() => void toggleOffering(item, route.id, route.offering.enabled)}>{route.offering.enabled ? '停用' : '启用'}</Button><Button size="sm" variant="ghost" disabled={busy !== null || route.offering.enabled} title={route.offering.enabled ? '请先停用这条线路' : '删除此线路，保留公开模型与 MAP 配置'} onClick={() => void removeOffering(item, route.offering)}>删除线路</Button></> : null}</div>
+                          <div className="lg-collection-route-actions"><RouteDot health={route.health} /><span style={HINT_TEXT}>{route.protocol}</span><span style={{flex:1}} />{canWrite ? <><Button size="sm" variant="ghost" onClick={() => setTestingOfferingId(value => value === route.id ? null : route.id)}>{testingOfferingId === route.id ? '收起测试' : '测试'}</Button><Button size="sm" variant="ghost" disabled={busy !== null} onClick={() => openOfferingEditor(item.id, route.offering)}>编辑</Button>{route.health === 'down' ? <Button size="sm" variant="ghost" disabled={busy !== null} onClick={() => void recoverOffering(item, route.id)}>手动恢复</Button> : null}<Button size="sm" variant="ghost" disabled={busy !== null} onClick={() => void toggleOffering(item, route.id, route.offering.enabled)}>{route.offering.enabled ? '停用' : '启用'}</Button><Button size="sm" variant="ghost" disabled={busy !== null} title={route.offering.enabled ? '点击将预览并可一键停用后移除' : '删除此线路，保留公开模型与 MAP 配置'} onClick={() => void removeOffering(item, route.offering)}>删除线路</Button></> : null}</div>
                           {canWrite && testingOfferingId === route.id ? <ModelOfferingTestPanel key={route.id} logical={item} offering={route.offering} providerId={models.find(model => model.id === route.offering.targetId)?.platformId}/> : null}
                           <details className="lg-collection-route-properties"><summary>线路参数</summary><div>{route.label} · {route.priceOrigin}<br />优先级 {route.priority} · 权重 {route.weight} · {route.governance}</div></details>
                         </div>
@@ -834,6 +801,10 @@ export function LogicalModelsPage() {
               pageSize={20}
               initialFilter="enabled"
               toolbarActions={canWrite && !taskCaller ? <>
+                <Button size="sm" variant="ghost" onClick={() => setCleanupOpen(true)}>
+                  <Trash2 size={13} />
+                  {disabledOfferingCount > 0 ? `清理已停用 (${disabledOfferingCount})` : '清理已停用'}
+                </Button>
                 <Button size="sm" variant="ghost" onClick={() => setReplaceOpen((open) => !open)}>{replaceOpen ? '收起替换' : '一键替换'}</Button>
                 <Button size="sm" variant="ghost" onClick={() => setSelectedIds(new Set(items.filter(item => !item.enabled).map(item => item.id)))}>选择已停用</Button>
               </> : null}
@@ -882,6 +853,20 @@ export function LogicalModelsPage() {
                     </select>
                   ) : null}
                 </div>
+                {tierFilter === 'pinned_model' && !taskCaller ? (
+                  <div className="lg-pinned-sync-bar" data-testid="pinned-sync-banner">
+                    <Sparkles size={14} className="lg-psb-ic" />
+                    <span className="lg-psb-text">
+                      最新上游发现 · <b>{pinnedSyncPreview?.totalCandidates ?? 0}</b> 个新型号
+                      <span className="lg-psb-meta"> · 上次巡检 {formatRelativeTimeZh(pinnedSyncPreview?.lastSuccessAt || pinnedSyncPreview?.lastScanAt)}</span>
+                    </span>
+                    {canWrite ? (
+                      <Button size="sm" variant="ghost" className="lg-psb-act" onClick={() => setPinnedSyncOpen(true)}>
+                        查看并一键同步
+                      </Button>
+                    ) : null}
+                  </div>
+                ) : null}
                 {canWrite && !taskCaller && selectedIds.size > 0 ? <div className="lg-model-batch-actions"><span style={HINT_TEXT}>已选 {selectedIds.size} 项</span>{batchProgress ? <SectionLoader text={batchProgress}/> : null}<Button size="sm" variant="ghost" disabled={busy !== null} onClick={() => setReplaceOpen(true)}>一键替换对照模型</Button><Button size="sm" disabled={busy !== null || !selectedIds.size} onClick={() => void removeSelected()}>删除所选</Button>{selectedIds.size ? <Button size="sm" variant="ghost" onClick={() => setSelectedIds(new Set())}>取消选择</Button> : null}</div> : null}
               </>}
               items={visibleCatalogItems}
@@ -994,6 +979,75 @@ export function LogicalModelsPage() {
         ) : null}
 
       </PageBody>
+
+      {smartDeleteTarget ? (
+        <SmartDeleteDialog
+          entityType={smartDeleteTarget.entityType}
+          entityId={smartDeleteTarget.id}
+          fallbackName={smartDeleteTarget.name}
+          onClose={() => setSmartDeleteTarget(null)}
+          onDirectDelete={async () => {
+            if (smartDeleteTarget.entityType === 'logical_model' && smartDeleteTarget.logical) {
+              const target = smartDeleteTarget.logical;
+              const res = await deleteLogicalModel(target.id);
+              if (!res.success) {
+                failNotice(res.error?.message || '删除失败');
+                return false;
+              }
+              okNotice(`已删除「${target.name}」，连带 ${res.data.offeringsDeleted} 条 Offering`);
+              return true;
+            }
+            if (smartDeleteTarget.entityType === 'offering' && smartDeleteTarget.logical && smartDeleteTarget.offering) {
+              const res = await deleteModelOffering(smartDeleteTarget.logical.id, smartDeleteTarget.offering.id);
+              if (!res.success) {
+                failNotice(res.error?.message || '线路未删除，请刷新列表后重试');
+                return false;
+              }
+              return true;
+            }
+            return false;
+          }}
+          onDeleted={async (result) => {
+            const target = smartDeleteTarget;
+            setSmartDeleteTarget(null);
+            if (target.entityType === 'logical_model') {
+              setItems((prev) => prev?.filter((x) => x.id !== target.id) || null);
+              if (expanded === target.id) setExpanded(null);
+              if (result.detachedSummary.length > 0) {
+                okNotice(`已删除「${target.name}」：${result.detachedSummary.join('；')}`);
+              }
+              await reload();
+            } else {
+              await refreshRoutes();
+              okNotice(`已删除线路「${target.name}」${result.detachedSummary.length > 0 ? `：${result.detachedSummary.join('；')}` : ''}`);
+            }
+          }}
+        />
+      ) : null}
+
+      {cleanupOpen ? (
+        <CleanupDisabledDialog
+          scope="offerings"
+          onClose={() => setCleanupOpen(false)}
+          onCleaned={async (res) => {
+            setCleanupOpen(false);
+            okNotice(res.message);
+            await reload();
+          }}
+        />
+      ) : null}
+
+      {pinnedSyncOpen ? (
+        <PinnedSyncDialog
+          initialPreview={pinnedSyncPreview}
+          onClose={() => setPinnedSyncOpen(false)}
+          onSynced={async (res) => {
+            setPinnedSyncOpen(false);
+            okNotice(res.message);
+            await reload();
+          }}
+        />
+      ) : null}
     </PageShell>
   );
 }

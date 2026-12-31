@@ -92,12 +92,12 @@ import { KeyTestDrawer, ReplaceKeyDrawer, RotationDrawer, keyPrimaryLabel, type 
 import {
   ProviderBulkMaintenance,
   ProviderCreateDrawer,
-  ProviderDeleteDrawer,
   ProviderKeyTabContent,
   ProviderNetworkDiagDrawer,
   ProviderProxyDrawer,
   ProviderRowMenu,
 } from '@/components/a3/ProviderExtraDrawers';
+import { SmartDeleteDialog } from '@/components/a3/SmartDeleteDialog';
 import {
   BarkHeaderLink,
   PocketGroupDrawer,
@@ -1331,17 +1331,21 @@ export function PlatformsPage({ section = 'provider' }: { section?: PlatformSect
       {open?.startsWith('delete-') && canWrite && rowById(open.slice(7))?.p.authority === 'llm_gateway' ? (() => {
         const row = rowById(open.slice(7))!;
         return (
-          <ProviderDeleteDrawer
-            provider={row.p}
+          <SmartDeleteDialog
+            entityType="platform"
+            entityId={row.p.id}
+            fallbackName={row.p.name}
             onClose={closeDrawer}
-            onDeleted={(deletedId) => {
-              setItems((prev) => (prev ? prev.filter((x) => x.id !== deletedId) : prev));
+            onDeleted={(result) => {
+              setItems((prev) => (prev ? prev.filter((x) => x.id !== row.p.id) : prev));
               setTestResult((prev) => {
                 const next = { ...prev };
-                delete next[deletedId];
+                delete next[row.p.id];
                 return next;
               });
-              setToast(`已删除供应方「${row.p.name}」`);
+              setToast(result.detachedSummary.length > 0
+                ? `已删除供应方「${row.p.name}」：${result.detachedSummary.join('；')}`
+                : `已删除供应方「${row.p.name}」`);
               void loadKeyOverview();
               void refreshOwnedModels();
               closeDrawer();

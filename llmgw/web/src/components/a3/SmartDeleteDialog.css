@@ -1,0 +1,379 @@
+/* 共享补齐：弱灰已停用语义徽章（与 is-ok / is-acc / is-err / is-warn 清晰区分） */
+.a3-tag.is-muted {
+  color: var(--text-muted);
+  background: color-mix(in srgb, var(--text-primary) 6%, transparent);
+}
+
+/* ---------- 通用 A3 弹窗 / 移动端贴底 Sheet ---------- */
+.lg-lc-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: var(--drawer-backdrop);
+}
+
+.lg-lc-dialog {
+  width: min(560px, 100%);
+  max-height: min(86vh, 720px);
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  overflow: hidden;
+}
+
+.lg-lc-dialog.is-wide {
+  width: min(680px, 100%);
+}
+
+.lg-lc-handle {
+  display: none;
+  width: 36px;
+  height: 4px;
+  margin: 8px auto 0;
+  border-radius: 999px;
+  background: var(--border-subtle);
+  flex-shrink: 0;
+}
+
+.lg-lc-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px 20px 12px;
+  border-bottom: 1px solid color-mix(in srgb, var(--border-subtle) 65%, var(--bg-surface));
+  flex-shrink: 0;
+}
+
+.lg-lc-title-wrap {
+  min-width: 0;
+  flex: 1;
+}
+
+.lg-lc-title {
+  margin: 0;
+  font-size: var(--fs-heading);
+  font-weight: 600;
+  line-height: 1.35;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lg-lc-sub {
+  margin: 3px 0 0;
+  font-size: var(--fs-caption);
+  color: var(--text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lg-lc-close {
+  display: inline-grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.lg-lc-close:hover {
+  background: color-mix(in srgb, var(--text-primary) 5%, transparent);
+  color: var(--text-primary);
+}
+
+.lg-lc-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 16px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  font-size: var(--fs-secondary);
+  line-height: 1.5;
+}
+
+.lg-lc-foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 12px 20px;
+  border-top: 1px solid color-mix(in srgb, var(--border-subtle) 65%, var(--bg-surface));
+  background: var(--bg-surface);
+  flex-shrink: 0;
+  flex-wrap: wrap;
+}
+
+.lg-lc-foot-note {
+  margin-right: auto;
+  font-size: var(--fs-caption);
+  color: var(--text-muted);
+}
+
+.lg-lc-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: var(--radius);
+  background: var(--bg-page);
+  color: var(--text-secondary);
+  font-size: var(--fs-secondary);
+}
+
+.lg-lc-status.is-warn {
+  background: var(--warn-bg);
+  color: var(--warn-text);
+}
+
+.lg-lc-status.is-err {
+  background: var(--err-bg);
+  color: var(--err);
+}
+
+.lg-lc-status.is-ok {
+  background: var(--ok-bg);
+  color: var(--ok);
+}
+
+.lg-lc-list {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius);
+  overflow: hidden;
+}
+
+.lg-lc-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  border-bottom: 1px solid color-mix(in srgb, var(--border-subtle) 60%, var(--bg-surface));
+}
+
+.lg-lc-item:last-child {
+  border-bottom: 0;
+}
+
+.lg-lc-item-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.lg-lc-item-top strong {
+  font-size: var(--fs-secondary);
+  font-weight: 600;
+}
+
+.lg-lc-item-meta {
+  font-size: var(--fs-caption);
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.lg-lc-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.lg-lc-field label {
+  font-size: var(--fs-secondary);
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.lg-lc-select {
+  width: 100%;
+  min-height: 36px;
+  padding: 0 10px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius);
+  background: var(--bg-input);
+  color: var(--text-primary);
+  font-size: var(--fs-secondary);
+}
+
+.lg-lc-check-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  border-bottom: 1px solid color-mix(in srgb, var(--border-subtle) 60%, var(--bg-surface));
+  cursor: pointer;
+}
+
+.lg-lc-check-row:last-child {
+  border-bottom: 0;
+}
+
+.lg-lc-check-row:hover {
+  background: color-mix(in srgb, var(--text-primary) 3%, transparent);
+}
+
+.lg-lc-check-row input[type='checkbox'] {
+  margin-top: 3px;
+  flex-shrink: 0;
+}
+
+.lg-lc-check-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.lg-lc-check-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.lg-lc-check-head strong {
+  font-size: var(--fs-secondary);
+  font-weight: 600;
+}
+
+.lg-lc-toggles {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+  font-size: var(--fs-secondary);
+  color: var(--text-secondary);
+}
+
+.lg-lc-toggles label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}
+
+/* ---------- 对外原始型号顶部同步横条（A3 安静克制，390px 单行折叠） ---------- */
+.lg-pinned-sync-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 14px;
+  border-bottom: 1px solid color-mix(in srgb, var(--border-subtle) 65%, var(--bg-surface));
+  background: color-mix(in srgb, var(--accent) 4%, var(--bg-surface));
+  font-size: var(--fs-secondary);
+  min-height: 40px;
+}
+
+.lg-pinned-sync-bar .lg-psb-ic {
+  color: var(--accent);
+  flex-shrink: 0;
+}
+
+.lg-pinned-sync-bar .lg-psb-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-secondary);
+}
+
+.lg-pinned-sync-bar .lg-psb-text b {
+  color: var(--text-primary);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.lg-pinned-sync-bar .lg-psb-act {
+  flex-shrink: 0;
+}
+
+/* ---------- 移动端 < 768px 贴底 Bottom Sheet（M-03 / M-10 / M-11） ---------- */
+@media (max-width: 767px) {
+  .lg-lc-scrim {
+    align-items: flex-end;
+    padding: 0;
+  }
+
+  .lg-lc-dialog,
+  .lg-lc-dialog.is-wide {
+    width: 100%;
+    max-height: 88vh;
+    border-radius: 16px 16px 0 0;
+    border-left: 0;
+    border-right: 0;
+    border-bottom: 0;
+  }
+
+  .lg-lc-handle {
+    display: block;
+  }
+
+  .lg-lc-head {
+    min-height: 48px;
+    align-items: center;
+    padding: 8px 16px 10px;
+  }
+
+  .lg-lc-close {
+    width: 44px;
+    height: 44px;
+  }
+
+  .lg-lc-body {
+    padding: 12px 16px;
+  }
+
+  .lg-lc-foot {
+    padding: 12px 16px calc(12px + env(safe-area-inset-bottom, 0px));
+    flex-direction: column-reverse;
+    align-items: stretch;
+  }
+
+  .lg-lc-foot > button {
+    min-height: 44px;
+    width: 100%;
+    justify-content: center;
+  }
+
+  .lg-lc-foot-note {
+    margin-right: 0;
+    text-align: center;
+  }
+
+  .lg-pinned-sync-bar {
+    padding: 6px 12px;
+    min-height: 36px;
+    gap: 8px;
+  }
+
+  .lg-pinned-sync-bar .lg-psb-meta {
+    display: none;
+  }
+}
+
+.lg-lc-spin {
+  animation: lg-lc-rotate 0.9s linear infinite;
+}
+
+@keyframes lg-lc-rotate {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}

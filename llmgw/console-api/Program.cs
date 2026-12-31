@@ -6,6 +6,8 @@ using PrdAgent.LlmGw.KeyLoop;
 using PrdAgent.LlmGw.KeyPockets;
 using PrdAgent.LlmGw.Alerts;
 using PrdAgent.LlmGw.ProactiveGovernance;
+using PrdAgent.LlmGw.Lifecycle;
+using PrdAgent.LlmGw.ModelAdvisories;
 // AI 大模型网关 —— 独立观测/登录后端（与 MAP 物理隔离）。
 //
 // 设计意图（见 doc/design.platform.llm-gateway.physical-isolation.md）：
@@ -320,6 +322,7 @@ builder.Services.AddKeyLoop(gatewayDatabase, mapDatabase, config, internalTenant
 builder.Services.AddBarkAlerts(gatewayDatabase, config);
 builder.Services.AddPocketGroups(gatewayDatabase, mapDatabase, config, internalTenantId);
 builder.Services.AddProactiveGovernance(gatewayDatabase);
+builder.Services.AddPinnedModelAutoSync(gatewayDatabase, config, internalTenantId);
 
 var app = builder.Build();
 
@@ -3949,6 +3952,8 @@ app.MapKeyLoopEndpoints(jsonOptions);
 app.MapBarkAlertEndpoints(jsonOptions);
 app.MapPocketGroupEndpoints(jsonOptions);
 app.MapProactiveGovernanceEndpoints(gatewayDatabase, mapDatabase, config, jsonOptions, internalTenantId);
+app.MapOneClickUnbindDeleteEndpoints(gatewayDatabase, mapDatabase, jsonOptions, internalTenantId);
+app.MapPinnedModelAutoSyncEndpoints(jsonOptions);
 
 app.MapGet("/gw/platforms", async (HttpContext http) =>
 {
