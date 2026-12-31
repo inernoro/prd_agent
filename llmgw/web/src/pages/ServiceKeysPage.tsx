@@ -38,13 +38,16 @@ import type {
   OrganizationData,
   ServiceKeyItem,
 } from '@/lib/types';
-import { DetailsBlock, TutorialLink } from '@/components/PageShell';
+import { DetailsBlock, HelpPopover, TutorialLink } from '@/components/PageShell';
 import {
   Dot,
+  Drawer,
   LoadState,
   PageHead,
   SearchBox,
+  Sec,
   Seg,
+  Tag,
   fmtWhen,
   useQuery,
 } from '@/components/a3/kit';
@@ -56,7 +59,6 @@ import {
   SORT_LABELS,
   ServiceKeyCreateDrawer,
   ServiceKeyFilterMenu,
-  ServiceKeyLegacyPanel,
   ServiceKeyRowMenu,
   fmtExpiryShort,
   formatTime,
@@ -71,6 +73,7 @@ import {
   type SortKey,
   type StatusSegKey,
 } from '@/components/a3/ServiceKeyDrawers';
+import './ServiceKeysPage.css';
 import { mutationOutcomeUnknown } from '@/lib/mutationOutcome';
 import {
   legacyPolicyGoalObserved,
@@ -293,7 +296,8 @@ export function ServiceKeysPage() {
   const [legacyReadAt, setLegacyReadAt] = useState<string | null>(null);
   const [legacyFeedback, setLegacyFeedback] = useState<string | null>(null);
   const [legacySettledFeedback, setLegacySettledFeedback] = useState(false);
-  const legacyDetailsRef = useRef<HTMLDetailsElement>(null);
+  const [legacyDrawerOpen, setLegacyDrawerOpen] = useState(false);
+  const [legacyDrawerTab, setLegacyDrawerTab] = useState<'policy' | 'usage'>('policy');
   const legacyDeadlineInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -1850,52 +1854,40 @@ export function ServiceKeysPage() {
         </div>
       ) : null}
 
-      {/* 旧共享密钥收口折叠块（保留全部治理能力与并发版本保护） */}
+      {/* 旧共享密钥收敛为顶部单行轻提示摘要条（<= 44px），点击「查看与收口」滑出双 Tab 宽抽屉，释放首屏展示接入密钥列表 */}
       {legacy ? (
-        <ServiceKeyLegacyPanel
-          legacy={legacy}
-          items={items}
-          legacyDetailsRef={legacyDetailsRef}
-          legacyDeadlineInputRef={legacyDeadlineInputRef}
-          legacyBusy={legacyBusy}
-          legacyUnknown={legacyUnknown}
-          legacyReceipt={legacyReceipt}
-          legacyConflict={legacyConflict}
-          legacyFeedback={legacyFeedback}
-          legacyChecking={legacyChecking}
-          legacyLocked={legacyLocked}
-          legacyDraftRevision={legacyDraftRevision}
-          legacyReadAt={legacyReadAt}
-          legacyDeadline={legacyDeadline}
-          legacyStatus={legacyStatus}
-          legacyAllowedCallers={legacyAllowedCallers}
-          legacySuccessorIds={legacySuccessorIds}
-          legacyRequired={legacyRequired}
-          legacyAllowedSet={legacyAllowedSet}
-          onChangeDeadline={(v) => {
-            legacyDirty.current = true;
-            setLegacyDeadline(v);
-          }}
-          onChangeStatus={(v) => {
-            legacyDirty.current = true;
-            setLegacyStatus(v);
-          }}
-          onChangeAllowedCallers={(v) => {
-            legacyDirty.current = true;
-            setLegacyAllowedCallers(v);
-          }}
-          onChangeSuccessorIds={(v) => {
-            legacyDirty.current = true;
-            setLegacySuccessorIds(v);
-          }}
-          onChangeRequired={(v) => {
-            legacyDirty.current = true;
-            setLegacyRequired(v);
-          }}
-          onReadLegacyPolicy={(force) => void readLegacyPolicy(force)}
-          onSaveLegacyCutover={() => void saveLegacyCutover()}
-          onToggleCallerAllowance={toggleLegacyCallerAllowance}
-        />
+        <div
+          className={`lg-legacy-bar${legacy.status === 'revoked' ? ' is-revoked' : ''}`}
+          role="region"
+          aria-label="旧共享密钥收口摘要"
+          data-a3="legacy-summary-bar"
+        >
+          <div className="lg-legacy-bar-main">
+            <Dot tone={legacy.status === 'revoked' ? 'off' : legacy.status === 'ready' ? 'warn' : 'acc'} />
+            <span className="lg-legacy-bar-title">
+              旧共享密钥
+              {legacyBusy || legacyUnknown || legacyReceipt ? '（上次读取）' : ''}
+              {legacy.status === 'revoked' ? '已撤销' : legacy.status === 'ready' ? '待撤销' : '替换中'}
+            </span>
+            <span className="lg-legacy-bar-stats">
+              替代密钥已观测 <b>{legacy.successorObservedCount}/{legacy.requiredSuccessorObservations}</b>
+              {' · '}
+              <b>{legacy.usage.length}</b> 条调用方记录
+              {legacy.status !== 'revoked' && legacy.deadlineAt ? ` · 截止 ${formatTime(legacy.deadlineAt)}` : ''}
+            </span>
+          </div>
+          <button
+            type="button"
+            className="a3-btn is-sm lg-legacy-bar-btn"
+            data-a3="open-legacy-drawer"
+            onClick={() => {
+              setLegacyDrawerTab('policy');
+              setLegacyDrawerOpen(true);
+            }}
+          >
+            查看与收口
+          </button>
+        </div>
       ) : null}
 
       {/* 主列表区 */}
@@ -2522,6 +2514,302 @@ export function ServiceKeysPage() {
           wildcardDeniedNotice="Developer 只能创建明确限定 appCaller、协议和 scope 的团队密钥。"
         />
       ) : null}
+
+      {/* 旧共享密钥收口宽抽屉（双 Tab：收口策略与撤销 / 调用方观测清单；<860px 自动转为贴底 Sheet） */}
+      {legacy && legacyDrawerOpen ? (() => {
+        const legacyStepIndex = legacy.status === 'revoked' ? 2 : legacy.status === 'ready' ? 1 : 0;
+        const legacyStateText = legacy.status === 'revoked' ? '已撤销' : legacy.status === 'ready' ? '待撤销' : '替换中';
+        return (
+          <Drawer
+            wide
+            title={`旧共享密钥${legacyStateText}`}
+            badge={
+              <Tag tone={legacy.status === 'revoked' ? undefined : legacy.status === 'ready' ? 'warn' : 'acc'}>
+                {legacyBusy || legacyUnknown || legacyReceipt ? '上次读取' : `策略 v${legacy.policyRevision ?? '—'}`}
+              </Tag>
+            }
+            idline={
+              <span className="a3-num">
+                替代密钥已观测 {legacy.successorObservedCount} / {legacy.requiredSuccessorObservations} · {legacy.usage.length} 条调用方观测记录
+              </span>
+            }
+            tabs={[
+              { key: 'policy', label: '收口策略与撤销' },
+              { key: 'usage', label: `调用方观测清单（${legacy.usage.length}）` },
+            ]}
+            tab={legacyDrawerTab}
+            onTab={(k) => setLegacyDrawerTab(k === 'usage' ? 'usage' : 'policy')}
+            onClose={() => setLegacyDrawerOpen(false)}
+            testid="legacy-drawer"
+          >
+            <div className="lg-collection-key-legacy">
+              {legacyDrawerTab === 'policy' ? (
+                <Sec title="收口进度与策略配置">
+                  <div className="lg-legacy-steps" role="list" aria-label="旧共享密钥收口阶段">
+                    <div role="listitem" className={`lg-legacy-step ${legacyStepIndex > 0 ? 'is-done' : 'is-cur'}`}>替换观察中</div>
+                    <div role="listitem" className={`lg-legacy-step ${legacyStepIndex > 1 ? 'is-done' : legacyStepIndex === 1 ? 'is-cur' : ''}`}>待撤销</div>
+                    <div role="listitem" className={`lg-legacy-step ${legacyStepIndex === 2 ? 'is-cur' : ''}`}>已撤销</div>
+                  </div>
+
+                  <dl className="a3-kv">
+                    <dt>
+                      允许的调用方
+                      <HelpPopover label="legacy 收口">
+                        外部来源使用 legacy key 永远拒绝；到达截止时间或状态为 revoked 后旧 key 返回 401。
+                        每把后继 key 必须是 production MAP runtime 身份，并完整覆盖调用方、四协议和运行时 scope；
+                        只有真实业务调用观测达标才能显式撤销。
+                      </HelpPopover>
+                    </dt>
+                    <dd className="a3-t2">
+                      {legacy.allowedAppCallerCodes.length ? legacy.allowedAppCallerCodes.join(', ') : '尚未盘点'}
+                    </dd>
+                    <dt>后继密钥</dt>
+                    <dd className="a3-mono-main">
+                      {legacy.successorServiceKeyIds.length
+                        ? legacy.successorServiceKeyIds
+                            .map((id) => items?.find((k) => k.id === id)?.keyPrefix || id)
+                            .join(', ')
+                        : '尚未指定'}
+                    </dd>
+                    <dt>最低观测次数</dt>
+                    <dd className="a3-num">{legacy.requiredSuccessorObservations}</dd>
+                    <dt>策略版本</dt>
+                    <dd className="a3-t3 a3-num">
+                      {legacyBusy || legacyUnknown || legacyReceipt ? '上次读取' : '最近读取'}策略 v
+                      {legacy.policyRevision ?? '未提供'} · 草稿基于 v{legacyDraftRevision ?? '未读取'} · 读取于{' '}
+                      {formatTime(legacyReadAt)}
+                    </dd>
+                  </dl>
+
+                  {legacyReceipt ? (
+                    <div className="a3-t2 a3-small" role="status" style={{ marginTop: 10 }}>
+                      已确认保存策略 v{(legacyDraftRevision ?? 0) + 1}，当前策略待读取。
+                    </div>
+                  ) : null}
+                  {legacyFeedback ? (
+                    <div
+                      className={`a3-small ${legacyUnknown || legacyConflict ? 'a3-err' : 'a3-t2'}`}
+                      role={legacyUnknown || legacyConflict ? 'alert' : 'status'}
+                      style={{ marginTop: 10 }}
+                    >
+                      {legacyFeedback}
+                    </div>
+                  ) : null}
+                  {legacyUnknown || legacyReceipt || legacyConflict ? (
+                    <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 10 }}>
+                      {legacyUnknown || legacyReceipt ? (
+                        <button
+                          type="button"
+                          className="a3-btn is-sm"
+                          disabled={legacyBusy || legacyChecking}
+                          onClick={() => void readLegacyPolicy(false)}
+                        >
+                          {legacyChecking ? '正在核对…' : '核对当前策略'}
+                        </button>
+                      ) : null}
+                      {legacyConflict || (legacyUnknown && legacy.policyRevision > legacyUnknown.expectedPolicyRevision) ? (
+                        <button
+                          type="button"
+                          className="a3-btn is-sm"
+                          disabled={legacyChecking}
+                          onClick={() => void readLegacyPolicy(true)}
+                        >
+                          {legacyUnknown ? '丢弃原草稿并按最新策略编辑' : '丢弃草稿并读取最新策略'}
+                        </button>
+                      ) : null}
+                    </div>
+                  ) : null}
+
+                  <fieldset disabled={legacyLocked} style={{ border: 0, margin: '16px 0 0', padding: 0, minWidth: 0 }}>
+                    <div className="a3-form">
+                      <label className="a3-field">
+                        <span>截止时间</span>
+                        <input
+                          ref={legacyDeadlineInputRef}
+                          type="datetime-local"
+                          className="a3-input"
+                          value={legacyDeadline}
+                          onChange={(e) => {
+                            legacyDirty.current = true;
+                            setLegacyDeadline(e.target.value);
+                          }}
+                        />
+                      </label>
+                      <label className="a3-field">
+                        <span>状态</span>
+                        <select
+                          className="a3-input"
+                          value={legacyStatus}
+                          onChange={(e) => {
+                            legacyDirty.current = true;
+                            setLegacyStatus(e.target.value as 'observing' | 'ready' | 'revoked');
+                          }}
+                        >
+                          <option value="observing" disabled={legacy.status === 'revoked'}>
+                            观测中
+                          </option>
+                          <option value="ready" disabled={legacy.status === 'revoked'}>
+                            待撤销
+                          </option>
+                          <option value="revoked">已撤销</option>
+                        </select>
+                      </label>
+                      <label className="a3-field is-full">
+                        <span>允许的 appCaller 清单</span>
+                        <input
+                          className="a3-input"
+                          value={legacyAllowedCallers}
+                          onChange={(e) => {
+                            legacyDirty.current = true;
+                            setLegacyAllowedCallers(e.target.value);
+                          }}
+                          placeholder="逗号分隔；空表示先盘点"
+                        />
+                      </label>
+                      <label className="a3-field is-full">
+                        <span>后继 scoped key IDs</span>
+                        <input
+                          className="a3-input"
+                          value={legacySuccessorIds}
+                          onChange={(e) => {
+                            legacyDirty.current = true;
+                            setLegacySuccessorIds(e.target.value);
+                          }}
+                          placeholder="逗号分隔"
+                        />
+                      </label>
+                      <label className="a3-field">
+                        <span>最低观测次数</span>
+                        <input
+                          type="number"
+                          className="a3-input"
+                          value={legacyRequired}
+                          onChange={(e) => {
+                            legacyDirty.current = true;
+                            setLegacyRequired(e.target.value);
+                          }}
+                          placeholder="1"
+                        />
+                      </label>
+                      <div className="a3-field" style={{ alignSelf: 'end' }}>
+                        <button
+                          type="button"
+                          className="a3-btn is-primary"
+                          disabled={legacyLocked || !legacyDeadline || legacyDraftRevision === null}
+                          onClick={() => void saveLegacyCutover()}
+                        >
+                          {legacyBusy ? '保存中' : '保存收口策略'}
+                        </button>
+                      </div>
+                    </div>
+                  </fieldset>
+                </Sec>
+              ) : (
+                <Sec title={`最近出现的调用方（${legacy.usage.length}）`}>
+                  {legacy.usage.length ? (
+                    <>
+                      <div className="lg-legacy-usage-desktop">
+                        <table className="lg-legacy-usage-table">
+                          <colgroup>
+                            <col style={{ width: '36%' }} />
+                            <col style={{ width: '24%' }} />
+                            <col style={{ width: '16%' }} />
+                            <col style={{ width: '12%' }} />
+                            <col style={{ width: '12%' }} />
+                          </colgroup>
+                          <thead>
+                            <tr>
+                              <th>调用方</th>
+                              <th>来源 · 协议</th>
+                              <th>决定</th>
+                              <th>最后出现</th>
+                              <th style={{ textAlign: 'right' }}>操作</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {legacy.usage.map((item) => {
+                              const code = item.appCallerCode || '';
+                              const inAllowed = Boolean(code && legacyAllowedSet.has(code.toLowerCase()));
+                              return (
+                                <tr key={`${item.sourceSystem}-${item.appCallerCode}-${item.ingressProtocol}`}>
+                                  <td className="a3-mono-main" title={code || '缺失'}>{code || '缺失'}</td>
+                                  <td className="a3-t2" title={`${item.sourceSystem || '—'} · ${item.ingressProtocol || '—'}`}>
+                                    {item.sourceSystem || '—'} · {item.ingressProtocol || '—'}
+                                  </td>
+                                  <td>
+                                    {item.lastDecision === 'allowed' || inAllowed ? (
+                                      <Tag tone="ok">允许 ({item.allowedCount})</Tag>
+                                    ) : item.rejectedCount > 0 ? (
+                                      <Tag tone="warn">拒绝 ({item.rejectedCount})</Tag>
+                                    ) : (
+                                      <Tag>待决定</Tag>
+                                    )}
+                                  </td>
+                                  <td className="a3-t2 a3-num">{fmtWhen(item.lastSeenAt)}</td>
+                                  <td style={{ textAlign: 'right' }}>
+                                    {code ? (
+                                      <button
+                                        type="button"
+                                        className="a3-link is-sub"
+                                        disabled={legacyLocked}
+                                        onClick={() => toggleLegacyCallerAllowance(code)}
+                                      >
+                                        {inAllowed ? '待决定' : '允许'}
+                                      </button>
+                                    ) : (
+                                      <span className="a3-t3">—</span>
+                                    )}
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
+                      </div>
+
+                      <div className="lg-legacy-usage-mobile">
+                        {legacy.usage.map((item) => {
+                          const code = item.appCallerCode || '';
+                          const inAllowed = Boolean(code && legacyAllowedSet.has(code.toLowerCase()));
+                          return (
+                            <article key={`${item.sourceSystem}-${item.appCallerCode}-${item.ingressProtocol}:m`} className="lg-legacy-usage-card">
+                              <div className="lg-legacy-usage-card-top">
+                                <span className="lg-legacy-usage-card-code">{code || '缺失'}</span>
+                                {item.lastDecision === 'allowed' || inAllowed ? (
+                                  <Tag tone="ok">允许 ({item.allowedCount})</Tag>
+                                ) : item.rejectedCount > 0 ? (
+                                  <Tag tone="warn">拒绝 ({item.rejectedCount})</Tag>
+                                ) : (
+                                  <Tag>待决定</Tag>
+                                )}
+                              </div>
+                              <div className="lg-legacy-usage-card-meta">
+                                <span>{item.sourceSystem || '—'} · {item.ingressProtocol || '—'} · {fmtWhen(item.lastSeenAt)}</span>
+                                {code ? (
+                                  <button
+                                    type="button"
+                                    className="a3-link is-accent"
+                                    disabled={legacyLocked}
+                                    onClick={() => toggleLegacyCallerAllowance(code)}
+                                  >
+                                    {inAllowed ? '设为待决定' : '允许'}
+                                  </button>
+                                ) : null}
+                              </div>
+                            </article>
+                          );
+                        })}
+                      </div>
+                    </>
+                  ) : (
+                    <div className="a3-t3 a3-small">暂无旧共享密钥调用观测记录</div>
+                  )}
+                </Sec>
+              )}
+            </div>
+          </Drawer>
+        );
+      })() : null}
     </div>
   );
 }

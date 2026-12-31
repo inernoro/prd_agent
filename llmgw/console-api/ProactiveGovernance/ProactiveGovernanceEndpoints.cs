@@ -27,6 +27,10 @@ public sealed class FailoverReadinessItemDto
     public string? LogicalModelName { get; set; }
     public bool HasBackupKey { get; set; }
     public bool HasBackupRoute { get; set; }
+    public bool HasPocketProtection { get; set; }
+    public int EligiblePocketCount { get; set; }
+    public int DistinctPlatformCount { get; set; }
+    public bool HasCrossPlatformBackup { get; set; }
     /// <summary>ready | missing_backup_key | missing_backup_route | missing_both | unbound</summary>
     public string Status { get; set; } = "ready";
     public string StatusText { get; set; } = "";
@@ -41,6 +45,12 @@ public sealed class FailoverReadinessResponseDto
     public int TotalChecked { get; set; }
     public int ReadyCount { get; set; }
     public int NeedsAttentionCount { get; set; }
+    public int MultiPocketProviderCount { get; set; }
+    public int TotalEnabledProviders { get; set; }
+    public int PocketProtectedCount { get; set; }
+    public int CrossPlatformBackupCount { get; set; }
+    public bool BarkAlertConfigured { get; set; }
+    public int BarkDeviceCount { get; set; }
     public List<FailoverReadinessItemDto> Items { get; set; } = new();
 }
 
@@ -355,6 +365,28 @@ public static class ProactiveGovernanceEndpoints
 
         var pocketDocs = await pocketsCol.Find(fb.Eq("TenantId", tenantId)).ToListAsync(ct);
 
+        var barkDoc = await gatewayDb.GetCollection<BsonDocument>(BarkAlertConsoleService.SettingsCollectionName)
+            .Find(fb.Eq("_id", tenantId))
+            .FirstOrDefaultAsync(ct);
+        var barkDeviceCount = 0;
+        if (barkDoc is not null && barkDoc.TryGetValue("Devices", out var devicesVal) && devicesVal.IsBsonArray)
+        {
+            barkDeviceCount = devicesVal.AsBsonArray
+                .Where(x => x.IsBsonDocument)
+                .Count(x => x.AsBsonDocument.AsNullableBool("Enabled") != false);
+        }
+        var barkAlertConfigured = barkDoc is not null
+            && barkDoc.AsNullableBool("Enabled") == true
+            && barkDeviceCount > 0;
+
+        var multiPocketProviderCount = pocketDocs
+            .Where(pg => pg.AsNullableBool("Enabled") != false && CountConfiguredPocketSlots(pg, nowUtc) >= 2)
+            .Select(pg => pg.GetStringOrEmpty("PlatformId"))
+            .Where(pid => pid.Length > 0 && platformEnabledById.GetValueOrDefault(pid, false))
+            .Distinct(StringComparer.Ordinal)
+            .Count();
+        var totalEnabledProviders = platformEnabledById.Values.Count(v => v);
+
         var drillDocs = await drillsCol.Find(fb.Eq("TenantId", tenantId))
             .Sort(Builders<BsonDocument>.Sort.Descending("RanAt"))
             .Limit(50)
@@ -397,13 +429,17 @@ public static class ProactiveGovernanceEndpoints
 
             var hasBackupRoute = routes.Count >= 2;
             // 按真实 serving 口袋资格策略校验每条启用路由的有效口袋组（排除 disabled/invalid 及未到刷新时间的 exhausted 槽位）是否具备 >=2 个可用密钥，或跨上游备份
-            var hasEffectivePocketBackup = routes.Any(r =>
+            var eligiblePocketCount = 0;
+            foreach (var r in routes)
             {
                 var mDoc = modelById[r.GetStringOrEmpty("TargetId")];
                 var effectiveGroup = ResolveEffectivePocketGroup(mDoc, pocketDocs);
-                return CountConfiguredPocketSlots(effectiveGroup, nowUtc) >= 2;
-            });
-            var hasBackupKey = hasEffectivePocketBackup || distinctPlatforms.Count >= 2;
+                var count = CountConfiguredPocketSlots(effectiveGroup, nowUtc);
+                if (count > eligiblePocketCount) eligiblePocketCount = count;
+            }
+            var hasEffectivePocketBackup = eligiblePocketCount >= 2;
+            var hasCrossPlatformBackup = distinctPlatforms.Count >= 2;
+            var hasBackupKey = hasEffectivePocketBackup || hasCrossPlatformBackup;
 
             string status;
             string statusText;
@@ -420,7 +456,9 @@ public static class ProactiveGovernanceEndpoints
             else if (hasBackupKey && hasBackupRoute)
             {
                 status = "ready";
-                statusText = "已就绪（有备用密钥和备用线路）";
+                statusText = hasEffectivePocketBackup && hasCrossPlatformBackup
+                    ? "已就绪（多口袋防欠费 + 跨上游兜底）"
+                    : "已就绪（有备用密钥和备用线路）";
                 actionLabel = "测一下";
                 actionTo = string.Empty;
             }
@@ -441,7 +479,9 @@ public static class ProactiveGovernanceEndpoints
             else
             {
                 status = "missing_backup_route";
-                statusText = "缺备用线路（上游故障会中断）";
+                statusText = hasEffectivePocketBackup
+                    ? "已享多口袋防欠费（缺跨上游备用线路）"
+                    : "缺备用线路（上游故障会中断）";
                 actionLabel = "去加备用线路";
                 actionTo = "/logical-models";
             }
@@ -457,6 +497,10 @@ public static class ProactiveGovernanceEndpoints
                 LogicalModelName = lName,
                 HasBackupKey = hasBackupKey,
                 HasBackupRoute = hasBackupRoute,
+                HasPocketProtection = hasEffectivePocketBackup,
+                EligiblePocketCount = eligiblePocketCount,
+                DistinctPlatformCount = distinctPlatforms.Count,
+                HasCrossPlatformBackup = hasCrossPlatformBackup,
                 Status = status,
                 StatusText = statusText,
                 ActionLabel = actionLabel,
@@ -467,11 +511,19 @@ public static class ProactiveGovernanceEndpoints
         }
 
         var readyCount = items.Count(i => i.Status == "ready");
+        var pocketProtectedCount = items.Count(i => i.HasPocketProtection);
+        var crossPlatformBackupCount = items.Count(i => i.HasCrossPlatformBackup);
         return new FailoverReadinessResponseDto
         {
             TotalChecked = items.Count,
             ReadyCount = readyCount,
             NeedsAttentionCount = items.Count - readyCount,
+            MultiPocketProviderCount = multiPocketProviderCount,
+            TotalEnabledProviders = totalEnabledProviders,
+            PocketProtectedCount = pocketProtectedCount,
+            CrossPlatformBackupCount = crossPlatformBackupCount,
+            BarkAlertConfigured = barkAlertConfigured,
+            BarkDeviceCount = barkDeviceCount,
             Items = items,
         };
     }

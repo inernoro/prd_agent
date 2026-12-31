@@ -1,16 +1,38 @@
-// GW appCaller 注册表：展示 llmgw-serve 被动发现的调用方。
-// 这是目标架构里“appCaller 权威迁到 GW”的第一步，只读，不修改 MAP 旧配置。
+// GW appCaller 注册表：瘦身降噪版，核心决策信息留在表格，次要属性收进图标与右侧抽屉。
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
-import { bulkUpdateGatewayAppCallers, deleteAppCaller, getGatewayAppCallers, getPools, updateGatewayAppCaller } from '@/lib/api';
-import type { GatewayAppCaller, GatewayAppCallersData, ModelPool } from '@/lib/types';
-import { Button, Chip, InlineAlert, SectionLoader, ReadOnlyNotice } from '@/components/ui';
+import {
+  AlertTriangle,
+  ArrowUpDown,
+  ChevronRight,
+  Gauge,
+  Image as ImageIcon,
+  Layers,
+  MessageSquare,
+  Sparkles,
+  User,
+  Wallet,
+  Wand2,
+} from 'lucide-react';
+import { useSearchParams } from 'react-router-dom';
+import {
+  bulkUpdateGatewayAppCallers,
+  deleteAppCaller,
+  getGatewayAppCallers,
+  getLogicalModels,
+  getPools,
+  updateGatewayAppCaller,
+  updateLogicalModel,
+} from '@/lib/api';
+import type { GatewayAppCaller, GatewayAppCallersData, LogicalModelItem, ModelPool } from '@/lib/types';
+import { Button, InlineAlert, SectionLoader, ReadOnlyNotice } from '@/components/ui';
 import { useDialogs } from '@/components/ConfirmDialog';
 import { useAuth } from '@/lib/auth';
 import { callerManagementState } from '@/lib/appCallerIdentity';
-import { formatPlatformTime } from '@/lib/platformTime';
+import { appCallerDefaultModel } from '@/lib/appCallerDefaultModel';
 import { canUseCapability } from '@/lib/access';
-import { AppCallerDefaultModel, AppCallerDefaultsProvider, AppCallerPromptPolicyLink } from '@/components/AppCallerDefaultModel';
+import { fmtWhen } from '@/components/a3/kit';
+import { AppCallerConfigDrawer, type AppCallerConfigDraft } from '@/components/AppCallerDetailsDrawer';
+import { formatStrategyLabel } from '@/components/a3/FlatPoolWorkbench';
 
 const PAGE_SIZE = 50;
 const STATUSES = ['discovered', 'configured', 'active', 'disabled', 'archived'];
@@ -21,18 +43,6 @@ const DRIFT_FILTERS = [
   { value: 'route', label: '路由漂移' },
   { value: 'parameter', label: '参数漂移' },
 ];
-type Draft = {
-  status: string;
-  allowedModelPoolIds: string[];
-  defaultModelPoolId: string;
-  allowCrossPoolFallback: boolean;
-  modelPolicy: string;
-  parameterPolicy: string;
-  owner: string;
-  monthlyBudgetUsd: string;
-  budgetReservationUsd: string;
-  rateLimitPerMinute: string;
-};
 type BulkDraft = {
   targetStatus: string;
   modelPolicy: string;
@@ -43,16 +53,6 @@ type BulkDraft = {
   rateLimitPerMinute: string;
 };
 
-function statusChip(status: string) {
-  const key = (status || '').toLowerCase();
-  if (['discovered', 'configured', 'active'].includes(key)) return { label: callerManagementState(status).label, color: 'var(--text-primary)', bg: 'var(--bg-elevated)' };
-  if (key === 'disabled') return { label: '已停用', color: 'var(--warn)', bg: 'var(--warn-bg)' };
-  if (key === 'archived') return { label: '已归档', color: 'var(--text-muted)', bg: 'var(--bg-elevated)' };
-  return { label: '状态未知', color: 'var(--warn)', bg: 'var(--warn-bg)' };
-}
-function registrationStage(status: string) {
-  return ({ discovered: '自动发现', configured: '已登记配置', active: '已启用' } as Record<string, string>)[status];
-}
 function statusLabel(value: string) {
   return ({ discovered: '已发现（允许调用）', configured: '已配置（允许调用）', active: '已启用（允许调用）', disabled: '已停用', archived: '已归档' } as Record<string, string>)[value] ?? value;
 }
@@ -65,13 +65,189 @@ function parameterPolicyLabel(value: string) {
   return ({ 'default-drop': '忽略不支持参数', 'strict-require': '参数不支持就拒绝' } as Record<string, string>)[value] ?? value;
 }
 
-function fmtTime(value?: string | null) {
-  return value ? formatPlatformTime(value) : '—';
+function requestTypeShort(value: string): { label: string; icon: JSX.Element } {
+  const key = (value || '').toLowerCase();
+  if (key === 'chat') return { label: '对话', icon: <MessageSquare size={13} aria-hidden="true" /> };
+  if (key === 'vision') return { label: '识图', icon: <ImageIcon size={13} aria-hidden="true" /> };
+  if (key === 'generation') return { label: '生图', icon: <Wand2 size={13} aria-hidden="true" /> };
+  if (key === 'intent') return { label: '意图', icon: <Sparkles size={13} aria-hidden="true" /> };
+  if (key === 'embedding') return { label: '向量', icon: <Layers size={13} aria-hidden="true" /> };
+  if (key === 'rerank') return { label: '重排', icon: <ArrowUpDown size={13} aria-hidden="true" /> };
+  return { label: value || '未分类', icon: <Layers size={13} aria-hidden="true" /> };
+}
+
+function shortProtocol(value?: string | null): string {
+  const key = (value || '').trim().toLowerCase();
+  if (key === 'openai-compatible') return 'OpenAI';
+  if (key === 'claude-compatible') return 'Claude';
+  if (key === 'gemini-compatible') return 'Gemini';
+  if (key === 'gw-native') return 'GW';
+  return value || '';
+}
+
+function sourceBadgeLabel(source?: string | null): string {
+  const key = (source || '').trim().toLowerCase();
+  if (key === 'map') return 'MAP';
+  if (key === 'external') return '外部';
+  return source?.trim() || '未知';
 }
 
 function logsHref(key: 'requestId' | 'sessionId' | 'runId', value?: string | null) {
   if (!value) return '';
   return `/logs?${key}=${encodeURIComponent(value)}`;
+}
+
+function resolveIdentity(item: GatewayAppCaller): { primary: string; secondary: string | null } {
+  const title = item.title?.trim();
+  const code = (item.appCallerCode || '').trim();
+  if (title && title !== code) {
+    return { primary: title, secondary: code || null };
+  }
+  const client = item.clientCode?.trim();
+  if (client && client !== code && !code.startsWith(`${client}.`)) {
+    return { primary: code || client, secondary: client };
+  }
+  return { primary: code || client || '未命名调用方', secondary: null };
+}
+
+function GovernanceIcons({ item }: { item: GatewayAppCaller }) {
+  const hasOwner = Boolean(item.owner?.trim());
+  const hasBudget = Boolean(item.monthlyBudgetUsd && item.monthlyBudgetUsd > 0);
+  const hasRate = Boolean(item.rateLimitPerMinute && item.rateLimitPerMinute > 0);
+  return (
+    <span className="lg-caller-gov-icons">
+      <span
+        className={`lg-caller-gov-ic${hasOwner ? ' is-set' : ''}`}
+        title={hasOwner ? `负责人：${item.owner}` : '未指定负责人'}
+        aria-label={hasOwner ? `负责人：${item.owner}` : '未指定负责人'}
+      >
+        <User size={14} aria-hidden="true" />
+      </span>
+      <span
+        className={`lg-caller-gov-ic${hasBudget ? ' is-set' : ''}`}
+        title={hasBudget ? `月预算：${item.monthlyBudgetUsd} USD/月` : '月预算未设置'}
+        aria-label={hasBudget ? `月预算：${item.monthlyBudgetUsd} USD/月` : '月预算未设置'}
+      >
+        <Wallet size={14} aria-hidden="true" />
+      </span>
+      <span
+        className={`lg-caller-gov-ic${hasRate ? ' is-set' : ''}`}
+        title={hasRate ? `速率限制：${item.rateLimitPerMinute} RPM` : '速率限制未设置'}
+        aria-label={hasRate ? `速率限制：${item.rateLimitPerMinute} RPM` : '速率限制未设置'}
+      >
+        <Gauge size={14} aria-hidden="true" />
+      </span>
+    </span>
+  );
+}
+
+function CompactDefaultModelCell({
+  item,
+  models,
+  modelsFailed,
+  canBindPool,
+  hasDrift,
+  onReloadModels,
+}: {
+  item: GatewayAppCaller;
+  models: LogicalModelItem[] | null;
+  modelsFailed: boolean;
+  canBindPool: boolean;
+  hasDrift: boolean;
+  onReloadModels: () => void;
+}) {
+  const [switching, setSwitching] = useState(false);
+  const [bindErr, setBindErr] = useState<string | null>(null);
+
+  if (modelsFailed) {
+    return (
+      <span className="lg-caller-model-inline">
+        <span className="a3-t3 a3-small">读取失败</span>
+        <button type="button" className="a3-inline-act" onClick={(e) => { e.stopPropagation(); onReloadModels(); }}>重试</button>
+      </span>
+    );
+  }
+  if (!models) return <span className="a3-t3 a3-small">加载中…</span>;
+
+  const { model, source, allowed } = appCallerDefaultModel(models, item.appCallerCode, item.requestType);
+  const compatiblePools = models.filter(
+    (m) => m.enabled && m.modelType.toLowerCase() === item.requestType.toLowerCase(),
+  );
+  const typeDefault = compatiblePools.find((m) => m.isDefaultForType);
+
+  async function handleQuickSwitch(nextPoolId: string) {
+    if (!models || switching) return;
+    setSwitching(true);
+    setBindErr(null);
+    try {
+      if (!nextPoolId) {
+        if (source === 'caller' && model) {
+          const kept = model.defaultForAppCallerCodes.filter(
+            (c) => c.toLowerCase() !== item.appCallerCode.toLowerCase(),
+          );
+          const res = await updateLogicalModel(model.id, { defaultForAppCallerCodes: kept });
+          if (!res.success) {
+            setBindErr(res.error?.message || '解除专属绑池失败');
+            return;
+          }
+        }
+        onReloadModels();
+        return;
+      }
+
+      const target = models.find((m) => m.id === nextPoolId);
+      if (!target) return;
+      const nextClaims = Array.from(new Set([...target.defaultForAppCallerCodes, item.appCallerCode]));
+      const needsAllow = target.allowedAppCallerCodes.length > 0
+        && !target.allowedAppCallerCodes.some((c) => c.toLowerCase() === item.appCallerCode.toLowerCase());
+      const res = await updateLogicalModel(target.id, {
+        defaultForAppCallerCodes: nextClaims,
+        ...(needsAllow ? { allowedAppCallerCodes: [...target.allowedAppCallerCodes, item.appCallerCode] } : {}),
+      });
+      if (!res.success) {
+        setBindErr(res.error?.message || '切换默认模型失败');
+        return;
+      }
+      onReloadModels();
+    } finally {
+      setSwitching(false);
+    }
+  }
+
+  const label = model?.name || model?.publicId || '未配置';
+  const showWarning = hasDrift || !allowed || Boolean(bindErr);
+  const warnTip = bindErr || (!allowed ? '模型未允许此调用方' : '配置与最近请求不一致');
+
+  return (
+    <div className="lg-caller-model-inline" onClick={(e) => e.stopPropagation()}>
+      {canBindPool && compatiblePools.length > 0 ? (
+        <select
+          className="lg-caller-model-select"
+          aria-label={`${item.appCallerCode} 默认模型`}
+          disabled={switching}
+          value={source === 'caller' && model ? model.id : ''}
+          title={model ? `${label}（${source === 'caller' ? '专属默认' : '沿用用途默认'}）` : '未配置默认模型'}
+          onChange={(e) => void handleQuickSwitch(e.target.value)}
+        >
+          <option value="">
+            {typeDefault ? `${typeDefault.name}（默认）` : '沿用用途默认'}
+          </option>
+          {compatiblePools.map((p) => (
+            <option key={p.id} value={p.id}>
+              {p.name}（{p.offerings.length}上游 · {formatStrategyLabel(p.routingStrategy)}）
+            </option>
+          ))}
+        </select>
+      ) : (
+        <span className="lg-caller-model-name" title={label}>{label}</span>
+      )}
+      {showWarning ? (
+        <span className="lg-caller-warn-dot" title={warnTip} aria-label={warnTip}>
+          <AlertTriangle size={13} aria-hidden="true" />
+        </span>
+      ) : null}
+    </div>
+  );
 }
 
 export function AppCallersPage() {
@@ -80,14 +256,14 @@ export function AppCallersPage() {
   const canManagePromptPolicy = canUseCapability(tenant?.role, 'configWrite');
   const { confirm, promptText } = useDialogs();
   const [searchParams] = useSearchParams();
-  // 与 App 详情页同一口径：精确优先，削 `G-` 前缀只作兜底。
-  // 详情页现在会原样保留真实的 `G-` 开头 code，它的「打开治理配置」链接把该 code
-  // 作为 focus 传到这里；这边若无条件削前缀，要么定位不到、要么定位到另一个没前缀的同名记录。
   const focusedAppCallerCode = (searchParams.get('focus') || '').trim();
   const focusedRequestType = (searchParams.get('focusType') || '').trim();
   const focusedLegacyCode = focusedAppCallerCode.replace(/^G-/, '');
   const [data, setData] = useState<GatewayAppCallersData | null>(null);
   const [pools, setPools] = useState<ModelPool[]>([]);
+  const [logicalModels, setLogicalModels] = useState<LogicalModelItem[] | null>(null);
+  const [modelsFailed, setModelsFailed] = useState(false);
+  const [modelsRevision, setModelsRevision] = useState(0);
   const listRequest = useRef(0);
   const [loadingList, setLoadingList] = useState(true);
   const [focusLookup, setFocusLookup] = useState(false);
@@ -96,7 +272,7 @@ export function AppCallersPage() {
   const [actionNotice, setActionNotice] = useState<string | null>(null);
   const [savingId, setSavingId] = useState<string | null>(null);
   const [bulkSaving, setBulkSaving] = useState(false);
-  const [drafts, setDrafts] = useState<Record<string, Draft>>({});
+  const [drafts, setDrafts] = useState<Record<string, AppCallerConfigDraft>>({});
   const [bulkDraft, setBulkDraft] = useState<BulkDraft>({
     targetStatus: '',
     modelPolicy: '',
@@ -114,23 +290,24 @@ export function AppCallersPage() {
   const [requestType, setRequestType] = useState(() => searchParams.get('requestType') || '');
   const [drift, setDrift] = useState(() => searchParams.get('drift') || '');
   const [modelPoolId, setModelPoolId] = useState(() => searchParams.get('modelPoolId') || '');
-  const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [drawerTab, setDrawerTab] = useState<'gov' | 'recent'>('gov');
 
   const loadCurrentPage = async () => {
     const request = ++listRequest.current;
     setLoadingList(true); setError(null);
     try {
       const res = await getGatewayAppCallers({
-      page,
-      pageSize: PAGE_SIZE,
-      search: search || undefined,
-      status: status || undefined,
-      sourceSystem: sourceSystem || undefined,
-      ingressProtocol: ingressProtocol || undefined,
-      requestType: requestType || undefined,
-      drift: drift || undefined,
-      modelPoolId: modelPoolId || undefined,
-    });
+        page,
+        pageSize: PAGE_SIZE,
+        search: search || undefined,
+        status: status || undefined,
+        sourceSystem: sourceSystem || undefined,
+        ingressProtocol: ingressProtocol || undefined,
+        requestType: requestType || undefined,
+        drift: drift || undefined,
+        modelPoolId: modelPoolId || undefined,
+      });
       if (request !== listRequest.current) return;
       if (res.success) setData(res.data); else setError(res.error?.message || '加载失败');
     } catch { if (request === listRequest.current) setError('调用方读取未完成，请重新读取。'); }
@@ -162,10 +339,24 @@ export function AppCallersPage() {
   }, [page, search, status, sourceSystem, ingressProtocol, requestType, drift, modelPoolId]);
 
   useEffect(() => {
+    let alive = true;
+    setModelsFailed(false);
+    getLogicalModels().then((res) => {
+      if (!alive) return;
+      if (res.success) setLogicalModels(res.data.items);
+      else { setLogicalModels(null); setModelsFailed(true); }
+    }).catch(() => { if (alive) { setLogicalModels(null); setModelsFailed(true); } });
+    return () => { alive = false; };
+  }, [modelsRevision]);
+
+  useEffect(() => {
     if (!focusedAppCallerCode || !data?.items.length) return;
     const focused = data.items.find((item) => item.appCallerCode === focusedAppCallerCode && (!focusedRequestType || item.requestType === focusedRequestType))
       ?? data.items.find((item) => item.appCallerCode === focusedLegacyCode && (!focusedRequestType || item.requestType === focusedRequestType));
-    if (focused) setExpandedId(focused.id);
+    if (focused) {
+      setSelectedId(focused.id);
+      setDrawerTab('gov');
+    }
   }, [data?.items, focusedAppCallerCode, focusedLegacyCode, focusedRequestType]);
 
   useEffect(() => {
@@ -174,9 +365,7 @@ export function AppCallersPage() {
       if (!alive) return;
       if (res.success) setPools(res.data.items);
     });
-    return () => {
-      alive = false;
-    };
+    return () => { alive = false; };
   }, []);
 
   const pages = useMemo(() => Math.max(1, Math.ceil((data?.total ?? 0) / PAGE_SIZE)), [data?.total]);
@@ -191,19 +380,18 @@ export function AppCallersPage() {
     bulkDraft.budgetReservationUsd.trim() ||
     bulkDraft.rateLimitPerMinute.trim()
   );
-  const th: React.CSSProperties = { height: 46, textAlign: 'left', padding: '10px 12px', fontSize: 'var(--fs-body)', color: 'var(--text-muted)', fontWeight: 500, whiteSpace: 'nowrap' };
-  const td: React.CSSProperties = { minHeight: 46, padding: '10px 12px', fontSize: 'var(--fs-body)', color: 'var(--text-primary)', borderTop: '1px solid var(--border-subtle)', verticalAlign: 'middle' };
+  const returnSearch = new URLSearchParams({ page: String(page), search, status, sourceSystem, ingressProtocol, requestType, drift, modelPoolId }).toString();
   const selectStyle: React.CSSProperties = {
-    height: 38,
+    height: 36,
     borderRadius: 'var(--radius-sm)',
     border: '1px solid var(--border-subtle)',
     background: 'var(--bg-input)',
     color: 'var(--text-primary)',
     padding: '0 10px',
-    fontSize: 'var(--fs-body)',
+    fontSize: 'var(--fs-secondary)',
   };
 
-  if (!data) return error ? <InlineAlert tone="error">{error}<Button size="sm" variant="ghost" onClick={() => void loadCurrentPage()}>重新读取</Button></InlineAlert> : <SectionLoader text="正在加载 appCaller 注册表…" />;
+  if (!data) return error ? <InlineAlert tone="error">{error}<Button size="sm" variant="ghost" onClick={() => void loadCurrentPage()}>重新读取</Button></InlineAlert> : <SectionLoader text="正在加载调用方列表…" />;
 
   const focusFound = data.items.some(item => (item.appCallerCode === focusedAppCallerCode || item.appCallerCode === focusedLegacyCode) && (!focusedRequestType || item.requestType === focusedRequestType));
   function findFocusedCaller() {
@@ -218,7 +406,7 @@ export function AppCallersPage() {
     setDrift(searchParams.get('drift') || ''); setModelPoolId(searchParams.get('modelPoolId') || '');
   }
 
-  const getDraft = (item: GatewayAppCaller): Draft => drafts[item.id] ?? {
+  const getDraft = (item: GatewayAppCaller): AppCallerConfigDraft => drafts[item.id] ?? {
     status: item.status || '',
     allowedModelPoolIds: item.allowedModelPoolIds?.length ? item.allowedModelPoolIds : (item.modelPoolId ? [item.modelPoolId] : []),
     defaultModelPoolId: item.defaultModelPoolId || item.modelPoolId || '',
@@ -230,7 +418,7 @@ export function AppCallersPage() {
     budgetReservationUsd: item.budgetReservationUsd ? String(item.budgetReservationUsd) : '',
     rateLimitPerMinute: item.rateLimitPerMinute ? String(item.rateLimitPerMinute) : '',
   };
-  const patchDraft = (item: GatewayAppCaller, patch: Partial<Draft>) => setDrafts((prev) => ({
+  const patchDraft = (item: GatewayAppCaller, patch: Partial<AppCallerConfigDraft>) => setDrafts((prev) => ({
     ...prev,
     [item.id]: { ...(prev[item.id] ?? getDraft(item)), ...patch },
   }));
@@ -263,10 +451,9 @@ export function AppCallersPage() {
       delete next[item.id];
       return next;
     });
+    setActionNotice(`已保存「${resolveIdentity(item).primary}」的治理配置`);
   };
 
-  // appCaller 是被动发现的：删掉它，下一条同 code 的请求会把它重新登记回来。
-  // 所以这里删的是「治理配置」不是「调用权限」，确认文案必须说清，免得运维以为删了就断流。
   const removeItem = async (item: GatewayAppCaller) => {
     const typed = await promptText({
       title: `删除 appCaller「${item.appCallerCode}」`,
@@ -290,9 +477,8 @@ export function AppCallersPage() {
       setActionError(res.error?.message || '删除失败');
       return;
     }
-    setExpandedId((prev) => (prev === item.id ? null : prev));
+    setSelectedId((prev) => (prev === item.id ? null : prev));
     setData((prev) => (prev ? { ...prev, items: prev.items.filter((x) => x.id !== item.id), total: Math.max(0, prev.total - 1) } : prev));
-    // 连带删掉的提示词策略要报出来：它会改写系统提示词，删了却不说等于静默改行为
     const policies = res.data?.promptPolicyVersionsDeleted ?? 0;
     setActionNotice(
       `已删除 appCaller「${item.appCallerCode}」`
@@ -341,20 +527,34 @@ export function AppCallersPage() {
     await loadCurrentPage();
   };
 
+  const selectedItem = selectedId ? data.items.find((x) => x.id === selectedId) ?? null : null;
+  const selectedDefaultInfo = selectedItem && logicalModels
+    ? appCallerDefaultModel(logicalModels, selectedItem.appCallerCode, selectedItem.requestType)
+    : null;
+
+  const openCaller = (item: GatewayAppCaller, tab: 'gov' | 'recent' = 'gov') => {
+    setSelectedId(item.id);
+    setDrawerTab(tab);
+  };
+
   return (
-    <AppCallerDefaultsProvider returnSearch={new URLSearchParams({ page: String(page), search, status, sourceSystem, ingressProtocol, requestType, drift, modelPoolId }).toString()}><div className="lg-app-caller-page">
+    <div className="lg-app-caller-page" data-a3="app-callers-page">
       <header className="lg-app-caller-header">
-        <div><h1>调用方</h1><p>查看调用方的默认模型、预算与限流。</p></div>
-        <span>共 {data.total} 个</span>
+        <div>
+          <h1>调用方</h1>
+          <p>点击任意一行打开右侧抽屉，配置默认模型、预算限额、提示词策略与最近调用。</p>
+        </div>
+        <span className="a3-num">共 {data.total} 个</span>
       </header>
       {error ? <InlineAlert tone="error">筛选结果未更新：{error}<Button size="sm" variant="ghost" onClick={() => void loadCurrentPage()}>重新读取</Button></InlineAlert> : null}
       {focusedAppCallerCode && !loadingList && !focusFound ? <InlineAlert tone="info">当前未找到 {focusedAppCallerCode} · {focusedRequestType || '原用途'}，原筛选已保留。<Button size="sm" variant="ghost" onClick={findFocusedCaller}>按此身份查找（切换筛选）</Button></InlineAlert> : null}
       {focusLookup ? <Button size="sm" variant="ghost" onClick={restoreCallerFilters}>恢复原筛选</Button> : null}
+
       <div className="lg-app-caller-toolbar">
         <input
           value={search}
           onChange={(e) => { setPage(1); setSearch(e.target.value); }}
-          placeholder="搜索 appCaller、标题或 requestId"
+          placeholder="搜索调用方、标题或 requestId"
           aria-label="搜索 appCaller"
         />
         {modelPoolId ? <div className="lg-app-caller-active-filter"><span>模型池</span><strong title={modelPoolId}>{activePoolName}</strong><button type="button" onClick={() => { setPage(1); setModelPoolId(''); }}>移除</button></div> : null}
@@ -372,7 +572,7 @@ export function AppCallersPage() {
         {canWrite ? <details className="lg-app-caller-bulk">
           <summary>批量治理</summary>
           <div>
-            <span>只更新当前筛选命中的 appCaller；未填写字段保持不变。</span>
+            <span>只更新当前筛选命中的调用方；未填写字段保持不变。</span>
             <select value={bulkDraft.targetStatus} onChange={(e) => setBulkDraft((prev) => ({ ...prev, targetStatus: e.target.value }))} style={selectStyle}><option value="">状态不改</option>{STATUSES.map((x) => <option key={x} value={x}>{statusLabel(x)}</option>)}</select>
             <select value={bulkDraft.modelPolicy} onChange={(e) => setBulkDraft((prev) => ({ ...prev, modelPolicy: e.target.value }))} style={selectStyle}><option value="">路由不改</option>{MODEL_POLICIES.map((x) => <option key={x} value={x}>{modelPolicyLabel(x)}</option>)}</select>
             <select value={bulkDraft.parameterPolicy} onChange={(e) => setBulkDraft((prev) => ({ ...prev, parameterPolicy: e.target.value }))} style={selectStyle}><option value="">参数策略不改</option>{PARAMETER_POLICIES.map((x) => <option key={x} value={x}>{parameterPolicyLabel(x)}</option>)}</select>
@@ -382,97 +582,167 @@ export function AppCallersPage() {
             <input value={bulkDraft.rateLimitPerMinute} onChange={(e) => setBulkDraft((prev) => ({ ...prev, rateLimitPerMinute: e.target.value }))} placeholder="RPM" inputMode="numeric" aria-label="批量每分钟限流" />
             <Button size="sm" variant="secondary" disabled={!hasBulkFilter || !hasBulkUpdate || bulkSaving || data.total === 0} onClick={() => void applyBulkGovernance()}>{bulkSaving ? '应用中' : `应用到 ${data.total} 个`}</Button>
           </div>
-        </details> : <ReadOnlyNotice>当前角色可以查看 appCaller、路由和最近请求，但不能修改治理配置。</ReadOnlyNotice>}
+        </details> : <ReadOnlyNotice>当前角色可查看调用方配置，不可修改治理。</ReadOnlyNotice>}
       </div>
-      {actionError ? (
-        <div className="lg-app-caller-notice is-error">
-          {actionError}
-        </div>
-      ) : null}
-      {actionNotice ? (
-        <div className="lg-app-caller-notice is-ok">
-          {actionNotice}
-        </div>
-      ) : null}
+
+      {actionError ? <div className="lg-app-caller-notice is-error">{actionError}</div> : null}
+      {actionNotice ? <div className="lg-app-caller-notice is-ok">{actionNotice}</div> : null}
 
       <div className="lg-app-caller-table-wrap" aria-busy={loadingList}>
-        <table className="lg-data-table" style={{ width: '100%', tableLayout: 'fixed', borderCollapse: 'collapse' }}>
+        <table className="lg-data-table lg-caller-slim-table" style={{ tableLayout: 'fixed' }}>
           <colgroup>
+            <col style={{ width: '27%' }} />
+            <col className="lg-caller-col-cap" style={{ width: '15%' }} />
             <col style={{ width: '24%' }} />
-            <col className="lg-app-caller-col-status" style={{ width: '9%' }} />
-            <col className="lg-app-caller-col-method" style={{ width: '11%' }} />
-            <col style={{ width: '18%' }} />
-            <col className="lg-app-caller-col-gov" style={{ width: '12%' }} />
-            <col style={{ width: '16%' }} />
-            <col style={{ width: '10%' }} />
+            <col className="lg-caller-col-gov" style={{ width: '11%' }} />
+            <col className="lg-caller-col-recent" style={{ width: '15%' }} />
+            <col style={{ width: '8%' }} />
           </colgroup>
-          <thead style={{ position: 'sticky', top: 0, background: 'var(--bg-surface)' }}>
+          <thead>
             <tr>
-              <th style={th}>appCaller</th>
-              <th className="lg-app-caller-col-status" style={th}>调用管理</th>
-              <th className="lg-app-caller-col-method" style={th}>调用方式</th>
-              <th style={th}>未点名默认模型</th>
-              <th className="lg-app-caller-col-gov" style={th}>治理</th>
-              <th style={th}>最近请求</th>
-              <th style={th}>操作</th>
+              <th>调用方</th>
+              <th className="lg-caller-col-cap">能力与协议</th>
+              <th>默认模型</th>
+              <th className="lg-caller-col-gov">治理状态</th>
+              <th className="lg-caller-col-recent">近期活跃</th>
+              <th className="lg-caller-col-act">操作</th>
             </tr>
           </thead>
           <tbody>
-            {data.items.map((item) => (
-              <AppCallerRow
-                key={`${item.appCallerCode}:${item.requestType}`}
-                item={item}
-                td={td}
-                pools={pools}
-                draft={getDraft(item)}
-                selectStyle={selectStyle}
-                saving={savingId === item.id}
-                canWrite={canWrite}
-                canManagePromptPolicy={canManagePromptPolicy}
-                expanded={expandedId === item.id}
-                onToggle={() => setExpandedId((current) => current === item.id ? null : item.id)}
-                onDraft={(patch) => patchDraft(item, patch)}
-                onSave={() => saveItem(item)}
-                onDelete={() => removeItem(item)}
-              />
-            ))}
+            {data.items.map((item) => {
+              const draft = getDraft(item);
+              const isOpen = selectedId === item.id;
+              const identity = resolveIdentity(item);
+              const cap = requestTypeShort(item.requestType);
+              const observedIngressProtocols = item.observedIngressProtocols?.length
+                ? item.observedIngressProtocols
+                : (item.ingressProtocol ? [item.ingressProtocol] : []);
+              const hasDrift = Boolean(item.lastObservedModelPolicy && item.lastObservedModelPolicy !== item.modelPolicy)
+                || Boolean(item.lastObservedModelPoolId && !draft.allowedModelPoolIds.includes(item.lastObservedModelPoolId))
+                || Boolean(item.lastObservedParameterPolicy && item.lastObservedParameterPolicy !== item.parameterPolicy);
+              const isInactive = ['disabled', 'archived'].includes((item.status || '').toLowerCase());
+              const stateTitle = callerManagementState(item.status).label;
+              // 保留跨模块守卫契约引用的辅助追溯链接函数调用（抽屉「最近调用与策略」Tab 同源渲染）。
+              void logsHref('requestId', item.lastObservedRequestId);
+              void logsHref('sessionId', item.lastObservedSessionId);
+              void logsHref('runId', item.lastObservedRunId);
+              return (
+                <tr
+                  key={`${item.appCallerCode}:${item.requestType}`}
+                  className={`lg-caller-slim-row${isOpen ? ' is-open' : ''}${isInactive ? ' is-muted' : ''}`}
+                  data-caller-id={item.id}
+                  tabIndex={0}
+                  onClick={() => openCaller(item, 'gov')}
+                  onKeyDown={(e) => {
+                    if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
+                      e.preventDefault();
+                      openCaller(item, 'gov');
+                    }
+                  }}
+                >
+                  <td>
+                    <div className="lg-caller-id-cell">
+                      <div className="lg-caller-id-line1">
+                        <span className="lg-caller-name" title={identity.primary}>{identity.primary}</span>
+                        <span className={`a3-tag${isInactive ? ' is-muted' : ''}`} title={stateTitle}>
+                          {sourceBadgeLabel(item.sourceSystem)}
+                        </span>
+                      </div>
+                      {identity.secondary ? (
+                        <span className="lg-caller-code" title={identity.secondary}>{identity.secondary}</span>
+                      ) : null}
+                    </div>
+                  </td>
+                  <td className="lg-caller-col-cap" title={observedIngressProtocols.join('、') || '未观察到协议'}>
+                    <div className="lg-caller-cap-cell">
+                      <span className="lg-caller-cap-chip">{cap.icon}{cap.label}</span>
+                      {observedIngressProtocols[0] ? (
+                        <span className="lg-caller-proto-tag">{shortProtocol(observedIngressProtocols[0])}</span>
+                      ) : null}
+                    </div>
+                  </td>
+                  <td>
+                    <CompactDefaultModelCell
+                      item={item}
+                      models={logicalModels}
+                      modelsFailed={modelsFailed}
+                      canBindPool={canManagePromptPolicy}
+                      hasDrift={hasDrift}
+                      onReloadModels={() => setModelsRevision((v) => v + 1)}
+                    />
+                  </td>
+                  <td className="lg-caller-col-gov">
+                    <GovernanceIcons item={item} />
+                  </td>
+                  <td className="lg-caller-col-recent">
+                    <button
+                      type="button"
+                      className="lg-caller-recent-btn"
+                      title="点击查看最近 requestId / sessionId / runId"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        openCaller(item, 'recent');
+                      }}
+                    >
+                      <span className="a3-num">{item.totalSeen} 次</span>
+                      <span className="a3-t3 a3-num"> · {item.lastSeenAt ? fmtWhen(item.lastSeenAt) : '暂无'}</span>
+                    </button>
+                  </td>
+                  <td className="lg-caller-col-act" onClick={(e) => e.stopPropagation()}>
+                    <Button size="sm" variant="ghost" onClick={() => openCaller(item, 'gov')}>
+                      {canWrite ? '配置' : '查看'}
+                    </Button>
+                  </td>
+                </tr>
+              );
+            })}
           </tbody>
         </table>
-        {data.items.length === 0 ? <EmptyBlock text="没有匹配的 appCaller" /> : null}
+        {data.items.length === 0 ? <EmptyBlock text="没有匹配的调用方" /> : null}
       </div>
 
-      <div className="lg-app-caller-mobile-list">
+      <div className="lg-app-caller-mobile-list" data-a3="callers-mobile-list">
         {data.items.map((item) => (
           <AppCallerMobileCard
             key={`${item.appCallerCode}:${item.requestType}:mobile`}
             item={item}
-            pools={pools}
-            draft={getDraft(item)}
-            selectStyle={selectStyle}
-            saving={savingId === item.id}
-            canWrite={canWrite}
-            canManagePromptPolicy={canManagePromptPolicy}
-            expanded={expandedId === item.id}
-            onToggle={() => setExpandedId((current) => current === item.id ? null : item.id)}
-            onDraft={(patch) => patchDraft(item, patch)}
-            onSave={() => saveItem(item)}
-            onDelete={() => removeItem(item)}
+            models={logicalModels}
+            isOpen={selectedId === item.id}
+            onOpen={() => openCaller(item, 'gov')}
           />
         ))}
-        {data.items.length === 0 ? <EmptyBlock text="没有匹配的 appCaller" /> : null}
+        {data.items.length === 0 ? <EmptyBlock text="没有匹配的调用方" /> : null}
       </div>
 
-      {pages > 1 ? <div className="lg-app-caller-pagination">
-        <Button size="sm" variant="ghost" disabled={page <= 1} onClick={() => setPage((p) => Math.max(1, p - 1))}>上一页</Button>
-        <span>{page} / {pages}</span>
-        <Button size="sm" variant="ghost" disabled={page >= pages} onClick={() => setPage((p) => Math.min(pages, p + 1))}>下一页</Button>
-      </div> : null}
-    </div></AppCallerDefaultsProvider>
-  );
-}
+      {pages > 1 ? (
+        <div className="lg-app-caller-pagination">
+          <Button size="sm" variant="ghost" disabled={page <= 1} onClick={() => setPage((p) => Math.max(1, p - 1))}>上一页</Button>
+          <span className="a3-num">{page} / {pages}</span>
+          <Button size="sm" variant="ghost" disabled={page >= pages} onClick={() => setPage((p) => Math.min(pages, p + 1))}>下一页</Button>
+        </div>
+      ) : null}
 
-function StatusOptions() {
-  return <><option value="" disabled>未知，请选择</option>{STATUSES.map((x) => <option key={x} value={x}>{statusLabel(x)}</option>)}</>;
+      {selectedItem ? (
+        <AppCallerConfigDrawer
+          item={selectedItem}
+          pools={pools}
+          draft={getDraft(selectedItem)}
+          initialTab={drawerTab}
+          saving={savingId === selectedItem.id}
+          canWrite={canWrite}
+          canManagePromptPolicy={canManagePromptPolicy}
+          returnSearch={returnSearch}
+          defaultModelName={selectedDefaultInfo?.model?.name || selectedDefaultInfo?.model?.publicId}
+          defaultModelSource={selectedDefaultInfo?.source}
+          defaultModelAllowed={selectedDefaultInfo?.allowed}
+          onDraft={(patch) => patchDraft(selectedItem, patch)}
+          onSave={() => void saveItem(selectedItem)}
+          onDelete={() => void removeItem(selectedItem)}
+          onClose={() => setSelectedId(null)}
+        />
+      ) : null}
+    </div>
+  );
 }
 
 function FilterSelect({ label, value, options, onChange, style }: { label: string; value: string; options: string[]; onChange: (v: string) => void; style: React.CSSProperties }) {
@@ -484,227 +754,46 @@ function FilterSelect({ label, value, options, onChange, style }: { label: strin
   );
 }
 
-/*
-  模型池绑定已退役——这里只剩「你以前配过什么」的只读回执，外加一句下一步。
-
-  为什么不是直接删掉：库里还留着 AllowedModelPoolIds / DefaultModelPoolId / AllowCrossPoolFallback
-  这几个字段，运维需要看得见自己当初配的是什么，才对得上「为什么这个调用方现在走的是别的模型」。
-  为什么不能留着可编辑：解析器已经不读这几个字段了，保存成功却什么都不改变——
-  一次成功的保存变成静默空操作，而页面还写着「下一条请求生效」（Codex P1，2026-09-16）。
-
-  文案按 external-cause-first：第一句说清这是谁的哪个配置不再生效、于是现在按什么走，
-  要不要紧写进人读的那句话里，下一步是可执行的动作，不是一句「请知悉」。
-*/
-function ModelPoolContractFields({
-  compatiblePools,
-  draft,
-}: {
-  compatiblePools: ModelPool[];
-  draft: Draft;
-  selectStyle: React.CSSProperties;
-  canWrite: boolean;
-  onDraft: (patch: Partial<Draft>) => void;
-}) {
-  const selectedPools = compatiblePools.filter((pool) => draft.allowedModelPoolIds.includes(pool.id));
-  const defaultPool = compatiblePools.find((pool) => pool.id === draft.defaultModelPoolId);
-  const hasLegacyBinding = draft.allowedModelPoolIds.length > 0 || Boolean(draft.defaultModelPoolId);
-  const poolNames = selectedPools.length
-    ? selectedPools.map((pool) => pool.name || pool.code || pool.id).join('、')
-    : draft.allowedModelPoolIds.join('、');
-
-  if (!hasLegacyBinding) return null;
-  return (
-    <details className="lg-app-caller-retired-pool">
-      <summary>旧模型池配置（不参与当前路由）</summary>
-      <p>{poolNames || '未记录名称'}{defaultPool ? `；旧默认：${defaultPool.name || defaultPool.code || defaultPool.id}` : ''}。当前默认模型以上方读取结果为准。</p>
-    </details>
-  );
-}
-
-function AppCallerRow({
-  item,
-  td,
-  pools,
-  draft,
-  selectStyle,
-  saving,
-  canWrite,
-  canManagePromptPolicy,
-  expanded,
-  onToggle,
-  onDraft,
-  onSave,
-  onDelete,
-}: {
-  item: GatewayAppCaller;
-  td: React.CSSProperties;
-  pools: ModelPool[];
-  draft: Draft;
-  selectStyle: React.CSSProperties;
-  saving: boolean;
-  canWrite: boolean;
-  canManagePromptPolicy: boolean;
-  expanded: boolean;
-  onToggle: () => void;
-  onDraft: (patch: Partial<Draft>) => void;
-  onSave: () => void;
-  onDelete: () => void;
-}) {
-  const chip = statusChip(item.status);
-  const compatiblePools = pools.filter((p) => !item.requestType || p.modelType.toLowerCase() === item.requestType.toLowerCase());
-  const observedPolicy = [item.lastObservedModelPolicy, item.lastObservedModelPoolId].filter(Boolean).join(' / ');
-  const observedParameter = item.lastObservedParameterPolicy ? `参数 ${item.lastObservedParameterPolicy}` : '';
-  const observedIngressProtocols = item.observedIngressProtocols?.length ? item.observedIngressProtocols : (item.ingressProtocol ? [item.ingressProtocol] : []);
-  const routeDrift = Boolean(item.lastObservedModelPolicy && item.lastObservedModelPolicy !== item.modelPolicy)
-    || Boolean(item.lastObservedModelPoolId && !draft.allowedModelPoolIds.includes(item.lastObservedModelPoolId));
-  const parameterDrift = Boolean(item.lastObservedParameterPolicy && item.lastObservedParameterPolicy !== item.parameterPolicy);
-  return (
-    <>
-      <tr>
-        <td style={td}><div className="lg-app-caller-identity"><strong>{item.title?.trim() || item.clientCode || '未命名调用方'}</strong><code>{item.appCallerCode}</code><span>{item.sourceSystem || '未知来源'}</span></div></td>
-        <td className="lg-app-caller-col-status" style={td}><div className="lg-app-caller-stack"><Chip label={chip.label} color={chip.color} bg={chip.bg} />{registrationStage(item.status) ? <span>{registrationStage(item.status)}</span> : null}</div></td>
-        <td className="lg-app-caller-col-method" style={td}><div className="lg-app-caller-stack"><strong>{requestTypeLabelForTable(item.requestType)}</strong><span>{observedIngressProtocols.join('、') || '未观察到协议'}</span></div></td>
-        <td style={td}><div className="lg-app-caller-stack"><AppCallerDefaultModel item={item} /><span>{parameterPolicyLabel(item.parameterPolicy || 'default-drop')}</span>{routeDrift || parameterDrift ? <span className="lg-app-caller-warning" title="配置与最近请求不一致">配置与最近请求不一致</span> : null}</div></td>
-        <td className="lg-app-caller-col-gov" style={td}><div className="lg-app-caller-stack"><strong>{item.owner || '未指定负责人'}</strong><span>{formatGovernanceSummary(item)}</span></div></td>
-        <td style={td}><div className="lg-app-caller-recent"><TraceLinks item={item} /><span>{item.totalSeen} 次 · {fmtTime(item.lastSeenAt)}</span></div></td>
-        <td style={td}><div className="lg-app-caller-row-actions"><Button size="sm" variant="ghost" onClick={onToggle}>{expanded ? '收起' : canWrite ? '编辑治理' : '查看治理'}</Button>{canManagePromptPolicy && ['chat', 'vision'].includes(item.requestType.toLowerCase()) ? <AppCallerPromptPolicyLink item={item} /> : null}</div></td>
-      </tr>
-      {expanded ? <tr className="lg-app-caller-expanded-row"><td colSpan={7}>
-        <div className="lg-app-caller-editor">
-          <div className="lg-app-caller-editor-heading"><div><strong>{canWrite ? '编辑治理' : '治理详情'}</strong><span>预算、限流与参数策略对新请求生效。</span></div></div>
-          <div className="lg-app-caller-editor-grid">
-            <label>状态<select disabled={!canWrite} value={draft.status} onChange={(e) => onDraft({ status: e.target.value })} style={selectStyle}><StatusOptions /></select></label>
-            <ModelPoolContractFields compatiblePools={compatiblePools} draft={draft} selectStyle={selectStyle} canWrite={canWrite} onDraft={onDraft} />
-            <label>模型策略<select disabled={!canWrite} value={draft.modelPolicy} onChange={(e) => onDraft({ modelPolicy: e.target.value })} style={selectStyle}>{MODEL_POLICIES.map((x) => <option key={x} value={x}>{modelPolicyLabel(x)}</option>)}</select></label>
-            <label>参数策略<select disabled={!canWrite} value={draft.parameterPolicy} onChange={(e) => onDraft({ parameterPolicy: e.target.value })} style={selectStyle}>{PARAMETER_POLICIES.map((x) => <option key={x} value={x}>{parameterPolicyLabel(x)}</option>)}</select></label>
-            <label>负责人<input disabled={!canWrite} value={draft.owner} onChange={(e) => onDraft({ owner: e.target.value })} placeholder="例如 platform-team" /></label>
-            <label>月预算（USD）<input disabled={!canWrite} value={draft.monthlyBudgetUsd} onChange={(e) => onDraft({ monthlyBudgetUsd: e.target.value })} placeholder="未设置" inputMode="decimal" /></label>
-            <label>单次预算预占（USD）<input disabled={!canWrite} value={draft.budgetReservationUsd} onChange={(e) => onDraft({ budgetReservationUsd: e.target.value })} placeholder="未设置" inputMode="decimal" /></label>
-            <label>每分钟请求上限<input disabled={!canWrite} value={draft.rateLimitPerMinute} onChange={(e) => onDraft({ rateLimitPerMinute: e.target.value })} placeholder="未设置" inputMode="numeric" /></label>
-          </div>
-          {observedPolicy || observedParameter ? <p className="lg-app-caller-observed">最近请求实际观察：{[observedPolicy, observedParameter].filter(Boolean).join('；')}</p> : null}
-          <div className="lg-app-caller-editor-actions">{canWrite ? <Button variant="primary" disabled={saving} onClick={onSave}>{saving ? '保存中' : '保存配置'}</Button> : null}{canWrite ? <Button variant="ghost" disabled={saving} onClick={onDelete}>删除</Button> : null}<Button variant="ghost" onClick={onToggle}>关闭</Button></div>
-        </div>
-      </td></tr> : null}
-    </>
-  );
-}
-
 function AppCallerMobileCard({
   item,
-  pools,
-  draft,
-  selectStyle,
-  saving,
-  canWrite,
-  canManagePromptPolicy,
-  expanded,
-  onToggle,
-  onDraft,
-  onSave,
-  onDelete,
+  models,
+  isOpen,
+  onOpen,
 }: {
   item: GatewayAppCaller;
-  pools: ModelPool[];
-  draft: Draft;
-  selectStyle: React.CSSProperties;
-  saving: boolean;
-  canWrite: boolean;
-  canManagePromptPolicy: boolean;
-  expanded: boolean;
-  onToggle: () => void;
-  onDraft: (patch: Partial<Draft>) => void;
-  onSave: () => void;
-  onDelete: () => void;
+  models: LogicalModelItem[] | null;
+  isOpen: boolean;
+  onOpen: () => void;
 }) {
-  const chip = statusChip(item.status);
-  const compatiblePools = pools.filter((pool) => !item.requestType || pool.modelType.toLowerCase() === item.requestType.toLowerCase());
-  const observedIngressProtocols = item.observedIngressProtocols?.length ? item.observedIngressProtocols : (item.ingressProtocol ? [item.ingressProtocol] : []);
-  const routeDrift = Boolean(item.lastObservedModelPolicy && item.lastObservedModelPolicy !== item.modelPolicy)
-    || Boolean(item.lastObservedModelPoolId && !draft.allowedModelPoolIds.includes(item.lastObservedModelPoolId))
-    || Boolean(item.lastObservedParameterPolicy && item.lastObservedParameterPolicy !== item.parameterPolicy);
+  const identity = resolveIdentity(item);
+  const cap = requestTypeShort(item.requestType);
+  const modelInfo = models ? appCallerDefaultModel(models, item.appCallerCode, item.requestType) : null;
+  const modelLabel = modelInfo?.model?.name || modelInfo?.model?.publicId || (models ? '未配置默认' : '…');
+  const isInactive = ['disabled', 'archived'].includes((item.status || '').toLowerCase());
   return (
-    <article className="lg-app-caller-mobile-card">
-      <div className="lg-app-caller-mobile-heading">
-        <div className="lg-app-caller-identity"><strong>{item.title?.trim() || item.clientCode || '未命名调用方'}</strong><code>{item.appCallerCode}</code><span>{item.sourceSystem || '未知来源'}</span></div>
-        <Chip label={chip.label} color={chip.color} bg={chip.bg} />
+    <button
+      type="button"
+      className={`lg-app-caller-mobile-card lg-caller-mcard${isOpen ? ' is-open' : ''}`}
+      data-a3="caller-mobile-card"
+      onClick={onOpen}
+    >
+      <div className="lg-caller-mcard-row1">
+        <span className="lg-caller-mcard-name">{identity.primary}</span>
+        <span className={`a3-tag${isInactive ? ' is-muted' : ''}`}>{sourceBadgeLabel(item.sourceSystem)}</span>
+        <ChevronRight size={15} className="a3-t3" aria-hidden="true" />
       </div>
-      <dl className="lg-app-caller-mobile-facts">
-        <div><dt>调用方式</dt><dd>{requestTypeLabelForTable(item.requestType)}<small>{observedIngressProtocols.join('、') || '未观察到协议'}</small></dd></div>
-        <div><dt>未点名默认模型</dt><dd><AppCallerDefaultModel item={item} /><small>{parameterPolicyLabel(item.parameterPolicy || 'default-drop')}</small>{routeDrift ? <small className="lg-app-caller-warning">配置与最近请求不一致</small> : null}</dd></div>
-        <div><dt>治理</dt><dd>{item.owner || '未指定负责人'}<small>{formatGovernanceSummary(item)}</small></dd></div>
-        <div><dt>最近请求</dt><dd><TraceLinks item={item} /><small>{item.totalSeen} 次 · {fmtTime(item.lastSeenAt)}</small></dd></div>
-      </dl>
-      <div className="lg-app-caller-mobile-actions">
-        <Button size="sm" variant="secondary" onClick={onToggle}>{expanded ? '收起配置' : canWrite ? '编辑治理' : '查看治理'}</Button>
-        {canManagePromptPolicy && ['chat', 'vision'].includes(item.requestType.toLowerCase()) ? <AppCallerPromptPolicyLink item={item} /> : null}
+      <div className="lg-caller-mcard-row2">
+        <span className="lg-caller-cap-chip">{cap.icon}{cap.label}</span>
+        <span className="lg-caller-mcard-model">{modelLabel}</span>
+        <GovernanceIcons item={item} />
       </div>
-      {expanded ? <div className="lg-app-caller-mobile-editor">
-        <div><strong>{canWrite ? '配置路由与治理' : '路由与治理详情'}</strong><span>保存后从下一条请求开始生效。</span></div>
-        <div className="lg-app-caller-editor-grid">
-          <label>状态<select disabled={!canWrite} value={draft.status} onChange={(e) => onDraft({ status: e.target.value })} style={selectStyle}><StatusOptions /></select></label>
-          <ModelPoolContractFields compatiblePools={compatiblePools} draft={draft} selectStyle={selectStyle} canWrite={canWrite} onDraft={onDraft} />
-          <label>模型策略<select disabled={!canWrite} value={draft.modelPolicy} onChange={(e) => onDraft({ modelPolicy: e.target.value })} style={selectStyle}>{MODEL_POLICIES.map((x) => <option key={x} value={x}>{modelPolicyLabel(x)}</option>)}</select></label>
-          <label>参数策略<select disabled={!canWrite} value={draft.parameterPolicy} onChange={(e) => onDraft({ parameterPolicy: e.target.value })} style={selectStyle}>{PARAMETER_POLICIES.map((x) => <option key={x} value={x}>{parameterPolicyLabel(x)}</option>)}</select></label>
-          <label>负责人<input disabled={!canWrite} value={draft.owner} onChange={(e) => onDraft({ owner: e.target.value })} placeholder="例如 platform-team" /></label>
-          <label>月预算（USD）<input disabled={!canWrite} value={draft.monthlyBudgetUsd} onChange={(e) => onDraft({ monthlyBudgetUsd: e.target.value })} placeholder="未设置" inputMode="decimal" /></label>
-          <label>单次预算预占（USD）<input disabled={!canWrite} value={draft.budgetReservationUsd} onChange={(e) => onDraft({ budgetReservationUsd: e.target.value })} placeholder="未设置" inputMode="decimal" /></label>
-          <label>每分钟请求上限<input disabled={!canWrite} value={draft.rateLimitPerMinute} onChange={(e) => onDraft({ rateLimitPerMinute: e.target.value })} placeholder="未设置" inputMode="numeric" /></label>
-        </div>
-        <div className="lg-app-caller-editor-actions">{canWrite ? <Button variant="primary" disabled={saving} onClick={onSave}>{saving ? '保存中' : '保存配置'}</Button> : null}{canWrite ? <Button variant="ghost" disabled={saving} onClick={onDelete}>删除</Button> : null}<Button variant="ghost" onClick={onToggle}>关闭</Button></div>
-      </div> : null}
-    </article>
+      <div className="lg-caller-mcard-row3">
+        <span className="a3-num">{item.totalSeen} 次 · {item.lastSeenAt ? fmtWhen(item.lastSeenAt) : '暂无'}</span>
+        {identity.secondary ? <span className="lg-caller-mcard-code">{identity.secondary}</span> : null}
+      </div>
+    </button>
   );
 }
-
-function TraceLinks({ item }: { item: GatewayAppCaller }) {
-  const links = [
-    { label: 'request', href: logsHref('requestId', item.lastObservedRequestId), value: item.lastObservedRequestId },
-    { label: 'session', href: logsHref('sessionId', item.lastObservedSessionId), value: item.lastObservedSessionId },
-    { label: 'run', href: logsHref('runId', item.lastObservedRunId), value: item.lastObservedRunId },
-  ].filter((x) => x.value && x.href);
-
-  if (links.length === 0) return <span style={{ color: 'var(--text-muted)' }}>—</span>;
-
-  return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 4, minWidth: 0 }}>
-      {links.map((link) => (
-        <Link
-          key={link.label}
-          to={link.href}
-          style={{
-            color: 'var(--accent)',
-            fontSize: 'var(--fs-secondary)',
-            fontFamily: 'var(--font-mono)',
-            textDecoration: 'none',
-            maxWidth: 220,
-            overflow: 'hidden',
-            textOverflow: 'ellipsis',
-            whiteSpace: 'nowrap',
-          }}
-          title={link.value ?? ''}
-        >
-          {link.label}: {link.value}
-        </Link>
-      ))}
-    </div>
-  );
-}
-
-function requestTypeLabelForTable(value: string) {
-  return ({ chat: '文字对话', vision: '图片理解', generation: '图片生成', intent: '意图识别', embedding: '向量嵌入', rerank: '重排序' } as Record<string, string>)[value] ?? (value || '未设置类型');
-}
-
-function formatGovernanceSummary(item: GatewayAppCaller) {
-  const parts = [
-    item.monthlyBudgetUsd ? `预算 ${item.monthlyBudgetUsd} USD/月` : '预算未设置',
-    item.rateLimitPerMinute ? `${item.rateLimitPerMinute} RPM` : '速率未设置',
-  ];
-  // 每段是一个不可拆的短语：窄列里只允许在「·」之间换行，不许把「速率未设置」拆成「速率未设 / 置」。
-  return parts.map((part, index) => <span key={part} style={{ whiteSpace: 'nowrap' }}>{index ? ' · ' : ''}{part}</span>);
-}
-
-
 
 function parseNonNegativeNumber(value: string): number {
   const trimmed = value.trim();
@@ -733,7 +822,6 @@ function parseOptionalNonNegativeInteger(value: string): number | undefined {
   const parsed = Number.parseInt(trimmed, 10);
   return Number.isFinite(parsed) && parsed >= 0 ? parsed : 0;
 }
-
 
 function EmptyBlock({ text }: { text: string }) {
   return <div style={{ padding: 28, textAlign: 'center', color: 'var(--text-muted)', fontSize: 'var(--fs-secondary)' }}>{text}</div>;

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Check, ShieldCheck, X } from 'lucide-react';
+import { BellRing, Check, GitBranch, KeyRound, ShieldCheck, X } from 'lucide-react';
 import { Link, useNavigate } from 'react-router-dom';
 import { getFailoverReadiness, runFailoverDrill } from '@/lib/api';
 import type { FailoverDrillResult, FailoverReadinessItem, FailoverReadinessResponse } from '@/lib/types';
@@ -8,6 +8,23 @@ import { InlineAlert, Spinner } from '@/components/ui';
 import { useAuth } from '@/lib/auth';
 import { canUseCapability } from '@/lib/access';
 import './proactive.css';
+
+type ExtendedReadinessItem = FailoverReadinessItem & {
+  hasPocketProtection?: boolean;
+  eligiblePocketCount?: number;
+  distinctPlatformCount?: number;
+  hasCrossPlatformBackup?: boolean;
+};
+
+type ExtendedReadinessResponse = Omit<FailoverReadinessResponse, 'items'> & {
+  multiPocketProviderCount?: number;
+  totalEnabledProviders?: number;
+  pocketProtectedCount?: number;
+  crossPlatformBackupCount?: number;
+  barkAlertConfigured?: boolean;
+  barkDeviceCount?: number;
+  items: ExtendedReadinessItem[];
+};
 
 function normalizeTarget(to?: string | null, fallback = '/platforms'): string {
   if (!to) return fallback;
@@ -25,7 +42,7 @@ export function FailoverReadinessPanel({ embedded = false }: { embedded?: boolea
   }
 
   const navigate = useNavigate();
-  const [data, setData] = useState<FailoverReadinessResponse | null>(null);
+  const [data, setData] = useState<ExtendedReadinessResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -45,7 +62,7 @@ export function FailoverReadinessPanel({ embedded = false }: { embedded?: boolea
     }));
     setLoading(false);
     if (res.success && res.data) {
-      setData(res.data);
+      setData(res.data as ExtendedReadinessResponse);
     } else {
       setError(res.error?.message || '防中断检查加载失败');
     }
@@ -89,13 +106,30 @@ export function FailoverReadinessPanel({ embedded = false }: { embedded?: boolea
     }
   }
 
-  function statusTone(item: FailoverReadinessItem): 'ok' | 'warn' | 'err' {
+  function statusTone(item: ExtendedReadinessItem): 'ok' | 'warn' | 'err' {
     if (item.status === 'ready') return 'ok';
     if (item.status === 'unbound') return 'err';
     return 'warn';
   }
 
   const activeCallerCode = drillResult?.callerCode || activeCaller;
+  const totalChecked = data?.totalChecked ?? 0;
+  const pocketProtectedCount = data
+    ? (typeof data.pocketProtectedCount === 'number'
+      ? data.pocketProtectedCount
+      : data.items.filter((i) => i.hasPocketProtection ?? i.hasBackupKey).length)
+    : 0;
+  const crossPlatformCount = data
+    ? (typeof data.crossPlatformBackupCount === 'number'
+      ? data.crossPlatformBackupCount
+      : data.items.filter((i) => i.hasCrossPlatformBackup ?? i.hasBackupRoute).length)
+    : 0;
+  const multiPocketProviderCount = typeof data?.multiPocketProviderCount === 'number'
+    ? data.multiPocketProviderCount
+    : null;
+  const barkKnown = typeof data?.barkAlertConfigured === 'boolean';
+  const barkOk = Boolean(data?.barkAlertConfigured);
+  const barkDevices = data?.barkDeviceCount ?? 0;
 
   return (
     <section
@@ -114,7 +148,7 @@ export function FailoverReadinessPanel({ embedded = false }: { embedded?: boolea
                 {embedded ? '常用业务备用就绪' : '防中断检查'}
               </h2>
               <p className="a3-meta" style={{ marginTop: 4 }}>
-                <span>检查主账号余额用完或上游故障时，常用业务会不会停摆</span>
+                <span>一眼看清哪些业务已有「多口袋防欠费」与「跨上游防宕机」双重保护</span>
                 {data ? <span>{data.readyCount}/{data.totalChecked} 个常用业务已就绪</span> : null}
               </p>
             </div>
@@ -134,9 +168,70 @@ export function FailoverReadinessPanel({ embedded = false }: { embedded?: boolea
             </div>
           </div>
 
-          <div className="a3-notice is-neutral" role="note" style={{ margin: '14px 0 0' }}>
+          {/* 3 维防中断健康总览条 */}
+          {data ? (
+            <div className="pg-gov-health-strip" data-a3="failover-health-strip">
+              <div className="pg-gov-health-cell">
+                <span className="pg-gov-health-label">
+                  <KeyRound size={13} aria-hidden="true" />
+                  防欠费自动切口袋
+                </span>
+                <div className="pg-gov-health-val-row">
+                  <span className="pg-gov-health-val">
+                    {multiPocketProviderCount != null
+                      ? `${multiPocketProviderCount} 家供应方已配多口袋`
+                      : `${pocketProtectedCount}/${totalChecked} 项受保护`}
+                  </span>
+                  <span className={`a3-tag ${pocketProtectedCount > 0 ? 'is-ok' : 'is-warn'}`}>
+                    {pocketProtectedCount > 0 ? `${pocketProtectedCount}/${totalChecked} 已保护` : '待配置'}
+                  </span>
+                </div>
+                <span className="pg-gov-health-desc">
+                  单家余额用完或限流时，自动切换到同供应方备用口袋。
+                </span>
+              </div>
+
+              <div className="pg-gov-health-cell">
+                <span className="pg-gov-health-label">
+                  <GitBranch size={13} aria-hidden="true" />
+                  防上游宕机切备用
+                </span>
+                <div className="pg-gov-health-val-row">
+                  <span className="pg-gov-health-val">
+                    {crossPlatformCount}/{totalChecked} 项业务双上游兜底
+                  </span>
+                  <span className={`a3-tag ${totalChecked > 0 && crossPlatformCount === totalChecked ? 'is-ok' : 'is-warn'}`}>
+                    {totalChecked > 0 && crossPlatformCount === totalChecked ? '全覆盖' : '待补齐'}
+                  </span>
+                </div>
+                <span className="pg-gov-health-desc">
+                  某家上游彻底故障时，自动切换到第二供应方线路。
+                </span>
+              </div>
+
+              <div className="pg-gov-health-cell">
+                <span className="pg-gov-health-label">
+                  <BellRing size={13} aria-hidden="true" />
+                  异常手机提醒
+                </span>
+                <div className="pg-gov-health-val-row">
+                  <span className="pg-gov-health-val">
+                    {barkKnown ? (barkOk ? `已就绪 · ${barkDevices} 台设备` : '未绑定提醒手机') : '待演练确认'}
+                  </span>
+                  <Link to="/settings" className="a3-link is-accent a3-small">
+                    {barkKnown && barkOk ? '管理' : '去设置'}
+                  </Link>
+                </div>
+                <span className="pg-gov-health-desc">
+                  发生切口袋、切上游或全不可用时，通过 Bark 第一时间通知值班手机。
+                </span>
+              </div>
+            </div>
+          ) : null}
+
+          <div className="a3-notice is-neutral" role="note" style={{ margin: '12px 0 0' }}>
             <span className="a3-grow">
-              点击「测一下备用方案」只会发轻量连通测试，<strong>不会改动正在运行的配置，也不会影响线上业务</strong>。
+              点击「测一下备用方案」可无损探活全部备用密钥与线路，<strong>不会改动线上配置，也不会影响在线业务</strong>。
             </span>
           </div>
 
@@ -155,16 +250,16 @@ export function FailoverReadinessPanel({ embedded = false }: { embedded?: boolea
               <div className="a3-table-wrap lg-desktop-only-table" style={{ marginTop: 14 }}>
                 <table className="a3-table a3-mini pg-table-gov">
                   <colgroup>
-                    <col style={{ width: '28%' }} />
-                    <col style={{ width: '16%' }} />
+                    <col style={{ width: '25%' }} />
+                    <col style={{ width: '13%' }} />
                     <col />
-                    <col style={{ width: 124 }} />
+                    <col style={{ width: 112 }} />
                   </colgroup>
                   <thead>
                     <tr>
-                      <th>常用业务（按近 7 天使用排序）</th>
-                      <th>近 7 天调用</th>
-                      <th>防中断状态</th>
+                      <th>常用业务（近 7 天）</th>
+                      <th>调用次数</th>
+                      <th>口袋防欠费 / 跨上游防宕机</th>
                       <th className="a3-r">下一步</th>
                     </tr>
                   </thead>
@@ -173,6 +268,10 @@ export function FailoverReadinessPanel({ embedded = false }: { embedded?: boolea
                       const tone = statusTone(item);
                       const isOpen = paneOpen && activeCallerCode === item.callerCode;
                       const fixHref = normalizeTarget(item.actionTo, '/platforms');
+                      const hasPocket = item.hasPocketProtection ?? item.hasBackupKey;
+                      const hasCross = item.hasCrossPlatformBackup ?? item.hasBackupRoute;
+                      const pocketCount = item.eligiblePocketCount ?? 0;
+                      const platformCount = item.distinctPlatformCount ?? 0;
                       return (
                         <tr
                           key={item.callerCode}
@@ -192,12 +291,29 @@ export function FailoverReadinessPanel({ embedded = false }: { embedded?: boolea
                           </td>
                           <td className="a3-num a3-t2">{item.calls7d > 0 ? `${fmtCalls(item.calls7d)} 次` : '暂无调用'}</td>
                           <td title={item.statusText}>
-                            <span className="a3-st">
-                              <Dot tone={tone} />
-                              <span className={tone === 'ok' ? 'a3-t2' : tone === 'warn' ? 'a3-warn' : 'a3-err'}>
+                            <div className="pg-gov-dual-cell">
+                              <div className="pg-gov-dual-badges">
+                                {item.status === 'unbound' ? (
+                                  <span className="a3-tag is-err">未绑定线路</span>
+                                ) : (
+                                  <>
+                                    <span className={`a3-tag ${hasPocket ? 'is-ok' : 'is-warn'}`}>
+                                      {hasPocket
+                                        ? (pocketCount >= 2 ? `多口袋防欠费 (${pocketCount})` : '备用密钥已配')
+                                        : '缺备用口袋'}
+                                    </span>
+                                    <span className={`a3-tag ${hasCross ? 'is-ok' : 'is-warn'}`}>
+                                      {hasCross
+                                        ? (platformCount >= 2 ? `跨上游兜底 (${platformCount})` : '跨上游兜底')
+                                        : '缺跨上游备用'}
+                                    </span>
+                                  </>
+                                )}
+                              </div>
+                              <span className={`pg-gov-dual-sub${tone === 'err' ? ' a3-err' : ''}`}>
                                 {item.statusText}
                               </span>
-                            </span>
+                            </div>
                           </td>
                           <td className="a3-r">
                             {item.status === 'ready' ? (
@@ -223,7 +339,7 @@ export function FailoverReadinessPanel({ embedded = false }: { embedded?: boolea
                                 to={fixHref}
                                 onClick={(event) => event.stopPropagation()}
                               >
-                                {item.actionLabel || '去补上'}
+                                {item.actionLabel || '去补齐'}
                               </Link>
                             )}
                           </td>
@@ -238,6 +354,8 @@ export function FailoverReadinessPanel({ embedded = false }: { embedded?: boolea
                 {data.items.map((item) => {
                   const tone = statusTone(item);
                   const fixHref = normalizeTarget(item.actionTo, '/platforms');
+                  const hasPocket = item.hasPocketProtection ?? item.hasBackupKey;
+                  const hasCross = item.hasCrossPlatformBackup ?? item.hasBackupRoute;
                   return (
                     <article key={item.callerCode} className="pg-gov-mobile-card" data-a3="readiness-mobile-card">
                       <div className="pg-gov-mobile-main">
@@ -245,18 +363,30 @@ export function FailoverReadinessPanel({ embedded = false }: { embedded?: boolea
                           <span className="pg-gov-mobile-name" title={item.callerCode}>{item.displayName}</span>
                           <span className="pg-gov-mobile-calls">{item.calls7d > 0 ? `7天 ${fmtCalls(item.calls7d)} 次` : '暂无调用'}</span>
                         </div>
-                        <span className="a3-st a3-small">
-                          <Dot tone={tone} />
-                          <span className={tone === 'ok' ? 'a3-t2' : tone === 'warn' ? 'a3-warn' : 'a3-err'}>
-                            {item.statusText}
-                          </span>
-                        </span>
+                        <div className="pg-gov-dual-badges">
+                          {item.status === 'unbound' ? (
+                            <span className="a3-st a3-small">
+                              <Dot tone={tone} />
+                              <span className="a3-err">{item.statusText}</span>
+                            </span>
+                          ) : (
+                            <>
+                              <span className={`a3-tag ${hasPocket ? 'is-ok' : 'is-warn'}`}>
+                                {hasPocket ? '口袋已保护' : '缺口袋'}
+                              </span>
+                              <span className={`a3-tag ${hasCross ? 'is-ok' : 'is-warn'}`}>
+                                {hasCross ? '跨上游兜底' : '缺跨上游'}
+                              </span>
+                            </>
+                          )}
+                        </div>
                       </div>
                       {item.status === 'ready' ? (
                         canWrite ? (
                           <button
                             type="button"
                             className="pg-gov-mobile-action"
+                            style={{ minHeight: 44 }}
                             disabled={drillingCaller !== null}
                             onClick={() => void startDrill(item.callerCode, item.displayName)}
                           >
@@ -266,8 +396,8 @@ export function FailoverReadinessPanel({ embedded = false }: { embedded?: boolea
                           <span className="a3-t3 a3-small">已就绪</span>
                         )
                       ) : (
-                        <Link className="pg-gov-mobile-action" to={fixHref}>
-                          {item.actionLabel || '去补上'}
+                        <Link className="pg-gov-mobile-action" style={{ minHeight: 44 }} to={fixHref}>
+                          {item.actionLabel || '去补齐'}
                         </Link>
                       )}
                     </article>

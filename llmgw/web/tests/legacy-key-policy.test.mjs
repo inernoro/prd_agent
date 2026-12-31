@@ -50,6 +50,10 @@ test('旧共享密钥提交冻结草稿和版本，未知不盲重提，确认�
     root = createRoot(document.getElementById('root'));
     const { ServiceKeysPage } = await server.ssrLoadModule('/src/pages/ServiceKeysPage.tsx');
     await act(async () => root.render(React.createElement(globalThis.__legacyRouter.MemoryRouter, {}, React.createElement(ServiceKeysPage))));
+    assert.ok(document.querySelector('[data-a3="legacy-summary-bar"]'), '旧共享密钥默认应收敛为顶部单行摘要条');
+    assert.equal(document.querySelector('[data-a3="legacy-drawer"]'), null, '默认首屏不应直接展开旧共享密钥大面板');
+    await click('查看与收口');
+    assert.ok(document.querySelector('[data-a3="legacy-drawer"]'), '点击查看与收口后应滑出双 Tab 宽抽屉');
   };
   try {
     await mount(); await change('状态', 'revoked'); f.delayConfirm = true;
