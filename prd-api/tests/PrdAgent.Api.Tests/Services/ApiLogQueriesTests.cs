@@ -1162,6 +1162,21 @@ public class ApiLogQueriesTests
     }
 
     [Fact]
+    public void LongerDeploymentTailsStillRequireMatchingPrimaryInsertsAndNoMutations()
+    {
+        var process = ObjectId.GenerateNewId();
+        var before = ApiLogQueries.ParseStamp(StoreStats(0, 11), process)!;
+        ApiLogQueries.WriteStamp Append(int n) => ApiLogQueries.ParseStamp(StoreStats(n, 11 + n), process)!;
+        var next = Append(2432);
+        Assert.Null(before.AppendLength(next));
+        Assert.Equal(2432, before.AppendLength(next, restoring: true));
+        Assert.Equal(8192, before.AppendLength(Append(8192), restoring: true));
+        Assert.Null(before.AppendLength(Append(8193), restoring: true));
+        Assert.Null(before.AppendLength(next with { Keys = next.Keys - 1 }, restoring: true));
+        Assert.Null(before.AppendLength(next with { Mutations = 1 }, restoring: true));
+    }
+
+    [Fact]
     public void ExtraTableWritesRequireOneRemovalEachFromTheSameTrackedIndex()
     {
         var process = ObjectId.GenerateNewId();
@@ -1351,6 +1366,7 @@ public class ApiLogQueriesTests
     [InlineData("valid", 1, 1_103_702)]
     [InlineData("combined", 1, 1_103_702)]
     [InlineData("resume", 1, 1_103_702)]
+    [InlineData("resume-long", 1, 1_106_132)]
     [InlineData("resume-expired", 2, 1_103_699)]
     [InlineData("resume-viewer", 2, 1_103_699)]
     [InlineData("resume-filter", 2, 1_103_699)]
@@ -1416,6 +1432,7 @@ public class ApiLogQueriesTests
                 stats++;
                 if (scenario == "no-stats") return Result(new BsonDocument());
                 var n = stats == 1 || scenario == "unchanged" ? 0 : 2;
+                if (scenario == "resume-long" && stats > 1) n = 2432;
                 if (scenario == "reopen" && stats >= 4) n = 3;
                 if (stats >= 3 && scenario is "append-during-read" or "move-anchor" or "continuous" or
                     "later-during-read" or "changed-during-later-check")
@@ -1437,7 +1454,7 @@ public class ApiLogQueriesTests
             {
                 rebuilt++;
                 Assert.Equal(-1, options.Hint!["$natural"].AsInt32);
-                Assert.Equal(2, stages[0]["$skip"].ToInt32());
+                Assert.Equal(scenario == "resume-long" ? 2432 : 2, stages[0]["$skip"].ToInt32());
                 Assert.Equal(34097, stages[1]["$limit"].ToInt32());
                 Assert.Equal(new BsonDateTime(DateTime.UnixEpoch.AddHours(2)), stages[2]["$match"]["StartedAt"]["$not"]["$gt"]);
                 Assert.Equal(30001, stages[3]["$group"]["ids"]["$maxN"]["n"]);
@@ -1479,6 +1496,14 @@ public class ApiLogQueriesTests
                         return Result(new BsonDocument { { "_id", "more" }, { "bytes", 123 } },
                             new BsonDocument { { "_id", "z" }, { "bytes", 123 } },
                             new BsonDocument { { "_id", "noise" }, { "bytes", 123 } }, edge);
+                    }
+                    if (scenario == "resume-long")
+                    {
+                        Assert.Equal(2433, stages[0]["$limit"].ToInt32());
+                        return Result(Enumerable.Range(0, 2432).Select(i => new BsonDocument
+                        {
+                            { "_id", i == 0 ? "noise" : $"new-{i:D4}" }, { "bytes", 123 }
+                        }).Append(edge).ToArray());
                     }
                     Assert.Equal(3, stages[0]["$limit"].ToInt32());
                     if (scenario is "missing-anchor" or "move-anchor") edge["_id"] = "wrong";
@@ -1613,6 +1638,13 @@ public class ApiLogQueriesTests
             changes++;
             // 第二次重入的补写符合上次截止时间。此时不应再用旧时间条件把它当重叠记录。
             if (opt.Limit == 1 && scenario != "backfill" && !reopened) return Task.FromResult(Cursor<BsonDocument>([]));
+            if (scenario == "resume-long")
+            {
+                var changed = match["_id"]["$in"].AsBsonArray;
+                Assert.Equal(2433, changed.Count);
+                return Task.FromResult(Cursor(changed.Where(id => id != "noise").Select(id => new BsonDocument
+                    { { "_id", id }, { "StartedAt", new BsonDateTime(1000) } }).ToArray()));
+            }
             var eligible = reopened ? new[] { "later", "noise" } :
                 scenario == "unchanged" ? new[] { "elapsed" } : new[] { "elapsed", "z" };
             return Task.FromResult(Cursor(eligible.Select(id => new BsonDocument
@@ -1676,7 +1708,7 @@ public class ApiLogQueriesTests
         Assert.NotEqual(first.HistoryKey, refresh.HistoryKey);
         if (resume)
         {
-            Assert.Equal(scenario is "resume" or "resume-wrong-key" or "resume-duplicate" or "resume-short" or "resume-swap" ? 1 : 0, rebuilt);
+            Assert.Equal(scenario is "resume" or "resume-long" or "resume-wrong-key" or "resume-duplicate" or "resume-short" or "resume-swap" ? 1 : 0, rebuilt);
             if (scans > 1)
                 Assert.Equal(new BsonArray { "Rebuilt" },
                     (await ApiLogQueries.MetadataAsync(logs.Object, default, filtersOnly: true))["AppName"]);

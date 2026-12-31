@@ -11,6 +11,9 @@ namespace PrdAgent.Api.Services;
 internal static partial class ApiLogQueries
 {
     private const int MaxAppend = 2048;
+    // 一次 CDS 镜像切换期间实测新增约 2,430 条。仅在恢复时允许核对更长的
+    // 尾段，仍串行且共用两秒预算。普通刷新不放宽。
+    private const int MaxResumeAppend = 8192;
     private const int MaxDeferred = 256;
     private const string RunningIndex = "idx_api_request_logs_running_deadline";
 
@@ -41,7 +44,8 @@ internal static partial class ApiLogQueries
     private sealed record Checkpoint(WriteStamp Stamp, BsonValue Anchor, BsonArray Deferred, ActiveRows? Active,
         QueryLifetime Source, bool Verified = false)
     {
-        public int? Distance(WriteStamp next) => Stamp.AppendLength(next, Active != null, Active?.Ids.Count ?? 0);
+        public int? Distance(WriteStamp next, bool restoring) =>
+            Stamp.AppendLength(next, Active != null, Active?.Ids.Count ?? 0, restoring);
     }
     private sealed record RefreshResult((Position[] Keys, long Count, long Bytes) Window, Checkpoint? Checkpoint, BsonDateTime? Oldest = null);
 
@@ -60,12 +64,12 @@ internal static partial class ApiLogQueries
         [BsonElement("InsertBytes")]
         public long? InsertBytes { get; init; }
 
-        internal int? AppendLength(WriteStamp next, bool trackedRunning = false, int active = 0)
+        internal int? AppendLength(WriteStamp next, bool trackedRunning = false, int active = 0, bool restoring = false)
         {
             if (Process != next.Process || Table != next.Table || Index != next.Index ||
                 Mutations != next.Mutations || next.Bytes < Bytes) return null;
             var n = next.Records - Records;
-            if (n < 0 || n > MaxAppend || next.Keys - Keys != n) return null;
+            if (n < 0 || n > (restoring ? MaxResumeAppend : MaxAppend) || next.Keys - Keys != n) return null;
             var replacements = next.Inserts - Inserts - n;
             if (replacements < 0 || replacements > n + active) return null;
             if (next.Writes - Writes != n + replacements)
@@ -310,16 +314,17 @@ internal static partial class ApiLogQueries
     {
         var stamp = await ReadStampAsync(logs, started, ct);
         BsonValue? anchor = null;
+        var restoring = previous?.Proof != null;
         for (var attempt = 0; stamp != null; attempt++)
         {
             var baseline = previous?.Checkpoint;
-            var delta = baseline?.Distance(stamp);
+            var delta = baseline?.Distance(stamp, restoring);
             // 写入计数和主键计数可能在同一次采样中先后更新。重取一次完整指标，仍逐项校验。
             if (attempt == 0 && baseline != null && delta == null)
             {
                 stamp = await ReadStampAsync(logs, started, ct);
                 if (stamp == null) break;
-                delta = baseline.Distance(stamp);
+                delta = baseline.Distance(stamp, restoring);
             }
             var tail = await logs.Aggregate(new AggregateOptions
                 {
@@ -399,7 +404,7 @@ internal static partial class ApiLogQueries
             // 复用同一秒预算，既不并发也不在修改、删除或不明变化后重试。
             if (attempt != 0 || after == null || after == stamp ||
                 stamp.AppendLength(after) == null ||
-                saved.Distance(after) == null)
+                saved.Distance(after, restoring) == null)
             {
                 Serilog.Log.Information("API 日志需完整统计 Probe={Probe}",
                     !matches ? "Tail" : !verified ? "Running" : "Changed");
