@@ -24,7 +24,7 @@ export function ImageQuickEditInput({
   };
 
   return (
-    <div className="pointer-events-auto w-[340px] max-w-[86vw] rounded-[var(--radius-panel)] bg-token-card"
+    <div className="pointer-events-auto w-[340px] max-w-[86vw] rounded-[var(--radius-panel)] bg-token-dialog"
       onPointerDown={e => e.stopPropagation()} onClick={e => e.stopPropagation()}>
       <AiComposer value={text} onChange={setText} label="快捷编辑描述" placeholder="描述要如何调整这张图"
         busy={running} busyLabel="正在修改" sendLabel="修改" disabled={!text.trim()} onSubmit={submit}

@@ -349,7 +349,7 @@ export function CasesTab() {
               </button>
               {historyOpen && (
                 <div
-                  className="absolute right-0 top-full mt-1 w-72 max-sm:max-w-[calc(100vw-7rem)] max-h-80 overflow-y-auto rounded-lg border border-token-subtle bg-token-card shadow-xl z-20"
+                  className="absolute right-0 top-full mt-1 w-72 max-sm:max-w-[calc(100vw-7rem)] max-h-80 overflow-y-auto rounded-lg border border-token-subtle bg-token-dialog shadow-xl z-20"
                   style={{ overscrollBehavior: 'contain' }}
                 >
                   {sessions.length === 0 ? (
@@ -715,7 +715,7 @@ function CaseEditorModal({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-2xl rounded-3xl border border-token-subtle bg-token-card flex flex-col"
+        className="w-full max-w-2xl rounded-3xl border border-token-subtle bg-token-dialog flex flex-col"
         style={{ maxHeight: '85vh' }}
       >
         <div className="shrink-0 flex items-center justify-between px-5 py-3.5">

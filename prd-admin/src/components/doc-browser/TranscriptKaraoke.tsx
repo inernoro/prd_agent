@@ -2067,11 +2067,8 @@ export function TranscriptKaraoke({
                 它自己那套 flex 布局已经把输入区压在底部，不必再叠一层。
               */}
               <div
-                className={isDesktop ? 'mt-3 pt-3' : 'sticky bottom-0 z-10 mt-3 pt-3'}
-                style={{
-                  borderTop: '1px solid var(--border-faint)',
-                  ...(isDesktop ? {} : { background: 'var(--bg-card)' }),
-                }}
+                className={isDesktop ? 'mt-3 pt-3' : 'sticky bottom-0 z-10 mt-3 pt-3 bg-token-dialog'}
+                style={{ borderTop: '1px solid var(--border-faint)' }}
               >
               <RecordingAskComposer
                 value={question}

@@ -528,7 +528,7 @@ function ConsultReportView({ report, onChanged }: { report: MarketingConsultRepo
 
   if (fullscreen) {
     return createPortal(
-      <div className="fixed inset-0 z-[10000] flex flex-col bg-token-card">
+      <div className="fixed inset-0 z-[10000] flex flex-col bg-token-dialog">
         {toolbar}{stylePickerBar}
         <div className="min-h-0 flex-1 bg-[#f3f4f6]"><iframe title={r.title} srcDoc={r.html || ''} sandbox="" style={{ width: '100%', height: '100%', border: 0, display: 'block' }} /></div>
       </div>, document.body,

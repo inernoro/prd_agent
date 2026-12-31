@@ -9,7 +9,7 @@ export function AiSidebar({ label, children, space, reserve }: {
 }) {
   const mobile = useIsMobile();
   const size = useReaderSidebar(space, reserve);
-  return <aside aria-label={label} className="flex flex-col shrink-0 min-w-0 min-h-0 bg-token-card text-token-primary"
+  return <aside aria-label={label} className="flex flex-col shrink-0 min-w-0 min-h-0 bg-token-dialog text-token-primary"
     style={mobile ? { position: 'absolute', inset: 0, zIndex: 20 } :
       { position: 'relative', width: size.width, height: '100%', maxWidth: '100%' }}>
     {!mobile && <SidebarResizeHandle {...size} className="reader-resize-handle" label={`调整${label}宽度`} />}

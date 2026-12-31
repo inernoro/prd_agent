@@ -30,6 +30,9 @@ it('does not apply incomplete email text, or accept a late done after stop', asy
   });
   try {
     act(() => root.render(<EmailAiDrawer open initialMode="polish" initialContent="草稿" onClose={vi.fn()} onApply={apply} />));
+    const drawer = document.querySelector('aside[aria-label="AI 邮件助手"]')!;
+    expect(drawer.classList.contains('bg-token-dialog')).toBe(true);
+    expect(drawer.classList.contains('bg-token-card')).toBe(false);
     const action = document.querySelector<HTMLButtonElement>('.ai-submit')!;
     const field = document.querySelector('textarea')!;
     act(() => { field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); });

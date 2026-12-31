@@ -309,7 +309,7 @@ export function AvatarEditDialog(props: {
                       />
                       <div
                         className="absolute bottom-4 left-4 flex min-h-11 items-center gap-2 rounded-full px-4 text-[13px] font-semibold"
-                        style={{ background: 'var(--bg-card)', border: '1px solid var(--border-subtle)', color: 'var(--text-primary)' }}
+                        style={{ background: 'var(--dialog-surface)', border: '1px solid var(--border-subtle)', color: 'var(--text-primary)' }}
                         role="status"
                         aria-live="polite"
                       >
@@ -328,7 +328,7 @@ export function AvatarEditDialog(props: {
                   {uploading && !generating && (
                     <div
                       className="absolute bottom-4 left-4 right-4 flex min-h-11 items-center justify-center gap-2 rounded-full px-4 text-center text-[13px] font-semibold"
-                      style={{ background: 'var(--bg-card)', border: '1px solid var(--border-subtle)', color: 'var(--text-primary)' }}
+                      style={{ background: 'var(--dialog-surface)', border: '1px solid var(--border-subtle)', color: 'var(--text-primary)' }}
                       role="status"
                       aria-live="polite"
                       data-testid="avatar-upload-status"

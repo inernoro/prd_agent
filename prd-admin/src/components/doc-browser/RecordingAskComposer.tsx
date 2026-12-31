@@ -22,8 +22,8 @@ export function RecordingAskComposer({
 }) {
   return (
     <div
-      className={pinned ? 'w-full px-4 pb-4 pt-3' : 'w-full'}
-      style={pinned ? { background: 'var(--bg-card)', borderTop: '1px solid var(--border-faint)' } : undefined}
+      className={pinned ? 'w-full px-4 pb-4 pt-3 bg-token-dialog' : 'w-full'}
+      style={pinned ? { borderTop: '1px solid var(--border-faint)' } : undefined}
     >
       <AiComposer value={value} onChange={onChange} label="问这场录音" placeholder="例如：客户怎么看报价？"
         sendLabel="发送问题" disabled={!value.trim()} onSubmit={onSend} onStop={onStop} busy={sending} />

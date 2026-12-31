@@ -277,7 +277,7 @@ export const VideoGenDirectPanel: React.FC<VideoGenDirectPanelProps> = ({ extern
           )}
 
           {/* 角标 */}
-          <div className="absolute top-3 left-3 flex items-center gap-1.5 text-[10px] font-mono px-2 py-1 rounded-md" style={{ color: 'var(--text-muted)', background: 'var(--bg-card)', backdropFilter: 'blur(8px)' }}>
+          <div className="absolute top-3 left-3 flex items-center gap-1.5 text-[10px] font-mono px-2 py-1 rounded-md bg-token-dialog text-token-secondary">
             <span className="w-1.5 h-1.5 rounded-full" style={{ background: isRecoveryBlocked ? '#f59e0b' : isActive ? '#ec4899' : (isCompleted ? '#22c55e' : '#64748b') }} />
             {isRecoveryBlocked ? '待核对' : isActive ? '生成中' : isCompleted ? '已完成' : isCancelled ? '已取消' : isFailed ? '失败' : '待机'}
           </div>

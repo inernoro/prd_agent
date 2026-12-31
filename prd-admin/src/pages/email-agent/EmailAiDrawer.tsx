@@ -172,7 +172,8 @@ export function EmailAiDrawer({ open, onClose, initialMode = 'draft', initialCon
   const drawer = (
     <div className="fixed inset-0 z-[100] flex justify-end" style={{ background: 'var(--modal-overlay)' }} onClick={onClose}>
       <aside
-        className="relative flex h-full min-w-0 max-w-full flex-col bg-token-card text-token-primary shadow-2xl"
+        aria-label="AI 邮件助手"
+        className="relative flex h-full min-w-0 max-w-full flex-col bg-token-dialog text-token-primary shadow-2xl"
         style={{ width: isMobile ? '100%' : sidebar.width, maxHeight: '100dvh' }}
         onClick={(e) => e.stopPropagation()}
       >

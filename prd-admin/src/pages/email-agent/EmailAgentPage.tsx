@@ -411,7 +411,7 @@ function EmailHelpDrawer({ open, onClose }: { open: boolean; onClose: () => void
   const drawer = (
     <div className="fixed inset-0 z-[100] flex justify-end" style={{ background: 'var(--modal-overlay)' }} onClick={onClose}>
       <aside
-        className="h-full border-l border-token-subtle bg-token-card shadow-2xl flex flex-col"
+        className="h-full border-l border-token-subtle bg-token-dialog shadow-2xl flex flex-col"
         style={{ width: 'min(92vw, 480px)', maxHeight: '100vh' }}
         onClick={(e) => e.stopPropagation()}
       >

@@ -398,7 +398,7 @@ function KnowledgeEditorModal({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-2xl rounded-3xl border border-token-subtle bg-token-card flex flex-col"
+        className="w-full max-w-2xl rounded-3xl border border-token-subtle bg-token-dialog flex flex-col"
         style={{ maxHeight: '85vh' }}
       >
         <div className="shrink-0 flex items-center justify-between px-5 py-3.5">
