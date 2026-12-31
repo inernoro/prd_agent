@@ -77,7 +77,10 @@ export function PlazaCard({
       }}
     >
       <div
-        className="relative w-full overflow-hidden rounded-xl transition-all duration-300 group-hover:scale-[1.02] group-hover:shadow-xl group-hover:shadow-black/30"
+        className={[
+          'relative w-full overflow-hidden rounded-xl transition-all duration-300 group-hover:scale-[1.02] group-hover:shadow-xl group-hover:shadow-black/30',
+          topOverlay ? 'max-md:flex max-md:min-h-min max-md:flex-col max-md:justify-between' : '',
+        ].join(' ')}
         style={{
           aspectRatio,
           background: hasCover ? '#0a0a0f' : getFallbackGradient(id),
@@ -111,16 +114,22 @@ export function PlazaCard({
           }}
         />
 
+        {/* 手机上让操作和标题参与排版，展开确认行时封面可以随内容增高。 */}
         {topOverlay && (
           <div
-            className="absolute left-2 top-2 z-20 opacity-0 max-md:opacity-100 transition-opacity duration-200 group-hover:opacity-100"
+            className="absolute left-2 top-2 z-20 opacity-0 transition-opacity duration-200 group-hover:opacity-100 max-md:static max-md:mx-2 max-md:mt-2 max-md:shrink-0 max-md:self-start max-md:opacity-100"
             onClick={(e) => e.stopPropagation()}
           >
             {topOverlay}
           </div>
         )}
 
-        <div className="absolute inset-0 z-10 flex flex-col justify-end gap-1.5 p-3.5">
+        <div
+          className={[
+            'absolute inset-0 z-10 flex flex-col justify-end gap-1.5 p-3.5',
+            topOverlay ? 'max-md:relative max-md:shrink-0' : '',
+          ].join(' ')}
+        >
           {bottomOverlay ?? (
             <>
               <h3
