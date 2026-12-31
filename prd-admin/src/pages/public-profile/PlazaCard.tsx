@@ -113,7 +113,7 @@ export function PlazaCard({
 
         {topOverlay && (
           <div
-            className="absolute left-2 top-2 z-20 opacity-0 transition-opacity duration-200 group-hover:opacity-100"
+            className="absolute left-2 top-2 z-20 opacity-0 max-md:opacity-100 transition-opacity duration-200 group-hover:opacity-100"
             onClick={(e) => e.stopPropagation()}
           >
             {topOverlay}
