@@ -31,6 +31,8 @@ import { invalidateOnboardingCache, markRequestCompleted } from '@/lib/onboardin
 import { INTENT_ACTORS, INTENT_TASKS, MIN_INTENT_LENGTH, analyzeAppCallerIntent, buildAppCallerCode } from '@/lib/appCallerIntent';
 import type { IntentFacet, IntentTask } from '@/lib/appCallerIntent';
 import { useDialogs } from '@/components/ConfirmDialog';
+import { McpWorkbenchPanel } from '@/components/a3/McpWorkbenchPanel';
+import { Seg } from '@/components/a3/kit';
 import { useAuth } from '@/lib/auth';
 import { canUseCapability } from '@/lib/access';
 import { CARD_BODY, GAP } from '@/lib/surface';
@@ -218,6 +220,11 @@ const TEST_IMAGE_BASE64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQ
 export function QuickstartPage() {
   const { tenant, user } = useAuth();
   const draftScope = quickstartDraftScope(tenant?.id, user?.username);
+  const [workMode, setWorkMode] = useState<'wizard' | 'mcp'>(() =>
+    typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('mode') === 'mcp'
+      ? 'mcp'
+      : 'wizard',
+  );
   const intentField = useRef<HTMLTextAreaElement>(null);
   const chooseIntent = (text: string) => { setIntent(text); intentField.current?.focus(); };
   const canCreateAccess = canUseCapability(tenant?.role, 'appCallerWrite') && canUseCapability(tenant?.role, 'serviceKeyWrite');
@@ -1281,6 +1288,29 @@ export function QuickstartPage() {
 
   return (
     <GatewayQuickstartStage>
+      <div className="mcp-mode-bar" data-a3="quickstart-mode-bar">
+        <Seg
+          label="工作台模式"
+          testid="quickstart-mode-seg"
+          value={workMode}
+          onChange={setWorkMode}
+          items={[
+            { key: 'wizard', label: '手动接入向导' },
+            { key: 'mcp', label: 'AI 操作台' },
+          ]}
+        />
+        <span className="a3-t3 a3-mono">
+          {workMode === 'mcp' ? 'MCP JSON-RPC /gw/mcp' : '向导与测试'}
+        </span>
+      </div>
+      {workMode === 'mcp' ? (
+        <PageShell>
+          <PageBody>
+            <McpWorkbenchPanel onSwitchToManual={() => setWorkMode('wizard')} />
+          </PageBody>
+        </PageShell>
+      ) : (
+        <>
     <PageShell className={isIntentScreen ? 'is-intent' : 'is-flow'}>
       {isIntentScreen ? <h1 className="gateway-visually-hidden">模型网关接入</h1> : <PageHeader
         key={flowStep}
@@ -1954,6 +1984,8 @@ export function QuickstartPage() {
       </PageBody>
     </PageShell>
     {isIntentScreen && <GatewayEntryCorners key={draftScope} scope={draftScope} disabled={!canCreateAccess} onChoose={chooseIntent} />}
+      </>
+      )}
     </GatewayQuickstartStage>
   );
 }
