@@ -122,6 +122,27 @@ class JournalTest(unittest.TestCase):
         self.assertEqual(43, len({e['eventId'] for e in first['events'] + second['events']}))
         self.assertIsNone(second['next'])
 
+    def test_contention_uses_a_time_budget_and_verifier_pins_its_prefix(self):
+        from unittest.mock import patch
+        create = self.ledger.primary.create
+        attempts = 0
+        def reserve(row):
+            nonlocal attempts
+            attempts += 1
+            if attempts < 11:
+                raise FileExistsError
+            create(row)
+        self.ledger.primary.create = reserve
+        with patch('map_account_ledger.time.sleep'):
+            self.assertEqual(1, self.ledger.append(fact()))
+        self.assertEqual(11, attempts)
+        head, _ = self.ledger._head()
+        self.ledger.append(fact())
+        self.assertEqual(1, len(self.ledger.verify(through=head)))
+        self.assertRaises(IntegrityError, self.ledger.verify, 3)
+        with patch('map_account_ledger.time.monotonic', side_effect=[0, 7]):
+            self.assertRaises(TimeoutError, self.ledger.append, fact())
+
     def test_confirmed_list_and_unfinished_targets_are_visible(self):
         request = dict(fact(), targetId=None, targets=None)
         scope = dict(fact('scope', request['eventId'], request['operationId']),

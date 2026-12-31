@@ -10,7 +10,10 @@ import hashlib
 import hmac
 import json
 import os
+import random
 import re
+import time
+from itertools import islice
 
 
 def encode(value):
@@ -170,11 +173,14 @@ class Journal:
     def __init__(self, primary, witness):
         self.primary, self.witness = primary, witness
 
-    def verify(self):
-        rows, copies = list(self.primary.entries()), list(self.witness.entries())
+    def verify(self, through=None):
+        # A scheduled check pins the published prefix before reading either copy.
+        # Later commits are outside this check and will be included in the next one.
+        rows = list(islice(self.primary.entries(), through))
+        copies = list(islice(self.witness.entries(), through))
         checked(rows)
         checked(copies)
-        if rows != copies:
+        if rows != copies or (through is not None and len(rows) != through):
             raise IntegrityError('checkpoint mismatch')
         return rows
 
@@ -210,7 +216,12 @@ class Journal:
         validate(event)
         # At most one successor can be reserved before the current head is published.
         # Re-read after contention or a partial delivery, without scanning history.
-        for _ in range(8):
+        deadline = time.monotonic() + 6
+        contended = False
+        while time.monotonic() < deadline:
+            if contended:
+                time.sleep(random.uniform(0.01, 0.05))
+            contended = True
             head, previous = self._head()
             pending = self.primary.get(head+1)
             if pending is not None:
@@ -242,7 +253,7 @@ class Journal:
                 continue
             self._publish(row, previous)
             return row['sequence']
-        raise IntegrityError('concurrent append limit')
+        raise TimeoutError('append deadline')
 
     def read(self, query):
         head, _ = self._head()
@@ -361,13 +372,16 @@ def lambda_handler(request, _context):
                                 os.environ[name+'_BUCKET'], os.environ[name+'_ACCOUNT'], os.environ['STREAM'])
         journal = Journal(bucket('PRIMARY'), bucket('WITNESS'))
         if scheduled:
-            rows = journal.verify()
-            if journal._head()[0] != len(rows):
+            head, _ = journal._head()
+            rows = journal.verify(through=head)
+            threshold = dt.datetime.now(dt.timezone.utc) - dt.timedelta(minutes=5)
+            pending = journal.primary.get(head+1)
+            if (pending and dt.datetime.fromisoformat(pending['receivedAt']) < threshold
+                    and journal._head()[0] == head):
                 raise IntegrityError('unpublished tail')
             if os.environ['CHECKPOINT_ACCOUNT'] in (os.environ['PRIMARY_ACCOUNT'], os.environ['WITNESS_ACCOUNT']):
                 raise IntegrityError('checkpoint must have a separate owner')
             verify_checkpoint(rows, bucket('CHECKPOINT'))
-            threshold = dt.datetime.now(dt.timezone.utc) - dt.timedelta(minutes=5)
             old = {r['event']['operationId'] for r in rows if dt.datetime.fromisoformat(r['receivedAt']) < threshold}
             if gaps([r['event'] for r in rows], old):
                 raise IntegrityError('missing outcome')

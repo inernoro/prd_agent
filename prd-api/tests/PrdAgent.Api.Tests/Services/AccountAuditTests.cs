@@ -216,9 +216,11 @@ public sealed class AccountRouteTests
     {
         public readonly List<AccountAuditEvent> Events = new();
         public string? OfflineAt { get; set; }
+        public Action<AccountAuditEvent>? BeforeAppend { get; set; }
 
         public Task AppendAsync(AccountAuditEvent entry, CancellationToken ct)
         {
+            BeforeAppend?.Invoke(entry);
             if (OfflineAt == entry.Stage) throw new LedgerUnavailableException();
             Events.Add(entry);
             return Task.CompletedTask;
@@ -380,7 +382,17 @@ public sealed class AccountRouteTests
         var grant = Assert.Single(values.Values.OfType<ViewGrant>());
         Assert.Equal(grant.EventId, denied.Identity.GrantId);
         Assert.Contains(receipts.Events, e => e.Action == "view.Authz.Me" && e.Result == "accepted");
+        var revokedBeforeAudit = false;
+        receipts.BeforeAppend = e =>
+        {
+            if (e is { Action: "account.exit", Stage: "request" })
+                revokedBeforeAudit = !values.Values.OfType<ViewGrant>().Any();
+        };
+        receipts.OfflineAt = "request";
         Assert.Equal(HttpStatusCode.OK, (await client.PostAsync("/api/v1/auth/end-view", null)).StatusCode);
+        Assert.True(revokedBeforeAudit);
+        receipts.BeforeAppend = null;
+        receipts.OfflineAt = null;
         Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync("/api/authz/me")).StatusCode);
         SignIn(renewed.AccessToken);
         var another = await Read<ReviewPlan>(await Prepare(AccountChanges.Switch));
@@ -394,7 +406,15 @@ public sealed class AccountRouteTests
         values[active.Key] = active.Value;
         Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/api/authz/me")).StatusCode);
         SignIn(renewed.AccessToken);
+        revokedBeforeAudit = false;
+        receipts.BeforeAppend = e =>
+        {
+            if (e is { Action: "account.logout", Stage: "request" })
+                revokedBeforeAudit = !values.ContainsKey(CacheKeys.ForAuthRefresh(actor.UserId, "admin", session));
+        };
         Assert.Equal(HttpStatusCode.OK, (await client.PostAsync("/api/v1/auth/end-session", null)).StatusCode);
+        Assert.True(revokedBeforeAudit);
+        receipts.BeforeAppend = null;
         SignIn(temporary.AccessToken);
         Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync("/api/authz/me")).StatusCode);
 

@@ -85,21 +85,19 @@ public sealed class AccountAuditMiddleware(RequestDelegate next, ILogger<Account
         http.Response.Headers["X-Account-Operation"] = request.OperationId;
         http.Response.Headers.CacheControl = "no-store";
 
-        try
+        // Revoking one's own session must not wait for a remote service or the
+        // browser's deadline. These two endpoints only remove the verified grant.
+        if (!exit)
         {
-            await ledger.AppendAsync(request, http.RequestAborted);
-        }
-        catch (LedgerUnavailableException)
-        {
-            // Losing the audit service must never stop a user from revoking a grant.
-            if (exit)
+            try
             {
-                log.LogCritical("Logout audit unavailable {OperationId}", request.OperationId);
-                await next(http);
+                await ledger.AppendAsync(request, http.RequestAborted);
+            }
+            catch (LedgerUnavailableException)
+            {
+                await Reject(http, 503, "审计暂不可用，操作未执行。请稍后再试。");
                 return;
             }
-            await Reject(http, 503, "审计暂不可用，操作未执行。请稍后再试。");
-            return;
         }
 
         var outcome = "exception";
@@ -138,6 +136,7 @@ public sealed class AccountAuditMiddleware(RequestDelegate next, ILogger<Account
                 log.LogWarning("Account operation {Action} {Result} {OperationId}", action, outcome, request.OperationId);
             try
             {
+                if (exit) await ledger.AppendAsync(request, CancellationToken.None);
                 var after = before == null ? null : await StateAsync(db, id!);
                 await ledger.AppendAsync(request.Child("response", outcome, id, before, after), CancellationToken.None);
             }
