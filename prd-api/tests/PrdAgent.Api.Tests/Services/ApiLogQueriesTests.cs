@@ -1187,6 +1187,35 @@ public class ApiLogQueriesTests
     }
 
     [Fact]
+    public void ResumeCookiePreservesRunningCompletionAndExtraWriteEvidence()
+    {
+        var provider = new EphemeralDataProtectionProvider();
+        var context = new DefaultHttpContext();
+        var stamp = ApiLogQueries.ParseStamp(StoreStats(0, 11), ObjectId.GenerateNewId())! with
+        {
+            Running = new("running-index", 10, 9), InsertBytes = 800
+        };
+        new ApiLogQueries.ResumeCache(provider, context).Write(
+            new BsonDocument("stamp", stamp.ToBsonDocument()), DateTimeOffset.UtcNow.AddMinutes(1));
+        var next = new DefaultHttpContext();
+        next.Request.Headers.Cookie = Assert.Single(context.Response.Headers.SetCookie)!.Split(';')[0];
+        var doc = new ApiLogQueries.ResumeCache(provider, next).Read()!;
+        var restored = BsonSerializer.Deserialize<ApiLogQueries.WriteStamp>(doc["stamp"].AsBsonDocument);
+        Assert.Equal(stamp.Running, restored.Running);
+        Assert.Equal(stamp.InsertBytes, restored.InsertBytes);
+        Assert.Equal(stamp, restored);
+        // 原进行中记录完成，另有一次零命中写入，无新记录。两项证据缺一不可。
+        var after = stamp with
+        {
+            Writes = 13, Inserts = stamp.Inserts + 1, Bytes = stamp.Bytes + 70, InsertBytes = 1200,
+            Running = new("running-index", 10, 10)
+        };
+        Assert.Equal(0, restored.AppendLength(after, trackedRunning: true, active: 1));
+        Assert.Null(restored.AppendLength(after with { InsertBytes = 870 }, trackedRunning: true, active: 1));
+        Assert.Null(restored.AppendLength(after with { Running = stamp.Running }, trackedRunning: true, active: 1));
+    }
+
+    [Fact]
     public void SlowRequestAlreadyRunningAtTheStartMustBeAccountedForSeparatelyFromTheTail()
     {
         var before = ApiLogQueries.ParseStamp(StoreStats(0, 11), ObjectId.GenerateNewId())! with

@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using MongoDB.Bson;
+using MongoDB.Bson.Serialization.Attributes;
 using MongoDB.Driver;
 using MongoDB.Driver.Core.Clusters;
 using PrdAgent.Core.Diagnostics;
@@ -53,8 +54,11 @@ internal static partial class ApiLogQueries
     internal sealed record WriteStamp(ObjectId Process, string Table, string Index, long Records, long Bytes,
         long Writes, long Inserts, long Keys, long Mutations)
     {
-        internal RunningStamp? Running { get; init; }
-        internal long? InsertBytes { get; init; }
+        // 这两项也必须随核对凭据往返。否则换进程后无法证明合法替换及零命中写入。
+        [BsonElement("Running")]
+        public RunningStamp? Running { get; init; }
+        [BsonElement("InsertBytes")]
+        public long? InsertBytes { get; init; }
 
         internal int? AppendLength(WriteStamp next, bool trackedRunning = false, int active = 0)
         {
