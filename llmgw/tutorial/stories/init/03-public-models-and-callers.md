@@ -39,7 +39,7 @@
 
 ![图 038 线路列表逐项展示健康、优先级、协议、能力和价格币种](https://cds.miduo.org/api/reports/assets/2016514decea89d72156a671c2e6eb283c4e1863ee99cbea009d6d400fa9017a.png)
 
-5. **到「调用方」（`/app-callers`）建立业务身份并设默认模型**：创建或核对 `tutorial.gateway-book::chat`（客服对话）与 `tutorial.gateway-book::vision`（内容识图）。提示：在 OpenRouter 侧看到的 App 展示名会自动加上 `G-` 前缀（如 `G-tutorial.gateway-book::chat`），`appCallerCode` 本身不要写 `G-`。
+5. **到「调用方」（`/app-callers`）核对已有业务身份（空租户先去签发入口创建）**：注意 `/app-callers` 页面只负责查询、绑定默认模型与治理**已存在**的调用方，**不提供直接新建按钮**。空租户请先去下一篇 [[4. 一键生成第一把 Key、配 Bark 提醒并看到首条调用]] 的「对话」（`/quickstart`）或「接入密钥」（`/service-keys`）签发并生成 `tutorial.gateway-book::chat`（以及按需生成 `tutorial.gateway-book::vision`），再回到这里做绑定与治理。提示：在 OpenRouter 侧看到的 App 展示名会自动加上 `G-` 前缀（如 `G-tutorial.gateway-book::chat`），`appCallerCode` 本身不要写 `G-`。
 
 **图 043 appCallerCode 是业务用途身份，OpenRouter App 显示为 G-加 appCallerCode**
 
@@ -61,7 +61,7 @@
 
 - 「公开模型」列表中对话与视觉默认模型均显示 `默认` 标记，且各自绑定了对应启用上游线路，没有误把对话模型绑进视觉模型。
 - 你能分清什么时候用 `builtin_service`（稳定业务入口，方便将来一键换代），什么时候用 `pinned_model`（精确型号契约）。
-- 「调用方」行内下拉显示已绑定的默认公开模型，刷新页面后状态一致；展开调用方就地预览能直接看到路由落点。
+- 若租户已有调用方，或已在下一篇「对话」（`/quickstart`）/「接入密钥」（`/service-keys`）完成创建，「调用方」行内下拉显示已绑定的默认公开模型，刷新页面后状态一致；展开就地预览能直接看到路由落点。
 
 ## 翻车了怎么补救
 
