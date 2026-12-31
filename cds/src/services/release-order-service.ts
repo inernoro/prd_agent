@@ -312,6 +312,11 @@ export class ReleaseOrderService {
       const current = order.waves[index];
       if (!current.items.every(isReleaseOrderItemSettled)) return;
       if (current.items.some(item => item.state === 'failed')) { this.halt(id, index, '有环境失败，后面的波次已停下'); return; }
+      // 单次执行被取消或被停机打断，不能当成前一波验证通过。整单取消已有自己的收尾。
+      if (!order.cancelledAt && current.items.some(item => item.state === 'cancelled')) {
+        this.halt(id, index, '有环境在发布完成前中断，后面的波次已停下');
+        return;
+      }
       const last = index === order.waves.length - 1;
       if (last || order.cancelledAt || !current.items.some(item => item.state === 'success') || !current.observeMin) continue;
       if (!current.observeUntil) {

@@ -100,6 +100,43 @@ describe('发布单', () => {
     expect(releases.startRelease).toHaveBeenCalledTimes(2);
   });
 
+  it('仅取消一条执行时，同波其他执行收尾后暂停后续波次，重启也不跳波', async () => {
+    const order = await create({ waves: [['dev', 'prod'], ['cust']], observeMin: 0 });
+    await settle(order);
+    releases.cancelRelease(state.getReleaseRuns({ targetId: 'dev' })[0].releaseId);
+    await orders.advance(order.id);
+    expect(states(order)).toEqual(['cancelled', 'running', 'queued']);
+    finish('prod');
+    await orders.advance(order.id);
+    await orders.stop();
+    orders = build(); await orders.advance(order.id);
+    expect(states(order)).toEqual(['cancelled', 'success', 'paused']);
+    expect(orders.get(order.id).haltedReason).toContain('停下');
+    expect(state.getReleaseRuns({ targetId: 'cust' })).toHaveLength(0);
+  });
+
+  it('停机打断已登记的首波时，重启不得跳过首波直接发布第二波', async () => {
+    let resume = () => {};
+    const saved = new Promise<void>(resolve => { resume = resolve; });
+    const start = releases.startRelease.getMockImplementation()!;
+    releases.startRelease.mockImplementationOnce(async input => {
+      const linked = await start(input);
+      await saved;
+      try { input.assertDispatchAllowed?.(); }
+      catch (error) { releases.cancelRelease(linked.releaseId); throw error; }
+      return linked;
+    });
+    const order = await create({ waves: [['dev'], ['prod']], observeMin: 0 });
+    await vi.waitFor(() => expect(releaseOrderItems(orders.get(order.id))[0].runId).toBeTruthy());
+    const stopping = orders.stop();
+    resume();
+    await stopping;
+    orders = build(); await orders.advance(order.id);
+    expect(states(order)).toEqual(['cancelled', 'paused']);
+    expect(orders.get(order.id).haltedReason).toContain('停下');
+    expect(state.getReleaseRuns({ targetId: 'prod' })).toHaveLength(0);
+  });
+
   it('观察期里健康检查不通过，后面的波次停下', async () => {
     const order = await create(); await settle(order); finish('dev'); await orders.advance(order.id);
     setReleaseHealthSource(() => ({ status: 'down', probeUrl: 'https://dev.example.test/healthz', lastSample: { t: now + 1000, up: false, ms: 5 } }) as never);
