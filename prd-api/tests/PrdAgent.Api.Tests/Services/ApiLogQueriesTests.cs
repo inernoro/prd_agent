@@ -1410,6 +1410,8 @@ public class ApiLogQueriesTests
     [InlineData("second-stamp", 2, 1_103_699)]
     [InlineData("no-stats", 2, 1_103_699)]
     [InlineData("combined-no-stats", 2, 1_103_699)]
+    [InlineData("combined-recover", 2, 1_103_702)]
+    [InlineData("combined-no-proof", 3, 1_103_699)]
     public async Task StandaloneRechecksActualKeysAndRejectsAmbiguousChanges(string scenario, int scans, long total)
     {
         var logs = new Mock<IMongoCollection<ApiRequestLog>>(MockBehavior.Strict);
@@ -1429,6 +1431,8 @@ public class ApiLogQueriesTests
         logs.SetupGet(l => l.DocumentSerializer).Returns(serializer);
         var renderer = new RenderArgs<ApiRequestLog>(serializer, BsonSerializer.SerializerRegistry);
         var resume = scenario.StartsWith("resume", StringComparison.Ordinal);
+        var recovering = scenario is "combined-recover" or "combined-no-proof";
+        var withOptions = scenario is "combined" or "combined-no-stats" || recovering;
         var server = scenario.StartsWith("resume-server", StringComparison.Ordinal);
         var browser = resume && scenario != "resume-server-disabled";
         var shared = scenario.StartsWith("resume-redis", StringComparison.Ordinal);
@@ -1453,7 +1457,7 @@ public class ApiLogQueriesTests
         var viewer = "viewer";
         var rebuilt = 0;
         var positions = new BsonArray(Enumerable.Range(1, 30001).Reverse()
-            .Select(i => new BsonArray { new BsonDateTime(1000), i.ToString(resume ? "D32" : "D5") }));
+            .Select(i => new BsonArray { new BsonDateTime(1000), i.ToString(resume || scenario == "combined-recover" ? "D32" : "D5") }));
         int reads = 0, stats = 0, changes = 0, limited = 0;
         var clock = new HistorySource(0) { Now = DateTimeOffset.UnixEpoch.AddHours(2) };
         logs.Setup(l => l.AggregateAsync(It.IsAny<PipelineDefinition<ApiRequestLog, BsonDocument>>(),
@@ -1465,7 +1469,7 @@ public class ApiLogQueriesTests
             if (stages[0].Contains("$collStats"))
             {
                 stats++;
-                if (scenario is "no-stats" or "combined-no-stats") return Result(new BsonDocument());
+                if (scenario is "no-stats" or "combined-no-stats" || recovering && stats == 2) return Result(new BsonDocument());
                 var n = stats == 1 || scenario == "unchanged" ? 0 : 2;
                 if (scenario == "resume-long" && stats > 1) n = 2432;
                 if (scenario == "reopen" && stats >= 4) n = 3;
@@ -1580,14 +1584,14 @@ public class ApiLogQueriesTests
                     new BsonDocument { { "_id", false }, { "total", 1 },
                         { "ids", new BsonArray { new BsonArray { new BsonDateTime(2000), "elapsed" } } } });
             }
-            if (scenario is "combined" or "combined-no-stats" || resume)
+            if (withOptions || resume)
             {
-                if (reads > 0 && (resume || scenario == "combined-no-stats"))
+                if (reads > 0 && (resume || scenario == "combined-no-stats" || recovering))
                 {
                     reads++;
                     Assert.Equal(6, stages.Count);
                     return Result(new BsonDocument { { "_id", true }, { "total", 1103699 }, { "ids", positions } },
-                        new BsonDocument("AppName", "Rebuilt"));
+                        new BsonDocument("AppName", reads == 3 ? "Confirmed" : "Rebuilt"));
                 }
                 // 不能先 $match，排除的记录和晚到记录也可能包含唯一的应用和客户端。
                 Assert.Equal(6, stages.Count);
@@ -1705,7 +1709,7 @@ public class ApiLogQueriesTests
                 Task.FromResult(Cursor(f.Render(renderer)["_id"]["$in"].AsBsonArray.Select(id => new ApiRequestLog
                     { Id = id.AsString, StartedAt = DateTime.UnixEpoch.AddSeconds(1) }).ToArray())));
         var criteria = Builders<ApiRequestLog>.Filter.Ne(l => l.Status, "running");
-        if (scenario is "combined" or "combined-no-stats" or "memory-limit" || resume)
+        if (withOptions || scenario == "memory-limit" || resume)
             criteria &= Builders<ApiRequestLog>.Filter.Nin(l => l.Path, new[] { "/auth", "/logs" });
         ApiLogQueries.ResumeCache? Cache() => browser
             ? new ApiLogQueries.ResumeCache(protection, http, clock, shared ? redis.Object : null, project) : null;
@@ -1719,7 +1723,7 @@ public class ApiLogQueriesTests
         var before = (long)ApiLogQueries.RefreshHealth(DateTime.UtcNow)["observedValue"];
         var first = await Open();
         Assert.Equal(1103700, first.Total);
-        if (scenario is "combined" or "combined-no-stats")
+        if (withOptions)
         {
             var fields = await ApiLogQueries.MetadataAsync(logs.Object, default, filtersOnly: true);
             Assert.Equal(new[] { "Excluded", "Later", "Main" }, fields["AppName"].AsBsonArray.Select(x => x.AsString).Order());
@@ -1777,11 +1781,19 @@ public class ApiLogQueriesTests
             if (scenario == "resume-filter") criteria = Builders<ApiRequestLog>.Filter.Ne(l => l.Status, "running") &
                 Builders<ApiRequestLog>.Filter.Nin(l => l.Path, new[] { "/auth", "/other" });
         }
+        if (recovering)
+        {
+            // 中间一次缺指标，必须立即看到本次扫描的选项。下次核对只能用原先有依据的选项。
+            clock.Now = clock.Now.AddMinutes(1);
+            Assert.Equal(1103699, (await Open()).Total);
+            Assert.Equal(new BsonArray { "Rebuilt" },
+                (await ApiLogQueries.MetadataAsync(logs.Object, default, filtersOnly: true))["AppName"]);
+        }
         clock.Now = clock.Now.AddMinutes(3);
         var refresh = await Open();
         Assert.Equal(total, refresh.Total);
         Assert.Equal(scans, reads);
-        Assert.Equal(scans == 1, refresh.ReplacePage);
+        Assert.Equal(scans == 1 || scenario == "combined-recover", refresh.ReplacePage);
         Assert.NotEqual(first.HistoryKey, refresh.HistoryKey);
         if (scenario == "combined-no-stats")
         {
@@ -1800,9 +1812,13 @@ public class ApiLogQueriesTests
                 Assert.Equal(new BsonArray { "Rebuilt" },
                     (await ApiLogQueries.MetadataAsync(logs.Object, default, filtersOnly: true))["AppName"]);
         }
-        if (scenario is "combined" or "resume" or "resume-redis" || server && scans == 1)
+        if (scenario == "combined-no-proof")
+            Assert.Equal(new BsonArray { "Confirmed" },
+                (await ApiLogQueries.MetadataAsync(logs.Object, default, filtersOnly: true))["AppName"]);
+        if (scenario is "combined" or "combined-recover" or "resume" or "resume-redis" || server && scans == 1)
         {
             var updated = await ApiLogQueries.MetadataAsync(logs.Object, default, filtersOnly: true);
+            Assert.DoesNotContain("Rebuilt", updated["AppName"].AsBsonArray);
             Assert.Contains("new", updated["AppName"].AsBsonArray);
             Assert.Contains("Excluded", updated["AppName"].AsBsonArray);
             Assert.Contains("filtered", updated["ClientType"].AsBsonArray);
@@ -1828,7 +1844,8 @@ public class ApiLogQueriesTests
         Assert.Equal(scenario switch
         {
             "stats-timeout" or "index-timeout" or "no-stats" or "combined-no-stats" => 2L,
-            "second-stamp" or "memory-limit" or "resume-redis-corrupt" or "resume-redis-down" => 1L,
+            "second-stamp" or "memory-limit" or "resume-redis-corrupt" or "resume-redis-down" or
+                "combined-recover" or "combined-no-proof" => 1L,
             _ => 0L
         }, failures);
         if (failures > 0)

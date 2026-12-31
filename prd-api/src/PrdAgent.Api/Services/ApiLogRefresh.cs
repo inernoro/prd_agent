@@ -351,6 +351,22 @@ internal static partial class ApiLogQueries
                 Serilog.Log.Information("API 日志需完整统计 Probe=Stamp");
                 break;
             }
+            var meta = Metadata.GetValue(logs.Database, _ => new());
+            var options = previous.Proof?.Options;
+            // 无指标的扫描可以更新展示值，但不能作为增量依据。仅从同库默认摘要恢复
+            // 原边界的全局选项，不借用它的排序键、分页标识或到期时间。
+            if (options == null && meta.At(saved.Stamp) == null && DefaultScope(filter, cutoff, size: 30) is { } scope)
+            {
+                if (History.TryGetValue(logs.Database, out var history) &&
+                    Restore(history, scope, logs, previous.Address.Scope, previous.Lifetime.Clock, null) is { } local &&
+                    local.Checkpoint?.Stamp == saved.Stamp)
+                    options = local.Proof?.Options;
+                if (options == null)
+                {
+                    Serilog.Log.Information("API 日志需完整统计 Probe=FilterOptions");
+                    break;
+                }
+            }
             WriteStamp? after;
             var replacements = stamp.Inserts - saved.Stamp.Inserts - n;
             var members = stamp.Running == saved.Stamp.Running ? saved.Active : null;
@@ -394,8 +410,7 @@ internal static partial class ApiLogQueries
                         previous.Proof != null, previous.Proof?.Server == true, shared);
                     var next = updated.Value.Deferred is { } pending && anchor != null
                         ? new Checkpoint(stamp, anchor, pending, members, saved.Source, Verified: true) : null;
-                    Metadata.GetValue(logs.Database, _ => new()).Advance(saved.Stamp, stamp,
-                        tail.Take(n).Concat(rechecked), replacements > 0, previous.Proof?.Options);
+                    meta.Advance(saved.Stamp, stamp, tail.Take(n).Concat(rechecked), replacements > 0, options);
                     return (null, null, null, new RefreshResult(updated.Value.Window, next));
                 }
             }
