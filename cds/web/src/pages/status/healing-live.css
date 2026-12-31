@@ -244,11 +244,11 @@
   color: hsl(var(--foreground));
 }
 .pulse-list-tools input:focus-visible { outline: none; }
-.pulse-chips { gap: .22rem; overflow-x: auto; scrollbar-width: thin; }
+.pulse-chips { gap: .22rem; overflow-x: auto; scrollbar-width: none; }
 .pulse-chips button { padding: 0 .55rem; background: var(--pulse-inset); font-size: .79rem; }
 .pulse-chips b { font-weight: 500; padding: .1rem .28rem; border-radius: .3rem; background: var(--pulse-inset); }
 .pulse-chips button[aria-pressed=true] { color: hsl(var(--group-blue)); background: hsl(var(--group-blue) / .12); }
-.pulse-table { min-height: 0; overflow-y: auto; scrollbar-width: thin; overscroll-behavior: contain; }
+.pulse-table { min-height: 0; overflow-y: auto; scrollbar-width: none; overscroll-behavior: contain; }
 .pulse-record {
   width: 100%;
   padding: .54rem .9rem;
@@ -309,7 +309,7 @@
 .pulse-lane[data-lane=running] h2 svg:first-child { color: hsl(var(--warn)); }
 .pulse-lane[data-lane=done] h2 svg:first-child { color: var(--pulse-ink); }
 .pulse-agent { margin-left: auto; color: var(--pulse-muted); }
-.pulse-cards { flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: thin; overscroll-behavior: contain; padding: .125rem .5rem .5rem; }
+.pulse-cards { flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: none; overscroll-behavior: contain; padding: .125rem .5rem .5rem; }
 .pulse-slot { margin-bottom: .5rem; }
 .pulse-ticket {
   width: 100%;

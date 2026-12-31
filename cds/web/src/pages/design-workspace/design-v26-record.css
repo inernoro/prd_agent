@@ -138,7 +138,7 @@
 /* ---------- 第二轮：一次看一个版本 + 右栏「最新」 ---------- */
 .dr { grid-template-rows: auto auto minmax(0, 1fr); }
 .dr-vbar { display: flex; align-items: center; gap: 6px; min-width: 0; }
-.dr-vbar ol { list-style: none; margin: 0; padding: 2px; display: flex; gap: 4px; overflow-x: auto; min-width: 0; flex: 1 1 auto; scrollbar-width: thin; }
+.dr-vbar ol { list-style: none; margin: 0; padding: 2px; display: flex; gap: 4px; overflow-x: auto; min-width: 0; flex: 1 1 auto; scrollbar-width: none; }
 .dr-vstep { flex: none; display: grid; place-items: center; width: 30px; height: 30px; border: 0; border-radius: 8px; background: hsl(var(--surface-raised)); color: hsl(var(--foreground));
   box-shadow: 0 0 0 1px hsl(var(--hairline)); cursor: pointer; }
 .dr-vstep:disabled { opacity: .35; cursor: default; }

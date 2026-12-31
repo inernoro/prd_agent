@@ -3378,6 +3378,8 @@ it('多人追加画框后演示仍能直达最后一帧，切换和变宽变窄�
       await page.setViewportSize({ width, height: 812 });
       await check('E40');
     }
+    // 320px 移动端缩放切换已收拢到贴底 Sheet，避免挤占单行顶栏
+    await page.getByTestId('present-sheet-switcher').click();
     await page.getByTestId('present-fit-toggle-btn').click();
     await expect.poll(() => page.locator('.db-present-stage-box').evaluate(box =>
       box.getBoundingClientRect().left >= 0 && box.getBoundingClientRect().height === 812)).toBe(true);

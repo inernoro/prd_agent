@@ -1,0 +1,129 @@
+/**
+ * 全站零滚动条 + 动态末尾隐没阴影 + 演示底栏丝滑缓动引擎回归守卫。
+ */
+import { readdirSync, readFileSync, statSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { describe, expect, it } from 'vitest';
+import {
+  computeFadeXState,
+  computeFadeYState,
+} from '../../web/src/lib/scrollEdgeFade';
+import {
+  clampScrollLeft,
+  computeCenteredReelScrollLeft,
+  computeReelGlideDuration,
+  easeOutQuart,
+} from '../../web/src/pages/design-workspace/filmstripSmoothScroll';
+
+const WEB_SRC = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../web/src');
+const read = (rel: string): string => readFileSync(path.join(WEB_SRC, rel), 'utf8');
+
+function walkFiles(dir: string, exts: string[]): string[] {
+  const out: string[] = [];
+  for (const entry of readdirSync(dir)) {
+    const full = path.join(dir, entry);
+    const st = statSync(full);
+    if (st.isDirectory()) {
+      out.push(...walkFiles(full, exts));
+    } else if (exts.some(ext => entry.endsWith(ext))) {
+      out.push(full);
+    }
+  }
+  return out;
+}
+
+describe('全站动态滚动边缘隐没状态计算', () => {
+  it('横向溢出按位置准确输出 null / right / both / left', () => {
+    expect(computeFadeXState(0, 600, 600)).toBeNull();
+    expect(computeFadeXState(0, 600, 602)).toBeNull();
+    expect(computeFadeXState(0, 600, 900)).toBe('right');
+    expect(computeFadeXState(120, 600, 900)).toBe('both');
+    expect(computeFadeXState(300, 600, 900)).toBe('left');
+  });
+
+  it('纵向溢出支持 bottomOnly 模式，防止吸顶工具栏被顶部淡化', () => {
+    expect(computeFadeYState(0, 500, 500, false)).toBeNull();
+    expect(computeFadeYState(0, 500, 1200, false)).toBe('bottom');
+    expect(computeFadeYState(150, 500, 1200, false)).toBe('both');
+    expect(computeFadeYState(700, 500, 1200, false)).toBe('top');
+    // 带 sticky 顶栏的容器（如 .cds-main）滚下后只淡化底部，绝不淡化顶部
+    expect(computeFadeYState(150, 500, 1200, true)).toBe('bottom');
+    expect(computeFadeYState(700, 500, 1200, true)).toBeNull();
+  });
+});
+
+describe('演示底栏丝滑缓动数学函数', () => {
+  it('四次方缓出曲线严格单调递增且起止对齐 0 -> 1', () => {
+    expect(easeOutQuart(0)).toBe(0);
+    expect(easeOutQuart(1)).toBe(1);
+    const mid = easeOutQuart(0.5);
+    expect(mid).toBeGreaterThan(0.85);
+    expect(mid).toBeLessThan(1);
+    expect(easeOutQuart(0.25)).toBeLessThan(mid);
+  });
+
+  it('目标居中滚位准确夹逼在 [0, maxScroll]', () => {
+    expect(clampScrollLeft(-40, 500)).toBe(0);
+    expect(clampScrollLeft(900, 500)).toBe(500);
+    expect(
+      computeCenteredReelScrollLeft({
+        cardLeft: 900,
+        cardWidth: 160,
+        trackLeft: 0,
+        trackWidth: 800,
+        currentScrollLeft: 200,
+        scrollWidth: 2400,
+      }),
+    ).toBe(780);
+  });
+
+  it('滑动时长在 240ms - 420ms 之间自适应距离', () => {
+    expect(computeReelGlideDuration(20)).toBe(240);
+    expect(computeReelGlideDuration(600)).toBeGreaterThan(280);
+    expect(computeReelGlideDuration(5000)).toBe(420);
+  });
+});
+
+describe('全站零滚动条 + 末尾隐没阴影 + 演示底栏契约', () => {
+  it('index.css 全局隐藏原生滚动条且全站源码不残留 scrollbar-width: thin 覆写', () => {
+    const indexCss = read('index.css');
+    expect(indexCss).toContain('scrollbar-width: none;');
+    expect(indexCss).toContain('*::-webkit-scrollbar');
+
+    const offenders: string[] = [];
+    for (const file of walkFiles(WEB_SRC, ['.css', '.tsx', '.ts'])) {
+      const content = readFileSync(file, 'utf8');
+      if (/scrollbar-width\s*:\s*thin|\[scrollbar-width:thin\]/.test(content)) {
+        offenders.push(path.relative(WEB_SRC, file));
+      }
+    }
+    expect(offenders).toEqual([]);
+  });
+
+  it('main.tsx 启动时自动挂载全站动态隐没阴影，样式提供四向 mask-image 规则', () => {
+    const mainTsx = read('main.tsx');
+    expect(mainTsx).toContain('installScrollEdgeFades');
+
+    const surfaceCss = read('styles/cds-borderless-surface.css');
+    expect(surfaceCss).toContain("[data-cds-fade-x='right']");
+    expect(surfaceCss).toContain("[data-cds-fade-x='left']");
+    expect(surfaceCss).toContain("[data-cds-fade-x='both']");
+    expect(surfaceCss).toContain("[data-cds-fade-y='bottom']");
+    expect(surfaceCss).toContain('[data-cds-fade-x][data-cds-fade-y]');
+  });
+
+  it('演示顶栏改用自然措辞「全部 / 当前」，修复未定义 --db-inset 与分隔标签省略号', () => {
+    const canvasTsx = read('pages/design-workspace/DesignBoardCanvas.tsx');
+    expect(canvasTsx).not.toContain('>本纸<');
+    expect(canvasTsx).not.toContain('仅看本纸');
+    expect(canvasTsx).toContain('createReelMotionController');
+    expect(canvasTsx).toContain('db-present-reel-sheet-sep-label');
+    expect(canvasTsx).toContain("'放映中'");
+
+    const boardCss = read('pages/design-workspace/design-board.css');
+    expect(boardCss).toMatch(/--db-inset:\s*#[0-9a-fA-F]{6}/);
+    expect(boardCss).toContain('.db-present-reel-dock[data-fade-right=\'true\']::after');
+    expect(boardCss).toContain('.db-present-theater .db-present-reel-sheet-sep-label');
+  });
+});

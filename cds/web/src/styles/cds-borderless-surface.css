@@ -274,4 +274,155 @@ html[data-ui-scale='100'] {
 
 .cds-hscroll-clean::-webkit-scrollbar {
   display: none;
+  width: 0;
+  height: 0;
+}
+
+/*
+ * 全站动态滚动边缘隐没阴影（由 lib/scrollEdgeFade.ts 实时驱动）。
+ * 仅在对应方向确实仍有未展示内容时显示 3 段柔和隐没（mask-image，自适应任意浅/深色/毛玻璃表面），
+ * 滚到尽头或无溢出时完全不遮挡内容。
+ */
+[data-cds-fade-x='right']:not([data-cds-fade-y]) {
+  -webkit-mask-image: linear-gradient(
+    to right,
+    #000 0,
+    #000 calc(100% - var(--cds-fade-x-size, 2.5rem)),
+    rgb(0 0 0 / 0.52) calc(100% - calc(var(--cds-fade-x-size, 2.5rem) * 0.36)),
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to right,
+    #000 0,
+    #000 calc(100% - var(--cds-fade-x-size, 2.5rem)),
+    rgb(0 0 0 / 0.52) calc(100% - calc(var(--cds-fade-x-size, 2.5rem) * 0.36)),
+    transparent 100%
+  );
+}
+
+[data-cds-fade-x='left']:not([data-cds-fade-y]) {
+  -webkit-mask-image: linear-gradient(
+    to right,
+    transparent 0,
+    rgb(0 0 0 / 0.52) calc(var(--cds-fade-x-size, 2.5rem) * 0.36),
+    #000 var(--cds-fade-x-size, 2.5rem),
+    #000 100%
+  );
+  mask-image: linear-gradient(
+    to right,
+    transparent 0,
+    rgb(0 0 0 / 0.52) calc(var(--cds-fade-x-size, 2.5rem) * 0.36),
+    #000 var(--cds-fade-x-size, 2.5rem),
+    #000 100%
+  );
+}
+
+[data-cds-fade-x='both']:not([data-cds-fade-y]) {
+  -webkit-mask-image: linear-gradient(
+    to right,
+    transparent 0,
+    rgb(0 0 0 / 0.52) calc(var(--cds-fade-x-size, 2.5rem) * 0.36),
+    #000 var(--cds-fade-x-size, 2.5rem),
+    #000 calc(100% - var(--cds-fade-x-size, 2.5rem)),
+    rgb(0 0 0 / 0.52) calc(100% - calc(var(--cds-fade-x-size, 2.5rem) * 0.36)),
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to right,
+    transparent 0,
+    rgb(0 0 0 / 0.52) calc(var(--cds-fade-x-size, 2.5rem) * 0.36),
+    #000 var(--cds-fade-x-size, 2.5rem),
+    #000 calc(100% - var(--cds-fade-x-size, 2.5rem)),
+    rgb(0 0 0 / 0.52) calc(100% - calc(var(--cds-fade-x-size, 2.5rem) * 0.36)),
+    transparent 100%
+  );
+}
+
+[data-cds-fade-y='bottom']:not([data-cds-fade-x]) {
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    #000 0,
+    #000 calc(100% - var(--cds-fade-y-size, 1.875rem)),
+    rgb(0 0 0 / 0.58) calc(100% - calc(var(--cds-fade-y-size, 1.875rem) * 0.36)),
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to bottom,
+    #000 0,
+    #000 calc(100% - var(--cds-fade-y-size, 1.875rem)),
+    rgb(0 0 0 / 0.58) calc(100% - calc(var(--cds-fade-y-size, 1.875rem) * 0.36)),
+    transparent 100%
+  );
+}
+
+[data-cds-fade-y='top']:not([data-cds-fade-x]) {
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    transparent 0,
+    rgb(0 0 0 / 0.58) calc(var(--cds-fade-y-size, 1.875rem) * 0.36),
+    #000 var(--cds-fade-y-size, 1.875rem),
+    #000 100%
+  );
+  mask-image: linear-gradient(
+    to bottom,
+    transparent 0,
+    rgb(0 0 0 / 0.58) calc(var(--cds-fade-y-size, 1.875rem) * 0.36),
+    #000 var(--cds-fade-y-size, 1.875rem),
+    #000 100%
+  );
+}
+
+[data-cds-fade-y='both']:not([data-cds-fade-x]) {
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    transparent 0,
+    rgb(0 0 0 / 0.58) calc(var(--cds-fade-y-size, 1.875rem) * 0.36),
+    #000 var(--cds-fade-y-size, 1.875rem),
+    #000 calc(100% - var(--cds-fade-y-size, 1.875rem)),
+    rgb(0 0 0 / 0.58) calc(100% - calc(var(--cds-fade-y-size, 1.875rem) * 0.36)),
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to bottom,
+    transparent 0,
+    rgb(0 0 0 / 0.58) calc(var(--cds-fade-y-size, 1.875rem) * 0.36),
+    #000 var(--cds-fade-y-size, 1.875rem),
+    #000 calc(100% - var(--cds-fade-y-size, 1.875rem)),
+    rgb(0 0 0 / 0.58) calc(100% - calc(var(--cds-fade-y-size, 1.875rem) * 0.36)),
+    transparent 100%
+  );
+}
+
+/* 横纵同时溢出时使用双层相交遮罩 */
+[data-cds-fade-x][data-cds-fade-y] {
+  --cds-mx: linear-gradient(#000, #000);
+  --cds-my: linear-gradient(#000, #000);
+  -webkit-mask-image: var(--cds-mx), var(--cds-my);
+  mask-image: var(--cds-mx), var(--cds-my);
+  -webkit-mask-composite: source-in;
+  mask-composite: intersect;
+}
+
+[data-cds-fade-x='right'][data-cds-fade-y] {
+  --cds-mx: linear-gradient(to right, #000 0, #000 calc(100% - var(--cds-fade-x-size, 2.5rem)), transparent 100%);
+}
+
+[data-cds-fade-x='left'][data-cds-fade-y] {
+  --cds-mx: linear-gradient(to right, transparent 0, #000 var(--cds-fade-x-size, 2.5rem), #000 100%);
+}
+
+[data-cds-fade-x='both'][data-cds-fade-y] {
+  --cds-mx: linear-gradient(to right, transparent 0, #000 var(--cds-fade-x-size, 2.5rem), #000 calc(100% - var(--cds-fade-x-size, 2.5rem)), transparent 100%);
+}
+
+[data-cds-fade-x][data-cds-fade-y='bottom'] {
+  --cds-my: linear-gradient(to bottom, #000 0, #000 calc(100% - var(--cds-fade-y-size, 1.875rem)), transparent 100%);
+}
+
+[data-cds-fade-x][data-cds-fade-y='top'] {
+  --cds-my: linear-gradient(to bottom, transparent 0, #000 var(--cds-fade-y-size, 1.875rem), #000 100%);
+}
+
+[data-cds-fade-x][data-cds-fade-y='both'] {
+  --cds-my: linear-gradient(to bottom, transparent 0, #000 var(--cds-fade-y-size, 1.875rem), #000 calc(100% - var(--cds-fade-y-size, 1.875rem)), transparent 100%);
 }
