@@ -33,7 +33,7 @@ import { PUBLISHED_INDEX, prepareIndexRequest } from './mongo-index-approval.js'
 import type { IShellExecutor } from '../types.js';
 import type { StateService } from './state.js';
 import type { ServerEventLogSink } from './server-event-log-store.js';
-import { isDatabaseOp, DatabaseApprovalError, interruptedMessage, messages, operatorReceipt, type ExecutionReason, type PreflightReason } from './operator-receipt.js';
+import { isDatabaseOp, isMaintenanceOp, DatabaseApprovalError, interruptedMessage, messages, operatorReceipt, type ExecutionReason, type PreflightReason } from './operator-receipt.js';
 export { DatabaseApprovalError } from './operator-receipt.js';
 
 /**
@@ -207,10 +207,13 @@ export class OperatorApprovalService {
       return this.block(req, error instanceof DatabaseApprovalError ? error.code
         : error instanceof UnsupportedDatabaseApproval ? 'database_engine_unsupported' : 'preflight_failed');
     }
-    // Collapse retries only for the three fixed read probes. A second write may be intentional.
+    // Only share a pending preview maintenance request after rechecking the full
+    // server-resolved target. This neither reuses a decision nor extends its TTL.
     const argsHash = argsHashFor(req.args);
-    if (operatorReview(req.opId, req.args).read) {
+    const maintenance = isMaintenanceOp(req.opId);
+    if (maintenance || operatorReview(req.opId, req.args).read) {
       const pending = this.listPending().find(item => item.opId === req.opId && item.callerKey === req.callerKey
+        && (!maintenance || item.purpose === req.purpose)
         && argsHashFor(item.args) === argsHash && this.get(item.id)?.status === 'pending');
       if (pending) return pending;
     }

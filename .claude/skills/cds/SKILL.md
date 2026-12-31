@@ -270,7 +270,7 @@ $CLI report-folder list [--project <id>]
 数据库验收按三轴建立覆盖矩阵：网页、项目 Agent CLI、原生连接；MySQL、PostgreSQL、MongoDB；读取、写入、批量、事务、数据复制与引擎特性。再覆盖身份/审批、运行/过期/失败状态、明暗主题与数据隔离。每格写已通过、失败、未支持、按设计拒绝或未执行及证据，不用一条 SELECT 代替整库通过。
 
 - UI 与 CLI 是数据库管理通道，Agent 写入需要本次具体请求审批。
-- **已绑定 SQL Server 预览库**。遇到失败单一直显示 `verify`、中文回读异常、只补业务读权或单独导入合成样本，先用 `db preview-data inspect` 核实。按[失败收尾和独立样本任务](reference/api.md#sql-server-预览库维护)选择一次操作。不要要求用户复制 Key、写 SQL、重建库、重放旧迁移或重启 API。原单执行不明只追踪和核对，不重复导入。
+- **已绑定 SQL Server 预览库**。先用 `db preview-data inspect` 核对。只委托检查就报告结果。已明确委托[失败收尾、补查询权或独立样本导入](reference/api.md#sql-server-预览库维护)时，智能体在范围内逐项预演、提交到 CDS、按原编号跟进和验证，无需每一步再问用户是否提交。没有工具镜像也能先处理已委托的收尾和读权。原单结果不明只查证，不重放。不要索要 Key、重建库、重放旧迁移或重启 API。
 - 用户说“帮我升级当前分支的数据库”或需核对已接入 SQL Server 的表结构时，先运行 `db upgrade-plan`，按[原库增量升级](reference/api.md#sql-server-原库增量升级)核对应用迁移与结构基线。Agent 从部署提交整理清单，复用项目授权。原库有数据时保留历史和样本。仅在明确要求升级时用 `--submit` 申请一次，审批完成后继续核验部署和数据库。
 - 用户说“帮我初始化预览库”时，先从当前项目确认数据库类型。SQL Server 首次迁移直接运行 `db preview-plan` 做只读检查，按[预览库初始化合同](reference/api.md#sql-server-预览库初始化)补齐参数。共用配置时先指出受影响的分支，不申请更大权限。该操作适用于独占空库及使用 Apollo、Redis 与 EF Core 的 CdsPreview 预构建服务。申请一次可准备两个登录、库级归属、分支运行时配置和迁移后的指定表只读授权。`completed` 且 `verification.prepared=true` 表示准备完成，迁移和种子开关仍关闭。授权后另行部署、验证业务并收回迁移权限。该操作不接受原始 SQL、凭据或连接串。
 - SQL Server 建库从 `db resources` 选择当前项目和分支的托管实例，旧站的普通服务类型也可能是 SQL Server，以实际镜像和资源 ID 为准。在支持的站点用 `db execute` 和私有 SQL 文件申请。仅支持一条 `CREATE DATABASE <库名>`，库名为 1 至 128 位英文字母、数字或下划线，首位不能是数字，禁止系统库。可用方括号和一个末尾分号。仅允许本次审批。建库通过不能证明已建表、已导入数据或已开放通用 SQL 管理。

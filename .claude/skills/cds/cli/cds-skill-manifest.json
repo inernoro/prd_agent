@@ -11,7 +11,7 @@
     "preview-url"
   ],
   "files": {
-    "cds/SKILL.md": "28cb5b511d8b1d0d9e1ee22ba6e892a8833a9b91d66ff0359d89a99b4d48863f",
+    "cds/SKILL.md": "ece808202889fa16d0a28d66abe5002d81329841e65ddad635e2607df4e4a37f",
     "cds/cli/acceptance/.gitignore": "5875f28fb25c8a9449faa5ebb5100a488f79ea807932fb21fb52ce48fcab1db0",
     "cds/cli/acceptance/build_report_html.py": "332ef0716bfc531f3c815acc783695121fb1a6fe25c5001312b4cd34ff7ce9af",
     "cds/cli/acceptance/cds-harness.mjs": "be6a9af00cb5ae704a6f08f295795d3921d9f860447bf9b5dc207faf2e9cef75",
@@ -19,7 +19,7 @@
     "cds/cli/acceptance/design-browser.mjs": "1d2e474d5d4a6f93e34f78b52bae070b174a5cbb793871bf4be6e475dc997c97",
     "cds/cli/acceptance/driver.template.mjs": "8da890248268ecb8a578cb37bc3e8c645b916487690f7706d59f9965c38e8dd3",
     "cds/cli/acceptance/proxyroute.mjs": "9800de2267fa8c02aa34350c5c1fbc5652caaa77c65d4b789ec865c40022f8fb",
-    "cds/cli/cdscli.py": "333c13dd17e221cd918297723a6560ff61d7b119cfe06f58f8d103f45b338d16",
+    "cds/cli/cdscli.py": "12bfe566f0ce2015af3be407f80c895904071580f02ccb891c472bbbf2fc1d64",
     "cds/cli/design-acceptance-policy.json": "b69c9a397a679b7738d8a3addef4fbd1571ed6bbfd0957eee359be9040eb899c",
     "cds/cli/design-acceptance-standard.mjs": "8d9bd9ff954afeac44c0ddfd548cdd8935c8bb389cb163450c535e6121a69ba2",
     "cds/cli/design-preview-contract.json": "135e409717d5458f2e80f23d752db7cf694dcc362acc59ad0bed105b55dbf4f4",
@@ -29,7 +29,7 @@
     "cds/cli/preview_apollo.py": "9ad774045818744796aa524c069bb0a68978a1d5d619c64b806ac152a063d7cc",
     "cds/cli/skill_update.py": "44db719556e77abd5d346c6222ea0aff5688a924236d0963fa61001bf9baf16a",
     "cds/reference/acceptance-reports.md": "30be1c0e0acb912be38af05870350ef7a5bbba85b985f3772a95d4dbee76e2b9",
-    "cds/reference/api.md": "3a557edb8e4f70d2fd3dd2d01e820a3d32bec933960d7495c4ea30855a363ee2",
+    "cds/reference/api.md": "f8e68d72c01b8478e91a78653427b4ab1d6c812edbaecc16b8b077fcfe084e3f",
     "cds/reference/approval-policy.json": "f02f517ba91b823fb1410355c8e5f49850a0ba602394c1af6dc87523cecb7888",
     "cds/reference/approval-prompts.md": "725ccf717a621fe2b092ff493bb01cb6802fe9f132b374763fcce1ff8f0e26df",
     "cds/reference/auth.md": "efe5d70c8fe07658862b2b2632fa8def764c14d70bc68ca9398002c54b0df1a7",
@@ -43,7 +43,7 @@
     "cds/reference/menu-intents.json": "bb8a3c2687e9ba63bb6bef763b4147295a7891d6cc3b634f354b0d329e9218db",
     "cds/reference/menu.md": "ce2c763cd12186e3a8bbcdef81a6912fba0164050eca57102761cedd68bd7793",
     "cds/reference/preview-apollo.md": "8d5e23815b2b82ddfc4d5133092d8f15f96017c4565a4e02c04f93ec3515f67b",
-    "cds/reference/project-lifecycle.md": "1cd6248a5e4dbd9f9b62f35015cdc08eccfca3f5a199d18a283eced6bd40ac73",
+    "cds/reference/project-lifecycle.md": "ddc8ac93a478b8713e3c0538082f23210e08b0140a1404180bb3c87774394373",
     "cds/reference/scan.md": "caac675caeb87cfa06dd7767926d87a5ba657a9e4739067c889393c8b293b95d",
     "cds/reference/self-update-approval.md": "3e1c14cd137258a23e9baebc937572ca5200aa8d89e7c9a6821450443f9a74a7",
     "cds/reference/smoke.md": "c14f824d1f6d27cc37ef99eaef2c5f1c9b18be7328ec9d4adbe22d09e0704995",
@@ -94,7 +94,7 @@
     "cds/tests/test_cdscli_extra_services.py": "0e211964883584e7168db2662668e681287e688cfd1dc5519cb6f75d9e1679ce",
     "cds/tests/test_cdscli_instances.py": "1c15f1b1cb69eb0dbddadd14eeb84b329006185f3ad49098eb21f1a21277851f",
     "cds/tests/test_cdscli_load_advice.py": "06a60909ab73da01bfc1f6046370f13056e5cff295fb5d14197d45a57fb8ad62",
-    "cds/tests/test_cdscli_operator.py": "e7d1bde797a3f787d019cc5bd81d7992b46d2ce7642d309b0869bd5bfbf9951d",
+    "cds/tests/test_cdscli_operator.py": "20db561a73277c64af788047db695d261e8ac7274b1ad6794add8cf450691472",
     "cds/tests/test_cdscli_planning.py": "06cad04e46e0f5dc05ba546802032c7471ef9a5687a44b5e0da6329186888bb0",
     "cds/tests/test_cdscli_private_design.py": "a7936b79f0f19df62632212bb54144a7b3c2609cd064f15fd98904fab1d50dfc",
     "cds/tests/test_cdscli_profile_prebuilt_modes.py": "a269f862607531666f6a667dcd49ce2bbf889e23879851b325b611c3f10dc27b",
@@ -134,5 +134,5 @@
   },
   "updatePolicy": "reuse-existing",
   "updateProtocol": "cds-skill-update.v2",
-  "generatedAt": "2026-12-31T17:10:00.322433+00:00"
+  "generatedAt": "2026-12-31T20:55:37.615762+00:00"
 }
