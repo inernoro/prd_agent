@@ -97,7 +97,7 @@ def _manifest_sources(repo_root: Path, manifest: dict[str, Any]) -> dict[str, Pa
 
 
 def _relative(repo_root: Path, path: Path) -> str:
-    return str(path.relative_to(repo_root))
+    return path.relative_to(repo_root).as_posix()
 
 
 def _match_any(path: str, patterns: list[str]) -> bool:

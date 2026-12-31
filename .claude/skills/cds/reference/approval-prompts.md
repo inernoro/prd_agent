@@ -60,6 +60,10 @@
 | database.mongo / dropCollection | 删除 {库.集合} | 集合内文档与索引一起删除，需要备份才能恢复 | 完全相同 |
 | database.sqlserver-preview / create | 为 {项目 / 分支 / 服务} 新建并初始化专用预览库 | 核对库、账号、归属、提交和可读表。迁移配置交付窗 24 小时，不自动部署 | 仅本次 |
 | database.sqlserver-preview / existing | 初始化 {实例 / 已有空库} | 核实空库后创建登录并按表授权。不会在已有业务数据上重新初始化 | 仅本次 |
+| database.sqlserver-retire | 核实并回收 {原提交 / 开始时间} 的样本账号 | 核对原任务和撤权，保留未确认写入状态，不重跑、不更改业务权限 | 仅本次 |
+| database.sqlserver-close | 按失败收尾 {原库 / 旧部署 / 提交} | 确认原样本、备份、事务与授权，轮换迁移密码，保留失败记录。不会恢复或迁移 | 仅本次 |
+| database.sqlserver-reads | 给 {业务账号} 增加 {数量} 张表查询权 | 逐表显示新增 SELECT。原查询权保留，网页查表不续期，不授写权 | 仅本次批准，业务读权持续生效 |
+| database.sqlserver-examples | 给 {原库} 追加 {数量} 行样本 | 显示提交、独立镜像、构建摘要、examples 命令和临时 SELECT、INSERT 表。CNB 批准后才拉取。结束时核实撤权，结果不明禁止重放 | 仅本次 |
 | database.sqlserver-upgrade | 给 {原库} 追加 {数量} 条迁移 | 列明迁移名、原表、新增读权、提交、备份校验和种子关闭。批准不等于已部署 | 仅本次 |
 | maintenance.build-index | 在 {库 / 集合} 创建 1 条已发布索引 | 显示索引、预计文档量和负载。无新增唯一或过期约束 | 仅本次 |
 | release.restore-logs | 为 {项目} 的 {笔数} 笔发布补齐 {行数} 行日志 | 按发布编号、范围、版本和来源摘要核对。保留现有日志和发布状态 | 仅本次 |
