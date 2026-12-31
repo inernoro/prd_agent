@@ -331,7 +331,7 @@ function ProductGraphInner({ productId, overview, focusNodeId }: { productId?: s
   }, [raw]);
 
   // ── 派生：可见集合（折叠 + 过滤）；搜索匹配集合 ──
-  const { visibleIds, matchIds } = useMemo(() => {
+  const { visibleIds: filteredIds, matchIds } = useMemo(() => {
     const vis = new Set<string>();
     const match = new Set<string>();
     if (!raw) return { visibleIds: vis, matchIds: match };
@@ -420,6 +420,15 @@ function ProductGraphInner({ productId, overview, focusNodeId }: { productId?: s
     }
     return reached;
   }, [traceAnchor, hoverAnchor, raw, derived]);
+
+  // 手机搜索结果能打开不匹配关键词的关联项。只在看路径时补齐这条关系网，
+  // 返回详情或列表后继续使用原来的搜索范围，不改关键词和筛选条件。
+  const visibleIds = useMemo(() => {
+    if (!mobile || !showMap || !drawerFolded || !keyword.trim() || !traceAnchor || !traceIds) {
+      return filteredIds;
+    }
+    return new Set([...filteredIds, ...traceIds]);
+  }, [mobile, showMap, drawerFolded, keyword, traceAnchor, traceIds, filteredIds]);
 
   // 可见集合 key（仅成员变化才重排版）
   const visibleKey = useMemo(() => Array.from(visibleIds).sort().join('|'), [visibleIds]);
