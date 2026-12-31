@@ -129,7 +129,7 @@ export function LearningCenterPage() {
               <strong>第三步：在「调用方」绑定默认模型，在「提醒与控制台」开启 Bark 提醒</strong>
               <p style={{ ...BODY_TEXT, margin: '4px 0 0' }}>
                 进入 <Link to="/app-callers" style={{ color: 'var(--accent)' }}>调用方（/app-callers）</Link> 下拉选择默认公开模型，服务端即时生效。
-                再前往 <Link to="/settings" style={{ color: 'var(--accent)' }}>提醒与控制台 · 手机提醒（Bark）</Link> 添加接收设备并发送测试推送，同时可在「补齐模型单价」页签按参考价一键填好缺价模型。
+                再前往 <Link to="/settings" style={{ color: 'var(--accent)' }}>提醒与控制台 · 手机提醒（Bark）</Link> 添加接收设备、保存提醒设置后发送测试推送，同时可在「补齐模型单价」页签按参考价一键填好缺价模型。
               </p>
             </div>
           </div>
