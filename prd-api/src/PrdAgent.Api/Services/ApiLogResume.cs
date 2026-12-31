@@ -1,0 +1,151 @@
+using System.Buffers.Binary;
+using System.Diagnostics;
+using System.IO.Compression;
+using System.Security.Cryptography;
+using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.WebUtilities;
+using MongoDB.Bson;
+using MongoDB.Bson.Serialization;
+using MongoDB.Driver;
+using PrdAgent.Core.Models;
+
+namespace PrdAgent.Api.Services;
+
+internal static partial class ApiLogQueries
+{
+    // 只在同站点的日志接口携带短期凭据。没有正文、分页令牌或整批排序键。
+    internal sealed class ResumeCache(IDataProtectionProvider provider, HttpContext context, TimeProvider? clock = null)
+    {
+        internal const string Name = "map-log-baseline";
+        private const int MaxEncoded = 3500;
+        private const int MaxPayload = 16 * 1024;
+        public TimeProvider Clock { get; } = clock ?? TimeProvider.System;
+        private readonly IDataProtector _protector = provider.CreateProtector("PrdAgent.ApiLogs.Resume.v1");
+
+        public BsonDocument? Read()
+        {
+            if (context.Request.Cookies[Name] is not { Length: > 0 and <= MaxEncoded } encoded) return null;
+            byte[] data;
+            try { data = _protector.Unprotect(WebEncoders.Base64UrlDecode(encoded)); }
+            catch (Exception ex) when (ex is CryptographicException or FormatException)
+            {
+                // 过期密钥、其他应用的同名 Cookie 和损坏的客户端输入都不作为统计依据。
+                return null;
+            }
+            var buffer = new byte[MaxPayload];
+            if (!BrotliDecoder.TryDecompress(data, buffer, out var n)) return null;
+            return BsonSerializer.Deserialize<BsonDocument>(buffer[..n]);
+        }
+
+        public void Write(BsonDocument doc, DateTimeOffset expires)
+        {
+            var payload = doc.ToBson();
+            if (expires <= Clock.GetUtcNow() || payload.Length > MaxPayload) return;
+            var buffer = new byte[MaxEncoded];
+            if (!BrotliEncoder.TryCompress(payload, buffer, out var n, quality: 1, window: 16)) return;
+            var encoded = WebEncoders.Base64UrlEncode(_protector.Protect(buffer[..n]));
+            if (encoded.Length > MaxEncoded) return;
+            context.Response.Cookies.Append(Name, encoded, new CookieOptions
+            {
+                Path = context.Request.PathBase.Add("/api/logs/api").Value, Expires = expires,
+                Secure = true, HttpOnly = true, SameSite = SameSiteMode.Strict
+            });
+        }
+    }
+
+    private sealed record ResumeProof(byte[] Digest, MetadataCache.Options Options);
+
+    // 固定长度编码覆盖每一项的位置、原 ID 和毫秒。无法无损编码的历史键仍走原查询。
+    private static byte[]? Digest(IReadOnlyList<Position> keys)
+    {
+        using var digest = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        Span<byte> bytes = stackalloc byte[24 * 64];
+        var offset = 0;
+        foreach (var key in keys)
+        {
+            if (key.Original != null || key.Time == null) return null;
+            key.Packed.TryWriteBytes(bytes[offset..]);
+            BinaryPrimitives.WriteInt64LittleEndian(bytes[(offset + 16)..], key.Millis);
+            offset += 24;
+            if (offset != bytes.Length) continue;
+            digest.AppendData(bytes);
+            offset = 0;
+        }
+        digest.AppendData(bytes[..offset]);
+        return digest.GetHashAndReset();
+    }
+
+    private static void Save(ResumeCache cache, IMongoCollection<ApiRequestLog> logs, Block block)
+    {
+        if (block.Checkpoint is not { } cp || !Metadata.TryGetValue(logs.Database, out var meta) ||
+            meta.At(cp.Stamp) is not { } options || cp.Source.Expired) return;
+        try
+        {
+            if (Digest(block.Keys) is not { } digest) return;
+            var doc = new BsonDocument
+            {
+                { "collection", logs.CollectionNamespace.FullName }, { "scope", block.Address.Scope },
+                { "expires", cp.Source.Expires.ToUnixTimeMilliseconds() },
+                { "cutoff", new BsonDateTime(block.Cutoff.At!.Value) }, { "total", block.Total!.Value },
+                { "stamp", cp.Stamp.ToBsonDocument() }, { "anchor", cp.Anchor }, { "pending", cp.Deferred },
+                { "verified", cp.Verified }, { "digest", digest },
+                { "values", options.Values }, { "completed", options.Completed }
+            };
+            if (cp.Active != null) doc.Add("active", cp.Active.Ids).Add("bytes", cp.Active.Bytes);
+            cache.Write(doc, cp.Source.Expires);
+        }
+        catch (Exception ex) { ResumeFailure(ex); }
+    }
+
+    // 不放入 History，不发布选项。只有 InspectAsync 验证后的新窗口才可翻页。
+    private static Block? Restore(ResumeCache cache, IMongoCollection<ApiRequestLog> logs, string scope)
+    {
+        try
+        {
+            var doc = cache.Read();
+            if (doc == null || doc["collection"] != logs.CollectionNamespace.FullName || doc["scope"] != scope) return null;
+            var source = new QueryLifetime(cache.Clock, DateTimeOffset.FromUnixTimeMilliseconds(doc["expires"].AsInt64));
+            if (source.Expired) return null;
+            var active = doc.TryGetValue("active", out var ids) ? new ActiveRows(ids.AsBsonArray, doc["bytes"].AsInt64) : null;
+            return new Block(new Address(string.Empty, scope), 0, doc["total"].AsInt64, [], 0, source)
+            {
+                Cutoff = new OpenTime(doc["cutoff"].ToUniversalTime(), true),
+                Checkpoint = new Checkpoint(BsonSerializer.Deserialize<WriteStamp>(doc["stamp"].AsBsonDocument),
+                    doc["anchor"], doc["pending"].AsBsonArray, active, source, doc["verified"].AsBoolean),
+                Proof = new ResumeProof(doc["digest"].AsByteArray,
+                    new MetadataCache.Options(doc["values"].AsBsonDocument, doc["completed"].AsBsonDocument))
+            };
+        }
+        catch (Exception ex) { ResumeFailure(ex); return null; }
+    }
+
+    private static void ResumeFailure(Exception ex)
+    {
+        ProbeFailures.Record();
+        Serilog.Log.Warning("API 日志短期核对凭据不可用，保留完整统计路径。Failure={Failure}", ex.GetType().Name);
+    }
+
+    private static async Task<Block?> RebuildAsync(IMongoCollection<ApiRequestLog> logs,
+        FilterDefinition<ApiRequestLog> filter, Block previous, int take, int appended, long started, CancellationToken ct)
+    {
+        var query = logs.Aggregate(new AggregateOptions
+        {
+            Hint = new BsonDocument("$natural", -1), AllowDiskUse = false,
+            MaxTime = HistoryStageLimit(Stopwatch.GetElapsedTime(started), TimeLimit)
+        });
+        if (appended > 0) query = query.Skip(appended);
+        var match = previous.Cutoff.Apply(filter);
+        if (previous.Checkpoint!.Active?.Ids is { Count: > 0 } active)
+            match &= new BsonDocument("_id", new BsonDocument("$nin", active));
+        var ranked = await query.Limit(take + 4096).Match(match)
+            .AppendStage<BsonDocument>(CountCandidates(take, null))
+            .AppendStage<BsonDocument>(new BsonDocument("$project", new BsonDocument
+            {
+                { "total", 1 }, { "ids", OrderedPositions() }
+            })).FirstOrDefaultAsync(ct);
+        if (ranked == null || ranked["total"].ToInt64() < take || !VerifyCandidates(ranked, take)) return null;
+        var (keys, _, bytes) = ReadWindow(ranked, take);
+        if (Digest(keys) is not { } digest || !digest.AsSpan().SequenceEqual(previous.Proof!.Digest)) return null;
+        return previous with { Keys = keys, Bytes = bytes };
+    }
+}

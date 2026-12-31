@@ -9,16 +9,22 @@ internal static partial class ApiLogQueries
 {
     // 只有默认页的两个排除条件能等价地放进分组键。日期、用户、应用等任何额外
     // 条件都必须走原始查询，不能用局部结果填充全局选项。路径只从实际过滤器读取。
-    internal static bool IncludeFilterOptions(BsonDocument group, FilterDefinition<ApiRequestLog> filter, OpenTime cutoff)
+    private static BsonArray? DefaultPaths(FilterDefinition<ApiRequestLog> filter, OpenTime cutoff)
     {
-        if (!cutoff.ExcludeRunning || cutoff.At == null) return false;
+        if (!cutoff.ExcludeRunning || cutoff.At == null) return null;
         var match = filter.Render(new RenderArgs<ApiRequestLog>(
             BsonSerializer.LookupSerializer<ApiRequestLog>(), BsonSerializer.SerializerRegistry));
         if (match.ElementCount != 2 ||
             !match.GetValue("Status", BsonNull.Value).Equals(new BsonDocument("$ne", "running")) ||
             match.GetValue("Path", BsonNull.Value) is not BsonDocument { ElementCount: 1 } path ||
             path.GetValue("$nin", BsonNull.Value) is not BsonArray { Count: > 0 } paths ||
-            paths.Any(p => !p.IsString || !p.AsString.StartsWith('/'))) return false;
+            paths.Any(p => !p.IsString || !p.AsString.StartsWith('/'))) return null;
+        return paths;
+    }
+
+    internal static bool IncludeFilterOptions(BsonDocument group, FilterDefinition<ApiRequestLog> filter, OpenTime cutoff)
+    {
+        if (DefaultPaths(filter, cutoff) is not { } paths) return false;
 
         // CDS MongoDB 8.0 的表达式 $in 会让分组退出槽式执行。按有序路径折半，叶子仍做完整等值判断。
         var values = paths.Select(p => p.AsString).Order(StringComparer.Ordinal).ToArray();

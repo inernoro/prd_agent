@@ -1,3 +1,5 @@
+using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.Http;
 using MongoDB.Bson;
 using MongoDB.Bson.Serialization;
 using MongoDB.Driver;
@@ -1319,6 +1321,13 @@ public class ApiLogQueriesTests
     [Theory]
     [InlineData("valid", 1, 1_103_702)]
     [InlineData("combined", 1, 1_103_702)]
+    [InlineData("resume", 1, 1_103_702)]
+    [InlineData("resume-expired", 2, 1_103_699)]
+    [InlineData("resume-viewer", 2, 1_103_699)]
+    [InlineData("resume-filter", 2, 1_103_699)]
+    [InlineData("resume-invalid", 2, 1_103_699)]
+    [InlineData("resume-mutation", 2, 1_103_699)]
+    [InlineData("resume-wrong-key", 2, 1_103_699)]
     [InlineData("partial-stamp", 1, 1_103_702)]
     [InlineData("memory-limit", 1, 1_103_702)]
     [InlineData("reopen", 1, 1_103_702)]
@@ -1355,8 +1364,13 @@ public class ApiLogQueriesTests
         var serializer = BsonSerializer.LookupSerializer<ApiRequestLog>();
         logs.SetupGet(l => l.DocumentSerializer).Returns(serializer);
         var renderer = new RenderArgs<ApiRequestLog>(serializer, BsonSerializer.SerializerRegistry);
+        var resume = scenario.StartsWith("resume", StringComparison.Ordinal);
+        var protection = new EphemeralDataProtectionProvider();
+        var http = new DefaultHttpContext();
+        var viewer = "viewer";
+        var rebuilt = 0;
         var positions = new BsonArray(Enumerable.Range(1, 30001).Reverse()
-            .Select(i => new BsonArray { new BsonDateTime(1000), i.ToString("D5") }));
+            .Select(i => new BsonArray { new BsonDateTime(1000), i.ToString(resume ? "D32" : "D5") }));
         int reads = 0, stats = 0, changes = 0, limited = 0;
         var clock = new HistorySource(0) { Now = DateTimeOffset.UnixEpoch.AddHours(2) };
         logs.Setup(l => l.AggregateAsync(It.IsAny<PipelineDefinition<ApiRequestLog, BsonDocument>>(),
@@ -1375,7 +1389,7 @@ public class ApiLogQueriesTests
                     "later-during-read" or "changed-during-later-check")
                     n = scenario == "continuous" ? stats : 3;
                 if (stats >= 3 && scenario == "append-after-later-check") n = stats == 3 ? 3 : 4;
-                var mutation = scenario == "replacement" && stats > 1 || scenario == "during-read" && stats == 3;
+                var mutation = scenario is "replacement" or "resume-mutation" && stats > 1 || scenario == "during-read" && stats == 3;
                 if (scenario == "changed-during-later-check" && stats >= 4) mutation = true;
                 if (scenario == "stats-timeout") throw new TimeoutException();
                 if (scenario == "second-stamp" && stats == 3) throw new MongoException("stats failed");
@@ -1386,6 +1400,18 @@ public class ApiLogQueriesTests
                     result["storageStats"]["indexDetails"]["idx_api_request_logs_running_deadline"] =
                         result["storageStats"]["indexDetails"]["_id_"];
                 return Result(result);
+            }
+            if (resume && stages[0].Contains("$skip"))
+            {
+                rebuilt++;
+                Assert.Equal(-1, options.Hint!["$natural"].AsInt32);
+                Assert.Equal(2, stages[0]["$skip"].ToInt32());
+                Assert.Equal(34097, stages[1]["$limit"].ToInt32());
+                Assert.Equal(new BsonDateTime(DateTime.UnixEpoch.AddHours(2)), stages[2]["$match"]["StartedAt"]["$not"]["$gt"]);
+                Assert.Equal(30001, stages[3]["$group"]["ids"]["$maxN"]["n"]);
+                var ordered = new BsonArray(positions);
+                if (scenario == "resume-wrong-key") ordered[19832] = new BsonArray { new BsonDateTime(999), "a".PadLeft(32, '0') };
+                return Result(new BsonDocument { { "total", 30500 }, { "ids", ordered } });
             }
             if (stages[0].Contains("$limit"))
             {
@@ -1450,8 +1476,15 @@ public class ApiLogQueriesTests
                     new BsonDocument { { "_id", false }, { "total", 1 },
                         { "ids", new BsonArray { new BsonArray { new BsonDateTime(2000), "elapsed" } } } });
             }
-            if (scenario == "combined")
+            if (scenario == "combined" || resume)
             {
+                if (reads > 0 && resume)
+                {
+                    reads++;
+                    Assert.Equal(6, stages.Count);
+                    return Result(new BsonDocument { { "_id", true }, { "total", 1103699 }, { "ids", positions } },
+                        new BsonDocument("AppName", "Rebuilt"));
+                }
                 // 不能先 $match，排除的记录和晚到记录也可能包含唯一的应用和客户端。
                 Assert.Equal(6, stages.Count);
                 var fields = stages[0]["$group"];
@@ -1551,14 +1584,14 @@ public class ApiLogQueriesTests
                 Task.FromResult(Cursor(f.Render(renderer)["_id"]["$in"].AsBsonArray.Select(id => new ApiRequestLog
                     { Id = id.AsString, StartedAt = DateTime.UnixEpoch.AddSeconds(1) }).ToArray())));
         var criteria = Builders<ApiRequestLog>.Filter.Ne(l => l.Status, "running");
-        if (scenario is "combined" or "memory-limit")
+        if (scenario is "combined" or "memory-limit" || resume)
             criteria &= Builders<ApiRequestLog>.Filter.Nin(l => l.Path, new[] { "/auth", "/logs" });
         async Task<ApiLogQueries.HistoryPage> Open()
         {
             var page = await ApiLogQueries.FirstPageAsync(logs.Object, criteria, default, false, 30,
-                "viewer", default, clock, excludeRunning: true);
+                viewer, default, clock, excludeRunning: true);
             return await ApiLogQueries.TotalAsync(logs.Object, criteria, default, false, 30,
-                page.PreviewKey, "viewer", default);
+                page.PreviewKey, viewer, default, resume ? new ApiLogQueries.ResumeCache(protection, http, clock) : null);
         }
         var before = (long)ApiLogQueries.RefreshHealth(DateTime.UtcNow)["observedValue"];
         var first = await Open();
@@ -1571,13 +1604,43 @@ public class ApiLogQueriesTests
             Assert.Equal(2, fields.ElementCount);
             Assert.Same(fields, await ApiLogQueries.MetadataAsync(logs.Object, default, filtersOnly: true));
         }
+        if (resume)
+        {
+            var cookie = Assert.Single(http.Response.Headers.SetCookie)!;
+            Assert.Contains("httponly", cookie.ToLowerInvariant());
+            Assert.Contains("secure", cookie.ToLowerInvariant());
+            Assert.Contains("samesite=strict", cookie.ToLowerInvariant());
+            Assert.Contains("path=/api/logs/api", cookie);
+            Assert.DoesNotContain("Excluded", cookie);
+            Assert.InRange(cookie.Length, 1, 3800);
+            http = new DefaultHttpContext();
+            http.Request.Headers.Cookie = cookie.Split(';')[0] + (scenario == "resume-invalid" ? "bad" : "");
+            // 另一进程完全没有内存窗口，且不能再用上一进程发的分页标识。
+            var cold = new Mock<IMongoDatabase> { DefaultValue = DefaultValue.Mock };
+            cold.SetupGet(d => d.Client.Cluster.Description).Returns(db.Object.Client.Cluster.Description);
+            cold.Setup(d => d.RunCommandAsync(It.IsAny<Command<BsonDocument>>(), null, It.IsAny<CancellationToken>())).ReturnsAsync(hello);
+            logs.SetupGet(l => l.Database).Returns(cold.Object);
+            await Assert.ThrowsAsync<ApiLogQueries.HistoryExpiredException>(() => ApiLogQueries.ContinueAsync(
+                logs.Object, criteria, default, false, 2, 30, viewer, first.HistoryKey!, default));
+            if (scenario == "resume-expired") clock.Now = clock.Now.AddMinutes(7);
+            if (scenario == "resume-viewer") viewer = "someone-else";
+            if (scenario == "resume-filter") criteria = Builders<ApiRequestLog>.Filter.Ne(l => l.Status, "running") &
+                Builders<ApiRequestLog>.Filter.Nin(l => l.Path, new[] { "/auth", "/other" });
+        }
         clock.Now = clock.Now.AddMinutes(3);
         var refresh = await Open();
         Assert.Equal(total, refresh.Total);
         Assert.Equal(scans, reads);
         Assert.Equal(scans == 1, refresh.ReplacePage);
         Assert.NotEqual(first.HistoryKey, refresh.HistoryKey);
-        if (scenario == "combined")
+        if (resume)
+        {
+            Assert.Equal(scenario is "resume" or "resume-wrong-key" ? 1 : 0, rebuilt);
+            if (scans > 1)
+                Assert.Equal(new BsonArray { "Rebuilt" },
+                    (await ApiLogQueries.MetadataAsync(logs.Object, default, filtersOnly: true))["AppName"]);
+        }
+        if (scenario is "combined" or "resume")
         {
             var updated = await ApiLogQueries.MetadataAsync(logs.Object, default, filtersOnly: true);
             Assert.Contains("new", updated["AppName"].AsBsonArray);

@@ -268,7 +268,8 @@ internal static partial class ApiLogQueries
         WriteStamp? stamp = null;
         BsonValue? anchor = null;
         ActiveRows? running = null;
-        var budget = ProbeBudget(Stopwatch.GetElapsedTime(started), ct);
+        var budget = previous?.Proof == null ? ProbeBudget(Stopwatch.GetElapsedTime(started), ct)
+            : HistoryStageLimit(Stopwatch.GetElapsedTime(started), TimeSpan.FromSeconds(2));
         try
         {
             // 探测与增量读取共用一个小预算。完整统计始终在此作用域之外，保留原请求截止时间。
@@ -354,6 +355,17 @@ internal static partial class ApiLogQueries
             var matches = difference is long bytes && TailMatches(tail, saved.Anchor, n, stamp.Bytes - saved.Stamp.Bytes - bytes);
             if (matches && verified)
             {
+                // 浏览器只带回核对凭据。先核实物理尾段，再从有限范围重建原排序。
+                if (previous.Proof != null && previous.Keys.Count == 0)
+                {
+                    var rebuilt = await RebuildAsync(logs, filter, previous, take, n, started, ct);
+                    if (rebuilt == null)
+                    {
+                        Serilog.Log.Information("API 日志需完整统计 Probe=Window");
+                        break;
+                    }
+                    previous = rebuilt;
+                }
                 var additions = tail.Take(n).Select(row => row["_id"]).Concat(saved.Deferred);
                 if (changed) additions = additions.Concat(priorActive.Except(members!.Ids));
                 var updated = await RecheckAsync(logs, previous, filter, cutoff, new BsonArray(additions.Distinct()), take, started, ct);
@@ -371,8 +383,8 @@ internal static partial class ApiLogQueries
                         cutoff.At.HasValue ? BsonUtils.ToMillisecondsSinceEpoch(cutoff.At.Value) : 0, n, saved.Deferred.Count);
                     var next = updated.Value.Deferred is { } pending && anchor != null
                         ? new Checkpoint(stamp, anchor, pending, members, saved.Source, Verified: true) : null;
-                    if (Metadata.TryGetValue(logs.Database, out var meta))
-                        meta.Advance(saved.Stamp, stamp, tail.Take(n).Concat(rechecked), replacements > 0);
+                    Metadata.GetValue(logs.Database, _ => new()).Advance(saved.Stamp, stamp,
+                        tail.Take(n).Concat(rechecked), replacements > 0, previous.Proof?.Options);
                     return (null, null, null, new RefreshResult(updated.Value.Window, next));
                 }
             }
