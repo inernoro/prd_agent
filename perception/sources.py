@@ -141,18 +141,26 @@ def overview(doc, projects):
         interval = row.get("intervalSeconds") or doc.get("intervalSeconds")
         if type(interval) is not int or not 0 < interval <= 31_536_000:
             raise ValueError
+        # A successful poll of a passive metric says nothing about business traffic.
+        # Keep a confirmed failure, but never let a missing count clear it.
+        state = row.get("status") if row.get("status") in ("down", "up", "unknown") else "unknown"
+        count = row.get("sampleCount")
+        passive = row.get("observeMode") == "passive"
+        missing_count = passive and (type(count) is not int or count < 0)
+        if passive and state == "up" and (missing_count or count == 0):
+            state = "unknown"
         # Repeated reads of an old sample do not advance its expiry.
         raw[target] = dict(
             project=project, target=target, component=component, interval=interval,
             parent=identifier(row.get("collectionTargetId")), collection=bool(row.get("collectionMembers")),
-            status=row.get("status") if row.get("status") in ("down", "up", "unknown") else "unknown",
+            status=state,
             since=timestamp(row.get("openIncidentSince")), at=timestamp(sample.get("t")),
             up=sample.get("up") if type(sample.get("up")) is bool else None,
             empty=bool(sample.get("noData") or row.get("measured") is False
                        or any(type(c) is int and c == 0 for c in (sample.get("sampleCount"), row.get("sampleCount")))),
             value=number(m.get("actual")), limit=number(m.get("expected")),
             op=m.get("op") if m.get("op") in ("eq", "lte", "gt", "gte", "lt") else "",
-            code=number(sample.get("code")), unavailable=stale,
+            code=number(sample.get("code")), unavailable=stale or (missing_count and sample.get("up") is not False),
         )
     return {"at": at, "stale": stale, "rows": list(raw.values())}
 

@@ -230,3 +230,40 @@ class Cases(LedgerFixture):
         data = analyze({"overview": record("overview", view)}, (CDS,), NOW, ledger.TTL)
         self.assertIn("quiet", [c["state"] for c in data["cards"]])
         self.assertNotIn("warn", [c["state"] for c in data["cards"]])
+
+    def test_passive_without_count_cannot_confirm_recovery(self):
+        target = dict(id="passive", projectId=CDS, environment="production", observeMode="passive",
+                      measured=True, overviewIncluded=True, intervalSeconds=60)
+
+        def capture(offset, status="up", **fields):
+            at = NOW + offset
+            row = dict(target, status=status, lastSample=dict(up=status == "up", t=at, code=200), **fields)
+            data = overview(dict(generatedAt=at, targets=[row]), PROJECTS)
+            return self.run_at(offset, record("overview", data, at))
+
+        before = self.only(capture(0, "down", sampleCount=3))
+        self.assertEqual("failed", before["state"])
+        for i, count in enumerate([{}, {"sampleCount": None}, {"sampleCount": True}, {"sampleCount": -1},
+                                   {"sampleCount": "4"}, {"sampleCount": 0}], 1):
+            with self.subTest(count=count):
+                result = capture(i * 1000, **count)
+                self.assertEqual(1, result["unknown"])
+                current = self.only(result)
+                self.assertEqual((before["id"], "gap"), (current["id"], current["state"]))
+        self.assertEqual("verifying", self.only(capture(7000, sampleCount=1))["state"])
+        self.assertFalse(any(c["id"] == before["id"] for c in capture(8000, sampleCount=2)["cases"]))
+
+    def test_passive_unknown_count_distinguishes_zero_calls_and_actual_failure(self):
+        target = dict(id="passive", projectId=CDS, environment="production", observeMode="passive",
+                      measured=True, overviewIncluded=True, intervalSeconds=60)
+
+        def states(status="up", **fields):
+            row = dict(target, status=status, lastSample=dict(up=status == "up", t=NOW, code=200), **fields)
+            view = overview(dict(generatedAt=NOW, targets=[row]), PROJECTS)
+            data = analyze({"overview": record("overview", view)}, (CDS,), NOW, ledger.TTL)
+            return [c["state"] for c in data["cards"] if c["key"] == "passive"]
+
+        self.assertEqual(["gap"], states())
+        self.assertEqual(["quiet"], states(sampleCount=0))
+        self.assertEqual(["ok"], states(sampleCount=1))
+        self.assertEqual(["failed"], states("down"))
