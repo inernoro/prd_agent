@@ -426,3 +426,45 @@ html[data-ui-scale='100'] {
 [data-cds-fade-x][data-cds-fade-y='both'] {
   --cds-my: linear-gradient(to bottom, transparent 0, #000 var(--cds-fade-y-size, 1.875rem), #000 calc(100% - var(--cds-fade-y-size, 1.875rem)), transparent 100%);
 }
+
+/*
+ * 顶层主内容区（.cds-main）不直接加 mask-image，避免裁切页面树内未 portal 的全屏 fixed 浮层
+ * （如 MonitoringDialog）；改由外壳网格第 2 行第 2 列的 ::after 渲染柔和底部渐隐提示。
+ */
+.cds-app-shell::after {
+  content: '';
+  grid-column: 2;
+  grid-row: 2;
+  align-self: end;
+  height: 2.25rem;
+  margin: 0 0.84rem 0.84rem 0;
+  border-radius: 0 0 1.15rem 1.15rem;
+  pointer-events: none;
+  z-index: 15;
+  opacity: 0;
+  background: linear-gradient(
+    to top,
+    hsl(var(--surface-base)) 0%,
+    hsl(var(--surface-base) / 0.72) 45%,
+    transparent 100%
+  );
+  transition: opacity 160ms ease;
+}
+
+.cds-app-shell[data-main-fade-bottom='true']::after {
+  opacity: 1;
+}
+
+@media (max-width: 767px) {
+  .cds-app-shell::after {
+    grid-column: 1 / -1;
+    margin: 0 0.46rem 0.84rem;
+    border-radius: 0 0 0.84rem 0.84rem;
+  }
+}
+
+@media (max-width: 359px) {
+  .cds-app-shell::after {
+    margin-inline: 0;
+  }
+}

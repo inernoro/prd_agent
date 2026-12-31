@@ -81,7 +81,7 @@ export function createReelMotionController(
     const clamped = clampScrollLeft(nextLeft, maxScroll);
     track.scrollLeft = clamped;
     onPositionChanged?.(track);
-    return clamped;
+    return track.scrollLeft;
   };
 
   const glideTo = (rawTarget: number, options?: { immediate?: boolean }) => {
@@ -151,6 +151,7 @@ export function createReelMotionController(
     stop();
     mode = 'wheel';
     wheelPos = track.scrollLeft;
+    let lastWrittenActual = track.scrollLeft;
 
     const tick = () => {
       if (mode !== 'wheel') return;
@@ -159,17 +160,23 @@ export function createReelMotionController(
         stop();
         return;
       }
+      // 若键盘焦点 / 外部脚本改变了实际滚位，立即终止缓动绝不反向拉回
+      if (Math.abs(liveTrack.scrollLeft - lastWrittenActual) > 1.5) {
+        stop();
+        onPositionChanged?.(liveTrack);
+        return;
+      }
       const liveMax = Math.max(0, liveTrack.scrollWidth - liveTrack.clientWidth);
       wheelTarget = clampScrollLeft(wheelTarget, liveMax);
       const diff = wheelTarget - wheelPos;
       if (Math.abs(diff) <= 0.6) {
         wheelPos = wheelTarget;
-        applyLeft(liveTrack, wheelTarget);
+        lastWrittenActual = applyLeft(liveTrack, wheelTarget);
         stop();
         return;
       }
       wheelPos += diff * 0.22;
-      applyLeft(liveTrack, wheelPos);
+      lastWrittenActual = applyLeft(liveTrack, wheelPos);
       rafId = window.requestAnimationFrame(tick);
     };
 
@@ -186,6 +193,7 @@ export function createReelMotionController(
     mode = 'coast';
     let velocity = Math.max(-2.6, Math.min(2.6, velocityPxPerMs));
     let coastPos = track.scrollLeft;
+    let lastWrittenActual = track.scrollLeft;
     let lastAt = performance.now();
 
     const tick = (now: number) => {
@@ -195,13 +203,18 @@ export function createReelMotionController(
         stop();
         return;
       }
+      if (Math.abs(liveTrack.scrollLeft - lastWrittenActual) > 1.5) {
+        stop();
+        onPositionChanged?.(liveTrack);
+        return;
+      }
       const dt = Math.min(32, Math.max(4, now - lastAt));
       lastAt = now;
       const liveMax = Math.max(0, liveTrack.scrollWidth - liveTrack.clientWidth);
       const nextPos = clampScrollLeft(coastPos + velocity * dt, liveMax);
       const moved = Math.abs(nextPos - coastPos);
       coastPos = nextPos;
-      applyLeft(liveTrack, coastPos);
+      lastWrittenActual = applyLeft(liveTrack, coastPos);
       const decay = 0.92 ** (dt / 16);
       velocity *= decay;
       if (Math.abs(velocity) < 0.04 || moved < 0.05) {

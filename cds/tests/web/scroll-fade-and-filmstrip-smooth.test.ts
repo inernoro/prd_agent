@@ -4,7 +4,7 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   computeFadeXState,
   computeFadeYState,
@@ -85,7 +85,7 @@ describe('演示底栏丝滑缓动数学函数', () => {
     expect(computeReelGlideDuration(5000)).toBe(420);
   });
 
-  it('在整数像素量化 scrollLeft 环境下，滚轮缓动循环可精确收敛并终止（不死循环）', () => {
+  it('在整数像素量化 scrollLeft 环境下，滚轮缓动循环真实执行多帧并精确收敛终止，外部改滚位时立即让出', () => {
     let actualLeft = 0;
     const fakeTrack = {
       isConnected: true,
@@ -102,8 +102,7 @@ describe('演示底栏丝滑缓动数学函数', () => {
 
     let nextId = 1;
     const callbacks = new Map<number, FrameRequestCallback>();
-    const origWindow = globalThis.window;
-    (globalThis as unknown as { window: Record<string, unknown> }).window = {
+    vi.stubGlobal('window', {
       requestAnimationFrame: (cb: FrameRequestCallback) => {
         const id = nextId++;
         callbacks.set(id, cb);
@@ -113,7 +112,7 @@ describe('演示底栏丝滑缓动数学函数', () => {
         callbacks.delete(id);
       },
       matchMedia: () => ({ matches: false }),
-    };
+    });
 
     try {
       const controller = createReelMotionController(() => fakeTrack);
@@ -126,10 +125,21 @@ describe('演示底栏丝滑缓动数学函数', () => {
         frames += 1;
       }
       expect(callbacks.size).toBe(0);
+      expect(frames).toBeGreaterThan(5);
       expect(frames).toBeLessThan(50);
       expect(actualLeft).toBe(100);
+
+      // 缓动中途被外部焦点/脚本跳转滚位时，下一帧立即终止并不覆写外部滚位
+      controller.impulseWheel(200);
+      expect(callbacks.size).toBe(1);
+      actualLeft = 650;
+      const entries = [...callbacks.entries()];
+      callbacks.clear();
+      for (const [, cb] of entries) cb(16);
+      expect(callbacks.size).toBe(0);
+      expect(actualLeft).toBe(650);
     } finally {
-      (globalThis as unknown as { window: unknown }).window = origWindow;
+      vi.unstubAllGlobals();
     }
   });
 });
@@ -160,6 +170,11 @@ describe('全站零滚动条 + 末尾隐没阴影 + 演示底栏契约', () => {
     expect(surfaceCss).toContain("[data-cds-fade-x='both']");
     expect(surfaceCss).toContain("[data-cds-fade-y='bottom']");
     expect(surfaceCss).toContain('[data-cds-fade-x][data-cds-fade-y]');
+    expect(surfaceCss).toContain(".cds-app-shell[data-main-fade-bottom='true']::after");
+
+    const fadeTs = read('lib/scrollEdgeFade.ts');
+    expect(fadeTs).toContain("el.classList.contains('cds-main')");
+    expect(fadeTs).toContain('start instanceof Element');
   });
 
   it('演示顶栏改用自然措辞「全部 / 当前」，修复未定义 --db-inset 与分隔标签省略号', () => {

@@ -133,6 +133,25 @@ export function syncScrollEdgeFade(el: HTMLElement, stickyTopCache?: WeakMap<HTM
   const hasGeomX = el.scrollWidth > clientW + OVERFLOW_EPS;
   const hasGeomY = el.scrollHeight > clientH + OVERFLOW_EPS;
 
+  if (el.classList.contains('cds-main')) {
+    // `.cds-main` 内部存在未 portal 挂载的全屏 fixed 浮层（如 MonitoringDialog），
+    // 直接给 `.cds-main` 加 mask-image 会把这些浮层裁切在页面容器内并淡化底部；
+    // 改由外层 `.cds-app-shell[data-main-fade-bottom='true']::after` 渲染不拦截点击的底缘渐变。
+    setOrRemoveAttr(el, 'data-cds-fade-x', null);
+    setOrRemoveAttr(el, 'data-cds-fade-y', null);
+    const shell = el.closest<HTMLElement>('.cds-app-shell');
+    if (shell) {
+      const style = hasGeomY ? window.getComputedStyle(el) : null;
+      const showBottom =
+        hasGeomY &&
+        style !== null &&
+        isScrollableOverflow(style.overflowY) &&
+        el.scrollTop + clientH < el.scrollHeight - EDGE_EPS;
+      setOrRemoveAttr(shell, 'data-main-fade-bottom', showBottom ? 'true' : null);
+    }
+    return true;
+  }
+
   if (!hasGeomX && !hasGeomY) {
     setOrRemoveAttr(el, 'data-cds-fade-x', null);
     setOrRemoveAttr(el, 'data-cds-fade-y', null);
@@ -192,19 +211,24 @@ export function installScrollEdgeFades(): () => void {
 
   const tracked = new Set<HTMLElement>();
   const stickyTopCache = new WeakMap<HTMLElement, boolean>();
-  const wheelTargets = new Map<HTMLElement, { pos: number; target: number; raf: number | null }>();
+  const wheelTargets = new Map<
+    HTMLElement,
+    { pos: number; target: number; lastWrittenActual: number; raf: number | null }
+  >();
   let scanTimer: number | null = null;
   let scanRaf: number | null = null;
   let scrollRaf: number | null = null;
   const dirtyScrollEls = new Set<HTMLElement>();
 
   function cancelWheelForAncestors(start: EventTarget | null): void {
-    let cur = start instanceof HTMLElement ? start : null;
+    let cur: Element | null = start instanceof Element ? start : null;
     while (cur && cur !== document.body) {
-      const state = wheelTargets.get(cur);
-      if (state) {
-        if (state.raf !== null) window.cancelAnimationFrame(state.raf);
-        wheelTargets.delete(cur);
+      if (cur instanceof HTMLElement) {
+        const state = wheelTargets.get(cur);
+        if (state) {
+          if (state.raf !== null) window.cancelAnimationFrame(state.raf);
+          wheelTargets.delete(cur);
+        }
       }
       cur = cur.parentElement;
     }
@@ -263,7 +287,8 @@ export function installScrollEdgeFades(): () => void {
     let node = walker.nextNode();
     while (node) {
       if (node instanceof HTMLElement && !shouldSkipElement(node)) {
-        const explicit = node.hasAttribute('data-cds-scroll-fade');
+        const explicit =
+          node.hasAttribute('data-cds-scroll-fade') || node.classList.contains('cds-main');
         const hasOverflow =
           node.scrollWidth > node.clientWidth + OVERFLOW_EPS ||
           node.scrollHeight > node.clientHeight + OVERFLOW_EPS;
@@ -306,8 +331,12 @@ export function installScrollEdgeFades(): () => void {
       return;
     }
     if (event.deltaY === 0) return;
-    let cur = event.target instanceof HTMLElement ? event.target : null;
+    let cur: Element | null = event.target instanceof Element ? event.target : null;
     while (cur && cur !== document.body) {
+      if (!(cur instanceof HTMLElement)) {
+        cur = cur.parentElement;
+        continue;
+      }
       if (cur.hasAttribute('data-cds-own-wheel') || cur.hasAttribute('data-cds-no-scroll-fade')) {
         return;
       }
@@ -334,9 +363,17 @@ export function installScrollEdgeFades(): () => void {
 
           event.preventDefault();
           const el = cur;
-          const prev = wheelTargets.get(el) ?? { pos: el.scrollLeft, target: el.scrollLeft, raf: null };
+          const prev = wheelTargets.get(el) ?? {
+            pos: el.scrollLeft,
+            target: el.scrollLeft,
+            lastWrittenActual: el.scrollLeft,
+            raf: null,
+          };
           const base = prev.raf !== null ? prev.target : el.scrollLeft;
-          if (prev.raf === null) prev.pos = el.scrollLeft;
+          if (prev.raf === null) {
+            prev.pos = el.scrollLeft;
+            prev.lastWrittenActual = el.scrollLeft;
+          }
           const nextTarget = Math.max(0, Math.min(maxScroll, base + delta * 1.1));
           prev.target = nextTarget;
           wheelTargets.set(el, prev);
@@ -359,6 +396,12 @@ export function installScrollEdgeFades(): () => void {
                 wheelTargets.delete(el);
                 return;
               }
+              // 若键盘焦点 / scrollIntoView / 外部脚本改变了实际滚位，立即让出控制权不回拉
+              if (Math.abs(el.scrollLeft - state.lastWrittenActual) > 1.5) {
+                wheelTargets.delete(el);
+                syncScrollEdgeFade(el, stickyTopCache);
+                return;
+              }
               const liveMax = Math.max(0, el.scrollWidth - el.clientWidth);
               state.target = Math.max(0, Math.min(liveMax, state.target));
               const diff = state.target - state.pos;
@@ -370,6 +413,7 @@ export function installScrollEdgeFades(): () => void {
               }
               state.pos += diff * 0.24;
               el.scrollLeft = state.pos;
+              state.lastWrittenActual = el.scrollLeft;
               syncScrollEdgeFade(el, stickyTopCache);
               state.raf = window.requestAnimationFrame(step);
             };

@@ -3329,7 +3329,9 @@ it('多人追加画框后演示仍能直达最后一帧，切换和变宽变窄�
       projectId, ...(new URL(route.request().url()).pathname.endsWith('/boards') ? { boards: [list] } : { board }),
     } }));
     await page.goto(browserDesignUrl({ board: board.id, frame: 'E40', mode: 'present' }));
-    await page.getByTestId('present-board-heading').waitFor();
+    await page.getByTestId('present-mobile-topbar').waitFor();
+    const switcher = page.getByTestId('present-sheet-switcher');
+    expect(await switcher.innerText()).toContain(board.title);
     await applyFixtureStyles(page, css);
     const check = async (code: string) => {
       const tab = page.getByTestId('present-tab-' + code);
@@ -3376,11 +3378,20 @@ it('多人追加画框后演示仍能直达最后一帧，切换和变宽变窄�
     await check('E40');
     for (const width of [1440, 1181, 820, 320]) {
       await page.setViewportSize({ width, height: 812 });
+      if (width === 1440) {
+        expect(await page.getByTestId('present-board-heading').innerText()).toBe(board.title);
+      }
       await check('E40');
     }
-    // 320px 移动端缩放切换已收拢到贴底 Sheet，避免挤占单行顶栏
-    await page.getByTestId('present-sheet-switcher').click();
-    await page.getByTestId('present-fit-toggle-btn').click();
+    // 320 px 时缩放入口在手机顶栏的切换面板内。
+    await switcher.click();
+    const sheet = page.getByTestId('present-mobile-sheet');
+    await sheet.waitFor();
+    expect(await switcher.getAttribute('aria-expanded')).toBe('true');
+    await sheet.getByTestId('present-fit-toggle-btn').click();
+    await sheet.getByRole('button', { name: '关闭', exact: true }).click();
+    await sheet.waitFor({ state: 'hidden' });
+    expect(await switcher.getAttribute('aria-expanded')).toBe('false');
     await expect.poll(() => page.locator('.db-present-stage-box').evaluate(box =>
       box.getBoundingClientRect().left >= 0 && box.getBoundingClientRect().height === 812)).toBe(true);
   }, { viewport: { width: 375, height: 812 } });

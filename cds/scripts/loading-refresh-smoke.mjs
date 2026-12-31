@@ -137,7 +137,7 @@ export async function verifyLoadingRefresh(browser, base, out) {
     failRelation = true; await page.getByRole('button', { name: '刷新', exact: true }).click(); await page.getByRole('alert').filter({ hasText: '合成：关系读取失败' }).waitFor();
     assert(await page.locator('[data-testid="relation-workspace"]').isVisible());
     failRelation = false; await page.getByRole('button', { name: '刷新', exact: true }).click(); await page.getByRole('alert').filter({ hasText: '合成：关系读取失败' }).waitFor({ state: 'hidden' });
-    await page.goto(base + '/release-center?project=fixture-project');
+    await page.goto(base + '/release-center/advanced?project=fixture-project');
     await page.getByRole('button',{name:/^全部环境/}).waitFor();
     // 环境选择器也包含同名 option；必须验证可见矩阵行，而不是第一个同名文本。
     const retainedTargetRow = page.getByRole('region', { name: '全部环境', exact: true }).getByRole('button', { name: /^fixture-release-target / })
