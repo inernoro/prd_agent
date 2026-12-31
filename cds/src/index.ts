@@ -216,6 +216,7 @@ import { buildSelfCheck, readHttpSelfCheckStats, readSelfCheckRuntimeStatus, wir
 import { ensureSelfMonitoring } from './services/self-monitoring-bootstrap.js';
 import { selfStatusCache } from './services/self-status-cache.js';
 import { selfCheckAuth, SELF_CHECK_HEADER } from './services/self-check-auth.js';
+import { attachProductionChanges } from './services/perception-changes.js';
 
 
 // performance.now() includes Node startup and evaluation of static dependencies.
@@ -2947,6 +2948,7 @@ const containerService = new ContainerService(shell, config, {
 }, activeServerEventLogStore, startupStreams, userLogHub);
 
 let shutdownInProgress = false;
+let productionChanges: ReturnType<typeof attachProductionChanges>;
 let startupInspectionPending = false;
 async function recoverReservations() {
   const runtimeRestoreStartedAt = performance.now();
@@ -5204,7 +5206,9 @@ async function shutdown(signal: string): Promise<void> {
   await logReadersShutdown;
   await journalStreams.close().catch(() => console.warn('[shutdown] 系统日志执行槽清理未确认；继续关键状态保存。'));
   const resourceShutdownResults = await resourceShutdown;
-  const resourceCleanupUnconfirmed = resourceShutdownResults.some(result => result.status === 'rejected');
+  const changesPending = (await productionChanges?.close()) === false;
+  if (changesPending) console.warn('[shutdown] 正式变更日志没有全部写入，请按发布单核查。');
+  const resourceCleanupUnconfirmed = changesPending || resourceShutdownResults.some(result => result.status === 'rejected');
   if (resourceCleanupUnconfirmed) console.warn('[shutdown] 能力探针资源收尾未确认；本次退出不会报告成功。');
   await localShell.close().catch(() => {
     console.warn('[shutdown] 观测进程清理尚未确认；继续保存关键状态。');
@@ -5993,6 +5997,10 @@ const serverDeps: ServerDeps = {
 // 发布单有自己的集合。读不出来就停在启动这一步：带着空列表接管，会让排好的计划悄悄消失。
 if (config.mode !== 'executor' && process.env.CDS_MONGO_URI && storageModeContext.resolvedMode.startsWith('mongo')) {
   serverDeps.releaseOrderStore = await openMongoReleaseOrderStore(process.env.CDS_MONGO_URI, process.env.CDS_MONGO_DB || 'cds_state_db');
+}
+// Subscribe before createServer resumes release orders and reconciles interrupted runs.
+if (config.mode !== 'executor' && !isPreviewInstance()) {
+  productionChanges = attachProductionChanges(id => stateService.getReleaseTarget(id));
 }
 const app = createServer(serverDeps);
 if (config.mode !== 'executor' && !isPreviewInstance()) {
@@ -6862,6 +6870,7 @@ ${masterUrl ? `<a class="btn" href="${escHtmlSafe(masterUrl)}" target="_blank" r
     ...(resourceUsageSampler ? { resourceSample: getLatestResourceUsage } : {}),
     deploymentRuns: () => stateService.getDeploymentRuns(),
     unresolvedWebhookDispatches: () => unresolvedWebhookDispatches(stateService.getAllBranches()),
+    changeJournal: productionChanges?.healthy,
     webhookDeliveries: (limit) => stateService.getGithubWebhookDeliveries(limit),
     buildGate: () => buildGateStatus(),
     cycleHealth: () => {

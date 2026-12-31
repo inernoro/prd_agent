@@ -223,6 +223,7 @@ python3 -m perception status
 ## 8. 正式变更的独立订阅
 
 - CDS 写入独占的 `CDS_PERCEPTION_CHANGES_DIR`，独立进程通过 `PERCEPTION_CDS_CHANGES_DIR` 只读挂载该目录。只接收明确标为 production 的 MAP 发布和回滚。发布开始和结果分别记一次。新部署须先核对老目标的环境标记。
+- 正式控制面在恢复发布单前订阅。挂载暂时不可写时，最多暂存 256 条脱敏变更，每 5 秒按原顺序重试。自检项 `release.change-journal` 每分钟核查写权限、积压和溢出。关机前最多等 2 秒清空队列，超时或溢出时按发布单对账。队列在内存中，崩溃后应查原始运行记录。执行器和预览实例不启用该出口。
 - 只有正式 CDS 实例设置 `CDS_PERCEPTION_RECORD_BOOT=1`。直接由 systemd 管理的正式 MAP 服务，可在其启动成功的钩子中运行 `python3 -m perception.record_boot`。使用本次服务的 `INVOCATION_ID` 和专用 `MAP_PERCEPTION_CHANGES_DIR`，进程从 `PERCEPTION_MAP_CHANGES_DIR` 只读接收。进程启动表示观察到启动，不断言故障原因。未装钩子的容器和其他宿主操作尚无覆盖。
 - 在独立进程执行 `python3 -m perception changes`。未接源、记录不完整或过期时返回 2。每个源有自己的目录，首笔记录前会提示缺口。日志按 512 KiB 轮换，保留一份历史，账本保留最近 30 天的正常记录。
 - 从变更列表复制编号，执行 `python3 -m perception --json changes --audit "$ID"`。按尝试顺序核对状态码、响应摘要、字段匹配结果和失败阶段。重试成功后仍能追溯前一次拒收、传输中断或回执不匹配。记录随对应变更清理，不保存原文、令牌或收件人身份。通道受理不能替代设备实收。

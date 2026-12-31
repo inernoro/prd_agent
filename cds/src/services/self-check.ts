@@ -117,6 +117,7 @@ export interface SelfCheckDeps {
   deploymentRuns: () => ReadonlyArray<{ status: string; startedAt: string; finishedAt?: string; heartbeatAt?: string; updatedAt?: string }
     & Partial<Pick<DeploymentRun, 'phase' | 'events' | 'failure'>>>;
   unresolvedWebhookDispatches: () => number;
+  changeJournal?: () => Promise<boolean>;
   webhookDeliveries: (limit: number) => ReadonlyArray<{ receivedAt: string; signatureValid: boolean; dispatchAction: string }>;
   buildGate: () => { active: number; queued: number; max: number; waiters: ReadonlyArray<{ enqueuedAt: string }> };
   /**
@@ -298,6 +299,7 @@ export async function buildSelfCheck(deps: SelfCheckDeps): Promise<SelfCheckDoc>
   const httpRead = boundedSelfRead(() => deps.httpStats(now - HALF_HOUR_MS), null);
   const dockerRead = boundedSelfRead(() => deps.dockerPing(), { ok: false, ms: 3000, detail: 'Docker 检查超时或读取失败' });
   const selfRead = boundedSelfRead(() => deps.selfStatus(), null);
+  const journalRead = deps.changeJournal ? boundedSelfRead(deps.changeJournal, false) : null;
   // Overlap the existing probes. A missing read is never a healthy zero.
   const historyRead = deps.opsHistory
     ? boundedSelfRead(() => deps.opsHistory!(now - 10 * 60_000), null) : null;
@@ -586,6 +588,16 @@ export async function buildSelfCheck(deps: SelfCheckDeps): Promise<SelfCheckDoc>
       status: 'pass',
       output: `近 24 小时有 ${dispatchErrors} 条历史派发失败；是否仍需处理见当前未解决项`, time,
   });
+  if (journalRead) {
+    const healthy = await journalRead;
+    checks.push(monitored({
+      componentId: 'release.change-journal', componentType: 'self', observedUnit: 'flag',
+      observedValue: healthy ? 0 : 1, status: healthy ? 'pass' : 'fail',
+      output: healthy ? '正式变更记录目录可写，未发现积压或丢失'
+        : '正式变更日志不可写、写入积压或队列溢出。请核对挂载和发布单，不能据此认定已通知。',
+    }, { name: 'CDS · 正式变更记录', op: 'eq', value: 0, intervalSeconds: 60,
+      failuresToAlarm: 1, severity: 'P1' }, time));
+  }
   const unresolvedDispatches = deps.unresolvedWebhookDispatches();
   checks.push(monitored({
     componentId: 'webhook.dispatch-unresolved', componentType: 'github',

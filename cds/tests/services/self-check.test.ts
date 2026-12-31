@@ -75,6 +75,20 @@ function healthyDeps(overrides: Partial<SelfCheckDeps> = {}): SelfCheckDeps {
 
 const URL_ = selfCheckUrl(7000);
 
+it('正式变更记录写入或挂载不可用时自动告警，未接源的实例不报红', async () => {
+  const id = 'release.change-journal';
+  expect((await buildSelfCheck(healthyDeps())).checks[id]).toBeUndefined();
+  const check = async (check: () => Promise<boolean>) =>
+    (await buildSelfCheck(healthyDeps({ changeJournal: check }))).checks[id];
+  expect(await check(async () => true)).toMatchObject({ status: 'pass', observedValue: 0 });
+  for (const probe of [async () => false, async () => { throw new Error('private'); }]) {
+    const entry = await check(probe);
+    expect(entry).toMatchObject({ status: 'fail', observedValue: 1,
+      'cds:monitor': { op: 'eq', value: 0, intervalSeconds: 60, failuresToAlarm: 1, severity: 'P1' } });
+    expect(JSON.stringify(entry)).not.toContain('private');
+  }
+});
+
 describe('资源采样探针', () => {
   const id = 'host.resource-sample';
   const ready = { sampledAt: NOW - 1000, intervalMs: 30_000 };

@@ -303,7 +303,6 @@ import { DeploymentVersionService } from './services/deployment-version.js';
 import { ManagedProjectService } from './services/managed-project.js';
 import { ReleaseService } from './services/release-service.js';
 import { setReleaseDriftNotifier, startReleaseRemoteWatcher } from './services/release-remote-watcher.js';
-import { attachProductionChanges } from './services/perception-changes.js';
 import { cdsEventsBus } from './services/cds-events-bus.js';
 import {
   DeploymentDiagnosisService,
@@ -2916,7 +2915,6 @@ export function createServer(deps: ServerDeps): express.Express {
   //
   // 告警出口在这里晚绑定：巡检模块不反向 import 事件总线，「这条要不要叫醒人」的判定
   // 只留在 CDS_EVENT_ALERT_CLASS 一处，不让存活监控一套、发布一套长出两条分发逻辑。
-  attachProductionChanges(id => deps.stateService.getReleaseTarget(id));
   setReleaseDriftNotifier((type, data) => { cdsEventsBus.publish(type, data); });
   startReleaseRemoteWatcher({
     listTargets: () => deps.stateService.getReleaseTargets(),

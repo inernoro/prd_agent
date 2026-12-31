@@ -11,6 +11,7 @@ LEVELS = {"warn": "预告", "failed": "异常", "check": "待核查", "gap": "�
           "quiet": "无样本", "verifying": "恢复待确认", "ok": "正常", "closed": "已复核"}
 NAMES = {
     "host.resource-sample": "CDS 资源采样完整性",
+    "release.change-journal": "正式变更记录",
     "active-models.route-health": "在用模型路由可用性",
     DISK: "CDS 磁盘容量", WEBHOOK: "代码推送派发", WIDGET: "预览状态连接",
     "self.bundle-stale": "CDS 前端版本", VERIFIER: "部署镜像核验", STUCK: "在途部署进度",
@@ -225,6 +226,9 @@ def classify(row, now, extra):
                 result.update(sampledAt=row["at"], recheckedAt=result["observedAt"])
         return result
 
+    if name == "release.change-journal" and project == CDS and level in ("warn", "failed"):
+        return finding(level, "正式变更日志不可写、积压或已有遗漏。发布与重启通知可能不完整。",
+                       "检查挂载和磁盘空间，按发布单和启动时间核对缺口，再核实逐次投递回执。")
     if name == "host.resource-sample" and project == CDS and level in ("warn", "failed"):
         return finding("check", "资源采样过期、时间无效或近 10 分钟出现过缺测，不能据此判断内存不足。",
                        "核对资源热点与最近一次完整采样，再检查对应部署的实际等待原因。")

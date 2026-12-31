@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { lstat, open, rename } from 'node:fs/promises';
+import { access, lstat, open, rename } from 'node:fs/promises';
 import { constants } from 'node:fs';
 import { join, isAbsolute } from 'node:path';
 import { cdsEventsBus, type CdsEventEnvelope } from './cds-events-bus.js';
@@ -36,24 +36,87 @@ export function attachProductionChanges(lookup: Lookup, directory = process.env.
   if (!directory) return;
   const folder = directory;
   const file = join(folder, 'cds-changes.jsonl');
-  let queue = Promise.resolve();
-  function append(row: typeof boot) {
-    queue = queue.then(async () => {
-      if (!isAbsolute(folder) || !(await lstat(folder)).isDirectory()) throw new Error('invalid directory');
-      const old = await lstat(file).catch((e: NodeJS.ErrnoException) => {
-        if (e.code !== 'ENOENT') throw e;
-        return null;
+  // Only keep the redacted projection. A retry of an uncertain fsync uses the same run and
+  // phase, so the reader cannot turn it into another notification.
+  const pending = new Map<string, typeof boot>();
+  let writing: Promise<void> | undefined;
+  let retry: NodeJS.Timeout | undefined;
+  let closing = false, failed = false, lost = false;
+
+  async function checkPath() {
+    if (!isAbsolute(folder) || !(await lstat(folder)).isDirectory()) throw new Error('invalid directory');
+    const old = await lstat(file).catch((e: NodeJS.ErrnoException) => {
+      if (e.code !== 'ENOENT') throw e;
+      return null;
+    });
+    if (old && !old.isFile()) throw new Error('invalid journal');
+    return old;
+  }
+
+  async function healthy() {
+    try {
+      const old = await checkPath();
+      await access(folder, constants.W_OK | constants.X_OK);
+      if (old) await access(file, constants.W_OK);
+      const first = pending.values().next().value;
+      return !lost && !failed && (!first || Date.now() - first.at < 60_000);
+    } catch { return false; }
+  }
+
+  async function flush() {
+    try {
+      for (const [key, row] of pending) {
+        const old = await checkPath();
+        if (old && old.size >= 512 * 1024) await rename(file, file + '.1');
+        const fd = await open(file, constants.O_WRONLY | constants.O_APPEND | constants.O_CREAT | constants.O_NOFOLLOW | constants.O_NONBLOCK, 0o640);
+        try { await fd.writeFile(JSON.stringify(row) + '\n'); await fd.sync(); } finally { await fd.close(); }
+        pending.delete(key);
+      }
+      failed = false;
+    } catch {
+      if (!failed) console.warn('[perception] 正式变更记录写入失败，请检查独立挂载');
+      failed = true;
+    }
+  }
+
+  function drain() {
+    if (!writing && pending.size) {
+      writing = flush().finally(() => {
+        writing = undefined;
+        if (pending.size && !closing) {
+          retry = setTimeout(() => { retry = undefined; drain(); }, 5000);
+          retry.unref();
+        }
       });
-      if (old && !old.isFile()) throw new Error('invalid journal');
-      if (old && old.size >= 512 * 1024) await rename(file, file + '.1');
-      const fd = await open(file, constants.O_WRONLY | constants.O_APPEND | constants.O_CREAT | constants.O_NOFOLLOW | constants.O_NONBLOCK, 0o640);
-      try { await fd.writeFile(JSON.stringify(row) + '\n'); await fd.sync(); } finally { await fd.close(); }
-    }).catch(() => { console.warn('[perception] 正式变更记录写入失败，请检查独立挂载'); });
+    }
+    return writing;
+  }
+
+  function append(row: typeof boot) {
+    const key = row.run + '/' + row.kind;
+    if (pending.has(key)) return;
+    if (pending.size >= 256) {
+      if (!lost) console.warn('[perception] 正式变更队列已满，请按发布单核对遗漏。');
+      lost = true;
+      return;
+    }
+    pending.set(key, row);
+    if (!retry) drain();
   }
   if (process.env.CDS_PERCEPTION_RECORD_BOOT === '1') append(boot);
   const detach = cdsEventsBus.subscribe(e => {
     const change = productionChange(e, lookup, Date.now());
     if (change) append(change);
   });
-  return async () => { detach(); await queue; };
+  async function close() {
+    closing = true;
+    detach();
+    clearTimeout(retry);
+    let timer: NodeJS.Timeout | undefined;
+    try {
+      await Promise.race([drain(), new Promise<void>(resolve => { timer = setTimeout(resolve, 2000); })]);
+      return !pending.size && !lost;
+    } finally { clearTimeout(timer); }
+  }
+  return { healthy, close };
 }
