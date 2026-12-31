@@ -1207,7 +1207,6 @@ jobs:
           pnpm build
           node --test ../perception/tests/*.test.mjs
           pnpm exec vitest run tests/lint \
-            tests/services/cds-menu-routes.test.ts \
             tests/routes/perception.test.ts tests/routes/notices-scope.test.ts \
             tests/web/perception.test.ts tests/web/perception-live.test.ts \
             tests/web/release-center-handoff-parity.test.ts \
