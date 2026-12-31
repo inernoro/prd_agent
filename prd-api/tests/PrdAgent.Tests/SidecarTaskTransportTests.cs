@@ -96,10 +96,62 @@ public sealed class SidecarTaskTransportTests
     }
 
     [Fact]
+    public async Task StopDuringGrantPreparation_PreventsDispatchEvenWhenIssuerRebuildsRequest()
+    {
+        var gate = new SidecarDispatchGate();
+        var original = new SidecarRunRequest { RunId = "preparing", DispatchGate = gate };
+        var transport = new RecordingHandler();
+        var issuer = new TestIssuer(request =>
+        {
+            Assert.True(gate.TryStopBeforeDispatch());
+            return new SidecarRunRequest { RunId = request.RunId };
+        });
+
+        var events = new List<SidecarEvent>();
+        await foreach (var ev in Router(transport, issuer).RunStreamAsync(original, default)) events.Add(ev);
+
+        Assert.Equal(1, issuer.Calls);
+        Assert.Equal(0, transport.Sends);
+        Assert.Equal(SidecarEventType.Error, Assert.Single(events).Type);
+        Assert.Equal("cancelled", events[0].ErrorCode);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task StopDuringPost_IsHandedOffOnlyAfterSuccessfulResponse(bool accepted)
+    {
+        var gate = new SidecarDispatchGate();
+        var request = new SidecarRunRequest { RunId = "starting", DispatchGate = gate };
+        var transport = new RecordingHandler
+        {
+            DuringPost = () =>
+            {
+                Assert.False(gate.TryStopBeforeDispatch());
+                Assert.False(gate.Acceptance.IsCompleted);
+            },
+            Status = accepted ? HttpStatusCode.OK : HttpStatusCode.ServiceUnavailable,
+        };
+        var router = Router(transport, new TestIssuer(r => new SidecarRunRequest { RunId = r.RunId }));
+        var events = new List<SidecarEvent>();
+        await foreach (var ev in router.RunStreamAsync(request, default))
+        {
+            Assert.True(gate.Acceptance.IsCompleted);
+            events.Add(ev);
+        }
+
+        Assert.Equal(accepted, await gate.Acceptance);
+        Assert.Equal(accepted ? SidecarEventType.Done : SidecarEventType.Error, Assert.Single(events).Type);
+        Assert.DoesNotContain("dispatchGate", transport.Body!);
+    }
+
+    [Fact]
     public void SidecarSubject_CannotBeReadOrWrittenThroughJson()
     {
         var options = new JsonSerializerOptions(JsonSerializerDefaults.Web);
-        var json = JsonSerializer.Serialize(new SidecarRunRequest { SubjectUserId = "owner" }, options);
+        var json = JsonSerializer.Serialize(new SidecarRunRequest { SubjectUserId = "owner", DispatchGate = new() }, options);
+        Assert.DoesNotContain("dispatchGate", json);
+        Assert.Null(JsonSerializer.Deserialize<SidecarRunRequest>("{\"dispatchGate\":{}}", options)!.DispatchGate);
         Assert.DoesNotContain("subjectUserId", json);
         Assert.Null(JsonSerializer.Deserialize<SidecarRunRequest>("{\"subjectUserId\":\"spoofed\"}", options)!.SubjectUserId);
     }
@@ -169,12 +221,15 @@ public sealed class SidecarTaskTransportTests
     private sealed class RecordingHandler : HttpMessageHandler
     {
         public int Sends { get; private set; }
+        public Action? DuringPost { get; init; }
+        public HttpStatusCode Status { get; init; } = HttpStatusCode.OK;
         public string? Body { get; private set; }
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
             Sends++;
+            DuringPost?.Invoke();
             Body = await request.Content!.ReadAsStringAsync(ct);
-            return new HttpResponseMessage(HttpStatusCode.OK)
+            return new HttpResponseMessage(Status)
             { Content = new StringContent("event: done\ndata: {\"final_text\":\"ok\"}\n\n", Encoding.UTF8, "text/event-stream") };
         }
     }

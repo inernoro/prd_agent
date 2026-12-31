@@ -140,11 +140,11 @@ public interface IChatAgentTurnQueue
 
     IAsyncEnumerable<ChatAgentTurnJob> DequeueAsync(CancellationToken ct);
 
-    /// <summary>尚未转交运行时时标记取消。已转交则由运行时决定是否能停止。</summary>
-    bool TryStopQueued(string sessionId, string turnId);
+    /// <summary>按会话和轮次查找本机的派发状态，出队不释放。</summary>
+    SidecarDispatchGate? FindDispatch(string sessionId, string turnId);
 
-    /// <summary>原子移交，返回移交前是否已收到停止请求。</summary>
-    bool TakeStopRequest(string sessionId, string turnId);
+    /// <summary>仅在这一轮工作结束时释放，唤醒可能等待接单的停止请求。</summary>
+    void ReleaseDispatch(string sessionId, string turnId);
 }
 
 public sealed record ChatAgentTurnJob(string SessionId, string TurnId)

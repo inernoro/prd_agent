@@ -18,13 +18,17 @@ public class ChatAgentTurnStopTests
         var queue = new InMemoryChatAgentTurnQueue();
         await queue.EnqueueAsync(new("s", "first"), default);
         await queue.EnqueueAsync(new("s", "next"), default);
-        Assert.False(queue.TryStopQueued("another", "first"));
-        Assert.True(queue.TryStopQueued("s", "first"));
-        Assert.True(queue.TryStopQueued("s", "first"));
-        Assert.True(queue.TakeStopRequest("s", "first"));
-        Assert.False(queue.TakeStopRequest("s", "next"));
-        Assert.False(queue.TryStopQueued("s", "first"));
-        Assert.False(queue.TryStopQueued("s", "next"));
+        Assert.Null(queue.FindDispatch("another", "first"));
+        var first = Assert.IsType<SidecarDispatchGate>(queue.FindDispatch("s", "first"));
+        Assert.True(first.TryStopBeforeDispatch());
+        Assert.True(first.TryStopBeforeDispatch());
+        Assert.True(first.StopRequested);
+        Assert.False(first.TryBeginDispatch());
+        Assert.False(queue.FindDispatch("s", "next")!.StopRequested);
+        queue.ReleaseDispatch("s", "first");
+        queue.ReleaseDispatch("s", "next");
+        Assert.Null(queue.FindDispatch("s", "first"));
+        Assert.Null(queue.FindDispatch("s", "next"));
     }
 
     [Fact]
@@ -33,14 +37,32 @@ public class ChatAgentTurnStopTests
         var queue = new InMemoryChatAgentTurnQueue();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
             queue.EnqueueAsync(new("s", "bad"), new CancellationToken(true)).AsTask());
-        Assert.False(queue.TryStopQueued("s", "bad"));
+        Assert.Null(queue.FindDispatch("s", "bad"));
+    }
+
+    [Fact]
+    public async Task DispatchInFlight_WaitsForAcknowledgement_OrWorkerCleanup()
+    {
+        foreach (var accepted in new[] { false, true })
+        {
+            var queue = new InMemoryChatAgentTurnQueue();
+            await queue.EnqueueAsync(new("s", "turn"), default);
+            var dispatch = queue.FindDispatch("s", "turn")!;
+            Assert.True(dispatch.TryBeginDispatch());
+            Assert.False(dispatch.TryStopBeforeDispatch());
+            Assert.False(dispatch.Acceptance.IsCompleted);
+            if (accepted) dispatch.FinishDispatch(accepted: true);
+            queue.ReleaseDispatch("s", "turn");
+            Assert.Equal(accepted, await dispatch.Acceptance.WaitAsync(TimeSpan.FromSeconds(2)));
+        }
     }
 
     [Theory]
     [Trait("Category", "Integration")]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task OnlyOwnerCanStop_AndHistoryKeepsPartialText(bool queued)
+    [InlineData("queued")]
+    [InlineData("preparing")]
+    [InlineData("running")]
+    public async Task OnlyOwnerCanStop_AndHistoryKeepsPartialText(string stage)
     {
         var connection = Environment.GetEnvironmentVariable("MONGODB_TEST_CONNECTION") ?? "mongodb://127.0.0.1:27017";
         var name = $"chat_turn_test_{Guid.NewGuid():N}";
@@ -59,31 +81,41 @@ public class ChatAgentTurnStopTests
             var turn = await service.SendMessageAsync("owner", session.Id, "第一句", default);
             Assert.False(await service.StopTurnAsync("other", session.Id, turn.TurnId, default));
             Assert.False(await service.StopTurnAsync("owner", session.Id, "old", default));
-            if (queued)
+            if (stage == "queued")
             {
                 Assert.True(await service.StopTurnAsync("owner", session.Id, turn.TurnId, default));
             }
             else
             {
-                runtime.Setup(x => x.RunStreamAsync(It.Is<SidecarRunRequest>(r => r.RunId == turn.TurnId), default))
+                runtime.Setup(x => x.RunStreamAsync(It.Is<SidecarRunRequest>(r => r.RunId == turn.TurnId && r.DispatchGate == queue.FindDispatch(session.Id, turn.TurnId)), default))
                     .Returns(StreamUntilStopped());
                 runtime.Setup(x => x.CancelRunAsync(turn.TurnId, default)).ReturnsAsync(new SidecarCancelResult(true));
             }
 
             await service.RunTurnAsync(session.Id, turn.TurnId, default);
-            runtime.Verify(x => x.CancelRunAsync(turn.TurnId, default), queued ? Times.Never() : Times.Once());
+            runtime.Verify(x => x.CancelRunAsync(turn.TurnId, default), stage == "running" ? Times.Once() : Times.Never());
             var messages = await service.ListMessagesAsync("owner", session.Id, 10, default);
             var reply = Assert.Single(messages, m => m.Role == ChatAgentRoles.Assistant);
             Assert.Equal(ChatAgentMessageStatus.Stopped, reply.Status);
-            Assert.Equal(queued ? "" : "已生成的部分", reply.Content);
+            Assert.Equal(stage == "running" ? "已生成的部分" : "", reply.Content);
             Assert.False(await service.StopTurnAsync("owner", session.Id, turn.TurnId, default));
             var next = await service.SendMessageAsync("owner", session.Id, "继续", default);
             Assert.NotEqual(turn.TurnId, next.TurnId);
             Assert.False(await service.StopTurnAsync("owner", session.Id, turn.TurnId, default));
-            Assert.False(queue.TakeStopRequest(session.Id, next.TurnId));
+            Assert.False(queue.FindDispatch(session.Id, next.TurnId)!.StopRequested);
 
             async IAsyncEnumerable<SidecarEvent> StreamUntilStopped()
             {
+                var dispatch = queue.FindDispatch(session.Id, turn.TurnId)!;
+                if (stage == "preparing")
+                {
+                    Assert.True(await service.StopTurnAsync("owner", session.Id, turn.TurnId, default));
+                    Assert.False(dispatch.TryBeginDispatch());
+                    yield return new SidecarEvent { Type = SidecarEventType.Error, ErrorCode = "cancelled" };
+                    yield break;
+                }
+                Assert.True(dispatch.TryBeginDispatch());
+                dispatch.FinishDispatch(accepted: true);
                 yield return new SidecarEvent { Type = SidecarEventType.TextDelta, Text = "已生成的部分" };
                 Assert.True(await service.StopTurnAsync("owner", session.Id, turn.TurnId, default));
                 yield return new SidecarEvent { Type = SidecarEventType.Error, ErrorCode = "cancelled" };

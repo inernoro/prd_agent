@@ -225,7 +225,12 @@ public sealed class ChatAgentService : IChatAgentService
             & Builders<ChatAgentMessage>.Filter.Eq(m => m.DeploymentSlug, DeploymentScope.Current)
             & Builders<ChatAgentMessage>.Filter.Eq(m => m.Status, ChatAgentMessageStatus.Running);
         if (!await _db.ChatAgentMessages.Find(running).AnyAsync(ct)) return false;
-        if (_queue.TryStopQueued(sessionId, turnId)) return true;
+        if (_queue.FindDispatch(sessionId, turnId) is { } dispatch)
+        {
+            if (dispatch.TryStopBeforeDispatch()) return true;
+            // HTTP 派发途中不要抢先调用 cancel。请求方即使断连，也要完成已提交的停止操作。
+            if (!await dispatch.Acceptance) return false;
+        }
 
         // 确认接收取消请求后仍由运行时的终态事件结算，避免截断已生成内容。
         var result = await _runtime.CancelRunAsync(turnId, CancellationToken.None);
@@ -260,6 +265,7 @@ public sealed class ChatAgentService : IChatAgentService
         var request = new SidecarRunRequest
         {
             RunId = turnId,
+            DispatchGate = _queue.FindDispatch(sessionId, turnId),
             SubjectUserId = session.UserId,
             Model = string.IsNullOrWhiteSpace(session.Model) ? opts.Model : session.Model!,
             SystemPrompt = opts.SystemPrompt,
@@ -284,7 +290,7 @@ public sealed class ChatAgentService : IChatAgentService
         var finished = false;
         var toolNames = new Dictionary<string, string>(StringComparer.Ordinal);
 
-        if (_queue.TakeStopRequest(sessionId, turnId))
+        if (request.DispatchGate?.StopRequested == true)
         {
             await CompleteTurnAsync(sessionId, turnId, string.Empty, null, null, CancellationToken.None, stopped: true);
             return;

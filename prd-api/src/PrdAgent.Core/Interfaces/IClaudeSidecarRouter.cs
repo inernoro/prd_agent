@@ -86,9 +86,30 @@ public sealed class SidecarEvent
     public string? SidecarName { get; init; }
 }
 
+/// <summary>
+/// 一轮任务从本地准备到运行时接单的交接。派发前可以直接拦截；POST 已发出时，
+/// 停止方等接单结果再发送取消，避免运行时尚未登记该轮次就返回找不到。
+/// </summary>
+public sealed class SidecarDispatchGate
+{
+    private const int Preparing = 0, Stopped = 1, Sending = 2;
+    private int _state;
+    private readonly TaskCompletionSource<bool> _accepted = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    public bool StopRequested => Volatile.Read(ref _state) == Stopped;
+    public bool TryStopBeforeDispatch() => Interlocked.CompareExchange(ref _state, Stopped, Preparing) != Sending;
+    public bool TryBeginDispatch() => Interlocked.CompareExchange(ref _state, Sending, Preparing) == Preparing;
+    public Task<bool> Acceptance => _accepted.Task;
+    public void FinishDispatch(bool accepted) => _accepted.TrySetResult(accepted);
+}
+
 /// <summary>调用 sidecar 的运行请求；序列化时由 router 负责，业务层不直接拼 JSON。</summary>
 public sealed class SidecarRunRequest
 {
+    /// <summary>仅本进程传递，不进入任务凭据或网络载荷。</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public SidecarDispatchGate? DispatchGate { get; init; }
+
     /// <summary>服务端业务归属；不能通过请求 JSON 设置，也不构成执行授权。</summary>
     [System.Text.Json.Serialization.JsonIgnore]
     public string? SubjectUserId { get; init; }
