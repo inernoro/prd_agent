@@ -1308,18 +1308,25 @@ export function DesignBoardCanvas({
       key: string;
       sheet: DesignBoardSheet;
       sheetIndex: number;
+      sheetTitle: string;
       frame: DesignBoardFrame;
+      frameTitle: string;
+      meta: ReturnType<typeof extractBoardFramePreviewMeta>;
       frameIndexInSheet: number;
       isFirstInSheet: boolean;
     }> = [];
     if (effectivePresentScope === 'all') {
       presentSheets.forEach((sheet, sheetIndex) => {
+        const sheetTitle = cleanBoardSheetTitle(sheet.title, sheetIndex);
         sheet.frames.forEach((frame, frameIndexInSheet) => {
           out.push({
             key: `${sheet.id}::${frame.id}`,
             sheet,
             sheetIndex,
+            sheetTitle,
             frame,
+            frameTitle: cleanFrameDisplayTitle(frame.code, frame.title),
+            meta: extractBoardFramePreviewMeta(frame),
             frameIndexInSheet,
             isFirstInSheet: frameIndexInSheet === 0,
           });
@@ -1332,12 +1339,16 @@ export function DesignBoardCanvas({
       );
       const currentSheet = presentSheets[idx];
       if (currentSheet) {
+        const sheetTitle = cleanBoardSheetTitle(currentSheet.title, idx);
         currentSheet.frames.forEach((frame, frameIndexInSheet) => {
           out.push({
             key: `${currentSheet.id}::${frame.id}`,
             sheet: currentSheet,
             sheetIndex: idx,
+            sheetTitle,
             frame,
+            frameTitle: cleanFrameDisplayTitle(frame.code, frame.title),
+            meta: extractBoardFramePreviewMeta(frame),
             frameIndexInSheet,
             isFirstInSheet: frameIndexInSheet === 0,
           });
@@ -1900,10 +1911,39 @@ export function DesignBoardCanvas({
     const track = presentReelTrackRef.current;
     if (!track) return undefined;
 
+    const dock = track.closest<HTMLElement>('[data-cds-fade-host]');
+    const syncReelFadeFast = (liveTrack: HTMLElement) => {
+      const maxScroll = liveTrack.scrollWidth - liveTrack.clientWidth;
+      let nextFade: 'left' | 'right' | 'both' | null = null;
+      if (maxScroll > 3) {
+        const canLeft = liveTrack.scrollLeft > 2;
+        const canRight = liveTrack.scrollLeft < maxScroll - 2;
+        nextFade = canLeft && canRight ? 'both' : canLeft ? 'left' : canRight ? 'right' : null;
+      }
+      if (nextFade === liveTrack.getAttribute('data-cds-fade-x')) return;
+      if (nextFade === null) {
+        liveTrack.removeAttribute('data-cds-fade-x');
+      } else {
+        liveTrack.setAttribute('data-cds-fade-x', nextFade);
+      }
+      if (dock) {
+        if (nextFade === 'left' || nextFade === 'both') {
+          dock.setAttribute('data-fade-left', 'true');
+        } else {
+          dock.removeAttribute('data-fade-left');
+        }
+        if (nextFade === 'right' || nextFade === 'both') {
+          dock.setAttribute('data-fade-right', 'true');
+        } else {
+          dock.removeAttribute('data-fade-right');
+        }
+      }
+    };
+
     const controller = createReelMotionController(
       () => presentReelTrackRef.current,
       liveTrack => {
-        syncScrollEdgeFade(liveTrack);
+        syncReelFadeFast(liveTrack);
       },
     );
     reelMotionRef.current = controller;
@@ -1985,7 +2025,7 @@ export function DesignBoardCanvas({
       dragState.lastAt = now;
       const maxScroll = Math.max(0, track.scrollWidth - track.clientWidth);
       track.scrollLeft = Math.max(0, Math.min(maxScroll, dragState.startScrollLeft - dx));
-      syncScrollEdgeFade(track);
+      syncReelFadeFast(track);
     };
 
     const finishDrag = (event: PointerEvent) => {
@@ -5443,15 +5483,12 @@ export function DesignBoardCanvas({
             aria-label="演示放映滚轮序列"
           >
             {presentPlaylist.map((item, idx) => {
-              const { sheet, sheetIndex, frame, isFirstInSheet } = item;
+              const { sheet, sheetIndex, sheetTitle, frame, frameTitle, meta, isFirstInSheet } = item;
               const isCurrent = item.key === activePresentItem.key;
               const reelState: 'past' | 'current' | 'upcoming' =
                 idx < currentIndex ? 'past' : isCurrent ? 'current' : 'upcoming';
               const stateText =
                 reelState === 'past' ? '已放映' : reelState === 'current' ? '放映中' : '待放映';
-              const frameTitle = cleanFrameDisplayTitle(frame.code, frame.title);
-              const meta = extractBoardFramePreviewMeta(frame);
-              const sheetTitle = cleanBoardSheetTitle(sheet.title, sheetIndex);
               return (
                 <Fragment key={item.key}>
                   {effectivePresentScope === 'all' && isFirstInSheet && (
