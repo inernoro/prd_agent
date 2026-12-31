@@ -684,7 +684,12 @@ describe('独立草稿顶栏减法、稿纸新旧与 Agent 改动感知，以及
       expect(await page.getByTestId('present-frame-counter').textContent()).toContain('2 / 7');
       await page.getByTestId('present-next-btn').click();
       expect(await page.getByTestId('present-frame-counter').textContent()).toContain('3 / 7');
-      expect(await page.getByTestId('present-sheet-switcher').inputValue()).toBe(sheet2.sheet.id);
+      expect(await page.getByTestId('present-sheet-switcher').getAttribute('data-sheet-id')).toBe(sheet2.sheet.id);
+      // Verify custom centered sheet popover opens cleanly (replaces native <select>)
+      await page.getByTestId('present-sheet-switcher').click();
+      await page.getByTestId('present-sheet-popover').waitFor();
+      await page.keyboard.press('Escape');
+      expect(await page.getByTestId('present-sheet-popover').count()).toBe(0);
       await page.getByTestId('present-next-btn').click();
       expect(await page.getByTestId('present-frame-counter').textContent()).toContain('4 / 7');
       // Narrow from 「全部」 to 「本纸」 while on sheet-2's 2nd frame (sheet-2 has 4 frames) -> must stay on 2 / 4 (NOT jump back to entry frame!)
@@ -712,15 +717,32 @@ describe('独立草稿顶栏减法、稿纸新旧与 Agent 改动感知，以及
       await page.getByTestId('present-exit-btn').click();
       await page.getByTestId('board-all-artifacts-view').waitFor();
 
-      // Search -> button count matches actual cross-sheet playback total (7), and clicking card jumps straight to sheet-3's frame!
+      // Search -> single deduplicated topbar present button reflects total cross-sheet frames (7), and clicking card jumps straight to sheet-3's frame!
       await page.getByTestId('all-artifacts-search').fill('移动端首屏');
       expect(await page.locator('[data-testid^="all-artifacts-card-"]').count()).toBe(1);
-      expect(await page.getByTestId('all-artifacts-present-btn').textContent()).toContain('7 屏');
+      expect(await page.getByTestId('all-artifacts-present-btn').count()).toBe(0);
+      expect(await page.getByTestId('board-open-present-btn').textContent()).toContain('7 屏');
       await page.getByTestId(`all-artifacts-card-${sheet3.sheet.id}-01-mob`).click();
       await page.getByTestId('board-frame-01-mob').waitFor();
       expect(await page.getByTestId('board-all-artifacts-view').count()).toBe(0);
 
-      // 5. Narrow folded (680x900) & Mobile (375x812): zero redundant dropdown, zero horizontal overflow, overview works!
+      // 4b. Narrow desktop (960x760): overflow '...' collapses low-freq tools so draft title stays readable (never collapsed to 2 chars!)
+      await page.setViewportSize({ width: 960, height: 760 });
+      await page.waitForTimeout(100);
+      const narrow960 = await page.evaluate(() => {
+        const titleEl = document.querySelector<HTMLElement>('[data-testid="board-static-title"]')!;
+        const moreEl = document.querySelector<HTMLElement>('[data-testid="board-more-tools-trigger"]')!;
+        return {
+          titleWidth: Math.round(titleEl.getBoundingClientRect().width),
+          moreVisible: window.getComputedStyle(moreEl).display !== 'none' && moreEl.getBoundingClientRect().width > 0,
+          overflowX: document.documentElement.scrollWidth > window.innerWidth,
+        };
+      });
+      expect(narrow960.overflowX).toBe(false);
+      expect(narrow960.moreVisible).toBe(true);
+      expect(narrow960.titleWidth).toBeGreaterThan(100);
+
+      // 5. Mobile (375x812): zero redundant dropdown, zero horizontal overflow, clean 2-row topbar + single-row non-overlapping Present header!
       await page.setViewportSize({ width: 375, height: 812 });
       await page.getByTestId('board-mobile-topbar').waitFor();
       await page.waitForTimeout(120);
@@ -729,13 +751,44 @@ describe('独立草稿顶栏减法、稿纸新旧与 Agent 改动感知，以及
         overflowX: document.documentElement.scrollWidth > window.innerWidth,
         hasAllBtn: document.querySelectorAll('[data-testid="board-all-artifacts-btn"]').length === 1,
         hasSheetBtn: document.querySelectorAll('[data-testid="board-sheet-switcher"]').length === 1,
+        hasMoreBtn: document.querySelectorAll('[data-testid="board-mobile-more-btn"]').length === 1,
       }));
       expect(mobileCheck).toEqual({
         hasOldDraftDropdown: false,
         overflowX: false,
         hasAllBtn: true,
         hasSheetBtn: true,
+        hasMoreBtn: true,
       });
+
+      // Verify Mobile Present mode header has zero physical overlap and opens Bottom Sheet on center pill tap
+      await page.getByTestId('board-open-present-btn').click();
+      await page.getByTestId('present-mobile-topbar').waitFor();
+      const mobilePresentAudit = await page.evaluate(() => {
+        const hdr = document.querySelector<HTMLElement>('[data-testid="present-mobile-topbar"]')!;
+        const exitRect = hdr.querySelector<HTMLElement>('[data-testid="present-exit-btn"]')!.getBoundingClientRect();
+        const centerRect = hdr.querySelector<HTMLElement>('[data-testid="present-sheet-switcher"]')!.getBoundingClientRect();
+        const voteRect = hdr.querySelector<HTMLElement>('[data-testid="present-vote-btn"]')!.getBoundingClientRect();
+        return {
+          hdrHeight: Math.round(hdr.getBoundingClientRect().height),
+          noOverlapLeftCenter: exitRect.right <= centerRect.left + 1,
+          noOverlapCenterRight: centerRect.right <= voteRect.left + 1,
+          overflowX: document.documentElement.scrollWidth > window.innerWidth,
+        };
+      });
+      expect(mobilePresentAudit).toEqual({
+        hdrHeight: expect.any(Number),
+        noOverlapLeftCenter: true,
+        noOverlapCenterRight: true,
+        overflowX: false,
+      });
+      expect(mobilePresentAudit.hdrHeight).toBeLessThanOrEqual(54);
+      await page.getByTestId('present-sheet-switcher').click();
+      await page.getByTestId('present-mobile-sheet').waitFor();
+      await page.keyboard.press('Escape');
+      expect(await page.getByTestId('present-mobile-sheet').count()).toBe(0);
+      await page.getByTestId('present-exit-btn').click();
+      await page.getByTestId('board-mobile-topbar').waitFor();
 
       await page.locator('html').evaluate(el => el.setAttribute('data-theme', 'dark'));
       await page.getByTestId('board-sheet-switcher').click();
