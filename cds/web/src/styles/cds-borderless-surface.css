@@ -220,6 +220,33 @@ html[data-ui-scale='100'] {
   border-radius: 0.625rem;
 }
 
+/* 手机抽屉沿用现有导航与工具顺序。每格预留独立触区，避免窄屏下相邻图标互相截获点击。 */
+.cds-mobile-drawer-panel .cds-rail-dock {
+  grid-template-columns: repeat(auto-fit, minmax(46px, 1fr));
+}
+
+.cds-mobile-drawer-panel :is(.cds-rail-section, .cds-rail-dock) {
+  row-gap: 12px;
+  flex-shrink: 0;
+}
+
+.cds-mobile-drawer-panel :is(.cds-mobile-drawer-head .cds-icon-button, .cds-rail-item, .cds-site-notice-trigger) {
+  position: relative;
+  height: 34px;
+  flex-shrink: 0;
+  font-size: 13px;
+}
+
+.cds-mobile-drawer-panel :is(.cds-mobile-drawer-head .cds-icon-button, .cds-rail-dock .cds-rail-item, .cds-site-notice-trigger) {
+  width: 34px;
+}
+
+.cds-mobile-drawer-panel :is(.cds-mobile-drawer-head .cds-icon-button, .cds-rail-item, .cds-site-notice-trigger)::after {
+  content: '';
+  position: absolute;
+  inset: -6px;
+}
+
 .cds-touch-target:is(:disabled, [aria-disabled='true'])::after {
   pointer-events: none;
 }
