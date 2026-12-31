@@ -170,7 +170,7 @@ a.ep-decision-source { color: color-mix(in srgb, var(--ep-info) 77%, var(--ep-fg
 .ep-roadmap-header p, .ep-road-legend { color: var(--ep-muted); font-size: 12.5px; line-height: 19.6px; }
 .ep-roadmap-header .ep-button { min-height: 28px; font-size: 12.5px; white-space: nowrap; }
 .ep-roadmap-header .ep-button svg { width: 16px; height: 16px; }
-.ep-road-scroll { overflow-x: auto; scrollbar-width: thin; }
+.ep-road-scroll { overflow-x: auto; scrollbar-width: none; }
 
 .ep-road-chart {
   --road-label-width: min(22.35%, 224px);
