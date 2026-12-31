@@ -53,7 +53,7 @@ export function OwnerDecorator({ initialBio, initialBackground, onSaved }: Owner
       <button
         type="button"
         onClick={() => setOpen(true)}
-        className="inline-flex items-center gap-1.5 rounded-lg border border-token-subtle bg-token-nested px-3 py-1.5 text-xs text-token-secondary backdrop-blur-sm transition-all hover-border-token hover-bg-soft hover-text-primary"
+        className="mobile-tap-target inline-flex items-center gap-1.5 rounded-lg max-md:col-start-3 max-md:row-start-1 max-md:px-2 max-md:text-sm border border-token-subtle bg-token-nested px-3 py-1.5 text-xs text-token-secondary backdrop-blur-sm transition-all hover-border-token hover-bg-soft hover-text-primary"
         title="装修我的公开页（仅自己可见入口）"
       >
         <Pencil size={12} />
@@ -64,7 +64,7 @@ export function OwnerDecorator({ initialBio, initialBackground, onSaved }: Owner
   }
 
   return (
-    <div className="surface-tone-dark rounded-2xl border border-token-subtle bg-[#0f1014]/90 p-4 backdrop-blur-xl">
+    <div className="surface-tone-dark max-md:col-span-full max-md:min-w-0 rounded-2xl border border-token-subtle bg-[#0f1014]/90 p-4 backdrop-blur-xl">
       <div className="mb-3 flex items-center justify-between">
         <div className="flex items-center gap-2 text-[13px] font-medium text-token-primary">
           <Palette size={14} />
@@ -73,7 +73,7 @@ export function OwnerDecorator({ initialBio, initialBackground, onSaved }: Owner
         <button
           type="button"
           onClick={() => setOpen(false)}
-          className="rounded-md p-1 text-token-secondary transition-colors hover-bg-soft hover-text-primary"
+          className="mobile-tap-target max-md:inline-flex max-md:items-center max-md:justify-center rounded-md p-1 text-token-secondary transition-colors hover-bg-soft hover-text-primary"
           aria-label="关闭"
         >
           <X size={14} />
@@ -89,7 +89,7 @@ export function OwnerDecorator({ initialBio, initialBackground, onSaved }: Owner
           onChange={(e) => setBio(e.target.value.slice(0, 500))}
           placeholder="写一句让访客更了解你的话——你的领域、你擅长什么、你在做什么"
           rows={3}
-          className="w-full resize-none rounded-lg border border-token-subtle bg-token-nested px-3 py-2 text-[13px] text-token-primary outline-none transition-colors placeholder-token-muted focus:border-[var(--border-focus)]"
+          className="w-full resize-none max-md:text-base rounded-lg border border-token-subtle bg-token-nested px-3 py-2 text-[13px] text-token-primary outline-none transition-colors placeholder-token-muted focus:border-[var(--border-focus)]"
         />
         <div className="mt-1 flex justify-end text-[10px] text-token-muted">
           {bio.length} / 500
@@ -100,7 +100,7 @@ export function OwnerDecorator({ initialBio, initialBackground, onSaved }: Owner
         <label className="mb-1.5 block text-[11px] uppercase tracking-wide text-token-secondary">
           背景主题
         </label>
-        <div className="grid grid-cols-4 gap-2">
+        <div className="grid grid-cols-4 gap-2 max-md:grid-cols-3">
           {PROFILE_BACKGROUND_THEMES.map((t) => (
             <BackgroundSwatch
               key={t.key}
@@ -118,7 +118,7 @@ export function OwnerDecorator({ initialBio, initialBackground, onSaved }: Owner
         </div>
       )}
 
-      <div className="flex items-center justify-end gap-2">
+      <div className="mobile-tap-row flex items-center justify-end gap-2">
         <button
           type="button"
           onClick={() => setOpen(false)}
@@ -155,7 +155,7 @@ function BackgroundSwatch({
       type="button"
       onClick={onClick}
       data-selected={active ? 'true' : undefined}
-      className="surface-selectable surface-thumb-hover relative overflow-hidden rounded-lg border border-token-subtle transition-colors"
+      className="mobile-tap-target surface-selectable surface-thumb-hover relative overflow-hidden rounded-lg border border-token-subtle transition-colors"
       title={theme.label}
       style={{ aspectRatio: '4 / 3', background: theme.base }}
     >

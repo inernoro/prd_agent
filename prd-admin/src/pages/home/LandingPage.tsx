@@ -129,7 +129,7 @@ function LandingInner() {
       {/* 顶栏 */}
       <nav className="fixed top-0 left-0 right-0 z-50">
         <div
-          className="mx-auto px-4 md:px-6 py-4"
+          className="mx-auto px-4 md:px-6 py-4 max-md:py-2 max-[360px]:px-2"
           style={{
             // 素色材质下 blur 被全局清除：渐变主体加深，导航文字不再靠 blur 才能压住滚动内容
             background:
@@ -167,12 +167,12 @@ function LandingInner() {
             </div>
 
             {/* 右上角：语言切换 + 登录 + 移动 hamburger */}
-            <div className="flex items-center gap-2 md:gap-3">
+            <div className="flex items-center gap-2 md:gap-3 max-[360px]:gap-1">
               <LanguageToggle />
 
               <button
                 onClick={handleGetStarted}
-                className="shrink-0 whitespace-nowrap px-3 md:px-4 py-2 rounded-full text-[13px] font-medium transition-all duration-200 hover:scale-[1.02]"
+                className="mobile-touch shrink-0 whitespace-nowrap px-3 md:px-4 py-2 rounded-full text-[13px] font-medium transition-all duration-200 hover:scale-[1.02]"
                 style={{
                   background: HERO_GRADIENT,
                   color: HERO_GRADIENT_FG,
@@ -186,7 +186,7 @@ function LandingInner() {
 
               <button
                 onClick={() => setMobileMenuOpen(true)}
-                className="md:hidden flex items-center justify-center w-9 h-9 rounded-lg text-token-secondary hover:text-token-primary hover-bg-soft transition-colors"
+                className="md:hidden mobile-tap-target flex items-center justify-center w-9 h-9 rounded-lg text-token-secondary hover:text-token-primary hover-bg-soft transition-colors"
                 aria-label="Open menu"
               >
                 <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
@@ -213,7 +213,7 @@ function LandingInner() {
               </div>
               <button
                 onClick={() => setMobileMenuOpen(false)}
-                className="flex items-center justify-center w-9 h-9 rounded-lg text-token-secondary hover:text-token-primary hover-bg-soft transition-colors"
+                className="mobile-tap-target flex items-center justify-center w-9 h-9 rounded-lg text-token-secondary hover:text-token-primary hover-bg-soft transition-colors"
                 aria-label="Close menu"
               >
                 <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>

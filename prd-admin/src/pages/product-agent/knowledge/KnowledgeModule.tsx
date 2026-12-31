@@ -7,6 +7,8 @@
  */
 import { useCallback, useEffect, useState } from 'react';
 import { List, Layers, FolderTree, Tags } from 'lucide-react';
+import { SegmentPills } from '@/components/design/SegmentPills';
+import { useIsMobile } from '@/hooks/useBreakpoint';
 import { MapSectionLoader } from '@/components/ui/VideoLoader';
 import { getDocumentStore, updateDocumentStore, listDocumentEntries } from '@/services';
 import type { DocumentStore, DocumentEntry } from '@/services/contracts/documentStore';
@@ -27,6 +29,7 @@ const TABS: { key: KnowledgeTab; label: string; icon: typeof List }[] = [
 ];
 
 export function KnowledgeModule({ productId }: { productId: string }) {
+  const mobile = useIsMobile();
   const [storeId, setStoreId] = useState<string | null>(null);
   const [store, setStore] = useState<DocumentStore | null>(null);
   const [versions, setVersions] = useState<ProductVersion[]>([]);
@@ -86,9 +89,18 @@ export function KnowledgeModule({ productId }: { productId: string }) {
   if (!storeId) return <div className="text-sm text-token-muted text-center py-10">知识库加载失败</div>;
 
   return (
-    <div className="h-full min-h-0 flex flex-col gap-3 p-4">
+    <div className="pa-knowledge h-full min-h-0 flex flex-col gap-3 p-4">
       <div className="shrink-0 flex items-center gap-1" data-tour-id="knowledge-tabs">
-        {TABS.map((t) => {
+        {mobile ? (
+          <SegmentPills<KnowledgeTab> ariaLabel="知识库分类" className="w-full"
+            value={tab} onChange={setTab}
+            options={[
+              { value: 'list', label: '列表', title: '知识列表' },
+              { value: 'category', label: '分类', title: '分类管理' },
+              { value: 'folder', label: '文件夹', title: '文件夹管理' },
+              { value: 'tag', label: '标签', title: '标签管理' },
+            ]} />
+        ) : TABS.map((t) => {
           const Icon = t.icon;
           const on = tab === t.key;
           return (

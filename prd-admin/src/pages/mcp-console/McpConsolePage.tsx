@@ -782,13 +782,15 @@ export function ClientRow({
       <div className="mcp-client-grid">
         <div className="mcp-client-col-main">
           {onToggleSelect && (
-            <input
-              type="checkbox"
-              className="mcp-row-checkbox"
-              checked={selected}
-              aria-label={`选择 ${client.name}`}
-              onChange={onToggleSelect}
-            />
+            <label className="contents max-md:grid max-md:size-11 max-md:shrink-0 max-md:place-items-center">
+              <input
+                type="checkbox"
+                className="mcp-row-checkbox"
+                checked={selected}
+                aria-label={`选择 ${client.name}`}
+                onChange={onToggleSelect}
+              />
+            </label>
           )}
           <span className="mcp-client-avatar" style={{ color: identity.text, background: identity.soft }} title="客户端图标">
             <IdentityIcon size={16} aria-hidden />

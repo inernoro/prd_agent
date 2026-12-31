@@ -20,7 +20,7 @@ export default function VideoLibraryPage() {
         <div className="absolute inset-0 -z-10 bg-gradient-to-r from-[var(--media-card-base)] via-[var(--media-card-glass)] to-transparent" aria-hidden />
         <Clapperboard className="mb-2 text-[var(--text-on-media-muted)]" size={20} aria-hidden />
         <h1 className="m-0 text-3xl font-semibold tracking-tight md:text-4xl">视频</h1>
-        <Link to="/quick-creation-agent?from=videos" className="mt-5 inline-flex min-h-10 w-fit items-center gap-2 rounded-lg bg-[var(--button-primary-bg)] px-3 text-sm font-semibold text-[var(--button-primary-fg)] hover:bg-[var(--button-primary-bg-hover)]">
+        <Link to="/quick-creation-agent?from=videos" className="mobile-touch mt-5 inline-flex min-h-10 w-fit items-center gap-2 rounded-lg bg-[var(--button-primary-bg)] px-3 text-sm font-semibold text-[var(--button-primary-fg)] hover:bg-[var(--button-primary-bg-hover)]">
           <Plus size={16} aria-hidden />生成视频
         </Link>
       </header>

@@ -1250,7 +1250,7 @@ export function ArenaPage() {
             aria-label="添加附件"
             onClick={handleAttachmentClick}
             disabled={isStreaming || slots.length === 0 || attachments.length >= MAX_ATTACHMENTS}
-            className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-lg hover-bg-soft disabled:cursor-not-allowed disabled:opacity-40"
+            className="mobile-tap-target flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-lg hover-bg-soft disabled:cursor-not-allowed disabled:opacity-40"
             title={`添加附件 (${attachments.length}/${MAX_ATTACHMENTS})`}
           >
             <Paperclip size={16} />
@@ -1288,7 +1288,7 @@ export function ArenaPage() {
                 onClick={() => { setGroupDropdownOpen(!groupDropdownOpen); if (!groupDropdownOpen && manageMode) loadAdminGroups(); }}
                 disabled={lineupLoading || isStreaming}
                 className={cn(
-                  'toolbar-fill flex items-center gap-2 h-[34px] px-3 text-[13px] text-token-primary',
+                  'mobile-tap-compact toolbar-fill flex items-center gap-2 h-[34px] px-3 text-[13px] text-token-primary',
                   'disabled:opacity-50 disabled:cursor-not-allowed'
                 )}
               >
