@@ -1886,7 +1886,7 @@ describe('已发布的演示、评论和交付布局', () => {
       await enter.click();
       await page.locator('[data-back-plan]').click();
       expect(await enter.evaluate(el => el === document.activeElement)).toBe(true);
-      for (const exit of ['关闭', 'Escape', '返回后续计划']) {
+      for (const exit of ['关闭', 'Escape', '返回后续计划', ...(width === 375 ? ['下拉'] : [])]) {
         await enter.click();
         await page.locator('[data-snapshot-proof]').click();
         await proof.waitFor();
@@ -1896,6 +1896,12 @@ describe('已发布的演示、评论和交付布局', () => {
             const titlePixels = () => title.screenshot({ animations: 'disabled' });
             const initial = await titlePixels();
             const header = proof.locator('header');
+            const sheet = await header.evaluate(el => {
+              const rect = el.closest('dialog')!.getBoundingClientRect();
+              const handle = getComputedStyle(el, '::before');
+              return [rect.width, rect.bottom, el.getBoundingClientRect().height, handle.width, handle.height];
+            });
+            expect(sheet).toEqual([375, 812, 48, '36px', '4px']);
             await header.evaluate(el => { el.style.willChange = 'transform'; });
             try {
               expect((await titlePixels()).equals(initial), '手机图证标题独立合成后字形位置应一致').toBe(true);
@@ -1915,7 +1921,19 @@ describe('已发布的演示、评论和交付布局', () => {
           expect(after.radius).toBe(before.radius);
         }
         if (exit === 'Escape') await page.keyboard.press('Escape');
-        else await proof.getByRole('button', { name: exit, exact: true }).click();
+        else if (exit === '下拉') {
+          const header = proof.locator('header');
+          const point = (await header.boundingBox())!;
+          const drag = async (distance: number) => {
+            await page.mouse.move(point.x + point.width / 2, point.y + 6);
+            await page.mouse.down();
+            await page.mouse.move(point.x + point.width / 2, point.y + 6 + distance, { steps: 5 });
+            await page.mouse.up();
+          };
+          await drag(30);
+          expect((await header.boundingBox())?.y).toBe(point.y);
+          await drag(90);
+        } else await proof.getByRole('button', { name: exit, exact: true }).click();
         await proof.waitFor({ state: 'hidden' });
         await expect.poll(() => new URL(page.url()).searchParams.get('recordProof'), { timeout: 1500 }).toBeNull();
         expect(await enter.evaluate(el => el === document.activeElement), exit).toBe(true);
@@ -2685,7 +2703,9 @@ describe('设计的导航与状态', () => {
         expect.soft(layout.fits, String(width)).toBe(true);
         expect.soft(layout.stacked).toBe(width < 768);
         if (width < 768) expect.soft(layout.label).toContain('怎么查');
-        await table.getByRole('link', { name: '查看依据' }).click({ trial: true });
+        const link = table.getByRole('link', { name: '查看依据' });
+        expect(await link.getAttribute('href')).toBe('/design?topic=proof');
+        await link.click({ trial: true });
       }
     }, { viewport: { width: 375, height: 812 } });
   }, 30_000);
@@ -2735,14 +2755,26 @@ describe('设计的导航与状态', () => {
             return [-21, 0, 21].some(dx => [-21, 0, 21].some(dy => !node.contains(document.elementFromPoint(x + dx, y + dy))));
           }).map(node => node.getAttribute('aria-label')));
           expect.soft(misses, String(width)).toEqual([]);
-          const top = await page.locator('.rt-bar').evaluate(bar => {
+          const top = await page.locator('.cds-topbar .dw-mobile-draft').evaluate(bar => {
+            const shell = bar.closest('.cds-topbar')!;
+            const bottom = document.querySelector('.rt-bar')!.getBoundingClientRect().bottom;
+            const misses = [...shell.querySelectorAll<HTMLElement>(
+              '.cds-topbar-burger, .dw-crumb-mobile, select.dw-version-select, .dw-draft-actions > button, .dw-info > summary'
+            )].filter(el => {
+              const box = el.getBoundingClientRect();
+              if (!box.width) return false;
+              return [-21.5, 0, 21.5].some(dx => [-21.5, 0, 21.5].some(dy =>
+                !el.contains(document.elementFromPoint(box.x + box.width / 2 + dx, box.y + box.height / 2 + dy))));
+            }).map(el => el.getAttribute('aria-label'));
             const select = bar.querySelector('select.dw-version-select')!;
             const hit = select.getBoundingClientRect();
             const frame = select.closest('.dw-version-select-shell')!.getBoundingClientRect();
             const status = bar.querySelector('.dw-draft-heading .dw-status')!;
-            return { center: Math.abs(hit.y + hit.height / 2 - frame.y - frame.height / 2), height: hit.height,
+            return { bottom, misses, center: Math.abs(hit.y + hit.height / 2 - frame.y - frame.height / 2), height: hit.height,
               statusSize: parseFloat(getComputedStyle(status).fontSize) };
           });
+          expect.soft(top.bottom, String(width)).toBeLessThanOrEqual(112);
+          expect.soft(top.misses, String(width)).toEqual([]);
           expect.soft(top.statusSize, String(width)).toBeGreaterThanOrEqual(12);
           expect.soft(top.height, String(width)).toBeGreaterThanOrEqual(44);
           expect.soft(top.center, String(width)).toBeLessThanOrEqual(1);
@@ -2766,6 +2798,15 @@ describe('设计的导航与状态', () => {
         expect.soft(result.height, String(width)).toBeLessThanOrEqual(width >= 1021 ? 48 : width >= 768 ? 92 : 112);
       }
       await page.setViewportSize({ width: 375, height: 812 });
+      await page.getByLabel('更多稿件操作', { exact: true }).click();
+      const info = page.getByRole('dialog', { name: '稿件信息和操作' });
+      await info.waitFor();
+      expect(await info.evaluate(el => {
+        const { x, y, width } = el.getBoundingClientRect();
+        return el.contains(document.elementFromPoint(x + width / 2, y + 30))
+          && getComputedStyle(el).backgroundColor !== 'rgba(0, 0, 0, 0)' && el.scrollWidth <= el.clientWidth + 1;
+      })).toBe(true);
+      await page.getByLabel('更多稿件操作', { exact: true }).click();
       await tools.locator('[data-all]').click();
       expect(await page.locator('.rt-scroll').getAttribute('data-view')).toBe('all');
       await tools.locator('[data-key]').click();

@@ -133,13 +133,39 @@ function RecordExcerpt({ narrowRecord, className = '', children, ...props }: But
 
 function Modal({ title, close, children }: { title: string; close: () => void; children: ReactNode }) {
   const el = useRef<HTMLDialogElement>(null);
+  const pull = useRef<{ id: number; y: number } | null>(null);
   useLayoutEffect(() => {
     const dialog = el.current!;
     dialog.showModal();
     return () => dialog.close();
   }, []);
   return <dialog role="dialog" aria-modal="true" ref={el} aria-label={title} onCancel={close} onClick={event => { if (event.target === event.currentTarget) close(); }}>
-    <section><header><b>{title}</b><button aria-label="关闭" data-close onClick={close}><X /></button></header>
+    <section><header
+      onPointerDown={event => {
+        if (!event.isPrimary || event.button !== 0 || (event.target as Element).closest('button')
+          || !window.matchMedia('(max-width: 47.9375rem)').matches) return;
+        pull.current = { id: event.pointerId, y: event.clientY };
+        event.currentTarget.setPointerCapture(event.pointerId);
+      }}
+      onPointerMove={event => {
+        const from = pull.current;
+        if (from?.id === event.pointerId && el.current) {
+          el.current.style.translate = `0 ${Math.max(0, event.clientY - from.y)}px`;
+        }
+      }}
+      onLostPointerCapture={event => {
+        if (pull.current?.id !== event.pointerId) return;
+        pull.current = null;
+        el.current?.style.removeProperty('translate');
+      }}
+      onPointerUp={event => {
+        const from = pull.current;
+        if (from?.id !== event.pointerId) return;
+        pull.current = null;
+        el.current?.style.removeProperty('translate');
+        if (event.clientY - from.y >= 72) close();
+      }}
+    ><b>{title}</b><button aria-label="关闭" data-close onClick={close}><X /></button></header>
       <div className="rt-body">{children}</div></section>
   </dialog>;
 }
