@@ -12,6 +12,7 @@ import urllib.request
 from urllib.parse import urlsplit
 
 from runtime import ca, config, mark, proof, run, start, until
+from replica import select_scope
 from bson import BSON
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from playwright.sync_api import sync_playwright
@@ -84,12 +85,14 @@ def restore(db, manifest):
                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     check_policy(db, manifest['target'])
     assert db.groups.find_one({'_id': PROJECT})['GroupName'] == 'Before'
+    selected = select_scope(db, manifest, update)
     assert db.users.replace_one({'_id': manifest['target'], 'Removal': None}, update['member']).modified_count == 1
     assert db.groups.replace_one({'_id': PROJECT, 'GroupName': 'Before'}, update['group']).modified_count == 1
     assert db.users.find_one({'_id': manifest['target']})['Removal']['OperationId'] == manifest['operation']
     check_policy(db, manifest['target'])
     anchor = verified()
     assert anchor['head'] >= manifest['head']
+    (SCREEN / 'scope.json').write_text(json.dumps(selected, sort_keys=True))
     mark('snapshot-and-delta-replayed', previousWorker=manifest['worker'], originalOperation=manifest['operation'],
          recoveredThrough=manifest['cut'], restoredCheckpoint=anchor['head'])
 
@@ -206,21 +209,21 @@ def check_chain(page, actor, target, operation, name):
     return event['eventId']
 
 
-def recover(page, db, target, baseline):
+def recover(page, db, target, baseline, group='Later', label='restored'):
     mark('restore-via-users')
     click(page, '核对并恢复')
     response = confirm(page, '恢复账号', '/api/users/safety/restore')
     assert response['items'][0]['result'] == 'restored'
     page.get_by_text('已恢复', exact=True).first.wait_for()
-    capture(page, 'restored')
+    capture(page, label)
     click(page, '完成')
     fresh = authenticate(page, TARGET)
     assert fresh['user']['userId'] == target
     rights = api(page, 'authz/me', fresh['accessToken'])['effectivePermissions']
     assert set(RIGHTS).issubset(rights) and sorted(rights) == baseline
-    assert 'Later' in json.dumps(api(page, 'groups', fresh['accessToken']))
+    assert group in json.dumps(api(page, 'groups', fresh['accessToken']))
     assert db.groupmembers.find_one({'GroupId': PROJECT, 'UserId': target})
-    assert db.groups.find_one({'_id':PROJECT, 'OwnerId':target})['GroupName']=='Later'
+    assert db.groups.find_one({'_id':PROJECT, 'OwnerId':target})['GroupName']==group
     check_policy(db, target)
     return response['operationId']
 
@@ -237,6 +240,22 @@ def prepare_sample(page, db, admin):
     return target
 
 
+def remove_and_trace(page, actor, target, member, prefix=''):
+    mark('confirm-removal')
+    page.get_by_label('选择 合成乙', exact=True).click()
+    click(page, '核对并移除 (1)')
+    page.get_by_text('输入“移除 1 个账号”确认', exact=False).first.wait_for()
+    capture(page, prefix+'confirm-removal')
+    removed = confirm(page, '移除 1 个账号', '/api/users/bulk-delete')
+    assert removed['items'][0]['result']=='removed' and removed['items'][0]['userId']==target
+    api(page, 'authz/me', member['accessToken'], expected=401)
+    page.get_by_text('已移除', exact=True).first.wait_for()
+    capture(page, prefix+'removed')
+    click(page, '完成')
+    operation = removed['operationId']
+    return operation, check_chain(page, actor, target, operation, prefix+'trace')
+
+
 def exercise(page, db, manifest, began):
     mark('administrator-login')
     admin = login(page)
@@ -248,7 +267,7 @@ def exercise(page, db, manifest, began):
         mark('policy-after-startup', policyPreserved=True)
         event = check_chain(page, actor, target, manifest['operation'], 'after-replacement')
         assert event == manifest['event']
-        recovery = recover(page, db, target, manifest['permissions'])
+        recovery = recover(page, db, target, manifest['permissions'], label='first-restored')
         mark('original-user-available', recovery=recovery, originalEvent=event,
              elapsedMs=round((time.monotonic()-began)*1000), missingFixtureWrites=0)
         page.reload(wait_until='domcontentloaded')
@@ -274,7 +293,13 @@ def exercise(page, db, manifest, began):
     page.get_by_text('Later' if manifest else 'Before', exact=True).first.wait_for()
     page.get_by_text('发起人 '+actor, exact=True).first.wait_for()
     page.get_by_text('当前身份 合成乙（'+target+'）', exact=True).first.wait_for()
+    assert (page.locator('html').get_attribute('data-theme') == 'light') == bool(manifest)
     capture(page, 'view')
+    page.set_viewport_size({'width':390,'height':844})
+    assert page.get_by_role('button', name='退出查看并重新登录').is_visible()
+    assert page.locator('main').evaluate('(el) => el.scrollWidth <= el.clientWidth')
+    capture(page, 'view-narrow')
+    page.set_viewport_size({'width':1440,'height':980})
     assert PROJECT in json.dumps(api(page, 'groups', view['accessToken']))
     api(page, 'users/bulk-delete', view['accessToken'], {'userIds':[target]}, 403)
     mark('end-view')
@@ -293,25 +318,20 @@ def exercise(page, db, manifest, began):
     assert denied['identity']['actorId']==actor and denied['identity']['effectiveId']==target
     assert denied['identity']['grantId'] and denied['identity']['parentSessionRef']
     if not manifest:
+        first, _ = remove_and_trace(page, actor, target, before, 'first-')
+        recovery = recover(page, db, target, rights, group='Before')
+        api(page, 'authz/me', before['accessToken'], expected=401)
+        mark('first-roundtrip', firstRemoval=first, firstRecovery=recovery)
+        page.reload(wait_until='domcontentloaded')
+        before = authenticate(page, TARGET)
+        assert before['user']['userId'] == target
         mark('snapshot')
         check_policy(db, target)
         dump = subprocess.check_output(['mongodump', '--db', DATABASE, '--archive', '--gzip'],
                                         stderr=subprocess.DEVNULL)
         archive('base', dump)
         base_hash = hashlib.sha256(dump).hexdigest()
-    mark('confirm-removal')
-    checkbox.click()
-    click(page, '核对并移除 (1)')
-    page.get_by_text('输入“移除 1 个账号”确认', exact=False).first.wait_for()
-    capture(page, 'confirm-removal')
-    removed = confirm(page, '移除 1 个账号', '/api/users/bulk-delete')
-    assert removed['items'][0]['result']=='removed' and removed['items'][0]['userId']==target
-    api(page, 'authz/me', before['accessToken'], expected=401)
-    page.get_by_text('已移除', exact=True).first.wait_for()
-    capture(page, 'removed')
-    click(page, '完成')
-    operation = removed['operationId']
-    event = check_chain(page, actor, target, operation, 'trace')
+    operation, event = remove_and_trace(page, actor, target, before)
     if not manifest:
         mark('backup-delta', originalEvent=event)
         db.groups.update_one({'_id':PROJECT}, {'$set':{'GroupName':'Later'}})
@@ -367,6 +387,9 @@ def main():
     with sync_playwright() as p:
         browser = p.chromium.launch()
         page = browser.new_page(viewport={'width':1440,'height':980}, locale='zh-CN', service_workers='block')
+        if manifest:
+            page.add_init_script("""localStorage.setItem('map-mobile-theme-v2',
+                JSON.stringify({state:{mode:'light'}, version:0}))""")
         page.set_default_timeout(20000)
         page.route('**/*', lambda route: route.continue_() if route.request.url.startswith(FRONT + '/') else route.abort())
         # Only stage and HTTP status. No request body, URL, credential, raw error or response.

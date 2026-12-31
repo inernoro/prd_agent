@@ -13,6 +13,9 @@ jobs:
     if: github.repository == 'inernoro/prd_agent' && github.ref == 'refs/heads/codex/map-account-audit'
     runs-on: ubuntu-24.04
     timeout-minutes: 25
+    outputs:
+      source: ${{ steps.transfer.outputs.source }}
+      digest: ${{ steps.transfer.outputs.digest }}
     permissions:
       contents: read
       packages: write
@@ -62,6 +65,13 @@ jobs:
         env:
           DRILL_RUNNER: ${{ runner.environment }}
         run: python3 e2e/account-audit/containers.py
+      - name: Bind the selected synthetic records to this run
+        id: transfer
+        run: |
+          set -eu
+          test -s proof/restore/scope.json
+          echo "source=$(sha256sum /proc/sys/kernel/random/boot_id | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          echo "digest=$(sha256sum proof/restore/scope.json | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -77,3 +87,34 @@ jobs:
             docker tag "map-drill:$role" "$ref"
             docker push "$ref"
           done
+  replica:
+    needs: preview
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: synthetic-account-evidence
+          path: evidence
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Recover only the missing synthetic identity in quarantine on a new host
+        env:
+          SOURCE: ${{ needs.preview.outputs.source }}
+          DIGEST: ${{ needs.preview.outputs.digest }}
+          DRILL_RUNNER: ${{ runner.environment }}
+        run: |
+          set -eu
+          test "$DRILL_RUNNER" = github-hosted
+          test -n "$SOURCE" && test -n "$DIGEST" || exit 1
+          test "$SOURCE" != "$(sha256sum /proc/sys/kernel/random/boot_id | cut -d' ' -f1)"
+          image="ghcr.io/inernoro/prd_agent/prdagent-audit-journey:sha-$GITHUB_SHA"
+          docker pull "$image"
+          test "$(docker inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$image")" = "$GITHUB_SHA"
+          docker run --network none --rm -i --entrypoint python "$image" /drill/replica.py "$DIGEST" < evidence/restore/scope.json

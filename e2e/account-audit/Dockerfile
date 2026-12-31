@@ -23,7 +23,7 @@ COPY --from=api /app/ /drill/map/
 COPY --from=web /app/dist/ /usr/share/nginx/html/
 COPY e2e/performance/nginx.conf /etc/nginx/nginx.conf
 RUN sed -i -e 's/listen 80;/listen 127.0.0.1:8081;/' -e 's/http:\/\/api:8080/http:\/\/127.0.0.1:8080/g' /etc/nginx/nginx.conf
-COPY e2e/account-audit/runtime.py e2e/account-audit/journey.py /drill/
+COPY e2e/account-audit/runtime.py e2e/account-audit/journey.py e2e/account-audit/replica.py /drill/
 ARG REVISION
 RUN echo "${REVISION}" > /drill/commit
 LABEL org.opencontainers.image.revision=${REVISION}
