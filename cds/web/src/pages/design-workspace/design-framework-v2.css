@@ -5772,7 +5772,7 @@
   box-shadow: 0 0.625rem 1.75rem hsl(var(--foreground) / 0.14);
   display: grid;
   gap: 0.125rem;
-  z-index: 30;
+  z-index: 60;
 }
 
 [data-theme='dark'] .fw2-more-popover {

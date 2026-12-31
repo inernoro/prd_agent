@@ -411,7 +411,7 @@
   margin: 0;
   border: 0;
   border-radius: 0;
-  padding: 4.125rem calc(0.75rem + var(--dw-panel)) 5.25rem 0.75rem;
+  padding: 6.25rem calc(0.75rem + var(--dw-panel)) 5.25rem 0.75rem;
 }
 .dw-stage .dw-single,
 .dw-stage .dw-fit {
@@ -449,9 +449,6 @@
   min-width: 0;
   flex: 0 1 auto;
 }
-.dw-stage:has(> .dw-canvas-tools) .dw-stage-title-group {
-  max-width: max(12rem, calc(100% - 32rem));
-}
 .dw-stage-title-group .db-brand-gem--sm {
   width: 1.375rem;
   height: 1.375rem;
@@ -464,17 +461,21 @@
   white-space: nowrap;
 }
 .dw-stage > .dw-canvas-tools {
-  top: 0.8125rem;
-  right: 7.5rem;
-  max-width: calc(100% - 21rem);
+  top: 3.5rem;
+  right: 0.75rem;
+  max-width: calc(100% - 1.5rem);
   min-height: 0;
-  padding: 0 0 0 0.5rem;
-  border: 0;
-  background: var(--dw-pane);
-  box-shadow: none;
+  padding: 0.25rem 0.5rem;
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
   overflow-x: auto;
   scrollbar-width: none;
   z-index: 7;
+}
+.dw-stage > .dw-canvas-tools > * {
+  flex: none;
+  flex-wrap: nowrap;
 }
 .dw-stage > .dw-canvas-tools .ep-button,
 .dw-stage > .dw-canvas-tools select,
@@ -507,26 +508,6 @@
 .dw-stage[data-idle] > :is(header, .dw-canvas-tools, .dw-strip):is(:hover, :has(:focus-visible)),
 .dw-stage[data-idle] :is(.dw-screen-nav, .dw-screen-picker):is(:hover, :has(:focus-visible)) { opacity: 1; pointer-events: auto; }
 .dw-stage[data-idle] .dw-screen-nav--viewer:is(:hover, :has(:focus-visible)) .db-present-nav-arrow:not(:disabled) { pointer-events: auto; }
-@media (max-width: 1120px) {
-  .dw-stage:has(> .dw-canvas-tools) .dw-stage-title-group {
-    max-width: none;
-  }
-  .dw-stage > .dw-canvas-tools {
-    top: 3.875rem;
-    left: 0.75rem;
-    right: 0.75rem;
-    max-width: none;
-    padding: 0.25rem 0.5rem;
-    border: 1px solid var(--dw-line);
-    background: var(--dw-pane);
-    box-shadow: 0 0.25rem 0.875rem rgb(0 0 0 / 0.12);
-    overflow-x: auto;
-    scrollbar-width: none;
-  }
-  .dw-stage .dw-canvas {
-    padding-top: 6.75rem;
-  }
-}
 @media (max-width: 767px) {
   /* 375 手机 P0 根治：大屏退出顶栏与底栏永不因 data-idle 隐藏，画面严格等比缩放入框零横向溢出 */
   .dw-stage[data-idle] > :is(header, .dw-canvas-tools, .dw-strip),

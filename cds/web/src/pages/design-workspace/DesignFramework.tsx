@@ -6546,8 +6546,12 @@ export function FrameworkFullscreenCanvas({
                     单板精读
                   </button>
                 ) : viewMode === 'single' ? (
-                  <button type="button" className="ep-button" onClick={() => setViewMode('board')}>
-                    返回全部 {totalBoards} 板
+                  <button
+                    type="button"
+                    className="ep-button"
+                    onClick={() => setViewMode(isMobileCanvas ? 'scroll' : 'board')}
+                  >
+                    {isMobileCanvas ? `长卷看全部 ${totalBoards} 板` : `返回全部 ${totalBoards} 板`}
                   </button>
                 ) : null}
               </div>
