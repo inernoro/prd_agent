@@ -1470,7 +1470,7 @@ describe('已发布的演示、评论和交付布局', () => {
     const markup = design('&' + new URLSearchParams(params), input);
     await withDesignBrowser(() => input, async page => {
       await page.goto(browserDesignUrl(params));
-      await applyFixtureStyles(page, await layoutStyles(markup, draftHeaderStyles));
+      await applyFixtureStyles(page, await layoutStyles(markup, [...draftHeaderStyles, 'web/src/pages/design-workspace/record-timeline.css']));
       const list = page.getByLabel('反馈列表');
       const detail = page.locator('.dw-dl-detail');
       await list.waitFor();
@@ -1478,7 +1478,9 @@ describe('已发布的演示、评论和交付布局', () => {
         const box = (selector: string) => workspace.querySelector(selector)!.getBoundingClientRect();
         const panel = workspace.querySelector('.dr-delivery')!;
         const activeTab = workspace.querySelector<HTMLElement>('.dw-tab[aria-current=true]')!;
-        return { height: box('.dw-head--draft').height, actions: box('.dw-draft-bar').height,
+        const actions = document.querySelector('.dw-draft-bar')!.getBoundingClientRect();
+        const header = box('.dw-head--draft');
+        return { height: header.height, actions: actions.height, bottom: header.bottom, actionBottom: actions.bottom, top: header.top,
           tabs: box('.dw-draft-tabbar').height, scrolls: panel.scrollHeight > panel.clientHeight,
           gap: box('.dr-views').top - box('.dw-head--draft').bottom, underline: getComputedStyle(activeTab).borderBottomWidth,
           overflow: document.documentElement.scrollWidth - innerWidth };
@@ -1486,7 +1488,10 @@ describe('已发布的演示、评论和交付布局', () => {
       const mobile = await measure();
       expect(mobile.scrolls).toBe(true);
       expect(mobile.overflow).toBe(0);
-      expect(mobile.height).toBe(mobile.actions + mobile.tabs + 1);
+      expect(mobile.actions).toBe(48);
+      expect(mobile.top).toBeGreaterThanOrEqual(mobile.actionBottom - 1);
+      expect(mobile.height).toBe(mobile.tabs + 1);
+      expect(mobile.bottom).toBeLessThanOrEqual(112);
       expect(mobile.underline).toBe('2px');
       expect(mobile.gap).toBe(10);
       const draftTabs = await page.getByRole('navigation', { name: '稿件标签' }).getByRole('button').all();
@@ -2722,7 +2727,7 @@ describe('设计的导航与状态', () => {
       await tools.waitFor();
       expect(await page.locator('.rt .rt-top').count()).toBe(0);
       expect(await page.getByRole('combobox', { name: '稿件版本' }).count()).toBe(1);
-      for (const width of [320, 375, 390, 430, 767, 768, 853, 1024, 1280, 1440]) {
+      for (const width of [320, 360, 375, 390, 430, 640, 736, 767, 768, 853, 1024, 1280, 1440]) {
         await page.setViewportSize({ width, height: 800 });
         await expect.poll(() => tools.locator('[data-record-menu]').count()).toBe(width < 768 ? 1 : 0);
         if (width < 768) expect.soft((await tools.boundingBox())?.height, String(width)).toBeLessThanOrEqual(44);
@@ -2748,7 +2753,7 @@ describe('设计的导航与状态', () => {
             expect.soft(Math.abs(tab.center - (sizes[0].top + sizes[0].bottom) / 2), String(width)).toBeLessThanOrEqual(1);
             expect.soft(tab.clipped, String(width)).toBeFalsy();
           }
-          const misses = await tools.locator('button').evaluateAll(nodes => nodes.filter(node => {
+          const misses = await page.locator('.rt-tools button, .rt-bar .dw-tab').evaluateAll(nodes => nodes.filter(node => {
             const r = node.getBoundingClientRect();
             if (!r.width) return false;
             const x = r.x + r.width / 2, y = r.y + r.height / 2;
@@ -2759,7 +2764,7 @@ describe('设计的导航与状态', () => {
             const shell = bar.closest('.cds-topbar')!;
             const bottom = document.querySelector('.rt-bar')!.getBoundingClientRect().bottom;
             const misses = [...shell.querySelectorAll<HTMLElement>(
-              '.cds-topbar-burger, .dw-crumb-mobile, select.dw-version-select, .dw-draft-actions > button, .dw-info > summary'
+              '.cds-topbar-burger, .dw-crumb a, .dw-crumb select, select.dw-version-select, .dw-draft-actions > button, .dw-info > summary'
             )].filter(el => {
               const box = el.getBoundingClientRect();
               if (!box.width) return false;
@@ -2774,6 +2779,9 @@ describe('设计的导航与状态', () => {
               statusSize: parseFloat(getComputedStyle(status).fontSize) };
           });
           expect.soft(top.bottom, String(width)).toBeLessThanOrEqual(112);
+          expect.soft(await page.locator('.cds-topbar .dw-crumb-mobile:visible').count(), String(width)).toBe(width < 640 ? 1 : 0);
+          expect.soft(await page.locator('.rt article > time:visible').count(), String(width)).toBe(0);
+          expect.soft(await page.locator('.rt article > small > .rt-mobile:visible').count(), String(width)).toBeGreaterThan(0);
           expect.soft(top.misses, String(width)).toEqual([]);
           expect.soft(top.statusSize, String(width)).toBeGreaterThanOrEqual(12);
           expect.soft(top.height, String(width)).toBeGreaterThanOrEqual(44);

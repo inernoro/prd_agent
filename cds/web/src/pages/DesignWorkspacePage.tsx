@@ -2068,7 +2068,7 @@ export function DesignWorkspacePage() {
           </span>
         )}
       </>}
-      {draftVisible && entry && version && <><span aria-hidden="true" className="cds-crumb-divider" /><span className="dw-crumb-draft" aria-current="page">
+      {!isMobileViewport && draftVisible && entry && version && <><span aria-hidden="true" className="cds-crumb-divider" /><span className="dw-crumb-draft" aria-current="page">
         <strong title={version.title}>{version.title}</strong><span className="dw-status" data-state={draftState}>{statusText}</span>
       </span></>}
     </span>

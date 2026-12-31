@@ -83,7 +83,7 @@
 .rt input::placeholder { color: var(--soft); opacity: 1; }
 .rt input{width:100%;border:1px solid var(--line);padding:10px;border-radius:7px;background:var(--tint);margin-bottom:14px}
 .rt .rt-mobile{display:none}
-@media(min-width:736px){.rt article>small>.rt-mobile{display:none}}
+@media(min-width:768px){.rt article>small>.rt-mobile{display:none}}
 @media(max-width:1150px){.rt{--left:70px;--pad:28px;--map:196px;--gap:32px}.rt .rt-next{gap:11px;font-size:13px}.rt h1{font-size:25px}}
 @media(max-width:63.75rem){.rt{--map:0px;--gap:0px;--width:min(840px,95%)}.rt .rt-desktop,.rt aside{display:none}.rt .rt-mobile{display:inline-flex}}
 @media(max-width:735px){
@@ -98,7 +98,7 @@
 .rt article{padding-block:19px}
 .rt h1{font-size:22px}.rt h2{font-size:17px}.rt p{font-size:13px}
 .rt article>i{width:24px;height:24px;left:-12px;top:19px}
-.rt article>time,.rt .rt-report small{display:none}
+.rt .rt-report small{display:none}
 .rt article .rt-now{top:20px}
 .rt .rt-report{gap:6px;font-size:12px}
 .rt .rt-next{display:grid;grid-template-columns:auto 1fr auto;gap:6px 10px;padding:10px 11px}
@@ -375,7 +375,7 @@
   .rt-tools .rt-switch button { padding-inline: 4px; }
   .rt-tools .rt-switch svg { display: none; }
 }
-@media (max-width: 735px) {
+@media (max-width: 767px) {
   .cds-main .dw-workspace--log > .rt:not(:has(> .rt-top)) {
     margin-inline: calc(-1 * var(--cds-main-px, 0px));
     border-radius: 0;
@@ -490,7 +490,7 @@
 .rt .da details[open] > summary > svg { transform: rotate(90deg); }
 /* 三个页签共用同一个移动页头，切换时保留版本、标题和原有操作的位置。 */
 @media (max-width: 47.9375rem) {
-  .dw-workspace, .dw-mobile-draft { --rt-min: max(46px, var(--cds-touch-min, 44px)); }
+  .dw-workspace { --rt-min: max(46px, var(--cds-touch-min, 44px)); }
   :is(.dw-workspace .dw-head--draft, .dw-mobile-draft) .dw-draft-bar {
     flex-direction: row;
     height: 48px;
@@ -603,7 +603,6 @@
   .dw-workspace .dw-head--draft .dw-tab-todo::before { content: attr(data-count); font-size: 12px; }
 }
 @media (max-width: 359px) {
-  .rt-bar .rt-tools .rt-switch button[aria-pressed=true] { display: none; }
   :is(.dw-workspace .dw-head--draft, .dw-mobile-draft) .dw-draft-actions .dw-version-select-shell.dw-select-shell { width: 62px; }
 }
 @media (max-width: 47.9375rem) {
@@ -621,9 +620,11 @@
   .dw-workspace .dw-head--draft > .dw-copy-build::after { content: ''; position: absolute; inset: -6px; }
   .cds-topbar:has(.dw-mobile-draft) .dw-crumb { flex: none; margin: 0; }
   .cds-topbar:has(.dw-mobile-draft) .dw-crumb .dw-crumb-mobile {
-    position: relative; display: flex; width: 46px; height: 44px; justify-content: center; align-items: center; padding: 0; gap: 0; font-size: 0;
+    position: relative; width: 46px; height: 44px; justify-content: center; align-items: center; padding: 0; gap: 0; font-size: 0;
   }
   .dw-surface.dw-mobile-draft {
+    /* 图标固定宽度，透明触区不可随根字号长到相邻按钮上。 */
+    --rt-min: 46px;
     --ep-line: var(--dw-line); --ep-panel: var(--dw-pane); --ep-fg: var(--dw-ink); --ep-muted: var(--dw-muted);
     --ep-inset: var(--dw-sunken); --ep-accent: var(--dw-accent);
     display: flex; flex: 1 1 0%; min-width: 0; color: var(--dw-ink);
@@ -651,9 +652,10 @@
   }
   /* 刻度线、工具栏与浮层标题共用同一侧边距，在公共外框内给时间线图标留足空间。 */
   .dw-mobile-draft, .dw-workspace--log, .dw-workspace:has(.rt-snapshot) { --rt-sheet-x: calc(16px + .46rem); }
-  .cds-main:has(.dw-workspace--log) { --cds-main-px: 16px; }
-  .cds-main .dw-workspace--log .rt-bar { --rt-min: 45px; margin-inline-end: -5px; }
-  .rt .rt-scroll { --left: 16px; }
+  .cds-main:has(.dw-head--draft) { --cds-main-px: 16px; }
+  .cds-main .dw-workspace--log .rt-bar { container: record-tools / inline-size; --rt-min: 45px; }
+  .rt .rt-scroll { --left: 16px; --width: 100%; }
+  .rt article > time { display: none; }
   .rt .rt-tools button, .rt .rt-excerpt > button { font-size: 13px; }
   .rt dialog, .rt dialog[aria-label="查看大图"] {
     margin: auto 0 0; width: 100%; max-width: none; max-height: 90dvh;
@@ -671,4 +673,16 @@
 @media (max-width: 359px) {
   .dw-mobile-draft, .dw-workspace--log, .dw-workspace:has(.rt-snapshot) { --rt-sheet-x: 16px; }
   .dw-mobile-draft .dw-draft-bar .dw-draft-heading h1 { font-size: 14px; }
+}
+/* 按滚动条与侧边距扣除后的可用宽度判断，优先完整保留三个页签。 */
+@container record-tools (max-width: 323px) {
+  .rt-tools .rt-switch button[aria-pressed=true] { display: none; }
+}
+@media (min-width: 640px) and (max-width: 767px) {
+  /* 该区间公共壳已提供项目切换。沿用原入口，只在右侧显示一次稿件标题。 */
+  .cds-topbar:has(.dw-mobile-draft) .dw-crumb { max-width: 48%; margin-inline-end: 12px; }
+  .cds-topbar:has(.dw-mobile-draft) .dw-crumb-desktop > a {
+    display: inline-flex; min-width: 46px; height: 44px; justify-content: center; align-items: center;
+  }
+  .cds-topbar:has(.dw-mobile-draft) .dw-crumb-desktop select { top: 50%; transform: translateY(-50%); height: 44px; }
 }
