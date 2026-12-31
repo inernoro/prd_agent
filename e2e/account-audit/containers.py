@@ -19,7 +19,7 @@ x509_extensions = ext
 [subject]
 CN = audit-records-prd-agent
 [ext]
-subjectAltName = DNS:audit-records-prd-agent
+subjectAltName = DNS:audit-records-prd-agent,IP:127.0.0.1
 basicConstraints = critical,CA:TRUE
 """)
     private, divider, certificate = bundle.partition(b'-----BEGIN CERTIFICATE-----')

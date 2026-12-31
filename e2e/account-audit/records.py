@@ -39,8 +39,8 @@ def store(port):
     return s3
 
 
-def seal(key, body):
-    return backup.put_object(Bucket=BUCKET, Key=key, Body=body,
+def seal(key, body, client=None):
+    return (client or backup).put_object(Bucket=BUCKET, Key=key, Body=body,
         ChecksumSHA256=base64.b64encode(hashlib.sha256(body).digest()).decode(), IfNoneMatch='*',
         ObjectLockMode='COMPLIANCE', ObjectLockRetainUntilDate=dt.datetime.now(dt.timezone.utc)+dt.timedelta(days=1))
 
@@ -150,7 +150,7 @@ class Receiver(http.server.BaseHTTPRequestHandler):
             return self.reply(503, {})
 
 
-def main():
+def initialize():
     global journal, backup, checkpoint
     # Independent processes and keys on the same temporary host, not independent IAM domains.
     mark('object-stores')
@@ -162,7 +162,10 @@ def main():
         return LockedBucket(client, BUCKET, client.list_buckets()['Owner']['ID'], config['RUN'])
     journal = Journal(locked(first), locked(second))
     checkpoint = locked(third)
-    server = http.server.ThreadingHTTPServer(('', 9443), Receiver)
+
+
+def serve(address=''):
+    server = http.server.ThreadingHTTPServer((address, 9443), Receiver)
     tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     pem = Path('/tmp/private.pem')
     pem.write_bytes(base64.b64decode(config.pop('PRIVATE')))
@@ -171,6 +174,11 @@ def main():
     server.socket = tls.wrap_socket(server.socket, server_side=True)
     mark('ready', conditionalOverwrite='denied', versionDeletion='denied')
     server.serve_forever()
+
+
+def main():
+    initialize()
+    serve()
 
 
 if __name__ == '__main__':

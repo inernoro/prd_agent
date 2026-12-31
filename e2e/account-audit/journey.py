@@ -19,7 +19,7 @@ from playwright.sync_api import sync_playwright
 from pymongo import MongoClient
 
 FRONT = 'http://127.0.0.1:8081'
-VAULT = 'https://audit-records-prd-agent:9443'
+VAULT = 'https://127.0.0.1:9443' if config.get('SITE') else 'https://audit-records-prd-agent:9443'
 DATABASE = 'map_account_drill'
 COMMIT = Path('/drill/commit').read_text().strip()
 PROJECT = 'drill-group'
@@ -268,7 +268,7 @@ def exercise(page, db, manifest, began):
         event = check_chain(page, actor, target, manifest['operation'], 'after-replacement')
         assert event == manifest['event']
         recovery = recover(page, db, target, manifest['permissions'], label='first-restored')
-        mark('original-user-available', recovery=recovery, originalEvent=event,
+        mark('original-user-available', recovery=recovery, originalEvent=event, availableAtMs=int(time.time()*1000),
              elapsedMs=round((time.monotonic()-began)*1000), missingFixtureWrites=0)
         page.reload(wait_until='domcontentloaded')
     else:
@@ -356,7 +356,7 @@ def exercise(page, db, manifest, began):
         mark('verified', secondRecovery=second, checkpoint=status['head'], lock=status['locks'], gaps=0)
 
 
-def main():
+def main(restore_site=None):
     began = time.monotonic()
     mark('vault-connection', worker=secrets.token_hex(8), commit=COMMIT)
     def available():
@@ -378,7 +378,10 @@ def main():
     start('mongod', '--bind_ip', '127.0.0.1', '--dbpath', '/tmp/db', '--wiredTigerCacheSizeGB', '0.25')
     db = MongoClient('mongodb://127.0.0.1:27017', serverSelectionTimeoutMS=2000)[DATABASE]
     until(lambda: db.command('ping')['ok'])
-    if manifest:
+    if restore_site:
+        assert manifest and not db.list_collection_names()
+        restore_site(db, manifest)
+    elif manifest:
         mark('restore-empty-database')
         restore(db, manifest)
     mark('start-map')
@@ -412,6 +415,7 @@ def main():
                 capture(page, 'interruption')
             raise
         browser.close()
+    return db
 
 
 if __name__ == '__main__':

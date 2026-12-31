@@ -57,7 +57,7 @@ jobs:
       - name: Build disposable branch services
         run: |
           set -eu
-          for role in records journey; do
+          for role in records journey site; do
             docker build --file e2e/account-audit/Dockerfile --target "$role" --build-arg REVISION="$GITHUB_SHA" \
               --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" --tag "map-drill:$role" .
           done
@@ -79,10 +79,10 @@ jobs:
           path: proof/
           retention-days: 7
           if-no-files-found: warn
-      - name: Publish tested SHA-only images for the two branch-local CDS profiles
+      - name: Publish SHA-only images for isolated branch services
         run: |
           set -eu
-          for role in records journey; do
+          for role in records journey site; do
             ref="ghcr.io/inernoro/prd_agent/prdagent-audit-$role:sha-$GITHUB_SHA"
             docker tag "map-drill:$role" "$ref"
             docker push "$ref"
@@ -118,3 +118,50 @@ jobs:
           docker pull "$image"
           test "$(docker inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$image")" = "$GITHUB_SHA"
           docker run --network none --rm -i --entrypoint python "$image" /drill/replica.py "$DIGEST" < evidence/restore/scope.json
+  host-loss:
+    if: github.event_name == 'push' && contains(github.event.head_commit.message, '[drill-host]')
+    needs: preview
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      packages: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Pin the disposable source to this commit
+        run: |
+          set -eu
+          image="ghcr.io/inernoro/prd_agent/prdagent-audit-site:sha-$GITHUB_SHA"
+          docker pull "$image"
+          test "$(docker inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$image")" = "$GITHUB_SHA"
+          docker tag "$image" map-drill:site
+      - name: Seal the full synthetic snapshot to the CDS recipient
+        env:
+          DRILL_RUNNER: ${{ runner.environment }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python3 e2e/account-audit/handoff.py ship
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sealed-transfer
+          path: sealed.bin
+          retention-days: 1
+          if-no-files-found: error
+      - name: Verify the remote receipt and retire all source services
+        env:
+          DRILL_RUNNER: ${{ runner.environment }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python3 e2e/account-audit/handoff.py retire
+      - uses: actions/upload-artifact@v4
+        with:
+          name: source-retirement
+          path: retirement.json
+          retention-days: 7
+          if-no-files-found: error

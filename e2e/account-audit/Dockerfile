@@ -28,3 +28,12 @@ ARG REVISION
 RUN echo "${REVISION}" > /drill/commit
 LABEL org.opencontainers.image.revision=${REVISION}
 ENTRYPOINT ["python", "-u", "/drill/journey.py"]
+
+# No CDS connection, inherited cloud credential or host volume is used by the drill.
+FROM journey AS site
+RUN pip install --no-cache-dir boto3==1.40.38
+COPY --from=records /usr/bin/minio /usr/bin/minio
+COPY --from=records /usr/share/doc/minio/LICENSE /usr/share/doc/minio/LICENSE
+COPY --from=records /drill/map_account_ledger.py /drill/records.py /drill/
+COPY e2e/account-audit/containers.py e2e/account-audit/offsite.py /drill/
+ENTRYPOINT ["python", "-u", "/drill/offsite.py"]
