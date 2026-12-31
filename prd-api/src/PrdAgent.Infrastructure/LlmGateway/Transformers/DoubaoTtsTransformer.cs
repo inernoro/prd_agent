@@ -318,8 +318,18 @@ public sealed class DoubaoTtsTransformer : IRawExchangeResponseTransformer
                 return Fail("TTS_RESPONSE_INCOMPLETE", "语音服务连接结束，但未收到合成完成标记；请先检查原任务，避免重复生成。");
             if (audio.Length == 0)
                 return Fail("TTS_RESPONSE_EMPTY", "语音服务报告完成，但未返回音频。");
-            if (!ambiguousUsage && seed3Words.HasValue)
-                audit["usage"] = new JsonObject { ["text_words"] = seed3Words.Value };
+            var inputText = OptionalString(standardRequest, "input");
+            if (ambiguousUsage)
+            {
+                audit["usage_ambiguous"] = true;
+            }
+            else
+            {
+                if (seed3Words.HasValue)
+                    audit["usage"] = new JsonObject { ["text_words"] = seed3Words.Value };
+                if (!string.IsNullOrEmpty(inputText))
+                    audit["input_chars"] = inputText.Length;
+            }
             return new ExchangeRawResponse(true, audit.ToJsonString(), audio.ToArray(), format switch
             {
                 "ogg_opus" => "audio/ogg",
@@ -330,15 +340,43 @@ public sealed class DoubaoTtsTransformer : IRawExchangeResponseTransformer
             // 仅接受明确报告的一份计费字数。多帧的增量或累计语义不明时不相加，不把输入长度当回执。
             void ReadSeed3Usage(JsonElement frame)
             {
-                if (!frame.TryGetProperty("usage", out var usage)) return;
-                if (seed3Words.HasValue || usage.ValueKind != JsonValueKind.Object ||
-                    !usage.TryGetProperty("text_words", out var words) || words.ValueKind != JsonValueKind.Number ||
-                    !words.TryGetInt64(out var count) || count < 0)
+                JsonElement usage;
+                if (frame.TryGetProperty("usage", out var nested))
+                {
+                    usage = nested;
+                }
+                else if (frame.TryGetProperty("event", out var ev) && ev.ValueKind == JsonValueKind.String
+                    && ev.GetString() == "usage")
+                {
+                    usage = frame;
+                }
+                else
+                {
+                    return;
+                }
+
+                if (seed3Words.HasValue || usage.ValueKind != JsonValueKind.Object)
                 {
                     ambiguousUsage = true;
                     return;
                 }
-                seed3Words = count;
+
+                long? count = null;
+                foreach (var field in new[] { "text_words", "characters", "billing_chars", "char_count" })
+                {
+                    if (usage.TryGetProperty(field, out var words) && words.ValueKind == JsonValueKind.Number
+                        && words.TryGetInt64(out var parsed) && parsed >= 0)
+                    {
+                        count = parsed;
+                        break;
+                    }
+                }
+                if (!count.HasValue)
+                {
+                    ambiguousUsage = true;
+                    return;
+                }
+                seed3Words = count.Value;
             }
         }
         catch (JsonException)

@@ -67,6 +67,8 @@ public class DoubaoAsrTransformerTests
         http.RequestUris[1].ShouldEndWith("/query");
         JsonNode.Parse(response.Content!)!["text"]!.GetValue<string>()
             .ShouldBe("真实查询结果");
+        JsonNode.Parse(response.Content!)!["audio_duration_ms"]!.GetValue<long>()
+            .ShouldBe(3600);
     }
 
     [Fact]
@@ -93,6 +95,37 @@ public class DoubaoAsrTransformerTests
         http.RequestUris[2].ShouldEndWith("/query");
         JsonNode.Parse(response.Content!)!["text"]!.GetValue<string>()
             .ShouldBe("真实查询结果");
+        JsonNode.Parse(response.Content!)!["audio_duration_ms"]!.GetValue<long>()
+            .ShouldBe(3600);
+    }
+
+    [Fact]
+    public async Task SendRawWithResolutionAsync_PersistsAudioDurationInLogAnswerTextForPricing()
+    {
+        var http = new DoubaoAsyncHttpClientFactory();
+        var logWriter = new RecordingLogWriter();
+        var gateway = new LlmGateway(
+            new NoopModelResolver(),
+            http,
+            NullLogger<LlmGateway>.Instance,
+            logWriter);
+
+        var response = await gateway.SendRawWithResolutionAsync(
+            new GatewayRawRequest
+            {
+                AppCallerCode = AppCallerRegistry.DocumentStoreAgent.Subtitle.Audio,
+                ModelType = ModelTypes.Asr,
+                RequestBody = new JsonObject { ["audio_data"] = "UklGRg==" },
+            },
+            DoubaoResolution());
+
+        response.Success.ShouldBeTrue(response.ErrorMessage);
+        logWriter.LastDone.ShouldNotBeNull();
+        logWriter.LastDone!.AnswerText.ShouldNotBeNullOrWhiteSpace();
+        var logged = JsonNode.Parse(logWriter.LastDone.AnswerText!)!.AsObject();
+        logged["audio_duration_ms"]!.GetValue<long>().ShouldBe(3600);
+        logWriter.LastDone.AnswerText!.IndexOf("\"audio_duration_ms\"", StringComparison.Ordinal)
+            .ShouldBeLessThan(logWriter.LastDone.AnswerText!.IndexOf("\"text\"", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -118,6 +151,9 @@ public class DoubaoAsrTransformerTests
 
         var transformed = new DoubaoAsrTransformer().TransformResponse(raw, null);
 
+        transformed["audio_duration_ms"]!.GetValue<long>().ShouldBe(2499);
+        transformed.ToJsonString().IndexOf("\"audio_duration_ms\"", StringComparison.Ordinal)
+            .ShouldBeLessThan(transformed.ToJsonString().IndexOf("\"text\"", StringComparison.Ordinal));
         transformed["text"]!.GetValue<string>().ShouldBe("关闭透传。");
         var segments = transformed["segments"]!.AsArray();
         segments.Count.ShouldBe(1);
@@ -147,6 +183,7 @@ public class DoubaoAsrTransformerTests
 
         var transformed = new DoubaoAsrTransformer().TransformResponse(raw, null);
 
+        transformed["audio_duration_ms"]!.GetValue<long>().ShouldBe(2000);
         transformed["text"]!.GetValue<string>().ShouldBe("第一段。第二段。");
         var segments = transformed["segments"]!.AsArray();
         segments.Count.ShouldBe(2);
@@ -208,6 +245,7 @@ public class DoubaoAsrTransformerTests
                     ? "{}"
                     : """
                       {
+                        "audio_info": { "duration": 3600 },
                         "result": {
                           "text": "真实查询结果",
                           "utterances": [
@@ -253,5 +291,14 @@ public class DoubaoAsrTransformerTests
 
         public Task RecordUnavailableAsync(ModelResolutionResult resolution, CancellationToken ct = default)
             => Task.CompletedTask;
+    }
+
+    private sealed class RecordingLogWriter : ILlmRequestLogWriter
+    {
+        public LlmLogDone? LastDone { get; private set; }
+        public Task<string?> StartAsync(LlmLogStart start, CancellationToken ct = default) => Task.FromResult<string?>("asr-log-1");
+        public void MarkFirstByte(string logId, DateTime atUtc) { }
+        public void MarkDone(string logId, LlmLogDone done) => LastDone = done;
+        public void MarkError(string logId, string error, int? statusCode = null) { }
     }
 }

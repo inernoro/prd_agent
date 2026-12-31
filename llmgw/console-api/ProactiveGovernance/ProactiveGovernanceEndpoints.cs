@@ -1026,7 +1026,7 @@ public static class ProactiveGovernanceEndpoints
             .Match(filter)
             .AppendStage<BsonDocument>(LogTaskQuery.SummaryPreProjectStage)
             .WithAmounts()
-            .AppendStage<BsonDocument>(GatewaySpend.ForUsdSummary())
+            .AppendStage<BsonDocument>(GatewaySpend.ForCurrencySummary())
             .Group(new BsonDocument
             {
                 {

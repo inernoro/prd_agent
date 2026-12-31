@@ -34,6 +34,8 @@
 
   <!-- 数据驱动矩阵 cell 目录（scripts/gen-gw-matrix-report.py 生成，B/C 层 [Theory] 读它真跑） -->
   <ItemGroup>
+    <!-- xUnit 从测试程序集所在目录读取并发与长耗时诊断设置。 -->
+    <None Update="xunit.runner.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="Gateway/fixtures/*.json" CopyToOutputDirectory="PreserveNewest" />
     <None Update="Services/delivery-time-steps.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\..\scripts\fixtures\opendesign-task-v1.json"

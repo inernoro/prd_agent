@@ -54,12 +54,12 @@
 .ep-recap-more summary { cursor: pointer; color: var(--ep-accent-ink); padding-block: .5rem; font-weight: 550; }
 .ep-recap-evidence { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1.25rem; padding-top: .5rem; }
 @media (max-width: 680px) {
-  .ep-workspace.ep-view-history .ep-workhead--v1 .ep-page-actions:has(> .ep-icon-button:only-child) { flex: none; width: auto; }
+  .ep-workspace.ep-view-history .ep-workhead--v1 .ep-page-actions:has(> .ep-icon-button:only-child) { flex: none; width: auto; margin-left: auto; justify-content: flex-end; }
   .ep-workspace.ep-view-history .ep-workhead--v1 .ep-level-tabs { order: 1; }
-  .ep-recap { margin-block: .625rem; }
-  .ep-recap-toolbar { flex-direction: column; align-items: stretch; gap: .75rem; }
-  .ep-recap-search { width: 100%; }
-  .ep-recap-search input[type="search"] { font-size: 1rem; height: 2.75rem; }
+  .ep-recap { margin-block: .5rem; }
+  .ep-recap-toolbar { flex-direction: column; align-items: stretch; gap: .625rem; }
+  .ep-recap-search { width: 100%; margin: 0; }
+  .ep-recap-search input[type="search"] { font-size: 0.9375rem; height: 2.5rem; }
   .ep-recap-list { margin-top: .5rem; }
   .ep-recap-entry { grid-template-columns: minmax(0, 1fr) auto; gap: .25rem .4rem; padding-right: 0; }
   .ep-recap-date { flex-direction: row; align-items: center; padding-left: 1.25rem; }

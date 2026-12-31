@@ -292,6 +292,21 @@ test('第二批请求→详情→调用链→返回保留筛选、已加载记�
     assert.equal(document.querySelector('.lg-task-row [data-column="output"]').textContent, '45 tok');
     const mixed = await showSummary('mixed', { costs: [usd, { currency: null, amount: 2, providerCount: 0, estimatedCount: 1 }], missingCost: 1, noUsageCount: 0 });
     assert.equal(mixed.textContent, '$1.14供应商实际2.00估算 · 未知币种1 条未计价');
+    const estimatedOnly = await showSummary('est-only', {
+      costs: [{ currency: 'USD', amount: 0.1312, providerCount: 0, estimatedCount: 3 }],
+      missingCost: 0,
+      noUsageCount: 0,
+    });
+    assert.equal(estimatedOnly.textContent, '$0.1312', '普通已知币种估算任务行不应重复显示「估算」副文');
+    assert.match(estimatedOnly.querySelector('[title]').title, /3 条估算/);
+    const costHelpBtn = document.querySelector('[data-a3="column-help-trigger"]');
+    assert.ok(costHelpBtn, '金额列表头必须提供可点击的 ? 说明按钮');
+    await click(costHelpBtn);
+    const costHelpPopover = document.querySelector('[data-a3="column-help-popover"]');
+    assert.ok(costHelpPopover, '点击金额表头 ? 图标后必须弹出计价口径说明浮层');
+    assert.match(costHelpPopover.textContent, /公开价估算/);
+    await click(costHelpBtn);
+    assert.equal(document.querySelector('[data-a3="column-help-popover"]'), null, '再次点击 ? 按钮应关闭说明浮层');
     const empty = await showSummary('empty', { costs: [], noUsageCount: 12, inputTokens: null, outputTokens: null });
     assert.match(empty.textContent, /无可计价用量/);
     assert.doesNotMatch(empty.textContent, /0|未计价/);

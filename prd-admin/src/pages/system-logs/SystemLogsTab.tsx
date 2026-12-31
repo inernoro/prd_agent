@@ -8,7 +8,7 @@ import { SearchableSelect } from '@/components/design/SearchableSelect';
 import { Dialog } from '@/components/ui/Dialog';
 import { UserSearchSelect } from '@/components/UserSearchSelect';
 import { getApiLogDetail, getApiLogs, getApiLogsMeta, getLlmLogs } from '@/services';
-import type { ApiLogsListItem, ApiLogsMetaApp, ApiRequestLog } from '@/services/contracts/apiLogs';
+import type { ApiLogsListItem, ApiLogsListParams, ApiLogsMetaApp, ApiRequestLog } from '@/services/contracts/apiLogs';
 import type { LlmRequestLogListItem } from '@/types/admin';
 import {
   AlertTriangle,
@@ -27,7 +27,7 @@ import {
   XCircle,
   Zap,
 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useIsMobile } from '@/hooks/useBreakpoint';
 import { MapSpinner } from '@/components/ui/VideoLoader';
 import { useSearchParams } from 'react-router-dom';
@@ -128,9 +128,20 @@ export default function SystemLogsTab() {
   const [queryError, setQueryError] = useState('');
   const runningRequest = useRef<AbortController | null>(null);
   const listRequest = useRef<AbortController | null>(null);
+  const countRequest = useRef<AbortController | null>(null);
+  const confirmedPreview = useRef<{ preview: string; verified: string } | null>(null);
+  const upperBound = useRef<{ to: string; key: string } | null>(null);
+  const [reusedRange, setReusedRange] = useState(false);
+  const [orderChanged, setOrderChanged] = useState(false);
   const [items, setItems] = useState<ApiLogsListItem[]>([]);  // 非进行中的列表
-  const [total, setTotal] = useState(0);
+  const [total, setTotal] = useState<number | null>(null);
+  const [hasMore, setHasMore] = useState(false);
+  const [countQuery, setCountQuery] = useState<{
+    params: ApiLogsListParams; failed: boolean;
+  } | null>(null);
   const [page, setPage] = useState(1);
+  const [historyKey, setHistoryKey] = useState<string>();
+  const [historyExpired, setHistoryExpired] = useState(false);
   const [pageSize] = useState(30);
 
   // 进行中任务（独立管理）
@@ -167,7 +178,11 @@ export default function SystemLogsTab() {
   const [relatedLlmLogs, setRelatedLlmLogs] = useState<LlmRequestLogListItem[]>([]);
   const [relatedLlmLoading, setRelatedLlmLoading] = useState(false);
 
-  const totalPages = useMemo(() => Math.max(1, Math.ceil(total / pageSize)), [total, pageSize]);
+  const totalPages = total == null ? null : Math.max(1, Math.ceil(total / pageSize));
+  // 新版服务给预览分配独立的分页标识。旧服务只提供首页摘要时仍等核对完成。
+  const canNext = !loading && !historyExpired && (totalPages == null
+    ? hasMore && (!!historyKey || !countQuery?.params.previewKey) : page < totalPages);
+  const canPrevious = !loading && !historyExpired && page > 1;
 
   // 加载进行中任务（独立请求，用于自动刷新）
   const loadRunning = useCallback(async () => {
@@ -232,19 +247,36 @@ export default function SystemLogsTab() {
   }, [qUserId, qPath, qRequestId, qStatusCode, qClientType, qMethod, qAppName, qDirection, qStatus, qFrom, qTo, excludeNoise]);
 
   // 加载非进行中任务（分页）
-  const load = useCallback(async (opts?: { resetPage?: boolean }) => {
-    if (opts?.resetPage && page !== 1) { setPage(1); return; }
+  const load = useCallback(async (targetPage = 1, continueKey?: string, refining = false) => {
     listRequest.current?.abort();
     const controller = new AbortController();
     listRequest.current = controller;
+    let awaitingTotal = false;
+    // 只有自动补入开始时间时才提示服务端核对上次结果。主动刷新不带旧标识。
+    const previous = refining && qFrom && upperBound.current?.to === qTo ? upperBound.current.key : undefined;
+    if (!continueKey) {
+      upperBound.current = null;
+      confirmedPreview.current = null;
+      countRequest.current?.abort();
+      countRequest.current = null;
+    }
     setLoading(true);
+    setQueryError('');
+    const fail = (message: string) => {
+      if (controller.signal.aborted) return;
+      setQueryError(message);
+      if (!continueKey) setCountQuery((previous) => previous && { ...previous, failed: true });
+    };
     try {
       const statusCodeValue = qStatusCode.trim() ? Number(qStatusCode) : undefined;
       const statusCode = Number.isFinite(statusCodeValue ?? NaN) ? statusCodeValue : undefined;
       // 如果用户筛选了 running，则下栏不显示
       const effectiveStatus = qStatus === 'running' ? '__none__' : (qStatus || undefined);
-      const res = await getApiLogs({
-        page: opts?.resetPage ? 1 : page,
+      const params: ApiLogsListParams = {
+        phase: !continueKey && targetPage === 1 && qStatus !== 'running' ? 'page' : undefined,
+        historyKey: continueKey,
+        previewKey: previous,
+        page: targetPage,
         pageSize,
         userId: qUserId || undefined,
         path: qPath || undefined,
@@ -259,25 +291,57 @@ export default function SystemLogsTab() {
         from: qFrom || undefined,
         to: qTo || undefined,
         excludeNoise: excludeNoise || undefined,
-      }, controller.signal);
+      };
+      let res = await getApiLogs(params, controller.signal);
       if (controller.signal.aborted) return;
-      if (res.success) {
+      // 迟到的预览过期响应不能使已核对的窗口失效。仅用新标识再取用户点击的那一页。
+      let requestedKey = continueKey;
+      const confirmed = confirmedPreview.current;
+      if (confirmed && requestedKey === confirmed.preview && !res.success && res.error?.code === 'LOG_HISTORY_EXPIRED') {
+        requestedKey = confirmed.verified;
+        res = await getApiLogs({ ...params, historyKey: requestedKey }, controller.signal);
+        if (controller.signal.aborted) return;
+      }
+      // 滚动更新时旧服务可能忽略查询标识，不把它的实时页接到已有结果上。
+      if (requestedKey && (res.success ? res.data.historyKey !== requestedKey : res.error?.code === 'LOG_HISTORY_EXPIRED')) {
+        countRequest.current?.abort();
+        countRequest.current = null;
+        setCountQuery(null);
+        setHistoryExpired(true);
+      } else if (res.success) {
+        setHistoryExpired(false);
+        setPage(targetPage);
         setItems(res.data.items);
-        setTotal(res.data.total);
+        setHasMore(res.data.hasMore === true);
+        setOrderChanged(false);
+        if (!continueKey) setReusedRange(!!previous && previous === res.data.previewKey && res.data.total != null);
+        // 迟到的预览页只更新记录和页码，不能覆盖已核对的总数和分页标识。
+        if (!continueKey || res.data.total != null) {
+          setHistoryKey(res.data.historyKey);
+          setTotal(res.data.total ?? null);
+          if (params.phase === 'page' && res.data.total == null) {
+            awaitingTotal = true;
+            setCountQuery({
+              params: { ...params, phase: 'total', previewKey: res.data.previewKey },
+              failed: false,
+            });
+          } else {
+            setCountQuery(null);
+          }
+        }
         setQueryError('');
       } else {
-        setQueryError(res.error?.message || '日志暂时无法读取，请缩小日期范围后重试。');
+        fail(res.error?.message || '日志暂时无法读取，请缩小日期范围后重试。');
       }
     } catch {
-      if (!controller.signal.aborted) setQueryError('日志暂时无法读取，请稍后重试。');
+      fail('日志暂时无法读取，请稍后重试。');
     } finally {
-      if (listRequest.current === controller) listRequest.current = null;
       if (!controller.signal.aborted) {
         setLoading(false);
-        setMetaState((state) => state === 'waiting' ? 'loading' : state);
+        if (!awaitingTotal && !countRequest.current) setMetaState((state) => state === 'waiting' ? 'loading' : state);
       }
     }
-  }, [page, pageSize, qUserId, qPath, qRequestId, qStatusCode, qClientType, qMethod, qAppName, qDirection, qStatus, qFrom, qTo, excludeNoise]);
+  }, [pageSize, qUserId, qPath, qRequestId, qStatusCode, qClientType, qMethod, qAppName, qDirection, qStatus, qFrom, qTo, excludeNoise]);
 
   const loadDetail = async (id: string) => {
     setSelectedId(id);
@@ -306,6 +370,56 @@ export default function SystemLogsTab() {
     }
   };
 
+  // 翻预览页不打断同一次统计。切换筛选或离开页面时才取消两条请求。
+  useEffect(() => {
+    if (!countQuery || countQuery.failed) return;
+    const controller = new AbortController();
+    countRequest.current = controller;
+    const { signal } = controller;
+    const { params } = countQuery;
+    // 选项与统计在服务端串行。在清理本轮统计之前启动选项加载。
+    const startOptions = () => setMetaState((state) => state === 'waiting' ? 'loading' : state);
+    void getApiLogs(params, signal).then(res => {
+      if (signal.aborted) return;
+      startOptions();
+      if (!res.success && res.error?.code === 'LOG_HISTORY_EXPIRED') {
+        setCountQuery(null);
+        setHistoryExpired(true);
+        listRequest.current?.abort();
+        setLoading(false);
+        return;
+      }
+      if (!res.success || res.data.total == null) {
+        setCountQuery({ ...countQuery, failed: true });
+        return;
+      }
+      if (!params.from && params.to && res.data.historyKey) {
+        upperBound.current = { to: params.to, key: res.data.historyKey };
+      }
+      confirmedPreview.current = params.previewKey && res.data.historyKey && !res.data.replacePage
+        ? { preview: params.previewKey, verified: res.data.historyKey } : null;
+      if (res.data.replacePage) {
+        // 补写造成页序变化时整体切换，不能把新首页插在旧预览页前面。
+        listRequest.current?.abort();
+        setLoading(false);
+        setItems(res.data.items);
+        setPage(1);
+        setOrderChanged(true);
+      }
+      setHistoryKey(res.data.historyKey);
+      setTotal(res.data.total);
+      setCountQuery(null);
+    }).catch(() => {
+      if (signal.aborted) return;
+      startOptions();
+      setCountQuery({ ...countQuery, failed: true });
+    });
+    return () => {
+      controller.abort();
+      if (countRequest.current === controller) countRequest.current = null;
+    };
+  }, [countQuery]);
+
   // 先显示首批日志，再加载应用和客户端选项。筛选失败可独立重试，不重查列表。
   useEffect(() => {
     if (metaState !== 'loading') return;
@@ -327,15 +441,25 @@ export default function SystemLogsTab() {
     return () => controller.abort();
   }, [metaState]);
 
-  const listFilterKey = JSON.stringify([pageSize, qUserId, qPath, qRequestId, qStatusCode, qClientType, qMethod, qAppName, qDirection, qStatus, qFrom, qTo, excludeNoise]);
-  const previousListFilter = useRef(listFilterKey);
+  // 只有筛选变化才清空旧结果，翻页和刷新均等成功后再一并更新页码与记录。
   useEffect(() => {
-    const filterChanged = previousListFilter.current !== listFilterKey;
-    previousListFilter.current = listFilterKey;
-    if (filterChanged && page !== 1) { setPage(1); return; }
-    void load();
-    return () => { listRequest.current?.abort(); listRequest.current = null; };
-  }, [load, listFilterKey, page]);
+    setPage(1);
+    setHistoryKey(undefined);
+    setOrderChanged(false);
+    setReusedRange(false);
+    setHistoryExpired(false);
+    setItems([]);
+    setTotal(null);
+    setHasMore(false);
+    setCountQuery(null);
+    void load(1, undefined, true);
+    return () => {
+      listRequest.current?.abort();
+      countRequest.current?.abort();
+      listRequest.current = null;
+      countRequest.current = null;
+    };
+  }, [load]);
 
   useEffect(() => {
     void loadRunning();
@@ -362,6 +486,16 @@ export default function SystemLogsTab() {
     color: 'var(--text-primary)',
   };
 
+  const counting = !loading && countQuery && (
+    <span role="status" className="inline-flex items-center gap-1">
+      {!isMobile && countQuery.params.previewKey && (countQuery.params.to ? '历史预览 · ' : '最近写入 · ')}
+      {historyKey && `第 ${page} 页 · `}
+      {countQuery.failed ? (
+        <Button variant="ghost" size="sm" onClick={() => setCountQuery({ ...countQuery, failed: false })}>重试统计</Button>
+      ) : <><MapSpinner size={12} />正在统计总数</>}
+    </span>
+  );
+
   return (
     <div className="h-full min-h-0 flex flex-col gap-4 max-md:gap-2 max-md:overflow-y-auto max-md:overscroll-contain">
       {isMobile && (
@@ -369,12 +503,22 @@ export default function SystemLogsTab() {
           <button type="button" className="inline-flex h-10 items-center gap-1.5 text-sm font-medium text-token-primary" aria-expanded={filtersOpen} onClick={() => setFiltersOpen((open) => !open)}>
             <Filter size={15} />{filtersOpen ? '收起筛选' : '筛选日志'}
           </button>
-          <span className="ml-auto text-xs tabular-nums text-token-secondary">{page} / {totalPages} 页</span>
-          <Button variant="ghost" size="sm" aria-label="上一页" disabled={loading || page <= 1} onClick={() => setPage(page - 1)}><ChevronRight size={16} className="rotate-180" /></Button>
-          <Button variant="ghost" size="sm" aria-label="下一页" disabled={loading || page >= totalPages} onClick={() => setPage(page + 1)}><ChevronRight size={16} /></Button>
+          <span className="ml-auto text-xs tabular-nums text-token-secondary">
+            {totalPages == null ? counting : `${page} / ${totalPages} 页`}
+          </span>
+          <Button variant="ghost" size="sm" aria-label="上一页" disabled={!canPrevious} onClick={() => void load(page - 1, historyKey)}><ChevronRight size={16} className="rotate-180" /></Button>
+          <Button variant="ghost" size="sm" aria-label="下一页" disabled={!canNext} onClick={() => void load(page + 1, historyKey)}><ChevronRight size={16} /></Button>
         </div>
       )}
       <LogArchivePanel />
+      {reusedRange && !historyExpired && <p role="status" className="text-sm text-token-muted">开始时间覆盖了上次查询的全部记录，已沿用该结果。点击刷新可查看更新。</p>}
+      {orderChanged && !historyExpired && <p role="status" className="text-sm text-token-muted">日志顺序已更新，已从第一页重新显示。</p>}
+      {historyExpired && (
+        <div role="status" className="flex flex-wrap items-center gap-2 text-sm text-token-secondary">
+          本次查询已失效，已保留当前页。请重新查询，从第一页继续查看。
+          <Button variant="secondary" size="sm" disabled={loading} onClick={() => void load()}>重新查询</Button>
+        </div>
+      )}
       {queryError && <p role="status" className="text-sm text-token-muted">{queryError}</p>}
       {metaState === 'failed' && (
         <div role="status" className="flex flex-wrap items-center gap-2 text-sm text-token-secondary">
@@ -540,7 +684,7 @@ export default function SystemLogsTab() {
         <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-4">
             <div className="text-xs" style={{ color: 'var(--text-muted)' }}>
-              共 {total} 条 · 第 {page}/{totalPages} 页
+              {totalPages == null ? (!isMobile && counting) : `共 ${total} 条 · 第 ${page}/${totalPages} 页`}
             </div>
             <label className="flex items-center gap-1.5 text-xs cursor-pointer select-none" style={{ color: 'var(--text-secondary)' }}>
               <input
@@ -553,10 +697,20 @@ export default function SystemLogsTab() {
             </label>
           </div>
           <div className="flex items-center gap-2">
-            <Button variant="secondary" size="sm" onClick={() => { void load({ resetPage: true }); setFiltersOpen(false); }} disabled={loading}>
+            <Button variant="secondary" size="sm" onClick={() => {
+              // 输入改变时已经自动查询。再次应用沿用当前结果，显式刷新才读取新增记录。
+              if (!historyKey || historyExpired) void load();
+              else if (page !== 1 || queryError) void load(1, historyKey);
+              setFiltersOpen(false);
+            }} disabled={loading}>
               <Filter size={16} />
               应用过滤
             </Button>
+            {historyKey && !countQuery && !historyExpired && (
+              <Button variant="ghost" size="sm" disabled={loading} onClick={() => { void load(); setFiltersOpen(false); }}>
+                刷新
+              </Button>
+            )}
             <Button
               variant="ghost"
               size="sm"
@@ -579,10 +733,10 @@ export default function SystemLogsTab() {
               清空
             </Button>
             {!isMobile && <>
-            <Button variant="secondary" size="sm" onClick={() => setPage((p) => Math.max(1, p - 1))} disabled={loading || page <= 1}>
+            <Button variant="secondary" size="sm" onClick={() => void load(page - 1, historyKey)} disabled={!canPrevious}>
               上一页
             </Button>
-            <Button variant="secondary" size="sm" onClick={() => setPage((p) => Math.min(totalPages, p + 1))} disabled={loading || page >= totalPages}>
+            <Button variant="secondary" size="sm" onClick={() => void load(page + 1, historyKey)} disabled={!canNext}>
               下一页
             </Button>
             </>}
@@ -680,7 +834,7 @@ export default function SystemLogsTab() {
                 加载中…
               </div>
             )}
-            {!loading && visibleItems.length === 0 && (
+            {!loading && !queryError && visibleItems.length === 0 && (
               <div className="text-sm" style={{ color: 'var(--text-muted)' }}>暂无数据</div>
             )}
             {visibleItems.map((it) => (

@@ -148,6 +148,16 @@ describe('从转发记录到页面', () => {
     await s.recorder.close();
   });
 
+  it('有接口当天只有报错，不会让整页读不出来', async () => {
+    const s = setup();
+    s.hit('/api/list', 900);
+    s.hit('/api/broken', 900, 3, 'imp-main', { status: 503 });
+    await s.recorder.flush();
+    const page = await s.service.overview([P], true);
+    expect(page.items.map(i => i.key)).toEqual(['GET /api/list']);
+    expect(await s.service.report(P, 'https://cds.example.test')).toContain('/api/list');
+  });
+
   it('变慢 → 给出原因 → 改好 → 曲线回升', async () => {
     const s = setup();
     const load = async (day: number, list: number) => { s.at(T0 + day * DAY); s.hit('/Order/List', list); s.hit('/Order/Info', 80); await s.recorder.flush(); };

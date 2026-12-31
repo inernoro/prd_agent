@@ -1541,9 +1541,9 @@ function ReportsHome({
           <h2 tabIndex={-1} className="sr-only">{eventsSection ? '监控告警清单' : '验收报告清单'}</h2>
           {lead}
           {eventsSection ? <Button variant="ghost" size="sm" className="h-7 px-2" onClick={() => onSectionChange('reports')}><ArrowLeft />验收报告</Button> : null}
-          <div className={`flex min-w-0 items-center gap-1 max-lg:w-full max-lg:flex-nowrap max-lg:overflow-x-auto max-lg:pb-0.5 lg:flex-wrap ${compact ? 'lg:hidden' : ''}`} role="group" aria-label={eventsSection ? '告警状态' : '验收结论'}>
+          <div className={`cds-hscroll-clean flex min-w-0 items-center gap-1 max-lg:w-full max-lg:flex-nowrap max-lg:overflow-x-auto max-lg:pb-0.5 lg:flex-wrap ${compact ? 'lg:hidden' : ''}`} role="group" aria-label={eventsSection ? '告警状态' : '验收结论'}>
             {outcomeTabs.map((tab) => (
-              <button key={tab.id} type="button" aria-pressed={outcomeFilter === tab.id} className={`inline-flex h-[1.875rem] shrink-0 items-center gap-1.5 rounded-md px-2.5 text-sm transition-colors ${outcomeFilter === tab.id ? 'bg-[hsl(var(--surface-raised))] font-semibold text-foreground ring-1 ring-primary/45 shadow-sm' : 'text-[hsl(var(--foreground-muted))] hover:bg-[hsl(var(--surface-sunken))] hover:text-foreground'}`} onClick={() => { setOutcomeFilter(tab.id); showFromTop(); }}>
+              <button key={tab.id} type="button" aria-pressed={outcomeFilter === tab.id} className={`cds-touch-target inline-flex h-[1.875rem] shrink-0 items-center gap-1.5 rounded-md px-2.5 text-sm transition-colors ${outcomeFilter === tab.id ? 'bg-[hsl(var(--surface-raised))] font-semibold text-foreground ring-1 ring-primary/45 shadow-sm' : 'text-[hsl(var(--foreground-muted))] hover:bg-[hsl(var(--surface-sunken))] hover:text-foreground'}`} onClick={() => { setOutcomeFilter(tab.id); showFromTop(); }}>
                 {tab.label}<b className={`font-mono text-[0.75rem] font-medium ${tab.count > 0 && (tab.id === 'fail' || tab.id === 'open') ? 'text-bad' : 'text-[hsl(var(--foreground-muted))]'}`}>{tab.count}</b>
               </button>
             ))}
@@ -2133,11 +2133,12 @@ function ReportRowActions({
         <Button
           variant="ghost"
           size="icon"
-          className="h-[3.25rem] w-[3.25rem] text-muted-foreground opacity-100 transition-opacity [&_svg]:size-7 lg:h-8 lg:w-8 lg:opacity-0 lg:[&_svg]:size-[1.125rem] lg:group-hover:opacity-100 lg:focus:opacity-100"
+          className="cds-touch-target h-8 w-8 text-muted-foreground opacity-100 transition-opacity [&_svg]:size-[1.125rem] max-lg:min-h-[var(--cds-touch-min)] max-lg:min-w-[var(--cds-touch-min)] max-lg:hover:bg-transparent max-lg:[&:hover>span]:bg-accent lg:opacity-0 lg:group-hover:opacity-100 lg:focus:opacity-100"
           aria-label="打开报告操作菜单"
           title="更多操作"
         >
-          <MoreVertical />
+          {/* 窄屏网格给按钮本身留出完整热区，图标和悬停底色保持紧凑。 */}
+          <span className="grid size-8 place-items-center rounded-md"><MoreVertical /></span>
         </Button>
       )}
     >

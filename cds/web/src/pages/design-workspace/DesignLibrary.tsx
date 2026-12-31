@@ -2727,7 +2727,7 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
           <button aria-pressed={mode === 'cards'} type="button" onClick={() => onChange({ mode: '' })} aria-label="卡片墙"><Grid2X2 /></button>
           <button aria-pressed={mode === 'list'} type="button" onClick={() => onChange({ mode: 'list' })} aria-label="列表"><List /></button>
         </div>
-        {<button type="button" className="ep-button dw-fw-open" data-action="frameworks" aria-expanded={frameworksOpen}
+        {<button type="button" className="ep-button dw-fw-open cds-touch-target" data-action="frameworks" aria-expanded={frameworksOpen}
           aria-label={`框架 ${visibleFrameworks.length}`}
           onClick={() => setFrameworksOpen(true)}><Layers />框架<small>{visibleFrameworks.length}</small></button>}
         {headerActions}
@@ -2778,16 +2778,16 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
             </div>
             <button
               type="button"
-              className="db-rail-mobile-toggle"
+              className="db-rail-mobile-toggle cds-touch-target"
               aria-expanded={mobileRailExpanded}
               onClick={() => setMobileRailExpanded(v => !v)}
             >
-              目录与标签{tags.length > 0 ? ` · ${tags.length}` : ''}
+              目录与动态{whoNeedsMeTotal + statusChangesTotal > 0 ? ` · ${whoNeedsMeTotal + statusChangesTotal}` : tags.length > 0 ? ` · ${tags.length}` : ''}
             </button>
           </div>
 
-          {/* 关注与提醒（置顶注意力中心：谁找我、状态变更了什么、今天更新、全部时间流） */}
-          <div className="db-rail-section" data-testid="rail-attention-section">
+          {/* 关注与提醒（置顶注意力中心：谁找我、状态变更了什么、今天更新、全部时间流；窄屏默认收折进「目录与动态」抽屉，避免挤占首屏卡片） */}
+          <div className="db-rail-section db-rail-collapsible" data-testid="rail-attention-section">
             <div className="db-rail-heading">
               <span>关注与提醒</span>
               {activeFocusFilter && (
@@ -2842,9 +2842,9 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
             </div>
           </div>
 
-          {/* 系统归类（自动识别显式归属与框架 / designKey / 分组前缀，完整呈现 MAP / CDS / LLMGW 及其子模块类型） */}
+          {/* 系统归类（自动识别显式归属与框架 / designKey / 分组前缀，完整呈现 MAP / CDS / LLMGW 及其子模块类型；窄屏默认收折） */}
           {effectiveSystems.length >= 2 && (
-            <div className="db-rail-section" data-testid="rail-systems-section">
+            <div className="db-rail-section db-rail-collapsible" data-testid="rail-systems-section">
               <div className="db-rail-heading">
                 <span>系统归类</span>
                 {query.system && (

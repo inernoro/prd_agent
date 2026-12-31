@@ -549,10 +549,9 @@ public class TranscriptRunWorker : BackgroundService
 
         await UpdateProgress(db, run, 30);
 
-        // 构建 OpenAI 格式的 chat 请求体
+        // 构建 OpenAI 格式的 chat 请求体（不硬编码模型名，交由网关按调用方与默认模型路由）
         var requestBody = new JsonObject
         {
-            ["model"] = "gpt-5.6-terra",
             ["messages"] = new JsonArray
             {
                 new JsonObject { ["role"] = "system", ["content"] = systemPrompt },

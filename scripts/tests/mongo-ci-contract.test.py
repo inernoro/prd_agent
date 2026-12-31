@@ -81,6 +81,45 @@ class MongoCiContractTests(unittest.TestCase):
     def test_real_server_job_preserves_database_build_and_test_contract(self):
         self.assert_server_contract(self.workflow)
 
+    def test_regular_tests_keep_time_limits_and_require_both_projects(self):
+        server = block(self.workflow, "server-build", 2)
+        self.assertRegex(server, r"(?m)^    timeout-minutes: 9$")
+        step = self.executable_run(server, "Run tests (exclude integration and manual tests)")
+        # 执行工作流原样的管道，模拟测试宿主退出、丢失一份报告和正常完成。
+        stub = r"""
+        dotnet() {
+          printf '%s\n' "$@" > args
+          for suite in PrdAgent.Tests PrdAgent.Api.Tests; do
+            if [ "$suite" != "$missing" ]; then
+              mkdir -p "tests/$suite/TestResults"
+              echo fixture > "tests/$suite/TestResults/test-results.trx"
+            fi
+          done
+          return "$code"
+        }
+        """
+        for missing, code, expected in [("", 0, 0), ("config", 0, 1), ("PrdAgent.Tests", 0, 1),
+                                         ("PrdAgent.Api.Tests", 0, 1), ("", 124, 124)]:
+            with self.subTest(missing=missing, code=code), tempfile.TemporaryDirectory() as work:
+                suite = Path(work) / "tests/PrdAgent.Api.Tests"
+                output = suite / "bin/Release/net8.0"
+                output.mkdir(parents=True)
+                (suite / "xunit.runner.json").write_text("{}")
+                (output / "xunit.runner.json").write_text("old" if missing == "config" else "{}")
+                result = subprocess.run(["bash", "-e"], input=textwrap.dedent(stub) + step,
+                                        cwd=work, text=True, capture_output=True, timeout=10,
+                                        env={**os.environ, "missing": missing, "code": str(code)})
+                self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
+                if missing == "config":
+                    self.assertFalse((Path(work) / "args").exists())
+                    continue
+                args = (Path(work) / "args").read_text().splitlines()
+                self.assertIn("-m:1", args)
+                self.assertIn("RunConfiguration.TreatNoTestsAsError=true", args)
+                self.assertNotIn("--results-directory", args)
+                self.assertEqual(args[args.index("--blame-hang-timeout") + 1], "60s")
+                self.assertEqual(args[args.index("--blame-hang-dump-type") + 1], "none")
+
     def test_old_runner_and_reduced_test_contract_are_rejected(self):
         for before, after in (("runs-on: ubuntu-22.04", "runs-on: ubuntu-latest"),
                               ("runs-on: ubuntu-22.04", "runs-on: ubuntu-24.04"),

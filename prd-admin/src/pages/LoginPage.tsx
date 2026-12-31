@@ -4,6 +4,7 @@ import type { MouseEvent } from 'react';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { Check, Circle, Eye, EyeOff, Fingerprint, Lock } from 'lucide-react';
 import { MapBrandMark } from '@/components/ui/MapBrandMark';
+import { GooglePrivacyLink } from '@/components/GooglePrivacyLink';
 import { takeReturnFragment } from '@/app/returnFragment';
 import { useAuthStore } from '@/stores/authStore';
 import { getCdsHostedLoginStatus, getHostedProjectAccounts, selectHostedProjectAccount, type HostedProjectAccount } from '@/services/real/auth';
@@ -1015,6 +1016,12 @@ function LoginCard({
                     </button>
                   )}
                 </div>
+              )}
+              {googleEnabled && (
+                <p className="flex flex-wrap items-center justify-center gap-x-2 text-xs text-token-secondary">
+                  Google 登录仅限已绑定的 MAP 账号
+                  <GooglePrivacyLink />
+                </p>
               )}
               {ssoOptions.map((option) => {
                 const disabled = !option.baseUrl || !option.appCode || !option.redirectUri || !normalizeAbsoluteHttpUrl(option.baseUrl, true) || ssoLoading;

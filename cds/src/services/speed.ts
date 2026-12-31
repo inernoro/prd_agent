@@ -5,7 +5,7 @@ import {
   type BranchReading, type DayReading, type Sample, type SpeedCase, type SpeedDetail, type SpeedItem, type SpeedKind, type SpeedOverview, type SpeedProject,
   type SpeedStandards, type SpeedStat,
 } from '../shared/speed.js';
-import { type BranchInfo, type SpeedDoc, type SpeedStore } from './speed-store.js';
+import { type BranchInfo, type SpeedReadDoc, type SpeedStore } from './speed-store.js';
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
@@ -29,9 +29,9 @@ export class SpeedService {
 
   constructor(private readonly store: SpeedStore, private readonly branches: () => ({ id: string } & BranchInfo)[], private readonly now = Date.now) {}
 
-  private project(d: SpeedDoc, byBranch: Map<string, string>): string | undefined { return d.p ?? byBranch.get(d.b); }
+  private project(d: SpeedReadDoc, byBranch: Map<string, string>): string | undefined { return d.p ?? byBranch.get(d.b); }
 
-  private merge(docs: SpeedDoc[], byBranch: Map<string, string>): Day {
+  private merge(docs: SpeedReadDoc[], byBranch: Map<string, string>): Day {
     const sums = new Map<string, SpeedStat & { kind?: SpeedKind }>();
     for (const d of docs) {
       const p = this.project(d, byBranch);
@@ -46,7 +46,7 @@ export class SpeedService {
   }
 
   /** 最近几次访问的耗时，按分支只看当前部署的版本。 */
-  private nowOf(docs: readonly SpeedDoc[], deployed: Map<string, number | undefined>): ReturnType<typeof recentReading> {
+  private nowOf(docs: readonly SpeedReadDoc[], deployed: Map<string, number | undefined>): ReturnType<typeof recentReading> {
     const groups = new Map<string, Sample[]>();
     for (const d of docs) { const list = groups.get(d.b); if (list) list.push(...d.last ?? []); else groups.set(d.b, [...d.last ?? []]); }
     return recentReading([...groups].map(([b, samples]) => ({ samples, deployedAt: deployed.get(b) })));
@@ -59,7 +59,7 @@ export class SpeedService {
     // 刚过零点时昨天最后一批可能还没写完，晚 10 分钟再定稿。
     const settled = now - today > 10 * 60_000 ? today : today - DAY;
     const starts = Array.from({ length: CURVE_DAYS }, (_, i) => first + i * DAY);
-    const visits = new Map<string, SpeedDoc[]>();
+    const visits = new Map<string, SpeedReadDoc[]>();
     const kinds = new Map<string, SpeedKind>();
     const days: Day[] = [];
     // 一天一天读，内存里最多同时有一天的原始行；过完的日子读过一次就不再读。
@@ -146,7 +146,7 @@ export class SpeedService {
     const today = dayStart(this.now()), from = today - (CARRY_DAYS - 1) * DAY;
     const since = rows.map(r => r.item.since).filter((d): d is string => !!d).map(d => snap.names.indexOf(d)).filter(i => i >= 0);
     const oldest = Math.min(from, ...since.map(i => today - (CURVE_DAYS - 1 - i) * DAY));
-    const byKey = new Map<string, SpeedDoc[]>(rows.map(r => [r.item.key, []]));
+    const byKey = new Map<string, SpeedReadDoc[]>(rows.map(r => [r.item.key, []]));
     // 只读这几个接口的行。
     for (const d of await this.store.read({ from: oldest, to: today + DAY, keys: [...byKey.keys()] })) {
       if ((d.p ?? byBranch.get(d.b)?.projectId) === project.id) byKey.get(d.k)?.push(d);
@@ -156,7 +156,7 @@ export class SpeedService {
       const recent = all.filter(d => +d.at >= today - DAY);
       const source = recent.reduce((n, d) => n + d.n, 0) >= MIN_SAMPLES ? recent : all.filter(d => +d.at >= from);
       const stat = source.reduce((s, d) => addStat(s, d), emptyStat());
-      const perBranch = new Map<string, SpeedDoc[]>();
+      const perBranch = new Map<string, SpeedReadDoc[]>();
       for (const d of source) { const name = d.bn ?? byBranch.get(d.b)?.branch ?? d.b; perBranch.set(name, [...(perBranch.get(name) ?? []), d]); }
       const branches: BranchReading[] = [...perBranch].map(([branch, docs]) => {
         const r = this.nowOf(docs, deployed) ?? reading(docs.reduce((s, d) => addStat(s, d), emptyStat()));

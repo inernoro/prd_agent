@@ -6794,8 +6794,8 @@ public class GatewayDataDomainGuardTests
         // 覆盖与否必须问鉴权那一份（它认 `*`），在这里逐字比会把通配 key 判成越权
         Assert.Contains("GatewayScopedKeyAuthorizer.ListCoversValue(", endpoints, StringComparison.Ordinal);
         Assert.Contains("private static bool CatalogCallerDenied(", endpoints, StringComparison.Ordinal);
-        // 清单、单模型详情与淘汰建议都必须过同一道调用方权限门。
-        Assert.Equal(3, CountOccurrences(endpoints, "CatalogCallerDenied(http, out"));
+        // 清单、最新推荐与契约、单模型详情与淘汰建议都必须过同一道调用方权限门。
+        Assert.Equal(4, CountOccurrences(endpoints, "CatalogCallerDenied(http, out"));
         // 不许再有绕过这道门、直接把请求头喂进构造的写法
         Assert.Equal(0, CountOccurrences(
             endpoints,

@@ -1,16 +1,19 @@
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
+using System.Security.Cryptography;
 using MongoDB.Bson;
 using MongoDB.Driver;
 using PrdAgent.Core.Models;
 
 namespace PrdAgent.Api.Services;
 
-internal static class ApiLogQueries
+internal static partial class ApiLogQueries
 {
     internal static readonly TimeSpan TimeLimit = TimeSpan.FromSeconds(5);
     internal static readonly TimeSpan RequestLimit = TimeSpan.FromSeconds(10);
     private const int MaxRankedIds = 2000;
+    private const int DatedPreviewLimit = 131072;
+    private const int PreviewCandidates = 2048;
 
     // 按数据库对象隔离，同一进程内并发刷新共享一次读取。只缓存筛选值，不缓存用户名或正文。
     private static readonly ConditionalWeakTable<IMongoDatabase, TeamActivityQueryCache<BsonDocument>> Metadata = new();
@@ -97,19 +100,24 @@ internal static class ApiLogQueries
 
     private static BsonDocument HistoryOrder() => new() { { "StartedAt", -1 }, { "_id", -1 } };
 
-    internal static BsonDocument RankIds(int take) => new("$group", new BsonDocument
+    internal static BsonDocument RankIds(int take, bool withTime = false) => new("$group", new BsonDocument
     {
         { "_id", BsonNull.Value }, { "total", new BsonDocument("$sum", 1) },
         { "ids", new BsonDocument("$topN", new BsonDocument
             {
                 { "n", take }, { "sortBy", HistoryOrder() },
-                { "output", "$_id" }
+                { "output", withTime
+                    ? new BsonArray { "$_id", "$StartedAt" }
+                    : (BsonValue)"$_id" }
             })
         }
     });
 
     internal readonly record struct TimeRange(DateTime? From, DateTime? To)
     {
+        // 单侧日期不能推断命中量。双侧至少 30 天且确实取得预览才按宽区间优化精确统计。
+        internal bool Wide => From is DateTime from && To is DateTime to && to - from >= TimeSpan.FromDays(30);
+
         internal FilterDefinition<ApiRequestLog> Apply(FilterDefinition<ApiRequestLog> filter)
         {
             if (From.HasValue) filter &= Builders<ApiRequestLog>.Filter.Gte(x => x.StartedAt, From.Value);
@@ -192,6 +200,123 @@ internal static class ApiLogQueries
         return (new BsonArray(keys.Select(k => k["_id"])), total);
     }
 
+    // 调用方在 ScanAsync 内执行，已缓存的分页不参与全量查询排队。
+    private static async Task<BsonDocument?> RankAsync(
+        IMongoCollection<ApiRequestLog> logs, FilterDefinition<ApiRequestLog> filter, int take, bool withTime,
+        bool targeted, long started, CancellationToken ct, BsonDocument? hint = null) =>
+        await logs.Aggregate(new AggregateOptions
+            {
+                Hint = hint,
+                MaxTime = HistoryStageLimit(Stopwatch.GetElapsedTime(started), targeted ? TimeLimit : RequestLimit),
+                AllowDiskUse = false
+            })
+            .Match(filter).AppendStage<BsonDocument>(RankIds(take, withTime)).FirstOrDefaultAsync(ct);
+
+    private static async Task<List<ApiRequestLog>> ReadRowsAsync(IMongoCollection<ApiRequestLog> logs,
+        FilterDefinition<ApiRequestLog> filter, BsonArray ids, long started, CancellationToken ct)
+    {
+        if (ids.Count == 0) return [];
+        var options = new FindOptions { MaxTime = HistoryStageLimit(Stopwatch.GetElapsedTime(started), TimeLimit) };
+        var pageFilter = filter & new BsonDocument("_id", new BsonDocument("$in", ids));
+        return await logs.Find(pageFilter, options).Sort(HistoryOrder())
+            .Project<ApiRequestLog>(ListProjection()).ToListAsync(ct);
+    }
+
+    internal sealed record HistoryPage(List<ApiRequestLog> Items, long? Total, string? PreviewKey = null,
+        bool ReplacePage = false, string? HistoryKey = null, bool PreviewHasMore = false);
+
+    // 仅用于核对 ID 和次序。所有查询都重新应用原筛选条件，不从客户端接收待查 ID。
+    private static string PageKey(BsonArray ids) =>
+        Convert.ToHexString(SHA256.HashData(new BsonDocument("ids", ids).ToBson()));
+
+    internal static async Task<HistoryPage> FirstPageAsync(IMongoCollection<ApiRequestLog> logs,
+        FilterDefinition<ApiRequestLog> criteria, TimeRange range, bool targeted, int size, string viewer, CancellationToken ct,
+        TimeProvider? clock = null, string? previousKey = null, bool excludeRunning = false)
+    {
+        var started = Stopwatch.GetTimestamp();
+        var filter = range.Apply(criteria);
+        if (!targeted)
+        {
+            // 结束时间可能早于最近一次写入。预览限制扫描量和候选量，不足一页时不能据此推断总数。
+            var (scope, simple) = Describe(filter, viewer, size, widePreview: true);
+            var cache = History.GetValue(logs.Database, _ => new HistoryCache());
+            // 仅允许在同一份已核对的历史结果上补开始时间。原条件、查看者、页大小和结束时间必须相同。
+            if (simple && range.From is DateTime from && range.To is DateTime to &&
+                Guid.TryParseExact(previousKey, "N", out _) &&
+                BsonUtils.ToMillisecondsSinceEpoch(to) <= (clock ?? TimeProvider.System).GetUtcNow().ToUnixTimeMilliseconds())
+            {
+                var original = new TimeRange(null, to).Apply(criteria);
+                var source = new Address(previousKey!, Describe(original, viewer, size, widePreview: true).Scope);
+                if (cache.TryFind(source, 0) is { Oldest: { } oldest } saved &&
+                    BsonUtils.ToMillisecondsSinceEpoch(from) <= oldest.MillisecondsSinceEpoch)
+                {
+                    // 新条件有自己的分页标识，沿用原过期时间。仍按当前条件核对本页记录。
+                    var address = new Address(Guid.NewGuid().ToString("N"), scope);
+                    cache.Add(saved with { Address = address, ReadStarted = 0 });
+                    var page = await HistoryAsync(logs, filter, targeted, 1, size, viewer, address.Key, null, started, ct);
+                    return page with { PreviewKey = previousKey };
+                }
+            }
+
+            var take = WindowSize(size) + 1;
+            var previousFloor = simple ? cache.PreviousFloor(scope, take) : null;
+            var cutoff = new OpenTime(range.To.HasValue ? null : (clock ?? TimeProvider.System).GetUtcNow().UtcDateTime, excludeRunning);
+            var previewFilter = cutoff.Apply(filter);
+            var sample = await logs.Aggregate(new AggregateOptions
+                {
+                    Hint = new BsonDocument("$natural", -1), MaxTime = TimeLimit, AllowDiskUse = false
+                })
+                .Limit(range.To.HasValue || simple ? DatedPreviewLimit : PreviewCandidates)
+                .Match(previewFilter).Limit(simple && previousFloor == null ? take : PreviewCandidates)
+                .AppendStage<BsonDocument>(PreviewPositions())
+                .AppendStage<BsonDocument>(new BsonDocument("$project", new BsonDocument
+                {
+                    { "floor", 1 }, { "n", 1 },
+                    { "ids", new BsonDocument("$slice", new BsonArray { OrderedPositions(), 1500 }) }
+                })).FirstOrDefaultAsync(ct);
+            if (sample?["ids"] is BsonArray recent && recent.Count > size)
+            {
+                // 只开放完整页。预览和最终结果使用不同标识，迟到的预览请求不会跨入新排序。
+                var keys = recent.Take(recent.Count / size * size)
+                    .Select(row => Position.From(row[1], row[0])).ToArray();
+                var ids = new BsonArray(keys.Take(size).Select(k => k.Id));
+                var rows = await ReadRowsAsync(logs, previewFilter, ids, started, ct);
+                if (rows.Count == size && keys.Select(k => k.Id).Distinct().Count() == keys.Length)
+                {
+                    ValidateRows(rows, keys.AsSpan(0, size));
+                    var address = new Address(Guid.NewGuid().ToString("N"), scope);
+                    var floor = previousFloor ?? (simple && sample["n"].ToInt32() == take
+                        ? sample["floor"] as BsonDateTime : null);
+                    cache.Add(new Block(address, 0, null, keys,
+                        keys.Sum(k => k.Bytes), new QueryLifetime(clock ?? TimeProvider.System))
+                        { Floor = floor, Cutoff = cutoff, ReadStarted = started });
+                    return new(rows, null, address.Key, HistoryKey: address.Key, PreviewHasMore: keys.Length > size);
+                }
+            }
+        }
+
+        // 稀疏结果和定向条件直接取精确排序与总数。
+        return await HistoryAsync(logs, filter, targeted, 1, size, viewer, null, null, started, ct, clock);
+    }
+
+    internal static async Task<HistoryPage> TotalAsync(IMongoCollection<ApiRequestLog> logs,
+        FilterDefinition<ApiRequestLog> criteria, TimeRange range, bool targeted, int size, string? previewKey,
+        string viewer, CancellationToken ct)
+    {
+        var started = Stopwatch.GetTimestamp();
+        var filter = range.Apply(criteria);
+        if (string.IsNullOrEmpty(previewKey))
+        {
+            var count = await ScanAsync(logs.Database, ct, () => logs.CountDocumentsAsync(filter,
+                new CountOptions { MaxTime = HistoryStageLimit(Stopwatch.GetElapsedTime(started), RequestLimit) }, ct));
+            return new([], count);
+        }
+
+        // 补写和并发完成可能改变按请求时间排列的首页。一次统计同时核对，顺序相同则不重读预览。
+        return await HistoryAsync(logs, filter, targeted, 1, size, viewer, null, previewKey, started, ct,
+            widePreview: range.Wide, trackOldest: !range.From.HasValue && range.To.HasValue);
+    }
+
     internal static async Task<(List<ApiRequestLog> Items, long Total)> PageAsync(
         IMongoCollection<ApiRequestLog> logs, FilterDefinition<ApiRequestLog> criteria,
         bool running, int page, int size, CancellationToken ct, bool targeted = false, TimeRange range = default)
@@ -201,7 +326,6 @@ internal static class ApiLogQueries
         var options = new FindOptions { MaxTime = TimeLimit };
         var countOptions = new CountOptions { MaxTime = TimeLimit };
         var byTime = Builders<ApiRequestLog>.Sort.Descending(x => x.StartedAt);
-        var historyOrder = HistoryOrder();
         if (offset > int.MaxValue)
             return ([], await logs.CountDocumentsAsync(filter, countOptions, ct));
 
@@ -224,12 +348,7 @@ internal static class ApiLogQueries
             // 前 2,000 条同时计数和保留页尾之前的 ID，避免先按小时计数再遍历一次历史。
             // 宽范围只有这一次聚合，使用排队后剩余的时间。定向查询保留 5 秒上限。
             var ranked = await ScanAsync(logs.Database, ct, () =>
-                logs.Aggregate(new AggregateOptions
-                    {
-                        MaxTime = HistoryStageLimit(Stopwatch.GetElapsedTime(started), targeted ? TimeLimit : RequestLimit),
-                        AllowDiskUse = false
-                    })
-                    .Match(filter).AppendStage<BsonDocument>(RankIds((int)offset + size)).FirstOrDefaultAsync(ct));
+                RankAsync(logs, filter, (int)offset + size, false, targeted, started, ct));
             if (ranked == null) return ([], 0);
             ids = new BsonArray(ranked["ids"].AsBsonArray.Skip((int)offset));
             count = ranked["total"].ToInt64();
@@ -238,10 +357,6 @@ internal static class ApiLogQueries
         {
             (ids, count) = await ScanAsync(logs.Database, ct, () => PageByHourAsync(logs, criteria, range, offset, size, started, ct));
         }
-        if (ids.Count == 0) return ([], count);
-        options.MaxTime = HistoryStageLimit(Stopwatch.GetElapsedTime(started), TimeLimit);
-        var pageFilter = filter & new BsonDocument("_id", new BsonDocument("$in", ids));
-        var items = await logs.Find(pageFilter, options).Sort(historyOrder).Project<ApiRequestLog>(ListProjection()).ToListAsync(ct);
-        return (items, count);
+        return (await ReadRowsAsync(logs, filter, ids, started, ct), count);
     }
 }
