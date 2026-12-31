@@ -91,6 +91,12 @@ function encode(plan: HistoryPlan, field: Field, rows: Iterable<unknown>, previo
     return undefined;
   }
   if (body) flush();
+  const root = indexPages(plan, field, pages, parts);
+  recordMainThreadBreakdown(section, performance.now() - started);
+  return root;
+}
+
+function indexPages(plan: HistoryPlan, field: Field, pages: HistoryPart[], parts: Parts) {
   let ids = pages.map(page => page._id);
   do {
     const next: string[] = [];
@@ -101,7 +107,6 @@ function encode(plan: HistoryPlan, field: Field, rows: Iterable<unknown>, previo
     }
     ids = next;
   } while (ids.length > 1);
-  recordMainThreadBreakdown(section, performance.now() - started);
   return ids[0];
 }
 
@@ -185,14 +190,26 @@ export class StateHistory {
     private readonly currentAuth: ISplitMongoCollection<HistoryPart>,
     private readonly onCleanup: (owner: string, failed: boolean) => void) {}
 
-  project<T extends Project | CdsState>(input: T, projectId?: string) {
+  project<T extends Project | CdsState>(input: T, projectId?: string, reuseUnchangedHistory = false) {
     const value = { ...input };
     const stored = value as Stored & Partial<Record<Field, unknown>>;
     delete stored.historyV1;
     const plan = makePlan(projectId);
     const previous = this.confirmed.get(plan.owner);
     const write = (field: Field, rows: Iterable<unknown>) => {
-      (stored.historyV1 ??= {})[field] = encode(plan, field, rows, previous?.pages.get(field));
+      const pages = previous?.pages.get(field);
+      // 只复用本进程已确认且本批明确未写入的历史分片。不能按可变数组引用判断。
+      // 每次仍重建索引并列出全部有效分片，清理阶段不会误删前一版仍在用的内容。
+      if (reuseUnchangedHistory && pages && projectId === undefined
+        && (field === 'acceptanceReports' || field === 'codeReviewTasks' || field === 'configSnapshots')) {
+        const start = performance.now();
+        plan.pages.set(field, pages);
+        for (const page of pages) plan.parts.set(page._id, page);
+        (stored.historyV1 ??= {})[field] = indexPages(plan, field, pages, plan.parts);
+        recordMainThreadBreakdown('state.history.reuse.' + field, performance.now() - start);
+      } else {
+        (stored.historyV1 ??= {})[field] = encode(plan, field, rows, pages);
+      }
     };
     for (const field of projectId === undefined ? globalFields : projectFields) {
       const rows = stored[field];

@@ -148,6 +148,8 @@ export class ReleaseLogWindows {
   private readonly missingRecords = new Map<string, string>();
   constructor(private readonly collection: Collection) {}
 
+  needsCleanup(): boolean { return this.staged.size > 0; }
+
   projection(replaceState: boolean, idle = false): WindowProjection {
     // 在途写可能在下一份快照落库前回收旧分片。排队、导入与整库重写仍自带完整数据。
     return new WindowProjection(replaceState ? undefined : this.missingRecords,
