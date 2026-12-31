@@ -226,6 +226,31 @@ public sealed class AccountChanges(MongoDbContext db, IAccountLedger ledger, ICa
             At = DateTimeOffset.FromUnixTimeMilliseconds(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()).UtcDateTime
         };
 
+    // A previously witnessed receipt may be legitimately replayable in the ledger but cannot
+    // discharge a different pending item. Check the full server-derived context before claiming.
+    private static bool Bound(AccountAuditEvent entry, AccountDispatch? state)
+    {
+        if (entry.Stage != "completion" || entry.Action is not (Remove or Restore) ||
+            entry.Result != (entry.Action == Remove ? "removed" : "restored") ||
+            entry.Identity.Source != "map" || entry.Identity.ActorId != entry.Identity.EffectiveId)
+            return false;
+        if (state?.Work is { } work && (work.Stage != "work" || work.Result != "persisted" ||
+            entry.ParentId != work.EventId || work.Before != entry.Before || work.After != entry.After ||
+            !SameContext(entry, work))) return false;
+        if (state?.Retry is { } retry && (state.Work == null || state.Receipt != null ||
+            retry.Stage != "retry" || retry.Result != "resuming" || retry.ParentId != state.Work.EventId ||
+            !SameContext(entry, retry))) return false;
+        if (state?.Receipt == null) return true;
+        var receipt = state.Receipt;
+        return receipt.Stage == "delivery" && (receipt.Result is "witnessed" or "redelivered") &&
+            receipt.ParentId == entry.EventId && SameContext(entry, receipt);
+    }
+
+    private static bool SameContext(AccountAuditEvent entry, AccountAuditEvent linked) =>
+        entry.Identity == linked.Identity && entry.OperationId == linked.OperationId &&
+        entry.RequestId == linked.RequestId && entry.TargetId == linked.TargetId &&
+        entry.Permission == linked.Permission && entry.Action == linked.Action;
+
     private async Task DeliverAsync(AccountAuditEvent entry, AccountDispatch state, CancellationToken ct, bool worker = false)
     {
         try
@@ -278,10 +303,7 @@ public sealed class AccountChanges(MongoDbContext db, IAccountLedger ledger, ICa
             var old = item.PendingAuditDispatch;
             try
             {
-                if (e.TargetId != item.UserId || e.OperationId != item.AccountRevision ||
-                    e.Stage != "completion" || e.Action is not (Remove or Restore) ||
-                    (old?.Work is { } work && (work.EventId != e.ParentId || work.Identity != e.Identity ||
-                        work.OperationId != e.OperationId || work.TargetId != e.TargetId || work.RequestId != e.RequestId)))
+                if (e.TargetId != item.UserId || e.OperationId != item.AccountRevision || !Bound(e, old))
                     throw new InvalidOperationException("Unbound pending delivery");
                 var retry = old?.Retry;
                 if (old?.Work != null && old.Receipt == null)

@@ -193,10 +193,11 @@ def check_chain(page, actor, target, operation, name, batch=None):
     assert event['targetId'] == target
     assert event['identity']['actorId'] == event['identity']['effectiveId'] == actor
     assert event['identity']['source'] == 'map'
-    article = page.get_by_role('dialog').locator('article').filter(has_text=event['eventId'])
-    article.first.wait_for()
+    # The delivery receipt also displays the completion ID as its upstream reference.
+    article = page.get_by_role('dialog').locator('article').filter(has_text='事件 '+event['eventId'])
+    article.wait_for()
     with page.expect_response(lambda r: '/api/users/safety/audit?' in r.url and event['eventId'] in r.url) as res:
-        click(article.first, '查看整次操作')
+        click(article, '查看整次操作')
     chain = res.value.json()['data']
     assert not chain['gaps'] and not chain.get('next')
     events = {e['eventId']:e for e in chain['events']}
@@ -222,7 +223,8 @@ def check_chain(page, actor, target, operation, name, batch=None):
         assert any(e['result']=='self' and e['targetId']==actor for e in events.values())
         page.get_by_text('后台接手 1 次 · 双份回执已确认', exact=False).first.wait_for()
         page.get_by_text('其他下游结果未知', exact=False).first.wait_for()
-        fields = ('eventId','operationId','parentId','at','action','stage','result','targetId','targets','permission')
+        fields = ('eventId','operationId','parentId','requestId','at','action','stage','result','targetId',
+                  'targets','permission','before','after')
         summary = [{**{k:e.get(k) for k in fields},
                     'identity':{k:e['identity'][k] for k in ('actorId','effectiveId','source')}} for e in events.values()]
         (SCREEN/'resumed-events.json').write_text(json.dumps(dict(head=chain['head'], gaps=chain['gaps'],
@@ -324,6 +326,15 @@ def exercise(page, db, manifest, began, process):
         assert actor == manifest['actor']
         check_policy(db, target)
         mark('policy-after-startup', policyPreserved=True)
+        if config.get('RELAY') == '1':
+            # Recover the interrupted operation from the affected user alone, without a saved event ID.
+            history = api(page, 'users/safety/audit?field=targetId&value='+target, admin['accessToken'])
+            retry, = [item for item in history['events'] if item['stage']=='retry' and item['targetId']==target]
+            tail = db.users.find_one({'Username':'drill_tail'}, {'Removal':1})
+            assert tail and not tail.get('Removal')
+            check_chain(page, actor, target, retry['operationId'], 'resumed-after-replacement',
+                        batch=[actor, target, tail['_id']])
+            page.reload(wait_until='domcontentloaded')
         event = check_chain(page, actor, target, manifest['operation'], 'after-replacement')
         assert event == manifest['event']
         recovery = recover(page, db, target, manifest['permissions'], label='first-restored')

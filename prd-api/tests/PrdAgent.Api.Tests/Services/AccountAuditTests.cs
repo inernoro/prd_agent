@@ -236,7 +236,7 @@ public sealed class AccountAuditTests
         AccountChanges Service() => new(db, journal, cache.Object, Mock.Of<ISystemRoleCacheService>(),
             NullLogger<AccountChanges>.Instance);
         var changes = Service();
-        var users = new[] { "paused", "wrong-scope", "ready", "invalid", "legacy" };
+        var users = new[] { "paused", "wrong-scope", "ready", "invalid", "legacy", "mismatched" };
         foreach (var id in users)
         {
             await db.Users.InsertOneAsync(new User { UserId = id, Username = id, Status = UserStatus.Active });
@@ -252,13 +252,17 @@ public sealed class AccountAuditTests
         await db.Users.UpdateOneAsync(u => u.UserId == "invalid", update.Set(u => u.AccountRevision, "different"));
         var legacy = await db.Users.Find(u => u.UserId == "legacy").SingleAsync();
         var original = legacy.PendingAccountAudit! with { ParentId = legacy.PendingAuditDispatch!.Work!.ParentId };
+        var unrelated = original.Child("delivery", "witnessed");
+        await db.Users.UpdateOneAsync(u => u.UserId == "mismatched",
+            update.Set(u => u.PendingAuditDispatch!.Receipt, unrelated));
         await db.Users.UpdateOneAsync(u => u.UserId == "legacy",
             update.Unset(u => u.PendingAuditDispatch).Set(u => u.PendingAccountAudit, original));
         journal.FailStage = null;
         await Task.WhenAll(Service().DrainAsync(default), Service().DrainAsync(default));
         var all = await db.Users.Find(_ => true).ToListAsync();
-        Assert.All(all.Where(u => u.UserId is "paused" or "wrong-scope" or "invalid"),
+        Assert.All(all.Where(u => u.UserId is "paused" or "wrong-scope" or "invalid" or "mismatched"),
             u => Assert.NotNull(u.PendingAccountAudit));
+        Assert.DoesNotContain(unrelated.EventId, journal.Entries.Keys);
         Assert.All(all.Where(u => u.UserId is "ready" or "legacy"), u => Assert.Null(u.PendingAccountAudit));
         Assert.Equal(original, journal.Entries[original.EventId]);
         Assert.Single(journal.Entries.Values, e => e.Stage == "delivery" && e.TargetId == "ready");
