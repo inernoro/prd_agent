@@ -104,6 +104,9 @@
   align-items: center;
   gap: 0.4375rem;
   min-width: 0;
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
   justify-self: center;
 }
 
@@ -263,6 +266,9 @@
 }
 
 @media (max-width: 1120px) {
+  .fw2-studio-bar--desktop {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+  }
   .fw2-studio-back-btn > span {
     display: none;
   }
