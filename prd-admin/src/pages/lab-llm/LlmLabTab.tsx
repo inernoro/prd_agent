@@ -2666,7 +2666,7 @@ export default function LlmLabTab() {
               </div>
             </div>
             <div className="flex gap-2">
-              <Button variant="secondary" size="xs" className="mobile-tap-target shrink-0" onClick={() => setPickerOpen(true)} disabled={modelsLoading}>
+              <Button variant="secondary" size="xs" className="mobile-tap-compact shrink-0" onClick={() => setPickerOpen(true)} disabled={modelsLoading}>
                 <Plus size={16} />
                 添加模型
               </Button>

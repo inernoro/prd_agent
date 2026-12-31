@@ -35,7 +35,7 @@ function ToggleButton({
     <button
       onClick={onClick}
       type="button"
-      className="mobile-touch relative px-3 py-1 rounded-full text-[11.5px] font-medium transition-all duration-200"
+      className="mobile-touch md:min-w-8 relative px-3 py-1 rounded-full text-[11.5px] font-medium transition-all duration-200"
       style={{
         color: active ? '#fff' : 'var(--text-secondary)',
         background: active
@@ -45,7 +45,6 @@ function ToggleButton({
         boxShadow: active ? '0 0 14px rgba(200, 98, 58, 0.35)' : 'none',
         fontFamily: 'var(--font-display)',
         letterSpacing: '0.04em',
-        minWidth: '32px',
       }}
     >
       {label}

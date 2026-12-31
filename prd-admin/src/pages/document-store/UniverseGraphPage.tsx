@@ -700,10 +700,18 @@ export function UniverseGraphPage({ storeIdOverride, storeNameOverride, loadGrap
             const ptX = n.x * sc + v.tx;
             const ptY = y * sc + v.ty;
             if (ptY < 0 || ptY + 14 > H || ptX < 0 || ptX > W) continue;
+            // 同一批文档常有相同的前缀，缩放后仍需能用结尾区分。
             const chars = Array.from(title);
-            if (chars.length > 9 && n.id !== selected) title = chars.slice(0, 8).join('') + '…';
+            const limit = n.id === selected ? Math.max(10, Math.floor(W / 13)) : 10;
+            if (chars.length > limit) {
+              title = chars.slice(0, limit - 6).join('') + '…' + chars.slice(-5).join('');
+            }
             const half = ctx.measureText(title).width * sc / 2;
-            if (n.id !== selected && (ptX < half || ptX + half > W)) continue;
+            if (n.id !== selected) {
+              if (ptX < half || ptX + half > W) continue;
+              if (ptY < 60 && ptX - half < 64) continue;
+              if (ptY > H - 72 && ptX + half > W - 125) continue;
+            }
             if (placed.some(p => Math.abs(ptY - p.y) < 18 && Math.abs(ptX - p.x) < p.half + half + 6)) continue;
             placed.push({ x: ptX, y: ptY, half });
           }
@@ -1040,7 +1048,7 @@ export function UniverseGraphPage({ storeIdOverride, storeNameOverride, loadGrap
               setStoreId(e.target.value);
               navigate(`/document-store/${e.target.value}/universe`);
             }}
-            className="border border-token-subtle max-md:max-w-full max-md:min-h-11" style={{ flexShrink: 0, background: 'rgba(45,45,55,0.85)', borderRadius: 'var(--radius-tag)', padding: '5px 8px', color: '#cfcfd6', fontSize: 12 }}
+            className="border border-token-subtle max-md:order-last max-md:w-full max-md:min-h-11" style={{ flexShrink: 0, background: 'rgba(45,45,55,0.85)', borderRadius: 'var(--radius-tag)', padding: '5px 8px', color: '#cfcfd6', fontSize: 12 }}
           >
             {stores.map((s) => (
               <option key={s.id} value={s.id}>{s.name}</option>

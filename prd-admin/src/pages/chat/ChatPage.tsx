@@ -10,6 +10,7 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Markdown } from '@/components/markdown/Markdown';
+import { useIsMobile } from '@/hooks/useBreakpoint';
 import {
   MessageSquare, Plus, Trash2, Pencil, Check, X, Send,
   AlertTriangle, RotateCcw, Sparkles, Wrench, ExternalLink,
@@ -32,6 +33,7 @@ const STARTERS = [
 const WAIT_PHRASES = ['正在理解你的问题', '正在组织回答', '正在斟酌措辞'];
 
 export function ChatPage() {
+  const mobile = useIsMobile();
   const [sessions, setSessions] = useState<ChatSession[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
@@ -503,7 +505,8 @@ export function ChatPage() {
         <div className="chat-composer">
           <textarea
             value={input}
-            placeholder={historyLoading ? '正在加载历史消息，加载完成后可发送' : running ? '这一轮还没跑完，等它说完再发' : '说点什么，回车发送，Shift 加回车换行'}
+            aria-label="消息内容"
+            placeholder={historyLoading ? '正在加载历史消息，加载完成后可发送' : running ? '这一轮还没跑完，等它说完再发' : mobile ? '说点什么…' : '说点什么，回车发送，Shift 加回车换行'}
             rows={1}
             disabled={running || historyLoading}
             onChange={(e) => setInput(e.target.value)}

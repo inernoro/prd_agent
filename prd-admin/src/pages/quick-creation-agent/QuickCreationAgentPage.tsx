@@ -698,7 +698,7 @@ export function QuickCreationAgentPage() {
         <button type="button" data-qc="output-chip" data-output={kind} data-duration={kind === 'video' ? String(duration) : undefined} data-aspect={kind === 'video' ? aspect : undefined}
           aria-label={`做成${OUTPUT_LABEL[kind]}${kind === 'video' ? `，${durationLabel}` : ''}，点此更换`}
           className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-2 text-[13px] text-token-primary hover-bg-soft max-md:h-11 max-md:px-1 max-md:gap-1">
-          {kind === 'video' ? <Video size={15} className="text-token-muted" aria-hidden /> : <Globe size={15} className="text-token-muted" aria-hidden />}
+          {kind === 'video' ? <Video size={15} className="text-token-muted max-[360px]:hidden" aria-hidden /> : <Globe size={15} className="text-token-muted" aria-hidden />}
           {OUTPUT_LABEL[kind]}{kind === 'video' && <span className="text-token-muted">{durationLabel.replace(/^约 /, '')}{aspect === 'portrait' && <span> · 竖屏</span>}</span>}
           <ChevronDown size={13} className="text-token-muted max-[360px]:hidden" aria-hidden />
         </button>
@@ -753,7 +753,7 @@ export function QuickCreationAgentPage() {
         </div>
       )}
       {brief && briefMatches && <BriefStrip session={brief} ready={briefReady} />}
-      <div className="qc-composer relative flex flex-col" data-listening={speech.listening ? 'true' : undefined}>
+      <div className="qc-composer relative flex flex-col max-[360px]:-mx-1" data-listening={speech.listening ? 'true' : undefined}>
         <AttachmentTray items={attachments} managing={panel?.mode === 'manage'} onRemove={removeAttachment} onManage={openManage} onOpen={openMaterial} />
         {attachments.length > 0 && <div className="mx-3 h-px bg-[var(--border-subtle)]" />}
         <label htmlFor="qc-ask" className="sr-only">发给快速创作</label>
