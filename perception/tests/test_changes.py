@@ -1,4 +1,5 @@
 from email.message import Message
+from hashlib import sha256
 from io import BytesIO
 import json
 from unittest.mock import patch
@@ -58,6 +59,52 @@ class ChangeSubscription(LedgerFixture):
         changes.import_changes(self.db,{'cds':self.folder},PROJECTS,self.config,NOW)
         self.assertEqual(changes.status(self.db)['source']['state'],'cds')
         self.assertRaises(ValueError,record_boot.append,self.folder,'bad')
+
+    def test_cds_quarantine_keeps_gap_visible_while_new_releases_are_deliverable(self):
+        notice = self.folder / "cds-changes.jsonl.incomplete"
+        notice.touch(mode=0o600)
+        self.write("release.start", "release.success")
+        for _ in range(2):
+            changes.import_changes(self.db, {"cds": self.folder}, PROJECTS, self.config, NOW)
+        view = changes.status(self.db)
+        self.assertEqual(view["source"]["state"], "cds")
+        self.assertEqual([r["status"] for r in view["changes"]], ["pending", "pending"])
+        notice.unlink()
+        changes.import_changes(self.db, {"cds": self.folder}, PROJECTS, self.config, NOW)
+        self.assertEqual(changes.status(self.db)["source"]["state"], "ok")
+        self.assertEqual(len(changes.status(self.db)["changes"]), 2)
+
+    def test_old_glued_record_cannot_mask_new_changes_or_authorize_partial_json(self):
+        self.write("release.start")
+        with (self.folder / "cds-changes.jsonl").open("a") as out:
+            out.write('{"project":')
+        self.write("release.fail")
+        (self.folder / "cds-changes.jsonl").rename(self.folder / "cds-changes.jsonl.1")
+        self.write("rollback.start", "rollback.success")
+        changes.import_changes(self.db, {"cds": self.folder}, PROJECTS, self.config, NOW)
+        view = changes.status(self.db)
+        self.assertEqual(view["source"]["state"], "cds")
+        self.assertCountEqual([c["kind"] for c in view["changes"]], ["release.start", "rollback.start", "rollback.success"])
+
+    def test_map_restart_after_torn_record_does_not_consume_the_next_boot(self):
+        file = self.folder / "map-changes.jsonl"
+        with patch("perception.record_boot.clock", return_value=NOW):
+            record_boot.append(self.folder, "a"*32)
+            file.write_bytes(file.read_bytes().rstrip(b"\n"))
+            record_boot.append(self.folder, "b"*32)
+            self.assertEqual(len(changes.read(self.folder, "map", NOW)), 2)
+            self.assertFalse((self.folder / "map-changes.jsonl.incomplete").exists())
+            tail = b'{"project":"private'
+            file.write_bytes(file.read_bytes() + tail)
+            record_boot.append(self.folder, "c"*32)
+        marker = self.folder / "map-changes.jsonl.incomplete"
+        self.assertIn(sha256(tail).hexdigest(), marker.read_text())
+        self.assertNotIn("private", marker.read_text())
+        self.assertEqual(marker.stat().st_mode & 0o077, 0)
+        self.assertEqual(len(changes.read(self.folder, "map", NOW)), 3)
+        changes.import_changes(self.db, {"map": self.folder}, PROJECTS, self.config, NOW)
+        self.assertEqual(changes.status(self.db)["source"]["state"], "map")
+        self.assertEqual(len(changes.status(self.db)["changes"]), 3)
 
     def test_timeout_retries_same_identity_and_never_queues_a_recovery(self):
         self.write('rollback.fail')

@@ -594,7 +594,7 @@ export async function buildSelfCheck(deps: SelfCheckDeps): Promise<SelfCheckDoc>
       componentId: 'release.change-journal', componentType: 'self', observedUnit: 'flag',
       observedValue: healthy ? 0 : 1, status: healthy ? 'pass' : 'fail',
       output: healthy ? '正式变更记录目录可写，未发现积压或丢失'
-        : '正式变更日志不可写、写入积压或队列溢出。请核对挂载和发布单，不能据此认定已通知。',
+        : '正式变更日志不可写、记录不完整、写入积压或队列溢出。请核对挂载、发布单和启动记录，不能据此认定已通知。',
     }, { name: 'CDS · 正式变更记录', op: 'eq', value: 0, intervalSeconds: 60,
       failuresToAlarm: 1, severity: 'P1' }, time));
   }

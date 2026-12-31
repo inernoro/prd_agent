@@ -15,6 +15,78 @@ const kinds = new Map<string | null, string>([
   [rolledBack, 'success'],
 ]);
 const digest = (s: string) => createHash('sha256').update(s).digest('hex');
+const rotationBytes = 512 * 1024;
+const maxLine = 512; // perception.changes.parse
+const safeOpen = constants.O_NOFOLLOW | constants.O_NONBLOCK;
+
+async function regular(path: string) {
+  const info = await lstat(path).catch((e: NodeJS.ErrnoException) => {
+    if (e.code !== 'ENOENT') throw e;
+    return null;
+  });
+  if (info && (!info.isFile() || info.nlink !== 1)) throw new Error('invalid journal');
+  return info;
+}
+
+// Keep a bounded, durable gap notice until the release ledger has been reconciled.
+// Never copy an untrusted fragment (which could contain private data) into the notice.
+async function rememberGap(folder: string, marker: string, history: boolean, tail: Buffer) {
+  const fd = await open(marker, constants.O_WRONLY | constants.O_CREAT | constants.O_APPEND | safeOpen, 0o600);
+  try {
+    const info = await fd.stat();
+    if (!info.isFile() || info.nlink !== 1) throw new Error('invalid gap notice');
+    if (info.size < 64 * 1024) {
+      const sha256 = createHash('sha256').update(tail).digest('hex');
+      await fd.writeFile(JSON.stringify({ at: Date.now(), history, bytes: tail.length, sha256 }) + '\n');
+    }
+    await fd.sync();
+  } finally { await fd.close(); }
+  const dir = await open(folder, constants.O_RDONLY | constants.O_DIRECTORY | safeOpen);
+  try { await dir.sync(); } finally { await dir.close(); }
+  console.warn('[perception] 正式变更记录末行不完整，请核对发布单和启动记录。');
+}
+
+// The CDS control plane is the sole writer. Inspect both generations before rotation:
+// appending to a torn line would make the next healthy release unreadable as well.
+async function checkTail(folder: string, file: string, history: boolean, repair: boolean) {
+  const path = history ? file + '.1' : file;
+  if (!await regular(path)) return 0;
+  const fd = await open(path, (repair ? constants.O_RDWR : constants.O_RDONLY) | safeOpen);
+  try {
+    const info = await fd.stat();
+    const size = info.size;
+    if (!info.isFile() || info.nlink !== 1 || size > rotationBytes + maxLine) throw new Error('invalid journal');
+    if (!size) return 0;
+    // Appends need only the tail. The minute check also detects older glued rows in
+    // either generation, even when the most recent append was successful.
+    const end = Buffer.alloc(repair ? Math.min(size, maxLine + 1) : size);
+    if ((await fd.read(end, 0, end.length, size - end.length)).bytesRead !== end.length) throw new Error('short read');
+    if (!repair) {
+      const lines = end.toString('utf8').split('\n');
+      if (lines.at(-1) === '') lines.pop();
+      for (const line of lines) {
+        if (Buffer.byteLength(line) > maxLine) throw new Error('invalid line');
+        JSON.parse(line);
+      }
+      return size;
+    }
+    const tail = end.subarray(end.lastIndexOf(10) + 1);
+    if (!tail.length) return size;
+    if (tail.length > maxLine) throw new Error('invalid line');
+    try { JSON.parse(tail.toString('utf8')); }
+    catch {
+      await rememberGap(folder, file + '.incomplete', history, tail);
+      await fd.truncate(size - tail.length);
+      await fd.sync();
+      return size - tail.length;
+    }
+    // The JSON itself made it to disk. Restore only its separator, without reporting loss.
+    if (history) return size;
+    await fd.write('\n', size);
+    await fd.sync();
+    return size + 1;
+  } finally { await fd.close(); }
+}
 
 /** An unclassified destination is not proof of production. Do not copy operator, log, host or commit. */
 export function productionChange(e: Pick<CdsEventEnvelope,'type' | 'data'>, lookup: Lookup, now: number) {
@@ -43,21 +115,18 @@ export function attachProductionChanges(lookup: Lookup, directory = process.env.
   let retry: NodeJS.Timeout | undefined;
   let closing = false, failed = false, lost = false;
 
-  async function checkPath() {
+  async function checkPath(repair = false) {
     if (!isAbsolute(folder) || !(await lstat(folder)).isDirectory()) throw new Error('invalid directory');
-    const old = await lstat(file).catch((e: NodeJS.ErrnoException) => {
-      if (e.code !== 'ENOENT') throw e;
-      return null;
-    });
-    if (old && !old.isFile()) throw new Error('invalid journal');
-    return old;
+    await checkTail(folder, file, true, repair);
+    return checkTail(folder, file, false, repair);
   }
 
   async function healthy() {
     try {
-      const old = await checkPath();
+      await checkPath();
       await access(folder, constants.W_OK | constants.X_OK);
-      if (old) await access(file, constants.W_OK);
+      if (await regular(file)) await access(file, constants.W_OK);
+      if (await regular(file + '.incomplete')) return false;
       const first = pending.values().next().value;
       return !lost && !failed && (!first || Date.now() - first.at < 60_000);
     } catch { return false; }
@@ -66,9 +135,9 @@ export function attachProductionChanges(lookup: Lookup, directory = process.env.
   async function flush() {
     try {
       for (const [key, row] of pending) {
-        const old = await checkPath();
-        if (old && old.size >= 512 * 1024) await rename(file, file + '.1');
-        const fd = await open(file, constants.O_WRONLY | constants.O_APPEND | constants.O_CREAT | constants.O_NOFOLLOW | constants.O_NONBLOCK, 0o640);
+        const size = await checkPath(true);
+        if (size >= rotationBytes) await rename(file, file + '.1');
+        const fd = await open(file, constants.O_WRONLY | constants.O_APPEND | constants.O_CREAT | safeOpen, 0o640);
         try { await fd.writeFile(JSON.stringify(row) + '\n'); await fd.sync(); } finally { await fd.close(); }
         pending.delete(key);
       }

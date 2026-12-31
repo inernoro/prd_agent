@@ -469,7 +469,16 @@ def tick(db, config, now):
         if not claim:
             break
         row, evidence = claim
-        result = _post(row, getattr(config, row["role"]), evidence, config.board)
+
+        def persist():
+            # Commit the redacted facts before interpreting the response. A reclaimed lease
+            # cannot be overwritten by the old sender, even on a late timeout.
+            with db:
+                db.execute("""UPDATE duty_attempts SET evidence=?
+                              WHERE delivery=? AND attempt=? AND finished IS NULL""",
+                           (json.dumps(evidence, ensure_ascii=False), row["delivery"], row["attempts"]))
+
+        result = _post(row, getattr(config, row["role"]), evidence, config.board, persist=persist)
         count += 1
         _finish(db, row, evidence, result, now + int((time.monotonic() - start) * 1000))
     return count

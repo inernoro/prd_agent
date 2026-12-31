@@ -4,8 +4,9 @@ from hashlib import sha256
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import threading
+from unittest.mock import patch
 
-from perception import duty, ledger, receipts
+from perception import duty, ledger
 from perception.analysis import item
 from perception.sources import CDS, MAP
 from perception.tests.test_incidents import LedgerFixture, NOW, PROJECTS
@@ -345,13 +346,17 @@ class DutyTests(LedgerFixture):
 
     def interrupted_send(self):
         ref = self.sample(state="warn")
-        secret = receipts.key_for(self.db)
-        routes = {role: receipts.route(secret, "duty", dict(channel=route.host, recipient=route.target))
-                  for role, route in (("primary", self.config.primary), ("backup", self.config.backup))}
-        job, evidence = duty._claim(self.db, self.config, routes, NOW)
-        self.assertEqual(duty._post(job, self.config.primary, evidence, self.config.board), "accepted")
-        # Process died after MAP accepted but before our ledger recorded the response.
+        with patch.object(duty, "_finish", side_effect=SystemExit), self.assertRaises(SystemExit):
+            self.tick()
+        # A separate reader must already see the response, but no delivery decision or receipt.
+        self.assertFalse(self.db.in_transaction)
         self.restart()
+        row, = duty.status(self.db, ref)
+        self.assertEqual((row["status"], row["acceptedAt"], row["receivedAt"]), ("sending", None, None))
+        attempt, = duty.audit(self.db, row["delivery"])
+        self.assertIsNone(attempt["finished"])
+        self.assertEqual(attempt["evidence"]["result"], "sending")
+        self.assertNotIn("private", repr(attempt))
         return ref
 
     def test_restart_after_process_interruption_claims_once_and_keeps_the_same_map_identity(self):
@@ -362,8 +367,34 @@ class DutyTests(LedgerFixture):
         self.assertEqual(self.calls[0], self.calls[1])
         delivery, = duty.status(self.db, ref)
         self.assertEqual(delivery["attempts"], 2)
-        self.assertEqual([a["evidence"]["result"] for a in duty.audit(self.db, delivery["delivery"])],
-                         ["interrupted", "accepted"])
+        first, retry = [a["evidence"] for a in duty.audit(self.db, delivery["delivery"])]
+        self.assertEqual((first["result"], retry["result"]), ("interrupted", "accepted"))
+        self.assertEqual(first["http"], 200)
+        self.assertEqual(first["fields"]["targetUserId"], "match")
+        self.assertEqual(first["responseSha256"], sha256(json.dumps(reply_for(self.calls[0][-1])).encode()).hexdigest())
+
+    def test_interrupted_failure_retains_first_response_after_a_successful_retry(self):
+        body = dict(success=False, error=dict(traceId="private-id", message="private error"))
+        self.responses.append((503, body))
+        ref = self.interrupted_send()
+        self.assertEqual(self.tick(21_000), 1)
+        row, = duty.status(self.db, ref)
+        first, retry = [a["evidence"] for a in duty.audit(self.db, row["delivery"])]
+        self.assertEqual((first["http"], first["result"]), (503, "interrupted"))
+        self.assertEqual(first["responseSha256"], sha256(json.dumps(body).encode()).hexdigest())
+        self.assertEqual(first["traceIdSha256"], sha256(b"private-id").hexdigest())
+        self.assertEqual((retry["http"], retry["result"]), (200, "accepted"))
+
+    def test_interrupted_timeout_has_transport_evidence_without_fake_response(self):
+        with patch("perception.duty.request.build_opener") as opener:
+            opener.return_value.open.side_effect = TimeoutError("private")
+            ref = self.interrupted_send()
+        row, = duty.status(self.db, ref)
+        attempt, = duty.audit(self.db, row["delivery"])
+        fact = attempt["evidence"]
+        self.assertEqual((fact["transport"], fact["receivedResponse"], fact["bytesRead"]), ("TimeoutError", False, 0))
+        self.assertNotIn("http", fact)
+        self.assertNotIn("responseSha256", fact)
 
     def test_interrupted_send_with_a_new_gap_does_not_leave_an_expired_lease_forever(self):
         ref = self.interrupted_send()

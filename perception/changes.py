@@ -45,7 +45,7 @@ def parse(raw, now, source):
     return hashlib.sha256(key.encode()).hexdigest()[:24], row["project"], row["kind"], row["at"]
 
 
-def read(folder, source, now):
+def read(folder, source, now, *, gaps=None):
     root = Path(folder)
     if not root.is_absolute() or root.is_symlink() or not root.is_dir():
         raise ValueError
@@ -64,23 +64,37 @@ def read(folder, source, now):
         if len(content) > MAX_SIZE:
             raise ValueError
         for row in content.splitlines():
-            events.append(parse(row, now, source))
+            try:
+                events.append(parse(row, now, source))
+            except (json.JSONDecodeError, UnicodeError):
+                # Older writers could glue a partial line to the next event. Never infer
+                # either event from that row. Keep validating all other rows in full.
+                if gaps is None:
+                    raise
+                gaps.add(source)
+    if gaps is not None:
+        try:
+            (root / (source + "-changes.jsonl.incomplete")).lstat()
+        except FileNotFoundError:
+            pass
+        else:
+            gaps.add(source)
     return events
 
 
 def import_changes(db, inputs, projects, config, now):
     secret = receipts.key_for(db) if config else None
-    problems = []
+    problems = set()
     rows = []
     for source, folder in inputs.items():
         try:
-            rows.extend(read(folder, source, now))
+            rows.extend(read(folder, source, now, gaps=problems))
         except (ValueError, OSError, TypeError, RecursionError):
-            problems.append(source)
+            problems.add(source)
     with db:
         db.execute("BEGIN IMMEDIATE")
         db.execute("INSERT OR REPLACE INTO change_source VALUES (1,?,?)",
-                   (now, ",".join(problems) if problems else "ok"))
+                   (now, ",".join(sorted(problems)) if problems else "ok"))
         for key, project, kind, at in sorted(rows, key=lambda x: x[-1]):
             if project not in projects or now-at > 30*86400_000:
                 continue
