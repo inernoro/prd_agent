@@ -174,7 +174,9 @@ export function syncScrollEdgeFade(el: HTMLElement, stickyTopCache?: WeakMap<HTM
     return true;
   }
 
-  if (!hasGeomX && !hasGeomY) {
+  // 加载占位会借用真实内容的滚动容器。不要让扫描时序改变占位结构；
+  // 复用节点进入或退出忙碌状态时，下面的属性监听会重新计算。
+  if ((!hasGeomX && !hasGeomY) || el.closest('[role="status"][aria-busy="true"]')) {
     setOrRemoveAttr(el, 'data-cds-fade-x', null);
     setOrRemoveAttr(el, 'data-cds-fade-y', null);
     if (el.hasAttribute('data-cds-fade-host-target')) {
@@ -472,7 +474,7 @@ export function installScrollEdgeFades(): () => void {
       childList: true,
       subtree: true,
       attributes: true,
-      attributeFilter: ['class', 'style', 'open', 'data-state', 'data-present-scope'],
+      attributeFilter: ['class', 'style', 'open', 'data-state', 'data-present-scope', 'role', 'aria-busy'],
     });
   }
 
