@@ -286,10 +286,45 @@ test('公开模型分层页签、对照展示、人民币用量、调用契约�
     assert.deepEqual(fixture.replaceCalls[2].logicalModelIds, ['lm-chat']);
     assert.match(bodyText(), /对照 gpt-6\.3-astra/);
 
-    // 5. CSS 等高锁断言：桌面端 68px 等高不起伏，窄屏恢复 auto 不裁切
+    // 5. CSS 等高锁断言：桌面及笔记本中宽档（>= 641px 容器）保持 68px 等高不起伏，仅真窄容器（<= 640px）切干净卡片
     const css = await readFile(new URL('../src/pages/LogicalModelsPage.css', import.meta.url), 'utf8');
-    assert.match(css, /@container \(min-width: 1001px\)[\s\S]*height:\s*68px;[\s\S]*min-height:\s*68px;[\s\S]*max-height:\s*68px;/);
-    assert.match(css, /@container \(max-width: 1000px\)[\s\S]*height:\s*auto;[\s\S]*max-height:\s*none;/);
+    assert.match(css, /@container \(min-width: 641px\)[\s\S]*height:\s*68px;[\s\S]*min-height:\s*68px;[\s\S]*max-height:\s*68px;/);
+    assert.match(css, /@container \(max-width: 640px\)[\s\S]*height:\s*auto;[\s\S]*max-height:\s*none;/);
+
+    // 6. HelpPopover fixed 视口钳制断言：390px 手机居中触发既不出左界也不出右界
+    const pageShell = await server.ssrLoadModule('/src/components/PageShell.tsx');
+    const mobileCenter = pageShell.computeHelpPopoverPosition({
+      preferred: 'end',
+      triggerLeft: 205,
+      triggerRight: 223,
+      triggerTop: 115,
+      triggerBottom: 133,
+      viewportWidth: 390,
+      viewportHeight: 844,
+      panelWidth: 288,
+      panelHeight: 140,
+    });
+    assert.ok(mobileCenter.left >= 12, `390px 手机居中 ? 不得裁切左边缘，实际 left=${mobileCenter.left}`);
+    assert.ok(mobileCenter.left + mobileCenter.width <= 390 - 12, `390px 手机居中 ? 不得裁切右边缘，实际 right=${mobileCenter.left + mobileCenter.width}`);
+
+    const desktopRight = pageShell.computeHelpPopoverPosition({
+      preferred: 'end',
+      triggerLeft: 1320,
+      triggerRight: 1338,
+      triggerTop: 80,
+      triggerBottom: 98,
+      viewportWidth: 1440,
+      viewportHeight: 900,
+      panelWidth: 288,
+      panelHeight: 140,
+    });
+    assert.ok(desktopRight.left + desktopRight.width <= 1440 - 12, '桌面右上角 ? 不得裁切右边缘');
+
+    // 7. A3 全局表格与集合页侧栏中宽断点守卫：杜绝全局 1120px 刚性最小宽和 900px 侧栏反向变宽
+    const a3Css = await readFile(new URL('../src/components/a3/a3.css', import.meta.url), 'utf8');
+    assert.doesNotMatch(a3Css, /\.a3-table\s*\{[^}]*min-width:\s*1120px/);
+    const collCss = await readFile(new URL('../src/components/CollectionView.css', import.meta.url), 'utf8');
+    assert.match(collCss, /@media \(min-width: 861px\) and \(max-width: 1450px\)/);
   } finally {
     if (root) await act(async () => root.unmount());
     await server.close();

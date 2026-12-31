@@ -14,7 +14,7 @@
 //   PageShell / PageBody / PageHeader 必须**透明、无边框**。
 //   e2e/llmgw-layout-drift.mjs 的 headingBoxed 会从 h1 向上走 4 层，命中任何边框或非透明
 //   底色就判定「标题被卡片包住」——给这几个容器加一句 background 会让 8 条被测路由同时漂移。
-import { useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { CSSProperties, ReactNode } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { useAuth } from '@/lib/auth';
@@ -147,10 +147,50 @@ export function resolveHelpAlign(opts: {
 }
 
 /**
+ * 计算 fixed 定位的视口安全坐标：无论触发点贴右、贴左、居中于窄屏（如 390px 手机）
+ * 或嵌套在 overflow:hidden / container-type 卡片内，都严格钳制在视口安全边距内。
+ */
+export function computeHelpPopoverPosition(opts: {
+  preferred: 'start' | 'end';
+  triggerLeft: number;
+  triggerRight: number;
+  triggerTop: number;
+  triggerBottom: number;
+  viewportWidth: number;
+  viewportHeight: number;
+  panelWidth: number;
+  panelHeight: number;
+  margin?: number;
+  gap?: number;
+  offset?: number;
+}): { left: number; top: number; width: number; up: boolean } {
+  const margin = opts.margin ?? 12;
+  const gap = opts.gap ?? 6;
+  const offset = opts.offset ?? 8;
+  const vw = Math.max(240, opts.viewportWidth || 1024);
+  const vh = Math.max(240, opts.viewportHeight || 768);
+  const width = Math.min(opts.panelWidth || 288, Math.max(180, vw - margin * 2));
+  const preferredLeft = opts.preferred === 'end'
+    ? opts.triggerRight + offset - width
+    : opts.triggerLeft - offset;
+  const left = Math.round(Math.max(margin, Math.min(preferredLeft, vw - width - margin)));
+  const panelHeight = Math.min(opts.panelHeight || 160, Math.max(100, vh - margin * 2));
+  const below = vh - margin - (opts.triggerBottom + gap);
+  const above = opts.triggerTop - gap - margin;
+  const up = below < panelHeight && above > below;
+  const rawTop = up
+    ? opts.triggerTop - gap - panelHeight
+    : opts.triggerBottom + gap;
+  const top = Math.round(Math.max(margin, Math.min(rawTop, vh - panelHeight - margin)));
+  return { left, top, width, up };
+}
+
+/**
  * 出口一：字段旁的 ?。用来收纳「这个字段怎么填 / 这几个选项什么区别」。
  *
- * `align` 指定优先展开方向；打开时按触发点与容器/视口边界自动翻转纵横方向，
- * 避免在桌面右上角被右边缘裁切，或在移动端折行贴左时被左边缘裁切。
+ * 采用视口钳制的 fixed 浮层定位：不受祖先 overflow / container 裁剪，
+ * 无论桌面宽屏、笔记本分屏还是 390px 手机屏幕居中触发都不会出界；
+ * 同时支持点击外部与 Escape 自动关闭。
  */
 export function HelpPopover({ label, align = 'start', children }: {
   label: string;
@@ -158,32 +198,91 @@ export function HelpPopover({ label, align = 'start', children }: {
   children: ReactNode;
 }) {
   const ref = useRef<HTMLDetailsElement>(null);
+  const [open, setOpen] = useState(false);
   const [up, setUp] = useState(false);
   const [resolvedAlign, setResolvedAlign] = useState<'start' | 'end'>(align);
-  const onToggle = () => {
+  const [panelPos, setPanelPos] = useState<{ left: number; top: number; width: number } | null>(null);
+
+  const reposition = useCallback(() => {
     const el = ref.current;
-    if (!el?.open) {
-      setUp(false);
-      setResolvedAlign(align);
-      return;
-    }
+    if (!el?.open) return;
     const trigger = el.querySelector('summary');
-    const panel = el.querySelector('div');
+    const panel = el.querySelector('.lg-help-popover__panel') as HTMLElement | null;
     if (!trigger || !panel) return;
     const t = trigger.getBoundingClientRect();
+    const vw = window.innerWidth || 1024;
+    const vh = window.innerHeight || 768;
     const clip = nearestClipRect(el);
-    const panelEl = panel as HTMLElement;
-    setUp(shouldFlipHelpUp({
+    const panelWidth = panel.offsetWidth || 288;
+    const panelHeight = panel.offsetHeight || 160;
+    const nextPos = computeHelpPopoverPosition({
+      preferred: align,
+      triggerLeft: t.left,
+      triggerRight: t.right,
+      triggerTop: t.top,
+      triggerBottom: t.bottom,
+      viewportWidth: vw,
+      viewportHeight: vh,
+      panelWidth,
+      panelHeight,
+    });
+    setUp(nextPos.up || shouldFlipHelpUp({
       triggerTop: t.top, triggerBottom: t.bottom,
       clipTop: clip.top, clipBottom: clip.bottom,
-      panelHeight: panelEl.offsetHeight,
+      panelHeight,
     }));
     setResolvedAlign(resolveHelpAlign({
       preferred: align,
       triggerLeft: t.left, triggerRight: t.right,
       clipLeft: clip.left, clipRight: clip.right,
-      panelWidth: panelEl.offsetWidth || 288,
+      panelWidth,
     }));
+    setPanelPos({ left: nextPos.left, top: nextPos.top, width: nextPos.width });
+  }, [align]);
+
+  useEffect(() => {
+    if (!open) return;
+    const raf = window.requestAnimationFrame(reposition);
+    const onPointerDown = (event: PointerEvent) => {
+      const el = ref.current;
+      if (el && event.target instanceof Node && !el.contains(event.target)) {
+        el.open = false;
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      const el = ref.current;
+      if (el?.open) {
+        event.preventDefault();
+        el.open = false;
+        (el.querySelector('summary') as HTMLElement | null)?.focus();
+      }
+    };
+    const onViewportChange = () => reposition();
+    document.addEventListener('pointerdown', onPointerDown, true);
+    document.addEventListener('keydown', onKeyDown);
+    window.addEventListener('resize', onViewportChange);
+    window.addEventListener('scroll', onViewportChange, true);
+    return () => {
+      window.cancelAnimationFrame(raf);
+      document.removeEventListener('pointerdown', onPointerDown, true);
+      document.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('resize', onViewportChange);
+      window.removeEventListener('scroll', onViewportChange, true);
+    };
+  }, [open, reposition]);
+
+  const onToggle = () => {
+    const el = ref.current;
+    if (!el?.open) {
+      setOpen(false);
+      setUp(false);
+      setResolvedAlign(align);
+      setPanelPos(null);
+      return;
+    }
+    setOpen(true);
+    reposition();
   };
   return (
     <details
@@ -196,7 +295,13 @@ export function HelpPopover({ label, align = 'start', children }: {
       )}
     >
       <summary aria-label={`${label}说明`}>?</summary>
-      <div role="note">{children}</div>
+      <div
+        role="note"
+        className="lg-help-popover__panel"
+        style={panelPos ? { left: panelPos.left, top: panelPos.top, width: panelPos.width } : undefined}
+      >
+        {children}
+      </div>
     </details>
   );
 }

@@ -69,10 +69,20 @@ const PAGE_SIZE = 30;
 // 不升版本号的话，存量用户的 v3 记录会把 12 列全部保留，改动对他们等于没做。
 const TABLE_PREFERENCES_KEY = 'llmgw.logs.table-preferences.v4';
 const NARROW_TABLE_MIN_WIDTH: Record<LogsSubTab, number> = {
-  generations: 1080,
-  upstream: 980,
-  sessions: 1080,
+  generations: 520,
+  upstream: 640,
+  sessions: 640,
 };
+
+type LogViewportTier = 'wide' | 'compact' | 'tight' | 'narrow';
+
+function readLogViewportTier(): LogViewportTier {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return 'wide';
+  if (window.matchMedia('(max-width: 680px)').matches) return 'narrow';
+  if (window.matchMedia('(max-width: 980px)').matches) return 'tight';
+  if (window.matchMedia('(max-width: 1240px)').matches) return 'compact';
+  return 'wide';
+}
 
 function initialTablePreferences(): Record<LogsSubTab, LogTablePreferences> {
   const defaults = {
@@ -337,7 +347,7 @@ function ColumnHelpButton({
 export function LogTable<T>({
   tableKey, columns, items, rowKey, onRow, render, renderGroup, rowTone, empty,
   preferences, onPreferencesChange, settingsOpen, onSettingsOpenChange, settingsTab, onSettingsTabChange,
-  isNarrowViewport, hasMore, loadingMore, onLoadMore, paused, autoLoad = true,
+  isNarrowViewport, viewportTier = 'wide', hasMore, loadingMore, onLoadMore, paused, autoLoad = true,
 }: {
   tableKey: LogsSubTab;
   columns: ColumnDef[];
@@ -355,6 +365,7 @@ export function LogTable<T>({
   settingsTab: 'columns' | 'density';
   onSettingsTabChange: (tab: 'columns' | 'density') => void;
   isNarrowViewport: boolean;
+  viewportTier?: LogViewportTier;
   hasMore: boolean;
   loadingMore: boolean;
   onLoadMore: () => void;
@@ -402,24 +413,48 @@ export function LogTable<T>({
     // observer 必须按新的 root 重建，否则会一直用旧断点算出来的那个。
   }, [hasMore, loadingMore, paused, autoLoad, isNarrowViewport]);
 
-  const visibleColumns = resolveLogTableColumns(columns, preferences).filter(column => !(isNarrowViewport && tableKey !== 'sessions' && column.key === 'status')).map(column => isNarrowViewport && tableKey !== 'sessions' && column.key === 'date' ? { ...column, label: '时间与结果', width: 'minmax(140px, 1.4fr)' } : column);
+  // 按实际视口档位自动隐藏低优先次级列（输入/输出、中宽档下的供应商/速度），
+  // 保证 1120px 笔记本与 900px 分屏下「金额 ?」与「状态」始终可见且不被右侧 sticky 齿轮遮挡。
+  const effectiveTier: LogViewportTier = isNarrowViewport ? 'narrow' : viewportTier;
+  const hiddenByTier = tableKey === 'generations'
+    ? effectiveTier === 'narrow'
+      ? new Set(['status', 'input', 'output', 'provider', 'speed'])
+      : effectiveTier === 'tight'
+        ? new Set(['input', 'output', 'provider', 'speed'])
+        : effectiveTier === 'compact'
+          ? new Set(['input', 'output'])
+          : new Set<string>()
+    : effectiveTier === 'narrow' && tableKey !== 'sessions'
+      ? new Set(['status'])
+      : new Set<string>();
+
+  const visibleColumns = resolveLogTableColumns(columns, preferences)
+    .filter(column => !hiddenByTier.has(column.key))
+    .map(column => {
+      if (effectiveTier === 'narrow' && tableKey !== 'sessions' && column.key === 'date') {
+        return { ...column, label: '时间与结果', width: 'minmax(124px, 1.3fr)' };
+      }
+      if (effectiveTier === 'tight' && tableKey === 'generations') {
+        if (column.key === 'app') return { ...column, width: 'minmax(118px, 1.8fr)' };
+        if (column.key === 'model') return { ...column, width: 'minmax(108px, 1.5fr)' };
+        if (column.key === 'status') return { ...column, width: 'minmax(96px, 1.1fr)' };
+      }
+      if (effectiveTier === 'compact' && tableKey === 'generations') {
+        if (column.key === 'app') return { ...column, width: 'minmax(136px, 1.9fr)' };
+        if (column.key === 'model') return { ...column, width: 'minmax(118px, 1.5fr)' };
+      }
+      return column;
+    });
   const gridCols = `${visibleColumns.map((column) => column.width).join(' ')} 42px`;
-  // 表格最小宽度必须由列自身的下限推出来，不能写死。
-  // 以前这里对 generations 硬编码 1832px，无论列怎么配都强制横向滚动，
-  // 右侧列被切、齿轮压住表头，中间还空出大片没人用的宽度。
-  //
-  // **只数非 sticky 的数据列。** 网格实际是 `visibleColumns.length + 1` 条轨道
-  //（末尾那条 42px 是列设置齿轮），但齿轮那格是 `position: sticky; right: 0`，
-  // 被钉在右缘、盖在内容上，不参与滚动范围——实测：轨道合计 1022 + 间隙 108 +
-  // 内边距 32 = 1162，而滚动容器 clientWidth 与 scrollWidth 同为 1156、没有横向滚动条，
-  // 因为齿轮的 42px 与它前面那个间隙都由 sticky 吸收了。
-  // 所以下限 = 数据列下限之和 + 数据列之间的间隙 + 左右内边距，齿轮不占额外宽度。
-  // （首列同样是 sticky，但它靠左、始终在流内起始位置，正常计入。）
+  // 下限计入末尾 42px 列设置齿轮与列间隙，确保横向滚动到最右端时齿轮有专属槽位、绝不压盖数据列（如「金额 ?」）。
   const dataColumnCount = visibleColumns.length;
   const contentMinWidth = visibleColumns.reduce((sum, column) => sum + columnMinWidth(column.width), 0)
-    + Math.max(0, dataColumnCount - 1) * 12 // 数据列之间的 column-gap
+    + dataColumnCount * 12 // 数据列及末尾齿轮之间的 column-gap
+    + 42 // 末尾列设置齿轮独占槽位
     + 32; // 左右内边距
-  const tableMinWidth = isNarrowViewport ? NARROW_TABLE_MIN_WIDTH[tableKey] : contentMinWidth;
+  const tableMinWidth = effectiveTier === 'narrow'
+    ? Math.min(NARROW_TABLE_MIN_WIDTH[tableKey], contentMinWidth)
+    : contentMinWidth;
   const selectedAnchor = new URLSearchParams(useLocation().search).get('anchor');
   const rowHeight = LOG_TABLE_DENSITIES.find((density) => density.key === preferences.density)?.rowHeight ?? 46;
 
@@ -744,25 +779,28 @@ export function LogsView() {
   const [settingsOpen, setSettingsOpen] = useState<LogsSubTab | null>(null);
   const [settingsTab, setSettingsTab] = useState<'columns' | 'density'>('columns');
   const [showExampleGuide, setShowExampleGuide] = useState(false);
-  const [isNarrowViewport, setIsNarrowViewport] = useState(() => (
-    typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(max-width: 680px)').matches
-  ));
+  const [viewportTier, setViewportTier] = useState<LogViewportTier>(readLogViewportTier);
+  const isNarrowViewport = viewportTier === 'narrow';
   const [isDesktopSplit, setIsDesktopSplit] = useState(() => (
     typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(min-width: 960px)').matches
   ));
 
   useEffect(() => {
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
-    const media = window.matchMedia('(max-width: 680px)');
+    const queries = [
+      window.matchMedia('(max-width: 680px)'),
+      window.matchMedia('(max-width: 980px)'),
+      window.matchMedia('(max-width: 1240px)'),
+    ];
     const splitMedia = window.matchMedia('(min-width: 960px)');
-    const update = () => setIsNarrowViewport(media.matches);
+    const update = () => setViewportTier(readLogViewportTier());
     const updateSplit = () => setIsDesktopSplit(splitMedia.matches);
     update();
     updateSplit();
-    media.addEventListener?.('change', update);
+    for (const mq of queries) mq.addEventListener?.('change', update);
     splitMedia.addEventListener?.('change', updateSplit);
     return () => {
-      media.removeEventListener?.('change', update);
+      for (const mq of queries) mq.removeEventListener?.('change', update);
       splitMedia.removeEventListener?.('change', updateSplit);
     };
   }, []);
@@ -1894,6 +1932,7 @@ export function LogsView() {
                 settingsTab={settingsTab}
                 onSettingsTabChange={setSettingsTab}
                 isNarrowViewport={isNarrowViewport}
+                viewportTier={viewportTier}
                 hasMore={hasMoreRows}
                 loadingMore={loadingMore}
                 onLoadMore={loadMoreRows}
@@ -1935,6 +1974,7 @@ export function LogsView() {
                 settingsTab={settingsTab}
                 onSettingsTabChange={setSettingsTab}
                 isNarrowViewport={isNarrowViewport}
+                viewportTier={viewportTier}
                 hasMore={hasMoreRows}
                 loadingMore={loadingMore}
                 onLoadMore={loadMoreRows}
@@ -1964,6 +2004,7 @@ export function LogsView() {
                 settingsTab={settingsTab}
                 onSettingsTabChange={setSettingsTab}
                 isNarrowViewport={isNarrowViewport}
+                viewportTier={viewportTier}
                 hasMore={hasMoreSessions}
                 loadingMore={sessLoadingMore}
                 onLoadMore={loadMoreSessions}
