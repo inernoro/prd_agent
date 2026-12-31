@@ -1857,6 +1857,16 @@ describe('已发布的演示、评论和交付布局', () => {
       expect(await dialog.locator('h2').allInnerTexts()).toEqual([currentScreen.name + ' · 返回区', currentScreen.name + ' · 页头']);
       const region = dialog.locator('.rt-coedit-group').first();
       expect(await region.innerText()).not.toContain('尚有冲突');
+      if (width === 320) {
+        const discussion = region.getByRole('button', { name: '打开原讨论' }).first();
+        await discussion.evaluate(el => el.scrollIntoView({ block: 'center' }));
+        const edges = await discussion.evaluate(el => {
+          const r = el.getBoundingClientRect();
+          return [-21.5, 21.5].map(dy =>
+            el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2 + dy)));
+        });
+        expect(edges).toEqual([true, true]);
+      }
       for (const title of ['原话 1', '原话 2', '查看附图', '此前记录']) {
         await region.locator('summary').filter({ hasText: title }).first().click();
       }
@@ -1994,7 +2004,16 @@ describe('已发布的演示、评论和交付布局', () => {
       expect(await dialog.locator('.rt-body > .rt-text').innerText()).toContain('返回失去筛选');
       expect(await dialog.locator('.rt-role').innerText()).toBe('实现智能体');
       expect(await dialog.innerText()).not.toContain('首次复验不符');
-      await dialog.getByText('看前后文', { exact: true }).click();
+      const context = dialog.getByText('看前后文', { exact: true });
+      if (width === 375) {
+        await context.evaluate(el => el.scrollIntoView({ block: 'center' }));
+        const center = await context.evaluate(el => {
+          const r = el.getBoundingClientRect();
+          return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
+        });
+        await page.mouse.click(center.x, center.y + 21);
+        expect(await context.evaluate(el => el.closest('details')?.open)).toBe(true);
+      } else await context.click();
       expect(await dialog.innerText()).toContain('其他轮次');
       expect(await dialog.innerText()).toContain('下一步保留筛选');
       expect(await dialog.evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0);
@@ -2713,6 +2732,73 @@ describe('设计的导航与状态', () => {
         await link.click({ trial: true });
       }
     }, { viewport: { width: 375, height: 812 } });
+  }, 30_000);
+
+  it('手机从记录打开导航与设计延续档案，44 像素触区的边缘仍命中原操作', async () => {
+    const longTitle = '切换稿件后仍需保留上个版本的反馈记录和来源，能从原来的位置读到完整的长标题、处理进展和下一步';
+    const general = { ...currentFeedback, screenId: undefined, id: 'FDB-fixture-general', title: longTitle };
+    const input = { ...historyWorkspace, designs: [{ ...historyDraft, feedback: [...(historyDraft.feedback ?? []), general] }] };
+    const params = { design: historyDraft.id, version: '2', tab: 'log' };
+    const css = await layoutStyles(design('&' + new URLSearchParams(params), input),
+      [...draftHeaderStyles, 'web/src/styles/cds-borderless-surface.css', 'web/src/pages/design-workspace/design-control.css',
+        'web/src/pages/design-workspace/design-archive.css', 'web/src/pages/design-workspace/record-timeline.css']);
+    await withDesignBrowser(() => input, async page => {
+      await page.goto(browserDesignUrl(params));
+      await applyFixtureStyles(page, css);
+      // 手指落在按钮旁边时浏览器可能吸附到最近按钮，直接核对落点并用精确指针触发。
+      const checkTargets = async (selector: string) => {
+        const nodes = page.locator(selector);
+        expect(await nodes.count(), selector).toBeGreaterThan(0);
+        for (const node of await nodes.all()) {
+          await node.evaluate(el => el.scrollIntoView({ block: 'center' }));
+          const target = await node.evaluate(el => {
+            const r = el.getBoundingClientRect();
+            const x = r.x + r.width / 2, y = r.y + r.height / 2;
+            const hits = [-21.5, 0, 21.5].every(dx => [-21.5, 0, 21.5].every(dy =>
+              el.contains(document.elementFromPoint(x + dx, y + dy))));
+            return { name: el.getAttribute('aria-label') || el.id || el.textContent, hits };
+          });
+          expect.soft(target.hits, String(target.name)).toBe(true);
+        }
+      };
+      await page.locator('.cds-topbar-burger').click();
+      const close = page.getByRole('button', { name: '关闭导航' });
+      await close.click({ trial: true });
+      await checkTargets('.cds-mobile-drawer-panel :is(.cds-rail-item, .cds-site-notice-trigger)');
+      await checkTargets('.cds-mobile-drawer-head .cds-icon-button');
+      const corner = await close.boundingBox();
+      await page.mouse.click(corner!.x + corner!.width / 2 + 21, corner!.y + corner!.height / 2 + 21);
+      await page.locator('.cds-mobile-drawer.is-open').waitFor({ state: 'detached' });
+
+      await page.locator('[data-archive]').click();
+      const details = page.locator('dialog .da-material');
+      await details.waitFor();
+      await checkTargets('dialog .da summary:visible');
+      await checkTargets('dialog #da-screen');
+      const summary = details.locator('summary');
+      await summary.scrollIntoViewIfNeeded();
+      const box = await summary.boundingBox();
+      await page.mouse.click(box!.x + box!.width / 2, box!.y + box!.height / 2 - 21);
+      expect(await details.evaluate(node => node.hasAttribute('open'))).toBe(true);
+      await checkTargets('dialog .da-material button.da-link');
+      expect(await page.locator('#da-screen').evaluate(node => node.getBoundingClientRect().height)).toBeGreaterThanOrEqual(44);
+
+      await page.setViewportSize({ width: 320, height: 640 });
+      await page.locator('dialog .da summary').filter({ hasText: '其他未结反馈' }).click();
+      const title = page.locator('dialog .da-link').filter({ hasText: longTitle });
+      expect(await title.locator('span').getAttribute('title')).toContain(longTitle);
+      expect(await title.evaluate(el => el.getBoundingClientRect().height)).toBeLessThanOrEqual(36);
+      await checkTargets('dialog .da details:last-child button.da-link');
+      await page.locator('dialog [data-close]').click();
+      await page.locator('[data-all]').click();
+      await page.locator('[data-record-menu]').click();
+      await page.locator('dialog [data-time-index]').click();
+      const jump = page.locator('dialog [data-jump]').filter({ hasText: longTitle.slice(0, 10) });
+      expect(await jump.locator('span').getAttribute('title')).toContain(longTitle);
+      expect(await jump.evaluate(el => el.getBoundingClientRect().height)).toBeLessThanOrEqual(36);
+      expect(await jump.locator('small').isVisible()).toBe(true);
+      await checkTargets('dialog nav [data-jump]');
+    }, { viewport: { width: 375, height: 812 }, hasTouch: true, isMobile: true, reducedMotion: 'reduce' });
   }, 30_000);
 
   it('记录工具复用稿件页头，手机和桌面都能切换记录、打开旧入口和选版', async () => {
