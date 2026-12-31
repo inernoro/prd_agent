@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 import signal
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -12,13 +13,29 @@ import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from unittest.mock import patch
 
-from perception import sources
+from perception import ledger, literary_audit, sources
 from perception.sources import CATALOG, CDS, MAP, clock, collect
 
 PROJECTS = (CDS, MAP)
 
 
 class Collectors(unittest.TestCase):
+    def test_receipt_distinguishes_missing_capacity_from_malformed_fields(self):
+        for scheduler, state in (({}, "missing"), ({"memoryCapacity": None}, "null"),
+                                 ({"memoryCapacity": {"scope": "private", "usedMB": "private"}}, "present")):
+            facts = {"operation": "admission"}
+            literary_audit.source_snapshot(facts, {"scheduler": scheduler})
+            shape = facts["fields"]
+            self.assertEqual(shape["scheduler.memoryCapacity"]["state"], state)
+            if state == "present":
+                self.assertEqual(shape["scheduler.memoryCapacity.scope"]["state"], "invalid")
+                self.assertEqual(shape["scheduler.memoryCapacity.usedMB"]["state"], "type")
+                self.assertEqual(shape["scheduler.memoryCapacity.limitMB"]["state"], "missing")
+            self.assertNotIn("private", repr(facts))
+        meta = {}
+        literary_audit.response_headers(meta, {"Content-Type": "application/health+json; charset=UTF-8"})
+        self.assertEqual(meta["contentType"], "application/health+json")
+
     def test_unusable_inputs_remain_typed(self):
         with patch.dict(os.environ, {"CDS_HOST": "https://example.invalid", "PERCEPTION_CDS_KEY": "dummy"}, clear=True):
             for error, expected in [(http.client.IncompleteRead(b"private"), "transport"),
@@ -70,13 +87,21 @@ class Worker(unittest.TestCase):
     def test_queue_and_details_share_one_read_budget(self):
         url = self.env["CDS_HOST"] + "/inspection-checks"
         budget = {"remaining": 1024}
-        sources.get_json(url, None, 2, budget=budget)
-        size = 1024 - budget["remaining"]
-        self.assertGreater(size, 1)
-        budget["remaining"] = size * 2 - 1
-        sources.get_json(url, None, 2, budget=budget)
-        with self.assertRaises(OverflowError):
+        ledger.open_db(self.path, PROJECTS).close()
+        with literary_audit.source_batch(self.path, PROJECTS, "inspections", clock()) as batch:
             sources.get_json(url, None, 2, budget=budget)
+            size = 1024 - budget["remaining"]
+            self.assertGreater(size, 1)
+            budget["remaining"] = size * 2 - 1
+            sources.get_json(url, None, 2, budget=budget)
+            with self.assertRaises(OverflowError):
+                sources.get_json(url, None, 2, budget=budget)
+            batch.finish("too-large")
+        calls = json.loads(self.cli("source-audit").stdout)
+        self.assertEqual([x["sequence"] for x in calls], [3, 2, 1])
+        self.assertEqual(len({x["batch"] for x in calls}), 1)
+        self.assertEqual(calls[0]["evidence"]["failure"], "too-large")
+        self.assertTrue(calls[0]["evidence"]["truncated"])
 
     def setUp(self):
         self.requests = []
@@ -103,6 +128,22 @@ class Worker(unittest.TestCase):
                         "time": clock(), "status": "pass" if ok else "fail", "output": "private text"}]}}
                 elif "inspection-checks" in self.path:
                     payload = {"projectId": MAP, "inspections": []}
+                elif owner.mode in ("denied", "business", "shape", "wrong", "valid", "bad-json"):
+                    error = dict(code="PERMISSION_DENIED", message="private article", token="private token")
+                    payload = {
+                        "denied": dict(success=False, error=error, requestId="private id"),
+                        "business": dict(success=False, targets=[], generatedAt=clock(), error=error),
+                        "shape": dict(targets=None, generatedAt="   ", reason="private mail"),
+                        "wrong": dict(generatedAt="private time"),
+                        "valid": dict(targets=[], generatedAt=clock(), privateBody="private draft"),
+                    }.get(owner.mode)
+                    self.send_response(403 if owner.mode == "denied" else 200)
+                    self.send_header("Content-Type", "application/json; charset=utf-8")
+                    self.send_header("X-Request-Id", "private header")
+                    self.send_header("Set-Cookie", "private session")
+                    self.end_headers()
+                    self.wfile.write(json.dumps(payload).encode() if payload else b"private non-json")
+                    return
                 elif owner.mode == "redirect":
                     self.send_response(302)
                     self.send_header("Location", owner.env["MAP_PROD_HOST"] + "/forbidden")
@@ -143,6 +184,79 @@ class Worker(unittest.TestCase):
         self.assertEqual(r.returncode, expected, r.stderr)
         self.assertNotIn("private", r.stdout + r.stderr)
         return r
+
+    def test_source_response_is_private_and_durable_before_the_converter_runs(self):
+        ledger.open_db(self.path, PROJECTS).close()
+        original = sources.overview
+        seen = []
+
+        def verify(doc, projects):
+            with sqlite3.connect(self.path / "state.sqlite3") as db:
+                stage, evidence = db.execute("SELECT stage,evidence FROM source_attempts ORDER BY id DESC").fetchone()
+            self.assertEqual(stage, "response")
+            self.assertNotIn("private", evidence)
+            seen.append(json.loads(evidence)["fields"]["targets"]["state"])
+            return original(doc, projects)
+
+        with patch.dict(os.environ, self.env, clear=True), patch.object(sources, "overview", verify):
+            for mode, expected in (("denied", "http-403"), ("shape", "contract"), ("wrong", "contract"),
+                                   ("bad-json", "invalid"), ("business", "contract"), ("valid", "ok")):
+                self.mode = mode
+                result = collect("overview", PROJECTS, state_dir=self.path)
+                self.assertEqual(result["outcome"], expected)
+        self.assertEqual(seen, ["null", "missing", "present"])
+        attempts = json.loads(self.cli("source-audit", "--source", "overview").stdout)[::-1]
+        self.assertEqual(len(attempts), 6)
+        denied, shape, wrong, broken, business, valid = [a["evidence"] for a in attempts]
+        self.assertEqual((denied["http"], denied["errorCode"], denied["upstreamReason"]),
+                         (403, "PERMISSION_DENIED", "权限不足"))
+        self.assertEqual(len(denied["requestIdSha256"]), 64)
+        self.assertEqual(len(denied["headerIdSha256"]), 64)
+        self.assertEqual(denied["contentType"], "application/json")
+        self.assertEqual(shape["fields"]["generatedAt"]["state"], "blank")
+        self.assertEqual(wrong["fields"]["generatedAt"]["state"], "invalid")
+        self.assertEqual((broken["http"], broken["failure"]), (200, "json"))
+        self.assertEqual((business["http"], business["success"], business["failure"]), (200, False, "business"))
+        self.assertEqual(valid["fields"]["targets"]["length"], 0)
+        self.assertEqual([a["outcome"] for a in attempts], ["http-403", "contract", "contract", "invalid", "contract", "ok"])
+        self.assertEqual(json.loads(self.cli("source-audit", "--attempt", str(attempts[1]["attemptId"])).stdout),
+                         [attempts[1]])
+        self.assertEqual(len(self.requests), 6)
+        self.assertNotIn(b"private", (self.path / "state.sqlite3").read_bytes())
+
+    def test_missing_audit_storage_is_visible_and_prevents_network_work(self):
+        with patch.dict(os.environ, self.env, clear=True):
+            report = collect("overview", PROJECTS, state_dir=self.path)
+        self.assertEqual((report["outcome"], report["data"]), ("audit", None))
+        self.assertEqual(self.requests, [])
+
+    def test_failed_response_receipt_discards_the_sample_before_classification(self):
+        db = ledger.open_db(self.path, PROJECTS)
+        with db:
+            db.execute("""CREATE TRIGGER break_response BEFORE UPDATE OF stage ON source_attempts
+                          WHEN NEW.stage='response' BEGIN SELECT RAISE(FAIL,'blocked'); END""")
+        db.close()
+        self.mode = "valid"
+        with patch.dict(os.environ, self.env, clear=True), patch.object(sources, "overview") as convert:
+            report = collect("overview", PROJECTS, state_dir=self.path)
+        self.assertEqual((report["outcome"], report["data"]), ("audit", None))
+        convert.assert_not_called()
+        (row,) = json.loads(self.cli("source-audit", "--source", "overview").stdout)
+        self.assertEqual((row["stage"], row["evidence"]["http"], row["outcome"]), ("headers", 200, None))
+        self.assertIsNone(row["finished"])
+        self.assertEqual(len(self.requests), 1)
+
+    def test_unreachable_and_interrupted_sources_are_distinct(self):
+        ledger.open_db(self.path, PROJECTS).close()
+        with patch.dict(os.environ, self.env, clear=True):
+            self.assertEqual(collect("overview", PROJECTS, state_dir=self.path)["outcome"], "transport")
+            with patch.object(sources.request.OpenerDirector, "open", side_effect=TimeoutError("private")):
+                self.assertEqual(collect("overview", PROJECTS, state_dir=self.path)["outcome"], "timeout")
+        first, second = json.loads(self.cli("source-audit").stdout)
+        self.assertFalse(first["evidence"]["receivedResponse"])
+        self.assertNotIn("http", first["evidence"])
+        self.assertEqual(second["evidence"]["http"], 200)
+        self.assertEqual(second["evidence"]["failure"], "incomplete")
 
     def test_restart_with_cds_disconnect_and_no_key_forwarding(self):
         first = json.loads(self.cli("check", expected=2).stdout)

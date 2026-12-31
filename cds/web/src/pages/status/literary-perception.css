@@ -22,7 +22,7 @@
   --lf-cold: hsl(var(--info));
   --lf-fine: hsl(var(--ok));
   color: var(--lf-text); background: var(--lf-bg); font-variant-numeric: tabular-nums; padding: 0;
-  overflow: auto; overscroll-behavior: contain; scrollbar-width: thin;
+  overflow: auto; overscroll-behavior: contain;
 }
 .lf-toolbar,.lf-hero,.lf-legend,.lf-controls,.lf-title,.lf-kicker,.lf-stories h3,.lf-legend span,.lf-line,.lf-unavailable button {
   display: flex; align-items: center;

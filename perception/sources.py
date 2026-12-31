@@ -7,11 +7,13 @@ import json
 import math
 import os
 import re
+import sqlite3
+import sys
 import time
 from datetime import datetime, timezone
 from urllib import error, parse, request
 
-from . import receipts
+from . import literary_audit as trace, receipts
 
 CDS = "cds-self-monitor"
 MAP = "prd-agent"
@@ -83,38 +85,97 @@ def origin(url):
     return url.rstrip("/")
 
 
+class UpstreamFailure(ValueError):
+    pass
+
+
 def get_json(url, key, timeout, *, budget=None):
+    """Write a private receipt before any endpoint-specific interpretation."""
     headers = {"Accept": "application/json", "User-Agent": "perception/1"}
     if key:
         headers["X-AI-Access-Key"] = key
-    deadline = time.monotonic() + timeout
-    with request.build_opener(NoRedirect()).open(request.Request(url, headers=headers), timeout=timeout) as response:
-        if response.status != 200:
-            raise http.client.HTTPException()
-        expected = response.length
-        limit = MAX_BYTES if budget is None else budget["remaining"]
-        if expected is not None and expected > limit:
+    start = time.monotonic()
+    limit = MAX_BYTES if budget is None else budget["remaining"]
+    batch = trace.current_batch()
+    attempt, facts = batch.begin(url, key, timeout, limit)
+    facts.update(receivedResponse=False, bytesRead=0, phase="connect")
+    try:
+        remaining = start + timeout - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError
+        try:
+            response = request.build_opener(NoRedirect()).open(request.Request(url, headers=headers), timeout=remaining)
+        except error.HTTPError as exc:
+            response = exc
+        with response:
+            status = response.status
+            facts.update(receivedResponse=True, http=status, phase="body")
+            trace.response_headers(facts, response.headers)
+            batch.persist(attempt, "headers", facts, start)
+            if status != 200:
+                # The original status still matters when an error body is oversized or malformed.
+                limit = min(limit, 16 * 1024)
+                facts["limit"] = limit
+            try:
+                data = read_json(response, start + timeout, limit, budget, facts)
+            except (OSError, http.client.HTTPException, OverflowError, ValueError, RecursionError):
+                if status == 200:
+                    raise
+                facts["bodyUnavailable"] = True
+            else:
+                trace.source_snapshot(facts, data)
+            if status != 200:
+                facts["failure"] = "http"
+                if isinstance(response, error.HTTPError):
+                    raise response
+                raise http.client.HTTPException()
+            if not isinstance(data, dict):
+                facts["failure"] = "root"
+                raise ValueError
+            if data.get("success") is False:
+                facts["failure"] = "business"
+                raise UpstreamFailure
+    except (OSError, http.client.HTTPException, OverflowError, ValueError, RecursionError) as exc:
+        if isinstance(exc, http.client.IncompleteRead):
+            facts.update(failure="incomplete", truncated=True)
+        elif isinstance(getattr(exc, "reason", exc), TimeoutError):
+            facts["failure"] = "timeout"
+        facts.setdefault("failure", "transport")
+        batch.persist(attempt, "failed", facts, start)
+        raise
+    batch.persist(attempt, "response", facts, start)
+    return data
+
+
+def read_json(response, deadline, limit, budget, facts):
+    expected = getattr(response, "length", None)
+    if expected is not None and expected > limit:
+        facts.update(failure="too-large", truncated=True)
+        raise OverflowError
+    body = bytearray()
+    # read(n) can return a parseable JSON prefix after a premature EOF.
+    while True:
+        chunk = response.read1(min(65536, limit + 1 - len(body)))
+        body.extend(chunk)
+        facts["bytesRead"] = len(body)
+        if budget is not None:
+            budget["remaining"] = max(0, limit - len(body))
+        if len(body) > limit:
+            facts.update(failure="too-large", truncated=True)
             raise OverflowError
-        # read(n) can return a parseable JSON prefix after a premature EOF.
-        # read1 permits deadline checks between packets without buffering an unbounded body.
-        body = bytearray()
-        while True:
-            chunk = response.read1(min(65536, limit + 1 - len(body)))
-            if time.monotonic() >= deadline:
-                raise TimeoutError
-            if not chunk:
-                break
-            body.extend(chunk)
-            if budget is not None:
-                budget["remaining"] = max(0, limit - len(body))
-            if len(body) > limit:
-                raise OverflowError
-        if expected is not None and len(body) != expected:
-            raise http.client.IncompleteRead(b"")
-        result = json.loads(body)
-        if not isinstance(result, dict):
-            raise ValueError
-        return result
+        if time.monotonic() >= deadline:
+            facts["truncated"] = True
+            raise TimeoutError
+        if not chunk:
+            break
+    if expected is not None and len(body) != expected:
+        raise http.client.IncompleteRead(b"")
+    facts.update(phase="json", bodySha256=sha256(body).hexdigest(), truncated=False)
+    try:
+        return json.loads(body)
+    except (ValueError, RecursionError):
+        facts["failure"] = "json"
+        raise
 
 
 def overview(doc, projects):
@@ -713,9 +774,20 @@ def board_reference(started, timeout):
     return dict(coverage=coverage, sync=board.get("sync", {}))
 
 
-def collect(source, projects, timeout=10, *, receipt_key=None):
+def collect(source, projects, timeout=10, *, receipt_key=None, state_dir=None):
     """Fixed endpoints only. No probes, model calls, deployment or notification writes."""
     started = clock()
+    try:
+        with trace.source_batch(state_dir, projects, source, started) as batch:
+            result = _collect(source, projects, timeout, receipt_key, started)
+            batch.finish(result["outcome"])
+            return result
+    except sqlite3.Error:
+        print("采集响应审计写入失败，本轮读数未采用。请检查独立账本。", file=sys.stderr)
+        return dict(source=source, started=started, at=clock(), outcome="audit", data=None)
+
+
+def _collect(source, projects, timeout, receipt_key, started):
     outcome, data = "invalid", None
     try:
         if source == "boardReference":
@@ -806,6 +878,8 @@ def collect(source, projects, timeout=10, *, receipt_key=None):
         outcome = "not-configured"
     except OverflowError:
         outcome = "too-large"
+    except UpstreamFailure:
+        outcome = "contract"
     except (ValueError, RecursionError, TypeError):
         outcome = "invalid"
     return {"source": source, "started": started, "at": clock(), "outcome": outcome, "data": data}

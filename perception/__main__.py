@@ -14,7 +14,7 @@ import sqlite3
 import sys
 import time
 
-from . import acceptance, changes, control, duty, healing, literary, literary_api, receipts
+from . import acceptance, changes, control, duty, healing, literary, literary_api, literary_audit, receipts
 from .analysis import DIRECT_PERIOD, LEVELS, stamp
 from .ledger import TTL, history, open_db, refresh_delivery, report, review, take
 from .sources import CDS, MAP, WEBHOOK, clock, collect, identifier
@@ -171,7 +171,8 @@ def readings(projects, options, once=False, receipt_key=None):
         if name == "literary":
             result = remote.read(cursor, options.timeout, once) if remote else literary.read(folder)
         else:
-            result = collect(name, projects, options.timeout, receipt_key=receipt_key if name == "inspections" else None)
+            result = collect(name, projects, options.timeout, receipt_key=receipt_key if name == "inspections" else None,
+                             state_dir=getattr(options, "state_dir", None))
         inbox.put((result, time.monotonic()))
 
     def timed_out(name):
@@ -314,6 +315,9 @@ check 和 status 返回 2 表示采集缺口或执行失败。风险以事件状
     subs.add_parser("status", help="只读最近结论，离线检查时效")
     reads = subs.add_parser("literary-audit", help="查看最近 20 次文学信号读取的脱敏响应证据")
     reads.add_argument("--attempt", type=int, help="仅核对一次读取编号")
+    source_reads = subs.add_parser("source-audit", help="按来源或编号核对最近 20 次采集的脱敏响应证据")
+    source_reads.add_argument("--attempt", type=int, help="仅核对一次采集编号")
+    source_reads.add_argument("--source", choices=sorted(PERIOD), help="只查看指定采集来源")
     scoring = subs.add_parser("acceptance", help="用独立事故清单核算提前量、漏报和无效实收")
     scoring.add_argument("manifest", type=Path)
     change = subs.add_parser("changes", help="核对已订阅的正式变更、启动与定向受理状态")
@@ -395,10 +399,11 @@ def main():
             result = acceptance.evaluate(db, args.manifest, clock())
             print(json.dumps(result, ensure_ascii=False, indent=None if args.json else 2))
             return 0
-        if args.command == "literary-audit":
+        if args.command in ("literary-audit", "source-audit"):
             if args.attempt is not None and not 0 < args.attempt < 2**63:
                 raise ValueError("请指定有效的读取编号。")
-            attempts = literary_api.audit(db, args.attempt)
+            attempts = (literary_api.audit(db, args.attempt) if args.command == "literary-audit"
+                        else literary_audit.source_audit(db, args.attempt, args.source))
             print(json.dumps(attempts, ensure_ascii=False, indent=None if args.json else 2))
             return 0 if attempts else 2
         if args.command == "changes":

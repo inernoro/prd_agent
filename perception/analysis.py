@@ -34,6 +34,8 @@ def source_issue(outcome, source):
     """Explain the failed observation without exposing upstream error bodies or inferring an outage."""
     if outcome == "ok":
         return "订阅范围没有返回目标。", "核对项目范围与启用的正式订阅。"
+    if outcome == "audit":
+        return "采集响应凭证没有写入，本次读数未采用。", "核对独立账本的容量、权限与可写状态。"
     if outcome in ("http-401", "http-403", "not-configured"):
         return ("未配置采集来源或读凭据。" if outcome == "not-configured" else "读取权限不足。"), "核对来源和项目只读权限。"
     if outcome.startswith("http-") and len(outcome) == 8 and outcome[5:].isascii() and outcome[5:].isdigit():
