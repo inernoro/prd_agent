@@ -10,6 +10,7 @@
   --db-glass-float: rgba(255, 255, 255, 0.93);
   --db-card-bg: #ffffff;
   --db-card-alt: #f4f2ec;
+  --db-inset: #ebe7de;
   --db-paper-warm: #faf9f5;
   --db-ink: #1c1917;
   --db-sub: #44403c;
@@ -37,6 +38,7 @@
   --db-glass-float: rgba(24, 25, 30, 0.92);
   --db-card-bg: #181a1f;
   --db-card-alt: #21242b;
+  --db-inset: #282c36;
   --db-paper-warm: #1b1d23;
   --db-ink: #f4f4f5;
   --db-sub: #d4d4d8;
@@ -2089,24 +2091,103 @@ main.cds-main {
   cursor: default;
 }
 
-/* Bottom Projector-Reel Filmstrip Minimap (已放映 / 当前放映 / 待放映) */
+/* Bottom Projector-Reel Filmstrip Minimap (已放映 / 放映中 / 待放映)
+ * 隐藏原生横向滚动条避免切换「全部/当前」时轨道忽高忽低，改由动态末尾渐变隐没与双侧环境阴影提示可滑。 */
 .db-present-reel-dock {
+  position: relative;
   flex: none;
-  padding: 7px 14px 9px;
+  padding: 8px 14px;
   background: var(--db-glass-float);
   border-top: 1px solid var(--db-line-strong);
   backdrop-filter: blur(14px);
 }
 
+.db-present-reel-dock::before,
+.db-present-reel-dock::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2.75rem;
+  pointer-events: none;
+  z-index: 4;
+  opacity: 0;
+  transition: opacity 0.18s ease;
+}
+
+.db-present-reel-dock::before {
+  left: 0;
+  background: linear-gradient(
+    to right,
+    var(--db-glass-float) 0%,
+    color-mix(in srgb, var(--db-ink) 7%, transparent) 38%,
+    transparent 100%
+  );
+}
+
+.db-present-reel-dock::after {
+  right: 0;
+  background: linear-gradient(
+    to left,
+    var(--db-glass-float) 0%,
+    color-mix(in srgb, var(--db-ink) 7%, transparent) 38%,
+    transparent 100%
+  );
+}
+
+.db-present-reel-dock[data-fade-left='true']::before,
+.db-present-reel-dock[data-fade-right='true']::after {
+  opacity: 1;
+}
+
+[data-theme='dark'] .db-present-reel-dock::before {
+  background: linear-gradient(
+    to right,
+    var(--db-glass-float) 0%,
+    rgba(0, 0, 0, 0.34) 42%,
+    transparent 100%
+  );
+}
+
+[data-theme='dark'] .db-present-reel-dock::after {
+  background: linear-gradient(
+    to left,
+    var(--db-glass-float) 0%,
+    rgba(0, 0, 0, 0.34) 42%,
+    transparent 100%
+  );
+}
+
 .db-present-reel-track {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 8px;
   overflow-x: auto;
   overflow-y: hidden;
+  overflow-anchor: none;
   overscroll-behavior-x: contain;
-  scrollbar-width: thin;
+  scroll-behavior: auto;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
   padding: 2px 4px;
+  will-change: scroll-position;
+  --cds-fade-x-size: 3rem;
+}
+
+.db-present-reel-track::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+.db-present-reel-track[data-cds-fade-x] {
+  cursor: grab;
+}
+
+.db-present-reel-track[data-dragging='true'] {
+  cursor: grabbing;
+  user-select: none;
 }
 
 .db-present-reel-card {
@@ -2125,7 +2206,17 @@ main.cds-main {
   text-align: left;
   cursor: pointer;
   overflow: hidden;
-  transition: transform 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease, opacity 0.16s ease;
+  scroll-margin: 0;
+  contain: layout style paint;
+  transition: border-color 0.24s ease, box-shadow 0.24s ease, opacity 0.24s ease, background-color 0.24s ease;
+}
+
+.db-present-theater .db-present-reel-card:focus:not(:focus-visible) {
+  box-shadow: none !important;
+}
+
+.db-present-theater .db-present-reel-card[data-reel-state='current']:focus:not(:focus-visible) {
+  box-shadow: 0 0 0 1.5px hsl(var(--primary) / 0.28), 0 4px 12px -6px rgba(28, 25, 23, 0.2) !important;
 }
 
 .db-present-reel-card[data-reel-state='past'] {
@@ -2140,8 +2231,7 @@ main.cds-main {
 .db-present-reel-card[data-reel-state='current'] {
   opacity: 1;
   border-color: hsl(var(--primary));
-  box-shadow: 0 0 0 1.5px hsl(var(--primary) / 0.28), 0 6px 16px -8px rgba(28, 25, 23, 0.22);
-  transform: translateY(-1px);
+  box-shadow: 0 0 0 1.5px hsl(var(--primary) / 0.28), 0 4px 12px -6px rgba(28, 25, 23, 0.2);
 }
 
 .db-present-reel-card[data-reel-state='upcoming'] {
@@ -2209,22 +2299,30 @@ main.cds-main {
   box-shadow: 0 1px 2px rgba(28, 25, 23, 0.08);
 }
 
-.db-present-reel-sheet-sep {
+.db-present-theater .db-present-reel-sheet-sep {
   flex: none;
   display: inline-flex;
   align-items: center;
-  align-self: stretch;
+  height: 1.75rem;
   margin-inline-start: 0.25rem;
-  padding: 0 0.5rem;
-  border-radius: 0.5rem;
+  padding: 0 0.625rem;
+  border-radius: 999px;
   background: var(--db-inset);
   color: var(--db-muted);
-  font-size: 0.6875rem;
+  font-size: 0.75rem;
   font-weight: 600;
-  max-width: 9rem;
-  white-space: nowrap;
+  max-width: 10.5rem;
+  overflow: hidden;
+}
+
+.db-present-theater .db-present-reel-sheet-sep-label {
+  display: block;
+  min-width: 0;
+  font-size: 0.75rem;
+  line-height: 1.25;
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* 真实 HTML 微缩缩略图（全部稿件全景卡 + 演示底部放映小地图共用） */
@@ -2969,8 +3067,14 @@ main.cds-main {
   }
 
   .db-present-reel-card {
-    width: 132px;
+    width: 136px;
     height: 44px;
+    gap: 6px;
+  }
+
+  .db-present-reel-thumb {
+    width: 46px;
+    height: 32px;
   }
 
   .db-present-id,
@@ -5777,12 +5881,8 @@ button.db-folder-chip:hover {
 }
 
 .db-present-sheet-popover {
-  position: absolute;
-  top: calc(100% + 0.5rem);
-  left: 50%;
-  transform: translateX(-50%);
   z-index: 90;
-  width: min(21rem, calc(100vw - 2rem));
+  box-sizing: border-box;
   padding: 0.5rem;
   border-radius: 0.875rem;
   background: var(--db-card-bg);

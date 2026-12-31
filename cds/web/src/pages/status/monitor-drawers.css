@@ -94,7 +94,7 @@
 .monitor-drawers .drawer{position:fixed;top:0;right:0;bottom:0;z-index:90;width:600px;max-width:100%;background:var(--drawer);color:var(--t1);display:flex;flex-direction:column;box-shadow:-24px 0 60px rgba(0,0,0,.55);outline:none}
 .monitor-drawers .df{background:var(--drawer-foot)}
 .monitor-drawers .dh,.monitor-drawers .df{flex:none}
-.monitor-drawers .db{min-height:0;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:var(--p3) transparent}
+.monitor-drawers .db{min-height:0;overscroll-behavior:contain;scrollbar-width:none}
 .monitor-drawers .chip.on{color:var(--selected-text)}
 .monitor-drawers .scope-seg{margin-top:14px}
 .monitor-drawers .seg>span{display:inline-flex;align-items:center;min-height:28px;padding:0 10px;border-radius:6px;font-size:12.5px;color:var(--t2)}

@@ -13,6 +13,7 @@ for attempt in $(seq 1 30); do
   if curl -fsS "$base/" >/dev/null; then break; fi
   sleep 1
 done
+node scripts/preview-cache-smoke.mjs
 node scripts/notification-classification-smoke.mjs "$base"
 node scripts/branch-picker-motion-smoke.mjs "$base"
 node scripts/loading-continuity-smoke.mjs "$base" --out "$RUNNER_TEMP/cds-loading-continuity"

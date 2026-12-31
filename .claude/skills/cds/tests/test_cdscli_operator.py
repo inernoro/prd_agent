@@ -235,6 +235,99 @@ def test_upgrade_plan_only_inspects_approved_metadata(site):
     assert all(method == "GET" for method, *_ in site.calls)
 
 
+def test_preview_data_workspace_does_not_use_inherited_global_access(site, monkeypatch):
+    credential = Path(cdscli._credentials_path())
+    credential.parent.mkdir(exist_ok=True)
+    credential.write_text(json.dumps({"host": cdscli.os.environ["CDS_HOST"], "projectId": "p", "projectKey": "cdsp_" + PRIVATE}))
+    credential.chmod(0o600)
+    before = credential.read_bytes()
+    monkeypatch.delenv("CDS_PROJECT_KEY")
+    monkeypatch.setenv("AI_ACCESS_KEY", "global-fixture")
+    monkeypatch.setenv("CDS_PROJECT_ID", "unrelated")
+    cmd = ("--workspace-credential", "db", "preview-data", "inspect", "--branch", "b")
+    assert "项目" in site.run(2, "--human", *cmd, "--project", "other")
+    assert not site.calls
+    upgrade_site(site, capabilities=False)
+    assert site.run(0, *cmd, "--project", "p")["projectId"] == "p"
+    site.replies.append((200, CATALOG))
+    site.run(0, "--workspace-credential", "operator", "capabilities")
+    site.replies.append((200, {"receipt": receipt("completed", opId="database.sqlserver-reads",
+                             verification={"kind": "sqlserver_reads", "added": 1})}))
+    site.run(0, "--workspace-credential", "db", "wait", "req-1", "--timeout", "10")
+    assert cdscli.os.environ["AI_ACCESS_KEY"] == "global-fixture" and cdscli.os.environ["CDS_PROJECT_ID"] == "unrelated"
+    assert credential.read_bytes() == before
+    n = len(site.calls)
+    credential.unlink()
+    assert "连接" in site.run(2, "--human", *cmd)
+    assert len(site.calls) == n
+
+
+def test_preview_data_inspection_never_returns_expressions_or_rows(site):
+    upgrade_site(site, tables={"dbo.Activity": ["Msg"]}, capabilities=False)
+    site.replies[-1][1]["inspection"] = {"databaseCollation": "Chinese_PRC_CI_AS",
+        "columns": [{"name": "dbo.Activity.Msg", "type": "varchar", "maxBytes": 80, "encoding": "western",
+                     "collation": "SQL_Latin1_General_CP1_CI_AS", "codePage": 1252, "defaultKind": "question-mark",
+                     "defaultText": "????", "expression": PRIVATE}]}
+    info = site.run(0, "db", "preview-data", "inspect", "--branch", "b", "--column", "dbo.Activity.Msg")
+    assert info["inspection"]["columns"][0]["defaultText"] == "????"
+    assert site.calls[-1][1].endswith("columns=dbo.Activity.Msg")
+    assert all(method == "GET" for method, *_ in site.calls)
+
+
+@pytest.mark.parametrize("action,flags,extra,proof", [
+    ("retire", [], {"startedAt": 1}, {"kind": "sqlserver_example_retired", "revoked": True}),
+    ("close", ["--failed-run", "dr_" + "d"*24], {"failedRunId": "dr_" + "d"*24, "backupId": "e"*32},
+     {"kind": "sqlserver_failed_closed", "closedFailed": True}),
+    ("reads", ["--table", "dbo.Activity", "--table", "dbo.Prize"], {"readTables": ["dbo.Prize"]},
+     {"kind": "sqlserver_reads", "added": 1}),
+    ("examples", ["--table", "dbo.Prize", "--expected-rows", "33"], {"insertTables": ["dbo.Prize"], "expectedRows": 33, "toolBuild": None},
+     {"kind": "sqlserver_examples", "rows": 33, "revoked": True}),
+    ("examples", ["--table", "dbo.Prize", "--expected-rows", "33", "--tool-digest", "sha256:" + "b"*64,
+                  "--tool-dll", "Demo.PreviewData.dll"],
+     {"insertTables": ["dbo.Prize"], "expectedRows": 33, "toolBuild": {"digest": "sha256:" + "b"*64, "dll": "Demo.PreviewData.dll"}},
+     {"kind": "sqlserver_examples", "rows": 33, "revoked": True}),
+])
+def test_preview_data_separate_requests_and_receipts(site, action, flags, extra, proof):
+    name = "database.sqlserver-" + action
+    def prepare():
+        upgrade_site(site, phase="verify" if action == "close" else "initialized",
+                     tables={"dbo.Activity": ["Id"], "dbo.Prize": ["Id"]}, capabilities=False)
+        if action == "retire":
+            site.replies[-1][1]["example"] = {"status": "verify", "commitSha": "c"*40, "startedAt": 1}
+        if action == "close":
+            site.replies[-1][1]["upgrade"] = {"expires": 1, "backupId": "e"*32, "commitSha": "c"*40}
+        fields = ["projectId", "branchId", "resourceId", "database", "profileId", "commitSha", *extra]
+        site.replies.append((200, {"ok": True, "ops": [{**DB, "id": name, "requiredArgs": fields}]}))
+    cmd = ("db", "preview-data", action, "--branch", "b", *flags)
+    prepare()
+    plan = site.run(0, *cmd)
+    assert plan["operation"] == name
+    assert all(method == "GET" for method, *_ in site.calls)
+    prepare()
+    site.replies.append((200, {"receipt": receipt("completed", opId=name, verification={**proof, "private": PRIVATE})}))
+    done = site.run(0, *cmd, "--submit", "--purpose", "保留原样本，已核对预览库")
+    assert done["verification"] == proof
+    posts = [payload for method, _, payload in site.calls if method == "POST"]
+    assert len(posts) == 1 and posts[0]["opId"] == name
+    assert posts[0]["args"] == plan["proposed"]
+    assert all(posts[0]["args"][k] == v for k, v in extra.items())
+
+
+def test_preview_examples_cannot_succeed_without_revocation_proof(site):
+    site.replies.append((200, {"receipt": receipt("completed", opId="database.sqlserver-examples",
+                            verification={"kind": "sqlserver_examples", "rows": 33, "revoked": False})}))
+    assert site.run(3, "db", "status", "req-1")["status"] == "unknown"
+
+
+def test_no_empty_migration_or_repeat_after_uncertain_result(site):
+    upgrade_site(site, capabilities=False)
+    site.run(0, "db", "preview-data", "reads", "--branch", "b", "--table", "dbo.Activity", "--submit")
+    upgrade_site(site, phase="verify", capabilities=False)
+    result = site.run(2, "db", "preview-data", "examples", "--branch", "b", "--table", "dbo.Activity", "--expected-rows", "33", "--submit")
+    assert result["code"] == "sqlserver_upgrade_active"
+    assert all(method == "GET" for method, *_ in site.calls)
+
+
 def test_upgrade_schema_error_and_backup_are_sanitized(site):
     upgrade_site(site, phase="verify", capabilities=False)
     site.replies[-1][1]["upgrade"] = {"expires": 12345, "commitSha": "a"*40, "backupId": "b"*32, "extra": PRIVATE}

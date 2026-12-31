@@ -87,7 +87,9 @@ describe('exec_cds.sh forwarder self-sync', () => {
     expect(h.restartCount()).toBe(1);
   });
 
-  it.each(['git', 'src', 'dist'])('只改登录浮窗注入器时 %s 安装只同步一次', mode => {
+  it.each(['preview-widget-asset', 'preview-cache-policy'].flatMap(file =>
+    ['git', 'src', 'dist'].map(mode => ({ file, mode })),
+  ))('只改 $file 时 $mode 安装只同步一次', ({ file, mode }) => {
     const h = makeHarness();
     const root = path.dirname(h.cdsDir);
     const git = (...args: string[]) => execFileSync('git', args, { cwd: root, env: h.env });
@@ -95,7 +97,7 @@ describe('exec_cds.sh forwarder self-sync', () => {
     if (mode === 'dist') renameSync(path.join(h.cdsDir, 'src'), path.join(root, 'sources'));
     const dir = path.join(h.cdsDir, mode === 'dist' ? 'dist' : 'src', 'services');
     mkdirSync(dir, { recursive: true });
-    const asset = path.join(dir, 'preview-widget-asset.' + (mode === 'dist' ? 'js' : 'ts'));
+    const asset = path.join(dir, file + '.' + (mode === 'dist' ? 'js' : 'ts'));
     const publish = (version: string) => {
       writeFileSync(asset, version);
       if (mode === 'git') {

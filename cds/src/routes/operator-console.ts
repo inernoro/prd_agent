@@ -16,7 +16,7 @@ import { resolveActorFromRequest } from '../services/actor-resolver.js';
 import { operatorApprovalService, OperatorQueueFull, type PendingRequest } from '../services/operator-approval.js';
 import { isAuthenticatedHuman, isHumanSystemOwner } from '../services/human-auth.js';
 import { trustedClusterIdentity } from '../services/cluster-identity-context.js';
-import { isDatabaseOp, SQLSERVER_PREVIEW, SQLSERVER_UPGRADE, sqlServerUpgradeArgs, sqlServerPreviewArgs, messages, noRequestReceipt, operatorReceipt, unreadableReceipt } from '../services/operator-receipt.js';
+import { isMaintenanceOp, maintenanceArgs, isDatabaseOp, SQLSERVER_PREVIEW, SQLSERVER_UPGRADE, sqlServerUpgradeArgs, sqlServerPreviewArgs, messages, noRequestReceipt, operatorReceipt, unreadableReceipt } from '../services/operator-receipt.js';
 import { assertProjectAccess } from './projects.js';
 import { PUBLISHED_INDEX, indexRequestKeys } from '../services/mongo-index-approval.js';
 
@@ -122,7 +122,8 @@ function agentCapabilities(req: OperatorCaller) {
   const createOnly = access?.canCreateProjects && Array.isArray(access.projects) && !access.projects.length;
   return operatorOpRegistry.list().map(({ id, name, danger }) => {
     const requiresProjectKey = isDatabaseOp(id);
-    const requiredArgs = id === SQLSERVER_UPGRADE ? [...sqlServerUpgradeArgs]
+    const requiredArgs = isMaintenanceOp(id) ? [...maintenanceArgs[id]]
+      : id === SQLSERVER_UPGRADE ? [...sqlServerUpgradeArgs]
       : id === SQLSERVER_PREVIEW ? [...sqlServerPreviewArgs]
       : requiresProjectKey ? ['projectId', 'branchId', 'resourceId', id === 'database.sql' ? 'sql' : 'write']
       : id === PUBLISHED_INDEX ? [...indexRequestKeys]
@@ -225,6 +226,7 @@ export function createOperatorConsoleRouter(deps: {
       return;
     }
     const purpose = req.body?.purpose;
+    if (isMaintenanceOp(opId) && purpose === undefined) return invalid('请说明这次预览库变更的目的、依据和影响。');
     if (purpose !== undefined && (typeof purpose !== 'string' || !purpose.trim() || purpose.length > 300 ||
         /[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/u.test(purpose) || reviewText(purpose) !== purpose)) {
       return invalid('请用 1 至 300 字说明本次目的，不要包含凭据或换行。');
@@ -383,7 +385,7 @@ export function createOperatorConsoleRouter(deps: {
       res.status(400).json({ ok: false, error: 'opId is required' });
       return;
     }
-    if (opId === RESTORE_LOGS || opId === SQLSERVER_PREVIEW || opId === SQLSERVER_UPGRADE || opId === PUBLISHED_INDEX) {
+    if (isMaintenanceOp(opId) || opId === RESTORE_LOGS || opId === SQLSERVER_PREVIEW || opId === SQLSERVER_UPGRADE || opId === PUBLISHED_INDEX) {
       res.status(403).json({ ok: false, error: 'separate_approval_required' });
       return;
     }

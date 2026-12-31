@@ -1,0 +1,135 @@
+using MongoDB.Bson;
+using MongoDB.Bson.Serialization;
+using MongoDB.Driver;
+using PrdAgent.Core.Models;
+
+namespace PrdAgent.Api.Services;
+
+internal static partial class ApiLogQueries
+{
+    // 只有默认页的两个排除条件能等价地放进分组键。日期、用户、应用等任何额外
+    // 条件都必须走原始查询，不能用局部结果填充全局选项。路径只从实际过滤器读取。
+    private static BsonArray? DefaultPaths(FilterDefinition<ApiRequestLog> filter, OpenTime cutoff)
+    {
+        if (!cutoff.ExcludeRunning || cutoff.At == null) return null;
+        var match = filter.Render(new RenderArgs<ApiRequestLog>(
+            BsonSerializer.LookupSerializer<ApiRequestLog>(), BsonSerializer.SerializerRegistry));
+        if (match.ElementCount != 2 ||
+            !match.GetValue("Status", BsonNull.Value).Equals(new BsonDocument("$ne", "running")) ||
+            match.GetValue("Path", BsonNull.Value) is not BsonDocument { ElementCount: 1 } path ||
+            path.GetValue("$nin", BsonNull.Value) is not BsonArray { Count: > 0 } paths ||
+            paths.Any(p => !p.IsString || !p.AsString.StartsWith('/'))) return null;
+        return paths;
+    }
+
+    internal static bool IncludeFilterOptions(BsonDocument group, FilterDefinition<ApiRequestLog> filter, OpenTime cutoff)
+    {
+        if (DefaultPaths(filter, cutoff) is not { } paths) return false;
+
+        // CDS MongoDB 8.0 的表达式 $in 会让分组退出槽式执行。按有序路径折半，叶子仍做完整等值判断。
+        var values = paths.Select(p => p.AsString).Order(StringComparer.Ordinal).ToArray();
+        BsonDocument Contains(int start, int end)
+        {
+            if (end - start == 1) return new("$eq", new BsonArray { "$Path", values[start] });
+            var mid = (start + end) / 2;
+            return new("$cond", new BsonArray
+            {
+                new BsonDocument("$lt", new BsonArray { "$Path", values[mid] }),
+                Contains(start, mid), Contains(mid, end)
+            });
+        }
+        // 查询谓词会匹配数组里的任意元素。旧格式在同一次读取中取交集，不把整组再读一遍。
+        static BsonDocument Matches(string field, BsonArray options, BsonDocument scalar) =>
+            new("$cond", new BsonArray
+            {
+                new BsonDocument("$isArray", field),
+                new BsonDocument("$ne", new BsonArray
+                {
+                    new BsonDocument("$setIntersection", new BsonArray { field, options }), new BsonArray()
+                }),
+                scalar
+            });
+        // 大多数请求位于最后一个排除路径之后，先用上界排除这部分比较。
+        var excludedPath = new BsonDocument("$cond", new BsonArray
+        {
+            new BsonDocument("$gt", new BsonArray { "$Path", values[^1] }), false, Contains(0, values.Length)
+        });
+        // 只把已结束记录的选项作为后续增量的固定部分。进行中记录被替换后可能换名。
+        group["_id"] = new BsonDocument("$cond", new BsonArray
+        {
+            Matches("$Status", new BsonArray { "running" }, new BsonDocument("$eq", new BsonArray { "$Status", "running" })),
+            "running",
+            new BsonDocument("$cond", new BsonArray { Matches("$Path", paths, excludedPath), BsonNull.Value, VisibleAt(cutoff) })
+        });
+        group["AppName"] = new BsonDocument("$addToSet", "$AppName");
+        group["ClientType"] = new BsonDocument("$addToSet", "$ClientType");
+        return true;
+    }
+
+    // 历史行只累加分组计数，不对每条旧日志执行两个去重器和窗口排名。
+    // 保留无候选的组（包括仅出现在排除行中的选项），每组只累加一次总数。
+    internal static BsonDocument[] GroupFilterCandidates(BsonDocument direct)
+    {
+        var fields = direct["$group"];
+        var rank = fields["ids"]["$maxN"];
+        var candidate = rank["input"]["$cond"];
+        return [
+            new("$group", new BsonDocument
+            {
+                { "_id", new BsonDocument { { "visible", fields["_id"] }, { "app", "$AppName" }, { "client", "$ClientType" } } },
+                { "total", new BsonDocument("$sum", 1) },
+                { "keys", new BsonDocument("$push", new BsonDocument("$cond",
+                    new BsonArray { candidate[0], candidate[1], "$$REMOVE" })) }
+            }),
+            new("$unwind", new BsonDocument
+            {
+                { "path", "$keys" }, { "preserveNullAndEmptyArrays", true }, { "includeArrayIndex", "i" }
+            }),
+            new("$group", new BsonDocument
+            {
+                { "_id", "$_id.visible" },
+                { "total", new BsonDocument("$sum", new BsonDocument("$cond", new BsonArray
+                    { new BsonDocument("$gt", new BsonArray { "$i", 0 }), 0, "$total" })) },
+                { "ids", new BsonDocument("$maxN", new BsonDocument { { "n", rank["n"] }, { "input", "$keys" } }) },
+                { "AppName", new BsonDocument("$addToSet", "$_id.app") },
+                { "ClientType", new BsonDocument("$addToSet", "$_id.client") }
+            })
+        ];
+    }
+
+    // 排序窗口和两组选项不能共用一个返回文档。先在服务端展开，游标每条只传窗口或一个选项。
+    internal static BsonDocument FilterRows() => new("$project", new BsonDocument
+    {
+        { "_id", 0 },
+        { "rows", new BsonDocument("$concatArrays", new BsonArray
+            {
+                new BsonArray { new BsonDocument { { "_id", "$_id" }, { "total", "$total" }, { "ids", OrderedPositions() } } },
+                Options("AppName"), Options("ClientType")
+            }) }
+    });
+
+    private static BsonDocument Options(string field) => new("$map", new BsonDocument
+    {
+        { "input", "$" + field }, { "in", new BsonDocument { { field, "$$this" }, { "Status", "$_id" } } }
+    });
+
+    internal static BsonDocument CollectOptions(IEnumerable<BsonDocument> groups, BsonDocument? prior = null)
+    {
+        var result = new BsonDocument();
+        foreach (var field in new[] { "AppName", "ClientType" })
+        {
+            var known = prior?.GetValue(field, BsonNull.Value) as BsonArray;
+            var values = (known ?? new BsonArray()).Concat(groups.Select(g => g.GetValue(field, BsonNull.Value)))
+                .Where(v => v.IsString && !string.IsNullOrWhiteSpace(v.AsString))
+                .Select(v => v.AsString.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+            if (values.Length > 0) result[field] = new BsonArray(values);
+        }
+        return result;
+    }
+
+    private static bool Finished(BsonDocument row) => row.GetValue("Status", BsonNull.Value) switch
+    {
+        BsonArray statuses => !statuses.Contains("running"),
+        var status => status != "running"
+    };
+}
