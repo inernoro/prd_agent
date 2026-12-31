@@ -83,5 +83,30 @@ describe('4 个同类设计页大小窗口顶栏统一收口与 375 P0 防回归
     expect(cdsRules).toContain('### R-17');
     expect(cdsRules).toContain('### R-18');
     expect(contrastSkill).toContain('四视口全检');
+    // 盲测断点 1 守卫：既有页面改版评审首轮默认直出可视化对照，禁止只交纯文字或提供跳过对照选项
+    expect(craftRule).toContain('UI 改版评审默认首轮直出可视化对照');
+    expect(craftRule).toContain('跳过对照直接改码');
+    expect(contrastSkill).toContain('既有页面全面体检与改版拍板（默认直出）');
+    expect(contrastSkill).toContain('跳过对照直接改码');
+
+    // 凋零计划（生生不息）与 /game-over 协同及冷启动/安全回收边界守卫
+    const sunsetRule = readFileSync(path.join(repoRoot, '.claude/rules/sunset-and-continuity.md'), 'utf8');
+    const sunsetSkill = readFileSync(path.join(repoRoot, '.claude/skills/sunset-plan/SKILL.md'), 'utf8');
+    const gameOverSkill = readFileSync(path.join(repoRoot, '.claude/skills/game-over/SKILL.md'), 'utf8');
+    expect(agents).toContain('.claude/rules/sunset-and-continuity.md');
+    expect(agents).toContain('.claude/skills/sunset-plan/SKILL.md');
+    expect(sunsetRule).toContain('允许一切过程归零，但不让每一次成长归零');
+    expect(sunsetRule).toContain('--remember-reader');
+    expect(sunsetRule).toContain('HUB_WINDOW_REQUIRED');
+    expect(sunsetRule).toContain('SUPERVISING');
+    expect(sunsetSkill).toContain('name: sunset-plan');
+    expect(sunsetSkill).toContain('万物皆有生命周期');
+    expect(sunsetSkill).toContain('价值与载体分离');
+    expect(sunsetSkill).toContain('让经验成为能力');
+    expect(sunsetSkill).toContain('主动凋零，持续更新');
+    expect(sunsetSkill).toContain('越用越轻，越用越强');
+    expect(sunsetSkill).toContain('半年以后，这个东西还有存在的必要吗？');
+    expect(sunsetSkill).toContain('绝不仅凭时间或低频自动删除');
+    expect(gameOverSkill).toContain('sunset-plan');
   });
 });
