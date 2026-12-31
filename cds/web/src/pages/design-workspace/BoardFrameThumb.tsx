@@ -55,21 +55,22 @@ export const BoardFrameThumb = memo(function BoardFrameThumb({
       return () => ro?.disconnect();
     }
 
-    const margin = variant === 'reel' ? '20% 640px 20% 640px' : '25% 25% 25% 25%';
+    const scrollRoot = variant === 'reel' ? el.closest<HTMLElement>('.db-present-reel-track') : null;
+    const margin = variant === 'reel' ? '20% 60% 20% 60%' : '25% 25% 25% 25%';
     let idleTimer: number | null = null;
     const io = new IntersectionObserver(
       entries => {
         if (entries.some(entry => entry.isIntersecting)) {
           io.disconnect();
           if (variant === 'reel') {
-            // 轻微延后挂载微缩 iframe，避免在底栏平滑滑行动画中途抢占主线程造成掉帧
+            // 在轨道外 60% 视口宽处提前触发预加载，并轻微延后 120ms 错开滑行动画主线程高峰
             idleTimer = window.setTimeout(() => setInView(true), 120);
           } else {
             setInView(true);
           }
         }
       },
-      { rootMargin: margin },
+      { root: scrollRoot, rootMargin: margin },
     );
     io.observe(el);
 

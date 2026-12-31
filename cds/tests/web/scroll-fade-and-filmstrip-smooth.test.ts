@@ -165,6 +165,119 @@ describe('演示底栏丝滑缓动数学函数', () => {
       vi.unstubAllGlobals();
     }
   });
+
+  it('切页自动居中途被滚轮反向接管时，以当前实际滚位为基准，绝不叠加到旧的居中目标', () => {
+    let actualLeft = 500;
+    const fakeTrack = {
+      isConnected: true,
+      clientWidth: 400,
+      scrollWidth: 4000,
+      get scrollLeft() {
+        return actualLeft;
+      },
+      set scrollLeft(v: number) {
+        actualLeft = Math.trunc(Math.max(0, Math.min(3600, v)));
+      },
+    } as unknown as HTMLElement;
+
+    let nextId = 1;
+    const callbacks = new Map<number, FrameRequestCallback>();
+    vi.stubGlobal('window', {
+      requestAnimationFrame: (cb: FrameRequestCallback) => {
+        const id = nextId++;
+        callbacks.set(id, cb);
+        return id;
+      },
+      cancelAnimationFrame: (id: number) => {
+        callbacks.delete(id);
+      },
+      matchMedia: () => ({ matches: false }),
+    });
+
+    try {
+      const controller = createReelMotionController(() => fakeTrack);
+      controller.glideTo(3000);
+      let ts = 16;
+      // 跑 1 帧后位置约 535，此时用户向上/左滚轮 -115
+      const first = [...callbacks.entries()];
+      callbacks.clear();
+      for (const [, cb] of first) cb(ts);
+      const liveWhenWheel = actualLeft;
+      expect(liveWhenWheel).toBeGreaterThan(500);
+      expect(liveWhenWheel).toBeLessThan(650);
+
+      controller.impulseWheel(-115);
+      let guard = 0;
+      while (callbacks.size > 0 && guard < 120) {
+        const entries = [...callbacks.entries()];
+        callbacks.clear();
+        ts += 16;
+        for (const [, cb] of entries) cb(ts);
+        guard += 1;
+      }
+      expect(actualLeft).toBe(liveWhenWheel - 115);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('高速滑行中途改向更近的目标卡片时，限速封顶严格零过冲回弹', () => {
+    let actualLeft = 0;
+    const fakeTrack = {
+      isConnected: true,
+      clientWidth: 400,
+      scrollWidth: 4000,
+      get scrollLeft() {
+        return actualLeft;
+      },
+      set scrollLeft(v: number) {
+        actualLeft = Math.trunc(Math.max(0, Math.min(3600, v)));
+      },
+    } as unknown as HTMLElement;
+
+    let nextId = 1;
+    const callbacks = new Map<number, FrameRequestCallback>();
+    vi.stubGlobal('window', {
+      requestAnimationFrame: (cb: FrameRequestCallback) => {
+        const id = nextId++;
+        callbacks.set(id, cb);
+        return id;
+      },
+      cancelAnimationFrame: (id: number) => {
+        callbacks.delete(id);
+      },
+      matchMedia: () => ({ matches: false }),
+    });
+
+    try {
+      const controller = createReelMotionController(() => fakeTrack);
+      controller.glideTo(1500);
+      let ts = 0;
+      for (let i = 0; i < 6; i++) {
+        const entries = [...callbacks.entries()];
+        callbacks.clear();
+        ts += 16;
+        for (const [, cb] of entries) cb(ts);
+      }
+      // 高速向右滑行中途改为点击一个很近的卡片
+      const nearerTarget = actualLeft + 40;
+      controller.glideTo(nearerTarget);
+      let maxReached = actualLeft;
+      let guard = 0;
+      while (callbacks.size > 0 && guard < 120) {
+        const entries = [...callbacks.entries()];
+        callbacks.clear();
+        ts += 16;
+        for (const [, cb] of entries) cb(ts);
+        maxReached = Math.max(maxReached, actualLeft);
+        guard += 1;
+      }
+      expect(maxReached).toBeLessThanOrEqual(nearerTarget);
+      expect(actualLeft).toBe(nearerTarget);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });
 
 describe('全站零滚动条 + 末尾隐没阴影 + 演示底栏契约', () => {

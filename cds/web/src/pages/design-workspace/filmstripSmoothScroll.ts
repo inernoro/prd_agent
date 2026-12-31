@@ -40,6 +40,19 @@ export function stepCriticallyDampedSpring(params: {
   return { pos: nextPos, vel: nextVel };
 }
 
+/**
+ * 重定目标时将沿目标方向继承的速度封顶在 `omega * |target - pos|`，
+ * 保证临界阻尼弹簧系数 `vel + omega * (pos - target)` 不反转符号，从而数学上严格零过冲。
+ */
+function clampRetargetVelocity(pos: number, vel: number, nextTarget: number, omega: number): number {
+  const dist = nextTarget - pos;
+  if (Math.abs(dist) < 0.01) return 0;
+  const dir = Math.sign(dist);
+  if (Math.sign(vel) !== dir) return 0;
+  const maxSafeSpeed = omega * Math.abs(dist);
+  return dir * Math.min(Math.abs(vel), maxSafeSpeed);
+}
+
 export function easeOutQuart(t: number): number {
   const x = Math.max(0, Math.min(1, t));
   return 1 - (1 - x) ** 4;
@@ -93,6 +106,7 @@ export function createReelMotionController(
 ): ReelMotionController {
   let rafId: number | null = null;
   let mode: 'idle' | 'spring' | 'coast' = 'idle';
+  let springKind: 'glide' | 'wheel' = 'glide';
   let springOmega = GLIDE_SPRING_OMEGA;
   let pos = 0;
   let vel = 0; // px / sec
@@ -189,15 +203,18 @@ export function createReelMotionController(
       return;
     }
 
-    // 若已在弹簧滑动中（如连续快速按右方向键），直接保留当前位置与速度平滑改道！
+    // 若已在弹簧滑动中（如连续快速按右方向键），保留当前位置与受限速度平滑改道，绝不越过新中心
     if (mode === 'spring' && rafId !== null && Math.abs(liveLeft - lastWrittenActual) <= 1.5) {
+      springKind = 'glide';
       springOmega = GLIDE_SPRING_OMEGA;
+      vel = clampRetargetVelocity(pos, vel, nextTarget, springOmega);
       target = nextTarget;
       return;
     }
 
     stop();
     mode = 'spring';
+    springKind = 'glide';
     springOmega = GLIDE_SPRING_OMEGA;
     pos = liveLeft;
     vel = 0;
@@ -213,8 +230,13 @@ export function createReelMotionController(
     if (maxScroll <= 0) return;
 
     const liveLeft = track.scrollLeft;
-    const inActiveSpring = mode === 'spring' && rafId !== null && Math.abs(liveLeft - lastWrittenActual) <= 1.5;
-    const base = inActiveSpring ? target : liveLeft;
+    // 仅连续滚轮输入累加旧滚轮目标；若正在切页自动居中，滚轮立即接管并以当前实际滚位为基准
+    const inActiveWheelSpring =
+      mode === 'spring' &&
+      springKind === 'wheel' &&
+      rafId !== null &&
+      Math.abs(liveLeft - lastWrittenActual) <= 1.5;
+    const base = inActiveWheelSpring ? target : liveLeft;
     const nextTarget = clampScrollLeft(base + deltaPx, maxScroll);
 
     if (prefersReducedMotion() || typeof window === 'undefined') {
@@ -225,14 +247,16 @@ export function createReelMotionController(
       return;
     }
 
-    if (inActiveSpring) {
+    if (inActiveWheelSpring) {
       springOmega = WHEEL_SPRING_OMEGA;
+      vel = clampRetargetVelocity(pos, vel, nextTarget, springOmega);
       target = nextTarget;
       return;
     }
 
     stop();
     mode = 'spring';
+    springKind = 'wheel';
     springOmega = WHEEL_SPRING_OMEGA;
     pos = liveLeft;
     vel = 0;
