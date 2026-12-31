@@ -31,6 +31,9 @@
    { "say": ["CDS 健康吗"], "mission": "system-health" },
    { "say": ["看慢请求和错误"], "mission": "system-observability" }
   ] },
+  { "menu": "持续优化", "say": "提速", "intents": [
+   { "say": ["哪些接口慢", "把慢接口改快", "这次优化有没有变快"], "doc": { "file": "reference/diagnose.md", "section": "把慢接口改快" } }
+  ] },
   { "menu": "代码审查报告", "say": "审查", "intents": [
    { "say": ["审查这次改动", "上传审查报告"], "mission": "code-review" }
   ] },

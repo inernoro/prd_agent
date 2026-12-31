@@ -41,6 +41,18 @@ export function resolveWebEntry(
   return { ...config, name, path };
 }
 
+/**
+ * 项目里除主站外的其他网站：声明了用户入口，并且有自己的域名。
+ * 没有声明入口的服务（接口、网关后端）不单独算，跟着主站。
+ */
+export function separateSites(profiles: readonly Pick<BuildProfile, 'id' | 'pathPrefixes' | 'webEntry' | 'subdomain'>[]): Map<string, { id: string; name: string }> {
+  const entries = profiles.flatMap(profile => { const entry = resolveWebEntry(profile); return entry ? [{ ...profile, webEntry: entry }] : []; });
+  if (entries.length < 2) return new Map();
+  const primary = selectPrimaryWebEntry(entries)?.id;
+  return new Map(entries.filter(profile => profile.id !== primary && profile.subdomain)
+    .map(profile => [profile.id, { id: profile.subdomain!, name: profile.webEntry.name }]));
+}
+
 /** A profile routed at `/` is the natural main Web application. */
 export function handlesRootPath(profile: Pick<BuildProfile, 'pathPrefixes'>): boolean {
   return profile.pathPrefixes?.some((path) => path.trim() === '/') === true;
