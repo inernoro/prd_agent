@@ -36,7 +36,8 @@ describe('发布单', () => {
         const next = run(input.targetId, { operator: input.operator });
         state.addReleaseRun(next); hook?.(next, input.orderId); return next;
       }),
-      startRollback: vi.fn(async (_id: string, operator: string, back: string, _batch: unknown, _auth: string | undefined, orderId?: string) => {
+      startRollback: vi.fn(async (_id: string, operator: string, back: string, _batch: unknown, _auth: string | undefined, orderId?: string, check?: () => void) => {
+        check?.();
         const source = state.getReleaseRun(back)!;
         const next = run(source.targetId, { operator, commitSha: source.commitSha, rollbackOf: back, status: 'rolling_back' as never });
         state.addReleaseRun(next); hook?.(next, orderId); return next;
@@ -176,7 +177,7 @@ describe('发布单', () => {
     expect(releaseOrderItems(await stopping).map(item => item.state)).toEqual(['cancelled']);
   });
 
-  it('回滚正在启动时停下，启动完也要停掉，不能照样回滚', async () => {
+  it.each([false, true])('回滚尚未登记时取消，不得先执行再补停，是否一起停为 %s', async alsoRunning => {
     const old = run('prod', { commitSha: OLD, status: 'success', finishedAt: new Date(now).toISOString() }); state.addReleaseRun(old);
     const live = run('prod', { status: 'success', finishedAt: new Date(now).toISOString() }); state.addReleaseRun(live);
     let release = () => {}; const slow = new Promise<void>(resolve => { release = resolve; });
@@ -184,8 +185,10 @@ describe('发布单', () => {
     releases.startRollback.mockImplementationOnce(async (...args) => { await slow; return start(...args); });
     const order = await orders.createRollback({ targetId: 'prod', commitSha: OLD, operator: 'user:1:lin' });
     await vi.waitFor(() => expect(releases.startRollback).toHaveBeenCalled());
-    const stopping = orders.cancel(order.id, 'user:1:lin', true); release(); await stopping; await settle(order);
-    expect(releases.cancelRelease).toHaveBeenCalledTimes(1);
+    const stopping = orders.cancel(order.id, 'user:1:lin', alsoRunning); release(); await stopping; await settle(order);
+    expect(state.getReleaseRuns({ targetId: 'prod' })).toHaveLength(2);
+    expect(releaseOrderItems(orders.get(order.id))[0].runId).toBeUndefined();
+    expect(releases.cancelRelease).not.toHaveBeenCalled();
     expect(states(order)).toEqual(['cancelled']);
   });
 
@@ -244,7 +247,7 @@ describe('发布单', () => {
     state.addReleaseRun(run('prod', { commitSha: OLD, status: 'success' })); state.addReleaseRun(run('prod', { status: 'success' }));
     await expect(orders.createRollback({ targetId: 'prod', commitSha: NOWHERE, operator: 'user:1:lin' })).rejects.toThrow('没有成功发过');
     const order = await orders.createRollback({ targetId: 'prod', commitSha: OLD, operator: 'user:1:lin' }); await settle(order);
-    expect(releases.startRollback).toHaveBeenCalledWith('run-2', 'user:1:lin', 'run-1', undefined, undefined, order.id);
+    expect(releases.startRollback).toHaveBeenCalledWith('run-2', 'user:1:lin', 'run-1', undefined, undefined, order.id, expect.any(Function));
     expect(releases.startRelease).not.toHaveBeenCalled();
   });
 
