@@ -1,3 +1,5 @@
+import { useIsMobile } from '@/hooks/useBreakpoint';
+import { PlatformFilters } from './PlatformFilters';
 import { useEffect, useState } from 'react';
 import { GlassCard } from '@/components/design/GlassCard';
 import { Button } from '@/components/design/Button';
@@ -24,6 +26,8 @@ function fmtTime(v?: string | null) {
 }
 
 export default function LogsPanel({ onActionsReady }: LogsPanelProps) {
+  const mobile = useIsMobile();
+  const [keyword, setKeyword] = useState('');
   const [logs, setLogs] = useState<OpenPlatformRequestLog[]>([]);
   const [apps, setApps] = useState<OpenPlatformApp[]>([]);
   const [total, setTotal] = useState(0);
@@ -57,7 +61,7 @@ export default function LogsPanel({ onActionsReady }: LogsPanelProps) {
         filteredItems = res.items.filter(log => log.statusCode >= 400);
       }
       setLogs(filteredItems);
-      setTotal(filterStatus ? filteredItems.length : res.total);
+      setTotal(!mobile && filterStatus ? filteredItems.length : res.total);
     } catch (err) {
       toast.error('加载失败', String(err));
     } finally {
@@ -70,24 +74,30 @@ export default function LogsPanel({ onActionsReady }: LogsPanelProps) {
 
   useEffect(() => {
     onActionsReady?.(
-      <Button variant="secondary" size="sm" onClick={loadLogs}>
+      <Button variant="secondary" size="sm" aria-label="刷新日志" onClick={loadLogs}>
         <RefreshCw size={14} />
       </Button>
     );
-  }, [onActionsReady]);
+  }, [onActionsReady, page, filterAppId, filterStatus]);
 
   const openDetail = (log: OpenPlatformRequestLog) => {
     setSelectedLog(log);
     setDetailOpen(true);
   };
 
+  const term = mobile ? keyword.trim().toLowerCase() : '';
+  const rows = term ? logs.filter(log =>
+    [log.requestId, log.method, log.path, log.appName, log.statusCode].some(value => String(value).toLowerCase().includes(term))
+  ) : logs;
+  // 状态和关键词只过滤已加载的一页，手机仍可翻到下一页继续看。
+  const pageTotal = !mobile && filterStatus ? logs.length : total;
   const isSuccess = (code: number) => code >= 200 && code < 300;
 
   return (
-    <div className="h-full overflow-auto p-1">
-      <GlassCard className="min-h-full">
+    <div className="op-history h-full overflow-auto p-1">
+      <GlassCard mobileFlush className="min-h-full">
         {/* 顶部提示栏 */}
-        <div className="p-4 border-b border-token-subtle bg-token-nested" >
+        <div className="hidden md:block p-4 border-b border-token-subtle bg-token-nested" >
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-3">
               <FileText size={18} className="text-muted-foreground" />
@@ -99,45 +109,49 @@ export default function LogsPanel({ onActionsReady }: LogsPanelProps) {
           </div>
         </div>
 
-        <div className="p-5 space-y-5">
+        <div className="md:p-5 md:space-y-5">
           {/* 日志列表 */}
           <section>
-            <div className="flex items-center justify-between mb-4">
+            <div className="op-history-tools flex items-center justify-between mb-4">
               <h3 className="text-sm font-medium">请求日志</h3>
               <div className="flex items-center gap-2">
                 <div className="relative">
                   <Search size={14} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground" />
                   <input
                     type="text"
-                    placeholder="搜索..."
+                    placeholder={mobile ? '搜索本页日志' : '搜索...'}
+                    value={mobile ? keyword : ''}
+                    onChange={event => setKeyword(event.target.value)}
                     className="h-8 pl-8 pr-3 text-sm rounded-lg outline-none"
                     style={{ background: 'var(--bg-card-hover)', border: '1px solid transparent', width: '140px' }}
-                    disabled
+                    disabled={!mobile}
                   />
                 </div>
-                <Select value={filterAppId} onChange={(e) => { setFilterAppId(e.target.value); setPage(1); }} uiSize="sm">
-                  <option value="">全部应用</option>
-                  {apps.map((app) => <option key={app.id} value={app.id}>{app.appName}</option>)}
-                </Select>
-                <Select value={filterStatus} onChange={(e) => { setFilterStatus(e.target.value); setPage(1); }} uiSize="sm">
-                  <option value="">全部状态</option>
-                  <option value="success">成功 (2xx)</option>
-                  <option value="error">失败 (4xx/5xx)</option>
-                </Select>
+                <PlatformFilters title="筛选日志" active={[filterAppId, filterStatus].filter(Boolean).length}>
+                  <Select aria-label="应用" value={filterAppId} onChange={(e) => { setFilterAppId(e.target.value); setPage(1); }} uiSize="sm">
+                    <option value="">全部应用</option>
+                    {apps.map((app) => <option key={app.id} value={app.id}>{app.appName}</option>)}
+                  </Select>
+                  <Select aria-label="本页状态码" value={filterStatus} onChange={(e) => { setFilterStatus(e.target.value); setPage(1); }} uiSize="sm">
+                    <option value="">全部状态</option>
+                    <option value="success">成功 (2xx)</option>
+                    <option value="error">失败 (4xx/5xx)</option>
+                  </Select>
+                </PlatformFilters>
               </div>
             </div>
 
             {/* 日志卡片列表 */}
             <div className="space-y-2">
-              {logs.length === 0 && !loading ? (
+              {rows.length === 0 && !loading ? (
                 <div className="text-center py-8 text-muted-foreground">
-                  {filterAppId || filterStatus ? '未找到匹配的日志' : '暂无调用日志'}
+                  {mobile && (term || filterStatus) ? '本页没有匹配的日志' : filterAppId || filterStatus ? '未找到匹配的日志' : '暂无调用日志'}
                 </div>
               ) : (
-                logs.map((log) => (
+                rows.map((log) => (
                   <div
                     key={log.id}
-                    className="surface-row p-4 rounded-lg cursor-pointer"
+                    className="op-history-row surface-row p-4 rounded-lg cursor-pointer"
                     style={{
                       background: isSuccess(log.statusCode) ? 'rgba(34,197,94,0.04)' : 'rgba(239,68,68,0.04)',
                       border: `1px solid ${isSuccess(log.statusCode) ? 'rgba(34,197,94,0.15)' : 'rgba(239,68,68,0.15)'}`,
@@ -184,7 +198,7 @@ export default function LogsPanel({ onActionsReady }: LogsPanelProps) {
                       </div>
 
                       {/* 右侧指标 */}
-                      <div className="flex items-center gap-6 ml-4">
+                      <div className="op-history-status flex items-center gap-6 ml-4">
                         {/* 状态码 */}
                         <div className="flex items-center gap-2">
                           <Badge
@@ -218,7 +232,7 @@ export default function LogsPanel({ onActionsReady }: LogsPanelProps) {
                         </div>
 
                         {/* 详情按钮 */}
-                        <Button variant="ghost" size="xs" onClick={(e) => { e.stopPropagation(); openDetail(log); }}>
+                        <Button variant="ghost" size="xs" aria-label="请求详情" onClick={(e) => { e.stopPropagation(); openDetail(log); }}>
                           <ExternalLink size={12} />
                         </Button>
                       </div>
@@ -228,12 +242,12 @@ export default function LogsPanel({ onActionsReady }: LogsPanelProps) {
               )}
             </div>
 
-            {total > pageSize && (
+            {pageTotal > pageSize && (
               <div className="flex justify-between items-center pt-4 mt-4 border-t border-token-subtle">
-                <div className="text-sm text-muted-foreground">共 {total} 条</div>
+                <div className="text-sm text-muted-foreground">共 {pageTotal} 条</div>
                 <div className="flex gap-2">
                   <Button variant="secondary" size="sm" disabled={page === 1} onClick={() => setPage(page - 1)}>上一页</Button>
-                  <Button variant="secondary" size="sm" disabled={page >= Math.ceil(total / pageSize)} onClick={() => setPage(page + 1)}>下一页</Button>
+                  <Button variant="secondary" size="sm" disabled={page >= Math.ceil(pageTotal / pageSize)} onClick={() => setPage(page + 1)}>下一页</Button>
                 </div>
               </div>
             )}
@@ -247,7 +261,7 @@ export default function LogsPanel({ onActionsReady }: LogsPanelProps) {
         onOpenChange={setDetailOpen}
         title="请求详情"
         maxWidth={700}
-        contentClassName="max-h-[85vh] overflow-y-auto"
+        contentClassName="max-h-[85vh] overflow-y-auto max-md:[overflow-wrap:anywhere]"
         content={
           selectedLog && (
             <div className="space-y-5">
@@ -312,7 +326,7 @@ export default function LogsPanel({ onActionsReady }: LogsPanelProps) {
               {/* 时间信息 */}
               <div>
                 <h4 className="text-sm font-medium mb-3">时间信息</h4>
-                <div className="grid grid-cols-2 gap-4">
+                <div className="grid md:grid-cols-2 gap-4">
                   <div
                     className="p-3 rounded-lg"
                     style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }}
@@ -336,7 +350,7 @@ export default function LogsPanel({ onActionsReady }: LogsPanelProps) {
                   <div className="border-t border-token-subtle" />
                   <div>
                     <h4 className="text-sm font-medium mb-3">Token 使用</h4>
-                    <div className="grid grid-cols-3 gap-3">
+                    <div className="grid md:grid-cols-3 gap-3">
                       <div
                         className="p-3 rounded-lg text-center"
                         style={{ background: 'rgba(59,130,246,0.06)', border: '1px solid rgba(59,130,246,0.2)' }}

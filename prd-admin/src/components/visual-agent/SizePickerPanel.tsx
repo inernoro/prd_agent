@@ -12,7 +12,8 @@ type SizePickerPanelProps = {
   /** 尺寸变化回调 */
   onSizeChange: (size: string) => void;
   /** 面板宽度，默认 260 */
-  width?: number | '100%';
+  width?: number;
+  embedded?: boolean;
   /**
    * 当前模型支持的尺寸（adapter-info 返回）。给了就只显示这些档位和比例，
    * **拿不到就传 null**——退回静态表，而不是编一份「这个模型大概支持这些」。
@@ -20,11 +21,17 @@ type SizePickerPanelProps = {
   availableSizes?: SizesByResolution | null;
 };
 
+const sheetChoice = (selected: boolean) => ({
+  background: selected ? 'var(--button-primary-bg)' : 'var(--bg-secondary)',
+  color: selected ? 'var(--button-primary-fg)' : 'var(--text-primary)',
+  fontSize: 14,
+});
+
 /**
  * 尺寸选择面板（分辨率 + 比例网格），可复用于编辑器和首页。
  * 弹出层定位由调用方控制（absolute/popover），此组件仅渲染面板内容。
  */
-export function SizePickerPanel({ size, onSizeChange, width = 260, availableSizes }: SizePickerPanelProps) {
+export function SizePickerPanel({ size, onSizeChange, width = 260, availableSizes, embedded = false }: SizePickerPanelProps) {
   const currentTier = detectTierFromSize(size) ?? '1k';
   // 先认后端目录再退静态表：`1344x768` 这类不在静态表里的档位，
   // 直接判 null 会把当前比例当成 1:1，换档时把 16:9 悄悄改成方图。
@@ -53,8 +60,8 @@ export function SizePickerPanel({ size, onSizeChange, width = 260, availableSize
 
   return (
     <div
-      className="surface-tone-dark rounded-[14px] p-3"
-      style={{
+      className={embedded ? 'px-4 pb-4' : 'surface-tone-dark rounded-[14px] p-3'}
+      style={embedded ? undefined : {
         width,
         background: 'rgba(32, 32, 36, 0.96)',
         border: '1px solid rgba(255, 255, 255, 0.18)',
@@ -62,7 +69,7 @@ export function SizePickerPanel({ size, onSizeChange, width = 260, availableSize
       }}
     >
       {/* 分辨率（档位） */}
-      <div className="text-[11px] font-semibold mb-1.5" style={{ color: 'rgba(255,255,255,0.55)' }}>分辨率</div>
+      <div className="text-[11px] font-semibold mb-1.5" style={{ color: embedded ? 'var(--text-secondary)' : 'rgba(255,255,255,0.55)', fontSize: embedded ? 13 : undefined }}>分辨率</div>
       <div className="flex gap-1.5 mb-3">
         {tiers.map((tier) => {
           const isSelected = tierForGrid === tier;
@@ -72,7 +79,8 @@ export function SizePickerPanel({ size, onSizeChange, width = 260, availableSize
               key={tier}
               type="button"
               className="h-7 max-md:min-h-11 flex-1 rounded-[8px] text-[12px] font-semibold transition-colors"
-              style={{
+              aria-pressed={isSelected}
+              style={embedded ? sheetChoice(isSelected) : {
                 background: isSelected ? 'rgba(99, 102, 241, 0.22)' : 'rgba(255,255,255,0.08)',
                 border: isSelected ? '1px solid rgba(99, 102, 241, 0.6)' : '1px solid rgba(255,255,255,0.14)',
                 color: isSelected ? 'rgba(129, 140, 248, 1)' : 'rgba(255,255,255,0.88)',
@@ -104,7 +112,7 @@ export function SizePickerPanel({ size, onSizeChange, width = 260, availableSize
       </div>
 
       {/* 比例 */}
-      <div className="text-[11px] font-semibold mb-1.5" style={{ color: 'rgba(255,255,255,0.55)' }}>Size</div>
+      <div className="text-[11px] font-semibold mb-1.5" style={{ color: embedded ? 'var(--text-secondary)' : 'rgba(255,255,255,0.55)', fontSize: embedded ? 13 : undefined }}>{embedded ? '画幅比例' : 'Size'}</div>
       <div className="grid grid-cols-4 gap-1.5">
         {(modelAspects ?? ASPECT_OPTIONS.map((o) => ({
           id: o.id,
@@ -121,7 +129,8 @@ export function SizePickerPanel({ size, onSizeChange, width = 260, availableSize
               key={opt.id}
               type="button"
               className="flex flex-col items-center justify-center gap-1 py-2 rounded-[8px] transition-colors"
-              style={{
+              aria-pressed={isSelected}
+              style={embedded ? sheetChoice(isSelected) : {
                 background: isSelected ? 'rgba(99, 102, 241, 0.22)' : 'rgba(255,255,255,0.08)',
                 border: isSelected ? '1px solid rgba(99, 102, 241, 0.6)' : '1px solid rgba(255,255,255,0.14)',
                 color: isSelected ? 'rgba(129, 140, 248, 1)' : 'rgba(255,255,255,0.88)',
@@ -129,7 +138,7 @@ export function SizePickerPanel({ size, onSizeChange, width = 260, availableSize
               onClick={() => onSizeChange(sizeStr)}
             >
               <div style={{ width: iconW, height: iconH, border: '1.5px solid currentColor', borderRadius: 3, opacity: 0.7 }} />
-              <span className="text-[10px] font-medium">{opt.id}</span>
+              <span className={embedded ? 'text-[13px] font-semibold' : 'text-[10px] font-medium'}>{opt.id}</span>
             </button>
           );
         })}
@@ -210,7 +219,7 @@ export function SizePickerButton({ size, onSizeChange, availableSizes }: { size:
       {mobile ? (
         <MobileBottomSheet open={open} title="分辨率和尺寸比例" onClose={() => setOpen(false)}>
           <SizePickerPanel
-            width="100%"
+            embedded
             availableSizes={availableSizes}
             size={size}
             onSizeChange={(s) => { onSizeChange(s); setOpen(false); }}

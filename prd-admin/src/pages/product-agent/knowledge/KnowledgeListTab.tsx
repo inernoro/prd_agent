@@ -4,6 +4,8 @@
  * 新建与上传在工具栏；上传支持多文件。
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { MobileBottomSheet } from '@/components/mobile/MobileBottomSheet';
+import { useIsMobile } from '@/hooks/useBreakpoint';
 import { useNavigate } from 'react-router-dom';
 import { createPortal } from 'react-dom';
 import { Search, Plus, Upload, ChevronLeft, ChevronRight, Trash2, Pencil, RefreshCw, GitBranch, Eye, X, FolderInput, FolderOpen } from 'lucide-react';
@@ -33,6 +35,8 @@ interface Props {
 
 export function KnowledgeListTab({ storeId, productId, store, versions, allEntries, onChanged }: Props) {
   const navigate = useNavigate();
+  const mobile = useIsMobile();
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const [items, setItems] = useState<DocumentEntry[]>([]);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
@@ -177,6 +181,36 @@ export function KnowledgeListTab({ storeId, productId, store, versions, allEntri
 
   const selectCls = 'px-2 py-1.5 rounded-lg bg-token-nested border border-token-subtle text-xs text-token-secondary outline-none focus:border-cyan-500/40 [&>option]:bg-[#16181d]';
 
+  const options = (
+    <>
+      <select aria-label="分类" value={category} onChange={(e) => { setCategory(e.target.value); resetToFirstPage(); }} className={selectCls}>
+        <option value="">全部分类</option>
+        {categories.map((c) => <option key={c} value={c}>{c}</option>)}
+        <option value={NO_CATEGORY}>未分类</option>
+      </select>
+      <select aria-label="标签" value={tag} onChange={(e) => { setTag(e.target.value); resetToFirstPage(); }} className={selectCls}>
+        <option value="">全部标签</option>
+        {allTags.map((t) => <option key={t} value={t}>{t}</option>)}
+      </select>
+      <select aria-label="版本" value={versionId} onChange={(e) => { setVersionId(e.target.value); resetToFirstPage(); }} className={selectCls}>
+        <option value="">全部版本</option>
+        {versions.map((v) => <option key={v.id} value={v.id}>{v.versionName}</option>)}
+      </select>
+      {hasFilter && (
+        <button onClick={clearFilters} className="text-[11px] text-token-muted hover-text-primary underline underline-offset-2">清除筛选</button>
+      )}
+      <div className="ml-auto flex items-center gap-2">
+        {uploading && <MapSpinner size={14} />}
+        <button onClick={() => { setFiltersOpen(false); void handleCreate(); }} className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-cyan-500/15 text-[color:var(--accent-fg-blue)] border border-cyan-500/30 hover:bg-cyan-500/25 text-sm" data-tour-id="knowledge-create">
+          <Plus size={14} /> 新建文档
+        </button>
+        <button onClick={() => { setFiltersOpen(false); fileInputRef.current?.click(); }} disabled={uploading} className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-token-secondary border border-token-subtle hover-bg-soft text-sm disabled:opacity-50" data-tour-id="knowledge-upload">
+          <Upload size={14} /> 上传文件
+        </button>
+      </div>
+    </>
+  );
+
   return (
     <div className="flex-1 min-h-0 flex flex-col gap-3">
       <input ref={fileInputRef} type="file" multiple className="hidden" onChange={onPickFiles} />
@@ -190,36 +224,27 @@ export function KnowledgeListTab({ storeId, productId, store, versions, allEntri
             value={keyword}
             onChange={(e) => setKeyword(e.target.value)}
             onKeyDown={(e) => { if (e.key === 'Enter') applySearch(); }}
-            placeholder="搜索标题 / 全文，回车确认"
+            enterKeyHint="search"
+            aria-label="搜索标题或全文"
+            placeholder={mobile ? '搜索标题或全文' : '搜索标题 / 全文，回车确认'}
             className="no-focus-ring bg-transparent text-sm text-token-primary outline-none w-52"
           />
-          {keyword && <button onClick={clearFilters} className="text-token-muted hover-text-primary"><X size={13} /></button>}
+          {keyword && <button aria-label="清除筛选" onClick={clearFilters} className="text-token-muted hover-text-primary"><X size={13} /></button>}
         </div>
-        <select value={category} onChange={(e) => { setCategory(e.target.value); resetToFirstPage(); }} className={selectCls}>
-          <option value="">全部分类</option>
-          {categories.map((c) => <option key={c} value={c}>{c}</option>)}
-          <option value={NO_CATEGORY}>未分类</option>
-        </select>
-        <select value={tag} onChange={(e) => { setTag(e.target.value); resetToFirstPage(); }} className={selectCls}>
-          <option value="">全部标签</option>
-          {allTags.map((t) => <option key={t} value={t}>{t}</option>)}
-        </select>
-        <select value={versionId} onChange={(e) => { setVersionId(e.target.value); resetToFirstPage(); }} className={selectCls}>
-          <option value="">全部版本</option>
-          {versions.map((v) => <option key={v.id} value={v.id}>{v.versionName}</option>)}
-        </select>
-        {hasFilter && (
-          <button onClick={clearFilters} className="text-[11px] text-token-muted hover-text-primary underline underline-offset-2">清除筛选</button>
-        )}
-        <div className="ml-auto flex items-center gap-2">
-          {uploading && <MapSpinner size={14} />}
-          <button onClick={() => void handleCreate()} className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-cyan-500/15 text-[color:var(--accent-fg-blue)] border border-cyan-500/30 hover:bg-cyan-500/25 text-sm" data-tour-id="knowledge-create">
-            <Plus size={14} /> 新建文档
-          </button>
-          <button onClick={() => fileInputRef.current?.click()} disabled={uploading} className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-token-secondary border border-token-subtle hover-bg-soft text-sm disabled:opacity-50" data-tour-id="knowledge-upload">
-            <Upload size={14} /> 上传文件
-          </button>
-        </div>
+        {mobile ? (
+          <>
+            <button type="button" className="min-h-11 shrink-0 text-sm font-semibold text-token-primary"
+              aria-expanded={filtersOpen} onClick={() => setFiltersOpen(true)}>
+              {category || tag || versionId ? '已筛选 · 操作' : '筛选与操作'}
+            </button>
+            <MobileBottomSheet open={filtersOpen} title="筛选与操作" onClose={() => setFiltersOpen(false)}>
+              <div className="pa-knowledge-options">
+                {options}
+                <button type="button" className="font-semibold text-token-primary" onClick={() => setFiltersOpen(false)}>完成</button>
+              </div>
+            </MobileBottomSheet>
+          </>
+        ) : options}
       </div>
 
       {/* 列表 */}

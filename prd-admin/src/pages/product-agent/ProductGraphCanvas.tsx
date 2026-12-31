@@ -11,6 +11,8 @@
  *
  * 数据来自 GET /products/{id}/graph 的全量 nodes/edges，过滤/折叠/追溯均在前端计算。
  */
+import { useIsMobile } from '@/hooks/useBreakpoint';
+import { MobileBottomSheet } from '@/components/mobile/MobileBottomSheet';
 import { useEffect, useMemo, useRef, useState, useCallback, type CSSProperties, type MouseEvent as ReactMouseEvent } from 'react';
 import {
   ReactFlow,
@@ -213,6 +215,11 @@ function ProductGraphInner({ productId, overview, focusNodeId }: { productId?: s
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [selected, setSelected] = useState<GraphNode | null>(null);
+  const mobile = useIsMobile();
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [showMap, setShowMap] = useState(Boolean(focusNodeId));
+  const drawing = !mobile || showMap;
+  const [nearby, setNearby] = useState<string | null>(null);
 
   // 布局模式：tidy=按类型分列「整理」 / scatter=力导向「离散」(参考 Obsidian)
   const [layout, setLayout] = useState<'tidy' | 'scatter'>('tidy');
@@ -394,7 +401,7 @@ function ProductGraphInner({ productId, overview, focusNodeId }: { productId?: s
 
   // ── 成员/布局：可见集合 / 视图 / 布局模式变化时重建节点与边 ──
   useEffect(() => {
-    if (!raw) return;
+    if (!raw || !drawing) return;
     const visNodes = raw.nodes.filter((n) => visibleIds.has(n.id));
     const visEdges = raw.edges.filter((e) => visibleIds.has(e.source) && visibleIds.has(e.target));
     // 位置：整理=按类型分列；离散=力导向有机散布
@@ -432,10 +439,11 @@ function ProductGraphInner({ productId, overview, focusNodeId }: { productId?: s
     // 重排后重新居中适配
     requestAnimationFrame(() => rfRef.current?.fitView({ duration: 400, padding: 0.2 }));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [visibleKey, view, layout]);
+  }, [visibleKey, view, layout, drawing]);
 
   // ── 样式：搜索/追溯变化时只改样式，不重排版（拖拽位置得以保留）──
   useEffect(() => {
+    if (!drawing) return;
     const kw = keyword.trim();
     const selId = selected?.id ?? null;
     setNodes((ns) =>
@@ -484,7 +492,7 @@ function ProductGraphInner({ productId, overview, focusNodeId }: { productId?: s
       }),
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [traceAnchor, hoverAnchor, traceIds, keyword, matchIds, visibleKey, view, selected]);
+  }, [traceAnchor, hoverAnchor, traceIds, keyword, matchIds, visibleKey, view, selected, drawing]);
 
   const onNodeMouseEnter = useCallback((_e: ReactMouseEvent, node: Node) => { setHoverAnchor(node.id); }, []);
   const onNodeMouseLeave = useCallback(() => { setHoverAnchor(null); }, []);
@@ -599,7 +607,7 @@ function ProductGraphInner({ productId, overview, focusNodeId }: { productId?: s
   useEffect(() => {
     if (simRef.current?.raf) cancelAnimationFrame(simRef.current.raf);
     simRef.current = null;
-  }, [visibleKey, view, layout]);
+  }, [visibleKey, view, layout, drawing]);
 
   // 距离过滤选项
   const stateOptions = useMemo(() => {
@@ -635,16 +643,25 @@ function ProductGraphInner({ productId, overview, focusNodeId }: { productId?: s
     );
   }
 
-  return (
-    <div className="h-full min-h-0 flex flex-col px-4 pt-3">
-      <style>{GRAPH_FX_CSS}</style>
-      {/* 控制栏 */}
-      <div className="shrink-0 flex flex-wrap items-center gap-2 px-1 pb-3">
+  const search = (
+        <div className="flex items-center gap-1 px-2 py-1 rounded-md bg-token-nested border border-token-subtle">
+          <Search size={12} className="text-white/40 pa-light-text-secondary" />
+          <input
+            value={keyword}
+            onChange={(e) => setKeyword(e.target.value)}
+            placeholder="搜索定位节点"
+            className="bg-transparent text-[11px] text-white pa-light-text-primary outline-none w-28"
+          />
+        </div>
+  );
+  const controls = (
+      <div className="pa-graph-options shrink-0 flex flex-wrap items-center gap-2 px-1 pb-3">
         {/* 类型过滤 */}
         <div className="flex items-center gap-1">
           {ALL_TYPES.map((t) => (
             <button
               key={t}
+              aria-pressed={typeOn[t]}
               onClick={() => setTypeOn((prev) => ({ ...prev, [t]: !prev[t] }))}
               className="flex items-center gap-1 px-2 py-1 rounded-md text-[11px] border transition-colors"
               style={{
@@ -703,52 +720,88 @@ function ProductGraphInner({ productId, overview, focusNodeId }: { productId?: s
             ))}
           </select>
         )}
-        {/* 搜索 */}
-        <div className="flex items-center gap-1 px-2 py-1 rounded-md bg-token-nested border border-token-subtle">
-          <Search size={12} className="text-white/40 pa-light-text-secondary" />
-          <input
-            value={keyword}
-            onChange={(e) => setKeyword(e.target.value)}
-            placeholder="搜索定位节点"
-            className="bg-transparent text-[11px] text-white pa-light-text-primary outline-none w-28"
-          />
-        </div>
-        {/* 模式切换 */}
-        <button
-          onClick={() => {
-            setMode((m) => (m === 'trace' ? 'collapse' : 'trace'));
-            setTraceAnchor(null);
-          }}
-          className={`flex items-center gap-1 px-2 py-1 rounded-md text-[11px] border ${
-            mode === 'trace' ? 'border-amber-400/60 text-amber-300 bg-amber-400/10' : 'border-token-subtle text-white/50 pa-light-text-secondary hover-bg-soft'
-          }`}
-          title="追溯模式下，点击节点沿关系路径高亮"
-        >
-          <GitFork size={12} /> 追溯模式
-        </button>
-        {/* 视图切换：卡片 / 圆点 */}
-        <div className="flex rounded-md border border-token-subtle overflow-hidden">
-          <button onClick={() => setView('card')} className={`px-2 py-1 text-[11px] ${view === 'card' ? 'bg-token-nested text-white pa-light-text-primary' : 'text-white/45 pa-light-text-secondary hover-bg-soft'}`}>卡片</button>
-          <button onClick={() => setView('dot')} className={`px-2 py-1 text-[11px] ${view === 'dot' ? 'bg-token-nested text-white pa-light-text-primary' : 'text-white/45 pa-light-text-secondary hover-bg-soft'}`}>圆点</button>
-        </div>
-        {/* 布局切换：整理（按类型分列）/ 离散（力导向有机散布） */}
-        <div className="flex rounded-md border border-token-subtle overflow-hidden">
-          <button onClick={() => setLayout('tidy')} className={`px-2 py-1 text-[11px] ${layout === 'tidy' ? 'bg-token-nested text-white pa-light-text-primary' : 'text-white/45 pa-light-text-secondary hover-bg-soft'}`} title="按类型分列排好">整理</button>
-          <button onClick={() => setLayout('scatter')} className={`px-2 py-1 text-[11px] ${layout === 'scatter' ? 'bg-token-nested text-white pa-light-text-primary' : 'text-white/45 pa-light-text-secondary hover-bg-soft'}`} title="力导向有机散布（参考 Obsidian）">离散</button>
-        </div>
-        {/* 追溯中提示 */}
-        {traceAnchor && (
-          <span className="flex items-center gap-1 px-2 py-1 rounded-md text-[11px] text-[color:var(--accent-fg-amber)] bg-amber-400/10 border border-amber-400/30">
-            追溯中
-            <button onClick={() => setTraceAnchor(null)} className="hover:text-white">
-              <X size={11} />
-            </button>
-          </span>
-        )}
+        {!mobile && search}
+        {drawing && <>
+          {/* 模式切换 */}
+          <button
+            onClick={() => {
+              setMode((m) => (m === 'trace' ? 'collapse' : 'trace'));
+              setTraceAnchor(null);
+            }}
+            className={`flex items-center gap-1 px-2 py-1 rounded-md text-[11px] border ${
+              mode === 'trace' ? 'border-amber-400/60 text-amber-300 bg-amber-400/10' : 'border-token-subtle text-white/50 pa-light-text-secondary hover-bg-soft'
+            }`}
+            title="追溯模式下，点击节点沿关系路径高亮"
+          >
+            <GitFork size={12} /> 追溯模式
+          </button>
+          {/* 视图切换：卡片 / 圆点 */}
+          <div className="flex rounded-md border border-token-subtle overflow-hidden">
+            <button onClick={() => setView('card')} className={`px-2 py-1 text-[11px] ${view === 'card' ? 'bg-token-nested text-white pa-light-text-primary' : 'text-white/45 pa-light-text-secondary hover-bg-soft'}`}>卡片</button>
+            <button onClick={() => setView('dot')} className={`px-2 py-1 text-[11px] ${view === 'dot' ? 'bg-token-nested text-white pa-light-text-primary' : 'text-white/45 pa-light-text-secondary hover-bg-soft'}`}>圆点</button>
+          </div>
+          {/* 布局切换：整理（按类型分列）/ 离散（力导向有机散布） */}
+          <div className="flex rounded-md border border-token-subtle overflow-hidden">
+            <button onClick={() => setLayout('tidy')} className={`px-2 py-1 text-[11px] ${layout === 'tidy' ? 'bg-token-nested text-white pa-light-text-primary' : 'text-white/45 pa-light-text-secondary hover-bg-soft'}`} title="按类型分列排好">整理</button>
+            <button onClick={() => setLayout('scatter')} className={`px-2 py-1 text-[11px] ${layout === 'scatter' ? 'bg-token-nested text-white pa-light-text-primary' : 'text-white/45 pa-light-text-secondary hover-bg-soft'}`} title="力导向有机散布（参考 Obsidian）">离散</button>
+          </div>
+          {/* 追溯中提示 */}
+          {traceAnchor && (
+            <span className="flex items-center gap-1 px-2 py-1 rounded-md text-[11px] text-[color:var(--accent-fg-amber)] bg-amber-400/10 border border-amber-400/30">
+              追溯中
+              <button onClick={() => setTraceAnchor(null)} className="hover:text-white">
+                <X size={11} />
+              </button>
+            </span>
+          )}
+        </>}
       </div>
-
+  );
+  return (
+    <div className="pa-graph h-full min-h-0 flex flex-col px-4 pt-3">
+      <style>{GRAPH_FX_CSS}</style>
+      {mobile ? (
+        <div className="pa-graph-nav">
+          {search}
+          <button type="button" aria-label="图例与筛选" aria-expanded={filtersOpen} onClick={() => setFiltersOpen(true)}>图例与筛选</button>
+          <button type="button" onClick={() => { setSelected(null); setShowMap(!showMap); }}>{showMap ? '列表' : '原图'}</button>
+          <MobileBottomSheet open={filtersOpen} title="图例与筛选" onClose={() => setFiltersOpen(false)}>
+            {controls}
+            <button type="button" className="min-h-11 w-full text-sm font-semibold text-token-primary" onClick={() => setFiltersOpen(false)}>完成</button>
+          </MobileBottomSheet>
+        </div>
+      ) : controls}
       {/* 画布 */}
       <div className="flex-1 min-h-0 relative">
+        {mobile && !showMap ? (
+          <div className="h-full overflow-y-auto overscroll-contain">
+            {visibleIds.size === 0 && <p className="py-6 text-sm text-token-secondary">没有匹配的节点</p>}
+            {raw?.nodes.filter(node => (keyword.trim() ? matchIds : visibleIds).has(node.id)).map(node => {
+              const related = [...(derived.adj.get(node.id) ?? [])].filter(id => keyword.trim() || visibleIds.has(id));
+              return (
+                <details key={node.id} open={nearby === node.id}>
+                  <summary onClick={e => { e.preventDefault(); setNearby(nearby === node.id ? null : node.id); }}>
+                    <span>{TYPE_META[node.type].label}</span>
+                    <strong>{node.label}</strong>
+                    <span>{related.length} 个关联</span>
+                  </summary>
+                  {nearby === node.id && (
+                    <div className="pb-3 pl-3">
+                      {node.sub && <p className="text-sm text-token-secondary">{node.sub}</p>}
+                      <button type="button" onClick={() => setSelected(node)}>查看详情</button>
+                      {related.map(id => {
+                        const target = derived.nodeById.get(id);
+                        return target && <button key={id} type="button" onClick={() => setSelected(target)}>
+                          {TYPE_META[target.type].label} · {target.label}
+                        </button>;
+                      })}
+                    </div>
+                  )}
+                </details>
+              );
+            })}
+          </div>
+        ) : (
         <ReactFlow
           nodes={nodes}
           edges={edges}
@@ -791,6 +844,7 @@ function ProductGraphInner({ productId, overview, focusNodeId }: { productId?: s
           />
           <Controls showInteractive={false} />
         </ReactFlow>
+        )}
         <div className="product-graph-hint absolute bottom-3 left-3 text-[10px] text-white/35 pa-light-text-secondary bg-black/40 border border-token-subtle rounded-md px-2 py-1">
           {mode === 'trace' ? '点击节点：高亮其关系路径' : '点击节点：查看详情'}
         </div>
@@ -803,6 +857,7 @@ function ProductGraphInner({ productId, overview, focusNodeId }: { productId?: s
             buildChain={buildChain}
             onClose={() => setSelected(null)}
             onTrace={() => {
+              if (mobile) setShowMap(true);
               setTraceAnchor(selected.id);
             }}
             onOpenDetail={() => {
@@ -943,7 +998,7 @@ function NodeDrawer({
           <span className="w-2.5 h-2.5 rounded-sm" style={{ background: meta?.color ?? '#888' }} />
           {meta?.label ?? '节点'}详情
         </span>
-        <button onClick={onClose} className="text-white/40 pa-light-text-secondary hover:text-white"><X size={16} /></button>
+        <button onClick={onClose} aria-label="关闭节点详情" className="text-white/40 pa-light-text-secondary hover:text-white"><X size={16} /></button>
       </div>
       <div className="flex-1 min-h-0 overflow-y-auto p-4 flex flex-col gap-3" style={{ overscrollBehavior: 'contain' }}>
         {/* 操作 */}

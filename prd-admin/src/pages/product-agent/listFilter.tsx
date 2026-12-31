@@ -39,7 +39,13 @@ function loadVisible<T>(storageKey: string, fields: FilterFieldDef<T>[]): string
   return fields.filter((f) => f.defaultVisible).map((f) => f.key);
 }
 
+export interface ProductFilterSnapshot {
+  kw: string;
+  values: Record<string, string>;
+}
+
 export function useListFilter<T>(opts: {
+  initialFilters?: ProductFilterSnapshot;
   items: T[];
   storageKey: string;
   fields: FilterFieldDef<T>[];
@@ -53,7 +59,7 @@ export function useListFilter<T>(opts: {
   trailing?: ReactNode;
   /** 是否在工具栏末尾展示「命中数/总数」（总览宽工具栏默认关闭，列表区另有统计） */
   showResultCount?: boolean;
-}): { bar: ReactNode; filtered: T[]; activeCount: number } {
+}): { bar: ReactNode; filtered: T[]; activeCount: number; filters: ProductFilterSnapshot } {
   const {
     items,
     storageKey,
@@ -65,8 +71,8 @@ export function useListFilter<T>(opts: {
     trailing,
     showResultCount = !searchBoxClassName,
   } = opts;
-  const [kw, setKw] = useState('');
-  const [values, setValues] = useState<Record<string, string>>({});
+  const [kw, setKw] = useState(opts.initialFilters?.kw ?? '');
+  const [values, setValues] = useState<Record<string, string>>(opts.initialFilters?.values ?? {});
   const [visible, setVisible] = useState<string[]>(() => loadVisible(storageKey, fields));
 
   useEffect(() => {
@@ -118,7 +124,7 @@ export function useListFilter<T>(opts: {
     />
   );
 
-  return { bar, filtered, activeCount };
+  return { bar, filtered, activeCount, filters: { kw, values } };
 }
 
 function FilterBar<T>({

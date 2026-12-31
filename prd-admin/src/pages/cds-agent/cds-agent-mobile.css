@@ -45,3 +45,8 @@
   .agent-compose-tools > input { font-size: 16px; }
   .agent-compose-tools > select:disabled { display: none; }
 }
+@media (max-width: 767px) and (max-height: 640px) {
+  .agent-conversation { min-height: 64px; padding-block: 4px; }
+  .agent-chat-heading { margin-block: 0; }
+  .agent-compose > .mx-auto { padding-block: 6px; }
+}

@@ -76,6 +76,11 @@ export function SystemPromptsPanel() {
   const [settings, setSettings] = useState<SystemPromptSettings | null>(null);
   const [baselineSig, setBaselineSig] = useState('');
   const [activeRole, setActiveRole] = useState<RoleKey>('pm');
+  const [editingRole, setEditingRole] = useState(false);
+  const chooseRole = (role: RoleEnum) => {
+    setActiveRole(roleEnumToKey(role));
+    if (isMobile) setEditingRole(true);
+  };
   const [editMode, setEditMode] = useState<'structured' | 'raw'>('structured');
   const [structured, setStructured] = useState({
     roleDefinition: '',
@@ -270,9 +275,9 @@ export function SystemPromptsPanel() {
         </div>
       )}
 
-      <div className="grid gap-4 flex-1 min-h-0" style={{ gridTemplateColumns: isMobile ? '1fr' : '280px minmax(0, 1fr)' }}>
+      <div className="grid gap-4 flex-1 min-h-0 max-md:grid-rows-[minmax(0,1fr)]" style={{ gridTemplateColumns: isMobile ? 'minmax(0,1fr)' : '280px minmax(0, 1fr)' }}>
         {/* Left: Role cards */}
-        <GlassCard className="p-4 h-full min-h-0 flex flex-col overflow-hidden" padding="none">
+        {(!isMobile || !editingRole) && <GlassCard className="p-4 h-full min-h-0 flex flex-col overflow-hidden max-md:p-0" padding="none">
           <div className="p-4 pb-0">
             <div className="text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>系统指令</div>
             <div className="mt-1 text-[11px]" style={{ color: 'var(--text-muted)' }}>
@@ -283,6 +288,13 @@ export function SystemPromptsPanel() {
             {(['PM', 'DEV', 'QA'] as const).map((r) => {
               const active = r === roleEnum;
               const label = roleEnumToChineseLabel(r);
+              if (isMobile) return (
+                <div key={r} className="flex items-center gap-3">
+                  <button type="button" className="min-h-11 flex-1 text-left text-[15px] font-semibold text-token-primary"
+                    aria-label={`编辑${label}`} onClick={() => chooseRole(r)}>{label}</button>
+                  <button type="button" className="min-h-11 min-w-11 text-sm text-token-secondary" onClick={() => goTest(r)}>去测试</button>
+                </div>
+              );
               return (
                 <div
                   key={r}
@@ -319,17 +331,21 @@ export function SystemPromptsPanel() {
               );
             })}
           </div>
-        </GlassCard>
+        </GlassCard>}
 
         {/* Right: Editor */}
-        <GlassCard className="p-4 min-h-0 flex flex-col overflow-hidden" padding="none">
+        {(!isMobile || editingRole) && <GlassCard className="p-4 min-h-0 flex flex-col overflow-hidden max-md:overflow-y-auto max-md:p-0 max-md:[&>*]:shrink-0" padding="none">
           <div className="p-4 pb-0">
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <div className="flex items-center gap-3">
-                  <div className="text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>
+            {isMobile && <div className="flex items-center justify-between gap-2">
+              <button type="button" className="min-h-11 text-sm font-medium text-token-secondary" onClick={() => setEditingRole(false)}>返回角色</button>
+              <h2 className="text-[15px] font-semibold text-token-primary">{roleLabel}</h2>
+            </div>}
+            <div className="flex items-start justify-between gap-3 max-md:flex-col max-md:gap-1">
+              <div className="max-md:w-full">
+                <div className="flex items-center gap-3 max-md:flex-wrap max-md:gap-1 max-md:justify-between">
+                  {!isMobile && <div className="text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>
                     编辑器：{roleLabel} · systemPrompt
-                  </div>
+                  </div>}
                   <SegmentPills
                     options={[
                       { value: 'structured', label: '分段编辑' },
@@ -387,7 +403,7 @@ export function SystemPromptsPanel() {
           </div>
 
           {editMode === 'structured' ? (
-            <div className="mt-3 flex-1 min-h-0 overflow-auto p-4 pt-0 grid grid-cols-2 gap-3" style={{ gridAutoRows: '1fr' }}>
+            <div className="mt-3 flex-1 min-h-0 overflow-auto p-4 pt-0 grid grid-cols-2 gap-3 max-md:flex-none max-md:grid-cols-1 max-md:overflow-visible max-md:[&_textarea]:min-h-32 max-md:[&_textarea]:text-base" style={{ gridAutoRows: '1fr' }}>
               {STRUCTURED_FIELDS.map((field) => (
                 <div key={field.key} className="flex flex-col min-h-0">
                   <div className="text-xs font-semibold mb-1.5 shrink-0" style={{ color: 'var(--text-muted)' }}>{field.label}</div>
@@ -408,7 +424,7 @@ export function SystemPromptsPanel() {
               ))}
             </div>
           ) : (
-            <div className="mt-3 flex-1 min-h-0 p-4 pt-0">
+            <div className="mt-3 flex-1 min-h-0 p-4 pt-0 max-md:min-h-[50dvh] max-md:[&_textarea]:text-base">
               <textarea
                 value={sysText}
                 onChange={(e) => setSystemPromptText(e.target.value)}
@@ -429,7 +445,7 @@ export function SystemPromptsPanel() {
           <div className="px-4 pb-4 text-[11px]" style={{ color: 'var(--text-muted)' }}>
             生效范围：仅 PRD 问答（会话问答 / 本章提问）。不影响 gaps/分析等需要 JSON 输出的内部任务。
           </div>
-        </GlassCard>
+        </GlassCard>}
       </div>
     </div>
   );

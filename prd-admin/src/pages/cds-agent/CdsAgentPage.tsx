@@ -4223,7 +4223,7 @@ export default function CdsAgentPage() {
                             return next;
                           })}
                           disabled={forcedOpen}
-	                          className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs text-token-secondary disabled:cursor-default"
+	                          className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs text-token-secondary disabled:cursor-default max-md:min-h-11 max-md:flex-wrap"
 	                        >
 	                          <Terminal size={12} className="shrink-0" />
 	                          <span className="shrink-0 font-semibold">

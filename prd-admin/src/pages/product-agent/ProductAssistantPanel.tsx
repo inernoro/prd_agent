@@ -7,6 +7,7 @@
  * 对话保存在 sessionStorage（按产品隔离），切 tab / 刷新不丢，支持手动清除。
  */
 import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useIsMobile } from '@/hooks/useBreakpoint';
 import { useNavigate } from 'react-router-dom';
 import { Sparkles, Send, Copy, Check, Trash2, Mic, MicOff, ExternalLink, CircleAlert, FileText } from 'lucide-react';
 import { MapSpinner } from '@/components/ui/VideoLoader';
@@ -55,6 +56,7 @@ export function ProductAssistantPanel({ productId, productName }: { productId: s
   const [pendingQ, setPendingQ] = useState<string | null>(null);
   const [liveAnswer, setLiveAnswer] = useState('');
   const [liveActions, setLiveActions] = useState<AssistantActionResult[]>([]);
+  const mobile = useIsMobile();
   const [input, setInput] = useState('');
   // 附件作为上下文（md/pdf，先经后端提取为纯文本驻留前端，随提问回传）
   const [files, setFiles] = useState<AssistantAttachment[]>([]);
@@ -243,7 +245,7 @@ export function ProductAssistantPanel({ productId, productName }: { productId: s
       </div>
 
       {/* 快捷问题 */}
-      <div className="shrink-0 px-5 pt-2 flex flex-wrap gap-1.5">
+      <div className="pa-presets shrink-0 px-5 pt-2 flex flex-wrap gap-1.5">
         {PRESETS.map((p) => (
           <button
             key={p}
@@ -272,13 +274,13 @@ export function ProductAssistantPanel({ productId, productName }: { productId: s
             value={input}
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === 'Enter' && !e.shiftKey) {
+              if (!mobile && e.key === 'Enter' && !e.shiftKey) {
                 e.preventDefault();
                 ask(input);
               }
             }}
             rows={3}
-            placeholder={speech.listening ? '正在聆听，直接说出你的问题…' : '输入问题，Enter 发送，Shift+Enter 换行…'}
+            placeholder={speech.listening ? '正在聆听，直接说出你的问题…' : mobile ? '输入问题…' : '输入问题，Enter 发送，Shift+Enter 换行…'}
             className="no-focus-ring w-full resize-none bg-transparent px-3.5 pt-3 text-[13px] text-token-primary outline-none placeholder-token-muted"
             style={{ minHeight: 84, maxHeight: 200, overflowY: 'auto' }}
           />

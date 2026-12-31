@@ -1,0 +1,271 @@
+/* 手机端保持同一套数据与选择状态。每次只把一个工作区放在前景。 */
+@media (max-width: 767px) {
+  .pa-products > div:first-child,
+  .pa-products > div:first-child > div {
+    flex-wrap: nowrap;
+    gap: 6px;
+  }
+  .pa-products > div:first-child label { min-width: 0; height: 44px; padding-inline: 8px; }
+  .pa-products > div:first-child button { white-space: nowrap; min-height: 44px; padding-inline: 6px; }
+  .pa-product-options > div {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 12px;
+  }
+  .pa-products .pa-card,
+  .pa-workspace > aside > div,
+  .pa-workspace .pa-row,
+  .pa-knowledge .pa-row {
+    border: 0;
+    background: transparent;
+    padding: 6px 0;
+    min-width: 0;
+  }
+  .pa-products .pa-card > div:first-child .truncate {
+    font-size: 16px;
+    font-weight: 600;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .pa-products .pa-card > div:first-child > div:last-child > span {
+    max-width: 24vw;
+    overflow-wrap: anywhere;
+    font-size: 12px;
+    color: var(--text-secondary) !important;
+  }
+  .pa-products .pa-card > div:first-child button,
+  .pa-products .pa-card > div:last-child > .opacity-0 { opacity: 1; }
+  .pa-products .pa-card > div:last-child :is(span, button) { font-size: 13px; }
+  .pa-products .pa-card > div:last-child > div { flex: none; }
+  .pa-products .pa-card > div:last-child > span { min-width: 0; color: var(--text-secondary); }
+  .pa-products .pa-card > div:first-child button:not([title="取消收藏"]) { color: var(--text-secondary); }
+  .pa-products .pa-card > div:first-child > div:first-child { align-items: center; }
+  .pa-products .pa-card > div:first-child { align-items: center; }
+  .pa-products .pa-card .text-xs { font-size: 14px; }
+  .pa-workspace { flex-direction: column; gap: 8px; min-width: 0; padding: 0 12px; }
+  .pa-workspace > aside,
+  .pa-workspace > .pa-product-assistant {
+    width: 100% !important;
+    height: auto;
+    flex: 1;
+    padding: 0;
+    border: 0;
+  }
+  .pa-workspace:not([data-pane="assistant"]) .pa-product-assistant,
+  .pa-workspace[data-pane="assistant"] > aside,
+  .pa-workspace[data-pane="quick"] > aside > :first-child,
+  .pa-workspace[data-pane="todos"] > aside > :last-child { display: none; }
+  .pa-workspace > aside .pa-row { min-height: 48px; gap: 6px; }
+  .pa-workspace > aside .pa-row .truncate { font-size: 14px; }
+  .pa-workspace > aside :is(.text-token-muted, .text-token-muted-faint) {
+    color: var(--text-secondary);
+    font-size: 13px;
+  }
+  .pa-product-assistant > div { overflow-y: auto; }
+  .pa-product-assistant > div > div { padding-inline: 0; }
+  .pa-product-assistant > div > div:nth-child(2) { min-height: 100px !important; }
+  .pa-product-assistant > div > div:nth-child(2) > .h-full { height: auto; min-height: 100%; padding-inline: 0; }
+  .pa-product-assistant textarea { font-size: 16px; min-height: 62px !important; }
+  .pa-product-assistant .pa-presets { flex-wrap: nowrap; overflow-x: auto; }
+  .pa-presets button { flex: none; font-size: 13px; }
+  :is(.pa-workspace, .pa-knowledge) .surface-choice-group .surface-choice { flex: 1; min-width: 44px; padding-inline: 4px; }
+
+  .pa-settings[data-editing="false"] .pa-settings-body,
+  .pa-settings[data-editing="true"] nav { display: none; }
+  .pa-settings nav { width: 100%; padding: 0 12px; border: 0; }
+  .pa-settings nav button {
+    gap: 10px;
+    padding-inline: 0;
+    min-height: 54px;
+    color: var(--text-primary);
+    background: transparent;
+    font-size: 15px;
+  }
+  .pa-settings nav button > span:first-of-type { flex: none; }
+  .pa-settings-body { min-width: 0; padding: 8px 12px; overflow-wrap: anywhere; }
+  .pa-settings-body .flex:has(> input) { flex-wrap: wrap; gap: 6px; padding-inline: 0; }
+  .pa-settings-body .flex:has(> input[type="color"]) > input:not([type="color"]) { flex: 1 1 108px; }
+  .pa-settings-body input[type="color"] { width: 36px; }
+  .pa-settings-body button { white-space: normal; }
+  .pa-settings-body button:not(.w-full) { min-height: 44px; }
+
+  .pa-knowledge, .pa-graph { padding: 0 12px; gap: 8px; }
+  .pa-knowledge [data-tour-id="knowledge-toolbar"] { flex-wrap: nowrap; }
+  .pa-knowledge [data-tour-id="knowledge-toolbar"] > div:first-child,
+  .pa-graph-nav > div { min-width: 0; flex: 1; min-height: 44px; }
+  .pa-knowledge [data-tour-id="knowledge-toolbar"] input, .pa-graph-nav input {
+    min-width: 0;
+    width: 100%;
+    font-size: 14px;
+    color: var(--text-primary);
+  }
+  .pa-knowledge-options { display: grid; gap: 8px; }
+  .pa-knowledge-options > div { margin: 0; flex-wrap: wrap; }
+  .pa-knowledge-options > div button { flex: auto; justify-content: center; }
+  .pa-knowledge .pa-row { flex: none; gap: 6px; }
+  .pa-knowledge .pa-row .truncate { white-space: normal; overflow-wrap: anywhere; font-weight: 600; }
+  .pa-knowledge .pa-row.group { flex-wrap: wrap; }
+  .pa-knowledge .pa-row.group > div:first-of-type { display: flex; align-items: start; gap: 8px; }
+  .pa-knowledge .pa-row.group .flex.min-w-0 { flex-wrap: wrap; }
+  .pa-knowledge .pa-row.group .flex.min-w-0 span { overflow-wrap: anywhere; max-width: 100%; }
+  .pa-knowledge .pa-row.group .truncate { flex: 0 0 100%; }
+  .pa-knowledge .pa-row.group > div:last-child { opacity: 1; width: 100%; overflow-x: auto; justify-content: safe end; }
+  .pa-knowledge .pa-row.group > div:last-child button { flex: none; }
+  :is(.pa-settings-body, .pa-knowledge) :is(input:not([type="checkbox"], [type="radio"]), select, textarea) {
+    min-width: 0;
+    max-width: 100%;
+    min-height: 44px;
+    font-size: 14px;
+  }
+  :is(.pa-product-options, .pa-knowledge-options, .pa-graph-options, .pa-feature-filters) :is(button, select) {
+    min-height: 44px;
+    min-width: 44px;
+    max-width: 100%;
+    font-size: 14px;
+    justify-content: center;
+    overflow-wrap: anywhere;
+  }
+  .pa-product-options > div:first-child button,
+  .pa-graph-options button[aria-pressed],
+  .pa-graph-options select { color: var(--text-primary) !important; }
+  :is(.pa-products .pa-card, .pa-knowledge, .pa-product-assistant, .pa-workspace > aside) button {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  /* 功能目录、筛选面板、功能列表各占一屏，切换时保留原有选择与滚动位置。 */
+  .pa-feature-nav, .pa-graph-nav {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex: none;
+  }
+  .pa-feature-nav { padding: 0 12px; }
+  :is(.pa-feature-nav, .pa-graph-nav) > button {
+    min-width: 44px;
+    min-height: 44px;
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--text-primary);
+    flex: none;
+  }
+  .pa-feature-tree, .pa-feature-body {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+  }
+  .pa-features:not([data-panel="tree"]) .pa-feature-tree,
+  .pa-features[data-panel="tree"] .pa-feature-body,
+  .pa-features:not([data-panel="filters"]) .pa-feature-filters,
+  .pa-features[data-panel="filters"] .pa-feature-body > :last-child { display: none; }
+  .pa-feature-tree button { min-height: 44px; font-size: 14px; color: var(--text-primary); }
+  .pa-feature-tree button [role="button"] { width: 44px; height: 44px; }
+  .pa-feature-tree button .truncate { white-space: normal; overflow-wrap: anywhere; }
+  .pa-features .pa-feature-tree button { max-width: 100%; }
+  .pa-feature-body > div:first-child { padding: 8px 12px; border: 0; overflow-wrap: anywhere; }
+  .pa-feature-body > div:first-child > div:first-child { font-weight: 600; font-size: 16px; }
+  .pa-feature-body > div:first-child > div:last-child { font-size: 13px; color: var(--text-secondary); }
+  .pa-feature-filters {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 0 12px 12px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+  .pa-feature-filters > div { flex: none; }
+  .pa-feature-filters > div > div { flex-wrap: wrap; }
+  .pa-feature-filters > div > div > div:first-child { min-width: 0; flex: 1 0 100%; min-height: 44px; }
+  .pa-feature-filters input { min-width: 0; width: 100%; font-size: 14px; }
+  .pa-feature-filters select { background: var(--nested-block-bg); color: var(--text-primary); }
+  .pa-feature-filters > select { width: 100%; }
+  .pa-feature-body > div:last-child > .text-token-muted { padding: 12px; }
+  .pa-feature-rows, .pa-feature-rows :is(tbody, thead) { display: block; min-width: 0; width: 100%; }
+  .pa-feature-rows thead { position: static; background: transparent; }
+  .pa-feature-rows :is(colgroup, th:not(:first-child, :nth-child(4)), td:nth-child(n+7), td:nth-child(3)) { display: none; }
+  .pa-feature-rows tr {
+    display: grid;
+    grid-template-columns: 44px minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, 1fr);
+    align-items: center;
+    border: 0;
+    padding: 0 12px 8px 4px;
+  }
+  .pa-feature-rows :is(td, th) { min-width: 0; padding: 0; overflow-wrap: anywhere; white-space: normal; }
+  .pa-feature-rows :is(td, th):first-child { grid-area: 1 / 1; min-height: 44px; display: grid; place-items: center; }
+  .pa-feature-rows :is(td, th):nth-child(4) { grid-area: 1 / 2 / 2 / -1; }
+  .pa-feature-rows td:nth-child(4) { color: var(--text-primary); font-size: 15px; }
+  .pa-feature-rows :is(td:nth-child(2), td:nth-child(5), td:nth-child(6)) {
+    grid-row: 2;
+    color: var(--text-secondary);
+    font-size: 13px;
+  }
+  .pa-feature-rows td:nth-child(2) { grid-column: 2; }
+  .pa-feature-rows td:nth-child(6) { text-align: right; grid-column: 4; }
+  .pa-feature-rows td:nth-child(5) { grid-column: 3; }
+
+  .pa-object-detail { height: 100dvh; }
+  .pa-object-detail > div:first-child { padding: 2px 12px; }
+  .pa-object-detail > div:first-child > button,
+  .pa-object-title button { min-width: 44px; min-height: 44px; }
+  .pa-object-detail > div:nth-child(2) > div:first-child {
+    width: 100% !important;
+    padding: 12px 14px calc(20px + env(safe-area-inset-bottom));
+    overflow-wrap: anywhere;
+  }
+  .pa-object-detail :is(.pa-object-title, .pa-object-section) {
+    padding: 0;
+    min-width: 0;
+    border: 0;
+    background: transparent;
+  }
+  .pa-object-title > div { padding-inline: 0; }
+  .pa-object-title > div:first-child, .pa-object-title > div:first-child > div { flex-wrap: wrap; }
+  .pa-object-title > div:first-child > span { font-size: 13px; }
+  .pa-object-title input { min-height: 44px; font-size: 17px; }
+  .pa-object-section :is(.text-token-muted-faint, .text-token-muted) { color: var(--text-secondary); font-size: 13px; }
+  .pa-object-section :is(select, input:not([type="checkbox"], [type="radio"])) { min-height: 44px; max-width: 100%; min-width: 0; }
+  .pa-object-section label.text-xs { font-size: 14px; color: var(--text-primary); font-weight: 600; }
+
+  /* 列表和原图共用筛选结果及详情入口。 */
+  .pa-graph-options > div:first-child {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    width: 100%;
+  }
+  .pa-graph-options button[aria-pressed="false"] { opacity: .68; text-decoration: line-through; }
+  .pa-graph summary {
+    display: flex;
+    align-items: center;
+    min-height: 56px;
+    gap: 10px;
+    padding-block: 8px;
+    cursor: pointer;
+    color: var(--text-secondary);
+    font-size: 13px;
+  }
+  .pa-graph summary::-webkit-details-marker { display: none; }
+  .pa-graph summary > span { flex: none; }
+  .pa-graph summary > strong {
+    flex: 1;
+    min-width: 0;
+    font-size: 15px;
+    font-weight: 600;
+    color: var(--text-primary);
+    overflow-wrap: anywhere;
+  }
+  .pa-graph details button {
+    display: block;
+    min-height: 44px;
+    text-align: left;
+    font-size: 14px;
+    color: var(--text-primary);
+    overflow-wrap: anywhere;
+  }
+  .pa-graph :is(.react-flow__minimap, .product-graph-hint) { display: none; }
+  .pa-graph .surface-tone-dark.absolute { width: 100%; max-width: 100%; }
+  .pa-graph button[aria-label="关闭节点详情"] { min-width: 44px; min-height: 44px; }
+}
