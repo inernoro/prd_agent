@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Mvc.ApplicationParts;
 using Microsoft.AspNetCore.Mvc.Controllers;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Logging;
 using Microsoft.IdentityModel.Tokens;
@@ -15,6 +16,7 @@ using PrdAgent.Api.Controllers;
 using PrdAgent.Api.Middleware;
 using PrdAgent.Api.Models.Responses;
 using PrdAgent.Api.Services.AccountAudit;
+using PrdAgent.Api.Services.BackgroundTasks;
 using PrdAgent.Api.Services;
 using PrdAgent.Core.Interfaces;
 using PrdAgent.Core.Models;
@@ -221,6 +223,11 @@ public sealed class AccountAuditTests
     [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     public async Task PendingWorkHonorsLeaseScopeAndIsolatesUnconfirmedTargets()
     {
+        var registry = new BackgroundTaskAdmissionRegistry(new ConfigurationBuilder().Build());
+        var admission = registry.Check(typeof(AccountAuditDelivery));
+        Assert.Equal(BackgroundTaskKind.UserRunConsumer, admission.Kind);
+        Assert.True(admission.Allowed);
+        Assert.False(registry.Check(typeof(AccountAuditTests)).Allowed);
         Assert.False(string.IsNullOrEmpty(Environment.GetEnvironmentVariable("MONGODB_TEST_CONNECTION")));
         await using var mongo = await RunMongoFixture.CreateAsync("account_dispatch");
         var db = mongo.Db;
@@ -256,6 +263,24 @@ public sealed class AccountAuditTests
         Assert.Equal(original, journal.Entries[original.EventId]);
         Assert.Single(journal.Entries.Values, e => e.Stage == "delivery" && e.TargetId == "ready");
         Assert.All(all, u => Assert.Equal(UserStatus.Disabled, u.Status));
+
+        var invalid = all.Single(u => u.UserId == "invalid");
+        await db.Users.InsertManyAsync(Enumerable.Range(1, 50).Select(n => new User
+        {
+            UserId = $"bad{n:D2}", Username = $"bad{n:D2}", PendingAccountAudit = invalid.PendingAccountAudit,
+            PendingAuditScope = invalid.PendingAuditScope, PendingAuditDispatch = invalid.PendingAuditDispatch
+        }));
+        await db.Users.InsertOneAsync(new User { UserId = "z-last", Username = "z-last", Status = UserStatus.Active });
+        journal.FailStage = "completion";
+        var last = Request(AccountChanges.Remove);
+        var lastPlan = await Plan(changes, cache.Object, last, "z-last");
+        Assert.Equal("pending", (await changes.ApplyAsync(lastPlan, last, default)).Items[0].Result);
+        journal.FailStage = null;
+        var cursor = await Service().DrainAsync(default);
+        Assert.Equal("bad50", cursor);
+        Assert.Null(await Service().DrainAsync(default, cursor));
+        Assert.Single(journal.Entries.Values, e => e.Stage == "delivery" && e.TargetId == "z-last");
+        Assert.Equal(50L, await db.Users.CountDocumentsAsync(u => u.UserId.StartsWith("bad") && u.PendingAccountAudit != null));
     }
 }
 

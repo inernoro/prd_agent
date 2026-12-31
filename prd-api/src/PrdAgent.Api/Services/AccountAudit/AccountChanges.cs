@@ -260,13 +260,17 @@ public sealed class AccountChanges(MongoDbContext db, IAccountLedger ledger, ICa
         }
     }
 
-    public async Task DrainAsync(CancellationToken ct)
+    public async Task<string?> DrainAsync(CancellationToken ct, string? afterUser = null)
     {
+        const int batchSize = 50;
         var now = DateTime.UtcNow;
-        var pending = await db.Users.Find(u => u.PendingAccountAudit != null &&
+        var f = Builders<User>.Filter;
+        var due = f.Where(u => u.PendingAccountAudit != null &&
             u.PendingAuditScope == DeploymentScope.CurrentDurable &&
-            (u.PendingAuditDispatch == null || u.PendingAuditDispatch.LeaseUntil <= now))
-            .SortBy(u => u.PendingAuditDispatch!.LeaseUntil).Limit(50)
+            (u.PendingAuditDispatch == null || u.PendingAuditDispatch.LeaseUntil <= now));
+        // Advance over rejected rows without touching untrusted work. Lease changes must not move the cursor.
+        if (afterUser != null) due &= f.Gt(u => u.UserId, afterUser);
+        var pending = await db.Users.Find(due).SortBy(u => u.UserId).Limit(batchSize)
             .Project(u => new { u.UserId, u.AccountRevision, u.PendingAccountAudit, u.PendingAuditDispatch }).ToListAsync(ct);
         foreach (var item in pending)
         {
@@ -293,6 +297,7 @@ public sealed class AccountChanges(MongoDbContext db, IAccountLedger ledger, ICa
                 logger.LogCritical("Pending delivery {EventId} {Failure}", e.EventId, ex.GetType().Name);
             }
         }
+        return pending.Count == batchSize ? pending[^1].UserId : null;
     }
 }
 
@@ -307,12 +312,13 @@ public sealed class AccountAuditDelivery(IServiceScopeFactory scopes, IConfigura
             return;
         }
         using var timer = new PeriodicTimer(TimeSpan.FromMinutes(1));
+        string? cursor = null;
         do
         {
             try
             {
                 using var scope = scopes.CreateScope();
-                await scope.ServiceProvider.GetRequiredService<AccountChanges>().DrainAsync(stoppingToken);
+                cursor = await scope.ServiceProvider.GetRequiredService<AccountChanges>().DrainAsync(stoppingToken, cursor);
             }
             catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
             {

@@ -221,6 +221,12 @@ def check_chain(page, actor, target, operation, name, batch=None):
         assert skipped['targets']==batch[-1:] and skipped['parentId']==scope['eventId']
         assert any(e['result']=='self' and e['targetId']==actor for e in events.values())
         page.get_by_text('后台接手 1 次 · 双份回执已确认', exact=False).first.wait_for()
+        page.get_by_text('其他下游结果未知', exact=False).first.wait_for()
+        fields = ('eventId','operationId','parentId','at','action','stage','result','targetId','targets','permission')
+        summary = [{**{k:e.get(k) for k in fields},
+                    'identity':{k:e['identity'][k] for k in ('actorId','effectiveId','source')}} for e in events.values()]
+        (SCREEN/'resumed-events.json').write_text(json.dumps(dict(head=chain['head'], gaps=chain['gaps'],
+                                                    events=summary), indent=2))
         mark('verified-worker', witnessedRetries=1, resumedEvent=event['eventId'], job=work['eventId'],
              retry=retry['eventId'], receipt=receipt['eventId'], batchOperation=operation)
     page.get_by_text('已确认 '+str(len(scope['targets']))+' 个目标', exact=True).first.wait_for()

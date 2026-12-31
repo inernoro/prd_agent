@@ -84,6 +84,14 @@ def main():
         if records.get('DRILL_RELAY'):
             assert first['resumedEvent'] and first['batchResults'] == ['self','pending','notAttempted']
             assert first['oldPid'] != first['newPid'] and first['witnessedRetries'] == 1
+            observed = [json.loads(s[10:]) for s in docker('logs',service).splitlines() if s.startswith('MAP-DRILL ')]
+            accepted, = [s for s in observed if s['stage']=='acknowledgement-withheld']
+            replay, = [s for s in observed if s['stage']=='same-event-replayed']
+            assert first['pendingEvent']==first['resumedEvent']==accepted['delayedEvent']==replay['delayedEvent']
+            assert accepted['acknowledgedPair']==replay['repeatedPair']>0
+            first.update(originalSequence=accepted['acknowledgedPair'], replaySequence=replay['repeatedPair'])
+            print('MAP-PROOF', json.dumps(dict(operation=first['batchOperation'], event=first['resumedEvent'],
+                  initial=first['originalSequence'], repeated=first['replaySequence'], workerAttempts=1)))
         docker('rm','-f', launched[-1])
         first['sourceRemovedAt'] = int(time.time()*1000)
         first['protectedCutAgeMs'] = first['sourceRemovedAt'] - first['cut']
