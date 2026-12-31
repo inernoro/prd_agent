@@ -15,6 +15,7 @@ import {
   computeReelGlideDuration,
   createReelMotionController,
   easeOutQuart,
+  stepCriticallyDampedSpring,
 } from '../../web/src/pages/design-workspace/filmstripSmoothScroll';
 
 const WEB_SRC = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../web/src');
@@ -79,13 +80,27 @@ describe('演示底栏丝滑缓动数学函数', () => {
     ).toBe(780);
   });
 
-  it('滑动时长在 240ms - 420ms 之间自适应距离', () => {
-    expect(computeReelGlideDuration(20)).toBe(240);
-    expect(computeReelGlideDuration(600)).toBeGreaterThan(280);
-    expect(computeReelGlideDuration(5000)).toBe(420);
+  it('滑动时长在 360ms - 520ms 之间自适应距离，临界阻尼弹簧零过冲平滑收敛', () => {
+    expect(computeReelGlideDuration(20)).toBe(360);
+    expect(computeReelGlideDuration(600)).toBeGreaterThan(420);
+    expect(computeReelGlideDuration(5000)).toBe(520);
+
+    // 临界阻尼弹簧从 0 -> 316px（跨纸大跳距），每 16ms 帧峰值位移 <= 25px，零过冲
+    let pos = 0;
+    let vel = 0;
+    let maxStep = 0;
+    for (let i = 0; i < 60; i += 1) {
+      const next = stepCriticallyDampedSpring({ pos, vel, target: 316, omega: 9.0, dtSec: 0.016 });
+      maxStep = Math.max(maxStep, Math.abs(next.pos - pos));
+      expect(next.pos).toBeLessThanOrEqual(316.01);
+      pos = next.pos;
+      vel = next.vel;
+    }
+    expect(maxStep).toBeLessThan(28);
+    expect(Math.abs(316 - pos)).toBeLessThan(1);
   });
 
-  it('在整数像素量化 scrollLeft 环境下，滚轮缓动循环真实执行多帧并精确收敛终止，外部改滚位时立即让出', () => {
+  it('在整数像素量化 scrollLeft 与主线程掉帧环境下，弹簧循环可平滑收敛、不单帧猛跳且外部改滚位时立即让出', () => {
     let actualLeft = 0;
     const fakeTrack = {
       isConnected: true,
@@ -116,18 +131,26 @@ describe('演示底栏丝滑缓动数学函数', () => {
 
     try {
       const controller = createReelMotionController(() => fakeTrack);
-      controller.impulseWheel(100);
+      // 模拟点击切页后主线程被新 iframe 卡住 140ms 才进首帧 rAF
+      controller.glideTo(316);
       let frames = 0;
-      while (callbacks.size > 0 && frames < 100) {
+      let maxJump = 0;
+      let ts = 140;
+      while (callbacks.size > 0 && frames < 120) {
+        const prev = actualLeft;
         const entries = [...callbacks.entries()];
         callbacks.clear();
-        for (const [, cb] of entries) cb(frames * 16);
+        // 第 3 帧再模拟一次 90ms 主线程掉帧，单帧步长应被 MAX_STEP_MS 封顶，绝不 100px 跳帧
+        ts += frames === 3 ? 90 : 16;
+        for (const [, cb] of entries) cb(ts);
+        maxJump = Math.max(maxJump, Math.abs(actualLeft - prev));
         frames += 1;
       }
       expect(callbacks.size).toBe(0);
-      expect(frames).toBeGreaterThan(5);
-      expect(frames).toBeLessThan(50);
-      expect(actualLeft).toBe(100);
+      expect(frames).toBeGreaterThan(15);
+      expect(frames).toBeLessThan(80);
+      expect(maxJump).toBeLessThan(35);
+      expect(actualLeft).toBe(316);
 
       // 缓动中途被外部焦点/脚本跳转滚位时，下一帧立即终止并不覆写外部滚位
       controller.impulseWheel(200);
@@ -135,9 +158,122 @@ describe('演示底栏丝滑缓动数学函数', () => {
       actualLeft = 650;
       const entries = [...callbacks.entries()];
       callbacks.clear();
-      for (const [, cb] of entries) cb(16);
+      for (const [, cb] of entries) cb(ts + 16);
       expect(callbacks.size).toBe(0);
       expect(actualLeft).toBe(650);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('切页自动居中途被滚轮反向接管时，以当前实际滚位为基准，绝不叠加到旧的居中目标', () => {
+    let actualLeft = 500;
+    const fakeTrack = {
+      isConnected: true,
+      clientWidth: 400,
+      scrollWidth: 4000,
+      get scrollLeft() {
+        return actualLeft;
+      },
+      set scrollLeft(v: number) {
+        actualLeft = Math.trunc(Math.max(0, Math.min(3600, v)));
+      },
+    } as unknown as HTMLElement;
+
+    let nextId = 1;
+    const callbacks = new Map<number, FrameRequestCallback>();
+    vi.stubGlobal('window', {
+      requestAnimationFrame: (cb: FrameRequestCallback) => {
+        const id = nextId++;
+        callbacks.set(id, cb);
+        return id;
+      },
+      cancelAnimationFrame: (id: number) => {
+        callbacks.delete(id);
+      },
+      matchMedia: () => ({ matches: false }),
+    });
+
+    try {
+      const controller = createReelMotionController(() => fakeTrack);
+      controller.glideTo(3000);
+      let ts = 16;
+      // 跑 1 帧后位置约 535，此时用户向上/左滚轮 -115
+      const first = [...callbacks.entries()];
+      callbacks.clear();
+      for (const [, cb] of first) cb(ts);
+      const liveWhenWheel = actualLeft;
+      expect(liveWhenWheel).toBeGreaterThan(500);
+      expect(liveWhenWheel).toBeLessThan(650);
+
+      controller.impulseWheel(-115);
+      let guard = 0;
+      while (callbacks.size > 0 && guard < 120) {
+        const entries = [...callbacks.entries()];
+        callbacks.clear();
+        ts += 16;
+        for (const [, cb] of entries) cb(ts);
+        guard += 1;
+      }
+      expect(actualLeft).toBe(liveWhenWheel - 115);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('高速滑行中途改向更近的目标卡片时，限速封顶严格零过冲回弹', () => {
+    let actualLeft = 0;
+    const fakeTrack = {
+      isConnected: true,
+      clientWidth: 400,
+      scrollWidth: 4000,
+      get scrollLeft() {
+        return actualLeft;
+      },
+      set scrollLeft(v: number) {
+        actualLeft = Math.trunc(Math.max(0, Math.min(3600, v)));
+      },
+    } as unknown as HTMLElement;
+
+    let nextId = 1;
+    const callbacks = new Map<number, FrameRequestCallback>();
+    vi.stubGlobal('window', {
+      requestAnimationFrame: (cb: FrameRequestCallback) => {
+        const id = nextId++;
+        callbacks.set(id, cb);
+        return id;
+      },
+      cancelAnimationFrame: (id: number) => {
+        callbacks.delete(id);
+      },
+      matchMedia: () => ({ matches: false }),
+    });
+
+    try {
+      const controller = createReelMotionController(() => fakeTrack);
+      controller.glideTo(1500);
+      let ts = 0;
+      for (let i = 0; i < 6; i++) {
+        const entries = [...callbacks.entries()];
+        callbacks.clear();
+        ts += 16;
+        for (const [, cb] of entries) cb(ts);
+      }
+      // 高速向右滑行中途改为点击一个很近的卡片
+      const nearerTarget = actualLeft + 40;
+      controller.glideTo(nearerTarget);
+      let maxReached = actualLeft;
+      let guard = 0;
+      while (callbacks.size > 0 && guard < 120) {
+        const entries = [...callbacks.entries()];
+        callbacks.clear();
+        ts += 16;
+        for (const [, cb] of entries) cb(ts);
+        maxReached = Math.max(maxReached, actualLeft);
+        guard += 1;
+      }
+      expect(maxReached).toBeLessThanOrEqual(nearerTarget);
+      expect(actualLeft).toBe(nearerTarget);
     } finally {
       vi.unstubAllGlobals();
     }
