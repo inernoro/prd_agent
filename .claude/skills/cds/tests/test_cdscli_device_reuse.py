@@ -274,3 +274,13 @@ def test_network_failure_never_causes_a_reconnection_even_if_requested(device, m
     calls = mock_site(monkeypatch, "offline")
     assert run("connect", "--host", HOST, "--recover", "--reconnect", "--device-code")[0] == 2
     assert calls == [("GET", "/api/identity/whoami")]
+
+
+def test_unwritable_device_home_stops_before_creating_a_ticket(device, monkeypatch, tmp_path):
+    blocked = tmp_path / "readonly"
+    blocked.write_text("preserve")
+    monkeypatch.setattr(cli, "_USER_CREDENTIALS_PATH", str(blocked / "store.json"))
+    calls = mock_site(monkeypatch)
+    code, result = run("connect", "--host", HOST, "--recover", "--device-code")
+    assert code == 2 and result["reason"] == "device_store_unwritable"
+    assert not calls and blocked.read_text() == "preserve"

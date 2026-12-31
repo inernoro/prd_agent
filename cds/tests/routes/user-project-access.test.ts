@@ -3145,6 +3145,47 @@ describe('human project grants through the production server', () => {
     });
     expect(poll.status).toBe(200);
     const { authorizationKey, userCredential } = await poll.json();
+
+    // Run the shipped CLI against the actual HTTP routes from two isolated Git workspaces.
+    // Only the synthetic account's private device index is shared between them.
+    const home = path.join(dir, 'device-home');
+    fs.mkdirSync(path.join(home, '.cds'), { recursive: true, mode: 0o700 });
+    const source = { credential: userCredential, principalId: humanPrincipalId(memberId), origin: base, projectId: 'project-a' };
+    fs.writeFileSync(path.join(home, '.cds/user-credentials.json'), JSON.stringify({
+      version: 1, hosts: { [new URL(base).host]: source },
+      devices: [{ ...source, repository: 'github.com/test/original', projectKey: authorizationKey }],
+    }), { mode: 0o600 });
+    const restore = async (folder: string) => {
+      const cwd = path.join(dir, folder);
+      execFileSync('git', ['init', '-q', cwd]);
+      execFileSync('git', ['-C', cwd, 'remote', 'add', 'origin', 'git@github.com:test/original.git']);
+      const result = await new Promise<{ ok: boolean; data?: { reused?: boolean }; reason?: string }>((resolve, reject) => {
+        execFile('python3', [path.resolve('../.claude/skills/cds/cli/cdscli.py'), 'connect', '--host', base, '--recover'], {
+          cwd, env: { PATH: process.env.PATH, HOME: home, USERPROFILE: home, CDSCLI_NO_AUTO_UPDATE: '1', PYTHONUTF8: '1' },
+          timeout: 12_000,
+        }, (_, out, err) => {
+          if (!out || [authorizationKey, userCredential].some(value => (out + err).includes(value))) {
+            reject(new Error('Missing or unsafe device reply')); return;
+          }
+          try { resolve(JSON.parse(out)); } catch { reject(new Error('Invalid device reply')); }
+        });
+      });
+      const file = path.join(cwd, '.cds/credentials.json');
+      if (result.ok) {
+        const bound = JSON.parse(fs.readFileSync(file, 'utf8'));
+        expect(bound.projectId).toBe('project-a');
+        expect(bound.projectKey === authorizationKey).toBe(true);
+        execFileSync('git', ['-C', cwd, 'check-ignore', '-q', '.cds/credentials.json']);
+      } else expect(fs.existsSync(file)).toBe(false);
+      return result;
+    };
+    const keyCount = state.getAgentKeys('project-a').length;
+    const ticketCount = state.getIdentityConnections().length;
+    for (const folder of ['checkout-one', 'checkout-two']) {
+      expect(await restore(folder)).toMatchObject({ ok: true, data: { reused: true } });
+    }
+    expect(state.getAgentKeys('project-a')).toHaveLength(keyCount);
+    expect(state.getIdentityConnections()).toHaveLength(ticketCount);
     for (const path of ['/api/projects', '/api/projects?view=cards', '/api/projects?view=branch-switcher']) {
       const visible = await credentialCall('GET', path, userCredential);
       expect(visible.status).toBe(200);
@@ -3176,7 +3217,10 @@ describe('human project grants through the production server', () => {
     expect((await grant(['project-b'])).status).toBe(200);
     expect((await credentialCall('GET', '/api/projects/project-a', authorizationKey)).status).toBe(401);
     expect((await credentialCall('GET', '/api/projects/project-a', renewed.body.plaintext)).status).toBe(401);
-  });
+    expect((await restore('after-revocation')).ok).toBe(false);
+    expect(state.getIdentityConnections()).toHaveLength(ticketCount);
+    expect(state.getAgentKeys('project-a')).toHaveLength(keyCount + 1);
+  }, 45_000);
 
   it('rejects unknown poll tickets, expired requests, approval replay and approval by a member', async () => {
     await grant(['project-a']); const t = await recoveryTicket();

@@ -21,6 +21,7 @@ import cdscli  # noqa: E402
 def workspace(tmp_path, monkeypatch):
     subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
     monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(cdscli, "_USER_CREDENTIALS_PATH", str(tmp_path / "personal" / "connections.json"))
     for key in ("CDS_HOST", "CDS_PROJECT_ID", "CDS_PROJECT_KEY", "AI_ACCESS_KEY"):
         monkeypatch.delenv(key, raising=False)
     cdscli._TRACE_ID = "testtrace"

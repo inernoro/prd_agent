@@ -3423,9 +3423,14 @@ def _device_headers(args: argparse.Namespace) -> dict[str, str]:
 def _device_lock(name: str) -> Iterator[None]:
     """Serialize same-user connections without keeping a stale lock after a CLI crash."""
     root = Path(_USER_CREDENTIALS_PATH).parent
-    root.mkdir(mode=0o700, parents=True, exist_ok=True)
     path = root / ("connection-" + hashlib.sha256(name.encode()).hexdigest()[:24] + ".lock")
-    with os.fdopen(os.open(path, os.O_RDWR | os.O_CREAT, 0o600), "r+b") as stream:
+    try:
+        root.mkdir(mode=0o700, parents=True, exist_ok=True)
+        stream = os.fdopen(os.open(path, os.O_RDWR | os.O_CREAT, 0o600), "r+b")
+    except OSError:
+        die("本机个人目录不可写，无法保存设备连接。请在可持久保存个人文件的工作区继续，未重复申请。", code=2,
+            extra={"reason": "device_store_unwritable"})
+    with stream:
         try:
             if os.name == "nt":
                 import msvcrt
@@ -9818,10 +9823,11 @@ def _connect_original_identity(args: argparse.Namespace, host: str, repository: 
         confirmation_url = urllib.parse.urlsplit(str(body.get("confirmationUrl") or ""))
         self_confirm = (bool(re.fullmatch(r"[a-f0-9]{16}", confirmation_code))
                         and confirmation_url.scheme == "https" and bool(confirmation_url.hostname)
-                        and confirmation_url.netloc.lower() == urllib.parse.urlsplit(host).netloc.lower()
                         and not confirmation_url.username and not confirmation_url.password
                         and confirmation_url.path == "/connect-device" and not confirmation_url.fragment
                         and urllib.parse.parse_qs(confirmation_url.query) == {"request": [body["requestId"]]})
+        # A member site can name its own control plane. The CLI only displays this
+        # HTTPS URL. Neither the saved Key nor the polling ticket is forwarded to it.
         if local:
             print("浏览器已确认，正在保存并验证连接。", file=sys.stderr)
         elif self_confirm:
