@@ -547,6 +547,7 @@ def build_plan(source: TutorialSource, snapshot: dict[str, Any]) -> list[PlanIte
         key=lambda pair: (1 if pair[1].get("isFolder") else 0, -_node_depth(pair[1]), pair[0])
     )
     primary_entry_id = snapshot.get("store", {}).get("primaryEntryId")
+    retired_node_ids = {remote.get("id") for _, remote in retired_remotes}
     for source_id, remote in retired_remotes:
         metadata = remote.get("metadata") if isinstance(remote.get("metadata"), dict) else {}
         current = remote.get("contentSha256")
@@ -565,6 +566,13 @@ def build_plan(source: TutorialSource, snapshot: dict[str, Any]) -> list[PlanIte
             tags=[],
             metadata={},
         )
+        non_retired_children = [
+            child
+            for child in remote_nodes
+            if isinstance(child, dict)
+            and child.get("parentId") == remote.get("id")
+            and child.get("id") not in retired_node_ids
+        ]
         if not current or not last_applied or current != last_applied or source_sha != current:
             plan.append(PlanItem(
                 synthetic,
@@ -582,6 +590,26 @@ def build_plan(source: TutorialSource, snapshot: dict[str, Any]) -> list[PlanIte
                 remote.get("updatedAt"),
                 last_applied,
                 "待退役旧节点仍是知识库主文档",
+                expected_sha256=current,
+                expected_metadata_sha256=remote.get("metadataSha256"),
+            ))
+        elif remote.get("hasComments") or remote.get("hasRuns"):
+            plan.append(PlanItem(
+                synthetic,
+                "conflict",
+                remote.get("updatedAt"),
+                last_applied,
+                "待退役旧节点存在人工评论或 Agent 运行记录",
+                expected_sha256=current,
+                expected_metadata_sha256=remote.get("metadataSha256"),
+            ))
+        elif non_retired_children:
+            plan.append(PlanItem(
+                synthetic,
+                "conflict",
+                remote.get("updatedAt"),
+                last_applied,
+                "待退役旧目录仍包含未退役子节点",
                 expected_sha256=current,
                 expected_metadata_sha256=remote.get("metadataSha256"),
             ))
@@ -911,6 +939,7 @@ def apply_plan(gateway: PublisherGateway, store_id: str, source: TutorialSource,
     initial_snapshot = gateway.snapshot(store_id, source.publisher)
     updated_source_ids: set[str] = set()
     retired_source_ids: list[str] = []
+    retire_attempted = False
     try:
         for item in active_items:
             result = gateway.put_node(store_id, item.node.source_id, _request_body(source, item, run_id, revision))
@@ -938,12 +967,8 @@ def apply_plan(gateway: PublisherGateway, store_id: str, source: TutorialSource,
         mismatches = sorted(source_id for source_id, value in expected.items() if actual.get(source_id) != value)
         if mismatches:
             raise TutorialError(f"发布后 SHA256 不一致: {', '.join(mismatches)}")
-        primary_result = (
-            _set_primary_with_reconcile(gateway, store_id, source)
-            if primary_changed
-            else {"action": "noop", "attempts": 0}
-        )
         for item in retire_items:
+            retire_attempted = True
             retire_result = gateway.retire_node(store_id, item.node.source_id, {
                 "publisher": source.publisher,
                 "runId": run_id,
@@ -959,10 +984,33 @@ def apply_plan(gateway: PublisherGateway, store_id: str, source: TutorialSource,
             actions.append({"sourceId": item.node.source_id, "action": "retired"})
         link_graph = sync_link_graph(gateway, store_id, source, revision)
     except Exception as exc:
-        if retired_source_ids:
-            remaining = [item.node.source_id for item in retire_items if item.node.source_id not in retired_source_ids]
+        if retire_attempted:
+            # 只要发起过退役请求（包括首个退役响应丢失/超时），不得回滚删除新节点，避免新旧两空；
+            # 先读回快照核对真实退役进度，便于运维直接排除阻塞后幂等重跑 apply 收口。
+            try:
+                reconciled = gateway.snapshot(store_id, source.publisher)
+            except TutorialError as recon_exc:
+                raise TutorialError(
+                    f"迁移退役状态未知（响应丢失且复核快照失败，新节点已保留）: {exc}; 复核错误={recon_exc}"
+                ) from exc
+            remaining_managed = {
+                node.get("sourceId")
+                for node in reconciled.get("nodes", [])
+                if isinstance(node, dict) and node.get("managed")
+            }
+            observed_retired = [
+                item.node.source_id
+                for item in retire_items
+                if item.node.source_id not in remaining_managed
+            ]
+            remaining = [
+                item.node.source_id
+                for item in retire_items
+                if item.node.source_id in remaining_managed
+            ]
             raise TutorialError(
-                f"迁移退役中断（图谱未发布）: {exc}; 已退役={len(retired_source_ids)} 个; 待处理={', '.join(remaining) or '无'}"
+                f"迁移退役中断（图谱未发布，新节点已保留以便重跑 apply 收口）: {exc}; "
+                f"已退役={len(observed_retired)} 个; 待处理={', '.join(remaining) or '无'}"
             ) from exc
         rollback_errors: list[str] = []
         try:
@@ -976,6 +1024,11 @@ def apply_plan(gateway: PublisherGateway, store_id: str, source: TutorialSource,
         if rollback_errors:
             raise TutorialError("发布失败，且一致性恢复未完全结束: " + "; ".join(rollback_errors)) from exc
         raise
+    primary_result = (
+        _set_primary_with_reconcile(gateway, store_id, source)
+        if primary_changed
+        else {"action": "noop", "attempts": 0}
+    )
     return {
         "runId": run_id,
         "actions": actions,

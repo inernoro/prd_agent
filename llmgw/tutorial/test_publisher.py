@@ -37,10 +37,17 @@ class MemoryGateway:
         self.fail_primary_before_commit = False
         self.lose_primary_response_after_commit = False
         self.commented_nodes: set[str] = set()
+        self.run_nodes: set[str] = set()
+        self.lose_retire_response_for: set[str] = set()
         self.link_graph: dict = {"exists": False, "draft": None, "published": None, "history": []}
 
     def snapshot(self, store_id: str, managed_publisher: str) -> dict:
-        nodes = [copy.deepcopy(self.foreign)] + [copy.deepcopy(item) for item in self.nodes.values()]
+        nodes = [copy.deepcopy(self.foreign)]
+        for source_id, item in self.nodes.items():
+            copied = copy.deepcopy(item)
+            copied["hasComments"] = source_id in self.commented_nodes
+            copied["hasRuns"] = source_id in self.run_nodes
+            nodes.append(copied)
         return {
             "store": {
                 "id": store_id,
@@ -172,6 +179,9 @@ class MemoryGateway:
             raise publisher.ApiConflict("待退役旧节点被人工修改")
         del self.nodes[source_id]
         self.store_updated_at += 1
+        if source_id in self.lose_retire_response_for:
+            self.lose_retire_response_for.remove(source_id)
+            raise publisher.TutorialError("注入的退役响应丢失")
         return {"action": "retired", "nodeId": node["id"], "sourceId": source_id}
 
     def get_link_graph(self, store_id: str, managed_publisher: str) -> dict:
@@ -646,13 +656,60 @@ class TutorialPublisherTests(unittest.TestCase):
             publisher.apply_plan(edited_gateway, "store-a", self.source, conflict_plan)
         self.assertEqual(before, edited_gateway.nodes)
 
-        # 3. 服务端拒绝退役带评论旧节点时，不得发布新图谱
+        # 3. 任意待退役节点带评论或 Agent 运行记录，应在删除任何旧节点前即被 build_plan 预检拦截
         commented_gateway = self._seed_legacy_store()
         commented_gateway.commented_nodes.add("chapter-05")
+        before_commented = copy.deepcopy(commented_gateway.nodes)
         commented_plan = publisher.build_plan(self.source, commented_gateway.snapshot("store-a", self.source.publisher))
-        with self.assertRaisesRegex(publisher.TutorialError, "迁移退役中断"):
+        blocked = next(item for item in commented_plan if item.node.source_id == "chapter-05")
+        self.assertEqual("conflict", blocked.action)
+        with self.assertRaises(publisher.ApiConflict):
             publisher.apply_plan(commented_gateway, "store-a", self.source, commented_plan)
+        self.assertEqual(before_commented, commented_gateway.nodes)
         self.assertIsNone(commented_gateway.link_graph["published"])
+
+        # 4. 非退役子节点挂在旧目录下时，也必须在预检阶段拦下
+        non_empty_gateway = self._seed_legacy_store()
+        non_empty_gateway.nodes["human-child"] = {
+            "id": "human-child-1",
+            "parentId": "node-part-basic",
+            "isFolder": False,
+            "title": "人工补充笔记",
+            "metadata": {"owner": "human"},
+            "metadataSha256": "human-meta",
+            "contentSha256": publisher.sha256_text("人工笔记"),
+            "content": "人工笔记",
+            "managed": False,
+            "updatedAt": 999,
+        }
+        non_empty_plan = publisher.build_plan(self.source, non_empty_gateway.snapshot("store-a", self.source.publisher))
+        folder_conflict = next(item for item in non_empty_plan if item.node.source_id == "part-basic")
+        self.assertEqual("conflict", folder_conflict.action)
+        with self.assertRaises(publisher.ApiConflict):
+            publisher.apply_plan(non_empty_gateway, "store-a", self.source, non_empty_plan)
+
+        # 5. 首个退役请求已在服务端提交但响应丢失：不得回滚删除新节点，便于直接重跑 apply 收口
+        lost_retire_gateway = self._seed_legacy_store()
+        lost_plan = publisher.build_plan(self.source, lost_retire_gateway.snapshot("store-a", self.source.publisher))
+        first_retire_id = next(item.node.source_id for item in lost_plan if item.action == "retire")
+        lost_retire_gateway.lose_retire_response_for.add(first_retire_id)
+        with self.assertRaisesRegex(publisher.TutorialError, "迁移退役中断"):
+            publisher.apply_plan(lost_retire_gateway, "store-a", self.source, lost_plan)
+        self.assertIn("init-01-start-and-access", lost_retire_gateway.nodes)
+        self.assertNotIn(first_retire_id, lost_retire_gateway.nodes)
+        self.assertIsNone(lost_retire_gateway.link_graph["published"])
+        retry_plan = publisher.build_plan(self.source, lost_retire_gateway.snapshot("store-a", self.source.publisher))
+        retry_applied = publisher.apply_plan(lost_retire_gateway, "store-a", self.source, retry_plan)
+        self.assertEqual("published", retry_applied["linkGraph"]["action"])
+        self.assertEqual({node.source_id for node in self.source.nodes}, set(lost_retire_gateway.nodes.keys()))
+
+        # 6. 首次发布时若图谱发布失败，主文档引用不得指向已被回滚删除的节点
+        first_fail_gateway = MemoryGateway(fail_graph_publish=True)
+        first_fail_plan = publisher.build_plan(self.source, first_fail_gateway.snapshot("store-a", self.source.publisher))
+        with self.assertRaisesRegex(publisher.TutorialError, "图谱发布失败"):
+            publisher.apply_plan(first_fail_gateway, "store-a", self.source, first_fail_plan)
+        self.assertEqual({}, first_fail_gateway.nodes)
+        self.assertIsNone(first_fail_gateway.primary_entry_id)
 
     def test_placeholder_secret_and_self_reported_tenant_are_rejected(self):
         known_titles = {node.title for node in self.source.nodes if node.kind == "document"}

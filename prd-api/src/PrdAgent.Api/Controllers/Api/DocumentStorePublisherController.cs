@@ -72,6 +72,19 @@ public sealed class DocumentStorePublisherController : ControllerBase
             .Select(entry => entry.Id)
             .OrderBy(value => value, StringComparer.Ordinal)
             .ToList();
+        var entryIds = entries.Select(entry => entry.Id).ToList();
+        var commentedEntryIds = entryIds.Count == 0
+            ? new HashSet<string>(StringComparer.Ordinal)
+            : (await _db.DocumentInlineComments
+                .Find(comment => entryIds.Contains(comment.EntryId))
+                .Project(comment => comment.EntryId)
+                .ToListAsync(ct)).ToHashSet(StringComparer.Ordinal);
+        var runEntryIds = entryIds.Count == 0
+            ? new HashSet<string>(StringComparer.Ordinal)
+            : (await _db.DocumentStoreAgentRuns
+                .Find(run => run.SourceEntryId != null && entryIds.Contains(run.SourceEntryId))
+                .Project(run => run.SourceEntryId!)
+                .ToListAsync(ct)).ToHashSet(StringComparer.Ordinal);
         var nodes = new List<PublisherSnapshotNode>(entries.Count);
         var missingContentNodeIds = new List<string>();
         var repairRequiredNodeIds = new List<string>();
@@ -105,6 +118,8 @@ public sealed class DocumentStorePublisherController : ControllerBase
                 ContentSha256 = content == null ? null : DocumentStorePublisherPolicy.Sha256(content),
                 Content = managed ? content : null,
                 Managed = managed,
+                HasComments = commentedEntryIds.Contains(entry.Id),
+                HasRuns = runEntryIds.Contains(entry.Id),
             });
         }
 
@@ -906,4 +921,6 @@ public sealed class PublisherSnapshotNode
     public string? ContentSha256 { get; set; }
     public string? Content { get; set; }
     public bool Managed { get; set; }
+    public bool HasComments { get; set; }
+    public bool HasRuns { get; set; }
 }
