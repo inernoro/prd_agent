@@ -413,7 +413,9 @@ test('公开模型分层页签、对照展示、人民币用量、调用契约�
     assert.doesNotMatch(a3Css, /\.a3-table\s*\{[^}]*min-width:\s*1120px/);
     const collCss = await readFile(new URL('../src/components/CollectionView.css', import.meta.url), 'utf8');
     assert.match(collCss, /@media \(min-width: 861px\) and \(max-width: 1450px\)/);
-    assert.match(css, /@container \(min-width: 641px\) and \(max-width: 760px\)/);
+    assert.match(css, /@container \(min-width: 821px\) and \(max-width: 960px\)/);
+    assert.match(css, /@container \(min-width: 641px\) and \(max-width: 820px\)/);
+    assert.match(css, /minmax\(60px,\s*0\.65fr\)\s+176px;/);
   } finally {
     if (root) await act(async () => root.unmount());
     await server.close();
