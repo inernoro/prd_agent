@@ -5,7 +5,6 @@ import {
   deleteModelOffering,
   getGatewayAppCallers,
   getPocketGroups,
-  setModelOfferingEnabled,
   updateLogicalModel,
   updateModelOffering,
 } from '@/lib/api';
@@ -19,7 +18,9 @@ import type {
   PoolRoutingStrategy,
 } from '@/lib/types';
 import { Button, Chip } from '@/components/ui';
-import { useDialogs } from '@/components/ConfirmDialog';
+import { resolveRouteBadgeClass } from '@/lib/lifecycleApi';
+import { SmartDeleteDialog } from '@/components/a3/SmartDeleteDialog';
+import './SmartDeleteDialog.css';
 import { GAP, INSET_BLOCK } from '@/lib/surface';
 import { FIELD_INPUT } from '@/lib/typography';
 
@@ -83,7 +84,7 @@ export function FlatPoolWorkbench({
   onOkNotice: (msg: string) => void;
   onFailNotice: (msg: string) => void;
 }) {
-  const { confirm } = useDialogs();
+  const [deleteTarget, setDeleteTarget] = useState<ModelOfferingItem | null>(null);
   const [pocketGroups, setPocketGroups] = useState<PocketGroupItem[]>([]);
   const [callers, setCallers] = useState<GatewayAppCaller[]>([]);
   const [weightDrafts, setWeightDrafts] = useState<Record<string, number>>({});
@@ -219,32 +220,8 @@ export function FlatPoolWorkbench({
     onOkNotice(`已调整「${moved.providerName || moved.targetName}」顺位至第 ${targetIdx + 1} 位`);
   }
 
-  async function quickRemoveRoute(offering: ModelOfferingItem) {
-    const ok = await confirm({
-      title: `从模型池「${logical.name}」移除此线路？`,
-      description: `${offering.providerName ? `${offering.providerName} · ` : ''}${offering.upstreamModelId || offering.targetName}\n移除后仅从当前模型池解绑，原上游与物理模型配置保持不变。`,
-      tone: 'danger',
-      confirmLabel: '确认移除',
-    });
-    if (!ok) return;
-    setLocalBusy(`rm:${offering.id}`);
-    if (offering.enabled) {
-      const dis = await setModelOfferingEnabled(logical.id, offering.id, false);
-      if (!dis.success) {
-        setLocalBusy(null);
-        onFailNotice(dis.error?.message || '自动停用线路失败，未执行移除');
-        return;
-      }
-    }
-    const del = await deleteModelOffering(logical.id, offering.id);
-    if (!del.success) {
-      setLocalBusy(null);
-      onFailNotice(del.error?.message || '移除线路失败');
-      return;
-    }
-    await onRefreshRoutes();
-    setLocalBusy(null);
-    onOkNotice(`已从「${logical.name}」一键移除线路 ${offering.upstreamModelId || offering.targetName}`);
+  function quickRemoveRoute(offering: ModelOfferingItem) {
+    setDeleteTarget(offering);
   }
 
   const existingModelTargetIds = useMemo(
@@ -519,23 +496,32 @@ export function FlatPoolWorkbench({
                   fontSize: 'var(--fs-secondary)',
                 }}
               >
-                <Chip
-                  label={
+                <span
+                  className={resolveRouteBadgeClass(
                     !off.enabled
-                      ? '已停用'
-                      : isZeroStandby
-                        ? '0% 兜底待命'
-                        : logical.routingStrategy === 'weighted' && pct != null
-                          ? `${pct}% 流量`
-                          : logical.routingStrategy === 'round_robin'
-                            ? '均分轮询'
-                            : logical.routingStrategy === 'least_latency'
-                              ? (off.avgLatencyMs ? `${off.avgLatencyMs}ms` : '待测速')
-                              : `顺位 #${idx + 1}`
-                  }
-                  color={isZeroStandby ? 'var(--warn)' : 'var(--accent)'}
-                  bg={isZeroStandby ? 'var(--warn-bg)' : 'var(--accent-soft)'}
-                />
+                      ? 'disabled'
+                      : off.targetUsable === false
+                        ? 'blocked'
+                        : off.healthStatus === 2
+                          ? 'down'
+                          : idx === 0
+                            ? 'live'
+                            : 'standby',
+                    isZeroStandby,
+                  )}
+                >
+                  {!off.enabled
+                    ? '已停用'
+                    : isZeroStandby
+                      ? '0% 兜底待命'
+                      : logical.routingStrategy === 'weighted' && pct != null
+                        ? `${pct}% 流量`
+                        : logical.routingStrategy === 'round_robin'
+                          ? '均分轮询'
+                          : logical.routingStrategy === 'least_latency'
+                            ? (off.avgLatencyMs ? `${off.avgLatencyMs}ms` : '待测速')
+                            : `顺位 #${idx + 1}`}
+                </span>
                 <span style={{ minWidth: 160, flex: '1 1 180px' }}>
                   <strong>{off.providerName || off.targetName}</strong> · <code>{off.upstreamModelId || off.targetName}</code>
                   {pocketText ? (
@@ -596,6 +582,29 @@ export function FlatPoolWorkbench({
             );
           })}
         </div>
+      ) : null}
+
+      {deleteTarget ? (
+        <SmartDeleteDialog
+          entityType="offering"
+          entityId={deleteTarget.id}
+          fallbackName={deleteTarget.upstreamModelId || deleteTarget.targetName}
+          onClose={() => setDeleteTarget(null)}
+          onDirectDelete={async () => {
+            const del = await deleteModelOffering(logical.id, deleteTarget.id);
+            if (!del.success) {
+              onFailNotice(del.error?.message || '移除线路失败');
+              return false;
+            }
+            return true;
+          }}
+          onDeleted={async () => {
+            const name = deleteTarget.upstreamModelId || deleteTarget.targetName;
+            setDeleteTarget(null);
+            await onRefreshRoutes();
+            onOkNotice(`已从「${logical.name}」一键移除线路 ${name}`);
+          }}
+        />
       ) : null}
     </div>
   );

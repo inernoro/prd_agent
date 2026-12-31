@@ -53,6 +53,7 @@ import {
   providerLetter,
   type CreatedFeedback,
 } from '@/components/a3/ModelsDrawers';
+import { CleanupDisabledDialog, SmartDeleteDialog } from '@/components/a3/SmartDeleteDialog';
 import './ModelsPage.css';
 
 type StatusFilter = 'all' | 'on' | 'unpriced' | 'pending' | 'off';
@@ -255,6 +256,8 @@ export function ModelsPage() {
   const [menu, setMenu] = useState<{ el: HTMLElement; row: ModelRow } | null>(null);
   const [filterDrop, setFilterDrop] = useState<{ kind: 'provider' | 'cap' | 'key'; el: HTMLElement } | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [cleanupOpen, setCleanupOpen] = useState(false);
+  const [smartDeleteModel, setSmartDeleteModel] = useState<ModelItem | null>(null);
   const [feedback, setFeedback] = useState<CreatedFeedback | null>(null);
 
   useEffect(() => {
@@ -605,31 +608,9 @@ export function ModelsPage() {
     }
   }
 
-  async function handleDelete(model: ModelItem) {
+  function handleDelete(model: ModelItem) {
     if (!canWrite || busyId) return;
-    const label = model.name || model.modelName;
-    const ok = await confirm({
-      title: `删除型号「${label}」？`,
-      description: `上游标识 ${model.modelName} 的配置与专属密钥将一并移除，无法撤销；若仍被公开模型或线路引用，服务端会阻止删除。`,
-      tone: 'danger',
-      confirmLabel: '删除',
-    });
-    if (!ok) return;
-    setBusyId(model.id);
-    try {
-      const res = await deleteModel(model.id);
-      if (!res.success) {
-        setFeedback({ message: res.error?.message || '删除型号没有成功', tone: 'warn' });
-        return;
-      }
-      setModels((prev) => (prev ? prev.filter((x) => x.id !== model.id) : prev));
-      if (open === model.id) closeDrawer();
-      setFeedback({ message: `已删除型号「${label}」`, tone: 'neutral' });
-    } catch {
-      setFeedback({ message: '删除请求中断，请刷新核对是否已删除', tone: 'warn' });
-    } finally {
-      setBusyId(null);
-    }
+    setSmartDeleteModel(model);
   }
 
   const pickedRows = useMemo(
@@ -811,6 +792,17 @@ export function ModelsPage() {
             { key: 'off', label: '已停用', n: counts.off },
           ]}
         />
+
+        {canWrite && counts.off > 0 ? (
+          <button
+            type="button"
+            className="a3-btn is-sm"
+            onClick={() => setCleanupOpen(true)}
+          >
+            <Trash2 className="a3-ic-sm" />
+            清理已停用型号 ({counts.off})
+          </button>
+        ) : null}
 
         <button
           type="button"
@@ -1507,6 +1499,45 @@ export function ModelsPage() {
             closeDrawer();
             setPicked(new Set());
             reloadAll(msg);
+          }}
+        />
+      ) : null}
+
+      {smartDeleteModel ? (
+        <SmartDeleteDialog
+          entityType="model"
+          entityId={smartDeleteModel.id}
+          fallbackName={smartDeleteModel.name || smartDeleteModel.modelName}
+          onClose={() => setSmartDeleteModel(null)}
+          onDirectDelete={async () => {
+            const label = smartDeleteModel.name || smartDeleteModel.modelName;
+            const res = await deleteModel(smartDeleteModel.id);
+            if (!res.success) {
+              setFeedback({ message: res.error?.message || '删除型号没有成功', tone: 'warn' });
+              return false;
+            }
+            setFeedback({ message: `已删除型号「${label}」`, tone: 'neutral' });
+            return true;
+          }}
+          onDeleted={(result) => {
+            const target = smartDeleteModel;
+            setSmartDeleteModel(null);
+            setModels((prev) => (prev ? prev.filter((x) => x.id !== target.id) : prev));
+            if (open === target.id) closeDrawer();
+            if (result.detachedSummary.length > 0) {
+              setFeedback({ message: `已删除型号「${target.name || target.modelName}」：${result.detachedSummary.join('；')}`, tone: 'neutral' });
+            }
+          }}
+        />
+      ) : null}
+
+      {cleanupOpen ? (
+        <CleanupDisabledDialog
+          scope="models"
+          onClose={() => setCleanupOpen(false)}
+          onCleaned={(res) => {
+            setCleanupOpen(false);
+            reloadAll(res.message);
           }}
         />
       ) : null}

@@ -163,6 +163,18 @@ test('方案A前端闭环：三口袋组抽屉、扁平四策略模型池、调�
           if (id.endsWith('/src/components/ConfirmDialog.tsx')) {
             return 'export function useDialogs(){return {confirm:async()=>true,promptText:async(o)=>o.requireExact}}';
           }
+          if (id.endsWith('/src/lib/lifecycleApi.ts')) {
+            return `
+              export function resolveRouteBadgeClass(h, z=false){if(h==="disabled")return "a3-tag is-muted";if(h==="down"||h==="blocked")return "a3-tag is-err";if(z)return "a3-tag is-warn";return h==="live"?"a3-tag is-ok":"a3-tag is-acc";}
+              export function formatRelativeTimeZh(){return "刚刚";}
+              export async function previewCleanupDisabled(){return {success:true,data:{scope:"offerings",offerings:[],models:[],summary:{totalDisabledOfferings:0,safeOfferingCount:0,totalDisabledModels:0,unreferencedModelCount:0,safeModelCount:0}}}}
+              export async function previewPinnedModelSync(){return {success:true,data:{autoSyncEnabled:true,intervalHours:24,totalCandidates:0,flagshipCount:0,scannedPlatforms:1,warnings:[],candidates:[]}}}
+              export async function previewDelete(entityType, id){return {success:true,data:{entityType,id,name:id,subtitle:"",canDirectDelete:true,canOneClickUnbind:false,hardBlocked:false,blockers:[],replacementCandidates:[]}}}
+              export async function unbindAndDelete(body){return {success:true,data:{deleted:true,entityType:body.entityType,id:body.id,detachedSummary:[]}}}
+              export async function applyCleanupDisabled(){return {success:true,data:{deletedOfferings:0,deletedModels:0,detachedOfferings:0,detachedPoolRefs:0,skipped:[],message:"ok"}}}
+              export async function applyPinnedModelSync(){return {success:true,data:{createdLogicalModels:0,createdPhysicalModels:0,createdOfferings:0,skippedExisting:0,syncedPublicIds:[],errors:[],message:"ok"}}}
+            `;
+          }
           if (id.endsWith('/src/lib/api.ts')) {
             return apiNames
               .map((name) => {
@@ -309,6 +321,9 @@ test('方案A前端闭环：三口袋组抽屉、扁平四策略模型池、调�
     const quickRmBtns = [...document.querySelectorAll('button')].filter((b) => b.textContent.includes('快速移除'));
     assert.ok(quickRmBtns.length >= 2);
     await act(async () => quickRmBtns[1].click());
+    const confirmDelBtn = [...document.querySelectorAll('button')].find((b) => b.textContent.trim() === '确认删除');
+    assert.ok(confirmDelBtn, '应打开 SmartDeleteDialog 确认删除');
+    await act(async () => confirmDelBtn.click());
     assert.deepEqual(state.quickRemovedOffering, { lid: 'lm-chat-main', oid: 'off-backup' });
 
     // 3. 调用方 1:1 下拉一键绑池

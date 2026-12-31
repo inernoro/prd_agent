@@ -35,6 +35,16 @@ test('真实表单从网关用途目录创建TTS、绑定已有Exchange并编辑
         if (id === '\0logical-speech-router') return Object.keys(globalThis.__logicalSpeechRouter).filter(name => name !== 'default').map(name => `export const ${name}=globalThis.__logicalSpeechRouter.${name};`).join('\n');
         if (id.endsWith('/src/lib/auth.tsx')) return 'export function useAuth(){return {tenant:{role:"admin"}}}';
         if (id.endsWith('/src/components/ConfirmDialog.tsx')) return 'export function useDialogs(){return {confirm:async()=>false,promptText:async options=>options.requireExact??null}}';
+        if (id.endsWith('/src/lib/lifecycleApi.ts')) return `
+          export function resolveRouteBadgeClass(h, z=false){if(h==="disabled")return "a3-tag is-muted";if(h==="down"||h==="blocked")return "a3-tag is-err";if(z)return "a3-tag is-warn";return h==="live"?"a3-tag is-ok":"a3-tag is-acc";}
+          export function formatRelativeTimeZh(){return "刚刚";}
+          export async function previewCleanupDisabled(){return {success:true,data:{scope:"offerings",offerings:[],models:[],summary:{totalDisabledOfferings:0,safeOfferingCount:0,totalDisabledModels:0,unreferencedModelCount:0,safeModelCount:0}}}}
+          export async function previewPinnedModelSync(){return {success:true,data:{autoSyncEnabled:true,intervalHours:24,totalCandidates:0,flagshipCount:0,scannedPlatforms:1,warnings:[],candidates:[]}}}
+          export async function previewDelete(entityType, id){return {success:true,data:{entityType,id,name:id,subtitle:"",canDirectDelete:true,canOneClickUnbind:false,hardBlocked:false,blockers:[],replacementCandidates:[]}}}
+          export async function unbindAndDelete(body){return {success:true,data:{deleted:true,entityType:body.entityType,id:body.id,detachedSummary:[]}}}
+          export async function applyCleanupDisabled(){return {success:true,data:{deletedOfferings:0,deletedModels:0,detachedOfferings:0,detachedPoolRefs:0,skipped:[],message:"ok"}}}
+          export async function applyPinnedModelSync(){return {success:true,data:{createdLogicalModels:0,createdPhysicalModels:0,createdOfferings:0,skippedExisting:0,syncedPublicIds:[],errors:[],message:"ok"}}}
+        `;
         if (id.endsWith('/src/lib/api.ts')) return apiNames.map(name => {
           if (name === 'getLogicalModels') return 'export async function getLogicalModels(){const f=globalThis.__logicalSpeechFixture;f.reads++;if(f.failNextRead){f.failNextRead=false;return {success:false,error:{message:"队列读取失败"}}}return {success:true,data:{items:f.requeue?f.requeue():f.items}}}';
           if (name === 'getExchanges') return 'export async function getExchanges(){return {success:true,data:{items:[globalThis.__logicalSpeechFixture.exchange]}}}';
@@ -183,6 +193,7 @@ test('真实表单从网关用途目录创建TTS、绑定已有Exchange并编辑
     await clickRoute('APIyi', '停用');
     assert.equal(fixture.reads, ++reads);
     await clickRoute('APIyi', '删除线路');
+    await click('确认删除');
     assert.equal(fixture.reads, ++reads);
     assert.equal(routeCard('APIyi'), undefined);
     assert.match(roleLabel('第三官网'), /主$/);

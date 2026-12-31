@@ -3,6 +3,7 @@ import type { UpstreamProxyDraft, UpstreamProxyView } from '@/lib/types';
 import type { ExchangeKeyOverview, KeyStatus, VerifyState } from '@/lib/keyLoopTypes';
 import { Dot, PageHead, Tag, UpstreamTabs, fmtWhen, useQuery } from '@/components/a3/kit';
 import { KeyTestDrawer, ReplaceKeyDrawer, RotationDrawer, keyPrimaryLabel, type KeyTarget } from '@/components/a3/KeyFlow';
+import { SmartDeleteDialog } from '@/components/a3/SmartDeleteDialog';
 // Exchange：把非 OpenAI/Claude 标准上游映射为 Gateway 可调度的虚拟平台。
 // tenantId 永远由服务端会话解析；密钥仅写入，不从 API 读回。
 //
@@ -174,7 +175,8 @@ export function ExchangesPage() {
   const [capabilityError, setCapabilityError] = useState<string | null>(null);
   const focusedExchangeId = searchParams.get('exchangeId')?.trim() || null;
   const canWrite = canUseCapability(tenant?.role, 'configWrite');
-  const { confirm, promptText } = useDialogs();
+  const { confirm } = useDialogs();
+  const [smartDeleteExchange, setSmartDeleteExchange] = useState<ExchangeItem | null>(null);
   const [items, setItems] = useState<ExchangeItem[] | null>(null);
   const [meta, setMeta] = useState<ExchangeMetaData | null>(null);
   const [enabledOnly, setEnabledOnly] = useState(false);
@@ -504,32 +506,9 @@ export function ExchangesPage() {
     }
   }
 
-  // 交换所可能正被模型池成员当上游用（直指 id，或走 __exchange__ 别名匹配）。
-  // 后端两种引用都查，这里只负责把它报回来的阻挡原文原样端给运维。
-  async function removeExchange(item: ExchangeItem) {
+  function removeExchange(item: ExchangeItem) {
     if (!canWrite || blocked) return;
-    setNoticeTone('info');
-    const typed = await promptText({
-      title: `删除 Exchange「${item.name}」`,
-      description: `${item.targetUrl || '无地址'}\n它的地址、通讯密钥与全部模型映射一并消失，无法撤销。`,
-      inputLabel: '确认请输入 Exchange 名称',
-      requireExact: item.name,
-      tone: 'danger',
-      confirmLabel: '删除',
-    });
-    if (typed === null) return;
-    if (typed.trim() !== item.name) { setNotice('输入的名称不一致，已取消删除'); return; }
-    setBusyId(item.id);
-    setNotice(null); setSavedItem(null);
-    pendingTarget.current = latest => !latest.some(candidate => candidate.id === item.id);
-    if (!beginOperation('删除转接映射', false, item.id, item.name)) { setBusyId(null); return; }
-    const res = await observedExchangeWrite(deleteExchange(item.id));
-    if (!isScopeCurrent()) return;
-    setBusyId(null);
-    if (!res.success) { writeFailure(res.error, '删除转接映射'); return; }
-    pendingTarget.current = null; finishOperation(); setNoticeTone('ok');
-    setItems((current) => current?.filter((candidate) => candidate.id !== item.id) ?? current);
-    setNotice(`已删除 Exchange「${item.name}」`);
+    setSmartDeleteExchange(item);
   }
 
   async function applyBulkApiKey() {
@@ -992,6 +971,39 @@ export function ExchangesPage() {
           testId={q.get('rt')!}
           onClose={() => { setRefresh((v) => v + 1); closeKeyDrawer(); }}
           onRetest={(rt) => q.set({ open: 'rotation', rt })}
+        />
+      ) : null}
+
+      {smartDeleteExchange ? (
+        <SmartDeleteDialog
+          entityType="exchange"
+          entityId={smartDeleteExchange.id}
+          fallbackName={smartDeleteExchange.name}
+          onClose={() => setSmartDeleteExchange(null)}
+          onDirectDelete={async () => {
+            const target = smartDeleteExchange;
+            setBusyId(target.id);
+            setNotice(null);
+            setSavedItem(null);
+            pendingTarget.current = latest => !latest.some(candidate => candidate.id === target.id);
+            if (!beginOperation('删除转接映射', false, target.id, target.name)) { setBusyId(null); return false; }
+            const res = await observedExchangeWrite(deleteExchange(target.id));
+            if (!isScopeCurrent()) return false;
+            setBusyId(null);
+            if (!res.success) { writeFailure(res.error, '删除转接映射'); return false; }
+            pendingTarget.current = null;
+            finishOperation();
+            return true;
+          }}
+          onDeleted={(result) => {
+            const target = smartDeleteExchange;
+            setSmartDeleteExchange(null);
+            setNoticeTone('ok');
+            setItems((current) => current?.filter((candidate) => candidate.id !== target.id) ?? current);
+            setNotice(result.detachedSummary.length > 0
+              ? `已删除 Exchange「${target.name}」：${result.detachedSummary.join('；')}`
+              : `已删除 Exchange「${target.name}」`);
+          }}
         />
       ) : null}
     </div>
