@@ -108,8 +108,15 @@ it('MongoDB 工作台按需读实例内存，集合和已执行的 find 都能�
           expect(Math.min(...size), name).toBeGreaterThanOrEqual(44);
           await control.tap();
         };
+        const switchPane = async (name: RegExp) => {
+          if (!mobile) return;
+          const tab = page.getByRole('tab', { name });
+          await tab.tap();
+          expect(await tab.getAttribute('aria-selected')).toBe('true');
+        };
         await activate('操作面板');
         await page.getByText('订单 1', { exact: true }).waitFor();
+        await switchPane(/^库与集合/);
         expect(samples).toBe(0);
         await activate('查看实例内存 · RSS / WiredTiger');
         const panel = page.getByRole('region', { name: 'MongoDB 实例内存' });
@@ -122,6 +129,7 @@ it('MongoDB 工作台按需读实例内存，集合和已执行的 find 都能�
         expect(await panel.innerText()).toContain('读入 57');
         await details.click();
         if (process.env.CDS_APPROVAL_EVIDENCE) await page.screenshot({ path: path.join(process.env.CDS_APPROVAL_EVIDENCE, (mobile ? 'mongo-' : 'mongo-wide-') + theme + '.png') });
+        await switchPane(/^查询与结果/);
         await activate('下一页');
         await page.getByText('订单 51', { exact: true }).waitFor();
         expect(await button('下一页').isDisabled()).toBe(true);
@@ -134,6 +142,7 @@ it('MongoDB 工作台按需读实例内存，集合和已执行的 find 都能�
         await page.getByText('订单 51', { exact: true }).waitFor();
         expect(queries.map(q => q.offset)).toEqual([0, 50]);
         expect(queries[1].command).toBe(queries[0].command);
+        await switchPane(/^库与集合/);
         await activate('刷新实例内存');
         await panel.getByRole('alert').waitFor();
         expect(await panel.innerText()).not.toContain('185 MiB');
