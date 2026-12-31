@@ -173,6 +173,26 @@ test('图格露出一半时区分可以滚到的文字和真正被隐藏的文�
   assert.match(r.charts[0], /缺名 1 格/);
 });
 
+test('中心可点仍要查裁切后的高度，能滚出完整按钮的单列复查', () => {
+  const r = measure(`<div style="height:24px;overflow:hidden"><button>只有上半</button></div>
+    <div style="height:64px;overflow:auto"><div style="height:40px"></div>
+    <button style="display:block">可以滚出</button></div>`);
+  assert.equal(r.controls.length, 1);
+  assert.match(r.controls[0], /80×24，触区不足/);
+  assert.equal(r.deferred.length, 1);
+});
+
+test('数据格里完全横向裁掉的标签算缺名，整格不可见时不计入样本', () => {
+  const chart = (x, tile = 0) => `<svg style="overflow:hidden" width="180" height="80">
+    <g><title>详情</title><rect x="${tile}" width="160" height="80"/>
+    <text x="${x}" y="40" font-size="16">请求量</text></g></svg>`;
+  const r = measure(chart(400) + chart(410, 400) + chart(6) +
+    '<div style="width:80px;overflow:hidden">' + chart(100) + '</div>');
+  assert.equal(r.cells, 3);
+  assert.equal(r.charts.length, 2);
+  assert.ok(r.charts.every(c => c.includes('缺名 1 格')));
+});
+
 test('正式测量入口调用同一检查，覆盖三档手机和桌面，不把缺样本算通过', () => {
   const cli = readFileSync(new URL('../../.claude/skills/map-design/scripts/measure.mjs', import.meta.url), 'utf8');
   assert.match(cli, /await tab\.evaluate\(probeMobileReadability\)/);

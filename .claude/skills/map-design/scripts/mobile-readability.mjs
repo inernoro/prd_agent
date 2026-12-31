@@ -1,13 +1,15 @@
 // 保持为可直接 page.evaluate 的函数。原型和已登录的预览都量浏览器实际画出的 CSS 像素。
 // 只读，不触发点击，不返回正文、输入值或数据格的 title。
 export function probeMobileReadability() {
-  // checkVisibility 不判断祖先滚动区的裁切。求每层可见纵向区间，水平裁切另行报错。
-  const viewport = { top: 0, bottom: innerHeight };
+  // checkVisibility 不判断祖先滚动区的裁切。求每层和视口共同可见的矩形。
+  const viewport = { top: 0, bottom: innerHeight, left: 0, right: innerWidth };
   const cache = new WeakMap();
   // 定位弹层可以越过中间的滚动区。沿浏览器实际选择的定位包含块走，
   // 固定到视口时 offsetParent 为 null，受 transform 约束时仍需检查该层。
   const clipParent = (el) => el instanceof HTMLElement && /^(absolute|fixed)$/.test(getComputedStyle(el).position)
     ? el.offsetParent : el.parentElement;
+  // 内联 svg 自身仍有视口，不能像普通行内文字一样跳过。
+  const clips = (el, style) => style.display !== 'contents' && (style.display !== 'inline' || el instanceof SVGSVGElement);
   const contentBounds = (el) => {
     if (!el || el === document.documentElement) return viewport;
     if (cache.has(el)) return cache.get(el);
@@ -17,10 +19,19 @@ export function probeMobileReadability() {
     const clipped = style.clipPath === 'inset(50%)' ||
       (/^(absolute|fixed)$/.test(style.position) && style.clip === 'rect(0px, 0px, 0px, 0px)');
     let value = contentBounds(clipParent(el));
-    if (clipped) value = { top: 0, bottom: 0 };
-    else if (style.overflowY !== 'visible' && style.display !== 'inline' && style.display !== 'contents') {
-      const top = el.getBoundingClientRect().top + el.clientTop;
-      value = { top: Math.max(value.top, top), bottom: Math.min(value.bottom, top + el.clientHeight) };
+    if (clipped) value = { top: 0, bottom: 0, left: 0, right: 0 };
+    else if ((style.overflowY !== 'visible' || style.overflowX !== 'visible') && clips(el, style)) {
+      const box = el.getBoundingClientRect();
+      const top = box.top + el.clientTop, left = box.left + el.clientLeft;
+      value = { ...value };
+      if (style.overflowY !== 'visible') {
+        value.top = Math.max(value.top, top);
+        value.bottom = Math.min(value.bottom, top + el.clientHeight);
+      }
+      if (style.overflowX !== 'visible') {
+        value.left = Math.max(value.left, left);
+        value.right = Math.min(value.right, left + el.clientWidth);
+      }
     }
     cache.set(el, value);
     return value;
@@ -71,7 +82,7 @@ export function probeMobileReadability() {
       parseFloat(style.paddingTop) + (parseFloat(getComputedStyle(el).marginTop) || 0);
   };
   // 从内向外推算一个点可以到达的纵向区间。外层能滚，不代表内层被裁掉的点能移出来。
-  const reachable = (el, y, min = 0, max = innerHeight, cover = null) => {
+  const reachable = (el, y, min = 0, max = innerHeight, cover = null, radius = 0) => {
     let from = y, to = y, pinned = 0;
     for (let child = el, p = clipParent(child); p; child = p, p = clipParent(child)) {
       const position = getComputedStyle(child);
@@ -86,10 +97,10 @@ export function probeMobileReadability() {
         to += Math.max(0, p.scrollTop - pinned);
       }
       if (page || /^(auto|scroll|hidden)$/.test(style.overflowY)) pinned = 0;
-      if (!page && style.overflowY !== 'visible' && style.display !== 'inline' && style.display !== 'contents') {
+      if (!page && style.overflowY !== 'visible' && clips(p, style)) {
         const top = p.getBoundingClientRect().top + p.clientTop;
-        from = Math.max(from, top);
-        to = Math.min(to, top + p.clientHeight - 0.5);
+        from = Math.max(from, top + radius);
+        to = Math.min(to, top + p.clientHeight - radius - 0.5);
         if (from > to) return false;
       }
       // 吸顶栏与内容一同移动的外层，不能增加两者之间的距离。
@@ -150,16 +161,22 @@ export function probeMobileReadability() {
     const cx = Math.max(22, Math.min(x, innerWidth - 22));
     const cy = Math.max(22, Math.min(y, innerHeight - 22));
     const narrow = box.width < 43.5 && (!hits(el, cx - 21.5, y) || !hits(el, cx + 21.5, y));
-    const low = box.height < 43.5 && (!hits(el, x, cy - 21.5) || !hits(el, x, cy + 21.5));
-    if (!narrow && low && cy !== y && reachable(el, y, 22, innerHeight - 21.5)) {
+    const shownHeight = Math.min(box.bottom, bottom) - Math.max(box.top, top);
+    const low = shownHeight < 43.5 && (!hits(el, x, cy - 21.5) || !hits(el, x, cy + 21.5));
+    const atEdge = y - 21.5 < top || y + 21.5 >= bottom;
+    if (!narrow && low && atEdge && reachable(el, y, 22, innerHeight - 21.5, null, 21.5)) {
       tested--; deferred.push(tag); continue;
     }
     if (narrow || low) {
-      controls.push(`${tag} ${Math.round(box.width)}×${Math.round(box.height)}，触区不足`);
+      controls.push(`${tag} ${Math.round(box.width)}×${Math.round(shownHeight)}，触区不足`);
     }
   }
 
   // 只检查有数据语义的矩形单元，避开图例、图标、坐标轴和分组标题。
+  const inWidth = (el, box) => {
+    const { left, right } = contentBounds(el);
+    return Math.min(right, box.right) > Math.max(left, box.left);
+  };
   let cells = 0;
   for (const svg of root.querySelectorAll('svg')) {
     if (!visible(svg) || svg.closest('button, a, [role="button"]')) continue;
@@ -171,13 +188,13 @@ export function probeMobileReadability() {
       const tile = group.querySelector(':scope > rect');
       if (!visible(tile)) continue;
       const box = tile.getBoundingClientRect();
-      if (box.right <= 0 || box.left >= innerWidth) continue;
+      if (!inWidth(tile, box)) continue;
       cells++;
       const label = group.querySelector(':scope > text');
       const text = label?.textContent.trim();
       const ink = label?.getBoundingClientRect();
       // 部分露出的格子，其文字可能还在滚动区内。只把确实没有或无法显示的标签算作缺名。
-      if (!text || !painted(label) || !ink.width || !ink.height ||
+      if (!text || !painted(label) || !ink.width || !ink.height || !inWidth(label, ink) ||
           (!visible(label) && !reachable(label, ink.top + ink.height / 2))) counts.blank++;
       else {
         if (/^.{0,2}(?:…|\.\.\.)$/u.test(text)) counts.short++;
