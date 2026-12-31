@@ -581,7 +581,7 @@ export function AccessKeysTab({ onToast, mobileActions }: {
       </section>
 
       <Dialog open={signOpen && !signUnknown && !visibleFresh} onOpenChange={(open) => { if (!signing) { setSignOpen(open); if (!open) setSignError(''); } }}>
-        <DialogContent frame sheet={mobile} className="max-w-[36rem]" style={{ width: '36rem' }} aria-describedby={undefined}>
+        <DialogContent frame sheet={mobile} className="ak-dialog max-w-[36rem]" style={{ width: '36rem' }} aria-describedby={undefined}>
           <div className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-3 border-b border-[hsl(var(--hairline))] px-5 py-4 pr-14">
             <DialogTitle className="text-base font-semibold">签发新 Key</DialogTitle>
             <Segmented label="授权方式" mobile={mobile} value={signWay} disabled={signing} options={[['sign', '我来签发'], ['ask', '让 Agent 申请']]} onChange={setSignWay} />
@@ -957,7 +957,7 @@ function ApprovalGuide({ mobile }: { mobile: boolean }): JSX.Element {
       <DialogTrigger asChild>
         <Button type="button" variant="secondary" className={mobile ? 'cds-touch-target' : actionClass}>{mobile ? null : <ShieldCheck />}审批方式</Button>
       </DialogTrigger>
-      <DialogContent frame sheet={mobile} className="max-w-[38rem]" style={{ width: '38rem' }}>
+      <DialogContent frame sheet={mobile} className="ak-dialog max-w-[38rem]" style={{ width: '38rem' }}>
         <div className="shrink-0 px-5 pb-3 pt-4">
           <DialogTitle className="pr-10 text-base font-semibold">审批方式</DialogTitle>
           <DialogDescription className="mt-1">{policy.summary}</DialogDescription>
