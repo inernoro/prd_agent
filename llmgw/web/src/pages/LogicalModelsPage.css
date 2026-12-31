@@ -6,7 +6,7 @@
 }
 
 .lg-logical-model-grid {
-  grid-template-columns: minmax(200px, 2.2fr) minmax(210px, 2.3fr) minmax(148px, 1.3fr) minmax(96px, 0.9fr) minmax(208px, auto);
+  grid-template-columns: minmax(240px, 2.5fr) minmax(210px, 2.2fr) minmax(148px, 1.25fr) minmax(88px, 0.8fr) minmax(196px, auto);
 }
 
 /* 桌面端及常见笔记本/分屏宽（>= 641px 容器）严格锁定单行等高（68px），消除过早塌陷成堆叠卡片与行高起伏。 */
@@ -54,11 +54,12 @@
   }
 }
 
-/* 笔记本与分屏中宽档（641px–960px 容器，如 900–1260px 窗口展开侧栏）：保留表头与 68px 五列等高，收紧列下限与操作按钮间距。 */
-@container (min-width: 641px) and (max-width: 960px) {
+/* 笔记本中宽档（761px–960px 容器，如 1120px 窗口展开侧栏）：隐藏装饰迷你图、压缩操作按钮内边距，
+   把空间还给模型名称与上游列，避免标题被徽章挤成两三个字。 */
+@container (min-width: 761px) and (max-width: 960px) {
   .lg-logical-model-grid {
-    grid-template-columns: minmax(140px, 1.9fr) minmax(130px, 1.8fr) minmax(78px, 0.95fr) minmax(66px, 0.75fr) minmax(160px, auto);
-    gap: 6px !important;
+    grid-template-columns: minmax(244px, 2.8fr) minmax(172px, 2.0fr) minmax(108px, 1.0fr) minmax(60px, 0.65fr) auto;
+    gap: 8px !important;
   }
 
   .lg-collection-list .lg-logical-model-grid:not(.lg-logical-model-heading),
@@ -66,8 +67,16 @@
     padding: 0 10px !important;
   }
 
-  .lg-lm-usage-cell > svg {
-    display: none;
+  .lg-lm-primary-row {
+    gap: 4px !important;
+  }
+
+  .lg-lm-primary-row > :not(strong) {
+    padding: 0 5px !important;
+  }
+
+  .lg-lm-usage-cell svg {
+    display: none !important;
   }
 
   .lg-collection-list .lg-logical-model-actions {
@@ -75,8 +84,46 @@
   }
 
   .lg-collection-list .lg-logical-model-actions button {
-    padding: 3px 5px;
-    font-size: var(--fs-caption);
+    padding: 0 5px !important;
+    min-height: 28px !important;
+    font-size: var(--fs-caption) !important;
+  }
+}
+
+/* 分屏窄桌面档（641px–760px 容器，如 900px 窗口展开侧栏）：隐藏次级 30 天用量列，
+   维持干净四列 68px 等高表格，确保模型名、对照上游与状态不挤成单字折行（完整用量在“查看”详情内）。 */
+@container (min-width: 641px) and (max-width: 760px) {
+  .lg-logical-model-grid {
+    grid-template-columns: minmax(215px, 2.6fr) minmax(156px, 1.9fr) minmax(60px, 0.65fr) auto;
+    gap: 8px !important;
+  }
+
+  .lg-collection-list .lg-logical-model-grid:not(.lg-logical-model-heading),
+  .lg-collection-list .lg-logical-model-heading {
+    padding: 0 10px !important;
+  }
+
+  .lg-lm-usage-col,
+  .lg-lm-usage-cell {
+    display: none !important;
+  }
+
+  .lg-lm-primary-row {
+    gap: 4px !important;
+  }
+
+  .lg-lm-primary-row > :not(strong) {
+    padding: 0 5px !important;
+  }
+
+  .lg-collection-list .lg-logical-model-actions {
+    gap: 2px !important;
+  }
+
+  .lg-collection-list .lg-logical-model-actions button {
+    padding: 0 5px !important;
+    min-height: 28px !important;
+    font-size: var(--fs-caption) !important;
   }
 }
 

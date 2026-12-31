@@ -45,6 +45,7 @@ import {
   resolveLogTableColumns,
   effectiveLogTablePreferences,
   applyResponsiveLogTablePreferenceChange,
+  computeLogsFilterPanelPosition,
   LOG_TABLE_DENSITIES,
   fmtShortTime,
   fmtDate,
@@ -1658,9 +1659,59 @@ export function LogsView() {
     filterPlatformId.trim(),
     filterPurpose.trim(),
   ].filter(Boolean).length;
+  const filterMenuRef = useRef<HTMLDetailsElement>(null);
+  const [filterOpen, setFilterOpen] = useState(false);
+  const [filterPanelStyle, setFilterPanelStyle] = useState<CSSProperties | undefined>(undefined);
+  const positionFilterPanel = useCallback(() => {
+    const details = filterMenuRef.current;
+    if (!details?.open) return;
+    const summary = details.querySelector('summary')?.getBoundingClientRect();
+    if (!summary) return;
+    const actionsRect = details.closest('.lg-log-page-actions')?.getBoundingClientRect();
+    const contentRect = details.closest('.lg-console-content')?.getBoundingClientRect();
+    const pos = computeLogsFilterPanelPosition({
+      triggerBottom: summary.bottom,
+      anchorRight: actionsRect ? actionsRect.right : summary.right,
+      viewportWidth: window.innerWidth || 1024,
+      viewportHeight: window.innerHeight || 768,
+      contentLeft: contentRect?.left,
+      contentRight: contentRect?.right,
+    });
+    setFilterPanelStyle({
+      position: 'fixed',
+      top: pos.top,
+      left: pos.left,
+      right: 'auto',
+      width: pos.width,
+      maxHeight: pos.maxHeight,
+    });
+  }, []);
+
+  useEffect(() => {
+    if (!filterOpen) return undefined;
+    const raf = window.requestAnimationFrame(positionFilterPanel);
+    const onPointerDown = (event: PointerEvent) => {
+      const details = filterMenuRef.current;
+      if (details?.open && event.target instanceof Node && !details.contains(event.target)) {
+        details.removeAttribute('open');
+        setFilterOpen(false);
+      }
+    };
+    window.addEventListener('resize', positionFilterPanel);
+    window.addEventListener('scroll', positionFilterPanel, true);
+    document.addEventListener('pointerdown', onPointerDown, true);
+    return () => {
+      window.cancelAnimationFrame(raf);
+      window.removeEventListener('resize', positionFilterPanel);
+      window.removeEventListener('scroll', positionFilterPanel, true);
+      document.removeEventListener('pointerdown', onPointerDown, true);
+    };
+  }, [filterOpen, positionFilterPanel]);
+
   const closeFilters = (panel: HTMLDetailsElement | null) => {
     setRequestIdDraft(filterRequestId);
     panel?.removeAttribute('open');
+    setFilterOpen(false);
     panel?.querySelector('summary')?.focus();
   };
   const clearFilters = () => {
@@ -1769,12 +1820,21 @@ export function LogsView() {
           <Button variant="ghost" size="sm" aria-label="刷新日志" title="刷新日志" onClick={refresh} disabled={loading || revalidating || sessLoading}>
             {loading || sessLoading ? <Spinner size={15} /> : <RefreshCw size={15} className={revalidating ? 'lg-log-spin' : undefined} />}
           </Button>
-          <details className="lg-log-filters lg-log-filter-menu" onKeyDownCapture={event => { if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); closeFilters(event.currentTarget); } }}>
+          <details className="lg-log-filters lg-log-filter-menu"
+            ref={filterMenuRef}
+            onToggle={(event) => {
+              const isOpen = event.currentTarget.open;
+              setFilterOpen(isOpen);
+              if (isOpen) positionFilterPanel();
+              else setFilterPanelStyle(undefined);
+            }}
+            onKeyDownCapture={event => { if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); closeFilters(event.currentTarget); } }}
+          >
             <summary aria-label="筛选日志" title="筛选日志">
               <SlidersHorizontal size={16} aria-hidden="true" /><span className="lg-filter-label">筛选</span>
               {activeFilterCount > 0 ? <span className="lg-log-filter-count">{activeFilterCount}</span> : null}
             </summary>
-            <div>
+            <div style={filterPanelStyle}>
               <div className="lg-log-filter-header"><strong>筛选请求</strong><button type="button" onClick={event => closeFilters(event.currentTarget.closest('details'))}>关闭筛选</button></div>
               <form
                 className="lg-log-search"

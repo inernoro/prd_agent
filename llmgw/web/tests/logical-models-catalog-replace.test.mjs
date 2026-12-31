@@ -364,11 +364,56 @@ test('公开模型分层页签、对照展示、人民币用量、调用契约�
     assert.equal(compactAfterReveal.visibleKeys.includes('input'), true, '显露后输入列必须立即回到表格');
     assert.equal(afterRevealInput.persisted.visibleKeys.includes('output'), true, '未改动输出列时不得误删宽屏持久化状态');
 
+    // 窄屏上游调用表的非必选 status 列同样可由齿轮恢复
+    const upstreamBase = logsHelpers.defaultLogTablePreferences(logsHelpers.UPSTREAM_COLUMNS);
+    const upstreamNarrow = logsHelpers.effectiveLogTablePreferences(upstreamBase, 'upstream', 'narrow', []);
+    assert.equal(upstreamNarrow.visibleKeys.includes('status'), false, '窄屏上游表默认收起状态列');
+    const upstreamAfterReveal = logsHelpers.applyResponsiveLogTablePreferenceChange(
+      logsHelpers.UPSTREAM_COLUMNS,
+      upstreamBase,
+      upstreamNarrow,
+      { ...upstreamNarrow, visibleKeys: [...upstreamNarrow.visibleKeys, 'status'] },
+      'upstream',
+      'narrow',
+      [],
+    );
+    assert.deepEqual(upstreamAfterReveal.tierRevealedKeys, ['status'], '窄屏上游表勾选状态列必须进入显露集合');
+    assert.equal(
+      logsHelpers.effectiveLogTablePreferences(upstreamAfterReveal.persisted, 'upstream', 'narrow', upstreamAfterReveal.tierRevealedKeys).visibleKeys.includes('status'),
+      true,
+      '窄屏上游表勾选状态列后必须重新显示',
+    );
+
+    // 8.5 日志筛选浮层在 900/1120/390 视口严格钳制在内容区与视口边界内
+    const filterAt900 = logsHelpers.computeLogsFilterPanelPosition({
+      triggerBottom: 152,
+      anchorRight: 884,
+      viewportWidth: 900,
+      viewportHeight: 720,
+      contentLeft: 224,
+      contentRight: 900,
+    });
+    assert.ok(filterAt900.left >= 224, `900px 筛选面板不得越过内容区左缘，实际 left=${filterAt900.left}`);
+    assert.ok(filterAt900.left + filterAt900.width <= 900 - 12, `900px 筛选面板不得越过视口右缘，实际 right=${filterAt900.left + filterAt900.width}`);
+    const filterAt390 = logsHelpers.computeLogsFilterPanelPosition({
+      triggerBottom: 152,
+      anchorRight: 378,
+      viewportWidth: 390,
+      viewportHeight: 844,
+    });
+    assert.ok(filterAt390.left >= 12 && filterAt390.left + filterAt390.width <= 390 - 12);
+
+    // 8.6 HelpTip（模型名录/生图契约 ? 浮层）必须走 createPortal + fixed 定位，杜绝窄屏右缘与容器底部裁切
+    const uiSrc = await readFile(new URL('../src/components/ui.tsx', import.meta.url), 'utf8');
+    assert.match(uiSrc, /createPortal\(panel,\s*document\.body\)/);
+    assert.match(uiSrc, /position:\s*'fixed'/);
+
     // 9. A3 全局表格与集合页侧栏中宽断点守卫：杜绝全局 1120px 刚性最小宽和 900px 侧栏反向变宽
     const a3Css = await readFile(new URL('../src/components/a3/a3.css', import.meta.url), 'utf8');
     assert.doesNotMatch(a3Css, /\.a3-table\s*\{[^}]*min-width:\s*1120px/);
     const collCss = await readFile(new URL('../src/components/CollectionView.css', import.meta.url), 'utf8');
     assert.match(collCss, /@media \(min-width: 861px\) and \(max-width: 1450px\)/);
+    assert.match(css, /@container \(min-width: 641px\) and \(max-width: 760px\)/);
   } finally {
     if (root) await act(async () => root.unmount());
     await server.close();

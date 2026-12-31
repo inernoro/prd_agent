@@ -379,9 +379,7 @@ export function effectiveLogTablePreferences(
 ): LogTablePreferences {
   const revealed = new Set(tierRevealedKeys);
   const hidden = new Set(
-    tierDefaultHiddenColumnKeys(tableKey, tier).filter(
-      (key) => (key === 'status' && tier === 'narrow') || !revealed.has(key),
-    ),
+    tierDefaultHiddenColumnKeys(tableKey, tier).filter((key) => !revealed.has(key)),
   );
   if (hidden.size === 0) return preferences;
   return {
@@ -404,9 +402,7 @@ export function applyResponsiveLogTablePreferenceChange(
   tier: LogViewportTier,
   tierRevealedKeys: string[],
 ): { persisted: LogTablePreferences; tierRevealedKeys: string[] } {
-  const tierOverrideable = new Set(
-    tierDefaultHiddenColumnKeys(tableKey, tier).filter((key) => !(key === 'status' && tier === 'narrow')),
-  );
+  const tierOverrideable = new Set(tierDefaultHiddenColumnKeys(tableKey, tier));
   const beforeSet = new Set(effectiveBefore.visibleKeys);
   const afterSet = new Set(nextFromSettings.visibleKeys);
   const added = nextFromSettings.visibleKeys.filter((key) => !beforeSet.has(key));
@@ -431,6 +427,43 @@ export function applyResponsiveLogTablePreferenceChange(
     }),
     tierRevealedKeys: Array.from(nextRevealed),
   };
+}
+
+/**
+ * 计算日志筛选浮层的视口与内容区安全坐标（fixed）：
+ * 桌面端右缘对齐整个操作组并严格钳制在可见内容区内，防止 900–1120px 展开侧栏时左侧越界或被 .lg-console-content 裁切；
+ * 移动端（< 768px）占满安全边距内视口宽度。
+ */
+export function computeLogsFilterPanelPosition(opts: {
+  triggerBottom: number;
+  anchorRight: number;
+  viewportWidth: number;
+  viewportHeight: number;
+  contentLeft?: number;
+  contentRight?: number;
+  margin?: number;
+  maxWidth?: number;
+}): { top: number; left: number; width: number; maxHeight: number } {
+  const margin = opts.margin ?? 12;
+  const maxWidth = opts.maxWidth ?? 720;
+  const vw = Math.max(280, opts.viewportWidth || 1024);
+  const vh = Math.max(320, opts.viewportHeight || 768);
+  const isDesktop = vw >= 768;
+  const safeLeft = isDesktop && opts.contentLeft != null
+    ? Math.max(margin, Math.round(opts.contentLeft) + 8)
+    : margin;
+  const safeRight = isDesktop && opts.contentRight != null
+    ? Math.min(vw - margin, Math.round(opts.contentRight) - 8)
+    : vw - margin;
+  const availableWidth = Math.max(240, safeRight - safeLeft);
+  const width = Math.min(maxWidth, availableWidth);
+  const targetRight = isDesktop
+    ? Math.min(safeRight, Math.max(safeLeft + width, Math.round(opts.anchorRight)))
+    : safeRight;
+  const left = Math.round(Math.max(safeLeft, Math.min(targetRight - width, safeRight - width)));
+  const top = Math.round(Math.max(margin, Math.min(opts.triggerBottom + 8, vh - 200)));
+  const maxHeight = Math.max(180, Math.min(Math.round(vh * 0.65), vh - top - margin));
+  return { top, left, width, maxHeight };
 }
 
 export function userLabel(it: LlmLogListItem): string {

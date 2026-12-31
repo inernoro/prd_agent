@@ -312,7 +312,7 @@
   }
   .lg-log-views .lg-log-range { width: 115px; }
   .lg-log-views .lg-log-filter-menu > summary { width: auto; gap: 6px; padding: 0 12px; }
-  .lg-log-views .lg-log-filter-menu > div { right: 0; max-width: calc(100vw - 24px); max-height: 60vh; overflow-y: auto; }
+  .lg-log-views .lg-log-filter-menu > div { max-width: calc(100vw - 24px); max-height: 65vh; overflow-y: auto; }
   .lg-log-views .lg-task-switch { gap: 0; background: var(--bg-surface); }
   .lg-log-views .lg-task-switch button { min-height: 28px; height: 28px !important; }
   .lg-logs-view .lg-log-table-head { background: var(--bg-base); }
