@@ -385,15 +385,29 @@
   cursor: not-allowed;
 }
 
+.mcp-standalone-shell {
+  min-height: 100%;
+  background: var(--bg-surface);
+  color: var(--text-primary);
+}
+
 .mcp-mode-bar {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
   flex-wrap: wrap;
-  padding: 10px 16px;
+  padding: 10px 24px;
   border-bottom: 1px solid var(--border-subtle);
   background: var(--bg-surface);
+}
+
+.mcp-mode-bar.is-wizard-overlay {
+  position: relative;
+  z-index: 6;
+  margin-top: 56px;
+  border-bottom: 0;
+  background: transparent;
 }
 
 @media (max-width: 980px) {

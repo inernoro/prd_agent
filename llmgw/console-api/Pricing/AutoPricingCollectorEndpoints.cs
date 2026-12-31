@@ -938,7 +938,12 @@ public static class AutoPricingCollectorEndpoints
         IConfiguration config,
         CancellationToken ct)
     {
-        var rawHost = config["CDS_HOST"] ?? Environment.GetEnvironmentVariable("CDS_HOST");
+        var rawHost = config["CDS_CONTROL_PLANE_URL"]
+            ?? Environment.GetEnvironmentVariable("CDS_CONTROL_PLANE_URL")
+            ?? config["CDS_PUBLIC_URL"]
+            ?? Environment.GetEnvironmentVariable("CDS_PUBLIC_URL")
+            ?? config["CDS_HOST"]
+            ?? Environment.GetEnvironmentVariable("CDS_HOST");
         var projectId = (config["CDS_PROJECT_ID"] ?? Environment.GetEnvironmentVariable("CDS_PROJECT_ID") ?? "prd-agent").Trim();
         if (string.IsNullOrWhiteSpace(rawHost))
         {
@@ -947,22 +952,23 @@ public static class AutoPricingCollectorEndpoints
                 Configured = false,
                 ProjectId = projectId,
                 Reachable = false,
-                Summary = "当前节点未配置 CDS_HOST，暂未探测云端 Codex / Agent 容器运行时；已改用内置公开价目与官方价目表。",
-                IntegrationHint = "如需接入 CDS 定时采集调度，请在控制台服务环境变量中注入 CDS_HOST 与 CDS_PROJECT_ID（可选 AI_ACCESS_KEY），待 Codex 运行时传输接入后即可自动启用。",
+                Summary = "当前节点未配置 CDS 控制面地址，暂未探测云端 Codex / Agent 容器运行时；已改用内置公开价目与官方价目表。",
+                IntegrationHint = "CDS 的 Codex CLI 云端运行时现阶段仍处于规划态（planned），可直接点击下方「扫描未定价模型」通过 OpenRouter 公开价目源与内置官方价目表立即补价。",
             };
         }
 
-        if (!Uri.TryCreate(rawHost.TrimEnd('/') + "/", UriKind.Absolute, out var baseUri)
+        var trimmedHost = rawHost.Trim();
+        if (!Uri.TryCreate(trimmedHost.TrimEnd('/') + "/", UriKind.Absolute, out var baseUri)
             || (baseUri.Scheme != Uri.UriSchemeHttp && baseUri.Scheme != Uri.UriSchemeHttps))
         {
             return new CdsRuntimeProviderStatusDto
             {
-                Configured = true,
-                Host = rawHost,
+                Configured = false,
+                Host = trimmedHost,
                 ProjectId = projectId,
                 Reachable = false,
-                Summary = "CDS_HOST 地址格式无效，无法执行运行时探测。",
-                IntegrationHint = "请确认 CDS_HOST 为完整的 http(s):// 地址。",
+                Summary = "当前环境注入的 CDS_HOST 为容器内网桥接主机，未配置外部控制面 URL（且 CDS Codex 运行时现阶段为 planned 规划中）；已自动切换至公开价目与内置官方价目表。",
+                IntegrationHint = "如需在容器内直接探测 CDS 控制面，可配置完整 https:// 地址到 CDS_CONTROL_PLANE_URL；不影响当前直接执行自动补价。",
             };
         }
 
@@ -1037,11 +1043,15 @@ public static class AutoPricingCollectorEndpoints
             var arrayEl = root;
             if (root.ValueKind == JsonValueKind.Object)
             {
-                if (root.TryGetProperty("providers", out var p1) && p1.ValueKind == JsonValueKind.Array)
+                if (root.TryGetProperty("items", out var pItems) && pItems.ValueKind == JsonValueKind.Array)
+                    arrayEl = pItems;
+                else if (root.TryGetProperty("providers", out var p1) && p1.ValueKind == JsonValueKind.Array)
                     arrayEl = p1;
                 else if (root.TryGetProperty("data", out var dataEl))
                 {
                     if (dataEl.ValueKind == JsonValueKind.Array) arrayEl = dataEl;
+                    else if (dataEl.ValueKind == JsonValueKind.Object && dataEl.TryGetProperty("items", out var p2i) && p2i.ValueKind == JsonValueKind.Array)
+                        arrayEl = p2i;
                     else if (dataEl.ValueKind == JsonValueKind.Object && dataEl.TryGetProperty("providers", out var p2) && p2.ValueKind == JsonValueKind.Array)
                         arrayEl = p2;
                     else return list;

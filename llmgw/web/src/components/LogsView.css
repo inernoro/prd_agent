@@ -352,6 +352,14 @@
 @media (max-width: 767px) {
   .lg-logs-view .lg-logs-heading { align-items: flex-start; }
   .lg-filter-label { display: none; }
+  .lg-log-views .lg-log-range {
+    height: 34px;
+    min-height: 34px;
+    padding: 0 10px;
+    line-height: 1.2;
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
   .lg-logs-view .lg-log-summary-strip { gap: 6px 12px; padding: 10px; font-size: var(--fs-caption); }
   .lg-log-summary-strip > span + span { border: none; padding: 0; margin: 0; }
   .lg-steps-title { flex-wrap: wrap; gap: 4px; padding: 6px; }

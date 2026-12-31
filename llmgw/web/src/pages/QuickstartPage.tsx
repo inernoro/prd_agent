@@ -1286,32 +1286,41 @@ export function QuickstartPage() {
     ? `已签发 · ${bundle.appCallerCode} · 团队 ${selectedTeam?.name ?? '未指定'} · ${budgetPair.monthly !== null ? `${budgetPair.monthly} USD/月` : '预算不限'}`
     : '';
 
-  return (
-    <GatewayQuickstartStage>
-      <div className="mcp-mode-bar" data-a3="quickstart-mode-bar">
-        <Seg
-          label="工作台模式"
-          testid="quickstart-mode-seg"
-          value={workMode}
-          onChange={setWorkMode}
-          items={[
-            { key: 'wizard', label: '手动接入向导' },
-            { key: 'mcp', label: 'AI 操作台' },
-          ]}
-        />
-        <span className="a3-t3 a3-mono">
-          {workMode === 'mcp' ? 'MCP JSON-RPC /gw/mcp' : '向导与测试'}
-        </span>
-      </div>
-      {workMode === 'mcp' ? (
+  const modeBar = (
+    <div className={`mcp-mode-bar${workMode === 'wizard' ? ' is-wizard-overlay' : ''}`} data-a3="quickstart-mode-bar">
+      <Seg
+        label="工作台模式"
+        testid="quickstart-mode-seg"
+        value={workMode}
+        onChange={setWorkMode}
+        items={[
+          { key: 'wizard', label: '手动接入向导' },
+          { key: 'mcp', label: 'AI 操作台' },
+        ]}
+      />
+      <span className="a3-t3 a3-mono">
+        {workMode === 'mcp' ? 'MCP JSON-RPC /gw/mcp' : '向导与测试'}
+      </span>
+    </div>
+  );
+
+  if (workMode === 'mcp') {
+    return (
+      <div className="mcp-standalone-shell">
+        {modeBar}
         <PageShell>
           <PageBody>
             <McpWorkbenchPanel onSwitchToManual={() => setWorkMode('wizard')} />
           </PageBody>
         </PageShell>
-      ) : (
-        <>
-    <PageShell className={isIntentScreen ? 'is-intent' : 'is-flow'}>
+      </div>
+    );
+  }
+
+  return (
+    <GatewayQuickstartStage>
+      {modeBar}
+      <PageShell className={isIntentScreen ? 'is-intent' : 'is-flow'}>
       {isIntentScreen ? <h1 className="gateway-visually-hidden">模型网关接入</h1> : <PageHeader
         key={flowStep}
         title={flowTitle}
@@ -1984,8 +1993,6 @@ export function QuickstartPage() {
       </PageBody>
     </PageShell>
     {isIntentScreen && <GatewayEntryCorners key={draftScope} scope={draftScope} disabled={!canCreateAccess} onChoose={chooseIntent} />}
-      </>
-      )}
     </GatewayQuickstartStage>
   );
 }
