@@ -14,6 +14,7 @@ const mocks = vi.hoisted(() => ({
 }));
 vi.mock('@/services', () => mocks);
 vi.mock('@/services/real/accountSafety', () => mocks);
+vi.mock('@/components/daily-tips/TipsEntryButton', () => ({ TipsEntryButton: () => <span>个人教程</span> }));
 vi.mock('@/hooks/useBreakpoint', () => ({ useBreakpoint: () => ({ isMobile: false }), useIsMobile: () => false }));
 vi.mock('@/components/ui/UserProfilePopover', () => ({ UserProfilePopover: ({ children }: { children: React.ReactNode }) => children }));
 vi.mock('@/components/ui/AvatarEditDialog', () => ({ AvatarEditDialog: () => null }));
@@ -102,6 +103,7 @@ it('查看身份只显示本人有权读取的群组，退出前撤销委托', a
   expect(host.textContent).toContain('当前身份 合成乙（b）');
   expect(host.textContent).toContain('合成项目');
   expect(host.textContent).not.toContain('hidden-invite');
+  expect(host.textContent).not.toContain('个人教程');
   await act(async () => button('退出查看并重新登录').click());
   expect(mocks.endView).toHaveBeenCalledTimes(1);
   expect(useAuthStore.getState().isAuthenticated).toBe(false);

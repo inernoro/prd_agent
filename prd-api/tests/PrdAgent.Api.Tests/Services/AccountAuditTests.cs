@@ -166,6 +166,15 @@ public sealed class AccountAuditTests
         Assert.Equal(plan.Snapshots.Keys.ToArray(), scope.Targets);
         Assert.DoesNotContain("never-record-this", JsonSerializer.Serialize(journal.Entries.Values));
         await db.Users.UpdateOneAsync(u => u.UserId == "observer-c", Builders<User>.Update.Set(u => u.DisplayName, "later"));
+        // An incomplete restore can re-run one-time grants. Never approve the changed identity.
+        await db.Users.UpdateOneAsync(u => u.UserId == "viewer-b",
+            Builders<User>.Update.Set(u => u.PermAllow, new List<string> { "access", "emergence-agent.use" }));
+        var drift = Request(AccountChanges.Restore);
+        var blocked = await changes.PrepareAsync(drift, drift.Action, ["viewer-b"], default);
+        Assert.Equal("changed", Assert.Single(blocked!.Items).Blocked);
+        Assert.NotNull((await db.Users.Find(u => u.UserId == "viewer-b").SingleAsync()).Removal);
+        await db.Users.UpdateOneAsync(u => u.UserId == "viewer-b",
+            Builders<User>.Update.Set(u => u.PermAllow, removed.PermAllow));
         var restore = Request(AccountChanges.Restore);
         var review = await Plan(changes, cache.Object, restore, "viewer-b");
         journal.FailStage = "completion";

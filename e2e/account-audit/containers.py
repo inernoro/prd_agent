@@ -80,6 +80,8 @@ def main():
         wait(service,'ready')
         first = exercise('initial','sealed')
         docker('rm','-f', launched[-1])
+        first['sourceRemovedAt'] = int(time.time()*1000)
+        first['protectedCutAgeMs'] = first['sourceRemovedAt'] - first['cut']
         launched.pop()
         second = exercise('restore','verified')
         assert first['worker'] == second['previousWorker'] != second['worker']

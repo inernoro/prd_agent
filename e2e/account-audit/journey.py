@@ -29,6 +29,15 @@ SSL = ssl.create_default_context(cafile=str(ca))
 CIPHER = AESGCM(bytes.fromhex(config['CIPHER']))
 PASS = {ACTOR: 'Ax!' + config['A'] + '8', TARGET: 'Bx!' + config['B'] + '7'}
 RIGHTS = ['access', 'groups.read']
+MIGRATION = 'emergence-agent-use-from-access-2026-04'
+
+
+def check_policy(db, target):
+    # Without the migration marker MAP can re-grant a previously withdrawn permission on boot.
+    assert db.appsettings.find_one({'_id':'global', 'CompletedOneTimeMigrations':MIGRATION})
+    member = db.users.find_one({'_id':target})
+    assert member['PermAllow'] == RIGHTS and not member.get('PermDeny')
+    assert not member.get('SystemRoleKey') or member['SystemRoleKey']=='none'
 
 
 def vault(name, data=None):
@@ -70,13 +79,15 @@ def restore(db, manifest):
     assert update['member']['AccountRevision'] == manifest['operation']
     subprocess.run(['mongorestore', '--archive', '--gzip', '--stopOnError',
                     '--nsInclude=' + DATABASE + '.users', '--nsInclude=' + DATABASE + '.groups',
-                    '--nsInclude=' + DATABASE + '.groupmembers'], input=base, check=True,
+                    '--nsInclude=' + DATABASE + '.groupmembers', '--nsInclude=' + DATABASE + '.appsettings',
+                    '--nsInclude=' + DATABASE + '.system_roles'], input=base, check=True,
                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    assert db.users.find_one({'_id': manifest['target']})['PermAllow'] == RIGHTS
+    check_policy(db, manifest['target'])
     assert db.groups.find_one({'_id': PROJECT})['GroupName'] == 'Before'
     assert db.users.replace_one({'_id': manifest['target'], 'Removal': None}, update['member']).modified_count == 1
     assert db.groups.replace_one({'_id': PROJECT, 'GroupName': 'Before'}, update['group']).modified_count == 1
     assert db.users.find_one({'_id': manifest['target']})['Removal']['OperationId'] == manifest['operation']
+    check_policy(db, manifest['target'])
     anchor = verified()
     assert anchor['head'] >= manifest['head']
     mark('snapshot-and-delta-replayed', previousWorker=manifest['worker'], originalOperation=manifest['operation'],
@@ -195,7 +206,7 @@ def check_chain(page, actor, target, operation, name):
     return event['eventId']
 
 
-def recover(page, db, target):
+def recover(page, db, target, baseline):
     mark('restore-via-users')
     click(page, '核对并恢复')
     response = confirm(page, '恢复账号', '/api/users/safety/restore')
@@ -206,11 +217,11 @@ def recover(page, db, target):
     fresh = authenticate(page, TARGET)
     assert fresh['user']['userId'] == target
     rights = api(page, 'authz/me', fresh['accessToken'])['effectivePermissions']
-    assert set(RIGHTS).issubset(rights)
+    assert set(RIGHTS).issubset(rights) and sorted(rights) == baseline
     assert 'Later' in json.dumps(api(page, 'groups', fresh['accessToken']))
     assert db.groupmembers.find_one({'GroupId': PROJECT, 'UserId': target})
     assert db.groups.find_one({'_id':PROJECT, 'OwnerId':target})['GroupName']=='Later'
-    assert db.users.find_one({'_id':target})['PermAllow'] == RIGHTS
+    check_policy(db, target)
     return response['operationId']
 
 
@@ -233,9 +244,11 @@ def exercise(page, db, manifest, began):
     if manifest:
         target = manifest['target']
         assert actor == manifest['actor']
+        check_policy(db, target)
+        mark('policy-after-startup', policyPreserved=True)
         event = check_chain(page, actor, target, manifest['operation'], 'after-replacement')
         assert event == manifest['event']
-        recovery = recover(page, db, target)
+        recovery = recover(page, db, target, manifest['permissions'])
         mark('original-user-available', recovery=recovery, originalEvent=event,
              elapsedMs=round((time.monotonic()-began)*1000), missingFixtureWrites=0)
         page.reload(wait_until='domcontentloaded')
@@ -245,7 +258,10 @@ def exercise(page, db, manifest, began):
         page.reload(wait_until='domcontentloaded')
     before = authenticate(page, TARGET)
     assert before['user']['userId'] == target
-    assert 'groups.read' in api(page, 'authz/me', before['accessToken'])['effectivePermissions']
+    rights = sorted(api(page, 'authz/me', before['accessToken'])['effectivePermissions'])
+    assert 'groups.read' in rights
+    if manifest:
+        assert rights == manifest['permissions']
     mark('switch-review')
     checkbox = page.get_by_label('选择 合成乙', exact=True)
     checkbox.wait_for()
@@ -278,6 +294,7 @@ def exercise(page, db, manifest, began):
     assert denied['identity']['grantId'] and denied['identity']['parentSessionRef']
     if not manifest:
         mark('snapshot')
+        check_policy(db, target)
         dump = subprocess.check_output(['mongodump', '--db', DATABASE, '--archive', '--gzip'],
                                         stderr=subprocess.DEVNULL)
         archive('base', dump)
@@ -308,10 +325,10 @@ def exercise(page, db, manifest, began):
         status = verified()
         archive('manifest', json.dumps(dict(actor=actor, target=target, base=base_hash, event=event,
             operation=operation, delta=hashlib.sha256(batch).hexdigest(), head=status['head'],
-            cut=cut, worker=proof['worker'])).encode())
-        mark('sealed', checkpoint=status['head'], cut=cut, lock=status['locks'])
+            cut=cut, worker=proof['worker'], permissions=rights)).encode())
+        mark('sealed', checkpoint=status['head'], cut=cut, lock=status['locks'], sealedAt=int(time.time()*1000))
     else:
-        second = recover(page, db, target)
+        second = recover(page, db, target, rights)
         api(page, 'authz/me', before['accessToken'], expected=401)
         until(lambda: json.loads(vault('verify'))['gaps']==0, 12)
         status = verified()

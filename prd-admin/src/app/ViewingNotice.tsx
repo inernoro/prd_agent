@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Button } from '@/components/design/Button';
-import { PageHeader } from '@/components/design/PageHeader';
 import { EmptyState, ListRow, Pager } from '@/components/design/ListPage';
 import { MapSpinner } from '@/components/ui/VideoLoader';
 import { getAdminAuthzMe, getAdminGroups } from '@/services';
@@ -75,12 +74,16 @@ export function ViewingNotice() {
   }, [navigate, viewing]);
   if (!viewing) return null;
   return <main className="mx-auto flex h-dvh max-w-4xl flex-col gap-4 px-4 py-5 text-token-primary">
-    <PageHeader title="只读查看" actions={<Button size="sm" variant="primary" disabled={leaving} onClick={async () => {
-      setLeaving(true);
-      if (!await closeAccountSession()) return;
-      useAuthStore.getState().logout('manual');
-      navigate('/login', { replace: true });
-    }}>{leaving ? <><MapSpinner size={14} />正在退出</> : '退出查看并重新登录'}</Button>} />
+    {/* PageHeader always mounts the personal tutorial loader, which a viewing grant cannot access. */}
+    <header className="flex shrink-0 flex-wrap items-center justify-between gap-2 md:min-h-10">
+      <h1 className="text-[18px] font-semibold leading-7">只读查看</h1>
+      <Button size="sm" variant="primary" className="max-md:min-h-11" disabled={leaving} onClick={async () => {
+        setLeaving(true);
+        if (!await closeAccountSession()) return;
+        useAuthStore.getState().logout('manual');
+        navigate('/login', { replace: true });
+      }}>{leaving ? <><MapSpinner size={14} />正在退出</> : '退出查看并重新登录'}</Button>
+    </header>
     <div className="flex flex-wrap gap-x-6 gap-y-2 break-all text-sm">
       <span>发起人 {viewing.actorId}</span>
       <span>当前身份 {user?.displayName}（{user?.userId}）</span>
