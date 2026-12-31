@@ -50,6 +50,7 @@ internal static partial class ApiLogQueries
                 Path = context.Request.PathBase.Add("/api/logs/api").Value, Expires = expires,
                 Secure = true, HttpOnly = true, SameSite = SameSiteMode.Strict
             });
+            Serilog.Log.Information("API 日志已保存短时核对凭据 EncodedBytes={EncodedBytes}", encoded.Length);
         }
     }
 
@@ -87,6 +88,7 @@ internal static partial class ApiLogQueries
                 { "collection", logs.CollectionNamespace.FullName }, { "scope", block.Address.Scope },
                 { "expires", cp.Source.Expires.ToUnixTimeMilliseconds() },
                 { "cutoff", new BsonDateTime(block.Cutoff.At!.Value) }, { "total", block.Total!.Value },
+                { "floor", new BsonDateTime(block.Keys[^1].Millis) },
                 { "stamp", cp.Stamp.ToBsonDocument() }, { "anchor", cp.Anchor }, { "pending", cp.Deferred },
                 { "verified", cp.Verified }, { "digest", digest },
                 { "values", options.Values }, { "completed", options.Completed }
@@ -110,6 +112,7 @@ internal static partial class ApiLogQueries
             return new Block(new Address(string.Empty, scope), 0, doc["total"].AsInt64, [], 0, source)
             {
                 Cutoff = new OpenTime(doc["cutoff"].ToUniversalTime(), true),
+                Floor = doc.GetValue("floor", BsonNull.Value) as BsonDateTime,
                 Checkpoint = new Checkpoint(BsonSerializer.Deserialize<WriteStamp>(doc["stamp"].AsBsonDocument),
                     doc["anchor"], doc["pending"].AsBsonArray, active, source, doc["verified"].AsBoolean),
                 Proof = new ResumeProof(doc["digest"].AsByteArray,

@@ -267,7 +267,7 @@ internal static partial class ApiLogQueries
 
     internal static async Task<HistoryPage> FirstPageAsync(IMongoCollection<ApiRequestLog> logs,
         FilterDefinition<ApiRequestLog> criteria, TimeRange range, bool targeted, int size, string viewer, CancellationToken ct,
-        TimeProvider? clock = null, string? previousKey = null, bool excludeRunning = false)
+        TimeProvider? clock = null, string? previousKey = null, bool excludeRunning = false, ResumeCache? resume = null)
     {
         var started = Stopwatch.GetTimestamp();
         var filter = range.Apply(criteria);
@@ -298,6 +298,10 @@ internal static partial class ApiLogQueries
             var previous = simple ? cache.PreviousWindow(scope, take) : null;
             var previousFloor = previous?.Keys[^1].Time is long ms ? new BsonDateTime(ms) : null;
             var cutoff = new OpenTime(range.To.HasValue ? null : (clock ?? TimeProvider.System).GetUtcNow().UtcDateTime, excludeRunning);
+            // 预览只借用排序下界，避免换进程后在预览和核对中各读三万行。下界不参与过滤，
+            // 不能证明旧结果有效。统计仍须核对全部排序键，重算时仍检查候选是否填满。
+            if (previousFloor == null && resume != null && size == 30 && DefaultPaths(filter, cutoff) != null)
+                previousFloor = Restore(resume, logs, scope)?.Floor;
             var previewFilter = cutoff.Apply(filter);
             HistoryPage SavePreview(Position[] keys, List<ApiRequestLog> rows, BsonDateTime? floor)
             {

@@ -1452,6 +1452,11 @@ public class ApiLogQueriesTests
                     return Result(new BsonDocument { { "_id", "z" }, { "bytes", 123 }, { "AppName", "new" } },
                         new BsonDocument { { "_id", "noise" }, { "bytes", 123 }, { "ClientType", "filtered" } }, edge);
                 }
+                if (resume)
+                {
+                    var reusableFloor = reads > 0 && scenario is "resume" or "resume-wrong-key" or "resume-mutation";
+                    Assert.Equal(reusableFloor ? 2048 : 30001, stages[2]["$limit"].ToInt32());
+                }
                 return Result(new BsonDocument
                 {
                     { "n", 30001 }, { "floor", new BsonDateTime(1000) }, { "ids", new BsonArray(positions.Take(90)) }
@@ -1589,7 +1594,8 @@ public class ApiLogQueriesTests
         async Task<ApiLogQueries.HistoryPage> Open()
         {
             var page = await ApiLogQueries.FirstPageAsync(logs.Object, criteria, default, false, 30,
-                viewer, default, clock, excludeRunning: true);
+                viewer, default, clock, excludeRunning: true,
+                resume: resume ? new ApiLogQueries.ResumeCache(protection, http, clock) : null);
             return await ApiLogQueries.TotalAsync(logs.Object, criteria, default, false, 30,
                 page.PreviewKey, viewer, default, resume ? new ApiLogQueries.ResumeCache(protection, http, clock) : null);
         }

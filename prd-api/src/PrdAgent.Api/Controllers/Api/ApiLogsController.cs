@@ -215,12 +215,13 @@ public class ApiLogsController : ControllerBase
         }
         else if (page == 1 && status != "running")
         {
+            var resume = _protection == null ? null : new ApiLogQueries.ResumeCache(_protection, HttpContext);
             if (phase == "page")
                 history = await ApiLogQueries.FirstPageAsync(logs, filter, range, targeted, pageSize, this.GetRequiredUserId(), ct,
-                    previousKey: previewKey, excludeRunning: excludeRunning);
+                    previousKey: previewKey, excludeRunning: excludeRunning, resume: resume);
             else if (phase == "total")
                 history = await ApiLogQueries.TotalAsync(logs, filter, range, targeted, pageSize, previewKey,
-                    this.GetRequiredUserId(), ct, _protection == null ? null : new ApiLogQueries.ResumeCache(_protection, HttpContext));
+                    this.GetRequiredUserId(), ct, resume);
         }
         (List<ApiRequestLog> rawItems, long? total) = history != null
             ? (history.Items, history.Total)
