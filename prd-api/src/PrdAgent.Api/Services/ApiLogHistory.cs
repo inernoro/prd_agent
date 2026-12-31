@@ -21,7 +21,7 @@ internal static partial class ApiLogQueries
         public OpenTime Cutoff { get; init; }
         public BsonDateTime? Oldest { get; init; }
         public BsonDateTime? Floor { get; init; }
-        public long? PreviousCount { get; init; }
+        public Checkpoint? Checkpoint { get; init; }
         public long ReadStarted { get; init; }
         public Address? Completed { get; set; }
         public long End => Start + Keys.Count;
@@ -61,14 +61,15 @@ internal static partial class ApiLogQueries
             TryFind(address, offset) ?? throw new HistoryExpiredException();
 
         // 只借用同一查看者、条件、页大小的已核对键。读取提示不延长旧窗口寿命。
-        public Block? PreviousWindow(string scope, int take)
+        public Block? PreviousWindow(string scope, int take, bool checkpointOnly = false)
         {
             lock (_blocks)
             {
                 RemoveExpired();
                 foreach (var block in _blocks)
                     if (block.Start == 0 && block.Address.Scope == scope && block.Total != null &&
-                        block.Keys.Count == take && block.Keys[^1].Time.HasValue)
+                        block.Keys.Count == take && block.Keys[^1].Time.HasValue &&
+                        (!checkpointOnly || block.Checkpoint != null))
                         return block;
                 return null;
             }
@@ -210,13 +211,29 @@ internal static partial class ApiLogQueries
             var take = WindowSize(size) + 1;
             var initial = prior == null && !targeted;
             var readStarted = Stopwatch.GetTimestamp();
-            var ranked = initial && preview?.Floor is { } floor
-                ? await RankBroadAsync(logs, match, take, started, ct, floor, trackOldest,
-                    preview.PreviousCount, broad && cutoff.At.HasValue && !widePreview)
-                : await RankAsync(logs, match, take, true, targeted, started, ct,
-                    initial && broad ? new BsonDocument("$natural", -1) : null);
+            BsonDateTime? oldestTime = null;
+            Checkpoint? checkpoint = null;
+            (Position[] keys, long count, long bytes) window;
+            if (initial && preview?.Floor is { } floor &&
+                (trackOldest || (broad && (cutoff.At.HasValue || widePreview))) && SupportsCheckpoints(logs))
+            {
+                var previous = trackOldest ? null : cache.PreviousWindow(scope, take, checkpointOnly: true);
+                var fresh = await RefreshAsync(logs, filter, cutoff, previous, take, floor, trackOldest, started, ct);
+                window = fresh.Window;
+                checkpoint = fresh.Checkpoint;
+                oldestTime = fresh.Oldest;
+            }
+            else
+            {
+                var ranked = initial && preview?.Floor is { } boundaryTime
+                    ? await RankBroadAsync(logs, match, take, started, ct, boundaryTime, trackOldest)
+                    : await RankAsync(logs, match, take, true, targeted, started, ct,
+                        initial && broad ? new BsonDocument("$natural", -1) : null);
+                window = ReadWindow(ranked, take);
+                oldestTime = ranked?.GetValue("oldest", BsonNull.Value) as BsonDateTime;
+            }
             ct.ThrowIfCancellationRequested();
-            var (keys, count, bytes) = ReadWindow(ranked, take);
+            var (keys, count, bytes) = window;
             if (prior != null && (count != prior.Total - offset || keys.Length == 0 || prior.Keys[^1] != keys[0]))
                 throw new HistoryExpiredException();
 
@@ -225,7 +242,7 @@ internal static partial class ApiLogQueries
             {
                 Cutoff = cutoff,
                 ReadStarted = readStarted,
-                Oldest = ranked?.GetValue("oldest", BsonNull.Value) as BsonDateTime
+                Oldest = oldestTime, Checkpoint = checkpoint
             };
             if (next.Total > size || preview != null) cache.Add(next);
             if (preview != null) preview.Completed = next.Address;
