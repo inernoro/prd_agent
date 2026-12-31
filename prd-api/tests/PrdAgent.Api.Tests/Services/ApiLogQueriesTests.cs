@@ -1319,6 +1319,7 @@ public class ApiLogQueriesTests
             return await ApiLogQueries.TotalAsync(logs.Object, criteria, default, false, 30,
                 page.PreviewKey, "viewer", default);
         }
+        var before = (long)ApiLogQueries.RefreshHealth(DateTime.UtcNow)["observedValue"];
         var first = await Open();
         Assert.Equal(1103700, first.Total);
         var refresh = await Open();
@@ -1326,6 +1327,23 @@ public class ApiLogQueriesTests
         Assert.Equal(scans, reads);
         Assert.Equal(scans == 1, refresh.ReplacePage);
         Assert.NotEqual(first.HistoryKey, refresh.HistoryKey);
+        var health = ApiLogQueries.RefreshHealth(DateTime.UtcNow);
+        var failures = (long)health["observedValue"] - before;
+        Assert.Equal(scenario switch
+        {
+            "stats-timeout" or "index-timeout" or "no-stats" => 2L,
+            "second-stamp" => 1L,
+            _ => 0L
+        }, failures);
+        if (failures > 0)
+        {
+            Assert.Equal("warn", health["status"]);
+            var monitor = System.Text.Json.JsonSerializer.SerializeToElement(health["cds:monitor"]);
+            Assert.Equal("observedValue", monitor.GetProperty("field").GetString());
+            Assert.Equal("eq", monitor.GetProperty("op").GetString());
+            Assert.Equal(0, monitor.GetProperty("value").GetInt32());
+            Assert.Equal(1, monitor.GetProperty("failuresToAlarm").GetInt32());
+        }
         if (scans == 1) Assert.Equal(2, changes);
     }
 

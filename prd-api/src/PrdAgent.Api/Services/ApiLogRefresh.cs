@@ -2,6 +2,7 @@ using System.Diagnostics;
 using MongoDB.Bson;
 using MongoDB.Driver;
 using MongoDB.Driver.Core.Clusters;
+using PrdAgent.Core.Diagnostics;
 using PrdAgent.Core.Models;
 
 namespace PrdAgent.Api.Services;
@@ -11,6 +12,28 @@ internal static partial class ApiLogQueries
     private const int MaxAppend = 2048;
     private const int MaxDeferred = 256;
     private const string RunningIndex = "idx_api_request_logs_running_deadline";
+
+    // 只统计探测故障。首次统计、正常写入导致的重算和用户取消不属于降级。
+    private static readonly RollingMinuteCounter ProbeFailures = new(360, () => DateTime.UtcNow);
+
+    internal static Dictionary<string, object> RefreshHealth(DateTime now)
+    {
+        var failures = ProbeFailures.CountWithinWindow();
+        return new()
+        {
+            ["componentId"] = "api.log-refresh", ["componentType"] = "datastore",
+            ["observedValue"] = failures, ["observedUnit"] = "count",
+            ["status"] = failures == 0 ? "pass" : "warn", ["time"] = now.ToString("o"),
+            ["output"] = failures == 0 ? "近六小时未记录日志增量核对异常" :
+                "日志增量核对异常，刷新可能需要完整统计。请检查相关容器日志和统计读取权限。",
+            ["cds:monitor"] = new
+            {
+                name = "MAP 日志增量核对异常", field = "observedValue", op = "eq", value = 0,
+                intervalSeconds = 7200, failuresToAlarm = 1, severity = "P2",
+                observeMode = "passive", sampleComponentId = "api.requests"
+            }
+        };
+    }
 
     // 只有精确扫描产生基准。增量结果不再成为下一次增量的基准，不滚动延长有效期。
     private sealed record Checkpoint(WriteStamp Stamp, BsonValue Anchor, BsonArray Deferred, bool EmptyIndex);
@@ -75,7 +98,13 @@ internal static partial class ApiLogQueries
                 { $"storageStats.indexDetails.{RunningIndex}.uri", 1 },
                 { $"storageStats.indexDetails.{RunningIndex}.cursor", 1 }
             })).FirstOrDefaultAsync(ct);
-        return ParseStamp(stats, process.Value);
+        var stamp = ParseStamp(stats, process.Value);
+        if (stamp == null)
+        {
+            ProbeFailures.Record();
+            Serilog.Log.Warning("API 日志增量核对缺少完整集合指标，改用完整统计。");
+        }
+        return stamp;
     }
 
     internal static WriteStamp? ParseStamp(BsonDocument? stats, ObjectId process)
@@ -182,6 +211,7 @@ internal static partial class ApiLogQueries
         catch (Exception ex) when (ex is MongoException or TimeoutException or OperationCanceledException)
         {
             ct.ThrowIfCancellationRequested();
+            ProbeFailures.Record();
             Serilog.Log.Warning("API 日志增量核对失败，改用完整统计。Failure={Failure} MongoCode={Code}",
                 ex.GetType().Name, (ex as MongoCommandException)?.Code);
         }
