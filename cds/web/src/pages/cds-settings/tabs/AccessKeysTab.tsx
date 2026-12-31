@@ -408,7 +408,7 @@ export function AccessKeysTab({ onToast, mobileActions }: {
   // 窄屏三段筛选优先留足触区，大列表的数量仍可由读屏器读出。
   const compact = mobile && ready?.canRestrict && (counts.active >= 10 || counts.inactive >= 10);
   const countLabel = (label: string, count: number) => (
-    <>{label}<span className={compact ? 'max-[390px]:sr-only' : undefined}> {mobile && count >= 100 ? '99+' : count}</span></>
+    <>{label}<span className={compact ? '[@media(width<24.375rem)]:sr-only' : undefined}> {mobile && count >= 100 ? '99+' : count}</span></>
   );
   const options: Array<[StatusFilter, string | JSX.Element]> = [
     ['active', countLabel(mobile ? '可用' : '能用', counts.active)],

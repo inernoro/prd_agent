@@ -57,7 +57,7 @@ export function OperatorRecords({ inbox, read, onReview }: {
     {inbox.pending.length > 0 && <section aria-label="运维操作待授权" className="rounded-md bg-warn-soft p-3 text-sm">
       <h3 className="font-medium">运维操作待授权 · {inbox.pending.length}</h3>
       {inbox.pending.map(item => <button key={item.id} type="button"
-        className="mt-2 flex w-full items-center justify-between gap-2 rounded-md py-1 text-left hover:bg-muted/50 max-lg:min-h-[44px] max-lg:text-[14px]"
+        className="mt-2 flex w-full items-center justify-between gap-2 rounded-md py-1 text-left hover:bg-muted/50 max-lg:min-h-[var(--cds-touch-min,3.25rem)] max-lg:text-base"
         aria-label={`运维操作待授权 · ${item.opName} · ${item.id} · 查看请求`} onClick={() => onReview(item.id)}>
         <span className="min-w-0 break-words">{item.opName}
           {item.purpose && <span className="block break-all text-xs">申请原因　{item.purpose}</span>}
@@ -67,8 +67,8 @@ export function OperatorRecords({ inbox, read, onReview }: {
       </button>)}
     </section>}
     {notice && <p role="status" className="text-xs">{notice}</p>}
-    {!!inbox.grants?.length && <details className="rounded-md bg-muted/40 px-3 py-2 text-xs max-lg:text-[13px]">
-      <summary className="cursor-pointer font-medium max-lg:min-h-[44px] max-lg:py-3 max-lg:text-[14px]">有效的运维授权 · {inbox.grants.length}</summary>
+    {!!inbox.grants?.length && <details className="rounded-md bg-muted/40 px-3 py-2 text-xs max-lg:text-[0.9375rem]">
+      <summary className="cursor-pointer font-medium max-lg:min-h-[var(--cds-touch-min,3.25rem)] max-lg:py-3 max-lg:text-base">有效的运维授权 · {inbox.grants.length}</summary>
       {inbox.grants.map(grant => <div key={grant.id} className="mt-3 flex items-center justify-between gap-2">
         <div className="min-w-0 break-all">
           <p className="font-medium">{grant.opName}</p>
@@ -77,7 +77,7 @@ export function OperatorRecords({ inbox, read, onReview }: {
           <p className="text-muted-foreground">{grant.requestedBy || '历史授权'} · {grant.requestId || stamp(grant.approvedAt)}</p>
           <p className="text-muted-foreground">{new Date(grant.expiresAt).toLocaleString('zh-CN', { hour12: false })} 到期</p>
         </div>
-        <button type="button" className="shrink-0 rounded px-2 py-2 text-destructive hover:bg-muted max-lg:min-h-[44px]" disabled={!!revoking}
+        <button type="button" className="shrink-0 rounded px-2 py-2 text-destructive hover:bg-muted max-lg:min-h-[var(--cds-touch-min,3.25rem)]" disabled={!!revoking}
           aria-label={`撤销授权 · ${grant.opName} · ${grant.requestId || stamp(grant.approvedAt)}`}
           onClick={() => void revoke(grant.id)}>{revoking === grant.id ? '撤销中' : '撤销授权'}</button>
       </div>)}

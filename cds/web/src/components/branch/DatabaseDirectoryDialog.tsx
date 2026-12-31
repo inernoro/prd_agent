@@ -18,14 +18,14 @@ export function DatabaseDirectoryDialog({ open, onOpenChange, entries, loading, 
   const visible = entries.filter(({ branchName, resource }) =>
     `${branchName} ${resource.displayName} ${resource.serviceName} ${resource.runtime}`.toLowerCase().includes(search.trim().toLowerCase()));
   return <Dialog open={open} onOpenChange={onOpenChange}>
-    <DialogContent frame className="max-w-4xl max-lg:[&_button]:min-h-[44px] max-lg:[&>button]:min-w-[44px] max-lg:[&>button]:top-1 max-lg:[&>button]:right-1" style={{ height: 'min(80vh, 45rem)' }}>
+    <DialogContent frame className="max-w-4xl max-lg:[&_button]:min-h-[var(--cds-touch-min,3.25rem)] max-lg:[&>button]:min-w-[var(--cds-touch-min,3.25rem)] max-lg:[&>button]:top-1 max-lg:[&>button]:right-1" style={{ height: 'min(80vh, 45rem)' }}>
       <DialogHeader className="shrink-0 border-b p-6 pr-12">
         <DialogTitle className="flex items-center gap-2"><Database className="h-5 w-5" />数据库</DialogTitle>
         <DialogDescription>选择数据库进入操作面板，或查看临时连接与备份。每项标明分支及隔离范围，权限沿用原资源。</DialogDescription>
       </DialogHeader>
-      <label className="m-4 flex shrink-0 items-center gap-2 rounded-md bg-muted/50 px-3 py-2 max-lg:min-h-[44px]">
+      <label className="m-4 flex shrink-0 items-center gap-2 rounded-md bg-muted/50 px-3 py-2 max-lg:min-h-[var(--cds-touch-min,3.25rem)]">
         <Search className="h-4 w-4 text-muted-foreground" />
-        <input aria-label="搜索数据库或分支" className="min-w-0 flex-1 bg-transparent text-sm outline-none max-lg:text-[16px]" placeholder="搜索数据库、类型或分支" value={search} onChange={(event) => setSearch(event.target.value)} />
+        <input aria-label="搜索数据库或分支" className="min-w-0 flex-1 bg-transparent text-sm outline-none max-lg:text-[1.1875rem]" placeholder="搜索数据库、类型或分支" value={search} onChange={(event) => setSearch(event.target.value)} />
       </label>
       <div className="min-h-0 flex-1 space-y-3 px-4 pb-4" style={{ overflowY: 'auto' }}>
         {loading ? <ContentLoading label="读取项目数据库" variant="rows" /> : !visible.length ? <p className="text-sm text-muted-foreground">{entries.length ? '没有匹配的数据库，请调整搜索。' : '项目还没有数据库资源。请在项目设置中添加基础设施，再返回此处。'}</p> : visible.map((entry) => {

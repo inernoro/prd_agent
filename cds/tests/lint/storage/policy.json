@@ -11,6 +11,18 @@
     "evidence": "每条元数据最多新增一个布尔值。报告按既有历史页拆分，全局文档仅保存根摘要。schema.test.ts 验证跨页大小上限和冷读，mongo-split-store.test.ts 验证回填只变更报告引用。",
     "shape": "d48309ccf7c11078faf54310e2f273348e48c215d4e9d714b69b7e7819113f6b"
   },
+  "CdsState.deviceBindings": {
+    "owner": "cds/services/identity",
+    "location": "collection",
+    "growth": "history",
+    "collection": "cds_state_history",
+    "partition": "global + deviceBindings + kind + content digest",
+    "maxBytes": 1048576,
+    "retentionDays": "while-referenced",
+    "overflow": "chunk",
+    "evidence": "只存设备名称、授权范围与关联编号。原记录淘汰时同步移除。设备名称至多 48 字符。分片不含凭据、轮询摘要或交付信封。schema.test.ts 验证跨页上限、断开关联与重启回读。",
+    "shape": "0d23837c88f7ec0cca516abdba4556d600a1fe72b76e53f07436899e306587c1"
+  },
   "CdsState.taskAccessRequests": {
     "owner": "cds/routes/task-access",
     "location": "collection",
@@ -21,7 +33,7 @@
     "retentionDays": "while-referenced",
     "overflow": "chunk",
     "evidence": "按任务分页保存审批目标、用途、凭证摘要和状态，不写入日志、业务行或反馈原文。每项目最多 10 笔待批，申请和授权各最长 24 小时。已决定的申请沿用审批箱清理规则。schema.test.ts 验证分页、字节上限与重启回读，原项目密钥交付记录不迁移。",
-    "shape": "1661d48a4974e061485870f74f6b5a7f18e1fc8c6fe29a9e11ae21147d69202d"
+    "shape": "c6eaae374d0eebf4e973b8dd667909f0aa1334bb5b2c0314d290c47e89646baf"
   },
   "Mongo.src/services/identity-quorum.ts#read.3": {
     "owner": "cds/services/identity-quorum",
@@ -33,7 +45,7 @@
     "retentionDays": "while-current",
     "overflow": "reject-before-change",
     "evidence": "身份服务只投影 globalFields，不读取报告或历史页。此次仅 Partial<CdsState> 的嵌套类型变化，底层全局文档维持 MAX_GLOBAL_REST_BYTES 上限。",
-    "shape": "ae058198bb460b95d0e6ca0dba8434f9e2d9a8a7582fbd2db36e7ea12a31c77b"
+    "shape": "d844fdf253b507bca286f7d3bbb85c8c97e3ab42c2d1a9cd3639fb52e20c9c3c"
   },
   "BranchEntry.lastDeployDispatchStatus": {
     "owner": "cds/services/webhook-maintenance-retry",
@@ -150,8 +162,8 @@
     "maxBytes": 4096,
     "retentionDays": "while-current",
     "overflow": "external-reference",
-    "evidence": "项目最多 3 个引用，全局最多 22 个，每个摘要为 64 个 ASCII 字符。storage-boundaries.test.ts 验证所有引用同时存在时的实际 BSON。",
-    "shape": "6f239dafdb5a62d6462a34ea453f7229c5286665a4c70757bc82f514bc2d0961"
+    "evidence": "项目最多 3 个引用，全局最多 23 个，每个摘要为 64 个 ASCII 字符。storage-boundaries.test.ts 验证所有引用同时存在时的实际 BSON。",
+    "shape": "b875db914c44b6f7ea5e0a000404912cef44ebd9a11b5e720647d900d61004d9"
   },
   "ISplitMongoHandle.historyPartsCollection": {
     "owner": "cds/infra/state-store",

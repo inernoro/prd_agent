@@ -29,7 +29,7 @@ export function MongoMemory({ base }: { base: string }) {
   const cache = sample?.wiredTiger;
   const percent = cache && cache.usedBytes !== null && cache.maxBytes !== null && cache.maxBytes > 0
     ? cache.usedBytes / cache.maxBytes * 100 : null;
-  return <section aria-label="MongoDB 实例内存" className="mt-2 rounded-md bg-muted/50 px-2 text-xs tabular-nums max-lg:text-[13px]">
+  return <section aria-label="MongoDB 实例内存" className="mt-2 rounded-md bg-muted/50 px-2 text-xs tabular-nums max-lg:text-[0.9375rem]">
     <button type="button" className="flex min-h-9 w-full items-center justify-between gap-2 text-left hover:text-primary"
       onClick={() => void refresh()} disabled={busy || !base}>
       {busy ? '读取实例内存…' : sample ? '刷新实例内存' : '查看实例内存 · RSS / WiredTiger'}
@@ -45,7 +45,7 @@ export function MongoMemory({ base }: { base: string }) {
       <p><strong>{size(cache.usedBytes)} / {size(cache.maxBytes)}</strong></p>
       <p>脏数据　{size(cache.dirtyBytes)}</p>
       <details>
-        <summary className="w-fit cursor-pointer py-1 max-lg:min-h-[44px] max-lg:py-3">累计读写页数</summary>
+        <summary className="w-fit cursor-pointer py-1 max-lg:min-h-[var(--cds-touch-min,3.25rem)] max-lg:py-3">累计读写页数</summary>
         <p>读入 {cache.pagesRead?.toLocaleString('zh-CN') ?? '未提供'}　写出 {cache.pagesWritten?.toLocaleString('zh-CN') ?? '未提供'}</p>
       </details>
       <p className="text-muted-foreground">{new Date(sample.sampledAt).toLocaleTimeString('zh-CN')} · 整个实例，缓存与 RSS 不能相加。{sample.partial && '部分指标不可用。'}</p>

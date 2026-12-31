@@ -242,7 +242,7 @@ describe('CDS 壳层用户入口与授权提醒契约', () => {
   it('运维授权弹窗使用更醒目的标题和宽版内容区', () => {
     expect(operatorSource).toContain('需要你的明确授权');
     expect(operatorSource).toContain('className="max-w-2xl overflow-hidden');
-    expect(operatorSource).toContain('max-lg:[&_button]:min-h-[44px]');
+    expect(operatorSource).toContain('max-lg:[&_button]:min-h-[var(--cds-touch-min,3.25rem)]');
     expect(operatorSource).toContain("style={{ maxHeight: 'min(47.5rem, calc(100dvh - 2rem))' }}");
   });
 });

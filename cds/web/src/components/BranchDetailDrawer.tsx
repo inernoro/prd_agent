@@ -6979,7 +6979,7 @@ function ResourceWorkbenchModal({
             <div className="truncate text-sm font-semibold">{title}</div>
             <div className="mt-0.5 truncate font-mono text-[0.6875rem] text-muted-foreground">{subtitle}</div>
           </div>
-          <Button type="button" size="sm" variant="ghost" className="max-lg:min-h-[44px] max-lg:min-w-[44px]" onClick={onClose} aria-label="关闭工作台">
+          <Button type="button" size="sm" variant="ghost" className="max-lg:min-h-[var(--cds-touch-min,3.25rem)] max-lg:min-w-[var(--cds-touch-min,3.25rem)]" onClick={onClose} aria-label="关闭工作台">
             <X />
           </Button>
         </div>
@@ -7180,7 +7180,7 @@ function MongoResourceDataPanel({ resource, onWorkbenchDismiss }: { resource: Br
   }, [collectionsState.collections, databasesState.databases, selectedDatabase, trimmedMongoFilter]);
 
   const workbenchBody = (
-        <div className="flex min-h-0 min-w-0 flex-col text-sm lg:grid lg:h-full lg:grid-cols-[20rem_minmax(0,1fr)] max-lg:[&_button]:min-h-[44px] max-lg:[&_button]:min-w-[44px] max-lg:[&_summary]:min-h-[44px] max-lg:[&_summary]:py-3 max-lg:[&_input]:min-h-[44px] max-lg:[&_select]:min-h-[44px]">
+        <div className="flex min-h-0 min-w-0 flex-col text-sm lg:grid lg:h-full lg:grid-cols-[20rem_minmax(0,1fr)] max-lg:[&_button]:min-h-[var(--cds-touch-min,3.25rem)] max-lg:[&_button]:min-w-[var(--cds-touch-min,3.25rem)] max-lg:[&_summary]:min-h-[var(--cds-touch-min,3.25rem)] max-lg:[&_summary]:py-3 max-lg:[&_input]:min-h-[var(--cds-touch-min,3.25rem)] max-lg:[&_select]:min-h-[var(--cds-touch-min,3.25rem)]">
           {/* 窄屏分段切换条：默认落在「查询与结果」，点击「库与集合」切换库树且点选集合后自动回切查询 */}
           <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))]/35 px-3 py-2 lg:hidden" role="tablist" aria-label="MongoDB 视图切换">
             <div className="inline-flex rounded-lg bg-[hsl(var(--surface-sunken))] p-0.5">
@@ -7222,7 +7222,7 @@ function MongoResourceDataPanel({ resource, onWorkbenchDismiss }: { resource: Br
               <MongoMemory base={basePath} />
               {configuredDatabaseNotice ? <div className="mt-2 rounded-md border border-[hsl(var(--hairline))] bg-background/55 px-2 py-1.5 text-[0.6875rem] text-muted-foreground">{configuredDatabaseNotice}</div> : null}
               {Boolean(mongoTreeFilter) || databasesState.databases.length > 3 || collectionsState.collections.length > 5 ? (
-                <div className="relative mt-2 flex h-7 items-center max-lg:h-[44px] rounded-md border border-[hsl(var(--hairline))] bg-background px-2 focus-within:border-primary">
+                <div className="relative mt-2 flex h-7 items-center max-lg:h-[var(--cds-touch-min,3.25rem)] rounded-md border border-[hsl(var(--hairline))] bg-background px-2 focus-within:border-primary">
                   <Search className="mr-1.5 h-3 w-3 shrink-0 text-muted-foreground" />
                   <input
                     type="search"
@@ -7390,7 +7390,7 @@ function MongoResourceDataPanel({ resource, onWorkbenchDismiss }: { resource: Br
             <span className="font-mono text-muted-foreground">
               {mongoTargetText} · {formatResourceHeadingWithPort(resource)}
             </span>
-            <Button type="button" size="sm" variant="outline" className="max-lg:min-h-[44px]" onClick={() => setWorkbenchOpen(true)}>
+            <Button type="button" size="sm" variant="outline" className="max-lg:min-h-[var(--cds-touch-min,3.25rem)]" onClick={() => setWorkbenchOpen(true)}>
               <Maximize2 />
               全屏工作台
             </Button>
@@ -7532,9 +7532,9 @@ function MongoDocumentsView({
           </div>
         </div>
         {state.limit && state.offset !== undefined && (state.offset > 0 || state.nextOffset != null || state.capped) && <div className="flex flex-wrap items-center gap-2">
-          <Button type="button" size="sm" variant="secondary" className="max-lg:text-[13px]" disabled={!state.offset}
+          <Button type="button" size="sm" variant="secondary" className="max-lg:text-[0.9375rem]" disabled={!state.offset}
             onClick={() => onPage(Math.max(0, state.offset! - state.limit!))}>上一页</Button>
-          <Button type="button" size="sm" variant="secondary" className="max-lg:text-[13px]" disabled={state.nextOffset == null}
+          <Button type="button" size="sm" variant="secondary" className="max-lg:text-[0.9375rem]" disabled={state.nextOffset == null}
             onClick={() => onPage(state.nextOffset!)}>下一页</Button>
           {state.capped && <span className="text-xs text-warn">已到翻页上限，请缩小范围。</span>}
         </div>}
@@ -7582,7 +7582,7 @@ function MongoDocumentTable({
   const columns = mongoDocumentColumns(documents);
   return (
     <div className="min-h-0 overflow-auto">
-      <table className="w-full text-left text-xs tabular-nums max-lg:text-[13px] lg:min-w-[57.5rem]">
+      <table className="w-full text-left text-xs tabular-nums max-lg:text-[0.9375rem] lg:min-w-[57.5rem]">
         <thead className="sticky top-0 z-10 bg-[hsl(var(--surface-sunken))] text-muted-foreground">
           <tr>
             <th className="w-12 px-3 py-2 font-medium">#</th>
@@ -7601,7 +7601,7 @@ function MongoDocumentTable({
               <tr
                 // eslint-disable-next-line react/no-array-index-key
                 key={rowIndex}
-                className={`cursor-pointer max-lg:h-[44px] ${active ? 'bg-primary/10 text-foreground' : 'hover:bg-[hsl(var(--surface-sunken))]/70'}`}
+                className={`cursor-pointer max-lg:h-[var(--cds-touch-min,3.25rem)] ${active ? 'bg-primary/10 text-foreground' : 'hover:bg-[hsl(var(--surface-sunken))]/70'}`}
                 onClick={() => onSelectIndex(rowIndex)}
               >
                 <td className="px-3 py-2 font-mono text-muted-foreground">{offset + rowIndex + 1}</td>

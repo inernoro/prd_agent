@@ -416,7 +416,7 @@ export function SiteNoticeInbox({
         <button
           ref={triggerRef}
           type="button"
-          className={`cds-site-notice-trigger inline-flex h-9 w-9 max-lg:min-h-[44px] max-lg:min-w-[44px] items-center justify-center rounded-md border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))] text-muted-foreground transition-colors hover:text-foreground ${informationCount > 0 || operatorRead.unread > 0 ? 'cds-site-notice-trigger--active' : ''}`}
+          className={`cds-site-notice-trigger inline-flex h-9 w-9 max-lg:min-h-[var(--cds-touch-min,3.25rem)] max-lg:min-w-[var(--cds-touch-min,3.25rem)] items-center justify-center rounded-md border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))] text-muted-foreground transition-colors hover:text-foreground ${informationCount > 0 || operatorRead.unread > 0 ? 'cds-site-notice-trigger--active' : ''}`}
           aria-label={`信息中心${informationCount ? `，${informationCount} 条待处理` : ''}${alertLabel}`}
           aria-expanded={open}
           title={`信息中心${informationCount ? ` · ${informationCount} 条待处理` : ''}${alertLabel}`}
@@ -456,7 +456,7 @@ export function SiteNoticeInbox({
               <div className="text-sm font-semibold">信息中心</div>
               {includeOperations && <div className="mt-0.5 truncate text-[0.6875rem] text-muted-foreground">系统动态、运维操作待授权与站内信</div>}
             </div>
-            <button type="button" className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md text-muted-foreground max-lg:min-h-[44px] max-lg:min-w-[44px] hover:bg-muted/30 hover:text-foreground" onClick={() => setOpen(false)} aria-label="关闭信息中心">
+            <button type="button" className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md text-muted-foreground max-lg:min-h-[var(--cds-touch-min,3.25rem)] max-lg:min-w-[var(--cds-touch-min,3.25rem)] hover:bg-muted/30 hover:text-foreground" onClick={() => setOpen(false)} aria-label="关闭信息中心">
               <X className="h-4 w-4" />
             </button>
           </div>

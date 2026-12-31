@@ -30,6 +30,29 @@ async function fixture() {
 }
 
 describe('持久化架构验收', () => {
+  it('设备协作只绑定原凭据，使用时间更新不改变范围，移除后不保留孤立引用', async () => {
+    const { state, store, handle, reopen } = await fixture();
+    const credential = { id: 'uc-a', principalId: 'human:a', hash: 'fixture', createdAt: 'a', expiresAt: 'b',
+      memberScoped: true as const, projectCollaboration: true as const, lastUsedAt: 'c' };
+    state.userCredentials = [credential];
+    store.save(state);
+    await store.flush();
+    credential.lastUsedAt = 'd';
+    store.save(state, [{ kind: 'global', globalChange: 'accessTimes' }]);
+    await store.flush();
+    const raw = handle.global.docs.get('global')!.state;
+    expect(raw.userCredentials![0]).not.toHaveProperty('projectCollaboration');
+    expect((await reopen()).userCredentials).toEqual([credential]);
+    raw.userCredentials![0].id = 'uc-wrong';
+    await expect(reopen()).rejects.toThrow(/inconsistent CDS history/);
+    state.userCredentials = [];
+    store.save(state);
+    await store.flush();
+    expect(handle.global.docs.get('global')!.state).not.toHaveProperty('historyV1.deviceBindings');
+    expect((await reopen()).userCredentials).toEqual([]);
+  });
+
+
   const audit = (id: string) => ({
     id, at: 't', actor: 'test', branchId: 'test', action: 'save', scope: 'project', result: 'ok',
   } as const);
@@ -343,7 +366,7 @@ describe('持久化架构验收', () => {
     const raw = handle.global.docs.get('global')!;
     const { historyV1 } = raw.state as { historyV1?: Record<string, string> };
     expect(Object.keys(historyV1!)).toHaveLength(21);
-    expect(BSON.calculateObjectSize({ ...historyV1, releaseRunOverflow: '0'.repeat(64) }))
+    expect(BSON.calculateObjectSize({ ...historyV1, releaseRunOverflow: '0'.repeat(64), deviceBindings: '0'.repeat(64) }))
       .toBeLessThanOrEqual(policy['Stored.historyV1'].maxBytes);
     expect(BSON.calculateObjectSize(raw)).toBeLessThan(4096);
     expect(BSON.calculateObjectSize(handle.projects.docs.get('a')!)).toBeLessThan(4096);

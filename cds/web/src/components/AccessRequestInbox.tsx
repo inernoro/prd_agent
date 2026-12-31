@@ -360,7 +360,7 @@ export function AccessRequestInbox({
           <p className="text-[0.875rem] text-muted-foreground">{new Date(r.expiresAt!).toLocaleString('zh-CN')} 到期</p>
           {issueFor(r)}
         </div>
-        <Button {...press} className="cds-touch-target h-[34px]" variant="outline" disabled={Boolean(busy)}
+        <Button {...press} className="cds-touch-target h-[2.125rem]" variant="outline" disabled={Boolean(busy)}
           aria-label={`收回授权 ${r.id}`} onClick={() => void decide(r.id, 'revoke')}>
           {busy?.key === reviewKey(r) ? '收回中' : '收回授权'}
         </Button>
@@ -445,7 +445,7 @@ export function AccessRequestInbox({
             {...press}
             type="button"
             variant="outline"
-            className="cds-touch-target h-auto min-h-[34px] whitespace-normal px-3 text-[0.975rem]"
+            className="cds-touch-target h-auto min-h-[2.125rem] whitespace-normal px-3 text-[0.975rem]"
             onClick={() => { void reject(primary.id); }}
             disabled={primaryBusy}
           >
@@ -456,7 +456,7 @@ export function AccessRequestInbox({
             {...press}
             type="button"
             variant="default"
-            className="cds-touch-target h-auto min-h-[34px] whitespace-normal px-3 text-[0.975rem]"
+            className="cds-touch-target h-auto min-h-[2.125rem] whitespace-normal px-3 text-[0.975rem]"
             onClick={() => { void approve(primary.id); }}
             disabled={primaryBusy || (primary.kind === 'bootstrap' && !primary.targetBound)}
           >
@@ -468,14 +468,14 @@ export function AccessRequestInbox({
           {...press}
           type="button"
           variant="ghost"
-          className="cds-touch-target mt-[12px] h-[34px] w-full shrink-0"
+          className="cds-touch-target mt-3 h-[2.125rem] w-full shrink-0"
           disabled={primaryBusy}
           onClick={() => setDeferredRequests(current => [...current, reviewKey(primary)])}
         >{count > 1 ? '稍后处理这一笔' : '稍后在信息中心处理'}</Button> : null}
         {(!(primary.task || primary.draftTask) || count > 1) && <button
           type="button"
           onClick={() => setOpen(true)}
-          className="cds-touch-target mt-[12px] h-[34px] w-full shrink-0 rounded-md text-xs font-medium text-muted-foreground
+          className="cds-touch-target mt-3 h-[2.125rem] w-full shrink-0 rounded-md text-xs font-medium text-muted-foreground
                      transition-colors hover:bg-[hsl(var(--surface-sunken))] hover:text-foreground"
         >
           {count > 1 ? `查看全部 ${count} 条申请` : '查看申请详情'}
@@ -486,7 +486,7 @@ export function AccessRequestInbox({
 
   const result = resultNote && <div role="status" className="flex items-center gap-2 rounded-lg bg-background p-3 text-sm [overflow-wrap:anywhere]">
     <span className="min-w-0 flex-1">{resultNote}</span>
-    <Button type="button" className="cds-touch-target h-[34px]" variant="ghost" onClick={() => setResultNote('')}>收起</Button>
+    <Button type="button" className="cds-touch-target h-[2.125rem]" variant="ghost" onClick={() => setResultNote('')}>收起</Button>
   </div>;
   const surface = <>{result}{primaryCard}</>;
   const primarySurface = (primaryCard || result) && placement === 'floating' && typeof document !== 'undefined'
@@ -542,7 +542,7 @@ export function AccessRequestInbox({
                       <RequestTarget request={item} />
                       {issueFor(item)}
                     </div>
-                    <div className="mt-3 flex flex-wrap justify-end gap-3 [&_button]:h-[34px]">
+                    <div className="mt-3 flex flex-wrap justify-end gap-3 [&_button]:h-[2.125rem]">
                       <Button {...press} className="cds-touch-target" type="button" variant="outline" onClick={() => void reject(item.id)} disabled={isBusy}>
                         {action === 'reject' ? <Loader2 className="animate-spin" /> : null}
                         拒绝

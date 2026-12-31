@@ -49,7 +49,7 @@ function checkedReview(value: Review): Review {
   return value;
 }
 
-const buttonStyle = 'min-h-[var(--cds-touch-min,44px)] w-full text-base md:min-h-10 md:text-sm';
+const buttonStyle = 'min-h-[var(--cds-touch-min,3.25rem)] w-full text-base md:min-h-10 md:text-sm';
 
 export function DeviceConnectPage(): JSX.Element {
   const [requestId] = useState(() => new URLSearchParams(window.location.search).get('request') ?? '');
@@ -206,7 +206,7 @@ export function DeviceConnectPage(): JSX.Element {
               </> : <>
                 <label className="block space-y-2 text-base">
                   <span className="font-medium">终端显示的 16 位确认码</span>
-                  <input className="block min-h-[var(--cds-touch-min,44px)] w-full rounded-md bg-secondary px-3 font-mono text-base"
+                  <input className="block min-h-[var(--cds-touch-min,3.25rem)] w-full rounded-md bg-secondary px-3 font-mono text-base"
                     value={code} onChange={event => { setCode(event.target.value.replace(/[\s-]/g, '').toLowerCase()); setHint(''); }}
                     aria-describedby="device-code-help" disabled={busy} autoComplete="off" autoCapitalize="none" spellCheck={false} required />
                 </label>

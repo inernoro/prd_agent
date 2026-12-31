@@ -2517,7 +2517,7 @@ export interface CdsState {
   /** 身份层：主体表。缺省为空 = 尚未有任何主体，一切按存量行为走。 */
   principals?: Principal[];
   /** 身份层：用户级凭证（「发钥匙的钥匙」）。 */
-  userCredentials?: UserCredential[];
+  userCredentials?: StoredUserCredential[];
   /** 身份层：项目授权表，「要不要再批一次」的唯一判据。 */
   projectGrants?: ProjectGrant[];
   /** 与授权同属global原子快照；未确认写入重启时先恢复安全快照。 */
@@ -2556,11 +2556,13 @@ export interface CdsState {
    * 记录上供发起方凭 pollToken 轮询一次取走(取走即清空明文,一次性交付)。拒绝 →
    * 标记 rejected。与 pendingImports 平级放顶层,审批盒一次列出所有项目的待批申请。
    */
-  accessRequests?: AccessRequest[];
+  accessRequests?: StoredAccessRequest[];
+  /** 设备附加信息单独分页。全局文档保留旧的身份投影，不把交付信封、密钥或摘要写入历史。 */
+  deviceBindings?: DeviceBinding[];
   /** Paged separately from legacy requests, which can hold an undelivered project credential. */
   taskAccessRequests?: TaskAccessRequest[];
   /** 批准式设备接入/全失联恢复；凭据交付信封由发起方票据加密。 */
-  identityConnections?: IdentityConnection[];
+  identityConnections?: StoredIdentityConnection[];
   /**
    * FU-04 — worktree directory layout version.
    *
@@ -4755,8 +4757,31 @@ export interface AgentKey extends ProjectAgentKeyPermissions, KeyNotificationMet
  * 批准时把全权项目 AgentKey 的**明文**临时挂在 issuedKeyPlaintext 上,发起方凭
  * pollToken 轮询取走一次;取走后明文清空、deliveredAt 落时间戳(一次性交付)。
  */
-export interface IdentityConnection {
+interface ConnectionBinding {
   deviceLabel?: string;
+  projectCollaboration?: true;
+  /** 仅扩展已确认的原连接，不再签发凭据。 */
+  extendDevice?: { credentialId: string; keyId: string };
+}
+
+interface AccessBinding {
+  deviceLabel?: string;
+  sourceCredentialId?: string;
+}
+
+interface CredentialBinding {
+  projectCollaboration?: true;
+}
+
+/** 同一份快照中的关联。编号与位置同时匹配才恢复，避免错配到别的账号。 */
+export type DeviceBinding = { index: number; id: string } & (
+  | ({ kind: 'identityConnections' } & ConnectionBinding)
+  | ({ kind: 'accessRequests' } & AccessBinding)
+  | ({ kind: 'userCredentials' } & CredentialBinding)
+);
+
+export interface IdentityConnection extends StoredIdentityConnection, ConnectionBinding {}
+interface StoredIdentityConnection {
   id: string;
   approvedByAccountId?: string;
   accountProposals?: boolean;
@@ -4768,10 +4793,6 @@ export interface IdentityConnection {
   expectedAccountId?: string;
   selfService?: boolean;
   memberScoped?: true;
-  /** Explicitly confirmed for this connection, subject to the live project collaboration setting. */
-  projectCollaboration?: true;
-  /** Personal confirmation for an existing device. This request must never issue a key. */
-  extendDevice?: { credentialId: string; keyId: string };
   loopback?: { port: number; state: string; challenge: string; codeHash?: string };
   status: 'pending' | 'approved' | 'delivered' | 'rejected' | 'cancelled';
   createdAt: string;
@@ -4812,9 +4833,8 @@ export type TaskAccessRequest = AccessInboxItem & {
   issuedKeyId?: never;
 } & ({ draftTask: DraftTask; task?: never } | { task: ResolvedTask; draftTask?: never });
 
-export interface AccessRequest {
-  deviceLabel?: string;
-  sourceCredentialId?: string;
+export interface AccessRequest extends StoredAccessRequest, AccessBinding {}
+interface StoredAccessRequest {
   /** Random 12-hex id. */
   id: string;
   /** 授权类型；存量记录缺省为 project。 */
@@ -4938,7 +4958,8 @@ export interface Principal {
  * 一步），而是**每一次签发都必然留痕** + **一处可一键切断的总闸**。所以有效期与
  * 级联撤销不是可选项，是这套设计成立的前提。
  */
-export interface UserCredential extends KeyNotificationMetadata {
+export interface UserCredential extends StoredUserCredential, CredentialBinding {}
+interface StoredUserCredential extends KeyNotificationMetadata {
   /** `uc_` + 12 hex */
   id: string;
   principalId: string;
@@ -4946,8 +4967,6 @@ export interface UserCredential extends KeyNotificationMetadata {
   projectIds?: string[];
   /** 本人确认的设备凭据及其补发项目凭据限于成员权限。 */
   memberScoped?: true;
-  /** Explicitly confirmed for this connection, subject to the live project collaboration setting. */
-  projectCollaboration?: true;
   /** sha256(明文 `cdsu_<suffix>`) */
   hash: string;
   label?: string;

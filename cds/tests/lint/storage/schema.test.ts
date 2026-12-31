@@ -53,13 +53,33 @@ async function verifyPagedHistory() {
         database: 'd'.repeat(160), table: 'dbo.' + 'a'.repeat(128),
       } } }),
   }));
+  // Only device metadata can leave the legacy rows. Exercise a multi-page
+  // projection with all three sources and an unconfirmed, one-time delivery.
+  const accessRequests = Array.from({ length: 1800 }, (_, i) => ({
+    id: 'access-' + i, projectId: 'p', status: 'approved' as const, purpose: '测试', agentName: 'agent',
+    createdAt: 't', issuedKeyPlaintext: 'private-canary', pollTokenHash: 'private-canary',
+    deviceLabel: '设备'.repeat(24), sourceCredentialId: 'user-' + i,
+  }));
+  const userCredentials = [{ id: 'user-0', principalId: 'human:first', projectIds: ['p'], hash: 'private-canary',
+    createdAt: 't', expiresAt: 't', memberScoped: true as const, projectCollaboration: true as const }];
+  const identityConnections = [{ id: 'connection', agentName: 'agent', deviceLabel: '设备', repository: 'repo',
+    status: 'approved' as const, pollTokenHash: 'private-canary', createdAt: 't', expiresAt: 't',
+    envelope: { ciphertext: 'private-canary', iv: 'x', tag: 'x' }, projectCollaboration: true as const,
+    extendDevice: { credentialId: 'user-0', keyId: 'k' } }];
   try {
     await store.init();
-    store.save({ ...emptyState(), acceptanceReports: reports, taskAccessRequests: tasks });
+    store.save({ ...emptyState(), acceptanceReports: reports, taskAccessRequests: tasks,
+      accessRequests, userCredentials, identityConnections });
     await store.flush();
     const raw = handle.global.docs.get('global')!.state;
     const refs = (raw as { historyV1: Record<string, string> }).historyV1;
-    for (const key of ['acceptanceReports', 'taskAccessRequests'] as const) {
+    expect(raw.accessRequests![0]).not.toHaveProperty('deviceLabel');
+    expect(raw.accessRequests![0]).not.toHaveProperty('sourceCredentialId');
+    expect(raw.accessRequests![0]).toHaveProperty('issuedKeyPlaintext', 'private-canary');
+    expect(raw.identityConnections![0]).not.toHaveProperty('extendDevice');
+    expect(raw.userCredentials![0]).not.toHaveProperty('projectCollaboration');
+    for (const page of handle.history.docs.values()) expect(page.body).not.toContain('private-canary');
+    for (const key of ['acceptanceReports', 'taskAccessRequests', 'deviceBindings'] as const) {
       expect(raw).not.toHaveProperty(key);
       const root = handle.history.docs.get(refs[key])!;
       expect(root.kind).toBe('index');
@@ -70,7 +90,11 @@ async function verifyPagedHistory() {
     await cold.init();
     expect(cold.load()!.acceptanceReports).toStrictEqual(reports);
     expect(cold.load()!.taskAccessRequests).toStrictEqual(tasks);
-    return new Set(['CdsState.acceptanceReports', 'CdsState.taskAccessRequests']);
+    expect(cold.load()!.accessRequests).toStrictEqual(accessRequests);
+    expect(cold.load()!.userCredentials).toStrictEqual(userCredentials);
+    expect(cold.load()!.identityConnections).toStrictEqual(identityConnections);
+    expect(cold.load()).not.toHaveProperty('deviceBindings');
+    return new Set(['CdsState.acceptanceReports', 'CdsState.taskAccessRequests', 'CdsState.deviceBindings']);
   } finally {
     await cold.close();
     await store.close();

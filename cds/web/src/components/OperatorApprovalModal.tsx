@@ -204,7 +204,7 @@ export function OperatorApprovalModal({ onInboxChange, openRequest }: {
           event.preventDefault();
           titleRef.current?.focus({ preventScroll: true });
         }}
-        className="max-w-2xl overflow-hidden max-lg:[&_button]:min-h-[44px] max-lg:[&>button]:min-w-[44px] max-lg:[&>button]:top-1 max-lg:[&>button]:right-1 max-lg:[&_summary]:min-h-[44px] max-lg:[&_summary]:py-3"
+        className="max-w-2xl overflow-hidden max-lg:[&_button]:min-h-[var(--cds-touch-min,3.25rem)] max-lg:[&>button]:min-w-[var(--cds-touch-min,3.25rem)] max-lg:[&>button]:top-1 max-lg:[&>button]:right-1 max-lg:[&_summary]:min-h-[var(--cds-touch-min,3.25rem)] max-lg:[&_summary]:py-3"
         style={{ maxHeight: 'min(47.5rem, calc(100dvh - 2rem))' }}
       >
         <DialogHeader className="shrink-0 px-5 pb-3 pt-5 text-left">
@@ -216,12 +216,12 @@ export function OperatorApprovalModal({ onInboxChange, openRequest }: {
           </DialogTitle>
         </DialogHeader>
         <div key={pending.id} className="min-h-0 overflow-y-auto overscroll-contain px-5 pb-1">
-          <DialogDescription className="break-words text-left max-lg:text-[13px]">
+          <DialogDescription className="break-words text-left max-lg:text-[0.9375rem]">
             {requests.length > 1 ? `共 ${requests.length} 笔待授权 · ` : ''}
             {pending.requestedBy === 'ai' ? '智能体' : pending.requestedBy} · {issued} · 申请编号 <code className="select-all break-all">{pending.id}</code>
           </DialogDescription>
 
-          <div className="mt-3 min-w-0 space-y-3 text-sm leading-6 max-lg:text-[14px]">
+          <div className="mt-3 min-w-0 space-y-3 text-sm leading-6 max-lg:text-base">
             <div className="rounded-lg bg-muted/50 px-3 py-2">
               <p className="break-words font-medium"><span className="font-normal text-muted-foreground">申请原因　</span>{pending.purpose || '发起方未说明具体原因，请先核对操作内容。'}</p>
               <p className="break-all"><span className="text-muted-foreground">执行目标　</span>{review.target}</p>
@@ -229,7 +229,7 @@ export function OperatorApprovalModal({ onInboxChange, openRequest }: {
             </div>
             {executable && <div>
               <p className="mb-1 text-xs font-medium">{pending.opId === 'shell.run' ? '执行命令' : write ? '写入内容' : '执行 SQL'}</p>
-              <pre dir="ltr" tabIndex={0} aria-label="要执行的内容" className="max-h-52 select-text overflow-auto whitespace-pre-wrap break-all rounded-md bg-muted p-3 font-mono text-xs leading-5 max-lg:text-[13px]">{executable}</pre>
+              <pre dir="ltr" tabIndex={0} aria-label="要执行的内容" className="max-h-52 select-text overflow-auto whitespace-pre-wrap break-all rounded-md bg-muted p-3 font-mono text-xs leading-5 max-lg:text-[0.9375rem]">{executable}</pre>
               {executable.includes('***') && <p className="text-xs text-warn">部分内容可能已隐藏。无法核对时请拒绝并要求重新申请。</p>}
             </div>}
             {missing && <p role="alert" className="text-destructive">缺少可核对的执行内容，请联系发起方重新申请。</p>}
@@ -266,7 +266,7 @@ export function OperatorApprovalModal({ onInboxChange, openRequest }: {
                 </details>
               </div> : restoreLogs ? <LogRestoreSummary args={pending.args ?? {}} /> : null}
             </div>
-            <div className="space-y-1 text-xs leading-5 text-muted-foreground max-lg:text-[13px]">
+            <div className="space-y-1 text-xs leading-5 text-muted-foreground max-lg:text-[0.9375rem]">
               {pending.reuseNotice && <p className="font-medium text-foreground">{pending.reuseNotice}</p>}
               {index ? <p>完成后会回读索引并保留审计。结果未确认时请先查看建索引记录。</p> :
                 restoreLogs ? <p>主控重启后需要重新提交原文。</p> :
@@ -283,7 +283,7 @@ export function OperatorApprovalModal({ onInboxChange, openRequest }: {
 
           {pendingUnconfirmed ? <p role="alert" className="text-sm text-destructive">操作结果尚未确认：{actionError || '正在核验服务端实际状态'}。正在重新读取实际状态；确认仍待处理后才能再次决定。<Button type="button" variant="outline" size="sm" className="ml-2" onClick={() => void refresh(true)}>确认实际状态</Button></p> : null}
         </div>
-        <DialogFooter className="grid shrink-0 grid-cols-2 gap-2 px-5 pb-5 pt-3 sm:flex sm:flex-wrap sm:space-x-0 max-lg:[&_button]:h-auto max-lg:[&_button]:whitespace-normal max-lg:[&_button]:px-1 max-lg:[&_button]:text-[13px]">
+        <DialogFooter className="grid shrink-0 grid-cols-2 gap-2 px-5 pb-5 pt-3 sm:flex sm:flex-wrap sm:space-x-0 max-lg:[&_button]:h-auto max-lg:[&_button]:whitespace-normal max-lg:[&_button]:px-1 max-lg:[&_button]:text-[0.9375rem]">
           <Button type="button" variant="ghost" onClick={deferPending} disabled={busy}>
             稍后处理
           </Button>
