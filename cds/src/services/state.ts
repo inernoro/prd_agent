@@ -43,6 +43,8 @@ import type {
   UserCredential,
   ProjectGrant,
   AccessRequest,
+  AccessInboxItem,
+  TaskAccessRequest,
   IdentityConnection,
   CustomEnvStore,
   ConfigSnapshot,
@@ -118,7 +120,7 @@ import {
   selectReleasePreflightsToPrune,
   selectReleaseRunsToPrune,
 } from './release-retention.js';
-import { credentialUsability, hasProjectKeyGrant, slideExpiry, PROJECT_CREDENTIAL_TTL_DAYS } from './identity.js';
+import { credentialUsability, hasProjectKeyGrant, slideExpiry, PROJECT_CREDENTIAL_TTL_DAYS, USER_CREDENTIAL_TTL_DAYS } from './identity.js';
 import { isHumanProjectGrantUpdatePending, recoverInterruptedHumanAccessUpdates, supportsHumanProjectGrant } from './human-project-access.js';
 import { deriveInfraCredentialEnv } from './infra-credential-env.js';
 import { resolveEnvTemplates, resolveCommandTemplate } from './compose-parser.js';
@@ -4214,6 +4216,18 @@ if(this.profileStorageDrafts.size){
         return { usable: false, reason: principalCheck.reason === 'principal-missing' ? 'principal-missing' : principalCheck.reason === 'principal-disabled' ? 'principal-disabled' : principalCheck.reason === 'revoked' ? 'revoked' : 'expired' };
       }
       if (!hasProjectKeyGrant(this.state.projectGrants || [], entry, projectId)) return { usable: false, reason: 'grant-revoked' };
+      // The user's device may have been disconnected before the child keys were persisted.
+      if (entry.issuedByCredentialId) {
+        const device = this.getUserCredentials().find(c => c.id === entry.issuedByCredentialId);
+        if (!device && entry.issuedVia === 'device-recovery') return { usable: false, reason: 'revoked' };
+        if (device?.memberScoped) {
+          if (device.principalId !== entry.principalId || !device.projectIds?.includes(projectId)) {
+            return { usable: false, reason: 'grant-revoked' };
+          }
+          const parent = credentialUsability(device, principal, now, true);
+          if (!parent.usable) return parent;
+        }
+      }
     }
     return { usable: true };
   }
@@ -4275,8 +4289,19 @@ if(this.profileStorageDrafts.size){
     const project = (this.state.projects || []).find((p) => p.id === projectId);
     const entry = project?.agentKeys?.find((k) => k.id === keyId);
     if (!entry) return;
+    const now = Date.now();
+    // 成员日常只用项目 Key，这也算原设备活跃。只更新该连接，不续签普通用户级凭据。
+    const device = entry.principalId && entry.issuedByCredentialId
+      ? this.getUserCredentials().find(c => c.id === entry.issuedByCredentialId && c.memberScoped)
+      : undefined;
+    if (device && !this.agentKeyUsability(projectId, entry, now).usable) return;
     const previousExpiry = entry.expiresAt;
-    entry.lastUsedAt = new Date().toISOString();
+    entry.lastUsedAt = new Date(now).toISOString();
+    if (device) {
+      device.lastUsedAt = entry.lastUsedAt;
+      const next = slideExpiry(device.expiresAt, USER_CREDENTIAL_TTL_DAYS, now);
+      if (next) device.expiresAt = next;
+    }
     // 「用即续」必须在这里兑现：只更新 lastUsedAt 而不推 expiresAt，一直在干活的
     // Agent 也会在第 30 天被锁在门外，而文档与界面都写着用一次就续期。
     // 存量密钥没有 expiresAt —— 不给它凭空造一个，否则等于给永不过期的密钥
@@ -4284,12 +4309,15 @@ if(this.profileStorageDrafts.size){
     // 用户签发时选定的固定到期日（expiryMode='fixed'）不续期：那是用户的明确
     // 决定，续期等于让「7 天后失效」在每次使用后又推迟 30 天，永远不会失效。
     if (entry.expiresAt && entry.expiryMode !== 'fixed') {
-      const next = slideExpiry(entry.expiresAt, PROJECT_CREDENTIAL_TTL_DAYS);
+      const next = slideExpiry(entry.expiresAt, PROJECT_CREDENTIAL_TTL_DAYS, now);
       if (next) entry.expiresAt = next;
     }
     // Save is best-effort — a failed save here shouldn't block the request.
     try {
-      this.save([{ kind: 'projects', id: projectId, ...(previousExpiry === entry.expiresAt ? { projectKeyUsed: keyId } : {}) }]);
+      this.save([
+        { kind: 'projects', id: projectId, ...(previousExpiry === entry.expiresAt ? { projectKeyUsed: keyId } : {}) },
+        ...(device ? HINT_ACCESS_TIMES : []),
+      ]);
     } catch { /* ignore */ }
   }
 
@@ -4324,9 +4352,20 @@ if(this.profileStorageDrafts.size){
     this.save(HINT_GLOBAL);
   }
 
-  /** 申请者离线后仍关闭过期审批与未领取的一次授权，清除待交付明文。 */
+  addTaskAccessRequest(item: TaskAccessRequest): void {
+    (this.state.taskAccessRequests ??= []).push(item);
+    this.save(HINT_GLOBAL);
+  }
+
+  /** 申请者离线后仍关闭过期任务和一次建项目授权，清除待交付明文。 */
   expireBootstrapAccessRequests(now = Date.now()): void {
     const expiredIds: string[] = [];
+    for (const item of this.state.taskAccessRequests || []) {
+      if (!['pending', 'approved'].includes(item.status) || Date.parse(item.expiresAt || '') > now) continue;
+      item.status = 'expired';
+      item.decidedAt ??= new Date(now).toISOString();
+      expiredIds.push(item.id);
+    }
     for (const item of this.state.accessRequests || []) {
       if (item.kind !== 'bootstrap' || item.createdProject
         || !['pending', 'approved'].includes(item.status)) continue;
@@ -4350,22 +4389,34 @@ if(this.profileStorageDrafts.size){
     }
   }
 
-  listAccessRequests(): AccessRequest[] {
-    return this.state.accessRequests || [];
+  listAccessRequests(): AccessInboxItem[] {
+    const legacy = this.state.accessRequests || [];
+    const tasks = this.state.taskAccessRequests || [];
+    return tasks.length ? [...legacy, ...tasks].sort((a, b) => a.createdAt.localeCompare(b.createdAt)) : legacy;
   }
 
   /** 某项目当前 pending 的授权申请数,用于免密发起的限量防刷。 */
   countPendingAccessRequests(projectId: string): number {
-    return (this.state.accessRequests || []).filter(
-      (r) => r.projectId === projectId && r.status === 'pending',
-    ).length;
+    const pending = (r: AccessRequest) => r.projectId === projectId && r.status === 'pending';
+    return (this.state.accessRequests || []).filter(pending).length
+      + (this.state.taskAccessRequests || []).filter(pending).length;
   }
 
-  getAccessRequest(id: string): AccessRequest | undefined {
-    return (this.state.accessRequests || []).find((r) => r.id === id);
+  getAccessRequest(id: string): AccessInboxItem | undefined {
+    return this.state.accessRequests?.find(r => r.id === id) ?? this.state.taskAccessRequests?.find(r => r.id === id);
   }
 
-  updateAccessRequest(id: string, updates: Partial<AccessRequest>): void {
+  updateAccessRequest(id: string, updates: Partial<AccessInboxItem>): void {
+    const task = this.state.taskAccessRequests?.find(r => r.id === id);
+    if (task) {
+      // A decision may update lifecycle fields only. The target, proof and original purpose are immutable.
+      const allowed = ['status', 'decidedAt', 'decidedBy', 'approvedByAccountId', 'expiresAt', 'deliveredAt',
+        'closedAt', 'closedBy', 'rejectReason'];
+      if (Object.keys(updates).some(k => !allowed.includes(k))) throw new Error('Invalid task authorization update');
+      Object.assign(task, updates);
+      this.save(HINT_GLOBAL);
+      return;
+    }
     const list = this.state.accessRequests || [];
     const idx = list.findIndex((r) => r.id === id);
     if (idx === -1) throw new Error(`Access request '${id}' not found`);
@@ -4375,17 +4426,19 @@ if(this.profileStorageDrafts.size){
 
   /** Drop decided access requests older than olderThanMs. Returns dropped count. */
   pruneAccessRequests(olderThanMs: number): number {
-    const list = this.state.accessRequests;
-    if (!list || list.length === 0) return 0;
     const now = Date.now();
-    const kept = list.filter((r) => {
-      if (r.status === 'pending') return true;
-      if (!r.decidedAt) return true;
-      return now - new Date(r.decidedAt).getTime() < olderThanMs;
-    });
-    const dropped = list.length - kept.length;
+    const keep = (r: AccessRequest) => r.status === 'pending' || !r.decidedAt
+      || now - new Date(r.decidedAt).getTime() < olderThanMs;
+    const legacy = this.state.accessRequests;
+    const tasks = this.state.taskAccessRequests;
+    const keptLegacy = legacy?.filter(keep);
+    const keptTasks = tasks?.filter(keep);
+    const dropped = (legacy?.length ?? 0) - (keptLegacy?.length ?? 0)
+      + (tasks?.length ?? 0) - (keptTasks?.length ?? 0);
     if (dropped > 0) {
-      this.state.accessRequests = kept;
+      if (keptLegacy) this.state.accessRequests = keptLegacy;
+      if (keptTasks?.length) this.state.taskAccessRequests = keptTasks;
+      else delete this.state.taskAccessRequests;
       this.save(HINT_GLOBAL);
     }
     return dropped;

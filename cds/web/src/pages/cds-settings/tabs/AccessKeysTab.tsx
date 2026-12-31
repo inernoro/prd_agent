@@ -14,14 +14,17 @@ import { AGENT_KEY_ROW_GRID, AgentKeyListSkeleton } from '@/components/skeletons
  * 重复提交，必须先重新读取核对。
  */
 import { useCallback, useContext, useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { Bot, ChevronDown, CircleHelp, Copy, KeyRound, Loader2, Plus, RefreshCw, UserRound } from 'lucide-react';
+import { Bot, ChevronDown, CircleHelp, Copy, KeyRound, Loader2, Plus, RefreshCw, Search, ShieldCheck, SlidersHorizontal, UserRound, X } from 'lucide-react';
 
+import { ClaimLegacyKey, DeviceDirectory, DeviceFeedback, keyOwner, useAgentKeyDevices, type KeyOwner } from './AgentKeyDevices';
 import { useSettingsSessionOwner, useSettingsSessionState } from '../useSettingsSessionState';
 import { ConsoleAuthContext } from '@/lib/consoleAuthContext';
 import { Button } from '@/components/ui/button';
 import { ConfirmAction } from '@/components/ui/confirm-action';
-import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
+import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
+import { AGENT_APPROVAL_POLICY, agentApprovalPrompt } from '../../../../../src/shared/agent-approval-policy';
 import { ErrorBlock } from '@/pages/cds-settings/components';
 import { apiRequest, ApiError } from '@/lib/api';
 import type { ProjectAgentKeyPermissions } from '../../../../../src/shared/project-agent-key';
@@ -75,13 +78,19 @@ type KeysState =
   | { status: 'error'; message: string }
   | { status: 'ok'; scope: object | null; filter: string; canRestrict: boolean; keys: AgentKeyCatalogEntry[]; readError: string };
 type SourceFilter = 'all' | 'user' | 'agent' | 'unknown';
-type StatusFilter = 'active' | 'inactive';
+type StatusFilter = 'active' | 'inactive' | 'devices';
+const usageOptions = {
+  all: '全部 Key', recent: '30 天内用过', idle: '已闲置 30 天', unseen: '未见使用记录',
+  unclaimed: '未绑定账号', untracked: '未记录设备', wide: '可访问全部项目',
+} as const;
+type Usage = keyof typeof usageOptions;
 type SignWay = 'sign' | 'ask';
 
 const defaultDraft = (projectId = ''): SignDraft => ({
   label: '', scope: 'project', projectId, alsoCreate: false, grants: { projectAccess: 'rw' }, expiry: 'never', date: '',
 });
 const actionClass = 'min-h-[3.25rem] text-base lg:min-h-0 lg:text-sm';
+const mobileAction = 'cds-touch-target text-sm';
 const knownRejection = (err: unknown) => err instanceof ApiError && err.status >= 400 && err.status < 500 && err.status !== 408;
 const DAY = 86_400_000;
 const PAGE_SIZE = 50;
@@ -112,7 +121,13 @@ function draftBlocker(draft: SignDraft): string {
   return '';
 }
 
-export function AccessKeysTab({ onToast }: { onToast: (message: string) => void }): JSX.Element {
+export function AccessKeysTab({ onToast, mobileActions }: {
+  onToast: (message: string) => void;
+  mobileActions?: HTMLDivElement | null;
+}): JSX.Element {
+  const mobile = Boolean(mobileActions);
+  const inlineAction = mobile ? mobileAction : actionClass;
+  const [searching, setSearching] = useState(false);
   const { status: scope } = useContext(ConsoleAuthContext);
   const sessionOwner = useSettingsSessionOwner();
   const location = useLocation();
@@ -129,7 +144,9 @@ export function AccessKeysTab({ onToast }: { onToast: (message: string) => void 
   const [projects, setProjects] = useState<ProjectOption[] | null>(null);
   const [projectsError, setProjectsError] = useState('');
   const [query, setQuery] = useState('');
+  const [selectedConnection, setSelectedConnection] = useState('');
   const [sourceFilter, setSourceFilter] = useState<SourceFilter>('all');
+  const [usage, setUsage] = useState<Usage>('all');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('active');
   const [expanded, setExpanded] = useState<string>('');
   const [limit, setLimit] = useState(PAGE_SIZE);
@@ -178,8 +195,14 @@ export function AccessKeysTab({ onToast }: { onToast: (message: string) => void 
     }
   }, [scope, projectFilter]);
 
+  const devices = useAgentKeyDevices({ keys: ready?.canRestrict ? ready.keys : undefined }, () => void loadKeys(true));
+  const deviceView = statusFilter === 'devices' && ready?.canRestrict;
   useEffect(() => {
-    setListSnapshotAvailable(false); setQuery(''); setSourceFilter('all'); setStatusFilter('active'); setExpanded(''); setLimit(PAGE_SIZE); setJustRevoked([]);
+    setQuery(''); setSelectedConnection(''); setSearching(false); setSourceFilter('all'); setStatusFilter('active'); setUsage('all');
+  }, [scope]);
+
+  useEffect(() => {
+    setListSnapshotAvailable(false); setExpanded(''); setLimit(PAGE_SIZE); setJustRevoked([]);
     void loadKeys(true);
     return () => { generation.current++; };
   }, [loadKeys]);
@@ -189,7 +212,14 @@ export function AccessKeysTab({ onToast }: { onToast: (message: string) => void 
     apiRequest<{ projects?: Array<{ id: string; name?: string; aliasName?: string; slug?: string; agentKeyCollaboration?: boolean }> }>('/api/projects')
       .then((data) => {
         if (cancelled) return;
-        setProjects((data.projects || []).map((p) => ({ id: p.id, name: p.aliasName || p.name || p.slug || p.id, ...(p.agentKeyCollaboration ? { shared: true as const } : {}) })));
+        const options = (data.projects || []).map(p => ({
+          id: p.id, name: (p.aliasName || p.name || p.slug || p.id).trim() || p.id,
+          ...(p.agentKeyCollaboration ? { shared: true as const } : {}),
+        }));
+        // 筛选、签发和签发前核对都要能区分同名项目。提交的仍是原始项目 ID。
+        const counts = new Map<string, number>();
+        for (const { name } of options) counts.set(name, (counts.get(name) || 0) + 1);
+        setProjects(options.map(p => counts.get(p.name)! > 1 ? { ...p, name: `${p.name} · ${p.id}` } : p));
       })
       .catch((err) => { if (!cancelled) setProjectsError(err instanceof Error ? err.message : String(err)); });
     return () => { cancelled = true; };
@@ -277,7 +307,7 @@ export function AccessKeysTab({ onToast }: { onToast: (message: string) => void 
 
   async function revokeKey(key: AgentKeyCatalogEntry): Promise<void> {
     const rowId = agentKeyRowId(key);
-    if (revoking || signing || revokeUnknown.includes(rowId)) return;
+    if (revoking || signing || devices.locked || revokeUnknown.includes(rowId) || !ready || ready.readError) return;
     const requestScope = scope;
     generation.current++; setRevoking(rowId); setRevokeError(''); setJustRevoked((current) => [...current, rowId]);
     try {
@@ -314,27 +344,112 @@ export function AccessKeysTab({ onToast }: { onToast: (message: string) => void 
   const needle = query.trim().toLocaleLowerCase();
   const matched = allKeys.filter((key) => {
     if (sourceFilter !== 'all' && key.source.type !== sourceFilter) return false;
+    const owner = keyOwner(key, devices.directory);
+    if (usage === 'unclaimed' && !owner.unclaimed) return false;
+    if (usage === 'untracked' && (!devices.directory || owner.connectionId)) return false;
+    if (usage === 'wide' && key.access.scope !== 'all') return false;
+    if (usage === 'unseen' && key.lastUsedAt) return false;
+    const lastUsed = Date.parse(key.lastUsedAt || '');
+    if (usage === 'idle' && !(lastUsed <= Date.now() - 30 * DAY)) return false;
+    if (usage === 'recent' && !(lastUsed > Date.now() - 30 * DAY)) return false;
+    if (selectedConnection) return owner.connectionId === selectedConnection;
     if (!needle) return true;
-    return [key.id, key.label, key.createdBy, accessShort(key.access), sourceLabel(key.source), sourceSentence(key.source)]
+    return [key.id, key.label, key.createdBy, key.projectId, owner.account, owner.connectionId, owner.deviceName,
+      accessShort(key.access), sourceLabel(key.source), sourceSentence(key.source)]
       .some((value) => value?.toLocaleLowerCase().includes(needle));
   });
   const counts = { active: matched.filter((key) => key.status.usable).length, inactive: matched.filter((key) => !key.status.usable).length };
-  const keys = matched.filter((key) => (statusFilter === 'active' ? key.status.usable || justRevoked.includes(agentKeyRowId(key)) : !key.status.usable));
+  const keys = deviceView ? [] : matched.filter((key) => (statusFilter !== 'inactive' ? key.status.usable || justRevoked.includes(agentKeyRowId(key)) : !key.status.usable));
   const shown = keys.slice(0, limit);
-  const filtering = Boolean(needle) || sourceFilter !== 'all';
+  const filtering = Boolean(needle) || sourceFilter !== 'all' || usage !== 'all';
   const filterName = projectFilter ? projectName(projectFilter) : '';
   const blocker = signWay === 'sign' ? draftBlocker(draft) : '';
   const freshDescription = visibleFresh ? describeAgentKey(visibleFresh.describe, projects?.length) : null;
 
+  const actions = (
+    <>
+      <ApprovalGuide mobile={mobile} />
+      <Button type="button" className={mobile ? 'cds-touch-target' : actionClass}
+        aria-label={mobile ? (signUnknown ? '签发待核对' : '签发新 Key') : undefined}
+        disabled={signing || Boolean(visibleFresh) || signUnknown} onClick={() => openSign()}>
+        <Plus />{signUnknown ? (mobile ? '待核对' : '签发待核对') : mobile ? '签发' : '签发新 Key'}
+      </Button>
+    </>
+  );
+  function editQuery(value: string): void { setQuery(value); setSelectedConnection(''); setLimit(PAGE_SIZE); }
+  function closeSearch(): void { setSearching(false); editQuery(''); }
+  function changeSource(source: SourceFilter): void { setSourceFilter(source); setLimit(PAGE_SIZE); setExpanded(''); }
+  function changeUsage(value: Usage): void { setUsage(value); setLimit(PAGE_SIZE); setExpanded(''); }
+  function showDeviceKeys(id: string): void {
+    changeSource('all'); changeUsage('all'); setQuery(id); setSelectedConnection(id); setSearching(true); setStatusFilter('active');
+    if (projectFilter) pickProject('');
+  }
+  const fields: FilterFields = (project, source, nextUsage, onProject, onSource, onUsage) => (
+    <>
+      <select aria-label="按项目筛选" value={project} onChange={(event) => onProject(event.target.value)} className={`${fieldClass} min-w-0 flex-1 basis-36 lg:max-w-[12rem]`}>
+        <option value="">所有项目</option>
+        {project && !projects?.some((p) => p.id === project) ? <option value={project}>{projectName(project)}</option> : null}
+        {(projects || []).map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+      </select>
+      {!deviceView && <>
+      <select aria-label="按签发来源筛选" value={source} onChange={(event) => onSource(event.target.value as SourceFilter)} className={`${fieldClass} min-w-0 flex-1 basis-32 lg:max-w-[11rem]`}>
+        <option value="all">所有来源</option>
+        <option value="user">用户签发</option>
+        <option value="agent">AI Agent 签发</option>
+        <option value="unknown">来源未记录</option>
+      </select>
+      <select aria-label="按使用情况筛选" value={nextUsage} onChange={event => onUsage(event.target.value as Usage)} className={`${fieldClass} min-w-0 flex-1 basis-32 lg:max-w-[11rem]`}>
+        {Object.entries(usageOptions).map(([value, label]) => (value === 'unclaimed' || value === 'untracked') && !devices.directory && nextUsage !== value
+          ? null : <option key={value} value={value}>{label}</option>)}
+      </select>
+      </>}
+    </>
+  );
+  // 窄屏三段筛选优先留足触区，大列表的数量仍可由读屏器读出。
+  const compact = mobile && ready?.canRestrict && (counts.active >= 10 || counts.inactive >= 10);
+  const countLabel = (label: string, count: number) => (
+    <>{label}<span className={compact ? '[@media(width<24.375rem)]:sr-only' : undefined}> {mobile && count >= 100 ? '99+' : count}</span></>
+  );
+  const options: Array<[StatusFilter, string | JSX.Element]> = [
+    ['active', countLabel(mobile ? '可用' : '能用', counts.active)],
+    ['inactive', countLabel('已失效', counts.inactive)],
+  ];
+  if (ready?.canRestrict) options.push(['devices', mobile ? '设备' : '设备连接']);
+  const requiresDirectory = usage === 'unclaimed' || usage === 'untracked';
+  const untracked = deviceView && devices.directory ? allKeys.filter(k => !keyOwner(k, devices.directory).connectionId) : [];
+  const statusControl = (
+    <Segmented
+      label="Key 状态" mobile={mobile}
+      value={statusFilter}
+      options={options}
+      onChange={(value) => {
+        if (value === 'devices' || deviceView) { changeUsage('all'); changeSource('all'); closeSearch(); }
+        setStatusFilter(value); setLimit(PAGE_SIZE); setExpanded('');
+      }}
+    />
+  );
+  const refresh = (
+    <Button type="button" variant={mobile ? 'ghost' : 'outline'}
+      className={mobile ? 'ak-icon cds-touch-target' : 'h-[3.25rem] w-[3.25rem] shrink-0 p-0 lg:h-10 lg:w-10'}
+      aria-label="重新读取列表" title="重新读取列表" disabled={signing || Boolean(revoking) || devices.pending} onClick={() => void loadKeys(true)}><RefreshCw /></Button>
+  );
+
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="min-w-0">
-          <h2 className="flex items-center gap-2 text-base font-semibold"><KeyRound />{filterName ? `${filterName} 的 Agent Key` : 'Agent Key'}</h2>
-          <p className="mt-1 text-sm text-muted-foreground">{ready && allKeys.length > 0 ? catalogHeadline(allKeys) : 'Agent 和脚本访问 CDS 用的凭据。'}</p>
+      {mobileActions ? createPortal(actions, mobileActions) : (
+        <div className="flex items-center justify-between gap-3">
+          <div className="min-w-0">
+            <h2 className="flex items-center gap-2 text-base font-semibold">
+              <KeyRound className="shrink-0" />
+              <span className="truncate" title={filterName || undefined}>{filterName ? `${filterName} 的 Agent Key` : 'Agent Key'}</span>
+            </h2>
+            <p className="mt-1 text-sm text-muted-foreground">{ready && allKeys.length > 0 ? catalogHeadline(allKeys) : 'Agent 和脚本访问 CDS 用的凭据。'}</p>
+          </div>
+          <div className="flex shrink-0 flex-col gap-2 sm:flex-row">
+            {actions}
+          </div>
         </div>
-        <Button type="button" className={actionClass} disabled={signing || Boolean(visibleFresh) || signUnknown} onClick={() => openSign()}><Plus />{signUnknown ? '签发待核对' : '签发新 Key'}</Button>
-      </div>
+      )}
 
       {visibleFresh && freshDescription ? (
         <section className="space-y-3 rounded-md border border-warn/60 bg-warn-soft p-4" aria-label="本次签发结果">
@@ -345,11 +460,11 @@ export function AccessKeysTab({ onToast }: { onToast: (message: string) => void 
           <div className="flex flex-wrap items-center gap-2">
             {visibleFresh.expired ? null : (
               <>
-                <Button type="button" className={actionClass} onClick={() => void copyFresh('key')}><Copy />复制 Key</Button>
-                <Button type="button" className={actionClass} variant="outline" onClick={() => void copyFresh('env')}><Copy />复制为环境变量</Button>
+                <Button type="button" className={inlineAction} onClick={() => void copyFresh('key')}><Copy />复制 Key</Button>
+                <Button type="button" className={inlineAction} variant="outline" onClick={() => void copyFresh('env')}><Copy />复制为环境变量</Button>
               </>
             )}
-            <Button type="button" className={actionClass} variant="ghost" onClick={() => { setFreshKey(null); setCopyHint(''); }}>{visibleFresh.expired ? '知道了，关闭' : '我已保存，关闭'}</Button>
+            <Button type="button" className={inlineAction} variant="ghost" onClick={() => { setFreshKey(null); setCopyHint(''); }}>{visibleFresh.expired ? '知道了，关闭' : '我已保存，关闭'}</Button>
             {copyHint ? <p role="status" className="text-sm">{copyHint}</p> : null}
           </div>
           <p className="text-sm text-muted-foreground">{freshDescription.headline}。{freshDescription.expiry}。{visibleFresh.expired ? '' : '刷新或离开 CDS 会丢失明文。'}</p>
@@ -366,48 +481,70 @@ export function AccessKeysTab({ onToast }: { onToast: (message: string) => void 
       {canPrepareNewIssuance ? (
         <div className="space-y-2">
           <p className="text-sm text-muted-foreground">请核对下方记录的编号、名称和签发时间；无法使用的 Key 应先吊销，处理后再准备新的签发。</p>
-          <Button type="button" className={actionClass} variant="outline" disabled={signing} onClick={() => { setSignUnknown(false); setUnknownAttempt(null); setSignWay('sign'); setSignOpen(true); setSignError('原请求结果仍未确认。你已选择在人工核对后准备新的签发；本页不会自动重复上一请求。'); }}>我已核对并处理，重新准备签发</Button>
+          <Button type="button" className={inlineAction} variant="outline" disabled={signing} onClick={() => { setSignUnknown(false); setUnknownAttempt(null); setSignWay('sign'); setSignOpen(true); setSignError('原请求结果仍未确认。你已选择在人工核对后准备新的签发；本页不会自动重复上一请求。'); }}>我已核对并处理，重新准备签发</Button>
         </div>
       ) : null}
 
-      <section aria-label="已签发 Key" className="space-y-3">
-        <div className="flex flex-wrap items-center gap-2">
-          <Segmented
-            label="Key 状态"
-            value={statusFilter}
-            options={[['active', `能用 ${counts.active}`], ['inactive', `已失效 ${counts.inactive}`]]}
-            onChange={(value) => { setStatusFilter(value); setLimit(PAGE_SIZE); setExpanded(''); }}
-          />
-          <input aria-label="搜索 Key" value={query} onChange={(event) => { setQuery(event.target.value); setLimit(PAGE_SIZE); }} placeholder="搜索名称、签发人或编号" className={`${fieldClass} min-w-0 flex-1 basis-48`} />
-          <select aria-label="按项目筛选" value={projectFilter} onChange={(event) => pickProject(event.target.value)} className={`${fieldClass} min-w-0 flex-1 basis-36 lg:max-w-[12rem]`}>
-            <option value="">所有项目</option>
-            {projectFilter && !projects?.some((p) => p.id === projectFilter) ? <option value={projectFilter}>{filterName}</option> : null}
-            {(projects || []).map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-          </select>
-          <select aria-label="按签发来源筛选" value={sourceFilter} onChange={(event) => { setSourceFilter(event.target.value as SourceFilter); setLimit(PAGE_SIZE); }} className={`${fieldClass} min-w-0 flex-1 basis-32 lg:max-w-[11rem]`}>
-            <option value="all">所有来源</option>
-            <option value="user">用户签发</option>
-            <option value="agent">AI Agent 签发</option>
-            <option value="unknown">来源未记录</option>
-          </select>
-          <Button type="button" variant="outline" className="h-[3.25rem] w-[3.25rem] shrink-0 p-0 lg:h-10 lg:w-10" aria-label="重新读取列表" title="重新读取列表" disabled={signing || Boolean(revoking)} onClick={() => void loadKeys(true)}><RefreshCw /></Button>
-        </div>
+      <section aria-label="已签发 Key" className={mobile ? 'ak-catalog' : 'space-y-3'}>
+        {mobile ? (
+          <div className="ak-tools cds-bl-toolbar" data-mobile-toolbar role="group" aria-label="查找 Key">
+            {searching || query ? (
+              <>
+                <input autoFocus aria-label="搜索 Key" value={query} onChange={e => editQuery(e.target.value)}
+                  placeholder={deviceView ? '搜索设备、账号或项目' : '搜索设备、账号或 Key'} className="min-w-0 flex-1 rounded-md bg-secondary px-3"
+                  onKeyDown={e => { if (e.key === 'Escape') closeSearch(); }} />
+                <Button type="button" className="ak-icon cds-touch-target" variant="ghost" aria-label="清空并退出搜索" onClick={closeSearch}><X /></Button>
+              </>
+            ) : (
+              <>
+                {statusControl}
+                <Button type="button" variant="ghost" className="ak-icon cds-touch-target" aria-label="搜索 Key" onClick={() => setSearching(true)}><Search /></Button>
+              </>
+            )}
+            <KeyFilterSheet project={projectFilter} name={filterName} source={sourceFilter} usage={usage} fields={fields} deviceView={deviceView}
+              apply={(project, source, nextUsage) => { changeSource(source); changeUsage(nextUsage); if (project !== projectFilter) pickProject(project); }} />
+            {refresh}
+          </div>
+        ) : (
+          <div className="flex flex-wrap items-center gap-2">
+            {statusControl}
+            <input aria-label="搜索 Key" value={query} onChange={event => editQuery(event.target.value)} placeholder={deviceView ? '搜索设备、账号或项目' : '搜索设备、账号或 Key'} className={`${fieldClass} min-w-0 flex-1 basis-48`} />
+            {fields(projectFilter, sourceFilter, usage, (project) => {
+              closeSearch(); changeSource('all'); changeUsage('all'); if (!deviceView) setStatusFilter('active'); pickProject(project);
+            }, changeSource, changeUsage)}
+            {refresh}
+          </div>
+        )}
 
         {projectFilter && keys.some((key) => key.access.scope === 'all') ? <p className="text-sm text-muted-foreground">能访问全部项目的 Key 也能访问 {filterName}，所以一起列出。</p> : null}
         {state.status === 'loading' || (state.status === 'ok' && !ready) ? <AgentKeyListSkeleton /> : null}
-        {state.status === 'error' ? <ErrorBlock message={state.message} /> : null}
+        {state.status === 'error' ? <><ErrorBlock message={state.message} />
+          {mobile && <Button type="button" variant="outline" className="cds-touch-target" onClick={() => void loadKeys()}>重新读取 Key</Button>}
+        </> : null}
         {ready?.readError ? <p role="alert" className="text-sm text-destructive">读取失败：{ready.readError}。以下为上次读取，不代表当前状态。</p> : null}
         {revokeError ? <p role="alert" className="text-sm text-destructive">{revokeError}</p> : null}
 
-        {ready && keys.length === 0 ? (
+        <DeviceFeedback devices={devices} disabled={Boolean(ready?.readError)} className={inlineAction} />
+        {deviceView && <DeviceDirectory devices={devices} query={needle} project={projectFilter}
+          mobile={mobile} disabled={signing || Boolean(revoking || ready.readError || revokeUnknown.length)}
+          onKeys={showDeviceKeys} onRefresh={() => void loadKeys(true)}
+          untracked={untracked.length} onUntracked={() => {
+            closeSearch(); changeUsage('untracked'); setStatusFilter(untracked.some(k => k.status.usable) ? 'active' : 'inactive');
+          }} />}
+        {ready && !deviceView && requiresDirectory && !devices.directory && <p className="text-sm">
+          {devices.failed ? '读取归属失败，请重新读取列表。' : '正在读取归属…'}
+        </p>}
+        {ready && !deviceView && keys.length === 0 && (!requiresDirectory || devices.directory) ? (
           <div className="flex flex-wrap items-center gap-3 rounded-md border border-dashed border-border px-4 py-6 text-sm text-muted-foreground">
             <p className="min-w-0 flex-1 basis-56">
               {filtering ? '没有符合条件的 Key。'
                 : statusFilter === 'inactive' ? '没有失效的 Key。'
                   : filterName ? `还没有 Agent 能访问 ${filterName}。` : '还没有能用的 Key。'}
             </p>
-            {statusFilter === 'active' && filtering && counts.inactive > 0 ? <Button type="button" variant="outline" className={actionClass} onClick={() => setStatusFilter('inactive')}>查看已失效里的 {counts.inactive} 把</Button> : null}
-            {statusFilter === 'active' && !filtering && !visibleFresh && !signUnknown ? <Button type="button" variant="outline" className={actionClass} onClick={() => openSign('ask')}>让 Agent 自己申请</Button> : null}
+            {mobile && (filtering || projectFilter) && <Button type="button" variant="outline" className="cds-touch-target"
+              onClick={() => { closeSearch(); changeSource('all'); changeUsage('all'); if (projectFilter) pickProject(''); }}>清空筛选</Button>}
+            {statusFilter === 'active' && filtering && counts.inactive > 0 ? <Button type="button" variant="outline" className={inlineAction} onClick={() => setStatusFilter('inactive')}>查看已失效里的 {counts.inactive} 把</Button> : null}
+            {statusFilter === 'active' && !filtering && !visibleFresh && !signUnknown ? <Button type="button" variant="outline" className={inlineAction} onClick={() => openSign('ask')}>让 Agent 自己申请</Button> : null}
           </div>
         ) : null}
 
@@ -421,35 +558,38 @@ export function AccessKeysTab({ onToast }: { onToast: (message: string) => void 
               return (
                 <KeyRow
                   key={rowId}
+                  mobile={mobile}
                   entry={key}
+                  devices={devices}
+                  owner={keyOwner(key, devices.directory)}
                   rowId={rowId}
                   open={expanded === rowId}
                   fresh={highlight === rowId}
                   totalProjects={projects?.length}
                   revokeUnknown={revokeUnknown.includes(rowId)}
                   revoking={revoking === rowId}
-                  revokeDisabled={Boolean(revoking) || signing || revokeUnknown.includes(rowId) || Boolean(ready?.readError)}
+                  revokeDisabled={Boolean(revoking) || signing || devices.locked || revokeUnknown.includes(rowId) || Boolean(ready?.readError)}
                   staleRead={Boolean(ready?.readError)}
                   onToggle={() => setExpanded((current) => (current === rowId ? '' : rowId))}
                   onRevoke={() => revokeKey(key)}
                 />
               );
             })}
-            {keys.length > limit ? <Button type="button" variant="ghost" className={`mt-2 ${actionClass}`} onClick={() => setLimit((value) => value + PAGE_SIZE)}>再显示 {Math.min(PAGE_SIZE, keys.length - limit)} 把，共 {keys.length} 把</Button> : null}
+            {keys.length > limit ? <Button type="button" variant="ghost" className={`mt-2 ${inlineAction}`} onClick={() => setLimit((value) => value + PAGE_SIZE)}>再显示 {Math.min(PAGE_SIZE, keys.length - limit)} 把，共 {keys.length} 把</Button> : null}
           </div>
         ) : null}
       </section>
 
       <Dialog open={signOpen && !signUnknown && !visibleFresh} onOpenChange={(open) => { if (!signing) { setSignOpen(open); if (!open) setSignError(''); } }}>
-        <DialogContent frame className="max-w-[36rem]" style={{ width: '36rem' }} aria-describedby={undefined}>
+        <DialogContent frame sheet={mobile} className="max-w-[36rem]" style={{ width: '36rem' }} aria-describedby={undefined}>
           <div className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-3 border-b border-[hsl(var(--hairline))] px-5 py-4 pr-14">
             <DialogTitle className="text-base font-semibold">签发新 Key</DialogTitle>
-            <Segmented label="授权方式" value={signWay} disabled={signing} options={[['sign', '我来签发'], ['ask', '让 Agent 申请']]} onChange={setSignWay} />
+            <Segmented label="授权方式" mobile={mobile} value={signWay} disabled={signing} options={[['sign', '我来签发'], ['ask', '让 Agent 申请']]} onChange={setSignWay} />
           </div>
           {signWay === 'sign'
-            ? <SignForm draft={draft} setDraft={setDraft} projects={projects} projectsError={projectsError} disabled={signing} canRestrict={ready?.canRestrict === true} />
-            : <AskForm draft={draft} setDraft={setDraft} projects={projects} projectsError={projectsError} />}
-          <div className="flex shrink-0 flex-wrap items-center justify-end gap-3 border-t border-[hsl(var(--hairline))] px-5 py-3">
+            ? <SignForm mobile={mobile} draft={draft} setDraft={setDraft} projects={projects} projectsError={projectsError} disabled={signing} canRestrict={ready?.canRestrict === true} />
+            : <AskForm mobile={mobile} draft={draft} setDraft={setDraft} projects={projects} projectsError={projectsError} />}
+          <div className="ak-footer flex shrink-0 flex-wrap items-center justify-end gap-3 border-t border-[hsl(var(--hairline))] px-5 py-3">
             <p role={signError ? 'alert' : undefined} className={`min-w-0 flex-1 basis-40 text-sm ${signError ? 'text-destructive' : 'text-muted-foreground'}`}>{signWay === 'sign' ? signError || blocker : ''}</p>
             <Button type="button" variant="outline" className={actionClass} disabled={signing} onClick={() => { setSignOpen(false); setSignError(''); }}>{signWay === 'sign' ? '取消' : '关闭'}</Button>
             {signWay === 'sign' ? (
@@ -464,16 +604,53 @@ export function AccessKeysTab({ onToast }: { onToast: (message: string) => void 
   );
 }
 
-/** 列表的列：表头与每一行共用；< lg 时每行改为两列小卡。 */
+type FilterFields = (project: string, source: SourceFilter, usage: Usage, onProject: (project: string) => void,
+  onSource: (source: SourceFilter) => void, onUsage: (usage: Usage) => void) => JSX.Element;
 
-function Segmented<T extends string>({ label, value, options, onChange, disabled, locked = [] }: {
-  label: string; value: T; options: Array<[T, string]>; onChange: (value: T) => void; disabled?: boolean; locked?: string[];
+/** 项目与来源一起应用，关闭抽屉会丢弃未提交的选择。 */
+function KeyFilterSheet({ project, name, source, usage, apply, fields, deviceView }: {
+  project: string; name: string; source: SourceFilter; usage: Usage; fields: FilterFields; deviceView?: boolean;
+  apply: (project: string, source: SourceFilter, usage: Usage) => void;
+}): JSX.Element {
+  const [open, setOpen] = useState(false);
+  const [nextProject, setNextProject] = useState(project);
+  const [nextSource, setNextSource] = useState(source);
+  const [nextUsage, setNextUsage] = useState(usage);
+  const filter = [name, usage === 'all' ? '' : usageOptions[usage], source === 'agent' ? 'AI Agent' : source === 'user' ? '用户' : source === 'unknown' ? '未记录' : ''].filter(Boolean).join(' · ');
+  return (
+    <Dialog open={open} onOpenChange={value => {
+      if (value) { setNextProject(project); setNextSource(source); setNextUsage(usage); }
+      setOpen(value);
+    }}>
+      <DialogTrigger asChild>
+        <Button type="button" variant={filter ? 'secondary' : 'ghost'} className="ak-filter cds-touch-target" data-active={Boolean(filter)}
+          aria-label={filter ? `筛选，当前为 ${filter}` : '筛选'}>
+          <SlidersHorizontal /><span className="truncate">{filter || '筛选'}</span>
+        </Button>
+      </DialogTrigger>
+      <DialogContent frame sheet aria-describedby={undefined}>
+        <DialogTitle className="px-5">{deviceView ? '筛选设备连接' : '筛选 Key'}</DialogTitle>
+        <div className="grid min-h-0 gap-3 overflow-y-auto px-5 py-3">
+          {fields(nextProject, nextSource, nextUsage, setNextProject, setNextSource, setNextUsage)}
+        </div>
+        <div className="ak-footer">
+          <Button type="button" variant="ghost" onClick={() => { setNextProject(''); setNextSource('all'); setNextUsage('all'); }}>重置</Button>
+          <Button type="button" onClick={() => { apply(nextProject, nextSource, nextUsage); setOpen(false); }}>应用筛选</Button>
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function Segmented<T extends string>({ label, value, options, onChange, disabled, locked = [], mobile }: {
+  mobile?: boolean;
+  label: string; value: T; options: Array<[T, string | JSX.Element]>; onChange: (value: T) => void; disabled?: boolean; locked?: string[];
 }): JSX.Element {
   return (
     <div role="group" aria-label={label} className="inline-flex max-w-full flex-wrap justify-self-start gap-1 rounded-md border border-input p-1">
       {options.map(([option, text]) => (
         <button key={option} type="button" aria-pressed={value === option} disabled={disabled || locked.includes(option)} onClick={() => onChange(option)}
-          className={`min-h-[2.75rem] rounded px-3 text-sm disabled:opacity-50 lg:min-h-8 ${value === option ? 'bg-primary-soft font-semibold text-primary' : 'text-muted-foreground hover:text-foreground'}`}>
+          className={`${mobile ? 'cds-touch-target' : ''} min-h-[2.75rem] rounded px-3 text-sm disabled:opacity-50 lg:min-h-8 ${value === option ? 'bg-primary-soft font-semibold text-primary' : 'text-muted-foreground hover:text-foreground'}`}>
           {text}
         </button>
       ))}
@@ -510,8 +687,9 @@ function AccessList({ description }: { description: AgentKeyDescription }): JSX.
   );
 }
 
-function KeyRow({ entry, rowId, open, fresh, totalProjects, revokeUnknown, revoking, revokeDisabled, staleRead, onToggle, onRevoke }: {
-  entry: AgentKeyCatalogEntry; rowId: string; open: boolean; fresh: boolean; totalProjects?: number;
+function KeyRow({ mobile, entry, owner, devices, rowId, open, fresh, totalProjects, revokeUnknown, revoking, revokeDisabled, staleRead, onToggle, onRevoke }: {
+  owner: KeyOwner; devices: ReturnType<typeof useAgentKeyDevices>;
+  mobile: boolean; entry: AgentKeyCatalogEntry; rowId: string; open: boolean; fresh: boolean; totalProjects?: number;
   revokeUnknown: boolean; revoking: boolean; revokeDisabled: boolean; staleRead: boolean;
   onToggle: () => void; onRevoke: () => Promise<void>;
 }): JSX.Element {
@@ -522,42 +700,78 @@ function KeyRow({ entry, rowId, open, fresh, totalProjects, revokeUnknown, revok
   const validity = revokeUnknown ? '吊销结果未确认' : `${validityText(entry)}${staleRead ? '（上次读取）' : ''}`;
   const validityTone = revokeUnknown || code === 'expiring' ? 'font-medium text-warn' : usable ? '' : 'text-muted-foreground';
   const small = 'text-xs text-muted-foreground';
+  const device = owner.connectionId ? [owner.deviceName, owner.connectionId].filter(Boolean).join(' · ') : '';
+  const binding = [owner.account, device].filter(Boolean).join(' · ');
+  const location = entry.access.projects.map(p => `${p.name}（${p.id}）`).join('、') || access.scope;
+  const revokeAction = entry.revokedAt ? null : (
+    <ConfirmAction
+      scopeKey={rowId}
+      sheet={mobile}
+      title={`吊销 ${entry.label || entry.id}？`}
+      description={`${location} · 编号 ${entry.id}。${binding ? `${binding}。` : '未记录设备。'}${entry.lastUsedAt ? `最近使用于 ${formatKeyDateTime(entry.lastUsedAt)}。` : '暂无使用记录，仍可能有脚本依赖它。'}所有使用这把 Key 的工作区将失去这把 Key 的访问权。${device ? '设备连接仍保留，可能重新获取项目 Key。' : ''}吊销后不能恢复，记录会保留。`}
+      confirmLabel="确认吊销"
+      onConfirm={onRevoke}
+      disabled={revokeDisabled}
+      trigger={<Button type="button" className={mobile ? 'ak-revoke cds-touch-target' : actionClass} variant="outline" size="sm">{revoking ? '正在吊销' : mobile ? '吊销此 Key' : '吊销'}</Button>}
+    />
+  );
   return (
     <article data-agent-key-id={entry.id} className={`border-b border-[hsl(var(--hairline))] ${fresh && usable ? 'bg-primary-soft' : ''}`}>
-      <div className={`relative grid grid-cols-2 items-center gap-x-4 gap-y-2 rounded-md px-2 py-3 text-sm hover:bg-[hsl(var(--surface-sunken))] ${AGENT_KEY_ROW_GRID}`}>
-        <div className="col-span-2 min-w-0 space-y-1 lg:col-span-1">
+      {mobile ? (
+        <div className="ak-row">
           <button type="button" aria-expanded={open} aria-controls={detailsId} onClick={onToggle}
-            className={`max-w-full break-words text-left font-medium after:absolute after:inset-0 after:rounded-md focus-visible:outline-none focus-visible:after:outline focus-visible:after:outline-2 focus-visible:after:outline-primary ${usable ? '' : 'text-muted-foreground'}`}>
-            {entry.label || entry.id}
+            className={`ak-name ${usable ? '' : 'text-muted-foreground'}`}>
+            {owner.connectionId ? `${owner.deviceName || entry.label || '连接'} · ${owner.connectionId.slice(-6)}` : entry.label || entry.id}
           </button>
-          {fresh && usable ? <span className="ml-2 rounded-full bg-primary px-2 py-0.5 text-xs font-semibold text-primary-foreground">刚签发</span> : null}
-          <p className={`flex flex-wrap items-center gap-x-2 gap-y-0.5 ${small}`}><SourceMark entry={entry} />{sourceWho(entry.source) ? <span>{sourceWho(entry.source)}</span> : null}<span title={formatKeyDateTime(entry.createdAt)}>{relativeTime(entry.createdAt)}</span></p>
+          <span className={`ak-validity ${validityTone}`}>{fresh && usable && !revokeUnknown ? '刚签发 · ' : ''}{validity}</span>
+          <div className="ak-access">
+            <span className={`truncate ${usable && entry.access.scope === 'all' ? 'font-medium text-warn' : ''}`}>{access.scope}</span>
+            <span className="shrink-0">{access.permission}</span>
+          </div>
+          <span className="ak-last">{relativeTime(entry.lastUsedAt) || '未见使用'}</span>
+          <ChevronDown size={16} aria-hidden="true" className={open ? 'rotate-180' : ''} />
         </div>
-        <div className="min-w-0">
-          <p className={`break-words ${usable && entry.access.scope === 'all' ? 'font-medium text-warn' : ''}`}>{access.scope}</p>
-          <p className={small}>{access.permission}</p>
+      ) : (
+        <div className={`relative grid grid-cols-2 items-center gap-x-4 gap-y-2 rounded-md px-2 py-3 text-sm hover:bg-[hsl(var(--surface-sunken))] ${AGENT_KEY_ROW_GRID}`}>
+          <div className="col-span-2 min-w-0 space-y-1 lg:col-span-1">
+            <button type="button" aria-expanded={open} aria-controls={detailsId} onClick={onToggle}
+              className={`max-w-full break-words text-left font-medium after:absolute after:inset-0 after:rounded-md focus-visible:outline-none focus-visible:after:outline focus-visible:after:outline-2 focus-visible:after:outline-primary ${usable ? '' : 'text-muted-foreground'}`}>
+              {entry.label || entry.id}
+            </button>
+            {fresh && usable ? <span className="ml-2 rounded-full bg-primary px-2 py-0.5 text-xs font-semibold text-primary-foreground">刚签发</span> : null}
+            {binding && <p className={`break-all ${small}`}>{binding}</p>}
+            <p className={`flex flex-wrap items-center gap-x-2 gap-y-0.5 ${small}`}><SourceMark entry={entry} />{sourceWho(entry.source) ? <span>{sourceWho(entry.source)}</span> : null}<span title={formatKeyDateTime(entry.createdAt)}>{relativeTime(entry.createdAt)}</span></p>
+          </div>
+          <div className="min-w-0">
+            <p className={`break-words ${usable && entry.access.scope === 'all' ? 'font-medium text-warn' : ''}`}>{access.scope}</p>
+            <p className={small}>{access.permission}</p>
+          </div>
+          <p title={entry.lastUsedAt ? formatKeyDateTime(entry.lastUsedAt) : undefined} className={entry.lastUsedAt ? '' : 'text-muted-foreground'}><span className={`block lg:hidden ${small}`}>最近使用</span>{relativeTime(entry.lastUsedAt) || '未见使用'}</p>
+          <p className={validityTone}><span className={`block font-normal lg:hidden ${small}`}>有效期</span>{validity}</p>
+          <div className="flex items-center justify-end gap-2">
+            {revokeAction && <div className="relative z-10">{revokeAction}</div>}
+            <ChevronDown aria-hidden="true" className={`h-4 w-4 shrink-0 text-muted-foreground transition-transform ${open ? 'rotate-180' : ''}`} />
+          </div>
         </div>
-        <p title={entry.lastUsedAt ? formatKeyDateTime(entry.lastUsedAt) : undefined} className={entry.lastUsedAt ? '' : 'text-muted-foreground'}><span className={`block lg:hidden ${small}`}>最近使用</span>{relativeTime(entry.lastUsedAt) || '从未使用'}</p>
-        <p className={validityTone}><span className={`block font-normal lg:hidden ${small}`}>有效期</span>{validity}</p>
-        <div className="flex items-center justify-end gap-2">
-          {entry.revokedAt ? null : (
-            <div className="relative z-10">
-              <ConfirmAction
-                scopeKey={rowId}
-                title={`吊销 ${entry.label || entry.id}？`}
-                description={`${entry.lastUsedAt ? `${relativeTime(entry.lastUsedAt)}用过。` : '上次读取列表时它还没被用过。'}正在用它的 Agent 会立刻断开。吊销后不能恢复，记录会保留。`}
-                confirmLabel="确认吊销"
-                onConfirm={onRevoke}
-                disabled={revokeDisabled}
-                trigger={<Button type="button" className={actionClass} variant="outline" size="sm">{revoking ? '正在吊销' : '吊销'}</Button>}
-              />
-            </div>
-          )}
-          <ChevronDown aria-hidden="true" className={`h-4 w-4 shrink-0 text-muted-foreground transition-transform ${open ? 'rotate-180' : ''}`} />
-        </div>
-      </div>
+      )}
       {open ? (
         <div id={detailsId} className="grid gap-5 px-2 pb-5 pt-1 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
+          {mobile && (
+            <div className="space-y-1 break-words text-sm">
+              <p className="flex flex-wrap items-center gap-x-2"><SourceMark entry={entry} />{sourceWho(entry.source)}</p>
+              {entry.lastUsedAt && <p>最近使用 {formatKeyDateTime(entry.lastUsedAt)}</p>}
+            </div>
+          )}
+          <div className="min-w-0 space-y-1 text-sm [overflow-wrap:anywhere] lg:col-span-2">
+            <p>{entry.label} · {location} · 编号 {entry.id}</p>
+            <p>{devices.failed ? '暂时读不到设备和账号，请重新读取列表。'
+              : (binding || (owner.unclaimed ? '尚未绑定账号' : '未记录归属')) +
+                (device ? '。吊销单个 Key 不会断开此连接。' : '。设备未记录，请核对用途。')}</p>
+            {(!entry.lastUsedAt || Date.parse(entry.lastUsedAt) <= Date.now() - 30 * DAY) && usable &&
+              <p className="text-muted-foreground">仅凭使用记录不能判断是否可清理，请先核对定时任务和其他工作区。</p>}
+            {entry.kind === 'project' && usable && owner.unclaimed &&
+              <ClaimLegacyKey entry={entry} devices={devices} disabled={revokeDisabled} mobile={mobile} />}
+          </div>
           {usable ? <AccessList description={description} /> : <p className="text-sm text-muted-foreground">{validityText(entry)}，不能再用来访问 CDS。{entry.revokedAt ? `吊销于 ${formatKeyDateTime(entry.revokedAt)}。` : ''}</p>}
           <div className="space-y-3 text-sm">
             <div className="space-y-1">
@@ -569,6 +783,7 @@ function KeyRow({ entry, rowId, open, fresh, totalProjects, revokeUnknown, revok
             </p>
           </div>
           {entry.kind === 'project' && entry.projectId ? <KeyActivity projectId={entry.projectId} keyId={entry.id} /> : null}
+          {mobile && revokeAction && <div className="border-t border-[hsl(var(--hairline))] pt-3">{revokeAction}</div>}
         </div>
       ) : null}
     </article>
@@ -647,8 +862,8 @@ function ScopeSelect({ draft, setDraft, projects, projectsError, disabled, allow
   );
 }
 
-function SignForm(props: FormProps & { canRestrict: boolean }): JSX.Element {
-  const { draft, setDraft, projects, disabled, canRestrict } = props;
+function SignForm(props: FormProps & { canRestrict: boolean; mobile: boolean }): JSX.Element {
+  const { draft, setDraft, projects, disabled, canRestrict, mobile } = props;
   const patch = (next: Partial<SignDraft>) => setDraft((current) => ({ ...current, ...next }));
   const description = describeAgentKey(
     { access: draftAccess(draft, projects || []), ...expiryChoiceToDescribe(draft.expiry, draft.date) },
@@ -675,18 +890,18 @@ function SignForm(props: FormProps & { canRestrict: boolean }): JSX.Element {
           <legend className={legend}>能做什么</legend>
           {draft.scope === 'project' ? (
             <div className="grid justify-items-start gap-3">
-              <Segmented label="部署和配置" value={projectAccess || 'none'} disabled={disabled} locked={canRestrict ? [] : ['admin']}
+              <Segmented label="部署和配置" mobile={mobile} value={projectAccess || 'none'} disabled={disabled} locked={canRestrict ? [] : ['admin']}
                 options={[...levels(PROJECT_LEVELS).slice(1), ['none', '不能部署']]} onChange={(value) => { grant('projectAccess', value); if (value === 'none') setMore(true); }} />
               {more ? (
                 <div className="grid gap-3 sm:grid-cols-[auto_minmax(0,1fr)] sm:items-center">
                   <span className="text-sm">工程规划</span>
-                  <Segmented label="工程规划" value={planningAccess || 'none'} disabled={disabled} locked={canRestrict ? [] : ['read', 'propose']}
+                  <Segmented label="工程规划" mobile={mobile} value={planningAccess || 'none'} disabled={disabled} locked={canRestrict ? [] : ['read', 'propose']}
                     options={levels(PLANNING_LEVELS)} onChange={(value) => grant('planningAccess', value)} />
                   <span className="text-sm">设计稿</span>
-                  <Segmented label="设计稿" value={designAccess || 'none'} disabled={disabled} locked={canRestrict ? [] : ['read', 'feedback', 'publish']}
+                  <Segmented label="设计稿" mobile={mobile} value={designAccess || 'none'} disabled={disabled} locked={canRestrict ? [] : ['read', 'feedback', 'publish']}
                     options={levels(DESIGN_LEVELS)} onChange={(value) => grant('designAccess', value)} />
                 </div>
-              ) : <button type="button" className="min-h-[2.75rem] text-sm text-primary hover:underline lg:min-h-0" onClick={() => setMore(true)}>再加上工程规划或设计稿的权限</button>}
+              ) : <button type="button" className={`${mobile ? mobileAction : 'min-h-[2.75rem]'} text-sm text-primary hover:underline lg:min-h-0`} onClick={() => setMore(true)}>再加上工程规划或设计稿的权限</button>}
               {canRestrict ? null : <p className="text-sm text-muted-foreground">项目管理员、工程规划和设计稿权限只能由登录的系统管理员签发。</p>}
             </div>
           ) : <p className="text-sm">读写</p>}
@@ -701,7 +916,12 @@ function SignForm(props: FormProps & { canRestrict: boolean }): JSX.Element {
 
       <fieldset className="space-y-2" disabled={disabled}>
         <legend className={legend}>有效期</legend>
-        <Segmented label="有效期" value={draft.expiry} disabled={disabled} options={EXPIRY_OPTIONS} onChange={(expiry) => patch({ expiry })} />
+        {mobile ? (
+          <select aria-label="有效期" value={draft.expiry} disabled={disabled} className="cds-bl-fill"
+            onChange={e => patch({ expiry: e.target.value as ExpiryChoice })}>
+            {EXPIRY_OPTIONS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+          </select>
+        ) : <Segmented label="有效期" value={draft.expiry} disabled={disabled} options={EXPIRY_OPTIONS} onChange={(expiry) => patch({ expiry })} />}
         {draft.expiry === 'date' ? <input type="date" aria-label="失效日期" value={draft.date} onChange={(event) => patch({ date: event.target.value })} className={fieldClass} /> : null}
       </fieldset>
 
@@ -714,7 +934,7 @@ function SignForm(props: FormProps & { canRestrict: boolean }): JSX.Element {
           <p className={`font-medium ${high ? 'text-bad' : ''}`}>{description.headline}。</p>
           <p className="mt-1 text-muted-foreground">{description.expiry}。{!high ? '' : draft.scope === 'all' ? '泄露会影响整个 CDS，只需要一个项目时请改选那个项目。' : '这把 Key 能删除项目，只交给你信任的 Agent。'}</p>
           <details className="mt-1">
-            <summary className="cursor-pointer py-1 text-muted-foreground hover:text-foreground">完整权限</summary>
+            <summary className="cursor-pointer py-1 text-muted-foreground hover:text-foreground">{mobile && <ChevronDown size={16} aria-hidden="true" />}完整权限</summary>
             <div className="pt-2"><AccessList description={description} /></div>
           </details>
         </section>
@@ -723,12 +943,69 @@ function SignForm(props: FormProps & { canRestrict: boolean }): JSX.Element {
   );
 }
 
+/** 目录加载失败或签发回执待确认时，仍可以独立查看。 */
+function ApprovalGuide({ mobile }: { mobile: boolean }): JSX.Element {
+  const [copy, setCopy] = useState<'idle' | 'copied' | 'manual'>('idle');
+  const policy = AGENT_APPROVAL_POLICY;
+  const prompt = agentApprovalPrompt(window.location.origin);
+  async function copyPrompt(): Promise<void> {
+    try { await navigator.clipboard.writeText(prompt); setCopy('copied'); }
+    catch { setCopy('manual'); }
+  }
+  return (
+    <Dialog onOpenChange={() => setCopy('idle')}>
+      <DialogTrigger asChild>
+        <Button type="button" variant="secondary" className={mobile ? 'cds-touch-target' : actionClass}>{mobile ? null : <ShieldCheck />}审批方式</Button>
+      </DialogTrigger>
+      <DialogContent frame sheet={mobile} className="max-w-[38rem]" style={{ width: '38rem' }}>
+        <div className="shrink-0 px-5 pb-3 pt-4">
+          <DialogTitle className="pr-10 text-base font-semibold">审批方式</DialogTitle>
+          <DialogDescription className="mt-1">{policy.summary}</DialogDescription>
+        </div>
+        <div role="region" aria-label="审批规则" tabIndex={0} className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain px-5 py-2 text-sm">
+          <ol className="space-y-3">
+            {policy.rules.map((rule, i) => (
+              <li key={rule.id} className="flex items-start gap-3">
+                <span aria-hidden="true" className="flex size-6 shrink-0 items-center justify-center rounded-full bg-secondary font-medium text-secondary-foreground">{i + 1}</span>
+                <div className="min-w-0">
+                  <h3 className="font-semibold leading-6">{rule.label}</h3>
+                  <p className="leading-relaxed">{rule.when}<span className="text-muted-foreground">{rule.action}</span></p>
+                </div>
+              </li>
+            ))}
+          </ol>
+          <div className="space-y-1 rounded-md bg-[hsl(var(--surface-sunken))] p-3 leading-relaxed">
+            <h3 className="font-semibold">哪些可以一起申请？</h3>
+            <p>{policy.grouping}</p>
+            <p>{policy.duration}</p>
+            <p className="text-muted-foreground">{policy.boundary}</p>
+          </div>
+          {copy === 'manual' ? (
+            <label className="block">请选中下方文字手动复制
+              <textarea autoFocus readOnly rows={4} className="mt-2 w-full rounded-md bg-secondary p-2" onFocus={e => e.currentTarget.select()} value={prompt} />
+            </label>
+          ) : null}
+        </div>
+        <div className="ak-footer flex shrink-0 items-center justify-between gap-3 px-5 py-3">
+          <p role="status" className="text-sm text-muted-foreground">{copy === 'copied' ? '已复制，不含 Key' : copy === 'manual' ? '复制失败，请手动复制' : 'Agent 可直接读取同一份规则'}</p>
+          <Button type="button" variant="secondary" className={actionClass} onClick={() => void copyPrompt()}><Copy />复制给 Agent</Button>
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 /** 让 Agent 自己申请：用户只需把一句话发给 Agent，再在 CDS 批准，不经手密钥。 */
-function AskForm(props: FormProps): JSX.Element {
+function AskForm(props: FormProps & { mobile: boolean }): JSX.Element {
   const { draft } = props;
   const [copyHint, setCopyHint] = useState('');
   const target = draft.scope === 'create' ? '--new-project' : draft.projectId ? `--project ${draft.projectId}` : '';
-  const message = target ? `用 cds 技能接入 CDS，运行：cdscli connect --host ${window.location.origin} ${target} --agent "你的名称"` : '';
+  const message = target ? [
+    `用 cds 技能接入 CDS。${agentApprovalPrompt(window.location.origin)}`,
+    ...(draft.scope === 'project' ? [`换设备时先在原项目仓库恢复已有权限，运行 cdscli connect --host ${window.location.origin} ${target} --device-code。不要转发 Key。`] : []),
+    `先复用已有授权或跟进原申请。仅在确需${draft.scope === 'create' ? '创建项目' : '项目接入'}时填写实际名称和用途，运行以下命令。`,
+    `cdscli connect --host ${window.location.origin} ${target} --agent "你的名称" --purpose "本次任务、对象和影响"`,
+  ].join('\n') : '';
   useEffect(() => { setCopyHint(''); }, [message]);
   async function copy(): Promise<void> {
     try { await navigator.clipboard.writeText(message); setCopyHint('已复制'); } catch { setCopyHint('复制失败，请选中上面的文字手动复制'); }
@@ -739,14 +1016,14 @@ function AskForm(props: FormProps): JSX.Element {
       {message ? (
         <div className="space-y-2">
           <p className="text-sm font-medium">把这句话发给 Agent</p>
-          <p className="select-all break-all rounded-md border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))] p-3 font-mono text-xs leading-relaxed">{message}</p>
+          <p className="select-all whitespace-pre-wrap break-all rounded-md border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))] p-3 font-mono text-xs leading-relaxed">{message}</p>
           <div className="flex flex-wrap items-center gap-3">
-            <Button type="button" className={actionClass} onClick={() => void copy()}><Copy />复制</Button>
+            <Button type="button" className={props.mobile ? mobileAction : actionClass} onClick={() => void copy()}><Copy />复制</Button>
             {copyHint ? <p role="status" className="text-sm">{copyHint}</p> : null}
           </div>
         </div>
       ) : null}
-      <p className="text-sm text-muted-foreground">Agent 运行后，CDS 右下角会出现申请，点批准就完成。Key 由 Agent 自己保存，你不用复制。</p>
+      <p className="text-sm text-muted-foreground">已有权限够用时，Agent 会直接继续。需要审批时，在 CDS 信息中心核对范围和用途。Key 由 Agent 自己保存。</p>
     </div>
   );
 }

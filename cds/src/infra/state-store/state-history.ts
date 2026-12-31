@@ -1,13 +1,13 @@
 import { createHash } from 'node:crypto';
 import { recordMainThreadBreakdown } from '../../services/main-thread-diagnostics.js';
 import { publicDataMigration } from '../../services/secure-database-cli.js';
-import type { CdsState, DataMigration, Project } from '../../types.js';
+import type { AccessRequest, CdsState, DataMigration, DeviceBinding, IdentityConnection, Project, UserCredential } from '../../types.js';
 import type { ISplitMongoCollection } from './mongo-split-store.js';
 
 const projectFields = ['envChangeLog', 'previewAddressAudit', 'identityHistory'] as const satisfies readonly (keyof Project)[];
 const globalFields = [
   'globalEnvironmentChangeLog', 'configSnapshots', 'dataMigrations', 'dbLedger', 'destructiveOps',
-  'codeReviewTasks', 'acceptanceReports', 'agentRequestHistory', 'indexApplyAudits', 'mcpMonitorAudits',
+  'codeReviewTasks', 'acceptanceReports', 'taskAccessRequests', 'deviceBindings', 'agentRequestHistory', 'indexApplyAudits', 'mcpMonitorAudits',
   'resourceCloneTasks', 'infraMaintenanceJobs', 'legacyDataCases', 'pendingImports', 'peerPairingCodes',
 ] as const satisfies readonly (keyof CdsState)[];
 const registers = ['releaseBatches', 'releasePreflights'] as const satisfies readonly (keyof CdsState)[];
@@ -40,6 +40,53 @@ export interface HistoryPlan {
 function part(owner: string, field: Field, kind: HistoryPart['kind'], body: string): HistoryPart {
   const _id = createHash('sha256').update(JSON.stringify([owner, field, kind])).update(body).digest('hex');
   return { _id, kind, body };
+}
+
+// Keep the current identity projection intact. Only copy the device-specific
+// allowlist into pages, never the registration or a pending credential.
+function detachDevices(state: CdsState) {
+  if (state.deviceBindings !== undefined) throw invalid();
+  const bindings: DeviceBinding[] = [];
+  if (state.identityConnections) state.identityConnections = state.identityConnections.map((row: IdentityConnection, index) => {
+    const { deviceLabel, extendDevice, projectCollaboration, ...base } = row;
+    if (deviceLabel || extendDevice || projectCollaboration) {
+      bindings.push({ kind: 'identityConnections', index, id: base.id, deviceLabel, projectCollaboration,
+        extendDevice: extendDevice && { credentialId: extendDevice.credentialId, keyId: extendDevice.keyId } });
+    }
+    return base;
+  });
+  if (state.accessRequests) state.accessRequests = state.accessRequests.map((row: AccessRequest, index) => {
+    const { deviceLabel, sourceCredentialId, ...base } = row;
+    if (deviceLabel || sourceCredentialId) bindings.push({ kind: 'accessRequests', index, id: base.id, deviceLabel, sourceCredentialId });
+    return base;
+  });
+  if (state.userCredentials) state.userCredentials = state.userCredentials.map((row: UserCredential, index) => {
+    const { projectCollaboration, ...base } = row;
+    if (projectCollaboration) bindings.push({ kind: 'userCredentials', index, id: base.id, projectCollaboration });
+    return base;
+  });
+  if (bindings.length) state.deviceBindings = bindings;
+}
+
+function restoreDevices(state: CdsState) {
+  const seen = new Set<string>();
+  for (const item of state.deviceBindings ?? []) {
+    if (!item || !Number.isSafeInteger(item.index) || item.index < 0 ||
+        !['identityConnections', 'accessRequests', 'userCredentials'].includes(item.kind)) throw invalid();
+    const row = state[item.kind]?.[item.index];
+    const ref = item.kind + ':' + item.index;
+    if (!row || !item.id || row.id !== item.id || seen.has(ref)) throw invalid();
+    seen.add(ref);
+    if (item.kind !== 'userCredentials' && item.deviceLabel) Object.assign(row, { deviceLabel: item.deviceLabel });
+    if (item.kind === 'accessRequests' && item.sourceCredentialId) Object.assign(row, { sourceCredentialId: item.sourceCredentialId });
+    if (item.kind !== 'accessRequests' && item.projectCollaboration === true) Object.assign(row, { projectCollaboration: true });
+    if (item.kind === 'identityConnections' && item.extendDevice) {
+      const { credentialId, keyId } = item.extendDevice;
+      if (!credentialId || !keyId) throw invalid();
+      Object.assign(row, { extendDevice: { credentialId, keyId } });
+    }
+  }
+  delete state.deviceBindings;
 }
 
 function* detachAuth(rows: DataMigration[], auth: MigrationAuth[]) {
@@ -192,6 +239,7 @@ export class StateHistory {
 
   project<T extends Project | CdsState>(input: T, projectId?: string, reuseUnchangedHistory = false) {
     const value = { ...input };
+    if (projectId === undefined) detachDevices(value as CdsState);
     const stored = value as Stored & Partial<Record<Field, unknown>>;
     delete stored.historyV1;
     const plan = makePlan(projectId);
@@ -402,6 +450,7 @@ export class StateHistory {
       delete result[field];
     }
     Object.assign(stored, result);
+    if (projectId === undefined && result.deviceBindings) restoreDevices(input as CdsState);
     delete stored.historyV1;
   }
 }

@@ -678,6 +678,9 @@ function subscribeRailWidth(listener: () => void) {
   return () => media.removeEventListener('change', listener);
 }
 const mobileWidth = () => window.matchMedia(railPhoneQuery).matches;
+export function useShellPhone(): boolean {
+  return useSyncExternalStore(subscribeRailWidth, mobileWidth, () => false);
+}
 
 /** 缓存只用于占位。确认身份前不挂载上一账号的链接、预加载或操作。 */
 function railPlaceholders(count: number) {
@@ -708,7 +711,7 @@ function RailNav({
   const showMemberNav = canManageSettings || Boolean(status?.user?.id);
   const showAdminNav = canManageSettings;
   const showImprovementNav = Boolean(status?.user?.id || status?.improvementAccess);
-  const mobile = useSyncExternalStore(subscribeRailWidth, mobileWidth, () => false);
+  const mobile = useShellPhone();
   const showUtilities = mobile === Boolean(onNavigate);
   return (
     <>

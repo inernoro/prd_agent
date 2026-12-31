@@ -54,6 +54,7 @@ import { createBootstrapRouter } from './routes/bootstrap.js';
 import { isPublicAgentSetupRoute } from './shared/agent-setup.js';
 import { isMonitorOnboardingAgentRoute } from './shared/monitor-onboarding.js';
 import { SkillProxy } from './services/skill-proxy.js';
+import { draftTaskActor, feedbackTaskActor, restrictTaskRoute } from './routes/task-access.js';
 import { createAccessRequestsRouter } from './routes/access-requests.js';
 import { isAuthenticatedHuman, isHumanSystemOwner, verifiedHumanAccountId } from './services/human-auth.js';
 import { humanPrincipalId, isHumanProjectGrantUpdatePending, supportsHumanProjectGrant } from './services/human-project-access.js';
@@ -783,6 +784,7 @@ function tokenMatches(actual: string | undefined, expected: string): boolean {
 
 function isAccountCredentialRequest(req: express.Request): boolean {
   const path = req.path.replace(/^\/_cds\/api\//i, '/api/');
+  if (/^\/api\/me\/devices(?:\/[^/]+\/revoke)?\/?$/i.test(path)) return true;
   if (/^\/api\/(?:identity-connections(?:\/|$)|identity\/connections\/[^/]+\/self-confirm\/?$)/i.test(path)) return true;
   if (/^\/api\/auth\/(?:recovery-requests|account-action-audit|my-sessions|account-proposals|key-notification-owners|external\/(?:github|google))(?:\/|$)/i.test(path)) return true;
   if (req.method !== 'POST' && req.method !== 'PATCH') return false;
@@ -1442,6 +1444,7 @@ function buildApiLabelIndex() {
     'POST /auth/account-proposals': '登记智能体账号提案',
     // 用户 / 系统基础信息
     'GET /me': '获取当前用户',
+    'GET /me/devices': '查看本人设备',
     'GET /status': '获取系统状态',
     'GET /healthz': '健康检查',
     'GET /self-check': 'CDS 自检',
@@ -1751,6 +1754,7 @@ function buildApiLabelIndex() {
     [/^(GET|PUT) \/auth\/users\/[^/]+\/projects$/, '管理用户项目授权'],
     [/^GET \/cds-system\/operator\/requests\/(.+)$/, '查询运维审批请求'],
     [/^POST \/cds-system\/operator\/requests\/(.+)\/approve$/, '批准运维操作'],
+    [/^POST \/cds-system\/operator\/grants\/[^/]+\/revoke$/, '撤销运维操作授权'],
     [/^POST \/cds-system\/operator\/requests\/(.+)\/reject$/, '拒绝运维操作'],
     [/^GET \/reports\/(.+)\/raw$/, '查看验收报告内容'],
     [/^GET \/reports\/(.+)\/download$/, '下载验收报告压缩包'],
@@ -1849,6 +1853,7 @@ function buildApiLabelIndex() {
     [/^GET \/projects\/[^/]+\/backup-health$/, '查看周期备份'],
     [/^POST \/infra\/(.+)\/query$/, '查询数据库'],
     [/^POST \/identity\/connections\/[^/]+\/self-confirm$/, '确认本人设备'],
+    [/^POST \/me\/devices\/[^/]+\/revoke$/, '断开本人设备'],
     [/^POST \/identity-connections\/[^/]+\/cancel$/, '取消设备接入'],
     [/^GET \/hosted-sso\/google\/settings\/[^/]+\/[^/]+$/, '读取 Google 登录配置'],
     [/^PUT \/hosted-sso\/google\/settings\/[^/]+\/[^/]+$/, '保存 Google 登录配置'],
@@ -1933,6 +1938,14 @@ function buildApiLabelIndex() {
     [/^POST \/pending-imports\/(.+)\/approve$/, '批准导入'],
     [/^POST \/pending-imports\/(.+)\/reject$/, '拒绝导入'],
     [/^GET \/projects\/[^/]+\/access-status$/, '核对原项目访问恢复状态'],
+    [/^POST \/projects\/[^/]+\/task-access-requests$/, '申请单项任务授权'],
+    [/^GET \/projects\/[^/]+\/task-access-requests\/[^/]+$/, '核对任务授权'],
+    [/^POST \/projects\/[^/]+\/task-access-requests\/[^/]+\/finish$/, '结束任务授权'],
+    [/^POST \/branches\/[^/]+\/resources\/[^/]+\/data\/sqlserver-sample$/, '按授权查看预览表样本'],
+    [/^POST \/projects\/[^/]+\/draft-access-requests$/, '申请草稿授权'],
+    [/^GET \/projects\/[^/]+\/draft-access-requests\/[^/]+$/, '核对草稿授权'],
+    [/^POST \/projects\/[^/]+\/draft-access-requests\/[^/]+\/finish$/, '结束草稿授权'],
+    [/^POST \/access-requests\/[^/]+\/revoke$/, '收回任务授权'],
     [/^POST \/projects\/[^/]+\/access-requests$/, '发起授权申请'],
     [/^GET \/projects\/[^/]+\/access-requests\/[^/]+$/, '轮询授权结果'],
     [/^POST \/bootstrap-access-requests$/, '发起新项目接入申请'],
@@ -2061,6 +2074,7 @@ function buildApiLabelIndex() {
     [/^GET \/branches\/[^/]+\/resources\/[^/]+\/data\/redis\/memory$/, '查看分支 Redis 内存占用'],
     [/^GET \/branches\/[^/]+\/resources\/[^/]+\/data\/mongo\/databases$/, '列出分支 MongoDB 数据库'],
     [/^GET \/branches\/[^/]+\/resources\/[^/]+\/data\/mongo\/collections$/, '列出分支 MongoDB 集合'],
+    [/^GET \/branches\/[^/]+\/resources\/[^/]+\/data\/mongo\/memory$/, '读取 MongoDB 实例内存'],
     [/^GET \/branches\/[^/]+\/resources\/[^/]+\/data\/mongo\/documents$/, '读取分支 MongoDB 文档'],
     [/^POST \/branches\/[^/]+\/resources\/[^/]+\/data\/mongo\/command$/, '执行分支 MongoDB 命令'],
     [/^POST \/branches\/[^/]+\/resources\/[^/]+\/data\/mongo\/query$/, '查询分支 MongoDB'],
@@ -2214,6 +2228,19 @@ export function projectKeyAllowsRequest(
     // A device key cannot delegate to another node or acquire a separate machine capability.
     const url = req.path.replace(/\/+$/, '');
     if (member || !dtsCredentialAllowed(state, { kind: 'project-key', id: key.keyId }, key.projectId)) return false;
+    // The scoped human middleware still validates each project, command and payload.
+    // Existing preview-only devices do not gain access when the project setting changes.
+    if (req.method === 'POST' && url === '/api/identity-connections') return true;
+    const collaborationPath = /^\/api\/projects\/([^/]+)\/(design|planning)(?:\/|$)/.exec(url);
+    const taskRead = req.method === 'GET' && /^\/api\/acceptance\/tasks\/[^/]+$/.test(url);
+    if (collaborationPath || taskRead) {
+      if (collaborationPath && collaborationPath[1] !== key.projectId) return false;
+      const project = state.getProject(key.projectId);
+      if (!project?.agentKeyCollaboration || project.mirror) return false;
+      const source = state.getAgentKeys(key.projectId).find(k => k.id === key.keyId)?.issuedByCredentialId;
+      if (!source || !state.getUserCredentials().some(c => c.id === source && c.memberScoped && c.projectCollaboration)) return false;
+      return taskRead || ['GET', 'HEAD', 'POST', 'PUT'].includes(req.method);
+    }
     return req.method === 'GET' && (
       /^\/api\/(?:config|credentials\/self-check|remote-branches|build-profiles)$/i.test(url)
       || /^\/api\/projects(?:\/[^/]+(?:\/(?:access-status|preview-mode))?)?$/i.test(url)
@@ -3063,10 +3090,13 @@ export function createServer(deps: ServerDeps): express.Express {
     if (match && !match.memberPrincipalId && req.method === 'POST' && req.path === '/api/cluster/identity/resolve'
       && clusterIdentity.memberOf(req)) return next();
     if (match && !projectKeyAllowsRequest(req, match, deps.stateService)) {
-      const error = match.projectAccess || (match.planningAccess && match.designAccess) ? 'project_key_scope'
+      const error = match.memberPrincipalId ? 'device_key_scope'
+        : match.projectAccess || (match.planningAccess && match.designAccess) ? 'project_key_scope'
         : match.designAccess ? 'design_key_scope' : 'planning_key_scope';
       res.status(403).set('Cache-Control', 'private, no-store').json({
-        error, message: '当前凭据没有此操作权限，请联系项目负责人签发所需权限的项目密钥。',
+        error, message: match.memberPrincipalId
+          ? '当前设备尚未获准此操作。请让智能体核对项目协作范围，只申请缺少的权限。'
+          : '当前项目凭据不含此操作。请让智能体核对原申请并按任务补齐所需范围，无需转发 Key。',
       });
       return;
     }
@@ -5192,7 +5222,10 @@ export function createServer(deps: ServerDeps): express.Express {
   app.use((req, _res, next) => {
     const h = trustedClusterIdentity(req) ? undefined : presentedAiAccessKey(req);
     // Even on an open controller receipts and approval grants belong to a verified caller.
-    if (authMode === 'disabled' && isOperatorTraffic(req.path) && !isAuthenticatedHuman(req) && !trustedClusterIdentity(req)) {
+    const taskTraffic = req.get('x-cds-task-request') !== undefined || req.get('x-cds-draft-request') !== undefined
+      || /^\/api\/projects\/[^/]+\/(?:(?:draft|task)-access-requests|design\/(?:boards|feedback))(?:\/|$)/.test(req.path);
+    if (authMode === 'disabled' && (isOperatorTraffic(req.path) || taskTraffic)
+        && !isAuthenticatedHuman(req) && !trustedClusterIdentity(req)) {
       const session = resolveAiSession(req, deps.stateService);
       if (session) Object.assign(req, { _aiSession: session });
     }
@@ -5276,6 +5309,8 @@ export function createServer(deps: ServerDeps): express.Express {
     }
     next();
   });
+
+  app.use('/api', restrictTaskRoute);
 
   // ── /api/self-status: 注册在 auth middleware 之后 + 所有 /api router 之前 ──
   //
@@ -6253,7 +6288,7 @@ export function createServer(deps: ServerDeps): express.Express {
   app.use('/api', createCredentialSelfCheckRouter({ stateService: deps.stateService }));
 
   // 身份层：主体 / 用户级凭证 / 项目授权 / 权限总览。
-  app.use('/api', createIdentityRouter({ stateService: deps.stateService, authService: authService ?? undefined }));
+  app.use('/api', createIdentityRouter({ stateService: deps.stateService, authService: authService ?? undefined, publicOrigin: passkeyOrigin }));
   if (authService) app.use('/api', createIdentityConnectionsRouter({ stateService: deps.stateService, authService, publicOrigin: passkeyOrigin }));
   // 项目初始化 —— 匿名可访问（客户拿到任何凭据之前就要能装技能）。
   // 放行清单同步在 github-auth.ts PUBLIC_PATHS 与 isPublicAccessRequestRoute。
@@ -6281,6 +6316,8 @@ export function createServer(deps: ServerDeps): express.Express {
   // 被动授权 — agent 免密发起授权申请 + 用户右下角一键批准签发授权密钥。
   // 注意 发起/轮询两个端点的 public 放行在上面的全局认证中间件里(搜 access-requests)。
   app.use('/api', createAccessRequestsRouter({
+    resolveFeedbackTarget: (projectId, id, version) => designWorkspace.feedbackTarget(projectId, id, version),
+    resolveDraftTarget: (projectId, topic, title) => designBoards.draftTarget(projectId, topic, title),
     stateService: deps.stateService,
     authMode,
     isSsoEnabled: () => publicTicketSsoConfig(resolveSsoConfig()).enabled,
@@ -6963,8 +7000,10 @@ export function createServer(deps: ServerDeps): express.Express {
     },
     resolveAccess: (req, projectId) => {
       if ((req as express.Request & { _aiSession?: ApprovedAiSession })._aiSession?.id === 'static') {
+        if (req.get('x-cds-task-request')) return feedbackTaskActor(req, deps.stateService, projectId);
+        if (req.get('x-cds-draft-request')) return draftTaskActor(req, deps.stateService, projectId);
         return rejectPlanning(403, 'design_project_credential_required',
-          'CDS 收到的是实例凭据。请核对工作区自检回显的凭据类型，并检查网络代理是否替换了已获项目授权的凭据。');
+          '已连接 CDS，当前身份没有项目设计权限。助手可以为单份草稿或指定版本的反馈申请授权。');
       }
       const actor = resolveEngineeringPlanningAccess(req, deps.stateService, projectId, 'design');
       const administrator = isHumanSystemOwner(req);

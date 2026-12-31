@@ -6,6 +6,7 @@
 ## 路径
 
 - [核心分组速查](#核心分组速查)
+- [按任务申请临时权限](#按任务申请临时权限)
 - [AI 配对](#ai-配对)
 - [项目](#项目)
 - [工程规划](#工程规划)
@@ -65,6 +66,22 @@
 
 归档走已有 `POST /api/reports`，携带任务 `sourceId`；规范正文与结果不一致时拒绝归档。
 `acceptance archive-report` 顺序执行报告源、归档、绑定。绑定成功只代表持久化关联，线上打开仍为待验证，不能自动放行发布。
+
+## 按任务申请临时权限
+
+优先用[公共 CLI 的任务流程](auth.md#按任务申请临时权限)。只有初始实例身份时，CLI 自动保存本工作区的私有申请凭证。申请状态和操作都绑定原身份及本地凭证，不签发或替换项目 Key。不要手工复制请求头。仅有项目权限时不能批准，系统管理员可在信息中心处理。关闭登录的开发环境只支持直连本机回环地址的同源页面决定，不接受机器凭据、代理转发或公开预览。
+
+| 操作 | API | 约束 |
+| --- | --- | --- |
+| 申请一份草稿 | `POST /api/projects/:id/draft-access-requests` | 标题、稳定主题、具体用途 |
+| 申请一项临时任务 | `POST /api/projects/:id/task-access-requests` | 仅 `purpose` 和 `target`，使用项目 ID |
+| 核对申请 | `GET <上述申请路径>/:requestId` | 获批后核对目标、状态及到期时间 |
+| 撤回或结束 | `POST <上述申请路径>/:requestId/finish` | 原申请者操作，重复调用不重发 |
+| 受限读取 | `POST /api/branches/:id/container-logs` | `preview-logs` 限 `branchId` 和 `profileId`，只返回脱敏日志 |
+| 临时查表 | `POST /api/branches/:id/resources/:resourceId/data/sqlserver-sample` | `table-read` 限 `branchId`、`resourceId`、`database`、`table`、`minutes`。执行只接收 `database`、`table`、`limit` |
+| 实施反馈 | `POST /api/projects/:id/design/feedback` | `design-feedback` 限 `designId` 和 `version`，仅新增或普通回复 |
+
+管理员决定时由 CDS 页面提交原申请编号和任务类型，草稿核对草稿编号。重试必须沿用原申请凭证。遇到服务切换、原读表授权变化、版本不符或授权收回立即停止，禁止回退到范围更大的操作。
 
 ## AI 配对
 
@@ -154,16 +171,25 @@ Agent 用 `decision record --title <结论> --why <原因> --ref <稳定来源>`
 | GET | `/api/infra/:id/logs` | 日志 |
 | GET | `/api/infra/:id/health` | 健康 |
 
+## MongoDB 只读排查
+
+以 `/api/branches/:branchId/resources/:resourceId/data/mongo` 为入口。先在目标项目执行 `db resources` 核对分支和资源。网页入口为「数据库 → 操作面板」。
+
+- `GET /memory` 对应 `db mongo-memory <branchId> <resourceId> --project <projectId>`。读取整个实例的进程 RSS（`serverStatus.mem.resident`，MiB 近似值），以及 WiredTiger 缓存的 `usedBytes`、`maxBytes`、`dirtyBytes` 和累计读写页数。核对 `sampledAt` 与 `partial`。缺项不当零，不把缓存与 RSS 相加，不归因到单个库。无监控权限时报告缺项，不索要 SSH。
+- `GET /documents`、`POST /command` 的 find 和 `POST /query` 支持 `offset`（0 至 100000）。每页 1 至 100 条，按 `nextOffset` 续读。`capped=true` 应缩小范围。`db mongo-query <branchId> <resourceId> --project <projectId> --database <db> --input-file read.mongo --pages 3` 最多读三页，默认一页，最多十页。可传 `--offset` 续读。find 必须有 limit，勿混用 skip。默认按 _id 排序，自订排序建议追加唯一字段。数据持续变化时分页不保证快照一致。
+
 ## 运维申请与本人回执
+
+申请时参照[审批提示模板](approval-prompts.md)。管理员在信息中心按到期时间和原申请编号撤销一笔有效授权，使用 `POST /api/cds-system/operator/grants/:id/revoke`。智能体不能代用户决定。
 
 | 方法 | 路径 | CLI 等价 |
 |------|------|----------|
 | GET | `/api/cds-system/operator/capabilities` | `operator capabilities` |
-| POST | `/api/cds-system/operator/request` | `operator request <opId> --args-file <私有参数文件.json> --wait 60`、`db execute`、`db mongo-write` |
+| POST | `/api/cds-system/operator/request` | `operator request <opId> --args-file <私有参数文件.json> --purpose "<用途及预期>" --wait 60`、`db execute`、`db mongo-write` |
 | GET | `/api/cds-system/operator/requests/:id` | `operator status <id>`、`operator wait <id> --timeout 60`。数据库也支持 `db status` 和 `db wait`。`shell.run` 的 `verification.stderrPresent=true` 仅表明有标准错误输出，按 `verify_result` 回读目标，勿重放 |
 | GET | `/api/cds-system/operator/mine?limit=20` | `operator mine --limit 20`，取本人最近 1 至 100 笔回执 |
 
-按当前凭据的 `ops[].requestable` 和参数清单选择操作。文件只含参数对象，CLI 组装 `{opId,args}`。数据库用目标项目凭据，绑定项目、分支、资源和具体操作。受管 SQL Server 的 `database.sql` 仅允许单次审批建库。`database.sqlserver-preview` 独立审批，适用于下述预览服务。
+按当前凭据的 `ops[].requestable` 和参数清单选择操作。文件只含参数对象，CLI 组装 `{opId,args,purpose}`。说明与执行参数分开，旧版可省略说明，公共 CLI 的 Shell 申请必填。数据库用目标项目凭据，绑定项目、分支、资源和具体操作。受管 SQL Server 的 `database.sql` 仅允许单次审批建库。`database.sqlserver-preview` 独立审批，适用于下述预览服务。
 
 HTTP 受理与业务执行分开判断。CLI 从服务端 `receipt` 提取安全字段，旧版从 `request` 判断。仅 `completed` 报执行成功。待批和执行中继续按编号查询，回执不明时查本人记录，勿重放。若等待期间记录 `gateway_empty_400`，CLI 只在原期限内续查同一编号。单次查询或申请遇到该信号返回 `response_unknown`，仍须在原站点用原凭据核对。详细恢复动作见[授权运维与审批回执](../SKILL.md#授权运维与审批回执)。机器无审批权限。
 

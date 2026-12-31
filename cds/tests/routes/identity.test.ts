@@ -20,6 +20,7 @@ import {
   userCredentialRouteAllowed,
 } from '../../src/routes/identity.js';
 import { StateService } from '../../src/services/state.js';
+import { projectKeyAllowsRequest } from '../../src/server.js';
 import { decideProjectCredentialIssue } from '../../src/services/identity.js';
 import { flushAllJsonStateStores } from '../../src/infra/state-store/json-backing-store.js';
 
@@ -159,6 +160,38 @@ describe('身份层路由', () => {
     expect(stateService.getUserCredentials()[0].issuedCount).toBe(1);
   });
 
+  it('设备须经本人确认并且项目持续开放协作，不能继承全站权限或影响其他项目', async () => {
+    const cred = await issueUserCredential();
+    const parent = stateService.getUserCredentials()[0];
+    Object.assign(parent, { memberScoped: true, projectIds: ['proj-a'] });
+    await call(server, 'POST', '/api/identity/grants', { principalId: cred.principalId, projectId: 'proj-a', origin: 'created' });
+    const result = await call(server, 'POST', '/api/identity/project-credentials',
+      { projectId: 'proj-a' }, { 'x-user-credential': cred.plaintext });
+    expect(result.status).toBe(201);
+    const match = stateService.findAgentKeyForAuth(result.body.plaintext)!;
+    expect(match.memberPrincipalId).toBe(cred.principalId);
+    const allowed = (path: string, method = 'GET') =>
+      projectKeyAllowsRequest({ method, path, query: {} } as never, match, stateService);
+    const project = stateService.getProject('proj-a')!;
+    const design = '/api/projects/proj-a/design/intake';
+    expect(allowed('/api/branches')).toBe(true);
+    project.agentKeyCollaboration = true;
+    expect(allowed(design)).toBe(false);
+    parent.projectCollaboration = true;
+    expect(allowed(design)).toBe(true);
+    expect(allowed('/api/projects/proj-a/planning')).toBe(true);
+    expect(allowed('/api/projects/proj-b/design/intake')).toBe(false);
+    expect(allowed('/api/releases')).toBe(false);
+    expect(allowed('/api/self/update', 'POST')).toBe(false);
+    expect(allowed(design, 'DELETE')).toBe(false);
+    project.agentKeyCollaboration = false;
+    expect(allowed(design)).toBe(false);
+    expect(allowed('/api/branches')).toBe(true);
+    parent.revokedAt = new Date().toISOString();
+    expect(allowed('/api/branches')).toBe(false);
+    expect(stateService.findAgentKeyForAuth(result.body.plaintext)).toBeNull();
+  });
+
   it('没授权：不给签，并明确指路走一次页面批准（不是丢一句 403）', async () => {
     const cred = await issueUserCredential();
     const res = await call(server, 'POST', '/api/identity/project-credentials',
@@ -169,6 +202,33 @@ describe('身份层路由', () => {
     expect(res.body.nextStep).toContain('批准');
     expect(res.body.nextStep).toContain('换机器');
     expect(stateService.getAgentKeys('proj-b')).toHaveLength(0);
+  });
+
+  it('断开前核实设备的全部项目，另一份工作区刚刚加入时不能按旧清单断开', async () => {
+    const device = await issueUserCredential();
+    const headers = { 'x-user-credential': device.plaintext };
+    const path = `/api/identity/user-credentials/${device.credentialId}/revoke`;
+    for (const projectId of ['proj-a', 'proj-b']) {
+      await call(server, 'POST', '/api/identity/grants', { principalId: device.principalId, projectId });
+    }
+    const a = await call(server, 'POST', '/api/identity/project-credentials', { projectId: 'proj-a' }, headers);
+    const prior = [{ projectId: 'proj-a', keyId: a.body.credential.id }];
+    const b = await call(server, 'POST', '/api/identity/project-credentials', { projectId: 'proj-b' }, headers);
+    for (const expectedTargets of [prior, [...prior, ...prior], null]) {
+      const stale = await call(server, 'POST', path, { expectedTargets });
+      expect(stale.status).toBe(409);
+      expect(stale.body.error).toBe('impact_changed');
+    }
+    expect(stateService.findAgentKeyForAuth(a.body.plaintext)).not.toBeNull();
+    const overview = await call(server, 'GET', '/api/identity/overview');
+    const rows = overview.body.rows[0].activeCredentials;
+    const user = rows.find((row: any) => row.id === device.credentialId);
+    expect(user.downstream).toHaveLength(2);
+    expect(rows.find((row: any) => row.id === b.body.credential.id).issuedByCredentialId).toBe(device.credentialId);
+    expect(JSON.stringify(overview.body)).not.toContain(a.body.plaintext);
+    const accepted = await call(server, 'POST', path, { expectedTargets: user.downstream.reverse() });
+    expect(accepted.body.cascadedCount).toBe(2);
+    expect(stateService.findAgentKeyForAuth(b.body.plaintext)).toBeNull();
   });
 
   it('撤销用户级凭证会级联撤掉它签出的全部下游', async () => {
