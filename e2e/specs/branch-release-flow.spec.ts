@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
-import { installOperationsFixtures, run } from '../fixtures/admin-operations.mjs';
+import { installOperationsFixtures, openReleaseSettings, run } from '../fixtures/admin-operations.mjs';
 
 function releaseRequest(targetId: string) {
   return {
@@ -216,6 +216,7 @@ for (const theme of ['light', 'dark']) test(`${theme} 大字弹窗暂时让预�
   await page.getByLabel('打开导航菜单', { exact: true }).click();
   await page.getByRole('link', { name: '发布中心', exact: true }).first().click();
   await expect(page).toHaveURL(/\/release-center/);
+  await openReleaseSettings(page);
   await expect(page.getByRole('region', { name: '全部环境', exact: true })).toBeVisible();
   if (!await page.getByRole('link', { name: '发布工作台', exact: true }).filter({ visible: true }).last().isVisible()) {
     await page.getByRole('button', { name: '更多操作', exact: true }).click();

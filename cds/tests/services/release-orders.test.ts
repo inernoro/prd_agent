@@ -36,7 +36,8 @@ describe('发布单', () => {
         const next = run(input.targetId, { operator: input.operator });
         state.addReleaseRun(next); hook?.(next, input.orderId); return next;
       }),
-      startRollback: vi.fn(async (_id: string, operator: string, back: string, _batch: unknown, _auth: string | undefined, orderId?: string) => {
+      startRollback: vi.fn(async (_id: string, operator: string, back: string, _batch: unknown, _auth: string | undefined, orderId?: string, check?: () => void) => {
+        check?.();
         const source = state.getReleaseRun(back)!;
         const next = run(source.targetId, { operator, commitSha: source.commitSha, rollbackOf: back, status: 'rolling_back' as never });
         state.addReleaseRun(next); hook?.(next, orderId); return next;
@@ -97,6 +98,43 @@ describe('发布单', () => {
     expect(states(order)).toEqual(['failed', 'success', 'paused']);
     expect(orders.get(order.id)).toMatchObject({ status: 'partial', haltedReason: expect.stringContaining('停下') });
     expect(releases.startRelease).toHaveBeenCalledTimes(2);
+  });
+
+  it('仅取消一条执行时，同波其他执行收尾后暂停后续波次，重启也不跳波', async () => {
+    const order = await create({ waves: [['dev', 'prod'], ['cust']], observeMin: 0 });
+    await settle(order);
+    releases.cancelRelease(state.getReleaseRuns({ targetId: 'dev' })[0].releaseId);
+    await orders.advance(order.id);
+    expect(states(order)).toEqual(['cancelled', 'running', 'queued']);
+    finish('prod');
+    await orders.advance(order.id);
+    await orders.stop();
+    orders = build(); await orders.advance(order.id);
+    expect(states(order)).toEqual(['cancelled', 'success', 'paused']);
+    expect(orders.get(order.id).haltedReason).toContain('停下');
+    expect(state.getReleaseRuns({ targetId: 'cust' })).toHaveLength(0);
+  });
+
+  it('停机打断已登记的首波时，重启不得跳过首波直接发布第二波', async () => {
+    let resume = () => {};
+    const saved = new Promise<void>(resolve => { resume = resolve; });
+    const start = releases.startRelease.getMockImplementation()!;
+    releases.startRelease.mockImplementationOnce(async input => {
+      const linked = await start(input);
+      await saved;
+      try { input.assertDispatchAllowed?.(); }
+      catch (error) { releases.cancelRelease(linked.releaseId); throw error; }
+      return linked;
+    });
+    const order = await create({ waves: [['dev'], ['prod']], observeMin: 0 });
+    await vi.waitFor(() => expect(releaseOrderItems(orders.get(order.id))[0].runId).toBeTruthy());
+    const stopping = orders.stop();
+    resume();
+    await stopping;
+    orders = build(); await orders.advance(order.id);
+    expect(states(order)).toEqual(['cancelled', 'paused']);
+    expect(orders.get(order.id).haltedReason).toContain('停下');
+    expect(state.getReleaseRuns({ targetId: 'prod' })).toHaveLength(0);
   });
 
   it('观察期里健康检查不通过，后面的波次停下', async () => {
@@ -161,6 +199,36 @@ describe('发布单', () => {
     expect(states(first)).toEqual(['cancelled', 'cancelled', 'cancelled']);
   });
 
+  it('上一步还在落盘时点「一起停」，返回的单子已经是停下的，不用等下一拍', async () => {
+    let release = () => {}; const slow = new Promise<void>(resolve => { release = resolve; });
+    const flush = store.flush.bind(store); let hold = false;
+    vi.spyOn(store, 'flush').mockImplementation(async () => { if (hold) await slow; return flush(); });
+    releases.startRelease.mockImplementationOnce(async (input: ReleaseStartInput) => {
+      const next = run(input.targetId); state.addReleaseRun(next); hook?.(next, input.orderId); hold = true; return next;
+    });
+    const order = await create({ waves: [['dev']] });
+    await vi.waitFor(() => expect(states(order)).toEqual(['running']));
+    const stopping = orders.cancel(order.id, 'user:1:lin', true);
+    const shown = states(order); release();
+    expect(shown).toEqual(['cancelled']);
+    expect(releaseOrderItems(await stopping).map(item => item.state)).toEqual(['cancelled']);
+  });
+
+  it.each([false, true])('回滚尚未登记时取消，不得先执行再补停，是否一起停为 %s', async alsoRunning => {
+    const old = run('prod', { commitSha: OLD, status: 'success', finishedAt: new Date(now).toISOString() }); state.addReleaseRun(old);
+    const live = run('prod', { status: 'success', finishedAt: new Date(now).toISOString() }); state.addReleaseRun(live);
+    let release = () => {}; const slow = new Promise<void>(resolve => { release = resolve; });
+    const start = releases.startRollback.getMockImplementation()!;
+    releases.startRollback.mockImplementationOnce(async (...args) => { await slow; return start(...args); });
+    const order = await orders.createRollback({ targetId: 'prod', commitSha: OLD, operator: 'user:1:lin' });
+    await vi.waitFor(() => expect(releases.startRollback).toHaveBeenCalled());
+    const stopping = orders.cancel(order.id, 'user:1:lin', alsoRunning); release(); await stopping; await settle(order);
+    expect(state.getReleaseRuns({ targetId: 'prod' })).toHaveLength(2);
+    expect(releaseOrderItems(orders.get(order.id))[0].runId).toBeUndefined();
+    expect(releases.cancelRelease).not.toHaveBeenCalled();
+    expect(states(order)).toEqual(['cancelled']);
+  });
+
   it('定时单到点才发', async () => {
     const order = await create({ waves: [['prod']], scheduledAt: new Date(now + 60_000).toISOString() });
     await settle(order);
@@ -216,7 +284,7 @@ describe('发布单', () => {
     state.addReleaseRun(run('prod', { commitSha: OLD, status: 'success' })); state.addReleaseRun(run('prod', { status: 'success' }));
     await expect(orders.createRollback({ targetId: 'prod', commitSha: NOWHERE, operator: 'user:1:lin' })).rejects.toThrow('没有成功发过');
     const order = await orders.createRollback({ targetId: 'prod', commitSha: OLD, operator: 'user:1:lin' }); await settle(order);
-    expect(releases.startRollback).toHaveBeenCalledWith('run-2', 'user:1:lin', 'run-1', undefined, undefined, order.id);
+    expect(releases.startRollback).toHaveBeenCalledWith('run-2', 'user:1:lin', 'run-1', undefined, undefined, order.id, expect.any(Function));
     expect(releases.startRelease).not.toHaveBeenCalled();
   });
 
