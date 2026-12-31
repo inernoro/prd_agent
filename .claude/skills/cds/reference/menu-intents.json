@@ -9,6 +9,7 @@
    { "say": ["接数据库", "接缓存"], "mission": "service-integration" },
    { "say": ["查 MongoDB 内存", "MongoDB 继续翻页"], "doc": { "file": "reference/api.md", "section": "MongoDB 只读排查" } },
    { "say": ["帮我写审批申请", "为什么又要授权"], "doc": { "file": "reference/approval-prompts.md", "section": "提交时怎么写" } },
+   { "say": ["预览库升级待核实", "中文变问号了", "给业务账号补查询权限", "导入独立测试样本"], "doc": { "file": "reference/api.md", "section": "SQL Server 预览库维护" } },
    { "say": ["帮我初始化预览库", "初始化 SQL Server 预览库"], "doc": { "file": "reference/api.md", "section": "SQL Server 预览库初始化" } },
    { "say": ["设置环境变量", "环境变量没生效"], "mission": "env-diagnostics" },
    { "say": ["构建失败了"], "mission": "build-diagnostics" },
