@@ -18,6 +18,7 @@ import { flushAllJsonStateStores } from '../../src/infra/state-store/json-backin
 
 const roots: string[] = [];
 afterEach(async () => {
+  vi.useRealTimers();
   await flushAllJsonStateStores();
   for (const root of roots.splice(0)) fs.rmSync(root, { recursive: true, force: true });
 });
@@ -304,8 +305,10 @@ describe('forwarder活动收据的有限资格与恢复', () => {
   });
 
   it.each(['unknown', 'victim-conflict', 'free-room', 'dynamic-full', 'forecast-wait',
-    'ready', 'paused', 'revert-failed', 'exception', 'superseded'] as const)('实际预览唤醒在%s时遵守容量资格且保留原重试状态', async mode => {
+    'ready', 'ready-zero', 'paused', 'revert-failed', 'exception', 'superseded'] as const)('实际预览唤醒在%s时遵守容量资格且保留原重试状态', async scenario => {
+    const mode = scenario === 'ready-zero' ? 'ready' : scenario;
     const f = fixture(); let released = 0, restarts = 0; const completed: string[] = [], checkedMemory: number[] = [];
+    if (mode === 'ready') vi.useFakeTimers({ toFake: ['Date'], now: f.now() });
     f.state.addBranch({ id: 'cold', projectId: 'default', branch: 'codex/cold', status: 'idle', heatState: 'cold',
       lastStopSource: 'scheduler', worktreePath: '/unused', createdAt: new Date(f.now()).toISOString(),
       services: { api: { profileId: 'api', containerName: 'fixture-only', hostPort: 1, status: 'stopped' } } } as never);
@@ -342,6 +345,7 @@ describe('forwarder活动收据的有限资格与恢复', () => {
           return mode !== 'free-room';
         },
         waitForReadiness: async () => {
+          if (scenario === 'ready') vi.setSystemTime(f.now() + 37);
           paused = mode === 'paused' || mode === 'revert-failed';
           return true;
         },
@@ -363,18 +367,23 @@ describe('forwarder活动收据的有限资格与恢复', () => {
       // 调度器只把选中的 file 标为 cooling，再恢复 hot。
       const victim = [{ kind: 'branches', id: 'file' }];
       expect(calls).toEqual([[branchHint], victim, victim, [branchHint]]);
+    } else if (mode === 'ready') {
+      // 固定时钟，避免测试机速度决定是否走耗时持久化。零耗时不能写入预计值。
+      const elapsed = scenario === 'ready-zero' ? 0 : 37;
+      expect(duration).toHaveBeenCalledWith('default', 'restart', elapsed, 10 * 60 * 1000);
+      expect(f.state.getDeployEstimate('default', 'restart')).toEqual(
+        elapsed ? { medianMs: elapsed, sampleCount: 1 } : { medianMs: null, sampleCount: 0 },
+      );
+      expect(calls).toEqual([
+        [branchHint],
+        ...(elapsed ? [[{ kind: 'global', globalChange: 'runtime' }]] : []),
+        [branchHint], // 调度器标记 hot
+        [branchHint, { kind: 'activityLogs' }],
+      ]);
     } else {
-      for (const hints of calls) {
-        if (mode === 'ready') {
-          expect([[branchHint], [{ kind: 'global' }], [branchHint, { kind: 'activityLogs' }]]).toContainEqual(hints);
-        } else {
-          expect(hints).toEqual([branchHint]);
-        }
-      }
+      for (const hints of calls) expect(hints).toEqual([branchHint]);
     }
     expect(duration).toHaveBeenCalledTimes(mode === 'ready' ? 1 : 0);
-    // 同毫秒内完成的唤醒按原规则不写 0 ms 的耗时样本。
-    if (duration.mock.calls[0]?.[2] > 0) expect(calls).toContainEqual([{ kind: 'global' }]);
     const cold = f.state.getBranch('cold')!;
     if (mode === 'superseded') {
       expect(completed).toEqual(['cancelled']);
