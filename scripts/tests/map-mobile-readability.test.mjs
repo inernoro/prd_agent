@@ -106,6 +106,17 @@ test('局部竖滚只量滚入的控件，滚进来的小按钮仍能检出', ()
   assert.match(second.controls.join(' '), /26×44，触区不足/);
 });
 
+test('固定菜单可跨过普通裁切层，但不能越过实际定位包含块或视口', () => {
+  const menu = (parent, top, left) => `<div style="width:100px;height:90px;overflow:hidden;${parent}">
+    <div role="menu" style="position:fixed;top:${top}px;left:${left}px;width:150px;height:44px">
+      <button>查看</button>
+    </div></div>`;
+  const r = measure(menu('', 10, 150) + menu('transform:translateX(0)', 10, 60) + menu('', 220, 270));
+  assert.equal(r.tested, 6);
+  assert.equal(r.controls.filter(c => c.startsWith('menu') && c.includes('横向被裁')).length, 2);
+  assert.equal(r.controls.some(c => c.includes('(150,10)')), false);
+});
+
 test('外层滚动不能补救内层硬裁切，能滚入的半行留到滚动后复查', () => {
   const r = measure(`<div style="height:120px;overflow:auto">
     <div style="height:15px;overflow:hidden"><button>已裁</button></div>

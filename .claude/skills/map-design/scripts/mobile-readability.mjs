@@ -4,6 +4,10 @@ export function probeMobileReadability() {
   // checkVisibility 不判断祖先滚动区的裁切。求每层可见纵向区间，水平裁切另行报错。
   const viewport = { top: 0, bottom: innerHeight };
   const cache = new WeakMap();
+  // 定位弹层可以越过中间的滚动区。沿浏览器实际选择的定位包含块走，
+  // 固定到视口时 offsetParent 为 null，受 transform 约束时仍需检查该层。
+  const clipParent = (el) => el instanceof HTMLElement && /^(absolute|fixed)$/.test(getComputedStyle(el).position)
+    ? el.offsetParent : el.parentElement;
   const contentBounds = (el) => {
     if (!el || el === document.documentElement) return viewport;
     if (cache.has(el)) return cache.get(el);
@@ -12,7 +16,7 @@ export function probeMobileReadability() {
     // clip 只作用于绝对定位元素，clip-path 也作用于普通流里的聚焦后显示按钮。
     const clipped = style.clipPath === 'inset(50%)' ||
       (/^(absolute|fixed)$/.test(style.position) && style.clip === 'rect(0px, 0px, 0px, 0px)');
-    let value = style.position === 'fixed' ? viewport : contentBounds(el.parentElement);
+    let value = contentBounds(clipParent(el));
     if (clipped) value = { top: 0, bottom: 0 };
     else if (style.overflowY !== 'visible' && style.display !== 'inline' && style.display !== 'contents') {
       const top = el.getBoundingClientRect().top + el.clientTop;
@@ -38,7 +42,7 @@ export function probeMobileReadability() {
   const point = (box) => `(${Math.round(box.left)},${Math.round(box.top)})`;
   const horizontalClip = (el, box) => {
     // 逐层看真实裁剪边。页签轨道能横滑，内部过宽且滑不全的单个控件仍需报告。
-    for (let parent = el.parentElement; parent && parent !== document.body; parent = parent.parentElement) {
+    for (let parent = clipParent(el); parent && parent !== document.body; parent = clipParent(parent)) {
       const style = getComputedStyle(parent);
       if (style.overflowX === 'visible' || !parent.clientWidth) continue;
       const left = parent.getBoundingClientRect().left + parent.clientLeft;
@@ -56,9 +60,9 @@ export function probeMobileReadability() {
   // 从内向外推算一个点可以到达的纵向区间。外层能滚，不代表内层被裁掉的点能移出来。
   const reachable = (el, y, min = 0, max = innerHeight, cover = null) => {
     let from = y, to = y;
-    for (let child = el; child.parentElement; child = child.parentElement) {
-      if (/^(fixed|sticky)$/.test(getComputedStyle(child).position)) break;
-      const p = child.parentElement, style = getComputedStyle(p);
+    for (let child = el, p = clipParent(child); p; child = p, p = clipParent(child)) {
+      if (getComputedStyle(child).position === 'sticky') break;
+      const style = getComputedStyle(p);
       const page = p === document.scrollingElement;
       const scrolls = /^(auto|scroll)$/.test(style.overflowY) || (page && style.overflowY === 'visible');
       if (scrolls) {
