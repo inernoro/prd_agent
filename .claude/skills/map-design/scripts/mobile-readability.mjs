@@ -57,18 +57,35 @@ export function probeMobileReadability() {
     const hit = document.elementFromPoint(x, y);
     return hit && (el === hit.closest(selector) || hit.closest('label')?.control === el);
   };
+  // 首行已贴顶时，向回滚到起点最多让它回到内容开头。前方还有普通行时，
+  // 吸顶可以解除，留到实际回滚后复查。不能在 sticky 处跳过外层裁切。
+  const firstRowTop = (el) => {
+    const parent = el.parentElement, style = getComputedStyle(parent);
+    if (style.display !== 'block' || style.alignContent !== 'normal') return Infinity;
+    for (let n = el.previousSibling; n; n = n.previousSibling) {
+      if (n.nodeType === Node.TEXT_NODE && n.textContent.trim()) return Infinity;
+      if (n.nodeType === Node.ELEMENT_NODE && getComputedStyle(n).display !== 'none' &&
+          !/^(absolute|fixed)$/.test(getComputedStyle(n).position)) return Infinity;
+    }
+    return parent.getBoundingClientRect().top + parent.clientTop - parent.scrollTop +
+      parseFloat(style.paddingTop) + (parseFloat(getComputedStyle(el).marginTop) || 0);
+  };
   // 从内向外推算一个点可以到达的纵向区间。外层能滚，不代表内层被裁掉的点能移出来。
   const reachable = (el, y, min = 0, max = innerHeight, cover = null) => {
-    let from = y, to = y;
+    let from = y, to = y, pinned = 0;
     for (let child = el, p = clipParent(child); p; child = p, p = clipParent(child)) {
-      if (getComputedStyle(child).position === 'sticky') break;
+      const position = getComputedStyle(child);
+      if (position.position === 'sticky' && position.top !== 'auto') {
+        pinned = Math.max(pinned, child.getBoundingClientRect().top - firstRowTop(child));
+      }
       const style = getComputedStyle(p);
       const page = p === document.scrollingElement;
       const scrolls = /^(auto|scroll)$/.test(style.overflowY) || (page && style.overflowY === 'visible');
       if (scrolls) {
         from -= Math.max(0, p.scrollHeight - p.clientHeight - p.scrollTop);
-        to += Math.max(0, p.scrollTop);
+        to += Math.max(0, p.scrollTop - pinned);
       }
+      if (page || /^(auto|scroll|hidden)$/.test(style.overflowY)) pinned = 0;
       if (!page && style.overflowY !== 'visible' && style.display !== 'inline' && style.display !== 'contents') {
         const top = p.getBoundingClientRect().top + p.clientTop;
         from = Math.max(from, top);
@@ -129,9 +146,15 @@ export function probeMobileReadability() {
       continue;
     }
     // 外观可以比手指小。沿不足的轴检查命中点，计入 label 和伪元素扩出的透明触区。
-    const short = (length, dx, dy) => length < 43.5 &&
-      (!hits(el, x - dx, y - dy) || !hits(el, x + dx, y + dy));
-    if (short(box.width, 21.5, 0) || (y >= 22 && y <= innerHeight - 22 && short(box.height, 0, 21.5))) {
+    // 靠边时将采样线移入视口，允许透明触区向内扩展。随滚动露出一半的项要复查。
+    const cx = Math.max(22, Math.min(x, innerWidth - 22));
+    const cy = Math.max(22, Math.min(y, innerHeight - 22));
+    const narrow = box.width < 43.5 && (!hits(el, cx - 21.5, y) || !hits(el, cx + 21.5, y));
+    const low = box.height < 43.5 && (!hits(el, x, cy - 21.5) || !hits(el, x, cy + 21.5));
+    if (!narrow && low && cy !== y && reachable(el, y, 22, innerHeight - 21.5)) {
+      tested--; deferred.push(tag); continue;
+    }
+    if (narrow || low) {
       controls.push(`${tag} ${Math.round(box.width)}×${Math.round(box.height)}，触区不足`);
     }
   }

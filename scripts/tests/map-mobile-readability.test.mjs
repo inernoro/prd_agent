@@ -139,6 +139,30 @@ test('文档已经下滚也不能移走固定控件、吸顶控件或困在顶�
   assert.equal(r.controls.filter(c => c.includes('中心被挡')).length, 3);
 });
 
+test('屏幕上下边缘照查小按钮，允许触区往屏幕内侧扩展', () => {
+  const r = measure(`<style>
+    button{position:fixed;height:24px;left:0;top:0}
+    .large{left:100px}.large::after{content:"";position:absolute;inset:0 0 -22px}
+    </style><button>顶部</button><button style="top:auto;bottom:0">底部</button>
+    <button class="large">扩展</button>`);
+  assert.equal(r.tested, 3);
+  assert.equal(r.controls.length, 2);
+  assert.ok(r.controls.every(c => c.startsWith('button(0,') && c.includes('80×24，触区不足')));
+});
+
+test('吸顶行可回滚解除遮挡，仍须经过外层裁切', () => {
+  const r = measure(`<div style="height:120px"></div>
+    <button style="position:sticky;top:0">可回滚</button>
+    <div style="height:15px;overflow:hidden;margin-top:220px">
+      <button style="position:sticky;top:0">已裁切</button></div>
+    <div style="height:1200px"></div>
+    <header style="position:fixed;inset:0 0 auto;height:60px;z-index:2"></header>
+    <script>scrollTo(0,180)</script>`);
+  assert.equal(r.deferred.length, 1);
+  assert.equal(r.controls.length, 1);
+  assert.match(r.controls[0], /纵向被裁/);
+});
+
 test('图格露出一半时区分可以滚到的文字和真正被隐藏的文字', () => {
   const chart = overflow => `<div style="height:48px;overflow:${overflow}">
     <svg width="180" height="112"><g><title>请求</title><rect width="180" height="100"/>
