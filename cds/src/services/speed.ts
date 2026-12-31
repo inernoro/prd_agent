@@ -1,9 +1,9 @@
 /** 持续优化 · 汇总。把直方图变成「哪些慢、哪些改好了、整体有没有变好」。 */
 import {
   CARRY_DAYS, CURVE_DAYS, MIN_SAMPLES, STANDARD_MAX_MS, STANDARD_MIN_MS, addStat, agentBrief, curve, dayName, dayStart, defaultStandards, diagnose, emptyStat,
-  isSpeedKind, judge, reading, recentReading, speedKinds,
-  type BranchReading, type DayReading, type Sample, type SpeedCase, type SpeedDetail, type SpeedItem, type SpeedKind, type SpeedOverview, type SpeedProject,
-  type SpeedStandards, type SpeedStat,
+  isSpeedKind, judge, reading, recentReading, speedKinds, splitKey, systemId,
+  type BranchReading, type DayReading, type Pending, type Sample, type SpeedCase, type SpeedDetail, type SpeedItem, type SpeedKind, type SpeedOverview, type SpeedProject,
+  type SpeedStandards, type SpeedStat, type SpeedSystem,
 } from '../shared/speed.js';
 import { type BranchInfo, type SpeedReadDoc, type SpeedStore } from './speed-store.js';
 
@@ -16,8 +16,11 @@ export class SpeedInputError extends Error {
   constructor(readonly status: number, readonly code: string, message: string) { super(message); }
 }
 
+/** 新版本部署以后的访问次数。 */
+const freshCount = (docs: readonly SpeedReadDoc[], since: number): number => docs.reduce((n, d) => n + (d.last ?? []).filter(s => s[0] >= since).length, 0);
+
 type Day = Map<string, DayReading & { kind?: SpeedKind }>;
-interface Snapshot { days: Day[]; names: string[]; recent: Map<string, ReturnType<typeof recentReading>>; kinds: Map<string, SpeedKind> }
+interface Snapshot { days: Day[]; names: string[]; recent: Map<string, ReturnType<typeof recentReading>>; kinds: Map<string, SpeedKind>; pending: Map<string, Pending> }
 interface Row { item: SpeedItem; autoKind: SpeedKind; days: (DayReading | null)[] }
 
 export class SpeedService {
@@ -52,6 +55,15 @@ export class SpeedService {
     return recentReading([...groups].map(([b, samples]) => ({ samples, deployedAt: deployed.get(b) })));
   }
 
+  /** 最近一次部署的分支，如果新版本还没满 MIN_SAMPLES 次访问，说清楚等到哪了。 */
+  private waiting(docs: readonly SpeedReadDoc[], live: Map<string, BranchInfo>): Pending | undefined {
+    const latest = docs.reduce<string | undefined>((a, d) => (live.get(d.b)?.deployedAt ?? 0) > (a ? live.get(a)!.deployedAt! : 0) ? d.b : a, undefined);
+    if (!latest) return undefined;
+    const { branch, deployedAt } = live.get(latest)!;
+    const seen = freshCount(docs.filter(d => d.b === latest), deployedAt!);
+    return seen < MIN_SAMPLES ? { branch, seen, at: deployedAt! } : undefined;
+  }
+
   private async load(): Promise<Snapshot> {
     const now = this.now(), today = dayStart(now), first = today - (CURVE_DAYS - 1) * DAY;
     const live = this.branches();
@@ -81,8 +93,9 @@ export class SpeedService {
       const list = visits.get(p + SEP + d.k);
       if (list) list.push(d); else visits.set(p + SEP + d.k, [d]);
     }
-    const names = starts.map(dayName);
-    return { days, names, recent: new Map([...visits].map(([id, docs]) => [id, this.nowOf(docs, deployed)])), kinds };
+    const names = starts.map(dayName), info = new Map(live.map(b => [b.id, b])), pending = new Map<string, Pending>();
+    for (const [id, docs] of visits) { const w = this.waiting(docs, info); if (w) pending.set(id, w); }
+    return { days, names, pending, recent: new Map([...visits].map(([id, docs]) => [id, this.nowOf(docs, deployed)])), kinds };
   }
 
   /** 所有人共用一份，正在算的时候后来的人等同一次，不会叠加。 */
@@ -112,14 +125,16 @@ export class SpeedService {
       const last = snap.recent.get(id);
       const now = last ? { n: last.n, p50: last.p50, p75: last.p75, p95: last.p95 } : null;
       const verdict = judge(now, days, snap.names, std);
-      if (verdict) out.push({ item: { projectId, key, kind, std, ...verdict }, autoKind, days });
+      if (!verdict) continue;
+      const site = splitKey(key)?.site, pending = verdict.state === 'slow' ? snap.pending.get(id) : undefined;
+      out.push({ item: { projectId, ...(site ? { site } : {}), key, kind, std, ...verdict, ...(pending ? { pending } : {}) }, autoKind, days });
     }
     const rank = { slow: 0, fixed: 1, ok: 2, few: 3 } as const;
     return out.sort((a, b) => rank[a.item.state] - rank[b.item.state] || b.item.now.p75 / b.item.std - a.item.now.p75 / a.item.std || a.item.key.localeCompare(b.item.key));
   }
 
   async overview(projects: readonly SpeedProject[], canEditStandards: boolean): Promise<SpeedOverview> {
-    if (!this.store.ready()) return { recording: false, projects: [...projects], standards: defaultStandards(), canEditStandards: false, items: [], few: 0, curve: [], systems: [], kinds: [] };
+    if (!this.store.ready()) return { recording: false, projects: [...projects], standards: defaultStandards(), canEditStandards: false, items: [], few: 0, visits: 0, curve: [], systems: [], kinds: [] };
     const [snap, standards] = await Promise.all([this.snapshot(), this.standards()]);
     const rows = await this.rows(projects, snap, standards);
     const line = (list: readonly Row[]) => {
@@ -130,12 +145,24 @@ export class SpeedService {
     const split = <K extends string>(by: (r: Row) => K) => {
       const groups = new Map<K, Row[]>();
       for (const r of rows) { const k = by(r), list = groups.get(k); if (list) list.push(r); else groups.set(k, [r]); }
-      return [...groups].map(([key, list]) => ({ key, curve: line(list) })).filter(g => g.curve.length);
+      return groups;
     };
+    const visits = (list: readonly Row[]) => list.reduce((n, r) => n + r.days.reduce((m, d) => m + (d?.n ?? 0), 0), 0);
+    const few = (list: readonly Row[]) => list.filter(r => r.item.state === 'few').length;
+    const mine = split(r => systemId(r.item.projectId, r.item.site));
+    const systems = projects.flatMap(p => {
+      // 声明过的网站都列出来；以前声明、现在删掉的，还有数据就继续列。
+      const sites = new Map((p.sites ?? []).map(s => [s.id, s.name]));
+      for (const r of rows) if (r.item.projectId === p.id && r.item.site && !sites.has(r.item.site)) sites.set(r.item.site, r.item.site);
+      return [{ name: p.name } as { site?: string; name: string }, ...[...sites].map(([site, name]) => ({ site, name }))].map((s): SpeedSystem => {
+        const id = systemId(p.id, s.site), list = mine.get(id) ?? [];
+        return { id, projectId: p.id, ...s, curve: line(list), visits: visits(list), few: few(list) };
+      });
+    });
     const points = line(rows);
     return { recording: true, ...(points.length ? { from: points[0].day } : {}), projects: [...projects], standards, canEditStandards,
-      items: rows.filter(r => r.item.state !== 'few').map(r => r.item), few: rows.filter(r => r.item.state === 'few').length, curve: points,
-      systems: split(r => r.item.projectId).map(g => ({ id: g.key, curve: g.curve })), kinds: split(r => r.item.kind).map(g => ({ kind: g.key, curve: g.curve })) };
+      items: rows.filter(r => r.item.state !== 'few').map(r => r.item), few: few(rows), visits: visits(rows), curve: points, systems,
+      kinds: [...split(r => r.item.kind)].map(([kind, list]) => ({ kind, curve: line(list) })).filter(k => k.curve.length) };
   }
 
   /** 一个接口的证据：分支对比、变慢前的耗时、当天的提交。 */
@@ -160,7 +187,8 @@ export class SpeedService {
       for (const d of source) { const name = d.bn ?? byBranch.get(d.b)?.branch ?? d.b; perBranch.set(name, [...(perBranch.get(name) ?? []), d]); }
       const branches: BranchReading[] = [...perBranch].map(([branch, docs]) => {
         const r = this.nowOf(docs, deployed) ?? reading(docs.reduce((s, d) => addStat(s, d), emptyStat()));
-        return { branch, n: docs.reduce((n, d) => n + d.n, 0), p75: r.p75 };
+        const at = deployed.get(docs.at(-1)!.b), fresh = at ? freshCount(docs, at) : MIN_SAMPLES;
+        return { branch, n: docs.reduce((n, d) => n + d.n, 0), p75: r.p75, ...(fresh < MIN_SAMPLES ? { fresh } : {}) };
       }).filter(b => b.n > 0).sort((a, b) => b.n - a.n).slice(0, 8);
       const at = item.since ? snap.names.indexOf(item.since) : -1;
       let before: number | undefined;
@@ -208,7 +236,7 @@ export class SpeedService {
 
   /** 改一个接口归哪类标准。传 null 恢复自动判断。 */
   async setKind(projectId: string, key: unknown, kind: unknown): Promise<void> {
-    if (typeof key !== 'string' || !/^(?:GET|POST|PUT|PATCH|DELETE|PAGE) \/[A-Za-z0-9/:._~@-]{0,160}$/.test(key) || (kind !== null && !isSpeedKind(kind))) {
+    if (typeof key !== 'string' || !splitKey(key) || (kind !== null && !isSpeedKind(kind))) {
       throw new SpeedInputError(400, 'invalid', '请选择接口和类别');
     }
     const kinds = { ...(await this.store.configs([`project:${projectId}`])).get(`project:${projectId}`)?.kinds };

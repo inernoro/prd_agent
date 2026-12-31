@@ -142,9 +142,36 @@ describe('从转发记录到页面', () => {
     const s = setup();
     s.hit('/Order/List', 1800); s.hit('/', 20, 6, 'imp-main', { response: { headers: { 'content-type': 'text/html' }, bodyBytes: 100 } }); await s.recorder.flush();
     const o = await s.service.overview([P, { id: 'idle', name: '没人用' }], true);
-    expect(o.systems.map(x => [x.id, x.curve.map(okPercent)])).toEqual([['imp', [50]]]);
+    expect(o.systems.map(x => [x.id, x.curve.map(okPercent)])).toEqual([['imp', [50]], ['idle', []]]);
+    expect(o.systems.map(x => x.visits)).toEqual([12, 0]);
     expect(Object.fromEntries(o.kinds.map(k => [k.kind, k.curve.map(okPercent)]))).toEqual({ read: [0], doc: [100] });
-    expect((await s.service.overview([{ id: 'idle', name: '没人用' }], true)).systems).toEqual([]);
+    expect((await s.service.overview([{ id: 'idle', name: '没人用' }], true)).systems.map(x => x.id)).toEqual(['idle']);
+    await s.recorder.close();
+  });
+
+  it('一个项目有几个网站：声明了入口的各算各的，同名接口不混；没声明的当一个', async () => {
+    const s = setup();
+    s.hit('/api/list', 100); s.hit('/api/list', 900, 6, 'imp-main', { site: 'llmgw' });
+    s.recorder.page('imp-main', { path: '/', ms: 800, ttfb: 1, kb: 1, reqs: 1 }, 'llmgw');
+    await s.recorder.flush();
+    const two = { ...P, sites: [{ id: 'llmgw', name: '网关' }] };
+    const o = await s.service.overview([two], true);
+    expect(o.items.map(i => [i.site, i.key, i.state])).toEqual([['llmgw', 'llmgw GET /api/list', 'slow'], [undefined, 'GET /api/list', 'ok']]);
+    expect(o.systems.map(x => [x.id, x.name, x.curve.map(okPercent), x.few])).toEqual([['imp', '标识中台', [100], 0], ['imp~llmgw', '网关', [0], 1]]);
+    expect((await s.service.detail(two, 'llmgw GET /api/list', true, '')).item.now.p75).toBe(900);
+    const report = await s.service.report(two, 'https://cds.test');
+    expect(report).toContain('GET /api/list（网站：网关）');
+    expect(report).toContain('key=llmgw%20GET%20%2Fapi%2Flist');
+    await s.service.setKind('imp', 'llmgw GET /api/list', 'heavy');
+    await s.recorder.close();
+  });
+
+  it('CDS 自己的接口也记，部署和容器操作不当接口比快慢', async () => {
+    const s = setup();
+    s.hit('/api/projects', 90, 5, '', { layer: 'master' });
+    s.hit('/api/branches/a/deploy', 90_000, 5, '', { layer: 'master', requestKind: 'deploy' });
+    await s.recorder.flush();
+    expect([...s.store.docs.values()].map(d => [d.b, d.k, d.n])).toEqual([['cds-self-monitor', 'GET /api/projects', 5]]);
     await s.recorder.close();
   });
 
@@ -185,7 +212,8 @@ describe('从转发记录到页面', () => {
     expect((await see(T0 + 60_000)).state).toBe('slow');
     s.deploy('imp-main', T0 + 60_000);
     s.hit('/Order/List', 90, 4);
-    expect((await see(T0 + 120_000)).state).toBe('slow');
+    expect(await see(T0 + 120_000)).toMatchObject({ state: 'slow', pending: { branch: 'main', seen: 4, at: T0 + 60_000 } });
+    expect((await s.service.detail(P, 'GET /Order/List', true, '')).branches[0].fresh).toBe(4);
     s.hit('/Order/List', 90, 1);
     expect(await see(T0 + 180_000)).toMatchObject({ state: 'fixed', now: { n: 5, p75: 90 } });
     expect((await s.service.detail(P, 'GET /Order/List', true, '')).days.at(-1)!.r!.p75).toBe(90);

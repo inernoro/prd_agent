@@ -68,6 +68,8 @@ export interface RouteRecord {
   replicaMemberId?: string;
   /** 这条路由把流量交给哪个服务（profileId）。响应头 X-CDS-Profile 与路由判定查询据此回答「落到了谁」。 */
   profileId?: string;
+  /** 这个域名是项目里另一个网站的独立入口（接入时声明的）。耗时按它分开算，主站没有。 */
+  site?: string;
 }
 
 /** 复制集选择上下文：由 forwarder-main 从请求提取，传给 resolveRoute。 */

@@ -2011,7 +2011,7 @@ export function DesignWorkspacePage() {
   const statusText = draftState === 'failed' && failingVersion
     ? `V${failingVersion} ${statusNames.failed}` : draftState === 'draft' && entry?.upgrade?.status === 'active'
       ? 'V' + entry.upgrade.targetVersion + ' 实施中' : draftState && statusNames[draftState];
-  const breadcrumbs = <TopBar left={<nav className="cds-crumb dw-crumb" aria-label="位置" data-detail={inDetail || undefined}>
+  const locationNav = <nav className="cds-crumb dw-crumb" aria-label="位置" data-detail={inDetail || undefined}>
     <span className="dw-crumb-desktop">
       <span data-root="true">
         <MotionLink to="/project-list">CDS</MotionLink>
@@ -2068,12 +2068,12 @@ export function DesignWorkspacePage() {
           </span>
         )}
       </>}
-      {draftVisible && entry && version && <><span aria-hidden="true" className="cds-crumb-divider" /><span className="dw-crumb-draft" aria-current="page">
+      {!isMobileViewport && draftVisible && entry && version && <><span aria-hidden="true" className="cds-crumb-divider" /><span className="dw-crumb-draft" aria-current="page">
         <strong title={version.title}>{version.title}</strong><span className="dw-status" data-state={draftState}>{statusText}</span>
       </span></>}
     </span>
-    {inDetail && <MotionLink className="dw-crumb-mobile" to={parent?.href ?? libraryPath}><ChevronLeft size={15} />{parent?.name ?? '设计'}</MotionLink>}
-  </nav>} />;
+    {inDetail && <MotionLink className="dw-crumb-mobile" aria-label={parent?.name ?? '设计'} title={parent?.name ?? '设计'} to={parent?.href ?? libraryPath}><ChevronLeft size={15} />{parent?.name ?? '设计'}</MotionLink>}
+  </nav>;
   const versionRun = entry?.runs.filter(run => run.version === version?.version).at(-1);
   const alertRun = entry && failingVersion && !versionRun ? currentDesignRun(entry) : versionRun;
   const acceptanceAlerts = alertRun?.cells.filter(cell => cell.status === 'failed') ?? [];
@@ -2099,7 +2099,7 @@ export function DesignWorkspacePage() {
           onChange({ tab: value, compareFrom: '', from: '', run: '', panel: '', screen: value === 'delivery' ? screenParam ?? '' : scene?.id ?? '',
             ...(failedBase ? { version: String(failedBase) } : {}), ...deliveryQuery });
         }}>
-        {label}{count ? <small className="dw-tab-todo" data-negative={value === 'accept'} title={details}>{badge}</small> : null}
+        {label}{count ? <small className="dw-tab-todo" data-count={count} data-negative={value === 'accept'} title={details}>{badge}</small> : null}
       </button>;
     })}
   </nav>;
@@ -2119,11 +2119,14 @@ export function DesignWorkspacePage() {
     return { version: row.version, label: `V${row.version}${row.version === currentVersion ? ' · 最新' : ''}${implementation}` };
   }) : [];
   const activeVersionLabel = versionOptions.find(row => row.version === version?.version)?.label ?? (version ? `V${version.version}` : '');
+  // 窄屏复用公共顶栏的空余空间，稿件操作放在位置导航外，保留菜单与返回入口。
+  const mobileDraft = isMobileViewport && draftVisible && inDetail;
+  const copyAction = entry && tab === 'delivery' && <CopyDesignBuildPrompt key={buildPrompt?.path ?? entry.id} prompt={buildPrompt} />;
   const renderDraftActions = (reminder: ReactNode) => entry && version && <div className="dw-tools dw-draft-actions">
     <span className="dw-select-shell dw-version-select-shell" data-disabled={comparing || undefined}
       title={comparing ? '对比时请在画布选择左右版本' : undefined}>
       <span className="dw-select-shell-display" aria-hidden="true">
-        <span className="dw-select-shell-text">{activeVersionLabel}</span>
+        <span className="dw-select-shell-text" data-version={`V${version.version}`}>{activeVersionLabel}</span>
         <span className="dw-select-shell-arrow" />
       </span>
       <select className="dw-version-select dw-select-shell-native" value={version.version} aria-label="稿件版本" disabled={comparing}
@@ -2133,7 +2136,7 @@ export function DesignWorkspacePage() {
         {versionOptions.map(row => <option key={row.version} value={row.version}>{row.label}</option>)}
       </select>
     </span>
-    {tab === 'delivery' && <CopyDesignBuildPrompt key={buildPrompt?.path ?? entry.id} prompt={buildPrompt} />}
+    {!mobileDraft && copyAction}
     <button className="ep-button ep-icon-button" type="button" aria-label="大屏" title="大屏" onClick={() => openLarge(entry, version)}><Maximize /></button>
     <details className="ep-new dw-info" data-design-panel="design-info" open={panel === 'design-info' || undefined}
       onToggle={event => { if (!event.currentTarget.open) dismissPanel('design-info'); }}>
@@ -2190,14 +2193,21 @@ export function DesignWorkspacePage() {
     </details>
   </div>;
   const timeline = tab === 'log' && logView === 'timeline';
-  const renderDraftHeader = (reminder: ReactNode) => entry && version && <header className="dw-head dw-head--draft dw-head--v18">
+  const renderDraftBar = (reminder: ReactNode) => entry && version &&
     <div className="dw-draft-bar">
       <div className="dw-draft-heading">
         <h1 title={version.title}>{version.title}</h1>
-        <span className="dw-status" data-state={draftState}>{statusText}</span>
+        <span className="dw-status" data-state={draftState}>
+          {statusText?.startsWith(`V${version.version} `)
+            ? <><span className="dw-same-version">V{version.version} </span>{statusText.slice(statusText.indexOf(' ') + 1)}</>
+            : statusText}
+        </span>
       </div>
       {renderDraftActions(reminder)}
-    </div>
+    </div>;
+  const renderDraftHeader = (reminder: ReactNode) => entry && version && <header className="dw-head dw-head--draft dw-head--v18">
+    {!mobileDraft && renderDraftBar(reminder)}
+    {mobileDraft && copyAction}
     <div className="dw-draft-tabbar">
       {summaryTabLinks}
       <DesignControlBar key={entry.id} entry={entry} actorId={permissions?.actorId} canWrite={Boolean(permissions?.write)} steward={Boolean(permissions?.steward)} busy={busy}
@@ -2459,7 +2469,12 @@ export function DesignWorkspacePage() {
     // 记录和验收页已展示失败状态，重复告警保留在稿件菜单。接手和评审操作仍然常驻。
     return { strip, inMenu: (timeline || tab === 'accept') && tone === 'warn' };
   })();
-  const draftHeader = renderDraftHeader(quickStatus?.inMenu ? quickStatus.strip : null);
+  const menuReminder = quickStatus?.inMenu ? quickStatus.strip : null;
+  const draftHeader = renderDraftHeader(menuReminder);
+  const breadcrumbs = <TopBar left={<>
+    {locationNav}
+    {mobileDraft && <div className="dw-surface dw-mobile-draft">{renderDraftBar(menuReminder)}</div>}
+  </>} />;
   const quickStatusStrip = quickStatus?.inMenu ? null : quickStatus?.strip;
   const messages = <>
     {issue && <div className="dw-message ep-error" role="alert">{issue}</div>}
