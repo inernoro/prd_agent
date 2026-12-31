@@ -42,9 +42,13 @@ public sealed class AccountChanges(MongoDbContext db, IAccountLedger ledger, ICa
                 && (action != Switch || http.User.HasClaim("permissions", AdminPermissionCatalog.LabWrite))));
     }
 
+    private static string RoleKey(User user) => string.IsNullOrWhiteSpace(user.SystemRoleKey)
+        ? user.Role == UserRole.ADMIN ? "admin" : "none"
+        : user.SystemRoleKey.Trim().ToLowerInvariant();
+
     private string Access(User user)
     {
-        var key = user.SystemRoleKey ?? (user.Role == UserRole.ADMIN ? "admin" : "none");
+        var key = RoleKey(user);
         var rights = roles.GetRoleByKey(key)?.Permissions;
         return AuditSessions.Ref(JsonSerializer.Serialize(new { user.Role, key, user.PermAllow, user.PermDeny, rights }));
     }
@@ -59,9 +63,9 @@ public sealed class AccountChanges(MongoDbContext db, IAccountLedger ledger, ICa
         if (user.UserId == actor) return "self";
         if (user.PendingAccountAudit != null) return "pending";
         if (user.UserType != UserType.Human || user.UserId == AdminPermissionCatalog.RootUserId ||
-            user.Role == UserRole.ADMIN || string.Equals(user.SystemRoleKey, "admin", StringComparison.OrdinalIgnoreCase) ||
-            (user.PermAllow ?? []).Concat(roles.GetRoleByKey(user.SystemRoleKey ?? "none")?.Permissions ?? [])
-                .Any(p => p is AdminPermissionCatalog.Super or AdminPermissionCatalog.AuthzManage
+            user.Role == UserRole.ADMIN || RoleKey(user) == "admin" ||
+            (user.PermAllow ?? []).Concat(roles.GetRoleByKey(RoleKey(user))?.Permissions ?? [])
+                .Any(p => p?.Trim() is AdminPermissionCatalog.Super or AdminPermissionCatalog.AuthzManage
                     or AdminPermissionCatalog.AccountRemove or AdminPermissionCatalog.AccountRestore)) return "protected";
         if (action == Restore)
             return user.Removal == null ? "notRemoved" :

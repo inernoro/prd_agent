@@ -46,7 +46,8 @@ public sealed class AccountAuditMiddleware(RequestDelegate next, ILogger<Account
         var viewingRead = false;
         if (view != null && action == null)
         {
-            viewingRead = read && ((endpoint?.ControllerName, endpoint?.ActionName) switch
+            viewingRead = read && endpoint?.ControllerTypeInfo.Namespace == typeof(Controllers.Api.AuthzController).Namespace &&
+                ((endpoint?.ControllerName, endpoint?.ActionName) switch
             {
                 ("Authz", "Me" or "Catalog" or "MenuCatalog") or ("UserPreferences", "GetPreferences")
                     or ("Groups", "GetGroups" or "GetGroup" or "GetMembers")

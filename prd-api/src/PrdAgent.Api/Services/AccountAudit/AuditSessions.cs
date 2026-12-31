@@ -11,7 +11,7 @@ using PrdAgent.Infrastructure.Database;
 namespace PrdAgent.Api.Services.AccountAudit;
 
 public sealed record ViewGrant(string Actor, string Target, string ParentSession, int ParentVersion,
-    DateTime ExpiresAt, string EventId, string OperationId);
+    DateTime ExpiresAt, string EventId, string OperationId, string? ParentRevision = null);
 
 public sealed class AuditSessions(ICacheManager cache, IAuthSessionService sessions, MongoDbContext db,
     IAdminPermissionService permissions)
@@ -35,7 +35,7 @@ public sealed class AuditSessions(ICacheManager cache, IAuthSessionService sessi
         if (sub != AdminPermissionCatalog.RootUserId)
         {
             // A removed account must not be usable through an already signed access token.
-            var state = await db.Users.Find(u => u.UserId == sub)
+            var state = await db.Users.Find(u => u.UserId == sub && u.Removal == null)
                 .Project(u => new { u.Status, u.AccountRevision }).FirstOrDefaultAsync(http.RequestAborted);
             if (state == null || state.Status != UserStatus.Active ||
                 state.AccountRevision != principal.FindFirst("accountRevision")?.Value) return false;
@@ -53,7 +53,8 @@ public sealed class AuditSessions(ICacheManager cache, IAuthSessionService sessi
             !await DirectAsync(cache, grant.Actor, "admin", grant.ParentSession) ||
             await sessions.GetTokenVersionAsync(grant.Actor, "admin") != grant.ParentVersion) return false;
         if (grant.Actor != AdminPermissionCatalog.RootUserId &&
-            !await db.Users.Find(u => u.UserId == grant.Actor && u.Status == UserStatus.Active && u.Removal == null)
+            !await db.Users.Find(u => u.UserId == grant.Actor && u.Status == UserStatus.Active && u.Removal == null &&
+                u.AccountRevision == grant.ParentRevision)
                 .AnyAsync(http.RequestAborted)) return false;
         var rights = await permissions.GetEffectivePermissionsAsync(grant.Actor,
             grant.Actor == AdminPermissionCatalog.RootUserId, http.RequestAborted);
@@ -97,7 +98,7 @@ public sealed class AuditSessions(ICacheManager cache, IAuthSessionService sessi
         var parent = http.User.FindFirst("sessionKey")!.Value;
         var grant = new ViewGrant(issued.Identity.ActorId, issued.TargetId!, parent,
             int.Parse(http.User.FindFirst("tv")!.Value), DateTime.UtcNow.AddSeconds(seconds),
-            issued.EventId, issued.OperationId);
+            issued.EventId, issued.OperationId, http.User.FindFirst("accountRevision")?.Value);
         var key = "view-" + AccountAuditEvent.NewId();
         await cache.SetAsync(GrantKey(key), grant, TimeSpan.FromSeconds(seconds));
         return (key, grant);

@@ -159,7 +159,7 @@ public sealed class AccountAuditTests
         var removed = await db.Users.Find(u => u.UserId == "viewer-b").SingleAsync();
         Assert.NotNull(removed.Removal);
         Assert.Equal(UserStatus.Disabled, removed.Status);
-        var receipt = Assert.Single(journal.Entries.Values.Where(e => e.Result == "removed"));
+        var receipt = Assert.Single(journal.Entries.Values, e => e.Result == "removed");
         Assert.Equal("actor-a", receipt.Identity.ActorId);
         var scope = journal.Entries[journal.Entries[receipt.ParentId!].ParentId!];
         Assert.Equal(req.EventId, scope.ParentId);
@@ -205,7 +205,8 @@ public sealed class AccountRouteTests
         public void PopulateFeature(IEnumerable<ApplicationPart> parts, ControllerFeature feature)
         {
             feature.Controllers.Clear();
-            foreach (var type in new[] { typeof(UsersController), typeof(GroupsController), typeof(AuthController), typeof(LabController),
+            foreach (var type in new[] { typeof(UsersController), typeof(PrdAgent.Api.Controllers.Api.GroupsController),
+                         typeof(AuthController), typeof(LabController),
                          typeof(AccountSafetyController), typeof(AuthzController) })
                 feature.Controllers.Add(type.GetTypeInfo());
         }
@@ -370,8 +371,8 @@ public sealed class AccountRouteTests
         Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync("/api/users")).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await client.PostAsJsonAsync(remove, new { userIds = ids })).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync(audit)).StatusCode);
-        var denied = Assert.Single(receipts.Events.Where(e => e.Identity.Source == AuditSessions.View &&
-            e.Action == AccountChanges.Remove && e.Result == "denied"));
+        var denied = Assert.Single(receipts.Events, e => e.Identity.Source == AuditSessions.View &&
+            e.Action == AccountChanges.Remove && e.Result == "denied");
         Assert.Equal(actor.UserId, denied.Identity.ActorId);
         Assert.Equal(member.UserId, denied.Identity.EffectiveId);
         Assert.Equal(plan.OperationId, denied.Identity.GrantOperationId);
@@ -380,6 +381,21 @@ public sealed class AccountRouteTests
         Assert.Equal(grant.EventId, denied.Identity.GrantId);
         Assert.Contains(receipts.Events, e => e.Action == "view.Authz.Me" && e.Result == "accepted");
         Assert.Equal(HttpStatusCode.OK, (await client.PostAsync("/api/v1/auth/end-view", null)).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync("/api/authz/me")).StatusCode);
+        SignIn(renewed.AccessToken);
+        var another = await Read<ReviewPlan>(await Prepare(AccountChanges.Switch));
+        var temporary = await Read<AdminImpersonateResponse>(await Confirm("/api/lab/impersonate", another));
+        SignIn(temporary.AccessToken);
+        var active = Assert.Single(values, pair => pair.Value is ViewGrant);
+        values[active.Key] = ((ViewGrant)active.Value) with { ExpiresAt = DateTime.UtcNow.AddMinutes(-1) };
+        Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync("/api/authz/me")).StatusCode);
+        values[active.Key] = ((ViewGrant)active.Value) with { ParentRevision = "before-restore" };
+        Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync("/api/authz/me")).StatusCode);
+        values[active.Key] = active.Value;
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/api/authz/me")).StatusCode);
+        SignIn(renewed.AccessToken);
+        Assert.Equal(HttpStatusCode.OK, (await client.PostAsync("/api/v1/auth/end-session", null)).StatusCode);
+        SignIn(temporary.AccessToken);
         Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync("/api/authz/me")).StatusCode);
 
         // Fresh independent login. No mechanism converts B's view credential back to A.
@@ -396,7 +412,7 @@ public sealed class AccountRouteTests
         Assert.Equal("removed", Assert.Single(result.Items).Result);
         Assert.Equal("replayed", Assert.Single((await Read<ChangeReceipt>(await Confirm(remove, removePlan))).Items).Result);
         var page = await Read<AuditPage>(await client.GetAsync(audit));
-        var removed = Assert.Single(page.Events.Where(e => e.Result == "removed"));
+        var removed = Assert.Single(page.Events, e => e.Result == "removed");
         Assert.Equal(actor.UserId, removed.Identity.ActorId);
         Assert.Equal(removePlan.OperationId, removed.OperationId);
         Assert.Equal(AuditSessions.Ref(fresh), removed.Identity.SessionRef);

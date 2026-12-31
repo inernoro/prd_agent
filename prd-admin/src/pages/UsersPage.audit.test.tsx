@@ -62,7 +62,21 @@ it('从用户管理选人、核对名单、输入确认、查看回执并展开�
   await act(async () => button('查看整次操作').click());
   expect(mocks.queryAccounts).toHaveBeenCalledWith('operationId', 'operation', undefined);
   expect(document.body.textContent).toContain('发起人 actor-a');
-  expect(button('核对并恢复')).toBeTruthy();
+  const recovery = { operationId: 'recovery', confirmation: '恢复账号' };
+  mocks.prepareAccounts.mockResolvedValue({ success: true, data: { ...recovery, items: [{ ...target, state: 'removed' }] } });
+  mocks.restoreAccounts.mockResolvedValue({ success: true, data: { operationId: 'recovery', items: [{ userId: 'b', result: 'restored' }] } });
+  await act(async () => button('核对并恢复').click());
+  expect(mocks.prepareAccounts).toHaveBeenLastCalledWith('account.restore', ['b']);
+  expect(button(recovery.confirmation).disabled).toBe(true);
+  expect(mocks.restoreAccounts).not.toHaveBeenCalled();
+  const restoreInput = document.querySelector<HTMLInputElement>('[role="dialog"] input')!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(restoreInput, recovery.confirmation);
+    restoreInput.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await act(async () => button(recovery.confirmation).click());
+  expect(mocks.restoreAccounts).toHaveBeenCalledWith(['b'], recovery);
+  expect(document.body.textContent).toContain('已恢复');
 });
 
 it('没有审计和移除权限时不显示相关操作', async () => {
