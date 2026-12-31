@@ -21,6 +21,7 @@ internal static partial class ApiLogQueries
         public OpenTime Cutoff { get; init; }
         public BsonDateTime? Oldest { get; init; }
         public BsonDateTime? Floor { get; init; }
+        public long? PreviousCount { get; init; }
         public long ReadStarted { get; init; }
         public Address? Completed { get; set; }
         public long End => Start + Keys.Count;
@@ -59,16 +60,16 @@ internal static partial class ApiLogQueries
         public Block Find(Address address, long offset) =>
             TryFind(address, offset) ?? throw new HistoryExpiredException();
 
-        // 刷新只借用同一查询上次已核对窗口的最后时间，不延长它的寿命，也不复用总数或行。
-        public BsonDateTime? PreviousFloor(string scope, int take)
+        // 只借用同一查看者、条件、页大小的已核对键。读取提示不延长旧窗口寿命。
+        public Block? PreviousWindow(string scope, int take)
         {
             lock (_blocks)
             {
                 RemoveExpired();
                 foreach (var block in _blocks)
                     if (block.Start == 0 && block.Address.Scope == scope && block.Total != null &&
-                        block.Keys.Count == take && block.Keys[^1].Time is long ms)
-                        return new BsonDateTime(ms);
+                        block.Keys.Count == take && block.Keys[^1].Time.HasValue)
+                        return block;
                 return null;
             }
         }
@@ -210,7 +211,8 @@ internal static partial class ApiLogQueries
             var initial = prior == null && !targeted;
             var readStarted = Stopwatch.GetTimestamp();
             var ranked = initial && preview?.Floor is { } floor
-                ? await RankBroadAsync(logs, match, take, started, ct, floor, trackOldest)
+                ? await RankBroadAsync(logs, match, take, started, ct, floor, trackOldest,
+                    preview.PreviousCount, broad && cutoff.At.HasValue && !widePreview)
                 : await RankAsync(logs, match, take, true, targeted, started, ct,
                     initial && broad ? new BsonDocument("$natural", -1) : null);
             ct.ThrowIfCancellationRequested();
@@ -252,14 +254,20 @@ internal static partial class ApiLogQueries
     // 原条件再次生效。删除、状态改变或顺序漂移时不展示残缺页，也不从后面补一条。
     private static void ValidateRows(List<ApiRequestLog> rows, ReadOnlySpan<Position> selected)
     {
-        if (rows.Count != selected.Length) throw new HistoryExpiredException();
+        if (!MatchRows(rows, selected)) throw new HistoryExpiredException();
+    }
+
+    private static bool MatchRows(List<ApiRequestLog> rows, ReadOnlySpan<Position> selected)
+    {
+        if (rows.Count != selected.Length) return false;
         for (var i = 0; i < rows.Count; i++)
         {
             if (rows[i].Id != selected[i].Id.ToString() ||
                 (selected[i].Time is long time
                     ? BsonUtils.ToMillisecondsSinceEpoch(rows[i].StartedAt) != time
                     : rows[i].StartedAt != default))
-                throw new HistoryExpiredException();
+                return false;
         }
+        return true;
     }
 }
