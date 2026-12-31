@@ -44,7 +44,7 @@ import { probeMobileReadability } from './.claude/skills/map-design/scripts/mobi
 const { tested, controls, deferred, cells, charts } = await page.evaluate(probeMobileReadability);
 ```
 
-`controls` 和 `charts` 给出位置和原因。`deferred` 标出当前被底部浮层盖住、但还有滚动余量的对象，滑到末尾再查。发现一个问题，按共用组件、相同布局和相同操作查其他入口，修复后用原来失败的数据复试。没有测到控件或数据格时，对应项目不能计为通过。Canvas、非矩形图、同名项、只靠颜色表达的状态和返回位置用 R-40 的任务核对。
+`controls` 和 `charts` 给出位置和原因。`deferred` 标出当前被固定栏盖住、但还有滚动余量的对象，滑到可见位置和首尾再查。发现一个问题，按共用组件、相同布局和相同操作查其他入口，修复后用原来失败的数据复试。没有测到控件或数据格时，对应项目不能计为通过。Canvas、非矩形图、同名项、只靠颜色表达的状态和返回位置用 R-40 的任务核对。
 
 选中、聚焦、拖动时有没有被切掉一圈，窄窗口和没有显卡的机器行不行，用 `node .claude/skills/cds/scripts/design/states.mjs --page <网址>` 查；给稿件出稿时 `release.mjs check` 会自动查。改正式页面时，选中、聚焦、悬停、按下的外圈另用边缘检查：
 

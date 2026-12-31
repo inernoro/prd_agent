@@ -191,8 +191,8 @@ for (const screen of screens) for (const [width, height, suffix] of sizes) for (
     return { ruleId, name: `${ruleId} ${title}`, pass: !detail, ...(detail ? { detail } : {}) };
   });
   if (errors.length) items.push({ ruleId: 'R-01', name: '页面没有脚本报错', pass: false, detail: errors[0] });
-  results.push({ screen: label, borders: measured.borders, items });
-  const sample = mobile ? `，局部元素 ${mobile.tested}，滚到底复查 ${mobile.deferred.length}，SVG 数据格 ${mobile.cells}，无样本的项未验证` : '';
+  results.push({ screen: label, route: screen, phone, borders: measured.borders, items });
+  const sample = mobile ? `，局部元素 ${mobile.tested}，滚动后复查 ${mobile.deferred.length}，SVG 数据格 ${mobile.cells}，无样本的项未验证` : '';
   console.log(`${items.every((item) => item.pass) ? '已测项通过' : '没过'}  ${label}（边框 ${measured.borders}${sample}）`);
   for (const item of items.filter((row) => !row.pass)) console.log(`      ${item.name}：${item.detail}`);
   await context.close();
@@ -224,6 +224,17 @@ if (opt('result')) {
       continue;
     }
     const failed = measured.filter((item) => !item.pass);
+    // 同一画面已有样本，但某个手机尺寸或主题没有，不能用其余组合的通过覆盖这个缺口。
+    if (!failed.length && ['R-41', 'R-42'].includes(row.ruleId)) {
+      const hasSample = (screen) => screen.items.some(item => item.ruleId === row.ruleId);
+      const sampledRoutes = new Set(results.filter(hasSample).map(screen => screen.route));
+      const gaps = results.filter(screen => screen.phone && sampledRoutes.has(screen.route) && !hasSample(screen));
+      if (gaps.length) {
+        row.pass = false; row.status = 'unverified';
+        row.evidence = `下列组合缺少可测样本，需复核：${gaps.map(screen => screen.screen).join('、')}`.slice(0, 500);
+        continue;
+      }
+    }
     row.pass = !failed.length; row.status = failed.length ? 'failed' : 'passed';
     row.evidence = failed.length ? failed.map((item) => `${item.screen}：${item.detail}`).join('；').slice(0, 500) : `measure.mjs 实测 ${measured.length} 次都通过`;
   }

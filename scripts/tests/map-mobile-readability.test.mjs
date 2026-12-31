@@ -81,6 +81,18 @@ test('底栏下的项还有滚动余量时留待末尾复查，最后一项被�
   assert.match(measure(page).controls.join(' '), /中心被挡/);
 });
 
+test('只给读屏软件的表头不误报，实际可见的窄列和顶栏下第一项仍要查', () => {
+  const r = measure(`<button>首项</button>
+    <header style="position:fixed;inset:0 0 auto;height:48px"></header>
+    <table><thead style="position:absolute;clip:rect(0,0,0,0);width:1px;height:1px;overflow:hidden">
+      <tr><th>最近使用</th></tr></thead></table>
+    <h3 style="width:16px;font:16px/20px sans-serif;word-break:break-all">应用统计</h3>`);
+  assert.equal(r.tested, 2);
+  assert.equal(r.controls.length, 2);
+  assert.match(r.controls.join(' '), /h3.*标题挤成窄列/);
+  assert.match(r.controls.join(' '), /button.*中心被挡/);
+});
+
 test('正式测量入口调用同一检查，覆盖三档手机和桌面，不把缺样本算通过', () => {
   const cli = readFileSync(new URL('../../.claude/skills/map-design/scripts/measure.mjs', import.meta.url), 'utf8');
   assert.match(cli, /await tab\.evaluate\(probeMobileReadability\)/);

@@ -1,11 +1,23 @@
 // 保持为可直接 page.evaluate 的函数。原型和已登录的预览都量浏览器实际画出的 CSS 像素。
 // 只读，不触发点击，不返回正文、输入值或数据格的 title。
 export function probeMobileReadability() {
+  // 窄屏表格把表头只留给读屏软件。看实际裁剪，不按类名跳过宽屏时重新显示的表头。
+  const hidden = new WeakMap();
+  const visuallyHidden = (el) => {
+    if (!el) return false;
+    if (hidden.has(el)) return hidden.get(el);
+    const style = getComputedStyle(el);
+    const clipped = /^(absolute|fixed)$/.test(style.position) &&
+      (style.clip === 'rect(0px, 0px, 0px, 0px)' || style.clipPath === 'inset(50%)');
+    const value = clipped || visuallyHidden(el.parentElement);
+    hidden.set(el, value);
+    return value;
+  };
   const visible = (el) => {
     if (el.closest('[inert], [aria-hidden="true"], [hidden]')) return false;
     if (el.checkVisibility && !el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) return false;
     const box = el.getBoundingClientRect();
-    return box.width > 0 && box.height > 0 && box.bottom > 0 && box.top < innerHeight;
+    return box.width > 0 && box.height > 0 && box.bottom > 0 && box.top < innerHeight && !visuallyHidden(el);
   };
   const layers = [...document.querySelectorAll('dialog:modal, [aria-modal="true"]')].filter(visible);
   const root = layers.at(-1) ?? document.body;
@@ -29,16 +41,17 @@ export function probeMobileReadability() {
     const hit = document.elementFromPoint(x, y);
     return hit && (el === hit.closest(selector) || hit.closest('label')?.control === el);
   };
-  // 内容正在从固定底栏下经过时，留到末尾复查。已经滚到底仍被挡住则报错。
+  // 内容经过固定栏时留到滚动后复查。已到对应边界仍被挡住则报错。
   const canScrollPast = (el, hit, y) => {
     let cover = hit;
     while (cover && !/^(fixed|sticky)$/.test(getComputedStyle(cover).position)) cover = cover.parentElement;
     if (!cover) return false;
-    const top = cover.getBoundingClientRect().top;
-    if (top < innerHeight / 2) return false;
+    const { top, bottom } = cover.getBoundingClientRect();
+    if (top < innerHeight / 2 && bottom > innerHeight / 2) return false;
     for (let p = el.parentElement; p; p = p.parentElement) {
       if (p === document.scrollingElement || /^(auto|scroll)$/.test(getComputedStyle(p).overflowY)) {
-        if (p.scrollHeight - p.clientHeight - p.scrollTop >= y - top + 22) return true;
+        if (top >= innerHeight / 2 && p.scrollHeight - p.clientHeight - p.scrollTop >= y - top + 22) return true;
+        if (bottom <= innerHeight / 2 && p.scrollTop >= bottom - y + 22) return true;
       }
       if (getComputedStyle(p).position === 'fixed') break;
     }
