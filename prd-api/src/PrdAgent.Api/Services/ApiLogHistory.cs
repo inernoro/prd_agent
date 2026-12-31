@@ -66,12 +66,17 @@ internal static partial class ApiLogQueries
             lock (_blocks)
             {
                 RemoveExpired();
+                Block? newest = null;
                 foreach (var block in _blocks)
                     if (block.Start == 0 && block.Address.Scope == scope && block.Total != null &&
-                        block.Keys.Count == take && block.Keys[^1].Time.HasValue &&
-                        (!checkpointOnly || block.Checkpoint != null))
-                        return block;
-                return null;
+                        block.Keys.Count == take && block.Keys[^1].Time.HasValue)
+                    {
+                        if (!checkpointOnly) return block;
+                        // 翻看旧页会调整 LRU 顺序，不能因此退回更早的核对边界。
+                        if (block.Checkpoint is { Source.Expired: false } &&
+                            (newest == null || block.ReadStarted > newest.ReadStarted)) newest = block;
+                    }
+                return newest;
             }
         }
 
@@ -214,11 +219,15 @@ internal static partial class ApiLogQueries
             BsonDateTime? oldestTime = null;
             Checkpoint? checkpoint = null;
             (Position[] keys, long count, long bytes) window;
-            if (initial && preview?.Floor is { } floor &&
+            // 历史结束时间逐渐远离写入端，有限预览可能足够翻页却不足以提供 30001 条的下界。
+            // 这时全量取前 N，同时保留最早时间和核对边界，避免补选开始日期和刷新各重算一次。
+            var dated = preview != null && cutoff.At == null && (trackOldest || widePreview) &&
+                (broad || Describe(filter, viewer, size, widePreview: true).Broad);
+            if (initial && preview != null && (preview.Floor != null || dated) &&
                 (trackOldest || (broad && (cutoff.At.HasValue || widePreview))) && SupportsCheckpoints(logs))
             {
                 var previous = trackOldest ? null : cache.PreviousWindow(scope, take, checkpointOnly: true);
-                var fresh = await RefreshAsync(logs, filter, cutoff, previous, take, floor, trackOldest, started, ct);
+                var fresh = await RefreshAsync(logs, filter, cutoff, previous, take, preview.Floor, trackOldest, preview.Lifetime, started, ct);
                 window = fresh.Window;
                 checkpoint = fresh.Checkpoint;
                 oldestTime = fresh.Oldest;
