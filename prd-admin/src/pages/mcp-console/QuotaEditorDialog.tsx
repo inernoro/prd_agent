@@ -7,6 +7,7 @@ import { editableAuthorizationScopes, accessLabel, accessLevel, changeCapability
 import { autoPicks, picksToScopes } from './scopePlan';
 import { clientSignal } from './signalEncoding';
 import { ClientRelief } from './McpRelief';
+import { VoiceWriteGrant } from './VoiceWriteGrant';
 
 const LIMITS = {
   image: { min: 1, max: 500, label: '每日生图张数' },
@@ -201,6 +202,8 @@ export function QuotaEditorDialog({
           <h3 className="border-t pt-3 text-[13px] font-semibold" style={{ borderColor: 'var(--border-subtle)' }}>使用额度</h3>
           <p className="text-[11px] leading-relaxed" style={{ color: 'var(--text-muted)' }}>此处编辑长期上限。每日额度在北京时间 08:00 重置，也可在此展开临时放行。</p>
           {client && <ClientRelief client={client} onChanged={onSaved} />}
+          {open && client && <VoiceWriteGrant key={client.keyId} client={client} onChanged={onSaved}
+            disabled={saving || scopeDirty || readOnly || Number(write) !== client.dailyWriteQuota} />}
 
           {client?.limits?.filter(l => l.expiresAt).map(l => <p key={l.kind} className="text-xs">
             {LIMITS[l.kind].label}已临时放行至 {l.current}。修改这一项的长期上限将结束本次放行。

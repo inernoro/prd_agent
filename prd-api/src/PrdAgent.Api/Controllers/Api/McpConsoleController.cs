@@ -189,6 +189,9 @@ public class McpConsoleController : ControllerBase
                 limits = usable ? McpReliefPolicy.Kinds.Select(kind => McpReliefPolicy.Limit(k, kind, nowUtc)).ToArray() : null,
                 rateBlockedUntil = usable ? McpUsageService.RateBlockedUntil(k, nowUtc) : null,
                 reliefRevision = k.McpRelief?.Revision,
+                voiceGrant = VoiceWriteDelegation.Summary(k, nowUtc),
+                canGrantVoice = VoiceWriteDelegation.Eligible(k, scopes, nowUtc)
+                    && McpReliefPolicy.Limit(k, McpUsageService.KindWrite, nowUtc).Current == VoiceWriteDelegation.Normal,
                 dayUtc = since.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture),
                 reliefHistory = k.McpRelief?.History.Where(e => e.DeploymentSlug == DeploymentScope.CurrentDurable
                     && e.ActorUserId == userId).Reverse().ToArray(),
