@@ -449,6 +449,9 @@
   min-width: 0;
   flex: 0 1 auto;
 }
+.dw-stage:has(> .dw-canvas-tools) .dw-stage-title-group {
+  max-width: max(12rem, calc(100% - 32rem));
+}
 .dw-stage-title-group .db-brand-gem--sm {
   width: 1.375rem;
   height: 1.375rem;
@@ -463,11 +466,14 @@
 .dw-stage > .dw-canvas-tools {
   top: 0.8125rem;
   right: 7.5rem;
+  max-width: calc(100% - 21rem);
   min-height: 0;
-  padding: 0;
+  padding: 0 0 0 0.5rem;
   border: 0;
-  background: transparent;
+  background: var(--dw-pane);
   box-shadow: none;
+  overflow-x: auto;
+  scrollbar-width: none;
   z-index: 7;
 }
 .dw-stage > .dw-canvas-tools .ep-button,
@@ -502,10 +508,14 @@
 .dw-stage[data-idle] :is(.dw-screen-nav, .dw-screen-picker):is(:hover, :has(:focus-visible)) { opacity: 1; pointer-events: auto; }
 .dw-stage[data-idle] .dw-screen-nav--viewer:is(:hover, :has(:focus-visible)) .db-present-nav-arrow:not(:disabled) { pointer-events: auto; }
 @media (max-width: 1120px) {
+  .dw-stage:has(> .dw-canvas-tools) .dw-stage-title-group {
+    max-width: none;
+  }
   .dw-stage > .dw-canvas-tools {
     top: 3.875rem;
     left: 0.75rem;
     right: 0.75rem;
+    max-width: none;
     padding: 0.25rem 0.5rem;
     border: 1px solid var(--dw-line);
     background: var(--dw-pane);
