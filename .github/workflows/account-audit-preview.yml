@@ -1,0 +1,62 @@
+name: Isolated MAP account recovery
+on:
+  push:
+    branches: [codex/map-account-audit]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: map-account-recovery-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  preview:
+    if: github.repository == 'inernoro/prd_agent' && github.ref == 'refs/heads/codex/map-account-audit'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Require both MAP branch images for this exact commit
+        run: |
+          set -eu
+          for component in server admin; do
+            ref="ghcr.io/inernoro/prd_agent/prdagent-$component:sha-$GITHUB_SHA"
+            for attempt in {1..54}; do
+              if docker manifest inspect "$ref" >/dev/null 2>&1; then break; fi
+              sleep 10
+            done
+            docker manifest inspect "$ref" >/dev/null
+          done
+      - name: Build disposable branch services
+        run: |
+          set -eu
+          for role in records journey; do
+            docker build --file e2e/account-audit/Dockerfile --target "$role" --build-arg REVISION="$GITHUB_SHA" \
+              --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" --tag "map-drill:$role" .
+          done
+      - name: Drive users UI, replace MAP and recover into a new MongoDB
+        run: python3 e2e/account-audit/containers.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: synthetic-account-evidence
+          path: proof/
+          retention-days: 7
+          if-no-files-found: warn
+      - name: Publish tested SHA-only images for the two branch-local CDS profiles
+        run: |
+          set -eu
+          for role in records journey; do
+            ref="ghcr.io/inernoro/prd_agent/prdagent-audit-$role:sha-$GITHUB_SHA"
+            docker tag "map-drill:$role" "$ref"
+            docker push "$ref"
+          done
