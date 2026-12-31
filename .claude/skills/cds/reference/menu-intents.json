@@ -37,7 +37,8 @@
   { "menu": "感知", "say": "感知", "intents": [
    { "say": ["看部署信号", "这次部署为什么这样判定"], "doc": { "file": "reference/project-lifecycle.md", "section": "感知与持续优化" } }
   ] },
-  { "menu": "持续优化", "say": "优化", "intents": [
+  { "menu": "持续优化", "say": "提速", "intents": [
+   { "say": ["哪些接口慢", "把慢接口改快", "这次优化有没有变快"], "doc": { "file": "reference/diagnose.md", "section": "把慢接口改快" } },
    { "say": ["哪些接口变慢了", "改完有没有变快"], "doc": { "file": "reference/project-lifecycle.md", "section": "感知与持续优化" } }
   ] },
   { "menu": "代码审查报告", "say": "审查", "intents": [

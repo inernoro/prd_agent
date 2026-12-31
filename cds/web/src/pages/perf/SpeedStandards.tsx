@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import { apiRequest } from '@/lib/api';
-import { speedKinds, type SpeedStandards } from '../../../../src/shared/speed';
+import { CURVE_DAYS, MIN_SAMPLES, NOW_SAMPLES, dayStart, speedKinds, type SpeedStandards } from '../../../../src/shared/speed';
 
 /** 全局标准：所有项目共用一把尺。 */
 export function StandardsDialog({ open, onOpenChange, value, canEdit, onSaved }: {
@@ -30,7 +30,13 @@ export function StandardsDialog({ open, onOpenChange, value, canEdit, onSaved }:
         <span><b>{k.name}</b><small>{k.about}</small></span>
         {canEdit ? <label><input type="number" inputMode="decimal" min={0.05} max={600} step={0.1} aria-label={`${k.name}，秒`}
           value={draft[k.kind] ?? String(value[k.kind] / 1000)} onChange={e => setDraft(d => ({ ...d, [k.kind]: e.target.value }))} />秒</label>
-          : <strong>{value[k.kind] / 1000} 秒</strong>}</li>)}</ul></div>
+          : <strong>{value[k.kind] / 1000} 秒</strong>}</li>)}</ul>
+        <h3>统计周期</h3>
+        <ul className="sp-stds">{[
+          ['现在', '今天和昨天里最近的真实访问', `${NOW_SAMPLES} 次`],
+          ['改完以后', '新版本上线后满这么多次就换成新结果', `${MIN_SAMPLES} 次`],
+          ['曲线', `一天一个点，每天 ${new Date(dayStart(Date.now())).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false })}（当地时间）换到新的一天`, `${CURVE_DAYS} 天`],
+        ].map(([name, about, n]) => <li key={name}><span><b>{name}</b><small>{about}</small></span><strong>{n}</strong></li>)}</ul></div>
       {canEdit && <div className="sp-d-foot"><span role={error ? 'alert' : undefined}>{error || (changed.length ? '保存后历史曲线也按新标准重算' : '')}</span>
         <Button disabled={!changed.length || busy} onClick={() => void save()}>保存</Button></div>}
     </DialogContent>

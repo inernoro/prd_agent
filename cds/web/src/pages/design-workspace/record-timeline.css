@@ -67,9 +67,23 @@
 .rt .rt-lanes>div{padding:12px;background:var(--tint);border-radius:8px;min-width:0}
 .rt .rt-lanes .rt-row{display:flex;flex-wrap:wrap;gap:6px}
 .rt .rt-lanes .rt-row span:nth-child(2){width:100%}
+/* 一问一答时两侧原文允许不等长，按钮底沿和时间仍对齐。多条因果分支沿用普通列表。 */
+@media (min-width: 736px) {
+  .rt .rt-lanes > div:has(> .rt-row:only-child) { display: flex; flex-direction: column; }
+  .rt .rt-lanes .rt-row:only-child {
+    flex: 1;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-rows: auto 1fr auto;
+    align-items: start;
+  }
+  .rt .rt-lanes .rt-row:only-child > span { grid-column: 1 / -1; }
+  .rt .rt-lanes .rt-row:only-child > :is(small, svg) { align-self: end; }
+}
+.rt input::placeholder { color: var(--soft); opacity: 1; }
 .rt input{width:100%;border:1px solid var(--line);padding:10px;border-radius:7px;background:var(--tint);margin-bottom:14px}
 .rt .rt-mobile{display:none}
-@media(min-width:736px){.rt article>small>.rt-mobile{display:none}}
+@media(min-width:768px){.rt article>small>.rt-mobile{display:none}}
 @media(max-width:1150px){.rt{--left:70px;--pad:28px;--map:196px;--gap:32px}.rt .rt-next{gap:11px;font-size:13px}.rt h1{font-size:25px}}
 @media(max-width:63.75rem){.rt{--map:0px;--gap:0px;--width:min(840px,95%)}.rt .rt-desktop,.rt aside{display:none}.rt .rt-mobile{display:inline-flex}}
 @media(max-width:735px){
@@ -78,13 +92,13 @@
 .rt .rt-top button{font-size:12px;padding:6px;gap:4px}
 .rt .rt-top>small{font-size:12px}
 .rt .rt-top .rt-switch{order:5;margin-right:auto}
-.rt [data-home]{order:7;font-size:0!important;gap:0!important}
+.rt .rt-top [data-home]{order:7;font-size:0!important;gap:0!important}
 .rt .rt-top .rt-mobile{order:6}
 .rt .rt-top:after{content:'';flex-basis:100%;order:4;height:0}
 .rt article{padding-block:19px}
 .rt h1{font-size:22px}.rt h2{font-size:17px}.rt p{font-size:13px}
 .rt article>i{width:24px;height:24px;left:-12px;top:19px}
-.rt article>time,.rt .rt-report small{display:none}
+.rt .rt-report small{display:none}
 .rt article .rt-now{top:20px}
 .rt .rt-report{gap:6px;font-size:12px}
 .rt .rt-next{display:grid;grid-template-columns:auto 1fr auto;gap:6px 10px;padding:10px 11px}
@@ -109,7 +123,7 @@
 
 .rt .rt-warning{background:hsl(var(--warn)/.12);border-left:3px solid hsl(var(--warn));padding:10px 14px;margin:14px 0;font-size:13px}
 .rt .rt-warning p{margin:3px 0 0;font-size:13px}
-@media(max-width:735px){.rt .rt-next b{max-width:none;font-size:12px}.rt .rt-next b span{display:block;white-space:nowrap}}
+@media(max-width:735px){.rt .rt-next b{max-width:none;font-size:12px;line-height:1.4}.rt .rt-next b span{display:block;white-space:nowrap}}
 
 .rt .rt-next>span{display:block}.rt .rt-next>span>small{display:block;color:var(--ink);font-size:13px;margin-top:2px}
 @media(max-width:735px){.rt .rt-next>span>small{font-size:12px}.rt .rt-next>span+svg+span{border-top:1px solid hsl(var(--primary)/.18);padding-top:6px}}
@@ -139,7 +153,7 @@
 .rt aside button i { flex: none; }
 .rt .rt-next > span { min-width: 0; }
 
-.rt .rt-scroll > .rt-wrap:last-child { min-height: calc(100% - 42px); }
+.rt .rt-scroll > .rt-wrap:last-child { min-height: calc(100% - var(--rt-plan-offset, 42px)); }
 .dw-workspace--log > .dr-views, .dw-workspace--log .dr-top .dr-views { flex-wrap: wrap; }
 @media (max-width: 1100px) {
   .dw-workspace--log:has(> .rt) { display: flex; flex-direction: column; height: 100%; min-height: 0; }
@@ -281,7 +295,7 @@
 .rt > dialog[open] { overscroll-behavior: contain; }
 .rt .rt-pager { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 8px 0; justify-content: space-between; }
 .rt .rt-pager button { min-height: 36px; padding: 0 8px; border-radius: 6px; font-size: 13px; color: var(--accent); }
-.rt nav.rt-pager button { width: auto; min-height: 40px; }
+.rt nav.rt-pager button { width: auto; min-height: 36px; }
 .rt .rt-pager button:disabled { color: var(--soft); opacity: 1; cursor: default; }
 .rt .rt-pager small { font-variant-numeric: tabular-nums; }
 .rt aside .rt-open-map { color: var(--accent); justify-content: space-between; }
@@ -319,13 +333,12 @@
   min-width: 32px;
   padding-inline: 7px;
   white-space: nowrap;
-  border-radius: 7px;
+  border-radius: .5rem;
 }
 .rt-tools button:hover { background: hsl(var(--foreground) / .05); }
 .rt-tools button:focus-visible { outline: 2px solid hsl(var(--primary)); outline-offset: -2px; }
 .rt-tools svg { width: 16px; height: 16px; stroke-width: 1.7; }
-.rt-tools .rt-switch { gap: 1px; padding: 3px; background: hsl(var(--surface-sunken)); border-radius: 9px; }
-.rt-tools .rt-switch button { min-height: 30px; }
+.rt-tools .rt-switch { gap: 1px; padding: 2px; background: hsl(var(--surface-sunken)); border-radius: 9px; }
 .rt-tools .rt-switch [aria-pressed=true] {
   color: color-mix(in srgb, hsl(var(--primary)) 52%, hsl(var(--foreground)));
   background: hsl(var(--surface-raised));
@@ -354,14 +367,15 @@
 @media (max-width: 1160px) {
   .rt-tools > button span { display: none; }
 }
-@media (max-width: 767px) {
-  .rt-bar .rt-tools { gap: 2px; justify-content: space-between; }
+@media (max-width: 47.9375rem) {
+  .rt-bar .rt-tools { gap: 2px; padding-block: 0; justify-content: space-between; }
+  .rt-tools button { min-height: max(34px, 2.5rem); }
   .rt-tools > button { padding-inline: 0; }
   .rt-tools .rt-switch { order: -1; margin-inline-end: auto; }
   .rt-tools .rt-switch button { padding-inline: 4px; }
   .rt-tools .rt-switch svg { display: none; }
 }
-@media (max-width: 735px) {
+@media (max-width: 767px) {
   .cds-main .dw-workspace--log > .rt:not(:has(> .rt-top)) {
     margin-inline: calc(-1 * var(--cds-main-px, 0px));
     border-radius: 0;
@@ -400,17 +414,275 @@
 .rt-snapshot > div { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 18px; }
 @media (max-width: 735px) {
   .rt .rt-reason-link { font-size: 13px; }
-  .rt .rt-links { gap: 9px 12px; }
+  .rt .rt-links { gap: 2px 12px; }
+  .rt .rt-reason-link { margin-block: 2px; }
 }
 @media (max-width: 359px) {
   /* 壳体在极窄视口贴边时，将原来的轮廓收至表面内。 */
   .cds-app-shell .cds-main:has(.rt, .rt-snapshot) { box-shadow: inset 0 0 0 1px hsl(var(--foreground) / .07); }
 }
 /* 收起的稿件抽屉不占绘制空间。窄桌面打开后留足面板投影和滚动余量。 */
-.rt-bar .dw-draft-actions details.dw-info:not([open]) > .dw-info-panel { display: none; }
+:is(.rt-bar, .dw-mobile-draft) .dw-draft-actions details.dw-info:not([open]) > .dw-info-panel { display: none; }
 @media (min-width: 768px) and (max-width: 1100px) {
   .rt-bar .dw-draft-actions .dw-info-panel:has(.dw-sg-mini) { max-height: calc(100dvh - 172px); }
 }
 
 .rt:has(> dialog[open]) > :is(.rt-scroll, aside) { overflow: hidden; }
 @media (max-width: 640px) { .rt .rt-body select#da-screen { min-height: 40px; } }
+
+/* 手机在同一个原话弹窗里纵向阅读多列表格，保留列头语义和单元格中的原链接。 */
+@media (max-width: 735px) {
+  .rt .rt-text .markdown-table-scroll:has(th:nth-child(3)) {
+    display: contents;
+  }
+  .rt .rt-text table:has(th:nth-child(3)) {
+    display: block;
+    font-size: inherit;
+    thead { display: none; }
+    tbody, tbody > tr { display: block; }
+    tbody > tr { padding: 8px 12px; }
+    tbody > tr + tr { border-top: 1px solid var(--line); }
+    tbody > tr > td[data-markdown-column] {
+      display: block;
+      position: relative;
+      min-inline-size: 0;
+      inline-size: auto;
+      padding: 5px 0;
+      border: 0;
+      white-space: normal;
+      text-align: start;
+      overflow-wrap: anywhere;
+    }
+    td::before {
+      content: attr(data-heading);
+      display: block;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--soft);
+    }
+  }
+}
+
+/* Windows 高缩放的矮视口。保留字号、时间轴位置和公共导航，给下一步的两行说明留空间。 */
+@media (min-width: 736px) and (max-height: 570px) {
+  .rt [data-node="-1"] {
+    h1 { margin-block: 5px; }
+    .rt-explanation { margin-block: 5px; }
+    .rt-report { margin-block: 7px; }
+    .rt-next { margin-block: 8px; padding-block: 9px; }
+  }
+}
+
+/* 记录摘要保留原有整行入口。图像和原文是可阅读的内容，动作独立获得焦点。 */
+.rt .rt-next, .rt figure.rt-photo, .rt .rt-excerpt { position: relative; display: flex; align-items: center; }
+.rt figure.rt-photo { margin: 0; gap: 6px; }
+.rt :is(.rt-next > button, .rt-photo figcaption button, .rt-excerpt > button)::after {
+  content: ''; position: absolute; inset: 0; border-radius: inherit;
+}
+.rt :is(.rt-next, figure.rt-photo, .rt-excerpt):has(button:focus-visible) {
+  outline: 2px solid var(--accent); outline-offset: -2px;
+}
+.rt .rt-next:has(button:hover), .rt .rt-excerpt:has(button:hover) { color: var(--accent); }
+.rt-tools > [data-time-index] span { display: none; }
+.rt .da summary { display: flex; align-items: center; gap: 6px; list-style: none; }
+.rt .da summary::-webkit-details-marker { display: none; }
+.rt .da summary > svg { flex: none; }
+.rt .da details[open] > summary > svg { transform: rotate(90deg); }
+/* 三个页签共用同一个移动页头，切换时保留版本、标题和原有操作的位置。 */
+@media (max-width: 47.9375rem) {
+  .dw-workspace { --rt-min: max(46px, var(--cds-touch-min, 44px)); }
+  :is(.dw-workspace .dw-head--draft, .dw-mobile-draft) .dw-draft-bar {
+    flex-direction: row;
+    height: 48px;
+    min-height: 48px;
+    align-items: center;
+    gap: 4px;
+  }
+  :is(.dw-workspace .dw-head--draft, .dw-mobile-draft) .dw-draft-bar .dw-draft-heading { flex: 1 1 auto; gap: 4px; min-width: 0; }
+  :is(.dw-workspace .dw-head--draft, .dw-mobile-draft) .dw-draft-heading h1 { min-width: 0; font-size: 16px; }
+  :is(.dw-workspace .dw-head--draft, .dw-mobile-draft) .dw-draft-heading .dw-status { font-size: 12px; flex: none; }
+  :is(.dw-workspace .dw-head--draft, .dw-mobile-draft) .dw-draft-heading .dw-same-version { display: none; }
+  /* 复制只在交付出现，放到页签行末，避免挤动三个视图的版本与标题。 */
+  .dw-workspace .dw-head--draft { position: relative; }
+  :is(.dw-workspace .dw-head--draft, .dw-mobile-draft) .dw-draft-actions > .dw-copy-build {
+    position: absolute;
+    inset-inline-end: 5px;
+    top: 55px;
+    width: auto;
+    max-width: 108px;
+    padding: 0 8px;
+  }
+  .dw-workspace .dw-head--draft .dw-copy-build svg { display: block; flex: none; }
+  .dw-workspace .dw-head--draft .dw-copy-build-label { display: none; }
+  .dw-workspace .dw-head--draft:has(.dw-copy-build) .dw-draft-tabbar { padding-inline-end: 116px; }
+  .dw-workspace .dw-head--draft .dw-draft-tabbar:has(.dw-ctl, .dw-implementation-mark) { height: auto; }
+  :is(.dw-workspace .dw-head--draft, .dw-mobile-draft) .dw-draft-bar .dw-draft-actions { height: 44px; padding: 0 5px 0 0; gap: 5px; width: auto; flex: none; align-items: center; }
+  :is(.dw-workspace .dw-head--draft, .dw-mobile-draft) .dw-draft-actions .dw-version-select-shell.dw-select-shell { width: clamp(62px, 18vw, 128px); height: 34px; }
+  :is(.dw-workspace .dw-head--draft, .dw-mobile-draft) .dw-draft-actions .dw-version-select-shell select.dw-select-shell-native.dw-version-select {
+    inset-block-start: 50% !important; height: 46px !important; transform: translateY(-50%);
+  }
+  :is(.dw-workspace .dw-head--draft, .dw-mobile-draft) .dw-version-select-shell .dw-select-shell-text { font-size: 0; }
+  :is(.dw-workspace .dw-head--draft, .dw-mobile-draft) .dw-version-select-shell .dw-select-shell-text::before { content: attr(data-version); font-size: 13px; }
+  :is(.dw-workspace .dw-head--draft, .dw-mobile-draft) .dw-draft-actions > button, :is(.dw-workspace .dw-head--draft, .dw-mobile-draft) .dw-draft-actions details > summary {
+    width: 36px; min-width: 36px; height: 34px; min-height: 34px;
+  }
+  :is(.dw-workspace .dw-head--draft, .dw-mobile-draft) .dw-draft-bar .dw-draft-actions > :is(button,details.dw-info) { margin-inline-start: 5px; }
+  :is(.dw-workspace .dw-head--draft, .dw-mobile-draft) .dw-draft-actions > button, :is(.dw-workspace .dw-head--draft, .dw-mobile-draft) .dw-draft-actions details > summary,
+  .dw-workspace .dw-head--draft .dw-tab, .rt-tools button, .rt-snapshot button.ep-button,
+  .rt button:is([data-close], [data-future], .rt-reason-link), .rt .rt-pager button, .rt .rt-links button { position: relative; }
+  :is(.dw-workspace .dw-head--draft, .dw-mobile-draft) .dw-draft-actions > button::after, :is(.dw-workspace .dw-head--draft, .dw-mobile-draft) .dw-draft-actions details > summary::after,
+  .rt-tools button::after, .rt-snapshot button.ep-button::after,
+  .rt button:is([data-close], [data-future], .rt-reason-link)::after, .rt .rt-pager button::after, .rt .rt-links button::after {
+    content: '';
+    position: absolute;
+    inset: 50% auto auto 50%;
+    transform: translate(-50%, -50%);
+    width: 100%;
+    height: 100%;
+    min-width: var(--rt-min, 46px);
+    min-height: var(--rt-min, 46px);
+  }
+  .dw-workspace .dw-head--draft :is(.dw-draft-tabbar,.dw-tablinks) { height: 48px; min-height: 48px; }
+  .dw-workspace .dw-head--draft .dw-draft-tabbar .dw-tablinks { gap: 0; align-items: center; }
+  .dw-workspace .dw-head--draft .dw-tab { height: 34px; min-height: 34px; min-width: 46px; justify-content: center; gap: 3px; }
+  .dw-workspace .dw-head--draft .dw-tab::after { content: ''; position: absolute; inset: -6px 0 -8px; }
+  .dw-workspace .dw-head--draft .dw-tab-todo { max-width: none; font-size: 12px; padding-inline: 4px; }
+  .rt-bar .rt-tools { gap: 0; height: 44px; min-height: 44px; justify-content: end; }
+  .rt-bar .rt-tools > button { min-width: var(--rt-min); }
+  .rt-bar .rt-tools .rt-switch { gap: 0; margin: 0; padding: 2px; }
+  .rt-bar .rt-tools .rt-switch button { min-width: var(--rt-min); }
+  .rt-bar .rt-tools button { min-height: 34px; height: 34px; padding-block: 0; }
+  /* 真实交接按钮需要自己的位置，不能让工具栏压住待接收人的名字。 */
+  .rt-bar:not(:has(.dw-ctl,.dw-switch-implementation,.dw-implementation-mark)) {
+    display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: auto; align-items: center;
+  }
+  .rt-bar:not(:has(.dw-ctl,.dw-switch-implementation,.dw-implementation-mark)) .dw-head--draft {
+    grid-area: 1 / 1 / 2 / -1;
+    display: grid; grid-template-columns: subgrid; row-gap: 0;
+  }
+  .rt-bar .dw-draft-bar { grid-column: 1 / -1; }
+  .rt-bar .rt-tools { grid-area: 1 / 2; z-index: 1; }
+  .rt :is(button, summary), .rt-snapshot button.ep-button { min-height: 34px; }
+  .rt-snapshot button.ep-button { height: 34px; }
+  .rt-snapshot > div { gap: 12px; }
+  .rt .rt-scroll { --rt-plan-offset: 46px; }
+  .rt button.rt-line { height: 36px; margin-block: 5px; }
+  .rt dialog nav:not(.rt-pager) { display: grid; row-gap: 12px; }
+  .rt dialog nav:not(.rt-pager) button { min-height: 34px; padding-block: 4px; position: relative; }
+  .rt dialog nav:not(.rt-pager) button::after {
+    content: ''; position: absolute; inset: 50% 0 auto; transform: translateY(-50%); min-height: 46px; height: 100%;
+  }
+  .rt .rt-excerpt { min-width: 0; min-height: 46px; gap: 6px; flex-wrap: nowrap; }
+  .rt .rt-excerpt .rt-copy { min-width: 0; flex: 1; }
+  .rt .rt-excerpt > .rt-copy > svg:last-child { display: none; }
+  .rt .rt-excerpt > button { justify-content: center; width: 46px; font-size: 12px; flex: none; color: var(--soft); }
+  .rt .rt-excerpt.rt-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; }
+  .rt .rt-excerpt.rt-row > .rt-copy { display: contents; }
+  .rt .rt-excerpt.rt-row > button { grid-column: 3; grid-row: 1 / 3; }
+  .rt .rt-excerpt.rt-row small { grid-column: 2; }
+  .rt .rt-excerpt.rt-report { margin-block: 6px; }
+  .rt .rt-excerpt.rt-report .rt-copy { display: flex; flex-wrap: wrap; gap: 3px 7px; align-items: center; }
+  .rt .rt-actions button span { display: inline; }
+  .rt .rt-links { row-gap: 12px; }
+  .rt .rt-links button { min-width: 44px; }
+  .rt dialog header { height: 48px; min-height: 48px; padding: 9px 12px 5px; border: 0; box-shadow: inset 0 -1px var(--line); }
+  /* 48 像素标题行与 24 像素行高，避免吸顶前后字形落在不同像素行。 */
+  .rt dialog header > b { line-height: 1.5; }
+  .rt :is(.rt-body, .rt-scroll) h2, .rt .rt-scroll[data-view=all] article h2 { font-size: 14px; }
+  .rt .rt-scroll article h1, .rt-snapshot h2 { font-size: 16px; }
+  .rt dialog header button[data-close] { width: 34px; min-height: 34px; justify-content: center; }
+}
+@media (max-width: 735px) {
+  .rt .rt-next { display: grid; }
+  .rt .rt-next > button { grid-row: 1 / 3; }
+}
+@media (max-width: 419px) {
+  .dw-workspace .dw-head--draft .dw-tab-todo {
+    min-width: 16px; font-size: 0; padding: 0 3px; display: inline-flex; justify-content: center; align-items: center;
+  }
+  .dw-workspace .dw-head--draft .dw-tab-todo::before { content: attr(data-count); font-size: 12px; }
+}
+@media (max-width: 359px) {
+  :is(.dw-workspace .dw-head--draft, .dw-mobile-draft) .dw-draft-actions .dw-version-select-shell.dw-select-shell { width: 62px; }
+}
+@media (max-width: 47.9375rem) {
+  /* 只在稿件详情复用公共顶栏。返回、导航菜单和稿件操作各有独立触区。 */
+  .cds-topbar:has(.dw-mobile-draft) {
+    height: 48px; min-height: 48px; flex-wrap: nowrap; gap: 0; padding: 0 0 0 5px; overflow: visible;
+  }
+  .cds-topbar:has(.dw-mobile-draft) :is(.cds-topbar-lead, .cds-topbar-left) {
+    flex: 1 1 0%; gap: 0; min-width: 0; overflow: visible;
+  }
+  .cds-topbar:has(.dw-mobile-draft) .cds-topbar-burger {
+    position: relative; width: 34px; height: 34px; padding: 0; margin-right: 6px;
+  }
+  .cds-topbar:has(.dw-mobile-draft) .cds-topbar-burger::after,
+  .dw-workspace .dw-head--draft > .dw-copy-build::after { content: ''; position: absolute; inset: -6px; }
+  .cds-topbar:has(.dw-mobile-draft) .dw-crumb { flex: none; margin: 0; }
+  .cds-topbar:has(.dw-mobile-draft) .dw-crumb .dw-crumb-mobile {
+    position: relative; width: 46px; height: 44px; justify-content: center; align-items: center; padding: 0; gap: 0; font-size: 0;
+  }
+  .dw-surface.dw-mobile-draft {
+    /* 图标固定宽度，透明触区不可随根字号长到相邻按钮上。 */
+    --rt-min: 46px;
+    --ep-line: var(--dw-line); --ep-panel: var(--dw-pane); --ep-fg: var(--dw-ink); --ep-muted: var(--dw-muted);
+    --ep-inset: var(--dw-sunken); --ep-accent: var(--dw-accent);
+    display: flex; flex: 1 1 0%; min-width: 0; color: var(--dw-ink);
+    background: transparent; border: none; box-shadow: none; border-radius: 0; padding: 0; overflow: visible;
+  }
+  .dw-mobile-draft .dw-draft-bar { width: 100%; min-width: 0; display: flex; }
+  .dw-mobile-draft .dw-draft-bar > .dw-draft-heading:first-child {
+    display: flex; flex-direction: column; gap: 0; justify-content: center; align-items: start;
+  }
+  .dw-mobile-draft .dw-draft-heading h1 {
+    max-width: 100%; font-weight: 600; letter-spacing: 0; line-height: 20px;
+    overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+  }
+  .dw-mobile-draft .dw-draft-heading .dw-status { max-width: 100%; line-height: 18px; }
+  .dw-mobile-draft .dw-draft-actions .dw-info-panel {
+    position: fixed; inset: 49px 0 auto; width: 100%; max-width: none; max-height: calc(100dvh - 52px);
+    padding-inline: calc(var(--rt-sheet-x) - 1px); overscroll-behavior: contain;
+  }
+  .dw-mobile-draft .dw-info-panel .dw-quick-status-strip button {
+    display: inline-flex; align-items: center; justify-content: center; min-height: 34px;
+  }
+  .dw-workspace .dw-head--draft > .dw-copy-build {
+    display: inline-flex; align-items: center; justify-content: center; position: absolute; z-index: 1;
+    inset-inline-end: 5px; top: 7px; padding: 0 8px; min-width: 36px; max-width: 108px; height: 34px; min-height: 34px;
+  }
+  /* 刻度线、工具栏与浮层标题共用同一侧边距，在公共外框内给时间线图标留足空间。 */
+  .dw-mobile-draft, .dw-workspace--log, .dw-workspace:has(.rt-snapshot) { --rt-sheet-x: calc(16px + .46rem); }
+  .cds-main:has(.dw-head--draft) { --cds-main-px: 16px; }
+  .cds-main .dw-workspace--log .rt-bar { container: record-tools / inline-size; --rt-min: 45px; }
+  .rt .rt-scroll { --left: 16px; --width: 100%; }
+  .rt article > time { display: none; }
+  .rt .rt-tools button, .rt .rt-excerpt > button { font-size: 13px; }
+  .rt dialog, .rt dialog[aria-label="查看大图"] {
+    margin: auto 0 0; width: 100%; max-width: none; max-height: 90dvh;
+    border: 0; border-radius: 16px 16px 0 0;
+  }
+  .rt dialog header { touch-action: none; cursor: grab; padding-inline-start: var(--rt-sheet-x, 16px); }
+  .rt dialog header::before {
+    content: ''; position: absolute; width: 36px; height: 4px; top: 5px; left: calc(50% - 18px);
+    background: var(--line); border-radius: 4px;
+  }
+  .rt dialog header > b { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .rt dialog .rt-body { padding: 12px var(--rt-sheet-x, 16px) calc(12px + env(safe-area-inset-bottom)); }
+  .rt .rt-body select, .rt .da select { min-height: 44px; }
+}
+@media (max-width: 359px) {
+  .dw-mobile-draft, .dw-workspace--log, .dw-workspace:has(.rt-snapshot) { --rt-sheet-x: 16px; }
+  .dw-mobile-draft .dw-draft-bar .dw-draft-heading h1 { font-size: 14px; }
+}
+/* 按滚动条与侧边距扣除后的可用宽度判断，优先完整保留三个页签。 */
+@container record-tools (max-width: 323px) {
+  .rt-tools .rt-switch button[aria-pressed=true] { display: none; }
+}
+@media (min-width: 640px) and (max-width: 767px) {
+  /* 该区间公共壳已提供项目切换。沿用原入口，只在右侧显示一次稿件标题。 */
+  .cds-topbar:has(.dw-mobile-draft) .dw-crumb { max-width: 48%; margin-inline-end: 12px; }
+  .cds-topbar:has(.dw-mobile-draft) .dw-crumb-desktop > a {
+    display: inline-flex; min-width: 46px; height: 44px; justify-content: center; align-items: center;
+  }
+  .cds-topbar:has(.dw-mobile-draft) .dw-crumb-desktop select { top: 50%; transform: translateY(-50%); height: 44px; }
+}

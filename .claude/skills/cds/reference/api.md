@@ -191,7 +191,7 @@ Agent 用 `decision record --title <结论> --why <原因> --ref <稳定来源>`
 
 按当前凭据的 `ops[].requestable` 和参数清单选择操作。文件只含参数对象，CLI 组装 `{opId,args,purpose}`。说明与执行参数分开，旧版可省略说明，公共 CLI 的 Shell 申请必填。数据库用目标项目凭据，绑定项目、分支、资源和具体操作。受管 SQL Server 的 `database.sql` 仅允许单次审批建库。`database.sqlserver-preview` 独立审批，适用于下述预览服务。
 
-HTTP 受理与业务执行分开判断。CLI 从服务端 `receipt` 提取安全字段，旧版从 `request` 判断。仅 `completed` 报执行成功。待批和执行中继续按编号查询，回执不明时查本人记录，勿重放。详细恢复动作见[授权运维与审批回执](../SKILL.md#授权运维与审批回执)。机器无审批权限。
+HTTP 受理与业务执行分开判断。CLI 从服务端 `receipt` 提取安全字段，旧版从 `request` 判断。仅 `completed` 报执行成功。待批和执行中继续按编号查询，回执不明时查本人记录，勿重放。若等待期间记录 `gateway_empty_400`，CLI 只在原期限内续查同一编号。单次查询或申请遇到该信号返回 `response_unknown`，仍须在原站点用原凭据核对。详细恢复动作见[授权运维与审批回执](../SKILL.md#授权运维与审批回执)。机器无审批权限。
 
 ### SQL Server 网页临时只读
 

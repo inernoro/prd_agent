@@ -44,6 +44,8 @@ import { createCdsEventsRouter, subscribeOwnerCdsEvents, type CdsEventOptions } 
 import { createOperatorConsoleRouter, isOperatorSubmission, isProjectMongoApprovalRoute } from './routes/operator-console.js';
 import { createBridgeRouter } from './routes/bridge.js';
 import { createProjectsRouter, assertProjectAccess, isBranchGroupsSaveRequest } from './routes/projects.js';
+import { SELF_PROJECT_ID } from './services/self-monitoring-bootstrap.js';
+import { separateSites } from './services/web-entry.js';
 import { createRegistryCredentialsRouter } from './routes/registry-credentials.js';
 import { registryStore } from './services/registry-access.js';
 import { createPendingImportRouter } from './routes/pending-import.js';
@@ -6653,10 +6655,13 @@ export function createServer(deps: ServerDeps): express.Express {
 
   // 持续优化：转发时自动计时，所有项目、所有分支默认都有，不需要任何配置。
   const speedStore = deps.speedStore ?? new MemorySpeedStore(false);
-  const speedBranches = () => deps.stateService.getAllBranches().filter(b => !b.mirror)
+  // CDS 自己也当一个系统记，每次更新重启就是一次新部署。
+  const selfSpeed = { projectId: SELF_PROJECT_ID, branch: 'main', deployedAt: Math.round(Date.now() - process.uptime() * 1000) };
+  const speedBranches = () => [{ id: SELF_PROJECT_ID, ...selfSpeed }, ...deps.stateService.getAllBranches().filter(b => !b.mirror)
     .map(b => ({ id: b.id, projectId: b.projectId || 'default', branch: b.branch, ...(b.githubCommitSha ? { commit: b.githubCommitSha } : {}),
-      ...(b.lastDeployAt ? { deployedAt: Date.parse(b.lastDeployAt) || 0 } : {}) }));
+      ...(b.lastDeployAt ? { deployedAt: Date.parse(b.lastDeployAt) || 0 } : {}) }))];
   speedStore.branchInfo = id => {
+    if (id === SELF_PROJECT_ID) return selfSpeed;
     const b = deps.stateService.getBranch(id);
     return b && !b.mirror ? { projectId: b.projectId || 'default', branch: b.branch, ...(b.githubCommitSha ? { commit: b.githubCommitSha } : {}) } : undefined;
   };
@@ -6669,8 +6674,12 @@ export function createServer(deps: ServerDeps): express.Express {
   const speedAccess = (req: express.Request, projectId: string) => {
     const project = deps.stateService.getProject(projectId);
     const actor = authMode === 'disabled' ? undefined : resolveEngineeringPlanningAccess(req, deps.stateService, projectId);
-    if (!project || project.mirror || (authMode !== 'disabled' && !actor?.permissions.includes('read'))) return { read: null, write: false };
-    return { read: { id: project.id, name: project.aliasName || project.name }, write: authMode === 'disabled' || actor?.kind === 'human' };
+    // 全局钥匙和其他只读接口一样，按它的项目范围放行，智能体拿哪把钥匙都能读报告；改归类仍只有人能做。
+    const auth = req as express.Request & { cdsAccess?: { keyId: string; access: AgentKeyAccess }; _aiSession?: { id?: string } };
+    const machine = !!(auth.cdsAccess || auth._aiSession?.id === 'static') && !assertProjectAccess(auth, projectId);
+    if (!project || project.mirror || (authMode !== 'disabled' && !machine && !actor?.permissions.includes('read'))) return { read: null, write: false };
+    const sites = [...separateSites(deps.stateService.getBuildProfilesForProject(project.id)).values()];
+    return { read: { id: project.id, name: project.aliasName || project.name, ...(sites.length ? { sites } : {}) }, write: authMode === 'disabled' || actor?.kind === 'human' };
   };
   const reports = monitorMemoryReport(
     (projects, includeHost, global, period) => readMemoryProgress(projects,includeHost,global,
