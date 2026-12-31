@@ -268,7 +268,7 @@ internal static partial class ApiLogQueries
                 var address = new Address(Guid.NewGuid().ToString("N"), scope);
                 cache.Add(new Block(address, 0, null, keys,
                     keys.Sum(k => k.Bytes), new QueryLifetime(clock ?? TimeProvider.System))
-                    { Floor = floor, PreviousCount = previous?.Total, Cutoff = cutoff, ReadStarted = started });
+                    { Floor = floor, Cutoff = cutoff, ReadStarted = started });
                 return new(rows, null, address.Key, HistoryKey: address.Key, PreviewHasMore: keys.Length > size);
             }
 

@@ -2139,6 +2139,7 @@ static async Task<IResult> DeepHealth(
                     },
                 },
             },
+            ["api:log-refresh"] = new object[] { ApiLogQueries.RefreshHealth(now) },
             ["marketplace:archive"] = new object[]
             {
                 new Dictionary<string, object?>
