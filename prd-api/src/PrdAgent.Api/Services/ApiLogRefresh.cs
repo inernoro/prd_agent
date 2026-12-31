@@ -296,8 +296,8 @@ internal static partial class ApiLogQueries
                 ex.GetType().Name, (ex as MongoCommandException)?.Code);
         }
 
-        var ranked = await RankBroadAsync(logs, stamp == null ? cutoff.Apply(filter) : filter, take, started,
-            ct, floor, trackOldest, stamp == null ? null : cutoff, stamp);
+        // 无集合指标时也保留默认谓词和截止点，完整统计仍可同时收集选项，但不能生成增量依据。
+        var ranked = await RankBroadAsync(logs, filter, take, started, ct, floor, trackOldest, cutoff, stamp);
         Serilog.Log.Information("API 日志完整统计 CutoffMs={CutoffMs} Baseline={Baseline} ElapsedMs={ElapsedMs}",
             cutoff.At.HasValue ? BsonUtils.ToMillisecondsSinceEpoch(cutoff.At.Value) : 0,
             previous != null, Stopwatch.GetElapsedTime(started).TotalMilliseconds);
@@ -351,6 +351,22 @@ internal static partial class ApiLogQueries
                 Serilog.Log.Information("API 日志需完整统计 Probe=Stamp");
                 break;
             }
+            var meta = Metadata.GetValue(logs.Database, _ => new());
+            var options = previous.Proof?.Options;
+            // 无指标的扫描可以更新展示值，但不能作为增量依据。仅从同库默认摘要恢复
+            // 原边界的全局选项，不借用它的排序键、分页标识或到期时间。
+            if (options == null && meta.At(saved.Stamp) == null && DefaultScope(filter, cutoff, size: 30) is { } scope)
+            {
+                if (History.TryGetValue(logs.Database, out var history) &&
+                    Restore(history, scope, logs, previous.Address.Scope, previous.Lifetime.Clock, null) is { } local &&
+                    local.Checkpoint?.Stamp == saved.Stamp)
+                    options = local.Proof?.Options;
+                if (options == null)
+                {
+                    Serilog.Log.Information("API 日志需完整统计 Probe=FilterOptions");
+                    break;
+                }
+            }
             WriteStamp? after;
             var replacements = stamp.Inserts - saved.Stamp.Inserts - n;
             var members = stamp.Running == saved.Stamp.Running ? saved.Active : null;
@@ -394,8 +410,7 @@ internal static partial class ApiLogQueries
                         previous.Proof != null, previous.Proof?.Server == true, shared);
                     var next = updated.Value.Deferred is { } pending && anchor != null
                         ? new Checkpoint(stamp, anchor, pending, members, saved.Source, Verified: true) : null;
-                    Metadata.GetValue(logs.Database, _ => new()).Advance(saved.Stamp, stamp,
-                        tail.Take(n).Concat(rechecked), replacements > 0, previous.Proof?.Options);
+                    meta.Advance(saved.Stamp, stamp, tail.Take(n).Concat(rechecked), replacements > 0, options);
                     return (null, null, null, new RefreshResult(updated.Value.Window, next));
                 }
             }
