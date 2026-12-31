@@ -6354,6 +6354,7 @@ export function FrameworkFullscreenCanvas({
       {isMobileCanvas && mobileSheetOpen && (
         <Dialog open onOpenChange={open => !open && setMobileSheetOpen(false)}>
           <DialogContent
+            frame
             sheet
             overlayClassName="fw2-mobile-sheet-overlay"
             className="fw2-mobile-sheet"
