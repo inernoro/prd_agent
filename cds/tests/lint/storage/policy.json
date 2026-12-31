@@ -133,7 +133,10 @@
     "growth": "history",
     "collection": "cds_ops_points",
     "partition": "每个采样时间戳一份文档",
-    "budgetScope": ["buffers", "backupTransfers"],
+    "budgetScope": [
+      "buffers",
+      "backupTransfers"
+    ],
     "maxBytes": 64,
     "retentionDays": "while-referenced",
     "overflow": "reject-before-change",
@@ -189,5 +192,29 @@
     "owner": "cds/infra/state-store",
     "contract": "ISplitMongoHandle.migrationAuthCollection",
     "shape": "ccf375207518f33893a866ba15d7089082073df74341824939cde973749c7d1b"
+  },
+  "Mongo.src/services/release-order-store.ts#openMongoReleaseOrderStore.1": {
+    "owner": "cds/services/release-order-store",
+    "location": "collection",
+    "growth": "history",
+    "collection": "cds_release_orders",
+    "partition": "每张发布单一份文档，按项目计数淘汰",
+    "maxBytes": 262144,
+    "retentionDays": 180,
+    "overflow": "reject-before-change",
+    "evidence": "单张最多 30 个环境、80 条经过，报错截到 1000 字，写入前按 BSON 实测上限，超限拒绝并保留上一版。每个项目保留最近 120 张已结束的单且不超过 180 天，未结束的单和最新一张不淘汰。release-order-store.test.ts 验证最大单子与淘汰，release-orders-mongo.test.ts 在真实 MongoDB 上验证删除与重连读回。",
+    "shape": "fadcd80374d31532776eb87c0baee0885ab493be2e6e4ee293d50d8824921871"
+  },
+  "Mongo.src/services/release-order-store.ts#openMongoReleaseOrderStore.2": {
+    "owner": "cds/services/release-order-store",
+    "location": "collection",
+    "growth": "current",
+    "collection": "cds_release_environments",
+    "partition": "每个发布目标一份文档，原地覆盖",
+    "maxBytes": 4096,
+    "retentionDays": "while-current",
+    "overflow": "reject-before-change",
+    "evidence": "只有简称、归组和最近一次重新检查的结论，不累积历史，份数等于发布目标数。写入前按 BSON 实测上限，release-order-store.test.ts 验证超限拒绝。",
+    "shape": "30a2288b5efc5a2cd336a5ec6c1185e502a54044dec218efc328ee94b0ebd241"
   }
 }

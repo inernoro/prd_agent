@@ -149,6 +149,13 @@ import { createSnapshotsRouter } from './routes/snapshots.js';
 import { createRemoteHostsRouter } from './routes/remote-hosts.js';
 import { createReleasesRouter } from './routes/releases.js';
 import { createReleaseGovernanceRouter } from './routes/release-governance.js';
+import { createReleaseHubRouter } from './routes/release-hub.js';
+import { ReleaseOrderService } from './services/release-order-service.js';
+import { openLocalReleaseOrderStore, type ReleaseOrderStore } from './services/release-order-store.js';
+import { ReleaseLogArchive } from './services/release-log-archive.js';
+import { ReleaseCommitClock } from './services/release-commit-clock.js';
+import { ReleaseCommitRailReader } from './services/release-commit-rail.js';
+import { ReleaseVersionReader } from './services/release-version-reader.js';
 import { ReleaseGovernanceService } from './services/release-governance.js';
 import { ReleaseGovernanceGit, governanceGitRunner, resolveReleaseProjectRepository } from './services/release-governance-git.js';
 import { releaseMergeBackReader } from './services/release-merge-back.js';
@@ -659,6 +666,8 @@ async function collectActiveHttpRequests(
 }
 
 export interface ServerDeps {
+  /** 发布单存储。Mongo 模式由启动流程先打开再传进来，缺省用状态目录下的本地文件。 */
+  releaseOrderStore?: ReleaseOrderStore;
   hostCapacityObservation?: HostCapacityObservationService;
   backupRetentionService?: import('./services/backup-retention.js').BackupRetentionService;
   ownedResourceLifecycle?: import('./services/owned-resource-task.js').OwnedResourceLifecycle;
@@ -860,7 +869,7 @@ function requiresSensitivePasskey(method: string, rawPath: string): boolean {
   }
   if (method === 'PUT') return /^\/api\/auth\/users\/[^/]+\/projects$/.test(path);
   if (method === 'PATCH') return /^\/api\/auth\/users\/[^/]+$/.test(path);
-  return method === 'POST' && /^\/api\/releases\/(branches\/[^/]+\/runs|runs\/[^/]+\/(retry|rollback)|batches\/[^/]+\/(start|targets\/[^/]+\/(retry|rollback)))$/.test(path);
+  return method === 'POST' && /^\/api\/releases\/(branches\/[^/]+\/runs|runs\/[^/]+\/(retry|rollback)|orders|orders\/[^/]+\/items\/[^/]+\/retry|environments\/[^/]+\/rollback|batches\/[^/]+\/(start|targets\/[^/]+\/(retry|rollback)))$/.test(path);
 }
 
 function requestHeadersForLogs(req: express.Request, res: express.Response): Record<string, string> {
@@ -1221,6 +1230,19 @@ function buildApiLabelIndex() {
     'POST /releases/batches/:id/targets/:targetId/retry': '重试失败目标',
     'POST /releases/batches/:id/targets/:targetId/rollback': '恢复目标原版',
     'GET /releases/center': '查看发布中心',
+    'GET /releases/hub': '查看发布总览',
+    'GET /releases/history': '查询发布历史',
+    'GET /releases/runs/:id/logs': '查看完整发布输出',
+    'GET /releases/targets/:id/preview': '对比上线差异',
+    'GET /releases/orders': '列出发布单',
+    'POST /releases/orders': '创建发布单',
+    'POST /releases/orders/preflight': '发布单发布前检查',
+    'POST /releases/orders/:id/approve': '批准发布单环境',
+    'POST /releases/orders/:id/reject': '驳回发布单环境',
+    'POST /releases/orders/:id/cancel': '取消发布单',
+    'POST /releases/orders/:id/items/:targetId/retry': '重发单个环境',
+    'POST /releases/environments/:id/rollback': '回滚环境版本',
+    'POST /releases/environments/:id/index-recheck': '重新检查环境',
     'GET /releases/governance': '查看发布审批',
     'GET /releases/approval-inbox': '查看环境审批列表',
     'GET /releases/authorizations/:id': '查看单笔发布审批',
@@ -1681,6 +1703,14 @@ function buildApiLabelIndex() {
     [/^POST \/releases\/runs\/[^/]+\/cancel$/, '取消进行中发布'],
     [/^GET \/releases\/runs\/[^/]+\/stream$/, '订阅发布日志流'],
     [/^GET \/releases\/runs\/[^/]+$/, '查看发布记录'],
+    [/^GET \/releases\/runs\/[^/]+\/logs$/, '查看完整发布输出'],
+    [/^GET \/releases\/targets\/[^/]+\/preview$/, '对比上线差异'],
+    [/^POST \/releases\/orders\/[^/]+\/approve$/, '批准发布单环境'],
+    [/^POST \/releases\/orders\/[^/]+\/reject$/, '驳回发布单环境'],
+    [/^POST \/releases\/orders\/[^/]+\/cancel$/, '取消发布单'],
+    [/^POST \/releases\/orders\/[^/]+\/items\/[^/]+\/retry$/, '重发单个环境'],
+    [/^POST \/releases\/environments\/[^/]+\/rollback$/, '回滚环境版本'],
+    [/^POST \/releases\/environments\/[^/]+\/index-recheck$/, '重新检查环境'],
     [/^GET \/releases\/authorizations\/[^/]+$/, '查看单笔发布审批'],
     [/^POST \/releases\/targets\/[^/]+\/archive$/, '归档发布目标并保留审计证据'],
     [/^GET \/releases\/targets\/[^/]+\/changes$/, '查看发布目标变更历史'],
@@ -2890,6 +2920,19 @@ export function createServer(deps: ServerDeps): express.Express {
     resolveProjectRepository: resolveReleaseRepository,
   });
   const releaseReconciler: ReleaseRunReconciler = releaseService;
+  // 发布单只编排顺序，执行仍走上面这同一个 releaseService；归档旁听发布事件，留住完整输出。
+  const releaseOrderStore = deps.releaseOrderStore ?? openLocalReleaseOrderStore(path.join(workspaceStateDirectory, 'release-orders.json'));
+  deps.stateService.attachReleaseOrders(projectId => releaseOrderStore.list(projectId));
+  const releaseOrders = new ReleaseOrderService(deps.stateService, releaseOrderStore, releaseService, releaseGovernance, deps.config);
+  releaseOrders.start();
+  deps.registerResourceShutdown?.(async () => { await releaseOrders.stop(); await releaseOrderStore.close(); });
+  const releaseLogArchive = new ReleaseLogArchive(path.join(deps.config.repoRoot, '.cds', 'release-archive'), runId => {
+    const id = releaseOrderStore.orderIdOfRun(runId);
+    const order = id ? releaseOrderStore.get(id) : undefined;
+    return order && { id: order.id, number: order.number };
+  });
+  const releaseCommitClock = new ReleaseCommitClock({ shell: deps.shell, storePath: path.join(deps.config.repoRoot, '.cds', 'release-commit-times.json'),
+    logger: { warn: (m) => console.warn(m) } });
   startReleaseRunReaper({ service: releaseReconciler });
   // 远端现场巡检（阶段三 · 记账）：另起一个 starter 而不塞进上面的收割器 —— 收割器
   // 是纯内存状态机、从不外呼，混进 SSH 巡检后一台目标机器不通就会把它拖住，所有目标
@@ -6366,6 +6409,9 @@ export function createServer(deps: ServerDeps): express.Express {
     res.status(503).json({ error: 'self_update_draining', message: draining });
   });
 
+  const releaseSourceRoot = (projectId: string): string | undefined => {
+    try { return deps.stateService.getProjectSourceRoot(projectId, deps.config.repoRoot)?.trim() || undefined; } catch { return undefined; }
+  };
   app.use('/api', createReleaseGovernanceRouter(deps.stateService, releaseGovernance));
   app.use('/api', createReleasesRouter({
     history: releaseHistory,
@@ -6375,6 +6421,13 @@ export function createServer(deps: ServerDeps): express.Express {
     // 与定时调度器共用同一个实例：settling 期的在途句柄只存在于实例内存里，
     // 分两个实例等于两侧互相看不见对方的在途发布。见 ReleasesRouterDeps.releaseService。
     releaseService,
+    commitClock: releaseCommitClock,
+    orderStore: releaseOrderStore,
+  }));
+  app.use('/api', createReleaseHubRouter({
+    state: deps.stateService, orders: releaseOrders, releases: releaseService, governance: releaseGovernance, archive: releaseLogArchive, clock: releaseCommitClock,
+    rail: new ReleaseCommitRailReader({ repoRootResolver: releaseSourceRoot, shell: deps.shell }),
+    versions: new ReleaseVersionReader(releaseSourceRoot, deps.shell), previewConfig: deps.config,
   }));
   // CDS 配对连接（系统级），见 routes/cds-system-connections.ts。
   app.use('/api', createCdsSystemConnectionsRouter({

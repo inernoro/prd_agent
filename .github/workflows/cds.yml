@@ -82,6 +82,7 @@ jobs:
               - 'cds/src/services/healing-queue.ts'
               - 'cds/src/services/healing-sources.ts'
               - 'cds/src/services/healing-store.ts'
+              - 'cds/src/services/release-order-store.ts'
               - 'cds/src/services/api-incidents.ts'
               - 'cds/src/services/deployment-failure-classifier.ts'
               - 'cds/src/services/human-auth.ts'
@@ -126,7 +127,7 @@ jobs:
       - name: Read and write records against a real MongoDB
         env:
           CDS_TEST_MONGO_URI: mongodb://127.0.0.1:27017/?directConnection=true
-        run: pnpm -C cds exec vitest run tests/integration/agent-activity-mongo.test.ts tests/integration/healing-mongo.test.ts tests/integration/speed-mongo.test.ts
+        run: pnpm -C cds exec vitest run tests/integration/agent-activity-mongo.test.ts tests/integration/healing-mongo.test.ts tests/integration/speed-mongo.test.ts tests/integration/release-orders-mongo.test.ts
 
   build-and-test:
     name: Build & Smoke

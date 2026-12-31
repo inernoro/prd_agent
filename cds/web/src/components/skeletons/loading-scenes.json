@@ -51,6 +51,13 @@
   {
     "route": "/release-center",
     "name": "发布中心",
+    "page": "pages/release-hub/ReleaseHubPage.tsx",
+    "kind": "release-hub",
+    "workspace": "bleed"
+  },
+  {
+    "route": "/release-center/advanced",
+    "name": "发布规则与配置",
     "page": "pages/ReleaseCenterPage.tsx",
     "kind": "release-center",
     "workspace": "bleed"
