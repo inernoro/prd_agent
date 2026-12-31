@@ -29,7 +29,7 @@ describe('4 个同类设计页大小窗口顶栏统一收口与 375 P0 防回归
     expect(canvasTsx).toContain('(window.innerWidth - 32) / width');
 
     const designCss = read('pages/design-workspace/design.css');
-    expect(designCss).toContain('padding: 6.25rem calc(0.75rem + var(--dw-panel)) 5.25rem 0.75rem;');
+    expect(designCss).toContain('padding: 6.875rem calc(0.75rem + var(--dw-panel)) 5.25rem 0.75rem;');
     expect(designCss).toMatch(/@media \(max-width: 767px\)[\s\S]*\.dw-stage\[data-idle\] > :is\(header, \.dw-canvas-tools, \.dw-strip\)[\s\S]*opacity: 1 !important;/);
     expect(designCss).toContain('.dw-stage .dw-fit {\n    overflow: auto;\n    scrollbar-width: none;');
     expect(designCss).toContain('flex-wrap: nowrap;');

@@ -411,7 +411,7 @@
   margin: 0;
   border: 0;
   border-radius: 0;
-  padding: 6.25rem calc(0.75rem + var(--dw-panel)) 5.25rem 0.75rem;
+  padding: 6.875rem calc(0.75rem + var(--dw-panel)) 5.25rem 0.75rem;
 }
 .dw-stage .dw-single,
 .dw-stage .dw-fit {
@@ -535,7 +535,7 @@
     right: 0.5rem;
   }
   .dw-stage .dw-canvas {
-    padding: 6.25rem 0.5rem 4.75rem 0.5rem;
+    padding: 6.75rem 0.5rem 4.75rem 0.5rem;
   }
   .dw-stage .dw-strip {
     left: 0;
