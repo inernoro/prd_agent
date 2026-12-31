@@ -261,7 +261,7 @@ internal static partial class ApiLogQueries
 
     private static async Task<RefreshResult> RefreshAsync(IMongoCollection<ApiRequestLog> logs,
         FilterDefinition<ApiRequestLog> filter, OpenTime cutoff, Block? previous, int take,
-        BsonDateTime floor, bool trackOldest, QueryLifetime source, long started, CancellationToken ct)
+        BsonDateTime? floor, bool trackOldest, QueryLifetime source, long started, CancellationToken ct)
     {
         WriteStamp? stamp = null;
         BsonValue? anchor = null;
@@ -307,6 +307,13 @@ internal static partial class ApiLogQueries
         {
             var baseline = previous?.Checkpoint;
             var delta = baseline?.Distance(stamp);
+            // 写入计数和主键计数可能在同一次采样中先后更新。重取一次完整指标，仍逐项校验。
+            if (attempt == 0 && baseline != null && delta == null)
+            {
+                stamp = await ReadStampAsync(logs, started, ct);
+                if (stamp == null) break;
+                delta = baseline.Distance(stamp);
+            }
             var tail = await logs.Aggregate(new AggregateOptions
                 {
                     Hint = new BsonDocument("$natural", -1), AllowDiskUse = false,
@@ -317,7 +324,18 @@ internal static partial class ApiLogQueries
                     { "_id", 1 }, { "bytes", new BsonDocument("$bsonSize", "$$ROOT") }
                 })).ToListAsync(ct);
             anchor = tail.Count == 0 ? null : tail[0]["_id"];
-            if (previous?.Checkpoint is not { } saved) break;
+            if (previous?.Checkpoint is not { } saved)
+            {
+                if (stamp.Running == null) break;
+                var active = await RunningKeysAsync(logs, cutoff.ExcludeRunning, started, ct);
+                if (active == null) return (stamp, anchor, null, null);
+                var check = await ReadStampAsync(logs, started, ct);
+                if (check == stamp) return (stamp, anchor, active, null);
+                // 首次探测恰逢页面请求写入时，重取一次锚点和成员，不能沿用不同时间的采样。
+                if (check == null || attempt != 0) return (stamp, anchor, null, null);
+                stamp = check;
+                continue;
+            }
             if (delta is not int n)
             {
                 Serilog.Log.Information("API 日志需完整统计 Probe=Stamp");

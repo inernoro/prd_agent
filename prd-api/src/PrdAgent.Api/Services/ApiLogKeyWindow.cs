@@ -26,19 +26,19 @@ internal static partial class ApiLogQueries
         new("$sortArray", new BsonDocument { { "input", "$ids" }, { "sortBy", -1 } });
 
     private static async Task<BsonDocument?> RankBroadAsync(IMongoCollection<ApiRequestLog> logs,
-        FilterDefinition<ApiRequestLog> filter, int take, long started, CancellationToken ct, BsonDateTime floor,
+        FilterDefinition<ApiRequestLog> filter, int take, long started, CancellationToken ct, BsonDateTime? floor,
         bool trackOldest, OpenTime? moving = null)
     {
         var group = CountCandidates(take, floor);
         var meta = Metadata.GetValue(logs.Database, _ => new());
-        var combined = moving is { At: not null, ExcludeRunning: true } && !trackOldest &&
+        var combined = floor != null && moving is { At: not null, ExcludeRunning: true } && !trackOldest &&
             meta.Filters == null && IncludeFilterOptions(group["$group"].AsBsonDocument, filter, moving.Value);
         if (!combined && moving?.At != null) group["$group"]["_id"] = VisibleAt(moving.Value);
         if (trackOldest) group["$group"].AsBsonDocument.Add("oldest", new BsonDocument("$min", "$StartedAt"));
         // 一次顺序读取，不再根据集合估值从两端重复读交集。
         IAggregateFluent<ApiRequestLog> Query() => logs.Aggregate(new AggregateOptions
             {
-                Hint = new BsonDocument("$natural", 1), AllowDiskUse = false,
+                Hint = new BsonDocument("$natural", floor == null ? -1 : 1), AllowDiskUse = false,
                 MaxTime = HistoryStageLimit(Stopwatch.GetElapsedTime(started), RequestLimit)
             });
         Task<List<BsonDocument>> WithOptions(IAggregateFluent<BsonDocument> counted) =>
@@ -81,7 +81,7 @@ internal static partial class ApiLogQueries
             new BsonDocument("$natural", -1));
     }
 
-    internal static BsonDocument CountCandidates(int take, BsonDateTime floor) => new("$group", new BsonDocument
+    internal static BsonDocument CountCandidates(int take, BsonDateTime? floor) => new("$group", new BsonDocument
     {
         { "_id", BsonNull.Value }, { "total", new BsonDocument("$sum", 1) },
         // 下界只控制进入排序的键。$maxN 忽略 null，保留全体候选中最大的 N 个二元组，
@@ -89,7 +89,8 @@ internal static partial class ApiLogQueries
         { "ids", new BsonDocument("$maxN", new BsonDocument
             {
                 { "n", take },
-                { "input", new BsonDocument("$cond", new BsonArray
+                { "input", floor == null ? (BsonValue)new BsonArray { "$StartedAt", "$_id" } :
+                    new BsonDocument("$cond", new BsonArray
                     {
                         new BsonDocument("$gte", new BsonArray { "$StartedAt", floor }),
                         new BsonArray { "$StartedAt", "$_id" }, BsonNull.Value

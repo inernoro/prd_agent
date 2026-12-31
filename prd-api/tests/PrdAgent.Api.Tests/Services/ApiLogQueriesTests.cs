@@ -409,15 +409,26 @@ public class ApiLogQueriesTests
     }
 
     [Theory]
-    [InlineData(false, false)]
-    [InlineData(true, false)]
-    [InlineData(false, true)]
-    public async Task PreviewPagesAndDuplicateTotalsShareOneVerifiedScan(bool reordered, bool upperOnly)
+    [InlineData(false, false, false)]
+    [InlineData(true, false, false)]
+    [InlineData(false, true, false)]
+    [InlineData(false, true, true)]
+    [InlineData(false, false, true)]
+    public async Task PreviewPagesAndDuplicateTotalsShareOneVerifiedScan(bool reordered, bool upperOnly, bool shortSample)
     {
         var logs = new Mock<IMongoCollection<ApiRequestLog>>(MockBehavior.Strict);
         var serializer = BsonSerializer.LookupSerializer<ApiRequestLog>();
         var renderer = new RenderArgs<ApiRequestLog>(serializer, BsonSerializer.SerializerRegistry);
-        logs.SetupGet(x => x.Database).Returns(Mock.Of<IMongoDatabase>());
+        var database = new Mock<IMongoDatabase>();
+        if (shortSample)
+        {
+            database.DefaultValue = DefaultValue.Mock;
+            database.SetupGet(d => d.Client.Cluster.Description).Returns(
+                new ClusterDescription(new ClusterId(), (bool?)null, null, ClusterType.Standalone, []));
+            database.Setup(d => d.RunCommandAsync(It.IsAny<Command<BsonDocument>>(), null, It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new BsonDocument());
+        }
+        logs.SetupGet(x => x.Database).Returns(database.Object);
         logs.SetupGet(x => x.DocumentSerializer).Returns(serializer);
         var filter = Builders<ApiRequestLog>.Filter.Ne(x => x.Status, "running");
         var range = new ApiLogQueries.TimeRange(upperOnly ? null : DateTime.UnixEpoch, DateTime.UnixEpoch.AddDays(90));
@@ -432,7 +443,7 @@ public class ApiLogQueriesTests
             {
                 var stages = pipeline.Render(renderer).Documents;
                 Assert.False(options.AllowDiskUse);
-                Assert.Equal(new BsonDocument("$natural", stages[0].Contains("$limit") ? -1 : 1), options.Hint);
+                Assert.Equal(new BsonDocument("$natural", stages[0].Contains("$limit") || shortSample ? -1 : 1), options.Hint);
                 if (stages[0].Contains("$limit"))
                 {
                     if (++previews == 1) Assert.Equal(expected, stages[1]["$match"]);
@@ -440,21 +451,25 @@ public class ApiLogQueriesTests
                     Assert.Equal(ApiLogQueries.PreviewPositions(), stages[3]);
                     return Task.FromResult(Cursor([new BsonDocument
                     {
-                        { "n", 30001 }, { "floor", new BsonDateTime(1000) },
+                        { "n", shortSample ? 12000 : 30001 }, { "floor", new BsonDateTime(1000) },
                         { "ids", new BsonArray(ids.Take(95).Select(id => new BsonArray { new BsonDateTime(1000), id })) }
                     }]));
                 }
                 scans++;
                 Assert.Equal(expected, stages[0]["$match"]);
-                var count = ApiLogQueries.CountCandidates(30001, new BsonDateTime(1000));
+                var count = ApiLogQueries.CountCandidates(30001, shortSample ? null : new BsonDateTime(1000));
                 if (upperOnly) count["$group"].AsBsonDocument.Add("oldest", new BsonDocument("$min", "$StartedAt"));
                 Assert.Equal(count, stages[1]);
                 var retained = stages[1]["$group"]["ids"]["$maxN"];
                 Assert.Equal(30001, retained["n"].AsInt32);
-                var input = retained["input"]["$cond"].AsBsonArray;
-                Assert.Equal(new BsonArray { "$StartedAt", new BsonDateTime(1000) }, input[0]["$gte"]);
-                Assert.Equal(new BsonArray { "$StartedAt", "$_id" }, input[1]);
-                Assert.True(input[2].IsBsonNull);
+                if (shortSample) Assert.Equal(new BsonArray { "$StartedAt", "$_id" }, retained["input"]);
+                else
+                {
+                    var input = retained["input"]["$cond"].AsBsonArray;
+                    Assert.Equal(new BsonArray { "$StartedAt", new BsonDateTime(1000) }, input[0]["$gte"]);
+                    Assert.Equal(new BsonArray { "$StartedAt", "$_id" }, input[1]);
+                    Assert.True(input[2].IsBsonNull);
+                }
                 Assert.Equal(1, stages[1]["$group"]["total"]["$sum"].AsInt32);
                 var ordering = stages[2]["$project"]["ids"]["$sortArray"];
                 Assert.Equal("$ids", ordering["input"].AsString);
@@ -1274,6 +1289,7 @@ public class ApiLogQueriesTests
     [Theory]
     [InlineData("valid", 1, 1_103_702)]
     [InlineData("combined", 1, 1_103_702)]
+    [InlineData("partial-stamp", 1, 1_103_702)]
     [InlineData("memory-limit", 1, 1_103_702)]
     [InlineData("reopen", 1, 1_103_702)]
     [InlineData("append-during-read", 1, 1_103_702)]
@@ -1334,6 +1350,8 @@ public class ApiLogQueriesTests
                 if (scenario == "stats-timeout") throw new TimeoutException();
                 if (scenario == "second-stamp" && stats == 3) throw new MongoException("stats failed");
                 var result = StoreStats(n, 40 + n, mutation ? 1 : 0);
+                if (scenario == "partial-stamp" && stats == 2)
+                    result["storageStats"]["indexDetails"]["_id_"]["cursor"]["insert calls"] = 1;
                 if (scenario == "index-timeout")
                     result["storageStats"]["indexDetails"]["idx_api_request_logs_running_deadline"] =
                         result["storageStats"]["indexDetails"]["_id_"];

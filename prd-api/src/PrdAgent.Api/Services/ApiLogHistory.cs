@@ -219,11 +219,15 @@ internal static partial class ApiLogQueries
             BsonDateTime? oldestTime = null;
             Checkpoint? checkpoint = null;
             (Position[] keys, long count, long bytes) window;
-            if (initial && preview?.Floor is { } floor &&
+            // 历史结束时间逐渐远离写入端，有限预览可能足够翻页却不足以提供 30001 条的下界。
+            // 这时全量取前 N，同时保留最早时间和核对边界，避免补选开始日期和刷新各重算一次。
+            var dated = preview != null && cutoff.At == null && (trackOldest || widePreview) &&
+                (broad || Describe(filter, viewer, size, widePreview: true).Broad);
+            if (initial && preview != null && (preview.Floor != null || dated) &&
                 (trackOldest || (broad && (cutoff.At.HasValue || widePreview))) && SupportsCheckpoints(logs))
             {
                 var previous = trackOldest ? null : cache.PreviousWindow(scope, take, checkpointOnly: true);
-                var fresh = await RefreshAsync(logs, filter, cutoff, previous, take, floor, trackOldest, preview.Lifetime, started, ct);
+                var fresh = await RefreshAsync(logs, filter, cutoff, previous, take, preview.Floor, trackOldest, preview.Lifetime, started, ct);
                 window = fresh.Window;
                 checkpoint = fresh.Checkpoint;
                 oldestTime = fresh.Oldest;
