@@ -389,17 +389,7 @@ export function BatchReplaceUpstreamPanel({
               return (
                 <div
                   key={item.logicalModelId}
-                  style={{
-                    display: 'grid',
-                    gridTemplateColumns: 'minmax(160px, 1.4fr) minmax(200px, 2fr) auto',
-                    gap: GAP.normal,
-                    alignItems: 'center',
-                    padding: '6px 8px',
-                    borderRadius: 'var(--radius-sm)',
-                    background: 'var(--bg-surface)',
-                    border: '1px solid var(--border-subtle)',
-                    fontSize: 'var(--fs-caption)',
-                  }}
+                  className="lg-batch-replace-row"
                 >
                   <div style={{ minWidth: 0 }}>
                     <div style={{ fontWeight: 600, color: 'var(--text-primary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{item.name}</div>

@@ -893,7 +893,7 @@ export function LogicalModelsPage() {
             <div className="lg-logical-model-grid lg-logical-model-heading" style={{ ...ROW_GRID, ...ROW_HEAD }}>
               <span style={COL_CAP}>模型</span>
               <span style={COL_CAP}>对照上游与单价</span>
-              <span style={COL_CAP}>近 30 天 Gateway 估算</span>
+              <span className="lg-lm-usage-col" style={COL_CAP}>近 30 天 Gateway 估算</span>
               <span style={COL_CAP}>状态</span>
               <span />
             </div>

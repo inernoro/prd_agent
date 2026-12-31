@@ -622,15 +622,23 @@
   .lg-mcard-actions {
     display: flex;
     align-items: center;
-    gap: 8px;
-    flex-wrap: wrap;
+    gap: 6px;
+    flex-wrap: nowrap;
     padding-top: 6px;
     border-top: 1px solid var(--border-subtle);
   }
 
   .lg-mcard-actions > .a3-btn {
-    flex: 1 1 auto;
+    flex: 1 1 0;
+    min-width: 0;
+    padding: 0 8px;
     min-height: 38px;
+  }
+
+  .lg-mcard-actions > .a3-iconbtn {
+    flex: 0 0 38px;
+    width: 38px;
+    height: 38px;
   }
 
   /* OpenAI 四口袋在手机上每槽独立全宽一行，零裁切 */
