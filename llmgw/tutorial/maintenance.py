@@ -163,8 +163,10 @@ def _build_reverse(
                         for evidence_id in link.get("evidenceIds", [])
                         if isinstance(evidence_id, str)
                     )
-        chapter_key = source_id.removeprefix("chapter-") if source_id.startswith("chapter-") else None
-        registered = chapter_evidence.get(chapter_key, []) if chapter_key else []
+        registered = chapter_evidence.get(source_id)
+        if registered is None and source_id.startswith("chapter-"):
+            registered = chapter_evidence.get(source_id.removeprefix("chapter-"), [])
+        registered = registered or []
         reverse.append({
             "sourceId": source_id,
             "sourcePath": str(source_path),
