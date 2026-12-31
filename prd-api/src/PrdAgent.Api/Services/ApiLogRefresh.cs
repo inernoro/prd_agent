@@ -38,7 +38,7 @@ internal static partial class ApiLogQueries
     // 核对成功后推进物理边界，但沿用原完整统计的过期时间，不持有旧窗口或延长其寿命。
     private sealed record ActiveRows(BsonArray Ids, long Bytes);
     private sealed record Checkpoint(WriteStamp Stamp, BsonValue Anchor, BsonArray Deferred, ActiveRows? Active,
-        QueryLifetime Source)
+        QueryLifetime Source, bool Verified = false)
     {
         public int? Distance(WriteStamp next) => Stamp.AppendLength(next, Active != null, Active?.Ids.Count ?? 0);
     }
@@ -179,7 +179,10 @@ internal static partial class ApiLogQueries
     }
 
     private static BsonDocument SizeProjection() => new()
-        { { "_id", 1 }, { "Status", 1 }, { "bytes", new BsonDocument("$bsonSize", "$$ROOT") } };
+    {
+        { "_id", 1 }, { "Status", 1 }, { "bytes", new BsonDocument("$bsonSize", "$$ROOT") },
+        { "AppName", 1 }, { "ClientType", 1 }
+    };
 
     internal static BsonArray? RunningKeys(List<BsonDocument> rows)
     {
@@ -200,16 +203,15 @@ internal static partial class ApiLogQueries
 
     // 慢请求可能在首次统计开始前已进入部分索引，统计结束后才完成。只按主键重读这批
     // 已确认排除的记录，独立扣除它们的体积变化，不能用集合总大小直接推算尾段。
-    private static async Task<long?> ActiveDeltaAsync(IMongoCollection<ApiRequestLog> logs, ActiveRows before,
+    private static async Task<List<BsonDocument>> ReadActiveAsync(IMongoCollection<ApiRequestLog> logs, ActiveRows before,
         long started, CancellationToken ct)
     {
         var ids = new BsonDocument("_id", new BsonDocument("$in", before.Ids));
-        var rows = await logs.Find(ids, new FindOptions
+        return await logs.Find(ids, new FindOptions
         {
             Hint = new BsonDocument("_id", 1),
             MaxTime = HistoryStageLimit(Stopwatch.GetElapsedTime(started), TimeLimit)
         }).Project<BsonDocument>(SizeProjection()).Limit(65).ToListAsync(ct);
-        return ActiveByteDelta(before.Ids, before.Bytes, rows);
     }
 
     internal static long? ActiveByteDelta(BsonArray ids, long bytes, List<BsonDocument> rows) =>
@@ -286,7 +288,7 @@ internal static partial class ApiLogQueries
         }
 
         var ranked = await RankBroadAsync(logs, stamp == null ? cutoff.Apply(filter) : filter, take, started,
-            ct, floor, trackOldest, stamp == null ? null : cutoff);
+            ct, floor, trackOldest, stamp == null ? null : cutoff, stamp);
         Serilog.Log.Information("API 日志完整统计 CutoffMs={CutoffMs} Baseline={Baseline} ElapsedMs={ElapsedMs}",
             cutoff.At.HasValue ? BsonUtils.ToMillisecondsSinceEpoch(cutoff.At.Value) : 0,
             previous != null, Stopwatch.GetElapsedTime(started).TotalMilliseconds);
@@ -319,10 +321,7 @@ internal static partial class ApiLogQueries
                     Hint = new BsonDocument("$natural", -1), AllowDiskUse = false,
                     MaxTime = HistoryStageLimit(Stopwatch.GetElapsedTime(started), TimeLimit)
                 }).Limit((delta ?? 0) + 1)
-                .AppendStage<BsonDocument>(new BsonDocument("$project", new BsonDocument
-                {
-                    { "_id", 1 }, { "bytes", new BsonDocument("$bsonSize", "$$ROOT") }
-                })).ToListAsync(ct);
+                .AppendStage<BsonDocument>(new BsonDocument("$project", SizeProjection())).ToListAsync(ct);
             anchor = tail.Count == 0 ? null : tail[0]["_id"];
             if (previous?.Checkpoint is not { } saved)
             {
@@ -350,7 +349,8 @@ internal static partial class ApiLogQueries
                 stamp.Running!.Inserts - saved.Stamp.Running!.Inserts - replacements, tail, replacements);
             var priorActive = saved.Active?.Ids ?? new BsonArray();
             var changed = verified && replacements > 0 && priorActive.Count > 0;
-            var difference = changed ? await ActiveDeltaAsync(logs, saved.Active!, started, ct) : 0;
+            List<BsonDocument> rechecked = changed ? await ReadActiveAsync(logs, saved.Active!, started, ct) : [];
+            var difference = changed ? ActiveByteDelta(priorActive, saved.Active!.Bytes, rechecked) : 0;
             var matches = difference is long bytes && TailMatches(tail, saved.Anchor, n, stamp.Bytes - saved.Stamp.Bytes - bytes);
             if (matches && verified)
             {
@@ -370,7 +370,9 @@ internal static partial class ApiLogQueries
                     Serilog.Log.Information("API 日志增量核对 CutoffMs={CutoffMs} Tail={Tail} Deferred={Deferred}",
                         cutoff.At.HasValue ? BsonUtils.ToMillisecondsSinceEpoch(cutoff.At.Value) : 0, n, saved.Deferred.Count);
                     var next = updated.Value.Deferred is { } pending && anchor != null
-                        ? new Checkpoint(stamp, anchor, pending, members, saved.Source) : null;
+                        ? new Checkpoint(stamp, anchor, pending, members, saved.Source, Verified: true) : null;
+                    if (Metadata.TryGetValue(logs.Database, out var meta))
+                        meta.Advance(saved.Stamp, stamp, tail.Take(n).Concat(rechecked), replacements > 0);
                     return (null, null, null, new RefreshResult(updated.Value.Window, next));
                 }
             }
@@ -439,9 +441,12 @@ internal static partial class ApiLogQueries
             MaxTime = HistoryStageLimit(Stopwatch.GetElapsedTime(started), TimeLimit)
         };
         var keys = new BsonDocument { { "_id", 1 }, { "StartedAt", 1 } };
-        // 补写可能在上次扫描期间可见。若它满足旧条件，不能断言旧结果不含它。
-        if (await logs.Find(previous.Cutoff.Apply(filter) & ids, Options()).Project<BsonDocument>(keys)
-            .Limit(1).FirstOrDefaultAsync(ct) != null) return null;
+        // 完整扫描可能读到采样后才写入的行。首次复核仍须排除重叠，固定区间也不能直接加行。
+        // 增量已逐键核实至物理边界，之后新增、原先未计入和刚离开 running 的键均未计过。
+        // 即使完成时间回填到旧截止点之前，也按本次条件合并。重复键仍由 MergeAdditions 拒绝。
+        if ((cutoff.At == null || previous.Checkpoint?.Verified != true) &&
+            await logs.Find(previous.Cutoff.Apply(filter) & ids, Options()).Project<BsonDocument>(keys)
+                .Limit(1).FirstOrDefaultAsync(ct) != null) return null;
         if (cutoff.At == null) return (Unchanged(), new BsonArray());
         var fresh = await logs.Find(cutoff.Apply(filter) & ids, Options()).Project<BsonDocument>(keys).ToListAsync(ct);
         var window = fresh.Count == 0 ? Unchanged() : MergeAdditions(previous.Keys, previous.Total!.Value, fresh, take);

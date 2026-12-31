@@ -27,7 +27,7 @@ internal static partial class ApiLogQueries
 
     private static async Task<BsonDocument?> RankBroadAsync(IMongoCollection<ApiRequestLog> logs,
         FilterDefinition<ApiRequestLog> filter, int take, long started, CancellationToken ct, BsonDateTime? floor,
-        bool trackOldest, OpenTime? moving = null)
+        bool trackOldest, OpenTime? moving = null, WriteStamp? stamp = null)
     {
         var group = CountCandidates(take, floor);
         var meta = Metadata.GetValue(logs.Database, _ => new());
@@ -65,7 +65,8 @@ internal static partial class ApiLogQueries
                 groups = await WithOptions(Query().AppendStage<BsonDocument>(group));
             }
             ct.ThrowIfCancellationRequested();
-            meta.Publish(CollectOptions(groups));
+            meta.Publish(CollectOptions(groups), stamp, CollectOptions(groups.Where(Finished)));
+            groups.RemoveAll(g => !g.GetValue("_id", BsonNull.Value).IsBoolean);
         }
         else
         {
