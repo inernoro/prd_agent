@@ -286,10 +286,10 @@ test('公开模型分层页签、对照展示、人民币用量、调用契约�
     assert.deepEqual(fixture.replaceCalls[2].logicalModelIds, ['lm-chat']);
     assert.match(bodyText(), /对照 gpt-6\.3-astra/);
 
-    // 5. CSS 等高锁断言：桌面及笔记本中宽档（>= 641px 容器）保持 68px 等高不起伏，仅真窄容器（<= 640px）切干净卡片
+    // 5. CSS 等高锁断言：桌面及笔记本中宽档（width > 640px 容器）保持 68px 等高不起伏，仅真窄容器（width <= 640px）切干净卡片
     const css = await readFile(new URL('../src/pages/LogicalModelsPage.css', import.meta.url), 'utf8');
-    assert.match(css, /@container \(min-width: 641px\)[\s\S]*height:\s*68px;[\s\S]*min-height:\s*68px;[\s\S]*max-height:\s*68px;/);
-    assert.match(css, /@container \(max-width: 640px\)[\s\S]*height:\s*auto;[\s\S]*max-height:\s*none;/);
+    assert.match(css, /@container \(width > 640px\)[\s\S]*height:\s*68px;[\s\S]*min-height:\s*68px;[\s\S]*max-height:\s*68px;/);
+    assert.match(css, /@container \(width <= 640px\)[\s\S]*height:\s*auto;[\s\S]*max-height:\s*none;/);
 
     // 6. HelpPopover fixed 视口钳制断言：390px 手机居中触发既不出左界也不出右界
     const pageShell = await server.ssrLoadModule('/src/components/PageShell.tsx');
@@ -413,8 +413,9 @@ test('公开模型分层页签、对照展示、人民币用量、调用契约�
     assert.doesNotMatch(a3Css, /\.a3-table\s*\{[^}]*min-width:\s*1120px/);
     const collCss = await readFile(new URL('../src/components/CollectionView.css', import.meta.url), 'utf8');
     assert.match(collCss, /@media \(min-width: 861px\) and \(max-width: 1450px\)/);
-    assert.match(css, /@container \(min-width: 821px\) and \(max-width: 960px\)/);
-    assert.match(css, /@container \(min-width: 641px\) and \(max-width: 820px\)/);
+    assert.match(css, /@container \(width > 820px\) and \(width <= 960px\)/);
+    assert.match(css, /@container \(width > 640px\) and \(width <= 820px\)/);
+    assert.match(css, /minmax\(78px,\s*0\.8fr\)\s+244px;/);
     assert.match(css, /minmax\(60px,\s*0\.65fr\)\s+176px;/);
   } finally {
     if (root) await act(async () => root.unmount());
