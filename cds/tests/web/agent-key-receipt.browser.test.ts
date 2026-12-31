@@ -89,9 +89,9 @@ it('签发回执不确定时弹窗关闭仍展示核对入口，换页不能隐�
     await pending.waitFor();
     expect(await button('签发待核对').isDisabled()).toBe(true);
     await button('审批方式').click();
-    await page.getByRole('dialog', { name: '审批方式' }).waitFor();
-    await page.keyboard.press('Escape');
-    await page.getByRole('dialog').waitFor({ state: 'hidden' });
+    const guide = page.getByRole('dialog', { name: '审批方式' });
+    await guide.getByRole('button', { name: '关闭', exact: true }).click();
+    await guide.waitFor({ state: 'detached' });
     expect(await pending.isVisible()).toBe(true);
     expect(await button('签发待核对').isDisabled()).toBe(true);
     const refresh = page.waitForResponse(r => r.url().endsWith('/global-agent-keys/catalog'));
