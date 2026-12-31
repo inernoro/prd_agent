@@ -1169,6 +1169,31 @@ public class ApiLogQueriesTests
     }
 
     [Fact]
+    public void SlowRequestAlreadyRunningAtTheStartMustBeAccountedForSeparatelyFromTheTail()
+    {
+        var before = ApiLogQueries.ParseStamp(StoreStats(0, 11), ObjectId.GenerateNewId())! with
+            { Running = new("idx", 10, 9) };
+        var after = before with
+        {
+            Writes = 12, Inserts = before.Inserts + 1, Bytes = before.Bytes + 70, Running = new("idx", 10, 10)
+        };
+        Assert.Null(before.AppendLength(after, true));
+        Assert.Equal(0, before.AppendLength(after, true, 1));
+        Assert.Null(before.AppendLength(after with { Running = new("idx", 10, 9) }, true, 1));
+        var old = new BsonArray { "slow" };
+        var edge = new BsonDocument("_id", "edge");
+        Assert.True(ApiLogQueries.RunningMatches(old, new BsonArray(), -1, [edge], 1));
+        Assert.False(ApiLogQueries.RunningMatches(old, new BsonArray(), -1, [edge], 0));
+        var finished = new BsonDocument { { "_id", "slow" }, { "bytes", 150 } };
+        Assert.Null(ApiLogQueries.ActiveByteDelta(old, 80, []));
+        Assert.Null(ApiLogQueries.ActiveByteDelta(new BsonArray { "other" }, 80, [finished]));
+        var changed = ApiLogQueries.ActiveByteDelta(old, 80, [finished]);
+        Assert.Equal(70, changed);
+        Assert.False(ApiLogQueries.TailMatches([edge], "edge", 0, after.Bytes - before.Bytes));
+        Assert.True(ApiLogQueries.TailMatches([edge], "edge", 0, after.Bytes - before.Bytes - changed!.Value));
+    }
+
+    [Fact]
     public void OnlyAFullRangeNonMultikeyPlanCanCertifyRunningTransitions()
     {
         static BsonArray Range() => new() { "[MinKey, MaxKey]" };
@@ -1252,6 +1277,8 @@ public class ApiLogQueriesTests
     [InlineData("memory-limit", 1, 1_103_702)]
     [InlineData("reopen", 1, 1_103_702)]
     [InlineData("append-during-read", 1, 1_103_702)]
+    [InlineData("later-during-read", 1, 1_103_702)]
+    [InlineData("changed-during-later-check", 2, 1_103_699)]
     [InlineData("move-anchor", 1, 1_103_702)]
     [InlineData("continuous", 2, 1_103_699)]
     [InlineData("unchanged", 1, 1_103_701)]
@@ -1297,9 +1324,11 @@ public class ApiLogQueriesTests
                 if (scenario == "no-stats") return Result(new BsonDocument());
                 var n = stats == 1 || scenario == "unchanged" ? 0 : 2;
                 if (scenario == "reopen" && stats >= 4) n = 3;
-                if (stats >= 3 && scenario is "append-during-read" or "move-anchor" or "continuous")
+                if (stats >= 3 && scenario is "append-during-read" or "move-anchor" or "continuous" or
+                    "later-during-read" or "changed-during-later-check")
                     n = scenario == "continuous" ? stats : 3;
                 var mutation = scenario == "replacement" && stats > 1 || scenario == "during-read" && stats == 3;
+                if (scenario == "changed-during-later-check" && stats >= 4) mutation = true;
                 if (scenario == "stats-timeout") throw new TimeoutException();
                 if (scenario == "second-stamp" && stats == 3) throw new MongoException("stats failed");
                 var result = StoreStats(n, 40 + n, mutation ? 1 : 0);
@@ -1314,6 +1343,15 @@ public class ApiLogQueriesTests
                 if (stages[1].Contains("$project"))
                 {
                     var edge = new BsonDocument { { "_id", "anchor" }, { "bytes", 123 } };
+                    if (stages[1]["$project"].AsBsonDocument.Contains("EndedAt"))
+                    {
+                        Assert.Equal(2, stages[0]["$limit"].ToInt32());
+                        var ms = clock.Now.ToUnixTimeMilliseconds();
+                        if (scenario is "later-during-read" or "changed-during-later-check") ms++;
+                        return Result(new BsonDocument { { "_id", "more" }, { "bytes", 123 },
+                            { "StartedAt", new BsonDateTime(1000) }, { "EndedAt", new BsonDateTime(ms) } },
+                            new BsonDocument { { "_id", stats == 3 ? "z" : "more" }, { "bytes", 123 } });
+                    }
                     if (stages[0]["$limit"].ToInt32() == 1) return Result(edge);
                     if (scenario == "reopen" && stats >= 4)
                     {
@@ -1321,7 +1359,7 @@ public class ApiLogQueriesTests
                         return Result(new BsonDocument { { "_id", "later" }, { "bytes", 123 } },
                             new BsonDocument { { "_id", "z" }, { "bytes", 123 } });
                     }
-                    if (stats >= 3 && scenario is "append-during-read" or "move-anchor" or "continuous")
+                    if (stats >= 3 && scenario is "append-during-read" or "move-anchor" or "continuous" or "changed-during-later-check")
                     {
                         Assert.Equal(4, stages[0]["$limit"].ToInt32());
                         return Result(new BsonDocument { { "_id", "more" }, { "bytes", 123 } },
