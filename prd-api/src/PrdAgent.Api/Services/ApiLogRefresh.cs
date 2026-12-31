@@ -296,8 +296,8 @@ internal static partial class ApiLogQueries
                 ex.GetType().Name, (ex as MongoCommandException)?.Code);
         }
 
-        var ranked = await RankBroadAsync(logs, stamp == null ? cutoff.Apply(filter) : filter, take, started,
-            ct, floor, trackOldest, stamp == null ? null : cutoff, stamp);
+        // 无集合指标时也保留默认谓词和截止点，完整统计仍可同时收集选项，但不能生成增量依据。
+        var ranked = await RankBroadAsync(logs, filter, take, started, ct, floor, trackOldest, cutoff, stamp);
         Serilog.Log.Information("API 日志完整统计 CutoffMs={CutoffMs} Baseline={Baseline} ElapsedMs={ElapsedMs}",
             cutoff.At.HasValue ? BsonUtils.ToMillisecondsSinceEpoch(cutoff.At.Value) : 0,
             previous != null, Stopwatch.GetElapsedTime(started).TotalMilliseconds);
