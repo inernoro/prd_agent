@@ -1122,6 +1122,61 @@ public class ApiLogQueriesTests
     }
 
     [Fact]
+    public void ExtraTableWritesRequireOneRemovalEachFromTheSameInitiallyEmptyIndex()
+    {
+        var process = ObjectId.GenerateNewId();
+        var before = ApiLogQueries.ParseStamp(StoreStats(0, 11), process)! with { Running = new("idx", 10, 10) };
+        var next = ApiLogQueries.ParseStamp(StoreStats(2, 14, 1), process)! with { Running = new("idx", 11, 11) };
+        Assert.Equal(2, before.AppendLength(next, true));
+        Assert.Null(before.AppendLength(next));
+        Assert.Null(before.AppendLength(next with { Running = new("other", 11, 11) }, true));
+        Assert.Null(before.AppendLength(next with { Inserts = 4, Writes = 15 }, true));
+        Assert.Null(before.AppendLength(next with { Running = new("idx", 11, 10) }, true));
+        Assert.Null(before.AppendLength(next with { Running = null }, true));
+        Assert.Null(before.AppendLength(next with { Mutations = 1 }, true));
+    }
+
+    [Fact]
+    public void OnlyAnEmptyFullRangeNonMultikeyPlanCanCertifyRunningTransitions()
+    {
+        static BsonArray Range() => new() { "[MinKey, MaxKey]" };
+        var scan = new BsonDocument
+        {
+            { "stage", "IXSCAN" }, { "indexName", "idx_api_request_logs_running_deadline" },
+            { "isMultiKey", false }, { "isPartial", true },
+            { "indexBounds", new BsonDocument { { "Status", Range() }, { "EndedAt", Range() }, { "StartedAt", Range() } } }
+        };
+        var plan = new BsonDocument { { "stage", "LIMIT" }, { "inputStage", scan } };
+        var stats = new BsonDocument { { "executionSuccess", true }, { "nReturned", 0L }, { "totalKeysExamined", 0L } };
+        var explain = new BsonDocument
+        {
+            { "executionStats", stats }, { "queryPlanner", new BsonDocument("winningPlan", plan) }
+        };
+        Assert.True(ApiLogQueries.IsEmptySingleKeyIndex(explain));
+        stats["nReturned"] = 1;
+        Assert.False(ApiLogQueries.IsEmptySingleKeyIndex(explain));
+        stats["nReturned"] = 0;
+        scan["isMultiKey"] = true;
+        Assert.False(ApiLogQueries.IsEmptySingleKeyIndex(explain));
+        scan["isMultiKey"] = false;
+        scan["indexBounds"]["EndedAt"] = new BsonArray { "[0, 1]" };
+        Assert.False(ApiLogQueries.IsEmptySingleKeyIndex(explain));
+        Assert.False(ApiLogQueries.IsEmptySingleKeyIndex(new BsonDocument()));
+    }
+
+    [Fact]
+    public void IncompleteFutureKeysOnlyPreventReuseAndDoNotEnterTheVisibleTotal()
+    {
+        var later = new BsonDocument { { "_id", false }, { "total", 1 }, { "ids", new BsonArray() } };
+        var now = new BsonDocument { { "_id", true }, { "total", 30_001 } };
+        Assert.Null(ApiLogQueries.VisibleGroup([later]));
+        var result = ApiLogQueries.VisibleGroup([now, later])!;
+        Assert.Equal(30_001, result["total"].ToInt32());
+        Assert.False(result.Contains("deferred"));
+        Assert.Empty(ApiLogQueries.VisibleGroup([now])!["deferred"].AsBsonArray);
+    }
+
+    [Fact]
     public void IncrementKeepsStableTieOrderAndCountsOlderRowsOutsideTheWindow()
     {
         static ApiLogQueries.Position Key(string id) => ApiLogQueries.Position.From(id, new BsonDateTime(1000));
@@ -1199,16 +1254,19 @@ public class ApiLogQueriesTests
             if (scenario == "no-stats") Assert.Equal(stages[0]["$match"]["StartedAt"], stages[0]["$match"]["EndedAt"]);
             else
             {
-                Assert.Equal(65, group["deferred"]["$maxN"]["n"].AsInt32);
-                var eligible = group["total"]["$sum"]["$cond"][0];
-                Assert.Equal("$EndedAt", eligible["$and"][1]["$lte"][0].AsString);
-                Assert.Equal(eligible, group["ids"]["$maxN"]["input"]["$cond"][0]["$and"][1]);
+                Assert.Equal(1, group["total"]["$sum"].AsInt32);
+                Assert.Equal("$EndedAt", group["_id"]["$and"][1]["$lte"][0].AsString);
             }
+            var ranked = new BsonDocument
+            {
+                { "_id", true }, { "total", ++reads == 1 ? 1103700 : 1103699 }, { "ids", positions }
+            };
+            if (scenario == "no-stats") return Result(ranked);
             return Result(new BsonDocument
             {
-                { "total", ++reads == 1 ? 1103700 : 1103699 }, { "ids", positions },
-                { "deferred", new BsonArray { "elapsed" }, scenario != "no-stats" }
-            });
+                { "_id", false }, { "total", 1 },
+                { "ids", new BsonArray { new BsonArray { new BsonDateTime(2000), "elapsed" } } }
+            }, ranked);
         });
         logs.Setup(l => l.FindAsync(It.IsAny<FilterDefinition<ApiRequestLog>>(),
             It.IsAny<FindOptions<ApiRequestLog, BsonDocument>>(), default)).Returns(
