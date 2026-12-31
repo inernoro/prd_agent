@@ -98,14 +98,24 @@ public class LabController : ControllerBase
         await ledger.AppendAsync(issued, HttpContext.RequestAborted);
         var sessions = HttpContext.RequestServices.GetRequiredService<AuditSessions>();
         var (sessionKey, grant) = await sessions.StartAsync(HttpContext, issued, expiresInSeconds);
-        var accessToken = _jwtService.GenerateAccessToken(user, clientType, sessionKey, tokenVersion,
-            (int)Math.Ceiling(expiresInSeconds / 60d), AuditSessions.View);
-        var receipt = issued.Child("completion", "issued", user.UserId, "direct", "view") with
+        string accessToken;
+        try
         {
-            Identity = new AuditIdentity(audit.Identity.ActorId, user.UserId, AuditSessions.View,
-                AuditSessions.Ref(sessionKey), audit.Identity.SessionRef, grant.EventId, grant.OperationId)
-        };
-        await ledger.AppendAsync(receipt, HttpContext.RequestAborted);
+            accessToken = _jwtService.GenerateAccessToken(user, clientType, sessionKey, tokenVersion,
+                (int)Math.Ceiling(expiresInSeconds / 60d), AuditSessions.View);
+            var receipt = issued.Child("completion", "issued", user.UserId, "direct", "view") with
+            {
+                Identity = new AuditIdentity(audit.Identity.ActorId, user.UserId, AuditSessions.View,
+                    AuditSessions.Ref(sessionKey), audit.Identity.SessionRef, grant.EventId, grant.OperationId)
+            };
+            await ledger.AppendAsync(receipt, HttpContext.RequestAborted);
+        }
+        catch
+        {
+            await HttpContext.RequestServices.GetRequiredService<ICacheManager>()
+                .RemoveAsync(AuditSessions.GrantKey(sessionKey));
+            throw;
+        }
 
         var response = new AdminImpersonateResponse
         {

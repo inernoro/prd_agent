@@ -41,6 +41,9 @@ public sealed class AuditSessions(ICacheManager cache, IAuthSessionService sessi
                 state.AccountRevision != principal.FindFirst("accountRevision")?.Value) return false;
         }
 
+        if (key.StartsWith(AuthRefreshSession.DirectAdminPrefix, StringComparison.Ordinal))
+            return principal.FindFirst("clientType")?.Value == "admin" && principal.FindFirst("authType") == null &&
+                await DirectAsync(cache, sub, "admin", key);
         if (principal.FindFirst("authType")?.Value != View)
             return !key.StartsWith("view-", StringComparison.Ordinal);
 
@@ -56,7 +59,7 @@ public sealed class AuditSessions(ICacheManager cache, IAuthSessionService sessi
             grant.Actor == AdminPermissionCatalog.RootUserId, http.RequestAborted);
         if (!rights.Contains(AdminPermissionCatalog.Super) &&
             !(rights.Contains(AdminPermissionCatalog.AccountSwitch) && rights.Contains(AdminPermissionCatalog.LabWrite)
-              && rights.Contains(AdminPermissionCatalog.Access))) return false;
+              && rights.Contains(AdminPermissionCatalog.UsersWrite) && rights.Contains(AdminPermissionCatalog.Access))) return false;
         http.Features.Set(grant);
         return true;
     }
@@ -73,10 +76,16 @@ public sealed class AuditSessions(ICacheManager cache, IAuthSessionService sessi
             grant.Target == effective && grant.ExpiresAt > DateTime.UtcNow)
             return new(grant.Actor, effective, View, session, Ref(grant.ParentSession), grant.EventId, grant.OperationId);
         if (CdsSsoSessions.IsDelegated(key))
-            return new("unknown", effective, "cds", session);
+        {
+            var verified = http.Features.Get<CdsSsoSessions.VerifiedLogin>();
+            // The verified login exposes a scoped session ID, not the external subject.
+            return verified != null && verified.UserId == effective && verified.ExpiresAt > DateTime.UtcNow
+                ? new("unknown", effective, "cds", Ref(verified.Id))
+                : new("unknown", "unknown", "unverified", "unknown");
+        }
         if (user.FindFirst("authType")?.Value is { } source)
             return new(user.FindFirst("appId")?.Value is { } app ? "app-" + Ref(app) : "unknown",
-                effective, source, session);
+                effective, source, key == null ? Ref(user.FindFirst("stableSmokeKeyId")?.Value) : session);
         if (key != null && FederatedConsoleSessionPolicy.IsIndependentBrowserSession(user) &&
             await DirectAsync(cache, effective, "admin", key))
             return new(effective, effective, "map", session);

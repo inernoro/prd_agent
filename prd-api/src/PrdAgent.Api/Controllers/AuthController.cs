@@ -389,6 +389,18 @@ public class AuthController : ControllerBase
         return Ok(ApiResponse<object>.Ok(new { ended = true }));
     }
 
+    [Authorize]
+    [HttpPost("end-session")]
+    public async Task<IActionResult> EndSession([FromServices] ICacheManager cache)
+    {
+        var identity = HttpContext.Features.Get<AccountAuditEvent>()?.Identity;
+        var key = User.FindFirst("sessionKey")?.Value;
+        if (identity?.Source != "map" || key == null ||
+            !key.StartsWith(AuthRefreshSession.DirectAdminPrefix, StringComparison.Ordinal)) return Forbid();
+        await cache.RemoveAsync(CacheKeys.ForAuthRefresh(identity.ActorId, "admin", key));
+        return Ok(ApiResponse<object>.Ok(new { ended = true }));
+    }
+
     /// <summary>
     /// 刷新令牌
     /// </summary>

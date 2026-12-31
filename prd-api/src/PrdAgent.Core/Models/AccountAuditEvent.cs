@@ -8,7 +8,7 @@ public sealed record AuditIdentity(
 public sealed record AccountAuditEvent(
     string EventId, string OperationId, string? ParentId, string RequestId, DateTime At,
     AuditIdentity Identity, string Action, string Stage, string Result, string Permission,
-    string? TargetId = null, string? Before = null, string? After = null)
+    string? TargetId = null, string? Before = null, string? After = null, string[]? Targets = null)
 {
     public static string NewId() => Guid.NewGuid().ToString("N");
 
@@ -16,7 +16,7 @@ public sealed record AccountAuditEvent(
         string? before = null, string? after = null) => this with
     {
         EventId = NewId(), ParentId = EventId, Stage = stage, Result = result,
-        TargetId = target ?? TargetId, Before = before, After = after, At = DateTime.UtcNow
+        TargetId = target ?? TargetId, Targets = null, Before = before, After = after, At = DateTime.UtcNow
     };
 }
 

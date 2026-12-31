@@ -107,6 +107,11 @@ public sealed class AccountChanges(MongoDbContext db, IAccountLedger ledger, ICa
     {
         if (request.Action is not (Remove or Restore) || !Matches(plan, request, plan.Confirmation, plan.Snapshots.Keys))
             throw new InvalidOperationException("Unverified account review");
+        var scope = request.Child("scope", "confirmed") with
+        {
+            Targets = plan.Snapshots.Keys.ToArray(), Permission = Required(request.Action)!
+        };
+        await ledger.AppendAsync(scope, ct);
         var receipts = new List<ItemReceipt>();
         var stop = false;
         foreach (var (id, expected) in plan.Snapshots)
@@ -123,7 +128,7 @@ public sealed class AccountChanges(MongoDbContext db, IAccountLedger ledger, ICa
                     ? user.PendingAccountAudit == null ? "replayed" : "pending"
                     : Snapshot(user) != expected ? "changed" : Blocked(user, request.Identity.ActorId, request.Action);
                 var prior = user == null ? "missing" : State(user);
-                var intent = request.Child("intent", "confirmed", id, prior) with { Permission = Required(request.Action)! };
+                var intent = scope.Child("intent", "confirmed", id, prior);
                 await ledger.AppendAsync(intent, ct);
                 if (reason != null || user == null)
                 {
@@ -180,9 +185,11 @@ public sealed class AccountChanges(MongoDbContext db, IAccountLedger ledger, ICa
         return new(request.OperationId, plan.Snapshots.Count, receipts.Count(i => i.Result == "removed"), receipts.ToArray());
     }
 
-    private async Task DeliverAsync(AccountAuditEvent entry, CancellationToken ct)
+    private async Task DeliverAsync(AccountAuditEvent entry, CancellationToken ct, bool redelivery = false)
     {
         await ledger.AppendAsync(entry, ct);
+        if (redelivery)
+            await ledger.AppendAsync(entry.Child("delivery", "redelivered"), ct);
         await db.Users.UpdateOneAsync(u => u.UserId == entry.TargetId && u.PendingAccountAudit != null &&
             u.PendingAccountAudit.EventId == entry.EventId && u.PendingAuditScope == DeploymentScope.CurrentDurable,
             Builders<User>.Update.Unset(u => u.PendingAccountAudit).Unset(u => u.PendingAuditScope), cancellationToken: ct);
@@ -195,7 +202,7 @@ public sealed class AccountChanges(MongoDbContext db, IAccountLedger ledger, ICa
         foreach (var e in pending)
         {
             logger.LogWarning("Redelivering account audit {EventId}", e.EventId);
-            await DeliverAsync(e, ct);
+            await DeliverAsync(e, ct, redelivery: true);
         }
     }
 }

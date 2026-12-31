@@ -40,17 +40,19 @@ public sealed class AccountSafetyController(AccountChanges changes, IAccountLedg
         if (body.UserIds == null || !AccountChanges.Matches(plan, request, body.Confirmation, body.UserIds))
             return controller.Conflict(ApiResponse<object>.Fail("REVIEW_REQUIRED", "确认已失效或名单已变化。请刷新用户管理页面并重新核对。"));
         var result = await http.RequestServices.GetRequiredService<AccountChanges>().ApplyAsync(plan!, request, ct);
+        http.Features.Set(result);
         return controller.Ok(ApiResponse<ChangeReceipt>.Ok(result));
     }
 
     [HttpGet("audit")]
-    public async Task<IActionResult> Query([FromQuery] string field = "recent", [FromQuery] string value = "",
+    public async Task<IActionResult> Query([FromQuery] string field = "recent", [FromQuery] string? value = null,
         [FromQuery] int? cursor = null, CancellationToken ct = default)
     {
         if (HttpContext.Features.Get<AccountAuditEvent>()?.Identity.Source != "map" ||
             !(User.HasClaim("permissions", AdminPermissionCatalog.AccountAuditRead) ||
               User.HasClaim("permissions", AdminPermissionCatalog.Super)))
             return StatusCode(403, ApiResponse<object>.Fail("PERMISSION_DENIED", "没有查看账号审计的权限。"));
+        value ??= "";
         if (field is not ("recent" or "targetId" or "operationId" or "eventId" or "requestId" or "action"
             or "actorId" or "effectiveId" or "sessionRef" or "grantId") ||
             (field != "recent" && (string.IsNullOrWhiteSpace(value) || value.Length > 128 ||

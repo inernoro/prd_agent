@@ -24,6 +24,7 @@ const labels: Record<string, string> = {
   alreadyRemoved: '此前已移除', disabled: '账号已停用', conflict: '状态已变化，未执行',
   replayed: '已处理，本次未重复执行', notAttempted: '未执行', unconfirmed: '结果待核对，请先查审计',
   request: '请求', intent: '授权', completion: '结果', response: '响应', delivery: '送达',
+  scope: '确认名单', redelivered: '已补送', policy: '认证检查', 'account.logout': '本人退出',
   accepted: '已受理', received: '已收到', denied: '已拒绝', confirmed: '已确认', issued: '已签发',
   exception: '出现异常', error: '未完成', unknown: '未知', map: '本人登录', 'lab-view': '切换查看',
   legacy: '旧会话', unverified: '未验证', 'account.remove': '移除账号', 'account.restore': '恢复账号',
@@ -85,8 +86,9 @@ function AuditHistory({ initial, restore }: { initial?: { field: string; value: 
     {error && <p role="alert" className="text-token-primary">{error}</p>}
     {busy && <div role="status" className="flex items-center gap-2"><MapSpinner size={15} />正在核对账本与见证记录</div>}
     {data && <div className="min-h-0 flex-1 overflow-y-auto text-[13px] text-token-primary" aria-live="polite">
-      <div className="mb-2 text-xs text-token-secondary">已核对至第 {data.head} 条。{chain ? '仅展示同一操作号内的事件。' : '最新记录在前。'}</div>
-      {!!data.gaps.length && <p className="mb-2 font-medium" role="alert">有 {data.gaps.length} 个环节缺少上游事件或最终回执，结果尚未确定。</p>}
+      <div className="mb-2 text-xs text-token-secondary">账本最新序号 {data.head}，已核对所列事件的双份记录。{chain ? '仅展示同一操作号内的事件。' : '最新记录在前。'}</div>
+      {data.gaps.includes('partial') ? <p className="mb-2" role="status">记录跨页，完整性待独立核验。</p>
+        : !!data.gaps.length && <p className="mb-2 font-medium" role="alert">有 {data.gaps.length} 个环节缺少上游事件或最终回执，结果尚未确定。</p>}
       {!data.events.length && <p className="py-8 text-center">没有匹配的审计记录。</p>}
       {data.events.map(event => {
         const who = event.identity;
@@ -97,6 +99,8 @@ function AuditHistory({ initial, restore }: { initial?: { field: string; value: 
           </div>
           <div>发起人 {label(who.actorId)}　执行身份 {label(who.effectiveId)}　来源 {label(who.source)}</div>
           {event.targetId && <div>目标 {event.targetId}　{event.before && label(event.before)}{event.after && ' → ' + label(event.after)}</div>}
+          {event.targets && <details><summary className="cursor-pointer">已确认 {event.targets.length} 个目标</summary>
+            {event.targets.join('、')}</details>}
           <details className="text-xs text-token-secondary">
             <summary className="cursor-pointer py-1">权限、会话与关联编号</summary>
             <div>权限 {event.permission}　会话 {who.sessionRef}</div>

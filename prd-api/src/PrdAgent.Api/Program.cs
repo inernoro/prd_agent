@@ -1758,6 +1758,7 @@ app.UseRateLimiting();
 app.UseMiddleware<AuthSlidingExpirationMiddleware>();
 // 统一记录"最后操作时间"（仅写请求 + 成功响应）
 app.UseMiddleware<PrdAgent.Api.Middleware.UserLastActiveMiddleware>();
+app.UseMiddleware<AccountPolicyDenialMiddleware>();
 app.UseAuthorization();
 app.UseMiddleware<AccountAuditMiddleware>();
 // 管理后台权限（菜单/页面/接口统一绑定 permission key）

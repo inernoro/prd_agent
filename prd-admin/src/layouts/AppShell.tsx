@@ -1,4 +1,4 @@
-import { closeViewingSession } from '@/app/ViewingNotice';
+import { closeAccountSession } from '@/app/ViewingNotice';
 import { useShallow } from 'zustand/react/shallow';
 import { Outlet, useLocation, useNavigate } from 'react-router-dom';
 import {
@@ -883,9 +883,10 @@ export default function AppShell() {
             )}
             <button
               type="button"
-              onClick={() => {
+              onClick={async () => {
+                if (!await closeAccountSession()) return;
                 useAgentSwitcherStore.getState().resetServerSync();
-                closeViewingSession(); logout('manual');
+                logout('manual');
                 setMobileDrawerOpen(false);
                 navigate('/login', { replace: true });
               }}
@@ -1223,9 +1224,10 @@ export default function AppShell() {
                 </DropdownMenu.Item>
                 <DropdownMenu.Item
                   className={ACCOUNT_MENU_ROW_CLASS}
-                  onSelect={() => {
+                  onSelect={async () => {
+                    if (!await closeAccountSession()) return;
                     useAgentSwitcherStore.getState().resetServerSync();
-                    closeViewingSession(); logout('manual');
+                    logout('manual');
                     navigate('/login', { replace: true });
                   }}
                 >

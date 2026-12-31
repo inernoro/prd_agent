@@ -73,7 +73,7 @@ public class AuthSessionService : IAuthSessionService
     {
         var uid = (userId ?? string.Empty).Trim();
         var ctNorm = NormalizeClientType(clientType);
-        var sessionKey = Guid.NewGuid().ToString("N");
+        var sessionKey = (ctNorm == "admin" ? AuthRefreshSession.DirectAdminPrefix : "") + Guid.NewGuid().ToString("N");
         var refreshToken = Convert.ToBase64String(RandomNumberGenerator.GetBytes(64));
 
         var session = new AuthRefreshSession

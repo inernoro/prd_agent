@@ -86,6 +86,7 @@ export const api = {
     restore: () => '/api/users/safety/restore',
     audit: () => '/api/users/safety/audit',
     endView: () => '/api/v1/auth/end-view',
+    endSession: () => '/api/v1/auth/end-session',
     bulk: () => '/api/users/bulk',
     bulkDelete: () => '/api/users/bulk-delete',
   },

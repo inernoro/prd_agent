@@ -29,6 +29,7 @@ public class RequestResponseLoggingMiddleware
 {
     private static (string Path, string Query, bool Sensitive) ProjectLogTarget(HttpRequest request) =>
         request.Path.StartsWithSegments(CdsSsoSettings.AuthPath, StringComparison.OrdinalIgnoreCase)
+        || request.Path.StartsWithSegments("/api/users/safety", StringComparison.OrdinalIgnoreCase)
         || request.Path.StartsWithSegments(MapLoginSettings.Path, StringComparison.OrdinalIgnoreCase)
             ? (request.Path.Value ?? "", "", true)
             : HostedSitePreviewLogPolicy.Project(request.Path.Value ?? "", request.QueryString.Value);

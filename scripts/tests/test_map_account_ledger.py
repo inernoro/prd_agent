@@ -1,32 +1,51 @@
 """No credentials, network or production data. Run by CI's scripts/tests/test_*.py discovery."""
-import copy
 import datetime as dt
 import hashlib
+from concurrent.futures import ThreadPoolExecutor
 import json
 from pathlib import Path
 import sqlite3
 import sys
 import tempfile
+import threading
 import time
 import unittest
 import uuid
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from map_account_ledger import Journal, IntegrityError, encode, gaps, LockedBucket
+from map_account_ledger import Journal, IntegrityError, encode, gaps, LockedBucket, verify_checkpoint
 
 
 class WriteOnce:
     """Fixture with exclusive create and re-open. Only the test custodian mutates its files."""
+    lock = threading.Lock()
+
     def __init__(self, path):
         self.path = path
         path.mkdir(exist_ok=True)
+        self.index = path.with_name(path.name + '-index')
+        self.index.mkdir(exist_ok=True)
+
+    def point(self, name, row):
+        with self.lock:
+            (self.index / f"{name}.{row['sequence']:020d}").touch(exist_ok=True)
+
+    def lookup(self, name, limit=1, before=None):
+        with self.lock:
+            seq = sorted((int(p.suffix[1:]) for p in self.index.glob(name + '.*')), reverse=True)
+            return [n for n in seq if before is None or n < before][:limit]
+
+    def get(self, seq):
+        with self.lock:
+            path = self.path / f'{seq:020d}'
+            return json.loads(path.read_bytes()) if path.exists() else None
 
     def entries(self):
         for entry in sorted(self.path.iterdir()):
             yield json.loads(entry.read_bytes())
 
     def create(self, row):
-        with (self.path / f"{row['sequence']:020d}").open('xb') as output:
+        with self.lock, (self.path / f"{row['sequence']:020d}").open('xb') as output:
             output.write(encode(row))
 
 
@@ -74,7 +93,7 @@ class JournalTest(unittest.TestCase):
         self.assertTrue(gaps([result]))
         self.assertTrue(gaps([request, dict(result, operationId=same_time['operationId'])]))
 
-    def test_partial_delivery_retries_only_the_original_event(self):
+    def test_partial_delivery_recovered_by_next_unrelated_request(self):
         request = fact()
         witness = self.ledger.witness
         def unavailable(_):
@@ -82,9 +101,46 @@ class JournalTest(unittest.TestCase):
         witness.create = unavailable
         self.assertRaises(OSError, self.ledger.append, request)
         self.assertRaises(IntegrityError, self.open().verify)
-        self.assertRaises(IntegrityError, self.open().append, fact())
+        self.assertEqual(2, self.open().append(fact()))
         self.assertEqual(1, self.open().append(request))
-        self.assertEqual(1, len(self.open().verify()))
+        rows = self.open().verify()
+        self.assertEqual(2, len(rows))
+        self.assertEqual(request, rows[0]['event'])
+
+    def test_concurrent_append_and_queries_do_not_scan_the_archive(self):
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            result = list(pool.map(self.ledger.append, [fact() for _ in range(3)]))
+        self.assertEqual([1, 2, 3], sorted(result))
+        self.assertEqual(3, len(self.ledger.verify()))
+        def no_scan():
+            raise AssertionError('full history read')
+        self.ledger.primary.entries = self.ledger.witness.entries = no_scan
+        for _ in range(40):
+            self.ledger.append(fact())
+        first = self.ledger.read(dict(field='recent', value=''))
+        second = self.ledger.read(dict(field='recent', value='', cursor=first['next']))
+        self.assertEqual(43, len({e['eventId'] for e in first['events'] + second['events']}))
+        self.assertIsNone(second['next'])
+
+    def test_confirmed_list_and_unfinished_targets_are_visible(self):
+        request = dict(fact(), targetId=None, targets=None)
+        scope = dict(fact('scope', request['eventId'], request['operationId']),
+                     targets=['b', 'c'], targetId=None)
+        self.assertRaises(ValueError, self.ledger.append, dict(scope, targets=['b','b']))
+        self.assertRaises(ValueError, self.ledger.append, dict(scope, targets=['mail@example.test']))
+        self.ledger.append(request)
+        self.ledger.append(scope)
+        for target in ['b', 'c']:
+            page = self.open().read(dict(field='targetId', value=target))
+            self.assertEqual([scope], page['events'])
+            chain = self.open().read(dict(field='eventId', value=scope['eventId']))
+            self.assertIn('scope:' + scope['eventId'], chain['gaps'])
+            intent = dict(fact('intent', scope['eventId'], request['operationId']), targetId=target)
+            self.ledger.append(intent)
+            completed = dict(fact('completion', intent['eventId'], request['operationId']), targetId=target)
+            self.ledger.append(completed)
+        self.ledger.append(dict(fact('response', request['eventId'], request['operationId']), targetId=None))
+        self.assertEqual([], self.open().read(dict(field='eventId', value=scope['eventId']))['gaps'])
 
     def test_detect_missing_record_changed_content_and_truncation(self):
         for _ in range(3):
@@ -100,6 +156,23 @@ class JournalTest(unittest.TestCase):
         first.write_bytes(first_data)
         last.unlink()
         self.assertRaises(IntegrityError, self.open().verify)
+
+    def test_independent_checkpoint_catches_both_streams_cut_short(self):
+        anchors = WriteOnce(self.base / 'security')
+        self.ledger.append(dict(fact(), at='2026-12-31T07:00:00.0123456Z'))
+        verify_checkpoint(self.ledger.verify(), anchors)
+        self.ledger.append(fact())
+        verify_checkpoint(self.ledger.verify(), anchors)
+        for bucket in (self.ledger.primary, self.ledger.witness):
+            sorted(bucket.path.iterdir())[-1].unlink()
+        self.assertRaises(IntegrityError, verify_checkpoint, self.open().verify(), anchors)
+        self.assertRaises(ValueError, self.ledger.append, dict(fact(), at='2026-12-31T07:00:00'))
+
+    def test_same_confirmation_cannot_issue_another_grant(self):
+        intent = dict(fact('intent'), action='account.switch')
+        self.ledger.append(intent)
+        self.assertEqual(1, self.open().append(intent))
+        self.assertRaises(IntegrityError, self.open().append, dict(intent, eventId=uuid.uuid4().hex))
 
     def test_storage_adapter_requires_version_and_compliance(self):
         from unittest.mock import Mock

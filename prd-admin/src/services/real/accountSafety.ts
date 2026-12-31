@@ -13,7 +13,7 @@ export type AccountEvent = {
     parentSessionRef?: string; grantId?: string; grantOperationId?: string;
   };
   action: string; stage: string; result: string; permission: string;
-  targetId?: string; before?: string; after?: string;
+  targetId?: string; targets?: string[]; before?: string; after?: string;
 };
 export type AuditPage = { events: AccountEvent[]; head: number; next?: number; gaps: string[] };
 
@@ -32,4 +32,5 @@ export const queryAccounts = (field: string, value: string, cursor?: number) => 
   return apiRequest<AuditPage>(`${api.users.audit()}?${params}`);
 };
 
-export const endView = () => apiRequest<{ ended: boolean }>(api.users.endView(), { method: 'POST' });
+export const endView = () => apiRequest<{ ended: boolean }>(api.users.endView(), { method: 'POST', timeoutMs: 4000 });
+export const endSession = () => apiRequest<{ ended: boolean }>(api.users.endSession(), { method: 'POST', timeoutMs: 4000 });

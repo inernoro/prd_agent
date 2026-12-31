@@ -1,14 +1,36 @@
-using System.Collections.Concurrent;
-using System.Security.Claims;
-using System.Text.Json;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc.ApplicationParts;
+using Microsoft.AspNetCore.Mvc.Controllers;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Logging;
+using Microsoft.IdentityModel.Tokens;
 using MongoDB.Driver;
 using Moq;
+using PrdAgent.Api.Controllers.Api;
+using PrdAgent.Api.Controllers;
+using PrdAgent.Api.Middleware;
+using PrdAgent.Api.Models.Responses;
 using PrdAgent.Api.Services.AccountAudit;
+using PrdAgent.Api.Services;
 using PrdAgent.Core.Interfaces;
 using PrdAgent.Core.Models;
 using PrdAgent.Core.Security;
+using PrdAgent.Core.Services;
+using PrdAgent.Infrastructure.Services.AssetStorage;
+using PrdAgent.Infrastructure.Services;
+using System.Collections.Concurrent;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using System.Net;
+using System.Reflection;
+using System.Security.Claims;
+using System.Security.Cryptography;
+using System.Text.Json;
+using System.Text;
 using Xunit;
 
 namespace PrdAgent.Api.Tests.Services;
@@ -139,7 +161,9 @@ public sealed class AccountAuditTests
         Assert.Equal(UserStatus.Disabled, removed.Status);
         var receipt = Assert.Single(journal.Entries.Values.Where(e => e.Result == "removed"));
         Assert.Equal("actor-a", receipt.Identity.ActorId);
-        Assert.Equal(req.EventId, journal.Entries[receipt.ParentId!].ParentId);
+        var scope = journal.Entries[journal.Entries[receipt.ParentId!].ParentId!];
+        Assert.Equal(req.EventId, scope.ParentId);
+        Assert.Equal(plan.Snapshots.Keys.ToArray(), scope.Targets);
         Assert.DoesNotContain("never-record-this", JsonSerializer.Serialize(journal.Entries.Values));
         await db.Users.UpdateOneAsync(u => u.UserId == "observer-c", Builders<User>.Update.Set(u => u.DisplayName, "later"));
         var restore = Request(AccountChanges.Restore);
@@ -159,6 +183,7 @@ public sealed class AccountAuditTests
         journal.FailStage = null;
         await Service().DrainAsync(default);
         Assert.Equal("restored", journal.Entries[after.PendingAccountAudit!.EventId].Result);
+        Assert.Contains(journal.Entries.Values, e => e.Stage == "delivery" && e.ParentId == after.PendingAccountAudit.EventId);
         Assert.Null((await db.Users.Find(u => u.UserId == "viewer-b").SingleAsync()).PendingAccountAudit);
         Assert.Equal("changed", (await changes.ApplyAsync(plan, req, default)).Items[0].Result);
         var one = Request(AccountChanges.Remove);
@@ -167,5 +192,228 @@ public sealed class AccountAuditTests
         var p2 = await Plan(changes, cache.Object, two, "viewer-b");
         var competing = await Task.WhenAll(changes.ApplyAsync(p1, one, default), changes.ApplyAsync(p2, two, default));
         Assert.Equal(1, competing.Sum(r => r.DeletedCount));
+    }
+}
+
+
+// In-process ASP.NET routes, real signed synthetic credentials and CI-only Mongo.
+// The receipt store and cache are test doubles. No preview or live accounts.
+public sealed class AccountRouteTests
+{
+    private sealed class Controllers : IApplicationFeatureProvider<ControllerFeature>
+    {
+        public void PopulateFeature(IEnumerable<ApplicationPart> parts, ControllerFeature feature)
+        {
+            feature.Controllers.Clear();
+            foreach (var type in new[] { typeof(UsersController), typeof(GroupsController), typeof(AuthController), typeof(LabController),
+                         typeof(AccountSafetyController), typeof(AuthzController) })
+                feature.Controllers.Add(type.GetTypeInfo());
+        }
+    }
+
+    private sealed class Receipts : IAccountLedger
+    {
+        public readonly List<AccountAuditEvent> Events = new();
+        public string? OfflineAt { get; set; }
+
+        public Task AppendAsync(AccountAuditEvent entry, CancellationToken ct)
+        {
+            if (OfflineAt == entry.Stage) throw new LedgerUnavailableException();
+            Events.Add(entry);
+            return Task.CompletedTask;
+        }
+
+        public Task<AuditPage> ReadAsync(AuditQuery query, CancellationToken ct)
+        {
+            Assert.Equal("targetId", query.Field);
+            return Task.FromResult(new AuditPage(Events.Where(e => e.TargetId == query.Value).ToArray(),
+                Events.Count, null, []));
+        }
+    }
+
+    private static async Task<T> Read<T>(HttpResponseMessage response)
+    {
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var result = await response.Content.ReadFromJsonAsync<ApiResponse<T>>();
+        Assert.True(result?.Success == true);
+        return Assert.IsType<T>(result!.Data);
+    }
+
+    [Fact]
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
+    public async Task UsersRoutesPreserveVerifiedOriginAndRefuseUnconfirmedActions()
+    {
+        Assert.Equal("mongodb://127.0.0.1:27017", Environment.GetEnvironmentVariable("MONGODB_TEST_CONNECTION"));
+        await using var mongo = await RunMongoFixture.CreateAsync("map_account_routes");
+        var db = mongo.Db;
+        var actor = new User { UserId = "actor-a", Username = "fixture_a", Role = UserRole.ADMIN,
+            PermAllow = [AdminPermissionCatalog.Super] };
+        var member = new User { UserId = "viewer-b", Username = "fixture_b", Role = UserRole.QA,
+            PermAllow = [AdminPermissionCatalog.Access, AdminPermissionCatalog.GroupsRead] };
+        await db.Users.InsertManyAsync([actor, member]);
+        var cache = new Mock<ICacheManager>();
+        var values = new ConcurrentDictionary<string, object>();
+        void Register<T>() where T : class
+        {
+            cache.Setup(c => c.SetAsync(It.IsAny<string>(), It.IsAny<T>(), It.IsAny<TimeSpan?>()))
+                .Callback<string, T, TimeSpan?>((key, value, _) => values[key] = value).Returns(Task.CompletedTask);
+            cache.Setup(c => c.GetAsync<T>(It.IsAny<string>()))
+                .Returns((string key) => Task.FromResult(values.GetValueOrDefault(key) as T));
+        }
+        Register<AuthRefreshSession>();
+        Register<AccountPlan>();
+        Register<ViewGrant>();
+        cache.Setup(c => c.RemoveAsync(It.IsAny<string>())).Callback<string>(key => values.TryRemove(key, out _))
+            .Returns(Task.CompletedTask);
+        var receipts = new Receipts();
+        var secret = Convert.ToBase64String(RandomNumberGenerator.GetBytes(48));
+        var signer = new JwtService(secret, "fixture", "account-routes");
+        var auth = new AuthSessionService(cache.Object, secret);
+        var (session, refresh) = await auth.CreateRefreshSessionAsync(actor.UserId, "admin");
+        var users = new Mock<IUserService>();
+        users.Setup(s => s.GetByIdAsync(It.IsAny<string>())).Returns(async (string id) =>
+            await db.Users.Find(u => u.UserId == id).FirstOrDefaultAsync());
+
+        var builder = WebApplication.CreateBuilder();
+        builder.WebHost.UseTestServer();
+        builder.Logging.ClearProviders();
+        var services = builder.Services;
+        services.AddSingleton(db);
+        services.AddSingleton(cache.Object);
+        services.AddSingleton<IAccountLedger>(receipts);
+        services.AddSingleton<IJwtService>(signer);
+        services.AddSingleton<IAuthSessionService>(auth);
+        services.AddSingleton(users.Object);
+        services.AddSingleton<IAdminControllerScanner>(new AdminControllerScanner(
+            NullLogger<AdminControllerScanner>.Instance, typeof(UsersController).Assembly));
+        services.AddSingleton(Mock.Of<ISystemRoleCacheService>());
+        services.AddSingleton<IAdminPermissionService, AdminPermissionService>();
+        services.AddSingleton(Mock.Of<ILoginAttemptService>());
+        services.AddSingleton(Mock.Of<IIdGenerator>());
+        services.AddSingleton(Mock.Of<IAssetStorage>());
+        services.AddSingleton<ProfileAvatarGenerationCleanupService>();
+        services.AddSingleton(Mock.Of<IChatService>());
+        services.AddSingleton(Mock.Of<IMessageRepository>());
+        services.AddSingleton(Mock.Of<IGroupMessageStreamHub>());
+        services.AddSingleton(Mock.Of<ISessionService>());
+        services.AddSingleton(Mock.Of<IGroupMessageSeqService>());
+        services.AddScoped<AuditSessions>();
+        services.AddScoped<AccountChanges>();
+        services.AddControllers().AddApplicationPart(typeof(UsersController).Assembly)
+            .ConfigureApplicationPartManager(m => m.FeatureProviders.Add(new Controllers()));
+        services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer(options =>
+        {
+            options.MapInboundClaims = false;
+            options.TokenValidationParameters = new TokenValidationParameters
+            {
+                ValidIssuer = "fixture", ValidAudience = "account-routes",
+                IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(secret)),
+                ValidateIssuerSigningKey = true, ValidateIssuer = true, ValidateAudience = true, ValidateLifetime = true
+            };
+            options.Events = new JwtBearerEvents
+            {
+                OnTokenValidated = async context =>
+                {
+                    var principal = context.Principal!;
+                    var binding = context.HttpContext.RequestServices.GetRequiredService<AuditSessions>();
+                    if (!await binding.VerifyAsync(context.HttpContext, principal, principal.FindFirst("sub")!.Value,
+                        principal.FindFirst("sessionKey")!.Value)) context.Fail("inactive");
+                }
+            };
+        });
+        services.AddAuthorization();
+        await using var app = builder.Build();
+        app.UseAuthentication();
+        app.UseMiddleware<AccountPolicyDenialMiddleware>();
+        app.UseAuthorization();
+        app.UseMiddleware<AccountAuditMiddleware>();
+        app.UseMiddleware<AdminPermissionMiddleware>();
+        app.MapControllers();
+        await app.StartAsync();
+        using var client = app.GetTestClient();
+        const string remove = "/api/users/bulk-delete";
+        const string audit = "/api/users/safety/audit?field=targetId&value=viewer-b";
+        var ids = new[] { member.UserId };
+        Task<HttpResponseMessage> Prepare(string action) => client.PostAsJsonAsync("/api/users/safety/prepare", new { action, userIds = ids });
+        Task<HttpResponseMessage> Confirm(string path, ReviewPlan plan)
+        {
+            var msg = new HttpRequestMessage(HttpMethod.Post, path)
+            {
+                Content = JsonContent.Create(new { userId = member.UserId, userIds = ids, plan.Confirmation })
+            };
+            msg.Headers.Add("X-Account-Operation", plan.OperationId);
+            return client.SendAsync(msg);
+        }
+        void SignIn(string token) => client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync(audit)).StatusCode);
+        Assert.Contains(receipts.Events, e => e.Stage == "policy" && e.Identity.ActorId == "unknown");
+        var renewed = await Read<LoginResponse>(await client.PostAsJsonAsync("/api/v1/auth/refresh",
+            new { userId = actor.UserId, clientType = "admin", sessionKey = session, refreshToken = refresh }));
+        SignIn(renewed.AccessToken);
+        Assert.StartsWith(AuthRefreshSession.DirectAdminPrefix, session);
+        Assert.Equal(actor.UserId, (await cache.Object.GetAsync<AuthRefreshSession>(
+            CacheKeys.ForAuthRefresh(actor.UserId, "admin", session)))!.OriginUserId);
+        var legacy = await client.PostAsJsonAsync(remove, new { userIds = ids });
+        Assert.Equal(HttpStatusCode.Conflict, legacy.StatusCode);
+        Assert.Equal(HttpStatusCode.Gone, (await client.PostAsJsonAsync("/api/users/initialize", new { })).StatusCode);
+        var plan = await Read<ReviewPlan>(await Prepare(AccountChanges.Switch));
+        receipts.OfflineAt = "completion";
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, (await Confirm("/api/lab/impersonate", plan)).StatusCode);
+        Assert.Empty(values.Values.OfType<ViewGrant>());
+        receipts.OfflineAt = null;
+        plan = await Read<ReviewPlan>(await Prepare(AccountChanges.Switch));
+        var view = await Read<AdminImpersonateResponse>(await Confirm("/api/lab/impersonate", plan));
+        Assert.Equal(actor.UserId, view.ActorId);
+        SignIn(view.AccessToken);
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/api/authz/me")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/api/groups")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync("/api/users")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await client.PostAsJsonAsync(remove, new { userIds = ids })).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync(audit)).StatusCode);
+        var denied = Assert.Single(receipts.Events.Where(e => e.Identity.Source == AuditSessions.View &&
+            e.Action == AccountChanges.Remove && e.Result == "denied"));
+        Assert.Equal(actor.UserId, denied.Identity.ActorId);
+        Assert.Equal(member.UserId, denied.Identity.EffectiveId);
+        Assert.Equal(plan.OperationId, denied.Identity.GrantOperationId);
+        Assert.Equal(AuditSessions.Ref(session), denied.Identity.ParentSessionRef);
+        var grant = Assert.Single(values.Values.OfType<ViewGrant>());
+        Assert.Equal(grant.EventId, denied.Identity.GrantId);
+        Assert.Contains(receipts.Events, e => e.Action == "view.Authz.Me" && e.Result == "accepted");
+        Assert.Equal(HttpStatusCode.OK, (await client.PostAsync("/api/v1/auth/end-view", null)).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync("/api/authz/me")).StatusCode);
+
+        // Fresh independent login. No mechanism converts B's view credential back to A.
+        var (fresh, _) = await auth.CreateRefreshSessionAsync(actor.UserId, "admin");
+        SignIn(signer.GenerateAccessToken(actor, "admin", fresh, 1));
+        var (oldSession, _) = await auth.CreateRefreshSessionAsync(member.UserId, "admin");
+        var oldMember = signer.GenerateAccessToken(member, "admin", oldSession, 1);
+        var removePlan = await Read<ReviewPlan>(await Prepare(AccountChanges.Remove));
+        receipts.OfflineAt = "scope";
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, (await Confirm(remove, removePlan)).StatusCode);
+        Assert.Null((await db.Users.Find(u => u.UserId == member.UserId).SingleAsync()).Removal);
+        receipts.OfflineAt = null;
+        var result = await Read<ChangeReceipt>(await Confirm(remove, removePlan));
+        Assert.Equal("removed", Assert.Single(result.Items).Result);
+        Assert.Equal("replayed", Assert.Single((await Read<ChangeReceipt>(await Confirm(remove, removePlan))).Items).Result);
+        var page = await Read<AuditPage>(await client.GetAsync(audit));
+        var removed = Assert.Single(page.Events.Where(e => e.Result == "removed"));
+        Assert.Equal(actor.UserId, removed.Identity.ActorId);
+        Assert.Equal(removePlan.OperationId, removed.OperationId);
+        Assert.Equal(AuditSessions.Ref(fresh), removed.Identity.SessionRef);
+        SignIn(oldMember);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync("/api/authz/me")).StatusCode);
+        SignIn(signer.GenerateAccessToken(actor, "admin", fresh, 1));
+        var restore = await Read<ReviewPlan>(await Prepare(AccountChanges.Restore));
+        var restored = await Read<ChangeReceipt>(await Confirm("/api/users/safety/restore", restore));
+        Assert.Equal("restored", Assert.Single(restored.Items).Result);
+        Assert.Equal(HttpStatusCode.OK, (await client.PostAsync("/api/v1/auth/end-session", null)).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync(audit)).StatusCode);
+        SignIn(oldMember);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync("/api/authz/me")).StatusCode);
+        var recovered = await db.Users.Find(u => u.UserId == member.UserId).SingleAsync();
+        var (newSession, _) = await auth.CreateRefreshSessionAsync(member.UserId, "admin");
+        SignIn(signer.GenerateAccessToken(recovered, "admin", newSession, 1));
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/api/authz/me")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync(audit)).StatusCode);
     }
 }
