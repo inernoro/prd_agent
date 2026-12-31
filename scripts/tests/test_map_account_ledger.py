@@ -163,6 +163,29 @@ class JournalTest(unittest.TestCase):
         self.ledger.append(dict(fact('response', request['eventId'], request['operationId']), targetId=None))
         self.assertEqual([], self.open().read(dict(field='eventId', value=scope['eventId']))['gaps'])
 
+    def test_scheduled_verification_also_inspects_both_unpublished_tails(self):
+        self.ledger.append(fact())
+        head, _ = self.ledger._head()
+        self.ledger.append(fact())
+        self.assertEqual(1, len(self.ledger.verify(through=head)))
+        # The independent custodian simulates lost publication and missing objects.
+        published = sorted(self.ledger.primary.index.glob('published.*'))
+        published[-1].unlink()
+        future = dt.datetime.now(dt.timezone.utc) + dt.timedelta(minutes=6)
+        self.assertRaisesRegex(IntegrityError, 'unpublished tail', self.ledger.verify, head, future)
+        second = sorted(self.ledger.primary.path.iterdir())[-1]
+        original = second.read_bytes()
+        second.unlink()
+        self.assertRaisesRegex(IntegrityError, 'orphan witness', self.ledger.verify, head)
+        second.write_bytes(original)
+        published[-1].touch()
+        self.ledger.append(fact())
+        for marker in sorted(self.ledger.primary.index.glob('published.*'))[1:]:
+            marker.unlink()
+        self.assertRaisesRegex(IntegrityError, 'unexpected tail', self.ledger.verify, head)
+        second.unlink()
+        self.assertRaisesRegex(IntegrityError, 'broken chain', self.ledger.verify, head)
+
     def test_detect_missing_record_changed_content_and_truncation(self):
         for _ in range(3):
             self.ledger.append(fact())

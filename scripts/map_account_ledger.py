@@ -13,7 +13,6 @@ import os
 import random
 import re
 import time
-from itertools import islice
 
 
 def encode(value):
@@ -173,16 +172,35 @@ class Journal:
     def __init__(self, primary, witness):
         self.primary, self.witness = primary, witness
 
-    def verify(self, through=None):
-        # A scheduled check pins the published prefix before reading either copy.
-        # Later commits are outside this check and will be included in the next one.
-        rows = list(islice(self.primary.entries(), through))
-        copies = list(islice(self.witness.entries(), through))
+    def verify(self, through=None, now=None):
+        # The checkpoint is pinned, but both *entire* namespaces are checked. A
+        # second scan may see legitimate appends since the first scan started.
+        rows, copies = list(self.primary.entries()), list(self.witness.entries())
         checked(rows)
         checked(copies)
-        if rows != copies or (through is not None and len(rows) != through):
+        if through is None:
+            if rows != copies:
+                raise IntegrityError('checkpoint mismatch')
+            return rows
+        common = min(len(rows), len(copies))
+        if common < through or rows[:common] != copies[:common]:
             raise IntegrityError('checkpoint mismatch')
-        return rows
+        # A witness can never precede its primary. Resolve a racing primary
+        # listing by re-reading the exact keys, never by guessing from time.
+        for row in copies[common:]:
+            if self.primary.get(row['sequence']) != row:
+                raise IntegrityError('orphan witness')
+        latest, _ = self._head()
+        if latest < through or max(len(rows), len(copies)) > latest+1 or len(rows) > len(copies)+1:
+            raise IntegrityError('unexpected tail')
+        if len(rows) > common and len(rows) <= latest and self.witness.get(len(rows)) != rows[-1]:
+            raise IntegrityError('missing witness')
+        longest = rows if len(rows) >= len(copies) else copies
+        if len(longest) > latest:
+            threshold = (now or dt.datetime.now(dt.timezone.utc)) - dt.timedelta(minutes=5)
+            if dt.datetime.fromisoformat(longest[-1]['receivedAt']) < threshold:
+                raise IntegrityError('unpublished tail')
+        return rows[:through]
 
     def _pair(self, n):
         row = self.primary.get(n)
@@ -375,10 +393,6 @@ def lambda_handler(request, _context):
             head, _ = journal._head()
             rows = journal.verify(through=head)
             threshold = dt.datetime.now(dt.timezone.utc) - dt.timedelta(minutes=5)
-            pending = journal.primary.get(head+1)
-            if (pending and dt.datetime.fromisoformat(pending['receivedAt']) < threshold
-                    and journal._head()[0] == head):
-                raise IntegrityError('unpublished tail')
             if os.environ['CHECKPOINT_ACCOUNT'] in (os.environ['PRIMARY_ACCOUNT'], os.environ['WITNESS_ACCOUNT']):
                 raise IntegrityError('checkpoint must have a separate owner')
             verify_checkpoint(rows, bucket('CHECKPOINT'))
