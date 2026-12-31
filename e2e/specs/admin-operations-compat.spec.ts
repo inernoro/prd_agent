@@ -79,28 +79,41 @@ for (const { width, height, colorScheme } of [
     const list = page.getByRole('region', { name: '已签发 Key' });
     const rows = list.locator('[data-agent-key-id]');
     await expect(rows).toHaveCount(50);
-    await expect(rows.first()).toContainText('AI Agent 签发');
     await expect(rows.first()).toContainText('读写');
     await expect(rows.nth(1)).toContainText('旧版完整权限');
     await list.getByRole('button', { name: '再显示 50 把，共 101 把' }).click();
     await expect(rows).toHaveCount(100);
-    await rows.first().getByRole('button', { name: '吊销', exact: true }).click();
-    await expect(page.getByRole('button', { name: '确认吊销' })).toBeVisible();
-    // 列表可能早于 Agent 第一次使用：不能断言“从未被使用”，后果始终写明。
-    await expect(page.getByRole('dialog', { name: /^吊销 / })).toContainText('上次读取列表时它还没被用过。正在用它的 Agent 会立刻断开。');
+    const revoke = rows.first().getByRole('button', { name: width === 390 ? '吊销此 Key' : '吊销', exact: true });
+    if (width === 390) {
+      await expect(revoke).toHaveCount(0);
+      await rows.first().getByRole('button', { name: '测试密钥 1', exact: true }).click();
+    }
+    await expect(rows.first().getByText('AI Agent 签发', { exact: true })).toBeVisible();
+    await revoke.click();
+    const confirmation = page.getByRole('dialog', { name: '吊销 测试密钥 1？', exact: true });
+    await expect(confirmation.getByRole('button', { name: '确认吊销' })).toBeVisible();
+    await expect(confirmation).toContainText('窄屏样例项目（fixture-project） · 编号 fixture-0');
+    // 没有使用记录不能证明没有依赖，吊销会影响所有复用该 Key 的工作区。
+    await expect(confirmation).toContainText('暂无使用记录，仍可能有脚本依赖它。');
+    await expect(confirmation).toContainText('所有使用这把 Key 的工作区将失去这把 Key 的访问权。');
     await page.keyboard.press('Escape');
     await expect(page.getByRole('button', { name: '确认吊销' })).toBeHidden();
 
     await page.getByRole('button', { name: '签发新 Key', exact: true }).click();
     const dialog = page.getByRole('dialog', { name: '签发新 Key' });
     await expect(dialog.getByRole('combobox', { name: '能访问' })).toHaveValue(target.projectId);
-    await expect(dialog.getByRole('button', { name: '永久', exact: true })).toHaveAttribute('aria-pressed', 'true');
+    const expiry = dialog.getByRole('combobox', { name: '有效期', exact: true });
+    if (width === 390) await expect(expiry).toHaveValue('never');
+    else await expect(dialog.getByRole('button', { name: '永久', exact: true })).toHaveAttribute('aria-pressed', 'true');
     await expect(dialog.getByRole('button', { name: '签发', exact: true })).toBeInViewport({ ratio: 1 });
     await dialog.getByRole('button', { name: '项目管理员', exact: true }).click();
     await dialog.getByRole('button', { name: '再加上工程规划或设计稿的权限' }).click();
     await dialog.getByRole('group', { name: '设计稿' }).getByRole('button', { name: '看和发布' }).click();
     await expect(dialog.getByRole('region', { name: '这把 Key 能做什么' })).toContainText('发布设计稿');
-    await dialog.getByRole('button', { name: '7 天', exact: true }).click();
+    if (width === 390) {
+      await expiry.selectOption({ label: '7 天' });
+      await expect(expiry).toHaveValue('7');
+    } else await dialog.getByRole('button', { name: '7 天', exact: true }).click();
     await dialog.getByRole('button', { name: '签发', exact: true }).click();
     await expect(page.getByRole('textbox', { name: '完整 Key 明文' })).toHaveValue('fixture-plaintext');
     expect(signed).toHaveLength(1);
@@ -217,6 +230,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     } }));
     let reads = 0;
     const pending = [{ id: 'pending-one', opId: 'shell.run', opName: '隔离运维请求', opDanger: 'destructive',
+      purpose: '核对磁盘剩余容量', args: { command: 'df -h' },
       requestedBy: '其他 Agent', requestedAt: '2026-01-01T00:00:00Z', callerKey: 'fixture', status: 'pending' }];
     const mutations: string[] = [];
     page.on('request', req => {
@@ -234,8 +248,13 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
       body: `retry: 100\nevent: heartbeat\ndata: ${JSON.stringify({ ts: new Date().toISOString(), data: {} })}\n\n`,
     }));
     await page.goto(`http://127.0.0.1:5273/release-console?project=${target.projectId}&mode=batch`);
-    const dialog = page.getByRole('dialog', { name: '需要你的明确授权', exact: true });
+    const dialog = page.getByRole('dialog', { name: '需要你的明确授权，在 CDS 主机上执行命令，高危', exact: true });
+    const command = dialog.getByLabel('要执行的内容', { exact: true });
     await expect(dialog).toContainText('其他 Agent');
+    await expect(dialog).toContainText('核对磁盘剩余容量');
+    await expect(dialog).toContainText('当前 CDS 主机 / root');
+    await expect(dialog).toContainText('可能修改文件、数据或服务');
+    await expect(command).toHaveText('df -h');
     await reachable(dialog.getByRole('button', { name: '关闭', exact: true }));
     await dialog.getByRole('button', { name: '关闭', exact: true }).click();
     const afterCloseReads = reads;
@@ -244,9 +263,10 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     await page.getByRole('combobox', { name: '当前项目', exact: true }).click({ trial: true });
     expect(mutations).toEqual([]);
     const beforeNewRequestReads = reads;
-    pending.unshift({ ...pending[0], id: 'pending-two', opName: '新的隔离运维请求' });
+    pending.unshift({ ...pending[0], id: 'pending-two', purpose: '核对主机运行时长', args: { command: 'uptime' } });
     await expect.poll(() => reads, { timeout: 15000 }).toBeGreaterThan(beforeNewRequestReads);
-    await expect(dialog).toContainText('新的隔离运维请求');
+    await expect(dialog).toContainText('核对主机运行时长');
+    await expect(command).toHaveText('uptime');
     await dialog.getByRole('button', { name: '关闭', exact: true }).click();
     expect(mutations).toEqual([]);
 
@@ -262,13 +282,17 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     await expect(rejected.getByRole('button')).toHaveCount(0);
     const requests = panel.getByRole('region', { name: '运维操作待授权' });
     await expect(requests.getByRole('button')).toHaveCount(2);
-    await requests.getByRole('button', { name: /pending-one/ }).click();
+    const previous = requests.getByRole('button', { name: /pending-one/ });
+    await expect(previous).toContainText('核对磁盘剩余容量');
+    await previous.click();
     if (viewport.width === 390) await expect(page.locator('.cds-mobile-drawer')).toHaveAttribute('aria-hidden', 'true');
-    await expect(dialog.getByText('隔离运维请求', { exact: true })).toBeVisible();
+    await expect(dialog).toContainText('核对磁盘剩余容量');
+    await expect(command).toHaveText('df -h');
     await expect(dialog.getByText('pending-one', { exact: true })).toBeVisible();
     await dialog.getByRole('button', { name: '稍后处理', exact: true }).click();
     await page.reload();
-    await expect(dialog).toContainText('新的隔离运维请求');
+    await expect(dialog).toContainText('核对主机运行时长');
+    await expect(command).toHaveText('uptime');
     await expect(dialog).toContainText('共 2 笔待授权');
     await expect(dialog.getByText('pending-two', { exact: true })).toBeVisible();
     await dialog.getByRole('button', { name: '稍后处理', exact: true }).click();
