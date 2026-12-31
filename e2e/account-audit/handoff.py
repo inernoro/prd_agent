@@ -82,6 +82,28 @@ def accept():
     receive_signal('ack','independent-copy-locked')
 
 
+def wait_recovery():
+    # Bound inactivity, not the entire recovery and subsequent browser exercise.
+    # The hosted job's separate timeout still bounds total run time.
+    observed = 0
+    since = time.monotonic()
+    while time.monotonic() - since < 360:
+        events = [json.loads(s[10:]) for s in docker('logs',receiver).splitlines() if s.startswith('MAP-DRILL ')]
+        if len(events) > observed:
+            observed, since = len(events), time.monotonic()
+            event = events[-1]
+            assert event['ticket']==ticket and event['commit']==commit and event['role']=='receiver'
+            print('Receiver progress', event['stage'], flush=True)
+            if event['stage']=='failed':
+                raise RuntimeError('receiver failed at '+event['failedAt'])
+            if event['stage']=='host-recovered':
+                return event
+        if docker('inspect','--format','{{.State.Running}}',receiver) != 'true':
+            raise RuntimeError('receiver stopped')
+        time.sleep(2)
+    raise TimeoutError('no recovery progress for six minutes')
+
+
 def restore():
     # No post-cut source receipt or selection hints enter the restoration. Only the
     # control plane's completion status releases this gate, even if source logs are lost.
@@ -98,7 +120,7 @@ def restore():
     else:
         raise TimeoutError('source retirement not established')
     docker('exec',receiver,'sh','-c','printf restore > /tmp/handoff/go && mv /tmp/handoff/go /tmp/handoff/retired')
-    record = wait(receiver,'host-recovered')
+    record = wait_recovery()
     assert record['commit']==commit and record['ticket']==ticket and record['role']=='receiver'
     assert record['targetHost']==hashlib.sha256(Path('/proc/sys/kernel/random/boot_id').read_bytes()).hexdigest()
     assert record['source']!=record['targetHost'] and record['protectedPrefixVerified']
