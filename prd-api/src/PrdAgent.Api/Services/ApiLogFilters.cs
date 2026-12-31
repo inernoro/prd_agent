@@ -32,19 +32,23 @@ internal static partial class ApiLogQueries
                 Contains(start, mid), Contains(mid, end)
             });
         }
+        // 查询谓词会匹配数组里的任意元素。旧格式在同一次读取中取交集，不把整组再读一遍。
+        static BsonDocument Matches(string field, BsonArray options, BsonDocument scalar) =>
+            new("$cond", new BsonArray
+            {
+                new BsonDocument("$isArray", field),
+                new BsonDocument("$ne", new BsonArray
+                {
+                    new BsonDocument("$setIntersection", new BsonArray { field, options }), new BsonArray()
+                }),
+                scalar
+            });
         var excluded = new BsonDocument("$or", new BsonArray
         {
-            new BsonDocument("$eq", new BsonArray { "$Status", "running" }), Contains(0, values.Length)
+            Matches("$Status", new BsonArray { "running" }, new BsonDocument("$eq", new BsonArray { "$Status", "running" })),
+            Matches("$Path", paths, Contains(0, values.Length))
         });
-        // 老数据的数组字段不能用标量表达式代替原始匹配，单独标出后交回原查询。
-        var arrays = new BsonDocument("$or", new BsonArray
-        {
-            new BsonDocument("$isArray", "$Path"), new BsonDocument("$isArray", "$Status")
-        });
-        group["_id"] = new BsonDocument("$cond", new BsonArray
-        {
-            arrays, "array", new BsonDocument("$cond", new BsonArray { excluded, BsonNull.Value, VisibleAt(cutoff) })
-        });
+        group["_id"] = new BsonDocument("$cond", new BsonArray { excluded, BsonNull.Value, VisibleAt(cutoff) });
         group["AppName"] = new BsonDocument("$addToSet", "$AppName");
         group["ClientType"] = new BsonDocument("$addToSet", "$ClientType");
         return true;

@@ -1327,7 +1327,13 @@ public class ApiLogQueriesTests
                 Assert.Equal("$ClientType", fields["ClientType"]["$addToSet"]);
                 Assert.Equal("$AppName", fields["AppName"]["$addToSet"]);
                 Assert.Equal(30001, fields["ids"]["$maxN"]["n"]);
-                Assert.Contains("/auth", fields["_id"].ToJson());
+                var exclusion = fields["_id"]["$cond"][0]["$or"];
+                var arrays = exclusion.AsBsonArray.Select(rule => rule["$cond"]).ToArray();
+                Assert.Equal(new[] { "$Status", "$Path" }, arrays.Select(rule => rule[0]["$isArray"].AsString));
+                Assert.Equal(new BsonArray { "running" }, arrays[0][1]["$ne"][0]["$setIntersection"][1]);
+                Assert.Equal(new BsonArray { "/auth", "/logs" }, arrays[1][1]["$ne"][0]["$setIntersection"][1]);
+                Assert.All(arrays, rule => Assert.Empty(rule[1]["$ne"][1].AsBsonArray));
+                Assert.Contains("/auth", arrays[1][2].ToJson());
                 Assert.Contains("$EndedAt", fields["_id"].ToJson());
                 Assert.Equal(1, stages[1]["$project"]["ClientType"]);
                 Assert.Equal(1, stages[1]["$project"]["AppName"]);

@@ -55,9 +55,6 @@ internal static partial class ApiLogQueries
             ct.ThrowIfCancellationRequested();
             meta.Publish(CollectOptions(groups));
             groups.RemoveAll(g => g["_id"].IsBsonNull);
-            if (groups.Any(g => !g["_id"].IsBoolean))
-                return await RankAsync(logs, moving!.Value.Apply(filter), take, true, false, started, ct,
-                    new BsonDocument("$natural", -1));
         }
         var ranked = moving?.At == null ? groups.SingleOrDefault() : VisibleGroup(groups);
         if (ranked == null || VerifyCandidates(ranked, take)) return ranked;
