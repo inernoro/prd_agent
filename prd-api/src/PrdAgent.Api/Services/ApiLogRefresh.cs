@@ -192,6 +192,12 @@ internal static partial class ApiLogQueries
         return visible;
     }
 
+    internal static TimeSpan ProbeBudget(TimeSpan elapsed, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        return HistoryStageLimit(elapsed, TimeSpan.FromSeconds(1));
+    }
+
     private static async Task<RefreshResult> RefreshAsync(IMongoCollection<ApiRequestLog> logs,
         FilterDefinition<ApiRequestLog> filter, OpenTime cutoff, Block? previous, int take,
         BsonDateTime floor, bool trackOldest, long started, CancellationToken ct)
@@ -199,18 +205,20 @@ internal static partial class ApiLogQueries
         WriteStamp? stamp = null;
         BsonValue? anchor = null;
         var empty = false;
+        var budget = ProbeBudget(Stopwatch.GetElapsedTime(started), ct);
         try
         {
             // 探测与增量读取共用一个小预算。完整统计始终在此作用域之外，保留原请求截止时间。
             using var probe = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            probe.CancelAfter(HistoryStageLimit(Stopwatch.GetElapsedTime(started), TimeSpan.FromSeconds(1)));
+            probe.CancelAfter(budget);
             var plan = await InspectAsync(logs, filter, cutoff, previous, take, started, probe.Token);
             if (plan.Updated != null) return plan.Updated;
             (stamp, anchor, empty) = (plan.Stamp, plan.Anchor, plan.Empty);
         }
         catch (Exception ex) when (ex is MongoException or TimeoutException or OperationCanceledException)
         {
-            ct.ThrowIfCancellationRequested();
+            // 等待扫描锁或核对中用完总预算时，已无法重算，保留原请求超时语义。
+            _ = ProbeBudget(Stopwatch.GetElapsedTime(started), ct);
             ProbeFailures.Record();
             Serilog.Log.Warning("API 日志增量核对失败，改用完整统计。Failure={Failure} MongoCode={Code}",
                 ex.GetType().Name, (ex as MongoCommandException)?.Code);

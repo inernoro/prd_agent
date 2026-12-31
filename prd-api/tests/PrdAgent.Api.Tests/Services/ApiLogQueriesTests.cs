@@ -1087,6 +1087,19 @@ public class ApiLogQueriesTests
     }
 
     [Fact]
+    public void ProbeBudgetPreservesCallerCancellationAndTheRemainingRequestLimit()
+    {
+        var limit = ApiLogQueries.RequestLimit;
+        Assert.Equal(TimeSpan.FromSeconds(1), ApiLogQueries.ProbeBudget(TimeSpan.Zero, default));
+        Assert.Equal(TimeSpan.FromMilliseconds(1), ApiLogQueries.ProbeBudget(limit - TimeSpan.FromMilliseconds(1), default));
+        Assert.Throws<OperationCanceledException>(() => ApiLogQueries.ProbeBudget(limit - TimeSpan.FromTicks(1), default));
+        Assert.Throws<OperationCanceledException>(() => ApiLogQueries.ProbeBudget(limit, default));
+        var cancelled = new CancellationToken(true);
+        var failure = Assert.Throws<OperationCanceledException>(() => ApiLogQueries.ProbeBudget(TimeSpan.Zero, cancelled));
+        Assert.Equal(cancelled, failure.CancellationToken);
+    }
+
+    [Fact]
     public void OnlyAnObservedAppendMayUseTheBoundedRead()
     {
         var process = ObjectId.GenerateNewId();
