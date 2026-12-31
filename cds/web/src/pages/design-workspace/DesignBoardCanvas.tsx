@@ -888,11 +888,6 @@ export function DesignBoardCanvas({
     sheets: ensureBoardSheets(rawActiveBoard),
   });
 
-  useEffect(() => {
-    setPresentSheetMenuOpen(false);
-    setMobileMoreSheetOpen(false);
-  }, [presentMode, rawActiveBoard.id]);
-
   const boardSessionKeyRef = useRef(`${projectId}:${rawActiveBoard.id}:${actorId}`);
 
   useEffect(() => {
@@ -935,6 +930,10 @@ export function DesignBoardCanvas({
       window.removeEventListener('resize', syncMobile);
     };
   }, []);
+  useEffect(() => {
+    setPresentSheetMenuOpen(false);
+    setMobileMoreSheetOpen(false);
+  }, [presentMode, rawActiveBoard.id, isMobile]);
   useEffect(() => {
     if (!presentSheetMenuOpen || isMobile) return undefined;
     const onPointerDown = (event: MouseEvent) => {
@@ -4587,6 +4586,7 @@ export function DesignBoardCanvas({
     const handleSelectPresentSheet = (targetSheetId: string) => {
       pendingSheetNarrowRef.current = null;
       setPresentSheetMenuOpen(false);
+      if (targetSheetId === currentPresentSheet.id) return;
       if (effectivePresentScope === 'all') {
         const firstInTarget = presentPlaylist.find(item => item.sheet.id === targetSheetId);
         if (firstInTarget) {
