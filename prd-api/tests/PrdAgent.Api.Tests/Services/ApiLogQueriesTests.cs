@@ -1279,6 +1279,7 @@ public class ApiLogQueriesTests
     [InlineData("append-during-read", 1, 1_103_702)]
     [InlineData("later-during-read", 1, 1_103_702)]
     [InlineData("changed-during-later-check", 2, 1_103_699)]
+    [InlineData("append-after-later-check", 2, 1_103_699)]
     [InlineData("move-anchor", 1, 1_103_702)]
     [InlineData("continuous", 2, 1_103_699)]
     [InlineData("unchanged", 1, 1_103_701)]
@@ -1327,6 +1328,7 @@ public class ApiLogQueriesTests
                 if (stats >= 3 && scenario is "append-during-read" or "move-anchor" or "continuous" or
                     "later-during-read" or "changed-during-later-check")
                     n = scenario == "continuous" ? stats : 3;
+                if (stats >= 3 && scenario == "append-after-later-check") n = stats == 3 ? 3 : 4;
                 var mutation = scenario == "replacement" && stats > 1 || scenario == "during-read" && stats == 3;
                 if (scenario == "changed-during-later-check" && stats >= 4) mutation = true;
                 if (scenario == "stats-timeout") throw new TimeoutException();
@@ -1348,6 +1350,8 @@ public class ApiLogQueriesTests
                         Assert.Equal(2, stages[0]["$limit"].ToInt32());
                         var ms = clock.Now.ToUnixTimeMilliseconds();
                         if (scenario is "later-during-read" or "changed-during-later-check") ms++;
+                        // 第三次采样后的第一条确实更晚，但最终确认又插入了等于截止时间的可见记录。
+                        if (scenario == "append-after-later-check" && stats == 3) ms++;
                         return Result(new BsonDocument { { "_id", "more" }, { "bytes", 123 },
                             { "StartedAt", new BsonDateTime(1000) }, { "EndedAt", new BsonDateTime(ms) } },
                             new BsonDocument { { "_id", stats == 3 ? "z" : "more" }, { "bytes", 123 } });
@@ -1359,7 +1363,8 @@ public class ApiLogQueriesTests
                         return Result(new BsonDocument { { "_id", "later" }, { "bytes", 123 } },
                             new BsonDocument { { "_id", "z" }, { "bytes", 123 } });
                     }
-                    if (stats >= 3 && scenario is "append-during-read" or "move-anchor" or "continuous" or "changed-during-later-check")
+                    if (stats >= 3 && scenario is "append-during-read" or "move-anchor" or "continuous" or
+                        "changed-during-later-check" or "append-after-later-check")
                     {
                         Assert.Equal(4, stages[0]["$limit"].ToInt32());
                         return Result(new BsonDocument { { "_id", "more" }, { "bytes", 123 } },

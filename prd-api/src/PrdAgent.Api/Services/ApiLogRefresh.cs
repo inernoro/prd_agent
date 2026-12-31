@@ -403,8 +403,8 @@ internal static partial class ApiLogQueries
         if (!TailMatches(rows, anchor, n, after.Bytes - before.Bytes) ||
             !rows.Take(n).All(row => Later(row, "StartedAt") || cutoff.ExcludeRunning && Later(row, "EndedAt")))
             return false;
-        var confirmed = await ReadStampAsync(logs, started, ct);
-        return confirmed != null && after.AppendLength(confirmed) != null;
+        // 最后一次读取若又有追加，尚未核对其时间，不能据此发布早先的总数。
+        return after == await ReadStampAsync(logs, started, ct);
     }
 
     private static async Task<((Position[] Keys, long Count, long Bytes) Window, BsonArray? Deferred)?> RecheckAsync(IMongoCollection<ApiRequestLog> logs,
