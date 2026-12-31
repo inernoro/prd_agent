@@ -8,6 +8,9 @@ using PrdAgent.LlmGw.Alerts;
 using PrdAgent.LlmGw.ProactiveGovernance;
 using PrdAgent.LlmGw.Lifecycle;
 using PrdAgent.LlmGw.ModelAdvisories;
+using PrdAgent.LlmGw.Audits;
+using PrdAgent.LlmGw.Pricing;
+using PrdAgent.LlmGw.Mcp;
 // AI 大模型网关 —— 独立观测/登录后端（与 MAP 物理隔离）。
 //
 // 设计意图（见 doc/design.platform.llm-gateway.physical-isolation.md）：
@@ -3954,6 +3957,10 @@ app.MapPocketGroupEndpoints(jsonOptions);
 app.MapProactiveGovernanceEndpoints(gatewayDatabase, mapDatabase, config, jsonOptions, internalTenantId);
 app.MapOneClickUnbindDeleteEndpoints(gatewayDatabase, mapDatabase, jsonOptions, internalTenantId);
 app.MapPinnedModelAutoSyncEndpoints(jsonOptions);
+app.MapAutoPricingCollectorEndpoints(gatewayDatabase, mapDatabase, config, jsonOptions, internalTenantId);
+app.MapGatewayMcpEndpoints(gatewayDatabase, mapDatabase, config, jsonOptions, internalTenantId);
+app.MapSplitGovernanceEndpoints(gatewayDatabase, mapDatabase, config, jsonOptions, internalTenantId);
+app.MapTamperEvidentAuditEndpoints(gatewayDatabase, mapDatabase, jsonOptions, internalTenantId);
 
 app.MapGet("/gw/platforms", async (HttpContext http) =>
 {
@@ -17444,7 +17451,7 @@ static async Task WriteOperationAuditAsync(
             { "UserAgent", ToBsonAuditValue(http.Request.Headers.UserAgent.ToString()) },
             { "CreatedAt", DateTime.UtcNow },
         };
-        await audits.InsertOneAsync(doc);
+        await AuditHashChain.AppendAsync(audits, doc);
     }
     catch (Exception ex)
     {
@@ -17482,6 +17489,7 @@ static async Task<string> BeginRequiredOperationAuditAsync(
         { "ActorUsername", ToBsonAuditValue(actorUsername) },
         { "Success", false },
         { "State", "pending" },
+        { "ChainStatus", "pending" },
         { "Reason", "pending" },
         { "Changes", changes },
         { "RemoteIp", ToBsonAuditValue(GetClientIp(http)) },
@@ -17510,6 +17518,7 @@ static async Task CompleteRequiredOperationAuditAsync(
             .Set("CompletedAt", DateTime.UtcNow));
     if (result.ModifiedCount != 1)
         throw new InvalidOperationException($"Required operation audit {auditId} could not be completed.");
+    await AuditHashChain.SealExistingAsync(audits, tenantId, auditId);
 }
 
 static async Task TryCompleteRequiredOperationAuditAsync(
@@ -17560,7 +17569,7 @@ static async Task WriteSystemOperationAuditAsync(
             { "UserAgent", "startup" },
             { "CreatedAt", DateTime.UtcNow },
         };
-        await audits.InsertOneAsync(doc);
+        await AuditHashChain.AppendAsync(audits, doc);
     }
     catch (Exception ex)
     {

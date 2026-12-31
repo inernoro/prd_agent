@@ -1,11 +1,24 @@
-// GW 操作审计：只读展示 llm_gateway.llmgw_operation_audits，默认隐藏系统会话巡检噪音，支持每栏点击即筛选与右侧抽屉详情。
-import { useEffect, useMemo, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
-import { SlidersHorizontal, X } from 'lucide-react';
+// GW 操作审计：不可篡改 SHA-256 哈希链校验 + 用户全链路轨迹 + 全量操作账本。
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
+import { ArrowRight, RefreshCw, ShieldAlert, ShieldCheck, SlidersHorizontal, X } from 'lucide-react';
 import { getOperationAudits } from '@/lib/api';
+import {
+  formatHashShort,
+  getAuditActors,
+  getAuditChainIndex,
+  getAuditIntegrity,
+  getUserAuditTimeline,
+  type AuditActorOption,
+  type AuditChainIndexItem,
+  type AuditChainIntegrityResponse,
+  type UserTimelineItem,
+  type UserTimelineResponse,
+} from '@/lib/platformOpsApi';
+import { buildLogRequestHref } from '@/lib/logNavigation';
 import type { OperationAuditItem, OperationAuditsData } from '@/lib/types';
 import { Button, SectionLoader } from '@/components/ui';
-import { Dot, Seg } from '@/components/a3/kit';
+import { Dot, Seg, Tag } from '@/components/a3/kit';
 import { MobileBottomSheet } from '@/components/a3/MobileBottomSheet';
 import {
   AuditDetailDrawer,
@@ -23,10 +36,78 @@ const SINCE_OPTIONS = [
   { label: '最近 24 小时', value: '24' },
   { label: '最近 7 天', value: '168' },
 ];
+const TIMELINE_RANGES = [
+  { label: '24h', hours: 24 },
+  { label: '7d', hours: 168 },
+  { label: '30d', hours: 720 },
+];
+const TIMELINE_CATEGORIES = [
+  { key: 'all', label: '全部' },
+  { key: 'auth', label: '认证' },
+  { key: 'config', label: '配置' },
+  { key: 'key', label: '密钥' },
+  { key: 'mcp', label: 'MCP' },
+  { key: 'traffic', label: '调用' },
+];
+
+function categoryLabel(cat: string): string {
+  if (cat === 'auth') return '认证';
+  if (cat === 'key') return '密钥';
+  if (cat === 'mcp') return 'MCP';
+  if (cat === 'traffic') return '调用';
+  return '配置';
+}
+
+function chainDotTone(status?: string | null): 'ok' | 'err' | 'off' {
+  if (status === 'sealed') return 'ok';
+  if (status === 'tampered') return 'err';
+  return 'off';
+}
+
+function timelineToOperationItem(entry: UserTimelineItem, actor: string): OperationAuditItem {
+  return {
+    id: entry.id,
+    action: entry.action || entry.title,
+    targetType: entry.targetType || 'operation',
+    targetId: entry.targetId,
+    targetName: entry.targetName || entry.title,
+    actorUsername: actor,
+    success: entry.success,
+    reason: entry.reason,
+    changesJson: entry.changesJson || '{}',
+    remoteIp: entry.remoteIp,
+    userAgent: entry.userAgent,
+    createdAt: entry.timestamp,
+  };
+}
 
 export function AuditsPage() {
   const [searchParams] = useSearchParams();
+  const hasExplicitLedgerFilter = Boolean(
+    searchParams.get('targetType')
+    || searchParams.get('action')
+    || searchParams.get('search')
+    || searchParams.get('view') === 'ledger',
+  );
+  const [viewMode, setViewMode] = useState<'timeline' | 'ledger'>(hasExplicitLedgerFilter ? 'ledger' : 'timeline');
+
+  // 不可篡改哈希链完整性
+  const [integrity, setIntegrity] = useState<AuditChainIntegrityResponse | null>(null);
+  const [integrityLoading, setIntegrityLoading] = useState(true);
+  const [integrityError, setIntegrityError] = useState<string | null>(null);
+
+  // 用户全链路轨迹状态
+  const [actors, setActors] = useState<AuditActorOption[]>([]);
+  const [timelineActor, setTimelineActor] = useState(() => searchParams.get('actor') || '');
+  const [timelineHours, setTimelineHours] = useState(168);
+  const [timelineCategory, setTimelineCategory] = useState('all');
+  const [timeline, setTimeline] = useState<UserTimelineResponse | null>(null);
+  const [timelineLoading, setTimelineLoading] = useState(false);
+  const [timelineError, setTimelineError] = useState<string | null>(null);
+
+  // 全量操作账本状态
   const [data, setData] = useState<OperationAuditsData | null>(null);
+  const [chainMap, setChainMap] = useState<Record<string, AuditChainIndexItem>>({});
   const [error, setError] = useState<string | null>(null);
   const [page, setPage] = useState(() => Math.max(1, Number(searchParams.get('page') || '1') || 1));
   const [includeSystem, setIncludeSystem] = useState(() => searchParams.get('includeSystem') === 'true');
@@ -38,8 +119,65 @@ export function AuditsPage() {
   const [sinceHours, setSinceHours] = useState(() => searchParams.get('sinceHours') || '');
   const [refresh, setRefresh] = useState(0);
   const [selectedItem, setSelectedItem] = useState<OperationAuditItem | null>(null);
+  const [selectedChain, setSelectedChain] = useState<AuditChainIndexItem | null>(null);
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
   const [desktopFiltersOpen, setDesktopFiltersOpen] = useState(false);
+
+  const loadIntegrity = useCallback(async () => {
+    setIntegrityLoading(true);
+    setIntegrityError(null);
+    const res = await getAuditIntegrity(500);
+    setIntegrityLoading(false);
+    if (!res.success || !res.data) {
+      setIntegrityError(res.error?.message || '完整性校验不可用');
+      return;
+    }
+    setIntegrity(res.data);
+  }, []);
+
+  useEffect(() => {
+    void loadIntegrity();
+  }, [loadIntegrity, refresh]);
+
+  useEffect(() => {
+    let alive = true;
+    void getAuditActors().then((res) => {
+      if (!alive || !res.success || !res.data) return;
+      setActors(res.data);
+      setTimelineActor((curr) => curr || res.data![0]?.actor || '');
+    });
+    return () => { alive = false; };
+  }, [refresh]);
+
+  useEffect(() => {
+    if (viewMode !== 'timeline') return;
+    let alive = true;
+    setTimelineLoading(true);
+    setTimelineError(null);
+    const toIso = new Date().toISOString();
+    const fromIso = new Date(Date.now() - timelineHours * 3_600_000).toISOString();
+    getUserAuditTimeline({
+      actor: timelineActor || undefined,
+      from: fromIso,
+      to: toIso,
+      category: timelineCategory,
+    }).then((res) => {
+      if (!alive) return;
+      setTimelineLoading(false);
+      if (res.success && res.data) {
+        setTimeline(res.data);
+        if (!timelineActor && res.data.actor) setTimelineActor(res.data.actor);
+      } else {
+        setTimelineError(res.error?.message || '加载用户轨迹失败');
+      }
+    }).catch(() => {
+      if (alive) {
+        setTimelineLoading(false);
+        setTimelineError('连接失败，请重试。');
+      }
+    });
+    return () => { alive = false; };
+  }, [viewMode, timelineActor, timelineHours, timelineCategory, refresh]);
 
   const activeFilters = useMemo(() => {
     const list: Array<{ key: string; label: string; valueText: string; clear: () => void }> = [];
@@ -57,6 +195,7 @@ export function AuditsPage() {
   const activeFilterCount = activeFilters.length;
 
   useEffect(() => {
+    if (viewMode !== 'ledger') return;
     let alive = true;
     setData(null);
     setError(null);
@@ -72,13 +211,25 @@ export function AuditsPage() {
       includeSystem,
     }).then((res) => {
       if (!alive) return;
-      if (res.success) setData(res.data);
-      else setError(res.error?.message || '加载失败');
+      if (res.success) {
+        setData(res.data);
+        const ids = res.data.items.map((x) => x.id).filter(Boolean);
+        if (ids.length > 0) {
+          void getAuditChainIndex(ids).then((cRes) => {
+            if (!alive || !cRes.success || !cRes.data) return;
+            const map: Record<string, AuditChainIndexItem> = {};
+            for (const c of cRes.data) map[c.id] = c;
+            setChainMap(map);
+          });
+        } else {
+          setChainMap({});
+        }
+      } else {
+        setError(res.error?.message || '加载失败');
+      }
     }).catch(() => { if (alive) setError('连接失败，请重试。'); });
-    return () => {
-      alive = false;
-    };
-  }, [page, action, targetType, actor, success, search, sinceHours, includeSystem, refresh]);
+    return () => { alive = false; };
+  }, [viewMode, page, action, targetType, actor, success, search, sinceHours, includeSystem, refresh]);
 
   const pages = useMemo(() => Math.max(1, Math.ceil((data?.total ?? 0) / PAGE_SIZE)), [data?.total]);
   const configTotal = data?.configTotal ?? (includeSystem ? undefined : data?.total);
@@ -101,304 +252,529 @@ export function AuditsPage() {
       <header className="lg-page-heading">
         <div>
           <h1>操作审计</h1>
-          <p>点击表中任意动作、对象、操作者或结果可直接筛选，点整行在右侧查看变更详情。</p>
+          <p>按用户回溯完整操作与调用链路，并以哈希链查验账本完整性。</p>
           <details><summary>记录与隐私范围</summary><p>请求内容和提示词正文不会出现在这里；提示词策略只记录策略 id、版本和 hash，其他配置只展示排查所需的状态差异。</p></details>
         </div>
       </header>
 
-      <div className="lg-audits-toolbar">
-        <Seg
-          label="审计范围"
-          testid="audits-scope-seg"
-          value={includeSystem ? 'all' : 'config'}
-          onChange={(v) => {
-            setPage(1);
-            setIncludeSystem(v === 'all');
-          }}
-          items={[
-            { key: 'config', label: '配置与人工变更', n: configTotal },
-            { key: 'all', label: '全部含系统巡检', n: allTotal },
-          ]}
-        />
-        <input
-          aria-label="搜索审计记录"
-          value={search}
-          onChange={(e) => {
-            setPage(1);
-            setSearch(e.target.value);
-          }}
-          placeholder="搜索动作、对象或操作者"
-          className="lg-audits-search"
-          style={selectStyle}
-        />
+      {/* 不可篡改账本完整性横条 */}
+      <div
+        className={`lg-chain-bar${integrity && !integrity.verified ? ' is-err' : ''}`}
+        data-a3="audit-chain-bar"
+        role="status"
+      >
+        {integrity && !integrity.verified ? (
+          <ShieldAlert size={16} className="a3-err" aria-hidden="true" />
+        ) : (
+          <ShieldCheck size={16} className={integrity ? 'a3-ok' : 'a3-t3'} aria-hidden="true" />
+        )}
+        <div className="lg-chain-bar-text">
+          {integrityLoading && !integrity ? (
+            <span>正在校验 SHA-256 哈希链…</span>
+          ) : integrityError ? (
+            <span className="a3-warn">{integrityError}</span>
+          ) : integrity ? (
+            integrity.verified ? (
+              <span>
+                SHA-256 追加式哈希链 · 已校验 <b>{integrity.checkedCount}</b> 条完整
+                {integrity.legacyUnchainedCount > 0 ? ` / 历史未上链 ${integrity.legacyUnchainedCount} 条` : ''}
+                {integrity.pendingCount > 0 ? ` / 待封印 ${integrity.pendingCount} 条` : ''}
+                {' · '}最新指纹 <span className="a3-mono">{formatHashShort(integrity.latestHash)}</span>
+              </span>
+            ) : (
+              <span className="a3-err">
+                检测到 <b>{integrity.tamperedIds.length}</b> 处异常记录：{integrity.tamperedIds.slice(0, 4).join('、')}
+              </span>
+            )
+          ) : null}
+        </div>
         <button
           type="button"
-          className="lg-mobile-filter-trigger"
-          data-a3="audits-mobile-filter"
-          onClick={() => setMobileFiltersOpen(true)}
+          className="a3-btn is-sm"
+          data-a3="audit-reverify-btn"
+          disabled={integrityLoading}
+          onClick={() => void loadIntegrity()}
         >
-          <SlidersHorizontal size={15} aria-hidden="true" />
-          <span>筛选</span>
-          {activeFilterCount > 0 ? <span className="lg-mobile-filter-badge">{activeFilterCount}</span> : null}
+          <RefreshCw size={13} />
+          立即重新校验
         </button>
-        <div className="lg-audits-desktop-filters">
-          <select aria-label="审计时间范围" value={sinceHours} onChange={(e) => { setPage(1); setSinceHours(e.target.value); }} style={selectStyle}>
-            {SINCE_OPTIONS.map((x) => <option key={x.value || 'all'} value={x.value}>{x.label}</option>)}
-          </select>
-          <button
-            type="button"
-            className={`lg-audits-desktop-filter-btn${desktopFiltersOpen || activeFilterCount > 0 ? ' is-active' : ''}`}
-            data-a3="audits-desktop-filter"
-            aria-expanded={desktopFiltersOpen}
-            onClick={() => setDesktopFiltersOpen((v) => !v)}
-          >
-            <SlidersHorizontal size={14} aria-hidden="true" />
-            <span>筛选</span>
-            {activeFilterCount > 0 ? <span className="lg-mobile-filter-badge">{activeFilterCount}</span> : null}
-          </button>
-        </div>
-        <span className="lg-audits-count">
-          {data ? `共 ${data.total} 条` : error ? '读取失败' : '加载中'}
-        </span>
       </div>
 
-      {desktopFiltersOpen ? (
-        <div className="lg-audits-desktop-panel" data-a3="audits-desktop-filter-panel">
-          <FilterSelect label="全部动作" value={action} options={data?.actions ?? []} format={auditActionLabel} onChange={(v) => { setPage(1); setAction(v); }} />
-          <FilterSelect label="全部对象" value={targetType} options={data?.targetTypes ?? []} format={auditTargetTypeLabel} onChange={(v) => { setPage(1); setTargetType(v); }} />
-          <FilterSelect label="全部操作者" value={actor} options={data?.actors ?? []} onChange={(v) => { setPage(1); setActor(v); }} />
-          <select aria-label="执行结果" value={success} onChange={(e) => { setPage(1); setSuccess(e.target.value); }} style={selectStyle}>
-            <option value="">全部结果</option>
-            <option value="true">成功</option>
-            <option value="false">失败</option>
-          </select>
-          {activeFilterCount > 0 ? (
-            <button type="button" className="a3-link a3-small" onClick={clearAllFilters}>
-              重置筛选
-            </button>
-          ) : null}
-        </div>
-      ) : null}
-
-      {activeFilterCount > 0 ? (
-        <div className="lg-audit-chips" data-a3="audits-active-chips">
-          {activeFilters.map((f) => (
-            <span key={f.key} className="lg-audit-chip">
-              <span>{f.label}：{f.valueText}</span>
-              <button type="button" aria-label={`移除${f.label}筛选`} onClick={f.clear}>
-                <X size={12} aria-hidden="true" />
-              </button>
-            </span>
-          ))}
-          <button type="button" className="a3-link a3-small" onClick={clearAllFilters}>
-            清除全部
-          </button>
-        </div>
-      ) : null}
-
-      <MobileBottomSheet
-        open={mobileFiltersOpen}
-        onClose={() => setMobileFiltersOpen(false)}
-        title="筛选操作审计"
-        testid="audits-filter-sheet"
-      >
-        <div style={{ display: 'grid', gap: 10 }}>
-          <FilterSelect label="全部动作" value={action} options={data?.actions ?? []} format={auditActionLabel} onChange={(v) => { setPage(1); setAction(v); }} />
-          <FilterSelect label="全部对象" value={targetType} options={data?.targetTypes ?? []} format={auditTargetTypeLabel} onChange={(v) => { setPage(1); setTargetType(v); }} />
-          <FilterSelect label="全部操作者" value={actor} options={data?.actors ?? []} onChange={(v) => { setPage(1); setActor(v); }} />
-          <select aria-label="手机端执行结果" value={success} onChange={(e) => { setPage(1); setSuccess(e.target.value); }} style={selectStyle}>
-            <option value="">全部结果</option>
-            <option value="true">成功</option>
-            <option value="false">失败</option>
-          </select>
-          <select aria-label="手机端审计时间范围" value={sinceHours} onChange={(e) => { setPage(1); setSinceHours(e.target.value); }} style={selectStyle}>
-            {SINCE_OPTIONS.map((x) => <option key={x.value || 'all'} value={x.value}>{x.label}</option>)}
-          </select>
-          <div style={{ display: 'flex', gap: 8, paddingTop: 4 }}>
-            {activeFilterCount > 0 ? (
-              <Button variant="ghost" onClick={clearAllFilters}>清除筛选</Button>
-            ) : null}
-            <Button variant="primary" style={{ flex: 1 }} onClick={() => setMobileFiltersOpen(false)}>完成</Button>
-          </div>
-        </div>
-      </MobileBottomSheet>
-
-      {error ? (
-        <div role="alert">{error} <Button variant="ghost" onClick={() => setRefresh((value) => value + 1)}>重新读取</Button></div>
-      ) : !data ? (
-        <SectionLoader text="正在加载操作审计…" />
-      ) : data.items.length === 0 ? (
-        <div className="lg-audits-empty">
-          <span>
-            {activeFilterCount > 0 || search.trim().length > 0
-              ? '当前筛选条件下暂无匹配的操作审计记录'
-              : includeSystem
-                ? '暂无匹配的操作审计记录'
-                : '当前范围内暂无人工与配置变更'}
-          </span>
-          {activeFilterCount > 0 || search.trim().length > 0 ? (
-            <button type="button" className="a3-link is-accent" onClick={clearAllFilters}>
-              清除筛选条件
-            </button>
-          ) : !includeSystem ? (
-            <button type="button" className="a3-link is-accent" onClick={() => { setPage(1); setIncludeSystem(true); }}>
-              查看含系统巡检的全部记录
-            </button>
-          ) : null}
-        </div>
-      ) : (
-        <div className="lg-audits-list-wrap">
-          <table className="a3-table lg-audits-desktop">
-            <colgroup>
-              <col style={{ width: '16%' }} />
-              <col style={{ width: '24%' }} />
-              <col style={{ width: '28%' }} />
-              <col style={{ width: '13%' }} />
-              <col style={{ width: '10%' }} />
-              <col style={{ width: '9%' }} />
-            </colgroup>
-            <thead>
-              <tr>
-                <th>时间</th>
-                <th>动作</th>
-                <th>影响对象</th>
-                <th>操作者</th>
-                <th>结果</th>
-                <th className="a3-r">详情</th>
-              </tr>
-            </thead>
-            <tbody>
-              {data.items.map((item) => {
-                const selected = selectedItem?.id === item.id;
-                return (
-                  <tr
-                    key={item.id}
-                    className={`a3-row${selected ? ' is-open' : ''}`}
-                    data-a3="audit-row"
-                    onClick={() => setSelectedItem(item)}
-                  >
-                    <td className="a3-mono a3-t3" style={{ whiteSpace: 'nowrap' }}>{formatAuditTime(item.createdAt)}</td>
-                    <td>
-                      <button
-                        type="button"
-                        className="lg-audit-cell-btn"
-                        title="点击按此动作筛选"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          if (!item.action) return;
-                          setPage(1);
-                          setAction(item.action);
-                        }}
-                      >
-                        <strong>{auditActionLabel(item.action)}</strong>
-                        {item.action && auditActionLabel(item.action) !== item.action ? (
-                          <small className="a3-mono">{item.action}</small>
-                        ) : null}
-                      </button>
-                    </td>
-                    <td>
-                      <button
-                        type="button"
-                        className="lg-audit-cell-btn"
-                        title="点击按此类对象筛选"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          if (!item.targetType) return;
-                          setPage(1);
-                          setTargetType(item.targetType);
-                        }}
-                      >
-                        <span>{item.targetName || item.targetId || '未记录对象'}</span>
-                        <small>{auditTargetTypeLabel(item.targetType)}</small>
-                      </button>
-                    </td>
-                    <td>
-                      <button
-                        type="button"
-                        className="lg-audit-cell-btn is-inline"
-                        title="点击按此操作者筛选"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          if (!item.actorUsername) return;
-                          setPage(1);
-                          setActor(item.actorUsername);
-                        }}
-                      >
-                        {item.actorUsername || item.actorUserId || '—'}
-                      </button>
-                    </td>
-                    <td>
-                      <button
-                        type="button"
-                        className="lg-audit-cell-btn is-inline"
-                        title="点击按执行结果筛选"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setPage(1);
-                          setSuccess(item.success ? 'true' : 'false');
-                        }}
-                      >
-                        <Dot tone={item.success ? 'ok' : 'err'} />
-                        <span className={item.success ? '' : 'a3-err'}>{item.success ? '成功' : '失败'}</span>
-                      </button>
-                    </td>
-                    <td className="a3-r" style={{ whiteSpace: 'nowrap' }}>
-                      <button
-                        type="button"
-                        className={`a3-link${selected ? ' is-accent' : ''}`}
-                        data-a3="audit-open-detail"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setSelectedItem(item);
-                        }}
-                      >
-                        详情
-                      </button>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-
-          <div className="lg-audits-mobile">
-            {data.items.map((item) => (
-              <article key={item.id} onClick={() => setSelectedItem(item)}>
-                <div className="lg-audit-mobile-heading">
-                  <strong>{auditActionLabel(item.action)}</strong>
-                  <span className="a3-st a3-small">
-                    <Dot tone={item.success ? 'ok' : 'err'} />
-                    <span className={item.success ? '' : 'a3-err'}>{item.success ? '成功' : '失败'}</span>
-                  </span>
-                </div>
-                <div>{item.targetName || item.targetId || auditTargetTypeLabel(item.targetType)}</div>
-                <div className="lg-audit-mobile-meta">
-                  {item.actorUsername || item.actorUserId || '系统'} · {formatAuditTime(item.createdAt)}
-                </div>
-                <button type="button" onClick={(e) => { e.stopPropagation(); setSelectedItem(item); }}>
-                  查看变更详情
+      {/* 主视图切换 */}
+      <div className="lg-audits-toolbar">
+        <Seg
+          label="审计视图"
+          testid="audits-view-seg"
+          value={viewMode}
+          onChange={setViewMode}
+          items={[
+            { key: 'timeline', label: '用户全链路轨迹' },
+            { key: 'ledger', label: '全量操作账本', n: allTotal },
+          ]}
+        />
+        {viewMode === 'timeline' ? (
+          <>
+            <select
+              aria-label="选择成员"
+              data-a3="timeline-actor-select"
+              value={timelineActor}
+              onChange={(e) => setTimelineActor(e.target.value)}
+              style={selectStyle}
+            >
+              {actors.length === 0 ? <option value={timelineActor}>{timelineActor || '全部成员'}</option> : null}
+              {actors.map((a) => (
+                <option key={a.actor} value={a.actor}>
+                  {a.displayName && a.displayName !== a.actor ? `${a.displayName} (${a.actor})` : a.actor}
+                </option>
+              ))}
+            </select>
+            <div className="lg-timeline-ranges" role="group" aria-label="时间范围">
+              {TIMELINE_RANGES.map((r) => (
+                <button
+                  key={r.label}
+                  type="button"
+                  className={`a3-chip${timelineHours === r.hours ? ' is-selected' : ''}`}
+                  aria-pressed={timelineHours === r.hours}
+                  onClick={() => setTimelineHours(r.hours)}
+                >
+                  {r.label}
                 </button>
-              </article>
-            ))}
-          </div>
-        </div>
-      )}
+              ))}
+            </div>
+            <div className="lg-timeline-ranges" role="group" aria-label="事件分类">
+              {TIMELINE_CATEGORIES.map((c) => (
+                <button
+                  key={c.key}
+                  type="button"
+                  className="a3-chip"
+                  aria-pressed={timelineCategory === c.key}
+                  onClick={() => setTimelineCategory(c.key)}
+                >
+                  {c.label}
+                </button>
+              ))}
+            </div>
+          </>
+        ) : (
+          <>
+            <Seg
+              label="审计范围"
+              testid="audits-scope-seg"
+              value={includeSystem ? 'all' : 'config'}
+              onChange={(v) => {
+                setPage(1);
+                setIncludeSystem(v === 'all');
+              }}
+              items={[
+                { key: 'config', label: '配置与人工', n: configTotal },
+                { key: 'all', label: '含系统巡检', n: allTotal },
+              ]}
+            />
+            <input
+              aria-label="搜索审计记录"
+              value={search}
+              onChange={(e) => {
+                setPage(1);
+                setSearch(e.target.value);
+              }}
+              placeholder="搜索动作、对象或操作者"
+              className="lg-audits-search"
+              style={selectStyle}
+            />
+            <button
+              type="button"
+              className="lg-mobile-filter-trigger"
+              data-a3="audits-mobile-filter"
+              onClick={() => setMobileFiltersOpen(true)}
+            >
+              <SlidersHorizontal size={15} aria-hidden="true" />
+              <span>筛选</span>
+              {activeFilterCount > 0 ? <span className="lg-mobile-filter-badge">{activeFilterCount}</span> : null}
+            </button>
+            <div className="lg-audits-desktop-filters">
+              <select aria-label="审计时间范围" value={sinceHours} onChange={(e) => { setPage(1); setSinceHours(e.target.value); }} style={selectStyle}>
+                {SINCE_OPTIONS.map((x) => <option key={x.value || 'all'} value={x.value}>{x.label}</option>)}
+              </select>
+              <button
+                type="button"
+                className={`lg-audits-desktop-filter-btn${desktopFiltersOpen || activeFilterCount > 0 ? ' is-active' : ''}`}
+                data-a3="audits-desktop-filter"
+                aria-expanded={desktopFiltersOpen}
+                onClick={() => setDesktopFiltersOpen((v) => !v)}
+              >
+                <SlidersHorizontal size={14} aria-hidden="true" />
+                <span>筛选</span>
+                {activeFilterCount > 0 ? <span className="lg-mobile-filter-badge">{activeFilterCount}</span> : null}
+              </button>
+            </div>
+            <span className="lg-audits-count">
+              {data ? `共 ${data.total} 条` : error ? '读取失败' : '加载中'}
+            </span>
+          </>
+        )}
+      </div>
 
-      {pages > 1 ? (
-        <div className="lg-audits-pager">
-          <Button size="sm" variant="ghost" disabled={page <= 1} onClick={() => setPage((p) => Math.max(1, p - 1))}>上一页</Button>
-          <span className="a3-num a3-t3 a3-small">{page} / {pages}</span>
-          <Button size="sm" variant="ghost" disabled={page >= pages} onClick={() => setPage((p) => Math.min(pages, p + 1))}>下一页</Button>
-        </div>
-      ) : null}
+      {viewMode === 'timeline' ? (
+        <section className="lg-timeline-wrap" data-a3="audit-timeline">
+          {timeline ? (
+            <div className="lg-timeline-summary">
+              <span>轨迹事件 <b>{timeline.summary.totalEvents}</b></span>
+              <span>认证 <b>{timeline.summary.authCount}</b></span>
+              <span>配置 <b>{timeline.summary.configCount}</b></span>
+              <span>密钥 <b>{timeline.summary.keyCount}</b></span>
+              <span>MCP <b>{timeline.summary.mcpCount}</b></span>
+              <span>
+                API 调用 <b>{timeline.summary.trafficRequests}</b> 次
+                （失败 {timeline.summary.trafficFailed} · ${timeline.summary.trafficCostUsd.toFixed(4)}
+                {timeline.summary.trafficCostCny > 0 ? ` / ¥${timeline.summary.trafficCostCny.toFixed(4)}` : ''}）
+              </span>
+            </div>
+          ) : null}
+
+          {timelineError ? (
+            <div role="alert" className="lg-audits-empty">
+              <span>{timelineError}</span>
+              <Button size="sm" variant="ghost" onClick={() => setRefresh((v) => v + 1)}>重试</Button>
+            </div>
+          ) : timelineLoading && !timeline ? (
+            <SectionLoader text="正在聚合用户全链路轨迹…" />
+          ) : timeline && timeline.items.length === 0 ? (
+            <div className="lg-audits-empty">
+              <span>选定时间范围内暂无行为记录</span>
+            </div>
+          ) : timeline ? (
+            <ol className="lg-timeline-list">
+              {timeline.items.map((entry) => (
+                <li
+                  key={entry.id}
+                  className={`lg-timeline-item is-${entry.category}`}
+                  data-a3="timeline-item"
+                >
+                  <span className={`lg-timeline-node is-${entry.success ? 'ok' : 'err'}`} aria-hidden="true" />
+                  <div className="lg-timeline-card">
+                    <div className="lg-timeline-head">
+                      <div className="lg-timeline-title-row">
+                        <Tag tone={entry.category === 'mcp' ? 'acc' : entry.category === 'key' ? 'warn' : undefined}>
+                          {categoryLabel(entry.category)}
+                        </Tag>
+                        <strong>{entry.source === 'operation_audit' ? auditActionLabel(entry.action) : entry.title}</strong>
+                        <span className="a3-st a3-small">
+                          <Dot tone={entry.success ? 'ok' : 'err'} />
+                          <span className={entry.success ? 'a3-t2' : 'a3-err'}>{entry.success ? '成功' : '异常'}</span>
+                        </span>
+                        {entry.source === 'operation_audit' ? (
+                          <span className="a3-st a3-small" title={entry.entryHash || '未上链'}>
+                            <Dot tone={chainDotTone(entry.chainStatus)} />
+                            <span className="a3-mono a3-t3">
+                              {entry.chainSequence ? `#${entry.chainSequence} ${formatHashShort(entry.entryHash)}` : entry.chainStatus === 'pending' ? '待封印' : '历史'}
+                            </span>
+                          </span>
+                        ) : null}
+                      </div>
+                      <time className="a3-mono a3-t3" dateTime={entry.timestamp}>{formatAuditTime(entry.timestamp)}</time>
+                    </div>
+                    <div className="lg-timeline-meta">
+                      {entry.category === 'traffic' ? (
+                        <>
+                          <span>模型 {entry.model || '—'} · 供应方 {entry.platformName || '—'}</span>
+                          <span>Token {entry.totalTokens ?? 0}</span>
+                          {entry.representativeRequestId ? (
+                            <Link className="a3-link is-accent" to={buildLogRequestHref(entry.representativeRequestId)}>
+                              直达代表日志 <ArrowRight size={12} />
+                            </Link>
+                          ) : null}
+                        </>
+                      ) : (
+                        <>
+                          <span>对象：{entry.targetName || entry.targetId || '—'}</span>
+                          {entry.remoteIp ? <span className="a3-mono">IP {entry.remoteIp}</span> : null}
+                          {entry.reason ? <span className="a3-t2">{entry.reason}</span> : null}
+                          {entry.source === 'operation_audit' ? (
+                            <button
+                              type="button"
+                              className="a3-link is-accent"
+                              onClick={() => {
+                                setSelectedItem(timelineToOperationItem(entry, timeline.actor));
+                                setSelectedChain({
+                                  id: entry.id,
+                                  chainStatus: entry.chainStatus || 'legacy',
+                                  chainVersion: entry.chainVersion,
+                                  chainSequence: entry.chainSequence,
+                                  prevEntryHash: entry.prevEntryHash,
+                                  payloadDigest: entry.payloadDigest,
+                                  entryHash: entry.entryHash,
+                                  verified: entry.chainVerified,
+                                  verificationNote: entry.chainStatus === 'sealed' ? '哈希链校验通过' : entry.chainStatus === 'tampered' ? '检测到篡改' : '历史记录或待封印',
+                                });
+                              }}
+                            >
+                              查看详情与指纹
+                            </button>
+                          ) : null}
+                        </>
+                      )}
+                    </div>
+                  </div>
+                </li>
+              ))}
+            </ol>
+          ) : null}
+        </section>
+      ) : (
+        <>
+          {desktopFiltersOpen ? (
+            <div className="lg-audits-desktop-panel" data-a3="audits-desktop-filter-panel">
+              <FilterSelect label="全部动作" value={action} options={data?.actions ?? []} format={auditActionLabel} onChange={(v) => { setPage(1); setAction(v); }} />
+              <FilterSelect label="全部对象" value={targetType} options={data?.targetTypes ?? []} format={auditTargetTypeLabel} onChange={(v) => { setPage(1); setTargetType(v); }} />
+              <FilterSelect label="全部操作者" value={actor} options={data?.actors ?? []} onChange={(v) => { setPage(1); setActor(v); }} />
+              <select aria-label="执行结果" value={success} onChange={(e) => { setPage(1); setSuccess(e.target.value); }} style={selectStyle}>
+                <option value="">全部结果</option>
+                <option value="true">成功</option>
+                <option value="false">失败</option>
+              </select>
+              {activeFilterCount > 0 ? (
+                <button type="button" className="a3-link a3-small" onClick={clearAllFilters}>
+                  重置筛选
+                </button>
+              ) : null}
+            </div>
+          ) : null}
+
+          {activeFilterCount > 0 ? (
+            <div className="lg-audit-chips" data-a3="audits-active-chips">
+              {activeFilters.map((f) => (
+                <span key={f.key} className="lg-audit-chip">
+                  <span>{f.label}：{f.valueText}</span>
+                  <button type="button" aria-label={`移除${f.label}筛选`} onClick={f.clear}>
+                    <X size={12} aria-hidden="true" />
+                  </button>
+                </span>
+              ))}
+              <button type="button" className="a3-link a3-small" onClick={clearAllFilters}>
+                清除全部
+              </button>
+            </div>
+          ) : null}
+
+          <MobileBottomSheet
+            open={mobileFiltersOpen}
+            onClose={() => setMobileFiltersOpen(false)}
+            title="筛选操作审计"
+            testid="audits-filter-sheet"
+          >
+            <div style={{ display: 'grid', gap: 10 }}>
+              <FilterSelect label="全部动作" value={action} options={data?.actions ?? []} format={auditActionLabel} onChange={(v) => { setPage(1); setAction(v); }} />
+              <FilterSelect label="全部对象" value={targetType} options={data?.targetTypes ?? []} format={auditTargetTypeLabel} onChange={(v) => { setPage(1); setTargetType(v); }} />
+              <FilterSelect label="全部操作者" value={actor} options={data?.actors ?? []} onChange={(v) => { setPage(1); setActor(v); }} />
+              <select aria-label="手机端执行结果" value={success} onChange={(e) => { setPage(1); setSuccess(e.target.value); }} style={selectStyle}>
+                <option value="">全部结果</option>
+                <option value="true">成功</option>
+                <option value="false">失败</option>
+              </select>
+              <select aria-label="手机端审计时间范围" value={sinceHours} onChange={(e) => { setPage(1); setSinceHours(e.target.value); }} style={selectStyle}>
+                {SINCE_OPTIONS.map((x) => <option key={x.value || 'all'} value={x.value}>{x.label}</option>)}
+              </select>
+              <div style={{ display: 'flex', gap: 8, paddingTop: 4 }}>
+                {activeFilterCount > 0 ? <Button variant="ghost" onClick={clearAllFilters}>清除筛选</Button> : null}
+                <Button variant="primary" style={{ flex: 1 }} onClick={() => setMobileFiltersOpen(false)}>完成</Button>
+              </div>
+            </div>
+          </MobileBottomSheet>
+
+          {error ? (
+            <div role="alert">{error} <Button variant="ghost" onClick={() => setRefresh((value) => value + 1)}>重新读取</Button></div>
+          ) : !data ? (
+            <SectionLoader text="正在加载操作审计…" />
+          ) : data.items.length === 0 ? (
+            <div className="lg-audits-empty">
+              <span>
+                {activeFilterCount > 0 || search.trim().length > 0
+                  ? '当前筛选条件下暂无匹配的操作审计记录'
+                  : includeSystem
+                    ? '暂无匹配的操作审计记录'
+                    : '当前范围内暂无人工与配置变更'}
+              </span>
+              {activeFilterCount > 0 || search.trim().length > 0 ? (
+                <button type="button" className="a3-link is-accent" onClick={clearAllFilters}>清除筛选条件</button>
+              ) : !includeSystem ? (
+                <button type="button" className="a3-link is-accent" onClick={() => { setPage(1); setIncludeSystem(true); }}>
+                  查看含系统巡检的全部记录
+                </button>
+              ) : null}
+            </div>
+          ) : (
+            <div className="lg-audits-list-wrap">
+              <table className="a3-table lg-audits-desktop">
+                <colgroup>
+                  <col style={{ width: '16%' }} />
+                  <col style={{ width: '22%' }} />
+                  <col style={{ width: '24%' }} />
+                  <col style={{ width: '12%' }} />
+                  <col style={{ width: '9%' }} />
+                  <col style={{ width: '9%' }} />
+                  <col style={{ width: '8%' }} />
+                </colgroup>
+                <thead>
+                  <tr>
+                    <th>时间</th>
+                    <th>动作</th>
+                    <th>影响对象</th>
+                    <th>操作者</th>
+                    <th>结果</th>
+                    <th>哈希链</th>
+                    <th className="a3-r">详情</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {data.items.map((item) => {
+                    const selected = selectedItem?.id === item.id;
+                    const chain = chainMap[item.id];
+                    return (
+                      <tr
+                        key={item.id}
+                        className={`a3-row${selected ? ' is-open' : ''}`}
+                        data-a3="audit-row"
+                        onClick={() => { setSelectedItem(item); setSelectedChain(chain ?? null); }}
+                      >
+                        <td className="a3-mono a3-t3" style={{ whiteSpace: 'nowrap' }}>{formatAuditTime(item.createdAt)}</td>
+                        <td>
+                          <button
+                            type="button"
+                            className="lg-audit-cell-btn"
+                            title="点击按此动作筛选"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              if (!item.action) return;
+                              setPage(1);
+                              setAction(item.action);
+                            }}
+                          >
+                            <strong>{auditActionLabel(item.action)}</strong>
+                            {item.action && auditActionLabel(item.action) !== item.action ? (
+                              <small className="a3-mono">{item.action}</small>
+                            ) : null}
+                          </button>
+                        </td>
+                        <td>
+                          <button
+                            type="button"
+                            className="lg-audit-cell-btn"
+                            title="点击按此类对象筛选"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              if (!item.targetType) return;
+                              setPage(1);
+                              setTargetType(item.targetType);
+                            }}
+                          >
+                            <span>{item.targetName || item.targetId || '未记录对象'}</span>
+                            <small>{auditTargetTypeLabel(item.targetType)}</small>
+                          </button>
+                        </td>
+                        <td>
+                          <button
+                            type="button"
+                            className="lg-audit-cell-btn is-inline"
+                            title="点击按此操作者筛选"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              if (!item.actorUsername) return;
+                              setPage(1);
+                              setActor(item.actorUsername);
+                            }}
+                          >
+                            {item.actorUsername || item.actorUserId || '—'}
+                          </button>
+                        </td>
+                        <td>
+                          <button
+                            type="button"
+                            className="lg-audit-cell-btn is-inline"
+                            title="点击按执行结果筛选"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setPage(1);
+                              setSuccess(item.success ? 'true' : 'false');
+                            }}
+                          >
+                            <Dot tone={item.success ? 'ok' : 'err'} />
+                            <span className={item.success ? '' : 'a3-err'}>{item.success ? '成功' : '失败'}</span>
+                          </button>
+                        </td>
+                        <td>
+                          <span className="a3-st a3-small" title={chain?.verificationNote || ''}>
+                            <Dot tone={chainDotTone(chain?.chainStatus)} />
+                            <span className="a3-t3 a3-mono">
+                              {chain?.chainSequence ? `#${chain.chainSequence}` : chain?.chainStatus === 'pending' ? '待封印' : '历史'}
+                            </span>
+                          </span>
+                        </td>
+                        <td className="a3-r" style={{ whiteSpace: 'nowrap' }}>
+                          <button
+                            type="button"
+                            className={`a3-link${selected ? ' is-accent' : ''}`}
+                            data-a3="audit-open-detail"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setSelectedItem(item);
+                              setSelectedChain(chain ?? null);
+                            }}
+                          >
+                            详情
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+
+              <div className="lg-audits-mobile">
+                {data.items.map((item) => {
+                  const chain = chainMap[item.id];
+                  return (
+                    <article key={item.id} onClick={() => { setSelectedItem(item); setSelectedChain(chain ?? null); }}>
+                      <div className="lg-audit-mobile-heading">
+                        <strong>{auditActionLabel(item.action)}</strong>
+                        <span className="a3-st a3-small">
+                          <Dot tone={item.success ? 'ok' : 'err'} />
+                          <span className={item.success ? '' : 'a3-err'}>{item.success ? '成功' : '失败'}</span>
+                        </span>
+                      </div>
+                      <div>{item.targetName || item.targetId || auditTargetTypeLabel(item.targetType)}</div>
+                      <div className="lg-audit-mobile-meta">
+                        <Dot tone={chainDotTone(chain?.chainStatus)} />{' '}
+                        {chain?.chainSequence ? `#${chain.chainSequence} · ` : ''}
+                        {item.actorUsername || item.actorUserId || '系统'} · {formatAuditTime(item.createdAt)}
+                      </div>
+                      <button type="button" onClick={(e) => { e.stopPropagation(); setSelectedItem(item); setSelectedChain(chain ?? null); }}>
+                        查看变更详情
+                      </button>
+                    </article>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {pages > 1 ? (
+            <div className="lg-audits-pager">
+              <Button size="sm" variant="ghost" disabled={page <= 1} onClick={() => setPage((p) => Math.max(1, p - 1))}>上一页</Button>
+              <span className="a3-num a3-t3 a3-small">{page} / {pages}</span>
+              <Button size="sm" variant="ghost" disabled={page >= pages} onClick={() => setPage((p) => Math.min(pages, p + 1))}>下一页</Button>
+            </div>
+          ) : null}
+        </>
+      )}
 
       {selectedItem ? (
         <AuditDetailDrawer
           item={selectedItem}
-          onClose={() => setSelectedItem(null)}
-          onFilterAction={(v) => { setPage(1); setAction(v); }}
-          onFilterTargetType={(v) => { setPage(1); setTargetType(v); }}
-          onFilterActor={(v) => { setPage(1); setActor(v); }}
+          chainInfo={selectedChain}
+          onClose={() => { setSelectedItem(null); setSelectedChain(null); }}
+          onFilterAction={(v) => { setViewMode('ledger'); setPage(1); setAction(v); }}
+          onFilterTargetType={(v) => { setViewMode('ledger'); setPage(1); setTargetType(v); }}
+          onFilterActor={(v) => { setViewMode('ledger'); setPage(1); setActor(v); }}
         />
       ) : null}
     </div>
@@ -418,9 +794,6 @@ function FilterSelect({
   format?: (v: string) => string;
   onChange: (value: string) => void;
 }) {
-  // 确保 URL 或点表单元格传入的已选值不在元数据列表里时仍可正常回显选中态；
-  // 多个不同原始编码映射到同一中文名时（如 logical_model.create 与 logical-model.create），
-  // 追加括号原始编码区分，避免下拉中出现同名重复选项导致漏选别名记录。
   const mergedOptions = value && !options.includes(value) ? [value, ...options] : options;
   const labelCounts = new Map<string, number>();
   if (format) {

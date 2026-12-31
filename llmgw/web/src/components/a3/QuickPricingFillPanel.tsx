@@ -6,6 +6,7 @@ import { fmtCalls } from '@/components/a3/kit';
 import { InlineAlert, Spinner } from '@/components/ui';
 import { useAuth } from '@/lib/auth';
 import { canUseCapability } from '@/lib/access';
+import { AutoPricingCollectDrawer } from './AutoPricingCollectDrawer';
 import './proactive.css';
 
 type DraftPrice = { input: string; output: string; applied?: boolean };
@@ -54,6 +55,7 @@ export const QuickPricingFillPanel = forwardRef<QuickPricingFillHandle, QuickPri
     const [drafts, setDrafts] = useState<Record<string, DraftPrice>>({});
     const [savingKey, setSavingKey] = useState<string | null>(null);
     const [feedback, setFeedback] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null);
+    const [collectOpen, setCollectOpen] = useState(false);
 
     const rowKey = (item: UnpricedModelCandidate) => item.modelId || `${item.modelName}:${item.platformId || ''}`;
 
@@ -185,6 +187,16 @@ export const QuickPricingFillPanel = forwardRef<QuickPricingFillHandle, QuickPri
               {canWrite ? (
                 <button
                   type="button"
+                  className="a3-btn"
+                  data-a3="auto-pricing-open-btn"
+                  onClick={() => setCollectOpen(true)}
+                >
+                  自动采集补价
+                </button>
+              ) : null}
+              {canWrite ? (
+                <button
+                  type="button"
                   className="a3-btn is-primary"
                   data-a3="fill-all-prices-btn"
                   disabled={savingKey !== null || batchItems.length === 0}
@@ -204,7 +216,20 @@ export const QuickPricingFillPanel = forwardRef<QuickPricingFillHandle, QuickPri
                 ? `，补齐下方 ${remainingCount} 个常用模型后即可提升估算账单覆盖率。`
                 : '，常用模型单价已全部补齐。'}
             </span>
-            <span className="a3-num a3-t2">{coverage.toFixed(1)}%</span>
+            <span className="a3-num a3-t2">
+              {canWrite ? (
+                <button
+                  type="button"
+                  className="a3-link is-accent"
+                  data-a3="auto-pricing-open-btn"
+                  style={{ marginRight: 12 }}
+                  onClick={() => setCollectOpen(true)}
+                >
+                  自动采集补价
+                </button>
+              ) : null}
+              {coverage.toFixed(1)}%
+            </span>
           </div>
         )}
 
@@ -402,6 +427,15 @@ export const QuickPricingFillPanel = forwardRef<QuickPricingFillHandle, QuickPri
             })}
           </div>
           </>
+        ) : null}
+        {collectOpen ? (
+          <AutoPricingCollectDrawer
+            onClose={() => setCollectOpen(false)}
+            onApplied={() => {
+              onApplied?.();
+              void load();
+            }}
+          />
         ) : null}
       </section>
     );

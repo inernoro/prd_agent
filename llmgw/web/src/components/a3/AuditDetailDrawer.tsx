@@ -1,4 +1,5 @@
 import type { OperationAuditItem } from '@/lib/types';
+import type { AuditChainIndexItem } from '@/lib/platformOpsApi';
 import { Drawer, Sec, Tag } from './kit';
 import { fmtDate } from '@/lib/logsHelpers';
 
@@ -47,6 +48,14 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   'model.rotate_api_key': '轮换模型密钥',
   'model.delete_api_key': '删除模型密钥',
   'model.pricing.apply': '补齐模型单价',
+  'pricing.auto_apply': '自动采集批量补价',
+  'pricing.quick_fill': '一键参考单价补齐',
+  'mcp.tool.execute': '执行 MCP 工具',
+  'mcp.high_risk.intercepted': 'MCP 高危拦截',
+  'team_key_request.create': '提交团队密钥申请',
+  'team_key_request.approve': '批准团队密钥申请',
+  'team_key_request.reject': '驳回团队密钥申请',
+  'team.budget.update': '更新团队预算上限',
   'exchange.create': '创建转接上游',
   'exchange.update': '修改转接映射',
   'exchange.rotate_api_key': '轮换转接密钥',
@@ -85,6 +94,9 @@ export const AUDIT_TARGET_LABELS: Record<string, string> = {
   llmgw_logical_model: '公开模型',
   llmgw_app_caller: '调用方',
   llmgw_cost_reconciliation: '费用对账记录',
+  mcp_tool: 'MCP 工具',
+  llmgw_team_key_requests: '团队密钥申请',
+  llmgw_team_budgets: '团队预算',
 };
 
 export function auditActionLabel(value?: string | null): string {
@@ -137,12 +149,14 @@ function prettyJson(raw?: string | null): string {
 
 export function AuditDetailDrawer({
   item,
+  chainInfo,
   onClose,
   onFilterAction,
   onFilterTargetType,
   onFilterActor,
 }: {
   item: OperationAuditItem;
+  chainInfo?: AuditChainIndexItem | null;
   onClose: () => void;
   onFilterAction: (value: string) => void;
   onFilterTargetType: (value: string) => void;
@@ -203,6 +217,57 @@ export function AuditDetailDrawer({
             </button>
           ) : null}
         </div>
+      </Sec>
+
+      <Sec title="不可篡改哈希链查验">
+        {chainInfo ? (
+          <dl className="a3-kv">
+            <dt>链状态</dt>
+            <dd>
+              <Tag tone={chainInfo.chainStatus === 'sealed' ? 'ok' : chainInfo.chainStatus === 'tampered' ? 'err' : 'warn'}>
+                {chainInfo.chainStatus === 'sealed'
+                  ? '已封印完整'
+                  : chainInfo.chainStatus === 'tampered'
+                    ? '校验异常'
+                    : chainInfo.chainStatus === 'pending'
+                      ? '待封印'
+                      : '历史未上链'}
+              </Tag>
+            </dd>
+            {chainInfo.chainSequence != null ? (
+              <>
+                <dt>链序号</dt>
+                <dd className="a3-mono">#{chainInfo.chainSequence} ({chainInfo.chainVersion || 'v1'})</dd>
+              </>
+            ) : null}
+            {chainInfo.prevEntryHash ? (
+              <>
+                <dt>PrevHash</dt>
+                <dd className="a3-mono">{chainInfo.prevEntryHash}</dd>
+              </>
+            ) : null}
+            {chainInfo.payloadDigest ? (
+              <>
+                <dt>PayloadDigest</dt>
+                <dd className="a3-mono">{chainInfo.payloadDigest}</dd>
+              </>
+            ) : null}
+            {chainInfo.entryHash ? (
+              <>
+                <dt>EntryHash</dt>
+                <dd className="a3-mono">{chainInfo.entryHash}</dd>
+              </>
+            ) : null}
+            {chainInfo.verificationNote ? (
+              <>
+                <dt>核验结论</dt>
+                <dd className={chainInfo.chainStatus === 'tampered' ? 'a3-err' : 'a3-t2'}>{chainInfo.verificationNote}</dd>
+              </>
+            ) : null}
+          </dl>
+        ) : (
+          <p className="a3-t3 a3-small" style={{ margin: 0 }}>正在读取或暂未返回该条记录的哈希链指纹。</p>
+        )}
       </Sec>
 
       <Sec title="原始变更数据">

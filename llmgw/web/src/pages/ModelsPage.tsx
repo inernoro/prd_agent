@@ -54,6 +54,7 @@ import {
   type CreatedFeedback,
 } from '@/components/a3/ModelsDrawers';
 import { CleanupDisabledDialog, SmartDeleteDialog } from '@/components/a3/SmartDeleteDialog';
+import { AutoPricingCollectDrawer } from '@/components/a3/AutoPricingCollectDrawer';
 import './ModelsPage.css';
 
 type StatusFilter = 'all' | 'on' | 'unpriced' | 'pending' | 'off';
@@ -257,6 +258,7 @@ export function ModelsPage() {
   const [filterDrop, setFilterDrop] = useState<{ kind: 'provider' | 'cap' | 'key'; el: HTMLElement } | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [cleanupOpen, setCleanupOpen] = useState(false);
+  const [autoPricingOpen, setAutoPricingOpen] = useState(false);
   const [smartDeleteModel, setSmartDeleteModel] = useState<ModelItem | null>(null);
   const [feedback, setFeedback] = useState<CreatedFeedback | null>(null);
 
@@ -740,6 +742,16 @@ export function ModelsPage() {
           <span className="a3-grow">
             <b>{counts.unpriced}</b> 个型号还没有价格，它们的调用费用会记为“未知”，不计入预算与限额。
           </span>
+          {canWrite ? (
+            <button
+              type="button"
+              className="a3-link is-accent"
+              data-a3="auto-collect-pricing"
+              onClick={() => setAutoPricingOpen(true)}
+            >
+              自动采集补价
+            </button>
+          ) : null}
           <button
             type="button"
             className="a3-link"
@@ -1538,6 +1550,16 @@ export function ModelsPage() {
           onCleaned={(res) => {
             setCleanupOpen(false);
             reloadAll(res.message);
+          }}
+        />
+      ) : null}
+
+      {autoPricingOpen ? (
+        <AutoPricingCollectDrawer
+          onClose={() => setAutoPricingOpen(false)}
+          onApplied={() => {
+            setAutoPricingOpen(false);
+            reloadAll('已应用自动采集的模型定价');
           }}
         />
       ) : null}
