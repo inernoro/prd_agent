@@ -120,7 +120,7 @@ import {
   selectReleasePreflightsToPrune,
   selectReleaseRunsToPrune,
 } from './release-retention.js';
-import { credentialUsability, hasProjectKeyGrant, slideExpiry, PROJECT_CREDENTIAL_TTL_DAYS } from './identity.js';
+import { credentialUsability, hasProjectKeyGrant, slideExpiry, PROJECT_CREDENTIAL_TTL_DAYS, USER_CREDENTIAL_TTL_DAYS } from './identity.js';
 import { isHumanProjectGrantUpdatePending, recoverInterruptedHumanAccessUpdates, supportsHumanProjectGrant } from './human-project-access.js';
 import { deriveInfraCredentialEnv } from './infra-credential-env.js';
 import { resolveEnvTemplates, resolveCommandTemplate } from './compose-parser.js';
@@ -4289,8 +4289,19 @@ if(this.profileStorageDrafts.size){
     const project = (this.state.projects || []).find((p) => p.id === projectId);
     const entry = project?.agentKeys?.find((k) => k.id === keyId);
     if (!entry) return;
+    const now = Date.now();
+    // 成员日常只用项目 Key，这也算原设备活跃。只更新该连接，不续签普通用户级凭据。
+    const device = entry.principalId && entry.issuedByCredentialId
+      ? this.getUserCredentials().find(c => c.id === entry.issuedByCredentialId && c.memberScoped)
+      : undefined;
+    if (device && !this.agentKeyUsability(projectId, entry, now).usable) return;
     const previousExpiry = entry.expiresAt;
-    entry.lastUsedAt = new Date().toISOString();
+    entry.lastUsedAt = new Date(now).toISOString();
+    if (device) {
+      device.lastUsedAt = entry.lastUsedAt;
+      const next = slideExpiry(device.expiresAt, USER_CREDENTIAL_TTL_DAYS, now);
+      if (next) device.expiresAt = next;
+    }
     // 「用即续」必须在这里兑现：只更新 lastUsedAt 而不推 expiresAt，一直在干活的
     // Agent 也会在第 30 天被锁在门外，而文档与界面都写着用一次就续期。
     // 存量密钥没有 expiresAt —— 不给它凭空造一个，否则等于给永不过期的密钥
@@ -4298,12 +4309,15 @@ if(this.profileStorageDrafts.size){
     // 用户签发时选定的固定到期日（expiryMode='fixed'）不续期：那是用户的明确
     // 决定，续期等于让「7 天后失效」在每次使用后又推迟 30 天，永远不会失效。
     if (entry.expiresAt && entry.expiryMode !== 'fixed') {
-      const next = slideExpiry(entry.expiresAt, PROJECT_CREDENTIAL_TTL_DAYS);
+      const next = slideExpiry(entry.expiresAt, PROJECT_CREDENTIAL_TTL_DAYS, now);
       if (next) entry.expiresAt = next;
     }
     // Save is best-effort — a failed save here shouldn't block the request.
     try {
-      this.save([{ kind: 'projects', id: projectId, ...(previousExpiry === entry.expiresAt ? { projectKeyUsed: keyId } : {}) }]);
+      this.save([
+        { kind: 'projects', id: projectId, ...(previousExpiry === entry.expiresAt ? { projectKeyUsed: keyId } : {}) },
+        ...(device ? HINT_ACCESS_TIMES : []),
+      ]);
     } catch { /* ignore */ }
   }
 

@@ -11,7 +11,7 @@
  * 外加一条零回归：存量凭证没有 expiresAt = 永不过期，不许被新逻辑判成过期。
  */
 
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'node:fs';
 import nodeCrypto from 'node:crypto';
 import os from 'node:os';
@@ -368,6 +368,57 @@ describe('findAgentKeyForAuth：撤销当场生效、用一次就续期', () => 
     const after = svc.getState().projects![0].agentKeys!.find((k) => k.id === 'k_owned')!.expiresAt!;
     expect(Date.parse(after)).toBeGreaterThan(Date.parse(inDays(29)));
     expect(Date.parse(after)).toBeGreaterThan(Date.parse(before) - 86400_000);
+  });
+
+  function linkedDevice() {
+    const device: UserCredential = { id: 'uc_office', principalId: 'pr_a', memberScoped: true, projectIds: ['p1'],
+      hash: sha('fixture'), createdAt: inDays(0), expiresAt: inDays(USER_CREDENTIAL_TTL_DAYS) };
+    svc.addUserCredential(device);
+    const key = svc.getAgentKeys('p1').find(k => k.id === 'k_owned')!;
+    Object.assign(key, { issuedByCredentialId: device.id, issuedVia: 'device-recovery' });
+    return { key, device };
+  }
+
+  it('每天只用项目 Key，跨过第 90 天仍保持原设备连接，闲置满 90 天失效', async () => {
+    const start = Date.now();
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(start);
+    try {
+      const { key, device } = linkedDevice();
+      const other = { ...device, id: 'uc_cloud', hash: sha('other') };
+      svc.addUserCredential(other);
+      for (let day = 1; day <= 91; day++) {
+        clock.mockReturnValue(start + day * DAY);
+        expect(svc.findAgentKeyForAuth(projectKey), '第 ' + day + ' 天').not.toBeNull();
+        svc.touchAgentKeyLastUsed('p1', key.id);
+      }
+      expect(device.lastUsedAt).toBe(inDays(0));
+      expect(device.expiresAt).toBe(inDays(USER_CREDENTIAL_TTL_DAYS));
+      expect(other.lastUsedAt).toBeUndefined();
+      expect(other.expiresAt).toBe(new Date(start + USER_CREDENTIAL_TTL_DAYS * DAY).toISOString());
+      await svc.flush();
+      const cold = new StateService(path.join(tmpDir, 'state.json'), tmpDir);
+      cold.load();
+      expect(cold.findAgentKeyForAuth(projectKey)).not.toBeNull();
+      expect(cold.getUserCredentials()[0].expiresAt).toBe(device.expiresAt);
+      clock.mockReturnValue(Date.parse(device.expiresAt));
+      expect(credentialUsability(device, svc.getPrincipal('pr_a'), Date.now(), true)).toEqual({ usable: false, reason: 'expired' });
+    } finally { clock.mockRestore(); }
+  });
+
+  it.each(['revoked', 'expired', 'grant', 'project', 'principal', 'child'] as const)('失效或错配的设备不通过项目 Key 续期 %s', reason => {
+    const { key, device } = linkedDevice();
+    device.expiresAt = inDays(1);
+    if (reason === 'revoked') device.revokedAt = inDays(-1);
+    if (reason === 'expired') device.expiresAt = inDays(-1);
+    if (reason === 'grant') svc.revokeProjectGrant('pg_a');
+    if (reason === 'project') device.projectIds = ['other'];
+    if (reason === 'principal') device.principalId = 'other';
+    if (reason === 'child') key.revokedAt = inDays(-1);
+    const previous = device.expiresAt;
+    expect(svc.findAgentKeyForAuth(projectKey)).toBeNull();
+    svc.touchAgentKeyLastUsed('p1', key.id);
+    expect(device.expiresAt).toBe(previous);
+    expect(device.lastUsedAt).toBeUndefined();
   });
 
   it('存量密钥用一次不会被凭空安上一个到期日', () => {
