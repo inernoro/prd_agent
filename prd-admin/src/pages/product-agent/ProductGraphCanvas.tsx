@@ -63,7 +63,7 @@ import {
 } from '@/services/real/productAgent';
 import { defectSeverityTierLabel } from './types';
 import { resolveRequirementStateLabel } from './requirementWorkflowUtils';
-import { activeGraphVersion, mobileGraphRelations } from './mobileGraphRelations';
+import { activeGraphVersion, mobileGraphRelations, traceTargetY } from './mobileGraphRelations';
 
 type NodeType = GraphNode['type'];
 
@@ -217,20 +217,36 @@ function idType(id: string): NodeType {
 }
 
 // 手机追溯先读所选节点。等画布量完节点再定位，之后由用户自由缩放。
-function MobileTraceFocus({ id, partner }: { id: string; partner?: string }) {
+function MobileTraceFocus({ id, pair }: { id: string; pair?: GraphEdge }) {
   const flow = useReactFlow();
   const measured = useNodesInitialized();
   const width = useStore(state => state.width);
   const height = useStore(state => state.height);
+  const upperHeight = useStore(state => pair && state.nodeLookup.get(pair.source)?.measured?.height);
   useEffect(() => {
     if (!measured || !width || !height || !flow.viewportInitialized) return;
-    const frame = requestAnimationFrame(() => {
+    const focus = () => {
       const node = flow.getNode(id);
+      const partner = pair?.source === id ? pair.target : pair?.source;
       const other = partner ? flow.getNode(partner) : undefined;
       if (node) void flow.fitView({ nodes: other ? [node, other] : [node], padding: 0.12, maxZoom: other ? 1.1 : 1.25 });
+    };
+    // 只在布局或尺寸变化时按实测行高留出关系标签的位置，不监听拖动坐标。
+    let frame = requestAnimationFrame(() => {
+      const upper = pair && flow.getNode(pair.source);
+      const lower = pair && flow.getNode(pair.target);
+      if (upper && lower && upperHeight) {
+        const y = traceTargetY(upper.position.y, upperHeight, lower.position.y);
+        if (y !== lower.position.y) {
+          flow.setNodes(ns => ns.map(n => n.id === lower.id ? { ...n, position: { ...n.position, y } } : n));
+          frame = requestAnimationFrame(focus);
+          return;
+        }
+      }
+      focus();
     });
     return () => cancelAnimationFrame(frame);
-  }, [flow, id, partner, measured, width, height]);
+  }, [flow, id, pair, upperHeight, measured, width, height]);
   return null;
 }
 
@@ -899,8 +915,7 @@ function ProductGraphInner({ productId, overview, focusNodeId }: { productId?: s
           panActivationKeyCode="Space"
           selectionOnDrag={false}
         >
-          {mobileTrace && <MobileTraceFocus key={`${layout}:${view}:${visibleKey}`} id={mobileTrace}
-            partner={tracePair?.source === mobileTrace ? tracePair.target : tracePair?.source} />}
+          {mobileTrace && <MobileTraceFocus key={`${layout}:${view}:${scopedVersion}:${visibleKey}`} id={mobileTrace} pair={tracePair} />}
           <Background variant={BackgroundVariant.Dots} gap={20} size={1} color="var(--product-graph-dot, rgba(255,255,255,0.04))" />
           <MiniMap
             style={{ background: 'var(--product-graph-minimap, rgba(0,0,0,0.4))', borderRadius: 'var(--radius-control)', border: '1px solid var(--product-graph-dot, rgba(255,255,255,0.08))' }}

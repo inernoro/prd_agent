@@ -5,6 +5,11 @@ export function activeGraphVersion(selected: string, keyword: string) {
   return keyword.trim() ? '' : selected;
 }
 
+/** 只下移重叠的第二个节点，给两端连线和居中的文字留 64px。 */
+export function traceTargetY(top: number, height: number, targetY: number) {
+  return Math.max(targetY, top + height + 64);
+}
+
 /** 总览有 productId，单产品接口只在请求路径上给出归属。仅连接有明确归属的孤立项。
  * 不用名称或列表顺序推断，不把归属当作版本收录，也不把不可见的端点计入关联数。 */
 export function mobileGraphRelations(

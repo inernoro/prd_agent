@@ -1,12 +1,19 @@
 import { describe, expect, it } from 'vitest';
 import type { GraphNode } from '@/services/real/productAgent';
-import { activeGraphVersion, mobileGraphRelations } from './mobileGraphRelations';
+import { activeGraphVersion, mobileGraphRelations, traceTargetY } from './mobileGraphRelations';
 
 const product: GraphNode = { type: 'product', id: 'product:p', label: '同名产品' };
 const other = { ...product, id: 'product:q' };
 const requirement: GraphNode = { type: 'requirement', id: 'requirement:r', label: '需求', productId: 'p' };
 
 describe('手机图谱的产品归属', () => {
+  it('上方长标题换行后给关系文字留空，原有间距够用时不移动', () => {
+    expect(traceTargetY(0, 48, 156)).toBe(156);
+    expect(traceTargetY(0, 180, 156)).toBe(244);
+    expect(traceTargetY(-50, 224, 188)).toBe(238);
+    expect(traceTargetY(0, 180, 300)).toBe(300);
+  });
+
   it('按总览中的实际归属连到正确产品，不按同名或顺序猜测', () => {
     const edges = Object.freeze([]);
     expect(mobileGraphRelations([other, requirement, product], edges)).toEqual([
