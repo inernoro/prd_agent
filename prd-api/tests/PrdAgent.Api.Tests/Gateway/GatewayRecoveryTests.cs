@@ -26,7 +26,7 @@ namespace PrdAgent.Api.Tests.Gateway;
 
 // 真正的本机 HTTP 上游：先读取付费请求，再延迟、拒绝、截断或断开。
 // 不访问供应商，不标 Integration/Manual，随默认 CI 永久运行。
-public class GatewayRecoveryTests
+public class GatewayRecoveryTests(Xunit.Abstractions.ITestOutputHelper output)
 {
     [Theory]
     [InlineData("send", 429)]
@@ -205,9 +205,18 @@ public class GatewayRecoveryTests
     public async Task SlowRejectionAndSlowBackup_DoNotRestartTotalDeadline(string entry)
     {
         await using var upstream = await Upstream.StartAsync(429, "slow-rejection");
+        var log = new CapturingLogWriter();
+        var events = new ConcurrentQueue<string>();
+        var timer = new Stopwatch();
+        upstream.Observe = phase => events.Enqueue($"{phase}={timer.ElapsedMilliseconds}ms");
+        timer.Start();
         var watch = Stopwatch.StartNew();
-        var result = await InvokeAsync(entry, upstream, new CapturingLogWriter(), timeout: 1)
+        var result = await InvokeAsync(entry, upstream, log, timeout: 1)
             .WaitAsync(TimeSpan.FromSeconds(4));
+        watch.Stop();
+        var attempts = log.Done?.ProviderAttempts?.Where(a => a.Stage == "send")
+            .Select(a => $"{a.Model}/{a.StatusCode}/{a.DurationMs}ms") ?? [];
+        output.WriteLine($"DeadlineSample {entry} {string.Join(" ", events)} return={watch.ElapsedMilliseconds}ms attempts={string.Join(",", attempts)}");
         Assert.False(result.Success);
         Assert.Equal("UPSTREAM_OUTCOME_UNKNOWN", result.Error);
         Assert.Equal(new[] { "model-a", "model-b" }, upstream.Models);
@@ -376,6 +385,7 @@ public class GatewayRecoveryTests
         public string Url => app.Urls.Single();
         public ConcurrentQueue<string> Models { get; } = new();
         public ConcurrentQueue<JsonObject> Bodies { get; } = new();
+        public Action<string>? Observe { get; set; }
 
         public static async Task<Upstream> StartAsync(int status, string? fault = null)
         {
@@ -395,6 +405,7 @@ public class GatewayRecoveryTests
             var model = body["model"]!.GetValue<string>();
             Models.Enqueue(model);
             Bodies.Enqueue(body);
+            Observe?.Invoke(model);
             var primary = model == "model-a";
             if (primary && fault == "slow-rejection") await Task.Delay(600, http.RequestAborted);
             if (!primary && fault == "slow-rejection")
@@ -412,6 +423,7 @@ public class GatewayRecoveryTests
             }
             if (primary && status != 200)
             {
+                Observe?.Invoke("reject");
                 http.Response.StatusCode = status;
                 http.Response.Headers.RetryAfter = "60";
                 await http.Response.WriteAsync("{\"error\":{\"message\":\"fixture rejection\"}}");
