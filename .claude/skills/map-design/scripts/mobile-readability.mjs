@@ -9,8 +9,9 @@ export function probeMobileReadability() {
     if (cache.has(el)) return cache.get(el);
     const style = getComputedStyle(el);
     // 窄屏表格只给读屏软件的表头。按实际裁剪判断，宽屏重新显示后照常检查。
-    const clipped = /^(absolute|fixed)$/.test(style.position) &&
-      (style.clip === 'rect(0px, 0px, 0px, 0px)' || style.clipPath === 'inset(50%)');
+    // clip 只作用于绝对定位元素，clip-path 也作用于普通流里的聚焦后显示按钮。
+    const clipped = style.clipPath === 'inset(50%)' ||
+      (/^(absolute|fixed)$/.test(style.position) && style.clip === 'rect(0px, 0px, 0px, 0px)');
     let value = style.position === 'fixed' ? viewport : contentBounds(el.parentElement);
     if (clipped) value = { top: 0, bottom: 0 };
     else if (style.overflowY !== 'visible' && style.display !== 'inline' && style.display !== 'contents') {

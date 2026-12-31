@@ -86,6 +86,7 @@ test('只给读屏软件的表头不误报，实际可见的窄列和顶栏下�
     <header style="position:fixed;inset:0 0 auto;height:48px"></header>
     <table><thead style="position:absolute;clip:rect(0,0,0,0);width:1px;height:1px;overflow:hidden">
       <tr><th>最近使用</th></tr></thead></table>
+    <button style="position:relative;clip-path:inset(50%);width:1px;height:1px;overflow:hidden">减少动态</button>
     <h3 style="width:16px;font:16px/20px sans-serif;word-break:break-all">应用统计</h3>`);
   assert.equal(r.tested, 2);
   assert.equal(r.controls.length, 2);
