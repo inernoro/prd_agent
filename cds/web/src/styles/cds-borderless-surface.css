@@ -238,3 +238,13 @@ html[data-ui-scale='100'] {
     padding: 0.5rem;
   }
 }
+
+/* 横向单行页签容器隐藏桌面粗滚动条（移动端保持惯性横向滑动，零「◀ ━━ ▶」视觉噪音） */
+.cds-hscroll-clean {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.cds-hscroll-clean::-webkit-scrollbar {
+  display: none;
+}

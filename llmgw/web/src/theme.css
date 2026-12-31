@@ -1552,6 +1552,7 @@ a:focus-visible {
   top: 24px;
   left: -8px;
   width: 288px;
+  max-width: calc(100vw - 24px);
   padding: 14px;
   border: 1px solid var(--border-strong);
   border-radius: var(--radius);
@@ -5458,15 +5459,59 @@ a:focus-visible {
 .lg-log-column-info {
   display: inline-grid;
   place-items: center;
-  width: 13px;
-  height: 13px;
+  width: 14px;
+  height: 14px;
   margin-left: 4px;
+  padding: 0;
   border: 1px solid currentColor;
   border-radius: 999px;
+  background: transparent;
+  color: inherit;
   font-size: var(--fs-micro);
   font-style: normal;
   line-height: 1;
-  opacity: 0.62;
+  opacity: 0.68;
+  vertical-align: middle;
+}
+
+.lg-log-column-info.is-clickable {
+  cursor: pointer;
+  width: 16px;
+  height: 16px;
+  transition: opacity 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.lg-log-column-info.is-clickable:hover,
+.lg-log-column-info.is-clickable.is-open {
+  opacity: 1;
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.lg-log-column-popover {
+  position: fixed;
+  z-index: 80;
+  width: min(312px, calc(100vw - 24px));
+  padding: 12px 14px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--bg-elevated);
+  box-shadow: var(--shadow-drawer);
+  color: var(--text-secondary);
+  font-size: var(--fs-secondary);
+  line-height: 1.5;
+}
+
+.lg-log-column-popover strong {
+  display: block;
+  margin-bottom: 6px;
+  color: var(--text-primary);
+  font-size: var(--fs-body);
+  font-weight: 600;
+}
+
+.lg-log-column-popover p {
+  margin: 0;
 }
 
 .lg-log-entity {

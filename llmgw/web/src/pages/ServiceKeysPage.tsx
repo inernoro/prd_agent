@@ -2250,12 +2250,26 @@ export function ServiceKeysPage() {
             ) : (
               shownKeys.map((k) => {
                 const teamDisplay = resolveTeamDisplay(k, teams);
+                const isOpen = selectedKey?.id === k.id;
                 return (
                   <article
                     key={k.id}
-                    className="lg-mcard"
+                    className={`lg-mcard${isOpen ? ' is-open' : ''}`}
                     data-a3="key-mobile-card"
-                    onClick={() => openDetailDrawer(k.id)}
+                    data-id={k.id}
+                    tabIndex={0}
+                    aria-label={k.name}
+                    aria-expanded={isOpen}
+                    onClick={(e) => {
+                      e.currentTarget.focus({ preventScroll: true });
+                      openDetailDrawer(k.id);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
+                        e.preventDefault();
+                        openDetailDrawer(k.id);
+                      }
+                    }}
                   >
                     <div className="lg-mcard-head">
                       <input

@@ -210,7 +210,8 @@ describe('CDS 移动端七项美学硬公约与机检守卫（FW-CDS-UI R-07）'
 
     const report = withMockDom(badRoot, () => MOBILE_AESTHETIC_FN('body'));
     expect(report.passed).toBe(false);
-    expect(report.score).toBe(0);
+    expect(report.total).toBe(9);
+    expect(report.score).toBe(3);
     const ids = report.issues.map((i: { ruleId: string }) => i.ruleId);
     expect(ids).toContain('M-02-HEADER-BUDGET');
     expect(ids).toContain('M-03-BLOATED-BUTTON');
@@ -256,7 +257,8 @@ describe('CDS 移动端七项美学硬公约与机检守卫（FW-CDS-UI R-07）'
 
     const report = withMockDom(goodRoot, () => MOBILE_AESTHETIC_FN('body'));
     expect(report.passed).toBe(true);
-    expect(report.score).toBe(6);
+    expect(report.total).toBe(9);
+    expect(report.score).toBe(9);
     expect(report.issues).toEqual([]);
     expect(report.metrics.headerStackHeight).toBe(88);
   });
@@ -407,6 +409,102 @@ describe('CDS 移动端七项美学硬公约与机检守卫（FW-CDS-UI R-07）'
     expect(ids).not.toContain('M-03-BLOATED-BUTTON');
   });
 
+  it('MOBILE_AESTHETIC_FN 精准拦截新增 M-07 双搜索框、M-08 折行页签与 M-09 多实心主 CTA', () => {
+    const messyRoot = makeEl('div', {
+      rect: { left: 0, top: 0, width: 375, height: 812 },
+      children: [
+        makeEl('header', {
+          attrs: { class: 'cds-topbar' },
+          rect: { left: 12, top: 0, width: 351, height: 48 },
+        }),
+        makeEl('input', {
+          attrs: { type: 'search', placeholder: '搜索分支' },
+          rect: { left: 12, top: 56, width: 351, height: 34 },
+        }),
+        makeEl('input', {
+          attrs: { type: 'text', placeholder: '过滤名称 / 作者 / SHA' },
+          rect: { left: 12, top: 100, width: 351, height: 34 },
+        }),
+        makeEl('div', {
+          attrs: { role: 'tablist' },
+          rect: { left: 12, top: 144, width: 351, height: 76 },
+          children: [
+            makeEl('button', { attrs: { role: 'tab' }, text: '全部环境', rect: { left: 12, top: 144, width: 100, height: 30 } }),
+            makeEl('button', { attrs: { role: 'tab' }, text: '发布记录', rect: { left: 120, top: 144, width: 100, height: 30 } }),
+            makeEl('button', { attrs: { role: 'tab' }, text: '审批与追溯', rect: { left: 12, top: 184, width: 100, height: 30 } }),
+          ],
+        }),
+        makeEl('button', { attrs: { class: 'bg-primary text-primary-foreground hover:bg-primary-hover' }, text: '发布环境 A', rect: { left: 240, top: 320, width: 110, height: 34 } }),
+        makeEl('button', { attrs: { class: 'bg-primary text-primary-foreground' }, text: '发布环境 B', rect: { left: 240, top: 520, width: 110, height: 34 } }),
+      ],
+    });
+
+    const report = withMockDom(messyRoot, () => MOBILE_AESTHETIC_FN('body'));
+    const ids = report.issues.map((i: { ruleId: string }) => i.ruleId);
+    expect(report.passed).toBe(false);
+    expect(ids).toContain('M-07-DOUBLE-SEARCH');
+    expect(ids).toContain('M-08-WRAPPED-TABS');
+    expect(ids).toContain('M-09-MULTI-PRIMARY-CTA');
+
+    // 纵向 TabsList（flex-col）与半透明软底按钮（bg-primary/10）不应误报
+    const verticalSafeRoot = makeEl('div', {
+      rect: { left: 0, top: 0, width: 375, height: 812 },
+      children: [
+        makeEl('div', {
+          attrs: { role: 'tablist' },
+          style: { flexDirection: 'column' },
+          rect: { left: 12, top: 56, width: 180, height: 120 },
+          children: [
+            makeEl('button', { attrs: { role: 'tab' }, text: '总览', rect: { left: 12, top: 56, width: 180, height: 34 } }),
+            makeEl('button', { attrs: { role: 'tab' }, text: '更新', rect: { left: 12, top: 96, width: 180, height: 34 } }),
+          ],
+        }),
+        makeEl('button', { attrs: { class: 'bg-primary/10 text-primary' }, text: '发布 A（轻底）', rect: { left: 240, top: 240, width: 110, height: 34 } }),
+        makeEl('button', { attrs: { class: 'bg-primary/15 text-primary' }, text: '发布 B（轻底）', rect: { left: 240, top: 320, width: 110, height: 34 } }),
+        makeEl('button', { attrs: { class: 'bg-primary text-primary-foreground' }, text: '唯一主操作', rect: { left: 240, top: 400, width: 110, height: 34 } }),
+      ],
+    });
+    const safeReport = withMockDom(verticalSafeRoot, () => MOBILE_AESTHETIC_FN('body'));
+    const safeIds = safeReport.issues.map((i: { ruleId: string }) => i.ruleId);
+    expect(safeIds).not.toContain('M-08-WRAPPED-TABS');
+    expect(safeIds).not.toContain('M-09-MULTI-PRIMARY-CTA');
+  });
+
+  it('全仓公共移动端底座 SSOT 与 MAP / CDS / LLMGW 三系统规范严格同源', () => {
+    const commonRules = fs.readFileSync(path.join(REPO, '.design/mobile-common/rules.md'), 'utf-8');
+    expect(commonRules).toContain('M-01');
+    expect(commonRules).toContain('M-11');
+    expect(commonRules).toContain('BRD-F7D9AE');
+
+    const commonTokens = JSON.parse(fs.readFileSync(path.join(REPO, '.design/mobile-common/tokens.json'), 'utf-8'));
+    expect(commonTokens.benchmarkBoard?.boardId).toBe('BRD-F7D9AE');
+    expect(commonTokens.benchmarkBoard?.sheetCount).toBe(7);
+    expect(commonTokens.automatedGuard?.maxScore).toBe(9);
+    expect(commonTokens.appliesTo).toEqual(['FW-CDS-UI', 'FW-MAP-ADMIN', 'FW-LLMGW']);
+
+    const cdsRules = fs.readFileSync(path.join(REPO, '.design/cds-public-v3/rules.md'), 'utf-8');
+    expect(cdsRules).toContain('.design/mobile-common/rules.md');
+    expect(cdsRules).toContain('.cds-touch-target');
+
+    const mapRules = fs.readFileSync(path.join(REPO, '.design/map-admin/rules.md'), 'utf-8');
+    expect(mapRules).toContain('.design/mobile-common/rules.md');
+
+    const llmgwRules = fs.readFileSync(path.join(REPO, '.design/llmgw-console/rules.md'), 'utf-8');
+    expect(llmgwRules).toContain('.design/mobile-common/rules.md');
+    expect(llmgwRules).toContain('G-11');
+
+    const cdsTokens = JSON.parse(fs.readFileSync(path.join(REPO, '.design/cds-public-v3/tokens.json'), 'utf-8'));
+    expect(cdsTokens.mobileCommonRef).toBe('.design/mobile-common/tokens.json');
+    const mapTokens = JSON.parse(fs.readFileSync(path.join(REPO, '.design/map-admin/tokens.json'), 'utf-8'));
+    expect(mapTokens.mobileCommonRef).toBe('.design/mobile-common/tokens.json');
+
+    const mobileRule = fs.readFileSync(path.join(REPO, '.claude/rules/mobile-first-density.md'), 'utf-8');
+    expect(mobileRule).toContain('prd-admin/src/**/*.tsx');
+    expect(mobileRule).toContain('cds/web/src/**/*.tsx');
+    expect(mobileRule).toContain('llmgw/web/src/**/*.tsx');
+    expect(mobileRule).toContain('.design/mobile-common/rules.md');
+  });
+
   it('全仓规范、规则、技能与 CSS 原语保持同步（.cds-touch-target + R-07 + mobile-first-density + DesignFramework 标本）', () => {
     const borderlessCss = fs.readFileSync(path.join(REPO, 'cds/web/src/styles/cds-borderless-surface.css'), 'utf-8');
     expect(borderlessCss).toContain(':where(.cds-touch-target)');
@@ -423,7 +521,7 @@ describe('CDS 移动端七项美学硬公约与机检守卫（FW-CDS-UI R-07）'
     expect(fwCss).toContain('width: 1.25rem');
 
     const rulesMd = fs.readFileSync(path.join(REPO, '.design/cds-public-v3/rules.md'), 'utf-8');
-    expect(rulesMd).toContain('R-07 窄屏的可达性与移动端美学硬公约');
+    expect(rulesMd).toContain('R-07 窄屏的可达性与移动端规范');
     expect(rulesMd).toContain('.cds-touch-target');
     expect(rulesMd).toContain('BRD-F7D9AE');
 
@@ -436,11 +534,12 @@ describe('CDS 移动端七项美学硬公约与机检守卫（FW-CDS-UI R-07）'
     expect(mobileRule).toContain('MOBILE_AESTHETIC_FN');
 
     const contrastSkill = fs.readFileSync(path.join(REPO, '.claude/skills/cds-contrast/SKILL.md'), 'utf-8');
-    expect(contrastSkill).toContain('375px 移动端七项美学硬公约');
+    expect(contrastSkill).toContain('全仓移动端公共公约');
     expect(contrastSkill).toContain('BRD-F7D9AE');
 
     const fwTsx = fs.readFileSync(path.join(REPO, 'cds/web/src/pages/design-workspace/DesignFramework.tsx'), 'utf-8');
     expect(fwTsx).toContain('fw2-mobile-standards-specimen');
+    expect(fwTsx).toContain('fw2-mobile-system-specialties');
     expect(fwTsx).toContain('toggle-mobile-inspect');
     expect(fwTsx).toContain('mobile-benchmark-board-link');
   });

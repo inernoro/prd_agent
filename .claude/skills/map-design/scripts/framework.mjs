@@ -49,9 +49,9 @@ const examples = table(components, '### 先定首屏和动作');
 const parts = table(components, '### 组件和尺寸');
 const corrections = table(components, '## 常见的错和改法');
 const mobileBoard = {
-  no: '05', shortTitle: '移动端规范', eyebrow: 'MAP · 山野',
-  headline: '手机上的首页、工作区与阅读',
-  lead: '首页继续上次的工作，底栏加号开始新任务。保留纸面、字号和留白，让内容占首屏，操作始终够得到。',
+  no: '05', shortTitle: '移动端规范', eyebrow: '公共底座 M-01~M-11 × MAP 山野',
+  headline: '公共硬公约打底，保留 MAP 山野首页与工作区特色',
+  lead: '无条件继承全仓公共移动端公约（.design/mobile-common/rules.md · M-01~M-11，标杆库 BRD-F7D9AE），本页仅定义 MAP 专属的山野纸面、五槽镜片底栏、中央加号与 AI 流式任务特性。',
   brief: {
     definition: '适用于 MAP 手机页面和电脑工作区的窄屏适配。',
     howTo: '选一个同类页面，确定入口和返回去向，复用组件，按末尾的清单实际操作。',
@@ -93,6 +93,7 @@ const COLORS = [
 ];
 const tokens = {
   source: 'prd-admin/src/styles/tokens.css',
+  mobileCommonRef: '.design/mobile-common/tokens.json',
   // resolveFrameworkProfile 将这些字段合入 FW-MAP-ADMIN 的五块内置画板。
   // 扩展画板放在 tokens 顶层，CDS 导出内置 profile 时也能保留。
   customBoards: [mobileBoard],
@@ -102,7 +103,7 @@ const tokens = {
     humanRecognitionOneLiner: '山野白的首页与阅读区，暖灰底上的白卡，单行顶栏，手机底栏的选中镜片和中央加号。',
     summary03: '电脑用 PageHeader 和 SegmentPills，手机复用 AppShell、MobileTabBar 与底部面板。首页插画和普通操作图标分别选用。长任务持续展示阶段和进度。',
     agentManifest: {
-      rulesSource: '.design/map-admin/rules.md（手机见第四节）与 .claude/rules/llm-gateway.md',
+      rulesSource: '.design/mobile-common/rules.md（全仓移动端公共公约 M-01~M-11）、.design/map-admin/rules.md 与 .claude/rules/llm-gateway.md',
       hardGates: [
         'R-11 主区有边框的元素不嵌套',
         'R-12 电脑页头单行，控件高 34px',

@@ -1025,6 +1025,7 @@ export function PlatformsPage({ section = 'provider' }: { section?: PlatformSect
           pocketGroups={pocketGroups}
           canWrite={canWrite}
           busyId={busyId}
+          activeDetailId={expandedModelsFor}
           onOpenDetail={(id) => q.set({ open: `pv-${id}`, tab: null, providerId: null, providerTab: null })}
           onOpenPockets={(id, pgId) => q.set({ open: `pockets-${id}`, pg: pgId ?? null, tab: null, rt: null })}
           onOpenTest={(id) => q.set({ open: `test-${id}`, tab: null, rt: null })}

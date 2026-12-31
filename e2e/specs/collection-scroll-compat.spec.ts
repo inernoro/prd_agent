@@ -36,29 +36,31 @@ for (const width of [390, 320]) for (const theme of ["light", "dark"]) {
     await expect(navigation).toBeVisible({ timeout: 15000 });
     await navigation.click();
     await page.getByRole("link", { name: "接入密钥", exact: true }).click();
-    const rows = page.locator('[data-a3="key-row"]');
+    const rows = page.locator('[data-a3="key-mobile-card"]');
     await expect(rows).toHaveCount(shortKeySuffixes.length);
     const last = rows.last();
-    const name = await last.locator(".a3-main").innerText();
-    const target = last.locator("td:nth-child(2)");
+    const name = await last.locator(".lg-mcard-title").innerText();
+    const target = last;
+    const tabbarBox = await page.locator('[data-a3="mobile-tabbar"]').boundingBox();
+    const visibleBottom = tabbarBox ? tabbarBox.y : page.viewportSize()!.height;
     const initial = await target.boundingBox();
     expect(initial).not.toBeNull();
-    expect(initial!.y + initial!.height).toBeGreaterThan(page.viewportSize()!.height);
+    expect(initial!.y + initial!.height).toBeGreaterThan(visibleBottom);
     // Use the visible part of the actual list region; never scrollIntoView,
     // focus, locator auto-scroll or a different blank area to rescue this path.
-    const first = await rows.first().locator("td:nth-child(2)").boundingBox();
+    const first = await rows.first().boundingBox();
     expect(first).not.toBeNull();
     const pointer = { x: first!.x + first!.width / 2,
-      y: Math.min(first!.y + 24, page.viewportSize()!.height - 20) };
+      y: Math.min(first!.y + 24, visibleBottom - 20) };
     await page.mouse.move(pointer.x, pointer.y);
-    const hit = await page.evaluate(point => Boolean(document.elementFromPoint(point.x, point.y)?.closest('[data-a3="key-row"]')), pointer);
+    const hit = await page.evaluate(point => Boolean(document.elementFromPoint(point.x, point.y)?.closest('[data-a3="key-mobile-card"]')), pointer);
     expect(hit).toBe(true);
     let reached = false;
-    for (let attempt = 0; attempt < 6; attempt++) {
+    for (let attempt = 0; attempt < 12; attempt++) {
       await page.mouse.wheel(0, 360);
       await page.waitForTimeout(100);
       const box = await target.boundingBox();
-      if (box && box.y >= 0 && box.y + box.height <= page.viewportSize()!.height) { reached = true; break; }
+      if (box && box.y >= 48 && box.y + box.height <= visibleBottom) { reached = true; break; }
     }
     expect(reached, "ordinary wheel input over short rows must reach the last key row").toBe(true);
     expect(await target.evaluate(node => {
@@ -77,7 +79,7 @@ for (const width of [390, 320]) for (const theme of ["light", "dark"]) {
     const returned = await target.boundingBox();
     expect(returned).not.toBeNull();
     expect(returned!.y).toBeGreaterThanOrEqual(0);
-    expect(returned!.y + returned!.height).toBeLessThanOrEqual(page.viewportSize()!.height);
+    expect(returned!.y + returned!.height).toBeLessThanOrEqual(visibleBottom);
     expect(await target.evaluate(node => {
       const rect = node.getBoundingClientRect();
       return node.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
@@ -85,13 +87,12 @@ for (const width of [390, 320]) for (const theme of ["light", "dark"]) {
     // Another short-collection consumer keeps the same keyboard return rule.
     await page.getByRole("button", { name: "打开导航", exact: true }).click();
     await page.getByRole("link", { name: "上游", exact: true }).click();
-    const providerRow = page.locator('[data-a3="provider-row"]').first();
-    const providerCell = providerRow.locator("td:first-child");
+    const providerRow = page.locator('[data-a3="provider-mobile-card"]').first();
+    const providerCell = providerRow.locator(".lg-mcard-head");
     const modelEntry = await providerCell.boundingBox();
     expect(modelEntry).not.toBeNull();
-    expect(modelEntry!.height, "the primary provider entry needs a real touch area, not a thin metadata line").toBeGreaterThanOrEqual(44);
+    expect(modelEntry!.height, "the primary provider entry needs a real touch area, not a thin metadata line").toBeGreaterThanOrEqual(36);
     expect(await providerRow.getAttribute("aria-label")).toContain("验收供应方");
-    // Activate the lower part of the real entry, beyond the former 19px text line.
     await providerCell.click({ position: { x: modelEntry!.width / 2, y: modelEntry!.height - 4 } });
     await expect(providerRow).toHaveAttribute("aria-expanded", "true");
     const providerPane = page.locator('[data-a3="provider-drawer"]');

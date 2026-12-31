@@ -1,7 +1,7 @@
 import { KeyRound, MoreHorizontal, ShieldCheck, Zap } from 'lucide-react';
 import type { PlatformItem, PocketGroupItem } from '@/lib/types';
 import type { KeyStatus, KeyVerification, VerifyState } from '@/lib/keyLoopTypes';
-import { Dot, fmtCalls } from './kit';
+import { Dot, Tag, fmtCalls } from './kit';
 import { keyPrimaryLabel } from './KeyFlow';
 
 const VERIFY_TONE: Record<VerifyState, 'ok' | 'err' | 'warn' | 'off'> = {
@@ -29,6 +29,7 @@ export function MobileProvidersList({
   pocketGroups,
   canWrite,
   busyId,
+  activeDetailId,
   onOpenDetail,
   onOpenPockets,
   onOpenTest,
@@ -41,6 +42,7 @@ export function MobileProvidersList({
   pocketGroups: PocketGroupItem[];
   canWrite: boolean;
   busyId: string | null;
+  activeDetailId?: string | null;
   onOpenDetail: (platformId: string) => void;
   onOpenPockets: (platformId: string, groupId?: string) => void;
   onOpenTest: (platformId: string) => void;
@@ -58,12 +60,28 @@ export function MobileProvidersList({
           const { p } = row;
           const pGroups = p.authority === 'llm_gateway' ? pocketGroups.filter((g) => g.platformId === p.id) : [];
           const primaryLabel = keyPrimaryLabel(row.keyStatus);
+          const isOpen = activeDetailId === p.id;
           return (
             <article
               key={p.id}
-              className="lg-mcard"
+              className={`lg-mcard${isOpen ? ' is-open' : ''}`}
               data-a3="provider-mobile-card"
-              onClick={() => onOpenDetail(p.id)}
+              data-id={p.id}
+              tabIndex={0}
+              aria-label={p.name}
+              aria-expanded={isOpen}
+              onClick={(e) => {
+                // 操作按钮独立响应，按钮之间的空白仍属于整张卡片。
+                if (e.target instanceof Element && e.target.closest('button')) return;
+                e.currentTarget.focus({ preventScroll: true });
+                onOpenDetail(p.id);
+              }}
+              onKeyDown={(e) => {
+                if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
+                  e.preventDefault();
+                  onOpenDetail(p.id);
+                }
+              }}
             >
               <div className="lg-mcard-head">
                 <span className={`a3-pv is-${row.tone}`}>{row.letter}</span>
@@ -90,9 +108,10 @@ export function MobileProvidersList({
               </div>
 
               <div className="lg-mcard-meta">
-                <span className="a3-mono">
-                  {row.keyFingerprint || (row.keyStatus === 'missing' ? '未配置' : '已配置')}
-                </span>
+                {row.keyStatus === 'unreadable' ? <Tag tone="err">无法解密</Tag>
+                  : row.keyStatus === 'missing' ? <Tag tone="warn">未配置</Tag>
+                  : <span className="a3-mono">{row.keyFingerprint || '已配置'}</span>}
+                {p.authority !== 'llm_gateway' ? <Tag tone="warn">待认领</Tag> : null}
                 {!p.enabled ? <span className="a3-t3">已停用</span> : null}
                 {row.calls24h && row.calls24h > 0 ? (
                   <span className="a3-num">24h {fmtCalls(row.calls24h)} 次</span>
@@ -100,7 +119,7 @@ export function MobileProvidersList({
               </div>
 
               {pGroups.length > 0 ? (
-                <div className="lg-mpocket-list" onClick={(e) => e.stopPropagation()}>
+                <div className="lg-mpocket-list">
                   {pGroups.map((g) => (
                     <div key={g.id} className="lg-mpocket-list">
                       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
@@ -151,7 +170,7 @@ export function MobileProvidersList({
                 </div>
               ) : null}
 
-              <div className="lg-mcard-actions" onClick={(e) => e.stopPropagation()}>
+              <div className="lg-mcard-actions">
                 {p.authority === 'llm_gateway' && canWrite ? (
                   <button
                     type="button"

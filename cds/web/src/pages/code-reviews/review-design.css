@@ -1410,18 +1410,18 @@ select.cr-input optgroup {
 }
 @media(max-width:819px) {
   .cr-skeleton-title { height: 2.205882rem; }
-  .cr-page-actions .cr-skeleton-control, .cr-filters > .cr-end.cr-skeleton-control { height: 3.235294rem; }
-  .cr-filters > .cr-input.cr-skeleton-control { height: 2.941176rem; }
-  .cr-skeleton-download { width: 3.235294rem; }
+  .cr-page-actions .cr-skeleton-control, .cr-filters > .cr-end.cr-skeleton-control { height: 2.352941rem; }
+  .cr-filters > .cr-input.cr-skeleton-control { height: 2.5rem; }
+  .cr-skeleton-download { width: 2.352941rem; }
   .cr-skeleton-mobile-task { min-height: 12.6rem; }
   .cr-skeleton-meta { min-height: 3.882353rem; }
   .cr-skeleton-meta-date { flex-basis: 100%; }
   .cr-skeleton-coverage { min-height: 4.823529rem; }
   .cr-skeleton-tabs { min-height: 3.191176rem; }
   .cds-main:has(> .cr-ui) {
-    --cds-main-px: 1.176471rem;
-    --cds-main-pt: 1.176471rem;
-    --cds-main-pb: 2.352941rem;
+    --cds-main-px: 0.75rem;
+    --cds-main-pt: 0.625rem;
+    --cds-main-pb: 2rem;
   }
   .cr-desktop {
     display: none!important;
@@ -1430,11 +1430,16 @@ select.cr-input optgroup {
     display: block;
   }
   .cr-page-header {
-    align-items: flex-start;
-    gap: 0.882353rem;
+    align-items: center;
+    gap: 0.5rem;
+  }
+  /* 仅列表页窄屏（顶栏面包屑已显示「代码审查」）隐藏冗余 H1 与说明；报告阅读器 .cr-reader 与发起审查 ReviewComposer 保持完整标题与步骤提示 */
+  .cr-page-header.cr-list-header > div:first-child {
+    display: none;
   }
   .cr-page-header .cr-page-actions {
     width: 100%;
+    justify-content: flex-end;
   }
   .cr-ui h1 {
     font-size: 1.617647rem;
@@ -1499,21 +1504,37 @@ select.cr-input optgroup {
     width: 100%;
   }
   .cr-input {
-    height: 2.941176rem;
-    font-size: 1.029412rem;
+    height: 2.5rem;
+    font-size: 0.9375rem;
   }
+  /* 视觉高度与分段页签对齐（2.352941rem），由伪元素外扩触控热区 >= 44px（M-02 / M-06） */
   .cr-ui .cr-button {
-    min-height: 3.235294rem;
-    height: 3.235294rem;
-    padding: 0 0.882353rem;
+    position: relative;
+    min-height: 2.352941rem;
+    height: 2.352941rem;
+    padding: 0 0.75rem;
+  }
+  .cr-ui .cr-button::after {
+    content: '';
+    position: absolute;
+    inset: 50% auto auto 50%;
+    transform: translate(-50%, -50%);
+    min-width: var(--cds-touch-min, 3.25rem);
+    min-height: var(--cds-touch-min, 3.25rem);
+    width: 100%;
+    height: 100%;
+    border-radius: 0.5rem;
+  }
+  .cr-ui .cr-button:disabled::after {
+    pointer-events: none;
   }
   .cr-ui .cr-icon-button {
-    width: 3.235294rem;
+    width: 2.352941rem;
     padding: 0;
   }
   .cr-ui .cr-icon-button>svg {
-    width: 1.764706rem;
-    height: 1.764706rem;
+    width: 1.25rem;
+    height: 1.25rem;
   }
   .cr-back {
     min-height: 2.352941rem;
@@ -1737,8 +1758,8 @@ select.cr-input optgroup {
   .cr-reader > .cr-page-header .cr-page-title { min-width: 0; flex: 1; flex-wrap: nowrap; gap: 0.588235rem; }
   .cr-reader > .cr-page-header h1 { font-size: 1.25rem; line-height: 1.838235rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .cr-reader .cr-page-actions { flex-wrap: nowrap; gap: 0.294118rem; }
-  .cr-reader .cr-download { width: 3.235294rem; padding: 0; }
-  .cr-reader .cr-download > svg { width: 1.764706rem; height: 1.764706rem; }
+  .cr-reader .cr-download { width: 2.352941rem; padding: 0; }
+  .cr-reader .cr-download > svg { width: 1.25rem; height: 1.25rem; }
   .cr-reader > .cr-coverage > p { display: none; }
   .cr-reader .cr-source-meta { gap: 0.441176rem 0.588235rem; }
   .cr-mobile-issue-select { gap: 0.588235rem; }

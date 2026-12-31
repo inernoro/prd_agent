@@ -5,6 +5,7 @@ using MongoDB.Bson;
 using MongoDB.Driver;
 using PrdAgent.Core.LlmGateway;
 using PrdAgent.Core.Models;
+using PrdAgent.GatewayTransport;
 using PrdAgent.Infrastructure.Database;
 using PrdAgent.Infrastructure.LlmGateway;
 
@@ -187,18 +188,27 @@ public static class GatewayModelCatalogEndpoint
             .Select(x => x.AsString)
             .Distinct(StringComparer.Ordinal)
             .ToList();
-        var enabledPlatformIds = platformIds.Count == 0
-            ? new HashSet<string>(StringComparer.Ordinal)
-            : (await db.GetCollection<BsonDocument>("llmgw_platforms")
+        var platformDocs = platformIds.Count == 0
+            ? new List<BsonDocument>()
+            : await db.GetCollection<BsonDocument>("llmgw_platforms")
                 .Find(bf.And(
                     bf.Eq("TenantId", tenantId),
                     bf.In("_id", platformIds),
                     bf.Eq("Enabled", true)))
-                .ToListAsync(ct))
-                .Select(x => x.GetValue("_id", BsonNull.Value))
-                .Where(x => x.IsString)
-                .Select(x => x.AsString)
-                .ToHashSet(StringComparer.Ordinal);
+                .ToListAsync(ct);
+        var platformNameById = platformDocs
+            .Where(x => x.GetValue("_id", BsonNull.Value).IsString)
+            .ToDictionary(
+                x => x.GetValue("_id", BsonNull.Value).AsString,
+                x => x.GetValue("Name", BsonNull.Value) is { IsString: true } n ? n.AsString : x.GetValue("_id", BsonNull.Value).AsString,
+                StringComparer.Ordinal);
+        var platformTypeById = platformDocs
+            .Where(x => x.GetValue("_id", BsonNull.Value).IsString)
+            .ToDictionary(
+                x => x.GetValue("_id", BsonNull.Value).AsString,
+                x => x.GetValue("PlatformType", BsonNull.Value) is { IsString: true } t ? t.AsString : string.Empty,
+                StringComparer.Ordinal);
+        var enabledPlatformIds = platformNameById.Keys.ToHashSet(StringComparer.Ordinal);
         /*
           名录门是运行时的第二道闸，这里也得过一遍。
 
@@ -297,15 +307,128 @@ public static class GatewayModelCatalogEndpoint
             .GroupBy(x => x.LogicalModelId, StringComparer.Ordinal)
             .ToDictionary(x => x.Key, x => x.OrderBy(r => r.Priority).ToList(), StringComparer.Ordinal);
 
+        // 先统计可用公开标识与同用途默认，便于准确标注同用途回退目标（只指向当前 key 真正可用的模型）。
+        var usableLogicals = visible
+            .Where(logical => routesByLogical.TryGetValue(logical.Id, out var r) && r.Count > 0)
+            .ToList();
+        var usablePublicIdByType = usableLogicals
+            .GroupBy(x => x.ModelType, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(
+                g => g.Key,
+                g => g.Select(x => x.PublicId).ToHashSet(StringComparer.OrdinalIgnoreCase),
+                StringComparer.OrdinalIgnoreCase);
+        var defaultByType = usableLogicals
+            .Where(x => x.IsDefaultForType && !x.Deprecated)
+            .GroupBy(x => x.ModelType, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(
+                g => g.Key,
+                g => g.OrderBy(x => x.DisplayOrder).ThenBy(x => x.PublicId, StringComparer.Ordinal).First().PublicId,
+                StringComparer.OrdinalIgnoreCase);
+        // 复用 serving 侧唯一排他认领选择器（与 ModelResolver.TryResolveDefaultLogicalModelAsync 同序）：
+        // 在全量启用模型上先选出该调用方不点名会命中的模型，认领坏掉时绝不回落到其他模型。
+        var usableById = usableLogicals.ToDictionary(x => x.Id, StringComparer.Ordinal);
+        var unnamedCatcherByType = logicals
+            .GroupBy(x => x.ModelType, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(
+                g => g.Key,
+                g => GatewayServingReadinessProbe.SelectUnnamedCatcher(g, appCallerCode ?? string.Empty)?.Id,
+                StringComparer.OrdinalIgnoreCase);
+        var callerAutoFallbackPublicIdByType = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (mType, catcherId) in unnamedCatcherByType)
+        {
+            if (catcherId is not null
+                && usableById.TryGetValue(catcherId, out var catcher)
+                && !catcher.Deprecated)
+            {
+                callerAutoFallbackPublicIdByType[mType] = catcher.PublicId;
+            }
+        }
+
         var data_ = new JsonArray();
         foreach (var logical in visible)
         {
             if (!routesByLogical.TryGetValue(logical.Id, out var logicalRoutes) || logicalRoutes.Count == 0)
-                continue; // 没有可用线路的模型不承接请求，列出来就是让对方白调一次
+                continue;
+            // 复用运行时共享判据 GatewayRouteSelection.QueueByStrategy 选出代表性主线（健康档优先、含 AvgLatencyMs 与策略语义）。
+            var orderedRoutes = OrderRoutesByStrategy(logical.RoutingStrategy, logicalRoutes);
+            var primaryRoute = orderedRoutes[0];
+            string? mappedUpstreamModel = null;
+            string? primaryProviderName = null;
+            string? primaryProtocol = primaryRoute.Protocol;
+            string? primaryExchangeTransformer = null;
+            string? primaryPlatformType = null;
+            if (string.Equals(primaryRoute.TargetKind, "exchange", StringComparison.OrdinalIgnoreCase)
+                && enabledExchangeById.TryGetValue(primaryRoute.TargetId, out var primaryExchange))
+            {
+                primaryProviderName = primaryExchange.Name;
+                primaryExchangeTransformer = primaryExchange.TransformerType;
+                mappedUpstreamModel = !string.IsNullOrWhiteSpace(primaryRoute.UpstreamModelId)
+                    ? primaryRoute.UpstreamModelId.Trim()
+                    : primaryExchange.ModelAlias;
+            }
+            else if (priceByModelId.TryGetValue(primaryRoute.TargetId, out var primaryModel))
+            {
+                var pid = primaryModel.GetValue("PlatformId", BsonNull.Value) is { IsString: true } p ? p.AsString : string.Empty;
+                primaryProviderName = platformNameById.TryGetValue(pid, out var pName) ? pName : null;
+                primaryPlatformType = platformTypeById.TryGetValue(pid, out var pType) ? pType : null;
+                primaryProtocol ??= primaryModel.GetValue("Protocol", BsonNull.Value) is { IsString: true } pr ? pr.AsString : null;
+                mappedUpstreamModel = !string.IsNullOrWhiteSpace(primaryRoute.UpstreamModelId)
+                    ? primaryRoute.UpstreamModelId.Trim()
+                    : primaryModel.GetValue("ModelName", BsonNull.Value) is { IsString: true } mn ? mn.AsString : null;
+            }
+
+            var classification = GatewayModelCatalogPolicy.ClassifyTier(
+                logical.CatalogTier,
+                logical.PublicId,
+                logical.IdentityKind,
+                logical.IsDefaultForType,
+                mappedUpstreamModel);
+            var versionTag = GatewayModelCatalogPolicy.ExtractVersionTag(mappedUpstreamModel, logical.PublicId, classification);
+            var lifecycle = GatewayModelCatalogPolicy.ComputeLifecycle(
+                logical.Enabled,
+                logicalRoutes.Count > 0,
+                logical.Deprecated,
+                logical.IsDefaultForType || logical.RecommendedRank is > 0 and <= 3);
+            var isDefaultForCaller = unnamedCatcherByType.TryGetValue(logical.ModelType, out var catcherId)
+                && string.Equals(catcherId, logical.Id, StringComparison.Ordinal);
+            var requestContract = GatewayModelCatalogPolicy.BuildRequestContract(
+                logical.ModelType,
+                logical.Capabilities,
+                primaryProtocol,
+                primaryExchangeTransformer,
+                publicId: logical.PublicId,
+                isDefaultForType: isDefaultForCaller,
+                primaryTargetKind: primaryRoute.TargetKind,
+                primaryUpstreamModel: mappedUpstreamModel,
+                primaryPlatformType: primaryPlatformType);
+
+            // fallback_target 只报管理员显式配置且当前可用的同用途继任目标，与运行时无条件继任回退严格一致；
+            // auto_fallback_target 必须取调用方实际的不点名承接模型（先排他认领，无认领才看用途默认），
+            // 与运行时 ModelResolver.TryResolveDefaultLogicalModelAsync 完全对齐；
+            // 对不支持版本回退的异构原生/专职契约（SupportsAutoFallback=false，如 ASR/视频生成/图层拆分），两端统一输出 null。
+            string? configuredFallback = null;
+            if (requestContract.SupportsAutoFallback
+                && !string.IsNullOrWhiteSpace(logical.FallbackTargetPublicId)
+                && usablePublicIdByType.TryGetValue(logical.ModelType, out var sameTypeIds)
+                && sameTypeIds.Contains(logical.FallbackTargetPublicId.Trim())
+                && !string.Equals(logical.FallbackTargetPublicId.Trim(), logical.PublicId, StringComparison.OrdinalIgnoreCase))
+            {
+                configuredFallback = logical.FallbackTargetPublicId.Trim();
+            }
+
+            string? autoFallbackTarget = configuredFallback;
+            if (requestContract.SupportsAutoFallback
+                && autoFallbackTarget is null
+                && callerAutoFallbackPublicIdByType.TryGetValue(logical.ModelType, out var callerDefault)
+                && !string.Equals(callerDefault, logical.PublicId, StringComparison.OrdinalIgnoreCase))
+            {
+                autoFallbackTarget = callerDefault;
+            }
 
             var entry = new JsonObject
             {
                 ["id"] = logical.PublicId,
+                ["name"] = logical.Name,
                 ["object"] = "model",
                 ["created"] = ToUnixSeconds(logical.CreatedAt),
                 ["owned_by"] = "llm-gateway",
@@ -404,11 +527,166 @@ public static class GatewayModelCatalogEndpoint
                 };
             entry["capabilities"] = new JsonArray(logical.Capabilities.Select(x => (JsonNode)x!).ToArray());
             entry["model_type"] = logical.ModelType;
+            entry["routing_strategy"] = string.IsNullOrWhiteSpace(logical.RoutingStrategy) ? "priority" : logical.RoutingStrategy.Trim().ToLowerInvariant();
+            entry["classification"] = classification;
+            entry["mapped_upstream_model"] = mappedUpstreamModel;
+            entry["provider"] = primaryProviderName;
+            entry["version"] = versionTag;
+            entry["lifecycle"] = lifecycle;
+            entry["deprecated"] = logical.Deprecated;
+            entry["recommended_rank"] = logical.RecommendedRank;
+            entry["is_default_for_type"] = logical.IsDefaultForType;
+            entry["is_default_for_caller"] = isDefaultForCaller;
+            entry["fallback_target"] = configuredFallback;
+            entry["auto_fallback_target"] = autoFallbackTarget;
+            entry["auto_fallback_header"] = GatewayModelCatalogPolicy.FallbackHeaderName + ": " + GatewayModelCatalogPolicy.FallbackHeaderAutoValue;
+            entry["request_contract"] = SerializeContract(requestContract);
 
             data_.Add(entry);
         }
 
         return new JsonObject { ["object"] = "list", ["data"] = data_ };
+    }
+
+    /// <summary>
+    /// 最新模型推荐与强类型请求契约查询：<c>GET /v1/models/recommendations</c>。
+    /// 与 <c>GET /v1/models</c> 共用完全一致的租户/调用方/能力/名录门/健康过滤，绝不泄露越权或不可用模型。
+    /// </summary>
+    public static async Task<JsonObject> BuildRecommendationsAsync(
+        LlmGatewayDataContext data,
+        IConfiguration config,
+        string tenantId,
+        string? appCallerCode,
+        string? modelType,
+        string? classification,
+        bool includeDeprecated,
+        CancellationToken ct)
+    {
+        var catalog = await BuildAsync(data, config, tenantId, appCallerCode, ct);
+        return ProjectRecommendations(catalog, modelType, classification, includeDeprecated);
+    }
+
+    /// <summary>纯投影逻辑：把已授权目录筛成排序后的推荐清单与各用途默认映射，供单测直接断言。</summary>
+    public static JsonObject ProjectRecommendations(
+        JsonObject catalog,
+        string? modelType = null,
+        string? classification = null,
+        bool includeDeprecated = false)
+    {
+        var wantedType = modelType?.Trim();
+        var wantedTier = GatewayModelCatalogPolicy.NormalizeTier(classification);
+        var source = catalog["data"]?.AsArray() ?? new JsonArray();
+
+        var recommendedDefaults = new JsonObject();
+        var candidates = new List<JsonObject>();
+
+        foreach (var node in source)
+        {
+            if (node is not JsonObject item) continue;
+            var itemType = item["model_type"]?.GetValue<string>() ?? string.Empty;
+            var isDeprecated = item["deprecated"]?.GetValue<bool>() == true;
+            var isDefault = item["is_default_for_caller"]?.GetValue<bool>()
+                ?? (item["is_default_for_type"]?.GetValue<bool>() == true);
+            var id = item["id"]?.GetValue<string>() ?? string.Empty;
+
+            if (isDefault && !isDeprecated && itemType.Length > 0 && id.Length > 0 && !recommendedDefaults.ContainsKey(itemType))
+                recommendedDefaults[itemType] = id;
+
+            if (!string.IsNullOrWhiteSpace(wantedType)
+                && !string.Equals(itemType, wantedType, StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            var itemTier = item["classification"]?.GetValue<string>() ?? GatewayModelCatalogPolicy.PinnedModel;
+            if (wantedTier is not null && !string.Equals(itemTier, wantedTier, StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            if (!includeDeprecated && isDeprecated)
+                continue;
+
+            candidates.Add(item);
+        }
+
+        var ordered = candidates
+            .OrderBy(item => item["deprecated"]?.GetValue<bool>() == true ? 1 : 0)
+            .ThenBy(item => item["recommended_rank"] is JsonValue rankVal && rankVal.TryGetValue<int>(out var rank) && rank > 0 ? rank : int.MaxValue)
+            .ThenByDescending(item => (item["is_default_for_caller"]?.GetValue<bool>()
+                ?? (item["is_default_for_type"]?.GetValue<bool>() == true)) ? 1 : 0)
+            .ThenBy(item => item["id"]?.GetValue<string>() ?? string.Empty, StringComparer.Ordinal)
+            .ToList();
+
+        var dataArray = new JsonArray();
+        foreach (var item in ordered)
+        {
+            var clone = (JsonObject)item.DeepClone();
+            clone["object"] = "model_recommendation";
+            dataArray.Add(clone);
+        }
+
+        return new JsonObject
+        {
+            ["object"] = "list",
+            ["api_version"] = GatewayModelCatalogPolicy.RecommendationsApiVersion,
+            ["auto_fallback_header"] = GatewayModelCatalogPolicy.FallbackHeaderName + ": " + GatewayModelCatalogPolicy.FallbackHeaderAutoValue,
+            ["filters"] = new JsonObject
+            {
+                ["model_type"] = string.IsNullOrWhiteSpace(wantedType) ? null : wantedType.ToLowerInvariant(),
+                ["classification"] = wantedTier,
+                ["include_deprecated"] = includeDeprecated,
+            },
+            ["recommended_defaults"] = recommendedDefaults,
+            ["data"] = dataArray,
+        };
+    }
+
+    public static JsonObject SerializeContract(GatewayModelRequestContract contract) => new()
+    {
+        ["model_type"] = contract.ModelType,
+        ["preferred_endpoint"] = contract.PreferredEndpoint,
+        ["allowed_endpoints"] = new JsonArray(contract.AllowedEndpoints.Select(x => (JsonNode)x!).ToArray()),
+        ["protocol"] = contract.Protocol,
+        ["content_type"] = contract.ContentType,
+        ["response_mode"] = contract.ResponseMode,
+        ["required_parameters"] = new JsonArray(contract.RequiredParameters.Select(x => (JsonNode)x!).ToArray()),
+        ["supported_parameters"] = new JsonArray(contract.SupportedParameters.Select(x => (JsonNode)x!).ToArray()),
+        ["forbidden_parameters"] = new JsonArray(contract.ForbiddenParameters.Select(x => (JsonNode)x!).ToArray()),
+        ["supports_auto_fallback"] = contract.SupportsAutoFallback,
+        ["fallback_header"] = contract.FallbackHeader,
+    };
+
+    private static List<GatewayModelOffering> OrderRoutesByStrategy(
+        string? routingStrategy,
+        List<GatewayModelOffering> routes)
+    {
+        var byId = routes.ToDictionary(x => x.Id, StringComparer.Ordinal);
+        var candidates = routes
+            .Select(r => new GatewayRouteSelection.RouteCandidate(
+                r.Id,
+                r.Priority,
+                r.Weight,
+                (int)r.HealthStatus,
+                r.Enabled,
+                TargetUsable: true,
+                AvgLatencyMs: r.AvgLatencyMs))
+            .ToList();
+        var queued = GatewayRouteSelection.QueueByStrategy(candidates, routingStrategy, seed: 0);
+        if (queued.Count == 0)
+        {
+            return routes
+                .OrderBy(r => r.Priority)
+                .ThenBy(r => r.Id, StringComparer.Ordinal)
+                .ToList();
+        }
+
+        var ordered = queued.Select(x => byId[x.Id]).ToList();
+        var seen = queued.Select(x => x.Id).ToHashSet(StringComparer.Ordinal);
+        foreach (var rest in routes
+            .Where(r => !seen.Contains(r.Id))
+            .OrderBy(r => r.Priority)
+            .ThenBy(r => r.Id, StringComparer.Ordinal))
+        {
+            ordered.Add(rest);
+        }
+        return ordered;
     }
 
     private static decimal? ReadDecimal(BsonDocument doc, string field)

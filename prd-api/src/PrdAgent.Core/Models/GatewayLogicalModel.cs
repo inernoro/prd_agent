@@ -16,6 +16,20 @@ public sealed class GatewayLogicalModel
     public string PublicIdNormalized { get; set; } = string.Empty;
     /// <summary>fixed 保留精确版本；stable 允许通过受控升级策略替换实际供给。</summary>
     public string IdentityKind { get; set; } = "fixed";
+    /// <summary>
+    /// 目录分层：builtin_service（系统内置标准服务/默认别名池）或 pinned_model（对外原始固定型号）。
+    /// 为空时由 GatewayModelCatalogPolicy.ClassifyTier 按唯一策略推导。
+    /// </summary>
+    public string? CatalogTier { get; set; }
+    /// <summary>
+    /// 可选的同用途版本继任回退目标（另一个同 ModelType 的逻辑模型 PublicId）。
+    /// 当本模型已标记废弃/停用或无可用线路，且调用方未及时更新版本时，按安全回退策略切换至此目标。
+    /// </summary>
+    public string? FallbackTargetPublicId { get; set; }
+    /// <summary>最新模型推荐列表的显式排序位次（越小越靠前；空时按用途默认与 DisplayOrder 排序）。</summary>
+    public int? RecommendedRank { get; set; }
+    /// <summary>是否已标记为旧版本/即将退场；在推荐接口默认隐藏并暴露继任回退目标。</summary>
+    public bool Deprecated { get; set; }
     /// <summary>显式兼容标识，规范为小写；不是未知模型的通配兜底。</summary>
     public List<string> Aliases { get; set; } = new();
     public string Name { get; set; } = string.Empty;
