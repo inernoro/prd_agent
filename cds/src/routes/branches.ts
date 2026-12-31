@@ -118,7 +118,7 @@ import { taskCheck } from './task-access.js';
 import { PlanningError } from '../services/engineering-planning-input.js';
 import { webReadLimits } from '../shared/sqlserver-web-read.js';
 import { maskedTaskSample, SqlServerWebReads, WebReadError } from '../services/sqlserver-web-read.js';
-import { previewReadGrants, attachSqlServerPreview, requiresLocalSqlServerPreview, sqlServerPreviewOperation, sqlServerUpgradeOperation, previewSchema } from '../services/sqlserver-preview.js';
+import { previewReadGrants, attachSqlServerPreview, requiresLocalSqlServerPreview, sqlServerPreviewOperation, sqlServerMaintenanceOperations, sqlServerUpgradeOperation, previewSchema } from '../services/sqlserver-preview.js';
 import { inspectSqlServerTarget, createSqlServerDatabase, resolveSqlServerCreation } from '../services/sqlserver-database-approval.js';
 import { operatorOpRegistry } from '../services/operator-console.js';
 import { explainMissingTable, foreignSchemaRefusal } from '../services/db-error-explain.js';
@@ -11257,6 +11257,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
 
   operatorOpRegistry.register(sqlServerPreviewOperation({ shell, config, stateService }));
   operatorOpRegistry.register(sqlServerUpgradeOperation({ shell, config, stateService }));
+  for (const operation of sqlServerMaintenanceOperations({ shell, config, stateService })) operatorOpRegistry.register(operation);
 
   operatorOpRegistry.register({
     id: 'database.sql',
@@ -11521,14 +11522,16 @@ export function createBranchRouter(deps: RouterDeps): Router {
       res.status(403).json({ error: '请使用本项目凭据或系统管理员账号核验预览库。' });
       return;
     }
-    const { profile, database } = req.query;
-    if (typeof profile !== 'string' || typeof database !== 'string' || Object.keys(req.query).length !== 2) {
+    const { profile, database, columns } = req.query;
+    if (typeof profile !== 'string' || typeof database !== 'string' ||
+        (columns !== undefined && (typeof columns !== 'string' || !columns || columns.length > 4300)) ||
+        Object.keys(req.query).some(k => !['profile', 'database', 'columns'].includes(k))) {
       res.status(400).json({ error: '请指定已绑定的服务和预览库。' });
       return;
     }
     try {
       const result = await previewSchema({ shell, config, stateService }, { projectId: branch.projectId, branchId: branch.id,
-        profileId: profile, database, resourceId: decodeResourceId(req.params.resourceId) });
+        profileId: profile, database, resourceId: decodeResourceId(req.params.resourceId) }, columns?.split(','));
       res.json(result);
     } catch (error) {
       if (error instanceof DatabaseApprovalError) res.status(409).json({ code: error.code, error: error.message });

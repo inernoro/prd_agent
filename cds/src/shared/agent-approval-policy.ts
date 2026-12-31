@@ -27,7 +27,7 @@ export const AGENT_APPROVAL_POLICY = {
     },
     {
       id: 'system', label: '系统管理员审批',
-      when: '涉及 CDS 自更新、主机管理或全站权限。',
+      when: '涉及 CDS 自更新、主机管理、全站权限、预览库授权变更或样本导入。',
       action: '单独交系统管理员决定，项目授权不覆盖。',
     },
     {
