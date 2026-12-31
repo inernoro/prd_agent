@@ -68,6 +68,8 @@ services:
       # 大文件表单缓冲与网页托管归档共用磁盘卷，保留 /tmp 给小型临时文件。
       - ASPNETCORE_TEMP=/var/tmp/map-uploads
       - ASPNETCORE_URLS=http://+:8080
+      # 入口已终止 TLS，内层 nginx 的 $scheme 是 http。MCP 等对外链接沿用发布时的公网地址。
+      - ServerUrl=${PRD_AGENT_PUBLIC_BASE_URL:-}
       # 稳定部署域：与分支名共同组成后台任务 OwnerInstanceId；滚动发布期间保持不变。
       - Deployment__Identity=${DEPLOYMENT_IDENTITY:-prd-agent:production}
       # 模型更新探测单独授权，不扩大其他自动任务的执行范围。

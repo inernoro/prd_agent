@@ -530,8 +530,21 @@ try {
         if (width === 390) {
           const title = await row(page).getByText('功能验收 · 阅读对象00 · 2026-11-15', { exact: true }).boundingBox();
           assert(title.x >= 0 && title.x + title.width <= width, 'report title needs horizontal scrolling');
-          const action = await row(page).getByRole('button', { name: '打开报告操作菜单' }).boundingBox();
+          const trigger = row(page).getByRole('button', { name: '打开报告操作菜单' });
+          const action = await trigger.boundingBox();
           assert(action.x >= 0 && action.x + action.width <= width && action.width >= 44 && action.height >= 44, 'record action target visible and usable: ' + JSON.stringify(action));
+          // Click outside the small glyph, close the menu, and stay on this list.
+          await trigger.click({ position: { x: 3, y: action.height / 2 } });
+          await page.getByRole('menuitem', { name: '打开报告', exact: true }).waitFor();
+          await dismissReportMenu(page);
+          assert(await row(page).isVisible(), 'edge click must not open the report');
+          // Standard (85%) was measured above with no scale attribute.
+          for (const scale of ['80', '100']) {
+            await page.evaluate(value => { document.documentElement.dataset.uiScale = value; }, scale);
+            const target = await trigger.boundingBox();
+            assert(target.width >= 44 && target.height >= 44 && target.x >= 0 && target.x + target.width <= width,
+              `menu target at ${scale}%: ${JSON.stringify(target)}`);
+          }
         }
         assert.equal(await page.getByRole('button', { name: '上一页', exact: true }).count(), 0, 'two records do not need pagination');
       } finally { await context.close(); }
@@ -631,10 +644,11 @@ try {
       const records = directory.locator('[aria-label^="打开报告："]');
       const boxes = await records.evaluateAll(rows => rows.map(row => {
         const r = row.getBoundingClientRect(), menu = row.querySelector('button[aria-label="打开报告操作菜单"]')?.getBoundingClientRect();
-        return { y: r.y, bottom: r.bottom, height: r.height, menu: menu ? { y: menu.y, bottom: menu.bottom, height: menu.height } : null };
+        return { y: r.y, bottom: r.bottom, height: r.height, menu: menu ? { y: menu.y, bottom: menu.bottom, width: menu.width, height: menu.height } : null };
       }));
       for (let i = 0; i < boxes.length; i++) {
         const item = boxes[i]; assert(item.menu && item.menu.height >= 44 && item.menu.y >= item.y - 1 && item.menu.bottom <= item.bottom + 1, 'menu target fits its own report row');
+        assert(item.menu.width >= 44, 'directory menu keeps mobile target width');
         if (i + 1 < boxes.length) assert(item.menu.bottom <= boxes[i + 1].y + 1, 'neighboring report targets do not overlap');
       }
       const otherReport = directory.locator('[aria-label^="打开报告：功能验收 · 阅读对象00 · 2026-11-15"]');

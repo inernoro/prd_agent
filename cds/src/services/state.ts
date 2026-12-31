@@ -174,6 +174,9 @@ const SYSTEM_PROJECT_ID = '__system__';
  * 只在「本方法确定只改了 global rest」的 mutator 上使用。
  */
 const HINT_GLOBAL: StateSaveHint[] = [{ kind: 'global' }];
+// 仅运行状态变化可复用已确认的验收报告、评审和配置快照，未知范围仍用 HINT_GLOBAL。
+const HINT_RUNTIME: StateSaveHint[] = [{ kind: 'global', globalChange: 'runtime' }];
+const HINT_ACCESS_TIMES: StateSaveHint[] = [{ kind: 'global', globalChange: 'accessTimes' }];
 const HINT_SELF_UPDATE_HISTORY: StateSaveHint[] = [{ kind: 'selfUpdateHistory' }];
 
 /**
@@ -1148,8 +1151,11 @@ export class StateService {
     // mongo-split 后端据此只克隆/diff 被点名的实体。**hint 必须完整覆盖本次
     // save 前的全部变更**，拿不准就不传（退化为全量快照，永远安全）。
     // 未到日志批次阈值的发布尾部仍在内存；一次实体级保存不能把它误当已落盘。
-    let completeHints = this.pendingReleaseLogLines > 0 && hints?.length && !hints.some(hint => hint.kind === 'global')
-      ? [...hints, ...HINT_GLOBAL] : hints;
+    const hasDrafts = this.profileStorageDrafts.size > 0 || this.storageProvisionDrafts.size > 0;
+    // 正在提交的存储声明须和其他变更一起保存，即使本次仅更新访问时间。
+    let completeHints = hints;
+    if (hints?.length && hasDrafts) completeHints = [...hints, ...HINT_GLOBAL];
+    else if (hints?.length && this.pendingReleaseLogLines > 0) completeHints = [...hints, ...HINT_RUNTIME];
     let snapshot = this.state;
     if (this.storageProvisionDrafts.size) {
       const publications = {...snapshot.storageProvisionPublications}, births = {...snapshot.storageBirths};
@@ -1172,8 +1178,6 @@ if(this.profileStorageDrafts.size){
  }
  snapshot={...snapshot,profileStorageBindings:bindings,profileStoragePublications:publications,storageBirths:births};
 }
-// In-flight storage projections must accompany unrelated entity snapshots.
-if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeHints?.length&&!completeHints.some(h=>h.kind==='global'))completeHints=[...completeHints,...HINT_GLOBAL];
 
     this.backingStore.save(snapshot, completeHints);
     // 这一次物理写已经把内存里攒着的发布日志一并带出去了，攒批计数必须在这里归零。
@@ -1474,7 +1478,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     const idx = this.state.scheduledJobs.findIndex((item) => item.id === job.id);
     if (idx >= 0) this.state.scheduledJobs[idx] = job;
     else this.state.scheduledJobs.push(job);
-    this.save(HINT_GLOBAL);
+    this.save(HINT_RUNTIME);
     return job;
   }
 
@@ -1483,7 +1487,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     const before = this.state.scheduledJobs.length;
     this.state.scheduledJobs = this.state.scheduledJobs.filter((job) => job.id !== id);
     if (before === this.state.scheduledJobs.length) return false;
-    this.save(HINT_GLOBAL);
+    this.save(HINT_RUNTIME);
     return true;
   }
 
@@ -1601,7 +1605,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     if (fill(keptLive)) fill(keptOrphan);
     this.state.scheduledJobRuns = bounded
       .sort((a, b) => Date.parse(b.queuedAt) - Date.parse(a.queuedAt));
-    this.save(HINT_GLOBAL);
+    this.save(HINT_RUNTIME);
     return run;
   }
 
@@ -3381,7 +3385,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
   addServiceDeployment(deployment: ServiceDeployment): void {
     if (!this.state.serviceDeployments) this.state.serviceDeployments = {};
     this.state.serviceDeployments[deployment.id] = deployment;
-    this.save(HINT_GLOBAL);
+    this.save(HINT_RUNTIME);
   }
 
   /**
@@ -3402,7 +3406,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
       phase: entry.phase,
     });
     dep.seq = (dep.seq || 0) + 1;
-    this.save(HINT_GLOBAL);
+    this.save(HINT_RUNTIME);
     return dep;
   }
 
@@ -3412,7 +3416,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     if (!dep) throw new Error(`ServiceDeployment not found: ${id}`);
     const merged = { ...dep, ...fields, id, logs: dep.logs };
     this.state.serviceDeployments[id] = merged;
-    this.save(HINT_GLOBAL);
+    this.save(HINT_RUNTIME);
     return merged;
   }
 
@@ -3491,7 +3495,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     const kept = [observation, ...(monitor.observations || [])].slice(0, MAX_OBSERVATIONS);
     monitor.observations = kept;
     monitor.updatedAt = new Date().toISOString();
-    this.save(HINT_GLOBAL);
+    this.save(HINT_RUNTIME);
   }
 
   getMonitorSubscriptions(): NonNullable<CdsState['monitorSubscriptions']> {
@@ -3516,7 +3520,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
 
   setMonitorNotifications(settings: import('./alarm-route.js').MonitorNotificationSettings): void {
     this.state.monitorNotifications = structuredClone(settings);
-    this.save(HINT_GLOBAL);
+    this.save(HINT_RUNTIME);
   }
 
   async recordMcpMonitorAudit(evidence: import('./mcp-monitor.js').McpCallEvidence): Promise<void> {
@@ -3576,13 +3580,13 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     if (!existing) (this.state.monitorSubscriptions ??= {})[customProbeTargetId(saved)] ??= {
       subscribed: saved.enabled !== false, updatedAt: now, updatedBy: saved.createdBy || 'registered-monitor',
     };
-    this.save(HINT_GLOBAL);
+    this.save(HINT_RUNTIME);
     return saved;
   }
 
   removeUptimeMonitor(id: string): boolean {
     if (!this.deleteUptimeMonitorState(id)) return false;
-    this.save(HINT_GLOBAL);
+    this.save(HINT_RUNTIME);
     return true;
   }
 
@@ -3636,7 +3640,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
   saveReleaseBatch(batch: import('../domain/release-batch.js').ReleaseBatch): void {
     this.state.releaseBatches ||= {};
     this.state.releaseBatches[batch.id] = structuredClone(batch);
-    this.save(HINT_GLOBAL);
+    this.save(HINT_RUNTIME);
   }
 
   getReleaseGovernance(): import('../domain/release-governance.js').ReleaseGovernanceState {
@@ -3675,7 +3679,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     };
     this.state.releaseRuns[run.releaseId] = enriched;
     this.pruneReleaseRuns(enriched.targetId);
-    this.save(HINT_GLOBAL);
+    this.save(HINT_RUNTIME);
     return enriched;
   }
 
@@ -3694,7 +3698,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
       firstEventSeq: current.firstEventSeq,
     };
     this.state.releaseRuns[id] = merged;
-    this.save(HINT_GLOBAL);
+    this.save(HINT_RUNTIME);
     return merged;
   }
 
@@ -3731,7 +3735,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     })) {
       this.lastReleaseLogSaveAtMs = nowMs;
       // hint 让 mongo-split 免于克隆 branches/deploymentRuns 等大 kind。
-      this.save(HINT_GLOBAL);
+      this.save(HINT_RUNTIME);
     } else {
       this.scheduleReleaseLogFlush();
     }
@@ -3760,7 +3764,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     }
     if (this.pendingReleaseLogLines <= 0) return;
     this.lastReleaseLogSaveAtMs = Date.now();
-    this.save(HINT_GLOBAL);
+    this.save(HINT_RUNTIME);
   }
 
   /**
@@ -3802,7 +3806,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     if (!this.state.releasePreflights) this.state.releasePreflights = {};
     this.state.releasePreflights[record.id] = record;
     this.pruneReleasePreflights(record.targetId);
-    this.save(HINT_GLOBAL);
+    this.save(HINT_RUNTIME);
     return record;
   }
 
@@ -4029,7 +4033,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     const entry = (this.state.principals || []).find((p) => p.id === id);
     if (!entry) return;
     entry.lastSeenAt = new Date().toISOString();
-    try { this.save(HINT_GLOBAL); } catch { /* best-effort */ }
+    try { this.save(HINT_ACCESS_TIMES); } catch { /* best-effort */ }
   }
 
   getUserCredentials(): UserCredential[] {
@@ -4070,7 +4074,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     if (!entry) return;
     entry.lastUsedAt = new Date().toISOString();
     if (newExpiresAt) entry.expiresAt = newExpiresAt;
-    try { this.save(HINT_GLOBAL); } catch { /* best-effort */ }
+    try { this.save(HINT_ACCESS_TIMES); } catch { /* best-effort */ }
   }
 
   /** 记一次签发（签发留痕：留痕是这套设计唯一的安全收益，看不见就等于没留）。 */
@@ -4464,7 +4468,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     const entry = (this.state.globalAgentKeys || []).find((k) => k.id === keyId);
     if (!entry) return;
     entry.lastUsedAt = new Date().toISOString();
-    try { this.save(HINT_GLOBAL); } catch { /* ignore */ }
+    try { this.save(HINT_ACCESS_TIMES); } catch { /* ignore */ }
   }
 
   // ── Pending imports (agent-submitted CDS compose awaiting approval) ──
@@ -5690,7 +5694,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     while (list.length > StateService.AGENT_REQUEST_HISTORY_MAX) list.shift();
     this.state.agentRequestHistory = list;
     try {
-      this.save(HINT_GLOBAL);
+      this.save(HINT_RUNTIME);
     } catch (err) {
       console.warn('[state] recordAgentRequest save failed:', (err as Error).message);
     }
@@ -5713,7 +5717,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     for (const stale of overflow) delete reservations[stale.id];
     this.state.agentSessionReservations = reservations;
     try {
-      this.save(HINT_GLOBAL);
+      this.save(HINT_RUNTIME);
     } catch (error) {
       this.state.agentSessionReservations = previous;
       throw error;
@@ -5727,7 +5731,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     delete reservations[id];
     this.state.agentSessionReservations = reservations;
     try {
-      this.save(HINT_GLOBAL);
+      this.save(HINT_RUNTIME);
     } catch (error) {
       this.state.agentSessionReservations = previous;
       throw error;
@@ -5882,7 +5886,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     store.buckets[key] = next;
     this.state.deployDurationSamples = store;
     try {
-      this.save(HINT_GLOBAL);
+      this.save(HINT_RUNTIME);
     } catch (err) {
       console.warn('[state] recordDeployDuration save failed:', (err as Error).message);
     }
@@ -5945,7 +5949,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     store.buckets[key] = next;
     this.state.releaseDurationSamples = store;
     try {
-      this.save(HINT_GLOBAL);
+      this.save(HINT_RUNTIME);
     } catch (err) {
       console.warn('[state] recordReleaseDuration save failed:', (err as Error).message);
     }
@@ -6361,7 +6365,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
       if (existing) existing.lastObservedAt = date;
       else this.state.legacyDataCases.push({ ...observation, id, firstObservedAt: date, lastObservedAt: date, status: 'needs-owner' });
     }
-    if (observations.length) this.save(HINT_GLOBAL);
+    if (observations.length) this.save(HINT_RUNTIME);
   }
 
   confirmLegacyDataCase(id: string, disposition: 'business-data' | 'ephemeral-test' | 'unknown', confirmedBy: string, note: string) {

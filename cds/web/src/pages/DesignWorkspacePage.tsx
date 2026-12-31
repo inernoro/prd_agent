@@ -169,7 +169,22 @@ export function mergeServerMetaIntoPendingDraft(
 const designList = cardSnapshot<{ path: string; projects: WorkspaceProjectList; summary: DesignWorkspace }>();
 
 export function DesignWorkspacePage() {
-  const [params, setParams] = useSearchParams();
+  const [params, rawSetParams] = useSearchParams();
+  const latestParamsRef = useRef(params);
+  latestParamsRef.current = params;
+  const setParams = useCallback(
+    (
+      nextInit: URLSearchParams | ((prev: URLSearchParams) => URLSearchParams),
+      navigateOpts?: { replace?: boolean },
+    ) => {
+      const resolved =
+        typeof nextInit === 'function' ? nextInit(latestParamsRef.current) : nextInit;
+      if (resolved === latestParamsRef.current) return;
+      latestParamsRef.current = resolved;
+      rawSetParams(resolved, navigateOpts);
+    },
+    [rawSetParams],
+  );
   const { key: locationKey, hash } = useLocation();
   const [reload, refresh] = useState(0);
   const [controlRevision, refreshControl] = useState(0);
@@ -1802,7 +1817,7 @@ export function DesignWorkspacePage() {
   const closeFreeze = () => { setFreezeTarget(undefined); setFreezeReason(''); dismissPanel('freeze'); };
   const selectEntry = (id: string) => {
     deliveryReturn.current = undefined;
-    onChange({ design: id, board: '', draft: '', sheet: '', frame: '', kind: '', framework: '', brief: '', tab: '', version: '', view: '', screen: '', comment: '', compareFrom: '', from: '', panel: '', baseline: '', side: '', pane: '', run: '', check: '', log: '', ...deliveryQuery,
+    onChange({ design: id, board: '', draft: '', sheet: '', frame: '', kind: '', framework: '', brief: '', tab: '', version: '', view: '', overview: '', scope: '', screen: '', comment: '', compareFrom: '', from: '', panel: '', baseline: '', side: '', pane: '', run: '', check: '', log: '', ...deliveryQuery,
       ...(!id && !module && !group && entry ? (entry.scope ? { system: entry.scope.systemId, module: entry.scope.moduleId }
         : { group: latestDesign(entry).group ?? '' }) : {}) });
   };
@@ -1847,7 +1862,7 @@ export function DesignWorkspacePage() {
         }
         setCreatedBoards(prev => [saved, ...prev.filter(item => item.id !== saved.id)]);
         refreshWorkspace();
-        onChange({ board: saved.id, draft: '', sheet: '', frame: '', note: '', mode: '', panel: '' });
+        onChange({ board: saved.id, draft: '', sheet: '', frame: '', note: '', mode: '', scope: '', from: '', overview: '', panel: '' });
         setNotice(`已复制为新草稿 ${saved.id}`);
       }
     } catch (err) {
@@ -1858,7 +1873,7 @@ export function DesignWorkspacePage() {
     const fwProject = allProjectsMode ? (allProjectsDesign.frameworkProjectMap[id] || project) : '';
     onChange({
       ...(fwProject ? { project: fwProject } : {}),
-      design: '', board: '', draft: '', sheet: '', frame: '', framework: id, tab: targetTab, version: '', view: '', compareFrom: '', panel: '', baseline: '', mode: '',
+      design: '', board: '', draft: '', sheet: '', frame: '', framework: id, tab: targetTab, version: '', view: '', overview: '', scope: '', from: '', compareFrom: '', panel: '', baseline: '', mode: '',
     });
   };
   const changeLibrary = (fields: Record<string, string>) => {
@@ -2539,16 +2554,20 @@ export function DesignWorkspacePage() {
           activeBoard={activeBoard}
           initialFrameCode={params.get('frame') ?? undefined}
           initialMinimapOpen={params.get('minimap') === '1'}
+          initialPresentScope={params.get('scope') === 'all' ? 'all' : 'sheet'}
+          presentReturnToOverview={params.get('from') === 'all'}
           presentMode={boardPresent}
           embedMode
           canWrite={false}
           panel=""
           onSelectBoard={() => {}}
           onOpenPanel={() => {}}
-          onTogglePresent={(nextPresent, frameCode, nextSheetId) =>
+          onTogglePresent={(nextPresent, frameCode, nextSheetId, opts) =>
             onChange({
               mode: nextPresent ? 'present' : '',
               frame: frameCode ?? '',
+              scope: nextPresent && opts?.scope === 'all' ? 'all' : '',
+              from: nextPresent && opts?.fromOverview ? 'all' : '',
               ...(nextSheetId ? { sheet: nextSheetId } : {}),
             })
           }
@@ -2577,6 +2596,8 @@ export function DesignWorkspacePage() {
           frameworks={workspace?.frameworks}
           teams={workspace?.libraryOrganization?.teams}
           initialFrameCode={params.get('frame') ?? undefined}
+          initialPresentScope={params.get('scope') === 'all' ? 'all' : 'sheet'}
+          presentReturnToOverview={params.get('from') === 'all'}
           presentMode
           canWrite={canMutateActiveBoard}
           canManageOwnership={canManageActiveBoardOwnership}
@@ -2591,19 +2612,35 @@ export function DesignWorkspacePage() {
                 : '团队成员')
           }
           panel={boardPanel}
-          onSelectBoard={nextId => onChange({ board: nextId, draft: '', sheet: '', frame: '', mode: '', panel: '' })}
+          onSelectBoard={nextId => onChange({ board: nextId, draft: '', sheet: '', frame: '', mode: '', scope: '', from: '', overview: '', panel: '' })}
           onOpenPanel={nextPanel => onChange({ panel: nextPanel }, true)}
-          onTogglePresent={(nextPresent, frameCode, nextSheetId) =>
-            onChange({
-              mode: nextPresent ? 'present' : '',
-              frame: frameCode ?? '',
-              panel: '',
-              ...(nextSheetId ? { sheet: nextSheetId } : {}),
-            })
-          }
+          onTogglePresent={(nextPresent, frameCode, nextSheetId, opts) => {
+            if (nextPresent) {
+              onChange({
+                mode: 'present',
+                frame: frameCode ?? '',
+                panel: '',
+                overview: '',
+                scope: opts?.scope === 'all' ? 'all' : '',
+                from: opts?.fromOverview ? 'all' : '',
+                ...(nextSheetId ? { sheet: nextSheetId } : {}),
+              });
+            } else {
+              const returnOverview = opts?.fromOverview ?? params.get('from') === 'all';
+              onChange({
+                mode: '',
+                scope: '',
+                from: '',
+                panel: '',
+                overview: returnOverview ? '1' : '',
+                ...(frameCode !== undefined ? { frame: frameCode } : {}),
+                ...(nextSheetId ? { sheet: nextSheetId } : {}),
+              });
+            }
+          }}
           onBackToLibrary={backFromBoard}
           onOpenDesign={designId => selectEntry(designId)}
-          onOpenBrief={designKey => onChange({ board: '', draft: '', sheet: '', frame: '', mode: '', panel: '', brief: designKey })}
+          onOpenBrief={designKey => onChange({ board: '', draft: '', sheet: '', frame: '', mode: '', scope: '', from: '', overview: '', panel: '', brief: designKey })}
           onUpdateBoard={persistBoardUpdate}
           saveStatus={boardSaveStatusByKey[boardStateKey(workspace?.projectId ?? effectiveBoardProject, activeBoard.id)] ?? 'idle'}
           onForkBoard={forkPersonalBoard}
@@ -2663,6 +2700,10 @@ export function DesignWorkspacePage() {
           initialFrameCode={params.get('frame') ?? undefined}
           initialNoteId={params.get('note') ?? undefined}
           initialMinimapOpen={params.get('minimap') === '1'}
+          initialAllArtifactsOpen={params.get('overview') === '1'}
+          onOverviewOpenChange={open => onChange({ overview: open ? '1' : '' }, true)}
+          initialPresentScope={params.get('scope') === 'all' ? 'all' : 'sheet'}
+          presentReturnToOverview={params.get('from') === 'all'}
           presentMode={false}
           fullscreenMode
           canWrite={canMutateActiveBoard}
@@ -2678,19 +2719,35 @@ export function DesignWorkspacePage() {
                 : '团队成员')
           }
           panel={boardPanel}
-          onSelectBoard={nextId => onChange({ board: nextId, draft: '', sheet: '', frame: '', note: '', minimap: '', mode: '', panel: '' })}
+          onSelectBoard={nextId => onChange({ board: nextId, draft: '', sheet: '', frame: '', note: '', minimap: '', mode: '', scope: '', from: '', overview: '', panel: '' })}
           onOpenPanel={nextPanel => onChange({ panel: nextPanel, ...(nextPanel ? {} : { note: '' }) }, true)}
-          onTogglePresent={(nextPresent, frameCode, nextSheetId) =>
-            onChange({
-              mode: nextPresent ? 'present' : '',
-              frame: frameCode ?? '',
-              panel: '',
-              ...(nextSheetId ? { sheet: nextSheetId } : {}),
-            })
-          }
+          onTogglePresent={(nextPresent, frameCode, nextSheetId, opts) => {
+            if (nextPresent) {
+              onChange({
+                mode: 'present',
+                frame: frameCode ?? '',
+                panel: '',
+                overview: '',
+                scope: opts?.scope === 'all' ? 'all' : '',
+                from: opts?.fromOverview ? 'all' : '',
+                ...(nextSheetId ? { sheet: nextSheetId } : {}),
+              });
+            } else {
+              const returnOverview = opts?.fromOverview ?? params.get('from') === 'all';
+              onChange({
+                mode: '',
+                scope: '',
+                from: '',
+                panel: '',
+                overview: returnOverview ? '1' : '',
+                ...(frameCode !== undefined ? { frame: frameCode } : {}),
+                ...(nextSheetId ? { sheet: nextSheetId } : {}),
+              });
+            }
+          }}
           onBackToLibrary={backFromBoard}
           onOpenDesign={designId => selectEntry(designId)}
-          onOpenBrief={designKey => onChange({ board: '', draft: '', sheet: '', frame: '', mode: '', panel: '', brief: designKey })}
+          onOpenBrief={designKey => onChange({ board: '', draft: '', sheet: '', frame: '', mode: '', scope: '', from: '', overview: '', panel: '', brief: designKey })}
           onUpdateBoard={persistBoardUpdate}
           saveStatus={boardSaveStatusByKey[boardStateKey(workspace?.projectId ?? effectiveBoardProject, activeBoard.id)] ?? 'idle'}
           onForkBoard={forkPersonalBoard}

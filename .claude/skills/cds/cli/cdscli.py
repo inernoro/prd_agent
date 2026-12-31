@@ -61,7 +61,7 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any, NoReturn, Optional
 
-VERSION = "0.27.52"  # ← bundled cli 变更时 bump；服务端自动读这一行
+VERSION = "0.27.53"  # ← bundled cli 变更时 bump；服务端自动读这一行
 
 CDS_SKILLS = ("cds", "cds-design", "cds-build", "cds-project-scan", "cds-deploy-pipeline", "cds-release", "preview-url")
 
@@ -424,6 +424,15 @@ def _request(method: str, path: str, body: Any = None, timeout: float = 15,
                 raise
             # 401/403 的正文即使截断也要保留鉴权结果，避免被误判成断线。
             return e.code, None, dict(e.headers or {})
+        # 仅工单链路。须在 JSON 解析前区分零字节响应和合法 JSON 空字符串。
+        # 代理返回空白 400 无法证明 CDS 收到、拒绝或执行了申请。
+        if (not fatal_network_errors and not follow_redirects and e.code == 400 and not raw
+                and (path == _OPERATOR_BASE + "/request" or path.startswith(_OPERATOR_BASE + "/requests/"))):
+            headers = {k.lower(): v for k, v in (e.headers or {}).items()}
+            if (headers.get("server", "").strip().lower() == "envoy"
+                    and "json" not in headers.get("content-type", "").lower()
+                    and not any(k.startswith("x-cds") for k in headers)):
+                return 0, {"error": "gateway_empty_400"}, dict(e.headers or {})
         parsed = raw
         try:
             parsed = json.loads(raw)
@@ -1749,6 +1758,8 @@ def _operator_http(method: str, path: str, *, body: Any = None, timeout: float =
             and isinstance(error.get("receipt"), dict) and error["receipt"].get("status") in ("not_accepted", "unknown")):
         return {"ok": False, "receipt": error["receipt"]}
     if polling:
+        if http_status == 0 and isinstance(error, dict) and error.get("error") == "gateway_empty_400":
+            raise _ReceiptReadInterrupted("gateway_empty_400", payload.get("retryAfter", 0))
         if http_status == 0 and isinstance(error, dict) and (error.get("transient") or error.get("error") == "timeout"):
             raise _ReceiptReadInterrupted("connection")
         if http_status in (502, 503, 504) and not (isinstance(error, dict) and ("receipt" in error or "request" in error)):
