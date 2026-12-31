@@ -2479,7 +2479,8 @@ ${shouldAutoRefresh ? `;(function(){
       if (branchCtx?.branchId) proxyRes.headers['x-cds-branch'] = branchCtx.branchId;
       else delete proxyRes.headers['x-cds-branch'];
       const headers = { ...proxyRes.headers };
-      applyPreviewCachePolicy(clientReq, headers, !!branchCtx && this.isStaticAssetRequest(clientReq.url || '/'));
+      applyPreviewCachePolicy(clientReq, headers, !!branchCtx && this.isStaticAssetRequest(clientReq.url || '/'),
+        proxyRes.statusCode ?? 502);
 
       // ── Widget injection: only for HTML 200 responses with branch context ──
       const contentType = proxyRes.headers['content-type'] || '';
