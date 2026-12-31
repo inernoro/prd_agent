@@ -144,7 +144,7 @@ export function LearningCenterPage() {
               </strong>
               <p style={{ ...BODY_TEXT, margin: '4px 0 0' }}>
                 <Link to="/" style={{ color: 'var(--accent)' }}>概览（/）</Link> 顶部出现异常横幅时，可直接点「查看原因」或「2 小时不再提醒」暂时静默。
-                {canOpenGovernance ? <> 前往 <Link to="/governance" style={{ color: 'var(--accent)' }}>防中断检查（/governance）</Link> 扫描近 7 天常用业务的备用密钥与线路，点击「测一下备用方案」执行只读无损演练（不改线上配置、不影响在线业务）。</> : ' 防中断检查需要对应治理查看权限。'}
+                {canOpenGovernance ? <> 前往 <Link to="/governance" style={{ color: 'var(--accent)' }}>防中断检查（/governance）</Link> 扫描近 7 天常用业务的备用密钥与线路，点击「测一下备用方案」执行只读无损演练（不改线上配置、不影响在线业务）。</> : ' 防中断检查仅向内部治理租户开放。'}
               </p>
             </div>
             <div>

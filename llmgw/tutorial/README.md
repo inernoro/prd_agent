@@ -16,7 +16,7 @@ python3 -m unittest llmgw/tutorial/test_publisher.py llmgw/tutorial/test_mainten
 - 工作区：`对话`（`/quickstart`）、`概览`（`/`）、`请求记录`（`/logs`）、`调用方`（`/app-callers`）
 - 路由：`公开模型`（`/logical-models`，旧地址 `/pools` 自动重定向）、`上游`（`/platforms`，含 `供应方` / `上游模型` / `转接上游` / `模型名录` / `生图契约` 五个页签）
 - 开发者：`接入密钥`（`/service-keys`）、`学习中心`（`/learn`）
-- 组织与治理：`团队与成员`（`/organization`）、`预算与用量`（`/usage`）、`审计`（`/audits`）、`防中断检查`（`/governance`）
+- 组织与治理：`团队与成员`（`/organization`）、`预算与用量`（`/usage`）、`审计`（`/audits`）、`防中断检查`（`/governance`，仅内部治理租户可见）
 - 设置：`服务网关设置`（`/gateway-settings`）、`提醒与控制台`（`/settings`，含 `手机提醒（Bark）` / `补齐模型单价` / `外观主题`）
 
 跨章节引用必须写成 `[[完整章节标题|第 N 章]]`。公开分享页会把它解析成库内跳转并同步 `?entry=` 深链，读者点击后直接进入目标章节。发布器校验会拒绝遗留的纯文字跨章节引用；代码块、行内代码、图片和已有链接不参与转换。
