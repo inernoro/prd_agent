@@ -214,7 +214,12 @@ function ProductGraphInner({ productId, overview, focusNodeId }: { productId?: s
   const [raw, setRaw] = useState<{ nodes: GraphNode[]; edges: GraphEdge[] } | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [selected, setSelected] = useState<GraphNode | null>(null);
+  const [selected, setActiveNode] = useState<GraphNode | null>(null);
+  const [drawerFolded, setDrawerFolded] = useState(false);
+  const setSelected = useCallback((node: GraphNode | null) => {
+    setActiveNode(node);
+    setDrawerFolded(false);
+  }, []);
   const mobile = useIsMobile();
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [showMap, setShowMap] = useState(Boolean(focusNodeId));
@@ -270,7 +275,7 @@ function ProductGraphInner({ productId, overview, focusNodeId }: { productId?: s
     setMode('trace');
     setTraceAnchor(focusNodeId);
     setSelected(target);
-  }, [raw, focusNodeId]);
+  }, [raw, focusNodeId, setSelected]);
 
   // ── 派生：邻接表、生成树父子、后代计数 ──
   const derived = useMemo(() => {
@@ -856,11 +861,12 @@ function ProductGraphInner({ productId, overview, focusNodeId }: { productId?: s
             productId={selected.productId ?? productId ?? ''}
             buildChain={buildChain}
             onClose={() => setSelected(null)}
+            onRestore={mobile && drawerFolded ? () => setDrawerFolded(false) : undefined}
             onTrace={(source) => {
               if (mobile) {
                 setShowMap(true);
-                // 路径在原图上显示，分析结果仍写在当前抽屉中。
-                if (source === 'path') setSelected(null);
+                // 看路径只收起详情，保留当前节点、分析流和已生成的结果。
+                setDrawerFolded(source === 'path');
               }
               setTraceAnchor(selected.id);
             }}
@@ -881,6 +887,7 @@ function NodeDrawer({
   productId,
   buildChain,
   onClose,
+  onRestore,
   onTrace,
   onOpenDetail,
 }: {
@@ -888,6 +895,7 @@ function NodeDrawer({
   productId: string;
   buildChain: (anchorId: string) => { nodes: { id: string; type: string; label: string; sub: string | null }[]; edges: { source: string; target: string; type: string }[] };
   onClose: () => void;
+  onRestore?: () => void;
   onTrace: (source: 'path' | 'analysis') => void;
   onOpenDetail: () => void;
 }) {
@@ -994,6 +1002,14 @@ function NodeDrawer({
     })();
     return () => { alive = false; };
   }, [node.id, productId, type, rawId]);
+
+  if (onRestore) {
+    return (
+      <button type="button" onClick={onRestore} className="absolute bottom-3 right-3 z-20 min-h-11 rounded-full bg-[var(--bg-elevated)] px-4 text-sm font-semibold text-token-primary shadow-md">
+        {analysisStarted ? '返回分析' : '返回详情'}
+      </button>
+    );
+  }
 
   return (
     <div className="surface-tone-dark absolute top-0 right-0 h-full w-80 max-w-[80%] bg-[#16181d] border-l border-token-subtle flex flex-col shadow-2xl" style={{ zIndex: 20 }}>
