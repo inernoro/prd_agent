@@ -18,14 +18,6 @@ namespace PrdAgent.Api.Controllers.Api;
 [Authorize]
 public class ModelLeaderboardController : ControllerBase
 {
-    /// <summary>
-    /// 超过这个天数就认为快照是陈的，响应里把 <c>stale</c> 标为 true。
-    ///
-    /// 同步是每天一轮，容忍两轮失败（48 小时）再报陈旧：偶发的一次外站超时不该让
-    /// 用户看到警告，但连着两天拉不到就该说实话了。
-    /// </summary>
-    private const int StaleAfterDays = 2;
-
     private readonly MongoDbContext _db;
 
     public ModelLeaderboardController(MongoDbContext db)
@@ -244,7 +236,7 @@ public class ModelLeaderboardController : ControllerBase
     }
 
     private static bool IsStale(DateTime fetchedAt)
-        => DateTime.UtcNow - fetchedAt > TimeSpan.FromDays(StaleAfterDays);
+        => DateTime.UtcNow - fetchedAt > ModelLeaderboardMonitor.MaxAge;
 
     private static object Project(ModelLeaderboardEntry e) => new
     {

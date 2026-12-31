@@ -12,6 +12,7 @@ using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.DataProtection.KeyManagement;
 using Microsoft.IdentityModel.Tokens;
 using PrdAgent.Api.Services;
+using PrdAgent.Api.Services.ModelLeaderboard;
 using PrdAgent.Api.Json;
 using PrdAgent.Api.Middleware;
 using PrdAgent.Core.Interfaces;
@@ -159,6 +160,12 @@ builder.Services.AddSingleton(new MongoDbContext(
     llmRequestLogDatabaseName: llmGatewayDatabaseName,
     llmRequestLogConnectionString: llmGatewayMongoConnectionString,
     llmRequestLogTenantId: llmGatewayInternalTenantId));
+if (!string.IsNullOrWhiteSpace(builder.Configuration["MAP_PERCEPTION_DIR"])
+    || PrdAgent.Api.Services.LiterarySignalFeed.From(builder.Configuration) != null)
+{
+    builder.Services.AddSingleton<PrdAgent.Api.Services.LiterarySignals>();
+    builder.Services.AddHostedService(sp => sp.GetRequiredService<PrdAgent.Api.Services.LiterarySignals>());
+}
 builder.Services.AddSingleton(new LlmGatewayDataContext(llmGatewayMongoConnectionString, llmGatewayDatabaseName, llmGatewayInternalTenantId));
 builder.Services.AddSingleton<IWatermarkFontAssetSource, MongoWatermarkFontAssetSource>();
 builder.Services.AddSingleton<ISystemRoleCacheService, PrdAgent.Infrastructure.Services.SystemRoleCacheService>();
@@ -543,6 +550,7 @@ builder.Services.AddHttpClient(PrdAgent.Api.Services.ModelLeaderboard.ModelLeade
 // 同步逻辑的唯一实现，周期 Worker 与管理员手动端点共用，避免两份各自漂移。
 builder.Services.AddScoped<PrdAgent.Api.Services.ModelLeaderboard.ModelLeaderboardSyncService>();
 // 只在权威部署上跑：快照是共享库里的全局单行状态，多个分支预览同时写会互相覆盖。
+builder.Services.AddSingleton<ModelLeaderboardMonitor>();
 builder.Services.AddHostedService<PrdAgent.Api.Services.ModelLeaderboard.ModelLeaderboardSyncWorker>();
 
 // 知识库 Agent 后台执行器（字幕生成 + 文档再加工，ASR/vision 统一走 ILlmGateway）
@@ -1831,6 +1839,7 @@ static async Task<IResult> DeepHealth(
     PrdAgent.Infrastructure.Database.LlmGatewayDataContext gatewayDb,
     PrdAgent.Api.Services.IVisualModelPolicyService visualModels,
     PrdAgent.Infrastructure.Services.ModelCatalogContractProbe modelCatalogContract,
+    ModelLeaderboardMonitor leaderboardMonitor,
     PrdAgent.Infrastructure.Services.ActiveModelRouteHealthProbe activeModelRoutes,
     PrdAgent.Infrastructure.Database.MongoIndexAdvisory indexAdvisory,
     ILoggerFactory loggerFactory,
@@ -1941,7 +1950,7 @@ static async Task<IResult> DeepHealth(
     //    于是「十一个榜里只有一个同步成功」会让这条查询拿到一份很新的快照而判绿，
     //    另外十个维度在页面上永远空着却无人告警。所以先比对目录里声明的榜是否都在库里，
     //    缺了就直接判失败——覆盖不全比数据旧更严重。
-    const double leaderboardUnhealthySentinel = 9999;
+    ModelLeaderboardMonitor.Coverage? leaderboardCoverage = null;
     double leaderboardStaleHours;
     string leaderboardOutput;
     try
@@ -1954,69 +1963,21 @@ static async Task<IResult> DeepHealth(
             .Project(x => new { x.Board, x.FetchedAt, x.PublishedAt, x.DeploymentSlug })
             .ToListAsync(cancellationToken);
 
-        var storedBoards = snapshots
-            .Select(x => x.Board)
-            .Where(b => !string.IsNullOrWhiteSpace(b))
-            .ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var missingBoards = PrdAgent.Api.Services.ModelLeaderboard.ModelLeaderboardCatalog.Keys
-            .Where(k => !storedBoards.Contains(k))
-            .ToArray();
-
-        if (snapshots.Count == 0)
-        {
-            leaderboardStaleHours = leaderboardUnhealthySentinel;
-            leaderboardOutput = "一个榜单快照都没有——周期同步从来没成功跑完过，"
-                + "整个模型排行榜页面是空的；去看容器日志里 ModelLeaderboardSync 的告警";
-        }
-        else if (missingBoards.Length > 0)
-        {
-            leaderboardStaleHours = leaderboardUnhealthySentinel;
-            leaderboardOutput = $"缺 {missingBoards.Length} 个榜的快照（{string.Join("、", missingBoards)}）——"
-                + "这些维度在页面上是空的；去看容器日志里这几个榜的同步告警";
-        }
-        else
-        {
-            // 每个榜取**它自己最新的那份**，再在这些里面挑最旧的。
-            //
-            // 不能直接对全量文档取最旧（Codex 在 PR #1538 指出）：首次写的并发窗口
-            // （已在本 PR 修掉，但可能已经在库里留下残留）会让同一个榜有两条文档，
-            // 而同步只更新其中一条、从不删另一条。覆盖判断用的是集合、不受影响，
-            // 但陈旧度会一直盯着那条永远不再更新的孤儿，48 小时后这条 check 就永久告警，
-            // 而实际上每个榜都在正常同步——一条永远响的铃和一条永远不响的铃同样没用。
-            // 挑「哪一份是这个榜当前生效的」用与三个读取点同一个函数，不再各写一遍排序。
-            // 一条都挑不出来时 First() 会抛，被外层 catch 接住落到失败侧哨兵——
-            // 这正是想要的：读不出「页面在显示哪一份」就不能判绿。
-            var visibleSnapshots = snapshots
-                .GroupBy(x => x.Board, StringComparer.OrdinalIgnoreCase)
-                .Select(g => PrdAgent.Api.Services.ModelLeaderboard.ModelLeaderboardScope.PickVisible(
-                    g.ToList(), x => x.DeploymentSlug, x => x.FetchedAt))
-                .Where(x => x is not null)
-                .Select(x => x!)
-                .ToList();
-            var oldest = visibleSnapshots
-                .OrderBy(x => x.FetchedAt)
-                .First();
-            // 判据只衡量我方同步链路（或上游镜像源抓取时间 SourceFetchedAt）是否在 48 小时内成功运转；
-            // 官方源站自身几周发一次新榜不属于我方系统故障，仅作为辅助信息写进 output。
-            leaderboardStaleHours = Math.Round((now - oldest.FetchedAt).TotalHours, 1);
-            var oldestPublication = visibleSnapshots
-                .Where(x => x.PublishedAt.HasValue)
-                .OrderBy(x => x.PublishedAt!.Value)
-                .FirstOrDefault();
-            var publicationHint = oldestPublication?.PublishedAt is { } pubDate
-                ? $"；最早官方发榜日期 {oldestPublication.Board} {pubDate:yyyy-MM-dd}"
-                : string.Empty;
-            leaderboardOutput = leaderboardStaleHours <= 48
-                ? $"{storedBoards.Count} 个榜都有快照，最旧同步距今 {leaderboardStaleHours} 小时（{oldest.Board}{publicationHint}）"
-                : $"最旧的榜单快照已经 {leaderboardStaleHours} 小时未同步更新（{oldest.Board}{publicationHint}）——"
-                  + "去看容器日志里 ModelLeaderboardSync 的告警";
-        }
+        leaderboardCoverage = ModelLeaderboardMonitor.Measure(
+            snapshots.Select(x => new ModelLeaderboardMonitor.Reading(x.Board, x.FetchedAt, x.PublishedAt, x.DeploymentSlug)),
+            ModelLeaderboardCatalog.Keys, ModelLeaderboardScope.Current, now);
+        leaderboardStaleHours = leaderboardCoverage.AgeHours(now);
+        leaderboardOutput = leaderboardCoverage.Missing > 0
+            ? $"有 {leaderboardCoverage.Missing} 个榜单缺少快照，请检查同步任务的执行记录。"
+            : leaderboardStaleHours > ModelLeaderboardMonitor.MaxAge.TotalHours
+                ? $"{leaderboardCoverage.Stale} 个榜单的发布日期已超过两天，{leaderboardCoverage.FetchOverdue} 个榜单超期未同步，请核对最新同步结果。"
+                : $"{leaderboardCoverage.Total} 个榜单均已在 48 小时内同步，其中 {leaderboardCoverage.Stale} 个榜单的发布日期已超过两天。";
     }
     catch (Exception ex)
     {
-        // 读不到就是读不到，不能判绿（同上：哨兵必须在失败侧）
-        leaderboardStaleHours = leaderboardUnhealthySentinel;
-        leaderboardOutput = $"读榜单快照失败：{ex.GetType().Name}";
+        leaderboardStaleHours = 9999;
+        leaderboardOutput = "暂时读不到榜单快照，请检查存储状态。";
+        loggerFactory.CreateLogger("ModelLeaderboard").LogWarning("榜单快照检查失败，类型 {Failure}", ex.GetType().Name);
     }
 
     // 自检只读目录，不认领实际调用的半开租约；不可用状态仍如实报告。
@@ -2189,10 +2150,12 @@ static async Task<IResult> DeepHealth(
                     ["componentId"] = "model-leaderboard.staleness",
                     ["componentType"] = "datastore",
                     ["observedValue"] = leaderboardStaleHours,
+                    ["coverage"] = leaderboardCoverage,
+                    ["sync"] = leaderboardMonitor.Latest,
                     ["observedUnit"] = "h",
                     // 与下面 cds:monitor 的 op/value 同一个判据，两处不许各写一遍：
                     // 拿不到数的分支已经把值置成远大于阈值的哨兵，这里不必再判一次「是不是 -1」
-                    ["status"] = leaderboardStaleHours <= 48 ? "pass" : "warn",
+                    ["status"] = leaderboardStaleHours <= ModelLeaderboardMonitor.MaxAge.TotalHours ? "pass" : "warn",
                     ["time"] = now.ToString("o"),
                     ["output"] = leaderboardOutput,
                     ["cds:monitor"] = new

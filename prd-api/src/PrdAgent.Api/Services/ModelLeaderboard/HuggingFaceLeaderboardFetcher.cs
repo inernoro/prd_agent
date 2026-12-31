@@ -47,10 +47,17 @@ public sealed class HuggingFaceLeaderboardFetcher(
         public TimeSpan Wait { get; } = wait;
     }
 
-    private sealed class ValidationException(string message, string diagnostic) : InvalidOperationException(message)
+    internal enum AssociationIssue { None, PublicationMismatch, MissingModel }
+
+    private sealed class ValidationException(string message, string diagnostic, AssociationIssue issue = AssociationIssue.None)
+        : InvalidOperationException(message)
     {
         public string Diagnostic { get; } = diagnostic;
+        public AssociationIssue Issue { get; } = issue;
     }
+
+    internal static AssociationIssue IssueOf(Exception ex) =>
+        ex is ValidationException validation ? validation.Issue : AssociationIssue.None;
 
     private sealed class CaptureContext
     {
@@ -150,7 +157,8 @@ public sealed class HuggingFaceLeaderboardFetcher(
                 var matchedCount = entries.Count(entry => byName.ContainsKey(entry.Name));
                 if (matchedCount * 2 < entries.Count)
                     throw new ValidationException("官方榜单缺少模型分项，本次保留旧快照。",
-                        JsonSerializer.Serialize(new { kind = "missing_model_association", config = signal.Config, matchedCount, totalCount = entries.Count }));
+                        JsonSerializer.Serialize(new { kind = "missing_model_association", config = signal.Config, matchedCount, totalCount = entries.Count }),
+                        AssociationIssue.MissingModel);
                 foreach (var entry in entries)
                 {
                     if (byName.TryGetValue(entry.Name, out var signalRow))

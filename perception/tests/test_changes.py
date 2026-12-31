@@ -1,0 +1,67 @@
+import json
+from unittest.mock import patch
+from perception import changes, duty, record_boot
+from perception.sources import CDS, MAP
+from perception.tests.test_incidents import LedgerFixture, NOW, PROJECTS
+
+
+class ChangeSubscription(LedgerFixture):
+    def setUp(self):
+        super().setUp()
+        self.folder = self.path / 'changes'
+        self.folder.mkdir(mode=0o750)
+        self.config = duty.configure({
+            'PERCEPTION_DUTY_URL':'https://map.invalid',
+            'PERCEPTION_DUTY_TOKEN':'fixture',
+            'PERCEPTION_DUTY_PRIMARY':'first',
+            'PERCEPTION_DUTY_BACKUP':'second',
+            'PERCEPTION_DUTY_SIGNALS':MAP+'/production.changes,'+CDS+'/production.changes',
+        })
+
+    def write(self, *kinds):
+        with (self.folder/'cds-changes.jsonl').open('a') as out:
+            for kind in kinds:
+                print(json.dumps(dict(kind=kind,run='a'*64,at=NOW,project=CDS if kind=='process.start' else MAP)),file=out)
+
+    def test_subscribe_once_per_run_and_phase_including_boot_and_rollback(self):
+        self.write('release.start','release.start','release.success','rollback.start','rollback.success','process.start')
+        with patch('perception.record_boot.clock',return_value=NOW):
+            record_boot.append(self.folder,'a'*32)
+            record_boot.append(self.folder,'a'*32)
+        with patch('perception.duty._post',return_value='accepted') as send:
+            for _ in range(9):
+                changes.import_changes(self.db,{'map':self.folder,'cds':self.folder},PROJECTS,self.config,NOW)
+                changes.send_one(self.db,self.config,NOW)
+        rows = changes.status(self.db)
+        self.assertEqual(rows['source']['state'],'ok')
+        self.assertEqual(len(rows['changes']),6)
+        self.assertEqual(send.call_count,6)
+        self.assertTrue(all(r['status']=='accepted' for r in rows['changes']))
+        self.assertEqual(len({a.args[0]['delivery'] for a in send.call_args_list}),6)
+        body = duty._payload(send.call_args.args[0],'first','')
+        self.assertEqual((body['source'],body['incidentState']),('system-alert','unknown'))
+        self.assertEqual(self.db.execute('select count(*) from cases').fetchone()[0],0)
+
+    def test_no_retroactive_send_no_redirect_and_no_stage(self):
+        self.write('release.start')
+        changes.import_changes(self.db,{'cds':self.folder},PROJECTS,None,NOW)
+        self.write('release.fail')
+        changes.import_changes(self.db,{'cds':self.folder},PROJECTS,self.config,NOW)
+        with patch('perception.duty._post') as send:
+            changes.send_one(self.db,self.config,NOW+3600_001)
+            send.assert_not_called()
+        self.assertEqual({r['status'] for r in changes.status(self.db)['changes']},{'recorded','cancelled'})
+        self.write('staging.start')
+        changes.import_changes(self.db,{'cds':self.folder},PROJECTS,self.config,NOW)
+        self.assertEqual(changes.status(self.db)['source']['state'],'cds')
+        self.assertRaises(ValueError,record_boot.append,self.folder,'bad')
+
+    def test_timeout_retries_same_identity_and_never_queues_a_recovery(self):
+        self.write('rollback.fail')
+        changes.import_changes(self.db,{'cds':self.folder},PROJECTS,self.config,NOW)
+        with patch('perception.duty._post',side_effect=['unavailable','accepted']) as send:
+            for offset in [0,1,30_000,99_000]:
+                changes.send_one(self.db,self.config,NOW+offset)
+        self.assertEqual(send.call_count,2)
+        self.assertEqual(send.call_args_list[0].args[0],send.call_args_list[1].args[0])
+        self.assertEqual(changes.status(self.db)['changes'][0]['attempts'],2)

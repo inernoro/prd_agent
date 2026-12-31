@@ -75,6 +75,61 @@ describe('自检采集故障合并', () => {
     expect(service.getRecord('monitor@m2')?.incidents[0].endedAt).toBeNull();
     expect(service.getRecord('monitor@m0')?.lastSample?.noData).toBe(true);
   });
+  it('正式自检采到部署冻结线立即变红，同一轮风险不重复唤醒，缺少实收不推恢复', async () => {
+    const id = 'host.disk-used-percent';
+    const disk = { ...monitors[0], origin: 'discovered' as const, healthComponentId: id, publicName: '部署平台磁盘空间',
+      healthOp: 'lt' as const, healthValue: '90', intervalSeconds: 300 };
+    let now = 1_000_000;
+    let used: number | null = 88;
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({
+      checks: { [id]: [{ componentId: id, observedValue: used, observedUnit: 'percent' }] },
+    }))));
+    const alerts = vi.fn();
+    const service = new UptimeMonitorService({
+      state: { getAllBranches: () => [], getUptimeMonitors: () => [disk] },
+      config: { ...uptimeConfigFromEnv('/tmp'), storePath: '', failureThreshold: 3 }, now: () => now, onAlert: alerts,
+    });
+    async function cycle(value: number | null) {
+      used = value; now += 300_000;
+      await service.runCycle();
+      return service.getSummary().targets.find(t => t.healthCheck?.componentId === id)?.status;
+    }
+    await cycle(88);
+    expect(await cycle(null)).not.toBe('down');
+    await cycle(89);
+    expect(alerts).not.toHaveBeenCalled();
+    expect(await cycle(90)).toBe('down');
+    expect(alerts).toHaveBeenCalledWith('uptime.target.down', expect.objectContaining({ consecutiveFailures: 1, urgency: 'urgent' }));
+    for (const usage of [91, 89, 90, 82, 82, 81]) await cycle(usage);
+    expect(alerts).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['preview', 'other-project', 'different-limit', 'invalid-percent'])('普通失败维持原三次判定规则 %s', async scenario => {
+    if (scenario === 'preview') vi.stubEnv('CDS_PREVIEW_INSTANCE', '1');
+    try {
+      const id = 'host.disk-used-percent';
+      const disk = { ...monitors[0], origin: 'discovered' as const, healthComponentId: id,
+        projectId: scenario === 'other-project' ? 'other' : monitors[0].projectId,
+        healthOp: 'lt' as const, healthValue: scenario === 'different-limit' ? '88' : '90' };
+      let now = 1_000_000;
+      let used = 76;
+      vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({
+        checks: { [id]: [{ componentId: id, observedValue: used, observedUnit: 'percent' }] },
+      }))));
+      const service = new UptimeMonitorService({
+        state: { getAllBranches: () => [], getUptimeMonitors: () => [disk] },
+        config: { ...uptimeConfigFromEnv('/tmp'), storePath: '', failureThreshold: 3 }, now: () => now,
+      });
+      await service.runCycle();
+      used = scenario === 'invalid-percent' ? 101 : 91;
+      for (const expected of ['up', 'up', 'down']) {
+        now += 60_000;
+        await service.runCycle();
+        expect(service.getSummary().targets.find(t => t.healthCheck?.componentId === id)?.status).toBe(expected);
+      }
+    } finally { vi.unstubAllEnvs(); }
+  });
+
   it('持续五分钟没有部署进展的内置监控在首次判定失败时立即告警', async () => {
     const id = 'deploy.artifact-verification-stalled';
     const stall = { ...monitors[0], origin: 'discovered' as const, healthComponentId: id, publicName: '镜像核验进度' };

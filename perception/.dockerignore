@@ -1,0 +1,17 @@
+*
+!__init__.py
+!__main__.py
+!analysis.py
+!preview.py
+!admission.py
+!ledger.py
+!healing.py
+!receipts.py
+!sources.py
+!literary.py
+!literary_api.py
+!control.py
+!duty.py
+!changes.py
+!acceptance.py
+!record_boot.py

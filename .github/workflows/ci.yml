@@ -1119,6 +1119,7 @@ jobs:
         run: |
           pnpm build
           node --test ../perception/tests/*.test.mjs
+          (cd .. && python3 -m unittest discover -s perception/tests)
 
       - name: Start isolated loopback OpenSSH for release lifecycle tests
         timeout-minutes: 3
@@ -1206,6 +1207,7 @@ jobs:
         run: |
           pnpm build
           node --test ../perception/tests/*.test.mjs
+          (cd .. && python3 -m unittest discover -s perception/tests)
           pnpm exec vitest run tests/lint \
             tests/routes/perception.test.ts tests/routes/notices-scope.test.ts \
             tests/web/perception.test.ts tests/web/perception-live.test.ts \
