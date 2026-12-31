@@ -856,8 +856,12 @@ function ProductGraphInner({ productId, overview, focusNodeId }: { productId?: s
             productId={selected.productId ?? productId ?? ''}
             buildChain={buildChain}
             onClose={() => setSelected(null)}
-            onTrace={() => {
-              if (mobile) setShowMap(true);
+            onTrace={(source) => {
+              if (mobile) {
+                setShowMap(true);
+                // 路径在原图上显示，分析结果仍写在当前抽屉中。
+                if (source === 'path') setSelected(null);
+              }
               setTraceAnchor(selected.id);
             }}
             onOpenDetail={() => {
@@ -884,7 +888,7 @@ function NodeDrawer({
   productId: string;
   buildChain: (anchorId: string) => { nodes: { id: string; type: string; label: string; sub: string | null }[]; edges: { source: string; target: string; type: string }[] };
   onClose: () => void;
-  onTrace: () => void;
+  onTrace: (source: 'path' | 'analysis') => void;
   onOpenDetail: () => void;
 }) {
   const meta = TYPE_META[idType(node.id)];
@@ -913,7 +917,7 @@ function NodeDrawer({
     });
   };
   const runAnalysis = () => {
-    onTrace(); // 同时点亮整条追溯链
+    onTrace('analysis'); // 同时点亮整条追溯链
     setAnalysisStarted(true);
     const chain = buildChain(node.id);
     void analysis.start({ body: { productId, anchorId: node.id, nodes: chain.nodes, edges: chain.edges } });
@@ -1002,13 +1006,13 @@ function NodeDrawer({
       </div>
       <div className="flex-1 min-h-0 overflow-y-auto p-4 flex flex-col gap-3" style={{ overscrollBehavior: 'contain' }}>
         {/* 操作 */}
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 max-md:[&>button]:min-h-11">
           {canOpen && (
             <button onClick={onOpenDetail} className="flex-1 flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg bg-cyan-500/20 text-[color:var(--accent-fg-blue)] border border-cyan-500/40 text-sm">
               <ExternalLink size={13} /> 查看详情
             </button>
           )}
-          <button onClick={onTrace} className="flex-1 px-3 py-1.5 rounded-lg border border-amber-400/30 text-[color:var(--accent-fg-amber)] hover:bg-amber-400/10 text-sm">
+          <button onClick={() => onTrace('path')} className="flex-1 px-3 py-1.5 rounded-lg border border-amber-400/30 text-[color:var(--accent-fg-amber)] hover:bg-amber-400/10 text-sm">
             追溯关系路径
           </button>
         </div>
