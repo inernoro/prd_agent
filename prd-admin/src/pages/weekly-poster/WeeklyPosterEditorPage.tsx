@@ -206,7 +206,7 @@ export default function WeeklyPosterEditorPage() {
           <Link
             to="/weekly-poster"
             aria-label="返回工坊"
-            className="surface-action inline-flex shrink-0 items-center justify-center gap-1 px-2.5 h-10 w-10 md:h-8 md:w-auto rounded-md text-[12px] transition-opacity hover:opacity-90"
+            className="mobile-tap-target surface-action inline-flex shrink-0 items-center justify-center gap-1 px-2.5 h-10 w-10 md:h-8 md:w-auto rounded-md text-[12px] transition-opacity hover:opacity-90"
           >
             <ArrowLeft size={12} className="max-md:size-4" /> <span className="hidden md:inline">返回工坊</span>
           </Link>
@@ -223,7 +223,7 @@ export default function WeeklyPosterEditorPage() {
         <button
           type="button"
           onClick={handleCreate}
-          className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap px-4 h-10 md:h-9 rounded-full text-[13px] font-medium text-token-primary transition-all hover:scale-[1.02]"
+          className="mobile-touch inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap px-4 h-10 md:h-9 rounded-full text-[13px] font-medium text-token-primary transition-all hover:scale-[1.02]"
           style={{
             background: 'linear-gradient(135deg, #00f0ff 0%, #7c3aed 50%, #f43f5e 100%)',
             boxShadow: '0 4px 16px rgba(124,58,237,0.3)',

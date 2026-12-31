@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useCallback, type RefObject } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, useCallback, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { ChevronDown } from 'lucide-react';
 
@@ -63,20 +63,29 @@ function ContextMenuPortal({ items, x, y, onClose, anchorRef, label = '操作菜
   const [expanded, setExpanded] = useState(false);
   const tiers = menuTiers(items);
 
-  useEffect(() => {
-    // 调整位置避免超出视口
+  useLayoutEffect(() => {
     const el = menuRef.current;
     if (!el) return;
-    const rect = el.getBoundingClientRect();
-    let nx = placement === 'above' ? x - rect.width : x;
-    let ny = placement === 'above' ? y - rect.height : y;
-    if (nx + rect.width > window.innerWidth - 8) {
-      nx = window.innerWidth - rect.width - 8;
-    }
-    if (ny + rect.height > window.innerHeight - 8) {
-      ny = window.innerHeight - rect.height - 8;
-    }
-    setPos({ x: Math.max(8, nx), y: Math.max(8, ny) });
+    // 手机横竖切换、收起键盘和展开次级操作后都要重新量。入场缩放不改变布局尺寸。
+    const fit = () => {
+      const mobile = window.innerWidth < 768;
+      const viewport = mobile ? window.visualViewport : null;
+      const left = viewport?.offsetLeft ?? 0;
+      const top = viewport?.offsetTop ?? 0;
+      const right = left + (viewport?.width ?? window.innerWidth);
+      const bottom = top + (viewport?.height ?? window.innerHeight);
+      const { width, height } = mobile ? { width: el.offsetWidth, height: el.offsetHeight } : el.getBoundingClientRect();
+      const nx = Math.max(left + 8, Math.min(placement === 'above' ? x - width : x, right - width - 8));
+      const ny = Math.max(top + 8, Math.min(placement === 'above' ? y - height : y, bottom - height - 8));
+      setPos(prev => prev.x === nx && prev.y === ny ? prev : { x: nx, y: ny });
+    };
+    fit();
+    window.addEventListener('resize', fit);
+    window.visualViewport?.addEventListener('resize', fit);
+    return () => {
+      window.removeEventListener('resize', fit);
+      window.visualViewport?.removeEventListener('resize', fit);
+    };
   }, [x, y, placement, expanded]);
 
   useEffect(() => {
@@ -149,7 +158,7 @@ function ContextMenuPortal({ items, x, y, onClose, anchorRef, label = '操作菜
       style={{
         left: pos.x,
         top: pos.y,
-        minWidth,
+        minWidth: window.innerWidth < 768 ? `min(${minWidth}px, calc(100vw - 16px))` : minWidth,
         maxWidth: 'calc(100vw - 16px)',
         maxHeight: 'calc(100dvh - 16px)',
         minHeight: 0,

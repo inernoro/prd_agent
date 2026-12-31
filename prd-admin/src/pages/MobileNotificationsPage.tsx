@@ -67,7 +67,7 @@ export default function MobileNotificationsPage() {
         <div className="mh-heading !mb-1">
           <h2>{loading && notifications.length === 0 ? '正在读取通知…' : `${activeNotifications.length} 条待确认`}</h2>
           {activeNotifications.length > 0 && (
-            <button type="button" className="!text-token-primary font-medium" onClick={() => void confirmNotifications(activeNotifications, true)} disabled={busy}>
+            <button type="button" className="mobile-tap-target !text-token-primary font-medium" onClick={() => void confirmNotifications(activeNotifications, true)} disabled={busy}>
               确认当前 {activeNotifications.length} 条
             </button>
           )}
@@ -76,7 +76,7 @@ export default function MobileNotificationsPage() {
           {summary && <>{summary.independentIncidentCount} 个已识别独立故障，{summary.unclassifiedCount} 条未分类。</>}
           {hasMore && '只显示最近一批。'}
           确认只是标记看过，不代表故障已修复；共享通知对所有人生效。
-          <button type="button" disabled={loading} onClick={() => void loadNotifications()}>刷新</button>
+          <button type="button" className="mobile-tap-target" disabled={loading} onClick={() => void loadNotifications()}>刷新</button>
         </p>
       </div>
 
@@ -104,7 +104,7 @@ export default function MobileNotificationsPage() {
                     </div>
                   )}
                   <NotificationFacts item={item} />
-                  <div className="-mb-2 mt-1 flex items-center justify-between">
+                  <div className="mobile-tap-row -mb-2 mt-1 flex items-center justify-between gap-2">
                     {item.actionUrl ? (
                       <button type="button" className="min-h-10 text-[14px] font-semibold" onClick={(event) => { event.stopPropagation(); void openNotification(item); }} disabled={busy}>
                         {item.actionLabel || '查看对应对象'}
@@ -140,7 +140,7 @@ export default function MobileNotificationsPage() {
               <NotificationFacts item={item} />
               <div className="mt-1 flex items-center justify-between gap-3 text-[12px] text-token-muted">
                 <span>{item.handledAt ? `确认于 ${new Date(item.handledAt).toLocaleString('zh-CN')}` : '已确认通知'}</span>
-                {item.actionUrl && <button type="button" className="min-h-8 shrink-0 font-semibold text-token-primary" onClick={() => void openNotification(item)}>{item.actionLabel || '查看对应对象'}</button>}
+                {item.actionUrl && <button type="button" className="mobile-tap-target min-h-8 shrink-0 font-semibold text-token-primary" onClick={() => void openNotification(item)}>{item.actionLabel || '查看对应对象'}</button>}
               </div>
             </div>
           ))}

@@ -527,7 +527,7 @@ export function SiteCard({
             {ownerCard && <span className="shrink-0" title={ownerCard.displayName}><UserAvatar src={resolveAvatarUrl({ avatarFileName: ownerCard.avatarFileName })} className="h-[18px] w-[18px] rounded-full" /></span>}
             <button ref={detailsButton} type="button" data-site-details-button data-no-drag
               aria-label="查看网页详情" aria-haspopup="dialog" aria-expanded={detailsOpen} title="查看完整信息"
-              className={`ml-auto inline-flex ${phone ? 'size-9' : 'h-5 w-5'} shrink-0 items-center justify-center rounded hover-bg-soft focus-visible:outline focus-visible:outline-2`}
+              className={`ml-auto inline-flex ${phone ? 'size-11' : 'h-5 w-5'} shrink-0 items-center justify-center rounded hover-bg-soft focus-visible:outline focus-visible:outline-2`}
               style={{ color: 'var(--text-tertiary)' }}
               onClick={(event) => { event.stopPropagation(); setDetailsOpen(true); }}>
               <Info size={14} aria-hidden />

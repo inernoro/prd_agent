@@ -1,8 +1,9 @@
 /**
  * 功能 tab — 左侧无限层级目录树 + 右侧子树记录表格。
  */
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useIsMobile } from '@/hooks/useBreakpoint';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { ChevronDown, ChevronRight, FolderTree, Plus, Upload } from 'lucide-react';
 import { ItemSearchSelect } from '@/components/ItemSearchSelect';
 import { MapSectionLoader } from '@/components/ui/VideoLoader';
@@ -25,8 +26,16 @@ import { SelectionActionBar, ListTableSelectionCell, ListTableSelectionHeader, u
 import { LIST_SELECTION_COL_WIDTH, listSelectionRowClass } from './listSelection';
 import { TrackedFilterToggle } from './TrackedFilterToggle';
 import { filterByTracked } from './productRecordTrackStorage';
-import { useListFilter, distinctOptions, OVERVIEW_LIST_SEARCH_BOX, type FilterFieldDef } from './listFilter';
+import { useListFilter, distinctOptions, OVERVIEW_LIST_SEARCH_BOX, type FilterFieldDef, type ProductFilterSnapshot } from './listFilter';
 import { ITEM_GRADE_LABEL, FEATURE_TYPE_LABEL, type Feature, type FeatureBusinessType, type Product, type ProductRelease } from './types';
+
+interface CatalogSnapshot {
+  productId: string;
+  selectedId: string | null;
+  trackedOnly: boolean;
+  releaseId: string;
+  filters: ProductFilterSnapshot;
+}
 
 function FeatureTreeNodeRow({
   node,
@@ -109,13 +118,19 @@ export function FeatureCatalogTab({
   showReleaseLink?: boolean;
 }) {
   const navigate = useNavigate();
+  const mobile = useIsMobile();
+  const location = useLocation();
+  const previousProduct = useRef(productId);
+  const saved: CatalogSnapshot | undefined = mobile ? location.state?.featureCatalog : undefined;
+  const initial = saved?.productId === productId ? saved : undefined;
+  const [panel, setPanel] = useState<'tree' | 'filters' | null>(null);
   const [features, setFeatures] = useState<Feature[]>([]);
   const [releases, setReleases] = useState<ProductRelease[]>([]);
   const [loading, setLoading] = useState(true);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(initial?.selectedId ?? null);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
-  const [trackedOnly, setTrackedOnly] = useState(false);
-  const [releaseId, setReleaseId] = useState('');
+  const [trackedOnly, setTrackedOnly] = useState(initial?.trackedOnly ?? false);
+  const [releaseId, setReleaseId] = useState(initial?.releaseId ?? '');
   const [showImportDialog, setShowImportDialog] = useState(false);
   const [showReleaseDialog, setShowReleaseDialog] = useState(false);
   const [userNames, setUserNames] = useState<Map<string, string>>(new Map());
@@ -132,6 +147,8 @@ export function FeatureCatalogTab({
   useEffect(() => { void reload(); }, [reload]);
 
   useEffect(() => {
+    if (previousProduct.current === productId) return;
+    previousProduct.current = productId;
     setSelectedId(null);
     setReleaseId('');
   }, [productId]);
@@ -208,7 +225,8 @@ export function FeatureCatalogTab({
     },
   ], [stateLabel, userNames]);
 
-  const { bar, filtered: filterBarFiltered } = useListFilter({
+  const { bar, filtered: filterBarFiltered, filters, activeCount } = useListFilter({
+    initialFilters: initial?.filters,
     items: subtreeRows,
     storageKey: 'pa-list-filters:feature-catalog',
     fields,
@@ -217,6 +235,17 @@ export function FeatureCatalogTab({
     searchBoxClassName: OVERVIEW_LIST_SEARCH_BOX,
     trailing: <TrackedFilterToggle active={trackedOnly} onChange={setTrackedOnly} />,
   });
+
+  const openFeature = async (id: string) => {
+    if (mobile) {
+      // 只挂在当前历史条目，返回列表时还原，重新进入功能菜单不继承旧筛选。
+      const featureCatalog: CatalogSnapshot = { productId, selectedId, trackedOnly, releaseId, filters };
+      await navigate({ pathname: location.pathname, search: location.search, hash: location.hash }, {
+        replace: true, state: { ...location.state, featureCatalog },
+      });
+    }
+    navigate(`/product-agent/p/${productId}/feature/${id}`);
+  };
 
   const visibleRows = useMemo(() => {
     const sorted = [...filterBarFiltered].sort(
@@ -255,6 +284,7 @@ export function FeatureCatalogTab({
   };
 
   const selectNode = (id: string) => {
+    setPanel(null);
     setSelectedId(id);
     setExpanded((prev) => {
       const next = new Set(prev);
@@ -272,14 +302,30 @@ export function FeatureCatalogTab({
   }
 
   return (
-    <div className="flex h-full min-h-0 flex-col">
-      {!productPicker && (
+    <div className="pa-features flex h-full min-h-0 flex-col" data-panel={panel ?? 'list'}>
+      {mobile && (
+        <div className="pa-feature-nav">
+          <button type="button" aria-label="选择功能目录" aria-expanded={panel === 'tree'}
+            onClick={() => setPanel(panel === 'tree' ? null : 'tree')}>
+            {panel === 'tree' ? '返回' : '目录'}
+          </button>
+          {productPicker ? (
+            <ItemSearchSelect className="min-w-0 flex-1" value={productPicker.productId} options={productOptions}
+              onChange={productPicker.onProductIdChange} placeholder="搜索产品名称/编号" countUnit="个产品" emptyText="暂无产品" />
+          ) : <strong className="min-w-0 flex-1 truncate text-center">{selectedNode?.title ?? '全部功能'}</strong>}
+          <button type="button" aria-label="功能筛选与操作" aria-expanded={panel === 'filters'}
+            onClick={() => setPanel(panel === 'filters' ? null : 'filters')}>
+            {panel === 'filters' ? '完成' : activeCount || trackedOnly || releaseId ? '已筛选 · 操作' : '筛选与操作'}
+          </button>
+        </div>
+      )}
+      {!mobile && !productPicker && (
         <div className="shrink-0 border-b border-token-subtle px-4 py-3">
           <h2 className="text-base font-semibold text-token-primary">功能</h2>
         </div>
       )}
       <div className="flex h-full min-h-0 flex-1">
-        <aside className="surface-tone-dark flex h-full min-h-0 w-60 shrink-0 flex-col border-r border-token-subtle bg-[#121317]">
+        <aside className={mobile ? 'pa-feature-tree' : 'surface-tone-dark flex h-full min-h-0 w-60 shrink-0 flex-col border-r border-token-subtle bg-[#121317]'}>
           <div className="shrink-0 border-b border-token-subtle px-3 py-2">
             <div className="flex items-center gap-1.5 text-[11px] text-token-muted">
               <FolderTree size={13} /> 功能目录
@@ -288,7 +334,7 @@ export function FeatureCatalogTab({
           <div className="min-h-0 flex-1 overflow-y-auto p-2" style={{ overscrollBehavior: 'contain' }}>
             <button
               type="button"
-              onClick={() => setSelectedId(null)}
+              onClick={() => { setSelectedId(null); setPanel(null); }}
               className={`mb-1 flex w-full items-center rounded-md px-2 py-1.5 text-left text-xs ${
                 selectedId === null ? 'bg-cyan-500/15 text-cyan-100' : 'text-token-secondary hover-bg-soft'
               }`}
@@ -314,7 +360,7 @@ export function FeatureCatalogTab({
           </div>
         </aside>
 
-        <div className="surface-tone-dark flex h-full min-h-0 min-w-0 flex-1 flex-col bg-[#0f1014]">
+        <div className={mobile ? 'pa-feature-body' : 'surface-tone-dark flex h-full min-h-0 min-w-0 flex-1 flex-col bg-[#0f1014]'}>
           <div className="shrink-0 border-b border-token-subtle px-4 py-2.5">
             <div className="text-sm font-medium text-token-primary truncate">
               {selectedNode ? selectedNode.title : '全部功能'}
@@ -325,8 +371,8 @@ export function FeatureCatalogTab({
                 : `共 ${visibleRows.length} 条功能记录`}
             </div>
           </div>
-          <div className="shrink-0 flex flex-nowrap items-center gap-2 border-b border-token-subtle px-4 py-2.5 overflow-x-auto">
-            {productPicker && (
+          <div className={mobile ? 'pa-feature-filters' : 'shrink-0 flex flex-nowrap items-center gap-2 border-b border-token-subtle px-4 py-2.5 overflow-x-auto'}>
+            {!mobile && productPicker && (
               <div className="h-8 w-[min(100%,200px)] min-w-[140px] shrink-0">
                 <ItemSearchSelect
                   value={productPicker.productId}
@@ -342,6 +388,7 @@ export function FeatureCatalogTab({
             <select
               value={releaseId}
               onChange={(e) => { setReleaseId(e.target.value); setSelectedId(null); }}
+              aria-label="正式版本"
               className="surface-tone-dark h-8 min-w-[140px] max-w-[200px] shrink-0 rounded-lg border border-token-subtle bg-[#15171c] px-2.5 text-xs text-token-primary outline-none focus:border-cyan-400/50"
             >
               <option value="">全部正式版本</option>
@@ -397,7 +444,7 @@ export function FeatureCatalogTab({
                     : '当前目录下没有匹配的记录。'}
               </div>
             ) : (
-              <table className="w-full min-w-[1100px] text-left text-xs">
+              <table className="pa-feature-rows w-full min-w-[1100px] text-left text-xs">
                 <colgroup>
                   <col style={{ width: LIST_SELECTION_COL_WIDTH }} />
                 </colgroup>
@@ -421,7 +468,7 @@ export function FeatureCatalogTab({
                   {visibleRows.map((f) => (
                     <tr
                       key={f.id}
-                      onClick={() => navigate(`/product-agent/p/${productId}/feature/${f.id}`)}
+                      onClick={() => void openFeature(f.id)}
                       className={listSelectionRowClass('border-t border-token-subtle cursor-pointer hover-bg-soft')}
                     >
                       <ListTableSelectionCell selection={tableSelection} id={f.id} />
@@ -429,7 +476,9 @@ export function FeatureCatalogTab({
                       <td className="px-3 py-2.5 text-token-secondary max-w-[200px] truncate" title={featurePathLabel(scopedFeatures, f.id)}>
                         {featurePathLabel(scopedFeatures, f.id)}
                       </td>
-                      <td className="px-3 py-2.5 text-token-primary">{f.title}</td>
+                      <td className="px-3 py-2.5 text-token-primary">
+                        {mobile ? <button type="button" className="min-h-11 w-full text-left font-semibold">{f.title}</button> : f.title}
+                      </td>
                       <td className="px-3 py-2.5 text-token-secondary">{f.officialReleaseId ? releaseName.get(f.officialReleaseId) ?? '—' : '—'}</td>
                       <td className="px-3 py-2.5 text-token-secondary">
                         {resolveRequirementStateLabel(f.currentState ?? '', workflow) || '—'}

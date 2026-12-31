@@ -2597,7 +2597,7 @@ export default function LlmLabTab() {
             </div>
             <button
               type="button"
-              className="surface-action inline-flex h-[30px] shrink-0 items-center justify-center gap-2 rounded-lg px-3 text-[12px] font-semibold text-token-primary transition-colors hover-bg-soft disabled:cursor-not-allowed disabled:opacity-60"
+              className="mobile-tap-compact surface-action inline-flex h-[30px] shrink-0 items-center justify-center gap-2 rounded-lg px-3 text-[12px] font-semibold text-token-primary transition-colors hover-bg-soft disabled:cursor-not-allowed disabled:opacity-60"
               onClick={openCreateExperiment}
               disabled={experimentsLoading}
             >
@@ -2612,7 +2612,7 @@ export default function LlmLabTab() {
             </div>
             <button
               type="button"
-              className="prd-field inline-flex h-10 w-full items-center justify-between gap-2 rounded-xl px-3 text-sm text-token-primary"
+              className="mobile-tap-target prd-field inline-flex h-10 w-full items-center justify-between gap-2 rounded-xl px-3 text-sm text-token-primary"
               onClick={openLoadExperiment}
               disabled={experimentsLoading}
               title="点击加载实验"
@@ -2666,7 +2666,7 @@ export default function LlmLabTab() {
               </div>
             </div>
             <div className="flex gap-2">
-              <Button variant="secondary" size="xs" className="shrink-0" onClick={() => setPickerOpen(true)} disabled={modelsLoading}>
+              <Button variant="secondary" size="xs" className="mobile-tap-compact shrink-0" onClick={() => setPickerOpen(true)} disabled={modelsLoading}>
                 <Plus size={16} />
                 添加模型
               </Button>
@@ -2701,7 +2701,7 @@ export default function LlmLabTab() {
                     >
                       <button
                         type="button"
-                        className="surface-action inline-flex h-[30px] shrink-0 items-center justify-center gap-2 rounded-lg px-3 text-[12px] font-semibold text-token-primary transition-colors hover-bg-soft disabled:cursor-not-allowed disabled:opacity-60"
+                        className="mobile-tap-compact surface-action inline-flex h-[30px] shrink-0 items-center justify-center gap-2 rounded-lg px-3 text-[12px] font-semibold text-token-primary transition-colors hover-bg-soft disabled:cursor-not-allowed disabled:opacity-60"
                         title="将该集合模型加入当前实验"
                       >
                         <Tag size={14} />
@@ -2782,7 +2782,7 @@ export default function LlmLabTab() {
                                   role="button"
                                   tabIndex={0}
                                   className={cn(
-                                    'surface-row flex w-full min-w-0 items-center justify-between gap-3 rounded-lg px-3 py-[6px] text-xs',
+                                    'surface-row flex w-full min-w-0 items-center justify-between gap-3 rounded-lg px-3 py-[6px] text-xs max-md:py-1 max-md:gap-1',
                                     'transition-[transform,filter,background-color,border-color] duration-150',
                                     isDisabled ? 'text-token-muted opacity-75 hover:brightness-[1.03]' : 'text-token-primary hover:-translate-y-px hover:brightness-[1.06]'
                                   )}
@@ -2805,7 +2805,7 @@ export default function LlmLabTab() {
                                   </span>
                                   <button
                                     type="button"
-                                    className="surface-action inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-token-muted transition-colors hover-bg-soft"
+                                    className="mobile-tap-target surface-action inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-token-muted transition-colors hover-bg-soft"
                                     title="从实验中移除该模型"
                                     onClick={(e) => {
                                       e.stopPropagation();
@@ -4767,7 +4767,7 @@ export default function LlmLabTab() {
 
                       <button
                         type="button"
-                        className="surface-action inline-flex h-[30px] shrink-0 items-center justify-center gap-2 rounded-lg px-3 text-[12px] font-semibold text-token-primary transition-colors hover-bg-soft disabled:cursor-not-allowed disabled:opacity-60"
+                        className="mobile-tap-compact surface-action inline-flex h-[30px] shrink-0 items-center justify-center gap-2 rounded-lg px-3 text-[12px] font-semibold text-token-primary transition-colors hover-bg-soft disabled:cursor-not-allowed disabled:opacity-60"
                         onClick={async (evt) => {
                           evt.stopPropagation();
                           const ok = await systemDialog.confirm({
