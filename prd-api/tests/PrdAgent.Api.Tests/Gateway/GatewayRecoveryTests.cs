@@ -24,8 +24,14 @@ using Xunit;
 
 namespace PrdAgent.Api.Tests.Gateway;
 
+// 这些用例用真实 HTTP 和墙钟检查首个输出及整次请求的时限。
+// 避免其他测试集合占满线程池，让模拟上游的 429 在请求到期后才得以发出。
+[CollectionDefinition(nameof(GatewayRecoveryTiming), DisableParallelization = true)]
+public sealed class GatewayRecoveryTiming;
+
 // 真正的本机 HTTP 上游：先读取付费请求，再延迟、拒绝、截断或断开。
 // 不访问供应商，不标 Integration/Manual，随默认 CI 永久运行。
+[Collection(nameof(GatewayRecoveryTiming))]
 public class GatewayRecoveryTests(Xunit.Abstractions.ITestOutputHelper output)
 {
     [Theory]
@@ -221,6 +227,9 @@ public class GatewayRecoveryTests(Xunit.Abstractions.ITestOutputHelper output)
         Assert.Equal("UPSTREAM_OUTCOME_UNKNOWN", result.Error);
         Assert.Equal(new[] { "model-a", "model-b" }, upstream.Models);
         Assert.InRange(watch.Elapsed.TotalSeconds, 0.7, 1.5);
+        Assert.Collection(log.Done!.ProviderAttempts!.Where(a => a.Stage == "send"),
+            primary => Assert.Equal(429, primary.StatusCode),
+            backup => Assert.Equal(504, backup.StatusCode));
     }
 
     [Fact]
