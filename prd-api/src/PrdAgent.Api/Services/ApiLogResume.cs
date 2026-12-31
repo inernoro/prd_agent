@@ -142,12 +142,19 @@ internal static partial class ApiLogQueries
             match &= new BsonDocument("_id", new BsonDocument("$nin", active));
         var ranked = await query.Limit(take + 4096).Match(match)
             .AppendStage<BsonDocument>(CountCandidates(take, null))
-            .AppendStage<BsonDocument>(new BsonDocument("$project", new BsonDocument
-            {
-                { "total", 1 }, { "ids", OrderedPositions() }
-            })).FirstOrDefaultAsync(ct);
-        if (ranked == null || ranked["total"].ToInt64() < take || !VerifyCandidates(ranked, take)) return null;
-        var (keys, _, bytes) = ReadWindow(ranked, take);
+            .AppendStage<BsonDocument>(new BsonDocument("$project", new BsonDocument("ids", OrderedPositions())))
+            .FirstOrDefaultAsync(ct);
+        // 原窗口已逐键去重。按原顺序验证整批摘要也能排除重复、漏项和错位，
+        // 无须再给每行构造一个反转后的 BSON 数组和一张三万项的键表。
+        if (ranked?["ids"] is not BsonArray pairs || pairs.Count != take) return null;
+        var keys = new Position[take];
+        long bytes = 0;
+        for (var i = 0; i < take; i++)
+        {
+            if (pairs[i] is not BsonArray { Count: 2 } pair) return null;
+            keys[i] = Position.From(pair[1], pair[0]);
+            bytes += keys[i].Bytes;
+        }
         if (Digest(keys) is not { } digest || !digest.AsSpan().SequenceEqual(previous.Proof!.Digest)) return null;
         return previous with { Keys = keys, Bytes = bytes };
     }

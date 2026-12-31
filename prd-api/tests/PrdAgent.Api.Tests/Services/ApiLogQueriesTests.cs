@@ -1357,6 +1357,9 @@ public class ApiLogQueriesTests
     [InlineData("resume-invalid", 2, 1_103_699)]
     [InlineData("resume-mutation", 2, 1_103_699)]
     [InlineData("resume-wrong-key", 2, 1_103_699)]
+    [InlineData("resume-duplicate", 2, 1_103_699)]
+    [InlineData("resume-short", 2, 1_103_699)]
+    [InlineData("resume-swap", 2, 1_103_699)]
     [InlineData("partial-stamp", 1, 1_103_702)]
     [InlineData("memory-limit", 1, 1_103_702)]
     [InlineData("reopen", 1, 1_103_702)]
@@ -1440,7 +1443,10 @@ public class ApiLogQueriesTests
                 Assert.Equal(30001, stages[3]["$group"]["ids"]["$maxN"]["n"]);
                 var ordered = new BsonArray(positions);
                 if (scenario == "resume-wrong-key") ordered[19832] = new BsonArray { new BsonDateTime(999), "a".PadLeft(32, '0') };
-                return Result(new BsonDocument { { "total", 30500 }, { "ids", ordered } });
+                if (scenario == "resume-duplicate") ordered[8732] = ordered[8731];
+                if (scenario == "resume-short") ordered.RemoveAt(8732);
+                if (scenario == "resume-swap") (ordered[8731], ordered[8732]) = (ordered[8732], ordered[8731]);
+                return Result(new BsonDocument("ids", ordered));
             }
             if (stages[0].Contains("$limit"))
             {
@@ -1483,7 +1489,7 @@ public class ApiLogQueriesTests
                 }
                 if (resume)
                 {
-                    var reusableFloor = reads > 0 && scenario is "resume" or "resume-wrong-key" or "resume-mutation";
+                    var reusableFloor = reads > 0 && scenario is not ("resume-viewer" or "resume-filter" or "resume-invalid" or "resume-expired");
                     Assert.Equal(reusableFloor ? 2048 : 30001, stages[2]["$limit"].ToInt32());
                 }
                 return Result(new BsonDocument
@@ -1670,7 +1676,7 @@ public class ApiLogQueriesTests
         Assert.NotEqual(first.HistoryKey, refresh.HistoryKey);
         if (resume)
         {
-            Assert.Equal(scenario is "resume" or "resume-wrong-key" ? 1 : 0, rebuilt);
+            Assert.Equal(scenario is "resume" or "resume-wrong-key" or "resume-duplicate" or "resume-short" or "resume-swap" ? 1 : 0, rebuilt);
             if (scans > 1)
                 Assert.Equal(new BsonArray { "Rebuilt" },
                     (await ApiLogQueries.MetadataAsync(logs.Object, default, filtersOnly: true))["AppName"]);
