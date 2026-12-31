@@ -43,13 +43,16 @@ def site(tmp_path, monkeypatch, capsys):
             if status == 0:  # accepted then disconnected before issuing a receipt
                 self.close_connection = True
                 return
-            self.send_response(status)
+            if any(k.lower() == 'server' for k, _ in headers):
+                self.send_response_only(status)
+            else:
+                self.send_response(status)
             for key, value in headers:
                 self.send_header(key, value)
             if status == 302:
                 self.send_header("Location", "/must-not-follow")
             self.end_headers()
-            self.wfile.write(json.dumps(payload).encode())
+            self.wfile.write(payload if isinstance(payload, bytes) else json.dumps(payload).encode())
 
         do_GET = serve
         do_POST = serve
@@ -514,6 +517,52 @@ def test_status_and_write_are_always_single_attempt(site, pauses):
     data = site.run(3, "operator", "request", "host.stats", "--args-file", str(site.file), "--wait", "60")
     assert data["code"] == "response_unknown" and "operator mine" in data["message"] and not data["retryable"]
     assert [c[0] for c in site.calls] == ["GET", "GET", "POST"] and not pauses
+
+
+EMPTY_GATEWAY = (400, b"", ("Server", "envoy"))
+
+
+@pytest.mark.parametrize("command,op", [("db", "database.mongo"), ("operator", "host.stats")])
+def test_empty_gateway_wait_keeps_reading_same_receipt(site, pauses, command, op):
+    site.replies.extend([(200, {"receipt": receipt("approved", opId=op)}),
+                         (*EMPTY_GATEWAY, ("Retry-After", "4")),
+                         (200, {"receipt": receipt("completed", opId=op)})])
+    data = site.run(0, command, "wait", "req-1")
+    assert data["id"] == "req-1" and data["opId"] == op and data["status"] == "completed"
+    assert data["interruptedReads"] == 1 and data["lastReadError"] == "gateway_empty_400"
+    assert pauses == [2, 4]
+    assert site.calls == [("GET", BASE + "/requests/req-1", {})] * 3
+
+
+def test_empty_gateway_timeout_preserves_unknown_and_original_deadline(site, pauses):
+    site.replies.extend([(200, CATALOG), (202, {"receipt": receipt("pending")}),
+                         EMPTY_GATEWAY, EMPTY_GATEWAY, (*EMPTY_GATEWAY, ("Retry-After", "60"))])
+    data = site.run(3, "operator", "request", "host.stats", "--args-file", str(site.file), "--wait", "5")
+    assert data["id"] == "req-1" and data["timedOut"] and data["lastKnownStatus"] == "pending"
+    assert data["status"] == "unknown" and not data["retryable"] and data["nextAction"] == "verify_result"
+    assert data["interruptedReads"] == 3 and pauses == [1, 2, 2]
+    assert [c[0] for c in site.calls] == ["GET", "POST", "GET", "GET", "GET"]
+
+
+def test_empty_gateway_status_and_write_do_not_retry_or_claim_rejection(site, pauses):
+    site.replies.extend([EMPTY_GATEWAY, (200, CATALOG), EMPTY_GATEWAY])
+    query = site.run(3, "db", "status", "req-1")
+    assert query["id"] == "req-1" and query["nextAction"] == "verify_result"
+    submit = site.run(3, "operator", "request", "host.stats", "--args-file", str(site.file), "--wait", "60")
+    assert submit["status"] == "unknown" and not submit["retryable"] and "operator mine" in submit["message"]
+    assert [c[0] for c in site.calls] == ["GET", "GET", "POST"] and not pauses
+
+
+@pytest.mark.parametrize("response", [
+    (400, b""), (400, b"", ("Server", "other")),
+    (*EMPTY_GATEWAY, ("X-CDS-Request-ID", "receipt")), (*EMPTY_GATEWAY, ("Content-Type", "application/json")),
+    (400, {}, ("Server", "envoy")), (400, "", ("Server", "envoy")), (400, PRIVATE, ("Server", "envoy")),
+])
+def test_empty_gateway_does_not_swallow_application_400(site, pauses, response):
+    site.replies.append(response)
+    data = site.run(2, "operator", "wait", "req-1")
+    assert data["code"] == "invalid_request" and data["nextAction"] == "fix_request"
+    assert len(site.calls) == 1 and not pauses
 
 
 def test_gateway_delay_honored_within_original_wait_budget(site, pauses):
