@@ -684,7 +684,8 @@ export function ReleaseCenterPage(): JSX.Element {
             <Crumb
               items={[
                 { label: 'CDS', href: '/project-list' },
-                { label: '发布中心' },
+                { label: '发布中心', href: projectAvailable ? `/release-center?project=${encodeURIComponent(projectId)}` : '/release-center' },
+                { label: '规则与配置' },
                 {
                   label: '',
                   dropdown: (

@@ -19,6 +19,7 @@ import fs from 'node:fs';
 import { worktreePathActivity } from './worktree-path-activity.js';
 import { serviceRuntimeRefs } from './service-runtime.js';
 import { customProbeTargetId } from './uptime-custom-monitor.js';
+import type { ReleaseOrder } from '../domain/release-order.js';
 import type {
   DbLedgerEntry,
   CdsState,
@@ -3642,6 +3643,11 @@ if(this.profileStorageDrafts.size){
     this.state.releaseBatches[batch.id] = structuredClone(batch);
     this.save(HINT_RUNTIME);
   }
+
+  /** 发布单存在自己的集合里，这里只接一个读口，给分支保护判断用。 */
+  private releaseOrderSource?: (projectId?: string) => ReleaseOrder[];
+  attachReleaseOrders(source: (projectId?: string) => ReleaseOrder[]): void { this.releaseOrderSource = source; }
+  getReleaseOrders(projectId?: string): ReleaseOrder[] { return this.releaseOrderSource?.(projectId) ?? []; }
 
   getReleaseGovernance(): import('../domain/release-governance.js').ReleaseGovernanceState {
     return structuredClone(this.state.releaseGovernance || { authorizations: {}, attempts: [], mergeBacks: {} });

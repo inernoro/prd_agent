@@ -1,3 +1,4 @@
+import { ReleaseHubSkeleton } from '@/components/skeletons/ReleaseHubSkeleton';
 import { AgentRequestsSkeleton, ReleaseCenterSkeleton, TopologyPageSkeleton } from '@/components/skeletons/WorkspaceSkeletons';
 import { ContentLoading } from '@/components/skeletons/ContentLoading';
 import { SettingsPageSkeleton } from '@/components/skeletons/SettingsSkeleton';
@@ -69,7 +70,8 @@ export const commonLoadingScenarios: LoadingScenario[] = [
   { id: 'relation-flow', label: '服务关系', status: 'loading' },
   { id: 'metrics', label: '指标曲线', status: 'loading' },
   { id: 'branch-list', label: '分支列表', status: 'loading', loadingLabel: '加载项目与本地分支列表' },
-  { id: 'release-center', label: '发布中心', status: 'loading' },
+  { id: 'release-hub', label: '发布中心', status: 'loading' },
+  { id: 'release-center', label: '发布规则与配置', status: 'loading' },
   { id: 'topology-page', label: '服务拓扑', status: 'loading' },
   { id: 'agent-requests', label: 'Agent 请求', status: 'loading' },
   { id: 'system-settings', label: '系统设置', status: 'loading' },
@@ -404,6 +406,7 @@ export function LoadingPagesTab(): JSX.Element {
 /** 预览直接复用生产组件，避免预览与真实等待各画一套。 */
 export function CommonLoadingSkeleton({ scenarioId, label = '加载中' }: { scenarioId: string; label?: string }): JSX.Element {
   switch (scenarioId) {
+    case 'release-hub': return <ReleaseHubSkeleton />;
     case 'release-center': return <ReleaseCenterSkeleton />;
     case 'topology-page': return <TopologyPageSkeleton />;
     case 'agent-requests': return <AgentRequestsSkeleton />;

@@ -28,11 +28,11 @@ const health = read('pages/release-center/HealthSection.tsx');
 const evidence = read('pages/release-center/EvidenceSection.tsx');
 
 describe('稿子 §0 全局外壳', () => {
-  it('顶栏：发布中心 + 项目胶囊 + 新建环境 + 发布工作台，名称与左侧菜单一致', () => {
+  it('顶栏：发布中心（回主页面）/ 规则与配置 + 项目胶囊 + 新建环境 + 发布工作台', () => {
     const topbar = page.match(/<TopBar\b[\s\S]*?(?=<Workspace\b)/)?.[0] ?? '';
     const crumbs = topbar.match(/<Crumb\b[\s\S]*?\]\}/)?.[0] ?? '';
     expect(crumbs).toContain("{ label: 'CDS', href: '/project-list' }");
-    expect(crumbs).toMatch(/\{ label: '发布中心' \},\s*\{\s*label: '',\s*dropdown:\s*\(\s*<TopBarProjectSwitcher\b/);
+    expect(crumbs).toMatch(/\{ label: '发布中心', href: [^\n]+\},\s*\{ label: '规则与配置' \},\s*\{\s*label: '',\s*dropdown:\s*\(\s*<TopBarProjectSwitcher\b/);
     expect(page).not.toContain('环境生命周期');
     expect(topbar).toMatch(/新建环境\s*<\/Button>/);
     expect(topbar).toMatch(/发布工作台\s*<\/Link>/);
