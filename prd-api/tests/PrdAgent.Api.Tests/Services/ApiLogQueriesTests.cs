@@ -1154,6 +1154,14 @@ public class ApiLogQueriesTests
         Assert.Null(before.AppendLength(next with { Running = new("idx", 11, 10) }, true));
         Assert.Null(before.AppendLength(next with { Running = null }, true));
         Assert.Null(before.AppendLength(next with { Mutations = 1 }, true));
+        // 看门狗的零命中写入可以与一条进行中请求的完整替换同时发生。
+        var tracked = before with { InsertBytes = 800 };
+        var extra = next with { InsertBytes = 1200, Writes = 15 };
+        Assert.Equal(2, tracked.AppendLength(extra, true));
+        Assert.Null(tracked.AppendLength(extra with { InsertBytes = 1058 }, true));
+        Assert.Null(tracked.AppendLength(extra with { Mutations = 1 }, true));
+        Assert.Null(tracked.AppendLength(extra with { Running = before.Running }, true));
+        Assert.Null(tracked.AppendLength(extra, false));
     }
 
     [Fact]
@@ -1230,6 +1238,10 @@ public class ApiLogQueriesTests
 
     [Theory]
     [InlineData("valid", 1, 1_103_702)]
+    [InlineData("combined", 1, 1_103_702)]
+    [InlineData("append-during-read", 1, 1_103_702)]
+    [InlineData("move-anchor", 1, 1_103_702)]
+    [InlineData("continuous", 2, 1_103_699)]
     [InlineData("unchanged", 1, 1_103_701)]
     [InlineData("replacement", 2, 1_103_699)]
     [InlineData("backfill", 2, 1_103_699)]
@@ -1271,6 +1283,8 @@ public class ApiLogQueriesTests
                 stats++;
                 if (scenario == "no-stats") return Result(new BsonDocument());
                 var n = stats == 1 || scenario == "unchanged" ? 0 : 2;
+                if (stats >= 3 && scenario is "append-during-read" or "move-anchor" or "continuous")
+                    n = scenario == "continuous" ? stats : 3;
                 var mutation = scenario == "replacement" && stats > 1 || scenario == "during-read" && stats == 3;
                 if (scenario == "stats-timeout") throw new TimeoutException();
                 if (scenario == "second-stamp" && stats == 3) throw new MongoException("stats failed");
@@ -1287,8 +1301,15 @@ public class ApiLogQueriesTests
                 {
                     var edge = new BsonDocument { { "_id", "anchor" }, { "bytes", 123 } };
                     if (stages[0]["$limit"].ToInt32() == 1) return Result(edge);
+                    if (stats >= 3 && scenario is "append-during-read" or "move-anchor" or "continuous")
+                    {
+                        Assert.Equal(4, stages[0]["$limit"].ToInt32());
+                        return Result(new BsonDocument { { "_id", "more" }, { "bytes", 123 } },
+                            new BsonDocument { { "_id", "z" }, { "bytes", 123 } },
+                            new BsonDocument { { "_id", "noise" }, { "bytes", 123 } }, edge);
+                    }
                     Assert.Equal(3, stages[0]["$limit"].ToInt32());
-                    if (scenario == "missing-anchor") edge["_id"] = "wrong";
+                    if (scenario is "missing-anchor" or "move-anchor") edge["_id"] = "wrong";
                     return Result(new BsonDocument { { "_id", "z" }, { "bytes", 123 } },
                         new BsonDocument { { "_id", "noise" }, { "bytes", 123 } }, edge);
                 }
@@ -1298,6 +1319,44 @@ public class ApiLogQueriesTests
                 });
             }
             Assert.Equal(1, options.Hint!["$natural"].AsInt32);
+            if (scenario == "combined")
+            {
+                // 不能先 $match，排除的记录和晚到记录也可能包含唯一的应用和客户端。
+                Assert.Equal(4, stages.Count);
+                var fields = stages[0]["$group"];
+                Assert.Equal("$ClientType", fields["ClientType"]["$addToSet"]);
+                Assert.Equal("$AppName", fields["AppName"]["$addToSet"]);
+                Assert.Equal(30001, fields["ids"]["$maxN"]["n"]);
+                var exclusion = fields["_id"]["$cond"][0]["$or"];
+                var arrays = exclusion.AsBsonArray.Select(rule => rule["$cond"]).ToArray();
+                Assert.Equal(new[] { "$Status", "$Path" }, arrays.Select(rule => rule[0]["$isArray"].AsString));
+                Assert.Equal(new BsonArray { "running" }, arrays[0][1]["$ne"][0]["$setIntersection"][1]);
+                Assert.Equal(new BsonArray { "/auth", "/logs" }, arrays[1][1]["$ne"][0]["$setIntersection"][1]);
+                Assert.All(arrays, rule => Assert.Empty(rule[1]["$ne"][1].AsBsonArray));
+                Assert.Contains("/auth", arrays[1][2].ToJson());
+                Assert.Contains("$EndedAt", fields["_id"].ToJson());
+                var rows = stages[1]["$project"]["rows"]["$concatArrays"].AsBsonArray;
+                Assert.Equal(3, rows.Count);
+                Assert.Equal(new[] { "_id", "total", "ids" }, rows[0][0].AsBsonDocument.Names);
+                Assert.Equal("$AppName", rows[1]["$map"]["input"]);
+                Assert.Equal("$ClientType", rows[2]["$map"]["input"]);
+                Assert.Equal("$rows", stages[2]["$unwind"]);
+                Assert.Equal("$rows", stages[3]["$replaceWith"]);
+                reads++;
+                return Result(new BsonDocument
+                {
+                    { "_id", true }, { "total", 1103700 }, { "ids", positions }
+                }, new BsonDocument("AppName", "Main"), new BsonDocument("AppName", " "),
+                    new BsonDocument("AppName", BsonNull.Value), new BsonDocument("ClientType", "Web"), new BsonDocument
+                {
+                    { "_id", false }, { "total", 1 },
+                    { "ids", new BsonArray { new BsonArray { new BsonDateTime(2000), "elapsed" } } }
+                }, new BsonDocument("AppName", " Later "), new BsonDocument("ClientType", "web"), new BsonDocument
+                {
+                    { "_id", BsonNull.Value }, { "total", 90 }, { "ids", new BsonArray() }
+                }, new BsonDocument("AppName", "main"), new BsonDocument("AppName", "Excluded"),
+                    new BsonDocument("ClientType", "Rare"));
+            }
             Assert.Equal("running", stages[0]["$match"]["Status"]["$ne"].AsString);
             var group = stages[1]["$group"];
             Assert.False(group.AsBsonDocument.Contains("edge"));
@@ -1340,6 +1399,7 @@ public class ApiLogQueriesTests
                 Task.FromResult(Cursor(f.Render(renderer)["_id"]["$in"].AsBsonArray.Select(id => new ApiRequestLog
                     { Id = id.AsString, StartedAt = DateTime.UnixEpoch.AddSeconds(1) }).ToArray())));
         var criteria = Builders<ApiRequestLog>.Filter.Ne(l => l.Status, "running");
+        if (scenario == "combined") criteria &= Builders<ApiRequestLog>.Filter.Nin(l => l.Path, new[] { "/auth", "/logs" });
         async Task<ApiLogQueries.HistoryPage> Open()
         {
             var page = await ApiLogQueries.FirstPageAsync(logs.Object, criteria, default, false, 30,
@@ -1350,6 +1410,14 @@ public class ApiLogQueriesTests
         var before = (long)ApiLogQueries.RefreshHealth(DateTime.UtcNow)["observedValue"];
         var first = await Open();
         Assert.Equal(1103700, first.Total);
+        if (scenario == "combined")
+        {
+            var fields = await ApiLogQueries.MetadataAsync(logs.Object, default, filtersOnly: true);
+            Assert.Equal(new[] { "Excluded", "Later", "Main" }, fields["AppName"].AsBsonArray.Select(x => x.AsString).Order());
+            Assert.Equal(new[] { "Rare", "Web" }, fields["ClientType"].AsBsonArray.Select(x => x.AsString).Order());
+            Assert.Equal(2, fields.ElementCount);
+            Assert.Same(fields, await ApiLogQueries.MetadataAsync(logs.Object, default, filtersOnly: true));
+        }
         var refresh = await Open();
         Assert.Equal(total, refresh.Total);
         Assert.Equal(scans, reads);
@@ -1372,7 +1440,41 @@ public class ApiLogQueriesTests
             Assert.Equal(0, monitor.GetProperty("value").GetInt32());
             Assert.Equal(1, monitor.GetProperty("failuresToAlarm").GetInt32());
         }
-        if (scans == 1) Assert.Equal(2, changes);
+        if (scans == 1) Assert.Equal(scenario == "append-during-read" ? 4 : 2, changes);
+        if (scenario == "continuous") Assert.Equal(4, changes);
+    }
+
+    [Fact]
+    public void LimitedQueriesCannotSeedGlobalFilterOptions()
+    {
+        var f = Builders<ApiRequestLog>.Filter;
+        var filter = f.Ne(l => l.Status, "running") & f.Nin(l => l.Path, new[] { "/logs" });
+        var at = new ApiLogQueries.OpenTime(DateTime.UnixEpoch, true);
+        Assert.True(ApiLogQueries.IncludeFilterOptions(new(), filter, at));
+        Assert.False(ApiLogQueries.IncludeFilterOptions(new(), filter, default));
+        Assert.False(ApiLogQueries.IncludeFilterOptions(new(), filter, new(DateTime.UnixEpoch, false)));
+        Assert.False(ApiLogQueries.IncludeFilterOptions(new(), filter & f.Eq(l => l.UserId, "a"), at));
+        Assert.False(ApiLogQueries.IncludeFilterOptions(new(), filter & f.Gte(l => l.StartedAt, DateTime.UnixEpoch), at));
+        Assert.False(ApiLogQueries.IncludeFilterOptions(new(), filter & f.Eq(l => l.AppName, "a"), at));
+        Assert.False(ApiLogQueries.IncludeFilterOptions(new(), f.Ne(l => l.Status, "failed") &
+            f.Nin(l => l.Path, new[] { "/logs" }), at));
+    }
+
+    [Fact]
+    public void OnlyNewKeysAreSortedAndPackedTiesMatchTheDatabaseOrder()
+    {
+        static string Id(int i) => i.ToString("x32");
+        static BsonDocument Row(int i) => new() { { "_id", Id(i) }, { "StartedAt", new BsonDateTime(i / 15) } };
+        var keys = Enumerable.Range(1, 30001).Reverse().Select(i =>
+            ApiLogQueries.Position.From(Id(i * 2), new BsonDateTime(i * 2 / 15))).ToArray();
+        List<BsonDocument> added = [Row(5), Row(60003), Row(3), Row(59999), Row(1)];
+        var ranked = ApiLogQueries.MergeAdditions(keys, 50000, added, 30001)!.Value;
+        Assert.Equal(50005, ranked.Count);
+        Assert.Equal(keys.Select(k => k.Id.AsString).Concat(added.Select(r => r["_id"].AsString))
+            .OrderDescending(StringComparer.Ordinal).Take(30001), ranked.Keys.Select(k => k.Id.AsString));
+        Assert.Equal(30001 * 32, ranked.Bytes);
+        Assert.Null(ApiLogQueries.MergeAdditions(keys, 50000, [Row(4)], 30001));
+        Assert.Null(ApiLogQueries.MergeAdditions(keys, 50000, [Row(3), Row(3)], 30001));
     }
 
     [Fact]

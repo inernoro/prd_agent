@@ -1,27 +1,90 @@
 // 轻量自包含 UI 原语（不复用 prd-admin 的 design/*，本 mini-app 独立组件风格）。
 
-import { useEffect, useRef, useState, type ButtonHTMLAttributes, type HTMLAttributes, type CSSProperties, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ButtonHTMLAttributes, type HTMLAttributes, type CSSProperties, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { Loader2 } from 'lucide-react';
 
 export function HelpTip({ label, children }: { label: string; children: ReactNode }) {
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
+  const [panelPos, setPanelPos] = useState<{ left: number; top: number; width: number; maxHeight: number } | null>(null);
+
+  const reposition = useCallback(() => {
+    const trigger = rootRef.current?.querySelector('button')?.getBoundingClientRect();
+    if (!trigger) return;
+    const margin = 12;
+    const gap = 6;
+    const vw = Math.max(240, window.innerWidth || 1024);
+    const vh = Math.max(240, window.innerHeight || 768);
+    const width = Math.min(380, Math.max(220, vw - margin * 2));
+    const panelHeight = Math.min(panelRef.current?.offsetHeight || 180, Math.max(120, vh - margin * 2));
+    const left = Math.round(Math.max(margin, Math.min(trigger.left, vw - width - margin)));
+    const below = vh - margin - (trigger.bottom + gap);
+    const above = trigger.top - gap - margin;
+    const openUp = below < panelHeight && above > below;
+    const rawTop = openUp ? trigger.top - gap - panelHeight : trigger.bottom + gap;
+    const top = Math.round(Math.max(margin, Math.min(rawTop, vh - panelHeight - margin)));
+    const maxHeight = Math.max(120, Math.min(280, vh - margin * 2));
+    setPanelPos({ left, top, width, maxHeight });
+  }, []);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      setPanelPos(null);
+      return;
+    }
+    reposition();
+    const raf = window.requestAnimationFrame(reposition);
     const closeOnOutside = (event: MouseEvent) => {
-      if (!rootRef.current?.contains(event.target as Node)) setOpen(false);
+      const target = event.target as Node;
+      if (!rootRef.current?.contains(target) && !panelRef.current?.contains(target)) setOpen(false);
     };
     const closeOnEscape = (event: KeyboardEvent) => {
       if (event.key === 'Escape') setOpen(false);
     };
     document.addEventListener('mousedown', closeOnOutside);
     document.addEventListener('keydown', closeOnEscape);
+    window.addEventListener('resize', reposition);
+    window.addEventListener('scroll', reposition, true);
     return () => {
+      window.cancelAnimationFrame(raf);
       document.removeEventListener('mousedown', closeOnOutside);
       document.removeEventListener('keydown', closeOnEscape);
+      window.removeEventListener('resize', reposition);
+      window.removeEventListener('scroll', reposition, true);
     };
-  }, [open]);
+  }, [open, reposition]);
+
+  const panel = open ? (
+    <div
+      ref={panelRef}
+      role="note"
+      style={{
+        position: 'fixed',
+        zIndex: 90,
+        top: panelPos?.top ?? 12,
+        left: panelPos?.left ?? 12,
+        right: 'auto',
+        bottom: 'auto',
+        width: panelPos?.width ?? 320,
+        maxWidth: 'calc(100vw - 24px)',
+        maxHeight: panelPos?.maxHeight ?? 280,
+        visibility: panelPos ? 'visible' : 'hidden',
+        overflowY: 'auto',
+        padding: '10px 12px',
+        border: '1px solid var(--border-strong)',
+        borderRadius: 'var(--radius-sm)',
+        background: 'var(--bg-elevated)',
+        boxShadow: 'var(--shadow-drawer)',
+        color: 'var(--text-secondary)',
+        fontSize: 'var(--fs-body)',
+        lineHeight: 'var(--lh-body)',
+      }}
+    >
+      {children}
+    </div>
+  ) : null;
 
   return (
     <div ref={rootRef} style={{ position: 'relative', display: 'inline-flex' }}>
@@ -46,30 +109,7 @@ export function HelpTip({ label, children }: { label: string; children: ReactNod
       >
         ?
       </button>
-      {open ? (
-        <div
-          role="note"
-          style={{
-            position: 'absolute',
-            zIndex: 20,
-            top: 28,
-            left: 0,
-            width: 'min(420px, calc(100vw - 64px))',
-            maxHeight: 260,
-            overflowY: 'auto',
-            padding: '10px 12px',
-            border: '1px solid var(--border-subtle)',
-            borderRadius: 'var(--radius-sm)',
-            background: 'var(--bg-surface)',
-            boxShadow: 'var(--shadow-card)',
-            color: 'var(--text-secondary)',
-            fontSize: 'var(--fs-body)',
-            lineHeight: 'var(--lh-body)',
-          }}
-        >
-          {children}
-        </div>
-      ) : null}
+      {panel && typeof document !== 'undefined' ? createPortal(panel, document.body) : panel}
     </div>
   );
 }

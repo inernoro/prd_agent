@@ -30,18 +30,32 @@ internal static partial class ApiLogQueries
         bool trackOldest, OpenTime? moving = null)
     {
         var group = CountCandidates(take, floor);
-        if (moving?.At != null) group["$group"]["_id"] = VisibleAt(moving.Value);
+        var meta = Metadata.GetValue(logs.Database, _ => new());
+        var combined = moving is { At: not null, ExcludeRunning: true } && !trackOldest &&
+            meta.Filters == null && IncludeFilterOptions(group["$group"].AsBsonDocument, filter, moving.Value);
+        if (!combined && moving?.At != null) group["$group"]["_id"] = VisibleAt(moving.Value);
         if (trackOldest) group["$group"].AsBsonDocument.Add("oldest", new BsonDocument("$min", "$StartedAt"));
         // 一次顺序读取，不再根据集合估值从两端重复读交集。
-        var groups = await logs.Aggregate(new AggregateOptions
+        var query = logs.Aggregate(new AggregateOptions
             {
                 Hint = new BsonDocument("$natural", 1), AllowDiskUse = false,
                 MaxTime = HistoryStageLimit(Stopwatch.GetElapsedTime(started), RequestLimit)
-            }).Match(filter).AppendStage<BsonDocument>(group)
-            .AppendStage<BsonDocument>(new BsonDocument("$project", new BsonDocument
-            {
-                { "total", 1 }, { "oldest", 1 }, { "ids", OrderedPositions() }
-            })).ToListAsync(ct);
+            });
+        if (!combined) query = query.Match(filter);
+        var counted = query.AppendStage<BsonDocument>(group);
+        var groups = combined
+            ? await counted.AppendStage<BsonDocument>(FilterRows())
+                .AppendStage<BsonDocument>(new BsonDocument("$unwind", "$rows"))
+                .AppendStage<BsonDocument>(new BsonDocument("$replaceWith", "$rows")).ToListAsync(ct)
+            : await counted.AppendStage<BsonDocument>(new BsonDocument("$project", new BsonDocument
+                {
+                    { "total", 1 }, { "oldest", 1 }, { "ids", OrderedPositions() }
+                })).ToListAsync(ct);
+        if (combined)
+        {
+            ct.ThrowIfCancellationRequested();
+            meta.Publish(CollectOptions(groups));
+        }
         var ranked = moving?.At == null ? groups.SingleOrDefault() : VisibleGroup(groups);
         if (ranked == null || VerifyCandidates(ranked, take)) return ranked;
 

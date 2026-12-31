@@ -685,11 +685,29 @@ describe('独立草稿顶栏减法、稿纸新旧与 Agent 改动感知，以及
       await page.getByTestId('present-next-btn').click();
       expect(await page.getByTestId('present-frame-counter').textContent()).toContain('3 / 7');
       expect(await page.getByTestId('present-sheet-switcher').getAttribute('data-sheet-id')).toBe(sheet2.sheet.id);
-      // Verify custom centered sheet popover opens cleanly (replaces native <select>)
+      // The desktop picker stays anchored outside the filtered header and above the stage.
       await page.getByTestId('present-sheet-switcher').click();
-      await page.getByTestId('present-sheet-popover').waitFor();
+      const sheetPopover = page.getByTestId('present-sheet-popover');
+      await sheetPopover.getByRole('option').first().click({ trial: true });
+      const sheetGeometry = await sheetPopover.evaluate(panel => {
+        const rect = panel.getBoundingClientRect();
+        const anchor = document.querySelector('[data-testid="present-sheet-switcher"]')!.getBoundingClientRect();
+        return {
+          fixed: getComputedStyle(panel).position === 'fixed',
+          below: rect.top >= anchor.bottom,
+          inside: rect.bottom <= innerHeight && rect.left >= 0 && rect.right <= innerWidth,
+          centered: Math.abs((rect.left + rect.right - anchor.left - anchor.right) / 2) <= 1,
+        };
+      });
+      expect(sheetGeometry).toEqual({ fixed: true, below: true, inside: true, centered: true });
       await page.keyboard.press('Escape');
       expect(await page.getByTestId('present-sheet-popover').count()).toBe(0);
+      await page.getByTestId('present-sheet-switcher').click();
+      await page.getByTestId(`present-sheet-option-${sheet3.sheet.id}`).click();
+      expect(await page.getByTestId('present-frame-counter').textContent()).toContain('7 / 7');
+      await page.getByTestId('present-sheet-switcher').click();
+      await page.getByTestId(`present-sheet-option-${sheet2.sheet.id}`).click();
+      expect(await page.getByTestId('present-frame-counter').textContent()).toContain('3 / 7');
       await page.getByTestId('present-next-btn').click();
       expect(await page.getByTestId('present-frame-counter').textContent()).toContain('4 / 7');
       // Narrow from 「全部」 to 「本纸」 while on sheet-2's 2nd frame (sheet-2 has 4 frames) -> must stay on 2 / 4 (NOT jump back to entry frame!)
@@ -793,6 +811,10 @@ describe('独立草稿顶栏减法、稿纸新旧与 Agent 改动感知，以及
       // Verify clicking controls INSIDE mobile present bottom sheet actually fires (not dismissed early by desktop mousedown listener!)
       await page.getByTestId('present-sheet-switcher').click();
       await page.getByTestId('present-mobile-sheet').waitFor();
+      expect(await page.getByTestId('present-mobile-sheet').getByRole('listbox').evaluate(list =>
+        list.parentElement?.classList.contains('db-mobile-bottom-sheet') &&
+        getComputedStyle(list).position === 'static' && list.scrollWidth <= list.clientWidth,
+      )).toBe(true);
       await page.getByTestId('present-scope-all').click();
       await page.waitForFunction(() =>
         (document.querySelector('[data-testid="present-scope-all"]')?.getAttribute('aria-pressed') ?? '') === 'true',
