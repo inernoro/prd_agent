@@ -717,11 +717,18 @@ describe('独立草稿顶栏减法、稿纸新旧与 Agent 改动感知，以及
       await page.getByTestId('present-exit-btn').click();
       await page.getByTestId('board-all-artifacts-view').waitFor();
 
-      // Search -> single deduplicated topbar present button reflects total cross-sheet frames (7), and clicking card jumps straight to sheet-3's frame!
+      // Search -> single deduplicated topbar present button reflects total cross-sheet frames (7) AND launches from the filtered match (7 / 7, sheet-3)!
       await page.getByTestId('all-artifacts-search').fill('移动端首屏');
       expect(await page.locator('[data-testid^="all-artifacts-card-"]').count()).toBe(1);
       expect(await page.getByTestId('all-artifacts-present-btn').count()).toBe(0);
       expect(await page.getByTestId('board-open-present-btn').textContent()).toContain('7 屏');
+      await page.getByTestId('board-open-present-btn').click();
+      await page.getByTestId('present-frame-counter').waitFor();
+      expect(await page.getByTestId('present-frame-counter').textContent()).toContain('7 / 7');
+      expect(await page.getByTestId('present-sheet-switcher').getAttribute('data-sheet-id')).toBe(sheet3.sheet.id);
+      await page.getByTestId('present-exit-btn').click();
+      await page.getByTestId('board-all-artifacts-view').waitFor();
+      await page.getByTestId('all-artifacts-search').fill('移动端首屏');
       await page.getByTestId(`all-artifacts-card-${sheet3.sheet.id}-01-mob`).click();
       await page.getByTestId('board-frame-01-mob').waitFor();
       expect(await page.getByTestId('board-all-artifacts-view').count()).toBe(0);
@@ -783,6 +790,17 @@ describe('独立草稿顶栏减法、稿纸新旧与 Agent 改动感知，以及
         overflowX: false,
       });
       expect(mobilePresentAudit.hdrHeight).toBeLessThanOrEqual(54);
+      // Verify clicking controls INSIDE mobile present bottom sheet actually fires (not dismissed early by desktop mousedown listener!)
+      await page.getByTestId('present-sheet-switcher').click();
+      await page.getByTestId('present-mobile-sheet').waitFor();
+      await page.getByTestId('present-scope-all').click();
+      await page.waitForFunction(() =>
+        (document.querySelector('[data-testid="present-scope-all"]')?.getAttribute('aria-pressed') ?? '') === 'true',
+      );
+      expect(await page.getByTestId('present-frame-counter').textContent()).toContain('7 / 7');
+      await page.locator('[data-testid="present-mobile-sheet"] [role="option"]').first().click();
+      expect(await page.getByTestId('present-mobile-sheet').count()).toBe(0);
+      expect(await page.getByTestId('present-frame-counter').textContent()).toContain('1 / 7');
       await page.getByTestId('present-sheet-switcher').click();
       await page.getByTestId('present-mobile-sheet').waitFor();
       await page.keyboard.press('Escape');

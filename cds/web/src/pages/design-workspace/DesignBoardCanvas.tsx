@@ -834,6 +834,7 @@ export function DesignBoardCanvas({
   const [presentSheetMenuOpen, setPresentSheetMenuOpen] = useState(false);
   const [mobileMoreSheetOpen, setMobileMoreSheetOpen] = useState(false);
   const presentSheetMenuRef = useRef<HTMLDivElement>(null);
+  const overviewPresentStartRef = useRef<{ sheetId: string; frameCode: string } | null>(null);
   const [allArtifactsOpen, setAllArtifactsOpenState] = useState(() => Boolean(initialAllArtifactsOpen));
   const allArtifactsOpenRef = useRef(allArtifactsOpen);
   allArtifactsOpenRef.current = allArtifactsOpen;
@@ -892,19 +893,6 @@ export function DesignBoardCanvas({
     setMobileMoreSheetOpen(false);
   }, [presentMode, rawActiveBoard.id]);
 
-  useEffect(() => {
-    if (!presentSheetMenuOpen) return undefined;
-    const onPointerDown = (event: MouseEvent) => {
-      const target = event.target as Node | null;
-      if (presentSheetMenuRef.current && target && presentSheetMenuRef.current.contains(target)) {
-        return;
-      }
-      setPresentSheetMenuOpen(false);
-    };
-    document.addEventListener('mousedown', onPointerDown);
-    return () => document.removeEventListener('mousedown', onPointerDown);
-  }, [presentSheetMenuOpen]);
-
   const boardSessionKeyRef = useRef(`${projectId}:${rawActiveBoard.id}:${actorId}`);
 
   useEffect(() => {
@@ -947,6 +935,18 @@ export function DesignBoardCanvas({
       window.removeEventListener('resize', syncMobile);
     };
   }, []);
+  useEffect(() => {
+    if (!presentSheetMenuOpen || isMobile) return undefined;
+    const onPointerDown = (event: MouseEvent) => {
+      const target = event.target as Node | null;
+      if (presentSheetMenuRef.current && target && presentSheetMenuRef.current.contains(target)) {
+        return;
+      }
+      setPresentSheetMenuOpen(false);
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    return () => document.removeEventListener('mousedown', onPointerDown);
+  }, [presentSheetMenuOpen, isMobile]);
   useEffect(() => {
     if (!isMobile || presentMode) return undefined;
     const measureMobileStage = () => {
@@ -3249,6 +3249,14 @@ export function DesignBoardCanvas({
       } else if (event.altKey && event.code === 'KeyP') {
         event.preventDefault();
         if (allArtifactsOpen) {
+          const filteredStart = overviewPresentStartRef.current;
+          if (filteredStart) {
+            onTogglePresent(true, filteredStart.frameCode, filteredStart.sheetId, {
+              scope: presentSheets.length > 1 ? 'all' : 'sheet',
+              fromOverview: true,
+            });
+            return;
+          }
           const firstSheet = presentSheets.find(s => s.frames.length > 0);
           if (firstSheet && firstSheet.frames[0]) {
             onTogglePresent(true, firstSheet.frames[0].code, firstSheet.id, {
@@ -5610,6 +5618,15 @@ export function DesignBoardCanvas({
 
   const handleEnterPresentFromTopbar = () => {
     if (allArtifactsOpen) {
+      const filteredStart = overviewPresentStartRef.current;
+      if (filteredStart) {
+        void handlePresentFromOverview(
+          filteredStart.sheetId,
+          filteredStart.frameCode,
+          boardSheets.length > 1 ? 'all' : 'sheet',
+        );
+        return;
+      }
       const firstSheet = boardSheets.find(s => s.frames.length > 0);
       if (firstSheet && firstSheet.frames[0]) {
         void handlePresentFromOverview(
@@ -6859,6 +6876,9 @@ export function DesignBoardCanvas({
           onOpenBrief={onOpenBrief}
           onOpenSharePanel={() => onOpenPanel('share')}
           onCloseOverview={() => setAllArtifactsOpen(false)}
+          onStartTargetChange={target => {
+            overviewPresentStartRef.current = target;
+          }}
         />
       )}
 

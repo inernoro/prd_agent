@@ -9,7 +9,7 @@ import {
   StickyNote,
   X,
 } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   cleanBoardSheetTitle,
   extractBoardFramePreviewMeta,
@@ -61,6 +61,7 @@ export function BoardAllArtifactsView({
   onOpenBrief,
   onOpenSharePanel,
   onCloseOverview,
+  onStartTargetChange,
 }: {
   board: DesignBoardEntry;
   sheets: DesignBoardSheet[];
@@ -75,6 +76,7 @@ export function BoardAllArtifactsView({
   onOpenBrief?: (designKey: string) => void;
   onOpenSharePanel: () => void;
   onCloseOverview: () => void;
+  onStartTargetChange?: (target: { sheetId: string; frameCode: string } | null) => void;
 }) {
   const [activeTab, setActiveTab] = useState<OverviewTab>('all');
   const [sortMode, setSortMode] = useState<OverviewSort>('recent');
@@ -220,6 +222,24 @@ export function BoardAllArtifactsView({
         .includes(normalizedQuery),
     );
   }, [stats.allNotes, normalizedQuery]);
+
+  const deckFirstSheet = sheets.find(s => s.frames.length > 0);
+  const filteredFirstSection = filteredSections[0];
+  const filteredFirstFrame = filteredFirstSection?.frames[0];
+  const startSheetId =
+    !normalizedQuery && activeTab === 'all' && deckFirstSheet
+      ? deckFirstSheet.id
+      : (filteredFirstSection?.sheet.id ?? deckFirstSheet?.id ?? activeSheetId);
+  const startFrameCode =
+    !normalizedQuery && activeTab === 'all' && deckFirstSheet
+      ? (deckFirstSheet.frames[0]?.code ?? '')
+      : (filteredFirstFrame?.code ?? deckFirstSheet?.frames[0]?.code ?? '');
+
+  useEffect(() => {
+    if (!onStartTargetChange) return undefined;
+    onStartTargetChange(startSheetId && startFrameCode ? { sheetId: startSheetId, frameCode: startFrameCode } : null);
+    return () => onStartTargetChange(null);
+  }, [onStartTargetChange, startSheetId, startFrameCode]);
 
   return (
     <div
