@@ -583,8 +583,7 @@ function QuickInputBox(props: {
           placeholder={selectedImage ? '描述要怎么改这张图' : '描述想生成的画面'}
           onSubmit={() => onSubmit(selectedImage, selectedSize)} disabled={!canSubmit}
           blocked={loading} busy={loading} busyLabel="正在准备" sendLabel="开始创作" showLabel
-          textareaProps={{ 'data-tour-id': 'visual-prompt-input' }}
-          submitProps={{ 'data-tour-id': 'visual-submit-btn' }}
+          tour={{ inputTourId: 'visual-prompt-input', submitTourId: 'visual-submit-btn' }}
           context={<>
           {isDragging && (
             <div

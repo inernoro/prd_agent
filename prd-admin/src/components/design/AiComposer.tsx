@@ -27,17 +27,19 @@ type SubmitProps = {
   showLabel?: boolean;
   title?: string;
   testId?: string;
+  /** 教程需定位可操作的原生控件，不能指向包含了其他工具的外框。 */
+  tour?: { inputTourId?: string; submitTourId?: string };
   /** 保留现有表单的原生提交语义、辅助说明、业务定位标记。 */
   submitProps?: { type?: 'submit' | 'button'; 'aria-describedby'?: string; [key: `data-${string}`]: string | undefined };
 };
 
 /** 文字和富文本编辑器共用同一颗按钮。切换状态时保留 DOM、焦点、尺寸与落点。 */
 export function AiSubmitButton({ onSubmit, disabled, busy, onStop, stopPending, busyLabel = '正在处理', stopLabel = '停止回答',
-  sendLabel = '发送', showLabel, title, testId, submitProps }: SubmitProps) {
+  sendLabel = '发送', showLabel, title, testId, tour, submitProps }: SubmitProps) {
   const canStop = busy && onStop;
   const waiting = busy && (!canStop || stopPending);
   const caption = waiting ? (stopPending ? '正在停止' : busyLabel) : canStop ? stopLabel : sendLabel;
-  return <button {...submitProps} type={busy ? 'button' : submitProps?.type ?? 'button'} className="ai-submit" data-testid={testId} data-wide={showLabel || undefined}
+  return <button data-tour-id={tour?.submitTourId} {...submitProps} type={busy ? 'button' : submitProps?.type ?? 'button'} className="ai-submit" data-testid={testId} data-wide={showLabel || undefined}
     data-verbose={(showLabel && Math.max(sendLabel.length, stopLabel.length, busyLabel.length) > 4) || undefined}
     disabled={!!waiting || (!canStop && disabled)} aria-label={caption} title={(!busy && title) || caption}
     onPointerDown={e => {
@@ -51,7 +53,7 @@ export function AiSubmitButton({ onSubmit, disabled, busy, onStop, stopPending, 
       else if (submitProps?.type !== 'submit') onSubmit();
     }}>
     <span className="ai-submit-face">
-      {waiting ? <MapSpinner size={15} /> : canStop ? <Square size={14} fill="currentColor" /> : <Send size={17} />}
+      {waiting ? <MapSpinner size={15} decorative /> : canStop ? <Square size={14} fill="currentColor" /> : <Send size={17} />}
       {showLabel && <span>{caption}</span>}
     </span>
   </button>;
@@ -130,7 +132,7 @@ export function AiComposer({ value, onChange, label, placeholder, inputRef, id, 
 
   return <AiComposerFrame {...action} className={manuscript ? `ai-manuscript ${className || ''}` : className} hideSend={hideSend}
     context={context} leading={leading} trailing={trailing} disabled={blocked || action.disabled}>
-      <textarea {...textareaProps} ref={field} id={id} rows={1} aria-label={label || placeholder}
+      <textarea data-tour-id={action.tour?.inputTourId} {...textareaProps} ref={field} id={id} rows={1} aria-label={label || placeholder}
         placeholder={placeholder} maxLength={maxLength} value={value}
         disabled={blocked && !(action.busy && action.onStop)} readOnly={!!(blocked && action.busy && action.onStop) || textareaProps?.readOnly}
         onCompositionStart={submit.onCompositionStart} onCompositionEnd={submit.onCompositionEnd}

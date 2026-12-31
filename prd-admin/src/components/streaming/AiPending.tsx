@@ -10,7 +10,7 @@ export function AiPending({ label = '正在回答' }: { label?: string }) {
     return () => window.clearInterval(timer);
   }, []);
   return <span className="inline-flex items-center gap-1.5 text-xs text-token-secondary" role="status">
-    <MapSpinner size={14} />
+    <MapSpinner size={14} decorative />
     <span>{label}</span>
     {elapsed >= 2 && <span aria-hidden className="tabular-nums shrink-0">· 已等待 {elapsed} 秒</span>}
   </span>;

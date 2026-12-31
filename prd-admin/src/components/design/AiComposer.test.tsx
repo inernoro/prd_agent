@@ -34,6 +34,17 @@ describe('统一 AI 输入', () => {
     vi.unstubAllGlobals();
   });
 
+  it('教程直接指向文本框和操作按钮，变为停止时不丢失目标', () => {
+    const tour = { inputTourId: 'prompt', submitTourId: 'submit' };
+    render({ tour });
+    expect(host.querySelector('[data-tour-id="prompt"]')).toBe(input());
+    const target = host.querySelector('[data-tour-id="submit"]');
+    expect(target).toBe(button());
+    render({ tour, busy: true, onStop: stop });
+    expect(host.querySelector('[data-tour-id="submit"]')).toBe(target);
+    expect(target?.getAttribute('aria-label')).toBe('停止回答');
+  });
+
   it('原位改变发送、停止和等待确认状态，手动停止不受空草稿限制', () => {
     render();
     const field = input();
