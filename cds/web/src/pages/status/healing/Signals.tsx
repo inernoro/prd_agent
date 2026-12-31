@@ -47,7 +47,7 @@ function Volume({ times, at, span, setSpan, onRange, range }: {
 }) {
   const [over, hover] = useState<number>();
   const ms = span * 1000 / 100;
-  // Include the open bucket up to the visible cursor, never the future portion of a replay.
+  // Include the open bucket up to the visible cursor, never include readings from after a paused frame.
   const end = Math.ceil(at / ms) * ms;
   const buckets = useMemo(() => series(times, end, 100, ms), [times, end, ms]);
   const bins = buckets.slice();
@@ -235,12 +235,12 @@ function LogList({ entries, size, inspect, link, highlight, range, span, clear }
   </section>;
 }
 
-export function Signals({ source, cells, at, inspect, highlight, link, done, tracked, unfollow, initialSpan }: {
+export function Signals({ source, cells, at, inspect, highlight, link, done, tracked, unfollow }: {
   source: Source; cells: Cell[]; at: number; highlight?: number; done: number[]; inspect(data: Inspect): void; link(id?: number): void;
-  tracked?: Ticket; unfollow(): void; initialSpan?: number;
+  tracked?: Ticket; unfollow(): void;
 }) {
   const [range, onRange] = useState<number>();
-  const [span, setSpan] = useState(initialSpan ?? 100);
+  const [span, setSpan] = useState(100);
   const { entries, times, starts } = useMemo(() => {
     const entries = source.tracks.flatMap(track => track.marks.map(m => ({ ...m, track }))).sort((a, b) => a.at - b.at);
     return { entries, times: entries.map(e => e.at), starts: source.tracks.map(t => t.marks[0].at).sort((a, b) => a - b) };

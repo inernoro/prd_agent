@@ -22,12 +22,13 @@ VERIFIER = "deploy.artifact-verification-stalled"
 STUCK = "deploy.stuck"
 CATALOG = "model-catalog.selector-runtime-contract"
 BOARD = "model-leaderboard.staleness"
+PUBLISHER = "literary.publisher"
 INSPECTION = "inspection.freshness."
 CORE_CHECK = INSPECTION + "core-business-48h"
 MODEL_CHECK = INSPECTION + "active-models-48h"
 IMAGE = "visual-image."
 LIVE = "production"
-EXTRA = (CATALOG, BOARD, IMAGE + "default-route", IMAGE + "recent-outcomes", IMAGE + "latency", IMAGE + "requests")
+EXTRA = (CATALOG, BOARD, PUBLISHER, IMAGE + "default-route", IMAGE + "recent-outcomes", IMAGE + "latency", IMAGE + "requests")
 ID = re.compile(r"[a-zA-Z0-9_.:@-]{1,160}")
 BOARDS = ("agent", "code", "text", "vision", "search", "document", "text-to-image", "image-edit",
           "text-to-video", "image-to-video", "video-edit")

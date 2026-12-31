@@ -23,6 +23,8 @@ public sealed class LiterarySignals : BackgroundService
     private readonly Channel<Expected> _checks = Channel.CreateBounded<Expected>(new BoundedChannelOptions(256) { SingleReader = true });
     private readonly MemoryCache _pending = new(new MemoryCacheOptions { SizeLimit = 4096 });
     private long _lastWarning;
+    private long _directoryPulse, _directoryLoss;
+    private const UnixFileMode FileModeBits = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.GroupRead;
 
     internal LiterarySignalFeed? Feed { get; }
     internal sealed record Signal(int v, string taskKey, long at, string flow, string source, string stage, string outcome, string reason);
@@ -75,6 +77,7 @@ public sealed class LiterarySignals : BackgroundService
             if (!_signals._events.Writer.TryWrite(signal))
             {
                 _signals.Feed?.MarkLoss();
+                _signals.DirectoryLoss();
                 _signals.Warn();
             }
         }
@@ -229,19 +232,86 @@ public sealed class LiterarySignals : BackgroundService
 
     private async Task PublishAsync(CancellationToken ct)
     {
-        await foreach (var signal in _events.Reader.ReadAllAsync(ct))
+        var reader = _events.Reader;
+        if (string.IsNullOrWhiteSpace(_directory))
         {
-            Feed?.Append(signal);
-            if (string.IsNullOrWhiteSpace(_directory)) continue;
+            await foreach (var signal in reader.ReadAllAsync(ct)) Feed?.Append(signal);
+            return;
+        }
+
+        // One writer for rotation, append and idle checks. StartAsync never waits for the mount.
+        await Task.Yield();
+        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(15));
+        Pulse();
+        var tick = timer.WaitForNextTickAsync(ct).AsTask();
+        var ready = reader.WaitToReadAsync(ct).AsTask();
+        while (true)
+        {
+            await Task.WhenAny(ready, tick);
+            if (tick.IsCompleted)
+            {
+                if (!await tick) break;
+                Pulse();
+                tick = timer.WaitForNextTickAsync(ct).AsTask();
+            }
+            if (!ready.IsCompleted) continue;
+            if (!await ready) break;
+            for (var n = 0; n < 128 && reader.TryRead(out var signal); n++)
+            {
+                Feed?.Append(signal);
+                try { Append(JsonSerializer.SerializeToUtf8Bytes(signal)); }
+                catch (Exception)
+                {
+                    // Report the first failure immediately, but do not stall the independent HTTP feed.
+                    DirectoryLoss();
+                    if (Interlocked.Read(ref _directoryPulse) > 0) Pulse();
+                    Warn();
+                }
+            }
+            ready = reader.WaitToReadAsync(ct).AsTask();
+        }
+    }
+
+    private static long NowMs() => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+    private void DirectoryLoss() => Interlocked.Exchange(ref _directoryLoss, NowMs());
+    private bool ClearOfLoss(long now) => now - Interlocked.Read(ref _directoryLoss) > 300_000;
+
+    internal bool DirectoryHealthy(long now) =>
+        ExecuteTask is { IsCompleted: false } && ClearOfLoss(now)
+        && now - Interlocked.Read(ref _directoryPulse) is >= -5000 and <= 45_000;
+
+    private void Pulse()
+    {
+        // An old readable journal does not prove that the writer can still append.
+        var temp = Path.Combine(_directory, $".literary-{Guid.NewGuid():N}.tmp");
+        try
+        {
+            ValidateDirectory();
+            try { using var journal = OpenJournal(0); }
+            catch (Exception) { DirectoryLoss(); Warn(); }
+            var at = NowMs();
+            var ok = ClearOfLoss(at);
+            var options = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write, Share = FileShare.None };
+            if (!OperatingSystem.IsWindows()) options.UnixCreateMode = FileModeBits;
             try
             {
-                Append(JsonSerializer.SerializeToUtf8Bytes(signal));
+                using (var stream = new FileStream(temp, options))
+                {
+                    if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(stream.SafeFileHandle, FileModeBits);
+                    JsonSerializer.Serialize(stream, new { v = 1, at, ok });
+                    stream.Flush(true);
+                }
+                File.Move(temp, Path.Combine(_directory, "literary.publisher.json"), true);
+                Interlocked.Exchange(ref _directoryPulse, ok ? at : 0);
             }
-            catch (Exception)
-            {
-                Warn();
-                await Task.Delay(TimeSpan.FromSeconds(1), ct);
-            }
+            finally { File.Delete(temp); }
+        }
+        catch (Exception)
+        {
+            // If even the marker cannot be updated, the reader expires it within 45 seconds.
+            DirectoryLoss();
+            Interlocked.Exchange(ref _directoryPulse, 0);
+            Warn();
         }
     }
 
@@ -253,23 +323,37 @@ public sealed class LiterarySignals : BackgroundService
             _logger.LogWarning("文学创作感知采样不完整，请核查写后回读、采集队列和专用挂载目录。");
     }
 
-    internal void Append(byte[] json)
+    private void ValidateDirectory()
     {
-        const UnixFileMode mode = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.GroupRead;
         if (!Path.IsPathFullyQualified(_directory) || !Directory.Exists(_directory)
             || new DirectoryInfo(_directory).LinkTarget != null
             || (!OperatingSystem.IsWindows() && (File.GetUnixFileMode(_directory) &
                 (UnixFileMode.GroupWrite | UnixFileMode.OtherWrite)) != 0))
             throw new IOException("请使用独立且只允许宿主写入的绝对目录。");
+    }
+
+    private FileStream OpenJournal(int bytes)
+    {
         var file = new FileInfo(Path.Combine(_directory, "literary.jsonl"));
         if (file.LinkTarget != null) throw new IOException("信号文件不可为链接。");
-        if (file.Exists && file.Length + json.Length + 1 > 1024 * 1024)
+        if (bytes > 0 && file.Exists && file.Length + bytes > 1024 * 1024)
             File.Move(file.FullName, file.FullName + ".1", true);
         var options = new FileStreamOptions { Mode = FileMode.Append, Access = FileAccess.Write, Share = FileShare.Read };
-        if (!OperatingSystem.IsWindows()) options.UnixCreateMode = mode;
-        using var writer = new FileStream(file.FullName, options);
-        if (!OperatingSystem.IsWindows() && File.GetUnixFileMode(writer.SafeFileHandle) != mode)
-            File.SetUnixFileMode(writer.SafeFileHandle, mode);
+        if (!OperatingSystem.IsWindows()) options.UnixCreateMode = FileModeBits;
+        var writer = new FileStream(file.FullName, options);
+        try
+        {
+            if (!OperatingSystem.IsWindows() && File.GetUnixFileMode(writer.SafeFileHandle) != FileModeBits)
+                File.SetUnixFileMode(writer.SafeFileHandle, FileModeBits);
+            return writer;
+        }
+        catch { writer.Dispose(); throw; }
+    }
+
+    internal void Append(byte[] json)
+    {
+        ValidateDirectory();
+        using var writer = OpenJournal(json.Length + 1);
         writer.Write(json);
         writer.WriteByte((byte)'\n');
     }

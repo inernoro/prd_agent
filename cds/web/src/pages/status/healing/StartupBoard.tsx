@@ -1,20 +1,17 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
-import { Boxes, Check, ChevronDown, CircleCheck, Clock3, FileClock, History, LockKeyhole, MemoryStick, Pause, Play, Radio, RotateCcw, Server, ShieldCheck } from 'lucide-react';
+import { useEffect, useState, type ReactNode } from 'react';
+import { Boxes, Check, ChevronDown, Clock3, LockKeyhole, MemoryStick, Radio, RotateCcw, Server, ShieldCheck } from 'lucide-react';
 import type { PerceptionView, PreviewCooling, StartQueue } from '../../../../../src/shared/perception-duty';
-import { chapters as originalChapters, count, duration as originalDuration, frame, last, moment, roles, span, stamp } from './startup';
-import { CapacityChart, Metric, StartupSignals } from './StartupSignals';
-import { EvidenceList, StartupActions } from './StartupActions';
-import { queueChapters, queueDuration, queueTime, snapshot } from './followup';
-import { QueueActions } from './QueueActions';
+import { count, roles, span, stamp } from './startup';
+import { CapacityChart, Metric } from './StartupSignals';
 import { ClosedDeployment, RecentResult } from './RecentResult';
-import { BudgetSeries, QueueMatrix, QueueSignals } from './QueueSignals';
+import { BudgetSeries, QueueMatrix } from './QueueSignals';
+import { SourcePicker, type SignalMode } from './SourcePicker';
 import './board.css';
 import './startup.css';
 
-type Mode = 'deployment' | 'memory' | 'queue' | 'business';
 interface Props {
-  replay: boolean; measured?: boolean; view?: PerceptionView; issue?: string; reduced?: boolean;
-  onMode?(value: Mode): void; retry?(): void; tools?: ReactNode;
+  view?: PerceptionView; issue?: string; reduced?: boolean;
+  onMode(value: SignalMode): void; retry?(): void;
 }
 
 function CoolingDecision({ report }: { report: PreviewCooling }) {
@@ -53,7 +50,7 @@ function LiveSignals({ queue, issue, retry, picker }: { queue?: StartQueue; issu
         </> : <p>只有服务因启动内存受阻，才会产生部署预警。队列清空后仍需核验部署结果。</p>}
       {retry && <button onClick={retry}><RotateCcw />重新读取</button>}
     </section>}
-    {waiting ? <BudgetSeries samples={waiting} /> : <CapacityChart samples={queue?.history ?? []} queued threshold={blocked ? queue?.required : undefined} />}
+    {waiting ? <BudgetSeries samples={waiting} /> : <CapacityChart samples={queue?.history ?? []} threshold={blocked ? queue?.required : undefined} />}
     {blocked && queue.cooling ? <CoolingDecision report={queue.cooling}/> : <div className="mh-panel st-policy"><span><LockKeyhole />独立进程 · 每 10 秒检查</span>
       <p>{waiting ? '所选部署当前至少需要 ' + count(queue!.required!) + ' MB。' + (queue!.unknown ? '另有 ' + queue!.unknown + ' 项归属待核对。' : '') : '在途部署保留原队列。'}超时后只允许对获准的失败单复查余量、申请一次重试。</p>
     </div>}
@@ -111,7 +108,7 @@ function BlockedAction({ queue }: { queue: StartQueue }) {
   </>;
 }
 
-function LiveAction({ queue, replay }: { queue?: StartQueue; replay: () => void }) {
+function LiveAction({ queue }: { queue?: StartQueue }) {
   const result = queue?.recent;
   const action = queue?.action;
   const latest = action && action.stage !== 'unknown' ? action : undefined;
@@ -145,25 +142,12 @@ function LiveAction({ queue, replay }: { queue?: StartQueue; replay: () => void 
           : '请从部署记录确认原单状态。读取不到回执时，不能据此认定服务已经恢复。'}</p>
       </div>
     </section>}
-    {result ? <RecentResult data={result} /> : <button className="st-summary" onClick={replay}><div><span>真实案例 · 12 月 28 日</span><b>MAP 部署内存不足</b></div>
-      <div><span>只读回放</span><b>查看处置过程</b></div><History /></button>}
+    {result && <RecentResult data={result} />}
   </>;
 }
 
-export function StartupBoard({ replay, measured, view, issue, reduced, onMode, retry, tools }: Props) {
-  const [position, seek] = useState(0);
-  const [paused, pause] = useState(!!reduced);
-  const [speed, rate] = useState(1);
-  const [evidence, inspect] = useState(false);
+export function StartupBoard({ view, issue, reduced, onMode, retry }: Props) {
   const [now, setNow] = useState(Date.now);
-  const opener = useRef<HTMLElement | null>(null);
-  const duration = measured ? queueDuration : originalDuration;
-  const chapters = measured ? queueChapters : originalChapters;
-  const done = position >= duration;
-  const stopped = paused || evidence || done;
-  const data = frame(moment(measured ? 0 : position));
-  const following = measured ? snapshot(queueTime(position)) : null;
-  const at = following?.at ?? data.at;
   const fresh = view && view.expiresAt > now && !issue;
   const primary = fresh && view.admission && view.admission.at >= now - 45000 ? view.admission : undefined;
   const [pinned, pin] = useState(0);
@@ -184,86 +168,31 @@ export function StartupBoard({ replay, measured, view, issue, reduced, onMode, r
   useEffect(() => {
     if (!selected && pinned > 0) pin(-1);
   }, [selected, pinned]);
-  const toggle = useCallback(() => {
-    if (done) seek(0);
-    pause(done ? false : v => !v);
-  }, [done]);
-  const close = useCallback(() => {
-    inspect(false);
-    opener.current?.focus({ preventScroll: true });
+  useEffect(() => {
+    const id = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(id);
   }, []);
-  const open = () => { opener.current = document.activeElement as HTMLElement; inspect(true); };
-  useEffect(() => {
-    if (!replay) {
-      const id = setInterval(() => setNow(Date.now()), 1000);
-      return () => clearInterval(id);
-    }
-    if (stopped) return;
-    let previous = performance.now();
-    let handle = 0;
-    const loop = (t: number) => {
-      const delta = Math.max(0, t - previous);
-      previous = t;
-      if (!document.hidden) seek(ms => Math.min(duration, ms + delta * speed));
-      handle = requestAnimationFrame(loop);
-    };
-    handle = requestAnimationFrame(loop);
-    return () => cancelAnimationFrame(handle);
-  }, [replay, stopped, speed, duration]);
-  useEffect(() => {
-    if (!replay) return;
-    const key = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && evidence) { e.preventDefault(); e.stopPropagation(); close(); }
-      if (e.code === 'Space' && !e.repeat && !evidence && !(e.target as HTMLElement)?.closest('input,select,button,textarea')) {
-        e.preventDefault(); toggle();
-      }
-    };
-    window.addEventListener('keydown', key, true);
-    return () => window.removeEventListener('keydown', key, true);
-  }, [replay, evidence, close, toggle]);
-  return <div className="mh st" data-reduced={reduced || undefined} data-stopped={replay && stopped || undefined}
-    data-replay={replay || undefined} data-scene={replay ? at : undefined}>
+  return <div className="mh st" data-reduced={reduced || undefined}>
     <section className="mh-sense">
       <div className="mh-top">
-        <div className="mh-title"><span>MAP <i>/</i> 分支部署 {replay && <><i>/</i> 2026.12.28</>}</span>
+        <div className="mh-title"><span>MAP <i>/</i> 分支部署</span>
           <div><h1>感知系统</h1>
-            {onMode ? <label className="mh-source" title="切换信号来源"><i />{measured ? '预警实测回放' : replay ? '真实事件回放' : '实时队列'}<ChevronDown size={14}/>
-              <select aria-label="信号来源" value={measured ? 'queue' : replay ? 'memory' : 'deployment'} onChange={e => onMode(e.target.value as Mode)}>
-                <option value="deployment">部署 · 实时队列</option><option value="memory">部署 · 内存不足实录</option><option value="queue">部署 · 预警实测</option>
-                <option value="business">文学创作</option>
-              </select>
-            </label> : <span className="mh-source"><i />{measured ? '预警实测回放' : '真实事件回放'}</span>}
+            <SourcePicker mode="deployment" onMode={onMode} unavailable={!live || live.state === 'gap'} />
           </div>
         </div>
         <div className="mh-tools">
-          {replay && <div className="mh-group">
-            <button title="重新播放" aria-label="重新播放" onClick={() => { seek(0); pause(false); inspect(false); }}><RotateCcw size={17}/></button>
-            <button disabled={evidence} aria-label={stopped ? '继续播放' : '暂停画面'} onClick={toggle}>{stopped ? <Play size={17}/> : <Pause size={17}/>}</button>
-            <button className="mh-speed" aria-label="切换播放速度" onClick={() => rate(v => v === 1 ? 2 : v === 2 ? .5 : 1)}>{speed}×</button>
-          </div>}
-          <div className="mh-clock"><span>{replay ? done ? '已结束' : stopped ? '暂停' : '压缩回放' : '采样时间'}</span>
-            <time>{replay ? stamp(at) : live?.at ? stamp(live.at) : '—'}</time></div>
+          <div className="mh-clock"><span>采样时间</span><time>{live?.at ? stamp(live.at) : '—'}</time></div>
         </div>
       </div>
-      {following ? <QueueSignals data={following} inspect={open} /> : replay ? <StartupSignals data={data} inspect={open} /> : <LiveSignals queue={live} issue={issue} retry={retry} picker={picker} />}
+      <LiveSignals queue={live} issue={issue} retry={retry} picker={picker} />
     </section>
     <section className="mh-heal">
       <div className="mh-top"><div className="mh-title"><span>CDS <i>/</i> 恢复记录</span>
-        <div><h2>自愈系统</h2><span className="st-single"><ShieldCheck/>{measured ? '测试分支 · 保留原单' : replay ? '测试分支 · 单次授权' : '测试分支 · 逐单授权'}</span></div></div>
-        <div className="mh-tools">{replay && <button className="mh-btn" onClick={open}><FileClock size={17}/>核对回执</button>}{tools}</div>
+        <div><h2>自愈系统</h2><span className="st-single"><ShieldCheck/>测试分支 · 逐单授权</span></div></div>
       </div>
-      {following ? <QueueActions data={following} inspect={open} /> : replay ? <StartupActions data={data} inspect={open} /> : <LiveAction queue={live} replay={() => onMode?.('memory')} />}
-      <div className="st-foot"><span><LockKeyhole />{measured ? '独立进程实测 · 未向用户发送通知' : replay ? '预警为事后复算 · 处置为真实记录' : '页面只读'}</span>
-        <span>{replay && !measured && data.at >= last ? <><CircleCheck />两次复核通过</> : '不调整内存上限 · 不停止其他分支'}</span></div>
-      {evidence && <EvidenceList data={following ?? data} close={close} measured={measured} />}
+      <LiveAction queue={live} />
+      <div className="st-foot"><span><LockKeyhole />页面只读</span>
+        <span>不调整内存上限 · 不停止其他分支</span></div>
     </section>
-    {replay && <div className="st-seek">
-      <input type="range" min="0" max={duration} aria-label="回放进度" aria-valuetext={stamp(at)}
-        value={Math.round(position)} style={{ backgroundSize: position / duration * 100 + '% 100%' }}
-        onChange={e => { seek(Number(e.currentTarget.value)); pause(true); }} />
-      {chapters.map(([offset, name]) => <button key={offset} title={name} aria-label={'跳转到' + name}
-        data-end={offset > duration / 2 || undefined} style={{ left: offset / duration * 100 + '%' }}
-        onClick={() => { seek(offset); pause(true); }}>{name}</button>)}
-    </div>}
   </div>;
 }

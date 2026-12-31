@@ -3,7 +3,7 @@ import { build } from 'esbuild';
 import { chromium } from 'playwright';
 import { expect, it } from 'vitest';
 
-it('实时监测优先显示在途阻塞，过期时不可用旧回执确认恢复，历史定位不触发网络请求', async () => {
+it('实时监测优先显示在途阻塞，过期后不显示旧回执或预设恢复记录', async () => {
   const files = await build({
     stdin: { resolveDir: path.resolve('web'), loader: 'tsx', contents: `
       import { createRoot } from 'react-dom/client';
@@ -33,7 +33,7 @@ it('实时监测优先显示在途阻塞，过期时不可用旧回执确认恢�
         initial: { first: at - 66800, confirmedAt: at - 56200, clearAt: at - 10000 } };
       view.admission.others = [other, returned];
       function App(){
-        const [mode, choose] = useState('deployment');
+        const [, choose] = useState('deployment');
         const [checks, setChecks] = useState(0);
         window.checkQueue = () => setChecks(count => count + 1);
         const current = checks ? { ...view, admission: { ...view.admission, state: 'clear',
@@ -41,7 +41,7 @@ it('实时监测优先显示在途阻塞，过期时不可用旧回执确认恢�
           recent: checks === 3 ? { ...view.admission.recent, outcome: 'failed', reason: 'artifact',
             deadlineAt: undefined, firstErrorAt: undefined, waitingSince: undefined } : view.admission.recent,
           since: undefined, others: undefined } } : view;
-        return <StartupBoard key={mode} replay={mode!=='deployment'} measured={mode==='queue'} view={current} onMode={choose} reduced={true} />;
+        return <StartupBoard view={current} onMode={choose} reduced={true} />;
       }
       createRoot(document.getElementById('root')).render(<App/>);
     ` },
@@ -114,47 +114,13 @@ it('实时监测优先显示在途阻塞，过期时不可用旧回执确认恢�
     await page.clock.fastForward(46000);
     await page.getByText('暂时无法核对部署状态').waitFor();
     expect(await text()).not.toContain('958 MB');
-    await page.locator('.mh-source select').selectOption('memory');
-    await page.locator('.st-seek').waitFor();
-    expect(await text()).not.toContain('MAP 测试分支已恢复');
-    await button('跳转到关联判断');
-    expect(await text()).toContain('5 → 1');
-    expect(await page.locator('.st-cells [data-lit]').count()).toBe(10);
-    await button('核对回执');
-    const drawer = page.locator('.st-drawer');
-    expect(await drawer.innerText()).not.toContain('部署终止');
-    expect(await drawer.innerText()).not.toContain('公网');
-    await page.keyboard.press('Escape');
-    await drawer.waitFor({ state: 'detached' });
-    await button('跳转到处置结果');
-    expect(await text()).toContain('9 / 9');
-    expect(await page.locator('.st-public [data-tone="ok"]').count()).toBe(9);
-    await button('跳转到容量预警');
-    expect(await page.locator('.st-cells [data-lit]').count()).toBe(0);
+    const source = page.getByLabel('信号来源');
+    expect(await source.locator('option').evaluateAll(options => options.map(o => (o as HTMLOptionElement).value)))
+      .toEqual(['business', 'probe', 'deployment']);
+    expect(await source.inputValue()).toBe('deployment');
+    expect(await page.locator('.st-summary, .st-seek, .st-drawer').count()).toBe(0);
     expect(await text()).not.toContain('已恢复');
-    expect(await text()).not.toContain('12 分 12 秒');
-    await page.locator('.mh-source select').selectOption('queue');
-    await button('跳转到首次采样');
-    expect(await text()).toContain('0.84');
-    expect(await text()).not.toContain('11.16');
-    await button('跳转到写入预警');
-    expect(await text()).toContain('11.16');
-    expect(await text()).not.toContain('原部署完成');
-    await button('核对回执');
-    expect(await drawer.innerText()).toContain('14:39:28.601');
-    expect(await drawer.innerText()).not.toContain('14:46');
-    await page.keyboard.press('Escape');
-    await drawer.waitFor({ state: 'detached' });
-    await button('跳转到读数缺失');
-    expect(await text()).toContain('暂停结案');
-    expect(await text()).toContain('缺测');
-    await button('跳转到队列复核');
-    expect(await text()).not.toContain('原部署完成');
-    await button('跳转到原单完成');
-    expect(await text()).toContain('原部署完成，无需重提');
-    expect(await text()).not.toContain('公网');
-    await button('跳转到原单入队');
-    expect(await text()).not.toContain('11.16');
+    expect(await page.getByText('查看处置过程').count()).toBe(0);
     expect(attempts).toEqual([]);
     expect(errors).toEqual([]);
   } finally { await browser.close(); }

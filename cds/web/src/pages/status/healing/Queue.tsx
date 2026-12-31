@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import {
-  AlarmClock, ArrowLeft, BookOpen, Check, ChevronDown, Circle, CircleCheck, CircleDashed,
+  ArrowLeft, BookOpen, Check, ChevronDown, Circle, CircleCheck, CircleDashed,
   CircleDot, ClipboardCheck, Clock3, Crosshair, Database, GitBranch, History, ListFilter,
   Radio, RefreshCcw, ShieldCheck, Signal, UserRound, Waves, X,
 } from 'lucide-react';
@@ -64,9 +64,9 @@ function Checkpoints({ cells, at, uncertain, incident }: { cells: Cell[]; at: nu
 }
 
 type Filter = 'all' | 'auto' | 'manual';
-export function Queue({ tickets, at, inspect, highlight, link, motion, noSource = false, controls, tracked, cells, uncertain }: {
+export function Queue({ tickets, at, inspect, highlight, link, motion, noSource = false, tracked, cells, uncertain }: {
   tickets: Ticket[]; at: number; inspect(data: Inspect): void; highlight?: number; link(id?: number): void;
-  motion: boolean; noSource?: boolean; controls?: ReactNode; tracked?: Ticket; cells: Cell[]; uncertain?: boolean;
+  motion: boolean; noSource?: boolean; tracked?: Ticket; cells: Cell[]; uncertain?: boolean;
 }) {
   const [filter, choose] = useState<Filter>('all');
   const [area, narrow] = useState('');
@@ -144,7 +144,6 @@ export function Queue({ tickets, at, inspect, highlight, link, motion, noSource 
               aria-pressed={rank === k}>{k === 'progress' ? '按处置进度' : k === 'new' ? '最新在前' : '最早在前'}{rank === k && <Check size={14} />}</button>)}
           </div>}
         </div>
-        {controls}
       </div>
     </div>
     {active.length <= 3 && !noSource && <Checkpoints cells={cells} at={at} uncertain={uncertain}
@@ -180,8 +179,8 @@ export function Queue({ tickets, at, inspect, highlight, link, motion, noSource 
   </div>;
 }
 
-export function Inspector({ track, ticket, at, close, exercise, duty, follow }: {
-  track?: Track; ticket?: Ticket; at: number; close(): void; exercise: boolean; duty?: ReactNode; follow?(): void;
+export function Inspector({ track, ticket, at, close, isolated, duty, follow }: {
+  track?: Track; ticket?: Ticket; at: number; close(): void; isolated?: boolean; duty?: ReactNode; follow?(): void;
 }) {
   const back = useRef<HTMLButtonElement>(null);
   useEffect(() => {
@@ -197,16 +196,16 @@ export function Inspector({ track, ticket, at, close, exercise, duty, follow }: 
   }, []);
   const rows = useMemo(() => {
     const timeline = [...(track?.marks ?? [])];
-    if (ticket && !exercise) timeline.push(...eventsFor(ticket));
+    if (ticket) timeline.push(...eventsFor(ticket));
     return timeline.filter(e => e.at <= at).sort((a, b) => a.at - b.at);
-  }, [ticket, track, at, exercise]);
+  }, [ticket, track, at]);
   const phase = ticket && stageOf(ticket, at);
   const since = rows[0]?.at ?? at;
   const current = rows.at(-1);
   return <div className="mh-overlay" onClick={e => { if (e.target === e.currentTarget) close(); }}>
     <aside className="mh-detail" role="region" aria-label="任务详情">
       <header><button ref={back} onClick={close}><ArrowLeft size={17} />返回看板</button>
-        <span>{exercise ? '隔离演练' : track?.probe ? '独立探针' : '只读采集'}</span>
+        <span>{isolated ? '隔离演练' : track?.probe ? '独立探针' : '只读采集'}</span>
         <button className="mh-btn" aria-label="关闭任务详情" onClick={close}><X size={17} /></button>
       </header>
       <div className="mh-d-body">
@@ -228,7 +227,6 @@ export function Inspector({ track, ticket, at, close, exercise, duty, follow }: 
           <small>{i ? '+' + sec(row.at - since) : <Clock3 size={14} />}</small>
         </li>)}</ol>
         {ticket?.attempts !== undefined && <p>已完成 {ticket.attempts} 次重新采集，包含复测。</p>}
-        {exercise && <p className="mh-note"><AlarmClock size={15} />隔离探针使用模拟时钟，无线上写入或通知。</p>}
         {duty}
         {phase === 'restored' && <div className="mh-done"><CircleDot size={15} />已复测恢复</div>}
       </div>

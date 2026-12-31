@@ -69,6 +69,25 @@ class ImageEvidence(LedgerFixture):
 
 
 class IndependentInputs(LedgerFixture):
+    def test_publisher_reports_one_collection_incident_with_or_without_cds(self):
+        key = "literary.publisher"
+
+        def publisher(t, failed):
+            check = dict(componentId=key, time=NOW+t, observedValue=int(failed),
+                         status="fail" if failed else "pass", output="private directory")
+            return record("map", map_health({"checks": {"literary:publisher": [check]}}), NOW+t)
+
+        first = self.only(self.run_at(0, publisher(0, True)))
+        self.assertEqual((first["key"], first["state"]), ("map.literary.publisher", "failed"))
+        self.assertNotIn("private", str(first))
+        joined = self.only(self.run_at(20, monitor(20, True, key), publisher(20, True)))
+        self.assertEqual((joined["id"], joined["title"]), (first["id"], "文学创作信号发布中断"))
+        self.assertIn("磁盘", joined["action"])
+        self.assertIn("采集", joined["evidence"])
+        self.assertEqual(self.only(self.run_at(40, monitor(40, False, key), publisher(40, False)))["state"],
+                         "verifying")
+        self.assertFalse(self.run_at(60, monitor(60, False, key), publisher(60, False))["cases"])
+
     def test_cds_rejoins_with_green_but_the_direct_fault_is_still_present(self):
         first = self.only(self.run_at(0, record("overview", None, NOW, "transport"), probe(0, True)))
         ledger.take(self.db, first["id"], "ops", "verify", NOW+1)

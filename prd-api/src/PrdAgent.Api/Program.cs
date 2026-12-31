@@ -1833,6 +1833,7 @@ static IResult HealthCheck()
 /// 深度自检：真跑一次 Mongo 往返，加上进程级的异常与流量计数，每条都自报怎么监控。
 /// </summary>
 static async Task<IResult> DeepHealth(
+    HttpContext context,
     PrdAgent.Api.Middleware.ApiFaultTracker faults,
     PrdAgent.Api.Controllers.Api.MarketplaceSkills.MarketplaceArchiveReader skillArchives,
     PrdAgent.Infrastructure.Database.MongoDbContext db,
@@ -2461,6 +2462,41 @@ static async Task<IResult> DeepHealth(
             },
         },
     };
+
+    // Only the optional directory export needs this check. HTTP-only instances have no journal.
+    if (!string.IsNullOrWhiteSpace(configuration["MAP_PERCEPTION_DIR"]))
+    {
+        var publisher = context.RequestServices.GetService<PrdAgent.Api.Services.LiterarySignals>();
+        var checkedAt = DateTimeOffset.UtcNow;
+        var healthy = publisher?.DirectoryHealthy(checkedAt.ToUnixTimeMilliseconds()) == true;
+        if (!healthy) payload["status"] = "fail";
+        var checks = (Dictionary<string, object[]>)payload["checks"]!;
+        checks["literary:publisher"] = new object[]
+        {
+            new Dictionary<string, object?>
+            {
+                ["componentId"] = "literary.publisher",
+                ["componentType"] = "system",
+                ["observedValue"] = healthy ? 0 : 1,
+                ["observedUnit"] = "flag",
+                ["status"] = healthy ? "pass" : "fail",
+                ["time"] = checkedAt.ToString("o"),
+                ["output"] = healthy ? "创作信号目录可写，发布心跳有效"
+                    : "发布心跳缺失或最近 5 分钟出现写入失败或丢失。检查挂载、磁盘和采集队列。",
+                ["cds:monitor"] = new
+                {
+                    name = "MAP 文学创作信号发布",
+                    field = "observedValue",
+                    op = "eq",
+                    value = 0,
+                    intervalSeconds = 60,
+                    failuresToAlarm = 2,
+                    severity = "P1",
+                    environment = "production",
+                },
+            },
+        };
+    }
 
     return Results.Content(
         System.Text.Json.JsonSerializer.Serialize(payload),

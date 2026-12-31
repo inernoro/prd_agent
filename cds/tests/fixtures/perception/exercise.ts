@@ -1,6 +1,6 @@
 import recording from './exercise.json';
-import { eventsFor, type Mark, type Source, stepName, type Ticket, type Track } from './model';
-import { journeySteps, type JourneyStep } from '../../../../../src/shared/perception-duty';
+import { eventsFor, type Mark, type Source, stepName, type Ticket, type Track } from '../../../web/src/pages/status/healing/model';
+import { journeySteps, type JourneyStep } from '../../../src/shared/perception-duty';
 
 // The worker-side fixture records virtual probe runs. UI time only exposes evidence already reached.
 // Never send a replay ID to a duty, telemetry, or notification endpoint.

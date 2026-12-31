@@ -27,14 +27,56 @@ class Literary(LedgerFixture):
         self.folder = self.path/"input"
         self.folder.mkdir()
         self.log = self.folder/"literary.jsonl"
+        self.marker = self.folder/"literary.publisher.json"
+
+    def pulse(self, now, ok=True, **extra):
+        self.marker.write_text(json.dumps(dict(v=1, at=now, ok=ok, **extra)))
 
     def feed(self, t, *events):
+        self.pulse(NOW+t)
         with self.log.open("a") as out:
             for e in events:
                 print(json.dumps(e), file=out)
         with patch("perception.literary.clock", return_value=NOW+t):
             result = literary.read(self.folder)
         return self.run_at(t, result)
+
+    def test_old_journal_never_proves_the_publisher_is_alive(self):
+        self.log.write_text(json.dumps(next(task(1, 0))) + "\n")
+        with patch("perception.literary.clock", return_value=NOW):
+            self.assertEqual(literary.read(self.folder)["outcome"], "missing")
+            journal = literary.fingerprint(self.folder)
+            watch = literary.fingerprint(self.folder, include_publisher=True)
+            self.pulse(NOW-45_001)
+            self.assertEqual(literary.fingerprint(self.folder), journal)
+            self.assertNotEqual(literary.fingerprint(self.folder, include_publisher=True), watch)
+            self.assertEqual(literary.read(self.folder)["outcome"], "timeout")
+            self.pulse(NOW, False)
+            sample = literary.read(self.folder)
+            self.assertEqual((sample["outcome"], sample["issue"], len(sample["events"])), ("partial", "loss", 1))
+            self.pulse(NOW)
+            self.log.write_bytes(b"")
+            self.assertEqual(literary.read(self.folder)["outcome"], "ok")
+            for arguments in (dict(now=NOW+5001), dict(now=True), dict(now=NOW, ok=1), dict(now=NOW, content="private")):
+                self.pulse(**arguments)
+                self.assertEqual(literary.read(self.folder)["outcome"], "invalid")
+            self.marker.unlink()
+            self.marker.symlink_to(self.log)
+            self.assertEqual(literary.read(self.folder)["outcome"], "invalid")
+            self.marker.unlink()
+            os.mkfifo(self.marker)
+            self.assertEqual(literary.read(self.folder)["outcome"], "invalid")
+
+    def test_publisher_loss_breaks_retest_even_if_all_journal_lines_are_valid(self):
+        self.feed(10, *task(1, 0, fail="verify"))
+        self.assertEqual(self.only(self.feed(20, *task(2, 11)))["state"], "verifying")
+        self.pulse(NOW+25, False)
+        with patch("perception.literary.clock", return_value=NOW+25):
+            view = self.run_at(25, literary.read(self.folder))
+        self.assertEqual(view["literary"]["issue"], "loss")
+        self.assertEqual(self.only(view)["state"], "gap")
+        self.assertEqual(self.only(self.feed(40, *task(3, 30)))["state"], "verifying")
+        self.assertFalse(self.feed(50, *task(4, 41))["cases"])
 
     def test_weak_signal_becomes_one_incident_after_another_task(self):
         first = list(task(1, 0, fail="stream", end="stream", reason="model_error"))
@@ -138,6 +180,7 @@ class Literary(LedgerFixture):
         with patch("perception.literary.fingerprint", side_effect=[before,after]):
             self.assertFalse(self.feed(30,*task(3,21))["cases"])
         swapped = (None,(4,3,210))
+        self.pulse(literary.clock())
         with patch("perception.literary.fingerprint", side_effect=[after,swapped,swapped,swapped]):
             self.assertEqual(literary.read(self.folder)["outcome"], "ok")
         with patch("perception.literary.fingerprint", side_effect=[after,swapped]*3):

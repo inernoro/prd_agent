@@ -66,10 +66,13 @@ def files(directory):
     return base / "literary.jsonl.1", base / "literary.jsonl"
 
 
-def fingerprint(directory):
+def fingerprint(directory, *, include_publisher=False):
     try:
         result = []
-        for file in files(directory):
+        paths = files(directory)
+        if include_publisher:
+            paths += (Path(directory) / "literary.publisher.json",)
+        for file in paths:
             try:
                 s = file.lstat()
                 result.append((s.st_ino, s.st_mtime_ns, s.st_size))
@@ -85,29 +88,53 @@ def read(directory):
     # Retry a torn observation before invalidating a prior independent pass.
     for attempt in range(3):
         result = _snapshot(directory)
-        if result["outcome"] != "partial" or attempt == 2:
+        if result["outcome"] != "partial" or result.get("issue") == "loss" or attempt == 2:
             return result
         time.sleep(.025)
+
+
+def _read_bounded(path, limit):
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, "rb") as handle:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise ValueError
+        raw = handle.read(limit+1)
+    if len(raw) > limit:
+        raise ValueError
+    return raw
+
+
+def _publisher(directory):
+    """A readable journal may be left behind by a writer that is no longer working."""
+    try:
+        pulse = json.loads(_read_bounded(Path(directory) / "literary.publisher.json", 512))
+    except FileNotFoundError:
+        return "missing"
+    if (type(pulse) is not dict or set(pulse) != {"v", "at", "ok"}
+            or type(pulse["v"]) is not int or pulse["v"] != 1
+            or type(pulse["ok"]) is not bool or type(pulse["at"]) is not int):
+        raise ValueError
+    age = clock() - pulse["at"]
+    if age < -5000:
+        raise ValueError
+    if age > 45_000:
+        return "timeout"
+    return "ok" if pulse["ok"] else "loss"
 
 
 def _snapshot(directory):
     """Read bounded current and rotated files, without following links or blocking on FIFOs."""
     started = clock()
     events, rejected, outcome = [], 0, "missing"
+    details = {}
     try:
         before = fingerprint(directory)
         archive, latest = files(directory)
         for file in (archive, latest):
             try:
-                fd = os.open(file, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+                raw = _read_bounded(file, MAX_FILE)
             except FileNotFoundError:
                 continue
-            with os.fdopen(fd, "rb") as handle:
-                if not stat.S_ISREG(os.fstat(fd).st_mode):
-                    raise ValueError
-                raw = handle.read(MAX_FILE+1)
-            if len(raw) > MAX_FILE:
-                raise ValueError
             if file == latest:
                 outcome = "ok"
             for line in raw.removeprefix(b"\xef\xbb\xbf").split(b"\n"):
@@ -126,10 +153,15 @@ def _snapshot(directory):
                     and before[1][0] == after[1][0] and before[1][2] < after[1][2])
         if rejected or (before != after and not appended) or len(events) > MAX_ROWS:
             outcome = "partial"
-    except (ValueError, OSError):
+        publisher = _publisher(directory)
+        if publisher == "loss":
+            outcome, details["issue"] = "partial", "loss"
+        elif outcome == "ok":
+            outcome = publisher
+    except (ValueError, OSError, RecursionError):
         outcome = "invalid"
     return dict(source="literary", started=started, at=clock(), outcome=outcome,
-                data=dict(count=len(events), rejected=rejected), events=events[-MAX_ROWS:])
+                data=dict(count=len(events), rejected=rejected), events=events[-MAX_ROWS:], **details)
 
 
 def ingest(db, record):

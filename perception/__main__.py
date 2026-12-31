@@ -181,7 +181,7 @@ def readings(projects, options, once=False, receipt_key=None):
         for name in list(due):
             if name not in active and time.monotonic() >= due[name]:
                 if name == "literary" and folder and not once:
-                    version = literary.fingerprint(folder)
+                    version = literary.fingerprint(folder, include_publisher=True)
                     if version == literary_version and time.monotonic() < next_scan:
                         due[name] = time.monotonic()+periods[name]
                         continue
@@ -299,7 +299,8 @@ check 和 status 返回 2 表示采集缺口或执行失败。风险以事件状
     subs.add_parser("status", help="只读最近结论，离线检查时效")
     scoring = subs.add_parser("acceptance", help="用独立事故清单核算提前量、漏报和无效实收")
     scoring.add_argument("manifest", type=Path)
-    subs.add_parser("changes", help="核对已订阅的正式变更、启动与定向受理状态")
+    change = subs.add_parser("changes", help="核对已订阅的正式变更、启动与定向受理状态")
+    change.add_argument("--audit", metavar="ID", help="按变更编号查看每次投递的脱敏响应证据")
     delivery = subs.add_parser("duty-status", help="查看定向通知受理、实收和升级状态")
     delivery.add_argument("case", nargs="?")
     confirm = subs.add_parser("duty-receipt", help="凭独立证据登记设备实收，不代替人工接手")
@@ -378,6 +379,10 @@ def main():
             print(json.dumps(result, ensure_ascii=False, indent=None if args.json else 2))
             return 0
         if args.command == "changes":
+            if args.audit is not None:
+                attempts = changes.audit(db, args.audit)
+                print(json.dumps(attempts, ensure_ascii=False, indent=None if args.json else 2))
+                return 0 if attempts else 2
             result = changes.status(db)
             print(json.dumps(result, ensure_ascii=False, indent=None if args.json else 2))
             source = result["source"]

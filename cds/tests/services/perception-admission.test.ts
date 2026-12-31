@@ -5,9 +5,8 @@ import { describe, expect, it } from 'vitest';
 import { projectStartQueue } from '../../src/services/start-queue-projection.js';
 import { perceptionProjection } from '../../src/services/perception-projection.js';
 import type { StartQueue } from '../../src/shared/perception-duty.js';
-import { budget, chapters, confirmation, duration, first, frame, last, moment, serving, stamp, trace, wave }
-  from '../../web/src/pages/status/healing/startup';
-import { summary } from '../../web/src/pages/status/healing/StartupActions';
+import { budget, chapters, confirmation, duration, first, frame, last, moment, serving, stamp, summary, trace, wave }
+  from '../fixtures/perception/startup';
 
 const now = trace.timeout;
 const queue: StartQueue = {
@@ -223,7 +222,7 @@ describe('按原始北京时间回放 MAP 部署', () => {
 describe('独立进程在线采到的另一单部署与原单复算分开', () => {
   it('区分入队、首次采样、独立复核以及预警落账的时钟', async () => {
     const { job, queueChapters, queueTime, queueDuration, decision, snapshot } =
-      await import('../../web/src/pages/status/healing/followup');
+      await import('../fixtures/perception/followup');
     const { since, samples, warned, ended, closed } = job;
     expect(samples).toHaveLength(45);
     expect(samples[1].at - since).toBe(836);
@@ -243,7 +242,7 @@ describe('独立进程在线采到的另一单部署与原单复算分开', () =
   });
 
   it('排队数量相同也展示不同的服务，缺测保持未知，清队不能确认部署已完成', async () => {
-    const { job, decision, snapshot } = await import('../../web/src/pages/status/healing/followup');
+    const { job, decision, snapshot } = await import('../fixtures/perception/followup');
     const { samples, closed, ended } = job;
     const active = samples.filter(r => r.roles.length > 0);
     expect(active).toHaveLength(40);

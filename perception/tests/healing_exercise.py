@@ -13,7 +13,7 @@ import sqlite3
 
 from perception import healing, literary
 
-OUTPUT = Path("cds/web/src/pages/status/healing/exercise.json")
+OUTPUT = Path("cds/tests/fixtures/perception/exercise.json")
 ORIGIN = 900_000
 FAULTS = {
     "route": "route", "latency": "firstToken", "empty": "firstToken", "interrupt": "stream",

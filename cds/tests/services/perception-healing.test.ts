@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { beginning, exercise, finish } from '../../web/src/pages/status/healing/exercise';
+import { beginning, exercise, finish } from '../fixtures/perception/exercise';
 import { currentCell, eventsFor, fromView, stageOf, checks } from '../../web/src/pages/status/healing/model';
 import type { LiteraryView, ReaderRecovery } from '../../src/shared/perception-duty';
 

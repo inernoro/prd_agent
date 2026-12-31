@@ -335,7 +335,7 @@ def _shape(doc, key, expected):
     return "match" if value == expected else f"mismatch-{len(value)}"
 
 
-def _assess(body, evidence, raw):
+def _assess(body, evidence, raw, persist=None):
     try:
         result = json.loads(raw)
     except (ValueError, UnicodeError, RecursionError):
@@ -365,6 +365,8 @@ def _assess(body, evidence, raw):
     for field in ("traceId", "requestId"):
         if type(err.get(field)) is str:
             evidence[field + "Sha256"] = sha256(err[field].encode()).hexdigest()
+    if persist:
+        persist()
     status_code = evidence["http"]
     if status_code in (401, 403) or evidence["errorCode"] in ("PERMISSION_DENIED", "UNAUTHORIZED"):
         return "denied"
@@ -381,13 +383,14 @@ def _assess(body, evidence, raw):
     return "accepted"
 
 
-def _post(row, route, evidence, board):
+def _post(row, route, evidence, board, *, persist=None):
     body = _payload(row, route.target, board)
     req = request.Request(route.host + PATH, json.dumps(body, ensure_ascii=False).encode(), headers={
         "Authorization": "Bearer " + route.token, "Content-Type": "application/json",
         "Accept": "application/json", "Idempotency-Key": row["delivery"]})
     evidence.update(receivedResponse=False, bytesRead=0)
     deadline = time.monotonic() + TIMEOUT
+    raw = bytearray()
     try:
         try:
             handlers = [NoRedirect()]
@@ -400,27 +403,30 @@ def _post(row, route, evidence, board):
             content = response.headers.get_content_type()
             evidence.update(http=response.status, receivedResponse=True,
                             contentType=content if content in ("text/html", "text/plain", "application/json") else "other")
-            raw = bytearray()
             while len(raw) <= LIMIT:
                 if time.monotonic() >= deadline:
                     evidence["truncated"] = "timeout"
-                    return "unavailable"
+                    break
                 chunk = response.read1(min(8192, LIMIT + 1 - len(raw)))
                 if not chunk:
                     break
                 raw.extend(chunk)
                 evidence["bytesRead"] = len(raw)
-            evidence["responseSha256"] = sha256(raw).hexdigest()
             if len(raw) > LIMIT:
                 evidence["truncated"] = "size"
-                return "format"
-            if response.length:
+            elif response.length and "truncated" not in evidence:
                 evidence["truncated"] = "incomplete"
-                return "unavailable"
-            return _assess(body, evidence, raw)
     except (OSError, ValueError, http.client.HTTPException) as exc:
         evidence["transport"] = type(exc).__name__
-        return "unavailable"
+        if evidence["receivedResponse"]:
+            evidence["truncated"] = "transport"
+    if evidence["receivedResponse"]:
+        evidence["responseSha256"] = sha256(raw).hexdigest()
+    if "transport" in evidence or "truncated" in evidence:
+        if persist:
+            persist()
+        return "format" if evidence.get("truncated") == "size" else "unavailable"
+    return _assess(body, evidence, raw, persist)
 
 
 _REASONS = dict(accepted="MAP 已受理，待核实设备实收。", denied="通知未获授权，请核对值班账号和权限。",

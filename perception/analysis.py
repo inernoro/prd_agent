@@ -2,7 +2,8 @@
 
 from datetime import datetime, timezone
 
-from .sources import BOARD, CATALOG, CDS, CORE_CHECK, DISK, EXTRA, IMAGE, INSPECTION, LIVE, MAP, MODEL_CHECK, STUCK, VERIFIER, WEBHOOK, WIDGET
+from .sources import (BOARD, CATALOG, CDS, CORE_CHECK, DISK, EXTRA, IMAGE, INSPECTION, LIVE, MAP,
+                      MODEL_CHECK, PUBLISHER, STUCK, VERIFIER, WEBHOOK, WIDGET)
 
 MINUTE = 60_000
 HOUR = 60 * MINUTE
@@ -14,6 +15,7 @@ NAMES = {
     DISK: "CDS 磁盘容量", WEBHOOK: "代码推送派发", WIDGET: "预览状态连接",
     "self.bundle-stale": "CDS 前端版本", VERIFIER: "部署镜像核验", STUCK: "在途部署进度",
     BOARD: "模型榜快照", CATALOG: "模型选择目录",
+    PUBLISHER: "文学创作信号发布",
     INSPECTION + "active-models-48h": "在用模型巡检",
     INSPECTION + "core-business-48h": "核心业务巡检",
     IMAGE + "default-route": "生图默认路由", IMAGE + "recent-outcomes": "生图调用结果",
@@ -226,6 +228,10 @@ def classify(row, now, extra):
     if name == "host.resource-sample" and project == CDS and level in ("warn", "failed"):
         return finding("check", "资源采样过期、时间无效或近 10 分钟出现过缺测，不能据此判断内存不足。",
                        "核对资源热点与最近一次完整采样，再检查对应部署的实际等待原因。")
+    if name == PUBLISHER and project == MAP and level in ("warn", "failed"):
+        return finding(level, "发布心跳缺失或近期丢失信号。采集有缺口，暂时无法判断新的创作任务是否成功。",
+                       "核对挂载权限、磁盘余量和写入队列，恢复后用新任务验证保存与回读。",
+                       "文学创作信号发布中断")
     if name == "active-models.route-health" and project == MAP and level in ("warn", "failed"):
         if value == 9999 or value is None:
             return finding("check", "没有取得可用的路由盘查结果。", "核查目录读取和探测器状态。")

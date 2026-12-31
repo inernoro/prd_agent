@@ -82,7 +82,6 @@
 .mh-top button { height: 2.27em; min-width: 2.24em; justify-content: center; border-radius: .4em; }
 .mh .mh-jump { display: none; }
 .mh-group button + button { box-shadow: -1px 0 var(--mh-frame); }
-.mh-group .mh-speed { width: 3em; }
 .mh-top button:hover, .mh .mh-chip:hover, .mh-seg button:hover { color: var(--mh-ink); background: var(--mh-ghost); }
 .mh-clock { gap: .88em; }
 .mh-clock span { font-weight: 550; color: var(--mh-sub); }
@@ -226,10 +225,6 @@
 /* Freezing evidence must not pause the inspector's own entrance animation. */
 .mh[data-stopped] .mh-ticket[data-phase='working'] strong svg { animation-play-state: paused; }
 .mh[data-reduced] * { transition: none !important; animation: none !important; }
-.mh .mh-scrub { position: absolute; height: 4px; bottom: 0; left: 0; width: 100%; appearance: none; cursor: pointer; background-image: linear-gradient(var(--mh-blue),var(--mh-blue)); background-repeat: no-repeat; background-color: var(--mh-frame); }
-.mh-scrub::-webkit-slider-thumb { appearance: none; width: .7em; height: .7em; background: var(--mh-hot); border-radius: 50%; opacity: 0; }
-.mh-scrub:hover::-webkit-slider-thumb { opacity: 1; }
-.mh-scrub:hover, .mh-scrub:focus { height: 8px; }
 .mh .mh-empty { padding: 2em 1em; color: var(--mh-low); text-align: center; font-size: var(--mh-small); }
 .mh-alert { display: flex; gap: .75em; align-items: center; background: hsl(var(--warn) / .08); color: hsl(var(--warn-ink)); padding: .7em; flex-wrap: wrap; border-radius: .6em; }
 .mh-alert button { text-decoration: underline; }
@@ -238,7 +233,7 @@
 .mh-overlay { position: absolute; inset: 0; z-index: 12; background: hsl(var(--surface-sunken) / .43); display: flex; justify-content: flex-end; }
 .mh-detail { width: min(100%, 43em); height: 100%; max-height: 100dvh; color: var(--mh-ink); background: var(--mh-card); display: flex; flex-direction: column; overflow: hidden; box-shadow: -1em 0 5em hsl(var(--surface-sunken) / .4); animation: mh-in .28s cubic-bezier(.16,.7,.2,1); }
 @keyframes mh-in { from { opacity: .35; transform: translateX(12%); } }
-.mh-detail > header, .mh-detail > header button, .mh-detail h3, .mh-result, .mh-detail .mh-note, .mh-done { display: flex; align-items: center; gap: .65em; }
+.mh-detail > header, .mh-detail > header button, .mh-detail h3, .mh-result, .mh-done { display: flex; align-items: center; gap: .65em; }
 .mh-detail > header { padding: 1.4em 2em; color: var(--mh-sub); }
 .mh-detail > header span { margin-left: auto; color: var(--mh-low); font-size: .9em; }
 .mh-detail > header button:hover { color: var(--mh-hot); }
@@ -258,7 +253,6 @@
 .mh-detail li i { width: .62em; height: .62em; background: var(--tone); border-radius: 100%; position: relative; }
 .mh-detail li:not(:last-child) i::after { content: ''; left: 45%; top: 130%; height: 1.8em; width: 1px; background: var(--mh-frame); position: absolute; }
 .mh-detail time, .mh-detail small { font-family: var(--mh-mono); color: var(--mh-low); }
-.mh-detail .mh-note { color: var(--mh-low); font-size: .9em; margin-top: 1.6em; }
 .mh-done { margin-top: 1.5em; color: var(--mh-green); }
 /* Small batches expose the real touchpoints in place of a largely empty 1,000-slot grid. */
 .mh-rows { display: flex; flex-direction: column; min-height: 0; overflow: auto; scrollbar-width: thin; scrollbar-color: var(--mh-frame) transparent; }
@@ -414,7 +408,6 @@
   .mh .mh-guard > div strong { font-size: 1.5em; }
   .mh .mh-guard > div > div { padding-left: .65em; }
   .mh .mh-guard > div small { font-size: 10px; }
-  .mh .mh-detail .mh-note { line-height: 1.45; }
   .mh .mh-matrix:has(.mh-rows) .mh-muted { display: block; }
   .mh .mh-grid button[data-lit] { scale: 1.36; }
 }

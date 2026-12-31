@@ -157,6 +157,46 @@ public sealed class LiterarySignalsTests : IDisposable
     }
 
     [Fact]
+    public async Task IdleWriterChecksTheActualJournalWithoutAddingBusinessEvents()
+    {
+        using var signals = Signals();
+        var marker = Path.Combine(_directory.FullName, "literary.publisher.json");
+        long Now() => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        Assert.False(signals.DirectoryHealthy(Now()));
+        await signals.StartAsync(default);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        while (!signals.DirectoryHealthy(Now())) await Task.Delay(10, timeout.Token);
+        Assert.False(signals.DirectoryHealthy(Now() + 46_000));
+        using var pulse = JsonDocument.Parse(File.ReadAllBytes(marker));
+        Assert.Equal(3, pulse.RootElement.EnumerateObject().Count());
+        Assert.Equal(1, pulse.RootElement.GetProperty("v").GetInt32());
+        Assert.True(pulse.RootElement.GetProperty("ok").GetBoolean());
+        Assert.InRange(pulse.RootElement.GetProperty("at").GetInt64(), Now() - 10_000, Now());
+        Assert.Empty(File.ReadAllBytes(FileName));
+        await signals.StopAsync(default);
+        Assert.False(signals.DirectoryHealthy(Now()));
+    }
+
+    [Fact]
+    public async Task FailedWriteMarksTheReaderAndTheHealthProbeEvenIfTheDirectoryIsWritable()
+    {
+        // The pulse can be replaced, but opening the actual journal for append fails.
+        Directory.CreateDirectory(FileName);
+        using var signals = Signals();
+        await signals.StartAsync(default);
+        using (var attempt = signals.Begin(Principal(), Owner, Work(), false)!)
+            attempt.NotSaved(false);
+        var marker = Path.Combine(_directory.FullName, "literary.publisher.json");
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        while (!File.Exists(marker)) await Task.Delay(10, timeout.Token);
+        Assert.False(signals.DirectoryHealthy(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()));
+        await signals.StopAsync(default);
+        using var pulse = JsonDocument.Parse(File.ReadAllBytes(marker));
+        Assert.False(pulse.RootElement.GetProperty("ok").GetBoolean());
+        Assert.DoesNotContain("private", pulse.RootElement.ToString());
+    }
+
+    [Fact]
     public void DedicatedFileRotatesAndRefusesLinkedOrSharedWriteTargets()
     {
         using var signals = Signals();
