@@ -61,6 +61,8 @@ describe('发布单', () => {
     const steps = results.filter((_, index) => calls[index][0] === order.id);
     expect(steps.length).toBeGreaterThan(0);
     await Promise.all(steps.map(step => step.value));
+    // 模拟下一次调度，收取推进期间产生的执行结果（例如回滚启动时被取消）。
+    await orders.advance(order.id);
   };
 
   beforeEach(() => {
