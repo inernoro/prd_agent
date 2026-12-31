@@ -196,7 +196,7 @@ export class ProxyHandler {
   ): Promise<void> {
     if (refusePublicApiDocs(req.url, res)) return;
     if (servePreviewWidgetAsset(req, res)) return;
-    if (servePageSpeed(req, res, raw => { if (route?.branchId) this.opts.httpLogStore?.speed?.page(route.branchId, raw); })) return;
+    if (servePageSpeed(req, res, raw => { if (route?.branchId) this.opts.httpLogStore?.speed?.page(route.branchId, raw, route.site); })) return;
     const t0 = Date.now();
     const host = (req.headers.host ?? '').split(':')[0];
     const requestId = String(req.headers['x-cds-request-id'] || '').trim() || createRequestId();
@@ -410,6 +410,7 @@ export class ProxyHandler {
           || (req.headers['x-forwarded-for'] as string)?.split(',')[0]?.trim()
           || req.socket?.remoteAddress,
         branchId: route.branchId ?? null,
+        ...(route.site ? { site: route.site } : {}),
         upstream: `${upstreamHost}:${upstreamPort}${outgoingPath !== originalUrl ? redactHostedSitePreviewLog(outgoingPath) : ''}`,
         request: {
           headers: redactHeaders(req.headers),

@@ -2,8 +2,9 @@
  * 持续优化 · 计时。CDS 转发的每一条请求都在这里归到接口、并进直方图，不抽样、不落原始请求。
  * 内存里攒 30 秒合并写一次，所以访问再多，写库次数也只跟接口数有关。
  */
-import { NOW_SAMPLES, dayStart, bucketOf, emptyStat, parsePageReport, requestTarget, type Sample, type SpeedKind, type SpeedStat } from '../shared/speed.js';
+import { NOW_SAMPLES, dayStart, bucketOf, emptyStat, parsePageReport, requestTarget, siteKey, type Sample, type SpeedKind, type SpeedStat } from '../shared/speed.js';
 import type { HttpLogRecord } from './http-log-store.js';
+import { SELF_PROJECT_ID } from './self-monitoring-bootstrap.js';
 
 export interface SpeedRow extends SpeedStat {
   /** 哪一天（北京时间零点，毫秒）。 */
@@ -44,14 +45,17 @@ export class SpeedRecorder {
     this.timer.unref?.();
   }
 
-  observe(r: Pick<HttpLogRecord, 'layer' | 'method' | 'path' | 'status' | 'durationMs' | 'branchId'> & Partial<Pick<HttpLogRecord, 'requestKind' | 'request' | 'response'>>): void {
-    if (!r.branchId || (r.layer !== 'forwarder' && r.layer !== 'master-proxy') || !(r.durationMs >= 0)) return;
+  observe(r: Pick<HttpLogRecord, 'layer' | 'method' | 'path' | 'status' | 'durationMs' | 'branchId'> & Partial<Pick<HttpLogRecord, 'requestKind' | 'request' | 'response'>> & { site?: string }): void {
+    // CDS 自己的页面和接口也记，归到「CDS 自身」这个项目。
+    const branchId = r.layer === 'master' ? SELF_PROJECT_ID : r.layer === 'forwarder' || r.layer === 'master-proxy' ? r.branchId : null;
+    // 部署和容器操作按分钟计，有自己的进度页，不当接口比快慢。
+    if (!branchId || !(r.durationMs >= 0) || r.requestKind === 'deploy' || r.requestKind === 'container-op') return;
     const agent = header(r.request?.headers, 'user-agent');
     const probe = /^(?:cds-uptime-monitor|CDS-Preview-Canary)/i.test(agent);
     const target = requestTarget({ method: r.method, path: r.path, status: r.status, type: header(r.response?.headers, 'content-type'),
       sent: header(r.request?.headers, 'content-type'), probe, streaming: r.requestKind === 'sse' || (r.requestKind === 'polling' && !probe) });
     if (!target) return;
-    const row = this.row(r.branchId, target.key);
+    const row = this.row(branchId, siteKey(r.site, target.key));
     if (!row) return;
     if (!target.ok) { row.err++; return; }
     row.kind = target.kind;
@@ -60,14 +64,14 @@ export class SpeedRecorder {
   }
 
   /** 浏览器上报的一次页面打开。返回是否收下。 */
-  page(branchId: string, raw: unknown): boolean {
+  page(branchId: string, raw: unknown, site?: string): boolean {
     const report = parsePageReport(raw);
     if (!report) return false;
     const minute = Math.floor(this.now() / 60_000);
     const quota = this.reports.get(branchId);
     if (quota?.minute === minute && quota.n >= MAX_REPORTS_PER_MINUTE) return false;
     this.reports.set(branchId, { minute, n: quota?.minute === minute ? quota.n + 1 : 1 });
-    const row = this.row(branchId, report.key);
+    const row = this.row(branchId, siteKey(site, report.key));
     if (!row) return false;
     row.kind = 'page';
     this.time(row, report.ms);

@@ -6,7 +6,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { projectDestination, projectDestinations } from '../../web/src/lib/projectNavigation';
-import { laneLayout, laneX, nameOf, overBar, overText, splitPath } from '../../web/src/pages/perf/speed-view';
+import { fasterBy, impactOf, laneLayout, laneX, nameOf, overBar, overText, splitPath } from '../../web/src/pages/perf/speed-view';
+import type { SpeedItem } from '../../src/shared/speed.js';
 import { resolveFixture } from '../../scripts/fixtures/mobile-layout-fixtures.mjs';
 
 const CDS = path.join(path.dirname(fileURLToPath(import.meta.url)), '../..');
@@ -29,6 +30,17 @@ describe('持续优化入口', () => {
     expect(read('src/index.ts')).toContain('speedStore: activeHttpLogStore?.speedStore');
   });
 
+  it('两种转发方式都把网站带给计时，少一处那个网站的数据就会混进主站', () => {
+    const forwarder = read('src/forwarder/proxy-handler.ts');
+    expect(forwarder).toMatch(/speed\?\.page\([^;]*route\.site\)/);
+    expect(forwarder).toMatch(/site: route\.site/);
+    const proxy = read('src/services/proxy.ts');
+    expect(proxy).toContain('svcTarget.profileId, svcTarget.site)');
+    expect(proxy).toContain('trackAccess: !isProbeRequest, profileId, site }');
+    expect(proxy).toContain('site: branchCtx.site');
+    expect(proxy).toMatch(/speed\?\.page\(entry\.id, raw, named\?\.site\)/);
+  });
+
   it('离线验收夹具提供完整的 /api/speed 空态，页面也对缺字段响应做数组兜底', () => {
     const fixture = resolveFixture('/api/speed') as { projects?: unknown; items?: unknown; curve?: unknown; standards?: unknown } | null;
     expect(fixture).not.toBeNull();
@@ -43,6 +55,14 @@ describe('持续优化入口', () => {
 });
 
 describe('列表画法', () => {
+  it('改好一个慢接口带动多少，跟着当前页面的范围算；快了多少按原来的耗时算', () => {
+    const item = (key: string, state: SpeedItem['state'], kind: SpeedItem['kind'] = 'read') => ({ projectId: 'p', key, kind, state, std: 500, now: { n: 20, p50: 1, p75: 100, p95: 1 } }) as SpeedItem;
+    const items = [item('GET /a', 'slow'), item('GET /b', 'ok'), item('GET /c', 'fixed'), item('GET /d', 'slow', 'login'), item('GET /few', 'few')];
+    expect(impactOf(items[0], { name: 'MAP', items })).toEqual([{ name: '加载数据', from: 66, to: 100 }, { name: 'MAP', from: 50, to: 75 }]);
+    expect(fasterBy({ ...items[2], was: 400 })).toBe(75);
+    expect(nameOf('llmgw GET /gw/logs').path).toBe(nameOf('GET /gw/logs').path);
+  });
+
   it('超过 100 个同值和超出横轴上限的样本仍能分辨，后面的点会复用空闲行', () => {
     for (const [width, size] of [[320, 8], [950, 11]]) {
       const ratios = Array.from({ length: 160 }, (_, i) => i % 2 ? 8 + i : 8);
