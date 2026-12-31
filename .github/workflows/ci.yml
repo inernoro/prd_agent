@@ -172,6 +172,9 @@ jobs:
             cds_design_covers:
               - 'cds/web/src/index.css'
               - 'cds/web/src/pages/DesignWorkspacePage.tsx'
+              - 'cds/web/src/pages/design-workspace/DesignBoardCanvas.tsx'
+              - 'cds/web/src/pages/design-workspace/design-board.css'
+              - 'cds/web/src/pages/design-workspace/filmstripSmoothScroll.ts'
               - 'cds/web/src/pages/design-workspace/LibraryCoverImage.tsx'
               - 'cds/web/src/pages/design-workspace/DesignLibrary.tsx'
               - 'cds/web/src/pages/design-workspace/design-library-layout.css'
@@ -1213,6 +1216,8 @@ jobs:
             tests/web/rem-scale-guard.test.ts tests/web/button-icon-size-guard.test.ts \
             tests/services/release-run-lifecycle.test.ts tests/services/release-governance.test.ts \
             tests/services/scheduled-job-release-action.test.ts tests/services/scheduled-job-push-commit-pin.test.ts \
+            tests/services/release-preflight-reuse.test.ts tests/services/cds-menu-routes.test.ts \
+            tests/web/scroll-fade-and-filmstrip-smooth.test.ts \
             tests/routes/scheduled-jobs-release.test.ts tests/services/map-main-release.test.ts \
             tests/services/runtime-domain-config.test.ts tests/web/release-center-deeplink.test.ts \
             tests/routes/release-governance.test.ts \
@@ -1240,12 +1245,12 @@ jobs:
           CDS_CHROMIUM_PATH="$(command -v google-chrome)"
           export CDS_CHROMIUM_PATH
           pnpm run smoke:reports-workflow
-      - name: Check on-demand design covers in Chrome
+      - name: Check on-demand design covers and presentation navigation in Chrome
         if: needs.changes.outputs.cds_design_covers == 'true'
         run: |
           CDS_CHROMIUM_PATH="$(command -v google-chrome)"
           export CDS_CHROMIUM_PATH
-          pnpm exec vitest run tests/web/design-v2-workspace.test.ts -t '稿件封面只加载到邻近区域'
+          pnpm exec vitest run tests/web/design-v2-workspace.test.ts -t '稿件封面只加载到邻近区域|多人追加画框后演示仍能直达最后一帧'
       - name: Check framework adoption in desktop and mobile Chrome
         if: needs.changes.outputs.cds_framework == 'true'
         env:

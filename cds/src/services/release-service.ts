@@ -115,6 +115,8 @@ export interface ReleasePreflightResult {
 }
 
 export interface ReleaseStartInput {
+  /** 仅供主线自动核对。上次被脚本磁盘门槛拦下时，必须拿到本次同一门槛的通过结果。 */
+  recoveryDiskMb?: number;
   forceReason?: string;
   /** History retries keep hotfix approval even when they use ordinary readiness checks. */
   retryHotfix?: boolean;
@@ -908,6 +910,11 @@ export class ReleaseService {
       push({ id: 'scripts', label: '发布脚本可执行', status: 'fail', message: '站点发布目标缺少服务器凭据，无法检查脚本', blocking: true });
     }
 
+    if (input.recoveryDiskMb !== undefined && (lastDiskShortfall?.requiredMb !== input.recoveryDiskMb
+      || !checks.some(check => check.id === 'disk' && check.status === 'pass'))) {
+      push({ id: 'disk-recovery', label: '自动恢复磁盘复查', status: 'fail',
+        message: '本次未能确认磁盘已满足上次发布脚本的要求，停止自动恢复。', blocking: true });
+    }
     if (previousRelease) {
       push({ id: 'rollback-version', label: '可回滚版本', status: 'pass', message: `${previousRelease.commitSha.slice(0, 12)} (${previousRelease.releaseId})`, blocking: false });
     } else {
@@ -965,7 +972,7 @@ export class ReleaseService {
    * 而用户据以决策的是第一份；两份不一致时用户完全无从察觉。
    */
   private async resolvePreflight(input: ReleaseStartInput): Promise<ReleasePreflightResult> {
-    if (input.forceReason) return this.preflight(input);
+    if (input.forceReason || input.recoveryDiskMb !== undefined) return this.preflight(input);
     return this.findReusablePreflight(input) ?? this.preflight(input);
   }
 

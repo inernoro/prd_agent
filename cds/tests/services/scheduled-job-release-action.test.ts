@@ -255,6 +255,83 @@ describe('定时发布 · release 动作', () => {
       expect(release.calls.startRelease).toHaveLength(1);
     });
 
+    const diskFailure = () => {
+      const baseline = stateService.getReleaseRun('rel_formal')!;
+      baseline.finishedAt = '2026-07-29T00:01:00.000Z';
+      return stateService.addReleaseRun({
+        ...baseline, releaseId: 'rel_disk', previousReleaseId: baseline.releaseId, commitSha: COMMIT_B,
+        artifact: { ...baseline.artifact, commitSha: COMMIT_B }, status: 'failed',
+        startedAt: '2026-07-29T00:02:00.000Z', finishedAt: '2026-07-29T00:03:00.000Z',
+        failure: { phase: 'deploy', code: 'runtime.process.crashed', retryable: false,
+          owner: 'unknown', summary: 'ssh exec exit=1', evidenceRefs: [] },
+        logs: [{ level: 'info', phase: 'deploy', at: '2026-07-29T00:02:15.000Z', seq: 1,
+          message: 'ERROR: production release requires at least 4096MB free on /; available=3805MB target=.' }],
+      });
+    };
+
+    it('磁盘拦截后从线上成功版计算差异，待新提交预览就绪再走完整预检，保留原失败记录', async () => {
+      const failed = diskFailure();
+      await tick();
+      expect(git.mainAdvance).toHaveBeenCalledWith('demo', COMMIT_A);
+      expect(git.includes).toHaveBeenCalledWith('demo', COMMIT_A, COMMIT_B);
+      expect(git.includes).toHaveBeenCalledWith('demo', COMMIT_B, head);
+      expect(version).toHaveBeenCalledWith('demo', COMMIT_A, 'https://map.example.com/api/version');
+      expect(deploy).toHaveBeenCalledWith('b1', head);
+      expect(release.calls.startRelease).toHaveLength(0);
+      branch().lastDeployDispatchAt = '2026-01-01T00:00:00Z';
+      runtime(head);
+      await tick();
+      expect(release.calls.startRelease).toHaveLength(1);
+      const input = release.calls.startRelease[0];
+      expect(input).toMatchObject({ recoveryDiskMb: 4096, expectedCommitSha: head });
+      expect(input.assertDispatchAllowed).not.toThrow();
+      expect(failed.status).toBe('failed');
+      failed.previousReleaseId = 'wrong';
+      expect(input.assertDispatchAllowed).toThrow();
+      failed.previousReleaseId = 'rel_formal';
+      stateService.addReleaseRun({ ...failed, releaseId: 'rel_intervening', status: 'running',
+        startedAt: '2026-07-29T00:04:00.000Z', finishedAt: undefined });
+      expect(input.assertDispatchAllowed).toThrow();
+    });
+
+    it('不重发磁盘失败的原提交，不跨分叉、红灯、版本不符、审批或预览未就绪自动发布', async () => {
+      diskFailure();
+      git.mainAdvance.mockResolvedValueOnce({ ...tip, sha: COMMIT_B });
+      await tick();
+      git.includes.mockResolvedValueOnce(false);
+      await tick();
+      workflow.mockResolvedValueOnce({ ok: false, message: 'ci.yml failed', runId: 42 });
+      await tick();
+      version.mockResolvedValueOnce(false);
+      await tick();
+      expect(deploy).not.toHaveBeenCalled();
+      Object.assign(branch(), { githubCommitSha: head, ciTargetSha: head });
+      runtime(head);
+      target().governance = { required: true, enabledAt: '2026-12-01', enabledBy: 'owner' };
+      await tick();
+      expect(release.calls.preflight.at(-1)).toMatchObject({ recoveryDiskMb: 4096 });
+      expect(release.calls.startRelease).toHaveLength(0);
+    });
+
+    it('失败原因、回滚、时序、分支或前序回执无法确认时不自动恢复', async () => {
+      const failed = diskFailure();
+      const original = { ...failed };
+      const cases: Partial<ReleaseRun>[] = [
+        { previousReleaseId: undefined }, { previousReleaseId: 'other' }, { logs: [] }, { failure: undefined },
+        { rollbackOf: 'rel_formal' }, { autoRestoreStartedAt: failed.startedAt }, { status: 'rollback_failed' },
+        { branchId: 'other' }, { batchId: 'batch' }, { artifact: { ...failed.artifact, commitSha: COMMIT_A } },
+        { finishedAt: undefined }, { startedAt: '2026-07-29T00:00:30.000Z' },
+      ];
+      for (const change of cases) {
+        Object.assign(failed, change);
+        await tick();
+        for (const key of Object.keys(change) as (keyof ReleaseRun)[]) Object.assign(failed, { [key]: original[key] });
+      }
+      expect(git.mainAdvance).not.toHaveBeenCalled();
+      expect(deploy).not.toHaveBeenCalled();
+      expect(release.calls.startRelease).toHaveLength(0);
+    });
+
     it('仅 CDS 净改动、已撤销或提交要求跳过时不推进预览', async () => {
       for (const change of [{ paths: ['cds/src/server.ts'] }, { paths: ['prd-admin/README.md'] }, { paths: [] }, { message: '[skip cds]' }]) {
         git.mainAdvance.mockResolvedValueOnce({ ...tip, ...change });
