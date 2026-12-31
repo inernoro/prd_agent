@@ -21,6 +21,7 @@ internal static partial class ApiLogQueries
     internal sealed class MetadataCache
     {
         private static readonly TimeSpan Lifetime = TimeSpan.FromMinutes(5);
+        internal sealed record Options(BsonDocument Values, BsonDocument Completed);
         private sealed record Entry(BsonDocument Values, long Created, WriteStamp? Stamp, BsonDocument? Completed);
         private volatile Entry? _filters;
         public readonly TeamActivityQueryCache<BsonDocument> Full = new(Lifetime);
@@ -29,13 +30,19 @@ internal static partial class ApiLogQueries
         public void Publish(BsonDocument filters, WriteStamp? stamp = null, BsonDocument? completed = null) =>
             _filters = new(filters, Stopwatch.GetTimestamp(), stamp, completed);
 
+        public Options? At(WriteStamp stamp) =>
+            _filters is { Completed: { } completed } entry && entry.Stamp == stamp
+                ? new(entry.Values, completed) : null;
+
         // 与完整扫描共用数据库串行锁。只接续同一物理边界，独立元数据读取没有该凭据。
         // 没有替换时沿用全部选项。有替换时所有原进行中记录均已重读，重新合成当前选项。
-        public void Advance(WriteStamp before, WriteStamp after, IEnumerable<BsonDocument> rows, bool replaced)
+        public void Advance(WriteStamp before, WriteStamp after, IEnumerable<BsonDocument> rows, bool replaced,
+            Options? restored = null)
         {
-            if (_filters is not { Completed: { } completed } prior || prior.Stamp != before) return;
-            var values = CollectOptions(rows, replaced ? completed : prior.Values);
-            Publish(values, after, CollectOptions(rows.Where(Finished), completed));
+            var prior = At(before) ?? restored;
+            if (prior == null) return;
+            var values = CollectOptions(rows, replaced ? prior.Completed : prior.Values);
+            Publish(values, after, CollectOptions(rows.Where(Finished), prior.Completed));
         }
     }
 
@@ -260,7 +267,7 @@ internal static partial class ApiLogQueries
 
     internal static async Task<HistoryPage> FirstPageAsync(IMongoCollection<ApiRequestLog> logs,
         FilterDefinition<ApiRequestLog> criteria, TimeRange range, bool targeted, int size, string viewer, CancellationToken ct,
-        TimeProvider? clock = null, string? previousKey = null, bool excludeRunning = false)
+        TimeProvider? clock = null, string? previousKey = null, bool excludeRunning = false, ResumeCache? resume = null)
     {
         var started = Stopwatch.GetTimestamp();
         var filter = range.Apply(criteria);
@@ -291,6 +298,10 @@ internal static partial class ApiLogQueries
             var previous = simple ? cache.PreviousWindow(scope, take) : null;
             var previousFloor = previous?.Keys[^1].Time is long ms ? new BsonDateTime(ms) : null;
             var cutoff = new OpenTime(range.To.HasValue ? null : (clock ?? TimeProvider.System).GetUtcNow().UtcDateTime, excludeRunning);
+            // 预览只借用排序下界，避免换进程后在预览和核对中各读三万行。下界不参与过滤，
+            // 不能证明旧结果有效。统计仍须核对全部排序键，重算时仍检查候选是否填满。
+            if (previousFloor == null && resume != null && size == 30 && DefaultPaths(filter, cutoff) != null)
+                previousFloor = Restore(resume, logs, scope)?.Floor;
             var previewFilter = cutoff.Apply(filter);
             HistoryPage SavePreview(Position[] keys, List<ApiRequestLog> rows, BsonDateTime? floor)
             {
@@ -346,7 +357,7 @@ internal static partial class ApiLogQueries
 
     internal static async Task<HistoryPage> TotalAsync(IMongoCollection<ApiRequestLog> logs,
         FilterDefinition<ApiRequestLog> criteria, TimeRange range, bool targeted, int size, string? previewKey,
-        string viewer, CancellationToken ct)
+        string viewer, CancellationToken ct, ResumeCache? resume = null)
     {
         var started = Stopwatch.GetTimestamp();
         var filter = range.Apply(criteria);
@@ -359,7 +370,7 @@ internal static partial class ApiLogQueries
 
         // 补写和并发完成可能改变按请求时间排列的首页。一次统计同时核对，顺序相同则不重读预览。
         return await HistoryAsync(logs, filter, targeted, 1, size, viewer, null, previewKey, started, ct,
-            widePreview: range.Wide, trackOldest: !range.From.HasValue && range.To.HasValue);
+            widePreview: range.Wide, trackOldest: !range.From.HasValue && range.To.HasValue, resume: resume);
     }
 
     internal static async Task<(List<ApiRequestLog> Items, long Total)> PageAsync(
