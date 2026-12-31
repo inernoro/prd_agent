@@ -15,7 +15,7 @@
 | `/cds 接数据库`、`/cds 接缓存` | 项目服务与依赖接入 | `preview-url/SKILL.md`、`cds-deploy-pipeline/SKILL.md`、`cds-project-scan/SKILL.md` | `cdscli branch`、`cdscli db` | 含删除、覆盖或回滚，执行前要明确授权 |
 | `/cds 查 MongoDB 内存`、`/cds MongoDB 继续翻页` | MongoDB 只读排查 | `reference/api.md`「MongoDB 只读排查」 | — | 见文档 |
 | `/cds 帮我写审批申请`、`/cds 为什么又要授权` | 提交时怎么写 | `reference/approval-prompts.md`「提交时怎么写」 | — | 见文档 |
-| 预览库升级待核实、中文变问号、只加查询权、导入独立样本 | `db preview-data inspect`，按结果选择单项审批 | `reference/api.md`「SQL Server 预览库维护」 |
+| `/cds 预览库升级待核实`、`/cds 中文变问号`、`/cds 只加查询权`、`/cds 导入独立样本` | SQL Server 预览库维护 | `reference/api.md`「SQL Server 预览库维护」 | — | 见文档 |
 | `/cds 帮我初始化预览库`、`/cds 初始化 SQL Server 预览库` | SQL Server 预览库初始化 | `reference/api.md`「SQL Server 预览库初始化」 | — | 见文档 |
 | `/cds 设置环境变量`、`/cds 环境变量没生效` | 项目环境变量排查 | `cds-deploy-pipeline/SKILL.md` | `cdscli branch`、`cdscli project`、`cdscli env`、`cdscli key` | 会写入 |
 | `/cds 构建失败了` | 构建失败排查 | `cds-deploy-pipeline/SKILL.md` | `cdscli branch`、`cdscli deployment-run` | 会写入 |

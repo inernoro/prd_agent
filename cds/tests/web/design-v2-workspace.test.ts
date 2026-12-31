@@ -3372,8 +3372,20 @@ it('多人追加画框后演示仍能直达最后一帧，切换和变宽变窄�
       });
     };
     await check('E40');
+    // 跨屏首尾切换不得先展示选中态，再用多帧动画穿越整条胶片。
+    await page.getByTestId('present-tab-E1').evaluate(tab => {
+      const observer = new MutationObserver(() => {
+        if (tab.getAttribute('aria-pressed') !== 'true') return;
+        const track = tab.parentElement!.getBoundingClientRect();
+        const active = tab.getBoundingClientRect();
+        tab.dataset.visibleOnSelection = String(active.left >= track.left - 2 && active.right <= track.right + 2);
+        observer.disconnect();
+      });
+      observer.observe(tab, { attributes: true, attributeFilter: ['aria-pressed'] });
+    });
     await page.getByTestId('present-next-btn').click();
     await check('E1');
+    expect(await page.getByTestId('present-tab-E1').getAttribute('data-visible-on-selection')).toBe('true');
     await page.getByTestId('present-prev-btn').click();
     await check('E40');
     for (const width of [1440, 1181, 820, 320]) {

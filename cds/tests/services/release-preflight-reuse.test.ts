@@ -142,7 +142,7 @@ describe('发布前检查落库与复用', () => {
     };
   }
 
-  function createService(): {
+  function createService(diskOutput?: () => string): {
     service: ReleaseService;
     probes: string[];
     countConnectProbes: () => number;
@@ -151,6 +151,7 @@ describe('发布前检查落库与复用', () => {
     const probes: string[] = [];
     const sshExecutor: ReleaseSshExecutor = async (req: ReleaseSshExecRequest) => {
       probes.push(req.command);
+      if (diskOutput && req.command.startsWith('df -Pm ')) return diskOutput();
       // 发布命令挂住不返回：发布停在 deploy 这一步，健康检查等后续探测不会掺进计数。
       if (isDeployCommand(req.command)) return hangUntilAborted(req);
       return 'cds-release-connect-ok';
@@ -173,6 +174,29 @@ describe('发布前检查落库与复用', () => {
     operator: 'tester',
     previewUrl: 'https://preview.example.test',
   };
+
+  it('自动恢复必须重读磁盘，4096 MB 达标，4095 MB、无法读取或门槛不符均阻断', async () => {
+    const history = stateService.getReleaseRun('rel_history')!;
+    const at = '2026-07-28T00:00:00.000Z';
+    stateService.addReleaseRun({
+      ...history, releaseId: 'rel_disk', status: 'failed', startedAt: at, finishedAt: at,
+      logs: [{ level: 'info', phase: 'deploy', at, seq: 1,
+        message: 'ERROR: production release requires at least 4096MB free on /; available=3805MB target=.' }],
+    });
+    let output = '/dev/test 10000 5904 4096 59% /';
+    const { service, probes } = createService(() => output);
+    const recovering = { ...startInput, recoveryDiskMb: 4096 };
+    const green = await service.preflight(recovering);
+    expect(green.ok).toBe(true);
+    expect(green.checks).toContainEqual(expect.objectContaining({ id: 'disk', status: 'pass' }));
+    expect((await service.preflight({ ...recovering, recoveryDiskMb: 4095 })).ok).toBe(false);
+    output = '/dev/test 10000 5905 4095 59% /';
+    await expect(service.startRelease({ ...recovering, preflightId: green.preflightId })).rejects.toThrow('自动恢复磁盘复查');
+    output = 'unavailable';
+    await expect(service.startRelease(recovering)).rejects.toThrow('自动恢复磁盘复查');
+    expect(probes.filter(command => command.startsWith('df -Pm '))).toHaveLength(4);
+    expect(probes.some(isDeployCommand)).toBe(false);
+  });
 
   it('向导预检 + 立刻发布：只探测一轮，run 引用的就是向导那份结论', async () => {
     const { service, countConnectProbes, countScriptProbes } = createService();
