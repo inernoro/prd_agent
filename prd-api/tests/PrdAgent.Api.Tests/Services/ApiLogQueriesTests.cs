@@ -1376,6 +1376,13 @@ public class ApiLogQueriesTests
     [InlineData("resume-duplicate", 2, 1_103_699)]
     [InlineData("resume-short", 2, 1_103_699)]
     [InlineData("resume-swap", 2, 1_103_699)]
+    [InlineData("resume-server", 1, 1_103_702)]
+    [InlineData("resume-server-viewer", 1, 1_103_702)]
+    [InlineData("resume-server-disabled", 1, 1_103_702)]
+    [InlineData("resume-server-expired", 2, 1_103_699)]
+    [InlineData("resume-server-filter", 2, 1_103_699)]
+    [InlineData("resume-server-collection", 2, 1_103_699)]
+    [InlineData("resume-server-mutation", 2, 1_103_699)]
     [InlineData("partial-stamp", 1, 1_103_702)]
     [InlineData("memory-limit", 1, 1_103_702)]
     [InlineData("reopen", 1, 1_103_702)]
@@ -1413,6 +1420,8 @@ public class ApiLogQueriesTests
         logs.SetupGet(l => l.DocumentSerializer).Returns(serializer);
         var renderer = new RenderArgs<ApiRequestLog>(serializer, BsonSerializer.SerializerRegistry);
         var resume = scenario.StartsWith("resume", StringComparison.Ordinal);
+        var server = scenario.StartsWith("resume-server", StringComparison.Ordinal);
+        var browser = resume && scenario != "resume-server-disabled";
         var protection = new EphemeralDataProtectionProvider();
         var http = new DefaultHttpContext();
         var viewer = "viewer";
@@ -1438,7 +1447,8 @@ public class ApiLogQueriesTests
                     "later-during-read" or "changed-during-later-check")
                     n = scenario == "continuous" ? stats : 3;
                 if (stats >= 3 && scenario == "append-after-later-check") n = stats == 3 ? 3 : 4;
-                var mutation = scenario is "replacement" or "resume-mutation" && stats > 1 || scenario == "during-read" && stats == 3;
+                var mutation = scenario is "replacement" or "resume-mutation" or "resume-server-mutation" && stats > 1 ||
+                    scenario == "during-read" && stats == 3;
                 if (scenario == "changed-during-later-check" && stats >= 4) mutation = true;
                 if (scenario == "stats-timeout") throw new TimeoutException();
                 if (scenario == "second-stamp" && stats == 3) throw new MongoException("stats failed");
@@ -1514,7 +1524,8 @@ public class ApiLogQueriesTests
                 }
                 if (resume)
                 {
-                    var reusableFloor = reads > 0 && scenario is not ("resume-viewer" or "resume-filter" or "resume-invalid" or "resume-expired");
+                    var reusableFloor = reads > 0 && scenario is not ("resume-viewer" or "resume-filter" or "resume-invalid"
+                        or "resume-expired" or "resume-server-expired" or "resume-server-filter" or "resume-server-collection");
                     Assert.Equal(reusableFloor ? 2048 : 30001, stages[2]["$limit"].ToInt32());
                 }
                 return Result(new BsonDocument
@@ -1662,9 +1673,9 @@ public class ApiLogQueriesTests
         {
             var page = await ApiLogQueries.FirstPageAsync(logs.Object, criteria, default, false, 30,
                 viewer, default, clock, excludeRunning: true,
-                resume: resume ? new ApiLogQueries.ResumeCache(protection, http, clock) : null);
+                resume: browser ? new ApiLogQueries.ResumeCache(protection, http, clock) : null);
             return await ApiLogQueries.TotalAsync(logs.Object, criteria, default, false, 30,
-                page.PreviewKey, viewer, default, resume ? new ApiLogQueries.ResumeCache(protection, http, clock) : null);
+                page.PreviewKey, viewer, default, browser ? new ApiLogQueries.ResumeCache(protection, http, clock) : null);
         }
         var before = (long)ApiLogQueries.RefreshHealth(DateTime.UtcNow)["observedValue"];
         var first = await Open();
@@ -1677,7 +1688,22 @@ public class ApiLogQueriesTests
             Assert.Equal(2, fields.ElementCount);
             Assert.Same(fields, await ApiLogQueries.MetadataAsync(logs.Object, default, filtersOnly: true));
         }
-        if (resume)
+        if (server)
+        {
+            // 新浏览器没有核对 Cookie。换人或空闲超过十分钟后，原分页标识必须仍然无效。
+            http = new DefaultHttpContext();
+            if (scenario == "resume-server-expired") clock.Now = clock.Now.AddMinutes(30);
+            else if (scenario == "resume-server") clock.Now = clock.Now.AddMinutes(10);
+            else viewer = "someone-else";
+            if (scenario == "resume-server-collection")
+                logs.SetupGet(l => l.CollectionNamespace).Returns(new CollectionNamespace("db", "other"));
+            if (scenario == "resume-server-filter")
+                criteria = Builders<ApiRequestLog>.Filter.Ne(l => l.Status, "running") &
+                    Builders<ApiRequestLog>.Filter.Nin(l => l.Path, new[] { "/auth", "/other" });
+            await Assert.ThrowsAsync<ApiLogQueries.HistoryExpiredException>(() => ApiLogQueries.ContinueAsync(
+                logs.Object, criteria, default, false, 2, 30, viewer, first.HistoryKey!, default));
+        }
+        else if (resume)
         {
             var cookie = Assert.Single(http.Response.Headers.SetCookie)!;
             Assert.Contains("httponly", cookie.ToLowerInvariant());
@@ -1713,7 +1739,7 @@ public class ApiLogQueriesTests
                 Assert.Equal(new BsonArray { "Rebuilt" },
                     (await ApiLogQueries.MetadataAsync(logs.Object, default, filtersOnly: true))["AppName"]);
         }
-        if (scenario is "combined" or "resume")
+        if (scenario is "combined" or "resume" || server && scans == 1)
         {
             var updated = await ApiLogQueries.MetadataAsync(logs.Object, default, filtersOnly: true);
             Assert.Contains("new", updated["AppName"].AsBsonArray);

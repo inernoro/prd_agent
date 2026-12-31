@@ -18,7 +18,7 @@ internal static partial class ApiLogQueries
     {
         internal const string Name = "map-log-baseline";
         private const int MaxEncoded = 3500;
-        private const int MaxPayload = 16 * 1024;
+        internal const int MaxPayload = 16 * 1024;
         public TimeProvider Clock { get; } = clock ?? TimeProvider.System;
         private readonly IDataProtector _protector = provider.CreateProtector("PrdAgent.ApiLogs.Resume.v1");
 
@@ -54,7 +54,20 @@ internal static partial class ApiLogQueries
         }
     }
 
-    private sealed record ResumeProof(byte[] Digest, MetadataCache.Options Options);
+    private sealed record ResumeProof(byte[] Digest, MetadataCache.Options Options, bool Server);
+
+    private sealed record DefaultBaseline(BsonDocument Data, IReadOnlyList<Position> Keys, long Bytes,
+        TimeProvider Clock)
+    {
+        public bool Expired => Data["expires"].AsInt64 <= Clock.GetUtcNow().ToUnixTimeMilliseconds();
+    }
+
+    // 默认系统日志是 logs.read 授权后的全局视图。只有排除 running 和固定路径这
+    // 两项时才允许复用统计依据，任何额外条件都不进入。翻页仍用原来的查看者作用域。
+    private static string? DefaultScope(FilterDefinition<ApiRequestLog> filter, OpenTime cutoff, int size) =>
+        size == 30 && DefaultPaths(filter, cutoff) is { } paths
+            ? Convert.ToHexString(SHA256.HashData(new BsonDocument("excludedPaths", paths).ToBson()))
+            : null;
 
     // 固定长度编码覆盖每一项的位置、原 ID 和毫秒。无法无损编码的历史键仍走原查询。
     private static byte[]? Digest(IReadOnlyList<Position> keys)
@@ -76,7 +89,8 @@ internal static partial class ApiLogQueries
         return digest.GetHashAndReset();
     }
 
-    private static void Save(ResumeCache cache, IMongoCollection<ApiRequestLog> logs, Block block)
+    private static void Save(HistoryCache history, string defaultScope, IMongoCollection<ApiRequestLog> logs,
+        Block block, ResumeCache? browser)
     {
         if (block.Checkpoint is not { } cp || !Metadata.TryGetValue(logs.Database, out var meta) ||
             meta.At(cp.Stamp) is not { } options || cp.Source.Expired) return;
@@ -85,8 +99,8 @@ internal static partial class ApiLogQueries
             if (Digest(block.Keys) is not { } digest) return;
             var doc = new BsonDocument
             {
-                { "collection", logs.CollectionNamespace.FullName }, { "scope", block.Address.Scope },
-                { "expires", cp.Source.Expires.ToUnixTimeMilliseconds() },
+                { "collection", logs.CollectionNamespace.FullName }, { "scope", defaultScope },
+                { "expires", block.Lifetime.AbsoluteEnd.ToUnixTimeMilliseconds() },
                 { "cutoff", new BsonDateTime(block.Cutoff.At!.Value) }, { "total", block.Total!.Value },
                 { "floor", new BsonDateTime(block.Keys[^1].Millis) },
                 { "stamp", cp.Stamp.ToBsonDocument() }, { "anchor", cp.Anchor }, { "pending", cp.Deferred },
@@ -94,29 +108,46 @@ internal static partial class ApiLogQueries
                 { "values", options.Values }, { "completed", options.Completed }
             };
             if (cp.Active != null) doc.Add("active", cp.Active.Ids).Add("bytes", cp.Active.Bytes);
-            cache.Write(doc, cp.Source.Expires);
+            // 只有完成本次精确统计或全部增量核对才更新。保留本次查询 30 分钟的绝对上限，
+            // 不延长任何用户的分页、Cookie 或登录有效期。发布后不再改变该文档。
+            var length = doc.ToBson().Length;
+            if (length > ResumeCache.MaxPayload) return;
+            if (block.Bytes + length <= 1024 * 1024)
+                history.DefaultProof = new(doc, block.Keys, block.Bytes, block.Lifetime.Clock);
+            if (browser == null) return;
+            var cookie = doc.Clone().AsBsonDocument;
+            cookie["scope"] = block.Address.Scope;
+            cookie["expires"] = cp.Source.Expires.ToUnixTimeMilliseconds();
+            browser.Write(cookie, cp.Source.Expires);
         }
         catch (Exception ex) { ResumeFailure(ex); }
     }
 
     // 不放入 History，不发布选项。只有 InspectAsync 验证后的新窗口才可翻页。
-    private static Block? Restore(ResumeCache cache, IMongoCollection<ApiRequestLog> logs, string scope)
+    private static Block? Restore(HistoryCache history, string defaultScope, IMongoCollection<ApiRequestLog> logs,
+        string scope, TimeProvider clock, ResumeCache? browser)
     {
         try
         {
-            var doc = cache.Read();
-            if (doc == null || doc["collection"] != logs.CollectionNamespace.FullName || doc["scope"] != scope) return null;
-            var source = new QueryLifetime(cache.Clock, DateTimeOffset.FromUnixTimeMilliseconds(doc["expires"].AsInt64));
+            bool Matches(BsonDocument? value, string expected) =>
+                value != null && value["collection"] == logs.CollectionNamespace.FullName && value["scope"] == expected &&
+                value["expires"].AsInt64 > clock.GetUtcNow().ToUnixTimeMilliseconds();
+            var stored = history.DefaultProof;
+            var server = Matches(stored?.Data, defaultScope);
+            var doc = server ? stored!.Data : browser?.Read();
+            if (doc == null || (!server && !Matches(doc, scope))) return null;
+            var source = new QueryLifetime(clock, DateTimeOffset.FromUnixTimeMilliseconds(doc["expires"].AsInt64));
             if (source.Expired) return null;
             var active = doc.TryGetValue("active", out var ids) ? new ActiveRows(ids.AsBsonArray, doc["bytes"].AsInt64) : null;
-            return new Block(new Address(string.Empty, scope), 0, doc["total"].AsInt64, [], 0, source)
+            return new Block(new Address(string.Empty, scope), 0, doc["total"].AsInt64,
+                server ? stored!.Keys : [], server ? stored!.Bytes : 0, source)
             {
                 Cutoff = new OpenTime(doc["cutoff"].ToUniversalTime(), true),
                 Floor = doc.GetValue("floor", BsonNull.Value) as BsonDateTime,
                 Checkpoint = new Checkpoint(BsonSerializer.Deserialize<WriteStamp>(doc["stamp"].AsBsonDocument),
                     doc["anchor"], doc["pending"].AsBsonArray, active, source, doc["verified"].AsBoolean),
                 Proof = new ResumeProof(doc["digest"].AsByteArray,
-                    new MetadataCache.Options(doc["values"].AsBsonDocument, doc["completed"].AsBsonDocument))
+                    new MetadataCache.Options(doc["values"].AsBsonDocument, doc["completed"].AsBsonDocument), server)
             };
         }
         catch (Exception ex) { ResumeFailure(ex); return null; }

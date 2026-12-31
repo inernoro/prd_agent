@@ -364,7 +364,7 @@ internal static partial class ApiLogQueries
             var matches = difference is long bytes && TailMatches(tail, saved.Anchor, n, stamp.Bytes - saved.Stamp.Bytes - bytes);
             if (matches && verified)
             {
-                // 浏览器只带回核对凭据。先核实物理尾段，再从有限范围重建原排序。
+                // 进程内持有不可变的排序键。只有从浏览器恢复时才需要重建并核对整批排序。
                 if (previous.Proof != null && previous.Keys.Count == 0)
                 {
                     var rebuilt = await RebuildAsync(logs, filter, previous, take, n, started, ct);
@@ -388,9 +388,9 @@ internal static partial class ApiLogQueries
                     await OnlyLaterAsync(logs, stamp, after, anchor, cutoff, started, ct)))
                 {
                     // 只留核对规模与时间边界，便于按同一时刻独立复算。无条件文本、记录 ID 或正文。
-                    Serilog.Log.Information("API 日志增量核对 CutoffMs={CutoffMs} Tail={Tail} Deferred={Deferred} Restored={Restored}",
+                    Serilog.Log.Information("API 日志增量核对 CutoffMs={CutoffMs} Tail={Tail} Deferred={Deferred} Restored={Restored} ServerProof={ServerProof}",
                         cutoff.At.HasValue ? BsonUtils.ToMillisecondsSinceEpoch(cutoff.At.Value) : 0, n, saved.Deferred.Count,
-                        previous.Proof != null);
+                        previous.Proof != null, previous.Proof?.Server == true);
                     var next = updated.Value.Deferred is { } pending && anchor != null
                         ? new Checkpoint(stamp, anchor, pending, members, saved.Source, Verified: true) : null;
                     Metadata.GetValue(logs.Database, _ => new()).Advance(saved.Stamp, stamp,
