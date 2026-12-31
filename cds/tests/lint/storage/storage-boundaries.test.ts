@@ -30,6 +30,29 @@ async function fixture() {
 }
 
 describe('持久化架构验收', () => {
+  it('设备协作只绑定原凭据，使用时间更新不改变范围，移除后不保留孤立引用', async () => {
+    const { state, store, handle, reopen } = await fixture();
+    const credential = { id: 'uc-a', principalId: 'human:a', hash: 'fixture', createdAt: 'a', expiresAt: 'b',
+      memberScoped: true as const, projectCollaboration: true as const, lastUsedAt: 'c' };
+    state.userCredentials = [credential];
+    store.save(state);
+    await store.flush();
+    credential.lastUsedAt = 'd';
+    store.save(state, [{ kind: 'global', globalChange: 'accessTimes' }]);
+    await store.flush();
+    const raw = handle.global.docs.get('global')!.state;
+    expect(raw.userCredentials![0]).not.toHaveProperty('projectCollaboration');
+    expect((await reopen()).userCredentials).toEqual([credential]);
+    raw.userCredentials![0].id = 'uc-wrong';
+    await expect(reopen()).rejects.toThrow(/inconsistent CDS history/);
+    state.userCredentials = [];
+    store.save(state);
+    await store.flush();
+    expect(handle.global.docs.get('global')!.state).not.toHaveProperty('historyV1.deviceBindings');
+    expect((await reopen()).userCredentials).toEqual([]);
+  });
+
+
   const audit = (id: string) => ({
     id, at: 't', actor: 'test', branchId: 'test', action: 'save', scope: 'project', result: 'ok',
   } as const);
@@ -81,7 +104,7 @@ describe('持久化架构验收', () => {
   it('主控全局历史合读不串字段或私有数据，重复值与增量保存不丢', async () => {
     const { handle, store, state, reopen } = await fixture();
     const publicKeys = ['globalEnvironmentChangeLog', 'configSnapshots', 'dbLedger', 'destructiveOps',
-      'codeReviewTasks', 'acceptanceReports', 'agentRequestHistory', 'indexApplyAudits', 'mcpMonitorAudits',
+      'codeReviewTasks', 'acceptanceReports', 'taskAccessRequests', 'agentRequestHistory', 'indexApplyAudits', 'mcpMonitorAudits',
       'resourceCloneTasks', 'infraMaintenanceJobs', 'legacyDataCases'];
     const values = Object.fromEntries(publicKeys.map((name, i) => [name,
       i === 1 ? [{ id: name, payload: 'x'.repeat(18 * 256 * 1024) }] : [{ id: name }, { id: name }]]));
@@ -329,7 +352,7 @@ describe('持久化架构验收', () => {
     const ledger = 'x'.repeat(280_000);
     const endpoint = { type: 'remote', host: 'example.invalid', password: 'synthetic' };
     Object.assign(state, {
-      codeReviewTasks: entries, acceptanceReports: entries, pendingImports: [{ composeYaml: 'private-marker' }],
+      codeReviewTasks: entries, acceptanceReports: entries, taskAccessRequests: entries, pendingImports: [{ composeYaml: 'private-marker' }],
       releaseBatches: { batch: { id: 'batch', targets: [], note: text } }, releasePreflights: {},
       releaseRuns: { run: { releaseId: 'run', logs: [], details: ledger } },
       scheduledJobRuns: [{ id: 'job', details: ledger }],
@@ -342,8 +365,8 @@ describe('持久化架构验收', () => {
     await store.flush();
     const raw = handle.global.docs.get('global')!;
     const { historyV1 } = raw.state as { historyV1?: Record<string, string> };
-    expect(Object.keys(historyV1!)).toHaveLength(20);
-    expect(BSON.calculateObjectSize({ ...historyV1, releaseRunOverflow: '0'.repeat(64) }))
+    expect(Object.keys(historyV1!)).toHaveLength(21);
+    expect(BSON.calculateObjectSize({ ...historyV1, releaseRunOverflow: '0'.repeat(64), deviceBindings: '0'.repeat(64) }))
       .toBeLessThanOrEqual(policy['Stored.historyV1'].maxBytes);
     expect(BSON.calculateObjectSize(raw)).toBeLessThan(4096);
     expect(BSON.calculateObjectSize(handle.projects.docs.get('a')!)).toBeLessThan(4096);
@@ -352,6 +375,7 @@ describe('持久化架构验收', () => {
     expect(cold.projects![0].identityHistory).toHaveLength(100);
     expect(cold.codeReviewTasks).toHaveLength(100);
     expect(cold.acceptanceReports).toHaveLength(100);
+    expect(cold.taskAccessRequests).toHaveLength(100);
     expect(cold.pendingImports![0]).toHaveProperty('composeYaml', 'private-marker');
     expect(cold.releaseRuns!.run).toHaveProperty('details', ledger);
     expect(cold.scheduledJobRuns![0]).toHaveProperty('details', ledger);

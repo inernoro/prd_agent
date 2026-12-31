@@ -54,6 +54,12 @@ export const disableMcpClients = (keyIds: string[]) =>
     body: { keyIds },
   });
 
+export const changeVoiceWriteGrant = (client: McpClientDto, action: { deviceCode: string } | { revokeId: string }) =>
+  apiRequest<{ voiceGrant: McpClientDto['voiceGrant'] }>(api.mcpConsole.voiceWrite(encodeURIComponent(client.keyId)), {
+    method: 'POST',
+    body: { revision: client.reliefRevision, ...action },
+  });
+
 export const changeMcpLimit = (client: McpClientDto, state: McpLimitState, restore: boolean, sourceLogId?: string) =>
   apiRequest<{ keyId: string; stamp: McpReliefEvent }>(api.mcpConsole.relief(encodeURIComponent(client.keyId)), {
     method: 'POST',

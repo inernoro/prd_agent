@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  classifyDeploymentFailure, deploymentRunForDisplay, storageDeclarationFailure,
+  classifyDeploymentFailure, deploymentRunForDisplay, diagnosticCodeForRun, storageDeclarationFailure,
   storageDeclarationFailureByCode, storageDeclarationReason,
 } from '../../src/services/deployment-failure-classifier.js';
 import { UnsafeDeploymentStorageError } from '../../src/services/deployment-storage-plan.js';
@@ -18,6 +18,43 @@ function runWithError(message: string, detail?: Record<string, unknown>): Deploy
 }
 
 describe('classifyDeploymentFailure', () => {
+  it('reclassifies only a known terminal upgrade receipt, never a log or unrelated profile', () => {
+    const message = '升级结果未确认。请核实备份、迁移历史和授权，勿重复执行。';
+    const old = runWithError(message);
+    old.status = 'failed';
+    old.phase = 'ready';
+    old.failure = { code: 'deploy.unknown', owner: 'unknown', retryable: true, serviceId: 'api',
+      summary: message, evidenceRefs: ['service:b1:api'] };
+    expect(diagnosticCodeForRun(old)).toBe('sqlserver_upgrade_unknown');
+    expect(deploymentRunForDisplay(old).failure).toMatchObject({ code: 'sqlserver_upgrade_unknown', retryable: false });
+    for (const summary of ['其他错误', 'web: ' + message, '业务输出 ' + message, message + ' extra']) {
+      const unrelated = { ...old, failure: { ...old.failure, summary } };
+      expect(deploymentRunForDisplay(unrelated)).toBe(unrelated);
+      expect(diagnosticCodeForRun(unrelated)).toBe('deploy.unknown');
+    }
+    expect(diagnosticCodeForRun({ ...old, phase: 'build' })).toBe('deploy.unknown');
+    expect(diagnosticCodeForRun({ ...old, failure: { ...old.failure, code: 'build.compile.csharp' } }))
+      .toBe('build.compile.csharp');
+    expect(classifyDeploymentFailure({ phase: 'ready', message: 'unrelated', run: old }).code).toBe('deploy.unknown');
+  });
+
+  it('requires matching service evidence before interpreting an old multi-service rollup', () => {
+    const message = '升级结果未确认。请核实备份、迁移历史和授权，勿重复执行。';
+    const old = runWithError('other error');
+    old.status = 'failed';
+    old.phase = 'ready';
+    old.failure = { code: 'deploy.unknown', owner: 'unknown', retryable: true, serviceId: 'web',
+      summary: 'web: 启动失败\napi: ' + message, evidenceRefs: ['service:b1:web', 'service:b1:api'] };
+    expect(deploymentRunForDisplay(old).failure).toMatchObject({
+      code: 'sqlserver_upgrade_unknown', retryable: false, serviceId: 'api',
+    });
+    expect(deploymentRunForDisplay({ ...old, failure: { ...old.failure, evidenceRefs: ['service:b1:web'] } })
+      .failure?.code).toBe('deploy.unknown');
+    for (const summary of ['日志\napi: ' + message, 'web: 业务输出\nweb: ' + message]) {
+      expect(diagnosticCodeForRun({ ...old, failure: { ...old.failure, summary } })).toBe('deploy.unknown');
+    }
+  });
+
   it('部署任务繁忙与 MongoDB 未运行、普通脚本错误、之前的执行日志分开', () => {
     const message = '任务执行繁忙，请稍后重试。';
     const prior = runWithError(message);

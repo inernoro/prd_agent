@@ -164,6 +164,9 @@ export function cascadeRevokeTargets(
 }
 
 export interface PrincipalCredentialView {
+  issuedByCredentialId?: string;
+  projectIds?: string[];
+  downstream?: Array<{ keyId: string; projectId: string; projectName: string }>;
   id: string;
   kind: 'user' | 'project';
   label?: string;
@@ -223,6 +226,7 @@ function viewOfUserCredential(
   return {
     id: cred.id,
     kind: 'user',
+    ...(cred.projectIds ? { projectIds: [...cred.projectIds] } : {}),
     ...(cred.label ? { label: cred.label } : {}),
     createdAt: cred.createdAt,
     expiresAt: cred.expiresAt,
@@ -252,10 +256,11 @@ function viewOfProjectCredential(
   // 授权被撤时鉴权照样拒 —— 与 findAgentKeyForAuth 同一条判据，别让总览显示成有效。
   const grantGone = Boolean(key.principalId) && Boolean(grants)
     && usability.usable
-    && !hasActiveGrant(grants!, key.principalId!, key.projectId);
+    && !hasProjectKeyGrant(grants!, key, key.projectId);
   return {
     id: key.id,
     kind: 'project',
+    ...(key.issuedByCredentialId ? { issuedByCredentialId: key.issuedByCredentialId } : {}),
     ...(key.label ? { label: key.label } : {}),
     projectId: key.projectId,
     ...(projectName ? { projectName } : {}),
@@ -306,13 +311,23 @@ export function buildPrincipalOverview(input: OverviewInput): OverviewResult {
   let archivedCount = 0;
   const unclaimed: PrincipalCredentialView[] = [];
 
+  // Match cascadeRevokeTargets exactly, including expired (but not revoked) descendants.
+  const downstream = new Map<string, NonNullable<PrincipalCredentialView['downstream']>>();
+  for (const key of input.projectCredentials) {
+    if (key.revokedAt || !key.issuedByCredentialId) continue;
+    const targets = downstream.get(key.issuedByCredentialId) ?? [];
+    targets.push({ keyId: key.id, projectId: key.projectId,
+      projectName: key.projectName || nameById[key.projectId] || key.projectId });
+    downstream.set(key.issuedByCredentialId, targets);
+  }
   for (const cred of input.userCredentials) {
     const view = viewOfUserCredential(
       cred, now, input.principals.find((p) => p.id === cred.principalId),
     );
+    view.downstream = downstream.get(cred.id) ?? [];
     const target = bucket(cred.principalId);
     if (view.status === 'active') target.active.push(view);
-    else if (withinRetention(view, now, retentionDays)) target.retired.push(view);
+    else if (view.downstream.length || withinRetention(view, now, retentionDays)) target.retired.push(view);
     else archivedCount += 1;
   }
 

@@ -139,6 +139,11 @@ test('回读失败区分网关、授权和缺失，不转述响应正文或可�
   assert.match(empty, /空白 HTTP 400.*原授权.*ab345678/);
   assert.doesNotMatch(empty, /权限|secret/);
   assert.match(readFailure({ readFailure: 'access_denied' }), /拒绝读取/);
+  const missing = { readFailure: 'access_denied', httpStatus: 403, reason: 'design_project_credential_required',
+    trace: 'ab345678', error: 'secret' };
+  assert.match(readFailure(missing), /同项目授权.*实施能力.*ab345678/);
+  assert.doesNotMatch(readFailure(missing), /secret/);
+  assert.doesNotMatch(readFailure({ ...missing, httpStatus: 401 }), /实施能力/);
   assert.match(readFailure({ readFailure: 'missing' }), /稿件编号/);
   assert.doesNotMatch(readFailure({ trace: 'secret', error: 'secret' }), /权限|secret/);
 });

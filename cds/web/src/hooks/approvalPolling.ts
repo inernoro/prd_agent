@@ -22,8 +22,10 @@ export interface OperatorAlert {
 
 /** Keep request arguments, caller keys and execution output out of the shell and the bell. */
 export interface OperatorInbox {
-  pending: Array<{ id: string; opName: string; requestedAt: string }>;
+  pending: Array<{ id: string; opName: string; purpose?: string; requestedAt: string }>;
   alerts: OperatorAlert[];
+  grants?: Array<{ id: string; requestId?: string; opName: string; requestedBy?: string;
+    purpose?: string; autoApprovals?: number; approvedAt: string; expiresAt: number }>;
 }
 
 export const OPEN_APPROVAL_INBOX = 'cds:approval-inbox:open';

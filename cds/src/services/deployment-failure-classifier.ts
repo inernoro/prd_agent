@@ -1,5 +1,5 @@
 import type { DeploymentFailure, DeploymentRun } from '../types.js';
-import { deploymentReason, investigations } from '../shared/healing.js';
+import { deploymentReason, investigations, sqlServerUpgradeReview } from '../shared/healing.js';
 
 // Only declaration errors are deterministic. Lack of a daemon, receipt or image
 // identity is not evidence of an invalid mount declaration.
@@ -64,10 +64,41 @@ function terminalFailure(message: string, phase: string, serviceId?: string): De
   }
 }
 
+export function sqlServerUpgradeFailure(phase: string, serviceId?: string): DeploymentFailure {
+  const { code, title, nextStep } = sqlServerUpgradeReview;
+  return { code, phase, serviceId, owner: 'unknown', retryable: false, evidenceRefs: [],
+    summary: title, suggestedAction: nextStep };
+}
+
 function legacyTerminal(run: DeploymentRun) {
   const original = run.failure;
-  if (run.status === 'failed' && original?.code === 'deploy.unknown')
-    return terminalFailure(original.summary, original.phase || run.phase, original.serviceId || run.profileId);
+  if (run.status !== 'failed' || original?.code !== 'deploy.unknown') return;
+  const phase = original.phase || run.phase;
+  const serviceId = original.serviceId || run.profileId;
+  // Old single-service failures stored the exact CDS receipt. Branch rollups
+  // prefixed it with the concrete profile ID. Never infer it from log events.
+  const oldReceipt = '升级结果未确认。请核实备份、迁移历史和授权，勿重复执行。';
+  if (original.summary === oldReceipt && (phase === 'ready' || phase === 'deploy' || phase === 'deploy-profile')) {
+    return sqlServerUpgradeFailure(phase, serviceId);
+  }
+  if (phase === 'ready' && original.summary.includes(oldReceipt)) {
+    // The last failed service can differ from the one with the migration.
+    // Accept a rollup only when each row is a distinct service in the same run.
+    const rows = original.summary.split('\n');
+    const seen = new Set<string>();
+    let affected: string | undefined;
+    for (const row of rows) {
+      const match = /^([a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}): (.+)$/.exec(row);
+      if (!match || seen.has(match[1])) return;
+      const [, id, detail] = match;
+      if (rows.length === 1 && serviceId ? id !== serviceId
+        : !original.evidenceRefs?.includes(`service:${run.branchId}:${id}`)) return;
+      seen.add(id);
+      if (detail === oldReceipt) affected ??= id;
+    }
+    if (affected) return sqlServerUpgradeFailure(phase, affected);
+  }
+  return terminalFailure(original.summary, phase, serviceId);
 }
 
 export function diagnosticCodeForRun(run: DeploymentRun) {
