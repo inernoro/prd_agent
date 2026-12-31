@@ -12,7 +12,9 @@ import { databaseApprovalBinding } from './database-approval-binding.js';
 import type { OperatorOpDef } from './operator-console.js';
 import { backupPreview, inspectPreviewSchema, pendingMigrations, rotateMigrationLogin, schemaContract,
   schemaProof, type Schema } from './sqlserver-upgrade-batch.js';
-import { DatabaseApprovalError, SQLSERVER_PREVIEW, SQLSERVER_UPGRADE, sqlServerUpgradeArgs } from './operator-receipt.js';
+import { prepareExampleTool, resolveExampleBuild, retireExampleLogin, runExampleTool } from './sqlserver-example-tool.js';
+import { inspectPreviewColumns, extendBusinessReads, verifyFailedUpgrade } from './sqlserver-maintenance-batch.js';
+import { DatabaseApprovalError, maintenanceArgs, type MaintenanceOp, SQLSERVER_PREVIEW, SQLSERVER_UPGRADE, sqlServerUpgradeArgs } from './operator-receipt.js';
 import { computeCdsInstanceId } from './orphan-container-reaper.js';
 import { isPreviewInstance } from './preview-instance.js';
 import { inspectSqlServerTarget } from './sqlserver-database-approval.js';
@@ -186,6 +188,9 @@ interface Upgrade extends Schema {
 }
 interface RecordData {
   readExpires?: number;
+  webTables?: string[];
+  failedUpgrade?: { commitSha: string; backupId: string; failedRunId: string; closedAt: number };
+  example?: { attempt: string; commitSha: string; startedAt: number; status: 'verify' | 'completed' | 'retired'; rows?: number };
   upgrade?: Upgrade;
   lastUpgrade?: { commitSha: string; backupId: string; completedAt: number };
   args: Args; target: Target; db: PreparedDatabase; nonce: string; expires: number; granted: boolean;
@@ -219,7 +224,7 @@ export function previewReadGrants(state: StateService, branch: BranchEntry, reso
           || args.projectId !== branch.projectId || args.branchId !== branch.id || args.profileId !== profile.id) return [];
       return [{ database: args.database, guid: data.db.guid, resource: data.target.containerId,
         ownerProperty: args.ownerProperty, owner: previewOwner(args), login: args.login, sid: data.db.businessSid,
-        tables: args.readTables, expiresAt }];
+        tables: data.webTables ?? args.readTables, expiresAt }];
     }));
 }
 
@@ -358,7 +363,7 @@ function lookup(deps: Dependencies, keys: Library) {
 
 // A signed record identifies the owner and logins even after the migration
 // window closes. The browser and agent never receive the private record.
-export async function previewSchema(deps: Dependencies, keys: Library) {
+export async function previewSchema(deps: Dependencies, keys: Library, columns?: string[]) {
   const { data, check, branch } = lookup(deps, keys);
   const { stateService: state, shell, config } = deps;
   const sql = service(state, keys.projectId, keys.resourceId);
@@ -366,6 +371,7 @@ export async function previewSchema(deps: Dependencies, keys: Library) {
   if (containerId !== data.target.containerId) throw changed();
   const plan = { ...data.args, containerId, migrationLogin: data.target.migrationLogin };
   const schema = await inspectPreviewSchema(shell, plan, data.db, check);
+  const inspection = columns && await inspectPreviewColumns(shell, plan, data.db, check, schema, columns);
   check();
   const current = service(state, keys.projectId, keys.resourceId);
   if (current.containerName !== sql.containerName || current.createdAt !== sql.createdAt) throw changed();
@@ -374,8 +380,175 @@ export async function previewSchema(deps: Dependencies, keys: Library) {
     data.upgrade.expires > Date.now() ? 'approved' : 'expired' : data.lastUpgrade ? 'upgraded' : 'initialized';
   return { ...keys, ...schema, status, commitSha, readExpires: data.readExpires ?? data.expires,
     authorizedTables: data.args.readTables, lastUpgrade: data.lastUpgrade,
+    failedUpgrade: data.failedUpgrade, inspection, example: data.example && {
+      status: data.example.status, commitSha: data.example.commitSha, rows: data.example.rows, startedAt: data.example.startedAt,
+    },
     ...(data.upgrade && { upgrade: { commitSha: data.upgrade.target.commitSha, expires: data.upgrade.expires,
       backupId: data.upgrade.backupId } }) };
+}
+
+const maintenanceLocks = new Set<string>();
+const review = () => new DatabaseApprovalError('sqlserver_review_required');
+const unconfirmed = () => new DatabaseApprovalError('sqlserver_maintenance_unknown');
+const actions: Record<MaintenanceOp, [string, string]> = {
+  'database.sqlserver-retire': ['复核并回收样本任务账号', '只核对和回收原单的临时账号，不写样本，不确认上次导入成功。'],
+  'database.sqlserver-close': ['按失败收尾已过期的预览库升级', '保留原库、备份和失败记录，仅轮换原迁移登录密码并关闭旧授权。'],
+  'database.sqlserver-reads': ['增加预览业务账号的读表范围', '仅追加明确列出的表级 SELECT，不延长网页查表时间。'],
+  'database.sqlserver-examples': ['追加一批预览库样本', '仅执行同一提交的独立样本工具，核对数量并回收一次性账号。'],
+};
+
+export function sqlServerMaintenanceOperations(deps: Dependencies): OperatorOpDef[] {
+  const { shell, stateService: state } = deps;
+  return (Object.keys(actions) as MaintenanceOp[]).map(id => {
+    const retire = id === 'database.sqlserver-retire';
+    const close = id === 'database.sqlserver-close';
+    const reads = id === 'database.sqlserver-reads';
+    const examples = id === 'database.sqlserver-examples';
+    const [name, description] = actions[id];
+    async function prepare(raw: Record<string, unknown> = {}) {
+      const required = maintenanceArgs[id];
+      if (Object.keys(raw).length !== required.length || !required.every(k => Object.hasOwn(raw, k))
+          || ![raw.projectId, raw.branchId, raw.profileId, raw.resourceId, raw.database, raw.commitSha]
+            .every(v => typeof v === 'string' && v.length > 0 && v.length <= 200)) throw configError();
+      const keys = raw as unknown as Library;
+      const { data, file, branch, check } = lookup(deps, keys);
+      const u = data.upgrade;
+      const sample = data.example;
+      if (retire) {
+        if (sample?.status !== 'verify' || sample.startedAt !== raw.startedAt
+            || Date.now() < sample.startedAt + 300_000) throw review();
+      } else if (sample?.status === 'verify' || (examples && sample?.commitSha === raw.commitSha)) {
+        throw new DatabaseApprovalError('sqlserver_examples_pending');
+      }
+      if (!close && u && (u.stage === 'running' || u.expires > Date.now())) throw new DatabaseApprovalError('sqlserver_upgrade_active');
+      const failedRunId = typeof raw.failedRunId === 'string' ? raw.failedRunId : '';
+      const versionId = branch.currentVersionId;
+      const matchRun = (image?: string) => {
+        if (retire) return;
+        if (!close) {
+          const version = versionId && state.getDeploymentVersion(versionId);
+          if (!version || branch.status !== 'running' || branch.currentVersionId !== versionId
+              || version.commitSha !== raw.commitSha || version.projectId !== keys.projectId || version.branchId !== keys.branchId
+              || !version.profiles.some(p => p.profileId === keys.profileId && (!image ||
+                (p.artifactKind === 'prebuilt-image' && p.artifactImage?.split('@')[0] === image)))) throw changed();
+          return;
+        }
+        const run = state.getDeploymentRun(failedRunId);
+        if (!u || u.stage !== 'running' || u.expires > Date.now() || !u.backupId || raw.backupId !== u.backupId
+            || !/^dr_[a-f0-9]{24}$/.test(failedRunId) || run?.status !== 'failed' || run.projectId !== keys.projectId
+            || run.branchId !== keys.branchId || (run.profileId && run.profileId !== keys.profileId)
+            || run.commitSha !== u.target.commitSha || !run.finishedAt || !(Date.parse(run.finishedAt) <= Date.now())
+            || !(Date.parse(run.startedAt) <= u.expires && Date.parse(run.finishedAt) >= u.expires - 86_400_000)) throw review();
+      };
+      matchRun();
+      const a = previewArgs(data.args);
+      const s = await resolve(deps, a);
+      if (s.sha !== raw.commitSha || data.target.containerId !== s.target.containerId
+          || data.target.migrationLogin !== s.plan.migrationLogin || (close && u?.target.containerId !== s.target.containerId)) throw changed();
+      const guard = () => { check(); s.beforeStart(); matchRun(s.image); };
+      guard();
+      const actual = await inspectPreviewSchema(shell, s.plan, data.db, guard);
+      const baseline = digest(JSON.stringify(actual));
+      if (!sameTables(actual.readTables, a.readTables) || (close && baseline !== u?.baseline)) throw review();
+      const requested = reads ? raw.readTables : raw.insertTables;
+      const tables = close || retire ? [] : previewArgs({ ...a, readTables: requested }).readTables;
+      if (tables.some(t => !Object.hasOwn(actual.tables, t))) throw configError();
+      if (reads) previewArgs({ ...a, readTables: [...a.readTables, ...tables] });
+      if (close) await verifyFailedUpgrade(shell, s.plan, data.db, u!.backupId!, guard);
+      const tool = examples ? await prepareExampleTool(shell, s.image, s.sha!, tables, raw.expectedRows, guard, raw.toolBuild) : undefined;
+      const databaseTarget = { ...s.target, ...(!close && !retire && { versionId }), ...(retire && { sampleCommit: sample!.commitSha }), baseline, revision: signature(state, data), previous: a.readTables,
+        businessLogin: a.login, ...(close && { failedCommit: u!.target.commitSha }), ...(tool && { tool }) };
+      guard();
+      return { databaseTarget, data, file, plan: s.plan, guard, matchRun, actual, tables, tool, failedRunId, sql: s.sql };
+    }
+    return {
+      id, name, description, danger: 'destructive', confirmText: name, estimatedSeconds: examples ? 120 : 20,
+      async prepareArgs(raw) { return { ...raw, databaseTarget: (await prepare(raw)).databaseTarget }; },
+      async run({ actor }, input) {
+        const { databaseTarget, ...raw } = input || {};
+        const s = await prepare(raw);
+        const { data, file, plan, guard } = s;
+        if (!isDeepStrictEqual(databaseTarget, s.databaseTarget) || maintenanceLocks.has(file)) throw changed();
+        const audit = (success: boolean, note: string) => {
+          state.appendActivityLog(plan.projectId, { type: 'resource-data-query', actor, branchId: plan.branchId,
+            branchName: state.getBranch(plan.branchId)?.branch, resourceId: plan.resourceId, resourceName: s.sql.name,
+            result: success ? 'success' : 'failed', note: `SQL Server ${plan.database} · ${name} · ${note}` });
+          state.save();
+        };
+        guard();
+        maintenanceLocks.add(file);
+        try {
+          const common = { ...data, upgrade: undefined, expires: 0, readExpires: data.readExpires ?? data.expires };
+          let details: Record<string, unknown>;
+          let summary: string;
+          if (retire) {
+            const sample = data.example!;
+            await retireExampleLogin(shell, plan, data.db, sample.attempt, guard);
+            guard();
+            writeRecord(state, file, { ...data, example: { ...sample, status: 'retired' } }, false);
+            details = { revoked: true };
+            summary = '已核实原任务账号回收。上次样本写入结果仍需业务核对，不重放原提交。';
+          } else if (close) {
+            const u = data.upgrade!;
+            await rotateMigrationLogin(shell, plan, data.db, credential(state, u.target, randomBytes(32).toString('hex')), guard);
+            // A concurrent connection may have opened just before rotation.
+            await verifyFailedUpgrade(shell, plan, data.db, u.backupId!, guard);
+            const fresh = await inspectPreviewSchema(shell, plan, data.db, guard);
+            guard();
+            if (digest(JSON.stringify(fresh)) !== u.baseline) throw review();
+            writeRecord(state, file, { ...common, failedUpgrade: { commitSha: u.target.commitSha, backupId: u.backupId!,
+              failedRunId: s.failedRunId, closedAt: Date.now() } }, false);
+            details = { closedFailed: true };
+            summary = `${s.failedRunId} 已按失败收尾，原备份 ${u.backupId} 保留，迁移密码已轮换。`;
+          } else if (reads) {
+            const all = [...data.args.readTables, ...s.tables];
+            await extendBusinessReads(shell, plan, data.db, s.actual, s.tables, guard);
+            const fresh = await inspectPreviewSchema(shell, plan, data.db, guard);
+            guard();
+            if (!sameTables(fresh.readTables, all)) throw review();
+            writeRecord(state, file, { ...common, args: { ...data.args, readTables: all },
+              webTables: data.webTables ?? data.args.readTables }, false);
+            details = { added: s.tables.length };
+            summary = `${plan.login} 新增查询权 ${s.tables.join('、')}`;
+          } else {
+            const ready = await resolveExampleBuild(shell, s.tool!, deps.config.repoRoot, plan.projectId,
+              s.databaseTarget.commitSha!, guard);
+            guard();
+            const example = { attempt: randomBytes(16).toString('hex'), commitSha: s.databaseTarget.commitSha!,
+              startedAt: Date.now(), status: 'verify' as const };
+            writeRecord(state, file, { ...common, example }, false);
+            // Compare the durable JSON representation (omitted optional keys included).
+            const locked = readRecord(state, file);
+            if (!isDeepStrictEqual(locked.example, example)) throw changed();
+            const same = () => { if (!isDeepStrictEqual(readRecord(state, file), locked)) throw changed(); };
+            const current = () => {
+              same();
+              s.matchRun(s.databaseTarget.image);
+              if (snapshot(deps, data.args, false).binding !== s.databaseTarget.binding) throw changed();
+            };
+            const rows = await runExampleTool(shell, plan, data.db, s.actual, ready, example.attempt, current);
+            current();
+            writeRecord(state, file, { ...locked, example: { ...example, status: 'completed', rows } }, false);
+            details = { rows, revoked: true };
+            summary = `样本任务新增 ${rows} 行，已核实临时身份回收。`;
+          }
+          audit(true, summary);
+          return { summary, details: { verified: true, ...details } };
+        } catch (error) {
+          if (error instanceof DatabaseApprovalError && error.code === 'sqlserver_examples_unavailable') {
+            try { audit(false, '工具未通过镜像核对，未启动样本程序。'); } catch { /* Preserve the original failure. */ }
+            throw error;
+          }
+          try { audit(false, '执行或回读结果待核实，禁止重放。'); } catch { /* Keep the original uncertain outcome. */ }
+          throw unconfirmed();
+        } finally { maintenanceLocks.delete(file); }
+      },
+    };
+  });
+}
+
+function sameTables(a: string[], b: string[]) {
+  return a.length === b.length && a.every(t => b.includes(t)) && b.every(t => a.includes(t));
 }
 
 export function sqlServerUpgradeOperation(deps: Dependencies): OperatorOpDef {
@@ -386,6 +559,7 @@ export function sqlServerUpgradeOperation(deps: Dependencies): OperatorOpDef {
           .every(x => typeof x === 'string' && x.length > 0 && x.length <= 200)) throw configError();
     const keys = raw as unknown as Library;
     const { data, file, check } = lookup(deps, keys);
+    if (data.example?.status === 'verify') throw new DatabaseApprovalError('sqlserver_examples_pending');
     if (data.upgrade && (data.upgrade.stage === 'running' || data.upgrade.expires > Date.now())) {
       throw new DatabaseApprovalError('sqlserver_upgrade_active');
     }
@@ -394,7 +568,7 @@ export function sqlServerUpgradeOperation(deps: Dependencies): OperatorOpDef {
     const s = await resolve(deps, a);
     if (raw.commitSha !== s.sha || data.target.containerId !== s.target.containerId ||
         data.target.migrationLogin !== s.target.migrationLogin) throw changed();
-    const guard = () => { check(); s.beforeStart(); };
+    const guard = () => { check(); s.beforeStart(); if (maintenanceLocks.has(file)) throw changed(); };
     const current = await inspectPreviewSchema(shell, s.plan, data.db, guard);
     const pending = pendingMigrations(current, schema);
     if (!pending.length || !data.args.readTables.every(t => a.readTables.includes(t)) ||
@@ -516,7 +690,7 @@ async function deliverUpgrade(deps: Dependencies & {
       }
       guard();
       writeRecord(state, file, { ...data, args: a, target: s.target, upgrade: undefined, expires: 0,
-        readExpires: Date.now() + readLifetime, lastUpgrade: { backupId, commitSha: s.sha, completedAt: Date.now() } }, false);
+        webTables: undefined, readExpires: Date.now() + readLifetime, lastUpgrade: { backupId, commitSha: s.sha, completedAt: Date.now() } }, false);
       audit(true, '已核对迁移历史、表和列，授予指定表查询权限');
     } catch {
       audit(false, '升级结果待核实，请核对迁移历史、授权和原样本');

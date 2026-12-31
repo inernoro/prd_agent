@@ -185,6 +185,14 @@ export function OperatorApprovalModal({ onInboxChange, openRequest }: {
   const upgradeTarget = upgrade?.databaseTarget as { pending?: string[]; applied?: string[]; previous?: string[] } | undefined;
   const columns = Object.values((upgrade?.tables ?? {}) as Record<string, string[]>);
   const newReads = Array.isArray(upgrade?.readTables) ? upgrade.readTables.filter(t => !upgradeTarget?.previous?.includes(t)) : [];
+  const retireExample = pending.opId === 'database.sqlserver-retire';
+  const closeUpgrade = pending.opId === 'database.sqlserver-close';
+  const addReads = pending.opId === 'database.sqlserver-reads';
+  const addExamples = pending.opId === 'database.sqlserver-examples';
+  const maintenance = retireExample || closeUpgrade || addReads || addExamples;
+  const change = target as { previous?: string[]; businessLogin?: string; failedCommit?: string; sampleCommit?: string;
+    tool?: { ref?: string; id?: string; dll?: string; registry?: boolean } } | undefined;
+  const selected = pending.args?.[addExamples ? 'insertTables' : 'readTables'];
   const initPreview = pending.opId === 'database.sqlserver-preview';
   const restoreLogs = pending.opId === 'release.restore-logs';
   const index = pending.opId === 'maintenance.build-index' ? pending.args : undefined;
@@ -194,7 +202,9 @@ export function OperatorApprovalModal({ onInboxChange, openRequest }: {
   const executable = typeof command === 'string' ? command : write ? JSON.stringify(write, null, 2) : '';
   const stamp = Date.parse(pending.requestedAt);
   const issued = Number.isFinite(stamp) ? new Date(stamp).toLocaleString('zh-CN', { hour12: false }) : '';
-  const missing = !review.known || ((pending.opId === 'shell.run' || pending.opId === 'database.sql' && !createDatabase) && !executable.trim());
+  const missing = !review.known || (maintenance && (!pending.purpose || !target?.database || !target.commitSha ||
+    (retireExample ? !change?.sampleCommit || !pending.args?.startedAt : closeUpgrade ? !change?.failedCommit || !pending.args?.backupId || !pending.args?.failedRunId :
+      !Array.isArray(selected) || !selected.length || (addExamples ? !change?.tool?.id || !change.tool.ref || !change.tool.dll || !pending.args?.expectedRows : !change?.businessLogin)))) || ((pending.opId === 'shell.run' || pending.opId === 'database.sql' && !createDatabase) && !executable.trim());
 
   return (
     <Dialog key={pending.id} open={!!pending} onOpenChange={(open) => { if (!open) deferPending(); }}>
@@ -218,13 +228,13 @@ export function OperatorApprovalModal({ onInboxChange, openRequest }: {
         <div key={pending.id} className="min-h-0 overflow-y-auto overscroll-contain px-5 pb-1">
           <DialogDescription className="break-words text-left max-lg:text-[0.9375rem]">
             {requests.length > 1 ? `共 ${requests.length} 笔待授权 · ` : ''}
-            {pending.requestedBy === 'ai' ? '智能体' : pending.requestedBy} · {issued} · 申请编号 <code className="select-all break-all">{pending.id}</code>
+            {pending.requestedBy === 'ai' ? '智能体' : pending.requestedBy} · {issued}{!maintenance && <> · 申请编号 <code className="select-all break-all">{pending.id}</code></>}
           </DialogDescription>
 
           <div className="mt-3 min-w-0 space-y-3 text-sm leading-6 max-lg:text-base">
             <div className="rounded-lg bg-muted/50 px-3 py-2">
               <p className="break-words font-medium"><span className="font-normal text-muted-foreground">申请原因　</span>{pending.purpose || '发起方未说明具体原因，请先核对操作内容。'}</p>
-              <p className="break-all"><span className="text-muted-foreground">执行目标　</span>{review.target}</p>
+              <p className="break-words"><span className="text-muted-foreground">执行目标　</span>{review.target}</p>
               <p><span className="text-muted-foreground">实际影响　</span>{review.impact}</p>
             </div>
             {executable && <div>
@@ -237,6 +247,26 @@ export function OperatorApprovalModal({ onInboxChange, openRequest }: {
               {target ? <p className="mt-2 break-words text-xs" role="note">
                 {createDatabase ? '仅创建 SQL Server 数据库' : '审批目标 · ' + target.runtime} · {target.database}{target.port ? ' · 端口 ' + target.port : ''} · 实例 {target.containerId?.slice(0, 12)}
               </p> : null}
+              {maintenance && <div className="mt-2 space-y-1 break-all text-sm leading-5">
+                {retireExample ? <>
+                  <p>原任务提交 <code>{change?.sampleCommit}</code></p>
+                  <p>原任务开始于 {new Date(Number(pending.args?.startedAt)).toLocaleString('zh-CN', { hour12: false })}。请另核对样本数量和业务回读。</p>
+                </> : closeUpgrade ? <>
+                  <p>失败的部署 <code>{String(pending.args?.failedRunId)}</code> · <code>{change?.failedCommit}</code></p>
+                  <p>保留备份 <code>{String(pending.args?.backupId)}</code>。不会还原数据库或重放迁移。</p>
+                  <p>结构核对不包含业务行，请先确认原样本和未完成写入。</p>
+                </> : <>
+                  {addExamples ? <>
+                    <p className="break-words">仅执行一次 <code>dotnet {change?.tool?.dll} examples</code></p>
+                    {change?.tool?.registry && <p>批准后从项目 CNB 仓库拉取，核对摘要和入口后才创建临时账号。</p>}
+                    <p>独立镜像 <code>{change?.tool?.ref}</code> · <code>{change?.tool?.id}</code></p>
+                  </> : <p>业务账号 <code>{change?.businessLogin}</code> · 已有 {change?.previous?.length} 张表继续可读，不增加写权限。</p>}
+                  <p>{addExamples ? '临时查询和新增（SELECT、INSERT）' : '新增只读'} {Array.isArray(selected) && selected.length} 张表</p>
+                  <ul>{Array.isArray(selected) && selected.map(t => <li key={String(t)}><code>{String(t)}</code></li>)}</ul>
+                </>}
+                <p>当前提交 <code>{target?.commitSha}</code></p>
+                <p>申请编号 <code className="select-all">{pending.id}</code></p>
+              </div>}
               {upgrade && <div className="mt-2 space-y-1 break-words text-sm leading-5">
                 <p className="break-all">{String(upgrade.projectId)} · {String(upgrade.branchId)} · {String(upgrade.profileId)}</p>
                 <p>原库已应用 {upgradeTarget?.applied?.length} 条迁移。本次追加 <strong>{upgradeTarget?.pending?.length} 条</strong>，目标为 {columns.length} 张表、{columns.reduce((n, c) => n + c.length, 0)} 列。</p>

@@ -1,4 +1,6 @@
 import { SqlServerWebReads } from '../../src/services/sqlserver-web-read.js';
+import { runExampleTool, prepareExampleTool } from '../../src/services/sqlserver-example-tool.js';
+import { inspectPreviewColumns, extendBusinessReads, verifyFailedUpgrade } from '../../src/services/sqlserver-maintenance-batch.js';
 import { spawnSync } from 'node:child_process';
 import { backupPreview, inspectPreviewSchema, pendingMigrations, rotateMigrationLogin, schemaProof } from '../../src/services/sqlserver-upgrade-batch.js';
 import { randomBytes } from 'node:crypto';
@@ -15,11 +17,17 @@ it.runIf(process.env.CDS_TEST_SQLSERVER_PREVIEW === '1')('真实 SQL Server 创�
     const result = spawnSync('docker', args, { encoding: 'utf8', input, timeout: 90_000, env: { ...process.env, ...env } });
     return { stdout: result.stdout || '', stderr: result.stderr || '', exitCode: result.status ?? 1 };
   };
-  const instance = docker(['run', '-d', '--rm', '--network', 'none', '--name', 'cds-preview-test-' + randomBytes(6).toString('hex'),
+  const isolated = 'cds-preview-it-' + randomBytes(10).toString('hex');
+  const net = docker(['network', 'create', '--internal', isolated]);
+  expect(net.exitCode).toBe(0);
+  const instance = docker(['run', '-d', '--rm', '--network', isolated, '--name', 'cds-preview-test-' + randomBytes(6).toString('hex'),
     '-e', 'ACCEPT_EULA=Y', '-e', 'MSSQL_PID=Developer', '-e', 'MSSQL_SA_PASSWORD', 'mcr.microsoft.com/mssql/server:2022-latest'],
     '', { MSSQL_SA_PASSWORD: admin });
   const id = instance.stdout.trim();
-  if (!/^[a-f0-9]{64}$/.test(id)) throw new Error('未能启动临时 SQL Server');
+  if (!/^[a-f0-9]{64}$/.test(id)) {
+    docker(['network', 'rm', isolated]);
+    throw new Error('未能启动临时 SQL Server');
+  }
   const sql = (user: string, password: string, db: string, query: string) =>
     docker(['exec', '-i', '-e', 'SQLCMDPASSWORD', id, '/opt/mssql-tools18/bin/sqlcmd',
       '-S', 'tcp:127.0.0.1,1433', '-U', user, '-d', db, '-b', '-C', '-x', '-l', '2'], query + '\nGO\n', { SQLCMDPASSWORD: password });
@@ -134,6 +142,12 @@ INSERT dbo.__EFMigrationsHistory VALUES ('Initial');`).exitCode).toBe(0);
     expect(pendingMigrations(before, desired)).toEqual(history.slice(1));
     const backupId = randomBytes(16).toString('hex');
     await backupPreview(shell, p, db, backupId, guard);
+    await verifyFailedUpgrade(shell, p, db, backupId, guard);
+    // Direct grants alone do not prove the account remained read-only.
+    expect(sql('sa', admin, p.database, `ALTER ROLE db_datawriter ADD MEMBER [${a.login}]`).exitCode).toBe(0);
+    await expect(verifyFailedUpgrade(shell, p, db, backupId, guard)).rejects.toThrow();
+    expect(sql('sa', admin, p.database, `ALTER ROLE db_datawriter DROP MEMBER [${a.login}]`).exitCode).toBe(0);
+    await expect(verifyFailedUpgrade(shell, p, db, 'a'.repeat(32), guard)).rejects.toThrow();
     await rotateMigrationLogin(shell, p, db, next, guard);
     expect(run(initial, 'SELECT 1').exitCode).not.toBe(0);
     const migrate = `IF NOT EXISTS (SELECT 1 FROM dbo.__EFMigrationsHistory WHERE MigrationId='${history[3]}')
@@ -159,8 +173,78 @@ INSERT dbo.__EFMigrationsHistory VALUES ('Initial');`).exitCode).toBe(0);
     expect(read('SELECT * FROM dbo.Prize0; SELECT Col0 FROM dbo.Activity').stdout).toContain('718');
     expect(read('SELECT * FROM dbo.Prize1').exitCode).not.toBe(0);
     expect(read('UPDATE dbo.Activity SET Col0=2').exitCode).not.toBe(0);
+    await extendBusinessReads(shell, approved, db, after, ['dbo.Prize1'], guard);
+    expect(read('SELECT * FROM dbo.Prize1').exitCode).toBe(0);
+    expect(read('SELECT * FROM dbo.Prize2').exitCode).not.toBe(0);
+    expect(read('DELETE dbo.Prize1 WHERE 1=0').exitCode).not.toBe(0);
+    expect(run(next, `CREATE TABLE dbo.EncodingProbe (
+      Name varchar(64) COLLATE Chinese_PRC_CI_AS DEFAULT N'积分策略',
+      Dealer nvarchar(64) COLLATE SQL_Latin1_General_CP1_CI_AS,
+      Msg varchar(64) COLLATE SQL_Latin1_General_CP1_CI_AS DEFAULT '????',
+      PrivateValue varchar(80) DEFAULT 'private_value');`).exitCode).toBe(0);
+    const probes = await inspectPreviewSchema(shell, p, db, guard);
+    const info = await inspectPreviewColumns(shell, p, db, guard, probes,
+      ['Name', 'Dealer', 'Msg', 'PrivateValue'].map(col => 'dbo.EncodingProbe.' + col));
+    expect(info.columns).toMatchObject([
+      { encoding: 'gbk', codePage: 936, defaultText: '积分策略' },
+      { encoding: 'unicode', defaultKind: 'none' },
+      { encoding: 'western', codePage: 1252, defaultKind: 'question-mark', defaultText: '????' },
+      { defaultKind: 'undisclosed' },
+    ]);
+    expect(JSON.stringify(info)).not.toContain('private_value');
     await rotateMigrationLogin(shell, p, db, secret(), guard);
     expect(run(next, 'SELECT 1').exitCode).not.toBe(0);
+
+    // A synthetic executable exercises the real stdin, isolated network,
+    // database permissions and cleanup. No project binaries or external feed.
+    const sha = randomBytes(20).toString('hex');
+    const app = isolated + ':sha-' + sha, image = isolated + ':preview-data-' + sha;
+    const source = `FROM mcr.microsoft.com/mssql/server:2022-latest
+USER root
+LABEL org.opencontainers.image.revision="${sha}"
+COPY <<'SCRIPT' /usr/local/bin/dotnet
+#!/bin/sh
+set -eu
+[ "$1" = "Demo.PreviewData.dll" ] && [ "$2" = "examples" ] && [ "$CDS_PROJECT_ID" = "sample" ]
+login=$(printf '%s' "$PreviewData__ConnectionString" | cut -d';' -f3 | cut -d= -f2)
+SQLCMDPASSWORD=$(printf '%s' "$PreviewData__ConnectionString" | cut -d';' -f4 | cut -d= -f2)
+export SQLCMDPASSWORD
+/opt/mssql-tools18/bin/sqlcmd -S "$PreviewData__Server" -d upgrade_db -U "$login" -C -b -x -l 8 <<'PROBE' >/dev/null
+IF HAS_PERMS_BY_NAME('dbo.Prize1','OBJECT','UPDATE')<>0 OR HAS_PERMS_BY_NAME('dbo.Prize1','OBJECT','DELETE')<>0
+  OR HAS_PERMS_BY_NAME('dbo.Prize2','OBJECT','SELECT')<>0 OR HAS_PERMS_BY_NAME(DB_NAME(),'DATABASE','CREATE TABLE')<>0
+  THROW 51000, 'Wrong permissions', 1;
+IF NOT EXISTS (SELECT 1 FROM sys.extended_properties WHERE class=0 AND name='SampleOwner') THROW 51000, 'Owner missing', 1;
+INSERT dbo.Prize1 (Col0) VALUES (718);
+GO
+PROBE
+echo 'Goose AssemblyVersion=1.2.3.4 examples 已提交'
+SCRIPT
+RUN chmod 755 /usr/local/bin/dotnet
+ENTRYPOINT ["dotnet","Demo.PreviewData.dll"]
+`;
+    const build = docker(['build', '--pull=false', '--network=none', '-t', image, '-'], source);
+    expect(build.exitCode).toBe(0);
+    try {
+      const runner: IShellExecutor = { async exec(command, options) {
+        if (command.startsWith('docker exec ')) return shell.exec(command, options);
+        if (!/^docker (?:run |ps |rm |image inspect |network )/.test(command)) throw new Error('Unexpected action');
+        options?.beforeStart?.();
+        const res = spawnSync('/bin/sh', ['-c', command], { encoding: 'utf8', input: options?.stdin, timeout: options?.timeout });
+        if (res.status !== 0) console.info('Disposable task', command.split(' ')[1], res.status);
+        return { stdout: res.stdout || '', stderr: '', exitCode: res.status ?? 1 };
+      } };
+      const task = await prepareExampleTool(runner, app, sha, ['dbo.Prize1'], 1, guard);
+      for (const succeeds of [true, false]) {
+        const attempt = randomBytes(16).toString('hex');
+        const selected = succeeds ? task : { ...task, tables: ['dbo.Prize2'] };
+        const execution = runExampleTool(runner, p, db, probes, selected, attempt, guard);
+        if (succeeds) await expect(execution).resolves.toBe(1);
+        else await expect(execution).rejects.toThrow();
+        expect(sql('sa', admin, p.database, `IF SUSER_ID('cds_example_${attempt}') IS NOT NULL
+          OR USER_ID('cds_example_${attempt}') IS NOT NULL OR (SELECT COUNT(*) FROM dbo.Prize1)<>1
+          THROW 51000, 'Cleanup', 1;`).exitCode).toBe(0);
+      }
+    } finally { docker(['image', 'rm', image]); }
 
     // Only in this disposable instance. Never restore over the migrated DB.
     expect(sql('sa', admin, 'master', `
@@ -176,5 +260,6 @@ INSERT dbo.__EFMigrationsHistory VALUES ('Initial');`).exitCode).toBe(0);
         THROW 51000, 'Wrong recovery point', 1;`).exitCode).toBe(0);
   } finally {
     docker(['stop', '--time', '5', id]);
+    docker(['network', 'rm', isolated]);
   }
 }, 300_000);
