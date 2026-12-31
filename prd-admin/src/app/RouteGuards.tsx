@@ -1,3 +1,4 @@
+import { closeViewingSession } from '@/app/ViewingNotice';
 /**
  * 路由守卫（从 App.tsx 提取，供 navRegistry / 其他路由消费方共用）：
  *   - RequireAuth: 未登录跳 /login，记录 returnUrl
@@ -127,7 +128,7 @@ export function RequirePermission({ perm, children }: { perm: string | string[];
               重新获取权限
             </button>
             <button
-              onClick={() => { logout('manual'); navigate('/login', { replace: true }); }}
+              onClick={() => { closeViewingSession(); logout('manual'); navigate('/login', { replace: true }); }}
               className="px-4 py-2 text-sm rounded-md transition-colors"
               style={{
                 background: 'var(--bg-elevated)',

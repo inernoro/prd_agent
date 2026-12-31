@@ -61,6 +61,9 @@ public class JwtService : IJwtService
             new("tv", tokenVersion.ToString())
         };
 
+        if (!string.IsNullOrWhiteSpace(user.AccountRevision))
+            claims.Add(new Claim("accountRevision", user.AccountRevision));
+
         // root 破窗账户：标记在 token 中，供授权层兜底放行（不依赖 DB）
         if (string.Equals(user.UserId, Security.AdminPermissionCatalog.RootUserId, StringComparison.Ordinal))
         {

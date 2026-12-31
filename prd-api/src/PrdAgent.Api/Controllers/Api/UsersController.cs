@@ -8,6 +8,7 @@ using Microsoft.AspNetCore.Mvc;
 using MongoDB.Driver;
 using PrdAgent.Api.Json;
 using PrdAgent.Api.Services;
+using PrdAgent.Api.Services.AccountAudit;
 using PrdAgent.Core.Models;
 using PrdAgent.Core.Interfaces;
 using PrdAgent.Core.Services;
@@ -192,7 +193,7 @@ public class UsersController : ControllerBase
         [FromQuery] string? status = null,
         [FromQuery] string? search = null)
     {
-        var filter = Builders<User>.Filter.Empty;
+        var filter = Builders<User>.Filter.Eq(u => u.Removal, null);
 
         if (!string.IsNullOrEmpty(role) && Enum.TryParse<UserRole>(role, true, out var r))
         {
@@ -1047,7 +1048,7 @@ public class UsersController : ControllerBase
     public async Task<IActionResult> UpdateStatus(string userId, [FromBody] UpdateStatusRequest request)
     {
         var result = await _db.Users.UpdateOneAsync(
-            u => u.UserId == userId,
+            u => u.UserId == userId && u.Removal == null,
             Builders<User>.Update.Set(u => u.Status, request.Status));
 
         if (result.MatchedCount == 0)
@@ -1073,7 +1074,7 @@ public class UsersController : ControllerBase
     public async Task<IActionResult> UpdateRole(string userId, [FromBody] UpdateRoleRequest request)
     {
         var result = await _db.Users.UpdateOneAsync(
-            u => u.UserId == userId,
+            u => u.UserId == userId && u.Removal == null,
             Builders<User>.Update.Set(u => u.Role, request.Role));
 
         if (result.MatchedCount == 0)
@@ -1105,7 +1106,7 @@ public class UsersController : ControllerBase
 
         var passwordHash = BCrypt.Net.BCrypt.HashPassword(request.Password);
         var result = await _db.Users.UpdateOneAsync(
-            u => u.UserId == userId,
+            u => u.UserId == userId && u.Removal == null,
             Builders<User>.Update
                 .Set(u => u.PasswordHash, passwordHash)
                 .Set(u => u.MustResetPassword, true));
@@ -1351,114 +1352,11 @@ public class UsersController : ControllerBase
     }
 
     /// <summary>
-    /// 显式重建系统用户（默认关闭，仅供受控运维恢复）
+    /// 旧客户端保留明确的停用回执，不再重建用户库。
     /// </summary>
     [HttpPost("initialize")]
-    [ProducesResponseType(typeof(ApiResponse<InitializeUsersResponse>), StatusCodes.Status200OK)]
-    public async Task<IActionResult> InitializeUsers(CancellationToken ct)
-    {
-        var adminId = GetAdminId();
-        if (!IsTruthy(_cfg["MAP_ALLOW_USER_REINITIALIZATION"]))
-        {
-            _logger.LogWarning("Admin {AdminId} attempted disabled user reinitialization", adminId);
-            return StatusCode(
-                StatusCodes.Status403Forbidden,
-                ApiResponse<object>.Fail(
-                    ErrorCodes.PERMISSION_DENIED,
-                    "用户重新初始化默认关闭。如确需执行，请由运维临时启用破窗开关并在完成后立即关闭。"));
-        }
-
-        InitialAdminCredentials credentials;
-        try
-        {
-            // 必须先验证部署凭据，再进行任何删除，避免缺配置时留下空用户库。
-            credentials = InitialAdminCredentials.Resolve(_cfg);
-        }
-        catch (InvalidOperationException ex)
-        {
-            _logger.LogWarning(ex, "Admin {AdminId} attempted user initialization without valid bootstrap credentials", adminId);
-            return Conflict(ApiResponse<object>.Fail(ErrorCodes.INVALID_FORMAT, ex.Message));
-        }
-
-        _logger.LogWarning("Admin {AdminId} is initializing users (will delete all existing users)", adminId);
-
-        // 1. 删除所有用户
-        var deleteResult = await _db.Users.DeleteManyAsync(_ => true, ct);
-        _logger.LogInformation("Deleted {Count} users", deleteResult.DeletedCount);
-
-        // 2. 创建部署环境指定的管理员账号
-        var adminUser = new User
-        {
-            UserId = await _idGenerator.GenerateIdAsync("user"),
-            Username = credentials.Username,
-            PasswordHash = BCrypt.Net.BCrypt.HashPassword(credentials.Password),
-            DisplayName = "管理员",
-            Role = UserRole.ADMIN,
-            Status = UserStatus.Active,
-            UserType = UserType.Human,
-            CreatedAt = DateTime.UtcNow
-        };
-        await _db.Users.InsertOneAsync(adminUser, cancellationToken: ct);
-        _logger.LogInformation("Created admin user: {UserId}", adminUser.UserId);
-
-        // 3. 创建三个机器人账号（使用独立的 robot 序列）
-        var botUsers = new List<User>();
-        
-        var botPm = new User
-        {
-            UserId = await _idGenerator.GenerateIdAsync("robot"),
-            Username = "bot_pm",
-            DisplayName = "产品经理机器人",
-            Role = UserRole.PM,
-            Status = UserStatus.Active,
-            UserType = UserType.Bot,
-            BotKind = BotKind.PM,
-            PasswordHash = BCrypt.Net.BCrypt.HashPassword($"bot-secret-{Guid.NewGuid():N}"),
-            CreatedAt = DateTime.UtcNow
-        };
-        botUsers.Add(botPm);
-
-        var botDev = new User
-        {
-            UserId = await _idGenerator.GenerateIdAsync("robot"),
-            Username = "bot_dev",
-            DisplayName = "开发机器人",
-            Role = UserRole.DEV,
-            Status = UserStatus.Active,
-            UserType = UserType.Bot,
-            BotKind = BotKind.DEV,
-            PasswordHash = BCrypt.Net.BCrypt.HashPassword($"bot-secret-{Guid.NewGuid():N}"),
-            CreatedAt = DateTime.UtcNow
-        };
-        botUsers.Add(botDev);
-
-        var botQa = new User
-        {
-            UserId = await _idGenerator.GenerateIdAsync("robot"),
-            Username = "bot_qa",
-            DisplayName = "测试机器人",
-            Role = UserRole.QA,
-            Status = UserStatus.Active,
-            UserType = UserType.Bot,
-            BotKind = BotKind.QA,
-            PasswordHash = BCrypt.Net.BCrypt.HashPassword($"bot-secret-{Guid.NewGuid():N}"),
-            CreatedAt = DateTime.UtcNow
-        };
-        botUsers.Add(botQa);
-
-        await _db.Users.InsertManyAsync(botUsers, cancellationToken: ct);
-        _logger.LogInformation("Created {Count} bot users", botUsers.Count);
-
-        var response = new InitializeUsersResponse
-        {
-            DeletedCount = deleteResult.DeletedCount,
-            AdminUserId = adminUser.UserId,
-            AdminUsername = adminUser.Username,
-            BotUserIds = botUsers.Select(b => b.UserId).ToList()
-        };
-
-        return Ok(ApiResponse<InitializeUsersResponse>.Ok(response));
-    }
+    public IActionResult InitializeUsers() => StatusCode(410,
+        ApiResponse<object>.Fail("PURGE_DISABLED", "整库重建已停用，请在用户管理中核对并逐项移除。"));
 
     [HttpGet("miduo-sso/config")]
     [ProducesResponseType(typeof(ApiResponse<MiduoSsoConfigResponse>), StatusCodes.Status200OK)]
@@ -1638,37 +1536,12 @@ public class UsersController : ControllerBase
     }
 
     /// <summary>
-    /// 批量删除用户
+    /// 确认已核对的名单。保留旧地址和计数字段，不再物理删除。
     /// </summary>
     [HttpPost("bulk-delete")]
-    [ProducesResponseType(typeof(ApiResponse<BulkDeleteUsersResponse>), StatusCodes.Status200OK)]
-    public async Task<IActionResult> BulkDeleteUsers([FromBody] BulkDeleteUsersRequest request, CancellationToken ct)
-    {
-        var adminId = GetAdminId();
-
-        if (request.UserIds == null || request.UserIds.Count == 0)
-            return BadRequest(ApiResponse<object>.Fail("INVALID_INPUT", "请至少选择一个用户"));
-
-        if (request.UserIds.Count > 200)
-            return BadRequest(ApiResponse<object>.Fail("INVALID_INPUT", "单次最多删除 200 个用户"));
-
-        // Prevent deleting self
-        if (request.UserIds.Contains(adminId))
-            return BadRequest(ApiResponse<object>.Fail("INVALID_INPUT", "不能删除自己"));
-
-        _logger.LogWarning("Admin {AdminId} is bulk deleting {Count} users: {UserIds}", adminId, request.UserIds.Count, string.Join(",", request.UserIds));
-
-        var filter = Builders<User>.Filter.In(u => u.UserId, request.UserIds);
-        var deleteResult = await _db.Users.DeleteManyAsync(filter, ct);
-
-        _logger.LogInformation("Bulk deleted {Count} users", deleteResult.DeletedCount);
-
-        return Ok(ApiResponse<BulkDeleteUsersResponse>.Ok(new BulkDeleteUsersResponse
-        {
-            RequestedCount = request.UserIds.Count,
-            DeletedCount = deleteResult.DeletedCount,
-        }));
-    }
+    [ProducesResponseType(typeof(ApiResponse<ChangeReceipt>), StatusCodes.Status200OK)]
+    public Task<IActionResult> BulkDeleteUsers([FromBody] BulkDeleteUsersRequest request, CancellationToken ct)
+        => AccountSafetyController.ConfirmAsync(this, request, AccountChanges.Remove, ct);
 }
 
 public class UpdateStatusRequest
@@ -1729,13 +1602,8 @@ public class AdminBulkCreateUserItem
 
 public class BulkDeleteUsersRequest
 {
+    public string? Confirmation { get; set; }
     public List<string> UserIds { get; set; } = new();
-}
-
-public class BulkDeleteUsersResponse
-{
-    public int RequestedCount { get; set; }
-    public long DeletedCount { get; set; }
 }
 
 public class MiduoSsoConfigResponse

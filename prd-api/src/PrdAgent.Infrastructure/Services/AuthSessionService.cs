@@ -78,6 +78,7 @@ public class AuthSessionService : IAuthSessionService
 
         var session = new AuthRefreshSession
         {
+            OriginUserId = uid,
             UserId = uid,
             ClientType = ctNorm,
             SessionKey = sessionKey,

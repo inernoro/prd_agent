@@ -6,6 +6,7 @@ using PrdAgent.Api.Extensions;
 using PrdAgent.Api.Models.Requests;
 using PrdAgent.Api.Models.Responses;
 using PrdAgent.Api.Services;
+using PrdAgent.Api.Services.AccountAudit;
 using PrdAgent.Core.Interfaces;
 using PrdAgent.Core.Models;
 using PrdAgent.Core.Services;
@@ -379,6 +380,15 @@ public class AuthController : ControllerBase
         return Ok(ApiResponse<PasswordValidationResponse>.Ok(response));
     }
 
+    [Authorize]
+    [HttpPost("end-view")]
+    public async Task<IActionResult> EndView([FromServices] AuditSessions sessions)
+    {
+        if (HttpContext.Features.Get<ViewGrant>() == null) return Forbid();
+        await sessions.EndAsync(User);
+        return Ok(ApiResponse<object>.Ok(new { ended = true }));
+    }
+
     /// <summary>
     /// 刷新令牌
     /// </summary>
@@ -395,6 +405,8 @@ public class AuthController : ControllerBase
         }
 
         var ct = (request.ClientType ?? string.Empty).Trim().ToLowerInvariant();
+        if (request.SessionKey.Trim().StartsWith("view-", StringComparison.Ordinal))
+            return Unauthorized(ApiResponse<object>.Fail(ErrorCodes.UNAUTHORIZED, "查看身份不能续期，请重新登录"));
         if (CdsSsoSessions.IsDelegated(request.SessionKey))
             return Unauthorized(ApiResponse<object>.Fail(ErrorCodes.UNAUTHORIZED, "请通过 CDS 重新登录"));
 
@@ -452,6 +464,13 @@ public class AuthController : ControllerBase
             return Unauthorized(ApiResponse<object>.Fail(ErrorCodes.UNAUTHORIZED, "账号无效"));
         }
 
+        if (user.SessionValidFrom is { } cutoff)
+        {
+            var session = await HttpContext.RequestServices.GetRequiredService<ICacheManager>()
+                .GetAsync<AuthRefreshSession>(CacheKeys.ForAuthRefresh(user.UserId, ct, request.SessionKey));
+            if (session == null || session.CreatedAt <= cutoff)
+                return Unauthorized(ApiResponse<object>.Fail(ErrorCodes.UNAUTHORIZED, "账号状态已更改，请重新登录"));
+        }
         var tokenVersion = await _authSessionService.GetTokenVersionAsync(user.UserId, ct);
         var accessToken = _jwtService.GenerateAccessToken(user, ct, request.SessionKey, tokenVersion);
 

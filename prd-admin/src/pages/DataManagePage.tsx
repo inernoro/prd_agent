@@ -5,12 +5,9 @@ import { TabBar } from '@/components/design/TabBar';
 import { Dialog } from '@/components/ui/Dialog';
 import { ConfirmTip } from '@/components/ui/ConfirmTip';
 import { Tooltip } from '@/components/ui/Tooltip';
-import { getRoleMeta } from '@/lib/roleConfig';
 import {
   getDataSummary,
-  previewUsersPurge,
   purgeData,
-  purgeUsers,
   getCollectionMappings,
   getCollectionData,
   validateCollection,
@@ -18,7 +15,7 @@ import {
   deleteDocument,
   deleteAppData,
 } from '@/services';
-import type { AdminUserPreviewItem, AdminUsersPurgePreviewResponse, DataSummaryResponse } from '@/services/contracts/data';
+import type { DataSummaryResponse } from '@/services/contracts/data';
 import type {
   CollectionMappingsResponse,
   CollectionMappingItem,
@@ -56,13 +53,6 @@ function safeIdempotencyKey() {
 function fmtNum(n: number | null | undefined) {
   const v = Number(n ?? 0);
   return Number.isFinite(v) ? v.toLocaleString() : '0';
-}
-
-function fmtDate(s: string | null | undefined) {
-  if (!s) return '-';
-  const d = new Date(s);
-  if (Number.isNaN(d.getTime())) return '-';
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 }
 
 // 统计卡片组件
@@ -345,11 +335,6 @@ export default function DataManagePage() {
   const [err, setErr] = useState<string | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
   const [transferOpen, setTransferOpen] = useState(false);
-  const [usersPurgeOpen, setUsersPurgeOpen] = useState(false);
-  const [usersPurgeStep, setUsersPurgeStep] = useState<1 | 2>(1);
-  const [usersPreviewLoading, setUsersPreviewLoading] = useState(false);
-  const [usersPreview, setUsersPreview] = useState<AdminUsersPurgePreviewResponse | null>(null);
-  const [usersConfirmText, setUsersConfirmText] = useState('');
   const [mappings, setMappings] = useState<CollectionMappingsResponse | null>(null);
   const [mappingsLoading, setMappingsLoading] = useState(false);
   const [selectedApp, setSelectedApp] = useState<string | null>(null);
@@ -425,34 +410,6 @@ export default function DataManagePage() {
       else setErr(`删除失败：${res.error?.message || '未知错误'}`);
     } catch { setErr('删除应用数据失败'); }
   };
-
-  const openUsersPurge = async () => {
-    setUsersPurgeOpen(true); setUsersPurgeStep(1); setUsersConfirmText(''); setUsersPreview(null); setUsersPreviewLoading(true);
-    try {
-      const res = await previewUsersPurge(20);
-      if (!res.success) { setErr(`${res.error?.code || 'ERROR'}：${res.error?.message || '加载预览失败'}`); return; }
-      setUsersPreview(res.data);
-    } finally { setUsersPreviewLoading(false); }
-  };
-
-  const doPurgeUsers = async () => {
-    setMsg(null); setErr(null);
-    const idem = safeIdempotencyKey();
-    const res = await purgeUsers({ confirmed: true }, idem);
-    if (!res.success) { setErr(`${res.error?.code || 'ERROR'}：${res.error?.message || '清理失败'}`); return; }
-    setMsg(`用户清理完成：删除用户 ${fmtNum(res.data.usersDeleted)} 个，群组成员 ${fmtNum(res.data.groupMembersDeleted)} 条`);
-    setUsersPurgeOpen(false); await loadSummary();
-  };
-
-  const UserRow = ({ u }: { u: AdminUserPreviewItem }) => (
-    <div className="grid gap-2 rounded-lg px-3 py-2.5 surface-row" style={{ gridTemplateColumns: '1.2fr 1fr 0.6fr 0.6fr 1fr' }}>
-      <div className="min-w-0"><div className="text-sm font-medium truncate text-token-primary">{u.username || '-'}</div><div className="text-xs truncate text-token-muted">{u.displayName || '-'}</div></div>
-      <div className="min-w-0 text-xs font-mono self-center truncate text-token-secondary">{u.userId?.slice(0, 8) || '-'}...</div>
-      <div className="text-xs self-center text-token-secondary">{getRoleMeta(u.role).label}</div>
-      <div className="text-xs self-center text-token-secondary">{u.status}</div>
-      <div className="text-xs self-center text-token-muted">{fmtDate(u.createdAt)}</div>
-    </div>
-  );
 
   const transferButton = (
     <Button variant="primary" size="sm" onClick={() => setTransferOpen(true)} title="配置导入/导出">
@@ -559,56 +516,12 @@ export default function DataManagePage() {
       <GlassCard padding="lg">
         <div className="flex items-center gap-2 mb-4"><AlertTriangle size={16} style={{ color: 'rgba(239,68,68,0.75)' }} /><h2 className="text-base font-semibold text-token-primary">危险操作</h2></div>
         <div className="grid gap-3 md:grid-cols-2">
-          <DangerActionCard title="清理非管理员账号" description="删除所有非管理员用户账号及其关联数据，管理员账号将保留。此操作需要预览确认。" buttonText="预览并删除" onAction={openUsersPurge} loading={loading} />
           <DangerActionCard title="开发期一键重置" description="删除 users/llmplatforms/启用的 llmmodels 之外的所有集合数据，并清理未启用的模型配置。" buttonText="一键删除" onAction={async () => { await doPurge(['devReset']); }} loading={loading} confirmTitle="确认执行开发清库？" confirmDescription="将删除除 users / llmplatforms / 启用 llmmodels 外的所有数据，并清掉相关缓存（不可恢复）。" />
           {selectedApp && selectedApp !== '' && selectedApp !== 'system' && (
             <DangerActionCard title={`删除 ${mappings?.appStats.find((a) => a.appName === selectedApp)?.displayName || selectedApp} 应用数据`} description="删除该应用独享的所有集合数据（共享集合不会被删除）。" buttonText="删除应用数据" onAction={async () => { await handleDeleteAppData(selectedApp); }} loading={loading} confirmTitle={`确认删除 ${selectedApp} 应用数据？`} confirmDescription="将删除该应用独享的所有集合数据（共享集合不受影响）。" />
           )}
         </div>
       </GlassCard>
-
-      {/* 用户清理弹窗 */}
-      <Dialog open={usersPurgeOpen} onOpenChange={(open) => { setUsersPurgeOpen(open); if (!open) { setUsersPurgeStep(1); setUsersConfirmText(''); setUsersPreview(null); } }} title={usersPurgeStep === 1 ? '预览：清理用户数据' : '二次确认：删除用户数据'} description={usersPurgeStep === 1 ? '将删除非管理员用户账号（ADMIN 保留）。' : '该操作不可恢复。'} maxWidth={900} content={
-        <div className="min-h-0 flex flex-col gap-4">
-          {usersPurgeStep === 1 ? (<>
-            <div className="rounded-lg p-4" style={{ background: 'linear-gradient(135deg, var(--bg-input) 0%, rgba(0,0,0,0.08) 100%)', border: '1px solid var(--border-subtle)' }}>
-              {usersPreviewLoading ? (<div className="flex items-center gap-2 text-sm text-token-muted"><MapSpinner size={14} />加载预览中...</div>) : usersPreview ? (
-                <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-                  <div><div className="text-xs text-token-muted">总用户</div><div className="text-xl font-bold mt-1 text-token-primary">{fmtNum(usersPreview.totalUsers)}</div></div>
-                  <div><div className="text-xs text-token-muted">管理员</div><div className="text-xl font-bold mt-1" style={{ color: 'rgba(34,197,94,0.95)' }}>{fmtNum(usersPreview.adminUsers)}</div></div>
-                  <div><div className="text-xs text-token-muted">将删除</div><div className="text-xl font-bold mt-1" style={{ color: 'rgba(239,68,68,0.95)' }}>{fmtNum(usersPreview.willDeleteUsers)}</div></div>
-                  <div><div className="text-xs text-token-muted">将保留</div><div className="text-xl font-bold mt-1 text-token-primary">{fmtNum(usersPreview.willKeepUsers)}</div></div>
-                </div>
-              ) : (<div className="text-sm text-token-muted">暂无预览数据</div>)}
-            </div>
-            {usersPreview?.notes?.length ? <div className="text-xs space-y-1 text-token-muted">{usersPreview.notes.map((t, idx) => <div key={idx}>- {t}</div>)}</div> : null}
-            <div className="space-y-2">
-              <div className="flex items-center gap-2"><Users size={14} style={{ color: 'rgba(239,68,68,0.75)' }} /><span className="text-sm font-medium text-token-primary">将删除的用户（示例）</span></div>
-              <div className="rounded-lg p-3 max-h-[200px] overflow-y-auto overflow-x-auto bg-token-nested border border-token-nested">
-                <div className="min-w-[500px] space-y-2">
-                <div className="grid gap-2 px-3 py-2 rounded-md text-[10px] font-semibold uppercase tracking-wider" style={{ gridTemplateColumns: '1.2fr 1fr 0.6fr 0.6fr 1fr', color: 'var(--text-muted)', background: 'var(--nested-block-bg)' }}><div>账号</div><div>UserId</div><div>Role</div><div>Status</div><div>CreatedAt</div></div>
-                {usersPreviewLoading ? <div className="text-sm py-4 text-center text-token-muted">加载中...</div> : usersPreview?.sampleWillDeleteUsers?.length ? usersPreview.sampleWillDeleteUsers.map((u) => <UserRow key={u.userId} u={u} />) : <div className="text-sm py-4 text-center text-token-muted">无（可能只有管理员账号）</div>}
-                </div>
-              </div>
-            </div>
-            <div className="space-y-2">
-              <div className="flex items-center gap-2"><Users size={14} style={{ color: 'rgba(34,197,94,0.75)' }} /><span className="text-sm font-medium text-token-primary">将保留的管理员（示例）</span></div>
-              <div className="rounded-lg p-3 max-h-[150px] overflow-y-auto overflow-x-auto bg-token-nested border border-token-nested">
-                <div className="min-w-[500px] space-y-2">
-                {usersPreview?.sampleWillKeepAdmins?.length ? usersPreview.sampleWillKeepAdmins.map((u) => <UserRow key={u.userId} u={u} />) : <div className="text-sm py-4 text-center text-token-muted">无管理员账号（异常）</div>}
-                </div>
-              </div>
-            </div>
-          </>) : (<>
-            <div className="rounded-lg px-4 py-3 text-sm flex items-center gap-3" style={{ background: 'linear-gradient(135deg, rgba(239,68,68,0.15) 0%, rgba(239,68,68,0.08) 100%)', border: '1px solid rgba(239,68,68,0.30)', color: 'rgba(239,68,68,0.95)' }}><AlertTriangle size={18} />将删除非管理员用户账号，该操作不可恢复。</div>
-            <div className="space-y-3"><div className="text-sm font-medium text-token-primary">请输入 <code className="px-1.5 py-0.5 rounded bg-token-nested font-mono">DELETE</code> 以确认</div><input value={usersConfirmText} onChange={(e) => setUsersConfirmText(e.target.value)} placeholder="DELETE" className="w-full h-[44px] rounded-lg px-4 text-sm outline-none transition-all prd-field" autoFocus /></div>
-          </>)}
-          <div className="pt-3 flex items-center justify-end gap-2 border-t border-token-nested">
-            <Button variant="secondary" size="sm" onClick={() => { if (usersPurgeStep === 1) setUsersPurgeOpen(false); else { setUsersPurgeStep(1); setUsersConfirmText(''); } }}>{usersPurgeStep === 1 ? '取消' : '返回预览'}</Button>
-            {usersPurgeStep === 1 ? <Button variant="primary" size="sm" disabled={usersPreviewLoading} onClick={() => setUsersPurgeStep(2)}>下一步</Button> : <Button variant="danger" size="sm" disabled={usersConfirmText !== 'DELETE' || loading} onClick={doPurgeUsers}>确认删除</Button>}
-          </div>
-        </div>
-      } />
 
       <DataTransferDialog open={transferOpen} onOpenChange={setTransferOpen} onImported={async () => { await loadSummary(); }} />
       <CollectionDataViewerDialog open={!!viewerCollection} onOpenChange={(open) => !open && setViewerCollection(null)} collectionName={viewerCollection || ''} />

@@ -52,7 +52,7 @@ public sealed class AdminPermissionService : IAdminPermissionService
         if (string.IsNullOrWhiteSpace(uid)) return Array.Empty<string>();
 
         var user = await _db.Users.Find(x => x.UserId == uid).FirstOrDefaultAsync(ct);
-        if (user == null) return Array.Empty<string>();
+        if (user == null || user.Removal != null) return Array.Empty<string>();
 
         var roleKey = InferSystemRoleKey(user);
         var rolePerms = new HashSet<string>(StringComparer.Ordinal);

@@ -16,6 +16,18 @@ public class User
     /// <summary>用户唯一标识（通过 IIdGenerator 生成）</summary>
     public string UserId { get; set; } = string.Empty;
     
+    /// <summary>账号移除与恢复时作废此前会话。保留原 ID 和授权配置。</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public DateTime? SessionValidFrom { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public AccountRemoval? Removal { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? AccountRevision { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public AccountAuditEvent? PendingAccountAudit { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? PendingAuditScope { get; set; }
+
     /// <summary>用户名（登录用）</summary>
     public string Username { get; set; } = string.Empty;
     

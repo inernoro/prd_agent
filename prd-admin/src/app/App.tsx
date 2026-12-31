@@ -3,6 +3,7 @@ import { MobileSafeBoundary } from '@/components/MobileSafeBoundary';
 import { lazy, Suspense, useCallback, useEffect, useRef } from 'react';
 import { Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { useAuthStore } from '@/stores/authStore';
+import { ViewingNotice } from './ViewingNotice';
 import { useEntrySkinStore } from '@/stores/entrySkinStore';
 import { useBreakpoint } from '@/hooks/useBreakpoint';
 import { initializeTheme, useThemeStore } from '@/stores/themeStore';
@@ -253,6 +254,7 @@ export default function App() {
   return (
     <AgentSwitcherProvider enabled={!isLoginRoute}>
       <ToastContainer />
+      <ViewingNotice />
       <NavigationBridge />
       {!isLoginRoute && <BehaviorTrackerMount />}
       {/* 路由切换顶栏进度条：绕过 Suspense transition 语义，立刻给用户视觉反馈 */}

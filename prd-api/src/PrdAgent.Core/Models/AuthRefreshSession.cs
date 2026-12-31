@@ -5,6 +5,8 @@ namespace PrdAgent.Core.Models;
 /// </summary>
 public class AuthRefreshSession
 {
+    // Pre-audit sessions have no trustworthy provenance. Never backfill on refresh.
+    public string? OriginUserId { get; set; }
     public string UserId { get; set; } = string.Empty;
     public string ClientType { get; set; } = string.Empty; // admin/desktop
     public string SessionKey { get; set; } = string.Empty;

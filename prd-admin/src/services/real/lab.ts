@@ -7,11 +7,12 @@ type BackendImpersonateResponse = AdminImpersonateResponse;
 
 export const adminImpersonateReal: AdminImpersonateContract = async (
   userId: string,
-  expiresInSeconds?: number
+  review
 ): Promise<ApiResponse<AdminImpersonateResponse>> => {
   const res = await apiRequest<BackendImpersonateResponse>(api.lab.impersonate(), {
     method: 'POST',
-    body: { userId, expiresInSeconds },
+    headers: { 'X-Account-Operation': review.operationId },
+    body: { userId, confirmation: review.confirmation, expiresInSeconds: 900 },
   });
   if (!res.success) return res;
   return ok(res.data);

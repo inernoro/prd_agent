@@ -9,6 +9,7 @@ import { clearUserScopedStorage } from '@/lib/userScopedStorageKeys';
 const AUTH_STORAGE_KEY = 'prd-admin-auth';
 
 export type AuthUser = {
+  viewing?: { actorId: string; operationId: string; expiresAt: number };
   userId: string;
   username: string;
   displayName: string;

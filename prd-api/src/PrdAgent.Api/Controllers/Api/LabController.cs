@@ -8,6 +8,7 @@ using PrdAgent.Infrastructure.Database;
 using PrdAgent.Api.Extensions;
 using PrdAgent.Api.Authentication;
 using PrdAgent.Api.Services;
+using PrdAgent.Api.Services.AccountAudit;
 using PrdAgent.Api.Services.BackgroundTasks;
 using PrdAgent.Core.Security;
 
@@ -77,34 +78,39 @@ public class LabController : ControllerBase
             return BadRequest(ApiResponse<object>.Fail(ErrorCodes.INVALID_FORMAT, "userId 不能为空"));
         }
 
-        var adminId = this.GetRequiredUserId();
+        var audit = HttpContext.Features.Get<AccountAuditEvent>();
+        var plan = HttpContext.Features.Get<AccountPlan>();
+        if (audit == null || !AccountChanges.Allowed(HttpContext, AccountChanges.Switch))
+            return StatusCode(403, ApiResponse<object>.Fail("PERMISSION_DENIED", "没有切换查看的权限。"));
+        var user = await _db.Users.Find(u => u.UserId == request.UserId).FirstOrDefaultAsync();
+        if (user == null || !HttpContext.RequestServices.GetRequiredService<AccountChanges>()
+            .CanSwitch(plan, audit, user, request.Confirmation))
+            return Conflict(ApiResponse<object>.Fail("REVIEW_REQUIRED", "账号状态或确认已变化，请重新核对。"));
 
-        var user = await _db.Users.Find(u => u.UserId == request.UserId.Trim()).FirstOrDefaultAsync();
-        if (user == null)
-        {
-            return NotFound(ApiResponse<object>.Fail("USER_NOT_FOUND", "用户不存在"));
-        }
-
-        if (user.Status == UserStatus.Disabled)
-        {
-            return BadRequest(ApiResponse<object>.Fail("ACCOUNT_DISABLED", "账号已被禁用"));
-        }
-
-        var expiresInSeconds = Math.Max(60, Math.Min(3600, request.ExpiresInSeconds ?? 900)); // 默认15分钟，范围 1-60分钟
-
-        // 使用 admin clientType，创建会话并获取 tokenVersion
         const string clientType = "admin";
+        var expiresInSeconds = Math.Clamp(request.ExpiresInSeconds ?? 900, 60, 900);
         var tokenVersion = await _authSessionService.GetTokenVersionAsync(user.UserId, clientType);
-        var (sessionKey, _) = await _authSessionService.CreateRefreshSessionAsync(user.UserId, clientType);
-
-        // 使用标准 JwtService 生成 token，确保包含所有必需的 claims
-        var accessToken = _jwtService.GenerateAccessToken(user, clientType, sessionKey, tokenVersion);
-
-        _logger.LogInformation("Admin impersonation issued: adminId={AdminId}, userId={UserId}, expiresIn={Expires}s",
-            adminId, user.UserId, expiresInSeconds);
+        var issued = audit.Child("intent", "confirmed", user.UserId, "direct") with
+        {
+            Permission = AdminPermissionCatalog.AccountSwitch
+        };
+        var ledger = HttpContext.RequestServices.GetRequiredService<IAccountLedger>();
+        await ledger.AppendAsync(issued, HttpContext.RequestAborted);
+        var sessions = HttpContext.RequestServices.GetRequiredService<AuditSessions>();
+        var (sessionKey, grant) = await sessions.StartAsync(HttpContext, issued, expiresInSeconds);
+        var accessToken = _jwtService.GenerateAccessToken(user, clientType, sessionKey, tokenVersion,
+            (int)Math.Ceiling(expiresInSeconds / 60d), AuditSessions.View);
+        var receipt = issued.Child("completion", "issued", user.UserId, "direct", "view") with
+        {
+            Identity = new AuditIdentity(audit.Identity.ActorId, user.UserId, AuditSessions.View,
+                AuditSessions.Ref(sessionKey), audit.Identity.SessionRef, grant.EventId, grant.OperationId)
+        };
+        await ledger.AppendAsync(receipt, HttpContext.RequestAborted);
 
         var response = new AdminImpersonateResponse
         {
+            ActorId = audit.Identity.ActorId,
+            OperationId = grant.OperationId,
             AccessToken = accessToken,
             ExpiresIn = expiresInSeconds,
             User = new AdminImpersonateUser
@@ -400,14 +406,17 @@ public class SimulateStreamMessagesResponse
 
 public class AdminImpersonateRequest
 {
+    public string? Confirmation { get; set; }
     public string UserId { get; set; } = string.Empty;
 
-    /// <summary>可选：有效期秒数（默认 900；范围 60-3600）</summary>
+    /// <summary>可选：有效期秒数（默认 900；范围 60-900）</summary>
     public int? ExpiresInSeconds { get; set; }
 }
 
 public class AdminImpersonateResponse
 {
+    public string ActorId { get; set; } = string.Empty;
+    public string OperationId { get; set; } = string.Empty;
     public string AccessToken { get; set; } = string.Empty;
     public int ExpiresIn { get; set; }
     public AdminImpersonateUser User { get; set; } = new();

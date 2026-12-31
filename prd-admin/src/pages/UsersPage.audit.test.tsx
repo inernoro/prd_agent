@@ -1,0 +1,73 @@
+// @vitest-environment jsdom
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { MemoryRouter } from 'react-router-dom';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { useAuthStore } from '@/stores/authStore';
+import UsersPage from './UsersPage';
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+const mocks = vi.hoisted(() => ({
+  getUsers: vi.fn(), bulkDeleteUsers: vi.fn(), prepareAccounts: vi.fn(), queryAccounts: vi.fn(), restoreAccounts: vi.fn(),
+}));
+vi.mock('@/services', () => mocks);
+vi.mock('@/services/real/accountSafety', () => mocks);
+vi.mock('@/hooks/useBreakpoint', () => ({ useBreakpoint: () => ({ isMobile: false }), useIsMobile: () => false }));
+vi.mock('@/components/ui/UserProfilePopover', () => ({ UserProfilePopover: ({ children }: { children: React.ReactNode }) => children }));
+vi.mock('@/components/ui/AvatarEditDialog', () => ({ AvatarEditDialog: () => null }));
+let host: HTMLDivElement;
+let root: Root;
+const target = { userId: 'b', username: 'synthetic_b', displayName: '合成乙', role: 'QA', status: 'Active', createdAt: '2026-01-01' };
+const button = (title: string) => [...document.querySelectorAll('button')].find(b => b.textContent?.trim() === title)!;
+beforeEach(() => {
+  vi.clearAllMocks();
+  vi.stubGlobal('IntersectionObserver', class { observe() {} unobserve() {} disconnect() {} });
+  window.matchMedia = vi.fn().mockImplementation(() => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() }));
+  useAuthStore.setState({ permissions: ['users.read', 'users.write', 'users.remove', 'users.audit.read', 'users.restore'] });
+  mocks.getUsers.mockResolvedValue({ success: true, data: { items: [target], total: 1 } });
+  host = document.createElement('div');
+  document.body.appendChild(host);
+  root = createRoot(host);
+});
+afterEach(async () => {
+  await act(async () => root.unmount());
+  useAuthStore.setState({ permissions: [] });
+  host.remove();
+  vi.unstubAllGlobals();
+});
+
+it('从用户管理选人、核对名单、输入确认、查看回执并展开关联事件', async () => {
+  const review = { operationId: 'operation', confirmation: '移除 1 个账号' };
+  mocks.prepareAccounts.mockResolvedValue({ success: true, data: { ...review, items: [{ ...target, state: 'Active.QA' }] } });
+  mocks.bulkDeleteUsers.mockResolvedValue({ success: true, data: { operationId: 'operation', items: [{ userId: 'b', result: 'removed' }] } });
+  mocks.queryAccounts.mockResolvedValue({ success: true, data: { head: 4, gaps: [], events: [
+    { eventId: 'event', operationId: 'operation', action: 'account.remove', stage: 'completion', result: 'removed',
+      targetId: 'b', identity: { actorId: 'actor-a', effectiveId: 'actor-a', source: 'map', sessionRef: 'ref' }, at: '2026-01-01' },
+  ] } });
+  await act(async () => root.render(<MemoryRouter><UsersPage /></MemoryRouter>));
+  await act(async () => host.querySelector<HTMLInputElement>('[aria-label="选择 合成乙"]')!.click());
+  await act(async () => button('核对并移除 (1)').click());
+  expect(mocks.prepareAccounts).toHaveBeenCalledWith('account.remove', ['b']);
+  expect(document.querySelector('[role="dialog"]')?.textContent).toContain('合成乙');
+  expect(button(review.confirmation).disabled).toBe(true);
+  expect(mocks.bulkDeleteUsers).not.toHaveBeenCalled();
+  const input = document.querySelector<HTMLInputElement>('[role="dialog"] input')!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, review.confirmation);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await act(async () => button(review.confirmation).click());
+  expect(mocks.bulkDeleteUsers).toHaveBeenCalledWith(['b'], review);
+  expect(document.body.textContent).toContain('已移除');
+  await act(async () => button('查看整次操作').click());
+  expect(mocks.queryAccounts).toHaveBeenCalledWith('operationId', 'operation', undefined);
+  expect(document.body.textContent).toContain('发起人 actor-a');
+  expect(button('核对并恢复')).toBeTruthy();
+});
+
+it('没有审计和移除权限时不显示相关操作', async () => {
+  useAuthStore.setState({ permissions: ['users.read'] });
+  await act(async () => root.render(<MemoryRouter><UsersPage /></MemoryRouter>));
+  expect(button('操作审计')).toBeUndefined();
+  expect(host.querySelector('[aria-label="选择 合成乙"]')).toBeNull();
+});
