@@ -108,6 +108,7 @@ export function createReelMotionController(
     mode = 'glide';
     const duration = computeReelGlideDuration(delta);
     const startedAt = performance.now();
+    let lastWrittenActual = start;
 
     const tick = (now: number) => {
       if (mode !== 'glide') return;
@@ -116,10 +117,15 @@ export function createReelMotionController(
         stop();
         return;
       }
+      if (Math.abs(liveTrack.scrollLeft - lastWrittenActual) > 1.5) {
+        stop();
+        onPositionChanged?.(liveTrack);
+        return;
+      }
       const elapsed = now - startedAt;
       const progress = Math.min(1, elapsed / duration);
       const eased = easeOutQuart(progress);
-      applyLeft(liveTrack, start + delta * eased);
+      lastWrittenActual = applyLeft(liveTrack, start + delta * eased);
       if (progress < 1) {
         rafId = window.requestAnimationFrame(tick);
       } else {

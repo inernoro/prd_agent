@@ -94,13 +94,22 @@ function detectStickyTopDescendant(el: HTMLElement): boolean {
   ) {
     return true;
   }
+  const stickyCandidate = el.querySelector('.sticky');
+  if (stickyCandidate instanceof HTMLElement && window.getComputedStyle(stickyCandidate).position === 'sticky') {
+    return true;
+  }
   const directChildren = el.children;
   for (let i = 0; i < directChildren.length && i < 12; i += 1) {
     const child = directChildren[i];
     if (!(child instanceof HTMLElement)) continue;
     const pos = window.getComputedStyle(child).position;
     if (pos === 'sticky') return true;
-    if (child.tagName === 'TABLE' && child.querySelector('thead')) return true;
+    if (child.tagName === 'TABLE') {
+      const thead = child.querySelector('thead');
+      if (thead instanceof HTMLElement && window.getComputedStyle(thead).position === 'sticky') {
+        return true;
+      }
+    }
     const nested = child.firstElementChild;
     if (nested instanceof HTMLElement && window.getComputedStyle(nested).position === 'sticky') {
       return true;
@@ -431,6 +440,7 @@ export function installScrollEdgeFades(): () => void {
   };
 
   const onResize = () => scheduleScan(40);
+  const onMediaLoad = () => scheduleScan(80);
 
   const mo =
     typeof MutationObserver !== 'undefined'
@@ -441,6 +451,7 @@ export function installScrollEdgeFades(): () => void {
   document.addEventListener('wheel', onWheel, { passive: false });
   document.addEventListener('pointerdown', onDirectInteract, { capture: true, passive: true });
   document.addEventListener('touchstart', onDirectInteract, { capture: true, passive: true });
+  document.addEventListener('load', onMediaLoad, { capture: true, passive: true });
   window.addEventListener('resize', onResize, { passive: true });
 
   if (document.body && mo) {
@@ -461,6 +472,7 @@ export function installScrollEdgeFades(): () => void {
     document.removeEventListener('wheel', onWheel);
     document.removeEventListener('pointerdown', onDirectInteract, true);
     document.removeEventListener('touchstart', onDirectInteract, true);
+    document.removeEventListener('load', onMediaLoad, true);
     window.removeEventListener('resize', onResize);
     mo?.disconnect();
     ro?.disconnect();
