@@ -20,6 +20,7 @@ export interface SpeedDoc extends SpeedStat {
   /** 分支名与项目，分支删掉以后靠它们保留历史。转发进程不认识项目，由主进程补。 */
   bn?: string;
   p?: string;
+  /** 接口；声明了独立入口的网站在前面带上入口名，见 siteKey。 */
   k: string;
   kind?: SpeedKind;
   /** 当天最近几次访问，由旧到新。 */
