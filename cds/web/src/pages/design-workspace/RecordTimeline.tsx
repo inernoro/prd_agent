@@ -587,7 +587,7 @@ export function RecordTimeline({ renderHeader, entry, version, requirement, onVi
     const origin = !expanded && row && originTime(row);
     return <div key={j} className={origin ? 'rt-nav-group' : undefined}>
       <button onClick={() => go(index)} aria-current={active === index} data-jump={index}><i />
-        <span title={name}>{name.length > 24 && prefixes.get(name.slice(0, 24)) === 1 ? name.slice(0, 24) + '…' : name}</span>
+        <span title={name.length > 24 ? name : undefined}>{name.length > 24 && prefixes.get(name.slice(0, 24)) === 1 ? name.slice(0, 24) + '…' : name}</span>
         {line && <small>{expanded ? date(line.at) : date(line.at).slice(0, 5)}</small>}</button>
       {origin && <button className="rt-origin" onClick={() => show(source(row))}>查看 {origin} 原提议</button>}
     </div>;
