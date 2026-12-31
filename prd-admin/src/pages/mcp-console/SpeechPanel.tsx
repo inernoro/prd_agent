@@ -707,8 +707,12 @@ export function SpeechPanel({ refreshToken, toolsHost, endpointUrl, onMobileBack
                   <AiComposer manuscript submitOnModifier showLabel
                     label="需要朗读的文字" value={draft.text}
                     onChange={text => setDraft(current => ({ ...current, text }))}
-                    textareaProps={{ onFocus: closeAllPopovers, onMouseDown: closeAllPopovers }}
-                    placeholder="输入或粘贴要朗读的文字，Ctrl / ⌘ + Enter 快速生成"
+                    textareaProps={{
+                      onFocus: closeAllPopovers, onMouseDown: closeAllPopovers,
+                      'aria-keyshortcuts': 'Control+Enter Meta+Enter',
+                      title: mobile ? undefined : 'Ctrl / ⌘ + Enter 快速生成',
+                    }}
+                    placeholder="输入或粘贴朗读稿"
                     onSubmit={() => void generate()} disabled={!!issue || overQuota} busy={submitting}
                     sendLabel="生成语音" busyLabel="正在生成" hideSend={overQuota && !issue}
                   />

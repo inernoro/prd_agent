@@ -14,7 +14,8 @@
   outline: 2px solid var(--accent-primary);
   outline-offset: -2px;
 }
-.speech-studio .speech-popover-search input:focus-visible {
+.speech-studio .speech-popover-search input:focus-visible,
+.speech-studio .ai-composer textarea:focus-visible {
   outline: none;
 }
 
@@ -43,7 +44,6 @@
 
 /* 长文输入沿用统一编辑器，音色与计数保持在输入区下方。 */
 .speech-composer-box { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
-.speech-composer-box .ai-composer textarea { min-height: 204px; }
 .speech-composer-tools {
   display: flex;
   align-items: center;
@@ -739,13 +739,13 @@
 .speech-settings h2, .speech-page-heading h2 { font-size: 18px; font-weight: 600; line-height: 1.6; }
 
 @media (max-width: 1023px) {
-  .speech-onepage { display: flex; flex-direction: column; gap: 18px; }
+  /* 改为纵向后横轴控制宽度，沿用双栏的 start 会让空稿随内容收窄。 */
+  .speech-onepage { display: flex; flex-direction: column; align-items: stretch; gap: 18px; }
   .speech-composer, .speech-results, .speech-setup { overflow: visible; max-height: none; }
 }
 @media (max-width: 767px) {
-  .speech-composer-box .ai-composer textarea { min-height: 164px; }
   .speech-composer-tools { padding: 8px 10px; }
-  .speech-picker-chip { min-height: 38px; }
+  .speech-picker-chip { min-height: 44px; }
   .speech-composer-submit { width: 100%; justify-content: space-between; }
   .speech-generate-button { min-height: 40px; }
   .speech-popover-grid { grid-template-columns: minmax(0, 1fr); }

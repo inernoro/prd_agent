@@ -121,6 +121,25 @@ describe('单页语音创作工作台', () => {
     expect(host.textContent).not.toContain('语音临时扩容');
   });
 
+  it.each(['ctrlKey', 'metaKey'] as const)('朗读稿保留回车换行，%s 加回车仍能生成', async modifier => {
+    services.generateSpeech.mockResolvedValue(ok(completed));
+    await render();
+    const field = host.querySelector<HTMLTextAreaElement>('textarea[aria-label="需要朗读的文字"]')!;
+    expect(field.placeholder).toBe('输入或粘贴朗读稿');
+    expect(field.getAttribute('aria-keyshortcuts')).toBe('Control+Enter Meta+Enter');
+    await editStudioText('第一行');
+    const newline = new KeyboardEvent('keydown', { bubbles: true, cancelable: true, key: 'Enter' });
+    await act(async () => { field.dispatchEvent(newline); });
+    expect(newline.defaultPrevented).toBe(false);
+    expect(services.generateSpeech).not.toHaveBeenCalled();
+    await editStudioText('第一行\n第二行');
+    await act(async () => {
+      field.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Enter', [modifier]: true }));
+    });
+    expect(services.generateSpeech).toHaveBeenCalledTimes(1);
+    expect(services.generateSpeech.mock.calls[0][0].text).toBe('第一行\n第二行');
+  });
+
   it('跨能力统一汇总全部音色，选择其他能力的音色自动联动能力参数且不丢原文', async () => {
     services.getSpeechCapabilities.mockResolvedValue(ok({ environment: 'preview', profiles: [profile, doubaoProfile] }));
     await render();
