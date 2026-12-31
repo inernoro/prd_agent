@@ -259,9 +259,29 @@ internal static partial class ApiLogQueries
             }
 
             var take = WindowSize(size) + 1;
-            var previousFloor = simple ? cache.PreviousFloor(scope, take) : null;
+            var previous = simple ? cache.PreviousWindow(scope, take) : null;
+            var previousFloor = previous?.Keys[^1].Time is long ms ? new BsonDateTime(ms) : null;
             var cutoff = new OpenTime(range.To.HasValue ? null : (clock ?? TimeProvider.System).GetUtcNow().UtcDateTime, excludeRunning);
             var previewFilter = cutoff.Apply(filter);
+            HistoryPage SavePreview(Position[] keys, List<ApiRequestLog> rows, BsonDateTime? floor)
+            {
+                var address = new Address(Guid.NewGuid().ToString("N"), scope);
+                cache.Add(new Block(address, 0, null, keys,
+                    keys.Sum(k => k.Bytes), new QueryLifetime(clock ?? TimeProvider.System))
+                    { Floor = floor, PreviousCount = previous?.Total, Cutoff = cutoff, ReadStarted = started });
+                return new(rows, null, address.Key, HistoryKey: address.Key, PreviewHasMore: keys.Length > size);
+            }
+
+            // 过去的宽区间离写入端很远。按原条件重取上次首屏，省去找预览的逆向扫描。
+            // 仍创建无总数的新预览。补写改变顺序时，统计完成后整体切换到新窗口。
+            if (previous != null && range.Wide && range.To <= (clock ?? TimeProvider.System).GetUtcNow().UtcDateTime)
+            {
+                var keys = previous.Keys.Take(1500 / size * size).ToArray();
+                var ids = new BsonArray(keys.Take(size).Select(k => k.Id));
+                var rows = await ReadRowsAsync(logs, previewFilter, ids, started, ct);
+                if (MatchRows(rows, keys.AsSpan(0, size))) return SavePreview(keys, rows, previousFloor);
+            }
+
             var sample = await logs.Aggregate(new AggregateOptions
                 {
                     Hint = new BsonDocument("$natural", -1), MaxTime = TimeLimit, AllowDiskUse = false
@@ -284,13 +304,9 @@ internal static partial class ApiLogQueries
                 if (rows.Count == size && keys.Select(k => k.Id).Distinct().Count() == keys.Length)
                 {
                     ValidateRows(rows, keys.AsSpan(0, size));
-                    var address = new Address(Guid.NewGuid().ToString("N"), scope);
                     var floor = previousFloor ?? (simple && sample["n"].ToInt32() == take
                         ? sample["floor"] as BsonDateTime : null);
-                    cache.Add(new Block(address, 0, null, keys,
-                        keys.Sum(k => k.Bytes), new QueryLifetime(clock ?? TimeProvider.System))
-                        { Floor = floor, Cutoff = cutoff, ReadStarted = started });
-                    return new(rows, null, address.Key, HistoryKey: address.Key, PreviewHasMore: keys.Length > size);
+                    return SavePreview(keys, rows, floor);
                 }
             }
         }
