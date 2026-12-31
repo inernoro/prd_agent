@@ -36,7 +36,7 @@ internal static partial class ApiLogQueries
     }
 
     // 只有精确扫描产生基准。增量结果不再成为下一次增量的基准，不滚动延长有效期。
-    private sealed record Checkpoint(WriteStamp Stamp, BsonValue Anchor, BsonArray Deferred, bool EmptyIndex);
+    private sealed record Checkpoint(WriteStamp Stamp, BsonValue Anchor, BsonArray Deferred, BsonArray? RunningIds);
     private sealed record RefreshResult((Position[] Keys, long Count, long Bytes) Window, Checkpoint? Checkpoint, BsonDateTime? Oldest = null);
 
     private static bool SupportsCheckpoints(IMongoCollection<ApiRequestLog> logs) =>
@@ -51,7 +51,7 @@ internal static partial class ApiLogQueries
         internal RunningStamp? Running { get; init; }
         internal long? InsertBytes { get; init; }
 
-        internal int? AppendLength(WriteStamp next, bool emptyIndex = false)
+        internal int? AppendLength(WriteStamp next, bool trackedRunning = false)
         {
             if (Process != next.Process || Table != next.Table || Index != next.Index ||
                 Mutations != next.Mutations || next.Bytes < Bytes) return null;
@@ -67,9 +67,9 @@ internal static partial class ApiLogQueries
                     next.InsertBytes is not long after || after - before - (next.Bytes - Bytes) != n * 4) return null;
             }
             if (replacements == 0) return (int)n;
-            // 超过 3 秒的查询本身会先写 running 再替换。起点是空的单键索引，每次替换
-            // 最多移除一个键。只有每次都移除了键，才可断言被替换者全来自这批新增。
-            if (!emptyIndex || Running == null || next.Running == null || Running.Uri != next.Running.Uri ||
+            // 慢查询本身会先写 running 再替换。非多键索引每次替换最多移除一个键。
+            // 每次都移除了键，才能确定变动仅涉及原进行中集合和新增记录。前者还需复查。
+            if (!trackedRunning || Running == null || next.Running == null || Running.Uri != next.Running.Uri ||
                 next.Running.Inserts - Running.Inserts != replacements ||
                 next.Running.Removes - Running.Removes != replacements) return null;
             return (int)n;
@@ -141,9 +141,10 @@ internal static partial class ApiLogQueries
         };
     }
 
-    // 无条件、全键域查一个索引项。只认可现有普通单键索引的空结果，不加载日志正文。
-    private static async Task<bool> EmptyRunningIndexAsync(IMongoCollection<ApiRequestLog> logs, long started,
-        CancellationToken ct)
+    // 完整读取现有部分索引的成员，超过 64 个或无法证明只含进行中记录就不认证替换。
+    // 空索引沿用单键探测。有常驻任务时，只有明确排除 running 的查询才可复用。
+    private static async Task<BsonArray?> RunningKeysAsync(IMongoCollection<ApiRequestLog> logs, bool excludeRunning,
+        long started, CancellationToken ct)
     {
         var find = new BsonDocument
         {
@@ -153,22 +154,43 @@ internal static partial class ApiLogQueries
         };
         var command = new BsonDocument { { "explain", find }, { "verbosity", "executionStats" } };
         var result = await logs.Database.RunCommandAsync<BsonDocument>(command, cancellationToken: ct);
-        return IsEmptySingleKeyIndex(result);
+        var count = RunningIndexProbe(result);
+        if (count == 0) return new BsonArray();
+        if (!excludeRunning || count != 1) return null;
+
+        using var indexes = await logs.Indexes.ListAsync(ct);
+        var spec = (await indexes.ToListAsync(ct)).FirstOrDefault(i => i.GetValue("name", "") == RunningIndex);
+        if (spec?.GetValue("partialFilterExpression", BsonNull.Value) is not BsonDocument partial ||
+            !partial.Equals(new BsonDocument("Status", "running")) || spec.Contains("collation")) return null;
+        var rows = await logs.Find(Builders<ApiRequestLog>.Filter.Empty, new FindOptions
+            {
+                Hint = RunningIndex, MaxTime = HistoryStageLimit(Stopwatch.GetElapsedTime(started), TimeLimit)
+            }).Project<BsonDocument>(new BsonDocument { { "_id", 1 }, { "Status", 1 } }).Limit(65).ToListAsync(ct);
+        return RunningKeys(rows);
     }
 
-    internal static bool IsEmptySingleKeyIndex(BsonDocument result)
+    internal static BsonArray? RunningKeys(List<BsonDocument> rows)
+    {
+        if (rows.Count is 0 or > 64 || rows.Any(r => r.GetValue("Status", "") != "running" ||
+            r.GetValue("_id", BsonNull.Value) is not BsonString)) return null;
+        var ids = rows.Select(r => r["_id"].AsString).ToHashSet(StringComparer.Ordinal);
+        return ids.Count == rows.Count ? new BsonArray(ids.Order(StringComparer.Ordinal)) : null;
+    }
+
+    internal static int? RunningIndexProbe(BsonDocument result)
     {
         if (result.GetValue("executionStats", BsonNull.Value) is not BsonDocument stats ||
-            stats.GetValue("executionSuccess", false) != true || stats.GetValue("nReturned", -1) != 0 ||
-            stats.GetValue("totalKeysExamined", -1) != 0 ||
+            stats.GetValue("executionSuccess", false) != true ||
+            stats.GetValue("nReturned", -1) != stats.GetValue("totalKeysExamined", -2) ||
             result.GetValue("queryPlanner", BsonNull.Value) is not BsonDocument planner ||
-            planner.GetValue("winningPlan", BsonNull.Value) is not BsonDocument plan) return false;
+            planner.GetValue("winningPlan", BsonNull.Value) is not BsonDocument plan) return null;
         while (plan.GetValue("stage", BsonNull.Value) is BsonString { Value: "LIMIT" or "RETURN_KEY" } &&
                plan.GetValue("inputStage", BsonNull.Value) is BsonDocument child) plan = child;
-        return plan.GetValue("stage", "") == "IXSCAN" && plan.GetValue("indexName", "") == RunningIndex &&
-            plan.GetValue("isMultiKey", true) == false && plan.GetValue("isPartial", false) == true &&
-            plan.GetValue("indexBounds", BsonNull.Value) is BsonDocument { ElementCount: 3 } bounds &&
-            bounds.Values.All(b => b is BsonArray { Count: 1 } range && range[0] == "[MinKey, MaxKey]");
+        if (plan.GetValue("stage", "") != "IXSCAN" || plan.GetValue("indexName", "") != RunningIndex ||
+            plan.GetValue("isMultiKey", true) != false || plan.GetValue("isPartial", false) != true ||
+            plan.GetValue("indexBounds", BsonNull.Value) is not BsonDocument { ElementCount: 3 } bounds ||
+            !bounds.Values.All(b => b is BsonArray { Count: 1 } range && range[0] == "[MinKey, MaxKey]")) return null;
+        return stats["nReturned"] == 0 ? 0 : stats["nReturned"] == 1 ? 1 : null;
     }
 
     // 每条记录只判断一次时间。迟到组的键不全时仍有精确总数，只放弃增量刷新。
@@ -204,7 +226,7 @@ internal static partial class ApiLogQueries
     {
         WriteStamp? stamp = null;
         BsonValue? anchor = null;
-        var empty = false;
+        BsonArray? running = null;
         var budget = ProbeBudget(Stopwatch.GetElapsedTime(started), ct);
         try
         {
@@ -213,7 +235,7 @@ internal static partial class ApiLogQueries
             probe.CancelAfter(budget);
             var plan = await InspectAsync(logs, filter, cutoff, previous, take, started, probe.Token);
             if (plan.Updated != null) return plan.Updated;
-            (stamp, anchor, empty) = (plan.Stamp, plan.Anchor, plan.Empty);
+            (stamp, anchor, running) = (plan.Stamp, plan.Anchor, plan.RunningIds);
         }
         catch (Exception ex) when (ex is MongoException or TimeoutException or OperationCanceledException)
         {
@@ -229,11 +251,11 @@ internal static partial class ApiLogQueries
         var window = ReadWindow(ranked, take);
         var deferred = cutoff.At == null ? new BsonArray() : ranked?.GetValue("deferred", BsonNull.Value) as BsonArray;
         var checkpoint = stamp != null && anchor != null && deferred is { Count: <= MaxDeferred } &&
-            window.Keys.Length == take ? new Checkpoint(stamp, anchor, deferred, empty) : null;
+            window.Keys.Length == take ? new Checkpoint(stamp, anchor, deferred, running) : null;
         return new(window, checkpoint, ranked?.GetValue("oldest", BsonNull.Value) as BsonDateTime);
     }
 
-    private static async Task<(WriteStamp? Stamp, BsonValue? Anchor, bool Empty, RefreshResult? Updated)> InspectAsync(
+    private static async Task<(WriteStamp? Stamp, BsonValue? Anchor, BsonArray? RunningIds, RefreshResult? Updated)> InspectAsync(
         IMongoCollection<ApiRequestLog> logs, FilterDefinition<ApiRequestLog> filter, OpenTime cutoff,
         Block? previous, int take, long started, CancellationToken ct)
     {
@@ -242,7 +264,7 @@ internal static partial class ApiLogQueries
         if (stamp != null)
         {
             var baseline = previous?.Checkpoint;
-            var delta = baseline?.Stamp.AppendLength(stamp, baseline.EmptyIndex);
+            var delta = baseline?.Stamp.AppendLength(stamp, baseline.RunningIds != null);
             var tail = await logs.Aggregate(new AggregateOptions
                 {
                     Hint = new BsonDocument("$natural", -1), AllowDiskUse = false,
@@ -255,7 +277,8 @@ internal static partial class ApiLogQueries
             if (tail.Count > 0) anchor = tail[0]["_id"];
             if (delta is int n && previous?.Checkpoint is { } saved &&
                 TailMatches(tail, saved.Anchor, n, stamp.Bytes - saved.Stamp.Bytes) &&
-                (stamp.Inserts - saved.Stamp.Inserts == n || await EmptyRunningIndexAsync(logs, started, ct)))
+                (stamp.Inserts - saved.Stamp.Inserts == n ||
+                 saved.RunningIds?.Equals(await RunningKeysAsync(logs, cutoff.ExcludeRunning, started, ct)) == true))
             {
                 var additions = tail.Take(n).Select(row => row["_id"]).Concat(saved.Deferred).Distinct();
                 var updated = await RecheckAsync(logs, previous, filter, cutoff, new BsonArray(additions), take, started, ct);
@@ -264,13 +287,13 @@ internal static partial class ApiLogQueries
                     // 只留核对规模与时间边界，便于按同一时刻独立复算。无条件文本、记录 ID 或正文。
                     Serilog.Log.Information("API 日志增量核对 CutoffMs={CutoffMs} Tail={Tail} Deferred={Deferred}",
                         cutoff.At.HasValue ? BsonUtils.ToMillisecondsSinceEpoch(cutoff.At.Value) : 0, n, saved.Deferred.Count);
-                    return (null, null, false, new RefreshResult(updated.Value, null));
+                    return (null, null, null, new RefreshResult(updated.Value, null));
                 }
             }
         }
-        var empty = stamp?.Running != null && await EmptyRunningIndexAsync(logs, started, ct) &&
-            stamp == await ReadStampAsync(logs, started, ct);
-        return (stamp, anchor, empty, null);
+        var running = stamp?.Running == null ? null : await RunningKeysAsync(logs, cutoff.ExcludeRunning, started, ct);
+        if (running != null && stamp != await ReadStampAsync(logs, started, ct)) running = null;
+        return (stamp, anchor, running, null);
     }
 
     internal static bool TailMatches(List<BsonDocument> rows, BsonValue anchor, int n, long bytes) =>

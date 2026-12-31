@@ -1142,7 +1142,7 @@ public class ApiLogQueriesTests
     }
 
     [Fact]
-    public void ExtraTableWritesRequireOneRemovalEachFromTheSameInitiallyEmptyIndex()
+    public void ExtraTableWritesRequireOneRemovalEachFromTheSameTrackedIndex()
     {
         var process = ObjectId.GenerateNewId();
         var before = ApiLogQueries.ParseStamp(StoreStats(0, 11), process)! with { Running = new("idx", 10, 10) };
@@ -1157,7 +1157,7 @@ public class ApiLogQueriesTests
     }
 
     [Fact]
-    public void OnlyAnEmptyFullRangeNonMultikeyPlanCanCertifyRunningTransitions()
+    public void OnlyAFullRangeNonMultikeyPlanCanCertifyRunningTransitions()
     {
         static BsonArray Range() => new() { "[MinKey, MaxKey]" };
         var scan = new BsonDocument
@@ -1172,16 +1172,31 @@ public class ApiLogQueriesTests
         {
             { "executionStats", stats }, { "queryPlanner", new BsonDocument("winningPlan", plan) }
         };
-        Assert.True(ApiLogQueries.IsEmptySingleKeyIndex(explain));
+        Assert.Equal(0, ApiLogQueries.RunningIndexProbe(explain));
         stats["nReturned"] = 1;
-        Assert.False(ApiLogQueries.IsEmptySingleKeyIndex(explain));
-        stats["nReturned"] = 0;
+        Assert.Null(ApiLogQueries.RunningIndexProbe(explain));
+        stats["totalKeysExamined"] = 1;
+        Assert.Equal(1, ApiLogQueries.RunningIndexProbe(explain));
+        stats["nReturned"] = stats["totalKeysExamined"] = 0;
         scan["isMultiKey"] = true;
-        Assert.False(ApiLogQueries.IsEmptySingleKeyIndex(explain));
+        Assert.Null(ApiLogQueries.RunningIndexProbe(explain));
         scan["isMultiKey"] = false;
         scan["indexBounds"]["EndedAt"] = new BsonArray { "[0, 1]" };
-        Assert.False(ApiLogQueries.IsEmptySingleKeyIndex(explain));
-        Assert.False(ApiLogQueries.IsEmptySingleKeyIndex(new BsonDocument()));
+        Assert.Null(ApiLogQueries.RunningIndexProbe(explain));
+        Assert.Null(ApiLogQueries.RunningIndexProbe(new BsonDocument()));
+    }
+
+    [Fact]
+    public void RunningMembershipIsBoundedAndMustMatchByIdEvenWithTheSameCount()
+    {
+        static BsonDocument Row(string id, string status = "running") => new() { { "_id", id }, { "Status", status } };
+        var saved = ApiLogQueries.RunningKeys([Row("z"), Row("b")])!;
+        Assert.True(saved.Equals(ApiLogQueries.RunningKeys([Row("b"), Row("z")])));
+        Assert.False(saved.Equals(ApiLogQueries.RunningKeys([Row("z"), Row("c")])));
+        Assert.False(saved.Equals(new BsonArray()));
+        Assert.Null(ApiLogQueries.RunningKeys([Row("z"), Row("z")]));
+        Assert.Null(ApiLogQueries.RunningKeys([Row("z", "completed")]));
+        Assert.Null(ApiLogQueries.RunningKeys(Enumerable.Range(0, 65).Select(i => Row(i.ToString())).ToList()));
     }
 
     [Fact]
