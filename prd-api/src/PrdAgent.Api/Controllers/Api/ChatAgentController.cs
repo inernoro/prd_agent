@@ -42,7 +42,8 @@ public class ChatAgentController : ControllerBase
     public async Task<IActionResult> ListSessions(CancellationToken ct)
     {
         var items = await _chat.ListSessionsAsync(this.GetRequiredUserId(), ct);
-        return Ok(ApiResponse<object>.Ok(new { items }));
+        // 历史始终可读。客户端在用户发送前就能提示尚未启用的运行时。
+        return Ok(ApiResponse<object>.Ok(new { items, runtime = _chat.GetRuntimeStatus() }));
     }
 
     [HttpPost("sessions")]
@@ -90,6 +91,12 @@ public class ChatAgentController : ControllerBase
     {
         try
         {
+            // 进页面后可用性可能已改变。未接单时保留用户草稿，不创建一轮注定失败的消息。
+            var runtime = _chat.GetRuntimeStatus();
+            if (!runtime.Available)
+                return BadRequest(ApiResponse<object>.Fail("CHAT_RUNTIME_UNAVAILABLE",
+                    runtime.Reason ?? "通用对话暂时不可用，请稍后再试。"));
+
             // 服务端权威：接单一旦开始就整体落地，客户端此刻断开不许撕成半截。
             var accepted = await _chat.SendMessageAsync(
                 this.GetRequiredUserId(), id, body?.Content ?? string.Empty, CancellationToken.None);

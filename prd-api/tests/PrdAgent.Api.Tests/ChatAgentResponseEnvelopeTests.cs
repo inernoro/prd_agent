@@ -107,6 +107,28 @@ public class ChatAgentResponseEnvelopeTests
         Assert.StartsWith("text/event-stream", controller.Response.ContentType);
     }
 
+    [Fact]
+    public async Task UnavailableRuntimeKeepsHistoryReadableAndRejectsBeforeEnqueue()
+    {
+        var service = Service();
+        service.Setup(x => x.GetRuntimeStatus()).Returns(new ChatAgentRuntimeStatus(false, "通用对话暂未启用"));
+        var listing = Controller(service.Object);
+        var (status, wire) = await Format(await listing.ListSessions(default), listing.HttpContext);
+        Assert.Equal(200, status);
+        AssertClientEnvelope(wire, true);
+        var data = wire.GetProperty("data");
+        Assert.Equal("session", data.GetProperty("items")[0].GetProperty("id").GetString());
+        Assert.False(data.GetProperty("runtime").GetProperty("available").GetBoolean());
+        var sending = Controller(service.Object);
+        var (code, error) = await Format(
+            await sending.SendMessage("session", new("保留我的草稿"), default), sending.HttpContext);
+        Assert.Equal(400, code);
+        AssertClientEnvelope(error, false);
+        Assert.Equal("CHAT_RUNTIME_UNAVAILABLE", error.GetProperty("error").GetProperty("code").GetString());
+        service.Verify(x => x.SendMessageAsync(It.IsAny<string>(), It.IsAny<string>(),
+            It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
     private static void AssertClientEnvelope(JsonElement wire, bool success)
     {
         // Same three-field boundary used by the real frontend apiClient.isApiResponseLike.
@@ -118,6 +140,7 @@ public class ChatAgentResponseEnvelopeTests
     private static Mock<IChatAgentService> Service()
     {
         var service = new Mock<IChatAgentService>();
+        service.Setup(x => x.GetRuntimeStatus()).Returns(new ChatAgentRuntimeStatus(true, null));
         var view = new ChatAgentSessionView("session", "测试会话", null, "default", false, 0, null,
             DateTime.UnixEpoch, DateTime.UnixEpoch);
         service.Setup(x => x.ListSessionsAsync("user", It.IsAny<CancellationToken>()))

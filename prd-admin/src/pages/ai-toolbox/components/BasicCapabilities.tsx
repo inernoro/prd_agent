@@ -1,16 +1,13 @@
-import { useToolboxTurn } from './useToolboxTurn';
-import { AiRow, UserRow } from '@/components/assistant/AssistantConversation';
+import { useCapabilityChat, CapabilityRows } from './CapabilityConversation';
 import { useFollowAnswer } from '@/components/streaming/useFollowAnswer';
 import { AiPending } from '@/components/streaming/AiPending';
 import { AiComposer } from '@/components/design/AiComposer';
 import { useShallow } from 'zustand/react/shallow';
-import { useState, useRef, useCallback } from 'react';
+import { useState, useRef } from 'react';
 import { useBreakpoint } from '@/hooks/useBreakpoint';
 import { useToolboxStore } from '@/stores/toolboxStore';
 import { Button } from '@/components/design/Button';
 import { Surface } from '@/components/design';
-import { streamCapabilityChat } from '@/services/real/aiToolbox';
-import type { DirectChatMessage } from '@/services/real/aiToolbox';
 import { cn } from '@/lib/cn';
 import type { LucideIcon } from 'lucide-react';
 import { ToolboxPageShell } from './ToolboxShell';
@@ -123,115 +120,22 @@ const CAPABILITIES: Capability[] = [
   },
 ];
 
-interface ChatMessage {
-  id: string;
-  role: 'user' | 'assistant';
-  content: string;
-  timestamp: Date;
-  attachmentIds?: string[];
-  attachments?: { type: 'image' | 'file'; name: string; url?: string }[];
-  status?: 'pending' | 'streaming' | 'done' | 'error';
-}
-
 export function BasicCapabilities() {
   const { isMobile } = useBreakpoint();
   const { pageTab, setPageTab } = useToolboxStore(useShallow((s) => ({ pageTab: s.pageTab, setPageTab: s.setPageTab })));
   const [selectedCapability, setSelectedCapability] = useState<string | null>(CAPABILITIES[0]?.key ?? null);
   const [inputText, setInputText] = useState('');
-  const [messages, setMessages] = useState<ChatMessage[]>([]);
-  const { begin, stop, busy: isGenerating, preparing } = useToolboxTurn();
-  const [model, setModel] = useState('');
-  const [attachments, setAttachments] = useState<{ type: 'image' | 'file'; name: string; file: File }[]>([]);
+  const {
+    exchanges, model, attachments, setAttachments, busy: isGenerating, preparing, clear: clearChat, send, stopAnswer,
+  } = useCapabilityChat(selectedCapability);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const imageInputRef = useRef<HTMLInputElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
-  useFollowAnswer(scrollRef, messages.filter(m => m.role === 'user').length);
+  useFollowAnswer(scrollRef, exchanges.length);
 
   const selectedCap = CAPABILITIES.find((c) => c.key === selectedCapability);
   const availableCount = CAPABILITIES.filter((c) => c.status === 'available').length;
   const betaCount = CAPABILITIES.filter((c) => c.status === 'beta').length;
-
-  const stopAnswer = useCallback(() => {
-    stop();
-    setMessages(prev => prev.map(m => m.status === 'streaming'
-      ? { ...m, status: 'done', content: m.content || '已停止接收' } : m));
-  }, [stop]);
-
-  const handleSend = useCallback(async () => {
-    if ((!inputText.trim() && attachments.length === 0) || !selectedCap) return;
-    const turn = await begin(attachments.map(a => a.file));
-    if (!turn || turn.signal.aborted) return;
-    const userMessage: ChatMessage = {
-      id: `msg-${Date.now()}`,
-      role: 'user',
-      content: inputText,
-      attachmentIds: turn.ids,
-      timestamp: new Date(),
-      attachments: attachments.map((a) => ({ type: a.type, name: a.name })),
-    };
-
-    setMessages((prev) => [...prev, userMessage]);
-    const messageText = inputText;
-    setInputText('');
-    setAttachments([]);
-
-    // 构建历史消息
-    const history: DirectChatMessage[] = messages.map(m => ({
-      role: m.role,
-      content: m.content,
-      attachmentIds: m.attachmentIds,
-    }));
-
-    // 创建流式助手消息
-    const assistantId = `msg-${Date.now() + 1}`;
-    setMessages((prev) => [...prev, {
-      id: assistantId,
-      role: 'assistant',
-      content: '',
-      timestamp: new Date(),
-      status: 'streaming',
-    }]);
-
-    // 调用真实 SSE 流式 API
-    const abort = streamCapabilityChat(selectedCap.key, {
-      message: messageText,
-      attachmentIds: turn.ids,
-      history,
-      onStart: info => {
-        if (!turn.signal.aborted && info.model) setModel([info.model, info.platform].filter(Boolean).join(' · '));
-      },
-      onText: (content) => {
-        if (turn.signal.aborted) return;
-        setMessages((prev) =>
-          prev.map((m) =>
-            m.id === assistantId ? { ...m, content: m.content + content } : m
-          )
-        );
-      },
-      onError: (error) => {
-        if (turn.signal.aborted) return;
-        setMessages((prev) =>
-          prev.map((m) =>
-            m.id === assistantId
-              ? { ...m, content: m.content || `[错误] ${error}`, status: 'done' }
-              : m
-          )
-        );
-        turn.finish();
-      },
-      onDone: () => {
-        if (turn.signal.aborted) return;
-        setMessages((prev) =>
-          prev.map((m) =>
-            m.id === assistantId ? { ...m, status: 'done' } : m
-          )
-        );
-        turn.finish();
-      },
-    });
-
-    turn.receive(abort);
-  }, [inputText, attachments, selectedCap, messages, begin]);
 
   const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>, type: 'image' | 'file') => {
     const files = e.target.files;
@@ -245,11 +149,6 @@ export function BasicCapabilities() {
 
   const removeAttachment = (index: number) => {
     setAttachments((prev) => prev.filter((_, i) => i !== index));
-  };
-
-  const clearChat = () => {
-    stop();
-    setMessages([]);
   };
 
   const getStatusBadge = (status: Capability['status']) => {
@@ -326,7 +225,6 @@ export function BasicCapabilities() {
                         key={cap.key}
                         onClick={() => {
                           clearChat();
-                          setModel('');
                           setSelectedCapability(cap.key);
                         }}
                         data-active={isSelected}
@@ -405,7 +303,7 @@ export function BasicCapabilities() {
                   </div>
                 </div>
                 <div className="flex items-center gap-2">
-                  {messages.length > 0 && (
+                  {exchanges.length > 0 && (
                     <button
                       onClick={clearChat}
                       className="p-2 rounded-lg transition-colors hover-bg-soft"
@@ -419,7 +317,7 @@ export function BasicCapabilities() {
 
               {/* Chat Messages */}
               <div ref={scrollRef} className="flex-1 min-h-0 overflow-auto p-4 space-y-4">
-                {messages.length === 0 ? (
+                {exchanges.length === 0 ? (
                   <div className="h-full flex items-center justify-center">
                     <div className="text-center max-w-md">
                       <div
@@ -452,9 +350,7 @@ export function BasicCapabilities() {
                     </div>
                   </div>
                 ) : (
-                  messages.map(msg => msg.role === 'user'
-                    ? <UserRow key={msg.id} text={msg.content} files={msg.attachments?.map(a => a.name)} />
-                    : <AiRow key={msg.id} text={msg.content} streaming={msg.status === 'streaming'} />)
+                  <CapabilityRows exchanges={exchanges} />
                 )}
               </div>
 
@@ -483,7 +379,7 @@ export function BasicCapabilities() {
 
                 {preparing && <AiPending label={preparing} />}
                 <AiComposer value={inputText} onChange={setInputText} placeholder={selectedCap.placeholder || '输入你的问题'}
-                  onSubmit={() => void handleSend()} onStop={stopAnswer} busy={isGenerating}
+                  onSubmit={() => void send(inputText, () => setInputText(''))} onStop={stopAnswer} busy={isGenerating}
                   stopLabel={preparing ? '取消发送' : '停止接收'} blocked={!!preparing}
                   disabled={!inputText.trim() && !attachments.length}
                   leading={selectedCap.supportsImage && <>

@@ -8,6 +8,9 @@
  * 断线恢复：事件流按 afterSeq 续订。刷新页面、切走再回来、换设备登录，
  * 都从上次收到的序号接着补，内容不丢。
  */
+import { useAuthStore } from '@/stores/authStore';
+import { hasEffectivePermission } from '@/lib/permissionAccess';
+import { CapabilityRows, useCapabilityChat } from '@/pages/ai-toolbox/components/CapabilityConversation';
 import { AiPending } from '@/components/streaming/AiPending';
 import { AiAnswer } from '@/components/streaming/AiAnswer';
 import { useFollowAnswer } from '@/components/streaming/useFollowAnswer';
@@ -52,6 +55,15 @@ export function ChatPage() {
   const [interrupted, setInterrupted] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
   const sidebar = useHistorySidebar();
+  const [unavailable, setUnavailable] = useState('');
+  const [checking, setChecking] = useState(false);
+  const [usingText, setUsingText] = useState(false);
+  const canUseText = useAuthStore(s => hasEffectivePermission(s.permissions, 'ai-toolbox.use', s.isRoot));
+  // 只有用户主动切换，才用百宝箱的文本生成。保留输入框，历史、权限和请求互相独立。
+  const text = useCapabilityChat('text-gen');
+  const temporary = usingText && canUseText;
+  const textStream = useRef<HTMLDivElement>(null);
+  useFollowAnswer(textStream, text.exchanges.length);
 
   /** 本轮的工具卡。按 toolUseId 收敛，开始时进来，结束时更新为产物或失败。 */
   const [toolCards, setToolCards] = useState<ChatToolCard[]>([]);
@@ -79,13 +91,15 @@ export function ChatPage() {
 
   // ── 会话列表 ────────────────────────────────────────────
   const loadSessions = useCallback(async (selectFirst: boolean) => {
-    const res = await listChatSessions();
-    if (!res.success) {
-      setNotice(res.error?.message ?? '会话列表加载失败');
+    const res = await listChatSessions().catch(() => null);
+    if (!res?.success) {
+      setNotice(res?.error?.message ?? '会话列表加载失败');
       setLoading(false);
       return;
     }
     const items = res.data?.items ?? [];
+    const status = res.data.runtime;
+    setUnavailable(status?.available === false ? status.reason || '通用对话暂时不可用' : '');
     setSessions(items);
     if (selectFirst && items.length > 0 && !activeIdRef.current) setActiveId(items[0].id);
     setLoading(false);
@@ -270,7 +284,7 @@ export function ChatPage() {
 
   const handleSend = useCallback(async () => {
     const content = input.trim();
-    if (!content || sending || running || historyLoading) return;
+    if (!content || unavailable || loading || sending || running || historyLoading) return;
 
     // 不能让这次提交之前的 GET 在接单后擦掉乐观消息，或重开旧游标中断本轮流。
     const version = ++historyVersionRef.current;
@@ -318,7 +332,13 @@ export function ChatPage() {
     setSending(false);
     if (!res?.success) {
       setInput(input);
-      setMessages((prev) => failAssistant(prev, res?.error?.message ?? '发送失败'));
+      if (res?.error?.code === 'CHAT_RUNTIME_UNAVAILABLE') {
+        // 服务端没有接单，移除本次临时气泡。保留之前的会话与用户原稿。
+        setMessages(messages);
+        setUnavailable(res.error.message || '通用对话暂时不可用');
+      } else {
+        setMessages((prev) => failAssistant(prev, res?.error?.message ?? '发送失败'));
+      }
       setRunning(false);
       return;
     }
@@ -331,7 +351,7 @@ export function ChatPage() {
 
     // 会话标题可能被首条消息改写，顺手刷新一下列表
     void loadSessions(false);
-  }, [input, sending, running, historyLoading, activeId, loadSessions, openStream]);
+  }, [input, messages, loading, unavailable, sending, running, historyLoading, activeId, loadSessions, openStream]);
 
   const handleDelete = useCallback(async (id: string) => {
     const res = await deleteChatSession(id);
@@ -355,6 +375,17 @@ export function ChatPage() {
     setSessions((prev) => prev.map((s) => (s.id === id ? { ...s, title } : s)));
   }, [renameDraft]);
 
+  const selectHistory = (sessionId: string) => {
+    setUsingText(false);
+    setActiveId(sessionId);
+    setShowHistory(false);
+  };
+  const recheck = async () => {
+    setChecking(true);
+    setNotice(null);
+    try { await loadSessions(false); } finally { setChecking(false); }
+  };
+
   // ── 渲染 ────────────────────────────────────────────────
   return (
     <div className="chat-page" data-history={showHistory || undefined}
@@ -363,23 +394,24 @@ export function ChatPage() {
       <aside className="chat-sidebar" aria-label="对话历史">
         <SidebarResizeHandle {...sidebar} side="left" label="调整对话历史宽度" className="reader-resize-handle" />
         <button type="button" className="chat-history-action" onClick={() => setShowHistory(false)} aria-label="返回对话"><X size={18} /></button>
-        <button type="button" className="chat-new" onClick={() => void handleCreate()}>
-          <Plus size={14} /> 新建会话
-        </button>
+        {unavailable || temporary ? <span className="chat-hint">对话历史</span> :
+          <button type="button" className="chat-new" disabled={loading} onClick={() => void handleCreate()}>
+            <Plus size={14} /> 新建会话
+          </button>}
 
         <div className="chat-session-list">
           {loading && <div className="chat-hint">正在加载会话…</div>}
           {!loading && sessions.length === 0 && (
-            <div className="chat-hint">发送第一条消息后，会话会保存在这里。</div>
+            <div className="chat-hint">{unavailable ? '暂无历史会话' : '发送第一条消息后，会话会保存在这里。'}</div>
           )}
           {sessions.map((s) => (
             <div
               key={s.id}
-              className={`chat-session${s.id === activeId ? ' is-active' : ''}`}
-              onClick={() => { setActiveId(s.id); setShowHistory(false); }}
+              className={`chat-session${!temporary && s.id === activeId ? ' is-active' : ''}`}
+              onClick={() => { selectHistory(s.id); }}
               role="button"
               tabIndex={0}
-              onKeyDown={(e) => { if (e.target === e.currentTarget && e.key === 'Enter') { setActiveId(s.id); setShowHistory(false); } }}
+              onKeyDown={(e) => { if (e.target === e.currentTarget && e.key === 'Enter') { selectHistory(s.id); } }}
             >
               {renamingId === s.id ? (
                 <div className="chat-session-rename" onClick={(e) => e.stopPropagation()}>
@@ -430,120 +462,155 @@ export function ChatPage() {
             <History size={19} />
           </button>
           <MessageSquare size={16} />
-          <span className="chat-title">{activeSession?.title ?? '通用对话'}</span>
-          <span className="chat-model">模型：{activeSession?.effectiveModel ?? '跟随平台默认'}</span>
+          <span className="chat-title">{temporary ? '临时文本对话' : activeSession?.title ?? '通用对话'}</span>
+          {temporary ? <>
+            {text.model && <span className="chat-model">{text.model}</span>}
+            <button type="button" className="chat-mode" onClick={() => setUsingText(false)}>返回历史</button>
+          </> : !unavailable && <span className="chat-model">模型：{activeSession?.effectiveModel ?? '跟随平台默认'}</span>}
         </header>
 
-        {notice && (
-          <div className="chat-notice">
-            <AlertTriangle size={14} />
-            <span>{notice}</span>
-            <button type="button" onClick={() => setNotice(null)} aria-label="关闭"><X size={13} /></button>
+        {temporary ? <>
+          <div className="chat-stream" ref={textStream}>
+            {text.exchanges.length === 0 ? <div className="chat-empty">
+              <b>在这里继续提问</b>
+              <p>使用百宝箱的文本生成。只发送你接下来输入的内容，不读取历史会话或调用工具。</p>
+            </div> : <div className="ai-conversation-width space-y-4">
+              <CapabilityRows exchanges={text.exchanges} />
+            </div>}
           </div>
-        )}
-
-        {interrupted && <div className="chat-notice" role="alert">
-          回答连接中断
-          <button type="button" onClick={() => activeId && openStream(activeId)}>继续接收</button>
-        </div>}
-        <div className="chat-stream" ref={streamRef}>
-          {messages.length === 0 && !running && !historyLoading && (
-            <div className="chat-empty">
-              <Sparkles size={22} />
-              <b>在。想聊什么直接说。</b>
-              <p>能多轮对话、在对话里出图、把结论存进知识库、也能翻你存过的东西。说到一半刷新页面不会丢。目前还不会上网、不会读你上传的文件。</p>
-              <div className="chat-starters">
-                {STARTERS.map((s) => (
-                  <button key={s} type="button" onClick={() => setInput(s)}>{s}</button>
-                ))}
-              </div>
+          <div className="chat-composer ai-conversation-width">
+            <div className="chat-hint">仅在本页保留，刷新或离开后清空</div>
+            <AiComposer value={input} onChange={setInput}
+              placeholder={text.exchanges.length ? '继续追问' : '想聊什么？'}
+              onSubmit={() => void text.send(input, () => setInput(''))}
+              busy={text.busy} onStop={text.stopAnswer} stopLabel="停止接收"
+              disabled={!input.trim()} blocked={!!text.preparing} />
+          </div>
+        </> : <>
+          {notice && (
+            <div className="chat-notice">
+              <AlertTriangle size={14} />
+              <span>{notice}</span>
+              <button type="button" onClick={() => setNotice(null)} aria-label="关闭"><X size={13} /></button>
             </div>
           )}
 
-          {messages.map((m, i) => (
-            <div key={m.id || `${m.role}-${i}`} className={`chat-msg is-${m.role}`}>
-              <div className="chat-body">
-                {m.content && (m.role === 'user'
-                  ? <div className="ai-question">{m.content}</div>
-                  : <AiAnswer text={m.content} streaming={m.status === 'running'} breaks={false} />)}
-                {m.status === 'stopped' && <span className="chat-hint">已停止回答</span>}
-                {m.status === 'failed' && (
-                  <div className="chat-bubble is-failed">
-                    <div className="chat-fail-head"><AlertTriangle size={14} /> 这一轮没成功</div>
-                    <p>{m.error ?? '未知原因'}</p>
-                    <button
-                      type="button"
-                      className="chat-retry"
-                      onClick={() => setInput(previousUserContent(messages, i))}
-                    >
-                      <RotateCcw size={12} /> 把上一句填回输入框
-                    </button>
-                  </div>
-                )}
+          {interrupted && <div className="chat-notice" role="alert">
+            回答连接中断
+            <button type="button" onClick={() => activeId && openStream(activeId)}>继续接收</button>
+          </div>}
+          <div className="chat-stream" ref={streamRef}>
+            {messages.length === 0 && !running && !historyLoading && !loading && (unavailable ?
+              <div className="chat-empty">
+                <b>已有会话仍可查看</b>
+                <p>{canUseText ? '切换到临时文本对话可保留输入框里的草稿。' : unavailable}</p>
+              </div> :
+              <div className="chat-empty">
+                <Sparkles size={22} />
+                <b>在。想聊什么直接说。</b>
+                <p>能多轮对话、在对话里出图、把结论存进知识库、也能翻你存过的东西。说到一半刷新页面不会丢。目前还不会上网、不会读你上传的文件。</p>
+                <div className="chat-starters">
+                  {STARTERS.map((s) => (
+                    <button key={s} type="button" onClick={() => setInput(s)}>{s}</button>
+                  ))}
+                </div>
               </div>
-            </div>
-          ))}
+            )}
 
-          {toolCards.length > 0 && (
-            <div className="chat-msg is-assistant">
-              <div className="chat-avatar">AI</div>
-              <div className="chat-body">
-                {toolCards.map((c) => (
-                  <div key={c.toolUseId} className={`chat-tool is-${c.status}`}>
-                    <div className="chat-tool-head">
-                      <Wrench size={13} />
-                      <b>{c.label}</b>
-                      <span className="chat-tool-state">
-                        {c.status === 'running' ? '执行中' : c.status === 'done' ? '完成' : '失败'}
-                      </span>
+            {messages.map((m, i) => (
+              <div key={m.id || `${m.role}-${i}`} className={`chat-msg is-${m.role}`}>
+                <div className="chat-body">
+                  {m.content && (m.role === 'user'
+                    ? <div className="ai-question">{m.content}</div>
+                    : <AiAnswer text={m.content} streaming={m.status === 'running'} breaks={false} />)}
+                  {m.status === 'stopped' && <span className="chat-hint">已停止回答</span>}
+                  {m.status === 'failed' && (
+                    <div className="chat-bubble is-failed">
+                      <div className="chat-fail-head"><AlertTriangle size={14} /> 这一轮没成功</div>
+                      <p>{m.error ?? '未知原因'}</p>
+                      <button
+                        type="button"
+                        className="chat-retry"
+                        onClick={() => setInput(previousUserContent(messages, i))}
+                      >
+                        <RotateCcw size={12} /> 把上一句填回输入框
+                      </button>
                     </div>
-                    <div className="chat-tool-steps">
-                      {c.steps.map((st, i) => (
-                        <s key={st} className={c.status === 'running' ? (i === 0 ? 'on' : '') : 'ok'}>{st}</s>
-                      ))}
-                    </div>
-                    {c.status === 'running' && <div className="chat-tool-bar"><i /></div>}
-                    {c.status === 'done' && c.imageUrl && (
-                      <img className="chat-tool-image" src={c.imageUrl} alt={c.title ?? '生成的图片'} />
-                    )}
-                    {c.status === 'done' && c.openPath && (
-                      <div className="chat-tool-link">
-                        <span>已写入{c.storeName ? ` ${c.storeName}` : ''}{c.title ? ` / ${c.title}` : ''}</span>
-                        <a href={c.openPath} target="_blank" rel="noreferrer">
-                          打开这篇 <ExternalLink size={11} />
-                        </a>
+                  )}
+                </div>
+              </div>
+            ))}
+
+            {toolCards.length > 0 && (
+              <div className="chat-msg is-assistant">
+                <div className="chat-avatar">AI</div>
+                <div className="chat-body">
+                  {toolCards.map((c) => (
+                    <div key={c.toolUseId} className={`chat-tool is-${c.status}`}>
+                      <div className="chat-tool-head">
+                        <Wrench size={13} />
+                        <b>{c.label}</b>
+                        <span className="chat-tool-state">
+                          {c.status === 'running' ? '执行中' : c.status === 'done' ? '完成' : '失败'}
+                        </span>
                       </div>
-                    )}
-                    {c.status === 'done' && !c.imageUrl && !c.openPath && c.message && (
-                      <div className="chat-tool-note">{c.message}</div>
-                    )}
-                    {c.status === 'failed' && (
-                      <div className="chat-tool-note is-bad">{c.message ?? '这一步没成功'}</div>
-                    )}
-                  </div>
-                ))}
+                      <div className="chat-tool-steps">
+                        {c.steps.map((st, i) => (
+                          <s key={st} className={c.status === 'running' ? (i === 0 ? 'on' : '') : 'ok'}>{st}</s>
+                        ))}
+                      </div>
+                      {c.status === 'running' && <div className="chat-tool-bar"><i /></div>}
+                      {c.status === 'done' && c.imageUrl && (
+                        <img className="chat-tool-image" src={c.imageUrl} alt={c.title ?? '生成的图片'} />
+                      )}
+                      {c.status === 'done' && c.openPath && (
+                        <div className="chat-tool-link">
+                          <span>已写入{c.storeName ? ` ${c.storeName}` : ''}{c.title ? ` / ${c.title}` : ''}</span>
+                          <a href={c.openPath} target="_blank" rel="noreferrer">
+                            打开这篇 <ExternalLink size={11} />
+                          </a>
+                        </div>
+                      )}
+                      {c.status === 'done' && !c.imageUrl && !c.openPath && c.message && (
+                        <div className="chat-tool-note">{c.message}</div>
+                      )}
+                      {c.status === 'failed' && (
+                        <div className="chat-tool-note is-bad">{c.message ?? '这一步没成功'}</div>
+                      )}
+                    </div>
+                  ))}
+                </div>
               </div>
+            )}
+
+            {running && !interrupted && lastAssistantIsEmpty(messages) && toolCards.length === 0 && (
+              <div className="ai-conversation-width"><AiPending /></div>
+            )}
+          </div>
+
+          {historyLoading && (
+            <div className="chat-notice" role="status">
+              <span className="chat-dots" aria-hidden="true"><i /><i /><i /></span>
+              <span>正在加载历史消息，加载完成后可发送</span>
             </div>
           )}
-
-          {running && !interrupted && lastAssistantIsEmpty(messages) && toolCards.length === 0 && (
-            <div className="ai-conversation-width"><AiPending /></div>
-          )}
-        </div>
-
-        {historyLoading && (
-          <div className="chat-notice" role="status">
-            <span className="chat-dots" aria-hidden="true"><i /><i /><i /></span>
-            <span>正在加载历史消息，加载完成后可发送</span>
+          <div className="chat-composer ai-conversation-width">
+            {unavailable && !running && !sending && <div className="chat-unavailable" role="status">
+              <span title={unavailable}>通用对话暂不可用</span>
+              {canUseText && <button className="chat-mode" type="button" onClick={() => setUsingText(true)}>
+                {text.exchanges.length ? '继续临时对话' : '用临时文本对话'}
+              </button>}
+              <button type="button" className="chat-recheck" aria-label="重新检查通用对话" title="重新检查通用对话"
+                disabled={checking} onClick={() => void recheck()}><RotateCcw size={16} /></button>
+            </div>}
+            <AiComposer value={input} onChange={setInput} onSubmit={handleSend}
+              placeholder={historyLoading ? '正在加载历史消息' : running ? '正在回答…' : unavailable ? (canUseText ? '可以先写下问题' : '当前仅可查看历史') : messages.length ? '继续追问' : '想聊什么？'}
+              blocked={running || historyLoading || sending || (!!unavailable && !canUseText)}
+              disabled={!input.trim() || !!unavailable || loading} title={unavailable || undefined}
+              busy={running || sending} busyLabel="正在发送" stopPending={!!turn && stopping === turn}
+              onStop={turn ? handleStop : undefined} />
           </div>
-        )}
-        <div className="chat-composer ai-conversation-width">
-          <AiComposer value={input} onChange={setInput} onSubmit={handleSend}
-            placeholder={historyLoading ? '正在加载历史消息' : running ? '正在回答…' : messages.length ? '继续追问' : '想聊什么？'}
-            blocked={running || historyLoading || sending} disabled={!input.trim()}
-            busy={running || sending} busyLabel="正在发送" stopPending={!!turn && stopping === turn}
-            onStop={turn ? handleStop : undefined} />
-        </div>
+        </>}
       </section>
     </div>
   );

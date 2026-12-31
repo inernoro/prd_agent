@@ -1,3 +1,4 @@
+import { useIsMobile } from '@/hooks/useBreakpoint';
 import { AiComposer } from '@/components/design/AiComposer';
 import { useShallow } from 'zustand/react/shallow';
 import { useEffect, useMemo, useState } from 'react';
@@ -90,6 +91,7 @@ const AI_STARTER_EXAMPLES = [
 ];
 
 function WorkflowAiStarter({ onStart, busy }: { onStart: (prompt: string) => void; busy: boolean }) {
+  const isMobile = useIsMobile();
   const [prompt, setPrompt] = useState('');
   function submit() { const t = prompt.trim(); if (t && !busy) onStart(t); }
   return (
@@ -101,7 +103,7 @@ function WorkflowAiStarter({ onStart, busy }: { onStart: (prompt: string) => voi
         </div>
         <AiComposer value={prompt} onChange={setPrompt} onSubmit={submit} sendLabel="AI 生成工作流"
           showLabel blocked={busy} busy={busy} busyLabel="创建中" disabled={!prompt.trim()}
-          placeholder="例如每天收集缺陷数据，生成一份网页报告" />
+          placeholder={isMobile ? '描述工作流' : '例如每天收集缺陷数据，生成一份网页报告'} />
         <div className="flex items-center justify-between gap-2 flex-wrap">
           <div className="flex items-center gap-1.5 flex-wrap">
             {AI_STARTER_EXAMPLES.map((ex) => (

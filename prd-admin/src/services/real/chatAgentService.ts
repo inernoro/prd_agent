@@ -74,8 +74,14 @@ export interface ChatToolCard {
   openPath?: string | null;
 }
 
-export async function listChatSessions(): Promise<ApiResponse<{ items: ChatSession[] }>> {
-  return await apiRequest<{ items: ChatSession[] }>(api.chatAgent.sessions(), { method: 'GET' });
+interface SessionsResult {
+  items: ChatSession[];
+  // Older servers only returned the list.
+  runtime?: { available: boolean; reason?: string | null };
+}
+
+export async function listChatSessions(): Promise<ApiResponse<SessionsResult>> {
+  return await apiRequest<SessionsResult>(api.chatAgent.sessions(), { method: 'GET' });
 }
 
 export async function createChatSession(title?: string): Promise<ApiResponse<{ item: ChatSession }>> {

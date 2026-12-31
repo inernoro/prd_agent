@@ -1,4 +1,5 @@
 
+import './visualComposer.css';
 import { AiComposer } from '@/components/design/AiComposer';
 import { GlassCard } from '@/components/design/GlassCard';
 import { SizePickerButton } from '@/components/visual-agent/SizePickerPanel';
@@ -635,8 +636,8 @@ function QuickInputBox(props: {
             </div>
           )}
 
-          {/* 参考图、模型与尺寸属于本次创作，窄屏独立横滚，发送始终留在输入行。 */}
-          <div className="flex min-h-11 min-w-0 items-center px-1">
+          {/* 参考图、模型与尺寸属于本次创作，小屏压缩工具名称，超大字号仍可横滚。 */}
+          <div className="visual-composer-tools flex min-h-11 min-w-0 items-center px-1">
             <div className="flex items-center gap-[3px] min-w-0 flex-1 overflow-x-auto no-scrollbar">
               <input
                 ref={fileInputRef}
@@ -657,7 +658,7 @@ function QuickInputBox(props: {
                 title={`可点击、拖入或按 ${isMac ? '⌘V' : 'Ctrl+V'} 粘贴参考图`}
               >
                 <Image size={13} />
-                {selectedImage ? '更换参考图' : '参考图'}
+                <span>{selectedImage ? '更换参考图' : '参考图'}</span>
               </button>
               {/* 绘图模型。这条工具行原来没有它——首页是「开始生成」的入口，
                   却看不见也选不了用哪个模型，而换模型是用户能直接感知到结果差异的
@@ -669,7 +670,7 @@ function QuickInputBox(props: {
                   目录还没回来 / 拉失败时给一个禁用的占位，位置和文案都在，只是点不动
                   （Codex PR #1476 P2；no-rootless-tree：不假装有，但也别装作没这回事）。 */}
               {onModelChange && (
-                <span data-tour-id="visual-model-btn" className="inline-flex shrink-0 whitespace-nowrap">
+                <span data-tour-id="visual-model-btn" className="visual-model-slot inline-flex shrink-0 whitespace-nowrap">
                   {modelOptions && modelOptions.length > 0 ? (
                     <ModelPickerButton options={modelOptions} modelId={modelId} onChange={onModelChange} />
                   ) : (
@@ -686,7 +687,7 @@ function QuickInputBox(props: {
                   )}
                 </span>
               )}
-              <span data-tour-id="visual-size-btn" className="inline-flex shrink-0 whitespace-nowrap">
+              <span data-tour-id="visual-size-btn" className="visual-size-slot inline-flex shrink-0 whitespace-nowrap">
                 <SizePickerButton size={selectedSize} onSizeChange={onSelectedSizeChange} availableSizes={availableSizes} />
               </span>
               <button
@@ -695,10 +696,10 @@ function QuickInputBox(props: {
                 onClick={(e) => { e.stopPropagation(); openDefectDialog(); }}
                 className="inline-flex items-center gap-1.5 shrink-0 whitespace-nowrap hover-bg-soft"
                 style={{ minHeight: 36, padding: '0 9px', borderRadius: 'var(--radius-item)', border: 0, background: 'transparent', color: 'var(--text-secondary)', fontSize: 10, cursor: 'pointer' }}
-                title="提交缺陷 (Cmd/Ctrl+B)"
+                aria-label="提交反馈" title="提交缺陷 (Cmd/Ctrl+B)"
               >
                 <Bug size={13} />
-                反馈
+                <span>反馈</span>
               </button>
             </div>
 

@@ -730,6 +730,7 @@ export function QuickCreationAgentPage() {
     </Popover.Root>
   );
   const placeholder = speech.listening ? '正在听，直接说…'
+    : isMobile ? (hasText ? '补充要求（选填）' : '说说想做什么')
     : hasText ? '补充要求（可不填）；想问问题按 Enter' : '说说想做什么，或者放进一份稿件';
   const composer = (
     <div>
