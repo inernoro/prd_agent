@@ -14,7 +14,7 @@ import type { ReleaseCommitRailReader } from './release-commit-rail.js';
 import type { ReleaseCommitClock } from './release-commit-clock.js';
 import type { ReleaseVersionReader } from './release-version-reader.js';
 import type { ReleaseOrderService } from './release-order-service.js';
-import { branchTip, buildReleaseVersionIndex, type PreviewDomainConfig } from './release-version-source.js';
+import { branchTip, buildReleaseVersionIndex, mainEnvironment, type PreviewDomainConfig } from './release-version-source.js';
 import { readReleaseHealthSnapshot } from './release-health-snapshot.js';
 import { computeReleaseDora } from './release-dora.js';
 import { normalizeReleaseEnvironment } from './release-environment.js';
@@ -231,6 +231,7 @@ export async function buildReleaseHub(deps: ReleaseHubDeps, projectId: string, v
 
   return {
     project: { id: project.id, name: project.aliasName || project.name, repo: project.githubRepoFullName || '', mainBranch },
+    main: mainEnvironment(state, project, deps.previewConfig),
     me: releaseActorName(viewer.actor), now: new Date(nowMs).toISOString(), environments, versions, branches, versionsNote: history.unavailableReason || rail.rail.unavailableReason,
     orders: orderViews, rules, attention, recent,
     stats: { windowDays, total: inWindow.length, failed: dora.changeFailure.failed, ratio: dora.changeFailure.ratio, recoveryP50Ms: dora.recovery.p50Ms },

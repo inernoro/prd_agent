@@ -1,7 +1,7 @@
 /**
  * 加环境 / 改配置。加环境分三步（叫什么 → 怎么连 → 发完怎么确认），改配置一页填完。
  *
- *   - 能代填的系统先填：简称从环境名取（「南湖证券」→「南湖」），目录、脚本、健康检查路径照着同项目已有环境来，要改再改。
+ *   - 能代填的系统先填：简称从环境名取（「南湖证券」→「南湖」），怎么发布从仓库里认，目录、健康检查路径照着同项目已有环境来，要改再改。
  *   - 输入宽容：健康检查地址没写 https:// 自动补上，只写了域名就补上路径；整理后的结果写在输入框下面，看得到最后用的是什么。
  *   - 空着不算填错，只是「下一步」不可点，原因用灰字写在底栏。
  *   - 服务器只能从已登记的里选（连接密钥由 CDS 保管，不在这里填）；管理员可以就地登记一台。
@@ -15,10 +15,11 @@ import { Dialog, DialogBody, DialogContent } from '@/components/ui/dialog';
 import { useCanManageConsole } from '@/components/layout/AppShell';
 import { apiRequest } from '@/lib/api';
 import { InlineHostCreator } from '@/pages/release-center/InlineHostCreator';
-import type { ReleaseTarget, RemoteHostOption, TargetsResponse } from '@/pages/release-center/types';
+import type { ReleaseStrategy, ReleaseTarget, RemoteHostOption, TargetsResponse } from '@/pages/release-center/types';
 import { DEFAULT_RELEASE_SCRIPT_FILE } from '../../../../src/domain/release-script-contract';
 import { DialogFoot, DialogHead, PADX, SHEET, Segmented, TXT, calmOpen } from './dialogKit';
 import type { HubData, HubEnvironment } from './hubModel';
+import { ReleaseMethod } from './ReleaseMethod';
 
 type Kind = 'production' | 'staging' | 'other';
 interface Draft { name: string; short: string; group: 'internal' | 'customer'; kind: Kind; hostRef: string; appPath: string; script: string; url: string }
@@ -47,7 +48,7 @@ export function cleanHealthUrl(raw: string, defaultPath = DEFAULT_HEALTH_PATH): 
     return url.toString();
   } catch { return withScheme; }
 }
-function urlProblem(url: string): string {
+export function urlProblem(url: string): string {
   try { return ['http:', 'https:'].includes(new URL(url).protocol) && new URL(url).hostname ? '' : '地址要以 https:// 或 http:// 开头'; } catch { return '地址写成 app.customer.example 这样'; }
 }
 
@@ -77,6 +78,8 @@ export function EnvWizard({ data, env, onClose, onSave }: { data: HubData; env?:
     hostRef: env?.hostRef ?? '', appPath: env?.appPath ?? common(others.map((e) => e.appPath), ''),
     script: env?.script || common(others.filter((e) => e.mode === 'project-script').map((e) => e.script), DEFAULT_RELEASE_SCRIPT_FILE), url: env?.url ?? '',
   });
+  /* 新环境怎么发布：从仓库里认，不再固定用一个不一定存在的脚本 */
+  const [strategy, setStrategy] = useState<ReleaseStrategy | undefined>();
   const [hosts, setHosts] = useState<RemoteHostOption[] | null>(null);
   const [target, setTarget] = useState<ReleaseTarget | undefined>();
   const [hostError, setHostError] = useState('');
@@ -107,12 +110,12 @@ export function EnvWizard({ data, env, onClose, onSave }: { data: HubData; env?:
   const short = shortTouched ? draft.short : autoShort(draft.name);
   const url = cleanHealthUrl(draft.url, healthPath);
   const host = hosts?.find((h) => h.id === draft.hostRef);
-  const scriptEditable = !editing || env!.mode === 'project-script';
+  const scriptEditable = editing && env!.mode === 'project-script';
   const advanced = `/release-center/advanced?${new URLSearchParams({ project: projectId, section: 'config', ...(env ? { target: env.id } : {}) })}`;
   /* 空着不算错（只是不能下一步）；写了但用不了才提示 */
   const problems = [
     !draft.name.trim() ? '先填环境名' : '',
-    !draft.hostRef ? '先选一台服务器' : !draft.appPath.trim() ? '先填站点目录' : !/^\/.+/.test(draft.appPath.trim()) ? '站点目录要写完整路径，例如 /opt/shop' : scriptEditable && !draft.script.trim() ? '先填发布脚本' : '',
+    !draft.hostRef ? '先选一台服务器' : !draft.appPath.trim() ? '先填站点目录' : !/^\/.+/.test(draft.appPath.trim()) ? '站点目录要写完整路径，例如 /opt/shop' : scriptEditable && !draft.script.trim() ? '先填发布脚本' : !editing && !strategy ? '先选怎么发布' : strategy?.mode === 'project-script' && !strategy.scriptFile?.trim() ? '先填脚本路径' : '',
     !url ? '先填健康检查地址' : urlProblem(url),
   ];
   const stepProblem = problems[step];
@@ -154,7 +157,8 @@ export function EnvWizard({ data, env, onClose, onSave }: { data: HubData; env?:
       {scriptEditable ? (
         <label className="flex flex-col gap-1.5"><Label>发布脚本（仓库里的路径，执行前核对哈希）</Label><input className={`${field} cds-ident`} value={draft.script} onChange={(e) => set('script', e.target.value)} autoCapitalize="none" spellCheck={false} /></label>
       ) : null}
-      <Hint>{scriptEditable ? '用 Compose、静态文件或已有命令发布的，去' : '这个环境不是用仓库里的脚本发布，发布方式去'}<Link to={advanced} className="mx-1 text-primary hover:underline" data-action="wizard-advanced">发布配置</Link>{scriptEditable ? '里加。' : '里改。'}</Hint>
+      {!editing ? <ReleaseMethod projectId={projectId} branch={data.project.mainBranch} value={strategy} onChange={setStrategy} /> : null}
+      <Hint>{editing ? '换别的发布方式去' : '要改构建命令、Compose 项目名这些细项，加完去'}<Link to={advanced} className="mx-1 text-primary hover:underline" data-action="wizard-advanced">发布配置</Link>{editing ? '里改。' : '里调。'}</Hint>
     </div>,
     <div key="2" className="flex flex-col gap-4">
       <label className="flex flex-col gap-1.5">
@@ -181,7 +185,7 @@ export function EnvWizard({ data, env, onClose, onSave }: { data: HubData; env?:
       appPath: draft.appPath.trim(), healthcheckUrl: url,
       ...(moved ? { privateKeyRef: host.id, host: host.host, port: host.sshPort, user: host.sshUser } : {}),
       ...(editing && kind === env!.environment ? {} : { isCanonical: draft.group === 'internal' && !hasPrimary(kind) }),
-      ...(!editing ? { projectId, strategy: { mode: 'project-script', scriptFile: draft.script.trim() } }
+      ...(!editing ? { projectId, strategy }
         : scriptEditable && draft.script.trim() !== env!.script ? { strategy: { ...target?.strategy, mode: 'project-script', scriptFile: draft.script.trim() } } : {}),
     };
     try { await onSave(payload); }
