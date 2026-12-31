@@ -13,10 +13,13 @@ public static class McpReliefPolicy
     public const string Rate = "rate";
     public static readonly string[] Kinds = { McpUsageService.KindWrite, McpUsageService.KindImage, Rate };
 
-    public static bool CanManage(AgentApiKey key, ClaimsPrincipal user, string userId, DateTime now) =>
+    public static bool IsOwnerSession(AgentApiKey key, ClaimsPrincipal user, string userId) =>
         key.OwnerUserId == userId && user.Identity?.IsAuthenticated == true
-        && !user.HasClaim(c => c.Type is "agentApiKeyId" or "appId" || c.Type == "authType" && c.Value is "agent-apikey" or "ai-access-key")
-        && AgentApiKey.IsUsableAt(key, now, out _);
+        && !user.HasClaim(c => c.Type is "agentApiKeyId" or "appId" or "isAiSuperAccess" or "isStableSmokeAccess"
+            || c.Type == "authType" && c.Value is "agent-apikey" or "ai-access-key" or "stable-smoke-signature");
+
+    public static bool CanManage(AgentApiKey key, ClaimsPrincipal user, string userId, DateTime now) =>
+        IsOwnerSession(key, user, userId) && AgentApiKey.IsUsableAt(key, now, out _);
 
     public static McpLimitState Limit(AgentApiKey? key, string kind, DateTime now)
     {
@@ -29,6 +32,8 @@ public static class McpReliefPolicy
         };
         var active = key?.McpRelief?.Active.FirstOrDefault(e => e.Kind == kind && e.Action == "boost"
             && e.DeploymentSlug == DeploymentScope.CurrentDurable && e.ActorUserId == key.OwnerUserId
+            && (e.VoiceGrantId == null || (kind == McpUsageService.KindWrite && e.After == VoiceWriteDelegation.Today
+                && VoiceWriteDelegation.Current(key, now)?.Id == e.VoiceGrantId))
             && e.At <= now && e.ExpiresAt > now && e.BaseLimit == normal && e.After > normal && e.After <= cap);
         var current = active?.After ?? normal;
         int? next = current >= cap || current < 1 ? null
@@ -61,14 +66,28 @@ public static class McpReliefPolicy
     {
         var old = key.McpRelief ?? new();
         var active = old.Active.Where(e => e.ExpiresAt > now).ToList();
+        var grants = old.VoiceGrants?.Where(g => g.ExpiresAt == null || g.ExpiresAt > now).ToList();
         foreach (var stamp in events)
         {
+            if (stamp.Action == "voice-grant") continue;
+            if (stamp.Action == "voice-revoke" && stamp.VoiceGrantId != null)
+            {
+                grants?.RemoveAll(g => g.Id == stamp.VoiceGrantId && g.DeploymentSlug == stamp.DeploymentSlug);
+                active.RemoveAll(e => e.VoiceGrantId == stamp.VoiceGrantId && e.DeploymentSlug == stamp.DeploymentSlug);
+                continue;
+            }
+            if ((stamp.Action == "settings" && stamp.Kind == McpUsageService.KindWrite)
+                || stamp.Action is "read-only-on" or "voice-disabled")
+            {
+                grants = null;
+                active.RemoveAll(e => e.VoiceGrantId != null);
+            }
             // 修改长期上限是密钥级操作，避免日后改回旧值导致先前的放行复活。
             active.RemoveAll(e => e.Kind == stamp.Kind &&
                 (stamp.Action == "settings" || e.DeploymentSlug == stamp.DeploymentSlug));
             if (stamp.Action == "boost") active.Add(stamp);
         }
-        return new() { Active = active, History = old.History.Concat(events).TakeLast(100).ToList() };
+        return new() { Active = active, VoiceGrants = grants, History = old.History.Concat(events).TakeLast(100).ToList() };
     }
 
     public static (string? Kind, int? Limit) Denial(McpCallLog log)

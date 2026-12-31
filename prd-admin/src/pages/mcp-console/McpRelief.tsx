@@ -21,8 +21,16 @@ function full(c: McpClientDto, state: McpLimitState, images = 1) {
     : !!c.rateBlockedUntil && Date.parse(c.rateBlockedUntil) > Date.now();
 }
 
-function eventText(e: McpReliefEvent) {
+export function eventText(e: McpReliefEvent) {
+  if (e.action === 'voice-grant') return '已授权设备临时放行 · 每日写入上限未变';
+  if (e.action === 'voice-revoke') return e.before !== e.after
+    ? `已撤销设备授权 · 写入 ${e.before} → ${e.after} 次` : '已撤销设备授权';
+  if (e.action === 'voice-disabled') return '停用客户端或移除配音权限，设备授权已解除';
   if (e.kind === 'permission') {
+    if (e.action === 'read-only-on') return '开启只读模式';
+    if (e.action === 'read-only-off') return '关闭只读模式';
+    if (e.action === 'block-destructive-on') return '开启防破坏保护';
+    if (e.action === 'block-destructive-off') return '关闭防破坏保护';
     if (e.action === 'auto') return '改为跟随本人权限';
     if (e.action === 'manual') return '改为自定义权限';
     return `授权 ${e.scope ?? ''}`;
@@ -43,7 +51,8 @@ export function ReliefHistory({ clients }: { clients: McpClientDto[] }) {
         {!entries.length && <p>暂无操作记录。早期的调整可在调用记录中查看当前状态。</p>}
         {entries.map(({ c, e }) => <div key={e.id}>
           <strong>{eventText(e)}</strong>
-          <span className="actor">{c.name} · {e.actorName} 手动操作</span>
+          <span className="actor">{c.name} · {e.actorName}{e.voiceGrantId && e.action === 'boost' ? ' 授权的设备执行' : ' 手动操作'}
+            {e.voiceGrantId && ` · 授权 ${e.voiceGrantId.slice(0, 8)}`}</span>
           <small>{local(e.at)}{e.expiresAt && ` · 原定到期 ${local(e.expiresAt)}`}</small>
           {e.sourceLogId && <small>关联调用 {e.sourceLogId}</small>}
         </div>)}
@@ -145,7 +154,7 @@ export function CallRelief({ call, client, onChanged, onManage }: {
   const status = blocked ? '仍受限' : lifted && event ? '已放行' : lifted ? '上限已调高' : rate ? '该分钟已结束' : '额度已恢复';
   return <div className="mcp-limit-status">
     <span className={blocked ? 'mcp-limit-warn' : 'mcp-limit-ok'}>{status} · {label[state.kind]} {describe(state)}</span>
-    {event && lifted && <small>{event.actorName} · {local(event.at)}</small>}
+    {event && lifted && <small>{event.actorName}{event.voiceGrantId && ' 授权的设备'} · {local(event.at)}</small>}
     {state.expiresAt && <small>有效至 {local(state.expiresAt)}</small>}
     {(blocked || (rate && !lifted)) && <LimitAction state={state} client={client} onChanged={onChanged} source={call.id} />}
   </div>;
