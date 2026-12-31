@@ -1283,11 +1283,16 @@ jobs:
           cache-dependency-path: cds/pnpm-lock.yaml
       - name: Install locked dependencies
         run: pnpm install --frozen-lockfile && pnpm run install:web
+      - name: Check floating inventory, framework scope and browser test coverage
+        run: |
+          node scripts/dropdown-inventory.mjs
+          pnpm exec vitest run tests/lint/cds-web-smoke-scope.test.ts tests/services/cds-prebuilt-publish.test.ts \
+            tests/routes/design-framework-v3-system.test.ts tests/web/design-pages-topbar-unification.test.ts
       - name: Check framework adoption in desktop and mobile Chrome
         env:
           CDS_FRAMEWORK_EVIDENCE_DIR: ${{ runner.temp }}/framework-adoption
         run: |
-          pnpm exec vitest run tests/web/design-v2-workspace.test.ts -t '已发布框架待采用时|框架采用页'
+          pnpm exec vitest run tests/web/design-v2-workspace.test.ts -t '已发布框架待采用时|框架采用页|全屏框架切换菜单'
       - name: Keep framework adoption screenshots
         if: always() && needs.changes.outputs.cds_framework == 'true'
         uses: actions/upload-artifact@v4

@@ -5876,32 +5876,11 @@ export function FrameworkFullscreenCanvas({
     window.addEventListener('resize', sync);
     return () => window.removeEventListener('resize', sync);
   }, []);
-  const fwMenuWrapRef = useRef<HTMLDivElement>(null);
   const fwMenuBtnRef = useRef<HTMLButtonElement>(null);
   const canvasMoreBtnRef = useRef<HTMLButtonElement>(null);
   const fwMenuId = useId();
   const canvasMoreId = useId();
 
-  useEffect(() => {
-    if (!fwMenuOpen) return;
-    const onPointerDown = (e: PointerEvent) => {
-      if (fwMenuWrapRef.current && !fwMenuWrapRef.current.contains(e.target as Node)) {
-        setFwMenuOpen(false);
-      }
-    };
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        setFwMenuOpen(false);
-        fwMenuBtnRef.current?.focus();
-      }
-    };
-    document.addEventListener('pointerdown', onPointerDown);
-    document.addEventListener('keydown', onKeyDown);
-    return () => {
-      document.removeEventListener('pointerdown', onPointerDown);
-      document.removeEventListener('keydown', onKeyDown);
-    };
-  }, [fwMenuOpen]);
   const { activeTier, setActiveTier } = useGovernanceState(workspace, command);
   const urlTier = params.get('tier');
   const effectiveTier: GovernanceTierId =
@@ -6148,7 +6127,7 @@ export function FrameworkFullscreenCanvas({
               <span>返回工作台</span>
             </button>
 
-            <div ref={fwMenuWrapRef} className="fw2-more-menu" data-open={fwMenuOpen || undefined}>
+            <div className="fw2-more-menu" data-open={fwMenuOpen || undefined}>
               <button
                 type="button"
                 ref={fwMenuBtnRef}
@@ -6156,19 +6135,25 @@ export function FrameworkFullscreenCanvas({
                 data-testid="canvas-fw-switcher"
                 aria-haspopup="menu"
                 aria-expanded={fwMenuOpen}
-                aria-controls={fwMenuId}
+                aria-controls={fwMenuOpen ? fwMenuId : undefined}
                 onClick={() => setFwMenuOpen(open => !open)}
               >
                 <span>{activeCatalogItem?.label ?? profile.id}</span>
                 {currentRev && <small className="fw2-studio-fw-ver">v{currentRev.version}</small>}
                 <ChevronDown size={13} />
               </button>
-              <div
+              {/* 静态导出也保留本项目可切换的框架清单。浏览器中只在展开时挂载。 */}
+              <AnchoredPopover
                 id={fwMenuId}
                 role="menu"
                 aria-label="切换系统设计框架"
                 className="fw2-more-popover fw2-studio-dropdown"
+                open={fwMenuOpen || typeof document === 'undefined'}
                 hidden={!fwMenuOpen}
+                anchorRef={fwMenuBtnRef}
+                align="start"
+                widthRem={15}
+                onDismiss={() => setFwMenuOpen(false)}
               >
                 {catalog.map(item => (
                   <button
@@ -6187,7 +6172,7 @@ export function FrameworkFullscreenCanvas({
                     <span>{item.label}</span>
                   </button>
                 ))}
-              </div>
+              </AnchoredPopover>
             </div>
           </div>
 
