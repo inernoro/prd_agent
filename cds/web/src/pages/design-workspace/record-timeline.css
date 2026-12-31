@@ -100,7 +100,7 @@
 .rt article>i{width:24px;height:24px;left:-12px;top:19px}
 .rt .rt-report small{display:none}
 .rt article .rt-now{top:20px}
-.rt .rt-report{gap:6px;font-size:12px}
+.rt .rt-report{gap:6px}
 .rt .rt-next{display:grid;grid-template-columns:auto 1fr auto;gap:6px 10px;padding:10px 11px}
 .rt .rt-next b,.rt .rt-next>svg:last-child{grid-row:1/3}
 .rt .rt-next>svg:last-child{grid-column:3}.rt .rt-next>svg:not(:last-child){display:none}
@@ -428,7 +428,6 @@
 }
 
 .rt:has(> dialog[open]) > :is(.rt-scroll, aside) { overflow: hidden; }
-@media (max-width: 640px) { .rt .rt-body select#da-screen { min-height: 40px; } }
 
 /* 手机在同一个原话弹窗里纵向阅读多列表格，保留列头语义和单元格中的原链接。 */
 @media (max-width: 735px) {
@@ -529,10 +528,14 @@
   :is(.dw-workspace .dw-head--draft, .dw-mobile-draft) .dw-draft-bar .dw-draft-actions > :is(button,details.dw-info) { margin-inline-start: 5px; }
   :is(.dw-workspace .dw-head--draft, .dw-mobile-draft) .dw-draft-actions > button, :is(.dw-workspace .dw-head--draft, .dw-mobile-draft) .dw-draft-actions details > summary,
   .dw-workspace .dw-head--draft .dw-tab, .rt-tools button, .rt-snapshot button.ep-button,
-  .rt button:is([data-close], [data-future], .rt-reason-link), .rt .rt-pager button, .rt .rt-links button { position: relative; }
+  .rt button:is([data-close], [data-future], .rt-reason-link, .rt-next-link, .rt-diff, .rt-report, .da-link, .rt-trace-link, .rt-deploy),
+  .rt :is(.rt-pager, .rt-links, .rt-trace-detail) button, .rt :is(.da, .rt-ids, .rt-coedit-group) summary, .rt .rt-text td a,
+  .dw-mobile-draft .dw-info-panel :is(.ep-button, .ep-link) { position: relative; }
   :is(.dw-workspace .dw-head--draft, .dw-mobile-draft) .dw-draft-actions > button::after, :is(.dw-workspace .dw-head--draft, .dw-mobile-draft) .dw-draft-actions details > summary::after,
   .rt-tools button::after, .rt-snapshot button.ep-button::after,
-  .rt button:is([data-close], [data-future], .rt-reason-link)::after, .rt .rt-pager button::after, .rt .rt-links button::after {
+  .rt button:is([data-close], [data-future], .rt-reason-link, .rt-next-link, .rt-diff, .rt-report, .da-link, .rt-trace-link, .rt-deploy)::after,
+  .rt :is(.rt-pager, .rt-links, .rt-trace-detail) button::after, .rt :is(.da, .rt-ids, .rt-coedit-group) summary::after, .rt .rt-text td a::after,
+  .dw-mobile-draft .dw-info-panel :is(.ep-button, .ep-link)::after {
     content: '';
     position: absolute;
     inset: 50% auto auto 50%;
@@ -567,15 +570,15 @@
   .rt-snapshot > div { gap: 12px; }
   .rt .rt-scroll { --rt-plan-offset: 46px; }
   .rt button.rt-line { height: 36px; margin-block: 5px; }
-  .rt dialog nav:not(.rt-pager) { display: grid; row-gap: 12px; }
-  .rt dialog nav:not(.rt-pager) button { min-height: 34px; padding-block: 4px; position: relative; }
+  .rt dialog nav:not(.rt-pager), .rt dialog .rt-nav-group { display: grid; row-gap: 12px; }
+  .rt dialog nav:not(.rt-pager) button { min-height: 34px; padding-block: 0; position: relative; font-size: 13px; line-height: 17px; }
   .rt dialog nav:not(.rt-pager) button::after {
     content: ''; position: absolute; inset: 50% 0 auto; transform: translateY(-50%); min-height: 46px; height: 100%;
   }
   .rt .rt-excerpt { min-width: 0; min-height: 46px; gap: 6px; flex-wrap: nowrap; }
   .rt .rt-excerpt .rt-copy { min-width: 0; flex: 1; }
   .rt .rt-excerpt > .rt-copy > svg:last-child { display: none; }
-  .rt .rt-excerpt > button { justify-content: center; width: 46px; font-size: 12px; flex: none; color: var(--soft); }
+  .rt .rt-excerpt > button { justify-content: center; width: 46px; font-size: 13px; flex: none; color: var(--soft); }
   .rt .rt-excerpt.rt-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; }
   .rt .rt-excerpt.rt-row > .rt-copy { display: contents; }
   .rt .rt-excerpt.rt-row > button { grid-column: 3; grid-row: 1 / 3; }
@@ -656,7 +659,33 @@
   .cds-main .dw-workspace--log .rt-bar { container: record-tools / inline-size; --rt-min: 45px; }
   .rt .rt-scroll { --left: 16px; --width: 100%; }
   .rt article > time { display: none; }
-  .rt .rt-tools button, .rt .rt-excerpt > button { font-size: 13px; }
+  .rt-bar .rt-tools button, .rt-snapshot button.ep-button, .rt .rt-diff,
+  .rt button.rt-line, .rt .rt-next b, .rt .rt-next > span > small, .rt .rt-run b, .rt .rt-trace, .rt .rt-cell,
+  .rt .rt-links button, .rt .rt-photo figcaption button, .rt button:is([data-future], .rt-reason-link) { font-size: 13px; }
+  .rt .rt-next b, .rt button.rt-next-link { line-height: 17px; }
+  .rt .rt-role { font-size: 12px; }
+  .dw-workspace--log .rt h3, .rt :is(.rt-followup, .rt-tracked) strong { font-size: 14px; }
+  .rt button.rt-diff { padding-block: 6px; }
+  /* 展开后仍给相邻的触区留出位置，原生选择器本身要能接住边缘的点按。 */
+  .rt .da, .rt .da-title, .dw-mobile-draft .dw-quick-status-actions { row-gap: 12px; }
+  .rt :is(.rt-ids, .rt-coedit-group) summary { line-height: 17px; padding-block: 8px; margin-block: 6px; }
+  /* 末项的外边距会穿过父容器，与下一条历史记录的外边距折叠。 */
+  .rt .rt-coedit > button.rt-report { margin-block-end: 12px; }
+  .rt .da .da-link { line-height: 17px; }
+  /* 只收起索引里的长标题。日期、箭头常驻，点开仍能读原文。 */
+  .rt dialog nav button[data-jump] { padding-inline: 6px; gap: 6px; }
+  .rt dialog nav button[data-jump] > i { flex: none; }
+  .rt dialog nav button[data-jump] > span, .rt .da .da-link > span {
+    min-width: 0; overflow-wrap: anywhere; overflow: hidden;
+    display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+  }
+  .rt .da details > div { margin-block: 12px; }
+  .rt .rt-trace-detail .rt-cell:has(button) { margin-top: 12px; }
+  .rt .da-picker { padding-block: 2px; }
+  .rt .rt-text td a, .dw-mobile-draft .dw-info-panel :is(.ep-button, .ep-link) {
+    display: inline-flex; align-items: center; min-height: 34px; min-width: 34px; font-size: 13px;
+  }
+  .rt .rt-text td a { min-width: 46px; margin-block: 6px; overflow-wrap: anywhere; }
   .rt dialog, .rt dialog[aria-label="查看大图"] {
     margin: auto 0 0; width: 100%; max-width: none; max-height: 90dvh;
     border: 0; border-radius: 16px 16px 0 0;
