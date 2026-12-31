@@ -243,12 +243,13 @@ internal static partial class ApiLogQueries
     }
 
     // 每条记录只判断一次时间。迟到组的键不全时仍有精确总数，只放弃增量刷新。
-    private static BsonDocument VisibleAt(OpenTime cutoff)
+    private static BsonDocument VisibleAt(OpenTime cutoff, BsonDateTime? before = null)
     {
         var end = new BsonDateTime(cutoff.At!.Value);
         BsonDocument Visible(string name) => new("$lte", new BsonArray { name, end });
+        var started = before == null ? Visible("$StartedAt") : new BsonDocument("$lt", new BsonArray { "$StartedAt", before });
         return cutoff.ExcludeRunning
-            ? new BsonDocument("$and", new BsonArray { Visible("$StartedAt"), Visible("$EndedAt") })
+            ? new BsonDocument("$and", new BsonArray { started, Visible("$EndedAt") })
             : Visible("$StartedAt");
     }
 
@@ -271,7 +272,7 @@ internal static partial class ApiLogQueries
 
     private static async Task<RefreshResult> RefreshAsync(IMongoCollection<ApiRequestLog> logs,
         FilterDefinition<ApiRequestLog> filter, OpenTime cutoff, Block? previous, int take,
-        BsonDateTime? floor, bool trackOldest, QueryLifetime source, long started, CancellationToken ct)
+        BsonDateTime? floor, bool trackOldest, QueryLifetime source, long started, CancellationToken ct, PreviewTail? tail)
     {
         WriteStamp? stamp = null;
         BsonValue? anchor = null;
@@ -286,13 +287,17 @@ internal static partial class ApiLogQueries
             var plan = await InspectAsync(logs, filter, cutoff, previous, take, started, probe.Token);
             if (plan.Updated != null) return plan.Updated;
             (stamp, anchor, running) = (plan.Stamp, plan.Anchor, plan.Active);
+            // 分段统计共用完整统计的截止点，不占用增量探测的短时预算。
+            if (previous == null && tail != null && stamp != null && anchor != null &&
+                await CountPrefixAsync(logs, filter, cutoff, tail, stamp, anchor, running, source, started, ct) is { } joined)
+                return joined;
         }
         catch (Exception ex) when (ex is MongoException or TimeoutException or OperationCanceledException)
         {
             // 等待扫描锁或核对中用完总预算时，已无法重算，保留原请求超时语义。
             _ = ProbeBudget(Stopwatch.GetElapsedTime(started), ct);
             ProbeFailures.Record();
-            Serilog.Log.Warning("API 日志增量核对失败，改用完整统计。Failure={Failure} MongoCode={Code}",
+            Serilog.Log.Warning("API 日志边界核对失败，改用完整统计。Failure={Failure} MongoCode={Code}",
                 ex.GetType().Name, (ex as MongoCommandException)?.Code);
         }
 
@@ -440,7 +445,8 @@ internal static partial class ApiLogQueries
     // 页面重入时其他请求会在点查期间结束。只核对这段新追加的记录，不反复重查整个尾段。
     // 仍以先前已经读完的物理边界发布，下次刷新会正常纳入这批记录。
     private static async Task<bool> OnlyLaterAsync(IMongoCollection<ApiRequestLog> logs, WriteStamp before,
-        WriteStamp after, BsonValue anchor, OpenTime cutoff, long started, CancellationToken ct)
+        WriteStamp after, BsonValue anchor, OpenTime cutoff, long started, CancellationToken ct,
+        List<BsonDocument>? observed = null)
     {
         if (before.AppendLength(after) is not int n || n > 64) return false;
         if (n == 0) return before with { Writes = after.Writes } == after;
@@ -453,7 +459,7 @@ internal static partial class ApiLogQueries
             .AppendStage<BsonDocument>(new BsonDocument("$project", new BsonDocument
             {
                 { "_id", 1 }, { "bytes", new BsonDocument("$bsonSize", "$$ROOT") },
-                { "StartedAt", 1 }, { "EndedAt", 1 }
+                { "StartedAt", 1 }, { "EndedAt", 1 }, { "AppName", 1 }, { "ClientType", 1 }, { "Status", 1 }
             })).ToListAsync(ct);
         var until = BsonUtils.ToMillisecondsSinceEpoch(cutoff.At.Value);
         bool Later(BsonDocument row, string field) => row.GetValue(field, BsonNull.Value) is BsonDateTime dt &&
@@ -462,7 +468,9 @@ internal static partial class ApiLogQueries
             !rows.Take(n).All(row => Later(row, "StartedAt") || cutoff.ExcludeRunning && Later(row, "EndedAt")))
             return false;
         // 最后一次读取若又有追加，尚未核对其时间，不能据此发布早先的总数。
-        return after == await ReadStampAsync(logs, started, ct);
+        if (after != await ReadStampAsync(logs, started, ct)) return false;
+        observed?.AddRange(rows.Take(n));
+        return true;
     }
 
     private static async Task<((Position[] Keys, long Count, long Bytes) Window, BsonArray? Deferred)?> RecheckAsync(IMongoCollection<ApiRequestLog> logs,

@@ -301,6 +301,7 @@ internal static partial class ApiLogQueries
             // 预览只借用排序下界，避免换进程后在预览和核对中各读三万行。下界不参与过滤，
             // 不能证明旧结果有效。统计仍须核对全部排序键，重算时仍检查候选是否填满。
             BsonDocument? shared = null;
+            PreviewTail? tail = null;
             if (previousFloor == null && DefaultScope(filter, cutoff, size) is { } defaultScope)
             {
                 var time = clock ?? TimeProvider.System;
@@ -312,15 +313,17 @@ internal static partial class ApiLogQueries
                     if (shared != null)
                         previousFloor = Restore(cache, defaultScope, logs, scope, time, null, shared)?.Floor;
                 }
+                if (previousFloor == null && SupportsCheckpoints(logs))
+                    tail = await PreviewTailAsync(logs, filter, cutoff, take, started, ct);
             }
             var previewFilter = cutoff.Apply(filter);
             HistoryPage SavePreview(Position[] keys, List<ApiRequestLog> rows, BsonDateTime? floor)
             {
                 var address = new Address(Guid.NewGuid().ToString("N"), scope);
                 cache.Add(new Block(address, 0, null, keys,
-                    keys.Sum(k => k.Bytes) + (shared == null ? 0 : ResumeCache.MaxPayload),
+                    keys.Sum(k => k.Bytes) + (shared == null ? 0 : ResumeCache.MaxPayload) + (tail?.Bytes ?? 0),
                     new QueryLifetime(clock ?? TimeProvider.System))
-                    { Floor = floor, Cutoff = cutoff, ReadStarted = started, SharedPreview = shared });
+                    { Floor = floor, Cutoff = cutoff, ReadStarted = started, SharedPreview = shared, Tail = tail });
                 return new(rows, null, address.Key, HistoryKey: address.Key, PreviewHasMore: keys.Length > size);
             }
 
@@ -332,6 +335,15 @@ internal static partial class ApiLogQueries
                 var ids = new BsonArray(keys.Take(size).Select(k => k.Id));
                 var rows = await ReadRowsAsync(logs, previewFilter, ids, started, ct);
                 if (MatchRows(rows, keys.AsSpan(0, size))) return SavePreview(keys, rows, previousFloor);
+            }
+
+            if (tail != null)
+            {
+                var keys = tail.Keys.Take(1500).ToArray();
+                var ids = new BsonArray(keys.Take(size).Select(k => k.Id));
+                var rows = await ReadRowsAsync(logs, previewFilter, ids, started, ct);
+                ValidateRows(rows, keys.AsSpan(0, size));
+                return SavePreview(keys, rows, new BsonDateTime(tail.Keys[^1].Millis));
             }
 
             var sample = await logs.Aggregate(new AggregateOptions

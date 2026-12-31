@@ -22,7 +22,8 @@ internal static partial class ApiLogQueries
         return paths;
     }
 
-    internal static bool IncludeFilterOptions(BsonDocument group, FilterDefinition<ApiRequestLog> filter, OpenTime cutoff)
+    internal static bool IncludeFilterOptions(BsonDocument group, FilterDefinition<ApiRequestLog> filter, OpenTime cutoff,
+        BsonDateTime? before = null)
     {
         if (DefaultPaths(filter, cutoff) is not { } paths) return false;
 
@@ -34,7 +35,7 @@ internal static partial class ApiLogQueries
         group["_id"] = new BsonDocument("$cond", new BsonArray
         {
             running, "running",
-            new BsonDocument("$cond", new BsonArray { excludedPath, BsonNull.Value, VisibleAt(cutoff) })
+            new BsonDocument("$cond", new BsonArray { excludedPath, BsonNull.Value, VisibleAt(cutoff, before) })
         });
         group["AppName"] = new BsonDocument("$addToSet", "$AppName");
         group["ClientType"] = new BsonDocument("$addToSet", "$ClientType");
