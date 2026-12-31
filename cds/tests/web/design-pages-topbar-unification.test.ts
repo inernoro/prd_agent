@@ -31,7 +31,7 @@ describe('4 个同类设计页大小窗口顶栏统一收口与 375 P0 防回归
     const designCss = read('pages/design-workspace/design.css');
     expect(designCss).toContain('padding: 4.125rem calc(0.75rem + var(--dw-panel)) 5.25rem 0.75rem;');
     expect(designCss).toMatch(/@media \(max-width: 767px\)[\s\S]*\.dw-stage\[data-idle\] > :is\(header, \.dw-canvas-tools, \.dw-strip\)[\s\S]*opacity: 1 !important;/);
-    expect(designCss).toContain('.dw-stage .dw-fit {\n    overflow: hidden;');
+    expect(designCss).toContain('.dw-stage .dw-fit {\n    overflow: auto;\n    scrollbar-width: none;');
   });
 
   it('设计框架详情页：统一标题行与右侧控件为 2rem 等高基线，消除 44px 橙砖与 375 页签横向溢出', () => {

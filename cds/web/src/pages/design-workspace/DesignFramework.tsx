@@ -5846,12 +5846,7 @@ export function FrameworkFullscreenCanvas({
   const [isMobileCanvas, setIsMobileCanvas] = useState(() =>
     typeof window !== 'undefined' && window.innerWidth < 768,
   );
-  useEffect(() => {
-    const sync = () => setIsMobileCanvas(window.innerWidth < 768);
-    sync();
-    window.addEventListener('resize', sync);
-    return () => window.removeEventListener('resize', sync);
-  }, []);
+  const prevMobileCanvasRef = useRef(isMobileCanvas);
   const [viewMode, setViewMode] = useState<'board' | 'single' | 'scroll'>(() =>
     typeof window !== 'undefined' && window.innerWidth < 768 ? 'single' : 'board',
   );
@@ -5863,6 +5858,24 @@ export function FrameworkFullscreenCanvas({
   const [fwMenuOpen, setFwMenuOpen] = useState(false);
   const [canvasMoreOpen, setCanvasMoreOpen] = useState(false);
   const [mobileSheetOpen, setMobileSheetOpen] = useState(false);
+  useEffect(() => {
+    const sync = () => {
+      const mobile = window.innerWidth < 768;
+      if (mobile !== prevMobileCanvasRef.current) {
+        prevMobileCanvasRef.current = mobile;
+        setIsMobileCanvas(mobile);
+        setMobileSheetOpen(false);
+        setFwMenuOpen(false);
+        setCanvasMoreOpen(false);
+        if (mobile) {
+          setViewMode(prev => (prev === 'board' ? 'single' : prev));
+        }
+      }
+    };
+    sync();
+    window.addEventListener('resize', sync);
+    return () => window.removeEventListener('resize', sync);
+  }, []);
   const fwMenuWrapRef = useRef<HTMLDivElement>(null);
   const fwMenuBtnRef = useRef<HTMLButtonElement>(null);
   const canvasMoreBtnRef = useRef<HTMLButtonElement>(null);
@@ -6300,7 +6313,7 @@ export function FrameworkFullscreenCanvas({
                     type="button"
                     role="menuitem"
                     className="fw2-more-item"
-                    data-testid="switch-latest-for-custom-board"
+                    data-testid="canvas-more-switch-latest"
                     onClick={() => {
                       setCanvasMoreOpen(false);
                       switchToLatestRevision();

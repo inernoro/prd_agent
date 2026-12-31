@@ -88,8 +88,7 @@ PRD Agent / MAP 的共用规则在这里维护，根 `CLAUDE.md` 直接导入。
 - 第三方调用、回调、解析或日志变更先读[响应审计](.claude/rules/external-response-audit.md)，转化结果前持久化与请求关联的脱敏响应证据，覆盖异常。
 
 ## 按任务读取规则与技能
-- MAP 界面先按[设计规范](.design/map-admin/rules.md)用 [map-design](.claude/skills/map-design/SKILL.md)。CDS 导航读[切换动效](.claude/rules/cds-page-motion.md)。
-- 全部前端改版、顶栏控件、滚动/动效优化与交付自审自动遵循[前端工艺与免提醒审查](.claude/rules/proactive-ui-craftsmanship.md)、[米多审查镜头](.claude/rules/miduo-review-lens.md)与[全仓移动端公共公约](.claude/rules/mobile-first-density.md)（按钮尺度与 6 项纯图标白名单、无滚条边缘渐隐与弹簧动效、375/960/1440/1920 四视口双主题截图 + 动效录屏自验、修一扫同类与守卫防回归）。
+- MAP 界面先按[设计规范](.design/map-admin/rules.md)用 [map-design](.claude/skills/map-design/SKILL.md)。CDS 导航读[切换动效](.claude/rules/cds-page-motion.md)。全站前端改版与自审遵循[前端工艺与免提醒审查](.claude/rules/proactive-ui-craftsmanship.md)、[米多审查镜头](.claude/rules/miduo-review-lens.md)与[移动端公约](.claude/rules/mobile-first-density.md)。
 - 演示与多方案探索按 [cds-design](.claude/skills/cds-design/SKILL.md)、[cds-demo](.claude/skills/cds-demo/SKILL.md) 按主题共用一份草稿，逐轮增纸，既有界面改版按 [cds-contrast](.claude/skills/cds-contrast/SKILL.md) 做同纸双列对照，批准后再动源码。草稿不授予正式设计或转需求的 design-publish 权限。
 - Codex 连调、视觉修复、接口排查读 [.Codex/rules/local-debugging.md](.Codex/rules/local-debugging.md)，修改错误提示读 [.Codex/rules/user-readable-errors.md](.Codex/rules/user-readable-errors.md)。
 - 改发布脚本、nginx、compose 或发布 workflow 前，必读 [.Codex/rules/production-release-safety.md](.Codex/rules/production-release-safety.md)，再读其指向的生产安全合同。公网 HTML 与入口资源可用才算发布完成。

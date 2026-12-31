@@ -555,7 +555,9 @@
     border-bottom: 0;
   }
   .dw-stage .dw-fit {
-    overflow: hidden;
+    overflow: auto;
+    scrollbar-width: none;
+    overscroll-behavior: contain;
   }
 }
 
