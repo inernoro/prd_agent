@@ -55,7 +55,7 @@ def wait(name, expected):
 
 
 def main():
-    if os.environ.get('GITHUB_ACTIONS') != 'true' or os.environ.get('RUNNER_ENVIRONMENT') != 'github-hosted':
+    if os.environ.get('GITHUB_ACTIONS') != 'true' or os.environ.get('DRILL_RUNNER') != 'github-hosted':
         raise RuntimeError('Only GitHub-hosted runners are supported')
     records, app = credentials()
     net = 'drill-' + records['DRILL_RUN']

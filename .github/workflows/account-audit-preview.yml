@@ -25,6 +25,21 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.25.x'
+          cache-dependency-path: .github/workflows/account-audit-preview.yml
+      - name: Build the isolated object store from its upstream release
+        env:
+          RELEASE: RELEASE.2025-10-15T17-29-55Z
+          CGO_ENABLED: '0'
+        run: |
+          set -eu
+          export GOBIN="$PWD/e2e/account-audit/storage"
+          go install "github.com/minio/minio@$RELEASE"
+          version="$(go version -m "$GOBIN/minio" | awk '$1=="mod" && $2=="github.com/minio/minio" {print $3}')"
+          test -n "$version"
+          cp "$(go env GOMODCACHE)/github.com/minio/minio@$version/LICENSE" "$GOBIN/LICENSE"
       - name: Require both MAP branch images for this exact commit
         run: |
           set -eu
@@ -44,6 +59,8 @@ jobs:
               --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" --tag "map-drill:$role" .
           done
       - name: Drive users UI, replace MAP and recover into a new MongoDB
+        env:
+          DRILL_RUNNER: ${{ runner.environment }}
         run: python3 e2e/account-audit/containers.py
       - uses: actions/upload-artifact@v4
         if: always()

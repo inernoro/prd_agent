@@ -3,11 +3,12 @@ ARG REVISION
 FROM ghcr.io/inernoro/prd_agent/prdagent-admin:sha-${REVISION} AS web
 FROM ghcr.io/inernoro/prd_agent/prdagent-server:sha-${REVISION} AS api
 FROM mongo:8.0-noble AS database
-FROM minio/minio:RELEASE.2025-09-07T16-13-09Z AS storage
 
 FROM python:3.12-slim-bookworm AS records
 RUN pip install --no-cache-dir boto3==1.40.38
-COPY --from=storage /usr/bin/minio /usr/bin/minio
+COPY --chmod=755 e2e/account-audit/storage/minio /usr/bin/minio
+COPY e2e/account-audit/storage/LICENSE /usr/share/doc/minio/LICENSE
+LABEL org.opencontainers.image.description="Testing only. MinIO source: https://github.com/minio/minio/tree/RELEASE.2025-10-15T17-29-55Z"
 COPY scripts/map_account_ledger.py e2e/account-audit/records.py e2e/account-audit/runtime.py /drill/
 ARG REVISION
 LABEL org.opencontainers.image.revision=${REVISION}
