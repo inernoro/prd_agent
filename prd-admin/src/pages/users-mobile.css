@@ -35,6 +35,14 @@
     color: var(--text-secondary);
     font-weight: 550;
   }
+  /* 状态有多条独立说明，全部留在字段值列，避免自动排到下一行的标签列。 */
+  .users-directory td[data-field="状态"] > * { grid-column: 2; }
+  .users-directory td:is([data-field="权限"],[data-field="米多 SSO"],[data-field="状态"]) > * {
+    min-width: 0;
+    max-width: 100%;
+    justify-self: start;
+    font-size: 13px;
+  }
   .users-row-menu { max-height: var(--radix-dropdown-menu-content-available-height); overflow-y: auto; }
   .users-row-menu [role="menuitem"] { min-height: 44px; font-size: 14px; }
 }

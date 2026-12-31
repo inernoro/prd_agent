@@ -689,7 +689,8 @@ function QuickInputBox(props: {
          * 所以参考图从下面那条 30px 的 chip 行搬进来了，占的是这块面本身。
          */}
         <div
-          className="visual-writing relative px-5 pt-4 pb-2 flex flex-col"
+          data-visual-writing=""
+          className="relative px-5 pt-4 pb-2 flex flex-col"
           // 190 是定值，不许改成跟视口走的 clamp。
           //
           // 我为此返工过一轮：把宽度误改到 1300 之后，190 的高看着成了细横条，
@@ -699,7 +700,7 @@ function QuickInputBox(props: {
           //
           // 这块面的高度是拿内容换来的（打字区 130 + 参考图槽落在面内），
           // 不是按屏幕大小分配的空间；视口一宽就跟着长，只会长出空白。
-          style={{ minHeight: 'var(--visual-writing-height, 190px)' }}
+          style={{ minHeight: 190 }}
         >
           {isDragging && (
             <div

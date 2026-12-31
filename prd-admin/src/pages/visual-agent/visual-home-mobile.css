@@ -7,11 +7,11 @@
     --visual-writing-height: 148px;
     --visual-prompt-height: 84px;
   }
-  .visual-writing { padding: 12px; }
-  .visual-writing textarea[data-tour-id] { height: var(--visual-prompt-height); font-size: 16px !important; }
-  .visual-writing button[aria-label="移除参考图"] { width: 44px !important; height: 44px !important; opacity: 1; }
-  .visual-writing button[aria-label="移除参考图"] svg { width: 16px; height: 16px; }
-  .visual-writing button > span:last-child { font-size: 12px !important; }
+  .visual-intro [data-visual-writing] { padding: 12px; min-height: var(--visual-writing-height) !important; }
+  [data-visual-writing] textarea[data-tour-id] { height: var(--visual-prompt-height); font-size: 16px !important; }
+  [data-visual-writing] button[aria-label="移除参考图"] { width: 44px !important; height: 44px !important; opacity: 1; }
+  [data-visual-writing] button[aria-label="移除参考图"] svg { width: 16px; height: 16px; }
+  [data-visual-writing] button > span:last-child { font-size: 12px !important; }
   .visual-home .visual-compose-actions {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr) auto;
