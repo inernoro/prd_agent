@@ -1093,6 +1093,13 @@ public class ApiLogQueriesTests
         var stamp = ApiLogQueries.ParseStamp(StoreStats(0, 11), process)!;
         var next = ApiLogQueries.ParseStamp(StoreStats(2, 13), process)!;
         Assert.Equal(2, stamp.AppendLength(next));
+        var bytes = stamp with { InsertBytes = 500 };
+        var extraCommand = next with { Writes = 14, InsertBytes = 754 };
+        Assert.Equal(2, bytes.AppendLength(extraCommand));
+        Assert.Null(bytes.AppendLength(extraCommand with { InsertBytes = 755 }));
+        Assert.Null(bytes.AppendLength(extraCommand with { Mutations = 1 }));
+        Assert.Null(bytes.AppendLength(extraCommand with { Writes = 12 }));
+        Assert.Null(bytes.AppendLength(extraCommand with { Inserts = 3 }));
         Assert.Equal(0, stamp.AppendLength(stamp));
         Assert.Null(stamp.AppendLength(next with { Writes = 14 }));
         Assert.Null(stamp.AppendLength(next with { Inserts = 3 })); // 替换可以是表 insert，但没有新主键
@@ -1200,6 +1207,9 @@ public class ApiLogQueriesTests
     [InlineData("backfill", 2, 1_103_699)]
     [InlineData("missing-anchor", 2, 1_103_699)]
     [InlineData("during-read", 2, 1_103_699)]
+    [InlineData("stats-timeout", 2, 1_103_699)]
+    [InlineData("index-timeout", 2, 1_103_699)]
+    [InlineData("second-stamp", 2, 1_103_699)]
     [InlineData("no-stats", 2, 1_103_699)]
     public async Task StandaloneRechecksActualKeysAndRejectsAmbiguousChanges(string scenario, int scans, long total)
     {
@@ -1207,8 +1217,14 @@ public class ApiLogQueriesTests
         var db = new Mock<IMongoDatabase> { DefaultValue = DefaultValue.Mock };
         db.SetupGet(d => d.Client.Cluster.Description).Returns(
             new ClusterDescription(new ClusterId(), (bool?)null, null, ClusterType.Standalone, []));
-        db.Setup(d => d.RunCommandAsync(It.IsAny<Command<BsonDocument>>(), null, default)).ReturnsAsync(
-            new BsonDocument { { "maxWireVersion", 25 }, { "topologyVersion", new BsonDocument("processId", ObjectId.GenerateNewId()) } });
+        var hello = new BsonDocument { { "maxWireVersion", 25 }, { "topologyVersion", new BsonDocument("processId", ObjectId.GenerateNewId()) } };
+        var commands = 0;
+        db.Setup(d => d.RunCommandAsync(It.IsAny<Command<BsonDocument>>(), null, It.IsAny<CancellationToken>())).ReturnsAsync(() =>
+        {
+            if (scenario == "index-timeout" && ++commands % 2 == 0) throw new OperationCanceledException();
+            return hello;
+        });
+        logs.SetupGet(l => l.CollectionNamespace).Returns(new CollectionNamespace("db", "logs"));
         logs.SetupGet(l => l.Database).Returns(db.Object);
         var serializer = BsonSerializer.LookupSerializer<ApiRequestLog>();
         logs.SetupGet(l => l.DocumentSerializer).Returns(serializer);
@@ -1217,7 +1233,7 @@ public class ApiLogQueriesTests
             .Select(i => new BsonArray { new BsonDateTime(1000), i.ToString("D5") }));
         int reads = 0, stats = 0, changes = 0;
         logs.Setup(l => l.AggregateAsync(It.IsAny<PipelineDefinition<ApiRequestLog, BsonDocument>>(),
-            It.IsAny<AggregateOptions>(), default)).Returns((PipelineDefinition<ApiRequestLog, BsonDocument> pipe,
+            It.IsAny<AggregateOptions>(), It.IsAny<CancellationToken>())).Returns((PipelineDefinition<ApiRequestLog, BsonDocument> pipe,
             AggregateOptions options, CancellationToken _) =>
         {
             var stages = pipe.Render(renderer).Documents;
@@ -1228,7 +1244,13 @@ public class ApiLogQueriesTests
                 if (scenario == "no-stats") return Result(new BsonDocument());
                 var n = stats == 1 || scenario == "unchanged" ? 0 : 2;
                 var mutation = scenario == "replacement" && stats > 1 || scenario == "during-read" && stats == 3;
-                return Result(StoreStats(n, 40 + n, mutation ? 1 : 0));
+                if (scenario == "stats-timeout") throw new TimeoutException();
+                if (scenario == "second-stamp" && stats == 3) throw new MongoException("stats failed");
+                var result = StoreStats(n, 40 + n, mutation ? 1 : 0);
+                if (scenario == "index-timeout")
+                    result["storageStats"]["indexDetails"]["idx_api_request_logs_running_deadline"] =
+                        result["storageStats"]["indexDetails"]["_id_"];
+                return Result(result);
             }
             if (stages[0].Contains("$limit"))
             {
@@ -1251,7 +1273,8 @@ public class ApiLogQueriesTests
             Assert.Equal("running", stages[0]["$match"]["Status"]["$ne"].AsString);
             var group = stages[1]["$group"];
             Assert.False(group.AsBsonDocument.Contains("edge"));
-            if (scenario == "no-stats") Assert.Equal(stages[0]["$match"]["StartedAt"], stages[0]["$match"]["EndedAt"]);
+            var exact = scenario is "no-stats" or "stats-timeout" or "index-timeout" || scenario == "second-stamp" && stats == 3;
+            if (exact) Assert.Equal(stages[0]["$match"]["StartedAt"], stages[0]["$match"]["EndedAt"]);
             else
             {
                 Assert.Equal(1, group["total"]["$sum"].AsInt32);
@@ -1261,7 +1284,7 @@ public class ApiLogQueriesTests
             {
                 { "_id", true }, { "total", ++reads == 1 ? 1103700 : 1103699 }, { "ids", positions }
             };
-            if (scenario == "no-stats") return Result(ranked);
+            if (exact) return Result(ranked);
             return Result(new BsonDocument
             {
                 { "_id", false }, { "total", 1 },
@@ -1269,7 +1292,7 @@ public class ApiLogQueriesTests
             }, ranked);
         });
         logs.Setup(l => l.FindAsync(It.IsAny<FilterDefinition<ApiRequestLog>>(),
-            It.IsAny<FindOptions<ApiRequestLog, BsonDocument>>(), default)).Returns(
+            It.IsAny<FindOptions<ApiRequestLog, BsonDocument>>(), It.IsAny<CancellationToken>())).Returns(
             (FilterDefinition<ApiRequestLog> f, FindOptions<ApiRequestLog, BsonDocument> opt, CancellationToken _) =>
         {
             var match = f.Render(renderer);
@@ -1284,7 +1307,7 @@ public class ApiLogQueriesTests
                 { { "_id", id }, { "StartedAt", new BsonDateTime(1000) } }).ToArray()));
         });
         logs.Setup(l => l.FindAsync(It.IsAny<FilterDefinition<ApiRequestLog>>(),
-            It.IsAny<FindOptions<ApiRequestLog, ApiRequestLog>>(), default)).Returns(
+            It.IsAny<FindOptions<ApiRequestLog, ApiRequestLog>>(), It.IsAny<CancellationToken>())).Returns(
             (FilterDefinition<ApiRequestLog> f, FindOptions<ApiRequestLog, ApiRequestLog> opt, CancellationToken _) =>
                 Task.FromResult(Cursor(f.Render(renderer)["_id"]["$in"].AsBsonArray.Select(id => new ApiRequestLog
                     { Id = id.AsString, StartedAt = DateTime.UnixEpoch.AddSeconds(1) }).ToArray())));
