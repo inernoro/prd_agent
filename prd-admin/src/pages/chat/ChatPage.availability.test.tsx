@@ -66,13 +66,14 @@ describe('通用对话的运行条件', () => {
     try {
       expect(t.page.textContent).toContain('不能发到百宝箱的旧问题');
       expect(t.button('新建会话')).toBeUndefined();
+      expect(t.field().closest('footer')?.querySelector('[role="status"]')?.textContent).toContain('通用对话暂不可用');
       await t.enter('这是一份草稿');
       expect(t.button('发送')?.disabled).toBe(true);
       await act(async () => { t.field().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); });
       await t.click('用临时文本对话');
       expect(t.field().value).toBe('这是一份草稿');
       expect(t.page.textContent).not.toContain('不能发到百宝箱的旧问题');
-      expect(t.page.textContent).toContain('刷新或离开后清空');
+      expect(t.field().closest('footer')?.textContent).toContain('刷新或离开后清空');
       expect(capabilities.streamCapabilityChat).not.toHaveBeenCalled();
       const send = t.button('发送');
       await t.click('发送');

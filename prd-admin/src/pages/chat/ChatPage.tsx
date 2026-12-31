@@ -478,14 +478,14 @@ export function ChatPage() {
               <CapabilityRows exchanges={text.exchanges} />
             </div>}
           </div>
-          <div className="chat-composer ai-conversation-width">
+          <footer className="chat-composer ai-conversation-width">
             <div className="chat-hint">仅在本页保留，刷新或离开后清空</div>
             <AiComposer value={input} onChange={setInput}
               placeholder={text.exchanges.length ? '继续追问' : '想聊什么？'}
               onSubmit={() => void text.send(input, () => setInput(''))}
               busy={text.busy} onStop={text.stopAnswer} stopLabel="停止接收"
               disabled={!input.trim()} blocked={!!text.preparing} />
-          </div>
+          </footer>
         </> : <>
           {notice && (
             <div className="chat-notice">
@@ -594,7 +594,7 @@ export function ChatPage() {
               <span>正在加载历史消息，加载完成后可发送</span>
             </div>
           )}
-          <div className="chat-composer ai-conversation-width">
+          <footer className="chat-composer ai-conversation-width">
             {unavailable && !running && !sending && <div className="chat-unavailable" role="status">
               <span title={unavailable}>通用对话暂不可用</span>
               {canUseText && <button className="chat-mode" type="button" onClick={() => setUsingText(true)}>
@@ -609,7 +609,7 @@ export function ChatPage() {
               disabled={!input.trim() || !!unavailable || loading} title={unavailable || undefined}
               busy={running || sending} busyLabel="正在发送" stopPending={!!turn && stopping === turn}
               onStop={turn ? handleStop : undefined} />
-          </div>
+          </footer>
         </>}
       </section>
     </div>

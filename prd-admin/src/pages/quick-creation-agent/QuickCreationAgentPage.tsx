@@ -8,7 +8,7 @@ import { AiComposer } from '@/components/design/AiComposer';
 import { useCallback, useEffect, useMemo, useRef, useState, type ClipboardEvent, type ReactNode } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { BookOpen, Check, ChevronDown, ChevronLeft, CircleCheck, ExternalLink, FileText, Globe, LayoutList, Mic, Paperclip, Plus, Video } from 'lucide-react';
-import * as Popover from '@radix-ui/react-popover';
+import * as Popover from '@/components/design/AiComposerPopover';
 import { useIsMobile } from '@/hooks/useBreakpoint';
 import { useSpeechInput } from '@/lib/useSpeechInput';
 import { toast } from '@/lib/toast';

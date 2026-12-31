@@ -28,7 +28,7 @@ import {
 } from '@/components/config-management';
 import type { MarketplaceWatermarkConfig } from '@/services/contracts/watermark';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
-import * as Popover from '@radix-ui/react-popover';
+import * as Popover from '@/components/design/AiComposerPopover';
 import {
   deleteVisualAgentWorkspaceAsset,
   createWorkspaceImageGenRun,
@@ -8171,14 +8171,11 @@ export default function AdvancedVisualAgentTab(props: { workspaceId: string; ini
                         </button>
                       </Popover.Trigger>
                       <Popover.Portal>
-                        <Popover.Content
+                        <Popover.SizeContent
                           side="top"
                           align="start"
                           sideOffset={10}
                           className="surface-popover z-50 w-[280px] rounded-[16px] p-3"
-                          onPointerDownOutside={(e) => e.preventDefault()}
-                          onInteractOutside={(e) => e.preventDefault()}
-                          onFocusOutside={(e) => e.preventDefault()}
                         >
                           {/* 分辨率 */}
                           <div className="mb-1.5 text-[11px] font-semibold text-token-muted">分辨率</div>
@@ -8258,7 +8255,7 @@ export default function AdvancedVisualAgentTab(props: { workspaceId: string; ini
                               });
                             })()}
                           </div>
-                        </Popover.Content>
+                        </Popover.SizeContent>
                       </Popover.Portal>
                     </Popover.Root>
                     )}

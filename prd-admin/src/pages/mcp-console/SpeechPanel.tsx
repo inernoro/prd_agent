@@ -2,7 +2,7 @@ import { AiComposer } from '@/components/design/AiComposer';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Link, useSearchParams } from 'react-router-dom';
-import * as Popover from '@radix-ui/react-popover';
+import * as Popover from '@/components/design/AiComposerPopover';
 import {
   AlertTriangle,
   ArrowLeft,
