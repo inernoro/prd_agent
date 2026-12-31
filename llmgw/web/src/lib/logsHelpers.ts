@@ -356,6 +356,83 @@ export function resolveLogTableColumns(columns: ColumnDef[], preferences: LogTab
     .filter((column): column is ColumnDef => Boolean(column));
 }
 
+export type LogViewportTier = 'wide' | 'compact' | 'tight' | 'narrow';
+
+/** 中窄视口下默认收起的次级列，避免 1120/900px 窗口里金额与状态列被挤出或被设置齿轮遮挡。 */
+export function tierDefaultHiddenColumnKeys(tableKey: LogsSubTab, tier: LogViewportTier): string[] {
+  if (tableKey === 'generations') {
+    if (tier === 'narrow') return ['status', 'input', 'output', 'provider', 'speed'];
+    if (tier === 'tight') return ['input', 'output', 'provider', 'speed'];
+    if (tier === 'compact') return ['input', 'output'];
+    return [];
+  }
+  if (tier === 'narrow' && tableKey !== 'sessions') return ['status'];
+  return [];
+}
+
+/** 结合当前视口档位与用户在齿轮中手动显露的列，给出表格与设置面板共用的有效可见偏好。 */
+export function effectiveLogTablePreferences(
+  preferences: LogTablePreferences,
+  tableKey: LogsSubTab,
+  tier: LogViewportTier,
+  tierRevealedKeys: string[],
+): LogTablePreferences {
+  const revealed = new Set(tierRevealedKeys);
+  const hidden = new Set(
+    tierDefaultHiddenColumnKeys(tableKey, tier).filter(
+      (key) => (key === 'status' && tier === 'narrow') || !revealed.has(key),
+    ),
+  );
+  if (hidden.size === 0) return preferences;
+  return {
+    ...preferences,
+    visibleKeys: preferences.visibleKeys.filter((key) => !hidden.has(key)),
+  };
+}
+
+/**
+ * 将用户在齿轮面板中的增量变更同步到持久化偏好与当前档位显露集合：
+ * - 在中窄屏重新勾选被档位默认隐藏的列时，立即显露该列并保留持久化；
+ * - 取消勾选其它列时，不误删当前档位未展开列的宽屏持久化状态。
+ */
+export function applyResponsiveLogTablePreferenceChange(
+  columns: ColumnDef[],
+  persisted: LogTablePreferences,
+  effectiveBefore: LogTablePreferences,
+  nextFromSettings: LogTablePreferences,
+  tableKey: LogsSubTab,
+  tier: LogViewportTier,
+  tierRevealedKeys: string[],
+): { persisted: LogTablePreferences; tierRevealedKeys: string[] } {
+  const tierOverrideable = new Set(
+    tierDefaultHiddenColumnKeys(tableKey, tier).filter((key) => !(key === 'status' && tier === 'narrow')),
+  );
+  const beforeSet = new Set(effectiveBefore.visibleKeys);
+  const afterSet = new Set(nextFromSettings.visibleKeys);
+  const added = nextFromSettings.visibleKeys.filter((key) => !beforeSet.has(key));
+  const removed = effectiveBefore.visibleKeys.filter((key) => !afterSet.has(key));
+
+  const nextRevealed = new Set(tierRevealedKeys);
+  for (const key of added) {
+    if (tierOverrideable.has(key)) nextRevealed.add(key);
+  }
+  for (const key of removed) {
+    nextRevealed.delete(key);
+  }
+
+  const nextPersistedVisible = new Set(persisted.visibleKeys);
+  for (const key of added) nextPersistedVisible.add(key);
+  for (const key of removed) nextPersistedVisible.delete(key);
+
+  return {
+    persisted: normalizeLogTablePreferences(columns, {
+      ...nextFromSettings,
+      visibleKeys: Array.from(nextPersistedVisible),
+    }),
+    tierRevealedKeys: Array.from(nextRevealed),
+  };
+}
+
 export function userLabel(it: LlmLogListItem): string {
   return (it.displayName || it.username || it.userId || DASH) as string;
 }

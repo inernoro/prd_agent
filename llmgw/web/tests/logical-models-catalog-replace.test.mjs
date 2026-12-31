@@ -320,7 +320,51 @@ test('公开模型分层页签、对照展示、人民币用量、调用契约�
     });
     assert.ok(desktopRight.left + desktopRight.width <= 1440 - 12, '桌面右上角 ? 不得裁切右边缘');
 
-    // 7. A3 全局表格与集合页侧栏中宽断点守卫：杜绝全局 1120px 刚性最小宽和 900px 侧栏反向变宽
+    const bottomFlip = pageShell.computeHelpPopoverPosition({
+      preferred: 'start',
+      triggerLeft: 180,
+      triggerRight: 198,
+      triggerTop: 720,
+      triggerBottom: 738,
+      viewportWidth: 1120,
+      viewportHeight: 780,
+      panelWidth: 288,
+      panelHeight: 180,
+    });
+    assert.equal(bottomFlip.up, true, '触发点贴近底部时必须向上展开');
+    assert.ok(bottomFlip.top >= 12 && bottomFlip.top + 180 <= bottomFlip.top + 200 && bottomFlip.top < 720);
+
+    // 7. theme.css 向上/右对齐固定浮层不得残留 bottom: 24px / right: -8px 拉伸面板
+    const themeCss = await readFile(new URL('../src/theme.css', import.meta.url), 'utf8');
+    assert.doesNotMatch(themeCss, /\.lg-help-popover--up\s*>\s*div\s*\{[^}]*bottom:\s*24px/);
+    assert.doesNotMatch(themeCss, /\.lg-help-popover--end\s*>\s*div\s*\{[^}]*right:\s*-8px/);
+
+    // 8. LogsView 响应式列默认隐藏可被齿轮设置显式恢复且不误删宽屏持久化偏好
+    const logsHelpers = await server.ssrLoadModule('/src/lib/logsHelpers.ts');
+    const basePrefs = logsHelpers.defaultLogTablePreferences(logsHelpers.GENERATIONS_COLUMNS);
+    const compactEffective = logsHelpers.effectiveLogTablePreferences(basePrefs, 'generations', 'compact', []);
+    assert.equal(compactEffective.visibleKeys.includes('input'), false, '1120px compact 默认收起输入列');
+    assert.equal(compactEffective.visibleKeys.includes('output'), false, '1120px compact 默认收起输出列');
+    const afterRevealInput = logsHelpers.applyResponsiveLogTablePreferenceChange(
+      logsHelpers.GENERATIONS_COLUMNS,
+      basePrefs,
+      compactEffective,
+      { ...compactEffective, visibleKeys: [...compactEffective.visibleKeys, 'input'] },
+      'generations',
+      'compact',
+      [],
+    );
+    assert.deepEqual(afterRevealInput.tierRevealedKeys, ['input'], '在齿轮中重新勾选输入列必须立即进入显露集合');
+    const compactAfterReveal = logsHelpers.effectiveLogTablePreferences(
+      afterRevealInput.persisted,
+      'generations',
+      'compact',
+      afterRevealInput.tierRevealedKeys,
+    );
+    assert.equal(compactAfterReveal.visibleKeys.includes('input'), true, '显露后输入列必须立即回到表格');
+    assert.equal(afterRevealInput.persisted.visibleKeys.includes('output'), true, '未改动输出列时不得误删宽屏持久化状态');
+
+    // 9. A3 全局表格与集合页侧栏中宽断点守卫：杜绝全局 1120px 刚性最小宽和 900px 侧栏反向变宽
     const a3Css = await readFile(new URL('../src/components/a3/a3.css', import.meta.url), 'utf8');
     assert.doesNotMatch(a3Css, /\.a3-table\s*\{[^}]*min-width:\s*1120px/);
     const collCss = await readFile(new URL('../src/components/CollectionView.css', import.meta.url), 'utf8');

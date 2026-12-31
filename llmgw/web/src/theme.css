@@ -1551,6 +1551,8 @@ a:focus-visible {
   z-index: 80;
   top: 12px;
   left: 12px;
+  right: auto;
+  bottom: auto;
   width: 288px;
   max-width: calc(100vw - 24px);
   max-height: calc(100vh - 24px);
@@ -1567,17 +1569,18 @@ a:focus-visible {
   white-space: normal;
 }
 
-/* 触发点靠右时改为右对齐展开，避免越过容器右缘被 overflow 裁掉。 */
+/* 浮层坐标统一由 HelpPopover 按视口安全区计算并内联 top/left，
+   方向类只保留语义与展开原点，不再设置 bottom/right 避免 fixed 面板被反向拉伸。 */
 .lg-help-popover--end > div {
-  left: auto;
-  right: -8px;
+  transform-origin: top right;
 }
 
-/* 触发点靠近滚动容器底部时改为向上展开（类由 HelpPopover 量出来后加）。
-   纵向裁剪比横向更致命：气泡不参与布局，被裁掉的部分滚动也够不到。 */
 .lg-help-popover--up > div {
-  top: auto;
-  bottom: 24px;
+  transform-origin: bottom left;
+}
+
+.lg-help-popover--end.lg-help-popover--up > div {
+  transform-origin: bottom right;
 }
 
 .lg-help-popover dl { margin: 0; display: grid; gap: 8px; }

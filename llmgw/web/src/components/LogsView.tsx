@@ -39,9 +39,12 @@ import {
   SESSIONS_COLUMNS,
   type ColumnDef,
   type LogTablePreferences,
+  type LogViewportTier,
   defaultLogTablePreferences,
   normalizeLogTablePreferences,
   resolveLogTableColumns,
+  effectiveLogTablePreferences,
+  applyResponsiveLogTablePreferenceChange,
   LOG_TABLE_DENSITIES,
   fmtShortTime,
   fmtDate,
@@ -68,13 +71,6 @@ const PAGE_SIZE = 30;
 // v4：默认可见列集合调整（隐藏用途/结束原因/客户端用户）+ 列宽改等比摊分。
 // 不升版本号的话，存量用户的 v3 记录会把 12 列全部保留，改动对他们等于没做。
 const TABLE_PREFERENCES_KEY = 'llmgw.logs.table-preferences.v4';
-const NARROW_TABLE_MIN_WIDTH: Record<LogsSubTab, number> = {
-  generations: 520,
-  upstream: 640,
-  sessions: 640,
-};
-
-type LogViewportTier = 'wide' | 'compact' | 'tight' | 'narrow';
 
 function readLogViewportTier(): LogViewportTier {
   if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return 'wide';
@@ -413,26 +409,47 @@ export function LogTable<T>({
     // observer 必须按新的 root 重建，否则会一直用旧断点算出来的那个。
   }, [hasMore, loadingMore, paused, autoLoad, isNarrowViewport]);
 
-  // 按实际视口档位自动隐藏低优先次级列（输入/输出、中宽档下的供应商/速度），
-  // 保证 1120px 笔记本与 900px 分屏下「金额 ?」与「状态」始终可见且不被右侧 sticky 齿轮遮挡。
+  // 按实际视口档位默认收起低优先次级列（输入/输出、中宽档下的供应商/速度），
+  // 同时允许用户在齿轮设置中显式重新勾选；表头与设置面板共用同一份 effectivePreferences。
   const effectiveTier: LogViewportTier = isNarrowViewport ? 'narrow' : viewportTier;
-  const hiddenByTier = tableKey === 'generations'
-    ? effectiveTier === 'narrow'
-      ? new Set(['status', 'input', 'output', 'provider', 'speed'])
-      : effectiveTier === 'tight'
-        ? new Set(['input', 'output', 'provider', 'speed'])
-        : effectiveTier === 'compact'
-          ? new Set(['input', 'output'])
-          : new Set<string>()
-    : effectiveTier === 'narrow' && tableKey !== 'sessions'
-      ? new Set(['status'])
-      : new Set<string>();
+  const [tierRevealedKeys, setTierRevealedKeys] = useState<string[]>([]);
+  useEffect(() => {
+    setTierRevealedKeys([]);
+  }, [tableKey]);
 
-  const visibleColumns = resolveLogTableColumns(columns, preferences)
-    .filter(column => !hiddenByTier.has(column.key))
+  const effectivePreferences = useMemo(
+    () => effectiveLogTablePreferences(preferences, tableKey, effectiveTier, tierRevealedKeys),
+    [preferences, tableKey, effectiveTier, tierRevealedKeys],
+  );
+
+  const handleSettingsChange = useCallback((nextFromSettings: LogTablePreferences) => {
+    const applied = applyResponsiveLogTablePreferenceChange(
+      columns,
+      preferences,
+      effectivePreferences,
+      nextFromSettings,
+      tableKey,
+      effectiveTier,
+      tierRevealedKeys,
+    );
+    setTierRevealedKeys(applied.tierRevealedKeys);
+    onPreferencesChange(applied.persisted);
+  }, [columns, preferences, effectivePreferences, tableKey, effectiveTier, tierRevealedKeys, onPreferencesChange]);
+
+  const handleSettingsReset = useCallback(() => {
+    setTierRevealedKeys([]);
+    onPreferencesChange(defaultLogTablePreferences(columns));
+  }, [columns, onPreferencesChange]);
+
+  const visibleColumns = resolveLogTableColumns(columns, effectivePreferences)
     .map(column => {
       if (effectiveTier === 'narrow' && tableKey !== 'sessions' && column.key === 'date') {
-        return { ...column, label: '时间与结果', width: 'minmax(124px, 1.3fr)' };
+        return { ...column, label: '时间与结果', width: 'minmax(112px, 1.25fr)' };
+      }
+      if (effectiveTier === 'narrow' && tableKey === 'generations') {
+        if (column.key === 'app') return { ...column, width: 'minmax(110px, 1.6fr)' };
+        if (column.key === 'model') return { ...column, width: 'minmax(98px, 1.4fr)' };
+        if (column.key === 'cost') return { ...column, width: 'minmax(84px, 0.95fr)' };
       }
       if (effectiveTier === 'tight' && tableKey === 'generations') {
         if (column.key === 'app') return { ...column, width: 'minmax(118px, 1.8fr)' };
@@ -446,15 +463,13 @@ export function LogTable<T>({
       return column;
     });
   const gridCols = `${visibleColumns.map((column) => column.width).join(' ')} 42px`;
-  // 下限计入末尾 42px 列设置齿轮与列间隙，确保横向滚动到最右端时齿轮有专属槽位、绝不压盖数据列（如「金额 ?」）。
+  // 下限始终严格等于当前可见列下限之和 + 列间隙 + 末尾 42px 齿轮槽位 + 左右内边距，
+  // 绝不人为压低至轨道总宽以下，确保窄屏与手动加回列时网格轨道与 sticky 齿轮都不互相压盖。
   const dataColumnCount = visibleColumns.length;
-  const contentMinWidth = visibleColumns.reduce((sum, column) => sum + columnMinWidth(column.width), 0)
+  const tableMinWidth = visibleColumns.reduce((sum, column) => sum + columnMinWidth(column.width), 0)
     + dataColumnCount * 12 // 数据列及末尾齿轮之间的 column-gap
     + 42 // 末尾列设置齿轮独占槽位
     + 32; // 左右内边距
-  const tableMinWidth = effectiveTier === 'narrow'
-    ? Math.min(NARROW_TABLE_MIN_WIDTH[tableKey], contentMinWidth)
-    : contentMinWidth;
   const selectedAnchor = new URLSearchParams(useLocation().search).get('anchor');
   const rowHeight = LOG_TABLE_DENSITIES.find((density) => density.key === preferences.density)?.rowHeight ?? 46;
 
@@ -490,8 +505,9 @@ export function LogTable<T>({
           ))}
           <LogTableSettings
             columns={columns}
-            preferences={preferences}
-            onChange={onPreferencesChange}
+            preferences={effectivePreferences}
+            onChange={handleSettingsChange}
+            onReset={handleSettingsReset}
             open={settingsOpen}
             onOpenChange={onSettingsOpenChange}
             tab={settingsTab}

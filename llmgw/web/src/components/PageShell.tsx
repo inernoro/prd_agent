@@ -175,9 +175,14 @@ export function computeHelpPopoverPosition(opts: {
     : opts.triggerLeft - offset;
   const left = Math.round(Math.max(margin, Math.min(preferredLeft, vw - width - margin)));
   const panelHeight = Math.min(opts.panelHeight || 160, Math.max(100, vh - margin * 2));
-  const below = vh - margin - (opts.triggerBottom + gap);
-  const above = opts.triggerTop - gap - margin;
-  const up = below < panelHeight && above > below;
+  const up = shouldFlipHelpUp({
+    triggerTop: opts.triggerTop,
+    triggerBottom: opts.triggerBottom,
+    clipTop: margin,
+    clipBottom: vh - margin,
+    panelHeight,
+    gap,
+  });
   const rawTop = up
     ? opts.triggerTop - gap - panelHeight
     : opts.triggerBottom + gap;
@@ -226,11 +231,7 @@ export function HelpPopover({ label, align = 'start', children }: {
       panelWidth,
       panelHeight,
     });
-    setUp(nextPos.up || shouldFlipHelpUp({
-      triggerTop: t.top, triggerBottom: t.bottom,
-      clipTop: clip.top, clipBottom: clip.bottom,
-      panelHeight,
-    }));
+    setUp(nextPos.up);
     setResolvedAlign(resolveHelpAlign({
       preferred: align,
       triggerLeft: t.left, triggerRight: t.right,
@@ -298,7 +299,7 @@ export function HelpPopover({ label, align = 'start', children }: {
       <div
         role="note"
         className="lg-help-popover__panel"
-        style={panelPos ? { left: panelPos.left, top: panelPos.top, width: panelPos.width } : undefined}
+        style={panelPos ? { left: panelPos.left, top: panelPos.top, width: panelPos.width, right: 'auto', bottom: 'auto' } : undefined}
       >
         {children}
       </div>
