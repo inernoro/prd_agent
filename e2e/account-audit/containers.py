@@ -89,6 +89,10 @@ def main():
         Path('proof/result.json').write_text(json.dumps([first,second],indent=2))
     finally:
         if launched:
+            for message in docker('logs', launched[0]).splitlines()[-12:]:
+                if message.startswith('Receiver failure '):
+                    print(message[:100])
+        if launched:
             docker('rm','-f',*launched)
         docker('network','rm',net)
 

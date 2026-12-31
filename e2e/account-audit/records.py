@@ -58,8 +58,18 @@ def canary():
         backup.delete_object(Bucket=BUCKET, Key='canary', VersionId=obj['VersionId'])
         raise AssertionError('locked version deletion accepted')
     except ClientError as e:
-        assert e.response['ResponseMetadata']['HTTPStatusCode'] in (403, 405)
-    assert backup.get_object(Bucket=BUCKET, Key='canary')['Body'].read() == b'protected'
+        # This release identifies ErrObjectLocked as InvalidRequest / HTTP 400.
+        # An unrelated validation or authorization failure is not storage evidence.
+        status = e.response['ResponseMetadata']['HTTPStatusCode']
+        error = e.response['Error']
+        mark('delete-check', storageStatus=status, storageCode=error['Code'])
+        assert status == 400 and error['Code'] == 'InvalidRequest' and 'WORM' in error['Message']
+    original = backup.get_object(Bucket=BUCKET, Key='canary')
+    assert original['VersionId'] == obj['VersionId'] and original['Body'].read() == b'protected'
+    assert original['ObjectLockMode'] == 'COMPLIANCE'
+    assert original['ObjectLockRetainUntilDate'] > dt.datetime.now(dt.timezone.utc)
+    versions = backup.list_object_versions(Bucket=BUCKET, Prefix='canary')
+    assert len(versions['Versions']) == 1 and not versions.get('DeleteMarkers')
 
 
 class Receiver(http.server.BaseHTTPRequestHandler):

@@ -77,7 +77,8 @@ def run(action):
         action()
     except Exception as exc:
         frames = [x.lineno for x in traceback.extract_tb(exc.__traceback__) if x.filename.startswith('/drill/')]
-        mark('failed', failedAt=proof['stage'], error=type(exc).__name__, lines=frames)
+        stopped = {Path(c.args[0]).name:c.returncode for c in children if c.poll() is not None}
+        mark('failed', failedAt=proof['stage'], error=type(exc).__name__, lines=frames, stopped=stopped)
     finally:
         for child in children:
             child.terminate()
