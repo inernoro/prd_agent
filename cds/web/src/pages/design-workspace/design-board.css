@@ -2165,11 +2165,13 @@ main.cds-main {
   gap: 8px;
   overflow-x: auto;
   overflow-y: hidden;
+  overflow-anchor: none;
   overscroll-behavior-x: contain;
   scroll-behavior: auto;
   scrollbar-width: none;
   -ms-overflow-style: none;
   padding: 2px 4px;
+  will-change: scroll-position;
   --cds-fade-x-size: 3rem;
 }
 
@@ -2204,7 +2206,17 @@ main.cds-main {
   text-align: left;
   cursor: pointer;
   overflow: hidden;
-  transition: border-color 0.16s ease, box-shadow 0.16s ease, opacity 0.16s ease, background-color 0.16s ease;
+  scroll-margin: 0;
+  contain: layout style paint;
+  transition: border-color 0.24s ease, box-shadow 0.24s ease, opacity 0.24s ease, background-color 0.24s ease;
+}
+
+.db-present-theater .db-present-reel-card:focus:not(:focus-visible) {
+  box-shadow: none !important;
+}
+
+.db-present-theater .db-present-reel-card[data-reel-state='current']:focus:not(:focus-visible) {
+  box-shadow: 0 0 0 1.5px hsl(var(--primary) / 0.28), 0 4px 12px -6px rgba(28, 25, 23, 0.2) !important;
 }
 
 .db-present-reel-card[data-reel-state='past'] {
