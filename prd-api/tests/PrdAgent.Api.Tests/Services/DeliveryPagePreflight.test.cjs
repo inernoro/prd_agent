@@ -760,3 +760,35 @@ test('一章多镜头随本句配音切换，不允许借用前句、反转否�
     [{ ...next, labels: ['交班人', '请作者补充'] }], [{ ...next, labels: ['全时', '接班人请作者补充'] }]])
     assert.notEqual(trial(bad).status, 0);
 });
+
+test('纠正误读必须同时展示误解与澄清，只能把澄清后的做法判为正确', t => {
+  function trial(left, right, correct = 1, kind = 'correction') {
+    const narration = left + '，' + right + '。';
+    const choices = ['必须填写', '可以留空'];
+    return check(t, '<p>' + narration + '</p>', { lessonVersion: 2, requirePracticeFocus: true,
+      correction: '', source: narration, lesson: { narration, scene: { kind, labels: [left, right] },
+        practice: { question: '只想提交附件怎么办？', choices, correct,
+          answer: choices[correct] + '。请对照原文。', focus: narration } },
+    });
+  }
+  const good = trial('有人误以为必须填写', '其实可以留空');
+  assert.equal(good.status, 0, good.stderr);
+  assert.notEqual(trial('有人误以为必须填写', '其实可以留空', 0).status, 0);
+  assert.notEqual(trial('有人误以为必须填写', '也许可以留空').status, 0);
+  assert.notEqual(trial('附件已上传', '其实可以留空').status, 0);
+  assert.notEqual(trial('省略了例外时', '读者可能误以为必须填写', 0, 'decision').status, 0);
+  assert.notEqual(trial('已准备好', '必须填写是错误的', 0, 'decision').status, 0);
+});
+
+test('不从误解中截取一个可选动作，后一分句否定的说法也不能作正答', t => {
+  function trial(left, right, kind, choices, correct) {
+    const narration = left + '，' + right + '。';
+    return check(t, '<p>' + narration + '</p>', { lessonVersion: 2, requirePracticeFocus: true, correction: '', source: narration,
+      lesson: { narration, scene: { kind, labels: kind === 'options' ? choices : [left, right] },
+        practice: { question: '怎样操作？', choices, correct, answer: choices[correct] + '。请按原文行动。', focus: narration } },
+    });
+  }
+  const choices = ['删除原文', '保留原文'];
+  assert.notEqual(trial('有人误以为可以删除原文', '其实必须保留原文', 'options', choices, 1).status, 0);
+  assert.notEqual(trial('必须填写提示词', '这是误解', 'decision', ['必须填写提示词', '提示词可留空'], 0).status, 0);
+});

@@ -25,16 +25,32 @@ function prohibited(line, at) {
   return /禁止|不得|不能|不可|严禁|不要|不允许|不代表|不应|无需|不再|不准|避免|勿|并非|[不未没无非别]\s*$/.test(clause);
 }
 
+function misconception(clause) {
+  return /误以为|误认为|误当|错以为|误解为|误读成|误解是|误区是|错把|错当|是错的|是错误的|是误操作|是误解|是误读|是误区/.test(clause);
+}
+
+function refuted(line, at) {
+  const prefix = line.slice(0, at).split(/[，,。；;！!？?\n]/).at(-1) ?? '';
+  const [clause, next] = line.slice(at).split(/[，,。；;！!？?\n]/, 2);
+  return misconception(prefix + clause) ||
+    /^\s*(?:这|这个|这种|以上|上述|这样)(?:做法|说法|判断|理解|做)?(?:是误解|是错误|是错的|是误读|是误区|并不正确|不对|不正确)/.test(next ?? '');
+}
+
+function correction(labels) {
+  return labels.length === 2 && misconception(labels[0]) && !misconception(labels[1]) &&
+    /^(其实|实际上?|正确(?:做法|说法|的是)|原文(?:写明|明确|允许|规定|说|是)|应当|应该).+/.test(labels[1]);
+}
+
 function preservesRelation(line, scene) {
   const { kind, labels } = scene;
-  if (kind === 'decision') return true; // separately validated as a complete pair
+  if (kind === 'decision' || kind === 'correction') return true; // separately validated as a complete pair
   if (kind === 'handoff' || kind === 'options') {
     if (kind === 'handoff' && labels.length !== 2) return false;
     return line.split(/[。！？!?\n；;]/).some(statement => {
       let end = 0;
       for (const label of labels) {
         const at = statement.indexOf(label, end);
-        if (at < 0 || prohibited(statement, at)) return false;
+        if (at < 0 || prohibited(statement, at) || refuted(statement, at)) return false;
         if (end && kind === 'handoff' && !/(?:交给|交到|移交|递给|转给|送给|发送至|发给|传给|传递给|转交|通知|告知|交由|交付给|提交给|交至)$/.test(statement.slice(end, at).trimEnd())) return false;
         end = at + label.length;
       }
@@ -44,7 +60,7 @@ function preservesRelation(line, scene) {
   let offset = 0;
   for (const label of labels) {
     const at = line.indexOf(label, offset);
-    if (at < 0 || prohibited(line, at)) return false;
+    if (at < 0 || prohibited(line, at) || (kind === 'sequence' && refuted(line, at))) return false;
     if (kind === 'sequence') offset = at + label.length;
   }
   return true;
@@ -53,7 +69,7 @@ function preservesRelation(line, scene) {
 function teachesChoice(focus, p) {
   const choice = p.choices[p.correct];
   const at = focus.indexOf(choice);
-  return at >= 0 && !prohibited(focus, at) && /^[。.!！]/.test(p.answer.trimStart().slice(choice.length).trimStart());
+  return at >= 0 && !prohibited(focus, at) && !refuted(focus, at) && /^[。.!！]/.test(p.answer.trimStart().slice(choice.length).trimStart());
 }
 
 let practice = false;
@@ -80,17 +96,19 @@ if (!course.openQuestions.length) {
     const questions = new Set(), covered = new Map(), values = new Set();
     const includesValue = (s, v) => new RegExp('(?<![0-9.:])' + v + '(?![0-9]|[.:][0-9])').test(s);
     function checkScene(scene, narration, where, checkRelation) {
-      assert(['handoff', 'sequence', 'decision', 'clock', 'split', 'options', 'extract', 'complete'].includes(scene?.kind)
+      assert(['handoff', 'sequence', 'decision', 'clock', 'split', 'options', 'extract', 'complete', 'correction'].includes(scene?.kind)
         && labels(scene.labels, 3, 14) && scene.labels.every(s => narration.includes(s)),
         where + '的 scene 需有效 kind 和 labels，逐字从本章 narration 选取 2 至 3 个不同短语，每个 1 至 14 字。');
       if (['extract', 'complete'].includes(scene.kind))
         assert(scene.labels.length === 2, where + '的 extract 或 complete 仅用两个标签，分别为原件与提炼结果、缺口与补充动作。');
-      if (scene.kind === 'decision') {
+      if (scene.kind === 'correction') assert(correction(scene.labels),
+        where + '的 correction 必须用“有人误以为……，其实……。”。后半句写明核准的做法。');
+      if (scene.kind === 'decision' || scene.kind === 'correction') {
         const pairs = narration.split(/(?<=[。！？!?\n；;])/);
         assert(scene.labels.length === 2 && pairs.some(s => {
           const parts = s.replace(/[。！!\n；;]$/, '').split(/[，,]/);
           return !/[？?]$/.test(s) && parts.length === 2 && parts.every((part, i) => part.trim() === scene.labels[i]);
-        }), where + '的 decision 必须逐字取自完整陈述句“完整条件，完整行动。”，逗号前后各一项，不可截去否定、前提或例外。');
+        }), where + '的分镜必须逐字取自完整陈述句“完整条件，完整行动。”或“有人误以为……，其实……。”，逗号前后各一项，不可截去否定、前提或例外。');
       }
       if (checkRelation)
         assert(preservesRelation(narration, scene),
@@ -150,7 +168,7 @@ if (!course.openQuestions.length) {
       }
       if (contract.requirePracticeFocus)
         assert(teachesChoice(p.focus, p),
-          where + '的正确选项必须逐字取自 practice.focus 的可执行动作，不能把禁令中的动作判为正确。选项不含句尾标点。answer 第一句写正确选项原文加句号，再解释前提和例外。');
+          where + '的正确选项必须逐字取自 practice.focus 的可执行动作，不能把禁令或误解中的动作判为正确。选项不含句尾标点。answer 第一句写正确选项原文加句号，再解释前提和例外。');
       const q = norm(p.question);
       const spoken = norm(ch.narration), explanation = norm(p.answer);
       assert(!questions.has(q) && !spoken.includes(q) && !/参考答案|正确答案|正确选项|本题(答案|选)|答案是/.test(spoken)

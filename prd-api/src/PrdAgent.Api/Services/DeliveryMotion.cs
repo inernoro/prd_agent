@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text.RegularExpressions;
 using SixLabors.Fonts;
 using SixLabors.ImageSharp;
 using SixLabors.ImageSharp.Drawing;
@@ -104,6 +105,7 @@ internal sealed class DeliveryMotion(FontFamily family)
                 var title = scene != null ? scene.Kind switch
                 {
                     "clock" => "时间判断", "split" => "拆分示意", "decision" => "条件判断", "options" => "并列选择",
+                    "risk" => "识别误读", "correction" => "澄清误解",
                     "handoff" => "角色交接", "extract" => "对照原文", "complete" => "补全信息", _ => "操作顺序",
                 } : shot.Focus ? "判断依据" : "讲解";
                 Text(g, title, 814, 59, 28, shot.Focus ? Rust : Muted, 190);
@@ -113,7 +115,7 @@ internal sealed class DeliveryMotion(FontFamily family)
                     case "split": Split(g, scene, at); break;
                     case "clock": Clock(g, scene, at); break;
                     case "handoff": Transfer(g, scene, at); break;
-                    case "decision": Branch(g, scene, at); break;
+                    case "decision": case "risk": case "correction": Branch(g, scene, at); break;
                     case "sequence": Sequence(g, scene, at); break;
                     case "options": Options(g, scene, at); break;
                     case "extract": case "complete": Documents(g, scene, at); break;
@@ -135,9 +137,9 @@ internal sealed class DeliveryMotion(FontFamily family)
 
     private static int Wrap(string text, int preferred)
     {
-        for (int i = 0; i < 5; i++)
+        for (int i = 0; i <= 9; i++)
             foreach (var k in new[] { preferred - i, preferred + i })
-                if (k > 0 && k < text.Length && "，、, ；;。".Contains(text[k - 1])) return k;
+                if (k >= 5 && k <= 24 && text.Length - k is >= 5 and <= 24 && "，、, ；;。".Contains(text[k - 1])) return k;
         return Boundary(text, preferred);
     }
 
@@ -299,7 +301,7 @@ internal sealed class DeliveryMotion(FontFamily family)
             var x = 32 + (i + .5f) * cell;
             var u = Ease(t, .35f + .08f * i, .75f + .08f * i);
             Dot(g, x, 501, 82, u > .5f ? Mint : Color.White);
-            MediaSymbol(g, scene.Labels[i], x, 501, u);
+            ChoiceSymbol(g, scene.Labels[i], x, 501, u);
         }
         Legend(g, scene.Labels, t < .5f ? 0 : 1);
     }
@@ -312,14 +314,32 @@ internal sealed class DeliveryMotion(FontFamily family)
             Line(g, x - 36 * k, y + (-40 + i * 26) * k, x + (i == 3 ? 10 : 37) * k, y + (-40 + i * 26) * k, color, 7 * k);
     }
 
-    private static void MediaSymbol(IImageProcessingContext g, string label, float x, float y, float t)
+    private static void ChoiceSymbol(IImageProcessingContext g, string label, float x, float y, float t)
     {
-        var shape = label.Contains("视频") || label.Contains("影片") || label.Contains("动画") ? "video"
+        var shape = Regex.IsMatch(label, @"留空|(?:不|不必|无需|免)(?:输入|填写|填入|写入|填|写)") ? "blank"
+            : Regex.IsMatch(label, @"输入|填写|填入|写入") ? "type"
+            : label.Contains("视频") || label.Contains("影片") || label.Contains("动画") ? "video"
             : label.Contains("音频") || label.Contains("语音") || label.Contains("听") ? "audio"
             : label.Contains("读") || label.Contains("文") || label.Contains("网页") ? "text" : "choice";
         var c = t > .6 ? Green : Muted;
         switch (shape)
         {
+            case "blank":
+            case "type":
+                // Show the two actual field states side by side. A blank is a
+                // fully available option, not a disabled control or a warning.
+                Pill(g, x - 61, y - 33, 122, 66, 10, c);
+                Pill(g, x - 56, y - 28, 112, 56, 6, Color.White);
+                var typed = shape == "blank" ? 0 : (int)(t * 3.9f);
+                for (var i = 0; i < typed; i++)
+                {
+                    var a = x - 41 + 23 * i;
+                    Line(g, a, y - 7, a + 16, y - 7, Ink, 6);
+                    Line(g, a, y + 6, a + 16, y + 6, Ink, 6);
+                }
+                var caret = x - 42 + 23 * typed;
+                Line(g, caret, y - 17, caret, y + 17, t is > .36f and < .58f ? Track : Blue, 5);
+                break;
             case "video":
                 Pill(g, x - 53, y - 39, 106, 78, 12, c);
                 g.FillPolygon(Paper, new PointF(x - 14, y - 22), new PointF(x + 23, y), new PointF(x - 14, y + 22));
@@ -351,29 +371,43 @@ internal sealed class DeliveryMotion(FontFamily family)
         var a = 256f;
         var b = 704f;
         const float y = 409;
+        var quote = scene.Excerpt;
         Page(g, a, y, 2, Green);
         Arrow(g, extracting ? 415 : 545, y, extracting ? 545 : 415, y, p);
-        Pill(g, b - 129, y - 103, 258, 206, 20, extracting ? Mint : Peach);
+        Pill(g, b - 131, y - 103, 262, 206, 20, extracting ? Mint : Peach);
         var from = extracting ? a : b;
         var to = extracting ? b : a;
         var accent = extracting ? Blue : Rust;
+        // The original retains its text when copied. For a missing clause
+        // the learner sees the actual words travel into the gap.
+        void Strip(float x, float cy)
+        {
+            if (quote != null)
+            {
+                var width = Math.Min(360, Math.Max(218, 35 * quote.Length + 24));
+                Pill(g, x - width / 2f, cy - 27, width, 54, 10, accent);
+                Text(g, quote, x, cy, 37, Color.White, width - 18);
+            }
+            else
+            {
+                Pill(g, x - 91, cy - 14, 182, 28, 10, accent);
+                Line(g, x - 69, cy, x + 55, cy, Paper, 5);
+            }
+        }
         if (!extracting)
         {
-            g.Fill(Color.White, new RectangleF(a - 94, y - 49, 188, 45));
+            g.Fill(Color.White, new RectangleF(a - 94, y - 56, 188, 54));
             for (int k = 0; k < 8; k++)
                 Line(g, a - 85 + 22 * k, y - 27, a - 75 + 22 * k, y - 27, Track, 5);
-            Text(g, "补充", b, y + 37, 38, Rust, 208);
+            Text(g, "补充", b, y + 43, 38, Rust, 208);
         }
         else
         {
-            Pill(g, from - 91, y - 41, 182, 27, 10, accent);
-            Line(g, b - 76, y + 23, b + 76, y + 23, Green, 10);
-            Line(g, b - 76, y + 58, b + 19, y + 58, Green, 10);
+            Strip(from, y - 28);
+            Line(g, b - 76, y + 27, b + 76, y + 27, Green, 10);
+            Line(g, b - 76, y + 62, b + 19, y + 62, Green, 10);
         }
-        var px = from + (to - from) * p;
-        var py = y - 41 - 85 * MathF.Sin(p * MathF.PI);
-        Pill(g, px - 91, py, 182, 27, 10, accent);
-        Line(g, px - 69, py + 13, px + 55, py + 13, Paper, 5);
+        Strip(from + (to - from) * p, y - 28 - 93 * MathF.Sin(p * MathF.PI));
         Legend(g, scene.Labels, t);
     }
 
@@ -455,24 +489,66 @@ internal sealed class DeliveryMotion(FontFamily family)
         Legend(g, scene.Labels, t);
     }
 
+    // Draw a complete clause on each line. An effect, even one paired
+    // perfectly with its condition, is not necessarily advice to follow.
     private void Branch(IImageProcessingContext g, DeliveryScene scene, float t)
     {
-        var progress = Ease(t, .06f, .74f);
-        Arrow(g, 414, 460, 546, 460, progress);
+        var warning = scene.Kind == "risk";
+        var correction = scene.Kind == "correction";
+        var turn = Ease(t, .25f, .66f);
         for (var i = 0; i < 2; i++)
         {
-            var x = i == 0 ? 224 : 736;
-            var active = i == 0 || progress > .92f;
-            var accent = i == 0 ? Rust : active ? Green : Muted;
-            Pill(g, x - 176, 271, 352, 369, 32, i == 0 ? Peach : active ? Mint : Color.White);
-            Text(g, i == 0 ? "触发条件" : "应对行动", x, 350, 39, accent, 290);
+            var first = i == 0;
+            var caution = first ? correction : warning;
+            var caption = first ? correction ? "误解" : "条件" : correction ? "澄清" : warning ? "可能的误解" : "";
+            var y = first ? 319 : 581;
+            var color = caution ? Rust : first ? Blue : Green;
+            var accent = first || turn > .7f ? color : Muted;
+            var progress = first ? Ease(t, 0, .32f) : Ease(t, .59f, .95f);
+            var x = first ? 0 : (1 - turn) * 21;
             var phrase = scene.Labels[i];
-            var mid = phrase.Length > 7 ? Boundary(phrase, (phrase.Length + 1) / 2) : 0;
-            if (mid == phrase.Length) mid = 0;
-            if (mid > 0) Text(g, phrase[..mid], x, 455, 43, Ink, 321);
-            Text(g, phrase[mid..], x, mid > 0 ? 519 : 485, 43, Ink, 321);
-            var width = i == 0 ? Ease(t, 0, .26f) : Ease(t, .72f, 1);
-            Pill(g, x - 125, 579, 10 + 240 * width, 10, 5, accent);
+            if (first || caption.Length > 0)
+                Text(g, caption, 530 + x, y - 51, 33, accent, 640);
+            var cy = y + (caption.Length == 0 ? 0 : 12);
+            Text(g, phrase, 530 + x, cy, 49, Ink, 730);
+            var w = Math.Min(716, 49 * phrase.Length);
+            Pill(g, 530 - w / 2f + x, cy + 43, w, 10, 5, Track);
+            Pill(g, 530 - w / 2f + x, cy + 43, 10 + (w - 10) * progress, 10, 5, accent);
+
+            // A warning is visible even in the first frame. Avoid a check on
+            // a consequence or a line through a sentence that already negates it.
+            Dot(g, 98, y, 58, first || turn > .7f ? caution ? Peach : first ? Sky : Mint : Color.White);
+            if (caution)
+            {
+                Line(g, 98, y - 32, 98, y + 9, accent, 10);
+                Dot(g, 98, y + 27, 6, accent);
+            }
+            else if (first) Page(g, 98, y, .47f, accent);
+            else if (correction)
+            {
+                var down = Math.Min(1, progress * 3);
+                Line(g, 70, y, 70 + 20 * down, y + 20 * down, accent, 9);
+                if (progress > .33f)
+                {
+                    var up = (progress - .33f) / .67f;
+                    Line(g, 90, y + 20, 90 + 38 * up, y + 20 - 44 * up, accent, 9);
+                }
+            }
+            else
+            {
+                // A verbatim statement, not an inferred judgement.
+                for (int j = 0; j < 3; j++)
+                    Line(g, 72, y - 19 + 19 * j, 77 + (j == 2 ? 27 : 47) * progress, y - 19 + 19 * j, accent, 6);
+            }
+        }
+        var end = 391 + turn * 116;
+        var path = warning ? Rust : Green;
+        Line(g, 98, 391, 98, 507, Track, 5);
+        if (turn > .01f)
+        {
+            Line(g, 98, 391, 98, end, path, 6);
+            Line(g, 82, end - 16, 98, end, path, 6);
+            Line(g, 98, end, 114, end - 16, path, 6);
         }
     }
 

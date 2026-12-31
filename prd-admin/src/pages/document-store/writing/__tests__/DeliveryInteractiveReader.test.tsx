@@ -607,3 +607,37 @@ it('首轮全对后重练并答错，显示本次纠错且不改写首轮成绩�
     expect(container.textContent).not.toContain('全程首次答对');
   }
 });
+
+it.each([
+  ['decision', '精简稿漏掉提示词可选时', '读者可能误以为必须填写', '可能的误解', ''],
+  ['correction', '有人误以为必须填写', '其实可以留空', '误解', '澄清'],
+])('在 %s 图解中区分误读与澄清，不能用正向行动图或错误答案奖励误读', async (kind, left, right, warning, truth) => {
+  const result = await vi.mocked(readInformationDeliveryArchive)('store', 'run');
+  if (!result.success) throw new Error('测试数据无效');
+  const narration = left + '，' + right + '。';
+  result.data.course = JSON.stringify({ ...lesson, chapters: [{ ...lesson.chapters[0],
+    narration, scene: { kind, labels: [left, right] },
+    practice: { question: '如何填写？', choices: ['必须填写', '可以留空'], correct: 0, answer: '必须填写。', focus: narration },
+  }, lesson.chapters[1]] });
+  vi.mocked(readInformationDeliveryArchive).mockResolvedValue(result);
+  await render();
+  const g = container.querySelector('figure')!;
+  expect(g.textContent).toContain(warning);
+  if (truth) expect(g.textContent).toContain(truth);
+  expect(g.textContent).not.toContain('应对行动');
+  expect(g.querySelector('[data-rule="action"]')).toBeNull();
+  expect([...g.querySelectorAll('text')].map(el => el.textContent)).toEqual(expect.arrayContaining([left,right]));
+  expect(interactiveCourse(result.data.course)?.chapters[0].practice).toBeUndefined();
+});
+
+it('误解里的动作不能成为正答或并列选项，保留澄清后可执行的正确选项', () => {
+  const read = (narration: string, kind: string, labels: string[], choices: string[], correct: number) =>
+    interactiveCourse(JSON.stringify({ ...lesson, chapters: [{ ...lesson.chapters[0],
+      narration, scene: { kind, labels }, practice: { question: '怎样操作？', choices, correct, answer: choices[correct] + '。', focus: narration },
+    }] }))?.chapters[0];
+  const choices = ['删除原文', '保留原文'];
+  const options = read('有人误以为可以删除原文，其实必须保留原文。', 'options', choices, choices, 1);
+  expect(options?.scene).toBeUndefined();
+  expect(options?.practice?.correct).toBe(1);
+  expect(read('必须填写提示词，这是误解。', 'decision', ['必须填写提示词', '这是误解'], ['必须填写提示词', '可留空'], 0)?.practice).toBeUndefined();
+});

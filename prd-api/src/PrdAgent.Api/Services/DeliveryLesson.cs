@@ -2,10 +2,15 @@ using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using PrdAgent.Core.Models;
 
 namespace PrdAgent.Api.Services;
 
-internal sealed record DeliveryScene(string Kind, string[] Labels, string? Value);
+internal sealed record DeliveryScene(string Kind, string[] Labels, string? Value)
+{
+    // Render-time only. A model-supplied field cannot put unrelated text in the film.
+    internal string? Excerpt { get; init; }
+}
 
 /// <summary>Only the server enables this contract. A lesson can describe actions but cannot supply drawing or scoring code.</summary>
 internal static class DeliveryLesson
@@ -15,9 +20,11 @@ internal static class DeliveryLesson
 
         这是 MAP 互动教程。定稿按 input.deliveryCourse.lessonVersion = 2，课程根对象只写 lessonVersion、chapters、openQuestions、appliedCorrections。
         每章只写 title、narration、steps、basis、scene 和可选 shots、practice。先想清楚学员学完会做哪一个决定，标题用学员在现场会问的问题或会做的动作。讲稿、图解、练习都教同一个判断。先教做法再让学员到独立的练习区做判断。每章只讲一个新动作，先后章不要整段重复。没有指定长度时讲稿每章约 40 至 75 字，重要例外不能删，细节保留在步骤和出处。练习章的讲稿用一个具体做法讲清易错点，不念问题、选项或答案。网页里的解答用原生 details 折叠。
-        每章的 scene 只含 kind、labels 和必要时的 value。用最贴切的动作分镜，交接用 handoff（两端是人物角色，按交付方向），有明确时间用 clock，明确数量拆分用 split，单个条件触发一个动作用 decision，先后操作用 sequence，同一内容有几种并列选择时用 options（每个标签是一个同等可选的做法，不画先后或交接）。从保留的原件提炼要点用 extract（标签为原件和提炼结果，原件一直可见），找出资料缺口并补齐用 complete（标签为缺口和补充动作），这两类各写两个标签。选择不同镜头讲不同动作，不把各章都做成顺序图。
+        每章的 scene 只含 kind、labels 和必要时的 value。用最贴切的动作分镜，交接用 handoff（两端是人物角色，按交付方向），有明确时间用 clock，明确数量拆分用 split，单个条件触发一个动作用 decision，澄清容易弄反的说法用 correction，先后操作用 sequence，同一内容有几种并列选择时用 options（每个标签是一个同等可选的做法，不画先后或交接）。从保留的原件提炼要点用 extract（标签为原件和提炼结果，原件一直可见），找出资料缺口并补齐用 complete（标签为缺口和补充动作），这两类各写两个标签。选择不同镜头讲不同动作，不把各章都做成顺序图。
         labels 是本章 narration 中逐字连续出现的 2 至 3 个不同短语，每个 1 至 14 字，保留必要的否定与条件。split 仅用于确实要拆分的总量，value 是讲稿中出现的 2 至 400 的整数字符串。clock 的 value 是讲稿中实际时刻的 HH:mm 字符串。其他镜头不要写 value。
         decision 仅用两个标签，第一项为完整触发条件，第二项是这个条件下的角色和行动，用独立的陈述句“完整条件，完整行动。”，两项逐字摘录，逗号前后各一项。不得截取半句、跳过否定或拼接不同条件。多层条件交代完整再画，无法压短就用另一个真实动作作图，不省略前提。handoff 用主动句“A 把材料交给 B”，按先后写两个角色。sequence 按讲稿出现顺序逐步写动作。options 只写同一句里明确可以任选的做法，不把禁止动作当选择。先让配音说清一条规则，再画图。讲稿每章最多 120 字，不在本章重复同一句；一章只教一个动作和与之相关的必要条件，完整条文和出处放入 steps、basis 与网页。相邻章节只补充新内容，不逐章念出同一组来源与裁定。
+        如果要纠正误读，优先用 correction 分镜演示易错说法和经核实的事实，不能把误解和可能的后果画成建议。只写两个标签，完整对应一句“有人误以为……，其实……。”，右边必须是资料或作者裁定支持的澄清，不能只说猜想。不要为凑图编造错误规则。也可以先用 decision 演示省略造成的后果，再用 correction 演示纠正。不要把错误说法里的动作标成正确选项。
+        basis 第一项优先标出能直接决定练习答案的原文。资料有标题和小节时，格式为《资料标题》小节名，原句「逐字连续引文」。每条只取真实小节中唯一出现的原话，不改标点、语气或数字，不自行补写。关键例外也要引到。若 extract 或 complete 要演示提取或补回的关键原话，请把这段原话完整保留在第二个标签和配音里，并在本章 basis 用同一段 4 至 10 字的原句定位，须带上改变含义的否定和限定词。其他出处逐项另列。无标题或原文未明确时不要编造引文，保留来源与相应作者裁定。涉及不同媒介时，让学员遇到歧义会找到证据并作出行动，不只考媒介的名称。
         优先让学员练习最容易误判的边界（如恰好到达时刻、刚好等于数量）、前置条件欠缺时能否结束、例外下谁应采取什么行动。有多个风险时尽量分配到不同章，题干与原文措辞一致，不能只考记忆角色。
         定稿前并排检查所有 narration。一个动作的完整时限、前提与例外集中在同一章讲一次，其余角色章聚焦各自的新动作。需要独立查阅的规则、作者裁定与原文出处放在各章 steps 和 basis。配音无需逐句念出处。跨章不得复读连续两句或一条长句。sequence 的每个标签都要包含行动，两个可比较的概念不能画成操作顺序。
         每个 clock、split 的 value 都要逐字出现在某题的 question 中，用它问“此时应该怎么办”，不要捏造其他数字。保留原文语境，题目不能仅复述答案。有未满足前提就不能继续的规则时，单独练习该反例。把时限、未完成前提、例外责任和数量边界分成不同题。章节足够时逐项练习，不用角色名称记忆题凑数。
@@ -83,10 +90,29 @@ internal static class DeliveryLesson
             RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(200));
     }
 
+    // A transcript may explain the cost of a missing detail. Never reward
+    // the action in the misconception just because its words occur verbatim.
+    private static bool Misconception(string clause) =>
+        Regex.IsMatch(clause, @"误以为|误认为|误当|错以为|误解为|误读成|误解是|误区是|错把|错当|是错的|是错误的|是误操作|是误解|是误读|是误区");
+
+    private static bool Refuted(string sentence, int at)
+    {
+        var left = sentence[..at].LastIndexOfAny(['，', ',', '。', '；', ';', '！', '!', '？', '?', '\n']) + 1;
+        var right = sentence.IndexOfAny(['，', ',', '。', '；', ';', '！', '!', '？', '?', '\n'], at);
+        if (Misconception(sentence[left..(right < 0 ? sentence.Length : right)])) return true;
+        return right >= 0 && Regex.IsMatch(sentence[(right + 1)..],
+            @"^\s*(?:这|这个|这种|以上|上述|这样)(?:做法|说法|判断|理解|做)?(?:是误解|是错误|是错的|是误读|是误区|并不正确|不对|不正确)");
+    }
+
+    private static bool Correction(string[] labels) =>
+        labels.Length == 2 && Misconception(labels[0]) && !Misconception(labels[1])
+        && Regex.IsMatch(labels[1], @"^(其实|实际上?|正确(?:做法|说法|的是)|原文(?:写明|明确|允许|规定|说|是)|应当|应该).+");
+
     internal static int LabelStart(string line, string type, string[] labels)
     {
         if (type == "statement") return -1;
-        if (type == "decision") return PairStart(line, labels);
+        if (type is "decision" or "risk") return PairStart(line, labels);
+        if (type == "correction") return Correction(labels) ? PairStart(line, labels) : -1;
         if (type is "handoff" or "options")
         {
             if (type == "handoff" && labels.Length != 2) return -1;
@@ -94,12 +120,12 @@ internal static class DeliveryLesson
             {
                 var statement = m.Value;
                 var from = statement.IndexOf(labels[0], StringComparison.Ordinal);
-                if (from < 0 || Prohibited(statement, from)) continue;
+                if (from < 0 || Prohibited(statement, from) || Refuted(statement, from)) continue;
                 var end = from + labels[0].Length;
                 foreach (var label in labels.Skip(1))
                 {
                     var pos = statement.IndexOf(label, end, StringComparison.Ordinal);
-                    if (pos < 0 || Prohibited(statement, pos)) { end = -1; break; }
+                    if (pos < 0 || Prohibited(statement, pos) || Refuted(statement, pos)) { end = -1; break; }
                     if (type == "handoff" && !Regex.IsMatch(statement[end..pos].TrimEnd(),
                         @"(?:交给|交到|移交|递给|转给|送给|发送至|发给|传给|传递给|转交|通知|告知|交由|交付给|提交给|交至)$"))
                     { end = -1; break; }
@@ -115,7 +141,7 @@ internal static class DeliveryLesson
         foreach (var label in labels)
         {
             var at = line.IndexOf(label, offset, StringComparison.Ordinal);
-            if (at < 0 || Prohibited(line, at)) return -1;
+            if (at < 0 || Prohibited(line, at) || (type == "sequence" && Refuted(line, at))) return -1;
             if (first < 0) first = at;
             if (type == "sequence") offset = at + label.Length;
         }
@@ -126,6 +152,7 @@ internal static class DeliveryLesson
     {
         var at = focus.IndexOf(choice, StringComparison.Ordinal);
         if (at < 0 || Prohibited(focus, at)) return false;
+        if (Refuted(focus, at)) return false;
         var rest = answer.TrimStart()[choice.Length..].TrimStart();
         return rest.Length > 0 && rest[0] is '。' or '.' or '!' or '！';
     }
@@ -143,11 +170,14 @@ internal static class DeliveryLesson
             || !Labels(scene, "labels", 3, 14, out var names) || names.Any(s => !line.Contains(s, StringComparison.Ordinal))) return null;
         var type = kind.GetString()!;
         var hasValue = scene.TryGetProperty("value", out var node);
-        if (type is "decision" or "extract" or "complete" or "handoff" or "sequence" or "options")
+        if (type is "decision" or "correction" or "extract" or "complete" or "handoff" or "sequence" or "options")
         {
-            if (hasValue || ((type is "decision" or "extract" or "complete") && names.Length != 2)) return null;
-            if ((checkRelation || type == "decision") && LabelStart(line, type, names) < 0)
+            if (hasValue || ((type is "decision" or "correction" or "extract" or "complete") && names.Length != 2)) return null;
+            if ((checkRelation || type is "decision" or "correction") && LabelStart(line, type, names) < 0)
                 return new("statement", [], null);
+            // Keep the historical file intact. Only change how the diagram
+            // represents the complete pair, including in later shots.
+            if (type == "decision" && Misconception(names[1])) type = "risk";
             return new(type, names, null);
         }
         if (!hasValue || node.ValueKind != JsonValueKind.String || node.GetString() is not { Length: > 0 and <= 5 } v) return null;
@@ -242,7 +272,7 @@ internal static class DeliveryLesson
             var scene = Scene(ch, checkRelation: requireFocus);
             if (scene == null) return $"第 {i} 章的分镜缺失或与讲稿不符，请用本章原句中的短语和数值。";
             if (creating && scene.Kind == "statement")
-                return $"第 {i} 章分镜与讲稿的动作关系不符。decision 用“完整条件，完整行动。”，交接按实际传递方向写主动句，并列方式用明确可选的做法。不可省略否定、前提或例外。";
+                return $"第 {i} 章分镜与讲稿的动作关系不符。decision 用“完整条件，完整行动。”，correction 用“有人误以为……，其实……。”。交接按实际传递方向写主动句，并列方式用明确可选的做法。不可省略否定、前提或例外。";
             if (creating)
             {
                 if (!Illustrations(ch, out var shots))
@@ -261,7 +291,7 @@ internal static class DeliveryLesson
             if (creating && (requireFocus || p.TryGetProperty("focus", out _)) && PracticeFocus(ch) == null)
                 return $"第 {i} 章的 practice.focus 要逐字引用本章讲稿中决定本题行动的一至两句完整陈述句，含句末标点，共不超过 76 字。";
             if (creating && requireFocus && !TeachesChoice(PracticeFocus(ch)!, choices[index], p.GetProperty("answer").GetString()!))
-                return $"第 {i} 章的正确选项须为 practice.focus 原句中的操作，不能摘自禁令。answer 第一句请写正确选项原文加句号，再解释原因。";
+                return $"第 {i} 章的正确选项须为 practice.focus 原句中的操作，不能摘自禁令或已澄清的误解。answer 第一句请写正确选项原文加句号，再解释原因。";
             var speech = Compact(ch.GetProperty("narration").GetString()!);
             var prompt = p.GetProperty("question").GetString()!;
             prompts.Add(prompt);
@@ -278,15 +308,56 @@ internal static class DeliveryLesson
         return questions.Count >= Math.Min(i, 2) ? null : "请在不同章节补齐两道有原文依据的互动练习。";
     }
 
-    internal static IReadOnlyList<InformationDeliveryChapter> Bind(JsonElement course, IReadOnlyList<InformationDeliveryChapter> chapters)
+    // Reuse only an exact, unique excerpt from the cited section of the
+    // frozen source. Never use a generated citation alone as the original.
+    private static DeliveryScene? WithExcerpt(DeliveryScene? scene, JsonElement chapter, DesignArtifactRun? snapshot)
+    {
+        if (snapshot == null || scene is not { Kind: "complete" or "extract" }
+            || snapshot.DeliveryCorrections?.Count > 0 || !chapter.TryGetProperty("basis", out var basis)) return scene;
+        var inputs = snapshot.KnowledgeReferences.Select(k => (Name: k.Title, k.Content))
+            .Concat((snapshot.UploadedSources ?? []).Select(s => (Name: s.FileName, s.Content))).ToArray();
+        var aliases = InformationDeliverySources.SourceNames(snapshot).ToDictionary(n => n.Position, n => n.Title);
+        foreach (var source in basis.EnumerateArray())
+        {
+            var match = Regex.Match(source.GetString() ?? "",
+                @"^《([^《》]+)》\s*[「“]?([^」”，,：:；]+)[」”]?\s*[，,：:；]\s*原句\s*[：:]?\s*[「“]([^」”\r\n]{4,10})[」”]");
+            if (!match.Success) continue;
+            var name = match.Groups[1].Value.Trim();
+            var heading = match.Groups[2].Value.Trim();
+            var quote = match.Groups[3].Value;
+            var label = scene.Labels[1];
+            var at = label.IndexOf(quote, StringComparison.Ordinal);
+            if (at < 0 || Prohibited(label, at) || Refuted(label, at) || quote.Any(char.IsControl)) continue;
+            var files = inputs.Where((item, i) => item.Name == name || aliases.GetValueOrDefault(i + 1) == name
+                || Path.GetFileNameWithoutExtension(item.Name) == name).ToArray();
+            if (files.Length != 1) continue;
+            var text = files[0].Content;
+            if (Regex.IsMatch(text, @"(?m)^ {0,3}(?:~~~|```)")) continue;
+            var headings = Regex.Matches(text, @"(?m)^(#{1,6})[ \t]+([^\r\n]+)").ToArray();
+            var sections = headings.Where(h => h.Groups[1].Length > 1 && h.Groups[2].Value.Trim() == heading).ToList();
+            if (sections.Count != 1) continue;
+            var start = sections[0].Index + sections[0].Length;
+            var end = headings.FirstOrDefault(h => h.Index >= start)?.Index ?? text.Length;
+            var body = text[start..end];
+            var pos = body.IndexOf(quote, StringComparison.Ordinal);
+            if (pos >= 0 && pos == body.LastIndexOf(quote, StringComparison.Ordinal)
+                && !Prohibited(body, pos) && !Refuted(body, pos))
+                return scene with { Excerpt = quote };
+        }
+        return scene;
+    }
+
+    internal static IReadOnlyList<InformationDeliveryChapter> Bind(JsonElement course, IReadOnlyList<InformationDeliveryChapter> chapters,
+        DesignArtifactRun? snapshot = null)
     {
         if (Problem(course, creating: false) is { } reason) throw new InvalidOperationException(reason);
         return course.GetProperty("chapters").EnumerateArray()
             .Select((ch, i) => chapters[i] with
             {
-                Scene = Scene(ch),
+                Scene = WithExcerpt(Scene(ch), ch, snapshot),
                 Focus = PracticeFocus(ch),
-                Shots = Illustrations(ch, out var shots) ? shots : null,
+                Shots = Illustrations(ch, out var shots)
+                    ? shots.ToDictionary(x => x.Key, x => WithExcerpt(x.Value, ch, snapshot)!) : null,
             }).ToArray();
     }
 }

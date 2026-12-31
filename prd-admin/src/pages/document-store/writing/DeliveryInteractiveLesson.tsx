@@ -6,7 +6,7 @@ import { blankPractice, remainingQuestions, restorePractice, wrongQuestions, typ
 import './deliveryInteractiveLesson.css';
 
 type Scene = {
-  kind: 'split' | 'clock' | 'handoff' | 'sequence' | 'decision' | 'options' | 'extract' | 'complete';
+  kind: 'split' | 'clock' | 'handoff' | 'sequence' | 'decision' | 'options' | 'extract' | 'complete' | 'correction';
   labels: string[];
   value?: string;
 };
@@ -47,16 +47,32 @@ function prohibited(line: string, at: number) {
   return /禁止|不得|不能|不可|严禁|不要|不允许|不代表|不应|无需|不再|不准|避免|勿|并非|[不未没无非别]\s*$/.test(clause);
 }
 
+function misconception(clause: string) {
+  return /误以为|误认为|误当|错以为|误解为|误读成|误解是|误区是|错把|错当|是错的|是错误的|是误操作|是误解|是误读|是误区/.test(clause);
+}
+
+function refuted(line: string, at: number) {
+  const prefix = line.slice(0, at).split(/[，,。；;！!？?\n]/).at(-1) ?? '';
+  const [clause, next] = line.slice(at).split(/[，,。；;！!？?\n]/, 2);
+  return misconception(prefix + clause) ||
+    /^\s*(?:这|这个|这种|以上|上述|这样)(?:做法|说法|判断|理解|做)?(?:是误解|是错误|是错的|是误读|是误区|并不正确|不对|不正确)/.test(next ?? '');
+}
+
+function correction(labels: string[]) {
+  return labels.length === 2 && misconception(labels[0]) && !misconception(labels[1]) &&
+    /^(其实|实际上?|正确(?:做法|说法|的是)|原文(?:写明|明确|允许|规定|说|是)|应当|应该).+/.test(labels[1]);
+}
+
 function preservesRelation(line: string, scene: Scene) {
   const { kind, labels } = scene;
-  if (kind === 'decision') return true; // separately validated as a complete pair
+  if (kind === 'decision' || kind === 'correction') return true; // separately validated as a complete pair
   if (kind === 'handoff' || kind === 'options') {
     if (kind === 'handoff' && labels.length !== 2) return false;
     return line.split(/[。！？!?\n；;]/).some(statement => {
       let end = 0;
       for (const label of labels) {
         const at = statement.indexOf(label, end);
-        if (at < 0 || prohibited(statement, at)) return false;
+        if (at < 0 || prohibited(statement, at) || refuted(statement, at)) return false;
         if (end && kind === 'handoff' && !/(?:交给|交到|移交|递给|转给|送给|发送至|发给|传给|传递给|转交|通知|告知|交由|交付给|提交给|交至)$/.test(statement.slice(end, at).trimEnd())) return false;
         end = at + label.length;
       }
@@ -66,7 +82,7 @@ function preservesRelation(line: string, scene: Scene) {
   let offset = 0;
   for (const label of labels) {
     const at = line.indexOf(label, offset);
-    if (at < 0 || prohibited(line, at)) return false;
+    if (at < 0 || prohibited(line, at) || (kind === 'sequence' && refuted(line, at))) return false;
     if (kind === 'sequence') offset = at + label.length;
   }
   return true;
@@ -75,7 +91,7 @@ function preservesRelation(line: string, scene: Scene) {
 function teachesChoice(focus: string, p: Practice) {
   const choice = p.choices[p.correct];
   const at = focus.indexOf(choice);
-  return at >= 0 && !prohibited(focus, at) && /^[。.!！]/.test(p.answer.trimStart().slice(choice.length).trimStart());
+  return at >= 0 && !prohibited(focus, at) && !refuted(focus, at) && /^[。.!！]/.test(p.answer.trimStart().slice(choice.length).trimStart());
 }
 
 function Hint({ chapter }: { chapter: Chapter }) {
@@ -121,7 +137,7 @@ export function interactiveCourse(content: string): InteractiveCourse | null {
             : undefined;
         const scene =
           s &&
-          ['split', 'clock', 'handoff', 'sequence', 'decision', 'options', 'extract', 'complete'].includes(s.kind) &&
+          ['split', 'clock', 'handoff', 'sequence', 'decision', 'options', 'extract', 'complete', 'correction'].includes(s.kind) &&
           Array.isArray(s.labels) &&
           s.labels.length >= 2 &&
           s.labels.length <= 3 &&
@@ -129,7 +145,8 @@ export function interactiveCourse(content: string): InteractiveCourse | null {
             (x) => typeof x === 'string' && x.length <= 14 && c.narration!.toString().includes(x),
           ) &&
           (!['complete', 'extract'].includes(s.kind) || s.labels.length === 2) &&
-          (s.kind !== 'decision' || pairedRule(c.narration, s.labels)) &&
+          (!['decision', 'correction'].includes(s.kind) || pairedRule(c.narration, s.labels)) &&
+          (s.kind !== 'correction' || correction(s.labels)) &&
           preservesRelation(c.narration, s) &&
           (!['split', 'clock'].includes(s.kind) ||
             (typeof s.value === 'string' && /^(\d+|\d{1,2}:\d{2})$/.test(s.value)))
@@ -192,8 +209,10 @@ export function LessonScene({ scene }: { scene: Scene }) {
       </text>
     );
   };
+  const correcting = scene.kind === 'correction';
+  const warning = scene.kind === 'decision' && misconception(scene.labels[1]);
   const names: Record<Scene['kind'], string> = {
-    split: '拆分', clock: '时间', decision: '条件与行动', options: '并列选择', sequence: '操作顺序',
+    split: '拆分', clock: '时间', decision: warning ? '可能的误解' : '条件判断', correction: '澄清误解', options: '并列选择', sequence: '操作顺序',
     handoff: '角色交接', extract: '对照原文', complete: '补全信息',
   };
   const [hour, minute] = (scene.value ?? '0:0').split(':').map(Number);
@@ -297,18 +316,29 @@ export function LessonScene({ scene }: { scene: Scene }) {
             })}
             <circle cx="240" cy="30" r="7" fill="var(--text-primary)" />
           </g>
-        ) : scene.kind === 'decision' ? (
+        ) : scene.kind === 'decision' || correcting ? (
           <>
-            {scene.labels.map((text, i) => (
-              <g key={i} data-rule={i ? 'action' : 'condition'} className={i ? 'lesson-motion' : undefined}>
-                <rect x={16 + i * 251} y="22" width="197" height="144" rx="16" fill="var(--bg-card)" stroke="var(--text-muted)" />
-                <text x={114 + i * 251} y="62" textAnchor="middle" fontSize="19" fill="var(--text-secondary)">
-                  {i ? '应对行动' : '触发条件'}
-                </text>
-                {label(text, 114 + i * 251, 114)}
-              </g>
-            ))}
-            <path className="lesson-motion" d="M220 94 H260 M250 84 L260 94 L250 104" fill="none" stroke="var(--text-primary)" strokeWidth="3" />
+            {scene.labels.map((text, i) => {
+              const caution = i ? warning : correcting;
+              const tag = i ? warning ? '可能的误解' : correcting ? '澄清' : '' : correcting ? '误解' : '条件';
+              const role = caution ? 'risk' : !i ? 'condition' : correcting ? 'correction' : 'action';
+              const y = i ? 143 : 44;
+              return (
+                <g key={i} data-rule={role} className={i ? 'lesson-motion' : undefined}>
+                  <circle cx="36" cy={y} r="23" fill="var(--bg-card)" stroke="var(--text-muted)" />
+                  {caution ? (
+                    <text x="36" y={y + 10} textAnchor="middle" fontSize="29" fontWeight="700" fill="var(--text-primary)">!</text>
+                  ) : (
+                    <path transform={'translate(36 ' + y + ')'}
+                      d={i && correcting ? 'M-12 0 L-3 9 L13 -9' : 'M-10 -7 H10 M-10 0 H10 M-10 7 H3'}
+                      stroke="var(--text-primary)" strokeWidth="3" fill="none" />
+                  )}
+                  {tag && <text x="266" y={y - 14} textAnchor="middle" fontSize="18" fill="var(--text-secondary)">{tag}</text>}
+                  <text x="266" y={y + (tag ? 20 : 9)} textAnchor="middle" fontSize="26" fill="var(--text-primary)">{text}</text>
+                </g>
+              );
+            })}
+            <path className="lesson-motion" d="M36 76 V112 M28 103 L36 112 L44 103" fill="none" stroke="var(--text-primary)" strokeWidth="3" />
           </>
         ) : scene.kind === 'handoff' ? (
           <>

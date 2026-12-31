@@ -41,7 +41,7 @@ public partial class DocumentStoreController
             return BadRequest(ApiResponse<object>.Fail(ErrorCodes.INVALID_FORMAT, "此任务没有选择讲解媒体，或配音不完整"));
 
         var package = await broker.ReadDeliveryResultAsync(run);
-        var chapters = InformationDeliveryTemplates.ReadReadyCourse(package, run.DeliveryInteractiveLesson);
+        var chapters = InformationDeliveryTemplates.ReadReadyCourse(package, run.DeliveryInteractiveLesson, run);
         var voiceIds = new List<string>();
         var texts = new List<string>();
         foreach (var id in request.SpeechRunIds)

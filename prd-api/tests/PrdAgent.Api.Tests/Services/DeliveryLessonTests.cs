@@ -168,6 +168,95 @@ public sealed class DeliveryLessonTests
         Assert.Equal(2, doc.RootElement.GetProperty("chapters")[0].GetProperty("shots")[0].GetProperty("sentence").GetInt32());
     }
 
+    [Fact]
+    public void AReadersFalseAssumptionIsNeverAnInstructionOrACorrectChoice()
+    {
+        const string start = "交班人通知接班人。";
+        const string first = "精简稿漏了例外时";
+        const string second = "读者可能误以为必须填写";
+        const string risk = first + "，" + second + "。";
+        var run = NewRun();
+        run.DeliveryPracticeFocus = true;
+        var invalid = Lesson.Replace("交班人通知接班人，接班人须书面确认。", start + risk)
+            .Replace("书面确认", "必须填写")
+            .Replace("\"correct\":1", "\"correct\":1,\"focus\":\"" + risk + "\"");
+        Assert.NotNull(InformationDeliveryTemplates.OutlineProblem(Course(invalid), run));
+        var saved = Assert.Single(InformationDeliveryTemplates.ReadReadyCourse(Course(Decision(risk, first, second)), true));
+        Assert.Equal("risk", saved.Scene!.Kind);
+        Assert.Equal(risk, saved.Narration);
+        var fixedShot = Lesson.Replace("交班人通知接班人，接班人须书面确认。", start + "作者要保留原文。" + risk)
+            .Replace("书面确认", "保留原文")
+            .Replace("\"correct\":1", "\"correct\":1,\"focus\":\"作者要保留原文。" + risk + "\"")
+            .Replace("\"practice\":", "\"shots\":[{\"sentence\":3,\"kind\":\"decision\",\"labels\":[\"" + first + "\",\"" + second + "\"]}],\"practice\":");
+        Assert.Null(InformationDeliveryTemplates.OutlineProblem(Course(fixedShot), run));
+        var ready = Assert.Single(InformationDeliveryTemplates.ReadReadyCourse(Course(fixedShot), true));
+        Assert.Equal("risk", ready.Shots![2].Kind);
+    }
+
+    [Fact]
+    public void CorrectionsKeepBothClausesAndOnlyTeachTheVerifiedAction()
+    {
+        const string left = "有人误以为只需口头确认";
+        const string right = "其实要书面确认";
+        const string rule = left + "，" + right + "。";
+        var run = NewRun();
+        run.DeliveryPracticeFocus = true;
+        var json = Decision(rule, left, right).Replace("\"decision\"", "\"correction\"")
+            .Replace("\"correct\":1", "\"correct\":1,\"focus\":\"" + rule + "\"");
+        Assert.Null(InformationDeliveryTemplates.OutlineProblem(Course(json), run));
+        Assert.Equal("correction", Assert.Single(InformationDeliveryTemplates.ReadReadyCourse(Course(json), true)).Scene!.Kind);
+        Assert.NotNull(InformationDeliveryTemplates.OutlineProblem(Course(json.Replace("\"correct\":1", "\"correct\":0")
+            .Replace("书面确认。须", "口头确认。须")), run));
+        foreach (var bad in new[] { rule.Replace("误以为", "提到"), rule.Replace("其实", "也许"), rule.Replace("，", "。") })
+        {
+            var parts = bad.TrimEnd('。').Split('，', '。');
+            var other = Decision(bad, parts[0], parts[1]).Replace("\"decision\"", "\"correction\"");
+            Assert.NotNull(InformationDeliveryTemplates.OutlineProblem(Course(other), NewRun()));
+        }
+    }
+
+    [Fact]
+    public void ARefutedClaimCannotBeAChoiceOrAnAvailableOption()
+    {
+        var run = NewRun();
+        run.DeliveryPracticeFocus = true;
+        const string wrong = "必须填写提示词";
+        const string risk = wrong + "，这是误解。";
+        var invalid = Decision(risk, wrong, "这是误解").Replace("书面确认", wrong)
+            .Replace("\"correct\":1", "\"correct\":1,\"focus\":\"" + risk + "\"");
+        Assert.Contains("正确选项", InformationDeliveryTemplates.OutlineProblem(Course(invalid), run));
+        const string note = "有人误以为可以删除原文，其实必须保留原文。";
+        var options = Decision(note, "删除原文", "保留原文").Replace("\"decision\"", "\"options\"")
+            .Replace("书面确认", "保留原文")
+            .Replace("\"correct\":1", "\"correct\":1,\"focus\":\"" + note + "\"");
+        Assert.Contains("分镜", InformationDeliveryTemplates.OutlineProblem(Course(options), run));
+    }
+
+    [Fact]
+    public void TheMovingEditQuotesOnlyTheCitedItemFromThisSnapshotAndSpokenSentence()
+    {
+        const string body = "# 使用说明\r\n## 开始\r\n3、填写备注（也可以不填）。\r\n## 收尾\r\n关闭。\r\n";
+        var run = NewRun();
+        run.UploadedSources = [new() { FileName = "手册.md", Content = body }];
+        const string phrase = "也可以不填";
+        const string line = "说明漏了例外，作者补回也可以不填。";
+        var course = Decision(line, "说明漏了例外", "作者补回也可以不填")
+            .Replace("\"decision\"", "\"complete\"").Replace("交接单", "《使用说明》开始，原句「也可以不填」");
+        string? Read(string json) => Assert.Single(InformationDeliveryTemplates.ReadReadyCourse(Course(json), true, run)).Scene!.Excerpt;
+        Assert.Equal(phrase, Read(course));
+        Assert.Null(Read(course.Replace("》开始", "》收尾")));
+        Assert.Null(Read(course.Replace("《使用说明》", "《另一份手册》")));
+        Assert.Null(Read(course.Replace("原句「也可以不填」", "原句「填写备注」")));
+        run.UploadedSources[0].Content = body.Replace(phrase, "一定要填写");
+        Assert.Null(Read(course));
+        run.UploadedSources[0].Content = body.Replace(phrase, "不允许" + phrase);
+        Assert.Null(Read(course));
+        run.UploadedSources[0].Content = body;
+        Assert.Null(Assert.Single(InformationDeliveryTemplates.ReadReadyCourse(Course(course), true)).Scene!.Excerpt);
+        run.UploadedSources.Add(new() { FileName = "副本.md", Content = body });
+        Assert.Null(Read(course));
+    }
+
     static string Decision(string line, string condition, string action, string? extra = null) =>
         Lesson.Replace("交班人通知接班人，接班人须书面确认。", line)
             .Replace("\"handoff\"", "\"decision\"")

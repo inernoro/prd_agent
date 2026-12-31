@@ -65,7 +65,7 @@ public sealed class InformationDeliveryMediaTests
             Assert.True(later.Count >= 12, "The explanation froze after the opening decision.");
             await File.WriteAllLinesAsync(Path.Combine(dir.FullName, "frames.txt"), later, ct);
             var raw = await Run(dir, ct, "ffmpeg", "-v", "error", "-nostdin", "-f", "concat", "-i", "frames.txt",
-                "-vf", "crop=840:380:60:264,scale=160:64", "-fps_mode", "passthrough", "-f", "framemd5", "-");
+                "-vf", "crop=840:380:60:264,scale=160:64", "-vsync", "0", "-f", "framemd5", "-");
             Assert.True(raw.Split('\n').Where(s => s.StartsWith("0,")).Select(s => s.Split(',')[^1]).Distinct().Count() >= 6);
         }
         finally { dir.Delete(recursive: true); }
@@ -89,8 +89,11 @@ public sealed class InformationDeliveryMediaTests
                 new("sequence", ["登记", "取单", "交接"], null),
                 new("decision", ["书面确认", "等待确认"], null),
                 new("extract", ["保留原文", "提炼要点"], null),
-                new("complete", ["发现缺口", "请作者补充"], null),
-                new("options", ["读原文", "听音频", "看视频"], null)
+                new("complete", ["发现缺口", "请作者补充可以留空"], null) { Excerpt = "可以留空" },
+                new("options", ["读原文", "听音频", "看视频"], null),
+                new("risk", ["漏了选项时", "用户可能误以为必须填写"], null),
+                new("correction", ["有人误以为必须填写", "其实可以留空"], null),
+                new("options", ["填写备注", "不输入直接开始"], null)
             ];
             var chapters = scenes.Select(scene => new InformationDeliveryChapter("现场交接",
                 (scene.Kind == "options" ? "可选择" : "") +

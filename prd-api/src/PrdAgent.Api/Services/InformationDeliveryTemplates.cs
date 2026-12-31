@@ -130,14 +130,15 @@ public static class InformationDeliveryTemplates
     public static void EnsureReadyCourse(ParsedDesignWorkspaceResult result)
         => _ = ReadReadyCourse(result);
 
-    public static IReadOnlyList<InformationDeliveryChapter> ReadReadyCourse(ParsedDesignWorkspaceResult result, bool interactive = false)
+    public static IReadOnlyList<InformationDeliveryChapter> ReadReadyCourse(ParsedDesignWorkspaceResult result, bool interactive = false,
+        DesignArtifactRun? snapshot = null)
     {
         using var json = ReadCourse(result);
         var course = json.RootElement;
         if (ReadQuestions(course).GetArrayLength() != 0)
             throw new InvalidOperationException("课程仍有待作者裁定的问题");
         var chapters = ReadChapters(course, requirePractice: true);
-        return interactive ? DeliveryLesson.Bind(course, chapters) : chapters;
+        return interactive ? DeliveryLesson.Bind(course, chapters, snapshot) : chapters;
     }
 
     internal static string? OutlineProblem(ParsedDesignWorkspaceResult result, DesignArtifactRun run, JsonElement? course = null)
