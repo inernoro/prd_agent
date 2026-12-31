@@ -1306,6 +1306,13 @@ export function getOverviewConsole(
   return apiRequest('/overview/console', { query: { range } });
 }
 
+export function getOverviewBucketDetail(
+  from: string,
+  to: string,
+): Promise<ApiResponse<import('./overviewConsoleTypes').OverviewBucketDetail>> {
+  return apiRequest('/overview/console/bucket-detail', { query: { from, to } });
+}
+
 // ───────────────────── 方案 A：多额度口袋组与 Bark 告警中心 ─────────────────────
 export async function getPocketGroups(platformId?: string): Promise<ApiResponse<{ items: import('./types').PocketGroupItem[] }>> {
   return apiRequest('/pocket-groups', { query: { platformId } });

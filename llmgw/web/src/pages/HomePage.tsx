@@ -1,21 +1,44 @@
-import { useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { Activity, ArrowRight, BookOpen, KeyRound, MessageSquare } from 'lucide-react';
-import { getHealth, getOverviewConsole, getTenantOverview } from '@/lib/api';
-import type { OverviewConsoleRange, OverviewConsoleResponse, OverviewDistDimension, OverviewDistItem, OverviewRecentItem } from '@/lib/overviewConsoleTypes';
+import { Activity, ArrowRight, BookOpen, KeyRound, MessageSquare, RefreshCw, X } from 'lucide-react';
+import { getHealth, getOverviewBucketDetail, getOverviewConsole, getTenantOverview } from '@/lib/api';
+import type {
+  OverviewBucketDetail,
+  OverviewConsoleRange,
+  OverviewConsoleResponse,
+  OverviewDistDimension,
+  OverviewDistItem,
+  OverviewRecentItem,
+  OverviewTrafficBucket,
+} from '@/lib/overviewConsoleTypes';
 import type { OverviewRankItem, TenantOverviewData, TenantSession } from '@/lib/types';
-import { Dot, HelpLink, LoadState, PageHead, Seg, Spark, fmtCalls, fmtMs, useLoad, useQuery } from '@/components/a3/kit';
+import { Dot, HelpLink, LoadState, Seg, Spark, fmtCalls, fmtMs, useQuery } from '@/components/a3/kit';
 import { DetailsBlock } from '@/components/PageShell';
 import { CalendarSpend } from '@/components/CalendarSpend';
 import { OnboardingChecklist } from '@/components/OnboardingChecklist';
 import { useAuth } from '@/lib/auth';
 import { canAccessPage, canUseCapability } from '@/lib/access';
-import { buildLogDetailHref, buildLogRequestHref } from '@/lib/logNavigation';
+import { buildLogDetailHref, buildLogListHref, buildLogRequestHref } from '@/lib/logNavigation';
 import { appDisplayName, fmtShortTime } from '@/lib/logsHelpers';
+import {
+  buildBucketDetailCacheKey,
+  buildOverviewCacheKey,
+  readViewCache,
+  writeViewCache,
+} from '@/lib/viewCache';
 import './HomePage.css';
 
 const ANOMALY_MUTE_STORAGE_KEY = 'llmgw.anomaly-mute.v1';
 const ANOMALY_MUTE_MS = 2 * 60 * 60 * 1000;
+
+type SelectedTrafficBucket = {
+  index: number;
+  label: string;
+  ok: number;
+  err: number;
+  fromIso: string;
+  toIso: string;
+};
 
 function readMutedAnomalies(): Record<string, number> {
   if (typeof window === 'undefined') return {};
@@ -59,6 +82,44 @@ function formatRangeMeta(fromIso: string, toIso: string, isFixedWindow: boolean)
   if (!Number.isFinite(toMs)) return `${startText} 至现在`;
   const to = new Date(toMs);
   return `${startText} 至 ${to.getMonth() + 1} 月 ${to.getDate()} 日 ${pad(to.getHours())}:${pad(to.getMinutes())}`;
+}
+
+function formatBucketWindow(fromIso: string, toIso: string): string {
+  const fromMs = Date.parse(fromIso);
+  const toMs = Date.parse(toIso);
+  if (!Number.isFinite(fromMs) || !Number.isFinite(toMs)) return '所选时段';
+  const fmtDate = (ms: number) =>
+    new Date(ms).toLocaleString('zh-CN', {
+      timeZone: 'Asia/Shanghai',
+      hour12: false,
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+  const fmtTime = (ms: number) =>
+    new Date(ms).toLocaleTimeString('zh-CN', {
+      timeZone: 'Asia/Shanghai',
+      hour12: false,
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+  const start = fmtDate(fromMs);
+  const sameDay = start.slice(0, 5) === fmtDate(toMs).slice(0, 5);
+  return `${start} – ${sameDay ? fmtTime(toMs) : fmtDate(toMs)}`;
+}
+
+function formatBucketMoney(amount: number, currency: string): string {
+  const symbol = currency === 'CNY' ? '¥' : '$';
+  if (amount > 0 && amount < 0.01) return `${symbol}${amount.toFixed(4)}`;
+  return `${symbol}${amount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+}
+
+function formatRankCosts(usd?: number | null, cny?: number | null): string {
+  const parts: string[] = [];
+  if (usd != null) parts.push(formatBucketMoney(usd, 'USD'));
+  if (cny != null) parts.push(formatBucketMoney(cny, 'CNY'));
+  return parts.length ? parts.join(' · ') : '未计价';
 }
 
 function canOpenTodoTarget(tenant: TenantSession | null | undefined, to: string): boolean {
@@ -109,6 +170,7 @@ function adaptCustomWindowOverview(
       cost: item.estimatedCostUsd != null ? `$${item.estimatedCostUsd.toFixed(3)}` : ok ? '未知' : '—',
     };
   });
+  const okCount = Math.round((overview.totalRequests * (overview.successRatePercent ?? 100)) / 100);
 
   return {
     range,
@@ -132,7 +194,13 @@ function adaptCustomWindowOverview(
         series: [0, 0],
       },
     ],
-    traffic: [{ label: '区间', ok: Math.round((overview.totalRequests * (overview.successRatePercent ?? 100)) / 100), err: Math.max(0, overview.totalRequests - Math.round((overview.totalRequests * (overview.successRatePercent ?? 100)) / 100)) }],
+    traffic: [{
+      label: '区间',
+      ok: okCount,
+      err: Math.max(0, overview.totalRequests - okCount),
+      fromIso: overview.from,
+      toIso: overview.to,
+    }],
     todos: [],
     recent,
     distribution: {
@@ -167,7 +235,29 @@ export function OverviewPage() {
     fixedFrom && fixedTo && Number.isFinite(Date.parse(fixedFrom)) && Number.isFinite(Date.parse(fixedTo)),
   );
 
-  const { data, error, reload } = useLoad<OverviewConsoleResponse>(async () => {
+  const cacheKey = buildOverviewCacheKey(
+    tenant?.id,
+    tenant?.role,
+    user?.username,
+    range,
+    hasCustomWindow ? fixedFrom : null,
+    hasCustomWindow ? fixedTo : null,
+  );
+
+  const [tick, setTick] = useState(0);
+  const [resolved, setResolved] = useState<{ key: string; data: OverviewConsoleResponse | null }>(() => {
+    const hit = readViewCache<OverviewConsoleResponse>(cacheKey);
+    return { key: cacheKey, data: hit?.value ?? null };
+  });
+  const [error, setError] = useState<string | null>(null);
+  const [refreshing, setRefreshing] = useState<boolean>(() => Boolean(readViewCache<OverviewConsoleResponse>(cacheKey)));
+  const fetchSeqRef = useRef(0);
+
+  // 切换范围/租户时同步读取内存 SWR 缓存，避免一帧闪烁成「正在读取…」。
+  const cachedHit = resolved.key === cacheKey ? null : readViewCache<OverviewConsoleResponse>(cacheKey);
+  const data = resolved.key === cacheKey ? resolved.data : (cachedHit?.value ?? null);
+
+  const fetchOverview = useCallback(async () => {
     if (hasCustomWindow && fixedFrom && fixedTo) {
       const from = new Date(fixedFrom);
       const to = new Date(fixedTo);
@@ -186,36 +276,144 @@ export function OverviewPage() {
     const res = await getOverviewConsole(range);
     if (!res.success) throw new Error(res.error.message);
     return res.data;
-  }, [range, fixedFrom, fixedTo, tenant?.id]);
+  }, [hasCustomWindow, fixedFrom, fixedTo, range, tenant?.name]);
+
+  useEffect(() => {
+    const seq = ++fetchSeqRef.current;
+    const hit = readViewCache<OverviewConsoleResponse>(cacheKey);
+    if (hit) {
+      setResolved({ key: cacheKey, data: hit.value });
+      setRefreshing(true);
+    } else {
+      setResolved(prev => (prev.key === cacheKey ? prev : { key: cacheKey, data: null }));
+      setRefreshing(false);
+    }
+    setError(null);
+
+    fetchOverview()
+      .then(next => {
+        if (seq !== fetchSeqRef.current) return;
+        writeViewCache(cacheKey, next, { freshMs: 25_000, staleMs: 5 * 60_000 });
+        setResolved({ key: cacheKey, data: next });
+        setError(null);
+        setRefreshing(false);
+      })
+      .catch(e => {
+        if (seq !== fetchSeqRef.current) return;
+        const message = e instanceof Error ? e.message : '读取失败，请刷新重试';
+        setError(message);
+        setRefreshing(false);
+      });
+  }, [cacheKey, tick, fetchOverview]);
+
+  const reload = useCallback(() => setTick(t => t + 1), []);
 
   const [recent, setRecent] = useState<'all' | 'fail'>('all');
   const [dim, setDim] = useState<OverviewDistDimension>('caller');
   const [mutedAnomalies, setMutedAnomalies] = useState<Record<string, number>>(() => readMutedAnomalies());
+
+  const [selectedBucket, setSelectedBucket] = useState<SelectedTrafficBucket | null>(null);
+  const [bucketDetail, setBucketDetail] = useState<OverviewBucketDetail | null>(null);
+  const [bucketLoading, setBucketLoading] = useState(false);
+  const [bucketError, setBucketError] = useState<string | null>(null);
+  const bucketSeqRef = useRef(0);
+
+  useEffect(() => {
+    bucketSeqRef.current += 1;
+    setSelectedBucket(null);
+    setBucketDetail(null);
+    setBucketLoading(false);
+    setBucketError(null);
+  }, [cacheKey]);
+
+  const loadBucketDetail = useCallback((bucket: SelectedTrafficBucket) => {
+    const seq = ++bucketSeqRef.current;
+    const detailKey = buildBucketDetailCacheKey(tenant?.id, tenant?.role, user?.username, bucket.fromIso, bucket.toIso);
+    const hit = readViewCache<OverviewBucketDetail>(detailKey);
+    if (hit) {
+      setBucketDetail(hit.value);
+      setBucketError(null);
+      if (hit.fresh) {
+        setBucketLoading(false);
+        return;
+      }
+      setBucketLoading(true);
+    } else {
+      setBucketDetail(null);
+      setBucketError(null);
+      setBucketLoading(true);
+    }
+
+    getOverviewBucketDetail(bucket.fromIso, bucket.toIso)
+      .then(res => {
+        if (seq !== bucketSeqRef.current) return;
+        if (!res.success) {
+          setBucketError(res.error.message || '读取时段明细失败');
+          setBucketLoading(false);
+          return;
+        }
+        writeViewCache(detailKey, res.data, { freshMs: 25_000, staleMs: 2 * 60_000 });
+        setBucketDetail(res.data);
+        setBucketError(null);
+        setBucketLoading(false);
+      })
+      .catch(e => {
+        if (seq !== bucketSeqRef.current) return;
+        setBucketError(e instanceof Error ? e.message : '读取时段明细失败');
+        setBucketLoading(false);
+      });
+  }, [tenant?.id, tenant?.role, user?.username]);
+
+  const handleSelectBucket = useCallback((index: number, bucket: OverviewTrafficBucket) => {
+    if (!bucket.fromIso || !bucket.toIso) return;
+    if (selectedBucket && selectedBucket.fromIso === bucket.fromIso && selectedBucket.toIso === bucket.toIso) {
+      bucketSeqRef.current += 1;
+      setSelectedBucket(null);
+      setBucketDetail(null);
+      setBucketLoading(false);
+      setBucketError(null);
+      return;
+    }
+    const next: SelectedTrafficBucket = {
+      index,
+      label: bucket.label,
+      ok: bucket.ok,
+      err: bucket.err,
+      fromIso: bucket.fromIso,
+      toIso: bucket.toIso,
+    };
+    setSelectedBucket(next);
+    loadBucketDetail(next);
+  }, [selectedBucket, loadBucketDetail]);
 
   const canReadLogs = canAccessPage(tenant, 'logs');
   const canUseQuickstart = canAccessPage(tenant, 'quickstart');
   const canManageKeys = canUseCapability(tenant?.role, 'serviceKeyWrite');
   const canOpenGovernance = canAccessPage(tenant, 'governance');
 
-  if (!data || error) {
+  const rangeSeg = (
+    <Seg
+      label="统计时间范围"
+      value={range}
+      onChange={v => q.set({ range: v === '24h' ? null : v, from: null, to: null })}
+      items={[
+        { key: '24h', label: '24 小时' },
+        { key: '7d', label: '7 天' },
+        { key: '30d', label: '30 天' },
+      ]}
+    />
+  );
+
+  if (!data) {
     return (
       <div className="a3-page" data-a3="overview-page">
-        <PageHead
-          title="概览"
-          meta={<span>{tenant?.name || '当前租户'}</span>}
-          actions={
-            <Seg
-              label="统计时间范围"
-              value={range}
-              onChange={v => q.set({ range: v === '24h' ? null : v, from: null, to: null })}
-              items={[
-                { key: '24h', label: '24 小时' },
-                { key: '7d', label: '7 天' },
-                { key: '30d', label: '30 天' },
-              ]}
-            />
-          }
-        />
+        <header className="a3-head">
+          <div>
+            <h1>概览</h1>
+            <p className="a3-meta"><span>{tenant?.name || '当前租户'}</span></p>
+          </div>
+          <div className="a3-actions">{rangeSeg}</div>
+        </header>
         <LoadState error={error} onRetry={reload} />
       </div>
     );
@@ -253,35 +451,43 @@ export function OverviewPage() {
 
   return (
     <div className="a3-page" data-a3="overview-page" data-ready="true">
-      <PageHead
-        title="概览"
-        meta={
-          <>
+      <header className="a3-head">
+        <div>
+          <div className="a3-ov-title-row">
+            <h1>概览</h1>
+            {refreshing ? (
+              <span
+                className="a3-ov-refreshing"
+                role="status"
+                aria-label="正在更新概览数据"
+                title="正在后台刷新最新统计"
+                data-testid="overview-refreshing-icon"
+              >
+                <RefreshCw className="a3-ic-sm a3-ov-spin" aria-hidden="true" />
+              </span>
+            ) : null}
+          </div>
+          <p className="a3-meta">
             <span>{tenant?.name || data.tenantName || '当前租户'}</span>
             <span>{formatRangeMeta(data.from ?? '', data.to ?? '', hasCustomWindow)}</span>
             <span className={health.ok ? 'a3-ok' : 'a3-warn'}>{health.statusText}</span>
-          </>
-        }
-        actions={
-          <>
-            <Seg
-              label="统计时间范围"
-              value={range}
-              onChange={v => q.set({ range: v === '24h' ? null : v, from: null, to: null })}
-              items={[
-                { key: '24h', label: '24 小时' },
-                { key: '7d', label: '7 天' },
-                { key: '30d', label: '30 天' },
-              ]}
-            />
-            {canReadLogs ? (
-              <Link className="a3-btn" to="/logs?status=failed">
-                <Activity className="a3-ic-sm" />排查失败请求
-              </Link>
+            {error ? (
+              <span className="a3-warn" data-testid="overview-stale-error">
+                更新失败，展示上次结果
+                <button type="button" className="a3-inline-act" onClick={reload}>重试</button>
+              </span>
             ) : null}
-          </>
-        }
-      />
+          </p>
+        </div>
+        <div className="a3-actions">
+          {rangeSeg}
+          {canReadLogs ? (
+            <Link className="a3-btn" to="/logs?status=failed">
+              <Activity className="a3-ic-sm" />排查失败请求
+            </Link>
+          ) : null}
+        </div>
+      </header>
 
       {anomalyBanner ? (
         <div
@@ -337,17 +543,157 @@ export function OverviewPage() {
               <span><i style={{ background: 'var(--err)' }} />失败</span>
             </span>
           </div>
-          <div className="a3-chart" aria-hidden="true">
-            {traffic.map((t, i) => (
-              <div key={i} title={`${t.label} · 成功 ${t.ok} / 失败 ${t.err}`}>
-                <span className="is-ok" style={{ height: `${(t.ok / maxTraffic) * 100}%` }} />
-                {t.err ? <span className="is-err" style={{ height: `${Math.min(100, Math.max(1, (t.err / maxTraffic) * 220))}%` }} /> : null}
-              </div>
-            ))}
+          <div className="a3-chart" role="group" aria-label="请求量分时段柱状图，点击柱子查看归因明细">
+            {traffic.map((t, i) => {
+              const interactive = Boolean(t.fromIso && t.toIso);
+              const isSelected = Boolean(
+                selectedBucket && t.fromIso && t.toIso
+                && selectedBucket.fromIso === t.fromIso
+                && selectedBucket.toIso === t.toIso,
+              );
+              return (
+                <button
+                  key={t.fromIso || i}
+                  type="button"
+                  data-a3="traffic-bar"
+                  data-bucket-index={i}
+                  className={`a3-chart-bar${isSelected ? ' is-active' : ''}`}
+                  disabled={!interactive}
+                  aria-pressed={isSelected}
+                  aria-label={`${t.label}，成功 ${t.ok} 次，失败 ${t.err} 次${interactive ? '，点击查看时段归因' : ''}`}
+                  title={`${t.label} · 成功 ${t.ok} / 失败 ${t.err}${interactive ? '（点击查看归因）' : ''}`}
+                  onClick={() => handleSelectBucket(i, t)}
+                >
+                  <span className="is-ok" style={{ height: `${(t.ok / maxTraffic) * 100}%` }} />
+                  {t.err ? <span className="is-err" style={{ height: `${Math.min(100, Math.max(1, (t.err / maxTraffic) * 220))}%` }} /> : null}
+                </button>
+              );
+            })}
           </div>
           <div className="a3-axis">
             {axisLabels.map((lbl, idx) => <span key={idx}>{lbl}</span>)}
           </div>
+          {selectedBucket ? (
+            <div className="a3-bucket-panel" data-testid="bucket-detail-panel" aria-live="polite">
+              <div className="a3-bucket-head">
+                <div className="a3-bucket-title">
+                  <strong>{formatBucketWindow(selectedBucket.fromIso, selectedBucket.toIso)}</strong>
+                  <span className="a3-t3">时段归因明细</span>
+                  {bucketLoading && bucketDetail ? (
+                    <RefreshCw className="a3-ic-sm a3-ov-spin a3-t2" aria-hidden="true" />
+                  ) : null}
+                </div>
+                <button
+                  type="button"
+                  className="a3-iconbtn is-sm a3-bucket-close"
+                  aria-label="收起时段明细"
+                  onClick={() => {
+                    bucketSeqRef.current += 1;
+                    setSelectedBucket(null);
+                    setBucketDetail(null);
+                    setBucketLoading(false);
+                    setBucketError(null);
+                  }}
+                >
+                  <X className="a3-ic-sm" aria-hidden="true" />
+                </button>
+              </div>
+
+              {bucketLoading && !bucketDetail ? (
+                <div className="a3-bucket-loading" data-testid="bucket-detail-loading" role="status">
+                  <RefreshCw className="a3-ic-sm a3-ov-spin" aria-hidden="true" />
+                  <span>正在汇总该时段消费与调用分布…</span>
+                </div>
+              ) : bucketError && !bucketDetail ? (
+                <div className="a3-bucket-error" role="alert">
+                  <span>读取失败：{bucketError}</span>
+                  <button type="button" className="a3-link" onClick={() => loadBucketDetail(selectedBucket)}>重试</button>
+                </div>
+              ) : bucketDetail ? (
+                <>
+                  <div className="a3-bucket-stats">
+                    <span>请求 <b className="a3-num">{bucketDetail.totalRequests.toLocaleString('en-US')}</b></span>
+                    <span>成功 <b className="a3-num">{bucketDetail.succeededRequests.toLocaleString('en-US')}</b></span>
+                    <span>失败 <b className={`a3-num${bucketDetail.failedRequests > 0 ? ' a3-err' : ''}`}>{bucketDetail.failedRequests.toLocaleString('en-US')}</b></span>
+                    <span>
+                      估算消费{' '}
+                      <b className="a3-num">
+                        {bucketDetail.costs.length > 0
+                          ? bucketDetail.costs.map(c => formatBucketMoney(c.amount, c.currency)).join(' · ')
+                          : '暂无已计价金额'}
+                      </b>
+                    </span>
+                  </div>
+
+                  {bucketDetail.totalRequests === 0 ? (
+                    <p className="a3-ov-empty">该时段没有业务请求。</p>
+                  ) : (
+                    <div className="a3-bucket-grid">
+                      <div>
+                        <h3>Top 调用方</h3>
+                        {bucketDetail.topCallers.length === 0 ? (
+                          <p className="a3-bucket-none">暂无调用方数据</p>
+                        ) : (
+                          <ul className="a3-bucket-list">
+                            {bucketDetail.topCallers.map(item => (
+                              <li key={item.key}>
+                                <span className="a3-mono-main a3-bucket-name" title={item.label}>{item.label}</span>
+                                <span className="a3-num a3-t2">{item.requests} 次</span>
+                                <span className="a3-num a3-t2 a3-bucket-cost">{formatRankCosts(item.costUsd, item.costCny)}</span>
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                      </div>
+                      <div>
+                        <h3>Top 模型</h3>
+                        {bucketDetail.topModels.length === 0 ? (
+                          <p className="a3-bucket-none">暂无模型数据</p>
+                        ) : (
+                          <ul className="a3-bucket-list">
+                            {bucketDetail.topModels.map(item => (
+                              <li key={item.key}>
+                                <span className="a3-mono-main a3-bucket-name" title={item.label}>{item.label}</span>
+                                <span className="a3-num a3-t2">{item.requests} 次</span>
+                                <span className="a3-num a3-t2 a3-bucket-cost">{formatRankCosts(item.costUsd, item.costCny)}</span>
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                      </div>
+                    </div>
+                  )}
+
+                  {bucketDetail.failureReasons.length > 0 ? (
+                    <div className="a3-bucket-fails">
+                      <span className="a3-t2">失败状态：</span>
+                      {bucketDetail.failureReasons.map(f => (
+                        <span key={f.code} className="a3-tag is-err a3-num">
+                          {f.label} · {f.count}
+                        </span>
+                      ))}
+                    </div>
+                  ) : null}
+
+                  {canReadLogs ? (
+                    <div className="a3-bucket-foot">
+                      <Link
+                        className="a3-btn"
+                        to={buildLogListHref({
+                          source: 'overview',
+                          from: selectedBucket.fromIso,
+                          to: selectedBucket.toIso,
+                          group: 'none',
+                        })}
+                      >
+                        在请求记录中查看该时段明细<ArrowRight className="a3-ic-sm" aria-hidden="true" />
+                      </Link>
+                    </div>
+                  ) : null}
+                </>
+              ) : null}
+            </div>
+          ) : null}
         </section>
 
         <section>
@@ -416,24 +762,24 @@ export function OverviewPage() {
               {recent === 'fail' ? '最近请求中没有失败记录。' : '当前时间范围暂无业务请求。'}
             </p>
           ) : (
-            <div className="a3-table-wrap">
-              <table className="a3-table a3-mini">
+            <div className="a3-table-wrap a3-ov-recent-wrap">
+              <table className="a3-table a3-mini a3-ov-recent-table">
                 <colgroup>
-                  <col style={{ width: 68 }} />
-                  <col />
-                  <col />
-                  <col style={{ width: 116 }} />
-                  <col style={{ width: 88 }} />
-                  <col className="a3-col-ov-cost" style={{ width: 84 }} />
+                  <col className="a3-ov-col-time" style={{ width: 108 }} />
+                  <col className="a3-ov-col-caller" />
+                  <col className="a3-ov-col-model" />
+                  <col className="a3-ov-col-result" style={{ width: 118 }} />
+                  <col className="a3-ov-col-ms" style={{ width: 78 }} />
+                  <col className="a3-col-ov-cost a3-ov-col-cost" style={{ width: 78 }} />
                 </colgroup>
                 <thead>
                   <tr>
-                    <th className="a3-keep">时间</th>
-                    <th>调用方</th>
-                    <th>型号</th>
-                    <th className="a3-keep">结果</th>
-                    <th className="a3-r a3-keep">耗时</th>
-                    <th className="a3-r a3-keep a3-col-ov-cost">费用</th>
+                    <th className="a3-ov-th-time">时间</th>
+                    <th className="a3-ov-th-caller">调用方</th>
+                    <th className="a3-ov-th-model">型号</th>
+                    <th className="a3-ov-th-result">结果</th>
+                    <th className="a3-r a3-ov-th-ms">耗时</th>
+                    <th className="a3-r a3-col-ov-cost a3-ov-th-cost">费用</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -454,17 +800,22 @@ export function OverviewPage() {
                         }
                       }}
                     >
-                      <td className="a3-num a3-t2 a3-keep">{r.time}</td>
-                      <td className="a3-mono-main" title={r.caller}>{r.caller}</td>
-                      <td className="a3-mono-main a3-t2" title={r.model}>{r.model}</td>
-                      <td className="a3-keep">
+                      <td className="a3-num a3-t2 a3-ov-td-time" title={r.time}>{r.time}</td>
+                      <td className="a3-mono-main a3-ov-td-caller" title={r.caller}>
+                        <span className="a3-ov-m-dot" aria-hidden="true">
+                          <Dot tone={r.ok ? 'ok' : 'err'} />
+                        </span>
+                        <span className="a3-ov-caller-txt">{r.caller}</span>
+                      </td>
+                      <td className="a3-mono-main a3-t2 a3-ov-td-model" title={r.model}>{r.model}</td>
+                      <td className="a3-ov-td-result" title={r.result}>
                         <span className="a3-st">
                           <Dot tone={r.ok ? 'ok' : 'err'} />
-                          <span className={r.ok ? '' : 'a3-err'}>{r.result}</span>
+                          <span className={r.ok ? 'a3-ov-res-txt' : 'a3-err a3-ov-res-txt'}>{r.result}</span>
                         </span>
                       </td>
-                      <td className="a3-r a3-num a3-t2 a3-keep">{r.ms}</td>
-                      <td className={`a3-r a3-num a3-keep a3-col-ov-cost ${r.cost === '未知' ? 'a3-warn' : 'a3-t2'}`}>{r.cost}</td>
+                      <td className="a3-r a3-num a3-t2 a3-ov-td-ms">{r.ms}</td>
+                      <td className={`a3-r a3-num a3-col-ov-cost a3-ov-td-cost ${r.cost === '未知' ? 'a3-warn' : 'a3-t2'}`}>{r.cost}</td>
                     </tr>
                   ))}
                 </tbody>

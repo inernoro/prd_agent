@@ -17,6 +17,42 @@ export type OverviewTrafficBucket = {
   label: string;
   ok: number;
   err: number;
+  fromIso?: string;
+  toIso?: string;
+};
+
+export type OverviewBucketCost = {
+  currency: string;
+  amount: number;
+  pricedRequests: number;
+};
+
+export type OverviewBucketRankItem = {
+  key: string;
+  label: string;
+  requests: number;
+  failed: number;
+  costUsd?: number | null;
+  costCny?: number | null;
+};
+
+export type OverviewBucketStatusCode = {
+  code: string;
+  label: string;
+  count: number;
+};
+
+export type OverviewBucketDetail = {
+  from: string;
+  to: string;
+  totalRequests: number;
+  succeededRequests: number;
+  failedRequests: number;
+  otherRequests: number;
+  costs: OverviewBucketCost[];
+  topCallers: OverviewBucketRankItem[];
+  topModels: OverviewBucketRankItem[];
+  failureReasons: OverviewBucketStatusCode[];
 };
 
 export type OverviewTodoItem = {

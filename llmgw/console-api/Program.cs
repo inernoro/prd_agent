@@ -3199,7 +3199,7 @@ app.MapGet("/gw/logs/summary", async (
         .Include("ProviderAttempts.ReachedProvider")
         .Include("ProviderAttempts.Model")
         .Include("ProviderAttempts.Provider");
-    var docsTask = logs.Aggregate().Match(filter).AppendStage<BsonDocument>(LogTaskQuery.SummaryPreProjectStage).ForSummary().Project<BsonDocument>(projection).ToListAsync(http.RequestAborted);
+    var docsTask = logs.Aggregate().Match(filter).AppendStage<BsonDocument>(LogTaskQuery.SummaryWhitelistPreProjectStage).ForSummary().Project<BsonDocument>(projection).ToListAsync(http.RequestAborted);
     var physicalDocsTask = logs.Find(physicalFilter).Project(physicalProjection).ToListAsync(http.RequestAborted);
     await Task.WhenAll(docsTask, physicalDocsTask);
     var docs = await docsTask;

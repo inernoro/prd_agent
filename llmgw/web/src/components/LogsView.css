@@ -244,6 +244,15 @@
   color: var(--accent);
   opacity: 0.9;
 }
+.lg-log-sess-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 16px;
+  border-bottom: 1px solid var(--border-subtle);
+  color: var(--accent);
+  font-size: var(--fs-caption);
+}
 @keyframes lg-log-spin-anim {
   from { transform: rotate(0deg); }
   to { transform: rotate(360deg); }

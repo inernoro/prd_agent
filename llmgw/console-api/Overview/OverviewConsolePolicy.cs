@@ -23,7 +23,39 @@ public sealed record OverviewKpiDto(
 public sealed record OverviewTrafficBucketDto(
     string Label,
     long Ok,
-    long Err);
+    long Err,
+    string FromIso = "",
+    string ToIso = "");
+
+public sealed record OverviewBucketCostDto(
+    string Currency,
+    decimal Amount,
+    long PricedRequests);
+
+public sealed record OverviewBucketRankItemDto(
+    string Key,
+    string Label,
+    long Requests,
+    long Failed,
+    decimal? CostUsd,
+    decimal? CostCny);
+
+public sealed record OverviewBucketStatusCodeDto(
+    string Code,
+    string Label,
+    long Count);
+
+public sealed record OverviewBucketDetailDto(
+    string From,
+    string To,
+    long TotalRequests,
+    long SucceededRequests,
+    long FailedRequests,
+    long OtherRequests,
+    IReadOnlyList<OverviewBucketCostDto> Costs,
+    IReadOnlyList<OverviewBucketRankItemDto> TopCallers,
+    IReadOnlyList<OverviewBucketRankItemDto> TopModels,
+    IReadOnlyList<OverviewBucketStatusCodeDto> FailureReasons);
 
 public sealed record OverviewTodoCandidate(
     string Tone,
@@ -268,6 +300,64 @@ public static class OverviewConsolePolicy
         if (sortedValues.Count == 0) return null;
         var index = Math.Clamp((int)Math.Ceiling(sortedValues.Count * 0.95d) - 1, 0, sortedValues.Count - 1);
         return sortedValues[index];
+    }
+
+    /// <summary>
+    /// 耗时分桶（与 MongoDB 聚合管线 ovDurBucket 同源）：
+    /// 10s 内保持 10ms 精度、60s 内 50ms、300s 内 250ms、更长 1000ms，
+    /// 避免超大流量下向内存回传百万条原始耗时值，同时保持 P95 高精度。
+    /// </summary>
+    public static long BucketDurationMs(long durationMs)
+    {
+        if (durationMs <= 0) return 0;
+        if (durationMs < 10_000) return durationMs / 10 * 10;
+        if (durationMs < 60_000) return durationMs / 50 * 50;
+        if (durationMs < 300_000) return durationMs / 250 * 250;
+        return durationMs / 1000 * 1000;
+    }
+
+    public static long? ComputePercentile95FromHistogram(IEnumerable<(long DurationBucketMs, long Count)> histogram)
+    {
+        var ordered = histogram
+            .Where(x => x.Count > 0 && x.DurationBucketMs >= 0)
+            .GroupBy(x => x.DurationBucketMs)
+            .Select(g => (DurationMs: g.Key, Count: g.Sum(x => x.Count)))
+            .OrderBy(x => x.DurationMs)
+            .ToList();
+
+        if (ordered.Count == 0) return null;
+        var total = ordered.Sum(x => x.Count);
+        if (total <= 0) return null;
+
+        var targetIndex = Math.Clamp((long)Math.Ceiling(total * 0.95d) - 1L, 0L, total - 1L);
+        long cumulative = 0;
+        foreach (var entry in ordered)
+        {
+            cumulative += entry.Count;
+            if (cumulative > targetIndex)
+                return entry.DurationMs;
+        }
+        return ordered[^1].DurationMs;
+    }
+
+    /// <summary>
+    /// 概览缓存键必须严格隔离租户、内部租户标记、角色、LogsRead 权限、团队/个人范围与时间窗，严禁跨租户或跨角色串数据。
+    /// </summary>
+    public static string BuildOverviewCacheKey(
+        string tenantId,
+        bool isInternalTenant,
+        string role,
+        bool canReadRecentRequests,
+        IReadOnlyList<string> teamIds,
+        string userId,
+        string? externalUserId,
+        string range,
+        bool isTenantWideRole)
+    {
+        var scope = isTenantWideRole
+            ? "*"
+            : $"u:{userId}:{externalUserId ?? string.Empty}|t:{string.Join(",", teamIds.OrderBy(x => x, StringComparer.Ordinal))}";
+        return $"ovc|t:{tenantId}|int:{(isInternalTenant ? 1 : 0)}|r:{role}|logs:{(canReadRecentRequests ? 1 : 0)}|scope:{scope}|range:{range}";
     }
 
     public static OverviewKpiDto ComputeRequestKpi(

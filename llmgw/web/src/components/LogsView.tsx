@@ -26,6 +26,12 @@ import {
   saveLiveLogCache,
   saveLogListResume,
 } from '@/lib/logListResume';
+import {
+  buildLogsMetaCacheKey,
+  buildLogsSessionsCacheKey,
+  readViewCache,
+  writeViewCache,
+} from '@/lib/viewCache';
 import { buildLogTraceHref, withLogTaskContext, type LogTaskContext, LOG_FILTER_KEYS } from '@/lib/logNavigation';
 import {
   DASH,
@@ -788,6 +794,7 @@ export function LogsView() {
   const [sessions, setSessions] = useState<SessionItem[]>([]);
   const [sessTotal, setSessTotal] = useState(0);
   const [sessLoading, setSessLoading] = useState(false);
+  const [sessRevalidating, setSessRevalidating] = useState(false);
   const [sessLoadingMore, setSessLoadingMore] = useState(false);
   const [sessMoreError, setSessMoreError] = useState<string | null>(null);
   const [summary, setSummary] = useState<LogsSummaryData | null>(() => initialLiveCache?.summary ?? null);
@@ -923,6 +930,7 @@ export function LogsView() {
           environments: res.data.environments ?? [],
         };
         saveCachedLogsMeta(tenantScope, nextMeta);
+        writeViewCache(buildLogsMetaCacheKey(tenantScope), nextMeta, { freshMs: 60_000, staleMs: 5 * 60_000 });
         setMeta(nextMeta);
         setMetaError(null);
       } else {
@@ -1170,28 +1178,50 @@ export function LogsView() {
     };
   }, []);
 
+  const sessCacheKey = useMemo(
+    () => (subtab === 'sessions' ? buildLogsSessionsCacheKey(tenantScope, JSON.stringify({ ...baseParams })) : null),
+    [subtab, tenantScope, baseParams],
+  );
+
   const loadSessions = useCallback(
-    async (p: number) => {
+    async (p: number, options?: { revalidate?: boolean }) => {
       const seq = ++sessSeq.current;
-      if (p === 1) setSessLoading(true); else setSessLoadingMore(true);
+      const isRevalidate = Boolean(p === 1 && options?.revalidate);
+      if (p === 1) {
+        if (isRevalidate) setSessRevalidating(true);
+        else setSessLoading(true);
+      } else {
+        setSessLoadingMore(true);
+      }
       const res = await getLogsSessions({ ...baseParams, page: p, pageSize: PAGE_SIZE });
       if (seq !== sessSeq.current) return;
       if (res.success && res.data) {
         const incoming = res.data.items ?? [];
-        setSessions((current) => (p === 1 ? incoming : appendUnique(current, incoming, (item) => item.sessionId)));
-        setSessTotal(res.data.total ?? 0);
+        const nextItems = p === 1 ? incoming : appendUnique(sessionsRef.current, incoming, (item) => item.sessionId);
+        const nextTotal = incoming.length === 0 && p > 1
+          ? Math.min(res.data.total ?? 0, sessionsRef.current.length)
+          : (res.data.total ?? 0);
+        setSessions(nextItems);
+        setSessTotal(nextTotal);
         setListError(null);
         setSessMoreError(null);
         loadedSessPage.current = p;
-        if (incoming.length === 0 && p > 1) setSessTotal((t) => Math.min(t, sessionsRef.current.length));
+        if (sessCacheKey) {
+          writeViewCache(sessCacheKey, { items: nextItems, total: nextTotal, page: p }, { freshMs: 25_000, staleMs: 5 * 60_000 });
+        }
       } else {
         const message = res.error?.message || '加载会话失败';
-        if (p === 1) setListError(message); else setSessMoreError(message);
+        if (p === 1) {
+          if (!isRevalidate || sessionsRef.current.length === 0) setListError(message);
+        } else {
+          setSessMoreError(message);
+        }
       }
       setSessLoading(false);
+      setSessRevalidating(false);
       setSessLoadingMore(false);
     },
-    [baseParams],
+    [baseParams, sessCacheKey],
   );
 
   // 首页取数与无感增量同步：
@@ -1208,7 +1238,17 @@ export function LogsView() {
       setRevalidating(false);
       setMoreError(null);
       setSessMoreError(null);
-      void loadSessions(1);
+      const cachedSessions = readViewCache<{ items: SessionItem[]; total: number; page: number }>(sessCacheKey);
+      if (cachedSessions && cachedSessions.value.items.length > 0) {
+        sessionsRef.current = cachedSessions.value.items;
+        loadedSessPage.current = cachedSessions.value.page;
+        setSessions(cachedSessions.value.items);
+        setSessTotal(cachedSessions.value.total);
+        setSessLoading(false);
+        void loadSessions(1, { revalidate: true });
+      } else {
+        void loadSessions(1);
+      }
       void loadInsights();
       return;
     }
@@ -1290,7 +1330,7 @@ export function LogsView() {
     setRevalidating(false);
     setMoreError(null);
     void loadList(1, { revalidate: false });
-  }, [subtab, resumeKey, liveFilterKey, refreshToken, loadList, loadSessions, loadInsights]);
+  }, [subtab, resumeKey, liveFilterKey, sessCacheKey, refreshToken, loadList, loadSessions, loadInsights]);
 
   useEffect(() => {
     if (selectedLogId || isHistorical) return;
@@ -2068,6 +2108,12 @@ export function LogsView() {
         )}
         {subtab === 'sessions' && (
           <>
+            {sessRevalidating && sessions.length > 0 ? (
+              <div className="lg-log-sess-bar" role="status" aria-label="正在更新会话聚合">
+                <RefreshCw size={13} className="lg-log-spin" aria-hidden="true" />
+                <span>正在后台刷新会话统计</span>
+              </div>
+            ) : null}
             {sessLoading && sessions.length === 0 ? (
               <SectionLoader text="正在聚合会话…" />
             ) : (
