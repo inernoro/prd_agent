@@ -150,6 +150,34 @@ describe('发布单', () => {
     expect(states(first)).toEqual(['cancelled', 'cancelled', 'cancelled']);
   });
 
+  it('上一步还在落盘时点「一起停」，返回的单子已经是停下的，不用等下一拍', async () => {
+    let release = () => {}; const slow = new Promise<void>(resolve => { release = resolve; });
+    const flush = store.flush.bind(store); let hold = false;
+    vi.spyOn(store, 'flush').mockImplementation(async () => { if (hold) await slow; return flush(); });
+    releases.startRelease.mockImplementationOnce(async (input: ReleaseStartInput) => {
+      const next = run(input.targetId); state.addReleaseRun(next); hook?.(next, input.orderId); hold = true; return next;
+    });
+    const order = await create({ waves: [['dev']] });
+    await vi.waitFor(() => expect(states(order)).toEqual(['running']));
+    const stopping = orders.cancel(order.id, 'user:1:lin', true);
+    const shown = states(order); release();
+    expect(shown).toEqual(['cancelled']);
+    expect(releaseOrderItems(await stopping).map(item => item.state)).toEqual(['cancelled']);
+  });
+
+  it('回滚正在启动时停下，启动完也要停掉，不能照样回滚', async () => {
+    const old = run('prod', { commitSha: OLD, status: 'success', finishedAt: new Date(now).toISOString() }); state.addReleaseRun(old);
+    const live = run('prod', { status: 'success', finishedAt: new Date(now).toISOString() }); state.addReleaseRun(live);
+    let release = () => {}; const slow = new Promise<void>(resolve => { release = resolve; });
+    const start = releases.startRollback.getMockImplementation()!;
+    releases.startRollback.mockImplementationOnce(async (...args) => { await slow; return start(...args); });
+    const order = await orders.createRollback({ targetId: 'prod', commitSha: OLD, operator: 'user:1:lin' });
+    await vi.waitFor(() => expect(releases.startRollback).toHaveBeenCalled());
+    const stopping = orders.cancel(order.id, 'user:1:lin', true); release(); await stopping; await settle(order);
+    expect(releases.cancelRelease).toHaveBeenCalledTimes(1);
+    expect(states(order)).toEqual(['cancelled']);
+  });
+
   it('定时单到点才发', async () => {
     const order = await create({ waves: [['prod']], scheduledAt: new Date(now + 60_000).toISOString() });
     await settle(order);

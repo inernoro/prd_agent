@@ -166,7 +166,10 @@ export class ReleaseOrderService {
       for (const item of releaseOrderItems(draft)) if (item.state === 'queued' || item.state === 'awaiting-approval') item.state = 'cancelled';
       this.event(draft, `${releaseActorName(operator)} ${alsoRunning ? '停下了这张发布单，正在发的也一起停' : '取消了还没开始的部分'}`, 'warn');
     });
-    if (alsoRunning) for (const item of releaseOrderItems(this.get(id))) if (item.runId && item.state === 'running') this.releases.cancelRelease(item.runId, operator);
+    // 正在启动、但执行记录已入库的也算正在发。
+    if (alsoRunning) for (const item of releaseOrderItems(this.get(id))) if (item.runId && (item.state === 'running' || item.state === 'starting')) this.releases.cancelRelease(item.runId, operator);
+    // 上一步还没走完时 advance 会直接返回，所以先在这里把停下的结果记进单子，不等下一拍。
+    this.syncRuns(id);
     await this.advance(id);
     await this.persist(order.projectId);
     return this.get(id);
@@ -404,6 +407,9 @@ export class ReleaseOrderService {
         if (!latest) throw new Error('这个环境没有可回滚的发布记录');
         assertDispatchAllowed();
         run = await this.releases.startRollback(latest.releaseId, order.createdBy, item.rollbackReleaseId, undefined, item.authorizationId, id);
+        // 普通发布在真正执行前会再核对一次；回滚没有这一步，启动途中点了停就在这里停掉。
+        const { cancelledAt, cancelledBy } = this.get(id);
+        if (cancelledAt) this.releases.cancelRelease(run.releaseId, cancelledBy || order.createdBy);
       } else {
         const version = this.resolveVersion(order.projectId, order.commitSha);
         if (!version.ok) throw new Error(version.reason);
