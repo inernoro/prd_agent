@@ -1199,6 +1199,7 @@ button.list-row:focus-visible {
   }
   .mobile-touch { position: relative; min-width: var(--mobile-min-touch); }
   .toolbar-actions, .surface-nav-actions { min-height: var(--mobile-min-touch); }
+  .toolbar-actions > button[aria-label="本页教程"] { min-width: var(--mobile-min-touch); }
   input.toolbar-fill, select.toolbar-fill { min-height: var(--mobile-min-touch); }
   .surface-nav-bar {
     min-height: 38px;
@@ -1276,6 +1277,15 @@ button.list-row:focus-visible {
 
   .surface-nav-actions::-webkit-scrollbar {
     display: none;
+  }
+  /* 固定动作旁只留分区名称，窄屏也能直接点到第二项。纯图标项保留图标。 */
+  @media (max-width: 374px) {
+    .surface-nav-content:has(> .surface-nav-actions[data-fit=true]) .surface-nav-tabs > .surface-segment {
+      padding-inline: 6px;
+    }
+    .surface-nav-content:has(> .surface-nav-actions[data-fit=true]) .surface-nav-tabs > .surface-segment:not([data-icon-only]) > svg {
+      display: none;
+    }
   }
 }
 

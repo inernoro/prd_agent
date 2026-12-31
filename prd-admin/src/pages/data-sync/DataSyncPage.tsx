@@ -586,7 +586,7 @@ function ProviderCard({
           <ShieldCheck size={18} style={{ color: 'var(--accent-primary)' }} />
           <h2 className="text-base font-semibold" style={{ color: 'var(--text-primary)' }}>本站对外同步</h2>
         </div>
-        <label className="flex cursor-pointer items-center gap-2 text-sm max-md:min-h-11 max-md:pl-4" style={{ color: 'var(--text-secondary)' }}>
+        <label className="flex cursor-pointer items-center gap-2 text-sm max-md:min-h-[46px] max-md:pl-4" style={{ color: 'var(--text-secondary)' }}>
           <input
             type="checkbox"
             checked={settings.enabled}

@@ -32,7 +32,12 @@
   }
   .visual-compose-actions button svg { flex: none; }
   .visual-model-name { min-width: 0; white-space: normal; overflow-wrap: anywhere; line-height: 1.4; text-align: left; }
-  .visual-home > .glass-pane button, .visual-intro .my-3 button { min-height: 44px; min-width: 44px; }
+  .visual-home > .glass-pane button,
+  .visual-intro .my-3 > button,
+  .visual-home [data-tour-id="visual-scenarios"] > button {
+    min-height: 44px !important;
+    min-width: 44px;
+  }
 }
 @media (max-width: 767px) and (max-height: 660px) {
   .visual-home .visual-intro { padding-top: 4px; }

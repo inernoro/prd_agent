@@ -4310,7 +4310,9 @@ export default function CdsAgentPage() {
                 <button
                   type="button"
                   onClick={jumpToTimelineBottom}
-                  className="absolute bottom-[142px] left-1/2 z-10 -translate-x-1/2 rounded-full px-3 py-1.5 text-xs font-semibold text-token-secondary shadow-lg"
+                  className={mobile
+                    ? 'min-h-11 shrink-0 self-center px-3 text-[13px] font-semibold text-token-secondary'
+                    : 'absolute bottom-[142px] left-1/2 z-10 -translate-x-1/2 rounded-full px-3 py-1.5 text-xs font-semibold text-token-secondary shadow-lg'}
                   style={{ background: 'var(--bg-elevated)', border: '1px solid transparent' }}
                 >
                   有新内容，回到底部
