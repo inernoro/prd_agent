@@ -79,7 +79,7 @@ export function PlazaCard({
       <div
         className={[
           'relative w-full overflow-hidden rounded-xl transition-all duration-300 group-hover:scale-[1.02] group-hover:shadow-xl group-hover:shadow-black/30',
-          topOverlay ? 'max-md:flex max-md:min-h-min max-md:flex-col max-md:justify-between' : '',
+          topOverlay ? 'max-md:!aspect-auto max-md:grid max-md:grid-cols-1 max-md:grid-rows-[auto_1fr]' : '',
         ].join(' ')}
         style={{
           aspectRatio,
@@ -114,10 +114,17 @@ export function PlazaCard({
           }}
         />
 
-        {/* 手机上让操作和标题参与排版，展开确认行时封面可以随内容增高。 */}
+        {/* 原比例只决定手机封面的最小高度。确认按钮和文案分别占一行，内容多时一起撑高。 */}
         {topOverlay && (
           <div
-            className="absolute left-2 top-2 z-20 opacity-0 transition-opacity duration-200 group-hover:opacity-100 max-md:static max-md:mx-2 max-md:mt-2 max-md:shrink-0 max-md:self-start max-md:opacity-100"
+            aria-hidden
+            className="pointer-events-none hidden w-full max-md:col-start-1 max-md:row-span-2 max-md:row-start-1 max-md:block max-md:self-start"
+            style={{ aspectRatio }}
+          />
+        )}
+        {topOverlay && (
+          <div
+            className="absolute left-2 top-2 z-20 opacity-0 transition-opacity duration-200 group-hover:opacity-100 max-md:static max-md:col-start-1 max-md:row-start-1 max-md:mx-2 max-md:mt-2 max-md:place-self-start max-md:opacity-100"
             onClick={(e) => e.stopPropagation()}
           >
             {topOverlay}
@@ -127,7 +134,7 @@ export function PlazaCard({
         <div
           className={[
             'absolute inset-0 z-10 flex flex-col justify-end gap-1.5 p-3.5',
-            topOverlay ? 'max-md:relative max-md:shrink-0' : '',
+            topOverlay ? 'max-md:relative max-md:col-start-1 max-md:row-start-2' : '',
           ].join(' ')}
         >
           {bottomOverlay ?? (
