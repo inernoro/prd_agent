@@ -1706,40 +1706,37 @@ public class LlmGatewayTests
 
             """;
         var logWriter = new CapturingLogWriter();
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var startedAt = new System.Diagnostics.Stopwatch();
         var gateway = CreateGatewayForModel(
             "model-a",
-            new TerminalThenBlockingHttpClientFactory(upstream),
+            new TerminalThenBlockingHttpClientFactory(upstream, () =>
+            {
+                // 已读完结束帧，开始等候 usage。只计这段等待，排除冷启动、模型解析与线程调度。
+                startedAt.Start();
+                cts.CancelAfter(TimeSpan.FromSeconds(1));
+            }),
             logWriter);
-        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
         var chunks = new List<GatewayStreamChunk>();
-        var startedAt = System.Diagnostics.Stopwatch.StartNew();
 
-        var collect = Task.Run(async () =>
+        await foreach (var chunk in gateway.StreamAsync(new GatewayRequest
         {
-            await foreach (var chunk in gateway.StreamAsync(new GatewayRequest
+            AppCallerCode = "prd-agent-web.lab::chat",
+            ModelType = "chat",
+            RequestBody = new JsonObject
             {
-                AppCallerCode = "prd-agent-web.lab::chat",
-                ModelType = "chat",
-                RequestBody = new JsonObject
+                ["messages"] = new JsonArray
                 {
-                    ["messages"] = new JsonArray
-                    {
-                        new JsonObject { ["role"] = "user", ["content"] = "hi" }
-                    }
+                    new JsonObject { ["role"] = "user", ["content"] = "hi" }
                 }
-            }, cts.Token))
-            {
-                chunks.Add(chunk);
             }
-        }, cts.Token);
-
-        var completed = await Task.WhenAny(collect, Task.Delay(TimeSpan.FromSeconds(1)));
-        if (completed != collect)
-            cts.Cancel();
-        await collect;
+        }, cts.Token))
+        {
+            chunks.Add(chunk);
+        }
         startedAt.Stop();
 
-        Assert.Same(collect, completed);
+        Assert.False(cts.IsCancellationRequested);
         Assert.InRange(startedAt.ElapsedMilliseconds, 400, 999);
         Assert.Contains(chunks, chunk => chunk.Type == GatewayChunkType.Text && chunk.Content == "OK");
         Assert.Contains(chunks, chunk => chunk.Type == GatewayChunkType.Done && chunk.FinishReason == "stop");
@@ -1761,11 +1758,16 @@ public class LlmGatewayTests
 
             """;
         var logWriter = new CapturingLogWriter();
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var waitingForUsage = false;
         var gateway = CreateGatewayForModel(
             "model-a",
-            new TerminalThenBlockingHttpClientFactory(upstream),
+            new TerminalThenBlockingHttpClientFactory(upstream, () =>
+            {
+                waitingForUsage = true;
+                cts.CancelAfter(TimeSpan.FromMilliseconds(50));
+            }),
             logWriter);
-        using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(50));
         var chunks = new List<GatewayStreamChunk>();
 
         await foreach (var chunk in gateway.StreamAsync(new GatewayRequest
@@ -1784,6 +1786,8 @@ public class LlmGatewayTests
             chunks.Add(chunk);
         }
 
+        Assert.True(waitingForUsage);
+        Assert.True(cts.IsCancellationRequested);
         Assert.Contains(chunks, chunk => chunk.Type == GatewayChunkType.Error);
         Assert.NotNull(logWriter.Error);
         Assert.NotNull(logWriter.Done);
@@ -4558,9 +4562,9 @@ internal sealed class SequenceHttpMessageHandler(
     }
 }
 
-internal sealed class TerminalThenBlockingHttpClientFactory(string body) : IHttpClientFactory
+internal sealed class TerminalThenBlockingHttpClientFactory(string body, Action onWaitingForUsage) : IHttpClientFactory
 {
-    public HttpClient CreateClient(string name) => new(new TerminalThenBlockingHttpMessageHandler(body));
+    public HttpClient CreateClient(string name) => new(new TerminalThenBlockingHttpMessageHandler(body, onWaitingForUsage));
 }
 
 internal sealed class DelayedTailHttpClientFactory(
@@ -4642,11 +4646,11 @@ internal sealed class DelayedTailStream(
     }
 }
 
-internal sealed class TerminalThenBlockingHttpMessageHandler(string body) : HttpMessageHandler
+internal sealed class TerminalThenBlockingHttpMessageHandler(string body, Action onWaitingForUsage) : HttpMessageHandler
 {
     protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
-        var content = new StreamContent(new TerminalThenBlockingStream(body));
+        var content = new StreamContent(new TerminalThenBlockingStream(body, onWaitingForUsage));
         content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("text/event-stream");
         return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = content });
     }
@@ -4663,11 +4667,12 @@ internal sealed class ThrowingHttpMessageHandler : HttpMessageHandler
         => throw new HttpRequestException("provider connection reset");
 }
 
-internal sealed class TerminalThenBlockingStream(string body) : Stream
+internal sealed class TerminalThenBlockingStream(string body, Action onWaitingForUsage) : Stream
 {
     private readonly byte[] _bytes = System.Text.Encoding.UTF8.GetBytes(body);
     private readonly byte[] _heartbeat = System.Text.Encoding.UTF8.GetBytes(": keepalive\n");
     private int _position;
+    private bool _waitingForUsage;
 
     public override bool CanRead => true;
     public override bool CanSeek => false;
@@ -4698,6 +4703,11 @@ internal sealed class TerminalThenBlockingStream(string body) : Stream
             return copied;
         }
 
+        if (!_waitingForUsage)
+        {
+            _waitingForUsage = true;
+            onWaitingForUsage();
+        }
         await Task.Delay(TimeSpan.FromMilliseconds(10), cancellationToken);
         var heartbeatCopied = Math.Min(buffer.Length, _heartbeat.Length);
         _heartbeat.AsMemory(0, heartbeatCopied).CopyTo(buffer);
