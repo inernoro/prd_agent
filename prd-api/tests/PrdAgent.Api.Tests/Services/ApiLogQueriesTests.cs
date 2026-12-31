@@ -1063,111 +1063,189 @@ public class ApiLogQueriesTests
         Assert.Equal(2, source.Scans);
     }
 
+    private static BsonDocument StoreStats(long n, long writes, long changes = 0)
+    {
+        BsonDocument Tree(string id, long count) => new()
+        {
+            { "uri", id },
+            { "cursor", new BsonDocument
+            {
+                { "insert calls", count }, { "modify", 0 }, { "update calls", 0 }, { "remove calls", 0 },
+                { "truncate calls", 0 }, { "bulk loaded cursor insert calls", 0 }
+            } }
+        };
+        return new BsonDocument
+        {
+            { "latencyStats", new BsonDocument("writes", new BsonDocument("ops", writes)) },
+            { "storageStats", new BsonDocument
+            {
+                { "capped", false }, { "count", 1_100_000L + n }, { "size", 4_000_000_000L + n * 123 },
+                { "wiredTiger", Tree("data", n + changes) },
+                { "indexDetails", new BsonDocument("_id_", Tree("index", n)) }
+            } }
+        };
+    }
+
+    [Fact]
+    public void OnlyAnObservedAppendMayUseTheBoundedRead()
+    {
+        var process = ObjectId.GenerateNewId();
+        var stamp = ApiLogQueries.ParseStamp(StoreStats(0, 11), process)!;
+        var next = ApiLogQueries.ParseStamp(StoreStats(2, 13), process)!;
+        Assert.Equal(2, stamp.AppendLength(next));
+        Assert.Equal(0, stamp.AppendLength(stamp));
+        Assert.Null(stamp.AppendLength(next with { Writes = 14 }));
+        Assert.Null(stamp.AppendLength(next with { Inserts = 3 })); // 替换可以是表 insert，但没有新主键
+        Assert.Null(stamp.AppendLength(next with { Keys = 1 }));
+        Assert.Null(stamp.AppendLength(next with { Mutations = 1 }));
+        Assert.Null(stamp.AppendLength(next with { Index = "new" }));
+        Assert.Null(stamp.AppendLength(next with { Table = "other" }));
+        Assert.Null(stamp.AppendLength(next with { Process = ObjectId.GenerateNewId() }));
+        Assert.Null(stamp.AppendLength(next with { Bytes = 0 }));
+        Assert.Null(next.AppendLength(stamp));
+        Assert.Null(stamp.AppendLength(ApiLogQueries.ParseStamp(StoreStats(2049, 2060), process)!));
+        var replaced = StoreStats(0, 11);
+        replaced["storageStats"]["wiredTiger"]["cursor"]["remove calls"] = 1L;
+        Assert.Null(stamp.AppendLength(ApiLogQueries.ParseStamp(replaced, process)!));
+        replaced["storageStats"]["wiredTiger"]["cursor"].AsBsonDocument.Remove("remove calls");
+        Assert.Null(ApiLogQueries.ParseStamp(replaced, process));
+        Assert.Null(ApiLogQueries.ParseStamp(new BsonDocument(), process));
+        var tail = new List<BsonDocument>
+        {
+            new() { { "_id", "new" }, { "bytes", 123 } },
+            new() { { "_id", "old" }, { "bytes", 500 } }
+        };
+        Assert.True(ApiLogQueries.TailMatches(tail, "old", 1, 123));
+        Assert.False(ApiLogQueries.TailMatches(tail, "old", 1, 122));
+        Assert.False(ApiLogQueries.TailMatches(tail, "other", 1, 123));
+        Assert.False(ApiLogQueries.TailMatches(tail, "old", 2, 123));
+    }
+
+    [Fact]
+    public void IncrementKeepsStableTieOrderAndCountsOlderRowsOutsideTheWindow()
+    {
+        static ApiLogQueries.Position Key(string id) => ApiLogQueries.Position.From(id, new BsonDateTime(1000));
+        static BsonDocument Added(BsonValue id, long ms) => new() { { "_id", id }, { "StartedAt", new BsonDateTime(ms) } };
+        ApiLogQueries.Position[] before = [Key("f"), Key("c"), Key("b")];
+        var result = ApiLogQueries.MergeAdditions(before, 25,
+            [Added("a", 2000), Added("d", 1000), Added("x", 10)], 3)!.Value;
+        Assert.Equal(28, result.Count);
+        Assert.Equal(new[] { "a", "f", "d" }, result.Keys.Select(p => p.Id.AsString));
+        Assert.Equal(new[] { "f", "c", "b" }, before.Select(p => p.Id.AsString));
+        Assert.Null(ApiLogQueries.MergeAdditions(before, 25, [Added("b", 1000)], 3));
+        Assert.Null(ApiLogQueries.MergeAdditions(before, 25, [Added(ObjectId.GenerateNewId(), 1000)], 3));
+        Assert.Null(ApiLogQueries.MergeAdditions(before, 25, [Added("非", 1000)], 3));
+        Assert.Null(ApiLogQueries.MergeAdditions(before, 25, [new BsonDocument("_id", "x")], 3));
+    }
+
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task StandaloneCountsBothMatchedEndsAndDiscardsAGap(bool joined)
+    [InlineData("valid", 1, 1_103_702)]
+    [InlineData("unchanged", 1, 1_103_701)]
+    [InlineData("replacement", 2, 1_103_699)]
+    [InlineData("backfill", 2, 1_103_699)]
+    [InlineData("missing-anchor", 2, 1_103_699)]
+    [InlineData("during-read", 2, 1_103_699)]
+    [InlineData("no-stats", 2, 1_103_699)]
+    public async Task StandaloneRechecksActualKeysAndRejectsAmbiguousChanges(string scenario, int scans, long total)
     {
         var logs = new Mock<IMongoCollection<ApiRequestLog>>(MockBehavior.Strict);
         var db = new Mock<IMongoDatabase> { DefaultValue = DefaultValue.Mock };
         db.SetupGet(d => d.Client.Cluster.Description).Returns(
             new ClusterDescription(new ClusterId(), (bool?)null, null, ClusterType.Standalone, []));
+        db.Setup(d => d.RunCommandAsync(It.IsAny<Command<BsonDocument>>(), null, default)).ReturnsAsync(
+            new BsonDocument { { "maxWireVersion", 25 }, { "topologyVersion", new BsonDocument("processId", ObjectId.GenerateNewId()) } });
         logs.SetupGet(l => l.Database).Returns(db.Object);
         var serializer = BsonSerializer.LookupSerializer<ApiRequestLog>();
         logs.SetupGet(l => l.DocumentSerializer).Returns(serializer);
         var renderer = new RenderArgs<ApiRequestLog>(serializer, BsonSerializer.SerializerRegistry);
-        logs.Setup(l => l.EstimatedDocumentCountAsync(It.IsAny<EstimatedDocumentCountOptions>(), default))
-            .ReturnsAsync(1_100_000);
         var positions = new BsonArray(Enumerable.Range(1, 30001).Reverse()
             .Select(i => new BsonArray { new BsonDateTime(1000), i.ToString("D5") }));
-        var ends = new List<int>();
-        var reads = 0;
+        int reads = 0, stats = 0, changes = 0;
         logs.Setup(l => l.AggregateAsync(It.IsAny<PipelineDefinition<ApiRequestLog, BsonDocument>>(),
             It.IsAny<AggregateOptions>(), default)).Returns((PipelineDefinition<ApiRequestLog, BsonDocument> pipe,
             AggregateOptions options, CancellationToken _) =>
         {
             var stages = pipe.Render(renderer).Documents;
-            Assert.False(options.AllowDiskUse);
+            Task<IAsyncCursor<BsonDocument>> Result(params BsonDocument[] rows) => Task.FromResult(Cursor(rows));
+            if (stages[0].Contains("$collStats"))
+            {
+                stats++;
+                if (scenario == "no-stats") return Result(new BsonDocument());
+                var n = stats == 1 || scenario == "unchanged" ? 0 : 2;
+                var mutation = scenario == "replacement" && stats > 1 || scenario == "during-read" && stats == 3;
+                return Result(StoreStats(n, 40 + n, mutation ? 1 : 0));
+            }
             if (stages[0].Contains("$limit"))
-                return Task.FromResult(Cursor([new BsonDocument
+            {
+                Assert.Equal(-1, options.Hint!["$natural"].AsInt32);
+                if (stages[1].Contains("$project"))
+                {
+                    var edge = new BsonDocument { { "_id", "anchor" }, { "bytes", 123 } };
+                    if (stages[0]["$limit"].ToInt32() == 1) return Result(edge);
+                    Assert.Equal(3, stages[0]["$limit"].ToInt32());
+                    if (scenario == "missing-anchor") edge["_id"] = "wrong";
+                    return Result(new BsonDocument { { "_id", "z" }, { "bytes", 123 } },
+                        new BsonDocument { { "_id", "noise" }, { "bytes", 123 } }, edge);
+                }
+                return Result(new BsonDocument
                 {
                     { "n", 30001 }, { "floor", new BsonDateTime(1000) }, { "ids", new BsonArray(positions.Take(90)) }
-                }]));
-            var match = stages[0]["$match"].AsBsonDocument;
-            Assert.Equal("running", match["Status"]["$ne"].AsString);
-            Assert.Equal(match["StartedAt"], match["EndedAt"]);
-            if (!stages[1].Contains("$limit"))
-            {
-                reads++;
-                return Task.FromResult(Cursor([new BsonDocument { { "total", 1_120_000 }, { "ids", positions } }]));
+                });
             }
-            var direction = options.Hint!["$natural"].AsInt32;
-            ends.Add(direction);
-            Assert.Equal(554096, stages[1]["$limit"].ToInt32());
-            Assert.Equal("$_id", stages[2]["$group"]["edge"]["$lastN"]["input"].AsString);
-            Assert.Equal(1, stages[3]["$project"]["edge"].AsInt32);
-            var doc = End(direction == 1 ? "abcdef" : joined ? "jihfed" : "lkjihg", "", 554096);
-            if (direction == -1) doc["ids"] = positions;
-            return Task.FromResult(Cursor([doc]));
+            Assert.Equal(1, options.Hint!["$natural"].AsInt32);
+            Assert.Equal("running", stages[0]["$match"]["Status"]["$ne"].AsString);
+            var group = stages[1]["$group"];
+            Assert.False(group.AsBsonDocument.Contains("edge"));
+            if (scenario == "no-stats") Assert.Equal(stages[0]["$match"]["StartedAt"], stages[0]["$match"]["EndedAt"]);
+            else
+            {
+                Assert.Equal(65, group["deferred"]["$maxN"]["n"].AsInt32);
+                var eligible = group["total"]["$sum"]["$cond"][0];
+                Assert.Equal("$EndedAt", eligible["$and"][1]["$lte"][0].AsString);
+                Assert.Equal(eligible, group["ids"]["$maxN"]["input"]["$cond"][0]["$and"][1]);
+            }
+            return Result(new BsonDocument
+            {
+                { "total", ++reads == 1 ? 1103700 : 1103699 }, { "ids", positions },
+                { "deferred", new BsonArray { "elapsed" }, scenario != "no-stats" }
+            });
         });
         logs.Setup(l => l.FindAsync(It.IsAny<FilterDefinition<ApiRequestLog>>(),
-            It.IsAny<FindOptions<ApiRequestLog, ApiRequestLog>>(), default)).Returns(() =>
-            Task.FromResult(Cursor(positions.Take(30).Select(p => new ApiRequestLog
-                { Id = p[1].AsString, StartedAt = DateTime.UnixEpoch.AddSeconds(1) }).ToArray())));
+            It.IsAny<FindOptions<ApiRequestLog, BsonDocument>>(), default)).Returns(
+            (FilterDefinition<ApiRequestLog> f, FindOptions<ApiRequestLog, BsonDocument> opt, CancellationToken _) =>
+        {
+            var match = f.Render(renderer);
+            Assert.Equal("running", match["Status"]["$ne"].AsString);
+            Assert.Equal(match["StartedAt"], match["EndedAt"]);
+            Assert.Contains(new BsonString("elapsed"), match["_id"]["$in"].AsBsonArray);
+            Assert.Equal(1, opt.Hint!["_id"].AsInt32);
+            changes++;
+            if (opt.Limit == 1 && scenario != "backfill") return Task.FromResult(Cursor<BsonDocument>([]));
+            var eligible = scenario == "unchanged" ? new[] { "elapsed" } : new[] { "elapsed", "z" };
+            return Task.FromResult(Cursor(eligible.Select(id => new BsonDocument
+                { { "_id", id }, { "StartedAt", new BsonDateTime(1000) } }).ToArray()));
+        });
+        logs.Setup(l => l.FindAsync(It.IsAny<FilterDefinition<ApiRequestLog>>(),
+            It.IsAny<FindOptions<ApiRequestLog, ApiRequestLog>>(), default)).Returns(
+            (FilterDefinition<ApiRequestLog> f, FindOptions<ApiRequestLog, ApiRequestLog> opt, CancellationToken _) =>
+                Task.FromResult(Cursor(f.Render(renderer)["_id"]["$in"].AsBsonArray.Select(id => new ApiRequestLog
+                    { Id = id.AsString, StartedAt = DateTime.UnixEpoch.AddSeconds(1) }).ToArray())));
         var criteria = Builders<ApiRequestLog>.Filter.Ne(l => l.Status, "running");
-        var preview = await ApiLogQueries.FirstPageAsync(logs.Object, criteria, default, false, 30,
-            "viewer", default, excludeRunning: true);
-        var result = await ApiLogQueries.TotalAsync(logs.Object, criteria, default, false, 30,
-            preview.PreviewKey, "viewer", default);
-        Assert.Equal(new[] { 1, -1 }, ends);
-        Assert.Equal(joined ? 0 : 1, reads);
-        Assert.Equal(joined ? 1108189 : 1120000, result.Total);
-        Assert.False(result.ReplacePage);
-    }
-
-    private static BsonDocument End(string edge, string ids, long count = 6) => new()
-    {
-        { "edge", new BsonArray(edge.Select(c => new BsonString(c.ToString()))) },
-        { "ids", new BsonArray(ids.Select(c => new BsonArray { new BsonDateTime(123), c.ToString() })) },
-        { "total", count }
-    };
-
-    [Theory]
-    [InlineData("fed", 9)]
-    [InlineData("fedc", 8)]
-    [InlineData("fe", 10)]
-    public void TwoEndsCountTheObservedIntersectionExactlyOnceAndSortLateTies(string overlap, int total)
-    {
-        var left = End("abcdef", "feda");
-        var right = End("jihg"[..(6 - overlap.Length)] + overlap, "jife");
-        var result = ApiLogQueries.JoinEnds(left, right, 6, 4)!;
-        Assert.Equal(total, result["total"].ToInt64());
-        Assert.Equal(new[] { "j", "i", "f", "e" }, result["ids"].AsBsonArray.Select(row => row[0].AsString));
-    }
-
-    [Theory]
-    [InlineData("lkjihg")] // 上次规模偏小，两端没有相遇
-    [InlineData("kjihgf")] // 单个公共键不足以核对方向
-    [InlineData("jihfxd")] // 中途发生了等量删除与补写
-    [InlineData("jihged")] // 交界处的 f 被删除
-    public void UnconfirmedOverlapCannotProvideAnExactCount(string edge)
-    {
-        Assert.Null(ApiLogQueries.JoinEnds(End("abcdef", ""), End(edge, "jihg"), 6, 4));
-    }
-
-    [Fact]
-    public void SplitRequiresEnoughKeysAndUnambiguousTimestampOrder()
-    {
-        var left = End("abcdef", "f");
-        var right = End("jihgfe", "jif");
-        Assert.Null(ApiLogQueries.JoinEnds(left, right, 6, 4));
-        left["ids"][0][0] = new BsonDateTime(124);
-        Assert.Null(ApiLogQueries.JoinEnds(left, right, 6, 2));
-        left["ids"][0][1] = ObjectId.GenerateNewId();
-        Assert.Null(ApiLogQueries.JoinEnds(left, right, 6, 2));
-        var whole = ApiLogQueries.JoinEnds(End("ab", "ba", 2), right, 6, 4)!;
-        Assert.Equal(2, whole["total"].ToInt64());
-        Assert.Equal("b", whole["ids"][0][0].AsString);
+        async Task<ApiLogQueries.HistoryPage> Open()
+        {
+            var page = await ApiLogQueries.FirstPageAsync(logs.Object, criteria, default, false, 30,
+                "viewer", default, excludeRunning: true);
+            return await ApiLogQueries.TotalAsync(logs.Object, criteria, default, false, 30,
+                page.PreviewKey, "viewer", default);
+        }
+        var first = await Open();
+        Assert.Equal(1103700, first.Total);
+        var refresh = await Open();
+        Assert.Equal(total, refresh.Total);
+        Assert.Equal(scans, reads);
+        Assert.Equal(scans == 1, refresh.ReplacePage);
+        Assert.NotEqual(first.HistoryKey, refresh.HistoryKey);
+        if (scans == 1) Assert.Equal(2, changes);
     }
 
     [Fact]
