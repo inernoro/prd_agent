@@ -38,7 +38,7 @@ PRD Agent / MAP 的共用规则在这里维护，根 `CLAUDE.md` 直接导入。
 - 明确目标和验证方式后，完成授权内的实现、回归与交付。正常等待和可自行修复的失败继续推进，不逐步请示。计划、状态和交接共用同一份证据。
 - 请求外援前核对[授权与能力边界](.claude/rules/self-imposed-blockers.md)，反复受阻时读[阻塞处理](.claude/rules/blocked-state-circuit-breaker.md)。保留原定栏目，给出证据、最小缺口和续接点，继续独立工作。用户暂停或取消即停。
 - 交付前亲查最终产物、真实路径和遗留风险，安全清理归属明确的本任务临时资源，保留用户改动、共享资源及诊断证据。不得把自测转交用户。
-- 3 个以上文件、端点或页面按 [交接清单](.claude/skills/task-handoff-checklist/SKILL.md) 自查并交付一屏摘要。与 PR 收尾合并。
+- 3 个以上文件、端点或页面按 [交接清单](.claude/skills/task-handoff-checklist/SKILL.md) 自查并交付一屏摘要，与 PR 收尾合并；长会话沉淀、零历史接力与受控退场读[生生不息与凋零](.claude/rules/sunset-and-continuity.md)并用 [sunset-plan](.claude/skills/sunset-plan/SKILL.md)。
 
 ### 4. 变更与关键决策
 普通变更由 Git 和 PR 记录，禁止新增碎片或手改 CHANGELOG.md。用户明确要求记录，或已定取舍会长期改变后续做法时，由 Agent 按 [CDS 工程规划](.claude/skills/cds/SKILL.md#工程规划与债务登记) 查重，用日常语言写结论和原因，由有权成员确认。页面仅供回顾。版本范围与用户说明按 [release-version](.claude/skills/release-version/SKILL.md) 核实。
