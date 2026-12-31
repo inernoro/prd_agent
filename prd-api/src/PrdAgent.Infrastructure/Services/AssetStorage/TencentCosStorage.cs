@@ -464,11 +464,8 @@ public sealed partial class TencentCosStorage : IAssetStorage, IDisposable
         var d = string.IsNullOrWhiteSpace(domain) ? null : AppDomainPaths.NormDomain(domain);
         var t = string.IsNullOrWhiteSpace(type) ? null : AppDomainPaths.NormType(type);
 
-        // 视频域只探测成片扩展，避免对其他安全护栏路径发起无效请求。
-        var exts = string.Equals(d, AppDomainPaths.DomainVideoAgent, StringComparison.Ordinal)
-                   && string.Equals(t, AppDomainPaths.TypeVideo, StringComparison.Ordinal)
-            ? new[] { "mp4" }
-            : new[] { "png", "jpg", "jpeg", "webp", "gif", "ttf", "otf", "woff", "woff2", "txt" };
+        // 与删除共用同一份候选扩展，每多查一个都是一次真实的云端请求。
+        var exts = CandidateExtensions(d, t);
         foreach (var ext in exts)
         {
             // 1) 新规则（domain/type）
@@ -536,11 +533,15 @@ public sealed partial class TencentCosStorage : IAssetStorage, IDisposable
         return BuildPublicUrl(key);
     }
 
-    private static string[] CandidateExtensions(string? domain, string? type)
+    internal static string[] CandidateExtensions(string? domain, string? type)
     {
         if (string.Equals(domain, AppDomainPaths.DomainVideoAgent, StringComparison.Ordinal)
             && string.Equals(type, AppDomainPaths.TypeVideo, StringComparison.Ordinal))
             return ["mp4"];
+        // 日志长文本只以 text/plain 写入（见 LlmRequestLogWriter），只查 txt，避免每段文本先空查九次。
+        if (string.Equals(domain, AppDomainPaths.DomainLogs, StringComparison.Ordinal)
+            && string.Equals(type, AppDomainPaths.TypeLog, StringComparison.Ordinal))
+            return ["txt"];
         if (string.Equals(domain, AppDomainPaths.DomainVisualAgent, StringComparison.Ordinal)
             && string.Equals(type, AppDomainPaths.TypeImg, StringComparison.Ordinal))
             return ["png", "jpg", "jpeg", "webp", "gif"];

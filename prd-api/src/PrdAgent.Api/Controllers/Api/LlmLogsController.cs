@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using MongoDB.Bson;
 using MongoDB.Driver;
+using PrdAgent.Api.Services;
 using PrdAgent.Core.Models;
 using PrdAgent.Infrastructure.Database;
 using PrdAgent.Infrastructure.Services.AssetStorage;
@@ -439,38 +440,25 @@ public class LlmLogsController : ControllerBase
     {
         if (string.IsNullOrEmpty(text)) return text;
 
-        var textCosPattern = new Regex(@"\[TEXT_COS:([0-9a-f]{64}):(\d+)\]");
-        var matches = textCosPattern.Matches(text);
-        if (matches.Count == 0) return text;
-
-        var restored = 0;
-        var sb = new StringBuilder(text);
-        // 倒序替换避免偏移
-        for (var i = matches.Count - 1; i >= 0; i--)
-        {
-            var m = matches[i];
-            var sha256 = m.Groups[1].Value;
-
-            var found = await _assetStorage.TryReadByShaAsync(
-                sha256, HttpContext.RequestAborted,
-                domain: AppDomainPaths.DomainLogs,
-                type: AppDomainPaths.TypeLog);
-
-            if (found == null)
-            {
-                restoreErrors.Add($"COS 未找到文本: {sha256[..12]}...");
-                continue;
-            }
-
-            restored++;
-            var original = Encoding.UTF8.GetString(found.Value.bytes);
-            sb.Remove(m.Index, m.Length);
-            sb.Insert(m.Index, original);
-        }
-
+        var (value, restored) = await RestoreTextRefsAsync(text, restoreErrors);
         if (restored > 0) onRestored(restored);
-        return sb.ToString();
+        return value;
     }
+
+    private static readonly Regex TextRef = new(@"\[TEXT_COS:([0-9a-f]{64}):(\d+)\]", RegexOptions.Compiled);
+    private static readonly Regex ImageRef = new(@"\[BASE64_IMAGE:([0-9a-f]{64}):([^\]]+)\]", RegexOptions.Compiled);
+
+    private Task<(string Text, int Restored)> RestoreTextRefsAsync(string text, List<string> restoreErrors) =>
+        LogAssetRefRestorer.RestoreAsync(text, TextRef,
+            (sha, ct) => _assetStorage.TryReadByShaAsync(sha, ct, domain: AppDomainPaths.DomainLogs, type: AppDomainPaths.TypeLog),
+            (_, asset) => Encoding.UTF8.GetString(asset.bytes),
+            sha => $"COS 未找到文本: {sha[..12]}...", restoreErrors, HttpContext.RequestAborted);
+
+    private Task<(string Text, int Restored)> RestoreImageRefsAsync(string text, List<string> restoreErrors) =>
+        LogAssetRefRestorer.RestoreAsync(text, ImageRef,
+            (sha, ct) => _assetStorage.TryReadByShaAsync(sha, ct, domain: AppDomainPaths.DomainVisualAgent, type: AppDomainPaths.TypeImg),
+            (m, asset) => $"data:{(string.IsNullOrWhiteSpace(asset.mime) ? m.Groups[2].Value : asset.mime)};base64,{Convert.ToBase64String(asset.bytes)}",
+            sha => $"COS 未找到图片: {sha[..12]}...", restoreErrors, HttpContext.RequestAborted);
 
     /// <summary>
     /// 生成可重放的 curl 命令（通用：恢复截断的文本 + 从 COS 恢复 base64 图片）。
@@ -494,73 +482,8 @@ public class LlmLogsController : ControllerBase
 
             // 先在原始 JSON 字符串上恢复 COS 引用（图片 + 长文本）
             var restoreErrors = new List<string>();
-            var imageCount = 0;
-            var textCount = 0;
-            var bodyJson = log.RequestBodyRedacted!;
-
-            // 恢复 [TEXT_COS:sha256:charcount] → 原始文本（从 COS 取回）
-            var textCosPattern = new Regex(@"\[TEXT_COS:([0-9a-f]{64}):(\d+)\]");
-            var textMatches = textCosPattern.Matches(bodyJson);
-            if (textMatches.Count > 0)
-            {
-                var sb = new StringBuilder(bodyJson);
-                for (var i = textMatches.Count - 1; i >= 0; i--)
-                {
-                    var m = textMatches[i];
-                    var sha256 = m.Groups[1].Value;
-
-                    var found = await _assetStorage.TryReadByShaAsync(
-                        sha256, HttpContext.RequestAborted,
-                        domain: AppDomainPaths.DomainLogs,
-                        type: AppDomainPaths.TypeLog);
-
-                    if (found == null)
-                    {
-                        restoreErrors.Add($"COS 未找到文本: {sha256[..12]}...");
-                        continue;
-                    }
-
-                    textCount++;
-                    var text = Encoding.UTF8.GetString(found.Value.bytes);
-                    sb.Remove(m.Index, m.Length);
-                    sb.Insert(m.Index, text);
-                }
-                bodyJson = sb.ToString();
-            }
-
-            // 恢复 [BASE64_IMAGE:sha256:mime] → data:mime;base64,...（从 COS 取回原图）
-            var base64RefPattern = new Regex(@"\[BASE64_IMAGE:([0-9a-f]{64}):([^\]]+)\]");
-            var refMatches = base64RefPattern.Matches(bodyJson);
-            if (refMatches.Count > 0)
-            {
-                var sb = new StringBuilder(bodyJson);
-                // 倒序替换避免偏移
-                for (var i = refMatches.Count - 1; i >= 0; i--)
-                {
-                    var m = refMatches[i];
-                    var sha256 = m.Groups[1].Value;
-                    var mime = m.Groups[2].Value;
-
-                    var found = await _assetStorage.TryReadByShaAsync(
-                        sha256, HttpContext.RequestAborted,
-                        domain: AppDomainPaths.DomainVisualAgent,
-                        type: AppDomainPaths.TypeImg);
-
-                    if (found == null)
-                    {
-                        restoreErrors.Add($"COS 未找到图片: {sha256[..12]}...");
-                        continue;
-                    }
-
-                    imageCount++;
-                    var b64 = Convert.ToBase64String(found.Value.bytes);
-                    var actualMime = string.IsNullOrWhiteSpace(found.Value.mime) ? mime : found.Value.mime;
-                    var dataUrl = $"data:{actualMime};base64,{b64}";
-                    sb.Remove(m.Index, m.Length);
-                    sb.Insert(m.Index, dataUrl);
-                }
-                bodyJson = sb.ToString();
-            }
+            var (withText, textCount) = await RestoreTextRefsAsync(log.RequestBodyRedacted!, restoreErrors);
+            var (bodyJson, imageCount) = await RestoreImageRefsAsync(withText, restoreErrors);
 
             // 恢复被截断的文本字段（systemPrompt / questionText）
             bodyJson = RestoreTruncatedTextFields(bodyJson, log.SystemPromptText, log.QuestionText);
