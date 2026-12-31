@@ -51,6 +51,8 @@ paths:
 
 手机直接用[山野版移动端规范](../../.design/map-admin/rules.md#四手机)和[组件对照](../../.design/map-admin/components.md#手机页面怎么套用)。外壳接管标题和返回，页面操作接入底栏中央加号。检查 R-31 到 R-38，尤其是实际滑到最后一行、打开面板和键盘后的可用区域。
 
+图表、排行与宽表按 R-40 到 R-42 先验证用户能找到低频异常、点对对象、看懂数值再返回。共用控件和弹层也要查局部裁切与实际触区，整页宽度正常不能替代这些检查。发现漏检时复查使用同一布局的其他入口。
+
 ## 四、只重绘变了的那一块（R-17）
 
 - 读 store 时写清要哪几个字段：`useXStore((s) => s.field)`，多个字段用 `useShallow`。整份订阅会让无关的数据变化也带着整页重绘。
@@ -65,9 +67,11 @@ paths:
 - [ ] 同一个动作或范围没有在页头、侧栏、标题行各放一份？
 - [ ] 一直看得见的操作不超过四个，冷门的都在「更多」里？
 - [ ] 页面有没有自带背景、图标方块或整份订阅 store？
-- [ ] 深色、浅色、1100 宽、手机各看过一眼？
+- [ ] 深浅色、1100 宽和手机三档宽度都实测过？长名、密集数据、边缘菜单和滚动末尾能完成同一个任务？
 
 ## 六、守卫
+
+- [MAP 手机测量](../skills/map-design/scripts/mobile-readability.mjs) 由 `measure.mjs` 调用。已登录的页面按 [map-design](../skills/map-design/SKILL.md) 在不同状态复查，未测到数据的场景单列。
 
 - `prd-admin/src/components/design/__tests__/SegmentPills.test.tsx`：点名检查页头分区都走分段控件。
 - `prd-admin/src/components/design/__tests__/GlassCard.nested.test.tsx`：不能点的分区没有底和边，能点的卡和弹窗才有。

@@ -48,6 +48,7 @@
 | 知识库 | 列表先看库名和分类，文章数优先于体量。窄卡让操作换位置，纸页按下轻动，整行仍能打开。普通入口走 /document-store，带 store、entry 才定位原文 | pages/document-store/DocumentStorePage.tsx、StoreCardHeading.css、components/design/FolderArtwork.tsx |
 | PR 审查、智能体接入 | 首屏先看当前列表或接入状态，创建入口在中央加号。添加 PR 和接入客户端分别直达 /pr-review?create=1、/mcp-console?create=1。消费参数后清除，保留其他参数 | pages/pr-review/MobilePrHeader.tsx、pages/mcp-console/McpConsolePage.tsx、components/mobile/MobileToolShortcuts.tsx |
 | 请求日志、团队动态 | 请求先看模型、结果与耗时，点开看明细。本页耗时筛选收起仍显示阈值和命中数。动态先读谁做了什么，时间退一层 | components/llm-logs/MobileLogList.tsx、DurationRuler.tsx、components/ui/PersonLine.tsx |
+| 行为洞察、统计与监控 | 先看所选时间内哪些对象需要处理。异常行写清名称、原因和数值，次行保留区分同名项的路径。切换范围后同步更新汇总与明细。全景图按需展开 | ListRow、SegmentPills、MobileBottomSheet，见 R-40、R-42 |
 | 网页托管、作品广场 | 让缩略图和名称成为入口。托管资产窄屏可用两列，分区并排，教程与同级入口同行。点搜索再原位展开，不用三排工具占住首屏 | pages/WebPagesPage.tsx、components/web-hosting/、components/design/SegmentPills.tsx |
 | 录音 | 手机全屏，磁带、已录时间、状态、波形和按键组成一组，给原文留出滚动空间。保留暂停、继续、标记、复制和结束，上传细节按需看，放弃前确认。电脑可并排看原文 | pages/document-store/RecordAudioSheet.tsx、recording-deck.css、recordingCaptureView.ts |
 
@@ -103,6 +104,9 @@
 | 顶部两个标题、底部两颗加号 | 标题交给 `MobilePageTitle`，创建动作交给 `MobileCreateSlot`（R-24、R-33） |
 | 只有在卡片之间才能上下滑 | 检查手势捕获和滚动容器，拖动限制在手柄，给竖滑留路（R-35） |
 | 手机上把电脑弹窗缩小了用 | 选项用底部面板，填写用整页（R-28） |
+| 热力图只剩色块，折线只在悬停时给数值 | 首屏给出异常和可比较的读数。点选或列表可达同一对象，图保留分布和趋势。缩短标签前确认同前缀项仍能区分（R-40） |
+| 页面没有横滚，输入框、列名或菜单却少一截 | 检查最近一层的可用宽度、固有最小宽度和弹出方向。先收低频操作，再让次要字段换行。不要靠裁掉内容或缩小整页过关（R-41） |
+| 按钮看得见却点到邻项 | 收起重复操作，给可点行留完整触区。实点最窄处与末行，检查底栏、浮球和同层透明热区（R-35、R-41） |
 | 输入盒、搜索框聚焦画外扩 box-shadow 环或粗彩框，被滚动容器裁成断边 | 改用框架原语 `.surface-composer`、`toolbar-fill` 或 `--edge-focus`（纯内收，零外扩） |
 | 卡片、缩略图选中态或悬停用 `shadow-[0_0_0_2px_...]`、`hover:ring-2`、`hover:border-[var(--border-focus)]` | 选中态用 `.surface-selectable`（`::after` 内边 `--edge-selected`），悬停用 `.hover-bg-soft` / `.surface-thumb-hover`，不画彩边不外扩 |
 | 点开用户头像菜单或弹窗时，关闭按钮 ×、头像或弹层外框误亮绿框 | 遵守全局鼠键分离（data-focus-modality），弹层容器不画焦点框，仅键盘 Tab 导航时显示内收焦点线（R-11） |

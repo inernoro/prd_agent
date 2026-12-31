@@ -1,0 +1,91 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import test from 'node:test';
+import { probeMobileReadability } from '../../.claude/skills/map-design/scripts/mobile-readability.mjs';
+
+// PR 的 Script guards 已有系统 Chrome，无需项目服务、登录、截图或额外依赖。
+// 在真实窄视口排版，保留 SVG 缩放、伪元素、滚动和 elementFromPoint 的实际行为。
+function measure(markup, width = 375) {
+  const fixture = `<!doctype html><style>
+    body{margin:0} button{box-sizing:border-box;width:80px;height:44px}
+    </style>${markup}
+    <script>
+      const result = (${probeMobileReadability.toString()})();
+      parent.document.querySelector('output').textContent =
+        encodeURIComponent(JSON.stringify({ ...result, width: innerWidth, page: document.documentElement.scrollWidth }));
+    </script>`;
+  const html = `<!doctype html><output></output><iframe width="${width}" height="568"
+    srcdoc="${fixture.replaceAll('&', '&amp;').replaceAll('"', '&quot;')}"></iframe>`;
+  const dom = execFileSync(process.env.CHROME_PATH || 'google-chrome', [
+    '--headless=new', '--disable-background-networking', '--dump-dom',
+    'data:text/html;charset=utf-8,' + encodeURIComponent(html),
+  ], { encoding: 'utf8', timeout: 30000, stdio: ['ignore', 'pipe', 'pipe'] });
+  const encoded = dom.match(/<output>([^<]+)<\/output>/)?.[1];
+  assert.ok(encoded, '未取得浏览器的实测结果');
+  const result = JSON.parse(decodeURIComponent(encoded));
+  assert.equal(result.width, width);
+  return result;
+}
+
+test('整页没有横滚，仍找出热力图的空格、短名、缩放后的微字和小触区', () => {
+  const r = measure(`<svg width="300" height="100" viewBox="0 0 600 200">
+    <g style="cursor:pointer"><title>低频异常</title><rect width="50" height="80"/></g>
+    <g><title>提交记录</title><rect x="60" width="120" height="100"/>
+      <text x="64" y="40" font-size="18">re…</text></g>
+    <g role="button"><rect x="200" width="180" height="100"/>
+      <text x="204" y="40" font-size="24">日志</text></g>
+    </svg>`);
+  assert.equal(r.page, r.width);
+  assert.equal(r.cells, 3);
+  assert.deepEqual(r.charts, ['svg(0,0) 缺名 1 格、残缺短名 1 格、字小于 11px 1 格、可点格不足 44px 1 格']);
+});
+
+test('局部裁切、窄列、主区外弹出菜单、折叠行与真实遮挡分别可见', () => {
+  const r = measure(`<main style="overflow:hidden">
+    <div style="width:90px;overflow:hidden"><input style="width:180px;height:44px"></div>
+    <h2 style="width:16px;font:16px/20px sans-serif;word-break:break-all">请求记录</h2>
+    <details><summary style="height:20px">独立额度</summary></details>
+    <button>详情</button><div style="height:44px;width:80px;position:relative;margin-top:-44px"></div>
+    </main><aside role="menu" style="position:fixed;left:192px;top:80px;width:170px;height:100px">更多</aside>`, 320);
+  assert.equal(r.page, 320);
+  const failures = r.controls.join('\n');
+  assert.match(failures, /input.*横向被裁/);
+  assert.match(failures, /h2.*标题挤成窄列/);
+  assert.match(failures, /menu.*横向被裁/);
+  assert.match(failures, /summary.*触区不足/);
+  assert.match(failures, /button.*中心被挡/);
+});
+
+test('正常横滑、透明触区、图标、隐藏图和可辨认的数据格不误报', () => {
+  const r = measure(`<style>
+    button{position:relative;width:36px;height:32px;margin:8px}
+    button::before{content:"";position:absolute;inset:-8px}
+    </style><div style="width:100px;overflow:auto;white-space:nowrap"><button>甲</button><button>乙</button><button>丙</button></div>
+    <svg width="20" height="20"><rect width="16" height="16"/></svg>
+    <svg hidden style="display:none"><g><title>旧图</title><rect width="20" height="20"/></g></svg>
+    <svg width="160" height="70"><g role="button"><rect width="150" height="64"/>
+      <text y="28" font-size="14">接口告警 3 次</text></g></svg>`, 390);
+  assert.ok(r.tested > 0);
+  assert.deepEqual(r.controls, []);
+  assert.equal(r.cells, 1);
+  assert.deepEqual(r.charts, []);
+});
+
+test('底栏下的项还有滚动余量时留待末尾复查，最后一项被挡必须报错', () => {
+  const page = `<div style="height:520px"></div><button>末行</button>
+    <footer style="position:fixed;inset:auto 0 0;height:64px"></footer>`;
+  const first = measure(page + '<div style="height:200px"></div>');
+  assert.deepEqual(first.controls, []);
+  assert.equal(first.deferred.length, 1);
+  assert.match(measure(page).controls.join(' '), /中心被挡/);
+});
+
+test('正式测量入口调用同一检查，覆盖三档手机和桌面，不把缺样本算通过', () => {
+  const cli = readFileSync(new URL('../../.claude/skills/map-design/scripts/measure.mjs', import.meta.url), 'utf8');
+  assert.match(cli, /await tab\.evaluate\(probeMobileReadability\)/);
+  for (const size of ['320, 568', '375, 812', '390, 844', '1280, 800']) assert.ok(cli.includes(size));
+  assert.match(cli, /'R-41'.*mobile\.controls.*tested > 0/);
+  assert.match(cli, /'R-42'.*mobile\.charts.*cells > 0/);
+  assert.match(cli, /if \(!measured\.length\)[\s\S]*?row\.status = 'unverified'/);
+});
