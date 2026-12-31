@@ -83,11 +83,13 @@ public sealed record OverviewRecentDto(
     bool Ok,
     string Result,
     string Ms,
-    string Cost);
+    string Cost,
+    string? CallerCode = null);
 
 public sealed record OverviewDistItemDto(
     string Name,
-    int Pct);
+    int Pct,
+    string? Code = null);
 
 public sealed record OverviewDistributionDto(
     IReadOnlyList<OverviewDistItemDto> Caller,
@@ -246,20 +248,20 @@ public static class OverviewConsolePolicy
         if (total <= 0) return [];
 
         var effectiveTop = Math.Max(1, topCount);
-        var buckets = new List<(string Name, long Count)>();
+        var buckets = new List<(string Name, long Count, string? Code)>();
         if (merged.Count <= effectiveTop)
         {
             foreach (var item in merged)
-                buckets.Add((item.Label, item.Count));
+                buckets.Add((item.Label, item.Count, item.Key));
         }
         else
         {
             foreach (var item in merged.Take(effectiveTop))
-                buckets.Add((item.Label, item.Count));
+                buckets.Add((item.Label, item.Count, item.Key));
 
             var restCount = merged.Count - effectiveTop;
             var restCalls = merged.Skip(effectiveTop).Sum(x => x.Count);
-            buckets.Add(($"其他 {restCount} {otherUnit}", restCalls));
+            buckets.Add(($"其他 {restCount} {otherUnit}", restCalls, null));
         }
 
         var exacts = buckets.Select(b => b.Count * 100.0 / total).ToArray();
@@ -278,7 +280,7 @@ public static class OverviewConsolePolicy
         }
 
         return buckets
-            .Select((b, idx) => new OverviewDistItemDto(b.Name, floors[idx]))
+            .Select((b, idx) => new OverviewDistItemDto(b.Name, floors[idx], b.Code))
             .ToList();
     }
 

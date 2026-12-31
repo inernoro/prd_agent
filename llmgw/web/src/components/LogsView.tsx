@@ -75,9 +75,8 @@ import {
 import { diagnoseFailure } from '@/lib/failureDiagnosis';
 
 const PAGE_SIZE = 30;
-// v4：默认可见列集合调整（隐藏用途/结束原因/客户端用户）+ 列宽改等比摊分。
-// 不升版本号的话，存量用户的 v3 记录会把 12 列全部保留，改动对他们等于没做。
-const TABLE_PREFERENCES_KEY = 'llmgw.logs.table-preferences.v4';
+// v5：供应商列与模型图标合并展示（默认省略独立供应商列，齿轮设置仍可恢复）+ 收紧状态列并右对齐消除右侧留白。
+const TABLE_PREFERENCES_KEY = 'llmgw.logs.table-preferences.v5';
 
 function readLogViewportTier(): LogViewportTier {
   if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return 'wide';
@@ -179,20 +178,45 @@ function RequestModelCell({ item, context }: { item: LlmLogListItem; context: Lo
   if (!model) return <span title="未记录上游型号">{DASH}</span>;
   const protocol = getProtocolMeta(item.protocol)?.label || item.protocol;
   const transport = getTransportMeta(item.transport)?.label;
+  const isGatewayAuth = item.provider === 'gateway-auth';
+  const providerName = isGatewayAuth
+    ? '网关拦截'
+    : (item.platformName || item.provider || '');
+  const exchange = isExchangeProvider(item);
   return (
-    <LogEntityHoverCard
-      href={withLogTaskContext('/models/view', requestModelQuery(model, item), { ...context, selectedLogId: item.id })}
-      label={model}
-      subtitle={['上游模型', protocol, transport].filter(Boolean).join(' · ')}
-      description="查看供应方、价格、路由和最近请求。"
-      actionLabel="查看模型"
-      icon={<ModelEntityIcon model={model} size="lg" />}
-    >
-      <span className="lg-log-entity" title={model}>
+    <span className="lg-log-model-combo">
+      {providerName && !isGatewayAuth ? (
+        <LogEntityHoverCard
+          href={providerDetailsHref(item, { ...context, selectedLogId: item.id })}
+          label={providerName}
+          subtitle={[exchange ? 'Exchange' : item.protocol || 'Provider', item.transport].filter(Boolean).join(' · ')}
+          description={exchange
+            ? '进入详情可查看 adapter、目标接口、认证边界与模型映射。'
+            : '进入详情可查看连接方式、托管模型、并发与最近请求。'}
+          actionLabel={exchange ? '查看 Exchange' : '查看 Provider'}
+          icon={<ProviderEntityIcon provider={providerName} size="lg" />}
+        >
+          <span className="lg-log-provider-badge" title={`供应商：${providerName}`}>
+            <ModelEntityIcon model={model} />
+          </span>
+        </LogEntityHoverCard>
+      ) : (
         <ModelEntityIcon model={model} />
-        <span className="lg-truncate lg-log-model-name">{shortModelName(model)}</span>
-      </span>
-    </LogEntityHoverCard>
+      )}
+      <LogEntityHoverCard
+        href={withLogTaskContext('/models/view', requestModelQuery(model, item), { ...context, selectedLogId: item.id })}
+        label={model}
+        subtitle={[providerName || '上游模型', protocol, transport].filter(Boolean).join(' · ')}
+        description="查看供应方、价格、路由和最近请求。"
+        actionLabel="查看模型"
+        icon={<ModelEntityIcon model={model} size="lg" />}
+      >
+        <span className="lg-log-entity" title={model}>
+          <span className="lg-truncate lg-log-model-name">{shortModelName(model)}</span>
+          {exchange ? <span className="lg-log-purpose-tag">Exchange</span> : null}
+        </span>
+      </LogEntityHoverCard>
+    </span>
   );
 }
 

@@ -289,8 +289,26 @@ public static class ProactiveGovernanceEndpoints
         {
             var code = c.GetStringOrEmpty("AppCallerCode").Trim();
             var title = c.AsNullableString("Title")?.Trim();
-            if (code.Length > 0 && !string.IsNullOrWhiteSpace(title))
+            if (code.Length > 0 && !string.IsNullOrWhiteSpace(title)
+                && !string.Equals(title, code, StringComparison.OrdinalIgnoreCase))
                 titleByCode[code] = title;
+        }
+
+        var candidateCodes = aggCallers
+            .Select(r => r.GetStringOrEmpty("_id").Trim())
+            .Concat(registeredCallers.Select(c => c.GetStringOrEmpty("AppCallerCode").Trim()))
+            .Where(c => !string.IsNullOrWhiteSpace(c));
+        var resolvedChineseNames = await LogAppCallerNames.ResolveDisplayNamesAsync(
+            http,
+            candidateCodes,
+            gatewayDb,
+            mapDb,
+            internalTenantId,
+            ct);
+        foreach (var kv in resolvedChineseNames)
+        {
+            if (!titleByCode.ContainsKey(kv.Key))
+                titleByCode[kv.Key] = kv.Value;
         }
 
         // 若近 7 天暂无调用，则兜底列出已启用的已登记调用方（最多 8 个），确保新环境也能体检
@@ -299,8 +317,10 @@ public static class ProactiveGovernanceEndpoints
         {
             var code = row.GetStringOrEmpty("_id").Trim();
             if (string.IsNullOrWhiteSpace(code)) continue;
-            var disp = titleByCode.GetValueOrDefault(code)
-                       ?? row.AsNullableString("DisplayName")?.Trim();
+            var rawRowDisp = row.AsNullableString("DisplayName")?.Trim();
+            if (string.Equals(rawRowDisp, code, StringComparison.OrdinalIgnoreCase))
+                rawRowDisp = null;
+            var disp = titleByCode.GetValueOrDefault(code) ?? rawRowDisp;
             if (string.IsNullOrWhiteSpace(disp)) disp = code;
             callerRows.Add((
                 code,
@@ -316,7 +336,7 @@ public static class ProactiveGovernanceEndpoints
             {
                 var code = c.GetStringOrEmpty("AppCallerCode").Trim();
                 if (string.IsNullOrWhiteSpace(code)) continue;
-                var disp = c.AsNullableString("Title")?.Trim();
+                var disp = titleByCode.GetValueOrDefault(code) ?? c.AsNullableString("Title")?.Trim();
                 callerRows.Add((code, string.IsNullOrWhiteSpace(disp) ? code : disp, 0, null, null));
             }
         }

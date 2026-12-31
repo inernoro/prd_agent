@@ -1,7 +1,9 @@
 // GW appCaller 注册表：瘦身降噪版，核心决策信息留在表格，次要属性收进图标与右侧抽屉。
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  ArrowDown,
+  ArrowUp,
   ArrowUpDown,
   ChevronRight,
   Gauge,
@@ -34,7 +36,9 @@ import { fmtWhen } from '@/components/a3/kit';
 import { AppCallerConfigDrawer, type AppCallerConfigDraft } from '@/components/AppCallerDetailsDrawer';
 import { formatStrategyLabel } from '@/components/a3/FlatPoolWorkbench';
 
-const PAGE_SIZE = 50;
+const PAGE_SIZE = 35;
+type CallerSortKey = 'name' | 'requestType' | 'defaultModel' | 'totalSeen' | 'lastSeenAt';
+type SortDir = 'asc' | 'desc';
 const STATUSES = ['discovered', 'configured', 'active', 'disabled', 'archived'];
 const MODEL_POLICIES = ['auto', 'pool', 'pinned'];
 const PARAMETER_POLICIES = ['default-drop', 'strict-require'];
@@ -97,17 +101,24 @@ function logsHref(key: 'requestId' | 'sessionId' | 'runId', value?: string | nul
   return `/logs?${key}=${encodeURIComponent(value)}`;
 }
 
-function resolveIdentity(item: GatewayAppCaller): { primary: string; secondary: string | null } {
+function resolveIdentity(item: GatewayAppCaller): { primary: string; code: string | null } {
   const title = item.title?.trim();
   const code = (item.appCallerCode || '').trim();
   if (title && title !== code) {
-    return { primary: title, secondary: code || null };
+    return { primary: title, code: code || null };
   }
   const client = item.clientCode?.trim();
   if (client && client !== code && !code.startsWith(`${client}.`)) {
-    return { primary: code || client, secondary: client };
+    return { primary: code || client, code: code || client };
   }
-  return { primary: code || client || '未命名调用方', secondary: null };
+  return { primary: code || client || '未命名调用方', code: code || null };
+}
+
+function SortIcon({ active, dir }: { active: boolean; dir: SortDir }) {
+  if (!active) return <ArrowUpDown size={12} className="lg-caller-sort-ic is-idle" aria-hidden="true" />;
+  return dir === 'asc'
+    ? <ArrowUp size={12} className="lg-caller-sort-ic is-active" aria-hidden="true" />
+    : <ArrowDown size={12} className="lg-caller-sort-ic is-active" aria-hidden="true" />;
 }
 
 function GovernanceIcons({ item }: { item: GatewayAppCaller }) {
@@ -282,7 +293,14 @@ export function AppCallersPage() {
     budgetReservationUsd: '',
     rateLimitPerMinute: '',
   });
-  const [page, setPage] = useState(() => Math.max(1, Number(searchParams.get('page') || '1') || 1));
+  const [loadedPage, setLoadedPage] = useState(1);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [loadMoreError, setLoadMoreError] = useState<string | null>(null);
+  const [sortBy, setSortBy] = useState<CallerSortKey>('lastSeenAt');
+  const [sortDir, setSortDir] = useState<SortDir>('desc');
+  const tableWrapRef = useRef<HTMLDivElement>(null);
+  const sentinelRef = useRef<HTMLDivElement>(null);
+  const mobileSentinelRef = useRef<HTMLDivElement>(null);
   const [search, setSearch] = useState(() => searchParams.get('search') || '');
   const [status, setStatus] = useState(() => searchParams.get('status') || '');
   const [sourceSystem, setSourceSystem] = useState(() => searchParams.get('sourceSystem') || '');
@@ -293,12 +311,23 @@ export function AppCallersPage() {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [drawerTab, setDrawerTab] = useState<'gov' | 'recent'>('gov');
 
-  const loadCurrentPage = async () => {
+  const toggleSort = (key: CallerSortKey) => {
+    if (sortBy === key) {
+      setSortDir((prev) => (prev === 'asc' ? 'desc' : 'asc'));
+    } else {
+      setSortBy(key);
+      setSortDir(key === 'lastSeenAt' || key === 'totalSeen' ? 'desc' : 'asc');
+    }
+  };
+
+  const loadFirstPage = useCallback(async () => {
     const request = ++listRequest.current;
-    setLoadingList(true); setError(null);
+    setLoadingList(true);
+    setError(null);
+    setLoadMoreError(null);
     try {
       const res = await getGatewayAppCallers({
-        page,
+        page: 1,
         pageSize: PAGE_SIZE,
         search: search || undefined,
         status: status || undefined,
@@ -307,20 +336,32 @@ export function AppCallersPage() {
         requestType: requestType || undefined,
         drift: drift || undefined,
         modelPoolId: modelPoolId || undefined,
+        sortBy,
+        sortDir,
       });
       if (request !== listRequest.current) return;
-      if (res.success) setData(res.data); else setError(res.error?.message || '加载失败');
-    } catch { if (request === listRequest.current) setError('调用方读取未完成，请重新读取。'); }
-    finally { if (request === listRequest.current) setLoadingList(false); }
-  };
+      if (res.success) {
+        setData(res.data);
+        setLoadedPage(1);
+      } else {
+        setError(res.error?.message || '加载失败');
+      }
+    } catch {
+      if (request === listRequest.current) setError('调用方读取未完成，请重新读取。');
+    } finally {
+      if (request === listRequest.current) setLoadingList(false);
+    }
+  }, [search, status, sourceSystem, ingressProtocol, requestType, drift, modelPoolId, sortBy, sortDir]);
 
   useEffect(() => {
     let alive = true;
     const request = ++listRequest.current;
     setLoadingList(true);
+    setLoadingMore(false);
     setError(null);
+    setLoadMoreError(null);
     getGatewayAppCallers({
-      page,
+      page: 1,
       pageSize: PAGE_SIZE,
       search: search || undefined,
       status: status || undefined,
@@ -329,14 +370,92 @@ export function AppCallersPage() {
       requestType: requestType || undefined,
       drift: drift || undefined,
       modelPoolId: modelPoolId || undefined,
+      sortBy,
+      sortDir,
     }).then((res) => {
       if (!alive || request !== listRequest.current) return;
-      if (res.success) setData(res.data);
-      else setError(res.error?.message || '加载失败');
+      if (res.success) {
+        setData(res.data);
+        setLoadedPage(1);
+      } else {
+        setError(res.error?.message || '加载失败');
+      }
     }).catch(() => { if (alive && request === listRequest.current) setError('调用方读取未完成，请重新读取。'); })
       .finally(() => { if (alive && request === listRequest.current) setLoadingList(false); });
     return () => { alive = false; listRequest.current++; };
-  }, [page, search, status, sourceSystem, ingressProtocol, requestType, drift, modelPoolId]);
+  }, [search, status, sourceSystem, ingressProtocol, requestType, drift, modelPoolId, sortBy, sortDir]);
+
+  const hasMore = Boolean(data && data.items.length < data.total);
+
+  const loadMore = useCallback(async () => {
+    if (!data || loadingList || loadingMore || data.items.length >= data.total) return;
+    const nextPage = loadedPage + 1;
+    const request = listRequest.current;
+    setLoadingMore(true);
+    setLoadMoreError(null);
+    try {
+      const res = await getGatewayAppCallers({
+        page: nextPage,
+        pageSize: PAGE_SIZE,
+        search: search || undefined,
+        status: status || undefined,
+        sourceSystem: sourceSystem || undefined,
+        ingressProtocol: ingressProtocol || undefined,
+        requestType: requestType || undefined,
+        drift: drift || undefined,
+        modelPoolId: modelPoolId || undefined,
+        sortBy,
+        sortDir,
+      });
+      if (request !== listRequest.current) return;
+      if (res.success) {
+        setData((prev) => {
+          if (!prev) return res.data;
+          const seen = new Set(prev.items.map((x) => x.id));
+          const merged = [...prev.items, ...res.data.items.filter((x) => !seen.has(x.id))];
+          return { ...res.data, items: merged };
+        });
+        setLoadedPage(nextPage);
+      } else {
+        setLoadMoreError(res.error?.message || '加载更多失败');
+      }
+    } catch {
+      if (request === listRequest.current) setLoadMoreError('加载更多失败，请重试');
+    } finally {
+      if (request === listRequest.current) setLoadingMore(false);
+    }
+  }, [data, loadingList, loadingMore, loadedPage, search, status, sourceSystem, ingressProtocol, requestType, drift, modelPoolId, sortBy, sortDir]);
+
+  useEffect(() => {
+    if (!hasMore || loadingList || loadingMore || loadMoreError) return;
+    if (typeof IntersectionObserver === 'undefined') return;
+    const observers: IntersectionObserver[] = [];
+    const desktopSentinel = sentinelRef.current;
+    if (desktopSentinel) {
+      const obs = new IntersectionObserver(
+        (entries) => {
+          if (entries.some((e) => e.isIntersecting)) void loadMore();
+        },
+        { root: tableWrapRef.current, rootMargin: '220px 0px' },
+      );
+      obs.observe(desktopSentinel);
+      observers.push(obs);
+    }
+    const mobileSentinel = mobileSentinelRef.current;
+    if (mobileSentinel) {
+      const obs = new IntersectionObserver(
+        (entries) => {
+          if (entries.some((e) => e.isIntersecting)) void loadMore();
+        },
+        { root: null, rootMargin: '260px 0px' },
+      );
+      obs.observe(mobileSentinel);
+      observers.push(obs);
+    }
+    return () => {
+      for (const o of observers) o.disconnect();
+    };
+  }, [hasMore, loadingList, loadingMore, loadMoreError, loadMore]);
 
   useEffect(() => {
     let alive = true;
@@ -368,7 +487,19 @@ export function AppCallersPage() {
     return () => { alive = false; };
   }, []);
 
-  const pages = useMemo(() => Math.max(1, Math.ceil((data?.total ?? 0) / PAGE_SIZE)), [data?.total]);
+  const displayItems = useMemo(() => {
+    const list = data?.items ?? [];
+    if (sortBy !== 'defaultModel' || !logicalModels) return list;
+    const dir = sortDir === 'asc' ? 1 : -1;
+    return [...list].sort((a, b) => {
+      const ma = appCallerDefaultModel(logicalModels, a.appCallerCode, a.requestType).model;
+      const mb = appCallerDefaultModel(logicalModels, b.appCallerCode, b.requestType).model;
+      const la = (ma?.name || ma?.publicId || '').toLowerCase();
+      const lb = (mb?.name || mb?.publicId || '').toLowerCase();
+      return la.localeCompare(lb, 'zh-CN') * dir;
+    });
+  }, [data?.items, sortBy, sortDir, logicalModels]);
+
   const hasBulkFilter = !!(search || status || sourceSystem || ingressProtocol || requestType || drift || modelPoolId);
   const activePoolName = pools.find((pool) => pool.id === modelPoolId)?.name || modelPoolId;
   const hasBulkUpdate = !!(
@@ -380,7 +511,11 @@ export function AppCallersPage() {
     bulkDraft.budgetReservationUsd.trim() ||
     bulkDraft.rateLimitPerMinute.trim()
   );
-  const returnSearch = new URLSearchParams({ page: String(page), search, status, sourceSystem, ingressProtocol, requestType, drift, modelPoolId }).toString();
+  const initialPageParam = searchParams.get('page');
+  const returnSearch = new URLSearchParams({
+    ...(initialPageParam ? { page: initialPageParam } : {}),
+    search, status, sourceSystem, ingressProtocol, requestType, drift, modelPoolId,
+  }).toString();
   const selectStyle: React.CSSProperties = {
     height: 36,
     borderRadius: 'var(--radius-sm)',
@@ -391,16 +526,16 @@ export function AppCallersPage() {
     fontSize: 'var(--fs-secondary)',
   };
 
-  if (!data) return error ? <InlineAlert tone="error">{error}<Button size="sm" variant="ghost" onClick={() => void loadCurrentPage()}>重新读取</Button></InlineAlert> : <SectionLoader text="正在加载调用方列表…" />;
+  if (!data) return error ? <InlineAlert tone="error">{error}<Button size="sm" variant="ghost" onClick={() => void loadFirstPage()}>重新读取</Button></InlineAlert> : <SectionLoader text="正在加载调用方列表…" />;
 
   const focusFound = data.items.some(item => (item.appCallerCode === focusedAppCallerCode || item.appCallerCode === focusedLegacyCode) && (!focusedRequestType || item.requestType === focusedRequestType));
   function findFocusedCaller() {
-    setFocusLookup(true); setPage(1); setSearch(focusedAppCallerCode); setRequestType(focusedRequestType);
+    setFocusLookup(true); setSearch(focusedAppCallerCode); setRequestType(focusedRequestType);
     setStatus(''); setSourceSystem(''); setIngressProtocol(''); setDrift(''); setModelPoolId('');
   }
   function restoreCallerFilters() {
     setFocusLookup(false);
-    setPage(Math.max(1, Number(searchParams.get('page') || '1') || 1)); setSearch(searchParams.get('search') || '');
+    setSearch(searchParams.get('search') || '');
     setStatus(searchParams.get('status') || ''); setSourceSystem(searchParams.get('sourceSystem') || '');
     setIngressProtocol(searchParams.get('ingressProtocol') || ''); setRequestType(searchParams.get('requestType') || '');
     setDrift(searchParams.get('drift') || ''); setModelPoolId(searchParams.get('modelPoolId') || '');
@@ -524,7 +659,7 @@ export function AppCallersPage() {
       budgetReservationUsd: '',
       rateLimitPerMinute: '',
     });
-    await loadCurrentPage();
+    await loadFirstPage();
   };
 
   const selectedItem = selectedId ? data.items.find((x) => x.id === selectedId) ?? null : null;
@@ -542,31 +677,31 @@ export function AppCallersPage() {
       <header className="lg-app-caller-header">
         <div>
           <h1>调用方</h1>
-          <p>点击任意一行打开右侧抽屉，配置默认模型、预算限额、提示词策略与最近调用。</p>
+          <p>点击任意一行打开右侧抽屉，配置默认模型、预算限额、提示词策略与最近调用；鼠标悬停名称查看 appCallerCode。</p>
         </div>
         <span className="a3-num">共 {data.total} 个</span>
       </header>
-      {error ? <InlineAlert tone="error">筛选结果未更新：{error}<Button size="sm" variant="ghost" onClick={() => void loadCurrentPage()}>重新读取</Button></InlineAlert> : null}
+      {error ? <InlineAlert tone="error">筛选结果未更新：{error}<Button size="sm" variant="ghost" onClick={() => void loadFirstPage()}>重新读取</Button></InlineAlert> : null}
       {focusedAppCallerCode && !loadingList && !focusFound ? <InlineAlert tone="info">当前未找到 {focusedAppCallerCode} · {focusedRequestType || '原用途'}，原筛选已保留。<Button size="sm" variant="ghost" onClick={findFocusedCaller}>按此身份查找（切换筛选）</Button></InlineAlert> : null}
       {focusLookup ? <Button size="sm" variant="ghost" onClick={restoreCallerFilters}>恢复原筛选</Button> : null}
 
       <div className="lg-app-caller-toolbar">
         <input
           value={search}
-          onChange={(e) => { setPage(1); setSearch(e.target.value); }}
-          placeholder="搜索调用方、标题或 requestId"
+          onChange={(e) => setSearch(e.target.value)}
+          placeholder="搜索中文名称、appCallerCode 或 requestId"
           aria-label="搜索 appCaller"
         />
-        {modelPoolId ? <div className="lg-app-caller-active-filter"><span>模型池</span><strong title={modelPoolId}>{activePoolName}</strong><button type="button" onClick={() => { setPage(1); setModelPoolId(''); }}>移除</button></div> : null}
+        {modelPoolId ? <div className="lg-app-caller-active-filter"><span>模型池</span><strong title={modelPoolId}>{activePoolName}</strong><button type="button" onClick={() => setModelPoolId('')}>移除</button></div> : null}
         <details className="lg-app-caller-filters">
           <summary>筛选{hasBulkFilter ? '（已启用）' : ''}</summary>
           <div>
-            <FilterSelect label="全部状态" value={status} options={data.statuses} onChange={(v) => { setPage(1); setStatus(v); }} style={selectStyle} />
-            <FilterSelect label="全部来源" value={sourceSystem} options={data.sourceSystems} onChange={(v) => { setPage(1); setSourceSystem(v); }} style={selectStyle} />
-            <FilterSelect label="全部入口" value={ingressProtocol} options={data.ingressProtocols} onChange={(v) => { setPage(1); setIngressProtocol(v); }} style={selectStyle} />
-            <FilterSelect label="全部类型" value={requestType} options={data.requestTypes} onChange={(v) => { setPage(1); setRequestType(v); }} style={selectStyle} />
-            <select value={drift} onChange={(e) => { setPage(1); setDrift(e.target.value); }} style={selectStyle}><option value="">全部漂移</option>{DRIFT_FILTERS.map((x) => <option key={x.value} value={x.value}>{x.label}</option>)}</select>
-            {hasBulkFilter ? <Button size="sm" variant="ghost" onClick={() => { setPage(1); setSearch(''); setStatus(''); setSourceSystem(''); setIngressProtocol(''); setRequestType(''); setDrift(''); setModelPoolId(''); }}>清除筛选</Button> : null}
+            <FilterSelect label="全部状态" value={status} options={data.statuses} onChange={setStatus} style={selectStyle} />
+            <FilterSelect label="全部来源" value={sourceSystem} options={data.sourceSystems} onChange={setSourceSystem} style={selectStyle} />
+            <FilterSelect label="全部入口" value={ingressProtocol} options={data.ingressProtocols} onChange={setIngressProtocol} style={selectStyle} />
+            <FilterSelect label="全部类型" value={requestType} options={data.requestTypes} onChange={setRequestType} style={selectStyle} />
+            <select value={drift} onChange={(e) => setDrift(e.target.value)} style={selectStyle}><option value="">全部漂移</option>{DRIFT_FILTERS.map((x) => <option key={x.value} value={x.value}>{x.label}</option>)}</select>
+            {hasBulkFilter ? <Button size="sm" variant="ghost" onClick={() => { setSearch(''); setStatus(''); setSourceSystem(''); setIngressProtocol(''); setRequestType(''); setDrift(''); setModelPoolId(''); }}>清除筛选</Button> : null}
           </div>
         </details>
         {canWrite ? <details className="lg-app-caller-bulk">
@@ -588,31 +723,87 @@ export function AppCallersPage() {
       {actionError ? <div className="lg-app-caller-notice is-error">{actionError}</div> : null}
       {actionNotice ? <div className="lg-app-caller-notice is-ok">{actionNotice}</div> : null}
 
-      <div className="lg-app-caller-table-wrap" aria-busy={loadingList}>
+      <div className="lg-app-caller-table-wrap" ref={tableWrapRef} aria-busy={loadingList}>
         <table className="lg-data-table lg-caller-slim-table" style={{ tableLayout: 'fixed' }}>
           <colgroup>
             <col style={{ width: '27%' }} />
-            <col className="lg-caller-col-cap" style={{ width: '15%' }} />
+            <col className="lg-caller-col-cap" style={{ width: '14%' }} />
             <col style={{ width: '24%' }} />
-            <col className="lg-caller-col-gov" style={{ width: '11%' }} />
-            <col className="lg-caller-col-recent" style={{ width: '15%' }} />
-            <col style={{ width: '8%' }} />
+            <col className="lg-caller-col-gov" style={{ width: '10%' }} />
+            <col className="lg-caller-col-recent" style={{ width: '18%' }} />
+            <col style={{ width: '7%' }} />
           </colgroup>
           <thead>
             <tr>
-              <th>调用方</th>
-              <th className="lg-caller-col-cap">能力与协议</th>
-              <th>默认模型</th>
+              <th aria-sort={sortBy === 'name' ? (sortDir === 'asc' ? 'ascending' : 'descending') : 'none'}>
+                <button
+                  type="button"
+                  className={`lg-caller-sort-btn${sortBy === 'name' ? ' is-active' : ''}`}
+                  data-a3="caller-sort-name"
+                  onClick={() => toggleSort('name')}
+                >
+                  调用方 <SortIcon active={sortBy === 'name'} dir={sortDir} />
+                </button>
+              </th>
+              <th
+                className="lg-caller-col-cap"
+                aria-sort={sortBy === 'requestType' ? (sortDir === 'asc' ? 'ascending' : 'descending') : 'none'}
+              >
+                <button
+                  type="button"
+                  className={`lg-caller-sort-btn${sortBy === 'requestType' ? ' is-active' : ''}`}
+                  data-a3="caller-sort-capability"
+                  onClick={() => toggleSort('requestType')}
+                >
+                  能力与协议 <SortIcon active={sortBy === 'requestType'} dir={sortDir} />
+                </button>
+              </th>
+              <th aria-sort={sortBy === 'defaultModel' ? (sortDir === 'asc' ? 'ascending' : 'descending') : 'none'}>
+                <button
+                  type="button"
+                  className={`lg-caller-sort-btn${sortBy === 'defaultModel' ? ' is-active' : ''}`}
+                  data-a3="caller-sort-model"
+                  onClick={() => toggleSort('defaultModel')}
+                >
+                  默认模型 <SortIcon active={sortBy === 'defaultModel'} dir={sortDir} />
+                </button>
+              </th>
               <th className="lg-caller-col-gov">治理状态</th>
-              <th className="lg-caller-col-recent">近期活跃</th>
+              <th
+                className="lg-caller-col-recent"
+                aria-sort={sortBy === 'totalSeen' || sortBy === 'lastSeenAt' ? (sortDir === 'asc' ? 'ascending' : 'descending') : 'none'}
+              >
+                <span className="lg-caller-sort-pair">
+                  <button
+                    type="button"
+                    className={`lg-caller-sort-btn${sortBy === 'totalSeen' ? ' is-active' : ''}`}
+                    data-a3="caller-sort-calls"
+                    onClick={() => toggleSort('totalSeen')}
+                  >
+                    次数 <SortIcon active={sortBy === 'totalSeen'} dir={sortDir} />
+                  </button>
+                  <span className="a3-t3" aria-hidden="true">/</span>
+                  <button
+                    type="button"
+                    className={`lg-caller-sort-btn${sortBy === 'lastSeenAt' ? ' is-active' : ''}`}
+                    data-a3="caller-sort-recent"
+                    onClick={() => toggleSort('lastSeenAt')}
+                  >
+                    最近活跃 <SortIcon active={sortBy === 'lastSeenAt'} dir={sortDir} />
+                  </button>
+                </span>
+              </th>
               <th className="lg-caller-col-act">操作</th>
             </tr>
           </thead>
           <tbody>
-            {data.items.map((item) => {
+            {displayItems.map((item) => {
               const draft = getDraft(item);
               const isOpen = selectedId === item.id;
               const identity = resolveIdentity(item);
+              const hoverCodeTip = identity.code && identity.code !== identity.primary
+                ? `${identity.primary} (${identity.code})`
+                : identity.primary;
               const cap = requestTypeShort(item.requestType);
               const observedIngressProtocols = item.observedIngressProtocols?.length
                 ? item.observedIngressProtocols
@@ -640,17 +831,14 @@ export function AppCallersPage() {
                     }
                   }}
                 >
-                  <td>
+                  <td title={hoverCodeTip}>
                     <div className="lg-caller-id-cell">
                       <div className="lg-caller-id-line1">
-                        <span className="lg-caller-name" title={identity.primary}>{identity.primary}</span>
+                        <span className="lg-caller-name" title={hoverCodeTip}>{identity.primary}</span>
                         <span className={`a3-tag${isInactive ? ' is-muted' : ''}`} title={stateTitle}>
                           {sourceBadgeLabel(item.sourceSystem)}
                         </span>
                       </div>
-                      {identity.secondary ? (
-                        <span className="lg-caller-code" title={identity.secondary}>{identity.secondary}</span>
-                      ) : null}
                     </div>
                   </td>
                   <td className="lg-caller-col-cap" title={observedIngressProtocols.join('、') || '未观察到协议'}>
@@ -698,11 +886,30 @@ export function AppCallersPage() {
             })}
           </tbody>
         </table>
-        {data.items.length === 0 ? <EmptyBlock text="没有匹配的调用方" /> : null}
+        {displayItems.length === 0 ? <EmptyBlock text="没有匹配的调用方" /> : null}
+        {displayItems.length > 0 ? (
+          <div className="lg-caller-scroll-footer" ref={sentinelRef} data-a3="callers-scroll-footer">
+            {loadingMore ? (
+              <span>正在加载更多调用方…</span>
+            ) : loadMoreError ? (
+              <span>
+                {loadMoreError}{' '}
+                <button type="button" className="a3-inline-act" onClick={() => void loadMore()}>重试</button>
+              </span>
+            ) : hasMore ? (
+              <span>
+                已加载 {displayItems.length} / {data.total} 个 · 下滑自动加载{' '}
+                <button type="button" className="a3-inline-act" onClick={() => void loadMore()}>立即加载</button>
+              </span>
+            ) : (
+              <span>已加载全部 {data.total} 个调用方</span>
+            )}
+          </div>
+        ) : null}
       </div>
 
       <div className="lg-app-caller-mobile-list" data-a3="callers-mobile-list">
-        {data.items.map((item) => (
+        {displayItems.map((item) => (
           <AppCallerMobileCard
             key={`${item.appCallerCode}:${item.requestType}:mobile`}
             item={item}
@@ -711,16 +918,21 @@ export function AppCallersPage() {
             onOpen={() => openCaller(item, 'gov')}
           />
         ))}
-        {data.items.length === 0 ? <EmptyBlock text="没有匹配的调用方" /> : null}
+        {displayItems.length === 0 ? <EmptyBlock text="没有匹配的调用方" /> : null}
+        {displayItems.length > 0 ? (
+          <div className="lg-caller-scroll-footer" ref={mobileSentinelRef}>
+            {loadingMore ? (
+              <span>正在加载更多调用方…</span>
+            ) : hasMore ? (
+              <button type="button" className="a3-inline-act" onClick={() => void loadMore()}>
+                已加载 {displayItems.length} / {data.total} 个 · 加载更多
+              </button>
+            ) : (
+              <span>已加载全部 {data.total} 个调用方</span>
+            )}
+          </div>
+        ) : null}
       </div>
-
-      {pages > 1 ? (
-        <div className="lg-app-caller-pagination">
-          <Button size="sm" variant="ghost" disabled={page <= 1} onClick={() => setPage((p) => Math.max(1, p - 1))}>上一页</Button>
-          <span className="a3-num">{page} / {pages}</span>
-          <Button size="sm" variant="ghost" disabled={page >= pages} onClick={() => setPage((p) => Math.min(pages, p + 1))}>下一页</Button>
-        </div>
-      ) : null}
 
       {selectedItem ? (
         <AppCallerConfigDrawer
@@ -787,9 +999,8 @@ function AppCallerMobileCard({
         <span className="lg-caller-mcard-model">{modelLabel}</span>
         <GovernanceIcons item={item} />
       </div>
-      <div className="lg-caller-mcard-row3">
+      <div className="lg-caller-mcard-row3" title={identity.code || undefined}>
         <span className="a3-num">{item.totalSeen} 次 · {item.lastSeenAt ? fmtWhen(item.lastSeenAt) : '暂无'}</span>
-        {identity.secondary ? <span className="lg-caller-mcard-code">{identity.secondary}</span> : null}
       </div>
     </button>
   );

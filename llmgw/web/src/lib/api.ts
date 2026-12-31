@@ -823,6 +823,8 @@ export function getGatewayAppCallers(params?: {
   modelPoolId?: string;
   drift?: string;
   search?: string;
+  sortBy?: string;
+  sortDir?: 'asc' | 'desc';
 }): Promise<ApiResponse<GatewayAppCallersData>> {
   return apiRequest<GatewayAppCallersData>('/app-callers', {
     query: {
@@ -836,6 +838,8 @@ export function getGatewayAppCallers(params?: {
       modelPoolId: params?.modelPoolId,
       drift: params?.drift,
       search: params?.search,
+      sortBy: params?.sortBy,
+      sortDir: params?.sortDir,
     },
   });
 }

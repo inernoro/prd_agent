@@ -394,16 +394,31 @@ public static class OverviewConsoleEndpoints
                     var traffic = curAgg.BuildTrafficBuckets(spec, currentFromUtc, nowUtc);
                     var axisLabels = OverviewConsolePolicy.BuildAxisLabels(spec.Range, currentFromUtc, nowUtc);
 
-                    var recent = new List<OverviewRecentDto>();
-                    if (canReadRecentRequests)
-                    {
-                        var recentDocs = (await recentDocsTask)
+                    var recentDocs = canReadRecentRequests
+                        ? (await recentDocsTask)
                             .Where(d => !OverviewConsolePolicy.IsExcludedTestOrProbeTraffic(
                                 d.AsNullableBool("IsHealthProbe"),
                                 d.AsNullableString("RequestPurpose")))
                             .Take(20)
-                            .ToList();
+                            .ToList()
+                        : new List<BsonDocument>();
+                    var anomalyDocs = await anomalyDocsTask;
 
+                    var callerCodesToResolve = curAgg.CallerKeys
+                        .Concat(recentDocs.Select(d => d.AsNullableString("AppCallerCode")))
+                        .Concat(anomalyDocs.Select(d => d.AsNullableString("AppCallerCode")))
+                        .Concat(curAgg.PlatformStatsById.Values.SelectMany(s => s.FailedCallerCounts.Keys));
+                    var callerDisplayNames = await LogAppCallerNames.ResolveDisplayNamesAsync(
+                        teamScopeFilter,
+                        isInternalTenant,
+                        callerCodesToResolve,
+                        gatewayDatabase,
+                        mapDatabase,
+                        computeCt);
+
+                    var recent = new List<OverviewRecentDto>();
+                    if (canReadRecentRequests)
+                    {
                         foreach (var doc in recentDocs)
                         {
                             var startedAt = doc.AsNullableUtcDateTime("StartedAt");
@@ -432,7 +447,19 @@ public static class OverviewConsoleEndpoints
                                     usdAmount = estimatedCost;
                             }
 
-                            var caller = doc.AsNullableString("AppCallerCode")?.Trim();
+                            var rawCallerCode = doc.AsNullableString("AppCallerCode")?.Trim();
+                            var callerDisplay = LogAppCallerNames.Snapshot(doc);
+                            if (string.IsNullOrWhiteSpace(callerDisplay)
+                                && !string.IsNullOrWhiteSpace(rawCallerCode)
+                                && callerDisplayNames.TryGetValue(rawCallerCode, out var resolvedCaller))
+                            {
+                                callerDisplay = resolvedCaller;
+                            }
+                            var caller = callerDisplay;
+                            if (string.IsNullOrWhiteSpace(caller))
+                            {
+                                caller = rawCallerCode;
+                            }
                             if (string.IsNullOrWhiteSpace(caller))
                             {
                                 caller = doc.AsNullableString("ClientCode")?.Trim()
@@ -465,11 +492,12 @@ public static class OverviewConsoleEndpoints
                                 Ms: OverviewConsolePolicy.FormatDurationMs(durationMs),
                                 Cost: usdAmount is null && RequestSpend.Read(doc)?.Cny is { } cnyVal
                                     ? string.Create(CultureInfo.InvariantCulture, $"¥{cnyVal:0.00}")
-                                    : OverviewConsolePolicy.FormatRecentCost(ok, costStatus, usdAmount)));
+                                    : OverviewConsolePolicy.FormatRecentCost(ok, costStatus, usdAmount),
+                                CallerCode: string.IsNullOrWhiteSpace(rawCallerCode) ? null : rawCallerCode));
                         }
                     }
 
-                    var distribution = curAgg.BuildDistribution();
+                    var distribution = curAgg.BuildDistribution(callerDisplayNames);
                     var trust = new OverviewTrustDto(
                         Priced: curAgg.PricedCount,
                         Unpriced: curAgg.UnpricedCount,
@@ -479,7 +507,8 @@ public static class OverviewConsoleEndpoints
                         allPlatformDocs,
                         curAgg.PlatformStatsById,
                         config,
-                        nowUtc);
+                        nowUtc,
+                        callerDisplayNames);
 
                     var todoCandidates = new List<OverviewTodoCandidate>(providerTodos);
                     var openAlertDocs = await openAlertDocsTask;
@@ -519,7 +548,8 @@ public static class OverviewConsoleEndpoints
                         curAgg.Total,
                         curAgg.PlatformStatsById,
                         alertedPlatformIds,
-                        nowUtc);
+                        nowUtc,
+                        callerDisplayNames);
                     if (failureTodo is not null)
                         todoCandidates.Add(failureTodo);
 
@@ -601,7 +631,7 @@ public static class OverviewConsoleEndpoints
                         minFailures: 5,
                         minFailureRatePercent: 15,
                         includeBusinessInput: false);
-                    foreach (var doc in await anomalyDocsTask)
+                    foreach (var doc in anomalyDocs)
                     {
                         if (OverviewConsolePolicy.IsExcludedTestOrProbeTraffic(
                                 doc.AsNullableBool("IsHealthProbe"),
@@ -612,6 +642,12 @@ public static class OverviewConsoleEndpoints
                         if (doc.AsNullableUtcDateTime("StartedAt") is not { } startedUtc) continue;
                         var callerCode = doc.AsNullableString("AppCallerCode")?.Trim() ?? string.Empty;
                         var callerDisp = doc.AsNullableString("AppCallerCodeDisplayName")?.Trim();
+                        if ((string.IsNullOrWhiteSpace(callerDisp) || string.Equals(callerDisp, callerCode, StringComparison.OrdinalIgnoreCase))
+                            && !string.IsNullOrWhiteSpace(callerCode)
+                            && callerDisplayNames.TryGetValue(callerCode, out var mappedDisp))
+                        {
+                            callerDisp = mappedDisp;
+                        }
                         var status = doc.GetStringOrEmpty("Status").Trim().ToLowerInvariant();
                         recentAnomalyAcc.Add(new AnomalySample(
                             StartedAtUtc: startedUtc,
@@ -715,6 +751,25 @@ public static class OverviewConsoleEndpoints
             var facetDoc = await logs.Aggregate<BsonDocument>(pipeline, new AggregateOptions { AllowDiskUse = true })
                 .FirstAsync(http.RequestAborted);
             var detail = ParseBucketDetailResult(facetDoc, fromUtc, toUtc);
+            if (detail.TopCallers.Count > 0)
+            {
+                var callerNames = await LogAppCallerNames.ResolveDisplayNamesAsync(
+                    http,
+                    detail.TopCallers.Select(c => c.Key),
+                    gatewayDatabase,
+                    mapDatabase,
+                    internalTenantId,
+                    http.RequestAborted);
+                if (callerNames.Count > 0)
+                {
+                    detail = detail with
+                    {
+                        TopCallers = detail.TopCallers
+                            .Select(c => callerNames.TryGetValue(c.Key, out var disp) ? c with { Label = disp } : c)
+                            .ToList(),
+                    };
+                }
+            }
             return Results.Json(ApiEnvelope<OverviewBucketDetailDto>.Ok(detail), jsonOptions);
         }).RequireAuthorization("UsageRead");
     }
@@ -1372,11 +1427,22 @@ public static class OverviewConsoleEndpoints
             return result;
         }
 
-        public OverviewDistributionDto BuildDistribution() => new(
-            Caller: OverviewConsolePolicy.BuildDistribution(_callerGroups, "个调用方", topCount: 3),
-            Model: OverviewConsolePolicy.BuildDistribution(_modelGroups, "个型号", topCount: 3),
-            Identity: OverviewConsolePolicy.BuildDistribution(_identityGroups, "个身份", topCount: 3),
-            Key: OverviewConsolePolicy.BuildDistribution(_keyGroups, "把密钥", topCount: 3));
+        public IEnumerable<string> CallerKeys => _callerGroups.Select(g => g.Key);
+
+        public OverviewDistributionDto BuildDistribution(IReadOnlyDictionary<string, string>? callerDisplayNames = null)
+        {
+            var callerGroups = callerDisplayNames is { Count: > 0 }
+                ? _callerGroups.Select(g =>
+                    callerDisplayNames.TryGetValue(g.Key, out var disp) && !string.IsNullOrWhiteSpace(disp)
+                        ? (g.Key, disp, g.Count)
+                        : g)
+                : _callerGroups;
+            return new(
+                Caller: OverviewConsolePolicy.BuildDistribution(callerGroups, "个调用方", topCount: 3),
+                Model: OverviewConsolePolicy.BuildDistribution(_modelGroups, "个型号", topCount: 3),
+                Identity: OverviewConsolePolicy.BuildDistribution(_identityGroups, "个身份", topCount: 3),
+                Key: OverviewConsolePolicy.BuildDistribution(_keyGroups, "把密钥", topCount: 3));
+        }
     }
 
     public static PrevWindowSummary ParsePrevWindowResult(BsonDocument facetDoc)
@@ -1621,7 +1687,8 @@ public static class OverviewConsoleEndpoints
             IReadOnlyList<BsonDocument> platformDocs,
             IReadOnlyDictionary<string, PlatformWindowStats> platformStatsById,
             IConfiguration config,
-            DateTime nowUtc)
+            DateTime nowUtc,
+            IReadOnlyDictionary<string, string>? callerDisplayNames = null)
     {
         var todos = new List<OverviewTodoCandidate>();
         var alertedIds = new HashSet<string>(StringComparer.Ordinal);
@@ -1687,7 +1754,11 @@ public static class OverviewConsoleEndpoints
                     .Select(kv => kv.Key)
                     .FirstOrDefault();
                 if (!string.IsNullOrWhiteSpace(topCaller))
-                    descParts.Add($"影响 {topCaller}");
+                {
+                    var topCallerLabel = callerDisplayNames is not null && callerDisplayNames.TryGetValue(topCaller, out var disp)
+                        ? disp : topCaller;
+                    descParts.Add($"影响 {topCallerLabel}");
+                }
 
                 todos.Add(new OverviewTodoCandidate(
                     Tone: "err",
@@ -1737,7 +1808,8 @@ public static class OverviewConsoleEndpoints
         long totalWindowCalls,
         IReadOnlyDictionary<string, PlatformWindowStats> platformStatsById,
         IReadOnlySet<string> alertedPlatformIds,
-        DateTime nowUtc)
+        DateTime nowUtc,
+        IReadOnlyDictionary<string, string>? callerDisplayNames = null)
     {
         if (totalWindowCalls <= 0) return null;
 
@@ -1767,6 +1839,11 @@ public static class OverviewConsoleEndpoints
             .OrderByDescending(kv => kv.Value)
             .Select(kv => kv.Key)
             .FirstOrDefault();
+        var topCallerLabel = !string.IsNullOrWhiteSpace(topCaller)
+            && callerDisplayNames is not null
+            && callerDisplayNames.TryGetValue(topCaller, out var mappedTopCaller)
+            ? mappedTopCaller
+            : topCaller;
 
         if (rateLimitedCount >= 3)
         {
@@ -1777,8 +1854,8 @@ public static class OverviewConsoleEndpoints
             var title = !string.IsNullOrWhiteSpace(topPlatform)
                 ? $"{topPlatform} 近期触发限流"
                 : "上游近期触发限流";
-            var desc = !string.IsNullOrWhiteSpace(topCaller)
-                ? $"{rateLimitedCount} 次 429 限流，影响 {topCaller}"
+            var desc = !string.IsNullOrWhiteSpace(topCallerLabel)
+                ? $"{rateLimitedCount} 次 429 限流，影响 {topCallerLabel}"
                 : $"共观测到 {rateLimitedCount} 次 429 限流请求";
 
             return new OverviewTodoCandidate(
@@ -1795,8 +1872,8 @@ public static class OverviewConsoleEndpoints
         if (failedCount >= 5 || (failedCount >= 3 && failRate >= 5.0))
         {
             var tone = failRate >= 10.0 || failedCount >= 20 ? "err" : "warn";
-            var desc = !string.IsNullOrWhiteSpace(topCaller)
-                ? $"{failedCount} 次调用失败，影响 {topCaller}"
+            var desc = !string.IsNullOrWhiteSpace(topCallerLabel)
+                ? $"{failedCount} 次调用失败，影响 {topCallerLabel}"
                 : $"当前范围共 {failedCount} 次请求调用失败";
 
             return new OverviewTodoCandidate(

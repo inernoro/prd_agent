@@ -1289,31 +1289,32 @@ export function QuickstartPage() {
     ? `已签发 · ${bundle.appCallerCode} · 团队 ${selectedTeam?.name ?? '未指定'} · ${budgetPair.monthly !== null ? `${budgetPair.monthly} USD/月` : '预算不限'}`
     : '';
 
+  const modeSeg = (
+    <Seg
+      label="工作台模式"
+      testid="quickstart-mode-seg"
+      value={workMode}
+      onChange={setWorkMode}
+      items={[
+        { key: 'wizard', label: '手动接入向导' },
+        { key: 'mcp', label: 'AI 操作台' },
+      ]}
+    />
+  );
+
   const modeBar = (
-    <div className={`mcp-mode-bar${workMode === 'wizard' ? ' is-wizard-overlay' : ''}`} data-a3="quickstart-mode-bar">
-      <Seg
-        label="工作台模式"
-        testid="quickstart-mode-seg"
-        value={workMode}
-        onChange={setWorkMode}
-        items={[
-          { key: 'wizard', label: '手动接入向导' },
-          { key: 'mcp', label: 'AI 操作台' },
-        ]}
-      />
-      <span className="a3-t3 a3-mono">
-        {workMode === 'mcp' ? 'MCP JSON-RPC /gw/mcp' : '向导与测试'}
-      </span>
+    <div className="mcp-mode-bar is-wizard-overlay" data-a3="quickstart-mode-bar">
+      {modeSeg}
+      <span className="a3-t3 a3-mono">向导与测试</span>
     </div>
   );
 
   if (workMode === 'mcp') {
     return (
       <div className="mcp-standalone-shell">
-        {modeBar}
         <PageShell>
           <PageBody>
-            <McpWorkbenchPanel onSwitchToManual={() => setWorkMode('wizard')} />
+            <McpWorkbenchPanel modeSwitch={modeSeg} />
           </PageBody>
         </PageShell>
       </div>

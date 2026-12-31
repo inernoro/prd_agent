@@ -19,15 +19,18 @@
   align-items: center;
   gap: 10px;
   flex-wrap: wrap;
-  padding: 9px 14px;
-  border-radius: var(--radius);
-  border: 1px solid var(--border-subtle);
-  background: var(--bg-page);
+  padding: 9px 2px;
+  border: 0;
+  border-top: 1px solid var(--border-subtle);
+  border-bottom: 1px solid var(--border-subtle);
+  border-radius: 0;
+  background: transparent;
   font-size: var(--fs-secondary);
   color: var(--text-primary);
 }
 
 .lg-chain-bar.is-err {
+  padding: 9px 12px;
   border-color: var(--err);
   background: color-mix(in srgb, var(--err) 7%, var(--bg-surface));
 }
@@ -112,12 +115,28 @@
 }
 
 .lg-timeline-card {
-  padding: 10px 12px;
-  border-radius: var(--radius);
-  border: 1px solid var(--a3-line-soft);
-  background: var(--bg-surface);
+  padding: 10px 4px 12px;
+  border: 0;
+  border-bottom: 1px solid var(--a3-line-soft);
+  border-radius: 0;
+  background: transparent;
   display: grid;
   gap: 6px;
+}
+
+.lg-timeline-item:last-child .lg-timeline-card {
+  border-bottom: 0;
+}
+
+.lg-audits-scroll-footer {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 14px 12px 18px;
+  font-size: var(--fs-caption);
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
 }
 
 .lg-timeline-head {

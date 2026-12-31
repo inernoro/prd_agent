@@ -1,10 +1,16 @@
 .lg-calendar-spend {
   flex: none;
   color: var(--text-primary);
-  padding: 16px 20px;
-  background: var(--bg-surface);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius);
+  padding: 16px 0;
+  background: transparent;
+  border: 0;
+  border-top: 1px solid var(--border-subtle);
+  border-bottom: 1px solid var(--border-subtle);
+  border-radius: 0;
+}
+.a3-page > .lg-calendar-spend {
+  margin-top: 16px;
+  padding: 16px 32px;
 }
 .lg-calendar-head, .lg-calendar-caption, .lg-spend-edit > div, .lg-calendar-spend .lg-calendar-detail {
   display: flex;
@@ -64,7 +70,8 @@
 .lg-spend-edit p { margin-block: 8px 0; }
 .lg-spend-edit p[role="alert"] { color: var(--err); }
 @media (max-width: 800px) {
-  .lg-calendar-spend { padding: 12px 14px; border-radius: var(--radius-lg); }
+  .lg-calendar-spend { padding: 12px 0; border-radius: 0; }
+  .a3-page > .lg-calendar-spend { padding: 12px 16px; }
   .lg-calendar-spend dl {
     grid-template-columns: repeat(3, minmax(0, 1fr));
     margin: 10px 0 8px;

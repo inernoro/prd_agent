@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import {
   Activity,
   AlertTriangle,
@@ -79,8 +79,10 @@ function missionIcon(kind: (typeof QUICK_MISSIONS)[number]['icon']) {
 }
 
 export function McpWorkbenchPanel({
+  modeSwitch,
   onSwitchToManual,
 }: {
+  modeSwitch?: ReactNode;
   onSwitchToManual?: () => void;
 }) {
   const [tools, setTools] = useState<McpToolMeta[]>([]);
@@ -265,55 +267,46 @@ export function McpWorkbenchPanel({
 
   return (
     <section className="mcp-wb" data-a3="mcp-workbench">
-      <div className="mcp-wb-head">
-        <div>
-          <h2>AI 操作台（全量 MCP 能力）</h2>
-          <p>
-            使用自然语言直接匹配 LLM Gateway MCP 工具链；高风险操作由服务端强制拦截，未经二次确认绝不放行。
+      <header className="mcp-wb-head">
+        <div className="mcp-wb-title-block">
+          <h1>AI 操作台</h1>
+          <p className="mcp-wb-meta">
+            <span><b>{tools.length}</b> 个 MCP 工具</span>
+            <span className={highRiskCount > 0 ? 'a3-warn' : ''}><b>{highRiskCount}</b> 项高危二次拦截</span>
+            <span className="a3-mono">{role || '—'} · /gw/mcp</span>
           </p>
         </div>
-        <div className="a3-actions">
-          <button type="button" className="a3-btn" onClick={() => void loadTools()}>
-            <RefreshCw size={14} /> 刷新能力
+        <div className="mcp-wb-head-actions" data-a3="quickstart-mode-bar">
+          {modeSwitch}
+          <button
+            type="button"
+            className="a3-btn"
+            title="刷新 MCP 工具目录"
+            onClick={() => void loadTools()}
+          >
+            <RefreshCw size={14} /> 刷新
           </button>
-          {onSwitchToManual ? (
+          {!modeSwitch && onSwitchToManual ? (
             <button type="button" className="a3-btn" onClick={onSwitchToManual}>
-              切回手动接入向导
+              切回手动接入
             </button>
           ) : null}
         </div>
-      </div>
-
-      <div className="mcp-wb-kpis">
-        <div className="mcp-wb-kpi">
-          <small>当前角色可见 MCP 工具</small>
-          <strong>{tools.length}</strong>
-        </div>
-        <div className="mcp-wb-kpi">
-          <small>强制高危二次确认工具</small>
-          <strong className={highRiskCount > 0 ? 'a3-warn' : ''}>{highRiskCount}</strong>
-        </div>
-        <div className="mcp-wb-kpi">
-          <small>权限范围 / JSON-RPC 入口</small>
-          <strong className="a3-mono">{role || '—'} · /gw/mcp</strong>
-        </div>
-      </div>
+      </header>
 
       {loadError ? <InlineAlert tone="error">{loadError}</InlineAlert> : null}
 
       <div className="mcp-composer">
-        <label className="a3-small" htmlFor="mcp-intent-input" style={{ fontWeight: 600 }}>
-          用中文描述你的目标，自动匹配可执行 MCP 工具链
-        </label>
         <div className="mcp-composer-row">
-          <textarea
+          <input
             id="mcp-intent-input"
-            rows={2}
-            placeholder="例如：排查最近 24 小时费用突增原因，或者自动补齐未定价模型单价"
+            type="text"
+            aria-label="用中文描述你的目标，自动匹配可执行 MCP 工具链"
+            placeholder="用中文描述目标，自动匹配 MCP 工具链（例如：排查最近 24 小时费用突增原因）"
             value={prompt}
             onChange={(e) => setPrompt(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === 'Enter' && !e.shiftKey) {
+              if (e.key === 'Enter') {
                 e.preventDefault();
                 applyIntent(prompt);
               }
@@ -335,11 +328,12 @@ export function McpWorkbenchPanel({
               key={m.id}
               type="button"
               className="mcp-preset-btn"
+              title={m.desc}
               data-a3={`mcp-preset-${m.id}`}
               onClick={() => applyIntent(m.prompt)}
             >
-              <strong>{missionIcon(m.icon)} {m.title}</strong>
-              <small>{m.desc}</small>
+              {missionIcon(m.icon)}
+              <span>{m.title}</span>
             </button>
           ))}
         </div>
@@ -406,6 +400,7 @@ export function McpWorkbenchPanel({
                     key={t.name}
                     type="button"
                     className={`mcp-tool-row${active ? ' is-active' : ''}`}
+                    title={t.name}
                     data-a3={`mcp-tool-${t.name}`}
                     onClick={() => selectTool(t)}
                   >
@@ -416,9 +411,8 @@ export function McpWorkbenchPanel({
                         {riskTag(t.riskLevel)}
                       </div>
                       <span className="mcp-tool-desc">{t.description}</span>
-                      <span className="a3-t3 a3-mono">{t.name}</span>
                     </div>
-                    <ArrowRight size={14} className="a3-t3" style={{ marginTop: 4, flexShrink: 0 }} />
+                    <ArrowRight size={14} className="a3-t3" style={{ marginTop: 2, flexShrink: 0 }} />
                   </button>
                 );
               })}

@@ -795,7 +795,7 @@ export function LogicalModelsPage() {
 
         {items !== null && items.length > 0 && !routingRefreshFailed ? (
           <div className="lg-collection-workspace">
-          <Card className="lg-logical-model-list lg-collection-list" style={{ padding: 0 }}>
+          <div className="lg-logical-model-list lg-collection-list">
             <CollectionView
               continuous
               pageSize={20}
@@ -971,7 +971,7 @@ export function LogicalModelsPage() {
             })}
             </>}
             </CollectionView>
-          </Card>
+          </div>
           {selectedItem ? <CollectionDetailPane key={selectedItem.id} title={selectedItem.name} identifier={selectedItem.publicId} onClose={() => { setExpanded(null); setTraceFor(null); setUpgradeFor(null); setContractFor(null); setOfferingFor(null); setEditingOfferingId(null); setTestingOfferingId(null); }} tabs={<><CollectionPaneTab active={Boolean(expanded) && !configurationOpen} onClick={() => {setConfigurationOpen(false);setTraceFor(null);setUpgradeFor(null);setContractFor(null);setExpanded(selectedItem.id);}}>上游线路</CollectionPaneTab><CollectionPaneTab active={Boolean(expanded) && configurationOpen} onClick={() => {setConfigurationOpen(true);setTraceFor(null);setUpgradeFor(null);setContractFor(null);setExpanded(selectedItem.id);}}>模型配置</CollectionPaneTab><CollectionPaneTab active={Boolean(contractFor)} onClick={() => {setExpanded(null);setTraceFor(null);setUpgradeFor(null);setContractFor(selectedItem.id);}}>调用契约</CollectionPaneTab><CollectionPaneTab active={Boolean(traceFor)} onClick={() => {setExpanded(null);setUpgradeFor(null);setContractFor(null);setTraceFor(selectedItem.id);}}>调用全貌</CollectionPaneTab>{selectedItem.identityKind === 'stable' ? <CollectionPaneTab active={upgradeFor === selectedItem.id} onClick={() => {setExpanded(null);setTraceFor(null);setContractFor(null);setUpgradeFor(selectedItem.id);}}>升级策略</CollectionPaneTab> : null}</>}>
             {renderSelectedDetails()}
           </CollectionDetailPane> : null}

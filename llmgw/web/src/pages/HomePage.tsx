@@ -637,7 +637,12 @@ export function OverviewPage() {
                           <ul className="a3-bucket-list">
                             {bucketDetail.topCallers.map(item => (
                               <li key={item.key}>
-                                <span className="a3-mono-main a3-bucket-name" title={item.label}>{item.label}</span>
+                                <span
+                                  className="a3-mono-main a3-bucket-name"
+                                  title={item.key && item.key !== item.label ? `${item.label} (${item.key})` : item.label}
+                                >
+                                  {item.label}
+                                </span>
                                 <span className="a3-num a3-t2">{item.requests} 次</span>
                                 <span className="a3-num a3-t2 a3-bucket-cost">{formatRankCosts(item.costUsd, item.costCny)}</span>
                               </li>
@@ -801,7 +806,10 @@ export function OverviewPage() {
                       }}
                     >
                       <td className="a3-num a3-t2 a3-ov-td-time" title={r.time}>{r.time}</td>
-                      <td className="a3-mono-main a3-ov-td-caller" title={r.caller}>
+                      <td
+                        className="a3-mono-main a3-ov-td-caller"
+                        title={r.callerCode && r.callerCode !== r.caller ? `${r.caller} (${r.callerCode})` : r.caller}
+                      >
                         <span className="a3-ov-m-dot" aria-hidden="true">
                           <Dot tone={r.ok ? 'ok' : 'err'} />
                         </span>
@@ -843,7 +851,11 @@ export function OverviewPage() {
             <p className="a3-ov-empty">当前范围暂无分布数据。</p>
           ) : (
             distItems.map(d => (
-              <div className="a3-dist" key={d.name}>
+              <div
+                className="a3-dist"
+                key={d.code || d.name}
+                title={dim === 'caller' && d.code && d.code !== d.name ? `${d.name} (${d.code})` : d.name}
+              >
                 <span className={/个|把/.test(d.name) || dim === 'key' ? 'a3-t2' : 'a3-mono-main'}>{d.name}</span>
                 <span className="a3-bar">
                   <i style={{ width: `${Math.min(100, d.pct * 2.4)}%` }} />

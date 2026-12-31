@@ -69,6 +69,7 @@ export type OverviewRecentItem = {
   startedAt: string;
   time: string;
   caller: string;
+  callerCode?: string | null;
   model: string;
   ok: boolean;
   result: string;
@@ -81,6 +82,7 @@ export type OverviewDistDimension = 'caller' | 'model' | 'identity' | 'key';
 export type OverviewDistItem = {
   name: string;
   pct: number;
+  code?: string | null;
 };
 
 export type OverviewDistribution = Record<OverviewDistDimension, OverviewDistItem[]>;

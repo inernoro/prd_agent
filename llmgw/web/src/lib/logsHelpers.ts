@@ -259,26 +259,27 @@ export interface ColumnDef {
 }
 
 export const GENERATIONS_COLUMNS: ColumnDef[] = [
-  // 任务与单条共用列宽。优先展示调用方，长标识通过悬停或展开查看；列下限兼顾 1280/1440 桌面无横滚。
-  { key: 'date', label: '时间', width: 'minmax(84px, 0.9fr)', required: true },
+  // 任务与单条共用列宽。供应商已与模型图标联合展示，默认省略独立供应商列（列设置仍可按需恢复）；
+  // 收紧状态列并右对齐，消除右侧大面积留白，列宽在 1280/1440/1920 桌面均贴边均衡。
+  { key: 'date', label: '时间', width: 'minmax(104px, 0.95fr)', required: true },
   { key: 'generation', label: '请求 ID', width: 'minmax(140px, 1.4fr)', defaultVisible: false },
-  { key: 'app', label: '调用方', width: 'minmax(156px, 2fr)', tip: '点击查看 appCaller 摘要与治理入口' },
-  { key: 'model', label: '模型', width: 'minmax(132px, 1.6fr)' },
-  { key: 'provider', label: '供应商', width: 'minmax(86px, 1fr)' },
-  { key: 'input', label: '输入', width: 'minmax(54px, 0.6fr)' },
-  { key: 'output', label: '输出', width: 'minmax(58px, 0.64fr)' },
+  { key: 'app', label: '调用方', width: 'minmax(180px, 2.2fr)', tip: '点击查看 appCaller 摘要与治理入口' },
+  { key: 'model', label: '模型', width: 'minmax(188px, 2.25fr)' },
+  { key: 'provider', label: '供应商', width: 'minmax(88px, 0.95fr)', defaultVisible: false },
+  { key: 'input', label: '输入', width: 'minmax(64px, 0.68fr)' },
+  { key: 'output', label: '输出', width: 'minmax(68px, 0.72fr)' },
   {
     key: 'cost',
     label: '金额',
-    width: 'minmax(96px, 1.1fr)',
+    width: 'minmax(92px, 0.95fr)',
     tip: '默认按公开价估算（有上游回报金额时优先显示上游金额）；仅未计价、无用量或待核对行会单独标出，悬停或点开详情可查看完整计价口径。',
     tipIcon: '?',
   },
   { key: 'usage', label: '用途', width: 'minmax(80px, 0.84fr)', defaultVisible: false },
-  { key: 'speed', label: '速度 / 耗时', width: 'minmax(78px, 0.88fr)' },
+  { key: 'speed', label: '速度 / 耗时', width: 'minmax(92px, 0.92fr)' },
   { key: 'finish', label: '结束原因', width: 'minmax(84px, 0.88fr)', defaultVisible: false },
   { key: 'user', label: '客户端用户', width: 'minmax(112px, 1.2fr)', defaultVisible: false },
-  { key: 'status', label: '状态', width: 'minmax(112px, 1.25fr)', align: 'left', required: true },
+  { key: 'status', label: '状态', width: 'minmax(82px, 0.76fr)', align: 'right', required: true },
 ];
 
 export const UPSTREAM_COLUMNS: ColumnDef[] = [

@@ -5,7 +5,7 @@ import './GovernancePage.css';
 import { Server, Cpu, Tags, Shuffle, KeyRound } from 'lucide-react';
 import { bulkClaimConfigAuthority, getPlatforms, getModels, getGatewayAppCallers, getExchanges, getKeyHealth, getConfigAuthorityReport, getProtocolCoverage } from '@/lib/api';
 import type { ApiResponse, PlatformItem, ModelItem, ExchangeItem, KeyHealthSummary, ConfigAuthoritySummary, ProtocolCoverageData } from '@/lib/types';
-import { Button, Card, InlineAlert, ReadOnlyNotice, SectionLoader } from '@/components/ui';
+import { Button, InlineAlert, ReadOnlyNotice, SectionLoader } from '@/components/ui';
 import { HelpPopover, PageBody, PageHeader, PageShell } from '@/components/PageShell';
 import { FailoverReadinessPanel } from '@/components/a3/FailoverReadinessPanel';
 import { useAuth } from '@/lib/auth';
@@ -122,7 +122,7 @@ export function GovernancePage() {
           />
         </div>
 
-        <Card style={{ ...CARD_BODY, display: 'flex', alignItems: 'center', gap: GAP.section, flexWrap: 'wrap' }}>
+        <section className="lg-governance-route-strip">
           <span style={SECTION_TITLE}>调用方路由</span>
           <span style={BODY_TEXT}>{configAuthority!.status === 'unknown' ? '调用方默认模型状态暂不可用' : configAuthority!.activeMissingGatewayPool > 0 ? `${configAuthority!.activeMissingGatewayPool} 个已登记为启用的调用方缺少可用默认模型（未指定 model 时无法解析）` : configAuthority!.activeAppCallers > 0 ? '已登记为启用的调用方默认模型可解析' : '当前没有登记为启用的调用方（不代表没有请求）'}</span>
           <Link to="/app-callers?status=active" className="lg-secondary-action">查看调用方</Link>
@@ -132,7 +132,7 @@ export function GovernancePage() {
             <HelpPopover label="导入已有配置">将已有上游、模型与转接配置复制到网关；保留密钥，跳过已存在的配置。</HelpPopover>
             {canWrite ? <Button size="sm" variant="secondary" disabled={refreshing || busyAction !== null || importUncertain} onClick={() => void claimMapOnlyConfig()}>{busyAction ? '导入中…' : '导入已有配置'}</Button> : null}
           </> : null}
-        </Card>
+        </section>
         {!canWrite ? <ReadOnlyNotice>当前角色可以查看状态；修改配置需要管理员权限。</ReadOnlyNotice> : null}
 
       </PageBody>

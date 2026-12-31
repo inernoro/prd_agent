@@ -81,6 +81,108 @@ public static class LogAppCallerNames
         }
     }
 
+    public static Task<Dictionary<string, string>> ResolveDisplayNamesAsync(
+        HttpContext http,
+        IEnumerable<string?> rawCodes,
+        IMongoDatabase gatewayDatabase,
+        IMongoDatabase mapDatabase,
+        string internalTenantId,
+        CancellationToken ct = default)
+    {
+        var token = ct == default ? http.RequestAborted : ct;
+        var teamScope = TenantAccess.FilterTeamScope(http, Builders<BsonDocument>.Filter.Empty);
+        var isInternal = string.Equals(TenantAccess.GetRequired(http).TenantId, internalTenantId, StringComparison.Ordinal);
+        return ResolveDisplayNamesAsync(
+            teamScope,
+            isInternal,
+            rawCodes,
+            gatewayDatabase,
+            mapDatabase,
+            token,
+            http.RequestServices.GetService<ILoggerFactory>());
+    }
+
+    public static async Task<Dictionary<string, string>> ResolveDisplayNamesAsync(
+        FilterDefinition<BsonDocument> teamScopeFilter,
+        bool isInternalTenant,
+        IEnumerable<string?> rawCodes,
+        IMongoDatabase gatewayDatabase,
+        IMongoDatabase mapDatabase,
+        CancellationToken ct,
+        ILoggerFactory? loggerFactory = null)
+    {
+        var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var distinctCodes = rawCodes
+            .Select(c => c?.Trim())
+            .Where(c => !string.IsNullOrWhiteSpace(c))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToArray()!;
+        if (distinctCodes.Length == 0) return result;
+
+        var filter = Builders<BsonDocument>.Filter;
+        var projection = Builders<BsonDocument>.Projection;
+        var regexCodes = distinctCodes
+            .Select(code => new BsonRegularExpression($@"\A{Regex.Escape(code!)}\z", "i"))
+            .ToArray();
+
+        var callers = await gatewayDatabase.GetCollection<BsonDocument>("llmgw_app_callers")
+            .Find(filter.And(teamScopeFilter, filter.In("AppCallerCode", regexCodes)))
+            .Project(projection.Include("AppCallerCode").Include("Title").Include("SourceSystem").Include("SystemManaged"))
+            .ToListAsync(ct);
+
+        foreach (var group in callers.GroupBy(c => c.GetStringOrEmpty("AppCallerCode").Trim(), StringComparer.OrdinalIgnoreCase))
+        {
+            if (string.IsNullOrWhiteSpace(group.Key)) continue;
+            var titles = group
+                .Select(c => MeaningfulName(SystemIntentDraftCaller.ReadTitle(c), group.Key))
+                .Where(t => !string.IsNullOrWhiteSpace(t))
+                .Distinct(StringComparer.Ordinal)
+                .ToArray();
+            if (titles.Length == 1)
+                result[group.Key] = titles[0]!;
+        }
+
+        if (!isInternalTenant) return result;
+
+        var unresolvedLower = distinctCodes
+            .Where(c => !result.ContainsKey(c!))
+            .Select(c => c!.ToLowerInvariant())
+            .Distinct(StringComparer.Ordinal)
+            .ToArray();
+        if (unresolvedLower.Length == 0) return result;
+
+        using var lookupDeadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        lookupDeadline.CancelAfter(TimeSpan.FromMilliseconds(1500));
+        List<BsonDocument> mapCallers;
+        try
+        {
+            mapCallers = await mapDatabase.GetCollection<BsonDocument>("llm_app_callers")
+                .Find(filter.In("AppCode", unresolvedLower))
+                .Project(projection.Include("AppCode").Include("DisplayName").Include("IsSystemDefault"))
+                .ToListAsync(lookupDeadline.Token);
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested
+            && ex is MongoException or TimeoutException or OperationCanceledException)
+        {
+            loggerFactory?.CreateLogger(nameof(LogAppCallerNames))
+                .LogWarning("批量读取 MAP 调用方中文名失败 ({ErrorType})。", ex.GetType().Name);
+            return result;
+        }
+
+        foreach (var group in mapCallers.GroupBy(c => c.GetStringOrEmpty("AppCode").Trim(), StringComparer.OrdinalIgnoreCase))
+        {
+            if (string.IsNullOrWhiteSpace(group.Key) || result.ContainsKey(group.Key)) continue;
+            var preferred = group
+                .OrderByDescending(c => c.AsNullableBool("IsSystemDefault") == true)
+                .Select(c => MeaningfulName(c.AsNullableString("DisplayName"), group.Key))
+                .FirstOrDefault(n => !string.IsNullOrWhiteSpace(n));
+            if (!string.IsNullOrWhiteSpace(preferred))
+                result[group.Key] = preferred!;
+        }
+
+        return result;
+    }
+
     public static string? RegisteredName(BsonDocument log, IEnumerable<BsonDocument> callers)
     {
         var code = log.GetStringOrEmpty("AppCallerCode").Trim();

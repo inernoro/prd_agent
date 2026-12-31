@@ -6,18 +6,22 @@
   gap: 10px;
   min-height: 40px;
   margin: 12px 32px 0;
-  padding: 6px 12px 6px 14px;
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius);
-  background: var(--bg-page);
+  padding: 8px 4px;
+  border: 0;
+  border-top: 1px solid var(--border-subtle);
+  border-bottom: 1px solid var(--border-subtle);
+  border-radius: 0;
+  background: transparent;
   font-family: var(--font-sans);
   font-size: var(--fs-secondary);
   line-height: 1.35;
 }
 
 .lg-legacy-bar.is-revoked {
+  padding: 8px 10px;
   background: var(--tag-muted-bg);
-  border-style: dashed;
+  border-top-style: dashed;
+  border-bottom-style: dashed;
   border-color: var(--tag-muted-border);
 }
 

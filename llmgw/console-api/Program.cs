@@ -9732,6 +9732,8 @@ app.MapGet("/gw/app-callers", async (
     string? modelPoolId,
     string? drift,
     string? search,
+    string? sortBy,
+    string? sortDir,
     int? page,
     int? pageSize) =>
 {
@@ -9765,21 +9767,123 @@ app.MapGet("/gw/app-callers", async (
     if (driftFilter is not null) filters.Add(driftFilter);
     if (!string.IsNullOrWhiteSpace(search))
     {
-        var pattern = new BsonRegularExpression(search.Trim(), "i");
-        filters.Add(fb.Or(
+        var pattern = new BsonRegularExpression(System.Text.RegularExpressions.Regex.Escape(search.Trim()), "i");
+        var searchOrs = new List<FilterDefinition<BsonDocument>>
+        {
             fb.Regex("AppCallerCode", pattern),
             fb.Regex("Title", pattern),
             fb.Regex("LastObservedRequestId", pattern),
             fb.Regex("LastObservedSessionId", pattern),
-            fb.Regex("LastObservedRunId", pattern)));
+            fb.Regex("LastObservedRunId", pattern),
+        };
+        if (string.Equals(TenantAccess.GetRequired(http).TenantId, internalTenantId, StringComparison.Ordinal))
+        {
+            try
+            {
+                using var searchCts = CancellationTokenSource.CreateLinkedTokenSource(http.RequestAborted);
+                searchCts.CancelAfter(TimeSpan.FromMilliseconds(800));
+                var matchedMapCodes = await mapDatabase.GetCollection<BsonDocument>("llm_app_callers")
+                    .Find(fb.Regex("DisplayName", pattern))
+                    .Project(Builders<BsonDocument>.Projection.Include("AppCode"))
+                    .Limit(100)
+                    .ToListAsync(searchCts.Token);
+                var mapCodeRegexes = matchedMapCodes
+                    .Select(d => d.AsNullableString("AppCode")?.Trim())
+                    .Where(c => !string.IsNullOrWhiteSpace(c))
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .Select(c => new BsonRegularExpression($@"\A{System.Text.RegularExpressions.Regex.Escape(c!)}\z", "i"))
+                    .ToArray();
+                if (mapCodeRegexes.Length > 0)
+                    searchOrs.Add(fb.In("AppCallerCode", mapCodeRegexes));
+            }
+            catch
+            {
+                // MAP 中文名搜索超时不影响主库过滤
+            }
+        }
+        filters.Add(fb.Or(searchOrs));
     }
     var filter = TenantAccess.FilterTeamScope(http, filters.Count > 0 ? fb.And(filters) : fb.Empty);
     var total = await gwAppCallers.CountDocumentsAsync(filter);
-    var docs = await gwAppCallers.Find(filter)
-        .Sort(Builders<BsonDocument>.Sort.Descending("LastSeenAt").Ascending("AppCallerCode"))
-        .Skip((p - 1) * ps)
-        .Limit(ps)
-        .ToListAsync();
+
+    var normalizedSortBy = (sortBy ?? "lastSeenAt").Trim().ToLowerInvariant();
+    var isAsc = string.Equals(sortDir?.Trim(), "asc", StringComparison.OrdinalIgnoreCase);
+    var isDesc = string.Equals(sortDir?.Trim(), "desc", StringComparison.OrdinalIgnoreCase);
+    var sortBuilder = Builders<BsonDocument>.Sort;
+    List<GatewayAppCallerItem> items;
+
+    if (normalizedSortBy is "name" or "title" && total <= 500)
+    {
+        var allDocs = await gwAppCallers.Find(filter).ToListAsync();
+        var mappedAll = allDocs.Select(MapGatewayAppCaller).ToList();
+        var nameMap = await LogAppCallerNames.ResolveDisplayNamesAsync(
+            http,
+            mappedAll.Select(x => x.AppCallerCode),
+            gatewayDatabase,
+            mapDatabase,
+            internalTenantId,
+            http.RequestAborted);
+        foreach (var item in mappedAll)
+        {
+            if ((string.IsNullOrWhiteSpace(item.Title)
+                 || string.Equals(item.Title.Trim(), item.AppCallerCode.Trim(), StringComparison.OrdinalIgnoreCase))
+                && nameMap.TryGetValue(item.AppCallerCode, out var chineseTitle))
+            {
+                item.Title = chineseTitle;
+            }
+        }
+        var ascName = isAsc || !isDesc;
+        var ordered = ascName
+            ? mappedAll.OrderBy(x => string.IsNullOrWhiteSpace(x.Title) ? x.AppCallerCode : x.Title, StringComparer.OrdinalIgnoreCase)
+                .ThenBy(x => x.AppCallerCode, StringComparer.OrdinalIgnoreCase)
+            : mappedAll.OrderByDescending(x => string.IsNullOrWhiteSpace(x.Title) ? x.AppCallerCode : x.Title, StringComparer.OrdinalIgnoreCase)
+                .ThenBy(x => x.AppCallerCode, StringComparer.OrdinalIgnoreCase);
+        items = ordered.Skip((p - 1) * ps).Take(ps).ToList();
+    }
+    else
+    {
+        SortDefinition<BsonDocument> sortDef = normalizedSortBy switch
+        {
+            "totalseen" or "observedcount" or "calls" => (isAsc
+                ? sortBuilder.Ascending("TotalSeen").Descending("LastSeenAt").Ascending("AppCallerCode")
+                : sortBuilder.Descending("TotalSeen").Descending("LastSeenAt").Ascending("AppCallerCode")),
+            "requesttype" or "capability" => (isDesc
+                ? sortBuilder.Descending("RequestType").Descending("LastSeenAt").Ascending("AppCallerCode")
+                : sortBuilder.Ascending("RequestType").Descending("LastSeenAt").Ascending("AppCallerCode")),
+            "defaultmodel" or "model" => (isDesc
+                ? sortBuilder.Descending("DefaultModelPoolId").Descending("ModelPoolId").Descending("LastSeenAt").Ascending("AppCallerCode")
+                : sortBuilder.Ascending("DefaultModelPoolId").Ascending("ModelPoolId").Descending("LastSeenAt").Ascending("AppCallerCode")),
+            "name" or "title" => (isDesc
+                ? sortBuilder.Descending("Title").Descending("AppCallerCode")
+                : sortBuilder.Ascending("Title").Ascending("AppCallerCode")),
+            _ => (isAsc
+                ? sortBuilder.Ascending("LastSeenAt").Ascending("AppCallerCode")
+                : sortBuilder.Descending("LastSeenAt").Ascending("AppCallerCode")),
+        };
+
+        var docs = await gwAppCallers.Find(filter)
+            .Sort(sortDef)
+            .Skip((p - 1) * ps)
+            .Limit(ps)
+            .ToListAsync();
+        items = docs.Select(MapGatewayAppCaller).ToList();
+        var nameMap = await LogAppCallerNames.ResolveDisplayNamesAsync(
+            http,
+            items.Select(x => x.AppCallerCode),
+            gatewayDatabase,
+            mapDatabase,
+            internalTenantId,
+            http.RequestAborted);
+        foreach (var item in items)
+        {
+            if ((string.IsNullOrWhiteSpace(item.Title)
+                 || string.Equals(item.Title.Trim(), item.AppCallerCode.Trim(), StringComparison.OrdinalIgnoreCase))
+                && nameMap.TryGetValue(item.AppCallerCode, out var chineseTitle))
+            {
+                item.Title = chineseTitle;
+            }
+        }
+    }
 
     var recent = TenantAccess.FilterTeamScope(http, fb.Empty);
     var statuses = NormalizeDistinct(await gwAppCallers.Distinct<string>("Status", recent).ToListAsync(), 80);
@@ -9791,7 +9895,7 @@ app.MapGet("/gw/app-callers", async (
     var requestTypes = NormalizeDistinct(await gwAppCallers.Distinct<string>("RequestType", recent).ToListAsync(), 80);
     var data = new GatewayAppCallersData
     {
-        Items = docs.Select(MapGatewayAppCaller).ToList(),
+        Items = items,
         Total = total,
         Page = p,
         PageSize = ps,

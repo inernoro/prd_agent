@@ -72,13 +72,15 @@
   box-shadow: inset 0 0 0 2px var(--accent);
 }
 
-/* 时段消费与请求归因面板 */
+/* 时段消费与请求归因面板：去框套框，改用顶部主色细线 + 底部柔细线平铺展开 */
 .a3-bucket-panel {
   margin-top: 12px;
   padding: 14px 16px;
-  border: 1px solid var(--a3-line-soft);
-  border-radius: var(--radius);
-  background: var(--bg-page);
+  border: 0;
+  border-top: 2px solid color-mix(in srgb, var(--accent) 42%, var(--border-subtle));
+  border-bottom: 1px solid var(--a3-line-soft);
+  border-radius: 0;
+  background: color-mix(in srgb, var(--bg-page) 68%, transparent);
 }
 
 .a3-bucket-head {

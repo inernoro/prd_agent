@@ -17,8 +17,12 @@
     max-height: 68px;
     box-sizing: border-box;
     overflow: hidden;
-    padding: 0 12px !important;
+    padding: 0 4px !important;
     align-items: center;
+  }
+
+  .lg-collection-list .lg-logical-model-heading {
+    padding: 0 4px !important;
   }
 
   .lg-lm-primary-row {
@@ -172,9 +176,9 @@
   justify-content: space-between;
   gap: 8px;
   flex-wrap: wrap;
-  padding: 6px 12px;
+  padding: 8px 0;
   border-bottom: 1px solid var(--border-subtle);
-  background: var(--bg-surface);
+  background: transparent;
 }
 
 .lg-lm-tier-tabs {

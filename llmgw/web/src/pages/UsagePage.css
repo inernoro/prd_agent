@@ -273,14 +273,15 @@
 .lg-team-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 14px;
+  gap: 12px 24px;
 }
 
 .lg-team-card {
-  padding: 14px 16px;
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius);
-  background: var(--bg-surface);
+  padding: 14px 2px;
+  border: 0;
+  border-top: 1px solid var(--border-subtle);
+  border-radius: 0;
+  background: transparent;
   display: grid;
   gap: 10px;
   min-width: 0;
@@ -337,10 +338,11 @@
 }
 
 .lg-mcp-card {
-  padding: 14px 16px;
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius);
-  background: var(--bg-page);
+  padding: 16px 0;
+  border: 0;
+  border-top: 1px solid var(--border-subtle);
+  border-radius: 0;
+  background: transparent;
   display: grid;
   gap: 10px;
   min-width: 0;

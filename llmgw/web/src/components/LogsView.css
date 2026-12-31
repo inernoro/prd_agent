@@ -214,12 +214,31 @@
   color: var(--text-muted);
   margin-left: 4px;
 }
+.lg-log-model-combo {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  max-width: 100%;
+}
+.lg-log-provider-badge {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+.lg-logs-view .lg-log-table-card {
+  border: 0 !important;
+  border-top: 1px solid var(--border-subtle) !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+}
 .lg-logs-view .lg-log-summary-strip {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   flex: none;
-  padding: 9px 16px;
+  padding: 9px 4px;
   gap: 8px 0;
   border-bottom: 1px solid var(--border-subtle);
   color: var(--text-muted);
