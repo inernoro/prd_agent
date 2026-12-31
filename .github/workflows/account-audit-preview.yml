@@ -57,7 +57,7 @@ jobs:
           pnpm exec eslint src/pages/AccountSafetyDialog.tsx src/pages/UsersPage.audit.test.tsx
           pnpm test src/pages/UsersPage.audit.test.tsx
   preview:
-    if: github.repository == 'inernoro/prd_agent' && (github.ref == 'refs/heads/codex/map-account-audit' || github.ref == 'refs/heads/codex/map-account-delivery' || github.ref == 'refs/heads/codex/map-recovery-custody')
+    if: github.repository == 'inernoro/prd_agent' && (github.ref == 'refs/heads/codex/map-account-audit' || github.ref == 'refs/heads/codex/map-account-delivery')
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     outputs:
@@ -105,7 +105,7 @@ jobs:
         run: |
           set -eu
           roles=(records journey)
-          if [ "$GITHUB_REF" != refs/heads/codex/map-account-delivery ]; then roles+=(site); fi
+          if [ "$GITHUB_REF" = refs/heads/codex/map-account-audit ]; then roles+=(site); fi
           for role in "${roles[@]}"; do
             docker build --file e2e/account-audit/Dockerfile --target "$role" --build-arg REVISION="$GITHUB_SHA" \
               --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" --tag "map-drill:$role" .
@@ -130,12 +130,10 @@ jobs:
           retention-days: 7
           if-no-files-found: warn
       - name: Publish SHA-only images for isolated branch services
-        if: github.ref == 'refs/heads/codex/map-account-audit' || github.ref == 'refs/heads/codex/map-recovery-custody'
+        if: github.ref == 'refs/heads/codex/map-account-audit'
         run: |
           set -eu
-          roles=(site)
-          if [ "$GITHUB_REF" = refs/heads/codex/map-account-audit ]; then roles+=(records journey); fi
-          for role in "${roles[@]}"; do
+          for role in records journey site; do
             ref="ghcr.io/inernoro/prd_agent/prdagent-audit-$role:sha-$GITHUB_SHA"
             docker tag "map-drill:$role" "$ref"
             docker push "$ref"
@@ -173,7 +171,7 @@ jobs:
           test "$(docker inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$image")" = "$GITHUB_SHA"
           docker run --network none --rm -i --entrypoint python "$image" /drill/replica.py "$DIGEST" < evidence/restore/scope.json
   host-loss:
-    if: github.event_name == 'push' && ((github.ref == 'refs/heads/codex/map-account-audit' && contains(github.event.head_commit.message, '[drill-host]')) || (github.ref == 'refs/heads/codex/map-recovery-custody' && contains(github.event.head_commit.message, '[drill-custody]')))
+    if: github.ref == 'refs/heads/codex/map-account-audit' && github.event_name == 'push' && contains(github.event.head_commit.message, '[drill-host]')
     needs: preview
     runs-on: ubuntu-24.04
     timeout-minutes: 45
@@ -219,3 +217,115 @@ jobs:
           path: retirement.json
           retention-days: 7
           if-no-files-found: error
+
+  custody:
+    if: github.repository == 'inernoro/prd_agent' && github.ref == 'refs/heads/codex/map-recovery-custody' && github.event_name == 'push' && contains(github.event.head_commit.message, '[drill-custody]')
+    name: custody-${{ matrix.site }}
+    strategy:
+      fail-fast: false
+      matrix:
+        site: [source, receiver]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 27
+    permissions:
+      contents: read
+      packages: read
+      actions: read
+    env:
+      DRILL_SITE_ROLE: ${{ matrix.site }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.25.x'
+          cache-dependency-path: .github/workflows/account-audit-preview.yml
+      - name: Build the isolated object store from its upstream release
+        env:
+          RELEASE: RELEASE.2025-10-15T17-29-55Z
+          CGO_ENABLED: '0'
+        run: |
+          set -eu
+          export GOBIN="$PWD/e2e/account-audit/storage"
+          go install "github.com/minio/minio@$RELEASE"
+          version="$(go version -m "$GOBIN/minio" | awk '$1=="mod" && $2=="github.com/minio/minio" {print $3}')"
+          test -n "$version"
+          cp "$(go env GOMODCACHE)/github.com/minio/minio@$version/LICENSE" "$GOBIN/LICENSE"
+      - name: Require both MAP branch images for this exact commit
+        run: |
+          set -eu
+          for component in server admin; do
+            ref="ghcr.io/inernoro/prd_agent/prdagent-$component:sha-$GITHUB_SHA"
+            for attempt in {1..54}; do
+              if docker manifest inspect "$ref" >/dev/null 2>&1; then break; fi
+              sleep 10
+            done
+            docker manifest inspect "$ref" >/dev/null
+          done
+      - name: Build a disposable local image on this hosted runner only
+        run: |
+          set -eu
+          test "${{ runner.environment }}" = github-hosted
+          echo "DRILL_RUNNER=${{ runner.environment }}" >> "$GITHUB_ENV"
+          docker build --file e2e/account-audit/Dockerfile --target site --build-arg REVISION="$GITHUB_SHA" \
+            --tag map-drill:site .
+      - name: Issue one-time public recipient key
+        if: matrix.site == 'receiver'
+        run: python3 e2e/account-audit/handoff.py open
+      - uses: actions/upload-artifact@v4
+        if: matrix.site == 'receiver'
+        with:
+          name: custody-key-${{ github.run_attempt }}
+          path: key.txt
+          retention-days: 1
+          if-no-files-found: error
+      - name: Seal the isolated source to its recipient
+        if: matrix.site == 'source'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python3 e2e/account-audit/handoff.py ship
+      - uses: actions/upload-artifact@v4
+        if: matrix.site == 'source'
+        with:
+          name: custody-shipment-${{ github.run_attempt }}
+          path: sealed.bin
+          retention-days: 1
+          if-no-files-found: error
+      - name: Lock the shipment and issue a signed receipt
+        if: matrix.site == 'receiver'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python3 e2e/account-audit/handoff.py accept
+      - uses: actions/upload-artifact@v4
+        if: matrix.site == 'receiver'
+        with:
+          name: custody-ack-${{ github.run_attempt }}
+          path: ack.txt
+          retention-days: 1
+          if-no-files-found: error
+      - name: Verify the receipt and retire the source
+        if: matrix.site == 'source'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python3 e2e/account-audit/handoff.py retire
+      - name: Require source job completion before clean recovery
+        if: matrix.site == 'receiver'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python3 e2e/account-audit/handoff.py restore
+      - name: Collect only synthetic receipts and UI evidence
+        if: always()
+        run: python3 e2e/account-audit/handoff.py collect
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: custody-evidence-${{ matrix.site }}-${{ github.run_attempt }}
+          path: evidence/
+          retention-days: 7
+          if-no-files-found: warn
