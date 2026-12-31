@@ -13,7 +13,7 @@
 ## 跟我一步步做
 
 <!-- tutorial-step: quickstart-three-minute -->
-1. **打开「对话」（`/quickstart`）并选客户端**：从左侧“工作区”点击「对话」，在“API 与 Agent”“Cherry Studio”“OpenClaw”里选一个你要接入的客户端，确认摘要里的团队（如客服组）、用途（文字对话）和协议正确。Base URL 由当前部署地址自动生成，不需要手猜域名。
+1. **打开「对话」（`/quickstart`）并锁定教程调用方身份**：从左侧“工作区”点击「对话」，在“API 与 Agent”“Cherry Studio”“OpenClaw”里选一个你要接入的客户端，选择团队「客服组」、环境「测试」、用途「文字对话」，**把 `appCallerCode` 显式设为 `tutorial.gateway-book::chat`**（否则后续第 6 篇 PromptPolicy 的验证命令会因调用方范围不匹配返回 403；接自己真实业务时再改成对应的 `产品.模块::用途`）。Base URL 由当前部署地址自动生成，不需要手猜域名。
 
 **图 060 从左侧导航点击“Quickstart”，不用猜页面地址**
 
