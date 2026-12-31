@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { GraphNode } from '@/services/real/productAgent';
-import { mobileGraphRelations } from './mobileGraphRelations';
+import { activeGraphVersion, mobileGraphRelations } from './mobileGraphRelations';
 
 const product: GraphNode = { type: 'product', id: 'product:p', label: '同名产品' };
 const other = { ...product, id: 'product:q' };
@@ -46,5 +46,15 @@ describe('手机图谱的产品归属', () => {
     expect(mobileGraphRelations(nodes, edges)).toHaveLength(2);
     expect(mobileGraphRelations(nodes, edges, undefined, version.id)).toEqual(edges);
     expect(mobileGraphRelations(nodes, edges, 'p', version.id)).toEqual(edges);
+  });
+
+  it('带着版本筛选搜索时保留产品归属，清空关键词后恢复版本范围', () => {
+    const version: GraphNode = { type: 'version', id: 'version:v', label: '版本' };
+    const visible = (keyword: string) => mobileGraphRelations(
+      [product, requirement, version], [], undefined, activeGraphVersion(version.id, keyword),
+    );
+    expect(visible(' 需求 ')).toEqual([expect.objectContaining({ source: product.id, target: requirement.id })]);
+    expect(visible('  ')).toEqual([]);
+    expect(visible('')).toEqual([]);
   });
 });

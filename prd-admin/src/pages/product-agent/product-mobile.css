@@ -271,6 +271,7 @@
     padding-bottom: calc(60px + env(safe-area-inset-bottom, 0px));
   }
   .pa-graph .react-flow__node { overflow-wrap: anywhere; }
+  .pa-graph .pa-graph-dot-label { color: var(--text-primary) !important; font-size: 12px !important; font-weight: 600; }
   .pa-graph .react-flow__edge-text { fill: var(--text-primary) !important; font-size: 12px !important; font-weight: 600; }
   .pa-graph .react-flow__edge-textbg { fill: var(--panel-solid) !important; fill-opacity: 1 !important; }
   .pa-graph .react-flow__edge.animated .react-flow__edge-path { stroke: var(--accent-primary) !important; }

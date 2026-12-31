@@ -1,5 +1,10 @@
 import type { GraphEdge, GraphNode } from '@/services/real/productAgent';
 
+/** 搜索会跨版本定位，清空关键词后再按之前选中的版本展示。 */
+export function activeGraphVersion(selected: string, keyword: string) {
+  return keyword.trim() ? '' : selected;
+}
+
 /** 总览有 productId，单产品接口只在请求路径上给出归属。仅连接有明确归属的孤立项。
  * 不用名称或列表顺序推断，不把归属当作版本收录，也不把不可见的端点计入关联数。 */
 export function mobileGraphRelations(

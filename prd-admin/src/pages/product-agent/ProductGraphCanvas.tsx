@@ -63,7 +63,7 @@ import {
 } from '@/services/real/productAgent';
 import { defectSeverityTierLabel } from './types';
 import { resolveRequirementStateLabel } from './requirementWorkflowUtils';
-import { mobileGraphRelations } from './mobileGraphRelations';
+import { activeGraphVersion, mobileGraphRelations } from './mobileGraphRelations';
 
 type NodeType = GraphNode['type'];
 
@@ -301,10 +301,11 @@ function ProductGraphInner({ productId, overview, focusNodeId }: { productId?: s
     setSelected(target);
   }, [raw, focusNodeId, setSelected]);
 
+  const scopedVersion = activeGraphVersion(versionFilter, keyword);
   const displayEdges = useMemo(() => {
     if (!raw) return [];
-    return mobile ? mobileGraphRelations(raw.nodes, raw.edges, overview ? undefined : productId, versionFilter) : raw.edges;
-  }, [raw, mobile, overview, productId, versionFilter]);
+    return mobile ? mobileGraphRelations(raw.nodes, raw.edges, overview ? undefined : productId, scopedVersion) : raw.edges;
+  }, [raw, mobile, overview, productId, scopedVersion]);
 
   // ── 派生：邻接表、生成树父子、后代计数 ──
   const derived = useMemo(() => {
@@ -373,10 +374,10 @@ function ProductGraphInner({ productId, overview, focusNodeId }: { productId?: s
 
     // 版本过滤：以版本为中心 2 跳可达 + 产品根
     let versionScope: Set<string> | null = null;
-    if (versionFilter) {
-      versionScope = new Set<string>([versionFilter]);
+    if (scopedVersion) {
+      versionScope = new Set<string>([scopedVersion]);
       if (effectiveProductId) versionScope.add(`product:${effectiveProductId}`);
-      let frontier = [versionFilter];
+      let frontier = [scopedVersion];
       for (let hop = 0; hop < 2; hop++) {
         const next: string[] = [];
         for (const id of frontier)
@@ -410,7 +411,7 @@ function ProductGraphInner({ productId, overview, focusNodeId }: { productId?: s
       vis.add(n.id);
     }
     return { visibleIds: vis, matchIds: match };
-  }, [raw, derived, typeOn, stateFilter, productFilter, versionFilter, keyword, productId, overview]);
+  }, [raw, derived, typeOn, stateFilter, productFilter, scopedVersion, keyword, productId, overview]);
 
   // ── 追溯集合：从锚点沿关系路径(无向)可达 ──
   const traceIds = useMemo(() => {
@@ -443,8 +444,8 @@ function ProductGraphInner({ productId, overview, focusNodeId }: { productId?: s
   const visibleKey = useMemo(() => Array.from(visibleIds).sort().join('|'), [visibleIds]);
   const mobileTrace = mobile && drawerFolded && traceAnchor && visibleIds.has(traceAnchor) ? traceAnchor : null;
   const mobileLayout = mobile ? layout : null;
-  // 两端能在手机上同时读清时，整理视图沿纵向排列，避免只看到连线的一端。
-  const tracePair = mobileTrace && layout === 'tidy' && view === 'card' && traceIds?.size === 2
+  // 只有两个关联节点时，无论切换哪种视图都让两端同时入镜。
+  const tracePair = mobileTrace && traceIds?.size === 2
     ? displayEdges.find(e => traceIds.has(e.source) && traceIds.has(e.target) && visibleIds.has(e.source) && visibleIds.has(e.target))
     : undefined;
 
@@ -458,8 +459,12 @@ function ProductGraphInner({ productId, overview, focusNodeId }: { productId?: s
       ? scatterLayout(visNodes, visEdges, view)
       : tidyLayout(visNodes, view);
     if (tracePair) {
-      pos.set(tracePair.source, { x: -COL_GAP, y: 0 });
-      pos.set(tracePair.target, { x: -COL_GAP, y: 2 * ROW_GAP });
+      // 离散布局可能在负坐标。把追溯对放在其余节点左侧，略微错开，拖动仍由力导向接管。
+      let left = 0;
+      for (const point of pos.values()) left = Math.min(left, point.x);
+      const offset = layout === 'scatter' ? 32 : 0;
+      pos.set(tracePair.source, { x: left - COL_GAP - offset, y: 0 });
+      pos.set(tracePair.target, { x: left - COL_GAP, y: 2 * ROW_GAP + offset });
     }
     const rfNodes: Node[] = visNodes.map((n) => {
       const meta = TYPE_META[n.type];
@@ -470,7 +475,8 @@ function ProductGraphInner({ productId, overview, focusNodeId }: { productId?: s
         // 圆点视图：大小随后代数（重要度），颜色随类型，名称在圆点下方。
         // 缩小整体尺寸（原 16+desc*4 偏大），delay 让各点呼吸错峰、更像活的星图。
         const size = 9 + Math.min(desc, 10) * 2;
-        return { id: n.id, type: 'dot', position: p, data: { label, color: meta.color, size, delay: hashSeed(n.id) * 2.4 }, style: {} };
+        const vertical = tracePair?.source === n.id || tracePair?.target === n.id;
+        return { id: n.id, type: 'dot', position: p, data: { label, vertical, color: meta.color, size, delay: hashSeed(n.id) * 2.4 }, style: {} };
       }
       return { id: n.id, position: p, data: { label }, style: baseStyle(meta.color) };
     });
@@ -666,7 +672,7 @@ function ProductGraphInner({ productId, overview, focusNodeId }: { productId?: s
   useEffect(() => {
     if (simRef.current?.raf) cancelAnimationFrame(simRef.current.raf);
     simRef.current = null;
-  }, [visibleKey, view, layout, drawing]);
+  }, [visibleKey, view, layout, drawing, tracePair]);
 
   // 距离过滤选项
   const stateOptions = useMemo(() => {
@@ -1200,10 +1206,10 @@ function DrawerRow({ label, value }: { label: string; value: string }) {
 
 /** 圆点视图自定义节点：彩色圆点(大小随重要度) + 下方名称；选中时圆点外圈白色光环。 */
 function DotNode({ data }: NodeProps) {
-  const d = data as { label: string; color: string; size: number; selected?: boolean; delay?: number };
+  const d = data as { label: string; color: string; size: number; selected?: boolean; delay?: number; vertical?: boolean };
   return (
     <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', width: 130 }}>
-      <Handle type="target" position={Position.Left} style={{ opacity: 0 }} />
+      <Handle type="target" position={d.vertical ? Position.Top : Position.Left} style={{ opacity: 0 }} />
       <div
         className={`pa-dot${d.selected ? ' sel' : ''}`}
         style={{
@@ -1217,10 +1223,10 @@ function DotNode({ data }: NodeProps) {
           animationDelay: `${d.delay ?? 0}s`,
         }}
       />
-      <div style={{ marginTop: 6, fontSize: 10, color: d.selected ? '#fff' : 'rgba(255,255,255,0.78)', textAlign: 'center', whiteSpace: 'pre-line', lineHeight: 1.25 }}>
+      <div className="pa-graph-dot-label" style={{ marginTop: 6, fontSize: 10, color: d.selected ? '#fff' : 'rgba(255,255,255,0.78)', textAlign: 'center', whiteSpace: 'pre-line', lineHeight: 1.25 }}>
         {d.label}
       </div>
-      <Handle type="source" position={Position.Right} style={{ opacity: 0 }} />
+      <Handle type="source" position={d.vertical ? Position.Bottom : Position.Right} style={{ opacity: 0 }} />
     </div>
   );
 }
