@@ -37,6 +37,14 @@
         "content"
       ],
       "reason": "权限变化会影响教程角色说明与入口可见性"
+    },
+    {
+      "glob": "llmgw/web/src/components/a3/MobileTabBar.tsx",
+      "impact": [
+        "content",
+        "screenshot"
+      ],
+      "reason": "移动端五槽底栏和快捷菜单变化会影响窄屏路径"
     }
   ],
   "surfaces": [
@@ -80,8 +88,19 @@
         "/"
       ],
       "pagePath": "llmgw/web/src/pages/HomePage.tsx",
+      "changeSources": [
+        "llmgw/web/src/components/CalendarSpend.tsx",
+        "llmgw/web/src/components/OnboardingChecklist.tsx"
+      ],
       "tutorialSourceIds": [
         "chapter-03"
+      ],
+      "anchors": [
+        {
+          "name": "异常横幅2小时静默",
+          "product": "2 小时不再提醒",
+          "tutorial": "2 小时不再提醒"
+        }
       ]
     },
     {
@@ -96,6 +115,7 @@
         "llmgw/web/src/components/LogTableSettings.tsx",
         "llmgw/web/src/components/LogEntityHoverCard.tsx",
         "llmgw/web/src/components/LogEntityIcon.tsx",
+        "llmgw/web/src/components/SpeechRateBoost.tsx",
         "llmgw/web/src/lib/logsHelpers.ts"
       ],
       "tutorialSourceIds": [
@@ -246,6 +266,13 @@
         "/pools"
       ],
       "pagePath": "llmgw/web/src/pages/LogicalModelsPage.tsx",
+      "changeSources": [
+        "llmgw/web/src/components/a3/FlatPoolWorkbench.tsx",
+        "llmgw/web/src/components/a3/BatchReplaceUpstreamPanel.tsx",
+        "llmgw/web/src/components/a3/ModelContractSnippetPanel.tsx",
+        "llmgw/web/src/components/ModelCreationPanel.tsx",
+        "llmgw/web/src/components/ModelUpgradePanel.tsx"
+      ],
       "tutorialSourceIds": [
         "chapter-08",
         "chapter-17",
@@ -254,6 +281,28 @@
         "practical-image-02",
         "practical-image-03",
         "practical-image-04"
+      ],
+      "anchors": [
+        {
+          "name": "内置标准服务分层",
+          "product": "系统内置标准服务",
+          "tutorial": "系统内置标准服务"
+        },
+        {
+          "name": "对外原始型号分层",
+          "product": "对外原始型号",
+          "tutorial": "对外原始型号"
+        },
+        {
+          "name": "一键替换入口",
+          "product": "一键替换",
+          "tutorial": "一键替换"
+        },
+        {
+          "name": "调用契约页签",
+          "product": "调用契约",
+          "tutorial": "调用契约"
+        }
       ]
     },
     {
@@ -263,11 +312,43 @@
         "/exchanges"
       ],
       "pagePath": "llmgw/web/src/pages/UpstreamsPage.tsx",
+      "changeSources": [
+        "llmgw/web/src/components/a3/PocketGroupDrawer.tsx",
+        "llmgw/web/src/components/a3/ProviderPocketSubrail.tsx",
+        "llmgw/web/src/components/a3/KeyFlow.tsx",
+        "llmgw/web/src/components/a3/MobileProvidersList.tsx",
+        "llmgw/web/src/components/ModelCatalogSection.tsx",
+        "llmgw/web/src/components/ImageGenContractsSection.tsx"
+      ],
       "tutorialSourceIds": [
         "chapter-06",
+        "chapter-07",
+        "chapter-18",
         "chapter-19",
         "chapter-30",
         "practical-image-01"
+      ],
+      "anchors": [
+        {
+          "name": "上游供应方页签",
+          "product": "供应方",
+          "tutorial": "供应方"
+        },
+        {
+          "name": "转接上游页签",
+          "product": "转接上游",
+          "tutorial": "转接上游"
+        },
+        {
+          "name": "模型名录页签",
+          "product": "模型名录",
+          "tutorial": "模型名录"
+        },
+        {
+          "name": "生图契约页签",
+          "product": "生图契约",
+          "tutorial": "生图契约"
+        }
       ]
     },
     {
@@ -457,6 +538,7 @@
       ],
       "pagePath": "llmgw/web/src/pages/OverviewPage.tsx",
       "changeSources": [
+        "llmgw/web/src/components/a3/FailoverReadinessPanel.tsx",
         "llmgw/console-api/Governance/*.cs",
         "llmgw/serving/GatewayRuntimeGovernance.cs",
         "prd-api/src/PrdAgent.Core/LlmGateway/GatewayGovernanceRecords.cs"
@@ -484,6 +566,13 @@
             "077-usage-overview"
           ]
         }
+      ],
+      "anchors": [
+        {
+          "name": "防中断检查入口",
+          "product": "防中断检查",
+          "tutorial": "防中断检查"
+        }
       ]
     },
     {
@@ -492,9 +581,26 @@
         "/settings"
       ],
       "pagePath": "llmgw/web/src/pages/SettingsPage.tsx",
+      "changeSources": [
+        "llmgw/web/src/components/a3/BarkAlertCenterCard.tsx",
+        "llmgw/web/src/components/a3/QuickPricingFillPanel.tsx"
+      ],
       "tutorialSourceIds": [
         "chapter-02",
+        "chapter-29",
         "chapter-32"
+      ],
+      "anchors": [
+        {
+          "name": "Bark 提醒页签",
+          "product": "手机提醒（Bark）",
+          "tutorial": "手机提醒（Bark）"
+        },
+        {
+          "name": "补齐模型单价页签",
+          "product": "补齐模型单价",
+          "tutorial": "补齐模型单价"
+        }
       ]
     },
     {

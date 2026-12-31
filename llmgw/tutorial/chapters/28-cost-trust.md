@@ -18,7 +18,7 @@
 
 > 每做完一个编号步骤，就核对紧接在步骤下方的圈选图。同一步有两张图时，第一张确认入口或全貌，第二张确认字段或结果。
 
-1. 从[[第 20 章：配置 PromptPolicy|第 20 章]] chat 请求详情记下 chat requestId、实际模型 `stub-chat`、Provider 和费用状态。不要误用 vision requestId。由于[[第 7 章：配置第一个模型|第 7 章]]未填写价格，estimated 必须显示“未知”，不能显示 0。
+1. 从[[第 20 章：配置 PromptPolicy|第 20 章]] chat 请求详情记下 chat requestId、实际模型 `stub-chat`、Provider 和费用状态。不要误用 vision requestId。由于[[第 7 章：配置上游模型、名录与生图契约|第 7 章]]未填写价格，estimated 必须显示“未知”，不能显示 0。
 
 **图 007 费用可信度分币种显示覆盖率，unknown 不写成 0**
 
@@ -83,4 +83,4 @@ dotnet test prd-api/PrdAgent.sln --no-restore \
 
 ## 下一章
 
-点击 [[第 29 章：运行治理与发布检查]]，了解哪些运行信息只属于内部治理，而不应占据普通用户首页。
+点击 [[第 29 章：防中断检查与主动治理]]，学习扫描近 7 天备用就绪、无损演练和 Bark 手机提醒。
