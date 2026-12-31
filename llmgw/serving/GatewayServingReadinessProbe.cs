@@ -446,14 +446,14 @@ public sealed class GatewayServingReadinessProbe : IGatewayServingReadinessProbe
     /// 不点名的请求会挑中**哪一条**对外模型。与运行时 TryResolveDefaultLogicalModelAsync 同序：
     /// 先按认领挑（认领是排他的，挑中之后成败就看它自己），一条认领都没有才看这个用途的默认。
     ///
-    /// 排序与匹配口径都跟着运行时：DisplayOrder 再 PublicId，认领按 Ordinal 比
-    /// （运行时那一层是 Mongo 的 AnyEq，大小写敏感）。
+    /// 排序与匹配口径都跟着运行时：DisplayOrder 再 PublicId，认领按 OrdinalIgnoreCase 比
+    /// （与运行时 TryResolveDefaultLogicalModelAsync 的 GatewayAppCallerIdentity.Collation 一致）。
     ///
-    /// 收成一个函数，是因为 serving 里有两个组件要问同一个问题（router 与 scenario-capability）。
+    /// 收成一个函数，是因为 serving 里有多个组件要问同一个问题（router、scenario-capability 与推荐目录）。
     /// 各写一遍的后果不是不一致的代码，是**不一致的结论**：一个组件扫遍全部同用途模型说
     /// 「有能接的」，而运行时按认领只会选中那一条并失败——灯替一条根本不会走的路作了保。
     /// </summary>
-    private static GatewayLogicalModel? SelectUnnamedCatcher(
+    public static GatewayLogicalModel? SelectUnnamedCatcher(
         IEnumerable<GatewayLogicalModel> sameTypeCandidates,
         string appCallerCode)
     {
@@ -463,7 +463,7 @@ public sealed class GatewayServingReadinessProbe : IGatewayServingReadinessProbe
             .ToList();
 
         var claimed = ordered.FirstOrDefault(x => x.DefaultForAppCallerCodes
-            .Contains(appCallerCode, StringComparer.Ordinal));
+            .Contains(appCallerCode, StringComparer.OrdinalIgnoreCase));
         if (claimed is not null) return claimed;
 
         return ordered.FirstOrDefault(x => x.IsDefaultForType);

@@ -38,6 +38,7 @@ import type {
   CreateModelOfferingRequest,
   ExchangeItem,
   ExchangeOptionItem,
+  LogicalModelCatalogTier,
   LogicalModelItem,
   LogicalModelUsageItem,
   ModelItem,
@@ -62,6 +63,8 @@ import { ModelOfferingTestPanel } from '@/components/ModelOfferingTestPanel';
 import { ModelCreationPanel } from '@/components/ModelCreationPanel';
 import { CollectionView, CollectionDetailPane, CollectionPaneTab } from '@/components/CollectionView';
 import { FlatPoolWorkbench, formatStrategyLabel } from '@/components/a3/FlatPoolWorkbench';
+import { BatchReplaceUpstreamPanel } from '@/components/a3/BatchReplaceUpstreamPanel';
+import { ModelContractSnippetPanel } from '@/components/a3/ModelContractSnippetPanel';
 
 const inputStyle: React.CSSProperties = {
   ...FIELD_INPUT,
@@ -91,6 +94,10 @@ export function LogicalModelsPage() {
   /** 正在看调用全貌的那个模型。和「展开」分开：一个给配置，一个给推演。 */
   const [traceFor, setTraceFor] = useState<string | null>(null);
   const [upgradeFor, setUpgradeFor] = useState<string | null>(null);
+  const [contractFor, setContractFor] = useState<string | null>(null);
+  const [tierFilter, setTierFilter] = useState<'all' | LogicalModelCatalogTier>('all');
+  const [typeFilter, setTypeFilter] = useState<string>('all');
+  const [replaceOpen, setReplaceOpen] = useState(false);
   const [batchProgress, setBatchProgress] = useState<string | null>(null);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const [error, setError] = useState<string | null>(null);
@@ -197,6 +204,19 @@ export function LogicalModelsPage() {
     if (!res.success) { failNotice(res.error?.message || '更新路由策略失败'); return; }
     setItems((prev) => prev?.map((x) => x.id === item.id ? res.data : x) || null);
     okNotice(`「${item.name}」已切换为${formatStrategyLabel(routingStrategy)}`);
+  }
+
+  async function updateCatalogMeta(
+    item: LogicalModelItem,
+    patch: { catalogTier?: LogicalModelCatalogTier; fallbackTargetPublicId?: string; deprecated?: boolean },
+    label: string,
+  ) {
+    setBusy(`meta:${item.id}`);
+    const res = await updateLogicalModel(item.id, patch);
+    setBusy(null);
+    if (!res.success) { failNotice(res.error?.message || `更新${label}失败`); return; }
+    setItems((prev) => prev?.map((x) => x.id === item.id ? res.data : x) || null);
+    okNotice(`「${item.name}」已更新${label}`);
   }
 
   async function saveAliases(item: LogicalModelItem, value: string) {
@@ -439,15 +459,51 @@ export function LogicalModelsPage() {
     setBusy(null);
   }
 
-  const selectedItem = items?.find((item) => item.id === (expanded || traceFor || upgradeFor));
+  const selectedItem = items?.find((item) => item.id === (expanded || traceFor || upgradeFor || contractFor));
+  const scopedItems = useMemo(
+    () => (items ?? []).filter((item) => (!taskCaller || !taskType ? true : item.modelType === taskType)),
+    [items, taskCaller, taskType],
+  );
+  const tierCounts = useMemo(() => {
+    let builtin = 0;
+    let pinned = 0;
+    for (const item of scopedItems) {
+      if (resolveCatalogTier(item) === 'builtin_service') builtin += 1;
+      else pinned += 1;
+    }
+    return { all: scopedItems.length, builtin, pinned };
+  }, [scopedItems]);
+  const availableTypes = useMemo(
+    () => Array.from(new Set(scopedItems.map((item) => item.modelType))).sort(),
+    [scopedItems],
+  );
+  const visibleCatalogItems = useMemo(
+    () => scopedItems.filter((item) => {
+      if (tierFilter !== 'all' && resolveCatalogTier(item) !== tierFilter) return false;
+      if (typeFilter !== 'all' && item.modelType !== typeFilter) return false;
+      return true;
+    }),
+    [scopedItems, tierFilter, typeFilter],
+  );
+
   function renderSelectedDetails() {
     if (!selectedItem) return null;
     const item = selectedItem;
     if (upgradeFor === item.id) return <ModelUpgradePanel key={item.id} logicalModelId={item.id} onRoutingChanged={() => void reload()} />;
+    if (contractFor === item.id) {
+      return (
+        <div className="lg-logical-model-detail" style={{ padding: `0 ${CARD_PADDING}px ${CARD_PADDING}px` }}>
+          <ModelContractSnippetPanel item={item} />
+        </div>
+      );
+    }
     const routes = describeRoutes(item, models);
     const health = summarizeHealth(item, routes);
     const tracing = traceFor === item.id;
     const open = expanded === item.id;
+    const sameTypeFallbackCandidates = (items ?? []).filter(
+      (candidate) => candidate.id !== item.id && candidate.modelType === item.modelType,
+    );
     return <>
                   {tracing ? (
                     <div className="lg-logical-model-detail" style={{ padding: `0 ${CARD_PADDING}px ${CARD_PADDING}px var(--logical-detail-indent, 46px)` }}>
@@ -503,6 +559,54 @@ export function LogicalModelsPage() {
                           </>
                         ) : null}
                       </div>
+
+                      {canWrite ? (
+                        <div style={{ display: 'flex', alignItems: 'center', gap: GAP.normal, flexWrap: 'wrap' }}>
+                          <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 'var(--fs-caption)', color: 'var(--text-secondary)' }}>
+                            <span>目录分层</span>
+                            <select
+                              aria-label={`${item.name} 目录分层`}
+                              value={resolveCatalogTier(item)}
+                              disabled={busy === `meta:${item.id}`}
+                              onChange={(event) => void updateCatalogMeta(item, { catalogTier: event.target.value as LogicalModelCatalogTier }, '目录分层')}
+                              style={{ ...inputStyle, width: 152 }}
+                            >
+                              <option value="builtin_service">系统内置标准服务</option>
+                              <option value="pinned_model">对外原始型号</option>
+                            </select>
+                          </label>
+                          <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 'var(--fs-caption)', color: 'var(--text-secondary)' }}>
+                            <span>同用途回退</span>
+                            <select
+                              aria-label={`${item.name} 同用途回退目标`}
+                              value={item.fallbackTargetPublicId || ''}
+                              disabled={busy === `meta:${item.id}`}
+                              onChange={(event) => void updateCatalogMeta(item, { fallbackTargetPublicId: event.target.value }, '同用途回退目标')}
+                              style={{ ...inputStyle, width: 184 }}
+                            >
+                              <option value="">不指定（严格模式）</option>
+                              {item.fallbackTargetPublicId && !sameTypeFallbackCandidates.some((c) => c.publicId === item.fallbackTargetPublicId) ? (
+                                <option value={item.fallbackTargetPublicId}>
+                                  {item.fallbackTargetPublicId}（已失效/不存在）
+                                </option>
+                              ) : null}
+                              {sameTypeFallbackCandidates.map((candidate) => (
+                                <option key={candidate.id} value={candidate.publicId}>
+                                  {candidate.publicId} · {candidate.name}
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            disabled={busy === `meta:${item.id}`}
+                            onClick={() => void updateCatalogMeta(item, { deprecated: !item.deprecated }, item.deprecated ? '取消旧版标记' : '旧版标记')}
+                          >
+                            {item.deprecated ? '取消旧版标记' : '标为旧版'}
+                          </Button>
+                        </div>
+                      ) : null}
 
                       {aliasDraft?.id === item.id && canWrite ? <div style={{ ...INSET_BLOCK, display: 'flex', flexDirection: 'column', gap: GAP.tight }}>
                         <span style={HINT_TEXT}>兼容旧标识，一行一个</span>
@@ -669,7 +773,7 @@ export function LogicalModelsPage() {
       <PageHeader
         title="公开模型"
         actions={<>
-          <HelpPopover label="模型帮助">公开标识供业务请求使用。配置上游后，请核对启用状态、用途与允许范围，并测试线路；删除会检查使用位置和运行中任务。</HelpPopover>
+          <HelpPopover label="模型帮助" align="end">公开标识供业务请求使用。配置上游后，请核对启用状态、用途与允许范围，并测试线路；删除会检查使用位置和运行中任务。</HelpPopover>
           {canWrite ? <Button variant="primary" size="sm" onClick={() => setCreateOpen(value => !value)}>{createOpen ? '收起新建' : '新建模型'}</Button> : null}
         </>}
       />
@@ -687,12 +791,32 @@ export function LogicalModelsPage() {
           {modelTypesError ? <InlineAlert tone="error">{modelTypesError}</InlineAlert> : null}
           <ModelCreationPanel models={models} exchanges={exchanges} modelTypes={modelTypes} onCancel={() => setCreateOpen(false)} onCreated={(item, needsBinding) => {
             setItems(previous => [...(previous ?? []).filter(existing => existing.id !== item.id), item]);
-            setCreateOpen(false); setTraceFor(null); setUpgradeFor(null); setExpanded(item.id); setConfigurationOpen(false);
+            setCreateOpen(false); setTraceFor(null); setUpgradeFor(null); setContractFor(null); setExpanded(item.id); setConfigurationOpen(false);
             if (needsBinding) openNewOffering(item.id);
             okNotice(needsBinding ? `「${item.name}」已创建，请绑定上游。` : `「${item.name}」已登记并绑定上游。`);
             void reload();
           }} />
         </Card> : null}
+
+        {replaceOpen && canWrite && !taskCaller && items ? (
+          <BatchReplaceUpstreamPanel
+            items={items}
+            selectedIds={selectedIds}
+            onSelectIds={setSelectedIds}
+            models={models}
+            exchanges={exchanges}
+            platforms={platforms}
+            onClose={() => setReplaceOpen(false)}
+            onApplied={async (result) => {
+              await reload();
+              if (result.failedCount > 0) {
+                failNotice(`部分对照模型替换失败：已替换 ${result.replacedCount} 项，失败 ${result.failedCount} 项${result.skippedCount > 0 ? `，跳过 ${result.skippedCount} 项` : ''}`);
+                return;
+              }
+              okNotice(`已将 ${result.replacedCount} 个公开模型对照切换至 ${result.targetUpstreamModel || result.targetLabel}${result.skippedCount > 0 ? `（跳过 ${result.skippedCount} 项）` : ''}`);
+            }}
+          />
+        ) : null}
 
         {items === null && !error ? <SectionLoader text="正在加载逻辑模型目录" /> : null}
 
@@ -705,11 +829,70 @@ export function LogicalModelsPage() {
         {items !== null && items.length > 0 && !routingRefreshFailed ? (
           <div className="lg-collection-workspace">
           <Card className="lg-logical-model-list lg-collection-list" style={{ padding: 0 }}>
-            <CollectionView continuous pageSize={20} initialFilter="enabled" toolbarActions={canWrite && !taskCaller ? <Button size="sm" variant="ghost" onClick={() => setSelectedIds(new Set(items.filter(item => !item.enabled).map(item => item.id)))}>选择已停用</Button> : null} afterToolbar={canWrite && !taskCaller && selectedIds.size > 0 ? <div className="lg-model-batch-actions"><span style={HINT_TEXT}>已选 {selectedIds.size} 项</span>{batchProgress ? <SectionLoader text={batchProgress}/> : null}<Button size="sm" disabled={busy !== null || !selectedIds.size} onClick={() => void removeSelected()}>删除所选</Button>{selectedIds.size ? <Button size="sm" variant="ghost" onClick={() => setSelectedIds(new Set())}>取消选择</Button> : null}</div> : null} items={taskCaller && taskType ? items.filter(item => item.modelType === taskType) : items} placeholder="搜索模型名称或公开标识" searchText={(item) => `${item.name} ${item.publicId}`} filters={[{ value: 'enabled', label: '已启用', matches: (item) => item.enabled }, { value: 'disabled', label: '已停用', matches: (item) => !item.enabled }]}>
+            <CollectionView
+              continuous
+              pageSize={20}
+              initialFilter="enabled"
+              toolbarActions={canWrite && !taskCaller ? <>
+                <Button size="sm" variant="ghost" onClick={() => setReplaceOpen((open) => !open)}>{replaceOpen ? '收起替换' : '一键替换'}</Button>
+                <Button size="sm" variant="ghost" onClick={() => setSelectedIds(new Set(items.filter(item => !item.enabled).map(item => item.id)))}>选择已停用</Button>
+              </> : null}
+              afterToolbar={<>
+                <div className="lg-lm-tier-bar" role="region" aria-label="模型分层筛选">
+                  <div className="lg-lm-tier-tabs" role="tablist" aria-label="目录分层">
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={tierFilter === 'all'}
+                      className={`lg-lm-tier-tab${tierFilter === 'all' ? ' is-active' : ''}`}
+                      onClick={() => setTierFilter('all')}
+                    >
+                      全部 {tierCounts.all}
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={tierFilter === 'builtin_service'}
+                      className={`lg-lm-tier-tab${tierFilter === 'builtin_service' ? ' is-active' : ''}`}
+                      onClick={() => setTierFilter('builtin_service')}
+                    >
+                      系统内置标准服务 {tierCounts.builtin}
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={tierFilter === 'pinned_model'}
+                      className={`lg-lm-tier-tab${tierFilter === 'pinned_model' ? ' is-active' : ''}`}
+                      onClick={() => setTierFilter('pinned_model')}
+                    >
+                      对外原始型号 {tierCounts.pinned}
+                    </button>
+                  </div>
+                  {!taskCaller && availableTypes.length > 1 ? (
+                    <select
+                      aria-label="用途筛选"
+                      className="lg-lm-type-select"
+                      value={typeFilter}
+                      onChange={(event) => setTypeFilter(event.target.value)}
+                    >
+                      <option value="all">全部用途</option>
+                      {availableTypes.map((type) => (
+                        <option key={type} value={type}>{type}</option>
+                      ))}
+                    </select>
+                  ) : null}
+                </div>
+                {canWrite && !taskCaller && selectedIds.size > 0 ? <div className="lg-model-batch-actions"><span style={HINT_TEXT}>已选 {selectedIds.size} 项</span>{batchProgress ? <SectionLoader text={batchProgress}/> : null}<Button size="sm" variant="ghost" disabled={busy !== null} onClick={() => setReplaceOpen(true)}>一键替换对照模型</Button><Button size="sm" disabled={busy !== null || !selectedIds.size} onClick={() => void removeSelected()}>删除所选</Button>{selectedIds.size ? <Button size="sm" variant="ghost" onClick={() => setSelectedIds(new Set())}>取消选择</Button> : null}</div> : null}
+              </>}
+              items={visibleCatalogItems}
+              placeholder="搜索模型名称或公开标识"
+              searchText={(item) => `${item.name} ${item.publicId} ${item.primaryUpstreamModel || ''}`}
+              filters={[{ value: 'enabled', label: '已启用', matches: (item) => item.enabled }, { value: 'disabled', label: '已停用', matches: (item) => !item.enabled }]}
+            >
             {(pageItems) => <>
             <div className="lg-logical-model-grid lg-logical-model-heading" style={{ ...ROW_GRID, ...ROW_HEAD }}>
               <span style={COL_CAP}>模型</span>
-              <span style={COL_CAP}>上游线路与单价</span>
+              <span style={COL_CAP}>对照上游与单价</span>
               <span style={COL_CAP}>近 30 天 Gateway 估算</span>
               <span style={COL_CAP}>状态</span>
               <span />
@@ -720,6 +903,20 @@ export function LogicalModelsPage() {
               const stat = usage?.get(item.publicId) ?? null;
               const open = expanded === item.id;
               const health = summarizeHealth(item, routes);
+              const tier = resolveCatalogTier(item);
+              const primaryUpstream = item.primaryUpstreamModel || routes[0]?.upstreamModelId || routes[0]?.label || null;
+              const routeLead = primaryUpstream
+                ? (tier === 'builtin_service'
+                  ? `对照 ${primaryUpstream} · ${routes.length} 条线路`
+                  : `${primaryUpstream} · ${routes.length} 条线路`)
+                : `${routes.length} 条线路 · ${formatStrategyLabel(item.routingStrategy)}`;
+              const routeSub = routes[0]
+                ? `${routes[0].label} · ${routes[0].price} · ${formatStrategyLabel(item.routingStrategy)}`
+                : '没有上游线路';
+              const usageCostText = stat ? formatUsageCost(stat.totalCostUsd, stat.totalCostCny ?? 0, stat.unpricedCalls) : '';
+              const usageSubText = stat
+                ? `${formatCount(stat.totalCalls)} 次${stat.unpricedCalls > 0 ? ` · ${formatCount(stat.unpricedCalls)} 未计价` : ''}`
+                : '';
               return (
                 <div key={item.id} style={{
                   borderTop: '1px solid var(--border-subtle)',
@@ -730,48 +927,56 @@ export function LogicalModelsPage() {
                   <div className="lg-logical-model-grid" style={ROW_GRID}>
                     <span style={{ display: 'flex', alignItems: 'center', gap: GAP.normal, minWidth: 0 }}>
                       {canWrite && !taskCaller ? <input type="checkbox" aria-label={`选择 ${item.name}`} checked={selectedIds.has(item.id)} onChange={event => setSelectedIds(previous => { const next = new Set(previous); if (event.target.checked) next.add(item.id); else next.delete(item.id); return next; })} /> : null}<UpstreamMark hints={[routes[0]?.providerName, routes[0]?.upstreamModelId, item.publicId]} />
-                      <span style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 }}>
-                        <span style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', minWidth: 0 }}>
-                          <strong title={item.name} style={{ fontSize: 'var(--fs-body)', whiteSpace: 'normal', overflowWrap: 'anywhere' }}>{item.name}</strong>
-                          <Chip label={item.identityKind === 'stable' ? '跟随升级' : '固定版本'} color="var(--text-secondary)" bg="var(--bg-elevated)" />
+                      <span style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0, flex: '1 1 0' }}>
+                        <span className="lg-lm-primary-row">
+                          <strong title={item.name} style={{ fontSize: 'var(--fs-body)' }}>{item.name}</strong>
+                          <Chip
+                            label={tier === 'builtin_service' ? '内置服务' : '原始型号'}
+                            color={tier === 'builtin_service' ? 'var(--accent)' : 'var(--text-secondary)'}
+                            bg={tier === 'builtin_service' ? 'var(--accent-soft)' : 'var(--bg-elevated)'}
+                          />
                           {item.isDefaultForType ? <Chip label="默认" color="var(--accent)" bg="var(--accent-soft)" title="没点名时用它" /> : null}
-                          {item.defaultForAppCallerCodes.length ? <Chip label={`指定 ${item.defaultForAppCallerCodes.length}`} color="var(--ok)" bg="var(--ok-bg)" title={item.defaultForAppCallerCodes.join('\n')} /> : null}
+                          {item.deprecated ? <Chip label="旧版" color="var(--warn)" bg="var(--warn-bg)" title={item.fallbackTargetPublicId ? `回退至 ${item.fallbackTargetPublicId}` : '已标记旧版'} /> : null}
+                          {!item.isDefaultForType && !item.deprecated && item.defaultForAppCallerCodes.length ? <Chip label={`指定 ${item.defaultForAppCallerCodes.length}`} color="var(--ok)" bg="var(--ok-bg)" title={item.defaultForAppCallerCodes.join('\n')} /> : null}
                         </span>
-                        <span className="lg-collection-model-identity" title={`${item.publicId} · ${describeScope(item.allowedAppCallerCodes)}`} style={{ fontFamily: 'var(--font-sans)', fontSize: 'var(--fs-caption)', color: 'var(--text-muted)' }}>
+                        <span
+                          className="lg-collection-model-identity lg-lm-secondary-row"
+                          title={`${item.publicId} · ${describeScope(item.allowedAppCallerCodes)}${item.versionTag ? ` · 版本 ${item.versionTag}` : ''}${item.fallbackTargetPublicId ? ` · 回退 ${item.fallbackTargetPublicId}` : ''}`}
+                        >
                           {item.publicId}
                         </span>
                       </span>
                     </span>
 
-                    <span className="lg-collection-routes-summary lg-logical-model-routes">
-                      <span>{routes.length} 条线路 · {formatStrategyLabel(item.routingStrategy)}</span>
-                      <span style={HINT_TEXT}>{routes[0] ? `${routes[0].label} · ${routes[0].price}` : '没有上游线路'}</span>
+                    <span className="lg-collection-routes-summary lg-logical-model-routes" title={`${routeLead} | ${routeSub}`}>
+                      <span>{routeLead}</span>
+                      <span style={HINT_TEXT}>{routeSub}</span>
                     </span>
 
-                    <span style={{ display: 'flex', alignItems: 'center', gap: GAP.normal, flexWrap: 'wrap' }} aria-label="近 30 天用量">
+                    <span className="lg-lm-usage-cell" aria-label="近 30 天用量">
                       <span className="lg-logical-model-field-label">近 30 天用量</span>
                       {stat ? (
                         <>
-                          <UsageSparkline values={stat.dailyCalls} title={`近 30 天 ${stat.totalCalls} 次调用`} />
-                          <span style={{ display: 'flex', flexDirection: 'column' }}>
-                            <span style={{ ...MONO_META, color: 'var(--text-primary)' }}>{formatUsageCost(stat.totalCostUsd, stat.unpricedCalls)}</span>
-                            <span style={HINT_TEXT}>Gateway 估算 · {formatCount(stat.totalCalls)} 次{stat.unpricedCalls > 0 ? ` · ${formatCount(stat.unpricedCalls)} 次未计价` : ''}</span>
+                          <UsageSparkline width={54} height={22} values={stat.dailyCalls} title={`近 30 天 ${stat.totalCalls} 次调用`} />
+                          <span className="lg-lm-usage-text" title={`${usageCostText} · ${usageSubText}`}>
+                            <span style={{ ...MONO_META, color: 'var(--text-primary)' }}>{usageCostText}</span>
+                            <span style={HINT_TEXT}>{usageSubText}</span>
                           </span>
                         </>
                       ) : <span style={HINT_TEXT}>暂无</span>}
                     </span>
 
-                    <span style={{ display: 'flex', alignItems: 'center', gap: GAP.normal, minWidth: 0 }}>
+                    <span className="lg-lm-status-cell" title={health.text}>
                       <span aria-hidden style={{ width: 7, height: 7, borderRadius: 999, flexShrink: 0, background: health.dot }} />
-                      <span style={{ fontSize: 'var(--fs-secondary)', color: health.tone === 'warn' ? 'var(--warn)' : 'var(--text-secondary)' }}>{health.text}</span>
+                      <span className="lg-lm-status-text" style={{ fontSize: 'var(--fs-secondary)', color: health.tone === 'warn' ? 'var(--warn)' : 'var(--text-secondary)' }}>{health.text}</span>
                     </span>
 
                     <span className="lg-logical-model-actions" style={{ display: 'flex', alignItems: 'center', gap: GAP.tight, justifyContent: 'flex-end', flexWrap: 'wrap' }}>
                       {/* 「调用全貌」独立于「展开」：展开给的是可改的配置，全貌给的是
                           「现在发一个请求会落到谁」。后者是人最想确认、而配置项答不出的那件事。 */}
-                      <Button size="sm" variant="ghost" aria-expanded={open} onClick={() => { setConfigurationOpen(false); setTraceFor(null); setUpgradeFor(null); setExpanded((x) => (x === item.id ? null : item.id)); }}>
+                      <Button size="sm" variant="ghost" aria-expanded={open} onClick={() => { setConfigurationOpen(false); setTraceFor(null); setUpgradeFor(null); setContractFor(null); setExpanded((x) => (x === item.id ? null : item.id)); }}>
                         <span style={{ whiteSpace: 'nowrap' }}>{open ? '收起' : '查看'}</span>
-                      </Button>{canWrite ? <><Button size="sm" variant="ghost" onClick={() => { setTraceFor(null); setUpgradeFor(null); setExpanded(item.id); setConfigurationOpen(false); openNewOffering(item.id); }}>绑定上游</Button><Button size="sm" variant="ghost" disabled={!item.offerings.some(offering => offering.enabled)} onClick={() => { setTraceFor(null); setUpgradeFor(null); setExpanded(item.id); setConfigurationOpen(false); setOfferingFor(null); setEditingOfferingId(null); setTestingOfferingId(item.offerings.find(offering => offering.enabled)?.id || null); }}>测试</Button><Button size="sm" variant="ghost" disabled={busy !== null} onClick={() => void removeLogical(item)}>删除</Button></> : null}
+                      </Button>{canWrite ? <><Button size="sm" variant="ghost" onClick={() => { setTraceFor(null); setUpgradeFor(null); setContractFor(null); setExpanded(item.id); setConfigurationOpen(false); openNewOffering(item.id); }}>绑定上游</Button><Button size="sm" variant="ghost" disabled={!item.offerings.some(offering => offering.enabled)} onClick={() => { setTraceFor(null); setUpgradeFor(null); setContractFor(null); setExpanded(item.id); setConfigurationOpen(false); setOfferingFor(null); setEditingOfferingId(null); setTestingOfferingId(item.offerings.find(offering => offering.enabled)?.id || null); }}>测试</Button><Button size="sm" variant="ghost" disabled={busy !== null} onClick={() => void removeLogical(item)}>删除</Button></> : null}
                     </span>
                   </div>
 
@@ -782,7 +987,7 @@ export function LogicalModelsPage() {
             </>}
             </CollectionView>
           </Card>
-          {selectedItem ? <CollectionDetailPane key={selectedItem.id} title={selectedItem.name} identifier={selectedItem.publicId} onClose={() => { setExpanded(null); setTraceFor(null); setUpgradeFor(null); setOfferingFor(null); setEditingOfferingId(null); setTestingOfferingId(null); }} tabs={<><CollectionPaneTab active={Boolean(expanded) && !configurationOpen} onClick={() => {setConfigurationOpen(false);setTraceFor(null);setUpgradeFor(null);setExpanded(selectedItem.id);}}>上游线路</CollectionPaneTab><CollectionPaneTab active={Boolean(expanded) && configurationOpen} onClick={() => {setConfigurationOpen(true);setTraceFor(null);setUpgradeFor(null);setExpanded(selectedItem.id);}}>模型配置</CollectionPaneTab><CollectionPaneTab active={Boolean(traceFor)} onClick={() => {setExpanded(null);setUpgradeFor(null);setTraceFor(selectedItem.id);}}>调用全貌</CollectionPaneTab>{selectedItem.identityKind === 'stable' ? <CollectionPaneTab active={upgradeFor === selectedItem.id} onClick={() => {setExpanded(null);setTraceFor(null);setUpgradeFor(selectedItem.id);}}>升级策略</CollectionPaneTab> : null}</>}>
+          {selectedItem ? <CollectionDetailPane key={selectedItem.id} title={selectedItem.name} identifier={selectedItem.publicId} onClose={() => { setExpanded(null); setTraceFor(null); setUpgradeFor(null); setContractFor(null); setOfferingFor(null); setEditingOfferingId(null); setTestingOfferingId(null); }} tabs={<><CollectionPaneTab active={Boolean(expanded) && !configurationOpen} onClick={() => {setConfigurationOpen(false);setTraceFor(null);setUpgradeFor(null);setContractFor(null);setExpanded(selectedItem.id);}}>上游线路</CollectionPaneTab><CollectionPaneTab active={Boolean(expanded) && configurationOpen} onClick={() => {setConfigurationOpen(true);setTraceFor(null);setUpgradeFor(null);setContractFor(null);setExpanded(selectedItem.id);}}>模型配置</CollectionPaneTab><CollectionPaneTab active={Boolean(contractFor)} onClick={() => {setExpanded(null);setTraceFor(null);setUpgradeFor(null);setContractFor(selectedItem.id);}}>调用契约</CollectionPaneTab><CollectionPaneTab active={Boolean(traceFor)} onClick={() => {setExpanded(null);setUpgradeFor(null);setContractFor(null);setTraceFor(selectedItem.id);}}>调用全貌</CollectionPaneTab>{selectedItem.identityKind === 'stable' ? <CollectionPaneTab active={upgradeFor === selectedItem.id} onClick={() => {setExpanded(null);setTraceFor(null);setContractFor(null);setUpgradeFor(selectedItem.id);}}>升级策略</CollectionPaneTab> : null}</>}>
             {renderSelectedDetails()}
           </CollectionDetailPane> : null}
           </div>
@@ -968,15 +1173,36 @@ function summarizeHealth(item: LogicalModelItem, routes: RouteView[]): HealthSum
   return { text: '正常', dot: 'var(--ok)', tone: 'ok' };
 }
 
-/** 合计只包含已计价部分；有缺价调用时不能把零合计展示成完整费用。 */
-function formatUsageCost(value: number, unpricedCalls: number): string {
-  if (unpricedCalls > 0) return value > 0 ? `已计价部分 ${formatUsd(value)}` : '费用未知';
-  return formatUsd(value);
+function resolveCatalogTier(item: LogicalModelItem): LogicalModelCatalogTier {
+  if (item.catalogTier === 'builtin_service') return 'builtin_service';
+  if (item.catalogTier === 'pinned_model') return 'pinned_model';
+  if (item.isDefaultForType || item.identityKind === 'stable' || item.publicId.startsWith('default-')) {
+    return 'builtin_service';
+  }
+  return 'pinned_model';
+}
+
+/** 合计只包含已计价部分；同时支持 USD 与 CNY（豆包/火山方舟）原币展示。 */
+function formatUsageCost(usdValue: number, cnyValue: number, unpricedCalls: number): string {
+  const parts: string[] = [];
+  if (Number.isFinite(usdValue) && usdValue > 0) parts.push(formatUsd(usdValue));
+  if (Number.isFinite(cnyValue) && cnyValue > 0) parts.push(formatCny(cnyValue));
+  if (parts.length > 0) {
+    const joined = parts.join(' + ');
+    return unpricedCalls > 0 ? `部分 ${joined}` : joined;
+  }
+  if (unpricedCalls > 0) return '费用未知';
+  return '$0.00';
 }
 
 function formatUsd(value: number): string {
   if (!Number.isFinite(value) || value === 0) return '$0.00';
   return value < 0.01 ? `$${value.toFixed(4)}` : `$${value.toFixed(2)}`;
+}
+
+function formatCny(value: number): string {
+  if (!Number.isFinite(value) || value === 0) return '¥0.00';
+  return value < 0.01 ? `¥${value.toFixed(4)}` : `¥${value.toFixed(2)}`;
 }
 
 function formatCount(value: number): string {

@@ -80,19 +80,32 @@ export function FormGrid({ children, style }: { children: ReactNode; style?: CSS
 }
 
 /**
- * 最近的滚动裁剪框：气泡是 absolute 定位，真正裁掉它的是最近的 overflow 祖先
- * （`.lg-page-body` / `.lg-side-drawer-body` 都是 `overflow-y:auto`），不是视口。
- * 找不到（页面本身滚动）时退回视口。
+ * 最近的滚动/裁剪框：气泡是 absolute 定位，真正裁掉它的是最近的 overflow 祖先
+ * （`.lg-page-shell` / `.lg-page-body` / `.lg-side-drawer-body`）以及视口边缘。
+ * 纵横两向均与视口求交集，确保气泡无论贴右、贴左或贴底都不会被裁切。
  */
-function nearestClipRect(node: HTMLElement): { top: number; bottom: number } {
+function nearestClipRect(node: HTMLElement): { top: number; bottom: number; left: number; right: number } {
+  let top = 0;
+  let bottom = window.innerHeight;
+  let left = 0;
+  let right = window.innerWidth;
   for (let el = node.parentElement; el; el = el.parentElement) {
-    const overflowY = getComputedStyle(el).overflowY;
-    if (overflowY === 'auto' || overflowY === 'scroll' || overflowY === 'hidden') {
+    const cs = getComputedStyle(el);
+    const clipsY = cs.overflowY === 'auto' || cs.overflowY === 'scroll' || cs.overflowY === 'hidden' || cs.overflowY === 'clip';
+    const clipsX = cs.overflowX === 'auto' || cs.overflowX === 'scroll' || cs.overflowX === 'hidden' || cs.overflowX === 'clip';
+    if (clipsY || clipsX) {
       const r = el.getBoundingClientRect();
-      return { top: r.top, bottom: r.bottom };
+      if (clipsY) {
+        top = Math.max(top, r.top);
+        bottom = Math.min(bottom, r.bottom);
+      }
+      if (clipsX) {
+        left = Math.max(left, r.left);
+        right = Math.min(right, r.right);
+      }
     }
   }
-  return { top: 0, bottom: window.innerHeight };
+  return { top, bottom, left, right };
 }
 
 /**
@@ -111,10 +124,33 @@ export function shouldFlipHelpUp(opts: {
 }
 
 /**
+ * 横向贴边保护：优先遵循 preferred，但若该侧会越过裁剪框或视口边界且另一侧更宽裕，
+ * 自动翻转（桌面右上角 ? 向左展开防右侧裁切，移动端折行到左上角时自动向右展开防左侧裁切）。
+ */
+export function resolveHelpAlign(opts: {
+  preferred: 'start' | 'end';
+  triggerLeft: number; triggerRight: number;
+  clipLeft: number; clipRight: number;
+  panelWidth: number; offset?: number;
+}): 'start' | 'end' {
+  const pad = opts.offset ?? 8;
+  const startFits = opts.triggerLeft - pad >= opts.clipLeft && opts.triggerLeft - pad + opts.panelWidth <= opts.clipRight;
+  const endFits = opts.triggerRight + pad <= opts.clipRight && opts.triggerRight + pad - opts.panelWidth >= opts.clipLeft;
+  if (opts.preferred === 'end') {
+    if (endFits) return 'end';
+    if (startFits) return 'start';
+    return (opts.triggerRight - opts.clipLeft) >= (opts.clipRight - opts.triggerLeft) ? 'end' : 'start';
+  }
+  if (startFits) return 'start';
+  if (endFits) return 'end';
+  return (opts.clipRight - opts.triggerLeft) >= (opts.triggerRight - opts.clipLeft) ? 'start' : 'end';
+}
+
+/**
  * 出口一：字段旁的 ?。用来收纳「这个字段怎么填 / 这几个选项什么区别」。
  *
- * `align` 决定浮层往哪边展开：触发点靠近容器右缘时必须用 'end'，
- * 否则 288px 的浮层会越过右边界被祖先的 overflow 裁掉（实测右侧文字被切）。
+ * `align` 指定优先展开方向；打开时按触发点与容器/视口边界自动翻转纵横方向，
+ * 避免在桌面右上角被右边缘裁切，或在移动端折行贴左时被左边缘裁切。
  */
 export function HelpPopover({ label, align = 'start', children }: {
   label: string;
@@ -123,21 +159,30 @@ export function HelpPopover({ label, align = 'start', children }: {
 }) {
   const ref = useRef<HTMLDetailsElement>(null);
   const [up, setUp] = useState(false);
-  // 靠近滚动容器底部时向上展开。气泡是 absolute，既被 overflow 裁掉、又因为不参与
-  // 布局而没法靠滚动够到——长表单末尾那几个字段说明因此整块读不到（Codex P2）。
-  // 横向已有 align='end' 处理，这里补纵向。
+  const [resolvedAlign, setResolvedAlign] = useState<'start' | 'end'>(align);
   const onToggle = () => {
     const el = ref.current;
-    if (!el?.open) { setUp(false); return; }
+    if (!el?.open) {
+      setUp(false);
+      setResolvedAlign(align);
+      return;
+    }
     const trigger = el.querySelector('summary');
     const panel = el.querySelector('div');
     if (!trigger || !panel) return;
     const t = trigger.getBoundingClientRect();
     const clip = nearestClipRect(el);
+    const panelEl = panel as HTMLElement;
     setUp(shouldFlipHelpUp({
       triggerTop: t.top, triggerBottom: t.bottom,
       clipTop: clip.top, clipBottom: clip.bottom,
-      panelHeight: (panel as HTMLElement).offsetHeight,
+      panelHeight: panelEl.offsetHeight,
+    }));
+    setResolvedAlign(resolveHelpAlign({
+      preferred: align,
+      triggerLeft: t.left, triggerRight: t.right,
+      clipLeft: clip.left, clipRight: clip.right,
+      panelWidth: panelEl.offsetWidth || 288,
     }));
   };
   return (
@@ -146,7 +191,7 @@ export function HelpPopover({ label, align = 'start', children }: {
       onToggle={onToggle}
       className={cx(
         'lg-help-popover',
-        align === 'end' && 'lg-help-popover--end',
+        resolvedAlign === 'end' && 'lg-help-popover--end',
         up && 'lg-help-popover--up',
       )}
     >

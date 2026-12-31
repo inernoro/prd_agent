@@ -1,5 +1,6 @@
 using System.Text.RegularExpressions;
 using MongoDB.Bson;
+using PrdAgent.GatewayTransport;
 
 namespace PrdAgent.LlmGw.LogicalModels;
 
@@ -12,6 +13,8 @@ public static class LogicalModelAliasPolicy
         if (aliases.Count > 32) return "兼容标识最多 32 个。";
         if (aliases.Any(x => x.Length is < 2 or > 160 || !Regex.IsMatch(x, "^[a-z0-9][a-z0-9._:/-]*$")))
             return "兼容标识格式不正确，请使用字母、数字及模型标识允许的分隔符。";
+        if (aliases.Any(GatewayModelCatalogPolicy.IsReservedPublicId))
+            return "兼容标识不能使用网关静态目录保留路径（如 recommendations）。";
         if (aliases.Contains(publicId, StringComparer.OrdinalIgnoreCase)) return "公开标识不需要重复登记为兼容标识。";
         return null;
     }
