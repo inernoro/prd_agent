@@ -2,7 +2,7 @@
   "schemaVersion": 2,
   "verifiedAtCommit": "e3878565a1ba3bff497c842d0f03b64ca6d8a55d",
   "verifiedAt": "2026-07-26T00:00:00Z",
-  "verificationMeaning": "原登记图片与正文已按 verifiedAtCommit 逐项读回；新增图片的取证版本另见对应章节图注",
+  "verificationMeaning": "原登记图片已按 verifiedAtCommit 逐项读回；教程正文与导航术语已按当前 main（公开模型、3 口袋轮换、防中断检查、一键替换、按任务日志、Bark 提醒与移动端）重构，A3 界面新截图待远端知识库发布凭据就绪后重拍替换",
   "minimumImagesPerChapter": 2,
   "minimumUniqueImages": 80,
   "minimumEvidenceReferences": 111,

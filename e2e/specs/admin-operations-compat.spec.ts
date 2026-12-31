@@ -3,6 +3,7 @@ import { observeNativeAudio, nativeAudioEvidence } from '../fixtures/admin-opera
 import { test, expect, type Locator, type Page } from "@playwright/test";
 import {
   installOperationsFixtures,
+  openReleaseSettings,
   installEntryMediaFixture,
   target,
   targetName,
@@ -206,7 +207,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
         sshPort:2222,sshUser:'fixture',sshPrivateKeyFingerprint:'fixture-fingerprint',isEnabled:true}]}});
     });
     page.on('request',request=>{if(request.method()==='POST'&&new URL(request.url()).pathname==='/api/releases/targets')targetWrites++;});
-    await page.goto(`http://127.0.0.1:5273/release-center?project=${target.projectId}`);
+    await page.goto(`http://127.0.0.1:5273/release-center/advanced?project=${target.projectId}`);
     if (viewport.width < 768) await page.getByRole('button',{name:'更多操作',exact:true}).click();
     await expect(page.getByRole('button',{name:'新建环境',exact:true})).toBeEnabled();
     expect(hostReads).toBe(0);
@@ -419,7 +420,7 @@ test.afterEach(async ({}, testInfo) => {
   );
 });
 
-for (const route of ['release-console', 'release-center']) {
+for (const route of ['release-console', 'release-center/advanced']) {
   test(`${route} 失效项目不能冒用首项或读取别的发布上下文`, async ({ page }) => {
     const invalidRequests: string[] = [];
     const releaseReads: string[] = [];
@@ -455,7 +456,7 @@ test('失效项目可主动回到全部项目，切换期间不显示旧环境�
   await page.route('**/api/projects', route => route.fulfill({ json: { projects: [
     { id: target.projectId, name: '原项目' }, { id: 'second', name: '新项目' },
   ] } }));
-  await page.goto('http://127.0.0.1:5273/release-center?project=missing-project');
+  await page.goto('http://127.0.0.1:5273/release-center/advanced?project=missing-project');
   const project = page.getByRole('combobox', { name: '项目', exact: true });
   await expect(page.getByRole('alert')).toContainText('项目不在此实例中');
   await project.selectOption({ label: '全部项目' });
@@ -497,12 +498,67 @@ test('失效项目可主动回到全部项目，切换期间不显示旧环境�
   expect(await flashedEmpty.evaluate(read => read())).toBe(false);
 });
 
+for (const width of [1440, 390]) {
+  test(`${width} 发布中心首页：失效项目不读发布数据，选中后只读该项目`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    const hubReads: string[] = [], leaked: string[] = [];
+    page.on('request', request => {
+      const url = new URL(request.url());
+      if (url.pathname === '/api/releases/hub') hubReads.push(url.searchParams.get('project') || '');
+      if (url.pathname.startsWith('/api/') && decodeURIComponent(url.href).includes('missing-project')) leaked.push(url.pathname);
+    });
+    const fixture = await installOperationsFixtures(page);
+    await page.goto('http://127.0.0.1:5273/release-center?project=missing-project');
+    await expect(page.locator('[data-project-missing]')).toContainText('链接里的项目不在这个实例里');
+    expect(hubReads).toEqual([]);
+    const project = page.getByRole('combobox', { name: '项目', exact: true });
+    await expect(project).toHaveValue('');
+    await project.selectOption(target.projectId);
+    await expect(page.locator('[data-hub-ready]')).toBeVisible();
+    await expect(page.getByText(targetName).first()).toBeVisible();
+    await expect(page.getByRole('button', { name: '发布', exact: true }).filter({ visible: true }).first()).toBeEnabled();
+    await expect.poll(() => new URL(page.url()).searchParams.get('project')).toBe(target.projectId);
+    expect(new Set(hubReads)).toEqual(new Set([target.projectId]));
+    expect(leaked).toEqual([]);
+    expect(fixture.writes).toEqual([]);
+  });
+
+  test(`${width} 发布中心首页：项目列表失败后重试在原页面恢复`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    const fixture = await installOperationsFixtures(page);
+    let projectReads = 0;
+    const hubReads: string[] = [];
+    page.on('request', request => {
+      const url = new URL(request.url());
+      if (url.pathname === '/api/releases/hub') hubReads.push(url.searchParams.get('project') || '');
+    });
+    await page.route('**/api/projects', async route => {
+      projectReads++;
+      await route.fulfill(projectReads === 1
+        ? { status: 503, json: { error: '项目清单暂不可用' } }
+        : { json: { projects: [{ id: target.projectId, name: '重试后可选的项目' }] } });
+    });
+    await page.goto(`http://127.0.0.1:5273/release-center?project=${target.projectId}`);
+    const failure = page.getByRole('alert').filter({ hasText: '项目清单暂不可用' });
+    await expect(failure).toBeVisible();
+    expect(hubReads).toEqual([]);
+    await page.evaluate(() => { Object.assign(window, { __projectRetryPageAlive: true }); });
+    await failure.getByRole('button', { name: '重试', exact: true }).click();
+    await expect(page.locator('[data-hub-ready]')).toBeVisible();
+    await expect(page.getByRole('combobox', { name: '项目', exact: true })).toHaveValue(target.projectId);
+    expect(hubReads.every(id => id === target.projectId)).toBe(true);
+    expect(await page.evaluate(() => Reflect.get(window, '__projectRetryPageAlive'))).toBe(true);
+    expect(fixture.writes).toEqual([]);
+  });
+}
+
 async function openProjectReleaseConsole(page: Page) {
   await expect(page).toHaveURL(/\/release-center/);
   const matrix = page.locator('section').filter({ has: page.getByRole('heading', { name: '全部项目环境矩阵', exact: true }) });
   await expect(matrix).toBeVisible();
   await matrix.getByRole('button').filter({ has: page.getByText(targetName, { exact: true }) }).click();
   await expect.poll(() => new URL(page.url()).searchParams.get('project')).toBe(target.projectId);
+  await openReleaseSettings(page);
   await expect(page.getByRole('region', { name: '全部环境', exact: true })).toBeVisible();
   const workbench = page.getByRole('link', { name: '发布工作台', exact: true }).filter({ visible: true });
   if (!await workbench.isVisible()) await page.getByRole('button', { name: '更多操作', exact: true }).click();
@@ -709,7 +765,7 @@ for (const theme of ["light", "dark"])
     }, theme);
     // 发布中心是共享 Dialog 的另一个实际使用方。
     await page.goto(
-      "http://127.0.0.1:5273/release-center?project=fixture-project",
+      "http://127.0.0.1:5273/release-center/advanced?project=fixture-project",
     );
     await page.getByRole("button", { name: "环境与配置", exact: true }).click();
     await page.getByRole("button", { name: "添加环境", exact: true }).click();
@@ -1233,7 +1289,7 @@ for (const width of [390, 1440])
     });
   }
 
-for (const routePath of ['release-console', 'release-center']) {
+for (const routePath of ['release-console', 'release-center/advanced']) {
   for (const width of [1440, 390]) {
     test(`${routePath} ${width} 项目列表失败后刷新在原页面恢复且仍校验项目`, async ({ page }) => {
       await page.setViewportSize({ width, height: 900 });
@@ -1263,7 +1319,7 @@ for (const routePath of ['release-console', 'release-center']) {
       expect(centerProjects.every(project => project === target.projectId)).toBe(true);
       expect(await page.evaluate(() => Reflect.get(window, '__projectRetryPageAlive'))).toBe(true);
       await expect(page.getByRole('combobox', {
-        name: routePath === 'release-center' ? '项目' : '当前项目', exact: true,
+        name: routePath === 'release-center/advanced' ? '项目' : '当前项目', exact: true,
       })).toHaveValue(target.projectId);
       expect(writes).toEqual([]);
     });

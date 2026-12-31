@@ -10,7 +10,7 @@
 
 ## 开始前检查
 
-- Provider、模型、默认池、appCaller、PromptPolicy 和 Exchange 已在隔离环境按前章验收。
+- 上游供应方（含 3 口袋）、上游模型、公开模型、调用方（appCaller）、PromptPolicy 和转接上游（Exchange）已在隔离环境按前章验收。
 - 为每个接入方、环境和用途分别建立 key 计划；不能让多个平台共用一把无法审计的 key。
 - 已确定生产 appCallerCode、团队 scope、预算、速率、有效期、负责人和回滚窗口。
 - [[第 15 章：为测试和正式环境分 key|第 15 章]]已创建 chat production key，它是这条连续故事的旧 key；其明文只在安全 Secret 中，文档只记旧 ServiceKeyId。
@@ -32,7 +32,7 @@
 
 ![图 065 生成结果只在当前时刻展示完整 key，并提示立即保存](https://cds.miduo.org/api/reports/assets/6dc1b657df8a373550e7064b1b4b904e41a954ff39ae624d06f7f67878d9648b.png)
 
-3. 在终端运行 `read -s LLMGW_API_KEY`，粘贴新 key 并回车。使用[[第 10 章：一键生成第一把 key|第 10 章]]保存的 chat cURL，仅删除 `X-Gateway-Dry-Run` 这一行，向[[第 6 章：配置第一个 Provider|第 6 章]]公开教程桩发一次请求；完成后立即运行 `unset LLMGW_API_KEY`。
+3. 在终端运行 `read -s LLMGW_API_KEY`，粘贴新 key 并回车。使用[[第 10 章：一键生成第一把 key|第 10 章]]保存的 chat cURL，仅删除 `X-Gateway-Dry-Run` 这一行，向[[第 6 章：配置上游供应方与 3 口袋轮换|第 6 章]]公开教程桩发一次请求；完成后立即运行 `unset LLMGW_API_KEY`。
 
 **图 067 点击测试固定使用安全 dry-run，结果必须带 requestId 且未访问上游**
 
@@ -86,4 +86,4 @@
 
 ## 下一章
 
-点击 [[第 32 章：术语表与下一步]]，用一张词语地图回顾整本教程并安排日常运营。
+点击 [[第 32 章：术语表、提醒设置与下一步]]，用一张词语地图回顾整本教程并完成提醒设置与周检。

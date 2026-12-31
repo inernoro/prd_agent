@@ -188,6 +188,10 @@ try {
         result.maxGeometryDelta = result.code.present && result.data.present ? Math.max(...['x', 'y', 'width', 'height'].map(k => Math.abs(result.code[k] - result.data[k]))) : null;
         if (!before) {
           assert(result.sameShape, `${route}: code/data shape mismatch`);
+          if (scene.kind === 'project-settings' || scene.kind === 'monitor') {
+            // 两次快照都已经被首帧渐隐改写时，只比较相等仍会漏报。
+            assert.doesNotMatch(result.code.shape, /\bdata-cds-fade-[xy]=/, `${route}: scroll fade on loading placeholder`);
+          }
           // 复杂页面内有固定筛选/说明区；这里只对整页专用轮廓断言无位移。
           if (['settings', 'project-settings', 'personal-settings', 'release-console', 'release-approval', 'project-monitor', 'projects',
             'branches', 'topology', 'release-center', 'release-hub', 'agent-table', 'monitor', 'relations', 'rows', 'branch-detail',

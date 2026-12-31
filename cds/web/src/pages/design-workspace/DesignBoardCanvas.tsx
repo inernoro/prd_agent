@@ -120,6 +120,12 @@ function BoardDialogDescription({ children, className }: { children: ReactNode; 
   return <DialogDescription className={className}>{children}</DialogDescription>;
 }
 import { apiUrl } from '@/lib/api';
+import { syncScrollEdgeFade } from '@/lib/scrollEdgeFade';
+import {
+  computeCenteredReelScrollLeft,
+  createReelMotionController,
+  type ReelMotionController,
+} from './filmstripSmoothScroll';
 import {
   GOVERNANCE_TIERS,
   PRIMARY_SYSTEM_FRAMEWORK_IDS,
@@ -1006,6 +1012,11 @@ export function DesignBoardCanvas({
   }, [initialPresentScope, presentMode, activeBoard.id]);
   const [reviewingSheetId, setReviewingSheetId] = useState<string | null>(null);
   const presentTheaterRef = useRef<HTMLElement | null>(null);
+  const presentReelTrackRef = useRef<HTMLDivElement | null>(null);
+  const reelMotionRef = useRef<ReelMotionController | null>(null);
+  const reelLastKeyRef = useRef<string | null>(null);
+  const reelLastScopeRef = useRef<'all' | 'sheet' | null>(null);
+  const reelSuppressClickUntilRef = useRef<number>(0);
   const lastPointerRef = useRef<{ x: number; y: number } | null>(null);
   const [presentStageSize, setPresentStageSize] = useState<{ w: number; h: number }>({ w: 1280, h: 720 });
   const [zoom, setZoom] = useState(0.86);
@@ -1297,18 +1308,25 @@ export function DesignBoardCanvas({
       key: string;
       sheet: DesignBoardSheet;
       sheetIndex: number;
+      sheetTitle: string;
       frame: DesignBoardFrame;
+      frameTitle: string;
+      meta: ReturnType<typeof extractBoardFramePreviewMeta>;
       frameIndexInSheet: number;
       isFirstInSheet: boolean;
     }> = [];
     if (effectivePresentScope === 'all') {
       presentSheets.forEach((sheet, sheetIndex) => {
+        const sheetTitle = cleanBoardSheetTitle(sheet.title, sheetIndex);
         sheet.frames.forEach((frame, frameIndexInSheet) => {
           out.push({
             key: `${sheet.id}::${frame.id}`,
             sheet,
             sheetIndex,
+            sheetTitle,
             frame,
+            frameTitle: cleanFrameDisplayTitle(frame.code, frame.title),
+            meta: extractBoardFramePreviewMeta(frame),
             frameIndexInSheet,
             isFirstInSheet: frameIndexInSheet === 0,
           });
@@ -1321,12 +1339,16 @@ export function DesignBoardCanvas({
       );
       const currentSheet = presentSheets[idx];
       if (currentSheet) {
+        const sheetTitle = cleanBoardSheetTitle(currentSheet.title, idx);
         currentSheet.frames.forEach((frame, frameIndexInSheet) => {
           out.push({
             key: `${currentSheet.id}::${frame.id}`,
             sheet: currentSheet,
             sheetIndex: idx,
+            sheetTitle,
             frame,
+            frameTitle: cleanFrameDisplayTitle(frame.code, frame.title),
+            meta: extractBoardFramePreviewMeta(frame),
             frameIndexInSheet,
             isFirstInSheet: frameIndexInSheet === 0,
           });
@@ -1856,40 +1878,279 @@ export function DesignBoardCanvas({
     announce('已退出帧内交互模式，恢复全画布自由平移与缩放');
   }, [announce, clearTweakSession, flashHud]);
 
-  // Present spotlight ResizeObserver for crisp proportional artboard fitting
+  const hasPresentSelectedFrame = Boolean(activePresentItem);
+
+  // Present spotlight ResizeObserver — 只测量舞台可用尺寸，不强拉底部放映小地图滚位
   useEffect(() => {
     if (!presentMode) return undefined;
     const el = presentSpotlightRef.current;
     if (!el) return undefined;
-    const tab = activePresentTabRef.current;
-    const strip = tab?.closest<HTMLElement>('.db-present-reel-track') ?? tab?.parentElement;
-    const measure = () => {
-      // 只滚动底部放映滚轮小地图，将当前放映帧平滑居中于放映窗口，绝不卷动整个舞台
-      if (tab && strip) {
-        const active = tab.getBoundingClientRect();
-        const bounds = strip.getBoundingClientRect();
-        const targetDelta =
-          active.left + active.width / 2 - (bounds.left + bounds.width / 2);
-        if (Math.abs(targetDelta) > 2) {
-          const maxScroll = Math.max(0, strip.scrollWidth - strip.clientWidth);
-          strip.scrollLeft = Math.max(
-            0,
-            Math.min(maxScroll, Math.round(strip.scrollLeft + targetDelta)),
-          );
-        }
-      }
-      const r = el.getBoundingClientRect();
-      if (r.width > 120 && r.height > 120) {
-        setPresentStageSize({ w: Math.round(r.width), h: Math.round(r.height) });
+    const measureStage = () => {
+      const nextW = Math.floor(el.clientWidth);
+      const nextH = Math.floor(el.clientHeight);
+      if (nextW > 120 && nextH > 120) {
+        setPresentStageSize(prev => (prev.w === nextW && prev.h === nextH ? prev : { w: nextW, h: nextH }));
       }
     };
-    measure();
+    measureStage();
     if (typeof ResizeObserver === 'undefined') return undefined;
-    const ro = new ResizeObserver(measure);
+    const ro = new ResizeObserver(measureStage);
     ro.observe(el);
-    if (strip) ro.observe(strip);
     return () => ro.disconnect();
-  }, [presentMode, activePresentItem?.key, presentPlaylist.length]);
+  }, [presentMode, hasPresentSelectedFrame]);
+
+  // Present filmstrip silky rAF controller + smooth wheel + click-drag pan with release coast
+  useEffect(() => {
+    if (!presentMode) {
+      reelLastKeyRef.current = null;
+      reelLastScopeRef.current = null;
+      reelMotionRef.current?.dispose();
+      reelMotionRef.current = null;
+      return undefined;
+    }
+    const track = presentReelTrackRef.current;
+    if (!track) return undefined;
+
+    const dock = track.closest<HTMLElement>('[data-cds-fade-host]');
+    const syncReelFadeFast = (liveTrack: HTMLElement) => {
+      const maxScroll = liveTrack.scrollWidth - liveTrack.clientWidth;
+      let nextFade: 'left' | 'right' | 'both' | null = null;
+      if (maxScroll > 3) {
+        const canLeft = liveTrack.scrollLeft > 2;
+        const canRight = liveTrack.scrollLeft < maxScroll - 2;
+        nextFade = canLeft && canRight ? 'both' : canLeft ? 'left' : canRight ? 'right' : null;
+      }
+      if (nextFade === liveTrack.getAttribute('data-cds-fade-x')) return;
+      if (nextFade === null) {
+        liveTrack.removeAttribute('data-cds-fade-x');
+      } else {
+        liveTrack.setAttribute('data-cds-fade-x', nextFade);
+      }
+      if (dock) {
+        if (nextFade === 'left' || nextFade === 'both') {
+          dock.setAttribute('data-fade-left', 'true');
+        } else {
+          dock.removeAttribute('data-fade-left');
+        }
+        if (nextFade === 'right' || nextFade === 'both') {
+          dock.setAttribute('data-fade-right', 'true');
+        } else {
+          dock.removeAttribute('data-fade-right');
+        }
+      }
+    };
+
+    const controller = createReelMotionController(
+      () => presentReelTrackRef.current,
+      liveTrack => {
+        syncReelFadeFast(liveTrack);
+      },
+    );
+    reelMotionRef.current = controller;
+    syncScrollEdgeFade(track);
+
+    const onReelWheel = (event: WheelEvent) => {
+      if (event.ctrlKey || event.metaKey || event.altKey) return;
+      if (Math.abs(event.deltaX) > Math.abs(event.deltaY)) {
+        // 原生双指横滑 / 横滚轮：立刻交还控制权给系统 120fps 惯性
+        controller.cancel();
+        return;
+      }
+      if (event.deltaY === 0) return;
+      if (track.scrollWidth <= track.clientWidth + 2) return;
+      event.preventDefault();
+      const normalized =
+        event.deltaMode === 1
+          ? event.deltaY * 32
+          : event.deltaMode === 2
+            ? event.deltaY * track.clientWidth
+            : event.deltaY;
+      controller.impulseWheel(normalized * 1.15);
+    };
+
+    let dragState: {
+      pointerId: number;
+      startX: number;
+      startScrollLeft: number;
+      lastX: number;
+      lastAt: number;
+      velocity: number;
+      dragging: boolean;
+    } | null = null;
+
+    const onPointerDown = (event: PointerEvent) => {
+      if (event.pointerType !== 'mouse' || event.button !== 0) return;
+      if (track.scrollWidth <= track.clientWidth + 2) return;
+      dragState = {
+        pointerId: event.pointerId,
+        startX: event.clientX,
+        startScrollLeft: track.scrollLeft,
+        lastX: event.clientX,
+        lastAt: performance.now(),
+        velocity: 0,
+        dragging: false,
+      };
+    };
+
+    const onPointerMove = (event: PointerEvent) => {
+      if (!dragState || event.pointerId !== dragState.pointerId) return;
+      if ((event.buttons & 1) === 0) {
+        finishDrag(event);
+        return;
+      }
+      const dx = event.clientX - dragState.startX;
+      if (!dragState.dragging) {
+        if (Math.abs(dx) < 6) return;
+        dragState.dragging = true;
+        controller.cancel();
+        // 达到拖拽阈值才取消进行中的动画并重新锚定当前滚位，避免跳回 pointerdown 时的旧位置
+        dragState.startX = event.clientX;
+        dragState.startScrollLeft = track.scrollLeft;
+        dragState.lastX = event.clientX;
+        dragState.lastAt = performance.now();
+        dragState.velocity = 0;
+        track.dataset.dragging = 'true';
+        try {
+          track.setPointerCapture(event.pointerId);
+        } catch {
+          // ignore capture failure on synthetic pointers
+        }
+        return;
+      }
+      const now = performance.now();
+      const dt = Math.max(4, now - dragState.lastAt);
+      const stepDx = event.clientX - dragState.lastX;
+      dragState.velocity = dragState.velocity * 0.45 + (stepDx / dt) * 0.55;
+      dragState.lastX = event.clientX;
+      dragState.lastAt = now;
+      const maxScroll = Math.max(0, track.scrollWidth - track.clientWidth);
+      track.scrollLeft = Math.max(0, Math.min(maxScroll, dragState.startScrollLeft - dx));
+      syncReelFadeFast(track);
+    };
+
+    const finishDrag = (event: PointerEvent) => {
+      if (!dragState || event.pointerId !== dragState.pointerId) return;
+      const wasDragging = dragState.dragging;
+      const idleMs = performance.now() - dragState.lastAt;
+      const releaseVelocity = idleMs < 80 ? dragState.velocity : 0;
+      dragState = null;
+      delete track.dataset.dragging;
+      if (wasDragging) {
+        reelSuppressClickUntilRef.current = performance.now() + 90;
+        try {
+          if (track.hasPointerCapture(event.pointerId)) {
+            track.releasePointerCapture(event.pointerId);
+          }
+        } catch {
+          // ignore
+        }
+        if (Math.abs(releaseVelocity) >= 0.08) {
+          controller.startCoast(-releaseVelocity);
+        }
+      }
+    };
+
+    const onTouchStart = () => {
+      controller.cancel();
+    };
+
+    // 仅在窗口/轨道宽度或内容总宽发生真实布局变化时（如拖窄窗口、横竖屏旋转或样式/字体就绪），
+    // 若当前高亮卡被挤出视野则立即回中，绝不干扰用户手动滚轮/拖拽浏览小地图。
+    let lastTrackWidth = track.clientWidth;
+    let lastTrackScrollWidth = track.scrollWidth;
+    const trackRo =
+      typeof ResizeObserver !== 'undefined'
+        ? new ResizeObserver(() => {
+            const nextWidth = track.clientWidth;
+            const nextScrollWidth = track.scrollWidth;
+            const geomChanged =
+              Math.abs(nextWidth - lastTrackWidth) > 2 ||
+              Math.abs(nextScrollWidth - lastTrackScrollWidth) > 2;
+            if (!geomChanged) {
+              syncScrollEdgeFade(track);
+              return;
+            }
+            lastTrackWidth = nextWidth;
+            lastTrackScrollWidth = nextScrollWidth;
+            const activeTab = activePresentTabRef.current;
+            if (activeTab && track.contains(activeTab)) {
+              const tabRect = activeTab.getBoundingClientRect();
+              const trackRect = track.getBoundingClientRect();
+              if (tabRect.left < trackRect.left + 2 || tabRect.right > trackRect.right - 2) {
+                const targetLeft = computeCenteredReelScrollLeft({
+                  cardLeft: tabRect.left,
+                  cardWidth: tabRect.width,
+                  trackLeft: trackRect.left,
+                  trackWidth: trackRect.width,
+                  currentScrollLeft: track.scrollLeft,
+                  scrollWidth: track.scrollWidth,
+                });
+                controller.glideTo(targetLeft, { immediate: true });
+              }
+            }
+            syncScrollEdgeFade(track);
+          })
+        : null;
+    trackRo?.observe(track);
+
+    track.addEventListener('wheel', onReelWheel, { passive: false });
+    track.addEventListener('pointerdown', onPointerDown);
+    track.addEventListener('pointermove', onPointerMove);
+    track.addEventListener('pointerup', finishDrag);
+    track.addEventListener('pointercancel', finishDrag);
+    window.addEventListener('pointerup', finishDrag);
+    window.addEventListener('pointercancel', finishDrag);
+    track.addEventListener('touchstart', onTouchStart, { passive: true });
+
+    return () => {
+      trackRo?.disconnect();
+      track.removeEventListener('wheel', onReelWheel);
+      track.removeEventListener('pointerdown', onPointerDown);
+      track.removeEventListener('pointermove', onPointerMove);
+      track.removeEventListener('pointerup', finishDrag);
+      track.removeEventListener('pointercancel', finishDrag);
+      window.removeEventListener('pointerup', finishDrag);
+      window.removeEventListener('pointercancel', finishDrag);
+      track.removeEventListener('touchstart', onTouchStart);
+      delete track.dataset.dragging;
+      controller.dispose();
+      if (reelMotionRef.current === controller) {
+        reelMotionRef.current = null;
+      }
+    };
+  }, [presentMode, hasPresentSelectedFrame]);
+
+  // Smoothly glide the bottom filmstrip so the active card centers without jumps or ResizeObserver fights
+  useEffect(() => {
+    if (!presentMode) return;
+    const track = presentReelTrackRef.current;
+    const tab = activePresentTabRef.current;
+    const key = activePresentItem?.key ?? null;
+    if (!track || !tab || !key) return;
+
+    const isInitialOrScopeSwitch =
+      reelLastKeyRef.current === null || reelLastScopeRef.current !== effectivePresentScope;
+    reelLastKeyRef.current = key;
+    reelLastScopeRef.current = effectivePresentScope;
+
+    const tabRect = tab.getBoundingClientRect();
+    const trackRect = track.getBoundingClientRect();
+    const targetLeft = computeCenteredReelScrollLeft({
+      cardLeft: tabRect.left,
+      cardWidth: tabRect.width,
+      trackLeft: trackRect.left,
+      trackWidth: trackRect.width,
+      currentScrollLeft: track.scrollLeft,
+      scrollWidth: track.scrollWidth,
+    });
+
+    if (reelMotionRef.current) {
+      reelMotionRef.current.glideTo(targetLeft, { immediate: isInitialOrScopeSwitch });
+    } else {
+      track.scrollLeft = targetLeft;
+    }
+    syncScrollEdgeFade(track);
+  }, [presentMode, activePresentItem?.key, effectivePresentScope, presentPlaylist.length]);
 
   // Reset Present mode pinch multiplier whenever changing frame, fit mode, or exiting Present mode.
   useEffect(() => {
@@ -1897,7 +2158,6 @@ export function DesignBoardCanvas({
   }, [presentMode, activePresentItem?.key, presentFit]);
 
   // Present mode Apple Mac trackpad two-finger pinch-to-zoom (Ctrl+Wheel & Safari GestureEvent; per .claude/rules/gesture-unification.md).
-  const hasPresentSelectedFrame = Boolean(activePresentItem);
   useEffect(() => {
     if (!presentMode) return undefined;
     const theater = presentTheaterRef.current;
@@ -4561,8 +4821,8 @@ export function DesignBoardCanvas({
         setSelectedFrameId(target.frame.id);
       }
     };
-    const availPresentW = Math.max(120, presentStageSize.w - (isMobile ? 24 : 124));
-    const availPresentH = Math.max(120, presentStageSize.h - 20);
+    const availPresentW = Math.max(120, presentStageSize.w - (isMobile ? 24 : 128));
+    const availPresentH = Math.max(120, presentStageSize.h - 24);
     const presentScale =
       presentFit === 'fit'
         ? Number(
@@ -4579,8 +4839,8 @@ export function DesignBoardCanvas({
           )
         : 1;
     const effectivePresentScale = Number((presentScale * presentZoom).toFixed(4));
-    const scaledPresentW = Math.round(currentPresentFrame.width * effectivePresentScale);
-    const scaledPresentH = Math.round(currentPresentFrame.height * effectivePresentScale);
+    const scaledPresentW = Math.floor(currentPresentFrame.width * effectivePresentScale);
+    const scaledPresentH = Math.floor(currentPresentFrame.height * effectivePresentScale);
     const cleanSelectedTitle = cleanFrameDisplayTitle(
       currentPresentFrame.code,
       currentPresentFrame.title,
@@ -4707,7 +4967,7 @@ export function DesignBoardCanvas({
               onClick={() => setPresentSheetMenuOpen(v => !v)}
               title="切换演示范围、纸张、缩放或复制演示链接"
             >
-              <span className="db-m-present-center-title">
+              <span className="db-m-present-center-title" data-testid="present-board-heading">
                 {presentSheets.length > 1 ? currentPresentSheetTitle : activeBoard.title}
               </span>
               <code className="db-present-counter-inline" data-testid="present-frame-counter">
@@ -4802,7 +5062,7 @@ export function DesignBoardCanvas({
                       title={`仅放映当前纸张（${currentPresentSheet.frames.length} 屏）`}
                       onClick={handleSwitchPresentScopeSheet}
                     >
-                      本纸
+                      当前
                     </button>
                   </div>
 
@@ -5052,7 +5312,7 @@ export function DesignBoardCanvas({
                       aria-pressed={effectivePresentScope === 'all'}
                       onClick={handleSwitchPresentScopeAll}
                     >
-                      {`全部 ${totalPresentAllFrames} 屏（${presentSheets.length} 张纸）`}
+                      {`全部 ${totalPresentAllFrames} 屏`}
                     </button>
                     <button
                       type="button"
@@ -5061,7 +5321,7 @@ export function DesignBoardCanvas({
                       aria-pressed={effectivePresentScope === 'sheet'}
                       onClick={handleSwitchPresentScopeSheet}
                     >
-                      {`仅看本纸（${currentPresentSheet.frames.length} 屏）`}
+                      {`当前 ${currentPresentSheet.frames.length} 屏`}
                     </button>
                   </div>
 
@@ -5210,36 +5470,33 @@ export function DesignBoardCanvas({
         <footer
           className="db-present-reel-dock"
           data-testid="present-filmstrip"
+          data-cds-fade-host="true"
           aria-label="放映滚轮小地图"
         >
           <div
+            ref={presentReelTrackRef}
             className="db-present-reel-track"
+            data-cds-scroll-fade="true"
+            data-cds-fade-host-target="true"
+            data-cds-own-wheel="true"
             role="tablist"
             aria-label="演示放映滚轮序列"
-            onWheel={event => {
-              if (Math.abs(event.deltaY) > Math.abs(event.deltaX)) {
-                event.currentTarget.scrollLeft += event.deltaY;
-              }
-            }}
           >
             {presentPlaylist.map((item, idx) => {
-              const { sheet, sheetIndex, frame, isFirstInSheet } = item;
+              const { sheet, sheetIndex, sheetTitle, frame, frameTitle, meta, isFirstInSheet } = item;
               const isCurrent = item.key === activePresentItem.key;
               const reelState: 'past' | 'current' | 'upcoming' =
                 idx < currentIndex ? 'past' : isCurrent ? 'current' : 'upcoming';
               const stateText =
-                reelState === 'past' ? '已放映' : reelState === 'current' ? '当前放映' : '待放映';
-              const frameTitle = cleanFrameDisplayTitle(frame.code, frame.title);
-              const meta = extractBoardFramePreviewMeta(frame);
-              const sheetTitle = cleanBoardSheetTitle(sheet.title, sheetIndex);
+                reelState === 'past' ? '已放映' : reelState === 'current' ? '放映中' : '待放映';
               return (
                 <Fragment key={item.key}>
                   {effectivePresentScope === 'all' && isFirstInSheet && (
                     <span
                       className="db-present-reel-sheet-sep"
-                      title={`稿纸 ${sheetIndex + 1}：${sheetTitle}`}
+                      title={`第 ${sheetIndex + 1} 组：${sheetTitle}`}
                     >
-                      {sheetTitle}
+                      <span className="db-present-reel-sheet-sep-label">{sheetTitle}</span>
                     </span>
                   )}
                   <button
@@ -5251,7 +5508,13 @@ export function DesignBoardCanvas({
                     data-reel-state={reelState}
                     aria-pressed={isCurrent}
                     title={`${stateText}（${idx + 1}/${frameTotal}）· ${sheetTitle} · ${frame.code} ${frameTitle}`}
-                    onClick={() => jumpToPresentItem(item)}
+                    onMouseDown={event => {
+                      if (event.button === 0) event.preventDefault();
+                    }}
+                    onClick={() => {
+                      if (performance.now() < reelSuppressClickUntilRef.current) return;
+                      jumpToPresentItem(item);
+                    }}
                   >
                     <span
                       className="db-present-reel-thumb"

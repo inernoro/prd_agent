@@ -1,4 +1,5 @@
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Mvc;
 using MongoDB.Driver;
 using PrdAgent.Api.Extensions;
@@ -25,13 +26,16 @@ public class ApiLogsController : ControllerBase
     private readonly PrdAgent.Infrastructure.Services.LogArchiveService _archives;
     private readonly IConfiguration _config;
     private readonly ILogger<ApiLogsController>? _logger;
+    private readonly IDataProtectionProvider? _protection;
 
-    public ApiLogsController(MongoDbContext db, PrdAgent.Infrastructure.Services.LogArchiveService archives, IConfiguration config, ILogger<ApiLogsController>? logger = null)
+    public ApiLogsController(MongoDbContext db, PrdAgent.Infrastructure.Services.LogArchiveService archives, IConfiguration config,
+        ILogger<ApiLogsController>? logger = null, IDataProtectionProvider? protection = null)
     {
         _db = db;
         _archives = archives;
         _config = config;
         _logger = logger;
+        _protection = protection;
     }
 
     private sealed class MetaUser
@@ -211,11 +215,13 @@ public class ApiLogsController : ControllerBase
         }
         else if (page == 1 && status != "running")
         {
+            var resume = _protection == null ? null : new ApiLogQueries.ResumeCache(_protection, HttpContext);
             if (phase == "page")
                 history = await ApiLogQueries.FirstPageAsync(logs, filter, range, targeted, pageSize, this.GetRequiredUserId(), ct,
-                    previousKey: previewKey, excludeRunning: excludeRunning);
+                    previousKey: previewKey, excludeRunning: excludeRunning, resume: resume);
             else if (phase == "total")
-                history = await ApiLogQueries.TotalAsync(logs, filter, range, targeted, pageSize, previewKey, this.GetRequiredUserId(), ct);
+                history = await ApiLogQueries.TotalAsync(logs, filter, range, targeted, pageSize, previewKey,
+                    this.GetRequiredUserId(), ct, resume);
         }
         (List<ApiRequestLog> rawItems, long? total) = history != null
             ? (history.Items, history.Total)

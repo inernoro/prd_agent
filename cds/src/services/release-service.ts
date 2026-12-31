@@ -1112,6 +1112,10 @@ export class ReleaseService {
         run.governance = await this.governance.authorize(governanceInput).catch(rejectBeforeReleaseStart);
         if (releaseTargetConfigFingerprint(this.stateService.getReleaseTarget(run.targetId)) !== acceptedFingerprint) throw new ReleaseNotStartedError('发布环境配置已变化，请重新预检后再发布');
         run.previousReleaseId = run.governance?.baselineReleaseId || undefined;
+        // 审批异步等待期间发布单可能已取消。先复核，再同步登记并关联执行。
+        if (input.orderId) {
+          try { input.assertDispatchAllowed?.(); } catch (error) { rejectBeforeReleaseStart(error); }
+        }
       }
       const execution = buildReleaseExecution(preflight.target, run);
       run.executionSnapshot = {
@@ -1173,7 +1177,8 @@ export class ReleaseService {
   }
 
   async startRollback(releaseId: string, operator?: string, targetReleaseId?: string,
-    batch?: { id: string; attemptId: string; assertDispatchAllowed: () => void }, authorizationId?: string, orderId?: string): Promise<ReleaseRun> {
+    batch?: { id: string; attemptId: string; assertDispatchAllowed: () => void }, authorizationId?: string, orderId?: string,
+    assertOrderDispatchAllowed?: () => void): Promise<ReleaseRun> {
     const current = this.stateService.getReleaseRun(releaseId);
     if (!current) throw new ReleaseNotStartedError(`ReleaseRun not found: ${releaseId}`);
     const target = this.stateService.getReleaseTarget(current.targetId);
@@ -1237,6 +1242,8 @@ export class ReleaseService {
         run.governance = await this.governance.authorize(governanceInput).catch(rejectBeforeReleaseStart);
         run.previousReleaseId = run.governance?.baselineReleaseId || current.releaseId;
       }
+      // 不能等 startRollback 返回才取消，那时执行器可能已经开始向目标写入。
+      try { assertOrderDispatchAllowed?.(); } catch (error) { rejectBeforeReleaseStart(error); }
       const rollbackStrategy = previous.executionSnapshot?.strategy || effectiveReleaseStrategy(target);
       const rollbackExecution = buildReleaseExecution({ ...target, strategy: rollbackStrategy }, run);
       run.executionSnapshot = {
@@ -1260,8 +1267,8 @@ export class ReleaseService {
       releaseEvents.emitEvent({ type: 'release.status', payload: { releaseId: rollbackId, run: persisted } });
       this.emitLog(rollbackId, 'info', `rollback queued to ${previous.releaseId} via ${strategy}`, 'rollback');
       await this.stateService.flush(run.projectId);
-      if (batch) {
-        try { batch.assertDispatchAllowed(); }
+      if (batch || assertOrderDispatchAllowed) {
+        try { batch?.assertDispatchAllowed(); assertOrderDispatchAllowed?.(); }
         catch (error) { this.cancelRelease(rollbackId, operator || 'user'); throw error; }
       }
       if (run.governance) {

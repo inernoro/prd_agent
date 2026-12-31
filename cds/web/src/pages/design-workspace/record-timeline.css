@@ -10,7 +10,7 @@
 .rt .rt-top button{padding:6px 10px;border-radius:7px;font-size:12px;white-space:nowrap}
 .rt .rt-switch [aria-pressed=true]{color:var(--accent);background:var(--paper);box-shadow:0 1px 4px hsl(var(--foreground)/.12);font-weight:600}
 .rt [data-search]{margin-left:auto}
-.rt .rt-scroll{overflow:auto;min-height:0;flex:1;overflow-anchor:none;overscroll-behavior:contain;scrollbar-width:thin}
+.rt .rt-scroll{overflow:auto;min-height:0;flex:1;overflow-anchor:none;overscroll-behavior:contain;scrollbar-width:none}
 .rt-wrap{width:var(--width);margin:auto;padding-left:var(--left);padding-right:calc(var(--map) + var(--gap))}
 .rt article{position:relative;padding:24px 0 26px var(--pad);border-left:1px solid var(--line);overflow-wrap:anywhere}
 .rt article:after{content:'';position:absolute;bottom:0;left:var(--pad);right:0;height:1px;background:var(--line)}

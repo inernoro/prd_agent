@@ -447,7 +447,7 @@
   .ep-a-kpi { min-height: 6.9rem; padding: .69rem .72rem; }
   .ep-a-graph-display { justify-content: flex-start; }
   .ep-a-pyramid { min-width: 680px; }
-  .ep-a-pyramid-scroll { scrollbar-width: thin; }
+  .ep-a-pyramid-scroll { scrollbar-width: none; }
   .ep-a-visual .ep-a-heading { align-items: flex-start; flex-direction: column; }
 }
 @media (prefers-reduced-motion: reduce) {
