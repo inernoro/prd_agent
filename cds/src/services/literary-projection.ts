@@ -13,7 +13,7 @@ export function projectLiterary(view: LiteraryView, now: number): LiteraryView {
   check(stamp(at) && windowMs === 900000 && ['ok', 'off', 'missing', 'partial', 'invalid', 'timeout', 'stale'].includes(feed));
   check(Array.isArray(lanes) && lanes.length === 4);
   // Older workers omit issue. Never copy an HTTP error, response or address from the producer.
-  const issue = feed === 'invalid' && (view.issue === 'access' || view.issue === 'endpoint') ? view.issue
+  const issue = feed === 'invalid' && (view.issue === 'access' || view.issue === 'endpoint' || view.issue === 'audit') ? view.issue
     : feed === 'partial' && view.issue === 'loss' ? view.issue : undefined;
   return { at, feed: feed === 'ok' && now - at > 45000 ? 'stale' : feed, windowMs, ...(issue ? { issue } : {}),
     lanes: lanes.map(({ origin, flow, signal, tasks, complete, pending, stages, events, last }, index) => {

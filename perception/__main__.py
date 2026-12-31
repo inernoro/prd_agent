@@ -189,7 +189,7 @@ def readings(projects, options, once=False, receipt_key=None):
                 due.pop(name)
                 active.add(name)
                 deadlines[name] = (clock(), time.monotonic()+options.timeout)
-                # Readers never access SQLite or publish data. Late results are discarded.
+                # The reader may persist private HTTP facts. Only the main loop advances a cursor.
                 cursor = remote.cursor() if remote and name == "literary" else None
                 Thread(target=reader, args=(name, cursor), daemon=True, name="read-"+name).start()
         if once and not deadlines:
@@ -297,6 +297,8 @@ check 和 status 返回 2 表示采集缺口或执行失败。风险以事件状
         cmd.add_argument("--diagnose", action="store_true", help="另查状态流、磁盘、部署拦截、镜像核验、归档和公开榜单时效")
         cmd.add_argument("--compare-board", action="store_true", help="诊断时附上 CDS main 的公开榜单对照")
     subs.add_parser("status", help="只读最近结论，离线检查时效")
+    reads = subs.add_parser("literary-audit", help="查看最近 20 次文学信号读取的脱敏响应证据")
+    reads.add_argument("--attempt", type=int, help="仅核对一次读取编号")
     scoring = subs.add_parser("acceptance", help="用独立事故清单核算提前量、漏报和无效实收")
     scoring.add_argument("manifest", type=Path)
     change = subs.add_parser("changes", help="核对已订阅的正式变更、启动与定向受理状态")
@@ -378,6 +380,12 @@ def main():
             result = acceptance.evaluate(db, args.manifest, clock())
             print(json.dumps(result, ensure_ascii=False, indent=None if args.json else 2))
             return 0
+        if args.command == "literary-audit":
+            if args.attempt is not None and not 0 < args.attempt < 2**63:
+                raise ValueError("请指定有效的读取编号。")
+            attempts = literary_api.audit(db, args.attempt)
+            print(json.dumps(attempts, ensure_ascii=False, indent=None if args.json else 2))
+            return 0 if attempts else 2
         if args.command == "changes":
             if args.audit is not None:
                 attempts = changes.audit(db, args.audit)

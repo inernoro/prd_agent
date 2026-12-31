@@ -81,6 +81,13 @@ describe('同一任务驱动感知和自愈', () => {
     expect(stageOf(ticket, 120)).toBe('waiting');
     expect(ticket.closed).toBeUndefined();
   });
+  it('采集证据写入失败时提示核查账本，不虚报自愈', () => {
+    const record: ReaderRecovery = { opened: 10, issue: 'audit', last: 90, retry: 30, first: null, closed: null, attempts: 2 };
+    const literary: LiteraryView = { at: 90, windowMs: 900000, feed: 'invalid', issue: 'audit', lanes: [], activity: { tasks: [], runs: [record] } };
+    const [ticket] = fromView({ generatedAt: 90, expiresAt: 190, cases: [], literary }).tickets;
+    expect(ticket).toMatchObject({ method: 'manual', title: '采集证据未能保存', action: '核查账本与磁盘空间' });
+    expect(stageOf(ticket, 100)).toBe('waiting');
+  });
   it('只读采集恢复不能算成内容修复或值班已处理', () => {
     const record: ReaderRecovery = { opened: 10, issue: 'access', last: 90, retry: 30, first: 50, closed: 90, attempts: 2 };
     const literary: LiteraryView = { at: 90, windowMs: 900000, feed: 'ok', lanes: [], activity: { tasks: [], runs: [record] } };

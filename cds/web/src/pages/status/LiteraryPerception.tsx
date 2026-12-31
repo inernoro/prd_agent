@@ -34,6 +34,7 @@ function responseTiming(last: NonNullable<LiteraryLane['last']>, readAt: number)
 const feedIssues = {
   access: ['信号读取未获授权', '请核对 MAP 指定的只读身份、日志权限和凭据有效期。当前无法判断创作是否正常。'],
   endpoint: ['信号接口不可用', '请核对 MAP 站点、接口配置和信号来源。当前无法判断创作是否正常。'],
+  audit: ['采集证据未能保存', '请检查独立进程的账本、写权限和磁盘空间。采集位置保持不变，当前无法判断创作是否正常。'],
   loss: ['部分信号未能接收', 'MAP 实例已切换或信号未完整保留。核对缺口后，用两笔新创作重新验证。'],
 } as const;
 

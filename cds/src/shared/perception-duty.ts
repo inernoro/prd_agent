@@ -88,7 +88,7 @@ export interface LiteraryLane {
 }
 export interface LiteraryView {
   activity?: LiteraryActivity;
-  issue?: 'access' | 'endpoint' | 'loss';
+  issue?: 'access' | 'endpoint' | 'audit' | 'loss';
   feed: 'ok' | 'off' | 'missing' | 'partial' | 'invalid' | 'timeout' | 'stale';
   at: number;
   windowMs: number;
@@ -106,7 +106,7 @@ export interface ActivityTask {
   gapAt?: number;
   samples: [number, JourneyStep, LiteraryEvent['outcome'], LiteraryEvent['reason']][];
 }
-export const readerIssues = ['access', 'loss', 'missing', 'timeout', 'endpoint', 'invalid'] as const;
+export const readerIssues = ['access', 'loss', 'missing', 'timeout', 'endpoint', 'invalid', 'audit'] as const;
 export interface ReaderRecovery {
   opened: number;
   issue: typeof readerIssues[number];

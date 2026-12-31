@@ -394,7 +394,7 @@ def project(db, now, record, transition=None):
     if record:
         result["activity"] = dict(tasks=sorted(activity, key=lambda t: t["task"])[-1000:],
                                   runs=healing.recent(db, now, WINDOW))
-    if record and ((status == "invalid" and record.get("issue") in ("access", "endpoint"))
+    if record and ((status == "invalid" and record.get("issue") in ("access", "endpoint", "audit"))
                    or (status == "partial" and record.get("issue") == "loss")):
         result["issue"] = record["issue"]
     return result

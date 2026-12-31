@@ -51,6 +51,7 @@ export function eventsFor(t: Ticket): Mark[] {
 const readerLabel: Record<ReaderRecovery['issue'], [string, string]> = {
   timeout: ['信号采集超时', '重新读取信号'],
   endpoint: ['信号接口不可用', '从断点续读'],
+  audit: ['采集证据未能保存', '核查账本与磁盘空间'],
   missing: ['创作日志未找到', '重查采集目录'],
   access: ['采集身份未获授权', '核对只读权限'],
   loss: ['创作信号出现缺口', '核对缺失时间段'],
@@ -59,7 +60,7 @@ const readerLabel: Record<ReaderRecovery['issue'], [string, string]> = {
 
 function readerTicket(r: ReaderRecovery): Ticket {
   const [title, action] = readerLabel[r.issue];
-  const guarded = ['loss', 'access', 'invalid'].includes(r.issue);
+  const guarded = ['loss', 'access', 'invalid', 'audit'].includes(r.issue);
   const run = { key: 'LOG-' + r.opened, title, action, area: '日志采集', attempts: r.attempts, opened: r.opened };
   if (r.issue === 'loss') return {
     ...run, method: 'manual',

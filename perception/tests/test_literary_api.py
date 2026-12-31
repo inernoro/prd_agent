@@ -1,5 +1,9 @@
+from email.message import Message
+from hashlib import sha256
+from io import BytesIO
 import json
 import os
+import sqlite3
 from urllib.error import HTTPError
 from pathlib import Path
 from types import SimpleNamespace
@@ -21,6 +25,13 @@ def response(events=(), **changes):
                                              dropped=0, events=list(events)), **changes))
 
 
+def page_fixture(doc):
+    def fetch(url, token, timeout, *, facts):
+        facts.update(receivedResponse=True, http=200, contentType="application/json")
+        return doc
+    return fetch
+
+
 class Feed(LedgerFixture):
     def setUp(self):
         super().setUp()
@@ -38,7 +49,7 @@ class Feed(LedgerFixture):
 
     def read(self, doc, elapsed=0, once=True):
         with patch("perception.literary_api.clock", return_value=NOW+elapsed), patch(
-                "perception.literary_api._fetch", return_value=doc) as fetch:
+                "perception.literary_api._fetch", side_effect=page_fixture(doc)) as fetch:
             item = self.reader.read(self.reader.cursor(), 12, once)
             self.request = fetch.call_args
             return item
@@ -158,6 +169,132 @@ class Feed(LedgerFixture):
         self.read(response())
         self.assertEqual(TEMPORARY+"-new", self.request.args[1])
 
+    def request_page(self, doc, status=200, content="application/json", headers=None):
+        body = doc if isinstance(doc, bytes) else json.dumps(doc).encode()
+        meta = Message()
+        meta["Content-Type"] = content
+        meta["Content-Length"] = str(len(body))
+        meta["Set-Cookie"] = TEMPORARY
+        for key, value in (headers or {}).items():
+            meta[key] = value
+        reply = BytesIO(body)
+        reply.status, reply.headers = status, meta
+        with patch.object(api.request, "build_opener") as client, patch.object(api, "clock", return_value=NOW):
+            if status >= 300:
+                client.return_value.open.side_effect = HTTPError(SITE, status, TEMPORARY, meta, reply)
+            else:
+                client.return_value.open.return_value = reply
+            result = self.reader.read(self.reader.cursor(), 5)
+        self.assertEqual(client.return_value.open.call_count, 1)
+        return result
+
+    def test_audit_distinguishes_denial_publisher_down_and_success_on_same_cursor(self):
+        for code in (401, 403, 503):
+            err = "LITERARY_SIGNALS_UNAVAILABLE" if code == 503 else "PERMISSION_DENIED"
+            body = dict(success=False, error=dict(code=err, message="private error", traceId="private trace"))
+            r = self.request_page(body, code)
+            self.assertEqual(r["issue"], "endpoint" if code == 503 else "access")
+            self.assertEqual(self.reader.cursor(), ("", 0, 0))
+            self.assertEqual(api.audit(self.db, r["attemptId"])[0]["evidence"]["errorCode"], err)
+        page = response(list(task(1, -600)))
+        r = self.request_page(page, headers={"X-Request-Id": "private-request"})
+        self.run_at(0, r)
+        attempts = api.audit(self.db)
+        self.assertEqual([a["evidence"]["http"] for a in attempts], [200, 503, 403, 401])
+        self.assertEqual(len({a["attemptId"] for a in attempts}), 4)
+        self.assertEqual(len({a["evidence"]["cursorTag"] for a in attempts}), 1)
+        self.assertEqual(attempts[0]["evidence"]["requestIdHeaderSha256"], sha256(b"private-request").hexdigest())
+        self.assertEqual(attempts[0]["evidence"]["credentialUpdatedAt"], self.file.stat().st_mtime_ns // 1_000_000)
+        self.assertEqual(attempts[1]["evidence"]["traceIdSha256"], sha256(b"private trace").hexdigest())
+        self.assertEqual(attempts[0]["evidence"]["responseSha256"], sha256(json.dumps(page).encode()).hexdigest())
+        self.assertEqual(ledger.latest(self.db)["literary"]["attemptId"], r["attemptId"])
+        view = (self.path/"view/perception.json").read_text()
+        self.assertNotIn("attemptId", view)
+        self.assertNotIn("responseSha256", view)
+        for secret in (TEMPORARY, SITE, FEED, GEN, page["data"]["events"][0]["taskKey"], "private"):
+            self.assertNotIn(secret, json.dumps(attempts))
+
+    def test_audit_is_committed_before_decoding_and_survives_interrupted_processing(self):
+        with patch.object(api, "_decode", side_effect=SystemExit), self.assertRaises(SystemExit):
+            self.request_page(response())
+        with sqlite3.connect(self.path / "state.sqlite3") as other:
+            other.row_factory = sqlite3.Row
+            row, = api.audit(other)
+            self.assertEqual((row["stage"], row["evidence"]["http"]), ("response", 200))
+            self.assertEqual(row["evidence"]["fields"]["feedId"]["state"], "match")
+        other.close()
+        self.assertEqual(self.reader.cursor(), ("", 0, 0))
+
+    def test_bad_field_shape_and_parse_errors_are_bounded_and_do_not_advance(self):
+        for value, state in ((None, "null"), ("", "empty"), (" ", "blank"), (1, "type"),
+                             ("f"*32, "mismatch"), ("private", "invalid")):
+            result = self.request_page(response(feedId=value))
+            ev = api.audit(self.db, result["attemptId"])[0]["evidence"]
+            self.assertEqual(ev["failure"], "feedId")
+            self.assertEqual(ev["fields"]["feedId"]["state"], state)
+            self.assertNotIn("private", json.dumps(ev))
+        doc = response()
+        del doc["data"]["head"]
+        for page, failure in ((doc, "head"), (response(at=NOW-30_001), "timestamp"),
+                              (response(head=7), "event_count"), (response([{"private": 1}]), "event"),
+                              (b"not-json-private", "json"), (b"x"*(api.LIMIT+20), "size")):
+            result = self.request_page(page)
+            self.assertEqual(result["outcome"], "invalid")
+            ev = api.audit(self.db, result["attemptId"])[0]["evidence"]
+            self.assertEqual(ev["failure"], failure)
+            self.assertNotIn("private", json.dumps(ev))
+        self.assertEqual((ev["truncated"], ev["bytesRead"]), ("size", api.LIMIT+1))
+        result = self.request_page(b"private", content="text/html")
+        self.assertEqual(api.audit(self.db, result["attemptId"])[0]["evidence"]["failure"], "content_type")
+        self.assertEqual(self.reader.cursor(), ("", 0, 0))
+
+    def test_timeout_has_no_status_and_missing_local_credential_makes_no_request(self):
+        with patch.object(api.request, "build_opener") as client:
+            client.return_value.open.side_effect = TimeoutError("private")
+            r = self.reader.read(self.reader.cursor(), 5)
+            self.assertEqual(r["outcome"], "timeout")
+            self.file.unlink()
+            self.assertEqual(self.reader.read(self.reader.cursor(), 5)["issue"], "access")
+            self.assertEqual(client.return_value.open.call_count, 1)
+        ev = api.audit(self.db)[0]["evidence"]
+        self.assertFalse(ev["receivedResponse"])
+        self.assertEqual(ev["failure"], "timeout")
+        self.assertNotIn("http", ev)
+        self.assertNotIn("responseSha256", ev)
+        self.assertNotIn("private", json.dumps(ev))
+
+    def test_audit_write_failure_is_a_local_gap_and_does_not_consume_the_page(self):
+        with self.db:
+            self.db.execute("""CREATE TRIGGER reject_audit BEFORE UPDATE ON literary_attempts
+                               BEGIN SELECT RAISE(FAIL, 'private'); END""")
+        result = self.request_page(response(list(task(1,-100))))
+        self.assertEqual((result["outcome"], result["issue"]), ("invalid", "audit"))
+        self.assertNotIn("cursor", result)
+        self.assertEqual(self.run_at(1, result)["literary"]["issue"], "audit")
+        self.assertEqual(api.audit(self.db)[0]["stage"], "request")
+        self.assertEqual(self.reader.cursor(), ("", 0, 0))
+
+    def test_retention_and_stale_replies_preserve_only_private_attempt_evidence(self):
+        with patch.object(api.trace, "KEEP", 3):
+            old = self.read(response(), 20)
+            self.claim(response(list(task(1, -500))), 10)
+            self.run_at(25, old)
+            self.assertEqual(self.reader.cursor(), (GEN, 7, 0))
+            self.assertEqual(len(api.audit(self.db)), 2)
+            for _ in range(2):
+                self.request_page(b"private", 403)
+        self.assertEqual([x["attemptId"] for x in api.audit(self.db)], [4, 3, 2])
+        self.assertEqual(api.audit(self.db, old["attemptId"]), [])
+
+    def test_audit_refuses_new_read_when_the_attempt_cannot_be_recorded(self):
+        with self.db:
+            self.db.execute("DROP TABLE literary_attempts")
+        with patch.object(api, "_fetch") as send:
+            r = self.reader.read(self.reader.cursor(), 5)
+        send.assert_not_called()
+        self.assertEqual((r["outcome"], r["issue"]), ("invalid", "audit"))
+        self.assertNotIn("attemptId", r)
+
     def test_denials_expose_only_reason_codes_and_never_move_the_cursor(self):
         self.claim(response())
         for i, (code, issue) in enumerate(((401, "access"), (403, "access"), (404, "endpoint"), (503, "endpoint"))):
@@ -201,7 +338,7 @@ class Feed(LedgerFixture):
     def test_worker_calls_the_remote_reader_on_background_thread(self):
         opts = SimpleNamespace(diagnose=False, literary_only=True, literary_api=self.reader,timeout=5)
         with patch("perception.literary_api.clock",return_value=NOW), patch(
-                "perception.literary_api._fetch", return_value=response(list(task(1,-100))))as fetch:
+                "perception.literary_api._fetch", side_effect=page_fixture(response(list(task(1,-100)))))as fetch:
             captures = list(readings(PROJECTS, opts, once=True))
         self.assertEqual(1,fetch.call_count)
         self.assertEqual(1,len(captures))

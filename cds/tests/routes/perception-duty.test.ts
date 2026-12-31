@@ -96,9 +96,11 @@ describe('感知接手与任务范围', () => {
     const doc = fixture();
     for (const [feed, issue, expected] of [
       ['invalid', 'access', 'access'], ['invalid', 'endpoint', 'endpoint'], ['partial', 'loss', 'loss'],
+      ['invalid', 'audit', 'audit'], ['ok', 'audit', undefined],
       ['ok', 'access', undefined], ['invalid', 'private-http-error', undefined], ['partial', 'access', undefined],
     ] as const) {
-      write({ ...doc, literary: { ...doc.literary, feed, issue, origin: 'private-endpoint' } });
+      write({ ...doc, literary: { ...doc.literary, feed, issue, origin: 'private-endpoint',
+        attemptId: 'private-attempt', evidence: { responseSha256: 'private-response' } } });
       const result = (await perceptionProjection(null, [target])).perception?.literary;
       expect(result?.feed).toBe(feed);
       expect(result?.issue).toBe(expected);

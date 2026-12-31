@@ -10,6 +10,7 @@
 !sources.py
 !literary.py
 !literary_api.py
+!literary_audit.py
 !control.py
 !duty.py
 !changes.py

@@ -35,7 +35,7 @@ def observe(db, record):
         return
     good = record["outcome"] == "ok"
     issue = record.get("issue") or record["outcome"]
-    if issue not in ("access", "loss", "missing", "timeout", "endpoint"):
+    if issue not in ("access", "loss", "missing", "timeout", "endpoint", "audit"):
         issue = "invalid"
     if not active:
         if not good:
