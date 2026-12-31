@@ -6,7 +6,7 @@
 }
 .ps-board {
   isolation:isolate; position:relative; display:flex; flex:1; min-width:0; min-height:0; flex-direction:column;
-  overflow:auto; overscroll-behavior:contain; scrollbar-width:thin;
+  overflow:auto; overscroll-behavior:contain; scrollbar-width:none;
 }
 .ps-board:fullscreen { width:100%; height:100%; }
 .ps-row { display:flex; align-items:center; justify-content:space-between; gap:.625rem; }

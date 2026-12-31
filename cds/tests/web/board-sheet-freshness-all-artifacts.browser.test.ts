@@ -710,13 +710,36 @@ describe('独立草稿顶栏减法、稿纸新旧与 Agent 改动感知，以及
       expect(await page.getByTestId('present-frame-counter').textContent()).toContain('3 / 7');
       await page.getByTestId('present-next-btn').click();
       expect(await page.getByTestId('present-frame-counter').textContent()).toContain('4 / 7');
-      // Narrow from 「全部」 to 「本纸」 while on sheet-2's 2nd frame (sheet-2 has 4 frames) -> must stay on 2 / 4 (NOT jump back to entry frame!)
+      // Natural Chinese label 「当前」 (no awkward 「本纸」) + zero scrollbar height jump on scope toggle
+      expect((await page.getByTestId('present-scope-sheet').textContent())?.trim()).toBe('当前');
+      const reelMetricsAll = await page.evaluate(() => {
+        const dock = document.querySelector<HTMLElement>('[data-testid="present-filmstrip"]');
+        const track = dock?.querySelector<HTMLElement>('.db-present-reel-track');
+        const sepLabel = dock?.querySelector<HTMLElement>('.db-present-reel-sheet-sep-label');
+        const sepStyle = sepLabel ? getComputedStyle(sepLabel) : null;
+        return {
+          dockHeight: dock ? dock.getBoundingClientRect().height : 0,
+          scrollbarThickness: track ? track.offsetHeight - track.clientHeight : -1,
+          sepDisplay: sepStyle?.display ?? '',
+          sepEllipsis: sepStyle?.textOverflow ?? '',
+        };
+      });
+      expect(reelMetricsAll.scrollbarThickness).toBe(0);
+      expect(reelMetricsAll.sepDisplay).toBe('block');
+      expect(reelMetricsAll.sepEllipsis).toBe('ellipsis');
+
+      // Narrow from 「全部」 to 「当前」 while on sheet-2's 2nd frame (sheet-2 has 4 frames) -> must stay on 2 / 4 & zero height bounce!
       await page.getByTestId('present-scope-sheet').click();
       await page.waitForFunction(() => {
         const btn = document.querySelector('[data-testid="present-scope-sheet"]');
         const counter = document.querySelector('[data-testid="present-frame-counter"]');
         return btn?.getAttribute('aria-pressed') === 'true' && (counter?.textContent ?? '').includes('2 / 4');
       });
+      const reelHeightSheet = await page.evaluate(() => {
+        const dock = document.querySelector<HTMLElement>('[data-testid="present-filmstrip"]');
+        return dock ? dock.getBoundingClientRect().height : 0;
+      });
+      expect(Math.abs(reelMetricsAll.dockHeight - reelHeightSheet)).toBeLessThanOrEqual(0.5);
       // Bridge message arrow-step from focused iframe must update activePresentKey cleanly (2 / 4 -> 1 / 4)
       await page.evaluate(() => {
         window.postMessage({ __cdsBoardBridge: true, kind: 'arrow-step', key: 'ArrowLeft' }, '*');

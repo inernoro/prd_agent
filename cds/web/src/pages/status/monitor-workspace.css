@@ -116,7 +116,7 @@
 .monitor-workspace .mode-l{color:var(--t3);font-size:12px;white-space:nowrap;margin-left:10px}
 .monitor-workspace .anno-bar{flex:none;margin-left:10px;padding:2px 10px;border-radius:6px;border:1px dashed rgba(255,122,26,.7);color:#FFB37A;font-size:12px;line-height:18px;white-space:nowrap}
 .monitor-workspace .ws{position:relative;flex:1 1 auto;min-height:0;overflow:hidden}
-.monitor-workspace .layer{position:absolute;inset:0;overflow:auto;transform-origin:0 0;background:var(--ws);will-change:transform,clip-path,opacity;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:#2B3038 transparent}
+.monitor-workspace .layer{position:absolute;inset:0;overflow:auto;transform-origin:0 0;background:var(--ws);will-change:transform,clip-path,opacity;overscroll-behavior:contain;scrollbar-width:none}
 .monitor-workspace .layer.Lg{background:transparent}
 .monitor-workspace .rv{transition:opacity 260ms linear}
 .monitor-workspace .layer.pre .rv{opacity:0}
@@ -326,7 +326,7 @@
 
 /* 右侧：需要处理 */
 .monitor-workspace .alw{min-height:0;min-width:0;display:flex;flex-direction:column;gap:8px}
-.monitor-workspace .al{flex:1 1 auto;min-height:0;overflow-y:auto;overflow-x:hidden;display:flex;flex-direction:column;gap:6px;scrollbar-width:thin;scrollbar-color:#2B3038 transparent}
+.monitor-workspace .al{flex:1 1 auto;min-height:0;overflow-y:auto;overflow-x:hidden;display:flex;flex-direction:column;gap:6px;scrollbar-width:none}
 .monitor-workspace .ai{flex:none;display:flex !important;flex-direction:column;align-items:stretch;gap:3px;width:100%;min-width:0;padding:10px 13px 11px;border-radius:10px;background:var(--p1)}
 .monitor-workspace .ai.bad{background:#1E1416}.monitor-workspace .ai.bad:hover{background:#28181A}
 .monitor-workspace .ai.warn{background:#1C1A13}.monitor-workspace .ai.warn:hover{background:#242116}
@@ -557,7 +557,7 @@
 .monitor-workspace .workspace-scope{font-size:12.5px;color:var(--t2);white-space:nowrap}
 .monitor-workspace .category-slot{display:flex;min-width:0;min-height:0}
 .monitor-workspace .category-slot>.cat{width:100%;height:100%;min-height:0;overflow:hidden}
-.monitor-workspace .cb2{min-height:0;overflow:auto;scrollbar-width:thin}
+.monitor-workspace .cb2{min-height:0;overflow:auto;scrollbar-width:none}
 .monitor-workspace .stk{display:grid;column-count:auto !important;align-content:start}
 .monitor-workspace .stack-column{min-width:0;display:flex;flex-direction:column}
 .monitor-workspace .stack-column+.stack-column{border-left:1px solid #1D2025;padding-left:4px}
