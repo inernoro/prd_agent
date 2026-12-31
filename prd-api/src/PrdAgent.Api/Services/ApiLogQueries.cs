@@ -18,15 +18,25 @@ internal static partial class ApiLogQueries
     // 筛选项先由默认统计填充，独立请求和统计在同一把扫描锁内复查。完整元数据单独保留。
     private static readonly ConditionalWeakTable<IMongoDatabase, MetadataCache> Metadata = new();
 
-    private sealed class MetadataCache
+    internal sealed class MetadataCache
     {
         private static readonly TimeSpan Lifetime = TimeSpan.FromMinutes(5);
-        private sealed record Entry(BsonDocument Values, long Created);
+        private sealed record Entry(BsonDocument Values, long Created, WriteStamp? Stamp, BsonDocument? Completed);
         private volatile Entry? _filters;
         public readonly TeamActivityQueryCache<BsonDocument> Full = new(Lifetime);
         public BsonDocument? Filters => _filters is { } entry && Stopwatch.GetElapsedTime(entry.Created) < Lifetime
             ? entry.Values : null;
-        public void Publish(BsonDocument filters) => _filters = new(filters, Stopwatch.GetTimestamp());
+        public void Publish(BsonDocument filters, WriteStamp? stamp = null, BsonDocument? completed = null) =>
+            _filters = new(filters, Stopwatch.GetTimestamp(), stamp, completed);
+
+        // 与完整扫描共用数据库串行锁。只接续同一物理边界，独立元数据读取没有该凭据。
+        // 没有替换时沿用全部选项。有替换时所有原进行中记录均已重读，重新合成当前选项。
+        public void Advance(WriteStamp before, WriteStamp after, IEnumerable<BsonDocument> rows, bool replaced)
+        {
+            if (_filters is not { Completed: { } completed } prior || prior.Stamp != before) return;
+            var values = CollectOptions(rows, replaced ? completed : prior.Values);
+            Publish(values, after, CollectOptions(rows.Where(Finished), completed));
+        }
     }
 
     // 多个页面可能同时请求筛选项和首屏。错开同一实例、同一库的全历史聚合，等待计入调用方时限。

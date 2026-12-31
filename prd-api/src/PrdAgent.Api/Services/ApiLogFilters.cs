@@ -48,12 +48,13 @@ internal static partial class ApiLogQueries
         {
             new BsonDocument("$gt", new BsonArray { "$Path", values[^1] }), false, Contains(0, values.Length)
         });
-        var excluded = new BsonDocument("$or", new BsonArray
+        // 只把已结束记录的选项作为后续增量的固定部分。进行中记录被替换后可能换名。
+        group["_id"] = new BsonDocument("$cond", new BsonArray
         {
             Matches("$Status", new BsonArray { "running" }, new BsonDocument("$eq", new BsonArray { "$Status", "running" })),
-            Matches("$Path", paths, excludedPath)
+            "running",
+            new BsonDocument("$cond", new BsonArray { Matches("$Path", paths, excludedPath), BsonNull.Value, VisibleAt(cutoff) })
         });
-        group["_id"] = new BsonDocument("$cond", new BsonArray { excluded, BsonNull.Value, VisibleAt(cutoff) });
         group["AppName"] = new BsonDocument("$addToSet", "$AppName");
         group["ClientType"] = new BsonDocument("$addToSet", "$ClientType");
         return true;
@@ -103,20 +104,26 @@ internal static partial class ApiLogQueries
 
     private static BsonDocument Options(string field) => new("$map", new BsonDocument
     {
-        { "input", "$" + field }, { "in", new BsonDocument(field, "$$this") }
+        { "input", "$" + field }, { "in", new BsonDocument { { field, "$$this" }, { "Status", "$_id" } } }
     });
 
-    internal static BsonDocument CollectOptions(List<BsonDocument> groups)
+    internal static BsonDocument CollectOptions(IEnumerable<BsonDocument> groups, BsonDocument? prior = null)
     {
         var result = new BsonDocument();
         foreach (var field in new[] { "AppName", "ClientType" })
         {
-            var values = groups.Select(g => g.GetValue(field, BsonNull.Value))
+            var known = prior?.GetValue(field, BsonNull.Value) as BsonArray;
+            var values = (known ?? new BsonArray()).Concat(groups.Select(g => g.GetValue(field, BsonNull.Value)))
                 .Where(v => v.IsString && !string.IsNullOrWhiteSpace(v.AsString))
                 .Select(v => v.AsString.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
             if (values.Length > 0) result[field] = new BsonArray(values);
         }
-        groups.RemoveAll(g => !g.GetValue("_id", BsonNull.Value).IsBoolean);
         return result;
     }
+
+    private static bool Finished(BsonDocument row) => row.GetValue("Status", BsonNull.Value) switch
+    {
+        BsonArray statuses => !statuses.Contains("running"),
+        var status => status != "running"
+    };
 }
