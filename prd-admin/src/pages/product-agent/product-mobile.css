@@ -271,20 +271,19 @@
     padding-bottom: calc(60px + env(safe-area-inset-bottom, 0px));
   }
   .pa-graph .react-flow__node { overflow-wrap: anywhere; }
+  .pa-trace-group .react-flow__node-default.pa-graph-active {
+    width: 128px !important;
+    font-size: 13px !important;
+    font-weight: 600;
+    line-height: 1.35;
+  }
   .pa-graph .pa-graph-dot-label { color: var(--text-primary) !important; font-size: 12px !important; font-weight: 600; }
   .pa-graph .react-flow__edge-text { fill: var(--text-primary) !important; font-size: 12px !important; font-weight: 600; }
   .pa-graph .react-flow__edge-textbg { fill: var(--panel-solid) !important; fill-opacity: 1 !important; }
   .pa-graph .react-flow__edge.animated .react-flow__edge-path { stroke: var(--accent-primary) !important; }
   .pa-graph .react-flow__controls {
-    --xy-controls-button-background-color: var(--panel-solid);
-    --xy-controls-button-background-color-hover: var(--bg-secondary);
-    --xy-controls-button-color: var(--text-primary);
-    --xy-controls-button-color-hover: var(--text-primary);
-    --xy-controls-button-border-color: var(--border-subtle);
     flex-direction: row;
     margin: 12px 6px;
-    border-radius: var(--radius-control);
-    overflow: hidden;
   }
   .pa-graph .react-flow__controls-button { box-sizing: border-box; width: 44px; height: 44px; }
   .pa-graph .surface-tone-dark.absolute { width: 100%; max-width: 100%; }

@@ -31,6 +31,7 @@ import {
   useStore,
   type Node,
   type Edge,
+  type FitViewOptions,
   type NodeProps,
   type ReactFlowInstance,
 } from '@xyflow/react';
@@ -64,6 +65,7 @@ import {
 import { defectSeverityTierLabel } from './types';
 import { resolveRequirementStateLabel } from './requirementWorkflowUtils';
 import { activeGraphVersion, mobileGraphRelations, traceTargetY } from './mobileGraphRelations';
+import { arrangeTrace, traceGroup } from './traceLayout';
 
 type NodeType = GraphNode['type'];
 
@@ -219,22 +221,17 @@ function idType(id: string): NodeType {
 // 320×568 下画布高约 480px，底部需避开工具和自动展开的预览状态条。
 const MOBILE_TRACE_PADDING = { x: 0.12, top: '12px', bottom: '24%' } as const;
 
-// 手机追溯先读所选节点。等画布量完节点再定位，之后由用户自由缩放。
-function MobileTraceFocus({ id, pair }: { id: string; pair?: GraphEdge }) {
+// 等画布量完节点再定位，之后由用户自由缩放。
+function TraceFocus({ options }: { options: FitViewOptions }) {
   const flow = useReactFlow();
   const measured = useNodesInitialized();
   const width = useStore(state => state.width);
   const height = useStore(state => state.height);
   useEffect(() => {
     if (!measured || !width || !height || !flow.viewportInitialized) return;
-    const frame = requestAnimationFrame(() => {
-      const node = flow.getNode(id);
-      const partner = pair?.source === id ? pair.target : pair?.source;
-      const other = partner ? flow.getNode(partner) : undefined;
-      if (node) void flow.fitView({ nodes: other ? [node, other] : [node], padding: MOBILE_TRACE_PADDING, maxZoom: other ? 1.1 : 1.25 });
-    });
+    const frame = requestAnimationFrame(() => { void flow.fitView(options); });
     return () => cancelAnimationFrame(frame);
-  }, [flow, id, pair, measured, width, height]);
+  }, [flow, options, measured, width, height]);
   return null;
 }
 
@@ -418,8 +415,8 @@ function ProductGraphInner({ productId, overview, focusNodeId }: { productId?: s
   }, [raw, derived, typeOn, stateFilter, productFilter, scopedVersion, keyword, productId, overview]);
 
   // ── 追溯集合：从锚点沿关系路径(无向)可达 ──
+  const anchor = traceAnchor ?? hoverAnchor;
   const traceIds = useMemo(() => {
-    const anchor = traceAnchor ?? hoverAnchor; // 固定锚点优先，否则用悬停锚点
     if (!anchor || !raw) return null;
     const reached = new Set<string>([anchor]);
     const queue = [anchor];
@@ -433,7 +430,7 @@ function ProductGraphInner({ productId, overview, focusNodeId }: { productId?: s
       }
     }
     return reached;
-  }, [traceAnchor, hoverAnchor, raw, derived]);
+  }, [anchor, raw, derived]);
 
   // 手机搜索结果能打开不匹配关键词的关联项。只在看路径时补齐这条关系网，
   // 返回详情或列表后继续使用原来的搜索范围，不改关键词和筛选条件。
@@ -452,11 +449,29 @@ function ProductGraphInner({ productId, overview, focusNodeId }: { productId?: s
   const tracePair = mobileTrace && traceIds?.size === 2
     ? displayEdges.find(e => traceIds.has(e.source) && traceIds.has(e.target) && visibleIds.has(e.source) && visibleIds.has(e.target))
     : undefined;
+  // 悬停只高亮。用户主动追溯时，整理视图按层阅读，离散视图仍能自由探索。
+  const group = layout === 'tidy' ? traceGroup(mobile ? mobileTrace : traceAnchor, traceIds, visibleIds) : undefined;
+  const desktopDrawer = !mobile && !!selected;
+  const focusOptions = useMemo<FitViewOptions | undefined>(() => {
+    if (group) return {
+      nodes: Array.from(group, id => ({ id })),
+      padding: mobile ? { ...MOBILE_TRACE_PADDING, x: '8px' } : desktopDrawer ? { x: 0.1, y: 0.12, right: '320px' } : 0.14,
+      maxZoom: 1.25,
+    };
+    if (mobileTrace) return {
+      nodes: tracePair ? [{ id: tracePair.source }, { id: tracePair.target }] : [{ id: mobileTrace }],
+      padding: MOBILE_TRACE_PADDING, maxZoom: tracePair ? 1.1 : 1.25,
+    };
+  }, [group, desktopDrawer, mobile, mobileTrace, tracePair]);
   const traceDragged = useRef(false);
   // 在受控节点收到尺寸时一次更新位置。用户接手后，旋转和缩放不再重排这两个节点。
   const onTraceNodesChange = useCallback<typeof onNodesChange>((changes) => {
     onNodesChange(changes);
-    if (!tracePair || traceDragged.current) return;
+    if (traceDragged.current) return;
+    if (group && changes.some(c => c.type === 'dimensions' && group.has(c.id))) {
+      setNodes(current => arrangeTrace(current, displayEdges, group));
+    }
+    if (!tracePair) return;
     const change = changes.find(c => c.type === 'dimensions' && c.id === tracePair.source);
     if (change?.type !== 'dimensions' || !change.dimensions) return;
     const height = change.dimensions.height;
@@ -467,7 +482,7 @@ function ProductGraphInner({ productId, overview, focusNodeId }: { productId?: s
       if (y === target.position.y) return current;
       return current.map(n => n === target ? { ...n, position: { ...n.position, y } } : n);
     });
-  }, [tracePair, onNodesChange, setNodes]);
+  }, [group, displayEdges, tracePair, onNodesChange, setNodes]);
 
   // ── 成员/布局：可见集合 / 视图 / 布局模式变化时重建节点与边 ──
   useEffect(() => {
@@ -495,7 +510,7 @@ function ProductGraphInner({ productId, overview, focusNodeId }: { productId?: s
         // 圆点视图：大小随后代数（重要度），颜色随类型，名称在圆点下方。
         // 缩小整体尺寸（原 16+desc*4 偏大），delay 让各点呼吸错峰、更像活的星图。
         const size = 9 + Math.min(desc, 10) * 2;
-        const vertical = tracePair?.source === n.id || tracePair?.target === n.id;
+        const vertical = group?.has(n.id) || tracePair?.source === n.id || tracePair?.target === n.id;
         return { id: n.id, type: 'dot', position: p, data: { label, vertical, color: meta.color, size, delay: hashSeed(n.id) * 2.4 }, style: {} };
       }
       return { id: n.id, position: p, data: { label }, style: baseStyle(meta.color) };
@@ -517,9 +532,12 @@ function ProductGraphInner({ productId, overview, focusNodeId }: { productId?: s
     setNodes(rfNodes);
     setEdges(rfEdges);
     // 重排后重新居中适配
-    if (!mobileTrace) requestAnimationFrame(() => rfRef.current?.fitView({ duration: 400, padding: 0.2 }));
+    if (!focusOptions) {
+      const frame = requestAnimationFrame(() => rfRef.current?.fitView({ duration: 400, padding: 0.2 }));
+      return () => cancelAnimationFrame(frame);
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [visibleKey, view, layout, drawing, displayEdges, tracePair]);
+  }, [visibleKey, view, layout, drawing, displayEdges, tracePair, group, mobileLayout]);
 
   // ── 样式：搜索/追溯变化时只改样式，不重排版（拖拽位置得以保留）──
   useEffect(() => {
@@ -572,7 +590,7 @@ function ProductGraphInner({ productId, overview, focusNodeId }: { productId?: s
       }),
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [traceAnchor, hoverAnchor, traceIds, keyword, matchIds, visibleKey, view, selected, drawing, mobileLayout, tracePair]);
+  }, [traceAnchor, hoverAnchor, traceIds, keyword, matchIds, visibleKey, view, layout, selected, drawing, mobileLayout, tracePair, group]);
 
   const onNodeMouseEnter = useCallback((_e: ReactMouseEvent, node: Node) => { setHoverAnchor(node.id); }, []);
   const onNodeMouseLeave = useCallback(() => { setHoverAnchor(null); }, []);
@@ -890,10 +908,11 @@ function ProductGraphInner({ productId, overview, focusNodeId }: { productId?: s
           </div>
         ) : (
         <ReactFlow
+          className={group ? 'pa-trace-group' : undefined}
           nodes={nodes}
           edges={edges}
           onInit={(inst) => { rfRef.current = inst; }}
-          onNodesChange={tracePair ? onTraceNodesChange : onNodesChange}
+          onNodesChange={tracePair || group ? onTraceNodesChange : onNodesChange}
           onEdgesChange={onEdgesChange}
           onNodeClick={onNodeClick}
           onNodeMouseEnter={onNodeMouseEnter}
@@ -902,7 +921,13 @@ function ProductGraphInner({ productId, overview, focusNodeId }: { productId?: s
           onNodeDrag={onNodeDrag}
           onNodeDragStop={onNodeDragStop}
           nodeTypes={NODE_TYPES}
-          fitView={!mobileTrace}
+          ariaLabelConfig={{
+            'controls.ariaLabel': '图谱缩放',
+            'controls.zoomIn.ariaLabel': '放大',
+            'controls.zoomOut.ariaLabel': '缩小',
+            'controls.fitView.ariaLabel': '适应画布',
+          }}
+          fitView={!focusOptions}
           fitViewOptions={{ padding: 0.25 }}
           minZoom={0.12}
           maxZoom={2}
@@ -921,7 +946,7 @@ function ProductGraphInner({ productId, overview, focusNodeId }: { productId?: s
           panActivationKeyCode="Space"
           selectionOnDrag={false}
         >
-          {mobileTrace && <MobileTraceFocus key={`${layout}:${view}:${scopedVersion}:${visibleKey}`} id={mobileTrace} pair={tracePair} />}
+          {focusOptions && <TraceFocus key={`${layout}:${view}:${scopedVersion}:${visibleKey}`} options={focusOptions} />}
           <Background variant={BackgroundVariant.Dots} gap={20} size={1} color="var(--product-graph-dot, rgba(255,255,255,0.04))" />
           <MiniMap
             style={{ background: 'var(--product-graph-minimap, rgba(0,0,0,0.4))', borderRadius: 'var(--radius-control)', border: '1px solid var(--product-graph-dot, rgba(255,255,255,0.08))' }}
@@ -930,7 +955,7 @@ function ProductGraphInner({ productId, overview, focusNodeId }: { productId?: s
             pannable
             zoomable={false}
           />
-          <Controls showInteractive={false} fitViewOptions={mobileTrace ? { padding: MOBILE_TRACE_PADDING } : undefined} />
+          <Controls showInteractive={false} fitViewOptions={group ? focusOptions : mobileTrace ? { padding: MOBILE_TRACE_PADDING } : undefined} />
         </ReactFlow>
         )}
         {mobileTrace && !derived.adj.get(mobileTrace)?.size && (
@@ -938,7 +963,7 @@ function ProductGraphInner({ productId, overview, focusNodeId }: { productId?: s
             该节点暂无关联
           </div>
         )}
-        <div className="product-graph-hint absolute bottom-3 left-3 text-[10px] text-white/35 pa-light-text-secondary bg-black/40 border border-token-subtle rounded-md px-2 py-1">
+        <div className="product-graph-hint">
           {mode === 'trace' ? '点击节点：高亮其关系路径' : '点击节点：查看详情'}
         </div>
 
