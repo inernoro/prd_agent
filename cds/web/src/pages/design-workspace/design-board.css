@@ -5777,12 +5777,8 @@ button.db-folder-chip:hover {
 }
 
 .db-present-sheet-popover {
-  position: absolute;
-  top: calc(100% + 0.5rem);
-  left: 50%;
-  transform: translateX(-50%);
   z-index: 90;
-  width: min(21rem, calc(100vw - 2rem));
+  box-sizing: border-box;
   padding: 0.5rem;
   border-radius: 0.875rem;
   background: var(--db-card-bg);
