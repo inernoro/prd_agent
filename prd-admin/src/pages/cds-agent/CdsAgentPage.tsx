@@ -1,4 +1,6 @@
 import { PageHeader } from '@/components/design/PageHeader';
+import { useIsMobile } from '@/hooks/useBreakpoint';
+import './cds-agent-mobile.css';
 import { SegmentPills } from '@/components/design/SegmentPills';
 import { Button } from '@/components/design/Button';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -922,6 +924,8 @@ function summarizeProcessEvents(items: InfraAgentEventView[]): {
 }
 
 export default function CdsAgentPage() {
+  const mobile = useIsMobile();
+  const [pane, setPane] = useState<'sessions' | 'chat' | 'progress'>('chat');
   const [connections, setConnections] = useState<InfraConnectionPublicView[]>([]);
   const [profiles, setProfiles] = useState<InfraAgentRuntimeProfileView[]>([]);
   const [profileTemplates, setProfileTemplates] = useState<InfraAgentRuntimeProfileTemplateView[]>([]);
@@ -2330,7 +2334,7 @@ export default function CdsAgentPage() {
     if (autoScrollPaused) return;
     const el = timelineRef.current;
     if (el) el.scrollTop = el.scrollHeight;
-  }, [viewMode, activeSessionId, messages.length, localMessages.length, events.length, autoScrollPaused]);
+  }, [viewMode, activeSessionId, messages.length, localMessages.length, events.length, autoScrollPaused, pane]);
 
   // 运行中自动刷新会话元数据；事件优先走 SSE afterSeq 续读，异常时由 refreshDetail 兜底。
   const activeSessionForPoll = sessions.find((item) => item.id === activeSessionId) ?? null;
@@ -2709,6 +2713,7 @@ export default function CdsAgentPage() {
         return;
       }
       upsertSession(res.data.item);
+      setPane('chat');
       toast.success('远程会话已创建');
     } catch (err) {
       toast.error('新建会话失败', err instanceof Error ? err.message : '请检查 CDS 连接和模型配置');
@@ -3804,7 +3809,13 @@ export default function CdsAgentPage() {
 	    const liteModeActive = Boolean(runtimeStatus?.liteReviewAvailable && !officialPoolReady);
 	    const simpleComposer = (
 	      <div className="mx-auto w-full max-w-[820px] rounded-2xl p-3 transition focus-within:ring-1 focus-within:ring-inset focus-within:ring-[color:var(--border-focus)]" style={{ background: 'var(--nested-block-bg)' }}>
-	        {liteModeActive && (
+	        {liteModeActive && mobile && (
+	          <details className="agent-lite">
+	            <summary>Lite 预览 · 只读审查</summary>
+	            <p>当前使用已有模型预览，不修改文件、不执行命令。配置官方服务后会自动切换。</p>
+	          </details>
+	        )}
+	        {liteModeActive && !mobile && (
 	          <div className="mb-2 rounded-lg px-3 py-2 text-[11px] leading-relaxed text-[color:var(--accent-fg-blue)]" style={{ background: 'rgba(59,130,246,0.1)', border: '1px solid transparent' }}>
 	            当前为 <strong>Lite 预览模式</strong>：尚未配置 Claude/Anthropic provider，系统改用现有模型做<strong>只读</strong>代码审查（不修改文件、不执行命令、无需审批）。结果为预览级，配置官方 provider 后自动升级为商业级审查。
 	          </div>
@@ -3821,7 +3832,7 @@ export default function CdsAgentPage() {
 	            }
 	          }}
 	          rows={2}
-	          autoFocus
+	          autoFocus={!mobile}
 	          placeholder={simpleTaskMode === 'code'
 	            ? '在此输入：告诉 Agent 要巡检什么，例如「找出当前仓库最值得修复的一个小问题，并说明如何提交 PR」'
 	            : '在此输入你的问题，回车发送（无需先填仓库）'}
@@ -3871,7 +3882,7 @@ export default function CdsAgentPage() {
             </div>
           )}
 	        {/* Codex 风:控件融合一行(模式/工作区/模型/停止/发送),不臃肿。代码模式工作区以知识库/文件夹为主,GitHub 降为可选钩子。 */}
-	        <div className="mt-1.5 flex items-center gap-2">
+	        <div className="agent-compose-tools mt-1.5 flex items-center gap-2">
 	          <div className="inline-flex shrink-0 rounded-lg p-0.5" style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }}>
 	            {([{ value: 'chat', label: '对话', icon: MessageSquare }, { value: 'code', label: '代码', icon: Terminal }] as const).map((mode) => {
 	              const Icon = mode.icon;
@@ -3901,7 +3912,7 @@ export default function CdsAgentPage() {
 	                style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }} />
 	            </>
 	          )}
-	          <div className="flex-1" />
+	          <div className="agent-compose-space flex-1" />
 	          {activeSession && activeSessionRuntimeState.isLive ? (
 	            <span className="hidden sm:inline-flex h-7 max-w-[190px] items-center gap-1 truncate rounded-md px-2.5 text-[11px] text-token-muted"
 	              style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }} title="本会话运行中，模型已固定；新建会话可改">
@@ -3943,8 +3954,19 @@ export default function CdsAgentPage() {
       setAutoScrollPaused(false);
     };
 	    return (
-	      <div className="h-full min-h-0 text-token-primary">
-	        <div className={`grid h-full min-h-0 auto-rows-max gap-8 overflow-y-auto xl:auto-rows-auto xl:overflow-hidden ${rightPanelCollapsed ? "xl:grid-cols-[248px_minmax(0,1fr)]" : "xl:grid-cols-[248px_minmax(0,1fr)_300px]"}`}>
+	      <div className="agent-simple h-full min-h-0 text-token-primary" data-pane={pane}>
+	        {mobile && (
+	          <div className="agent-mobile-nav">
+	            <SegmentPills
+	              ariaLabel="任务工作区"
+	              options={[{ value: 'sessions', label: '会话' }, { value: 'chat', label: '对话' }, { value: 'progress', label: '进展' }]}
+	              value={pane}
+	              onChange={setPane}
+	            />
+	            <button type="button" onClick={() => setViewMode('pro')}>专业</button>
+	          </div>
+	        )}
+	        <div className={`agent-panes grid h-full min-h-0 auto-rows-max gap-8 overflow-y-auto xl:auto-rows-auto xl:overflow-hidden ${rightPanelCollapsed ? "xl:grid-cols-[248px_minmax(0,1fr)]" : "xl:grid-cols-[248px_minmax(0,1fr)_300px]"}`}>
 	          <aside className="min-h-0 overflow-hidden">
 	            <div className="flex items-center justify-between gap-2 pb-2">
 	              <div className="min-w-0">
@@ -4010,7 +4032,7 @@ export default function CdsAgentPage() {
                         <button
                           key={session.id}
 	                          type="button"
-	                          onClick={() => setActiveSessionId(session.id)}
+	                          onClick={() => { setActiveSessionId(session.id); setPane('chat'); }}
 	                          className="block w-full rounded-xl px-3 py-2.5 text-left"
 	                          style={{
 	                            background: selected ? 'var(--bg-tertiary)' : 'transparent',
@@ -4032,7 +4054,7 @@ export default function CdsAgentPage() {
 	          </aside>
 
 	          <main className="relative flex h-[70vh] min-h-0 flex-col overflow-hidden xl:h-auto">
-	            <div className="flex flex-wrap items-center justify-between gap-3 pb-2">
+	            <div className="agent-chat-heading flex flex-wrap items-center justify-between gap-3 pb-2">
 	              <div className="min-w-0">
 	                <div className="flex items-center gap-2">
 	                  <span className={`h-2.5 w-2.5 rounded-full ${isLiveStatus ? 'animate-pulse bg-sky-400' : activeSession ? 'bg-token-muted' : 'bg-amber-300/80'}`} />
@@ -4043,7 +4065,7 @@ export default function CdsAgentPage() {
 	                </div>
 	              </div>
 	              <div className="flex items-center gap-2">
-	                {viewToggle}
+	                {!mobile && viewToggle}
 	                <button
 	                  type="button"
 	                  onClick={() => void loadAll()}
@@ -4088,7 +4110,7 @@ export default function CdsAgentPage() {
 	              </div>
 	            </div>
 
-	            <div ref={timelineRef} onScroll={handleTimelineScroll} className="mx-auto mt-4 min-h-0 w-full max-w-[980px] flex-1 space-y-3 overflow-y-auto px-4 pb-5 pt-4" style={{ overscrollBehavior: 'contain' }}>
+	            <div ref={timelineRef} onScroll={handleTimelineScroll} className="agent-conversation mx-auto mt-4 min-h-0 w-full max-w-[980px] flex-1 space-y-3 overflow-y-auto px-4 pb-5 pt-4" style={{ overscrollBehavior: 'contain' }}>
 	              {bootLoading && messages.length === 0 && visibleLocalMessages.length === 0 ? (
 	                <div className="flex h-full min-h-[360px] items-center justify-center">
 	                  <MapSectionLoader text="正在加载会话…" />
@@ -4103,7 +4125,7 @@ export default function CdsAgentPage() {
                           : '可以先直接对话；需要仓库、测试或 PR 建议时再切到「代码」模式。'}
                       </div>
 	                  </div>
-	                  {simplePromptPresetRow}
+	                  {!mobile && simplePromptPresetRow}
 	                </div>
 	              ) : (
 	                timelineBlocks.map((block) => {
@@ -4297,13 +4319,20 @@ export default function CdsAgentPage() {
 
 	            {/* 输入区永远停在底部：空状态也在底部，发送后不再从中间跳到底部（修复输入框位置跳变）。
 	                预设提示仅在已有对话时贴在输入框上方；空状态的预设由中间引导区承载，避免重复。 */}
-	            <div className="shrink-0 pb-1 pt-3">
-	              {hasConversation && <div className="mb-3">{simplePromptPresetRow}</div>}
+	            <div className="agent-compose shrink-0 pb-1 pt-3">
+	              {mobile ? (
+	                <details className="agent-suggestions" onClick={(event) => {
+	                  if ((event.target as Element).closest('button')) event.currentTarget.open = false;
+	                }}>
+	                  <summary>常用提问</summary>
+	                  {simplePromptPresetRow}
+	                </details>
+	              ) : hasConversation && <div className="mb-3">{simplePromptPresetRow}</div>}
 	              {simpleComposer}
 	            </div>
 	          </main>
 
-	          {!rightPanelCollapsed && (
+	          {(mobile || !rightPanelCollapsed) && (
 	          <aside className="min-h-0 overflow-y-auto" style={{ overscrollBehavior: 'contain' }}>
 	            <div className="border-b border-token-subtle px-4 py-4">
 	              <div className="flex items-center justify-between gap-3">

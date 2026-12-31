@@ -1154,6 +1154,52 @@ button.list-row:focus-visible {
 
 /* 移动端 headbar 统一形态：单行、紧凑、主内容优先。 */
 @media (max-width: 767px) {
+  /* 横滑轨道会裁掉外伸的伪元素。把上下命中区留在轨道内，选中底色仍只有 32px。 */
+  .surface-choice-group:has(> .surface-segment) {
+    padding: 0;
+    gap: 2px;
+    background: transparent;
+    min-width: 0;
+    overscroll-behavior-x: contain;
+  }
+  .surface-choice-group > .surface-segment,
+  .surface-choice-group[data-dense] > .surface-segment {
+    min-width: var(--mobile-min-touch);
+    height: var(--mobile-min-touch);
+    padding-inline: 9px;
+    font-size: 13px;
+    font-weight: 600;
+    background: transparent;
+  }
+  .surface-choice-group[data-dense] > .surface-segment { padding-inline: 6px; }
+  .surface-segment > .surface-segment-marker { inset-block: 6px; }
+  .surface-choice-group .surface-segment:is([aria-selected=true], [aria-pressed=true]) {
+    font-weight: 650;
+    color: var(--text-primary);
+    background: transparent;
+    box-shadow: none;
+  }
+  .side-nav .side-nav-item { min-height: var(--mobile-min-touch); }
+  /* 只扩大共用小按钮的透明命中范围，不改变主按钮和图标的视觉尺寸。 */
+  .map-btn:is(.map-btn-size-sm,.map-btn-size-xs):not(.absolute,.fixed) {
+    position: relative;
+    min-height: 32px;
+    min-width: var(--mobile-min-touch);
+    font-size: 13px;
+  }
+  .map-btn:is(.map-btn-size-sm,.map-btn-size-xs):not(.absolute,.fixed)::after,
+  .mobile-touch::after {
+    content: '';
+    position: absolute;
+    inset-inline: 0;
+    top: 50%;
+    transform: translateY(-50%);
+    min-height: var(--mobile-min-touch);
+    height: 100%;
+  }
+  .mobile-touch { position: relative; min-width: var(--mobile-min-touch); }
+  .toolbar-actions, .surface-nav-actions { min-height: var(--mobile-min-touch); }
+  input.toolbar-fill, select.toolbar-fill { min-height: var(--mobile-min-touch); }
   .surface-nav-bar {
     min-height: 38px;
     padding: 0 8px;

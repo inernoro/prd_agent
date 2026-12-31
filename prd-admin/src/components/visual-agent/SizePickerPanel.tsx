@@ -1,4 +1,6 @@
 import { ASPECT_OPTIONS, detectTierFromSize, resolveAspectRatio } from '@/lib/imageAspectOptions';
+import { MobileBottomSheet } from '@/components/mobile/MobileBottomSheet';
+import { useIsMobile } from '@/hooks/useBreakpoint';
 import { flattenSizes, RESOLUTION_TIERS, type ResolutionTier, type SizesByResolution } from '@/lib/visualModelSizes';
 import { RectangleHorizontal } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
@@ -10,7 +12,7 @@ type SizePickerPanelProps = {
   /** 尺寸变化回调 */
   onSizeChange: (size: string) => void;
   /** 面板宽度，默认 260 */
-  width?: number;
+  width?: number | '100%';
   /**
    * 当前模型支持的尺寸（adapter-info 返回）。给了就只显示这些档位和比例，
    * **拿不到就传 null**——退回静态表，而不是编一份「这个模型大概支持这些」。
@@ -69,7 +71,7 @@ export function SizePickerPanel({ size, onSizeChange, width = 260, availableSize
             <button
               key={tier}
               type="button"
-              className="h-7 flex-1 rounded-[8px] text-[12px] font-semibold transition-colors"
+              className="h-7 max-md:min-h-11 flex-1 rounded-[8px] text-[12px] font-semibold transition-colors"
               style={{
                 background: isSelected ? 'rgba(99, 102, 241, 0.22)' : 'rgba(255,255,255,0.08)',
                 border: isSelected ? '1px solid rgba(99, 102, 241, 0.6)' : '1px solid rgba(255,255,255,0.14)',
@@ -141,6 +143,7 @@ export function SizePickerPanel({ size, onSizeChange, width = 260, availableSize
  * 使用 Portal 渲染到 body，避免被父级 overflow:hidden 裁剪。
  */
 export function SizePickerButton({ size, onSizeChange, availableSizes }: { size: string; onSizeChange: (s: string) => void; availableSizes?: SizesByResolution | null }) {
+  const mobile = useIsMobile();
   const [open, setOpen] = useState(false);
   const btnRef = useRef<HTMLButtonElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
@@ -148,14 +151,14 @@ export function SizePickerButton({ size, onSizeChange, availableSizes }: { size:
 
   // 计算面板位置（按钮上方）
   useLayoutEffect(() => {
-    if (!open || !btnRef.current) return;
+    if (mobile || !open || !btnRef.current) return;
     const rect = btnRef.current.getBoundingClientRect();
     setPos({ top: rect.top - 8, left: rect.left });
-  }, [open]);
+  }, [open, mobile]);
 
   // 点击外部关闭
   useEffect(() => {
-    if (!open) return;
+    if (mobile || !open) return;
     const handler = (e: MouseEvent) => {
       const t = e.target as Node;
       if (btnRef.current?.contains(t)) return;
@@ -164,7 +167,7 @@ export function SizePickerButton({ size, onSizeChange, availableSizes }: { size:
     };
     document.addEventListener('mousedown', handler);
     return () => document.removeEventListener('mousedown', handler);
-  }, [open]);
+  }, [open, mobile]);
 
   const tier = detectTierFromSize(size) ?? '1k';
   // chip 上显示的比例同理——它和面板里高亮的那一格必须是同一个判断。
@@ -194,6 +197,7 @@ export function SizePickerButton({ size, onSizeChange, availableSizes }: { size:
           cursor: 'pointer',
         }}
         title="选择分辨率和尺寸比例"
+        aria-expanded={open}
         onClick={(e) => {
           e.stopPropagation();
           setOpen((v) => !v);
@@ -203,7 +207,16 @@ export function SizePickerButton({ size, onSizeChange, availableSizes }: { size:
         <span style={{ whiteSpace: 'nowrap' }}>{tierLabel} · {aspect}</span>
         <span className="text-[9px]" style={{ color: 'var(--text-muted)' }}>▾</span>
       </button>
-      {open && createPortal(
+      {mobile ? (
+        <MobileBottomSheet open={open} title="分辨率和尺寸比例" onClose={() => setOpen(false)}>
+          <SizePickerPanel
+            width="100%"
+            availableSizes={availableSizes}
+            size={size}
+            onSizeChange={(s) => { onSizeChange(s); setOpen(false); }}
+          />
+        </MobileBottomSheet>
+      ) : open && createPortal(
         <div
           ref={panelRef}
           style={{
