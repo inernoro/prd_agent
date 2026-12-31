@@ -6352,25 +6352,18 @@ export function FrameworkFullscreenCanvas({
       )}
 
       {isMobileCanvas && mobileSheetOpen && (
-        <div
-          className="fw2-mobile-sheet-backdrop"
-          role="presentation"
-          onClick={e => {
-            if (e.target === e.currentTarget) setMobileSheetOpen(false);
-          }}
-        >
-          <div className="fw2-mobile-sheet" role="dialog" aria-label="画板控制面板" data-testid="canvas-mobile-sheet">
+        <Dialog open onOpenChange={open => !open && setMobileSheetOpen(false)}>
+          <DialogContent
+            sheet
+            overlayClassName="fw2-mobile-sheet-overlay"
+            className="fw2-mobile-sheet"
+            aria-label="画板控制面板"
+            data-testid="canvas-mobile-sheet"
+          >
             <div className="fw2-mobile-sheet-handle" aria-hidden="true" />
             <div className="fw2-mobile-sheet-head">
-              <strong>画板工具</strong>
-              <button
-                type="button"
-                className="ep-button fw2-studio-icon-btn"
-                aria-label="关闭画板工具"
-                onClick={() => setMobileSheetOpen(false)}
-              >
-                <X size={14} />
-              </button>
+              <DialogTitle>画板工具</DialogTitle>
+              <DialogDescription className="sr-only">切换系统框架、精读画板、视图模式与主题。</DialogDescription>
             </div>
 
             <div className="fw2-mobile-sheet-group">
@@ -6477,8 +6470,8 @@ export function FrameworkFullscreenCanvas({
                 )}
               </div>
             </div>
-          </div>
-        </div>
+          </DialogContent>
+        </Dialog>
       )}
 
       <div
