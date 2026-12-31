@@ -5675,7 +5675,7 @@ button.db-folder-chip:hover {
 /* Desktop Present 3-Zone Header (zero native <select>, uniform 2.25rem height) */
 .db-present-header--desktop {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) auto auto;
   align-items: center;
   gap: 0.75rem;
   min-height: 3.125rem;

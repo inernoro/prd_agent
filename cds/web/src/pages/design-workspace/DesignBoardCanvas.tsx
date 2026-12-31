@@ -943,8 +943,13 @@ export function DesignBoardCanvas({
       }
       setPresentSheetMenuOpen(false);
     };
+    const onWindowBlur = () => setPresentSheetMenuOpen(false);
     document.addEventListener('mousedown', onPointerDown);
-    return () => document.removeEventListener('mousedown', onPointerDown);
+    window.addEventListener('blur', onWindowBlur);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      window.removeEventListener('blur', onWindowBlur);
+    };
   }, [presentSheetMenuOpen, isMobile]);
   useEffect(() => {
     if (!isMobile || presentMode) return undefined;
@@ -4602,7 +4607,7 @@ export function DesignBoardCanvas({
         const switched = activateBoardSheet(activeBoard, targetSheetId);
         if (switched) {
           rawOnUpdateBoard(switched);
-          onSelectSheetUrl?.(targetSheetId);
+          if (!isOfflineSandboxHost()) onSelectSheetUrl?.(targetSheetId);
         }
       }
     };
@@ -5067,6 +5072,37 @@ export function DesignBoardCanvas({
                     })}
                   </div>
                 </>
+              )}
+
+              {!embedMode && presentIsWinner && (
+                activeBoard.promotedDesignKey && onOpenBrief ? (
+                  <button
+                    type="button"
+                    className="db-m-btn db-m-btn--primary"
+                    data-testid="present-open-brief-btn"
+                    onClick={() => {
+                      setPresentSheetMenuOpen(false);
+                      onOpenBrief(activeBoard.promotedDesignKey!);
+                    }}
+                  >
+                    看需求
+                  </button>
+                ) : canWrite && allowPromoteToDesign ? (
+                  <button
+                    type="button"
+                    className="db-m-btn db-m-btn--primary"
+                    data-testid="present-promote-btn"
+                    onClick={() => {
+                      setPresentSheetMenuOpen(false);
+                      void executeFrameDecision(currentPresentFrame, {
+                        action: 'promote-requirement',
+                        sheetId: currentPresentSheet.id,
+                      });
+                    }}
+                  >
+                    以胜出方案转需求
+                  </button>
+                ) : null
               )}
 
               <div className="db-mobile-sheet-foot-actions">
