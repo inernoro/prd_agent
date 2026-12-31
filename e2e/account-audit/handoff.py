@@ -16,6 +16,7 @@ commit = os.environ['GITHUB_SHA']
 ticket = os.environ['GITHUB_RUN_ID'] + '-' + os.environ['GITHUB_RUN_ATTEMPT']
 container = 'map-source-' + ticket
 proof = Path('retirement.json')
+custody = os.environ['GITHUB_REF'] == 'refs/heads/codex/map-recovery-custody'
 
 
 def public_signal(name):
@@ -23,8 +24,17 @@ def public_signal(name):
     size = 908 if name == 'key' else 192
     tag = r'<!-- map-dr1 ' + commit + ' ' + ticket + ' ' + name + r' ([0-9a-f]{' + str(size) + r'}) -->'
     for _ in range(150):
-        raw = subprocess.check_output(['gh', 'api', 'repos/inernoro/prd_agent/pulls/2856'])
-        pr = json.loads(raw)
+        if custody:
+            result = subprocess.check_output(['gh', 'api', 'repos/inernoro/prd_agent/pulls?state=open&'
+                'base=codex%2Fmap-account-delivery&head=inernoro%3Acodex%2Fmap-recovery-custody'])
+            matches = json.loads(result)
+            if not matches:
+                time.sleep(10)
+                continue
+            pr, = matches
+            assert pr['head']['ref'] == 'codex/map-recovery-custody'
+        else:
+            pr = json.loads(subprocess.check_output(['gh', 'api', 'repos/inernoro/prd_agent/pulls/2856']))
         assert pr['head']['sha'] == commit and pr['state'] == 'open'
         assert pr['head']['repo']['full_name'] == 'inernoro/prd_agent'
         values = re.findall(tag, pr.get('body') or '')
@@ -38,6 +48,8 @@ def public_signal(name):
 def ship():
     key = public_signal('key')
     env = {'DRILL_ROLE':'source', 'DRILL_TICKET':ticket, 'DRILL_RECIPIENT':key}
+    if custody:
+        env['DRILL_CUSTODY'] = 'isolated'
     docker('run', '--detach', '--name', container, '--network=none', '--shm-size=512m',
            *(item for k in env for item in ('-e', k)), 'map-drill:site', env=env)
     record = wait(container, 'awaiting-receipt')

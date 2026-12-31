@@ -1,7 +1,7 @@
 name: Isolated MAP account recovery
 on:
   push:
-    branches: [codex/map-account-audit, codex/map-account-delivery]
+    branches: [codex/map-account-audit, codex/map-account-delivery, codex/map-recovery-custody]
   workflow_dispatch:
 permissions:
   contents: read
@@ -57,7 +57,7 @@ jobs:
           pnpm exec eslint src/pages/AccountSafetyDialog.tsx src/pages/UsersPage.audit.test.tsx
           pnpm test src/pages/UsersPage.audit.test.tsx
   preview:
-    if: github.repository == 'inernoro/prd_agent' && (github.ref == 'refs/heads/codex/map-account-audit' || github.ref == 'refs/heads/codex/map-account-delivery')
+    if: github.repository == 'inernoro/prd_agent' && (github.ref == 'refs/heads/codex/map-account-audit' || github.ref == 'refs/heads/codex/map-account-delivery' || github.ref == 'refs/heads/codex/map-recovery-custody')
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     outputs:
@@ -105,7 +105,7 @@ jobs:
         run: |
           set -eu
           roles=(records journey)
-          if [ "$GITHUB_REF" = refs/heads/codex/map-account-audit ]; then roles+=(site); fi
+          if [ "$GITHUB_REF" != refs/heads/codex/map-account-delivery ]; then roles+=(site); fi
           for role in "${roles[@]}"; do
             docker build --file e2e/account-audit/Dockerfile --target "$role" --build-arg REVISION="$GITHUB_SHA" \
               --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" --tag "map-drill:$role" .
@@ -130,10 +130,12 @@ jobs:
           retention-days: 7
           if-no-files-found: warn
       - name: Publish SHA-only images for isolated branch services
-        if: github.ref == 'refs/heads/codex/map-account-audit'
+        if: github.ref == 'refs/heads/codex/map-account-audit' || github.ref == 'refs/heads/codex/map-recovery-custody'
         run: |
           set -eu
-          for role in records journey site; do
+          roles=(site)
+          if [ "$GITHUB_REF" = refs/heads/codex/map-account-audit ]; then roles+=(records journey); fi
+          for role in "${roles[@]}"; do
             ref="ghcr.io/inernoro/prd_agent/prdagent-audit-$role:sha-$GITHUB_SHA"
             docker tag "map-drill:$role" "$ref"
             docker push "$ref"
@@ -171,7 +173,7 @@ jobs:
           test "$(docker inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$image")" = "$GITHUB_SHA"
           docker run --network none --rm -i --entrypoint python "$image" /drill/replica.py "$DIGEST" < evidence/restore/scope.json
   host-loss:
-    if: github.ref == 'refs/heads/codex/map-account-audit' && github.event_name == 'push' && contains(github.event.head_commit.message, '[drill-host]')
+    if: github.event_name == 'push' && ((github.ref == 'refs/heads/codex/map-account-audit' && contains(github.event.head_commit.message, '[drill-host]')) || (github.ref == 'refs/heads/codex/map-recovery-custody' && contains(github.event.head_commit.message, '[drill-custody]')))
     needs: preview
     runs-on: ubuntu-24.04
     timeout-minutes: 45

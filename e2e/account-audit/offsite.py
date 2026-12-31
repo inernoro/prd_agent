@@ -15,6 +15,7 @@ import time
 role = os.environ.get('DRILL_ROLE')
 ticket = os.environ.get('DRILL_TICKET', '')
 recipient = os.environ.get('DRILL_RECIPIENT', '')
+custody = os.environ.get('DRILL_CUSTODY') == 'isolated'
 os.environ.clear()
 os.environ.update(PATH='/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin', HOME='/tmp')
 from containers import credentials
@@ -22,6 +23,8 @@ service, client = credentials()
 os.environ.update(service)
 os.environ.update(client)
 os.environ.update(DRILL_SITE='1', DRILL_PHASE='restore' if role == 'receiver' else 'initial')
+if custody and role == 'receiver':
+    os.environ['DRILL_CLEAN_ROOM'] = '1'
 
 from runtime import config, mark, proof, run, until
 import records
@@ -184,8 +187,9 @@ def source():
     snapshot = prepare(db, manifest)
     audit = evidence()
     head = verify_rows(audit, manifest['head'])
-    payload = dict(host=HOST, ticket=ticket, commit=COMMIT, audit=audit, recovery=recovery,
-                   fixture={k:config[k] for k in ('A','B')}, **snapshot)
+    payload = dict(host=HOST, ticket=ticket, commit=COMMIT, audit=audit, recovery=recovery, **snapshot)
+    if not custody:
+        payload['fixture'] = {k:config[k] for k in ('A','B')}
     blob = envelope(payload)
     (OUT/'sealed.bin').write_bytes(blob)
     marker = sha(blob)
@@ -267,6 +271,21 @@ def locked_read(store, key, version):
     return obj['Body'].read()
 
 
+def open_copy(store, version, marker, secret):
+    blob = locked_read(store, 'shipment', version)
+    assert sha(blob) == marker
+    key = secret.decrypt(blob[:384], oaep())
+    payload = BSON(gzip.decompress(AESGCM(key).decrypt(blob[384:396], blob[396:], BINDING))).decode()
+    return payload, validate(payload)
+
+
+def reference(payload, head):
+    assert 'fixture' not in payload
+    return dict(source=payload['host'], cut=payload['change']['cut'], headDigest=head,
+                auditHash=digest(payload['audit']), censusHash=digest(payload['final']),
+                originalEvent=json.loads(payload['recovery']['manifest'])['event'])
+
+
 def receiver():
     store = records.store(9113)
     records.backup = store
@@ -284,35 +303,61 @@ def receiver():
     assert locked_read(store, 'shipment', version) == blob
     del blob
     (OUT/'shipment').unlink()
+    commitment = {}
+    if custody:
+        # Verify and pin the accepted prefix on the receiver before the handoff closes.
+        inspected, head = open_copy(store, version, marker, secret)
+        commitment = reference(inspected, head)
+        del inspected
     receipt = encode(dict(ticket=ticket, commit=COMMIT, version=version, sealedDigest=marker,
-                          destination=HOST, publicHash=sha(public), receivedAtMs=now()))
+                          destination=HOST, publicHash=sha(public), receivedAtMs=now(), **commitment))
     receipt_version = records.seal('receipt', receipt, store)['VersionId']
     assert locked_read(store, 'receipt', receipt_version) == receipt
     ref = hashlib.sha256(receipt).digest()
     ack = signer.sign(BINDING + bytes.fromhex(marker) + ref) + ref
+    if custody:
+        signed_version = records.seal('signed-receipt', ack, store)['VersionId']
+        assert locked_read(store, 'signed-receipt', signed_version) == ack
+        del signer, commitment
     (OUT/'ack').write_text(ack.hex())
     mark('independent-copy-locked', sealedDigest=marker, receiptDigest=ref.hex(), version=version,
          receiptVersion=receipt_version, lockedAtMs=now())
-    # The controller posts this only after the GitHub-hosted job finished, including cleanup.
-    loss = json.loads(wait_file('retired'))
+    # In custody mode, only the recipient's start command is accepted. No source metadata,
+    # archived operator password or recovery instruction is needed after custody closes.
+    trigger = wait_file('retired')
     start = now()
-    assert loss['ticket'] == ticket and loss['commit'] == COMMIT and loss['receiptDigest'] == ref.hex()
-    assert loss['unprotectedWrites'] == 1 and loss['sealedDigest'] == marker
-    assert loss['afterCutAtMs'] <= loss['lossAtMs'] <= loss['removedAtMs'] <= start
-    assert loss['completedAtMs'] <= start and loss['completedAtMs'] + 1000 >= loss['removedAtMs']
-    mark('read-only-locked-copy', startedAtMs=start, lossAtMs=loss['lossAtMs'],
-         sourceJobEndMs=loss['completedAtMs'])
-    assert locked_read(store, 'receipt', receipt_version) == receipt
-    blob = locked_read(store, 'shipment', version)
-    assert sha(blob) == marker
-    key = secret.decrypt(blob[:384], oaep())
-    payload = BSON(gzip.decompress(AESGCM(key).decrypt(blob[384:396], blob[396:], BINDING))).decode()
-    del blob, key, secret
-    head = validate(payload)
+    if custody:
+        assert trigger == b'restore'
+        signed = locked_read(store, 'signed-receipt', signed_version)
+        saved = locked_read(store, 'receipt', receipt_version)
+        assert len(signed) == 96 and signed[64:] == hashlib.sha256(saved).digest()
+        loss = json.loads(saved)
+        ed25519.Ed25519PublicKey.from_public_bytes(public[:32]).verify(
+            signed[:64], BINDING + bytes.fromhex(loss['sealedDigest']) + signed[64:])
+        assert loss['destination'] == HOST and loss['publicHash'] == sha(public)
+        assert loss['ticket'] == ticket and loss['commit'] == COMMIT
+        version, marker = loss['version'], loss['sealedDigest']
+        mark('independent-restore', startedAtMs=start, sourceInputsAfterSeal=0,
+             signedVersion=signed_version, signatureVerified=True)
+    else:
+        loss = json.loads(trigger)
+        assert loss['ticket'] == ticket and loss['commit'] == COMMIT and loss['receiptDigest'] == ref.hex()
+        assert loss['unprotectedWrites'] == 1 and loss['sealedDigest'] == marker
+        assert loss['afterCutAtMs'] <= loss['lossAtMs'] <= loss['removedAtMs'] <= start
+        assert loss['completedAtMs'] <= start and loss['completedAtMs'] + 1000 >= loss['removedAtMs']
+        mark('read-only-locked-copy', startedAtMs=start, lossAtMs=loss['lossAtMs'],
+             sourceJobEndMs=loss['completedAtMs'])
+        assert locked_read(store, 'receipt', receipt_version) == receipt
+    payload, head = open_copy(store, version, marker, secret)
+    del secret
     audit, raw = payload['audit'], payload['recovery']
     assert loss['source'] == payload['host'] and loss['headDigest'] == head
     assert loss['auditHash'] == digest(audit) and loss['censusHash'] == digest(payload['final'])
-    assert loss['cut'] == payload['change']['cut'] < loss['afterCutAtMs']
+    assert loss['cut'] == payload['change']['cut']
+    if custody:
+        assert reference(payload, head).items() <= loss.items()
+    else:
+        assert loss['cut'] < loss['afterCutAtMs']
     # Read-only negative controls. Never touch the original objects.
     for variant in (dict(payload, audit=dict(audit, primary=audit['primary'][:-1], witness=audit['witness'][:-1])),
                     dict(payload, change=dict(payload['change'], sequence=2)),
@@ -324,8 +369,9 @@ def receiver():
         raise ValueError('incomplete set accepted')
     mark('restore-primary-and-witness', source=payload['host'], negativeControls=3, headDigest=head,
          auditHash=digest(audit), originalCount=len(audit['primary']), anchorCount=len(audit['anchors']))
-    assert set(payload['fixture']) == {'A','B'}
-    config.update(payload['fixture'])
+    if not custody:
+        assert set(payload['fixture']) == {'A','B'}
+        config.update(payload['fixture'])
     import journey
     records.initialize()
     journal = records.journal
@@ -352,8 +398,20 @@ def receiver():
     assert proof['checkpoint'] > len(audit['primary'])
     assert proof['originalEvent'] == loss['originalEvent']
     available = proof['availableAtMs']
-    mark('host-recovered', rpoWindowMs=loss['lossAtMs']-loss['cut'], rtoMs=available-loss['lossAtMs'],
-         restoreMs=available-start, afterJobMs=available-loss['completedAtMs'], finishedAtMs=now(),
+    if custody:
+        new = [row['event'] for row in final['primary'][len(audit['primary']):]]
+        assert not any(e['identity']['actorId'] == 'user1' for e in new)
+        recovered, = [e for e in new if e['operationId']==proof['recovery'] and e['result']=='restored']
+        assert recovered['identity']['actorId'] == recovered['identity']['effectiveId'] == 'user3'
+        assert recovered['targetId']=='user2' and proof['freshEnrollment']
+        assert not db.users.find_one({'_id':'user1'})
+        mark('operator-verified', oldOperatorActed=False, recoveryEvent=recovered['eventId'])
+        # External timing is calculated from independent job receipts, never fed to recovery.
+        timing = {}
+    else:
+        timing = dict(rpoWindowMs=loss['lossAtMs']-loss['cut'],rtoMs=available-loss['lossAtMs'],
+                      afterJobMs=available-loss['completedAtMs'])
+    mark('host-recovered', **timing, restoreMs=available-start, finishedAtMs=now(),
          finalDigest=tail, protectedPrefixVerified=True, missingFixtureWrites=1)
     # Keep the locked versions and keyless receipt readable until evidence collection ends.
     threading.Event().wait()

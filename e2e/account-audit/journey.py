@@ -23,7 +23,8 @@ VAULT = 'https://127.0.0.1:9443' if config.get('SITE') else 'https://audit-recor
 DATABASE = 'map_account_drill'
 COMMIT = Path('/drill/commit').read_text().strip()
 PROJECT = 'drill-group'
-ACTOR, TARGET = 'drill_admin', 'drill_member'
+CLEAN = config.get('CLEAN_ROOM') == '1'
+ACTOR, TARGET = 'drill_recovery' if CLEAN else 'drill_admin', 'drill_member'
 SCREEN = Path('/tmp/screens')
 SCREEN.mkdir()
 SSL = ssl.create_default_context(cafile=str(ca))
@@ -100,6 +101,9 @@ def restore(db, manifest):
 def boot(restart=False):
     if not restart:
         start('redis-server', '--bind', '127.0.0.1', '--port', '6379', '--save', '', '--appendonly', 'no')
+        if CLEAN:
+            from custody import reserve_ids
+            reserve_ids()
         start('nginx', '-g', 'daemon off;')
     process = start('/usr/share/dotnet/dotnet', 'PrdAgent.Api.dll', directory='/drill/map',
           ASPNETCORE_URLS='http://127.0.0.1:8080', ASPNETCORE_ENVIRONMENT='Testing',
@@ -117,13 +121,13 @@ def boot(restart=False):
     return process
 
 
-def api(page, path, token=None, data=None, expected=200, operation=None):
+def api(page, path, token=None, data=None, expected=200, operation=None, method=None):
     headers = {'X-Client-Type': 'admin'}
     if token:
         headers['Authorization'] = 'Bearer ' + token
     if operation:
         headers['X-Account-Operation'] = operation
-    r = page.request.fetch(FRONT + '/api/' + path, method='POST' if data is not None else 'GET',
+    r = page.request.fetch(FRONT + '/api/' + path, method=method or ('POST' if data is not None else 'GET'),
                            headers=headers, data=data, max_redirects=0)
     if r.status != expected:
         mark(proof['stage'], apiStatus=r.status, expected=expected)
@@ -236,7 +240,7 @@ def check_chain(page, actor, target, operation, name, batch=None):
     return event['eventId']
 
 
-def recover(page, db, target, baseline, group='Later', label='restored'):
+def recover(page, db, target, baseline, group='Later', label='restored', enrollment=None):
     mark('restore-via-users')
     click(page, '核对并恢复')
     response = confirm(page, '恢复账号', '/api/users/safety/restore')
@@ -244,6 +248,9 @@ def recover(page, db, target, baseline, group='Later', label='restored'):
     page.get_by_text('已恢复', exact=True).first.wait_for()
     capture(page, label)
     click(page, '完成')
+    if enrollment:
+        from custody import enroll_member
+        enroll_member(page, enrollment, target)
     fresh = authenticate(page, TARGET)
     assert fresh['user']['userId'] == target
     rights = api(page, 'authz/me', fresh['accessToken'])['effectivePermissions']
@@ -323,7 +330,12 @@ def exercise(page, db, manifest, began, process):
     actor = admin['user']['userId']
     if manifest:
         target = manifest['target']
-        assert actor == manifest['actor']
+        if CLEAN:
+            assert actor == 'user3' and manifest['actor'] == 'user1'
+            assert not db.users.find_one({'_id':manifest['actor']})
+            mark('new-operator', originalActor=manifest['actor'], operator=actor)
+        else:
+            assert actor == manifest['actor']
         check_policy(db, target)
         mark('policy-after-startup', policyPreserved=True)
         if config.get('RELAY') == '1':
@@ -335,9 +347,10 @@ def exercise(page, db, manifest, began, process):
             check_chain(page, actor, target, retry['operationId'], 'resumed-after-replacement',
                         batch=[actor, target, tail['_id']])
             page.reload(wait_until='domcontentloaded')
-        event = check_chain(page, actor, target, manifest['operation'], 'after-replacement')
+        event = check_chain(page, manifest['actor'], target, manifest['operation'], 'after-replacement')
         assert event == manifest['event']
-        recovery = recover(page, db, target, manifest['permissions'], label='first-restored')
+        recovery = recover(page, db, target, manifest['permissions'], label='first-restored',
+                           enrollment=admin['accessToken'] if CLEAN else None)
         mark('original-user-available', recovery=recovery, originalEvent=event, availableAtMs=int(time.time()*1000),
              elapsedMs=round((time.monotonic()-began)*1000), missingFixtureWrites=0)
         page.reload(wait_until='domcontentloaded')
@@ -449,12 +462,15 @@ def main(restore_site=None):
     assert bool(manifest) == (config['PHASE']=='restore')
     mark('new-empty-mongo')
     Path('/tmp/db').mkdir()
-    start('mongod', '--bind_ip', '127.0.0.1', '--dbpath', '/tmp/db', '--wiredTigerCacheSizeGB', '0.25')
+    mongo = start('mongod', '--bind_ip', '127.0.0.1', '--dbpath', '/tmp/db', '--wiredTigerCacheSizeGB', '0.25')
     db = MongoClient('mongodb://127.0.0.1:27017', serverSelectionTimeoutMS=2000)[DATABASE]
     until(lambda: db.command('ping')['ok'])
     if restore_site:
         assert manifest and not db.list_collection_names()
         restore_site(db, manifest)
+        if CLEAN:
+            from custody import clean_database
+            db = clean_database(db, mongo, manifest)
     elif manifest:
         mark('restore-empty-database')
         restore(db, manifest)
