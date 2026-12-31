@@ -6136,7 +6136,14 @@ export function FrameworkFullscreenCanvas({
       ) : (
         <header className="fw2-studio-bar fw2-studio-bar--desktop">
           <div className="fw2-studio-left">
-            <button type="button" className="ep-button fw2-studio-back-btn" data-testid="canvas-exit-btn" onClick={exitCanvas}>
+            <button
+              type="button"
+              className="ep-button fw2-studio-back-btn"
+              data-testid="canvas-exit-btn"
+              aria-label="返回工作台"
+              title="返回工作台"
+              onClick={exitCanvas}
+            >
               <ArrowLeft size={14} />
               <span>返回工作台</span>
             </button>

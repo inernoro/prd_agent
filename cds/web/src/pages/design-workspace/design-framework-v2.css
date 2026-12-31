@@ -110,6 +110,11 @@
   justify-self: center;
 }
 
+.fw2-studio-center > .fw2-seg {
+  flex: none;
+  flex-wrap: nowrap;
+}
+
 .fw2-studio-right {
   display: flex;
   align-items: center;
@@ -148,6 +153,7 @@
 }
 
 .fw2-studio-fw-trigger > span {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -172,6 +178,7 @@
 }
 
 .fw2-studio-mobile-picker-text {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
