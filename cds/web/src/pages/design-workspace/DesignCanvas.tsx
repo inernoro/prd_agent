@@ -121,7 +121,11 @@ export function DesignFrame({ projectId, version, screen: scene, theme, zoom, co
   const [space, setSpace] = useState<FrameSpace>();
   const { width, height } = designViewports[screen?.viewport ?? 'desktop'];
   const fitted = zoom === null && space?.content.width && space.content.height ? fitDesignFrame(space, width, height) : undefined;
-  const scale = zoom === null ? fitted?.scale ?? .5 : zoom / 100;
+  const fallbackScale =
+    typeof window !== 'undefined' && window.innerWidth > 32
+      ? Math.min(0.5, (window.innerWidth - 32) / width)
+      : 0.5;
+  const scale = zoom === null ? fitted?.scale ?? fallbackScale : zoom / 100;
   useEffect(() => {
     if (!outer.current) return;
     const box = outer.current;
