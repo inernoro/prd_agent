@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { useAuthStore } from '@/stores/authStore';
+import { useMobileThemeStore } from '@/stores/mobileThemeStore';
 import { ViewingNotice } from '@/app/ViewingNotice';
 import UsersPage from './UsersPage';
 
@@ -34,6 +35,7 @@ beforeEach(() => {
 });
 afterEach(async () => {
   await act(async () => root.unmount());
+  useMobileThemeStore.setState({ mode: 'dark' });
   useAuthStore.setState({ permissions: [] });
   host.remove();
   vi.unstubAllGlobals();
@@ -98,7 +100,9 @@ it('查看身份只显示本人有权读取的群组，退出前撤销委托', a
     items: [{ groupId: 'p', groupName: '合成项目', memberCount: 1, inviteCode: 'hidden-invite' }], total: 1,
   } });
   mocks.endView.mockResolvedValue({ success: true, data: { ended: true } });
-  await act(async () => root.render(<MemoryRouter><ViewingNotice /></MemoryRouter>));
+  useMobileThemeStore.setState({ mode: 'light' });
+  await act(async () => root.render(<MemoryRouter initialEntries={['/daily-post']}><ViewingNotice /></MemoryRouter>));
+  expect(document.documentElement.getAttribute('data-theme')).toBe('light');
   expect(host.textContent).toContain('发起人 actor-a');
   expect(host.textContent).toContain('当前身份 合成乙（b）');
   expect(host.textContent).toContain('合成项目');

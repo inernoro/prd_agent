@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
-import { useLocation, useNavigate } from 'react-router-dom';
+import { useNavigate } from 'react-router-dom';
 import { useResolvedThemeMode } from '@/stores/mobileThemeStore';
-import { applyDocumentThemeMode } from '@/lib/themeTransition';
+import { useApplyDocumentTheme } from '@/hooks/useApplyDocumentTheme';
 import { Button } from '@/components/design/Button';
 import { EmptyState, ListRow, Pager } from '@/components/design/ListPage';
 import { MapSpinner } from '@/components/ui/VideoLoader';
@@ -27,13 +27,9 @@ export function ViewingNotice() {
   const user = useAuthStore(s => s.user);
   const viewing = user?.viewing;
   const navigate = useNavigate();
-  const { pathname } = useLocation();
+  // No routed page is mounted during a grant. A hidden route cannot own the document theme.
   const theme = useResolvedThemeMode();
-  // The normal application shell is deliberately unmounted during a viewing grant.
-  useEffect(() => {
-    if (!applyDocumentThemeMode(theme, pathname)) return;
-    return () => document.documentElement.removeAttribute('data-theme');
-  }, [theme, pathname]);
+  useApplyDocumentTheme('', theme);
   const [leaving, setLeaving] = useState(false);
   const [page, setPage] = useState(1);
   const [groups, setGroups] = useState<{ id: string; name: string; count: number }[]>([]);
