@@ -216,37 +216,25 @@ function idType(id: string): NodeType {
   return id.split(':', 1)[0] as NodeType;
 }
 
+// 320×568 下画布高约 480px，底部需避开工具和自动展开的预览状态条。
+const MOBILE_TRACE_PADDING = { x: 0.12, top: '12px', bottom: '24%' } as const;
+
 // 手机追溯先读所选节点。等画布量完节点再定位，之后由用户自由缩放。
 function MobileTraceFocus({ id, pair }: { id: string; pair?: GraphEdge }) {
   const flow = useReactFlow();
   const measured = useNodesInitialized();
   const width = useStore(state => state.width);
   const height = useStore(state => state.height);
-  const upperHeight = useStore(state => pair && state.nodeLookup.get(pair.source)?.measured?.height);
   useEffect(() => {
     if (!measured || !width || !height || !flow.viewportInitialized) return;
-    const focus = () => {
+    const frame = requestAnimationFrame(() => {
       const node = flow.getNode(id);
       const partner = pair?.source === id ? pair.target : pair?.source;
       const other = partner ? flow.getNode(partner) : undefined;
-      if (node) void flow.fitView({ nodes: other ? [node, other] : [node], padding: 0.12, maxZoom: other ? 1.1 : 1.25 });
-    };
-    // 只在布局或尺寸变化时按实测行高留出关系标签的位置，不监听拖动坐标。
-    let frame = requestAnimationFrame(() => {
-      const upper = pair && flow.getNode(pair.source);
-      const lower = pair && flow.getNode(pair.target);
-      if (upper && lower && upperHeight) {
-        const y = traceTargetY(upper.position.y, upperHeight, lower.position.y);
-        if (y !== lower.position.y) {
-          flow.setNodes(ns => ns.map(n => n.id === lower.id ? { ...n, position: { ...n.position, y } } : n));
-          frame = requestAnimationFrame(focus);
-          return;
-        }
-      }
-      focus();
+      if (node) void flow.fitView({ nodes: other ? [node, other] : [node], padding: MOBILE_TRACE_PADDING, maxZoom: other ? 1.1 : 1.25 });
     });
     return () => cancelAnimationFrame(frame);
-  }, [flow, id, pair, upperHeight, measured, width, height]);
+  }, [flow, id, pair, measured, width, height]);
   return null;
 }
 
@@ -464,6 +452,22 @@ function ProductGraphInner({ productId, overview, focusNodeId }: { productId?: s
   const tracePair = mobileTrace && traceIds?.size === 2
     ? displayEdges.find(e => traceIds.has(e.source) && traceIds.has(e.target) && visibleIds.has(e.source) && visibleIds.has(e.target))
     : undefined;
+  const traceDragged = useRef(false);
+  // 在受控节点收到尺寸时一次更新位置。用户接手后，旋转和缩放不再重排这两个节点。
+  const onTraceNodesChange = useCallback<typeof onNodesChange>((changes) => {
+    onNodesChange(changes);
+    if (!tracePair || traceDragged.current) return;
+    const change = changes.find(c => c.type === 'dimensions' && c.id === tracePair.source);
+    if (change?.type !== 'dimensions' || !change.dimensions) return;
+    const height = change.dimensions.height;
+    setNodes(current => {
+      const target = current.find(n => n.id === tracePair.target);
+      if (!target) return current;
+      const y = traceTargetY(0, height, target.position.y);
+      if (y === target.position.y) return current;
+      return current.map(n => n === target ? { ...n, position: { ...n.position, y } } : n);
+    });
+  }, [tracePair, onNodesChange, setNodes]);
 
   // ── 成员/布局：可见集合 / 视图 / 布局模式变化时重建节点与边 ──
   useEffect(() => {
@@ -509,6 +513,7 @@ function ProductGraphInner({ productId, overview, focusNodeId }: { productId?: s
         markerEnd: { type: MarkerType.ArrowClosed, width: 11, height: 11, color: 'rgba(255,255,255,0.25)' },
         style: { stroke: 'rgba(255,255,255,0.10)', strokeWidth: 0.8 },
       }));
+    traceDragged.current = false;
     setNodes(rfNodes);
     setEdges(rfEdges);
     // 重排后重新居中适配
@@ -657,6 +662,7 @@ function ProductGraphInner({ productId, overview, focusNodeId }: { productId?: s
   }, [setNodes]);
 
   const onNodeDragStart = useCallback((_e: ReactMouseEvent, node: Node) => {
+    traceDragged.current = true;
     if (layout !== 'scatter') return; // 仅离散布局启用力导向跟随；整理布局走普通拖拽
     const pos = new Map<string, SimNode>();
     for (const nd of nodesRef.current) pos.set(nd.id, { x: nd.position.x, y: nd.position.y, vx: 0, vy: 0 });
@@ -887,7 +893,7 @@ function ProductGraphInner({ productId, overview, focusNodeId }: { productId?: s
           nodes={nodes}
           edges={edges}
           onInit={(inst) => { rfRef.current = inst; }}
-          onNodesChange={onNodesChange}
+          onNodesChange={tracePair ? onTraceNodesChange : onNodesChange}
           onEdgesChange={onEdgesChange}
           onNodeClick={onNodeClick}
           onNodeMouseEnter={onNodeMouseEnter}
@@ -924,7 +930,7 @@ function ProductGraphInner({ productId, overview, focusNodeId }: { productId?: s
             pannable
             zoomable={false}
           />
-          <Controls showInteractive={false} />
+          <Controls showInteractive={false} fitViewOptions={mobileTrace ? { padding: MOBILE_TRACE_PADDING } : undefined} />
         </ReactFlow>
         )}
         {mobileTrace && !derived.adj.get(mobileTrace)?.size && (
