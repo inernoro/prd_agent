@@ -43,7 +43,16 @@ public sealed class MapLoginMethodsTests
     private string _nonce = "";
     private string _challenge = "";
     private bool _wrongNonce;
-    private bool _unavailable;
+    private bool _readyTimeout;
+    private bool _providerEnabled = true;
+    private HttpStatusCode _readyStatus = HttpStatusCode.OK;
+    private string? _readyBody;
+    private readonly TestClock _clock = new();
+    private sealed class TestClock : TimeProvider
+    {
+        public DateTimeOffset Now { get; set; } = DateTimeOffset.UtcNow;
+        public override DateTimeOffset GetUtcNow() => Now;
+    }
     private string _subject = "google-user";
     private bool _reject;
     private static readonly CancellationToken Ct = default;
@@ -86,7 +95,7 @@ public sealed class MapLoginMethodsTests
             {
                 InnerHandler = new IdentityCenter(this)
             }));
-        _google = new GoogleLoginClient(settings, factory.Object, NullLogger<GoogleLoginClient>.Instance);
+        _google = new GoogleLoginClient(settings, factory.Object, NullLogger<GoogleLoginClient>.Instance, _clock);
         var policies = new Mock<IDeploymentLoginPolicies>();
         policies.Setup(p => p.ReadAsync(It.IsAny<CancellationToken>())).ReturnsAsync(_policy);
         _controller = new MapLoginMethodsController(settings, _proof, _challenges, _store.Object, _google,
@@ -106,8 +115,12 @@ public sealed class MapLoginMethodsTests
                 var query = QueryHelpers.ParseQuery(uri.Query);
                 Assert.Equal(Site, query["client_id"]);
                 Assert.Equal(Origin + MapLoginSettings.GoogleCallback, query["redirect_uri"]);
-                return new HttpResponseMessage(owner._unavailable ? HttpStatusCode.NotFound : HttpStatusCode.OK)
-                    { Content = JsonContent.Create(new { enabled = !owner._unavailable }) };
+                if (owner._readyTimeout) await Task.Delay(Timeout.Infinite, ct);
+                return new HttpResponseMessage(owner._readyStatus)
+                {
+                    Content = owner._readyBody is { } readyBody ? new StringContent(readyBody)
+                        : JsonContent.Create(new { enabled = owner._providerEnabled })
+                };
             }
             Assert.Equal("/api/hosted-sso/google/exchange", uri.AbsolutePath);
             Assert.Equal(HttpMethod.Post, req.Method);
@@ -335,9 +348,106 @@ public sealed class MapLoginMethodsTests
     }
 
     [Fact]
+    public async Task GoogleReadinessTimeoutKeepsConfiguredEntryAndOnlyAllowsBoundAccounts()
+    {
+        _policy.Page = new() { MethodOrder = [DeploymentLoginPolicies.Planet, MapLoginSettings.Google, MapLoginSettings.Passkey] };
+        _readyTimeout = true;
+        VerifyMap();
+        var methodsRequest = _controller.Methods(Ct);
+        var loginPageRequest = _google.IsAvailableAsync(_policy, Ct);
+        var methods = Data(await methodsRequest);
+        Assert.True(await loginPageRequest);
+        Assert.True(methods.GetProperty("googleEnabled").GetBoolean());
+        Assert.True(methods.GetProperty("passkeyEnabled").GetBoolean());
+        Assert.Equal("cancelled_or_timed_out", Assert.Single(_audit).ErrorCode);
+        Assert.Contains("googleLogin=unbound", await Google(false));
+        _sessions.Verify(s => s.CreateRefreshSessionAsync(Account, "admin", Ct), Times.Never);
+        VerifyMap();
+        Assert.Contains("googleBind=complete", await Google(true));
+        Data(await _controller.BindGoogle(Ct));
+        Assert.Contains("googleLogin=complete", await Google(false));
+        Assert.Equal(Account, Data(await _controller.LoginGoogle(Ct)).GetProperty("user").GetProperty("userId").GetString());
+        Assert.Single(_audit, a => a.Path.EndsWith("/ready", StringComparison.Ordinal));
+        Assert.Equal((1L, 1), _google.ReadinessStats);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task TimeoutPreservesLastCenterDecisionUntilNextSuccessfulCheck(bool enabled)
+    {
+        _policy.Page = new() { MethodOrder = [MapLoginSettings.Google] };
+        _providerEnabled = enabled;
+        Assert.Equal(enabled, await _google.IsAvailableAsync(_policy, Ct));
+        _clock.Now = _clock.Now.AddSeconds(31);
+        _readyTimeout = true;
+        Assert.Equal(enabled, await _google.IsAvailableAsync(_policy, Ct));
+        if (!enabled) Assert.IsType<NotFoundResult>(await _controller.StartGoogle(new("/")));
+        _readyTimeout = false;
+        _providerEnabled = !enabled;
+        Assert.Equal(enabled, await _google.IsAvailableAsync(_policy, Ct));
+        Assert.Equal((2L, 1), _google.ReadinessStats);
+        _clock.Now = _clock.Now.AddSeconds(16);
+        Assert.Equal(!enabled, await _google.IsAvailableAsync(_policy, Ct));
+        Assert.Equal((3L, 1), _google.ReadinessStats);
+        _clock.Now = _clock.Now.AddHours(7);
+        Assert.Equal((0L, 0), _google.ReadinessStats);
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.RequestTimeout)]
+    [InlineData(HttpStatusCode.GatewayTimeout)]
+    public async Task ColdTimeoutDoesNotGuessUnconfiguredSitesOrCacheOnePagesChoice(HttpStatusCode status)
+    {
+        _readyStatus = status;
+        Assert.False(await _google.IsAvailableAsync(_policy, Ct));
+        _policy.Page = new() { MethodOrder = [MapLoginSettings.Google] };
+        Assert.True(await _google.IsAvailableAsync(_policy, Ct));
+        Assert.True(await _google.IsConfiguredAsync(_policy, Ct));
+        _policy.Page.MethodOrder = [MapLoginSettings.Passkey];
+        Assert.IsType<NotFoundResult>(await _controller.StartGoogle(new("/")));
+        Assert.False(await _google.IsAvailableAsync(_policy, Ct));
+        Assert.Equal((1L, 1), _google.ReadinessStats);
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.GatewayTimeout, "<html>gateway error private@example.net</html>", true)]
+    [InlineData(HttpStatusCode.RequestTimeout, "", true)]
+    [InlineData(HttpStatusCode.GatewayTimeout, "[]", true)]
+    [InlineData(HttpStatusCode.NotFound, "<html>missing</html>", false)]
+    [InlineData(HttpStatusCode.OK, "[]", false)]
+    public async Task GoogleReadinessUsesHttpStatusEvenWithUnexpectedBody(HttpStatusCode status, string content, bool offered)
+    {
+        _policy.Page = new() { MethodOrder = [MapLoginSettings.Google] };
+        _readyStatus = status;
+        _readyBody = content;
+        var result = await _controller.StartGoogle(new("/"));
+        if (offered) Assert.IsType<OkObjectResult>(result);
+        else Assert.IsType<NotFoundResult>(result);
+        var entry = Assert.Single(_audit);
+        Assert.Equal((int)status, entry.StatusCode);
+        Assert.Equal("invalid_json", entry.ErrorCode);
+        Assert.DoesNotContain("private@example.net", entry.ResponseBody);
+        Assert.Equal((1L, offered ? 1 : 0), _google.ReadinessStats);
+    }
+
+    [Fact]
+    public async Task RequestCancellationDoesNotRecordTimeoutOrCacheADecision()
+    {
+        _policy.Page = new() { MethodOrder = [MapLoginSettings.Google] };
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            _google.IsAvailableAsync(_policy, new CancellationToken(true)));
+        Assert.Equal((0L, 0), _google.ReadinessStats);
+        _providerEnabled = false;
+        Assert.False(await _google.IsAvailableAsync(_policy, Ct));
+        Assert.Equal((1L, 0), _google.ReadinessStats);
+    }
+
+    [Fact]
     public async Task MissingCenterDoesNotOfferGoogleOrBlockPasskeys()
     {
-        _unavailable = true;
+        _readyStatus = HttpStatusCode.NotFound;
+        _policy.Page = new() { MethodOrder = [MapLoginSettings.Google, MapLoginSettings.Passkey] };
         VerifyMap();
         var data = Data(await _controller.Methods(Ct));
         Assert.False(data.GetProperty("googleEnabled").GetBoolean());

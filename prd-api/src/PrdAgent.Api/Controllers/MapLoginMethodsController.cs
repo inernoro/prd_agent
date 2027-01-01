@@ -44,7 +44,7 @@ public sealed class MapLoginMethodsController(
             || !MapLoginSettings.Eligible(await users.GetByIdAsync(this.GetRequiredUserId())))
             return Ok(ApiResponse<object>.Ok(new { available = false }));
         var policy = await policies.ReadAsync(ct);
-        var googleEnabled = policy.Allows(MapLoginSettings.Google) && await google.IsAvailableAsync(ct);
+        var googleEnabled = await google.IsAvailableAsync(policy, ct);
         var passkeyEnabled = policy.Allows(MapLoginSettings.Passkey) && settings.PasskeyEnabled;
         // A live CDS session can navigate to independent MAP verification, but can't enumerate or edit credentials.
         if (!Independent) return Ok(ApiResponse<object>.Ok(new
@@ -256,8 +256,9 @@ public sealed class MapLoginMethodsController(
 
     private async Task<IActionResult> BeginGoogleAsync(string back, string? account)
     {
-        if (!settings.IsSameOrigin(Request) || !await AllowsAsync(MapLoginSettings.Google)
-            || !await google.IsAvailableAsync(HttpContext.RequestAborted)) return NotFound();
+        var ct = HttpContext.RequestAborted;
+        if (!settings.IsSameOrigin(Request) || !await google.IsAvailableAsync(await policies.ReadAsync(ct), ct))
+            return NotFound();
         var state = LoginChallenges.RandomId();
         var flow = new GoogleLoginFlow(LoginChallenges.RandomId(), LoginChallenges.RandomId(), back,
             account, account is null ? null : Session);
