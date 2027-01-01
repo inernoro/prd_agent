@@ -13,6 +13,28 @@ namespace PrdAgent.Api.Tests.Services;
 public class BackgroundTaskAdmissionTests
 {
     [Fact]
+    public void ReleaseRelay_DoesNotClaimSharedRunsOrReconcileTheActiveServersTurns()
+    {
+        var config = new ConfigurationBuilder().AddInMemoryCollection().Build();
+        var now = DateTimeOffset.FromUnixTimeSeconds(1800000000);
+        config["Deployment:ReleaseRelay"] = "true";
+        var registry = new BackgroundTaskAdmissionRegistry(config);
+        registry.Check(typeof(ChatRunWorker)).Allowed.ShouldBeFalse();
+        registry.Check(typeof(ImageGenRunWorker)).Allowed.ShouldBeFalse();
+        registry.Check(typeof(ChatAgentTurnWorker)).Allowed.ShouldBeTrue();
+        registry.Check(typeof(InfraAgentRuntimeWorker)).Allowed.ShouldBeTrue();
+        ChatAgentTurnWorker.RecoveryCutoff(config, now.UtcDateTime).ShouldBeNull();
+
+        config["Deployment:ReleaseRelay"] = "false";
+        registry.Check(typeof(ChatRunWorker)).Allowed.ShouldBeTrue();
+        ChatAgentTurnWorker.RecoveryCutoff(config, now.UtcDateTime).ShouldBe(now.UtcDateTime);
+        config["Deployment:HandoffStartedAt"] = "1799999940";
+        ChatAgentTurnWorker.RecoveryCutoff(config, now.UtcDateTime).ShouldBe(now.AddMinutes(-1).UtcDateTime);
+        var later = now.AddMinutes(31).UtcDateTime;
+        ChatAgentTurnWorker.RecoveryCutoff(config, later).ShouldBe(later);
+    }
+
+    [Fact]
     public void LogArchiveWorker_IsRegisteredAsMaintenance()
     {
         var registry = new BackgroundTaskAdmissionRegistry(Configuration());

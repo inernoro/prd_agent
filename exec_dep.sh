@@ -779,6 +779,12 @@ static_release_id=""
 static_release_target=""
 static_rollback_target=""
 compose_started=0
+release_relay=""
+relay_serving=0
+relay_drained=1
+apps_replaced=0
+handoff_commit=""
+case "$TAG" in sha-*) handoff_commit="${TAG#sha-}" ;; esac
 gateway_config_synced=0
 release_completed=0
 release_failure_stage="initialization"
@@ -992,7 +998,7 @@ run_asset_storage_readiness() {
   readiness_last_response_json="$tmp_dir/asset-storage-readiness-last-response.json"
 
   while [ "$readiness_attempt" -le "$readiness_attempts" ]; do
-    if compose_run exec -T "$api_service" \
+    if readiness_exec \
       curl --fail-with-body -sS --max-time "$readiness_timeout" "$readiness_url" \
       > "$readiness_attempt_json"; then
       mv "$readiness_attempt_json" "$asset_storage_readiness_json"
@@ -1056,6 +1062,27 @@ PY
   return 1
 }
 
+readiness_exec() {
+  if [ -n "${readiness_relay:-}" ]; then
+    docker exec "$readiness_relay-api" "$@"
+  else
+    compose_run exec -T "$api_service" "$@"
+  fi
+}
+
+handoff() {
+  python3 scripts/lib/production-handoff.py "$1" "$release_relay" "$gateway_container_id" \
+    "$active_nginx_conf_root" "$runtime_rollback_dir" "${2-$handoff_commit}" --compose "$COMPOSE"
+}
+
+route_to_relay() {
+  handoff check-relay || return 1
+  relay_drained=0
+  static_release_atomic_link "$active_nginx_conf_root/default.conf" "branches/$release_relay.conf" || return 1
+  handoff rotate || return 1
+  relay_serving=1
+}
+
 reload_active_gateway() {
   current_gateway_id="$(compose_run ps -q "$gateway_service" 2>/dev/null | head -n 1)"
   if [ -z "$current_gateway_id" ]; then
@@ -1066,6 +1093,11 @@ reload_active_gateway() {
   if [ "$current_gateway_running" != "true" ]; then
     echo "ERROR: active gateway container is not running" >&2
     return 1
+  fi
+  if [ -n "$release_relay" ] && [ "$relay_drained" = 0 ]; then
+    [ "$gateway_container_id" = "$current_gateway_id" ] || return 1
+    handoff rotate "${1-$handoff_commit}" || return 1
+    return 0
   fi
   docker exec "$current_gateway_id" nginx -t || return 1
   docker exec "$current_gateway_id" nginx -s reload
@@ -1135,6 +1167,11 @@ IMAGES
 
 restore_production_runtime() {
   restore_ok=1
+  # A late gate may fail after the permanent group took traffic. Keep the
+  # preheated group serving while we restore the captured runtime.
+  if [ -n "$release_relay" ] && [ "$apps_replaced" = 1 ] && [ "$relay_serving" = 0 ]; then
+    route_to_relay || return 1
+  fi
   if [ -f "$runtime_rollback_dir/dotenv" ]; then
     if cp -p "$runtime_rollback_dir/dotenv" "${compose_dotenv_file}.rollback.$$"; then
       mv -f "${compose_dotenv_file}.rollback.$$" "$compose_dotenv_file" || restore_ok=0
@@ -1165,10 +1202,21 @@ restore_production_runtime() {
       rm -f "$active" || restore_ok=0
     fi
   done
-  python3 scripts/lib/production-runtime-rollback.py restore "$compose_project_name" "$gateway_service" "$runtime_rollback_dir" \
-    --compose "$COMPOSE" || restore_ok=0
+  if [ "$apps_replaced" = 1 ]; then
+    python3 scripts/lib/production-runtime-rollback.py restore "$compose_project_name" "$gateway_service" "$runtime_rollback_dir" \
+      --compose "$COMPOSE" || return 1
+    if [ -n "$release_relay" ]; then
+      handoff ready "$rollback_runtime_identity" || return 1
+    fi
+  fi
   if [ -n "$gateway_container_id" ] && [ -n "$(compose_run ps -q "$gateway_service")" ]; then
-    reload_active_gateway || restore_ok=0
+    if [ "$relay_drained" = 0 ]; then
+      [ "$restore_ok" = 1 ] || return 1
+      reload_active_gateway "$rollback_runtime_identity" || return 1
+      relay_drained=1
+    elif [ -z "$release_relay" ]; then
+      reload_active_gateway || restore_ok=0
+    fi
   fi
   [ "$restore_ok" = "1" ]
 }
@@ -1268,6 +1316,15 @@ release_exit() {
       fi
     fi
     write_release_evidence failed "$release_failure_stage" "$release_rollback_result" || true
+  fi
+  if [ -n "${release_relay:-}" ]; then
+    if [ "$relay_drained" = 1 ]; then
+      handoff cleanup || { echo "ERROR: 临时应用组 $release_relay 回收失败，请核对发布记录" >&2; exit_status=1; }
+    else
+      echo "ERROR: 未确认临时组 $release_relay 排空，保留服务与回滚点" >&2
+      release_rollback_result="full-rollback-failed"
+      exit_status=1
+    fi
   fi
   if [ -n "$static_staging_dir" ] && [ -d "$static_staging_dir" ]; then
     rm -rf "$static_staging_dir"
@@ -1895,6 +1952,13 @@ refresh_gateway_after_compose() {
     if [ "$gateway_running" = "true" ]; then
       echo "Synchronizing active gateway config and reloading in place without changing its container IP..."
       sync_active_gateway_nginx_config
+      if [ -n "$release_relay" ]; then
+        # Recreating the live ingress to fix a stale bind mount would interrupt all requests.
+        gateway_bind_mount_probe "$gateway_container_id" "$active_static_root" "$active_nginx_conf_root" || {
+          echo "ERROR: 网关挂载不一致，停止切换并保留当前网关" >&2
+          return 1
+        }
+      fi
       gateway_reconcile_bind_mounts \
         "$gateway_container_id" \
         "$active_static_root" \
@@ -1910,11 +1974,6 @@ refresh_gateway_after_compose() {
   else
     echo "Gateway refresh skipped: service '$gateway_service' not found in compose"
   fi
-}
-
-compose_services_without_gateway() {
-  gateway_service="${PRD_AGENT_GATEWAY_SERVICE:-gateway}"
-  compose_run config --services 2>/dev/null | grep -Fvx "$gateway_service" | xargs
 }
 
 wait_for_llmgw_serving_readiness() {
@@ -2067,26 +2126,42 @@ else
   echo "Activating standalone nginx config (default.conf -> branches/_standalone.conf) ..."
   static_release_atomic_link "$DEFAULT_CONF" "branches/_standalone.conf"
 
-  release_services="$(compose_services_without_gateway)"
-  if [ -z "$release_services" ]; then
-    echo "ERROR: no non-gateway compose services found for deployment" >&2
+  release_services="api llmgw llmgw-serve llmgw-serve-b llmgw-web design-opendesign"
+  if [ -n "$gateway_container_id" ]; then
+    release_failure_stage="parallel-warmup"
+    gateway_bind_mount_probe "$gateway_container_id" "$active_static_root" "$active_nginx_conf_root"
+    release_relay="maprelay-$(python3 -c 'import secrets; print(secrets.token_hex(8))')"
+    MAP_HANDOFF_STARTED_AT="$(date -u +%s)"
+    export MAP_HANDOFF_STARTED_AT
+    (
+      configure_map_production_login
+      compose_run config --format json | handoff start
+    )
+    readiness_relay="$release_relay" run_asset_storage_readiness
+    release_failure_stage="drain-old-workers"
+    route_to_relay
+    # Compose recreates dependencies by default. The database, cache and
+    # gateway must keep their container IDs throughout a live release.
+    release_services="--no-deps $release_services"
+  elif [ "$(cat "$runtime_rollback_dir/containers.json")" != "{}" ]; then
+    echo "ERROR: 已有运行环境但网关不可用，禁止按首次安装覆盖服务" >&2
     exit 1
   fi
-  echo "Starting non-gateway services while preserving the gateway container IP..."
+  release_failure_stage="compose-update"
+  apps_replaced=1
+  echo "Starting permanent application services..."
   (
     configure_map_production_login
     # shellcheck disable=SC2086
     compose_run up -d --force-recreate $release_services
   )
 
-  # Refresh existing DNS resolutions immediately after the API container is
-  # replaced. This uses the currently active config and static release, so the
-  # public gateway does not wait for the longer serving-readiness phase.
-  if [ -n "$(compose_run ps -q "$gateway_service" 2>/dev/null | head -n 1)" ]; then
-    reload_active_gateway
-  fi
   release_failure_stage="runtime-image-verification"
   verify_runtime_images
+  if [ -n "$release_relay" ]; then
+    release_failure_stage="permanent-readiness"
+    handoff ready
+  fi
 
   release_failure_stage="serving-readiness"
   wait_for_llmgw_serving_readiness
@@ -2099,7 +2174,14 @@ else
 
   activate_pending_static_release
 
+  release_failure_stage="drain-relay-workers"
+  relay_serving=0
   refresh_gateway_after_compose
+  if [ -n "$release_relay" ]; then
+    [ "$gateway_config_synced" = 1 ] || exit 1
+    relay_drained=1
+    handoff verify
+  fi
 
 fi
 

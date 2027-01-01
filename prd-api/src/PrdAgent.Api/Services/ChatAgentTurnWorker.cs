@@ -98,13 +98,28 @@ public sealed class ChatAgentTurnWorker : BackgroundService
         }
     }
 
+    internal static DateTime? RecoveryCutoff(IConfiguration configuration, DateTime now)
+    {
+        // 临时进程启动时旧实例仍在工作。常驻进程接回流量前，保护临时进程接到的轮次。
+        if (configuration.GetValue<bool>(BackgroundTasks.BackgroundTaskAdmissionRegistry.ReleaseRelayKey))
+            return null;
+        var current = new DateTimeOffset(now).ToUnixTimeSeconds();
+        // 发布命令最多运行 30 分钟，之后的普通容器重启仍按实际启动时间恢复。
+        return long.TryParse(configuration["Deployment:HandoffStartedAt"], out var start)
+               && start <= current && start >= current - 1800
+            ? DateTimeOffset.FromUnixTimeSeconds(start).UtcDateTime
+            : now;
+    }
+
     private async Task ReconcileAsync(CancellationToken ct)
     {
         try
         {
             using var scope = _scopeFactory.CreateScope();
+            var cutoff = RecoveryCutoff(scope.ServiceProvider.GetRequiredService<IConfiguration>(), DateTime.UtcNow);
+            if (cutoff is null) return;
             var chat = scope.ServiceProvider.GetRequiredService<IChatAgentService>();
-            await chat.ReconcileInterruptedTurnsAsync(DateTime.UtcNow, ct);
+            await chat.ReconcileInterruptedTurnsAsync(cutoff.Value, ct);
         }
         catch (Exception ex)
         {

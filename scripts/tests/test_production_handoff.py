@@ -1,0 +1,119 @@
+"""Regression tests for the actual full-release path, independent of Docker."""
+import importlib.util
+from pathlib import Path
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+
+
+ROOT = Path(__file__).resolve().parents[2]
+DEPLOY = (ROOT / "exec_dep.sh").read_text()
+SPEC = importlib.util.spec_from_file_location("handoff", ROOT / "scripts/lib/production-handoff.py")
+roll = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(roll)
+RELAY = "maprelay-0123456789abcdef"
+CONF = (ROOT / "deploy/nginx/conf.d/branches/_standalone.conf").read_text()
+
+
+def model():
+    return {
+        "services": {name: {"networks": {roll.NETWORK: {"aliases": [name]}}, "image": name,
+                            "depends_on": {"mongodb": {}}, "restart": "unless-stopped"}
+                     for name in (*roll.APPS, *roll.DATA, "gateway")},
+        "networks": {roll.NETWORK: {"external": True, "name": "live"}},
+        "volumes": {"store": {"name": "project_store"}},
+    }
+
+
+class ReleaseWiring(unittest.TestCase):
+    def test_live_release_warms_and_drains_before_replacing_only_applications(self):
+        live = DEPLOY[DEPLOY.index("\n  capture_production_runtime\n"):]
+        self.assertNotIn("compose_services_without_gateway", live)
+        steps = ["handoff start", "run_asset_storage_readiness", "route_to_relay",
+                 "compose_run up -d --force-recreate", "verify_runtime_images",
+                 "handoff ready", "run_asset_storage_readiness", "activate_pending_static_release",
+                 "refresh_gateway_after_compose", "run_public_surface_smoke", "release_completed=1"]
+        position = 0
+        for step in steps:
+            position = live.index(step, position) + len(step)
+        self.assertIn("--no-deps", live)
+        self.assertIn('release_services="' + ' '.join(roll.APPS) + '"', live)
+        self.assertLess(DEPLOY.index('route_to_relay || return 1'),
+                        DEPLOY.index("production-runtime-rollback.py restore"))
+        self.assertIn('handoff ready "$rollback_runtime_identity"', DEPLOY)
+        self.assertIn('if [ "$relay_drained" = 1 ]; then\n      handoff cleanup', DEPLOY)
+
+    def test_pool_has_private_names_shared_volume_and_no_automatic_scheduling(self):
+        before = model()
+        before["services"]["api"]["volumes"] = [{"type": "volume", "source": "store"}]
+        new = roll.relay_model(before, RELAY)
+        self.assertEqual(new["volumes"], {"store": {"external": True, "name": "project_store"}})
+        self.assertEqual(set(new["services"]), {f"{RELAY}-{name}" for name in roll.APPS})
+        for key, service in new["services"].items():
+            self.assertEqual(key, service["container_name"])
+            self.assertEqual(service["networks"], {roll.NETWORK: None})
+            self.assertNotIn("depends_on", service)
+            self.assertEqual(service["restart"], "no")
+        env = new["services"][RELAY + "-api"]["environment"]
+        self.assertEqual(env["Deployment__SharedScheduledWorkEnabled"], "false")
+        self.assertEqual(env["Deployment__ReleaseRelay"], "true")
+        self.assertEqual(env["DesignRuntime__OpenDesign__BaseUrl"], f"http://{RELAY}-design-opendesign:8093")
+        for name in ["llmgw-serve", "llmgw-serve-b"]:
+            self.assertEqual(new["services"][f"{RELAY}-{name}"]["environment"]
+                             ["LlmGateway__Retention__WorkerEnabled"], "false")
+
+    def test_topology_changes_stop_before_start(self):
+        for mutate in (lambda m: m["services"].pop("redis"),
+                       lambda m: m["services"]["api"].update(ports=[8080]),
+                       lambda m: m["networks"][roll.NETWORK].update(external=False)):
+            data = model()
+            mutate(data)
+            with self.assertRaises(RuntimeError):
+                roll.relay_model(data, RELAY)
+        with self.assertRaises(RuntimeError):
+            roll.relay_config(CONF.replace("http://api:", "http://another:"), RELAY)
+
+    def test_all_public_upstreams_switch_together(self):
+        conf = roll.relay_config(CONF, RELAY)
+        for host in ("llmgw-serve", "llmgw-serve-b", "api", "llmgw", "llmgw-web"):
+            self.assertIn(f"{RELAY}-{host}:", conf)
+        self.assertNotRegex(conf, r"(?m)^\s*(?:server |proxy_pass http://)(?:api|llmgw[\w-]*):")
+        self.assertIn("proxy_pass http://llmgw_serving;", conf)
+        self.assertIn("root /usr/share/nginx/html/current;", conf)
+
+    def test_waits_for_last_worker_and_checks_version(self):
+        with patch.object(roll, "docker", return_value="branches/next.conf"), \
+                patch.object(roll, "workers", side_effect=[{1, 2}, {1, 2, 3}, {2, 3}, {3}]), \
+                patch.object(roll.time, "sleep") as sleep, \
+                patch.object(roll, "fetch", side_effect=['{"actualCommit":"a"}', "ok"]):
+            roll.rotate("gateway", "branches/next.conf", "a")
+            self.assertEqual(sleep.call_count, 2)
+
+    def test_failed_reload_or_busy_stream_never_permits_retirement(self):
+        with patch.object(roll, "docker", return_value="branches/next.conf") as docker, \
+                patch.object(roll, "workers", return_value={1}), \
+                patch.object(roll.time, "monotonic", side_effect=[0, 305]):
+            with self.assertRaisesRegex(RuntimeError, "排空"):
+                roll.rotate("gateway", "branches/next.conf", "a")
+            self.assertFalse(any("stop" in call.args for call in docker.call_args_list))
+        with patch.object(roll, "docker", return_value="unrecognized"):
+            with self.assertRaises(RuntimeError):
+                roll.workers("gateway")
+
+    def test_do_not_cut_over_on_an_old_commit_or_failed_business_path(self):
+        for replies in (['{"actualCommit":"old"}'], ['{"actualCommit":"new"}', '{"success":false}']):
+            with patch.object(roll, "fetch", side_effect=replies):
+                with self.assertRaises(RuntimeError):
+                    roll.probe("gateway", RELAY + "-", "new")
+
+    def test_cleanup_limited_to_generated_project_and_release_label(self):
+        with patch.object(roll, "docker", side_effect=["temp1\ntemp2", "", ""]) as docker, \
+                patch.object(Path, "unlink"):
+            roll.cleanup(SimpleNamespace(relay=RELAY, config=Path("relay.conf")))
+            self.assertIn("label=com.docker.compose.project=" + RELAY, docker.call_args_list[0].args)
+            self.assertIn("label=" + roll.OWNER + "=" + RELAY, docker.call_args_list[0].args)
+            self.assertEqual(docker.call_args_list[-1].args, ("rm", "temp1", "temp2"))
+
+
+if __name__ == "__main__":
+    unittest.main()
