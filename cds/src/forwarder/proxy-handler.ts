@@ -604,7 +604,7 @@ export class ProxyHandler {
             }
           }
 
-          applyPreviewCachePolicy(req, respHeaders, !!route.branchId && this.isStaticAssetRequest(originalUrl), status);
+          applyPreviewCachePolicy(req, respHeaders, !!route.branchId && this.isStaticAssetRequest(originalUrl), status, route);
 
           // Widget injection 条件:HTML 200 + route 带 branchId+branchName(对齐
           // master ProxyService.proxyRequest 行为,2026-05-08 用户反馈预览左下角

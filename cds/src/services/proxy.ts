@@ -14,7 +14,7 @@ import { servingRuntime } from './service-runtime.js';
 import type { WorktreeService } from './worktree.js';
 import type { SchedulerService } from './scheduler.js';
 import { isPreviewWidgetNavigation } from '../widget-script.js';
-import { applyPreviewCachePolicy } from './preview-cache-policy.js';
+import { applyPreviewCachePolicy, previewCacheScope, type PreviewCacheRoute } from './preview-cache-policy.js';
 import { buildPreviewWidgetTag, previewLoginDocument, servePageSpeed, servePreviewWidgetAsset } from './preview-widget-asset.js';
 import { previewLoginHint } from './hosted-sso.js';
 import { profileHostsPreviewInstance } from './preview-instance.js';
@@ -865,7 +865,10 @@ export class ProxyService {
     if (this.scheduler && !isProbeRequest) {
       try { this.scheduler.touch(branch.id); } catch { /* ignore */ }
     }
-    this.proxyRequest(req, res, upstream, { branchId: branch.id, branchName: branchRef, trackAccess: !isProbeRequest, profileId, site });
+    const route = { projectId: branch.projectId, branchId: branch.id, profileId, host: req.headers.host };
+    const previewCache = req.url?.includes('?') && this.isStaticAssetRequest(req.url)
+      ? previewCacheScope(this.stateService.getProject?.(branch.projectId), route) : undefined;
+    this.proxyRequest(req, res, upstream, { ...route, previewCache, branchName: branchRef, trackAccess: !isProbeRequest, site });
   }
 
   private serveBranchStatusResponse(
@@ -2312,7 +2315,7 @@ ${shouldAutoRefresh ? `;(function(){
     clientReq: http.IncomingMessage,
     clientRes: http.ServerResponse,
     upstream: string,
-    branchCtx?: { branchId: string; branchName: string; trackAccess?: boolean; profileId?: string; /** 另一个网站的独立入口，只用来分开计时。 */ site?: string },
+    branchCtx?: PreviewCacheRoute & { branchId: string; branchName: string; trackAccess?: boolean; /** 另一个网站的独立入口，只用来分开计时。 */ site?: string },
   ): void {
     const proxyStart = Date.now();
     const requestId = String(clientReq.headers['x-cds-request-id'] || '').trim() || createRequestId();
@@ -2480,7 +2483,7 @@ ${shouldAutoRefresh ? `;(function(){
       else delete proxyRes.headers['x-cds-branch'];
       const headers = { ...proxyRes.headers };
       applyPreviewCachePolicy(clientReq, headers, !!branchCtx && this.isStaticAssetRequest(clientReq.url || '/'),
-        proxyRes.statusCode ?? 502);
+        proxyRes.statusCode ?? 502, branchCtx);
 
       // ── Widget injection: only for HTML 200 responses with branch context ──
       const contentType = proxyRes.headers['content-type'] || '';
