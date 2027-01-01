@@ -22,25 +22,26 @@ internal static partial class ApiLogQueries
         return paths;
     }
 
-    internal static bool IncludeFilterOptions(BsonDocument group, FilterDefinition<ApiRequestLog> filter, OpenTime cutoff,
-        BsonDateTime? before = null)
+    internal static bool IncludeFilterOptions(BsonDocument group, FilterDefinition<ApiRequestLog> filter, OpenTime cutoff)
     {
         if (DefaultPaths(filter, cutoff) is not { } paths) return false;
-
-        // CDS 上近半路径排在首项之前，常见的 completed 和 failed 也排在 running 之前。
-        // 这些行不必查找排除项。其余按实际谓词分段，命中仍须验证等值。
-        var running = MatchesAny("$Status", new BsonArray { "running" });
-        var excludedPath = MatchesAny("$Path", paths);
-        // 只把已结束记录的选项作为后续增量的固定部分。进行中记录被替换后可能换名。
-        group["_id"] = new BsonDocument("$cond", new BsonArray
-        {
-            running, "running",
-            new BsonDocument("$cond", new BsonArray { excludedPath, BsonNull.Value, VisibleAt(cutoff, before) })
-        });
+        group["_id"] = DefaultVisibility(paths, cutoff);
         group["AppName"] = new BsonDocument("$addToSet", "$AppName");
         group["ClientType"] = new BsonDocument("$addToSet", "$ClientType");
         return true;
     }
+
+    internal static BsonDocument DefaultVisibility(BsonArray paths, OpenTime cutoff, BsonDateTime? before = null,
+        bool noRunning = false)
+    {
+        var path = MatchesAny("$Path", paths);
+        var state = new BsonDocument("$cond", new BsonArray { path, BsonNull.Value, VisibleAt(cutoff, before) });
+        // 只允许已核对进行中索引的历史前段省去末尾的 Status 字段。首屏仍逐行判断。
+        if (before != null && noRunning) return state;
+        return new BsonDocument("$cond", new BsonArray { IsRunning(), "running", state });
+    }
+
+    private static BsonDocument IsRunning() => MatchesAny("$Status", new BsonArray { "running" });
 
     private static BsonDocument MatchesAny(string field, BsonArray options)
     {
