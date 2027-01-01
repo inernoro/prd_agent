@@ -133,9 +133,13 @@ export function foldReleaseLogs(logs: ReadonlyArray<FoldLogInput>, stepOrder: Re
     }
     // 一条消息可能带多行（例如 stdout tail）：逐行还原
     const parts = message.split('\n');
+    /* 失败时服务端把前面已经打印过的标准输出再拼进这条错误里（--- stdout(tail) ---）。那一段是过程，不是错误：
+       按普通输出定颜色和关键行，只有脚本自己写了「[拦住]」之类的才算，否则满屏都是红字 */
+    let level = log.level;
     for (const part of parts) {
       const text = cleanSegment(part);
       if (!text.trim()) continue;
+      if (/^---\s*stdout\b/.test(text.trim())) level = 'info'; else if (/^---\s*stderr\b/.test(text.trim())) level = log.level;
       const progress = text.trim().match(PROGRESS);
       if (progress) {
         step.progress = { label: PROGRESS_LABEL[progress[1].toLowerCase()] ?? progress[1], done: Number(progress[2]), total: Number(progress[3]) };
@@ -145,8 +149,8 @@ export function foldReleaseLogs(logs: ReadonlyArray<FoldLogInput>, stepOrder: Re
       }
       const trimmed = text.trimStart();
       const live = SPINNER.test(trimmed);
-      const tone = toneOf(log.level, text);
-      step.lines.push({ seq: log.seq, at: log.at, level: log.level, phase, text: live ? trimmed.slice(1).trimStart() : text, tone, key: log.level === 'error' || log.level === 'warn' || KEY.test(text), live });
+      const tone = toneOf(level, text);
+      step.lines.push({ seq: log.seq, at: log.at, level, phase, text: live ? trimmed.slice(1).trimStart() : text, tone, key: level === 'error' || level === 'warn' || KEY.test(text), live });
     }
   }
   for (const step of byStep.values()) {

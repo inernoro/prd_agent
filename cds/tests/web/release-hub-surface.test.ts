@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { failureLines } from '../../web/src/pages/release-center/RunPreview';
+import { foldReleaseLogs } from '../../web/src/lib/releaseLogFold';
 import { briefError, errorText } from '../../web/src/pages/release-hub/hubModel';
 import type { ReleaseLogEntry } from '../../web/src/pages/release-center/types';
 
@@ -61,5 +62,15 @@ describe('失败原因只说人话', () => {
   it('接口报错不把路径、状态码、请求编号甩给用户', () => {
     expect(errorText(new Error('POST /api/releases/projects/x/discover 失败：项目还没有可检测的分支 (HTTP 409) · requestId=261f24c1'))).toBe('项目还没有可检测的分支');
     expect(errorText('网络断了')).toBe('网络断了');
+  });
+
+  it('错误日志里拼进来的标准输出按普通行显示，只有拦住和标准错误是红的', () => {
+    const message = '发布脚本执行失败: exit=23\n--- stdout(tail) ---\nlayer 1: Pull complete\n[拦住] payments 索引没有\n--- stderr(tail) ---\npermission denied';
+    const lines = foldReleaseLogs([{ seq: 1, at: '2026-01-01T00:00:00Z', level: 'error', phase: 'deploy', message }]).steps[0].lines;
+    const tone = Object.fromEntries(lines.map((l) => [l.text, l.tone]));
+    expect(tone['layer 1: Pull complete']).toBe('plain');
+    expect(tone['[拦住] payments 索引没有']).toBe('error');
+    expect(tone['permission denied']).toBe('error');
+    expect(lines.find((l) => l.text.includes('layer 1'))?.key).toBe(false);
   });
 });
