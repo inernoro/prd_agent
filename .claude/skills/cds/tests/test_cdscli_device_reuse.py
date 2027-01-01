@@ -4,7 +4,7 @@ import json
 import os
 import subprocess
 import sys
-from contextlib import redirect_stdout
+from contextlib import contextmanager, redirect_stdout
 from pathlib import Path
 import pytest
 
@@ -303,6 +303,32 @@ def test_repository_connection_reuses_user_store_without_copying_key(device, mon
     assert run("auth", "inspect")[0] != 0
 
 
+def test_project_page_and_global_connect_share_the_same_device_lock(device, monkeypatch):
+    save()
+    mock_site(monkeypatch)
+    actual_lock, connect = cli._device_lock, cli._connect_locked
+    active = []
+
+    @contextmanager
+    def tracked(name):
+        with actual_lock(name):
+            active.append(name)
+            try:
+                yield
+            finally:
+                active.pop()
+
+    def check_lock(args):
+        assert active == ["connect:" + HOST + ":" + cli._repository_identity(REPO)]
+        return connect(args)
+
+    monkeypatch.setattr(cli, "_device_lock", tracked)
+    monkeypatch.setattr(cli, "_connect_locked", check_lock)
+    for flags in (("--project", PROJECT), ("--recover",)):
+        assert run("connect", "--host", HOST, "--from-repository", *flags)[0] == 0
+        assert not active
+
+
 def test_first_personal_connection_and_pending_ticket_stay_outside_checkout(device, monkeypatch):
     checkout = device("new-checkout")
     ticket = Path(cli._identity_ticket_path(True))
@@ -338,3 +364,10 @@ def test_repository_setup_never_uses_bootstrap_and_rejects_conflicting_host(devi
     monkeypatch.setattr(cli, "_EXPLICIT_CREDENTIAL_ENV", {"CDS_HOST": "https://other.example"})
     assert run("connect", "--host", HOST, "--recover", "--from-repository")[0] != 0
     assert not cli._project_repository(dict(gitRepoUrl=REPO, githubRepoFullName="other/repo-a"))
+
+
+def test_scheme_less_stored_address_is_not_a_local_origin():
+    assert cli._project_repository({"gitRepoUrl": "github.com/Org/Repo.git"}) == "github.com/org/repo"
+    assert cli._project_repository({"gitRepoUrl": "git.internal:8844/Org/Repo.git"}) == "git.internal:8844/Org/Repo"
+    assert not cli._repository_target("github.com/Org/Repo.git")
+    assert not cli._repository_target("folder/repo")

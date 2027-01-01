@@ -192,6 +192,10 @@ def _project_repository(project: dict[str, Any]) -> str:
     declared = _repository_target("https://github.com/" + full) if isinstance(full, str) else ""
     if not url:
         return declared
+    # Stored CDS clone URLs can omit the scheme. Do not extend this to
+    # a local Git origin: "folder/repo" could just be a relative path.
+    if isinstance(url, str) and re.fullmatch(r"[A-Za-z0-9.-]+(?::[0-9]+)?/[^\s?#]+", url.strip()):
+        url = "https://" + url.strip()
     actual = _repository_target(url)
     return "" if full and declared != actual else actual
 
@@ -3729,10 +3733,20 @@ def _personal_workspace_connection() -> dict[str, Any]:
         repository = _origin_repository()
         origin = _repository_target(repository)
         if origin and ref["repository"] == origin:
+            configured = _EXPLICIT_CREDENTIAL_ENV
+            runtime_key = configured.get("CDS_PROJECT_KEY")
+            if runtime_key and configured.get("CDS_HOST"):
+                # A cloud task can rotate its key or run without this person's
+                # device store. Preserve the non-secret constraints only; the
+                # live self-check must still prove the same project and origin.
+                if (_setup_origin(configured["CDS_HOST"]) != ref["host"]
+                        or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}", ref["projectId"])
+                        or (configured.get("CDS_PROJECT_ID") and configured["CDS_PROJECT_ID"] != ref["projectId"])):
+                    die("运行时配置与本机项目连接不一致，未发送凭据。", code=2, extra={"reason": "credential_conflict"})
+                return {"host": ref["host"], "repository": origin, "projectId": ref["projectId"]}
             row = _saved_device(ref["host"], repository, ref["projectId"])
             if (row and row["projectId"] == ref["projectId"] and row["principalId"] == ref["principalId"]
                     and row["origin"] == ref["host"]):
-                configured = _EXPLICIT_CREDENTIAL_ENV
                 if ((configured.get("CDS_HOST") and _setup_origin(configured["CDS_HOST"]) != ref["host"])
                         or (configured.get("CDS_PROJECT_ID") and configured["CDS_PROJECT_ID"] != ref["projectId"])
                         or (configured.get("CDS_PROJECT_KEY") and configured["CDS_PROJECT_KEY"] != row["projectKey"])):
@@ -10245,7 +10259,7 @@ def cmd_connect(args: argparse.Namespace) -> None:
     """同设备上并发的恢复共用首个连接结果，进程结束自动释放锁。"""
     if (getattr(args, "reconnect", False) or getattr(args, "collaboration", False)) and not getattr(args, "recover", False):
         die("请结合 --recover 使用，保留原项目和账号。", code=1)
-    if any(getattr(args, k, False) for k in ("recover", "device_code", "user_id")):
+    if any(getattr(args, k, False) for k in ("recover", "device_code", "user_id", "from_repository")):
         repo = _repository_identity(_origin_repository())
         raw = str(getattr(args, "host", "") or os.environ.get("CDS_HOST", "")
                   or _connection_context().get("host") or _default_user_credential_host()).strip()

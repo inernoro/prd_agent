@@ -19,7 +19,7 @@
     "cds/cli/acceptance/design-browser.mjs": "1d2e474d5d4a6f93e34f78b52bae070b174a5cbb793871bf4be6e475dc997c97",
     "cds/cli/acceptance/driver.template.mjs": "8da890248268ecb8a578cb37bc3e8c645b916487690f7706d59f9965c38e8dd3",
     "cds/cli/acceptance/proxyroute.mjs": "9800de2267fa8c02aa34350c5c1fbc5652caaa77c65d4b789ec865c40022f8fb",
-    "cds/cli/cdscli.py": "5eaf98ea5a10eb7c5a98d2c81d53d735c19901c68bdbb0d8cd039c152bb842ea",
+    "cds/cli/cdscli.py": "b4210b29ce3352abf14e747a6c70db280811577d52e44b0c3de68fddcddbe5d4",
     "cds/cli/design-acceptance-policy.json": "b69c9a397a679b7738d8a3addef4fbd1571ed6bbfd0957eee359be9040eb899c",
     "cds/cli/design-acceptance-standard.mjs": "8d9bd9ff954afeac44c0ddfd548cdd8935c8bb389cb163450c535e6121a69ba2",
     "cds/cli/design-preview-contract.json": "135e409717d5458f2e80f23d752db7cf694dcc362acc59ad0bed105b55dbf4f4",
@@ -85,7 +85,7 @@
     "cds/tests/test_cdscli_design_scaffold.py": "3a7dae4940be66b1a45b3eca3806bfd006fb99f13b318371f035018c2103ae07",
     "cds/tests/test_cdscli_design_v2_pins.py": "6b8e40aceb343f9c419ae95cb93b04f61fa6fadbb83542c6a0abbfb39d2d9eaa",
     "cds/tests/test_cdscli_design_version_diff.py": "2e7e7168b2a9a6b41f55a1e7b917bd77f9e45de4ae3bd76071ba4180c794a4c3",
-    "cds/tests/test_cdscli_device_reuse.py": "5faa38ad72177faa3cbaa178903cf13dfb817737b90313fd3822e935213a6be2",
+    "cds/tests/test_cdscli_device_reuse.py": "1b083790e987b9753cc774e0c67c72f0c25dbe4d9e579bbc213cc860b76df603",
     "cds/tests/test_cdscli_disk.py": "9eaa6fd1dc4669f26ba325533fc0497afde5bdda335d35aa6e6f872405f5a42a",
     "cds/tests/test_cdscli_draft_targets.py": "d4611fca78f12dcf0e2ddc62a5aa0f736dc1f5f4ca78da18a9b1070e3344717d",
     "cds/tests/test_cdscli_draft_task.py": "935d2cf8ff155d924b983e4828ad2fa5475694c4bc68d8bed86a195b4bf4b605",
@@ -104,7 +104,7 @@
     "cds/tests/test_cdscli_schedule_prompt.py": "69c2dfe74b6813604b7e90e6c2e1c5b22ac374c6f1a07cb52d68adc84306e711",
     "cds/tests/test_cdscli_scoped_tasks.py": "610867c18ca28f209c937f69b2de3034c24871d72f271168c080cd566ea6d7ba",
     "cds/tests/test_cdscli_self_action_completion.py": "86a8742594badc73cefaa57eef858f4f2050cdfe2d57b02ae6f7316dd909a056",
-    "cds/tests/test_cdscli_setup_check.py": "7b539c2fa317b9fb87f6f56c236acdee264cc0ba9d1e836219da5540a742f2d7",
+    "cds/tests/test_cdscli_setup_check.py": "c24f6de35b52db583202b2f6d8c80687818e6947f2c3f282dc4e9e4ca4cb7405",
     "cds/tests/test_cdscli_verify_runtime_env.py": "3a56bb496a5d02bd4fabbe7ce21d162117ece1483933caa4cf920d0421426719",
     "cds/tests/test_env_meta_phase8.py": "ca4192bf4ae5da0511b6dd0f4e4a5abaceda8d3436c998b62c5811bba390852c",
     "cds/tests/test_init_script_phase17.py": "61097a32ed23e2856befa73203a9bd0f7a1f123efd98586cbb4e68106840066e",
@@ -134,5 +134,5 @@
   },
   "updatePolicy": "reuse-existing",
   "updateProtocol": "cds-skill-update.v2",
-  "generatedAt": "2027-01-01T23:08:00.097355+00:00"
+  "generatedAt": "2027-01-01T23:25:49.244216+00:00"
 }

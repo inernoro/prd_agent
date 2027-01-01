@@ -215,6 +215,27 @@ class SetupCheckTests(unittest.TestCase):
         self.project_status = 403
         self.assertEqual(self.cloud()["checks"][-1]["reason"], "access_denied")
 
+    def test_cloud_rotation_respects_existing_target_without_loading_a_personal_key(self):
+        self.repository = "https://github.com/org/example.git"
+        self.assertTrue(self.cloud()["connected"])
+        home = self.root / "home" / ".cds"
+        pointer = home / "workspaces" / (hashlib.sha256(os.fsencode(self.root.resolve())).hexdigest() + ".json")
+        pointer.parent.mkdir(parents=True, exist_ok=True)
+        record = dict(host=self.host, repository="github.com/org/example", projectId="proj-a", principalId="human:previous")
+        pointer.write_text(json.dumps(record))
+        self.assertTrue(self.cloud()["connected"])
+        self.assertEqual(json.loads(pointer.read_text()), record)
+        self.assertFalse((home / "user-credentials.json").exists())
+        pointer.write_text(json.dumps({**record, "projectId": "different"}))
+        self.assertEqual(self.cloud()["checks"][-1]["reason"], "project_mismatch")
+        self.assertFalse(any(path.startswith("/api/projects/") for path, _ in self.requests))
+        pointer.write_text(json.dumps({**record, "host": "https://another.example"}))
+        self.requests.clear()
+        child, _ = self.run_cli("setup-check", credential_env=dict(HOME=str(home.parent),
+            CDS_HOST=self.host, CDS_PROJECT_KEY=SECRET, CDSCLI_NO_AUTO_UPDATE="1"))
+        self.assertNotEqual(child.returncode, 0)
+        self.assertEqual(self.requests, [])
+
     def test_implicit_setup_never_falls_back_or_guesses(self):
         for settings in (dict(CDS_HOST=""), dict(CDS_PROJECT_KEY="", AI_ACCESS_KEY="unused"),
                          dict(CDS_PROJECT_KEY="not-project"), dict(CDS_PROJECT_KEY="", CDSKEY=SECRET)):
