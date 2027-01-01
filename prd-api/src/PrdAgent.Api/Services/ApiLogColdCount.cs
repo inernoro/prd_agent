@@ -10,6 +10,8 @@ internal static partial class ApiLogQueries
     // 只在完全冷启动时复用本次首屏的有限逆序读取。每行仅保存物理顺序、可见性和排序键。
     // 集合行数可能漂移，只用作正向读取的终点提示。两端必须在真实主键上相遇。
     private const int TailLimit = 36_000;
+    private const int OverlapAllowance = 1024;
+    private const int ExtendedTailLimit = TailLimit + 4096;
     internal sealed record PreviewTail(WriteStamp Stamp, Guid[] ReverseIds, int[] Counts, Position[] Keys,
         BsonArray Deferred, MetadataCache.Options Options)
     {
@@ -36,15 +38,9 @@ internal static partial class ApiLogQueries
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
             deadline.CancelAfter(ProbeBudget(Stopwatch.GetElapsedTime(started), ct));
             var stamp = await ReadStampAsync(logs, started, deadline.Token);
-            var group = new BsonDocument();
             if (stamp is not { Running: not null, Records: > DatedPreviewLimit } ||
-                !IncludeFilterOptions(group, filter, cutoff)) return null;
-            var row = await logs.Aggregate(new AggregateOptions
-                {
-                    Hint = new BsonDocument("$natural", -1), AllowDiskUse = false,
-                    MaxTime = HistoryStageLimit(Stopwatch.GetElapsedTime(started), TimeLimit)
-                }).Limit(TailLimit).AppendStage<BsonDocument>(TailGroup(group["_id"])).FirstOrDefaultAsync(ct);
-            return row == null ? null : ParseTail(row, stamp, take);
+                DefaultPaths(filter, cutoff) is not { } paths) return null;
+            return await ReadTailAsync(logs, paths, cutoff, stamp, take, TailLimit, started, ct);
         }
         catch (Exception ex) when (ex is MongoException or TimeoutException or OperationCanceledException)
         {
@@ -55,10 +51,22 @@ internal static partial class ApiLogQueries
         }
     }
 
+    private static async Task<PreviewTail?> ReadTailAsync(IMongoCollection<ApiRequestLog> logs, BsonArray paths,
+        OpenTime cutoff, WriteStamp stamp, int take, int limit, long started, CancellationToken ct)
+    {
+        var row = await logs.Aggregate(new AggregateOptions
+            {
+                Hint = new BsonDocument("$natural", -1), AllowDiskUse = false,
+                MaxTime = HistoryStageLimit(Stopwatch.GetElapsedTime(started), limit == TailLimit ? TimeLimit : RequestLimit)
+            }).Limit(limit).AppendStage<BsonDocument>(TailGroup(DefaultVisibility(paths, cutoff, reverse: true)))
+            .FirstOrDefaultAsync(ct);
+        return row == null ? null : ParseTail(row, stamp, take);
+    }
+
     internal static PreviewTail? ParseTail(BsonDocument row, WriteStamp stamp, int take)
     {
         var records = row["keys"].AsBsonArray;
-        if (records.Count < take || records.Count > TailLimit) return null;
+        if (records.Count < take || records.Count > ExtendedTailLimit) return null;
         var ids = new Guid[records.Count];
         var counts = new int[records.Count];
         var seen = new HashSet<Guid>(records.Count);
@@ -91,8 +99,9 @@ internal static partial class ApiLogQueries
         { "last", new BsonDocument("$last", "$_id") }
     });
 
-    internal static long? JoinedTotal(PreviewTail tail, List<BsonDocument> groups, long limit)
+    internal static long? JoinedTotal(PreviewTail tail, List<BsonDocument> groups, long limit, out bool gap)
     {
+        gap = false;
         // 正向读到的最后一行必然是某组的末行。逆序首次遇到的组末键就是唯一交界。
         // 若正向末行落在逆序范围以外，则任何组的末行都不可能命中。
         if (groups.Sum(g => g["total"].ToInt64()) != limit) return null;
@@ -108,6 +117,7 @@ internal static partial class ApiLogQueries
             if (state == true) total += g["total"].ToInt64();
         }
         var boundary = Array.FindIndex(tail.ReverseIds, ends.Contains);
+        gap = boundary < 0;
         if (boundary <= 0 || tail.Counts[boundary - 1] < tail.Keys.Length) return null;
         return total + tail.Counts[boundary - 1];
     }
@@ -117,23 +127,34 @@ internal static partial class ApiLogQueries
         BsonValue anchor, ActiveRows? running, QueryLifetime source, long started, CancellationToken ct)
     {
         var key = new BsonString(tail.ReverseIds[0].ToString("N"));
-        var group = new BsonDocument();
         var before = new BsonDateTime(tail.Keys[^1].Millis);
         if (cutoff.At == null || before > new BsonDateTime(cutoff.At.Value) ||
-            !IncludeFilterOptions(group, filter, cutoff, before) || tail.Stamp.Running != stamp.Running) return null;
+            DefaultPaths(filter, cutoff) is not { } paths || tail.Stamp.Running != stamp.Running) return null;
         var observed = new List<BsonDocument>();
         if (tail.Stamp.Records == stamp.Records && anchor != key) return null;
         if (tail.Stamp != stamp &&
             !await OnlyLaterAsync(logs, tail.Stamp, stamp, key, cutoff, started, ct, observed)) return null;
 
-        // 与跨进程重建一样，为排除项留 4096 行。额度和估值都不能证明覆盖。
-        var limit = tail.Stamp.Records - tail.Keys.Length - 4096;
+        // 空范围探测和索引定义缺一不可。前后采样仍须证明没有替换、删除或索引重建。
+        var noRunning = running is { Ids.Count: 0 };
+        var visible = DefaultVisibility(paths, cutoff, before, noRunning);
+        // 已拿到实际尾段长度，按它安排交界。CDS 估值曾偏低 844 条，留出有限重叠。
+        var limit = tail.Stamp.Records - tail.ReverseIds.Length + OverlapAllowance;
         var groups = await logs.Aggregate(new AggregateOptions
             {
                 Hint = new BsonDocument("$natural", 1), AllowDiskUse = false,
                 MaxTime = HistoryStageLimit(Stopwatch.GetElapsedTime(started), RequestLimit)
-            }).Limit(limit).AppendStage<BsonDocument>(PrefixGroup(group["_id"])).Limit(513).ToListAsync(ct);
-        var total = JoinedTotal(tail, groups, limit);
+            }).Limit(limit).AppendStage<BsonDocument>(PrefixGroup(visible)).Limit(513).ToListAsync(ct);
+        var total = JoinedTotal(tail, groups, limit, out var gap);
+        if (gap)
+        {
+            // 估值偏低时只扩读一次尾段，避免直接重扫百万条。必须与原预览逐键相同。
+            var extended = await ReadTailAsync(logs, paths, cutoff, tail.Stamp, tail.Keys.Length, ExtendedTailLimit, started, ct);
+            if (extended == null || !extended.ReverseIds.AsSpan().StartsWith(tail.ReverseIds) ||
+                !extended.Keys.AsSpan().SequenceEqual(tail.Keys)) return null;
+            tail = extended;
+            total = JoinedTotal(tail, groups, limit, out _);
+        }
         var after = await ReadStampAsync(logs, started, ct);
         if (total == null || after == null ||
             stamp != after && !await OnlyLaterAsync(logs, stamp, after, anchor, cutoff, started, ct, observed))
@@ -146,8 +167,8 @@ internal static partial class ApiLogQueries
         var options = groups.Select(g => g["_id"].AsBsonDocument);
         Metadata.GetValue(logs.Database, _ => new()).Publish(CollectOptions(options.Concat(observed), tail.Options.Values),
             tail.Stamp, CollectOptions(options.Where(x => x["state"] != "running").Concat(observed.Where(Finished)), tail.Options.Completed));
-        Serilog.Log.Information("API 日志分段统计 CutoffMs={CutoffMs} Prefix={Prefix} Tail={Tail} ElapsedMs={ElapsedMs}",
-            BsonUtils.ToMillisecondsSinceEpoch(cutoff.At!.Value), limit, tail.ReverseIds.Length, Stopwatch.GetElapsedTime(started).TotalMilliseconds);
+        Serilog.Log.Information("API 日志分段统计 CutoffMs={CutoffMs} Prefix={Prefix} Tail={Tail} NoRunning={NoRunning} Extended={Extended} ElapsedMs={ElapsedMs}",
+            BsonUtils.ToMillisecondsSinceEpoch(cutoff.At!.Value), limit, tail.ReverseIds.Length, noRunning, gap, Stopwatch.GetElapsedTime(started).TotalMilliseconds);
         return new((tail.Keys, total.Value, 32L * tail.Keys.Length), new Checkpoint(tail.Stamp, key, tail.Deferred, running, source));
     }
 }

@@ -159,9 +159,9 @@ internal static partial class ApiLogQueries
     }
 
     // 完整读取现有部分索引的成员，超过 64 个或无法证明只含进行中记录就不认证替换。
-    // 空索引沿用单键探测。有常驻任务时，只有明确排除 running 的查询才可复用。
+    // 首次建立边界即使探测为空也要核对索引定义，历史统计可能据此省略 Status。
     private static async Task<ActiveRows?> RunningKeysAsync(IMongoCollection<ApiRequestLog> logs, bool excludeRunning,
-        long started, CancellationToken ct)
+        long started, CancellationToken ct, bool verifyEmpty = false)
     {
         var find = new BsonDocument
         {
@@ -172,19 +172,27 @@ internal static partial class ApiLogQueries
         var command = new BsonDocument { { "explain", find }, { "verbosity", "executionStats" } };
         var result = await logs.Database.RunCommandAsync<BsonDocument>(command, cancellationToken: ct);
         var count = RunningIndexProbe(result);
+        if (count == 0 && !verifyEmpty) return new(new BsonArray(), 0);
+        if (count == null || count == 1 && !excludeRunning) return null;
+        if (!await HasRunningIndexAsync(logs, ct)) return null;
         if (count == 0) return new(new BsonArray(), 0);
-        if (!excludeRunning || count != 1) return null;
-
-        using var indexes = await logs.Indexes.ListAsync(ct);
-        var spec = (await indexes.ToListAsync(ct)).FirstOrDefault(i => i.GetValue("name", "") == RunningIndex);
-        if (spec?.GetValue("partialFilterExpression", BsonNull.Value) is not BsonDocument partial ||
-            !partial.Equals(new BsonDocument("Status", "running")) || spec.Contains("collation")) return null;
         var rows = await logs.Find(Builders<ApiRequestLog>.Filter.Empty, new FindOptions
             {
                 Hint = RunningIndex, MaxTime = HistoryStageLimit(Stopwatch.GetElapsedTime(started), TimeLimit)
             }).Project<BsonDocument>(SizeProjection()).Limit(65).ToListAsync(ct);
         return RunningKeys(rows) is { } ids ? new(ids, rows.Sum(row => row["bytes"].ToInt64())) : null;
     }
+
+    private static async Task<bool> HasRunningIndexAsync(IMongoCollection<ApiRequestLog> logs, CancellationToken ct)
+    {
+        using var indexes = await logs.Indexes.ListAsync(ct);
+        return (await indexes.ToListAsync(ct)).Any(IsRunningIndex);
+    }
+
+    internal static bool IsRunningIndex(BsonDocument spec) =>
+        spec.GetValue("name", "") == RunningIndex && !spec.Contains("collation") &&
+        spec.GetValue("key", BsonNull.Value).Equals(new BsonDocument { { "Status", 1 }, { "EndedAt", 1 }, { "StartedAt", 1 } }) &&
+        spec.GetValue("partialFilterExpression", BsonNull.Value).Equals(new BsonDocument("Status", "running"));
 
     private static BsonDocument SizeProjection() => new()
     {
@@ -247,10 +255,13 @@ internal static partial class ApiLogQueries
     {
         var end = new BsonDateTime(cutoff.At!.Value);
         BsonDocument Visible(string name) => new("$lte", new BsonArray { name, end });
-        var started = before == null ? Visible("$StartedAt") : new BsonDocument("$lt", new BsonArray { "$StartedAt", before });
-        return cutoff.ExcludeRunning
-            ? new BsonDocument("$and", new BsonArray { started, Visible("$EndedAt") })
-            : Visible("$StartedAt");
+        if (!cutoff.ExcludeRunning) return Visible("$StartedAt");
+        if (before != null)
+            return new BsonDocument("$cond", new BsonArray
+            {
+                new BsonDocument("$lt", new BsonArray { "$StartedAt", before }), Visible("$EndedAt"), false
+            });
+        return new BsonDocument("$and", new BsonArray { Visible("$StartedAt"), Visible("$EndedAt") });
     }
 
     internal static BsonDocument? VisibleGroup(List<BsonDocument> groups)
@@ -342,7 +353,7 @@ internal static partial class ApiLogQueries
             if (previous?.Checkpoint is not { } saved)
             {
                 if (stamp.Running == null) break;
-                var active = await RunningKeysAsync(logs, cutoff.ExcludeRunning, started, ct);
+                var active = await RunningKeysAsync(logs, cutoff.ExcludeRunning, started, ct, verifyEmpty: true);
                 if (active == null) return (stamp, anchor, null, null);
                 var check = await ReadStampAsync(logs, started, ct);
                 if (check == stamp) return (stamp, anchor, active, null);
