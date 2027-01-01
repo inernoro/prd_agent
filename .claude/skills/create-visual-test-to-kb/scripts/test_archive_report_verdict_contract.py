@@ -1366,6 +1366,60 @@ class VideoAttachmentTests(unittest.TestCase):
         self.assertIn("showExternalUrlFallback", html_out)
         self.assertIn("data-ext-popover", html_out)
 
+    def test_v180_compact_header_single_track_player_and_zero_occlusion_contract(self):
+        """v1.8.0 契约：紧凑单行顶栏、可折叠侧栏、单轨全屏播放器、零双进度条与吸顶账本零遮挡。"""
+        import re
+
+        manifest = [
+            {"name": "01-open", "caption": "步骤 1 · 进入首页并核验核心表单"},
+            {"name": "02-done", "caption": "步骤 2 · 提交后结果完整展示"},
+        ]
+        p1 = archive_report._with_figure_anchor("01-open", "![01](https://assets.example.test/01.png)")
+        p2 = archive_report._with_figure_anchor("02-done", "![02](https://assets.example.test/02.png)")
+        md = (
+            "## 给你的一页结论\n\n"
+            "| 你要知道的 | 答案 |\n|---|---|\n"
+            "| 产品能不能用 | 可以正常使用。表单与提交主流程验证通过。 |\n"
+            "| 验收测完了吗 | 测完了。全部核心路径已实测。 |\n"
+            "| 需要你决定什么 | 确认导出权限白名单是否对访客关闭，不处理可能导致只读成员可见导出入口。 |\n\n"
+            "## 步骤 1：进入首页\n\n" + p1 + "\n\n"
+            "## 步骤 2：提交核验\n\n" + p2
+        )
+        html_out = archive_report.build_interactive_html(
+            "功能验收 · v1.8.0 全屏紧凑与零遮挡 · 2027-01-02",
+            "pass",
+            md,
+            manifest,
+            figure_srcs={
+                "fig-01-open": "https://assets.example.test/01.png",
+                "fig-02-done": "https://assets.example.test/02.png",
+            },
+            video_src="data:video/mp4;base64,AAAAGGZ0eXBtcDQyAAAAAG1wNDI=",
+            video_chapters=[
+                {"name": "01-open", "label": "进入首页", "timeSec": 0.0},
+                {"name": "02-done", "label": "提交核验", "timeSec": 3.5},
+            ],
+        )
+        # 1) 严禁 <video data-acceptance-video ... controls> 双进度条打架，统一走底部自定义播放与分段栏
+        video_tag = re.search(r"<video\b[^>]*data-acceptance-video[^>]*>", html_out)
+        self.assertIsNotNone(video_tag)
+        self.assertIsNone(re.search(r"\bcontrols\b", video_tag.group(0)))
+        self.assertIn("data-vw-play-btn", html_out)
+        # 2) 全屏/放大态保留分段进度条与控制栏，不再被 .is-expanded 规则隐藏
+        self.assertNotIn(".vw-video-shell.is-expanded :is(.vw-vhead,.vw-chapters", html_out)
+        # 3) 桌面端不再出现负 inset object-view-box 缩小画面（移动端 portrait 规则仍保留）
+        self.assertNotIn(".vw-vmedia video{object-view-box:inset(0 0 -16%)", html_out)
+        self.assertIn("--dw-stage-bg:#0d1016", html_out)
+        # 4) 紧凑单行顶栏：待拍板收进点击弹层 + 右侧侧栏默认收起且带展开按钮 + 隐藏侧栏二次滚动条
+        self.assertIn("data-hero-pending", html_out)
+        self.assertIn("待拍板", html_out)
+        self.assertIn("data-rail-toggle", html_out)
+        self.assertIn("data-rail-collapsed", html_out)
+        self.assertIn("scrollbar-width:none", html_out)
+        # 5) 紧凑 80px 吸顶条 + 账本页签栏 sticky top:var(--vw-pinned-offset,0px) 零遮挡
+        self.assertIn("--vw-pinned-offset", html_out)
+        self.assertIn(".dc-tabbar{position:sticky;top:var(--vw-pinned-offset,0px)", html_out)
+
 
 if __name__ == "__main__":
     unittest.main()

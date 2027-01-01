@@ -1080,6 +1080,61 @@ class SkillVersionBindingAndCohortAuditTests(unittest.TestCase):
         audit = qr.audit_report_html(html, verdict="pass", metadata={"branch": "main"})
         self.assertTrue(audit["ok"], f"expected zero VR errors on dense scrubber, got: {audit['errors']}")
 
+    def test_vr11_and_vr12_detect_player_conflicts_and_long_static_opening_card(self):
+        """v1.8.0 VR-11（播放器冲突阻断）与 VR-12（超长开场死静止卡告警）正向拦截与干净放行。"""
+        broken_html = (
+            '<!doctype html><html><head><style>'
+            '.vw-video-shell.is-expanded :is(.vw-vhead,.vw-chapters,.vw-vnote){display:none}'
+            '@supports(object-view-box:inset(0)){.vw-vmedia video{object-view-box:inset(0 0 -16%)}}'
+            '</style></head><body>'
+            '<header class="hero"><span class="badge pass">通过</span>'
+            '<p class="lead">本次表单提交验证通过。</p></header>'
+            '<div class="vw-video-shell">'
+            '<video data-acceptance-video controls preload="metadata" src="data:video/mp4;base64,AAAA"></video>'
+            '<div class="vw-scrubber" data-vw-scrubber>'
+            '<button class="vw-chapter vw-seg" data-vw-seek="10">步骤 1</button>'
+            '</div></div>'
+            '<script>var subtitleCues='
+            '[{"startSec":0,"endSec":10,"phase":"verify","badge":"验收范围","text":"十秒静止文字开场卡"},'
+            '{"startSec":10,"endSec":14,"phase":"intent","badge":"即将操作","text":"点击提交"}];</script>'
+            '<section id="design-acceptance-ledger">'
+            '<small class="dc-round">实走新测 · 分支 main · 2027-01-02</small>'
+            '<script type="application/json" id="report-ssot-summary">'
+            '{"verdict":"pass","totalChecks":1,"passedChecks":1,"failedChecks":0,"idleChecks":0,'
+            '"screenshots":1,"defects":{"total":0,"P0":0,"P1":0,"P2":0},"scopeGaps":0}</script>'
+            '</section><article id="reportBody"><h1>标题</h1></article></body></html>'
+        )
+        res = qr.audit_report_html(broken_html, verdict="pass", metadata={"branch": "main"})
+        self.assertFalse(res["ok"])
+        vr11_errors = [e for e in res["errors"] if e["ruleId"] == "VR-11"]
+        vr12_warns = [w for w in res["warnings"] if w["ruleId"] == "VR-12"]
+        self.assertEqual(len(vr11_errors), 3, f"expected 3 VR-11 errors, got {vr11_errors}")
+        self.assertTrue(any("controls" in e["detail"] for e in vr11_errors))
+        self.assertTrue(any("is-expanded" in e["detail"] for e in vr11_errors))
+        self.assertTrue(any("object-view-box" in e["detail"] for e in vr11_errors))
+        self.assertEqual(len(vr12_warns), 1, f"expected 1 VR-12 warning, got {vr12_warns}")
+        self.assertIn("10 秒", vr12_warns[0]["detail"])
+
+        manifest = [{"name": "01-open", "caption": "进入页面并核验主表单正常"}]
+        p1 = archive_report._with_figure_anchor("01-open", "![01](https://cdn.example.test/01.png)")
+        clean_md = "> 实走结论：主表单交互与提交核验全部通过。\n\n## 步骤 1：进入页面\n\n" + p1
+        clean_html = archive_report.build_interactive_html(
+            "功能验收 · VR-11/VR-12 干净放行 · 2027-01-02",
+            "pass",
+            clean_md,
+            manifest,
+            figure_srcs={"fig-01-open": "https://cdn.example.test/01.png"},
+            video_src="data:video/mp4;base64,AAAA",
+            video_chapters=[{"name": "01-open", "label": "进入页面", "timeSec": 0.0}],
+            video_subtitles=[
+                {"startSec": 0.0, "endSec": 1.4, "phase": "intent", "badge": "即将操作", "text": "点击提交按钮"},
+                {"startSec": 1.4, "endSec": 3.5, "phase": "verify", "badge": "通过", "text": "保存成功提示出现"},
+            ],
+        )
+        clean_res = qr.audit_report_html(clean_html, verdict="pass", metadata={"branch": "main"})
+        self.assertTrue(clean_res["ok"], f"expected clean pass, got errors={clean_res['errors']}")
+        self.assertFalse(any(w["ruleId"] in ("VR-11", "VR-12") for w in clean_res["warnings"]), clean_res["warnings"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""标准驱动的视觉验收报告质量诊断与门禁引擎（VR-01 至 VR-10）。
+"""标准驱动的视觉验收报告质量诊断与门禁引擎（VR-01 至 VR-12）。
 
 规范正本：doc/rule.acceptance.report-quality.md
 设计依据：doc/design.acceptance.unified-visual-ledger.md
 
 双重用途：
-1. 归档前硬门禁：被 archive_report.py 调用，编译完成交互 HTML 后立即按 VR-01..VR-10 自检，
+1. 归档前硬门禁：被 archive_report.py 调用，编译完成交互 HTML 后立即按 VR-01..VR-12 自检，
    阻断级（error）问题阻止入库，告警级（warn）问题打印清晰治理提示。
 2. 存量/线上体检：可独立对单份 HTML 或 CDS 验收中心近 N 天线上报告做只读批量巡检，
    用同一套实现无关的规则客观衡量报告是否偏离六大原则（P1..P6）。
@@ -97,6 +97,20 @@ QUALITY_RULES: list[dict[str, str]] = [
         "severity": "warn",
         "name": "设计稿件闭环绑定核对",
         "summary": "报告明确关联 DSN-* 设计稿编号时，核对是否携带结构化验收任务绑定标识。",
+    },
+    {
+        "ruleId": "VR-11",
+        "principle": "P3/P5",
+        "severity": "error",
+        "name": "单轨满幅播放与放大态零遮挡",
+        "summary": "内嵌视频配合自定义进度条时禁止叠挂原生 controls 或桌面负向裁切黑带，放大态不得隐藏分段进度条。",
+    },
+    {
+        "ruleId": "VR-12",
+        "principle": "P3/P5",
+        "severity": "warn",
+        "name": "禁止超长静态开场卡",
+        "summary": "实走视频开头存在超过 3 秒的纯静态文字卡时发出治理告警，引导直开播或收敛开场卡。",
     },
 ]
 
@@ -318,7 +332,7 @@ def audit_report_html(
         if badge_m:
             resolved_verdict = badge_m.group(1)
 
-    leads = [_strip_tags(m) for m in re.findall(r'<p class="lead">(.*?)</p>', slim, re.S)]
+    leads = [_strip_tags(m) for m in re.findall(r'<p class="lead"(?:\s[^>]*)?>(.*?)</p>', slim, re.S)]
     lead_text = " ".join(x for x in leads if x).strip()
 
     body_m = re.search(r'<article id="reportBody">(.*?)</article>', slim, re.S)
@@ -656,6 +670,62 @@ def audit_report_html(
             f"报告明确涉及设计稿 {', '.join(dsn_ids[:3])}，但未检测到结构化验收任务绑定（acceptance_task_id / atask_*）。",
             "验收设计稿时传入 --design DSN-* --run RUN-* 或 --task-id atask_*，完成逐项回填与 bind-report 双向闭环。",
         )
+
+    # ── VR-11 (P3/P5, error): 单轨满幅播放与放大态零遮挡 ─────────────────────
+    if has_video:
+        video_tag_m = re.search(r"<video\b[^>]*data-acceptance-video[^>]*>", slim, re.I)
+        video_tag_str = video_tag_m.group(0) if video_tag_m else ""
+        has_native_controls = bool(re.search(r"\bcontrols(?:\s*=|\s|>)", video_tag_str, re.I))
+        has_custom_scrubber = 'data-vw-scrubber' in slim
+        hides_scrubber_on_expand = bool(
+            re.search(r"\.vw-video-shell\.is-expanded\s+:is\([^)]*\.vw-chapters[^)]*\)\s*\{\s*display\s*:\s*none", slim)
+        )
+        has_desktop_neg_viewbox = bool(
+            re.search(r"object-view-box\s*:\s*inset\(\s*0\s+0\s+-\d+%", slim)
+        )
+        if has_native_controls and has_custom_scrubber:
+            add_finding(
+                "VR-11",
+                "内嵌视频同时启用了浏览器原生 controls 控制栏与自定义分段进度条，导致双进度条上下叠压且遮挡底部操作区。",
+                "移除 <video> 原生 controls 属性，统一由底部单轨控制条承载播放、进度、倍速与全屏。",
+            )
+        if hides_scrubber_on_expand:
+            add_finding(
+                "VR-11",
+                "样式规则在 .vw-video-shell.is-expanded 放大态隐藏了 .vw-chapters，导致放大/全屏后彩色分段进度条彻底消失。",
+                "从 .is-expanded 隐藏选择器中移除 .vw-chapters，保持放大与全屏模式下分段进度条完整可见。",
+            )
+        if has_desktop_neg_viewbox:
+            add_finding(
+                "VR-11",
+                "桌面端视频样式存在 object-view-box: inset(0 0 -16%) 负向裁切，强行在底部留出原生黑带并压缩视频有效画幅。",
+                "移除桌面端负向 object-view-box 缩画规则，让录像在深色舞台中满幅呈现。",
+            )
+
+    # ── VR-12 (P3/P5, warn): 禁止超长静态开场卡 ──────────────────────────────
+    if has_video:
+        sub_m2 = re.search(r"var\s+subtitleCues\s*=\s*(\[.*?\]);", slim, re.S)
+        if sub_m2:
+            try:
+                sub_list = json.loads(sub_m2.group(1).replace("<\\/", "</"))
+                if sub_list and isinstance(sub_list[0], dict):
+                    first_cue = sub_list[0]
+                    first_start = float(first_cue.get("startSec") or 0.0)
+                    first_end = float(first_cue.get("endSec") or 0.0)
+                    is_static_card = (
+                        not first_cue.get("device")
+                        and not first_cue.get("stepNo")
+                        and first_start <= 0.05
+                        and first_end > 3.0
+                    )
+                    if is_static_card:
+                        add_finding(
+                            "VR-12",
+                            f"实走视频片头存在 {first_end:g} 秒静态文字开场卡，审阅人点开后需干等画面启动。",
+                            "使用 prepare_walkthrough.py v1.8.0 默认方案 A（0 秒直开播 + 页面同步悬浮字幕）或将 --card-sec 缩短至 2 秒以内。",
+                        )
+            except Exception:
+                pass
 
     provenance = _extract_provenance(slim, meta, ssot_summary)
     errors = [f for f in findings if f["severity"] == "error"]

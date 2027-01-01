@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""按人类操作顺序制作带硬字幕的验收片。输入格式见 reference/standard-v2.md §5.5。"""
+"""按人类操作顺序制作视觉验收片（v1.8.0 方案 A 默认：1440x900 深色满幅 + 0 秒直开播 + 软字幕轨/页面悬浮字幕，支持 --caption-mode burned 兼容旧硬字幕）。输入格式见 reference/standard-v2.md §5.5。"""
 from __future__ import annotations
 
 import argparse
@@ -23,25 +23,43 @@ from prepare_video import (
 )
 
 FPS = 25  # Playwright WebM 原始帧率，保留仅出现一帧的闪屏
-CARD_SEC = 10
+CARD_SEC = 0  # v1.8.0 方案 A 默认 0 秒首尾死静止字卡，打开即直接进第 1 步真实画面
+DEFAULT_CAPTION_MODE = "overlay"  # overlay（方案 A 默认：满幅无硬顶栏+页面同步字幕+MP4软字幕轨）| burned（兼容旧硬顶栏）
+STAGE_MAT_COLOR = "0x0d1016"  # 深色舞台底，彻底取代刺眼浅灰白边 0xe7e8e5
 DEVICE = {"desktop": "电脑", "mobile": "手机"}
 STATE = {"pass": "通过", "observe": "观察", "unverified": "未验证", "fail": "失败", "blocked": "受阻"}
 SEVERITY = {"P0": "阻断", "P1": "严重", "P2": "一般", "P3": "轻微"}
 
 
+def resolve_caption_mode(plan, override: str | None = None) -> str:
+    """解析字幕呈现模式：默认 overlay（方案 A），显式传 burned 兼容历史画内硬顶栏。"""
+    raw = override if override is not None else (plan.get("captionMode") if isinstance(plan, dict) else None)
+    if raw is None or str(raw).strip() == "":
+        return DEFAULT_CAPTION_MODE
+    mode = str(raw).strip().lower()
+    if mode not in ("overlay", "burned"):
+        raise ValueError(f"captionMode 仅支持 overlay 或 burned，当前为 {raw!r}")
+    return mode
+
+
 def resolve_card_frames(plan):
-    """将首尾卡片时长量化到输出帧率（25fps）的整数帧，确保 tpad 补帧与字幕时间轴完全一致。"""
+    """将首尾卡片时长量化到输出帧率（25fps）的整数帧，确保 tpad 补帧与字幕时间轴完全一致。
+
+    v1.8.0 方案 A 默认 CARD_SEC=0（0 秒直开播，无死静止文字卡）；若显式需要首尾字卡，允许 2~10 秒。
+    """
     raw = plan.get("cardSec") if isinstance(plan, dict) else None
     if raw is None:
-        return CARD_SEC * FPS
+        return round(CARD_SEC * FPS)
     val = float(raw)
+    if val == 0.0:
+        return 0
     if not (2.0 <= val <= 10.0):
-        raise ValueError(f"首尾卡片时长须在 2 至 10 秒之间，当前为 {raw!r}")
+        raise ValueError(f"首尾卡片时长须为 0（直开播）或 2 至 10 秒之间，当前为 {raw!r}")
     return round(val * FPS)
 
 
 def resolve_card_sec(plan):
-    """支持 plan['cardSec'] 配置首尾卡片时长（2~10 秒，按输出帧率对齐），缺省保持 CARD_SEC=10。"""
+    """支持 plan['cardSec'] 配置首尾卡片时长（0 或 2~10 秒，按输出帧率对齐），缺省 0 秒直开播。"""
     return resolve_card_frames(plan) / FPS
 
 
@@ -169,17 +187,25 @@ def ass_time(seconds):
     return f"{cs // 360000}:{cs // 6000 % 60:02}:{cs // 100 % 60:02}.{cs % 100:02}"
 
 
-def captions(plan, cues, speed_segments=None):
-    """将结论、来源和字幕写入画面外留出的区域。另保留供报告、读屏及简单模型使用的文字轨。"""
+def captions(plan, cues, speed_segments=None, *, caption_mode: str | None = None):
+    """生成字幕时间轴与（按需）ASS 烧录脚本。
+
+    - overlay（方案 A 默认）：满幅 1440x900，不画 180px 顶部硬字幕栏；步骤动作与结果输出至
+      页面同步悬浮字幕轨与 MP4 mov_text 软字幕轨；仅在显式配置 cardSec>0 或闲置快进徽标时产出 ASS。
+    - burned（兼容模式）：保留 1440x1080 顶部硬顶栏与 ASS 烧录。
+    """
+    mode = resolve_caption_mode(plan, caption_mode)
     card_sec = resolve_card_sec(plan)
     badge_windows = coalesce_badge_windows(speed_segments) if speed_segments else []
+    play_res_y = 1080 if mode == "burned" else 900
+    accel_y = 196 if mode == "burned" else 20
     accel_style = (
         "\nStyle: Accel,Noto Sans CJK SC,22,&H00F1F5F9,&H00F1F5F9,&H38271811,&H40000000,0,0,0,0,100,100,0,0,3,7,0,9,24,24,20,1"
         if badge_windows else ""
     )
     events = [f"""[Script Info]
 PlayResX: 1440
-PlayResY: 1080
+PlayResY: {play_res_y}
 WrapStyle: 2
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
@@ -199,24 +225,26 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text"
     danger, accent, muted = "FF998B", "8BE5CE", "C6D6D7"
     issues = [c["severity"] for c in cues if c["severity"]]
     verdict = f"{min(issues)} {SEVERITY[min(issues)]}警告" if issues else "验收范围"
-    card_char_budget = max(card_sec * 8, 36) if card_sec < CARD_SEC else CARD_SEC * 8
     cards = []
-    for offset, key in [(0, "opening"), (cues[-1]["endSec"], "closing")]:
-        lines = [line(s, limit) for s, limit in zip(plan[key], (24, 32, 32))]
-        if len(lines) != 3 or len(plan[key]) != 3 or sum(map(len, lines)) > card_char_budget:
-            raise ValueError("首尾各用三行，十秒内需读完")
-        card = dict(startSec=offset, endSec=round(offset + card_sec, 3), phase="verify", badge=verdict,
-                    text=" · ".join(lines), status="fail" if issues else "observe")
-        cards.append(card)
-        draw(card, 94, 284, 41, verdict, danger if issues else accent, bold=1)
-        width = 1440 - 2 * 94
-        source = line(plan["source"], 46)
-        draw(card, 94, 395, fitted(68, lines[0], width), lines[0], bold=1)
-        draw(card, 94, 537, fitted(49, lines[1], width), lines[1])
-        draw(card, 94, 622, fitted(49, lines[2], width), lines[2])
-        draw(card, 94, 808, fitted(35, source, width), source, muted)
+    if card_sec > 0:
+        card_char_budget = max(card_sec * 8, 36) if card_sec < 10 else 80
+        y_scale = play_res_y / 1080.0
+        for offset, key in [(0, "opening"), (cues[-1]["endSec"], "closing")]:
+            lines = [line(s, limit) for s, limit in zip(plan[key], (24, 32, 32))]
+            if len(lines) != 3 or len(plan[key]) != 3 or sum(map(len, lines)) > card_char_budget:
+                raise ValueError("首尾各用三行，须在卡片时长内读完")
+            card = dict(startSec=offset, endSec=round(offset + card_sec, 3), phase="verify", badge=verdict,
+                        text=" · ".join(lines), status="fail" if issues else "observe")
+            cards.append(card)
+            draw(card, 94, round(284 * y_scale), 41, verdict, danger if issues else accent, bold=1)
+            width = 1440 - 2 * 94
+            source = line(plan["source"], 46)
+            draw(card, 94, round(395 * y_scale), fitted(68, lines[0], width), lines[0], bold=1)
+            draw(card, 94, round(537 * y_scale), fitted(49, lines[1], width), lines[1])
+            draw(card, 94, round(622 * y_scale), fitted(49, lines[2], width), lines[2])
+            draw(card, 94, round(808 * y_scale), fitted(35, source, width), source, muted)
 
-    track = [cards[0]]
+    track = [cards[0]] if cards else []
     for c in cues:
         time = datetime.fromisoformat(c["recordedAt"].replace("Z", "+00:00"))
         context = f"{DEVICE[c['device']]}  /  {c['label']}     第 {c['session']:02} 场"
@@ -224,26 +252,29 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text"
             context += " · 局部"
         clock = f"场次启动 {time:%H:%M:%S}     原片 +{c['sourceStartSec']:g} 秒"
         color = danger if c["severity"] else accent if c["status"] == "pass" else "FAD28A"
-        draw(c, 38, 31, 33, context, muted)
-        draw(c, 1400, 31, 32, clock, muted, 6)
-        draw(c, 38, 84, fitted(48, c["action"], 1440 - 2 * 38), c["action"], bold=1)
-        # 同一条 ASS 事件内切换字重和颜色，让渲染器按实际字体排版警告与结果。
-        result = c["badge"] + r"{\b0\c&HFFFFFF&}\h\h" + c["actual"]
-        size = fitted(44, c["badge"] + "  " + c["actual"], 1440 - 2 * 38)
         # 操作行从本步首帧起可读。结果行、问题级别与证据标记要等结果真正出现。
         intent = {k: c[k] for k in ("stepNo", "device", "session", "label", "recordedAt", "crop",
                                     "action", "actionSec", "sourceActionSec", "startSec", "sourceStartSec")}
         intent.update(phase="intent", status="observe", badge="即将操作", text=c["action"],
                       endSec=c["resultSec"], sourceEndSec=c["sourceResultSec"])
         verification = dict(c, startSec=c["resultSec"], sourceStartSec=c["sourceResultSec"], text=c["actual"])
-        draw(verification, 38, 141, size, result, color, bold=1)
+        if mode == "burned":
+            draw(c, 38, 31, 33, context, muted)
+            draw(c, 1400, 31, 32, clock, muted, 6)
+            draw(c, 38, 84, fitted(48, c["action"], 1440 - 2 * 38), c["action"], bold=1)
+            # 同一条 ASS 事件内切换字重和颜色，让渲染器按实际字体排版警告与结果。
+            result = c["badge"] + r"{\b0\c&HFFFFFF&}\h\h" + c["actual"]
+            size = fitted(44, c["badge"] + "  " + c["actual"], 1440 - 2 * 38)
+            draw(verification, 38, 141, size, result, color, bold=1)
         track.extend([intent, verification])
     for win in badge_windows:
         events.append(
             f"Dialogue: 2,{ass_time(win['startSec'])},{ass_time(win['endSec'])},Accel,,0,0,0,,"
-            f"{{\\an9\\pos(1416,196)\\fad(220,220)}}>> 快进 {format_speed_rate(win['rate'])}"
+            f"{{\\an9\\pos(1416,{accel_y})\\fad(220,220)}}>> 快进 {format_speed_rate(win['rate'])}"
         )
-    return "\n".join(events) + "\n", [*track, cards[1]]
+    if cards:
+        track.append(cards[1])
+    return "\n".join(events) + "\n", track
 
 
 def transcript(track):
@@ -283,10 +314,12 @@ def render(
     max_static: float = 0.85,
     accel_rate: float = 6.0,
     max_accel_span: float = 0.50,
+    caption_mode: str | None = None,
 ):
     output = output.resolve()
     if output.suffix.lower() != ".mp4" or any((p / ".git").is_file() or (p / ".git" / "HEAD").is_file() for p in output.parents):
         raise ValueError("请输出到 Git 仓库外的 MP4 文件")
+    mode = resolve_caption_mode(plan, caption_mode)
     card_frames = resolve_card_frames(plan)
     card_sec = card_frames / FPS
     clips, cues, chapters = build_timeline(plan)
@@ -443,7 +476,8 @@ def render(
         if segs:
             cursor_out += float(segs[-1]["outEnd"])
 
-    ass, track = captions(plan, cues, speed_segments=speed_segments)
+    ass, track = captions(plan, cues, speed_segments=speed_segments, caption_mode=mode)
+    needs_ass = mode == "burned" or card_frames > 0 or bool(coalesce_badge_windows(speed_segments))
     args, filters = [], []
     for i, (src, start, end, segs, has_accel) in enumerate(clip_plans):
         args.extend(["-ss", str(start), "-t", str(end - start), "-threads", "1", "-i", str(src)])
@@ -455,12 +489,19 @@ def render(
                 "-of", "csv=p=0", str(src)], text=True).strip()
             w, h = map(int, dimensions.split(","))
             framing = crop_filter(box, w, h) + "scale=1440:900"
-        tail_vf = (
-            f"fps={FPS},{framing}"
-            ":force_original_aspect_ratio=decrease:force_divisible_by=2:flags=lanczos,"
-            "pad=1440:1080:(ow-iw)/2:180+(900-ih)/2:color=0xe7e8e5,setsar=1,format=yuv420p,"
-            f"drawbox=0:0:iw:180:0x15282c:t=fill[v{i}]"
-        )
+        if mode == "burned":
+            tail_vf = (
+                f"fps={FPS},{framing}"
+                ":force_original_aspect_ratio=decrease:force_divisible_by=2:flags=lanczos,"
+                f"pad=1440:1080:(ow-iw)/2:180+(900-ih)/2:color={STAGE_MAT_COLOR},setsar=1,format=yuv420p,"
+                f"drawbox=0:0:iw:180:0x15282c:t=fill[v{i}]"
+            )
+        else:
+            tail_vf = (
+                f"fps={FPS},{framing}"
+                ":force_original_aspect_ratio=decrease:force_divisible_by=2:flags=lanczos,"
+                f"pad=1440:900:(ow-iw)/2:(oh-ih)/2:color={STAGE_MAT_COLOR},setsar=1,format=yuv420p[v{i}]"
+            )
         if not has_accel:
             filters.append(f"[{i}:v]setpts=PTS-STARTPTS,{tail_vf}")
         else:
@@ -480,11 +521,17 @@ def render(
                 filters.append(f"{''.join(seg_labels)}concat=n={len(seg_labels)}:v=1:a=0,{tail_vf}")
 
     labels = "".join(f"[v{i}]" for i in range(len(clips)))
-    filters.append(f"{labels}concat=n={len(clips)}:v=1:a=0,"
-                   f"tpad=start={card_frames}:stop={card_frames}:color=0x15282c,ass=captions.ass[vout]")
+    post_chain = [f"{labels}concat=n={len(clips)}:v=1:a=0"]
+    if card_frames > 0:
+        pad_color = "0x15282c" if mode == "burned" else STAGE_MAT_COLOR
+        post_chain.append(f"tpad=start={card_frames}:stop={card_frames}:color={pad_color}")
+    if needs_ass:
+        post_chain.append("ass=captions.ass")
+    filters.append(",".join(post_chain) + "[vout]")
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="walkthrough-") as tmp:
-        Path(tmp, "captions.ass").write_text(ass, encoding="utf-8")
+        if needs_ass:
+            Path(tmp, "captions.ass").write_text(ass, encoding="utf-8")
         Path(tmp, "captions.srt").write_text(transcript(track), encoding="utf-8")
         video = Path(tmp, "video.mp4")
         for crf in (21, 24, 26):
@@ -507,10 +554,13 @@ def render(
             rawDurationSec=raw_total_sec,
             compactDurationSec=round(duration, 2),
             crf=crf,
-            source=plan["source"],
+            source=plan.get("source", ""),
             subtitles=track,
             chapters=chapters,
-            burnedIn=True,
+            burnedIn=(mode == "burned"),
+            captionMode=mode,
+            cardSec=card_sec,
+            stageMatColor=STAGE_MAT_COLOR,
             idleMode="accelerate" if total_accelerated_count else "native",
             acceleratedIdleCount=total_accelerated_count,
             burnedAccelBadge=bool(coalesce_badge_windows(speed_segments)),
@@ -532,7 +582,10 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--plan", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--card-sec", type=float, default=None, help="可选：覆盖首尾卡片时长（2~10 秒，缺省保持 10 秒）")
+    parser.add_argument("--caption-mode", choices=["overlay", "burned"], default=None,
+                        help="字幕模式：overlay（默认，1440x900 满幅+页面悬浮字幕+软字幕轨）或 burned（兼容旧 1440x1080 画内硬顶栏）")
+    parser.add_argument("--card-sec", type=float, default=None,
+                        help="可选：覆盖首尾卡片时长（0=直开播默认，或 2~10 秒）")
     parser.add_argument("--accelerate-idle", action="store_true", help="可选：开启超 1 秒闲置等待自动快进（默认关闭，维持全片原速稳定输出）")
     parser.add_argument("--no-accelerate-idle", action="store_true", help="保持全片原速（默认已关闭闲置快进，保留本参数以兼容旧命令）")
     args = parser.parse_args()
@@ -544,6 +597,7 @@ if __name__ == "__main__":
             plan_obj,
             args.output,
             auto_accelerate_idle=bool(args.accelerate_idle and not args.no_accelerate_idle),
+            caption_mode=args.caption_mode,
         )
     except (KeyError, TypeError, ValueError, OSError, subprocess.CalledProcessError) as exc:
         parser.error(str(exc))
