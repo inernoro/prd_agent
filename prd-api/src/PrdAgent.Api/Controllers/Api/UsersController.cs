@@ -1495,13 +1495,13 @@ public class UsersController : ControllerBase
     private IActionResult LoginSettingsBusy() => Conflict(ApiResponse<object>.Fail(
         "LOGIN_SETTINGS_BUSY", "正在保存其他登录设置，本次未保存。请稍后刷新页面重试。"));
 
-    private async Task<List<string>> AvailableMethodsAsync(AppSettings? settings, CancellationToken ct)
+    private async Task<List<string>> AvailableMethodsAsync(AppSettings? settings, DeploymentLoginPolicy policy, CancellationToken ct)
     {
         var methods = new List<string>();
         var login = HttpContext.RequestServices.GetRequiredService<MapLoginSettings>();
         var matches = login.Matches(Request);
         if (matches && login.PasskeyEnabled) methods.Add(MapLoginSettings.Passkey);
-        if (matches && await HttpContext.RequestServices.GetRequiredService<GoogleLoginClient>().IsAvailableAsync(ct))
+        if (matches && await HttpContext.RequestServices.GetRequiredService<GoogleLoginClient>().IsConfiguredAsync(policy, ct))
             methods.Add(MapLoginSettings.Google);
         if (MiduoPlanetSsoController.ResolveOptions(settings, _cfg, new()).Enabled)
             methods.Add(DeploymentLoginPolicies.Planet);
@@ -1522,7 +1522,7 @@ public class UsersController : ControllerBase
         {
             Deployment = _policies.Deployment,
             LoginPage = policy.Page,
-            AvailableMethods = await AvailableMethodsAsync(settings, ct),
+            AvailableMethods = await AvailableMethodsAsync(settings, policy, ct),
             Enabled = settings?.MiduoSsoEnabled ?? envEnabled,
             BaseUrl = settings?.MiduoSsoBaseUrl ?? string.Empty,
             AppCode = settings?.MiduoSsoAppCode ?? string.Empty,
