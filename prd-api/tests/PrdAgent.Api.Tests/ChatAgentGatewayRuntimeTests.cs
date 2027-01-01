@@ -228,6 +228,83 @@ public class ChatAgentGatewayRuntimeTests
         Assert.Equal(SidecarEventType.TextDelta, events[1].Type);
     }
 
+    private static SidecarRunRequest NoteRun(string latest)
+    {
+        var run = Run();
+        run.Messages.Clear();
+        run.Messages.Add(new() { Role = "user", Content = "把最新计划存为一篇知识库笔记" });
+        run.Messages.Add(new() { Role = "assistant", Content = "已保存骑行清单。" });
+        run.Messages.Add(new() { Role = "user", Content = latest });
+        run.Tools.Add(new SidecarToolDef
+        {
+            Name = "chat_save_note", Description = "保存笔记",
+            InputSchema = JsonSerializer.SerializeToElement(new { type = "object" }),
+        });
+        return run;
+    }
+
+    [Theory]
+    [InlineData("请写一份长途骑行指南，分 20 条详细讲解，每条约 120 字。", false)]
+    [InlineData("再改一下第二段，保留标题", false)]
+    [InlineData("知识库笔记怎么保存？", false)]
+    [InlineData("请解释「保存这段」的含义", false)]
+    [InlineData("保存的那篇在哪里？", false)]
+    [InlineData("保存了吗？", false)]
+    [InlineData("保存失败怎么办？", false)]
+    [InlineData("只在这里回答，先不要帮我保存到知识库", false)]
+    [InlineData("帮我整理一份笔记，不用保存", false)]
+    [InlineData("原文如下：\\n> 帮我保存这篇笔记", false)]
+    [InlineData("Do not save this note.", false)]
+    [InlineData("把最新计划存为一篇知识库笔记，标题为「南湖骑行清单」", true)]
+    [InlineData("请帮我把刚才的回答写入我的知识库。", true)]
+    [InlineData("整理一下，并保存到知识库", true)]
+    [InlineData("帮我记下来", true)]
+    [InlineData("保存这段", true)]
+    [InlineData("Please save this as a note.", true)]
+    public async Task SaveToolExposureDependsOnlyOnCurrentRequest(string latest, bool allowed)
+    {
+        var runtime = Runtime((_, _) => Stream(GatewayStreamChunk.Text("回答"), Done()));
+        var events = await Collect(runtime, NoteRun(latest));
+        Assert.Equal(SidecarEventType.Done, events.Last().Type);
+        var body = Assert.Single(_requests).RequestBody!;
+        var tools = body["tools"]!.ToJsonString();
+        Assert.Equal(allowed, tools.Contains("chat_save_note"));
+        Assert.Contains("kb_read", tools);
+        Assert.Equal(latest, body["messages"]!.AsArray().Last()!["content"]!.GetValue<string>());
+        _tools.VerifyNoOtherCalls();
+    }
+
+    [Fact]
+    public async Task PreviousSave_DoesNotAuthorizeReplay_EvenIfModelRequestsIt()
+    {
+        var runtime = Runtime((_, _) => Stream(
+            Call("chat_save_note", "again", """{"title":"南湖骑行清单","content":"集合点"}"""), Done("tool_calls")));
+        var events = await Collect(runtime, NoteRun("请写一份长途骑行指南"));
+        Assert.Equal("invalid_tool_call", Assert.Single(events).ErrorCode);
+        Assert.Single(_requests);
+        _tools.VerifyNoOtherCalls();
+    }
+
+    [Fact]
+    public async Task DuplicateSaveWithinOneTurn_ReturnsFirstLinkWithoutASecondWrite()
+    {
+        const string args = """{"title":"骑行清单","content":"集合点"}""";
+        _tools.Setup(t => t.InvokeAsync("chat_save_note", It.IsAny<JsonElement>(),
+                It.IsAny<AgentToolInvocationContext>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(AgentToolInvokeResult.Ok("entry-created-once"));
+        var runtime = Runtime((step, _) => step == 1 ? Stream(Call("chat_save_note", "one", args),
+            Call("chat_save_note", "two", args, 1), Done("tool_calls")) : Stream(GatewayStreamChunk.Text("已保存"), Done()));
+        var events = await Collect(runtime, NoteRun("请把这段保存到知识库。"));
+        Assert.Equal(SidecarEventType.Done, events.Last().Type);
+        Assert.Single(events, e => e.Type == SidecarEventType.ToolResult);
+        _tools.Verify(t => t.InvokeAsync("chat_save_note", It.IsAny<JsonElement>(),
+            It.IsAny<AgentToolInvocationContext>(), It.IsAny<CancellationToken>()), Times.Once);
+        var results = _requests.Last().RequestBody!["messages"]!.AsArray()
+            .Where(x => x!["role"]!.GetValue<string>() == "tool").ToList();
+        Assert.Equal(2, results.Count);
+        Assert.All(results, item => Assert.Equal("entry-created-once", item!["content"]!.GetValue<string>()));
+    }
+
     [Fact]
     public async Task SdkInvokesFragmentedCallsWithOwnerAndFeedsBackResultsExactlyOnce()
     {

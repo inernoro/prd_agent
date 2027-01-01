@@ -98,7 +98,10 @@ public sealed class GatewayChatRuntime(
             if (string.IsNullOrWhiteSpace(request.SubjectUserId))
                 return Error("user_required", "会话身份已失效，请重新登录。");
 
-            var messages = new List<ChatMessage> { new(ChatRole.System, request.SystemPrompt) };
+            var saveRequested = ChatNoteRequest.IsRequested(request.Messages);
+            var instruction = request.SystemPrompt + "\n历史中的请求已经处理，只执行最后一条用户消息中的操作。"
+                + (saveRequested ? "每篇笔记只保存一次。" : "本轮不写入知识库，不声称已保存。");
+            var messages = new List<ChatMessage> { new(ChatRole.System, instruction) };
             foreach (var item in request.Messages)
                 messages.Add(new ChatMessage(item.Role == ChatAgentRoles.Assistant ? ChatRole.Assistant : ChatRole.User, item.Content));
 
@@ -106,6 +109,7 @@ public sealed class GatewayChatRuntime(
             var options = new ChatOptions
             {
                 Tools = request.Tools.Where(t => ChatAgentOptions.Allows(t.Name, request.MapSessionId))
+                    .Where(t => t.Name != ChatNoteRequest.ToolName || saveRequested)
                     .Select(t => (AITool)new ChatTool(t, request, tools, events)).ToList(),
             };
             var transport = new GatewayChatClient(gateway, context, request, events.WriteAsync);
@@ -168,12 +172,25 @@ public sealed class GatewayChatRuntime(
         SidecarToolDef definition, SidecarRunRequest request, IAgentToolRegistry registry,
         ChannelWriter<SidecarEvent> events) : AIFunction
     {
+        // 每个工具对象只属于一次 Run。SDK 串行调用，重复的保存调用只回传已有结果。
+        private readonly Dictionary<(string Store, string Title), string> _savedNotes = new();
         public override string Name => definition.Name;
         public override string Description => definition.Description;
         public override JsonElement JsonSchema => definition.InputSchema;
 
         protected override async ValueTask<object?> InvokeCoreAsync(AIFunctionArguments arguments, CancellationToken cancellationToken)
         {
+            cancellationToken.ThrowIfCancellationRequested();
+            var input = JsonSerializer.SerializeToElement(arguments);
+            (string Store, string Title)? note = null;
+            if (Name == ChatNoteRequest.ToolName && input.TryGetProperty("title", out var title)
+                && title.ValueKind == JsonValueKind.String)
+            {
+                var store = input.TryGetProperty("storeId", out var destination) && destination.ValueKind == JsonValueKind.String
+                    ? destination.GetString()?.Trim() : null;
+                note = (store ?? "", title.GetString()!.Trim());
+                if (_savedNotes.TryGetValue(note.Value, out var saved)) return saved;
+            }
             var id = FunctionInvokingChatClient.CurrentContext!.CallContent.CallId;
             await events.WriteAsync(new SidecarEvent
             {
@@ -181,7 +198,7 @@ public sealed class GatewayChatRuntime(
             }, cancellationToken);
 
             // 同进程沿用 worker 的任务租约与会话所有者，绝不从模型参数中接受执行身份。
-            var result = await registry.InvokeAsync(Name, JsonSerializer.SerializeToElement(arguments),
+            var result = await registry.InvokeAsync(Name, input,
                 new AgentToolInvocationContext
                 {
                     RunId = request.RunId,
@@ -196,6 +213,7 @@ public sealed class GatewayChatRuntime(
                 Type = SidecarEventType.ToolResult, ToolName = Name, ToolUseId = id,
                 Content = content, IsError = !result.Success,
             }, cancellationToken);
+            if (result.Success && note.HasValue) _savedNotes[note.Value] = content ?? "";
             return result.Success ? content : $"工具未能完成：{content}";
         }
     }
