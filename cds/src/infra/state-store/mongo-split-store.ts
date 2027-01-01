@@ -47,6 +47,7 @@
 import type { StoredAcceptanceTask } from '../../acceptance-types.js';
 import type {
   CdsState,
+  UserCredential,
   BranchEntry,
   ContainerLogArchiveEntry,
   DeploymentRun,
@@ -1719,11 +1720,15 @@ export class MongoSplitStateBackingStore implements StateBackingStore {
     let bytes = 0;
     for (const key of ['principals', 'userCredentials', 'globalAgentKeys'] as const) {
       const before = baseline.get(key);
-      const after = JSON.stringify(live[key]);
+      // 设备协作标记只保存在分片中。访问时间快照使用同样的内联字段，不能把它写回全局文档。
+      const value = key === 'userCredentials'
+        ? live.userCredentials?.map(({ projectCollaboration: _, ...base }: UserCredential) => base)
+        : live[key];
+      const after = JSON.stringify(value);
       if (before === after) continue;
       if (before === undefined || after === undefined || Buffer.byteLength(before) !== Buffer.byteLength(after)) return null;
       fields.set(key, after);
-      set['state.' + key] = live[key];
+      set['state.' + key] = value;
       bytes += Buffer.byteLength(after);
     }
     if (!bytes) return;

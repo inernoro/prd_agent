@@ -24,6 +24,7 @@ import { ErrorBlock, LoadingBlock } from '@/pages/cds-settings/components';
 import { apiRequest, ApiError } from '@/lib/api';
 
 interface CredentialView {
+  downstream?: Array<{ keyId: string; projectId: string; projectName: string }>;
   id: string;
   kind: 'user' | 'project';
   label?: string;
@@ -210,11 +211,11 @@ export function IdentityTab({ onToast }: Props): JSX.Element {
     }
   }, [newName, load, creating, issueUnknown, authScope, beginRead, busyAction, uncertainKey, issued]);
 
-  const revokeCredential = useCallback(async (id: string) => {
+  const revokeCredential = useCallback(async ({ id, downstream }: CredentialView) => {
     if (creating || busyAction || uncertainKey) return;
     const requestScope = authScope; setBusyAction(id);
     try {
-      const res = await apiRequest<{ cascadedCount: number }>(`/api/identity/user-credentials/${id}/revoke`, { method: 'POST', body: {} });
+      const res = await apiRequest<{ cascadedCount: number }>(`/api/identity/user-credentials/${id}/revoke`, { method: 'POST', body: { expectedTargets: downstream?.map(({ projectId, keyId }) => ({ projectId, keyId })) } });
       if (!alive.current || currentScope.current !== requestScope) return;
       onToast(res.cascadedCount > 0 ? `已撤销，并同时撤销 ${res.cascadedCount} 张下游凭证` : '凭证已撤销');
       await load(true);
@@ -433,11 +434,11 @@ export function IdentityTab({ onToast }: Props): JSX.Element {
                   {cred.kind === 'user' ? (
                     <ConfirmAction
                       disabled={creating || Boolean(busyAction) || Boolean(uncertainKey)}
-                      scopeKey={cred.id}
-                      title={`撤销凭证：${cred.id}`}
-                      description={`所属主体：${row.principal.name}（${row.principal.id}）。此用户级凭证及其签出的所有下游项目级凭证会立即失效，主体与授权记录保留。`}
+                      scopeKey={JSON.stringify([cred.id, cred.downstream])}
+                      title={`断开 ${cred.label || cred.id}？`}
+                      description={`${row.principal.name} 的这条连接及关联的项目凭据将立即失效。保留账号和项目授权。${cred.downstream ? `涉及 ${cred.downstream.length} 把 Key。` + cred.downstream.map(t => `${t.projectName}（${t.keyId}）`).join('、') : '当前站点未提供详细清单。'}`}
                       confirmLabel="撤销并级联"
-                      onConfirm={() => void revokeCredential(cred.id)}
+                      onConfirm={() => void revokeCredential(cred)}
                       trigger={<Button className="min-h-[3.25rem] text-base lg:min-h-0 lg:text-xs" type="button" size="sm" variant="ghost">撤销</Button>}
                     />
                   ) : null}

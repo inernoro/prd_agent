@@ -121,7 +121,11 @@ export function DesignFrame({ projectId, version, screen: scene, theme, zoom, co
   const [space, setSpace] = useState<FrameSpace>();
   const { width, height } = designViewports[screen?.viewport ?? 'desktop'];
   const fitted = zoom === null && space?.content.width && space.content.height ? fitDesignFrame(space, width, height) : undefined;
-  const scale = zoom === null ? fitted?.scale ?? .5 : zoom / 100;
+  const fallbackScale =
+    typeof window !== 'undefined' && window.innerWidth > 32
+      ? Math.min(0.5, (window.innerWidth - 32) / width)
+      : 0.5;
+  const scale = zoom === null ? fitted?.scale ?? fallbackScale : zoom / 100;
   useEffect(() => {
     if (!outer.current) return;
     const box = outer.current;
@@ -577,21 +581,18 @@ export function DesignCanvas({ entry, version, comparing, active, full, command,
           version: String(version.version), tab: 'delivery', full: 'delivery', part: 'feedback' }) + '#dw-delivery-feedback'}>查看各版实施反馈</Link>
       </aside>}
     </div>
-    {full && <nav className="dw-strip db-present-reel-dock dw-stage-reel" aria-label="大屏画面列表">
+    {full && <nav className="dw-strip db-present-reel-dock dw-stage-reel" data-cds-fade-host="true" aria-label="大屏画面列表">
       <div
         className="db-present-reel-track"
-        onWheel={event => {
-          if (Math.abs(event.deltaY) > Math.abs(event.deltaX)) {
-            event.currentTarget.scrollLeft += event.deltaY;
-          }
-        }}
+        data-cds-scroll-fade="true"
+        data-cds-fade-host-target="true"
       >
         {screens.map((item, i) => {
           const isCurrent = item.id === screen?.id;
           const reelState: 'past' | 'current' | 'upcoming' =
             i < index ? 'past' : isCurrent ? 'current' : 'upcoming';
           const stateText =
-            reelState === 'past' ? '已放映' : reelState === 'current' ? '当前放映' : '待放映';
+            reelState === 'past' ? '已放映' : reelState === 'current' ? '放映中' : '待放映';
           const thumbShot = version.renders?.[item.id]?.[visibleTheme] ?? version.renders?.[item.id]?.light;
           return (
             <button

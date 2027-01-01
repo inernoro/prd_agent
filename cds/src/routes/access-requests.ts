@@ -1,7 +1,8 @@
 /**
  * 被动授权(Passive Access Grant)— 最短路径,用户只点一次「批准」。
  *
- * 链路(用户只碰 1 处):
+ * 单份草稿走独立 draft-access-requests。经过人类审批后仅限指定目标，不签项目密钥。
+ * 普通项目链路(用户只碰 1 处):
  *   1. Agent 需要权限时,直接 POST /api/projects/:id/access-requests 发起申请。
  *      **无需任何预置密钥**(免密 + 按项目限量防刷);接口当场返回一个一次性
  *      「轮询票据」(pollToken)只给发起方。
@@ -19,9 +20,14 @@
  */
 
 import { Router } from 'express';
+import { closeAccessTask, registerTaskRequests, resolvePreview, taskLifetime, type DraftTargetResolver, type FeedbackTargetResolver } from './task-access.js';
 import { randomBytes, createHash, timingSafeEqual } from 'node:crypto';
 import type { StateService } from '../services/state.js';
-import type { AccessRequest, AgentKey, GlobalAgentKey } from '../types.js';
+import type { AccessRequest, AccessInboxItem, AgentKey, GlobalAgentKey } from '../types.js';
+import { isPreviewInstance } from '../services/preview-instance.js';
+import { collaborationTarget } from '../services/device-collaboration.js';
+import { deviceMetadata } from '../services/device-label.js';
+import { maskSecrets } from '../services/secret-masker.js';
 import { cdsEventsBus } from '../services/cds-events-bus.js';
 import { inspectAccessRecovery, principalRecoveryBlock, recoveryMessage } from '../services/access-recovery.js';
 import { bootstrapTarget } from '../services/bootstrap-target.js';
@@ -33,6 +39,8 @@ import { accessRequestNotificationRecipient, findNotificationKey, keyNotificatio
 import type { NotificationKeyRef } from '../types.js';
 
 export interface AccessRequestsRouterDeps {
+  resolveDraftTarget?: DraftTargetResolver;
+  resolveFeedbackTarget?: FeedbackTargetResolver;
   stateService: StateService;
   /**
    * CDS 鉴权模式。disabled 模式(本地 dev,全站无鉴权)下没有任何中间件会标记
@@ -71,8 +79,9 @@ function extractPollToken(req: import('express').Request): string {
 }
 
 /** Strip the authorization-key plaintext + poll-token hash before returning to operator UI. */
-function publicView(r: AccessRequest, state: StateService): Omit<AccessRequest, 'issuedKeyPlaintext' | 'pollTokenHash' | 'designRecoveryKeyId' | 'notificationKey'> {
-  const { issuedKeyPlaintext: _k, pollTokenHash: _t, designRecoveryKeyId: _d, notificationKey: _n, ...rest } = r;
+function publicView(r: AccessInboxItem, state: StateService) {
+  const { issuedKeyPlaintext: _k, pollTokenHash: _t, designRecoveryKeyId: _d, notificationKey: _n, sourceCredentialId: _source, task, ...rest } = r;
+  if (task) return { ...rest, task: { target: task.target, label: task.label, validUntil: task.validUntil } };
   const recipient = accessRequestNotificationRecipient(r, state);
   if (recipient !== undefined) rest.notificationAccountId = recipient;
   if (r.kind === 'bootstrap' && r.status === 'pending' && bootstrapTarget(r.requestedProject)) {
@@ -125,6 +134,8 @@ export function createAccessRequestsRouter(deps: AccessRequestsRouterDeps): Rout
     next();
   });
 
+  if (deps.resolveDraftTarget) registerTaskRequests(router, stateService, deps.resolveDraftTarget, MAX_PENDING_PER_PROJECT, deps.resolveFeedbackTarget);
+
   router.get('/projects/:id/access-status', (req, res) => {
     const project = stateService.getProject(req.params.id);
     const proof = project && inspectAccessRecovery(stateService, project.id, presentedKey(req));
@@ -132,11 +143,22 @@ export function createAccessRequestsRouter(deps: AccessRequestsRouterDeps): Rout
       res.status(401).json({ error: 'recovery_credential_required', message: '无法核对原访问凭据，未改变任何授权。' }); return;
     }
     const includeProjectPrincipal = req.query.include === 'project-principal';
-    if (includeProjectPrincipal) res.setHeader('Cache-Control', 'no-store');
+    const device = req.query.include === 'device' && proof.kind === 'project' && proof.state === 'ready'
+      ? project!.agentKeys?.find(k => k.id === proof.credentialId && k.issuedByCredentialId) : undefined;
+    const parent = device && stateService.getUserCredentials().find(c => c.id === device.issuedByCredentialId);
+    const deviceScope = parent?.memberScoped && parent.principalId === proof.principalId
+      ? (parent.projectCollaboration && project!.agentKeyCollaboration && !project!.mirror ? 'collaboration' : 'preview')
+      : undefined;
+    if (includeProjectPrincipal || device) res.setHeader('Cache-Control', 'no-store');
     res.json({
       projectId: project!.id,
       state: proof.state,
       message: recoveryMessage(proof.state),
+      ...(device ? { principalId: proof.principalId, sourceCredentialId: device.issuedByCredentialId } : {}),
+      ...(deviceScope && device && proof.principalId ? {
+        deviceScope,
+        canConfirmCollaboration: deviceScope === 'preview' && Boolean(collaborationTarget(stateService, project!.id, device.id, proof.principalId)),
+      } : {}),
       ...(includeProjectPrincipal && proof.kind === 'project' && proof.principalId
         ? { principalId: proof.principalId } : {}),
     });
@@ -174,7 +196,7 @@ export function createAccessRequestsRouter(deps: AccessRequestsRouterDeps): Rout
     const agentName = typeof body.agentName === 'string' && body.agentName.trim()
       ? body.agentName.trim().slice(0, 100) : 'AI Agent';
     const purpose = typeof body.purpose === 'string' && body.purpose.trim()
-      ? body.purpose.trim().slice(0, 500) : designAccess ? '请求当前项目的设计访问权限。' : '请求项目访问权限。';
+      ? maskSecrets(body.purpose.trim().slice(0, 500)) : designAccess ? '请求当前项目的设计访问权限。' : '请求项目访问权限。';
 
     // 这条路由是免鉴权的（鸡生蛋：还没凭据才来申请），所以主体身份只能在这里
     // 核对原身份：已知身份停用或项目撤权时只等待恢复，不能退成匿名申请。
@@ -209,11 +231,13 @@ export function createAccessRequestsRouter(deps: AccessRequestsRouterDeps): Rout
       kind: 'project',
       projectId: project.id,
       pollTokenHash: sha256(pollToken),
+      ...deviceMetadata(req.body?.deviceLabel),
       agentName,
       purpose,
       status: 'pending',
       createdAt: new Date().toISOString(),
       ...notification,
+      ...(proof?.kind === 'user' ? { sourceCredentialId: proof.credentialId } : {}),
       ...(principalId ? { principalId } : {}),
       ...(designAccess ? { designAccess } : {}),
       ...(designAccess && proof?.design ? { designRecoveryKeyId: proof.design.keyId } : {}),
@@ -241,7 +265,7 @@ export function createAccessRequestsRouter(deps: AccessRequestsRouterDeps): Rout
     const agentName = typeof body.agentName === 'string' && body.agentName.trim()
       ? body.agentName.trim().slice(0, 100) : 'AI Agent';
     const purpose = typeof body.purpose === 'string' && body.purpose.trim()
-      ? body.purpose.trim().slice(0, 500) : '申请一次性创建新项目权限。';
+      ? maskSecrets(body.purpose.trim().slice(0, 500)) : '申请一次性创建新项目权限。';
     const target = bootstrapTarget(body.requestedProject);
     if (!target) {
       res.status(400).json({ error: 'bootstrap_target_required', message: '请让 Agent 提供1至60字符的项目名称和完整 Git 仓库，再提交接入申请；不需要复制密钥。' });
@@ -258,6 +282,7 @@ export function createAccessRequestsRouter(deps: AccessRequestsRouterDeps): Rout
       targetBound: true,
       projectId: BOOTSTRAP_PROJECT_ID,
       pollTokenHash: sha256(pollToken),
+      ...deviceMetadata(req.body?.deviceLabel),
       agentName,
       purpose,
       status: 'pending',
@@ -280,7 +305,7 @@ export function createAccessRequestsRouter(deps: AccessRequestsRouterDeps): Rout
     // project.id,调用方可能用 slug 轮询,直接字面比对会误判 404。
     const project = stateService.getProject(req.params.id);
     const item = stateService.getAccessRequest(req.params.reqId);
-    if (!project || !item || item.projectId !== project.id) {
+    if (!project || !item || item.draftTask || item.task || item.projectId !== project.id) {
       res.status(404).json({ error: 'request_not_found', message: `Access request '${req.params.reqId}' not found.` });
       return;
     }
@@ -444,6 +469,20 @@ export function createAccessRequestsRouter(deps: AccessRequestsRouterDeps): Rout
   }
 
   // 依据申请范围发放凭据，由原申请的轮询票据领取一次。
+  // Local development has an open dashboard, with no human sessions. Only its
+  // direct, same-origin loopback UI participates in the local operator convention.
+  // A machine credential, proxy or public preview is never a dashboard decision.
+  function canDecideTask(req: import('express').Request) {
+    if (presentedKey(req) || req.get('x-poll-token') || '_aiSession' in req || 'cdsProjectKey' in req) return false;
+    if (isHumanSystemOwner(req)) return true;
+    if (!authDisabled || deps.isSsoEnabled?.() || isPreviewInstance() || isAuthenticatedHuman(req)) return false;
+    if (!['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress ?? '')) return false;
+    if (Object.keys(req.headers).some(k => k.startsWith('x-forwarded-') || k === 'forwarded' || k === 'x-real-ip')) return false;
+    const host = req.get('host');
+    return !!host && /^(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?$/.test(host)
+      && req.get('origin') === req.protocol + '://' + host && req.get('sec-fetch-site') === 'same-origin';
+  }
+
   router.post('/access-requests/:reqId/approve', (req, res) => {
     if (!requireHumanOperator(req, res)) return;
     const item = stateService.getAccessRequest(req.params.reqId);
@@ -520,6 +559,38 @@ export function createAccessRequestsRouter(deps: AccessRequestsRouterDeps): Rout
       res.status(404).json({ error: 'project_not_found', message: `Project '${item.projectId}' no longer exists.` });
       return;
     }
+    if (item.draftTask || item.task) {
+      if (!canDecideTask(req)) {
+        res.status(403).json({ error: 'system_owner_required', message: '请系统管理员核对并批准这项任务。' });
+        return;
+      }
+      const confirmed = item.task
+        ? req.body?.taskKind === item.task.target.kind && req.body?.taskId === item.id
+        : req.body?.draftBoardId === item.draftTask?.boardId;
+      if (!deps.resolveDraftTarget || project.mirror || !confirmed) {
+        res.status(409).json({ error: 'task_target_changed', message: '请刷新申请并核对本次任务的目标。' });
+        return;
+      }
+      if (item.task && item.task.target.kind !== 'design-feedback') {
+        try {
+          if (resolvePreview(stateService, project.id, item.task.target).binding !== item.task.binding) {
+            throw new Error('Task target changed');
+          }
+        } catch {
+          res.status(409).json({ error: 'task_target_changed', message: '服务或读表授权已变化，请按当前目标重新发起。' });
+          return;
+        }
+      }
+      const expiresAt = new Date(Math.min(now.getTime() + taskLifetime(item.task),
+        item.task?.validUntil ?? Infinity)).toISOString();
+      stateService.updateAccessRequest(item.id, { status: 'approved', decidedAt: now.toISOString(),
+        decidedBy: decider(req), approvedByAccountId: verifiedHumanAccountId(req), expiresAt });
+      cdsEventsBus.publish('access-request.decided', {
+        requestId: item.id, projectId: item.projectId, status: 'approved',
+      });
+      res.json({ approved: true, requestId: item.id, expiresAt });
+      return;
+    }
     if (item.designAccess && project.mirror) {
       res.status(409).json({ error: 'design_project_mirrored', message: '请在原 CDS 项目批准设计权限' });
       return;
@@ -527,6 +598,14 @@ export function createAccessRequestsRouter(deps: AccessRequestsRouterDeps): Rout
     const blocked = item.principalId && principalRecoveryBlock(stateService, item.principalId, project.id);
     if (blocked) {
       res.status(409).json({ error: blocked, message: recoveryMessage(blocked) }); return;
+    }
+    const sourceId = item.sourceCredentialId;
+    if (sourceId) {
+      const source = stateService.getUserCredentials().find(c => c.id === sourceId);
+      if (!source || source.principalId !== item.principalId || source.revokedAt ||
+          (source.projectIds && !source.projectIds.includes(project.id)) || Date.parse(source.expiresAt) <= Date.now()) {
+        res.status(409).json({ error: 'device_unavailable', message: '提交申请的设备连接已失效，未签发新凭据。' }); return;
+      }
     }
     const oldDesignKey = item.designRecoveryKeyId
       ? stateService.getAgentKeys(project.id).find(entry => entry.id === item.designRecoveryKeyId)
@@ -548,7 +627,8 @@ export function createAccessRequestsRouter(deps: AccessRequestsRouterDeps): Rout
     const approvedByAccountId = verifiedHumanAccountId(req);
     const keyEntry: AgentKey = {
       id: keyId,
-      label: `授权密钥 (申请 ${item.id} · ${item.agentName})`,
+      label: item.deviceLabel ? `${item.deviceLabel} · ${item.agentName}`.slice(0, 100) : `授权密钥 (申请 ${item.id} · ${item.agentName})`,
+      ...(sourceId ? { issuedByCredentialId: sourceId } : {}),
       issuedVia: 'access-request',
       accessRequestId: item.id,
       requesterAgentName: item.agentName,
@@ -614,6 +694,20 @@ export function createAccessRequestsRouter(deps: AccessRequestsRouterDeps): Rout
     res.json({ approved: true, requestId: item.id });
   });
 
+  router.post('/access-requests/:reqId/revoke', (req, res) => {
+    if (!canDecideTask(req)) {
+      res.status(403).json({ error: 'system_owner_required', message: '请系统管理员收回任务授权。' });
+      return;
+    }
+    const item = stateService.getAccessRequest(req.params.reqId);
+    if ((!item?.draftTask && !item?.task) || item.status !== 'approved') {
+      res.status(409).json({ error: 'task_unavailable', message: '此授权已不可用，请刷新列表。' });
+      return;
+    }
+    closeAccessTask(stateService, item, decider(req));
+    res.json({ cancelled: true });
+  });
+
   router.post('/access-requests/:reqId/reject', (req, res) => {
     if (!requireHumanOperator(req, res)) return;
     const item = stateService.getAccessRequest(req.params.reqId);
@@ -625,13 +719,17 @@ export function createAccessRequestsRouter(deps: AccessRequestsRouterDeps): Rout
       res.status(409).json({ error: 'already_decided', message: `Access request already ${item.status}.` });
       return;
     }
+    if ((item.draftTask || item.task) && !canDecideTask(req)) {
+      res.status(403).json({ error: 'system_owner_required', message: '请系统管理员处理这项任务。' });
+      return;
+    }
     const body = (req.body || {}) as { reason?: string };
     const reason = typeof body.reason === 'string' && body.reason.trim() ? body.reason.trim().slice(0, 300) : undefined;
     stateService.updateAccessRequest(item.id, {
       status: 'rejected',
       decidedAt: new Date().toISOString(),
       decidedBy: decider(req),
-      rejectReason: reason,
+      rejectReason: reason && maskSecrets(reason),
     });
     cdsEventsBus.publish('access-request.decided', {
       requestId: item.id, projectId: item.projectId, status: 'rejected',

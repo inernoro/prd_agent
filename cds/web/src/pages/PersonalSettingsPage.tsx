@@ -1,6 +1,6 @@
 import { useContext, useState, type FormEvent } from 'react';
 import { KeyRound } from 'lucide-react';
-import { AppShell, ConsoleAuthContext, Crumb, TopBar, Workspace } from '@/components/layout/AppShell';
+import { AppShell, ConsoleAuthContext, Crumb, TopBar, Workspace, useShellPhone } from '@/components/layout/AppShell';
 import { MotionLink } from '@/components/layout/RouteMotion';
 import { PersonalSettingsSkeleton } from '@/components/skeletons/SettingsSkeleton';
 import { Button } from '@/components/ui/button';
@@ -8,6 +8,8 @@ import { ApiError, changeMyPassword } from '@/lib/api';
 import { consoleAccountIdentity } from '@/lib/consoleIdentity';
 import { approveSystemPasswordChange } from '@/lib/passkeys';
 import { ErrorBlock, Section } from './cds-settings/components';
+import { MyDeviceConnections } from './cds-settings/tabs/AgentKeyDevices';
+import './cds-settings/agent-keys-mobile.css';
 
 const passwordInputClass = 'min-h-11 w-full rounded-md border border-border bg-input px-3 py-2 text-base text-foreground focus:outline-none focus:ring-2 focus:ring-ring sm:text-sm';
 
@@ -92,6 +94,7 @@ function PasswordForm({ systemAccount }: { systemAccount: boolean }): JSX.Elemen
 export function PersonalSettingsPage(): JSX.Element {
   const { status, pending, retry } = useContext(ConsoleAuthContext);
   const identity = consoleAccountIdentity(status);
+  const mobile = useShellPhone();
   const user = status?.user;
   const systemAccount = user?.authProvider === 'legacy' && user.isSystemOwner === true;
   const localAccount = user?.authProvider === 'local';
@@ -100,6 +103,9 @@ export function PersonalSettingsPage(): JSX.Element {
       <Workspace fluid>
         {pending ? <PersonalSettingsSkeleton /> : <div className="max-w-xl space-y-5 py-5">
           <h1 className="text-xl font-semibold">个人设置</h1>
+          {status?.enabled !== false && user?.id && user.authProvider !== 'legacy' && (
+            <MyDeviceConnections key={identity} accountId={user.id} mobile={mobile} />
+          )}
           <Section title="修改密码" description={localAccount ? '修改当前本地账号的登录密码。修改后，请使用新密码重新登录。'
             : systemAccount ? '由指定的系统管理员使用通行密钥批准本次改密。批准人和时间会记入用户操作痕迹。' : undefined}>
             {!status ? (

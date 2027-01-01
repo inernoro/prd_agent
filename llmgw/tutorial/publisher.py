@@ -26,15 +26,22 @@ DEFAULT_EVIDENCE_MAP = ROOT / "evidence-map.json"
 DEFAULT_MAINTENANCE_MAP = ROOT / "maintenance-map.json"
 PUBLISHER_PATH = "/api/open/document-store/publisher"
 REQUIRED_SECTIONS = (
-    "你在做什么",
-    "为什么要做",
+    "真实触发场景",
     "开始前检查",
-    "跟我做",
-    "看到什么算成功",
-    "失败怎么办",
-    "本章小结",
-    "下一章",
+    "跟我一步步做",
+    "怎么证明做好了",
+    "翻车了怎么补救",
+    "本篇小结",
+    "下一篇",
 )
+EXPECTED_STORY_FOLDERS = (
+    "story-init",
+    "story-daily",
+    "story-incident",
+    "story-team-prod",
+    "story-reference",
+)
+LEGACY_SOURCE_PREFIXES = ("chapter-", "practical-")
 IMAGE_PLACEHOLDERS = (
     re.compile(r"\{\{\s*IMG\s*:", re.IGNORECASE),
     re.compile(r"(?:TODO_IMAGE|IMAGE_PLACEHOLDER|待补图|图片待补)", re.IGNORECASE),
@@ -46,6 +53,8 @@ SELF_REPORTED_TENANT_RE = re.compile(r"(?:[?&]tenantId=|[\"']tenantId[\"']\s*:)"
 MARKDOWN_IMAGE_RE = re.compile(r"!\[[^\]]*\]\((https://[^)\s]+)\)")
 NUMBERED_STEP_RE = re.compile(r"(?m)^\d+\. [^\n]+$")
 CHAPTER_REFERENCE_RE = re.compile(r"第\s*(\d{1,2})\s*章")
+WIKILINK_RE = re.compile(r"\[\[([^\]|\n]+)(?:\|[^\]\n]+)?\]\]")
+CODE_PROTECTED_RE = re.compile(r"```.*?```|~~~.*?~~~|`+[^`\n]*`+", re.DOTALL)
 CHAPTER_REFERENCE_PROTECTED_RE = re.compile(
     r"```.*?```|~~~.*?~~~|`+[^`\n]*`+|\[\[[^\]\n]+\]\]|!?\[[^\]\n]*\]\((?:[^()\n]|\([^()\n]*\))*\)",
     re.DOTALL,
@@ -101,6 +110,7 @@ class TutorialSource:
     manifest_sha256: str
     nodes: list[SourceNode]
     category: str = "模型网关权威教程"
+    retired_source_ids: tuple[str, ...] = ()
 
 
 @dataclasses.dataclass(frozen=True)
@@ -110,6 +120,8 @@ class PlanItem:
     expected_updated_at: str | None
     last_applied_sha256: str | None
     reason: str
+    expected_sha256: str | None = None
+    expected_metadata_sha256: str | None = None
 
 
 class PublisherGateway(Protocol):
@@ -117,6 +129,7 @@ class PublisherGateway(Protocol):
     def put_node(self, store_id: str, source_id: str, body: dict[str, Any]) -> dict[str, Any]: ...
     def set_primary(self, store_id: str, body: dict[str, Any]) -> dict[str, Any]: ...
     def delete_created_node(self, store_id: str, source_id: str, query: dict[str, str]) -> dict[str, Any]: ...
+    def retire_node(self, store_id: str, source_id: str, body: dict[str, Any]) -> dict[str, Any]: ...
     def get_link_graph(self, store_id: str, publisher: str) -> dict[str, Any]: ...
     def save_link_graph_draft(self, store_id: str, body: dict[str, Any]) -> dict[str, Any]: ...
     def publish_link_graph(self, store_id: str, body: dict[str, Any]) -> dict[str, Any]: ...
@@ -191,27 +204,46 @@ def _section_positions(content: str, source_path: str) -> list[int]:
     return positions
 
 
-def _validate_chapter(node: SourceNode, number: int, next_title: str | None) -> None:
+def _strip_protected(content: str, pattern: re.Pattern[str]) -> str:
+    return pattern.sub(lambda match: " " * len(match.group(0)), content)
+
+
+def find_unresolved_wikilinks(content: str, known_titles: set[str]) -> list[str]:
+    stripped = _strip_protected(content, CODE_PROTECTED_RE)
+    return [
+        match.group(1).strip()
+        for match in WIKILINK_RE.finditer(stripped)
+        if match.group(1).strip() not in known_titles
+    ]
+
+
+def find_legacy_chapter_references(content: str) -> list[str]:
+    stripped = _strip_protected(content, CHAPTER_REFERENCE_PROTECTED_RE)
+    return [match.group(0) for match in CHAPTER_REFERENCE_RE.finditer(stripped)]
+
+
+def _validate_story(node: SourceNode, next_title: str | None, known_titles: set[str]) -> None:
     content = node.content
-    if len(content) < 900:
-        raise TutorialError(f"{node.source_path}: 正文过短，至少需要 900 个字符")
+    if len(content) < 1200:
+        raise TutorialError(f"{node.source_path}: 正文过短，至少需要 1200 个字符")
     if len(re.findall(r"^#\s+", content, re.MULTILINE)) != 1:
         raise TutorialError(f"{node.source_path}: 必须且只能有一个一级标题")
     _section_positions(content, node.source_path)
-    steps = re.findall(r"^\d+\.\s+", content, re.MULTILINE)
+    doing = content.split("## 跟我一步步做\n", 1)[1].split("## 怎么证明做好了\n", 1)[0]
+    steps = list(NUMBERED_STEP_RE.finditer(doing))
     if len(steps) < 4:
-        raise TutorialError(f"{node.source_path}: “跟我做”至少需要 4 个编号步骤")
-    failure_start = content.index("## 失败怎么办")
-    failure_end = content.index("## 本章小结")
+        raise TutorialError(f"{node.source_path}: “跟我一步步做”至少需要 4 个编号步骤")
+    failure_start = content.index("## 翻车了怎么补救")
+    failure_end = content.index("## 本篇小结")
     failure_section = content[failure_start:failure_end]
     failures = re.findall(r"^(?:###\s+|[-*]\s+)", failure_section, re.MULTILINE)
     if len(failures) < 3:
-        raise TutorialError(f"{node.source_path}: “失败怎么办”至少需要 3 个具体分支")
-    next_section = content[content.rfind("## 下一章") :]
-    if next_title and next_title not in next_section:
-        raise TutorialError(f"{node.source_path}: 下一章没有指向“{next_title}”")
-    if next_title is None and not re.search(r"(?:全书|本书|教程).*(?:完成|结束)", next_section):
-        raise TutorialError(f"{node.source_path}: 最后一章必须明确全书完成")
+        raise TutorialError(f"{node.source_path}: “翻车了怎么补救”至少需要 3 个具体分支")
+    next_section = content[content.rfind("## 下一篇") :]
+    if next_title and f"[[{next_title}]]" not in next_section:
+        raise TutorialError(f"{node.source_path}: 下一篇没有用可点击双链指向“{next_title}”")
+    if next_title is None and not re.search(r"(?:全书|全部故事线|本书|教程).*(?:完成|结束)", next_section):
+        raise TutorialError(f"{node.source_path}: 最后一篇必须明确全书完成")
     for pattern in IMAGE_PLACEHOLDERS:
         if pattern.search(content):
             raise TutorialError(f"{node.source_path}: 存在未解析图片占位符或内嵌图片")
@@ -221,12 +253,16 @@ def _validate_chapter(node: SourceNode, number: int, next_title: str | None) -> 
         raise TutorialError(f"{node.source_path}: 包含疑似真实密钥")
     if SELF_REPORTED_TENANT_RE.search(content):
         raise TutorialError(f"{node.source_path}: 出现请求自报 tenantId 的示例")
+    legacy_refs = find_legacy_chapter_references(content)
+    if legacy_refs:
+        raise TutorialError(f"{node.source_path}: 存在遗留的旧版章节引用: {', '.join(legacy_refs)}")
+    bad_links = find_unresolved_wikilinks(content, known_titles)
+    if bad_links:
+        raise TutorialError(f"{node.source_path}: 存在无法解析的跨篇双链: {', '.join(bad_links)}")
     image_urls = MARKDOWN_IMAGE_RE.findall(content)
     if len(image_urls) < MIN_IMAGES_PER_CHAPTER:
         raise TutorialError(
-            f"{node.source_path}: 每章至少需要 {MIN_IMAGES_PER_CHAPTER} 张按操作圈选的截图，当前 {len(image_urls)} 张")
-    doing = content.split("## 跟我做\n", 1)[1].split("## 看到什么算成功\n", 1)[0]
-    steps = list(NUMBERED_STEP_RE.finditer(doing))
+            f"{node.source_path}: 每篇至少需要 {MIN_IMAGES_PER_CHAPTER} 张按操作圈选的截图，当前 {len(image_urls)} 张")
     for index, step in enumerate(steps):
         end = steps[index + 1].start() if index + 1 < len(steps) else len(doing)
         if not MARKDOWN_IMAGE_RE.search(doing[step.end():end]):
@@ -302,18 +338,42 @@ def load_and_validate(manifest_path: Path = DEFAULT_MANIFEST) -> TutorialSource:
             parent = next((candidate for candidate in nodes if candidate.source_id == node.parent_source_id), None)
             if parent is None or parent.kind != "folder":
                 raise TutorialError(f"{node.source_id}: parentSourceId 不存在或不是目录")
-    expected_chapters = [f"chapter-{number:02d}" for number in range(33)]
-    actual_chapters = [node.source_id for node in nodes if node.source_id.startswith("chapter-")]
-    if actual_chapters != expected_chapters:
-        raise TutorialError("第 0 至 32 章必须按顺序且各出现一次")
-    chapter_nodes = [next(node for node in nodes if node.source_id == source_id) for source_id in expected_chapters]
-    chapter_titles = {number: node.title for number, node in enumerate(chapter_nodes)}
-    for number, node in enumerate(chapter_nodes):
-        next_title = chapter_nodes[number + 1].title.split("：", 1)[-1] if number < 32 else None
-        _validate_chapter(node, number, next_title)
-        if link_chapter_references(node.content, number, chapter_titles) != node.content:
-            raise TutorialError(f"{node.source_path}: 存在未转换为可点击双链的跨章节引用")
-    image_references = [url for node in chapter_nodes for url in MARKDOWN_IMAGE_RE.findall(node.content)]
+    legacy_nodes = [
+        node.source_id for node in nodes if node.source_id.startswith(LEGACY_SOURCE_PREFIXES)
+    ]
+    if legacy_nodes:
+        raise TutorialError(f"manifest 仍包含旧版章节或实战节点: {', '.join(legacy_nodes)}")
+    actual_folders = tuple(node.source_id for node in nodes if node.kind == "folder")
+    if actual_folders != EXPECTED_STORY_FOLDERS:
+        raise TutorialError(
+            f"故事线目录必须按顺序为 {', '.join(EXPECTED_STORY_FOLDERS)}，当前为 {', '.join(actual_folders)}"
+        )
+    primary = manifest.get("primarySourceId")
+    if primary not in source_ids or next(node for node in nodes if node.source_id == primary).kind != "document":
+        raise TutorialError("primarySourceId 必须指向一个受管文档")
+    story_nodes = [node for node in nodes if node.kind == "document" and node.source_id != primary]
+    if not story_nodes:
+        raise TutorialError("manifest 必须包含故事线实战文档")
+    last_folder_order = -1.0
+    for folder_id in EXPECTED_STORY_FOLDERS:
+        folder = next(node for node in nodes if node.source_id == folder_id)
+        if folder.sort_order is None or folder.sort_order <= last_folder_order:
+            raise TutorialError(f"{folder_id}: 故事线目录 sortOrder 必须严格递增")
+        last_folder_order = float(folder.sort_order)
+        children = [node for node in story_nodes if node.parent_source_id == folder_id]
+        if not children:
+            raise TutorialError(f"{folder_id}: 故事线目录不能为空")
+        child_orders = [float(child.sort_order) if child.sort_order is not None else -1.0 for child in children]
+        if any(order < 0 for order in child_orders) or child_orders != sorted(child_orders) or len(set(child_orders)) != len(child_orders):
+            raise TutorialError(f"{folder_id}: 目录内故事文档 sortOrder 必须非负、唯一且严格递增")
+    orphan_docs = [node.source_id for node in story_nodes if node.parent_source_id not in EXPECTED_STORY_FOLDERS]
+    if orphan_docs:
+        raise TutorialError(f"存在未归入故事线目录的文档: {', '.join(orphan_docs)}")
+    known_titles = {node.title for node in nodes if node.kind == "document"}
+    for index, node in enumerate(story_nodes):
+        next_title = story_nodes[index + 1].title if index + 1 < len(story_nodes) else None
+        _validate_story(node, next_title, known_titles)
+    image_references = [url for node in story_nodes for url in MARKDOWN_IMAGE_RE.findall(node.content)]
     unique_images = set(image_references)
     if len(unique_images) < MIN_UNIQUE_IMAGES:
         raise TutorialError(
@@ -321,12 +381,31 @@ def load_and_validate(manifest_path: Path = DEFAULT_MANIFEST) -> TutorialSource:
     if len(image_references) < MIN_EVIDENCE_REFERENCES:
         raise TutorialError(
             f"全书至少需要 {MIN_EVIDENCE_REFERENCES} 个操作证据引用，当前 {len(image_references)} 个")
-    primary = manifest.get("primarySourceId")
-    if primary not in source_ids or next(node for node in nodes if node.source_id == primary).kind != "document":
-        raise TutorialError("primarySourceId 必须指向一个受管文档")
     index_node = next(node for node in nodes if node.source_id == primary)
     if EMOJI_RE.search(index_node.content) or any(pattern.search(index_node.content) for pattern in IMAGE_PLACEHOLDERS):
         raise TutorialError("总目录包含 emoji 或未解析图片占位符")
+    if SUSPECT_SECRET_RE.search(index_node.content) or SELF_REPORTED_TENANT_RE.search(index_node.content):
+        raise TutorialError("总目录包含疑似密钥或请求自报 tenantId 示例")
+    index_bad_links = find_unresolved_wikilinks(index_node.content, known_titles)
+    if index_bad_links:
+        raise TutorialError(f"总目录存在无法解析的跨篇双链: {', '.join(index_bad_links)}")
+    index_legacy_refs = find_legacy_chapter_references(index_node.content)
+    if index_legacy_refs:
+        raise TutorialError(f"总目录存在遗留旧版章节引用: {', '.join(index_legacy_refs)}")
+    raw_retired = manifest.get("retiredSourceIds") or []
+    if not isinstance(raw_retired, list):
+        raise TutorialError("manifest.retiredSourceIds 必须是字符串数组")
+    retired_ids: list[str] = []
+    seen_retired: set[str] = set()
+    for retired_id in raw_retired:
+        if not isinstance(retired_id, str) or not re.fullmatch(r"[a-z0-9][a-z0-9._-]{1,127}", retired_id):
+            raise TutorialError(f"retiredSourceIds 含非法 sourceId: {retired_id!r}")
+        if retired_id in source_ids:
+            raise TutorialError(f"retiredSourceIds 与当前受管节点冲突: {retired_id}")
+        if retired_id in seen_retired:
+            raise TutorialError(f"retiredSourceIds 含重复项: {retired_id}")
+        seen_retired.add(retired_id)
+        retired_ids.append(retired_id)
     return TutorialSource(
         manifest_path=manifest_path,
         publisher=publisher,
@@ -335,6 +414,7 @@ def load_and_validate(manifest_path: Path = DEFAULT_MANIFEST) -> TutorialSource:
         manifest_sha256=sha256_text(raw),
         nodes=nodes,
         category=str(manifest.get("category") or manifest.get("title") or "模型网关权威教程"),
+        retired_source_ids=tuple(retired_ids),
     )
 
 
@@ -384,6 +464,9 @@ class HttpPublisherGateway:
         encoded = urllib.parse.urlencode(query)
         return self._request("DELETE", f"{PUBLISHER_PATH}/stores/{urllib.parse.quote(store_id)}/nodes/{urllib.parse.quote(source_id)}?{encoded}")
 
+    def retire_node(self, store_id: str, source_id: str, body: dict[str, Any]) -> dict[str, Any]:
+        return self._request("POST", f"{PUBLISHER_PATH}/stores/{urllib.parse.quote(store_id)}/nodes/{urllib.parse.quote(source_id)}/retire", body)
+
     def get_link_graph(self, store_id: str, publisher: str) -> dict[str, Any]:
         query = urllib.parse.urlencode({"publisher": publisher})
         return self._request(
@@ -414,7 +497,12 @@ def build_plan(source: TutorialSource, snapshot: dict[str, Any]) -> list[PlanIte
         raise TutorialError("远端快照缺少 nodes")
     managed = {node.get("sourceId"): node for node in remote_nodes if node.get("managed")}
     expected_ids = {node.source_id for node in source.nodes}
-    unexpected = sorted(str(source_id) for source_id in managed if source_id not in expected_ids)
+    retired_set = set(source.retired_source_ids)
+    unexpected = sorted(
+        str(source_id)
+        for source_id in managed
+        if source_id not in expected_ids and source_id not in retired_set
+    )
     if unexpected:
         raise ApiConflict(f"远端存在 manifest 未声明的受管节点: {', '.join(unexpected)}")
     plan: list[PlanItem] = []
@@ -436,6 +524,105 @@ def build_plan(source: TutorialSource, snapshot: dict[str, Any]) -> list[PlanIte
             plan.append(PlanItem(node, "verify-noop", remote.get("updatedAt"), last_applied, "正文一致，由服务端核对标题和元数据"))
         else:
             plan.append(PlanItem(node, "update", remote.get("updatedAt"), last_applied, "远端仍是上次发布版本"))
+
+    # 对显式声明退役的旧受管节点生成自底向上的退役计划（先文档后目录），并保留人工修改保护。
+    id_to_parent = {node.get("id"): node.get("parentId") for node in remote_nodes if isinstance(node, dict)}
+
+    def _node_depth(entry: dict[str, Any]) -> int:
+        depth = 0
+        seen: set[str] = set()
+        cursor = entry.get("parentId")
+        while cursor and cursor not in seen:
+            seen.add(str(cursor))
+            depth += 1
+            cursor = id_to_parent.get(cursor)
+        return depth
+
+    retired_remotes = [
+        (source_id, managed[source_id])
+        for source_id in source.retired_source_ids
+        if source_id in managed
+    ]
+    retired_remotes.sort(
+        key=lambda pair: (1 if pair[1].get("isFolder") else 0, -_node_depth(pair[1]), pair[0])
+    )
+    primary_entry_id = snapshot.get("store", {}).get("primaryEntryId")
+    retired_node_ids = {remote.get("id") for _, remote in retired_remotes}
+    for source_id, remote in retired_remotes:
+        metadata = remote.get("metadata") if isinstance(remote.get("metadata"), dict) else {}
+        current = remote.get("contentSha256")
+        last_applied = metadata.get("lastAppliedSha256")
+        source_sha = metadata.get("sourceSha256")
+        synthetic = SourceNode(
+            source_id=source_id,
+            kind="folder" if remote.get("isFolder") else "document",
+            title=str(remote.get("title") or source_id),
+            source_path=str(metadata.get("sourcePath") or source_id),
+            content="",
+            source_sha256=str(current or ""),
+            parent_source_id=None,
+            summary=None,
+            sort_order=None,
+            tags=[],
+            metadata={},
+        )
+        non_retired_children = [
+            child
+            for child in remote_nodes
+            if isinstance(child, dict)
+            and child.get("parentId") == remote.get("id")
+            and child.get("id") not in retired_node_ids
+        ]
+        if not current or not last_applied or current != last_applied or source_sha != current:
+            plan.append(PlanItem(
+                synthetic,
+                "conflict",
+                remote.get("updatedAt"),
+                last_applied,
+                "待退役旧节点已被人工修改或 hash 不一致",
+                expected_sha256=current,
+                expected_metadata_sha256=remote.get("metadataSha256"),
+            ))
+        elif primary_entry_id and remote.get("id") == primary_entry_id and source_id != source.primary_source_id:
+            plan.append(PlanItem(
+                synthetic,
+                "conflict",
+                remote.get("updatedAt"),
+                last_applied,
+                "待退役旧节点仍是知识库主文档",
+                expected_sha256=current,
+                expected_metadata_sha256=remote.get("metadataSha256"),
+            ))
+        elif remote.get("hasComments") or remote.get("hasRuns"):
+            plan.append(PlanItem(
+                synthetic,
+                "conflict",
+                remote.get("updatedAt"),
+                last_applied,
+                "待退役旧节点存在人工评论或 Agent 运行记录",
+                expected_sha256=current,
+                expected_metadata_sha256=remote.get("metadataSha256"),
+            ))
+        elif non_retired_children:
+            plan.append(PlanItem(
+                synthetic,
+                "conflict",
+                remote.get("updatedAt"),
+                last_applied,
+                "待退役旧目录仍包含未退役子节点",
+                expected_sha256=current,
+                expected_metadata_sha256=remote.get("metadataSha256"),
+            ))
+        else:
+            plan.append(PlanItem(
+                synthetic,
+                "retire",
+                remote.get("updatedAt"),
+                last_applied,
+                "旧版教程节点已声明退役",
+                expected_sha256=current,
+                expected_metadata_sha256=remote.get("metadataSha256"),
+            ))
     return plan
 
 
@@ -744,13 +931,17 @@ def apply_plan(gateway: PublisherGateway, store_id: str, source: TutorialSource,
     if conflicts:
         details = ", ".join(f"{item.node.source_id}({item.reason})" for item in conflicts)
         raise ApiConflict(f"发布计划包含冲突: {details}")
+    active_items = [item for item in plan if item.action != "retire"]
+    retire_items = [item for item in plan if item.action == "retire"]
     run_id = f"run-{dt.datetime.now(dt.timezone.utc).strftime('%Y%m%d%H%M%S')}-{uuid.uuid4().hex[:8]}"
     revision = _source_revision()
     actions: list[dict[str, str]] = []
     initial_snapshot = gateway.snapshot(store_id, source.publisher)
     updated_source_ids: set[str] = set()
+    retired_source_ids: list[str] = []
+    retire_attempted = False
     try:
-        for item in plan:
+        for item in active_items:
             result = gateway.put_node(store_id, item.node.source_id, _request_body(source, item, run_id, revision))
             action = str(result.get("action") or "unknown")
             actions.append({"sourceId": item.node.source_id, "action": action})
@@ -776,8 +967,51 @@ def apply_plan(gateway: PublisherGateway, store_id: str, source: TutorialSource,
         mismatches = sorted(source_id for source_id, value in expected.items() if actual.get(source_id) != value)
         if mismatches:
             raise TutorialError(f"发布后 SHA256 不一致: {', '.join(mismatches)}")
+        for item in retire_items:
+            retire_attempted = True
+            retire_result = gateway.retire_node(store_id, item.node.source_id, {
+                "publisher": source.publisher,
+                "runId": run_id,
+                "expectedUpdatedAt": item.expected_updated_at,
+                "expectedSha256": item.expected_sha256,
+                "expectedMetadataSha256": item.expected_metadata_sha256,
+                "expectedLastAppliedSha256": item.last_applied_sha256,
+            })
+            retire_action = str(retire_result.get("action") or "unknown")
+            if retire_action != "retired":
+                raise TutorialError(f"{item.node.source_id}: 退役返回未知 action {retire_action}")
+            retired_source_ids.append(item.node.source_id)
+            actions.append({"sourceId": item.node.source_id, "action": "retired"})
         link_graph = sync_link_graph(gateway, store_id, source, revision)
     except Exception as exc:
+        if retire_attempted:
+            # 只要发起过退役请求（包括首个退役响应丢失/超时），不得回滚删除新节点，避免新旧两空；
+            # 先读回快照核对真实退役进度，便于运维直接排除阻塞后幂等重跑 apply 收口。
+            try:
+                reconciled = gateway.snapshot(store_id, source.publisher)
+            except TutorialError as recon_exc:
+                raise TutorialError(
+                    f"迁移退役状态未知（响应丢失且复核快照失败，新节点已保留）: {exc}; 复核错误={recon_exc}"
+                ) from exc
+            remaining_managed = {
+                node.get("sourceId")
+                for node in reconciled.get("nodes", [])
+                if isinstance(node, dict) and node.get("managed")
+            }
+            observed_retired = [
+                item.node.source_id
+                for item in retire_items
+                if item.node.source_id not in remaining_managed
+            ]
+            remaining = [
+                item.node.source_id
+                for item in retire_items
+                if item.node.source_id in remaining_managed
+            ]
+            raise TutorialError(
+                f"迁移退役中断（图谱未发布，新节点已保留以便重跑 apply 收口）: {exc}; "
+                f"已退役={len(observed_retired)} 个; 待处理={', '.join(remaining) or '无'}"
+            ) from exc
         rollback_errors: list[str] = []
         try:
             _restore_updated(gateway, store_id, source, initial_snapshot, updated_source_ids, run_id)
@@ -798,7 +1032,10 @@ def apply_plan(gateway: PublisherGateway, store_id: str, source: TutorialSource,
     return {
         "runId": run_id,
         "actions": actions,
-        "counts": {name: sum(1 for item in actions if item["action"] == name) for name in ("created", "updated", "noop")},
+        "counts": {
+            name: sum(1 for item in actions if item["action"] == name)
+            for name in ("created", "updated", "noop", "retired")
+        },
         "primaryChanged": primary_changed,
         "primary": primary_result,
         "snapshotSha256": verified.get("snapshotSha256"),
@@ -837,11 +1074,15 @@ def main(argv: list[str] | None = None) -> int:
             raise TutorialError("plan/apply 必须通过 MAP_BASE_URL 或 --base-url 指定部署入口")
         source = load_and_validate(args.manifest)
         if args.command == "check":
+            story_count = sum(
+                1 for node in source.nodes if node.kind == "document" and node.source_id != source.primary_source_id
+            )
             result: dict[str, Any] = {
                 "status": "ok",
                 "title": source.title,
                 "publisher": source.publisher,
-                "chapterCount": 33,
+                "storyFolderCount": sum(1 for node in source.nodes if node.kind == "folder"),
+                "storyCount": story_count,
                 "nodeCount": len(source.nodes),
                 "manifestSha256": source.manifest_sha256,
                 "unresolvedImagePlaceholders": 0,
@@ -871,13 +1112,13 @@ def main(argv: list[str] | None = None) -> int:
         if args.json:
             print(json.dumps(result, ensure_ascii=False, indent=2))
         elif args.command == "check":
-            print(f"检查通过: {result['chapterCount']} 章, {result['nodeCount']} 个受管节点, 图片占位符 0")
+            print(f"检查通过: {result['storyFolderCount']} 条故事线, {result['storyCount']} 篇实战, {result['nodeCount']} 个受管节点, 图片占位符 0")
         elif args.command == "plan":
-            counts = {name: sum(1 for item in result["plan"] if item["action"] == name) for name in ("create", "update", "verify-noop", "conflict")}
+            counts = {name: sum(1 for item in result["plan"] if item["action"] == name) for name in ("create", "update", "verify-noop", "retire", "conflict")}
             print("发布计划: " + ", ".join(f"{name}={count}" for name, count in counts.items()))
         elif args.command == "apply":
             counts = result["apply"]["counts"]
-            print("发布完成: " + ", ".join(f"{name}={counts[name]}" for name in ("created", "updated", "noop")))
+            print("发布完成: " + ", ".join(f"{name}={counts[name]}" for name in ("created", "updated", "noop", "retired")))
         else:
             print(f"图谱草稿: {result['linkGraph']['action']}, SHA256={result['linkGraph']['graphSha256']}")
         return 0

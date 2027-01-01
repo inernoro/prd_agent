@@ -57,8 +57,8 @@ describe('全局操作与信息中心', () => {
   it('普通提醒在信息中心聚合，授权申请同时保留右下角决策浮窗', () => {
     expect(shell).toContain('<SiteNoticeInbox canReadAccessRequests={canReadAccessRequests} operatorPendingCount={operatorPendingCount}');
     expect(shell).toContain('id="cds-information-center-host"');
-    expect(informationCenter).toContain('<AccessRequestInbox placement="floating" onCountChange={handleAccessCount} />');
-    expect(informationCenter).toContain('<AccessRequestInbox />');
+    expect(informationCenter).toContain('<AccessRequestInbox placement="floating" onCountChange={handleAccessCount} inlineHost={accessHost} />');
+    expect(informationCenter).toContain('<div ref={setAccessHost} className="empty:hidden" />');
     expect(informationCenter).toContain('<PendingImportInbox onCountChange={handleImportCount} />');
     expect(informationCenter).toContain('<GlobalUpdateBadge onCountChange={handleUpdateCount} />');
     expect(informationCenter).toContain('<CommitInbox onCountChange={handleCommitCount} />');

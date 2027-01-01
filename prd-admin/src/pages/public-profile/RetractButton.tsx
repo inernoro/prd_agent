@@ -64,7 +64,7 @@ export function RetractButton({ domain, itemKey, label, onRetracted }: RetractBu
           e.stopPropagation();
           setConfirmOpen(true);
         }}
-        className="inline-flex items-center gap-1 rounded-md border border-token-subtle bg-black/35 px-1.5 py-0.5 text-[10px] text-white/75 backdrop-blur-sm transition-all hover:border-rose-400/40 hover:bg-rose-500/15 hover:text-[color:var(--accent-fg-danger)]"
+        className="mobile-tap-compact max-md:text-xs max-md:bg-black/65 max-md:text-white inline-flex items-center gap-1 rounded-md border border-token-subtle bg-black/35 px-1.5 py-0.5 text-[10px] text-white/75 backdrop-blur-sm transition-all hover:border-rose-400/40 hover:bg-rose-500/15 hover:text-[color:var(--accent-fg-danger)]"
         title="取消公开（变回私有）"
       >
         <EyeOff size={10} />
@@ -75,16 +75,16 @@ export function RetractButton({ domain, itemKey, label, onRetracted }: RetractBu
 
   return (
     <div
-      className="flex items-center gap-1 rounded-md border border-rose-400/40 bg-rose-950/60 px-2 py-1 text-[10px] text-rose-50 backdrop-blur-sm"
+      className="mobile-tap-row max-md:text-xs max-md:bg-rose-950/90 flex items-center gap-1 rounded-md border border-rose-400/40 bg-rose-950/60 px-2 py-1 text-[10px] text-rose-50 backdrop-blur-sm"
       onClick={(e) => e.stopPropagation()}
     >
       <AlertTriangle size={11} className="text-rose-300" />
-      <span className="truncate max-w-[120px]">撤回「{label}」？</span>
+      <span className="truncate max-w-[120px] max-md:max-w-[96px]">撤回「{label}」？</span>
       <button
         type="button"
         onClick={submit}
         disabled={loading}
-        className="ml-1 inline-flex items-center gap-0.5 rounded border border-rose-300/40 bg-rose-500/30 px-1.5 py-0.5 text-[10px] font-medium hover:bg-rose-500/50 disabled:opacity-60"
+        className="ml-1 inline-flex items-center gap-0.5 max-md:justify-center rounded border border-rose-300/40 bg-rose-500/30 px-1.5 py-0.5 text-[10px] font-medium hover:bg-rose-500/50 disabled:opacity-60"
       >
         {loading ? <Loader2 size={10} className="animate-spin" /> : <Check size={10} />}
         确认

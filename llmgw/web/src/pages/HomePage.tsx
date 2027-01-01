@@ -521,7 +521,7 @@ export function OverviewPage() {
             <i style={{ width: `${pricedWidth}%`, background: 'var(--ok)' }} />
             <i style={{ width: `${unpricedWidth}%`, background: 'var(--warn)' }} />
           </div>
-          <dl className="a3-kv" style={{ gridTemplateColumns: 'auto minmax(0,1fr) auto minmax(0,1fr) auto minmax(0,1fr)', columnGap: 10 }}>
+          <dl className="a3-kv a3-kv-inline">
             <dt><span className="a3-st"><Dot tone="ok" />可计价</span></dt>
             <dd className="a3-num">{fmtCalls(trust.priced)} 次</dd>
             <dt><span className="a3-st"><Dot tone="warn" />型号未定价</span></dt>

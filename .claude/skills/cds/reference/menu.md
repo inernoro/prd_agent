@@ -13,10 +13,14 @@
 | `/cds 部署这个分支`、`/cds 看预览地址` | 分支部署与预览 | `preview-url/SKILL.md`、`cds-deploy-pipeline/SKILL.md` | `cdscli branch`、`cdscli deployment-run`、`cdscli deployment-version` | 含删除、覆盖或回滚，执行前要明确授权 |
 | `/cds 改项目配置`、`/cds 改路由` | 项目设置 | `cds-project-scan/SKILL.md` | `cdscli scan`、`cdscli verify`、`cdscli project`、`cdscli env`、`cdscli key` | 含删除、覆盖或回滚，执行前要明确授权 |
 | `/cds 接数据库`、`/cds 接缓存` | 项目服务与依赖接入 | `preview-url/SKILL.md`、`cds-deploy-pipeline/SKILL.md`、`cds-project-scan/SKILL.md` | `cdscli branch`、`cdscli db` | 含删除、覆盖或回滚，执行前要明确授权 |
+| `/cds 查 MongoDB 内存`、`/cds MongoDB 继续翻页` | MongoDB 只读排查 | `reference/api.md`「MongoDB 只读排查」 | — | 见文档 |
+| `/cds 帮我写审批申请`、`/cds 为什么又要授权` | 提交时怎么写 | `reference/approval-prompts.md`「提交时怎么写」 | — | 见文档 |
+| `/cds 预览库升级待核实`、`/cds 中文变问号`、`/cds 只加查询权`、`/cds 导入独立样本` | SQL Server 预览库维护 | `reference/api.md`「SQL Server 预览库维护」 | — | 见文档 |
 | `/cds 帮我初始化预览库`、`/cds 初始化 SQL Server 预览库` | SQL Server 预览库初始化 | `reference/api.md`「SQL Server 预览库初始化」 | — | 见文档 |
 | `/cds 设置环境变量`、`/cds 环境变量没生效` | 项目环境变量排查 | `cds-deploy-pipeline/SKILL.md` | `cdscli branch`、`cdscli project`、`cdscli env`、`cdscli key` | 会写入 |
 | `/cds 构建失败了` | 构建失败排查 | `cds-deploy-pipeline/SKILL.md` | `cdscli branch`、`cdscli deployment-run` | 会写入 |
 | `/cds 服务起不来` | 服务无法启动排查 | `cds-deploy-pipeline/SKILL.md` | `cdscli branch`、`cdscli deployment-run` | 会写入 |
+| `/cds 临时查一张预览表`、`/cds 只看这个预览容器的日志`、`/cds 结束这次授权` | 按任务申请临时权限 | `reference/auth.md`「按任务申请临时权限」 | — | 见文档 |
 | `/cds 查日志` | 项目日志与异常排查 | `cds-deploy-pipeline/SKILL.md` | `cdscli branch`、`cdscli health`、`cdscli auth`、`cdscli self` | 会写入 |
 | `/cds 这个接口有问题` | 项目重要接口排查 | `cds-deploy-pipeline/SKILL.md` | `cdscli branch`、`cdscli db`、`cdscli health`、`cdscli auth`、`cdscli self` | 会写入 |
 | `/cds 预览打不开` | 预览入口异常排查 | `preview-url/SKILL.md`、`cds-deploy-pipeline/SKILL.md` | `cdscli branch` | 会写入 |
@@ -83,9 +87,10 @@
 2. 查询 CDS 当前项目可用资源与连接元数据
 3. 按 cds-project-scan 声明依赖和隔离范围，确认同项目信任边界后才可使用项目私网专属依赖，预览用分支覆盖，禁止自动改动生产配置
 4. 选择复用、创建或外部接入方案，运行 cdscli verify
-5. 数据库写入须用目标项目凭据。db execute 申请后用 db wait <原编号> 跟进。受管 SQL Server 的 db execute 只支持单条 CREATE DATABASE。独占空库的 EF Core 预览服务可查 database.sqlserver-preview，按 api.md 的 SQL Server 预览库初始化合同申请，迁移与样本由应用执行。已有预览库先用 db upgrade-plan 只读核验，按 api.md 的原库增量升级流程比较目标提交，仅获授权时提交一次升级审批。
-6. 如任务需要运维操作，先用 cdscli operator capabilities 核对当前凭据可申请的操作与参数。用户已授权的操作用 operator request <opId> --args-file <私有文件> --wait 60 提交一次。待批或执行中用 operator wait <原编号> 继续，断线缺编号先用 operator mine 查回执。未受理或失败按 code 与 nextAction 处理，结果未知先核实，禁止重复提交。只有 completed 且业务验收通过才算完成。
-7. 固定提交验收冷启动、健康检查、实际依赖访问与预览入口，核对运行版本
+5. 查 MongoDB 实例内存用 db mongo-memory，读多页用 db mongo-query --pages。复用项目读权限，无需申请主机命令。
+6. 数据库写入须用目标项目凭据。db execute 申请后用 db wait <原编号> 跟进。受管 SQL Server 的 db execute 只支持单条 CREATE DATABASE。独占空库的 EF Core 预览服务可查 database.sqlserver-preview，按 api.md 的 SQL Server 预览库初始化合同申请，迁移与样本由应用执行。已有预览库先用 db upgrade-plan 只读核验，按 api.md 的原库增量升级流程比较目标提交，仅获授权时提交一次升级审批。
+7. 如任务需要运维操作，先用 cdscli operator capabilities 核对当前凭据可申请的操作与参数。先按 approval-prompts.md 说明目标和影响。用户已授权的操作用 operator request <opId> --args-file <私有文件> --purpose "<本次用途及预期>" --wait 60 提交一次。待批或执行中用 operator wait <原编号> 继续，断线缺编号先用 operator mine 查回执。未受理或失败按 code 与 nextAction 处理，结果未知先核实，禁止重复提交。只有 completed 且业务验收通过才算完成。
+8. 固定提交验收冷启动、健康检查、实际依赖访问与预览入口，核对运行版本
 
 完成标准：依赖资源状态健康；应用连接成功；作用域和生命周期符合预期。
 
@@ -269,15 +274,22 @@
 2. 读取同一时间窗口的服务事件和容器状态
 3. 对重要接口做最小只读复现并记录 trace
 4. 将请求失败关联到鉴权、路由、依赖或应用错误
-5. 如任务需要运维操作，先用 cdscli operator capabilities 核对当前凭据可申请的操作与参数。用户已授权的操作用 operator request <opId> --args-file <私有文件> --wait 60 提交一次。待批或执行中用 operator wait <原编号> 继续，断线缺编号先用 operator mine 查回执。未受理或失败按 code 与 nextAction 处理，结果未知先核实，禁止重复提交。只有 completed 且业务验收通过才算完成。
+5. 如任务需要运维操作，先用 cdscli operator capabilities 核对当前凭据可申请的操作与参数。先按 approval-prompts.md 说明目标和影响。用户已授权的操作用 operator request <opId> --args-file <私有文件> --purpose "<本次用途及预期>" --wait 60 提交一次。待批或执行中用 operator wait <原编号> 继续，断线缺编号先用 operator mine 查回执。未受理或失败按 code 与 nextAction 处理，结果未知先核实，禁止重复提交。只有 completed 且业务验收通过才算完成。
 
 完成标准：异常请求已定位；关联事件和服务状态一致；复现或排除步骤可重复。
+
+## 感知
+
+| 你可以说 | 任务 | 先读 | 命令 | 风险 |
+| --- | --- | --- | --- | --- |
+| `/cds 看部署信号`、`/cds 这次部署为什么这样判定` | 感知与持续优化 | `reference/project-lifecycle.md`「感知与持续优化」 | — | 见文档 |
 
 ## 持续优化
 
 | 你可以说 | 任务 | 先读 | 命令 | 风险 |
 | --- | --- | --- | --- | --- |
 | `/cds 哪些接口慢`、`/cds 把慢接口改快`、`/cds 这次优化有没有变快` | 把慢接口改快 | `reference/diagnose.md`「把慢接口改快」 | — | 见文档 |
+| `/cds 哪些接口变慢了`、`/cds 改完有没有变快` | 感知与持续优化 | `reference/project-lifecycle.md`「感知与持续优化」 | — | 见文档 |
 
 ## 代码审查报告
 
@@ -319,10 +331,11 @@
 
 | 你可以说 | 任务 | 先读 | 命令 | 风险 |
 | --- | --- | --- | --- | --- |
-| `/cds 设计一个 xx 的 Demo`、`/cds 做一个 xx 的原型`、`/cds 探索 xx 的前端方案`、`/cds 画一下 xx`、`/cds 在个人画板上画 xx`、`/cds 用 cds-demo 画 xx` | 零、Demo 与前端探索（免申权直落个人自由画板） | `reference/design-loop.md`「零、Demo 与前端探索（免申权直落个人自由画板）」 | — | 见文档 |
+| `/cds 设计一个 xx 的 Demo`、`/cds 做一个 xx 的原型`、`/cds 探索 xx 的前端方案`、`/cds 画一下 xx`、`/cds 在项目草稿上画 xx`、`/cds 用 cds-demo 画 xx` | 零、Demo 与前端探索（按主题使用项目草稿） | `reference/design-loop.md`「零、Demo 与前端探索（按主题使用项目草稿）」 | — | 见文档 |
 | `/cds 优化 xx 页面`、`/cds 先出前后对照给我看`、`/cds 改 xx 界面体验`、`/cds 去横线改造`、`/cds 界面体检与改版` | 一、什么时候自动走先看草稿与前后对照 | `reference/visual-contrast-workflow.md`「一、什么时候自动走先看草稿与前后对照」 | — | 见文档 |
 | `/cds 帮我设计一个页面`、`/cds 为 xx 提出设计`、`/cds 改 xx 模块的设计`、`/cds 修复 xx 页面的设计`、`/cds 出一版新设计`、`/cds 接入设计框架`、`/cds 更新设计框架并同步给团队` | 发布设计稿件和框架 | `cds-design/SKILL.md`、`reference/design-loop.md` | `cdscli design`、`cdscli framework` | 会写入 |
 | `/cds 首次采用框架并设为系统默认`、`/cds 核对新稿默认框架` | 系统默认框架 | `reference/design-intake.md`「系统默认框架」 | — | 见文档 |
+| `/cds 给这版设计提反馈`、`/cds 回复这版设计的反馈` | 按任务申请临时权限 | `reference/auth.md`「按任务申请临时权限」 | — | 见文档 |
 | `/cds 帮我实现 DSN-xxx`、`/cds 按交接清单实现` | 六、实现方：按交接清单实现 | `reference/design-loop.md`「六、实现方：按交接清单实现」 | — | 见文档 |
 
 ### 发布设计稿件和框架
@@ -350,7 +363,8 @@
 
 | 你可以说 | 任务 | 先读 | 命令 | 风险 |
 | --- | --- | --- | --- | --- |
-| `/cds 给智能体授权`、`/cds 提权到另一个项目` | Agent 授权与提权 | 本技能 | `cdscli connect`、`cdscli operator`、`cdscli project`、`cdscli env`、`cdscli key` | 含删除、覆盖或回滚，执行前要明确授权 |
+| `/cds 给智能体授权`、`/cds 提权到另一个项目` | Agent 授权与提权 | `reference/project-lifecycle.md` | `cdscli task`、`cdscli connect`、`cdscli operator`、`cdscli project`、`cdscli env`、`cdscli key` | 含删除、覆盖或回滚，执行前要明确授权 |
+| `/cds 接手这个项目`、`/cds 为什么登记不了实施版本` | 项目接入 | `reference/project-lifecycle.md`「项目接入」 | — | 见文档 |
 
 ### Agent 授权与提权
 
@@ -359,10 +373,12 @@
 步骤：
 1. 运行 cdscli auth check，再用 cdscli project show <projectId> 验证目标项目权限
 2. 同一 CDS 主机和目标项目都验证通过时直接继续，不要求用户重复认证
-3. 缺少目标项目权限时才运行 connect --project <projectId> 并等待页面批准
-4. 确需长期跨项目时，引导用户在 CDS 系统设置的 Agent Key 中明确选择授权范围
+3. 仅做草稿且只有初始实例凭据时，用 design draft create --title <标题> --topic <主题> --purpose <业务用途> 申请单份草稿。按稿名核对回执中的 taskId，用 design draft finish <申请编号> 撤回待审申请或结束该稿授权
+4. 已有日志权限就直接查。按任务限定容器用 branch logs --task，抽查一张已授权的 SQL Server 预览表用 db table-read，反馈用 design feedback-create 或 feedback-reply 带原版本。按 task status 核对，任务完成后用 task finish 收回
+5. 任务确实需要项目读写时才运行 connect --project <projectId> --purpose <业务用途>。等待中断后继续原申请
+6. 确需长期跨项目时，引导用户在 CDS 系统设置的 Agent Key 中明确选择授权范围
 
-完成标准：目标项目的只读检查通过；实际权限范围与用户预期一致；本地凭据只保存在当前仓库的 .cds/credentials.json 且不进入 Git。
+完成标准：目标项目的只读检查通过；实际权限范围与用户预期一致；项目凭据保存在当前仓库的 .cds/credentials.json。任务授权独立保存在本机，不替换项目绑定。两者均不提交。
 
 ## 提交缺陷
 
@@ -410,7 +426,7 @@
 步骤：
 1. 读取当前版本、目标版本和实例健康状态
 2. 确认更新来源、影响范围与回滚条件
-3. 如任务需要运维操作，先用 cdscli operator capabilities 核对当前凭据可申请的操作与参数。用户已授权的操作用 operator request <opId> --args-file <私有文件> --wait 60 提交一次。待批或执行中用 operator wait <原编号> 继续，断线缺编号先用 operator mine 查回执。未受理或失败按 code 与 nextAction 处理，结果未知先核实，禁止重复提交。只有 completed 且业务验收通过才算完成。
+3. 如任务需要运维操作，先用 cdscli operator capabilities 核对当前凭据可申请的操作与参数。先按 approval-prompts.md 说明目标和影响。用户已授权的操作用 operator request <opId> --args-file <私有文件> --purpose "<本次用途及预期>" --wait 60 提交一次。待批或执行中用 operator wait <原编号> 继续，断线缺编号先用 operator mine 查回执。未受理或失败按 code 与 nextAction 处理，结果未知先核实，禁止重复提交。只有 completed 且业务验收通过才算完成。
 4. 获得明确授权后执行更新或重启
 5. 验证版本、健康状态和公开入口
 

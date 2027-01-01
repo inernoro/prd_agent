@@ -12,3 +12,4 @@ export function installOperationsFixtures(page: Page, options?: { quickstart?: b
   setPreflightPass(value: boolean): void;
 }>;
 export function installEntryMediaFixture(page: Page, url: string, asset: { bytes: number; sha256: string }): Promise<void>;
+export function openReleaseSettings(page: import("@playwright/test").Page): Promise<void>;

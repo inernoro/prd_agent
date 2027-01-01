@@ -28,7 +28,7 @@
     font-size: 15px;
     line-height: 22px;
   }
-  .work-card-meta { color: var(--text-secondary); font-size: 13px; gap: 3px; margin: 1px -6px 0 1px; }
+  .work-card-meta { color: var(--text-secondary); font-size: 13px; gap: 3px; margin: 1px 0 0; }
   .work-card-meta > span.truncate { min-width: 0; }
   /* 只加深作者头像占位字，保留原有色底和照片。 */
   .work-card-meta > span[aria-hidden="true"] {

@@ -43,6 +43,7 @@ export interface AgentKeyAccessView {
   /** 三类权限各自独立，可组合；范围是「只能创建新项目」时为空。 */
   grants: ProjectAgentKeyPermissions;
   legacyFullAccess?: true;
+  deviceAccess?: 'preview' | 'collaboration';
   /** 项目开了凭据共享，本项目任何一把 Key 都不受 grants 限制。 */
   shared?: true;
   oneTime?: true;
@@ -168,6 +169,14 @@ export function describeAgentKey(input: DescribeInput, totalProjects?: number, n
   }
   if (access.scope !== 'create' && access.canCreateProjects) scope += '；也可以创建新项目';
 
+  if (access.deviceAccess) {
+    const collaboration = access.deviceAccess === 'collaboration';
+    return { headline: accessShort(access), scope,
+      can: ['查看分支和日志，部署、重启或停止预览', ...(collaboration ? ['参与项目设计、工程规划、实施反馈和验收'] : [])],
+      cannot: ['不能管理项目密钥、系统设置、生产发布或访问其他项目', '断开这条连接会影响所有复用它的工作区'],
+      expiry: describeExpiry(input.expiry, input.expiresAt, now),
+      risk: { level: 'mid', label: '中风险', reason: '可以更新或停止预览服务' } };
+  }
   const can: string[] = [];
   const cannot: string[] = [];
   const { projectAccess, planningAccess, designAccess } = access.grants;
@@ -196,7 +205,7 @@ export function describeAgentKey(input: DescribeInput, totalProjects?: number, n
   // 只限一个项目的新 Key 不能管理 Key；全局 Key 与旧版 Key 沿用原有能力。
   const limitedKey = access.scope === 'project' && !access.canCreateProjects && !access.legacyFullAccess;
   cannot.push(!limitedKey ? '不能签发或吊销全局 Key' : projectAccess === 'admin' ? '不能签发新的 Key' : '不能签发或吊销 Key');
-  if (writesProject) cannot.push('写数据库时，每次都要等系统管理员批准');
+  if (writesProject) cannot.push('写入数据库需单独审批，已获批的操作按原范围执行');
   if (access.oneTime) cannot.push('建成第一个项目后自动吊销，只能用一次');
 
   let risk: AgentKeyDescription['risk'];
@@ -239,7 +248,7 @@ export function sourceSentence(source: AgentKeySource): string {
     switch (source.via) {
       case 'access-request': return `${agent} 申请，${source.approvedBy ? `${source.approvedBy} ` : ''}批准`;
       case 'self-service': return `${agent} 用用户凭据自助签发`;
-      case 'device-recovery': return `${agent} 设备接入，${source.approvedBy ? `${source.approvedBy} ` : ''}批准`;
+      case 'device-recovery': return `${agent} 设备接入，${source.approvedBy ? `${source.approvedBy} 确认` : '确认人未记录'}`;
       case 'project-create': return `${agent} 建项目时获得`;
       case 'user-credential': return '经用户凭据签发，具体通道未记录';
       case 'unspecified': return `${agent} 获得，具体方式未记录`;
@@ -277,8 +286,8 @@ export function sourceSteps(source: AgentKeySource): string[] {
     case 'device-recovery':
       return [
         `${agent} 发起设备接入`,
-        `${source.approvedBy || '管理员'} 在用户管理批准`,
-        '设备收到用户凭据和这把项目 Key',
+        source.approvedBy ? `${source.approvedBy} 确认设备接入` : '接入已确认，未记录确认人',
+        `CDS 为此连接${source.credentialId ? ` ${source.credentialId}` : ''} 签发这把项目 Key`,
       ];
     case 'project-create':
       return [
@@ -317,6 +326,7 @@ export function statusText(entry: Pick<AgentKeyCatalogEntry, 'status' | 'expires
 export function accessParts(access: AgentKeyAccessView): { scope: string; permission: string } {
   if (access.scope === 'create') return { scope: '不含现有项目', permission: access.oneTime ? '只能建一个新项目' : '只能创建新项目' };
   const scope = access.scope === 'all' ? '全部项目' : access.projects.map((p) => p.name).join('、') || '未选项目';
+  if (access.deviceAccess) return { scope, permission: access.deviceAccess === 'collaboration' ? '项目协作与预览' : '预览与日志' };
   if (access.shared) return { scope, permission: '项目内共享，全部可读写' };
   if (access.legacyFullAccess) return { scope, permission: '旧版完整权限' };
   const { projectAccess, planningAccess, designAccess } = access.grants;

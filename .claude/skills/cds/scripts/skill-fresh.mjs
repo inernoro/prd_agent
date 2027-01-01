@@ -57,7 +57,7 @@ async function againstCds(why, inGit = false) {
 
 const python = process.platform === 'win32' ? 'python' : 'python3';
 const updater = path.join(skillDir, 'cli', 'skill_update.py');
-const updaterSha256 = '2a7d44166e3d205276559ed2e4acba76600bb55d23afe544ebc6601fa0f7e9d0';
+const updaterSha256 = '44db719556e77abd5d346c6222ea0aff5688a924236d0963fa61001bf9baf16a';
 function runUpdater(options) {
   // The workspace receipt cannot authenticate its own helper. Check the
   // launcher's pin and pass exactly those bytes, with no second file read.

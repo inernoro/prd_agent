@@ -200,6 +200,17 @@ function requireFormalDesignWrite(actor: DesignActor) {
   }
 }
 
+function checkDraftTarget(actor: DesignActor, projectId: string, board?: DesignBoardEntry) {
+  const task = actor.draftTask;
+  if (!task) return;
+  actor.checkDraftGrant?.();
+  if (!board || board.id !== task.boardId || board.projectId !== projectId || board.visibility === 'personal'
+    || normalizeDraftTopicKey(board.topicKey) !== task.topicKey
+    || (task.existing ? board.createdAt !== task.existing.createdAt : board.author.id !== actor.id)) {
+    rejectPlanning(409, 'draft_target_changed', '原草稿已变更或不可用，已停止本次任务。');
+  }
+}
+
 function requireBoardMutation(
   board: DesignBoardEntry,
   actor: DesignActor,
@@ -1582,6 +1593,7 @@ export class DesignBoardService {
           rejectPlanning(409, 'board_request_conflict', '同一 requestId 不能用于不同画板写入参数');
         }
         const savedBoard = state.boards.get(prior.result.boardId);
+        checkDraftTarget(actor, projectId, savedBoard);
         return {
           projectId,
           reused: true,
@@ -1636,6 +1648,7 @@ export class DesignBoardService {
         ...(boardToPersist ? { board: boardToPersist } : {}),
         ...(next.deletedBoardId ? { deletedBoardId: next.deletedBoardId } : {}),
       };
+      checkDraftTarget(actor, projectId, boardToPersist);
       if (await this.store.append(commit)) {
         await this.loadSingleStore(storeProjectId);
         return {
@@ -1648,6 +1661,20 @@ export class DesignBoardService {
       }
     }
     throw new PlanningError(503, 'board_busy', '自由画板写入繁忙，请沿用原 requestId 重试');
+  }
+
+  /** Resolve the actual target before a person approves. Never follow a changed topic after approval. */
+  async draftTarget(projectId: string, topicKey: string, title: string): Promise<import('../types.js').DraftTask> {
+    const state = await this.load(projectId);
+    const matches = [...state.boards.values()].filter(b => normalizeDraftTopicKey(b.topicKey) === topicKey);
+    const board = matches[0];
+    if (matches.length > 1 || (board && (board.projectId !== projectId || board.visibility === 'personal'))) {
+      rejectPlanning(409, 'draft_target_ambiguous', '无法唯一确定本项目的团队草稿，请先核实目标草稿。');
+    }
+    return {
+      title, topicKey, boardId: board?.id ?? generateBoardId(state.boards),
+      ...(board ? { existing: { title: board.title, createdAt: board.createdAt } } : {}),
+    };
   }
 
   async list(
@@ -1684,6 +1711,7 @@ export class DesignBoardService {
     const state = await this.load(projectId);
     const found = state.boards.get(boardId);
     if (!found) rejectPlanning(404, 'board_not_found', `未找到设计草稿 ${boardId}`);
+    checkDraftTarget(actor, projectId, found);
     let clientBoard = sanitizeBoardForClient(found!);
     if (typeof rawSheetId === 'string' && rawSheetId.trim()) {
       const sheets = ensureBoardSheets(clientBoard);
@@ -1708,6 +1736,14 @@ export class DesignBoardService {
   }> {
     requireRead(actor);
     const body = (input && typeof input === 'object' ? input : {}) as Record<string, unknown>;
+    if (actor.draftTask) {
+      const allowed = new Set(['title', 'topicKey', 'requestId', 'sheetTitle', 'frames', 'arrangeLayout',
+        'defaultLayout', 'dcHtml', 'fileName', 'zipBase64', 'empty', 'reuseExisting', 'scope']);
+      if (body.title !== actor.draftTask.title || normalizeDraftTopicKey(body.topicKey) !== actor.draftTask.topicKey
+        || body.reuseExisting === false || Object.keys(body).some(key => !allowed.has(key))) {
+        rejectPlanning(403, 'draft_task_scope', '请仅创建或续改申请中指定的草稿。');
+      }
+    }
     let zipParsed: Awaited<ReturnType<typeof parseBoardZipBytes>> | undefined;
     if (typeof body.zipBase64 === 'string' && body.zipBase64.trim()) {
       const zipBuf = Buffer.from(body.zipBase64.trim(), 'base64');
@@ -1749,7 +1785,7 @@ export class DesignBoardService {
       let importedEdges: DesignBoardEdge[] | undefined = zipParsed?.edges;
       let importedWinnerId: string | undefined = zipParsed?.winnerFrameId;
 
-      const provisionalId = requestedId ?? generateBoardId(state.boards);
+      const provisionalId = actor.draftTask?.boardId ?? requestedId ?? generateBoardId(state.boards);
       if (!importedFrames && typeof body.dcHtml === 'string' && body.dcHtml.trim()) {
         checkNoSecretInHtml(body.dcHtml);
         const parsed = parsePortableDcHtml(
@@ -1781,6 +1817,9 @@ export class DesignBoardService {
                 b.title.trim().toLowerCase() === title.trim().toLowerCase() &&
                 nowMs - new Date(b.updatedAt).getTime() <= 12 * 3600 * 1000,
             );
+        if (actor.draftTask && (matchedExisting || actor.draftTask.existing || state.boards.has(provisionalId))) {
+          checkDraftTarget(actor, projectId, matchedExisting);
+        }
         if (matchedExisting) {
           requireBoardMutation(matchedExisting, actor, knownDesigns);
           const existingSheets = ensureBoardSheets(matchedExisting);

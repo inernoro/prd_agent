@@ -337,9 +337,9 @@ forwarder_runtime_signature() {
     root="$(dirname "$input")"
   fi
   local repo_root="${CDS_REPO_ROOT:-$(cd "$root/.." 2>/dev/null && pwd)}"
-  # The forwarder also owns the injected login tag and cacheable widget URL.
-  # Either can change without touching widget-script.ts or the proxy handler.
+  # Shared preview helpers can change independently of the forwarder entrypoint.
   local widget_asset="services/preview-widget-asset"
+  local cache_policy="services/preview-cache-policy"
   local git_sig=""
   if command -v git >/dev/null 2>&1 && git -C "$repo_root" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
     git_sig="$(
@@ -347,6 +347,7 @@ forwarder_runtime_signature() {
         cds/src/forwarder-main.ts \
         cds/src/widget-script.ts \
         "cds/src/$widget_asset.ts" \
+        "cds/src/$cache_policy.ts" \
         cds/src/forwarder 2>/dev/null | hash_stream
     )"
     if [ -n "$git_sig" ]; then
@@ -360,14 +361,14 @@ forwarder_runtime_signature() {
   local files=""
   local f
   if [ -f "$src_dir/forwarder-main.ts" ] || [ -f "$src_dir/widget-script.ts" ] || [ -d "$src_dir/forwarder" ]; then
-    for f in "$src_dir/forwarder-main.ts" "$src_dir/widget-script.ts" "$src_dir/$widget_asset.ts"; do
+    for f in "$src_dir/forwarder-main.ts" "$src_dir/widget-script.ts" "$src_dir/$widget_asset.ts" "$src_dir/$cache_policy.ts"; do
       [ -f "$f" ] && files="${files}${f}"$'\n'
     done
     if [ -d "$src_dir/forwarder" ]; then
       files="${files}$(find "$src_dir/forwarder" -type f -name '*.ts' 2>/dev/null | sort)"$'\n'
     fi
   else
-    for f in "$dist_dir/forwarder-main.js" "$dist_dir/widget-script.js" "$dist_dir/$widget_asset.js"; do
+    for f in "$dist_dir/forwarder-main.js" "$dist_dir/widget-script.js" "$dist_dir/$widget_asset.js" "$dist_dir/$cache_policy.js"; do
       [ -f "$f" ] && files="${files}${f}"$'\n'
     done
     if [ -d "$dist_dir/forwarder" ]; then
@@ -1242,7 +1243,7 @@ proxy_core() {
 EOP
 }
 
-# Default proxy directives: core + no-cache. Used for HTML/API/preview where
+# Default proxy directives: core + no-cache. Used for dashboard and direct proxy where
 # responses must stay fresh (the CDS dashboard self-updates, so stale HTML must
 # never be served).
 proxy_directives() {
@@ -1250,6 +1251,12 @@ proxy_directives() {
   cat <<'EOP'
         add_header Cache-Control    "no-cache" always;
 EOP
+}
+
+# 预览沿用 CDS 对版本、身份和强刷的判断。空值让 nginx 不再追加第二条缓存指令。
+preview_proxy_directives() {
+  proxy_core
+  echo '        add_header Cache-Control $cds_preview_cache_guard always;'
 }
 
 # Emit a server block for a single root domain D.
@@ -1328,7 +1335,7 @@ emit_server_blocks() {
   echo ""
   echo "    location / {"
   echo "        proxy_pass http://cds_worker;"
-  proxy_directives
+  preview_proxy_directives
   echo "    }"
   echo "}"
   echo ""
@@ -1390,7 +1397,7 @@ emit_custom_preview_server_block() {
   echo ""
   echo "    location / {"
   echo "        proxy_pass http://cds_worker;"
-  proxy_directives
+  preview_proxy_directives
   echo "    }"
   echo "}"
   echo ""
@@ -1669,6 +1676,18 @@ NGINX_BASE
     # the tiny local loopback reuse win.
     echo "upstream cds_worker { server 127.0.0.1:${worker}; }"
     echo ""
+
+    cat <<'CACHE_GUARD'
+map "$status:$upstream_http_x_cds_branch:$uri" $cds_preview_asset_guard {
+    default "no-cache";
+    ~*^(200|304):[^:]+:.+\.(m?js|css|svg)$ "";
+}
+map $upstream_http_cache_control $cds_preview_cache_guard {
+    default "no-cache";
+    "~*(^|,)\s*no-(store|cache)\s*(,|$)" "";
+    "~*(^|,)\s*immutable\s*(,|$)" $cds_preview_asset_guard;
+}
+CACHE_GUARD
 
     local raw d
     IFS=',' read -r -a _dom_arr <<< "$domains_csv"
@@ -3936,7 +3955,7 @@ case "$CMD" in
     # ── self-sync forwarder ────────────────────────────────────────────
     # master self-update 只更新控制面时不应重启业务面的 forwarder。这里不再看
     # dist 目录 mtime,而是比较 forwarder 运行时源码签名。只有
-    # 转发器、浮窗脚本或其标签注入器发生变化才重启 forwarder。
+    # 转发器、预览缓存策略、浮窗脚本或其标签注入器发生变化才重启 forwarder。
     # 发布包没有源码时才 fallback 到 dist JS。
     sync_forwarder_if_needed
     master_sync_end="${EPOCHREALTIME:-}"

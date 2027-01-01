@@ -1,3 +1,6 @@
+import { useIsMobile } from '@/hooks/useBreakpoint';
+import { SegmentPills } from '@/components/design/SegmentPills';
+import { MobileBottomSheet } from '@/components/mobile/MobileBottomSheet';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { GlassCard } from '@/components/design/GlassCard';
 import { Button } from '@/components/design/Button';
@@ -32,9 +35,21 @@ interface TutorialEmailPanelProps {
 type ViewMode = 'compose' | 'templates' | 'records';
 
 export default function TutorialEmailPanel({ onActionsReady }: TutorialEmailPanelProps) {
+  const mobile = useIsMobile();
   const [viewMode, setViewMode] = useState<ViewMode>('compose');
 
   useEffect(() => {
+    if (mobile) {
+      onActionsReady?.(
+        <select aria-label="教程邮件栏目" value={viewMode} className="min-h-11 rounded-lg bg-transparent text-sm font-semibold"
+          onChange={event => setViewMode(event.target.value as ViewMode)}>
+          <option value="compose">AI 编写</option>
+          <option value="templates">模板库</option>
+          <option value="records">发送记录</option>
+        </select>
+      );
+      return;
+    }
     onActionsReady?.(
       <div className="flex items-center gap-1">
         {([
@@ -57,11 +72,11 @@ export default function TutorialEmailPanel({ onActionsReady }: TutorialEmailPane
         ))}
       </div>
     );
-  }, [viewMode, onActionsReady]);
+  }, [mobile, viewMode, onActionsReady]);
 
   return (
-    <div className="h-full min-h-0 flex flex-col">
-      {viewMode === 'compose' && <ComposeView />}
+    <div className="op-tutorial h-full min-h-0 flex flex-col">
+      {(mobile || viewMode === 'compose') && <ComposeView hidden={viewMode !== 'compose'} />}
       {viewMode === 'templates' && <TemplatesView />}
       {viewMode === 'records' && <RecordsView />}
     </div>
@@ -80,7 +95,9 @@ type ChatMsg = {
 
 // ========== AI Compose View (Split Layout) ==========
 
-function ComposeView() {
+function ComposeView({ hidden }: { hidden: boolean }) {
+  const mobile = useIsMobile();
+  const [pane, setPane] = useState<'compose' | 'preview'>('compose');
   const [messages, setMessages] = useState<ChatMsg[]>([]);
   const [input, setInput] = useState('');
   const [generating, setGenerating] = useState(false);
@@ -240,9 +257,13 @@ function ComposeView() {
   };
 
   return (
-    <div className="flex-1 min-h-0 flex gap-4">
+    <div hidden={hidden} className="op-compose flex-1 min-h-0 flex gap-4" data-pane={pane}>
+      {mobile && (
+        <SegmentPills<'compose' | 'preview'> dense ariaLabel="邮件工作区" value={pane} onChange={setPane}
+          options={[{ value: 'compose', label: '邮件助手' }, { value: 'preview', label: '邮件预览' }]} />
+      )}
       {/* Left: Email Preview */}
-      <div className="flex-1 min-w-0 flex flex-col gap-3">
+      <div className="op-mail-preview flex-1 min-w-0 flex flex-col gap-3">
         {/* Preview header */}
         <div className="flex items-center justify-between flex-shrink-0 px-1">
           <div className="flex items-center gap-2">
@@ -282,7 +303,7 @@ function ComposeView() {
         </div>
 
         {/* Preview content */}
-        <GlassCard className="flex-1 min-h-0 flex flex-col" padding="none" overflow="hidden">
+        <GlassCard mobileFlush className="flex-1 min-h-0 max-md:min-h-48 flex flex-col" padding="none" overflow="hidden">
           {htmlContent ? (
             showCode ? (
               <textarea
@@ -304,8 +325,8 @@ function ComposeView() {
             <div className="flex-1 flex items-center justify-center" style={{ color: 'var(--text-muted)' }}>
               <div className="text-center space-y-3">
                 <Mail size={48} className="mx-auto opacity-15" />
-                <div className="text-sm">在右侧对话中描述你想要的邮件</div>
-                <div className="text-xs opacity-60">AI 会自动生成精美的 HTML 邮件模板</div>
+                <div className="text-sm">{mobile ? '在邮件助手中描述主题，生成后即可预览' : '在右侧对话中描述你想要的邮件'}</div>
+                <div className="text-xs opacity-60 max-md:hidden">AI 会自动生成精美的 HTML 邮件模板</div>
               </div>
             </div>
           )}
@@ -314,7 +335,7 @@ function ComposeView() {
         {/* Send bar (only when content exists) */}
         {htmlContent && (
           <GlassCard className="flex-shrink-0 p-3">
-            <div className="flex items-center gap-3">
+            <div className="op-send-mail flex items-center gap-3">
               <input
                 placeholder="收件邮箱"
                 value={sendEmail}
@@ -348,7 +369,7 @@ function ComposeView() {
       </div>
 
       {/* Right: Chat Interface */}
-      <GlassCard className="w-96 flex-shrink-0 flex flex-col" padding="none" overflow="hidden">
+      <GlassCard mobileFlush className="op-mail-assistant w-96 flex-shrink-0 flex flex-col" padding="none" overflow="hidden">
         {/* Chat header */}
         <div className="flex items-center justify-between px-4 py-3 flex-shrink-0"
           style={{ borderBottom: '1px solid var(--border-default)' }}>
@@ -371,11 +392,11 @@ function ComposeView() {
         </div>
 
         {/* Messages area */}
-        <div className="flex-1 min-h-0 overflow-y-auto px-4 py-3 space-y-3">
+        <div className="op-messages flex-1 min-h-0 overflow-y-auto px-4 py-3 space-y-3">
           {messages.length === 0 ? (
-            <div className="h-full flex items-center justify-center">
-              <div className="text-center space-y-4 px-4">
-                <div className="w-12 h-12 rounded-xl mx-auto flex items-center justify-center bg-token-nested"
+            <div className="h-full flex items-center justify-center max-md:h-auto max-md:min-h-full">
+              <div className="text-center space-y-4 px-4 max-md:px-0">
+                <div className="w-12 h-12 rounded-xl mx-auto flex items-center justify-center bg-token-nested max-md:hidden"
                   >
                   <Sparkles size={24} style={{ color: 'var(--color-warning)', opacity: 0.7 }} />
                 </div>
@@ -432,7 +453,7 @@ function ComposeView() {
                     {msg.content}
                     {msg.htmlContent && (
                       <button
-                        onClick={() => setHtmlContent(msg.htmlContent!)}
+                        onClick={() => { setHtmlContent(msg.htmlContent!); if (mobile) setPane('preview'); }}
                         className="block mt-1.5 text-xs underline opacity-70 hover:opacity-100"
                       >
                         查看此版本
@@ -469,6 +490,7 @@ function ComposeView() {
               style={{ ...inputStyle, maxHeight: 120 }}
             />
             <Button
+              aria-label="发送给邮件助手"
               onClick={handleSend}
               disabled={generating || !input.trim()}
               size="sm"
@@ -486,6 +508,7 @@ function ComposeView() {
 // ========== Templates Library View ==========
 
 function TemplatesView() {
+  const mobile = useIsMobile();
   const [templates, setTemplates] = useState<TutorialEmailTemplate[]>([]);
   const [loading, setLoading] = useState(true);
   const [previewHtml, setPreviewHtml] = useState<string | null>(null);
@@ -521,7 +544,11 @@ function TemplatesView() {
 
   return (
     <div className="flex-1 min-h-0 overflow-y-auto space-y-3">
-      {previewHtml && (
+      {previewHtml && (mobile ? (
+        <MobileBottomSheet open title="邮件预览" onClose={() => setPreviewHtml(null)}>
+          <iframe srcDoc={previewHtml} sandbox="" title="邮件预览" className="w-full border-0" style={{ height: '70dvh' }} />
+        </MobileBottomSheet>
+      ) : (
         <div className="fixed inset-0 z-50 flex items-center justify-center"
           style={{ background: 'var(--modal-overlay)' }}
           onClick={() => setPreviewHtml(null)}>
@@ -537,7 +564,7 @@ function TemplatesView() {
             />
           </div>
         </div>
-      )}
+      ))}
 
       <div className="flex justify-between items-center">
         <span className="text-sm" style={{ color: 'var(--text-muted)' }}>

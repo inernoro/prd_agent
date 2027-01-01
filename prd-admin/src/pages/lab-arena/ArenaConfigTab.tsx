@@ -254,7 +254,7 @@ export default function ArenaConfigTab() {
   return (
     <div className="space-y-5">
       {/* Header */}
-      <div className="flex items-center justify-between">
+      <div className="flex items-center justify-between max-md:flex-wrap max-md:gap-2">
         <div>
           <h2 className="text-lg font-semibold" style={{ color: 'var(--text-primary)' }}>
             Arena 分组 & 槽位管理
@@ -263,7 +263,7 @@ export default function ArenaConfigTab() {
             管理 Arena 对战中可用的模型分组和槽位配置
           </p>
         </div>
-        <Button variant="primary" size="sm" onClick={openCreateGroup}>
+        <Button variant="primary" size="sm" className="max-md:min-h-11 max-md:shrink-0 max-md:whitespace-nowrap" onClick={openCreateGroup}>
           <Plus size={14} />
           新建分组
         </Button>
@@ -283,16 +283,20 @@ export default function ArenaConfigTab() {
             <GlassCard key={group.id} padding="none">
               {/* Group header */}
               <div
-                className="flex items-center gap-3 px-4 py-3 cursor-pointer select-none"
+                className="flex items-center gap-3 px-4 py-3 cursor-pointer select-none max-md:flex-wrap max-md:px-1 max-md:gap-y-0 max-md:border-0!"
                 style={{ borderBottom: isExpanded ? '1px solid var(--border-default)' : 'none' }}
                 onClick={() => toggleExpand(group.id)}
               >
-                <span style={{ color: 'var(--text-secondary)' }}>
+                <button type="button" className="grid size-11 shrink-0 place-items-center md:hidden"
+                  aria-label={`展开或收起${group.name}`} aria-expanded={isExpanded}>
+                  {isExpanded ? <ChevronDown size={18} /> : <ChevronRight size={18} />}
+                </button>
+                <span className="max-md:hidden" style={{ color: 'var(--text-secondary)' }}>
                   {isExpanded ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
                 </span>
-                <div className="flex-1 min-w-0">
-                  <div className="flex items-center gap-2">
-                    <span className="font-semibold text-sm" style={{ color: 'var(--text-primary)' }}>
+                <div className="flex-1 min-w-0 max-md:basis-[calc(100%-60px)]">
+                  <div className="flex items-center gap-2 max-md:flex-wrap max-md:gap-y-1 max-md:[overflow-wrap:anywhere]">
+                    <span className="font-semibold text-sm max-md:w-full max-md:text-[15px]" style={{ color: 'var(--text-primary)' }}>
                       {group.name}
                     </span>
                     <span
@@ -311,7 +315,7 @@ export default function ArenaConfigTab() {
                     </p>
                   )}
                 </div>
-                <div className="flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
+                <div className="flex items-center gap-1 max-md:ml-auto max-md:[&_button]:min-h-11" onClick={(e) => e.stopPropagation()}>
                   <Button variant="ghost" size="xs" onClick={() => openAddSlots(group.key)} title="添加槽位">
                     <Plus size={14} />
                   </Button>
@@ -565,7 +569,7 @@ function SlotCard({
         <button
           type="button"
           className={cn(
-            'flex items-center gap-1 text-[11px] px-2 py-1 rounded-lg transition-colors',
+            'flex items-center gap-1 text-[11px] px-2 py-1 rounded-lg transition-colors max-md:min-h-11 max-md:text-[13px]',
             slot.enabled
               ? 'text-emerald-400 hover:bg-emerald-500/10'
               : 'hover-bg-soft',
@@ -579,7 +583,7 @@ function SlotCard({
         </button>
 
         {/* Edit + Delete */}
-        <div className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity">
+        <div className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity max-md:opacity-100 max-md:[&_button]:min-h-11">
           <Button variant="ghost" size="xs" onClick={onEdit} title="编辑">
             <Edit3 size={13} />
           </Button>

@@ -166,7 +166,10 @@ export class ReleaseOrderService {
       for (const item of releaseOrderItems(draft)) if (item.state === 'queued' || item.state === 'awaiting-approval') item.state = 'cancelled';
       this.event(draft, `${releaseActorName(operator)} ${alsoRunning ? '停下了这张发布单，正在发的也一起停' : '取消了还没开始的部分'}`, 'warn');
     });
-    if (alsoRunning) for (const item of releaseOrderItems(this.get(id))) if (item.runId && item.state === 'running') this.releases.cancelRelease(item.runId, operator);
+    // 正在启动、但执行记录已入库的也算正在发。
+    if (alsoRunning) for (const item of releaseOrderItems(this.get(id))) if (item.runId && (item.state === 'running' || item.state === 'starting')) this.releases.cancelRelease(item.runId, operator);
+    // 上一步还没走完时 advance 会直接返回，所以先在这里把停下的结果记进单子，不等下一拍。
+    this.syncRuns(id);
     await this.advance(id);
     await this.persist(order.projectId);
     return this.get(id);
@@ -309,6 +312,11 @@ export class ReleaseOrderService {
       const current = order.waves[index];
       if (!current.items.every(isReleaseOrderItemSettled)) return;
       if (current.items.some(item => item.state === 'failed')) { this.halt(id, index, '有环境失败，后面的波次已停下'); return; }
+      // 单次执行被取消或被停机打断，不能当成前一波验证通过。整单取消已有自己的收尾。
+      if (!order.cancelledAt && current.items.some(item => item.state === 'cancelled')) {
+        this.halt(id, index, '有环境在发布完成前中断，后面的波次已停下');
+        return;
+      }
       const last = index === order.waves.length - 1;
       if (last || order.cancelledAt || !current.items.some(item => item.state === 'success') || !current.observeMin) continue;
       if (!current.observeUntil) {
@@ -395,7 +403,10 @@ export class ReleaseOrderService {
       const drain = selfUpdateDrainBlockReason(this.now());
       if (drain) throw new Error(drain);
       if (this.stopped) throw new Error('CDS 正在停止，还没有开始');
-      if (this.get(id).cancelledAt) throw new Error('发布单已停下，没有开始');
+      // 执行记录一旦挂到单子上，就由 cancel(alsoRunning) 决定是否停它。
+      // 落盘后重验准入时，不能把「只取消排队」扩大成停止已登记的执行。
+      const current = this.get(id);
+      if (current.cancelledAt && !this.item(current, targetId).runId) throw new Error('发布单已停下，没有开始');
     };
     try {
       let run: ReleaseRun;
@@ -403,7 +414,7 @@ export class ReleaseOrderService {
         const latest = this.state.getReleaseRuns({ targetId })[0];
         if (!latest) throw new Error('这个环境没有可回滚的发布记录');
         assertDispatchAllowed();
-        run = await this.releases.startRollback(latest.releaseId, order.createdBy, item.rollbackReleaseId, undefined, item.authorizationId, id);
+        run = await this.releases.startRollback(latest.releaseId, order.createdBy, item.rollbackReleaseId, undefined, item.authorizationId, id, assertDispatchAllowed);
       } else {
         const version = this.resolveVersion(order.projectId, order.commitSha);
         if (!version.ok) throw new Error(version.reason);
@@ -421,7 +432,8 @@ export class ReleaseOrderService {
         this.update(id, draft => { const row = this.item(draft, targetId); row.state = 'queued'; row.startedAt = undefined; });
         return;
       }
-      this.settle(id, targetId, this.get(id).cancelledAt ? 'cancelled' : 'failed', run?.errorMessage || text(error));
+      const cancelled = run ? run.failure?.code === 'release.cancelled' : !!this.get(id).cancelledAt;
+      this.settle(id, targetId, cancelled ? 'cancelled' : 'failed', run?.errorMessage || text(error));
     }
   }
 
@@ -438,7 +450,7 @@ export class ReleaseOrderService {
   /** 执行结果只认 ReleaseRun；占用没释放完（收尾中）先不往下走。 */
   private syncRuns(id: string): void {
     for (const item of releaseOrderItems(this.get(id))) {
-      if (item.state !== 'running' || !item.runId) continue;
+      if ((item.state !== 'running' && item.state !== 'starting') || !item.runId) continue;
       const run = this.state.getReleaseRun(item.runId);
       if (!run) { this.settle(id, item.targetId, 'failed', '执行记录已不存在，请核对线上实际版本'); continue; }
       if (!isReleaseRunTerminal(run.status) || this.releases.isTargetBusy(item.targetId).busy) continue;

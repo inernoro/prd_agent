@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Button } from '@/components/design/Button';
 import { TipsEntryButton } from '@/components/daily-tips/TipsEntryButton';
 import { Select } from '@/components/design/Select';
+import './users-mobile.css';
 import { useBreakpoint } from '@/hooks/useBreakpoint';
 import { MobileBottomSheet } from '@/components/mobile/MobileBottomSheet';
 import { Dialog } from '@/components/ui/Dialog';
@@ -195,6 +196,7 @@ export default function UsersPage() {
   const [rateLimitGlobalMaxConcurrent, setRateLimitGlobalMaxConcurrent] = useState(100);
 
   // 批量操作
+  const [expandedUserId, setExpandedUserId] = useState<string | null>(null);
   const [selectedUserIds, setSelectedUserIds] = useState<Set<string>>(new Set());
   const [bulkDeleting, setBulkDeleting] = useState(false);
   const currentUserId = useAuthStore((s) => s.user?.userId);
@@ -1116,16 +1118,19 @@ export default function UsersPage() {
             </div>
           ) : (
             <div className="overflow-x-auto">
-              <table className="w-full min-w-[1100px] text-[12px]">
+              <table className="users-directory w-full min-w-[1100px] text-[12px]">
                 <thead>
                   <tr style={{ borderBottom: '1px solid var(--border-primary)' }}>
                     <th className="text-left py-2 px-2 font-medium w-8" style={{ color: 'var(--text-tertiary)' }}>
-                      <input
-                        type="checkbox"
-                        checked={items.filter((u) => u.userId !== currentUserId).length > 0 && items.filter((u) => u.userId !== currentUserId).every((u) => selectedUserIds.has(u.userId))}
-                        onChange={toggleSelectAll}
-                        className="accent-[var(--accent-gold)]"
-                      />
+                      <label className="contents max-md:inline-flex max-md:size-11 max-md:items-center max-md:justify-center">
+                        <input
+                          type="checkbox"
+                          aria-label="选择本页全部用户"
+                          checked={items.filter((u) => u.userId !== currentUserId).length > 0 && items.filter((u) => u.userId !== currentUserId).every((u) => selectedUserIds.has(u.userId))}
+                          onChange={toggleSelectAll}
+                          className="accent-[var(--accent-gold)]"
+                        />
+                      </label>
                     </th>
                     <th className="text-left py-2 px-2 font-medium" style={{ color: 'var(--text-tertiary)' }}>用户</th>
                     <th className="text-center py-2 px-2 font-medium" style={{ color: 'var(--text-tertiary)' }}>角色</th>
@@ -1159,23 +1164,27 @@ export default function UsersPage() {
                     return (
                       <tr
                         key={u.userId}
+                        data-expanded={expandedUserId === u.userId}
                         className="group transition-colors hover-bg-soft/[0.03]"
                         style={{ borderBottom: '1px solid var(--border-primary)' }}
                       >
                         {/* 选择框 */}
-                        <td className="py-2 px-2">
+                        <td data-field="选择" className="py-2 px-2">
                           {u.userId !== currentUserId ? (
-                            <input
-                              type="checkbox"
-                              checked={selectedUserIds.has(u.userId)}
-                              onChange={() => toggleUserSelection(u.userId)}
-                              className="accent-[var(--accent-gold)] cursor-pointer"
-                            />
+                            <label className="contents max-md:inline-flex max-md:size-11 max-md:items-center max-md:justify-center">
+                              <input
+                                type="checkbox"
+                                aria-label={`选择 ${displayName}`}
+                                checked={selectedUserIds.has(u.userId)}
+                                onChange={() => toggleUserSelection(u.userId)}
+                                className="accent-[var(--accent-gold)] cursor-pointer"
+                              />
+                            </label>
                           ) : <span className="inline-block w-[13px]" />}
                         </td>
 
                         {/* 用户信息：头像 + 名称 + 用户名 */}
-                        <td className="py-2 px-2">
+                        <td data-field="用户" className="py-2 px-2">
                           <div className="flex items-center gap-2.5">
                             <UserProfilePopover
                               userId={u.userId}
@@ -1212,7 +1221,19 @@ export default function UsersPage() {
                                 )}
                               </div>
                             </UserProfilePopover>
-                            <div className="min-w-0">
+                            {isMobile ? (
+                              <button type="button" className="min-h-11 min-w-0 flex-1 text-left"
+                                aria-expanded={expandedUserId === u.userId}
+                                aria-label={`${displayName} 的账号详情`}
+                                onClick={() => setExpandedUserId(prev => prev === u.userId ? null : u.userId)}>
+                                <span className="block text-sm font-semibold text-token-primary">
+                                  {displayName}{isBot && ' · BOT'}
+                                </span>
+                                <span className="block text-xs text-token-secondary">@{u.username}</span>
+                                <span className="text-xs font-medium text-token-secondary">{expandedUserId === u.userId ? '收起详情' : '展开详情'}</span>
+                              </button>
+                            ) : (
+                              <div className="min-w-0">
                               <div className="flex items-center gap-1.5">
                                 <span className="text-[12px] font-semibold truncate max-w-[140px] text-token-primary" title={displayName}>
                                   {displayName}
@@ -1227,11 +1248,12 @@ export default function UsersPage() {
                                 @{u.username}
                               </div>
                             </div>
+                            )}
                           </div>
                         </td>
 
                         {/* 角色 */}
-                        <td className="py-2 px-2 text-center whitespace-nowrap">
+                        <td data-field="角色" className="py-2 px-2 text-center whitespace-nowrap">
                           <span
                             className="inline-flex items-center gap-0.5 text-[10px] font-bold px-1.5 py-0.5 rounded"
                             style={{ background: rm.bg, border: `1px solid ${rm.border}`, color: rm.color }}
@@ -1242,7 +1264,7 @@ export default function UsersPage() {
                         </td>
 
                         {/* 权限（systemRoleKey）*/}
-                        <td className="py-2 px-2 text-center whitespace-nowrap">
+                        <td data-field="权限" className="py-2 px-2 text-center whitespace-nowrap">
                           {u.systemRoleKey ? (
                             <span
                               className="inline-block text-[10px] font-mono px-1.5 py-0.5 rounded"
@@ -1263,7 +1285,7 @@ export default function UsersPage() {
                         </td>
 
                         {/* 米多 SSO */}
-                        <td className="py-2 px-2 text-center whitespace-nowrap">
+                        <td data-field="米多 SSO" className="py-2 px-2 text-center whitespace-nowrap">
                           {u.miduoSsoSubjectMasked ? (
                             <span
                               className="inline-flex items-center gap-1 text-[10px] font-mono px-1.5 py-0.5 rounded"
@@ -1278,7 +1300,7 @@ export default function UsersPage() {
                         </td>
 
                         {/* 账户启用状态独立于临时登录限制；两者可以同时存在。 */}
-                        <td className="py-2 px-2 text-center whitespace-nowrap">
+                        <td data-field="状态" className="py-2 px-2 text-center whitespace-nowrap">
                           {u.status === 'Active' ? (
                             <span className="inline-block text-[10px] font-medium px-1.5 py-0.5 rounded" style={{ background: 'rgba(34,197,94,0.12)', color: 'var(--semantic-success-text)' }}>
                               已启用
@@ -1299,39 +1321,39 @@ export default function UsersPage() {
                         </td>
 
                         {/* 群组数 */}
-                        <td className="py-2 px-2 text-center">
+                        <td data-field="群组" className="py-2 px-2 text-center">
                           <StatCell icon={FolderOpen} value={u.groupCount} />
                         </td>
 
                         {/* 任务数 (30d) */}
-                        <td className="py-2 px-2 text-center">
+                        <td data-field="任务（30 天）" className="py-2 px-2 text-center">
                           <StatCell icon={Zap} value={u.totalRunCount} />
                         </td>
 
                         {/* 图片数 (30d) */}
-                        <td className="py-2 px-2 text-center">
+                        <td data-field="图片（30 天）" className="py-2 px-2 text-center">
                           <StatCell icon={Image} value={u.totalImageCount} />
                         </td>
 
                         {/* 缺陷数 (30d) */}
-                        <td className="py-2 px-2 text-center">
+                        <td data-field="缺陷（30 天）" className="py-2 px-2 text-center">
                           <StatCell icon={Bug} value={u.defectCount} />
                         </td>
 
                         {/* 最后活跃 */}
-                        <td className="py-2 px-2 whitespace-nowrap text-token-muted">
+                        <td data-field="最后活跃" className="py-2 px-2 whitespace-nowrap text-token-muted">
                           {fmtRelativeTime(u.lastActiveAt || u.lastLoginAt) || (
                             <span style={{ color: 'var(--text-tertiary)' }}>-</span>
                           )}
                         </td>
 
                         {/* 创建时间 */}
-                        <td className="py-2 px-2 whitespace-nowrap text-token-muted">
+                        <td data-field="创建时间" className="py-2 px-2 whitespace-nowrap text-token-muted">
                           {u.createdAt ? new Date(u.createdAt).toLocaleDateString() : '-'}
                         </td>
 
                         {/* 操作 */}
-                        <td className="py-2 px-2 text-right">
+                        <td data-field="操作" className="py-2 px-2 text-right">
                           <DropdownMenu.Root>
                             <DropdownMenu.Trigger asChild>
                               <button
@@ -1347,7 +1369,7 @@ export default function UsersPage() {
                                 side="bottom"
                                 align="end"
                                 sideOffset={4}
-                                className="rounded-lg p-1 min-w-[160px]"
+                                className="users-row-menu rounded-lg p-1 min-w-[160px]"
                                 style={{ zIndex: 90, ...glassPanel }}
                               >
                                 <DropdownMenu.Item

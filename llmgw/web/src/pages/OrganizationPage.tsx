@@ -321,12 +321,20 @@ export function OrganizationPage() {
               {!visibleMembers.length ? <div role="status" className="lg-org-empty">{memberSearch ? '没有匹配的成员，请更换姓名或账号。' : '当前分类下还没有成员。'}</div> : null}
               <div className="lg-members-desktop" style={{ overflowX: 'auto' }}>
                 <table className="a3-table">
+                  <colgroup>
+                    <col style={{ width: '26%' }} />
+                    <col style={{ width: '17%' }} />
+                    <col style={{ width: '21%' }} />
+                    <col className="a3-col-org-team" style={{ width: '16%' }} />
+                    <col style={{ width: '10%' }} />
+                    <col style={{ width: '10%' }} />
+                  </colgroup>
                   <thead>
                     <tr>
                       <th style={TABLE_HEAD_CELL}>成员 / 账号</th>
                       <th style={TABLE_HEAD_CELL}>登录授权方式</th>
                       <th style={TABLE_HEAD_CELL}>权限范围</th>
-                      <th style={TABLE_HEAD_CELL}>所属团队</th>
+                      <th className="a3-col-org-team" style={TABLE_HEAD_CELL}>所属团队</th>
                       <th style={TABLE_HEAD_CELL}>状态</th>
                       <th style={TABLE_HEAD_CELL} />
                     </tr>
@@ -368,7 +376,7 @@ export function OrganizationPage() {
                               <small>{roleMeta.detail}</small>
                             </div>
                           </td>
-                          <td style={TABLE_CELL_MUTED}>{teamNames || '—'}</td>
+                          <td className="a3-col-org-team" style={TABLE_CELL_MUTED}>{teamNames || '—'}</td>
                           <td style={TABLE_CELL}>
                             <span className="a3-st">
                               <Dot tone={member.status === 'active' ? 'ok' : 'off'} />
@@ -490,7 +498,7 @@ export function OrganizationPage() {
                 租户是数据、预算、密钥和审计的隔离边界，由服务端登录会话确定，请求体和自定义 tenantId header 都改不了它。
                 租户级总限制与 appCaller、接入密钥的细粒度限制同时生效，任一层触顶都会拒绝请求。
               </Prose>
-              <TutorialLink chapter="chapter-05">查看教程：第 5 章 团队与成员</TutorialLink>
+              <TutorialLink chapter="team-01-tenants-roles-and-audit">查看教程：租户、团队、角色权限与审计</TutorialLink>
             </DetailsBlock>
           </>
         )}
