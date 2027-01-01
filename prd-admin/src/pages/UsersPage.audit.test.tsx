@@ -68,9 +68,11 @@ it('从用户管理选人、核对名单、输入确认、查看回执并展开�
     { ...base, eventId: 'event', parentId: 'work', stage: 'completion', result: 'removed' },
   ];
   mocks.queryAccounts.mockResolvedValueOnce({ success: true, data: { head: 4, gaps: ['delivery:work'], events } })
-    .mockResolvedValue({ success: true, data: { head: 6, gaps: [], events: [...events,
+    .mockResolvedValue({ success: true, data: { head: 8, gaps: ['delivery:work-c'], events: [...events,
       { ...base, eventId: 'retry', parentId: 'work', stage: 'retry', result: 'resuming' },
       { ...base, eventId: 'delivery', parentId: 'event', stage: 'delivery', result: 'redelivered' },
+      { ...base, targetId: 'c', eventId: 'work-c', stage: 'work', result: 'persisted' },
+      { ...base, targetId: 'c', eventId: 'event-c', parentId: 'work-c', stage: 'completion', result: 'removed' },
     ] } });
   await act(async () => root.render(<MemoryRouter><UsersPage /></MemoryRouter>));
   await act(async () => host.querySelector<HTMLInputElement>('[aria-label="选择 合成乙"]')!.click());
@@ -93,7 +95,8 @@ it('从用户管理选人、核对名单、输入确认、查看回执并展开�
   expect(document.body.textContent).toContain('送达待确认');
   expect(document.body.textContent).not.toContain('双份回执已确认');
   await act(async () => button('查询').click());
-  expect(document.body.textContent).toContain('后台接手 1 次 · 双份回执已确认');
+  expect(document.body.textContent).toContain('目标 b · 后台接手 1 次 · 双份回执已确认');
+  expect(document.body.textContent).toContain('目标 c · 后台接手 0 次 · 送达待确认');
   expect(document.body.textContent).toContain('其他下游结果未知');
   const recovery = { operationId: 'recovery', confirmation: '恢复账号' };
   mocks.prepareAccounts.mockResolvedValue({ success: true, data: { ...recovery, items: [{ ...target, state: 'removed' }] } });

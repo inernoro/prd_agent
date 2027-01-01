@@ -92,7 +92,9 @@ function AuditHistory({ initial, restore }: { initial?: { field: string; value: 
   }, [initial?.field, initial?.value, invalidateQuery]);
   const chain = query.field === 'operationId' || query.field === 'eventId';
   const work = chain ? data?.events.filter(e => e.stage === 'work') ?? [] : [];
-  const waiting = new Set(data?.gaps.filter(g => g.startsWith('delivery:')).map(g => g.slice(9)));
+  const waiting = new Set(data?.gaps);
+  const deliveryKeys = new Set(work.map(item => 'delivery:' + item.eventId));
+  const unresolvedLinks = data?.gaps.some(gap => !deliveryKeys.has(gap));
   const deliveries = new Set(data?.events.filter(e => e.stage === 'delivery').map(e => e.parentId));
   return <div className="flex min-h-0 flex-col gap-3" style={{ height: 'min(60dvh, 570px)' }}>
     <div className="flex flex-wrap gap-2" aria-label="按操作快速查询" role="group">
@@ -119,9 +121,10 @@ function AuditHistory({ initial, restore }: { initial?: { field: string; value: 
         {work.map(item => {
           const outcome = data.events.find(e => e.stage === 'completion' && e.parentId === item.eventId);
           const retries = data.events.filter(e => e.stage === 'retry' && e.parentId === item.eventId).length;
-          const confirmed = !data.gaps.length && outcome && deliveries.has(outcome.eventId);
+          const pending = waiting.has('delivery:' + item.eventId);
+          const confirmed = !unresolvedLinks && !pending && outcome && deliveries.has(outcome.eventId);
           return <p key={item.eventId}>目标 {item.targetId} · 后台接手 {retries} 次 · {confirmed ? '双份回执已确认'
-            : waiting.has(item.eventId) ? '送达待确认' : '关联待核验'}</p>;
+            : pending ? '送达待确认' : '关联待核验'}</p>;
         })}
         <p className="text-xs text-token-secondary">仅核对账号变更与审计送达。其他下游结果未知，后台补送不会再次修改账号。</p>
       </div>}
