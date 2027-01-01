@@ -18,6 +18,11 @@ using Xunit.Abstractions;
 
 namespace PrdAgent.Api.Tests;
 
+// 真实时钟验证 3.8 秒整页预算和取消。不要让其他测试集合占满线程池，延迟计时器回调。
+[CollectionDefinition(nameof(HistoricalAssetProbeTiming), DisableParallelization = true)]
+public sealed class HistoricalAssetProbeTiming;
+
+[Collection(nameof(HistoricalAssetProbeTiming))]
 public class HistoricalAssetUrlResolverTests(ITestOutputHelper output)
 {
     [Fact]
