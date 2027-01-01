@@ -11,11 +11,13 @@ from pathlib import Path
 import re
 import shutil
 import socket
+import struct
 import subprocess
 import sys
 import time
 
 DATABASES = ('prdagent', 'llm_gateway', 'admin')
+STREAM_ORDER = (*DATABASES, 'log-archive-index')
 
 
 def digest(path):
@@ -30,11 +32,115 @@ def write_json(path, value):
     temporary.replace(path)
 
 
+def inspect_active(active, host, status):
+    """Never replay an uncertain start. Retain terminal failures for diagnosis."""
+    if not active.exists():
+        return None
+    current = json.loads(active.read_text())
+    stamp = current['stamp']
+    if current['sourceHost'] != host or not re.fullmatch(r'[0-9]{8}T[0-9]{6}Z', stamp):
+        raise ValueError('Invalid active backup identity')
+    state = status(stamp)['status']
+    # The source refuses to start an identity older than 24 h. Do not retry
+    # an unknown request while the source could still accept the old identity.
+    started = dt.datetime.strptime(stamp, '%Y%m%dT%H%M%SZ').replace(tzinfo=dt.timezone.utc)
+    expired = state == 'pending' and dt.datetime.now(dt.timezone.utc) - started > dt.timedelta(days=1)
+    if state == 'failed' or expired or (current.get('stream') and state == 'streamed'):
+        # A stream cannot be resumed at an arbitrary offset. Its files and all
+        # evidence survive this rotation, including any unacknowledged receipt.
+        target = active.with_name('retired-' + stamp + '.json')
+        if target.exists():
+            raise RuntimeError('Retired marker already exists')
+        active.rename(target)
+        print('Retired prior attempt: ' + stamp + ' source=' + state, file=sys.stderr, flush=True)
+        return None
+    if current.get('stream') or state not in ('running', 'completed'):
+        raise RuntimeError('Active operation unresolved; inspect source before retry')
+    return stamp
+
+
+def receive_stream(stream, backup, reserve):
+    """A zero-length frame ends one archive. Require all four and clean EOF."""
+    rows = {}
+    for label in STREAM_ORDER:
+        name = label + '.archive.gz'
+        print('Receiving backup: ' + label, flush=True)
+        with (backup / (name + '.partial')).open('xb') as output:
+            while True:
+                header = stream.read(4)
+                if len(header) != 4:
+                    raise EOFError('Truncated backup header')
+                size, = struct.unpack('!I', header)
+                if not size:
+                    break
+                if size > 256 * 1024 or shutil.disk_usage(backup).free < reserve + size:
+                    raise RuntimeError('Invalid frame or offsite reserve would be exceeded')
+                block = stream.read(size)
+                if len(block) != size:
+                    raise EOFError('Truncated backup body')
+                output.write(block)
+            output.flush()
+            os.fsync(output.fileno())
+            if not output.tell():
+                raise RuntimeError('Empty archive')
+            rows[name] = output.tell()
+    if stream.read(1):
+        raise RuntimeError('Unexpected bytes after last archive')
+    return rows
+
+
+def check_stream(backup, state, sizes):
+    expected = state.get('stream', {})
+    if state.get('status') != 'streamed' or set(expected) != set(sizes):
+        raise ValueError('Incomplete source snapshot')
+    for name, size in sizes.items():
+        partial = backup / (name + '.partial')
+        if expected[name] != {'bytes': size, 'sha256': digest(partial)}:
+            raise ValueError('Stream differs from source')
+        with gzip.open(partial, 'rb') as stream:
+            while stream.read(4 * 1024 * 1024):
+                pass
+        partial.replace(backup / name)
+    return expected
+
+
+def receive_spooled(database, backup, stamp, reserve, status, rpc):
+    name = database + '.archive.gz'
+    print('Waiting for complete source archive: ' + database, flush=True)
+    deadline = time.monotonic() + 8 * 3600
+    while True:
+        state = status(stamp)
+        row = state['files'].get(name, {})
+        if row.get('sha256'):
+            break
+        if state['status'] == 'failed' or time.monotonic() > deadline:
+            raise RuntimeError('Source backup failed or timed out')
+        time.sleep(15)
+
+    if shutil.disk_usage(backup).free < row['bytes'] + reserve:
+        raise RuntimeError('Offsite reserve would be exceeded')
+    partial = backup / (name + '.partial')
+    offset = partial.stat().st_size if partial.exists() else 0
+    if offset > row['bytes']:
+        raise RuntimeError('Partial backup is larger than source; retain for inspection')
+    print('Receiving ' + database + ' from offset ' + str(offset), flush=True)
+    with partial.open('ab') as out:
+        rpc('read ' + stamp + ' ' + name + ' ' + str(offset), stdout=out, timeout=12 * 3600)
+    if partial.stat().st_size != row['bytes'] or digest(partial) != row['sha256']:
+        raise RuntimeError('Offsite archive differs from source; retain partial for inspection')
+    with gzip.open(partial, 'rb') as stream:
+        while stream.read(4 * 1024 * 1024):
+            pass
+    partial.replace(backup / name)
+    return row
+
+
 def main():
     os.umask(0o077)
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--config', required=True)
     parser.add_argument('--source-stamp', help='Adopt a source dump that was already started and inspected')
+    parser.add_argument('--stream', action='store_true', help='Stream new snapshots directly to the mounted backup vault')
     args = parser.parse_args()
     config = json.loads(Path(args.config).read_text())
     if config.get('vaultMount') and not os.path.ismount(config['vaultMount']):
@@ -58,27 +164,28 @@ def main():
         return json.loads(rpc('status ' + stamp, capture_output=True, text=True, timeout=60).stdout)
 
     active = base / 'active.json'
-    if active.exists():
-        current = json.loads(active.read_text())
-        stamp = current['stamp']
-        if current['sourceHost'] != config['host']:
-            raise ValueError('Active backup belongs to another source')
-    else:
-        if shutil.disk_usage(base).free < config.get('minimumFreeGiB', 100) * 1024 ** 3:
-            raise RuntimeError('Offsite reserve is below safety threshold; existing backups retained')
+    reserve = config.get('minimumFreeGiB', 100) * 1024 ** 3
+    if shutil.disk_usage(base).free < reserve:
+        raise RuntimeError('Offsite reserve is below safety threshold; existing backups retained')
+    if args.stream and (not config.get('vaultMount') or not base.is_relative_to(Path(config['vaultMount']).resolve())):
+        raise RuntimeError('Stream destination must be on the mounted backup vault')
+    stamp = inspect_active(active, config['host'], status)
+    streaming = args.stream and not stamp and not args.source_stamp
+    if not stamp:
         stamp = args.source_stamp or dt.datetime.now(dt.timezone.utc).strftime('%Y%m%dT%H%M%SZ')
         if not re.fullmatch(r'[0-9]{8}T[0-9]{6}Z', stamp):
             raise ValueError('Invalid source identity')
         if args.source_stamp and status(stamp)['status'] not in ('running', 'completed'):
             raise ValueError('Existing source dump is not running or completed')
-        write_json(active, {'stamp': stamp, 'sourceHost': config['host']})
         # Persist identity before requesting start: an unknown result is inspected, never replayed.
-        if not args.source_stamp:
-            rpc('start ' + stamp, capture_output=True, timeout=60)
+        if not streaming:
+            write_json(active, {'stamp': stamp, 'sourceHost': config['host']})
+            if not args.source_stamp:
+                rpc('start ' + stamp, capture_output=True, timeout=60)
     if not re.fullmatch(r'[0-9]{8}T[0-9]{6}Z', stamp):
         raise ValueError('Invalid active identity')
     backup = base / stamp
-    backup.mkdir(exist_ok=True, mode=0o700)
+    backup.mkdir(exist_ok=not streaming, mode=0o700)
     manifest_path = backup / 'manifest.json'
     manifest = json.loads(manifest_path.read_text()) if manifest_path.exists() else {
         'startedAt': dt.datetime.now(dt.timezone.utc).isoformat(), 'sourceHost': config['host'],
@@ -95,37 +202,24 @@ def main():
                 rpc('config ' + name, stdout=out, timeout=60)
         manifest['configuration'] = [{'file': p.name, 'bytes': p.stat().st_size, 'sha256': digest(p)}
                                      for p in backup.iterdir() if '.snapshot' in p.name]
+        streamed = {}
+        if streaming:
+            write_json(active, {'stamp': stamp, 'sourceHost': config['host'], 'stream': True})
+            with subprocess.Popen(['timeout', '12h', *ssh, 'stream ' + stamp],
+                                  stdin=subprocess.DEVNULL, stdout=subprocess.PIPE) as proc:
+                sizes = receive_stream(proc.stdout, backup, reserve)
+                if proc.wait():
+                    raise RuntimeError('Backup stream did not finish')
+            streamed = check_stream(backup, status(stamp), sizes)
         for database in DATABASES:
             name = database + '.archive.gz'
             completed = next((row for row in manifest['archives'] if row['database'] == database), None)
             if completed and (backup / name).is_file() and digest(backup / name) == completed['sha256']:
                 continue
-            print('Waiting for complete source archive: ' + database, flush=True)
-            deadline = time.monotonic() + 8 * 3600
-            while True:
-                state = status(stamp)
-                row = state['files'].get(name, {})
-                if row.get('sha256'):
-                    break
-                if state['status'] == 'failed' or time.monotonic() > deadline:
-                    raise RuntimeError('Source backup failed or timed out')
-                time.sleep(15)
-            reserve = config.get('minimumFreeGiB', 100) * 1024 ** 3
-            if shutil.disk_usage(base).free < row['bytes'] + reserve:
-                raise RuntimeError('Offsite reserve would be exceeded')
-            partial = backup / (name + '.partial')
-            offset = partial.stat().st_size if partial.exists() else 0
-            if offset > row['bytes']:
-                raise RuntimeError('Partial backup is larger than source; retain for inspection')
-            print('Receiving ' + database + ' from offset ' + str(offset), flush=True)
-            with partial.open('ab') as out:
-                rpc('read ' + stamp + ' ' + name + ' ' + str(offset), stdout=out, timeout=12 * 3600)
-            if partial.stat().st_size != row['bytes'] or digest(partial) != row['sha256']:
-                raise RuntimeError('Offsite archive differs from source; retain partial for inspection')
-            with gzip.open(partial, 'rb') as stream:
-                while stream.read(4 * 1024 * 1024):
-                    pass
-            partial.replace(backup / name)
+            if streaming:
+                row = streamed[name]
+            else:
+                row = receive_spooled(database, backup, stamp, reserve, status, rpc)
             for suffix in ('.dump.log', '.started', '.completed'):
                 with (backup / (database + suffix)).open('wb') as out:
                     rpc('read ' + stamp + ' ' + database + suffix + ' 0', stdout=out, timeout=60)
@@ -136,18 +230,19 @@ def main():
             write_json(manifest_path, manifest)
             print('SHA256 and gzip verified: ' + database, flush=True)
         deadline = time.monotonic() + 300
-        while status(stamp)['status'] != 'completed':
+        while not streaming and status(stamp)['status'] != 'completed':
             if time.monotonic() > deadline:
                 raise RuntimeError('Source did not publish a complete index snapshot')
             time.sleep(5)
         with (backup / 'indexes.json').open('wb') as out:
             rpc('read ' + stamp + ' indexes.json 0', stdout=out, timeout=60)
         supplement_name = 'log-archive-index.archive.gz'
-        supplement = status(stamp)['files'].get(supplement_name, {})
+        supplement = streamed[supplement_name] if streaming else status(stamp)['files'].get(supplement_name, {})
         if not supplement.get('sha256'):
             raise RuntimeError('Post-dump archive directory snapshot is required')
-        with (backup / supplement_name).open('wb') as out:
-            rpc('read ' + stamp + ' ' + supplement_name + ' 0', stdout=out, timeout=600)
+        if not streaming:
+            with (backup / supplement_name).open('wb') as out:
+                rpc('read ' + stamp + ' ' + supplement_name + ' 0', stdout=out, timeout=600)
         if digest(backup / supplement_name) != supplement['sha256']:
             raise RuntimeError('Archive directory checksum mismatch')
         with gzip.open(backup / supplement_name, 'rb') as stream:
@@ -171,7 +266,8 @@ def main():
         subprocess.run([sys.executable, str(Path(__file__).with_name('prd-agent-isolated-restore.py')),
                         '--backup', str(backup), '--work', str(work)], check=True)
         proof = json.loads((work / 'result.json').read_text())
-        if proof.get('status') != 'passed' or not proof.get('isolatedProcessStopped'):
+        if (proof.get('status') != 'passed' or not proof.get('isolatedProcessStopped')
+                or proof.get('coldArchiveReferences', {}).get('missing') != 0):
             raise RuntimeError('Isolated restore proof incomplete')
         # Only disposable data belonging to this stopped drill is removed.
         shutil.rmtree(work / 'data')
@@ -189,6 +285,8 @@ def main():
             'restoreReportSha256': digest(report / 'result.json')}
         done = rpc('receipt ' + stamp, input=json.dumps(receipt), capture_output=True, text=True, timeout=600)
         manifest['sourceRetention'] = json.loads(done.stdout)
+        if manifest['sourceRetention'].get('receiptStored') is not True:
+            raise RuntimeError('Source did not confirm restore receipt')
         write_json(manifest_path, manifest)
         write_json(base / 'latest.json', {'folder': str(backup), 'manifestSha256': digest(manifest_path)})
         active.unlink()
