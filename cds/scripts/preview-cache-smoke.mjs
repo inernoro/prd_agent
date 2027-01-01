@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import http from 'node:http';
 import { chromium } from 'playwright';
+import { previewCacheScope } from '../dist/services/preview-cache-policy.js';
 import { ProxyHandler } from '../dist/forwarder/proxy-handler.js';
 
 const sha = bytes => createHash('sha256').update(bytes).digest('hex');
@@ -98,9 +99,14 @@ const proxy = new ProxyHandler();
 let browser;
 try {
   const upstreamPort = await listen(origin);
-  const port = await listen((req, res) => void proxy.handle(req, res, {
-    _id: 'preview', branchId: 'fixture', host: 'localhost', upstreamPort, weight: 100,
-  }));
+  const port = await listen((req, res) => {
+    const route = { projectId: 'project-a', branchId: 'fixture', profileId: 'web', host: '127.0.0.1' };
+    const rule = { id: 'build', ...route, urls: current.map(a => a.url) };
+    const project = { id: route.projectId, customEnv: { CDS_PREVIEW_CACHE_RULES: JSON.stringify([rule]) } };
+    void proxy.handle(req, res, {
+      _id: 'preview', ...route, previewCache: previewCacheScope(project, route), upstreamPort, weight: 100,
+    });
+  });
   const base = 'http://127.0.0.1:' + port;
   for (const a of current) await check(base, a);
   browser = await chromium.launch({ executablePath: process.env.CDS_CHROMIUM_PATH || undefined });
