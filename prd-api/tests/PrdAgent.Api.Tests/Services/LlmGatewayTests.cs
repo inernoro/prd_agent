@@ -17,6 +17,9 @@ namespace PrdAgent.Api.Tests.Services;
 /// 2. GatewayLLMClient 正确委托到 Gateway
 /// 3. 三级模型调度逻辑正确触发
 /// </summary>
+// 结束帧后的 500 ms 用量窗口与调用方 1 秒超时共用线程池。沿用真实网关时序集合，
+// 避免其他集合占满线程后两个计时器一起到期。保留心跳、取消和耗时断言。
+[Collection(nameof(PrdAgent.Api.Tests.Gateway.GatewayRecoveryTiming))]
 public class LlmGatewayTests
 {
     [Theory]
@@ -1712,7 +1715,7 @@ public class LlmGatewayTests
             "model-a",
             new TerminalThenBlockingHttpClientFactory(upstream, () =>
             {
-                // 已读完结束帧，开始等候 usage。只计这段等待，排除冷启动、模型解析与线程调度。
+                // 已读完结束帧，开始等候 usage。从这里计时，排除冷启动与模型解析。
                 startedAt.Start();
                 cts.CancelAfter(TimeSpan.FromSeconds(1));
             }),
