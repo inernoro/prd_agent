@@ -489,7 +489,8 @@ html.video-expanded,html.video-expanded body{overflow:hidden}
 /* ── 1:1 像素级复刻 DesignQuestionView (.dc-workspace) ── */
 .dc-workspace{display:grid;gap:16px;min-width:0;margin:0 0 18px;color:var(--dw-ink)}
 .dc-workspace ul,.dc-workspace ol{list-style:none;margin:0;padding:0}
-.dc-tabbar{position:sticky;top:var(--vw-pinned-offset,0px);z-index:40;display:flex;align-items:center;gap:12px;border-bottom:1px solid var(--dw-line);background:var(--bg);padding-top:6px}
+.dc-tabbar{display:flex;align-items:center;gap:12px;border-bottom:1px solid var(--dw-line);background:var(--bg);padding-top:6px}
+@media(min-width:781px){.dc-tabbar{position:sticky;top:var(--vw-pinned-offset,0px);z-index:40}}
 .dc-tabs{display:flex;flex-wrap:wrap;gap:0 4px;flex:1 1 auto;min-width:0}
 .dc-tabs button{position:relative;display:inline-flex;align-items:center;gap:6px;min-height:40px;padding:0 12px;border:0;border-bottom:2px solid transparent;margin-bottom:-1px;border-radius:0;background:none;color:var(--dw-muted);font-size:14px;font-weight:500;cursor:pointer}
 .dc-tabs button:hover{color:var(--dw-ink);background:none}
