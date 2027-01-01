@@ -13,6 +13,6 @@ CPUQuota=150%
 MemoryMax=3G
 LimitNOFILE=65536
 TimeoutStartSec=14h
-ExecStart=/usr/bin/python3 /usr/local/lib/prd-agent-business-backup/prd-agent-linux-offsite-backup.py --config /etc/prd-agent-backup/config.json
+ExecStart=/usr/bin/python3 /usr/local/lib/prd-agent-business-backup/prd-agent-linux-offsite-backup.py --config /etc/prd-agent-backup/config.json --stream
 StandardOutput=append:/var/log/prd-agent-offsite-backup.log
 StandardError=append:/var/log/prd-agent-offsite-backup.log
