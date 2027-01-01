@@ -68,7 +68,7 @@ public class ChatAgentTurnStopTests
         var name = $"chat_turn_test_{Guid.NewGuid():N}";
         var db = new MongoDbContext(connection, name);
         var queue = new InMemoryChatAgentTurnQueue();
-        var runtime = new Mock<IClaudeSidecarRouter>(MockBehavior.Strict);
+        var runtime = new Mock<IChatAgentRuntime>(MockBehavior.Strict);
         var options = new Mock<IOptionsMonitor<ChatAgentOptions>>();
         options.SetupGet(x => x.CurrentValue).Returns(new ChatAgentOptions());
         var tools = new Mock<IAgentToolRegistry>();
@@ -124,6 +124,62 @@ public class ChatAgentTurnStopTests
         finally
         {
             await new MongoClient(connection).DropDatabaseAsync(name);
+        }
+    }
+
+    [Fact]
+    [Trait("Category", "Integration")]
+    public async Task ConcurrentSendClaimsOnlyOneTurnAndRestoresToolCardsForItsOwner()
+    {
+        var connection = Environment.GetEnvironmentVariable("MONGODB_TEST_CONNECTION") ?? "mongodb://127.0.0.1:27017";
+        var name = $"chat_claim_test_{Guid.NewGuid():N}";
+        var db = new MongoDbContext(connection, name);
+        var queue = new InMemoryChatAgentTurnQueue();
+        var runtime = new Mock<IChatAgentRuntime>();
+        var options = new Mock<IOptionsMonitor<ChatAgentOptions>>();
+        options.SetupGet(x => x.CurrentValue).Returns(new ChatAgentOptions());
+        var tools = new Mock<IAgentToolRegistry>();
+        tools.Setup(x => x.Filter(It.IsAny<IEnumerable<string>?>())).Returns(Array.Empty<AgentToolDescriptor>());
+        var service = new ChatAgentService(db, runtime.Object, tools.Object, queue,
+            Mock.Of<IChatAgentOneOffRunRegistry>(), options.Object, NullLogger<ChatAgentService>.Instance);
+        try
+        {
+            var session = await service.CreateSessionAsync("owner", null, null, default);
+            async Task<ChatAgentTurnAccepted?> SendAsync()
+            {
+                try { return await service.SendMessageAsync("owner", session.Id, "查一下资料", default); }
+                catch (InvalidOperationException ex) when (ex.Message.Contains("还有一轮")) { return null; }
+            }
+
+            var turn = Assert.Single((await Task.WhenAll(SendAsync(), SendAsync())).OfType<ChatAgentTurnAccepted>());
+            var loading = await service.ListMessagesAsync("owner", session.Id, 10, default);
+            Assert.Equal(2, loading.Count);
+            Assert.Equal(turn.Seq, loading[^1].ResumeAfterSeq);
+            runtime.Setup(x => x.RunStreamAsync(It.IsAny<SidecarRunRequest>(), It.IsAny<CancellationToken>()))
+                .Returns(Respond());
+            await service.RunTurnAsync(session.Id, turn.TurnId, default);
+            await service.SendMessageAsync("owner", session.Id, "继续上一个问题", default);
+            var messages = await service.ListMessagesAsync("owner", session.Id, 10, default);
+            Assert.Equal(4, messages.Count);
+            Assert.Equal("已查阅", messages[1].Content);
+            Assert.Null(messages[0].Tools);
+            var card = Assert.Single(messages[1].Tools!);
+            Assert.Equal("kb_search", card.Tool);
+            Assert.Equal("done", card.Status);
+            Assert.Null(messages[3].Tools);
+            Assert.Empty(await service.ListMessagesAsync("other", session.Id, 10, default));
+        }
+        finally
+        {
+            await new MongoClient(connection).DropDatabaseAsync(name);
+        }
+
+        static async IAsyncEnumerable<SidecarEvent> Respond()
+        {
+            await Task.Yield();
+            yield return new SidecarEvent { Type = SidecarEventType.ToolUse, ToolName = "kb_search", ToolUseId = "id" };
+            yield return new SidecarEvent { Type = SidecarEventType.ToolResult, ToolUseId = "id", Content = "{}" };
+            yield return new SidecarEvent { Type = SidecarEventType.Done, FinalText = "已查阅" };
         }
     }
 }

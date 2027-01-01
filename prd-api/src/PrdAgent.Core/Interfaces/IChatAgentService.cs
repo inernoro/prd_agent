@@ -53,9 +53,8 @@ public interface IChatAgentService
         string userId, string sessionId, long afterSeq, int limit, CancellationToken ct);
 
     /// <summary>
-    /// 运行时到底能不能用。**必须是运行时探测，不是常量**：对话运行时是外部 sidecar，
-    /// 没配就是真的没有。调用方据此如实告诉用户「运行时未配置」，
-    /// 而不是让人对着一个点了没反应的入口猜（no-rootless-tree）。
+    /// 检查随 API 启动的通用对话运行时配置。用户授权、模型可用性和配额在网关接单时确认。
+    /// 失败必须保留持久会话，不自动转到其他入口。
     /// </summary>
     ChatAgentRuntimeStatus GetRuntimeStatus();
 
@@ -112,7 +111,13 @@ public sealed record ChatAgentMessageView(
     long? InputTokens,
     long? OutputTokens,
     DateTime CreatedAt,
-    DateTime? CompletedAt);
+    DateTime? CompletedAt,
+    IReadOnlyList<ChatAgentToolView>? Tools = null,
+    long? ResumeAfterSeq = null);
+
+public sealed record ChatAgentToolView(
+    string ToolUseId, string Tool, string Label, string[] Steps, string Status, string? Message,
+    string? ImageUrl, string? EntryId, string? StoreName, string? Title, string? OpenPath);
 
 public sealed record ChatAgentEventView(
     long Seq,

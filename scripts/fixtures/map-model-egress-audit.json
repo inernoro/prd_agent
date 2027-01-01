@@ -935,6 +935,7 @@
       "ExcelDataReader",
       "MailKit",
       "Markdig",
+      "Microsoft.Extensions.AI",
       "Microsoft.Extensions.Caching.Memory",
       "Microsoft.Extensions.Hosting.Abstractions",
       "Microsoft.Extensions.Http",
