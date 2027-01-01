@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Button } from '@/components/design/Button';
 import { Select } from '@/components/design/Select';
@@ -24,6 +24,8 @@ const labels: Record<string, string> = {
   alreadyRemoved: '此前已移除', disabled: '账号已停用', conflict: '状态已变化，未执行',
   replayed: '已处理，本次未重复执行', notAttempted: '未执行', unconfirmed: '结果待核对，请先查审计',
   request: '请求', intent: '授权', completion: '结果', response: '响应', delivery: '送达',
+  work: '后台工作项', persisted: '随账号变更保存', retry: '账本补送', resuming: '后台接手', skipped: '批次中止',
+  witnessed: '账本和见证均已确认',
   scope: '确认名单', redelivered: '已补送', policy: '认证检查', 'account.logout': '本人退出',
   accepted: '已受理', received: '已收到', denied: '已拒绝', confirmed: '已确认', issued: '已签发',
   exception: '出现异常', error: '未完成', unknown: '未知', map: '本人登录', 'lab-view': '切换查看',
@@ -56,6 +58,7 @@ function AuditHistory({ initial, restore }: { initial?: { field: string; value: 
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(true);
   const seq = useRef(0);
+  const invalidateQuery = useCallback(() => { seq.current++; }, []);
   const canRestore = useAuthStore(s => hasEffectivePermission(s.permissions, 'users.restore', s.isRoot)
     && hasEffectivePermission(s.permissions, 'users.write', s.isRoot));
   async function search(by: string, term: string, cursor?: number) {
@@ -85,9 +88,14 @@ function AuditHistory({ initial, restore }: { initial?: { field: string; value: 
   }
   useEffect(() => {
     void search(initial?.field ?? 'recent', initial?.value ?? '');
-    return () => { seq.current++; };
-  }, [initial?.field, initial?.value]);
+    return invalidateQuery;
+  }, [initial?.field, initial?.value, invalidateQuery]);
   const chain = query.field === 'operationId' || query.field === 'eventId';
+  const work = chain ? data?.events.filter(e => e.stage === 'work') ?? [] : [];
+  const waiting = new Set(data?.gaps);
+  const deliveryKeys = new Set(work.map(item => 'delivery:' + item.eventId));
+  const unresolvedLinks = data?.gaps.some(gap => !deliveryKeys.has(gap));
+  const deliveries = new Set(data?.events.filter(e => e.stage === 'delivery').map(e => e.parentId));
   return <div className="flex min-h-0 flex-col gap-3" style={{ height: 'min(60dvh, 570px)' }}>
     <div className="flex flex-wrap gap-2" aria-label="按操作快速查询" role="group">
       {(['account.remove', 'account.restore', 'account.switch', 'login.configure'] as const).map(action =>
@@ -109,6 +117,17 @@ function AuditHistory({ initial, restore }: { initial?: { field: string; value: 
       <div className="mb-2 text-xs text-token-secondary">账本最新序号 {data.head}，已核对所列事件的双份记录。{chain ? '仅展示同一操作号内的事件。' : '最新记录在前。'}</div>
       {data.gaps.includes('partial') ? <p className="mb-2" role="status">记录跨页，完整性待独立核验。</p>
         : !!data.gaps.length && <p className="mb-2 font-medium" role="alert">有 {data.gaps.length} 个环节缺少上游事件或最终回执，结果尚未确定。</p>}
+      {work.length > 0 && !data.gaps.includes('partial') && <div className="mb-2 space-y-1 [overflow-wrap:anywhere]">
+        {work.map(item => {
+          const outcome = data.events.find(e => e.stage === 'completion' && e.parentId === item.eventId);
+          const retries = data.events.filter(e => e.stage === 'retry' && e.parentId === item.eventId).length;
+          const pending = waiting.has('delivery:' + item.eventId);
+          const confirmed = !unresolvedLinks && !pending && outcome && deliveries.has(outcome.eventId);
+          return <p key={item.eventId}>目标 {item.targetId} · 后台接手 {retries} 次 · {confirmed ? '双份回执已确认'
+            : pending ? '送达待确认' : '关联待核验'}</p>;
+        })}
+        <p className="text-xs text-token-secondary">仅核对账号变更与审计送达。其他下游结果未知，后台补送不会再次修改账号。</p>
+      </div>}
       {!data.events.length && <p className="py-8 text-center">没有匹配的审计记录。</p>}
       {data.events.map(event => {
         const who = event.identity;
@@ -117,14 +136,14 @@ function AuditHistory({ initial, restore }: { initial?: { field: string; value: 
             <strong>{label(event.action)} · {label(event.stage)} · {label(event.result)}</strong>
             <time className="text-xs text-token-secondary">{new Date(event.at).toLocaleString()}</time>
           </div>
-          <div>发起人 {label(who.actorId)}　执行身份 {label(who.effectiveId)}　来源 {label(who.source)}</div>
-          {event.targetId && <div>{event.action === 'login.configure' ? '部署' : '目标'} {event.targetId}　{event.before && stateLabel(event.before)}{event.after && ' → ' + stateLabel(event.after)}</div>}
-          {event.targets && <details><summary className="cursor-pointer">已确认 {event.targets.length} 个目标</summary>
+          <div>发起人 {label(who.actorId)} · 执行身份 {label(who.effectiveId)} · 来源 {label(who.source)}</div>
+          {event.targetId && <div>{event.action === 'login.configure' ? '部署' : '目标'} {event.targetId} {event.before && stateLabel(event.before)}{event.after && ' → ' + stateLabel(event.after)}</div>}
+          {event.targets && <details><summary className="cursor-pointer">{event.stage === 'skipped' ? '未尝试' : '已确认'} {event.targets.length} 个目标</summary>
             {event.targets.join('、')}</details>}
           <details className="text-xs text-token-secondary">
             <summary className="cursor-pointer py-1">权限、会话与关联编号</summary>
-            <div>权限 {event.permission}　会话 {who.sessionRef}</div>
-            {who.parentSessionRef && <div>上级会话 {who.parentSessionRef}　委托 {who.grantId}</div>}
+            <div>权限 {event.permission} · 会话 {who.sessionRef}</div>
+            {who.parentSessionRef && <div>上级会话 {who.parentSessionRef} · 委托 {who.grantId}</div>}
             <div>操作 {event.operationId}</div><div>请求 {event.requestId}</div>
             <div>事件 {event.eventId}</div><div>上游 {event.parentId || '本次请求起点'}</div>
           </details>
@@ -220,7 +239,7 @@ export function AccountSafetyDialog({ mode, onClose, onChanged }: {
             <div className="text-xs text-token-secondary break-all">操作号 {plan.operationId}</div>
             <div className="min-h-0 overflow-y-auto" style={{ maxHeight: '36dvh' }}>
               {plan.items.map((item, i) => <div key={item.userId} className="flex flex-wrap items-center justify-between gap-2 py-2">
-                <div className="min-w-0 break-all"><strong>{item.displayName || '未找到账号'}</strong>　{item.userId}</div>
+                <div className="min-w-0 break-all"><strong>{item.displayName || '未找到账号'}</strong> {item.userId}</div>
                 <span>{receipt ? label(receipt.items.find(r => r.userId === item.userId)?.result ?? 'unconfirmed')
                   : item.blocked ? '跳过 · ' + label(item.blocked) : (i + 1) + ' · ' + label(item.state)}</span>
               </div>)}

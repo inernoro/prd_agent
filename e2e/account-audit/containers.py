@@ -58,6 +58,8 @@ def main():
     if os.environ.get('GITHUB_ACTIONS') != 'true' or os.environ.get('DRILL_RUNNER') != 'github-hosted':
         raise RuntimeError('Only GitHub-hosted runners are supported')
     records, app = credentials()
+    if os.environ.get('DRILL_RELAY') == '1':
+        records['DRILL_RELAY'] = app['DRILL_RELAY'] = '1'
     net = 'drill-' + records['DRILL_RUN']
     docker('network','create','--internal',net)
     launched = []
@@ -79,6 +81,17 @@ def main():
         service = launch('records',records)
         wait(service,'ready')
         first = exercise('initial','sealed')
+        if records.get('DRILL_RELAY'):
+            assert first['resumedEvent'] and first['batchResults'] == ['self','pending','notAttempted']
+            assert first['oldPid'] != first['newPid'] and first['witnessedRetries'] == 1
+            observed = [json.loads(s[10:]) for s in docker('logs',service).splitlines() if s.startswith('MAP-DRILL ')]
+            accepted, = [s for s in observed if s['stage']=='acknowledgement-withheld']
+            replay, = [s for s in observed if s['stage']=='same-event-replayed']
+            assert first['pendingEvent']==first['resumedEvent']==accepted['delayedEvent']==replay['delayedEvent']
+            assert accepted['acknowledgedPair']==replay['repeatedPair']>0
+            first.update(originalSequence=accepted['acknowledgedPair'], replaySequence=replay['repeatedPair'])
+            print('MAP-PROOF', json.dumps(dict(operation=first['batchOperation'], event=first['resumedEvent'],
+                  initial=first['originalSequence'], repeated=first['replaySequence'], workerAttempts=1)))
         docker('rm','-f', launched[-1])
         first['sourceRemovedAt'] = int(time.time()*1000)
         first['protectedCutAgeMs'] = first['sourceRemovedAt'] - first['cut']
@@ -88,6 +101,14 @@ def main():
         assert first['operation'] == second['originalOperation'] != second['operation']
         assert first['originalEvent'] == second['originalEvent']
         assert first['checkpoint'] < second['checkpoint'] and second['gaps']==0
+        if records.get('DRILL_RELAY'):
+            assert all(first[k] == second[k] for k in ('resumedEvent','batchOperation','job','retry','receipt'))
+            old, new = (json.loads((Path('proof') / phase / 'resumed-events.json').read_text())
+                        for phase in ('initial', 'restore'))
+            assert old['events'] and old['events'] == new['events'] and not old['gaps'] and not new['gaps']
+            assert new['head'] > old['head']
+            print('MAP-PROOF', json.dumps(dict(recoveredOperation=second['batchOperation'],
+                  matchingEvents=len(old['events']), before=old['head'], after=new['head'])))
         Path('proof/result.json').write_text(json.dumps([first,second],indent=2))
     finally:
         if launched:

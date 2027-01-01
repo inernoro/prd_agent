@@ -107,6 +107,54 @@ class JournalTest(unittest.TestCase):
         self.assertEqual(2, len(rows))
         self.assertEqual(request, rows[0]['event'])
 
+    def test_verified_handoff_after_restart_and_replayed_receipt(self):
+        root = dict(fact(), targetId=None, identity=dict(actorId='a', effectiveId='a',
+                    source='map', sessionRef='admin-session'))
+        def child(parent, stage, result, **fields):
+            e = dict(root, eventId=uuid.uuid4().hex, parentId=parent['eventId'], stage=stage,
+                     result=result, targetId='b')
+            e.update(fields)
+            return e
+        scope = child(root, 'scope', 'confirmed', targetId=None, targets=['b','c'])
+        intent = child(scope, 'intent', 'confirmed', before='Active.QA')
+        work = child(intent, 'work', 'persisted', before='Active.QA', after='removed')
+        complete = child(work, 'completion', 'removed', before='Active.QA', after='removed')
+        tail = child(scope, 'skipped', 'notAttempted', targetId=None, targets=['c'])
+        response = child(root, 'response', 'unconfirmed', targetId=None)
+        for e in (root, scope, intent):
+            self.ledger.append(e)
+        for invalid in (dict(work, requestId='another'), dict(work, targetId='c'),
+                        dict(work, identity=dict(root['identity'], actorId='other', effectiveId='other')),
+                        dict(work, operationId=uuid.uuid4().hex), dict(work, parentId=scope['eventId']),
+                        dict(tail, targets=['b'])):
+            self.assertRaises(IntegrityError, self.ledger.append, invalid)
+        self.ledger.append(work)
+        self.assertRaises(IntegrityError, self.ledger.append, dict(work, eventId=uuid.uuid4().hex))
+        self.assertRaises(IntegrityError, self.ledger.append, dict(complete, result='restored'))
+        seq = self.ledger.append(complete)
+        self.ledger.append(tail)
+        self.ledger.append(response)
+        other = self.ledger.append(dict(fact(), at=work['at']))
+        cold = self.open()
+        self.assertEqual(['delivery:'+work['eventId']], cold.read(dict(field='eventId', value=complete['eventId']))['gaps'])
+        retry = child(work, 'retry', 'resuming')
+        cold.append(retry)
+        self.assertEqual(seq, cold.append(complete))
+        receipt = child(complete, 'delivery', 'redelivered')
+        self.assertEqual(cold.append(receipt), self.open().append(receipt))
+        self.assertRaises(IntegrityError, cold.append, dict(receipt, eventId=uuid.uuid4().hex))
+        self.assertRaises(IntegrityError, cold.append, dict(receipt, eventId=uuid.uuid4().hex,
+                                                         identity=dict(root['identity'], sessionRef='another')))
+        for event in [work,retry,complete,receipt,tail]:
+            chain = cold.read(dict(field='eventId', value=event['eventId']))
+            self.assertEqual([], chain['gaps'])
+            self.assertEqual(9, len(chain['events']))
+            self.assertNotIn(cold.primary.get(other)['event'], chain['events'])
+        self.assertTrue(gaps([root,scope,intent,work,complete,tail,response,
+                              dict(receipt, identity=dict(root['identity'], sessionRef='other'))]))
+        # Historical direct intent -> completion remains readable without inventing work.
+        self.assertFalse(gaps([root,scope,intent,dict(complete,parentId=intent['eventId']),tail,response]))
+
     def test_concurrent_append_and_queries_do_not_scan_the_archive(self):
         with ThreadPoolExecutor(max_workers=3) as pool:
             result = list(pool.map(self.ledger.append, [fact() for _ in range(3)]))

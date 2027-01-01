@@ -113,6 +113,8 @@ def axes(e):
         names.add('recent')
     if e['action'] == 'account.switch' and e['stage'] == 'intent':
         names.add(axis('issued', e['operationId']))
+    if e['stage'] in ('work', 'delivery') or (e['stage'] == 'completion' and e['result'] in ('removed','restored')):
+        names.add(axis('child-' + e['stage'], e.get('parentId')))
     for target in [e.get('targetId'), *(e.get('targets') or [])]:
         if target:
             names.add(axis('targetId', target))
@@ -148,8 +150,8 @@ def validate(event):
         raise ValueError('expected UTC')
     dt.datetime.fromisoformat(stamp.group(1))
     targets = event.get('targets')
-    if event['stage'] == 'scope' or targets is not None:
-        if (event['stage'] != 'scope' or not isinstance(targets, list) or not 1 <= len(targets) <= 200
+    if event['stage'] in ('scope','skipped') or targets is not None:
+        if (event['stage'] not in ('scope','skipped') or not isinstance(targets, list) or not 1 <= len(targets) <= 200
                 or any(not re.fullmatch('[a-zA-Z0-9_-]{1,96}', v) for v in targets)
                 or len(set(targets)) != len(targets)):
             raise ValueError('scope')
@@ -166,6 +168,67 @@ def checked(rows):
             raise IntegrityError('broken chain')
         previous = row['digest']
     return previous
+
+
+def dispatch_parent(event, lookup):
+    """Admission and offline verification use the same authenticated links. Never infer by time."""
+    stage = event['stage']
+    if stage not in ('work', 'retry', 'delivery', 'skipped') and not (
+            stage == 'completion' and event['result'] in ('removed', 'restored')):
+        return None
+    result = {'account.remove':'removed', 'account.restore':'restored'}.get(event['action'])
+    identity = event['identity']
+    if not result or identity['source'] != 'map' or identity['actorId'] != identity['effectiveId']:
+        raise IntegrityError('invalid dispatch origin')
+
+    def upstream(child, allowed):
+        key = child.get('parentId')
+        parent = lookup(key) if key else None
+        if not parent or parent['eventId'] != key or parent['stage'] not in allowed or any(
+                parent.get(k) != event.get(k) for k in ('operationId','requestId','action','identity','permission')):
+            raise IntegrityError('unbound dispatch')
+        if parent['stage'] not in ('scope','request') and parent.get('targetId') != event.get('targetId'):
+            raise IntegrityError('wrong dispatch target')
+        return parent
+
+    if stage == 'skipped':
+        scope = upstream(event, {'scope'})
+        if (event['result'] != 'notAttempted' or scope['result'] != 'confirmed'
+                or scope['targets'][-len(event['targets']):] != event['targets']):
+            raise IntegrityError('unbound batch tail')
+        upstream(scope, {'request'})
+        return None
+    item = event
+    if stage == 'delivery':
+        if item['result'] not in ('witnessed', 'redelivered'):
+            raise IntegrityError('invalid receipt')
+        item = upstream(item, {'completion'})
+    if stage == 'retry':
+        if item['result'] != 'resuming':
+            raise IntegrityError('invalid attempt')
+        item = upstream(item, {'work'})
+    if item['stage'] == 'completion':
+        if item['result'] != result:
+            raise IntegrityError('unexpected outcome')
+        # Bring forward the original v1 parent, never synthesize a missing historical work item.
+        parent = upstream(item, {'intent','work'})
+        if parent['stage'] == 'work' and any(parent.get(k) != item.get(k) for k in ('before','after')):
+            raise IntegrityError('state mismatch')
+        item = parent
+    work = None
+    if item['stage'] == 'work':
+        work = item['eventId']
+        if item['result'] != 'persisted':
+            raise IntegrityError('invalid work item')
+        intent = upstream(item, {'intent'})
+        if item.get('before') != intent.get('before'):
+            raise IntegrityError('prior state mismatch')
+        item = intent
+    scope = upstream(item, {'scope'})
+    if item['result'] != 'confirmed' or scope['result'] != 'confirmed' or event.get('targetId') not in scope['targets']:
+        raise IntegrityError('missing approval')
+    upstream(scope, {'request'})
+    return work
 
 
 class Journal:
@@ -257,6 +320,13 @@ class Journal:
             if (event['action'] == 'account.switch' and event['stage'] == 'intent'
                     and self.primary.lookup(axis('issued', event['operationId']))):
                 raise IntegrityError('grant already requested')
+            def published(key):
+                found = self.primary.lookup(axis('eventId', key), before=head+1)
+                return self._pair(found[0])['event'] if found else None
+            work = dispatch_parent(event, published)
+            if work and event['stage'] != 'retry' and self.primary.lookup(
+                    axis('child-' + event['stage'], event['parentId']), before=head+1):
+                raise IntegrityError('conflicting dispatch successor')
             if self.witness.get(head+1) is not None:
                 if self.primary.get(head+1) is None:
                     raise IntegrityError('missing primary')
@@ -318,9 +388,24 @@ def gaps(events, operations=None):
     closed = set()
     started = {}
     issues = []
+    outstanding = set()
+    skipped = {}
     for e in events:
         parent = by_id.get(e.get('parentId'))
         selected = operations is None or e['operationId'] in operations
+        if selected:
+            try:
+                work = dispatch_parent(e, by_id.get)
+                if e['stage'] == 'skipped':
+                    skipped.setdefault(e['parentId'], set()).update(e['targets'])
+                if work and e['stage'] == 'work':
+                    outstanding.add(work)
+                elif work and e['stage'] == 'completion':
+                    closed.add(by_id[work]['parentId'])
+                elif work and e['stage'] == 'delivery':
+                    outstanding.discard(work)
+            except IntegrityError:
+                issues.append('dispatch:' + e['eventId'])
         if parent and parent['operationId'] == e['operationId']:
             if (parent['stage'] == closes.get(e['stage']) and parent.get('targetId') == e.get('targetId')
                     and parent['action'] == e['action']):
@@ -339,11 +424,14 @@ def gaps(events, operations=None):
     for event in events:
         if operations is not None and event['operationId'] not in operations:
             continue
-        if event['stage'] == 'scope' and set(event['targets']) != started.get(event['eventId'], set()):
-            issues.append('scope:' + event['eventId'])
+        if event['stage'] == 'scope':
+            intents = started.get(event['eventId'], set())
+            tail = skipped.get(event['eventId'], set())
+            if set(event['targets']) != intents | tail or intents & tail:
+                issues.append('scope:' + event['eventId'])
         if event['stage'] in ('intent', 'request') and event['eventId'] not in closed:
             issues.append('pending:' + event['eventId'])
-    return issues
+    return issues + ['delivery:' + key for key in sorted(outstanding)]
 
 
 def verify_checkpoint(rows, checkpoints):
