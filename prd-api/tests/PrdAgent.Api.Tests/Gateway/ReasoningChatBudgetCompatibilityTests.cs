@@ -39,6 +39,87 @@ public sealed class ReasoningChatBudgetCompatibilityTests
         Assert.Contains(chunks, c => c.Content == "合成结果");
     }
 
+    private static async Task<(bool Success, string? Code)> ExecuteChatRouteAsync(
+        LlmGateway gateway, string route, string caller, JsonObject body, GatewayRequestContext context)
+    {
+        if (route.StartsWith("raw", StringComparison.Ordinal))
+        {
+            var resolution = await gateway.ResolveModelAsync(caller, ModelTypes.Chat);
+            var raw = await gateway.SendRawWithResolutionAsync(new GatewayRawRequest
+            {
+                AppCallerCode = caller, ModelType = ModelTypes.Chat, EndpointPath = "/chat/completions",
+                RequestBody = body, Context = context
+            }, resolution);
+            return (raw.Success, raw.ErrorCode);
+        }
+
+        var request = new GatewayRequest
+        {
+            AppCallerCode = caller, ModelType = ModelTypes.Chat, RequestBody = body, Context = context
+        };
+        if (!route.EndsWith("stream", StringComparison.Ordinal))
+        {
+            var response = await gateway.SendAsync(request);
+            return (response.Success, response.ErrorCode);
+        }
+
+        var chunks = new List<GatewayStreamChunk>();
+        await foreach (var chunk in gateway.StreamAsync(request)) chunks.Add(chunk);
+        var error = chunks.FirstOrDefault(x => x.Type == GatewayChunkType.Error);
+        if (error != null) return (false, error.ErrorCode);
+        Assert.Contains(chunks, x => x.Content == "合成结果");
+        Assert.Single(chunks, x => x.Type == GatewayChunkType.Done);
+        return (true, null);
+    }
+
+    // 2027-01-01 共享环境，默认聊天线路解析成 Astra。请求带函数定义，首问尚未触发工具即被拒绝。
+    [Theory]
+    [InlineData("stream", "gpt-6.3-astra", true, false, null, "none")]
+    [InlineData("stream", "openai/gpt-6.3-astra", true, true, null, "none")]
+    [InlineData("json", "gpt-6.3-astra", true, true, null, "none")]
+    [InlineData("raw", "openai/gpt-6.3-astra", true, false, null, "none")]
+    [InlineData("raw-stream", "gpt-6.3-astra", true, true, null, "none")]
+    [InlineData("stream", "gpt-6.3-astra", false, true, null, null)]
+    [InlineData("json", "gpt-6.3-astra", false, false, "low", "low")]
+    [InlineData("stream", "gpt-5.5", true, false, null, null)]
+    [InlineData("stream", "gpt-6.3-astra", true, false, "low", "reject")]
+    [InlineData("json", "gpt-6.3-astra", true, true, "high", "reject")]
+    [InlineData("raw", "gpt-6.3-astra", true, true, "low", "reject")]
+    public async Task Astra_OnlyChatWithToolsRequiresNoneAtFinalWire(
+        string route, string model, bool tools, bool strict, string? explicitEffort, string? expected)
+    {
+        const string caller = AppCallerRegistry.ChatAgent.Conversation;
+        var transport = new StrictReasoningUpstream();
+        // 未声明的网关默认值可补入，但 strict 下用户显式传入的值仍要通过能力校验。
+        var gateway = Gateway(transport, model, explicitEffort is null ? new() : null);
+        var body = new JsonObject
+        {
+            ["messages"] = new JsonArray(new JsonObject { ["role"] = "user", ["content"] = "人数加六" }),
+            ["tools"] = tools
+                ? new JsonArray(new JsonObject { ["type"] = "function", ["function"] = new JsonObject { ["name"] = "chat_save_note" } })
+                : new JsonArray(),
+            ["max_tokens"] = 128, ["stream"] = route.EndsWith("stream", StringComparison.Ordinal)
+        };
+        if (explicitEffort is not null) body["reasoning_effort"] = explicitEffort;
+        var original = body.ToJsonString();
+        var context = new GatewayRequestContext { ParameterPolicy = strict ? "strict-require" : null };
+        var (success, code) = await ExecuteChatRouteAsync(gateway, route, caller, body, context);
+        Assert.Equal(original, body.ToJsonString());
+        if (expected == "reject")
+        {
+            Assert.False(success);
+            Assert.Equal("GPT63_ASTRA_TOOLS_REQUIRE_REASONING_NONE", code);
+            Assert.Equal(0, transport.Calls);
+            return;
+        }
+
+        Assert.True(success, code);
+        Assert.Equal(1, transport.Calls);
+        Assert.Equal(expected, transport.Body!["reasoning_effort"]?.GetValue<string>());
+        Assert.Equal(expected is not null, transport.Body.ContainsKey("reasoning_effort"));
+        if (tools) Assert.Equal("chat_save_note", transport.Body["tools"]![0]!["function"]!["name"]!.GetValue<string>());
+    }
+
     public static IEnumerable<object?[]> StrictGpt56Cases()
     {
         foreach (var route in new[] { "native-json", "native-stream", "raw-json", "raw-stream" })
@@ -65,39 +146,7 @@ public sealed class ReasoningChatBudgetCompatibilityTests
         if (explicitEffort) body["reasoning_effort"] = "low";
         var original = body.ToJsonString();
         var context = new GatewayRequestContext { ParameterPolicy = "strict-require" };
-        bool success;
-        string? code;
-        if (route.StartsWith("raw", StringComparison.Ordinal))
-        {
-            var resolution = await gateway.ResolveModelAsync(AppCallerRegistry.Desktop.Arena.BattleChat, ModelTypes.Chat);
-            var response = await gateway.SendRawWithResolutionAsync(new GatewayRawRequest
-            {
-                AppCallerCode = AppCallerRegistry.Desktop.Arena.BattleChat, ModelType = ModelTypes.Chat,
-                EndpointPath = "/chat/completions", RequestBody = body, Context = context
-            }, resolution);
-            success = response.Success; code = response.ErrorCode;
-        }
-        else
-        {
-            var request = new GatewayRequest
-            {
-                AppCallerCode = AppCallerRegistry.Desktop.Arena.BattleChat, ModelType = ModelTypes.Chat,
-                RequestBody = body, Context = context
-            };
-            if (stream)
-            {
-                var chunks = new List<GatewayStreamChunk>();
-                await foreach (var chunk in gateway.StreamAsync(request)) chunks.Add(chunk);
-                var error = chunks.FirstOrDefault(x => x.Type == GatewayChunkType.Error);
-                success = error is null; code = error?.ErrorCode;
-                if (success) Assert.Contains(chunks, x => x.Content == "合成结果");
-            }
-            else
-            {
-                var response = await gateway.SendAsync(request);
-                success = response.Success; code = response.ErrorCode;
-            }
-        }
+        var (success, code) = await ExecuteChatRouteAsync(gateway, route, AppCallerRegistry.Desktop.Arena.BattleChat, body, context);
         var expectedSuccess = support != false && (!explicitEffort || support == true);
         Assert.Equal(expectedSuccess, success);
         Assert.Equal(expectedSuccess ? 1 : 0, transport.Calls);
