@@ -22,7 +22,7 @@ import time
 
 
 LOCK = Path('/run/lock/prd-agent-production.lock')
-RELEASE = re.compile(r'\.releases/sha-[0-9a-f]{40}-[0-9]{8}T[0-9]{6}Z-[0-9]+')
+RELEASE = re.compile(r'\.releases/(?:legacy-)?sha-[0-9a-f]{40}-[0-9]{8}T[0-9]{6}Z-[0-9]+')
 # Only the flat Vite assets/[name]-[hash]-[buildId][extname] output.
 ASSET = re.compile(r'([^.\\/][^/\\]*)-[\w-]{8}-[a-f0-9]{40}\.(js|mjs|css|png|svg|webp|jpg|jpeg|woff2?|ttf|avif|wasm)', re.ASCII)
 BLOCK = 4096
@@ -49,7 +49,7 @@ def identity(st):
 
 @contextlib.contextmanager
 def opened(name, flags, parent=None):
-    fd = os.open(name, flags, dir_fd=parent)
+    fd = os.open(name, flags, 0o600, dir_fd=parent)
     try:
         yield fd
     finally:
@@ -75,16 +75,15 @@ def check_file(directory, name, expected):
         raise Busy('asset identity changed')
 
 
-def check_links(root, name, fd, versions):
+def check_links(name, fd, asset_dirs):
     # A release can inherit assets as hard links. Exclude any alias which
     # cannot be accounted for inside recognised release directories.
     st = os.fstat(fd)
     if st.st_nlink == 1:
         return True
     count = 0
-    for version in versions:
-        asset_dir = root / '.releases' / version / 'assets'
-        if asset_dir.is_symlink():
+    for asset_dir in asset_dirs:
+        if asset_dir.is_symlink() or asset_dir.parent.is_symlink():
             continue
         try:
             other = (asset_dir / name).lstat()
@@ -145,9 +144,12 @@ def matches(content, name, stamp, index, shared):
 
 @contextlib.contextmanager
 def maintenance(lock):
-    with opened(lock, READ) as fd:
+    # /run is volatile. Create the same lock as the deployment wrapper,
+    # without truncating or replacing an existing lock after a reboot.
+    with opened(lock, READ | os.O_CREAT) as fd:
         st = os.fstat(fd)
-        if not stat.S_ISREG(st.st_mode) or st.st_uid != os.geteuid() or st.st_mode & 0o022:
+        if (not stat.S_ISREG(st.st_mode) or st.st_nlink != 1
+                or st.st_uid != os.geteuid() or st.st_mode & 0o022):
             raise ValueError('unexpected production lock')
         try:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -161,8 +163,12 @@ def maintenance(lock):
 def process(root, lock, apply, report):
     with maintenance(lock):
         links = inventory(root)
-        versions = [p.name for p in (root / '.releases').iterdir()
-                    if RELEASE.fullmatch('.releases/' + p.name) and p.is_dir() and not p.is_symlink()]
+        # static_release_retain_assets also inherits from pre-switch assets.
+        # Count these aliases only. All ioctl targets still come from current.
+        asset_dirs = [p / 'assets' for p in (root / '.releases').iterdir()
+                      if RELEASE.fullmatch('.releases/' + p.name) and p.is_dir() and not p.is_symlink()]
+        if (root / 'assets').is_dir() and not (root / 'assets').is_symlink():
+            asset_dirs.append(root / 'assets')
         assets = root / links[0] / 'assets'
         expected_dir = assets.lstat()
         if not stat.S_ISDIR(expected_dir.st_mode) or expected_dir.st_dev != root.stat().st_dev:
@@ -210,7 +216,7 @@ def process(root, lock, apply, report):
                 with opened(name, READ, directory) as src:
                     if identity(os.fstat(src)) != stamp:
                         raise Busy('asset changed during open')
-                    if not check_links(root, name, src, versions):
+                    if not check_links(name, src, asset_dirs):
                         report['excluded'] += 1
                         continue
                     shared = set(shared_blocks(src, stamp[2]))

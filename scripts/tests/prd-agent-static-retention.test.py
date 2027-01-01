@@ -95,6 +95,44 @@ class Reclamation(unittest.TestCase):
                 job.share(a.fileno(), b.fileno(), BLOCK, BLOCK)
         self.assertEqual(before, self.snapshot())
 
+    def test_legacy_previous_and_rollback_with_root_aliases(self):
+        previous = self.root / 'previous'
+        legacy = self.targets[2].replace('/sha-', '/legacy-sha-')
+        (self.root / self.targets[1]).rename(self.root / legacy)
+        previous.unlink()
+        previous.symlink_to(legacy)
+        old = self.root / 'assets'
+        old.mkdir()
+        for path in self.items:
+            os.link(path, old / path.name)
+        before = self.snapshot()
+        self.assertEqual(self.sweep(False)['candidateBytes'], 2 * 129 * BLOCK)
+        subprocess.run(['sh', '-eu', '-c', '. "$1"; static_release_rollback "$2" "$3"',
+                        'rollback', str(LIB), str(self.root), legacy], check=True, cwd=REPO)
+        self.assertEqual(os.readlink(self.root / 'current'), legacy)
+        self.assertEqual(self.sweep()['matchedBytes'], 2 * 129 * BLOCK)
+        for path in self.items:
+            self.assertTrue(path.samefile(old / path.name))
+            key = str(Path(self.targets[2]) / 'assets' / path.name)
+            self.assertEqual(hashlib.sha256(path.read_bytes()).digest(), before[key][1])
+
+    def test_reboot_creates_lock_without_replacing_or_following(self):
+        self.lock.unlink()
+        self.assertGreater(self.sweep(False)['candidateBytes'], 0)
+        self.assertEqual(self.lock.stat().st_mode & 0o777, 0o600)
+        self.lock.write_text('held by release wrapper')
+        saved = self.lock.stat()
+        with self.lock.open('a') as wrapper:
+            fcntl.flock(wrapper, fcntl.LOCK_EX)
+            with self.assertRaises(job.Busy):
+                self.sweep()
+        self.assertTrue(os.path.samestat(saved, self.lock.stat()))
+        self.assertEqual(self.lock.read_text(), 'held by release wrapper')
+        self.lock.unlink()
+        self.lock.symlink_to(self.files[0])
+        with self.assertRaises(OSError):
+            self.sweep()
+
     def test_lock_and_changed_pointer_stop_before_writing(self):
         with self.lock.open('rb') as f, patch.object(job, 'share') as call:
             fcntl.flock(f, fcntl.LOCK_EX)
@@ -151,6 +189,7 @@ class Reclamation(unittest.TestCase):
             self.assertEqual(job.main(), 0)
         self.assertGreater(self.sweep(False)['candidateBytes'], 0)
         self.assertIn('SuccessExitStatus=75', service)
+        self.assertIn('ReadWritePaths=/run/lock', service.splitlines())
         self.assertIn('OnCalendar=', timer)
         self.assertIn('Persistent=true', timer)
         self.assertIn('scripts/' + NAME + '.py" /usr/local/sbin/' + NAME, installer)

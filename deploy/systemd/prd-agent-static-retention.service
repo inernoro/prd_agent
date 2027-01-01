@@ -15,4 +15,5 @@ NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=strict
 ReadWritePaths=/root/inernoro/prd_agent/deploy/web/dist
+ReadWritePaths=/run/lock
 TimeoutStartSec=1h
