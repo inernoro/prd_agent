@@ -90,8 +90,8 @@ public class MiduoPlanetSsoController : ControllerBase
             LoginPage = policy.Page,
             Items = items,
             PasskeyEnabled = methodsAvailable && policy.Allows(MapLoginSettings.Passkey) && login!.PasskeyEnabled,
-            GoogleEnabled = methodsAvailable && policy.Allows(MapLoginSettings.Google) && HttpContext.RequestServices?.GetService<GoogleLoginClient>() is { } google
-                && await google.IsAvailableAsync(HttpContext.RequestAborted),
+            GoogleEnabled = methodsAvailable && HttpContext.RequestServices?.GetService<GoogleLoginClient>() is { } google
+                && await google.IsAvailableAsync(policy, HttpContext.RequestAborted),
             CdsEnabled = cdsEnabled,
             CdsPreviewBindingCheck = cdsEnabled && cds.PreviewBindingScope is not null,
             CdsProjectStatusUrl = cdsEnabled && cds.IsProjectClient ? cds.ProjectCheckUrl("ready") : null,

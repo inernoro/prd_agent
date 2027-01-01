@@ -6,7 +6,7 @@ import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ProxyHandler } from '../../src/forwarder/proxy-handler.js';
-import { applyPreviewCachePolicy } from '../../src/services/preview-cache-policy.js';
+import { applyPreviewCachePolicy, previewCacheScope } from '../../src/services/preview-cache-policy.js';
 import { ProxyService } from '../../src/services/proxy.js';
 import { StateService } from '../../src/services/state.js';
 
@@ -17,10 +17,21 @@ const path = '/assets/app.js?v=' + hash;
 const etag = '"' + hash + '"';
 const upstream = { 'content-type': 'text/javascript; charset=utf-8', etag, 'cache-control': year };
 
+function scopedRoute(host: string) {
+  const route = { projectId: 'project-a', branchId: 'fixture', host: host.split(':')[0], profileId: 'web' };
+  const urls = [path, ...['js', 'mjs', 'css', 'svg'].map(ext => '/app.' + ext + '?v=' + hash),
+    '/app.js?sha256=' + hash, '/app.js?_contentHash=' + hash];
+  const customEnv = { CDS_PREVIEW_CACHE_RULES: JSON.stringify([{ id: 'assets', ...route, urls }]) };
+  return { ...route, previewCache: previewCacheScope({ id: route.projectId, customEnv }, route) };
+}
+
+const route = scopedRoute('preview.invalid');
+
 function policy(url = path, headers: IncomingHttpHeaders = {}, origin: IncomingHttpHeaders = {},
   status = 200, method = 'GET', staticAsset = true) {
   const result: IncomingHttpHeaders = { ...upstream, ...origin };
-  applyPreviewCachePolicy({ url, headers, method } as IncomingMessage, result, staticAsset, status);
+  applyPreviewCachePolicy({ url, headers: { host: route.host, ...headers }, method } as IncomingMessage,
+    result, staticAsset, status, staticAsset ? route : undefined);
   return result;
 }
 
@@ -62,6 +73,18 @@ describe('预览缓存仅保留应用已经声明的版本策略', () => {
     expect(policy(path, { 'if-none-match': '*' }, omitted, 304)['cache-control']).not.toContain('immutable');
     expect(policy(path, req, { etag: undefined }, 304)['cache-control']).not.toContain('immutable');
     expect(policy('/app.json?v=' + hash, req, omitted, 304)['cache-control']).not.toContain('immutable');
+  });
+
+  it('缺少路由、旧路由、主机不符或清单从别的路由复制过来都不放宽', () => {
+    for (const candidate of [undefined, { ...route, previewCache: undefined },
+      ...['host', 'branchId', 'profileId', 'projectId'].map(key => ({ ...route, [key]: 'other' }))]) {
+      const result = { ...upstream };
+      applyPreviewCachePolicy({ url: path, method: 'GET', headers: { host: route.host } } as IncomingMessage,
+        result, true, 200, candidate);
+      expect(result['cache-control']).toBe('no-cache, must-revalidate');
+    }
+    expect(policy(path, { host: 'other.invalid', 'x-forwarded-host': route.host })['cache-control'])
+      .toBe('no-cache, must-revalidate');
   });
 
   it('应用的 no-store 优先，非预览资源不改写', () => {
@@ -148,12 +171,12 @@ describe('真实 HTTP 预览代理', () => {
       state.load();
       const proxy = new ProxyService(state);
       edge = await listen((req, res) => proxy['proxyRequest'](req, res, 'http://127.0.0.1:' + port,
-        { branchId: 'fixture', branchName: 'fixture' }));
+        { ...scopedRoute(req.headers.host!), branchName: 'fixture' }));
     } else {
       const proxy = new ProxyHandler();
       cleanup.push(() => proxy.destroy());
       edge = await listen((req, res) => void proxy.handle(req, res, {
-        _id: 'web', host: 'app.test', branchId: 'fixture', upstreamPort: port, weight: 100,
+        _id: 'web', ...scopedRoute(req.headers.host!), upstreamPort: port, weight: 100,
       }));
     }
     for (const [url, force, expected, cache] of [
