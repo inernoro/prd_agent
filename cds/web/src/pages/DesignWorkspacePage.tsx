@@ -64,6 +64,7 @@ import {
   DesignAcceptancePanel, DesignBoardCanvas, DesignBoardCreateDialog, DesignCanvas, DesignDeliveryPanel,
   DesignFrameworkView, DesignRecord, DesignReviewDialog, FrameworkFullscreenCanvas, RecordTimeline, useDesignPanelStatus,
 } from './design-workspace/DesignPanels';
+import type { BoardGeometryHistoryState } from './design-workspace/DesignBoardCanvas';
 import { CopyDesignBuildPrompt, designBuildPrompt, DesignDemoOnboardingTutorial, DesignSkillsMenu, SkillGuide } from './design-workspace/SkillGuide';
 import { defaultDesignScreen, designDate, designDetailPath, designFeedbackAwaitsViewer, designPath, designPublisherLabel, designSourceNames, designStatus, effectiveDesignFeedbackAt, emptyDesignViewer, failedBaseline, latestDesign, legacyRequirementGroup, materialNames, openReviews, scopePath, statusNames, type DesignCommand } from './design-workspace/design-ui';
 import './engineering-planning/planning.css';
@@ -269,6 +270,14 @@ export function DesignWorkspacePage() {
     ? `/api/projects/${encodeURIComponent(selector)}` : null, reload);
   const [boardEdits, setBoardEdits] = useState<Record<string, DesignBoardEntry>>({});
   const [createdBoards, setCreatedBoards] = useState<DesignBoardEntry[]>([]);
+  const boardGeometryHistoryRef = useRef<BoardGeometryHistoryState | null>(null);
+  const [boardGeometryHistoryResetSeq, setBoardGeometryHistoryResetSeq] = useState(0);
+  const clearBoardGeometryHistory = useCallback(() => {
+    if (boardGeometryHistoryRef.current !== null) {
+      boardGeometryHistoryRef.current = null;
+      setBoardGeometryHistoryResetSeq(seq => seq + 1);
+    }
+  }, []);
   const isIsolatedOfflineCapture = () =>
     typeof window !== 'undefined' && (
       Boolean(window.location?.hostname?.endsWith('.invalid')) ||
@@ -479,6 +488,20 @@ export function DesignWorkspacePage() {
       }
     }
     if (fullUpdates.size > 0 || staleSummaryKeys.size > 0) {
+      if (
+        activeBoardKey &&
+        !dirtyBoardRef.current[activeBoardKey] &&
+        !pendingBoardDraftRef.current[activeBoardKey] &&
+        (fullUpdates.has(activeBoardKey) || staleSummaryKeys.has(activeBoardKey))
+      ) {
+        const incomingRev =
+          fullUpdates.get(activeBoardKey)?.revision ??
+          candidates.find(item => boardStateKey(effectiveBoardProject, item.id) === activeBoardKey)?.revision ??
+          0;
+        if (cachedActiveEdit && incomingRev > (cachedActiveEdit.revision ?? 0)) {
+          clearBoardGeometryHistory();
+        }
+      }
       setBoardEdits(prev => {
         let mutated = false;
         const next = { ...prev };
@@ -511,7 +534,7 @@ export function DesignWorkspacePage() {
         return mutated ? next : prev;
       });
     }
-  }, [effectiveBoardProject, hydratedDetail, rawBoards]);
+  }, [activeBoardKey, cachedActiveEdit, clearBoardGeometryHistory, effectiveBoardProject, hydratedDetail, rawBoards]);
   const boards: DesignBoardEntry[] = attachBoardDesignReferences(
     (hydratedDetail && !rawBoards.some(item => item.id === hydratedDetail.id)
       ? [hydratedDetail, ...rawBoards]
@@ -535,6 +558,15 @@ export function DesignWorkspacePage() {
       ? projectBoardSheetView(rawActiveBoard, sheetParam)
       : rawActiveBoard;
   const activeBoardReady = Boolean(activeBoard && isFullBoardSnapshot(activeBoard));
+  const activeGeometrySessionKey =
+    activeBoardReady && activeBoard
+      ? `${workspace?.projectId ?? effectiveBoardProject}:${activeBoard.id}:${activeBoard.viewedSheetId ?? activeBoard.sheetId ?? activeBoard.activeSheetId ?? ''}`
+      : '';
+  useEffect(() => {
+    if (!activeGeometrySessionKey || boardGeometryHistoryRef.current?.key !== activeGeometrySessionKey) {
+      clearBoardGeometryHistory();
+    }
+  }, [activeGeometrySessionKey, clearBoardGeometryHistory]);
   const initialWorkspaceError = !workspace ? (projects.error || (authorized && source.error)) : undefined;
   const boardDeepLinkLoading = Boolean(
     !draftId &&
@@ -716,6 +748,7 @@ export function DesignWorkspacePage() {
         const currentPending = pendingBoardDraftRef.current[bKey];
         if (err instanceof ApiError && err.status === 409) {
           delete pendingBoardDraftRef.current[bKey];
+          clearBoardGeometryHistory();
           setIssue(err.message || '草稿已由其他成员或智能体更新，本地修改已保留；请先导出备份后刷新页面同步最新内容');
         } else {
           if (!currentPending || currentPending === snapshot) {
@@ -744,7 +777,7 @@ export function DesignWorkspacePage() {
       return flushBoardSave(targetProject, targetBoardId);
     }
     return succeeded && !dirtyBoardRef.current[bKey];
-  }, [buildDeltaSavePayloadForKey, recordSyncedBoardHtml]);
+  }, [buildDeltaSavePayloadForKey, clearBoardGeometryHistory, recordSyncedBoardHtml]);
   flushBoardSaveRef.current = flushBoardSave;
 
   useEffect(() => {
@@ -1206,6 +1239,7 @@ export function DesignWorkspacePage() {
         }
         delete pendingBoardDraftRef.current[bKey];
         delete dirtyBoardRef.current[bKey];
+        clearBoardGeometryHistory();
         setBoardEdits(prev => {
           const next = { ...prev, [bKey]: res.board };
           if (res.deletedSourceBoardId) {
@@ -1224,7 +1258,7 @@ export function DesignWorkspacePage() {
     } finally {
       releaseSideMutationLock(lockKey);
     }
-  }, [acquireSideMutationLock, activeBoard, clearSheetUrlParam, effectiveBoardProject, ensureCleanBoardBeforeSideAction, refreshWorkspace, releaseSideMutationLock]);
+  }, [acquireSideMutationLock, activeBoard, clearBoardGeometryHistory, clearSheetUrlParam, effectiveBoardProject, ensureCleanBoardBeforeSideAction, refreshWorkspace, releaseSideMutationLock]);
 
   const importBoardFromMap = useCallback(async (payload: Record<string, unknown>) => {
     if (!effectiveBoardProject) throw new Error('尚未选定目标项目');
@@ -1250,6 +1284,9 @@ export function DesignWorkspacePage() {
         }
         delete pendingBoardDraftRef.current[bKey];
         delete dirtyBoardRef.current[bKey];
+        if (updatedBoard.id === activeBoard?.id) {
+          clearBoardGeometryHistory();
+        }
         setBoardEdits(prev => ({ ...prev, [bKey]: updatedBoard }));
         refreshWorkspace();
         return { ...(res ?? {}), board: updatedBoard };
@@ -1258,7 +1295,7 @@ export function DesignWorkspacePage() {
     } finally {
       if (lockKey) releaseSideMutationLock(lockKey);
     }
-  }, [acquireSideMutationLock, effectiveBoardProject, ensureCleanBoardBeforeSideAction, refreshWorkspace, releaseSideMutationLock]);
+  }, [acquireSideMutationLock, activeBoard?.id, clearBoardGeometryHistory, effectiveBoardProject, ensureCleanBoardBeforeSideAction, refreshWorkspace, releaseSideMutationLock]);
 
   // Silent incremental board revision sync (replaces heavy WebSocket when external Agent pushes frames)
   useEffect(() => {
@@ -1293,6 +1330,7 @@ export function DesignWorkspacePage() {
             if (typeof res.board.revision === 'number') {
               latestServerRevisionRef.current[activeKey] = res.board.revision;
             }
+            clearBoardGeometryHistory();
             setBoardEdits(prev => ({ ...prev, [activeKey]: res.board }));
           }
         })
@@ -1307,7 +1345,7 @@ export function DesignWorkspacePage() {
       window.clearInterval(timer);
       document.removeEventListener('visibilitychange', onVisibility);
     };
-  }, [demo, activeBoard?.id, activeBoard?.revision, activeBoard?.updatedAt, effectiveBoardProject]);
+  }, [demo, activeBoard?.id, activeBoard?.revision, activeBoard?.updatedAt, clearBoardGeometryHistory, effectiveBoardProject]);
   useExperienceReady('design', `${params.get('project') ?? ''}:${draftId ?? (boardId || 'workspace')}`,
     Boolean(workspace || activeBoardReady) && !boardDeepLinkLoading && panels.ready, panels.failed);
   const coverPending = !draftId && workspace?.coverPending;
@@ -2678,6 +2716,8 @@ export function DesignWorkspacePage() {
           onMergeDraft={mergeIntoActiveBoard}
           onDeleteBoard={deleteBoardById}
           onImportFromMap={importBoardFromMap}
+          geometryHistoryRef={boardGeometryHistoryRef}
+          geometryHistoryResetSeq={boardGeometryHistoryResetSeq}
         />
       );
     }
@@ -2785,6 +2825,8 @@ export function DesignWorkspacePage() {
           onMergeDraft={mergeIntoActiveBoard}
           onDeleteBoard={deleteBoardById}
           onImportFromMap={importBoardFromMap}
+          geometryHistoryRef={boardGeometryHistoryRef}
+          geometryHistoryResetSeq={boardGeometryHistoryResetSeq}
         />
       </main>
     );

@@ -642,103 +642,11 @@ type BoardGeometrySnapshot = {
   notes?: Array<{ id: string; x: number; y: number }>;
 };
 
-type BoardGeometryHistoryBucket = {
+export type BoardGeometryHistoryState = {
+  key: string;
   undo: BoardGeometrySnapshot[];
   redo: BoardGeometrySnapshot[];
-  expectedSignature: string | null;
-  previousSignature: string | null;
-  awaitingSaveEcho: boolean;
-  expectedMaxRevision: number | null;
-  mustMatchFrames: Array<{ id: string; x: number; y: number; width: number; height: number }>;
 };
-
-const MAX_BOARD_GEOMETRY_HISTORY_BUCKETS = 24;
-const boardGeometryHistoryStore = new Map<string, BoardGeometryHistoryBucket>();
-
-function computeBoardGeometrySignature(
-  board: Pick<DesignBoardEntry, 'defaultLayout' | 'frames' | 'notes'>,
-): string {
-  const framesSig = board.frames
-    .map(
-      f =>
-        `${f.id}:${Math.round(f.x)},${Math.round(f.y)},${Math.round(f.width)},${Math.round(f.height)},${f.manualPos ? 1 : 0}`,
-    )
-    .join(';');
-  const notesSig = (board.notes ?? [])
-    .map(n => `${n.id}:${Math.round(n.x)},${Math.round(n.y)}`)
-    .join(';');
-  return `${board.defaultLayout ?? ''}|${framesSig}|${notesSig}`;
-}
-
-function boardMatchesExpectedFrames(
-  board: Pick<DesignBoardEntry, 'frames'>,
-  expected: ReadonlyArray<{ id: string; x: number; y: number; width: number; height: number }>,
-): boolean {
-  if (expected.length === 0) return true;
-  const byId = new Map(board.frames.map(f => [f.id, f]));
-  for (const item of expected) {
-    const actual = byId.get(item.id);
-    if (
-      !actual ||
-      Math.round(actual.x) !== Math.round(item.x) ||
-      Math.round(actual.y) !== Math.round(item.y) ||
-      Math.round(actual.width) !== Math.round(item.width) ||
-      Math.round(actual.height) !== Math.round(item.height)
-    ) {
-      return false;
-    }
-  }
-  return true;
-}
-
-function isGeometryBucketCompatible(
-  bucket: BoardGeometryHistoryBucket,
-  board: Pick<DesignBoardEntry, 'defaultLayout' | 'frames' | 'notes' | 'revision'>,
-  signature: string,
-): 'exact' | 'pending-prev' | 'adopt-echo' | 'stale' {
-  if (!bucket.expectedSignature) return 'exact';
-  if (bucket.expectedSignature === signature) return 'exact';
-  if (bucket.previousSignature && bucket.previousSignature === signature) return 'pending-prev';
-  if (bucket.awaitingSaveEcho) {
-    const revOk =
-      bucket.expectedMaxRevision === null ||
-      typeof board.revision !== 'number' ||
-      board.revision <= bucket.expectedMaxRevision;
-    if (revOk && boardMatchesExpectedFrames(board, bucket.mustMatchFrames)) {
-      return 'adopt-echo';
-    }
-  }
-  return 'stale';
-}
-
-function peekBoardGeometryHistory(key: string): BoardGeometryHistoryBucket | undefined {
-  return boardGeometryHistoryStore.get(key);
-}
-
-function touchBoardGeometryHistory(key: string): BoardGeometryHistoryBucket {
-  const existing = boardGeometryHistoryStore.get(key);
-  if (existing) {
-    // 刷新 LRU 顺序，防止活跃纸张被后续浏览挤出
-    boardGeometryHistoryStore.delete(key);
-    boardGeometryHistoryStore.set(key, existing);
-    return existing;
-  }
-  const fresh: BoardGeometryHistoryBucket = {
-    undo: [],
-    redo: [],
-    expectedSignature: null,
-    previousSignature: null,
-    awaitingSaveEcho: false,
-    expectedMaxRevision: null,
-    mustMatchFrames: [],
-  };
-  boardGeometryHistoryStore.set(key, fresh);
-  if (boardGeometryHistoryStore.size > MAX_BOARD_GEOMETRY_HISTORY_BUCKETS) {
-    const oldestKey = boardGeometryHistoryStore.keys().next().value;
-    if (oldestKey) boardGeometryHistoryStore.delete(oldestKey);
-  }
-  return fresh;
-}
 
 function cleanFrameDisplayTitle(code: string, rawTitle: string, orderIndex?: number): string {
   const trimmed = rawTitle.trim();
@@ -869,6 +777,8 @@ export function DesignBoardCanvas({
   onMergeDraft,
   onDeleteBoard,
   onImportFromMap,
+  geometryHistoryRef: externalGeometryHistoryRef,
+  geometryHistoryResetSeq = 0,
 }: {
   projectId: string;
   boards: DesignBoardEntry[];
@@ -921,6 +831,8 @@ export function DesignBoardCanvas({
   onMergeDraft?: (sourceBoardId: string, deleteSource?: boolean) => Promise<DesignBoardEntry | void>;
   onDeleteBoard?: (boardId: string) => Promise<boolean | void>;
   onImportFromMap?: (payload: Record<string, unknown>) => Promise<Record<string, unknown>>;
+  geometryHistoryRef?: { current: BoardGeometryHistoryState | null };
+  geometryHistoryResetSeq?: number;
 }) {
   const rawDisplayedSheetId =
     rawActiveBoard.viewedSheetId ?? rawActiveBoard.sheetId ?? rawActiveBoard.activeSheetId;
@@ -1186,24 +1098,35 @@ export function DesignBoardCanvas({
   const [minimapOpen, setMinimapOpen] = useState(() => Boolean(initialMinimapOpen));
   const [offscreenDirection, setOffscreenDirection] = useState<OffscreenCompassDirection | null>(null);
 
-  // Geometry Undo / Redo Stack (frame move, resize, auto-layout; persists across Present toggles for same board+sheet)
+  // Geometry Undo / Redo Stack (frame move, resize, auto-layout; owned by workspace ref across Present toggles)
   const currentUndoSheetKey = activeBoard.viewedSheetId ?? activeBoard.sheetId ?? activeBoard.activeSheetId ?? '';
   const geometryHistoryKey = `${projectId}:${activeBoard.id}:${currentUndoSheetKey}`;
   const geometryHistoryKeyRef = useRef(geometryHistoryKey);
   geometryHistoryKeyRef.current = geometryHistoryKey;
-  const currentGeometrySignature = useMemo(
-    () => computeBoardGeometrySignature(activeBoard),
-    [activeBoard],
+  const fallbackGeometryHistoryRef = useRef<BoardGeometryHistoryState | null>(null);
+  const geometryHistoryHolderRef = useRef<{ current: BoardGeometryHistoryState | null }>(
+    externalGeometryHistoryRef ?? fallbackGeometryHistoryRef,
   );
+  geometryHistoryHolderRef.current = externalGeometryHistoryRef ?? fallbackGeometryHistoryRef;
+
+  const readActiveHistoryState = useCallback((): BoardGeometryHistoryState | null => {
+    const cur = geometryHistoryHolderRef.current.current;
+    return cur && cur.key === geometryHistoryKeyRef.current ? cur : null;
+  }, []);
+
+  const ensureActiveHistoryState = useCallback((): BoardGeometryHistoryState => {
+    const key = geometryHistoryKeyRef.current;
+    const holder = geometryHistoryHolderRef.current;
+    const cur = holder.current;
+    if (cur && cur.key === key) return cur;
+    const fresh: BoardGeometryHistoryState = { key, undo: [], redo: [] };
+    holder.current = fresh;
+    return fresh;
+  }, []);
+
   const [undoDepth, setUndoDepth] = useState(() => {
-    const existing = peekBoardGeometryHistory(geometryHistoryKey);
-    if (!existing) return 0;
-    const compat = isGeometryBucketCompatible(existing, activeBoard, currentGeometrySignature);
-    if (compat === 'stale') {
-      boardGeometryHistoryStore.delete(geometryHistoryKey);
-      return 0;
-    }
-    return existing.undo.length;
+    const cur = geometryHistoryHolderRef.current.current;
+    return cur && cur.key === geometryHistoryKey ? cur.undo.length : 0;
   });
   const [undoToast, setUndoToast] = useState<{ label: string } | null>(null);
   const undoToastTimerRef = useRef<number | null>(null);
@@ -1231,30 +1154,11 @@ export function DesignBoardCanvas({
   );
 
   const pushGeometryUndo = useCallback(
-    (
-      beforeBoard: DesignBoardEntry,
-      label: string,
-      afterBoard: Pick<DesignBoardEntry, 'defaultLayout' | 'frames' | 'notes'>,
-      opts?: { restoreCamera?: boolean; modifiedFrameIds?: ReadonlyArray<string> },
-    ) => {
-      const bucket = touchBoardGeometryHistory(geometryHistoryKeyRef.current);
+    (beforeBoard: DesignBoardEntry, label: string, opts?: { restoreCamera?: boolean }) => {
+      const bucket = ensureActiveHistoryState();
       const snap = captureGeometrySnapshot(beforeBoard, label, opts);
       bucket.undo = [...bucket.undo.slice(-29), snap];
       bucket.redo = [];
-      bucket.previousSignature = computeBoardGeometrySignature(beforeBoard);
-      bucket.expectedSignature = computeBoardGeometrySignature(afterBoard);
-      const baseRev = typeof beforeBoard.revision === 'number' ? beforeBoard.revision : null;
-      bucket.expectedMaxRevision =
-        baseRev !== null
-          ? bucket.awaitingSaveEcho && bucket.expectedMaxRevision !== null
-            ? Math.max(bucket.expectedMaxRevision + 1, baseRev + 1)
-            : baseRev + 1
-          : null;
-      bucket.awaitingSaveEcho = true;
-      const filterSet = opts?.modifiedFrameIds?.length ? new Set(opts.modifiedFrameIds) : null;
-      bucket.mustMatchFrames = afterBoard.frames
-        .filter(f => !filterSet || filterSet.has(f.id))
-        .map(f => ({ id: f.id, x: f.x, y: f.y, width: f.width, height: f.height }));
       setUndoDepth(bucket.undo.length);
       setUndoToast({ label });
       if (typeof window !== 'undefined') {
@@ -1265,7 +1169,7 @@ export function DesignBoardCanvas({
         }, 6000);
       }
     },
-    [captureGeometrySnapshot],
+    [captureGeometrySnapshot, ensureActiveHistoryState],
   );
 
   const applyGeometrySnapshot = useCallback(
@@ -1307,26 +1211,6 @@ export function DesignBoardCanvas({
       } else {
         delete (restoredBoard as Partial<DesignBoardEntry>).deviceHint;
       }
-      const bucket = peekBoardGeometryHistory(geometryHistoryKeyRef.current);
-      if (bucket) {
-        bucket.previousSignature = computeBoardGeometrySignature(curBoard);
-        bucket.expectedSignature = computeBoardGeometrySignature(restoredBoard);
-        const baseRev = typeof curBoard.revision === 'number' ? curBoard.revision : null;
-        bucket.expectedMaxRevision =
-          baseRev !== null
-            ? bucket.awaitingSaveEcho && bucket.expectedMaxRevision !== null
-              ? Math.max(bucket.expectedMaxRevision + 1, baseRev + 1)
-              : baseRev + 1
-            : null;
-        bucket.awaitingSaveEcho = true;
-        bucket.mustMatchFrames = restoredBoard.frames.map(f => ({
-          id: f.id,
-          x: f.x,
-          y: f.y,
-          width: f.width,
-          height: f.height,
-        }));
-      }
       gestureCtxRef.current.onUpdateBoard(restoredBoard, { immediate: true });
       if (typeof window !== 'undefined') {
         window.requestAnimationFrame(() => {
@@ -1365,17 +1249,8 @@ export function DesignBoardCanvas({
   );
 
   const handleUndoGeometry = useCallback(() => {
-    const key = geometryHistoryKeyRef.current;
-    const bucket = peekBoardGeometryHistory(key);
+    const bucket = readActiveHistoryState();
     if (!bucket || bucket.undo.length === 0) return;
-    const curBoard = gestureCtxRef.current.activeBoard;
-    const curSig = computeBoardGeometrySignature(curBoard);
-    if (isGeometryBucketCompatible(bucket, curBoard, curSig) === 'stale') {
-      boardGeometryHistoryStore.delete(key);
-      setUndoDepth(0);
-      return;
-    }
-    touchBoardGeometryHistory(key);
     const prev = bucket.undo[bucket.undo.length - 1]!;
     bucket.undo = bucket.undo.slice(0, -1);
     bucket.redo = [
@@ -1391,20 +1266,11 @@ export function DesignBoardCanvas({
       undoToastTimerRef.current = null;
     }
     applyGeometrySnapshot(prev, '已撤销');
-  }, [applyGeometrySnapshot, captureGeometrySnapshot]);
+  }, [applyGeometrySnapshot, captureGeometrySnapshot, readActiveHistoryState]);
 
   const handleRedoGeometry = useCallback(() => {
-    const key = geometryHistoryKeyRef.current;
-    const bucket = peekBoardGeometryHistory(key);
+    const bucket = readActiveHistoryState();
     if (!bucket || bucket.redo.length === 0) return;
-    const curBoard = gestureCtxRef.current.activeBoard;
-    const curSig = computeBoardGeometrySignature(curBoard);
-    if (isGeometryBucketCompatible(bucket, curBoard, curSig) === 'stale') {
-      boardGeometryHistoryStore.delete(key);
-      setUndoDepth(0);
-      return;
-    }
-    touchBoardGeometryHistory(key);
     const next = bucket.redo[bucket.redo.length - 1]!;
     bucket.redo = bucket.redo.slice(0, -1);
     bucket.undo = [
@@ -1415,52 +1281,17 @@ export function DesignBoardCanvas({
     ];
     setUndoDepth(bucket.undo.length);
     applyGeometrySnapshot(next, '已重做');
-  }, [applyGeometrySnapshot, captureGeometrySnapshot]);
+  }, [applyGeometrySnapshot, captureGeometrySnapshot, readActiveHistoryState]);
 
   useEffect(() => {
-    const existing = peekBoardGeometryHistory(geometryHistoryKey);
-    if (!existing) {
+    const holder = geometryHistoryHolderRef.current;
+    const cur = holder.current;
+    if (cur && cur.key !== geometryHistoryKey) {
+      holder.current = null;
       setUndoDepth(0);
-      return;
+    } else {
+      setUndoDepth(cur ? cur.undo.length : 0);
     }
-    const compat = isGeometryBucketCompatible(existing, activeBoard, currentGeometrySignature);
-    if (compat === 'exact') {
-      existing.previousSignature = null;
-      if (
-        existing.awaitingSaveEcho &&
-        existing.expectedMaxRevision !== null &&
-        typeof activeBoard.revision === 'number' &&
-        activeBoard.revision >= existing.expectedMaxRevision
-      ) {
-        existing.awaitingSaveEcho = false;
-      }
-      setUndoDepth(existing.undo.length);
-      return;
-    }
-    if (compat === 'pending-prev') {
-      setUndoDepth(existing.undo.length);
-      return;
-    }
-    if (compat === 'adopt-echo') {
-      // 服务端保存回声触发安全行距顺延（如 enforceSafeBoardRowSpacing），
-      // 校验被操作画框坐标未漂移且 revision 未越界后，吸收规范化后的签名并锁死。
-      existing.expectedSignature = currentGeometrySignature;
-      existing.previousSignature = null;
-      if (
-        existing.expectedMaxRevision === null ||
-        (typeof activeBoard.revision === 'number' && activeBoard.revision >= existing.expectedMaxRevision)
-      ) {
-        existing.awaitingSaveEcho = false;
-      }
-      setUndoDepth(existing.undo.length);
-      return;
-    }
-    boardGeometryHistoryStore.delete(geometryHistoryKey);
-    setUndoDepth(0);
-    setUndoToast(null);
-  }, [geometryHistoryKey, currentGeometrySignature, activeBoard.revision]);
-
-  useEffect(() => {
     setUndoToast(null);
     return () => {
       if (undoToastTimerRef.current !== null && typeof window !== 'undefined') {
@@ -1468,7 +1299,7 @@ export function DesignBoardCanvas({
         undoToastTimerRef.current = null;
       }
     };
-  }, [geometryHistoryKey]);
+  }, [geometryHistoryKey, geometryHistoryResetSeq, externalGeometryHistoryRef]);
   const hasManualPins = useMemo(
     () => activeBoard.frames.some(f => Boolean(f.manualPos)),
     [activeBoard.frames],
@@ -3642,8 +3473,6 @@ export function DesignBoardCanvas({
         pushGeometryUndo(
           ctx.activeBoard,
           dragState.kind === 'resize-frame' ? '已调整画框尺寸' : '已移动画框',
-          nextBoardPayload,
-          { modifiedFrameIds: Array.from(pendingGeo.frames.keys()) },
         );
         ctx.onUpdateBoard(nextBoardPayload, { immediate: true });
       }
@@ -4218,7 +4047,6 @@ export function DesignBoardCanvas({
     pushGeometryUndo(
       activeBoard,
       `已切换排布 · ${describeBoardLayoutMode(mode)}`,
-      nextBoardPayload,
       { restoreCamera: true },
     );
     setManuallyPositionedFrameIds(prev => (prev.size > 0 ? new Set() : prev));
