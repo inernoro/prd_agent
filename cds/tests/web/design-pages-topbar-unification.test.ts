@@ -91,6 +91,9 @@ describe('4 个同类设计页大小窗口顶栏统一收口与 375 P0 防回归
     expect(contrastSkill).toContain('跳过对照直接改码');
     expect(contrastSkill).toContain('missing_workspace_credential');
     expect(contrastSkill).toContain('严禁偷懒降级为本地离线');
+    expect(contrastSkill).toContain('--workspace-credential design draft list');
+    expect(contrastSkill).toContain('绝对路径');
+    expect(contrastSkill).toContain('.cds/active-draft.json');
 
     // 凋零计划（生生不息）与 /game-over 协同及冷启动/安全回收边界守卫
     const sunsetRule = readFileSync(path.join(repoRoot, '.claude/rules/sunset-and-continuity.md'), 'utf8');
