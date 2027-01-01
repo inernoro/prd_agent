@@ -4,10 +4,11 @@ import { createRoot, type Root } from 'react-dom/client';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import UsersPage from './UsersPage';
+import { useAuthStore } from '@/stores/authStore';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-const { getUsers } = vi.hoisted(() => ({ getUsers: vi.fn() }));
-vi.mock('@/services', () => ({ getUsers }));
+const { getUsers, getMiduoSsoConfig, updateLoginPage } = vi.hoisted(() => ({ getUsers: vi.fn(), getMiduoSsoConfig: vi.fn(), updateLoginPage: vi.fn() }));
+vi.mock('@/services', () => ({ getUsers, getMiduoSsoConfig, updateLoginPage }));
 const viewport = vi.hoisted(() => ({ isMobile: false }));
 vi.mock('@/hooks/useBreakpoint', () => ({ useBreakpoint: () => viewport, useIsMobile: () => viewport.isMobile }));
 vi.mock('@/components/ui/UserProfilePopover', () => ({ UserProfilePopover: ({ children }: { children: React.ReactNode }) => children }));
@@ -21,6 +22,7 @@ async function focus() { await act(async () => { window.dispatchEvent(new Event(
 
 beforeEach(() => {
   viewport.isMobile = false;
+  useAuthStore.setState({ permissions: [] });
   vi.clearAllMocks();
   vi.stubGlobal('IntersectionObserver', class { observe() {} unobserve() {} disconnect() {} });
   getUsers.mockResolvedValue(response());
@@ -30,6 +32,46 @@ beforeEach(() => {
 afterEach(async () => { await act(async () => root.unmount()); host.remove(); });
 
 describe('用户页登录限制快照（无网络、无真实账户）', () => {
+  it('登录页保存独立于企业密钥，保留当前部署的开关、名称、主次和提示', async () => {
+    useAuthStore.setState({ permissions: ['users.write'] });
+    let config = { deployment: 'site-A', availableMethods: ['google', 'miduo-planet', 'passkey', 'cds'], label: '企业登录',
+      loginPage: { title: '业务平台', notice: '请使用企业账号', methodOrder: ['google', 'miduo-planet', 'passkey', 'cds'] },
+      passwordLoginDisabled: true, hasAppSecret: true };
+    getMiduoSsoConfig.mockImplementation(async () => ({ success: true, data: config }));
+    updateLoginPage.mockImplementation(async data => {
+      config = { ...config, loginPage: data.page, passwordLoginDisabled: data.passwordLoginDisabled };
+      return { success: true, data };
+    });
+    await mount();
+    const click = async (name: string) => act(async () => {
+      [...document.querySelectorAll('button')].find(b => b.textContent?.trim() === name || b.getAttribute('aria-label') === name)!.click();
+    });
+    await click('SSO 接入');
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain('site-A');
+    await click('上移企业登录');
+    await act(async () => document.querySelector<HTMLInputElement>('[aria-label="启用CDS 一键登录"]')!.click());
+    await act(async () => {
+      const input = document.querySelector<HTMLInputElement>('[aria-label="企业登录入口名称"]')!;
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, '组织账号');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await click('保存登录页');
+    expect(updateLoginPage).toHaveBeenCalledWith({
+      page: { title: '业务平台', notice: '请使用企业账号', methodLabels: { 'miduo-planet': '组织账号' },
+        methodOrder: ['miduo-planet', 'google', 'passkey'] },
+      passwordLoginDisabled: true,
+    });
+    await click('SSO 接入');
+    expect(document.querySelector<HTMLInputElement>('[aria-label="企业登录入口名称"]')?.value).toBe('组织账号');
+    expect(document.querySelector<HTMLInputElement>('[aria-label="启用CDS 一键登录"]')?.checked).toBe(false);
+    expect(document.querySelector<HTMLButtonElement>('[aria-label="上移企业登录"]')?.disabled).toBe(true);
+    for (const name of ['企业登录', 'Google 登录', '通行密钥']) {
+      await act(async () => document.querySelector<HTMLInputElement>(`[aria-label="启用${name}"]`)!.click());
+    }
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain('至少保留一种');
+    expect([...document.querySelectorAll('button')].find(b => b.textContent === '保存登录页')?.disabled).toBe(true);
+  });
+
   it('手机把全员操作收进管理面板，创建和搜索留在列表页', async () => {
     viewport.isMobile = true;
     await mount();

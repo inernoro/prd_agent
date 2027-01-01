@@ -48,7 +48,22 @@ public sealed class CdsSsoTests
         return config;
     }
 
-    private static CdsSsoController GatewayController(IConfiguration config)
+    private static IDeploymentLoginPolicies LoginPolicies(DeploymentLoginPolicy? policy = null)
+    {
+        var policies = new Mock<IDeploymentLoginPolicies>();
+        policies.Setup(p => p.ReadAsync(It.IsAny<CancellationToken>())).ReturnsAsync(policy ?? new());
+        return policies.Object;
+    }
+
+    [Fact]
+    public async Task DeploymentWithoutCdsDoesNotStartOrFinishMapSignIn()
+    {
+        var controller = GatewayController(Preview("one"), new() { Page = new() { MethodOrder = [MapLoginSettings.Google] } });
+        Assert.IsType<NotFoundResult>(await controller.Start("/", false, default));
+        Assert.IsType<NotFoundResult>(await controller.Complete(default));
+    }
+
+    private static CdsSsoController GatewayController(IConfiguration config, DeploymentLoginPolicy? policy = null)
     {
         var settings = CdsSsoSettings.Read(config);
         var factory = new Mock<IHttpClientFactory>();
@@ -62,7 +77,7 @@ public sealed class CdsSsoTests
         context.Request.Scheme = "https";
         context.Request.Headers.Origin = "https://gateway.shared.test";
         return new CdsSsoController(settings, new CdsSsoClient(settings, factory.Object), null!,
-            new EphemeralDataProtectionProvider(), null!, null!, null!, config, NullLogger<CdsSsoController>.Instance)
+            new EphemeralDataProtectionProvider(), null!, null!, null!, config, NullLogger<CdsSsoController>.Instance, LoginPolicies(policy))
             { ControllerContext = new() { HttpContext = context } };
     }
 
@@ -747,7 +762,7 @@ public sealed class CdsSsoTests
             new Claim("sessionKey", CdsSsoSessions.SessionKey("fixture-login"))], "jwt"));
         context.Features.Set(new CdsSsoSessions.VerifiedLogin("fixture", first.LocalAccount, DateTime.UtcNow.AddMinutes(2)));
         var controller = new CdsSsoController(settings, client, sessions, protection, null!, null!, null!,
-            Configuration(ReturnUri), NullLogger<CdsSsoController>.Instance) { ControllerContext = new() { HttpContext = context } };
+            Configuration(ReturnUri), NullLogger<CdsSsoController>.Instance, LoginPolicies()) { ControllerContext = new() { HttpContext = context } };
         var panel = Assert.IsType<OkObjectResult>(await controller.Binding(ct, panel: true));
         var data = JsonSerializer.SerializeToElement(panel.Value, new JsonSerializerOptions(JsonSerializerDefaults.Web)).GetProperty("data");
         Assert.True(data.GetProperty("linked").GetBoolean());

@@ -22,8 +22,11 @@ namespace PrdAgent.Api.Controllers;
 public sealed partial class CdsSsoController(
     CdsSsoSettings settings, CdsSsoClient client, CdsSsoSessions sessions, IDataProtectionProvider protection,
     IUserService users, IJwtService jwt, IAuthSessionService localSessions, IConfiguration config,
-    ILogger<CdsSsoController> logger) : ControllerBase
+    ILogger<CdsSsoController> logger, IDeploymentLoginPolicies policies) : ControllerBase
 {
+    private async Task<bool> LoginEnabledAsync(CancellationToken ct) =>
+        settings.IsForRequest(Request) && (await policies.ReadAsync(ct)).Allows(DeploymentLoginPolicies.Cds);
+
     private const string FlowCookie = "__Host-map-cds-flow";
     private const string ReadyCookie = "__Host-map-cds-ready";
 
@@ -59,7 +62,7 @@ public sealed partial class CdsSsoController(
     public async Task<IActionResult> Start(string? returnUrl, bool switchAccount, CancellationToken ct, bool useCurrentAccount = false,
         bool chooseProjectAccount = false)
     {
-        if (!settings.IsForRequest(Request)) return NotFound();
+        if (!await LoginEnabledAsync(ct)) return NotFound();
         Response.Headers["Referrer-Policy"] = "no-referrer";
         var local = SafeReturnUrl(returnUrl);
         var flow = new CdsSsoFlow(RandomProof(), RandomProof(), RandomProof(), RandomProof(), local,
@@ -127,7 +130,7 @@ public sealed partial class CdsSsoController(
     [RequestSizeLimit(1024)]
     public async Task<IActionResult> CheckBinding([FromBody] BindingCheckRequest request, CancellationToken ct)
     {
-        if (settings.PreviewBindingScope is null || !settings.IsForRequest(Request)) return NotFound();
+        if (settings.PreviewBindingScope is null || !await LoginEnabledAsync(ct)) return NotFound();
         if (!IsSameOrigin() || request.Ticket is not { Length: 43 }) return Forbid();
         try
         {
@@ -168,7 +171,7 @@ public sealed partial class CdsSsoController(
     [HttpPost("binding/start")]
     public async Task<IActionResult> StartBinding([FromBody] BindingRequest request, [FromServices] ILoginAttemptService attempts, CancellationToken ct)
     {
-        if (!settings.IsForRequest(Request)) return NotFound();
+        if (!await LoginEnabledAsync(ct)) return NotFound();
         if (!IsSameOrigin() || !FederatedConsoleSessionPolicy.IsIndependentBrowserSession(User)) return Forbid();
         var local = await sessions.FindLoginUserAsync(this.GetRequiredUserId(), ct);
         if (local is null) return Forbid();
@@ -336,7 +339,7 @@ public sealed partial class CdsSsoController(
     [HttpPost("binding/complete")]
     public async Task<IActionResult> CompleteBinding(CancellationToken ct)
     {
-        if (!settings.IsForRequest(Request)) return NotFound();
+        if (!await LoginEnabledAsync(ct)) return NotFound();
         if (!IsSameOrigin() || !FederatedConsoleSessionPolicy.IsIndependentBrowserSession(User)) return Forbid();
         var key = ReadPendingBindingKey();
         if (key is null) return InvalidBinding();
@@ -430,7 +433,7 @@ public sealed partial class CdsSsoController(
     [HttpPost("complete")]
     public async Task<IActionResult> Complete(CancellationToken ct)
     {
-        if (!settings.IsForRequest(Request)) return NotFound();
+        if (!await LoginEnabledAsync(ct)) return NotFound();
         if (!IsSameOrigin()) return Forbid();
 
         if (!Request.Cookies.TryGetValue(ReadyCookie, out var proof) || proof.Length != 43)

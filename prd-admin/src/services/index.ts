@@ -46,6 +46,7 @@ import type {
   ForceExpireUserContract,
   ForceExpireAllContract,
   BulkDeleteUsersContract,
+  UpdateLoginPageContract,
   GetMiduoSsoConfigContract,
   ImportMiduoSsoBindingsContract,
   UpdateMiduoSsoConfigContract,
@@ -332,6 +333,7 @@ import {
   forceExpireUserReal,
   forceExpireAllReal,
   bulkDeleteUsersReal,
+  updateLoginPageReal,
   getMiduoSsoConfigReal,
   importMiduoSsoBindingsReal,
   updateMiduoSsoConfigReal,
@@ -894,6 +896,7 @@ export const forceExpireUser: ForceExpireUserContract = withAuth(forceExpireUser
 export const forceExpireAll: ForceExpireAllContract = withAuth(forceExpireAllReal);
 export const getUserProfile: GetUserProfileContract = withAuth(getUserProfileReal);
 export const bulkDeleteUsers: BulkDeleteUsersContract = withAuth(bulkDeleteUsersReal);
+export const updateLoginPage: UpdateLoginPageContract = withAuth(updateLoginPageReal);
 export const getMiduoSsoConfig: GetMiduoSsoConfigContract = withAuth(getMiduoSsoConfigReal);
 export const updateMiduoSsoConfig: UpdateMiduoSsoConfigContract = withAuth(updateMiduoSsoConfigReal);
 export const importMiduoSsoBindings: ImportMiduoSsoBindingsContract = withAuth(importMiduoSsoBindingsReal);

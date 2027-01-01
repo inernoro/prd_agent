@@ -28,6 +28,7 @@ namespace PrdAgent.Api.Controllers.Api;
 [AdminController("users", AdminPermissionCatalog.UsersRead, WritePermission = AdminPermissionCatalog.UsersWrite)]
 public class UsersController : ControllerBase
 {
+    private readonly IDeploymentLoginPolicies _policies;
     private readonly MongoDbContext _db;
     private readonly ILogger<UsersController> _logger;
     private readonly ILoginAttemptService _loginAttemptService;
@@ -45,9 +46,11 @@ public class UsersController : ControllerBase
         IConfiguration cfg,
         IAssetStorage assetStorage,
         IIdGenerator idGenerator,
-        ProfileAvatarGenerationCleanupService avatarGenerationCleanup)
+        ProfileAvatarGenerationCleanupService avatarGenerationCleanup,
+        IDeploymentLoginPolicies policies)
     {
         _db = db;
+        _policies = policies;
         _logger = logger;
         _loginAttemptService = loginAttemptService;
         _cfg = cfg;
@@ -1000,7 +1003,8 @@ public class UsersController : ControllerBase
         var hash = MiduoPlanetIdentity.IdentityHash(approval.PlanetUserId, NormalizeAbsoluteHttpUrl(url, true),
             await GetConfiguredMiduoAppCodeAsync(ct));
         var account = await _db.Users.Find(x => x.UserId == userId).FirstOrDefaultAsync(ct);
-        if (hash == null || account == null || settings?.PasswordLoginDisabled != true
+        var policy = await _policies.ReadAsync(ct);
+        if (hash == null || account == null || !policy.PasswordDisabled(settings) || !policy.Allows(DeploymentLoginPolicies.Planet)
             || !await EmergencyPasswordLogin.CanUseAsync(HttpContext, account, ct)
             || await _db.Users.Find(x => x.MiduoSsoUserIdHash == hash
                 || (x.UserId != userId && x.EmergencyPasswordIdentity == hash && x.EmergencyPasswordUntil > DateTime.UtcNow)).AnyAsync(ct)
@@ -1460,22 +1464,73 @@ public class UsersController : ControllerBase
         return Ok(ApiResponse<InitializeUsersResponse>.Ok(response));
     }
 
+    // 展示配置独立保存，浏览器不能指定部署或修改企业凭据。
+    [HttpPut("login-page")]
+    public async Task<IActionResult> UpdateLoginPage([FromBody] UpdateLoginPageRequest request,
+        [FromServices] IMapLoginStore store, [FromServices] CdsSsoSessions cdsSessions, CancellationToken ct)
+    {
+        if (request.Page is null)
+            return BadRequest(ApiResponse<object>.Fail(ErrorCodes.INVALID_FORMAT, "请先填写登录页设置。"));
+        if (DeploymentLoginPolicies.Validate(request.Page, request.PasswordLoginDisabled) is { } error)
+            return BadRequest(ApiResponse<object>.Fail(ErrorCodes.INVALID_FORMAT, error));
+
+        var actor = GetAdminId();
+        if (request.PasswordLoginDisabled)
+        {
+            var settings = await _db.AppSettings.Find(x => x.Id == "global").FirstOrDefaultAsync(ct);
+            var available = await AvailableMethodsAsync(settings, ct);
+            var enabled = request.Page.MethodOrder.Intersect(available).ToHashSet();
+            if (!enabled.Contains(DeploymentLoginPolicies.Planet)
+                && !(enabled.Contains(DeploymentLoginPolicies.Cds) && await cdsSessions.HasBindingAsync(actor, ct))
+                && !(await store.ListAsync(actor, ct)).Any(binding => enabled.Contains(binding.Provider)))
+                return BadRequest(ApiResponse<object>.Fail(ErrorCodes.INVALID_FORMAT,
+                    "关闭密码前，请保留已接入的企业登录，或保留你已绑定且可用的其他登录方式。"));
+        }
+
+        request.Page.Title = request.Page.Title.Trim();
+        request.Page.Notice = request.Page.Notice.Trim();
+        await _policies.SaveAsync(request.Page, request.PasswordLoginDisabled, actor, ct);
+        _logger.LogInformation("Login page updated. deployment={Deployment} actor={Actor} methods={Methods} passwordDisabled={Disabled}",
+            _policies.Deployment, actor, request.Page.MethodOrder, request.PasswordLoginDisabled);
+        return Ok(ApiResponse<UpdateLoginPageRequest>.Ok(request));
+    }
+
+    private async Task<List<string>> AvailableMethodsAsync(AppSettings? settings, CancellationToken ct)
+    {
+        var methods = new List<string>();
+        var login = HttpContext.RequestServices.GetRequiredService<MapLoginSettings>();
+        var matches = login.Matches(Request);
+        if (matches && login.PasskeyEnabled) methods.Add(MapLoginSettings.Passkey);
+        if (matches && await HttpContext.RequestServices.GetRequiredService<GoogleLoginClient>().IsAvailableAsync(ct))
+            methods.Add(MapLoginSettings.Google);
+        if (MiduoPlanetSsoController.ResolveOptions(settings, _cfg, new()).Enabled)
+            methods.Add(DeploymentLoginPolicies.Planet);
+        if (HttpContext.RequestServices.GetRequiredService<CdsSsoSettings>().IsForRequest(Request))
+            methods.Add(DeploymentLoginPolicies.Cds);
+        return methods;
+    }
+
     [HttpGet("miduo-sso/config")]
+    [ResponseCache(Location = ResponseCacheLocation.None, NoStore = true)]
     [ProducesResponseType(typeof(ApiResponse<MiduoSsoConfigResponse>), StatusCodes.Status200OK)]
     public async Task<IActionResult> GetMiduoSsoConfig(CancellationToken ct)
     {
         var settings = await _db.AppSettings.Find(x => x.Id == "global").FirstOrDefaultAsync(ct);
         var envEnabled = IsTruthy(_cfg["MiduoSso:Enabled"] ?? _cfg["MIDUO_SSO_ENABLED"] ?? _cfg["MiduoPlanetSso:Enabled"] ?? _cfg["MIDUO_PLANET_SSO_ENABLED"]);
+        var policy = await _policies.ReadAsync(ct);
         var response = new MiduoSsoConfigResponse
         {
+            Deployment = _policies.Deployment,
+            LoginPage = policy.Page,
+            AvailableMethods = await AvailableMethodsAsync(settings, ct),
             Enabled = settings?.MiduoSsoEnabled ?? envEnabled,
             BaseUrl = settings?.MiduoSsoBaseUrl ?? string.Empty,
             AppCode = settings?.MiduoSsoAppCode ?? string.Empty,
             HasAppSecret = !string.IsNullOrWhiteSpace(settings?.MiduoSsoAppSecret),
             RedirectUri = settings?.MiduoSsoRedirectUri ?? string.Empty,
-            Label = settings?.MiduoSsoLabel ?? "米多星球",
+            Label = MiduoPlanetSsoController.ResolveOptions(settings, _cfg, policy).Label,
             SubjectType = NormalizeMiduoSubjectType(settings?.MiduoSsoSubjectType),
-            PasswordLoginDisabled = settings?.PasswordLoginDisabled == true,
+            PasswordLoginDisabled = policy.PasswordDisabled(settings),
             PasswordLoginBreakGlassEnabled = IsTruthy(_cfg["MAP_PASSWORD_LOGIN_BREAK_GLASS"])
                 || IsTruthy(_cfg["PASSWORD_LOGIN_BREAK_GLASS"])
                 || IsTruthy(_cfg["MIDUO_SSO_PASSWORD_LOGIN_BREAK_GLASS"])
@@ -1503,12 +1558,13 @@ public class UsersController : ControllerBase
             if (string.IsNullOrWhiteSpace(redirectUri))
                 return BadRequest(ApiResponse<object>.Fail(ErrorCodes.INVALID_FORMAT, "回调地址必须是有效的 http(s) 地址"));
         }
-        if (request.PasswordLoginDisabled && !request.Enabled)
-        {
-            return BadRequest(ApiResponse<object>.Fail(ErrorCodes.INVALID_FORMAT, "禁用密码登录前必须先启用 SSO"));
-        }
-
         var existing = await _db.AppSettings.Find(x => x.Id == "global").FirstOrDefaultAsync(ct);
+        var policy = await _policies.ReadAsync(ct);
+        if (request.PasswordLoginDisabled is { } disabled && disabled != policy.PasswordDisabled(existing))
+            return Conflict(ApiResponse<object>.Fail(ErrorCodes.INVALID_FORMAT, "密码策略已移到登录页设置，请刷新后在登录页中修改。"));
+        if (policy.PasswordDisabled(existing) && policy.Allows(DeploymentLoginPolicies.Planet) && !request.Enabled)
+            return BadRequest(ApiResponse<object>.Fail(ErrorCodes.INVALID_FORMAT, "请先在登录页中启用其他方式，并取消企业登录。"));
+
         var secretToSave = !string.IsNullOrWhiteSpace(appSecret)
             ? appSecret
             : existing?.MiduoSsoAppSecret;
@@ -1523,7 +1579,6 @@ public class UsersController : ControllerBase
             .Set(x => x.MiduoSsoRedirectUri, redirectUri ?? string.Empty)
             .Set(x => x.MiduoSsoLabel, label)
             .Set(x => x.MiduoSsoSubjectType, subjectType)
-            .Set(x => x.PasswordLoginDisabled, request.PasswordLoginDisabled)
             .Set(x => x.UpdatedAt, DateTime.UtcNow)
             .SetOnInsert(x => x.Id, "global");
 
@@ -1738,8 +1793,17 @@ public class BulkDeleteUsersResponse
     public long DeletedCount { get; set; }
 }
 
+public sealed class UpdateLoginPageRequest
+{
+    public required LoginPageSettings Page { get; set; }
+    public required bool PasswordLoginDisabled { get; set; }
+}
+
 public class MiduoSsoConfigResponse
 {
+    public string Deployment { get; set; } = "";
+    public LoginPageSettings? LoginPage { get; set; }
+    public List<string> AvailableMethods { get; set; } = new();
     public bool Enabled { get; set; }
     public string BaseUrl { get; set; } = string.Empty;
     public string AppCode { get; set; } = string.Empty;
@@ -1760,7 +1824,7 @@ public class UpdateMiduoSsoConfigRequest
     public string? RedirectUri { get; set; }
     public string? Label { get; set; }
     public string? SubjectType { get; set; }
-    public bool PasswordLoginDisabled { get; set; }
+    public bool? PasswordLoginDisabled { get; set; }
 }
 
 public class ImportMiduoSsoBindingsRequest
