@@ -25,6 +25,8 @@ function pageAnchors(): Set<string> {
   const found = new Set<string>();
   for (const m of src.matchAll(/data-tour-id="([^"]+)"/g)) found.add(m[1]!);
   for (const m of src.matchAll(/data-tour-id=\{[^}]*?'([a-z0-9-]+)'[^}]*\}/g)) found.add(m[1]!);
+  // 共用输入区分别把锚点传到实际 textarea 与按钮。
+  for (const m of src.matchAll(/(?:inputTourId|submitTourId):\s*'([^']+)'/g)) found.add(m[1]!);
   return found;
 }
 

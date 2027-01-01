@@ -398,21 +398,21 @@ export function AppCallersPage() {
       <div className="lg-app-caller-table-wrap" aria-busy={loadingList}>
         <table className="lg-data-table" style={{ width: '100%', tableLayout: 'fixed', borderCollapse: 'collapse' }}>
           <colgroup>
-            <col style={{ width: 240 }} />
-            <col style={{ width: 90 }} />
-            <col style={{ width: 120 }} />
-            <col style={{ width: 150 }} />
-            <col style={{ width: 140 }} />
-            <col style={{ width: 160 }} />
-            <col style={{ width: 120 }} />
+            <col style={{ width: '24%' }} />
+            <col className="lg-app-caller-col-status" style={{ width: '9%' }} />
+            <col className="lg-app-caller-col-method" style={{ width: '11%' }} />
+            <col style={{ width: '18%' }} />
+            <col className="lg-app-caller-col-gov" style={{ width: '12%' }} />
+            <col style={{ width: '16%' }} />
+            <col style={{ width: '10%' }} />
           </colgroup>
           <thead style={{ position: 'sticky', top: 0, background: 'var(--bg-surface)' }}>
             <tr>
               <th style={th}>appCaller</th>
-              <th style={th}>调用管理</th>
-              <th style={th}>调用方式</th>
+              <th className="lg-app-caller-col-status" style={th}>调用管理</th>
+              <th className="lg-app-caller-col-method" style={th}>调用方式</th>
               <th style={th}>未点名默认模型</th>
-              <th style={th}>治理</th>
+              <th className="lg-app-caller-col-gov" style={th}>治理</th>
               <th style={th}>最近请求</th>
               <th style={th}>操作</th>
             </tr>
@@ -562,10 +562,10 @@ function AppCallerRow({
     <>
       <tr>
         <td style={td}><div className="lg-app-caller-identity"><strong>{item.title?.trim() || item.clientCode || '未命名调用方'}</strong><code>{item.appCallerCode}</code><span>{item.sourceSystem || '未知来源'}</span></div></td>
-        <td style={td}><div className="lg-app-caller-stack"><Chip label={chip.label} color={chip.color} bg={chip.bg} />{registrationStage(item.status) ? <span>{registrationStage(item.status)}</span> : null}</div></td>
-        <td style={td}><div className="lg-app-caller-stack"><strong>{requestTypeLabelForTable(item.requestType)}</strong><span>{observedIngressProtocols.join('、') || '未观察到协议'}</span></div></td>
-        <td style={td}><div className="lg-app-caller-stack"><AppCallerDefaultModel item={item} /><span>{parameterPolicyLabel(item.parameterPolicy || 'default-drop')}</span>{routeDrift || parameterDrift ? <span className="lg-app-caller-warning">配置与最近请求不一致</span> : null}</div></td>
-        <td style={td}><div className="lg-app-caller-stack"><strong>{item.owner || '未指定负责人'}</strong><span>{formatGovernanceSummary(item)}</span></div></td>
+        <td className="lg-app-caller-col-status" style={td}><div className="lg-app-caller-stack"><Chip label={chip.label} color={chip.color} bg={chip.bg} />{registrationStage(item.status) ? <span>{registrationStage(item.status)}</span> : null}</div></td>
+        <td className="lg-app-caller-col-method" style={td}><div className="lg-app-caller-stack"><strong>{requestTypeLabelForTable(item.requestType)}</strong><span>{observedIngressProtocols.join('、') || '未观察到协议'}</span></div></td>
+        <td style={td}><div className="lg-app-caller-stack"><AppCallerDefaultModel item={item} /><span>{parameterPolicyLabel(item.parameterPolicy || 'default-drop')}</span>{routeDrift || parameterDrift ? <span className="lg-app-caller-warning" title="配置与最近请求不一致">配置与最近请求不一致</span> : null}</div></td>
+        <td className="lg-app-caller-col-gov" style={td}><div className="lg-app-caller-stack"><strong>{item.owner || '未指定负责人'}</strong><span>{formatGovernanceSummary(item)}</span></div></td>
         <td style={td}><div className="lg-app-caller-recent"><TraceLinks item={item} /><span>{item.totalSeen} 次 · {fmtTime(item.lastSeenAt)}</span></div></td>
         <td style={td}><div className="lg-app-caller-row-actions"><Button size="sm" variant="ghost" onClick={onToggle}>{expanded ? '收起' : canWrite ? '编辑治理' : '查看治理'}</Button>{canManagePromptPolicy && ['chat', 'vision'].includes(item.requestType.toLowerCase()) ? <AppCallerPromptPolicyLink item={item} /> : null}</div></td>
       </tr>

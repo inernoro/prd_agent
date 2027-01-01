@@ -1,5 +1,6 @@
+import { AiComposer } from '@/components/design/AiComposer';
 import { useEffect, useRef, useState } from 'react';
-import { AlertTriangle, Check, Clock3, Eye, History, ImagePlus, RefreshCw, RotateCcw, Send, Server, ShieldCheck, Square, WandSparkles, X } from 'lucide-react';
+import { AlertTriangle, Check, Clock3, Eye, History, ImagePlus, RefreshCw, RotateCcw, Server, ShieldCheck, WandSparkles, X } from 'lucide-react';
 import { MapSpinner, MapSectionLoader } from '@/components/ui/VideoLoader';
 import KnowledgeEntryPicker from '@/components/knowledge/KnowledgeEntryPicker';
 import { ChangeDiff } from '../context-ask/TextHistory';
@@ -458,19 +459,6 @@ export default function SiteEditPanel({ site, onPublished, focusSection = 'compo
               </div>
             </details>
           )}
-          <label htmlFor={`site-edit-instruction-${site.id}`} className="mt-3 block text-[11px] font-medium text-token-secondary">
-            修改要求
-          </label>
-          <textarea
-            id={`site-edit-instruction-${site.id}`}
-            value={instruction}
-            onChange={(event) => setInstruction(event.target.value)}
-            disabled={generating}
-            maxLength={4000}
-            rows={4}
-            placeholder="例如：把首屏标题改得更直接，主按钮换成“立即体验”，保留其余内容不变。"
-            className="mt-1.5 w-full resize-none rounded-lg border border-token-subtle bg-token-nested px-3 py-2 text-base leading-relaxed text-token-primary outline-none focus:border-[var(--border-strong)] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500 disabled:opacity-60 sm:text-xs"
-          />
           <div className="mt-3 rounded-lg border border-token-subtle bg-token-nested p-2.5">
             <KnowledgeEntryPicker
               recentEntries={recentKnowledge}
@@ -566,27 +554,20 @@ export default function SiteEditPanel({ site, onPublished, focusSection = 'compo
               </li>)}
             </ul>}
           </div>
-          {generating ? (
-            <button
-              type="button"
-              onClick={() => void stopGeneration()}
-              disabled={!activeRunId || stopRequested}
-              className="mt-2 flex min-h-11 w-full items-center justify-center gap-2 rounded-lg bg-rose-500/10 px-3 text-xs font-medium text-rose-500 transition-colors hover:bg-rose-500/15 disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-rose-500"
-            >
-              {stopRequested ? <MapSpinner size={14} /> : <Square size={13} fill="currentColor" />}
-              {stopRequested ? '正在停止，线上未改变' : '停止生成'}
-            </button>
-          ) : (
-            <button
-              type="button"
-              onClick={() => void generate()}
-              disabled={instruction.trim().length === 0}
-              className="mt-2 flex min-h-11 w-full items-center justify-center gap-2 rounded-lg button-primary px-3 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500"
-            >
-              <Send size={14} />
-              生成修改草稿
-            </button>
-          )}
+          <label htmlFor={`site-edit-instruction-${site.id}`} className="mt-3 block text-[11px] font-medium text-token-secondary">
+            修改要求
+          </label>
+          <AiComposer id={`site-edit-instruction-${site.id}`} value={instruction} onChange={setInstruction}
+            label="修改要求" maxLength={4000} placeholder="说说你想怎么修改…"
+            blocked={generating} busy={generating} onSubmit={() => void generate()} sendLabel="生成修改草稿"
+            disabled={!instruction.trim() || [...screenshots.items, ...screenshots.rejections].some(item => item.status !== 'ready')}
+            onStop={activeRunId ? () => void stopGeneration() : undefined} stopPending={stopRequested} stopLabel="停止生成"
+            textareaProps={{ onPaste: event => {
+              if (!screenshotsSupported || generating) return;
+              const files = Array.from(event.clipboardData.files).filter(file => file.type.startsWith('image/'));
+              if (files.length) { event.preventDefault(); addScreenshots(files); }
+            } }} />
+          {stopRequested && <p role="status" className="text-xs text-token-secondary">正在停止，线上未改变</p>}
         </div>
 
         {compact && activeTab === 'compose' && !generating && !previewHtml && <div className="flex min-h-40 flex-col items-center justify-center gap-2 px-6 py-10 text-center">

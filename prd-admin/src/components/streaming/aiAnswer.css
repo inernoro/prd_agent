@@ -1,0 +1,57 @@
+.ask-question { display:flex; justify-content:flex-end; }
+.ask-question > div, .ai-question {
+  max-width:85%; padding:8px 12px; border-radius:var(--radius-control);
+  background:var(--bg-tertiary); color:var(--text-primary);
+  font-size:14px; line-height:1.6; white-space:pre-wrap; overflow-wrap:anywhere;
+}
+.ask-answer, .ai-answer { font-size:14px; line-height:1.7; color:var(--text-primary); overflow-wrap:anywhere; min-width:0; }
+/* 窄栏里的短表允许折行，避免最后一个引用只露出半边。宽表沿用 Markdown 的横向滚动。 */
+:is(.ask-answer, .ai-answer) .markdown-table-scroll > table:not(:has(tr > :nth-child(4))) :is(th, td)[data-markdown-column] {
+  min-inline-size: 0;
+  inline-size: auto;
+  padding-inline: 0.5em;
+  white-space: normal;
+  text-wrap: balance;
+}
+:is(.ask-answer, .ai-answer) .markdown-table-scroll > table:not(:has(tr > :nth-child(4))) [data-markdown-column="compact"]:first-child {
+  inline-size: 25%;
+}
+.ai-question {
+  width: fit-content;
+  margin-inline-start: auto;
+}
+.ai-answer { max-width: 100%; }
+.ai-answer :where(h1,h2,h3,h4,h5,h6) {
+  font-size: 1.07em;
+  line-height: 1.55;
+  font-weight: 600;
+  margin: 1em 0 .4em;
+}
+.ai-answer :where(p, ul, ol, pre, blockquote) { margin: 0 0 .7em; }
+.ai-answer :where(ul, ol) { padding-inline-start: 1.45em; }
+.ai-answer :where(ul) { list-style-type: disc; }
+.ai-answer :where(ol) { list-style-type: decimal; }
+.ai-answer :where(li) { margin-block: .22em; }
+.ai-answer :where(pre) {
+  padding: 12px;
+  max-width: 100%;
+  overflow-x: auto;
+  white-space: pre;
+  font-size: .92em;
+  border-radius: var(--radius-control);
+  background: var(--nested-block-bg);
+}
+.ai-answer :where(:not(pre) > code) {
+  font-size: .93em;
+  padding: 1px .25em;
+  border-radius: var(--radius-tag);
+  background: var(--bg-tertiary);
+}
+.ai-answer :where(blockquote) { padding-inline-start: .85em; border-inline-start: 2px solid var(--text-muted); }
+.ai-answer :where(a) { color: var(--accent-primary); text-decoration: underline; text-underline-offset: .18em; }
+.ai-answer :where(img,video) { max-width: 100%; height: auto; }
+.ai-answer > :first-child { margin-block-start: 0; }
+.ai-answer > :last-child { margin-block-end: 0; }
+@media (max-width: 767px) {
+  .ask-answer, .ask-question > div, .ai-question, .ai-answer { font-size: 15px; }
+}

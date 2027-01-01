@@ -934,7 +934,7 @@ export function ExchangesPage() {
             之后就能像平台模型一样挂成对外模型的线路。租户由服务端会话解析，通讯密钥只写不读，
             保存只写配置与审计，不会替你调用上游产生费用。
           </Prose>
-          <TutorialLink chapter="chapter-19">查看教程：第 19 章 Exchange 映射</TutorialLink>
+          <TutorialLink chapter="daily-02-routing-and-protocols">查看教程：多上游负载均衡、Exchange 转接与 PromptPolicy</TutorialLink>
         </DetailsBlock>
         </fieldset>
       </div>

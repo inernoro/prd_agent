@@ -25,6 +25,58 @@ const draft: TapdBugDraft = {
   missingFields: [],
 };
 
+it('停止起草保留输入和原有草稿，旧响应不能覆盖随后生成的草稿', async () => {
+  const env = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };
+  const previous = env.IS_REACT_ACT_ENVIRONMENT;
+  env.IS_REACT_ACT_ENVIRONMENT = true;
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const preview = vi.mocked(streamTapdBugPreviewReal);
+  let release!: () => void;
+  preview.mockResolvedValueOnce(draft)
+    .mockImplementationOnce((_input, events) => new Promise(resolve => {
+      release = () => {
+        events?.onStage?.('stale', '旧进度');
+        events?.onModel?.('旧模型');
+        events?.onTyping?.('旧答案');
+        resolve({ ...draft, title: '旧草稿' });
+      };
+    }))
+    .mockResolvedValueOnce({ ...draft, title: '最新草稿' });
+  try {
+    await act(async () => root.render(<TapdBugReportPage />));
+    const field = host.querySelector<HTMLTextAreaElement>('.ai-composer textarea')!;
+    const button = host.querySelector<HTMLButtonElement>('.ai-submit')!;
+    const hasTitle = (title: string) => [...host.querySelectorAll('input')].some(el => el.value === title);
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field, '筛选后未刷新');
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await act(async () => button.click());
+    expect(hasTitle(draft.title)).toBe(true);
+    await act(async () => button.click());
+    expect(host.querySelector('.ai-submit')).toBe(button);
+    expect(button.getAttribute('aria-label')).toBe('停止整理');
+    await act(async () => button.click());
+    expect(preview.mock.calls[1][2]?.aborted).toBe(true);
+    expect(field.value).toBe('筛选后未刷新');
+    expect(hasTitle(draft.title)).toBe(true);
+    expect(host.textContent).toContain('已停止整理');
+    await act(async () => button.click());
+    await act(async () => release());
+    expect(hasTitle('最新草稿')).toBe(true);
+    expect(host.textContent).not.toMatch(/旧进度|旧模型|旧答案/);
+    expect(button.getAttribute('aria-label')).toBe('生成缺陷草稿');
+    expect(preview).toHaveBeenCalledTimes(3);
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    preview.mockReset();
+    env.IS_REACT_ACT_ENVIRONMENT = previous;
+  }
+});
+
 it('表单直出和规则兜底不会把上一轮或尝试失败的模型显示为草稿来源', async () => {
   const actEnvironment = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };
   const previousActEnvironment = actEnvironment.IS_REACT_ACT_ENVIRONMENT;

@@ -11,6 +11,7 @@ import type { ReactNode } from 'react';
 import { databaseFailure, type DatabaseFailure } from '@/lib/databaseFailure';
 import { copyTextToClipboard } from '@/lib/clipboard';
 import { DatabaseExecutionNotice } from '@/components/branch/DatabaseExecutionNotice';
+import { MongoMemory } from '@/components/branch/MongoMemory';
 import { SqlServerWebReadPanel } from '@/components/branch/SqlServerWebReadPanel';
 import { DatabasePassPanel } from '@/components/branch/DatabasePassPanel';
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -5558,7 +5559,7 @@ function ResourceConsole({
         <div
           ref={chipScrollerRef}
           onScroll={updateChipScrollHint}
-          className="flex gap-3 overflow-x-auto px-1 pb-2 pt-2 [scrollbar-width:thin]"
+          className="cds-hscroll-clean flex gap-3 overflow-x-auto px-1 pb-2 pt-2"
         >
           {groups.map((group) => (
             <div key={group.kind} className="flex shrink-0 items-center gap-2 pr-1">
@@ -6755,14 +6756,14 @@ function resourceWorkbenchAdapter(resource: BranchResource): ResourceWorkbenchAd
   };
 }
 
-function ResourceDataPanel({ resource, onWorkbenchDismiss }: { resource: BranchResource; onWorkbenchDismiss?: () => void }): JSX.Element {
+export function ResourceDataPanel({ resource, onWorkbenchDismiss }: { resource: BranchResource; onWorkbenchDismiss?: () => void }): JSX.Element {
   const adapter = resourceWorkbenchAdapter(resource);
   if (adapter.runner === 'sqlserver-read') return <SqlServerWebReadPanel resource={resource} />;
   if (adapter.runner === 'redis-readonly') {
     return <RedisResourceDataPanel resource={resource} onWorkbenchDismiss={onWorkbenchDismiss} />;
   }
   if (adapter.runner === 'mongo') {
-    return <MongoResourceDataPanel resource={resource} onWorkbenchDismiss={onWorkbenchDismiss} />;
+    return <MongoResourceDataPanel key={JSON.stringify([resource.branchId, resource.id])} resource={resource} onWorkbenchDismiss={onWorkbenchDismiss} />;
   }
   if (adapter.runner === 'sql') {
     return <SqlResourceDataPanel resource={resource} adapter={adapter} onWorkbenchDismiss={onWorkbenchDismiss} />;
@@ -6912,6 +6913,11 @@ function CodeEditor({
 }
 
 interface MongoCommandState {
+  offset?: number;
+  nextOffset?: number | null;
+  limit?: number;
+  capped?: boolean;
+  query?: string;
   status: 'idle' | 'loading' | 'ok' | 'error';
   documents: unknown[];
   output?: unknown;
@@ -6973,7 +6979,7 @@ function ResourceWorkbenchModal({
             <div className="truncate text-sm font-semibold">{title}</div>
             <div className="mt-0.5 truncate font-mono text-[0.6875rem] text-muted-foreground">{subtitle}</div>
           </div>
-          <Button type="button" size="sm" variant="ghost" onClick={onClose} aria-label="关闭工作台">
+          <Button type="button" size="sm" variant="ghost" className="max-lg:min-h-[var(--cds-touch-min,3.25rem)] max-lg:min-w-[var(--cds-touch-min,3.25rem)]" onClick={onClose} aria-label="关闭工作台">
             <X />
           </Button>
         </div>
@@ -7023,9 +7029,22 @@ function MongoResourceDataPanel({ resource, onWorkbenchDismiss }: { resource: Br
     ? `/api/branches/${encodeURIComponent(resource.branchId)}/resources/${encodeURIComponent(resource.id)}/data/mongo`
     : '';
 
-  useEffect(() => {
-    selectedDatabaseRef.current = selectedDatabase;
-  }, [selectedDatabase]);
+  type DocumentRead = { collection: string; query?: string; offset: number };
+  const currentRead = useRef<DocumentRead | null>(null);
+  const currentCollections = useRef(0);
+  const editedCommand = useRef(false);
+  const selectDatabase = useCallback((database: string) => {
+    if (database === selectedDatabaseRef.current) return;
+    selectedDatabaseRef.current = database;
+    ++currentCollections.current;
+    currentRead.current = null;
+    editedCommand.current = false;
+    setSelectedDatabase(database);
+    setSelectedCollection('');
+    setCollectionsState({ status: database ? 'loading' : 'idle', collections: [], database });
+    setCommand('');
+    setCommandState({ status: 'idle', documents: [] });
+  }, []);
 
   const loadDatabases = useCallback(async () => {
     if (!basePath) return;
@@ -7035,51 +7054,67 @@ function MongoResourceDataPanel({ resource, onWorkbenchDismiss }: { resource: Br
       const databases = res.databases || [];
       const currentDatabase = chooseMongoDatabase(databases, res.currentDatabase, selectedDatabaseRef.current);
       setDatabasesState({ status: 'ok', databases, currentDatabase, configuredDatabase: res.configuredDatabase });
-      setSelectedDatabase((current) => {
-        const nextDatabase = chooseMongoDatabase(databases, res.currentDatabase, current);
-        if (nextDatabase !== current) {
-          setSelectedCollection('');
-          setCollectionsState({ status: 'idle', collections: [], database: nextDatabase });
-          setCommandState({ status: 'idle', documents: [] });
-        }
-        return nextDatabase;
-      });
+      selectDatabase(currentDatabase);
     } catch (err) {
       const f = databaseFailure(err, 'mongo');
       setDatabasesState({ status: 'error', databases: [], message: `${f.summary} ${f.recovery}`.trim() });
     }
+  }, [basePath, selectDatabase]);
+
+  const readPage = useCallback(async (database: string, collection: string, query?: string, offset = 0) => {
+    if (!basePath || !database || (!collection && !query)) return;
+    const version = { collection, query, offset };
+    currentRead.current = version;
+    setCommandState({ status: 'loading', documents: [] });
+    try {
+      type Result = MongoCommandState & { collection?: string; kind?: string };
+      const res = query
+        ? await apiRequest<Result>(basePath + '/command', { method: 'POST', body: { database, command: query, offset } })
+        : await apiRequest<Result>(basePath + '/documents?' + new URLSearchParams({ database, collection, limit: '50', offset: String(offset) }));
+      if (version !== currentRead.current) return;
+      if (res.collection) setSelectedCollection(res.collection);
+      setCommandState({ status: 'ok', documents: res.documents || [], output: res.output, query,
+        offset: res.offset, limit: res.limit, nextOffset: res.nextOffset, capped: res.capped });
+      setResultMode(res.kind === 'output' ? 'output' : 'table');
+      setSelectedDocumentIndex(0);
+    } catch (err) {
+      if (version !== currentRead.current) return;
+      setCommandState({ status: 'error', documents: [], message: databaseFailure(err, 'mongo').summary });
+      setResultMode('output');
+    }
   }, [basePath]);
 
-  const loadCollections = useCallback(async (database: string, preferredCollection?: string) => {
-    if (!basePath || !database) return;
-    setCollectionsState((current) => ({ ...current, status: 'loading', message: undefined }));
-    setCommandState({ status: 'idle', documents: [] });
+  const loadCollections = useCallback(async (database: string, afterWrite?: { collection: string; view: DocumentRead | null }) => {
+    if (!basePath || !database || database !== selectedDatabaseRef.current) return;
+    // Refresh the tree independently. A newer page selection wins without cancelling the tree update.
+    const version = ++currentCollections.current;
+    const pageVersion = currentRead.current;
+    setCollectionsState(current => ({ ...current, status: 'loading', message: undefined }));
     try {
       const res = await apiRequest<{ database?: string; collections: MongoCollectionSummary[] }>(`${basePath}/collections?database=${encodeURIComponent(database)}`);
+      if (version !== currentCollections.current) return;
       const collections = res.collections || [];
+      setCollectionsState({ status: 'ok', collections, database });
+      if (pageVersion !== currentRead.current) return;
+      const preferredCollection = afterWrite?.collection;
+      // Returning to this database still needs a fresh tree. Keep any new selection or executed query.
+      if (afterWrite && pageVersion && pageVersion !== afterWrite.view) {
+        if (!pageVersion.query && pageVersion.collection === preferredCollection) {
+          void readPage(database, pageVersion.collection, undefined, pageVersion.offset);
+        }
+        return;
+      }
       const nextCollection = preferredCollection && collections.some((item) => item.name === preferredCollection)
         ? preferredCollection
         : collections[0]?.name || '';
-      setCollectionsState({ status: 'ok', collections, database: res.database });
       setSelectedCollection(nextCollection);
-      setCommand(defaultMongoCommand(nextCollection));
+      if (!editedCommand.current) setCommand(defaultMongoCommand(nextCollection));
+      if (nextCollection) void readPage(database, nextCollection);
     } catch (err) {
+      if (version !== currentCollections.current) return;
       setCollectionsState({ status: 'error', collections: [], message: databaseFailure(err, 'mongo').summary });
     }
-  }, [basePath]);
-
-  const loadDocuments = useCallback(async (database: string, collection: string) => {
-    if (!basePath || !database || !collection) return;
-    setCommandState({ status: 'loading', documents: [] });
-    try {
-      const res = await apiRequest<{ documents: unknown[] }>(`${basePath}/documents?database=${encodeURIComponent(database)}&collection=${encodeURIComponent(collection)}&limit=50`);
-      setCommandState({ status: 'ok', documents: res.documents || [] });
-      setResultMode('table');
-      setSelectedDocumentIndex(0);
-    } catch (err) {
-      setCommandState({ status: 'error', documents: [], message: databaseFailure(err, 'mongo').summary });
-    }
-  }, [basePath]);
+  }, [basePath, readPage]);
 
   useEffect(() => {
     void loadDatabases();
@@ -7090,32 +7125,9 @@ function MongoResourceDataPanel({ resource, onWorkbenchDismiss }: { resource: Br
     void loadCollections(selectedDatabase);
   }, [loadCollections, selectedDatabase]);
 
-  useEffect(() => {
-    if (!selectedDatabase || !selectedCollection) return;
-    void loadDocuments(selectedDatabase, selectedCollection);
-  }, [loadDocuments, selectedCollection, selectedDatabase]);
-
-  // 命令行只跑只读查询（find/findOne/countDocuments/distinct）；写操作走下方「结构化写入」面板。
-  async function runMongoCommand(): Promise<void> {
-    if (!basePath || !selectedDatabase || !command.trim()) return;
-    setCommandState({ status: 'loading', documents: [] });
-    try {
-      const res = await apiRequest<{ kind: 'documents' | 'output'; documents?: unknown[]; output?: unknown; collection?: string }>(`${basePath}/command`, {
-        method: 'POST',
-        body: {
-          database: selectedDatabase,
-          command,
-        },
-      });
-      if (res.collection) setSelectedCollection(res.collection);
-      setCommandState({ status: 'ok', documents: res.documents || [], output: res.output });
-      setResultMode(res.kind === 'documents' ? 'table' : 'output');
-      setSelectedDocumentIndex(0);
-      if (res.kind === 'output') void loadCollections(selectedDatabase, res.collection || selectedCollection);
-    } catch (err) {
-      setCommandState({ status: 'error', documents: [], message: databaseFailure(err, 'mongo').summary });
-      setResultMode('output');
-    }
+  // A page always uses the executed query, even while the editor contains a new draft.
+  function runMongoCommand() {
+    if (command.trim()) return readPage(selectedDatabase, selectedCollection, command);
   }
 
   // 结构化写入：走 /data/mongo/write（固定 action + JSON 参数，服务端不 eval 用户文本），需 data-write + 资源名确认。
@@ -7137,12 +7149,12 @@ function MongoResourceDataPanel({ resource, onWorkbenchDismiss }: { resource: Br
       setWriteState({ status: 'error', message: 'JSON 解析失败：请检查 document / filter / update 是否为合法 JSON' });
       return;
     }
+    const view = currentRead.current;
     setWriteState({ status: 'loading' });
     try {
       const res = await apiRequest<{ action: string; result: unknown }>(`${basePath}/write`, { method: 'POST', body });
       setWriteState({ status: 'ok', result: res.result });
-      void loadDocuments(selectedDatabase, coll);
-      void loadCollections(selectedDatabase, coll);
+      void loadCollections(selectedDatabase, { collection: coll, view });
     } catch (err) {
       setWriteState({ status: 'error', failure: databaseFailure(err, 'mongo') });
     }
@@ -7168,7 +7180,7 @@ function MongoResourceDataPanel({ resource, onWorkbenchDismiss }: { resource: Br
   }, [collectionsState.collections, databasesState.databases, selectedDatabase, trimmedMongoFilter]);
 
   const workbenchBody = (
-        <div className="flex min-h-0 flex-col text-sm lg:grid lg:h-full lg:grid-cols-[20rem_minmax(0,1fr)]">
+        <div className="flex min-h-0 min-w-0 flex-col text-sm lg:grid lg:h-full lg:grid-cols-[20rem_minmax(0,1fr)] max-lg:[&_button]:min-h-[var(--cds-touch-min,3.25rem)] max-lg:[&_button]:min-w-[var(--cds-touch-min,3.25rem)] max-lg:[&_summary]:min-h-[var(--cds-touch-min,3.25rem)] max-lg:[&_summary]:py-3 max-lg:[&_input]:min-h-[var(--cds-touch-min,3.25rem)] max-lg:[&_select]:min-h-[var(--cds-touch-min,3.25rem)]">
           {/* 窄屏分段切换条：默认落在「查询与结果」，点击「库与集合」切换库树且点选集合后自动回切查询 */}
           <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))]/35 px-3 py-2 lg:hidden" role="tablist" aria-label="MongoDB 视图切换">
             <div className="inline-flex rounded-lg bg-[hsl(var(--surface-sunken))] p-0.5">
@@ -7196,7 +7208,7 @@ function MongoResourceDataPanel({ resource, onWorkbenchDismiss }: { resource: Br
             <span className="min-w-0 truncate font-mono text-[0.6875rem] text-muted-foreground">{mongoTargetText}</span>
           </div>
 
-          <aside className={`${mobilePane === 'tree' ? 'flex' : 'hidden'} min-h-0 flex-col border-b border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))]/25 lg:flex lg:border-b-0 lg:border-r`}>
+          <aside className={`${mobilePane === 'tree' ? 'flex' : 'hidden'} min-h-0 min-w-0 flex-col border-b border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))]/25 lg:flex lg:border-b-0 lg:border-r`}>
             <div className="border-b border-[hsl(var(--hairline))] px-3 py-3">
               <div className="flex items-center justify-between gap-2">
                 <div className="min-w-0 flex-1">
@@ -7207,9 +7219,10 @@ function MongoResourceDataPanel({ resource, onWorkbenchDismiss }: { resource: Br
                   <RefreshCw className={databasesState.status === 'loading' ? 'animate-spin' : ''} />
                 </Button>
               </div>
+              <MongoMemory base={basePath} />
               {configuredDatabaseNotice ? <div className="mt-2 rounded-md border border-[hsl(var(--hairline))] bg-background/55 px-2 py-1.5 text-[0.6875rem] text-muted-foreground">{configuredDatabaseNotice}</div> : null}
               {Boolean(mongoTreeFilter) || databasesState.databases.length > 3 || collectionsState.collections.length > 5 ? (
-                <div className="relative mt-2 flex h-7 items-center rounded-md border border-[hsl(var(--hairline))] bg-background px-2 focus-within:border-primary">
+                <div className="relative mt-2 flex h-7 items-center max-lg:h-[var(--cds-touch-min,3.25rem)] rounded-md border border-[hsl(var(--hairline))] bg-background px-2 focus-within:border-primary">
                   <Search className="mr-1.5 h-3 w-3 shrink-0 text-muted-foreground" />
                   <input
                     type="search"
@@ -7246,11 +7259,7 @@ function MongoResourceDataPanel({ resource, onWorkbenchDismiss }: { resource: Br
                         <button
                           type="button"
                           className={`flex h-8 w-full items-center gap-2 rounded-md px-2 text-left text-xs transition-colors ${activeDatabase ? 'bg-primary/10 text-foreground' : 'text-muted-foreground hover:bg-background/70 hover:text-foreground'}`}
-                          onClick={() => {
-                            setSelectedCollection('');
-                            setSelectedDatabase(db.name);
-                            setCommandState({ status: 'idle', documents: [] });
-                          }}
+                          onClick={() => selectDatabase(db.name)}
                         >
                           {activeDatabase ? <ChevronDown className="h-3.5 w-3.5 shrink-0 text-muted-foreground" /> : <ChevronRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />}
                           <Database className="h-3.5 w-3.5 shrink-0 text-ok" />
@@ -7271,9 +7280,11 @@ function MongoResourceDataPanel({ resource, onWorkbenchDismiss }: { resource: Br
                                   className={`flex h-8 w-full items-center gap-2 rounded-md px-2 text-left text-xs transition-colors ${activeCollection ? 'bg-primary/15 text-foreground ring-1 ring-primary/30' : 'text-muted-foreground hover:bg-background/70 hover:text-foreground'}`}
                                   onClick={() => {
                                     setSelectedCollection(collection.name);
+                                    editedCommand.current = false;
                                     setCommand(defaultMongoCommand(collection.name));
                                     setSelectedDocumentIndex(0);
                                     setMobilePane('console');
+                                    void readPage(db.name, collection.name);
                                   }}
                                 >
                                   <Table2 className="h-3.5 w-3.5 shrink-0" />
@@ -7316,7 +7327,7 @@ function MongoResourceDataPanel({ resource, onWorkbenchDismiss }: { resource: Br
                 </Button>
               </div>
               <div
-                className="min-h-0 flex-1 overflow-y-auto p-3"
+                className="min-h-0 p-3 lg:flex-1 lg:overflow-y-auto"
                 style={{ overscrollBehavior: 'contain' }}
                 onKeyDown={(event) => {
                   if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
@@ -7328,14 +7339,13 @@ function MongoResourceDataPanel({ resource, onWorkbenchDismiss }: { resource: Br
                 <CodeEditor
                   label="命令"
                   value={command}
-                  onChange={setCommand}
+                  onChange={value => { editedCommand.current = true; setCommand(value); }}
                   language="mongo"
                   minHeight={120}
                   placeholder="db.getCollection('users').find({}).limit(50);"
                 />
                 <div className="mt-2 text-[0.6875rem] leading-5 text-muted-foreground">
-                  命令行仅执行只读查询（find/findOne/countDocuments/distinct）。写操作请用下方「结构化写入」面板——
-                  服务端固定 action + JSON 参数、不 eval 命令文本，从根上杜绝注入。
+                  find 以 limit(1–100) 指定每页条数，可翻页。建议按唯一字段排序，数据变化可能影响分页。写操作请用下方「结构化写入」。
                 </div>
                 <MongoStructuredWritePanel
                   form={writeForm}
@@ -7354,6 +7364,7 @@ function MongoResourceDataPanel({ resource, onWorkbenchDismiss }: { resource: Br
             </div>
             <MongoDocumentsView
               state={commandState}
+              onPage={offset => void readPage(selectedDatabase, selectedCollection, commandState.query, offset)}
               collection={selectedCollection}
               selectedIndex={selectedDocumentIndex}
               onSelectIndex={setSelectedDocumentIndex}
@@ -7379,7 +7390,7 @@ function MongoResourceDataPanel({ resource, onWorkbenchDismiss }: { resource: Br
             <span className="font-mono text-muted-foreground">
               {mongoTargetText} · {formatResourceHeadingWithPort(resource)}
             </span>
-            <Button type="button" size="sm" variant="outline" onClick={() => setWorkbenchOpen(true)}>
+            <Button type="button" size="sm" variant="outline" className="max-lg:min-h-[var(--cds-touch-min,3.25rem)]" onClick={() => setWorkbenchOpen(true)}>
               <Maximize2 />
               全屏工作台
             </Button>
@@ -7481,7 +7492,7 @@ function MongoStructuredWritePanel({
 }
 
 function MongoDocumentsView({
-  state,
+  state, onPage,
   collection,
   selectedIndex,
   onSelectIndex,
@@ -7489,6 +7500,7 @@ function MongoDocumentsView({
   onViewModeChange,
 }: {
   state: MongoCommandState;
+  onPage: (offset: number) => void;
   collection?: string;
   selectedIndex: number;
   onSelectIndex: (index: number) => void;
@@ -7511,15 +7523,22 @@ function MongoDocumentsView({
   const activeMode: WorkbenchResultMode = viewMode === 'table' && !hasDocuments ? 'output' : viewMode;
 
   return (
-    <div className="grid min-h-[18.75rem] grid-rows-[auto_minmax(0,1fr)] bg-background/20 lg:min-h-0">
-      <div className="flex items-center justify-between gap-3 border-b border-[hsl(var(--hairline))] bg-background/30 px-3 py-2">
+    <div className="grid min-h-[18.75rem] min-w-0 grid-rows-[auto_minmax(0,1fr)] bg-background/20 max-lg:max-h-[65dvh] lg:min-h-0">
+      <div className="flex flex-wrap items-center justify-between gap-2 bg-background/30 px-3 py-2">
         <div className="min-w-0">
           <div className="text-xs font-semibold">结果</div>
           <div className="mt-0.5 truncate font-mono text-[0.6875rem] text-muted-foreground">
-            {collection || '-'} · {hasDocuments ? `${state.documents.length} rows` : 'command output'}
+            {collection || '-'} · {hasDocuments ? `第 ${(state.offset ?? 0) + 1}–${(state.offset ?? 0) + state.documents.length} 条` : state.status === 'ok' ? '没有记录' : '查询输出'}
           </div>
         </div>
-        <div className="flex items-center gap-1 rounded-md border border-[hsl(var(--hairline))] bg-background/70 p-1">
+        {state.limit && state.offset !== undefined && (state.offset > 0 || state.nextOffset != null || state.capped) && <div className="flex flex-wrap items-center gap-2">
+          <Button type="button" size="sm" variant="secondary" className="max-lg:text-[0.9375rem]" disabled={!state.offset}
+            onClick={() => onPage(Math.max(0, state.offset! - state.limit!))}>上一页</Button>
+          <Button type="button" size="sm" variant="secondary" className="max-lg:text-[0.9375rem]" disabled={state.nextOffset == null}
+            onClick={() => onPage(state.nextOffset!)}>下一页</Button>
+          {state.capped && <span className="text-xs text-warn">已到翻页上限，请缩小范围。</span>}
+        </div>}
+        <div className="flex items-center gap-1 rounded-md bg-muted/50 p-1">
           {(['table', 'json', 'output'] as const).map((mode) => (
             <button
               key={mode}
@@ -7535,7 +7554,7 @@ function MongoDocumentsView({
       </div>
 
       {state.status === 'loading' ? <ContentLoading label="读取文档结果" variant="table" /> : activeMode === 'table' && hasDocuments ? (
-        <MongoDocumentTable documents={state.documents} selectedIndex={selectedIndex} onSelectIndex={onSelectIndex} />
+        <MongoDocumentTable offset={state.offset ?? 0} documents={state.documents} selectedIndex={selectedIndex} onSelectIndex={onSelectIndex} />
       ) : activeMode === 'json' ? (
         <pre className="min-h-0 overflow-auto p-3 font-mono text-xs leading-5">
           {highlightedCode(jsonText, 'json')}
@@ -7550,10 +7569,12 @@ function MongoDocumentsView({
 }
 
 function MongoDocumentTable({
+  offset,
   documents,
   selectedIndex,
   onSelectIndex,
 }: {
+  offset: number;
   documents: unknown[];
   selectedIndex: number;
   onSelectIndex: (index: number) => void;
@@ -7561,7 +7582,7 @@ function MongoDocumentTable({
   const columns = mongoDocumentColumns(documents);
   return (
     <div className="min-h-0 overflow-auto">
-      <table className="w-full min-w-[57.5rem] text-left text-xs">
+      <table className="w-full text-left text-xs tabular-nums max-lg:text-[0.9375rem] lg:min-w-[57.5rem]">
         <thead className="sticky top-0 z-10 bg-[hsl(var(--surface-sunken))] text-muted-foreground">
           <tr>
             <th className="w-12 px-3 py-2 font-medium">#</th>
@@ -7580,10 +7601,10 @@ function MongoDocumentTable({
               <tr
                 // eslint-disable-next-line react/no-array-index-key
                 key={rowIndex}
-                className={`cursor-pointer border-t border-[hsl(var(--hairline))] ${active ? 'bg-primary/10 text-foreground' : 'hover:bg-[hsl(var(--surface-sunken))]/70'}`}
+                className={`cursor-pointer max-lg:h-[var(--cds-touch-min,3.25rem)] ${active ? 'bg-primary/10 text-foreground' : 'hover:bg-[hsl(var(--surface-sunken))]/70'}`}
                 onClick={() => onSelectIndex(rowIndex)}
               >
-                <td className="px-3 py-2 font-mono text-muted-foreground">{rowIndex + 1}</td>
+                <td className="px-3 py-2 font-mono text-muted-foreground">{offset + rowIndex + 1}</td>
                 {columns.map((column) => (
                   <td key={`${rowIndex}-${column}`} className="max-w-[17.5rem] truncate px-3 py-2 font-mono text-muted-foreground" title={mongoValuePreview(row[column])}>
                     {mongoValuePreview(row[column])}

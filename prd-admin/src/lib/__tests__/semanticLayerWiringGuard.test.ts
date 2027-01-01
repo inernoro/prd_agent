@@ -417,7 +417,11 @@ describe('上传落位：只新增、不替换，且贴着锚点对齐', () => {
     // 方案 B：面板从画布右缘推出，让开整个对话浮层。判据盯**几何同源**，不盯数字——
     // 数字以后可能调，但「对话有多宽」只能有一份定义，抄成两份必漂（形状 3）。
     expect(code).toMatch(/const CHAT_PANEL_INSET = \d+;/);
-    expect(code).toMatch(/const CHAT_PANEL_WIDTH = \d+;/);
+    expect(code).toMatch(/const CHAT_PANEL_WIDTH = sidebar\.width;/);
+    expect(code).toMatch(/const sidebar = useReaderSidebar\(stageSize\.w/);
+    expect(code).toMatch(/<SidebarResizeHandle \{\.\.\.sidebar\}/);
+    expect(code).toContain('reservedWidthRef.current = isMobile ? 0 : LAYER_PANEL_RESERVED_WIDTH');
+    expect(code).toContain('rightInset: reservedWidthRef.current');
     expect(code).toMatch(/const LAYER_PANEL_RIGHT = CHAT_PANEL_INSET \+ CHAT_PANEL_WIDTH \+ PANEL_GAP;/);
     // 对话浮层必须用这两个常量，不许再写死 right-3 / width: 420。
     expect(code).toMatch(/right: isMobile \? undefined : CHAT_PANEL_INSET/);

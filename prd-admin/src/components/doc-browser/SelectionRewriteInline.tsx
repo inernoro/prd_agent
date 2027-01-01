@@ -1,12 +1,12 @@
+import { AiComposer } from '@/components/design/AiComposer';
 import { useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
-import { Sparkles, ArrowUp, X, Check, Undo2, RotateCcw, Square } from 'lucide-react';
+import { Sparkles, X, Check, Undo2, RotateCcw, Square } from 'lucide-react';
 import { MapSpinner } from '@/components/ui/VideoLoader';
 import { useScrollFollowTransform, usePaneRect } from './useOverlayFollow';
 import { useSelectionRewriteActions } from './useSelectionRewriteActions';
 import {
   SELECTION_OVERLAY_CHIP,
-  SELECTION_OVERLAY_FIELD,
   SELECTION_OVERLAY_LABEL,
   SELECTION_OVERLAY_PANEL,
   SELECTION_OVERLAY_PRIMARY,
@@ -60,7 +60,7 @@ export function SelectionRewritePrompt({
 }) {
   const actions = useSelectionRewriteActions();
   const [text, setText] = useState('');
-  const inputRef = useRef<HTMLInputElement>(null);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
   // 跟随滚动走直写 DOM，不走 state（见 useOverlayFollow：走 state 会慢内容一帧，跟不上手）
   useScrollFollowTransform(panelRef, scrollRef);
@@ -106,31 +106,8 @@ export function SelectionRewritePrompt({
         </button>
       </div>
 
-      <div className="flex items-center gap-1.5">
-        <input
-          ref={inputRef}
-          value={text}
-          onChange={(e) => setText(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
-              e.preventDefault();
-              send();
-            }
-          }}
-          placeholder="想怎么改？例：能否细化一些？"
-          className="flex-1 h-8 px-2.5 rounded-lg text-[12px] outline-none"
-          style={SELECTION_OVERLAY_FIELD}
-        />
-        <button
-          onClick={send}
-          disabled={!text.trim()}
-          className="h-8 w-8 rounded-full flex items-center justify-center cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
-          style={SELECTION_OVERLAY_PRIMARY}
-          title="发送（Enter）"
-        >
-          <ArrowUp size={14} />
-        </button>
-      </div>
+      <AiComposer inputRef={inputRef} value={text} onChange={setText} disabled={!text.trim()}
+        onSubmit={send} placeholder="想怎么改？" />
 
       {actions.length > 0 && (
         <div className="flex flex-wrap gap-1.5 mt-2">

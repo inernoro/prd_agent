@@ -198,82 +198,18 @@ public partial class DocumentStoreController : ControllerBase
 
     // ── 团队作用域辅助 ──
 
-    private static bool IsTeamShared(DocumentStore s, List<string> myTeamIds)
-        => s.SharedTeamIds != null && s.SharedTeamIds.Any(myTeamIds.Contains);
+    private DocStoreServices.DocumentStoreAccess StoreAccess => new(
+        _db, async () => await GetEffectivePermissionsAsync(),
+        id => Equals(HttpContext.Items[AdminPermissionMiddleware.ProductKnowledgeCollaborationKey], id));
 
-    /// <summary>可写：拥有者 或 团队成员（决策 10 全员可编辑；不含 public）；项目库走项目成员判定</summary>
-    private async Task<bool> CanWriteStoreAsync(DocumentStore s, string userId, List<string> myTeamIds)
-        => s.OwnerId == userId || IsTeamShared(s, myTeamIds) || await IsPmProjectMemberAsync(s, userId, write: true)
-           || await IsProductKnowledgeMemberAsync(s, userId)
-           || await IsShituKnowledgeWritableAsync(s);
+    private Task<bool> CanWriteStoreAsync(DocumentStore s, string userId, List<string> myTeamIds)
+        => StoreAccess.CanWriteStoreAsync(s, userId, myTeamIds);
 
-    /// <summary>可读：拥有者 或 公开 或 团队成员；项目库走项目成员判定（含观察者/干系人）；产品库走产品成员判定</summary>
-    private async Task<bool> CanReadStoreAsync(DocumentStore s, string userId, List<string> myTeamIds)
-        => s.OwnerId == userId || s.IsPublic || IsTeamShared(s, myTeamIds) || await IsPmProjectMemberAsync(s, userId, write: false)
-           || await IsProductKnowledgeMemberAsync(s, userId)
-           || await IsShituKnowledgeReadableAsync(s);
+    private Task<bool> CanReadStoreAsync(DocumentStore s, string userId, List<string> myTeamIds)
+        => StoreAccess.CanReadStoreAsync(s, userId, myTeamIds);
 
-    private async Task<bool> IsShituKnowledgeReadableAsync(DocumentStore s)
-    {
-        if (string.IsNullOrEmpty(s.ShituCategoryRef)) return false;
-        var permissions = await GetEffectivePermissionsAsync();
-        return permissions.Contains(AdminPermissionCatalog.Super)
-               || permissions.Contains(AdminPermissionCatalog.ShituAgentUse)
-               || permissions.Contains(AdminPermissionCatalog.ShituAgentManage);
-    }
-
-    private async Task<bool> IsShituKnowledgeWritableAsync(DocumentStore s)
-    {
-        if (string.IsNullOrEmpty(s.ShituCategoryRef)) return false;
-        var permissions = await GetEffectivePermissionsAsync();
-        return permissions.Contains(AdminPermissionCatalog.Super)
-               || permissions.Contains(AdminPermissionCatalog.ShituAgentManage);
-    }
-
-    /// <summary>
-    /// 产品知识库访问判定：仅当 store.ProductKnowledgeRef 非空时生效（格式 product:{id} / version:{id}）。
-    /// 产品 owner、成员、全局产品管理权限（Super/ProductAgentAdmin/ProductAgentManage）均可读写
-    /// （与 product-agent 的 FindAccessibleProductAsync 访问语义完全对齐）。
-    /// </summary>
-    private async Task<bool> IsProductKnowledgeMemberAsync(DocumentStore s, string userId)
-    {
-        if (Equals(HttpContext.Items[AdminPermissionMiddleware.ProductKnowledgeCollaborationKey], s.Id))
-            return true;
-        if (string.IsNullOrEmpty(s.ProductKnowledgeRef)) return false;
-        // 与 ProductAgentController.CanManage() 对齐：全局产品管理权限可读写所有产品知识库。
-        // 否则管理员能通过 find-or-create 拿到 storeId，却在本控制器被拒（"文档空间不存在"）。
-        var permissions = await GetEffectivePermissionsAsync();
-        if (permissions.Contains(AdminPermissionCatalog.Super)
-            || permissions.Contains(AdminPermissionCatalog.ProductAgentAdmin)
-            || permissions.Contains(AdminPermissionCatalog.ProductAgentManage))
-            return true;
-        var parts = s.ProductKnowledgeRef.Split(':', 2);
-        if (parts.Length != 2) return false;
-        string? productId = parts[0] switch
-        {
-            "product" => parts[1],
-            "version" => (await _db.ProductVersions.Find(x => x.Id == parts[1] && !x.IsDeleted).FirstOrDefaultAsync())?.ProductId,
-            _ => null,
-        };
-        if (string.IsNullOrEmpty(productId)) return false;
-        var p = await _db.Products.Find(x => x.Id == productId && !x.IsDeleted).FirstOrDefaultAsync();
-        if (p == null) return false;
-        return p.OwnerId == userId || p.MemberIds.Contains(userId);
-    }
-
-    /// <summary>
-    /// 项目知识库访问判定：仅当 store.PmProjectId 非空时生效。
-    /// write=true → owner/leader/成员；write=false（读）→ 额外放行观察者与干系人。
-    /// </summary>
-    private async Task<bool> IsPmProjectMemberAsync(DocumentStore s, string userId, bool write)
-    {
-        if (string.IsNullOrEmpty(s.PmProjectId)) return false;
-        var p = await _db.PmProjects.Find(x => x.Id == s.PmProjectId && !x.IsDeleted).FirstOrDefaultAsync();
-        if (p == null) return false;
-        if (p.OwnerId == userId || p.LeaderId == userId || p.MemberIds.Contains(userId)) return true;
-        if (write) return false;
-        return p.ObserverIds.Contains(userId) || (p.Stakeholders?.Any(st => st.UserId == userId) ?? false);
-    }
+    private Task<bool> IsPmProjectMemberAsync(DocumentStore s, string userId, bool write)
+        => StoreAccess.IsPmProjectMemberAsync(s, userId, write);
 
     /// <summary>
     /// 判定本次写入是否"机器归档"（带 kind=acceptance-report 标记）。

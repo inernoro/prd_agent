@@ -1,3 +1,4 @@
+import { AiComposer } from '@/components/design/AiComposer';
 import { TipsEntryButton } from '@/components/daily-tips/TipsEntryButton';
 /**
  * 视觉创作 · 移动端线性生成器
@@ -16,10 +17,10 @@ import { TipsEntryButton } from '@/components/daily-tips/TipsEntryButton';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useSmartBack } from '@/hooks/useSmartBack';
-import { ArrowLeft, Download, Expand, ImagePlus, LayoutGrid, RefreshCw, Send, Wand2, X } from 'lucide-react';
+import { ArrowLeft, Download, Expand, ImagePlus, LayoutGrid, RefreshCw, Wand2, X } from 'lucide-react';
 import { toast } from '@/lib/toast';
 import { MapSpinner } from '@/components/ui/VideoLoader';
-import { ImageGenerationCancelActions } from '@/components/visual-agent/ImageGenerationCancelActions';
+import { useImageGenerationActions } from '@/components/visual-agent/ImageGenerationCancelActions';
 import { normalizeVisualModelOptionId } from '@/pages/ai-chat/visualAgentModelOptions';
 import {
   createWorkspaceImageGenRun,
@@ -195,6 +196,7 @@ export default function MobileVisualAgentEditor(props: { workspaceId: string; tr
     if (portrait) setSize(portrait);
   }, [wantsPortrait, sizeChoices]);
 
+  const generation = useImageGenerationActions({ items: cards }, !!input.trim());
   const hasRunning = cards.some((c) => c.status === 'running');
   const observedRunIds = cards.filter(c => c.status === 'running' && c.runId).map(c => c.runId).join(',');
   useEffect(() => {
@@ -864,7 +866,7 @@ export default function MobileVisualAgentEditor(props: { workspaceId: string; tr
 
       {/* 底部输入区 */}
       <div className="shrink-0 px-3 pt-2 flex flex-col gap-2" style={{ borderTop: '1px solid rgba(255,255,255,0.08)', paddingBottom: 'calc(env(safe-area-inset-bottom, 0px) + 10px)' }}>
-        <ImageGenerationCancelActions key={workspaceId} items={cards} />
+        {generation.actions}
         {refImage ? (
           <div className="flex items-center gap-2 px-2 py-1.5 rounded-xl" style={{ background: 'rgba(255,255,255,0.06)' }}>
             <img src={assets.find(a => a.id === refImage.assetId)?.canvasPreviewUrl || refImage.url} onError={e => {
@@ -908,53 +910,20 @@ export default function MobileVisualAgentEditor(props: { workspaceId: string; tr
         {(!pickedPool?.enabled || !capabilitiesReady) && <p role="status" className="text-xs" style={{ color: 'var(--text-secondary)' }}>
           {!pickedPool?.enabled ? '请先选择已开放模型；管理员可在视觉创作首页配置默认模型。' : capabilityError || '正在读取模型能力…'}
         </p>}
-        <div className="flex items-end gap-2">
-          <button
-            type="button"
-            className="h-10 w-10 shrink-0 inline-flex items-center justify-center rounded-xl active:opacity-70"
-            style={actionBtnStyle}
-            onClick={() => fileInputRef.current?.click()}
+        <input ref={fileInputRef} type="file" accept="image/*" hidden
+          onChange={e => {
+            void onPickFile(e.target.files?.[0] ?? null);
+            e.target.value = '';
+          }} />
+        <AiComposer value={input} onChange={setInput}
+          placeholder={refImage ? '描述要怎么改这张图' : '描述想生成的画面'}
+          onSubmit={() => void handleGenerate(input)} sendLabel="生成" {...generation.submit}
+          disabled={!input.trim() || uploadingReference || loading || !pickedPool?.enabled || !capabilitiesReady}
+          leading={<button type="button" className="ai-tool" onClick={() => fileInputRef.current?.click()}
             disabled={loading || uploadingReference || !currentCapabilities?.supportsImageToImage}
-            aria-label="上传参考图"
-            title="保存原图及其元数据，每张最多 15 MB"
-          >
+            aria-label="上传参考图" title="保存原图及其元数据，每张最多 15 MB">
             {uploadingReference ? <MapSpinner size={16} /> : <ImagePlus size={17} />}
-          </button>
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept="image/*"
-            className="hidden"
-            onChange={(e) => {
-              void onPickFile(e.target.files?.[0] ?? null);
-              e.target.value = '';
-            }}
-          />
-          <textarea
-            value={input}
-            onChange={(e) => setInput(e.target.value)}
-            rows={1}
-            placeholder={refImage ? '描述要怎么改这张图…' : '描述你想生成的画面…'}
-            className="min-w-0 flex-1 resize-none rounded-xl px-3 py-2.5 text-[14px] outline-none"
-            style={{
-              background: 'rgba(255,255,255,0.06)',
-              color: 'rgba(255,255,255,0.9)',
-              border: '1px solid rgba(255,255,255,0.1)',
-              minHeight: 40,
-              maxHeight: 96,
-            }}
-          />
-          <button
-            type="button"
-            className="h-10 w-10 shrink-0 inline-flex items-center justify-center rounded-xl active:opacity-70 disabled:opacity-40"
-            style={{ background: 'rgba(120,120,255,0.85)', color: '#fff' }}
-            onClick={() => void handleGenerate(input)}
-            disabled={!input.trim() || uploadingReference || loading || !pickedPool?.enabled || !capabilitiesReady}
-            aria-label="生成"
-          >
-            <Send size={16} />
-          </button>
-        </div>
+          </button>} />
       </div>
 
       {/* 全屏预览（frontend-modal：createPortal + inline 尺寸） */}

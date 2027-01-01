@@ -19,6 +19,18 @@ public partial class LlmGateway
             && NormalizeAdapterKey(string.IsNullOrWhiteSpace(protocol) ? platformType : protocol) == "openai"
             && (string.IsNullOrWhiteSpace(endpointPath) || endpointPath.TrimEnd('/') == "/v1/responses");
 
+    private static HttpRequestMessage CreateNativeResponsesMessage(
+        string endpoint, JsonObject body, ModelResolutionResult resolved)
+    {
+        var message = new HttpRequestMessage(HttpMethod.Post, endpoint)
+        {
+            Content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json"),
+        };
+        SetAuthHeader(message, GetDefaultAuthSchemeForResolution(resolved) ?? "Bearer", resolved.ApiKey!);
+        ApplyRequiredProviderHeaders(message, resolved);
+        return message;
+    }
+
     public async Task<GatewayRawResponse> SendNativeResponsesWithResolutionAsync(
         GatewayRawRequest request,
         GatewayModelResolution resolution,
@@ -62,12 +74,7 @@ public partial class LlmGateway
                 body["max_output_tokens"] = resolution.MaxTokens.Value;
         }
         var endpoint = BuildEndpointFromPath(resolution.ApiUrl!, "/v1/responses");
-        using var message = new HttpRequestMessage(HttpMethod.Post, endpoint)
-        {
-            Content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json"),
-        };
-        SetAuthHeader(message, GetDefaultAuthSchemeForResolution(resolved) ?? "Bearer", resolution.ApiKey!);
-        ApplyRequiredProviderHeaders(message, resolved);
+        using var message = CreateNativeResponsesMessage(endpoint, body, resolved);
         ApplyOpenRouterAttribution(message, resolution.ApiUrl, request.AppCallerCode);
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
         deadline.CancelAfter(TimeSpan.FromSeconds(request.TimeoutSeconds));

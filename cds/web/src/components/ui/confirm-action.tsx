@@ -13,6 +13,7 @@ interface ConfirmActionProps {
   cancelLabel?: string;
   /** 默认按不可挽回的操作显示红色；发布、同步这类可撤回的动作传 false。 */
   destructive?: boolean;
+  sheet?: boolean;
   disabled?: boolean;
   pending?: boolean;
   /** 调用方对象身份变化时，不能沿用已打开的确认。 */
@@ -27,6 +28,7 @@ export function ConfirmAction({
   confirmLabel = '确定',
   cancelLabel = '取消',
   destructive = true,
+  sheet,
   disabled = false,
   pending = false,
   scopeKey,
@@ -88,11 +90,13 @@ export function ConfirmAction({
   const popover = open
     ? (
       <DialogPrimitive.Portal>
+        {sheet && <DialogPrimitive.Overlay className="fixed inset-0 z-[199] bg-[hsl(var(--scrim)/0.45)]" />}
         {/* CDS surface tokens are opaque in both themes; the confirmation stays above its workspace. */}
         <DialogPrimitive.Content
           ref={setPopoverNode}
           className="cds-decision cds-decision-compact fixed z-[200] overflow-y-auto overscroll-contain"
           data-danger={destructive}
+          data-sheet={sheet || undefined}
           id={dialogId}
           {...(description ? {} : { 'aria-describedby': undefined })}
           onOpenAutoFocus={event => {

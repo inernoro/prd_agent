@@ -90,12 +90,10 @@
 .tt-wallhead { display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 20px; }
 
 .tt-chat { flex-shrink: 0; padding-top: 12px; }
-.tt-chatlog { max-height: 76px; overflow-y: auto; font-size: 12.5px; line-height: 1.7; margin-bottom: 8px; }
-.tt-chatlog .u { color: var(--tt-text); }
-.tt-chatlog .a { color: var(--tt-dim); }
-.tt-chatrow { display: flex; gap: 8px; }
-.tt-chatrow input { flex: 1; padding: 11px 14px; border-radius: var(--radius-control); border: 1px solid transparent; background: var(--tt-chip); color: var(--tt-text); font-size: 13.5px; outline: none; }
-.tt-chatrow input::placeholder { color: var(--tt-dim); }
+.tt-chatlog { max-height: min(22dvh, 160px); overflow-y: auto; display: flex; flex-direction: column; gap: 8px; }
+.tt-chatlog:not(:empty) { margin-bottom: 8px; }
+.tt-chatlog > div { flex: none; }
+.tt-chatlog .ai-question { align-self: flex-end; }
 
 .tt-empty { max-width: 460px; text-align: center; padding: 30px; }
 .tt-empty h2 { font-size: 20px; margin: 0 0 10px; }
@@ -152,13 +150,11 @@
     white-space: nowrap;
   }
 
-  .tt-chatrow { min-width: 0; }
-  .tt-chatrow input { min-width: 0; }
-  .tt-chatrow .tt-btn {
-    flex: 0 0 auto;
-    white-space: nowrap;
-  }
-
   .tt-wallhead { gap: 10px; }
   .tt-wallgrid { grid-template-columns: minmax(0, 1fr); }
+}
+
+@media (max-width: 767px) {
+  .tt-chatrow .tt-btn, .tt-chatrow input { min-height: var(--mobile-min-touch); }
+  .tt-chatrow input { font-size: 16px; }
 }

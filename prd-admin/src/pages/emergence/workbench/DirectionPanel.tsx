@@ -1,8 +1,8 @@
+import { AiComposer } from '@/components/design/AiComposer';
 import { useState } from 'react';
-import { ArrowUp, Ban, Check, Compass, Lightbulb, Route, X, type LucideIcon } from 'lucide-react';
+import { Ban, Check, Lightbulb, Route, X, type LucideIcon } from 'lucide-react';
 import { Button } from '@/components/design/Button';
 import { TraceDialog } from '@/components/emergence/Handoff';
-import { MapSpinner } from '@/components/ui/VideoLoader';
 import { useIsMobile } from '@/hooks/useBreakpoint';
 import { BranchTrail } from './BranchTrail';
 import { pathTo } from './treeLayout';
@@ -77,12 +77,13 @@ function NoteComposer({ direction }: { direction: Direction }) {
   return <div className="emw-say" data-testid="composer">
     {/* 点进输入框才给提示，平时不占地方 */}
     {tips.length > 0 && <div className="emw-tips"><Slide>{tips.map((t) => <button type="button" key={t} data-testid="note-tip" disabled={busy} onClick={() => say(t)}>{t}</button>)}</Slide></div>}
-    <div className="emw-say-box">
-      <label><span className="sr-only">{ui.hint}</span><input data-testid="note-text" value={text} maxLength={200} placeholder={ui.hint} onChange={(e) => edit({ text: e.target.value })} onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) void say(text); }} /></label>
-      <div><span role="group" aria-label="这句话要不要一直带着">{NOTE_KINDS.map((k) => { const Icon = NOTE_UI[k].icon; return <button type="button" key={k} data-testid={`note-${k}`} aria-pressed={k === kind} title={k === kind ? '再点一下取消，只是说一句' : undefined} onClick={() => edit({ kind: k === kind ? undefined : k })}><Icon size={14} aria-hidden />{NOTE_LABEL[k]}</button>; })}</span>
+    <AiComposer value={text} onChange={text => edit({ text })} maxLength={200} placeholder={ui.hint}
+      textareaProps={{ 'data-testid': 'note-text' }} testId="say-go" busy={busy}
+      disabled={!text.trim() && kids > 0} busyLabel="正在长" sendLabel={label} onSubmit={() => void say(text)}
+      context={<div className="ai-composer-context emw-say-options">
+        <span role="group" aria-label="这句话要不要一直带着">{NOTE_KINDS.map((k) => { const Icon = NOTE_UI[k].icon; return <button type="button" key={k} data-testid={`note-${k}`} aria-pressed={k === kind} title={k === kind ? '再点一下取消，只是说一句' : undefined} onClick={() => edit({ kind: k === kind ? undefined : k })}><Icon size={14} aria-hidden />{NOTE_LABEL[k]}</button>; })}</span>
         {text.trim() && (kind === 'must' || kind === 'limit') && <button type="button" className="emw-say-keep" data-testid="note-keep" disabled={saving || waiting} onClick={keep}>只记下</button>}
-        <button type="button" className="emw-say-go" data-testid="say-go" aria-label={label} title={label} disabled={busy || (!text.trim() && kids > 0)} onClick={() => say(text)}>{busy ? <MapSpinner size={15} /> : text.trim() || kids ? <ArrowUp size={18} aria-hidden /> : <Compass size={17} aria-hidden />}</button></div>
-    </div>
+      </div>} />
   </div>;
 }
 

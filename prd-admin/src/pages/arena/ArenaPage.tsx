@@ -1,5 +1,10 @@
-import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
-import { Markdown } from '@/components/markdown/Markdown';
+import { AiPending } from '@/components/streaming/AiPending';
+import { AiAnswer } from '@/components/streaming/AiAnswer';
+import { AiComposer } from '@/components/design/AiComposer';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
+import { AiTranscript } from '@/components/streaming/AiTranscript';
+import { SidebarResizeHandle } from '@/components/ui/SidebarResizeHandle';
+import { useHistorySidebar } from '@/components/context-ask/ReaderSidebar';
 import { Button } from '@/components/design/Button';
 import { PlatformLabel } from '@/components/design/PlatformLabel';
 import { toast } from '@/lib/toast';
@@ -19,6 +24,7 @@ import {
   deleteArenaSlot,
   toggleArenaSlot,
   createArenaRun,
+  cancelArenaRun,
   getArenaRun,
   getPlatforms,
   uploadArenaAttachment,
@@ -34,7 +40,7 @@ import { ModelReferenceStatus } from '@/components/model/ModelReferenceStatus';
 import type { ArenaSlot, ArenaGroup } from '@/services/contracts/arena';
 import type { Platform } from '@/types/admin';
 import {
-  Eye, Send, Plus, Clock, ChevronDown, ChevronRight, Brain,
+  Eye, Plus, Clock, ChevronDown, ChevronRight, Brain,
   Edit3, Trash2, Settings, Power, RefreshCw, Download, Copy, Check,
   Image as ImageIcon, X, FileText, Paperclip,
 } from 'lucide-react';
@@ -275,7 +281,10 @@ export function ArenaPage() {
   const [currentPrompt, setCurrentPrompt] = useState('');
   const [revealAnimating, setRevealAnimating] = useState(false);
   const [activeRunId, setActiveRunId] = useState<string | null>(null);
-  void activeRunId; // used via setActiveRunId for run lifecycle tracking
+  const [stoppingRun, setStoppingRun] = useState('');
+  const [round, setRound] = useState(0);
+  const [connectionLost, setConnectionLost] = useState(false);
+  const sidebar = useHistorySidebar();
 
   // --- Attachment state ---
   const [attachments, setAttachments] = useState<ArenaAttachmentInfo[]>([]);
@@ -325,12 +334,8 @@ export function ArenaPage() {
     panelsRef.current = panels;
   }, [panels]);
 
-  // Auto-scroll each panel body to bottom during streaming
-  useEffect(() => {
-    document.querySelectorAll<HTMLElement>('[data-panel-body]').forEach((el) => {
-      el.scrollTop = el.scrollHeight;
-    });
-  }, [panels]);
+  // 离开页面仅退订；只有点停止才要求服务端取消整轮。
+  useEffect(() => () => abortRef.current?.abort(), []);
 
   // Keep manageModeRef in sync
   useEffect(() => {
@@ -368,10 +373,12 @@ export function ArenaPage() {
       return;
     }
 
+    let cancelled = false;
     // Check if run is still active
     (async () => {
       try {
         const res = await getArenaRun(session.runId);
+        if (cancelled || abortRef.current) return;
         if (!res.success || !res.data) {
           sessionStorage.removeItem(ARENA_RUN_STORAGE_KEY);
           return;
@@ -411,6 +418,7 @@ export function ArenaPage() {
         sessionStorage.removeItem(ARENA_RUN_STORAGE_KEY);
       }
     })();
+    return () => { cancelled = true; };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   async function loadLineup() {
@@ -583,6 +591,19 @@ export function ArenaPage() {
   const slots = selectedGroup?.slots ?? [];
   const lineupBlocked = lineupLoading || checkingLineup || !!lineupError || arenaUnavailableSlots(slots).length > 0;
 
+  const stopBattle = async () => {
+    if (!activeRunId || stoppingRun === activeRunId) return;
+    setStoppingRun(activeRunId);
+    const controller = abortRef.current;
+    const res = await cancelArenaRun(activeRunId).catch(() => null);
+    if (controller?.signal.aborted) return;
+    if (!res?.success || !res.data?.cancelRequested) {
+      setStoppingRun('');
+      if (!res?.success) toast.error('还没能停止这轮对战', res?.error?.message ?? '请稍后再试');
+    }
+    if (connectionLost) void subscribeToRunStream(activeRunId, afterSeqRef.current);
+  };
+
   // --- Start a new battle ---
   function handleNewBattle() {
     if (abortRef.current) {
@@ -590,6 +611,7 @@ export function ArenaPage() {
       abortRef.current = null;
     }
     setPanels([]);
+    setConnectionLost(false);
     setIsStreaming(false);
     setAllDone(false);
     setRevealed(false);
@@ -621,6 +643,14 @@ export function ArenaPage() {
     // Run-level events
     if (type === 'runStart') return; // nothing to do
     if (type === 'runDone') {
+      // 排队期取消或从快照恢复时，未必有逐模型的终态事件。
+      setPanels(prev => prev.map(panel => {
+        if (panel.status === 'done' || panel.status === 'error') return panel;
+        if (data.status === 'Done' && panel.text) return { ...panel, status: 'done' };
+        return { ...panel, status: 'error', errorMessage: data.status === 'Cancelled' ? '已停止' : '未收到完整回答' };
+      }));
+      setStoppingRun('');
+      setConnectionLost(false);
       // Backend only emits runDone after Task.WhenAll — all models are guaranteed done/error.
       // Directly set allDone=true to avoid React 18 batching race where panelsRef.current
       // hasn't been updated yet by preceding modelDone setPanels updaters.
@@ -711,7 +741,7 @@ export function ArenaPage() {
         break;
 
       case 'modelError': {
-        const msg = String(data.errorMessage ?? '').trim() || '模型响应异常';
+        const msg = data.errorCode === 'CANCELLED' ? '已停止' : String(data.errorMessage ?? '').trim() || '模型响应异常';
         updatePanel((p) => ({
           ...p,
           status: 'error',
@@ -724,6 +754,8 @@ export function ArenaPage() {
 
   // --- Subscribe to arena run SSE stream (supports afterSeq reconnection) ---
   async function subscribeToRunStream(runId: string, afterSeq: number = 0) {
+    abortRef.current?.abort();
+    setConnectionLost(false);
     const abortController = new AbortController();
     abortRef.current = abortController;
     afterSeqRef.current = afterSeq;
@@ -735,7 +767,7 @@ export function ArenaPage() {
       url: fullUrl,
       signal: abortController.signal,
       onEvent: (evt) => {
-        if (!evt.data) return;
+        if (abortController.signal.aborted || !evt.data) return;
         // Track sequence for reconnection
         if (evt.id) {
           const seq = parseInt(evt.id, 10);
@@ -752,36 +784,36 @@ export function ArenaPage() {
       },
     });
 
-    if (!result.success && !abortController.signal.aborted) {
+    if (abortController.signal.aborted || abortRef.current !== abortController) return;
+    if (!result.success) {
       // Connection lost — check if run is still active and auto-reconnect
       // Keep abortRef alive so the reconnect guard can check it
       try {
         const runRes = await getArenaRun(runId);
+        if (abortRef.current !== abortController || abortController.signal.aborted) return;
         if (runRes.success && runRes.data) {
           const status = runRes.data.status as string;
           if (status === 'Running' || status === 'Queued') {
             setTimeout(() => {
               // Guard: skip reconnect if user already started a new battle or aborted
-              if (abortRef.current?.signal.aborted === false) {
+              if (abortRef.current === abortController && !abortController.signal.aborted) {
                 subscribeToRunStream(runId, afterSeqRef.current);
               }
             }, 1000);
             return;
           }
-          if (status === 'Done') {
+          if (['Done', 'Cancelled', 'Error'].includes(status)) {
             abortRef.current = null;
-            setAllDone(true);
-            setIsStreaming(false);
-            sessionStorage.removeItem(ARENA_RUN_STORAGE_KEY);
-            setActiveRunId(null);
-            loadHistory();
+            handleRunEvent(JSON.stringify({ type: 'runDone', status }));
             return;
           }
         }
       } catch {
-        // ignore
+        // 保留已收到的内容和游标，由用户继续接收。
       }
+      if (abortRef.current !== abortController || abortController.signal.aborted) return;
       abortRef.current = null;
+      setConnectionLost(true);
       toast.error('流式连接中断', result.errorMessage ?? '网络错误');
     } else {
       abortRef.current = null;
@@ -830,6 +862,8 @@ export function ArenaPage() {
       errorMessage: null,
       startedAt: null,
     }));
+    setRound(n => n + 1);
+    setConnectionLost(false);
     setPanels(initialPanels);
     panelsRef.current = initialPanels;
     setCurrentPrompt(question);
@@ -863,7 +897,8 @@ export function ArenaPage() {
         slots: runSlots,
       }));
 
-      await subscribeToRunStream(runId, 0);
+      // 创建成功时就交接附件，避免等待整轮结束后误清下一轮的草稿。
+      void subscribeToRunStream(runId, 0);
       return true;
     } catch (e: any) {
       if (e?.name === 'AbortError') return;
@@ -884,9 +919,9 @@ export function ArenaPage() {
   }
 
   // --- Send question ---
-  const handleSend = useCallback(async () => {
+  const handleSend = async () => {
     const question = prompt.trim();
-    if (!question || isStreaming) return;
+    if (!question || isStreaming || isUploading || lineupBlocked) return;
     if (slots.length === 0) {
       toast.warning('暂无可用模型', '请先在管理页配置竞技场阵容');
       return;
@@ -901,7 +936,7 @@ export function ArenaPage() {
     })));
     const launched = await launchBattle(question, sendAttachmentIds);
     if (launched) setAttachments([]);
-  }, [prompt, isStreaming, slots, selectedGroupKey, attachments]);
+  };
 
   // --- Reveal models ---
   async function handleReveal() {
@@ -1033,21 +1068,6 @@ export function ArenaPage() {
     }
   }
 
-  // --- Textarea ---
-  function handleKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>) {
-    if (e.key === 'Enter' && !e.shiftKey) {
-      e.preventDefault();
-      handleSend();
-    }
-  }
-
-  function handleTextareaInput(e: React.ChangeEvent<HTMLTextAreaElement>) {
-    setPrompt(e.target.value);
-    const el = e.target;
-    el.style.height = 'auto';
-    el.style.height = Math.min(el.scrollHeight, 200) + 'px';
-  }
-
   // --- Attachment handlers ---
   const ACCEPTED_TYPES = [
     'image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/svg+xml',
@@ -1058,6 +1078,7 @@ export function ArenaPage() {
   const MAX_ATTACHMENTS = 20;
 
   async function uploadFiles(files: File[]) {
+    if (isUploading || isStreaming || checkingLineup) return;
     const validFiles = files.filter((f) => ACCEPTED_TYPES.includes(f.type));
     if (validFiles.length === 0) {
       toast.warning('不支持的文件类型', '支持图片、文本、Markdown、PDF、JSON、CSV 等格式');
@@ -1189,7 +1210,7 @@ export function ArenaPage() {
   // 浅色主题下变成深字压深底（实测 1.01:1）。
   const composer = (
     <div
-      className={cn('relative rounded-[16px] bg-token-nested p-3', dragOver && 'ring-2 ring-inset ring-[color:var(--accent-primary)]')}
+      className={cn('relative', dragOver && 'bg-token-nested')}
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}
@@ -1225,52 +1246,30 @@ export function ArenaPage() {
           {isUploading && <div className="flex h-16 w-16 items-center justify-center rounded-lg bg-token-nested"><MapSpinner size={16} /></div>}
         </div>
       )}
-      <textarea
-        ref={textareaRef}
-        value={prompt}
-        onChange={handleTextareaInput}
-        onKeyDown={handleKeyDown}
-        onPaste={handlePaste}
-        placeholder={
-          lineupLoading
-            ? '正在加载阵容…'
-            : slots.length === 0
-              ? '先在右上角选一个有模型的阵容'
-              : hasBattle ? '换一个问题再比一轮，每轮独立，不带上文' : '输入你的问题，多个模型会同时匿名回答'
-        }
-        disabled={isStreaming || slots.length === 0}
-        rows={hasBattle ? 1 : 3}
-        className="no-focus-ring w-full resize-none border-none bg-transparent px-2 py-1 text-[14px] leading-relaxed text-token-primary outline-none disabled:cursor-not-allowed disabled:opacity-60"
-        style={{ minHeight: hasBattle ? '40px' : '72px', maxHeight: '200px', border: 'none', boxShadow: 'none' }}
-      />
-      <div className="toolbar-actions mt-1 flex items-center justify-between gap-2 px-1">
-        <div className="flex min-w-0 items-center gap-2 text-[12px] text-token-muted">
-          <button
-            type="button"
-            aria-label="添加附件"
-            onClick={handleAttachmentClick}
-            disabled={isStreaming || slots.length === 0 || attachments.length >= MAX_ATTACHMENTS}
-            className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-lg hover-bg-soft disabled:cursor-not-allowed disabled:opacity-40"
-            title={`添加附件 (${attachments.length}/${MAX_ATTACHMENTS})`}
-          >
-            <Paperclip size={16} />
-          </button>
-          {hasActiveProgress ? (
-            <span className="truncate">{completedCount}/{totalCount} {completedCount === totalCount && !isStreaming ? '已全部答完' : '正在回答'}</span>
-          ) : slots.length > 0 && (
-            <span className="truncate">{slots.length} 个模型参与</span>
-          )}
-        </div>
-        <div className="flex shrink-0 items-center gap-2">
-          {canReveal && (
-            <Button size="sm" onClick={handleReveal} disabled={revealLoading}>
-              {revealLoading ? <MapSpinner size={14} /> : <Eye size={14} />}揭晓身份
-            </Button>
-          )}
-          <Button size="sm" variant="primary" onClick={handleSend} disabled={isStreaming || lineupBlocked || !prompt.trim() || slots.length === 0}>
-            {isStreaming ? <MapSpinner size={14} /> : <Send size={14} />}发送
+      <AiComposer inputRef={textareaRef} value={prompt} onChange={setPrompt}
+        placeholder={lineupLoading ? '正在加载阵容…' : !slots.length ? '请先选择有模型的阵容' :
+          hasBattle ? '再比一轮，每轮独立' : '输入问题，让多个模型匿名回答'}
+        onSubmit={handleSend} busy={isStreaming || checkingLineup} busyLabel="正在准备对战"
+        blocked={isStreaming || checkingLineup || !slots.length} disabled={lineupBlocked || isUploading || !prompt.trim()}
+        onStop={activeRunId ? stopBattle : undefined} stopLabel="停止本轮对战"
+        stopPending={!!activeRunId && stoppingRun === activeRunId}
+        textareaProps={{ onPaste: handlePaste }}
+        leading={<button type="button" aria-label="添加附件" onClick={handleAttachmentClick}
+          disabled={isStreaming || checkingLineup || isUploading || !slots.length || attachments.length >= MAX_ATTACHMENTS}
+          className="ai-tool" title={`添加附件 (${attachments.length}/${MAX_ATTACHMENTS})`}>
+          <Paperclip size={17} />
+        </button>} />
+      <div className="mt-1 flex items-center justify-between gap-2 text-xs text-token-secondary">
+        {connectionLost && activeRunId ? (
+          <Button size="sm" onClick={() => void subscribeToRunStream(activeRunId, afterSeqRef.current)}>继续接收</Button>
+        ) : hasActiveProgress ? (
+          <span className="truncate">{completedCount}/{totalCount} {isStreaming ? '正在回答' : '已结束'}</span>
+        ) : slots.length > 0 && <span>{slots.length} 个模型参与</span>}
+        {canReveal && (
+          <Button size="sm" onClick={handleReveal} disabled={revealLoading}>
+            {revealLoading ? <MapSpinner size={14} /> : <Eye size={14} />}揭晓身份
           </Button>
-        </div>
+        )}
       </div>
     </div>
   );
@@ -1288,7 +1287,7 @@ export function ArenaPage() {
                 onClick={() => { setGroupDropdownOpen(!groupDropdownOpen); if (!groupDropdownOpen && manageMode) loadAdminGroups(); }}
                 disabled={lineupLoading || isStreaming}
                 className={cn(
-                  'toolbar-fill flex items-center gap-2 h-[34px] px-3 text-[13px] text-token-primary',
+                  'mobile-tap-compact toolbar-fill flex items-center gap-2 h-[34px] px-3 text-[13px] text-token-primary',
                   'disabled:opacity-50 disabled:cursor-not-allowed'
                 )}
               >
@@ -1485,13 +1484,15 @@ export function ArenaPage() {
                 </div>
               )}
             </div>
-            <Button size="sm" variant="primary" onClick={() => { setHistoryOpen(false); handleNewBattle(); }}><Plus size={14} />新建对战</Button>
+            <Button size="sm" variant="primary" disabled={checkingLineup || isUploading} onClick={() => { setHistoryOpen(false); handleNewBattle(); }}><Plus size={14} />新建对战</Button>
           </>
         )}
       />
 
-      <div className="grid min-h-0 flex-1 grid-cols-1 gap-8 lg:grid-cols-[240px_minmax(0,1fr)]">
-        <aside className={cn('min-h-0 flex-col gap-2 lg:flex', historyOpen ? 'flex' : 'hidden')}>
+      <div className="grid min-h-0 flex-1 grid-cols-1 gap-8 lg:grid-cols-[var(--arena-history)_minmax(0,1fr)]"
+        style={{ '--arena-history': sidebar.width + 'px' } as React.CSSProperties}>
+        <aside className={cn('relative min-h-0 flex-col gap-2 lg:flex', historyOpen ? 'flex' : 'hidden')}>
+          <SidebarResizeHandle {...sidebar} side="left" className="reader-resize-handle !left-auto !-right-5 max-lg:!hidden" label="调整对战历史宽度" />
           <SearchField className="sm:w-full" value={historySearch} onChange={setHistorySearch} placeholder="搜索历史对战" />
         {/* History List */}
         <div className="min-h-0 flex-1 overflow-y-auto" style={{ overscrollBehavior: 'contain' }}>
@@ -1560,7 +1561,7 @@ export function ArenaPage() {
                 <p className="mb-4 text-center text-[13px] text-token-muted">还没有阵容，先在右上角新建分组并添加模型。</p>
               ) : null}
               {composer}
-              <p className="mt-3 text-center text-[12px] text-token-muted">可以拖入或粘贴文件，回车发送，Shift 加回车换行</p>
+              <p className="mt-3 text-center text-[12px] text-token-muted">可添加附件，也可以直接提问</p>
             </div>
           </div>
         ) : (
@@ -1660,7 +1661,7 @@ export function ArenaPage() {
                             <div className="w-2 h-2 rounded-full" style={{ background: '#10b981' }} />
                           )}
                           {panel.status === 'error' && (
-                            <div className="w-2 h-2 rounded-full" style={{ background: '#ef4444' }} />
+                            <div className="w-2 h-2 rounded-full" style={{ background: panel.errorMessage === '已停止' ? 'var(--text-muted)' : 'var(--accent-fg-danger)' }} />
                           )}
                           {(panel.status === 'done' || panel.status === 'error') && panel.totalMs != null && (
                             <span className="text-[10px] font-mono" style={{ color: 'var(--text-muted)' }}>
@@ -1671,51 +1672,17 @@ export function ArenaPage() {
                       </div>
 
                       {/* Body — internal scroll */}
-                      <div
-                        className="flex-1 overflow-y-auto min-h-0 px-5 py-4"
-                        data-panel-body
-                      >
-                        {panel.status === 'waiting' ? (
-                          <div className="flex items-center gap-2 py-8 justify-center">
-                            <div className="flex gap-1">
-                              <div className="w-1.5 h-1.5 rounded-full animate-bounce" style={{ background: 'var(--text-muted)', animationDelay: '0ms' }} />
-                              <div className="w-1.5 h-1.5 rounded-full animate-bounce" style={{ background: 'var(--text-muted)', animationDelay: '150ms' }} />
-                              <div className="w-1.5 h-1.5 rounded-full animate-bounce" style={{ background: 'var(--text-muted)', animationDelay: '300ms' }} />
-                            </div>
-                            <span className="text-[12px]" style={{ color: 'var(--text-muted)' }}>等待响应...</span>
-                          </div>
-                        ) : panel.status === 'error' ? (
-                          <div className="py-4">
-                            {panel.thinking && (
-                              <ThinkingBlock thinking={panel.thinking} color={labelColor} />
-                            )}
-                            <div
-                              className="text-[13px] px-3 py-2 rounded-lg break-all"
-                              style={{ background: 'rgba(239,68,68,0.08)', color: 'var(--accent-fg-danger)' }}
-                            >
-                              {panel.errorMessage ?? '响应异常'}
-                            </div>
-                          </div>
-                        ) : (
-                          <div>
-                            {/* Thinking block — collapsible */}
-                            {panel.thinking && (
-                              <ThinkingBlock thinking={panel.thinking} color={labelColor} streaming={panel.status === 'streaming' && !panel.text} />
-                            )}
-                            {/* Main content - 统一流式动效 (Blur focus) */}
-                            <div className="arena-markdown text-[14px] leading-[1.75] break-words" style={{ color: 'var(--text-primary)' }}>
-                              <StreamingText
-                                text={panel.text}
-                                streaming={panel.status === 'streaming'}
-                                markdown
-                                renderMarkdown={(c) => (
-                                  <Markdown>{c}</Markdown>
-                                )}
-                              />
-                            </div>
-                          </div>
-                        )}
-                      </div>
+                      <AiTranscript className="flex-1 overflow-y-auto min-h-0 px-5 py-4" data-panel-body
+                        resetKey={activeBattleId ?? round}>
+                        {panel.thinking && <ThinkingBlock thinking={panel.thinking} color={labelColor}
+                          streaming={panel.status === 'streaming' && !panel.text} />}
+                        {panel.text && <AiAnswer text={panel.text} streaming={panel.status === 'streaming'} />}
+                        {(panel.status === 'waiting' || panel.status === 'streaming') && !panel.thinking && !panel.text && <AiPending />}
+                        {panel.status === 'error' && <div className={cn('mt-2 text-[13px] break-words',
+                          panel.errorMessage === '已停止' ? 'text-token-secondary' : 'text-[var(--accent-fg-danger)]')}>
+                          {panel.errorMessage ?? '响应异常'}
+                        </div>}
+                      </AiTranscript>
 
                       {/* Footer — actions + metrics */}
                       {(panel.status === 'done' || panel.status === 'error') && (

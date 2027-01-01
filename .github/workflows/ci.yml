@@ -172,6 +172,9 @@ jobs:
             cds_design_covers:
               - 'cds/web/src/index.css'
               - 'cds/web/src/pages/DesignWorkspacePage.tsx'
+              - 'cds/web/src/pages/design-workspace/DesignBoardCanvas.tsx'
+              - 'cds/web/src/pages/design-workspace/design-board.css'
+              - 'cds/web/src/pages/design-workspace/filmstripSmoothScroll.ts'
               - 'cds/web/src/pages/design-workspace/LibraryCoverImage.tsx'
               - 'cds/web/src/pages/design-workspace/DesignLibrary.tsx'
               - 'cds/web/src/pages/design-workspace/design-library-layout.css'
@@ -179,6 +182,7 @@ jobs:
               - 'cds/tests/web/design-v2-workspace.test.ts'
               - '.github/workflows/ci.yml'
             cds_framework:
+              - 'scripts/ci/normalize-ubuntu-apt-sources.py'
               - 'cds/web/src/pages/design-workspace/*Framework*.tsx'
               - 'cds/web/src/pages/design-workspace/design-framework*.css'
               - 'cds/web/src/pages/DesignWorkspacePage.tsx'
@@ -243,6 +247,13 @@ jobs:
               - 'deploy/compose/production-logging.yml'
               - 'scripts/prd-agent-*-retention.*'
               - 'scripts/prd-agent-verify-offsite-backups.py'
+              - 'scripts/prd-agent-backup-source-rpc.py'
+              - 'scripts/prd-agent-business-backup-source.sh'
+              - 'scripts/prd-agent-business-backup.py'
+              - 'scripts/prd-agent-linux-offsite-backup.py'
+              - 'scripts/prd-agent-isolated-restore.py'
+              - 'scripts/prd-agent-safe-ttl.py'
+              - 'scripts/prd-agent-log-ttl-protection.js'
               - 'scripts/prd-agent-sync-small-backups.sh'
               - 'scripts/llmgw-install-disk-monitor.sh'
               - 'deploy/systemd/llmgw-backup-retention.service'
@@ -259,6 +270,8 @@ jobs:
               - '.github/workflows/web-latest-pages.yml'
               - 'scripts/lib/release-artifacts.py'
               - 'scripts/lib/static-release.sh'
+              - 'scripts/lib/static-asset-retention.py'
+              - 'scripts/tests/test_static_asset_retention.py'
               - 'scripts/lib/gateway-bind-mount.sh'
               - 'scripts/lib/production-runtime-rollback.py'
               - 'scripts/prd-agent-public-surface-smoke.py'
@@ -523,6 +536,24 @@ jobs:
 
       - name: Static release layout
         run: sh scripts/tests/static-release-layout.test.sh
+
+      - name: Static compatibility window and XFS reclamation
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/tests/test_static_asset_retention.py
+          if ! command -v mkfs.xfs >/dev/null; then
+            sudo apt-get -q update
+            sudo apt-get -q install -y --no-install-recommends xfsprogs
+          fi
+          work="$(mktemp -d "$RUNNER_TEMP/map-static.XXXXXXXX")"
+          mkdir "$work/fs"
+          trap 'if mountpoint -q "$work/fs"; then sudo umount "$work/fs"; fi; rm -f "$work/xfs.img"; rmdir "$work/fs" "$work"' EXIT
+          truncate -s 512M "$work/xfs.img"
+          mkfs.xfs -q -m reflink=1 "$work/xfs.img"
+          sudo mount -t xfs -o loop,nodev,nosuid,noexec "$work/xfs.img" "$work/fs"
+          sudo chown "$(id -u):$(id -g)" "$work/fs"
+          STATIC_TEST_XFS="$work/fs" python3 scripts/tests/prd-agent-static-retention.test.py
 
       - name: Production disk governance regression
         run: |
@@ -1119,6 +1150,7 @@ jobs:
         run: |
           pnpm build
           node --test ../perception/tests/*.test.mjs
+          (cd .. && python3 -m unittest discover -s perception/tests)
 
       - name: Start isolated loopback OpenSSH for release lifecycle tests
         timeout-minutes: 3
@@ -1206,6 +1238,7 @@ jobs:
         run: |
           pnpm build
           node --test ../perception/tests/*.test.mjs
+          (cd .. && python3 -m unittest discover -s perception/tests)
           pnpm exec vitest run tests/lint \
             tests/routes/perception.test.ts tests/routes/notices-scope.test.ts \
             tests/web/perception.test.ts tests/web/perception-live.test.ts \
@@ -1213,6 +1246,8 @@ jobs:
             tests/web/rem-scale-guard.test.ts tests/web/button-icon-size-guard.test.ts \
             tests/services/release-run-lifecycle.test.ts tests/services/release-governance.test.ts \
             tests/services/scheduled-job-release-action.test.ts tests/services/scheduled-job-push-commit-pin.test.ts \
+            tests/services/release-preflight-reuse.test.ts tests/services/cds-menu-routes.test.ts \
+            tests/web/scroll-fade-and-filmstrip-smooth.test.ts \
             tests/routes/scheduled-jobs-release.test.ts tests/services/map-main-release.test.ts \
             tests/services/runtime-domain-config.test.ts tests/web/release-center-deeplink.test.ts \
             tests/routes/release-governance.test.ts \
@@ -1240,21 +1275,53 @@ jobs:
           CDS_CHROMIUM_PATH="$(command -v google-chrome)"
           export CDS_CHROMIUM_PATH
           pnpm run smoke:reports-workflow
-      - name: Check on-demand design covers in Chrome
+      - name: Check on-demand design covers and presentation navigation in Chrome
         if: needs.changes.outputs.cds_design_covers == 'true'
         run: |
           CDS_CHROMIUM_PATH="$(command -v google-chrome)"
           export CDS_CHROMIUM_PATH
-          pnpm exec vitest run tests/web/design-v2-workspace.test.ts -t '稿件封面只加载到邻近区域'
-      - name: Check framework adoption in desktop and mobile Chrome
-        if: needs.changes.outputs.cds_framework == 'true'
-        env:
-          CDS_FRAMEWORK_EVIDENCE_DIR: ${{ runner.temp }}/framework-adoption
+          pnpm exec vitest run tests/web/design-v2-workspace.test.ts -t '稿件封面只加载到邻近区域|多人追加画框后演示仍能直达最后一帧'
+  # 中文字体准备与其他浏览器检查并行，不让镜像下载占用报告与画板的检查时间。
+  cds-framework-checks:
+    name: CDS Framework Checks
+    needs: changes
+    if: needs.changes.outputs.cds == 'true' && needs.changes.outputs.main_full != 'true' && needs.changes.outputs.cds_framework == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    defaults:
+      run:
+        working-directory: cds
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install CDS framework browser fonts
+        timeout-minutes: 3
         run: |
           if [[ -z "$(fc-list :lang=zh)" ]]; then
+            sudo python3 "${{ github.workspace }}/scripts/ci/normalize-ubuntu-apt-sources.py" --root / --mirror canonical
             sudo apt-get update -qq
             sudo apt-get install -y --no-install-recommends fonts-noto-cjk
           fi
+          [[ -n "$(fc-list :lang=zh)" ]]
+      - uses: pnpm/action-setup@v4
+        with:
+          version: ${{ env.PNPM_VERSION }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: pnpm
+          cache-dependency-path: cds/pnpm-lock.yaml
+      - name: Install locked dependencies
+        run: pnpm install --frozen-lockfile && pnpm run install:web
+      - name: Check floating inventory, framework scope and browser test coverage
+        run: |
+          node scripts/dropdown-inventory.mjs
+          pnpm exec vitest run tests/lint/cds-web-smoke-scope.test.ts tests/services/cds-prebuilt-publish.test.ts \
+            tests/routes/design-framework-v3-system.test.ts tests/web/design-pages-topbar-unification.test.ts
+          pnpm exec vitest run tests/web/design-v2-workspace.test.ts -t '全屏框架切换菜单'
+      - name: Check framework adoption in desktop and mobile Chrome
+        env:
+          CDS_FRAMEWORK_EVIDENCE_DIR: ${{ runner.temp }}/framework-adoption
+        run: |
           pnpm exec vitest run tests/web/design-v2-workspace.test.ts -t '已发布框架待采用时|框架采用页'
       - name: Keep framework adoption screenshots
         if: always() && needs.changes.outputs.cds_framework == 'true'
@@ -1266,7 +1333,7 @@ jobs:
 
   cds-build:
     name: CDS Build & Test
-    needs: [changes, cds-tests, cds-branch-checks]
+    needs: [changes, cds-tests, cds-branch-checks, cds-framework-checks]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 1
@@ -1279,6 +1346,9 @@ jobs:
               [[ "${{ needs.cds-tests.result }}" == success ]]
             else
               [[ "${{ needs.cds-branch-checks.result }}" == success ]]
+              if [[ "${{ needs.changes.outputs.cds_framework }}" == true ]]; then
+                [[ "${{ needs.cds-framework-checks.result }}" == success ]]
+              fi
             fi
           fi
 

@@ -1,9 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { ArrowLeft, Sparkles, Plus, LayoutGrid, List, GanttChartSquare, Trash2, Users, UserCog, Award, Search, CalendarClock, BookOpen, Gavel, FileText, NotebookText, Target, Milestone, FolderOpen, ShieldAlert, Stethoscope, TrendingDown, MoreHorizontal, Newspaper } from 'lucide-react';
+import { useIsMobile } from '@/hooks/useBreakpoint';
+import { MobileBottomSheet } from '@/components/mobile/MobileBottomSheet';
 import { Button } from '@/components/design/Button';
 import { AgentFullscreenLayout, type NavItem } from '@/components/agent-shell/AgentFullscreenLayout';
 import '@/components/agent-shell/agent-cards.css';
+import './pm-mobile.css';
 import { MapSectionLoader } from '@/components/ui/VideoLoader';
 import { UserSearchSelect } from '@/components/UserSearchSelect';
 import { toast } from '@/lib/toast';
@@ -93,7 +96,13 @@ export function ProjectDetailPage() {
       return next;
     }, { replace: true });
   }, [setSearchParams]);
-  const [viewMode, setViewMode] = useState<TaskViewMode>('board');
+  const mobile = useIsMobile();
+  const [panel, setPanel] = useState<'summary' | 'filters' | 'batch' | null>(null);
+  useEffect(() => { setPanel(null); }, [mobile, projectId, tab]);
+  // 手机首次进列表，切换窗口尺寸不覆盖电脑端的视图选择。
+  const desktopView = useState<TaskViewMode>('board');
+  const phoneView = useState<TaskViewMode>('list');
+  const [viewMode, setViewMode] = mobile ? phoneView : desktopView;
   const [showDecompose, setShowDecompose] = useState(false);
   const [showEvaluate, setShowEvaluate] = useState(false);
   const [showClosure, setShowClosure] = useState(false);
@@ -226,12 +235,12 @@ export function ProjectDetailPage() {
   const toggleSel = (id: string) => setSelected((prev) => { const n = new Set(prev); if (n.has(id)) n.delete(id); else n.add(id); return n; });
   const bulkApply = async (patch: { status?: PmTaskStatus; priority?: PmTaskPriority; assigneeId?: string }) => {
     const res = await bulkPmTasks(projectId, { taskIds: [...selected], ...patch });
-    if (res.success) { setSelected(new Set()); setBulkAssignee(''); load(); } else toast.error('批量操作失败', res.error?.message || '');
+    if (res.success) { setPanel(null); setSelected(new Set()); setBulkAssignee(''); load(); } else toast.error('批量操作失败', res.error?.message || '');
   };
   const bulkDelete = async () => {
     if (!window.confirm(`确定删除选中的 ${selected.size} 个任务？`)) return;
     const res = await bulkPmTasks(projectId, { taskIds: [...selected], delete: true });
-    if (res.success) { setSelected(new Set()); load(); } else toast.error('批量删除失败', res.error?.message || '');
+    if (res.success) { setPanel(null); setSelected(new Set()); load(); } else toast.error('批量删除失败', res.error?.message || '');
   };
   const saveWip = async (limits: Record<string, number>) => {
     const res = await updatePmProject(projectId, { wipLimits: limits });
@@ -290,7 +299,7 @@ export function ProjectDetailPage() {
       subtitle={project.projectNo}
       topSlot={
         <div className="mb-2">
-          <button onClick={() => navigate('/pm-agent?nav=projects')} className="flex items-center gap-1.5 text-[11px] text-token-muted hover:text-token-primary">
+          <button onClick={() => navigate('/pm-agent?nav=projects')} className="flex items-center gap-1.5 text-[11px] text-token-muted hover:text-token-primary max-md:min-h-11 max-md:text-sm">
             <ArrowLeft size={13} /> 项目列表
           </button>
         </div>
@@ -299,14 +308,31 @@ export function ProjectDetailPage() {
       active={tab}
       onSelect={setTab}
     >
-    <div className="flex-1 flex flex-col gap-3 min-h-0 p-5">
+    <div className="pm-detail flex-1 flex flex-col gap-3 min-h-0 p-5">
+      {mobile && (
+        <div className="flex min-w-0 shrink-0 items-center gap-1 text-[14px] font-semibold text-token-primary">
+          <button type="button" aria-label="项目摘要" className="min-h-11 min-w-11" onClick={() => setPanel('summary')}>摘要</button>
+          {tab === 'tasks' && <>
+            <input type="search" value={search} aria-label="搜索任务" placeholder="搜索任务"
+              className="min-h-11 min-w-0 flex-1 rounded-lg bg-token-nested px-2 text-base font-normal"
+              onChange={event => setSearch(event.target.value)} />
+            <button type="button" aria-label="任务筛选与视图" className="min-h-11 min-w-11" onClick={() => setPanel('filters')}>
+              {fPriority || fAssignee || myOnly ? '已筛选' : '筛选'}
+            </button>
+            <button type="button" aria-label="新建任务" className="grid size-11 place-items-center" onClick={handleAddTask}>
+              <Plus size={20} />
+            </button>
+          </>}
+        </div>
+      )}
+      <ProjectPanel mobile={mobile} open={panel === 'summary'} title="项目摘要" onClose={() => setPanel(null)}>
       {/* 项目头部（精简：标题 + 徽章 + 关键信息，低频操作收进「更多操作」） */}
       <div className="shrink-0">
-        <div className="flex items-start gap-3 flex-wrap">
+        <div className="flex items-start gap-3 flex-wrap max-md:flex-col">
           <div className="flex-1 min-w-0">
             <div className="flex items-center gap-2 flex-wrap">
               <span className="text-[11px] px-1.5 py-0.5 rounded font-semibold" style={{ background: `${typeMeta.color}22`, color: typeMeta.color }}>{typeMeta.short}</span>
-              <h2 className="text-[17px] font-semibold truncate" style={{ color: 'var(--text-primary)' }}>{project.title}</h2>
+              <h2 className="text-[17px] font-semibold truncate max-md:whitespace-normal" style={{ color: 'var(--text-primary)' }}>{project.title}</h2>
               <span className="text-[11px] px-1.5 py-0.5 rounded" style={{ background: `${lifeMeta.color}22`, color: lifeMeta.color }}>{lifeMeta.label}</span>
               {project.evaluation && (
                 <span className="text-[11px] px-1.5 py-0.5 rounded font-semibold" style={{ background: `${GRADE_REGISTRY[project.evaluation.grade].color}22`, color: GRADE_REGISTRY[project.evaluation.grade].color }}>
@@ -364,9 +390,9 @@ export function ProjectDetailPage() {
           </div>
           <MoreActionsMenu
             canManage={project.ownerId === myId || project.leaderId === myId}
-            onDiagnosis={() => setShowDiagnosis(true)}
-            onClosure={() => setShowClosure(true)}
-            onEvaluate={() => setShowEvaluate(true)}
+            onDiagnosis={() => { setPanel(null); setShowDiagnosis(true); }}
+            onClosure={() => { setPanel(null); setShowClosure(true); }}
+            onEvaluate={() => { setPanel(null); setShowEvaluate(true); }}
           />
         </div>
       </div>
@@ -384,7 +410,7 @@ export function ProjectDetailPage() {
               <div className="text-[12px] mt-1" style={{ color: 'var(--text-secondary)' }}>
                 目前项目里只有你一人。去「成员」把一起干活的人拉进来分配任务；不直接参与、只需了解进展的同事可加为「观察者」（权限相同、主要是看）；需要参与结案评价的，到「干系人」里维护。
               </div>
-              <div className="flex items-center gap-2 mt-3">
+              <div className="flex items-center gap-2 mt-3 max-md:flex-wrap">
                 <Button variant="primary" size="sm" onClick={() => setTab('members')}><UserCog size={14} />去拉成员 / 观察者</Button>
                 <Button variant="ghost" size="sm" onClick={() => setTab('stakeholders')}><Users size={14} />维护干系人</Button>
                 <button onClick={dismissTeamGuide} className="ml-auto text-[12px] px-2 py-1 rounded hover:opacity-70" style={{ color: 'var(--text-muted)' }}>知道了</button>
@@ -394,15 +420,17 @@ export function ProjectDetailPage() {
         </div>
       )}
 
+      </ProjectPanel>
+      <ProjectPanel mobile={mobile} open={panel === 'filters'} title="任务筛选与视图" onClose={() => setPanel(null)}>
       {/* 任务工具栏：视图切换（看板/列表/甘特）+ 快速添加任务 + AI 拆解（仅「任务」Tab）*/}
       {tab === 'tasks' && (
         <div className="shrink-0 flex items-center gap-2 flex-wrap">
-          <div className="flex gap-1 rounded-lg p-1" style={{ background: 'var(--bg-base)' }}>
+          <div className="flex gap-1 rounded-lg p-1 max-md:w-full max-md:[&>button]:flex-1 max-md:[&>button]:justify-center max-md:[&>button]:px-1" style={{ background: 'var(--bg-base)' }}>
             {TASK_VIEWS.map((v) => {
               const Icon = v.icon;
               const active = viewMode === v.key;
               return (
-                <button key={v.key} onClick={() => setViewMode(v.key)}
+                <button key={v.key} aria-pressed={active} onClick={() => setViewMode(v.key)}
                   className="flex items-center gap-1.5 px-3 py-1.5 rounded-md text-[12px] transition-colors shrink-0"
                   style={{ background: active ? 'var(--bg-card)' : 'transparent', color: active ? 'var(--text-primary)' : 'var(--text-muted)' }}>
                   <Icon size={14} /> {v.label}
@@ -410,13 +438,13 @@ export function ProjectDetailPage() {
               );
             })}
           </div>
-          <div className="flex items-center gap-1.5 ml-auto">
-            <input className="rounded-lg px-3 py-1.5 text-[12px] outline-none border"
+          <div className="flex items-center gap-1.5 ml-auto max-md:flex-wrap max-md:ml-0">
+            <input className="rounded-lg px-3 py-1.5 text-[12px] outline-none border max-md:hidden"
               style={{ background: 'var(--bg-input)', borderColor: 'var(--border-subtle)', color: 'var(--text-primary)', width: 200 }}
               value={newTitle} onChange={(e) => setNewTitle(e.target.value)}
               onKeyDown={(e) => { if (e.key === 'Enter') handleAddTask(); }} placeholder="新建任务（进入详情页填写）…" />
-            <Button variant="secondary" size="sm" onClick={handleAddTask}><Plus size={14} />新建</Button>
-            <Button variant="primary" size="sm" onClick={() => setShowDecompose(true)}><Sparkles size={14} />AI 拆解需求</Button>
+            <Button variant="secondary" size="sm" className="max-md:hidden" onClick={handleAddTask}><Plus size={14} />新建</Button>
+            <Button variant="primary" size="sm" onClick={() => { setPanel(null); setShowDecompose(true); }}><Sparkles size={14} />AI 拆解需求</Button>
           </div>
         </div>
       )}
@@ -424,16 +452,16 @@ export function ProjectDetailPage() {
       {/* P1 筛选栏（任务视图） */}
       {tab === 'tasks' && tasks.length > 0 && (
         <div className="shrink-0 flex items-center gap-2 flex-wrap text-[12px]">
-          <div className="relative">
+          <div className="relative max-md:hidden">
             <Search size={13} className="absolute left-2 top-1/2 -translate-y-1/2" style={{ color: 'var(--text-muted)' }} />
             <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="搜索任务"
               className="rounded-lg pl-7 pr-2 py-1.5 outline-none border" style={{ background: 'var(--bg-input)', borderColor: 'var(--border-subtle)', color: 'var(--text-primary)', width: 160 }} />
           </div>
-          <select value={fPriority} onChange={(e) => setFPriority(e.target.value)} className="rounded-lg px-2 py-1.5 outline-none border" style={{ background: 'var(--bg-input)', borderColor: 'var(--border-subtle)', color: 'var(--text-primary)' }}>
+          <select aria-label="优先级" value={fPriority} onChange={(e) => setFPriority(e.target.value)} className="rounded-lg px-2 py-1.5 outline-none border" style={{ background: 'var(--bg-input)', borderColor: 'var(--border-subtle)', color: 'var(--text-primary)' }}>
             <option value="">全部优先级</option>
             {(['urgent', 'high', 'medium', 'low', 'none'] as PmTaskPriority[]).map((p) => <option key={p} value={p}>{PRIORITY_REGISTRY[p].label}</option>)}
           </select>
-          <div style={{ width: 160 }}>
+          <div className="max-md:w-full!" style={{ width: 160 }}>
             <UserSearchSelect value={fAssignee} onChange={setFAssignee} placeholder="全部负责人" showAllOption uiSize="sm" />
           </div>
           <button onClick={() => setMyOnly((v) => !v)} className="rounded-lg px-2.5 py-1.5 border transition-colors"
@@ -441,7 +469,7 @@ export function ProjectDetailPage() {
             仅看我的
           </button>
           {viewMode === 'list' && (
-            <select value={groupBy} onChange={(e) => setGroupBy(e.target.value as GroupBy)} className="rounded-lg px-2 py-1.5 outline-none border" style={{ background: 'var(--bg-input)', borderColor: 'var(--border-subtle)', color: 'var(--text-primary)' }}>
+            <select aria-label="任务分组" value={groupBy} onChange={(e) => setGroupBy(e.target.value as GroupBy)} className="rounded-lg px-2 py-1.5 outline-none border" style={{ background: 'var(--bg-input)', borderColor: 'var(--border-subtle)', color: 'var(--text-primary)' }}>
               <option value="none">不分组</option>
               <option value="assignee">按负责人</option>
               <option value="priority">按优先级</option>
@@ -470,6 +498,17 @@ export function ProjectDetailPage() {
         </div>
       )}
 
+      {mobile && <button type="button" className="min-h-11 font-semibold text-token-primary" onClick={() => setPanel(null)}>
+        查看 {filtered.length} 项任务
+      </button>}
+      </ProjectPanel>
+
+      {mobile && tab === 'tasks' && viewMode === 'list' && selected.size > 0 && (
+        <button type="button" className="min-h-11 shrink-0 text-left text-sm font-semibold text-token-primary" onClick={() => setPanel('batch')}>
+          已选 {selected.size} 项 · 批量操作
+        </button>
+      )}
+      <ProjectPanel mobile={mobile} open={panel === 'batch' && selected.size > 0} title="批量操作" onClose={() => setPanel(null)}>
       {/* 批量操作条（列表多选）*/}
       {tab === 'tasks' && viewMode === 'list' && selected.size > 0 && (
         <div className="shrink-0 flex items-center gap-2 flex-wrap rounded-lg px-3 py-2 text-[12px]" style={{ background: 'rgba(59,130,246,0.1)' }}>
@@ -482,17 +521,19 @@ export function ProjectDetailPage() {
             <option value="">改优先级…</option>
             {(['urgent', 'high', 'medium', 'low', 'none'] as PmTaskPriority[]).map((p) => <option key={p} value={p}>{PRIORITY_REGISTRY[p].label}</option>)}
           </select>
-          <div style={{ width: 150 }}><UserSearchSelect value={bulkAssignee} onChange={(uid) => { setBulkAssignee(uid); if (uid) bulkApply({ assigneeId: uid }); }} placeholder="改负责人…" uiSize="sm" /></div>
+          <div className="max-md:w-full!" style={{ width: 150 }}><UserSearchSelect value={bulkAssignee} onChange={(uid) => { setBulkAssignee(uid); if (uid) bulkApply({ assigneeId: uid }); }} placeholder="改负责人…" uiSize="sm" /></div>
           <button onClick={bulkDelete} className="rounded px-2 py-1 border" style={{ borderColor: '#EF4444', color: '#EF4444' }}>删除</button>
-          <button onClick={() => setSelected(new Set())} className="ml-auto" style={{ color: 'var(--text-muted)' }}>取消选择</button>
+          <button onClick={() => { setPanel(null); setSelected(new Set()); }} className="ml-auto" style={{ color: 'var(--text-muted)' }}>取消选择</button>
         </div>
       )}
+
+      </ProjectPanel>
 
       {/* 空状态 */}
       {tasks.length === 0 && tab === 'tasks' && (
         <div className="flex-1 min-h-0 flex flex-col items-center justify-center gap-3 text-center">
           <div className="text-[14px] font-medium" style={{ color: 'var(--text-secondary)' }}>还没有任务</div>
-          <div className="text-[12px]" style={{ color: 'var(--text-muted)' }}>点击右上角「AI 拆解需求」，让 AI 根据业务目标自动生成任务清单</div>
+          <div className="text-[12px]" style={{ color: 'var(--text-muted)' }}>{mobile ? '点加号新建任务，或按业务目标拆解需求。' : '点击右上角「AI 拆解需求」，让 AI 根据业务目标自动生成任务清单'}</div>
           <Button variant="primary" onClick={() => setShowDecompose(true)}><Sparkles size={14} />AI 拆解需求</Button>
         </div>
       )}
@@ -502,7 +543,8 @@ export function ProjectDetailPage() {
       )}
 
       {tasks.length > 0 && tab === 'tasks' && viewMode === 'list' && (
-        <div className="flex-1 min-h-0 overflow-y-auto border rounded-xl" style={{ borderColor: 'var(--border-subtle)', overscrollBehavior: 'contain' }}>
+        <div className="flex-1 min-h-0 overflow-y-auto border rounded-xl max-md:rounded-none max-md:border-0" style={{ borderColor: 'var(--border-subtle)', overscrollBehavior: 'contain' }}>
+          {mobile && !filtered.length && <p role="status" className="py-8 text-center text-sm text-token-secondary">没有匹配的任务，可清空搜索或调整筛选。</p>}
           {listGroups.map((g) => (
             <div key={g.key}>
               {g.label && (
@@ -512,6 +554,23 @@ export function ProjectDetailPage() {
                 const p = PRIORITY_REGISTRY[t.priority];
                 const s = TASK_STATUS_REGISTRY[t.status];
                 const overdue = isOverdue(t);
+                if (mobile) {
+                  const progress = t.status === 'done' ? 100 : t.progressPercent;
+                  const facts = [s.label, overdue && '逾期', t.priority !== 'none' && p.label,
+                    t.assigneeName || '未分配', t.estimateDays != null && `${t.estimateDays} 人天`,
+                    progress != null && t.status !== 'cancelled' && `${progress}%`];
+                  return (
+                    <div className="flex items-center" key={t.id}>
+                      <label className="grid size-11 shrink-0 place-items-center">
+                        <input type="checkbox" checked={selected.has(t.id)} aria-label={`选择 ${t.title}`} onChange={() => toggleSel(t.id)} />
+                      </label>
+                      <button type="button" className="pm-phone-task min-h-11 min-w-0 flex-1 py-3 text-left [overflow-wrap:anywhere]" onClick={() => setOpenTask(t)}>
+                        <span className="block text-[15px] font-semibold text-token-primary">{t.title}</span>
+                        <span className="mt-1 block text-[13px] leading-5 text-token-secondary">{facts.filter(Boolean).join(' · ')}</span>
+                      </button>
+                    </div>
+                  );
+                }
                 return (
                   <div key={t.id} onClick={() => setOpenTask(t)} className="group flex items-center gap-3 px-4 py-2.5 border-b cursor-pointer" style={{ borderColor: 'var(--border-subtle)' }}>
                     <input type="checkbox" checked={selected.has(t.id)} onClick={(e) => e.stopPropagation()} onChange={() => toggleSel(t.id)} style={{ accentColor: '#3B82F6' }} />
@@ -556,7 +615,7 @@ export function ProjectDetailPage() {
 
       {tab === 'library' && (
         <div className="flex-1 min-h-0 flex flex-col gap-3">
-          <div className="shrink-0 inline-flex gap-1 rounded-lg p-1 self-start" style={{ background: 'var(--bg-base)' }}>
+          <div className="shrink-0 inline-flex gap-1 rounded-lg p-1 self-start max-md:max-w-full max-md:overflow-x-auto" style={{ background: 'var(--bg-base)' }}>
             {LIBRARY_TABS.map((lt) => {
               const Icon = lt.icon;
               const active = libraryTab === lt.key;
@@ -632,6 +691,17 @@ export function ProjectDetailPage() {
   );
 }
 
+function ProjectPanel({ mobile, open, title, onClose, children }: {
+  mobile: boolean; open: boolean; title: string; onClose: () => void; children: React.ReactNode;
+}) {
+  if (!mobile) return <>{children}</>;
+  return (
+    <MobileBottomSheet open={open} onClose={onClose} title={title}>
+      <div className="pm-options">{children}</div>
+    </MobileBottomSheet>
+  );
+}
+
 /** 项目头部「更多操作」下拉：AI 健康诊断 / AI 结案报告（管理者）+ 结案评价 */
 function MoreActionsMenu({ canManage, onDiagnosis, onClosure, onEvaluate }: {
   canManage: boolean;
@@ -662,7 +732,7 @@ function MoreActionsMenu({ canManage, onDiagnosis, onClosure, onEvaluate }: {
         <MoreHorizontal size={14} />更多操作
       </Button>
       {open && (
-        <div className="absolute right-0 top-full mt-1 z-50 min-w-[160px] rounded-lg border py-1 shadow-xl"
+        <div className="absolute max-md:static right-0 top-full mt-1 z-50 min-w-[160px] rounded-lg border py-1 shadow-xl"
           style={{ background: 'var(--bg-elevated)', borderColor: 'var(--border-subtle)' }}>
           {items.map((it) => {
             const Icon = it.icon;

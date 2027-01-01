@@ -1,0 +1,10 @@
+[Unit]
+Description=Share identical MAP asset blocks daily after old release cleanup
+
+[Timer]
+OnCalendar=*-*-* 05:15:00
+RandomizedDelaySec=10min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

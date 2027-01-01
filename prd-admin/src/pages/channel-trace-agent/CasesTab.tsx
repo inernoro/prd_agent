@@ -1,7 +1,8 @@
+import { useFollowAnswer } from '@/components/streaming/useFollowAnswer';
+import { AiComposer } from '@/components/design/AiComposer';
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import {
-  Send,
   Plus,
   Pencil,
   Trash2,
@@ -17,10 +18,8 @@ import {
   FileDown,
   Bug,
 } from 'lucide-react';
-import { useIsMobile } from '@/hooks/useBreakpoint';
 import { useSseStream } from '@/lib/useSseStream';
 import { MarkdownContent } from '@/components/ui/MarkdownContent';
-import { StreamingText } from '@/components/streaming/StreamingText';
 import { ImportPasswordModal } from './ImportPasswordModal';
 import { uploadAttachment } from '@/services/real/aiToolbox';
 import {
@@ -58,7 +57,6 @@ interface ChatMessage {
 }
 
 export function CasesTab() {
-  const isMobile = useIsMobile();
   const [items, setItems] = useState<ChannelTraceCase[]>([]);
   const [keyword, setKeyword] = useState('');
   const [loading, setLoading] = useState(false);
@@ -85,10 +83,9 @@ export function CasesTab() {
   const [importPwOpen, setImportPwOpen] = useState(false);
   const streamRef = useRef('');
   const scrollRef = useRef<HTMLDivElement>(null);
-  // 是否「钉」在底部：用户向上滑离开底部后置 false，停止自动滚动（避免与用户滚动打架）
-  const pinnedRef = useRef(true);
+  const sources = useRef<{ related: typeof curRelated; hits: typeof curHits }>({ related: [], hits: [] });
 
-  const { phase, phaseMessage, isStreaming, start } = useSseStream({
+  const { phase, phaseMessage, isStreaming, start, abort } = useSseStream({
     url: diagnoseAskUrl,
     method: 'POST',
     onTyping: (t) => {
@@ -98,8 +95,14 @@ export function CasesTab() {
     onEvent: {
       session: (d) => setSessionId((d as { sessionId: string }).sessionId),
       model: (d) => setModel(d as { model?: string; platform?: string }),
-      relatedCases: (d) => setCurRelated((d as { items: ChannelTraceRelatedCase[] }).items ?? []),
-      codeHits: (d) => setCurHits((d as { items: { repo: string; path: string }[] }).items ?? []),
+      relatedCases: (d) => {
+        sources.current.related = (d as { items: ChannelTraceRelatedCase[] }).items ?? [];
+        setCurRelated(sources.current.related);
+      },
+      codeHits: (d) => {
+        sources.current.hits = (d as { items: typeof curHits }).items ?? [];
+        setCurHits(sources.current.hits);
+      },
     },
     onDone: () => {
       // 关键：必须先把 streamRef.current 取到局部常量再 setMessages。
@@ -107,8 +110,7 @@ export function CasesTab() {
       // 而下方 `streamRef.current = ''` 是「同步」执行的，会在 updater 真正运行前就把 ref 清空。
       // 若 updater 内直接读 streamRef.current，落库的就是空串 → 气泡渲染空内容 → 回答塌缩成空框。
       const finalText = streamRef.current;
-      const finalRelated = curRelated;
-      const finalHits = curHits;
+      const { related: finalRelated, hits: finalHits } = sources.current;
       setMessages((prev) => [
         ...prev,
         {
@@ -173,26 +175,23 @@ export function CasesTab() {
     void loadSessions();
   }, [load, loadSessions]);
 
-  // 用户滚动时记录是否仍贴着底部（阈值 80px）。一旦向上滑离开底部，pinned=false。
-  const handleScroll = useCallback(() => {
-    const el = scrollRef.current;
-    if (!el) return;
-    pinnedRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
-  }, []);
+  useFollowAnswer(scrollRef, `${sessionId}-${messages.filter(m => m.role === 'user').length}`);
 
-  // 仅在用户处于底部时才自动滚动；用即时滚动避免流式高频更新下 smooth 抖动/与用户滚动冲突。
-  useEffect(() => {
-    if (!pinnedRef.current) return;
-    const el = scrollRef.current;
-    if (el) el.scrollTop = el.scrollHeight;
-  }, [messages, streamingText]);
+  const stopReceiving = () => {
+    abort();
+    const content = [streamRef.current, '已停止接收'].filter(Boolean).join('\n\n');
+    const { related: relatedCases, hits: codeHits } = sources.current;
+    setMessages(prev => [...prev, { role: 'assistant', content, relatedCases, codeHits }]);
+    streamRef.current = '';
+    setStreamingText('');
+  };
 
   const send = () => {
     if (!input.trim() || isStreaming) return;
     const text = input.trim();
-    pinnedRef.current = true;
     setInput('');
     setModel(null);
+    sources.current = { related: [], hits: [] };
     setCurRelated([]);
     setCurHits([]);
     streamRef.current = '';
@@ -254,9 +253,9 @@ export function CasesTab() {
 
   const newSession = () => {
     if (isStreaming) return;
-    pinnedRef.current = true;
     setSessionId(null);
     setMessages([]);
+    sources.current = { related: [], hits: [] };
     setCurRelated([]);
     setCurHits([]);
     streamRef.current = '';
@@ -266,7 +265,6 @@ export function CasesTab() {
 
   const openSession = async (id: string) => {
     setHistoryOpen(false);
-    pinnedRef.current = true;
     const res = await getDiagnoseSession(id);
     if (res.success && res.data) {
       const s = res.data.item;
@@ -351,7 +349,7 @@ export function CasesTab() {
               </button>
               {historyOpen && (
                 <div
-                  className="absolute right-0 top-full mt-1 w-72 max-sm:max-w-[calc(100vw-7rem)] max-h-80 overflow-y-auto rounded-lg border border-token-subtle bg-token-card shadow-xl z-20"
+                  className="absolute right-0 top-full mt-1 w-72 max-sm:max-w-[calc(100vw-7rem)] max-h-80 overflow-y-auto rounded-lg border border-token-subtle bg-token-dialog shadow-xl z-20"
                   style={{ overscrollBehavior: 'contain' }}
                 >
                   {sessions.length === 0 ? (
@@ -407,7 +405,6 @@ export function CasesTab() {
 
         <div
           ref={scrollRef}
-          onScroll={handleScroll}
           className="flex-1 lg:px-6 py-3 space-y-3"
           style={{ minHeight: 0, overflowY: 'auto', overscrollBehavior: 'contain' }}
         >
@@ -422,14 +419,14 @@ export function CasesTab() {
           {messages.map((m, i) =>
             m.role === 'user' ? (
               <div key={i} className="flex justify-end">
-                <div className="min-w-0 max-w-[80%] rounded-xl bg-emerald-500/15 px-3.5 py-2 text-sm text-token-primary whitespace-pre-wrap break-words">
+                <div className="ai-question">
                   {m.content}
                 </div>
               </div>
             ) : (
               <div key={i} className="min-w-0 space-y-1.5">
                 <MsgMeta related={m.relatedCases} hits={m.codeHits} />
-                <div className="min-w-0 max-w-full rounded-xl bg-token-nested border border-token-subtle px-4 py-3 text-token-primary break-words">
+                <div className="min-w-0">
                   <AssistantAnswer content={m.content} />
                 </div>
               </div>
@@ -440,7 +437,7 @@ export function CasesTab() {
             <div className="min-w-0 space-y-1.5">
               <MsgMeta related={curRelated} hits={curHits} />
               {streamingText ? (
-                <div className="min-w-0 max-w-full rounded-xl bg-token-nested border border-token-subtle px-4 py-3 text-token-primary break-words">
+                <div className="min-w-0">
                   <AssistantAnswer content={streamingText} streaming />
                 </div>
               ) : (
@@ -470,35 +467,12 @@ export function CasesTab() {
             </div>
           )}
           <div className="flex items-end gap-2 max-sm:flex-wrap">
-            <textarea
-              value={input}
-              onChange={(e) => setInput(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) send();
-              }}
-              rows={2}
-              placeholder={isMobile ? '描述线上问题，或回答 AI 的追问' : '描述线上问题现象 / 回答 AI 的追问（Ctrl/⌘+Enter 发送）'}
-              className="min-w-0 flex-1 max-sm:flex-none max-sm:w-full resize-none rounded-lg bg-token-nested border border-token-subtle px-3 py-2 text-sm text-token-primary placeholder-token-muted focus:outline-none focus:border-emerald-500/40"
-            />
-            <button
-              onClick={() => setShowPaste((v) => !v)}
-              title="粘贴后台页面 HTML / 文本作为上下文"
-              className={`shrink-0 inline-flex items-center gap-1 px-2.5 py-2 rounded-lg border text-sm hover-bg-soft ${
-                showPaste || contextText.trim()
-                  ? 'bg-emerald-500/15 border-emerald-500/30 text-[color:var(--accent-fg-success)]'
-                  : 'bg-token-nested border-token-subtle text-token-primary'
-              }`}
-            >
-              <ClipboardPaste className="w-4 h-4" />
-            </button>
-            <button
-              onClick={send}
-              disabled={isStreaming || !input.trim()}
-              className="shrink-0 inline-flex items-center gap-1.5 px-3.5 py-2 max-sm:ml-auto rounded-lg bg-emerald-500/15 text-[color:var(--accent-fg-success)] text-sm hover:bg-emerald-500/25 disabled:opacity-40 disabled:cursor-not-allowed"
-            >
-              {isStreaming ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
-              发送
-            </button>
+            <AiComposer value={input} onChange={setInput} placeholder="描述问题，或回答 AI 的追问"
+              disabled={!input.trim()} busy={isStreaming} onSubmit={send} onStop={stopReceiving} stopLabel="停止接收"
+              leading={<button type="button" onClick={() => setShowPaste(v => !v)} className="ai-tool"
+                aria-label="粘贴补充资料" aria-expanded={showPaste} title="粘贴后台页面 HTML 或文本">
+                <ClipboardPaste size={17} className={contextText.trim() ? 'text-token-primary' : undefined} />
+              </button>} />
           </div>
         </div>
       </div>
@@ -649,18 +623,7 @@ export function CasesTab() {
 }
 
 function AssistantAnswer({ content, streaming = false }: { content: string; streaming?: boolean }) {
-  return (
-    <StreamingText
-      text={content}
-      streaming={streaming}
-      mode="blur"
-      markdown
-      block
-      animateTailChars={1800}
-      className="text-[14.5px] leading-[1.85]"
-      renderMarkdown={(c) => <MarkdownContent content={c} variant="reading" />}
-    />
-  );
+  return <MarkdownContent content={content} streaming={streaming} />;
 }
 
 function MsgMeta({
@@ -752,7 +715,7 @@ function CaseEditorModal({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-2xl rounded-3xl border border-token-subtle bg-token-card flex flex-col"
+        className="w-full max-w-2xl rounded-3xl border border-token-subtle bg-token-dialog flex flex-col"
         style={{ maxHeight: '85vh' }}
       >
         <div className="shrink-0 flex items-center justify-between px-5 py-3.5">

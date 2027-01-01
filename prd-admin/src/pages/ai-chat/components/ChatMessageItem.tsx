@@ -1,3 +1,4 @@
+import { AiAnswer } from '@/components/streaming/AiAnswer';
 import { memo, useMemo, useCallback, useState } from 'react';
 import { Copy as CopyIcon, Check } from 'lucide-react';
 import { MessageContentRenderer } from './MessageContentRenderer';
@@ -470,7 +471,8 @@ export const ChatMessageItem = memo(function ChatMessageItem({
   const modeledMsg = isUser ? extractModelToken(sizedMsg.cleanText) : { model: null as string | null, cleanText: String(sizedMsg.cleanText ?? '') };
   const msgBody = String(modeledMsg.cleanText ?? '');
   const MSG_COLLAPSE_THRESHOLD = 100;
-  const isLongMsg = parseChipTokenText(msgBody).reduce((length, segment) => length + (segment.type === 'text' ? segment.text.length : 3), 0) > MSG_COLLAPSE_THRESHOLD;
+  const hasRefs = parseChipTokenText(msgBody).some(segment => segment.type !== 'text') || /@img\d+/.test(msgBody);
+  const isLongMsg = isUser && parseChipTokenText(msgBody).reduce((length, segment) => length + (segment.type === 'text' ? segment.text.length : 3), 0) > MSG_COLLAPSE_THRESHOLD;
 
   // 用户消息气泡下方的"用户期望：xxx 模型"标签：从 @model:xxx token 解析
   const expectedModelForUser = isUser ? String(modeledMsg.model ?? '').trim() : '';
@@ -478,25 +480,14 @@ export const ChatMessageItem = memo(function ChatMessageItem({
   return (
     <div data-testid="visual-chat-message" data-message-role={m.role}
       className={`flex flex-col gap-0.5 ${isUser ? 'items-end' : 'items-start'}`}>
-      <div
-        className="group relative max-w-[85%] rounded-[10px] px-2.5 py-1.5 text-[12px] leading-[16px]"
-        style={{
-          background: 'var(--nested-block-bg)',
-          border: '1px solid var(--border-subtle)',
-          boxShadow: '0 10px 24px rgba(0,0,0,0.24), inset 0 1px 0 rgba(255,255,255,0.06)',
-          backdropFilter: 'blur(14px) saturate(150%)',
-          WebkitBackdropFilter: 'blur(14px) saturate(150%)',
-          color: 'var(--text-primary)',
-          whiteSpace: 'pre-wrap',
-          wordBreak: 'break-word',
-        }}
-      >
-        <div style={{ maxHeight: isLongMsg && !expanded ? 64 : undefined, overflow: isLongMsg && !expanded ? 'hidden' : undefined }}>
-          <MessageContentRenderer
-            content={msgBody}
-            canvasItems={canvas}
-            onPreview={(src, prompt) => onPreview(src, prompt)}
-          />
+      <div className={isUser ? 'group relative ai-question' : 'group relative min-w-0 w-full'}>
+        <div style={{ maxHeight: isLongMsg && !expanded ? '6.4em' : undefined, overflow: isLongMsg && !expanded ? 'hidden' : undefined }}>
+          {isUser || hasRefs
+            ? <div className={isUser ? undefined : 'ai-answer whitespace-pre-wrap'}>
+                <MessageContentRenderer content={msgBody} canvasItems={canvas}
+                  onPreview={(src, prompt) => onPreview(src, prompt)} />
+              </div>
+            : <AiAnswer text={msgBody} />}
         </div>
         {isLongMsg ? (
           <button

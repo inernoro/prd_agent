@@ -51,7 +51,7 @@ export function ClayButton({
     <button
       onClick={onClick}
       disabled={disabled}
-      className="rounded-2xl flex items-center justify-center transition-all hover:-translate-y-0.5 cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
+      className="mobile-tap-target rounded-2xl flex items-center justify-center transition-all hover:-translate-y-0.5 cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
       style={{
         padding: s.pad,
         fontSize: s.text,

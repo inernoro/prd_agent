@@ -405,7 +405,7 @@ export default function DataSyncPage() {
   }
 
   return (
-    <div className="flex h-full min-h-0 flex-col gap-4">
+    <div className="flex h-full min-h-0 flex-col gap-4 max-md:gap-2">
       <PageHeader
         title="数据同步"
         description="从另一台 MAP 实例拉一次数据。授权是一次性的：跳过去、对方同意、执行一次。"
@@ -413,7 +413,7 @@ export default function DataSyncPage() {
 
       {/* 外层只负责滚动，内层 min-h-full 让起始屏的历史卡撑满剩余空间（content-fills-canvas）。
           底部留白放在内层：min-h-full 与 padding 同在一个 border-box 里才不会多出 24px 的空滚动。 */}
-      <div className="min-h-0 flex-1 overflow-y-auto px-3 sm:px-4" style={{ overscrollBehavior: 'contain' }}>
+      <div className="min-h-0 flex-1 overflow-y-auto px-3 sm:px-4 max-md:px-1" style={{ overscrollBehavior: 'contain' }}>
         <div className="flex min-h-full flex-col gap-4 pb-6">
         {error ? (
           <div
@@ -481,7 +481,7 @@ export default function DataSyncPage() {
 function Card({ children }: { children: React.ReactNode }) {
   return (
     <section
-      className="rounded-2xl p-5"
+      className="rounded-2xl p-5 max-md:rounded-none max-md:px-0 max-md:py-2 max-md:bg-transparent! max-md:border-0!"
       style={{ background: 'var(--bg-elevated)', border: '1px solid var(--border-default)' }}
     >
       {children}
@@ -513,12 +513,13 @@ function StartCard({
         由它的管理员登录后当场同意；同意之后浏览器会自己回到这里开始同步。
         本站还不在对方的允许名单里也没关系，对方管理员可以在同意页上当场准入。
       </p>
-      <div className="mt-4 flex flex-wrap items-center gap-3">
+      <div className="mt-4 flex flex-wrap items-center gap-3 max-md:flex-col max-md:items-stretch">
         <input
           value={sourceOrigin}
+          aria-label="源站地址"
           onChange={(e) => setSourceOrigin(e.target.value)}
           placeholder="https://map.example.com"
-          className="min-w-0 flex-1 rounded-lg px-3 py-2 text-sm"
+          className="min-w-0 flex-1 rounded-lg px-3 py-2 text-sm max-md:min-h-11 max-md:flex-none max-md:text-base"
           style={{
             background: 'var(--bg-card)',
             border: '1px solid var(--border-secondary)',
@@ -529,7 +530,7 @@ function StartCard({
           type="button"
           disabled={preparing || sourceOrigin.trim().length === 0}
           onClick={onSubmit}
-          className="flex shrink-0 items-center gap-2 rounded-lg px-4 py-2 text-sm font-medium disabled:opacity-50"
+          className="flex shrink-0 items-center gap-2 rounded-lg px-4 py-2 text-sm font-medium disabled:opacity-50 max-md:min-h-11 max-md:justify-center"
           style={{ background: 'var(--button-primary-bg)', color: 'var(--button-primary-fg)' }}
         >
           {preparing ? <MapSpinner size={14} /> : <ExternalLink size={16} />}
@@ -585,7 +586,7 @@ function ProviderCard({
           <ShieldCheck size={18} style={{ color: 'var(--accent-primary)' }} />
           <h2 className="text-base font-semibold" style={{ color: 'var(--text-primary)' }}>本站对外同步</h2>
         </div>
-        <label className="flex cursor-pointer items-center gap-2 text-sm" style={{ color: 'var(--text-secondary)' }}>
+        <label className="flex cursor-pointer items-center gap-2 text-sm max-md:min-h-[46px] max-md:pl-4" style={{ color: 'var(--text-secondary)' }}>
           <input
             type="checkbox"
             checked={settings.enabled}
@@ -612,13 +613,14 @@ function ProviderCard({
           {settings.origins.map((origin) => (
             <span
               key={origin}
-              className="flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-mono"
+              className="flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-mono max-md:justify-between max-md:w-full max-md:[overflow-wrap:anywhere]"
               style={{ background: 'var(--bg-card)', border: '1px solid var(--border-secondary)', color: 'var(--text-secondary)' }}
             >
               {origin}
               <button
                 type="button"
                 aria-label={`移除 ${origin}`}
+                className="max-md:grid max-md:size-11 max-md:shrink-0 max-md:place-items-center"
                 disabled={busy}
                 onClick={() => onSave((prev) => ({ ...prev, origins: prev.origins.filter((o) => o !== origin) }))}
                 style={{ color: 'var(--text-muted)', opacity: busy ? 0.5 : 1 }}
@@ -665,7 +667,7 @@ function HistoryCard({
 }) {
   return (
     <section
-      className="flex min-h-0 flex-1 flex-col rounded-2xl p-5"
+      className="flex min-h-0 flex-1 flex-col rounded-2xl p-5 max-md:flex-none max-md:rounded-none max-md:px-0 max-md:py-2 max-md:bg-transparent! max-md:border-0!"
       style={{ background: 'var(--bg-elevated)', border: '1px solid var(--border-default)' }}
     >
       <div className="flex items-center gap-2">
@@ -727,7 +729,7 @@ function HistoryCard({
                 <button
                   type="button"
                   onClick={() => onOpen(r.runId)}
-                  className="min-w-0 flex-1 text-left text-sm"
+                  className="min-w-0 flex-1 text-left text-sm max-md:basis-full max-md:min-h-11 max-md:break-all"
                   style={{ color: 'var(--text-primary)' }}
                 >
                   <span className="truncate">{r.sourceLabel || r.sourceOrigin}</span>
@@ -741,7 +743,7 @@ function HistoryCard({
                 <button
                   type="button"
                   onClick={() => onReuse(r.sourceOrigin)}
-                  className="shrink-0 rounded-md px-2 py-1 text-xs"
+                  className="mobile-tap-target shrink-0 rounded-md px-2 py-1 text-xs"
                   style={{ background: 'var(--bg-card)', border: '1px solid var(--border-secondary)', color: 'var(--text-secondary)' }}
                 >
                   再同步一次

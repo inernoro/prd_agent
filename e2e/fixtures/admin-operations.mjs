@@ -74,6 +74,15 @@ export const logical = {
   offerings: [],
   displayOrder: 1,
 };
+/** 从发布中心首页打开「规则与配置」的「全部环境」；窄屏时入口收在「更多操作」里。 */
+export async function openReleaseSettings(page) {
+  await page.locator("[data-hub-ready]").waitFor();
+  const entry = page.locator('[data-action="open-advanced"]').filter({ visible: true });
+  if (!(await entry.isVisible())) await page.getByRole("button", { name: "更多操作", exact: true }).click();
+  await entry.click();
+  await page.waitForURL(/\/release-center\/advanced\?/);
+  await page.getByRole("button", { name: /^全部环境/ }).click();
+}
 export async function installOperationsFixtures(page, { quickstart = false } = {}) {
   const writes = [];
   let model = structuredClone(logical);
@@ -118,6 +127,16 @@ export async function installOperationsFixtures(page, { quickstart = false } = {
           runs: [latestRun],
           plans: [],
         });
+      // 发布中心首页：环境与旧接口是同一个目标，名称与项目一致。
+      if (path === "/api/releases/hub" && req.method() === "GET") {
+        const hub = resolveFixture(path);
+        return reply({
+          ...hub,
+          project: { ...hub.project, id: new URL(req.url()).searchParams.get("project") || target.projectId },
+          environments: hub.environments.map((env) => ({ ...env, id: target.id, name: targetName })),
+          versions: hub.versions.map((version) => ({ ...version, envIds: [target.id] })),
+        });
+      }
       if (path === "/api/releases/targets") {
         if (req.method() === "POST") {
           const body = req.postDataJSON();

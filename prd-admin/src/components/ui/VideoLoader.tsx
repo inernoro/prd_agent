@@ -252,11 +252,14 @@ export function MapSpinner({
   color,
   className,
   style,
+  decorative = false,
 }: {
   size?: number;
   color?: string;
   className?: string;
   style?: React.CSSProperties;
+  /** 外层已有按钮名称或进度播报时，避免读屏器再播报一次「加载中」。 */
+  decorative?: boolean;
 }) {
   const [pick] = useState(() => getSpinnerPick(SPINNERS.length));
   useEffect(() => { injectKeyframes(); }, []);
@@ -266,7 +269,8 @@ export function MapSpinner({
   const Spinner = SPINNERS[pick];
 
   return (
-    <span className={className} role="status" aria-label="加载中" style={{ display: 'inline-flex', flexShrink: 0, ...style }}>
+    <span className={className} role={decorative ? undefined : 'status'} aria-hidden={decorative || undefined}
+      aria-label={decorative ? undefined : '加载中'} style={{ display: 'inline-flex', flexShrink: 0, ...style }}>
       <Spinner size={size} stroke={stroke} thickness={thickness} />
     </span>
   );

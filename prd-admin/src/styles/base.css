@@ -273,6 +273,8 @@ select optgroup {
 .placeholder-token-muted::placeholder { color: var(--text-muted); }
 .bg-token-nested { background: var(--nested-block-bg); }
 .bg-token-card { background: var(--bg-card); }
+/* 盖在正文上的窗口、菜单与贴底输入区须有实底。深色主题的卡片只铺一层半透明白色。 */
+.bg-token-dialog { background: var(--dialog-surface); }
 .bg-token-input { background: var(--bg-input); }
 .bg-token-input-hover { background: var(--bg-input-hover); }
 .bg-token-card-hover { background: var(--bg-card-hover); }

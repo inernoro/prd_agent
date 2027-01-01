@@ -116,6 +116,6 @@ export default function CdsDesignSharePage() {
         <button type="button" className="underline" onClick={() => setRevoking(false)} disabled={busy}>取消</button>
       </div>}
     </section>}
-    <Link to="/web-pages" className="text-muted-foreground underline">返回网页托管</Link>
+    <Link to="/web-pages" className="mobile-tap-target max-md:inline-flex max-md:items-center text-muted-foreground underline">返回网页托管</Link>
   </main>;
 }

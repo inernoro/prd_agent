@@ -1,0 +1,12 @@
+[Unit]
+Description=Recover MAP disk headroom from verified obsolete source checkouts only
+After=docker.service
+Requisite=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/prd-agent-artifact-retention --repo /root/inernoro/prd_agent --evidence-dir /root/prd-agent-release-evidence --pressure-worktrees-only --execute
+UMask=0077
+Nice=10
+IOSchedulingClass=idle
+TimeoutStartSec=30min

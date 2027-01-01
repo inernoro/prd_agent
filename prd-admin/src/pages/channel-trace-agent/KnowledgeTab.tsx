@@ -1,10 +1,9 @@
+import { AiComposer } from '@/components/design/AiComposer';
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { createPortal } from 'react-dom';
-import { Send, Plus, Pencil, Trash2, Loader2, X, BookOpen, Search, Upload, Paperclip, Image as ImageIcon, ClipboardPaste } from 'lucide-react';
-import { useIsMobile } from '@/hooks/useBreakpoint';
+import { Plus, Pencil, Trash2, Loader2, X, BookOpen, Search, Upload, Paperclip, Image as ImageIcon, ClipboardPaste } from 'lucide-react';
 import { useSseStream } from '@/lib/useSseStream';
 import { MarkdownContent } from '@/components/ui/MarkdownContent';
-import { StreamingText } from '@/components/streaming/StreamingText';
 import { ImportPasswordModal } from './ImportPasswordModal';
 import { uploadAttachment } from '@/services/real/aiToolbox';
 import {
@@ -18,7 +17,6 @@ import {
 } from '@/services/real/channelTraceAgent';
 
 export function KnowledgeTab() {
-  const isMobile = useIsMobile();
   const [items, setItems] = useState<ChannelTraceKnowledge[]>([]);
   const [keyword, setKeyword] = useState('');
   const [loading, setLoading] = useState(false);
@@ -35,7 +33,7 @@ export function KnowledgeTab() {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const askFileInputRef = useRef<HTMLInputElement>(null);
 
-  const { phase, phaseMessage, typing, isStreaming, start } = useSseStream({
+  const { phase, phaseMessage, typing, isStreaming, start, abort } = useSseStream({
     url: knowledgeAskUrl,
     method: 'POST',
     onEvent: {
@@ -58,7 +56,7 @@ export function KnowledgeTab() {
   }, [load]);
 
   const ask = () => {
-    if (!question.trim() || isStreaming) return;
+    if (!question.trim() || isStreaming || askUploading) return;
     setModel(null);
     void start({
       body: {
@@ -125,43 +123,17 @@ export function KnowledgeTab() {
             业务知识问答
           </div>
           <div className="flex items-end gap-2 max-sm:flex-wrap">
-            <textarea
-              value={question}
-              onChange={(e) => setQuestion(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) ask();
-              }}
-              rows={2}
-              placeholder={isMobile ? '例如：如何判定窜货？上码和关联各是什么环节？' : '例如：防窜货的「窜货判定」是怎么定义的？上码和关联各是什么环节？（Ctrl/⌘+Enter 发送）'}
-              className="min-w-0 flex-1 max-sm:flex-none max-sm:w-full resize-none rounded-lg bg-token-nested border border-token-subtle px-3 py-2 text-sm text-token-primary placeholder-token-muted focus:outline-none focus:border-emerald-500/40"
-            />
-            <button
-              onClick={() => setShowPaste((v) => !v)}
-              title="粘贴防窜后台页面 HTML / 文本作为上下文（比截图省 token、字段更全）"
-              className={`shrink-0 inline-flex items-center gap-1 px-2.5 py-2 rounded-lg border text-sm hover-bg-soft ${
-                showPaste || contextText.trim()
-                  ? 'bg-emerald-500/15 border-emerald-500/30 text-[color:var(--accent-fg-success)]'
-                  : 'bg-token-nested border-token-subtle text-token-primary'
-              }`}
-            >
-              <ClipboardPaste className="w-4 h-4" />
-            </button>
-            <button
-              onClick={() => askFileInputRef.current?.click()}
-              disabled={askUploading || askFiles.length >= 8}
-              title="上传防窜后台页面截图 / 文档，让 AI 识别页面与操作"
-              className="shrink-0 inline-flex items-center gap-1 px-2.5 py-2 rounded-lg bg-token-nested border border-token-subtle text-sm text-token-primary hover-bg-soft disabled:opacity-40"
-            >
-              {askUploading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Paperclip className="w-4 h-4" />}
-            </button>
-            <button
-              onClick={ask}
-              disabled={isStreaming || !question.trim()}
-              className="shrink-0 inline-flex items-center gap-1.5 px-3.5 py-2 max-sm:ml-auto rounded-lg bg-emerald-500/15 text-[color:var(--accent-fg-success)] text-sm hover:bg-emerald-500/25 disabled:opacity-40 disabled:cursor-not-allowed"
-            >
-              {isStreaming ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
-              提问
-            </button>
+            <AiComposer value={question} onChange={setQuestion} placeholder="例如，怎样判定窜货？"
+              onSubmit={ask} sendLabel="提问" busy={isStreaming} disabled={!question.trim() || askUploading}
+              onStop={abort} stopLabel="停止接收"
+              leading={<button type="button" onClick={() => setShowPaste(v => !v)} className="ai-tool"
+                aria-label="粘贴补充资料" aria-expanded={showPaste} title="粘贴后台页面 HTML 或文本">
+                <ClipboardPaste size={17} className={contextText.trim() ? 'text-token-primary' : undefined} />
+              </button>}
+              trailing={<button type="button" className="ai-tool" onClick={() => askFileInputRef.current?.click()}
+                disabled={askUploading || askFiles.length >= 8} aria-label="上传截图或文档" title="上传截图或文档">
+                {askUploading ? <Loader2 size={17} className="animate-spin" /> : <Paperclip size={17} />}
+              </button>} />
             <input
               ref={askFileInputRef}
               type="file"
@@ -231,12 +203,7 @@ export function KnowledgeTab() {
           )}
           {typing ? (
             <div className="rounded-xl bg-token-nested border border-token-subtle px-4 py-3 min-w-0 break-words">
-              <StreamingText
-                text={typing}
-                streaming={isStreaming}
-                markdown
-                renderMarkdown={(c) => <MarkdownContent content={c} variant="reading" />}
-              />
+              <MarkdownContent content={typing} streaming={isStreaming} />
             </div>
           ) : (
             !isStreaming && (
@@ -269,7 +236,7 @@ export function KnowledgeTab() {
           <button
             onClick={() => setImportPwOpen(true)}
             disabled={importing}
-            className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-token-nested border border-token-subtle text-sm text-token-primary hover-bg-soft disabled:opacity-40"
+            className="mobile-tap-compact shrink-0 inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-token-nested border border-token-subtle text-sm text-token-primary hover-bg-soft disabled:opacity-40"
             title="导入文件形成知识（需口令）"
           >
             {importing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Upload className="w-3.5 h-3.5" />}
@@ -280,7 +247,7 @@ export function KnowledgeTab() {
               setEditing(null);
               setEditorOpen(true);
             }}
-            className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-token-nested border border-token-subtle text-sm text-token-primary hover-bg-soft"
+            className="mobile-tap-compact shrink-0 inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-token-nested border border-token-subtle text-sm text-token-primary hover-bg-soft"
           >
             <Plus className="w-3.5 h-3.5" />
             新增
@@ -431,7 +398,7 @@ function KnowledgeEditorModal({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-2xl rounded-3xl border border-token-subtle bg-token-card flex flex-col"
+        className="w-full max-w-2xl rounded-3xl border border-token-subtle bg-token-dialog flex flex-col"
         style={{ maxHeight: '85vh' }}
       >
         <div className="shrink-0 flex items-center justify-between px-5 py-3.5">

@@ -14,7 +14,8 @@ import { Button } from '@/components/design/Button';
 import { EmptyState } from '@/components/design/ListPage';
 import { PageHeader } from '@/components/design/PageHeader';
 import { useEffect, useState } from 'react';
-import { Copy, Link2, Play, Plus, RefreshCw, Send, Square, Terminal, Trash2 } from 'lucide-react';
+import { Copy, Link2, Play, Plus, RefreshCw, Square, Terminal, Trash2 } from 'lucide-react';
+import { AiComposer } from '@/components/design/AiComposer';
 
 import { Dialog } from '@/components/ui/Dialog';
 import { MapSpinner } from '@/components/ui/VideoLoader';
@@ -150,6 +151,7 @@ export default function InfraServicesPage() {
   const [agentEvents, setAgentEvents] = useState<InfraAgentEventView[]>([]);
   const [agentLogs, setAgentLogs] = useState('');
   const [agentBusy, setAgentBusy] = useState(false);
+  const [sendingTo, setSendingTo] = useState<string | null>(null);
   const [prompt, setPrompt] = useState('巡检当前 prd_agent 仓库，只读分析并给出一个最小可修复问题');
   const [createOpen, setCreateOpen] = useState(false);
   const [hookProfiles, setHookProfiles] = useState<InfraAgentHookProfileView[]>([]);
@@ -561,16 +563,21 @@ export default function InfraServicesPage() {
   }
 
   async function onSendPrompt() {
-    if (!activeSession || !prompt.trim()) return;
+    if (!activeSession || agentBusy || !prompt.trim()) return;
+    setSendingTo(activeSession.id);
     setAgentBusy(true);
-    const res = await sendInfraAgentMessage(activeSession.id, prompt.trim());
-    setAgentBusy(false);
-    if (!res.success || !res.data?.item) {
-      toast.error('发送失败', res.error?.message ?? '请稍后重试');
-      return;
+    try {
+      const res = await sendInfraAgentMessage(activeSession.id, prompt.trim());
+      if (!res.success || !res.data?.item) {
+        toast.error('发送失败', res.error?.message ?? '请稍后重试');
+        return;
+      }
+      upsertSession(res.data.item);
+      await refreshAgentSessionDetail(res.data.item.id);
+    } finally {
+      setSendingTo(null);
+      setAgentBusy(false);
     }
-    upsertSession(res.data.item);
-    await refreshAgentSessionDetail(res.data.item.id);
   }
 
   async function onStopAgentSession() {
@@ -651,7 +658,7 @@ export default function InfraServicesPage() {
               type="button"
               onClick={() => void onProbe(c.id)}
               disabled={busyId === c.id}
-              className="inline-flex items-center gap-1 rounded-md px-2.5 py-1.5 text-xs transition-colors"
+              className="mobile-tap-compact inline-flex items-center gap-1 rounded-md px-2.5 py-1.5 text-xs transition-colors"
               style={{
                 background: 'var(--bg-card-hover)',
                 border: '1px solid transparent',
@@ -665,7 +672,7 @@ export default function InfraServicesPage() {
             type="button"
             onClick={() => void onDelete(c.id, c.partnerName || c.partnerId)}
             disabled={busyId === c.id}
-            className="inline-flex items-center gap-1 rounded-md px-2.5 py-1.5 text-xs transition-colors"
+            className="mobile-tap-compact inline-flex items-center gap-1 rounded-md px-2.5 py-1.5 text-xs transition-colors"
             style={{
               background: 'rgba(239,68,68,0.08)',
               border: '1px solid transparent',
@@ -1173,37 +1180,15 @@ export default function InfraServicesPage() {
                         color: 'var(--semantic-danger-text)',
                       }}
                     >
-                      <Square size={12} /> 停止
+                      <Square size={12} /> 停止会话
                     </button>
                   </div>
                 </div>
 
-                <div className="mt-3 flex gap-2">
-                  <input
-                    value={prompt}
-                    onChange={(e) => setPrompt(e.target.value)}
-                    disabled={!activeSession || agentBusy}
-                    className="flex-1 min-w-0 rounded-md px-3 py-2 text-sm text-token-primary placeholder:text-token-muted outline-none"
-                    style={{
-                      background: 'var(--bg-secondary)',
-                      border: '1px solid transparent',
-                    }}
-                    placeholder="输入 prompt"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => void onSendPrompt()}
-                    disabled={!activeSession || agentBusy || !prompt.trim()}
-                    className="inline-flex items-center gap-1.5 rounded-md px-3 py-2 text-sm font-medium disabled:opacity-45"
-                    style={{
-                      background: 'rgba(99,179,237,0.16)',
-                      border: '1px solid transparent',
-                      color: 'var(--semantic-info-text)',
-                    }}
-                  >
-                    {agentBusy ? <MapSpinner size={13} /> : <Send size={13} />} 发送
-                  </button>
-                </div>
+                <AiComposer className="mt-3" value={prompt} onChange={setPrompt} placeholder="输入要交给助手的任务"
+                  blocked={!activeSession || agentBusy} disabled={!prompt.trim()} multilineOnly
+                  busy={!!sendingTo && sendingTo === activeSession?.id} busyLabel="发送中" showLabel
+                  onSubmit={() => void onSendPrompt()} />
               </div>
 
               <div className="grid gap-3 lg:grid-cols-2">

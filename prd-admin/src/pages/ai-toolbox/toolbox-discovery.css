@@ -79,8 +79,8 @@
 @media (prefers-reduced-motion: reduce) { .tool-tile-art { transition: none; } }
 @media (max-width: 767px) {
   .toolbox-mobile-head { display: flex; gap: 8px; padding: 8px 4px 0; }
-  .toolbox-mobile-head .toolbox-discovery-search { flex: 1; width: auto; height: 40px; }
-  .toolbox-mobile-head .map-btn { width: 40px; height: 40px; padding: 0; }
+  .toolbox-mobile-head .toolbox-discovery-search { flex: 1; width: auto; height: 44px; }
+  .toolbox-mobile-head .map-btn { width: 44px; height: 44px; padding: 0; }
   .toolbox-gallery-toolbar { flex-wrap: nowrap; justify-content: flex-start; gap: 8px; padding: 0 4px; overflow-x: auto; scrollbar-width: none; }
   .toolbox-gallery-toolbar > * { flex-shrink: 0; }
   .toolbox-gallery-options { margin-left: 0; }
@@ -89,9 +89,11 @@
   .tool-tile-art { border-radius: var(--radius-control); aspect-ratio: 16 / 10; }
   .tool-tile-body { padding-top: 8px; }
   .tool-tile-title { font-size: 14px; line-height: 20px; }
+  .tool-tile-name { white-space: normal; overflow-wrap: anywhere; }
   .tool-tile-desc { font-size: 12px; line-height: 17px; }
   /* 手机上长按出菜单，收藏也在里面；窄格子里不再各放一颗按钮，已收藏的仍亮着 */
-  .tool-tile-action { width: 32px; height: 32px; }
+  .tool-tile-action { width: 44px; height: 44px; }
+  .tool-tile-actions { flex-direction: column-reverse; margin-right: 0; }
   .tool-tile-action[data-quiet]:not([aria-haspopup]) { display: none; }
   .toolbox-discovery-empty { min-height: 200px; }
 }

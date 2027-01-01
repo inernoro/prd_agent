@@ -544,6 +544,40 @@ describe('global 文档按确认过的根字段写入', () => {
     await store.close();
   });
 
+  it.each([false, true])('慢全局保存只记录触发最宽范围的调用位置，普通写在前为 %s', async first => {
+    const { state, store } = await accessFixture();
+    const before = new Set(getExperienceSamples());
+    const clock = vi.spyOn(performance, 'now');
+    let t = performance.now();
+    clock.mockImplementation(() => t += 60);
+    try {
+      const general = () => state.addPrincipal({ id: 'opaque-id', kind: 'human', name: 'SENSITIVE_TEST_NAME', status: 'active', createdAt: firstSeen });
+      Object.assign(state.getState(), { opaqueFieldName: 'opaque-value' });
+      if (first) general();
+      state.touchPrincipalSeen('human');
+      state.recordDeployDuration('opaque-project', 'release', 1250);
+      if (!first) general();
+      await state.flush();
+      state.recordDeployDuration('opaque-project', 'release', 1300);
+      await state.flush();
+      state.touchUserCredential('cred', extended);
+      await state.flush();
+    } finally { clock.mockRestore(); await store.close(); }
+    const added = getExperienceSamples().filter(x => !before.has(x));
+    const samples = added.filter(x => x.kind === 'global-snapshot');
+    expect(samples.map(x => [x.scope, x.projection, x.outcome])).toEqual([
+      ['general', 'rebuild', 'patch'], ['runtime', 'reuse-eligible', 'patch'], ['accessTimes', 'timestamps', 'patch'],
+    ]);
+    expect(samples[0].caller.join(' ')).toContain('addPrincipal');
+    expect(samples[1].caller).toEqual([]);
+    expect(samples[2].caller).toEqual([]);
+    expect([...samples[0].groups].sort()).toEqual(['access', 'other']);
+    expect(samples[2].groups).toEqual(['access']);
+    expect(samples.every(x => x.cloneMs >= 50)).toBe(true);
+    expect(JSON.stringify(samples)).not.toMatch(/opaque|SENSITIVE_TEST_NAME|fixture|[\\/]/);
+    expect(added.filter(x => x.kind === 'state-snapshot')).toHaveLength(0);
+  });
+
   it('运行记录重用多页验收报告，后续普通更新仍逐页落库并保留未变的内容', async () => {
     const { state, store, handle } = await accessFixture();
     const reports = state.getState().acceptanceReports!;

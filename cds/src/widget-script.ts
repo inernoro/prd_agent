@@ -511,6 +511,8 @@ ${dialogSource}
     render();
   }
 
+  // EventSource.onerror 不提供 HTTP 状态。连续断开时退避，不猜测权限原因。
+  var branchStreamFailures=0;
   function initBranchStream(){
     invalidateBranchInfoRefresh();
     liveDeliverySnapshot=null;
@@ -519,7 +521,7 @@ ${dialogSource}
     var source;
     try{source=new EventSource(API+'/branches/stream?branch='+encodeURIComponent(BRANCH_ID));}catch(e){branchEventSource=null;return;}
     branchEventSource=source;
-    var hasTransport=false;
+    var hasTransport=false,firstSnapshotAt=null;
     source.addEventListener('cds.transport',function(msg){
       if(branchEventSource!==source)return;
       try{
@@ -527,6 +529,7 @@ ${dialogSource}
         hasTransport=true;
         branchStreamInterrupted=transport.state!=='connected';
         if(branchStreamInterrupted){
+          firstSnapshotAt=null;
           if(transport.state==='forbidden')initialBranchPending=false;
           invalidateBranchInfoRefresh();
           liveDeliverySnapshot=null;
@@ -549,6 +552,7 @@ ${dialogSource}
         branchStreamInterrupted=false;
         branchConnectionState='refreshing';
       }
+      if(firstSnapshotAt===null)firstSnapshotAt=Date.now();
       queueBranchInfoRefresh(0);
     });
 
@@ -627,17 +631,30 @@ ${dialogSource}
 
     source.onerror=function(){
       if(branchEventSource!==source)return;
+      branchEventSource=null;
+      source.close();
+      // 短暂握手成功不能重置频率。等快照后稳定运行并通过分支补读。
+      if(firstSnapshotAt!==null&&branchConnectionState==='connected'&&Date.now()-firstSnapshotAt>=30000){
+        branchStreamFailures=0;
+      }
+      branchStreamFailures=Math.min(branchStreamFailures+1,7);
       liveDeliverySnapshot=null;
       branchStreamInterrupted=true;
-      if(!['forbidden','unavailable','missing'].includes(branchConnectionState))branchConnectionState='reconnecting';
+      if(!['forbidden','unavailable','missing'].includes(branchConnectionState)){
+        branchConnectionState=branchStreamFailures>2?'unavailable':'reconnecting';
+      }
       render();
       invalidateBranchInfoRefresh();
-      source.close();
-      if(branchStreamRetryTimer)return;
+      // 前两次仍然快速重连。后续分散各预览页的请求，最长一分钟，手动重试不等待。
+      var delay=3000;
+      if(branchStreamFailures>2){
+        var ceiling=Math.min(60000,3000*Math.pow(2,branchStreamFailures-2));
+        delay=Math.round(ceiling*(0.8+Math.random()*0.2));
+      }
       branchStreamRetryTimer=setTimeout(function(){
         branchStreamRetryTimer=null;
-        if(branchEventSource===source)initBranchStream();
-      },3000);
+        if(!branchEventSource)initBranchStream();
+      },delay);
     };
   }
 

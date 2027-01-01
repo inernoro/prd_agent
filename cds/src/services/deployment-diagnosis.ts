@@ -2,6 +2,7 @@ import type { DeploymentFailure, DeploymentRun, DeploymentVersion } from '../typ
 import type { DeploymentRunService } from './deployment-run.js';
 import type { DeploymentVersionService } from './deployment-version.js';
 import type { DeploymentPath } from '../shared/deployment-path.js';
+import { sqlServerUpgradeReview } from '../shared/healing.js';
 import { deploymentPath } from './deployment-path.js';
 import { deploymentRunForDisplay } from './deployment-failure-classifier.js';
 import { redactBodyText } from './http-log-store.js';
@@ -91,13 +92,14 @@ export class DeploymentDiagnosisService {
       actions: path && (failure?.code.startsWith('registry.') || run.phase === 'artifact-wait-ended')
         ? path.actions : actions,
       evidenceRefs: [...new Set(evidenceRefs)].slice(0, 20),
-      ai: { status: this.provider ? 'ready' : 'disabled' },
+      // An unconfirmed migration has one safe course of action. Do not add generated retry advice.
+      ai: { status: this.provider && failure?.code !== sqlServerUpgradeReview.code ? 'ready' : 'disabled' },
     };
   }
 
   async explain(runId: string): Promise<DeploymentDiagnosis> {
     const diagnosis = this.deterministic(runId);
-    if (!this.provider || !diagnosis.failure) return diagnosis;
+    if (!this.provider || !diagnosis.failure || diagnosis.ai.status === 'disabled') return diagnosis;
     try {
       const explanation = await this.provider.explain(diagnosis.facts);
       return { ...diagnosis, ai: { status: 'ready', explanation } };

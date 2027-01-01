@@ -1,3 +1,5 @@
+import { useIsMobile } from '@/hooks/useBreakpoint';
+import { AiComposer } from '@/components/design/AiComposer';
 import { useShallow } from 'zustand/react/shallow';
 import { useEffect, useMemo, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
@@ -89,6 +91,7 @@ const AI_STARTER_EXAMPLES = [
 ];
 
 function WorkflowAiStarter({ onStart, busy }: { onStart: (prompt: string) => void; busy: boolean }) {
+  const isMobile = useIsMobile();
   const [prompt, setPrompt] = useState('');
   function submit() { const t = prompt.trim(); if (t && !busy) onStart(t); }
   return (
@@ -98,15 +101,9 @@ function WorkflowAiStarter({ onStart, busy }: { onStart: (prompt: string) => voi
           <span className="text-[14px] font-semibold text-token-primary">一句话生成工作流</span>
           <span className="text-[12px] text-token-muted">描述你想做什么，AI 自动搭好并接线，缺的再补</span>
         </div>
-        <textarea
-          value={prompt}
-          onChange={(e) => setPrompt(e.target.value)}
-          onKeyDown={(e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) submit(); }}
-          placeholder="例如：每天定时抓取 TAPD 缺陷数据，用 LLM 分析后生成网页报告（Cmd/Ctrl+Enter 发送）"
-          rows={2}
-          disabled={busy}
-          className="w-full resize-none border-0 bg-transparent py-1 text-[14px] text-token-primary outline-none no-focus-ring placeholder:text-token-muted"
-        />
+        <AiComposer value={prompt} onChange={setPrompt} onSubmit={submit} sendLabel="AI 生成工作流"
+          showLabel blocked={busy} busy={busy} busyLabel="创建中" disabled={!prompt.trim()}
+          placeholder={isMobile ? '描述工作流' : '例如每天收集缺陷数据，生成一份网页报告'} />
         <div className="flex items-center justify-between gap-2 flex-wrap">
           <div className="flex items-center gap-1.5 flex-wrap">
             {AI_STARTER_EXAMPLES.map((ex) => (
@@ -120,9 +117,6 @@ function WorkflowAiStarter({ onStart, busy }: { onStart: (prompt: string) => voi
               </button>
             ))}
           </div>
-          <Button variant="secondary" size="sm" onClick={submit} disabled={busy || !prompt.trim()}>
-            {busy ? '生成中…' : 'AI 生成工作流'}
-          </Button>
         </div>
       </div>
     </div>

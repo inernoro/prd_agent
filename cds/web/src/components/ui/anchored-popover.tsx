@@ -10,7 +10,7 @@ interface PositionOptions {
   width?: number | 'anchor';
   widthRem?: number;
   minWidthRem?: number;
-  align?: 'start' | 'end';
+  align?: 'start' | 'center' | 'end';
   side?: 'bottom' | 'top' | 'right';
   gap?: number;
   maxHeightRem?: number;
@@ -60,6 +60,7 @@ export function useAnchoredPosition({ open, anchorRef, panelRef, width, widthRem
       let height = Math.min(fullHeight, maxHeight);
       let top = opensAbove ? rect.top - gap - height : rect.bottom + gap;
       let left = align === 'end' ? rect.right - panelWidth : rect.left;
+      if (align === 'center') left = rect.left + (rect.width - panelWidth) / 2;
       if (side === 'right' && rightEdge - rect.right - gap >= panelWidth) {
         maxHeight = Math.min(cap, Math.max(0, bottomEdge - topEdge));
         height = Math.min(fullHeight, maxHeight);
@@ -113,7 +114,7 @@ export function AnchoredPopover({ open, anchorRef, onDismiss, width, widthRem, m
   children, style, autoFocus = false, tabIntoPanel = true, contentRef, ...props }: Omit<HTMLAttributes<HTMLDivElement>, 'autoFocus'> & {
   open: boolean; anchorRef: PopoverAnchor; onDismiss?: () => void; width?: number | 'anchor'; widthRem?: number; minWidthRem?: number;
   contentRef?: RefObject<HTMLDivElement>;
-  align?: 'start' | 'end'; side?: 'bottom' | 'top' | 'right'; gap?: number; maxHeightRem?: number;
+  align?: PositionOptions['align']; side?: 'bottom' | 'top' | 'right'; gap?: number; maxHeightRem?: number;
   autoFocus?: false | 'first' | 'last'; tabIntoPanel?: boolean; children: ReactNode;
 }): JSX.Element | null {
   const localRef = useRef<HTMLDivElement>(null);

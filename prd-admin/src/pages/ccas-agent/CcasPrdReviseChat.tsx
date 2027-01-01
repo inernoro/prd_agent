@@ -1,5 +1,7 @@
+import { useFollowAnswer } from '@/components/streaming/useFollowAnswer';
+import { AiComposer } from '@/components/design/AiComposer';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { MessageSquarePlus, Send, StopCircle, Loader2, AlertCircle } from 'lucide-react';
+import { MessageSquarePlus, Loader2, AlertCircle } from 'lucide-react';
 import { connectSse } from '@/lib/useSseStream';
 import { CCAS_PRD_REVISE_STREAM_URL } from '@/services';
 import { Button } from '@/components/design/Button';
@@ -26,6 +28,7 @@ export interface CcasPrdReviseChatProps {
   originalInput: string;
   referenceSelected: SelectedEntrySnapshot[];
   onDocumentChange: (markdown: string) => void;
+  onPreview: (markdown: string) => void;
   enabled: boolean;
   onBusyChange?: (busy: boolean) => void;
 }
@@ -43,6 +46,7 @@ export function CcasPrdReviseChat({
   originalInput,
   referenceSelected,
   onDocumentChange,
+  onPreview,
   enabled,
   onBusyChange,
 }: CcasPrdReviseChatProps) {
@@ -65,10 +69,8 @@ export function CcasPrdReviseChat({
     }
   }, [currentMarkdown, isStreaming]);
 
-  useEffect(() => {
-    if (!scrollRef.current) return;
-    scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
-  }, [messages]);
+  useFollowAnswer(scrollRef, messages.length);
+  useEffect(() => () => abortRef.current?.abort(), []);
 
   const startNewSession = useCallback(() => {
     abortRef.current?.abort();
@@ -80,7 +82,7 @@ export function CcasPrdReviseChat({
   const abort = useCallback(() => {
     abortRef.current?.abort();
     setMessages((arr) =>
-      arr.map((m) => (m.streaming ? { ...m, streaming: false, content: m.content || '（已中止）' } : m))
+      arr.map((m) => (m.streaming ? { ...m, streaming: false, content: m.content || '已停止，原文未改动' } : m))
     );
   }, []);
 
@@ -132,17 +134,20 @@ export function CcasPrdReviseChat({
       };
 
       let streamed = '';
+      let settled = false;
+      onPreview('');
 
       const updateAssistant = (mut: (m: ChatMessage) => ChatMessage) => {
         setMessages((arr) => arr.map((m) => (m.id === assistantId ? mut(m) : m)));
       };
 
-      const { success, errorMessage } = await connectSse({
+      const { errorMessage } = await connectSse({
         url: CCAS_PRD_REVISE_STREAM_URL,
         method: 'POST',
         body,
         signal: ac.signal,
         onEvent: (evt) => {
+          if (ac.signal.aborted || settled) return;
           const data = evt.data ? safeJson(evt.data) : null;
           if (!data) return;
           switch (evt.event) {
@@ -158,20 +163,25 @@ export function CcasPrdReviseChat({
             case 'typing':
               if (typeof data.text === 'string') {
                 streamed += data.text;
-                onDocumentChange(streamed);
+                onPreview(streamed);
               }
               break;
             case 'done': {
-              const chars = streamed.length;
+              settled = true;
+              const chars = streamed.trim() ? streamed.length : 0;
               const summary =
                 chars > 0
                   ? `已按你的要求更新文档（共 ${chars.toLocaleString()} 字）。可在上方预览核对，不满意可继续追问。`
                   : '改稿完成，但未收到正文，请重试或缩短指令。';
               updateAssistant((m) => ({ ...m, streaming: false, content: summary }));
-              if (chars > 0) docBaseRef.current = streamed;
+              if (chars > 0) {
+                docBaseRef.current = streamed;
+                onDocumentChange(streamed);
+              }
               break;
             }
             case 'error':
+              settled = true;
               updateAssistant((m) => ({
                 ...m,
                 streaming: false,
@@ -185,14 +195,13 @@ export function CcasPrdReviseChat({
         },
       });
 
-      if (!success) {
+      if (!settled && !ac.signal.aborted) {
         updateAssistant((m) => ({
           ...m,
           streaming: false,
           errorMsg: m.errorMsg || errorMessage || '连接失败',
           content: m.content || errorMessage || '连接失败',
         }));
-        if (streamed) onDocumentChange(streamed);
       }
     },
     [
@@ -205,15 +214,9 @@ export function CcasPrdReviseChat({
       originalInput,
       referenceSelected,
       onDocumentChange,
+      onPreview,
     ]
   );
-
-  const onComposerKeydown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
-      e.preventDefault();
-      void send();
-    }
-  };
 
   if (!enabled) return null;
 
@@ -222,15 +225,15 @@ export function CcasPrdReviseChat({
       <div className="shrink-0 px-3 py-2 border-b border-amber-400/15 flex items-center justify-between gap-2">
         <div className="min-w-0">
           <h3 className="text-xs font-medium text-[color:var(--accent-fg-amber)]">改稿助手</h3>
-          <p className="text-[10px] text-token-muted truncate">
-            在上方文档基础上多轮调整；Ctrl+Enter 发送
+          <p className="text-xs text-token-muted truncate">
+            可以继续修改上方文档
           </p>
         </div>
         <Button
           variant="ghost"
           onClick={startNewSession}
           disabled={isStreaming}
-          className="!h-7 !px-2 !text-[10px] shrink-0"
+          className="!h-7 !px-2 !text-xs shrink-0"
           title="清空改稿对话记录（不撤销文档内容）"
         >
           <MessageSquarePlus className="w-3 h-3 mr-1" />
@@ -247,7 +250,7 @@ export function CcasPrdReviseChat({
           {messages.map((m) => (
             <div
               key={m.id}
-              className={`text-[11px] leading-relaxed ${
+              className={`text-sm leading-relaxed ${
                 m.role === 'user' ? 'text-token-primary' : 'text-token-secondary'
               }`}
             >
@@ -266,7 +269,7 @@ export function CcasPrdReviseChat({
                 <span className="whitespace-pre-wrap">{m.content}</span>
               )}
               {m.model?.name && !m.streaming && (
-                <div className="mt-0.5 text-[9px] font-mono text-token-muted">
+                <div className="mt-0.5 text-xs font-mono text-token-muted">
                   {m.model.name}
                   {m.model.platform ? ` · ${m.model.platform}` : ''}
                 </div>
@@ -284,7 +287,7 @@ export function CcasPrdReviseChat({
               type="button"
               onClick={() => void send(p)}
               disabled={isStreaming}
-              className="text-[10px] px-2 py-1 rounded-md border border-token-subtle bg-token-nested text-token-secondary hover-bg-soft hover:text-token-secondary transition text-left"
+              className="text-xs px-2 py-1 rounded-md border border-token-subtle bg-token-nested text-token-secondary hover-bg-soft hover:text-token-secondary transition text-left"
             >
               {p}
             </button>
@@ -293,30 +296,8 @@ export function CcasPrdReviseChat({
       )}
 
       <div className="shrink-0 px-3 py-2 border-t border-amber-400/10 flex gap-2 items-end">
-        <textarea
-          value={input}
-          onChange={(e) => setInput(e.target.value)}
-          onKeyDown={onComposerKeydown}
-          placeholder="例：把第二章设备数量改成 4 台相机；补充垛码校验失败时的告警文案…"
-          rows={2}
-          disabled={isStreaming}
-          className="flex-1 min-h-[52px] rounded-md bg-token-nested border border-token-subtle px-2.5 py-2 text-xs text-token-primary placeholder:text-token-muted focus:outline-none focus:border-amber-400/50 resize-none"
-        />
-        <div className="flex flex-col gap-1 shrink-0">
-          {isStreaming ? (
-            <Button variant="ghost" onClick={abort} className="!h-8 !px-2 !text-[10px]">
-              <StopCircle className="w-3.5 h-3.5" />
-            </Button>
-          ) : (
-            <Button
-              onClick={() => void send()}
-              disabled={!input.trim()}
-              className="!h-8 !px-2.5 !text-[10px]"
-            >
-              <Send className="w-3.5 h-3.5" />
-            </Button>
-          )}
-        </div>
+        <AiComposer value={input} onChange={setInput} placeholder="希望怎么改？"
+          onSubmit={() => void send()} disabled={!input.trim()} busy={isStreaming} onStop={abort} stopLabel="停止改稿" />
       </div>
     </section>
   );

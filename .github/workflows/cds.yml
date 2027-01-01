@@ -237,7 +237,7 @@ jobs:
 
   # 主干上只有浏览器布局相关输入变化才会自动运行。
   web-smoke:
-    name: Browser Layout Smoke (${{ matrix.part }}/3)
+    name: Browser Layout Smoke (${{ matrix.part }}/4)
     needs: changes
     if: needs.changes.outputs.web == 'true' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
@@ -245,8 +245,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # 分开执行移动布局、浮层与报告、整站导航，避免串行构建挤占检查时间。
-        part: [1, 2, 3]
+        # 任务与接入、浮层与报告、整站导航、完整移动布局各占一片，保留每片八分钟限制。
+        part: [1, 2, 3, 4]
     defaults:
       run:
         working-directory: cds
@@ -326,7 +326,7 @@ jobs:
       # 依赖换成合成 fixture，判据本身原样跑：三档窄屏 × 六个页面，外加桌面四档的
       # 任务调度主操作可见性。
       - name: Mobile layout smoke (offline)
-        if: matrix.part == 1
+        if: matrix.part == 4
         run: pnpm run smoke:mobile-layout:offline
 
       - name: Build web and check healing diagnostics (offline)

@@ -17,6 +17,23 @@ namespace PrdAgent.Api.Tests.Arena;
 [Trait("Category", "Integration")]
 public sealed class ArenaReferenceIntegrityTests
 {
+    [Theory]
+    [InlineData("test-user", RunStatuses.Running, true)]
+    [InlineData("test-user", RunStatuses.Queued, true)]
+    [InlineData("test-user", RunStatuses.Done, false)]
+    [InlineData("someone-else", RunStatuses.Running, false)]
+    public async Task OnlyOwnedActiveRunsMayBeStopped(string owner, string status, bool canStop)
+    {
+        await using var f = new Fixture();
+        var run = new RunMeta { RunId = "id", Kind = RunKinds.Arena, CreatedByUserId = owner, Status = status };
+        f.Store.Setup(x => x.GetRunAsync(RunKinds.Arena, "id", default)).ReturnsAsync(run);
+        if (canStop) f.Store.Setup(x => x.TryMarkCancelRequestedAsync(RunKinds.Arena, "id", default)).ReturnsAsync(true);
+        var result = await f.Controller.CancelRun("id", default);
+        if (owner == "test-user") Assert.IsType<OkObjectResult>(result);
+        else Assert.IsType<NotFoundObjectResult>(result);
+        f.Store.VerifyAll();
+    }
+
     [Fact]
     public async Task DeletedPlatformSlotIsRejectedBeforeQueueAndRetainedForRepair()
     {

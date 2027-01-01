@@ -64,7 +64,7 @@ public class RunConcurrencyAndCompatibilityTests
         got.Distinct().Count().ShouldBe(200);
     }
 
-    private sealed class SlowChatService : IChatService
+    private sealed class StreamingChatService : IChatService
     {
         public async IAsyncEnumerable<ChatStreamEvent> SendMessageAsync(
             string sessionId,
@@ -87,7 +87,7 @@ public class RunConcurrencyAndCompatibilityTests
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 yield return new ChatStreamEvent { Type = "blockDelta", MessageId = mid, BlockId = "b1", BlockKind = "paragraph", Content = $"t{i}\n" };
-                await Task.Delay(30, cancellationToken);
+                await Task.Yield();
             }
             yield return new ChatStreamEvent { Type = "done", MessageId = mid };
         }
@@ -96,17 +96,55 @@ public class RunConcurrencyAndCompatibilityTests
         public Task<List<Message>> GetGroupHistoryAsync(string groupId, int limit = 100) => Task.FromResult(new List<Message>());
     }
 
-    [Fact]
-    public async Task ChatRunWorker_MultipleRuns_ParallelCompletion()
+    // 只在实际落下终态后唤醒断言。内存存储返回可变对象，轮询引用不能证明最终写回。
+    private sealed class ObservedStore : IRunEventStore
     {
-        var services = new ServiceCollection();
-        services.AddSingleton<IRunEventStore, InMemoryRunEventStore>();
-        services.AddSingleton<IRunQueue, InMemoryRunQueue>();
-        services.AddSingleton<IChatService, SlowChatService>();
-        var sp = services.BuildServiceProvider();
+        private readonly InMemoryRunEventStore _store = new();
+        private readonly ConcurrentDictionary<string, TaskCompletionSource> _finished = new();
+        public ConcurrentDictionary<string, CancellationToken> Polls { get; } = new();
 
-        var store = sp.GetRequiredService<IRunEventStore>();
-        var queue = sp.GetRequiredService<IRunQueue>();
+        private TaskCompletionSource Terminal(string id) =>
+            _finished.GetOrAdd(id, _ => new(TaskCreationOptions.RunContinuationsAsynchronously));
+
+        public Task Finished(string id) => Terminal(id).Task;
+        public Task<RunMeta?> GetRunAsync(string kind, string runId, CancellationToken ct = default)
+            => _store.GetRunAsync(kind, runId, ct);
+        public async Task SetRunAsync(string kind, RunMeta meta, TimeSpan? ttl = null, CancellationToken ct = default)
+        {
+            await _store.SetRunAsync(kind, meta, ttl, ct);
+            if (meta.Status is RunStatuses.Done or RunStatuses.Cancelled or RunStatuses.Error)
+                Terminal(meta.RunId).TrySetResult();
+        }
+        public Task<bool> TryMarkCancelRequestedAsync(string kind, string runId, CancellationToken ct = default)
+            => _store.TryMarkCancelRequestedAsync(kind, runId, ct);
+        public Task<bool> IsCancelRequestedAsync(string kind, string runId, CancellationToken ct = default)
+        {
+            if (ct.CanBeCanceled) Polls.TryAdd(runId, ct);
+            return _store.IsCancelRequestedAsync(kind, runId, ct);
+        }
+        public Task<long> AppendEventAsync(string kind, string runId, string eventName, object payload,
+            TimeSpan? ttl = null, CancellationToken ct = default)
+            => _store.AppendEventAsync(kind, runId, eventName, payload, ttl, ct);
+        public Task<IReadOnlyList<RunEventRecord>> GetEventsAsync(string kind, string runId, long afterSeq,
+            int limit, CancellationToken ct = default)
+            => _store.GetEventsAsync(kind, runId, afterSeq, limit, ct);
+        public Task<RunSnapshot?> GetSnapshotAsync(string kind, string runId, CancellationToken ct = default)
+            => _store.GetSnapshotAsync(kind, runId, ct);
+        public Task SetSnapshotAsync(string kind, string runId, RunSnapshot snapshot,
+            TimeSpan? ttl = null, CancellationToken ct = default)
+            => _store.SetSnapshotAsync(kind, runId, snapshot, ttl, ct);
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    public async Task ChatRunWorker_MultipleRuns_ParallelCompletion(int workers)
+    {
+        var store = new ObservedStore();
+        var queue = new InMemoryRunQueue();
+        using var sp = new ServiceCollection()
+            .AddSingleton<IChatService, StreamingChatService>()
+            .BuildServiceProvider();
 
         var runIds = Enumerable.Range(0, 6).Select(i => $"multi-{i}").ToArray();
         foreach (var id in runIds)
@@ -123,33 +161,37 @@ public class RunConcurrencyAndCompatibilityTests
             await queue.EnqueueAsync(RunKinds.Chat, id);
         }
 
-        var worker = new ChatRunWorker(sp.GetRequiredService<IServiceScopeFactory>(), queue, store, NullLogger<ChatRunWorker>.Instance);
+        // 保留原有 3 秒时限，覆盖单消费者顺序处理和两个消费者并发处理。
+        var group = Enumerable.Range(0, workers).Select(_ => new ChatRunWorker(
+            sp.GetRequiredService<IServiceScopeFactory>(), queue, store, NullLogger<ChatRunWorker>.Instance)).ToList();
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(4));
-        await worker.StartAsync(cts.Token);
-
-        var until = DateTime.UtcNow.AddSeconds(3);
-        while (DateTime.UtcNow < until)
+        try
         {
-            var allDone = true;
+            foreach (var worker in group) await worker.StartAsync(cts.Token);
+            await Task.WhenAll(runIds.Select(store.Finished)).WaitAsync(TimeSpan.FromSeconds(3), cts.Token);
+
             foreach (var id in runIds)
             {
                 var meta = await store.GetRunAsync(RunKinds.Chat, id, cts.Token);
-                if (meta?.Status != RunStatuses.Done) { allDone = false; break; }
+                meta.ShouldNotBeNull();
+                meta!.Status.ShouldBe(RunStatuses.Done);
+                var snap = await store.GetSnapshotAsync(RunKinds.Chat, id, cts.Token);
+                snap.ShouldNotBeNull();
+                snap.Seq.ShouldBe(meta.LastSeq);
+                var events = await store.GetEventsAsync(RunKinds.Chat, id, 0, 20, cts.Token);
+                events.Count.ShouldBe(10); // 开始、8 段、完成
+                events.Select(e => e.Seq).ShouldBe(Enumerable.Range(1, 10).Select(i => (long)i));
+                store.Polls[id].IsCancellationRequested.ShouldBeTrue();
             }
-            if (allDone) break;
-            await Task.Delay(50, cts.Token);
         }
-
-        foreach (var id in runIds)
+        finally
         {
-            var meta = await store.GetRunAsync(RunKinds.Chat, id, cts.Token);
-            meta.ShouldNotBeNull();
-            meta!.Status.ShouldBe(RunStatuses.Done);
-            var snap = await store.GetSnapshotAsync(RunKinds.Chat, id, cts.Token);
-            snap.ShouldNotBeNull();
+            foreach (var worker in group)
+            {
+                await worker.StopAsync(CancellationToken.None);
+                worker.Dispose();
+            }
         }
-
-        await worker.StopAsync(CancellationToken.None);
     }
 
     [Fact]
@@ -158,7 +200,7 @@ public class RunConcurrencyAndCompatibilityTests
         var services = new ServiceCollection();
         services.AddSingleton<IRunEventStore, InMemoryRunEventStore>();
         services.AddSingleton<IRunQueue, InMemoryRunQueue>();
-        services.AddSingleton<IChatService, SlowChatService>();
+        services.AddSingleton<IChatService, StreamingChatService>();
         var sp = services.BuildServiceProvider();
 
         var store = sp.GetRequiredService<IRunEventStore>();
@@ -215,7 +257,7 @@ public class RunConcurrencyAndCompatibilityTests
         var services = new ServiceCollection();
         services.AddSingleton<IRunEventStore, InMemoryRunEventStore>();
         services.AddSingleton<IRunQueue, InMemoryRunQueue>();
-        services.AddSingleton<IChatService, SlowChatService>();
+        services.AddSingleton<IChatService, StreamingChatService>();
         var sp = services.BuildServiceProvider();
 
         var store = sp.GetRequiredService<IRunEventStore>();

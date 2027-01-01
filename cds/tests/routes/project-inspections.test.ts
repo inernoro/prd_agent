@@ -315,6 +315,57 @@ describe('项目定期实测与通知回填', () => {
     } else expect(text).toContain('定期实测尚未接入');
   });
 
+  it('条件回填只匹配原项目与计划的当前版本，另一计划更新不阻塞，旧版本不得重放', async () => {
+    const { request, project } = await setup('a');
+    const path = '/projects/a/inspection-checks';
+    const original = parseProjectInspection('models', input(), 'project:a', now);
+    const sibling = parseProjectInspection('core', input(), 'project:a', now);
+    project.monitoringInspections = [original, sibling];
+    const { versions } = (await request('GET', '/projects/alias-a/inspection-checks')).data;
+    expect(versions.models).toMatch(/^[a-f0-9]{64}$/);
+    expect(versions.models).not.toEqual(versions.core);
+    const inspection = { ...input(), checks: [{ ...input().checks[0], result: '本轮测量' }] };
+    const put = (expectedVersion: string) => request('PUT', path + '/models', { expectedVersion, inspection });
+    sibling.enabled = false;
+    expect((await put(versions.core)).status).toBe(409);
+    expect((await put(versions.models)).status).toBe(200);
+    expect((await put(versions.models)).status).toBe(409);
+    const current = (await request('GET', path)).data;
+    expect(current.versions.models).not.toEqual(versions.models);
+    expect(current.inspections.find((item: { id: string }) => item.id === 'models').checks[0].result).toBe('本轮测量');
+    expect(project.monitoringInspections.find(i => i.id === 'core')?.enabled).toBe(false);
+    expect(JSON.stringify(current.inspections)).not.toContain('expectedVersion');
+  });
+
+  it('条件回填不重建、不启用、不覆盖并发变动，完成时间不变也拒绝陈旧写入', async () => {
+    const { request, project } = await setup('a');
+    const path = '/projects/a/inspection-checks';
+    const original = parseProjectInspection('models', input(), 'project:a', now);
+    project.monitoringInspections = [original];
+    const { versions } = (await request('GET', path)).data;
+    const write = (expectedVersion: unknown) =>
+      request('PUT', path + '/models', { expectedVersion, inspection: input() });
+    for (const change of [
+      [],
+      [{ ...original, enabled: false }],
+      [{ ...original, notification: { ...original.notification, recipient: '另一接收人' } }],
+      [{ ...original, notification: { ...original.notification, channel: '另一渠道' } }],
+      [{ ...original, checks: [{ ...original.checks[0], result: '已复测' }] }],
+      [{ ...original, receivedAt: new Date(now + 1).toISOString() }],
+    ]) {
+      project.monitoringInspections = change;
+      const before = JSON.stringify(project);
+      const response = await write(versions.models);
+      expect(response.status).toBe(409);
+      expect(JSON.stringify(response.data)).not.toMatch(/接收人|另一渠道|已复测/);
+      expect(JSON.stringify(project)).toBe(before);
+    }
+    project.monitoringInspections = [{ ...original, enabled: false }];
+    const disabled = (await request('GET', path)).data.versions.models;
+    for (const value of [disabled, null, '', undefined]) expect((await write(value)).status).toBe(409);
+    expect(project.monitoringInspections[0].enabled).toBe(false);
+  });
+
   it('按项目和计划幂等保存并回读，服务器盖来源时间，旧结果不能覆盖新结果', async () => {
     const { request, project } = await setup('a');
     expect((await request('PUT', '/projects/alias-a/inspection-checks/models', input())).status).toBe(200);

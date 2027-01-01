@@ -39,9 +39,13 @@ import {
   SESSIONS_COLUMNS,
   type ColumnDef,
   type LogTablePreferences,
+  type LogViewportTier,
   defaultLogTablePreferences,
   normalizeLogTablePreferences,
   resolveLogTableColumns,
+  effectiveLogTablePreferences,
+  applyResponsiveLogTablePreferenceChange,
+  computeLogsFilterPanelPosition,
   LOG_TABLE_DENSITIES,
   fmtShortTime,
   fmtDate,
@@ -68,11 +72,14 @@ const PAGE_SIZE = 30;
 // v4：默认可见列集合调整（隐藏用途/结束原因/客户端用户）+ 列宽改等比摊分。
 // 不升版本号的话，存量用户的 v3 记录会把 12 列全部保留，改动对他们等于没做。
 const TABLE_PREFERENCES_KEY = 'llmgw.logs.table-preferences.v4';
-const NARROW_TABLE_MIN_WIDTH: Record<LogsSubTab, number> = {
-  generations: 1080,
-  upstream: 980,
-  sessions: 1080,
-};
+
+function readLogViewportTier(): LogViewportTier {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return 'wide';
+  if (window.matchMedia('(max-width: 680px)').matches) return 'narrow';
+  if (window.matchMedia('(max-width: 980px)').matches) return 'tight';
+  if (window.matchMedia('(max-width: 1240px)').matches) return 'compact';
+  return 'wide';
+}
 
 function initialTablePreferences(): Record<LogsSubTab, LogTablePreferences> {
   const defaults = {
@@ -337,7 +344,7 @@ function ColumnHelpButton({
 export function LogTable<T>({
   tableKey, columns, items, rowKey, onRow, render, renderGroup, rowTone, empty,
   preferences, onPreferencesChange, settingsOpen, onSettingsOpenChange, settingsTab, onSettingsTabChange,
-  isNarrowViewport, hasMore, loadingMore, onLoadMore, paused, autoLoad = true,
+  isNarrowViewport, viewportTier = 'wide', hasMore, loadingMore, onLoadMore, paused, autoLoad = true,
 }: {
   tableKey: LogsSubTab;
   columns: ColumnDef[];
@@ -355,6 +362,7 @@ export function LogTable<T>({
   settingsTab: 'columns' | 'density';
   onSettingsTabChange: (tab: 'columns' | 'density') => void;
   isNarrowViewport: boolean;
+  viewportTier?: LogViewportTier;
   hasMore: boolean;
   loadingMore: boolean;
   onLoadMore: () => void;
@@ -402,24 +410,67 @@ export function LogTable<T>({
     // observer 必须按新的 root 重建，否则会一直用旧断点算出来的那个。
   }, [hasMore, loadingMore, paused, autoLoad, isNarrowViewport]);
 
-  const visibleColumns = resolveLogTableColumns(columns, preferences).filter(column => !(isNarrowViewport && tableKey !== 'sessions' && column.key === 'status')).map(column => isNarrowViewport && tableKey !== 'sessions' && column.key === 'date' ? { ...column, label: '时间与结果', width: 'minmax(140px, 1.4fr)' } : column);
+  // 按实际视口档位默认收起低优先次级列（输入/输出、中宽档下的供应商/速度），
+  // 同时允许用户在齿轮设置中显式重新勾选；表头与设置面板共用同一份 effectivePreferences。
+  const effectiveTier: LogViewportTier = isNarrowViewport ? 'narrow' : viewportTier;
+  const [tierRevealedKeys, setTierRevealedKeys] = useState<string[]>([]);
+  useEffect(() => {
+    setTierRevealedKeys([]);
+  }, [tableKey]);
+
+  const effectivePreferences = useMemo(
+    () => effectiveLogTablePreferences(preferences, tableKey, effectiveTier, tierRevealedKeys),
+    [preferences, tableKey, effectiveTier, tierRevealedKeys],
+  );
+
+  const handleSettingsChange = useCallback((nextFromSettings: LogTablePreferences) => {
+    const applied = applyResponsiveLogTablePreferenceChange(
+      columns,
+      preferences,
+      effectivePreferences,
+      nextFromSettings,
+      tableKey,
+      effectiveTier,
+      tierRevealedKeys,
+    );
+    setTierRevealedKeys(applied.tierRevealedKeys);
+    onPreferencesChange(applied.persisted);
+  }, [columns, preferences, effectivePreferences, tableKey, effectiveTier, tierRevealedKeys, onPreferencesChange]);
+
+  const handleSettingsReset = useCallback(() => {
+    setTierRevealedKeys([]);
+    onPreferencesChange(defaultLogTablePreferences(columns));
+  }, [columns, onPreferencesChange]);
+
+  const visibleColumns = resolveLogTableColumns(columns, effectivePreferences)
+    .map(column => {
+      if (effectiveTier === 'narrow' && tableKey !== 'sessions' && column.key === 'date') {
+        return { ...column, label: '时间与结果', width: 'minmax(112px, 1.25fr)' };
+      }
+      if (effectiveTier === 'narrow' && tableKey === 'generations') {
+        if (column.key === 'app') return { ...column, width: 'minmax(110px, 1.6fr)' };
+        if (column.key === 'model') return { ...column, width: 'minmax(98px, 1.4fr)' };
+        if (column.key === 'cost') return { ...column, width: 'minmax(84px, 0.95fr)' };
+      }
+      if (effectiveTier === 'tight' && tableKey === 'generations') {
+        if (column.key === 'app') return { ...column, width: 'minmax(118px, 1.8fr)' };
+        if (column.key === 'model') return { ...column, width: 'minmax(108px, 1.5fr)' };
+        if (column.key === 'status') return { ...column, width: 'minmax(96px, 1.1fr)' };
+      }
+      if (effectiveTier === 'compact' && tableKey === 'generations') {
+        if (column.key === 'app') return { ...column, width: 'minmax(136px, 1.9fr)' };
+        if (column.key === 'model') return { ...column, width: 'minmax(118px, 1.5fr)' };
+      }
+      return column;
+    });
   const gridCols = `${visibleColumns.map((column) => column.width).join(' ')} 42px`;
-  // 表格最小宽度必须由列自身的下限推出来，不能写死。
-  // 以前这里对 generations 硬编码 1832px，无论列怎么配都强制横向滚动，
-  // 右侧列被切、齿轮压住表头，中间还空出大片没人用的宽度。
-  //
-  // **只数非 sticky 的数据列。** 网格实际是 `visibleColumns.length + 1` 条轨道
-  //（末尾那条 42px 是列设置齿轮），但齿轮那格是 `position: sticky; right: 0`，
-  // 被钉在右缘、盖在内容上，不参与滚动范围——实测：轨道合计 1022 + 间隙 108 +
-  // 内边距 32 = 1162，而滚动容器 clientWidth 与 scrollWidth 同为 1156、没有横向滚动条，
-  // 因为齿轮的 42px 与它前面那个间隙都由 sticky 吸收了。
-  // 所以下限 = 数据列下限之和 + 数据列之间的间隙 + 左右内边距，齿轮不占额外宽度。
-  // （首列同样是 sticky，但它靠左、始终在流内起始位置，正常计入。）
+  // 下限始终严格等于当前可见列下限之和 + 列间隙 + 末尾 42px 齿轮槽位 + 左右内边距，
+  // 绝不人为压低至轨道总宽以下，确保窄屏与手动加回列时网格轨道与 sticky 齿轮都不互相压盖。
   const dataColumnCount = visibleColumns.length;
-  const contentMinWidth = visibleColumns.reduce((sum, column) => sum + columnMinWidth(column.width), 0)
-    + Math.max(0, dataColumnCount - 1) * 12 // 数据列之间的 column-gap
+  const tableMinWidth = visibleColumns.reduce((sum, column) => sum + columnMinWidth(column.width), 0)
+    + dataColumnCount * 12 // 数据列及末尾齿轮之间的 column-gap
+    + 42 // 末尾列设置齿轮独占槽位
     + 32; // 左右内边距
-  const tableMinWidth = isNarrowViewport ? NARROW_TABLE_MIN_WIDTH[tableKey] : contentMinWidth;
   const selectedAnchor = new URLSearchParams(useLocation().search).get('anchor');
   const rowHeight = LOG_TABLE_DENSITIES.find((density) => density.key === preferences.density)?.rowHeight ?? 46;
 
@@ -455,8 +506,9 @@ export function LogTable<T>({
           ))}
           <LogTableSettings
             columns={columns}
-            preferences={preferences}
-            onChange={onPreferencesChange}
+            preferences={effectivePreferences}
+            onChange={handleSettingsChange}
+            onReset={handleSettingsReset}
             open={settingsOpen}
             onOpenChange={onSettingsOpenChange}
             tab={settingsTab}
@@ -744,25 +796,28 @@ export function LogsView() {
   const [settingsOpen, setSettingsOpen] = useState<LogsSubTab | null>(null);
   const [settingsTab, setSettingsTab] = useState<'columns' | 'density'>('columns');
   const [showExampleGuide, setShowExampleGuide] = useState(false);
-  const [isNarrowViewport, setIsNarrowViewport] = useState(() => (
-    typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(max-width: 680px)').matches
-  ));
+  const [viewportTier, setViewportTier] = useState<LogViewportTier>(readLogViewportTier);
+  const isNarrowViewport = viewportTier === 'narrow';
   const [isDesktopSplit, setIsDesktopSplit] = useState(() => (
     typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(min-width: 960px)').matches
   ));
 
   useEffect(() => {
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
-    const media = window.matchMedia('(max-width: 680px)');
+    const queries = [
+      window.matchMedia('(max-width: 680px)'),
+      window.matchMedia('(max-width: 980px)'),
+      window.matchMedia('(max-width: 1240px)'),
+    ];
     const splitMedia = window.matchMedia('(min-width: 960px)');
-    const update = () => setIsNarrowViewport(media.matches);
+    const update = () => setViewportTier(readLogViewportTier());
     const updateSplit = () => setIsDesktopSplit(splitMedia.matches);
     update();
     updateSplit();
-    media.addEventListener?.('change', update);
+    for (const mq of queries) mq.addEventListener?.('change', update);
     splitMedia.addEventListener?.('change', updateSplit);
     return () => {
-      media.removeEventListener?.('change', update);
+      for (const mq of queries) mq.removeEventListener?.('change', update);
       splitMedia.removeEventListener?.('change', updateSplit);
     };
   }, []);
@@ -1604,9 +1659,59 @@ export function LogsView() {
     filterPlatformId.trim(),
     filterPurpose.trim(),
   ].filter(Boolean).length;
+  const filterMenuRef = useRef<HTMLDetailsElement>(null);
+  const [filterOpen, setFilterOpen] = useState(false);
+  const [filterPanelStyle, setFilterPanelStyle] = useState<CSSProperties | undefined>(undefined);
+  const positionFilterPanel = useCallback(() => {
+    const details = filterMenuRef.current;
+    if (!details?.open) return;
+    const summary = details.querySelector('summary')?.getBoundingClientRect();
+    if (!summary) return;
+    const actionsRect = details.closest('.lg-log-page-actions')?.getBoundingClientRect();
+    const contentRect = details.closest('.lg-console-content')?.getBoundingClientRect();
+    const pos = computeLogsFilterPanelPosition({
+      triggerBottom: summary.bottom,
+      anchorRight: actionsRect ? actionsRect.right : summary.right,
+      viewportWidth: window.innerWidth || 1024,
+      viewportHeight: window.innerHeight || 768,
+      contentLeft: contentRect?.left,
+      contentRight: contentRect?.right,
+    });
+    setFilterPanelStyle({
+      position: 'fixed',
+      top: pos.top,
+      left: pos.left,
+      right: 'auto',
+      width: pos.width,
+      maxHeight: pos.maxHeight,
+    });
+  }, []);
+
+  useEffect(() => {
+    if (!filterOpen) return undefined;
+    const raf = window.requestAnimationFrame(positionFilterPanel);
+    const onPointerDown = (event: PointerEvent) => {
+      const details = filterMenuRef.current;
+      if (details?.open && event.target instanceof Node && !details.contains(event.target)) {
+        details.removeAttribute('open');
+        setFilterOpen(false);
+      }
+    };
+    window.addEventListener('resize', positionFilterPanel);
+    window.addEventListener('scroll', positionFilterPanel, true);
+    document.addEventListener('pointerdown', onPointerDown, true);
+    return () => {
+      window.cancelAnimationFrame(raf);
+      window.removeEventListener('resize', positionFilterPanel);
+      window.removeEventListener('scroll', positionFilterPanel, true);
+      document.removeEventListener('pointerdown', onPointerDown, true);
+    };
+  }, [filterOpen, positionFilterPanel]);
+
   const closeFilters = (panel: HTMLDetailsElement | null) => {
     setRequestIdDraft(filterRequestId);
     panel?.removeAttribute('open');
+    setFilterOpen(false);
     panel?.querySelector('summary')?.focus();
   };
   const clearFilters = () => {
@@ -1715,12 +1820,21 @@ export function LogsView() {
           <Button variant="ghost" size="sm" aria-label="刷新日志" title="刷新日志" onClick={refresh} disabled={loading || revalidating || sessLoading}>
             {loading || sessLoading ? <Spinner size={15} /> : <RefreshCw size={15} className={revalidating ? 'lg-log-spin' : undefined} />}
           </Button>
-          <details className="lg-log-filters lg-log-filter-menu" onKeyDownCapture={event => { if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); closeFilters(event.currentTarget); } }}>
+          <details className="lg-log-filters lg-log-filter-menu"
+            ref={filterMenuRef}
+            onToggle={(event) => {
+              const isOpen = event.currentTarget.open;
+              setFilterOpen(isOpen);
+              if (isOpen) positionFilterPanel();
+              else setFilterPanelStyle(undefined);
+            }}
+            onKeyDownCapture={event => { if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); closeFilters(event.currentTarget); } }}
+          >
             <summary aria-label="筛选日志" title="筛选日志">
               <SlidersHorizontal size={16} aria-hidden="true" /><span className="lg-filter-label">筛选</span>
               {activeFilterCount > 0 ? <span className="lg-log-filter-count">{activeFilterCount}</span> : null}
             </summary>
-            <div>
+            <div style={filterPanelStyle}>
               <div className="lg-log-filter-header"><strong>筛选请求</strong><button type="button" onClick={event => closeFilters(event.currentTarget.closest('details'))}>关闭筛选</button></div>
               <form
                 className="lg-log-search"
@@ -1894,6 +2008,7 @@ export function LogsView() {
                 settingsTab={settingsTab}
                 onSettingsTabChange={setSettingsTab}
                 isNarrowViewport={isNarrowViewport}
+                viewportTier={viewportTier}
                 hasMore={hasMoreRows}
                 loadingMore={loadingMore}
                 onLoadMore={loadMoreRows}
@@ -1935,6 +2050,7 @@ export function LogsView() {
                 settingsTab={settingsTab}
                 onSettingsTabChange={setSettingsTab}
                 isNarrowViewport={isNarrowViewport}
+                viewportTier={viewportTier}
                 hasMore={hasMoreRows}
                 loadingMore={loadingMore}
                 onLoadMore={loadMoreRows}
@@ -1964,6 +2080,7 @@ export function LogsView() {
                 settingsTab={settingsTab}
                 onSettingsTabChange={setSettingsTab}
                 isNarrowViewport={isNarrowViewport}
+                viewportTier={viewportTier}
                 hasMore={hasMoreSessions}
                 loadingMore={sessLoadingMore}
                 onLoadMore={loadMoreSessions}

@@ -155,6 +155,34 @@ describe('Deployment runs router', () => {
     expect(stream.raw).toContain('event: complete');
   });
 
+  it('shows a read-only review for an old SQL Server upgrade in every deployment view', async () => {
+    const run = await runService.begin({ projectId: 'p1', branchId: 'b-p1', trigger: 'manual' });
+    runService.fail(run.id, {
+      code: 'deploy.unknown', owner: 'unknown', retryable: true, phase: 'ready', serviceId: 'api',
+      summary: 'api: 升级结果未确认。请核实备份、迁移历史和授权，勿重复执行。',
+      evidenceRefs: ['deployment-run:dr_1:event:2'], suggestedAction: '直接重试',
+    });
+    const original = structuredClone(runService.get(run.id));
+    const [list, detail, stream, diagnostic] = await Promise.all(
+      ['', '/dr_1', '/dr_1/stream', '/dr_1/diagnosis'].map(suffix =>
+        request(server, 'GET', '/api/deployment-runs' + suffix)),
+    );
+    for (const response of [list, detail, stream, diagnostic]) {
+      expect(response.status).toBe(200);
+      expect(response.raw).not.toContain('直接重试');
+      expect(response.raw).toContain('sqlserver_upgrade_unknown');
+    }
+    const { diagnosis } = diagnostic.body;
+    for (const item of [list.body.runs[0], detail.body.run, diagnosis, diagnosis.facts.run]) {
+      expect(item.failure).toMatchObject({ retryable: false, phase: 'ready', serviceId: 'api',
+        evidenceRefs: ['deployment-run:dr_1:event:2'] });
+    }
+    expect(diagnosis.headline).toContain('SQL Server 预览库升级结果待核实');
+    expect(diagnosis.actions).toEqual([expect.stringMatching(/只读.*备份.*迁移历史.*授权/)]);
+    expect(diagnosis.actions).toEqual(diagnosis.path.actions);
+    expect(runService.get(run.id)).toEqual(original);
+  });
+
   it('recognizes a legacy rejected mount in every read model without overwriting its original evidence', async () => {
     const run = await runService.begin({ projectId: 'p1', branchId: 'b-p1', trigger: 'manual' });
     runService.append(run.id, {
