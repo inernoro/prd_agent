@@ -635,7 +635,7 @@ function MetaStrip({
           href={snapshot.sourceUrl}
           target="_blank"
           rel="noreferrer noopener"
-          className="inline-flex items-center gap-1.5 text-[11.5px] hover:underline"
+          className="mobile-tap-target inline-flex items-center gap-1.5 text-[11.5px] hover:underline"
           style={{ color: 'var(--text-muted)' }}
         >
           <span>数据来源</span>

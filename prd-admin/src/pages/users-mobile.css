@@ -1,0 +1,49 @@
+@media (max-width: 767px) {
+  .users-directory, .users-directory :is(thead, tbody) { display: block; min-width: 0; }
+  .users-directory tr {
+    display: grid;
+    grid-template-columns: 46px minmax(0, 1fr) auto 44px;
+    align-items: center;
+    border-bottom: none !important;
+    padding-block: 6px;
+    row-gap: 4px;
+  }
+  .users-directory thead tr { padding: 0; }
+  .users-directory :is(th, td) { min-width: 0; padding: 0; overflow-wrap: anywhere; }
+  .users-directory th:first-child { width: 46px; }
+  .users-directory label:has(> input[type=checkbox]) { width: 46px; height: 46px; }
+  .users-directory th:last-child { width: 44px; text-align: center; }
+  .users-directory th:nth-child(n+4):not(:last-child) { display: none; }
+  .users-directory [data-field="操作"] { grid-row: 1; grid-column: 4; }
+  .users-directory [data-field="操作"] button { width: 44px; height: 44px; opacity: 1; }
+  .users-directory [data-field="角色"] { grid-row: 1; grid-column: 3; }
+  .users-directory [data-field="用户"] { padding-right: 6px; }
+  .users-directory [data-field="用户"] > div { gap: 6px; }
+  .users-directory [data-field="用户"] button { overflow-wrap: anywhere; }
+  .users-directory td:not([data-field="选择"],[data-field="用户"],[data-field="角色"],[data-field="操作"]) {
+    display: none;
+    grid-column: 2 / -1;
+    grid-template-columns: minmax(92px, 40%) minmax(0, 1fr);
+    align-items: center;
+    text-align: left;
+    white-space: normal;
+    min-height: 28px;
+    font-size: 13px;
+  }
+  .users-directory tr[data-expanded="true"] td[data-field]:nth-child(n+4):not(:last-child) { display: grid; }
+  .users-directory td:nth-child(n+4):not(:last-child)::before {
+    content: attr(data-field);
+    color: var(--text-secondary);
+    font-weight: 550;
+  }
+  /* 状态有多条独立说明，全部留在字段值列，避免自动排到下一行的标签列。 */
+  .users-directory td[data-field="状态"] > * { grid-column: 2; }
+  .users-directory td:is([data-field="权限"],[data-field="米多 SSO"],[data-field="状态"]) > * {
+    min-width: 0;
+    max-width: 100%;
+    justify-self: start;
+    font-size: 13px;
+  }
+  .users-row-menu { max-height: var(--radix-dropdown-menu-content-available-height); overflow-y: auto; }
+  .users-row-menu [role="menuitem"] { min-height: 44px; font-size: 14px; }
+}

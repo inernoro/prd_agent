@@ -192,6 +192,7 @@ it.each([
   ['预览日志、临时查表和反馈按具体任务批准与收回', ['logs', 'table-light', 'feedback', 'table-compact']],
   ['单份草稿可在深色、浅色和窄屏上核对、批准并收回', ['draft', 'draft-light', 'draft-compact']],
   ['运维申请显示用途、目标、实际命令和有效授权，两个入口共用一组操作', ['shell', 'shell-light', 'shell-wide', 'shell-wide-light', 'shell-long']],
+  ['预览库收尾、补读权和独立导入展示各自目标并限单次', ['close-light', 'retire-light', 'reads-compact', 'examples-compact', 'examples-wide']],
   ['通知先到或后到均不挡住运维决定，稍后处理不代批且保留项目提醒', ['project', 'operator', 'center', 'index', 'upgrade', 'upgrade-light']],
 ] as const)('%s', async (_, scenarios) => {
   const { bundle, browser, css, touchCss } = fixture;
@@ -214,7 +215,7 @@ it.each([
       const scoped = draft || !!task;
       let taskStatus = 'pending';
       const expiresAt = new Date(Date.now() + 86400000).toISOString();
-      const wide = first.startsWith('shell-wide') || first === 'queue-mouse' || first === 'queue-keyboard';
+      const wide = first === 'examples-wide' || first.startsWith('shell-wide') || first === 'queue-mouse' || first === 'queue-keyboard';
       const viewport = wide ? { width: 1440, height: 900 } : first === 'shell-long' || first.endsWith('compact') ? { width: 320, height: 568 }
         : first.startsWith('shell') ? { width: 375, height: 812 } : { width: 390, height: 844 };
       const page = await browser.newPage({ viewport, hasTouch: true });
@@ -273,6 +274,18 @@ it.each([
             args: { mode: 'existing', login: 'app_ro', readTables: ['dbo.Activity', 'dbo.Extend'],
               databaseTarget: { runtime: 'sqlserver', database: 'demo', migrationLogin: 'cds_migrate_demo',
                 owner: 'demo|feature-branch|infra:sql', commitSha: 'a'.repeat(40), binding: 'private-fixture' } },
+          } : /^(close|reads|examples|retire)-/.test(first) ? {
+            opId: 'database.sqlserver-' + first.split('-')[0], opName: '预览库', opDanger: 'destructive',
+            purpose: first.startsWith('close') ? '部署失败后原升级单占用已过期，已核对原活动。'
+              : first.startsWith('reads') ? '预览服务查不到活动奖项，需要补查询权。'
+              : first.startsWith('retire') ? '上次导入中断，需要核实临时账号已撤销。'
+              : '为活动详情自测补 6 个样本，保留原活动。',
+            args: { projectId: 'demo', branchId: 'feature/demo', profileId: 'api',
+              startedAt: Date.now() - 301000, failedRunId: 'dr_' + 'a'.repeat(24), backupId: 'b'.repeat(32),
+              readTables: ['dbo.Prize'], insertTables: Array.from({length: 16}, (_, i) => 'dbo.Extend_' + i), expectedRows: 33,
+              databaseTarget: { runtime: 'sqlserver', database: 'demo', commitSha: 'a'.repeat(40), previous: ['dbo.Activity'],
+                businessLogin: 'app_ro', sampleCommit: 'd'.repeat(40), failedCommit: 'c'.repeat(40),
+                tool: { registry: true, ref: 'docker.cnb.cool/team/api:preview-data-' + 'a'.repeat(40), id: 'sha256:' + 'b'.repeat(64), dll: 'Demo.PreviewData.dll' } } },
           } : first.startsWith('upgrade') ? {
             opId: 'database.sqlserver-upgrade', opName: '升级已绑定的 SQL Server 预览库', opDanger: 'destructive',
             args: { projectId: 'demo', branchId: 'feature/upgrade', profileId: 'api',
@@ -373,6 +386,18 @@ it.each([
           expect(text).not.toContain('private-fixture');
           expect(text).not.toContain('授权 7 天');
           expect(await modal.getByRole('button', { name: '允许本次' }).count()).toBe(1);
+          expect(await modal.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+        }
+        if (/^(close|reads|examples|retire)-/.test(first)) {
+          const text = await modal.innerText();
+          const expected = first.startsWith('retire') ? ['回收样本任务账号', '原任务开始于', '不确认写入成功']
+            : first.startsWith('close') ? ['按失败收尾', 'dr_' + 'a'.repeat(24), '保留备份', '不会还原']
+            : first.startsWith('reads') ? ['app_ro', '新增只读', 'dbo.Prize', '不增加写权限']
+            : ['33 行', 'dotnet Demo.PreviewData.dll examples', 'dbo.Extend_15', '核实撤权', 'CNB 仓库拉取', 'SELECT、INSERT'];
+          for (const field of expected) expect(text).toContain(field);
+          if (process.env.CDS_APPROVAL_EVIDENCE) await page.screenshot({ path: path.join(process.env.CDS_APPROVAL_EVIDENCE, first + '.png') });
+          expect(text).not.toContain('授权 7 天');
+          expect(await modal.getByRole('button', { name: '允许本次' }).isEnabled()).toBe(true);
           expect(await modal.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
         }
         if (first.startsWith('upgrade')) {

@@ -234,7 +234,7 @@ export function TimeRangePicker({ value, onChange }: { value: TeamRange; onChang
           aria-label="时间范围"
           title={customDisplay || undefined}
           value={activePreset ?? ''}
-          className="toolbar-fill h-9 w-[68px] px-1.5 text-[13px] text-token-primary"
+          className="toolbar-fill h-9 w-[68px] px-1.5 text-[13px] text-token-primary max-md:min-h-11"
           onChange={(e) => {
             const preset = PRESET_OPTIONS.find((p) => p.key === e.target.value);
             if (preset) onChange({ kind: 'preset', preset: preset.key });
@@ -261,7 +261,7 @@ export function TimeRangePicker({ value, onChange }: { value: TeamRange; onChang
         onClick={openBrush}
         title="活动密度刷选条：拖动两个把手刷选任意窗口"
         aria-pressed={customDisplay !== null}
-        className="surface-choice surface-segment"
+        className="surface-choice surface-segment mobile-touch"
       >
         <CalendarRange size={13} />
         {!isMobile && (customDisplay ?? '自定义范围')}

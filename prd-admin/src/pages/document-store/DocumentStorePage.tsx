@@ -4813,7 +4813,7 @@ export function DocumentStorePage() {
               // 置顶的图钉是状态，常显；没置顶时它是动作，和「更多」一起悬停才展开
               const pinButton = (
                 <button
-                  className={`h-7 w-7 rounded-md flex items-center justify-center cursor-pointer hover-bg-soft`}
+                  className={`h-7 w-7 max-md:size-11 rounded-md flex items-center justify-center cursor-pointer hover-bg-soft`}
                   title={isPinned ? '取消置顶' : '置顶到最前'}
                   aria-label={isPinned ? '取消置顶' : '置顶'}
                   onClick={(e) => { e.stopPropagation(); handleTogglePin(s.id); }}
@@ -4910,7 +4910,8 @@ export function DocumentStorePage() {
                         {canManage && (
                           <div className="relative">
                             <button
-                              className={`h-7 w-7 rounded-md flex items-center justify-center cursor-pointer hover-bg-soft`}
+                              className={`h-7 w-7 max-md:size-11 rounded-md flex items-center justify-center cursor-pointer hover-bg-soft`}
+                              aria-label="更多操作"
                               title="更多操作（也可直接右键卡片）"
                               onClick={(e) => { e.stopPropagation(); const box = e.currentTarget.getBoundingClientRect(); setCardCtxMenu({ x: box.left, y: box.bottom + 4, storeId: s.id }); }}
                               style={{ color: 'var(--text-muted)' }}>

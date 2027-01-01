@@ -2,6 +2,9 @@ namespace PrdAgent.Api.Mcp;
 
 public static partial class McpBuiltinTools
 {
+    private const string PublisherStoreRoute = "/api/open/document-store/publisher/stores/{storeId}";
+    internal const string PublisherRetireNodeRoute = PublisherStoreRoute + "/nodes/{sourceId}/retire";
+
     // 只声明受控操作。路径参数从模板推导，查询和写入参数按接口白名单传递。
     private static McpToolParam Query(string name, string description = "", string type = "string", bool required = false) =>
         new() { Name = name, In = "query", Type = type, Description = description, Required = required };
@@ -33,7 +36,7 @@ public static partial class McpBuiltinTools
         yield return Tool(marketWrite, "map_market_get_upload_info", "获取发布技能 ZIP 的短期上传凭证。上传会公开技能，同 slug 默认更新，先确认发布范围。", "GET", market + "/upload-info");
         yield return Tool(marketWrite, "map_market_delete_skill", "仅在用户明确要求时删除本人发布的技能包，不可撤销。", "DELETE", market + "/{id}");
 
-        const string publish = "/api/open/document-store/publisher/stores/{storeId}";
+        const string publish = PublisherStoreRoute;
         const string graph = publish + "/tutorial-link-graph";
         yield return Tool(ScopeDocStoreWrite, "map_kb_get_image_upload_info", "获取本人知识库受控发布图片的短期上传凭证。", "GET", publish + "/image-upload-info");
         yield return Tool(ScopeDocStoreWrite, "map_kb_publisher_snapshot", "读取指定发布者的节点快照与并发校验值。", "GET", publish + "/snapshot",
@@ -46,6 +49,10 @@ public static partial class McpBuiltinTools
         yield return Tool(ScopeDocStoreWrite, "map_kb_publisher_delete_node", "明确确认删除后，使用快照中的校验值删除指定受管节点。", "DELETE", publish + "/nodes/{sourceId}",
             Query("publisher", required: true), Query("runId", required: true), Query("expectedUpdatedAt", required: true),
             Query("expectedSha256", required: true), Query("expectedMetadataSha256", required: true));
+        yield return Tool(ScopeDocStoreWrite, "map_kb_publisher_retire_node", "仅在用户明确确认退役删除后，按最新发布快照校验并删除指定受管节点。发生冲突时停止并重新核对。", "POST", PublisherRetireNodeRoute,
+            Required("publisher"), Required("runId"), Required("expectedUpdatedAt", "快照中的 updatedAt"),
+            Required("expectedSha256", "快照中的 contentSha256"), Required("expectedMetadataSha256"),
+            Required("expectedLastAppliedSha256", "上次发布的正文校验值"));
         yield return Tool(ScopeDocStoreWrite, "map_kb_publisher_set_primary", "设置受管知识库的主文档。", "PUT", publish + "/primary",
             Required("publisher"), Required("sourceId"), Required("expectedStoreUpdatedAt"));
         yield return Tool(ScopeDocStoreWrite, "map_kb_get_link_graph", "读取教程链接图和版本。", "GET", graph, Query("publisher", required: true));

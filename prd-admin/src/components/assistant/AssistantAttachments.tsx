@@ -86,7 +86,7 @@ export function AttachmentUploadButton({
       <button
         onClick={pick}
         disabled={disabled || uploading}
-        className="flex items-center justify-center w-8 h-8 rounded-lg border bg-token-nested text-token-secondary border-token-subtle hover:text-token-primary hover-bg-soft disabled:opacity-40 transition-colors"
+        className="mobile-tap-target flex items-center justify-center w-8 h-8 rounded-lg border bg-token-nested text-token-secondary border-token-subtle hover:text-token-primary hover-bg-soft disabled:opacity-40 transition-colors"
         title={full ? `最多 ${MAX_ASSISTANT_ATTACHMENTS} 个附件` : '上传附件作为上下文（支持 md / pdf）'}
       >
         {uploading ? <MapSpinner size={14} /> : <Paperclip size={15} />}

@@ -39,6 +39,7 @@ import {
   memo,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -2120,8 +2121,8 @@ export function DesignBoardCanvas({
     };
   }, [presentMode, hasPresentSelectedFrame]);
 
-  // Smoothly glide the bottom filmstrip so the active card centers without jumps or ResizeObserver fights
-  useEffect(() => {
+  // 首尾循环等跨屏跳转时，在画面绘制前直接定位，避免一路掠过无关画框。
+  useLayoutEffect(() => {
     if (!presentMode) return;
     const track = presentReelTrackRef.current;
     const tab = activePresentTabRef.current;
@@ -2145,7 +2146,8 @@ export function DesignBoardCanvas({
     });
 
     if (reelMotionRef.current) {
-      reelMotionRef.current.glideTo(targetLeft, { immediate: isInitialOrScopeSwitch });
+      const crossesViewport = Math.abs(targetLeft - track.scrollLeft) >= track.clientWidth;
+      reelMotionRef.current.glideTo(targetLeft, { immediate: isInitialOrScopeSwitch || crossesViewport });
     } else {
       track.scrollLeft = targetLeft;
     }

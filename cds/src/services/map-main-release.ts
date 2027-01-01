@@ -1,4 +1,4 @@
-import type { BranchEntry, ReleaseTarget, ScheduledJobTarget } from '../types.js';
+import type { BranchEntry, ReleaseRun, ReleaseTarget, ScheduledJobTarget } from '../types.js';
 import type { StateService } from './state.js';
 import type { ReleaseGovernanceGit } from './release-governance-git.js';
 import type { ProjectReleaseCIResult } from './project-release-ci.js';
@@ -8,6 +8,7 @@ import { analyzeChangeImpact } from './change-impact-analyzer.js';
 import { findSkipMarker } from './github-webhook-dispatcher.js';
 import { preparePrebuiltImageClaim } from './prebuilt-image-claim.js';
 import { runningCommitSha } from './running-version.js';
+import { parseDiskGuardShortfall } from './release-disk-guard.js';
 
 const repository = 'inernoro/prd_agent';
 const shaPattern = /^[a-f0-9]{40}$/;
@@ -19,7 +20,7 @@ export interface MapMainEvidence {
   deployPreview: (branchId: string, sha: string) => Promise<void>;
 }
 type Result = { skip: string } | {
-  branch: BranchEntry; sha: string; summary: string; assertDispatchAllowed: () => void;
+  branch: BranchEntry; sha: string; summary: string; recoveryDiskMb?: number; assertDispatchAllowed: () => void;
 };
 
 export function needsMapMainCheck(target: ReleaseTarget, projectRepository?: string) {
@@ -52,6 +53,41 @@ function previewBusy(state: StateService, branch: BranchEntry) {
   return false;
 }
 
+// 不略过未知失败。只识别项目发布脚本在 deploy 阶段明确拒绝的磁盘不足，
+// 且中间每次尝试都必须指向同一份、已结束的主线成功回执。
+function mainReceipts(state: StateService, target: ReleaseTarget, branch: BranchEntry) {
+  const attempts: ReleaseRun[] = [];
+  let recoveryDiskMb: number | undefined;
+  const rows = state.getReleaseRuns({ targetId: target.id });
+  for (const run of rows) {
+    if (!run.releaseId || run.projectId !== target.projectId || run.targetId !== target.id
+      || run.branchId !== branch.id || run.rollbackOf || run.rollbackTargetReleaseId
+      || !shaPattern.test(run.commitSha)) return;
+    if (run.status === 'success') {
+      if (attempts.some(attempt => attempt.previousReleaseId !== run.releaseId
+        || attempt.planId !== run.planId || attempt.commitSha === run.commitSha)) return;
+      // StateService 返回可变对象。跨异步边界只保留值快照，派发前再从头核实。
+      const history = [run, ...attempts.reverse()].map(row => ({
+        id: row.releaseId, sha: row.commitSha, start: row.startedAt, end: row.finishedAt, plan: row.planId,
+      }));
+      return { baseline: history[0], failed: history.slice(1), recoveryDiskMb,
+        fingerprint: JSON.stringify([history, recoveryDiskMb]) };
+    }
+    const prior = rows[attempts.length + 1];
+    if (run.status !== 'failed' || !prior || !run.previousReleaseId || run.batchId || run.batchAttemptId
+      || run.autoRestoreStartedAt || run.autoRestoredAt || run.failure?.phase !== 'deploy'
+      || run.artifact.type !== 'branch-preview' || run.artifact.branchId !== branch.id
+      || run.artifact.branchName !== 'main' || run.artifact.commitSha !== run.commitSha
+      || !(Date.parse(run.finishedAt || '') >= Date.parse(run.startedAt))
+      || !(Date.parse(run.startedAt) > Date.parse(prior.finishedAt || ''))) return;
+    const guard = parseDiskGuardShortfall(run.logs.filter(entry => entry.phase === 'deploy'
+      && entry.message.startsWith('ERROR: production release requires at least ')).map(entry => entry.message));
+    if (!guard || guard.shortfallMb <= 0 || !Number.isSafeInteger(guard.requiredMb)) return;
+    recoveryDiskMb ??= guard.requiredMb;
+    attempts.push(run);
+  }
+}
+
 /** 只有显式启用的单个定时动作才允许推进预览。预览和正式发布必须分两次观察。 */
 export async function pendingMapRelease(
   state: StateService, evidence: MapMainEvidence, target: ReleaseTarget, action: Action,
@@ -60,7 +96,6 @@ export async function pendingMapRelease(
   const { projectId, id: targetId } = target;
   const project = state.getProject(projectId);
   const branch = state.findBranchByProjectAndName(projectId, 'main');
-  const baseline = state.getReleaseRuns({ targetId })[0];
   const endpoint = versionEndpoint(target);
   if (target.environment !== 'production' || !target.isCanonical || !target.isEnabled || target.lifecycle === 'archived'
     || target.projectIdentity?.repository !== repository || !endpoint
@@ -72,10 +107,11 @@ export async function pendingMapRelease(
     || !['running', 'error'].includes(branch.status) || previewBusy(state, branch) || busy()) {
     return { skip: '正式目标、项目主线或预览暂不可用，未推进版本。' };
   }
-  if (!baseline || baseline.status !== 'success' || baseline.rollbackOf || baseline.rollbackTargetReleaseId
-    || baseline.projectId !== projectId || baseline.branchId !== branch.id || !shaPattern.test(baseline.commitSha)) {
-    return { skip: '缺少可核对的主线成功回执，或最近一次发布失败、回滚或不在主线，需先核实正式环境。' };
+  const receipts = mainReceipts(state, target, branch);
+  if (!receipts) {
+    return { skip: '主线成功回执无法核实，或存在非磁盘拦截的失败、回滚或其他未核实操作，未推进版本。' };
   }
+  const { baseline, failed } = receipts;
   const oldSha = branch.githubCommitSha;
   const oldRuntime = runningCommitSha(branch);
   const initialCI = branch.ciTargetSha;
@@ -109,17 +145,25 @@ export async function pendingMapRelease(
       || owner?.gitDefaultBranch !== 'main' || owner.githubRepoFullName !== repository
       || !(owner.githubEventPolicy?.push ?? owner.githubAutoDeploy ?? true)
       || releaseTargetConfigFingerprint(destination, true) !== initialTarget
-      || state.getReleaseRuns({ targetId })[0]?.releaseId !== baseline.releaseId
+      || mainReceipts(state, destination, current)?.fingerprint !== receipts.fingerprint
       || JSON.stringify(resolveProjectScope(state.getBuildProfilesForProject(projectId))) !== JSON.stringify(scope)) return;
     return current;
   };
-  const { sha, paths, message } = await evidence.git.mainAdvance(projectId, baseline.commitSha);
+  const { sha, paths, message } = await evidence.git.mainAdvance(projectId, baseline.sha);
   if (!shaPattern.test(sha) || findSkipMarker(message)) return { skip: '主线版本无效或提交要求跳过部署。' };
   const relevant = paths.filter(path => pathInScope(scope, path));
   const impact = analyzeChangeImpact(relevant);
-  if (sha === baseline.commitSha || !relevant.length || (!impact.needsRestart && !impact.hotReloadablePaths.length
+  if (sha === baseline.sha || !relevant.length || (!impact.needsRestart && !impact.hotReloadablePaths.length
     && impact.irrelevantPaths.length === relevant.length)) {
     return { skip: '正式回执到当前主线没有尚未发布的 MAP 改动。' };
+  }
+  let ancestor = baseline.sha;
+  for (const attempt of failed) {
+    if (attempt.sha === sha || !await evidence.git.includes(projectId, ancestor, attempt.sha)
+      || !await evidence.git.includes(projectId, attempt.sha, sha)) {
+      return { skip: '等待包含失败版本的新主线提交，不重发失败版本或跨分叉恢复。' };
+    }
+    ancestor = attempt.sha;
   }
   // 文档推送只前移展示版本，构建失败与派发拒收也会让几个指针不同。
   // 各版本分别核实继承关系，不能要求它们已经相等才能恢复预览。
@@ -135,14 +179,15 @@ export async function pendingMapRelease(
       return { skip: '主线预览与待发提交分叉，未推进版本。' };
     }
   }
-  const title = `MAP 正式版 ${baseline.commitSha} → main ${sha}`;
+  const title = `MAP 正式版 ${baseline.sha} → main ${sha}` + (failed.length
+    ? `\n磁盘拦截后从成功回执 ${baseline.id} 重新核对，保留失败记录 ${failed.map(row => row.id).join('、')}，发布前须重新确认磁盘余量。` : '');
   const checks = await Promise.all(['ci.yml', 'branch-image.yml', 'web-latest-pages.yml']
     .map(file => evidence.workflow(branch, sha, file)));
   const summary = [title, ...checks.map(check => check.message)].join('\n');
   if (checks.some(check => !check.ok)) return { skip: summary + '\n等待同一主线提交的检查全部通过。' };
-  if (!live() || !await evidence.version(projectId, baseline.commitSha, endpoint)) return { skip: title + '，正式站实际版本与回执未能核对。' };
+  if (!live() || !await evidence.version(projectId, baseline.sha, endpoint)) return { skip: title + '，正式站实际版本与回执未能核对。' };
   // CI 和版本探测期间可能又有合并。重新读取远端，不能把旧回执借给最新提交。
-  if ((await evidence.git.mainAdvance(projectId, baseline.commitSha)).sha !== sha || !live() || busy()) {
+  if ((await evidence.git.mainAdvance(projectId, baseline.sha)).sha !== sha || !live() || busy()) {
     return { skip: title + '，核对期间主线、规则或环境已变化，下次重新判断。' };
   }
   if (oldSha !== sha || oldRuntime !== sha || initialStatus !== 'running' || failedPreview
@@ -181,7 +226,7 @@ export async function pendingMapRelease(
   }
   if (Object.values(branch.services || {}).some(service => service.status !== 'running')) return { skip: '等待预览服务就绪。' };
   return {
-    branch, sha, summary,
+    branch, sha, summary, recoveryDiskMb: receipts.recoveryDiskMb,
     assertDispatchAllowed() {
       const current = live();
       if (!scheduled || !current || Object.values(current.services || {}).some(service => service.status !== 'running') || current.ciImageStatus !== 'ready' || current.ciTargetSha !== sha) {

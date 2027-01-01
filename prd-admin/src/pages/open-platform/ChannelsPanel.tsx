@@ -57,7 +57,7 @@ export default function ChannelsPanel({ onActionsReady }: ChannelsPanelProps) {
 
   useEffect(() => {
     onActionsReady?.(
-      <Button variant="secondary" size="sm" onClick={() => { loadWhitelists(); loadStats(); }}>
+      <Button variant="secondary" size="sm" aria-label="刷新规则" onClick={() => { loadWhitelists(); loadStats(); }}>
         <RefreshCw size={14} />
       </Button>
     );
@@ -119,10 +119,10 @@ export default function ChannelsPanel({ onActionsReady }: ChannelsPanelProps) {
   const webhookStats = statsResponse?.channels?.find(c => c.channelType === 'webhook');
 
   return (
-    <div className="h-full overflow-auto p-1">
-      <GlassCard className="min-h-full">
+    <div className="op-webhook h-full overflow-auto p-1">
+      <GlassCard mobileFlush className="min-h-full">
         {/* 顶部提示栏 */}
-        <div className="p-4 border-b border-token-subtle bg-token-nested" >
+        <div className="hidden md:block p-4 border-b border-token-subtle bg-token-nested" >
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-3">
               <Webhook size={18} className="text-muted-foreground" />
@@ -134,7 +134,7 @@ export default function ChannelsPanel({ onActionsReady }: ChannelsPanelProps) {
           </div>
         </div>
 
-        <div className="p-5 space-y-5">
+        <div className="md:p-5 md:space-y-5">
           {/* Webhook 状态卡片 */}
           {webhookStats && (
             <section>
@@ -179,7 +179,7 @@ export default function ChannelsPanel({ onActionsReady }: ChannelsPanelProps) {
 
           {/* 白名单规则 */}
           <section>
-            <div className="flex items-center justify-between mb-4">
+            <div className="op-webhook-filters flex items-center justify-between mb-4">
               <h3 className="text-sm font-medium">白名单规则</h3>
               <div className="flex items-center gap-2">
                 <div className="relative">
@@ -210,7 +210,7 @@ export default function ChannelsPanel({ onActionsReady }: ChannelsPanelProps) {
                 whitelists.map((wl) => (
                   <div
                     key={wl.id}
-                    className="surface-row flex items-center justify-between p-4 rounded-lg"
+                    className="op-webhook-row surface-row flex items-center justify-between p-4 rounded-lg"
                     style={{ border: '1px solid var(--nested-block-border)' }}
                   >
                     <div className="flex items-center gap-4 flex-1 min-w-0">
@@ -256,7 +256,7 @@ export default function ChannelsPanel({ onActionsReady }: ChannelsPanelProps) {
                       />
                       <DropdownMenu.Root>
                         <DropdownMenu.Trigger asChild>
-                          <button className="p-1.5 rounded hover-bg-soft transition-colors text-muted-foreground hover:text-foreground">
+                          <button aria-label="规则操作" className="p-1.5 rounded hover-bg-soft transition-colors text-muted-foreground hover:text-foreground">
                             <MoreVertical size={16} />
                           </button>
                         </DropdownMenu.Trigger>

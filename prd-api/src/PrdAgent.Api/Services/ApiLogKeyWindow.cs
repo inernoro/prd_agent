@@ -26,35 +26,65 @@ internal static partial class ApiLogQueries
         new("$sortArray", new BsonDocument { { "input", "$ids" }, { "sortBy", -1 } });
 
     private static async Task<BsonDocument?> RankBroadAsync(IMongoCollection<ApiRequestLog> logs,
-        FilterDefinition<ApiRequestLog> filter, int take, long started, CancellationToken ct, BsonDateTime floor,
-        bool trackOldest, OpenTime? moving = null)
+        FilterDefinition<ApiRequestLog> filter, int take, long started, CancellationToken ct, BsonDateTime? floor,
+        bool trackOldest, OpenTime? moving = null, WriteStamp? stamp = null)
     {
         var group = CountCandidates(take, floor);
         var meta = Metadata.GetValue(logs.Database, _ => new());
-        var combined = moving is { At: not null, ExcludeRunning: true } && !trackOldest &&
-            meta.Filters == null && IncludeFilterOptions(group["$group"].AsBsonDocument, filter, moving.Value);
-        if (!combined && moving?.At != null) group["$group"]["_id"] = VisibleAt(moving.Value);
+        var combined = floor != null && moving is { At: not null, ExcludeRunning: true } && !trackOldest &&
+            // 核对未通过时，五分钟内的旧选项也可能已失效。在本次扫描中一起重建。
+            (stamp == null || meta.Filters == null || meta.At(stamp) == null) &&
+            IncludeFilterOptions(group["$group"].AsBsonDocument, filter, moving.Value);
+        if (!combined && moving?.At != null)
+        {
+            if (stamp != null) group["$group"]["_id"] = VisibleAt(moving.Value);
+            else
+            {
+                filter = moving.Value.Apply(filter);
+                moving = null;
+            }
+        }
         if (trackOldest) group["$group"].AsBsonDocument.Add("oldest", new BsonDocument("$min", "$StartedAt"));
         // 一次顺序读取，不再根据集合估值从两端重复读交集。
-        var query = logs.Aggregate(new AggregateOptions
+        IAggregateFluent<ApiRequestLog> Query() => logs.Aggregate(new AggregateOptions
             {
-                Hint = new BsonDocument("$natural", 1), AllowDiskUse = false,
+                // 单侧结束时间不能推断命中量。没有预览下界时保留原有查询计划选择。
+                Hint = floor == null && trackOldest ? null : new BsonDocument("$natural", floor == null ? -1 : 1),
+                AllowDiskUse = false,
                 MaxTime = HistoryStageLimit(Stopwatch.GetElapsedTime(started), RequestLimit)
             });
-        if (!combined) query = query.Match(filter);
-        var counted = query.AppendStage<BsonDocument>(group);
-        var groups = combined
-            ? await counted.AppendStage<BsonDocument>(FilterRows())
+        Task<List<BsonDocument>> WithOptions(IAggregateFluent<BsonDocument> counted) =>
+            counted.AppendStage<BsonDocument>(FilterRows())
                 .AppendStage<BsonDocument>(new BsonDocument("$unwind", "$rows"))
-                .AppendStage<BsonDocument>(new BsonDocument("$replaceWith", "$rows")).ToListAsync(ct)
-            : await counted.AppendStage<BsonDocument>(new BsonDocument("$project", new BsonDocument
+                .AppendStage<BsonDocument>(new BsonDocument("$replaceWith", "$rows")).ToListAsync(ct);
+        List<BsonDocument> groups;
+        if (combined)
+        {
+            var stages = GroupFilterCandidates(group);
+            try
+            {
+                groups = await WithOptions(Query().AppendStage<BsonDocument>(stages[0])
+                    .AppendStage<BsonDocument>(stages[1]).AppendStage<BsonDocument>(stages[2]));
+            }
+            catch (MongoCommandException ex) when (ex.Code is 146 or 292)
+            {
+                // 极端并列或高基数组合超出服务端内存时，仅在原预算内按可见性直接取有界窗口。
+                ct.ThrowIfCancellationRequested();
+                ProbeFailures.Record();
+                Serilog.Log.Warning("API 日志分组超出内存限制，改用直接统计。MongoCode={Code}", ex.Code);
+                groups = await WithOptions(Query().AppendStage<BsonDocument>(group));
+            }
+            ct.ThrowIfCancellationRequested();
+            meta.Publish(CollectOptions(groups), stamp, CollectOptions(groups.Where(Finished)));
+            groups.RemoveAll(g => !g.GetValue("_id", BsonNull.Value).IsBoolean);
+        }
+        else
+        {
+            groups = await Query().Match(filter).AppendStage<BsonDocument>(group)
+                .AppendStage<BsonDocument>(new BsonDocument("$project", new BsonDocument
                 {
                     { "total", 1 }, { "oldest", 1 }, { "ids", OrderedPositions() }
                 })).ToListAsync(ct);
-        if (combined)
-        {
-            ct.ThrowIfCancellationRequested();
-            meta.Publish(CollectOptions(groups));
         }
         var ranked = moving?.At == null ? groups.SingleOrDefault() : VisibleGroup(groups);
         if (ranked == null || VerifyCandidates(ranked, take)) return ranked;
@@ -64,7 +94,7 @@ internal static partial class ApiLogQueries
             new BsonDocument("$natural", -1));
     }
 
-    internal static BsonDocument CountCandidates(int take, BsonDateTime floor) => new("$group", new BsonDocument
+    internal static BsonDocument CountCandidates(int take, BsonDateTime? floor) => new("$group", new BsonDocument
     {
         { "_id", BsonNull.Value }, { "total", new BsonDocument("$sum", 1) },
         // 下界只控制进入排序的键。$maxN 忽略 null，保留全体候选中最大的 N 个二元组，
@@ -72,7 +102,8 @@ internal static partial class ApiLogQueries
         { "ids", new BsonDocument("$maxN", new BsonDocument
             {
                 { "n", take },
-                { "input", new BsonDocument("$cond", new BsonArray
+                { "input", floor == null ? (BsonValue)new BsonArray { "$StartedAt", "$_id" } :
+                    new BsonDocument("$cond", new BsonArray
                     {
                         new BsonDocument("$gte", new BsonArray { "$StartedAt", floor }),
                         new BsonArray { "$StartedAt", "$_id" }, BsonNull.Value

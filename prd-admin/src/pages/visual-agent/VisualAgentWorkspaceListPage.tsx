@@ -39,6 +39,7 @@ import {
   X,
 } from 'lucide-react';
 import { useBreakpoint } from '@/hooks/useBreakpoint';
+import './visual-home-mobile.css';
 import { useAuthStore } from '@/stores/authStore';
 import { useGlobalDefectStore } from '@/stores/globalDefectStore';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -362,7 +363,7 @@ function ModelPickerButton(props: {
         onClick={(e) => { e.stopPropagation(); setOpen((v) => !v); }}
       >
         <VisualModelIcon model={current} size={15} />
-        <span className="truncate" style={{ maxWidth: 120, whiteSpace: 'nowrap' }}>
+        <span className={isMobile ? 'visual-model-name' : 'truncate'} style={isMobile ? undefined : { maxWidth: 120, whiteSpace: 'nowrap' }}>
           {current?.name || current?.modelName || '选择模型'}
         </span>
         <span className="text-[9px]" style={{ color: 'var(--text-muted)' }}>▾</span>
@@ -653,7 +654,7 @@ function QuickInputBox(props: {
    * 判清是值的问题还是链路的问题，再决定改哪一个。
    */
   return (
-    <div className="w-full mx-auto mt-5" style={{ width: 'min(880px, 100%)' }}>
+    <div className="visual-compose w-full mx-auto mt-5" style={{ width: 'min(880px, 100%)' }}>
       <div
         // 磨砂玻璃：底色、模糊、顶边高光、投影全在 .glass-pane 里（见 globals.css）。
         // 聚焦态要盖掉 glass-pane 自带的 box-shadow，所以这里把高光那一段一起写回去，
@@ -688,6 +689,7 @@ function QuickInputBox(props: {
          * 所以参考图从下面那条 30px 的 chip 行搬进来了，占的是这块面本身。
          */}
         <div
+          data-visual-writing=""
           className="relative px-5 pt-4 pb-2 flex flex-col"
           // 190 是定值，不许改成跟视口走的 clamp。
           //
@@ -733,7 +735,7 @@ function QuickInputBox(props: {
               fontSize: 14,
               lineHeight: 1.65,
               flex: '1 1 auto',
-              minHeight: 130,
+              minHeight: 'var(--visual-prompt-height, 130px)',
               border: 'none',
             }}
             disabled={loading}
@@ -839,19 +841,14 @@ function QuickInputBox(props: {
 
         {/* 底部工具条：自带底色 + 上边框，与视频创作同结构。 */}
         <div
-          className="glass-sub flex items-center justify-between gap-2.5"
+          className="visual-compose-actions glass-sub flex items-center justify-between gap-2.5"
           style={{
             minHeight: 58,
             padding: '9px 10px 9px 13px',
             borderTop: '1px solid var(--border-faint)',
           }}
         >
-          {/* 375px 上这一排是「参考图 + 模型 + 尺寸 + 反馈」四个控件，加上右边的
-              主按钮已经放不下；而外层面板是 overflow-hidden，放不下不会换行、
-              只会被裁掉——「反馈」直接消失在屏幕外，且没有任何办法够到它。
-              mobile-first-density 二.5 对这种情况写死了做法：单行横滚 +
-              子项 shrink-0 whitespace-nowrap，不换行也不竖排（Codex PR #1476 P1）。
-              两个下拉都 createPortal 到 body，不会被这里的 overflow 裁掉。 */}
+          {/* 手机把模型和画幅单独放在一行，次行保留参考图、反馈和创作。两个下拉挂在 body。 */}
           <div className="flex items-center gap-[3px] min-w-0 flex-1 overflow-x-auto no-scrollbar">
             <input
               ref={fileInputRef}
@@ -1790,7 +1787,7 @@ export default function VisualAgentWorkspaceListPage(props: { fullscreenMode?: b
       {/* 唤醒幕。挂在背景与内容之间、不滚动的那一层——它遮的是整屏，不是内容的某一段。
           它退到哪里，背景才第一次在那里显影。 */}
       {wake && <div className="wake-veil" aria-hidden />}
-      <div className="h-full min-h-0 flex flex-col overflow-auto relative" style={{ zIndex: 1 }}>
+      <div className="visual-home h-full min-h-0 flex flex-col overflow-auto relative" style={{ zIndex: 1 }}>
 
       {/* 顶栏：品牌 + 创作/作品 + 右侧动作，与视频创作同结构。
           旧版这里只有一个孤零零的返回箭头和一枚教程胶囊，页面没有身份。 */}
@@ -1873,7 +1870,7 @@ export default function VisualAgentWorkspaceListPage(props: { fullscreenMode?: b
 
       {/* 顶部居中区域。8vh 换成固定 52px：旧版 hero 自带 260px 高度，靠 vh 顶下来才不至于贴顶；
           现在标题区是内容高度，再按视口比例留白会在大屏上空出一大块。52px 取自视频创作的舞台节奏。 */}
-      <div className="flex flex-col items-center justify-center pt-[52px] pb-4 relative z-10 px-5">
+      <div className="visual-intro flex flex-col items-center justify-center pt-[52px] pb-4 relative z-10 px-5">
         {/* Hero 区域 */}
         <div {...rise(570)}><HeroSection /></div>
         {/* main 并行落的「模型设置」：管理员配「哪些模型对客户开放、默认哪个」，

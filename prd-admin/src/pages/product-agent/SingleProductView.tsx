@@ -10,6 +10,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { Plus, Trash2, GitBranch, ListChecks, Puzzle, UserCog, BookOpen, Share2, LayoutGrid, ArrowLeft, Bug, LayoutDashboard, Table2, BarChart3, LayoutTemplate } from 'lucide-react';
+import { SegmentPills } from '@/components/design/SegmentPills';
+import { useIsMobile } from '@/hooks/useBreakpoint';
 import { productListPath } from '@/lib/productListScope';
 import { ProductAssistantPanel } from './ProductAssistantPanel';
 import { QuickActionsCard } from './QuickActionsCard';
@@ -75,6 +77,8 @@ export function SingleProductView() {
   const navigate = useNavigate();
   const { productId = '' } = useParams();
   const { categories } = useProductCategories();
+  const mobile = useIsMobile();
+  const [workPane, setWorkPane] = useState<'todos' | 'quick' | 'assistant'>('todos');
   const [product, setProduct] = useState<Product | null>(null);
   const [loading, setLoading] = useState(true);
   // 当前 tab 记录在 URL（?tab=），从对象详情页返回时能停在原 tab，而不是回弹到工作台。
@@ -140,8 +144,12 @@ export function SingleProductView() {
     >
       {active === 'overview' ? (
         // 工作台：AI助手主区（70%）+ 右栏待办/快捷操作（30%），撑满高度各自滚动
-        <div className="flex-1 min-h-0 flex">
-          <div className="h-full min-h-0 min-w-0 flex flex-col border-r border-token-subtle" style={{ width: '70%' }}>
+        <div className="pa-workspace flex-1 min-h-0 flex" data-pane={workPane}>
+          {mobile && (
+            <SegmentPills<typeof workPane> ariaLabel="产品工作台" value={workPane} onChange={setWorkPane}
+              options={[{ value: 'todos', label: '待办' }, { value: 'quick', label: '快捷操作' }, { value: 'assistant', label: 'AI 助手' }]} />
+          )}
+          <div className="pa-product-assistant h-full min-h-0 min-w-0 flex flex-col border-r border-token-subtle" style={{ width: '70%' }}>
             <ProductAssistantPanel productId={product.id} productName={product.name} />
           </div>
           <aside className="h-full min-h-0 min-w-0 flex flex-col gap-4 p-4" style={{ width: '30%' }}>

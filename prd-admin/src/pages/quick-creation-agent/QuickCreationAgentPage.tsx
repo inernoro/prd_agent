@@ -697,10 +697,10 @@ export function QuickCreationAgentPage() {
       <Popover.Trigger asChild>
         <button type="button" data-qc="output-chip" data-output={kind} data-duration={kind === 'video' ? String(duration) : undefined} data-aspect={kind === 'video' ? aspect : undefined}
           aria-label={`做成${OUTPUT_LABEL[kind]}${kind === 'video' ? `，${durationLabel}` : ''}，点此更换`}
-          className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-2 text-[13px] text-token-primary hover-bg-soft max-md:h-11 max-md:px-1">
-          {kind === 'video' ? <Video size={15} className="text-token-muted" aria-hidden /> : <Globe size={15} className="text-token-muted" aria-hidden />}
+          className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-2 text-[13px] text-token-primary hover-bg-soft max-md:h-11 max-md:px-1 max-md:gap-1">
+          {kind === 'video' ? <Video size={15} className="text-token-muted max-[360px]:hidden" aria-hidden /> : <Globe size={15} className="text-token-muted" aria-hidden />}
           {OUTPUT_LABEL[kind]}{kind === 'video' && <span className="text-token-muted">{durationLabel.replace(/^约 /, '')}{aspect === 'portrait' && <span> · 竖屏</span>}</span>}
-          <ChevronDown size={13} className="text-token-muted" aria-hidden />
+          <ChevronDown size={13} className="text-token-muted max-[360px]:hidden" aria-hidden />
         </button>
       </Popover.Trigger>
       <Popover.Portal>
@@ -753,7 +753,7 @@ export function QuickCreationAgentPage() {
         </div>
       )}
       {brief && briefMatches && <BriefStrip session={brief} ready={briefReady} />}
-      <div className="qc-composer relative flex flex-col" data-listening={speech.listening ? 'true' : undefined}>
+      <div className="qc-composer relative flex flex-col max-[360px]:-mx-1" data-listening={speech.listening ? 'true' : undefined}>
         <AttachmentTray items={attachments} managing={panel?.mode === 'manage'} onRemove={removeAttachment} onManage={openManage} onOpen={openMaterial} />
         {attachments.length > 0 && <div className="mx-3 h-px bg-[var(--border-subtle)]" />}
         <label htmlFor="qc-ask" className="sr-only">发给快速创作</label>
@@ -770,7 +770,7 @@ export function QuickCreationAgentPage() {
           title={handoff ? `Enter ${submitLabel}` : `Enter 发给快速创作；Ctrl / ⌘ + Enter ${submitLabel}`}
           placeholder={placeholder}
           className="block w-full resize-none overflow-y-auto bg-transparent px-4 pb-1 pt-3.5 text-base leading-relaxed text-token-primary outline-none placeholder:text-token-muted sm:text-[15px]" />
-        <div className="flex min-w-0 items-center gap-0.5 px-2 pb-2 pt-1" data-qc="composer-tools">
+        <div className="flex min-w-0 items-center gap-0.5 px-2 pb-2 pt-1 max-md:flex-wrap max-md:gap-x-0 max-md:px-1" data-qc="composer-tools">
           <input ref={fileInput} type="file" accept=".md,.markdown,.txt,.png,.jpg,.jpeg,.webp" multiple hidden data-qc="file-input"
             onChange={e => {
               const files = Array.from(e.target.files ?? []);
@@ -819,7 +819,7 @@ export function QuickCreationAgentPage() {
                 aria-label="发给快速创作" title="发给快速创作" data-qc="brief-send" disabled={briefBusy || briefNeedsSync || !template}
                 onClick={() => void sendToBrief(ask)}>{pendingBrief ? <MapSpinner size={13} /> : <ArrowUp size={16} strokeWidth={2.4} aria-hidden />}</button>
             ) : (
-              <Button variant="primary" size="sm" className="qc-face qc-face-primary relative shrink-0 px-3"
+              <Button variant="primary" size="sm" className="qc-face qc-face-primary relative shrink-0 px-3 max-md:px-2"
                 disabled={!!quickBlockReason} onClick={quickSubmit} data-qc="submit"
                 data-block-reason={quickBlockReason ?? undefined} title={quickBlockReason ?? `${submitLabel}（Ctrl / ⌘ + Enter）`}
                 aria-describedby={showComposerStatus ? 'qc-composer-status' : undefined}>

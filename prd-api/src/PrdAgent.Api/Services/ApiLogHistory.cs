@@ -22,6 +22,9 @@ internal static partial class ApiLogQueries
         public BsonDateTime? Oldest { get; init; }
         public BsonDateTime? Floor { get; init; }
         public Checkpoint? Checkpoint { get; init; }
+        public ResumeProof? Proof { get; init; }
+        public BsonDocument? SharedPreview { get; init; }
+        public PreviewTail? Tail { get; init; }
         public long ReadStarted { get; init; }
         public Address? Completed { get; set; }
         public long End => Start + Keys.Count;
@@ -29,22 +32,30 @@ internal static partial class ApiLogQueries
         public bool IsBoundary(long offset) => End < Total && offset == End - 1;
     }
 
-    private sealed class QueryLifetime(TimeProvider clock)
+    private sealed class QueryLifetime(TimeProvider clock, DateTimeOffset? limit = null)
     {
-        private readonly DateTimeOffset _until = clock.GetUtcNow().AddMinutes(30);
+        private readonly DateTimeOffset _until = limit ?? clock.GetUtcNow().AddMinutes(30);
         private DateTimeOffset _idle = clock.GetUtcNow().AddMinutes(10);
-        public bool Expired => clock.GetUtcNow() >= _idle || clock.GetUtcNow() >= _until;
+        public DateTimeOffset AbsoluteEnd => _until;
+        public TimeProvider Clock => clock;
+        public DateTimeOffset Expires => _idle < _until ? _idle : _until;
+        public bool Expired => clock.GetUtcNow() >= Expires;
         public void Touch() => _idle = clock.GetUtcNow().AddMinutes(10);
     }
 
     private sealed class HistoryCache
     {
-        private const long MaxBytes = 32L * 1024 * 1024;
+        // 在旧的 32 MiB 预算内为一个默认窗口预留 1 MiB。只引用已有的不可变键，
+        // 原窗口淘汰后也不会突破上限。不保留查看者、翻页标识或正文。
+        private const long MaxBytes = 31L * 1024 * 1024;
         private readonly LinkedList<Block> _blocks = new();
         private long _bytes;
+        public volatile DefaultBaseline? DefaultProof;
 
         private void RemoveExpired()
         {
+            if (DefaultProof is { } saved && saved.Expired)
+                Interlocked.CompareExchange(ref DefaultProof, null, saved);
             for (var node = _blocks.Last; node != null;)
             {
                 var previous = node.Previous;
@@ -66,12 +77,17 @@ internal static partial class ApiLogQueries
             lock (_blocks)
             {
                 RemoveExpired();
+                Block? newest = null;
                 foreach (var block in _blocks)
                     if (block.Start == 0 && block.Address.Scope == scope && block.Total != null &&
-                        block.Keys.Count == take && block.Keys[^1].Time.HasValue &&
-                        (!checkpointOnly || block.Checkpoint != null))
-                        return block;
-                return null;
+                        block.Keys.Count == take && block.Keys[^1].Time.HasValue)
+                    {
+                        if (!checkpointOnly) return block;
+                        // 翻看旧页会调整 LRU 顺序，不能因此退回更早的核对边界。
+                        if (block.Checkpoint is { Source.Expired: false } &&
+                            (newest == null || block.ReadStarted > newest.ReadStarted)) newest = block;
+                    }
+                return newest;
             }
         }
 
@@ -174,7 +190,7 @@ internal static partial class ApiLogQueries
     private static async Task<HistoryPage> HistoryAsync(IMongoCollection<ApiRequestLog> logs,
         FilterDefinition<ApiRequestLog> filter, bool targeted, int page, int size, string viewer,
         string? historyKey, string? previewKey, long started, CancellationToken ct, TimeProvider? clock = null,
-        bool widePreview = false, bool trackOldest = false)
+        bool widePreview = false, bool trackOldest = false, ResumeCache? resume = null)
     {
         var offset = (long)(page - 1) * size;
         var cache = History.GetValue(logs.Database, _ => new HistoryCache());
@@ -213,14 +229,25 @@ internal static partial class ApiLogQueries
             var readStarted = Stopwatch.GetTimestamp();
             BsonDateTime? oldestTime = null;
             Checkpoint? checkpoint = null;
+            string? defaultScope = null;
+            var issueCookie = false;
             (Position[] keys, long count, long bytes) window;
-            if (initial && preview?.Floor is { } floor &&
+            // 历史结束时间逐渐远离写入端，有限预览可能足够翻页却不足以提供 30001 条的下界。
+            // 这时全量取前 N，同时保留最早时间和核对边界，避免补选开始日期和刷新各重算一次。
+            var dated = preview != null && cutoff.At == null && (trackOldest || widePreview) &&
+                (broad || Describe(filter, viewer, size, widePreview: true).Broad);
+            if (initial && preview != null && (preview.Floor != null || dated) &&
                 (trackOldest || (broad && (cutoff.At.HasValue || widePreview))) && SupportsCheckpoints(logs))
             {
                 var previous = trackOldest ? null : cache.PreviousWindow(scope, take, checkpointOnly: true);
-                var fresh = await RefreshAsync(logs, filter, cutoff, previous, take, floor, trackOldest, started, ct);
+                defaultScope = DefaultScope(filter, cutoff, size);
+                if (previous == null && defaultScope != null)
+                    previous = Restore(cache, defaultScope, logs, scope, preview.Lifetime.Clock, resume, preview.SharedPreview);
+                var fresh = await RefreshAsync(logs, filter, cutoff, previous, take, preview.Floor, trackOldest, preview.Lifetime, started, ct, preview.Tail);
                 window = fresh.Window;
                 checkpoint = fresh.Checkpoint;
+                issueCookie = checkpoint != null && (!checkpoint.Verified ||
+                    previous?.Checkpoint?.Verified == false || previous?.Proof?.Server == true);
                 oldestTime = fresh.Oldest;
             }
             else
@@ -244,6 +271,8 @@ internal static partial class ApiLogQueries
                 ReadStarted = readStarted,
                 Oldest = oldestTime, Checkpoint = checkpoint
             };
+            if (defaultScope != null && checkpoint != null)
+                await SaveAsync(cache, defaultScope, logs, next, resume, issueCookie, ct);
             if (next.Total > size || preview != null) cache.Add(next);
             if (preview != null) preview.Completed = next.Address;
             return next;

@@ -213,3 +213,15 @@
   .hc-doc-mobile-meta{display:block;padding-bottom:14px;margin-bottom:18px;border-bottom:1px solid var(--writing-ln);font-size:12.5px;color:var(--writing-ink3)}
   .hc-mobile-panel-controls{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:10px 0;border-bottom:1px solid var(--writing-ln)}
 }
+
+@media (max-width: 767px) {
+  .hosted-collection .hc-mobile-top > a,
+  .hosted-collection .hc-mobile-top .ib,
+  .hosted-collection .hc-index :is(.hc-between > .btn, .seg > button) {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: var(--mobile-min-touch);
+    min-height: var(--mobile-min-touch);
+  }
+}

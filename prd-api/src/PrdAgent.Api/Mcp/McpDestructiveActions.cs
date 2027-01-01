@@ -233,6 +233,11 @@ public static class McpDestructiveActions
         if (string.IsNullOrEmpty(normalized)) return false;
 
         if (IsExternalShareCreationPath(normalized)) return true;
+        // 受管节点退役通过 POST 删除，工具列表和调用都沿用禁止删除限制。
+        if (string.Equals(httpMethod, "POST", StringComparison.OrdinalIgnoreCase)
+            && normalized.EndsWith("/retire", StringComparison.OrdinalIgnoreCase)
+            && McpBuiltinTools.PathTemplateMatches(McpBuiltinTools.PublisherRetireNodeRoute, normalized))
+            return true;
 
         var slash = normalized.LastIndexOf('/');
         var last = slash >= 0 ? normalized[(slash + 1)..] : normalized;

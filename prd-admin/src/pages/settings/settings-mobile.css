@@ -1,0 +1,92 @@
+@media (max-width: 767px) {
+  .imagery-settings {
+    height: 100%;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    overflow-wrap: anywhere;
+    padding: 4px 4px max(24px, env(safe-area-inset-bottom));
+  }
+  .imagery-settings > * { flex-shrink: 0; }
+  .imagery-setup { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
+  .imagery-setup .text-sm, .imagery-heading > :first-child { font-weight: 650; font-size: 16px; }
+  .imagery-setup .text-xs, .imagery-settings .text-\[11px\] {
+    font-size: 13px;
+    line-height: 1.55;
+  }
+  .imagery-settings button, .imagery-batch summary { min-height: 44px; font-size: 14px; }
+  .imagery-settings .map-btn.map-btn-size-sm { min-height: 44px; }
+  .imagery-batch { width: 100%; }
+  .imagery-batch summary { font-weight: 600; line-height: 44px; color: var(--text-primary); cursor: pointer; }
+  .imagery-batch > div { flex-direction: column; align-items: stretch; }
+  .imagery-batch > button { width: 100%; }
+  .imagery-group { background: transparent !important; border: 0 !important; }
+  .imagery-heading { gap: 4px 8px; padding: 0 !important; border: 0 !important; }
+  .imagery-heading > .truncate { flex-basis: 100%; white-space: normal; }
+  .imagery-slot {
+    display: grid;
+    grid-template-columns: 92px minmax(0, 1fr);
+    gap: 4px 12px;
+    padding: 12px 0 !important;
+    border: 0 !important;
+  }
+  .imagery-slot > button { width: 92px !important; height: 68px !important; }
+  .imagery-slot .truncate { white-space: normal; }
+  .imagery-slot .items-baseline { flex-wrap: wrap; gap: 2px 8px; }
+  .imagery-slot .items-baseline > span { max-width: 100%; margin: 0; }
+  .imagery-slot .items-baseline > :first-child { flex-basis: 100%; font-weight: 600; font-size: 15px; }
+  .imagery-actions { grid-column: 1 / -1; justify-content: flex-end; gap: 12px; }
+  .imagery-settings .imagery-actions button { background: transparent; border: 0; box-shadow: none; }
+  .imagery-settings .imagery-actions button::after { display: none; }
+
+  .role-actions { padding: 4px 16px 16px; }
+  .role-actions > div { flex-direction: column; gap: 4px; }
+  .role-actions button {
+    width: 100%;
+    height: auto;
+    min-height: 44px;
+    padding: 8px;
+    border: 0 !important;
+    background: transparent !important;
+    color: var(--text-primary) !important;
+    font-size: 15px;
+    font-weight: 600;
+    overflow-wrap: anywhere;
+    justify-content: flex-start;
+    gap: 8px;
+    text-align: left;
+  }
+  .role-permission { overflow-wrap: anywhere; }
+  .role-permission summary {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 48px;
+    font-size: 14px;
+    color: var(--text-primary);
+    cursor: pointer;
+    list-style: none;
+  }
+  .role-permission summary::-webkit-details-marker { display: none; }
+  .role-permission summary::after {
+    content: "";
+    width: 7px;
+    height: 7px;
+    margin: 0 4px;
+    border-right: 1.5px solid;
+    border-bottom: 1.5px solid;
+    transform: rotate(-45deg);
+  }
+  .role-permission[open] summary::after { transform: rotate(45deg); }
+  /* 原来的权限弹窗宽度介于 360 和 420 之间，缩窄时保留关闭和保存操作。 */
+  .role-settings .fixed.z-50 {
+    max-width: calc(100% - 24px);
+    max-height: 86dvh;
+    overflow-y: auto;
+    overflow-wrap: anywhere;
+    overscroll-behavior: contain;
+  }
+  .role-settings .fixed.z-50 > .flex { flex-wrap: wrap; }
+  .role-settings .fixed.z-50 > .flex > div { min-width: 0; flex-wrap: wrap; }
+  .role-settings .fixed.z-50 button { min-height: 44px; min-width: 44px; }
+}
