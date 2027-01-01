@@ -5,6 +5,7 @@ using MongoDB.Driver;
 using PrdAgent.Core.Interfaces;
 using PrdAgent.Core.Models;
 using PrdAgent.Infrastructure.Database;
+using PrdAgent.Infrastructure.Services.DocumentStore;
 using KnowledgeBaseStore = PrdAgent.Core.Models.DocumentStore;
 
 namespace PrdAgent.Infrastructure.Services.AgentTools.Tools;
@@ -187,12 +188,12 @@ public sealed class ChatSaveNoteTool : IAgentTool
         if (string.IsNullOrWhiteSpace(content))
             return AgentToolInvokeResult.Fail("chat_content_required", "content 不能为空");
 
-        var store = await ResolveStoreAsync(userId, ChatToolSupport.Str(input, "storeId"), ct);
+        using var scope = _scopeFactory.CreateScope();
+        var store = await ResolveStoreAsync(userId, ChatToolSupport.Str(input, "storeId"), scope.ServiceProvider, ct);
         if (store == null)
             return AgentToolInvokeResult.Fail("chat_store_not_found", "指定的知识库空间不存在或你没有权限");
 
         // 正文走已有的文档服务，保证与手工新建的条目读法一致（知识库读工具按 DocumentId 取正文）。
-        using var scope = _scopeFactory.CreateScope();
         var documents = scope.ServiceProvider.GetRequiredService<IDocumentService>();
         var parsed = await documents.ParseAsync(content!);
         parsed.Title = title!;
@@ -204,6 +205,8 @@ public sealed class ChatSaveNoteTool : IAgentTool
             StoreId = store.Id,
             DocumentId = parsed.Id,
             Title = title!,
+            // 标题与正文由工具分别提供。正文首行可能只是数量或集合点。
+            Metadata = new() { ["kind"] = "chat-note" },
             Summary = content!.Length > 200 ? content[..200].Trim() : content.Trim(),
             SourceType = DocumentSourceType.Import,
             ContentType = "text/markdown",
@@ -237,10 +240,19 @@ public sealed class ChatSaveNoteTool : IAgentTool
     }
 
     /// <summary>指定了空间就用指定的（且必须有权限）；没指定就找默认笔记空间，没有就建一个。</summary>
-    private async Task<KnowledgeBaseStore?> ResolveStoreAsync(string userId, string? storeId, CancellationToken ct)
+    private async Task<KnowledgeBaseStore?> ResolveStoreAsync(
+        string userId, string? storeId, IServiceProvider services, CancellationToken ct)
     {
         if (!string.IsNullOrWhiteSpace(storeId))
-            return await KnowledgeBaseReadonlyToolSupport.FindAccessibleStoreAsync(_db, storeId!, userId, ct);
+        {
+            var store = await _db.DocumentStores.Find(s => s.Id == storeId).FirstOrDefaultAsync(ct);
+            if (store == null || store.OwnerId == userId) return store;
+            var teams = await services.GetRequiredService<ITeamService>().GetMyTeamIdsAsync(userId, ct);
+            var access = new DocumentStoreAccess(_db, () =>
+                services.GetRequiredService<IAdminPermissionService>()
+                    .GetEffectivePermissionsAsync(userId, isRoot: false, ct), ct: ct);
+            return await access.CanWriteStoreAsync(store, userId, teams) ? store : null;
+        }
 
         var existing = await _db.DocumentStores
             .Find(Builders<KnowledgeBaseStore>.Filter.Eq(x => x.OwnerId, userId)

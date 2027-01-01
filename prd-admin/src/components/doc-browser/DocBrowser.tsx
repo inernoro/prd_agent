@@ -26,6 +26,7 @@ import {
   ZoomIn, ZoomOut,
 } from 'lucide-react';
 import { parseFrontmatter } from '@/lib/frontmatter';
+import { resolveEntryTitle as getDisplayTitle, usesContentTitle } from '@/lib/contentTitle';
 import { getFileTypeConfig } from '@/lib/fileTypeRegistry';
 import { lazy, Suspense } from 'react';
 import '@uiw/react-md-editor/markdown-editor.css';
@@ -538,7 +539,7 @@ export type DocBrowserProps = {
    */
   sidebarHeader?: React.ReactNode;
   /**
-   * 列表标题默认显示模式：true=正文第一行(默认)，false=文件名/entry.title。
+   * 列表标题默认显示模式：true=正文第一行，false=文件名/entry.title。未传时对话笔记默认使用保存的标题，其余仍取正文。
    * 结构化知识库（用户会主动重命名条目）应传 false，否则重命名被正文首行覆盖、看起来"不生效"。
    * 用户仍可用顶部「正文标题/文件名」开关切换。
    */
@@ -647,15 +648,6 @@ function RowSlotView({ slot, entry }: { slot: RowSlot; entry: DocBrowserEntry })
   if (!verdict) return null;
   const tier = entry.metadata?.tier;
   return <span className="doc-row-slot" style={{ color: verdict.color }} title={`验收结论：${verdict.label}${tier ? ` · 档位 ${tier}` : ''}`}>{verdict.label}{tier ? ` ${tier}` : ''}</span>;
-}
-
-// ── 获取文档显示标题 ──
-function getDisplayTitle(entry: DocBrowserEntry, useContentTitle: boolean, contentFirstLines: Map<string, string>): string {
-  if (entry.isFolder) return entry.title;
-  if (!useContentTitle) return entry.title;
-  const firstLine = contentFirstLines.get(entry.id);
-  if (firstLine) return firstLine;
-  return entry.title;
 }
 
 // ── 判断 entry 可以发起的 Agent 操作 ──
@@ -1050,7 +1042,7 @@ function TreeNode({
   pinnedEntryIds: Set<string>;
   folderPrimaryMap: Map<string, string>;
   expandedFolders: Set<string>;
-  useContentTitle: boolean;
+  useContentTitle: boolean | undefined;
   showUpdatedTime: boolean;
   /** 「筛选」里打开「显示标签」后，有标签的行多占一行 */
   showTags: boolean;
@@ -1452,7 +1444,7 @@ export function DocBrowser({
   const [expandedFolders, setExpandedFolders] = useState<Set<string>>(new Set());
   const [creatingFolder, setCreatingFolder] = useState(false);
   const [newFolderName, setNewFolderName] = useState('');
-  const [useContentTitle, setUseContentTitle] = useState(defaultUseContentTitle ?? true);
+  const [useContentTitle, setUseContentTitle] = useState<boolean | undefined>(defaultUseContentTitle);
   const [showUpdatedTime, setShowUpdatedTime] = useState<boolean>(() => {
     const saved = sessionStorage.getItem('doc-browser-show-updated-time');
     if (saved === '1') return true;
@@ -3146,7 +3138,7 @@ export function DocBrowser({
                   { value: 'content', label: '正文标题', title: '用正文第一行作为列表标题' },
                   { value: 'file', label: '文件名', title: '用文件名作为列表标题' },
                 ]}
-                value={useContentTitle ? 'content' : 'file'}
+                value={usesContentTitle(selectedEntryData ?? entries.find(e => !e.isFolder), useContentTitle) ? 'content' : 'file'}
                 onChange={(value) => setUseContentTitle(value === 'content')} />
             </div>
 
