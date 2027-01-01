@@ -68,6 +68,8 @@ export interface ServerEventLogStoreOptions {
 
 export interface ServerEventLogSink {
   record(record: Omit<ServerEventRecord, '_id' | 'ts'> & { ts?: Date | string }): void;
+  /** 只用于关联异步写入，返回值并不代表落盘成功。 */
+  queueRecord?(record: Omit<ServerEventRecord, '_id' | 'ts'> & { ts?: Date | string }): string | undefined;
   recordImmediate?(record: Omit<ServerEventRecord, '_id' | 'ts'> & { ts?: Date | string }): Promise<void>;
   previewCopies?: {
     stage(record: Omit<ServerEventRecord, '_id' | 'ts'>): Promise<ServerEventRecord>;
@@ -380,6 +382,10 @@ export class ServerEventLogStore implements ServerEventLogSink {
   }
 
   record(record: Omit<ServerEventRecord, '_id' | 'ts'> & { ts?: Date | string }): void {
+    this.queueRecord(record);
+  }
+
+  queueRecord(record: Omit<ServerEventRecord, '_id' | 'ts'> & { ts?: Date | string }): string | undefined {
     const collection = this.collectionForSource(record.source);
     if (!collection) return;
     const doc = this.buildDocument(record);
@@ -393,6 +399,7 @@ export class ServerEventLogStore implements ServerEventLogSink {
       .catch((err) => {
         console.warn(`[server-event-log] write failed: ${(err as Error).message}`);
       });
+    return doc._id;
   }
 
   async recordImmediate(record: Omit<ServerEventRecord, '_id' | 'ts'> & { ts?: Date | string }): Promise<void> {
