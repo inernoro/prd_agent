@@ -30,7 +30,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { StateService } from './state.js';
 import { servingRuntime } from './service-runtime.js';
-import { previewCacheScope } from './preview-cache-policy.js';
+import { previewCacheScope, type ManifestLookup } from './preview-cache-policy.js';
 import { previewLoginHint } from './hosted-sso.js';
 import type { BranchEntry, BuildProfile } from '../types.js';
 import { resolveEffectiveProfile } from './container.js';
@@ -56,6 +56,7 @@ export { ROUTABLE_SERVICE_STATUSES } from './route-conventions.js';
 
 export interface ForwarderRoutePublisherOptions {
   state: StateService;
+  manifestLookup?: ManifestLookup;
   /** 输出 JSON 路径（绝对路径推荐，相对路径基于 process.cwd() 解析） */
   outputPath: string;
   /** 根域名列表（CDS_ROOT_DOMAINS 解析结果），不能为空 */
@@ -333,7 +334,9 @@ export class ForwarderRoutePublisher {
           // 每条路由都带上它把流量交给谁：响应头 X-CDS-Profile 与路由判定查询据此回答「落到了谁」
           base = { ...base, profileId };
           const projectId = branch.projectId;
-          const previewCache = previewCacheScope(project, { projectId, branchId: branch.id, profileId, host: base.host });
+          const previewCache = previewCacheScope(project, {
+            projectId, branchId: branch.id, profileId, host: base.host, upstreamPort: base.upstreamPort,
+          }, this.opts.manifestLookup);
           if (previewCache) base = { ...base, projectId, previewCache };
           if (login?.host === base.host && !override && !replicaByProfile.has(profileId)
             && (!base.pathPrefix || base.pathPrefix === '/')) base.previewLoginIssuer = login.issuer;
