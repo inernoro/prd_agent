@@ -11,6 +11,8 @@ const source = ts.createSourceFile('ArticleIllustrationEditorPage.tsx',
 function actual(name: string) {
   const found: ts.Node[] = [];
   function visit(node: ts.Node) {
+    if (name === 'autosaveEffect' && ts.isCallExpression(node) && node.expression.getText(source) === 'useEffect'
+      && node.arguments[1]?.getText(source).includes('debouncedArticleContent')) found.push(node.arguments[0]!);
     if (ts.isFunctionDeclaration(node) && node.name?.text === name) found.push(node);
     if (ts.isVariableDeclaration(node) && node.name.getText(source) === name && node.initializer) {
       found.push(ts.isCallExpression(node.initializer) ? node.initializer.arguments[0]! : node.initializer);
@@ -30,11 +32,15 @@ function deferred<T>() {
 function harness() {
   const state = { article: '', phase: 0, uploaded: '', markers: [] as unknown[], withMarkers: '', withImages: '', restored: false };
   const response = deferred<unknown>();
-  const getDetail = vi.fn(() => response.promise), save = vi.fn(async () => ({ success: true }));
+  const getDetail = vi.fn(() => response.promise);
+  const save = vi.fn(async ({ id, articleContent }: { id: string; articleContent: string }) =>
+    ({ success: true, data: { workspace: { id, articleContent } } }));
   const prompts = vi.fn(async () => {}), choice = vi.fn();
   const pendingPrompt = { current: null as string | null };
   const scope = {
     workspaceId: 'synthetic-workspace', articleMutationVersionRef: { current: 0 },
+    confirmedArticleRef: { current: undefined as string | undefined },
+    pendingArticleSave: { current: Promise.resolve(true) },
     getVisualAgentWorkspaceDetail: getDetail, updateVisualAgentWorkspace: save,
     setArticleContent: (value: string) => { state.article = value; },
     setArticleWithMarkers: (value: string) => { state.withMarkers = value; },
@@ -50,6 +56,8 @@ function harness() {
     pendingSelectedPromptIdRef: pendingPrompt, loadLiteraryPrompts: prompts,
     toast: { error: vi.fn(), warning: vi.fn() }, setIsDragging: vi.fn(), fileInputRef: { current: { value: 'old' } },
   };
+  Object.assign(scope, { saveArticle: runInNewContext(actual('saveArticle'), scope) });
+  Object.assign(scope, { uploadArticle: runInNewContext(actual('uploadArticle'), scope) });
   const load = runInNewContext(actual('loadWorkspace'), scope) as () => Promise<void>;
   const fileUpload = runInNewContext(actual('handleFileUpload'), scope) as (event: unknown) => Promise<void>;
   const drop = runInNewContext(actual('handleDrop'), scope) as (event: unknown) => Promise<void>;
@@ -62,8 +70,78 @@ function harness() {
     return kind === 'file' ? fileUpload({ target: { files: [file] } })
       : drop({ dataTransfer: { files: [file] }, preventDefault: vi.fn(), stopPropagation: vi.fn() });
   };
-  return { state, response, load, upload, detail, getDetail, save, prompts, choice, pendingPrompt, scope };
+  const autosave = async (text = state.article) => {
+    Object.assign(scope, { articleContent: text, debouncedArticleContent: text, phase: state.phase, isBusy: false });
+    runInNewContext(actual('autosaveEffect'), scope)();
+    await scope.pendingArticleSave.current;
+  };
+  return { state, response, load, upload, autosave, detail, getDetail, save, prompts, choice, pendingPrompt, scope };
 }
+
+describe('草稿信号只对应实际写入', () => {
+  it.each(['file', 'drop'] as const)('%s 上传后防抖到期不重复提交，刷新也不提交', async kind => {
+    const h = harness();
+    await h.upload(kind);
+    await h.autosave();
+    expect(h.save).toHaveBeenCalledOnce();
+    const reopened = harness();
+    reopened.response.resolve({ success: true, data: { workspace: {
+      articleContent: h.state.article, articleWorkflow: { phase: 1 },
+    } } });
+    await reopened.load();
+    expect(reopened.state.phase).toBe(1);
+    expect(reopened.state.article).toBe(h.state.article);
+    await reopened.autosave();
+    expect(reopened.save).not.toHaveBeenCalled();
+  });
+
+  it('编辑锚点时保存一次，撤销到先前正文也应写回', async () => {
+    const h = harness();
+    await h.upload('file');
+    const original = h.state.article, changed = original + '\n\n[IMG]';
+    await h.autosave(changed);
+    await h.autosave(changed);
+    await h.autosave(original);
+    expect(h.save.mock.calls.map(([r]) => r.articleContent)).toEqual([original, changed, original]);
+  });
+
+  it('上传慢于防抖时限，排队的相同正文在上传确认后跳过', async () => {
+    const h = harness(), response = deferred<Awaited<ReturnType<typeof h.save>>>();
+    h.state.phase = 1;
+    h.save.mockImplementationOnce(() => response.promise);
+    const uploading = h.upload('drop');
+    await vi.waitFor(() => expect(h.save).toHaveBeenCalledOnce());
+    const saving = h.autosave();
+    response.resolve({ success: true, data: { workspace: { id: h.scope.workspaceId, articleContent: h.state.article } } });
+    await Promise.all([uploading, saving]);
+    expect(h.save).toHaveBeenCalledOnce();
+  });
+
+  it('前一笔还在写入时撤销，按前一笔实际回执决定是否写回', async () => {
+    const h = harness(), response = deferred<Awaited<ReturnType<typeof h.save>>>();
+    await h.upload('file');
+    h.save.mockImplementationOnce(() => response.promise);
+    const changing = h.autosave('带锚点的正文');
+    await vi.waitFor(() => expect(h.save).toHaveBeenCalledTimes(2));
+    const undoing = h.autosave(h.state.article);
+    response.resolve({ success: true, data: { workspace: { id: h.scope.workspaceId, articleContent: '带锚点的正文' } } });
+    await Promise.all([changing, undoing]);
+    expect(h.save).toHaveBeenCalledTimes(3);
+    expect(h.save.mock.calls[2][0].articleContent).toBe(h.state.article);
+  });
+
+  it('正文回执不一致时不承认保存，也不挡住重试', async () => {
+    const h = harness();
+    h.save.mockResolvedValueOnce({ success: true, data: { workspace: { id: h.scope.workspaceId, articleContent: '旧文章' } } });
+    await h.upload('file');
+    expect(h.state.phase).toBe(0);
+    expect(h.scope.toast.error).toHaveBeenCalledOnce();
+    await h.upload('file');
+    expect(h.state.phase).toBe(1);
+    await h.autosave();
+    expect(h.save).toHaveBeenCalledTimes(2);
+  });
+});
 
 describe('文章上传与迟到工作区响应', () => {
   it.each(['file', 'drop'] as const)('%s上传成功后，旧详情不能覆盖正文和工作流阶段，提示词配置仍恢复', async kind => {

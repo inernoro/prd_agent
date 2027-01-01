@@ -1,6 +1,7 @@
+import { AiComposer } from '@/components/design/AiComposer';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { X, Sparkles, Square, Download, Trash2, Eye, FileText, Cpu, Share2, Link as LinkIcon, Globe, Maximize2, Minimize2, Palette, ExternalLink } from 'lucide-react';
+import { X, Sparkles, Download, Trash2, Eye, FileText, Cpu, Share2, Link as LinkIcon, Globe, Maximize2, Minimize2, Palette, ExternalLink } from 'lucide-react';
 import { Button } from '@/components/design/Button';
 import { MapSpinner, MapSectionLoader } from '@/components/ui/VideoLoader';
 import { StreamingText } from '@/components/streaming/StreamingText';
@@ -223,7 +224,14 @@ export function BriefingGenerateModal({ projectId, styles, onClose, onDone }: { 
 
   useEffect(() => () => { abortRef.current?.abort(); }, []);
 
+  const stop = () => {
+    abortRef.current?.abort();
+    abortRef.current = null;
+    setPhase('idle');
+  };
+
   const start = async () => {
+    if (abortRef.current) return;
     const range = period === 'custom'
       ? (customFrom && customTo && customFrom <= customTo ? { from: customFrom, to: customTo } : null)
       : presetRange(period);
@@ -234,13 +242,13 @@ export function BriefingGenerateModal({ projectId, styles, onClose, onDone }: { 
     let briefingId = '';
     let failed: string | null = null;
     try {
-      await connectSse({
+      const result = await connectSse({
         url: api.pm.projects.briefingsGenerate(encodeURIComponent(projectId)),
         method: 'POST',
         body: { style, from: range?.from, to: range?.to, note: note.trim() || undefined },
         signal: controller.signal,
         onEvent: (evt) => {
-          if (!evt.data) return;
+          if (controller.signal.aborted || !evt.data) return;
           try {
             const data = JSON.parse(evt.data) as Record<string, string | undefined>;
             if (evt.event === 'stage') setStageMsg(data.message || '');
@@ -252,28 +260,31 @@ export function BriefingGenerateModal({ projectId, styles, onClose, onDone }: { 
           } catch { /* ignore */ }
         },
       });
-    } catch { /* aborted / network */ }
-    abortRef.current = null;
+      if (result && !result.success) failed = result.errorMessage || '连接中断';
+    } catch { failed = '连接中断'; }
+    if (controller.signal.aborted) return;
     if (briefingId) {
       const res = await getPmBriefing(briefingId);
-      if (res.success) { onDone(res.data); return; }
+      if (controller.signal.aborted) return;
+      if (res.success) { abortRef.current = null; onDone(res.data); return; }
       failed = res.error?.message || '简报加载失败';
     }
+    abortRef.current = null;
     if (failed) toast.error('生成失败', failed);
     setPhase('failed');
   };
 
   const modal = (
     <div className="surface-backdrop fixed inset-0 z-[100] flex items-center justify-center p-4">
-      <div className="rounded-xl border flex flex-col w-full" style={{ maxWidth: 720, height: '70vh', maxHeight: '70vh', background: 'var(--bg-elevated)', borderColor: 'var(--border-subtle)' }} onClick={(e) => e.stopPropagation()}>
+      <div className="rounded-xl border flex flex-col w-full" style={{ maxWidth: 720, height: '70dvh', maxHeight: '70dvh', background: 'var(--bg-elevated)', borderColor: 'var(--border-subtle)' }} onClick={(e) => e.stopPropagation()}>
         <div className="flex items-center gap-2 px-5 py-4 shrink-0 border-b" style={{ borderColor: 'var(--border-subtle)' }}>
           <Sparkles size={17} style={{ color: '#2563EB' }} />
           <div className="text-[15px] font-semibold" style={{ color: 'var(--text-primary)' }}>AI 生成项目简报</div>
           {model && <span className="text-[11px] font-mono ml-2" style={{ color: 'var(--text-muted)' }}>{model}</span>}
-          <button onClick={() => { abortRef.current?.abort(); onClose(); }} className="ml-auto p-1 rounded hover:opacity-70 shrink-0" style={{ color: 'var(--text-muted)' }}><X size={18} /></button>
+          <button aria-label="关闭生成简报" onClick={() => { abortRef.current?.abort(); onClose(); }} className="ml-auto p-1 rounded hover:opacity-70 shrink-0" style={{ color: 'var(--text-muted)' }}><X size={18} /></button>
         </div>
         <div className="flex-1 px-5 py-4 flex flex-col gap-3" style={{ minHeight: 0, overflowY: 'auto', overscrollBehavior: 'contain' }}>
-          {phase === 'idle' && (
+          {phase !== 'streaming' && (
             <>
               <div className="text-[12.5px]" style={{ color: 'var(--text-muted)' }}>
                 将汇总本项目的目标 / 里程碑 / 任务 / 风险实时数据，AI 撰写对外简报并渲染为可分享的 HTML 页。
@@ -305,18 +316,13 @@ export function BriefingGenerateModal({ projectId, styles, onClose, onDone }: { 
               )}
               <div className="text-[12px] font-medium" style={{ color: 'var(--text-secondary)' }}>风格</div>
               <StylePicker styles={styles} value={style} onChange={setStyle} />
-              <div className="text-[12px] font-medium" style={{ color: 'var(--text-secondary)' }}>补充要求<span className="font-normal" style={{ color: 'var(--text-muted)' }}>（可选，自然语言）</span></div>
-              <textarea value={note} onChange={(e) => setNote(e.target.value)} rows={2}
-                placeholder="例如：突出风险与求助事项；语气更正式；给管理层看，少讲技术细节"
-                className="text-[12px] rounded-md px-2.5 py-2 outline-none border resize-none"
-                style={{ background: 'var(--bg-input)', borderColor: 'var(--border-subtle)', color: 'var(--text-primary)' }} />
             </>
           )}
           {phase === 'streaming' && (
             <>
               <div className="flex items-center gap-2 text-[12px]" style={{ color: '#2563EB' }}><MapSpinner size={14} /> {stageMsg}</div>
-              {thinking && <div className="rounded-lg px-3 py-2 text-[12px]" style={{ background: 'var(--bg-base)', color: 'var(--text-muted)', maxHeight: 140, overflowY: 'auto' }}><StreamingText text={thinking} streaming mode="blur" /></div>}
-              {content && <div className="rounded-lg px-3 py-2 text-[12px] font-mono" style={{ background: 'var(--bg-base)', color: 'var(--text-secondary)' }}><StreamingText text={content} streaming mode="blur" /></div>}
+              {thinking && <div className="rounded-lg px-3 py-2 text-[12px]" style={{ background: 'var(--bg-base)', color: 'var(--text-muted)', maxHeight: 140, overflowY: 'auto' }}><StreamingText text={thinking} streaming /></div>}
+              {content && <div className="rounded-lg px-3 py-2 text-[12px] font-mono" style={{ background: 'var(--bg-base)', color: 'var(--text-secondary)' }}><StreamingText text={content} streaming /></div>}
             </>
           )}
           {phase === 'failed' && (
@@ -324,14 +330,10 @@ export function BriefingGenerateModal({ projectId, styles, onClose, onDone }: { 
           )}
         </div>
         <div className="flex justify-end gap-2 px-5 py-3.5 shrink-0 border-t" style={{ borderColor: 'var(--border-subtle)' }}>
-          {phase === 'streaming'
-            ? <Button variant="secondary" onClick={() => { abortRef.current?.abort(); onClose(); }}><Square size={13} />停止</Button>
-            : (
-              <>
-                <Button variant="ghost" onClick={onClose}>取消</Button>
-                <Button variant="primary" onClick={start}><Sparkles size={14} />{phase === 'failed' ? '重新生成' : '开始生成'}</Button>
-              </>
-            )}
+          <AiComposer value={note} onChange={setNote} showLabel multilineOnly
+            label="补充要求" placeholder="补充要求（可选），如突出风险和需要协助的事项"
+            busy={phase === 'streaming'} blocked={phase === 'streaming'} onStop={stop} stopLabel="停止生成"
+            onSubmit={start} sendLabel={phase === 'failed' ? '重新生成' : '开始生成'} />
         </div>
       </div>
     </div>

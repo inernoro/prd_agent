@@ -10,6 +10,7 @@
  *
  * 状态判定在 `organizeStyles.ts` 里，是纯函数、有单测；这里只负责画。
  */
+import { AiComposer } from '@/components/design/AiComposer';
 import { useEffect, useMemo, useState } from 'react';
 import { Plus } from 'lucide-react';
 import { listTranscribeStyles } from '@/services/real/documentStore';
@@ -166,35 +167,17 @@ export function OrganizeStylePanel({
       )}
 
       {allowCustom && customOpen && (
-        <div
-          className="mt-2.5 rounded-xl p-3"
-          style={{ border: '1px dashed var(--border-default)', background: 'var(--bg-card)' }}
-        >
-          <textarea
-            value={customPrompt}
-            onChange={(event) => setCustomPrompt(event.target.value)}
-            rows={3}
-            autoFocus
-            placeholder="想要什么样的整理？例如：按人物分段，只保留结论和待办"
-            aria-label="自定义整理要求"
-            className="w-full resize-none bg-transparent text-[13px] leading-relaxed outline-none"
-            style={{ color: 'var(--text-primary)' }}
-          />
-          <div className="mt-2 flex items-center gap-2">
-            <button
-              type="button"
-              disabled={!customPrompt.trim()}
-              onClick={() => {
-                const prompt = customPrompt.trim();
-                if (!prompt) return;
-                setCustomOpen(false);
-                onPick('custom', prompt);
-              }}
-              className="flex min-h-9 min-w-[64px] cursor-pointer items-center justify-center rounded-md px-4 text-[12px] font-semibold disabled:opacity-50"
-              style={{ background: 'var(--accent-fg-info)', color: 'var(--bg-card)' }}
-            >
-              开始整理
-            </button>
+        <div className="mt-2.5">
+          <AiComposer value={customPrompt} onChange={setCustomPrompt}
+            label="自定义整理要求" placeholder="想怎么整理？如按人物分段，只保留结论和待办"
+            textareaProps={{ autoFocus: true }} showLabel sendLabel="开始整理" disabled={!customPrompt.trim()}
+            onSubmit={() => {
+              const prompt = customPrompt.trim();
+              if (!prompt) return;
+              setCustomOpen(false);
+              onPick('custom', prompt);
+            }} />
+          <div className="flex justify-end mt-2">
             <button
               type="button"
               onClick={() => setCustomOpen(false)}

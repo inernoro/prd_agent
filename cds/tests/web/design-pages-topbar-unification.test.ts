@@ -57,9 +57,31 @@ describe('4 个同类设计页大小窗口顶栏统一收口与 375 P0 防回归
     const fwCss = read('pages/design-workspace/design-framework-v2.css');
     expect(fwCss).toContain('grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);');
     expect(fwCss).toContain('.fw2-studio-bar--mobile');
-    expect(fwCss).toContain('.fw2-mobile-sheet-backdrop');
+    expect(fwCss).toContain('.fw2-mobile-sheet-overlay');
+    expect(fwCss).toContain('.fw2-mobile-sheet');
     expect(fwCss).toContain('.fw2-studio-stage[data-mobile-single=\'true\']');
     expect(fwCss).toMatch(/\.fw2-more-popover\s*\{[\s\S]*z-index:\s*60;/);
+  });
+
+  it('设计草稿页：桌面右上角主按钮对称收敛为「演示 / 退出演示」（导出收进 ...），单击画框激活交互且不改写 scrolling 属性', () => {
+    const boardTsx = read('pages/design-workspace/DesignBoardCanvas.tsx');
+    const boardCss = read('pages/design-workspace/design-board.css');
+    const sharedTs = readFileSync(path.resolve(__dirname, '../../src/shared/design-board.ts'), 'utf8');
+
+    // Desktop Canvas & All-Artifacts topbar: Present is the sole primary CTA, Export lives inside '...' popover
+    expect(boardTsx).toMatch(
+      /data-testid="board-more-tools-popover"[\s\S]*?data-testid="board-open-export-btn"[\s\S]*?<\/details>\s*<button[\s\S]*?className="db-u-btn db-u-btn--primary"\s*data-testid="board-open-present-btn"/,
+    );
+    // Desktop Present topbar: primary exit CTA explicitly reads 「退出演示」
+    expect(boardTsx).toMatch(
+      /data-testid="present-exit-btn"[\s\S]*?<span>退出演示<\/span>/,
+    );
+    // '...' overflow menu stays mounted on all desktop widths so Export is always reachable
+    expect(boardCss).toMatch(/\.db-topbar-more-menu\s*\{\s*position:\s*relative;\s*display:\s*inline-flex;\s*\}/);
+    // Iframe keeps strict sandbox="allow-scripts" without mutating legacy scrolling attribute on interactive toggle
+    expect(boardTsx).toContain('sandbox="allow-scripts"');
+    expect(boardTsx).not.toContain("scrolling={interactive ? 'auto' : 'no'}");
+    expect(sharedTs).toContain('scrollbar-width:none');
   });
 
   it('项目级零历史新会话工程化能力链路（AGENTS -> 规则 -> 框架 -> 技能）完整接线', () => {
@@ -82,5 +104,42 @@ describe('4 个同类设计页大小窗口顶栏统一收口与 375 P0 防回归
     expect(cdsRules).toContain('### R-17');
     expect(cdsRules).toContain('### R-18');
     expect(contrastSkill).toContain('四视口全检');
+    // 盲测断点 1 & 二阶断点守卫：既有页面改版评审首轮默认直出线上 CDS BRD-* 可视化对照，独立 worktree 复用原授权主工作区发稿不降级本地 HTML
+    expect(craftRule).toContain('UI 改版评审默认首轮直出线上可视化对照');
+    expect(craftRule).toContain('跳过对照直接改码');
+    expect(craftRule).toContain('missing_workspace_credential');
+    expect(contrastSkill).toContain('既有页面全面体检与改版拍板（默认直出）');
+    expect(contrastSkill).toContain('跳过对照直接改码');
+    expect(contrastSkill).toContain('missing_workspace_credential');
+    expect(contrastSkill).toContain('严禁偷懒降级为本地离线');
+    expect(contrastSkill).toContain('--workspace-credential design draft list');
+    expect(contrastSkill).toContain('绝对路径');
+    expect(contrastSkill).toContain('.cds/active-draft.json');
+    expect(contrastSkill).toContain('实例级环境凭据');
+    expect(contrastSkill).toContain('严禁在含凭据的工作目录里执行');
+    expect(contrastSkill).toContain('design board list / create / put-frame');
+    expect(contrastSkill).toContain('cdscli update');
+
+    // 凋零计划（生生不息）与 /game-over 协同及冷启动/安全回收边界守卫
+    const sunsetRule = readFileSync(path.join(repoRoot, '.claude/rules/sunset-and-continuity.md'), 'utf8');
+    const sunsetSkill = readFileSync(path.join(repoRoot, '.claude/skills/sunset-plan/SKILL.md'), 'utf8');
+    const gameOverSkill = readFileSync(path.join(repoRoot, '.claude/skills/game-over/SKILL.md'), 'utf8');
+    expect(agents).toContain('.claude/rules/sunset-and-continuity.md');
+    expect(agents).toContain('.claude/skills/sunset-plan/SKILL.md');
+    expect(sunsetRule).toContain('允许一切过程归零，但不让每一次成长归零');
+    expect(sunsetRule).toContain('--remember-reader');
+    expect(sunsetRule).toContain('missing_workspace_credential');
+    expect(sunsetRule).toContain('严禁在含凭据的工作目录里执行');
+    expect(sunsetRule).toContain('HUB_WINDOW_REQUIRED');
+    expect(sunsetRule).toContain('SUPERVISING');
+    expect(sunsetSkill).toContain('name: sunset-plan');
+    expect(sunsetSkill).toContain('万物皆有生命周期');
+    expect(sunsetSkill).toContain('价值与载体分离');
+    expect(sunsetSkill).toContain('让经验成为能力');
+    expect(sunsetSkill).toContain('主动凋零，持续更新');
+    expect(sunsetSkill).toContain('越用越轻，越用越强');
+    expect(sunsetSkill).toContain('半年以后，这个东西还有存在的必要吗？');
+    expect(sunsetSkill).toContain('绝不仅凭时间或低频自动删除');
+    expect(gameOverSkill).toContain('sunset-plan');
   });
 });

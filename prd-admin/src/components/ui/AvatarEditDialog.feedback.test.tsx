@@ -74,7 +74,7 @@ describe('头像上传反馈与空描述恢复', () => {
 
   async function generatedPreview() {
     calls.generate.mockResolvedValue({ success: true, data: { assetSha256: 'unit-asset', previewUrl: '/unit/generated.png' }, error: null });
-    const input = host.querySelector<HTMLInputElement>('#avatar-ai-prompt')!;
+    const input = host.querySelector<HTMLTextAreaElement>('#avatar-ai-prompt')!;
     await act(async () => { input.value = '合成手绘描述'; Simulate.change(input); });
     await act(async () => button('生成预览').click());
     expect(host.querySelector('[data-avatar-phase]')?.getAttribute('data-avatar-phase')).toBe('preview');

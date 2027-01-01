@@ -1,3 +1,5 @@
+import { PlatformFilters } from './PlatformFilters';
+import { useIsMobile } from '@/hooks/useBreakpoint';
 import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { GlassCard } from '@/components/design/GlassCard';
@@ -53,6 +55,7 @@ const channelIcons: Record<string, React.ReactNode> = {
 };
 
 export default function TasksPanel({ onActionsReady }: TasksPanelProps) {
+  const mobile = useIsMobile();
   const [searchParams] = useSearchParams();
   const channelTypeFromUrl = searchParams.get('channelType') || '';
 
@@ -95,11 +98,11 @@ export default function TasksPanel({ onActionsReady }: TasksPanelProps) {
 
   useEffect(() => {
     onActionsReady?.(
-      <Button variant="secondary" size="sm" onClick={() => { loadTasks(); loadStats(); }}>
+      <Button variant="secondary" size="sm" aria-label="刷新任务" onClick={() => { loadTasks(); loadStats(); }}>
         <RefreshCw size={14} />
       </Button>
     );
-  }, [onActionsReady]);
+  }, [onActionsReady, page, search, channelTypeFilter, statusFilter]);
 
   const handleRetry = async (id: string) => {
     try {
@@ -129,10 +132,10 @@ export default function TasksPanel({ onActionsReady }: TasksPanelProps) {
   };
 
   return (
-    <div className="h-full overflow-auto p-1">
-      <GlassCard className="min-h-full">
+    <div className="op-history h-full overflow-auto p-1">
+      <GlassCard mobileFlush className="min-h-full">
         {/* 顶部提示栏 */}
-        <div className="p-4 border-b border-token-subtle bg-token-nested" >
+        <div className="hidden md:block p-4 border-b border-token-subtle bg-token-nested" >
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-3">
               <ListTodo size={18} className="text-muted-foreground" />
@@ -144,10 +147,18 @@ export default function TasksPanel({ onActionsReady }: TasksPanelProps) {
           </div>
         </div>
 
-        <div className="p-5 space-y-5">
+        <div className="md:p-5 md:space-y-5">
+          {stats && (
+            <details className="op-task-counts md:hidden">
+              <summary>
+                今日任务 <strong>{stats.todayTotal}</strong>&#x3000;待处理 <strong>{stats.pending}</strong>&#x3000;失败 <strong>{stats.failed}</strong>
+              </summary>
+              <p>处理中 {stats.processing}&#x3000;已完成 {stats.completed}</p>
+            </details>
+          )}
           {/* 统计卡片 */}
           {stats && (
-            <section>
+            <section className="hidden md:block">
               <div className="flex items-center justify-between mb-3">
                 <h3 className="text-sm font-medium">任务统计</h3>
               </div>
@@ -191,11 +202,11 @@ export default function TasksPanel({ onActionsReady }: TasksPanelProps) {
             </section>
           )}
 
-          <div className="border-t border-token-subtle" />
+          <div className="hidden md:block border-t border-token-subtle" />
 
           {/* 任务列表 */}
           <section>
-            <div className="flex items-center justify-between mb-4">
+            <div className="op-history-tools flex items-center justify-between mb-4">
               <h3 className="text-sm font-medium">任务列表</h3>
               <div className="flex items-center gap-2">
                 <div className="relative">
@@ -204,23 +215,25 @@ export default function TasksPanel({ onActionsReady }: TasksPanelProps) {
                     type="text"
                     placeholder="搜索任务..."
                     value={search}
-                    onChange={(e) => setSearch(e.target.value)}
+                    onChange={(e) => { setSearch(e.target.value); if (mobile) setPage(1); }}
                     className="h-8 pl-8 pr-3 text-sm rounded-lg outline-none"
                     style={{ background: 'var(--bg-card-hover)', border: '1px solid transparent', width: '160px' }}
                   />
                 </div>
-                <Select value={channelTypeFilter} onChange={(e) => setChannelTypeFilter(e.target.value)} uiSize="sm">
-                  <option value="">全部通道</option>
-                  {Object.entries(ChannelTypeDisplayNames).map(([key, name]) => (
-                    <option key={key} value={key}>{name}</option>
-                  ))}
-                </Select>
-                <Select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} uiSize="sm">
-                  <option value="">全部状态</option>
-                  {Object.entries(TaskStatusDisplayNames).map(([key, name]) => (
-                    <option key={key} value={key}>{name}</option>
-                  ))}
-                </Select>
+                <PlatformFilters title="筛选任务" active={[channelTypeFilter, statusFilter].filter(Boolean).length}>
+                  <Select aria-label="通道" value={channelTypeFilter} onChange={(e) => { setChannelTypeFilter(e.target.value); if (mobile) setPage(1); }} uiSize="sm">
+                    <option value="">全部通道</option>
+                    {Object.entries(ChannelTypeDisplayNames).map(([key, name]) => (
+                      <option key={key} value={key}>{name}</option>
+                    ))}
+                  </Select>
+                  <Select aria-label="任务状态" value={statusFilter} onChange={(e) => { setStatusFilter(e.target.value); if (mobile) setPage(1); }} uiSize="sm">
+                    <option value="">全部状态</option>
+                    {Object.entries(TaskStatusDisplayNames).map(([key, name]) => (
+                      <option key={key} value={key}>{name}</option>
+                    ))}
+                  </Select>
+                </PlatformFilters>
               </div>
             </div>
 
@@ -234,7 +247,7 @@ export default function TasksPanel({ onActionsReady }: TasksPanelProps) {
                 tasks.map((task) => (
                   <div
                     key={task.id}
-                    className="surface-row p-4 rounded-lg cursor-pointer"
+                    className="op-history-row surface-row p-4 rounded-lg cursor-pointer"
                     style={{
                       background: statusBgColors[task.status] || 'transparent',
                       border: `1px solid ${statusBorderColors[task.status] || 'var(--nested-block-border)'}`,
@@ -281,7 +294,7 @@ export default function TasksPanel({ onActionsReady }: TasksPanelProps) {
                       </div>
 
                       {/* 右侧状态和操作 */}
-                      <div className="flex items-center gap-4 ml-4">
+                      <div className="op-history-status flex items-center gap-4 ml-4">
                         {/* 状态 */}
                         <div className="flex items-center gap-2">
                           {statusIcons[task.status]}

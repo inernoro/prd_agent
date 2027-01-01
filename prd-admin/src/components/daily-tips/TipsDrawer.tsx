@@ -347,6 +347,7 @@ export function TipsDrawer() {
           top: 56, // 头部教程入口下方(右上角)作为下拉气泡展开
           right: 16,
           width: 360,
+          maxWidth: 'calc(100vw - 32px)',
           maxHeight: 'min(360px, calc(100vh - 120px))',
           borderRadius: 'var(--radius-panel)',
           background: 'var(--overlay-panel-bg)',

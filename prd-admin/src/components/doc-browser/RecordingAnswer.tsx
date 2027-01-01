@@ -12,6 +12,7 @@
  * 喂一份定稿回答出图——否则台架要么在组件上开一个只给测试用的后门，
  * 要么照着重画一遍（那样判分判的是副本，真组件改了副本不会跟着变，形状 6）。
  */
+import { AiAnswer } from '@/components/streaming/AiAnswer';
 import { Play } from 'lucide-react';
 import { resolveAnswerCitations } from '@/components/doc-browser/transcriptSegments';
 
@@ -24,6 +25,7 @@ function formatClock(sec: number): string {
 export function RecordingAnswer({
   question,
   answer,
+  streaming = false,
   segments,
   onSeek,
   flat = false,
@@ -31,6 +33,7 @@ export function RecordingAnswer({
   /** 这条回答对应的提问；为空则不渲染气泡 */
   question?: string;
   answer: string;
+  streaming?: boolean;
   segments: Array<{ start: number; end: number; text: string; speaker?: string }>;
   onSeek?: (sec: number) => void;
   /**
@@ -51,21 +54,9 @@ export function RecordingAnswer({
       aria-live="polite"
     >
       {question && (
-        <p
-          className="mb-3 ml-auto w-fit max-w-[85%] rounded-lg px-3 py-2 text-[13px] leading-relaxed"
-          style={{ background: 'var(--bg-elevated)', color: 'var(--text-primary)' }}
-        >
-          {question}
-        </p>
+        <p className="ai-question mb-3">{question}</p>
       )}
-      <p className="text-[11px] font-semibold" style={{ color: 'var(--accent-fg-success)' }}>结论</p>
-      {/*
-        稿面这段结论是**大号常规字重**的陈述句，明显大过卡里其余文字——它就是这张卡的答案本身。
-        压成小号粗体之后，它和「引用录音 · N 处」那类标签落在同一档，读者一眼看不出哪句才是回答。
-      */}
-      <p className={`mt-1 whitespace-pre-wrap font-medium leading-relaxed text-token-primary ${flat ? 'text-[20px]' : 'text-[18px]'}`}>
-        {conclusion}
-      </p>
+      <AiAnswer text={conclusion} streaming={streaming} />
       {citations.length > 0 && (
         <>
           <p className="mt-3 text-[11px] text-token-muted">引用录音 · {citations.length} 处</p>

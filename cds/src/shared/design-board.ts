@@ -1809,7 +1809,7 @@ export function buildBoardFrameRuntimeBridge(
   frameId: string,
   attrTag = 'data-cds-portable-bridge',
 ): string {
-  const styleBlock = `<style ${attrTag}>html,body{overscroll-behavior:none;overscroll-behavior-x:none}html[data-cds-inspect="1"],html[data-cds-inspect="1"] *{cursor:crosshair!important}[data-cds-tweaked="1"]{outline:1px dashed rgba(224,93,38,0.52);outline-offset:1px}html:not([data-cds-inspect="1"]) [data-cds-tweaked="1"]{outline:none}</style>`;
+  const styleBlock = `<style ${attrTag}>html,body{overscroll-behavior:none;overscroll-behavior-x:none;scrollbar-width:none}html::-webkit-scrollbar,body::-webkit-scrollbar{width:0;height:0}html[data-cds-inspect="1"],html[data-cds-inspect="1"] *{cursor:crosshair!important}[data-cds-tweaked="1"]{outline:1px dashed rgba(224,93,38,0.52);outline-offset:1px}html:not([data-cds-inspect="1"]) [data-cds-tweaked="1"]{outline:none}</style>`;
   const scriptBody = `(function(){
 var CH=${JSON.stringify(channelKey)},fid=${JSON.stringify(frameId)};
 var inspectOn=false,seq=0,records={},pickedId=null,hoverEl=null;
@@ -2208,6 +2208,7 @@ window.addEventListener('keydown',function(e){
   }
 });
 var lastClientX=null,lastClientY=null;
+window.addEventListener('pointerdown',function(){send({kind:'frame-pointerdown'});},true);
 window.addEventListener('pointermove',function(e){
   if(typeof e.clientX==='number'&&typeof e.clientY==='number'){lastClientX=e.clientX;lastClientY=e.clientY;}
 },{passive:true});

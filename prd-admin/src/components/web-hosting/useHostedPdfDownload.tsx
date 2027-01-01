@@ -134,7 +134,7 @@ export function useHostedPdfDownload(site: PdfDownloadSite | null, share?: { tok
 export function HostedPdfDownloadStatus({ status }: { status: Status }) {
   if (status.kind === 'idle') return null;
   return <div role={status.kind === 'error' ? 'alert' : 'status'} aria-live="polite"
-    className="absolute bottom-3 left-3 z-20 flex max-w-[90%] items-center gap-2 rounded-lg border border-token-subtle bg-token-card px-3 py-2 text-xs text-token-primary shadow-lg">
+    className="absolute bottom-3 left-3 z-20 flex max-w-[90%] items-center gap-2 rounded-lg border border-token-subtle bg-token-dialog px-3 py-2 text-xs text-token-primary shadow-lg">
     {status.kind === 'pending' && <MapSpinner size={14} />}
     {status.message}
   </div>;

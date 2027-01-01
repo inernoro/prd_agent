@@ -498,7 +498,7 @@ export function OrganizationPage() {
                 租户是数据、预算、密钥和审计的隔离边界，由服务端登录会话确定，请求体和自定义 tenantId header 都改不了它。
                 租户级总限制与 appCaller、接入密钥的细粒度限制同时生效，任一层触顶都会拒绝请求。
               </Prose>
-              <TutorialLink chapter="chapter-05">查看教程：第 5 章 团队与成员</TutorialLink>
+              <TutorialLink chapter="team-01-tenants-roles-and-audit">查看教程：租户、团队、角色权限与审计</TutorialLink>
             </DetailsBlock>
           </>
         )}

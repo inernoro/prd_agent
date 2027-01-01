@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import * as Popover from '@radix-ui/react-popover';
+import * as Popover from '@/components/design/AiComposerPopover';
 import { ChevronsUpDown } from 'lucide-react';
 import { glassPanel } from '@/lib/glassStyles';
 import { detectTierFromSize, resolveAspectRatio } from '@/lib/imageAspectOptions';
@@ -79,7 +79,7 @@ export function ImageSizePicker({ sizesByResolution, value, onChange, disabled }
   }
 
   return (
-    <Popover.Root open={open} onOpenChange={(o) => { if (!disabled) setOpen(o); }}>
+    <Popover.Root open={open} onOpenChange={(o) => { if (!o || !disabled) setOpen(o); }}>
       <Popover.Trigger asChild>
         <button
           type="button"
@@ -100,7 +100,7 @@ export function ImageSizePicker({ sizesByResolution, value, onChange, disabled }
         </button>
       </Popover.Trigger>
       <Popover.Portal>
-        <Popover.Content
+        <Popover.SizeContent
           side="top"
           align="start"
           sideOffset={10}
@@ -109,9 +109,6 @@ export function ImageSizePicker({ sizesByResolution, value, onChange, disabled }
             ...glassPanel,
             width: 280,
           }}
-          onPointerDownOutside={(e) => e.preventDefault()}
-          onInteractOutside={(e) => e.preventDefault()}
-          onFocusOutside={(e) => e.preventDefault()}
         >
           {/* 分辨率档位 */}
           <div className="text-[11px] font-semibold mb-1.5" style={{ color: 'var(--text-muted)' }}>分辨率</div>
@@ -177,7 +174,7 @@ export function ImageSizePicker({ sizesByResolution, value, onChange, disabled }
               });
             })()}
           </div>
-        </Popover.Content>
+        </Popover.SizeContent>
       </Popover.Portal>
     </Popover.Root>
   );

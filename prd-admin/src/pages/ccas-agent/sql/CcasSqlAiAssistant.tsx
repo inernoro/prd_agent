@@ -1,5 +1,6 @@
+import { AiComposer } from '@/components/design/AiComposer';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Sparkles, Copy, Eraser, Database, StopCircle, AlertCircle } from 'lucide-react';
+import { Sparkles, Copy, Eraser, Database, AlertCircle } from 'lucide-react';
 import { connectSse } from '@/lib/useSseStream';
 import {
   CCAS_SQL_AI_STREAM_URL,
@@ -106,6 +107,7 @@ export function CcasSqlAiAssistant() {
       body,
       signal: ac.signal,
       onEvent: (evt) => {
+        if (ac.signal.aborted) return;
         const data = evt.data ? safeJson(evt.data) : null;
         if (!data) return;
         switch (evt.event) {
@@ -146,7 +148,7 @@ export function CcasSqlAiAssistant() {
   const handleStop = useCallback(() => {
     abortRef.current?.abort();
     setStreaming(false);
-    setPhaseMsg('已中止（后端仍会跑完，日志可见）');
+    setPhaseMsg('已停止接收，后台仍在生成');
   }, []);
 
   const handleClear = useCallback(() => {
@@ -291,39 +293,14 @@ export function CcasSqlAiAssistant() {
             ))}
           </span>
         </div>
-        <textarea
-          value={question}
-          onChange={(e) => setQuestion(e.target.value)}
-          rows={4}
-          placeholder="用大白话描述你想查 / 改什么数据；越具体效果越好。例：查 1109070016 这个箱码下挂了几个盒码，按采集时间排序"
-          spellCheck={false}
-          disabled={streaming}
-          className="rounded-lg border border-token-subtle bg-token-nested px-3 py-2 text-sm text-token-primary leading-relaxed placeholder-token-muted focus:outline-none focus:border-amber-300/40 transition disabled:opacity-60"
-          style={{ resize: 'vertical', minHeight: 96 }}
-          onKeyDown={(e) => {
-            if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
-              e.preventDefault();
-              void handleGenerate();
-            }
-          }}
-        />
+        <AiComposer value={question} onChange={setQuestion} placeholder="描述查询条件，例如按采集时间查箱码下的盒码"
+          textareaProps={{ spellCheck: false }} disabled={!question.trim()} blocked={streaming} busy={streaming}
+          onSubmit={() => void handleGenerate()} onStop={handleStop} stopLabel="停止接收" showLabel sendLabel="生成 SQL" />
         <div className="flex items-center gap-2">
-          {streaming ? (
-            <Button variant="danger" size="sm" onClick={handleStop}>
-              <StopCircle className="w-3.5 h-3.5" />
-              中止生成
-            </Button>
-          ) : (
-            <Button variant="primary" size="sm" onClick={handleGenerate} disabled={!question.trim()}>
-              <Sparkles className="w-3.5 h-3.5" />
-              生成 SQL
-            </Button>
-          )}
           <Button variant="ghost" size="sm" onClick={handleClear} disabled={!question && !answer}>
             <Eraser className="w-3.5 h-3.5" />
             清空
           </Button>
-          <span className="text-[10.5px] text-token-muted ml-auto">Ctrl/Cmd + Enter 提交</span>
         </div>
       </div>
 
@@ -363,7 +340,7 @@ export function CcasSqlAiAssistant() {
           style={{ minHeight: 0, overflowY: 'auto', overscrollBehavior: 'contain' }}
         >
           {answer ? (
-            <MarkdownContent content={answer} />
+            <MarkdownContent content={answer} streaming={streaming} />
           ) : streaming ? (
             <div className="text-xs text-token-muted">等待 AI 答复…</div>
           ) : (

@@ -16,6 +16,8 @@ export interface TaskSheetProps {
   title: string;
   /** 主操作的文字，如「加进去」「结案」 */
   confirmLabel: string;
+  /** 草稿生成前的输入操作。生成完成后才进入独立的落库确认。 */
+  composer?: React.ReactNode;
   confirmDisabled?: boolean;
   cancelLabel?: string;
   onConfirm: () => void;
@@ -26,7 +28,7 @@ export interface TaskSheetProps {
 const FOCUSABLE = 'input,textarea,select,button:not([disabled]),[href],[tabindex]:not([tabindex="-1"])';
 
 export function TaskSheet({
-  title, confirmLabel, confirmDisabled, cancelLabel = '取消', onConfirm, onClose, children,
+  title, confirmLabel, composer, confirmDisabled, cancelLabel = '取消', onConfirm, onClose, children,
 }: TaskSheetProps) {
   const isMobile = useIsMobile();
   const panelRef = useRef<HTMLDivElement>(null);
@@ -97,13 +99,14 @@ export function TaskSheet({
             <div className="atb-navbar">
               <button className="atb-navbtn" onClick={onClose}>{cancelLabel}</button>
               <span className="atb-navbar__title">{title}</span>
-              <button className="atb-navbtn atb-navbtn--go" disabled={confirmDisabled} onClick={onConfirm}>
+              {composer ? <span aria-hidden="true" /> : <button className="atb-navbtn atb-navbtn--go" disabled={confirmDisabled} onClick={onConfirm}>
                 {confirmLabel}
-              </button>
+              </button>}
             </div>
             <div className="atb-sheet__body" style={{ minHeight: 0, overflowY: 'auto', overscrollBehavior: 'contain' }}>
               {children}
             </div>
+            {composer}
           </>
         ) : (
           <>
@@ -111,9 +114,10 @@ export function TaskSheet({
             <div className="atb-sheet__body" style={{ minHeight: 0, overflowY: 'auto', overscrollBehavior: 'contain' }}>
               {children}
             </div>
+            {composer}
             <div className="atb-actions">
               <button className="atb-btn atb-btn--quiet" onClick={onClose}>{cancelLabel}</button>
-              <button className="atb-btn" disabled={confirmDisabled} onClick={onConfirm}>{confirmLabel}</button>
+              {!composer && <button className="atb-btn" disabled={confirmDisabled} onClick={onConfirm}>{confirmLabel}</button>}
             </div>
           </>
         )}

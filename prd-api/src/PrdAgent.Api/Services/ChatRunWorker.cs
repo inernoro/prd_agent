@@ -192,6 +192,32 @@ public sealed class ChatRunWorker : BackgroundService
         return string.Join("\n\n", parts);
     }
 
+    private async Task WatchCancellationAsync(string runId, CancellationTokenSource execution, CancellationToken stop)
+    {
+        try
+        {
+            while (!stop.IsCancellationRequested)
+            {
+                try
+                {
+                    // Redis 的在途查询本身不一定支持取消。轮次结束时不等待它返回。
+                    if (await _runStore.IsCancelRequestedAsync(RunKinds.Chat, runId, stop).WaitAsync(stop))
+                    {
+                        execution.Cancel();
+                        return;
+                    }
+                }
+                catch (Exception ex)
+                {
+                    if (stop.IsCancellationRequested) return;
+                    _logger.LogDebug(ex, "ChatRunWorker 检查停止状态失败 runId={RunId}", runId);
+                }
+                await Task.Delay(200, stop);
+            }
+        }
+        catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
+    }
+
     private async Task ProcessRunAsync(string runId, CancellationToken stoppingToken)
     {
         var meta = await _runStore.GetRunAsync(RunKinds.Chat, runId, stoppingToken);
@@ -225,26 +251,9 @@ public sealed class ChatRunWorker : BackgroundService
         var chat = scope.ServiceProvider.GetRequiredService<IChatService>();
 
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
-        _ = Task.Run(async () =>
-        {
-            // cancel poll: 仅显式 stop 才会设置 cancelRequested
-            while (!cts.IsCancellationRequested && !stoppingToken.IsCancellationRequested)
-            {
-                try
-                {
-                    if (await _runStore.IsCancelRequestedAsync(RunKinds.Chat, runId, CancellationToken.None))
-                    {
-                        cts.Cancel();
-                        break;
-                    }
-                }
-                catch
-                {
-                    // ignore
-                }
-                await Task.Delay(200);
-            }
-        }, CancellationToken.None);
+        // 释放执行令牌不会发出取消信号。轮询单独管理生命周期，避免已结束的任务继续查询存储。
+        using var pollStop = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
+        var poll = WatchCancellationAsync(runId, cts, pollStop.Token);
 
         var assembled = new StringBuilder();
         var lastSnapshotAt = DateTime.UtcNow;
@@ -317,6 +326,11 @@ public sealed class ChatRunWorker : BackgroundService
             meta.EndedAt = DateTime.UtcNow;
             await _runStore.SetRunAsync(RunKinds.Chat, meta, ttl: TimeSpan.FromHours(24), ct: CancellationToken.None);
             return;
+        }
+        finally
+        {
+            await pollStop.CancelAsync();
+            await poll;
         }
 
         // 如果已设置 cancelRequested，则标记 Cancelled；否则 Done（ChatService 内部失败会 yield error 并 break）

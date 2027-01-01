@@ -662,7 +662,10 @@ describe('提交、草稿与既有上传保护', () => {
     expect(h.context.clearSelectionWithChips).not.toHaveBeenCalled();
   });
   it.each(['形状', '文字', '图像生成器', '发送'])('%s 的 UI 禁用条件绑定同一 workspaceReady', (name) => {
-    const attributes = button(name, false).node.openingElement.attributes.properties;
+    const attributes = name === '发送'
+      ? elements.find(el => el.openingElement.tagName.getText(ast) === 'AiComposerFrame')!.openingElement.attributes.properties
+      : button(name, false).node.openingElement.attributes.properties;
+    if (name === '发送') expect(attributes.some(a => a.getText(ast).includes('onSendRich()'))).toBe(true);
     const disabled = attributes.find(attribute => ts.isJsxAttribute(attribute) && attribute.name.getText(ast) === 'disabled');
     expect(disabled?.getText(ast)).toContain('!workspaceReady');
   });

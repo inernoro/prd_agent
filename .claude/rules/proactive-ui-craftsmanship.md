@@ -12,7 +12,7 @@ paths:
 **一句话**：将按钮尺度、纯图标白名单、无滚动条边缘渐隐、弹簧物理动效、四视口双主题自审、动效录屏自验与「修一处扫同类」固化为项目级自动工程能力，确保任何零历史新会话开箱即拥有同等审美与工程闭环水准。
 **什么时候撞上**：改动任意前端界面、顶栏工具条、弹窗/抽屉、列表/画布、动效交互，或执行视觉走查与对照改造时。
 
-> 本规则与 [米多审查镜头](miduo-review-lens.md)、[全仓移动端公共公约](mobile-first-density.md)、[CDS 规范 R-01..R-18](../../.design/cds-public-v3/rules.md) 及 [`/cds-contrast`](../skills/cds-contrast/SKILL.md) 构成闭环，直接由根 `AGENTS.md` 索引并按文件路径自动加载，不依赖历史会话记忆。
+> 本规则与 [米多审查镜头](miduo-review-lens.md)、[全仓移动端公共公约](mobile-first-density.md)、[CDS 规范 R-01..R-22](../../.design/cds-public-v3/rules.md) 及 [`/cds-contrast`](../skills/cds-contrast/SKILL.md) 构成闭环，直接由根 `AGENTS.md` 索引并按文件路径自动加载，不依赖历史会话记忆。
 
 ---
 
@@ -70,7 +70,7 @@ paths:
 
 1. **修一处必扫同类**：解决某个页面的顶栏、滚动条、截断或对齐缺陷后，立刻按模式检索全项目所有同族页面（如修完草稿顶栏，立即巡检正式稿预览页、正式稿大屏、框架详情页、框架全屏 5 画板），一次性列出并收敛同类问题。
 2. **按真实人类节奏测**：不要只点一次 1440 浅色就收工——连续快速点 5 次切换键、拖到 960 分屏、切 375 手机、切深色模式、大屏停顿 3 秒观察浮栏隐退、刷新页面看回退与深链恢复。
-3. **先自己肉眼挑丑再交人**：无论出 `/cds-contrast` 对照草稿还是改正式源码，第一版渲染完成后必须自己过一轮肉眼挑刺并把明显瑕疵修掉（第二轮复查全绿），才发链接请用户拍板。
+3. **UI 改版评审默认首轮直出线上可视化对照，先自己肉眼挑丑再交人**：凡用户要求对既有页面做「全面体检并给出改造方案待拍板」或「拍板前不修改正式前端源码」，**首轮必须直接走 `/cds-contrast` 产出可打开的 1:1 左现状/右改造后可视化对照载体**——已接入 CDS 项目必须发布到线上 `BRD-*` 新命名纸张并交付可点击深链（若同仓原授权主工作区有 `.cds/credentials.json` 且独立 worktree 报 `missing_workspace_credential`，保持代码与临时 HTML 在独立 worktree、切工作目录至原授权主工作区并只执行该主工作区自身受信任的 `.claude/skills/cds/cli/cdscli.py` 或 `.cds/managed-skills/skills/cds/cli/cdscli.py`，先查 `--help`：新版用 `--workspace-credential design draft ...`，旧分支 CLI 兼容用 `--workspace-credential design board ... --x 60|1610`，且 `--file`/`--html` 传绝对路径，严禁在含凭据的工作目录里执行来自其他 worktree 的 `cdscli.py`，优先复用同主题已有 `BRD-*` 避免改写主工作区未跟踪的 `.cds/active-draft.json`，绝不改动主工作区 Git 跟踪文件、不复制凭据；旧 CLI 连 `design board` 都不支持时停下请用户 `cdscli update` 或为新 worktree 执行 `cdscli connect`；若本机无任何工作区绑定而仅有实例级环境凭据，则保留默认 CLI 单稿申请路径、不传 `--workspace-credential`；均**严禁偷懒降级成本地离线 HTML**；仅未接入 CDS 且无任何凭据的外部项目退回单文件对照 HTML），经两轮肉眼挑刺修掉明显瑕疵后再连同简短决策摘要交付。**严禁**首轮只交纯文字 Markdown 方案再反问「要不要画草稿」，更**严禁**在未出可视化对照前提供「跳过对照直接改码」选项（仅当用户明确指定「只要纯文字方案 / 先别画图」时例外）。
 4. **把踩过的坑焊成机械守卫**：每根治一类布局、尺度、滚动或动效缺陷，顺手在对应模块测试目录补一条最小源码或浏览器契约断言，让 CI 替未来的每一次提交永久记住这条底线。
 
 ---
@@ -80,5 +80,5 @@ paths:
 当用户开启一个全新会话且不复述过往工作方式时，新会话只需按仓库既有链路即可 100% 复现上述能力：
 1. **读根契约**：遵循 `AGENTS.md`（禁止 Emoji、先合并再更新线上、真机证据闭环）；
 2. **自动挂载工艺与审查规则**：本文件 + `miduo-review-lens.md` + `mobile-first-density.md`；
-3. **对齐系统框架权威与活体标杆**：读 `.design/cds-public-v3/rules.md`（`R-01..R-18`）、`.design/mobile-common/rules.md`（`M-01..M-11`）、对应系统框架（`FW-CDS-UI` / `FW-MAP-ADMIN` / `FW-LLMGW`）及现网对照标杆草稿（`BRD-F3FAA1`、`BRD-F7D9AE`）；
-4. **成熟页改造走标准闭环**：`/cds-contrast`（四视口体检 -> 1:1 双列对照 -> 肉眼自审 -> 用户拍板）-> 独立工作树落地源码与机械守卫 -> 本地构建测试 -> PR 全部 CI 与双审查（Codex / Bugbot）全绿后合并主干 -> 线上自更新 -> 真机四视口复验交付。
+3. **对齐系统框架权威与活体标杆**：读 `.design/cds-public-v3/rules.md`（`R-01..R-22`，含双主题 Apple HIG 物理纸张悬浮、数字序号去 Slug、无框焦点弹窗、232px/36px 圆润左栏与导航/撤销工程底线）、`.design/mobile-common/rules.md`（`M-01..M-11`）、对应系统框架（`FW-CDS-UI` / `FW-MAP-ADMIN` / `FW-LLMGW`）及现网对照标杆草稿（`BRD-F3FAA1`、`BRD-F7D9AE`、`BRD-4AD04D`）；
+4. **成熟页改造走标准闭环**：只要用户要求体检并评审既有页面改版方案，首轮默认直出 `/cds-contrast` 线上可视化对照（四视口体检 -> 1:1 双列对照纸张发布至 CDS `BRD-*` 并附可点击深链，独立 worktree 切至原授权主工作区目录执行该主工作区自身受信任 `cdscli.py` 发稿不降级本地 HTML -> 两轮肉眼自审 -> 交付链接待用户拍板，绝不退回纯文字方案）-> 拍板后在独立工作树落地源码与机械守卫 -> 本地构建测试 -> PR 全部 CI 与双审查（Codex / Bugbot）全绿后合并主干 -> 线上自更新 -> 真机四视口复验交付。

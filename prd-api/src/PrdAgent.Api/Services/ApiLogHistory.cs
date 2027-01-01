@@ -24,6 +24,7 @@ internal static partial class ApiLogQueries
         public Checkpoint? Checkpoint { get; init; }
         public ResumeProof? Proof { get; init; }
         public BsonDocument? SharedPreview { get; init; }
+        public PreviewTail? Tail { get; init; }
         public long ReadStarted { get; init; }
         public Address? Completed { get; set; }
         public long End => Start + Keys.Count;
@@ -242,7 +243,7 @@ internal static partial class ApiLogQueries
                 defaultScope = DefaultScope(filter, cutoff, size);
                 if (previous == null && defaultScope != null)
                     previous = Restore(cache, defaultScope, logs, scope, preview.Lifetime.Clock, resume, preview.SharedPreview);
-                var fresh = await RefreshAsync(logs, filter, cutoff, previous, take, preview.Floor, trackOldest, preview.Lifetime, started, ct);
+                var fresh = await RefreshAsync(logs, filter, cutoff, previous, take, preview.Floor, trackOldest, preview.Lifetime, started, ct, preview.Tail);
                 window = fresh.Window;
                 checkpoint = fresh.Checkpoint;
                 issueCookie = checkpoint != null && (!checkpoint.Verified ||

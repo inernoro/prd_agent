@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Forced-command SSH endpoint: only the private three-database backup spool."""
 import datetime as dt
+import fcntl
+import hashlib
 import io
 import json
 import os
@@ -8,12 +10,22 @@ from pathlib import Path
 import re
 import runpy
 import shlex
+import shutil
+import struct
 import subprocess
 import sys
+import syslog
+import time
 
 BASE = Path('/var/lib/prd-agent/business-backups')
 TOOLS = Path('/usr/local/lib/prd-agent-business-backup')
 DATABASES = ('prdagent', 'llm_gateway', 'admin')
+STREAM_ORDER = (*DATABASES, 'log-archive-index')
+SOURCE_LOCK = Path('/run/lock/prd-agent-business-backup.lock')
+RESERVE = 10 * 1024**3
+# One 12 h request on the receiver. Leave time for SSH, the final index
+# snapshot (120 s) and the trailer, regardless of the number of databases.
+STREAM_DUMP_BUDGET = 12 * 3600 - 300
 FILES = {'indexes.json'} | {db + suffix for db in DATABASES for suffix in
     ('.archive.gz', '.archive.gz.sha256', '.dump.log', '.started', '.completed')}
 FILES |= {'log-archive-index' + suffix for suffix in
@@ -46,7 +58,7 @@ def parse(command):
     args = shlex.split(command)
     if len(args) == 2 and args[0] == 'config' and args[1] in CONFIGS:
         return args
-    if len(args) not in (2, 4) or args[0] not in ('start', 'status', 'read', 'receipt'):
+    if len(args) not in (2, 4) or args[0] not in ('start', 'stream', 'status', 'read', 'receipt'):
         raise ValueError('Unsupported backup operation')
     if not re.fullmatch(r'[0-9]{8}T[0-9]{6}Z', args[1]):
         raise ValueError('Invalid backup identity')
@@ -66,6 +78,149 @@ def folder(stamp):
     return path
 
 
+def check_reserve():
+    if shutil.disk_usage(BASE).free < RESERVE + 16 * 1024**2:
+        raise RuntimeError('Insufficient production headroom')
+
+
+# Run next to the exporter, not in the pipe reader: a slow offsite connection
+# can block stdout indefinitely. Only this invocation's timeout process owns
+# the dump. It forwards TERM to its group and escalates after five seconds.
+MEMORY_WATCH = r"""
+set -eu
+export LC_ALL=C
+check_memory() {
+    local key value unit rest avg available='' swap='' pressure=''
+    while read -r key value unit rest; do
+        case "$key $unit" in
+            "MemAvailable: kB") available=$value ;;
+            "SwapFree: kB") swap=$value ;;
+        esac
+    done < /proc/meminfo || return 1
+    while read -r key avg rest; do
+        if [[ $key == full && $avg == avg10=* ]]; then pressure=${avg#avg10=}; fi
+    done < /proc/pressure/memory || return 1
+    [[ $available =~ ^[0-9]+$ && $swap =~ ^[0-9]+$ && $pressure =~ ^[0-9]+([.][0-9]+)?$ ]] || return 1
+    # Swap is extra insurance. It cannot substitute for physical memory.
+    (( available >= $1 * 1024 && available + swap >= $2 * 1024 && 10#${pressure%%.*} < 2 ))
+}
+if ! check_memory 384 1280; then
+    echo 'memory-guard: admission refused' >&2
+    exit 75
+fi
+if (( $# == 0 )); then exit 0; fi
+"$@" </dev/null &
+child=$!
+while kill -0 "$child" 2>/dev/null; do
+    if ! sleep 2 || ! check_memory 256 768; then
+        echo 'memory-guard: stopping this export' >&2
+        kill -TERM "$child" 2>/dev/null || true
+        wait "$child" || true
+        exit 75
+    fi
+done
+wait "$child"
+"""
+
+
+def guarded_command(command):
+    return ['bash', '-c', MEMORY_WATCH, 'backup-guard', *command]
+
+
+def require_memory():
+    if subprocess.run(guarded_command([]), stdin=subprocess.DEVNULL, timeout=5).returncode:
+        raise MemoryError('Backup admission refused')
+
+
+def stream_snapshot(root, output):
+    """Same fixed dump scope as the disk job. Only logs and proofs stay on production."""
+    with SOURCE_LOCK.open('a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        root.mkdir(mode=0o700)
+        status = root / 'status'
+        status.write_text('streaming\n')
+        try:
+            require_memory()
+            records = {}
+            deadline = time.monotonic() + STREAM_DUMP_BUDGET
+            for label in STREAM_ORDER:
+                check_reserve()
+                remaining = int(deadline - time.monotonic())
+                if remaining <= 0:
+                    raise TimeoutError('Shared dump budget exhausted')
+                database = label if label in DATABASES else 'prdagent'
+                # The archive catalogue must be captured last, after every hot-log pointer.
+                selection = [] if label in DATABASES else ['--collection', 'log_archive_batches']
+                dump = ['timeout', '--kill-after=5s', str(remaining), 'mongodump',
+                        '--numParallelCollections=1', '--db', database, *selection, '--archive', '--gzip']
+                cmd = ['docker', 'exec', 'prdagent-mongodb',
+                       *guarded_command(['nice', '-n', '19', 'ionice', '-c', '3', *dump])]
+                (root / (label + '.started')).write_text(dt.datetime.now(dt.timezone.utc).isoformat())
+                h, total = hashlib.sha256(), 0
+                with (root / (label + '.dump.log')).open('xb') as log:
+                    with subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=log) as p:
+                        while block := p.stdout.read(256 * 1024):
+                            check_reserve()
+                            h.update(block)
+                            total += len(block)
+                            output.write(struct.pack('!I', len(block)))
+                            output.write(block)
+                        code = p.wait()
+                        if code == 75:
+                            raise MemoryError('Memory guard stopped backup')
+                        if code or not total:
+                            raise RuntimeError('Incomplete database stream')
+                (root / (label + '.completed')).write_text(dt.datetime.now(dt.timezone.utc).isoformat())
+                records[label + '.archive.gz'] = {'bytes': total, 'sha256': h.hexdigest()}
+                output.write(struct.pack('!I', 0))
+                output.flush()
+            check_reserve()
+            require_memory()
+            query = ('const out={};for(const name of ' + json.dumps(DATABASES) + '){'
+                     'const d=db.getSiblingDB(name);out[name]=d.getCollectionInfos({type:"collection"})'
+                     '.map(c=>({name:c.name,indexes:d.getCollection(c.name).getIndexes()}));}'
+                     'print(EJSON.stringify(out));')
+            indexes = subprocess.check_output(['docker', 'exec', 'prdagent-mongodb', 'mongosh',
+                                               '--quiet', '--eval', query], timeout=120)
+            if set(json.loads(indexes)) != set(DATABASES):
+                raise RuntimeError('Missing index snapshot')
+            (root / 'indexes.json').write_bytes(indexes)
+            (root / 'stream.json').write_text(json.dumps(records))
+            status.write_text('streamed\n')
+        except BaseException as exc:
+            status.write_text('failed\n')
+            reason = 'memory-guard' if isinstance(exc, MemoryError) else type(exc).__name__
+            (root / 'failure').write_text(reason + '\n')
+            syslog.syslog(syslog.LOG_ERR, f'prd-agent backup {root.name} failed: {reason}; no restore receipt')
+            raise
+
+
+def stream_receipt(root, receipt):
+    # No archive files are staged here. Compare with hashes recorded independently
+    # at the source, without invoking the disk spool's old-copy pruning routine.
+    expected = json.loads((root / 'stream.json').read_text())
+    rows = receipt['archives'] + [receipt['archiveMetadataSupplement']]
+    files = {r['file']: {'sha256': r['sha256'], 'bytes': r['bytes']} for r in rows}
+    if ((root / 'status').read_text().strip() != 'streamed'
+            or set(expected) != {name + '.archive.gz' for name in STREAM_ORDER}
+            or len(rows) != len(expected) or files != expected
+            or receipt.get('restoreStatus') != 'passed' or not all(r.get('gzipVerified') is True for r in rows)
+            or receipt.get('coldArchiveReferencesVerified') is not True
+            or not re.fullmatch(r'[a-f0-9]{64}', receipt.get('restoreReportSha256', ''))):
+        raise ValueError('Incomplete streamed restore proof')
+    with SOURCE_LOCK.open('a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        path = root / 'offsite-restored.json'
+        if path.exists():
+            if json.loads(path.read_text()) != receipt:
+                raise ValueError('Receipt already recorded')
+        else:
+            tmp = path.with_suffix('.tmp')
+            tmp.write_text(json.dumps(receipt))
+            tmp.replace(path)
+    print(json.dumps({'receiptStored': True, 'prunedSourceCopies': []}))
+
+
 def main():
     os.umask(0o077)
     args = parse(os.environ.get('SSH_ORIGINAL_COMMAND', ''))
@@ -74,12 +229,15 @@ def main():
         subprocess.run(configuration_command(args[1]), check=True)
         return
     root = folder(args[1])
-    if op == 'start':
+    if op in ('start', 'stream'):
         instant = dt.datetime.strptime(args[1], '%Y%m%dT%H%M%SZ').replace(tzinfo=dt.timezone.utc)
         if abs((dt.datetime.now(dt.timezone.utc) - instant).total_seconds()) > 86400:
             raise ValueError('New backup identity must be current')
         if root.exists():
             raise ValueError('Backup identity already exists; inspect status before retry')
+        if op == 'stream':
+            stream_snapshot(root, sys.stdout.buffer)
+            return
         subprocess.run(['systemd-run', '--unit=prd-agent-business-backup-' + args[1],
             '--property=Nice=19', '--property=IOSchedulingClass=idle',
             '/usr/local/sbin/prd-agent-business-backup-source', args[1]], check=True,
@@ -90,6 +248,22 @@ def main():
         status = root / 'status'
         if status.is_file() and not status.is_symlink():
             result['status'] = status.read_text().strip()
+        if result['status'] == 'pending':
+            # Never contend with a queued disk job's nonblocking startup lock.
+            result['sourceAbsent'] = not root.exists()
+        elif result['status'] == 'streaming':
+            # Only a process holding the source lock may publish 'streaming'.
+            # A killed sender must not leave a permanently busy marker.
+            with SOURCE_LOCK.open('a') as lock:
+                try:
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    pass
+                else:
+                    value = status.read_text().strip()
+                    result['status'] = 'failed' if value == 'streaming' else value
+        if result['status'] == 'streamed':
+            result['stream'] = json.loads((root / 'stream.json').read_text())
         for name in FILES:
             path = root / name
             if path.is_file() and not path.is_symlink():
@@ -122,6 +296,9 @@ def main():
         receipt = json.loads(data)
         if receipt.get('sourceDirectory') != str(root):
             raise ValueError('Receipt identity mismatch')
+        if (root / 'stream.json').is_file():
+            stream_receipt(root, receipt)
+            return
         supplement = receipt.get('archiveMetadataSupplement', {})
         name = 'log-archive-index.archive.gz'
         path = root / name

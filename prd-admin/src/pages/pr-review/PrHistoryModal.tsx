@@ -178,7 +178,7 @@ export function PrHistoryModal({ itemId, htmlUrl, onClose }: Props) {
       onClick={onClose}
     >
       <div
-        className="relative w-full max-w-5xl rounded-3xl border border-token-subtle bg-token-card shadow-2xl flex flex-col overflow-hidden"
+        className="relative w-full max-w-5xl rounded-3xl border border-token-subtle bg-token-dialog shadow-2xl flex flex-col overflow-hidden"
         style={{
           // 关键：用 inline style 强制高度 = 视口 90%，绕过 Tailwind JIT
           // 可能遇到的任何 arbitrary value 问题（用户反馈过两次 modal 超出

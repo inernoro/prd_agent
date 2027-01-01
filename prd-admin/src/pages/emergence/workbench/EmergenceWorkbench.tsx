@@ -1,6 +1,8 @@
+import { useFollowAnswer } from '@/components/streaming/useFollowAnswer';
+import { AiComposer } from '@/components/design/AiComposer';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useSearchParams } from 'react-router-dom';
-import { ArrowLeft, ArrowRight, ArrowUp, ArrowUpRight, BookOpen, ChevronRight, Download, Ellipsis, FilePen, History, Maximize2, MessageCircleQuestion, Minimize2, Orbit, Paperclip, Plus, Sparkles, Square, X } from 'lucide-react';
+import { ArrowLeft, ArrowRight, ArrowUpRight, BookOpen, ChevronRight, Download, Ellipsis, FilePen, History, Maximize2, MessageCircleQuestion, Minimize2, Orbit, Paperclip, Plus, Sparkles, Square, X } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
 import { Button } from '@/components/design/Button';
 import ContextMenu from '@/components/ui/ContextMenu';
@@ -117,7 +119,7 @@ function Composer({ studio, onLaunch, leaving, busy, adding, onUpload }: {
   const session = useSession();
   const mobileHome = useIsMobile() && !studio;
   const { draft, note } = useWorkbench(useShallow(s => ({ draft: leaving ?? s.draft, note: s.note })));
-  const { patch, ask, removeMaterial, setSystem } = useWorkbench.getState();
+  const { patch, ask, stop, removeMaterial, setSystem } = useWorkbench.getState();
   const [picking, setPicking] = useState(false);
   const [preview, setPreview] = useState('');
   const file = useRef<HTMLInputElement>(null);
@@ -127,7 +129,6 @@ function Composer({ studio, onLaunch, leaving, busy, adding, onUpload }: {
   const typed = draft.trim(), again = session.directions.length > 0;
   const suggestions = own.length && !typed && !asked.length ? QUESTIONS.slice(own.length > 1 ? 0 : 1) : [];
   const partial = halfRead(session);
-  const compact = mobileHome && !own.length && !draft && !note;
   const canSend = session.canEdit && !busy && Boolean(typed);
   const send = () => { if (canSend) void ask(draft); };
   const launchLabel = again ? '再次涌现' : '开始涌现';
@@ -135,7 +136,7 @@ function Composer({ studio, onLaunch, leaving, busy, adding, onUpload }: {
 
   const examples = !studio && !own.length && !asked.length && !note && !busy && !typed && !leaving && session.canEdit;
   return (<>
-    <div className="emw-compose" data-studio={studio || undefined} data-empty={compact || undefined} data-tour-id="emergence-seed-input">
+    <div className="emw-compose" data-studio={studio || undefined} data-tour-id="emergence-seed-input">
       {own.length > 0 && <Slide className="emw-scope" data-testid="scope" aria-label="本次范围" role="group" data-count={session.materials.length}>
         {/* 范围只有两种：你放进来的资料，和本系统自己能做什么。没放资料就只看本系统；放了资料就只看资料，要连本系统一起看再点开 */}
         {session.system && <span className="emw-chip" data-testid="scope-system" style={toneOf(toneVar(session, 'system'))}>
@@ -149,17 +150,16 @@ function Composer({ studio, onLaunch, leaving, busy, adding, onUpload }: {
       </Slide>}
       {partial.length > 0 && <p className="emw-partial" data-testid="partial">材料太长，一次读不完：{partial.map(m => `《${clip(m.title, 14)}》读到第 ${m.readTo} 段，共 ${m.paragraphs} 段`).join('；')}。没读到的不会被引用。</p>}
       {own.some(m => m.state !== 'ok') && <p className="emw-error" role="alert">{own.filter(m => m.state !== 'ok').map(m => `《${m.title}》：${m.message}`).join('；')}</p>}
-      <div className="emw-question">
-        <textarea data-testid="question" aria-label="围绕材料提问" rows={1} value={draft} placeholder={examples && preview ? preview : asked.length ? '接着问，或写下新的问题' : mobileHome ? '想解决什么问题？' : '这次想解决什么问题？'} onChange={e => patch({ draft: e.target.value })}
-          onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); if (!e.repeat) send(); } }} />
-      </div>
+      <AiComposer className="emw-question" label="围绕材料提问" textareaProps={{ 'data-testid': 'question' }}
+        value={draft} onChange={value => patch({ draft: value })} testId="ask" sendLabel="发送问题"
+        placeholder={examples && preview ? preview : asked.length ? '接着问，或写下新的问题' : mobileHome ? '想解决什么问题？' : '这次想解决什么问题？'}
+        onSubmit={send} disabled={!canSend} busy={run?.kind === 'discuss'}
+        onStop={session.canEdit ? () => void stop() : undefined} />
       {suggestions.length > 0 && <Slide className="emw-suggest">{suggestions.map(q => <button type="button" key={q} data-testid="suggestion" disabled={busy} onClick={() => patch({ draft: q })}>{q}</button>)}</Slide>}
       <div className="emw-tools" data-tour-id="emergence-steps">
         <MaterialMenu busy={busy} adding={adding} hasMaterials={own.length > 0} onPick={() => setPicking(true)} onUpload={() => file.current?.click()} />
         {session.canEdit && <Button variant="secondary" className="emw-launch" data-testid="compose-launch" data-tour-id={studio ? undefined : 'emergence-dimensions'}
           title={`${launchLabel}，${hint}`} disabled={busy} onClick={singleClick(onLaunch)}><Sparkles size={16} aria-hidden />{launchLabel}</Button>}
-        {!compact && <Button variant="primary" className="emw-send emw-round rounded-full" data-testid="ask" aria-label="发送问题" title="发送问题（Enter）" disabled={!canSend} onClick={singleClick(send)}>
-          {run?.kind === 'discuss' ? <MapSpinner size={16} /> : <ArrowUp size={21} strokeWidth={2.3} aria-hidden />}</Button>}
       </div>
       <input ref={file} data-testid="files" hidden type="file" multiple accept=".txt,.md,.markdown,.csv,.json,.yaml,.yml,.log,.pdf,.docx" onChange={e => { const list = Array.from(e.currentTarget.files ?? []); e.currentTarget.value = ''; void onUpload(list); }} />
       {note && <p className="emw-error" role="alert" data-testid="upload-error">{note}</p>}
@@ -274,7 +274,7 @@ function Answering({ session }: { session: Session }) {
   if (run?.kind !== 'discuss') return null;
   const text = run.liveText.replace(/\[\d+\]/g, '');
   return <article className="emw-assistant" data-testid="answering">
-    {text ? <p className="emw-answer"><StreamingText text={text} streaming /></p> : run.thinkingTail && <p className="emw-thought">{run.thinkingTail}</p>}
+    {text ? <p className="emw-answer"><StreamingText text={text} streaming /></p> : run.thinkingTail && <p className="emw-thought"><StreamingText text={run.thinkingTail} streaming /></p>}
     <div className="emw-thinking" role="status"><MapSpinner size={15} />{text ? '正在回答' : `正在对照 ${session.materials.length} 份材料`}，<RunClock /></div>
   </article>;
 }
@@ -364,8 +364,7 @@ export function EmergenceWorkbench() {
   const growingIdea = launching ? idea : undefined;
   const inMap = view === 'map' && session.directions.length > 0 && (!launching || Boolean(growingIdea && !run && prepareTree === session.id));
   const studio = Boolean(session.id);
-  const turns = session.messages.length, written = run?.kind === 'discuss' ? run.revision : 0;
-  useEffect(() => { if (log.current) log.current.scrollTop = log.current.scrollHeight; }, [turns, written, view, session.id]);
+  useFollowAnswer(log, `${session.id}-${view}-${session.messages.filter(m => m.role === 'user').length}`);
 
   /* 只放了材料、还没问也没涌现，就还在首页。 */
   const untouched = !session.messages.length && !session.directions.length && !run;

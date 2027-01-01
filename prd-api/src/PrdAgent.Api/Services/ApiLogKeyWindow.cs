@@ -33,9 +33,17 @@ internal static partial class ApiLogQueries
         var meta = Metadata.GetValue(logs.Database, _ => new());
         var combined = floor != null && moving is { At: not null, ExcludeRunning: true } && !trackOldest &&
             // 核对未通过时，五分钟内的旧选项也可能已失效。在本次扫描中一起重建。
-            (meta.Filters == null || stamp != null && meta.At(stamp) == null) &&
+            (stamp == null || meta.Filters == null || meta.At(stamp) == null) &&
             IncludeFilterOptions(group["$group"].AsBsonDocument, filter, moving.Value);
-        if (!combined && moving?.At != null) group["$group"]["_id"] = VisibleAt(moving.Value);
+        if (!combined && moving?.At != null)
+        {
+            if (stamp != null) group["$group"]["_id"] = VisibleAt(moving.Value);
+            else
+            {
+                filter = moving.Value.Apply(filter);
+                moving = null;
+            }
+        }
         if (trackOldest) group["$group"].AsBsonDocument.Add("oldest", new BsonDocument("$min", "$StartedAt"));
         // 一次顺序读取，不再根据集合估值从两端重复读交集。
         IAggregateFluent<ApiRequestLog> Query() => logs.Aggregate(new AggregateOptions

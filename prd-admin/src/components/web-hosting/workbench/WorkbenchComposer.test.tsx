@@ -1,8 +1,9 @@
+import { fitComposerHeight } from '@/components/design/AiComposer';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { FileText } from 'lucide-react';
 import type { DesignAttachmentItem } from '../designAttachments';
-import { UserBubble, WorkbenchComposer, composerState, fitComposerHeight, type ComposerChip } from './WorkbenchParts';
+import { UserBubble, WorkbenchComposer, composerState, type ComposerChip } from './WorkbenchParts';
 
 function render(overrides: Partial<Parameters<typeof WorkbenchComposer>[0]> = {}) {
   return renderToStaticMarkup(
@@ -128,18 +129,22 @@ describe('WorkbenchComposer 布局', () => {
 
 describe('fitComposerHeight', () => {
   function element(scrollHeight: number) {
-    return { scrollHeight, style: { height: '' } } as unknown as HTMLTextAreaElement;
+    return { value: '改稿', scrollHeight, style: { height: '' } } as unknown as HTMLTextAreaElement;
   }
 
-  it('按内容高度设高，夹在 50 到 160 之间', () => {
+  it('按内容高度设高，夹在 44 到 116 之间', () => {
     const short = element(40);
     fitComposerHeight(short);
-    expect(short.style.height).toBe('50px');
-    const medium = element(120);
+    expect(short.style.height).toBe('44px');
+    const medium = element(92);
     fitComposerHeight(medium);
-    expect(medium.style.height).toBe('120px');
+    expect(medium.style.height).toBe('92px');
+    const cleared = element(160);
+    cleared.value = '';
+    fitComposerHeight(cleared);
+    expect(cleared.style.height).toBe('44px');
     const long = element(900);
     fitComposerHeight(long);
-    expect(long.style.height).toBe('160px');
+    expect(long.style.height).toBe('116px');
   });
 });

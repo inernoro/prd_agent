@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, afterAll } from 'vitest';
 import {
   classifyDiskTier, shouldFreezeDeploys, imageKeepGenerationsFor, imageMaxRemovalsFor, describeDiskTier, diskGuard,
-  resolveDockerDataRoot, resetDockerDataRootCache,
+  resolveDockerDataRoot, resetDockerDataRootCache, diskUsedPercent,
 } from '../../src/services/disk-guard.js';
 
 /**
@@ -11,6 +11,17 @@ import {
  */
 describe('磁盘分档刹车', () => {
   beforeEach(() => diskGuard.reset());
+
+  it('保留预留块造成的负可用空间，缺失与非法容量不会当成正常样本', () => {
+    for (const reading of [null, { totalBytes: 0, freeBytes: 0 }, { totalBytes: 100, freeBytes: 101 },
+      { totalBytes: NaN, freeBytes: 10 }, { totalBytes: 100, freeBytes: Infinity }]) {
+      expect(diskUsedPercent(reading)).toBeNull();
+    }
+    expect(diskUsedPercent({ totalBytes: 1000, freeBytes: 104 })).toBe(90);
+    diskGuard.setProbe(() => [{ totalBytes: 100, freeBytes: 75 }, { totalBytes: 100, freeBytes: -2 }]);
+    expect(diskGuard.refreshNow()).toBe('freeze');
+    expect(diskGuard.get().usedPercent).toBe(100);
+  });
 
   it('跳过空闲降温必须知道所有挂载点余量，部分盘点和失败不能当作充裕', () => {
     diskGuard.setProbe(() => [{ totalBytes: 1000, freeBytes: 900 }, { totalBytes: 1000, freeBytes: 100 }]);

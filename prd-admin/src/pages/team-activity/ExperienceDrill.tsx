@@ -372,7 +372,7 @@ export function ExperienceDrill({
           diag.typing ? (
             // 大模型效果：逐字流（StreamingText blur）
             <div className="text-[12px] leading-relaxed text-token-primary">
-              <StreamingText text={diag.typing} streaming mode="blur" />
+              <StreamingText text={diag.typing} streaming />
             </div>
           ) : (
             // 还没有首字：旋转球 + 推进式步骤清单，给用户「有东西在动」可看
@@ -477,7 +477,8 @@ export function ExperienceDrill({
           type="button"
           onClick={onClose}
           title="关闭"
-          className="inline-flex items-center justify-center w-7 h-7 rounded-md text-token-muted hover-text-primary hover-bg-soft transition-colors cursor-pointer"
+          aria-label="关闭详情"
+          className="inline-flex items-center justify-center w-7 h-7 max-md:size-11 rounded-md text-token-muted hover-text-primary hover-bg-soft transition-colors cursor-pointer"
         >
           <X size={16} />
         </button>

@@ -117,9 +117,11 @@ export function MobileLanding({
             <button
               key={r.key}
               type="button"
+              className="mobile-touch"
               onClick={() => onRole(r.key)}
               style={{
                 height: AS_SPACE.chipHeight,
+                marginBlock: 5,
                 flex: 'none',
                 padding: `0 14px`,
                 borderRadius: AS_SPACE.pillRadius,

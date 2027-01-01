@@ -45,7 +45,7 @@ public sealed class HistoricalAssetUrlResolver(
             try
             {
                 var original = attachment.Url;
-                var resolved = await ResolveAttachmentUrlCoreAsync(attachment, budget.Token, ct, item.defect.Id, item.defect.ProjectId);
+                var resolved = await ResolveAttachmentUrlCoreAsync(attachment, ct, budget.Token, item.defect.Id, item.defect.ProjectId);
                 attachment.Url = resolved;
                 if (attachment.ThumbnailUrl == original) attachment.ThumbnailUrl = resolved;
             }
@@ -67,11 +67,12 @@ public sealed class HistoricalAssetUrlResolver(
     }
 
     public Task<string> ResolveAttachmentUrlAsync(DefectAttachment attachment, CancellationToken ct)
-        => ResolveAttachmentUrlCoreAsync(attachment, ct, ct);
+        => ResolveAttachmentUrlCoreAsync(attachment, ct);
 
-    private async Task<string> ResolveAttachmentUrlCoreAsync(DefectAttachment attachment, CancellationToken ct,
-        CancellationToken callerCancellation, string? defectId = null, string? projectId = null)
+    private async Task<string> ResolveAttachmentUrlCoreAsync(DefectAttachment attachment, CancellationToken callerCancellation,
+        CancellationToken? pageBudget = null, string? defectId = null, string? projectId = null)
     {
+        var ct = pageBudget ?? callerCancellation;
         var original = attachment.Url;
         var legacyBase = ResolveLegacyPublicBaseUrl(configuration);
         var currentBase = AssetStorageProviderResolver.ResolveCloudPublicBaseUrl(configuration);
@@ -105,8 +106,9 @@ public sealed class HistoricalAssetUrlResolver(
         {
             ct.ThrowIfCancellationRequested();
             if (cache.TryGetValue(cacheKey, out found)) return found ? candidate : original;
-            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            timeout.CancelAfter(ProbeBudget);
+            // 列表的排队与网络请求共享同一个截止时间。重复开等长定时器会抢先把整页取消记作上游超时。
+            using var timeout = pageBudget.HasValue ? null : CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeout?.CancelAfter(ProbeBudget);
             using var request = new HttpRequestMessage(HttpMethod.Head, candidate);
             using var client = httpClientFactory.CreateClient(nameof(HistoricalAssetUrlResolver));
             var context = httpContextAccessor?.HttpContext;
@@ -123,7 +125,7 @@ public sealed class HistoricalAssetUrlResolver(
                 Protocol = "https", TargetHost = new Uri(candidate).Host, StartedAt = startedAt
             };
             request.Options.Set(MapModelEgressHandler.DisableRedirects, true);
-            response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
+            response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout?.Token ?? ct);
             // 不把重定向后的未知来源当作可信 COS 对象。
             found = response.StatusCode == HttpStatusCode.OK
                 && response.RequestMessage?.RequestUri is { } actual

@@ -79,6 +79,7 @@ export const api = {
     unlockEmergencyPassword: (userId: string) => `/api/users/${encodeURIComponent(userId)}/emergency-password/unlock`,
     forceExpire: (userId: string) => `/api/users/${userId}/force-expire`,
     forceExpireAll: () => '/api/users/force-expire-all',
+    loginPage: () => '/api/users/login-page',
     miduoSsoConfig: () => '/api/users/miduo-sso/config',
     miduoSsoImport: () => '/api/users/miduo-sso/bindings/import',
     inviteCodes: () => '/api/users/invite-codes',
@@ -924,6 +925,7 @@ export const api = {
     sessions: () => '/api/chat-agent/sessions',
     session: (id: string) => `/api/chat-agent/sessions/${id}`,
     messages: (id: string) => `/api/chat-agent/sessions/${id}/messages`,
+    stop: (id: string, turn: string) => `/api/chat-agent/sessions/${id}/turns/${turn}/stop`,
     stream: (id: string) => `/api/chat-agent/sessions/${id}/stream`,
   },
 

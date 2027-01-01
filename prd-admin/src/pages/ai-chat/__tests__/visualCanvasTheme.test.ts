@@ -48,7 +48,7 @@ const back = one(openings(fullscreen).filter(node =>
 const chat = one(openings(editor).filter(node =>
   attribute(node, 'ref')?.getText() === '{chatPanelRef}'), '浮动对话面板');
 const messageBubble = one(openings(message).filter(node =>
-  attribute(node, 'className')?.getText().includes('leading-[16px]')), '普通消息气泡');
+  attribute(node, 'className')?.getText().includes('ai-question')), '普通消息气泡');
 const sizeNotice = one(openings(editor).filter(node =>
   attribute(node, 'title')?.getText().includes('比例已微调：')), '尺寸调整提示');
 function containingExpression(node: ts.Node): ts.Expression {
@@ -112,9 +112,15 @@ describe('视觉创作编辑器双主题接线', () => {
   });
 
   it.each([false, true])('普通消息用户=%s时背景与正文使用同一主题层，不留下深底深字', (isUser) => {
-    const style = evaluate<Record<string, string>>(messageBubble, 'style', { isUser });
-    expect(style.background).toBe('var(--nested-block-bg)');
-    expect(style.color).toBe('var(--text-primary)');
+    const classes = evaluate<string>(messageBubble, 'className', { isUser }).split(/\s+/);
+    expect(classes.includes('ai-question')).toBe(isUser);
+    expect(attribute(messageBubble, 'style')).toBeUndefined();
+    const css = readFileSync(resolve(__dirname, '../../../components/streaming/aiAnswer.css'), 'utf8');
+    const question = css.match(/\.ai-question\s*\{([^}]+)}/)?.[1] ?? '';
+    expect(question).toMatch(/background:\s*var\(--bg-tertiary\)/);
+    expect(question).toMatch(/color:\s*var\(--text-primary\)/);
+    expect(message.getText()).toContain('<AiAnswer text={msgBody}');
+    expect(css).toMatch(/\.ai-answer\s*\{[^}]*color:\s*var\(--text-primary\)/);
   });
 
   it.each(['tier', 'ratio'])('尺寸弹层%s选项的真实选中/未选中样式均使用配套主题表面', (key) => {

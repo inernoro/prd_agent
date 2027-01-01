@@ -42,8 +42,11 @@ export function defaultDesignScreen(version: DesignVersion, requested?: string) 
 export const designSourceNames: Record<NonNullable<DesignVersion['sourceVerification']>, string> = {
   git: 'Git 已核验', 'private-upload': 'CDS 私有归档', declared: '发布者声明来源',
 };
-export const designDate = (value?: string) => value && Number.isFinite(Date.parse(value))
-  ? new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', month: 'long', day: 'numeric' }).format(new Date(value)) : '时间未记录';
+const designDay = new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', month: 'long', day: 'numeric' });
+export function designDate(value?: string): string {
+  const time = value ? Date.parse(value) : NaN;
+  return Number.isFinite(time) ? designDay.format(time) : '时间未记录';
+}
 export function designPublisherLabel(value?: string): string {
   const raw = value?.trim();
   if (!raw) return '记录人未登记';

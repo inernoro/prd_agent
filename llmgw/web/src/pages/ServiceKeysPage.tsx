@@ -2352,7 +2352,7 @@ export function ServiceKeysPage() {
             MAP 等平台内部服务使用部署级内部身份，不属于当前租户的外部密钥，既不出现在本列表，也不能交给外部系统。
             轮换期间新旧密钥并行有效，只有确认客户端全部切换后才允许撤销旧密钥，避免调用中断。
           </p>
-          <TutorialLink chapter="chapter-15">查看教程：第 15 章 接入密钥</TutorialLink>
+          <TutorialLink chapter="team-02-env-keys-and-rotation">查看教程：分环境授权与密钥零中断轮换</TutorialLink>
         </DetailsBlock>
       </div>
 

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   createChatSession, deleteChatSession, listChatMessages, listChatSessions,
-  renameChatSession, sendChatMessage,
+  renameChatSession, sendChatMessage, stopChatTurn, streamChatEvents,
 } from '../chatAgentService';
 
 const { authState } = vi.hoisted(() => ({ authState: {} as Record<string, unknown> }));
@@ -29,6 +29,19 @@ describe('chatAgentService HTTP envelope contract', () => {
     for (const key of Object.keys(authState)) delete authState[key];
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
+  });
+
+  it('keeps received text but reports an incomplete stream instead of leaving stop pending', async () => {
+    const emit = vi.fn();
+    const data = 'id: 7\nevent: text_delta\ndata: {"text":"保留"}\n\n';
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(data)));
+    await expect(streamChatEvents('s', 0, emit, new AbortController().signal)).rejects.toThrow('连接中断');
+    expect(emit).toHaveBeenCalledWith({ seq: 7, type: 'text_delta', payload: { text: '保留' } });
+  });
+
+  it.each(['done', 'error', 'idle'])('accepts a terminal %s even without an additional idle', async event => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(`event: ${event}\ndata: {}\n\n`)));
+    await expect(streamChatEvents('s', 0, vi.fn(), new AbortController().signal)).resolves.toBeUndefined();
   });
 
   it('keeps item/items/accepted at the first data level through real apiRequest', async () => {
@@ -82,5 +95,14 @@ describe('chatAgentService HTTP envelope contract', () => {
     // treated as such an object and wrapped a second time, leaving item undefined.
     expect(response.data?.item).toBeUndefined();
     expect(response.data).toEqual(oldWire);
+  });
+
+  it('stops a single turn with both path segments encoded', async () => {
+    const request = vi.fn().mockResolvedValue(wire({ accepted: true }));
+    vi.stubGlobal('fetch', request);
+    expect((await stopChatTurn('room/id', 'a/b')).data?.accepted).toBe(true);
+    const [url, init] = request.mock.calls[0];
+    expect(url).toBe('/api/chat-agent/sessions/room%2Fid/turns/a%2Fb/stop');
+    expect(init.method).toBe('POST');
   });
 });
