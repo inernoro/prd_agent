@@ -44,7 +44,7 @@ vi.mock('@/components/streaming', () => ({ StreamingText: () => null }));
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 let root: Root;
-const button = (label: string) => [...document.querySelectorAll('button')].find(b => b.textContent?.includes(label))!;
+const button = (label: string) => [...document.querySelectorAll('button')].find(b => b.getAttribute('aria-label') === label || b.textContent?.includes(label))!;
 async function mount({ content = '下周五提交方案', permitted = true, general = false } = {}) {
   api.general = general;
   api.read.mockResolvedValue({ success: true, data: { content } });
@@ -67,7 +67,7 @@ describe('问问 AI', () => {
     const input = await mount();
     expect(input.placeholder).toBe('就这篇文档提个问题');
     const composer = input.closest('.context-ask-input')!;
-    expect(composer.textContent?.match(/引用技能/g)).toHaveLength(1);
+    expect(composer.querySelectorAll('.ai-composer [aria-label="选择问答技能"]')).toHaveLength(1);
     expect(composer.querySelector('[aria-label="选择问答技能"]')?.getAttribute('title')).toContain('@ 或 /');
     await act(async () => button('核心结论').click());
     expect(input.value).toContain('核心结论');
@@ -106,7 +106,7 @@ describe('问问 AI', () => {
   });
   it('选择快捷技能不会自动发送，发送时把技能和正文一并传递', async () => {
     await mount();
-    await act(async () => button('引用技能').click());
+    await act(async () => button('选择问答技能').click());
     await act(async () => button('方案审查').click());
     expect(api.chat).not.toHaveBeenCalled();
     await act(async () => button('核心结论').click());
@@ -115,7 +115,7 @@ describe('问问 AI', () => {
   });
   it('重开文档继续使用临时技能，移除后不再恢复', async () => {
     await mount();
-    await act(async () => button('引用技能').click());
+    await act(async () => button('选择问答技能').click());
     await act(async () => button('海鲜市场').click());
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)); });
     await act(async () => button('交付核对').click());
@@ -213,7 +213,7 @@ describe('知识库提问范围', () => {
   it('跨库带出来源、延续历史、回到单篇不混用旧资料，技能依然可用', async () => {
     await mount();
     await chooseScope('全部知识库');
-    await act(async () => button('引用技能').click());
+    await act(async () => button('选择问答技能').click());
     await act(async () => button('方案审查').click());
     api.search.mockResolvedValue(matches());
     await sendQuestion('青竹市集有多少名额，几点发餐？');

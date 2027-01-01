@@ -7,6 +7,7 @@
  * 等待期不给转圈（CLAUDE.md 规则 #6）：候选任务一条条冒出来，产物本身在长。
  * 拆完可以勾选、改标题、补任务，确认后才创建。
  */
+import { AiComposer } from '@/components/design/AiComposer';
 import { useCallback, useRef, useState } from 'react';
 import { toast } from '@/lib/toast';
 import { useSseStream } from '@/lib/useSseStream';
@@ -51,7 +52,7 @@ export function ImportSheet({ onClose, onCreated }: ImportSheetProps) {
 
   const streaming = phase === 'connecting' || phase === 'streaming';
   const hasDrafts = rows.length > 0;
-  const reviewing = phase === 'done' || phase === 'error';
+  const reviewing = phase === 'done' || phase === 'error' || (hasDrafts && !streaming);
   const picked = rows.filter((r) => r.picked && r.title.trim());
 
   const onConfirm = async () => {
@@ -110,24 +111,17 @@ export function ImportSheet({ onClose, onCreated }: ImportSheetProps) {
   return (
     <TaskSheet
       title="粘一段话进来"
+      composer={!reviewing && <AiComposer manuscript multilineOnly showLabel
+        label="要拆的文字" placeholder="会议纪要、聊天记录、需求段落都行"
+        value={text} onChange={setText} blocked={streaming} busy={streaming}
+        sendLabel="拆开看看" onSubmit={onConfirm} disabled={!text.trim()}
+        onStop={abort} stopLabel="停止拆解" />}
       confirmLabel={saving ? '正在添加…' : reviewing || hasDrafts ? `加 ${picked.length} 件` : '拆开看看'}
       // 与 SuggestionsSheet 同一口径：流没完不许确认（那边点下去会丢掉后面才生成的条目）
       confirmDisabled={saving || streaming || (reviewing ? !picked.length : !text.trim())}
       onConfirm={() => void onConfirm()}
       onClose={onRequestClose}
     >
-      {!hasDrafts && !reviewing && (
-        <textarea
-          className="atb-input"
-          style={{ minHeight: 140 }}
-          placeholder="会议纪要、聊天记录、需求段落都行"
-          aria-label="要拆的文字"
-          value={text}
-          disabled={streaming}
-          onChange={(e) => setText(e.target.value)}
-        />
-      )}
-
       {/* 第一条拆出来之前那段等待往往是最长的一段（模型还在读全文），
           而骨架住在 DraftTaskList 里、要等有行了才挂上。只留一句静止的话
           就是规则 #6 说的「静止的加载中超过 2 秒即为体验缺陷」。 */}

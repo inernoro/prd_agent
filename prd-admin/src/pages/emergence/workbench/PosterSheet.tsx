@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Sparkles } from 'lucide-react';
+import { AiComposer } from '@/components/design/AiComposer';
 import { Button } from '@/components/design/Button';
 import { ResponsiveDialog } from '@/components/ui/ResponsiveDialog';
 import { MapSpinner } from '@/components/ui/VideoLoader';
@@ -138,6 +138,7 @@ function PosterBody({ work, workspaceId }: { work: EmergenceWork; workspaceId: s
   const busy = checking || sending || Boolean(run);
   const adaptive = info?.sizesNotApplicable === true;
   const requestedSize = adaptive ? undefined : size;
+  const retryRead = !pictures && !busy;
   const ready = Boolean(model && (adaptive || requestedSize) && text && pictures) && !busy;
   const draw = async () => {
     if (!ready || !model || submitting.has(workspaceId)) return;
@@ -180,16 +181,18 @@ function PosterBody({ work, workspaceId }: { work: EmergenceWork; workspaceId: s
           <button type="button" key={p.id} data-testid="poster-thumb" aria-pressed={p.url === current} onClick={() => setShown(p.url)}><img src={p.url} alt="" /></button>))}</div>}
       </div>
       <div className="emw-poster-side">
-        <label><span>画什么</span>
-          <textarea data-testid="poster-prompt" rows={9} value={prompt ?? ''} placeholder={handoffError ?? '正在读取这条方向'} onChange={(e) => setPrompt(e.target.value)} /></label>
+        <label htmlFor="poster-prompt"><span>画什么</span></label>
+        <AiComposer id="poster-prompt" textareaProps={{ 'data-testid': 'poster-prompt' }}
+          value={prompt ?? ''} onChange={setPrompt} placeholder={handoffError ?? '描述想画的海报'}
+          manuscript multilineOnly showLabel label="画什么" testId="poster-draw" hideSend={retryRead}
+          sendLabel={pictures?.length ? '再画一张' : '画出来'} disabled={!ready} busy={busy}
+          busyLabel={checking ? '读取中' : run ? '正在画' : '提交中'} onSubmit={() => void draw()} />
         {adaptive && <p>尺寸 <b>自适应</b></p>}
         {sizes.length > 1 && <label><span>尺寸</span>
           <select data-testid="poster-size" value={size} onChange={(e) => setSize(e.target.value)}>{sizes.map((s) => <option key={s.size} value={s.size}>{s.aspectRatio}（{s.size}）</option>)}</select></label>}
         {error && <p className="emw-error" role="alert">{error}</p>}
         <div className="emw-poster-actions">
-          {!pictures && !busy
-            ? <Button variant="primary" onClick={() => { setError(''); setChecking(true); setCheckAttempt((n) => n + 1); }}>重试读取海报</Button>
-            : <Button variant="primary" data-testid="poster-draw" disabled={!ready} onClick={() => void draw()}>{busy ? <MapSpinner size={14} /> : <Sparkles size={15} />}{pictures?.length ? '再画一张' : '画出来'}</Button>}
+          {retryRead && <Button variant="primary" onClick={() => { setError(''); setChecking(true); setCheckAttempt((n) => n + 1); }}>重试读取海报</Button>}
           <Button variant="ghost" size="sm" data-testid="poster-refine" onClick={refine}>去视觉创作细改</Button>
         </div>
         <small>{model ? `用「${model.name}」画，写在海报上的原文和不能出现的话会自动带上` : pools ? '现在没有能用的生图模型，请联系管理员' : '正在读取生图模型'}</small>

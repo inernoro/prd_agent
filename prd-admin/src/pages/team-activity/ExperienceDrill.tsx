@@ -372,7 +372,7 @@ export function ExperienceDrill({
           diag.typing ? (
             // 大模型效果：逐字流（StreamingText blur）
             <div className="text-[12px] leading-relaxed text-token-primary">
-              <StreamingText text={diag.typing} streaming mode="blur" />
+              <StreamingText text={diag.typing} streaming />
             </div>
           ) : (
             // 还没有首字：旋转球 + 推进式步骤清单，给用户「有东西在动」可看

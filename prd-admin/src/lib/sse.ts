@@ -16,16 +16,21 @@ export async function readSseStream(
 
   const decoder = new TextDecoder('utf-8');
   let buf = '';
+  let endedWithCR = false;
 
   try {
     while (!signal.aborted) {
       const { value, done } = await reader.read();
-      if (done) break;
-      buf += decoder.decode(value, { stream: true });
-      // 兼容 CRLF：统一为 LF，便于用 \n\n 切分事件
-      if (buf.includes('\r')) buf = buf.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+      if (done || signal.aborted) break;
+      let text = decoder.decode(value, { stream: true });
+      if (!text) continue;
+      // A CRLF may straddle two reads. Do not manufacture a second blank line
+      // between the event name and its data, or drop the name on the next read.
+      if (endedWithCR && text.startsWith('\n')) text = text.slice(1);
+      endedWithCR = text.endsWith('\r');
+      buf += text.replace(/\r\n?/g, '\n');
 
-      while (true) {
+      while (!signal.aborted) {
         const idx = buf.indexOf('\n\n');
         if (idx < 0) break;
         const raw = buf.slice(0, idx);

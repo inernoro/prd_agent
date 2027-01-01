@@ -198,9 +198,8 @@ export function RecordingResultShell({
                 {/* 点空白处收起：菜单自己不接管整屏，只借一层透明遮罩接这一下 */}
                 <div className="fixed inset-0 z-[60]" onClick={() => setMoreOpen(false)} />
                 <div
-                  className="absolute right-0 top-full z-[61] mt-1 flex min-w-[160px] flex-col gap-1 rounded-lg p-1.5"
+                  className="absolute right-0 top-full z-[61] mt-1 flex min-w-[160px] flex-col gap-1 rounded-lg p-1.5 bg-token-dialog"
                   style={{
-                    background: 'var(--bg-card)',
                     border: '1px solid var(--border-subtle)',
                     boxShadow: '0 12px 32px rgba(0,0,0,0.18)',
                   }}

@@ -1,4 +1,7 @@
-import { useCallback, useMemo, useRef, useState, type ChangeEvent } from 'react';
+import { AiPending } from '@/components/streaming/AiPending';
+import { AiAnswer } from '@/components/streaming/AiAnswer';
+import { AiComposer } from '@/components/design/AiComposer';
+import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
 import type { LucideIcon } from 'lucide-react';
 import {
   AlertCircle,
@@ -11,14 +14,11 @@ import {
   PanelsTopLeft,
   RefreshCw,
   Smartphone,
-  Sparkles,
-  StopCircle,
-} from 'lucide-react';
+  } from 'lucide-react';
 import { connectSse } from '@/lib/useSseStream';
 import { Button } from '@/components/design/Button';
 import { EmptyState } from '@/components/design/ListPage';
 import { PageHeader } from '@/components/design/PageHeader';
-import { MapSectionLoader } from '@/components/ui/VideoLoader';
 import { StreamingText } from '@/components/streaming/StreamingText';
 import { toast } from '@/lib/toast';
 import {
@@ -175,6 +175,7 @@ export function FrontEndAgentPage() {
     }
   }, [primaryContextValue, setPrimaryContextValue]);
 
+  useEffect(() => () => abortRef.current?.abort(), []);
   const readingScreenshots = screenshotImages.some(item => !item.dataUrl);
   const handleGenerate = useCallback(async () => {
     if (readingScreenshots) return;
@@ -216,6 +217,7 @@ export function FrontEndAgentPage() {
       body,
       signal: controller.signal,
       onEvent: (evt) => {
+        if (controller.signal.aborted || controller !== abortRef.current) return;
         const data = safeJson(evt.data);
         if (!data) return;
         if (evt.event === 'phase') {
@@ -233,13 +235,16 @@ export function FrontEndAgentPage() {
           setPhase('done');
           setPhaseMsg('完成');
         } else if (evt.event === 'error') {
+          setPhaseMsg('生成中断');
           setPhase('error');
           setErrorMsg(typeof data.message === 'string' ? data.message : '生成失败');
         }
       },
     });
 
-    if (!result.success && !controller.signal.aborted) {
+    if (controller.signal.aborted || controller !== abortRef.current) return;
+    if (!result.success) {
+      setPhaseMsg('生成中断');
       setPhase('error');
       setErrorMsg(result.errorMessage || '连接失败');
     }
@@ -303,16 +308,11 @@ export function FrontEndAgentPage() {
         <section className="flex flex-col gap-4 xl:min-h-0">
           <div className="space-y-4 xl:min-h-0 xl:flex-1 xl:overflow-y-auto xl:pr-1" style={{ overscrollBehavior: 'contain' }}>
             <p className="text-[13px] leading-6 text-token-muted">{activeTask.description}</p>
-            <label className="block">
-              <span className="text-[13px] font-medium text-token-secondary">需求或问题</span>
-              <textarea
-                value={requirement}
-                onChange={(e) => setRequirement(e.target.value)}
-                placeholder={activeTask.placeholder}
-                className="toolbar-fill mt-2 min-h-[120px] w-full px-3 py-2.5 text-[14px] leading-6 text-token-primary"
-              />
-            </label>
-
+            <AiComposer label="需求或问题" value={requirement} onChange={setRequirement} placeholder={activeTask.placeholder}
+              disabled={readingScreenshots || (!requirement.trim() && !(taskType === 'visual-diagnosis' && (screenshotImages.length || screenshotNotes.trim())))}
+              showLabel sendLabel="生成前端方案" busy={isStreaming} onStop={handleAbort} stopLabel="停止接收"
+              onSubmit={handleGenerate} blocked={isStreaming} multilineOnly manuscript />
+            {readingScreenshots && <AiPending label="正在读取截图" />}
             {activeTask.primaryContextKey === 'screenshotNotes' ? (
               <FrontEndScreenshotInput
                 notes={screenshotNotes}
@@ -367,11 +367,6 @@ export function FrontEndAgentPage() {
           </div>
 
           <div className="toolbar-actions flex shrink-0 flex-wrap items-center gap-2">
-            {isStreaming ? (
-              <Button size="sm" variant="danger" onClick={handleAbort}><StopCircle size={14} />中止</Button>
-            ) : (
-              <Button size="sm" variant="primary" disabled={readingScreenshots} onClick={handleGenerate}><Sparkles size={14} />{readingScreenshots ? '正在读取截图…' : '生成前端方案'}</Button>
-            )}
             <Button size="sm" onClick={() => fileInputRef.current?.click()}><FileText size={14} />上传文本</Button>
             <Button size="sm" variant="ghost" onClick={handleReset}><RefreshCw size={14} />清空</Button>
           </div>
@@ -389,29 +384,25 @@ export function FrontEndAgentPage() {
           )}
 
           <div className="flex min-h-0 flex-1 flex-col xl:overflow-y-auto" style={{ overscrollBehavior: 'contain' }}>
-            {errorMsg ? (
+            {errorMsg && (
               <p role="alert" className="flex gap-2 text-[14px] leading-6 text-[color:var(--accent-fg-danger)]">
                 <AlertCircle size={16} className="mt-1 shrink-0" />
                 <span>{errorMsg}</span>
               </p>
-            ) : output.trim() ? (
+            )}
+            {output.trim() ? (
               <div className="space-y-4">
                 {thinking.trim() && isStreaming && (
                   <details className="text-[12px] text-token-muted">
                     <summary className="cursor-pointer">模型思考过程</summary>
-                    <pre className="mt-2 whitespace-pre-wrap font-mono leading-5">{thinking}</pre>
+                    <div className="mt-2 whitespace-pre-wrap"><StreamingText text={thinking} streaming={isStreaming} /></div>
                   </details>
                 )}
-                <StreamingText
-                  text={output}
-                  streaming={isStreaming}
-                  mode="blur"
-                  className="whitespace-pre-wrap break-words font-mono text-[14px] leading-7 text-token-primary"
-                />
+                <AiAnswer text={output} streaming={isStreaming} />
               </div>
             ) : isStreaming ? (
-              <MapSectionLoader text={phaseMsg || 'AI 正在处理…'} />
-            ) : (
+              <AiPending label={phaseMsg || '正在生成方案'} />
+            ) : !errorMsg && (
               <EmptyState
                 icon={<Code2 size={28} />}
                 title="结果会出现在这里"

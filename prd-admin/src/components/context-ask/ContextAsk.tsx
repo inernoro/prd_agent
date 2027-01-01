@@ -140,6 +140,7 @@ export function ContextAsk({
     });
   };
 
+  const toggleSkills = () => trigger ? closeSkills() : open(0, 0, '');
   const input = (toggle?: ReactNode, notice?: ReactNode) => (
     <div ref={tools} className="context-ask-input" onSelect={e => {
       const el = field.current;
@@ -152,17 +153,19 @@ export function ContextAsk({
       {trigger && onSkill && <SkillMenu local={localSkills} query={filter} search={setFilter}
         autoFocus={trigger.start === trigger.end} selected={skill} onSelect={choose} allowMarket={allowMarket}
         close={closeSkills} />}
-      {(onSkill || actions || toggle) && <div className="context-ask-tools">
-        {onSkill && <button type="button" aria-label="选择问答技能" title="输入 @ 或 / 选择技能"
-          aria-expanded={!!trigger} data-selected={skill ? '' : undefined} disabled={thread.isBusy || blocked}
-          onClick={() => trigger ? closeSkills() : open(0, 0, '')}>
-          <AtSign size={14} /><span>{skill?.label ?? '引用技能'}</span>
-        </button>}
-        {skill && <button type="button" aria-label="移除技能" disabled={thread.isBusy} onClick={() => choose()}><X size={13} /></button>}
-        {actions}{toggle}
-      </div>}
+      {(actions || toggle) && <div className="context-ask-tools">{actions}{toggle}</div>}
       <AskField inputRef={field} id={inputId} label={inputLabel} placeholder={skill && !thread.isBusy ? '直接发送，或补充要求' : placeholder} value={draft}
         maxLength={maxLength} blocked={blocked} busy={thread.isBusy} onStop={onCancel} disabled={disabled || !!trigger}
+        context={onSkill && skill && <div className="context-ask-tools">
+          <button type="button" aria-label="选择问答技能" title="输入 @ 或 / 选择技能"
+            aria-expanded={!!trigger} data-selected="" disabled={thread.isBusy || blocked} onClick={toggleSkills}>
+            <AtSign size={14} /><span>{skill.label}</span>
+          </button>
+          <button type="button" aria-label="移除技能" disabled={thread.isBusy} onClick={() => choose()}><X size={13} /></button>
+        </div>}
+        leading={onSkill && !skill && <button type="button" aria-label="选择问答技能" title="输入 @ 或 / 选择技能"
+          className="ai-tool" aria-expanded={!!trigger} disabled={thread.isBusy || blocked}
+          onClick={toggleSkills}><AtSign size={18} /></button>}
         sendLabel={sendLabel} onEnter={enter} onSubmit={send}
         onChange={(value, end) => {
           typed.current = thread.messages.at(-1)?.id;

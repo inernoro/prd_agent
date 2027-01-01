@@ -1,14 +1,15 @@
+import { useCapabilityChat, CapabilityRows } from './CapabilityConversation';
+import { useFollowAnswer } from '@/components/streaming/useFollowAnswer';
+import { AiPending } from '@/components/streaming/AiPending';
+import { AiComposer } from '@/components/design/AiComposer';
 import { useShallow } from 'zustand/react/shallow';
-import { useState, useRef, useEffect, useCallback } from 'react';
+import { useState, useRef } from 'react';
 import { useBreakpoint } from '@/hooks/useBreakpoint';
 import { useToolboxStore } from '@/stores/toolboxStore';
 import { Button } from '@/components/design/Button';
 import { Surface } from '@/components/design';
-import { streamCapabilityChat } from '@/services/real/aiToolbox';
-import type { DirectChatMessage } from '@/services/real/aiToolbox';
 import { cn } from '@/lib/cn';
 import type { LucideIcon } from 'lucide-react';
-import { MapSpinner } from '@/components/ui/VideoLoader';
 import { ToolboxPageShell } from './ToolboxShell';
 import {
   Wrench,
@@ -20,15 +21,11 @@ import {
   FileText,
   Zap,
   Settings,
-  Send,
   ChevronRight,
   Paperclip,
   X,
   ImageIcon,
   FileUp,
-  Bot,
-  User,
-  Copy,
   RotateCcw,
   Sparkles,
 } from 'lucide-react';
@@ -123,107 +120,22 @@ const CAPABILITIES: Capability[] = [
   },
 ];
 
-interface ChatMessage {
-  id: string;
-  role: 'user' | 'assistant';
-  content: string;
-  timestamp: Date;
-  attachments?: { type: 'image' | 'file'; name: string; url?: string }[];
-  status?: 'pending' | 'streaming' | 'done' | 'error';
-}
-
 export function BasicCapabilities() {
   const { isMobile } = useBreakpoint();
   const { pageTab, setPageTab } = useToolboxStore(useShallow((s) => ({ pageTab: s.pageTab, setPageTab: s.setPageTab })));
   const [selectedCapability, setSelectedCapability] = useState<string | null>(CAPABILITIES[0]?.key ?? null);
   const [inputText, setInputText] = useState('');
-  const [messages, setMessages] = useState<ChatMessage[]>([]);
-  const [isGenerating, setIsGenerating] = useState(false);
-  const [attachments, setAttachments] = useState<{ type: 'image' | 'file'; name: string; file: File }[]>([]);
+  const {
+    exchanges, model, attachments, setAttachments, busy: isGenerating, preparing, clear: clearChat, send, stopAnswer,
+  } = useCapabilityChat(selectedCapability);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const imageInputRef = useRef<HTMLInputElement>(null);
-  const abortRef = useRef<(() => void) | null>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  useFollowAnswer(scrollRef, exchanges.length);
 
   const selectedCap = CAPABILITIES.find((c) => c.key === selectedCapability);
   const availableCount = CAPABILITIES.filter((c) => c.status === 'available').length;
   const betaCount = CAPABILITIES.filter((c) => c.status === 'beta').length;
-
-  // 组件卸载或切换能力时中止流
-  useEffect(() => {
-    return () => {
-      abortRef.current?.();
-    };
-  }, [selectedCapability]);
-
-  const handleSend = useCallback(async () => {
-    if (!inputText.trim() && attachments.length === 0) return;
-    if (!selectedCap) return;
-
-    const userMessage: ChatMessage = {
-      id: `msg-${Date.now()}`,
-      role: 'user',
-      content: inputText,
-      timestamp: new Date(),
-      attachments: attachments.map((a) => ({ type: a.type, name: a.name })),
-    };
-
-    setMessages((prev) => [...prev, userMessage]);
-    const messageText = inputText;
-    setInputText('');
-    setAttachments([]);
-    setIsGenerating(true);
-
-    // 构建历史消息
-    const history: DirectChatMessage[] = messages.map(m => ({
-      role: m.role,
-      content: m.content,
-    }));
-
-    // 创建流式助手消息
-    const assistantId = `msg-${Date.now() + 1}`;
-    setMessages((prev) => [...prev, {
-      id: assistantId,
-      role: 'assistant',
-      content: '',
-      timestamp: new Date(),
-      status: 'streaming',
-    }]);
-
-    // 调用真实 SSE 流式 API
-    const abort = streamCapabilityChat(selectedCap.key, {
-      message: messageText,
-      history,
-      onText: (content) => {
-        setMessages((prev) =>
-          prev.map((m) =>
-            m.id === assistantId ? { ...m, content: m.content + content } : m
-          )
-        );
-      },
-      onError: (error) => {
-        setMessages((prev) =>
-          prev.map((m) =>
-            m.id === assistantId
-              ? { ...m, content: m.content || `[错误] ${error}`, status: 'done' }
-              : m
-          )
-        );
-        setIsGenerating(false);
-        abortRef.current = null;
-      },
-      onDone: () => {
-        setMessages((prev) =>
-          prev.map((m) =>
-            m.id === assistantId ? { ...m, status: 'done' } : m
-          )
-        );
-        setIsGenerating(false);
-        abortRef.current = null;
-      },
-    });
-
-    abortRef.current = abort;
-  }, [inputText, attachments, selectedCap, messages]);
 
   const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>, type: 'image' | 'file') => {
     const files = e.target.files;
@@ -237,10 +149,6 @@ export function BasicCapabilities() {
 
   const removeAttachment = (index: number) => {
     setAttachments((prev) => prev.filter((_, i) => i !== index));
-  };
-
-  const clearChat = () => {
-    setMessages([]);
   };
 
   const getStatusBadge = (status: Capability['status']) => {
@@ -316,8 +224,8 @@ export function BasicCapabilities() {
                       <button
                         key={cap.key}
                         onClick={() => {
+                          clearChat();
                           setSelectedCapability(cap.key);
-                          setMessages([]);
                         }}
                         data-active={isSelected}
                         className="toolbox-capability-row surface-row w-full p-2.5 rounded-xl text-left transition-all group"
@@ -390,12 +298,12 @@ export function BasicCapabilities() {
                       {getStatusBadge(selectedCap.status)}
                     </div>
                     <div className="text-[11px] text-token-muted">
-                      AppCallerCode: <code className="bg-token-nested px-1 py-0.5 rounded text-[10px]">ai-toolbox.{selectedCap.key}</code>
+                      {model || selectedCap.description}
                     </div>
                   </div>
                 </div>
                 <div className="flex items-center gap-2">
-                  {messages.length > 0 && (
+                  {exchanges.length > 0 && (
                     <button
                       onClick={clearChat}
                       className="p-2 rounded-lg transition-colors hover-bg-soft"
@@ -408,8 +316,8 @@ export function BasicCapabilities() {
               </div>
 
               {/* Chat Messages */}
-              <div className="flex-1 overflow-auto p-4 space-y-4">
-                {messages.length === 0 ? (
+              <div ref={scrollRef} className="flex-1 min-h-0 overflow-auto p-4 space-y-4">
+                {exchanges.length === 0 ? (
                   <div className="h-full flex items-center justify-center">
                     <div className="text-center max-w-md">
                       <div
@@ -442,94 +350,12 @@ export function BasicCapabilities() {
                     </div>
                   </div>
                 ) : (
-                  messages.map((msg) => (
-                    <div
-                      key={msg.id}
-                      className={`flex gap-3 ${msg.role === 'user' ? 'flex-row-reverse' : ''}`}
-                    >
-                      <div
-                        className="w-8 h-8 rounded-lg flex items-center justify-center flex-shrink-0"
-                        style={{
-                          background: msg.role === 'user'
-                            ? 'var(--button-primary-bg)'
-                            : `linear-gradient(135deg, hsla(${selectedCap.hue}, 70%, 60%, 0.2) 0%, hsla(${selectedCap.hue}, 70%, 40%, 0.1) 100%)`,
-                          border: msg.role === 'user'
-                            ? 'none'
-                            : `1px solid hsla(${selectedCap.hue}, 60%, 60%, 0.25)`,
-                        }}
-                      >
-                        {msg.role === 'user' ? (
-                          <User size={14} style={{ color: 'var(--button-primary-fg)' }} />
-                        ) : (
-                          <Bot size={14} style={{ color: `hsla(${selectedCap.hue}, 70%, 70%, 1)` }} />
-                        )}
-                      </div>
-                      <div
-                        className={`flex-1 max-w-[80%] ${msg.role === 'user' ? 'text-right' : ''}`}
-                      >
-                        {/* Attachments */}
-                        {msg.attachments && msg.attachments.length > 0 && (
-                          <div className={`flex gap-2 mb-2 ${msg.role === 'user' ? 'justify-end' : ''}`}>
-                            {msg.attachments.map((att, i) => (
-                              <div
-                                key={i}
-                                className="surface-inset text-token-secondary px-2 py-1 rounded-lg text-[10px] flex items-center gap-1.5"
-                              >
-                                {att.type === 'image' ? <ImageIcon size={10} /> : <FileText size={10} />}
-                                {att.name}
-                              </div>
-                            ))}
-                          </div>
-                        )}
-                        <div
-                          className={cn(
-                            'inline-block px-3 py-2 rounded-xl text-[13px] leading-relaxed',
-                            msg.role === 'user' ? 'text-left' : 'surface-inset text-token-primary'
-                          )}
-                          style={msg.role === 'user' ? {
-                            background: 'var(--button-primary-bg)',
-                            color: 'var(--button-primary-fg)',
-                          } : undefined}
-                        >
-                          {msg.content}
-                          {msg.status === 'streaming' && (
-                            <span className="inline-block w-1.5 h-4 ml-0.5 bg-current animate-pulse" />
-                          )}
-                        </div>
-                        {msg.role === 'assistant' && msg.status === 'done' && (
-                          <div className="flex items-center gap-2 mt-1.5">
-                            <button
-                              className="p-1 rounded hover-bg-soft transition-colors"
-                              title="复制"
-                            >
-                              <Copy size={12} className="text-token-muted-faint" />
-                            </button>
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                  ))
-                )}
-                {isGenerating && messages[messages.length - 1]?.status !== 'streaming' && (
-                  <div className="flex gap-3">
-                    <div
-                      className="w-8 h-8 rounded-lg flex items-center justify-center"
-                      style={{
-                        background: `linear-gradient(135deg, hsla(${selectedCap.hue}, 70%, 60%, 0.2) 0%, hsla(${selectedCap.hue}, 70%, 40%, 0.1) 100%)`,
-                        border: `1px solid hsla(${selectedCap.hue}, 60%, 60%, 0.25)`,
-                      }}
-                    >
-                      <MapSpinner size={14} color={`hsla(${selectedCap.hue}, 70%, 70%, 1)`} />
-                    </div>
-                    <div className="surface-inset text-token-muted px-3 py-2 rounded-xl text-[12px]">
-                      正在思考...
-                    </div>
-                  </div>
+                  <CapabilityRows exchanges={exchanges} />
                 )}
               </div>
 
               {/* Input Area */}
-              <div className="bg-token-nested border-t border-token-subtle p-3">
+              <div className="shrink-0 p-3">
                 {/* Attachments Preview */}
                 {attachments.length > 0 && (
                   <div className="flex gap-2 mb-2 flex-wrap">
@@ -541,7 +367,7 @@ export function BasicCapabilities() {
                         {att.type === 'image' ? <ImageIcon size={12} /> : <FileText size={12} />}
                         <span className="max-w-[120px] truncate">{att.name}</span>
                         <button
-                          onClick={() => removeAttachment(i)}
+                          disabled={!!preparing} onClick={() => removeAttachment(i)}
                           className="p-0.5 rounded hover-bg-soft transition-colors"
                         >
                           <X size={10} />
@@ -551,79 +377,21 @@ export function BasicCapabilities() {
                   </div>
                 )}
 
-                <div className="flex items-end gap-2">
-                  {/* Upload Buttons */}
-                  <div className="flex gap-1">
-                    {selectedCap.supportsImage && (
-                      <>
-                        <input
-                          ref={imageInputRef}
-                          type="file"
-                          accept="image/*"
-                          className="hidden"
-                          onChange={(e) => handleFileSelect(e, 'image')}
-                        />
-                        <button
-                          onClick={() => imageInputRef.current?.click()}
-                          className="p-2 rounded-lg transition-colors hover-bg-soft text-token-muted"
-                          title="上传图片"
-                        >
-                          <ImageIcon size={16} />
-                        </button>
-                      </>
-                    )}
-                    {selectedCap.supportsFile && (
-                      <>
-                        <input
-                          ref={fileInputRef}
-                          type="file"
-                          className="hidden"
-                          onChange={(e) => handleFileSelect(e, 'file')}
-                        />
-                        <button
-                          onClick={() => fileInputRef.current?.click()}
-                          className="p-2 rounded-lg transition-colors hover-bg-soft text-token-muted"
-                          title="上传文件"
-                        >
-                          <Paperclip size={16} />
-                        </button>
-                      </>
-                    )}
-                  </div>
-
-                  {/* Text Input */}
-                  <div className="surface-inset flex-1 flex items-end rounded-xl px-3 py-2">
-                    <textarea
-                      value={inputText}
-                      onChange={(e) => setInputText(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter' && !e.shiftKey) {
-                          e.preventDefault();
-                          handleSend();
-                        }
-                      }}
-                      placeholder={selectedCap.placeholder || '输入内容...'}
-                      className="text-token-primary placeholder:text-token-muted flex-1 bg-transparent text-[13px] outline-none resize-none max-h-32"
-                      rows={1}
-                      disabled={isGenerating}
-                    />
-                  </div>
-
-                  {/* Send Button */}
-                  <Button
-                    variant="primary"
-                    size="sm"
-                    onClick={handleSend}
-                    disabled={isGenerating || (!inputText.trim() && attachments.length === 0)}
-                    className="px-3"
-                  >
-                    {isGenerating ? (
-                      <MapSpinner size={14} />
-                    ) : (
-                      <Send size={14} />
-                    )}
-                  </Button>
-                </div>
+                {preparing && <AiPending label={preparing} />}
+                <AiComposer value={inputText} onChange={setInputText} placeholder={selectedCap.placeholder || '输入你的问题'}
+                  onSubmit={() => void send(inputText, () => setInputText(''))} onStop={stopAnswer} busy={isGenerating}
+                  stopLabel={preparing ? '取消发送' : '停止接收'} blocked={!!preparing}
+                  disabled={!inputText.trim() && !attachments.length}
+                  leading={selectedCap.supportsImage && <>
+                    <input ref={imageInputRef} type="file" accept="image/*" hidden onChange={e => handleFileSelect(e, 'image')} />
+                    <button type="button" onClick={() => imageInputRef.current?.click()} className="ai-tool" disabled={!!preparing}
+                      title="上传图片" aria-label="上传图片"><ImageIcon size={17} /></button>
+                  </>}
+                  trailing={selectedCap.supportsFile && <>
+                    <input ref={fileInputRef} type="file" hidden onChange={e => handleFileSelect(e, 'file')} />
+                    <button type="button" onClick={() => fileInputRef.current?.click()} className="ai-tool" disabled={!!preparing}
+                      title="上传文件" aria-label="上传文件"><Paperclip size={17} /></button>
+                  </>} />
               </div>
             </>
           ) : (

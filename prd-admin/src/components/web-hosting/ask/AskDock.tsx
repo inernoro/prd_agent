@@ -1,12 +1,11 @@
+import { AiComposer } from '@/components/design/AiComposer';
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronLeft, ChevronRight, ChevronUp, Clock, Plus, Send, X } from 'lucide-react';
+import { ChevronLeft, ChevronRight, ChevronUp, Clock, Plus, X } from 'lucide-react';
 import { MapMarkGlyph } from '@/components/ui/MapBrandMark';
-import { MapSpinner } from '@/components/ui/VideoLoader';
 import { useAuthStore } from '@/stores/authStore';
 import AskThread from './AskThread';
 import { AskExportMenu } from './AskExportMenu';
 import { AskResizeHandle, useAskWidth } from './AskResizeHandle';
-import { useImeSubmit } from '@/hooks/useImeSubmit';
 import { ASK_REFUSAL_REGISTRY, resolveAskRefusal } from './askRefusal';
 import {
   askDockGeometry, askHintsBottom, askMetaBottom,
@@ -86,7 +85,7 @@ export default function AskDock({
   const [state, setState] = useState<AskDockState>('collapsed');
   const [moving, setMoving] = useState(false);
   const [draft, setDraft] = useState('');
-  const submitKeys = useImeSubmit(() => submit(draft));
+  const [barHeight, setBarHeight] = useState(54);
   const [hintsExpanded, setHintsExpanded] = useState(false);
   const [composerFolded, setComposerFolded] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
@@ -99,16 +98,24 @@ export default function AskDock({
 
   const rootRef = useRef<HTMLDivElement>(null);
   const morphRef = useRef<HTMLDivElement | null>(null);
-  const barInputRef = useRef<HTMLInputElement>(null);
+  const barInputRef = useRef<HTMLTextAreaElement>(null);
   const sideInputRef = useRef<HTMLTextAreaElement>(null);
   const animRef = useRef<Animation | null>(null);
   /** 形变读的是「现在这一刻的 state」，而 morphTo 被键盘监听等长生命周期闭包持有 */
   const stateRef = useRef(state);
   stateRef.current = state;
 
+  useEffect(() => {
+    const field = barInputRef.current?.closest('.ai-composer');
+    if (state !== 'bar' || !field || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(() => setBarHeight(Math.max(54, field.getBoundingClientRect().height)));
+    observer.observe(field);
+    return () => observer.disconnect();
+  }, [state]);
+
   const viewport: AskDockViewport = useMemo(
-    () => ({ ...viewportSize, isMobile, safeBottom, chatWidth }),
-    [viewportSize, isMobile, safeBottom, chatWidth],
+    () => ({ ...viewportSize, isMobile, safeBottom, chatWidth, barHeight }),
+    [viewportSize, isMobile, safeBottom, chatWidth, barHeight],
   );
   const viewportRef = useRef(viewport);
   viewportRef.current = viewport;
@@ -478,54 +485,13 @@ export default function AskDock({
         </button>
 
         {/* ── 起手：玻璃长条 ── */}
-        <div style={layer(state === 'bar', { gap: 11, padding: isMobile ? '0 6px 0 14px' : '0 8px 0 18px' })}>
-          <MapMarkGlyph size={20} tone="var(--accent-primary)" />
-          <input
-            ref={barInputRef}
-            value={draft}
-            onChange={(e) => setDraft(e.target.value)}
-            {...submitKeys}
-            // 「问点什么…」没说清能问什么，用户会拿它当通用聊天框问页面外的事，
-            // 然后吃一句「页面里没有提到」。把范围写进 placeholder，问之前就知道边界。
-            placeholder={blocked ? ASK_REFUSAL_REGISTRY[refusal].placeholder : '就这一页提个问题'}
-            disabled={blocked}
-            maxLength={ASK_MAX_QUESTION_LENGTH}
-            autoComplete="off"
-            aria-label="就这一页提个问题"
-            style={{
-              flex: 1, minWidth: 0, background: 'none', border: 'none', outline: 'none',
-              color: 'var(--text-primary)',
-              // 16px 是 iOS 的临界值：小于它 Safari 会在聚焦时自动放大整个页面
-              fontSize: isMobile ? 16 : 14, fontFamily: 'inherit',
-            }}
-          />
-          {!isMobile && (
-            <span
-              style={{
-                flexShrink: 0, padding: '3px 7px', borderRadius: 'var(--radius-tag)',
-                border: '1px solid var(--ask-dock-glass-border)',
-                fontFamily: 'var(--font-code, ui-monospace, monospace)', fontSize: 10.5,
-                color: 'var(--text-tertiary)',
-              }}
-            >
-              ⌘K
-            </span>
-          )}
-          <button
-            type="button"
-            onClick={() => submit(draft)}
-            disabled={!draft.trim() || isBusy || blocked}
-            aria-label="发送"
-            style={{
-              width: 38, height: 38, borderRadius: 999, border: 'none', flexShrink: 0,
-              display: 'flex', alignItems: 'center', justifyContent: 'center',
-              background: !draft.trim() || isBusy || blocked ? 'var(--bg-tertiary)' : 'var(--button-primary-bg)',
-              color: !draft.trim() || isBusy || blocked ? 'var(--text-muted)' : 'var(--button-primary-fg)',
-              cursor: !draft.trim() || isBusy || blocked ? 'default' : 'pointer',
-            }}
-          >
-            {isBusy ? <MapSpinner size={14} /> : <Send size={15} />}
-          </button>
+        <div style={layer(state === 'bar', {})}>
+          <AiComposer inputRef={barInputRef} value={draft} onChange={setDraft} maxLength={ASK_MAX_QUESTION_LENGTH}
+            label="就这一页提个问题" placeholder={blocked ? ASK_REFUSAL_REGISTRY[refusal].placeholder : '就这一页提个问题'}
+            blocked={blocked} disabled={!draft.trim()} busy={isBusy} onStop={cancel} onSubmit={() => submit(draft)}
+            textareaProps={{ autoComplete: 'off' }}
+            leading={<span className="self-center pl-2"><MapMarkGlyph size={20} tone="var(--accent-primary)" /></span>}
+            trailing={!isMobile && !draft && <kbd className="text-xs self-center text-token-muted">⌘K</kbd>} />
         </div>
 
         {/* ── 对话：右侧栏 ── */}
@@ -622,7 +588,7 @@ export default function AskDock({
             isBusy={isBusy}
             phaseMessage={phaseMessage}
             elapsedSeconds={elapsedSeconds}
-            onCancel={cancel}
+            onCancel={cancel} stopInComposer
           />
 
           {/* 输入区可以折起来：用户想安静看正文时，不该被一个输入框一直占着一截高度。
@@ -635,7 +601,7 @@ export default function AskDock({
               borderTop: '1px solid var(--border-faint)', flexShrink: 0,
             }}
           >
-            {composerFolded ? (
+            {composerFolded && !isBusy ? (
               <button
                 type="button"
                 onClick={() => {
@@ -653,51 +619,11 @@ export default function AskDock({
                 <span style={{ fontSize: 11.5 }}>点这里接着问</span>
               </button>
             ) : (
-              <div
-                style={{
-                  display: 'flex', alignItems: 'flex-end', gap: 8, padding: '4px 5px 4px 14px',
-                  borderRadius: 'var(--radius-panel)', background: 'var(--bg-secondary)', border: '1px solid transparent',
-                }}
-              >
-                <textarea
-                  ref={sideInputRef}
-                  value={draft}
-                  onChange={(e) => setDraft(e.target.value)}
-                  {...submitKeys}
-                  placeholder={blocked ? ASK_REFUSAL_REGISTRY[refusal].placeholder : '接着问'}
-                  disabled={blocked}
-                  rows={1}
-                  maxLength={ASK_MAX_QUESTION_LENGTH}
-                  aria-label="接着问"
-                  style={{
-                    flex: 1, minWidth: 0, resize: 'none', maxHeight: 110, padding: '7px 0',
-                    background: 'none', border: 'none', outline: 'none', color: 'var(--text-primary)',
-                    fontSize: isMobile ? 16 : 13.5, lineHeight: 1.5, fontFamily: 'inherit',
-                  }}
-                />
-                <button
-                  type="button" title="折起输入框"
-                  onClick={() => setComposerFolded(true)}
-                  style={{ ...iconBtn, width: 30, height: 30, border: 'none' }}
-                >
-                  <ChevronUp size={13} />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => submit(draft)}
-                  disabled={!draft.trim() || isBusy || blocked}
-                  aria-label="发送"
-                  style={{
-                    width: 30, height: 30, borderRadius: 999, border: 'none', flexShrink: 0,
-                    display: 'flex', alignItems: 'center', justifyContent: 'center',
-                    background: !draft.trim() || isBusy || blocked ? 'var(--bg-tertiary)' : 'var(--button-primary-bg)',
-                    color: !draft.trim() || isBusy || blocked ? 'var(--text-muted)' : 'var(--button-primary-fg)',
-                    cursor: !draft.trim() || isBusy || blocked ? 'default' : 'pointer',
-                  }}
-                >
-                  {isBusy ? <MapSpinner size={13} /> : <Send size={13} />}
-                </button>
-              </div>
+              <AiComposer inputRef={sideInputRef} value={draft} onChange={setDraft} maxLength={ASK_MAX_QUESTION_LENGTH}
+                label="接着问" placeholder={blocked ? ASK_REFUSAL_REGISTRY[refusal].placeholder : '继续追问'}
+                blocked={blocked} disabled={!draft.trim()} busy={isBusy} onStop={cancel} onSubmit={() => submit(draft)}
+                leading={<button type="button" aria-label="折起输入框" title="折起输入框" className="ai-tool"
+                  onClick={() => setComposerFolded(true)} disabled={isBusy}><ChevronUp size={16} /></button>} />
             )}
             {draft.length >= ASK_MAX_QUESTION_LENGTH - 50 && (
               <div

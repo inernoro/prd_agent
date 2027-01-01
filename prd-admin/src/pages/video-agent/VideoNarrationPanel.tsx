@@ -1,3 +1,4 @@
+import { AiComposer } from '@/components/design/AiComposer';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AudioLines, RefreshCw, X } from 'lucide-react';
 import { AudioAssetPlayer } from '@/components/assets/AudioAssetPlayer';
@@ -165,11 +166,12 @@ export function VideoNarrationPanel({ runId, sceneIndex, editable, onClose, onAd
             {profile?.voices.map(voice => <option key={voice.id} value={voice.id}>{voice.name}</option>)}
           </select>
         </label>
-        <textarea aria-label="此镜头配音脚本" value={text} onChange={event => setText(event.target.value)} maxLength={profile?.maxTextChars} placeholder="输入这一个镜头的旁白；采用时将同时保存字幕。" rows={4} />
         <p>生成使用当前语音能力额度，可能产生费用。页面恢复和导出只读取已采用的语音。</p>
-        <Button size="sm" onClick={() => void create()} disabled={!editable || Boolean(busy) || !text.trim() || !voiceId || hasActiveSpeech}>
-          {busy === 'generate' && <MapSpinner size={14} />}{selected?.status === 'failed' ? '重新生成配音' : '生成配音'}
-        </Button>
+        <AiComposer manuscript multilineOnly showLabel label="此镜头配音脚本" value={text} onChange={setText}
+          maxLength={profile?.maxTextChars} placeholder="输入这一个镜头的旁白，采用时将同时保存字幕。"
+          onSubmit={create} disabled={!editable || Boolean(busy) || !text.trim() || !voiceId || hasActiveSpeech}
+          busy={busy === 'generate' || hasActiveSpeech} busyLabel="生成配音中"
+          sendLabel={selected?.status === 'failed' ? '重新生成配音' : '生成配音'} />
       </>}
     </div>
   </aside>;

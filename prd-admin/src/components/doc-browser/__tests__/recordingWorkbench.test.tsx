@@ -9,7 +9,19 @@
  */
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { FilePreview } from '@/components/file-preview/FilePreview';
+import { TranscriptKaraoke } from '../TranscriptKaraoke';
+
+vi.hoisted(() => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  // 断点在模块初始化时读视口。先定宽，再让 Vitest 在收集阶段加载组件，避免把整个预览依赖树的编译计入用例钩子。
+  Object.defineProperty(window, 'innerWidth', { value: 1440, configurable: true });
+  Element.prototype.scrollIntoView = () => undefined;
+  HTMLMediaElement.prototype.load = () => undefined;
+  HTMLMediaElement.prototype.pause = () => undefined;
+  HTMLMediaElement.prototype.play = () => Promise.resolve();
+});
 
 vi.mock('@/services/real/userPreferences', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/services/real/userPreferences')>()),
@@ -26,22 +38,8 @@ const NOTE = [
   ...Array.from({ length: 9 }, (_, i) => `**[00:${String(i * 3).padStart(2, '0')} - 00:${String(i * 3 + 3).padStart(2, '0')}]** [说话人${(i % 2) + 1}] 导入要等待，第 ${i + 1} 句。`),
 ].join('\n');
 
-let TranscriptKaraoke: typeof import('../TranscriptKaraoke').TranscriptKaraoke;
-let FilePreview: typeof import('@/components/file-preview/FilePreview').FilePreview;
 let host: HTMLDivElement;
 let root: Root;
-
-beforeAll(async () => {
-  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-  // 断点在模块加载时读一次视口：先定宽再 import
-  Object.defineProperty(window, 'innerWidth', { value: 1440, configurable: true });
-  Element.prototype.scrollIntoView = () => undefined;
-  HTMLMediaElement.prototype.load = () => undefined;
-  HTMLMediaElement.prototype.pause = () => undefined;
-  HTMLMediaElement.prototype.play = () => Promise.resolve();
-  ({ TranscriptKaraoke } = await import('../TranscriptKaraoke'));
-  ({ FilePreview } = await import('@/components/file-preview/FilePreview'));
-});
 
 beforeEach(() => {
   host = document.createElement('div');

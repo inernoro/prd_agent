@@ -1,3 +1,6 @@
+import { useFollowAnswer } from '@/components/streaming/useFollowAnswer';
+import { StreamingText } from '@/components/streaming/StreamingText';
+import { AiComposer } from '@/components/design/AiComposer';
 import { SegmentPills } from '@/components/design/SegmentPills';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Plus, RotateCcw, Trash2, GitBranch, X } from 'lucide-react';
@@ -111,6 +114,10 @@ export function TaskTreePage() {
   const [chatText, setChatText] = useState('');
   const [chatLog, setChatLog] = useState<{ role: 'u' | 'a'; text: string }[]>([]);
   const [extracting, setExtracting] = useState(false);
+  const extractRef = useRef<AbortController | null>(null);
+  const chatViewport = useRef<HTMLDivElement>(null);
+  useFollowAnswer(chatViewport, chatLog.length);
+  useEffect(() => () => { extractRef.current?.abort(); }, []);
   const [blockers, setBlockers] = useState<TaskBlockerItem[]>([]);
   const [wallScope, setWallScope] = useState<'mine' | 'all'>('mine');
   const [canViewAll, setCanViewAll] = useState(false);
@@ -126,7 +133,13 @@ export function TaskTreePage() {
   const blockersSeqRef = useRef(0);
   const treeIdRef = useRef<string | null>(null);
   const firstLoadRef = useRef(true); // 仅首次加载播放整树生长动画，之后切树不重放
-  useEffect(() => { treeIdRef.current = treeId; }, [treeId]);
+  useEffect(() => {
+    treeIdRef.current = treeId;
+    setChatLog([]);
+    setChatText('');
+    extractRef.current = null;
+    setExtracting(false);
+  }, [treeId]);
 
   const pos = useMemo(() => computeLayout(nodes, layout), [nodes, layout]);
 
@@ -371,9 +384,18 @@ export function TaskTreePage() {
     return out;
   };
 
+  const stopExtract = () => {
+    extractRef.current?.abort();
+    extractRef.current = null;
+    setExtracting(false);
+    setChatLog(log => [...log.slice(0, -1), { role: 'a', text: '已停止提取，已创建的任务会保留。' }]);
+    // 请求发出时如果已经落库，按服务器实际结果对齐。
+    if (treeId) void loadTree(treeId);
+  };
+
   const sendExtract = async () => {
     const text = chatText.trim();
-    if (!text || !treeId || extracting) return;
+    if (!text || !treeId || extracting || extractRef.current) return;
     setChatText('');
     setChatLog((l) => [...l, { role: 'u', text }, { role: 'a', text: '正在分析…' }]);
     setExtracting(true);
@@ -381,6 +403,7 @@ export function TaskTreePage() {
     const token = useAuthStore.getState().token;
     const parentId = selectedId && nodes.some((n) => n.id === selectedId) ? selectedId : undefined;
     const ctrl = new AbortController();
+    extractRef.current = ctrl;
     let typing = '';
     try {
       const apiBase = ((import.meta.env.VITE_API_BASE_URL as string | undefined) ?? '').replace(/\/+$/, '');
@@ -392,32 +415,40 @@ export function TaskTreePage() {
       });
       if (!resp.ok || !resp.body) throw new Error(`HTTP ${resp.status}`);
       await readSseStream(resp, (evt) => {
-        if (!evt.data) return;
+        if (ctrl.signal.aborted || !evt.data) return;
         let data: Record<string, unknown> = {};
         try { data = JSON.parse(evt.data); } catch { /* ignore */ }
         // 切树后本次摘取的所有事件都不应再写当前 UI（节点已按 server-authority 建到原树）
-        if (treeIdRef.current !== extractTreeId) {
+        if (treeIdRef.current !== extractTreeId || extractRef.current !== ctrl) {
           if (evt.event === 'node') toast.info('任务已创建到切换前的任务树');
           return;
         }
-        if (evt.event === 'thinking' || evt.event === 'typing') {
+        if (evt.event === 'stage') {
+          setChatLog(log => [...log.slice(0, -1), { role: 'a', text: String(data.message ?? '正在分析…') }]);
+        } else if (evt.event === 'thinking' || evt.event === 'typing') {
           typing += String(data.text ?? '');
           setChatLog((l) => { const c = [...l]; c[c.length - 1] = { role: 'a', text: typing || '正在生成…' }; return c; });
         } else if (evt.event === 'node') {
           const node = data as unknown as TaskNode;
           newIdsRef.current = new Set([node.id]);
-          setNodes((ns) => [...ns, node]);
+          setNodes((ns) => ns.some(n => n.id === node.id) ? ns : [...ns, node]);
           setSelectedId(node.id);
+          setExtracting(false);
           setChatLog((l) => { const c = [...l]; c[c.length - 1] = { role: 'a', text: `已长出任务「${node.title}」（${STATUS[node.status]?.label ?? ''}）` }; return c; });
         } else if (evt.event === 'error') {
           setChatLog((l) => { const c = [...l]; c[c.length - 1] = { role: 'a', text: `失败：${String(data.message ?? '')}` }; return c; });
         }
       }, ctrl.signal);
     } catch (e) {
+      if (ctrl.signal.aborted || extractRef.current !== ctrl) return;
+      setChatText(old => old || text);
       setChatLog((l) => { const c = [...l]; c[c.length - 1] = { role: 'a', text: `摘取失败：${(e as Error).message}` }; return c; });
     } finally {
-      setExtracting(false);
-      setTimeout(() => fit(), 80);
+      if (extractRef.current === ctrl && !ctrl.signal.aborted) {
+        extractRef.current = null;
+        setExtracting(false);
+        setTimeout(() => { if (treeIdRef.current === extractTreeId) fit(); }, 80);
+      }
     }
   };
 
@@ -593,23 +624,17 @@ export function TaskTreePage() {
       </div>
 
       <footer className="tt-chat">
-        <div className="tt-chatlog">
-          {chatLog.slice(-4).map((m, i) => (
-            <div key={i} className={m.role === 'u' ? 'u' : 'a'}>{m.role === 'u' ? '你：' : '任务树：'}{m.text}</div>
+        <div className="tt-chatlog" ref={chatViewport}>
+          {chatLog.map((m, i) => (
+            <div key={i} className={m.role === 'u' ? 'ai-question' : 'ai-answer'}>
+              {m.role === 'u' ? m.text : <StreamingText text={m.text} streaming={extracting && i === chatLog.length - 1} />}
+            </div>
           ))}
         </div>
-        <div className="tt-chatrow">
-          <input
-            value={chatText}
-            onChange={(e) => setChatText(e.target.value)}
-            onKeyDown={(e) => { if (e.key === 'Enter') void sendExtract(); }}
-            placeholder="对话摘取任务：例「这周要搞周报自动化，但卡在等模型池配额」"
-            disabled={extracting}
-          />
-          <button className="tt-btn tt-primary" onClick={() => void sendExtract()} disabled={extracting}>
-            {extracting ? '分析中…' : '摘出 →'}
-          </button>
-        </div>
+        <AiComposer value={chatText} onChange={setChatText} onSubmit={sendExtract}
+          placeholder="描述一项任务，如本周完成周报自动化" label="对话摘取任务"
+          showLabel sendLabel="提取并创建" disabled={!chatText.trim() || !treeId}
+          busy={extracting} onStop={stopExtract} stopLabel="停止提取" />
       </footer>
     </div>
   );

@@ -72,6 +72,8 @@ public sealed class ClaudeSidecarRouter : IClaudeSidecarRouter
         SidecarRunRequest request,
         [EnumeratorCancellation] CancellationToken ct)
     {
+        // 准入可能返回新请求对象。派发状态属于原始轮次，不能随请求重建而丢失。
+        var gate = request.DispatchGate;
         // 所有现有与未来的侧车业务都先进入平台许可。issuer 只在已验证任务下冻结模型并换短 key。
         TaskExecutionAdmissionException? rejection = null;
         try
@@ -148,7 +150,22 @@ public sealed class ClaudeSidecarRouter : IClaudeSidecarRouter
 
         // C# 不允许 `yield return` 出现在 try-catch 中，所以把"发请求 + 拿响应流"
         // 拆到独立 helper，由本方法只在异常路径上构造一次性的错误事件。
-        var dispatch = await DispatchAsync(http, httpReq, instance, ct);
+        if (gate != null && !gate.TryBeginDispatch())
+        {
+            yield return new SidecarEvent { Type = SidecarEventType.Error, ErrorCode = "cancelled" };
+            yield break;
+        }
+
+        // 拿到本轮的成功响应流即可取消，无须等模型输出首字。失败与异常也必须唤醒停止方。
+        DispatchResult? dispatch = null;
+        try
+        {
+            dispatch = await DispatchAsync(http, httpReq, instance, ct);
+        }
+        finally
+        {
+            gate?.FinishDispatch(dispatch?.Stream != null);
+        }
         if (dispatch.ErrorEvent != null)
         {
             yield return dispatch.ErrorEvent;

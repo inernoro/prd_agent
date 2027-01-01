@@ -33,7 +33,9 @@ pnpm test         # vitest
 | `SsePhaseBar` | `components/sse/SsePhaseBar.tsx` | 阶段状态栏（连接中/分析中/完成/失败） |
 | `SseTypingBlock` | `components/sse/SseTypingBlock.tsx` | LLM 打字效果区块（原始流式输出展示） |
 | `SseStreamPanel` | `components/sse/SseStreamPanel.tsx` | 组合面板（PhaseBar + TypingBlock + 业务内容） |
-| `StreamingText` | `components/streaming/StreamingText.tsx` | 统一流式文本动效（默认 Blur focus），所有 LLM 流式输出必须用它替代自行实现的 typing/markdown 重渲染。详见 `doc/rule.frontend.streaming-text.md` |
+| `AiComposer` / `AiComposerFrame` | `components/design/AiComposer.tsx` | AI 问答、长稿、局部改写和富文本统一使用框内发送与原位停止。权限、引用和确认由宿主提供 |
+| `AiSidebar` / `AiTranscript` | `components/design/AiSidebar.tsx`、`components/streaming/AiTranscript.tsx` | 侧栏调宽、手机单面板与独立消息滚动 |
+| `AiAnswer` / `StreamingText` | `components/streaming/` | Markdown 正文和纯文本都按新短句渐显。页面不另设打字机或闪烁光标。见 `doc/rule.frontend.streaming-text.md` |
 | `DocBrowser` | `components/doc-browser/DocBrowser.tsx` | 左右分栏阅读或编辑页面必须先复用此受控组件。省略写回调即只读。私库编辑参考 DocumentStorePage，分享页参考 LibraryShareViewPage（`created-desc` 与 `?entry=`），更新中心参考 WeeklyReportsTab（`cards` 与 NEW 徽章）。按组件契约选 `sortMode`、`appearance`、`isEntryFresh`、`sidebarHeader`。留债条件见 `https://github.com/inernoro/prd_agent/blob/853023509128fb785541408fd88591db860ce9bf/doc/debt.knowledge-base.md「知识库文档阅读器」` 和 `https://github.com/inernoro/prd_agent/blob/853023509128fb785541408fd88591db860ce9bf/doc/debt.report-agent.md「周报 Agent 详情页」`。 |
 
 ## 请求封装

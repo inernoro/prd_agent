@@ -161,9 +161,10 @@ public sealed class AgentDelegateTool : IAgentTool
         var artifacts = new List<object>();
         string? failure = null;
 
-        // 超时闸只有一个来源：我方自设的 RunLimit。**刻意不接入 InvokeAsync 的 ct** ——
-        // 那条线连着 HTTP 连接，接上去就等于「客户端断开顺手掐掉服务端任务」（server-authority 禁止）。
-        using var wait = new CancellationTokenSource(RunLimit);
+        // 只有服务端轮次能主动叫停转派。HTTP 回调提供的 ct 可能只是客户端断开，
+        // 不把它连到执行中的适配器。没有轮次的调用仍然只受四分钟上限约束。
+        using var wait = CancellationTokenSource.CreateLinkedTokenSource(context.TurnCancellation);
+        wait.CancelAfter(RunLimit);
         try
         {
             await foreach (var chunk in adapter.StreamExecuteAsync(execution, wait.Token))
@@ -191,6 +192,10 @@ public sealed class AgentDelegateTool : IAgentTool
 
                 if (failure != null) break;
             }
+        }
+        catch (OperationCanceledException) when (context.TurnCancellation.IsCancellationRequested)
+        {
+            return AgentToolInvokeResult.Fail("agent_delegate_cancelled", "本轮转派已停止。");
         }
         catch (OperationCanceledException) when (wait.IsCancellationRequested)
         {

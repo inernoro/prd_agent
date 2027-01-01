@@ -11,9 +11,10 @@
  * - 无 emoji（项目硬规则）
  */
 
+import { AiComposer } from '@/components/design/AiComposer';
 import { useState, useCallback, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
-import { X, Image as ImageIcon, RefreshCw, ImagePlus, FileDown, Maximize2, ExternalLink } from 'lucide-react';
+import { X, Image as RefreshCw, ImagePlus, FileDown, Maximize2, ExternalLink } from 'lucide-react';
 import { MapSpinner } from '@/components/ui/VideoLoader';
 import { invokeAgent } from '@/services/real/agentUniverse';
 import {
@@ -427,22 +428,6 @@ export function VisualCreationMiniPanel({
     marginBottom: 4,
   };
 
-  const inputBase: React.CSSProperties = {
-    width: '100%',
-    background: 'rgba(255,255,255,0.05)',
-    border: '1px solid rgba(255,255,255,0.1)',
-    borderRadius: 'var(--radius-item)',
-    color: 'rgba(255,255,255,0.9)',
-    fontSize: 13,
-    padding: '8px 10px',
-    outline: 'none',
-    resize: 'vertical' as const,
-    lineHeight: 1.5,
-    minHeight: 132,
-    maxHeight: 280,
-    overflowY: 'auto' as const,
-  };
-
   const btnBase: React.CSSProperties = {
     display: 'inline-flex',
     alignItems: 'center',
@@ -511,14 +496,12 @@ export function VisualCreationMiniPanel({
             {originalBtnLabel}
           </button>
         </div>
-        <textarea
-          value={prompt}
-          onChange={(e) => setPrompt(e.target.value)}
-          placeholder="请输入图片描述，或点击「用原文」从文档内容自动构思画面…"
-          rows={6}
-          style={inputBase}
-          disabled={isGenerating}
-        />
+        <AiComposer value={prompt} onChange={setPrompt} manuscript multilineOnly showLabel
+          label="图片提示词" placeholder="描述图片，或点「用原文」从文档构思画面"
+          busy={isGenerating} blocked={isGenerating}
+          onSubmit={handleGenerate} sendLabel="生成图片" hideSend={isDone}
+          disabled={gettingPrompt || !prompt.trim() || (appKey === 'visual-agent' && referenceState !== 'idle')}
+          onStop={handleCancelGenerate} stopLabel="停止等待" />
       </div>
 
       {/* 参考图：只给 visual-agent 临时图生图使用；literary-agent 使用自身配置里的激活风格图。 */}
@@ -642,20 +625,6 @@ export function VisualCreationMiniPanel({
         </div>
       )}
 
-      {/* 生成按钮（idle / error 时可点，error 时等同重试） */}
-      {!isDone && !isGenerating && (
-        <button
-          type="button"
-          style={{ ...btnPrimary, justifyContent: 'center', padding: '9px 16px' }}
-          disabled={appKey === 'visual-agent' && referenceState !== 'idle'}
-          onClick={handleGenerate}
-        >
-          <ImageIcon size={14} />
-          生成图片
-        </button>
-      )}
-
-      {/* 生成中：爬升进度条 + 分级状态(含模型名) + 取消 —— 杜绝空白等待（CLAUDE.md §6） */}
       {isGenerating && (
         <div
           style={{
@@ -695,13 +664,6 @@ export function VisualCreationMiniPanel({
                 {genPhaseText(elapsedSec, activeModelLabel)}
               </span>
             </span>
-            <button
-              type="button"
-              style={{ ...btnGhost, padding: '5px 12px', flexShrink: 0 }}
-              onClick={handleCancelGenerate}
-            >
-              取消
-            </button>
           </div>
         </div>
       )}

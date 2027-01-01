@@ -6,7 +6,7 @@
  * 风格说明（给智能体的英文 STYLE.md）只按编号引用，界面不显示原文。
  */
 import { useMemo, useState, type ReactNode } from 'react';
-import * as Popover from '@radix-ui/react-popover';
+import * as Popover from '@/components/design/AiComposerPopover';
 import { Check, ChevronDown, PanelRight, Search, X } from 'lucide-react';
 import { Button } from '@/components/design/Button';
 import { cn } from '@/lib/cn';

@@ -4,10 +4,11 @@
  * - 版式沿用网页生成工作台（WorkbenchLayout）：左栏一个对话 + 底部一个输入框；右栏是选模板、管理资料和预览。窄屏切成「对话 / 预览」。
  * - 与「视频创作智能体」的区别：那边用生成式视频模型出镜头，这里用文稿 + 配音 + 可复用的模板画面代码。
  */
+import { AiComposer } from '@/components/design/AiComposer';
 import { useCallback, useEffect, useMemo, useRef, useState, type ClipboardEvent, type ReactNode } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { ArrowUp, BookOpen, Check, ChevronDown, ChevronLeft, CircleCheck, ExternalLink, FileText, Globe, LayoutList, Mic, Paperclip, Plus, Send, Video } from 'lucide-react';
-import * as Popover from '@radix-ui/react-popover';
+import { BookOpen, Check, ChevronDown, ChevronLeft, CircleCheck, ExternalLink, FileText, Globe, LayoutList, Mic, Paperclip, Plus, Video } from 'lucide-react';
+import * as Popover from '@/components/design/AiComposerPopover';
 import { useIsMobile } from '@/hooks/useBreakpoint';
 import { useSpeechInput } from '@/lib/useSpeechInput';
 import { toast } from '@/lib/toast';
@@ -24,7 +25,7 @@ import { PauseActions, PauseCreation, PausedCreation } from './PauseCreation';
 import { createHostedSiteEditRun } from '@/services/real/webPages';
 import { activeSiteEditRunStorageKey } from '@/components/web-hosting/siteEditPreview';
 import type { RecentDocumentEntry } from '@/services/contracts/documentStore';
-import { PaneTabs, Segmented, WorkbenchLayout, WorkbenchPreview, fitComposerHeight, type WorkbenchPane } from '@/components/web-hosting/workbench/WorkbenchParts';
+import { PaneTabs, Segmented, WorkbenchLayout, WorkbenchPreview, type WorkbenchPane } from '@/components/web-hosting/workbench/WorkbenchParts';
 import {
   addKnowledgeAttachment, approveQuickCreationTrial, createQuickCreationRun, estimateQuickCreation, getQuickCreationRun, listQuickCreationAssets, listQuickCreationTemplates, listQuickCreationWorks,
   addTextAttachment, getQuickCreationNarration, getQuickCreationPreferences, setQuickCreationPreferences, publishQuickCreationRun, replaceQuickCreationNarration, retryAttachmentRead, retryQuickCreationRun, uploadQuickCreationAttachment,
@@ -191,16 +192,6 @@ export function QuickCreationAgentPage() {
   }, []);
   const briefFlow = useQuickCreationBrief(briefId, restoreBrief);
   const { session: brief, pending: pendingBrief, restoring: restoringBrief, syncing: syncingBrief, sync: syncBrief, error: briefError } = briefFlow;
-  useEffect(() => {
-    const input = askRef.current;
-    if (!input) return;
-    if (!isMobile) {
-      fitComposerHeight(input);
-      return;
-    }
-    input.style.height = 'auto';
-    input.style.height = `${Math.min(Math.max(input.scrollHeight, 44), 160)}px`;
-  }, [ask, isMobile]);
 
   useEffect(() => {
     void listQuickCreationTemplates().then(res => { if (res.success) { setTemplates(res.data.items); setCategories(res.data.categories); setStyleSource(res.data.source); setBrowserFilm(res.data.browserFilm === true); } });
@@ -739,6 +730,7 @@ export function QuickCreationAgentPage() {
     </Popover.Root>
   );
   const placeholder = speech.listening ? '正在听，直接说…'
+    : isMobile ? (hasText ? '补充要求（选填）' : '说说想做什么')
     : hasText ? '补充要求（可不填）；想问问题按 Enter' : '说说想做什么，或者放进一份稿件';
   const composer = (
     <div>
@@ -753,82 +745,66 @@ export function QuickCreationAgentPage() {
         </div>
       )}
       {brief && briefMatches && <BriefStrip session={brief} ready={briefReady} />}
-      <div className="qc-composer relative flex flex-col max-[360px]:-mx-1" data-listening={speech.listening ? 'true' : undefined}>
-        <AttachmentTray items={attachments} managing={panel?.mode === 'manage'} onRemove={removeAttachment} onManage={openManage} onOpen={openMaterial} />
-        {attachments.length > 0 && <div className="mx-3 h-px bg-[var(--border-subtle)]" />}
-        <label htmlFor="qc-ask" className="sr-only">发给快速创作</label>
-        <textarea id="qc-ask" ref={askRef} rows={chatting ? 1 : 2} value={ask} onChange={e => {
-          speech.cancel();
-          setAsk(e.target.value);
-        }} onPaste={e => void onAskPaste(e)}
-          onKeyDown={e => {
-            if (e.key !== 'Enter' || e.shiftKey || e.nativeEvent.isComposing) return;
-            e.preventDefault();
-            if (e.metaKey || e.ctrlKey || handoff) quickSubmit();
-            else void sendToBrief(ask);
-          }}
-          title={handoff ? `Enter ${submitLabel}` : `Enter 发给快速创作；Ctrl / ⌘ + Enter ${submitLabel}`}
-          placeholder={placeholder}
-          className="block w-full resize-none overflow-y-auto bg-transparent px-4 pb-1 pt-3.5 text-base leading-relaxed text-token-primary outline-none placeholder:text-token-muted sm:text-[15px]" />
-        <div className="flex min-w-0 items-center gap-0.5 px-2 pb-2 pt-1 max-md:flex-wrap max-md:gap-x-0 max-md:px-1" data-qc="composer-tools">
-          <input ref={fileInput} type="file" accept=".md,.markdown,.txt,.png,.jpg,.jpeg,.webp" multiple hidden data-qc="file-input"
-            onChange={e => {
-              const files = Array.from(e.target.files ?? []);
-              e.target.value = '';
-              void addFiles(files);
-            }} />
-          <Popover.Root open={plusOpen} onOpenChange={setPlusOpen}>
-            <Popover.Trigger asChild>
-              <button type="button" aria-label="放进稿件" title="放进稿件" data-qc="composer-plus" className="qc-icon-btn"><Plus size={19} /></button>
-            </Popover.Trigger>
-            <Popover.Portal>
-              <Popover.Content side="top" align="start" sideOffset={6} collisionPadding={12} data-qc="plus-menu"
-                onCloseAutoFocus={e => {
-                  const next = afterPlusClose.current;
-                  afterPlusClose.current = null;
-                  if (next) { e.preventDefault(); next(); }
-                }}
-                className="qc-menu-surface z-[110] flex w-60 flex-col rounded-xl border border-[var(--border-default)] p-1 shadow-lg">
-                {[
-                  { qc: 'plus-upload', icon: Paperclip, label: '上传稿件或图片', on: () => fileInput.current?.click() },
-                  { qc: 'plus-knowledge', icon: BookOpen, label: '从知识库选择', on: openKnowledge, afterClose: true },
-                  { qc: 'plus-sample', icon: FileText, label: '用示例稿件试一下', on: () => void addKnowledge(SAMPLE_KB_ENTRY) },
-                ].map(o => (
-                  <button key={o.qc} type="button" data-qc={o.qc} className="flex h-11 items-center gap-2.5 rounded-lg px-2.5 text-left text-[14px] text-token-primary hover-bg-soft md:h-10"
-                    onClick={() => {
-                      // 文件选择框只能在点击当下打开，其余等菜单收起
-                      if (o.afterClose) afterPlusClose.current = o.on; else o.on();
-                      setPlusOpen(false);
-                    }}><o.icon size={16} className="text-token-secondary" aria-hidden />{o.label}</button>
-                ))}
-              </Popover.Content>
-            </Popover.Portal>
-          </Popover.Root>
-          {outputChip}
-          <StylePickerChip templates={templates} categories={categories} selected={template} onSelect={selectStyle}
-            onBrowse={() => setStyleSheetOpen(true)} />
-          <div className="ml-auto flex shrink-0 items-center gap-1">
-            {speech.supported && (
-              <button type="button" data-qc="voice" className="qc-icon-btn" aria-pressed={speech.listening}
-                aria-label={speech.listening ? '停止语音输入' : '语音输入'} onClick={toggleVoice}>
-                {speech.listening ? <span className="qc-wave" aria-hidden><i /><i /><i /></span> : <Mic size={17} aria-hidden />}
-              </button>
-            )}
-            {showSend ? (
-              <button className="qc-face qc-face-send relative inline-flex items-center justify-center" type="button"
-                aria-label="发给快速创作" title="发给快速创作" data-qc="brief-send" disabled={briefBusy || briefNeedsSync || !template}
-                onClick={() => void sendToBrief(ask)}>{pendingBrief ? <MapSpinner size={13} /> : <ArrowUp size={16} strokeWidth={2.4} aria-hidden />}</button>
-            ) : (
-              <Button variant="primary" size="sm" className="qc-face qc-face-primary relative shrink-0 px-3 max-md:px-2"
-                disabled={!!quickBlockReason} onClick={quickSubmit} data-qc="submit"
-                data-block-reason={quickBlockReason ?? undefined} title={quickBlockReason ?? `${submitLabel}（Ctrl / ⌘ + Enter）`}
-                aria-describedby={showComposerStatus ? 'qc-composer-status' : undefined}>
-                {submitting ? <MapSpinner size={13} /> : <Send size={13} aria-hidden />}{submitLabel}
-              </Button>
-            )}
+      <AiComposer id="qc-ask" inputRef={askRef} label="发给快速创作" value={ask}
+        onChange={value => { speech.cancel(); setAsk(value); }}
+        placeholder={placeholder} textareaProps={{ onPaste: e => void onAskPaste(e),
+          title: handoff ? `Enter ${submitLabel}` : `Enter 发给快速创作，Ctrl / ⌘ + Enter ${submitLabel}` }}
+        busy={!!pendingBrief || submitting} busyLabel={submitting ? '正在提交' : '生成中'}
+        onEnter={modified => { if (modified || handoff) quickSubmit(); else void sendToBrief(ask); }}
+        onSubmit={() => { if (showSend) void sendToBrief(ask); else quickSubmit(); }}
+        sendLabel={showSend ? '发给快速创作' : submitLabel} showLabel={!showSend}
+        disabled={showSend ? briefBusy || briefNeedsSync || !template : !!quickBlockReason}
+        title={showSend ? '发给快速创作' : quickBlockReason ?? `${submitLabel}（Ctrl / ⌘ + Enter）`}
+        submitProps={{ 'data-qc': showSend ? 'brief-send' : 'submit', 'data-block-reason': showSend ? undefined : quickBlockReason ?? undefined,
+          'aria-describedby': showComposerStatus ? 'qc-composer-status' : undefined }}
+        context={<>
+          <AttachmentTray items={attachments} managing={panel?.mode === 'manage'} onRemove={removeAttachment} onManage={openManage} onOpen={openMaterial} />
+          {attachments.length > 0 && <div className="mx-3 h-px bg-[var(--border-subtle)]" />}
+          <div className="flex flex-wrap min-w-0 items-center gap-0.5 px-1" data-qc="composer-tools">
+            <input ref={fileInput} type="file" accept=".md,.markdown,.txt,.png,.jpg,.jpeg,.webp" multiple hidden data-qc="file-input"
+              onChange={e => {
+                const files = Array.from(e.target.files ?? []);
+                e.target.value = '';
+                void addFiles(files);
+              }} />
+            <Popover.Root open={plusOpen} onOpenChange={setPlusOpen}>
+              <Popover.Trigger asChild>
+                <button type="button" aria-label="放进稿件" title="放进稿件" data-qc="composer-plus" className="qc-icon-btn"><Plus size={19} /></button>
+              </Popover.Trigger>
+              <Popover.Portal>
+                <Popover.Content side="top" align="start" sideOffset={6} collisionPadding={12} data-qc="plus-menu"
+                  onCloseAutoFocus={e => {
+                    const next = afterPlusClose.current;
+                    afterPlusClose.current = null;
+                    if (next) { e.preventDefault(); next(); }
+                  }}
+                  className="qc-menu-surface z-[110] flex w-60 flex-col rounded-xl border border-[var(--border-default)] p-1 shadow-lg">
+                  {[
+                    { qc: 'plus-upload', icon: Paperclip, label: '上传稿件或图片', on: () => fileInput.current?.click() },
+                    { qc: 'plus-knowledge', icon: BookOpen, label: '从知识库选择', on: openKnowledge, afterClose: true },
+                    { qc: 'plus-sample', icon: FileText, label: '用示例稿件试一下', on: () => void addKnowledge(SAMPLE_KB_ENTRY) },
+                  ].map(o => (
+                    <button key={o.qc} type="button" data-qc={o.qc} className="flex h-11 items-center gap-2.5 rounded-lg px-2.5 text-left text-[14px] text-token-primary hover-bg-soft md:h-10"
+                      onClick={() => {
+                        // 文件选择框只能在点击当下打开，其余等菜单收起
+                        if (o.afterClose) afterPlusClose.current = o.on; else o.on();
+                        setPlusOpen(false);
+                      }}><o.icon size={16} className="text-token-secondary" aria-hidden />{o.label}</button>
+                  ))}
+                </Popover.Content>
+              </Popover.Portal>
+            </Popover.Root>
+            {outputChip}
+            <StylePickerChip templates={templates} categories={categories} selected={template} onSelect={selectStyle}
+              onBrowse={() => setStyleSheetOpen(true)} />
           </div>
-        </div>
-      </div>
+        </>}
+        trailing={speech.supported && (
+          <button type="button" data-qc="voice" className="ai-tool" aria-pressed={speech.listening}
+            aria-label={speech.listening ? '停止语音输入' : '语音输入'} onClick={toggleVoice}>
+            {speech.listening ? <span className="qc-wave" aria-hidden><i /><i /><i /></span> : <Mic size={17} aria-hidden />}
+          </button>
+        )} />
     </div>
   );
 

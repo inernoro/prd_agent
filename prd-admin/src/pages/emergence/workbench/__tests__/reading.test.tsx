@@ -150,9 +150,9 @@ it.each(['接着写', '改回原文', '未改动'])('离开工作台再回来，
     await show(null);
     await show(<OriginPanel onClose={vi.fn()} />);
   };
-  const input = () => $<HTMLInputElement>('root-wish')!;
+  const input = () => $<HTMLTextAreaElement>('root-wish')!;
   const type = (text: string) => act(async () => {
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input(), text);
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input(), text);
     input().dispatchEvent(new Event('input', { bubbles: true }));
   });
   try {
@@ -192,10 +192,10 @@ it('未发的追问跟着账号、画布和卡片，失败不清空，成功只�
     useAuthStore.setState({ user: { userId: user, username: user, displayName: user, role: 'QA' } });
     return show(card && <DirectionPanel key={card.id} direction={card} onClose={vi.fn()} />);
   };
-  const read = () => $<HTMLInputElement>('note-text')!.value;
+  const read = () => $<HTMLTextAreaElement>('note-text')!.value;
   const type = (text: string) => act(async () => {
     const input = $('note-text')!;
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, text);
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input, text);
     input.dispatchEvent(new Event('input', { bubbles: true }));
   });
   const click = (id: string) => act(async () => { $(id)!.click(); });

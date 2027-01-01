@@ -2579,7 +2579,7 @@ function TypingPanel({ text }: { text: string }) {
         <span>AI 实时输出</span>
         <span>{text.length} 字</span>
       </div>
-      <StreamingText text={tail} streaming mode="blur" />
+      <StreamingText text={tail} streaming />
     </div>
   );
 }

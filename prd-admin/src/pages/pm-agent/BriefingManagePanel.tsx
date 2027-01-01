@@ -239,7 +239,7 @@ export function BriefingManagePanel({ projectId, canManage }: Props) {
           {groups.map((g) => (
             <div key={g.label || 'all'}>
               {g.label && (
-                <div className="text-[11px] font-semibold px-3 py-2 sticky top-0" style={{ color: 'var(--text-muted)', background: 'var(--bg-card)' }}>{g.label}</div>
+                <div className="text-[11px] font-semibold px-3 py-2 sticky top-0 bg-token-dialog" style={{ color: 'var(--text-muted)' }}>{g.label}</div>
               )}
               {g.rows.map(renderRow)}
             </div>

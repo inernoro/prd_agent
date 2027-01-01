@@ -145,6 +145,7 @@ public static class ChatAgentRoles
 public static class ChatAgentMessageStatus
 {
     public const string Running = "running";
+    public const string Stopped = "stopped";
     public const string Completed = "completed";
     public const string Failed = "failed";
 }
@@ -157,6 +158,9 @@ public static class ChatAgentEventTypes
 {
     /// <summary>一轮开始，载荷含 turnId 与用户消息 id。</summary>
     public const string TurnStarted = "turn_started";
+
+    /// <summary>网关为本轮解析出的实际模型和平台。</summary>
+    public const string Model = "model";
 
     /// <summary>模型流式文本增量。</summary>
     public const string TextDelta = "text_delta";

@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { StreamingText } from '@/components/streaming/StreamingText';
 import { useReadableStream } from '@/components/streaming/useReadableStream';
 import { useSelectionRewriteActions } from '../doc-browser/useSelectionRewriteActions';
 import { useIsMobile } from '@/hooks/useBreakpoint';
@@ -490,7 +491,7 @@ export function MicroReplace({ web, load, pickOnPage, startOpen, openRequest, ca
         <div className="micro-review">
           <div className="micro-location" ref={area} onMouseUp={refine} onTouchEnd={refine} aria-live="polite">
             {choice ? <ChoicePreview group={choice} /> : !changed || (running && visibleStream) ? <>
-              {item.text.slice(0,start)}<mark>{running && visibleStream ? visibleStream : original}</mark>{item.text.slice(end)}
+              {item.text.slice(0,start)}<mark>{running && visibleStream ? <StreamingText text={visibleStream} streaming paced /> : original}</mark>{item.text.slice(end)}
             </> : <InlineChange parts={changes} />}
           </div>
           {running && <RewriteProgress thinking={thinking} writing={!!visibleStream}/>}

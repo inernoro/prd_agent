@@ -39,7 +39,7 @@ export function EmailAgentPage() {
 
   const [editorOpen, setEditorOpen] = useState(false);
   const [editing, setEditing] = useState<EmailTemplate | null>(null);
-  const [aiOpen, setAiOpen] = useState(false);
+  const [aiMode, setAiMode] = useState<'draft' | 'polish' | null>(null);
 
   const selected = useMemo(() => templates.find((t) => t.id === selectedId) ?? null, [templates, selectedId]);
   const showDetail = mobile && detailOpen && selected !== null;
@@ -145,6 +145,7 @@ export function EmailAgentPage() {
         actions={!showDetail && (
           <>
             <Button variant="secondary" size="sm" onClick={() => setHelpOpen(true)}><HelpCircle size={14} />使用帮助</Button>
+            <Button variant="secondary" size="sm" onClick={() => setAiMode('draft')}><Sparkles size={14} />让 AI 起草</Button>
             <Button variant="primary" size="sm" onClick={() => { setEditing(null); setEditorOpen(true); }}><Plus size={14} />新建模板</Button>
           </>
         )}
@@ -182,7 +183,7 @@ export function EmailAgentPage() {
                 <Mail className="w-8 h-8 text-token-muted-faint" />
                 <p className="text-sm text-token-muted">没有匹配的模板</p>
                 {mobile && (
-                  <Button variant="secondary" size="sm" onClick={() => setAiOpen(true)}>
+                  <Button variant="secondary" size="sm" onClick={() => setAiMode('draft')}>
                     <Sparkles className="w-3.5 h-3.5" /> 让 AI 起草
                   </Button>
                 )}
@@ -236,16 +237,13 @@ export function EmailAgentPage() {
               onEdit={() => { setEditing(selected); setEditorOpen(true); }}
               onDuplicate={() => handleDuplicate(selected)}
               onDelete={() => handleDelete(selected)}
-              onPolish={() => setAiOpen(true)}
+              onPolish={() => setAiMode('polish')}
             />
           ) : (
             <div className="h-full flex flex-col items-center justify-center text-center gap-3 px-6">
               <Mail className="w-10 h-10 text-token-muted-faint" />
               <p className="text-sm text-token-muted">从左侧选择一个模板，或新建一个</p>
               <div className="flex items-center gap-2">
-                <Button variant="secondary" size="sm" onClick={() => setAiOpen(true)}>
-                  <Sparkles className="w-3.5 h-3.5" /> 让 AI 起草
-                </Button>
                 <Button variant="primary" size="sm" onClick={() => { setEditing(null); setEditorOpen(true); }}>
                   <Plus className="w-3.5 h-3.5" /> 新建模板
                 </Button>
@@ -264,9 +262,9 @@ export function EmailAgentPage() {
       />
 
       <EmailAiDrawer
-        open={aiOpen}
-        onClose={() => setAiOpen(false)}
-        initialMode={selected ? 'polish' : 'draft'}
+        open={aiMode !== null}
+        onClose={() => setAiMode(null)}
+        initialMode={aiMode ?? 'draft'}
         initialContent={selected ? editBody : ''}
         baseTemplate={selected}
         onApply={selected ? (t) => setEditBody(t) : undefined}
@@ -439,7 +437,7 @@ function EmailHelpDrawer({ open, onClose }: { open: boolean; onClose: () => void
   const drawer = (
     <div className="fixed inset-0 z-[100] flex justify-end" style={{ background: 'var(--modal-overlay)' }} onClick={onClose}>
       <aside
-        className="h-full border-l border-token-subtle bg-token-card shadow-2xl flex flex-col"
+        className="h-full border-l border-token-subtle bg-token-dialog shadow-2xl flex flex-col"
         style={{ width: 'min(92vw, 480px)', maxHeight: '100vh' }}
         onClick={(e) => e.stopPropagation()}
       >
