@@ -1,0 +1,49 @@
+name: Isolated retention check
+on:
+  push:
+    branches: [codex/isolated-retention-check]
+    paths:
+      - .github/workflows/isolated-retention.yml
+      - e2e/object-retention.py
+permissions:
+  contents: read
+jobs:
+  retention:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            e2e/object-retention.py
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.25.x'
+          cache: false
+      - name: Prepare the ephemeral object store and pinned SDK
+        env:
+          CGO_ENABLED: '0'
+          RELEASE: RELEASE.2025-10-15T17-29-55Z
+        run: |
+          set -eu
+          mkdir -p "$RUNNER_TEMP/retention"
+          cp e2e/object-retention.py "$RUNNER_TEMP/retention/"
+          cd "$RUNNER_TEMP/retention"
+          export GOBIN="$PWD"
+          go install "github.com/minio/minio@$RELEASE"
+          version="$(go version -m minio | awk '$1=="mod" && $2=="github.com/minio/minio" {print $3}')"
+          test -n "$version"
+          cp "$(go env GOMODCACHE)/github.com/minio/minio@$version/LICENSE" LICENSE
+          docker build -t isolated-retention -f - . <<'DOCKER'
+          FROM python:3.12-slim-bookworm
+          RUN pip install --no-cache-dir boto3==1.40.38
+          COPY minio LICENSE object-retention.py /drill/
+          WORKDIR /drill
+          USER 65534:65534
+          ENV HOME=/tmp
+          ENTRYPOINT ["python","-I","-u","object-retention.py"]
+          DOCKER
+      - name: Stream four fixtures, restart storage and verify protected versions
+        run: docker run --rm --network none --cap-drop ALL --security-opt=no-new-privileges --memory 2g isolated-retention
