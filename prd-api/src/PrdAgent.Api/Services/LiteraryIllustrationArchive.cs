@@ -73,7 +73,8 @@ public static class LiteraryIllustrationArchive
     /// <param name="otherFields">同一次提交里的其它字段（标题、文件夹等），与换稿在同一次写入里落库</param>
     public static async Task<ContentResetOutcome> WriteContentResetAsync(
         MongoDbContext db, ImageMasterWorkspace ws, string newContent,
-        UpdateDefinition<ImageMasterWorkspace> otherFields, string reason, CancellationToken ct)
+        UpdateDefinition<ImageMasterWorkspace> otherFields, string reason, CancellationToken ct,
+        Action<int>? captureWrittenVersion = null)
     {
         var F = Builders<ImageMasterWorkspace>.Filter;
         var current = ws;
@@ -87,6 +88,8 @@ public static class LiteraryIllustrationArchive
                 update, cancellationToken: CancellationToken.None);
             if (result.MatchedCount > 0)
             {
+                // 发生并发重试时，核验必须采用最终写入的版本，而非初始快照的版本。
+                captureWrittenVersion?.Invoke((current.ArticleWorkflow?.Version ?? 0) + 1);
                 await StampUnversionedAsync(db, current.Id, current.ArticleWorkflow?.Version ?? 0);
                 return ContentResetOutcome.Written;
             }

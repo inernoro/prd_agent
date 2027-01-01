@@ -116,6 +116,42 @@ test('服务端未确认目标用户时不得把接口成功误报为送达', as
   );
 });
 
+test('两种目标同时配置时签名只发送固定用户名，同时校验 ID 并保留服务端首次受理时间', async () => {
+  const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+  const options = { ...base, targetUsername: 'admin', signingKeyId: 'test',
+    signingPrivateKey: privateKey.export({ type: 'pkcs8', format: 'pem' }) };
+  const acceptedAt = '2026-10-01T01:02:03.000Z';
+  const result = await sendNotification(options, async (_, init) => {
+    const payload = JSON.parse(init.body);
+    if (payload.targetUserId || payload.targetUsername !== 'admin') {
+      return Response.json({ success: false, error: { message: '稳定冒烟通知目标未获授权' } }, { status: 403 });
+    }
+    assert.equal(init.redirect, 'error');
+    assert.ok(init.signal);
+    return Response.json({ success: true, data: { created: false, notification: {
+      id: 'n-17', targetUserId: base.targetUserId, createdAt: acceptedAt, actionUrl: base.reportUrl, source: 'stable-smoke',
+    } } });
+  });
+  assert.equal(result.created, false);
+  assert.equal(result.acceptedAt, acceptedAt);
+  assert.equal(JSON.stringify(result).includes('admin'), false);
+  await assert.rejects(sendNotification({ ...options, targetUsername: '' }), /固定用户名/);
+  await assert.rejects(sendNotification({ ...base, signingKeyId: 'partial' }), /禁止自动切换凭据/);
+  assert.equal(buildNotificationPayload({ ...base, targetUsername: 'admin' }).targetUsername, undefined);
+  await assert.rejects(sendNotification({ ...base, targetUsername: 'admin', targetUserId: '' }), /用户 ID/);
+});
+
+test('仅明确的目标拒绝回报该原因，禁止把原始服务端错误和网络异常写入报告', async () => {
+  for (const [status, detail, expected] of [[403, '稳定冒烟通知目标未获授权', /通知目标未获授权/],
+    [403, '其他拒绝', /权限/], [503, '上游离线', /503/]]) {
+    await assert.rejects(sendNotification(base, async () => Response.json({
+      success: false, error: { message: detail + ' secret-value' },
+    }, { status })), e => expected.test(e.message) && !e.message.includes('secret-value'));
+  }
+  await assert.rejects(sendNotification(base, async () => { throw Error('secret-value'); }),
+    e => /网络/.test(e.message) && !e.message.includes('secret-value'));
+});
+
 
 test('同一轮的模块、环境与补跑结果变化不产生新通知身份', () => {
   const first = buildNotificationPayload(base);

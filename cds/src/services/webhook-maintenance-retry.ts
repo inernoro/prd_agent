@@ -37,6 +37,8 @@ export function notifyDispatch(branch: BranchEntry): void {
 
 export function unresolvedWebhookDispatches(branches: readonly BranchEntry[]): number {
   return branches.filter((b) => {
+    // 归档保留历史记录，只有活跃分支的派发需要继续处置。
+    if (b.archive) return false;
     if (b.maintenanceDeferredDeploy) return Date.now() - Date.parse(b.maintenanceDeferredDeploy.createdAt) >= MAINTENANCE_RETRY_MAX_AGE_MS;
     if (b.lastDeployDispatchSource !== 'webhook' || b.lastDeployDispatchStatus !== 'failed') return false;
     if (b.githubCommitSha && b.lastDeployDispatchCommitSha && b.githubCommitSha !== b.lastDeployDispatchCommitSha) return false;
@@ -96,7 +98,7 @@ export async function resumeMaintenanceDeploys(state: RetryState, deps: {
   async function retryProject(branches: BranchEntry[]) {
     for (const branch of branches) {
       const pending = branch.maintenanceDeferredDeploy;
-      if (!pending || deps.draining() || state.getBranch(branch.id) !== branch) continue;
+      if (!pending || branch.archive || deps.draining() || state.getBranch(branch.id) !== branch) continue;
       const now = (deps.now ?? Date.now)();
       const current = () => state.getBranch(branch.id) === branch && branch.maintenanceDeferredDeploy === pending;
       const persist = async () => {
@@ -137,7 +139,8 @@ export async function resumeMaintenanceDeploys(state: RetryState, deps: {
       }
       const blocked = () => {
         const project = state.getProject(branch.projectId);
-        return deps.draining() || !project || project.paused;
+        // 领取落盘期间也可能归档。沿用未发出请求的归还路径，不消耗补发次数。
+        return deps.draining() || !!branch.archive || !project || project.paused;
       };
       if (blocked()) continue;
       branch.lastDeployDispatchStatus = 'queued';
