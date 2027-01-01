@@ -191,11 +191,15 @@ public sealed class CloudflareR2Storage : IAssetStorage, IDisposable
     // 当前 R2 桶直接提供已发布网页。签名不能阻止同一对象通过公开域名读取，故不提供私密视频预览。
     public bool SupportsPrivateHostedVideoPreview => false;
 
-    private static string[] CandidateExtensions(string? domain, string? type)
+    internal static string[] CandidateExtensions(string? domain, string? type)
     {
         if (string.Equals(domain, AppDomainPaths.DomainVideoAgent, StringComparison.Ordinal)
             && string.Equals(type, AppDomainPaths.TypeVideo, StringComparison.Ordinal))
             return ["mp4"];
+        // 日志长文本只以 text/plain 写入（见 LlmRequestLogWriter），只查 txt，避免每段文本先空查九次。
+        if (string.Equals(domain, AppDomainPaths.DomainLogs, StringComparison.Ordinal)
+            && string.Equals(type, AppDomainPaths.TypeLog, StringComparison.Ordinal))
+            return ["txt"];
         if (string.Equals(domain, AppDomainPaths.DomainVisualAgent, StringComparison.Ordinal)
             && string.Equals(type, AppDomainPaths.TypeImg, StringComparison.Ordinal))
             return ["png", "jpg", "jpeg", "webp", "gif"];
