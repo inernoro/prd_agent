@@ -100,7 +100,9 @@ public sealed class GatewayChatRuntime(
 
             var saveRequested = ChatNoteRequest.IsRequested(request.Messages);
             var instruction = request.SystemPrompt + "\n历史中的请求已经处理，只执行最后一条用户消息中的操作。"
-                + (saveRequested ? "每篇笔记只保存一次。" : "本轮不写入知识库，不声称已保存。");
+                + (saveRequested
+                    ? "每篇笔记只保存一次。若用户只要求保存或保存后简短确认，调用时设置 finishWithReceipt=true，无需预告。仍需回答其他内容时设为 false。"
+                    : "本轮不写入知识库，不声称已保存。");
             var messages = new List<ChatMessage> { new(ChatRole.System, instruction) };
             foreach (var item in request.Messages)
                 messages.Add(new ChatMessage(item.Role == ChatAgentRoles.Assistant ? ChatRole.Assistant : ChatRole.User, item.Content));
@@ -130,7 +132,14 @@ public sealed class GatewayChatRuntime(
                 }
             }
             ct.ThrowIfCancellationRequested();
-            if (!transport.Finished)
+            // 单次保存可直接用已落库的回执结束，避免为确认一句话再向模型发起一次请求。
+            if (options.Tools.OfType<ChatTool>().Any(t => t.ReturnedReceipt))
+            {
+                var receipt = (text.Length > 0 ? "\n\n" : "") + "已保存到知识库。";
+                text.Append(receipt);
+                await events.WriteAsync(new SidecarEvent { Type = SidecarEventType.TextDelta, Text = receipt }, ct);
+            }
+            else if (!transport.Finished)
                 return Error("tool_limit", "工具调用已达到本轮上限，请缩小范围后继续。");
             if (string.IsNullOrWhiteSpace(text.ToString()))
                 return Error("empty_response", "模型没有返回有效正文。");
@@ -174,6 +183,7 @@ public sealed class GatewayChatRuntime(
     {
         // 每个工具对象只属于一次 Run。SDK 串行调用，重复的保存调用只回传已有结果。
         private readonly Dictionary<(string Store, string Title), string> _savedNotes = new();
+        public bool ReturnedReceipt { get; private set; }
         public override string Name => definition.Name;
         public override string Description => definition.Description;
         public override JsonElement JsonSchema => definition.InputSchema;
@@ -191,7 +201,8 @@ public sealed class GatewayChatRuntime(
                 note = (store ?? "", title.GetString()!.Trim());
                 if (_savedNotes.TryGetValue(note.Value, out var saved)) return saved;
             }
-            var id = FunctionInvokingChatClient.CurrentContext!.CallContent.CallId;
+            var invocation = FunctionInvokingChatClient.CurrentContext!;
+            var id = invocation.CallContent.CallId;
             await events.WriteAsync(new SidecarEvent
             {
                 Type = SidecarEventType.ToolUse, ToolName = Name, ToolUseId = id,
@@ -203,6 +214,7 @@ public sealed class GatewayChatRuntime(
                 {
                     RunId = request.RunId,
                     UserId = request.SubjectUserId,
+                    TurnCancellation = cancellationToken,
                     AppCallerCode = AppCallerRegistry.ChatAgent.Conversation,
                 }, cancellationToken);
             cancellationToken.ThrowIfCancellationRequested();
@@ -213,7 +225,22 @@ public sealed class GatewayChatRuntime(
                 Type = SidecarEventType.ToolResult, ToolName = Name, ToolUseId = id,
                 Content = content, IsError = !result.Success,
             }, cancellationToken);
-            if (result.Success && note.HasValue) _savedNotes[note.Value] = content ?? "";
+            if (result.Success && note.HasValue)
+            {
+                _savedNotes[note.Value] = content ?? "";
+                // SDK 的 Terminate 还会跳过同批剩余工具。仅允许单个保存、已取得可打开的条目、
+                // 且模型明确声明无需继续作答的情况。失败、旧调用、多工具照常回传模型。
+                if (invocation.FunctionCount == 1 &&
+                    input.TryGetProperty("finishWithReceipt", out var finish) && finish.ValueKind == JsonValueKind.True)
+                {
+                    var card = ChatAgentToolPresentation.BuildToolCardPayload(Name, id, content, false);
+                    if (!string.IsNullOrWhiteSpace(card.EntryId) && !string.IsNullOrWhiteSpace(card.OpenPath))
+                    {
+                        ReturnedReceipt = true;
+                        invocation.Terminate = true;
+                    }
+                }
+            }
             return result.Success ? content : $"工具未能完成：{content}";
         }
     }

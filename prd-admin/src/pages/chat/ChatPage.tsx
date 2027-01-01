@@ -29,7 +29,7 @@ import './chat.css';
 /** 空会话给三条起手式，免得用户对着空白输入框发呆。 */
 const STARTERS = [
   '帮我画一张发布日海报，横版，暖色调',
-  '把刚才这段结论记进知识库',
+  '整理一份周末骑行清单并保存到知识库',
   '我之前存过的配色方案是什么来着',
 ];
 
@@ -538,17 +538,7 @@ export function ChatPage() {
                     : <AiAnswer text={m.content} streaming={m.status === 'running'} breaks={false} />)}
                   {m.status === 'stopped' && <span className="chat-hint">已停止回答</span>}
                   {m.status === 'failed' && (
-                    <div className="chat-bubble is-failed">
-                      <div className="chat-fail-head"><AlertTriangle size={14} /> 这一轮没成功</div>
-                      <p>{m.error ?? '未知原因'}</p>
-                      <button
-                        type="button"
-                        className="chat-retry"
-                        onClick={() => setInput(previousUserContent(messages, i))}
-                      >
-                        <RotateCcw size={12} /> 把上一句填回输入框
-                      </button>
-                    </div>
+                    <FailedReply message={m} onRestore={() => setInput(previousUserContent(messages, i))} />
                   )}
                 </div>
               </div>
@@ -584,6 +574,28 @@ export function ChatPage() {
 }
 
 // ── 纯函数：消息列表的局部更新 ─────────────────────────────
+
+function FailedReply({ message, onRestore }: { message: ChatMessage; onRestore: () => void }) {
+  // 只看本轮已完成的写入。模型后续失败不会回滚知识库，也不应引导用户重发写入。
+  const saved = message.tools?.some(card => card.tool === 'chat_save_note' && card.status === 'done');
+  if (saved) {
+    return (
+      <div className="chat-bubble is-failed">
+        <div className="chat-fail-head"><AlertTriangle size={14} /> 笔记已保存，后续回答中断</div>
+        <p>可以继续问剩下的部分，无需再次保存。</p>
+      </div>
+    );
+  }
+  return (
+    <div className="chat-bubble is-failed">
+      <div className="chat-fail-head"><AlertTriangle size={14} /> 这一轮没成功</div>
+      <p>{message.error ?? '未知原因'}</p>
+      <button type="button" className="chat-retry" onClick={onRestore}>
+        <RotateCcw size={12} /> 把上一句填回输入框
+      </button>
+    </div>
+  );
+}
 
 /** 工具卡跟随触发它的回答，后续追问和切换会话都不应该清空旧卡片。 */
 function updateToolCards(messages: ChatMessage[], update: (cards: ChatToolCard[]) => ChatToolCard[]) {
@@ -630,6 +642,8 @@ function finishAssistant(prev: ChatMessage[], text: string, stopped: boolean): C
     ...next[idx],
     // 服务端给了定稿就以定稿为准，避免增量丢包导致正文残缺
     content: text || next[idx].content,
+    // 历史只会恢复有结果的工具。结束后不能让尚未返回的转派一直显示「执行中」。
+    tools: next[idx].tools?.filter(card => card.status !== 'running'),
     status: stopped ? 'stopped' : 'completed',
     completedAt: new Date().toISOString(),
   };
@@ -640,7 +654,10 @@ function failAssistant(prev: ChatMessage[], message: string): ChatMessage[] {
   const idx = lastAssistantIndex(prev);
   if (idx < 0) return prev;
   const next = [...prev];
-  next[idx] = { ...next[idx], status: 'failed', error: message };
+  next[idx] = {
+    ...next[idx], status: 'failed', error: message,
+    tools: next[idx].tools?.filter(card => card.status !== 'running'),
+  };
   return next;
 }
 

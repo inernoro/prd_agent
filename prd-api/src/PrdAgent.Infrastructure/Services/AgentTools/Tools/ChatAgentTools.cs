@@ -167,6 +167,7 @@ public sealed class ChatSaveNoteTool : IAgentTool
           "properties": {
             "title": { "type": "string", "description": "条目标题，一句话概括，别超过 30 字。" },
             "content": { "type": "string", "description": "条目正文，Markdown。整理成条理清楚的内容再存。" },
+            "finishWithReceipt": { "type": "boolean", "description": "仅需保存或保存后只需一句确认时填 true。写入成功后直接展示真实回执并结束本轮。还需输出正文、继续分析或操作时填 false。" },
             "storeId": { "type": "string", "description": "可选。存进指定的知识库空间；不给就存进默认的对话笔记空间。" },
             "tags": { "type": "array", "items": { "type": "string" }, "description": "可选。几个标签，方便以后检索。" }
           }

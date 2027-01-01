@@ -81,6 +81,63 @@ describe('ChatPage pending history response ownership', () => {
     } finally { await act(async () => { root.unmount(); }); }
   });
 
+  it('does not offer to repeat a confirmed save if the follow-up model response failed', async () => {
+    const failed: ChatMessage = {
+      id: 'a', turnId: 't', role: 'assistant', content: '', status: 'failed',
+      error: '模型网关中断', errorCode: 'UPSTREAM_OUTCOME_UNKNOWN', inputTokens: null, outputTokens: null,
+      createdAt: '', completedAt: '',
+      tools: [{ toolUseId: 'save', tool: 'chat_save_note', label: '写入知识库', steps: [], status: 'done',
+        entryId: 'entry-1', title: '骑行清单', openPath: '/document-store?store=s&entry=entry-1' }],
+    };
+    service.listChatMessages.mockResolvedValue(wire({ items: [failed, { ...failed, id: 'b', turnId: 'other', tools: [] }] }));
+    const container = document.createElement('div');
+    const root = createRoot(container);
+    try {
+      await act(async () => { root.render(<ChatPage />); });
+      const [saved, next] = container.querySelectorAll('.chat-msg.is-assistant');
+      expect(saved.textContent).toContain('笔记已保存，后续回答中断');
+      expect(saved.querySelector('.chat-tool a')?.getAttribute('href')).toBe('/document-store?store=s&entry=entry-1');
+      expect(saved.querySelector('.chat-retry')).toBeNull();
+      expect(next.textContent).toContain('模型网关中断');
+      expect(next.querySelector('.chat-retry')).not.toBeNull();
+      expect(service.sendChatMessage).not.toHaveBeenCalled();
+    } finally { await act(async () => { root.unmount(); }); }
+  });
+
+  it.each(['stop', 'error'])('removes the active tool indicator on %s while keeping completed work', async outcome => {
+    service.listChatMessages.mockResolvedValue(wire({ items: [] }));
+    const streams: ((event: ChatStreamEvent) => void)[] = [];
+    service.streamChatEvents.mockImplementation((_id, _cursor, emit) => {
+      streams.push(emit);
+      return new Promise<void>(() => {});
+    });
+    const container = document.createElement('div');
+    const root = createRoot(container);
+    try {
+      await act(async () => { root.render(<ChatPage />); });
+      await act(async () => { enterText(container.querySelector('textarea')!, '保存这段，再帮我分析'); });
+      await act(async () => { (container.querySelector('[aria-label="发送"]') as HTMLButtonElement).click(); });
+      // 空历史会先订阅空闲流。发送后只向当前请求的订阅交付事件。
+      expect(service.sendChatMessage).toHaveBeenCalledOnce();
+      const emit = streams.at(-1)!;
+      await act(async () => {
+        emit({ seq: 9, type: 'tool_started', payload: { toolUseId: 'save', tool: 'chat_save_note', label: '写入知识库' } });
+        emit({ seq: 10, type: 'tool_finished', payload: { toolUseId: 'save', ok: true, entryId: '1', openPath: '/document-store?entry=1' } });
+        emit({ seq: 11, type: 'tool_started', payload: { toolUseId: 'agent', tool: 'agent_prd_analyze', label: '分析' } });
+      });
+      expect(container.querySelector('.chat-tool.is-running')).not.toBeNull();
+      await act(async () => {
+        emit(outcome === 'stop' ? { seq: 12, type: 'done', payload: { stopped: true } }
+          : { seq: 12, type: 'error', payload: { code: 'UPSTREAM_OUTCOME_UNKNOWN', message: '模型网关中断' } });
+      });
+      expect(container.querySelector('.chat-tool.is-running')).toBeNull();
+      expect(container.querySelector('.chat-tool.is-done a')?.textContent).toContain('打开这篇');
+      expect(container.textContent).toContain(outcome === 'stop' ? '已停止回答' : '笔记已保存，后续回答中断');
+      expect(container.querySelector('.chat-retry')).toBeNull();
+      expect(container.querySelector('[aria-label="发送"]')).not.toBeNull();
+    } finally { await act(async () => { root.unmount(); }); }
+  });
+
   it('uses the current turn cursor from history when returning mid-answer with a stale sidebar', async () => {
     service.listChatMessages.mockResolvedValue(wire({ items: [{
       id: 'running', role: 'assistant', turnId: 'turn', status: 'running', resumeAfterSeq: 22, content: '',

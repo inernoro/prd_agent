@@ -4,7 +4,10 @@ using System.Runtime.CompilerServices;
 using GatewayImpl = PrdAgent.Infrastructure.LlmGateway.LlmGateway;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
+using PrdAgent.Api.Services.Toolbox;
+using PrdAgent.Core.Models.AgentUniverse;
 using Moq;
 using PrdAgent.Core.Interfaces;
 using PrdAgent.Core.LlmGateway;
@@ -302,13 +305,75 @@ public class ChatAgentGatewayRuntimeTests
         _tools.VerifyNoOtherCalls();
     }
 
+    private const string SaveWithReceipt = """{"title":"清单","content":"青松桥","finishWithReceipt":true}""";
+    private const string SavedEntry = """{"ok":true,"entryId":"entry-1","openPath":"/document-store?store=s&entry=entry-1","title":"清单"}""";
+
+    [Fact]
+    public async Task ConfirmOnlyNeedsOneModelRequestAndTheRealSavedEntry()
+    {
+        _tools.Setup(t => t.InvokeAsync("chat_save_note", It.IsAny<JsonElement>(),
+                It.IsAny<AgentToolInvocationContext>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(AgentToolInvokeResult.Ok(SavedEntry));
+        var runtime = Runtime((_, _) => Stream(Call("chat_save_note", "save", SaveWithReceipt), Done("tool_calls")));
+        var events = await Collect(runtime, NoteRun("请总结上文并保存到知识库，保存后用一句话确认。"));
+        Assert.Single(_requests);
+        Assert.Equal(new[] { SidecarEventType.ToolUse, SidecarEventType.ToolResult, SidecarEventType.TextDelta, SidecarEventType.Done },
+            events.Select(e => e.Type));
+        Assert.Equal(SavedEntry, events[1].Content);
+        Assert.Equal("已保存到知识库。", events[2].Text);
+        Assert.Equal(4, events.Last().InputTokens);
+    }
+
+    [Theory]
+    [InlineData("denied")]
+    [InlineData("missingLink")]
+    [InlineData("moreWork")]
+    public async Task UnverifiedOrNonFinalSaveGoesBackToTheModel(string scenario)
+    {
+        var result = scenario switch
+        {
+            "denied" => AgentToolInvokeResult.Fail("no_access", "没有权限"),
+            "missingLink" => AgentToolInvokeResult.Ok("""{"entryId":"entry-1"}"""),
+            _ => AgentToolInvokeResult.Ok(SavedEntry),
+        };
+        _tools.Setup(t => t.InvokeAsync("chat_save_note", It.IsAny<JsonElement>(),
+                It.IsAny<AgentToolInvocationContext>(), It.IsAny<CancellationToken>())).ReturnsAsync(result);
+        var args = scenario == "moreWork" ? SaveWithReceipt.Replace("true", "false") : SaveWithReceipt;
+        var runtime = Runtime((step, _) => step == 1
+            ? Stream(Call("chat_save_note", "save", args), Done("tool_calls"))
+            : Stream(GatewayStreamChunk.Text("后续答复"), Done()));
+        var events = await Collect(runtime, NoteRun("请保存到知识库，然后再核对人数。"));
+        Assert.Equal(2, _requests.Count);
+        Assert.Equal(scenario == "denied", Assert.Single(events, e => e.Type == SidecarEventType.ToolResult).IsError);
+        Assert.Equal("后续答复", Assert.Single(events, e => e.Type == SidecarEventType.TextDelta).Text);
+        Assert.Equal(SidecarEventType.Done, events.Last().Type);
+    }
+
+    [Fact]
+    public async Task FollowUpGatewayFailureDoesNotRepeatTheSaveOrClaimAnalysisCompleted()
+    {
+        _tools.Setup(t => t.InvokeAsync("chat_save_note", It.IsAny<JsonElement>(),
+                It.IsAny<AgentToolInvocationContext>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(AgentToolInvokeResult.Ok(SavedEntry));
+        var runtime = Runtime((step, _) => step == 1
+            ? Stream(Call("chat_save_note", "save", SaveWithReceipt.Replace("true", "false")), Done("tool_calls"))
+            : Stream(GatewayStreamChunk.Fail("HTTP 503", "UPSTREAM_OUTCOME_UNKNOWN")));
+        var events = await Collect(runtime, NoteRun("请保存到知识库，然后再做分析。"));
+        Assert.Equal(2, _requests.Count);
+        Assert.Equal(SavedEntry, Assert.Single(events, e => e.Type == SidecarEventType.ToolResult).Content);
+        Assert.Equal("UPSTREAM_OUTCOME_UNKNOWN", events.Last().ErrorCode);
+        Assert.DoesNotContain(events, e => e.Type == SidecarEventType.Done);
+        _tools.Verify(t => t.InvokeAsync("chat_save_note", It.IsAny<JsonElement>(),
+            It.IsAny<AgentToolInvocationContext>(), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
     [Fact]
     public async Task DuplicateSaveWithinOneTurn_ReturnsFirstLinkWithoutASecondWrite()
     {
-        const string args = """{"title":"骑行清单","content":"集合点"}""";
+        const string args = SaveWithReceipt;
         _tools.Setup(t => t.InvokeAsync("chat_save_note", It.IsAny<JsonElement>(),
                 It.IsAny<AgentToolInvocationContext>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(AgentToolInvokeResult.Ok("entry-created-once"));
+            .ReturnsAsync(AgentToolInvokeResult.Ok(SavedEntry));
         var runtime = Runtime((step, _) => step == 1 ? Stream(Call("chat_save_note", "one", args),
             Call("chat_save_note", "two", args, 1), Done("tool_calls")) : Stream(GatewayStreamChunk.Text("已保存"), Done()));
         var events = await Collect(runtime, NoteRun("请把这段保存到知识库。"));
@@ -319,7 +384,7 @@ public class ChatAgentGatewayRuntimeTests
         var results = _requests.Last().RequestBody!["messages"]!.AsArray()
             .Where(x => x!["role"]!.GetValue<string>() == "tool").ToList();
         Assert.Equal(2, results.Count);
-        Assert.All(results, item => Assert.Equal("entry-created-once", item!["content"]!.GetValue<string>()));
+        Assert.All(results, item => Assert.Equal(SavedEntry, item!["content"]!.GetValue<string>()));
     }
 
     [Fact]
@@ -430,6 +495,75 @@ public class ChatAgentGatewayRuntimeTests
         Assert.Equal("cancelled", Assert.Single(events).ErrorCode);
         Assert.False(await gate.Acceptance);
         Assert.Empty(_requests);
+    }
+
+    [Theory]
+    [InlineData("agent_literary_write")]
+    [InlineData("agent_defect_extract")]
+    [InlineData("agent_prd_analyze")]
+    public async Task StopDuringDelegationCancelsTheActualAdapterAndReleasesTheTurn(string name)
+    {
+        var entered = new TaskCompletionSource<CancellationToken>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        async IAsyncEnumerable<AgentStreamChunk> WaitForStop([EnumeratorCancellation] CancellationToken token)
+        {
+            entered.TrySetResult(token);
+            await release.Task.WaitAsync(token);
+            yield return new AgentStreamChunk { Type = AgentChunkType.Text, Content = "不该继续" };
+        }
+
+        var capability = AgentCapabilityRegistry.Delegatable.Single(c => c.ToolName == name);
+        var permissions = new Mock<IAdminPermissionService>();
+        permissions.Setup(p => p.GetEffectivePermissionsAsync("owner", false, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new[] { capability.AgentKey + ".use" });
+        var adapter = new Mock<IAgentAdapter>();
+        adapter.SetupGet(a => a.AgentKey).Returns(capability.AgentKey);
+        adapter.Setup(a => a.CanHandle(capability.DefaultAction)).Returns(true);
+        adapter.Setup(a => a.StreamExecuteAsync(It.IsAny<AgentExecutionContext>(), It.IsAny<CancellationToken>()))
+            .Returns((AgentExecutionContext _, CancellationToken token) => WaitForStop(token));
+
+        using var provider = new ServiceCollection().AddSingleton(permissions.Object).AddSingleton(adapter.Object)
+            .AddSingleton(Mock.Of<ILLMRequestContextAccessor>()).BuildServiceProvider();
+        var tool = new AgentDelegateTool(capability, provider.GetRequiredService<IServiceScopeFactory>(),
+            NullLogger<AgentDelegateTool>.Instance);
+        _tools.Setup(t => t.InvokeAsync(name, It.IsAny<JsonElement>(), It.IsAny<AgentToolInvocationContext>(),
+            It.IsAny<CancellationToken>())).Returns((string _, JsonElement input, AgentToolInvocationContext actor,
+                CancellationToken ct) => tool.InvokeAsync(input, actor, ct));
+        var run = Run();
+        run.Tools.Add(new SidecarToolDef
+        {
+            Name = name, Description = tool.Descriptor.Description,
+            InputSchema = JsonSerializer.Deserialize<JsonElement>(tool.Descriptor.InputSchemaJson),
+        });
+        var runtime = Runtime((_, _) => Stream(Call(name, "delegate", """{"instruction":"整理内容"}"""), Done("tool_calls")));
+        var turn = Collect(runtime, run);
+        try
+        {
+            var adapterToken = await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.False(adapterToken.IsCancellationRequested);
+            Assert.True((await runtime.CancelRunAsync(run.RunId, default)).Cancelled);
+            var events = await turn.WaitAsync(TimeSpan.FromSeconds(3));
+            Assert.True(adapterToken.IsCancellationRequested);
+            Assert.Equal("cancelled", events.Last().ErrorCode);
+            Assert.False((await runtime.CancelRunAsync(run.RunId, default)).Cancelled);
+            Assert.Single(_requests);
+        }
+        finally
+        {
+            release.TrySetResult();
+        }
+
+        // 旧的 HTTP 工具回调没有服务端轮次令牌。客户端断开不能取消已经开始的执行。
+        using var disconnected = new CancellationTokenSource();
+        entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        var callback = tool.InvokeAsync(JsonSerializer.SerializeToElement(new { instruction = "整理内容" }),
+            new AgentToolInvocationContext { UserId = "owner" }, disconnected.Token);
+        var callbackToken = await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        disconnected.Cancel();
+        release.TrySetResult();
+        Assert.False(callbackToken.IsCancellationRequested);
+        Assert.True((await callback).Success);
     }
 
     [Fact]
