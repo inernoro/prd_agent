@@ -1,8 +1,8 @@
 """One isolated, disposable S3 object-lock check. Never accepts an external endpoint."""
 import base64
 import contextlib
-import datetime as dt
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
@@ -37,7 +37,8 @@ def store(directory, account, password):
     client = boto3.client(
         "s3", region_name="us-east-1", endpoint_url="http://" + ADDRESS,
         aws_access_key_id=account, aws_secret_access_key=password,
-        config=Config(connect_timeout=2, read_timeout=180, retries={"total_max_attempts": 1},
+        # urllib3 also uses the connection timeout while sending the request body.
+        config=Config(connect_timeout=240, read_timeout=300, retries={"total_max_attempts": 1},
                       request_checksum_calculation="when_required", s3={"addressing_style": "path"}),
     )
     with subprocess.Popen(
@@ -84,16 +85,46 @@ def check_retention(s3, key, version):
     return until.isoformat()
 
 
+class Sample(io.RawIOBase):
+    """Seekable input without keeping a second multi-GB file on the runner."""
+
+    def __init__(self, size):
+        self.size = size
+        self.pos = 0
+        self.block = secrets.token_bytes(1024 * 1024)
+
+    def seekable(self):
+        return True
+
+    def readable(self):
+        return True
+
+    def tell(self):
+        return self.pos
+
+    def seek(self, offset, whence=os.SEEK_SET):
+        pos = {os.SEEK_SET: 0, os.SEEK_CUR: self.pos, os.SEEK_END: self.size}[whence] + offset
+        verify(0 <= pos <= self.size, "invalid position")
+        self.pos = pos
+        return pos
+
+    def readinto(self, dest):
+        count = min(len(dest), self.size - self.pos)
+        written = 0
+        while written < count:
+            offset = self.pos % len(self.block)
+            n = min(count - written, len(self.block) - offset)
+            dest[written:written+n] = self.block[offset:offset+n]
+            written += n
+            self.pos += n
+        return written
+
+
 def prepare(s3, key, size):
-    block = secrets.token_bytes(1024 * 1024)
     h = hashlib.sha256()
-    with tempfile.TemporaryFile() as tmp:
-        remaining = size
-        while remaining:
-            piece = block[:remaining]
+    with io.BufferedReader(Sample(size), buffer_size=1024 * 1024) as tmp:
+        while piece := tmp.read(1024 * 1024):
             h.update(piece)
-            tmp.write(piece)
-            remaining -= len(piece)
         tmp.seek(0)
         begin = time.monotonic()
         obj = s3.put_object(

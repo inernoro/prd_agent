@@ -46,4 +46,4 @@ jobs:
           ENTRYPOINT ["python","-I","-u","object-retention.py"]
           DOCKER
       - name: Stream four fixtures, restart storage and verify protected versions
-        run: docker run --rm --network none --cap-drop ALL --security-opt=no-new-privileges --memory 2g isolated-retention
+        run: docker run --rm --network none --cap-drop ALL --security-opt=no-new-privileges --memory 4g isolated-retention
