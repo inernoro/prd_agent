@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { readFile, readdir, realpath } from 'node:fs/promises';
 import { extname, resolve, sep } from 'node:path';
 import type { Browser, Page, Route } from 'playwright';
+import { scrollEdgeScanDelayMs } from '../shared/scroll-edge.js';
 import { designPixelDifference } from '../shared/design-pixels.js';
 import { runDesignHandoffSteps } from './design-handoff-browser.js';
 import type { DesignHandoffCase, DesignHandoffCaseResult } from '../shared/design-handoff.js';
@@ -137,7 +138,7 @@ export async function takeScreenshot(page: Page) {
     return box.height > 0 && box.width > 0 && box.top < innerHeight && box.bottom > 0
       && getComputedStyle(element).visibility === 'visible';
   }), undefined, { timeout: captureTimeout });
-  await page.evaluate(async () => {
+  await page.evaluate(async scanDelayMs => {
     await document.fonts.ready;
     const images = Array.from(document.images).filter(image => {
       const box = image.getBoundingClientRect();
@@ -149,8 +150,13 @@ export async function takeScreenshot(page: Page) {
       if (image.loading === 'lazy') image.loading = 'eager';
     }
     await Promise.all(images.map(image => image.decode().catch(() => undefined)));
+    // Give load/mutation listeners a frame to queue the scroll-edge scan. Its timer
+    // can outlast two fast frames. Let the scan and the following paint finish on
+    // both sides of the comparison, without changing the page or masking pixels.
+    await new Promise(resolve => requestAnimationFrame(resolve));
+    await new Promise(resolve => setTimeout(resolve, scanDelayMs));
     await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-  });
+  }, scrollEdgeScanDelayMs);
   return page.screenshot(screenshotOptions);
 }
 
