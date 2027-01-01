@@ -955,6 +955,7 @@ public partial class LlmGateway : ILlmGateway, CoreGateway.ILlmGateway
             var httpClient = outboundClients.Get(resolution, request.TimeoutSeconds);
             HttpResponseMessage? rawResponse = null;
             IGatewayAdapter? adapter = null;
+            var nativeToolStream = false;
             string? terminalError = null;
             string? terminalErrorCode = null;
             int? terminalStatusCode = null;
@@ -997,7 +998,9 @@ public partial class LlmGateway : ILlmGateway, CoreGateway.ILlmGateway
                         request.AppCallerCode, resolution.ActualModel, cappedMaxTokens.Value);
                 }
 
-                if (TryBuildCapabilityFailure(request, resolution, requestBody, out var capabilityError, suppliedParameterNames))
+                nativeToolStream = NeedsChatAgentResponses(request, resolution, requestBody);
+                if (TryBuildCapabilityFailure(request, resolution, requestBody, out var capabilityError, suppliedParameterNames)
+                    || (nativeToolStream && !TryPrepareChatAgentResponses(resolution, requestBody, out capabilityError)))
                 {
                     terminalError = capabilityError!.ErrorMessage ?? "模型能力不匹配";
                     terminalErrorCode = capabilityError.ErrorCode;
@@ -1028,11 +1031,15 @@ public partial class LlmGateway : ILlmGateway, CoreGateway.ILlmGateway
                 }
                 providerLease = concurrency.Lease;
 
-                var endpoint = string.IsNullOrWhiteSpace(resolution.OfferingEndpointPath)
-                    ? adapter.BuildEndpoint(resolution.ApiUrl!, request.ModelType)
-                    : BuildOfferingEndpoint(resolution.ApiUrl!, resolution.OfferingEndpointPath);
-                var httpRequest = adapter.BuildHttpRequest(endpoint, resolution.ApiKey, requestBody, request.EnablePromptCache,
-                    IsThinkingEffective(request.IncludeThinking, request.ModelType));
+                var endpoint = nativeToolStream
+                    ? BuildEndpointFromPath(resolution.ApiUrl!, "/v1/responses")
+                    : string.IsNullOrWhiteSpace(resolution.OfferingEndpointPath)
+                        ? adapter.BuildEndpoint(resolution.ApiUrl!, request.ModelType)
+                        : BuildOfferingEndpoint(resolution.ApiUrl!, resolution.OfferingEndpointPath);
+                var httpRequest = nativeToolStream
+                    ? CreateNativeResponsesMessage(endpoint, requestBody, resolution)
+                    : adapter.BuildHttpRequest(endpoint, resolution.ApiKey, requestBody, request.EnablePromptCache,
+                        IsThinkingEffective(request.IncludeThinking, request.ModelType));
                 ApplyOpenRouterAttribution(httpRequest, resolution.ApiUrl, request.AppCallerCode);
 
                 if (admit is not null)
@@ -1357,13 +1364,24 @@ public partial class LlmGateway : ILlmGateway, CoreGateway.ILlmGateway
 
                 // 解析 SSE 数据
                 GatewayStreamChunk? chunk;
+                JsonArray? completedCalls = null;
                 try
                 {
-                    chunk = adapter!.ParseStreamChunk(data);
+                    chunk = nativeToolStream
+                        ? ReadChatAgentResponseEvent(data, out completedCalls)
+                        : adapter!.ParseStreamChunk(data);
                     serviceTier = LlmCostEvidence.ReadServiceTier(data) ?? serviceTier;
                 }
                 catch (Exception parseEx)
                 {
+                    // Responses 以完整终帧为执行工具的依据，不能跳过无法验证的事件。
+                    if (nativeToolStream)
+                    {
+                        streamAborted = true;
+                        streamAbortMsg = "Responses 事件格式无效";
+                        streamAbortCode = 502;
+                        break;
+                    }
                     // Adapter 解析失败（JSON 异常等），记录错误但不中断流
                     var dataPreview = data.Length > 200 ? data[..200] + "..." : data;
                     _logger.LogWarning(parseEx, "[LlmGateway] ParseStreamChunk 异常, data: {DataPreview}", dataPreview);
@@ -1380,6 +1398,11 @@ public partial class LlmGateway : ILlmGateway, CoreGateway.ILlmGateway
                     streamAbortMsg = chunk.Error ?? "上游流返回错误";
                     streamAbortCode = 502;
                     break;
+                }
+                if (completedCalls is { Count: > 0 })
+                {
+                    AccumulateToolCallDeltas(toolCallAccum, completedCalls);
+                    yield return GatewayStreamChunk.ToolCallChunk(completedCalls);
                 }
                 if (chunk.Type == GatewayChunkType.Done) protocolCompleted = true;
 
@@ -1484,7 +1507,7 @@ public partial class LlmGateway : ILlmGateway, CoreGateway.ILlmGateway
                 // 否则进入有界 drain：拿到 usage/[DONE]/EOF 就结束，超时也按成功收口。
                 if (!string.IsNullOrEmpty(finishReason))
                 {
-                    if (tokenUsage != null)
+                    if (nativeToolStream || tokenUsage != null)
                     {
                         break;
                     }
@@ -1495,7 +1518,8 @@ public partial class LlmGateway : ILlmGateway, CoreGateway.ILlmGateway
             }
 
             // EOF/空响应不是成功证据。未收到协议终止帧时即使 0 token 也不能重放。
-            if (!streamAborted && string.IsNullOrEmpty(finishReason) && !protocolCompleted && !sseReader.Completed)
+            if (!streamAborted && !protocolCompleted
+                && (nativeToolStream || (string.IsNullOrEmpty(finishReason) && !sseReader.Completed)))
             {
                 streamAborted = true;
                 streamAbortMsg = "上游流在完成信号前结束";

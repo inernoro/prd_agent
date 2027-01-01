@@ -1,6 +1,8 @@
+import { StreamingText } from '@/components/streaming/StreamingText';
+import { AiComposer } from '@/components/design/AiComposer';
 import { MapSpinner } from '@/components/ui/VideoLoader';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Check, ChevronDown, Clock3, Copy, Download, Expand, Eye, ImagePlus, Layers, Maximize2, Plus, Save, ScanEye, Sparkles, Tag, TimerOff, Trash2, Upload, X, XCircle, Zap } from 'lucide-react';
+import { Check, ChevronDown, Clock3, Copy, Download, Expand, Eye, ImagePlus, Layers, Maximize2, Plus, Save, ScanEye, Tag, TimerOff, Trash2, Upload, X, XCircle, Zap } from 'lucide-react';
 import JSZip from 'jszip';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 
@@ -654,11 +656,13 @@ function normalizeSavedMode(m: unknown): LabMode {
  */
 function InlineMarquee({
   text,
+  streaming,
   title,
   className,
   style,
 }: {
   text: string;
+  streaming?: boolean;
   title?: string;
   className?: string;
   style?: React.CSSProperties;
@@ -678,7 +682,7 @@ function InlineMarquee({
         ...style,
       }}
     >
-      {normalized}
+      <StreamingText text={normalized} streaming={streaming} />
     </div>
   );
 }
@@ -897,7 +901,6 @@ export default function LlmLabTab() {
   const [batchError, setBatchError] = useState<string | null>(null);
   const [batchItems, setBatchItems] = useState<Record<string, ImageViewItem>>({});
   const batchAbortRef = useRef<AbortController | null>(null);
-  const batchStopRequestedRef = useRef(false);
   const [batchActiveModelLabel, setBatchActiveModelLabel] = useState<string>('');
 
   // 全尺寸模式：30 种尺寸（10 比例 × 3 档）
@@ -1530,8 +1533,7 @@ export default function LlmLabTab() {
     setVisionRunning(false);
   };
 
-  const stopBatchRun = (opts?: { forRestart?: boolean }) => {
-    if (!opts?.forRestart) batchStopRequestedRef.current = true;
+  const stopBatchRun = () => {
     batchAbortRef.current?.abort();
     batchAbortRef.current = null;
     setBatchRunning(false);
@@ -1542,7 +1544,7 @@ export default function LlmLabTab() {
   const clearLabLocalCacheAndResults = useCallback(async () => {
     // 停止流式任务
     stopRun();
-    stopBatchRun({ forRestart: true });
+    stopBatchRun();
 
     // 清理本地 UI/结果
     setRunItems({});
@@ -1855,8 +1857,9 @@ export default function LlmLabTab() {
       if (!ok) return;
     }
 
-    stopBatchRun({ forRestart: true });
-    batchStopRequestedRef.current = false;
+    stopBatchRun();
+    const ac = new AbortController();
+    batchAbortRef.current = ac;
     setBatchError(null);
     setBatchItems({});
     setPlanDialogOpen(false);
@@ -1864,133 +1867,134 @@ export default function LlmLabTab() {
 
     const items = (planResult.items ?? []) as ImageGenPlanItem[];
     try {
-    for (const m of imageGenModels) {
-      if (batchStopRequestedRef.current) break;
-      setBatchActiveModelLabel(m.displayName);
-      const ac = new AbortController();
-      batchAbortRef.current = ac;
+      for (const m of imageGenModels) {
+        if (ac.signal.aborted) break;
+        setBatchActiveModelLabel(m.displayName);
 
-      const res = await runImageGenBatchStream({
-        input: { modelId: m.modelId, platformId: m.platformId, modelName: m.modelName, items, size: imgSize, responseFormat: 'b64_json', maxConcurrency: params.maxConcurrency },
-        signal: ac.signal,
-        onEvent: (evt) => {
-          if (!evt.data) return;
-          try {
-            const obj = JSON.parse(evt.data);
-            const evtModelId = String(obj.modelId ?? m.modelId ?? '').trim() || m.modelId;
-            if (evt.event === 'run') {
-              if (obj.type === 'error') {
-                setBatchError(obj.errorMessage || '批量生图失败');
-                batchStopRequestedRef.current = true;
-                setBatchRunning(false);
-                setBatchActiveModelLabel('');
+        const res = await runImageGenBatchStream({
+          input: { modelId: m.modelId, platformId: m.platformId, modelName: m.modelName, items, size: imgSize, responseFormat: 'b64_json', maxConcurrency: params.maxConcurrency },
+          signal: ac.signal,
+          onEvent: (evt) => {
+            if (ac.signal.aborted || !evt.data) return;
+            try {
+              const obj = JSON.parse(evt.data);
+              const evtModelId = String(obj.modelId ?? m.modelId ?? '').trim() || m.modelId;
+              if (evt.event === 'run') {
+                if (obj.type === 'error') {
+                  setBatchError(obj.errorMessage || '批量生图失败');
+                  ac.abort();
+                  setBatchRunning(false);
+                  setBatchActiveModelLabel('');
+                  return;
+                }
                 return;
               }
-              return;
-            }
-            if (evt.event === 'image') {
-              const key = `${evtModelId}_${obj.itemIndex ?? 0}-${obj.imageIndex ?? 0}`;
-              if (obj.type === 'imageStart') {
-                const reqSize = String(obj.requestedSize ?? obj.size ?? '').trim() || imgSize;
-                const item: ImageViewItem = {
-                  key,
-                  status: 'running',
-                  prompt: String(obj.prompt ?? ''),
-                  size: reqSize,
-                  requestedSize: reqSize,
-                  createdAt: Date.now(),
-                  itemIndex: Number(obj.itemIndex ?? 0),
-                  imageIndex: Number(obj.imageIndex ?? 0),
-                  sourceModelId: m.modelId,
-                  sourceModelName: m.modelName,
-                  sourceDisplayName: m.displayName,
-                };
-                setBatchItems((p) => ({ ...p, [key]: item }));
-                return;
-              }
-              if (obj.type === 'imageDone') {
-                setBatchItems((p) => {
+              if (evt.event === 'image') {
+                const key = `${evtModelId}_${obj.itemIndex ?? 0}-${obj.imageIndex ?? 0}`;
+                if (obj.type === 'imageStart') {
                   const reqSize = String(obj.requestedSize ?? obj.size ?? '').trim() || imgSize;
-                  const effSize = String(obj.effectiveSize ?? '').trim() || undefined;
-                  const cur = p[key] || {
+                  const item: ImageViewItem = {
                     key,
-                    createdAt: Date.now(),
+                    status: 'running',
                     prompt: String(obj.prompt ?? ''),
-                    status: 'running' as const,
+                    size: reqSize,
+                    requestedSize: reqSize,
+                    createdAt: Date.now(),
                     itemIndex: Number(obj.itemIndex ?? 0),
                     imageIndex: Number(obj.imageIndex ?? 0),
                     sourceModelId: m.modelId,
                     sourceModelName: m.modelName,
                     sourceDisplayName: m.displayName,
-                    size: reqSize,
-                    requestedSize: reqSize,
-                    effectiveSize: effSize,
                   };
-                  return {
-                    ...p,
-                    [key]: {
-                      ...cur,
-                      status: 'done',
-                      base64: obj.base64 ?? null,
-                      url: obj.url ?? null,
-                      revisedPrompt: obj.revisedPrompt ?? null,
-                      size: effSize || reqSize || cur.size,
-                      requestedSize: reqSize || cur.requestedSize,
-                      effectiveSize: effSize || cur.effectiveSize,
-                      sizeAdjusted: Boolean(obj.sizeAdjusted ?? cur.sizeAdjusted ?? false),
-                      ratioAdjusted: Boolean(obj.ratioAdjusted ?? cur.ratioAdjusted ?? false),
-                    },
-                  };
-                });
-                return;
+                  setBatchItems((p) => ({ ...p, [key]: item }));
+                  return;
+                }
+                if (obj.type === 'imageDone') {
+                  setBatchItems((p) => {
+                    const reqSize = String(obj.requestedSize ?? obj.size ?? '').trim() || imgSize;
+                    const effSize = String(obj.effectiveSize ?? '').trim() || undefined;
+                    const cur = p[key] || {
+                      key,
+                      createdAt: Date.now(),
+                      prompt: String(obj.prompt ?? ''),
+                      status: 'running' as const,
+                      itemIndex: Number(obj.itemIndex ?? 0),
+                      imageIndex: Number(obj.imageIndex ?? 0),
+                      sourceModelId: m.modelId,
+                      sourceModelName: m.modelName,
+                      sourceDisplayName: m.displayName,
+                      size: reqSize,
+                      requestedSize: reqSize,
+                      effectiveSize: effSize,
+                    };
+                    return {
+                      ...p,
+                      [key]: {
+                        ...cur,
+                        status: 'done',
+                        base64: obj.base64 ?? null,
+                        url: obj.url ?? null,
+                        revisedPrompt: obj.revisedPrompt ?? null,
+                        size: effSize || reqSize || cur.size,
+                        requestedSize: reqSize || cur.requestedSize,
+                        effectiveSize: effSize || cur.effectiveSize,
+                        sizeAdjusted: Boolean(obj.sizeAdjusted ?? cur.sizeAdjusted ?? false),
+                        ratioAdjusted: Boolean(obj.ratioAdjusted ?? cur.ratioAdjusted ?? false),
+                      },
+                    };
+                  });
+                  return;
+                }
+                if (obj.type === 'imageError') {
+                  setBatchItems((p) => {
+                    const reqSize = String(obj.requestedSize ?? obj.size ?? '').trim() || imgSize;
+                    const cur = p[key] || {
+                      key,
+                      createdAt: Date.now(),
+                      prompt: String(obj.prompt ?? ''),
+                      status: 'running' as const,
+                      itemIndex: Number(obj.itemIndex ?? 0),
+                      imageIndex: Number(obj.imageIndex ?? 0),
+                      sourceModelId: m.modelId,
+                      sourceModelName: m.modelName,
+                      sourceDisplayName: m.displayName,
+                      size: reqSize,
+                      requestedSize: reqSize,
+                    };
+                    return {
+                      ...p,
+                      [key]: {
+                        ...cur,
+                        status: 'error',
+                        errorMessage: obj.errorMessage || '失败',
+                        size: reqSize || cur.size,
+                        requestedSize: reqSize || cur.requestedSize,
+                      },
+                    };
+                  });
+                  return;
+                }
               }
-              if (obj.type === 'imageError') {
-                setBatchItems((p) => {
-                  const reqSize = String(obj.requestedSize ?? obj.size ?? '').trim() || imgSize;
-                  const cur = p[key] || {
-                    key,
-                    createdAt: Date.now(),
-                    prompt: String(obj.prompt ?? ''),
-                    status: 'running' as const,
-                    itemIndex: Number(obj.itemIndex ?? 0),
-                    imageIndex: Number(obj.imageIndex ?? 0),
-                    sourceModelId: m.modelId,
-                    sourceModelName: m.modelName,
-                    sourceDisplayName: m.displayName,
-                    size: reqSize,
-                    requestedSize: reqSize,
-                  };
-                  return {
-                    ...p,
-                    [key]: {
-                      ...cur,
-                      status: 'error',
-                      errorMessage: obj.errorMessage || '失败',
-                      size: reqSize || cur.size,
-                      requestedSize: reqSize || cur.requestedSize,
-                    },
-                  };
-                });
-                return;
-              }
+            } catch {
+              // ignore
             }
-          } catch {
-            // ignore
-          }
-        },
-      });
+          },
+        });
 
-      if (!res.success) {
-        setBatchError(res.error?.message || '批量生图失败');
+        if (ac.signal.aborted) return;
+        if (!res.success) {
+          setBatchError(res.error?.message || '批量生图失败');
+          setBatchRunning(false);
+          setBatchActiveModelLabel('');
+          return;
+        }
+      }
+    } finally {
+      if (batchAbortRef.current === ac) {
+        batchAbortRef.current = null;
         setBatchRunning(false);
         setBatchActiveModelLabel('');
-        return;
       }
-    }
-    } finally {
-    batchAbortRef.current = null;
-    setBatchRunning(false);
-    setBatchActiveModelLabel('');
     }
   };
 
@@ -2066,6 +2070,7 @@ export default function LlmLabTab() {
 
     // 运行前先保存一次实验配置
     await saveExperiment();
+    if (ac.signal.aborted) return;
 
     const res = await runModelLabStream({
       input: {
@@ -2086,7 +2091,7 @@ export default function LlmLabTab() {
       },
       signal: ac.signal,
       onEvent: (evt) => {
-        if (!evt.data) return;
+        if (ac.signal.aborted || !evt.data) return;
         try {
           const obj = JSON.parse(evt.data);
           if (evt.event === 'run') {
@@ -2183,6 +2188,7 @@ export default function LlmLabTab() {
       },
     });
 
+    if (ac.signal.aborted) return;
     if (!res.success) {
       setRunError(res.error?.message || '运行失败');
       setRunning(false);
@@ -2256,6 +2262,7 @@ export default function LlmLabTab() {
     }
     if (ac.signal.aborted) return;
     await saveExperiment();
+    if (ac.signal.aborted) return;
 
     const res = await runModelLabStream({
       input: {
@@ -2268,7 +2275,7 @@ export default function LlmLabTab() {
       },
       signal: ac.signal,
       onEvent: (evt) => {
-        if (!evt.data) return;
+        if (ac.signal.aborted || !evt.data) return;
         try {
           const obj = JSON.parse(evt.data);
           if (evt.event === 'run') {
@@ -2354,6 +2361,7 @@ export default function LlmLabTab() {
       },
     });
 
+    if (ac.signal.aborted) return;
     if (!res.success) {
       setVisionRunError(res.error?.message || '运行失败');
       setVisionRunning(false);
@@ -2572,6 +2580,35 @@ export default function LlmLabTab() {
     }
   };
 
+  // 只替换当前模式的动作和上下文。实际执行仍走原有的模型校验、用量确认和预览。
+  const promptAction = mainMode === 'infer'
+    ? { sendLabel: '开始实验', onSubmit: startRun, busy: running, onStop: stopRun, disabled: !canRun || !activeExperimentId }
+    : mainMode === 'vision'
+      ? { sendLabel: '开始识图', onSubmit: startVisionRun, busy: visionRunning, onStop: stopVisionRun,
+          disabled: !activeExperimentId || visionImages.length === 0 || selectedModels.length === 0 }
+      : imageSubMode === 'single'
+        ? { sendLabel: `生成 ${Math.max(1, Math.min(20, Number(singleN || 1)))} 张`, onSubmit: startGenerateImage, busy: imageRunning }
+        : imageSubMode === 'batch'
+          ? { sendLabel: '解析并预览', onSubmit: parseBatchPlan, busy: planLoading || batchRunning,
+              onStop: batchRunning ? stopBatchRun : undefined, busyLabel: '解析中' }
+          : { sendLabel: '生成全部 30 张', onSubmit: startFullSizeGeneration, busy: fullSizeRunning };
+  const promptComposer = (
+    <AiComposer {...promptAction} manuscript multilineOnly showLabel label="用户输入"
+      stopLabel={mainMode === 'image' ? '停止生成' : '停止接收'}
+      disabled={checkingModelReferences || promptAction.disabled}
+      value={promptText} onChange={setPromptText}
+      textareaProps={{ onKeyDown: event => {
+        // 部分 WebView 会拦截全选快捷键。
+        if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'a') {
+          event.preventDefault();
+          event.currentTarget.select();
+        }
+      } }}
+      placeholder={mainMode === 'vision' ? '输入识图提示词（如：请描述这张图片的内容）' :
+        mainMode === 'infer' ? '输入或粘贴内容' : imageSubMode === 'single' ? '输入图片描述' :
+        imageSubMode === 'batch' ? '输入需求描述' : '输入图片描述（将生成 10 比例 × 3 档）'} />
+  );
+
   return (
     <div className="h-full min-h-0">
       {copyToast ? (
@@ -2597,7 +2634,7 @@ export default function LlmLabTab() {
             </div>
             <button
               type="button"
-              className="surface-action inline-flex h-[30px] shrink-0 items-center justify-center gap-2 rounded-lg px-3 text-[12px] font-semibold text-token-primary transition-colors hover-bg-soft disabled:cursor-not-allowed disabled:opacity-60"
+              className="mobile-tap-compact surface-action inline-flex h-[30px] shrink-0 items-center justify-center gap-2 rounded-lg px-3 text-[12px] font-semibold text-token-primary transition-colors hover-bg-soft disabled:cursor-not-allowed disabled:opacity-60"
               onClick={openCreateExperiment}
               disabled={experimentsLoading}
             >
@@ -2612,7 +2649,7 @@ export default function LlmLabTab() {
             </div>
             <button
               type="button"
-              className="prd-field inline-flex h-10 w-full items-center justify-between gap-2 rounded-xl px-3 text-sm text-token-primary"
+              className="mobile-tap-target prd-field inline-flex h-10 w-full items-center justify-between gap-2 rounded-xl px-3 text-sm text-token-primary"
               onClick={openLoadExperiment}
               disabled={experimentsLoading}
               title="点击加载实验"
@@ -2666,7 +2703,7 @@ export default function LlmLabTab() {
               </div>
             </div>
             <div className="flex gap-2">
-              <Button variant="secondary" size="xs" className="shrink-0" onClick={() => setPickerOpen(true)} disabled={modelsLoading}>
+              <Button variant="secondary" size="xs" className="mobile-tap-compact shrink-0" onClick={() => setPickerOpen(true)} disabled={modelsLoading}>
                 <Plus size={16} />
                 添加模型
               </Button>
@@ -2701,7 +2738,7 @@ export default function LlmLabTab() {
                     >
                       <button
                         type="button"
-                        className="surface-action inline-flex h-[30px] shrink-0 items-center justify-center gap-2 rounded-lg px-3 text-[12px] font-semibold text-token-primary transition-colors hover-bg-soft disabled:cursor-not-allowed disabled:opacity-60"
+                        className="mobile-tap-compact surface-action inline-flex h-[30px] shrink-0 items-center justify-center gap-2 rounded-lg px-3 text-[12px] font-semibold text-token-primary transition-colors hover-bg-soft disabled:cursor-not-allowed disabled:opacity-60"
                         title="将该集合模型加入当前实验"
                       >
                         <Tag size={14} />
@@ -2782,7 +2819,7 @@ export default function LlmLabTab() {
                                   role="button"
                                   tabIndex={0}
                                   className={cn(
-                                    'surface-row flex w-full min-w-0 items-center justify-between gap-3 rounded-lg px-3 py-[6px] text-xs',
+                                    'surface-row flex w-full min-w-0 items-center justify-between gap-3 rounded-lg px-3 py-[6px] text-xs max-md:py-1 max-md:gap-1',
                                     'transition-[transform,filter,background-color,border-color] duration-150',
                                     isDisabled ? 'text-token-muted opacity-75 hover:brightness-[1.03]' : 'text-token-primary hover:-translate-y-px hover:brightness-[1.06]'
                                   )}
@@ -2805,7 +2842,7 @@ export default function LlmLabTab() {
                                   </span>
                                   <button
                                     type="button"
-                                    className="surface-action inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-token-muted transition-colors hover-bg-soft"
+                                    className="mobile-tap-target surface-action inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-token-muted transition-colors hover-bg-soft"
                                     title="从实验中移除该模型"
                                     onClick={(e) => {
                                       e.stopPropagation();
@@ -2981,82 +3018,13 @@ export default function LlmLabTab() {
               </div>
             </div>
 
-            <div className="flex gap-2 shrink-0 max-sm:w-full max-sm:flex-wrap max-sm:justify-end">
-              {mainMode === 'infer' ? (
-                <SuccessConfettiButton
-                  title="一键开始实验"
-                  size="md"
-                  readyText="一键开始实验"
-                  loadingText="运行中"
-                  showLoadingText
-                  successText="OK"
-                  onAction={startRun}
-                  onCancel={stopRun}
-                  disabled={!canRun || !activeExperimentId}
-                />
-              ) : mainMode === 'vision' ? (
-                <SuccessConfettiButton
-                  title="一键开始识图"
-                  size="md"
-                  readyText="一键开始识图"
-                  loadingText="识图中"
-                  showLoadingText
-                  successText="OK"
-                  onAction={startVisionRun}
-                  onCancel={stopVisionRun}
-                  disabled={!activeExperimentId || visionImages.length === 0 || selectedModels.length === 0}
-                />
-              ) : imageSubMode === 'single' ? (
-                <>
-                  <Button variant="primary" size="md" onClick={startGenerateImage} disabled={imageRunning}>
-                    <ImagePlus size={16} />
-                    {imageRunning ? '生成中' : `生成 ${Math.max(1, Math.min(20, Number(singleN || 1)))} 张`}
-                  </Button>
-                  <Button
-                    variant="secondary"
-                    size="md"
-                    onClick={() => {
-                      void clearLabLocalCacheAndResults();
-                    }}
-                    disabled={imageRunning || imageItems.length === 0}
-                  >
-                    清空
-                  </Button>
-                </>
-              ) : imageSubMode === 'batch' ? (
-                <Button
-                  variant={batchRunning ? 'danger' : 'primary'}
-                  size="md"
-                  onClick={() => (batchRunning ? stopBatchRun() : void parseBatchPlan())}
-                  disabled={planLoading}
-                >
-                  <Sparkles size={16} />
-                  {batchRunning ? '停止' : planLoading ? '解析中' : '解析并预览'}
-                </Button>
-              ) : (
-                <>
-                  <Button
-                    variant="primary"
-                    size="md"
-                    onClick={() => void startFullSizeGeneration()}
-                    disabled={fullSizeRunning}
-                  >
-                    <Layers size={16} />
-                    {fullSizeRunning ? '生成中' : '生成全部 30 张'}
-                  </Button>
-                  <Button
-                    variant="secondary"
-                    size="md"
-                    onClick={() => {
-                      setFullSizeItems({});
-                    }}
-                    disabled={fullSizeRunning || Object.keys(fullSizeItems).length === 0}
-                  >
-                    清空
-                  </Button>
-                </>
-              )}
-            </div>
+            {mainMode === 'image' && imageSubMode !== 'batch' && (
+              <Button variant="secondary" size="md"
+                onClick={() => imageSubMode === 'single' ? void clearLabLocalCacheAndResults() : setFullSizeItems({})}
+                disabled={imageSubMode === 'single' ? imageRunning || imageItems.length === 0 : fullSizeRunning || Object.keys(fullSizeItems).length === 0}>
+                清空
+              </Button>
+            )}
           </div>
 
           {/* Row 2: 一行文本（状态/输出要求） */}
@@ -3193,12 +3161,7 @@ export default function LlmLabTab() {
                     )}
                   </div>
                   <div>
-                    <textarea
-                      value={promptText}
-                      onChange={(e) => setPromptText(e.target.value)}
-                      className="prd-field h-[140px] w-full resize-none rounded-xl px-3 py-2 text-sm outline-none"
-                      placeholder="输入识图提示词（如：请描述这张图片的内容）"
-                    />
+                    {promptComposer}
                   </div>
                 </div>
               </>
@@ -3253,19 +3216,7 @@ export default function LlmLabTab() {
                   </div>
 
                   <div className="min-w-0">
-                    <textarea
-                      value={promptText}
-                      onChange={(e) => setPromptText(e.target.value)}
-                      onKeyDown={(e) => {
-                        // 部分 WebView/快捷键拦截环境下 Cmd/Ctrl+A 可能失效，这里兜底强制全选
-                        if ((e.metaKey || e.ctrlKey) && (e.key === 'a' || e.key === 'A')) {
-                          e.preventDefault();
-                          (e.currentTarget as HTMLTextAreaElement).select();
-                        }
-                      }}
-                      className="prd-field h-36 w-full resize-none rounded-xl px-3 py-2 text-sm outline-none"
-                      placeholder={mainMode === 'infer' ? '输入或粘贴内容' : imageSubMode === 'single' ? '输入图片描述' : imageSubMode === 'batch' ? '输入需求描述' : '输入图片描述（将生成 10 比例 × 3 档 = 30 张）'}
-                    />
+                    {promptComposer}
                   </div>
                 </div>
               </>
@@ -3275,19 +3226,7 @@ export default function LlmLabTab() {
                 <div className="mt-3 text-xs font-semibold text-token-primary">
                   用户输入
                 </div>
-                <textarea
-                  value={promptText}
-                  onChange={(e) => setPromptText(e.target.value)}
-                  onKeyDown={(e) => {
-                    // 部分 WebView/快捷键拦截环境下 Cmd/Ctrl+A 可能失效，这里兜底强制全选
-                    if ((e.metaKey || e.ctrlKey) && (e.key === 'a' || e.key === 'A')) {
-                      e.preventDefault();
-                      (e.currentTarget as HTMLTextAreaElement).select();
-                    }
-                  }}
-                  className="prd-field mt-2 h-36 w-full resize-none rounded-xl px-3 py-2 text-sm outline-none"
-                  placeholder={mainMode === 'infer' ? '输入或粘贴内容' : imageSubMode === 'single' ? '输入图片描述' : '输入需求描述'}
-                />
+                {promptComposer}
               </>
             )}
           </div>
@@ -3418,7 +3357,7 @@ export default function LlmLabTab() {
                   这里将实时展示对比结果
                 </div>
                 <div className="mt-1 text-xs text-token-muted">
-                  选好模型，点右上角开始，每个模型的速度和回答会并排出现
+                  选好模型，点「开始实验」，每个模型的速度和回答会并排出现
                 </div>
               </div>
             ) : (
@@ -3629,6 +3568,7 @@ export default function LlmLabTab() {
                         className="surface-inset mt-1 min-w-0 rounded-lg px-2.5 py-2"
                       >
                         <InlineMarquee
+                          streaming={it.status === 'running' && !!it.preview}
                           text={it.preview || (it.status === 'running' ? '（等待输出）' : '（无输出）')}
                           title={it.preview || ''}
                           className="text-xs font-semibold text-token-primary"
@@ -3682,7 +3622,7 @@ export default function LlmLabTab() {
                   这里将实时展示识图对比结果
                 </div>
                 <div className="mt-1 text-xs text-token-muted">
-                  上传图片后点击"一键开始识图"，会按模型展示 TTFT、总耗时与输出预览
+                  上传图片后点击「开始识图」，会按模型展示 TTFT、总耗时与输出预览
                 </div>
               </div>
             ) : (
@@ -3765,6 +3705,7 @@ export default function LlmLabTab() {
                         className="surface-inset mt-1 min-w-0 rounded-lg px-2.5 py-2"
                       >
                         <InlineMarquee
+                          streaming={it.status === 'running' && !!it.preview}
                           text={it.preview || (it.status === 'running' ? '（等待输出）' : '（无输出）')}
                           title={it.preview || ''}
                           className="text-xs font-semibold text-token-primary"
@@ -4767,7 +4708,7 @@ export default function LlmLabTab() {
 
                       <button
                         type="button"
-                        className="surface-action inline-flex h-[30px] shrink-0 items-center justify-center gap-2 rounded-lg px-3 text-[12px] font-semibold text-token-primary transition-colors hover-bg-soft disabled:cursor-not-allowed disabled:opacity-60"
+                        className="mobile-tap-compact surface-action inline-flex h-[30px] shrink-0 items-center justify-center gap-2 rounded-lg px-3 text-[12px] font-semibold text-token-primary transition-colors hover-bg-soft disabled:cursor-not-allowed disabled:opacity-60"
                         onClick={async (evt) => {
                           evt.stopPropagation();
                           const ok = await systemDialog.confirm({

@@ -3,6 +3,8 @@ import { useSearchParams } from 'react-router-dom';
 import { TabBar } from '@/components/design/TabBar';
 import { Mail, Webhook, ListChecks, Plug, ScrollText, BookOpen, KeyRound, Waypoints } from 'lucide-react';
 
+import './open-platform/open-platform-mobile.css';
+
 // 子页面组件
 import EmailChannelPanel from './open-platform/EmailChannelPanel';
 import ChannelsPanel from './open-platform/ChannelsPanel';
@@ -70,7 +72,7 @@ export default function OpenPlatformTabsPage() {
   };
 
   return (
-    <div className="h-full min-h-0 flex flex-col gap-5">
+    <div className="open-platform h-full min-h-0 flex flex-col gap-5 max-md:gap-1">
       <TabBar
         items={[
           { key: 'auth', label: '外部授权', icon: <KeyRound size={14} /> },

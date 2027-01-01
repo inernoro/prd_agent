@@ -24,6 +24,7 @@ import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter';
 import { oneLight } from 'react-syntax-highlighter/dist/esm/styles/prism';
 import { toast } from '@/lib/toast';
 import { parseFrontmatter } from '@/lib/frontmatter';
+import { resolveEntryTitle, usesContentTitle } from '@/lib/contentTitle';
 import {
   FolderOpen,
   FolderClosed,
@@ -229,7 +230,11 @@ export function LibraryDocReader({
     } catch { if (sequence === searchSequence.current) setSearchError(true); }
     finally { if (sequence === searchSequence.current) setSearchLoading(false); }
   };
-  const [useContentTitle, setUseContentTitle] = useState(true);
+  const [titlePreference, setTitlePreference] = useState<boolean>();
+  const useContentTitle = usesContentTitle(
+    entries.find(e => e.id === selectedId) ?? searchPage?.items.find(e => e.id === selectedId) ?? entries.find(e => !e.isFolder),
+    titlePreference,
+  );
   const [fullscreen, setFullscreen] = useState(false);
   const contentScrollRef = useRef<HTMLDivElement>(null);
 
@@ -265,12 +270,8 @@ export function LibraryDocReader({
   }, [entries]);
 
   const getDisplayTitle = useCallback(
-    (entry: DocumentEntry): string => {
-      if (entry.isFolder) return entry.title;
-      if (!useContentTitle) return entry.title;
-      return contentFirstLines.get(entry.id) ?? entry.title;
-    },
-    [useContentTitle, contentFirstLines],
+    (entry: DocumentEntry) => resolveEntryTitle(entry, titlePreference, contentFirstLines),
+    [titlePreference, contentFirstLines],
   );
 
   // 全屏时锁定 body 滚动 + 监听 ESC 退出
@@ -501,7 +502,7 @@ export function LibraryDocReader({
           </div>
           {/* 标题模式切换：文件名 ↔ 正文第一行 */}
           <button
-            onClick={() => setUseContentTitle((v) => !v)}
+            onClick={() => setTitlePreference(!useContentTitle)}
             className="flex items-center gap-1 text-[10px] font-bold px-2 py-1 rounded-lg cursor-pointer transition-all active:translate-y-0.5"
             style={{
               background: '#FFFFFF',

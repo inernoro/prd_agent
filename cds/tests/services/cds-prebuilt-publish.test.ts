@@ -7,9 +7,10 @@ import yaml from 'js-yaml';
 import { describe, expect, it } from 'vitest';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
-type Step = { name: string; if?: string; run?: string; with?: Record<string, unknown> };
+type Step = { name: string; if?: string; run?: string; with?: Record<string, unknown>; env?: Record<string, string> };
 const workflow = yaml.load(fs.readFileSync(path.join(root, '.github/workflows/cds-prebuilt.yml'), 'utf8')) as {
-  jobs: Record<string, { steps: Step[] }>;
+  jobs: Record<string, { steps: Step[]; needs?: string[]; if?: string; 'timeout-minutes'?: number;
+    strategy?: { matrix: { shard: (string | number)[] } } }>;
 };
 const publish = workflow.jobs.publish.steps;
 const stamp = publish.find(s => s.name === 'Restamp the verified build for this commit')!;
@@ -99,6 +100,27 @@ function execute(script: string, failure = '') {
 }
 
 describe('CDS release publication', () => {
+  it('工作台整套单跑，其余五片无缺口，任一片失败都不能发布新构建', () => {
+    const { tests, publish: gate } = workflow.jobs;
+    const step = tests.steps.find(s => s.name === 'Test CDS before publishing executable artifacts')!;
+    expect(step.env?.SHARD).toBe('${{ matrix.shard }}');
+    const file = 'tests/web/design-v2-workspace.test.ts';
+    const calls = tests.strategy!.matrix.shard.map(shard => {
+      const result = spawnSync('bash', ['-ec', 'pnpm() { echo "$@"; }\n' + step.run], {
+        env: { PATH: process.env.PATH, SHARD: String(shard) }, encoding: 'utf8',
+      });
+      expect(result.status).toBe(0);
+      return result.stdout.trim();
+    });
+    expect(calls.sort()).toEqual([
+      ...[1, 2, 3, 4, 5].map(i => `-C cds exec vitest run --shard=${i}/5 --exclude=${file}`),
+      '-C cds exec vitest run ' + file,
+    ].sort());
+    expect(tests['timeout-minutes']).toBe(6);
+    expect(gate.needs).toContain('tests');
+    expect(gate.if).toContain("needs.tests.result == 'success'");
+  });
+
   it('checks out only the push helper on the verified path', () => {
     const checkout = publish.find(s => s.name === 'Checkout the verified push helper')!;
     expect(checkout.if).toBe(stamp.if);

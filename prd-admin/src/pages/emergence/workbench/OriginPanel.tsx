@@ -1,5 +1,6 @@
+import { AiComposer } from '@/components/design/AiComposer';
 import { useEffect, useState } from 'react';
-import { ArrowUp, FileText, Plus, Sprout, Target, X } from 'lucide-react';
+import { FileText, Plus, Sprout, Target, X } from 'lucide-react';
 import { Button } from '@/components/design/Button';
 import { locateParagraph } from '@/components/emergence/paragraph';
 import { ReadAgain } from '@/components/emergence/ReadAgain';
@@ -112,9 +113,10 @@ export function OriginPanel({ onClose }: { onClose: () => void }) {
         })}
       </div>
       {session.canEdit && <footer className="emw-say" data-testid="root-composer">
-        <div className="emw-say-box"><label><span className="sr-only">想要什么方向</span><input data-testid="root-wish" value={wish} placeholder="再长一个方向，说一句想要什么" onChange={(e) => edit({ text: e.target.value })} onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) void go(); }} /></label>
-          <div>{left > 0 && <button type="button" data-testid="grow-left" disabled={busy} onClick={() => void grow({ kind: 'root' })}><Sprout size={14} aria-hidden />用没人用的 {left} 段</button>}
-            <button type="button" className="emw-say-go" data-testid="root-go" aria-label={busy ? '正在长' : '长出来'} disabled={busy || !wish.trim()} onClick={go}>{busy ? <MapSpinner size={15} /> : <ArrowUp size={18} aria-hidden />}</button></div></div>
+        <AiComposer value={wish} onChange={text => edit({ text })} label="想要什么方向" placeholder="再长一个方向，说一句想要什么"
+          textareaProps={{ 'data-testid': 'root-wish' }} testId="root-go"
+          busy={busy} busyLabel="正在长" sendLabel="长出来" disabled={!wish.trim()} onSubmit={go}
+          context={<div className="ai-composer-context emw-say-options">{left > 0 && <button type="button" data-testid="grow-left" disabled={busy} onClick={() => void grow({ kind: 'root' })}><Sprout size={14} aria-hidden />用没人用的 {left} 段</button>}</div>} />
       </footer>}
       {adding && <ScopePicker onClose={() => setAdding(false)} />}
     </div>

@@ -77,7 +77,8 @@ import { ReleaseLogWindows, type ReleaseRunOverflow, type WindowProjection, type
 import { withReleaseLogWindow } from '../../services/release-log-buffer.js';
 import { isReleaseRunInFlight, isSuccessfulReleaseRun } from '../../services/release-retention.js';
 import { recordMainThreadBreakdown, recordMainThreadSection, timeMainThreadSection } from '../../services/main-thread-diagnostics.js';
-import { recordFullSnapshot, recordSlowProjectSnapshot, snapshotCallers, type FullSnapshotReason } from '../../services/experience-diagnostics.js';
+import { recordFullSnapshot, recordSlowGlobalSnapshot, recordSlowProjectSnapshot, snapshotCallers,
+  type FullSnapshotReason, type GlobalSnapshotTrace } from '../../services/experience-diagnostics.js';
 
 /** Mongo 集合最小接口 — 与 mongo-backing-store 风格一致，便于单测。 */
 export interface ISplitMongoCollection<TDoc extends { _id: string }> {
@@ -661,6 +662,18 @@ function globalPatchGroup(changed: string[]): string {
   }
 }
 
+/** 仅拆分诊断中原本合并的历史表，不回显其他字段名。 */
+function slowPatchGroup(path: string): string {
+  switch (path) {
+    case 'state.logs': return 'operation-logs';
+    case 'state.containerLogArchives': return 'container-archives';
+    case 'state.serviceDeployments': return 'service-deployments';
+    case 'state.historyV1': return 'history-index';
+    case 'state.principals': return 'access';
+    default: return globalPatchGroup([path.slice('state.'.length)]);
+  }
+}
+
 type GlobalSnapshot = { windows?: WindowProjection; history?: HistoryPlan } & (
   | { kind: 'replace'; state: GlobalRest; fields: GlobalFields }
   | { kind: 'patch'; expectedAt: string; update: GlobalUpdate; fields: GlobalFields; bytes: number; group: string });
@@ -813,6 +826,7 @@ export class MongoSplitStateBackingStore implements StateBackingStore {
   private dirtyKinds = new Set<StateDirtyKind>();
   // 同一批次任意一笔普通全局写都优先于时间戳快路径，和调用顺序无关。
   private globalChange: StateSaveHint['globalChange'] = 'accessTimes';
+  private globalWriter?: string[];
   private dirtyIds = new Map<StateDirtyKind, Set<string> | null>();
   // 同一批同一项目只要出现常规写入或另一把 Key，就必须保留完整项目快照。
   private usageOnly = new Map<string, string>();
@@ -1226,6 +1240,8 @@ export class MongoSplitStateBackingStore implements StateBackingStore {
     this.dirtyKinds.add(hint.kind);
     if (hint.kind === 'global' && this.globalChange && hint.globalChange !== 'accessTimes') {
       this.globalChange = hint.globalChange === 'runtime' ? 'runtime' : undefined;
+      // 仅记录首个要求重算历史的普通全局写。访问续期和运行记录都不取栈。
+      if (!this.globalChange) this.globalWriter = snapshotCallers(new Error().stack);
     }
     if (!ENTITY_SCOPED_KINDS.has(hint.kind)) return;
     const existing = this.dirtyIds.get(hint.kind);
@@ -1268,6 +1284,8 @@ export class MongoSplitStateBackingStore implements StateBackingStore {
     this.dirtyAllCaller = [];
     const kinds = this.dirtyKinds;
     const globalChange = kinds.has('global') ? this.globalChange : undefined;
+    const globalWriter = this.globalWriter;
+    this.globalWriter = undefined;
     this.globalChange = 'accessTimes';
     const idMap = this.dirtyIds;
     const usageOnly = this.usageOnly;
@@ -1286,7 +1304,8 @@ export class MongoSplitStateBackingStore implements StateBackingStore {
       this.pendingWrite = { generation, full: snapshot };
       this.dispatchProjects(this.pendingWrite);
     } else {
-      const partial = timeMainThreadSection('state.snapshot.partial-clone', () => this.buildPartial(live, kinds, idMap, generation, usageOnly, writers, globalChange));
+      const partial = timeMainThreadSection('state.snapshot.partial-clone', () =>
+        this.buildPartial(live, kinds, idMap, generation, usageOnly, writers, globalChange, globalWriter));
       this.dispatchProjects(partial);
       this.pendingWrite = this.pendingWrite
         ? mergePendingPartials(this.pendingWrite, partial)
@@ -1311,6 +1330,7 @@ export class MongoSplitStateBackingStore implements StateBackingStore {
     usageOnly: Map<string, string>,
     writers: Map<string | undefined, string[]>,
     globalChange: StateSaveHint['globalChange'],
+    globalWriter: string[] | undefined,
   ): PendingWrite {
     const pending: PendingWrite = { generation, full: null };
     // init 从 legacy 内嵌字段回退读过数据时必须尽快重写 global doc 剥离 legacy
@@ -1379,9 +1399,23 @@ export class MongoSplitStateBackingStore implements StateBackingStore {
         case 'acceptanceTasks':
           pending.acceptanceTasks = sliceEntities(Object.fromEntries(acceptanceTaskEntries(live.acceptanceTasks)), dirtyIds);
           break;
-        case 'global':
-          pending.globalRest = this.snapshotGlobal(live, 'partial', globalChange);
+        case 'global': {
+          const trace: GlobalSnapshotTrace = {
+            scope: globalChange ?? (globalWriter ? 'general' : 'implicit'),
+            projection: 'rebuild', caller: globalWriter ?? [],
+          };
+          const snapshot = this.snapshotGlobal(live, 'partial', globalChange, trace);
+          pending.globalRest = snapshot;
+          const elapsed = performance.now() - started;
+          if (elapsed >= 50) {
+            // 仅记录固定分类，不传递原始键名或值。合批时分别列出涉及的类别。
+            const paths = snapshot?.kind === 'patch'
+              ? [...Object.keys(snapshot.update.$set), ...Object.keys(snapshot.update.$unset ?? {})] : [];
+            const groups = new Set(paths.map(slowPatchGroup));
+            recordSlowGlobalSnapshot(trace, elapsed, snapshot?.kind ?? 'unchanged', [...groups]);
+          }
           break;
+        }
         default:
           continue;
       }
@@ -1701,7 +1735,8 @@ export class MongoSplitStateBackingStore implements StateBackingStore {
     return { kind: 'patch', expectedAt, fields, update: { $set: structuredClone(set) }, bytes, group: 'accessTimes' };
   }
 
-  private snapshotGlobal(live: CdsState, mode: 'partial' | 'full' | 'import' = 'partial', globalChange?: StateSaveHint['globalChange']): GlobalSnapshot | undefined {
+  private snapshotGlobal(live: CdsState, mode: 'partial' | 'full' | 'import' = 'partial', globalChange?: StateSaveHint['globalChange'],
+    trace?: GlobalSnapshotTrace): GlobalSnapshot | undefined {
     const fields: GlobalFields = new Map();
     const full = mode !== 'partial';
     const idle = !full && !this.writeInFlight && !this.pendingWrite && !this.forceGlobalRewrite && !!this.persistedGlobalFields;
@@ -1709,8 +1744,12 @@ export class MongoSplitStateBackingStore implements StateBackingStore {
       && !this.history?.needsCleanup('global') && !this.windows?.needsCleanup();
     if (reuseHistory && globalChange === 'accessTimes' && this.confirmedGlobalAt && this.handle.updateGlobal && this.persistedGlobalFields) {
       const projected = this.snapshotAccessTimes(live, this.persistedGlobalFields, this.confirmedGlobalAt);
-      if (projected !== null) return projected;
+      if (projected !== null) {
+        if (trace) trace.projection = 'timestamps';
+        return projected;
+      }
     }
+    if (trace && reuseHistory && this.history) trace.projection = 'reuse-eligible';
     const windows = this.windows?.projection(mode === 'import', idle);
     const source = mode !== 'import' && this.windows && live.releaseRuns
       ? { ...live, releaseRuns: this.windows.pending(live.releaseRuns) } : live;
@@ -1983,6 +2022,7 @@ export class MongoSplitStateBackingStore implements StateBackingStore {
     this.dirtyAllCaller = [];
     this.dirtyKinds = new Set();
     this.globalChange = 'accessTimes';
+    this.globalWriter = undefined;
     this.dirtyIds = new Map();
     this.usageOnly.clear();
     this.projectWriters.clear();

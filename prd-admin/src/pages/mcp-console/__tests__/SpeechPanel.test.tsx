@@ -121,6 +121,25 @@ describe('单页语音创作工作台', () => {
     expect(host.textContent).not.toContain('语音临时扩容');
   });
 
+  it.each(['ctrlKey', 'metaKey'] as const)('朗读稿保留回车换行，%s 加回车仍能生成', async modifier => {
+    services.generateSpeech.mockResolvedValue(ok(completed));
+    await render();
+    const field = host.querySelector<HTMLTextAreaElement>('textarea[aria-label="需要朗读的文字"]')!;
+    expect(field.placeholder).toBe('输入或粘贴朗读稿');
+    expect(field.getAttribute('aria-keyshortcuts')).toBe('Control+Enter Meta+Enter');
+    await editStudioText('第一行');
+    const newline = new KeyboardEvent('keydown', { bubbles: true, cancelable: true, key: 'Enter' });
+    await act(async () => { field.dispatchEvent(newline); });
+    expect(newline.defaultPrevented).toBe(false);
+    expect(services.generateSpeech).not.toHaveBeenCalled();
+    await editStudioText('第一行\n第二行');
+    await act(async () => {
+      field.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Enter', [modifier]: true }));
+    });
+    expect(services.generateSpeech).toHaveBeenCalledTimes(1);
+    expect(services.generateSpeech.mock.calls[0][0].text).toBe('第一行\n第二行');
+  });
+
   it('跨能力统一汇总全部音色，选择其他能力的音色自动联动能力参数且不丢原文', async () => {
     services.getSpeechCapabilities.mockResolvedValue(ok({ environment: 'preview', profiles: [profile, doubaoProfile] }));
     await render();
@@ -197,7 +216,7 @@ describe('单页语音创作工作台', () => {
     await render();
     expect(host.textContent).toContain('当前模型池尚未配置');
     expect(host.textContent).toContain('产品介绍');
-    expect(host.querySelector<HTMLButtonElement>('.speech-generate-button')?.disabled).toBe(true);
+    expect(host.querySelector<HTMLButtonElement>('.ai-composer button[aria-label="生成语音"]')?.disabled).toBe(true);
   });
 
   it('历史查询失败不显示误导性的无成品空态', async () => {
@@ -274,10 +293,10 @@ describe('单页语音创作工作台', () => {
     expect(host.textContent).toContain('今日已用 200 字');
     expect(host.textContent).toContain('剩余 3,800 字');
     expect(host.textContent).toContain('自动分 3 段');
-    expect(host.querySelector<HTMLButtonElement>('.speech-generate-button')!.disabled).toBe(false);
+    expect(host.querySelector<HTMLButtonElement>('.ai-composer button[aria-label="生成语音"]')!.disabled).toBe(false);
     await editStudioText('甲'.repeat(3801));
     expect(host.textContent).toContain('还差 1 字');
-    expect(host.querySelector('.speech-generate-button')).toBeNull();
+    expect(host.querySelector('.ai-composer button[aria-label="生成语音"]')).toBeNull();
   });
 
   it('管理员可一键启用空环境、今日翻倍并进入环境配置', async () => {

@@ -159,9 +159,9 @@ internal static partial class ApiLogQueries
     }
 
     // 完整读取现有部分索引的成员，超过 64 个或无法证明只含进行中记录就不认证替换。
-    // 空索引沿用单键探测。有常驻任务时，只有明确排除 running 的查询才可复用。
+    // 首次建立边界即使探测为空也要核对索引定义，历史统计可能据此省略 Status。
     private static async Task<ActiveRows?> RunningKeysAsync(IMongoCollection<ApiRequestLog> logs, bool excludeRunning,
-        long started, CancellationToken ct)
+        long started, CancellationToken ct, bool verifyEmpty = false)
     {
         var find = new BsonDocument
         {
@@ -172,19 +172,27 @@ internal static partial class ApiLogQueries
         var command = new BsonDocument { { "explain", find }, { "verbosity", "executionStats" } };
         var result = await logs.Database.RunCommandAsync<BsonDocument>(command, cancellationToken: ct);
         var count = RunningIndexProbe(result);
+        if (count == 0 && !verifyEmpty) return new(new BsonArray(), 0);
+        if (count == null || count == 1 && !excludeRunning) return null;
+        if (!await HasRunningIndexAsync(logs, ct)) return null;
         if (count == 0) return new(new BsonArray(), 0);
-        if (!excludeRunning || count != 1) return null;
-
-        using var indexes = await logs.Indexes.ListAsync(ct);
-        var spec = (await indexes.ToListAsync(ct)).FirstOrDefault(i => i.GetValue("name", "") == RunningIndex);
-        if (spec?.GetValue("partialFilterExpression", BsonNull.Value) is not BsonDocument partial ||
-            !partial.Equals(new BsonDocument("Status", "running")) || spec.Contains("collation")) return null;
         var rows = await logs.Find(Builders<ApiRequestLog>.Filter.Empty, new FindOptions
             {
                 Hint = RunningIndex, MaxTime = HistoryStageLimit(Stopwatch.GetElapsedTime(started), TimeLimit)
             }).Project<BsonDocument>(SizeProjection()).Limit(65).ToListAsync(ct);
         return RunningKeys(rows) is { } ids ? new(ids, rows.Sum(row => row["bytes"].ToInt64())) : null;
     }
+
+    private static async Task<bool> HasRunningIndexAsync(IMongoCollection<ApiRequestLog> logs, CancellationToken ct)
+    {
+        using var indexes = await logs.Indexes.ListAsync(ct);
+        return (await indexes.ToListAsync(ct)).Any(IsRunningIndex);
+    }
+
+    internal static bool IsRunningIndex(BsonDocument spec) =>
+        spec.GetValue("name", "") == RunningIndex && !spec.Contains("collation") &&
+        spec.GetValue("key", BsonNull.Value).Equals(new BsonDocument { { "Status", 1 }, { "EndedAt", 1 }, { "StartedAt", 1 } }) &&
+        spec.GetValue("partialFilterExpression", BsonNull.Value).Equals(new BsonDocument("Status", "running"));
 
     private static BsonDocument SizeProjection() => new()
     {
@@ -243,13 +251,17 @@ internal static partial class ApiLogQueries
     }
 
     // 每条记录只判断一次时间。迟到组的键不全时仍有精确总数，只放弃增量刷新。
-    private static BsonDocument VisibleAt(OpenTime cutoff)
+    private static BsonDocument VisibleAt(OpenTime cutoff, BsonDateTime? before = null)
     {
         var end = new BsonDateTime(cutoff.At!.Value);
         BsonDocument Visible(string name) => new("$lte", new BsonArray { name, end });
-        return cutoff.ExcludeRunning
-            ? new BsonDocument("$and", new BsonArray { Visible("$StartedAt"), Visible("$EndedAt") })
-            : Visible("$StartedAt");
+        if (!cutoff.ExcludeRunning) return Visible("$StartedAt");
+        if (before != null)
+            return new BsonDocument("$cond", new BsonArray
+            {
+                new BsonDocument("$lt", new BsonArray { "$StartedAt", before }), Visible("$EndedAt"), false
+            });
+        return new BsonDocument("$and", new BsonArray { Visible("$StartedAt"), Visible("$EndedAt") });
     }
 
     internal static BsonDocument? VisibleGroup(List<BsonDocument> groups)
@@ -271,7 +283,7 @@ internal static partial class ApiLogQueries
 
     private static async Task<RefreshResult> RefreshAsync(IMongoCollection<ApiRequestLog> logs,
         FilterDefinition<ApiRequestLog> filter, OpenTime cutoff, Block? previous, int take,
-        BsonDateTime? floor, bool trackOldest, QueryLifetime source, long started, CancellationToken ct)
+        BsonDateTime? floor, bool trackOldest, QueryLifetime source, long started, CancellationToken ct, PreviewTail? tail)
     {
         WriteStamp? stamp = null;
         BsonValue? anchor = null;
@@ -286,18 +298,22 @@ internal static partial class ApiLogQueries
             var plan = await InspectAsync(logs, filter, cutoff, previous, take, started, probe.Token);
             if (plan.Updated != null) return plan.Updated;
             (stamp, anchor, running) = (plan.Stamp, plan.Anchor, plan.Active);
+            // 分段统计共用完整统计的截止点，不占用增量探测的短时预算。
+            if (previous == null && tail != null && stamp != null && anchor != null &&
+                await CountPrefixAsync(logs, filter, cutoff, tail, stamp, anchor, running, source, started, ct) is { } joined)
+                return joined;
         }
         catch (Exception ex) when (ex is MongoException or TimeoutException or OperationCanceledException)
         {
             // 等待扫描锁或核对中用完总预算时，已无法重算，保留原请求超时语义。
             _ = ProbeBudget(Stopwatch.GetElapsedTime(started), ct);
             ProbeFailures.Record();
-            Serilog.Log.Warning("API 日志增量核对失败，改用完整统计。Failure={Failure} MongoCode={Code}",
+            Serilog.Log.Warning("API 日志边界核对失败，改用完整统计。Failure={Failure} MongoCode={Code}",
                 ex.GetType().Name, (ex as MongoCommandException)?.Code);
         }
 
-        var ranked = await RankBroadAsync(logs, stamp == null ? cutoff.Apply(filter) : filter, take, started,
-            ct, floor, trackOldest, stamp == null ? null : cutoff, stamp);
+        // 无集合指标时也保留默认谓词和截止点，完整统计仍可同时收集选项，但不能生成增量依据。
+        var ranked = await RankBroadAsync(logs, filter, take, started, ct, floor, trackOldest, cutoff, stamp);
         Serilog.Log.Information("API 日志完整统计 CutoffMs={CutoffMs} Baseline={Baseline} ElapsedMs={ElapsedMs}",
             cutoff.At.HasValue ? BsonUtils.ToMillisecondsSinceEpoch(cutoff.At.Value) : 0,
             previous != null, Stopwatch.GetElapsedTime(started).TotalMilliseconds);
@@ -315,6 +331,7 @@ internal static partial class ApiLogQueries
         var stamp = await ReadStampAsync(logs, started, ct);
         BsonValue? anchor = null;
         var restoring = previous?.Proof != null;
+        var shared = previous?.Proof?.Server == true && previous.Keys.Count == 0;
         for (var attempt = 0; stamp != null; attempt++)
         {
             var baseline = previous?.Checkpoint;
@@ -336,7 +353,7 @@ internal static partial class ApiLogQueries
             if (previous?.Checkpoint is not { } saved)
             {
                 if (stamp.Running == null) break;
-                var active = await RunningKeysAsync(logs, cutoff.ExcludeRunning, started, ct);
+                var active = await RunningKeysAsync(logs, cutoff.ExcludeRunning, started, ct, verifyEmpty: true);
                 if (active == null) return (stamp, anchor, null, null);
                 var check = await ReadStampAsync(logs, started, ct);
                 if (check == stamp) return (stamp, anchor, active, null);
@@ -349,6 +366,22 @@ internal static partial class ApiLogQueries
             {
                 Serilog.Log.Information("API 日志需完整统计 Probe=Stamp");
                 break;
+            }
+            var meta = Metadata.GetValue(logs.Database, _ => new());
+            var options = previous.Proof?.Options;
+            // 无指标的扫描可以更新展示值，但不能作为增量依据。仅从同库默认摘要恢复
+            // 原边界的全局选项，不借用它的排序键、分页标识或到期时间。
+            if (options == null && meta.At(saved.Stamp) == null && DefaultScope(filter, cutoff, size: 30) is { } scope)
+            {
+                if (History.TryGetValue(logs.Database, out var history) &&
+                    Restore(history, scope, logs, previous.Address.Scope, previous.Lifetime.Clock, null) is { } local &&
+                    local.Checkpoint?.Stamp == saved.Stamp)
+                    options = local.Proof?.Options;
+                if (options == null)
+                {
+                    Serilog.Log.Information("API 日志需完整统计 Probe=FilterOptions");
+                    break;
+                }
             }
             WriteStamp? after;
             var replacements = stamp.Inserts - saved.Stamp.Inserts - n;
@@ -364,7 +397,7 @@ internal static partial class ApiLogQueries
             var matches = difference is long bytes && TailMatches(tail, saved.Anchor, n, stamp.Bytes - saved.Stamp.Bytes - bytes);
             if (matches && verified)
             {
-                // 浏览器只带回核对凭据。先核实物理尾段，再从有限范围重建原排序。
+                // 进程内持有不可变的排序键。跨进程恢复时须重建并核对整批排序。
                 if (previous.Proof != null && previous.Keys.Count == 0)
                 {
                     var rebuilt = await RebuildAsync(logs, filter, previous, take, n, started, ct);
@@ -385,16 +418,15 @@ internal static partial class ApiLogQueries
                 }
                 after = await ReadStampAsync(logs, started, ct);
                 if (stamp == after || (after != null && anchor != null &&
-                    await OnlyLaterAsync(logs, stamp, after, anchor, cutoff, started, ct)))
+                    await VerifyAppendsAsync(logs, stamp, after, anchor, cutoff, started, ct) != null))
                 {
                     // 只留核对规模与时间边界，便于按同一时刻独立复算。无条件文本、记录 ID 或正文。
-                    Serilog.Log.Information("API 日志增量核对 CutoffMs={CutoffMs} Tail={Tail} Deferred={Deferred} Restored={Restored}",
+                    Serilog.Log.Information("API 日志增量核对 CutoffMs={CutoffMs} Tail={Tail} Deferred={Deferred} Restored={Restored} ServerProof={ServerProof} SharedProof={SharedProof}",
                         cutoff.At.HasValue ? BsonUtils.ToMillisecondsSinceEpoch(cutoff.At.Value) : 0, n, saved.Deferred.Count,
-                        previous.Proof != null);
+                        previous.Proof != null, previous.Proof?.Server == true, shared);
                     var next = updated.Value.Deferred is { } pending && anchor != null
                         ? new Checkpoint(stamp, anchor, pending, members, saved.Source, Verified: true) : null;
-                    Metadata.GetValue(logs.Database, _ => new()).Advance(saved.Stamp, stamp,
-                        tail.Take(n).Concat(rechecked), replacements > 0, previous.Proof?.Options);
+                    meta.Advance(saved.Stamp, stamp, tail.Take(n).Concat(rechecked), replacements > 0, options);
                     return (null, null, null, new RefreshResult(updated.Value.Window, next));
                 }
             }
@@ -422,13 +454,18 @@ internal static partial class ApiLogQueries
         rows.Take(n).Sum(r => r["bytes"].ToInt64()) == bytes;
 
     // 页面重入时其他请求会在点查期间结束。只核对这段新追加的记录，不反复重查整个尾段。
-    // 仍以先前已经读完的物理边界发布，下次刷新会正常纳入这批记录。
-    private static async Task<bool> OnlyLaterAsync(IMongoCollection<ApiRequestLog> logs, WriteStamp before,
-        WriteStamp after, BsonValue anchor, OpenTime cutoff, long started, CancellationToken ct)
+    // 返回与 before 对应的物理边界，下次刷新会正常纳入这批记录。
+    private static async Task<(BsonValue Key, int Captured)?> VerifyAppendsAsync(IMongoCollection<ApiRequestLog> logs, WriteStamp before,
+        WriteStamp after, BsonValue anchor, OpenTime cutoff, long started, CancellationToken ct,
+        List<BsonDocument>? observed = null, PreviewTail? preview = null)
     {
-        if (before.AppendLength(after) is not int n || n > 64) return false;
-        if (n == 0) return before with { Writes = after.Writes } == after;
-        if (cutoff.At == null) return false;
+        if (before.AppendLength(after) is not int n || n > 64) return null;
+        if (n == 0)
+        {
+            if (preview != null && anchor != preview.ReverseIds[0].ToString("N")) return null;
+            return before with { Writes = after.Writes } == after ? (anchor, 0) : null;
+        }
+        if (cutoff.At == null) return null;
         var rows = await logs.Aggregate(new AggregateOptions
             {
                 Hint = new BsonDocument("$natural", -1), AllowDiskUse = false,
@@ -437,16 +474,19 @@ internal static partial class ApiLogQueries
             .AppendStage<BsonDocument>(new BsonDocument("$project", new BsonDocument
             {
                 { "_id", 1 }, { "bytes", new BsonDocument("$bsonSize", "$$ROOT") },
-                { "StartedAt", 1 }, { "EndedAt", 1 }
+                { "StartedAt", 1 }, { "EndedAt", 1 }, { "AppName", 1 }, { "ClientType", 1 }, { "Status", 1 }
             })).ToListAsync(ct);
         var until = BsonUtils.ToMillisecondsSinceEpoch(cutoff.At.Value);
         bool Later(BsonDocument row, string field) => row.GetValue(field, BsonNull.Value) is BsonDateTime dt &&
             dt.MillisecondsSinceEpoch > until;
-        if (!TailMatches(rows, anchor, n, after.Bytes - before.Bytes) ||
+        (BsonValue Key, int Captured)? prior = preview == null ? (anchor, 0) : preview.OriginalAnchor(rows, anchor);
+        if (prior == null || !TailMatches(rows, prior.Value.Key, n, after.Bytes - before.Bytes) ||
             !rows.Take(n).All(row => Later(row, "StartedAt") || cutoff.ExcludeRunning && Later(row, "EndedAt")))
-            return false;
+            return null;
         // 最后一次读取若又有追加，尚未核对其时间，不能据此发布早先的总数。
-        return after == await ReadStampAsync(logs, started, ct);
+        if (after != await ReadStampAsync(logs, started, ct)) return null;
+        observed?.AddRange(rows.Take(n));
+        return prior;
     }
 
     private static async Task<((Position[] Keys, long Count, long Bytes) Window, BsonArray? Deferred)?> RecheckAsync(IMongoCollection<ApiRequestLog> logs,

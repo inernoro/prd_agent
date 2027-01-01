@@ -240,9 +240,9 @@
     "prd-api/src/PrdAgent.Api/Services/ArenaRunWorker.cs": {
       "calls": {
         "call:CreateClient:499f3ccee209ab00560cb1b2": 1,
-        "call:GetByteArrayAsync:ace998515564f9404d4bad56": 1
+        "call:GetByteArrayAsync:2f2a101fc557fdd2933ef1f0": 1
       },
-      "purpose": "既有非模型出站集成/读取与网络工厂调用；新增或改变调用须重新审计，模型协议由统一出口拒绝"
+      "purpose": "竞技场仅读取本轮已选的图片附件，供各模型共用。下载使用本轮取消信号，停止对战时中断读取。模型请求仍走统一网关。"
     },
     "prd-api/src/PrdAgent.Api/Services/AssetStorageReadinessProbe.cs": {
       "calls": {
@@ -357,9 +357,9 @@
     "prd-api/src/PrdAgent.Api/Services/HistoricalAssetUrlResolver.cs": {
       "calls": {
         "call:CreateClient:efd694db8d145e7518fe6ef0": 1,
-        "call:SendAsync:a3851ba27f5f964ceb55f063": 1
+        "call:SendAsync:80673f264b873bb2a072f6bd": 1
       },
-      "purpose": "主干历史附件兼容：只对管理员配置的HTTPS COS公域及固定业务key作有时限HEAD探测，禁重定向并校验长度、目标与审计；无模型发送。"
+      "purpose": "历史附件兼容仅向已配置的 HTTPS COS 公域发送固定业务路径的 HEAD 请求。列表共用整页时限，单张独立限时。禁止重定向，校验目标与长度并记录审计。"
     },
     "prd-api/src/PrdAgent.Api/Services/HomepageAssetCopier.cs": {
       "calls": {
@@ -652,12 +652,13 @@
       "calls": {
         "call:CreateClient:c938026b58555fe381e97e2d": 1,
         "call:SendAsync:0acaa6f6bc66265d3a12b02d": 5,
+        "call:SendAsync:3a42ab02994d027f0b0a144a": 1,
         "call:SendAsync:61bcb25a64091747dedd4fb9": 2,
         "call:SendAsync:8aea20a08718131c60a92a55": 1,
         "call:SendAsync:8b667a56508c2f3c23488ed4": 1,
         "call:SendAsync:8bd167e89e1530d68e0fb552": 1
       },
-      "purpose": "统一网关客户端运输。新增的一次请求为带调用方鉴权的只读 GET /gw/v1/model-advisory，只查本网关目录与淘汰公告，不直接访问供应商或触发推理；其他调用仍按指纹逐项审计。"
+      "purpose": "统一网关客户端运输。鉴权的 GET /gw/v1/model-advisory 只查本网关目录与淘汰公告。新增的 POST /gw/v1/requests/{requestId}/cancel 只停止同一网关上已授权的通用对话流，绑定原请求编号和调用方，不发送正文、申请付费调用或直连供应商。其他调用仍按指纹逐项审计。"
     },
     "prd-api/src/PrdAgent.Infrastructure/LlmGateway/LlmGateway.cs": {
       "calls": {
@@ -935,6 +936,7 @@
       "ExcelDataReader",
       "MailKit",
       "Markdig",
+      "Microsoft.Extensions.AI",
       "Microsoft.Extensions.Caching.Memory",
       "Microsoft.Extensions.Hosting.Abstractions",
       "Microsoft.Extensions.Http",

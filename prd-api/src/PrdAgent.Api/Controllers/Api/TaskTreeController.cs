@@ -484,11 +484,12 @@ public class TaskTreeController : ControllerBase
             Context = new GatewayRequestContext { UserId = userId },
         };
 
+        var cancellation = HttpContext.RequestAborted;
         var buffer = new StringBuilder();
         string? llmError = null;
         try
         {
-            await foreach (var chunk in _gateway.StreamAsync(gReq, CancellationToken.None))
+            await foreach (var chunk in _gateway.StreamAsync(gReq, cancellation))
             {
                 if (chunk.Type == GatewayChunkType.Error)
                 {
@@ -507,12 +508,17 @@ public class TaskTreeController : ControllerBase
                 }
             }
         }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
+        {
+            return;
+        }
         catch (Exception ex)
         {
             _logger.LogError(ex, "[task-tree] extract LLM stream failed");
             llmError = "LLM 调用异常: " + ex.Message;
         }
 
+        if (cancellation.IsCancellationRequested) return;
         if (llmError != null)
         {
             await WriteSseEvent("error", new { message = llmError });
@@ -538,6 +544,8 @@ public class TaskTreeController : ControllerBase
                 : null,
             BlockedSince = status == TaskNodeStatus.Blocked ? DateTime.UtcNow : null,
         };
+        // 提交前允许停止。写入开始后完成计数，客户端重新读取原树即可对齐。
+        if (cancellation.IsCancellationRequested) return;
         await _db.TaskNodes.InsertOneAsync(node);
         await TouchTreeAsync(treeId, +1);
 

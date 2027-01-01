@@ -1,12 +1,13 @@
-import { useMemo, useState, type CSSProperties, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import {
   AlertCircle,
   CheckCircle2,
   ExternalLink,
   Loader2,
   Send,
-  Wand2,
 } from 'lucide-react';
+import { AiComposer } from '@/components/design/AiComposer';
+import { StreamingText } from '@/components/streaming';
 import { Badge } from '@/components/design/Badge';
 import { Button } from '@/components/design/Button';
 import { PageHeader } from '@/components/design/PageHeader';
@@ -130,6 +131,15 @@ export function TapdBugReportPage() {
   const [typingText, setTypingText] = useState('');
   const [modelLabel, setModelLabel] = useState('');
   const [previewLoading, setPreviewLoading] = useState(false);
+  const preview = useRef<AbortController | null>(null);
+  useEffect(() => () => preview.current?.abort(), []);
+  const stopPreview = () => {
+    preview.current?.abort();
+    preview.current = null;
+    setPreviewLoading(false);
+    setModelLabel('');
+    setStageMessage('已停止整理，原有草稿已保留');
+  };
   const [submitLoading, setSubmitLoading] = useState(false);
   const [submitResult, setSubmitResult] = useState<TapdBugSubmitResult | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -145,10 +155,14 @@ export function TapdBugReportPage() {
   };
 
   const handlePreview = async () => {
+    if (preview.current || submitLoading) return;
     if (!naturalText.trim() && normalizedDraft.missingFields.length > 0) {
       toast.error('请先输入缺陷现象', '至少写清楚发生了什么，系统才能整理草稿');
       return;
     }
+    const request = new AbortController();
+    const { signal } = request;
+    preview.current = request;
     setPreviewLoading(true);
     setError(null);
     setSubmitResult(null);
@@ -157,27 +171,34 @@ export function TapdBugReportPage() {
     setModelLabel('');
     setStageMessage('正在整理缺陷草稿');
     try {
-      await streamTapdBugPreviewReal(
+      const nextDraft = await streamTapdBugPreviewReal(
         { naturalText, overrides: normalizedDraft },
         {
           onStage: (stage, message) => {
+            if (signal.aborted) return;
             if (stage === 'fallback') setModelLabel('');
             if (message) setStageMessage(message);
           },
-          onModel: (model, platform) => setModelLabel(model ? `${model}${platform ? ` · ${platform}` : ''}` : ''),
-          onThinking: (text) => setThinkingText((prev) => (prev + text).slice(-1600)),
-          onTyping: (text) => setTypingText((prev) => (prev + text).slice(-3000)),
-          onDraft: (nextDraft) => setDraft(normalizeDraft(nextDraft)),
-        }
+          onModel: (model, platform) => !signal.aborted && setModelLabel(model ? `${model}${platform ? ` · ${platform}` : ''}` : ''),
+          onThinking: (text) => !signal.aborted && setThinkingText((prev) => (prev + text).slice(-1600)),
+          onTyping: (text) => !signal.aborted && setTypingText((prev) => (prev + text).slice(-3000)),
+        },
+        signal
       );
+      if (signal.aborted) return;
+      setDraft(normalizeDraft(nextDraft));
       toast.success('草稿已生成', '请核对后再提交到 TAPD');
     } catch (e) {
+      if (signal.aborted) return;
       const message = e instanceof Error ? e.message : '生成草稿失败';
       setModelLabel('');
       setError(message);
       toast.error('生成草稿失败', message);
     } finally {
-      setPreviewLoading(false);
+      if (preview.current === request && !signal.aborted) {
+        preview.current = null;
+        setPreviewLoading(false);
+      }
     }
   };
 
@@ -236,17 +257,12 @@ export function TapdBugReportPage() {
                 </h2>
               </div>
             </div>
-            <textarea
-              value={naturalText}
-              onChange={(e) => setNaturalText(e.target.value)}
-              placeholder="例如：H5 附近门店页右上角地区筛选选择阿坝后，列表还是显示全国门店，感觉筛选没生效。正确应该只显示阿坝门店。"
-              className="w-full min-h-[180px] rounded-xl px-3 py-2 text-sm outline-none resize-y"
-              style={inputStyle}
-            />
-            <Button size="sm" className="mt-3 w-full" variant="primary" onClick={handlePreview} disabled={previewLoading}>
-              {previewLoading ? <Loader2 size={14} className="animate-spin" /> : <Wand2 size={14} />}
-              {previewLoading ? '整理中' : '生成缺陷草稿'}
-            </Button>
+            <AiComposer value={naturalText} onChange={setNaturalText} label="缺陷现象"
+              placeholder="选了一个地区，列表仍显示全国门店。应只显示所选地区的门店。"
+              manuscript multilineOnly showLabel sendLabel="生成缺陷草稿" stopLabel="停止整理"
+              onSubmit={() => void handlePreview()} busy={previewLoading} onStop={stopPreview}
+              disabled={!naturalText.trim() && normalizedDraft.missingFields.length > 0}
+              blocked={submitLoading || previewLoading} />
           </section>
 
           <section>
@@ -435,7 +451,7 @@ export function TapdBugReportPage() {
               <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
                 提交只会新建一条缺陷，不会改动已有的缺陷。
               </p>
-              <Button variant="primary" onClick={handleSubmit} disabled={!readyToSubmit || submitLoading}>
+              <Button variant="primary" onClick={handleSubmit} disabled={!readyToSubmit || submitLoading || previewLoading}>
                 {submitLoading ? <Loader2 size={14} className="animate-spin" /> : <Send size={16} />}
                 {submitLoading ? '提交中' : '确认提交到 TAPD'}
               </Button>
@@ -451,7 +467,7 @@ export function TapdBugReportPage() {
                 <div className="mb-3">
                   <div className="text-[11px] mb-1" style={{ color: 'var(--text-muted)' }}>思考过程</div>
                   <pre className="whitespace-pre-wrap text-xs rounded-xl p-3 max-h-[160px] overflow-auto" style={inputStyle}>
-                    {thinkingText}
+                    <StreamingText text={thinkingText} streaming={previewLoading} cursor={false} />
                   </pre>
                 </div>
               )}
@@ -459,7 +475,7 @@ export function TapdBugReportPage() {
                 <div>
                   <div className="text-[11px] mb-1" style={{ color: 'var(--text-muted)' }}>原始输出</div>
                   <pre className="whitespace-pre-wrap text-xs rounded-xl p-3 max-h-[180px] overflow-auto" style={inputStyle}>
-                    {typingText}
+                    <StreamingText text={typingText} streaming={previewLoading} cursor={false} />
                   </pre>
                 </div>
               )}

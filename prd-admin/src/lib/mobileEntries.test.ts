@@ -36,7 +36,16 @@ describe('手机入口', () => {
     expect(resolveHomeApps(['record'], visible)).toEqual(MOBILE_APPS);
     expect(resolveHomeApps(visible.map((app) => app.key), visible)).toEqual(visible.slice(0, 8));
     expect(resolveHomeApps([], [])).toEqual([]);
-    expect(new Set(HOME_APPS.map((app) => app.key)).size).toBe(12);
+    expect(new Set(HOME_APPS.map((app) => app.key)).size).toBe(HOME_APPS.length);
+  });
+
+  it('浏览应用能直达持久对话，可添加到常用且不挤掉默认入口', () => {
+    const chat = HOME_APPS.find((app) => app.key === 'chat-agent');
+    expect(chat).toMatchObject({ title: '通用对话', route: '/chat' });
+    expect(resolveMobileCompat('/chat')?.level).toBe('full');
+    expect(resolveHomeApps(['chat-agent'], HOME_APPS)).toEqual([chat]);
+    expect(resolveHomeApps(null, HOME_APPS)).toEqual(MOBILE_APPS);
+    expect(resolveHomeApps(['chat-agent'], MOBILE_APPS)).not.toContain(chat);
   });
 
   it('周报和快速记日报直达各自的内容，避免被默认团队页截走', () => {

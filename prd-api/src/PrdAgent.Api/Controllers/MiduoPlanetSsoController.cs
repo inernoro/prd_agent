@@ -27,6 +27,7 @@ public class MiduoPlanetSsoController : ControllerBase
     private readonly IJwtService _jwtService;
     private readonly IAuthSessionService _authSessionService;
     private readonly IIdGenerator _idGenerator;
+    private readonly IDeploymentLoginPolicies _policies;
     private readonly MongoDbContext _db;
     private readonly IConfiguration _cfg;
     private readonly IHttpClientFactory _httpClientFactory;
@@ -44,7 +45,8 @@ public class MiduoPlanetSsoController : ControllerBase
         IHttpClientFactory httpClientFactory,
         ILogger<MiduoPlanetSsoController> logger,
         IMiduoPlanetSsoAuditWriter auditWriter,
-        AdminNotificationEventService notifications)
+        AdminNotificationEventService notifications,
+        IDeploymentLoginPolicies policies)
     {
         _userService = userService;
         _jwtService = jwtService;
@@ -56,6 +58,7 @@ public class MiduoPlanetSsoController : ControllerBase
         _logger = logger;
         _auditWriter = auditWriter;
         _notifications = notifications;
+        _policies = policies;
     }
 
     [HttpGet("options")]
@@ -78,15 +81,17 @@ public class MiduoPlanetSsoController : ControllerBase
             }
             : new List<SsoLoginOption>();
 
-        var cdsEnabled = cds.IsForRequest(Request);
+        var policy = options.Policy;
+        var cdsEnabled = policy.Allows(DeploymentLoginPolicies.Cds) && cds.IsForRequest(Request);
         var login = HttpContext.RequestServices?.GetService<MapLoginSettings>();
         var methodsAvailable = login?.Matches(Request) == true;
         return Ok(ApiResponse<SsoOptionsResponse>.Ok(new SsoOptionsResponse
         {
+            LoginPage = policy.Page,
             Items = items,
-            PasskeyEnabled = methodsAvailable && login!.PasskeyEnabled,
+            PasskeyEnabled = methodsAvailable && policy.Allows(MapLoginSettings.Passkey) && login!.PasskeyEnabled,
             GoogleEnabled = methodsAvailable && HttpContext.RequestServices?.GetService<GoogleLoginClient>() is { } google
-                && await google.IsAvailableAsync(HttpContext.RequestAborted),
+                && await google.IsAvailableAsync(policy, HttpContext.RequestAborted),
             CdsEnabled = cdsEnabled,
             CdsPreviewBindingCheck = cdsEnabled && cds.PreviewBindingScope is not null,
             CdsProjectStatusUrl = cdsEnabled && cds.IsProjectClient ? cds.ProjectCheckUrl("ready") : null,
@@ -335,9 +340,16 @@ public class MiduoPlanetSsoController : ControllerBase
     private async Task<MiduoPlanetSsoOptions> ReadOptionsAsync(CancellationToken ct)
     {
         var settings = await _db.AppSettings.Find(x => x.Id == "global").FirstOrDefaultAsync(ct);
+        var policy = await _policies.ReadAsync(ct);
+        return ResolveOptions(settings, _cfg, policy);
+    }
+
+    internal static MiduoPlanetSsoOptions ResolveOptions(AppSettings? settings, IConfiguration config, DeploymentLoginPolicy policy)
+    {
+        string? FirstConfig(params string[] keys) => FirstNonEmpty(keys.Select(key => config[key]).ToArray());
         var enabledFromConfig = IsTruthy(FirstConfig("MiduoSso:Enabled", "MIDUO_SSO_ENABLED", "MiduoPlanetSso:Enabled", "MIDUO_PLANET_SSO_ENABLED"));
         var enabled = settings?.MiduoSsoEnabled ?? enabledFromConfig;
-        var passwordLoginDisabled = settings?.PasswordLoginDisabled == true
+        var passwordLoginDisabled = policy.PasswordDisabled(settings)
             && !IsTruthy(FirstConfig("MAP_PASSWORD_LOGIN_BREAK_GLASS", "PASSWORD_LOGIN_BREAK_GLASS", "MIDUO_SSO_PASSWORD_LOGIN_BREAK_GLASS"));
 
         var baseUrl = NormalizeAbsoluteHttpUrl(FirstNonEmpty(settings?.MiduoSsoBaseUrl, FirstConfig("MiduoSso:BaseUrl", "MIDUO_SSO_BASE_URL", "MiduoPlanetSso:BaseUrl", "MIDUO_PLANET_SSO_BASE_URL")), trimTrailingSlash: true);
@@ -354,7 +366,8 @@ public class MiduoPlanetSsoController : ControllerBase
 
         return new MiduoPlanetSsoOptions
         {
-            Enabled = enabled,
+            Enabled = enabled && policy.Allows(DeploymentLoginPolicies.Planet),
+            Policy = policy,
             Label = FirstNonEmpty(settings?.MiduoSsoLabel, FirstConfig("MiduoSso:Label", "MIDUO_SSO_LABEL", "MiduoPlanetSso:Label", "MIDUO_PLANET_SSO_LABEL")) ?? "米多星球",
             BaseUrl = baseUrl ?? string.Empty,
             AppCode = appCode ?? string.Empty,
@@ -362,7 +375,7 @@ public class MiduoPlanetSsoController : ControllerBase
             RedirectUri = redirectUri ?? string.Empty,
             SubjectType = NormalizeSubjectType(FirstNonEmpty(settings?.MiduoSsoSubjectType, FirstConfig("MiduoSso:SubjectType", "MIDUO_SSO_SUBJECT_TYPE", "MiduoPlanetSso:SubjectType", "MIDUO_PLANET_SSO_SUBJECT_TYPE"))),
             PasswordLoginDisabled = passwordLoginDisabled,
-            SettingsUpdatedAt = settings?.UpdatedAt
+            SettingsUpdatedAt = policy.Version(settings)
         };
     }
 
@@ -370,16 +383,6 @@ public class MiduoPlanetSsoController : ControllerBase
     {
         foreach (var value in values)
         {
-            if (!string.IsNullOrWhiteSpace(value)) return value.Trim();
-        }
-        return null;
-    }
-
-    private string? FirstConfig(params string[] keys)
-    {
-        foreach (var key in keys)
-        {
-            var value = _cfg[key];
             if (!string.IsNullOrWhiteSpace(value)) return value.Trim();
         }
         return null;
@@ -691,8 +694,9 @@ public class MiduoPlanetSsoController : ControllerBase
         };
     }
 
-    private sealed class MiduoPlanetSsoOptions
+    internal sealed class MiduoPlanetSsoOptions
     {
+        public DeploymentLoginPolicy Policy { get; set; } = new();
         public bool Enabled { get; set; }
         public string Label { get; set; } = string.Empty;
         public string BaseUrl { get; set; } = string.Empty;
@@ -718,6 +722,7 @@ public class MiduoPlanetSsoController : ControllerBase
 
 public class SsoOptionsResponse
 {
+    public LoginPageSettings? LoginPage { get; set; }
     public List<SsoLoginOption> Items { get; set; } = new();
     public bool PasskeyEnabled { get; set; }
     public bool GoogleEnabled { get; set; }

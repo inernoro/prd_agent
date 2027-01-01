@@ -63,7 +63,7 @@ export interface UseSseStreamReturn {
   isDone: boolean;
   /** 启动 SSE 连接（可传入覆盖参数） */
   start: (overrides?: SseStartOverrides) => Promise<void>;
-  /** 中止 SSE 连接 */
+  /** 停止接收，立即恢复可操作状态，保留已到达的文字。不会取消服务端持久任务。 */
   abort: () => void;
   /** 重置状态 */
   reset: () => void;
@@ -116,6 +116,7 @@ export function useSseStream<T = unknown>(
   const abort = useCallback(() => {
     abortRef.current?.abort();
     abortRef.current = null;
+    setPhase(current => current === 'connecting' || current === 'streaming' ? 'idle' : current);
   }, []);
 
   const start = useCallback(async (overrides?: SseStartOverrides) => {

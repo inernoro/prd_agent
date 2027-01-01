@@ -22,7 +22,7 @@ namespace PrdAgent.Api.Controllers;
 public sealed class MapLoginMethodsController(
     MapLoginSettings settings, MapLoginProof proof, LoginChallenges challenges, IMapLoginStore store,
     GoogleLoginClient google, IUserService users, IAuthSessionService sessions, IJwtService jwt,
-    IConfiguration config, ILogger<MapLoginMethodsController> logger) : ControllerBase
+    IConfiguration config, ILogger<MapLoginMethodsController> logger, IDeploymentLoginPolicies policies) : ControllerBase
 {
     private string Session => User.FindFirst("sessionKey")!.Value;
     private bool Independent => FederatedConsoleSessionPolicy.IsIndependentBrowserSession(User)
@@ -43,19 +43,21 @@ public sealed class MapLoginMethodsController(
         if (!settings.Matches(Request) || !FederatedConsoleSessionPolicy.CanUseMap(HttpContext)
             || !MapLoginSettings.Eligible(await users.GetByIdAsync(this.GetRequiredUserId())))
             return Ok(ApiResponse<object>.Ok(new { available = false }));
-        var googleEnabled = await google.IsAvailableAsync(ct);
+        var policy = await policies.ReadAsync(ct);
+        var googleEnabled = await google.IsAvailableAsync(policy, ct);
+        var passkeyEnabled = policy.Allows(MapLoginSettings.Passkey) && settings.PasskeyEnabled;
         // A live CDS session can navigate to independent MAP verification, but can't enumerate or edit credentials.
         if (!Independent) return Ok(ApiResponse<object>.Ok(new
         {
-            available = googleEnabled || settings.PasskeyEnabled,
-            googleEnabled, settings.PasskeyEnabled, verified = false, items = Array.Empty<object>()
+            available = googleEnabled || passkeyEnabled,
+            googleEnabled, passkeyEnabled, verified = false, items = Array.Empty<object>()
         }));
         var id = this.GetRequiredUserId();
         var bindings = await store.ListAsync(id, ct);
         return Ok(ApiResponse<object>.Ok(new
         {
-            available = googleEnabled || settings.PasskeyEnabled || bindings.Count > 0,
-            googleEnabled, settings.PasskeyEnabled, verified = proof.Verified(Request, id, Session),
+            available = googleEnabled || passkeyEnabled || bindings.Count > 0,
+            googleEnabled, passkeyEnabled, verified = proof.Verified(Request, id, Session),
             items = bindings.Select(b => new { b.BindingId, b.Provider, b.MaskedEmail, b.CreatedAt, b.LastUsedAt })
         }));
     }
@@ -114,7 +116,12 @@ public sealed class MapLoginMethodsController(
         }));
     }
 
-    private bool PasskeysAvailable => settings.PasskeyEnabled && settings.IsSameOrigin(Request);
+    private async Task<bool> AllowsAsync(string method) =>
+        (await policies.ReadAsync(HttpContext.RequestAborted)).Allows(method);
+
+    private async Task<bool> PasskeysAvailableAsync() =>
+        settings.PasskeyEnabled && settings.IsSameOrigin(Request) && await AllowsAsync(MapLoginSettings.Passkey);
+
     private Fido2 Passkeys() => new(new Fido2Configuration
     {
         RPID = new Uri(settings.Origin!).IdnHost, RPName = "MAP", Origins = new HashSet<string> { settings.Origin! },
@@ -127,7 +134,7 @@ public sealed class MapLoginMethodsController(
     [HttpPost("passkeys/create/options")]
     public async Task<IActionResult> RegistrationOptions(CancellationToken ct)
     {
-        if (!PasskeysAvailable) return NotFound();
+        if (!await PasskeysAvailableAsync()) return NotFound();
         if (await VerifiedUserAsync() is not { } user) return Reauth();
         var existing = await store.ListAsync(user.UserId, ct);
         var options = Passkeys().RequestNewCredential(new RequestNewCredentialParams
@@ -151,7 +158,7 @@ public sealed class MapLoginMethodsController(
     [AllowAnonymous, HttpPost("passkeys/login/options")]
     public async Task<IActionResult> AssertionOptions()
     {
-        if (!PasskeysAvailable) return NotFound();
+        if (!await PasskeysAvailableAsync()) return NotFound();
         var options = Passkeys().GetAssertionOptions(new GetAssertionOptionsParams
         {
             AllowedCredentials = [], UserVerification = UserVerificationRequirement.Required
@@ -168,7 +175,7 @@ public sealed class MapLoginMethodsController(
     [HttpPost("passkeys/create")]
     public async Task<IActionResult> Register(PasskeyResponse request, CancellationToken ct)
     {
-        if (!PasskeysAvailable) return NotFound();
+        if (!await PasskeysAvailableAsync()) return NotFound();
         if (await VerifiedUserAsync() is not { } user) return Reauth();
         var original = await challenges.ConsumeAsync<string>(RegistrationPurpose, request.FlowId);
         if (original is null || request.Credential.ValueKind != JsonValueKind.Object) return InvalidProof();
@@ -198,7 +205,7 @@ public sealed class MapLoginMethodsController(
     [AllowAnonymous, HttpPost("passkeys/login")]
     public async Task<IActionResult> AssertPasskey(PasskeyResponse request, CancellationToken ct)
     {
-        if (!PasskeysAvailable) return NotFound();
+        if (!await PasskeysAvailableAsync()) return NotFound();
         var original = await challenges.ConsumeAsync<string>("assert", request.FlowId);
         if (original is null || request.Credential.ValueKind != JsonValueKind.Object) return InvalidProof();
         try
@@ -249,7 +256,9 @@ public sealed class MapLoginMethodsController(
 
     private async Task<IActionResult> BeginGoogleAsync(string back, string? account)
     {
-        if (!settings.IsSameOrigin(Request) || !await google.IsAvailableAsync(HttpContext.RequestAborted)) return NotFound();
+        var ct = HttpContext.RequestAborted;
+        if (!settings.IsSameOrigin(Request) || !await google.IsAvailableAsync(await policies.ReadAsync(ct), ct))
+            return NotFound();
         var state = LoginChallenges.RandomId();
         var flow = new GoogleLoginFlow(LoginChallenges.RandomId(), LoginChallenges.RandomId(), back,
             account, account is null ? null : Session);
@@ -265,7 +274,8 @@ public sealed class MapLoginMethodsController(
     [AllowAnonymous, HttpGet("google/authorize")]
     public async Task<IActionResult> GoogleAuthorize()
     {
-        if (!settings.GoogleEnabled || !settings.Matches(Request)) return NotFound();
+        if (!settings.GoogleEnabled || !settings.Matches(Request)
+            || !await AllowsAsync(MapLoginSettings.Google)) return NotFound();
         Response.Headers["Referrer-Policy"] = "no-referrer";
         Response.Headers.CacheControl = "no-store";
         Response.Cookies.Delete(GoogleNavigate, FlowCookie());
@@ -276,7 +286,8 @@ public sealed class MapLoginMethodsController(
     [AllowAnonymous, HttpGet("google/callback")]
     public async Task<IActionResult> GoogleCallback(string? state, string? code, string? error, CancellationToken ct)
     {
-        if (!settings.GoogleEnabled || !settings.Matches(Request)) return NotFound();
+        if (!settings.GoogleEnabled || !settings.Matches(Request)
+            || !await AllowsAsync(MapLoginSettings.Google)) return NotFound();
         Response.Headers["Referrer-Policy"] = "no-referrer";
         var flow = state is { Length: 43 }
             ? await challenges.ConsumeAsync<GoogleLoginFlow>("google:" + state, Request.Cookies[GoogleFlow]) : null;
@@ -321,7 +332,7 @@ public sealed class MapLoginMethodsController(
     [HttpPost("google/bind")]
     public async Task<IActionResult> BindGoogle(CancellationToken ct)
     {
-        if (!settings.GoogleEnabled) return NotFound();
+        if (!settings.GoogleEnabled || !await AllowsAsync(MapLoginSettings.Google)) return NotFound();
         if (await VerifiedUserAsync() is not { } user) return Reauth();
         var grant = await TakeGoogleGrantAsync(user.UserId);
         if (grant is null || grant.BindingId is not null) return InvalidProof();
@@ -335,7 +346,7 @@ public sealed class MapLoginMethodsController(
     [AllowAnonymous, HttpPost("google/login")]
     public async Task<IActionResult> LoginGoogle(CancellationToken ct)
     {
-        if (!settings.GoogleEnabled || !settings.IsSameOrigin(Request)) return NotFound();
+        if (!settings.GoogleEnabled || !settings.IsSameOrigin(Request) || !await AllowsAsync(MapLoginSettings.Google)) return NotFound();
         var grant = await TakeGoogleGrantAsync(null);
         if (grant?.BindingId is null) return InvalidProof();
         var binding = await store.FindAsync(MapLoginSettings.Google, grant.Identity.Subject, ct);

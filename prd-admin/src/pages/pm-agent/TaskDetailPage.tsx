@@ -1,3 +1,4 @@
+import './pm-mobile.css';
 import { useSmartBack } from '@/hooks/useSmartBack';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
@@ -242,7 +243,7 @@ export function TaskDetailPage() {
   }
 
   return (
-    <div className="h-screen min-h-0 flex flex-col" style={{ background: 'var(--bg-primary)' }}>
+    <div className="pm-task-page h-screen min-h-0 flex flex-col" style={{ background: 'var(--bg-primary)' }}>
       {/* Header */}
       <div className="flex items-center gap-3 px-5 py-3 shrink-0 border-b" style={{ borderColor: 'var(--border-subtle)' }}>
         <button onClick={goBack} className="flex items-center justify-center w-8 h-8 rounded-lg border hover:opacity-70 shrink-0"
@@ -263,9 +264,9 @@ export function TaskDetailPage() {
       </div>
 
       {/* Body：左主栏 + 右属性栏 */}
-      <div className="flex-1 min-h-0 grid" style={{ gridTemplateColumns: 'minmax(0,1fr) 360px' }}>
+      <div className="pm-task-fields flex-1 min-h-0 grid" style={{ gridTemplateColumns: 'minmax(0,1fr) 360px' }}>
         {/* 左主栏 */}
-        <div className="min-h-0 overflow-y-auto px-6 py-5 flex flex-col gap-5" style={{ overscrollBehavior: 'contain' }}>
+        <div className="pm-task-text min-h-0 overflow-y-auto px-6 py-5 flex flex-col gap-5" style={{ overscrollBehavior: 'contain' }}>
           <div>
             <label className={labelCls} style={{ color: 'var(--text-secondary)' }}>标题</label>
             <input className={inputCls} style={inputStyle} value={title} onChange={(e) => setTitle(e.target.value)} />
@@ -333,7 +334,7 @@ export function TaskDetailPage() {
         </div>
 
         {/* 右属性栏 */}
-        <div className="min-h-0 overflow-y-auto px-5 py-5 flex flex-col gap-4 border-l" style={{ borderColor: 'var(--border-subtle)', overscrollBehavior: 'contain' }}>
+        <div className="pm-task-props min-h-0 overflow-y-auto px-5 py-5 flex flex-col gap-4 border-l" style={{ borderColor: 'var(--border-subtle)', overscrollBehavior: 'contain' }}>
           {/* 进度 */}
           <div>
             <label className={labelCls} style={{ color: 'var(--text-secondary)' }}>进度 {hasChildren ? '（由子任务自动汇总）' : ''}</label>

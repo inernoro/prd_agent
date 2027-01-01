@@ -300,15 +300,30 @@ internal static partial class ApiLogQueries
             var cutoff = new OpenTime(range.To.HasValue ? null : (clock ?? TimeProvider.System).GetUtcNow().UtcDateTime, excludeRunning);
             // 预览只借用排序下界，避免换进程后在预览和核对中各读三万行。下界不参与过滤，
             // 不能证明旧结果有效。统计仍须核对全部排序键，重算时仍检查候选是否填满。
-            if (previousFloor == null && resume != null && size == 30 && DefaultPaths(filter, cutoff) != null)
-                previousFloor = Restore(resume, logs, scope)?.Floor;
+            BsonDocument? shared = null;
+            PreviewTail? tail = null;
+            if (previousFloor == null && DefaultScope(filter, cutoff, size) is { } defaultScope)
+            {
+                var time = clock ?? TimeProvider.System;
+                previousFloor = Restore(cache, defaultScope, logs, scope, time, resume)?.Floor;
+                if (previousFloor == null && resume != null && SupportsCheckpoints(logs))
+                {
+                    // 无本地依据才读一次共享摘要。放在本次预览内，精确统计再次检查时效及范围。
+                    shared = await resume.ReadSharedAsync(logs.CollectionNamespace.FullName, defaultScope, ct);
+                    if (shared != null)
+                        previousFloor = Restore(cache, defaultScope, logs, scope, time, null, shared)?.Floor;
+                }
+                if (previousFloor == null && SupportsCheckpoints(logs))
+                    tail = await PreviewTailAsync(logs, filter, cutoff, take, started, ct);
+            }
             var previewFilter = cutoff.Apply(filter);
             HistoryPage SavePreview(Position[] keys, List<ApiRequestLog> rows, BsonDateTime? floor)
             {
                 var address = new Address(Guid.NewGuid().ToString("N"), scope);
                 cache.Add(new Block(address, 0, null, keys,
-                    keys.Sum(k => k.Bytes), new QueryLifetime(clock ?? TimeProvider.System))
-                    { Floor = floor, Cutoff = cutoff, ReadStarted = started });
+                    keys.Sum(k => k.Bytes) + (shared == null ? 0 : ResumeCache.MaxPayload) + (tail?.Bytes ?? 0),
+                    new QueryLifetime(clock ?? TimeProvider.System))
+                    { Floor = floor, Cutoff = cutoff, ReadStarted = started, SharedPreview = shared, Tail = tail });
                 return new(rows, null, address.Key, HistoryKey: address.Key, PreviewHasMore: keys.Length > size);
             }
 
@@ -320,6 +335,17 @@ internal static partial class ApiLogQueries
                 var ids = new BsonArray(keys.Take(size).Select(k => k.Id));
                 var rows = await ReadRowsAsync(logs, previewFilter, ids, started, ct);
                 if (MatchRows(rows, keys.AsSpan(0, size))) return SavePreview(keys, rows, previousFloor);
+            }
+
+            if (tail != null)
+            {
+                var keys = tail.Keys.Take(1500).ToArray();
+                var ids = new BsonArray(keys.Take(size).Select(k => k.Id));
+                var rows = await ReadRowsAsync(logs, previewFilter, ids, started, ct);
+                if (MatchRows(rows, keys.AsSpan(0, size)))
+                    return SavePreview(keys, rows, new BsonDateTime(tail.Keys[^1].Millis));
+                // 两次读取之间缺行或顺序变化，丢弃整段，重新按原条件读取首页。
+                tail = null;
             }
 
             var sample = await logs.Aggregate(new AggregateOptions

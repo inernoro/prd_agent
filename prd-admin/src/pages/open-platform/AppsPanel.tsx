@@ -142,7 +142,7 @@ export default function AppsPanel({ onActionsReady }: AppsPanelProps) {
 
   useEffect(() => {
     onActionsReady?.(
-      <Button variant="secondary" size="sm" onClick={loadApps}>
+      <Button variant="secondary" size="sm" aria-label="刷新应用" onClick={loadApps}>
         <RefreshCw size={14} />
       </Button>
     );
@@ -295,10 +295,10 @@ export default function AppsPanel({ onActionsReady }: AppsPanelProps) {
   };
 
   return (
-    <div className="h-full overflow-hidden p-1">
-      <GlassCard className="h-full flex flex-col">
+    <div className="op-apps h-full overflow-hidden p-1 max-md:overflow-auto">
+      <GlassCard mobileFlush className="h-full flex flex-col max-md:h-auto">
         {/* ============ 顶部统计栏 ============ */}
-        <div className="p-4 border-b border-token-subtle flex-shrink-0 bg-token-nested" >
+        <div className="hidden md:block p-4 border-b border-token-subtle flex-shrink-0 bg-token-nested" >
           <div className="flex items-center justify-between mb-4">
             <div className="flex items-center gap-3">
               <Key size={18} className="text-muted-foreground" />
@@ -354,15 +354,16 @@ export default function AppsPanel({ onActionsReady }: AppsPanelProps) {
         </div>
 
         {/* ============ 主体区域 ============ */}
-        <div className="flex-1 min-h-0 grid grid-cols-12">
+        <div className="md:flex-1 min-h-0 md:grid md:grid-cols-12">
           {/* 左栏：应用列表 */}
-          <div className="col-span-8 border-r border-token-subtle flex flex-col">
+          <div className="md:col-span-8 md:border-r border-token-subtle flex flex-col">
             {/* 列表标题栏 */}
-            <div className="flex items-center justify-between p-4 border-b border-token-subtle flex-shrink-0">
+            <div className="op-app-header flex items-center justify-between p-4 border-b border-token-subtle flex-shrink-0">
               <div className="flex items-center gap-3">
                 {apps.length > 0 && (
                   <button
                     onClick={toggleSelectAll}
+                    aria-label="全选本页应用" aria-pressed={selectedIds.size === apps.length}
                     className="p-1 rounded hover-bg-soft text-muted-foreground hover:text-foreground"
                   >
                     {selectedIds.size === apps.length ? <CheckSquare size={16} /> : <Square size={16} />}
@@ -396,7 +397,12 @@ export default function AppsPanel({ onActionsReady }: AppsPanelProps) {
             </div>
 
             {/* 应用列表（可滚动） */}
-            <div className="flex-1 overflow-y-auto p-4">
+            <div className="md:flex-1 md:overflow-y-auto md:p-4">
+              <div className="op-app-summary md:hidden">
+                <span>共 <strong>{stats.total}</strong> 个应用</span>
+                <span>本页活跃 <strong>{stats.activeCount}</strong></span>
+                <span>本页请求 <strong>{stats.totalRequests.toLocaleString()}</strong></span>
+              </div>
               <div className="space-y-2">
                 {apps.length === 0 && !loading ? (
                   <div className="text-center py-8 text-muted-foreground">
@@ -406,12 +412,13 @@ export default function AppsPanel({ onActionsReady }: AppsPanelProps) {
                   apps.map((app) => (
                     <div
                       key={app.id}
-                      className={`surface-row flex items-center gap-3 p-3 rounded-lg ${selectedIds.has(app.id) ? 'bg-blue-500/10' : ''}`}
+                      className={`op-app-row surface-row flex items-center gap-3 p-3 rounded-lg ${selectedIds.has(app.id) ? 'bg-blue-500/10' : ''}`}
                       style={{ border: selectedIds.has(app.id) ? '1px solid rgba(59,130,246,0.3)' : '1px solid var(--nested-block-border)' }}
                     >
                       {/* 选择框 */}
                       <button
                         onClick={() => toggleSelect(app.id)}
+                        aria-label={`选择 ${app.appName}`} aria-pressed={selectedIds.has(app.id)}
                         className="p-0.5 rounded hover-bg-soft text-muted-foreground hover:text-foreground flex-shrink-0"
                       >
                         {selectedIds.has(app.id) ? <CheckSquare size={16} className="text-blue-400" /> : <Square size={16} />}
@@ -426,7 +433,7 @@ export default function AppsPanel({ onActionsReady }: AppsPanelProps) {
                       </div>
 
                       {/* 应用信息 */}
-                      <div className="flex-1 min-w-0">
+                      <div className="op-app-description flex-1 min-w-0">
                         <div className="flex items-center gap-2">
                           <span className="font-medium text-sm">{app.appName}</span>
                           {!app.isActive && <Badge variant="subtle" size="sm">已禁用</Badge>}
@@ -439,7 +446,7 @@ export default function AppsPanel({ onActionsReady }: AppsPanelProps) {
                       </div>
 
                       {/* 密钥信息 */}
-                      <div className="flex-shrink-0 text-right">
+                      <div className="op-app-key flex-shrink-0 text-right">
                         <code className="text-xs px-2 py-0.5 rounded" style={{ background: 'var(--bg-card-hover)' }}>
                           {app.apiKeyMasked}
                         </code>
@@ -449,7 +456,7 @@ export default function AppsPanel({ onActionsReady }: AppsPanelProps) {
                       </div>
 
                       {/* 操作 */}
-                      <div className="flex items-center gap-2 flex-shrink-0">
+                      <div className="op-app-actions flex items-center gap-2 flex-shrink-0">
                         <Switch
                           checked={app.isActive}
                           onCheckedChange={() => handleToggleStatus(app.id)}
@@ -457,7 +464,7 @@ export default function AppsPanel({ onActionsReady }: AppsPanelProps) {
                         />
                         <DropdownMenu.Root>
                           <DropdownMenu.Trigger asChild>
-                            <button className="p-1 rounded hover-bg-soft text-muted-foreground hover:text-foreground">
+                            <button aria-label="应用操作" className="p-1 rounded hover-bg-soft text-muted-foreground hover:text-foreground">
                               <MoreVertical size={14} />
                             </button>
                           </DropdownMenu.Trigger>
@@ -465,7 +472,7 @@ export default function AppsPanel({ onActionsReady }: AppsPanelProps) {
                             <DropdownMenu.Content
                               align="end"
                               sideOffset={4}
-                              className="z-50 rounded-lg p-1 min-w-[140px]"
+                              className="op-app-menu z-50 rounded-lg p-1 min-w-[140px]"
                               style={{
                                 ...glassDropdown,
                               }}
@@ -523,9 +530,9 @@ export default function AppsPanel({ onActionsReady }: AppsPanelProps) {
           </div>
 
           {/* ============ 右栏：HTTP 端点统计 ============ */}
-          <div className="col-span-4 p-5 overflow-y-auto">
+          <div className="col-span-4 md:p-5 md:overflow-y-auto">
             {/* HTTP 端点统计 */}
-            <section className="space-y-3">
+            <section className="hidden space-y-3 md:block">
               <h4 className="text-xs text-muted-foreground uppercase tracking-wider">HTTP 端点统计</h4>
 
               {endpointStats.map((ep, idx) => {
@@ -560,6 +567,17 @@ export default function AppsPanel({ onActionsReady }: AppsPanelProps) {
               })}
             </section>
 
+            {/* 手机不把桌面模拟的端点数字当成真实使用量。 */}
+            <details className="text-sm text-token-secondary md:hidden">
+              <summary className="min-h-11 py-3 font-semibold">HTTP 端点</summary>
+              {HTTP_ENDPOINTS.map(ep => (
+                <div key={ep.path} className="mb-3">
+                  <div>{ep.name}</div>
+                  <code>{ep.method} {ep.path}</code>
+                </div>
+              ))}
+            </details>
+
             {/* 快速操作 */}
             <section className="mt-5 space-y-2">
               <h4 className="text-xs text-muted-foreground uppercase tracking-wider">快速操作</h4>
@@ -573,7 +591,7 @@ export default function AppsPanel({ onActionsReady }: AppsPanelProps) {
               </button>
               <a
                 href="#"
-                className="w-full p-2.5 rounded-lg text-left text-sm hover-bg-soft transition-colors flex items-center gap-2 block"
+                className="max-md:hidden w-full p-2.5 rounded-lg text-left text-sm hover-bg-soft transition-colors flex items-center gap-2 block"
                 style={{ border: '1px solid var(--nested-block-border)' }}
               >
                 <ExternalLink size={14} className="text-muted-foreground" />

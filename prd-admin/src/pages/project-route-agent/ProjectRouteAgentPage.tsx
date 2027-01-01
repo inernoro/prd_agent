@@ -366,10 +366,11 @@ function AnalyzeView() {
             </h2>
             <button
               onClick={() => { void refreshRecent(); }}
-              className="text-[10px] text-token-muted hover-text-primary transition-colors"
+              className="mobile-tap-target max-md:grid max-md:place-items-center text-[10px] text-token-muted hover-text-primary transition-colors"
               title="刷新列表"
+              aria-label="刷新列表"
             >
-              <RefreshCw className="w-3 h-3" />
+              <RefreshCw className="w-3 h-3 max-md:size-4" />
             </button>
           </div>
           {recentLoading ? (
@@ -604,7 +605,7 @@ function GitHubStatusCard({
             const res = await disconnectProjectRouteGitHub();
             if (res.success) onRefresh();
           }}
-          className="text-[11px] text-semantic-success hover-text-primary hover:underline shrink-0"
+          className="mobile-tap-target text-[11px] max-md:text-[13px] text-semantic-success hover-text-primary hover:underline shrink-0"
         >
           断开授权
         </button>

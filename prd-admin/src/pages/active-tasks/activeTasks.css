@@ -837,7 +837,20 @@ select.atb-input { cursor: pointer; }
   .atb-shell { grid-template-columns: minmax(0, 1fr); }
   .atb-head { flex-wrap: wrap; align-items: center; gap: 8px 16px; }
   .atb-headact { max-width: 100%; flex-wrap: wrap; }
-  .atb-headact .atb-link { min-height: 36px; }
+  .atb-headact .atb-link, .atb-navbtn { min-height: 44px; min-width: 44px; }
+  .atb-seg { background: transparent; padding-block: 7px; }
+  .atb-seg__item, .atb-chip, .atb-pill {
+    position: relative;
+    min-height: 32px;
+    min-width: 44px;
+    font-size: 13px;
+  }
+  .atb-seg__item::after, .atb-chip::after, .atb-pill::after {
+    content: '';
+    position: absolute;
+    inset: -6px 0;
+  }
+  .atb-chips { row-gap: 12px; }
   .atb-title { font-size: 1.375rem; }
   .atb-row { padding: 0 15px; gap: 12px; min-height: 56px; }
   .atb-done-row { padding: 13px 15px; gap: 12px; }

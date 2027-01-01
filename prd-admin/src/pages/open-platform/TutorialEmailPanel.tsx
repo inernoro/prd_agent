@@ -1,3 +1,11 @@
+import { useReaderSidebar } from '@/components/context-ask/ReaderSidebar';
+import { MobileBottomSheet } from '@/components/mobile/MobileBottomSheet';
+import { useBreakpoint, useIsMobile } from '@/hooks/useBreakpoint';
+import { SidebarResizeHandle } from '@/components/ui/SidebarResizeHandle';
+import { useFollowAnswer } from '@/components/streaming/useFollowAnswer';
+import { AiPending } from '@/components/streaming/AiPending';
+import { AiAnswer } from '@/components/streaming/AiAnswer';
+import { AiComposer } from '@/components/design/AiComposer';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { GlassCard } from '@/components/design/GlassCard';
 import { Button } from '@/components/design/Button';
@@ -32,9 +40,21 @@ interface TutorialEmailPanelProps {
 type ViewMode = 'compose' | 'templates' | 'records';
 
 export default function TutorialEmailPanel({ onActionsReady }: TutorialEmailPanelProps) {
+  const mobile = useIsMobile();
   const [viewMode, setViewMode] = useState<ViewMode>('compose');
 
   useEffect(() => {
+    if (mobile) {
+      onActionsReady?.(
+        <select aria-label="教程邮件栏目" value={viewMode} className="min-h-11 rounded-lg bg-transparent text-sm font-semibold"
+          onChange={event => setViewMode(event.target.value as ViewMode)}>
+          <option value="compose">AI 编写</option>
+          <option value="templates">模板库</option>
+          <option value="records">发送记录</option>
+        </select>
+      );
+      return;
+    }
     onActionsReady?.(
       <div className="flex items-center gap-1">
         {([
@@ -57,11 +77,11 @@ export default function TutorialEmailPanel({ onActionsReady }: TutorialEmailPane
         ))}
       </div>
     );
-  }, [viewMode, onActionsReady]);
+  }, [mobile, viewMode, onActionsReady]);
 
   return (
-    <div className="h-full min-h-0 flex flex-col">
-      {viewMode === 'compose' && <ComposeView />}
+    <div className="op-tutorial h-full min-h-0 flex flex-col">
+      {(mobile || viewMode === 'compose') && <ComposeView hidden={viewMode !== 'compose'} />}
       {viewMode === 'templates' && <TemplatesView />}
       {viewMode === 'records' && <RecordsView />}
     </div>
@@ -80,13 +100,20 @@ type ChatMsg = {
 
 // ========== AI Compose View (Split Layout) ==========
 
-function ComposeView() {
+function ComposeView({ hidden }: { hidden: boolean }) {
+  const mobile = useIsMobile();
   const [messages, setMessages] = useState<ChatMsg[]>([]);
   const [input, setInput] = useState('');
   const [generating, setGenerating] = useState(false);
   const [htmlContent, setHtmlContent] = useState('');
   const [showCode, setShowCode] = useState(false);
-  const messagesEndRef = useRef<HTMLDivElement>(null);
+  const messageView = useRef<HTMLDivElement>(null);
+  const turn = useRef<AbortController>();
+  const { width } = useBreakpoint();
+  const compact = width < 980;
+  const [preview, setPreview] = useState(false);
+  const sidebar = useReaderSidebar(width - 260, 380, 400);
+  useFollowAnswer(messageView, messages.length);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
   // Send section
@@ -96,22 +123,18 @@ function ComposeView() {
   const [saveAsTemplate, setSaveAsTemplate] = useState(true);
   const templateName = '';
 
-  // Auto-scroll on new messages
-  useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages]);
-
-  // Auto-resize textarea
-  const adjustTextarea = () => {
-    const el = textareaRef.current;
-    if (!el) return;
-    el.style.height = 'auto';
-    el.style.height = Math.min(el.scrollHeight, 120) + 'px';
+  useEffect(() => () => turn.current?.abort(), []);
+  const stop = () => {
+    turn.current?.abort();
+    turn.current = undefined;
+    setGenerating(false);
   };
 
   const handleSend = async () => {
     const text = input.trim();
-    if (!text || generating) return;
+    if (!text || generating || turn.current) return;
+    const controller = new AbortController();
+    turn.current = controller;
 
     const userMsg: ChatMsg = {
       id: crypto.randomUUID(),
@@ -144,11 +167,13 @@ function ComposeView() {
       isFirstMessage
         ? { topic: text }
         : { messages: apiMessages },
-    );
-
+      controller.signal,
+    ).catch(() => null);
+    if (controller.signal.aborted || turn.current !== controller) return;
+    turn.current = undefined;
     setGenerating(false);
 
-    if (res.success && res.data.htmlContent) {
+    if (res?.success && res.data.htmlContent) {
       const assistantMsg: ChatMsg = {
         id: crypto.randomUUID(),
         role: 'assistant',
@@ -164,7 +189,7 @@ function ComposeView() {
       const errorMsg: ChatMsg = {
         id: crypto.randomUUID(),
         role: 'assistant',
-        content: '生成失败，请重试。',
+        content: res?.error?.message || '生成失败，请重试。',
         timestamp: new Date(),
       };
       setMessages(prev => [...prev, errorMsg]);
@@ -172,14 +197,9 @@ function ComposeView() {
     }
   };
 
-  const handleKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === 'Enter' && !e.shiftKey) {
-      e.preventDefault();
-      void handleSend();
-    }
-  };
-
   const handleNewChat = () => {
+    stop();
+    setPreview(false);
     setMessages([]);
     setHtmlContent('');
     setShowCode(false);
@@ -240,9 +260,13 @@ function ComposeView() {
   };
 
   return (
-    <div className="flex-1 min-h-0 flex gap-4">
-      {/* Left: Email Preview */}
-      <div className="flex-1 min-w-0 flex flex-col gap-3">
+    <div hidden={hidden} data-pane={preview ? 'preview' : 'compose'} className={compact ? 'op-compose flex min-h-0 flex-1 flex-col gap-2' : 'op-compose flex min-h-0 min-w-0 flex-1 gap-4'}>
+      {compact && <div className="flex shrink-0 gap-3">
+        <button className="h-11 text-sm" aria-pressed={!preview} type="button" onClick={() => setPreview(false)}>AI 编写</button>
+        <button className="h-11 text-sm disabled:opacity-50" aria-pressed={preview} type="button"
+          disabled={!htmlContent} onClick={() => setPreview(true)}>邮件预览</button>
+      </div>}
+      <div className={`op-mail-preview flex-1 min-h-0 min-w-0 flex-col gap-3 ${compact && !preview ? 'hidden' : 'flex'}`}>
         {/* Preview header */}
         <div className="flex items-center justify-between flex-shrink-0 px-1">
           <div className="flex items-center gap-2">
@@ -282,7 +306,7 @@ function ComposeView() {
         </div>
 
         {/* Preview content */}
-        <GlassCard className="flex-1 min-h-0 flex flex-col" padding="none" overflow="hidden">
+        <GlassCard mobileFlush className="flex-1 min-h-0 max-md:min-h-48 flex flex-col" padding="none" overflow="hidden">
           {htmlContent ? (
             showCode ? (
               <textarea
@@ -304,8 +328,8 @@ function ComposeView() {
             <div className="flex-1 flex items-center justify-center" style={{ color: 'var(--text-muted)' }}>
               <div className="text-center space-y-3">
                 <Mail size={48} className="mx-auto opacity-15" />
-                <div className="text-sm">在右侧对话中描述你想要的邮件</div>
-                <div className="text-xs opacity-60">AI 会自动生成精美的 HTML 邮件模板</div>
+                <div className="text-sm">{mobile ? '在邮件助手中描述主题，生成后即可预览' : '在右侧对话中描述你想要的邮件'}</div>
+                <div className="text-xs opacity-60 max-md:hidden">AI 会自动生成精美的 HTML 邮件模板</div>
               </div>
             </div>
           )}
@@ -314,7 +338,7 @@ function ComposeView() {
         {/* Send bar (only when content exists) */}
         {htmlContent && (
           <GlassCard className="flex-shrink-0 p-3">
-            <div className="flex items-center gap-3">
+            <div className="op-send-mail flex items-center gap-3">
               <input
                 placeholder="收件邮箱"
                 value={sendEmail}
@@ -348,7 +372,9 @@ function ComposeView() {
       </div>
 
       {/* Right: Chat Interface */}
-      <GlassCard className="w-96 flex-shrink-0 flex flex-col" padding="none" overflow="hidden">
+      <aside className={`op-mail-assistant relative min-h-0 min-w-0 flex-col ${compact ? preview ? 'hidden' : 'flex flex-1' : 'flex shrink-0'}`}
+        style={compact ? undefined : { width: sidebar.width }} aria-label="邮件对话">
+        {!compact && <SidebarResizeHandle {...sidebar} className="reader-resize-handle !-left-3" label="调整邮件对话宽度" />}
         {/* Chat header */}
         <div className="flex items-center justify-between px-4 py-3 flex-shrink-0"
           style={{ borderBottom: '1px solid var(--border-default)' }}>
@@ -371,11 +397,11 @@ function ComposeView() {
         </div>
 
         {/* Messages area */}
-        <div className="flex-1 min-h-0 overflow-y-auto px-4 py-3 space-y-3">
+        <div ref={messageView} className="op-messages flex-1 min-h-0 overflow-y-auto px-4 py-3 space-y-3">
           {messages.length === 0 ? (
-            <div className="h-full flex items-center justify-center">
-              <div className="text-center space-y-4 px-4">
-                <div className="w-12 h-12 rounded-xl mx-auto flex items-center justify-center bg-token-nested"
+            <div className="h-full flex items-center justify-center max-md:h-auto max-md:min-h-full">
+              <div className="text-center space-y-4 px-4 max-md:px-0">
+                <div className="w-12 h-12 rounded-xl mx-auto flex items-center justify-center bg-token-nested max-md:hidden"
                   >
                   <Sparkles size={24} style={{ color: 'var(--color-warning)', opacity: 0.7 }} />
                 </div>
@@ -413,26 +439,11 @@ function ComposeView() {
                   key={msg.id}
                   className={`flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}
                 >
-                  <div
-                    className="max-w-[85%] px-3 py-2 rounded-xl text-sm leading-relaxed"
-                    style={
-                      msg.role === 'user'
-                        ? {
-                            background: 'var(--button-primary-bg)',
-                            color: 'var(--button-primary-fg)',
-                            borderBottomRightRadius: 'var(--radius-tag)',
-                          }
-                        : {
-                            background: 'var(--bg-card)',
-                            color: 'var(--text-primary)',
-                            borderBottomLeftRadius: 'var(--radius-tag)',
-                          }
-                    }
-                  >
-                    {msg.content}
+                  <div className={msg.role === 'user' ? 'ai-question' : 'min-w-0 w-full'}>
+                    {msg.role === 'user' ? msg.content : <AiAnswer text={msg.content} />}
                     {msg.htmlContent && (
                       <button
-                        onClick={() => setHtmlContent(msg.htmlContent!)}
+                        onClick={() => { setHtmlContent(msg.htmlContent!); setPreview(true); }}
                         className="block mt-1.5 text-xs underline opacity-70 hover:opacity-100"
                       >
                         查看此版本
@@ -441,44 +452,14 @@ function ComposeView() {
                   </div>
                 </div>
               ))}
-              {generating && (
-                <div className="flex justify-start">
-                  <div className="px-3 py-2 rounded-xl text-sm flex items-center gap-2 bg-token-nested"
-                    style={{ color: 'var(--text-muted)', borderBottomLeftRadius: 'var(--radius-tag)' }}>
-                    <MapSpinner size={14} />
-                    AI 正在生成邮件...
-                  </div>
-                </div>
-              )}
-              <div ref={messagesEndRef} />
+              {generating && <AiPending label="正在生成邮件" />}
             </>
           )}
         </div>
-
-        {/* Input area */}
-        <div className="flex-shrink-0 px-4 py-3" style={{ borderTop: '1px solid var(--border-default)' }}>
-          <div className="flex items-end gap-2">
-            <textarea
-              ref={textareaRef}
-              value={input}
-              onChange={(e) => { setInput(e.target.value); adjustTextarea(); }}
-              onKeyDown={handleKeyDown}
-              placeholder={messages.length === 0 ? '描述邮件主题...' : '输入修改指令，如：把头部换成蓝色渐变...'}
-              rows={1}
-              className="flex-1 px-3 py-2 text-sm rounded-lg resize-none leading-relaxed"
-              style={{ ...inputStyle, maxHeight: 120 }}
-            />
-            <Button
-              onClick={handleSend}
-              disabled={generating || !input.trim()}
-              size="sm"
-              style={{ flexShrink: 0 }}
-            >
-              {generating ? <MapSpinner size={14} /> : <Send size={14} />}
-            </Button>
-          </div>
-        </div>
-      </GlassCard>
+        <AiComposer inputRef={textareaRef} value={input} onChange={setInput}
+          placeholder={messages.length === 0 ? '描述邮件主题' : '还想怎么改？'}
+          busy={generating} onStop={stop} stopLabel="停止接收" disabled={!input.trim()} onSubmit={handleSend} />
+      </aside>
     </div>
   );
 }
@@ -486,6 +467,7 @@ function ComposeView() {
 // ========== Templates Library View ==========
 
 function TemplatesView() {
+  const mobile = useIsMobile();
   const [templates, setTemplates] = useState<TutorialEmailTemplate[]>([]);
   const [loading, setLoading] = useState(true);
   const [previewHtml, setPreviewHtml] = useState<string | null>(null);
@@ -521,7 +503,11 @@ function TemplatesView() {
 
   return (
     <div className="flex-1 min-h-0 overflow-y-auto space-y-3">
-      {previewHtml && (
+      {previewHtml && (mobile ? (
+        <MobileBottomSheet open title="邮件预览" onClose={() => setPreviewHtml(null)}>
+          <iframe srcDoc={previewHtml} sandbox="" title="邮件预览" className="w-full border-0" style={{ height: '70dvh' }} />
+        </MobileBottomSheet>
+      ) : (
         <div className="fixed inset-0 z-50 flex items-center justify-center"
           style={{ background: 'var(--modal-overlay)' }}
           onClick={() => setPreviewHtml(null)}>
@@ -537,7 +523,7 @@ function TemplatesView() {
             />
           </div>
         </div>
-      )}
+      ))}
 
       <div className="flex justify-between items-center">
         <span className="text-sm" style={{ color: 'var(--text-muted)' }}>

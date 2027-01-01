@@ -30,12 +30,13 @@ import {
 import type { BehaviorInsight } from '@/services/contracts/teamActivity';
 import { getInsightKindMeta } from './insightKinds';
 import { ExperienceMap } from './ExperienceMap';
+import { MobileExperience } from './MobileExperience';
 import { ExperienceRibbon } from './ExperienceRibbon';
 const ExperienceDrill = lazy(() => import('./ExperienceDrill').then((module) => ({ default: module.ExperienceDrill })));
 import { ExperienceTrend } from './ExperienceTrend';
 const ExperienceSiteMap = lazy(() => import('./ExperienceSiteMap').then((module) => ({ default: module.ExperienceSiteMap })));
 import { ExperienceBoard } from './ExperienceBoard';
-import { useIsDesktop } from '@/hooks/useBreakpoint';
+import { useIsDesktop, useIsMobile } from '@/hooks/useBreakpoint';
 import { ActivitySectionState } from './ActivitySectionState';
 import { useActivityResource } from './useActivityResource';
 import type { TeamActivityRequestOptions } from '@/services/contracts/teamActivity';
@@ -155,6 +156,8 @@ function buildDefectContent(item: BehaviorInsight, window: string): string {
 
 export function InsightsPanel({ from, to }: { from?: string; to?: string }) {
   const isDesktop = useIsDesktop();
+  const phone = useIsMobile();
+  const [mapScope, setMapScope] = useState<'all' | 'pain'>('all');
   const [includeIgnored, setIncludeIgnored] = useState(false);
   // 移动端单图切换：默认体验全景热力图，可切到趋势/痛点指数/声道看板（桌面端不用此切换，走四图仪表盘）
   const [heroView, setHeroView] = useState<HeroView>('heatmap');
@@ -509,6 +512,9 @@ export function InsightsPanel({ from, to }: { from?: string; to?: string }) {
       <GlassCard className="h-full" style={{ minHeight: 240 }}>
         <ActivitySectionState title="体验全景热力图" loading={mapLoading} error={mapError} onRetry={reloadMap} />
       </GlassCard>
+    ) : mobile && phone && mapData?.groups.length ? (
+      <MobileExperience groups={mapData.groups} bySite={mapMode === 'sitemap'}
+        onSelect={handleSelectTarget} onMap={scope => { setMapScope(scope); setFullscreenOpen(true); }} />
     ) : mapMode === 'heatmap' ? (
       <ExperienceMap
         data={mapData}
@@ -597,7 +603,7 @@ export function InsightsPanel({ from, to }: { from?: string; to?: string }) {
             dense
             ariaLabel="图表"
             options={[
-              { value: 'heatmap', label: '热力图' },
+              { value: 'heatmap', label: phone ? '接口' : '热力图' },
               { value: 'sitemap', label: '站点' },
               { value: 'trend', label: '趋势爆点' },
               { value: 'board', label: '声道' },
@@ -605,7 +611,7 @@ export function InsightsPanel({ from, to }: { from?: string; to?: string }) {
             value={heroView === 'heatmap' ? mapMode : heroView}
             onChange={pickView}
           />
-          <button type="button" onClick={startBrief} className="inline-flex h-9 shrink-0 items-center gap-1 px-1 text-xs font-medium text-token-primary" aria-label="AI 用户分析"><ScrollText size={14} />AI 分析</button>
+          <button type="button" onClick={startBrief} className="mobile-touch inline-flex h-9 shrink-0 items-center gap-1 px-1 text-xs font-medium text-token-primary" aria-label="AI 用户分析"><ScrollText size={14} />AI 分析</button>
         </div>
         <div key={`${heroView}-${mapMode}`} style={{ animation: 'voc-hero-swap .3s cubic-bezier(.22,1,.36,1) both', minHeight: 0 }}>
           {heroView === 'heatmap'
@@ -659,7 +665,7 @@ export function InsightsPanel({ from, to }: { from?: string; to?: string }) {
           </div>
         {!isDesktop && data && mapData && (
           <details className="shrink-0 px-2 py-2">
-            <summary className="cursor-pointer py-2 text-[13px] font-semibold text-token-secondary">查看监测与处理进展</summary>
+            <summary className="cursor-pointer py-2 max-md:min-h-11 text-[13px] font-semibold text-token-secondary">查看监测与处理进展</summary>
             <ExperienceRibbon mapData={mapData} insights={data} />
           </details>
         )}
@@ -912,7 +918,7 @@ export function InsightsPanel({ from, to }: { from?: string; to?: string }) {
                       <MarkdownContent content={brief.typing} variant="reading" />
                     ) : (
                       <div className="text-[12.5px] leading-relaxed text-token-primary">
-                        <StreamingText text={brief.typing} streaming mode="blur" />
+                        <StreamingText text={brief.typing} streaming />
                       </div>
                     )
                   ) : brief.phase === 'connecting' || brief.phase === 'streaming' ? (
@@ -972,6 +978,7 @@ export function InsightsPanel({ from, to }: { from?: string; to?: string }) {
                 <ExperienceMap
                   data={mapData}
                   loading={mapLoading}
+                  initialMode={phone ? mapScope : 'all'}
                   onSelectTarget={(t, fb) => {
                     handleSelectTarget(t, fb);
                     setFullscreenOpen(false);

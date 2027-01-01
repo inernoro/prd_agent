@@ -1,5 +1,8 @@
+import { AiRow, UserRow } from '@/components/assistant/AssistantConversation';
+import { useFollowAnswer } from '@/components/streaming/useFollowAnswer';
+import { AiComposer } from '@/components/design/AiComposer';
 import { useShallow } from 'zustand/react/shallow';
-import { useState, useMemo, useRef, useEffect, useCallback } from 'react';
+import { useState, useMemo, useRef, useEffect } from 'react';
 import { Button } from '@/components/design/Button';
 import { Surface } from '@/components/design/Surface';
 import { StreamingText } from '@/components/streaming';
@@ -25,7 +28,6 @@ import {
   PenTool,
   Code2,
   Bot,
-  Send,
   Check,
   Plus,
   Lightbulb,
@@ -47,7 +49,6 @@ import {
   ChevronDown,
   Play,
   PenLine,
-  Square,
   Workflow as WorkflowIcon,
   Info,
 } from 'lucide-react';
@@ -397,29 +398,14 @@ function TestChatPanel({
   const [streamingText, setStreamingText] = useState('');
   const abortRef = useRef<(() => void) | null>(null);
   const messagesScrollRef = useRef<HTMLDivElement>(null);
-  const messagesEndRef = useRef<HTMLDivElement>(null);
-  const shouldAutoScrollRef = useRef(true);
-
-  const scrollToBottom = useCallback(() => {
-    if (!shouldAutoScrollRef.current) return;
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, []);
-
-  useEffect(() => {
-    scrollToBottom();
-  }, [messages, streamingText, scrollToBottom]);
-
-  const handleConversationScroll = useCallback(() => {
-    const el = messagesScrollRef.current;
-    if (!el) return;
-    shouldAutoScrollRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 48;
-  }, []);
+  const accumulated = useRef('');
+  useFollowAnswer(messagesScrollRef, messages.filter(m => m.role === 'user').length);
+  useEffect(() => () => abortRef.current?.(), []);
 
   const handleSend = (text?: string) => {
     const msg = (text || input).trim();
     if (!msg || streaming) return;
 
-    shouldAutoScrollRef.current = true;
     const userMsg: DirectChatMessage = { role: 'user', content: msg };
     const newMessages = [...messages, userMsg];
     setMessages(newMessages);
@@ -434,38 +420,39 @@ function TestChatPanel({
       ...newMessages.slice(0, -1), // 除了最后一条 user
     ];
 
+    accumulated.current = '';
+    let live = true;
+    const finish = (error?: string) => {
+      if (!live) return;
+      live = false;
+      const content = [accumulated.current, error].filter(Boolean).join('\n\n');
+      if (content) setMessages(msgs => [...msgs, { role: 'assistant', content }]);
+      setStreamingText('');
+      setStreaming(false);
+      abortRef.current = null;
+    };
     const unsubscribe = streamDirectChat({
       message: msg,
       history,
       attachmentIds: knowledgeBaseIds.length > 0 ? knowledgeBaseIds : undefined,
       onText: (content) => {
-        setStreamingText((prev) => prev + content);
+        if (!live) return;
+        accumulated.current += content;
+        setStreamingText(accumulated.current);
       },
-      onError: (error) => {
-        setStreamingText((prev) => prev || `[错误] ${error}`);
-        setStreaming(false);
-      },
-      onDone: () => {
-        setStreaming(false);
-        setStreamingText((prev) => {
-          if (prev) {
-            setMessages((msgs) => [...msgs, { role: 'assistant', content: prev }]);
-          }
-          return '';
-        });
-      },
+      onError: error => finish(`未能完成回答：${error}`),
+      onDone: () => finish(),
     });
-
-    abortRef.current = unsubscribe;
+    abortRef.current = () => { live = false; unsubscribe(); };
   };
 
   const handleStop = () => {
     abortRef.current?.();
+    abortRef.current = null;
     setStreaming(false);
-    if (streamingText) {
-      setMessages((msgs) => [...msgs, { role: 'assistant', content: streamingText }]);
-      setStreamingText('');
-    }
+    const content = accumulated.current;
+    if (content) setMessages(msgs => [...msgs, { role: 'assistant', content }]);
+    setStreamingText('');
   };
 
   const handleReset = () => {
@@ -474,7 +461,6 @@ function TestChatPanel({
     setStreamingText('');
     setStreaming(false);
     setInput('');
-    shouldAutoScrollRef.current = true;
   };
 
   return (
@@ -482,7 +468,6 @@ function TestChatPanel({
       {/* 对话区域 */}
       <div
         ref={messagesScrollRef}
-        onScroll={handleConversationScroll}
         className="flex-1 min-h-0 overflow-auto p-4 space-y-3"
       >
         {/* 欢迎消息 */}
@@ -510,81 +495,17 @@ function TestChatPanel({
           </div>
         )}
 
-        {/* 消息列表 */}
-        {messages.map((msg, i) => (
-          <div key={i} className={`flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}>
-            <div
-              className={cn(
-                'max-w-[85%] p-3 rounded-xl text-[12px] leading-relaxed whitespace-pre-wrap',
-                msg.role === 'user'
-                  ? 'rounded-tr-sm'
-                  : 'surface-inset rounded-tl-sm text-token-secondary'
-              )}
-              style={msg.role === 'user'
-                ? { background: 'var(--button-primary-bg)', color: 'var(--button-primary-fg)' }
-                : undefined}
-            >
-              {msg.content}
-            </div>
-          </div>
-        ))}
-
-        {/* 流式输出中 */}
-        {streaming && (
-          <div className="flex justify-start">
-            <Surface
-              variant="inset"
-              className="max-w-[85%] p-3 rounded-xl rounded-tl-sm text-[12px] leading-relaxed whitespace-pre-wrap text-token-secondary"
-            >
-              {streamingText ? (
-                <StreamingText text={streamingText} streaming={streaming} />
-              ) : (
-                <span className="flex items-center gap-2 text-token-muted">
-                  <MapSpinner size={12} /> 思考中...
-                </span>
-              )}
-            </Surface>
-          </div>
-        )}
-
-        <div ref={messagesEndRef} />
+        {messages.map((msg, i) => msg.role === 'user'
+          ? <UserRow key={i} text={msg.content} />
+          : <AiRow key={i} text={msg.content} />)}
+        {streaming && <AiRow text={streamingText} streaming />}
       </div>
-
-      {/* 输入区域 */}
-      <div className="bg-token-nested border-t border-token-subtle p-3">
-        <div className="flex items-center gap-2">
-          <button
-            onClick={handleReset}
-            className="p-2 rounded-lg transition-colors hover-bg-soft flex-shrink-0 text-token-muted"
-            title="清空对话"
-          >
-            <RotateCcw size={14} />
-          </button>
-          <div className="surface-inset flex-1 flex items-center gap-2 px-3 py-2 rounded-xl">
-            <input
-              type="text"
-              value={input}
-              onChange={(e) => setInput(e.target.value)}
-              onKeyDown={(e) => e.key === 'Enter' && !e.shiftKey && handleSend()}
-              placeholder="输入消息测试智能体..."
-              disabled={streaming}
-              className="flex-1 bg-transparent text-token-primary text-[12px] outline-none"
-            />
-            {streaming ? (
-              <button onClick={handleStop} className="p-1 rounded-lg hover-bg-soft text-token-error">
-                <Square size={14} />
-              </button>
-            ) : (
-              <button
-                onClick={() => handleSend()}
-                disabled={!input.trim()}
-                className={cn('p-1 rounded-lg hover-bg-soft transition-colors', input.trim() ? 'text-token-accent' : 'text-token-muted-faint')}
-              >
-                <Send size={14} />
-              </button>
-            )}
-          </div>
-        </div>
+      <div className="shrink-0 p-3">
+        <AiComposer value={input} onChange={setInput} placeholder="输入消息测试智能体"
+          onSubmit={() => handleSend()} onStop={handleStop} busy={streaming} disabled={!input.trim()}
+          leading={<button type="button" className="ai-tool" onClick={handleReset} aria-label="清空对话" title="清空对话">
+            <RotateCcw size={16} />
+          </button>} />
       </div>
     </div>
   );
@@ -1376,7 +1297,7 @@ export function QuickCreateWizard() {
             <div className="flex-1 overflow-auto p-5">
               <pre className="text-token-secondary text-[12px] font-mono leading-relaxed whitespace-pre-wrap">
                 {polishedPrompt ? (
-                  <StreamingText text={polishedPrompt} streaming={polishing} mode="blur" />
+                  <StreamingText text={polishedPrompt} streaming={polishing} />
                 ) : '正在生成...'}
               </pre>
             </div>

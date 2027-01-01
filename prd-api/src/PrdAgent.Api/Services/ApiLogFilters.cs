@@ -25,45 +25,50 @@ internal static partial class ApiLogQueries
     internal static bool IncludeFilterOptions(BsonDocument group, FilterDefinition<ApiRequestLog> filter, OpenTime cutoff)
     {
         if (DefaultPaths(filter, cutoff) is not { } paths) return false;
-
-        // CDS MongoDB 8.0 的表达式 $in 会让分组退出槽式执行。按有序路径折半，叶子仍做完整等值判断。
-        var values = paths.Select(p => p.AsString).Order(StringComparer.Ordinal).ToArray();
-        BsonDocument Contains(int start, int end)
-        {
-            if (end - start == 1) return new("$eq", new BsonArray { "$Path", values[start] });
-            var mid = (start + end) / 2;
-            return new("$cond", new BsonArray
-            {
-                new BsonDocument("$lt", new BsonArray { "$Path", values[mid] }),
-                Contains(start, mid), Contains(mid, end)
-            });
-        }
-        // 查询谓词会匹配数组里的任意元素。旧格式在同一次读取中取交集，不把整组再读一遍。
-        static BsonDocument Matches(string field, BsonArray options, BsonDocument scalar) =>
-            new("$cond", new BsonArray
-            {
-                new BsonDocument("$isArray", field),
-                new BsonDocument("$ne", new BsonArray
-                {
-                    new BsonDocument("$setIntersection", new BsonArray { field, options }), new BsonArray()
-                }),
-                scalar
-            });
-        // 大多数请求位于最后一个排除路径之后，先用上界排除这部分比较。
-        var excludedPath = new BsonDocument("$cond", new BsonArray
-        {
-            new BsonDocument("$gt", new BsonArray { "$Path", values[^1] }), false, Contains(0, values.Length)
-        });
-        // 只把已结束记录的选项作为后续增量的固定部分。进行中记录被替换后可能换名。
-        group["_id"] = new BsonDocument("$cond", new BsonArray
-        {
-            Matches("$Status", new BsonArray { "running" }, new BsonDocument("$eq", new BsonArray { "$Status", "running" })),
-            "running",
-            new BsonDocument("$cond", new BsonArray { Matches("$Path", paths, excludedPath), BsonNull.Value, VisibleAt(cutoff) })
-        });
+        group["_id"] = DefaultVisibility(paths, cutoff);
         group["AppName"] = new BsonDocument("$addToSet", "$AppName");
         group["ClientType"] = new BsonDocument("$addToSet", "$ClientType");
         return true;
+    }
+
+    internal static BsonDocument DefaultVisibility(BsonArray paths, OpenTime cutoff, BsonDateTime? before = null,
+        bool noRunning = false)
+    {
+        var path = MatchesAny("$Path", paths);
+        var state = new BsonDocument("$cond", new BsonArray { path, BsonNull.Value, VisibleAt(cutoff, before) });
+        // 只允许已核对进行中索引的历史前段省去末尾的 Status 字段。首屏仍逐行判断。
+        if (before != null && noRunning) return state;
+        return new BsonDocument("$cond", new BsonArray { IsRunning(), "running", state });
+    }
+
+    private static BsonDocument IsRunning() => MatchesAny("$Status", new BsonArray { "running" });
+
+    private static BsonDocument MatchesAny(string field, BsonArray options)
+    {
+        // 当前固定项是 ASCII。其他字符不能假定 .NET UTF-16 与 BSON 的排序相同。
+        var values = options.Select(p => p.AsString).Order(StringComparer.Ordinal).ToArray();
+        BsonDocument Compare(string op, string value) => new(op, new BsonArray { field, value });
+        static BsonDocument If(BsonDocument condition, BsonValue yes, BsonValue no) =>
+            new("$cond", new BsonArray { condition, yes, no });
+        BsonDocument Contains(int start, int end)
+        {
+            if (end - start == 1) return Compare("$eq", values[start]);
+            var mid = (start + end) / 2;
+            return If(Compare("$lt", values[mid]), Contains(start, mid), Contains(mid, end));
+        }
+
+        // 聚合比较按 BSON 类型顺序，数组大于字符串，必走末支。旧数组仍按任一元素匹配。
+        var intersection = new BsonDocument("$ne", new BsonArray
+        {
+            new BsonDocument("$setIntersection", new BsonArray { field, options }), new BsonArray()
+        });
+        var array = new BsonDocument("$isArray", field);
+        // MongoDB 8.0 的表达式 $in 会让常规分组退出槽式执行。
+        if (values.Any(v => !System.Text.Ascii.IsValid(v)))
+            return If(array, intersection, new BsonDocument("$in", new BsonArray { field, options }));
+        var last = If(array, intersection, Compare("$eq", values[^1]));
+        return If(Compare("$lt", values[0]), false, values.Length == 1
+            ? last : If(Compare("$gt", values[^2]), last, Contains(0, values.Length - 1)));
     }
 
     // 历史行只累加分组计数，不对每条旧日志执行两个去重器和窗口排名。

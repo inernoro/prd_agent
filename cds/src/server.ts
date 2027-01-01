@@ -1155,6 +1155,8 @@ function buildApiLabelIndex() {
     // 项目级资源占用排行（系统级运维视图，2026-06-23）
     'GET /cds-system/resource-usage': '查看资源占用',
     // 自建存活监控 / 状态页（2026-07-27）
+    'GET /uptime/perception': '查看感知结果',
+    'POST /uptime/perception/respond': '登记感知处理',
     'GET /uptime/summary': '查看存活总览',
     'GET /uptime/incidents': '列出存活故障',
     'GET /uptime/incidents/:id': '查看故障通知上下文',
@@ -5679,7 +5681,8 @@ export function createServer(deps: ServerDeps): express.Express {
 
   // ── Activity stream SSE endpoint ──
   app.get('/api/activity-stream', (req, res) => {
-    res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'close' });
+    res.setHeader('Content-Type', 'text/event-stream');
+    res.writeHead(200, { 'Cache-Control': 'no-cache', Connection: 'close' });
     res.flushHeaders();
     activityClients.add(res);
     // Send buffered history

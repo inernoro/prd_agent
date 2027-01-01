@@ -1504,6 +1504,8 @@ describe('已发布的演示、评论和交付布局', () => {
       await list.waitFor();
 
       await page.setViewportSize({ width: 1280, height: 800 });
+      // 宽度改变时 CSS 先切到桌面，操作栏要等 resize 后才从移动顶栏移回稿件页头。
+      await page.locator('.dw-head--draft > .dw-draft-bar').waitFor({ state: 'visible' });
       const desktop = await measure();
       expect(desktop.overflow).toBe(0);
       expect(desktop.height).toBe(desktop.actions + 1);
@@ -2392,6 +2394,66 @@ describe('已发布的演示、评论和交付布局', () => {
       expect(await folder.locator('strong').evaluate(el => getComputedStyle(el).whiteSpace)).toBe('nowrap');
     });
   });
+
+  it('画板和无图稿件按可见区域绘制，离屏仍保留标题、打开链接及尺寸', async () => {
+    const frames = Array.from({ length: 4 }, (_, i) => ({
+      id: 'frame-' + i, code: 'A-' + i, title: '屏幕 ' + i, file: 'screen-' + i + '.html',
+      x: 900 * i, y: 0, width: 800, height: 600,
+    }));
+    const library: DesignWorkspace = {
+      ...workspace,
+      designs: Array.from({ length: 19 }, (_, i) => ({
+        id: 'DSN-art-' + i, projectId, comments: [], runs: [],
+        versions: [{ ...first, title: '无图稿件 ' + i, screens: [currentScreen], renders: undefined,
+          createdAt: new Date(Date.parse(at) - i * 2000).toISOString() }],
+      })),
+      boards: Array.from({ length: 19 }, (_, i) => ({
+        id: 'BRD-art-' + i, projectId, title: '设计画板 ' + i, author, visibility: 'team',
+        defaultLayout: 'row', deviceHint: '', frames, createdAt: at,
+        updatedAt: new Date(Date.parse(at) - i * 2000 - 1000).toISOString(),
+      })),
+    };
+    const css = await layoutStyles(design('', library), [...draftHeaderStyles, 'web/src/pages/design-workspace/design-board.css']);
+    for (const [width, observer] of [[1280, true], [390, true], [850, false]] as const) {
+      await withDesignBrowser(() => library, async (page, commands) => {
+        await page.route(url => url.pathname === '/design', route => route.fulfill({ contentType: 'text/html', body:
+          '<!doctype html><html data-theme="light"><head><meta charset="UTF-8"><style>' + css + '</style></head>' +
+          '<body><div id="root"></div><script src="/fixture-design.js"></script></body></html>',
+        }));
+        if (!observer) await page.addInitScript(() => Object.defineProperty(window, 'IntersectionObserver', { value: undefined }));
+        await page.goto(browserDesignUrl());
+        const art = page.locator('.dw-thumb svg:is(.db-board-svg-thumb,.db-doc-svg-thumb)');
+        await art.first().waitFor();
+        expect(await art.count()).toBe(38);
+        const firstArt = art.first(), lastArt = art.last();
+        await expect.poll(() => firstArt.locator('rect').count()).toBeGreaterThan(0);
+        const firstKind = await firstArt.getAttribute('class');
+        const lastKind = await lastArt.getAttribute('class');
+        expect(firstKind).not.toBe(lastKind);
+        const lastCard = page.locator('.dw-design-card').filter({ has: page.locator('svg.' + lastKind) }).last();
+        const href = await lastCard.locator('.dw-card-cover').getAttribute('href');
+        expect(href).toBeTruthy();
+        expect(await lastCard.locator('.dw-card-title').textContent()).toBeTruthy();
+        const size = () => lastArt.evaluate(el => [el.clientWidth, el.clientHeight]);
+        const before = await size();
+        expect(Math.min(...before)).toBeGreaterThan(0);
+        if (observer) expect(await lastArt.locator('*').count()).toBe(0);
+        else expect(await lastArt.locator('rect').count()).toBeGreaterThan(0);
+        await lastArt.scrollIntoViewIfNeeded();
+        const rect = lastArt.locator('rect').first();
+        await rect.waitFor({ state: 'attached' });
+        expect(await size()).toEqual(before);
+        expect(await lastCard.locator('.dw-card-cover').getAttribute('href')).toBe(href);
+        const fill = await rect.getAttribute('fill');
+        await page.evaluate(() => { document.documentElement.dataset.theme = 'dark'; });
+        await expect.poll(() => rect.getAttribute('fill')).not.toBe(fill);
+        await firstArt.scrollIntoViewIfNeeded();
+        expect(await firstArt.locator('rect').count()).toBeGreaterThan(0);
+        expect(await lastArt.locator('rect').count()).toBeGreaterThan(0);
+        expect(commands).toHaveLength(0);
+      }, { viewport: { width, height: 600 } });
+    }
+  }, 45_000);
 
   it('稿件封面只加载到邻近区域，跳到末尾能看到正确图片，往返与缺少观察器都可用', async () => {
     const drafts: DesignEntry[] = Array.from({ length: 24 }, (_, i) => ({
@@ -3372,8 +3434,20 @@ it('多人追加画框后演示仍能直达最后一帧，切换和变宽变窄�
       });
     };
     await check('E40');
+    // 跨屏首尾切换不得先展示选中态，再用多帧动画穿越整条胶片。
+    await page.getByTestId('present-tab-E1').evaluate(tab => {
+      const observer = new MutationObserver(() => {
+        if (tab.getAttribute('aria-pressed') !== 'true') return;
+        const track = tab.parentElement!.getBoundingClientRect();
+        const active = tab.getBoundingClientRect();
+        tab.dataset.visibleOnSelection = String(active.left >= track.left - 2 && active.right <= track.right + 2);
+        observer.disconnect();
+      });
+      observer.observe(tab, { attributes: true, attributeFilter: ['aria-pressed'] });
+    });
     await page.getByTestId('present-next-btn').click();
     await check('E1');
+    expect(await page.getByTestId('present-tab-E1').getAttribute('data-visible-on-selection')).toBe('true');
     await page.getByTestId('present-prev-btn').click();
     await check('E40');
     for (const width of [1440, 1181, 820, 320]) {
@@ -4540,6 +4614,43 @@ describe('工程规划与设计 V2 前端回归', () => {
       expect(await trigger.getAttribute('aria-expanded')).toBe('false');
       expect(commands).toHaveLength(0);
     }, { viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' });
+  }, 25_000);
+
+  it('全屏框架切换菜单在矮屏内可滚动，退出恢复焦点，切换清除旧版本', async () => {
+    const input = structuredClone(workspace);
+    input.frameworks.push(...Array.from({ length: 16 }, (_, i) => ({
+      ...input.frameworks[0], id: 'FW-option-' + i,
+      versions: input.frameworks[0].versions.map(v => ({ ...v, title: '项目框架 ' + i })),
+    })));
+    await withDesignBrowser(() => input, async (page, commands) => {
+      await page.goto(browserDesignUrl({ mode: 'canvas', framework: frameworkId, version: '1' }));
+      const trigger = page.getByTestId('canvas-fw-switcher');
+      await trigger.waitFor();
+      await applyFixtureStyles(page, await layoutStyles(await page.content(), [
+        ...draftStyles, 'web/src/pages/design-workspace/design-framework-v2.css',
+      ]));
+      const menu = page.getByRole('menu', { name: '切换系统设计框架' });
+      await trigger.click();
+      await menu.waitFor();
+      expect(await menu.getByRole('menuitem').count()).toBe(input.frameworks.length);
+      await expect.poll(() => menu.evaluate(node => {
+        const box = node.getBoundingClientRect();
+        return node.hasAttribute('data-cds-anchored-popover') && box.left >= 7 && box.right <= innerWidth - 7 &&
+          box.top >= 7 && box.bottom <= innerHeight - 7 && node.scrollHeight > node.clientHeight;
+      })).toBe(true);
+      await page.keyboard.press('Tab');
+      expect(await menu.getByRole('menuitem').first().evaluate(el => el === document.activeElement)).toBe(true);
+      await page.keyboard.press('Escape');
+      await menu.waitFor({ state: 'detached' });
+      expect(await trigger.evaluate(el => el === document.activeElement)).toBe(true);
+      await trigger.click();
+      await menu.getByTestId('canvas-sys-FW-option-15').click();
+      await menu.waitFor({ state: 'detached' });
+      await expect.poll(() => new URL(page.url()).searchParams.get('framework')).toBe('FW-option-15');
+      expect(new URL(page.url()).searchParams.has('version')).toBe(false);
+      expect(await trigger.innerText()).toContain('项目框架 15');
+      expect(commands).toHaveLength(0);
+    }, { viewport: { width: 1366, height: 320 }, reducedMotion: 'reduce' });
   }, 25_000);
 
   it('已发布框架待采用时可读，保留模块默认和稿件绑定，成员采用后才提示升级', async () => {

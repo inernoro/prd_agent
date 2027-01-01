@@ -1,5 +1,6 @@
+import { AiComposer } from '@/components/design/AiComposer';
 import { useState, useEffect, useCallback } from 'react';
-import { GitCompare, Loader2, Trash2, History, Play, Github, AlertTriangle, FileCode } from 'lucide-react';
+import { GitCompare, Loader2, Trash2, History, Github, AlertTriangle, FileCode } from 'lucide-react';
 import { useSseStream } from '@/lib/useSseStream';
 import { MarkdownContent } from '@/components/ui/MarkdownContent';
 import {
@@ -32,7 +33,7 @@ export function DiffTab() {
   const [builtinRepos, setBuiltinRepos] = useState<ChannelTraceCodeScanRepo[]>([]);
   const [tokenConfigured, setTokenConfigured] = useState(true);
 
-  const { phase, phaseMessage, typing, isStreaming, start, reset } = useSseStream({
+  const { phase, phaseMessage, typing, isStreaming, start, reset, abort } = useSseStream({
     url: diffCompareUrl,
     method: 'POST',
     onEvent: {
@@ -150,28 +151,13 @@ export function DiffTab() {
             placeholder="对比任务标题（可选），如：窜货判定逻辑核对"
             className="w-full rounded-lg bg-token-nested border border-token-subtle px-3 py-2 text-sm text-token-primary placeholder-token-muted focus:outline-none focus:border-emerald-500/40"
           />
-          <textarea
-            value={description}
-            onChange={(e) => setDescription(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) compare();
-            }}
-            rows={4}
-            placeholder="具体描述要核对的功能/业务规则，越具体越好（涉及的实体、流程、边界、状态流转）。子 agent 会按描述去两个仓库里找相关代码再做异同分析。（Ctrl/⌘+Enter 开始）"
-            className="w-full resize-y rounded-lg bg-token-nested border border-token-subtle px-3 py-2 text-sm text-token-primary placeholder-token-muted leading-relaxed focus:outline-none focus:border-emerald-500/40"
-          />
+          <AiComposer value={description} onChange={setDescription} placeholder="描述要对比的功能或业务规则"
+            onSubmit={compare} sendLabel="开始分析" showLabel disabled={!description.trim()} busy={isStreaming}
+            onStop={abort} stopLabel="停止接收" />
           <div className="flex items-center justify-between">
             <div className="text-[11px] text-token-muted font-mono">
               {resultModel?.model ? `● ${resultModel.model}${resultModel.platform ? ` · ${resultModel.platform}` : ''}` : ''}
             </div>
-            <button
-              onClick={compare}
-              disabled={isStreaming || !description.trim()}
-              className="shrink-0 inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-emerald-500/15 text-[color:var(--accent-fg-success)] text-sm hover:bg-emerald-500/25 disabled:opacity-40 disabled:cursor-not-allowed"
-            >
-              {isStreaming ? <Loader2 className="w-4 h-4 animate-spin" /> : <Play className="w-4 h-4" />}
-              开始分析
-            </button>
           </div>
         </div>
 
@@ -237,7 +223,7 @@ export function DiffTab() {
           )}
           {resultText ? (
             <div className="rounded-xl bg-token-nested border border-token-subtle px-4 py-3">
-              <MarkdownContent content={resultText} variant="reading" />
+              <MarkdownContent content={resultText} streaming={isStreaming} />
             </div>
           ) : (
             !isStreaming &&

@@ -14,6 +14,8 @@ import {
 } from './stable-smoke-results.mjs';
 import { renderVisualPlan } from './stable-smoke-visual-plan.mjs';
 import { buildStableSmokeAuthHeaders } from './stable-smoke-signature.mjs';
+import { recipientTag } from './stable-smoke-notify.mjs';
+import { inspectionFailure, syncInspections } from './stable-smoke-inspections.mjs';
 
 const scriptDir = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(scriptDir, '..');
@@ -29,6 +31,8 @@ const valueOptions = new Set([
   '--visual-manifest',
   '--production-visual-manifest',
   '--report-url',
+  '--inspection-mode',
+  '--inspection-gateway-log',
 ]);
 const flagOptions = new Set(['--force-unlock', '--cds-only', '--production-only', '--dry-run', '--preflight', '--help']);
 export const productionReadOnlyGrep = '\\[CORE-001\\]';
@@ -51,8 +55,13 @@ export const runnerHelpText = `稳定冒烟本地运行器
   --visual-manifest <路径> 指定本轮真人浏览器视觉取证 manifest；完整运行必填
   --production-visual-manifest <路径> 指定 CDS 门禁通过后采集的正式环境视觉 manifest
   --report-url <地址>  使用已归档的 HTTPS 验收报告地址；缺省时自动归档到 CDS 验收中心
+  --inspection-mode <preview|apply> 整轮归档后只读核对或授权回填 CDS 巡检，不指定则不连接巡检
+  --inspection-gateway-log <路径> 只读取同轮正式网关 /gw/logs 完整导出，须配合 --inspection-mode
   --force-unlock       仅在确认原进程已结束或锁损坏时清理遗留互斥锁
   --help               显示本说明
+
+已获授权的调度可在归档后调用 node scripts/stable-smoke-inspections.mjs --run-dir <本轮目录>
+读取已有巡检和本轮证据。默认只读，具体回填要求见该命令 --help。
 `;
 
 export function parseRunnerArgs(argv) {
@@ -76,6 +85,12 @@ export function parseRunnerArgs(argv) {
   if (flags.has('--cds-only') && flags.has('--production-only')) {
     throw new Error('--cds-only 与 --production-only 不能同时使用');
   }
+  if (values['--inspection-mode'] || values['--inspection-gateway-log']) {
+    if (!['preview', 'apply'].includes(values['--inspection-mode'])
+      || ['--preflight', '--dry-run', '--cds-only', '--production-only'].some(option => flags.has(option))) {
+      throw new Error('--inspection-mode 只允许双环境实测使用 preview 或 apply');
+    }
+  }
   if (values['--cds-main-id'] && (!flags.has('--cds-only')
     || !(flags.has('--preflight') || flags.has('--dry-run')) || flags.has('--force-unlock'))) {
     throw new Error('--cds-main-id 只允许配合 --cds-only 预检或生成计划，不能执行部署、测试或解锁');
@@ -84,6 +99,15 @@ export function parseRunnerArgs(argv) {
     has: (name) => flags.has(name),
     read: (name, fallback = '') => values[name] || fallback,
   };
+}
+
+export async function runInspectionBridge(options, runDir, env, dependencies = {}) {
+  const mode = options.read('--inspection-mode');
+  if (!mode) return undefined;
+  // 桥接失败与业务实测分账，不能进入运行器的兜底通知并重复打扰收件人。
+  return syncInspections({
+    ...dependencies, runDir, env, gatewayLog: options.read('--inspection-gateway-log'), apply: mode === 'apply',
+  }).catch(inspectionFailure);
 }
 
 export function parseEnvFile(text) {
@@ -735,11 +759,13 @@ function runPlaywright(environment, values, runDir, grep = '') {
     '--dir', 'e2e', 'exec', 'playwright', 'test', 'specs/stable-smoke.spec.ts',
   ];
   if (grep) args.push('--grep', grep);
+  const startedAt = new Date().toISOString();
   const result = command('pnpm', args, { env, stdio: 'inherit', encoding: undefined });
+  const finishedAt = new Date().toISOString();
   const sanitization = [resultPath, testResultPath]
     .map(path => sanitizeStableSmokeArtifactTree(path))
     .reduce((total, item) => ({ scanned: total.scanned + item.scanned, changed: total.changed + item.changed }), { scanned: 0, changed: 0 });
-  return { status: result.status ?? 1, resultPath, htmlPath, testResultPath, sanitization };
+  return { status: result.status ?? 1, resultPath, htmlPath, testResultPath, sanitization, startedAt, finishedAt };
 }
 
 const folderRegressionCaseIds = [
@@ -1868,6 +1894,10 @@ async function main() {
       const execution = runPlaywright(environment, values, runDir, effectiveGrep);
       executions.push({
         ...buildExecutionRecord(environment, execution),
+        ...(environment === 'production' && URL.canParse(values.STABLE_SMOKE_PROD_GW_BASE_URL) ? {
+          gatewayOrigin: new URL(values.STABLE_SMOKE_PROD_GW_BASE_URL).origin,
+          signedIdentity: hasStableSmokeSigningIdentity('STABLE_SMOKE_PROD', values),
+        } : {}),
         grep: effectiveGrep,
         requiredCaseIds: plannedCaseIdsForEnvironment(plan, environment),
         policy: environment === 'production' ? productionSafetyGate.mode : 'full',
@@ -2126,6 +2156,10 @@ async function main() {
         });
         return {
           ...target,
+          ...(delivery.status === 3 ? {
+            targetDeniedAt: new Date().toISOString(),
+            recipientTag: recipientTag(runId, values.STABLE_SMOKE_NOTIFY_TARGET_USERNAME),
+          } : {}),
           status: delivery.status === 0 ? 'sent' : 'delivery-failed',
           result: delivery.status === 0 ? readJsonFromText(delivery.stdout) : undefined,
           error: delivery.status === 0
@@ -2147,11 +2181,14 @@ async function main() {
       summaryDocument.deliveryFailure = '非通过报告未能完成“在线归档后定向通知”的交付闭环';
     }
     writeFileSync(summaryPath, `${JSON.stringify(summaryDocument, null, 2)}\n`, 'utf8');
+    const inspections = await runInspectionBridge(options, runDir, values);
+    if (inspections && !inspections.ok) process.exitCode = 2;
 
     process.stdout.write(`${JSON.stringify({
       runId,
       runDir,
       verdict: summaryDocument.verdict,
+      inspections,
       coverage: summary,
       archive: summaryDocument.archive,
       notification: summaryDocument.notification,
@@ -2170,7 +2207,9 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   try {
     await main();
   } catch (error) {
-    if (process.argv.includes('--preflight') || process.argv.includes('--cds-main-id')) {
+    if (error?.message?.startsWith('--inspection-mode')) {
+      process.stderr.write('巡检参数无效，请按 --help 核对，未执行测试或通知。\n');
+    } else if (process.argv.includes('--preflight') || process.argv.includes('--cds-main-id')) {
       process.stderr.write('预检未完成，请核查预检参数和所选分支。未执行测试或通知。\n');
     } else {
       await deliverUnhandledFailure(process.argv.slice(2), error);

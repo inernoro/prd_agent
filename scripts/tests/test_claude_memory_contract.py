@@ -52,6 +52,7 @@ TASK_ROUTES = {
     "miduo-review-lens": ".claude/skills/map-design/SKILL.md",
     "pre-merge-recheck": ".claude/skills/game-over/SKILL.md",
     "predicate-and-wiring-discipline": "scripts/tests/test_claude_memory_contract.py",
+    "sunset-and-continuity": ".claude/skills/sunset-plan/SKILL.md",
 }
 
 # Keys seen in the wild that Claude Code does NOT honour. Listing them by name

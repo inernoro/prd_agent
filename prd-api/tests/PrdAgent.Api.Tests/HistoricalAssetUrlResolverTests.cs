@@ -18,6 +18,11 @@ using Xunit.Abstractions;
 
 namespace PrdAgent.Api.Tests;
 
+// 真实时钟验证 3.8 秒整页预算和取消。不要让其他测试集合占满线程池，延迟计时器回调。
+[CollectionDefinition(nameof(HistoricalAssetProbeTiming), DisableParallelization = true)]
+public sealed class HistoricalAssetProbeTiming;
+
+[Collection(nameof(HistoricalAssetProbeTiming))]
 public class HistoricalAssetUrlResolverTests(ITestOutputHelper output)
 {
     [Fact]
@@ -273,6 +278,26 @@ public class HistoricalAssetUrlResolverTests(ITestOutputHelper output)
     {
         HistoricalAssetUrlResolver.ResolveLegacyPublicBaseUrl(Config("local")).ShouldBeNull();
         HistoricalAssetUrlResolver.ResolveLegacyPublicBaseUrl(Config("tencentCos")).ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task 单张访问保留独立超时且不消耗整页预算()
+    {
+        var transport = new SlowProbe();
+        var rows = new System.Collections.Concurrent.ConcurrentQueue<ApiRequestLog>();
+        var audit = new Mock<IMongoCollection<ApiRequestLog>>();
+        audit.Setup(x => x.InsertOneAsync(It.IsAny<ApiRequestLog>(), It.IsAny<InsertOneOptions>(), It.IsAny<CancellationToken>()))
+            .Callback<ApiRequestLog, InsertOneOptions, CancellationToken>((row, _, _) => rows.Enqueue(row)).Returns(Task.CompletedTask);
+        using var resolver = new HistoricalAssetUrlResolver(Config(), transport, auditLogs: audit.Object);
+        var original = $"https://expired.example/{Key}";
+        using var caller = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+        var result = await resolver.ResolveAttachmentUrlAsync(new DefectAttachment { Url = original, FileSize = 42 }, caller.Token);
+        result.ShouldBe(original);
+        caller.IsCancellationRequested.ShouldBeFalse();
+        transport.Active.ShouldBe(0);
+        var row = Assert.Single(rows);
+        row.Status.ShouldBe("timeout");
+        row.ErrorCode.ShouldBe("upstream_timeout");
     }
 
     [Fact]

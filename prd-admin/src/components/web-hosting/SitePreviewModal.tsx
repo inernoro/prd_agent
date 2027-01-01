@@ -382,7 +382,7 @@ export default function SitePreviewModal({
             )}
             {/* 加载慢：角标提示，不遮挡内容。措辞只说「较慢」，不谎报「失败」。 */}
             {!managedCodeVideo && loading && slow && !errored && (
-              <div className="absolute left-3 bottom-3 z-10 flex items-center gap-2 rounded-lg border border-token-subtle bg-token-card px-3 py-1.5 text-[12px] text-token-secondary shadow-lg backdrop-blur-sm">
+              <div className="absolute left-3 bottom-3 z-10 flex items-center gap-2 rounded-lg border border-token-subtle bg-token-dialog px-3 py-1.5 text-[12px] text-token-secondary shadow-lg backdrop-blur-sm">
                 <MapSpinner size={14} />
                 <span>加载较慢，内容可能仍在陆续显示</span>
                 <button onClick={handleOpenExternal} disabled={!previewSource.src} title={previewSource.src ? '新窗口打开' : '该历史快照仅支持页内预览'} className="text-blue-400 hover:text-blue-300">

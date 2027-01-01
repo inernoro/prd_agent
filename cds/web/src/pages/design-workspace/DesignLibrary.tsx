@@ -6,7 +6,7 @@ import { SurfaceCard } from '@/components/layout/SurfaceCard';
 import { useEffect, useRef, useState, type DragEvent as ReactDragEvent, type ReactNode } from 'react';
 import type { DesignComment, DesignEntry, DesignModuleRef, DesignRequirement, DesignTheme, DesignVersion, DesignViewerState, DesignWorkspace } from '../../../../src/shared/design-workspace';
 import { charterOf, FrameworkBadge, FrameworkPreview, FrameworkStatus, frameworkTabs, frameworkUses } from './DesignFrameworkCards';
-import { LibraryCoverImage } from './LibraryCoverImage';
+import { LibraryCoverImage, LibraryCoverSvg } from './LibraryCoverImage';
 import { DesignFrameworkHub } from './DesignPanels';
 import { DesignRequirementList } from './DesignRequirements';
 import { designWayLibraryPath } from './DesignQuestionView';
@@ -480,7 +480,17 @@ function usePageTheme(): DesignTheme {
   return theme;
 }
 
-function DesignMicroCoverSvg({ entry, version, theme }: { entry?: DesignEntry; version: DesignVersion; theme: DesignTheme }) {
+type DesignArtworkProps = { entry?: DesignEntry; version: DesignVersion; theme: DesignTheme };
+
+function DesignMicroCoverSvg({ folder, ...props }: DesignArtworkProps & { folder?: boolean }) {
+  return (
+    <LibraryCoverSvg folder={folder} className="db-doc-svg-thumb" viewBox="0 0 240 142" preserveAspectRatio="xMidYMid meet">
+      <DesignArtwork {...props} />
+    </LibraryCoverSvg>
+  );
+}
+
+function DesignArtwork({ entry, version, theme }: DesignArtworkProps) {
   const key = `${entry?.designKey ?? ''} ${version.framework ?? ''} ${entry?.scope?.moduleId ?? ''}`.toLowerCase();
   const isSplit = key.includes('record') || key.includes('visual');
   const isMobile = key.includes('mobile') || key.includes('field');
@@ -496,7 +506,7 @@ function DesignMicroCoverSvg({ entry, version, theme }: { entry?: DesignEntry; v
   const cta = '#e05d26';
 
   return (
-    <svg className="db-doc-svg-thumb" viewBox="0 0 240 142" preserveAspectRatio="xMidYMid meet" aria-hidden="true">
+    <>
       <rect x="0.5" y="0.5" width="239" height="141" rx="4.5" fill={pageBg} stroke={pageBorder} strokeWidth="1" />
       <rect x="1" y="1" width="238" height="22" rx="4" fill={pageHead} />
       <line x1="1" y1="23" x2="239" y2="23" stroke={pageBorder} strokeWidth="1" />
@@ -544,7 +554,7 @@ function DesignMicroCoverSvg({ entry, version, theme }: { entry?: DesignEntry; v
       <text x="228" y="135" textAnchor="end" fill={inkMuted} fontSize="7.5" fontFamily="var(--cds-font-mono)">
         V{version.version}
       </text>
-    </svg>
+    </>
   );
 }
 
@@ -565,7 +575,7 @@ function DesignCover({ projectId, entry, version, theme, pending, richFallback, 
         onError={!folder && richFallback ? () => setFailedSrc(src) : undefined} />;
     }
   }
-  if (richFallback) return <DesignMicroCoverSvg entry={entry} version={version} theme={theme} />;
+  if (richFallback) return <DesignMicroCoverSvg folder={folder} entry={entry} version={version} theme={theme} />;
   return <span className="dw-mini-empty" aria-hidden>{pending ? '封面生成中' : <Layers size={16} />}</span>;
 }
 
@@ -611,7 +621,17 @@ function resolveBoardBrandKind(board: DesignBoardEntry): 'cds' | 'map' | 'llmgw'
   return detectExplicitBoardBrandKind(board) ?? 'cds';
 }
 
-function BoardMiniThumbnail({ board, theme }: { board: DesignBoardEntry; theme: DesignTheme }) {
+type BoardArtworkProps = { board: DesignBoardEntry; theme: DesignTheme };
+
+function BoardMiniThumbnail({ folder, ...props }: BoardArtworkProps & { folder?: boolean }) {
+  return (
+    <LibraryCoverSvg folder={folder} className="db-board-svg-thumb" viewBox="0 0 260 150" preserveAspectRatio="xMidYMid slice">
+      <BoardArtwork {...props} />
+    </LibraryCoverSvg>
+  );
+}
+
+function BoardArtwork({ board, theme }: BoardArtworkProps) {
   const frames = board.frames;
   const count = frames.length;
   const patternId = `dots-${board.id.replace(/[^a-zA-Z0-9_-]/g, '')}-${theme}`;
@@ -743,12 +763,7 @@ function BoardMiniThumbnail({ board, theme }: { board: DesignBoardEntry; theme: 
   };
 
   return (
-    <svg
-      className="db-board-svg-thumb"
-      viewBox="0 0 260 150"
-      preserveAspectRatio="xMidYMid slice"
-      aria-hidden="true"
-    >
+    <>
       <defs>
         <pattern id={patternId} width="10" height="10" patternUnits="userSpaceOnUse">
           <circle cx="3" cy="3" r="1.15" fill={dotFill} />
@@ -844,7 +859,7 @@ function BoardMiniThumbnail({ board, theme }: { board: DesignBoardEntry; theme: 
           });
         })()
       )}
-    </svg>
+    </>
   );
 }
 
@@ -2811,7 +2826,7 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
                 onClick={() => onChange({ focus: activeFocusFilter === 'mine' ? '' : 'mine', ...(query.view === 'folders' ? { view: '' } : {}) })}
                 title="查看指派给我评审、待我接手实施、反馈待我回复或分配给我的需求"
               >
-                <Bell size={13} className="db-rail-icon" />
+                <Bell size={16} className="db-rail-icon" />
                 <span className="db-rail-item-name">谁找我 · 待处理</span>
                 <span className={`db-rail-count${whoNeedsMeTotal > 0 ? ' db-rail-count--alert' : ''}`}>{whoNeedsMeTotal}</span>
               </button>
@@ -2823,7 +2838,7 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
                 onClick={() => onChange({ focus: activeFocusFilter === 'changes' ? '' : 'changes', ...(query.view === 'folders' ? { view: '' } : {}) })}
                 title="查看版本升级、提请评审、验收结论、交接状态变更、新讨论及草稿更新"
               >
-                <Sparkles size={13} className="db-rail-icon" />
+                <Sparkles size={16} className="db-rail-icon" />
                 <span className="db-rail-item-name">状态变更 · 新动态</span>
                 <span className={`db-rail-count${statusChangesTotal > 0 ? ' db-rail-count--change' : ''}`}>{statusChangesTotal}</span>
               </button>
@@ -2835,7 +2850,7 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
                 onClick={() => onChange({ focus: activeFocusFilter === 'today' ? '' : 'today', ...(query.view === 'folders' ? { view: '' } : {}) })}
                 title="仅看今天（北京时间）有新推进或新发布的稿件与草稿"
               >
-                <Activity size={13} className="db-rail-icon" />
+                <Activity size={16} className="db-rail-icon" />
                 <span className="db-rail-item-name">今天更新</span>
                 <span className={`db-rail-count${todayTotalCount > 0 ? ' db-rail-count--today' : ''}`}>{todayTotalCount}</span>
               </button>
@@ -2880,7 +2895,7 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
                         }
                         title={`查看 ${sysRow.name} 系统下的全部类型与稿件（${sysTotal} 项）`}
                       >
-                        <Layers size={13} className="db-rail-icon" />
+                        <Layers size={16} className="db-rail-icon" />
                         <span className="db-rail-item-name">{sysRow.name}</span>
                         <span className="db-rail-count">{sysTotal}</span>
                       </button>
@@ -3021,7 +3036,7 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
                   onDrop={canHumanOrganize ? handleDropOnOuterRoot : undefined}
                   title="点击筛选未归入任何文件夹的外层内容；将卡片拖到此处即可移出文件夹"
                 >
-                  <ArrowUpLeft size={13} className="db-rail-icon" />
+                  <ArrowUpLeft size={16} className="db-rail-icon" />
                   <span className="db-rail-item-name">未归档（外层根）</span>
                   {dropTargetId === 'drop:outer-root' ? (
                     <span className="db-rail-drop-hint">松开移出</span>
@@ -3095,7 +3110,7 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
                       onDrop={canHumanOrganize ? handleDropOnFolder(key, folder.name, folder.scope) : undefined}
                       title={`点击仅看「${folder.name}」（再次点击返回全部平铺）；将卡片拖到此处即可归入该文件夹`}
                     >
-                      <Folder size={13} className="db-rail-icon" />
+                      <Folder size={16} className="db-rail-icon" />
                       <span className="db-rail-item-name">{folder.name}</span>
                       {dropTargetId === dropKey ? (
                         <span className="db-rail-drop-hint">松开移入</span>
@@ -3176,7 +3191,7 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
                       onClick={() => onChange({ tag: isActiveRailTag ? '' : item.tag, ...(query.view === 'folders' ? { view: '' } : {}) })}
                       title={`#${item.tag}（${item.count} 项）`}
                     >
-                      <Hash size={12} className="db-rail-icon" />
+                      <Hash size={15} className="db-rail-icon" />
                       <span className="db-rail-item-name">{item.tag}</span>
                       <span className="db-rail-count">{item.count}</span>
                     </button>
@@ -3466,7 +3481,7 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
                           <span className="dw-folder-art" data-count={previews.length + folderBoards.length}>
                             {previews.map(row => <span key={row.id}><DesignCover folder projectId={projectId} entry={row} version={latestDesign(row)}
                               theme={theme} pending={workspace.coverPending} richFallback={hasAnyBoards || isPrototypeBuild()} /></span>)}
-                            {folderBoards.map(board => <span key={board.id}><BoardMiniThumbnail board={board} theme={theme} /></span>)}
+                            {folderBoards.map(board => <span key={board.id}><BoardMiniThumbnail folder board={board} theme={theme} /></span>)}
                             {previews.length + folderBoards.length === 0 && (
                               <span className="dw-mini-empty"><Folder size={20} /></span>
                             )}

@@ -1,3 +1,4 @@
+import { AiComposer } from '@/components/design/AiComposer';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
@@ -776,13 +777,12 @@ export const VideoStoryboardEditor: React.FC<VideoStoryboardEditorProps> = ({ ru
                 disabled={!selectedSceneEditable}
                 aria-label="镜头名称"
               />
-              <textarea
-                value={promptDraft}
-                onChange={(event) => setPromptDraft(event.target.value)}
-                placeholder="描述人物动作、镜头运动和环境变化"
-                disabled={!selectedSceneEditable}
-                aria-label="生成提示词"
-              />
+              <AiComposer value={promptDraft} onChange={setPromptDraft} multilineOnly showLabel
+                placeholder="描述人物动作、镜头运动和环境变化" label="生成提示词"
+                blocked={!selectedSceneEditable} disabled={Boolean(mutating) || !promptDraft.trim()}
+                busy={mutating === 'render-scene' || selectedSceneWorking}
+                busyLabel={mutating === 'render-scene' ? '正在提交' : '生成中'}
+                sendLabel={selectedScene.videoUrl ? '生成新版本' : '生成这个镜头'} onSubmit={renderScene} />
               {(project?.assets.length ?? 0) > 0 && (
                 <div className="video-workbench__reference-row">
                   {project?.assets.filter((asset) => asset.type !== 'audio').slice(0, 9).map((asset) => (
@@ -796,10 +796,6 @@ export const VideoStoryboardEditor: React.FC<VideoStoryboardEditorProps> = ({ ru
                   <button onClick={() => void saveScenePatch({ prompt: promptDraft.trim() })} disabled={!selectedSceneEditable || !promptDraft.trim() || promptDraft.trim() === selectedScene.prompt}><Save size={13} /> 保存</button>
                   <button onClick={() => setSettingsOpen(true)}><SlidersHorizontal size={13} /> 参数</button>
                 </div>
-                <Button variant="primary" onClick={renderScene} disabled={!selectedSceneEditable || Boolean(mutating) || !promptDraft.trim()}>
-                  {mutating === 'render-scene' || selectedSceneWorking ? <MapSpinner size={14} /> : <Sparkles size={14} />}
-                  {mutating === 'render-scene' ? '正在提交' : selectedSceneWorking ? '生成中' : selectedScene.videoUrl ? '生成新版本' : '生成这个镜头'}
-                </Button>
               </div>
             </section>
           )}

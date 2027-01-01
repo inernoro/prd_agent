@@ -1,3 +1,4 @@
+import { AiComposer } from '@/components/design/AiComposer';
 import React, { useMemo, useState } from 'react';
 import {
   ArrowLeft,
@@ -216,11 +217,14 @@ export const VideoStudioDemo: React.FC<VideoStudioDemoProps> = ({ onBack }) => {
             <span>所见即所得</span>
           </div>
           <div className="video-demo__inspector-scroll">
-            <label className="video-demo__field">
+            <div className="video-demo__field">
               <span>画面描述</span>
-              <textarea value={prompt} onChange={(event) => { setPrompt(event.target.value); setSaved(false); }} />
+              <AiComposer value={prompt} onChange={value => { setPrompt(value); setSaved(false); }}
+                manuscript multilineOnly showLabel label="画面描述" placeholder="描述运动和环境"
+                sendLabel={selectedSceneReady ? '生成新版本' : '生成这个镜头'} disabled={!prompt.trim()}
+                onSubmit={() => setGeneratedSceneIds(current => current.includes(selectedScene.id) ? current : [...current, selectedScene.id])} />
               <small>{prompt.length} 字 · 会影响人物动作、运镜和环境</small>
-            </label>
+            </div>
             <div className="video-demo__quick-actions">
               <button onClick={() => setPrompt(`${prompt.replace(/[。.]$/, '')}，镜头节奏更舒缓，保留自然环境声。`)}><RefreshCw size={14} /> AI 润色</button>
               <button onClick={() => setSaved(true)}><Save size={14} /> {saved ? '已保存' : '保存描述'}</button>
@@ -249,13 +253,6 @@ export const VideoStudioDemo: React.FC<VideoStudioDemoProps> = ({ onBack }) => {
                 <div><dt>预计耗时</dt><dd>约 2–4 分钟</dd></div>
                 <div><dt>失败处理</dt><dd>自动保留当前版本</dd></div>
               </dl>
-              <Button
-                variant="primary"
-                className="w-full"
-                onClick={() => setGeneratedSceneIds((current) => current.includes(selectedScene.id) ? current : [...current, selectedScene.id])}
-              >
-                <Sparkles size={16} /> {selectedSceneReady ? '生成新版本' : '生成这个镜头'}
-              </Button>
               <small>这是交互 Demo，不会产生实际费用。</small>
             </div>
           </div>

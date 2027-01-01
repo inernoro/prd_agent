@@ -25,6 +25,7 @@ public class AuthController : ControllerBase
     private readonly IJwtService _jwtService;
     private readonly ILoginAttemptService _loginAttemptService;
     private readonly IAuthSessionService _authSessionService;
+    private readonly IDeploymentLoginPolicies _policies;
     private readonly MongoDbContext _db;
     private readonly IConfiguration _cfg;
     private readonly ILogger<AuthController> _logger;
@@ -36,13 +37,15 @@ public class AuthController : ControllerBase
         IAuthSessionService authSessionService,
         MongoDbContext db,
         IConfiguration cfg,
-        ILogger<AuthController> logger)
+        ILogger<AuthController> logger,
+        IDeploymentLoginPolicies policies)
     {
         _userService = userService;
         _jwtService = jwtService;
         _loginAttemptService = loginAttemptService;
         _authSessionService = authSessionService;
         _db = db;
+        _policies = policies;
         _cfg = cfg;
         _logger = logger;
     }
@@ -226,11 +229,12 @@ public class AuthController : ControllerBase
         }
 
         var cancellation = HttpContext.RequestAborted;
-        var settings = ct != "admin" || IsPasswordLoginBreakGlassEnabled() ? null
+        var policy = ct == "admin" && !IsPasswordLoginBreakGlassEnabled() ? await _policies.ReadAsync(cancellation) : null;
+        var settings = policy is null ? null
             : await _db.AppSettings.Find(x => x.Id == "global").FirstOrDefaultAsync(cancellation);
-        var restricted = settings?.PasswordLoginDisabled == true;
+        var restricted = policy?.PasswordDisabled(settings) == true;
         var emergency = request.EmergencyPassword && ct == "admin" && restricted
-            ? EmergencyPasswordLogin.Read(HttpContext, settings?.UpdatedAt) : null;
+            ? EmergencyPasswordLogin.Read(HttpContext, policy!.Version(settings)) : null;
         if (request.EmergencyPassword && emergency == null)
             return StatusCode(403, ApiResponse<object>.Fail(EmergencyPasswordLogin.Expired, "应急入口已失效，请重新使用米多星球登录。"));
         if (restricted && emergency == null)

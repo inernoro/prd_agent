@@ -25,6 +25,8 @@ import type {
   UserProfileResponse,
   BulkDeleteUsersContract,
   BulkDeleteUsersResponse,
+  LoginPageUpdate,
+  UpdateLoginPageContract,
   GetMiduoSsoConfigContract,
   ImportMiduoSsoBindingsContract,
   MiduoSsoBindingImportResponse,
@@ -208,6 +210,9 @@ export const bulkDeleteUsersReal: BulkDeleteUsersContract = async (userIds: stri
   });
   return res;
 };
+
+export const updateLoginPageReal: UpdateLoginPageContract = async ({ page, passwordLoginDisabled }) =>
+  apiRequest<LoginPageUpdate>(api.users.loginPage(), { method: 'PUT', body: { page, passwordLoginDisabled } });
 
 export const getMiduoSsoConfigReal: GetMiduoSsoConfigContract = async (): Promise<ApiResponse<MiduoSsoConfig>> => {
   return apiRequest<MiduoSsoConfig>(api.users.miduoSsoConfig());

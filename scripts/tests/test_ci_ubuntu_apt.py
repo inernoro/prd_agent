@@ -215,10 +215,21 @@ Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
 class WorkflowAptWiring(unittest.TestCase):
     def test_browser_consumers_use_the_validated_lts_instead_of_moving_latest(self):
         source = WORKFLOW.read_text()
-        for job_id in ['design-runtime-test']:
+        for job_id in ['design-runtime-test', 'cds-framework-checks']:
             job = re.search(rf'(?ms)^  {job_id}:\n(.*?)(?=^  [a-z][a-z0-9-]*:|\Z)', source)
             self.assertIsNotNone(job)
             self.assertRegex(job[1], r'(?m)^    runs-on: ubuntu-24\.04$')
+
+    def test_framework_browser_checks_still_gate_cds_branch_builds(self):
+        source = WORKFLOW.read_text()
+        job = re.search(r'(?ms)^  cds-framework-checks:\n(.*?)(?=^  [a-z][a-z0-9-]*:|\Z)', source)[1]
+        self.assertIn("needs.changes.outputs.cds_framework == 'true'", job)
+        self.assertIn("pnpm exec vitest run tests/web/design-v2-workspace.test.ts -t '已发布框架待采用时|框架采用页'", job)
+        self.assertNotIn('continue-on-error', job)
+        gate = re.search(r'(?ms)^  cds-build:\n(.*?)(?=^  [a-z][a-z0-9-]*:|\Z)', source)[1]
+        self.assertRegex(gate, r'(?m)^    needs: .*cds-framework-checks')
+        self.assertIn('needs.cds-branch-checks.result }}" == success', gate)
+        self.assertIn('needs.cds-framework-checks.result }}" == success', gate)
 
     def test_design_browser_image_matches_the_locked_playwright_dependency(self):
         import json
@@ -239,12 +250,15 @@ class WorkflowAptWiring(unittest.TestCase):
 
     def test_all_host_apt_consumers_explicitly_select_the_fixed_backup(self):
         source = WORKFLOW.read_text()
-        self.assertEqual(source.count('scripts/ci/normalize-ubuntu-apt-sources.py" --root / --mirror canonical'), 3)
+        self.assertEqual(source.count('scripts/ci/normalize-ubuntu-apt-sources.py" --root / --mirror canonical'), 4)
 
     def test_all_host_consumers_prepare_sources_before_unchanged_dependency_commands(self):
         source = WORKFLOW.read_text()
         helper = 'sudo python3 "${{ github.workspace }}/scripts/ci/normalize-ubuntu-apt-sources.py" --root /'
         steps = {
+            'Install CDS framework browser fonts': [
+                'sudo apt-get update', 'sudo apt-get install -y --no-install-recommends fonts-noto-cjk',
+            ],
             'Install video test dependencies': ['sudo apt-get update', 'sudo apt-get install -y ffmpeg'],
             'Install browser regression dependencies': ['pnpm --dir cds exec playwright install --with-deps chromium'],
             'Start isolated loopback OpenSSH for release lifecycle tests': [
@@ -285,7 +299,7 @@ class WorkflowAptWiring(unittest.TestCase):
                 outputs.remove('server_full')
                 outputs.add('service_tests')
             consumers.update(outputs - {'main_full'})
-        self.assertEqual(consumers, {'server', 'service_tests', 'release_scripts', 'playwright_checks', 'cds'})
+        self.assertEqual(consumers, {'server', 'service_tests', 'release_scripts', 'playwright_checks', 'cds', 'cds_framework'})
         for section in consumers:
             block = re.search(rf'(?ms)^            {section}:\n(.*?)(?=^            [a-z_]+:)', source)
             self.assertIsNotNone(block)
