@@ -36,7 +36,12 @@ describe('持续优化入口', () => {
     expect(forwarder).toMatch(/site: route\.site/);
     const proxy = read('src/services/proxy.ts');
     expect(proxy).toContain('svcTarget.profileId, svcTarget.site)');
-    expect(proxy).toContain('trackAccess: !isProbeRequest, profileId, site }');
+    const [, routeFields = '', proxyCtx = ''] =
+      proxy.match(/const route = \{([^}]*)\};(?:(?!const route\b)[\s\S]){0,400}?this\.proxyRequest\(req, res, upstream, \{([^}]*)\}\);/) ?? [];
+    expect(routeFields).toMatch(/(?:^|,)\s*profileId(?:\s*:\s*profileId)?\s*(?:,|$)/);
+    expect(proxyCtx).toMatch(/(?:^|,)\s*\.\.\.route\s*(?:,|$)/);
+    expect(proxyCtx).toMatch(/(?:^|,)\s*trackAccess:\s*!isProbeRequest\s*(?:,|$)/);
+    expect(proxyCtx).toMatch(/(?:^|,)\s*site(?:\s*:\s*site)?\s*(?:,|$)/);
     expect(proxy).toContain('site: branchCtx.site');
     expect(proxy).toMatch(/speed\?\.page\(entry\.id, raw, named\?\.site\)/);
   });
