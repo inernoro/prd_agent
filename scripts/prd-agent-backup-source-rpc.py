@@ -14,6 +14,7 @@ import shutil
 import struct
 import subprocess
 import sys
+import syslog
 import time
 
 BASE = Path('/var/lib/prd-agent/business-backups')
@@ -82,6 +83,55 @@ def check_reserve():
         raise RuntimeError('Insufficient production headroom')
 
 
+# Run next to the exporter, not in the pipe reader: a slow offsite connection
+# can block stdout indefinitely. Only this invocation's timeout process owns
+# the dump. It forwards TERM to its group and escalates after five seconds.
+MEMORY_WATCH = r"""
+set -eu
+export LC_ALL=C
+check_memory() {
+    local key value unit rest avg available='' swap='' pressure=''
+    while read -r key value unit rest; do
+        case "$key $unit" in
+            "MemAvailable: kB") available=$value ;;
+            "SwapFree: kB") swap=$value ;;
+        esac
+    done < /proc/meminfo || return 1
+    while read -r key avg rest; do
+        if [[ $key == full && $avg == avg10=* ]]; then pressure=${avg#avg10=}; fi
+    done < /proc/pressure/memory || return 1
+    [[ $available =~ ^[0-9]+$ && $swap =~ ^[0-9]+$ && $pressure =~ ^[0-9]+([.][0-9]+)?$ ]] || return 1
+    # Swap is extra insurance. It cannot substitute for physical memory.
+    (( available >= $1 * 1024 && available + swap >= $2 * 1024 && 10#${pressure%%.*} < 2 ))
+}
+if ! check_memory 384 1280; then
+    echo 'memory-guard: admission refused' >&2
+    exit 75
+fi
+if (( $# == 0 )); then exit 0; fi
+"$@" </dev/null &
+child=$!
+while kill -0 "$child" 2>/dev/null; do
+    if ! sleep 2 || ! check_memory 256 768; then
+        echo 'memory-guard: stopping this export' >&2
+        kill -TERM "$child" 2>/dev/null || true
+        wait "$child" || true
+        exit 75
+    fi
+done
+wait "$child"
+"""
+
+
+def guarded_command(command):
+    return ['bash', '-c', MEMORY_WATCH, 'backup-guard', *command]
+
+
+def require_memory():
+    if subprocess.run(guarded_command([]), stdin=subprocess.DEVNULL, timeout=5).returncode:
+        raise MemoryError('Backup admission refused')
+
+
 def stream_snapshot(root, output):
     """Same fixed dump scope as the disk job. Only logs and proofs stay on production."""
     with SOURCE_LOCK.open('a') as lock:
@@ -90,6 +140,7 @@ def stream_snapshot(root, output):
         status = root / 'status'
         status.write_text('streaming\n')
         try:
+            require_memory()
             records = {}
             deadline = time.monotonic() + STREAM_DUMP_BUDGET
             for label in STREAM_ORDER:
@@ -100,9 +151,10 @@ def stream_snapshot(root, output):
                 database = label if label in DATABASES else 'prdagent'
                 # The archive catalogue must be captured last, after every hot-log pointer.
                 selection = [] if label in DATABASES else ['--collection', 'log_archive_batches']
-                cmd = ['docker', 'exec', 'prdagent-mongodb', 'nice', '-n', '19', 'ionice', '-c', '3',
-                       'timeout', str(remaining), 'mongodump', '--numParallelCollections=1', '--db', database,
-                       *selection, '--archive', '--gzip']
+                dump = ['timeout', '--kill-after=5s', str(remaining), 'mongodump',
+                        '--numParallelCollections=1', '--db', database, *selection, '--archive', '--gzip']
+                cmd = ['docker', 'exec', 'prdagent-mongodb',
+                       *guarded_command(['nice', '-n', '19', 'ionice', '-c', '3', *dump])]
                 (root / (label + '.started')).write_text(dt.datetime.now(dt.timezone.utc).isoformat())
                 h, total = hashlib.sha256(), 0
                 with (root / (label + '.dump.log')).open('xb') as log:
@@ -113,13 +165,17 @@ def stream_snapshot(root, output):
                             total += len(block)
                             output.write(struct.pack('!I', len(block)))
                             output.write(block)
-                        if p.wait() or not total:
+                        code = p.wait()
+                        if code == 75:
+                            raise MemoryError('Memory guard stopped backup')
+                        if code or not total:
                             raise RuntimeError('Incomplete database stream')
                 (root / (label + '.completed')).write_text(dt.datetime.now(dt.timezone.utc).isoformat())
                 records[label + '.archive.gz'] = {'bytes': total, 'sha256': h.hexdigest()}
                 output.write(struct.pack('!I', 0))
                 output.flush()
             check_reserve()
+            require_memory()
             query = ('const out={};for(const name of ' + json.dumps(DATABASES) + '){'
                      'const d=db.getSiblingDB(name);out[name]=d.getCollectionInfos({type:"collection"})'
                      '.map(c=>({name:c.name,indexes:d.getCollection(c.name).getIndexes()}));}'
@@ -131,8 +187,11 @@ def stream_snapshot(root, output):
             (root / 'indexes.json').write_bytes(indexes)
             (root / 'stream.json').write_text(json.dumps(records))
             status.write_text('streamed\n')
-        except BaseException:
+        except BaseException as exc:
             status.write_text('failed\n')
+            reason = 'memory-guard' if isinstance(exc, MemoryError) else type(exc).__name__
+            (root / 'failure').write_text(reason + '\n')
+            syslog.syslog(syslog.LOG_ERR, f'prd-agent backup {root.name} failed: {reason}; no restore receipt')
             raise
 
 
