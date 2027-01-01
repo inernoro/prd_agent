@@ -116,6 +116,7 @@ it('从用户管理选人、核对名单、输入确认、查看回执并展开�
   await act(async () => button('查询').click());
   expect(document.body.textContent).toContain('目标 b · 后台接手 1 次 · 双份回执已确认');
   expect(document.body.textContent).toContain('目标 c · 后台接手 0 次 · 送达待确认');
+  expect(button('调查送达异常').parentElement?.textContent).toContain('目标 c');
   expect(document.body.textContent).toContain('其他下游结果未知');
   const recovery = { operationId: 'recovery', confirmation: '恢复账号' };
   mocks.prepareAccounts.mockResolvedValue({ success: true, data: { ...recovery, items: [{ ...target, state: 'removed' }] } });

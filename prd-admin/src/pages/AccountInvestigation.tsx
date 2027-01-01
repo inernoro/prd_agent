@@ -55,7 +55,7 @@ export function AccountInvestigation({ anchor, openEvidence, reviewRestore }: {
     {report && <section className="space-y-3" aria-label="只读调查结果" aria-live="polite">
       <div><h3 className="text-base font-semibold">{report.summary}</h3>
         <div className="mt-1 text-token-secondary">目标 {report.targetId} · 未修改账号</div></div>
-      <p><strong>恢复建议　</strong>{report.advice}</p>
+      <p><strong className="mr-2">恢复建议</strong>{report.advice}</p>
       <ol className="divide-y divide-[var(--border-subtle)]">
         {report.findings.map(({ title, detail, evidence }) => <li key={evidence.eventId} className="py-2">
           <div className="flex flex-wrap items-baseline justify-between gap-1">

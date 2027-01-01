@@ -9,7 +9,7 @@ description: 只读调查 MAP 账号消失、误删、查看身份和恢复记�
 
 ## 可用工具
 
-- 用户指定 CDS 的合成乙演练时，在该项目的 CDS 连接中查询 `codex/map-investigate` 的当前部署。确认隔离服务 `audit-investigate-prd-agent` 已就绪且版本匹配。通过该服务的 branch exec 运行 `python -I /drill/map-investigate/ask.py`。助手只读当前隔离合成事件，不接收主机、身份、命令参数或恢复指令。若该轮已过期，请明确说明，不能用旧回执替代新查询。
+- 用户指定 CDS 的合成乙演练时，在该项目的 CDS 连接中查询 `codex/map-investigate` 的当前部署。确认隔离服务 `audit-lab-investigate-prd-agent` 已就绪且版本匹配。通过该服务的 branch exec 运行 `python -I /drill/map-investigate/ask.py`。助手只读当前隔离合成事件，不接收主机、身份、命令参数或恢复指令。若该轮已过期，请明确说明，不能用旧回执替代新查询。
 - 对其他已授权的 MAP 预览，在用户本人的已登录管理页面打开「用户管理 → 让 Agent 调查」，输入完整名称或原句后点「开始调查」。从移除记录进入时直接点该条「让 Agent 调查」，保留目标和事件绑定。连接器已提供同一直接会话时，可用相同入口 `POST /api/users/safety/investigate`，请求体仅含 `question` 或 `targetId` 与可选的 `eventId`。禁止复制登录材料、切换身份、猜测主机、跨环境搜索或降级直查数据库。
 - 没有授权连接时只解释用户提供的脱敏回执和证据缺口。没有唯一匹配时请用户从移除记录选择，不能按名称相似度挑人。生产查询单独核权。
 

@@ -129,8 +129,13 @@ function AuditHistory({ initial, restore, investigate }: {
           const retries = data.events.filter(e => e.stage === 'retry' && e.parentId === item.eventId).length;
           const pending = waiting.has('delivery:' + item.eventId);
           const confirmed = !unresolvedLinks && !pending && outcome && deliveries.has(outcome.eventId);
-          return <p key={item.eventId}>目标 {item.targetId} · 后台接手 {retries} 次 · {confirmed ? '双份回执已确认'
-            : pending ? '送达待确认' : '关联待核验'}</p>;
+          return <div key={item.eventId}>目标 {item.targetId} · 后台接手 {retries} 次 · {confirmed ? '双份回执已确认'
+            : pending ? '送达待确认' : '关联待核验'}
+            {!confirmed && item.targetId && item.action === 'account.remove' && outcome?.result === 'removed' &&
+              <Button size="xs" variant="ghost" onClick={() => investigate({
+                targetId: item.targetId!, eventId: outcome.eventId,
+              })}>调查送达异常</Button>}
+          </div>;
         })}
         <p className="text-xs text-token-secondary">仅核对账号变更与审计送达。其他下游结果未知，后台补送不会再次修改账号。</p>
       </div>}

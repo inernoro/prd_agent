@@ -28,16 +28,23 @@ public sealed class AccountInvestigator(IAccountLedger ledger)
     {
         List<InvestigationFinding> findings = [];
         List<string> limits = [];
-        var history = await ledger.ReadAsync(new("targetId", target), ct);
+        var history = await PagesAsync(new("targetId", target), 4, ct, rows =>
+            rows.Any(e => e.Action == AccountChanges.Switch && e.Result == "issued") &&
+            (removal != null || rows.Any(e => IsRemoval(e, target))));
         if (history.Next != null || history.Gaps.Length > 0)
             limits.Add("目标历史仅查到部分记录，早期操作须另行翻页。");
         var recent = history.Events.FirstOrDefault(e => IsRemoval(e, target));
         var operation = removal ?? recent?.OperationId;
-        var page = anchor != null ? await ledger.ReadAsync(new("eventId", anchor), ct)
-            : operation != null ? await ledger.ReadAsync(new("operationId", operation), ct) : null;
+        var page = anchor != null ? await PagesAsync(new("eventId", anchor), 32, ct)
+            : operation != null ? await PagesAsync(new("operationId", operation), 32, ct) : null;
         var removed = page?.Events.FirstOrDefault(e => IsRemoval(e, target) &&
             (anchor != null ? e.EventId == anchor : e.OperationId == operation));
-        if (anchor != null && removed == null) return null;
+        if (page?.Next != null) limits.Add("该批次超出本次核对范围，仍有更早的原始记录。");
+        if (anchor != null && removed == null)
+        {
+            if (page?.Next != null) throw new LedgerUnavailableException();
+            return null;
+        }
         var current = removed != null && removal == removed.OperationId && revision == removal;
         var verified = false;
         if (removed != null && page != null)
@@ -77,6 +84,32 @@ public sealed class AccountInvestigator(IAccountLedger ledger)
             : removal != null || pending ? "请先核对未确认的记录和当前版本，暂缓恢复。"
             : "无需执行账号恢复。若仍无法登录，请另查停用状态和登录绑定。";
         return new(target, summary, advice, review, findings, limits);
+    }
+
+    // A batch may span 200 accounts. Follow the receiver's descending sequence cursor.
+    // It marks multi-page operations partial: gathering the rows cannot certify them.
+    private async Task<AuditPage> PagesAsync(AuditQuery query, int budget, CancellationToken ct,
+        Func<List<AccountAuditEvent>, bool>? enough = null)
+    {
+        var first = await ledger.ReadAsync(query, ct);
+        if (first.Next == null) return first;
+        var rows = first.Events.ToList();
+        var gaps = first.Gaps.ToHashSet();
+        if (query.Field != "targetId") gaps.Add("partial");
+        var next = first.Next;
+        while (next is int cursor && --budget > 0 && enough?.Invoke(rows) != true)
+        {
+            var older = await ledger.ReadAsync(query with { Cursor = cursor }, ct);
+            if (older.Head < first.Head || older.Next >= cursor || older.Events.Length == 0)
+            {
+                gaps.Add("partial");
+                break;
+            }
+            rows.AddRange(older.Events);
+            gaps.UnionWith(older.Gaps);
+            next = older.Next;
+        }
+        return new(rows.ToArray(), first.Head, next, gaps.ToArray());
     }
 
     private static bool IsRemoval(AccountAuditEvent e, string target) =>

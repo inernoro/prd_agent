@@ -92,6 +92,15 @@ public sealed class AccountAuditTests
         Assert.False((await Trace())!.CanReview);
         page = new(events.Select(e => e == work ? work with { Identity = Admin with { ActorId = "other" } } : e).ToArray(), 7, null, []);
         Assert.False((await Trace())!.CanReview);
+        page = new([events[0], receipt], 7, 5, ["partial"]);
+        read.Setup(x => x.ReadAsync(It.Is<AuditQuery>(q => q.Cursor == 5), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new AuditPage([removed, work, intent, scope, request], 7, null, ["partial"]));
+        foreach (var report in new[] { await Trace(), await Trace(removed.EventId) })
+        {
+            Assert.NotNull(report);
+            Assert.Contains(report.Findings, f => f.Evidence.EventId == removed.EventId);
+            Assert.False(report.CanReview);
+        }
         read.Verify(x => x.AppendAsync(It.IsAny<AccountAuditEvent>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
