@@ -313,12 +313,12 @@ export function OrganizationPage() {
               <div className="lg-members-desktop a3-table-wrap">
                 <table className="a3-table">
                   <colgroup>
-                    <col style={{ width: '26%' }} />
-                    <col style={{ width: '17%' }} />
-                    <col style={{ width: '21%' }} />
-                    <col className="a3-col-org-team" style={{ width: '16%' }} />
-                    <col style={{ width: '10%' }} />
-                    <col style={{ width: '10%' }} />
+                    <col style={{ width: '24%' }} />
+                    <col style={{ width: '15%' }} />
+                    <col style={{ width: '20%' }} />
+                    <col className="a3-col-org-team" style={{ width: '15%' }} />
+                    <col style={{ width: '8%' }} />
+                    <col style={{ width: '18%' }} />
                   </colgroup>
                   <thead>
                     <tr>

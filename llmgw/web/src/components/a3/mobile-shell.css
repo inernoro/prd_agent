@@ -864,13 +864,22 @@
     display: none !important;
   }
 
-  /* 手机端批量操作条（如上游模型批量维护）抬升到五槽底栏之上，避免与底部导航或安全区碰撞 */
+  /* 手机端批量操作条（如上游模型批量维护）抬升到五槽底栏之上，支持自动折行避免 390px 右侧按钮被裁字 */
   .a3-bulk {
     left: 12px;
     right: 12px;
     bottom: calc(74px + env(safe-area-inset-bottom, 0px));
     transform: none;
     max-width: none;
+    flex-wrap: wrap;
+    row-gap: 4px;
+    padding: 6px 10px;
+    overflow-x: visible;
+  }
+
+  .a3-bulk button {
+    padding: 0 8px;
+    flex-shrink: 0;
   }
 
   /* 手机矮屏或横屏下更多操作菜单限制视口高度并允许内部滚动，避免底部停用/删除项被裁切 */
