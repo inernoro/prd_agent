@@ -8264,7 +8264,10 @@ export function DesignBoardCanvas({
             const cleanTitle = cleanFrameDisplayTitle(frame.code, frame.title, frameIndex);
             const frameTweaks = tweaksByFrame[frame.id] ?? [];
             const maxHs = computeFrameMaxHeaderScale(frame.width);
-            const maxHbs = frame.width >= 720 ? 3.45 : 2.25;
+            // 按画框宽度线性封顶操作条反缩放上限，确保 280px~2560px 任意缩放倍率下顶/底操作胶囊永不溢出画框宽度
+            const maxHbs = Number(
+              Math.min(3.45, Math.max(1.15, frame.width / 460)).toFixed(2),
+            );
             const frameW = Math.max(1, frame.width);
             const frameH = Math.max(1, frame.height);
             const rawMobileScale = isMobile

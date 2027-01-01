@@ -267,6 +267,10 @@ describe('真实 Chromium E2E：左轨 502 自愈、演示零历史污染与确�
         .poll(async () => (await page.getByTestId('frame-viewport-btn-01-canvas-before').textContent())?.trim())
         .toBe('768×900');
       await page.getByTestId('frame-reset-size-btn-01-canvas-before').waitFor();
+      // Even at 768px zoomed out with the restore button visible, the action bar MUST NOT overflow the frame width!
+      const frame1Box768 = (await page.getByTestId('board-frame-01-canvas-before').boundingBox())!;
+      const actionsBox768 = (await frame1Handle.locator('.db-frame-handle-actions').boundingBox())!;
+      expect(actionsBox768.x + actionsBox768.width).toBeLessThanOrEqual(frame1Box768.x + frame1Box768.width + 1);
       await page.getByTestId('frame-reset-size-btn-01-canvas-before').click();
       await expect
         .poll(async () => (await page.getByTestId('frame-viewport-btn-01-canvas-before').textContent())?.trim())
