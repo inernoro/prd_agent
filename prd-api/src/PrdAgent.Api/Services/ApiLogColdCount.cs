@@ -16,6 +16,20 @@ internal static partial class ApiLogQueries
         BsonArray Deferred, MetadataCache.Options Options)
     {
         public long Bytes => 20L * ReverseIds.Length + 32L * Keys.Length + 128L * 1024;
+
+        // 采样到首屏查询开始之间可能已有请求结束。小尾段必须从刚复核的最新键开始，
+        // 与首屏逐键连续相交直至旧采样边界，且交叠的新增行都不曾计入首屏。
+        public (BsonValue Key, int Captured)? OriginalAnchor(List<BsonDocument> rows, BsonValue latest)
+        {
+            if (rows.Count == 0 || rows[0]["_id"] != latest) return null;
+            var head = ReverseIds[0].ToString("N");
+            var start = rows.FindIndex(row => row["_id"] == head);
+            var overlap = rows.Count - 1 - start;
+            if (start < 0 || overlap >= ReverseIds.Length || overlap > 0 && Counts[overlap - 1] != 0) return null;
+            for (var i = 0; i <= overlap; i++)
+                if (rows[start + i]["_id"] != ReverseIds[i].ToString("N")) return null;
+            return (rows[^1]["_id"], overlap);
+        }
     }
 
     internal static BsonDocument TailGroup(BsonValue visible) => new("$group", new BsonDocument
@@ -126,20 +140,23 @@ internal static partial class ApiLogQueries
         FilterDefinition<ApiRequestLog> filter, OpenTime cutoff, PreviewTail tail, WriteStamp stamp,
         BsonValue anchor, ActiveRows? running, QueryLifetime source, long started, CancellationToken ct)
     {
-        var key = new BsonString(tail.ReverseIds[0].ToString("N"));
         var before = new BsonDateTime(tail.Keys[^1].Millis);
         if (cutoff.At == null || before > new BsonDateTime(cutoff.At.Value) ||
             DefaultPaths(filter, cutoff) is not { } paths || tail.Stamp.Running != stamp.Running) return null;
         var observed = new List<BsonDocument>();
-        if (tail.Stamp.Records == stamp.Records && anchor != key) return null;
-        if (tail.Stamp != stamp &&
-            !await OnlyLaterAsync(logs, tail.Stamp, stamp, key, cutoff, started, ct, observed)) return null;
+        var original = await VerifyAppendsAsync(logs, tail.Stamp, stamp, anchor, cutoff, started, ct, observed, tail);
+        if (original == null)
+        {
+            Serilog.Log.Information("API 日志需完整统计 Probe=PreviewAnchor");
+            return null;
+        }
+        var (key, overlap) = original.Value;
 
         // 空范围探测和索引定义缺一不可。前后采样仍须证明没有替换、删除或索引重建。
         var noRunning = running is { Ids.Count: 0 };
         var visible = DefaultVisibility(paths, cutoff, before, noRunning);
         // 已拿到实际尾段长度，按它安排交界。CDS 估值曾偏低 844 条，留出有限重叠。
-        var limit = tail.Stamp.Records - tail.ReverseIds.Length + OverlapAllowance;
+        var limit = tail.Stamp.Records + overlap - tail.ReverseIds.Length + OverlapAllowance;
         var groups = await logs.Aggregate(new AggregateOptions
             {
                 Hint = new BsonDocument("$natural", 1), AllowDiskUse = false,
@@ -157,7 +174,7 @@ internal static partial class ApiLogQueries
         }
         var after = await ReadStampAsync(logs, started, ct);
         if (total == null || after == null ||
-            stamp != after && !await OnlyLaterAsync(logs, stamp, after, anchor, cutoff, started, ct, observed))
+            stamp != after && await VerifyAppendsAsync(logs, stamp, after, anchor, cutoff, started, ct, observed) == null)
         {
             Serilog.Log.Information("API 日志首屏边界未通过核对，按完整条件统计。");
             return null;
@@ -167,8 +184,8 @@ internal static partial class ApiLogQueries
         var options = groups.Select(g => g["_id"].AsBsonDocument);
         Metadata.GetValue(logs.Database, _ => new()).Publish(CollectOptions(options.Concat(observed), tail.Options.Values),
             tail.Stamp, CollectOptions(options.Where(x => x["state"] != "running").Concat(observed.Where(Finished)), tail.Options.Completed));
-        Serilog.Log.Information("API 日志分段统计 CutoffMs={CutoffMs} Prefix={Prefix} Tail={Tail} NoRunning={NoRunning} Extended={Extended} ElapsedMs={ElapsedMs}",
-            BsonUtils.ToMillisecondsSinceEpoch(cutoff.At!.Value), limit, tail.ReverseIds.Length, noRunning, gap, Stopwatch.GetElapsedTime(started).TotalMilliseconds);
+        Serilog.Log.Information("API 日志分段统计 CutoffMs={CutoffMs} Prefix={Prefix} Tail={Tail} Captured={Captured} NoRunning={NoRunning} Extended={Extended} ElapsedMs={ElapsedMs}",
+            BsonUtils.ToMillisecondsSinceEpoch(cutoff.At!.Value), limit, tail.ReverseIds.Length, overlap, noRunning, gap, Stopwatch.GetElapsedTime(started).TotalMilliseconds);
         return new((tail.Keys, total.Value, 32L * tail.Keys.Length), new Checkpoint(tail.Stamp, key, tail.Deferred, running, source));
     }
 }

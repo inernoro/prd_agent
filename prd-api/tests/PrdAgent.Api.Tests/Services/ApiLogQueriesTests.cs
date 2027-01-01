@@ -1400,6 +1400,25 @@ public class ApiLogQueriesTests
         Assert.Null(ApiLogQueries.ParseTail(doc, stamp, 3));
     }
 
+    [Fact]
+    public void AppendsDuringPreviewMustFormAnUncountedContiguousPrefixThroughTheOriginalAnchor()
+    {
+        var ids = Enumerable.Range(0, 5).Select(i => i.ToString("D32")).ToArray();
+        BsonDocument Row(int n) => new("_id", ids[n]);
+        var stamp = ApiLogQueries.ParseStamp(StoreStats(0, 40), ObjectId.GenerateNewId())!;
+        var keys = new BsonArray(ids.Skip(1).Select((id, i) => new BsonArray { id, new BsonDateTime(200 - i), i >= 2 }));
+        var doc = new BsonDocument { { "keys", keys }, { "options", new BsonArray() } };
+        var tail = ApiLogQueries.ParseTail(doc, stamp, 2)!;
+        var matched = tail.OriginalAnchor([Row(0), Row(1), Row(2), Row(3)], ids[0]);
+        Assert.Equal(ids[3], matched!.Value.Key);
+        Assert.Equal(2, matched.Value.Captured);
+        Assert.Equal(0, tail.OriginalAnchor([Row(0), Row(1)], ids[0])!.Value.Captured);
+        Assert.Null(tail.OriginalAnchor([Row(0), Row(1), Row(3)], ids[0]));
+        Assert.Null(tail.OriginalAnchor([Row(0), Row(2)], ids[0]));
+        Assert.Null(tail.OriginalAnchor([Row(0), Row(1)], ids[1]));
+        Assert.Null(tail.OriginalAnchor([Row(1), Row(2), Row(3), Row(4)], ids[1]));
+    }
+
     private static BsonDocument RunningDefinition() => new()
     {
         { "name", "idx_api_request_logs_running_deadline" },
@@ -1436,6 +1455,7 @@ public class ApiLogQueriesTests
     [InlineData("partition-empty", 1, 1_095_027)]
     [InlineData("partition-other-index", 1, 1_095_027)]
     [InlineData("partition-gap", 1, 1_095_028)]
+    [InlineData("partition-captured", 1, 1_095_028)]
     [InlineData("partition-gap-moved", 2, 1_103_702)]
     [InlineData("partition-gap-newer", 2, 1_103_702)]
     [InlineData("partition-no-boundary", 2, 1_103_702)]
@@ -1511,7 +1531,9 @@ public class ApiLogQueriesTests
         var resume = scenario.StartsWith("resume", StringComparison.Ordinal);
         var recovering = scenario is "combined-recover" or "combined-no-proof";
         var partition = scenario.StartsWith("partition", StringComparison.Ordinal);
-        var joined = scenario is "partition" or "partition-empty" or "partition-other-index" or "partition-gap";
+        var captured = scenario == "partition-captured";
+        var joined = captured || scenario is "partition" or "partition-empty" or "partition-other-index" or "partition-gap";
+        var pendingId = captured ? 37000.ToString("D32") : "noise";
         var reopening = false;
         var extended = 0;
         if (scenario is "partition-empty" or "partition-other-index")
@@ -1574,7 +1596,7 @@ public class ApiLogQueriesTests
                 if (partition)
                 {
                     if (!previewing) stats++;
-                    var added = reopening ? 2 : 0;
+                    var added = reopening || captured && !previewing ? 2 : 0;
                     var data = StoreStats(added, 40 + added, scenario == "partition-mutation" && stats == 2 ? 1 : 0);
                     data["storageStats"]["indexDetails"]["idx_api_request_logs_running_deadline"] =
                         StoreStats(0, 40)["storageStats"]["indexDetails"]["_id_"];
@@ -1631,6 +1653,11 @@ public class ApiLogQueriesTests
                         keys.AddRange(Enumerable.Range(30002, 5998).Select(i =>
                             new BsonArray { i.ToString("D32"), new BsonDateTime(10), BsonNull.Value }));
                         keys.Add(new BsonArray { "00000000000000000000000000000000", new BsonDateTime(10), BsonNull.Value });
+                        if (captured)
+                        {
+                            keys.RemoveAt(keys.Count - 2);
+                            keys.Insert(0, new BsonArray { pendingId, new BsonDateTime(2000), false });
+                        }
                         if (!previewing)
                         {
                             extended++;
@@ -1648,7 +1675,7 @@ public class ApiLogQueriesTests
                     reads++;
                     Assert.Equal(1, options.Hint!["$natural"].AsInt32);
                     var limit = stages[0]["$limit"].ToInt64();
-                    Assert.Equal(1100000 - 36000 + 1024, limit);
+                    Assert.Equal(1100000 - 36000 + 1024 + (captured ? 1 : 0), limit);
                     var rule = stages[1]["$group"]["_id"]["state"];
                     Assert.Equal(scenario != "partition-empty", rule.ToJson().Contains("$Status"));
                     var path = scenario == "partition-empty" ? rule : rule["$cond"][2];
@@ -1670,6 +1697,16 @@ public class ApiLogQueriesTests
                     var edge = new BsonDocument { { "_id", partition ? positions[0][1] : "anchor" }, { "bytes", 123 } };
                     if (stages[1]["$project"].AsBsonDocument.Contains("EndedAt"))
                     {
+                        if (captured)
+                        {
+                            Assert.Equal(3, stages[0]["$limit"].ToInt32());
+                            BsonDocument Late(string id) => new()
+                            {
+                                { "_id", id }, { "bytes", 123 }, { "StartedAt", new BsonDateTime(2000) },
+                                { "EndedAt", new BsonDateTime(clock.Now.ToUnixTimeMilliseconds() + 1) }
+                            };
+                            return Result(Late("z"), Late(pendingId), edge);
+                        }
                         Assert.Equal(2, stages[0]["$limit"].ToInt32());
                         var ms = clock.Now.ToUnixTimeMilliseconds();
                         if (scenario is "later-during-read" or "changed-during-later-check") ms++;
@@ -1679,7 +1716,7 @@ public class ApiLogQueriesTests
                             { "StartedAt", new BsonDateTime(1000) }, { "EndedAt", new BsonDateTime(ms) } },
                             new BsonDocument { { "_id", stats == 3 ? "z" : "more" }, { "bytes", 123 } });
                     }
-                    if (stages[0]["$limit"].ToInt32() == 1) return Result(edge);
+                    if (stages[0]["$limit"].ToInt32() == 1) return Result(captured ? new BsonDocument("_id", "z") : edge);
                     if (scenario == "reopen" && stats >= 4)
                     {
                         Assert.Equal(2, stages[0]["$limit"].ToInt32());
@@ -1707,7 +1744,7 @@ public class ApiLogQueriesTests
                     Assert.Equal(1, stages[1]["$project"]["AppName"]);
                     Assert.Equal(1, stages[1]["$project"]["ClientType"]);
                     return Result(new BsonDocument { { "_id", "z" }, { "bytes", 123 }, { "AppName", "new" } },
-                        new BsonDocument { { "_id", "noise" }, { "bytes", 123 }, { "ClientType", "filtered" } }, edge);
+                        new BsonDocument { { "_id", pendingId }, { "bytes", 123 }, { "ClientType", "filtered" } }, edge);
                 }
                 if (resume)
                 {
@@ -1842,7 +1879,7 @@ public class ApiLogQueriesTests
             Assert.Equal(match["StartedAt"], match["EndedAt"]);
             var reopened = scenario == "reopen" && stats >= 4;
             if (reopened) Assert.Equal(new BsonArray { "later", "noise" }, match["_id"]["$in"]);
-            else if (joined) Assert.Equal(new BsonArray { "z", "noise" }, match["_id"]["$in"]);
+            else if (joined) Assert.Equal(new BsonArray { "z", pendingId }, match["_id"]["$in"]);
             else Assert.Contains(new BsonString("elapsed"), match["_id"]["$in"].AsBsonArray);
             Assert.Equal(1, opt.Hint!["_id"].AsInt32);
             changes++;
@@ -1856,7 +1893,7 @@ public class ApiLogQueriesTests
                     { { "_id", id }, { "StartedAt", new BsonDateTime(1000) } }).ToArray()));
             }
             var eligible = reopened ? new[] { "later", "noise" } :
-                joined ? new[] { "z", "noise" } :
+                joined ? new[] { "z", pendingId } :
                 scenario == "unchanged" ? new[] { "elapsed" } : new[] { "elapsed", "z" };
             return Task.FromResult(Cursor(eligible.Select(id => new BsonDocument
                 { { "_id", id }, { "StartedAt", new BsonDateTime(1000) } }).ToArray()));

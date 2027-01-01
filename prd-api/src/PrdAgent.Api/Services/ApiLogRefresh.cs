@@ -418,7 +418,7 @@ internal static partial class ApiLogQueries
                 }
                 after = await ReadStampAsync(logs, started, ct);
                 if (stamp == after || (after != null && anchor != null &&
-                    await OnlyLaterAsync(logs, stamp, after, anchor, cutoff, started, ct)))
+                    await VerifyAppendsAsync(logs, stamp, after, anchor, cutoff, started, ct) != null))
                 {
                     // 只留核对规模与时间边界，便于按同一时刻独立复算。无条件文本、记录 ID 或正文。
                     Serilog.Log.Information("API 日志增量核对 CutoffMs={CutoffMs} Tail={Tail} Deferred={Deferred} Restored={Restored} ServerProof={ServerProof} SharedProof={SharedProof}",
@@ -454,14 +454,18 @@ internal static partial class ApiLogQueries
         rows.Take(n).Sum(r => r["bytes"].ToInt64()) == bytes;
 
     // 页面重入时其他请求会在点查期间结束。只核对这段新追加的记录，不反复重查整个尾段。
-    // 仍以先前已经读完的物理边界发布，下次刷新会正常纳入这批记录。
-    private static async Task<bool> OnlyLaterAsync(IMongoCollection<ApiRequestLog> logs, WriteStamp before,
+    // 返回与 before 对应的物理边界，下次刷新会正常纳入这批记录。
+    private static async Task<(BsonValue Key, int Captured)?> VerifyAppendsAsync(IMongoCollection<ApiRequestLog> logs, WriteStamp before,
         WriteStamp after, BsonValue anchor, OpenTime cutoff, long started, CancellationToken ct,
-        List<BsonDocument>? observed = null)
+        List<BsonDocument>? observed = null, PreviewTail? preview = null)
     {
-        if (before.AppendLength(after) is not int n || n > 64) return false;
-        if (n == 0) return before with { Writes = after.Writes } == after;
-        if (cutoff.At == null) return false;
+        if (before.AppendLength(after) is not int n || n > 64) return null;
+        if (n == 0)
+        {
+            if (preview != null && anchor != preview.ReverseIds[0].ToString("N")) return null;
+            return before with { Writes = after.Writes } == after ? (anchor, 0) : null;
+        }
+        if (cutoff.At == null) return null;
         var rows = await logs.Aggregate(new AggregateOptions
             {
                 Hint = new BsonDocument("$natural", -1), AllowDiskUse = false,
@@ -475,13 +479,14 @@ internal static partial class ApiLogQueries
         var until = BsonUtils.ToMillisecondsSinceEpoch(cutoff.At.Value);
         bool Later(BsonDocument row, string field) => row.GetValue(field, BsonNull.Value) is BsonDateTime dt &&
             dt.MillisecondsSinceEpoch > until;
-        if (!TailMatches(rows, anchor, n, after.Bytes - before.Bytes) ||
+        (BsonValue Key, int Captured)? prior = preview == null ? (anchor, 0) : preview.OriginalAnchor(rows, anchor);
+        if (prior == null || !TailMatches(rows, prior.Value.Key, n, after.Bytes - before.Bytes) ||
             !rows.Take(n).All(row => Later(row, "StartedAt") || cutoff.ExcludeRunning && Later(row, "EndedAt")))
-            return false;
+            return null;
         // 最后一次读取若又有追加，尚未核对其时间，不能据此发布早先的总数。
-        if (after != await ReadStampAsync(logs, started, ct)) return false;
+        if (after != await ReadStampAsync(logs, started, ct)) return null;
         observed?.AddRange(rows.Take(n));
-        return true;
+        return prior;
     }
 
     private static async Task<((Position[] Keys, long Count, long Bytes) Window, BsonArray? Deferred)?> RecheckAsync(IMongoCollection<ApiRequestLog> logs,
