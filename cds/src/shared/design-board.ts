@@ -2208,6 +2208,7 @@ window.addEventListener('keydown',function(e){
   }
 });
 var lastClientX=null,lastClientY=null;
+window.addEventListener('pointerdown',function(){send({kind:'frame-pointerdown'});},true);
 window.addEventListener('pointermove',function(e){
   if(typeof e.clientX==='number'&&typeof e.clientY==='number'){lastClientX=e.clientX;lastClientY=e.clientY;}
 },{passive:true});

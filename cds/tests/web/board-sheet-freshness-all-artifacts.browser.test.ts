@@ -616,9 +616,23 @@ describe('独立草稿顶栏减法、稿纸新旧与 Agent 改动感知，以及
         await page.mouse.click(pt.x, pt.y);
       };
       const canvasFrameLoc = page.frameLocator('[data-testid="board-frame-01-home-before"] iframe.db-frame-iframe');
+      // Regression (Bugbot 5117215379 & 5117215383): clicking inside an interactive iframe closes an open '...' tools menu,
+      // and iframe-forwarded Escape closes the open '...' menu first without prematurely exiting frame interaction!
+      await page.getByTestId('board-more-tools-trigger').click();
+      await page.getByTestId('board-open-export-btn').waitFor({ state: 'visible' });
       await clickInsideScaledIframe('[data-testid="board-frame-01-home-before"] iframe.db-frame-iframe', '#demo-toggle');
       await expect.poll(() => canvasFrameLoc.locator('#demo-toggle').textContent()).toBe('已交互 1 次');
-      // Pressing Escape while focus is inside the iframe exits canvas interaction cleanly and restores hit shield
+      await page.getByTestId('board-open-export-btn').waitFor({ state: 'hidden' });
+
+      await page.getByTestId('board-more-tools-trigger').click();
+      await page.getByTestId('board-open-export-btn').waitFor({ state: 'visible' });
+      await page.evaluate(() => {
+        window.postMessage({ __cdsBoardBridge: true, kind: 'escape' }, '*');
+      });
+      await page.getByTestId('board-open-export-btn').waitFor({ state: 'hidden' });
+      expect(await page.getByTestId('board-frame-01-home-before').getAttribute('data-interactive')).toBe('true');
+
+      // Next Escape exits canvas interaction cleanly and restores hit shield
       await page.keyboard.press('Escape');
       await page.getByTestId('board-interact-banner').waitFor({ state: 'detached' });
       await f1Shield.waitFor({ state: 'visible' });

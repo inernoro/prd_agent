@@ -2261,7 +2261,15 @@ export function DesignBoardCanvas({
         if (tweakFrameIdRef.current === data.frameId) {
           postFrameBridgeCmd(data.frameId, { cmd: 'set-inspect', enabled: true });
         }
+      } else if (data.kind === 'frame-pointerdown') {
+        if (moreToolsRef.current?.open) {
+          moreToolsRef.current.open = false;
+        }
       } else if (data.kind === 'escape') {
+        if (moreToolsRef.current?.open) {
+          moreToolsRef.current.open = false;
+          return;
+        }
         if (gestureCtxRef.current.presentMode) {
           if (presentSheetMenuOpenRef.current) {
             setPresentSheetMenuOpen(false);
@@ -3418,8 +3426,16 @@ export function DesignBoardCanvas({
         det.open = false;
       }
     };
+    const onWinBlur = () => {
+      const det = moreToolsRef.current;
+      if (det && det.open) det.open = false;
+    };
     document.addEventListener('pointerdown', onDocPointerDown);
-    return () => document.removeEventListener('pointerdown', onDocPointerDown);
+    window.addEventListener('blur', onWinBlur);
+    return () => {
+      document.removeEventListener('pointerdown', onDocPointerDown);
+      window.removeEventListener('blur', onWinBlur);
+    };
   }, []);
 
   // International FigJam / Claude Design Keyboard Shortcuts
