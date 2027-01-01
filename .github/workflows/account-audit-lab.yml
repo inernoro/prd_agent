@@ -1,7 +1,7 @@
 name: MAP synthetic practice
 on:
   push:
-    branches: [codex/map-recovery-custody]
+    branches: [codex/map-recovery-custody, codex/map-investigate]
 permissions:
   contents: read
   packages: write
@@ -16,21 +16,17 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - pull: 2856
-            revision: 'c2876705fe9e845dd52737e7684a8836231da6a3'
-          - pull: 2882
-            revision: '23e459abe340b38bee6139ff6f3fbf2e7384a071'
-          - pull: 2884
-            revision: ${{ github.sha }}
+        include: ${{ fromJSON(github.ref == 'refs/heads/codex/map-investigate' && '[{"pull":"investigate"}]' || '[{"pull":2856,"revision":"c2876705fe9e845dd52737e7684a8836231da6a3"},{"pull":2882,"revision":"23e459abe340b38bee6139ff6f3fbf2e7384a071"},{"pull":2884}]') }}
     env:
-      REVISION: ${{ matrix.revision }}
+      REVISION: ${{ matrix.revision || github.sha }}
       PULL: ${{ matrix.pull }}
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          sparse-checkout: e2e/account-audit
+          sparse-checkout: |
+            e2e/account-audit
+            .claude/skills/map-investigate
           path: harness
       - uses: actions/checkout@v4
         with:
@@ -70,6 +66,8 @@ jobs:
             done
             docker manifest inspect "$ref" >/dev/null
           done
+          test -f target/.agents/skills/map-investigate/SKILL.md || test "$PULL" != investigate
+          cp -R harness/.claude/skills/map-investigate harness/e2e/account-audit/map-investigate
           docker build -f target/e2e/account-audit/Dockerfile --target site --build-arg REVISION="$REVISION" -t map-drill:base target
           docker build -f harness/e2e/account-audit/lab.Dockerfile --build-arg PULL="$PULL" \
             --build-arg LAB_REVISION="$GITHUB_SHA" --build-arg MAP_REVISION="$REVISION" -t map-drill:lab harness/e2e/account-audit

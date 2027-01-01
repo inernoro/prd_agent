@@ -15,6 +15,7 @@ public sealed class AccountAuditMiddleware(RequestDelegate next, ILogger<Account
     {
         ("AccountSafety", "Restore") => AccountChanges.Restore,
         ("AccountSafety", "Query") => "account.query",
+        ("AccountInvestigation", "Investigate") => "account.investigate",
         ("AccountSafety", "Prepare") => "account.prepare",
         ("Lab", "Impersonate") => "account.switch",
         ("Auth", "EndView") => "account.exit",
@@ -66,7 +67,7 @@ public sealed class AccountAuditMiddleware(RequestDelegate next, ILogger<Account
         var identity = await AuditSessions.ResolveAsync(http, cache);
         var exit = action == "account.exit" && identity.Source == AuditSessions.View && view != null ||
             action == "account.logout" && identity.Source == "map";
-        var permission = AccountChanges.Required(action) ?? (action == "account.query"
+        var permission = AccountChanges.Required(action) ?? (action is "account.query" or "account.investigate"
             ? AdminPermissionCatalog.AccountAuditRead
             : scanner.GetRequiredPermission(http.Request.Path.Value ?? "", http.Request.Method) ?? "authenticated");
         var id = (http.Request.RouteValues["userId"] ?? http.Request.RouteValues["groupId"] ?? http.Request.RouteValues["key"] ??

@@ -33,9 +33,15 @@ import journey as j
 PR = Path('/drill/pull').read_text().strip()
 HARNESS = Path('/drill/lab-commit').read_text().strip()
 assert re.fullmatch('[0-9a-f]{40}', HARNESS)
-assert PR in ('2856', '2882', '2884') and MODE in ('check', 'ci', 'interactive')
-assert MODE != 'interactive' or PR == '2884'
-PAGE = Path('/drill/lab.html').read_bytes()
+assert PR in ('2856', '2882', '2884', 'investigate') and MODE in ('check', 'ci', 'interactive')
+assert MODE != 'interactive' or PR in ('2884', 'investigate')
+if PR == 'investigate':
+    import investigator
+    assert HARNESS == j.COMMIT
+    PAGE = Path('/drill/investigator.html').read_text().replace('__COMMIT__', HARNESS[:10]).replace(
+        '__UNTIL__', str(available_until)).encode()
+else:
+    PAGE = Path('/drill/lab.html').read_bytes()
 PROMPT = {1: '切换查看', 4: '移除 1 个账号', 6: '恢复账号'}
 jobs = queue.Queue(maxsize=1)
 lock = threading.Lock()
@@ -111,6 +117,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.reply(404, {})
 
     def do_POST(self):
+        if PR == 'investigate':
+            if not self.accessible() or time.time() >= available_until or self.path != '/account-drill/investigate':
+                return self.reply(404, {})
+            return self.reply(*investigator.inquiry(self))
         if not self.accessible() or self.path != '/account-drill/step':
             return self.reply(404, {})
         if (self.headers.get('Content-Type') != 'application/json' or
@@ -228,7 +238,7 @@ class Exercise:
         if step == 5:
             j.click(p, '完成')
             # Only the automatic loopback check can restart the isolated API process.
-            if phase == 'checking' and PR in ('2882', '2884'):
+            if phase == 'checking' and PR in ('2882', '2884', 'investigate'):
                 old = self.process
                 old.terminate()
                 old.wait(timeout=30)
@@ -286,6 +296,15 @@ def serve():
     with j.sync_playwright() as pw:
         app = Exercise(pw.chromium.launch(), db, process)
         phase = 'checking'
+        if PR == 'investigate':
+            investigator.verify(app)
+            phase = 'available' if MODE == 'interactive' else 'verified'
+            rt.mark(phase, pull=PR, commit=j.COMMIT, harness=HARNESS)
+            if MODE == 'interactive':
+                while time.time() < available_until:
+                    investigator.process(app)
+                phase = 'expired'
+            return
         with subprocess.Popen(['python', '-u', '/drill/probe.py'], env=os.environ) as probe:
             deadline = time.monotonic() + 480
             try:

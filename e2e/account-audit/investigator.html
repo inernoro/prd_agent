@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>合成乙怎么不见了 · MAP 账号调查员</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:light dark;--paper:#f6f6f2;--ink:#19302e;--quiet:#506661;--line:#cbd5cf;--brand:#00695c;--surface:#fff;--wash:#e5efeb}
+body{margin:0;background:var(--paper);color:var(--ink);font:15px/1.65 system-ui,"PingFang SC",sans-serif}
+main{width:min(960px,92%);margin:0 auto;padding:30px 0 60px}header,footer,.row{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px}
+header{border-bottom:1px solid var(--line);padding-bottom:16px;margin-bottom:clamp(24px,5vh,60px)}
+footer{border-top:1px solid var(--line);margin-top:32px;padding-top:16px}
+strong,summary,.tag{color:var(--brand)}.tag{padding:4px 12px;border-radius:20px;background:var(--wash);font-size:13px}
+h1,h2,h3,p{margin:0}h1{font-size:clamp(26px,4vw,40px);font-weight:600;letter-spacing:-.04em}
+h2{font-size:22px;line-height:1.4;margin-bottom:8px}h3{font-size:16px;font-weight:650}p{margin:6px 0}
+small,footer,time,.hint,#status{font-size:13px;color:var(--quiet)}
+form{display:flex;border:1px solid var(--line);border-radius:15px;padding:8px;background:var(--surface);margin:24px 0 6px}
+form:focus-within{border-color:var(--brand)}
+input,button{font:inherit;color:inherit;border:none}input{min-width:0;flex:1;font-size:18px;background:transparent;padding:10px 14px;outline:0}
+button,summary{cursor:pointer}button{font-weight:600;padding:12px 24px;border-radius:9px;background:#00695c;color:white}button:disabled{opacity:.65;cursor:wait}
+#status{min-height:28px}.busy:before{content:"";display:inline-block;width:10px;height:10px;border:2px solid var(--line);border-top-color:var(--brand);border-radius:100%;animation:spin .8s linear infinite;margin-right:8px}
+@keyframes spin{to{transform:rotate(360deg)}}
+#intro{display:grid;grid-template-columns:repeat(3,1fr);gap:24px;margin:28px 0}
+#intro[hidden]{display:none}#intro div{border-top:1px solid var(--line);padding-top:16px}#intro h3{margin:8px 0}
+#answer{margin-top:12px;overflow-wrap:anywhere}.verdict{background:var(--wash);padding:24px;border-radius:14px}
+.grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:32px;margin:24px 0}
+article{border-top:1px solid var(--line);padding:15px 0}details{font-size:13px}summary{width:fit-content}
+code{display:block;font:12px/1.8 ui-monospace,monospace;user-select:all}
+@media(max-width:680px){main{padding-top:16px}.grid,#intro{grid-template-columns:minmax(0,1fr);gap:10px}button{padding:10px 12px}input{font-size:16px;padding:6px}.verdict{padding:16px}form{margin-top:16px}details code{padding-left:44px}}
+@media(prefers-color-scheme:dark){:root{--paper:#111e1e;--ink:#e3eee8;--quiet:#acc4bc;--brand:#86dac0;--line:#3a524d;--surface:#182928;--wash:#183932}}
+</style>
+</head>
+<body>
+<main>
+<header><b>MAP　/　账号调查员</b><span class="tag">隔离演练 · 只读</span></header>
+<h1>账号不见了，发生了什么？</h1>
+<p>合成乙已从用户列表消失。直接问一句，调查员会去核对原账号和操作记录。</p>
+<form><input aria-label="账号调查问题" value="合成乙怎么不见了" maxlength="40" autocomplete="off">
+<button>让 Agent 调查</button></form>
+<div id="status" role="status">本轮只查合成乙，请勿输入真实姓名或凭据。</div>
+<div id="intro">
+<div><strong>01</strong><h3>核对身份</h3>区分发起人和查看身份，找出哪些请求被拒绝。</div>
+<div><strong>02</strong><h3>查到原始记录</h3>按移除操作核实目标、后台工作和送达回执。</div>
+<div><strong>03</strong><h3>判断能否恢复</h3>说明原 ID 是否保留，以及下一步需要谁确认。</div>
+</div>
+<section id="answer" aria-label="调查报告" hidden>
+<div class="verdict">
+<h2 id="summary"></h2><div id="who"></div>
+<p><strong>恢复建议　</strong><span id="advice"></span></p>
+<small>查询没有修改账号。本演练不开放恢复权限，正式操作需有权管理员在 MAP 另行核对并输入确认文字。</small>
+</div>
+<div class="grid">
+<div><h2>这次移除</h2><div id="removal"></div></div>
+<div><h2>单独核对的查看会话</h2><div id="view"></div></div>
+</div>
+<div id="limits" class="hint"></div>
+</section>
+<footer><span id="expiry"></span><span id="revision">MAP · __COMMIT__</span></footer>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const form=document.querySelector('form'),input=document.querySelector('input'),button=document.querySelector('button');
+$('expiry').textContent='开放至北京时间 '+new Date(__UNTIL__*1000).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false});
+function part(tag,parent,text){
+ const node=document.createElement(tag);node.textContent=text;parent.append(node);return node;
+}
+function clear(){
+ $('answer').hidden=true;$('intro').hidden=false;
+ for(const id of ['view','removal','limits'])$(id).replaceChildren();
+}
+function render(data){
+ $('summary').textContent=data.summary;
+ const removal=data.facts[0];
+ $('who').textContent=removal.source==='map'&&removal.actorId===removal.effectiveId
+   ? '管理员 '+removal.actorId+' 以本人身份在 MAP 移除了合成乙（'+data.targetId+'）。'
+   : removal.detail;
+ $('advice').textContent=data.advice;
+ for(const row of data.facts){
+   const el=part('article',$(row.source==='lab-view'?'view':'removal'),'');
+   const bar=part('div',el,'');bar.className='row';
+   part('h3',bar,row.title);
+   part('time',bar,new Date(row.at).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false})+' 北京');
+   part('p',el,row.detail);
+   const detail=part('details',el,'');
+   part('summary',detail,'核对证据');
+   for(const [label,key] of [['事件','eventId'],['请求','requestId'],['操作','operationId'],['上游','parentId'],['发起人','actorId'],['执行身份','effectiveId'],['来源','source']])
+     if(row[key])part('code',detail,label+' '+row[key]);
+ }
+ for(const limit of data.limits)part('p',$('limits'),limit);
+ $('intro').hidden=true;$('answer').hidden=false;
+}
+input.oninput=()=>{clear();$('status').textContent='仅支持本轮合成账号。'};
+form.onsubmit=async e=>{
+ e.preventDefault();
+ if(button.disabled)return;
+ clear();
+ const question=input.value.trim().replace(/[?？。]+$/,'');
+ if(question!=='合成乙怎么不见了'){
+   $('status').textContent='请使用「合成乙怎么不见了」查询，其他内容不会发送。';return;
+ }
+ button.disabled=input.disabled=true;
+ $('status').className='busy';$('status').textContent='正在核对身份、名单和回执，通常需要几秒钟。';
+ try{
+  const res=await fetch('/account-drill/investigate',{method:'POST',credentials:'omit',redirect:'error',
+    headers:{'Content-Type':'application/json','X-Practice':'map'},body:JSON.stringify({question}),signal:AbortSignal.timeout(34000)});
+  if(!res.ok)throw Error();
+  const data=await res.json();
+  if(data.mode!=='synthetic-readonly'||data.revision.slice(0,10)!=='__COMMIT__')throw Error();
+  render(data);$('status').textContent='只读调查完成 · 点开每项下方的「核对证据」查看原始编号。';
+ }catch{
+  $('status').textContent='这次未取得可核对的回执。请检查演练有效期，稍后重试。';
+ }finally{button.disabled=input.disabled=false;$('status').className='';}
+};
+</script>
+</body>
+</html>

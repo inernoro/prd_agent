@@ -9,8 +9,11 @@ import { prepareAccounts, queryAccounts, restoreAccounts, type AccountAction, ty
 import type { BulkDeleteUsersResponse } from '@/services/contracts/adminUsers';
 import { useAuthStore } from '@/stores/authStore';
 import { hasEffectivePermission } from '@/lib/permissionAccess';
+import type { InvestigationAnchor } from '@/services/real/accountSafety';
+import { AccountInvestigation } from './AccountInvestigation';
 
-export type SafetyMode = { action: AccountAction; ids: string[] } | { action: 'audit'; target?: string };
+export type SafetyMode = { action: AccountAction; ids: string[] } |
+  { action: 'audit'; target?: string; investigation?: true | InvestigationAnchor };
 const titles = { 'account.remove': '核对移除名单', 'account.switch': '切换查看身份', 'account.restore': '核对恢复账号', audit: '账号操作审计' };
 const descriptions = {
   'account.remove': '移除后立即停止登录，保留原账号 ID、权限和业务关联。请保留回执中的用户 ID，供有权限的管理员恢复。',
@@ -33,6 +36,7 @@ const labels: Record<string, string> = {
   'account.switch': '切换查看', 'account.exit': '退出查看', 'account.prepare': '核对名单',
   'account.query': '查询审计', 'view.blocked': '查看身份受限', 'account.purge': '永久清理',
   'login.configure': '修改登录方式', saved: '已保存',
+  'account.investigate': '调查账号', lookup: '核对目标', requested: '已登记',
 };
 const fields = {
   recent: '最近记录', targetId: '目标用户 ID', actorId: '原操作者 ID', effectiveId: '执行身份 ID',
@@ -50,7 +54,9 @@ function stateLabel(value: string) {
 }
 const fieldClass = 'prd-field h-10 min-w-0 flex-1 px-3 text-sm text-token-primary';
 
-function AuditHistory({ initial, restore }: { initial?: { field: string; value: string }; restore: (id: string) => void }) {
+function AuditHistory({ initial, restore, investigate }: {
+  initial?: { field: string; value: string }; restore: (id: string) => void; investigate: (anchor: InvestigationAnchor) => void;
+}) {
   const [field, setField] = useState(initial?.field ?? 'recent');
   const [value, setValue] = useState(initial?.value ?? '');
   const [query, setQuery] = useState({ field, value });
@@ -123,8 +129,13 @@ function AuditHistory({ initial, restore }: { initial?: { field: string; value: 
           const retries = data.events.filter(e => e.stage === 'retry' && e.parentId === item.eventId).length;
           const pending = waiting.has('delivery:' + item.eventId);
           const confirmed = !unresolvedLinks && !pending && outcome && deliveries.has(outcome.eventId);
-          return <p key={item.eventId}>目标 {item.targetId} · 后台接手 {retries} 次 · {confirmed ? '双份回执已确认'
-            : pending ? '送达待确认' : '关联待核验'}</p>;
+          return <div key={item.eventId}>目标 {item.targetId} · 后台接手 {retries} 次 · {confirmed ? '双份回执已确认'
+            : pending ? '送达待确认' : '关联待核验'}
+            {!confirmed && item.targetId && item.action === 'account.remove' && outcome?.result === 'removed' &&
+              <Button size="xs" variant="ghost" onClick={() => investigate({
+                targetId: item.targetId!, eventId: outcome.eventId,
+              })}>调查送达异常</Button>}
+          </div>;
         })}
         <p className="text-xs text-token-secondary">仅核对账号变更与审计送达。其他下游结果未知，后台补送不会再次修改账号。</p>
       </div>}
@@ -148,6 +159,8 @@ function AuditHistory({ initial, restore }: { initial?: { field: string; value: 
             <div>事件 {event.eventId}</div><div>上游 {event.parentId || '本次请求起点'}</div>
           </details>
           <div className="flex flex-wrap gap-2">
+            {event.action === 'account.remove' && event.result === 'removed' && event.targetId &&
+              <Button variant="secondary" size="xs" onClick={() => investigate({ targetId: event.targetId!, eventId: event.eventId })}>让 Agent 调查</Button>}
             {!chain && <Button variant="secondary" size="xs" onClick={() => void search('eventId', event.eventId)}>查看整次操作</Button>}
             {who.grantOperationId && <Button variant="secondary" size="xs" onClick={() => void search('operationId', who.grantOperationId!)}>查看切换来源</Button>}
             {who.sessionRef !== 'unknown' && <Button variant="ghost" size="xs" onClick={() => void search('sessionRef', who.sessionRef)}>关联会话</Button>}
@@ -222,12 +235,18 @@ export function AccountSafetyDialog({ mode, onClose, onChanged }: {
   }
 
   const audit = action.action === 'audit';
+  const investigation = action.action === 'audit' && action.investigation;
+  const reviewRestore = (id: string) => { setAuditId(''); setAction({ action: 'account.restore', ids: [id] }); };
   const review = plan && !receipt && !audit;
   return <Dialog open onOpenChange={open => { if (!open && !pending.current) onClose(); }} maxWidth={760}
-    title={!audit && receipt ? '逐项回执' : titles[action.action]} description={descriptions[action.action]}
-    content={action.action === 'audit'
+    title={investigation ? '账号调查员' : !audit && receipt ? '逐项回执' : titles[action.action]}
+    description={investigation ? '只读核对账号和审计记录。调查会留痕，恢复需要单独确认。' : descriptions[action.action]}
+    content={investigation
+      ? <AccountInvestigation anchor={investigation === true ? undefined : investigation}
+          reviewRestore={reviewRestore} openEvidence={operation => { setAuditId(operation); setAction({ action: 'audit' }); }} />
+      : action.action === 'audit'
       ? <AuditHistory initial={auditId ? { field: 'operationId', value: auditId } : action.target ? { field: 'targetId', value: action.target } : undefined}
-          restore={id => { setAuditId(''); setAction({ action: 'account.restore', ids: [id] }); }} />
+          investigate={anchor => setAction({ action: 'audit', investigation: anchor })} restore={reviewRestore} />
       : <div className="flex min-h-0 flex-col gap-3 text-[13px] text-token-primary">
           {byId ? <label className="flex flex-col gap-2">移除回执中的用户 ID
             <input className={fieldClass} value={restoreId} autoComplete="off" placeholder="粘贴完整用户 ID"
