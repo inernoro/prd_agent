@@ -14,6 +14,7 @@ import shutil
 import struct
 import subprocess
 import sys
+import time
 
 BASE = Path('/var/lib/prd-agent/business-backups')
 TOOLS = Path('/usr/local/lib/prd-agent-business-backup')
@@ -21,6 +22,9 @@ DATABASES = ('prdagent', 'llm_gateway', 'admin')
 STREAM_ORDER = (*DATABASES, 'log-archive-index')
 SOURCE_LOCK = Path('/run/lock/prd-agent-business-backup.lock')
 RESERVE = 10 * 1024**3
+# One 12 h request on the receiver. Leave time for SSH, the final index
+# snapshot (120 s) and the trailer, regardless of the number of databases.
+STREAM_DUMP_BUDGET = 12 * 3600 - 300
 FILES = {'indexes.json'} | {db + suffix for db in DATABASES for suffix in
     ('.archive.gz', '.archive.gz.sha256', '.dump.log', '.started', '.completed')}
 FILES |= {'log-archive-index' + suffix for suffix in
@@ -87,13 +91,17 @@ def stream_snapshot(root, output):
         status.write_text('streaming\n')
         try:
             records = {}
+            deadline = time.monotonic() + STREAM_DUMP_BUDGET
             for label in STREAM_ORDER:
                 check_reserve()
+                remaining = int(deadline - time.monotonic())
+                if remaining <= 0:
+                    raise TimeoutError('Shared dump budget exhausted')
                 database = label if label in DATABASES else 'prdagent'
                 # The archive catalogue must be captured last, after every hot-log pointer.
                 selection = [] if label in DATABASES else ['--collection', 'log_archive_batches']
                 cmd = ['docker', 'exec', 'prdagent-mongodb', 'nice', '-n', '19', 'ionice', '-c', '3',
-                       'timeout', '12h', 'mongodump', '--numParallelCollections=1', '--db', database,
+                       'timeout', str(remaining), 'mongodump', '--numParallelCollections=1', '--db', database,
                        *selection, '--archive', '--gzip']
                 (root / (label + '.started')).write_text(dt.datetime.now(dt.timezone.utc).isoformat())
                 h, total = hashlib.sha256(), 0
@@ -181,7 +189,7 @@ def main():
         status = root / 'status'
         if status.is_file() and not status.is_symlink():
             result['status'] = status.read_text().strip()
-        if result['status'] == 'streaming':
+        if result['status'] in ('streaming', 'pending'):
             # Only a process holding the source lock may publish 'streaming'.
             # A killed sender must not leave a permanently busy marker.
             with SOURCE_LOCK.open('a') as lock:
@@ -190,8 +198,11 @@ def main():
                 except BlockingIOError:
                     pass
                 else:
-                    value = status.read_text().strip()
-                    result['status'] = 'failed' if value == 'streaming' else value
+                    if not root.exists():
+                        result['streamIdle'] = True
+                    elif status.is_file() and not status.is_symlink():
+                        value = status.read_text().strip()
+                        result['status'] = 'failed' if value == 'streaming' else value
         if result['status'] == 'streamed':
             result['stream'] = json.loads((root / 'stream.json').read_text())
         for name in FILES:

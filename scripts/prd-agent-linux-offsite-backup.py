@@ -40,12 +40,14 @@ def inspect_active(active, host, status):
     stamp = current['stamp']
     if current['sourceHost'] != host or not re.fullmatch(r'[0-9]{8}T[0-9]{6}Z', stamp):
         raise ValueError('Invalid active backup identity')
-    state = status(stamp)['status']
-    # The source refuses to start an identity older than 24 h. Do not retry
-    # an unknown request while the source could still accept the old identity.
+    source = status(stamp)
+    state = source['status']
+    # Disk jobs can be queued asynchronously. A synchronous stream with no
+    # source directory and an idle source lock never started a dump.
+    idle_stream = current.get('stream') and state == 'pending' and source.get('streamIdle') is True
     started = dt.datetime.strptime(stamp, '%Y%m%dT%H%M%SZ').replace(tzinfo=dt.timezone.utc)
     expired = state == 'pending' and dt.datetime.now(dt.timezone.utc) - started > dt.timedelta(days=1)
-    if state == 'failed' or expired or (current.get('stream') and state == 'streamed'):
+    if state == 'failed' or expired or idle_stream or (current.get('stream') and state == 'streamed'):
         # A stream cannot be resumed at an arbitrary offset. Its files and all
         # evidence survive this rotation, including any unacknowledged receipt.
         target = active.with_name('retired-' + stamp + '.json')
@@ -117,15 +119,17 @@ def receive_spooled(database, backup, stamp, reserve, status, rpc):
             raise RuntimeError('Source backup failed or timed out')
         time.sleep(15)
 
-    if shutil.disk_usage(backup).free < row['bytes'] + reserve:
-        raise RuntimeError('Offsite reserve would be exceeded')
     partial = backup / (name + '.partial')
     offset = partial.stat().st_size if partial.exists() else 0
     if offset > row['bytes']:
         raise RuntimeError('Partial backup is larger than source; retain for inspection')
-    print('Receiving ' + database + ' from offset ' + str(offset), flush=True)
-    with partial.open('ab') as out:
-        rpc('read ' + stamp + ' ' + name + ' ' + str(offset), stdout=out, timeout=12 * 3600)
+    remaining = row['bytes'] - offset
+    if remaining:
+        if shutil.disk_usage(backup).free < remaining + reserve:
+            raise RuntimeError('Offsite reserve would be exceeded')
+        print('Receiving ' + database + ' from offset ' + str(offset), flush=True)
+        with partial.open('ab') as out:
+            rpc('read ' + stamp + ' ' + name + ' ' + str(offset), stdout=out, timeout=12 * 3600)
     if partial.stat().st_size != row['bytes'] or digest(partial) != row['sha256']:
         raise RuntimeError('Offsite archive differs from source; retain partial for inspection')
     with gzip.open(partial, 'rb') as stream:
@@ -165,13 +169,13 @@ def main():
 
     active = base / 'active.json'
     reserve = config.get('minimumFreeGiB', 100) * 1024 ** 3
-    if shutil.disk_usage(base).free < reserve:
-        raise RuntimeError('Offsite reserve is below safety threshold; existing backups retained')
     if args.stream and (not config.get('vaultMount') or not base.is_relative_to(Path(config['vaultMount']).resolve())):
         raise RuntimeError('Stream destination must be on the mounted backup vault')
     stamp = inspect_active(active, config['host'], status)
     streaming = args.stream and not stamp and not args.source_stamp
     if not stamp:
+        if not args.source_stamp and shutil.disk_usage(base).free < reserve:
+            raise RuntimeError('Offsite reserve is below safety threshold; existing backups retained')
         stamp = args.source_stamp or dt.datetime.now(dt.timezone.utc).strftime('%Y%m%dT%H%M%SZ')
         if not re.fullmatch(r'[0-9]{8}T[0-9]{6}Z', stamp):
             raise ValueError('Invalid source identity')
@@ -240,10 +244,13 @@ def main():
         supplement = streamed[supplement_name] if streaming else status(stamp)['files'].get(supplement_name, {})
         if not supplement.get('sha256'):
             raise RuntimeError('Post-dump archive directory snapshot is required')
-        if not streaming:
-            with (backup / supplement_name).open('wb') as out:
+        catalogue = backup / supplement_name
+        if not streaming and not (catalogue.is_file() and digest(catalogue) == supplement['sha256']):
+            if shutil.disk_usage(backup).free < reserve + supplement['bytes']:
+                raise RuntimeError('Offsite reserve would be exceeded')
+            with catalogue.open('wb') as out:
                 rpc('read ' + stamp + ' ' + supplement_name + ' 0', stdout=out, timeout=600)
-        if digest(backup / supplement_name) != supplement['sha256']:
+        if digest(catalogue) != supplement['sha256']:
             raise RuntimeError('Archive directory checksum mismatch')
         with gzip.open(backup / supplement_name, 'rb') as stream:
             while stream.read(1024 * 1024):

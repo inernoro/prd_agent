@@ -89,6 +89,41 @@ class StreamTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             offsite.check_stream(self.backup, state, sizes)
 
+    def test_serial_dumps_share_one_budget_and_cannot_overrun_the_receiver(self):
+        self.assertLess(rpc.STREAM_DUMP_BUDGET + 120, 12 * 3600)
+        with patch.object(rpc, 'RESERVE', 0), patch.object(rpc, 'STREAM_DUMP_BUDGET', 100), \
+                patch.object(rpc, 'time') as timer:
+            timer.monotonic.side_effect = [0, 10, 70, 100]
+            wire = io.BytesIO()
+            with self.assertRaises(TimeoutError):
+                rpc.stream_snapshot(self.source, wire)
+        self.assertEqual((self.source / 'status').read_text().strip(), 'failed')
+        self.assertFalse((self.source / 'stream.json').exists())
+        for seconds in [90, 30]:
+            size = int.from_bytes(wire.getvalue()[:4], 'big')
+            payload = gzip.decompress(wire.getvalue()[4:4 + size])
+            self.assertIn(('timeout ' + str(seconds) + ' mongodump').encode(), payload)
+            wire = io.BytesIO(wire.getvalue()[size + 8:])
+
+    def test_pending_synchronous_stream_retires_only_with_idle_source(self):
+        stamp = offsite.dt.datetime.now(offsite.dt.timezone.utc).strftime('%Y%m%dT%H%M%SZ')
+        active = self.root / 'active.json'
+        def status(value):
+            with patch.dict(os.environ, SSH_ORIGINAL_COMMAND='status ' + value), \
+                    patch('sys.stdout', new_callable=io.StringIO) as out:
+                rpc.main()
+                return json.loads(out.getvalue())
+        active.write_text(json.dumps(dict(sourceHost='fixture', stamp=stamp)))
+        with self.assertRaises(RuntimeError):
+            offsite.inspect_active(active, 'fixture', status)
+        active.write_text(json.dumps(dict(sourceHost='fixture', stamp=stamp, stream=True)))
+        with self.lock.open('a') as lock, self.assertRaises(RuntimeError):
+            rpc.fcntl.flock(lock, rpc.fcntl.LOCK_EX)
+            offsite.inspect_active(active, 'fixture', status)
+        self.assertTrue(active.exists())
+        self.assertIsNone(offsite.inspect_active(active, 'fixture', status))
+        self.assertFalse(active.exists())
+
     def test_failed_active_is_retired_without_overwriting_prior_data(self):
         stamp = offsite.dt.datetime.now(offsite.dt.timezone.utc).strftime('%Y%m%dT%H%M%SZ')
         active = self.root / 'active.json'
@@ -121,6 +156,19 @@ class StreamTests(unittest.TestCase):
                                       lambda _: {'files': {filename: meta}}, transfer)
         self.assertEqual(row, meta)
         self.assertEqual((self.backup / filename).read_bytes(), data)
+
+    def test_only_remaining_spool_bytes_require_reserve(self):
+        data = gzip.compress(b'fully downloaded')
+        meta = dict(bytes=len(data), sha256=hashlib.sha256(data).hexdigest())
+        partial = self.backup / 'prdagent.archive.gz.partial'
+        def resume():
+            return offsite.receive_spooled('prdagent', self.backup, 'example', 1 << 62,
+                lambda _: {'files': {'prdagent.archive.gz': meta}}, self.fail)
+        partial.write_bytes(data[:-1])
+        with self.assertRaises(RuntimeError):
+            resume()
+        partial.write_bytes(data)
+        self.assertEqual(resume(), meta)
 
 
 class SourceBoundaryTests(unittest.TestCase):
