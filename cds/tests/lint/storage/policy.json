@@ -20,8 +20,8 @@
     "maxBytes": 1048576,
     "retentionDays": "while-referenced",
     "overflow": "chunk",
-    "evidence": "只存设备名称、授权范围与关联编号。原记录淘汰时同步移除。设备名称至多 48 字符。分片不含凭据、轮询摘要或交付信封。schema.test.ts 验证跨页上限、断开关联与重启回读。",
-    "shape": "0d23837c88f7ec0cca516abdba4556d600a1fe72b76e53f07436899e306587c1"
+    "evidence": "只存设备名称、授权范围、关联编号和项目 ID 严格匹配标志。每笔设备确认最多新增一个布尔值，随原记录淘汰。设备名称至多 48 字符。分片不含凭据、轮询摘要或交付信封。schema.test.ts 验证跨页上限、独立标志的重启回读和原文档剥离。",
+    "shape": "5dd643fc3753254b59865946a2aae16c784a83b94b41ea8723ca88d8ab1a1107"
   },
   "CdsState.taskAccessRequests": {
     "owner": "cds/routes/task-access",
@@ -44,8 +44,8 @@
     "maxBytes": 12582912,
     "retentionDays": "while-current",
     "overflow": "reject-before-change",
-    "evidence": "身份服务只投影 globalFields，不读取报告或历史页。此次仅 Partial<CdsState> 的嵌套类型变化，底层全局文档维持 MAX_GLOBAL_REST_BYTES 上限。",
-    "shape": "d844fdf253b507bca286f7d3bbb85c8c97e3ab42c2d1a9cd3639fb52e20c9c3c"
+    "evidence": "身份服务只投影 globalFields，不读取设备关联、报告或历史页。设备确认中的严格匹配标志仅影响 Partial<CdsState> 嵌套类型，底层全局文档维持 MAX_GLOBAL_REST_BYTES 上限。",
+    "shape": "9e5b09034de4a8cd6083de1ad486b3a201af0c314797e61a8b96deb261413388"
   },
   "BranchEntry.lastDeployDispatchStatus": {
     "owner": "cds/services/webhook-maintenance-retry",

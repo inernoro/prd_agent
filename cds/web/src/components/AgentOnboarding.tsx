@@ -290,7 +290,7 @@ function Panel({ projects, project, projectsLoading, projectsError, onReloadProj
         <p>{confirmed ? `${project?.name} · ${new Date(current.setupRead!.at).toLocaleString()}` :
           '新任务必须读到运行时配置并核对 Git 仓库。站点收不到请求时，请检查变量的生效阶段和 Agent 的自检结果。'}</p></section>
         {scoped && !readError && <section><h3>最近的{cloud ? '云端' : '本地'}读取记录</h3>
-          <p>仅表示对应连接曾读取本项目，不能证明其他工作区已接入。</p>
+          <p>只显示本站最近 24 小时内的读取。服务重启后可重新自检，无需再次授权。</p>
           {history.slice(0, 5).map(item => <p className="on-note" key={item.id}><CircleCheck />{item.label} · {new Date(item.setupRead!.at).toLocaleString()}</p>)}
           {!history.length && <p>{reading ? '查询中…' : '暂无匹配的记录'}</p>}
         </section>}

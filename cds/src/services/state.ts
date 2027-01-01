@@ -1,3 +1,4 @@
+import { ExpiringReadCache } from './expiring-read-cache.js';
 import { resolveBranchEnvLayers } from './branch-env-layers.js';
 import { retiredExtraIds, retirementDigest } from './branch-retirement.js';
 import { assertExpressDefinition, expressBaseline, GithubExpressError, githubExpressLocked, validExpressDefaults, validExpressOverride } from './github-express-policy.js';
@@ -4284,12 +4285,22 @@ if(this.profileStorageDrafts.size){
     return null;
   }
 
+  // Display only. A new read can recreate this after a restart. No repository
+  // address, credential, or growing history in the persisted project document.
+  private readonly setupReads = new ExpiringReadCache<{ at: string; environment: 'local' | 'cloud' }>(
+    24 * 60 * 60 * 1000, 4096,
+  );
+
+  projectSetupRead(projectId: string, key: AgentKey) {
+    const read = this.setupReads.get(JSON.stringify([projectId, key.id, key.createdAt]));
+    return read && this.agentKeyUsability(projectId, key).usable ? read : undefined;
+  }
+
   /** 只记录已通过项目访问检查的凭据。普通接口调用、心跳和签发不算接入。 */
   recordProjectSetupRead(projectId: string, keyId: string, environment: 'local' | 'cloud'): boolean {
     const key = this.getAgentKeys(projectId).find(item => item.id === keyId);
     if (!key || !this.agentKeyUsability(projectId, key).usable) return false;
-    key.setupRead = { at: new Date().toISOString(), environment };
-    this.save([{ kind: 'projects', id: projectId }]);
+    this.setupReads.set(JSON.stringify([projectId, key.id, key.createdAt]), { at: new Date().toISOString(), environment });
     return true;
   }
 

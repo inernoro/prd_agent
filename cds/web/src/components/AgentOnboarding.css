@@ -58,7 +58,7 @@
 .cds-onboard .on-modes [aria-pressed=true] svg { color: hsl(var(--primary-ink)); }
 .cds-onboard .on-scroll {
   padding: .62rem var(--pad) 1.45rem; min-height: 0; overflow-y: auto; overflow-wrap: anywhere;
-  overscroll-behavior: contain; scrollbar-width: thin;
+  overscroll-behavior: contain;
 }
 .cds-onboard .on-scroll h3 { font-size: 1.1rem; color: var(--ink); font-weight: 640; }
 .cds-onboard .on-scroll section { margin-block: 1rem; }

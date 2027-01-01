@@ -201,9 +201,8 @@ export function createIdentityRouter(deps: IdentityRouterDeps): Router {
         expiresAt: c.expiresAt, lastUsedAt: latest.get(c.id) || c.lastUsedAt, status: c.status, projectIds: c.projectIds,
         downstream: c.downstream?.map(({ projectId, keyId }) => {
           const key = children.find(item => item.projectId === projectId && item.id === keyId);
-          return { projectId, keyId, projectName: names.get(projectId) || projectId,
-            ...(key?.setupRead && names.has(projectId) && stateService.agentKeyUsability(projectId, key).usable
-              ? { setupRead: key.setupRead } : {}) };
+          const setupRead = key && names.has(projectId) ? stateService.projectSetupRead(projectId, key) : undefined;
+          return { projectId, keyId, projectName: names.get(projectId) || projectId, ...(setupRead ? { setupRead } : {}) };
         }),
       }));
       res.json({ rows: [{ principal: { id: principalId, name: account.username || account.githubLogin || account.name },

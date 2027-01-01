@@ -48,9 +48,9 @@ function detachDevices(state: CdsState) {
   if (state.deviceBindings !== undefined) throw invalid();
   const bindings: DeviceBinding[] = [];
   if (state.identityConnections) state.identityConnections = state.identityConnections.map((row: IdentityConnection, index) => {
-    const { deviceLabel, extendDevice, projectCollaboration, ...base } = row;
-    if (deviceLabel || extendDevice || projectCollaboration) {
-      bindings.push({ kind: 'identityConnections', index, id: base.id, deviceLabel, projectCollaboration,
+    const { deviceLabel, extendDevice, projectCollaboration, requireProjectId, ...base } = row;
+    if (deviceLabel || extendDevice || projectCollaboration || requireProjectId) {
+      bindings.push({ kind: 'identityConnections', index, id: base.id, deviceLabel, projectCollaboration, requireProjectId,
         extendDevice: extendDevice && { credentialId: extendDevice.credentialId, keyId: extendDevice.keyId } });
     }
     return base;
@@ -80,6 +80,7 @@ function restoreDevices(state: CdsState) {
     if (item.kind !== 'userCredentials' && item.deviceLabel) Object.assign(row, { deviceLabel: item.deviceLabel });
     if (item.kind === 'accessRequests' && item.sourceCredentialId) Object.assign(row, { sourceCredentialId: item.sourceCredentialId });
     if (item.kind !== 'accessRequests' && item.projectCollaboration === true) Object.assign(row, { projectCollaboration: true });
+    if (item.kind === 'identityConnections' && item.requireProjectId === true) Object.assign(row, { requireProjectId: true });
     if (item.kind === 'identityConnections' && item.extendDevice) {
       const { credentialId, keyId } = item.extendDevice;
       if (!credentialId || !keyId) throw invalid();

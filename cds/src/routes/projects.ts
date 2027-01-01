@@ -4854,7 +4854,7 @@ export function createProjectsRouter(deps: ProjectsRouterDeps): Router {
         planningAccess: e.planningAccess,
         designAccess: e.designAccess,
         designApproval: designApprovalReceipt(stateService, project.id, e),
-        setupRead: e.setupRead,
+        setupRead: stateService.projectSetupRead(project.id, e),
         usable: stateService.agentKeyUsability(project.id, e).usable,
         createdAt: e.createdAt,
         createdBy: e.createdBy,

@@ -4690,8 +4690,6 @@ export type NotificationKeyRef = { kind: 'project'; projectId: string; id: strin
   | { kind: 'global' | 'user'; id: string };
 
 export interface AgentKey extends ProjectAgentKeyPermissions, KeyNotificationMetadata {
-  /** Most recent repository-aware CLI read. Display evidence only, never a grant. */
-  setupRead?: { at: string; environment: 'local' | 'cloud' };
   /** Random 8-hex id, used for revocation by keyId. */
   id: string;
   /** 明确人工核对的历史凭据归属审计，不按名称推断。 */
@@ -4760,6 +4758,8 @@ export interface AgentKey extends ProjectAgentKeyPermissions, KeyNotificationMet
  * pollToken 轮询取走一次;取走后明文清空、deliveredAt 落时间戳(一次性交付)。
  */
 interface ConnectionBinding {
+  /** A current page supplies a concrete id, never a slug fallback. */
+  requireProjectId?: true;
   deviceLabel?: string;
   projectCollaboration?: true;
   /** 仅扩展已确认的原连接，不再签发凭据。 */
@@ -4789,8 +4789,6 @@ interface StoredIdentityConnection {
   accountProposals?: boolean;
   repository: string;
   projectHint?: string;
-  /** A current page supplies a concrete id, never a slug fallback. */
-  requireProjectId?: true;
   agentName: string;
   pollTokenHash: string;
   confirmationCodeHash?: string;
