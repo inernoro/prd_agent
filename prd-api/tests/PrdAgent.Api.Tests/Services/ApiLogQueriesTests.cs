@@ -1363,6 +1363,15 @@ public class ApiLogQueriesTests
         Assert.Same(all, cache.Filters);
     }
 
+    private static BsonDocument TailColumns(BsonArray rows) => new()
+    {
+        { "ids", new BsonArray(rows.Select(r => r[0])) },
+        { "times", new BsonArray(rows.Select(r => r[1])) },
+        { "visible", new BsonArray(rows.Select(r => r[2])) },
+        { "AppName", new BsonArray { "Excluded", "Later" } }, { "ClientType", new BsonArray { "Rare", "Web" } },
+        { "doneAppName", new BsonArray { "Excluded", BsonNull.Value } }, { "doneClientType", new BsonArray { "Rare" } }
+    };
+
     [Fact]
     public void ColdCountRequiresAnActualOverlapAndKeepsTheWholeTimeTieInBsonOrder()
     {
@@ -1371,8 +1380,11 @@ public class ApiLogQueriesTests
             .Select(x => x.PadRight(32, '0')).ToArray();
         var rows = new BsonArray(ids.Select((id, i) =>
             new BsonArray { id, new BsonDateTime(i < 4 ? 200 : 100), i == 2 ? BsonNull.Value : BsonBoolean.True }));
-        var doc = new BsonDocument { { "keys", rows }, { "options", new BsonArray() } };
+        var doc = TailColumns(rows);
         var tail = ApiLogQueries.ParseTail(doc, stamp, 3)!;
+        Assert.Contains("Later", tail.Options.Values["AppName"].AsBsonArray);
+        Assert.DoesNotContain("Later", tail.Options.Completed["AppName"].AsBsonArray);
+        Assert.Equal(new BsonArray { "Rare" }, tail.Options.Completed["ClientType"]);
         Assert.Equal(new[] { ids[1], ids[3], ids[0] }, tail.Keys.Select(x => x.Id.AsString));
         BsonDocument Group(BsonValue state, string id, int n) => new()
         {
@@ -1392,11 +1404,17 @@ public class ApiLogQueriesTests
         Assert.True(gap);
         Assert.Null(ApiLogQueries.JoinedTotal(tail, [Group(true, ids[3], 400)], 400, out gap));
         Assert.False(gap);
-        rows[5] = rows[0];
+        doc["ids"][5] = doc["ids"][0];
         Assert.Null(ApiLogQueries.ParseTail(doc, stamp, 3));
-        rows[5] = BsonNull.Value;
+        doc["ids"][5] = "legacy";
         Assert.Null(ApiLogQueries.ParseTail(doc, stamp, 3));
-        rows[5] = new BsonArray { "legacy", new BsonDateTime(20), true };
+        doc["ids"][5] = ids[5];
+        doc["times"][5] = BsonNull.Value;
+        Assert.Null(ApiLogQueries.ParseTail(doc, stamp, 3));
+        doc["times"].AsBsonArray.RemoveAt(0);
+        Assert.Null(ApiLogQueries.ParseTail(doc, stamp, 3));
+        doc = TailColumns(rows);
+        doc["visible"].AsBsonArray.RemoveAt(2);
         Assert.Null(ApiLogQueries.ParseTail(doc, stamp, 3));
     }
 
@@ -1407,7 +1425,7 @@ public class ApiLogQueriesTests
         BsonDocument Row(int n) => new("_id", ids[n]);
         var stamp = ApiLogQueries.ParseStamp(StoreStats(0, 40), ObjectId.GenerateNewId())!;
         var keys = new BsonArray(ids.Skip(1).Select((id, i) => new BsonArray { id, new BsonDateTime(200 - i), i >= 2 }));
-        var doc = new BsonDocument { { "keys", keys }, { "options", new BsonArray() } };
+        var doc = TailColumns(keys);
         var tail = ApiLogQueries.ParseTail(doc, stamp, 2)!;
         var matched = tail.OriginalAnchor([Row(0), Row(1), Row(2), Row(3)], ids[0]);
         Assert.Equal(ids[3], matched!.Value.Key);
@@ -1441,12 +1459,19 @@ public class ApiLogQueriesTests
         Assert.False(ApiLogQueries.IsRunningIndex(spec));
         var paths = new BsonArray { "/logs", "/auth" };
         var at = new ApiLogQueries.OpenTime(DateTime.UnixEpoch, true);
-        var preview = ApiLogQueries.DefaultVisibility(paths, at, noRunning: true, reverse: true)["$cond"];
+        var visible = ApiLogQueries.DefaultVisibility(paths, at, noRunning: true);
+        var preview = visible["$cond"];
         Assert.Equal("running", preview[1]);
-        Assert.Equal(new BsonArray { "$Status", "running" }, preview[0]["$cond"][2]["$eq"]);
-        var excluded = preview[2]["$cond"][0]["$cond"];
-        Assert.Equal(new BsonArray { "$Path", paths }, excluded[2]["$in"]);
-        Assert.Equal(new BsonArray { "$Path", paths }, excluded[1]["$ne"][0]["$setIntersection"]);
+        var group = ApiLogQueries.TailGroup(visible)["$group"];
+        Assert.Equal("$_id", group["ids"]["$push"]);
+        Assert.Equal("$StartedAt", group["times"]["$push"]);
+        Assert.Equal(visible, group["visible"]["$push"]);
+        foreach (var field in new[] { "AppName", "ClientType" })
+        {
+            Assert.Equal("$" + field, group[field]["$addToSet"]);
+            Assert.Equal(new BsonArray { preview[0], BsonNull.Value, "$" + field },
+                group["done" + field]["$addToSet"]["$cond"]);
+        }
     }
 
     [Theory]
@@ -1665,11 +1690,7 @@ public class ApiLogQueriesTests
                             keys.Add(new BsonArray { 36000.ToString("D32"), new BsonDateTime(scenario == "partition-gap-newer" ? 2000 : 10), true });
                             keys.Add(new BsonArray { 36001.ToString("D32"), new BsonDateTime(10), true });
                         }
-                        return Result(new BsonDocument { { "keys", keys }, { "options", new BsonArray
-                        {
-                            new BsonDocument { { "AppName", "Excluded" }, { "ClientType", "Rare" } },
-                            new BsonDocument { { "AppName", "Later" }, { "ClientType", "Web" } }
-                        } } });
+                        return Result(TailColumns(keys));
                     }
                     Assert.False(changedPreview);
                     reads++;

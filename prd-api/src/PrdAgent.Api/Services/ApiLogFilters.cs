@@ -32,17 +32,18 @@ internal static partial class ApiLogQueries
     }
 
     internal static BsonDocument DefaultVisibility(BsonArray paths, OpenTime cutoff, BsonDateTime? before = null,
-        bool noRunning = false, bool reverse = false)
+        bool noRunning = false)
     {
-        var path = MatchesAny("$Path", paths, reverse);
+        var path = MatchesAny("$Path", paths);
         var state = new BsonDocument("$cond", new BsonArray { path, BsonNull.Value, VisibleAt(cutoff, before) });
         // 只允许已核对进行中索引的历史前段省去末尾的 Status 字段。首屏仍逐行判断。
         if (before != null && noRunning) return state;
-        var running = MatchesAny("$Status", new BsonArray { "running" }, reverse);
-        return new BsonDocument("$cond", new BsonArray { running, "running", state });
+        return new BsonDocument("$cond", new BsonArray { IsRunning(), "running", state });
     }
 
-    private static BsonDocument MatchesAny(string field, BsonArray options, bool reverse)
+    private static BsonDocument IsRunning() => MatchesAny("$Status", new BsonArray { "running" });
+
+    private static BsonDocument MatchesAny(string field, BsonArray options)
     {
         // 当前固定项是 ASCII。其他字符不能假定 .NET UTF-16 与 BSON 的排序相同。
         var values = options.Select(p => p.AsString).Order(StringComparer.Ordinal).ToArray();
@@ -62,10 +63,7 @@ internal static partial class ApiLogQueries
             new BsonDocument("$setIntersection", new BsonArray { field, options }), new BsonArray()
         });
         var array = new BsonDocument("$isArray", field);
-        // CDS 的逆序首屏走经典执行器，直接比较比多层分支更省。正向分组保留槽式执行。
-        if (reverse)
-            return If(array, intersection, values.Length == 1 ? Compare("$eq", values[0])
-                : new BsonDocument("$in", new BsonArray { field, options }));
+        // MongoDB 8.0 的表达式 $in 会让常规分组退出槽式执行。
         if (values.Any(v => !System.Text.Ascii.IsValid(v)))
             return If(array, intersection, new BsonDocument("$in", new BsonArray { field, options }));
         var last = If(array, intersection, Compare("$eq", values[^1]));

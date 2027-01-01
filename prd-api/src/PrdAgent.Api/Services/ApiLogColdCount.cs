@@ -32,17 +32,21 @@ internal static partial class ApiLogQueries
         }
     }
 
-    internal static BsonDocument TailGroup(BsonValue visible) => new("$group", new BsonDocument
+    // 同组的三个 $push 共享逆序输入，避免为每一行构造子数组和选项对象。
+    // 缺字段可能令 $push 跳过该行，消费时必须检查等长、时间类型以及主键唯一性。
+    internal static BsonDocument TailGroup(BsonValue visible)
     {
-        { "_id", BsonNull.Value },
-        { "keys", new BsonDocument("$push", new BsonDocument("$cond", new BsonArray
-            {
-                new BsonDocument("$eq", new BsonArray { new BsonDocument("$type", "$StartedAt"), "date" }),
-                new BsonArray { "$_id", "$StartedAt", visible }, BsonNull.Value
-            })) },
-        { "options", new BsonDocument("$addToSet", new BsonDocument
-            { { "AppName", "$AppName" }, { "ClientType", "$ClientType" }, { "Status", "$Status" } }) }
-    });
+        static BsonDocument Completed(string field) => new("$addToSet",
+            new BsonDocument("$cond", new BsonArray { IsRunning(), BsonNull.Value, field }));
+        return new("$group", new BsonDocument
+        {
+            { "_id", BsonNull.Value }, { "ids", new BsonDocument("$push", "$_id") },
+            { "times", new BsonDocument("$push", "$StartedAt") }, { "visible", new BsonDocument("$push", visible) },
+            { "AppName", new BsonDocument("$addToSet", "$AppName") },
+            { "ClientType", new BsonDocument("$addToSet", "$ClientType") },
+            { "doneAppName", Completed("$AppName") }, { "doneClientType", Completed("$ClientType") }
+        });
+    }
 
     private static async Task<PreviewTail?> PreviewTailAsync(IMongoCollection<ApiRequestLog> logs,
         FilterDefinition<ApiRequestLog> filter, OpenTime cutoff, int take, long started, CancellationToken ct)
@@ -72,15 +76,18 @@ internal static partial class ApiLogQueries
             {
                 Hint = new BsonDocument("$natural", -1), AllowDiskUse = false,
                 MaxTime = HistoryStageLimit(Stopwatch.GetElapsedTime(started), limit == TailLimit ? TimeLimit : RequestLimit)
-            }).Limit(limit).AppendStage<BsonDocument>(TailGroup(DefaultVisibility(paths, cutoff, reverse: true)))
+            }).Limit(limit).AppendStage<BsonDocument>(TailGroup(DefaultVisibility(paths, cutoff)))
             .FirstOrDefaultAsync(ct);
         return row == null ? null : ParseTail(row, stamp, take);
     }
 
     internal static PreviewTail? ParseTail(BsonDocument row, WriteStamp stamp, int take)
     {
-        var records = row["keys"].AsBsonArray;
-        if (records.Count < take || records.Count > ExtendedTailLimit) return null;
+        var records = row["ids"].AsBsonArray;
+        var times = row["times"].AsBsonArray;
+        var states = row["visible"].AsBsonArray;
+        if (records.Count < take || records.Count > ExtendedTailLimit ||
+            records.Count != times.Count || records.Count != states.Count) return null;
         var ids = new Guid[records.Count];
         var counts = new int[records.Count];
         var seen = new HashSet<Guid>(records.Count);
@@ -88,22 +95,26 @@ internal static partial class ApiLogQueries
         var later = new BsonArray();
         for (var i = 0; i < records.Count; i++)
         {
-            if (records[i] is not BsonArray { Count: 3 } item) return null;
-            var key = Position.From(item[0], item[1]);
+            var key = Position.From(records[i], times[i]);
             // 只在可无损还原、排序与简单 BSON 字符串排序相同时复用。
             if (key.Original != null || key.Time == null || !seen.Add(key.Packed)) return null;
             ids[i] = key.Packed;
-            if (item[2] == true) visible.Add(key);
-            else if (item[2] == false) later.Add(item[0]);
+            if (states[i] == true) visible.Add(key);
+            else if (states[i] == false) later.Add(records[i]);
+            else if (!states[i].IsBsonNull && states[i] != "running") return null;
             counts[i] = visible.Count;
         }
         if (visible.Count < take || later.Count > MaxDeferred) return null;
         // 小写定长 N 格式的字典序与 Guid 各段的无符号比较一致。
         visible.Sort((a, b) => a.Millis == b.Millis ? b.Packed.CompareTo(a.Packed) : b.Millis.CompareTo(a.Millis));
-        var options = row["options"].AsBsonArray.Select(x => x.AsBsonDocument).ToArray();
-        if (options.Length > 512 || options.Any(x => x.ToBson().Length > 256)) return null;
+        BsonDocument Options(string prefix) => new()
+            { { "AppName", row[prefix + "AppName"] }, { "ClientType", row[prefix + "ClientType"] } };
+        var all = Options("");
+        var done = Options("done");
+        if (all.Values.Concat(done.Values).Any(v => v is not BsonArray { Count: <= 512 }) ||
+            all.ToBson().Length + done.ToBson().Length > 128 * 1024) return null;
         return new(stamp, ids, counts, visible.Take(take).ToArray(), later,
-            new(CollectOptions(options), CollectOptions(options.Where(Finished))));
+            new(CollectOptions([], all), CollectOptions([], done)));
     }
 
     internal static BsonDocument PrefixGroup(BsonValue visible) => new("$group", new BsonDocument
