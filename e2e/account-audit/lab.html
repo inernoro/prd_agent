@@ -56,7 +56,7 @@ footer{border-top:1px solid #b8c8c3;padding-top:16px}#facts:empty{display:none}
 <button id="preview" type="button" hidden aria-label="放大 MAP 页面"><img id="screen" alt="远端 MAP 当前步骤截图"></button>
 </section>
 </div>
-<footer>合成数据专用 · 每次只允许一人操作，闲置 5 分钟后其他人可接续。双份审计记录在同一演练主机内，未接入生产或 R2。</footer>
+<footer><span id="until"></span>每次只允许一人操作，闲置 5 分钟后其他人可接续。双份审计记录在同一演练主机内，未接入生产或 R2。</footer>
 </main>
 <dialog><img id="large" alt="放大的远端 MAP 页面"><button type="button" id="close">关闭大图</button></dialog>
 <script>
@@ -81,6 +81,7 @@ function render(data){
  state=data;
  const [title,hint,button,phrase]=steps[data.step];
  $('revision').textContent='#'+data.pull+' · '+data.revision.slice(0,10);
+ $('until').textContent='本轮演练开放至北京时间 '+new Date(data.until*1000).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false})+'。';
  $('step').textContent='进度 '+data.step+' / 7';
  document.querySelector('progress').value=data.step;
  $('title').textContent=title; $('hint').textContent=hint;

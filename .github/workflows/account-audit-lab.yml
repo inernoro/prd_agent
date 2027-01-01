@@ -18,9 +18,9 @@ jobs:
       matrix:
         include:
           - pull: 2856
-            revision: '34bdb8cf997719ac504f42f05da89e83bc1c00bc'
+            revision: 'c2876705fe9e845dd52737e7684a8836231da6a3'
           - pull: 2882
-            revision: '7f8ede89922c751c017fa9b13784995963f48f55'
+            revision: '23e459abe340b38bee6139ff6f3fbf2e7384a071'
           - pull: 2884
             revision: ${{ github.sha }}
     env:

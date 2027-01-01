@@ -11,13 +11,18 @@ import subprocess
 import threading
 import time
 import traceback
+from urllib.error import HTTPError
 from urllib.parse import urlsplit
 
 MODE = os.getenv('LAB_MODE', 'check')
+if not __debug__:
+    raise RuntimeError('Practice requires assertions')
 os.environ.clear()
 os.environ.update(PATH='/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin', HOME='/tmp')
 from containers import credentials
 
+# Stop well before the one-day disposable issuer expires. No long-term credentials.
+available_until = int(time.time()) + 23 * 3600
 for values in credentials():
     os.environ.update(values)
 os.environ.update(DRILL_SITE='1', DRILL_PHASE='initial')
@@ -58,7 +63,10 @@ def action(request):
             jobs.put_nowait(step % 7)
         elif request.get('kind') != 'read':
             return 400, {}
-        return 200, dict(state, revision=j.COMMIT, pull=PR)
+        if lease != client and step == 7:
+            return 200, dict(step=0, busy=False, ticket=state['ticket'], facts={},
+                             revision=j.COMMIT, pull=PR, until=available_until)
+        return 200, dict(state, revision=j.COMMIT, pull=PR, until=available_until)
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
@@ -87,9 +95,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         path = urlsplit(self.path).path.rstrip('/')
         if path in ('/health', '/account-drill/health', ''):
-            return self.reply(200, dict(stage=phase, pull=PR, revision=j.COMMIT))
+            return self.reply(200, dict(stage=phase, pull=PR, revision=j.COMMIT, until=available_until))
         if path == '/account-drill' and self.accessible():
             return self.reply(200, PAGE)
+        if path == '/account-drill' and MODE == 'interactive':
+            message = {'expired': '本轮合成演练已到期。', 'failed': '隔离环境自检未通过，已暂停操作。'}
+            return self.reply(503, ('<!doctype html><meta charset="utf-8"><p>' +
+                              message.get(phase, '隔离环境正在自检，请稍后刷新。') + '</p>').encode())
         self.reply(404, {})
 
     def do_POST(self):
@@ -111,29 +123,37 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.reply(*action(data))
 
 
-def check_login_policy(page, admin, actor):
+def check_login_policy(page, actor):
     rt.mark('policy-check')
-    result = page.request.put(j.FRONT + '/api/users/login-page', max_redirects=0,
-        headers={'Authorization': 'Bearer ' + admin['accessToken'], 'X-Client-Type': 'admin'},
-        data={'passwordLoginDisabled': False, 'page': {'title': '合成登录', 'notice': 'example-synthetic',
-              'methodOrder': ['passkey', 'google']}})
-    assert result.status == 200 and result.json()['success']
+    j.click(page, 'SSO 接入')
+    j.click(page, '登录页')
+    page.get_by_label('登录页标题', exact=True).fill('合成登录')
+    page.get_by_label('登录提示', exact=True).fill('example-synthetic')
+    j.click(page, '上移通行密钥')
+    with page.expect_response(lambda r: urlsplit(r.url).path == '/api/users/login-page'
+                              and r.request.method == 'PUT') as saved:
+        j.click(page, '保存登录页')
+    assert saved.value.status == 200 and saved.value.json()['success']
+    configured = saved.value.json()['data']
+    assert configured['passwordLoginDisabled'] is False
+    assert configured['page']['methodOrder'] == ['miduo-planet', 'passkey', 'google', 'cds']
     j.click(page, '操作审计')
     with page.expect_response(lambda r: '/api/users/safety/audit?' in r.url and 'login.configure' in r.url) as res:
         j.click(page, '修改登录方式记录')
     entries = res.value.json()['data']['events']
     event = next(e for e in entries if e['result'] == 'saved')
     assert event['identity']['actorId'] == event['identity']['effectiveId'] == actor
-    assert event['after'] == 'password.on.methods.passkey.google'
+    assert event['after'] == 'password.on.methods.enterprise.passkey.google.cds'
     assert 'example-synthetic' not in json.dumps(entries) and '合成登录' not in json.dumps(entries, ensure_ascii=False)
     page.reload(wait_until='domcontentloaded')
     return event['eventId']
 
 
 class Exercise:
-    def __init__(self, browser, db):
+    def __init__(self, browser, db, process):
         self.browser = browser
         self.db = db
+        self.process = process
         self.page = self.target = None
         self.runs = 0
 
@@ -150,7 +170,7 @@ class Exercise:
             self.actor = self.admin['user']['userId']
             if not self.target:
                 self.target = j.prepare_sample(self.page, self.db, self.admin)
-                self.policy = check_login_policy(self.page, self.admin, self.actor)
+                self.policy = check_login_policy(self.page, self.actor)
             self.before = j.authenticate(self.page, j.TARGET)
             assert self.before['user']['userId'] == self.target
             self.rights = sorted(j.api(self.page, 'authz/me', self.before['accessToken'])['effectivePermissions'])
@@ -201,6 +221,17 @@ class Exercise:
             self.facts.update({'移除操作': self.operation, '移除后更新的项目': self.later})
         if step == 5:
             j.click(p, '完成')
+            # Only the automatic loopback check can restart the isolated API process.
+            if phase == 'checking' and PR in ('2882', '2884'):
+                old = self.process
+                old.terminate()
+                old.wait(timeout=30)
+                rt.children.remove(old)
+                self.process = j.boot(restart=True)
+                assert self.process.pid != old.pid
+                p.evaluate('localStorage.clear(); sessionStorage.clear()')
+                assert j.login(p)['user']['userId'] == self.actor
+                rt.mark('practice-api-restarted', oldPid=old.pid, newPid=self.process.pid)
             j.click(p, '操作审计')
             with p.expect_response(lambda r: '/api/users/safety/audit?' in r.url and 'account.remove' in r.url) as res:
                 j.click(p, '移除账号记录')
@@ -210,7 +241,9 @@ class Exercise:
             p.reload(wait_until='domcontentloaded')
             event_id = j.check_chain(p, self.actor, target, self.operation, 'trace')
             assert event_id == event['eventId']
-            self.facts.update({'移除事件': event_id, '请求 ID': event['requestId'], '来源': event['identity']['source']})
+            self.facts.update({'移除事件': event_id, '请求 ID': event['requestId'], '来源': event['identity']['source'],
+                               '发起人 / 执行身份': event['identity']['actorId'] + ' / ' + event['identity']['effectiveId'],
+                               '移除目标': event['targetId'], '移除时间': event['at']})
         if step == 6:
             restored = j.recover(p, self.db, target, self.rights, group=self.later)
             j.api(p, 'authz/me', self.before['accessToken'], expected=401)
@@ -235,7 +268,7 @@ def serve():
     def ready():
         try:
             j.vault('manifest')
-        except j.urllib.error.HTTPError as exc:
+        except HTTPError as exc:
             return exc.code == 404
         return False
     rt.until(ready)
@@ -243,9 +276,9 @@ def serve():
     rt.start('mongod', '--bind_ip', '127.0.0.1', '--dbpath', '/tmp/db', '--wiredTigerCacheSizeGB', '0.25')
     db = j.MongoClient('mongodb://127.0.0.1:27017', serverSelectionTimeoutMS=2000)[j.DATABASE]
     rt.until(lambda: db.command('ping')['ok'])
-    j.boot()
+    process = j.boot()
     with j.sync_playwright() as pw:
-        app = Exercise(pw.chromium.launch(), db)
+        app = Exercise(pw.chromium.launch(), db, process)
         phase = 'checking'
         with subprocess.Popen(['python', '-u', '/drill/probe.py'], env=os.environ) as probe:
             deadline = time.monotonic() + 240
@@ -268,12 +301,14 @@ def serve():
         phase = 'available' if MODE == 'interactive' else 'verified'
         rt.mark(phase, pull=PR, commit=j.COMMIT)
         if MODE == 'interactive':
-            while True:
+            while time.time() < available_until:
                 try:
                     app.advance(jobs.get(timeout=2))
                 except queue.Empty:
                     if any(child.poll() is not None for child in rt.children):
                         raise RuntimeError('isolated dependency unavailable')
+            phase = 'expired'
+            rt.mark(phase)
 
 
 if __name__ == '__main__':
