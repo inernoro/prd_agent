@@ -1,3 +1,5 @@
+import { scrollEdgeScanDelayMs } from '../../../src/shared/scroll-edge';
+
 /**
  * CDS 全站动态滚动边缘隐没阴影控制器（Scroll Edge Fade Runtime）。
  *
@@ -455,11 +457,11 @@ export function installScrollEdgeFades(): () => void {
   };
 
   const onResize = () => scheduleScan(40);
-  const onMediaLoad = () => scheduleScan(80);
+  const onMediaLoad = () => scheduleScan(scrollEdgeScanDelayMs);
 
   const mo =
     typeof MutationObserver !== 'undefined'
-      ? new MutationObserver(() => scheduleScan(80))
+      ? new MutationObserver(() => scheduleScan(scrollEdgeScanDelayMs))
       : null;
 
   document.addEventListener('scroll', onScrollCapture, { capture: true, passive: true });

@@ -283,7 +283,7 @@ describe('V28 记录中的反馈和资料取证', () => {
     const bytes = Buffer.from('fixture-image');
     const page = {
       waitForFunction: vi.fn(async () => undefined),
-      evaluate: async (read: () => Promise<void>) => read(),
+      evaluate: async (read: (delay: number) => Promise<void>, delay: number) => read(delay),
       screenshot: vi.fn(async () => bytes),
     } as unknown as Page;
     vi.stubGlobal('innerWidth', 1280);
@@ -303,6 +303,41 @@ describe('V28 记录中的反馈和资料取证', () => {
     }
   });
 
+  it('图片就绪后等弹窗滚动渐隐扫描及绘制完成再取证，快帧率下也不会拍到上一帧', async () => {
+    vi.useFakeTimers();
+    const stages: string[] = [];
+    const picture = {
+      loading: 'eager',
+      getBoundingClientRect: () => ({ width: 50, height: 40, left: 0, top: 0, right: 50, bottom: 40 }),
+      async decode() {
+        // A media load can queue the full scan at the very end of image decoding.
+        await new Promise(resolve => setTimeout(resolve, 30));
+        setTimeout(() => requestAnimationFrame(() => {
+          stages.push('scanned');
+          requestAnimationFrame(() => stages.push('painted'));
+        }), 80);
+      },
+    };
+    const page = {
+      waitForFunction: async () => true,
+      evaluate: async (read: (delay: number) => Promise<void>, delay: number) => read(delay),
+      screenshot: async () => { stages.push('captured'); return Buffer.from('image'); },
+    } as unknown as Page;
+    vi.stubGlobal('innerWidth', 1280);
+    vi.stubGlobal('innerHeight', 800);
+    vi.stubGlobal('document', { fonts: { ready: Promise.resolve() }, images: [picture] });
+    vi.stubGlobal('getComputedStyle', () => ({ visibility: 'visible' }));
+    vi.stubGlobal('requestAnimationFrame', (next: FrameRequestCallback) => setTimeout(() => next(0), 8));
+    try {
+      const capture = takeScreenshot(page);
+      await vi.runAllTimersAsync();
+      await capture;
+      expect(stages).toEqual(['scanned', 'painted', 'captured']);
+    } finally {
+      vi.unstubAllGlobals();
+      vi.useRealTimers();
+    }
+  });
 
   function captureScene(route: string, binding: string, viewport: 'desktop' | 'phone' = 'desktop', bindingProject = projectId) {
     const build = { current: vi.fn(async () => false), read: vi.fn() };
