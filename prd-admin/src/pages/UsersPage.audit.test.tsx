@@ -112,11 +112,50 @@ it('从用户管理选人、核对名单、输入确认、查看回执并展开�
   expect(document.body.textContent).toContain('已恢复');
 });
 
+it('翻页保留先前的缺口提示，只有新查询才能重置', async () => {
+  mocks.queryAccounts.mockResolvedValueOnce({ success: true, data: { head: 60, events: [], gaps: ['partial'], next: 20 } })
+    .mockResolvedValue({ success: true, data: { head: 61, events: [], gaps: [] } });
+  await act(async () => root.render(<MemoryRouter><UsersPage /></MemoryRouter>));
+  await act(async () => button('操作审计').click());
+  await act(async () => button('加载更早记录').click());
+  expect(document.body.textContent).toContain('完整性待独立核验');
+  await act(async () => button('移除账号记录').click());
+  expect(document.body.textContent).not.toContain('完整性待独立核验');
+});
+
+it('有恢复权限但没有审计读取权限时，按回执 ID 核对并独立确认', async () => {
+  useAuthStore.setState({ permissions: ['users.read', 'users.write', 'users.restore'] });
+  const proof = { operationId: 'restore-one', confirmation: '恢复账号' };
+  mocks.prepareAccounts.mockResolvedValue({ success: true, data: { ...proof, items: [{ ...target, state: 'removed' }] } });
+  mocks.restoreAccounts.mockResolvedValue({ success: true, data: { operationId: proof.operationId, items: [{ userId: 'b', result: 'restored' }] } });
+  await act(async () => root.render(<MemoryRouter><UsersPage /></MemoryRouter>));
+  expect(button('操作审计')).toBeUndefined();
+  await act(async () => button('按 ID 恢复').click());
+  expect(mocks.prepareAccounts).not.toHaveBeenCalled();
+  const fill = (value: string) => act(async () => {
+    const input = document.querySelector<HTMLInputElement>('[role="dialog"] input')!;
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await fill('a,b');
+  expect(button('核对账号').disabled).toBe(true);
+  await fill(' b ');
+  await act(async () => button('核对账号').click());
+  expect(mocks.prepareAccounts).toHaveBeenCalledWith('account.restore', ['b']);
+  expect(button('恢复账号').disabled).toBe(true);
+  expect(mocks.restoreAccounts).not.toHaveBeenCalled();
+  await fill(proof.confirmation);
+  await act(async () => button('恢复账号').click());
+  expect(mocks.restoreAccounts).toHaveBeenCalledWith(['b'], proof);
+  expect(mocks.queryAccounts).not.toHaveBeenCalled();
+});
+
 it('没有审计和移除权限时不显示相关操作', async () => {
   useAuthStore.setState({ permissions: ['users.read'] });
   await act(async () => root.render(<MemoryRouter><UsersPage /></MemoryRouter>));
   expect(button('操作审计')).toBeUndefined();
   expect(host.querySelector('[aria-label="选择 合成乙"]')).toBeNull();
+  expect(button('按 ID 恢复')).toBeUndefined();
 });
 
 it('查看身份只显示本人有权读取的群组，退出前撤销委托', async () => {

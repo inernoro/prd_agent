@@ -168,6 +168,7 @@ export default function UsersPage() {
   const [safety, setSafety] = useState<SafetyMode | null>(null);
   const logout = useAuthStore(s => s.logout);
   const canAudit = useAuthStore(s => hasEffectivePermission(s.permissions, 'users.audit.read', s.isRoot));
+  const canRestore = useAuthStore(s => ['users.write', 'users.restore'].every(p => hasEffectivePermission(s.permissions, p, s.isRoot)));
   const canRemove = useAuthStore(s => hasEffectivePermission(s.permissions, 'users.remove', s.isRoot));
   const canSwitch = useAuthStore(s => ['users.switch', 'lab.write', 'users.write'].every(p => hasEffectivePermission(s.permissions, p, s.isRoot)));
   const canManagePassword = useAuthStore((s) => hasEffectivePermission(s.permissions ?? [], 'users.write', s.user?.userId === 'root'));
@@ -921,6 +922,9 @@ export default function UsersPage() {
       {canAudit && <Button variant="secondary" size={isMobile ? 'sm' : 'xs'} onClick={() => {
         setToolsOpen(false); setSafety({ action: 'audit' });
       }}>操作审计</Button>}
+      {canRestore && !canAudit && <Button variant="secondary" size={isMobile ? 'sm' : 'xs'} onClick={() => {
+        setToolsOpen(false); setSafety({ action: 'account.restore', ids: [] });
+      }}>按 ID 恢复</Button>}
       <Button variant="secondary" size={isMobile ? 'sm' : 'xs'} disabled={loading} onClick={() => { setToolsOpen(false); void load(); }}>
         <RefreshCw size={12} className="mr-1" />
         {loading ? '读取中...' : '刷新状态'}
