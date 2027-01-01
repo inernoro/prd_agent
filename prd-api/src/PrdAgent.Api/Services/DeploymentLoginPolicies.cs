@@ -46,8 +46,9 @@ public sealed class DeploymentLoginPolicies(MongoDbContext db, IConfiguration co
         if (page.MethodOrder is not { Length: <= 4 } order || order.Any(m => !Known(m))
             || order.Distinct(StringComparer.Ordinal).Count() != order.Length)
             return "登录方式无效或重复，请重新选择。";
-        if (passwordDisabled && order.Length == 0)
-            return "请至少保留一种可用的登录方式。";
+        // Only password and enterprise sign-in can issue a fresh MapLoginProof.
+        if (passwordDisabled && !order.Contains(Planet))
+            return "请保留企业登录或常规密码登录，以便用户重新验证身份并管理绑定。";
         return null;
     }
 }

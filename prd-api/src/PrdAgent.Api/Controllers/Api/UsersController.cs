@@ -1466,8 +1466,7 @@ public class UsersController : ControllerBase
 
     // 展示配置独立保存，浏览器不能指定部署或修改企业凭据。
     [HttpPut("login-page")]
-    public async Task<IActionResult> UpdateLoginPage([FromBody] UpdateLoginPageRequest request,
-        [FromServices] IMapLoginStore store, [FromServices] CdsSsoSessions cdsSessions, CancellationToken ct)
+    public async Task<IActionResult> UpdateLoginPage([FromBody] UpdateLoginPageRequest request, CancellationToken ct)
     {
         if (request.Page is null)
             return BadRequest(ApiResponse<object>.Fail(ErrorCodes.INVALID_FORMAT, "请先填写登录页设置。"));
@@ -1478,13 +1477,9 @@ public class UsersController : ControllerBase
         if (request.PasswordLoginDisabled)
         {
             var settings = await _db.AppSettings.Find(x => x.Id == "global").FirstOrDefaultAsync(ct);
-            var available = await AvailableMethodsAsync(settings, ct);
-            var enabled = request.Page.MethodOrder.Intersect(available).ToHashSet();
-            if (!enabled.Contains(DeploymentLoginPolicies.Planet)
-                && !(enabled.Contains(DeploymentLoginPolicies.Cds) && await cdsSessions.HasBindingAsync(actor, ct))
-                && !(await store.ListAsync(actor, ct)).Any(binding => enabled.Contains(binding.Provider)))
+            if (!MiduoPlanetSsoController.ResolveOptions(settings, _cfg, new()).Enabled)
                 return BadRequest(ApiResponse<object>.Fail(ErrorCodes.INVALID_FORMAT,
-                    "关闭密码前，请保留已接入的企业登录，或保留你已绑定且可用的其他登录方式。"));
+                    "请先完成企业登录接入，再关闭常规密码登录，以便用户重新验证身份。"));
         }
 
         request.Page.Title = request.Page.Title.Trim();

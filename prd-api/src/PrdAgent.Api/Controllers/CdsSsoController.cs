@@ -221,7 +221,8 @@ public sealed partial class CdsSsoController(
     [HttpGet("callback")]
     public async Task<IActionResult> Callback(string? state, string? code, string? error, CancellationToken ct)
     {
-        if (!settings.IsForRequest(Request)) return NotFound();
+        // The policy may have changed during consent. Both MAP and gateway flows redeem here.
+        if (!await LoginEnabledAsync(ct)) return NotFound();
         Response.Headers["Referrer-Policy"] = "no-referrer";
         var gateway = state is { Length: 46 } && state.StartsWith("gw-", StringComparison.Ordinal);
         var cookie = gateway ? GatewayFlowCookie : FlowCookie;

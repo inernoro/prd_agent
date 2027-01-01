@@ -32,6 +32,26 @@ beforeEach(() => {
 afterEach(async () => { await act(async () => root.unmount()); host.remove(); });
 
 describe('用户页登录限制快照（无网络、无真实账户）', () => {
+  it('首次只保存文案保留临时不可用的入口，关闭密码必须留有可重新验证的方式', async () => {
+    useAuthStore.setState({ permissions: ['users.write'] });
+    getMiduoSsoConfig.mockResolvedValue({ success: true, data: {
+      deployment: 'site-B', label: '企业登录', availableMethods: ['miduo-planet', 'passkey'], passwordLoginDisabled: true,
+    } });
+    updateLoginPage.mockResolvedValue({ success: true });
+    await mount();
+    const open = [...host.querySelectorAll('button')].find(button => button.textContent === 'SSO 接入')!;
+    await act(async () => open.click());
+    const save = [...document.querySelectorAll('button')].find(button => button.textContent === '保存登录页')!;
+    const enterprise = document.querySelector<HTMLInputElement>('[aria-label="启用企业登录"]')!;
+    expect(document.querySelector<HTMLInputElement>('[aria-label="启用Google 登录"]')?.checked).toBe(true);
+    await act(async () => enterprise.click());
+    expect(save.disabled).toBe(true);
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain('重新验证');
+    await act(async () => enterprise.click());
+    await act(async () => save.click());
+    expect(updateLoginPage.mock.calls[0][0].page.methodOrder).toContain('google');
+  });
+
   it('登录页保存独立于企业密钥，保留当前部署的开关、名称、主次和提示', async () => {
     useAuthStore.setState({ permissions: ['users.write'] });
     let config = { deployment: 'site-A', availableMethods: ['google', 'miduo-planet', 'passkey', 'cds'], label: '企业登录',

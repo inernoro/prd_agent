@@ -78,6 +78,9 @@ public class DeploymentLoginPolicyTests
         Assert.NotNull(DeploymentLoginPolicies.Validate(page, true));
         page.MethodOrder = ["unknown"];
         Assert.NotNull(DeploymentLoginPolicies.Validate(page, false));
+        page.MethodOrder = ["google", "passkey", "cds"];
+        Assert.NotNull(DeploymentLoginPolicies.Validate(page, true));
+        Assert.Null(DeploymentLoginPolicies.Validate(page, false));
         page.MethodOrder = ["miduo-planet", "google", "passkey"];
         Assert.Null(DeploymentLoginPolicies.Validate(page, true));
         page.MethodLabels = new() { ["unregistered"] = "test" };

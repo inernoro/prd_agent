@@ -21,10 +21,13 @@ export function LoginPageEditor({ config, saving, onSave }: Props) {
   const [title, setTitle] = useState(page?.title ?? '');
   const [notice, setNotice] = useState(page?.notice ?? '');
   const [labels, setLabels] = useState(page?.methodLabels ?? {});
-  const [order, setOrder] = useState(page?.methodOrder ?? config.availableMethods);
+  // A temporary outage must not become a permanent opt-out when only editing the notice.
+  const catalog = Object.keys(names) as LoginMethod[];
+  const [order, setOrder] = useState(page?.methodOrder ?? catalog);
   const [password, setPassword] = useState(!config.passwordLoginDisabled);
-  const inactive = (Object.keys(names) as LoginMethod[]).filter(id => !order.includes(id));
+  const inactive = catalog.filter(id => !order.includes(id));
   const primary = order.find(id => config.availableMethods.includes(id));
+  const canVerify = password || (order.includes('miduo-planet') && config.availableMethods.includes('miduo-planet'));
   const move = (index: number, change: number) => {
     const next = [...order];
     const target = index + change;
@@ -91,9 +94,11 @@ export function LoginPageEditor({ config, saving, onSave }: Props) {
         </span>
       </label>
       {config.passwordLoginBreakGlassEnabled && <p role="status">当前部署已临时开放密码登录，临时开关关闭后此设置生效。</p>}
-      {!primary && !password && <p role="alert">请至少保留一种当前可用的登录方式。</p>}
+      {!canVerify && (
+        <p role="alert">请至少保留一种可重新验证身份的方式，启用已接入的企业登录或常规密码登录。</p>
+      )}
       <div className="flex justify-end">
-        <Button variant="primary" disabled={saving || (!primary && !password)} onClick={save}>
+        <Button variant="primary" disabled={saving || !canVerify} onClick={save}>
           {saving ? '正在保存…' : '保存登录页'}
         </Button>
       </div>

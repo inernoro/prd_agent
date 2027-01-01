@@ -61,6 +61,8 @@ public sealed class CdsSsoTests
         var controller = GatewayController(Preview("one"), new() { Page = new() { MethodOrder = [MapLoginSettings.Google] } });
         Assert.IsType<NotFoundResult>(await controller.Start("/", false, default));
         Assert.IsType<NotFoundResult>(await controller.Complete(default));
+        var gateway = GatewayController(GatewayPreview(), new() { Page = new() { MethodOrder = [] } });
+        Assert.IsType<NotFoundResult>(await gateway.Callback("gw-" + new string('a', 43), "unused", null, default));
     }
 
     private static CdsSsoController GatewayController(IConfiguration config, DeploymentLoginPolicy? policy = null)
