@@ -33,6 +33,12 @@ export function formatMeasurementValue(value: string | number | boolean | null, 
   return unit === '%' ? `${body}%` : `${body}${unit ? ` ${unit}` : ''}`;
 }
 
+/** Zero unresolved items is a numeric invariant. Lexical equality (including "00") stays lexical. */
+function isZeroCount(m: MonitorMeasurement): boolean {
+  return m.field === 'observedValue' && m.unit === 'count' && m.op === 'eq' && m.expected === '0'
+    && typeof m.actual === 'number' && Number.isFinite(m.actual) && m.actual >= 0;
+}
+
 export function measurementView(sample?: UptimeSample | null): MeasurementView | null {
   const measurement = sample?.measurement;
   if (!measurement || sample?.noData) return null;
@@ -47,7 +53,12 @@ export function measurementView(sample?: UptimeSample | null): MeasurementView |
   };
   // Equality on health strings is lexical ("001" differs from "1"). Do not
   // turn those checks into a numeric gauge or rewrite their configured value.
-  if (op === 'eq' || op === 'ne') return view;
+  if (op === 'eq' || op === 'ne') {
+    if (isZeroCount(measurement) && measurement.name === 'webhook.dispatch-unresolved') {
+      view.gap = actual === 0 ? '本次没有未闭环的派发' : `采样时还有 ${actual} 项派发未闭环`;
+    }
+    return view;
+  }
   const a = numeric(actual), e = numeric(expected);
   if (a === null || e === null) return view;
   const percentageFloor = unit === '%' && (op === 'gt' || op === 'gte') && a >= 0 && a <= 100 && e >= 0 && e <= 100;
@@ -95,7 +106,8 @@ export interface MeasurementChartWindow { from: number; to: number }
 
 /** 仅绘制同一指标；显式时间窗口保留未覆盖区域，缺失读数或合同变化处断开。 */
 export function buildMeasurementChart(samples: readonly Pick<UptimeSample, 't' | 'measurement' | 'noData'>[], measurement: MonitorMeasurement, window?: MeasurementChartWindow, width = 480, height = 100): MeasurementChart | null {
-  if (measurement.op === 'eq' || measurement.op === 'ne') return null;
+  const count = isZeroCount(measurement);
+  if (!count && (measurement.op === 'eq' || measurement.op === 'ne')) return null;
   const threshold = numeric(measurement.expected);
   if (threshold === null) return null;
   if (window && (!Number.isFinite(window.from) || !Number.isFinite(window.to) || window.to <= window.from)) return null;
@@ -104,8 +116,9 @@ export function buildMeasurementChart(samples: readonly Pick<UptimeSample, 't' |
     const value = sample.measurement;
     const same = value && value.name === measurement.name && value.field === measurement.field
       && value.op === measurement.op && value.expected === measurement.expected && value.unit === measurement.unit;
-    const actual = !sample.noData && same ? numeric(value.actual) : null;
-    const failed = actual !== null && (measurement.op === 'lt' ? actual >= threshold : measurement.op === 'lte' ? actual > threshold : measurement.op === 'gt' ? actual <= threshold : actual < threshold);
+    const actual = !sample.noData && same && (!count || isZeroCount(value)) ? numeric(value.actual) : null;
+    const failed = actual !== null && (count ? actual !== 0 : measurement.op === 'lt' ? actual >= threshold
+      : measurement.op === 'lte' ? actual > threshold : measurement.op === 'gt' ? actual <= threshold : actual < threshold);
     return { at: sample.t, value: actual, failed };
   });
   const valid = rows.filter((row): row is typeof row & { value: number } => row.value !== null);
