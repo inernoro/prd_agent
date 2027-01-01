@@ -20,6 +20,9 @@ internal static partial class ApiLogQueries
     private sealed record Usage(Boundary Start, AgentUsage[] Groups, bool Stable);
     private const int RecentLimit = 20;
 
+    private static string ReadSource(bool cold, ChangeSet? changes) =>
+        changes == null ? "unavailable" : cold ? "cold" : changes.Added == null ? "changed" : "recheck";
+
     // 和日志页共用同一套校验原语。只认可旧记录完全未动的追加，包含新增请求自身从
     // running 到终态的转换。原有 running 离开、更新、删除、重启等一律重新查业务条件。
     private static async Task<ChangeSet?> ChangesAsync(IMongoCollection<ApiRequestLog> logs,
@@ -33,30 +36,41 @@ internal static partial class ApiLogQueries
         {
             var token = probe.Token;
             var stamp = await ReadStampAsync(logs, started, token);
-            if (stamp == null || stamp.Records == 0) return null;
-            if (previous?.Stamp == stamp) return new(previous, new BsonArray());
+            // 打开弹窗、刷新面板会同时发出多条其他请求，首个采样常跨越它们的
+            // 落库时刻。只在采样跨写时重新取整组边界，串行且共用同一个一秒预算。
+            for (var attempt = 0; attempt < 3; attempt++)
+            {
+                if (stamp == null || stamp.Records == 0) return null;
+                if (previous?.Stamp == stamp) return new(previous, new BsonArray());
 
-            var n = previous?.Stamp.AppendLength(stamp, previous.Running != null);
-            var tail = await logs.Aggregate(new AggregateOptions
+                var n = previous?.Stamp.AppendLength(stamp, previous.Running != null);
+                var tail = await logs.Aggregate(new AggregateOptions
+                    {
+                        Hint = new BsonDocument("$natural", -1), MaxTime = TimeSpan.FromSeconds(1),
+                        Comment = "map.activity.boundary"
+                    }).Limit((n ?? 0) + 1)
+                    .AppendStage<BsonDocument>(new BsonDocument("$project", SizeProjection())).ToListAsync(token);
+                if (tail.Count == 0) return null;
+                var running = stamp.Running == null ? null :
+                    await RunningKeysAsync(logs, true, started, token, verifyEmpty: true);
+                var after = await ReadStampAsync(logs, started, token);
+                if (stamp != after)
                 {
-                    Hint = new BsonDocument("$natural", -1), MaxTime = TimeSpan.FromSeconds(1),
-                    Comment = "map.activity.boundary"
-                }).Limit((n ?? 0) + 1)
-                .AppendStage<BsonDocument>(new BsonDocument("$project", SizeProjection())).ToListAsync(token);
-            if (tail.Count == 0) return null;
-            var running = stamp.Running == null ? null :
-                await RunningKeysAsync(logs, true, started, token, verifyEmpty: true);
-            if (stamp != await ReadStampAsync(logs, started, token)) return null;
+                    stamp = after;
+                    continue;
+                }
 
-            var current = new Boundary(stamp, tail[0]["_id"], running);
-            if (previous == null || n == null ||
-                !TailMatches(tail, previous.Anchor, n.Value, stamp.Bytes - previous.Stamp.Bytes))
-                return new(current, null);
-            var replacements = stamp.Inserts - previous.Stamp.Inserts - n.Value;
-            if (replacements > 0 && !RunningMatches(previous.Running?.Ids, running?.Ids,
-                stamp.Running!.Inserts - previous.Stamp.Running!.Inserts - replacements, tail))
-                return new(current, null);
-            return new(current, new BsonArray(tail.Take(n.Value).Select(row => row["_id"])));
+                var current = new Boundary(stamp, tail[0]["_id"], running);
+                if (previous == null || n == null ||
+                    !TailMatches(tail, previous.Anchor, n.Value, stamp.Bytes - previous.Stamp.Bytes))
+                    return new(current, null);
+                var replacements = stamp.Inserts - previous.Stamp.Inserts - n.Value;
+                if (replacements > 0 && !RunningMatches(previous.Running?.Ids, running?.Ids,
+                    stamp.Running!.Inserts - previous.Stamp.Running!.Inserts - replacements, tail))
+                    return new(current, null);
+                return new(current, new BsonArray(tail.Take(n.Value).Select(row => row["_id"])));
+            }
+            return null;
         }
         catch (Exception ex) when (ex is MongoException or TimeoutException or OperationCanceledException)
         {
@@ -66,6 +80,11 @@ internal static partial class ApiLogQueries
             return null;
         }
     }
+
+    // 点查期间又有无关追加时，已验证边界内的数据仍完整。只有再次确认全部旧记录
+    // 未被改写才可按点查前的时刻返回，本次不推进缓存，下次仍会读取全部新增记录。
+    private static async Task<bool> PreservedAsync(IMongoCollection<ApiRequestLog> logs, Boundary boundary,
+        CancellationToken ct) => (await ChangesAsync(logs, boundary, ct))?.Added != null;
 
     internal static BsonDocument RecentMatch(string userId, string clientId, DateTime since, BsonArray? ids)
     {
@@ -99,11 +118,12 @@ internal static partial class ApiLogQueries
         if (prior?.Since > since) prior = null;
         var changes = prior == null && attachment ? null : await ChangesAsync(logs, prior?.Start, ct);
 
+        var source = ReadSource(prior == null, changes);
         Task<List<ApiRequestLog>> Read(BsonArray? ids) =>
             logs.Find(RecentMatch(userId, clientId, since, ids), new FindOptions
                 {
                     Hint = ids == null ? null : new BsonDocument("_id", 1),
-                    Comment = attachment ? "map.defect.attachment" : "map.defect.preview"
+                    Comment = (attachment ? "map.defect.attachment." : "map.defect.preview.") + (ids == null ? source : "ids")
                 })
                 .Sort(HistoryOrder()).Limit(RecentLimit)
                 .Project<ApiRequestLog>(RecentProjection(attachment)).ToListAsync(ct);
@@ -113,7 +133,7 @@ internal static partial class ApiLogQueries
             var ids = new BsonArray(prior.Ids).AddRange(added);
             var matched = await Read(ids);
             if (CoversRecent(prior.Floor, since, matched, prior.Ids.LastOrDefault() ?? "") &&
-                (await ChangesAsync(logs, changes.Current, ct))?.Current.Stamp == changes.Current.Stamp) return matched;
+                await PreservedAsync(logs, changes.Current, ct)) return matched;
         }
         var rows = await Read(null);
         if (!attachment && changes != null)
@@ -169,12 +189,17 @@ internal static partial class ApiLogQueries
     internal static async Task<AgentUsage[]> AgentUsageAsync(IMongoCollection<ApiRequestLog> logs,
         DateTime start, CancellationToken ct)
     {
+        var cache = ActivityResults(logs);
+        var prior = cache.Get<Usage>(start);
+        var changes = await ChangesAsync(logs, prior?.Start, ct);
+        var source = ReadSource(prior == null, changes);
         async Task<AgentUsage[]> Read(BsonArray? ids)
         {
             if (ids is { Count: 0 }) return [];
             using var cursor = await logs.AggregateAsync<BsonDocument>(UsagePipeline(start, ids), new AggregateOptions
             {
-                AllowDiskUse = true, Hint = ids == null ? null : new BsonDocument("_id", 1), Comment = "map.executive.usage"
+                AllowDiskUse = true, Hint = ids == null ? null : new BsonDocument("_id", 1),
+                Comment = "map.executive.usage." + (ids == null ? source : "ids")
             }, ct);
             var rows = await cursor.ToListAsync(ct);
             return rows.Select(row =>
@@ -185,13 +210,10 @@ internal static partial class ApiLogQueries
             }).ToArray();
         }
 
-        var cache = ActivityResults(logs);
-        var prior = cache.Get<Usage>(start);
-        var changes = await ChangesAsync(logs, prior?.Start, ct);
         if (prior != null && changes?.Added is { } added)
         {
             var delta = await Read(added);
-            if (added.Count == 0 || (await ChangesAsync(logs, changes.Current, ct))?.Current.Stamp == changes.Current.Stamp)
+            if (added.Count == 0 || await PreservedAsync(logs, changes.Current, ct))
             {
                 if (delta.Length == 0) return prior.Groups;
                 // 首次统计期间有写入，无法判断是否已计入，不能叠加。

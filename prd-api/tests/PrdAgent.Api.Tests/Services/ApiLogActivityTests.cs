@@ -20,6 +20,9 @@ public partial class ApiLogQueriesTests
         internal int FullUsage;
         internal int DeltaUsage;
         internal bool WriteDuringScan;
+        internal int WritesDuringCapture;
+        internal bool WriteDuringPointRead;
+        internal int TailReads;
         internal readonly List<BsonDocument> Finds = [];
         internal readonly DateTime At = DateTime.UnixEpoch.AddDays(1);
 
@@ -42,8 +45,13 @@ public partial class ApiLogQueriesTests
                     Task<IAsyncCursor<BsonDocument>> Result(params BsonDocument[] rows) => Task.FromResult(Cursor(rows));
                     if (stages[0].Contains("$collStats")) return Result(StoreStats(Added, 10 + Added, Changes));
                     if (options.Hint is BsonDocument hint && hint.Contains("$natural"))
-                        return Result(Enumerable.Range(0, stages[0]["$limit"].ToInt32())
-                            .Select(i => new BsonDocument { { "_id", $"id-{Added - i}" }, { "bytes", 123 } }).ToArray());
+                    {
+                        TailReads++;
+                        var tail = Enumerable.Range(0, stages[0]["$limit"].ToInt32())
+                            .Select(i => new BsonDocument { { "_id", $"id-{Added - i}" }, { "bytes", 123 } }).ToArray();
+                        if (TailReads <= WritesDuringCapture) Added++;
+                        return Result(tail);
+                    }
                     var delta = stages[0]["$match"].AsBsonDocument.Contains("_id");
                     if (delta)
                     {
@@ -70,6 +78,7 @@ public partial class ApiLogQueriesTests
                     Assert.Equal(20, options.Limit);
                     Assert.Equal(new BsonDocument { { "StartedAt", -1 }, { "_id", -1 } }, options.Sort.Render(renderer));
                     if (match.Contains("_id")) Assert.Equal(new BsonDocument("_id", 1), options.Hint);
+                    if (match.Contains("_id") && WriteDuringPointRead) Added++;
                     Finds.Add(match);
                     return Task.FromResult(Cursor([new ApiRequestLog { Id = "existing", StartedAt = At }]));
                 });
@@ -98,6 +107,38 @@ public partial class ApiLogQueriesTests
         Assert.False(ApiLogQueries.RecentProjection(false).Contains("RequestBody"));
         Assert.True(ApiLogQueries.RecentProjection(true).Contains("RequestBody"));
         Assert.False(ApiLogQueries.RecentProjection(true).Contains("ResponseBody"));
+    }
+
+    [Fact]
+    public async Task ActivityRechecksOverlappingAppendsWithoutLosingTheReadBoundary()
+    {
+        var store = new ActivityStore { WritesDuringCapture = 2, WriteDuringPointRead = true };
+        await store.Recent("alice", "web", attachment: false);
+        Assert.Equal(3, store.TailReads);
+        await store.Recent("alice", "web");
+        await store.Recent("alice", "web");
+        Assert.Equal(3, store.Finds.Count);
+        Assert.Equal(new BsonArray { "existing" }, store.Finds[1]["_id"]["$in"]);
+        Assert.Equal(new BsonArray { "existing", "id-3" }, store.Finds[2]["_id"]["$in"]);
+
+        var busy = new ActivityStore { WritesDuringCapture = 10 };
+        await busy.Recent("alice", "web", attachment: false);
+        await busy.Recent("alice", "web");
+        Assert.Equal(3, busy.TailReads);
+        Assert.All(busy.Finds, match => Assert.False(match.Contains("_id")));
+    }
+
+    [Fact]
+    public async Task ExecutiveCanReuseAStableBoundaryAfterPageRequestsFinish()
+    {
+        var store = new ActivityStore { WritesDuringCapture = 1 };
+        for (var i = 0; i < 2; i++)
+        {
+            var result = await ApiLogQueries.AgentUsageAsync(store.Logs.Object, store.At, default);
+            Assert.Equal(5, Assert.Single(result).Count);
+        }
+        Assert.Equal(1, store.FullUsage);
+        Assert.Equal(2, store.TailReads);
     }
 
     [Fact]
