@@ -1,0 +1,90 @@
+name: MAP synthetic practice
+on:
+  push:
+    branches: [codex/map-recovery-custody]
+permissions:
+  contents: read
+  packages: write
+concurrency:
+  group: map-synthetic-practice-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  verify:
+    if: github.repository == 'inernoro/prd_agent'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 27
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - pull: 2856
+            revision: '34bdb8cf997719ac504f42f05da89e83bc1c00bc'
+          - pull: 2882
+            revision: '7f8ede89922c751c017fa9b13784995963f48f55'
+          - pull: 2884
+            revision: ${{ github.sha }}
+    env:
+      REVISION: ${{ matrix.revision }}
+      PULL: ${{ matrix.pull }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: e2e/account-audit
+          path: harness
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.revision }}
+          path: target
+          persist-credentials: false
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.25.x'
+          cache-dependency-path: target/.github/workflows/account-audit-preview.yml
+      - name: Build loopback-only storage
+        working-directory: target
+        env:
+          RELEASE: RELEASE.2025-10-15T17-29-55Z
+          CGO_ENABLED: '0'
+        run: |
+          set -eu
+          test "$(git rev-parse HEAD)" = "$REVISION"
+          export GOBIN="$PWD/e2e/account-audit/storage"
+          go install "github.com/minio/minio@$RELEASE"
+          version="$(go version -m "$GOBIN/minio" | awk '$1=="mod" && $2=="github.com/minio/minio" {print $3}')"
+          test -n "$version"
+          cp "$(go env GOMODCACHE)/github.com/minio/minio@$version/LICENSE" "$GOBIN/LICENSE"
+      - name: Build with matching MAP API and admin
+        run: |
+          set -eu
+          for component in server admin; do
+            ref="ghcr.io/inernoro/prd_agent/prdagent-$component:sha-$REVISION"
+            for attempt in {1..54}; do
+              if docker manifest inspect "$ref" >/dev/null 2>&1; then break; fi
+              sleep 10
+            done
+            docker manifest inspect "$ref" >/dev/null
+          done
+          docker build -f target/e2e/account-audit/Dockerfile --target site --build-arg REVISION="$REVISION" -t map-drill:base target
+          docker build -f harness/e2e/account-audit/lab.Dockerfile --build-arg PULL="$PULL" -t map-drill:lab harness/e2e/account-audit
+      - name: Operate the practice page and verify the live MAP receipts
+        run: |
+          set -eu
+          docker run --network none --name practice --shm-size=512m -e LAB_MODE=ci map-drill:lab
+          docker cp practice:/tmp/practice-proof ./proof
+      - uses: actions/upload-artifact@v4
+        with:
+          name: synthetic-practice-${{ matrix.pull }}
+          path: proof/
+          if-no-files-found: error
+          retention-days: 7
+      - name: Publish only the verified, SHA-specific CDS test image
+        run: |
+          ref="ghcr.io/inernoro/prd_agent/prdagent-audit-lab-$PULL:sha-$GITHUB_SHA"
+          docker tag map-drill:lab "$ref"
+          docker push "$ref"
