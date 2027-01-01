@@ -92,9 +92,9 @@ export LC_ALL=C
 check_memory() {
     local key value unit rest avg available='' swap='' pressure=''
     while read -r key value unit rest; do
-        case "$key:$unit" in
-            MemAvailable:kB) available=$value ;;
-            SwapFree:kB) swap=$value ;;
+        case "$key $unit" in
+            "MemAvailable: kB") available=$value ;;
+            "SwapFree: kB") swap=$value ;;
         esac
     done < /proc/meminfo || return 1
     while read -r key avg rest; do

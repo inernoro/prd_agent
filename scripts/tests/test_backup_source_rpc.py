@@ -115,6 +115,8 @@ class StreamTests(unittest.TestCase):
             wire = io.BytesIO(wire.getvalue()[size + 8:])
 
     def test_memory_gate_refuses_pressure_and_missing_telemetry_before_dump(self):
+        self.mem.write_text('MemTotal:  3745456 kB\nMemAvailable:   393216 kB\nSwapFree:     917504 kB\n')
+        rpc.require_memory()
         for n, (available, swap, pressure) in enumerate([
                 ('350000', '2097152', '0.10'), ('524288', '0', '0.10'),
                 ('524288', '1048576', '2.01'), ('?', '1048576', '0.00'),
