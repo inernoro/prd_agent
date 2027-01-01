@@ -281,6 +281,26 @@ public class HistoricalAssetUrlResolverTests(ITestOutputHelper output)
     }
 
     [Fact]
+    public async Task 单张访问保留独立超时且不消耗整页预算()
+    {
+        var transport = new SlowProbe();
+        var rows = new System.Collections.Concurrent.ConcurrentQueue<ApiRequestLog>();
+        var audit = new Mock<IMongoCollection<ApiRequestLog>>();
+        audit.Setup(x => x.InsertOneAsync(It.IsAny<ApiRequestLog>(), It.IsAny<InsertOneOptions>(), It.IsAny<CancellationToken>()))
+            .Callback<ApiRequestLog, InsertOneOptions, CancellationToken>((row, _, _) => rows.Enqueue(row)).Returns(Task.CompletedTask);
+        using var resolver = new HistoricalAssetUrlResolver(Config(), transport, auditLogs: audit.Object);
+        var original = $"https://expired.example/{Key}";
+        using var caller = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+        var result = await resolver.ResolveAttachmentUrlAsync(new DefectAttachment { Url = original, FileSize = 42 }, caller.Token);
+        result.ShouldBe(original);
+        caller.IsCancellationRequested.ShouldBeFalse();
+        transport.Active.ShouldBe(0);
+        var row = Assert.Single(rows);
+        row.Status.ShouldBe("timeout");
+        row.ErrorCode.ShouldBe("upstream_timeout");
+    }
+
+    [Fact]
     public async Task 整页探测有共同预算且并发不超过四个()
     {
         var transport = new SlowProbe();
