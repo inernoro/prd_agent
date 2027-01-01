@@ -1071,15 +1071,20 @@ readiness_exec() {
 }
 
 handoff() {
+  design_gate=required
+  if [ "${design_before_degraded:-0}" = 1 ] && [ "${design_in_scope:-1}" = 0 ]; then
+    design_gate=existing-fault
+  fi
   python3 scripts/lib/production-handoff.py "$1" "$release_relay" "$gateway_container_id" \
-    "$active_nginx_conf_root" "$runtime_rollback_dir" "${2-$handoff_commit}" --compose "$COMPOSE"
+    "$active_nginx_conf_root" "$runtime_rollback_dir" "${2-$handoff_commit}" --compose "$COMPOSE" \
+    --design "$design_gate" --destination "${3-permanent}" --api-container "${4-}"
 }
 
 route_to_relay() {
   handoff check-relay || return 1
   relay_drained=0
   static_release_atomic_link "$active_nginx_conf_root/default.conf" "branches/$release_relay.conf" || return 1
-  handoff rotate || return 1
+  handoff rotate "$handoff_commit" relay "$(compose_run ps -q "$api_service" | head -n 1)" || return 1
   relay_serving=1
 }
 
@@ -2131,13 +2136,11 @@ else
     release_failure_stage="parallel-warmup"
     gateway_bind_mount_probe "$gateway_container_id" "$active_static_root" "$active_nginx_conf_root"
     release_relay="maprelay-$(python3 -c 'import secrets; print(secrets.token_hex(8))')"
-    MAP_HANDOFF_STARTED_AT="$(date -u +%s)"
-    export MAP_HANDOFF_STARTED_AT
     (
       configure_map_production_login
       compose_run config --format json | handoff start
     )
-    readiness_relay="$release_relay" run_asset_storage_readiness
+    (readiness_relay="$release_relay"; run_asset_storage_readiness)
     release_failure_stage="drain-old-workers"
     route_to_relay
     # Compose recreates dependencies by default. The database, cache and

@@ -1,7 +1,6 @@
 """Keep the public Nginx and data services online while Compose replaces MAP applications."""
 import argparse
 import json
-import os
 from pathlib import Path
 import re
 import subprocess
@@ -13,6 +12,9 @@ APPS = ("api", "llmgw", "llmgw-serve", "llmgw-serve-b", "llmgw-web", "design-ope
 DATA = ("mongodb", "redis")
 OWNER = "org.map.release.relay"
 NETWORK = "prdagent-network"
+# CDS bounds the entire release command to 30 minutes. Keep time for a reverse
+# cutover. A timeout cancels replacement, it never authorizes killing a stream.
+DRAIN_SECONDS = 540
 
 
 def require(condition, message):
@@ -136,14 +138,17 @@ def start(args):
     print(f"并行预热 {args.relay}，可用内存 {int(mem[1]) // 1024} MiB", flush=True)
     command(*args.compose.split(), "-p", args.relay, "-f", "-", "up", "-d", "--no-deps",
             "--no-build", "--pull", "never", stdin=json.dumps(desired).replace("$", "$$"), timeout=150)
-    ready(args.gateway, args.relay + "-", args.commit)
+    ready(args, args.relay + "-")
 
 
 def fetch(gateway, url):
-    return docker("exec", gateway, "wget", "-q", "-T", "5", "-O", "-", "http://" + url, timeout=9)
+    try:
+        return docker("exec", gateway, "wget", "-q", "-T", "5", "-O", "-", "http://" + url, timeout=9)
+    except (RuntimeError, subprocess.TimeoutExpired):
+        raise RuntimeError(f"{url} 未就绪") from None
 
 
-def probe(gateway, prefix, commit):
+def probe(gateway, prefix, commit, design="required"):
     version = json.loads(fetch(gateway, f"{prefix}api:8080/api/version"))
     if commit:
         require(version.get("actualCommit") == commit, "API 运行版本不一致")
@@ -151,23 +156,34 @@ def probe(gateway, prefix, commit):
     require(options.get("success") is True and isinstance(options.get("data"), dict), "登录配置未就绪")
     for endpoint in ("api:8080/health", "llmgw:8090/gw/healthz", "llmgw-serve:8091/gw/v1/healthz",
                      "llmgw-serve-b:8091/gw/v1/healthz", "llmgw-web:80/llmgw/gw/healthz",
-                     "llmgw-web:80/llmgw/gw/v1/healthz", "design-opendesign:8093/healthz/ready"):
-        try:
-            fetch(gateway, prefix + endpoint)
-        except RuntimeError:
-            raise RuntimeError(f"{endpoint} 未就绪") from None
+                     "llmgw-web:80/llmgw/gw/v1/healthz"):
+        fetch(gateway, prefix + endpoint)
+    try:
+        fetch(gateway, prefix + "design-opendesign:8093/healthz/ready")
+    except RuntimeError:
+        if design != "existing-fault":
+            raise
+        # The permanent group still goes through check_design_runtime_after_deploy.
+        state = docker("inspect", "--format", "{{.State.Running}}/{{.State.Health.Status}}",
+                       (prefix or "prdagent-") + "design-opendesign")
+        require(state in ("true/starting", "true/unhealthy"), "设计引擎状态与已知故障不符")
+        print("WARN: 设计引擎已存在就绪故障且不在变更范围，保留发布后完整检查", file=sys.stderr)
 
 
-def ready(gateway, prefix, commit):
-    deadline = time.monotonic() + 150
+def ready(args, prefix):
+    deadline = time.monotonic() + args.warmup_seconds
+    last = ""
     while True:
         try:
-            probe(gateway, prefix, commit)
-            print(f"应用就绪，已核对 API、登录、网关双实例、控制台和设计引擎 {prefix or '正式组'}")
+            probe(args.gateway, prefix, args.commit, args.design)
+            print(f"应用就绪，已核对 API、登录、网关双实例和控制台 {prefix or '正式组'}")
             return
         except (RuntimeError, ValueError, subprocess.TimeoutExpired) as error:
+            reason = str(error) if isinstance(error, RuntimeError) else type(error).__name__
+            if reason != last:
+                print(f"等待预热，{reason}", flush=True)
+                last = reason
             if time.monotonic() >= deadline:
-                reason = str(error) if isinstance(error, RuntimeError) else type(error).__name__
                 raise RuntimeError(f"应用预热超时，{reason}") from None
             time.sleep(2)
 
@@ -179,21 +195,47 @@ def workers(gateway):
     return pids
 
 
-def rotate(gateway, expected, commit):
+def wait_turns(api, deadline):
+    # The last HTTP response can precede the last model token by minutes.
+    command = 'set -- /tmp/map-chat-active-*; if [ -e "$1" ]; then echo busy; else echo idle; fi'
+    while docker("exec", api, "sh", "-ec", command) != "idle":
+        require(time.monotonic() < deadline, "仍有对话执行中，保留应用组")
+        time.sleep(2)
+
+
+def rotate(gateway, expected, commit, checkpoint=None, retiring_api=None):
     require(docker("exec", gateway, "readlink", "/etc/nginx/conf.d/default.conf") == expected,
             "网关未看到本次切换目标")
     previous = workers(gateway)
+    # If returning after an aborted drain, stragglers already serving the
+    # destination must remain online. Wait only for workers serving the other pool.
+    retired = set(previous)
+    records = checkpoint / "draining.json" if checkpoint else None
+    if records and records.exists():
+        pending = json.loads(records.read_text())
+        if pending["destination"] != expected:
+            retired.difference_update(pending["workers"])
     docker("exec", gateway, "nginx", "-t")
     docker("exec", gateway, "nginx", "-s", "reload")
     # nginx -s reload returns before workers start or previous requests finish.
-    deadline = time.monotonic() + 300
-    while workers(gateway) & previous:
-        require(time.monotonic() < deadline, "旧连接尚未排空，保留原服务，禁止强行中断")
+    deadline = time.monotonic() + DRAIN_SECONDS
+    while True:
+        current = workers(gateway)
+        if current - previous and not current & retired:
+            break
+        if time.monotonic() >= deadline:
+            if records:
+                records.write_text(json.dumps({"destination": expected, "workers": sorted(current & retired)}))
+            raise RuntimeError("旧连接尚未排空，保留原服务，禁止强行中断")
         time.sleep(1)
+    if records:
+        records.unlink(missing_ok=True)
     version = json.loads(fetch(gateway, "127.0.0.1/api/version"))
     require(not commit or version.get("actualCommit") == commit, "网关切换后版本不一致")
     fetch(gateway, "127.0.0.1:8081/llmgw/gw/v1/healthz")
-    print(f"Nginx 已切换到 {expected}，原有 {len(previous)} 个工作进程均已排空")
+    if retiring_api:
+        wait_turns(retiring_api, deadline)
+    print(f"Nginx 已切换到 {expected}，待退出的 {len(retired)} 个工作进程均已排空")
 
 
 def cleanup(args):
@@ -215,17 +257,25 @@ def main():
     parser.add_argument("checkpoint", type=Path)
     parser.add_argument("commit")
     parser.add_argument("--compose", choices=["docker-compose", "docker compose"])
+    parser.add_argument("--warmup-seconds", type=int, default=150)
+    parser.add_argument("--design", choices=["required", "existing-fault"], default="required")
+    parser.add_argument("--destination", choices=["permanent", "relay"], default="permanent")
+    parser.add_argument("--api-container")
     args = parser.parse_args()
     require(re.fullmatch(r"maprelay-[0-9a-f]{16}", args.relay), "并行发布标识无效")
     args.config = args.root / "branches" / (args.relay + ".conf")
     if args.action == "start":
         start(args)
     elif args.action == "ready":
-        ready(args.gateway, "", args.commit)
+        ready(args, "")
     elif args.action == "check-relay":
-        probe(args.gateway, args.relay + "-", args.commit)
+        probe(args.gateway, args.relay + "-", args.commit, args.design)
     elif args.action == "rotate":
-        rotate(args.gateway, os.readlink(args.root / "default.conf"), args.commit)
+        relay = args.destination == "relay"
+        expected = f"branches/{args.relay}.conf" if relay else "branches/_standalone.conf"
+        retiring = args.api_container if relay else args.relay + "-api"
+        require(retiring, "未找到待排空的 API 容器")
+        rotate(args.gateway, expected, args.commit, args.checkpoint, retiring)
     elif args.action == "verify":
         verify_preserved(args.checkpoint)
     else:

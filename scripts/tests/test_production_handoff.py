@@ -1,6 +1,7 @@
 """Regression tests for the actual full-release path, independent of Docker."""
 import importlib.util
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -92,13 +93,43 @@ class ReleaseWiring(unittest.TestCase):
     def test_failed_reload_or_busy_stream_never_permits_retirement(self):
         with patch.object(roll, "docker", return_value="branches/next.conf") as docker, \
                 patch.object(roll, "workers", return_value={1}), \
-                patch.object(roll.time, "monotonic", side_effect=[0, 305]):
+                patch.object(roll.time, "monotonic", side_effect=[0, roll.DRAIN_SECONDS + 1]):
             with self.assertRaisesRegex(RuntimeError, "排空"):
                 roll.rotate("gateway", "branches/next.conf", "a")
             self.assertFalse(any("stop" in call.args for call in docker.call_args_list))
         with patch.object(roll, "docker", return_value="unrecognized"):
             with self.assertRaises(RuntimeError):
                 roll.workers("gateway")
+
+    def test_undo_waits_for_relay_only_and_keeps_the_original_long_stream(self):
+        with TemporaryDirectory() as root, patch.object(roll, "docker", return_value="relay") as docker, \
+                patch.object(roll, "workers", side_effect=[{1}, {1, 2}, {1, 2}, {1, 3}]), \
+                patch.object(roll.time, "monotonic", side_effect=[0, roll.DRAIN_SECONDS + 1, 600]), \
+                patch.object(roll, "fetch", side_effect=['{"actualCommit":"old"}', "ok"]):
+            with self.assertRaisesRegex(RuntimeError, "排空"):
+                roll.rotate("gateway", "relay", "new", Path(root))
+            docker.return_value = "permanent"
+            roll.rotate("gateway", "permanent", "old", Path(root))
+            self.assertFalse((Path(root) / "draining.json").exists())
+            self.assertFalse(any("stop" in call.args for call in docker.call_args_list))
+
+    def test_detached_turns_block_retirement_even_after_workers_exit(self):
+        with patch.object(roll, "docker", side_effect=["busy", "idle", "busy"]), \
+                patch.object(roll.time, "sleep") as sleep, patch.object(roll.time, "monotonic", return_value=5):
+            roll.wait_turns("api", 10)
+            sleep.assert_called_once()
+            with self.assertRaisesRegex(RuntimeError, "对话"):
+                roll.wait_turns("api", 1)
+
+    def test_only_known_out_of_scope_design_failure_is_deferred(self):
+        replies = ['{"actualCommit":"new"}', '{"success":true,"data":{}}'] + ["ok"] * 6 + [RuntimeError("design")]
+        with patch.object(roll, "fetch", side_effect=replies * 3), \
+                patch.object(roll, "docker", side_effect=["true/unhealthy", "false/unhealthy"]):
+            with self.assertRaisesRegex(RuntimeError, "design"):
+                roll.probe("gateway", "", "new")
+            roll.probe("gateway", "", "new", "existing-fault")
+            with self.assertRaisesRegex(RuntimeError, "设计"):
+                roll.probe("gateway", "", "new", "existing-fault")
 
     def test_do_not_cut_over_on_an_old_commit_or_failed_business_path(self):
         for replies in (['{"actualCommit":"old"}'], ['{"actualCommit":"new"}', '{"success":false}']):

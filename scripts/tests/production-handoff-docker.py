@@ -38,7 +38,7 @@ server {{
     listen 8091;
     listen 8093;
     default_type application/json;
-    location = /api/slow {{ limit_rate 1024; return 200 '{"x"*6144}'; }}
+    location = /api/slow {{ limit_rate 1024; alias /opt/slow; }}
     location = /api/version {{ return 200 '{{"actualCommit":"{revision}"}}'; }}
     location = /api/v1/auth/miduo-planet/options {{ return 200 '{{"success":true,"data":{{}}}}'; }}
     location / {{ return 200 '{{"ok":true}}'; }}
@@ -46,11 +46,15 @@ server {{
 """
     path = Path(f"{revision}.conf").absolute()
     path.write_text(backend)
+    slow = Path("slow").absolute()
+    if not slow.exists():
+        slow.write_bytes(b"x" * 6144)
     services = {key: {"image": IMAGE, "networks": [NETWORK]} for key in [*APPS, "gateway", "redis", "mongodb"]}
     for key in APPS:
         services[key]["volumes"] = [f"{path}:/etc/nginx/conf.d/default.conf:ro"]
     services["llmgw-web"] = {"image": RUN + "-web", "networks": [NETWORK], "depends_on": ["llmgw"]}
     services["api"]["depends_on"] = ["redis", "mongodb"]
+    services["api"]["volumes"].append(f"{slow}:/opt/slow:ro")
     services["api"]["volumes"].append("keys:/keys")
     services["gateway"].update(volumes=["./conf.d:/etc/nginx/conf.d:ro"],
                                ports=["127.0.0.1::80", "127.0.0.1::8081"])
@@ -77,9 +81,11 @@ def exercise():
     http, web = [compose("port", "gateway", str(port)) for port in (80, 8081)]
     configure(NEW)
 
-    def handoff(action, sha=NEW, data=None):
-        print(action, execute("python3", SCRIPT, action, RELAY, gateway, conf, Path.cwd(), sha,
-                              "--compose", "docker compose", data=data), flush=True)
+    def handoff(action, sha=NEW, data=None, destination="permanent"):
+        print("handoff", action, flush=True)
+        subprocess.run(["python3", "-u", SCRIPT, action, RELAY, gateway, conf, Path.cwd(), sha,
+                        "--compose", "docker compose", "--warmup-seconds", "30", "--destination", destination,
+                        "--api-container", compose("ps", "-q", "api")], input=data, text=True, check=True)
 
     def get(path, host=http):
         with urllib.request.urlopen("http://" + host + path, timeout=12) as response:
@@ -107,7 +113,7 @@ def exercise():
                 assert response.read(1) == b"x"
                 switch(RELAY + ".conf")
                 before = time.monotonic()
-                handoff("rotate")
+                handoff("rotate", destination="relay")
                 assert time.monotonic() - before > 2, "Nginx returned before the old worker drained"
                 assert response.read() == b"x" * 6143
             assert get("/api/version")["actualCommit"] == NEW

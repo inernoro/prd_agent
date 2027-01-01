@@ -32,10 +32,29 @@ public sealed class ChatAgentTurnWorker : BackgroundService
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        await ReconcileAsync(stoppingToken);
+        bool relay;
+        string? directory;
+        using (var setup = _scopeFactory.CreateScope())
+        {
+            var config = setup.ServiceProvider.GetRequiredService<IConfiguration>();
+            relay = config.GetValue<bool>(BackgroundTasks.BackgroundTaskAdmissionRegistry.ReleaseRelayKey);
+            directory = config["Deployment:HandoffDirectory"];
+        }
+        using var handoff = relay ? HoldHandoff(directory) : null;
+        var recovery = relay ? Task.CompletedTask : ReconcileAsync(directory, DateTime.UtcNow, stoppingToken);
+        // 接回流量前不能等临时组先退出。等待交接锁时仍消费本实例新接下的轮次。
+        if (recovery.IsCompleted || string.IsNullOrEmpty(directory))
+            await recovery;
 
+        try { await ConsumeAsync(directory, stoppingToken); }
+        finally { await recovery; }
+    }
+
+    private async Task ConsumeAsync(string? directory, CancellationToken stoppingToken)
+    {
         await foreach (var job in _queue.DequeueAsync(stoppingToken))
         {
+            var marker = MarkTurn(directory, Path.GetTempPath());
             // 每个 job 独立起一个任务：一轮对话可能跑几分钟，串行会让后面的人干等。
             var task = Task.Run(async () =>
             {
@@ -61,6 +80,7 @@ public sealed class ChatAgentTurnWorker : BackgroundService
                 {
                     // 会话被删、执行许可失效或准备阶段抛错，也必须释放未移交的记录。
                     _queue.ReleaseDispatch(job.SessionId, job.TurnId);
+                    marker?.Dispose();
                 }
             }, CancellationToken.None);
             // 先登记再挂摘除回调：反过来的话，任务若已跑完，摘除会早于登记，条目永远留着。
@@ -98,29 +118,46 @@ public sealed class ChatAgentTurnWorker : BackgroundService
         }
     }
 
-    internal static DateTime? RecoveryCutoff(IConfiguration configuration, DateTime now)
+    // 文件仅作本机进程锁。即使容器意外结束，下一次启动也不会沿用上次发布的时间。
+    internal static FileStream? HoldHandoff(string? directory) =>
+        string.IsNullOrEmpty(directory) ? null :
+            File.Open(Path.Combine(directory, ".map-chat-relay.lock"), FileMode.OpenOrCreate,
+                FileAccess.ReadWrite, FileShare.None);
+
+    // HTTP 断开后轮次仍可运行。每轮独立的匿名标记只存在于本容器的 tmpfs。
+    internal static FileStream? MarkTurn(string? directory, string temp)
     {
-        // 临时进程启动时旧实例仍在工作。常驻进程接回流量前，保护临时进程接到的轮次。
-        if (configuration.GetValue<bool>(BackgroundTasks.BackgroundTaskAdmissionRegistry.ReleaseRelayKey))
-            return null;
-        var current = new DateTimeOffset(now).ToUnixTimeSeconds();
-        // 发布命令最多运行 30 分钟，之后的普通容器重启仍按实际启动时间恢复。
-        return long.TryParse(configuration["Deployment:HandoffStartedAt"], out var start)
-               && start <= current && start >= current - 1800
-            ? DateTimeOffset.FromUnixTimeSeconds(start).UtcDateTime
-            : now;
+        if (string.IsNullOrEmpty(directory)) return null;
+        var path = Path.Combine(temp, $"map-chat-active-{Guid.NewGuid():N}");
+        return new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None, 1, FileOptions.DeleteOnClose);
     }
 
-    private async Task ReconcileAsync(CancellationToken ct)
+    internal static async Task WaitForHandoffAsync(string? directory, CancellationToken ct)
+    {
+        while (!string.IsNullOrEmpty(directory))
+        {
+            try
+            {
+                using var check = HoldHandoff(directory);
+                return;
+            }
+            catch (IOException e) when ((e.HResult & 0xffff) is 11 or 32 or 35)
+            {
+                await Task.Delay(1000, ct);
+            }
+        }
+    }
+
+    private async Task ReconcileAsync(string? directory, DateTime startedAt, CancellationToken ct)
     {
         try
         {
+            await WaitForHandoffAsync(directory, ct);
             using var scope = _scopeFactory.CreateScope();
-            var cutoff = RecoveryCutoff(scope.ServiceProvider.GetRequiredService<IConfiguration>(), DateTime.UtcNow);
-            if (cutoff is null) return;
             var chat = scope.ServiceProvider.GetRequiredService<IChatAgentService>();
-            await chat.ReconcileInterruptedTurnsAsync(cutoff.Value, ct);
+            await chat.ReconcileInterruptedTurnsAsync(startedAt, ct);
         }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
         catch (Exception ex)
         {
             // 收敛失败不该挡住 worker 起来：新的轮次照跑，老的下次再收。

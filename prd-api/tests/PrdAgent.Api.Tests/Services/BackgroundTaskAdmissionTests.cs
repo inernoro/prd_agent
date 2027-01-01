@@ -16,22 +16,38 @@ public class BackgroundTaskAdmissionTests
     public void ReleaseRelay_DoesNotClaimSharedRunsOrReconcileTheActiveServersTurns()
     {
         var config = new ConfigurationBuilder().AddInMemoryCollection().Build();
-        var now = DateTimeOffset.FromUnixTimeSeconds(1800000000);
         config["Deployment:ReleaseRelay"] = "true";
         var registry = new BackgroundTaskAdmissionRegistry(config);
         registry.Check(typeof(ChatRunWorker)).Allowed.ShouldBeFalse();
         registry.Check(typeof(ImageGenRunWorker)).Allowed.ShouldBeFalse();
         registry.Check(typeof(ChatAgentTurnWorker)).Allowed.ShouldBeTrue();
         registry.Check(typeof(InfraAgentRuntimeWorker)).Allowed.ShouldBeTrue();
-        ChatAgentTurnWorker.RecoveryCutoff(config, now.UtcDateTime).ShouldBeNull();
 
         config["Deployment:ReleaseRelay"] = "false";
         registry.Check(typeof(ChatRunWorker)).Allowed.ShouldBeTrue();
-        ChatAgentTurnWorker.RecoveryCutoff(config, now.UtcDateTime).ShouldBe(now.UtcDateTime);
-        config["Deployment:HandoffStartedAt"] = "1799999940";
-        ChatAgentTurnWorker.RecoveryCutoff(config, now.UtcDateTime).ShouldBe(now.AddMinutes(-1).UtcDateTime);
-        var later = now.AddMinutes(31).UtcDateTime;
-        ChatAgentTurnWorker.RecoveryCutoff(config, later).ShouldBe(later);
+    }
+
+    [Fact]
+    public async Task Handoff_WaitsForRelayAndReleasesOnExitWithoutSuppressingRestarts()
+    {
+        var directory = Directory.CreateTempSubdirectory();
+        try
+        {
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            Task recovery;
+            using (ChatAgentTurnWorker.HoldHandoff(directory.FullName))
+            {
+                recovery = ChatAgentTurnWorker.WaitForHandoffAsync(directory.FullName, deadline.Token);
+                recovery.IsCompleted.ShouldBeFalse();
+                using (ChatAgentTurnWorker.MarkTurn(directory.FullName, directory.FullName))
+                    directory.GetFiles("map-chat-active-*").Length.ShouldBe(1);
+                directory.GetFiles("map-chat-active-*").ShouldBeEmpty();
+            }
+            await recovery;
+            ChatAgentTurnWorker.WaitForHandoffAsync(directory.FullName, deadline.Token).IsCompletedSuccessfully.ShouldBeTrue();
+            ChatAgentTurnWorker.MarkTurn(null, directory.FullName).ShouldBeNull();
+        }
+        finally { directory.Delete(true); }
     }
 
     [Fact]
