@@ -54,8 +54,11 @@ describe('CDS Apple 物理纸张悬浮、导航历史确定性、壳层自愈与
     expect(canvas).toContain('handleRedoGeometry');
     expect(canvas).toContain("event.code === 'KeyZ'");
     expect(canvas).toContain('target?.isContentEditable');
-    expect(canvas).toContain('restoredBoard.defaultLayout = snap.defaultLayout');
+    expect(canvas).toContain('defaultLayout: snap.defaultLayout ?? snap.layoutMode');
     expect(canvas).toContain('restoredBoard.deviceHint = snap.deviceHint');
+    expect(canvas).toContain('manualPos: Boolean(prev.manualPos)');
+    expect(canvas).toContain('if (dragStateRef.current !== null || draggingFrame) return');
+    expect(canvas).toContain('boardGeometryHistoryStore');
     expect(canvas).toContain('savePreferredBoardLayout(snap.preferredLayout)');
     expect(canvas).toContain('evaluateBoardCameraVisibility');
     expect(canvas).toContain('data-testid="board-undo-toast"');

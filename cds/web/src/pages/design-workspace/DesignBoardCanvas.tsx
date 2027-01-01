@@ -630,6 +630,38 @@ function computeAdaptiveGridStep(z: number): number {
   return Number(step.toFixed(2));
 }
 
+type BoardGeometrySnapshot = {
+  label: string;
+  defaultLayout: DesignBoardLayoutMode | undefined;
+  layoutMode: DesignBoardLayoutMode;
+  preferredLayout: DesignBoardLayoutMode | null;
+  deviceHint: string | undefined;
+  camera?: { x: number; y: number; zoom: number };
+  restoreCamera?: boolean;
+  frames: Array<{ id: string; x: number; y: number; width: number; height: number; manualPos?: boolean }>;
+  notes?: Array<{ id: string; x: number; y: number }>;
+};
+
+const boardGeometryHistoryStore = new Map<
+  string,
+  { undo: BoardGeometrySnapshot[]; redo: BoardGeometrySnapshot[] }
+>();
+
+function getBoardGeometryHistory(key: string): {
+  undo: BoardGeometrySnapshot[];
+  redo: BoardGeometrySnapshot[];
+} {
+  const existing = boardGeometryHistoryStore.get(key);
+  if (existing) return existing;
+  const fresh = { undo: [], redo: [] };
+  boardGeometryHistoryStore.set(key, fresh);
+  if (boardGeometryHistoryStore.size > 8) {
+    const oldestKey = boardGeometryHistoryStore.keys().next().value;
+    if (oldestKey) boardGeometryHistoryStore.delete(oldestKey);
+  }
+  return fresh;
+}
+
 function cleanFrameDisplayTitle(code: string, rawTitle: string, orderIndex?: number): string {
   const trimmed = rawTitle.trim();
   let next = trimmed;
@@ -640,7 +672,12 @@ function cleanFrameDisplayTitle(code: string, rawTitle: string, orderIndex?: num
   if (typeof orderIndex === 'number' && orderIndex >= 0) {
     const padded = String(orderIndex + 1).padStart(2, '0');
     const plain = String(orderIndex + 1);
-    const numPattern = new RegExp(`^(?:${padded}|${plain})(?:\\s*[·:\\-—.]\\s*|\\s+)`);
+    // 仅在存在两位数零补齐编号（如 "01 浅色" / "09 移动"）或显式分隔符（如 "1 · 概览"）时去重，
+    // 保留自然标题里的裸数字（如 "1 分钟快速上手"）。
+    const numPattern =
+      orderIndex < 9
+        ? new RegExp(`^(?:${padded}(?:\\s*[·:\\-—.]\\s*|\\s+)|${plain}\\s*[·:\\-—.]\\s*)`)
+        : new RegExp(`^${plain}(?:\\s*[·:\\-—.]\\s*|\\s+)`);
     const strippedNum = next.replace(numPattern, '').trim();
     if (strippedNum) next = strippedNum;
   }
@@ -1071,26 +1108,17 @@ export function DesignBoardCanvas({
   const [minimapOpen, setMinimapOpen] = useState(() => Boolean(initialMinimapOpen));
   const [offscreenDirection, setOffscreenDirection] = useState<OffscreenCompassDirection | null>(null);
 
-  // Geometry Undo / Redo Stack (frame move, resize, auto-layout)
-  type GeometrySnapshot = {
-    label: string;
-    defaultLayout: DesignBoardLayoutMode | undefined;
-    layoutMode: DesignBoardLayoutMode;
-    preferredLayout: DesignBoardLayoutMode | null;
-    deviceHint: string | undefined;
-    camera?: { x: number; y: number; zoom: number };
-    restoreCamera?: boolean;
-    frames: Array<{ id: string; x: number; y: number; width: number; height: number; manualPos?: boolean }>;
-    notes?: Array<{ id: string; x: number; y: number }>;
-  };
-  const undoStackRef = useRef<GeometrySnapshot[]>([]);
-  const redoStackRef = useRef<GeometrySnapshot[]>([]);
-  const [undoDepth, setUndoDepth] = useState(0);
+  // Geometry Undo / Redo Stack (frame move, resize, auto-layout; persists across Present toggles for same board+sheet)
+  const currentUndoSheetKey = activeBoard.viewedSheetId ?? activeBoard.sheetId ?? activeBoard.activeSheetId ?? '';
+  const geometryHistoryKey = `${projectId}:${activeBoard.id}:${currentUndoSheetKey}`;
+  const geometryHistoryKeyRef = useRef(geometryHistoryKey);
+  geometryHistoryKeyRef.current = geometryHistoryKey;
+  const [undoDepth, setUndoDepth] = useState(() => getBoardGeometryHistory(geometryHistoryKey).undo.length);
   const [undoToast, setUndoToast] = useState<{ label: string } | null>(null);
   const undoToastTimerRef = useRef<number | null>(null);
 
   const captureGeometrySnapshot = useCallback(
-    (board: DesignBoardEntry, label: string, opts?: { restoreCamera?: boolean }): GeometrySnapshot => ({
+    (board: DesignBoardEntry, label: string, opts?: { restoreCamera?: boolean }): BoardGeometrySnapshot => ({
       label,
       defaultLayout: board.defaultLayout,
       layoutMode: layoutModeRef.current,
@@ -1113,10 +1141,11 @@ export function DesignBoardCanvas({
 
   const pushGeometryUndo = useCallback(
     (board: DesignBoardEntry, label: string, opts?: { restoreCamera?: boolean }) => {
+      const bucket = getBoardGeometryHistory(geometryHistoryKeyRef.current);
       const snap = captureGeometrySnapshot(board, label, opts);
-      undoStackRef.current = [...undoStackRef.current.slice(-29), snap];
-      redoStackRef.current = [];
-      setUndoDepth(undoStackRef.current.length);
+      bucket.undo = [...bucket.undo.slice(-29), snap];
+      bucket.redo = [];
+      setUndoDepth(bucket.undo.length);
       setUndoToast({ label });
       if (typeof window !== 'undefined') {
         if (undoToastTimerRef.current !== null) window.clearTimeout(undoToastTimerRef.current);
@@ -1130,14 +1159,22 @@ export function DesignBoardCanvas({
   );
 
   const applyGeometrySnapshot = useCallback(
-    (snap: GeometrySnapshot, verb: string) => {
+    (snap: BoardGeometrySnapshot, verb: string) => {
       const curBoard = gestureCtxRef.current.activeBoard;
       const frameMap = new Map(snap.frames.map(f => [f.id, f]));
       const noteMap = new Map((snap.notes ?? []).map(n => [n.id, n]));
       const restoredFrames = curBoard.frames.map(f => {
         const prev = frameMap.get(f.id);
         return prev
-          ? { ...f, x: prev.x, y: prev.y, width: prev.width, height: prev.height, manualPos: prev.manualPos }
+          ? {
+              ...f,
+              x: prev.x,
+              y: prev.y,
+              width: prev.width,
+              height: prev.height,
+              // 显式写入 boolean（含 false），确保服务端 sanitizeFrame 解除原手工位置锁。
+              manualPos: Boolean(prev.manualPos),
+            }
           : f;
       });
       const restoredNotes = curBoard.notes?.map(n => {
@@ -1151,14 +1188,10 @@ export function DesignBoardCanvas({
       }
       const restoredBoard: DesignBoardEntry = {
         ...curBoard,
+        defaultLayout: snap.defaultLayout ?? snap.layoutMode,
         frames: restoredFrames,
         ...(restoredNotes ? { notes: restoredNotes } : {}),
       };
-      if (snap.defaultLayout !== undefined) {
-        restoredBoard.defaultLayout = snap.defaultLayout;
-      } else {
-        delete (restoredBoard as Partial<DesignBoardEntry>).defaultLayout;
-      }
       if (snap.deviceHint !== undefined) {
         restoredBoard.deviceHint = snap.deviceHint;
       } else {
@@ -1202,17 +1235,17 @@ export function DesignBoardCanvas({
   );
 
   const handleUndoGeometry = useCallback(() => {
-    const stack = undoStackRef.current;
-    if (stack.length === 0) return;
-    const prev = stack[stack.length - 1]!;
-    undoStackRef.current = stack.slice(0, -1);
-    redoStackRef.current = [
-      ...redoStackRef.current.slice(-29),
+    const bucket = getBoardGeometryHistory(geometryHistoryKeyRef.current);
+    if (bucket.undo.length === 0) return;
+    const prev = bucket.undo[bucket.undo.length - 1]!;
+    bucket.undo = bucket.undo.slice(0, -1);
+    bucket.redo = [
+      ...bucket.redo.slice(-29),
       captureGeometrySnapshot(gestureCtxRef.current.activeBoard, prev.label, {
         restoreCamera: prev.restoreCamera,
       }),
     ];
-    setUndoDepth(undoStackRef.current.length);
+    setUndoDepth(bucket.undo.length);
     setUndoToast(null);
     if (undoToastTimerRef.current !== null && typeof window !== 'undefined') {
       window.clearTimeout(undoToastTimerRef.current);
@@ -1222,25 +1255,22 @@ export function DesignBoardCanvas({
   }, [applyGeometrySnapshot, captureGeometrySnapshot]);
 
   const handleRedoGeometry = useCallback(() => {
-    const stack = redoStackRef.current;
-    if (stack.length === 0) return;
-    const next = stack[stack.length - 1]!;
-    redoStackRef.current = stack.slice(0, -1);
-    undoStackRef.current = [
-      ...undoStackRef.current.slice(-29),
+    const bucket = getBoardGeometryHistory(geometryHistoryKeyRef.current);
+    if (bucket.redo.length === 0) return;
+    const next = bucket.redo[bucket.redo.length - 1]!;
+    bucket.redo = bucket.redo.slice(0, -1);
+    bucket.undo = [
+      ...bucket.undo.slice(-29),
       captureGeometrySnapshot(gestureCtxRef.current.activeBoard, next.label, {
         restoreCamera: next.restoreCamera,
       }),
     ];
-    setUndoDepth(undoStackRef.current.length);
+    setUndoDepth(bucket.undo.length);
     applyGeometrySnapshot(next, '已重做');
   }, [applyGeometrySnapshot, captureGeometrySnapshot]);
 
-  const currentUndoSheetKey = activeBoard.viewedSheetId ?? activeBoard.sheetId ?? activeBoard.activeSheetId ?? '';
   useEffect(() => {
-    undoStackRef.current = [];
-    redoStackRef.current = [];
-    setUndoDepth(0);
+    setUndoDepth(getBoardGeometryHistory(geometryHistoryKey).undo.length);
     setUndoToast(null);
     return () => {
       if (undoToastTimerRef.current !== null && typeof window !== 'undefined') {
@@ -1248,7 +1278,7 @@ export function DesignBoardCanvas({
         undoToastTimerRef.current = null;
       }
     };
-  }, [activeBoard.id, currentUndoSheetKey]);
+  }, [geometryHistoryKey]);
   const hasManualPins = useMemo(
     () => activeBoard.frames.some(f => Boolean(f.manualPos)),
     [activeBoard.frames],
@@ -1443,7 +1473,6 @@ export function DesignBoardCanvas({
   const [selectedFrameId, setSelectedFrameId] = useState(initialSelected);
   useEffect(() => {
     setSelectedFrameId(initialSelected);
-    setLayoutMode(activeBoard.defaultLayout);
     setMultiSelectedIds([]);
     setConnectSourceId(null);
     setInteractiveFrameId(null);
@@ -1455,7 +1484,11 @@ export function DesignBoardCanvas({
     preDrillCamRef.current = null;
     draftGeometryRef.current = null;
     setDraftGeometry(null);
-  }, [activeBoard.id, displayedSheetId, activeBoard.defaultLayout, initialSelected]);
+  }, [activeBoard.id, displayedSheetId, initialSelected]);
+
+  useEffect(() => {
+    setLayoutMode(activeBoard.defaultLayout || readPreferredBoardLayout('grid'));
+  }, [activeBoard.id, displayedSheetId, activeBoard.defaultLayout]);
 
   useEffect(() => {
     setNotesVisible(panel === 'note');
@@ -3860,6 +3893,7 @@ export function DesignBoardCanvas({
         canWrite &&
         !embedMode
       ) {
+        if (dragStateRef.current !== null || draggingFrame) return;
         event.preventDefault();
         if (event.shiftKey) {
           handleRedoGeometry();
@@ -3874,6 +3908,7 @@ export function DesignBoardCanvas({
         canWrite &&
         !embedMode
       ) {
+        if (dragStateRef.current !== null || draggingFrame) return;
         event.preventDefault();
         handleRedoGeometry();
       } else if (event.altKey && event.code === 'KeyP') {
@@ -3922,6 +3957,7 @@ export function DesignBoardCanvas({
     allArtifactsOpen,
     toolMode,
     spaceHeld,
+    draggingFrame,
     interactiveFrameId,
     activeBoard,
     selectedFrame,

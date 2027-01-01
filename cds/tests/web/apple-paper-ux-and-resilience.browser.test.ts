@@ -24,7 +24,7 @@ describe('真实 Chromium E2E：左轨 502 自愈、演示零历史污染与确�
       defaultLayout: 'compare-2',
       frames: [
         { code: '01-canvas-before', title: '01 浅色现状 Before', width: 1440, height: 900, x: 40, y: 56, html: '<!doctype html><html><body><h1>Frame 1</h1></body></html>' },
-        { code: '02-canvas-after', title: '02 浅色改版 After', width: 1440, height: 900, x: 1560, y: 56, html: '<!doctype html><html><body><h1>Frame 2</h1></body></html>' },
+        { code: '02-canvas-after', title: '2 分钟快速上手', width: 1440, height: 900, x: 1560, y: 56, html: '<!doctype html><html><body><h1>Frame 2</h1></body></html>' },
         { code: '03-dark-before', title: '03 深色现状 Before', width: 1440, height: 900, x: 40, y: 1080, html: '<!doctype html><html><body><h1>Frame 3</h1></body></html>' },
         { code: '04-dark-after', title: '04 深色改版 After', width: 375, height: 812, x: 1560, y: 1080, html: '<!doctype html><html><body><h1>Frame 4</h1></body></html>' },
       ],
@@ -216,12 +216,15 @@ describe('真实 Chromium E2E：左轨 502 自愈、演示零历史污染与确�
       await page.getByTestId('board-frame-01-canvas-before').waitFor();
 
       // Verify human numeric index ("01", NOT raw slug "01-canvas-before")
+      // AND verify natural leading single-digit title ("2 分钟快速上手") is preserved without stripping "2 "
       const badgeText = await page.locator('[data-testid="board-frame-01-canvas-before"] .db-frame-code').textContent();
       const badgeCodeAttr = await page.locator('[data-testid="board-frame-01-canvas-before"] .db-frame-code').getAttribute('data-frame-code');
       const titleText = await page.locator('[data-testid="board-frame-01-canvas-before"] .db-frame-title').textContent();
+      const naturalNumTitle = await page.locator('[data-testid="board-frame-02-canvas-after"] .db-frame-title').textContent();
       expect(badgeText?.trim()).toBe('01');
       expect(badgeCodeAttr).toBe('01-canvas-before');
       expect(titleText?.trim()).toBe('浅色现状 Before');
+      expect(naturalNumTitle?.trim()).toBe('2 分钟快速上手');
 
       const histBeforePresent = await page.evaluate(() => window.history.length);
       await page.getByTestId('board-open-present-btn').click();
@@ -292,9 +295,15 @@ describe('真实 Chromium E2E：左轨 502 自愈、演示零历史污染与确�
       const movedPos = await frame1.evaluate(el => ({ left: el.style.left, top: el.style.top }));
       expect(movedPos.left).not.toBe(origPos.left);
 
-      // Press Ctrl+Z -> snaps straight back to exact original (left, top)!
+      // Press Ctrl+Z -> snaps straight back to exact original (left, top) AND clears server manualPos lock!
       await page.keyboard.press('Control+z');
       await expect.poll(async () => frame1.evaluate(el => ({ left: el.style.left, top: el.style.top }))).toEqual(origPos);
+      await expect
+        .poll(async () => {
+          const b = await svc.get(projectId, humanActor, 'BRD-E2E901');
+          return b.frames.find(f => f.code === '01-canvas-before')?.manualPos ?? false;
+        })
+        .toBe(false);
 
       // 5. Verify Ctrl+Z inside a contenteditable element does NOT hijack canvas undo
       await page.mouse.move(hBox.x + hBox.width / 2, hBox.y + hBox.height / 2);
@@ -316,12 +325,25 @@ describe('真实 Chromium E2E：左轨 502 自愈、演示零历史污染与确�
       expect(await frame1.evaluate(el => ({ left: el.style.left, top: el.style.top }))).toEqual(movedPos2);
       await page.evaluate(() => document.getElementById('e2e-ce-test')?.remove());
 
-      // 6. Auto-layout then Undo restores layout preference & keeps frames visible in viewport
+      // 5b. Entering and exiting Present mode MUST preserve undo history for the same sheet
+      await page.getByTestId('board-open-present-btn').click();
+      await page.getByTestId('present-exit-btn').waitFor();
+      await page.getByTestId('present-exit-btn').click();
+      await page.getByTestId('board-frame-01-canvas-before').waitFor();
+      await page.keyboard.press('Control+z');
+      await expect.poll(async () => frame1.evaluate(el => ({ left: el.style.left, top: el.style.top }))).toEqual(origPos);
+
+      // 6. Auto-layout then Undo restores layout preference, keeps frames visible, and preserves selected frame
+      await page.locator('[data-testid="board-frame-03-dark-before"] .db-frame-handle').click();
       await page.getByTestId('board-layout-menu-trigger').click();
       await page.getByTestId('layout-preset-row').click();
       await page.waitForTimeout(200);
       await page.keyboard.press('Control+z');
       await page.waitForTimeout(260);
+      const selectedAfterLayoutUndo = await page
+        .locator('[data-testid="board-frame-03-dark-before"]')
+        .getAttribute('data-selected');
+      expect(selectedAfterLayoutUndo).toBe('true');
       const visibleAfterLayoutUndo = await page.evaluate(() =>
         Array.from(document.querySelectorAll<HTMLElement>('.db-frame-node')).some(el => {
           const r = el.getBoundingClientRect();
