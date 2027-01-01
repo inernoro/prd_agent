@@ -193,6 +193,28 @@ class SourcePressureTests(unittest.TestCase):
                 self.assertTrue(all(p.is_dir() for p in self.paths))
                 path.unlink()
 
+    def test_historical_latest_and_tag_never_authorize_or_block_old_sha_cleanup(self):
+        for i, ref in enumerate(('latest', 'v2.1.0', 'sha-' + self.revs[0])):
+            (self.evidence / f'tag{i}.json').write_text(json.dumps({
+                'releaseRef': ref, 'status': 'success', 'commandSemantics': 'tag:' + ref,
+                'endedAt': dt.datetime.fromtimestamp(self.old - 60, dt.timezone.utc).isoformat()}))
+        with patch.object(m, 'free_mib', return_value=3100):
+            self.cli('--execute')
+        self.assertEqual([p.exists() for p in self.paths], [False, False, True, True, True])
+
+    def test_recent_tag_protects_rollback_and_malformed_commit_is_not_a_tag(self):
+        path = self.evidence / 'tag.json'
+        for stamp in (self.old + 2, time.time() - 30):
+            path.write_text(json.dumps({'releaseRef': 'latest', 'status': 'success',
+                             'endedAt': dt.datetime.fromtimestamp(stamp, dt.timezone.utc).isoformat()}))
+            with patch.object(m, 'free_mib', return_value=3100):
+                self.cli('--execute')
+            self.assertTrue(all(p.is_dir() for p in self.paths))
+        self.receipt('tag', 'short', self.old - 60)
+        with patch.object(m, 'free_mib', return_value=3100), self.assertRaises(ValueError):
+            self.cli('--execute')
+        self.assertTrue(all(p.is_dir() for p in self.paths))
+
     def test_local_changes_ignored_file_lock_and_modified_marker_are_untouched(self):
         a, b = self.paths[:2]
         (a / 'source').write_text('manual')

@@ -148,17 +148,26 @@ def free_mib(directory):
 
 
 def successful_releases(evidence):
-    """Use the newest successful receipt per SHA, including re-deployments."""
+    """Keep the latest use per SHA and the last release with no immutable revision."""
     latest = {}
+    last_tag = None
     for record in evidence:
         if record.get('status') != 'success':
             continue
-        rev = record['releaseRef'].removeprefix('sha-')
+        ref = record['releaseRef']
+        rev = ref.removeprefix('sha-')
         ended = dt.datetime.fromisoformat(record['endedAt'].replace('Z', '+00:00'))
-        if not SHA.fullmatch(rev) or ended.tzinfo is None:
+        if ended.tzinfo is None or not re.fullmatch(r'[A-Za-z0-9._-]+', ref):
             raise ValueError('Ambiguous successful release receipt')
-        latest[rev] = max(latest.get(rev, 0), ended.timestamp())
-    return latest
+        # exec_dep.sh also supports latest and --tag. A tag can move; never
+        # resolve it today or use it to authorize deleting a checkout.
+        if record.get('commandSemantics') == 'tag:' + ref or not SHA.fullmatch(rev):
+            if ref.startswith('sha-') and record.get('commandSemantics') != 'tag:' + ref:
+                raise ValueError('Malformed release revision')
+            last_tag = max(last_tag or 0, ended.timestamp())
+        else:
+            latest[rev] = max(latest.get(rev, 0), ended.timestamp())
+    return latest, last_tag
 
 
 def generated_intent(data, rev, cutoff):
@@ -266,12 +275,18 @@ def pressure_worktrees(repo, evidence_dir, execute, minimum_age_days=1):
     if before < RESERVE_MIB:
         cutoff = time.time() - minimum_age_days * 86400
         evidence = read_evidence(evidence_dir, strict=True)
-        releases = successful_releases(evidence)
+        releases, last_tag = successful_releases(evidence)
         containers, _, protected = inventory(repo, evidence_dir, evidence=evidence)
         ordered = sorted(releases, key=releases.get)
         if len(ordered) < 3:
             raise RuntimeError('Incomplete release history')
-        protected.update(rev for rev in ordered if releases[rev] >= releases[ordered[-3]])
+        rollback_floor = releases[ordered[-3]]
+        # A recent tag may be the current version or either rollback. Only
+        # proceed once three newer distinct SHAs and the age window cover it.
+        if last_tag is not None and (last_tag >= rollback_floor or last_tag > cutoff):
+            report['kept']['tag'] = 'unresolved release in rollback or minimum-age window'
+            ordered = []
+        protected.update(rev for rev in ordered if releases[rev] >= rollback_floor)
         api = next(c for c in containers if c['Name'] == '/prdagent-api')
         running = api['Config']['Labels']['org.opencontainers.image.revision']
         if running not in releases:
@@ -295,7 +310,7 @@ def pressure_worktrees(repo, evidence_dir, execute, minimum_age_days=1):
                 continue
             fresh = read_evidence(evidence_dir, strict=True)
             current, _, latest = inventory(repo, evidence_dir, evidence=fresh)
-            if (successful_releases(fresh) != releases or latest - protected
+            if (successful_releases(fresh) != (releases, last_tag) or latest - protected
                     or rev in latest or verified_checkout(repo, p, rev, cutoff) != data or in_use(p, current)):
                 raise RuntimeError('Live state changed; stopping pressure cleanup')
             if free_mib(repo.parent) >= RESERVE_MIB:
