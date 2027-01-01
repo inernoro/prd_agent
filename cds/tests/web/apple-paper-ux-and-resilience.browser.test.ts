@@ -226,6 +226,76 @@ describe('真实 Chromium E2E：左轨 502 自愈、演示零历史污染与确�
       expect(titleText?.trim()).toBe('浅色现状 Before');
       expect(naturalNumTitle?.trim()).toBe('2 分钟快速上手');
 
+      // 2a. Zero horizontal shift when selecting/activating a frame (no jumping dot before "01")
+      // AND inline top-right icon toolbar aligns vertically with header row (not floating sky-high!)
+      const frame1Handle = page.locator('[data-testid="board-frame-01-canvas-before"] .db-frame-handle');
+      const frame1Title = page.locator('[data-testid="board-frame-01-canvas-before"] .db-frame-title');
+      const frame1TitleXBefore = (await frame1Title.boundingBox())!.x;
+      await frame1Handle.hover();
+      await page.getByTestId('frame-interact-btn-01-canvas-before').click();
+      await page.waitForTimeout(80);
+      const frame1TitleXInteractive = (await frame1Title.boundingBox())!.x;
+      expect(Math.abs(frame1TitleXInteractive - frame1TitleXBefore)).toBeLessThan(0.5);
+      // Exit interactive mode back to clean select state
+      await page.keyboard.press('Escape');
+      await page.waitForTimeout(60);
+
+      // Verify top-right action bar is inline in flex flow (aligned vertically AND never overlaps title container!)
+      await frame1Handle.hover();
+      const handleBox = (await frame1Handle.boundingBox())!;
+      const titleGroupBox = (await frame1Handle.locator('> .dw-row').first().boundingBox())!;
+      const actionsBox = (await frame1Handle.locator('.db-frame-handle-actions').boundingBox())!;
+      const handleCenterY = handleBox.y + handleBox.height / 2;
+      const actionsCenterY = actionsBox.y + actionsBox.height / 2;
+      expect(Math.abs(actionsCenterY - handleCenterY)).toBeLessThan(8);
+      expect(titleGroupBox.x + titleGroupBox.width).toBeLessThanOrEqual(actionsBox.x + 1);
+
+      // Verify universal buttons are icon-only (zero Chinese label clutter) while 拍板 CTA keeps icon + label
+      expect((await page.getByTestId('frame-tweak-btn-01-canvas-before').textContent())?.trim()).toBe('');
+      expect((await page.getByTestId('frame-interact-btn-01-canvas-before').textContent())?.trim()).toBe('');
+      expect((await page.getByTestId('frame-link-btn-01-canvas-before').textContent())?.trim()).toBe('');
+      expect((await page.getByTestId('frame-focus-btn-01-canvas-before').textContent())?.trim()).toBe('');
+      expect((await page.getByTestId('frame-vote-btn-01-canvas-before').textContent())?.trim()).toBe('');
+      expect((await page.getByTestId('frame-comment-btn-01-canvas-before').textContent())?.trim()).toBe('');
+      expect((await page.getByTestId('frame-edit-btn-01-canvas-before').textContent())?.trim()).toBe('');
+      expect((await page.getByTestId('frame-winner-btn-01-canvas-before').textContent())?.trim()).toBe('拍板');
+
+      // 2b. Viewport preset cycling includes original 1440px + exposes 1-click restore + Ctrl+Z undo!
+      await frame1Handle.hover();
+      await page.getByTestId('frame-viewport-btn-01-canvas-before').click();
+      await expect
+        .poll(async () => (await page.getByTestId('frame-viewport-btn-01-canvas-before').textContent())?.trim())
+        .toBe('768×900');
+      await page.getByTestId('frame-reset-size-btn-01-canvas-before').waitFor();
+      // Even at 768px zoomed out with the restore button visible, the action bar MUST NOT overflow the frame width!
+      const frame1Box768 = (await page.getByTestId('board-frame-01-canvas-before').boundingBox())!;
+      const actionsBox768 = (await frame1Handle.locator('.db-frame-handle-actions').boundingBox())!;
+      expect(actionsBox768.x + actionsBox768.width).toBeLessThanOrEqual(frame1Box768.x + frame1Box768.width + 1);
+      await page.getByTestId('frame-reset-size-btn-01-canvas-before').click();
+      await expect
+        .poll(async () => (await page.getByTestId('frame-viewport-btn-01-canvas-before').textContent())?.trim())
+        .toBe('1440×900');
+      // Cycle again and verify Ctrl+Z also restores 1440×900!
+      await page.getByTestId('frame-viewport-btn-01-canvas-before').click();
+      await expect
+        .poll(async () => (await page.getByTestId('frame-viewport-btn-01-canvas-before').textContent())?.trim())
+        .toBe('768×900');
+      await page.keyboard.press('Control+z');
+      await expect
+        .poll(async () => (await page.getByTestId('frame-viewport-btn-01-canvas-before').textContent())?.trim())
+        .toBe('1440×900');
+
+      // 2c. Edit modal restore button appears immediately when editing width on a pristine frame (before save!)
+      await page.locator('[data-testid="board-frame-02-canvas-after"] .db-frame-handle').hover();
+      await page.getByTestId('frame-edit-btn-02-canvas-after').click();
+      const widthInput = page.locator('[role="dialog"] input[type="number"]').first();
+      await widthInput.fill('900');
+      await page.getByTestId('edit-modal-reset-size-btn').waitFor();
+      await page.getByTestId('edit-modal-reset-size-btn').click();
+      expect(await widthInput.inputValue()).toBe('1440');
+      await page.keyboard.press('Escape');
+      await page.waitForTimeout(80);
+
       const histBeforePresent = await page.evaluate(() => window.history.length);
       await page.getByTestId('board-open-present-btn').click();
       await page.getByTestId('present-next-btn').waitFor();
