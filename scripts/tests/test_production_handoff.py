@@ -125,12 +125,12 @@ class ReleaseWiring(unittest.TestCase):
             (Path(root) / "containers.json").write_text(json.dumps({"mongodb": {"id": "data"}}))
             mongo = Mock(side_effect=results)
             script.return_value = {"run_mongosh": mongo, "resolve_connection": Mock(), "default_runner": Mock()}
-            roll.wait_turns(Path(root), 10, None)
+            roll.wait_turns(Path(root), 10, RELAY, True)
             self.assertIn("DeploymentSlug:null", mongo.call_args.args[1][1])
-            self.assertIn("RunningTurnRelayId:null", mongo.call_args.args[1][1])
+            self.assertIn('RunningTurnRelayId:{"$ne": "' + RELAY + '"}', mongo.call_args.args[1][1])
             for _ in range(3):
                 with self.assertRaisesRegex(RuntimeError, "对话"):
-                    roll.wait_turns(Path(root), 10, RELAY)
+                    roll.wait_turns(Path(root), 10, RELAY, False)
                 self.assertIn('RunningTurnRelayId:"' + RELAY + '"', mongo.call_args.args[1][1])
 
     def test_failed_new_relay_cannot_veto_restoring_the_last_good_version(self):

@@ -198,10 +198,10 @@ def workers(gateway):
     return pids
 
 
-def wait_turns(checkpoint, deadline, retiring_relay):
+def wait_turns(checkpoint, deadline, relay, to_relay):
     # ChatAgentService sets RunningTurnId before enqueue, including on the old
-    # release. Missing/null ownership denotes the permanent pool. Only a
-    # boolean leaves Mongo, and new arrivals never prolong the old pool's drain.
+    # release. Only this exact relay can be the new owner. Legacy versions can
+    # leave a previous release's id behind after rollback, so drain those too.
     indexes = runpy.run_path(str(Path(__file__).resolve().parents[1] / "release-mongo-indexes.py"))
     run = indexes["default_runner"]
     mongo = json.loads((checkpoint / "containers.json").read_text())["mongodb"]["id"]
@@ -217,14 +217,14 @@ def wait_turns(checkpoint, deadline, retiring_relay):
         sleep(2000);
     }
     print('MAP_TURNS_DRAINED');
-    """ % (remaining * 1000, json.dumps(retiring_relay))
+    """ % (remaining * 1000, json.dumps({"$ne": relay} if to_relay else relay))
     result = indexes["run_mongosh"](conn, ["--eval", script], run, remaining + 15)
     require(result.returncode == 0 and "MAP_TURNS_DRAINED" in result.stdout.splitlines(),
             "仍有对话执行中或无法确认队列，保留应用组")
     print("已确认本次切换前的正式站对话排空")
 
 
-def rotate(gateway, expected, commit, checkpoint=None, retiring_relay=None):
+def rotate(gateway, expected, commit, checkpoint=None, relay=None):
     require(docker("exec", gateway, "readlink", "/etc/nginx/conf.d/default.conf") == expected,
             "网关未看到本次切换目标")
     previous = workers(gateway)
@@ -255,7 +255,7 @@ def rotate(gateway, expected, commit, checkpoint=None, retiring_relay=None):
     require(not commit or version.get("actualCommit") == commit, "网关切换后版本不一致")
     fetch(gateway, "127.0.0.1:8081/llmgw/gw/v1/healthz")
     if checkpoint:
-        wait_turns(checkpoint, deadline, retiring_relay)
+        wait_turns(checkpoint, deadline, relay, expected == f"branches/{relay}.conf")
     print(f"Nginx 已切换到 {expected}，待退出的 {len(retired)} 个工作进程均已排空")
 
 
@@ -293,7 +293,7 @@ def main():
     elif args.action == "rotate":
         relay = args.destination == "relay"
         expected = f"branches/{args.relay}.conf" if relay else "branches/_standalone.conf"
-        rotate(args.gateway, expected, args.commit, args.checkpoint, None if relay else args.relay)
+        rotate(args.gateway, expected, args.commit, args.checkpoint, args.relay)
     elif args.action == "verify":
         verify_preserved(args.checkpoint)
     else:

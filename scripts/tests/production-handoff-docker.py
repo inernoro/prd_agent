@@ -116,8 +116,6 @@ def exercise():
             result = subprocess.run(["python3", SCRIPT, "check-relay", RELAY, gateway, conf, Path.cwd(), OLD])
             assert result.returncode != 0 and get("/api/version")["actualCommit"] == OLD
             handoff("check-relay")
-            # A destination turn must not block retirement of the old pool.
-            mongo(f"db.chat_agent_sessions.insertOne({{RunningTurnId:'queued', RunningTurnRelayId:'{RELAY}'}})")
             with urllib.request.urlopen("http://" + http + "/api/slow", timeout=15) as response:
                 assert response.read(1) == b"x"
                 switch(RELAY + ".conf")
@@ -125,6 +123,19 @@ def exercise():
                 handoff("rotate", destination="relay")
                 assert time.monotonic() - before > 2, "Nginx returned before the old worker drained"
                 assert response.read() == b"x" * 6143
+            switch("_standalone.conf")
+            handoff("rotate", OLD)
+            assert get("/api/version")["actualCommit"] == OLD
+            # A destination turn must not block retirement of the old pool.
+            mongo(f"db.chat_agent_sessions.insertOne({{RunningTurnId:'queued', RunningTurnRelayId:'{RELAY}'}})")
+            mongo("db.chat_agent_sessions.insertOne({RunningTurnId:'legacy', RunningTurnRelayId:'prior-release'})")
+            switch(RELAY + ".conf")
+            with concurrent.futures.ThreadPoolExecutor() as retiring:
+                pending = retiring.submit(handoff, "rotate", destination="relay")
+                time.sleep(5)
+                assert not pending.done(), "previous relay id hid a legacy turn"
+                mongo("db.chat_agent_sessions.updateOne({RunningTurnId:'legacy'},{$set:{RunningTurnId:null}})")
+                pending.result(timeout=25)
             assert get("/api/version")["actualCommit"] == NEW
             compose("up", "-d", "--force-recreate", "--no-deps", *APPS)
             handoff("ready")
