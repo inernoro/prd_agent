@@ -48,10 +48,14 @@ describe('CDS Apple 物理纸张悬浮、导航历史确定性、壳层自愈与
     expect(canvas).toContain('const wx = (svgX - m.ox) / m.scale');
     expect(canvas).not.toContain('Math.max(8, f.width * scale)');
 
-    // Geometry undo/redo stack + Ctrl+Z + floating Undo HUD + dock button + review fixes
+    // Geometry undo/redo stack + Ctrl+Z + floating Undo HUD + dock button + restorable viewport sizing
     expect(canvas).toContain('pushGeometryUndo');
     expect(canvas).toContain('handleUndoGeometry');
     expect(canvas).toContain('handleRedoGeometry');
+    expect(canvas).toContain('buildViewportWidthPresets');
+    expect(canvas).toContain('restoreFrameInitialSize');
+    expect(canvas).toContain('frame-reset-size-btn-');
+    expect(canvas).toContain('edit-modal-reset-size-btn');
     expect(canvas).toContain("event.code === 'KeyZ'");
     expect(canvas).toContain('target?.isContentEditable');
     expect(canvas).toContain('defaultLayout: snap.defaultLayout ?? snap.layoutMode');
@@ -89,9 +93,13 @@ describe('CDS Apple 物理纸张悬浮、导航历史确定性、壳层自愈与
     expect(css).toContain('--db-frame-selected-shadow:');
     expect(css).toContain('inset 0 1px 0 rgba(255, 250, 242, 0.15)');
 
-    // Human-first numeric index instead of raw slug in canvas & all-artifacts; zero raw cdscli leak in sheet manager
+    // Human-first numeric index instead of raw slug, zero-shift selection (no db-frame-dot), icon-first inline toolbar
     expect(canvas).toContain('data-frame-code={frame.code}');
     expect(canvas).toContain('{frameOrderLabel}');
+    expect(canvas).not.toContain('className="db-frame-dot"');
+    expect(canvas).toContain('data-narrow-frame={isNarrowFrame');
+    expect(canvas).toContain('db-frame-mini-btn--icon');
+    expect(css).not.toContain('.db-frame-dot');
     expect(canvas).not.toContain('cdscli design draft sheet-list');
     expect(allArtifacts).toContain('className="db-all-frame-index"');
     expect(allArtifacts).toContain('sheet.frames.findIndex(sf => sf.id === frame.id)');
