@@ -85,7 +85,9 @@ function fixture(mode: string) {
     const done = finished(res);
     if (mode === '主代理') master.handleRequest(req, res as unknown as ServerResponse);
     else {
-      const route = resolveRoute(publisher.getPublishedRoutes(host), host, url);
+      // 独立转发入口用主机名选路，原始 Host 仍交给响应策略。
+      const hostname = host.split(':')[0];
+      const route = resolveRoute(publisher.getPublishedRoutes(hostname), hostname, url);
       expect(route).toBeTruthy();
       await forwarder.handle(req, res as unknown as ServerResponse, route);
     }
@@ -97,6 +99,19 @@ function fixture(mode: string) {
 }
 
 describe.each(['主代理', '独立转发器'])('%s 项目缓存范围', mode => {
+  it('带有效端口的 Host 与已发布的主机名一致，别名和异常端口不放宽', async ({ onTestFinished }) => {
+    const { projects, publisher, send, close } = fixture(mode);
+    onTestFinished(close);
+    projects[0].customEnv.CDS_PREVIEW_CACHE_RULES = JSON.stringify([a]);
+    expect(publisher.publishNow()).toBe(true);
+    for (const host of [a.host, a.host + ':443', a.host.toUpperCase() + ':8443']) {
+      expect((await send(host)).cache, host).toBe(year);
+    }
+    for (const host of ['one-alpha.alias.invalid:443', a.host + ':65536', a.host + ':443:1', a.host + ':invalid']) {
+      expect((await send(host)).cache, host).toBe(revalidate);
+    }
+  });
+
   it('未配置的预览项目保留非静态 GET 和 POST 的源站短缓存', async ({ onTestFinished }) => {
     const { projects, publisher, send, close } = fixture(mode);
     onTestFinished(close);
@@ -201,6 +216,8 @@ it('只有所属项目和精确路由获得清单，错误配置不放宽', () =
     ...['/api/', '/_cds/', '/../', '/%61ssets/'].map(prefix => JSON.stringify([{ ...a, urls: [target.replace('/assets/', prefix)] }]))]) {
     expect(scope(value)).toBeUndefined();
   }
+  const withPort = { ...a, host: a.host + ':443' };
+  expect(scope(JSON.stringify([withPort]), withPort)).toBeUndefined();
   for (const key of ['projectId', 'branchId', 'host', 'profileId']) {
     expect(scope(JSON.stringify([a]), { ...a, [key]: 'other' })).toBeUndefined();
   }

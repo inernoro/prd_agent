@@ -20,6 +20,13 @@ export interface PreviewCacheRoute {
 const identityHeaders = ['X-Api-Key', 'X-AI-Access-Key', 'AI-Access-Key', 'X-CDS-AI-Token', 'X-CDS-Token'];
 const assetUrl = /^\/(?:[\w@~.-]+\/)*[\w@~.-]+\.(?:m?js|css|svg)\?[a-z_][\w.-]*=([a-f0-9]{64})$/i;
 
+// 两条链都按主机名选路。配置只写主机名，请求允许携带有效端口。
+function previewHostname(authority?: string): string | undefined {
+  const parts = /^([a-z0-9.-]+)(?::(\d{1,5}))?$/i.exec(authority ?? '');
+  if (!parts || (parts[2] && (Number(parts[2]) < 1 || Number(parts[2]) > 65535))) return;
+  return parts[1].toLowerCase();
+}
+
 function publicVersion(url: string): string | undefined {
   const digest = assetUrl.exec(url)?.[1];
   if (!digest || /^0+$/.test(digest) || /\/\.{1,2}\//.test(url)
@@ -36,7 +43,7 @@ export function previewCacheScope(
   route: PreviewCacheRoute,
 ): PreviewCacheScope | undefined {
   const { projectId, branchId, profileId } = route;
-  const host = route.host?.toLowerCase();
+  const host = previewHostname(route.host);
   if (!project || !projectId || project.id !== projectId || !branchId || !profileId || !host) return;
   const raw = project.customEnv?.CDS_PREVIEW_CACHE_RULES;
   if (!raw) return;
@@ -49,7 +56,7 @@ export function previewCacheScope(
     if (!rule || typeof rule.id !== 'string' || !rule.id.trim() || ids.has(rule.id)
       || rule.projectId !== projectId || typeof rule.branchId !== 'string' || !rule.branchId
       || typeof rule.profileId !== 'string' || !rule.profileId
-      || typeof rule.host !== 'string' || !/^[a-z0-9.-]+(?::\d{1,5})?$/.test(rule.host)
+      || typeof rule.host !== 'string' || rule.host !== previewHostname(rule.host)
       || !Array.isArray(rule.urls) || !rule.urls.length) return;
     ids.add(rule.id);
     for (const url of rule.urls) {
@@ -68,7 +75,7 @@ function versionedAsset(req: IncomingMessage, headers: IncomingHttpHeaders, poli
   const url = req.url ?? '';
   if (!scope || !route.projectId || !route.branchId || !route.profileId || !route.host
     || scope.projectId !== route.projectId || scope.branchId !== route.branchId || scope.profileId !== route.profileId
-    || scope.host !== route.host.toLowerCase() || scope.host !== req.headers.host?.toLowerCase()
+    || !scope.host || scope.host !== previewHostname(route.host) || scope.host !== previewHostname(req.headers.host)
     || !Array.isArray(scope.urls) || !scope.urls.includes(url)) return false;
   if (status !== 200 && status !== 304) return false;
   if ((req.method !== 'GET' && req.method !== 'HEAD') || req.headers.range != null || req.headers['x-branch'] != null

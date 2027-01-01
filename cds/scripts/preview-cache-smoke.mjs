@@ -100,7 +100,7 @@ let browser;
 try {
   const upstreamPort = await listen(origin);
   const port = await listen((req, res) => {
-    const route = { projectId: 'project-a', branchId: 'fixture', profileId: 'web', host: '127.0.0.1:' + port };
+    const route = { projectId: 'project-a', branchId: 'fixture', profileId: 'web', host: '127.0.0.1' };
     const rule = { id: 'build', ...route, urls: current.map(a => a.url) };
     const project = { id: route.projectId, customEnv: { CDS_PREVIEW_CACHE_RULES: JSON.stringify([rule]) } };
     void proxy.handle(req, res, {

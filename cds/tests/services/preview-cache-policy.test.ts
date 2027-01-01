@@ -18,7 +18,7 @@ const etag = '"' + hash + '"';
 const upstream = { 'content-type': 'text/javascript; charset=utf-8', etag, 'cache-control': year };
 
 function scopedRoute(host: string) {
-  const route = { projectId: 'project-a', branchId: 'fixture', host, profileId: 'web' };
+  const route = { projectId: 'project-a', branchId: 'fixture', host: host.split(':')[0], profileId: 'web' };
   const urls = [path, ...['js', 'mjs', 'css', 'svg'].map(ext => '/app.' + ext + '?v=' + hash),
     '/app.js?sha256=' + hash, '/app.js?_contentHash=' + hash];
   const customEnv = { CDS_PREVIEW_CACHE_RULES: JSON.stringify([{ id: 'assets', ...route, urls }]) };
