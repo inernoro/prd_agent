@@ -865,10 +865,11 @@ export class ProxyService {
     if (this.scheduler && !isProbeRequest) {
       try { this.scheduler.touch(branch.id); } catch { /* ignore */ }
     }
-    const route = { projectId: branch.projectId, branchId: branch.id, profileId, host: req.headers.host };
+    const branchCtx = { projectId: branch.projectId, branchId: branch.id, host: req.headers.host,
+      branchName: branchRef, trackAccess: !isProbeRequest, profileId, site };
     const previewCache = req.url?.includes('?') && this.isStaticAssetRequest(req.url)
-      ? previewCacheScope(this.stateService.getProject?.(branch.projectId), route) : undefined;
-    this.proxyRequest(req, res, upstream, { ...route, previewCache, branchName: branchRef, trackAccess: !isProbeRequest, site });
+      ? previewCacheScope(this.stateService.getProject?.(branch.projectId), branchCtx) : undefined;
+    this.proxyRequest(req, res, upstream, { ...branchCtx, previewCache });
   }
 
   private serveBranchStatusResponse(
