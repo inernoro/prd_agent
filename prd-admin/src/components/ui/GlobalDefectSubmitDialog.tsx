@@ -26,7 +26,7 @@ import { AiPreviewModal } from '@/components/streaming/AiPreviewModal';
 import { useIsMobile } from '@/hooks/useBreakpoint';
 import { useDefectSubmission } from '@/hooks/useDefectSubmission';
 import { DefectSeverity } from '@/services/contracts/defectAgent';
-import type { DefectTemplate, DefectUser, ApiLogPreviewItem } from '@/services/contracts/defectAgent';
+import type { DefectTemplate, DefectUser, ApiLogPreview } from '@/services/contracts/defectAgent';
 import {
   X,
   Paperclip,
@@ -89,14 +89,10 @@ export function GlobalDefectSubmitDialog() {
   const [users, setUsers] = useState<DefectUser[]>([]);
   const [dataLoaded, setDataLoaded] = useState(false);
 
-  // 日志预览状态
-  const [logPreview, setLogPreview] = useState<{
-    totalCount: number;
-    errorCount: number;
-    items: ApiLogPreviewItem[];
-  } | null>(null);
+  const [preview, setPreview] = useState<'idle' | 'loading' | 'error' | ApiLogPreview>('idle');
   const [logPreviewExpanded, setLogPreviewExpanded] = useState(false);
-  const [logPreviewLoading, setLogPreviewLoading] = useState(false);
+  const previewRequest = useRef<AbortController | null>(null);
+  const logPreview = typeof preview === 'object' ? preview : null;
 
   // 表单状态
   const [selectedTemplateId, setSelectedTemplateId] = useState<string>(() => {
@@ -224,32 +220,43 @@ export function GlobalDefectSubmitDialog() {
     void loadData();
   }, [showDialog, dataLoaded]);
 
-  // 加载日志预览
   useEffect(() => {
     if (!showDialog) {
-      // 关闭时重置
-      setLogPreview(null);
+      setPreview('idle');
       setLogPreviewExpanded(false);
       clearAttachments();
+    }
+    return () => {
+      previewRequest.current?.abort();
+      previewRequest.current = null;
+    };
+  }, [showDialog, clearAttachments]);
+
+  // 预览只属于本次弹窗。展开已加载的列表时复用结果，提交仍由服务端独立采集。
+  const toggleLogPreview = async () => {
+    if (logPreview) {
+      setLogPreviewExpanded(expanded => !expanded);
       return;
     }
-
-    const loadLogPreview = async () => {
-      setLogPreviewLoading(true);
-      try {
-        const res = await previewApiLogs();
-        if (res.success && res.data) {
-          setLogPreview(res.data);
-        }
-      } catch {
-        // Silent fail
-      } finally {
-        setLogPreviewLoading(false);
+    if (previewRequest.current) return;
+    const request = new AbortController();
+    previewRequest.current = request;
+    setPreview('loading');
+    try {
+      const res = await previewApiLogs(request.signal);
+      if (request.signal.aborted) return;
+      if (res.success && res.data) {
+        setPreview(res.data);
+        setLogPreviewExpanded(res.data.items.length > 0);
+      } else {
+        setPreview('error');
       }
-    };
-
-    void loadLogPreview();
-  }, [showDialog, clearAttachments]);
+    } catch {
+      if (!request.signal.aborted) setPreview('error');
+    } finally {
+      if (previewRequest.current === request) previewRequest.current = null;
+    }
+  };
 
   // 保存选择到 sessionStorage
   useEffect(() => {
@@ -474,6 +481,11 @@ export function GlobalDefectSubmitDialog() {
       return false;
     }
 
+    if (previewRequest.current) {
+      previewRequest.current.abort();
+      previewRequest.current = null;
+      setPreview('idle');
+    }
     const title = extractTitleFromContent(content);
     return submission.submit({
       templateId: selectedTemplateId || undefined,
@@ -801,41 +813,41 @@ export function GlobalDefectSubmitDialog() {
             {/* 日志预览提示 - 始终显示 */}
             <div className="px-4 py-3 border-t border-token-subtle">
               <div className="surface-inset rounded-lg overflow-hidden">
-                {/* 日志摘要头部 */}
                 <button
                   type="button"
-                  onClick={() => logPreview && logPreview.totalCount > 0 && setLogPreviewExpanded(!logPreviewExpanded)}
-                  className="w-full px-3 py-2 flex items-center gap-2 hover-bg-soft transition-colors"
-                  style={{ cursor: logPreview && logPreview.totalCount > 0 ? 'pointer' : 'default' }}
+                  onClick={toggleLogPreview}
+                  disabled={preview === 'loading' || logPreview?.totalCount === 0}
+                  aria-expanded={logPreviewExpanded}
+                  aria-busy={preview === 'loading'}
+                  className="w-full px-3 py-2 flex items-center gap-2 text-left hover-bg-soft transition-colors disabled:cursor-default"
                 >
-                  {logPreviewLoading ? (
-                    <MapSpinner size={14} color="rgba(100, 200, 255, 0.8)" />
+                  {preview === 'loading' ? (
+                    <MapSpinner size={14} />
                   ) : (
-                    <Terminal size={14} className="text-token-accent" />
+                    <Terminal size={14} className="shrink-0 text-token-accent" />
                   )}
-                  <span className="text-[11px] text-token-muted">
-                    {logPreviewLoading ? (
-                      '正在加载 API 日志...'
-                    ) : logPreview && logPreview.totalCount > 0 ? (
+                  <span className="flex-1 text-[11px] text-token-muted" aria-live="polite">
+                    {preview === 'loading' ? (
+                      '正在加载日志，可直接提交'
+                    ) : preview === 'error' ? (
+                      '日志预览失败，可重试或直接提交'
+                    ) : logPreview ? (
                       <>
-                        提交时将自动采集 <span className="text-token-accent">{logPreview.totalCount}</span> 条请求日志
+                        {logPreview.totalCount > 0 ? `预览 ${logPreview.totalCount} 条请求日志` : '暂无请求日志'}
                         {logPreview.errorCount > 0 && (
-                          <>
-                            {' '}(含 <span style={{ color: 'rgba(255, 120, 120, 0.9)' }}>{logPreview.errorCount}</span> 条错误)
-                          </>
+                          <span className="text-token-error">（含 {logPreview.errorCount} 条错误）</span>
                         )}
+                        ，提交时自动采集
                       </>
                     ) : (
-                      '提交时将自动采集 API 日志（当前无日志记录）'
+                      '提交时自动采集最近 10 分钟的请求日志（最多 20 条）'
                     )}
                   </span>
-                  <div className="flex-1" />
-                  {logPreview && logPreview.totalCount > 0 && (
-                    logPreviewExpanded ? (
-                      <ChevronUp size={14} className="text-token-muted" />
-                    ) : (
-                      <ChevronDown size={14} className="text-token-muted" />
-                    )
+                  {preview !== 'loading' && logPreview?.totalCount !== 0 && (
+                    <span className="flex shrink-0 items-center gap-1 text-[11px] text-token-accent">
+                      {preview === 'error' ? '重试' : logPreviewExpanded ? '收起日志' : '查看日志'}
+                      {logPreviewExpanded ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+                    </span>
                   )}
                 </button>
 

@@ -11,13 +11,13 @@ import { useDefectStore } from '@/stores/defectStore';
 import { GlobalDefectSubmitDialog } from '@/components/ui/GlobalDefectSubmitDialog';
 import { useGlobalDefectStore } from '@/stores/globalDefectStore';
 
-const calls = vi.hoisted(() => ({ create: vi.fn(), update: vi.fn(), upload: vi.fn(), remove: vi.fn(), submit: vi.fn(), success: vi.fn(), error: vi.fn(), dismiss: vi.fn(), warning: vi.fn() }));
+const calls = vi.hoisted(() => ({ preview: vi.fn(), create: vi.fn(), update: vi.fn(), upload: vi.fn(), remove: vi.fn(), submit: vi.fn(), success: vi.fn(), error: vi.fn(), dismiss: vi.fn(), warning: vi.fn() }));
 vi.mock('@/services', () => ({
   createDefect: calls.create, updateDefect: calls.update, addDefectAttachment: calls.upload, deleteDefectAttachment: calls.remove, submitDefect: calls.submit,
   analyzeDefectImage: vi.fn(),
   listDefectTemplates: vi.fn(async () => ({ success: true, data: { items: [] } })),
   getDefectUsers: vi.fn(async () => ({ success: true, data: { items: [] } })),
-  previewApiLogs: vi.fn(async () => ({ success: true, data: { totalCount: 0, errorCount: 0, items: [] } })),
+  previewApiLogs: calls.preview,
 }));
 vi.mock('@/lib/toast', () => ({ toast: { success: calls.success, error: calls.error, dismiss: calls.dismiss, warning: calls.warning } }));
 vi.mock('@/components/design/GlassCard', () => ({ GlassCard: ({ children, onClick }: { children: ReactNode; onClick?: MouseEventHandler<HTMLDivElement> }) => <div onClick={onClick}>{children}</div> }));
@@ -87,6 +87,79 @@ describe('缺陷提交的失败恢复与传输幂等身份', () => {
       backdrop: () => document.querySelector<HTMLElement>('[role="dialog"]')!,
     };
   }
+
+  const previewResult = ok({ totalCount: 1, errorCount: 1, items: [
+    { time: '01-01 10:00:00', method: 'GET', path: '/api/example', statusCode: 500, durationMs: 32, hasError: true },
+  ] });
+
+  function previewButton() {
+    return document.querySelector<HTMLButtonElement>('[role="dialog"] button[aria-busy]')!;
+  }
+
+  it('打开、输入、关闭和重新打开都不查日志，直接提交仍走正式提交流程', async () => {
+    const ui = await openEntry('global');
+    expect(previewButton().textContent).toContain('查看日志');
+    expect(previewButton().textContent).toContain('提交时自动采集');
+    expect(document.body.textContent).not.toContain('暂无请求日志');
+    await act(async () => ui.close().click());
+    await act(async () => useGlobalDefectStore.getState().openDialog({ prefill: { content: input.content } }));
+    await act(async () => ui.submit().click());
+    expect(calls.preview).not.toHaveBeenCalled();
+    expect(calls.create).toHaveBeenCalledTimes(1);
+    expect(calls.submit).toHaveBeenCalledWith(expect.objectContaining({ id: 'draft-1' }));
+  });
+
+  it('主动查看一次即展开，折叠再展开和提交均不重复查询预览', async () => {
+    calls.preview.mockResolvedValue(previewResult);
+    const ui = await openEntry('global');
+    expect(calls.preview).not.toHaveBeenCalled();
+    await act(async () => previewButton().click());
+    expect(document.body.textContent).toContain('/api/example');
+    expect(previewButton().textContent).toContain('含 1 条错误');
+    await act(async () => previewButton().click());
+    expect(document.body.textContent).not.toContain('/api/example');
+    await act(async () => previewButton().click());
+    expect(document.body.textContent).toContain('/api/example');
+    await act(async () => ui.submit().click());
+    expect(calls.preview).toHaveBeenCalledTimes(1);
+    expect(calls.submit).toHaveBeenCalledTimes(1);
+  });
+
+  it('连点只发一条请求，关闭后旧响应不覆盖新弹窗的空结果', async () => {
+    let finish!: (response: typeof previewResult) => void;
+    calls.preview.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }))
+      .mockResolvedValueOnce(ok({ totalCount: 0, errorCount: 0, items: [] }));
+    const ui = await openEntry('global');
+    await act(async () => { previewButton().click(); previewButton().click(); });
+    expect(calls.preview).toHaveBeenCalledTimes(1);
+    expect(previewButton().disabled).toBe(true);
+    await act(async () => ui.close().click());
+    expect(calls.preview.mock.calls[0][0].aborted).toBe(true);
+    await act(async () => useGlobalDefectStore.getState().openDialog());
+    expect(previewButton().textContent).toContain('查看日志');
+    await act(async () => previewButton().click());
+    await act(async () => finish(previewResult));
+    expect(calls.preview).toHaveBeenCalledTimes(2);
+    expect(previewButton().textContent).toContain('暂无请求日志');
+    expect(document.body.textContent).not.toContain('/api/example');
+  });
+
+  it('预览失败仅按点击重试，提交时中止未完成的预览且不等待其响应', async () => {
+    calls.preview.mockResolvedValueOnce(fail('NETWORK_ERROR', 'internal'))
+      .mockRejectedValueOnce(new Error('internal')).mockReturnValueOnce(new Promise(() => {}));
+    const ui = await openEntry('global');
+    for (let i = 0; i < 2; i++) {
+      await act(async () => previewButton().click());
+      expect(previewButton().textContent).toContain('日志预览失败');
+      expect(previewButton().textContent).not.toContain('internal');
+      expect(calls.preview).toHaveBeenCalledTimes(i + 1);
+    }
+    await act(async () => previewButton().click());
+    expect(previewButton().textContent).toContain('可直接提交');
+    await act(async () => ui.submit().click());
+    expect(calls.preview.mock.calls[2][0].aborted).toBe(true);
+    expect(calls.submit).toHaveBeenCalledTimes(1);
+  });
 
   it.each([
     ['global', 'https://api.example.test/platform/', 'https://api.example.test/platform'],
