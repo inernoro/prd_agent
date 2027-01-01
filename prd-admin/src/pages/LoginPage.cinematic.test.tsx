@@ -115,21 +115,61 @@ describe('登录表单与快速入场', () => {
     expect(host.querySelector('[role="alert"]')?.textContent).toContain('请联系管理员恢复登录服务');
     expect(host.textContent).not.toContain('MAP_PASSWORD');
   });
-  it.each([true, false])('正式站只在项目授权就绪时并列提供两个入口，未登录 CDS 也不自动跳转 %s', async (enabled) => {
+  it.each([true, false])('按部署顺序显示入口，CDS 仅在项目授权就绪时显示且不自动跳转 %s', async (enabled) => {
     const statusUrl = 'https://identity.example.org/api/hosted-sso/project-ready?client_id=test';
     const items = [{ provider: 'miduo-planet', label: '米多星球', baseUrl: 'https://planet.example.org', appCode: 'map', redirectUri: 'https://map.example.org/login' }];
     api.getSsoOptions.mockResolvedValue({ success: true, data: {
-      items, passwordLoginDisabled: true, cdsEnabled: true, cdsProjectStatusUrl: statusUrl, cdsProjectBrowserReady: false,
+      items, passwordLoginDisabled: true, passkeyEnabled: true, googleEnabled: true,
+      loginPage: { title: '业务工作台', notice: '请用企业账号', methodOrder: ['miduo-planet', 'passkey', 'google', 'cds'] },
+      cdsEnabled: true, cdsProjectStatusUrl: statusUrl, cdsProjectBrowserReady: false,
     } });
     const ready = vi.fn().mockResolvedValue(Response.json({ enabled }));
     vi.stubGlobal('fetch', ready);
     await mount('/login?returnUrl=%2Fsettings');
     expect(ready).toHaveBeenCalledWith(statusUrl, expect.objectContaining({ credentials: 'omit', redirect: 'error' }));
-    const entries = [...host.querySelectorAll<HTMLAnchorElement>('a.login-sso')];
-    expect(entries.map(a => a.textContent?.trim())).toEqual(enabled ? ['米多星球', 'CDS 一键登录'] : ['米多星球']);
-    if (enabled) expect(entries[1].getAttribute('href')).toBe('/api/v1/auth/cds/start?returnUrl=%2Fsettings');
+    const entries = [...host.querySelectorAll('.login-sso')];
+    expect(entries.map(entry => entry.textContent?.trim())).toEqual([
+      '米多星球', '通行密钥', 'Google 登录', ...(enabled ? ['CDS 一键登录'] : []),
+    ]);
+    expect([...host.querySelectorAll('.login-sso-primary')]).toEqual([entries[0]]);
+    expect(host.textContent).toContain('业务工作台');
+    expect(host.textContent).toContain('请用企业账号');
+    if (enabled) expect(host.querySelector('[data-cds-login-entry]')?.getAttribute('href')).toBe('/api/v1/auth/cds/start?returnUrl=%2Fsettings');
     expect(host.querySelector('input[autocomplete="current-password"]')).toBeNull();
     expect(navigation.navigate).not.toHaveBeenCalled();
+  });
+
+  it('密码单独开启时不渲染隐藏的授权入口、扩展标记或自动填充', async () => {
+    const status = vi.fn();
+    vi.stubGlobal('fetch', status);
+    api.getSsoOptions.mockResolvedValue({ success: true, data: {
+      items: [{ provider: 'miduo-planet', label: '企业登录' }], passwordLoginDisabled: false,
+      cdsEnabled: true, passkeyEnabled: true, googleEnabled: true,
+      loginPage: { title: '独立登录', notice: '', methodOrder: [] },
+    } });
+    await mount();
+    expect(host.querySelector('.login-sso, [data-cds-login-entry], [autocomplete*="webauthn"]')).toBeNull();
+    expect(host.querySelector('input[autocomplete="current-password"]')).not.toBeNull();
+    expect(host.textContent).not.toContain('Google');
+    expect(status).not.toHaveBeenCalled();
+    expect(methods.loginPasskey).not.toHaveBeenCalled();
+  });
+
+  it.each([true, false])('其他部署可独立排序，跳过不可用入口且保留密码和绑定说明 %s', async (passkeyEnabled) => {
+    api.getSsoOptions.mockResolvedValue({ success: true, data: {
+      items: [{ provider: 'miduo-planet', label: '企业登录', baseUrl: 'https://id.example.org', appCode: 'app', redirectUri: 'https://map.example.org/login' }],
+      passwordLoginDisabled: false, passkeyEnabled, googleEnabled: true, cdsEnabled: false,
+      loginPage: { title: '', notice: '<b>登录提示</b>', methodOrder: ['passkey', 'google', 'miduo-planet'], methodLabels: { google: 'Google 账号' } },
+    } });
+    await mount();
+    const entries = [...host.querySelectorAll('.login-sso')];
+    expect(entries.map(entry => entry.textContent?.trim())).toEqual([...(passkeyEnabled ? ['通行密钥'] : []), 'Google 账号', '企业登录']);
+    expect([...host.querySelectorAll('.login-sso-primary')]).toEqual([entries[0]]);
+    expect(host.textContent).toContain('登录 MAP');
+    expect(host.textContent).toContain('<b>登录提示</b>');
+    expect(host.textContent).toContain('Google 登录仅限已绑定的 MAP 账号');
+    expect(host.querySelector('input[autocomplete="current-password"]')).not.toBeNull();
+    expect(host.querySelector('[data-cds-login-entry]')).toBeNull();
   });
 
   it.each([
@@ -409,6 +449,7 @@ describe('已绑定账号的登录方式', () => {
     api.getSsoOptions.mockResolvedValue({ success: true, data: { items: [], googleEnabled, passwordLoginDisabled: true } });
     await mount('/login');
     const link = host.querySelector<HTMLAnchorElement>('a[href="/privacy.html"]');
+    expect(host.querySelector('.login-sso-primary')).toBeNull();
     expect(Boolean(link)).toBe(googleEnabled);
     if (googleEnabled) {
       expect(host.textContent).toContain('仅限已绑定的 MAP 账号');

@@ -140,7 +140,7 @@ public class MiduoPlanetBindingTests
             factory.Setup(x => x.CreateClient("SafeOutbound")).Returns(client);
             var context = new DefaultHttpContext { RequestServices = services, TraceIdentifier = Guid.NewGuid().ToString("N") };
             var controller = new MiduoPlanetSsoController(Mock.Of<IUserService>(), Mock.Of<IJwtService>(), sessions.Object,
-                ids.Object, db, cfg, factory.Object, NullLogger<MiduoPlanetSsoController>.Instance, auditWriter ?? writer, notifications)
+                ids.Object, db, cfg, factory.Object, NullLogger<MiduoPlanetSsoController>.Instance, auditWriter ?? writer, notifications, new DeploymentLoginPolicies(db, cfg))
             { ControllerContext = new ControllerContext { HttpContext = context } };
             var result = await controller.Login(new() { Token = "test-token", ClientType = "admin" }, default);
             var audit = await db.ApiRequestLogs.Find(x => x.RequestId == context.TraceIdentifier).SingleAsync();

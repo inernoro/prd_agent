@@ -31,6 +31,7 @@ public sealed class MapLoginMethodsTests
     private readonly User _user = new() { UserId = Account, Username = "map-member", Email = "match@example.net" };
     private readonly Mock<IUserService> _users = new();
     private readonly Mock<IAuthSessionService> _sessions = new();
+    private readonly DeploymentLoginPolicy _policy = new();
     private readonly Mock<IMapLoginStore> _store = new();
     private readonly ConcurrentDictionary<string, MapLoginBinding> _bindings = new();
     private readonly Dictionary<string, string> _cookies = new();
@@ -86,8 +87,10 @@ public sealed class MapLoginMethodsTests
                 InnerHandler = new IdentityCenter(this)
             }));
         _google = new GoogleLoginClient(settings, factory.Object, NullLogger<GoogleLoginClient>.Instance);
+        var policies = new Mock<IDeploymentLoginPolicies>();
+        policies.Setup(p => p.ReadAsync(It.IsAny<CancellationToken>())).ReturnsAsync(_policy);
         _controller = new MapLoginMethodsController(settings, _proof, _challenges, _store.Object, _google,
-            _users.Object, _sessions.Object, Mock.Of<IJwtService>(), config, NullLogger<MapLoginMethodsController>.Instance);
+            _users.Object, _sessions.Object, Mock.Of<IJwtService>(), config, NullLogger<MapLoginMethodsController>.Instance, policies.Object);
         Browser();
     }
 
@@ -309,6 +312,26 @@ public sealed class MapLoginMethodsTests
         _controller.HttpContext.Connection.RemoteIpAddress = IPAddress.Loopback;
         _controller.Request.Headers[CdsSsoSettings.ForwardedHostHeader] = "other.test";
         Assert.False(settings.Matches(_controller.Request));
+    }
+
+    [Fact]
+    public async Task DeploymentRestrictsBothCredentialOffersAndCompletedSignInsWithoutDeletingBindings()
+    {
+        VerifyMap();
+        await Google(true);
+        Data(await _controller.BindGoogle(Ct));
+        Assert.Contains("googleLogin=complete", await Google(false));
+        _policy.Page = new() { MethodOrder = [DeploymentLoginPolicies.Planet] };
+        Assert.IsType<NotFoundResult>(await _controller.LoginGoogle(Ct));
+        Assert.IsType<NotFoundResult>(await _controller.StartGoogle(new("/")));
+        Assert.IsType<NotFoundResult>(await _controller.AssertionOptions());
+        VerifyMap();
+        Assert.IsType<NotFoundResult>(await _controller.RegistrationOptions(Ct));
+        var methods = Data(await _controller.Methods(Ct));
+        Assert.False(methods.GetProperty("googleEnabled").GetBoolean());
+        Assert.False(methods.GetProperty("passkeyEnabled").GetBoolean());
+        Assert.Single(_bindings);
+        _sessions.Verify(s => s.CreateRefreshSessionAsync(Account, "admin", Ct), Times.Never);
     }
 
     [Fact]

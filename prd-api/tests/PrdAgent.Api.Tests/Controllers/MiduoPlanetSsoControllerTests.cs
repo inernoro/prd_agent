@@ -42,7 +42,7 @@ public class MiduoPlanetSsoControllerTests
             ["CDS_PROJECT_ID"] = "login-preview"
         }).Build();
         var controller = new MiduoPlanetSsoController(null!, null!, null!, null!, null!, preview, factory.Object,
-            NullLogger<MiduoPlanetSsoController>.Instance, writer.Object, null!)
+            NullLogger<MiduoPlanetSsoController>.Instance, writer.Object, null!, null!)
         { ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() } };
         controller.HttpContext.Items["RequestId"] = "incoming-request-1";
         var optionsType = typeof(MiduoPlanetSsoController).GetNestedType("MiduoPlanetSsoOptions", BindingFlags.NonPublic)!;
@@ -125,7 +125,7 @@ public class MiduoPlanetSsoControllerTests
         var factory = new Mock<IHttpClientFactory>();
         factory.Setup(x => x.CreateClient("SafeOutbound")).Returns(client);
         var controller = new MiduoPlanetSsoController(null!, null!, null!, null!, null!, null!, factory.Object,
-            NullLogger<MiduoPlanetSsoController>.Instance, writer, null!)
+            NullLogger<MiduoPlanetSsoController>.Instance, writer, null!, null!)
         { ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() } };
         controller.HttpContext.Items["RequestId"] = "incoming-failure-test";
         var optionsType = typeof(MiduoPlanetSsoController).GetNestedType("MiduoPlanetSsoOptions", BindingFlags.NonPublic)!;
