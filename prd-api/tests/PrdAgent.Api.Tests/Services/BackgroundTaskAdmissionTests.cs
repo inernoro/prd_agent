@@ -1,10 +1,12 @@
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging.Abstractions;
 using MongoDB.Bson;
 using PrdAgent.Api.Services;
 using PrdAgent.Api.Services.BackgroundTasks;
 using PrdAgent.Infrastructure.Security;
+using PrdAgent.Infrastructure.Services.ChatAgent;
 using Shouldly;
 using Xunit;
 
@@ -35,17 +37,23 @@ public class BackgroundTaskAdmissionTests
         {
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
             Task recovery;
-            using (ChatAgentTurnWorker.HoldHandoff(directory.FullName))
+            var config = new ConfigurationBuilder().AddInMemoryCollection().Build();
+            config["Deployment:ReleaseRelay"] = "true";
+            config["Deployment:HandoffDirectory"] = directory.FullName;
+            using var provider = new ServiceCollection().AddSingleton<IConfiguration>(config).BuildServiceProvider();
+            ChatAgentTurnWorker Create() => new(provider.GetRequiredService<IServiceScopeFactory>(),
+                new InMemoryChatAgentTurnQueue(), NullLogger<ChatAgentTurnWorker>.Instance);
+            using (var relay = Create())
             {
+                await relay.StartAsync(deadline.Token);
+                using var conflicting = Create();
+                await Should.ThrowAsync<IOException>(async () => await conflicting.StartAsync(deadline.Token));
                 recovery = ChatAgentTurnWorker.WaitForHandoffAsync(directory.FullName, deadline.Token);
+                await relay.StopAsync(deadline.Token);
                 recovery.IsCompleted.ShouldBeFalse();
-                using (ChatAgentTurnWorker.MarkTurn(directory.FullName, directory.FullName))
-                    directory.GetFiles("map-chat-active-*").Length.ShouldBe(1);
-                directory.GetFiles("map-chat-active-*").ShouldBeEmpty();
             }
             await recovery;
             ChatAgentTurnWorker.WaitForHandoffAsync(directory.FullName, deadline.Token).IsCompletedSuccessfully.ShouldBeTrue();
-            ChatAgentTurnWorker.MarkTurn(null, directory.FullName).ShouldBeNull();
         }
         finally { directory.Delete(true); }
     }

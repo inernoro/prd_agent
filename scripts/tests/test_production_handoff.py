@@ -1,10 +1,12 @@
 """Regression tests for the actual full-release path, independent of Docker."""
 import importlib.util
+import json
 from pathlib import Path
+import subprocess
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -39,7 +41,7 @@ class ReleaseWiring(unittest.TestCase):
             position = live.index(step, position) + len(step)
         self.assertIn("--no-deps", live)
         self.assertIn('release_services="' + ' '.join(roll.APPS) + '"', live)
-        self.assertLess(DEPLOY.index('route_to_relay || return 1'),
+        self.assertLess(DEPLOY.index('route_to_relay restoring || return 1'),
                         DEPLOY.index("production-runtime-rollback.py restore"))
         self.assertIn('handoff ready "$rollback_runtime_identity"', DEPLOY)
         self.assertIn('if [ "$relay_drained" = 1 ]; then\n      handoff cleanup', DEPLOY)
@@ -103,6 +105,7 @@ class ReleaseWiring(unittest.TestCase):
 
     def test_undo_waits_for_relay_only_and_keeps_the_original_long_stream(self):
         with TemporaryDirectory() as root, patch.object(roll, "docker", return_value="relay") as docker, \
+                patch.object(roll, "wait_turns"), \
                 patch.object(roll, "workers", side_effect=[{1}, {1, 2}, {1, 2}, {1, 3}]), \
                 patch.object(roll.time, "monotonic", side_effect=[0, roll.DRAIN_SECONDS + 1, 600]), \
                 patch.object(roll, "fetch", side_effect=['{"actualCommit":"old"}', "ok"]):
@@ -114,12 +117,37 @@ class ReleaseWiring(unittest.TestCase):
             self.assertFalse(any("stop" in call.args for call in docker.call_args_list))
 
     def test_detached_turns_block_retirement_even_after_workers_exit(self):
-        with patch.object(roll, "docker", side_effect=["busy", "idle", "busy"]), \
-                patch.object(roll.time, "sleep") as sleep, patch.object(roll.time, "monotonic", return_value=5):
-            roll.wait_turns("api", 10)
-            sleep.assert_called_once()
-            with self.assertRaisesRegex(RuntimeError, "对话"):
-                roll.wait_turns("api", 1)
+        results = [SimpleNamespace(returncode=code, stdout=value)
+                   for code, value in [(0, "MAP_TURNS_DRAINED"), (0, ""), (42, ""), (1, "")]]
+        with TemporaryDirectory() as root, patch.object(roll.time, "monotonic", return_value=5), \
+                patch.object(roll.runpy, "run_path") as script:
+            (Path(root) / "containers.json").write_text(json.dumps({"mongodb": {"id": "data"}}))
+            mongo = Mock(side_effect=results)
+            script.return_value = {"run_mongosh": mongo, "resolve_connection": Mock(), "default_runner": Mock()}
+            roll.wait_turns(Path(root), 10)
+            self.assertIn("DeploymentSlug:null", mongo.call_args.args[1][1])
+            for _ in range(3):
+                with self.assertRaisesRegex(RuntimeError, "对话"):
+                    roll.wait_turns(Path(root), 10)
+
+    def test_failed_new_relay_cannot_veto_restoring_the_last_good_version(self):
+        route = DEPLOY[DEPLOY.index("route_to_relay() {"):DEPLOY.index("reload_active_gateway() {")]
+        restore = DEPLOY[DEPLOY.index("restore_production_runtime() {"):DEPLOY.index("write_static_only_rollback_evidence() {")]
+        with TemporaryDirectory() as root:
+            result = subprocess.run(["sh", "-eu"], input=route + restore + r"""
+release_relay=relay apps_replaced=1 relay_serving=0 relay_drained=1
+runtime_rollback_dir=. active_nginx_conf_root=. compose_dotenv_file=./test.env
+STATIC_RELEASE_SWITCH_PERFORMED=0 compose_project_name=app gateway_service=gateway
+COMPOSE=compose rollback_runtime_identity=old gateway_container_id=gateway
+handoff() { echo "$1"; [ "$1" != check-relay ]; }
+compose_run() { echo gateway; }
+reload_active_gateway() { echo reload; }
+python3() { echo "$2"; }
+if route_to_relay; then exit 11; fi
+restore_production_runtime
+""", cwd=root, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.splitlines(), ["check-relay", "check-relay", "restore", "ready", "reload"])
 
     def test_only_known_out_of_scope_design_failure_is_deferred(self):
         replies = ['{"actualCommit":"new"}', '{"success":true,"data":{}}'] + ["ok"] * 6 + [RuntimeError("design")]

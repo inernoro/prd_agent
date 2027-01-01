@@ -1,8 +1,10 @@
 """Keep the public Nginx and data services online while Compose replaces MAP applications."""
 import argparse
 import json
+import os
 from pathlib import Path
 import re
+import runpy
 import subprocess
 import sys
 import time
@@ -195,15 +197,38 @@ def workers(gateway):
     return pids
 
 
-def wait_turns(api, deadline):
-    # The last HTTP response can precede the last model token by minutes.
-    command = 'set -- /tmp/map-chat-active-*; if [ -e "$1" ]; then echo busy; else echo idle; fi'
-    while docker("exec", api, "sh", "-ec", command) != "idle":
-        require(time.monotonic() < deadline, "仍有对话执行中，保留应用组")
-        time.sleep(2)
+def wait_turns(checkpoint, deadline):
+    # ChatAgentService sets RunningTurnId before enqueue, including on the old
+    # release. Keep the snapshot inside mongosh. Only a boolean leaves Mongo.
+    # Later arrivals belong to the new pool and do not extend this drain.
+    indexes = runpy.run_path(str(Path(__file__).resolve().parents[1] / "release-mongo-indexes.py"))
+    run = indexes["default_runner"]
+    mongo = json.loads((checkpoint / "containers.json").read_text())["mongodb"]["id"]
+    conn = indexes["resolve_connection"]({**os.environ, "PRD_AGENT_MONGO_CONTAINER": mongo}, run)
+    remaining = int(deadline - time.monotonic())
+    require(remaining > 0, "没有足够时间确认在途对话，保留应用组")
+    script = """
+    const until = Date.now() + %d;
+    const sessions = db.getCollection('chat_agent_sessions');
+    const active = sessions.find({DeploymentSlug:null, RunningTurnId:{$ne:null}},
+        {_id:1, RunningTurnId:1}).maxTimeMS(5000).toArray();
+    if (active.length) {
+        const filter = {DeploymentSlug:null, _id:{$in:active.map(x => x._id)},
+                        RunningTurnId:{$in:active.map(x => x.RunningTurnId)}};
+        while (sessions.find(filter, {_id:1}).limit(1).maxTimeMS(5000).hasNext()) {
+            if (Date.now() >= until) quit(42);
+            sleep(2000);
+        }
+    }
+    print('MAP_TURNS_DRAINED');
+    """ % (remaining * 1000)
+    result = indexes["run_mongosh"](conn, ["--eval", script], run, remaining + 15)
+    require(result.returncode == 0 and "MAP_TURNS_DRAINED" in result.stdout.splitlines(),
+            "仍有对话执行中或无法确认队列，保留应用组")
+    print("已确认本次切换前的正式站对话排空")
 
 
-def rotate(gateway, expected, commit, checkpoint=None, retiring_api=None):
+def rotate(gateway, expected, commit, checkpoint=None):
     require(docker("exec", gateway, "readlink", "/etc/nginx/conf.d/default.conf") == expected,
             "网关未看到本次切换目标")
     previous = workers(gateway)
@@ -233,8 +258,8 @@ def rotate(gateway, expected, commit, checkpoint=None, retiring_api=None):
     version = json.loads(fetch(gateway, "127.0.0.1/api/version"))
     require(not commit or version.get("actualCommit") == commit, "网关切换后版本不一致")
     fetch(gateway, "127.0.0.1:8081/llmgw/gw/v1/healthz")
-    if retiring_api:
-        wait_turns(retiring_api, deadline)
+    if checkpoint:
+        wait_turns(checkpoint, deadline)
     print(f"Nginx 已切换到 {expected}，待退出的 {len(retired)} 个工作进程均已排空")
 
 
@@ -260,7 +285,6 @@ def main():
     parser.add_argument("--warmup-seconds", type=int, default=150)
     parser.add_argument("--design", choices=["required", "existing-fault"], default="required")
     parser.add_argument("--destination", choices=["permanent", "relay"], default="permanent")
-    parser.add_argument("--api-container")
     args = parser.parse_args()
     require(re.fullmatch(r"maprelay-[0-9a-f]{16}", args.relay), "并行发布标识无效")
     args.config = args.root / "branches" / (args.relay + ".conf")
@@ -273,9 +297,7 @@ def main():
     elif args.action == "rotate":
         relay = args.destination == "relay"
         expected = f"branches/{args.relay}.conf" if relay else "branches/_standalone.conf"
-        retiring = args.api_container if relay else args.relay + "-api"
-        require(retiring, "未找到待排空的 API 容器")
-        rotate(args.gateway, expected, args.commit, args.checkpoint, retiring)
+        rotate(args.gateway, expected, args.commit, args.checkpoint)
     elif args.action == "verify":
         verify_preserved(args.checkpoint)
     else:

@@ -1077,14 +1077,20 @@ handoff() {
   fi
   python3 scripts/lib/production-handoff.py "$1" "$release_relay" "$gateway_container_id" \
     "$active_nginx_conf_root" "$runtime_rollback_dir" "${2-$handoff_commit}" --compose "$COMPOSE" \
-    --design "$design_gate" --destination "${3-permanent}" --api-container "${4-}"
+    --design "$design_gate" --destination "${3-permanent}"
 }
 
 route_to_relay() {
-  handoff check-relay || return 1
+  if ! handoff check-relay; then
+    [ "${1:-}" = restoring ] || return 1
+    # A regression shared by both new pools cannot veto recovery of the last
+    # good version. Do not send requests to a failed destination.
+    echo "WARN: 临时组复核未通过，直接恢复上次运行快照，恢复期间可能短暂不可用" >&2
+    return 0
+  fi
   relay_drained=0
   static_release_atomic_link "$active_nginx_conf_root/default.conf" "branches/$release_relay.conf" || return 1
-  handoff rotate "$handoff_commit" relay "$(compose_run ps -q "$api_service" | head -n 1)" || return 1
+  handoff rotate "$handoff_commit" relay || return 1
   relay_serving=1
 }
 
@@ -1175,7 +1181,7 @@ restore_production_runtime() {
   # A late gate may fail after the permanent group took traffic. Keep the
   # preheated group serving while we restore the captured runtime.
   if [ -n "$release_relay" ] && [ "$apps_replaced" = 1 ] && [ "$relay_serving" = 0 ]; then
-    route_to_relay || return 1
+    route_to_relay restoring || return 1
   fi
   if [ -f "$runtime_rollback_dir/dotenv" ]; then
     if cp -p "$runtime_rollback_dir/dotenv" "${compose_dotenv_file}.rollback.$$"; then
@@ -1219,7 +1225,7 @@ restore_production_runtime() {
       [ "$restore_ok" = 1 ] || return 1
       reload_active_gateway "$rollback_runtime_identity" || return 1
       relay_drained=1
-    elif [ -z "$release_relay" ]; then
+    elif [ -z "$release_relay" ] || [ "$apps_replaced" = 1 ]; then
       reload_active_gateway || restore_ok=0
     fi
   fi

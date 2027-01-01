@@ -15,6 +15,7 @@ import urllib.request
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "scripts/lib/production-handoff.py"
 IMAGE = "nginx:1.27-alpine"
+MONGO = "mirror.gcr.io/library/mongo:8.0@sha256:409c6c0c62512e19f2b24460e17d5114ed147d555ef4b782d72c902cb816c81c"
 RUN = "handoff" + secrets.token_hex(5)
 RELAY = "maprelay-" + secrets.token_hex(8)
 NETWORK = "prdagent-network"
@@ -50,6 +51,7 @@ server {{
     if not slow.exists():
         slow.write_bytes(b"x" * 6144)
     services = {key: {"image": IMAGE, "networks": [NETWORK]} for key in [*APPS, "gateway", "redis", "mongodb"]}
+    services["mongodb"]["image"] = MONGO
     for key in APPS:
         services[key]["volumes"] = [f"{path}:/etc/nginx/conf.d/default.conf:ro"]
     services["llmgw-web"] = {"image": RUN + "-web", "networks": [NETWORK], "depends_on": ["llmgw"]}
@@ -84,8 +86,11 @@ def exercise():
     def handoff(action, sha=NEW, data=None, destination="permanent"):
         print("handoff", action, flush=True)
         subprocess.run(["python3", "-u", SCRIPT, action, RELAY, gateway, conf, Path.cwd(), sha,
-                        "--compose", "docker compose", "--warmup-seconds", "30", "--destination", destination,
-                        "--api-container", compose("ps", "-q", "api")], input=data, text=True, check=True)
+                        "--compose", "docker compose", "--warmup-seconds", "30", "--destination", destination],
+                       input=data, text=True, check=True)
+
+    def mongo(js):
+        return execute("docker", "exec", ids["mongodb"], "mongosh", "prdagent", "--quiet", "--eval", js)
 
     def get(path, host=http):
         with urllib.request.urlopen("http://" + host + path, timeout=12) as response:
@@ -101,6 +106,8 @@ def exercise():
 
     done, commits = threading.Event(), set()
     handoff("ready", OLD)
+    mongo("db.chat_agent_sessions.insertMany([{DeploymentSlug:'preview', RunningTurnId:'keep'},"
+          "{DeploymentSlug:null, RunningTurnId:null}])")
     with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
         traffic = pool.submit(sample)
         try:
@@ -119,8 +126,14 @@ def exercise():
             assert get("/api/version")["actualCommit"] == NEW
             compose("up", "-d", "--force-recreate", "--no-deps", *APPS)
             handoff("ready")
+            mongo("db.chat_agent_sessions.insertOne({DeploymentSlug:null, RunningTurnId:'queued'})")
             switch("_standalone.conf")
-            handoff("rotate")
+            with concurrent.futures.ThreadPoolExecutor() as retiring:
+                pending = retiring.submit(handoff, "rotate")
+                time.sleep(5)
+                assert not pending.done(), "queued chat was not protected"
+                mongo("db.chat_agent_sessions.updateOne({RunningTurnId:'queued'},{$set:{RunningTurnId:null}})")
+                pending.result(timeout=25)
             handoff("verify")
             handoff("cleanup")
             assert get("/api/version")["actualCommit"] == NEW

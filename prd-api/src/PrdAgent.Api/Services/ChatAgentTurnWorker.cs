@@ -17,6 +17,8 @@ public sealed class ChatAgentTurnWorker : BackgroundService
 
     /// <summary>在跑的轮次。停机时要等它们把「这一轮失败了」写完再放行（server-authority 规则 5）。</summary>
     private readonly ConcurrentDictionary<Task, byte> _inFlight = new();
+    private FileStream? _handoff;
+    private string? _handoffDirectory;
 
     public ChatAgentTurnWorker(
         IServiceScopeFactory scopeFactory,
@@ -30,31 +32,39 @@ public sealed class ChatAgentTurnWorker : BackgroundService
         _logger = logger;
     }
 
+    public override Task StartAsync(CancellationToken cancellationToken)
+    {
+        using var setup = _scopeFactory.CreateScope();
+        var config = setup.ServiceProvider.GetRequiredService<IConfiguration>();
+        _handoffDirectory = config["Deployment:HandoffDirectory"];
+        // Host 启动前取得独占锁。旧临时组仍在时启动失败，网关不能把请求交给它。
+        if (config.GetValue<bool>(BackgroundTasks.BackgroundTaskAdmissionRegistry.ReleaseRelayKey))
+            _handoff = HoldHandoff(_handoffDirectory) ?? throw new InvalidOperationException("发布交接缺少共享目录");
+        return base.StartAsync(cancellationToken);
+    }
+
+    public override void Dispose()
+    {
+        // 直到宿主结束 StopAsync 的对话收尾后才释放，进程意外退出也由内核释放。
+        base.Dispose();
+        _handoff?.Dispose();
+    }
+
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        bool relay;
-        string? directory;
-        using (var setup = _scopeFactory.CreateScope())
-        {
-            var config = setup.ServiceProvider.GetRequiredService<IConfiguration>();
-            relay = config.GetValue<bool>(BackgroundTasks.BackgroundTaskAdmissionRegistry.ReleaseRelayKey);
-            directory = config["Deployment:HandoffDirectory"];
-        }
-        using var handoff = relay ? HoldHandoff(directory) : null;
-        var recovery = relay ? Task.CompletedTask : ReconcileAsync(directory, DateTime.UtcNow, stoppingToken);
+        var recovery = _handoff != null
+            ? Task.CompletedTask
+            : ReconcileAsync(_handoffDirectory, DateTime.UtcNow, stoppingToken);
         // 接回流量前不能等临时组先退出。等待交接锁时仍消费本实例新接下的轮次。
-        if (recovery.IsCompleted || string.IsNullOrEmpty(directory))
-            await recovery;
-
-        try { await ConsumeAsync(directory, stoppingToken); }
+        if (string.IsNullOrEmpty(_handoffDirectory)) await recovery;
+        try { await ConsumeAsync(stoppingToken); }
         finally { await recovery; }
     }
 
-    private async Task ConsumeAsync(string? directory, CancellationToken stoppingToken)
+    private async Task ConsumeAsync(CancellationToken stoppingToken)
     {
         await foreach (var job in _queue.DequeueAsync(stoppingToken))
         {
-            var marker = MarkTurn(directory, Path.GetTempPath());
             // 每个 job 独立起一个任务：一轮对话可能跑几分钟，串行会让后面的人干等。
             var task = Task.Run(async () =>
             {
@@ -80,7 +90,6 @@ public sealed class ChatAgentTurnWorker : BackgroundService
                 {
                     // 会话被删、执行许可失效或准备阶段抛错，也必须释放未移交的记录。
                     _queue.ReleaseDispatch(job.SessionId, job.TurnId);
-                    marker?.Dispose();
                 }
             }, CancellationToken.None);
             // 先登记再挂摘除回调：反过来的话，任务若已跑完，摘除会早于登记，条目永远留着。
@@ -123,14 +132,6 @@ public sealed class ChatAgentTurnWorker : BackgroundService
         string.IsNullOrEmpty(directory) ? null :
             File.Open(Path.Combine(directory, ".map-chat-relay.lock"), FileMode.OpenOrCreate,
                 FileAccess.ReadWrite, FileShare.None);
-
-    // HTTP 断开后轮次仍可运行。每轮独立的匿名标记只存在于本容器的 tmpfs。
-    internal static FileStream? MarkTurn(string? directory, string temp)
-    {
-        if (string.IsNullOrEmpty(directory)) return null;
-        var path = Path.Combine(temp, $"map-chat-active-{Guid.NewGuid():N}");
-        return new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None, 1, FileOptions.DeleteOnClose);
-    }
 
     internal static async Task WaitForHandoffAsync(string? directory, CancellationToken ct)
     {

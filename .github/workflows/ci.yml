@@ -523,7 +523,7 @@ jobs:
     if: needs.changes.outputs.release_scripts == 'true'
     # 与现有浏览器验收使用相同 LTS，避免 latest 升级后 Playwright 系统依赖不兼容。
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 8
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -572,7 +572,7 @@ jobs:
         run: sh scripts/tests/gateway-bind-mount-coherence.test.sh
 
       - name: Drain active MAP requests across a real Compose replacement
-        timeout-minutes: 2
+        timeout-minutes: 4
         run: |
           digest=sha256:65645c7bb6a0661892a8b03b89d0743208a18dd2f3f17a54ef4b76fb8e2f2a10
           image="mirror.gcr.io/library/nginx@$digest"
@@ -581,6 +581,8 @@ jobs:
             timeout 30s docker pull "$image"
           fi
           docker tag "$image" nginx:1.27-alpine
+          mongo=mirror.gcr.io/library/mongo:8.0@sha256:409c6c0c62512e19f2b24460e17d5114ed147d555ef4b782d72c902cb816c81c
+          docker pull "$mongo"
           python3 scripts/tests/production-handoff-docker.py
 
       - name: Public surface smoke unit test
