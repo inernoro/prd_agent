@@ -104,15 +104,17 @@ async function send(kind){
  working=true; $('next').disabled=true; $('message').className='working';
  $('message').textContent='正在核对远端结果，通常需要几秒钟。';
  try{
-   for(let tries=0;tries<100;tries++){
+   let deadline;
+   do{
      const res=await fetch('/account-drill/step',{method:'POST',headers:{'Content-Type':'application/json','X-Practice':'map'},
        body:JSON.stringify({client,kind,ticket:state?.ticket,confirm:$('confirm').value}),signal:AbortSignal.timeout(15000)});
      if(res.status===409)throw Error('进度已变化或有人正在操作。请稍后刷新查看，闲置 5 分钟后可接续。');
      if(!res.ok)throw Error('暂时无法核实操作结果，请刷新查看进度。');
      const data=await res.json();
      if(!data.busy){render(data);$('message').textContent='';working=false;refreshButton();return;}
+     deadline??=performance.now()+data.waitSeconds*1000;
      kind='read'; await new Promise(resolve=>setTimeout(resolve,450));
-   }
+   }while(performance.now()<deadline);
    throw Error('核对超时，请刷新获取进度。');
  }catch(err){$('message').textContent=err.name==='Error'?err.message:'连接中断，请刷新核实本次结果。';}
  finally{$('message').className='';}

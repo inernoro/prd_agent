@@ -71,7 +71,10 @@ jobs:
             docker manifest inspect "$ref" >/dev/null
           done
           docker build -f target/e2e/account-audit/Dockerfile --target site --build-arg REVISION="$REVISION" -t map-drill:base target
-          docker build -f harness/e2e/account-audit/lab.Dockerfile --build-arg PULL="$PULL" -t map-drill:lab harness/e2e/account-audit
+          docker build -f harness/e2e/account-audit/lab.Dockerfile --build-arg PULL="$PULL" \
+            --build-arg LAB_REVISION="$GITHUB_SHA" --build-arg MAP_REVISION="$REVISION" -t map-drill:lab harness/e2e/account-audit
+          test "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' map-drill:lab)" = "$GITHUB_SHA"
+          test "$(docker image inspect --format '{{index .Config.Labels "org.miduo.map.revision"}}' map-drill:lab)" = "$REVISION"
       - name: Operate the practice page and verify the live MAP receipts
         run: |
           set -eu

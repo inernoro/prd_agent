@@ -25,11 +25,13 @@ def verify():
         browser = pw.chromium.launch()
         page = browser.new_page(viewport={'width': 1440, 'height': 1024}, service_workers='block',
                                 locale='zh-CN', color_scheme='light')
-        page.set_default_timeout(52000)
+        page.set_default_timeout(90000)
         page.route('**/*', lambda r: r.continue_() if r.request.url in (base, base+'step') else r.abort())
         page.goto(base, wait_until='domcontentloaded')
         for step in range(8):
-            page.locator('body[data-step="'+str(step)+'"]').wait_for()
+            # The automatic trace check includes stopping and starting the API.
+            restart = not public and step == 6 and pull in ('2882', '2884')
+            page.locator('body[data-step="'+str(step)+'"]').wait_for(timeout=310000 if restart else 90000)
             assert revision[:10] in page.locator('#revision').inner_text()
             print('PRACTICE', pull, revision, step, flush=True)
             if step:

@@ -31,6 +31,8 @@ import records
 import journey as j
 
 PR = Path('/drill/pull').read_text().strip()
+HARNESS = Path('/drill/lab-commit').read_text().strip()
+assert re.fullmatch('[0-9a-f]{40}', HARNESS)
 assert PR in ('2856', '2882', '2884') and MODE in ('check', 'ci', 'interactive')
 assert MODE != 'interactive' or PR == '2884'
 PAGE = Path('/drill/lab.html').read_bytes()
@@ -63,6 +65,10 @@ def action(request):
             jobs.put_nowait(step % 7)
         elif request.get('kind') != 'read':
             return 400, {}
+        if state['busy']:
+            # Stop (30 s), boot (120 s), re-authentication and the two audit lookups.
+            restarting = phase == 'checking' and step == 5 and PR in ('2882', '2884')
+            return 200, dict(busy=True, waitSeconds=270 if restarting else 60)
         if lease != client and step == 7:
             return 200, dict(step=0, busy=False, ticket=state['ticket'], facts={},
                              revision=j.COMMIT, pull=PR, until=available_until)
@@ -95,7 +101,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         path = urlsplit(self.path).path.rstrip('/')
         if path in ('/health', '/account-drill/health', ''):
-            return self.reply(200, dict(stage=phase, pull=PR, revision=j.COMMIT, until=available_until))
+            return self.reply(200, dict(stage=phase, pull=PR, revision=j.COMMIT, harness=HARNESS, until=available_until))
         if path == '/account-drill' and self.accessible():
             return self.reply(200, PAGE)
         if path == '/account-drill' and MODE == 'interactive':
@@ -281,7 +287,7 @@ def serve():
         app = Exercise(pw.chromium.launch(), db, process)
         phase = 'checking'
         with subprocess.Popen(['python', '-u', '/drill/probe.py'], env=os.environ) as probe:
-            deadline = time.monotonic() + 240
+            deadline = time.monotonic() + 480
             try:
                 while probe.poll() is None:
                     if time.monotonic() > deadline:
@@ -299,7 +305,7 @@ def serve():
             state.clear()
             state.update(step=0, busy=False, ticket=secrets.token_hex(12), facts={})
         phase = 'available' if MODE == 'interactive' else 'verified'
-        rt.mark(phase, pull=PR, commit=j.COMMIT)
+        rt.mark(phase, pull=PR, commit=j.COMMIT, harness=HARNESS)
         if MODE == 'interactive':
             while time.time() < available_until:
                 try:
