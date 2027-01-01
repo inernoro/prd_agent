@@ -465,81 +465,76 @@ public class TeamActivityController : ControllerBase
         }
     }
 
-    /// <summary>主路径：MongoDB 服务端聚合（归一化路径折叠 :id → 按 method+路径分组统计），只回传分组桶</summary>
-    private async Task<object> ExperienceMapAggregateAsync(DateTime fromUtc, DateTime endUtc)
+    private static BsonDocument ActivityWindow(DateTime start, DateTime end) => new()
     {
-        var slowCond = new BsonDocument("$and", new BsonArray
+        { "StartedAt", new BsonDocument { { "$gte", start }, { "$lte", end } } },
+        { "Direction", new BsonDocument("$ne", "outbound") },
+        { "Path", new BsonDocument("$regex", "^/api") },
+        { "$nor", new BsonArray
+            {
+                new BsonDocument("Path", new BsonDocument("$regex", "^/api/behavior")),
+                new BsonDocument("Path", new BsonDocument("$regex", "^/api/team-activity")),
+            } },
+    };
+
+    // 共用一次时间范围读取。前窗只需要坏请求，先排除其余记录再做路径归一化。
+    internal static BsonDocument[] ExperiencePipeline(DateTime fromUtc, DateTime endUtc)
+    {
+        var span = endUtc > fromUtc ? endUtc - fromUtc : TimeSpan.Zero;
+        var start = span.Ticks <= fromUtc.Ticks ? fromUtc - span : DateTime.SpecifyKind(DateTime.MinValue, DateTimeKind.Utc);
+        var current = new BsonDocument("$gte", new BsonArray { "$StartedAt", fromUtc });
+        var error = new BsonDocument("$and", new BsonArray
+        {
+            new BsonDocument("$gte", new BsonArray { "$StatusCode", 400 }),
+            new BsonDocument("$ne", new BsonArray { "$StatusCode", 401 }),
+        });
+        var slow = new BsonDocument("$and", new BsonArray
         {
             new BsonDocument("$eq", new BsonArray { "$IsEventStream", false }),
             new BsonDocument("$gte", new BsonArray { "$DurationMs", 3000 }),
         });
-        var pipeline = new[]
-        {
-            new BsonDocument("$match", new BsonDocument
-            {
-                { "StartedAt", new BsonDocument { { "$gte", new BsonDateTime(fromUtc) }, { "$lte", new BsonDateTime(endUtc) } } },
-                { "Direction", new BsonDocument("$ne", "outbound") },
-                { "Path", new BsonDocument("$regex", "^/api") },
-                { "$nor", new BsonArray {
-                    new BsonDocument("Path", new BsonDocument("$regex", "^/api/behavior")),
-                    new BsonDocument("Path", new BsonDocument("$regex", "^/api/team-activity")),
-                } },
-            }),
-            new BsonDocument("$set", new BsonDocument("_segs", new BsonDocument("$split", new BsonArray { "$Path", "/" }))),
-            new BsonDocument("$set", new BsonDocument("_norm", new BsonDocument("$map", new BsonDocument
-            {
-                { "input", "$_segs" },
-                { "as", "s" },
-                { "in", new BsonDocument("$cond", new BsonArray
-                    {
-                        new BsonDocument("$or", new BsonArray
-                        {
-                            new BsonDocument("$regexMatch", new BsonDocument { { "input", "$$s" }, { "regex", "^[0-9]+$" } }),
-                            new BsonDocument("$regexMatch", new BsonDocument { { "input", "$$s" }, { "regex", "^[0-9a-fA-F-]{16,}$" } }),
-                        }),
-                        ":id",
-                        "$$s",
-                    }) },
-            }))),
-            new BsonDocument("$set", new BsonDocument("_np", new BsonDocument("$reduce", new BsonDocument
-            {
-                { "input", "$_norm" },
-                { "initialValue", "" },
-                { "in", new BsonDocument("$cond", new BsonArray
-                    {
-                        new BsonDocument("$eq", new BsonArray { "$$this", "" }),
-                        "$$value",
-                        new BsonDocument("$concat", new BsonArray { "$$value", "/", "$$this" }),
-                    }) },
-            }))),
-            new BsonDocument("$group", new BsonDocument
-            {
-                { "_id", new BsonDocument { { "m", "$Method" }, { "p", "$_np" } } },
-                { "count", new BsonDocument("$sum", 1) },
-                { "err", new BsonDocument("$sum", new BsonDocument("$cond", new BsonArray
-                    {
-                        new BsonDocument("$and", new BsonArray
-                        {
-                            new BsonDocument("$gte", new BsonArray { "$StatusCode", 400 }),
-                            new BsonDocument("$ne", new BsonArray { "$StatusCode", 401 }),
-                        }),
-                        1, 0,
-                    })) },
-                { "slow", new BsonDocument("$sum", new BsonDocument("$cond", new BsonArray { slowCond, 1, 0 })) },
-                { "slowMs", new BsonDocument("$sum", new BsonDocument("$cond", new BsonArray { slowCond, "$DurationMs", 0 })) },
-            }),
-            new BsonDocument("$match", new BsonDocument("count", new BsonDocument("$gte", 2))),
-            new BsonDocument("$sort", new BsonDocument("count", -1)),
-            new BsonDocument("$limit", 4000),
-        };
+        var match = ActivityWindow(start, endUtc);
+        match.Add("$expr", new BsonDocument("$or", new BsonArray { current, error, slow }));
+        static BsonDocument If(BsonValue test, BsonValue value) => new("$cond", new BsonArray { test, value, 0 });
+        BsonDocument SumCurrent(BsonValue value) => new("$sum", If(current, value));
 
-        var previousTask = ExperienceMapPrevWindowBadAsync(fromUtc, endUtc);
-        var cursor = await _db.ApiRequestLogs.AggregateAsync<BsonDocument>(pipeline, new AggregateOptions { AllowDiskUse = true, MaxTime = MainQueryTimeout });
+        return
+        [
+            new("$match", match),
+            // 同一路径的轮询只做一次正则归一化。原始桶只在管道内使用，按归一化路径
+            // 再合并后才应用次数门槛，避免不同资源各一次的请求被提前丢弃。
+            new("$group", new BsonDocument
+            {
+                { "_id", new BsonDocument { { "m", "$Method" }, { "p", "$Path" } } },
+                { "count", SumCurrent(1) },
+                { "err", SumCurrent(If(error, 1)) },
+                { "slow", SumCurrent(If(slow, 1)) },
+                { "slowMs", SumCurrent(If(slow, "$DurationMs")) },
+                { "badPrev", new BsonDocument("$sum", If(new BsonDocument("$not", new BsonArray { current }),
+                    new BsonDocument("$add", new BsonArray { If(error, 1), If(slow, 1) }))) },
+            }),
+            new("$set", new BsonDocument("Path", "$_id.p")),
+            .. PathNormalizeStages(),
+            new("$group", new BsonDocument
+            {
+                { "_id", new BsonDocument { { "m", "$_id.m" }, { "p", "$_np" } } },
+                { "count", new BsonDocument("$sum", "$count") },
+                { "err", new BsonDocument("$sum", "$err") },
+                { "slow", new BsonDocument("$sum", "$slow") },
+                { "slowMs", new BsonDocument("$sum", "$slowMs") },
+                { "badPrev", new BsonDocument("$sum", "$badPrev") },
+            }),
+            new("$match", new BsonDocument("count", new BsonDocument("$gte", 2))),
+            new("$sort", new BsonDocument("count", -1)),
+            new("$limit", 4000),
+        ];
+    }
+
+    private async Task<object> ExperienceMapAggregateAsync(DateTime fromUtc, DateTime endUtc)
+    {
+        using var cursor = await _db.ApiRequestLogs.AggregateAsync<BsonDocument>(ExperiencePipeline(fromUtc, endUtc),
+            new AggregateOptions { AllowDiskUse = true, MaxTime = MainQueryTimeout, Comment = "map.team.experience" });
         var buckets = await cursor.ToListAsync();
-
-        // 环比突增：对「上一个等长窗口」做同样的轻量聚合，按 method+归一化路径 取坏请求(报错+慢)数 badPrev，
-        // 用于给本窗口痛点叶子算 burstPct。失败不致命（突增字段降级为 null）。
-        var prevBad = await previousTask;
 
         long totalRequests = 0;
         var byModule = new Dictionary<string, List<LeafOut>>();
@@ -570,7 +565,7 @@ public class TeamActivityController : ControllerBase
                     ? $"{slow} 次慢请求 · 均 {avgSlowSec:F1}s"
                     : $"{count} 次调用";
             var target = $"{method} {path}";
-            var burstPct = ComputeBurstPct(status, err + slow, prevBad.GetValueOrDefault($"{method}|{path}", 0));
+            var burstPct = ComputeBurstPct(status, err + slow, b["badPrev"].ToInt32());
             if (!byModule.TryGetValue(module, out var list)) { list = new List<LeafOut>(); byModule[module] = list; }
             list.Add(new LeafOut(target, LeafLabel(method, path), method, count, Math.Round(errRate, 3), Math.Round(slowRate, 3), status, metric, burstPct));
         }
@@ -587,78 +582,6 @@ public class TeamActivityController : ControllerBase
         if (status == "ok" || badCur < 5) return null;
         if (badPrev <= 0) return null;
         return (int)Math.Round((badCur - badPrev) / (double)badPrev * 100.0);
-    }
-
-    /// <summary>
-    /// 上一个等长窗口(fromUtc-span .. fromUtc, span=endUtc-fromUtc)的坏请求(报错+慢)聚合，
-    /// 按 method+归一化路径分组，键为 "{method}|{归一化路径}"，值为 badPrev=报错数+慢数（仅 bad>=1 的桶）。
-    /// 复用 PathNormalizeStages，下推到 MongoDB $group，只回小桶。
-    /// </summary>
-    private async Task<Dictionary<string, int>> ExperienceMapPrevWindowBadAsync(DateTime fromUtc, DateTime endUtc)
-    {
-        var result = new Dictionary<string, int>();
-        try
-        {
-            var span = endUtc - fromUtc;
-            if (span <= TimeSpan.Zero) return result;
-            var prevFrom = fromUtc - span;
-            var prevTo = fromUtc;
-
-            var slowCond = new BsonDocument("$and", new BsonArray
-            {
-                new BsonDocument("$eq", new BsonArray { "$IsEventStream", false }),
-                new BsonDocument("$gte", new BsonArray { "$DurationMs", 3000 }),
-            });
-            var pipeline = new List<BsonDocument>
-            {
-                new BsonDocument("$match", new BsonDocument
-                {
-                    { "StartedAt", new BsonDocument { { "$gte", new BsonDateTime(prevFrom) }, { "$lt", new BsonDateTime(prevTo) } } },
-                    { "Direction", new BsonDocument("$ne", "outbound") },
-                    { "Path", new BsonDocument("$regex", "^/api") },
-                { "$nor", new BsonArray {
-                    new BsonDocument("Path", new BsonDocument("$regex", "^/api/behavior")),
-                    new BsonDocument("Path", new BsonDocument("$regex", "^/api/team-activity")),
-                } },
-                }),
-            };
-            pipeline.AddRange(PathNormalizeStages());
-            pipeline.Add(new BsonDocument("$group", new BsonDocument
-            {
-                { "_id", new BsonDocument { { "m", "$Method" }, { "p", "$_np" } } },
-                { "err", new BsonDocument("$sum", new BsonDocument("$cond", new BsonArray
-                    {
-                        new BsonDocument("$and", new BsonArray
-                        {
-                            new BsonDocument("$gte", new BsonArray { "$StatusCode", 400 }),
-                            new BsonDocument("$ne", new BsonArray { "$StatusCode", 401 }),
-                        }),
-                        1, 0,
-                    })) },
-                { "slow", new BsonDocument("$sum", new BsonDocument("$cond", new BsonArray { slowCond, 1, 0 })) },
-            }));
-            pipeline.Add(new BsonDocument("$set", new BsonDocument("badcount", new BsonDocument("$add", new BsonArray { "$err", "$slow" }))));
-            pipeline.Add(new BsonDocument("$match", new BsonDocument("badcount", new BsonDocument("$gte", 1))));
-            pipeline.Add(new BsonDocument("$limit", 4000));
-
-            var cursor = await _db.ApiRequestLogs.AggregateAsync<BsonDocument>(pipeline.ToArray(), new AggregateOptions { AllowDiskUse = true, MaxTime = TimeSpan.FromSeconds(2) });
-            var buckets = await cursor.ToListAsync();
-            foreach (var b in buckets)
-            {
-                var id = b["_id"].AsBsonDocument;
-                var method = id.GetValue("m", "GET").AsString;
-                var path = id.GetValue("p", "").AsString;
-                if (string.IsNullOrEmpty(path)) continue;
-                var bad = b.GetValue("badcount", 0).ToInt32();
-                result[$"{method}|{path}"] = bad;
-            }
-        }
-        catch (MongoException ex)
-        {
-            _logger.LogWarning(ex, "VOC comparison window unavailable; primary map remains available");
-            // 突增是增强项，前窗聚合失败时降级为「无基线」（burstPct 全部 null），不影响主热力图
-        }
-        return result;
     }
 
     /// <summary>兜底路径：拉取 + C# 分组（聚合管道不可用时使用，逻辑与原实现一致）</summary>
@@ -764,68 +687,82 @@ public class TeamActivityController : ControllerBase
         }))),
     };
 
-    private async Task<List<Insight>> ErrorInsightsAsync(DateTime fromUtc, DateTime endUtc)
+    internal static BsonDocument[] InsightPipeline(DateTime fromUtc, DateTime endUtc)
     {
-        try { return await ErrorInsightsAggregateAsync(fromUtc, endUtc); }
+        var errors = new BsonDocument("StatusCode", new BsonDocument { { "$gte", 400 }, { "$ne", 401 } });
+        var slow = new BsonDocument { { "IsEventStream", false }, { "DurationMs", new BsonDocument("$gte", 3000) } };
+        var match = ActivityWindow(fromUtc, endUtc);
+        match.Add("$or", new BsonArray { errors, slow });
+
+        // 先排除无关请求。每个分支保留独立谓词，慢且报错的请求同时进入两份统计。
+        static BsonArray Endpoints(BsonDocument filter, bool byStatus)
+        {
+            var key = new BsonDocument { { "p", "$_np" }, { "m", "$Method" } };
+            if (byStatus) key.Add("s", "$StatusCode");
+            var group = new BsonDocument
+            {
+                { "_id", key },
+                { "count", new BsonDocument("$sum", 1) },
+                { "users", new BsonDocument("$addToSet", "$UserId") },
+            };
+            if (!byStatus) group.Add("durSum", new BsonDocument("$sum", "$DurationMs"));
+            return new BsonArray
+            {
+                new BsonDocument("$match", filter),
+                new BsonDocument("$group", group),
+                new BsonDocument("$match", new BsonDocument("count", new BsonDocument("$gte", 5))),
+                new BsonDocument("$set", new BsonDocument("userCount", new BsonDocument("$size", "$users"))),
+                new BsonDocument("$project", new BsonDocument("users", 0)),
+                new BsonDocument("$sort", new BsonDocument("count", -1)),
+                new BsonDocument("$limit", 1000),
+            };
+        }
+
+        return
+        [
+            new("$match", match),
+            .. PathNormalizeStages(),
+            new("$facet", new BsonDocument
+            {
+                { "ep", Endpoints(errors, true) },
+                { "slow", Endpoints(slow, false) },
+                { "codes", new BsonArray
+                    {
+                        new BsonDocument("$match", errors),
+                        new BsonDocument("$group", new BsonDocument
+                        {
+                            { "_id", new BsonDocument { { "p", "$_np" }, { "m", "$Method" }, { "s", "$StatusCode" }, { "ec", "$ErrorCode" } } },
+                            { "n", new BsonDocument("$sum", 1) },
+                        }),
+                    } },
+            }),
+        ];
+    }
+
+    private async Task<List<Insight>> RequestInsightsAsync(DateTime fromUtc, DateTime endUtc)
+    {
+        try
+        {
+            using var cursor = await _db.ApiRequestLogs.AggregateAsync<BsonDocument>(InsightPipeline(fromUtc, endUtc),
+                new AggregateOptions { AllowDiskUse = true, MaxTime = MainQueryTimeout, Comment = "map.team.insights" });
+            var root = await cursor.FirstOrDefaultAsync();
+            if (root == null) return [];
+            var result = ErrorInsights(root);
+            result.AddRange(SlowInsights(root["slow"].AsBsonArray));
+            return result;
+        }
         catch (MongoCommandException ex) when (ex.Code != 50)
         {
-            _logger.LogWarning(ex, "VOC error aggregation unavailable; using bounded legacy query");
-            return await ErrorInsightsLegacyAsync(fromUtc, endUtc);
+            _logger.LogWarning(ex, "VOC request aggregation unavailable, using bounded legacy queries");
+            var result = await ErrorInsightsLegacyAsync(fromUtc, endUtc);
+            result.AddRange(await SlowInsightsLegacyAsync(fromUtc, endUtc));
+            return result;
         }
     }
 
-    /// <summary>报错热点聚合（服务端归一化 + $facet：ep 算分组与去重人数、codes 算错误码计数）</summary>
-    private async Task<List<Insight>> ErrorInsightsAggregateAsync(DateTime fromUtc, DateTime endUtc)
+    private static List<Insight> ErrorInsights(BsonDocument root)
     {
-        var pipeline = new List<BsonDocument>
-        {
-            new BsonDocument("$match", new BsonDocument
-            {
-                { "StartedAt", new BsonDocument { { "$gte", new BsonDateTime(fromUtc) }, { "$lte", new BsonDateTime(endUtc) } } },
-                { "Direction", new BsonDocument("$ne", "outbound") },
-                { "StatusCode", new BsonDocument { { "$gte", 400 }, { "$ne", 401 } } },
-                { "Path", new BsonDocument("$regex", "^/api") },
-                // 排除行为采集与团队动态自身端点（与热力图/趋势同口径），避免自我观测污染洞察
-                { "$nor", new BsonArray
-                    {
-                        new BsonDocument("Path", new BsonDocument("$regex", "^/api/behavior")),
-                        new BsonDocument("Path", new BsonDocument("$regex", "^/api/team-activity")),
-                    } },
-            }),
-        };
-        pipeline.AddRange(PathNormalizeStages());
-        pipeline.Add(new BsonDocument("$facet", new BsonDocument
-        {
-            { "ep", new BsonArray
-                {
-                    new BsonDocument("$group", new BsonDocument
-                    {
-                        { "_id", new BsonDocument { { "p", "$_np" }, { "m", "$Method" }, { "s", "$StatusCode" } } },
-                        { "count", new BsonDocument("$sum", 1) },
-                        { "users", new BsonDocument("$addToSet", "$UserId") },
-                    }),
-                    new BsonDocument("$match", new BsonDocument("count", new BsonDocument("$gte", 5))),
-                    new BsonDocument("$set", new BsonDocument("userCount", new BsonDocument("$size", "$users"))),
-                    new BsonDocument("$project", new BsonDocument("users", 0)),
-                    new BsonDocument("$sort", new BsonDocument("count", -1)),
-                    new BsonDocument("$limit", 1000),
-                } },
-            { "codes", new BsonArray
-                {
-                    new BsonDocument("$group", new BsonDocument
-                    {
-                        { "_id", new BsonDocument { { "p", "$_np" }, { "m", "$Method" }, { "s", "$StatusCode" }, { "ec", "$ErrorCode" } } },
-                        { "n", new BsonDocument("$sum", 1) },
-                    }),
-                } },
-        }));
-
-        var cursor = await _db.ApiRequestLogs.AggregateAsync<BsonDocument>(pipeline.ToArray(), new AggregateOptions { AllowDiskUse = true, MaxTime = MainQueryTimeout });
-        var docs = await cursor.ToListAsync();
         var result = new List<Insight>();
-        if (docs.Count == 0) return result;
-        var root = docs[0];
-
         // 各 (path,method,status) 的最常见错误码
         var topCode = new Dictionary<string, (string Code, int N)>();
         foreach (var cv in root["codes"].AsBsonArray)
@@ -915,55 +852,10 @@ public class TeamActivityController : ControllerBase
         return result;
     }
 
-    private async Task<List<Insight>> SlowInsightsAsync(DateTime fromUtc, DateTime endUtc)
+    private static List<Insight> SlowInsights(BsonArray docs)
     {
-        try { return await SlowInsightsAggregateAsync(fromUtc, endUtc); }
-        catch (MongoCommandException ex) when (ex.Code != 50)
-        {
-            _logger.LogWarning(ex, "VOC slow aggregation unavailable; using bounded legacy query");
-            return await SlowInsightsLegacyAsync(fromUtc, endUtc);
-        }
-    }
-
-    /// <summary>等待过久聚合（服务端归一化 + 按 path,method 分组，userCount/durSum 服务端算好只回传小桶）</summary>
-    private async Task<List<Insight>> SlowInsightsAggregateAsync(DateTime fromUtc, DateTime endUtc)
-    {
-        var pipeline = new List<BsonDocument>
-        {
-            new BsonDocument("$match", new BsonDocument
-            {
-                { "StartedAt", new BsonDocument { { "$gte", new BsonDateTime(fromUtc) }, { "$lte", new BsonDateTime(endUtc) } } },
-                { "Direction", new BsonDocument("$ne", "outbound") },
-                { "IsEventStream", false },
-                { "DurationMs", new BsonDocument("$gte", 3000) },
-                { "Path", new BsonDocument("$regex", "^/api") },
-                // 排除行为采集与团队动态自身端点（与热力图/趋势同口径）：仪表盘自身慢请求 / LLM 诊断调用
-                // 不得回流成关于 VOC 页的「等待过久」洞察，避免自我观测的反馈回路挤占真实端点。
-                { "$nor", new BsonArray
-                    {
-                        new BsonDocument("Path", new BsonDocument("$regex", "^/api/behavior")),
-                        new BsonDocument("Path", new BsonDocument("$regex", "^/api/team-activity")),
-                    } },
-            }),
-        };
-        pipeline.AddRange(PathNormalizeStages());
-        pipeline.Add(new BsonDocument("$group", new BsonDocument
-        {
-            { "_id", new BsonDocument { { "p", "$_np" }, { "m", "$Method" } } },
-            { "count", new BsonDocument("$sum", 1) },
-            { "users", new BsonDocument("$addToSet", "$UserId") },
-            { "durSum", new BsonDocument("$sum", "$DurationMs") },
-        }));
-        pipeline.Add(new BsonDocument("$match", new BsonDocument("count", new BsonDocument("$gte", 5))));
-        pipeline.Add(new BsonDocument("$set", new BsonDocument("userCount", new BsonDocument("$size", "$users"))));
-        pipeline.Add(new BsonDocument("$project", new BsonDocument("users", 0)));
-        pipeline.Add(new BsonDocument("$sort", new BsonDocument("count", -1)));
-        pipeline.Add(new BsonDocument("$limit", 1000));
-
-        var cursor = await _db.ApiRequestLogs.AggregateAsync<BsonDocument>(pipeline.ToArray(), new AggregateOptions { AllowDiskUse = true, MaxTime = MainQueryTimeout });
-        var docs = await cursor.ToListAsync();
         var result = new List<Insight>();
-        foreach (var b in docs)
+        foreach (var b in docs.OfType<BsonDocument>())
         {
             var id = b["_id"].AsBsonDocument;
             var p = id.GetValue("p", "").AsString;
@@ -1041,8 +933,7 @@ public class TeamActivityController : ControllerBase
         var insights = new List<Insight>();
 
         // ── 信号 A/B：报错热点 + 等待过久（apirequestlogs）。分组下推到 MongoDB 聚合，失败回退 C# 扫描 ──
-        var errorsTask = ErrorInsightsAsync(fromUtc, endUtc);
-        var slowTask = SlowInsightsAsync(fromUtc, endUtc);
+        var requestsTask = RequestInsightsAsync(fromUtc, endUtc);
 
         // ── 行为事件（采集自上线起）──
         var bb = Builders<BehaviorEvent>.Filter;
@@ -1054,9 +945,8 @@ public class TeamActivityController : ControllerBase
             .Project(x => new { x.Type, x.Route, x.FromRoute, x.DwellMs, x.UserId, x.OccurredAt })
             .ToListAsync();
 
-        await Task.WhenAll(errorsTask, slowTask, eventsTask);
-        insights.AddRange(await errorsTask);
-        insights.AddRange(await slowTask);
+        await Task.WhenAll(requestsTask, eventsTask);
+        insights.AddRange(await requestsTask);
         var events = await eventsTask;
 
         // ── 信号 C/D：停留过久 + 秒退（route-dwell）──
