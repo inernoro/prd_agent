@@ -113,13 +113,23 @@ export function LogEntityHoverCard({
   useEffect(() => {
     if (!open) return undefined;
     const reposition = () => updatePosition();
+    const onKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        cancelOpen();
+        cancelClose();
+        setOpen(false);
+        setPosition(null);
+      }
+    };
     window.addEventListener('resize', reposition);
     window.addEventListener('scroll', reposition, true);
+    window.addEventListener('keydown', onKeyDown);
     return () => {
       window.removeEventListener('resize', reposition);
       window.removeEventListener('scroll', reposition, true);
+      window.removeEventListener('keydown', onKeyDown);
     };
-  }, [open, updatePosition]);
+  }, [open, updatePosition, cancelOpen, cancelClose]);
 
   useEffect(() => () => {
     cancelOpen();
@@ -168,6 +178,7 @@ export function LogEntityHoverCard({
             left: position?.left ?? VIEWPORT_GAP,
             top: position?.top ?? VIEWPORT_GAP,
             width: `min(${CARD_WIDTH}px, calc(100vw - ${VIEWPORT_GAP * 2}px))`,
+            zIndex: 'var(--z-hover-card)' as unknown as number,
             visibility: position ? 'visible' : 'hidden',
           }}
           onMouseEnter={showNow}

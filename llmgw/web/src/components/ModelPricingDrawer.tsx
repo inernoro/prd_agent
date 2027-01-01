@@ -25,9 +25,19 @@ import { FIELD_INPUT, FIELD_LABEL, SECTION_TITLE } from '@/lib/typography';
 
 /** 价格来源的人话标签与配色。说不出来源的价格是没有根的，界面上必须看得出来。 */
 export const PRICE_SOURCE_LABELS: Record<string, { label: string; color: string; bg: string }> = {
-  upstream: { label: '上游返回', color: '#38bdf8', bg: 'rgba(56,189,248,0.12)' },
+  upstream: { label: '上游返回', color: 'var(--info)', bg: 'var(--info-bg)' },
   admin: { label: '人工录入', color: 'var(--accent)', bg: 'var(--accent-soft)' },
   migrated: { label: '历史换算', color: 'var(--text-secondary)', bg: 'var(--bg-elevated)' },
+};
+
+const sectionTitleStyle: React.CSSProperties = {
+  ...SECTION_TITLE,
+  fontWeight: 600,
+};
+
+const numericFieldInputStyle: React.CSSProperties = {
+  ...FIELD_INPUT,
+  fontVariantNumeric: 'tabular-nums',
 };
 
 type Props = {
@@ -176,7 +186,7 @@ export function ModelPricingDrawer({ model, onClose, onSaved, onUnknownEnd }: Pr
       <aside ref={drawerRef} tabIndex={-1} className="lg-side-drawer" role="dialog" aria-modal="true" aria-label="编辑模型">
         <header className="lg-side-drawer-header">
           <div className="lg-side-drawer-title">
-            <div><small>编辑模型</small><h2>{model.modelName}</h2></div>
+            <div><small>编辑模型</small><h2 style={{ fontFamily: 'var(--font-sans)', fontVariantNumeric: 'tabular-nums', fontWeight: 600 }}>{model.modelName}</h2></div>
           </div>
           <button ref={closeButtonRef} type="button" aria-label="关闭" disabled={saving || Boolean(unknownWrite)} onClick={close}><X size={18} /></button>
         </header>
@@ -185,19 +195,19 @@ export function ModelPricingDrawer({ model, onClose, onSaved, onUnknownEnd }: Pr
           {error ? <InlineAlert tone="error">{error}</InlineAlert> : null}
 
           {unknownWrite ? <><Button size="sm" disabled={checking} onClick={() => void readCurrent()}>读取当前型号字段</Button><p style={hintStyle}>结束编辑不会撤销可能已完成或仍在处理的保存；返回清单会重新读取。</p></> : null}
-          {currentRead ? <div><h3 style={SECTION_TITLE}>本次读取的服务端字段</h3><CollectionFacts items={[{ label: '型号', value: currentRead.modelName }, { label: '显示名', value: currentRead.name || '未设置' }, { label: '最大输出', value: currentRead.maxTokens ?? '未限制' }, { label: '备注', value: currentRead.remark || '未设置' }, { label: '币种', value: currentRead.priceCurrency || '未设置' }, { label: '输入 / 输出', value: `${currentRead.inputPricePerMillion ?? '未设'} / ${currentRead.outputPricePerMillion ?? '未设'}` }, { label: '缓存读 / 写', value: `${currentRead.cachedInputPricePerMillion ?? '未设'} / ${currentRead.cacheWritePricePerMillion ?? '未设'}` }, { label: '按次价格', value: currentRead.pricePerCall ?? '未设' }, { label: '更新时间', value: formatPlatformTime(currentRead.updatedAt) }]} /></div> : null}
+          {currentRead ? <div><h3 style={sectionTitleStyle}>本次读取的服务端字段</h3><CollectionFacts items={[{ label: '型号', value: currentRead.modelName }, { label: '显示名', value: currentRead.name || '未设置' }, { label: '最大输出', value: currentRead.maxTokens ?? '未限制' }, { label: '备注', value: currentRead.remark || '未设置' }, { label: '币种', value: currentRead.priceCurrency || '未设置' }, { label: '输入 / 输出', value: `${currentRead.inputPricePerMillion ?? '未设'} / ${currentRead.outputPricePerMillion ?? '未设'}` }, { label: '缓存读 / 写', value: `${currentRead.cachedInputPricePerMillion ?? '未设'} / ${currentRead.cacheWritePricePerMillion ?? '未设'}` }, { label: '按次价格', value: currentRead.pricePerCall ?? '未设' }, { label: '更新时间', value: formatPlatformTime(currentRead.updatedAt) }]} /></div> : null}
           <fieldset disabled={saving || Boolean(unknownWrite)} style={{ display: 'contents', border: 0, margin: 0, padding: 0 }}>
-          <div style={SECTION_TITLE}>{unknownWrite ? '本次提交的字段（待核对）' : saving ? '正在保存的提交字段' : '基本信息'}</div>
+          <div style={sectionTitleStyle}>{unknownWrite ? '本次提交的字段（待核对）' : saving ? '正在保存的提交字段' : '基本信息'}</div>
           <label style={FIELD_LABEL}>显示名<input value={name} onChange={(e) => setName(e.target.value)} style={FIELD_INPUT} /></label>
-          <label style={FIELD_LABEL}>最大输出 token<input type="number" min={1} value={maxTokens} onChange={(e) => setMaxTokens(e.target.value)} style={FIELD_INPUT} placeholder="留空表示不限制" /></label>
+          <label style={FIELD_LABEL}>最大输出 token<input type="number" min={1} value={maxTokens} onChange={(e) => setMaxTokens(e.target.value)} style={numericFieldInputStyle} placeholder="留空表示不限制" /></label>
           <label style={FIELD_LABEL}>备注<input value={remark} onChange={(e) => setRemark(e.target.value)} style={FIELD_INPUT} /></label>
 
-          <div style={{ ...SECTION_TITLE, marginTop: GAP.section }}>计价 · 美金 / 百万 token</div>
-          <label style={FIELD_LABEL}>输入<input type="number" min={0} step="any" value={inputPrice} onChange={(e) => setInputPrice(e.target.value)} style={FIELD_INPUT} /></label>
-          <label style={FIELD_LABEL}>输出<input type="number" min={0} step="any" value={outputPrice} onChange={(e) => setOutputPrice(e.target.value)} style={FIELD_INPUT} /></label>
-          <label style={FIELD_LABEL}>缓存读<input type="number" min={0} step="any" value={cachedInputPrice} onChange={(e) => setCachedInputPrice(e.target.value)} style={FIELD_INPUT} placeholder="留空按输入全价算" /></label>
-          <label style={FIELD_LABEL}>缓存写<input type="number" min={0} step="any" value={cacheWritePrice} onChange={(e) => setCacheWritePrice(e.target.value)} style={FIELD_INPUT} placeholder="Anthropic 一类协议才用得上" /></label>
-          <label style={FIELD_LABEL}>每次调用固定费<input type="number" min={0} step="any" value={pricePerCall} onChange={(e) => setPricePerCall(e.target.value)} style={FIELD_INPUT} placeholder="按次计费的模型才填" /></label>
+          <div style={{ ...sectionTitleStyle, marginTop: GAP.section }}>计价 · 美金 / 百万 token</div>
+          <label style={FIELD_LABEL}>输入<input type="number" min={0} step="any" value={inputPrice} onChange={(e) => setInputPrice(e.target.value)} style={numericFieldInputStyle} /></label>
+          <label style={FIELD_LABEL}>输出<input type="number" min={0} step="any" value={outputPrice} onChange={(e) => setOutputPrice(e.target.value)} style={numericFieldInputStyle} /></label>
+          <label style={FIELD_LABEL}>缓存读<input type="number" min={0} step="any" value={cachedInputPrice} onChange={(e) => setCachedInputPrice(e.target.value)} style={numericFieldInputStyle} placeholder="留空按输入全价算" /></label>
+          <label style={FIELD_LABEL}>缓存写<input type="number" min={0} step="any" value={cacheWritePrice} onChange={(e) => setCacheWritePrice(e.target.value)} style={numericFieldInputStyle} placeholder="Anthropic 一类协议才用得上" /></label>
+          <label style={FIELD_LABEL}>每次调用固定费<input type="number" min={0} step="any" value={pricePerCall} onChange={(e) => setPricePerCall(e.target.value)} style={numericFieldInputStyle} placeholder="按次计费的模型才填" /></label>
           <p style={hintStyle}>
             缓存单价留空时，费用估算按输入单价计算，不视为免费。
           </p>
@@ -207,7 +217,7 @@ export function ModelPricingDrawer({ model, onClose, onSaved, onUnknownEnd }: Pr
             </p>
           ) : null}
 
-          <div style={{ ...SECTION_TITLE, marginTop: GAP.section }}>{saving || unknownWrite ? '上次读取的来源与时效' : '来源与时效'}</div>
+          <div style={{ ...sectionTitleStyle, marginTop: GAP.section }}>{saving || unknownWrite ? '上次读取的来源与时效' : '来源与时效'}</div>
           <div style={{ display: 'flex', alignItems: 'center', gap: GAP.normal, flexWrap: 'wrap' }}>
             {model.priceSource && PRICE_SOURCE_LABELS[model.priceSource] ? (
               <Chip
@@ -216,7 +226,7 @@ export function ModelPricingDrawer({ model, onClose, onSaved, onUnknownEnd }: Pr
                 bg={PRICE_SOURCE_LABELS[model.priceSource].bg}
               />
             ) : (
-              <Chip label="没有来源可考" color="var(--warn)" bg="var(--warn-bg)" />
+              <Chip label="没有来源可考" color="var(--warn-text)" bg="var(--warn-bg)" />
             )}
             <span style={hintStyle}>
               {model.priceObservedAt ? `观测于 ${formatPlatformTime(model.priceObservedAt)}` : '没有观测时间'}
@@ -226,14 +236,14 @@ export function ModelPricingDrawer({ model, onClose, onSaved, onUnknownEnd }: Pr
           {staleNotice ? <InlineAlert tone="info">{staleNotice}</InlineAlert> : null}
           <p style={hintStyle}>保存价格改动后，来源记为「人工录入」，并更新观测时间。</p>
 
-          <div style={{ ...SECTION_TITLE, marginTop: GAP.section }}>生效范围</div>
+          <div style={{ ...sectionTitleStyle, marginTop: GAP.section }}>生效范围</div>
           <p style={hintStyle}>
             {unknownWrite ? '本次提交是否保存仍待核对；费用估算以请求解析时读取的服务端价格为准。' : '本次价格用于后续请求的Gateway费用估算和预算判定，每次按解析时的价格快照计算。历史估算不追溯重算，实际结算以供应商账单为准。'}
           </p>
           {usageError ? <InlineAlert tone="error">{usageError}</InlineAlert> : null}
           {usage && usage.pools.length === 0 ? null : (
             <>
-              <div style={{ ...SECTION_TITLE, marginTop: GAP.section }}>回滚备份 · 旧模型池</div>
+              <div style={{ ...sectionTitleStyle, marginTop: GAP.section }}>回滚备份 · 旧模型池</div>
               <p style={hintStyle}>
                 旧模型池不参与当前费用估算。勾选仅将价格同步到所选旧池备份，供回滚到旧池路由时使用。
               </p>
@@ -258,7 +268,7 @@ export function ModelPricingDrawer({ model, onClose, onSaved, onUnknownEnd }: Pr
               </span>
               {pool.inherits
                 ? <Chip label="继承" color="var(--text-secondary)" bg="var(--bg-elevated)" />
-                : <Chip label="覆盖" color="var(--warn)" bg="var(--warn-bg)" />}
+                : <Chip label="覆盖" color="var(--warn-text)" bg="var(--warn-bg)" />}
             </label>
           ))}
           {usage?.pools.some((p) => p.managed) ? (
@@ -270,10 +280,10 @@ export function ModelPricingDrawer({ model, onClose, onSaved, onUnknownEnd }: Pr
           </fieldset>
         </div>
 
-        <div className="lg-side-drawer-footer" style={unknownWrite ? { flexWrap: 'wrap' } : undefined}>
+        <div className="lg-side-drawer-footer" style={unknownWrite ? { flexWrap: 'wrap', gap: GAP.normal } : { gap: GAP.normal }}>
           {unknownWrite ? <p style={{ ...hintStyle, flexBasis: '100%' }}>结束编辑不撤销已发出的保存，也不证明服务端保存成功。</p> : null}
           {/* 按钮一行排开，不允许换行 */}
-          <span style={{ display: 'inline-flex', alignItems: 'center', gap: GAP.tight, flexWrap: 'nowrap' }}>
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: GAP.normal, flexWrap: 'nowrap' }}>
             {unknownWrite ? <Button variant="ghost" size="sm" disabled={checking} onClick={onUnknownEnd}>结束本次编辑</Button> : <Button variant="ghost" size="sm" disabled={saving} onClick={onClose}>取消</Button>}
             <Button variant="primary" size="sm" disabled={saving || Boolean(unknownWrite)} onClick={() => void save()}>
               {saving ? '保存中' : syncPoolIds.length > 0 ? `保存并回写 ${syncPoolIds.length} 个旧池` : '保存'}

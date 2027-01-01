@@ -27,6 +27,7 @@ function resolveMobilePageTitle(pathname: string, search: string): string {
   if (pathname === '/quickstart') return new URLSearchParams(search).get('mode') === 'mcp' ? 'MCP 操作台' : '对话接入';
   if (pathname === '/logs/trace') return '调用链排查';
   if (pathname === '/logs' || pathname.startsWith('/logs/')) return '请求记录';
+  if (/^\/app-callers\/[^/]+\/prompt-policy(?:\/|$)/.test(pathname)) return '提示词策略';
   if (pathname === '/app-callers' || pathname.startsWith('/app-callers/')) return '调用方';
   if (pathname === '/logical-models') return '公开模型';
   if (pathname === '/models' || pathname.startsWith('/models/')) return '上游模型';
@@ -83,10 +84,10 @@ const NAV_GROUPS: NavGroup[] = [
     { to: '/governance', label: '防中断检查', icon: <ShieldCheck size={16} />, page: 'governance' },
   ] },
   { label: '设置', items: [
-    // 服务网关设置排在提醒与控制台之前：它管的是「网关自己怎么调模型」，
+    // 服务网关设置排在提醒与费用校准之前：它管的是「网关自己怎么调模型」，
     // 比个人偏好更常被找（401 类问题的唯一自救入口就在这一页）。
     { to: '/gateway-settings', label: '服务网关设置', icon: <SlidersHorizontal size={16} />, page: 'gatewaySettings' },
-    { to: '/settings', label: '提醒与控制台', icon: <Settings size={16} />, page: 'settings' },
+    { to: '/settings', label: '提醒与费用校准', icon: <Settings size={16} />, page: 'settings' },
   ] },
 ];
 
@@ -362,7 +363,7 @@ export function ConsoleLayout() {
             </button>
           </div>
         </aside>
-        <main className={`lg-console-content${location.pathname === '/quickstart' ? ' is-quickstart' : ''}`}><Outlet /></main>
+        <main className={`lg-console-content${isQuickstart ? ' is-quickstart' : ''}`}><Outlet /></main>
       </div>
       <MobileTabBar
         tenant={tenant}

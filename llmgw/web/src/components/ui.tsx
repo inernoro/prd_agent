@@ -62,7 +62,7 @@ export function HelpTip({ label, children }: { label: string; children: ReactNod
       role="note"
       style={{
         position: 'fixed',
-        zIndex: 90,
+        zIndex: 'var(--z-popover)' as unknown as number,
         top: panelPos?.top ?? 12,
         left: panelPos?.left ?? 12,
         right: 'auto',
@@ -114,7 +114,38 @@ export function HelpTip({ label, children }: { label: string; children: ReactNod
   );
 }
 
+// 统一收敛调用方传入的暗色硬编码色值与低对比告警前景色，保障浅/深双主题 AA 对比度。
+const CHIP_COLOR_MAP: Record<string, string> = {
+  '#34d399': 'var(--ok)',
+  '#3fb950': 'var(--ok)',
+  '#4ade80': 'var(--ok)',
+  '#22c55e': 'var(--ok)',
+  'var(--warn)': 'var(--warn-text)',
+  '#fbbf24': 'var(--warn-text)',
+  '#d29922': 'var(--warn-text)',
+  '#eab308': 'var(--warn-text)',
+  '#facc15': 'var(--warn-text)',
+  '#38bdf8': 'var(--info)',
+  '#60a5fa': 'var(--info)',
+  '#ef4444': 'var(--err)',
+  '#f87171': 'var(--err)',
+  '#fca5a5': 'var(--err)',
+};
+
+function normalizeChipColor(color: string): string {
+  return CHIP_COLOR_MAP[color.trim().toLowerCase()] ?? color;
+}
+
+function normalizeChipBg(bg: string): string {
+  const key = bg.trim().toLowerCase().replace(/\s+/g, '');
+  if (key.startsWith('rgba(52,211,153,') || key.startsWith('rgba(63,185,80,')) return 'var(--ok-bg)';
+  if (key.startsWith('rgba(251,191,36,') || key.startsWith('rgba(210,153,34,')) return 'var(--warn-bg)';
+  return bg;
+}
+
 export function Chip({ label, color, bg, title, atomic = false }: { label: string; color: string; bg: string; title?: string; atomic?: boolean }) {
+  const resolvedColor = normalizeChipColor(color);
+  const resolvedBg = normalizeChipBg(bg);
   return (
     <span
       title={title}
@@ -131,8 +162,8 @@ export function Chip({ label, color, bg, title, atomic = false }: { label: strin
         fontSize: 'var(--fs-micro)',
         fontWeight: 600,
         flexShrink: 0,
-        color,
-        background: bg,
+        color: resolvedColor,
+        background: resolvedBg,
       }}
     >
       {label}
@@ -166,12 +197,13 @@ export function SectionLoader({ text }: { text?: string }) {
   );
 }
 
-type BtnVariant = 'primary' | 'secondary' | 'ghost';
+type BtnVariant = 'primary' | 'secondary' | 'ghost' | 'danger';
 
 const BTN_STYLE: Record<BtnVariant, CSSProperties> = {
-  primary: { background: 'var(--accent-fill)', color: 'var(--accent-contrast)', border: '1px solid transparent' },
-  secondary: { background: 'var(--bg-input)', color: 'var(--text-secondary)', border: '1px solid var(--border-subtle)' },
-  ghost: { background: 'transparent', color: 'var(--text-secondary)', border: '1px solid transparent' },
+  primary: { background: 'var(--accent-fill)', color: 'var(--accent-contrast)', border: '1px solid transparent', fontWeight: 600 },
+  secondary: { background: 'var(--bg-surface)', color: 'var(--text-primary)', border: '1px solid var(--border-subtle)', fontWeight: 500 },
+  ghost: { background: 'transparent', color: 'var(--a3-t2)', border: '1px solid transparent', fontWeight: 500 },
+  danger: { background: 'transparent', color: 'var(--err)', border: '1px solid var(--border-subtle)', fontWeight: 500 },
 };
 
 export function Button({
@@ -181,7 +213,7 @@ export function Button({
   style,
   ...rest
 }: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: BtnVariant; size?: 'sm' | 'md'; children: ReactNode }) {
-  // 高度落在控件基准区间（32~38），字号走 --fs-secondary：按钮文字是要读的，不能用 12px 角标档。
+  // 对齐 A3 控件高度（32 / 36px）与 8px 圆角（--radius），字号走 --fs-secondary。
   const h = size === 'sm' ? 32 : 36;
   return (
     <button
@@ -189,10 +221,10 @@ export function Button({
       style={{
         ...BTN_STYLE[variant],
         height: h,
-        padding: size === 'sm' ? '0 10px' : '0 14px',
-        borderRadius: 'var(--radius-sm)',
+        padding: size === 'sm' ? '0 12px' : '0 14px',
+        borderRadius: 'var(--radius)',
         fontSize: 'var(--fs-secondary)',
-        fontWeight: 500,
+        whiteSpace: 'nowrap',
         display: 'inline-flex',
         alignItems: 'center',
         justifyContent: 'center',

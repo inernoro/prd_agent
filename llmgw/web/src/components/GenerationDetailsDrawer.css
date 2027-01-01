@@ -1,3 +1,6 @@
+/* 统一请求详情抽屉层叠：高于悬停卡(--z-hover-card)，低于二级预览抽屉(--z-preview-drawer)与弹层(--z-popover) */
+body > div:has(> [data-a3="log-drawer"][role="dialog"]) { z-index: var(--z-drawer) !important; }
+[data-a3="log-drawer"][role="dialog"] { z-index: var(--z-drawer); }
 .lg-generation-metrics { padding-block: 4px; border-block: 1px solid var(--border-subtle); }
 .lg-generation-missing { margin: 0; color: var(--text-muted); font-size: var(--fs-secondary); }
 .lg-fallback-scope summary { cursor: pointer; min-height: 28px; color: var(--text-secondary); }

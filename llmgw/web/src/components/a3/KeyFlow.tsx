@@ -266,15 +266,17 @@ export function ReplaceKeyDrawer({ target, onClose, onSaved, save, onOutcomeUnkn
         <Sec title="当前密钥">
           {target.keyStatus === 'unreadable'
             ? <div className="a3-st"><Tag tone="err">无法解密</Tag><span className="a3-t2 a3-small">密文还在，但服务端当前无法解开，需要重新录入。</span></div>
-            : <div className="a3-st"><span className="a3-fp" data-a3="fingerprint">{target.currentFingerprint ?? '—'}</span><span className="a3-t2 a3-small">{target.recordedAt ? `${fmtWhen(target.recordedAt)} 录入` : '录入时间未知'}{target.recordedBy ? ` · ${target.recordedBy}` : ''}</span></div>}
+            : <div className="a3-st"><span className="a3-fp a3-kf-fp" data-a3="fingerprint">{target.currentFingerprint ?? '—'}</span><span className="a3-t2 a3-small a3-num">{target.recordedAt ? `${fmtWhen(target.recordedAt)} 录入` : '录入时间未知'}{target.recordedBy ? ` · ${target.recordedBy}` : ''}</span></div>}
         </Sec>
       ) : null}
 
       <Sec title="新密钥" action={pasted ? <button type="button" className="a3-link is-accent" data-a3="repaste" disabled={phase === 'saving' || phase === 'unknown'} onClick={repaste}>重新粘贴</button> : null}>
         {pasted ? (
-          <div className="a3-keybox" data-a3="new-key-box">
-            <span className="a3-grow">{check?.candidateFingerprint || (checking ? '正在验证…' : '已粘贴，指纹待验证返回')}</span>
-            <span className="a3-t3 a3-small" style={{ fontFamily: 'var(--font-sans)' }}>已粘贴</span>
+          <div className="a3-keybox a3-kf-keybox" data-a3="new-key-box">
+            <span className={check?.candidateFingerprint ? 'a3-grow a3-kf-fp is-primary' : 'a3-grow a3-kf-placeholder'}>
+              {check?.candidateFingerprint || (checking ? '正在验证…' : '已粘贴，指纹待验证返回')}
+            </span>
+            <span className="a3-t3 a3-small a3-kf-sans">已粘贴</span>
           </div>
         ) : (
           <input
@@ -313,7 +315,7 @@ export function ReplaceKeyDrawer({ target, onClose, onSaved, save, onOutcomeUnkn
             <input type="radio" className="a3-radio" name="key-test-scope" checked={scope === 'top'} disabled={phase === 'saving' || phase === 'unknown'} onChange={() => setScope('top')} data-a3="scope-top" />
             <span>调用量最高的 10 个型号<small>{estimateText(topEstimate, 'top')}</small>
               {topEstimate && topEstimate.count < 10 ? <small>受影响的启用型号共 {topEstimate.count} 个，将全部测试</small> : null}
-              {topEstimate?.modelNames?.length ? <span className="a3-kf-models a3-mono">{topEstimate.modelNames.slice(0, 10).join('、')}</span> : null}
+              {topEstimate?.modelNames?.length ? <span className="a3-kf-models">{topEstimate.modelNames.slice(0, 10).join('、')}</span> : null}
             </span>
           </label>
           <label className="a3-opt">
@@ -325,7 +327,7 @@ export function ReplaceKeyDrawer({ target, onClose, onSaved, save, onOutcomeUnkn
       </Sec>
 
       {phase === 'unknown' ? (
-        <Sec><Banner tone="warn">保存结果未确认，新密钥可能已经生效{saveError ? `（${saveError}）` : ''}。请关闭抽屉、刷新列表，核对当前指纹是否为 <span className="a3-mono">{check?.candidateFingerprint || '新密钥的指纹'}</span>；核对前不要重复提交。</Banner></Sec>
+        <Sec><Banner tone="warn">保存结果未确认，新密钥可能已经生效{saveError ? `（${saveError}）` : ''}。请关闭抽屉、刷新列表，核对当前指纹是否为 {check?.candidateFingerprint ? <span className="a3-kf-fp is-primary">{check.candidateFingerprint}</span> : '新密钥的指纹'}；核对前不要重复提交。</Banner></Sec>
       ) : phase === 'failed' && saveError ? (
         <Sec><Banner tone="err">{saveError}</Banner></Sec>
       ) : null}
@@ -451,8 +453,14 @@ export function RotationDrawer({ testId, onClose, onUseOwnKey, onDisableModel, o
   const logsHref = `/logs?purpose=key-verification${test.targetType === 'platform' ? `&platformId=${encodeURIComponent(test.targetId)}` : ''}`;
   const idline = (
     <>
-      {rotation && (test.oldFingerprint || test.newFingerprint) ? <><span className="a3-mono">{test.oldFingerprint ?? '无旧密钥'}</span><ArrowRight className="a3-ic-sm" /><span className="a3-mono" style={{ color: 'var(--text-primary)' }}>{test.newFingerprint ?? '—'}</span></> : <span className="a3-t2 a3-small">{test.targetName}</span>}
-      <span className="a3-t3 a3-small">{fmtWhen(test.startedAt)}{test.actor ? ` · ${test.actor}` : ''}</span>
+      {rotation && (test.oldFingerprint || test.newFingerprint) ? (
+        <>
+          {test.oldFingerprint ? <span className="a3-kf-fp">{test.oldFingerprint}</span> : <span className="a3-t3 a3-small">无旧密钥</span>}
+          <ArrowRight className="a3-ic-sm" />
+          <span className="a3-kf-fp is-primary">{test.newFingerprint ?? '—'}</span>
+        </>
+      ) : <span className="a3-t2 a3-small">{test.targetName}</span>}
+      <span className="a3-t3 a3-small a3-num">{fmtWhen(test.startedAt)}{test.actor ? ` · ${test.actor}` : ''}</span>
     </>
   );
   const progress = <div className="a3-progress" role="progressbar" aria-valuemin={0} aria-valuemax={test.total} aria-valuenow={test.done}><i style={{ width: pct(test.passed), background: 'var(--ok)' }} /><i style={{ width: pct(test.failed), background: 'var(--err)' }} /></div>;
@@ -471,7 +479,7 @@ export function RotationDrawer({ testId, onClose, onUseOwnKey, onDisableModel, o
             {[...running, ...[...finished].reverse()].map(item => (
               <div className="a3-check" key={item.modelId} data-state={item.state}>
                 <StepIcon state={item.state === 'ok' ? 'ok' : item.state === 'err' ? 'err' : 'run'} />
-                <span className="a3-mono-main">{item.displayName || item.modelName}</span>
+                <span className="a3-kf-model">{item.displayName || item.modelName}</span>
                 <span className={`a3-res${item.state === 'err' ? ' a3-err' : ''}`}>{itemResult(item)}</span>
               </div>
             ))}
@@ -510,7 +518,7 @@ export function RotationDrawer({ testId, onClose, onUseOwnKey, onDisableModel, o
           {fails.map(item => (
             <div className="a3-fail" key={item.modelId} data-a3="fail-item">
               <div className="a3-fail-top">
-                <Dot tone="err" /><span className="a3-mono-main">{item.displayName || item.modelName}</span>
+                <Dot tone="err" /><span className="a3-kf-model">{item.displayName || item.modelName}</span>
                 <span className="a3-t3 a3-small a3-num">{item.httpStatus ?? '无状态码'}</span>
                 <span className="a3-sp" />
                 {onUseOwnKey && test.targetType === 'platform' ? <button type="button" className="a3-btn is-sm" onClick={() => onUseOwnKey(item.modelId)}><KeyRound className="a3-ic-sm" />改用专属密钥</button> : null}
@@ -526,13 +534,13 @@ export function RotationDrawer({ testId, onClose, onUseOwnKey, onDisableModel, o
       ) : null}
       {passes.length ? (
         <Sec title={`通过 · ${passes.length}`} action={<Link className="a3-link is-accent" to={logsHref}>在请求记录中查看</Link>}>
-          {passes.map(item => <div className="a3-line-item" key={item.modelId}><Dot tone="ok" /><span className="a3-grow a3-mono-main">{item.displayName || item.modelName}</span><span className="a3-t2 a3-num">{fmtMs(item.elapsedMs)}</span></div>)}
+          {passes.map(item => <div className="a3-line-item" key={item.modelId}><Dot tone="ok" /><span className="a3-grow a3-kf-model">{item.displayName || item.modelName}</span><span className="a3-t2 a3-num">{fmtMs(item.elapsedMs)}</span></div>)}
         </Sec>
       ) : null}
       <Sec>
         <div className="a3-notice is-neutral" style={{ margin: 0 }} data-a3="test-traffic-note">
           <KeyRound className="a3-ic" />
-          <span className="a3-grow">测试请求在请求记录里标为「密钥验证」，不计入调用方预算与限额。{rotation && test.oldFingerprint ? <>旧密钥 <span className="a3-mono">{test.oldFingerprint}</span> 请在上游后台自行处理。</> : null}</span>
+          <span className="a3-grow">测试请求在请求记录里标为「密钥验证」，不计入调用方预算与限额。{rotation && test.oldFingerprint ? <>旧密钥 <span className="a3-kf-fp is-primary">{test.oldFingerprint}</span> 请在上游后台自行处理。</> : null}</span>
         </div>
       </Sec>
     </Drawer>
@@ -627,7 +635,7 @@ export function KeyTestDrawer({ target, onClose, onReplace, onStartFullTest }: {
 
   return (
     <Drawer title={`测试 ${target.name}`}
-      idline={<><span className="a3-mono">{target.currentFingerprint ?? (target.keyStatus === 'unreadable' ? '密文无法解密' : '无可用密钥')}</span><span className="a3-t3 a3-small">用当前保存的密钥</span></>}
+      idline={<>{target.currentFingerprint ? <span className="a3-kf-fp is-primary">{target.currentFingerprint}</span> : <span className="a3-t3 a3-small">{target.keyStatus === 'unreadable' ? '密文无法解密' : '无可用密钥'}</span>}<span className="a3-t3 a3-small">用当前保存的密钥</span></>}
       onClose={onClose} testid="key-test-drawer"
       footer={<>
         <span className="a3-sp" />
@@ -635,7 +643,7 @@ export function KeyTestDrawer({ target, onClose, onReplace, onStartFullTest }: {
         {good && onStartFullTest ? <button type="button" className="a3-btn" data-a3="test-all" disabled={starting} onClick={() => void startFull()}><Zap className="a3-ic-sm" />{starting ? '正在发起…' : '测试全部启用型号'}</button> : null}
         <button type="button" className="a3-btn" onClick={onClose}>完成</button>
       </>}>
-      <Sec title="连通与鉴权" action={stored ? (checking ? <span className="a3-t3 a3-small a3-num">验证中 · {seconds(checkElapsed)}</span> : <span className="a3-st">{check ? <span className="a3-t3 a3-small">{fmtWhen(checkedAt)} · {seconds(check.elapsedMs)}</span> : null}<button type="button" className="a3-link is-accent" onClick={() => void runCheck()}>再测一次</button></span>) : null}>
+      <Sec title="连通与鉴权" action={stored ? (checking ? <span className="a3-t3 a3-small a3-num">验证中 · {seconds(checkElapsed)}</span> : <span className="a3-st">{check ? <span className="a3-t3 a3-small a3-num">{fmtWhen(checkedAt)} · {seconds(check.elapsedMs)}</span> : null}<button type="button" className="a3-link is-accent" onClick={() => void runCheck()}>再测一次</button></span>) : null}>
         {!stored ? (
           <Banner tone={target.keyStatus === 'unreadable' ? 'err' : 'warn'}>{target.keyStatus === 'unreadable' ? '保存的密文当前无法解密，测不了鉴权。' : '还没有保存通讯密钥，测不了鉴权。'}</Banner>
         ) : (

@@ -248,7 +248,7 @@ export function ImageGenContractsSection({ canWrite }: { canWrite: boolean }) {
     <section style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
       <header style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          <h3 className="lg-title" style={{ margin: 0 }}>生图契约</h3>
+          <span style={HINT_TEXT}>自定义契约 {data.items.length} 条 · 内置 {data.builtinCount} 条</span>
           <HelpTip label="查看生图契约说明">
             <p style={{ margin: 0 }}>
               这里配置生图模型的尺寸档位和参数格式。配置优先生效，未配置的模型回落到代码内置的 {data.builtinCount} 条。

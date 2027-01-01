@@ -1,17 +1,20 @@
 /* AI 操作台（全量 MCP 能力）+ 高危操作拦截卡，严格遵循 A3 安静精密与 M-01~M-11 移动规范。 */
 .mcp-wb {
-  --a3-t2: color-mix(in srgb, var(--text-secondary) 82%, var(--bg-surface));
-  --a3-t3: color-mix(in srgb, var(--text-secondary) 56%, var(--bg-surface));
-  --a3-line: var(--border-subtle);
-  --a3-line-soft: color-mix(in srgb, var(--border-subtle) 65%, var(--bg-surface));
-  --a3-hover: color-mix(in srgb, var(--text-primary) 4%, transparent);
-  --a3-press: color-mix(in srgb, var(--text-primary) 6%, transparent);
-  --a3-sel: color-mix(in srgb, var(--accent) 9%, transparent);
   display: flex;
   flex-direction: column;
   gap: 16px;
   min-width: 0;
   width: 100%;
+  padding: 4px 8px 0;
+}
+
+.mcp-wb b,
+.mcp-wb strong {
+  font-weight: 600;
+}
+
+.mcp-wb .a3-btn.is-sm {
+  height: var(--control-h-sm);
 }
 
 .mcp-wb-head {
@@ -89,12 +92,16 @@
   align-items: center;
 }
 
+.mcp-composer-row .a3-btn {
+  height: var(--control-h);
+}
+
 .mcp-composer input[type='text'] {
   flex: 1;
   min-width: 0;
-  height: 38px;
+  height: var(--control-h);
   padding: 0 12px;
-  border: 1px solid var(--border-subtle);
+  border: 1px solid var(--a3-line);
   border-radius: var(--radius);
   background: var(--bg-input);
   color: var(--text-primary);
@@ -117,13 +124,14 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  height: 30px;
+  height: var(--control-h-sm);
   padding: 0 11px;
   border: 1px solid var(--a3-line-soft);
   border-radius: var(--radius-pill);
   background: transparent;
   color: var(--text-secondary);
   font-size: var(--fs-caption);
+  font-weight: 500;
   white-space: nowrap;
   cursor: pointer;
   transition: border-color 0.12s ease, background 0.12s ease, color 0.12s ease;
@@ -366,7 +374,7 @@
   align-items: center;
   justify-content: center;
   gap: 6px;
-  height: 36px;
+  height: var(--control-h);
   padding: 0 14px;
   border: 0;
   border-radius: var(--radius);
@@ -383,8 +391,12 @@
 }
 
 .mcp-standalone-shell {
-  min-height: 100%;
-  background: var(--bg-surface);
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: transparent;
   color: var(--text-primary);
 }
 
@@ -420,6 +432,12 @@
     padding: 14px 0 0;
     border-left: 0;
     border-top: 1px solid var(--border-subtle);
+  }
+}
+
+@media (max-width: 860px) {
+  .mcp-wb {
+    padding: 0;
   }
 }
 

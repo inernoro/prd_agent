@@ -36,7 +36,7 @@ const QUICK_MISSIONS: Array<{
   { id: 'price', title: '自动补齐未定价模型', desc: '扫描缺价模型并生成含币种提案', prompt: '自动采集补齐未定价模型的官方单价', icon: 'price' },
   { id: 'failover', title: '巡检防中断状态', desc: '标出单线路或未绑定公开模型', prompt: '巡检防中断容灾状态和上游健康', icon: 'failover' },
   { id: 'audit', title: '查看成员全链路审计', desc: '聚合登录、配置、MCP 与流量轨迹', prompt: '查看成员全链路审计轨迹并校验哈希链完整性', icon: 'audit' },
-  { id: 'issue', title: '为团队签发限额密钥', desc: '创建带 RPM 与 MCP 范围的密钥', prompt: '帮我为团队签发限额接入密钥', icon: 'key' },
+  { id: 'issue', title: '为团队签发限额密钥', desc: '创建带每分钟限流与 MCP 范围的密钥', prompt: '帮我为团队签发限额接入密钥', icon: 'key' },
   { id: 'revoke', title: '安全撤销风险密钥', desc: '先查列表再走高危确认卡拦截', prompt: '我要安全撤销风险密钥', icon: 'revoke' },
 ];
 
@@ -46,6 +46,26 @@ function riskTag(level: string) {
   if (level === 'high_risk') return <Tag tone="err">高危需确认</Tag>;
   if (level === 'safe_write') return <Tag tone="warn">常规写入</Tag>;
   return <Tag>只读</Tag>;
+}
+
+function roleLabel(role: string): string {
+  switch (role.trim().toLowerCase()) {
+    case 'owner': return '所有者';
+    case 'admin': return '管理员';
+    case 'developer': return '开发者';
+    case 'billing': return '财务';
+    case 'viewer': return '只读成员';
+    default: return role || '—';
+  }
+}
+
+function normalizeMcpCopy(text?: string | null): string {
+  if (!text) return '';
+  return text
+    .replace(/(?:近\s*)?24h\b/gi, '近 24 小时')
+    .replace(/(?:近\s*)?7d\b/gi, '近 7 天')
+    .replace(/(?:近\s*)?30d\b/gi, '近 30 天')
+    .replace(/\bruntime\b/gi, '运行时');
 }
 
 function defaultArgsForTool(tool: McpToolMeta): Record<string, unknown> {
@@ -225,10 +245,10 @@ export function McpWorkbenchPanel({
         <span>高风险操作已由服务端拦截 · 等待二次确认</span>
       </div>
       <div className="a3-small">
-        工具：<strong className="a3-mono">{interception.payload.toolName}</strong>
+        工具：<strong className="a3-code">{interception.payload.toolName}</strong>
       </div>
       <p style={{ margin: 0, fontSize: 'var(--fs-body)', color: 'var(--text-primary)' }}>
-        {interception.payload.impactSummary}
+        {normalizeMcpCopy(interception.payload.impactSummary)}
       </p>
       <ul className="mcp-intercept-targets">
         {interception.payload.affectedTargets.map((line) => (
@@ -236,9 +256,9 @@ export function McpWorkbenchPanel({
         ))}
       </ul>
       <div className="mcp-intercept-rollback">
-        回滚提示：{interception.payload.rollbackHint}
+        回滚提示：{normalizeMcpCopy(interception.payload.rollbackHint)}
       </div>
-      <div className="a3-t3 a3-mono">
+      <div className="a3-t3 a3-num" style={{ fontSize: 'var(--fs-caption)' }}>
         一次性令牌有效期至：{new Date(interception.payload.expiresAt).toLocaleTimeString('zh-CN', { hourCycle: 'h23' })}（仅本次参数哈希有效）
       </div>
       <div className="mcp-intercept-actions">
@@ -273,7 +293,7 @@ export function McpWorkbenchPanel({
           <p className="mcp-wb-meta">
             <span><b>{tools.length}</b> 个 MCP 工具</span>
             <span className={highRiskCount > 0 ? 'a3-warn' : ''}><b>{highRiskCount}</b> 项高危二次拦截</span>
-            <span className="a3-mono">{role || '—'} · /gw/mcp</span>
+            <span>{roleLabel(role)} · <span className="a3-code">/gw/mcp</span></span>
           </p>
         </div>
         <div className="mcp-wb-head-actions" data-a3="quickstart-mode-bar">
@@ -348,7 +368,7 @@ export function McpWorkbenchPanel({
               <div key={step.toolName} className="mcp-plan-card">
                 <div className="mcp-plan-head">
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                    <span className="a3-mono a3-t3">0{idx + 1}</span>
+                    <span className="a3-num a3-t3" style={{ fontSize: 'var(--fs-caption)' }}>0{idx + 1}</span>
                     <strong>{step.title}</strong>
                     {meta ? riskTag(meta.riskLevel) : null}
                   </div>
@@ -410,7 +430,7 @@ export function McpWorkbenchPanel({
                         <strong>{t.title}</strong>
                         {riskTag(t.riskLevel)}
                       </div>
-                      <span className="mcp-tool-desc">{t.description}</span>
+                      <span className="mcp-tool-desc">{normalizeMcpCopy(t.description)}</span>
                     </div>
                     <ArrowRight size={14} className="a3-t3" style={{ marginTop: 2, flexShrink: 0 }} />
                   </button>
@@ -426,16 +446,16 @@ export function McpWorkbenchPanel({
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
                 <div>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                    <strong style={{ fontSize: 'var(--fs-heading)' }}>{selectedTool.title}</strong>
+                    <strong style={{ fontSize: 'var(--fs-heading)', fontWeight: 600 }}>{selectedTool.title}</strong>
                     {riskTag(selectedTool.riskLevel)}
                   </div>
-                  <div className="a3-t3 a3-mono" style={{ marginTop: 2 }}>{selectedTool.name}</div>
+                  <div className="a3-t3 a3-code" style={{ marginTop: 2 }}>{selectedTool.name}</div>
                 </div>
               </div>
-              <p className="a3-t2 a3-small" style={{ margin: 0 }}>{selectedTool.description}</p>
+              <p className="a3-t2 a3-small" style={{ margin: 0 }}>{normalizeMcpCopy(selectedTool.description)}</p>
               {selectedTool.guideSteps.length > 0 ? (
                 <ol className="mcp-guide-ol">
-                  {selectedTool.guideSteps.map((s) => <li key={s}>{s}</li>)}
+                  {selectedTool.guideSteps.map((s) => <li key={s}>{normalizeMcpCopy(s)}</li>)}
                 </ol>
               ) : null}
               <label className="a3-field">
@@ -481,12 +501,12 @@ export function McpWorkbenchPanel({
               data-a3="mcp-result-box"
             >
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                <Tag tone={result.status === 'ok' ? 'ok' : result.status === 'interception_required' ? 'warn' : 'err'}>
+                <Tag tone={result.status === 'ok' ? undefined : result.status === 'interception_required' ? 'warn' : 'err'}>
                   {result.status === 'ok' ? '执行成功' : result.status === 'interception_required' ? '已拦截待确认' : '执行失败'}
                 </Tag>
-                <span className="a3-mono a3-t3">{result.toolName}</span>
+                <span className="a3-code a3-t3">{result.toolName}</span>
               </div>
-              <div className="a3-small">{result.summary || result.errorMessage}</div>
+              <div className="a3-small">{normalizeMcpCopy(result.summary || result.errorMessage)}</div>
               {result.data != null ? (
                 <details open={result.status === 'ok'}>
                   <summary className="a3-small a3-t2" style={{ cursor: 'pointer' }}>展开结构化结果 JSON</summary>

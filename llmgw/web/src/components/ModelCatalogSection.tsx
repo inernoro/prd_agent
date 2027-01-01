@@ -314,7 +314,7 @@ export function ModelCatalogSection({ canWrite }: { canWrite: boolean }) {
     <section style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
       <header style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          <h3 className="lg-title" style={{ margin: 0 }}>模型名录</h3>
+          <span style={HINT_TEXT}>自定义补登 {data.items.length} 条 · 内置 {data.builtinCount} 条</span>
           <HelpTip label="查看模型名录说明">
             <p style={{ margin: 0 }}>
               名录登记模型的用途和图片输入能力。补登内容优先生效，未补登的模型回落到代码内置的 {data.builtinCount} 条。

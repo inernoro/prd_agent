@@ -10,12 +10,13 @@ import {
   KeyRound, Rocket, Server, ShieldAlert, ShieldCheck, Shuffle, Sparkles, UsersRound,
 } from 'lucide-react';
 import './LearningCenterPage.css';
-import { DetailsBlock, HelpPopover, PageBody, PageHeader, PageShell, TutorialLink } from '@/components/PageShell';
+import { PageHead } from '@/components/a3/kit';
+import { DetailsBlock, HelpPopover, TutorialLink } from '@/components/PageShell';
 import { useAuth } from '@/lib/auth';
 import { canAccessPage, canUseCapability, type ConsolePage } from '@/lib/access';
 import { canOpenTutorials } from '@/lib/mapNavigation';
 import { GAP } from '@/lib/surface';
-import { BODY_TEXT, HINT_TEXT, SECTION_TITLE } from '@/lib/typography';
+import { BODY_TEXT, HINT_TEXT } from '@/lib/typography';
 
 type StoryEntryLink = {
   id?: string;
@@ -71,7 +72,7 @@ const STORY_CARDS: StoryCard[] = [
     links: [
       { label: '请求记录', to: '/logs', page: 'logs' },
       { label: '防中断检查', to: '/governance', page: 'governance' },
-      { label: '手机提醒', to: '/settings', page: 'settings' },
+      { label: '提醒与费用校准', to: '/settings', page: 'settings' },
     ],
   },
   {
@@ -131,23 +132,28 @@ export function LearningCenterPage() {
   const canManageKeys = canUseCapability(tenant?.role, 'serviceKeyWrite');
 
   return (
-    <PageShell className="lg-learn-page">
-      <PageHeader
+    <div className="a3-page lg-learn-page" data-a3="learning-center-page" data-ready="true">
+      <PageHead
         title="学习中心"
-        subtitle="按场景找到入口与实战教程。"
+        meta={<span>按场景找到入口与实战教程</span>}
         actions={(
           <>
             <TutorialLink chapter="book-index">查看完整教程</TutorialLink>
-            {canReadLogs ? <Link className="lg-secondary-link" to="/logs"><FileSearch size={14} />排查请求</Link> : null}
+            {canReadLogs ? (
+              <Link className="a3-btn" to="/logs">
+                <FileSearch size={14} aria-hidden="true" />
+                排查请求
+              </Link>
+            ) : null}
           </>
         )}
       />
 
-      <PageBody>
+      <div className="lg-learn-body">
         {/* id 不能删：首页空态与费用口径深链到 /learn#first-request 与 /learn#existing-key。 */}
         <section id="first-request" style={anchorStyle}>
           <div style={cardHeadStyle}>
-            <h2 style={SECTION_TITLE}>按你此刻遇到的事开始</h2>
+            <h2 style={secTitleStyle}>按你此刻遇到的事开始</h2>
           </div>
           <div className="lg-story-grid">
             {STORY_CARDS.map((card) => {
@@ -206,7 +212,7 @@ export function LearningCenterPage() {
               <strong>第三步：绑定默认模型、配好 Bark 提醒与主动排查</strong>
               <p style={{ ...BODY_TEXT, margin: '4px 0 0' }}>
                 在 <Link to="/app-callers" style={{ color: 'var(--accent)' }}>调用方（/app-callers）</Link> 下拉选择默认公开模型。
-                {canOpenSettings ? <> 到 <Link to="/settings" style={{ color: 'var(--accent)' }}>提醒与控制台（/settings）</Link> 配置手机提醒（Bark）（先保存再测推送）、补齐模型单价与外观主题。</> : null}
+                {canOpenSettings ? <> 到 <Link to="/settings" style={{ color: 'var(--accent)' }}>提醒与费用校准（/settings）</Link> 配置手机提醒（Bark）（先保存再测推送）、补齐模型单价与外观主题。</> : null}
                 {canOpenGovernance ? <> 内部治理租户可进 <Link to="/governance" style={{ color: 'var(--accent)' }}>防中断检查（/governance）</Link> 扫描近 7 天核心业务并做只读演练。</> : null}
                 {canReadLogs ? <> 在 <Link to="/logs" style={{ color: 'var(--accent)' }}>请求记录（/logs）</Link> 使用按任务折叠、无感增量刷新、表头「金额 ?」口径与调用链（/logs/trace）；内部租户管理员另可使用语音临时扩容。</> : null}
               </p>
@@ -229,10 +235,10 @@ export function LearningCenterPage() {
           </div>
         </DetailsBlock>
 
-        <section className="lg-learn-index">
+        <section>
           <div style={cardHeadStyle}>
             <div style={titleRowStyle}>
-              <h2 style={SECTION_TITLE}>概念索引</h2>
+              <h2 style={secTitleStyle}>概念索引</h2>
               <HelpPopover label="概念索引">
                 <div style={{ display: 'grid', gap: GAP.normal }}>
                   <p style={popoverParaStyle}>每个条目直接跳到控制台里对应的那一页；成段的概念解释在权威教程里，点右上角的教程链接读。</p>
@@ -263,10 +269,17 @@ export function LearningCenterPage() {
             })}
           </div>
         </section>
-      </PageBody>
-    </PageShell>
+      </div>
+    </div>
   );
 }
+
+const secTitleStyle: CSSProperties = {
+  margin: 0,
+  color: 'var(--text-primary)',
+  fontSize: 'var(--fs-heading)',
+  fontWeight: 600,
+};
 
 const cardHeadStyle: CSSProperties = {
   display: 'flex',
@@ -291,7 +304,7 @@ const anchorStyle: CSSProperties = { minWidth: 0, scrollMarginTop: 18 };
 
 const topicEntryStyle: CSSProperties = {
   padding: '12px 0',
-  borderBottom: '1px solid var(--border-subtle)',
+  borderBottom: '1px solid var(--a3-line-soft)',
   scrollMarginTop: 18,
   display: 'flex',
   alignItems: 'flex-start',
@@ -301,5 +314,5 @@ const topicEntryStyle: CSSProperties = {
   textDecoration: 'none',
 };
 const topicTextStyle: CSSProperties = { minWidth: 0, display: 'flex', flexDirection: 'column', gap: GAP.tight };
-const topicTitleStyle: CSSProperties = { color: 'var(--text-primary)', fontSize: 'var(--fs-body)', fontWeight: 650 };
+const topicTitleStyle: CSSProperties = { color: 'var(--text-primary)', fontSize: 'var(--fs-body)', fontWeight: 600 };
 const topicArrowStyle: CSSProperties = { flex: '0 0 auto', marginLeft: 'auto', color: 'var(--text-muted)' };

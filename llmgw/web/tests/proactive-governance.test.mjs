@@ -188,7 +188,7 @@ test('主动治理前端闭环：概览异常横幅2小时静默、防中断纯�
 
     root = createRoot(document.getElementById('root'));
 
-    // 1. 侧栏导航文案已对齐为「防中断检查」(/governance) 与「提醒与控制台」(/settings)
+    // 1. 侧栏导航文案已对齐为「防中断检查」(/governance) 与「提醒与费用校准」(/settings)
     await act(async () => {
       root.render(
         React.createElement(
@@ -203,7 +203,7 @@ test('主动治理前端闭环：概览异常横幅2小时静默、防中断纯�
     assert.ok(govLink, '侧栏必须保留 /governance 路由入口');
     assert.equal(govLink.textContent.trim(), '防中断检查');
     assert.ok(settingsLink, '侧栏必须保留 /settings 路由入口');
-    assert.equal(settingsLink.textContent.trim(), '提醒与控制台');
+    assert.equal(settingsLink.textContent.trim(), '提醒与费用校准');
 
     // 2. 概览主动异常横幅 + 2 小时静默 + 补齐单价入口直达 /settings?tab=pricing
     await act(async () => {
@@ -227,7 +227,7 @@ test('主动治理前端闭环：概览异常横幅2小时静默、防中断纯�
     await act(async () => muteBtn.click());
     assert.equal(document.querySelector('[data-testid="overview-anomaly-banner"]'), null, '点击 2 小时静默后横幅必须立即消失');
 
-    // 3. 防中断检查 + 纯平右侧演练分栏（零 .a3-scrim、零厚底栏 .a3-dr-foot、行内紧凑「再测一次」）
+    // 3. 防中断检查 + 统一 A3 右侧演练抽屉（零厚底栏 .a3-dr-foot、行内紧凑「再测一次」）
     await act(async () => {
       root.render(
         React.createElement(
@@ -243,10 +243,9 @@ test('主动治理前端闭环：概览异常横幅2小时静默、防中断纯�
     assert.ok(drillBtn, '防中断检查面板必须有测一下备用方案主按钮');
     await act(async () => drillBtn.click());
     assert.deepEqual(state.drillRequests, [{ callerCode: 'chat-main' }]);
-    assert.equal(document.querySelector('.a3-scrim'), null, '防中断演练右栏不得渲染暗色遮罩 .a3-scrim');
-    assert.equal(document.querySelector('.a3-dr-foot'), null, '防中断演练右栏不得渲染底部厚栏 .a3-dr-foot');
-    const drillPane = document.querySelector('[data-a3="drill-drawer"]');
-    assert.ok(drillPane, '点击演练必须在右侧纯平分栏内展示结果');
+    assert.equal(Boolean(document.querySelector('.a3-dr-foot')), false, '防中断演练抽屉不得渲染底部厚栏 .a3-dr-foot');
+    const drillPane = document.querySelector('.a3-drawer[data-a3="drill-drawer"]');
+    assert.ok(drillPane, '点击演练必须在右侧统一 A3 抽屉内展示结果');
     assert.match(drillPane.textContent, /3 项备用检查全部通过/);
     assert.match(drillPane.textContent, /备用密钥连通性/);
     assert.match(drillPane.textContent, /备用线路连通性/);

@@ -243,7 +243,7 @@ test('供应方编辑保持可见及权限；调用全貌区分线路缺失与�
     fixture.appCallers=[];
     root = createRoot(document.getElementById('root'));
     await act(async () => root.render(React.createElement(MemoryRouter, {initialEntries:[returnUrl.pathname+returnUrl.search]}, React.createElement(AppCallersPage))));
-    assert.equal(document.querySelector('input[aria-label="搜索 appCaller"]').value,'summary','找不到原记录不自动清除原筛选');
+    assert.equal(document.querySelector('input[aria-label="搜索调用方"]').value,'summary','找不到原记录不自动清除原筛选');
     assert.ok(document.body.textContent.includes('当前未找到'));
     fixture.appCallers=originalCallers;
     await click(button('按此身份查找（切换筛选）'));
@@ -251,7 +251,7 @@ test('供应方编辑保持可见及权限；调用全貌区分线路缺失与�
     assert.equal(fixture.callerReads.at(-1).requestType,'chat');
     assert.ok(document.querySelector('.lg-caller-slim-row.is-open')?.textContent.includes('对话'));
     await click(button('恢复原筛选'));
-    assert.equal(document.querySelector('input[aria-label="搜索 appCaller"]').value,'summary');
+    assert.equal(document.querySelector('input[aria-label="搜索调用方"]').value,'summary');
     await act(async () => root.unmount());
     root = null;
     const key = {name:'有效钥',id:'k0',keyPrefix:'gwk_x',enabled:true,sourceSystem:'external',clientCode:'app',environment:'test',purpose:'external-platform',appCallerCodes:['app.summary::chat'],ingressProtocols:['openai-compatible'],scopes:['invoke'],allowedCidrs:[],rotationState:'active'};

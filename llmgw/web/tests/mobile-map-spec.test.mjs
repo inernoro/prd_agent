@@ -93,7 +93,21 @@ test('全站矢量等宽字体与成员/预算/审计三页 A3 升级契约', ()
   assert.ok(auditsPage.includes('audits-scope-seg'), '操作审计页应支持配置变更与系统巡检分流');
   assert.ok(auditsPage.includes('audits-desktop-filter'), '操作审计页桌面端也必须保留完整筛选入口，避免只能点击当前页已有值');
   assert.ok(auditsPage.includes('<AuditDetailDrawer'), '操作审计页应使用右侧 A3 详情抽屉替代行内原始 JSON');
-  assert.ok(auditsPage.includes('lg-audit-cell-btn'), '操作审计页各字段应支持直接点击筛选');
+  assert.equal(auditsPage.includes('lg-audit-cell-btn'), false, '操作审计页单元格不得再嵌入按钮劫持整行点击');
+  assert.ok(
+    auditsPage.includes('data-a3="audit-row"') && auditsPage.includes('onClick={openRow}'),
+    '操作审计页应支持整行点击打开 AuditDetailDrawer',
+  );
+  const auditDrawer = read('src/components/a3/AuditDetailDrawer.tsx');
+  assert.ok(
+    auditDrawer.includes('onFilterActor')
+      && auditDrawer.includes('onFilterAction')
+      && auditDrawer.includes('onFilterTargetType')
+      && auditDrawer.includes('仅看此用户')
+      && auditDrawer.includes('仅看此操作')
+      && auditDrawer.includes('仅看此资源'),
+    'AuditDetailDrawer 内应提供按用户/操作/资源的快捷筛选按钮',
+  );
 });
 
 test('评审修复回归守卫：移动端快捷新建参数、全耗尽/停用口袋、系统审计文案、多币种账单与金额列精简', async () => {

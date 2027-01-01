@@ -27,6 +27,7 @@ import {
   auditActionLabel,
   auditTargetTypeLabel,
   formatAuditTime,
+  normalizeAuditNote,
 } from '@/components/a3/AuditDetailDrawer';
 import './AuditsPage.css';
 import { TOOLBAR_CONTROL } from '@/lib/typography';
@@ -34,14 +35,14 @@ import { TOOLBAR_CONTROL } from '@/lib/typography';
 const PAGE_SIZE = 50;
 const SINCE_OPTIONS = [
   { label: '全部时间', value: '' },
-  { label: '最近 1 小时', value: '1' },
-  { label: '最近 24 小时', value: '24' },
-  { label: '最近 7 天', value: '168' },
+  { label: '近 1 小时', value: '1' },
+  { label: '近 24 小时', value: '24' },
+  { label: '近 7 天', value: '168' },
 ];
 const TIMELINE_RANGES = [
-  { label: '24h', hours: 24 },
-  { label: '7d', hours: 168 },
-  { label: '30d', hours: 720 },
+  { label: '近 24 小时', hours: 24 },
+  { label: '近 7 天', hours: 168 },
+  { label: '近 30 天', hours: 720 },
 ];
 const TIMELINE_CATEGORIES = [
   { key: 'all', label: '全部' },
@@ -60,10 +61,46 @@ function categoryLabel(cat: string): string {
   return '配置';
 }
 
-function chainDotTone(status?: string | null): 'ok' | 'err' | 'off' {
-  if (status === 'sealed') return 'ok';
-  if (status === 'tampered') return 'err';
-  return 'off';
+function renderLedgerChainCell(chain: AuditChainIndexItem | undefined, loading: boolean) {
+  if (!chain) {
+    if (loading) {
+      return (
+        <span className="lg-audit-chain-loading" role="status" aria-label="核验中" title="正在核验哈希链">
+          <span className="lg-skel-line is-sm" style={{ width: 42 }} />
+        </span>
+      );
+    }
+    return <span className="a3-t3 a3-small">待核验</span>;
+  }
+  const note = normalizeAuditNote(chain.verificationNote) || undefined;
+  if (chain.chainStatus === 'tampered') {
+    return (
+      <span className="a3-st a3-small" title={note || '校验异常'}>
+        <Dot tone="err" />
+        <span className="a3-err">校验异常</span>
+      </span>
+    );
+  }
+  if (chain.chainStatus === 'pending') {
+    return (
+      <span className="a3-st a3-small" title={note || '待封印'}>
+        <Dot tone="warn" />
+        <span className="a3-warn">待封印</span>
+      </span>
+    );
+  }
+  if (chain.chainStatus === 'sealed') {
+    return (
+      <span className="a3-t3 a3-mono" title={note || '单条摘要与哈希校验通过'}>
+        {chain.chainSequence ? `#${chain.chainSequence}` : '已封印'}
+      </span>
+    );
+  }
+  return (
+    <span className="a3-t3 a3-small" title={note || '早期记录（哈希链启用前写入）'}>
+      早期记录
+    </span>
+  );
 }
 
 function timelineToOperationItem(entry: UserTimelineItem, actor: string): OperationAuditItem {
@@ -129,11 +166,15 @@ export function AuditsPage() {
     () => JSON.stringify(['audits-ledger', tenantScope, includeSystem, action, targetType, actor, success, search, sinceHours]),
     [tenantScope, includeSystem, action, targetType, actor, success, search, sinceHours],
   );
+  const chainCacheKey = useMemo(() => `audits-chain:${ledgerCacheKey}`, [ledgerCacheKey]);
   const [data, setData] = useState<OperationAuditsData | null>(
     () => readViewCache<OperationAuditsData>(ledgerCacheKey)?.value ?? null,
   );
   const [ledgerLoading, setLedgerLoading] = useState(false);
-  const [chainMap, setChainMap] = useState<Record<string, AuditChainIndexItem>>({});
+  const [chainMap, setChainMap] = useState<Record<string, AuditChainIndexItem>>(
+    () => readViewCache<Record<string, AuditChainIndexItem>>(chainCacheKey)?.value ?? {},
+  );
+  const [chainLoading, setChainLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [loadedPage, setLoadedPage] = useState(1);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -214,7 +255,7 @@ export function AuditsPage() {
     if (action) list.push({ key: 'action', label: '动作', valueText: auditActionLabel(action), clear: () => setAction('') });
     if (targetType) list.push({ key: 'targetType', label: '对象', valueText: auditTargetTypeLabel(targetType), clear: () => setTargetType('') });
     if (actor) list.push({ key: 'actor', label: '操作者', valueText: actor, clear: () => setActor('') });
-    if (success) list.push({ key: 'success', label: '结果', valueText: success === 'true' ? '成功' : '失败', clear: () => setSuccess('') });
+    if (success) list.push({ key: 'success', label: '结果', valueText: success === 'true' ? '通过' : '失败', clear: () => setSuccess('') });
     if (sinceHours) {
       const label = SINCE_OPTIONS.find((x) => x.value === sinceHours)?.label || `最近 ${sinceHours} 小时`;
       list.push({ key: 'sinceHours', label: '时间', valueText: label, clear: () => setSinceHours('') });
@@ -229,8 +270,16 @@ export function AuditsPage() {
     let alive = true;
     const seq = ++ledgerSeqRef.current;
     const cached = readViewCache<OperationAuditsData>(ledgerCacheKey);
+    const cachedChain = readViewCache<Record<string, AuditChainIndexItem>>(chainCacheKey);
     if (cached) setData(cached.value);
+    if (cachedChain) {
+      setChainMap(cachedChain.value);
+    }
+    const hasUnverifiedCachedItems = Boolean(
+      cached?.value.items.some((x) => x.id && !cachedChain?.value[x.id]),
+    );
     setLedgerLoading(true);
+    setChainLoading(!cachedChain || hasUnverifiedCachedItems);
     setError(null);
     setLoadingMore(false);
     setLoadMoreError(null);
@@ -253,26 +302,39 @@ export function AuditsPage() {
         setLoadedPage(1);
         const ids = res.data.items.map((x) => x.id).filter(Boolean);
         if (ids.length > 0) {
-          void getAuditChainIndex(ids).then((cRes) => {
-            if (!alive || seq !== ledgerSeqRef.current || !cRes.success || !cRes.data) return;
-            const map: Record<string, AuditChainIndexItem> = {};
-            for (const c of cRes.data) map[c.id] = c;
-            setChainMap(map);
-          });
+          setChainLoading(true);
+          void getAuditChainIndex(ids)
+            .then((cRes) => {
+              if (!alive || seq !== ledgerSeqRef.current) return;
+              if (cRes.success && cRes.data) {
+                const map: Record<string, AuditChainIndexItem> = {};
+                for (const c of cRes.data) map[c.id] = c;
+                setChainMap(map);
+                writeViewCache(chainCacheKey, map);
+              }
+              setChainLoading(false);
+            })
+            .catch(() => {
+              if (alive && seq === ledgerSeqRef.current) setChainLoading(false);
+            });
         } else {
           setChainMap({});
+          writeViewCache(chainCacheKey, {});
+          setChainLoading(false);
         }
       } else {
+        setChainLoading(false);
         setError(res.error?.message || '加载失败');
       }
     }).catch(() => {
       if (alive && seq === ledgerSeqRef.current) {
         setLedgerLoading(false);
+        setChainLoading(false);
         setError('连接失败，请重试。');
       }
     });
     return () => { alive = false; ledgerSeqRef.current++; };
-  }, [viewMode, ledgerCacheKey, action, targetType, actor, success, search, sinceHours, includeSystem, refresh]);
+  }, [viewMode, ledgerCacheKey, chainCacheKey, action, targetType, actor, success, search, sinceHours, includeSystem, refresh]);
 
   const hasMoreLedger = Boolean(data && data.items.length < data.total);
 
@@ -304,14 +366,23 @@ export function AuditsPage() {
         setLoadedPage(nextPage);
         const newIds = res.data.items.map((x) => x.id).filter(Boolean);
         if (newIds.length > 0) {
-          void getAuditChainIndex(newIds).then((cRes) => {
-            if (seq !== ledgerSeqRef.current || !cRes.success || !cRes.data) return;
-            setChainMap((prev) => {
-              const next = { ...prev };
-              for (const c of cRes.data!) next[c.id] = c;
-              return next;
+          setChainLoading(true);
+          void getAuditChainIndex(newIds)
+            .then((cRes) => {
+              if (seq !== ledgerSeqRef.current) return;
+              if (cRes.success && cRes.data) {
+                setChainMap((prev) => {
+                  const next = { ...prev };
+                  for (const c of cRes.data!) next[c.id] = c;
+                  writeViewCache(chainCacheKey, next);
+                  return next;
+                });
+              }
+              setChainLoading(false);
+            })
+            .catch(() => {
+              if (seq === ledgerSeqRef.current) setChainLoading(false);
             });
-          });
         }
       } else {
         setLoadMoreError(res.error?.message || '加载更多失败');
@@ -321,7 +392,7 @@ export function AuditsPage() {
     } finally {
       if (seq === ledgerSeqRef.current) setLoadingMore(false);
     }
-  }, [viewMode, data, loadingMore, loadedPage, action, targetType, actor, success, search, sinceHours, includeSystem]);
+  }, [viewMode, data, loadingMore, loadedPage, chainCacheKey, action, targetType, actor, success, search, sinceHours, includeSystem]);
 
   useEffect(() => {
     if (viewMode !== 'ledger' || !hasMoreLedger || loadingMore || loadMoreError) return;
@@ -524,7 +595,7 @@ export function AuditsPage() {
               <span>密钥 <b>{timeline.summary.keyCount}</b></span>
               <span>MCP <b>{timeline.summary.mcpCount}</b></span>
               <span>
-                API 调用 <b>{timeline.summary.trafficRequests}</b> 次
+                模型调用 <b>{timeline.summary.trafficRequests}</b> 次
                 （失败 {timeline.summary.trafficFailed} · ${timeline.summary.trafficCostUsd.toFixed(4)}
                 {timeline.summary.trafficCostCny > 0 ? ` / ¥${timeline.summary.trafficCostCny.toFixed(4)}` : ''}）
               </span>
@@ -558,17 +629,32 @@ export function AuditsPage() {
                           {categoryLabel(entry.category)}
                         </Tag>
                         <strong>{entry.source === 'operation_audit' ? auditActionLabel(entry.action) : entry.title}</strong>
-                        <span className="a3-st a3-small">
-                          <Dot tone={entry.success ? 'ok' : 'err'} />
-                          <span className={entry.success ? 'a3-t2' : 'a3-err'}>{entry.success ? '成功' : '异常'}</span>
-                        </span>
-                        {entry.source === 'operation_audit' ? (
-                          <span className="a3-st a3-small" title={entry.entryHash || '未上链'}>
-                            <Dot tone={chainDotTone(entry.chainStatus)} />
-                            <span className="a3-mono a3-t3">
-                              {entry.chainSequence ? `#${entry.chainSequence} ${formatHashShort(entry.entryHash)}` : entry.chainStatus === 'pending' ? '待封印' : '历史'}
-                            </span>
+                        {entry.success ? (
+                          <span className="a3-t3 a3-small">通过</span>
+                        ) : (
+                          <span className="a3-st a3-small">
+                            <Dot tone="err" />
+                            <span className="a3-err">失败</span>
                           </span>
+                        )}
+                        {entry.source === 'operation_audit' ? (
+                          entry.chainStatus === 'tampered' ? (
+                            <span className="a3-st a3-small" title={entry.entryHash || '校验异常'}>
+                              <Dot tone="err" />
+                              <span className="a3-err">校验异常</span>
+                            </span>
+                          ) : entry.chainStatus === 'pending' ? (
+                            <span className="a3-st a3-small" title="待封印">
+                              <Dot tone="warn" />
+                              <span className="a3-warn">待封印</span>
+                            </span>
+                          ) : entry.chainSequence ? (
+                            <span className="a3-mono a3-t3" title={entry.entryHash || '已封印'}>
+                              #{entry.chainSequence} {formatHashShort(entry.entryHash)}
+                            </span>
+                          ) : (
+                            <span className="a3-t3 a3-small">早期记录</span>
+                          )
                         ) : null}
                       </div>
                       <time className="a3-mono a3-t3" dateTime={entry.timestamp}>{formatAuditTime(entry.timestamp)}</time>
@@ -587,8 +673,8 @@ export function AuditsPage() {
                       ) : (
                         <>
                           <span>对象：{entry.targetName || entry.targetId || '—'}</span>
-                          {entry.remoteIp ? <span className="a3-mono">IP {entry.remoteIp}</span> : null}
-                          {entry.reason ? <span className="a3-t2">{entry.reason}</span> : null}
+                          {entry.remoteIp ? <span className="a3-mono">来源地址 {entry.remoteIp}</span> : null}
+                          {entry.reason ? <span className="a3-t2">{normalizeAuditNote(entry.reason)}</span> : null}
                           {entry.source === 'operation_audit' ? (
                             <button
                               type="button"
@@ -604,7 +690,13 @@ export function AuditsPage() {
                                   payloadDigest: entry.payloadDigest,
                                   entryHash: entry.entryHash,
                                   verified: entry.chainVerified,
-                                  verificationNote: entry.chainStatus === 'sealed' ? '哈希链校验通过' : entry.chainStatus === 'tampered' ? '检测到篡改' : '历史记录或待封印',
+                                  verificationNote: entry.chainStatus === 'sealed'
+                                    ? '哈希链校验通过'
+                                    : entry.chainStatus === 'tampered'
+                                      ? '检测到篡改'
+                                      : entry.chainStatus === 'pending'
+                                        ? '待封印上链'
+                                        : '早期记录（哈希链启用前写入）',
                                 });
                               }}
                             >
@@ -629,7 +721,7 @@ export function AuditsPage() {
               <FilterSelect label="全部操作者" value={actor} options={data?.actors ?? []} onChange={setActor} />
               <select aria-label="执行结果" value={success} onChange={(e) => setSuccess(e.target.value)} style={selectStyle}>
                 <option value="">全部结果</option>
-                <option value="true">成功</option>
+                <option value="true">通过</option>
                 <option value="false">失败</option>
               </select>
               {activeFilterCount > 0 ? (
@@ -668,7 +760,7 @@ export function AuditsPage() {
               <FilterSelect label="全部操作者" value={actor} options={data?.actors ?? []} onChange={setActor} />
               <select aria-label="手机端执行结果" value={success} onChange={(e) => setSuccess(e.target.value)} style={selectStyle}>
                 <option value="">全部结果</option>
-                <option value="true">成功</option>
+                <option value="true">通过</option>
                 <option value="false">失败</option>
               </select>
               <select aria-label="手机端审计时间范围" value={sinceHours} onChange={(e) => setSinceHours(e.target.value)} style={selectStyle}>
@@ -729,81 +821,52 @@ export function AuditsPage() {
                   {data.items.map((item) => {
                     const selected = selectedItem?.id === item.id;
                     const chain = chainMap[item.id];
+                    const openRow = () => {
+                      setSelectedItem(item);
+                      setSelectedChain(chain ?? null);
+                    };
                     return (
                       <tr
                         key={item.id}
                         className={`a3-row${selected ? ' is-open' : ''}`}
                         data-a3="audit-row"
-                        onClick={() => { setSelectedItem(item); setSelectedChain(chain ?? null); }}
+                        tabIndex={0}
+                        aria-expanded={selected}
+                        onClick={openRow}
+                        onKeyDown={(e) => {
+                          if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
+                            e.preventDefault();
+                            openRow();
+                          }
+                        }}
                       >
                         <td className="a3-mono a3-t3" style={{ whiteSpace: 'nowrap' }}>{formatAuditTime(item.createdAt)}</td>
-                        <td>
-                          <button
-                            type="button"
-                            className="lg-audit-cell-btn"
-                            title="点击按此动作筛选"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              if (!item.action) return;
-                              setAction(item.action);
-                            }}
-                          >
+                        <td title={item.action || undefined}>
+                          <div className="lg-audit-cell">
                             <strong>{auditActionLabel(item.action)}</strong>
-                            {item.action && auditActionLabel(item.action) !== item.action ? (
-                              <small className="a3-mono">{item.action}</small>
-                            ) : null}
-                          </button>
+                          </div>
                         </td>
-                        <td>
-                          <button
-                            type="button"
-                            className="lg-audit-cell-btn"
-                            title="点击按此类对象筛选"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              if (!item.targetType) return;
-                              setTargetType(item.targetType);
-                            }}
-                          >
+                        <td title={item.targetName || item.targetId || undefined}>
+                          <div className="lg-audit-cell">
                             <span>{item.targetName || item.targetId || '未记录对象'}</span>
                             <small>{auditTargetTypeLabel(item.targetType)}</small>
-                          </button>
+                          </div>
+                        </td>
+                        <td className="a3-t2" title={item.actorUsername || item.actorUserId || undefined}>
+                          {item.actorUsername || item.actorUserId || '—'}
                         </td>
                         <td>
-                          <button
-                            type="button"
-                            className="lg-audit-cell-btn is-inline"
-                            title="点击按此操作者筛选"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              if (!item.actorUsername) return;
-                              setActor(item.actorUsername);
-                            }}
-                          >
-                            {item.actorUsername || item.actorUserId || '—'}
-                          </button>
-                        </td>
-                        <td>
-                          <button
-                            type="button"
-                            className="lg-audit-cell-btn is-inline"
-                            title="点击按执行结果筛选"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setSuccess(item.success ? 'true' : 'false');
-                            }}
-                          >
-                            <Dot tone={item.success ? 'ok' : 'err'} />
-                            <span className={item.success ? '' : 'a3-err'}>{item.success ? '成功' : '失败'}</span>
-                          </button>
-                        </td>
-                        <td>
-                          <span className="a3-st a3-small" title={chain?.verificationNote || ''}>
-                            <Dot tone={chainDotTone(chain?.chainStatus)} />
-                            <span className="a3-t3 a3-mono">
-                              {chain?.chainSequence ? `#${chain.chainSequence}` : chain?.chainStatus === 'pending' ? '待封印' : '历史'}
+                          {item.success ? (
+                            <span className="a3-t2">通过</span>
+                          ) : (
+                            <span className="a3-st">
+                              <Dot tone="err" />
+                              <span className="a3-err">失败</span>
                             </span>
-                          </span>
+                          )}
+                        </td>
+                        <td>
+                          {renderLedgerChainCell(chain, chainLoading)}
                         </td>
                         <td className="a3-r" style={{ whiteSpace: 'nowrap' }}>
                           <button
@@ -812,8 +875,7 @@ export function AuditsPage() {
                             data-a3="audit-open-detail"
                             onClick={(e) => {
                               e.stopPropagation();
-                              setSelectedItem(item);
-                              setSelectedChain(chain ?? null);
+                              openRow();
                             }}
                           >
                             详情
@@ -832,16 +894,19 @@ export function AuditsPage() {
                     <article key={item.id} onClick={() => { setSelectedItem(item); setSelectedChain(chain ?? null); }}>
                       <div className="lg-audit-mobile-heading">
                         <strong>{auditActionLabel(item.action)}</strong>
-                        <span className="a3-st a3-small">
-                          <Dot tone={item.success ? 'ok' : 'err'} />
-                          <span className={item.success ? '' : 'a3-err'}>{item.success ? '成功' : '失败'}</span>
-                        </span>
+                        {item.success ? (
+                          <span className="a3-t2 a3-small">通过</span>
+                        ) : (
+                          <span className="a3-st a3-small">
+                            <Dot tone="err" />
+                            <span className="a3-err">失败</span>
+                          </span>
+                        )}
                       </div>
                       <div>{item.targetName || item.targetId || auditTargetTypeLabel(item.targetType)}</div>
                       <div className="lg-audit-mobile-meta">
-                        <Dot tone={chainDotTone(chain?.chainStatus)} />{' '}
-                        {chain?.chainSequence ? `#${chain.chainSequence} · ` : ''}
-                        {item.actorUsername || item.actorUserId || '系统'} · {formatAuditTime(item.createdAt)}
+                        {renderLedgerChainCell(chain, chainLoading)}
+                        <span> · {item.actorUsername || item.actorUserId || '系统'} · {formatAuditTime(item.createdAt)}</span>
                       </div>
                       <button type="button" onClick={(e) => { e.stopPropagation(); setSelectedItem(item); setSelectedChain(chain ?? null); }}>
                         查看变更详情
@@ -875,11 +940,13 @@ export function AuditsPage() {
       {selectedItem ? (
         <AuditDetailDrawer
           item={selectedItem}
-          chainInfo={selectedChain}
+          chainInfo={selectedChain ?? chainMap[selectedItem.id] ?? null}
+          chainLoading={!selectedChain && !chainMap[selectedItem.id] && chainLoading}
           onClose={() => { setSelectedItem(null); setSelectedChain(null); }}
           onFilterAction={(v) => { setViewMode('ledger'); setAction(v); }}
           onFilterTargetType={(v) => { setViewMode('ledger'); setTargetType(v); }}
           onFilterActor={(v) => { setViewMode('ledger'); setActor(v); }}
+          onFilterSuccess={(v) => { setViewMode('ledger'); setSuccess(v); }}
         />
       ) : null}
     </div>

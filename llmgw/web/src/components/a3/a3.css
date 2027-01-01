@@ -2,13 +2,6 @@
  * 三级文字由令牌派生：主 = --text-primary，次 = --a3-t2，弱 = --a3-t3。
  * 正常状态写灰字；只有待处理（--warn）与失败（--err）着色；紫色只给主按钮、选中与焦点。 */
 .a3-page {
-  --a3-t2: color-mix(in srgb, var(--text-secondary) 82%, var(--bg-surface));
-  --a3-t3: color-mix(in srgb, var(--text-secondary) 56%, var(--bg-surface));
-  --a3-line: var(--border-subtle);
-  --a3-line-soft: color-mix(in srgb, var(--border-subtle) 60%, var(--bg-surface));
-  --a3-hover: color-mix(in srgb, var(--text-primary) 4%, transparent);
-  --a3-press: color-mix(in srgb, var(--text-primary) 6%, transparent);
-  --a3-sel: color-mix(in srgb, var(--accent) 9%, transparent);
   flex: 1;
   min-width: 0;
   min-height: 0;
@@ -166,29 +159,22 @@
 .a3-inline-act:hover { text-decoration: underline; text-underline-offset: 3px; }
 
 /* ---------- 菜单与批量条 ---------- */
-.a3-menu { position: fixed; z-index: 70; min-width: 200px; padding: 5px; border: 1px solid var(--a3-line); border-radius: var(--radius-lg); background: var(--bg-elevated); box-shadow: var(--shadow-drawer); }
+.a3-menu { position: fixed; z-index: var(--z-popover); min-width: 200px; padding: 5px; border: 1px solid var(--a3-line); border-radius: var(--radius-lg); background: var(--bg-elevated); box-shadow: var(--shadow-drawer); }
 .a3-menu button { display: flex; align-items: center; gap: 10px; width: 100%; height: 32px; padding: 0 10px; border: 0; border-radius: var(--radius-sm); background: transparent; text-align: left; font-size: var(--fs-secondary); color: var(--text-primary); }
 .a3-menu button:hover { background: var(--a3-hover); }
 .a3-menu button .a3-ic-sm { color: var(--a3-t2); }
 .a3-menu hr { margin: 5px 0; border: 0; border-top: 1px solid var(--a3-line-soft); }
 .a3-menu .is-danger, .a3-menu .is-danger .a3-ic-sm { color: var(--err); }
-.a3-bulk { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); z-index: 50; display: flex; align-items: center; gap: 6px; padding: 6px 6px 6px 16px; border-radius: var(--radius-lg); background: var(--text-primary); color: var(--bg-surface); box-shadow: var(--shadow-drawer); white-space: nowrap; max-width: calc(100vw - 32px); overflow-x: auto; }
+.a3-bulk { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); z-index: var(--z-sticky); display: flex; align-items: center; gap: 6px; padding: 6px 6px 6px 16px; border-radius: var(--radius-lg); background: var(--text-primary); color: var(--bg-surface); box-shadow: var(--shadow-drawer); white-space: nowrap; max-width: calc(100vw - 32px); overflow-x: auto; }
 .a3-bulk .a3-cnt { margin-right: 8px; font-size: var(--fs-secondary); }
 .a3-bulk button { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 11px; border: 0; border-radius: var(--radius); background: transparent; color: var(--bg-surface); font-size: var(--fs-secondary); }
 .a3-bulk button:hover { background: color-mix(in srgb, var(--bg-surface) 14%, transparent); }
 .a3-bulk .a3-vr { width: 1px; height: 18px; background: color-mix(in srgb, var(--bg-surface) 24%, transparent); margin: 0 4px; }
 
 /* ---------- 抽屉（右侧深潜，列表保留原状态） ---------- */
-.a3-scrim { position: fixed; inset: 0; z-index: 60; background: var(--drawer-backdrop); }
+.a3-scrim { position: fixed; inset: 0; z-index: var(--z-drawer-backdrop); background: var(--drawer-backdrop); }
 .a3-drawer {
-  --a3-t2: color-mix(in srgb, var(--text-secondary) 82%, var(--bg-surface));
-  --a3-t3: color-mix(in srgb, var(--text-secondary) 56%, var(--bg-surface));
-  --a3-line: var(--border-subtle);
-  --a3-line-soft: color-mix(in srgb, var(--border-subtle) 60%, var(--bg-surface));
-  --a3-hover: color-mix(in srgb, var(--text-primary) 4%, transparent);
-  --a3-press: color-mix(in srgb, var(--text-primary) 6%, transparent);
-  --a3-sel: color-mix(in srgb, var(--accent) 9%, transparent);
-  position: fixed; top: 0; right: 0; bottom: 0; z-index: 61; width: min(480px, 100vw); display: flex; flex-direction: column;
+  position: fixed; top: 0; right: 0; bottom: 0; z-index: var(--z-drawer); width: min(480px, 100vw); display: flex; flex-direction: column;
   background: var(--bg-surface); color: var(--text-primary); border-left: 1px solid var(--a3-line); outline: none;
   font-size: var(--fs-body); line-height: 1.55;
 }
@@ -359,14 +345,6 @@ textarea.a3-input { min-height: 64px; padding: 8px 10px; resize: vertical; }
   .a3-ov { grid-template-columns: minmax(0, 1fr); }
   .a3-legacy-in { grid-template-columns: minmax(0, 1fr); padding-left: 16px; }
 }
-@media (max-width: 640px) {
-  .a3-col-ov-cost { display: none; }
-  .a3-mini { min-width: 460px; }
-  .a3-tabs { gap: 14px; padding: 0 12px; }
-  .a3-seg { max-width: 100%; overflow-x: auto; }
-  .a3-seg button { padding: 0 7px; gap: 4px; font-size: var(--fs-caption); flex-shrink: 0; }
-  .a3-kv.a3-kv-inline { grid-template-columns: auto minmax(0, 1fr); }
-}
 @media (max-width: 860px) {
   .a3-page { margin: -16px; }
   .a3-head { flex-direction: column; gap: 12px; padding: 16px 16px 0; }
@@ -388,6 +366,14 @@ textarea.a3-input { min-height: 64px; padding: 8px 10px; resize: vertical; }
 /* 正式外壳在 720 以下把内容区内边距收成 12px，页面同步贴边 */
 @media (max-width: 720px) {
   .a3-page { margin: -12px; }
+}
+@media (max-width: 640px) {
+  .a3-col-ov-cost { display: none; }
+  .a3-mini { min-width: 460px; }
+  .a3-tabs { gap: 14px; padding: 0 12px; }
+  .a3-seg { max-width: 100%; overflow-x: auto; }
+  .a3-seg button { padding: 0 7px; gap: 4px; font-size: var(--fs-caption); flex-shrink: 0; }
+  .a3-kv.a3-kv-inline { grid-template-columns: auto minmax(0, 1fr); }
 }
 /* 状态检查（G-13）修正：
  * 1. 抽屉贴着视口右缘，外阴影与焦点外圈会被视口裁掉，改为只靠左边框分层，程序聚焦时不画外圈；

@@ -26,6 +26,16 @@
   color: var(--a3-t2);
 }
 
+.a3-provider-maint summary {
+  cursor: pointer;
+  color: var(--a3-t2);
+  font-size: var(--fs-secondary);
+}
+
+.a3-provider-maint summary:hover {
+  color: var(--text-primary);
+}
+
 .a3-maint-sep {
   color: var(--border-strong);
   user-select: none;
@@ -144,7 +154,7 @@
   gap: 2px;
   min-width: 0;
   cursor: pointer;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   transition: background 0.12s ease;
 }
 
@@ -154,7 +164,7 @@
 }
 
 .a3-subrail-slot:hover {
-  background: var(--bg-hover);
+  background: var(--a3-hover);
 }
 
 .a3-subrail-slot-top {
@@ -218,16 +228,6 @@
   white-space: nowrap;
 }
 
-.a3-provider-maint summary {
-  cursor: pointer;
-  color: var(--a3-t2);
-  font-size: var(--fs-secondary);
-}
-
-.a3-provider-maint summary:hover {
-  color: var(--text-primary);
-}
-
 /* 抽屉内嵌的已接入型号面板（ProviderModelsPanel）适配 */
 .a3-drawer .lg-collection-toolbar {
   display: flex;
@@ -248,7 +248,7 @@
   padding: 0 8px;
   text-align: left;
   font-size: var(--fs-caption);
-  font-weight: 400;
+  font-weight: 500;
   color: var(--a3-t3);
   border-bottom: 1px solid var(--a3-line);
   white-space: nowrap;
@@ -263,7 +263,7 @@
 .a3-drawer .lg-collection-owned-table strong {
   font-family: var(--font-mono);
   font-size: var(--fs-secondary);
-  font-weight: 400;
+  font-weight: 500;
   color: var(--text-primary);
   overflow-wrap: anywhere;
 }

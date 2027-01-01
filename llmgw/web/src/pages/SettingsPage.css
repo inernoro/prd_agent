@@ -1,5 +1,69 @@
-.lg-theme-settings .lg-theme-options > label { display: flex; align-items: center; gap: 12px; padding: 16px; border: 1px solid var(--border-subtle); border-radius: var(--radius-sm); cursor: pointer; background: var(--bg-surface); }
-.lg-theme-settings .lg-theme-options > label.is-active { border-color: var(--accent); background: var(--accent-soft); }
-.lg-theme-settings .lg-theme-options input { accent-color: var(--accent); }
-.lg-theme-settings .lg-theme-options label span { display: grid; gap: 4px; }
-.lg-theme-settings .lg-theme-options label small { color: var(--text-secondary); }
+/* 外观主题纯平单选列表（/settings?tab=appearance 唯一样式源，消除与 theme.css / proactive.css 的样式冲突）。 */
+
+.pg-theme-list {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  max-width: 760px;
+}
+
+.pg-theme-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 14px 16px;
+  border: 1px solid var(--a3-line);
+  border-radius: var(--radius);
+  background: var(--bg-page);
+  cursor: pointer;
+  transition: border-color 0.12s ease, background 0.12s ease;
+}
+
+.pg-theme-option:hover {
+  border-color: var(--border-strong);
+}
+
+.pg-theme-option.is-active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.pg-theme-option input {
+  accent-color: var(--accent);
+  margin-top: 3px;
+  flex-shrink: 0;
+}
+
+.pg-theme-option svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+  color: var(--a3-t2);
+}
+
+.pg-theme-option.is-active svg {
+  color: var(--accent);
+}
+
+.pg-theme-option span {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+
+.pg-theme-option strong {
+  font-size: var(--fs-body);
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.pg-theme-option small {
+  font-size: var(--fs-secondary);
+  color: var(--a3-t2);
+  line-height: 1.5;
+}
+
+@media (max-width: 959px) {
+  .pg-theme-list {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

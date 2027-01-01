@@ -299,7 +299,9 @@ export function HelpPopover({ label, align = 'start', children }: {
       <div
         role="note"
         className="lg-help-popover__panel"
-        style={panelPos ? { left: panelPos.left, top: panelPos.top, width: panelPos.width, right: 'auto', bottom: 'auto' } : undefined}
+        style={panelPos
+          ? { left: panelPos.left, top: panelPos.top, width: panelPos.width, right: 'auto', bottom: 'auto', zIndex: 'var(--z-popover)' as unknown as number }
+          : { zIndex: 'var(--z-popover)' as unknown as number }}
       >
         {children}
       </div>

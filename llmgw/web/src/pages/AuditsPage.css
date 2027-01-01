@@ -106,7 +106,7 @@
   width: 9px;
   height: 9px;
   border-radius: 50%;
-  background: var(--ok);
+  background: var(--a3-t3);
   border: 2px solid var(--bg-surface);
 }
 
@@ -272,45 +272,40 @@
   border-top: 1px solid var(--border-subtle);
 }
 
-.lg-audit-cell-btn {
-  border: 0;
-  background: transparent;
-  padding: 3px 6px;
-  margin: -3px -6px;
-  border-radius: var(--radius-sm);
-  color: inherit;
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-  display: inline-flex;
+.lg-audit-cell {
+  display: flex;
   flex-direction: column;
   gap: 2px;
+  min-width: 0;
   max-width: 100%;
 }
 
-.lg-audit-cell-btn.is-inline {
-  flex-direction: row;
-  align-items: center;
+.lg-audit-cell strong {
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.lg-audit-cell-btn strong {
-  font-weight: 600;
+.lg-audit-cell span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.lg-audit-cell-btn small {
+.lg-audit-cell small {
   font-size: var(--fs-caption);
   line-height: 1.3;
   color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.lg-audit-cell-btn:hover {
-  background: var(--accent-soft);
-  color: var(--accent);
-}
-
-.lg-audit-cell-btn:hover small {
-  color: var(--accent);
+.lg-audit-chain-loading {
+  display: inline-flex;
+  align-items: center;
+  min-height: 18px;
 }
 
 .lg-audits-empty {

@@ -6,7 +6,7 @@
   - BulkCapabilitiesDrawer  批量维护能力（含参数能力模板，F3、F6，A-18、A-22）
   - BulkKeyDrawer           批量维护模型专属密钥（F3、F6，A-18、A-22）
 */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { Link } from 'react-router-dom';
 import {
   AlertTriangle, ArrowRight, Copy, Download, Layers, Loader2, Pencil, Power, RefreshCw, Server, Trash2,
@@ -64,6 +64,17 @@ const CAP_DISPLAY_EXTRAS: Record<string, string> = {
   video_generation: '视频生成',
   function_calling: '工具调用',
   tools: '工具调用',
+};
+
+const DRAWER_INPUT_STYLE: CSSProperties = {
+  minHeight: 'var(--control-h)',
+  height: 'var(--control-h)',
+};
+
+const DRAWER_KEY_INPUT_STYLE: CSSProperties = {
+  minHeight: 'var(--control-h)',
+  height: 'var(--control-h)',
+  fontFamily: 'var(--font-mono)',
 };
 
 export function capDisplayLabel(code: string): string {
@@ -393,7 +404,7 @@ export function ModelDetailDrawer({
     <Drawer
       title={m.name || m.modelName}
       testid="model-drawer"
-      badge={!m.enabled ? <Tag>已停用</Tag> : row.usage?.alert ? <Tag tone="err">异常</Tag> : <Tag tone="ok">启用</Tag>}
+      badge={!m.enabled ? <Tag>已停用</Tag> : row.usage?.alert ? <Tag tone="err">异常</Tag> : <Tag>启用</Tag>}
       idline={(
         <>
           <span className="a3-mono">{m.modelName}</span>
@@ -480,6 +491,7 @@ export function ModelDetailDrawer({
                     <span>显示名称</span>
                     <input
                       className="a3-input"
+                      style={DRAWER_INPUT_STYLE}
                       value={draftName}
                       disabled={basicPhase !== 'idle'}
                       onChange={(e) => setDraftName(e.target.value)}
@@ -490,6 +502,7 @@ export function ModelDetailDrawer({
                     <span>调用协议</span>
                     <select
                       className="a3-input"
+                      style={DRAWER_INPUT_STYLE}
                       value={draftProtocol}
                       disabled={basicPhase !== 'idle'}
                       onChange={(e) => setDraftProtocol(e.target.value)}
@@ -502,7 +515,8 @@ export function ModelDetailDrawer({
                   <label className="a3-field">
                     <span>最大输出 token</span>
                     <input
-                      className="a3-input"
+                      className="a3-input a3-num"
+                      style={DRAWER_INPUT_STYLE}
                       type="number"
                       min={1}
                       value={draftMaxTokens}
@@ -515,6 +529,7 @@ export function ModelDetailDrawer({
                     <span>备注</span>
                     <input
                       className="a3-input"
+                      style={DRAWER_INPUT_STYLE}
                       value={draftRemark}
                       disabled={basicPhase !== 'idle'}
                       onChange={(e) => setDraftRemark(e.target.value)}
@@ -526,6 +541,7 @@ export function ModelDetailDrawer({
                       <span>绑定额度口袋组（1主力 / 2超限 / 3兜底）</span>
                       <select
                         className="a3-input"
+                        style={DRAWER_INPUT_STYLE}
                         aria-label="绑定额度口袋组"
                         value={draftPocketGroupId}
                         disabled={basicPhase !== 'idle'}
@@ -554,7 +570,7 @@ export function ModelDetailDrawer({
                 <div className="a3-models-inline-actions">
                   <button
                     type="button"
-                    className="a3-btn is-primary is-sm"
+                    className="a3-btn is-primary"
                     disabled={basicPhase !== 'idle'}
                     onClick={() => void saveBasic()}
                   >
@@ -562,7 +578,7 @@ export function ModelDetailDrawer({
                   </button>
                   <button
                     type="button"
-                    className="a3-btn is-sm"
+                    className="a3-btn"
                     disabled={basicPhase === 'saving'}
                     onClick={() => {
                       setEditingBasic(false);
@@ -589,7 +605,7 @@ export function ModelDetailDrawer({
                   ) : row.keyState === 'missing' ? (
                     <><span className="a3-gap" /><Tag tone="warn">未配置</Tag></>
                   ) : showFingerprint && row.keyFingerprint ? (
-                    <><span className="a3-gap" /><span className="a3-mono a3-t2">{row.keyFingerprint}</span></>
+                    <><span className="a3-gap" /><span className="a3-code a3-t2">{row.keyFingerprint}</span></>
                   ) : null}
                   {canWrite && !row.pending ? (
                     <>
@@ -760,6 +776,7 @@ export function ModelDetailDrawer({
                       <span>参数能力模板</span>
                       <select
                         className="a3-input"
+                        style={DRAWER_INPUT_STYLE}
                         aria-label="参数能力模板"
                         value=""
                         disabled={capsBusy}
@@ -776,6 +793,7 @@ export function ModelDetailDrawer({
                     <span>附加能力表达式（可选，逗号分隔，如 function_calling, parameter:temperature=false）</span>
                     <input
                       className="a3-input"
+                      style={DRAWER_INPUT_STYLE}
                       value={capExtraText}
                       disabled={capsBusy}
                       onChange={(e) => setCapExtraText(e.target.value)}
@@ -785,10 +803,10 @@ export function ModelDetailDrawer({
                 </div>
                 {capsError ? <DrawerBanner tone="err">{capsError}</DrawerBanner> : null}
                 <div className="a3-models-inline-actions">
-                  <button type="button" className="a3-btn is-primary is-sm" disabled={capsBusy} onClick={() => void saveCapabilities()}>
+                  <button type="button" className="a3-btn is-primary" disabled={capsBusy} onClick={() => void saveCapabilities()}>
                     {capsBusy ? '正在保存…' : '保存能力'}
                   </button>
-                  <button type="button" className="a3-btn is-sm" disabled={capsBusy} onClick={() => { setEditingCaps(false); setCapsError(null); }}>
+                  <button type="button" className="a3-btn" disabled={capsBusy} onClick={() => { setEditingCaps(false); setCapsError(null); }}>
                     取消
                   </button>
                 </div>
@@ -811,6 +829,7 @@ export function ModelDetailDrawer({
                   <span>尺寸控制方式</span>
                   <select
                     className="a3-input"
+                    style={DRAWER_INPUT_STYLE}
                     aria-label={`${m.name || m.modelName} 尺寸控制方式`}
                     value={sizeMode}
                     disabled={!canWrite || row.pending || sizeBusy}
@@ -826,6 +845,7 @@ export function ModelDetailDrawer({
                     <span>上游字段格式</span>
                     <select
                       className="a3-input"
+                      style={DRAWER_INPUT_STYLE}
                       aria-label={`${m.name || m.modelName} 上游字段格式`}
                       value={sizeField}
                       disabled={!canWrite || row.pending || sizeBusy}
@@ -844,7 +864,7 @@ export function ModelDetailDrawer({
                 <div className="a3-models-inline-actions">
                   <button
                     type="button"
-                    className="a3-btn is-sm"
+                    className="a3-btn"
                     disabled={sizeBusy || !sizeDirty}
                     onClick={() => void saveImageSize()}
                   >
@@ -1370,6 +1390,7 @@ export function CreateModelDrawer({
                 <span>供应方</span>
                 <select
                   className="a3-input"
+                  style={DRAWER_INPUT_STYLE}
                   value={platformId}
                   disabled={saving || phase === 'unknown'}
                   onChange={(e) => setPlatformId(e.target.value)}
@@ -1424,6 +1445,7 @@ export function CreateModelDrawer({
                   <>
                     <input
                       className="a3-input"
+                      style={DRAWER_INPUT_STYLE}
                       type="search"
                       value={upstreamFilter}
                       disabled={saving || phase === 'unknown'}
@@ -1491,6 +1513,7 @@ export function CreateModelDrawer({
                       <>
                         <select
                           className="a3-input"
+                          style={DRAWER_INPUT_STYLE}
                           aria-label="选择上游型号"
                           value={selectedModelId}
                           disabled={saving || phase === 'unknown' || filteredUpstreamItems.length === 0}
@@ -1525,6 +1548,7 @@ export function CreateModelDrawer({
                     <span>显示名称（可选）</span>
                     <input
                       className="a3-input"
+                      style={DRAWER_INPUT_STYLE}
                       value={displayName}
                       disabled={saving || phase === 'unknown'}
                       onChange={(e) => setDisplayName(e.target.value)}
@@ -1535,6 +1559,7 @@ export function CreateModelDrawer({
                     <span>调用协议</span>
                     <select
                       className="a3-input"
+                      style={DRAWER_INPUT_STYLE}
                       value={protocol}
                       disabled={saving || phase === 'unknown'}
                       onChange={(e) => setProtocol(e.target.value as 'inherit' | 'openai' | 'claude')}
@@ -1568,6 +1593,7 @@ export function CreateModelDrawer({
                         <span>生图尺寸控制方式</span>
                         <select
                           className="a3-input"
+                          style={DRAWER_INPUT_STYLE}
                           value={sizeMode}
                           disabled={saving || phase === 'unknown'}
                           onChange={(e) => setSizeMode(e.target.value as ImageSizeControlMode)}
@@ -1582,6 +1608,7 @@ export function CreateModelDrawer({
                           <span>上游字段格式</span>
                           <select
                             className="a3-input"
+                            style={DRAWER_INPUT_STYLE}
                             value={sizeField}
                             disabled={saving || phase === 'unknown'}
                             onChange={(e) => setSizeField(e.target.value as ImageSizeFieldFormat)}
@@ -1604,7 +1631,8 @@ export function CreateModelDrawer({
               <label className="a3-field">
                 <span>输入</span>
                 <input
-                  className="a3-input"
+                  className="a3-input a3-num"
+                  style={DRAWER_INPUT_STYLE}
                   value={inputPrice}
                   disabled={saving || phase === 'unknown'}
                   onChange={(e) => setInputPrice(e.target.value)}
@@ -1615,7 +1643,8 @@ export function CreateModelDrawer({
               <label className="a3-field">
                 <span>输出</span>
                 <input
-                  className="a3-input"
+                  className="a3-input a3-num"
+                  style={DRAWER_INPUT_STYLE}
                   value={outputPrice}
                   disabled={saving || phase === 'unknown'}
                   onChange={(e) => setOutputPrice(e.target.value)}
@@ -1627,6 +1656,7 @@ export function CreateModelDrawer({
                 <span>币种</span>
                 <select
                   className="a3-input"
+                  style={DRAWER_INPUT_STYLE}
                   value={currency}
                   disabled={saving || phase === 'unknown'}
                   onChange={(e) => setCurrency(e.target.value as 'USD' | 'CNY')}
@@ -1638,7 +1668,8 @@ export function CreateModelDrawer({
               <label className="a3-field">
                 <span>每次调用（按次计费才填）</span>
                 <input
-                  className="a3-input"
+                  className="a3-input a3-num"
+                  style={DRAWER_INPUT_STYLE}
                   value={perCallPrice}
                   disabled={saving || phase === 'unknown'}
                   onChange={(e) => setPerCallPrice(e.target.value)}
@@ -1659,7 +1690,7 @@ export function CreateModelDrawer({
               <dd className="a3-t2">按公开模型授权规则生效</dd>
               <dt>同时发布公开模型</dt>
               <dd>
-                <Tag tone="ok">是</Tag>
+                <Tag>是</Tag>
                 <span className="a3-gap" />
                 <span className="a3-mono a3-t2">
                   {batchMode ? `批量 ${batchPickedItems.length} 个型号` : (selectedModelId || '—')}
@@ -1676,6 +1707,7 @@ export function CreateModelDrawer({
                 <span>上游模型标识</span>
                 <input
                   className="a3-input"
+                  style={DRAWER_INPUT_STYLE}
                   value={customModelName}
                   disabled={saving || phase === 'unknown'}
                   onChange={(e) => setCustomModelName(e.target.value)}
@@ -1686,6 +1718,7 @@ export function CreateModelDrawer({
                 <span>显示名称（可选）</span>
                 <input
                   className="a3-input"
+                  style={DRAWER_INPUT_STYLE}
                   value={displayName}
                   disabled={saving || phase === 'unknown'}
                   onChange={(e) => setDisplayName(e.target.value)}
@@ -1696,6 +1729,7 @@ export function CreateModelDrawer({
                 <span>供应方</span>
                 <select
                   className="a3-input"
+                  style={DRAWER_INPUT_STYLE}
                   value={platformId}
                   disabled={saving || phase === 'unknown'}
                   onChange={(e) => setPlatformId(e.target.value)}
@@ -1709,6 +1743,7 @@ export function CreateModelDrawer({
                 <span>调用协议</span>
                 <select
                   className="a3-input"
+                  style={DRAWER_INPUT_STYLE}
                   value={protocol}
                   disabled={saving || phase === 'unknown'}
                   onChange={(e) => setProtocol(e.target.value as 'inherit' | 'openai' | 'claude')}
@@ -1722,6 +1757,7 @@ export function CreateModelDrawer({
                 <span>模型专属密钥（可选）</span>
                 <input
                   className="a3-input"
+                  style={DRAWER_KEY_INPUT_STYLE}
                   type="password"
                   autoComplete="new-password"
                   value={ownApiKey}
@@ -1734,6 +1770,7 @@ export function CreateModelDrawer({
                 <span>绑定额度口袋组（1主力 / 2超限 / 3兜底）</span>
                 <select
                   className="a3-input"
+                  style={DRAWER_INPUT_STYLE}
                   aria-label="绑定额度口袋组"
                   value={pocketGroupId}
                   disabled={saving || phase === 'unknown'}
@@ -1773,7 +1810,7 @@ export function CreateModelDrawer({
                               })}
                             />
                             <span className="a3-grow">
-                              <strong>{p.name}</strong> · <span className="a3-mono a3-t2">{p.publicId}</span>
+                              <strong style={{ fontWeight: 600 }}>{p.name}</strong> · <span className="a3-mono a3-t2">{p.publicId}</span>
                             </span>
                             <Tag>{p.offerings.length} 上游</Tag>
                           </label>
@@ -1806,6 +1843,7 @@ export function CreateModelDrawer({
                     <span>生图尺寸控制方式</span>
                     <select
                       className="a3-input"
+                      style={DRAWER_INPUT_STYLE}
                       value={sizeMode}
                       disabled={saving || phase === 'unknown'}
                       onChange={(e) => setSizeMode(e.target.value as ImageSizeControlMode)}
@@ -1820,6 +1858,7 @@ export function CreateModelDrawer({
                       <span>上游字段格式</span>
                       <select
                         className="a3-input"
+                        style={DRAWER_INPUT_STYLE}
                         value={sizeField}
                         disabled={saving || phase === 'unknown'}
                         onChange={(e) => setSizeField(e.target.value as ImageSizeFieldFormat)}
@@ -1836,6 +1875,7 @@ export function CreateModelDrawer({
                 <span>备注（可选）</span>
                 <input
                   className="a3-input"
+                  style={DRAWER_INPUT_STYLE}
                   value={remark}
                   disabled={saving || phase === 'unknown'}
                   onChange={(e) => setRemark(e.target.value)}
@@ -1850,7 +1890,8 @@ export function CreateModelDrawer({
               <label className="a3-field">
                 <span>输入</span>
                 <input
-                  className="a3-input"
+                  className="a3-input a3-num"
+                  style={DRAWER_INPUT_STYLE}
                   value={inputPrice}
                   disabled={saving || phase === 'unknown'}
                   onChange={(e) => setInputPrice(e.target.value)}
@@ -1861,7 +1902,8 @@ export function CreateModelDrawer({
               <label className="a3-field">
                 <span>输出</span>
                 <input
-                  className="a3-input"
+                  className="a3-input a3-num"
+                  style={DRAWER_INPUT_STYLE}
                   value={outputPrice}
                   disabled={saving || phase === 'unknown'}
                   onChange={(e) => setOutputPrice(e.target.value)}
@@ -1873,6 +1915,7 @@ export function CreateModelDrawer({
                 <span>币种</span>
                 <select
                   className="a3-input"
+                  style={DRAWER_INPUT_STYLE}
                   value={currency}
                   disabled={saving || phase === 'unknown'}
                   onChange={(e) => setCurrency(e.target.value as 'USD' | 'CNY')}
@@ -1884,7 +1927,8 @@ export function CreateModelDrawer({
               <label className="a3-field">
                 <span>每次调用（按次计费才填）</span>
                 <input
-                  className="a3-input"
+                  className="a3-input a3-num"
+                  style={DRAWER_INPUT_STYLE}
                   value={perCallPrice}
                   disabled={saving || phase === 'unknown'}
                   onChange={(e) => setPerCallPrice(e.target.value)}
@@ -2000,19 +2044,19 @@ export function BulkPricingDrawer({
         <div className="a3-form">
           <label className="a3-field">
             <span>输入</span>
-            <input className="a3-input" value={inputPrice} disabled={saving} onChange={(e) => setInputPrice(e.target.value)} placeholder="$ 0.00" inputMode="decimal" />
+            <input className="a3-input a3-num" style={DRAWER_INPUT_STYLE} value={inputPrice} disabled={saving} onChange={(e) => setInputPrice(e.target.value)} placeholder="$ 0.00" inputMode="decimal" />
           </label>
           <label className="a3-field">
             <span>输出</span>
-            <input className="a3-input" value={outputPrice} disabled={saving} onChange={(e) => setOutputPrice(e.target.value)} placeholder="$ 0.00" inputMode="decimal" />
+            <input className="a3-input a3-num" style={DRAWER_INPUT_STYLE} value={outputPrice} disabled={saving} onChange={(e) => setOutputPrice(e.target.value)} placeholder="$ 0.00" inputMode="decimal" />
           </label>
           <label className="a3-field">
             <span>缓存读取（可选）</span>
-            <input className="a3-input" value={cachedInput} disabled={saving} onChange={(e) => setCachedInput(e.target.value)} placeholder="留空按输入全价" inputMode="decimal" />
+            <input className="a3-input a3-num" style={DRAWER_INPUT_STYLE} value={cachedInput} disabled={saving} onChange={(e) => setCachedInput(e.target.value)} placeholder="留空按输入全价" inputMode="decimal" />
           </label>
           <label className="a3-field">
             <span>每次调用（按次计费才填）</span>
-            <input className="a3-input" value={perCall} disabled={saving} onChange={(e) => setPerCall(e.target.value)} placeholder="不按次计费" inputMode="decimal" />
+            <input className="a3-input a3-num" style={DRAWER_INPUT_STYLE} value={perCall} disabled={saving} onChange={(e) => setPerCall(e.target.value)} placeholder="不按次计费" inputMode="decimal" />
           </label>
           <div className="a3-field is-full">
             <label className="a3-models-checkline">
@@ -2150,6 +2194,7 @@ export function BulkCapabilitiesDrawer({
               <span>参数能力模板</span>
               <select
                 className="a3-input"
+                style={DRAWER_INPUT_STYLE}
                 aria-label="参数能力模板"
                 value=""
                 disabled={saving}
@@ -2166,6 +2211,7 @@ export function BulkCapabilitiesDrawer({
             <span>能力表达式（如 vision, function_calling=false）</span>
             <input
               className="a3-input"
+              style={DRAWER_INPUT_STYLE}
               value={capText}
               disabled={saving}
               onChange={(e) => setCapText(e.target.value)}
@@ -2268,6 +2314,7 @@ export function BulkKeyDrawer({
             <span>通讯密钥</span>
             <input
               className="a3-input"
+              style={DRAWER_KEY_INPUT_STYLE}
               type="password"
               autoComplete="new-password"
               spellCheck={false}

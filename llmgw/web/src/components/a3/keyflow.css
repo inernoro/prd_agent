@@ -7,7 +7,47 @@
 .a3-chk-ic.is-warn { background: var(--warn-bg); color: var(--warn-text); }
 .a3-check .a3-why.is-warn { color: var(--warn-text); }
 .a3-check .a3-why.is-next { color: var(--a3-t2); }
-.a3-kf-input { font-family: var(--font-mono); }
+.a3-kf-input {
+  height: var(--control-h);
+  min-height: var(--control-h);
+  border-radius: var(--radius);
+  font-family: var(--font-mono);
+  font-size: var(--fs-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.a3-kf-keybox {
+  height: var(--control-h);
+  border-radius: var(--radius);
+}
+
+/* 密钥指纹与掩码：步骤 1/2/3/4 全流程统一等宽字体 */
+.a3-kf-fp {
+  font-family: var(--font-mono);
+  font-size: var(--fs-caption);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.01em;
+}
+
+.a3-kf-fp.is-primary {
+  color: var(--text-primary);
+}
+
+.a3-kf-sans,
+.a3-kf-placeholder {
+  font-family: var(--font-sans);
+  font-size: var(--fs-secondary);
+  color: var(--a3-t2);
+  letter-spacing: 0;
+}
+
+/* 模型名称与数字：全流程统一无衬线 + 等宽数字 */
+.a3-kf-model {
+  font-family: var(--font-sans);
+  font-size: var(--fs-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
 .a3-kf-keyrow { display: flex; align-items: center; gap: 8px; margin-top: 8px; flex-wrap: wrap; }
 .a3-kf-banner { display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; border-radius: var(--radius); background: var(--bg-page); font-size: var(--fs-secondary); color: var(--a3-t2); }
 .a3-kf-banner.is-err { background: color-mix(in srgb, var(--err) 8%, var(--bg-surface)); color: var(--text-primary); }
@@ -16,5 +56,27 @@
 .a3-kf-banner.is-err > .a3-ic { color: var(--err); }
 .a3-kf-banner.is-warn > .a3-ic { color: var(--warn); }
 .a3-kf-banner .a3-grow { flex: 1; min-width: 0; }
-.a3-kf-models { margin: 2px 0 0; color: var(--a3-t3); font-size: var(--fs-caption); overflow-wrap: anywhere; }
+.a3-kf-models { display: block; margin: 2px 0 0; color: var(--a3-t3); font-family: var(--font-sans); font-size: var(--fs-caption); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .a3-kf-off { color: var(--a3-t3); font-size: var(--fs-caption); }
+
+/* 密钥轮换抽屉内控件高度与圆角统一对齐 A3（32px / 36px，8px 圆角） */
+[data-a3="replace-drawer"] .a3-btn,
+[data-a3="rotation-drawer"] .a3-btn,
+[data-a3="key-test-drawer"] .a3-btn {
+  height: var(--control-h-sm);
+  border-radius: var(--radius);
+}
+
+[data-a3="replace-drawer"] .a3-btn.is-sm,
+[data-a3="rotation-drawer"] .a3-btn.is-sm,
+[data-a3="key-test-drawer"] .a3-btn.is-sm {
+  height: var(--control-h-sm);
+  border-radius: var(--radius);
+}
+
+[data-a3="replace-drawer"] .a3-check .a3-res,
+[data-a3="rotation-drawer"] .a3-check .a3-res,
+[data-a3="key-test-drawer"] .a3-check .a3-res {
+  font-family: var(--font-sans);
+  font-variant-numeric: tabular-nums;
+}

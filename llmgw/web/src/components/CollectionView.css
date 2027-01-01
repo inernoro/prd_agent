@@ -15,8 +15,8 @@
 .lg-collection-spacer { flex: 1; }
 .lg-collection-empty { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 28px 14px; color: var(--text-muted); font-size: var(--fs-body); }
 /* 统一右侧滑出详情抽屉（对齐 .a3-drawer），绝不挤压底层列表列宽。 */
-.lg-collection-pane-scrim { position: fixed; inset: 0; z-index: 60; background: var(--drawer-backdrop); }
-.lg-collection-pane { position: fixed; top: 0; right: 0; bottom: 0; z-index: 61; display: flex; flex-direction: column; width: min(560px, 100vw); flex-shrink: 0; min-width: 0; min-height: 0; overflow: hidden; background: var(--bg-surface); border: 0; border-left: 1px solid var(--border-subtle); border-radius: 0; box-shadow: var(--shadow-drawer); }
+.lg-collection-pane-scrim { position: fixed; inset: 0; z-index: var(--z-drawer-backdrop); background: var(--drawer-backdrop); }
+.lg-collection-pane { position: fixed; top: 0; right: 0; bottom: 0; z-index: var(--z-drawer); display: flex; flex-direction: column; width: min(560px, 100vw); flex-shrink: 0; min-width: 0; min-height: 0; overflow: hidden; background: var(--bg-surface); border: 0; border-left: 1px solid var(--border-subtle); border-radius: 0; box-shadow: var(--shadow-drawer); }
 .lg-collection-pane-heading { display: flex; align-items: flex-start; gap: 10px; padding: 16px; border-bottom: 1px solid var(--border-subtle); flex-shrink: 0; }
 .lg-collection-pane-heading > div { flex: 1; min-width: 0; }
 .lg-collection-pane-heading h2 { margin: 0; font-size: var(--fs-heading); overflow-wrap: anywhere; }
@@ -132,8 +132,7 @@
 .lg-collection-list .lg-logical-model-grid > span:nth-child(3) > span:not(.lg-logical-model-field-label) { flex: 1 1 120px; min-width: 0; }
 .lg-collection-key-workspace .lg-collection-list { gap: 12px; }
 .lg-collection-key-overview { max-height: 180px; flex-shrink: 0; overflow: auto; }
-.lg-collection-key-legacy { max-height: 220px; flex-shrink: 0; overflow: auto; }
-.lg-collection-key-legacy[open] { max-height: none; overflow: visible; }
+.lg-collection-key-legacy { min-height: 0; }
 .lg-collection-key-meta, .lg-collection-key-permission-summary { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px; }
 .lg-collection-key-meta > div { min-width: 0; }
 .lg-collection-key-meta span { font-size: var(--fs-caption); color: var(--text-muted); }
@@ -146,8 +145,7 @@
 .lg-collection-key-usage > summary { cursor: pointer; color: var(--text-secondary); font-size: var(--fs-secondary); }
 .lg-collection-key-usage[open] > div { max-height: 160px; overflow: auto; }
 
-/* 五页二次贴稿：设计源主行60、紧凑行52、页签42；仅约束集合页。 */
-.lg-console-body:has(.lg-collection-page, .lg-entity-detail-bounded) > .lg-console-sidebar { width: 220px; flex-basis: 220px; }
+/* 五页二次贴稿：设计源主行60、紧凑行52、页签42；全站侧栏恒定 224px 不做局部缩窄。 */
 .lg-collection-pane-tab { height: 42px; padding: 0 6px; background: transparent; color: var(--text-muted); border: 0; border-bottom: 2px solid transparent; font-size: var(--fs-secondary); cursor: pointer; white-space: nowrap; }
 .lg-collection-pane-tab[aria-pressed="true"] { color: var(--accent); border-bottom-color: var(--accent); }
 .lg-collection-pane-icon { display: grid; place-items: center; width: 36px; height: 36px; flex-shrink: 0; color: var(--accent); border-radius: var(--radius-sm); background: var(--accent-soft); }
@@ -229,7 +227,7 @@
 .lg-collection-key-permission-summary h3 { font-size: var(--fs-secondary); margin-bottom: 6px; }
 .lg-collection-key-permission-summary p { display: flex; flex-wrap: wrap; gap: 6px; }
 .lg-collection-key-actions { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-@media (min-width: 861px) and (max-width: 1450px) { .lg-console-body:has(.lg-collection-page, .lg-entity-detail-bounded) > .lg-console-sidebar { width: 188px; flex-basis: 188px; } .lg-collection-key-workspace .lg-collection-pane { width: 370px; } }
+@media (min-width: 861px) and (max-width: 1450px) { .lg-collection-key-workspace .lg-collection-pane { width: 370px; } }
 @media (max-width:1000px) { .lg-collection-key-workspace .lg-collection-pane { width: 100%; } .lg-collection-entity-extras { grid-template-columns: minmax(0,1fr); } }
 
 .lg-collection-facts > div { display: grid; grid-template-columns: 100px minmax(0,1fr); gap: 10px; }
@@ -249,12 +247,6 @@
 .lg-service-key-table th:last-child, .lg-collection-key-row td:last-child { padding-inline: 2px !important; }
 .lg-collection-key-row td > .lg-collection-key-status { overflow: visible; }
 .lg-collection-key-status button { flex-shrink: 0; }
-@media (min-width: 861px) and (max-width: 1450px) {
-  .lg-console-body:has(.lg-collection-page, .lg-entity-detail-bounded) .lg-sidebar-footer button { padding-inline: 4px; gap: 4px; }
-  .lg-console-body:has(.lg-collection-page, .lg-entity-detail-bounded) .lg-sidebar-footer button > span { white-space: nowrap; flex-shrink: 0; font-size: var(--fs-secondary); }
-  .lg-console-body:has(.lg-collection-page, .lg-entity-detail-bounded) .lg-sidebar-footer svg { flex-shrink: 0; }
-  .lg-console-body:has(.lg-collection-page, .lg-entity-detail-bounded) .lg-sidebar-footer kbd { font-size: var(--fs-micro); }
-}
 .lg-collection-load-more { display: flex; justify-content: center; padding: 10px; }
 
 .lg-provider-call-status { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; font-size: var(--fs-secondary); overflow-wrap: anywhere; }

@@ -202,14 +202,14 @@
   font-weight: var(--fw-strong);
 }
 .lg-consumption-alerts[data-tone="warn"] .lg-consumption-alerts-summary {
-  color: var(--warn);
+  color: var(--warn-text);
 }
 .lg-consumption-alerts[data-tone="active"] .lg-consumption-alerts-summary {
   color: var(--accent);
 }
 .lg-alert-summary-icon { flex-shrink: 0; }
 .lg-alert-summary-meta {
-  font-weight: var(--fw-normal);
+  font-weight: 400;
   font-size: var(--fs-caption);
   color: var(--text-muted);
   margin-left: 4px;
@@ -479,11 +479,11 @@
   white-space: nowrap;
 }
 .lg-alert-badge.is-warn {
-  color: var(--warn);
+  color: var(--warn-text);
   background: var(--warn-bg);
 }
 .lg-alert-badge.is-amber {
-  color: var(--warn);
+  color: var(--warn-text);
   background: var(--bg-elevated);
 }
 .lg-alert-badge.is-active {

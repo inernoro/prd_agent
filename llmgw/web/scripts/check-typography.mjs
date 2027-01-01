@@ -100,7 +100,7 @@ for (const full of walk(SRC)) {
 // 迁移完一个文件就把它的条目删掉（降到 0）。与 prd-admin 的 themeHardcodeRatchet 同一套路。
 // 组织页已按 v1.2 迁移完毕，故不在表内——它再出现一处就会红。
 const SMALL_PROSE_BASELINE = {
-  'theme.css': 27,
+  'theme.css': 23,
   'components/EntityPreviewDrawer.tsx': 4,
   'pages/ChangePasswordPage.tsx': 1,
 };

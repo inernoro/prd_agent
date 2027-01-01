@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { ArrowUpRight, AppWindow, ExternalLink, X } from 'lucide-react';
 import { Link } from 'react-router-dom';
@@ -6,8 +6,13 @@ import { getGatewayAppCallers } from '@/lib/api';
 import type { GatewayAppCaller, LlmLogListItem, ModelPool } from '@/lib/types';
 import { callerModelWorkspaceHref } from '@/lib/appCallerDefaultModel';
 import { formatPlatformTime } from '@/lib/platformTime';
-import { Button, SectionLoader } from './ui';
+import { SectionLoader } from './ui';
 import { Drawer, Sec, Tag } from './a3/kit';
+
+const DRAWER_INPUT_STYLE: CSSProperties = {
+  minHeight: 'var(--control-h)',
+  height: 'var(--control-h)',
+};
 
 type Props = {
   log: LlmLogListItem;
@@ -17,15 +22,42 @@ type Props = {
 function displayCode(log: LlmLogListItem) {
   const code = log.appCallerCode?.trim();
   if (code) return code;
-  return log.appCallerCodeDisplayName || log.appCallerTitle || '未标注 App';
+  return log.appCallerCodeDisplayName || log.appCallerTitle || '未标注调用方';
 }
 
-function value(value?: string | number | null) {
-  return value == null || value === '' ? '—' : String(value);
+function value(val?: string | number | null) {
+  return val == null || val === '' ? '—' : String(val);
 }
 
-function Field({ label, children }: { label: string; children: ReactNode }) {
-  return <div className="lg-app-drawer-field"><dt>{label}</dt><dd>{children}</dd></div>;
+function callerRequestTypeLabel(val?: string | null) {
+  const key = (val || '').trim().toLowerCase();
+  if (key === 'chat') return '文字对话';
+  if (key === 'vision') return '图片理解';
+  if (key === 'generation') return '图片生成';
+  if (key === 'intent') return '意图识别';
+  if (key === 'embedding') return '向量嵌入';
+  if (key === 'rerank') return '重排';
+  return val || '—';
+}
+
+function callerProtocolLabel(val?: string | null) {
+  const key = (val || '').trim().toLowerCase();
+  if (key === 'openai-compatible') return 'OpenAI 兼容';
+  if (key === 'claude-compatible') return 'Claude 兼容';
+  if (key === 'gemini-compatible') return 'Gemini 兼容';
+  if (key === 'gw-native') return 'GW 原生';
+  return val || '—';
+}
+
+function callerSourceLabel(val?: string | null) {
+  const key = (val || '').trim().toLowerCase();
+  if (key === 'map') return 'MAP';
+  if (key === 'external') return '外部';
+  return val || '—';
+}
+
+function Field({ label, children, numeric = false }: { label: string; children: ReactNode; numeric?: boolean }) {
+  return <div className="lg-app-drawer-field"><dt>{label}</dt><dd className={numeric ? 'a3-num' : undefined}>{children}</dd></div>;
 }
 
 export function AppCallerDetailsDrawer({ log, onClose }: Props) {
@@ -63,7 +95,7 @@ export function AppCallerDetailsDrawer({ log, onClose }: Props) {
       if (result.success) {
         setApp(result.data.items.find((item) => item.appCallerCode.replace(/^G-/, '') === code) ?? result.data.items[0] ?? null);
       } else {
-        setError(result.error?.message || '无法读取 App 配置');
+        setError(result.error?.message || '无法读取调用方配置');
       }
       setLoading(false);
     });
@@ -78,28 +110,28 @@ export function AppCallerDetailsDrawer({ log, onClose }: Props) {
 
   return createPortal(
     <div className="lg-side-drawer-portal">
-      <button className="lg-side-drawer-backdrop" type="button" aria-label="关闭 App 详情" onClick={onClose} />
+      <button className="lg-side-drawer-backdrop" type="button" aria-label="关闭调用方详情" onClick={onClose} />
       <aside className="lg-side-drawer lg-app-drawer" role="dialog" aria-modal="true" aria-labelledby={titleId}>
         <header className="lg-side-drawer-header">
           <div className="lg-side-drawer-title">
             <span className="lg-side-drawer-icon"><AppWindow size={17} /></span>
-            <div><small>App 详情</small><h2 id={titleId}>{displayCode(log)}</h2></div>
+            <div><small>调用方详情</small><h2 id={titleId} style={{ fontWeight: 600 }}>{displayCode(log)}</h2></div>
           </div>
           <button ref={closeRef} type="button" aria-label="关闭" onClick={onClose}><X size={18} /></button>
         </header>
         <div className="lg-side-drawer-body">
           <p className="lg-app-drawer-summary">先在当前日志上下文中确认调用身份与治理摘要，再决定是否进入完整配置页。打开此抽屉不会修改路由或调用上游。</p>
-          {loading ? <SectionLoader text="正在读取 App 配置…" /> : null}
+          {loading ? <SectionLoader text="正在读取调用方配置…" /> : null}
           {error ? <div className="lg-app-drawer-error" role="alert">{error}</div> : null}
           <section>
             <h3>本次请求身份</h3>
             <dl className="lg-app-drawer-grid">
-              <Field label="App">{displayCode(log)}</Field>
-              <Field label="调用方">{value(log.clientCode)}</Field>
+              <Field label="调用方标识">{displayCode(log)}</Field>
+              <Field label="客户端">{value(log.clientCode)}</Field>
               <Field label="环境">{value(log.environment)}</Field>
-              <Field label="来源系统">{value(log.sourceSystem)}</Field>
-              <Field label="入口协议">{value(log.ingressProtocol || log.protocol)}</Field>
-              <Field label="请求类型">{value(log.requestType)}</Field>
+              <Field label="来源系统">{callerSourceLabel(log.sourceSystem)}</Field>
+              <Field label="入口协议">{callerProtocolLabel(log.ingressProtocol || log.protocol)}</Field>
+              <Field label="请求类型">{callerRequestTypeLabel(log.requestType)}</Field>
             </dl>
           </section>
           {app ? (
@@ -107,28 +139,30 @@ export function AppCallerDetailsDrawer({ log, onClose }: Props) {
               <section>
                 <h3>注册与路由</h3>
                 <dl className="lg-app-drawer-grid">
-                  <Field label="状态">{value(app.status)}</Field>
+                  <Field label="状态">{app.status ? callerStatusOptionLabel(app.status) : '—'}</Field>
                   <Field label="业务标题">{value(app.title)}</Field>
-                  <Field label="模型策略">{value(app.modelPolicy || 'auto')}</Field>
+                  <Field label="模型策略">{callerModelPolicyLabel(app.modelPolicy || 'auto')}</Field>
                   <Field label="模型池">{value(app.modelPoolId)}</Field>
-                  <Field label="参数策略">{value(app.parameterPolicy || 'default-drop')}</Field>
+                  <Field label="参数策略">{callerParamPolicyLabel(app.parameterPolicy || 'default-drop')}</Field>
                   <Field label="负责人">{value(app.owner)}</Field>
                 </dl>
               </section>
               <section>
                 <h3>治理摘要</h3>
                 <dl className="lg-app-drawer-grid">
-                  <Field label="月预算">{app.monthlyBudgetUsd == null ? '未限制' : `USD ${app.monthlyBudgetUsd}`}</Field>
-                  <Field label="单次预占">{app.budgetReservationUsd == null ? '未设置' : `USD ${app.budgetReservationUsd}`}</Field>
-                  <Field label="每分钟请求">{app.rateLimitPerMinute == null ? '未限制' : app.rateLimitPerMinute}</Field>
-                  <Field label="累计请求">{app.totalSeen}</Field>
+                  <Field label="月预算" numeric>{app.monthlyBudgetUsd == null ? '未限制' : `$${app.monthlyBudgetUsd}`}</Field>
+                  <Field label="单次预占" numeric>{app.budgetReservationUsd == null ? '未设置' : `$${app.budgetReservationUsd}`}</Field>
+                  <Field label="每分钟请求" numeric>{app.rateLimitPerMinute == null ? '未限制' : `${app.rateLimitPerMinute} 次/分钟`}</Field>
+                  <Field label="累计请求" numeric>{app.totalSeen}</Field>
                 </dl>
               </section>
             </>
           ) : null}
         </div>
-        <footer className="lg-side-drawer-footer">
-          <Link to={fullHref} onClick={onClose}>打开完整治理页<ArrowUpRight size={14} /></Link>
+        <footer className="lg-side-drawer-footer" style={{ gap: 8 }}>
+          <Link to={fullHref} onClick={onClose} style={{ height: 'var(--control-h-sm)', fontWeight: 600, borderRadius: 'var(--radius)' }}>
+            打开完整治理页<ArrowUpRight size={14} />
+          </Link>
         </footer>
       </aside>
     </div>,
@@ -224,16 +258,21 @@ export function AppCallerConfigDrawer({
   const observedIngressProtocols = item.observedIngressProtocols?.length
     ? item.observedIngressProtocols
     : (item.ingressProtocol ? [item.ingressProtocol] : []);
-  const observedPolicy = [item.lastObservedModelPolicy, item.lastObservedModelPoolId].filter(Boolean).join(' / ');
-  const observedParameter = item.lastObservedParameterPolicy ? `参数 ${item.lastObservedParameterPolicy}` : '';
+  const observedPolicy = [
+    item.lastObservedModelPolicy ? callerModelPolicyLabel(item.lastObservedModelPolicy) : '',
+    item.lastObservedModelPoolId,
+  ].filter(Boolean).join(' / ');
+  const observedParameter = item.lastObservedParameterPolicy
+    ? `参数策略 ${callerParamPolicyLabel(item.lastObservedParameterPolicy)}`
+    : '';
   const hasDrift = Boolean(item.lastObservedModelPolicy && item.lastObservedModelPolicy !== item.modelPolicy)
     || Boolean(item.lastObservedModelPoolId && !draft.allowedModelPoolIds.includes(item.lastObservedModelPoolId))
     || Boolean(item.lastObservedParameterPolicy && item.lastObservedParameterPolicy !== item.parameterPolicy);
   const titleText = item.title?.trim() || item.clientCode || item.appCallerCode;
   const traceLinks = [
-    { label: 'requestId', href: buildTraceHref('requestId', item.lastObservedRequestId), value: item.lastObservedRequestId },
-    { label: 'sessionId', href: buildTraceHref('sessionId', item.lastObservedSessionId), value: item.lastObservedSessionId },
-    { label: 'runId', href: buildTraceHref('runId', item.lastObservedRunId), value: item.lastObservedRunId },
+    { label: '请求编号', href: buildTraceHref('requestId', item.lastObservedRequestId), value: item.lastObservedRequestId },
+    { label: '会话编号', href: buildTraceHref('sessionId', item.lastObservedSessionId), value: item.lastObservedSessionId },
+    { label: '执行编号', href: buildTraceHref('runId', item.lastObservedRunId), value: item.lastObservedRunId },
   ].filter((x) => x.value && x.href);
   const canEditPrompt = canManagePromptPolicy && ['chat', 'vision'].includes((item.requestType || '').toLowerCase());
 
@@ -244,7 +283,7 @@ export function AppCallerConfigDrawer({
       idline={
         <>
           <span className="a3-mono-main">{item.appCallerCode}</span>
-          {item.sourceSystem ? <Tag>{item.sourceSystem.toUpperCase() === 'MAP' ? 'MAP' : item.sourceSystem}</Tag> : null}
+          {item.sourceSystem ? <Tag>{callerSourceLabel(item.sourceSystem)}</Tag> : null}
         </>
       }
       tabs={[
@@ -259,22 +298,22 @@ export function AppCallerConfigDrawer({
         tab === 'gov' ? (
           <>
             {canWrite ? (
-              <Button variant="primary" disabled={saving} onClick={onSave}>
-                {saving ? '保存中…' : '保存配置'}
-              </Button>
-            ) : null}
-            {canWrite ? (
-              <Button variant="ghost" disabled={saving} onClick={onDelete}>
+              <button type="button" className="a3-btn is-ghost is-danger" disabled={saving} onClick={onDelete}>
                 删除
-              </Button>
+              </button>
             ) : null}
             <span className="a3-sp" />
-            <Button variant="ghost" onClick={onClose}>关闭</Button>
+            <button type="button" className="a3-btn" onClick={onClose}>关闭</button>
+            {canWrite ? (
+              <button type="button" className="a3-btn is-primary" disabled={saving} onClick={onSave}>
+                {saving ? '保存中…' : '保存配置'}
+              </button>
+            ) : null}
           </>
         ) : (
           <>
             <span className="a3-sp" />
-            <Button variant="ghost" onClick={onClose}>关闭</Button>
+            <button type="button" className="a3-btn" onClick={onClose}>关闭</button>
           </>
         )
       }
@@ -287,6 +326,7 @@ export function AppCallerConfigDrawer({
                 <span>状态</span>
                 <select
                   className="a3-input"
+                  style={DRAWER_INPUT_STYLE}
                   disabled={!canWrite}
                   value={draft.status}
                   onChange={(e) => onDraft({ status: e.target.value })}
@@ -299,6 +339,7 @@ export function AppCallerConfigDrawer({
                 <span>模型策略</span>
                 <select
                   className="a3-input"
+                  style={DRAWER_INPUT_STYLE}
                   disabled={!canWrite}
                   value={draft.modelPolicy}
                   onChange={(e) => onDraft({ modelPolicy: e.target.value })}
@@ -310,6 +351,7 @@ export function AppCallerConfigDrawer({
                 <span>参数策略</span>
                 <select
                   className="a3-input"
+                  style={DRAWER_INPUT_STYLE}
                   disabled={!canWrite}
                   value={draft.parameterPolicy}
                   onChange={(e) => onDraft({ parameterPolicy: e.target.value })}
@@ -321,6 +363,7 @@ export function AppCallerConfigDrawer({
                 <span>负责人</span>
                 <input
                   className="a3-input"
+                  style={DRAWER_INPUT_STYLE}
                   disabled={!canWrite}
                   value={draft.owner}
                   onChange={(e) => onDraft({ owner: e.target.value })}
@@ -330,7 +373,8 @@ export function AppCallerConfigDrawer({
               <label className="a3-field">
                 <span>月预算（USD）</span>
                 <input
-                  className="a3-input"
+                  className="a3-input a3-num"
+                  style={DRAWER_INPUT_STYLE}
                   disabled={!canWrite}
                   value={draft.monthlyBudgetUsd}
                   onChange={(e) => onDraft({ monthlyBudgetUsd: e.target.value })}
@@ -341,7 +385,8 @@ export function AppCallerConfigDrawer({
               <label className="a3-field">
                 <span>单次预算预占（USD）</span>
                 <input
-                  className="a3-input"
+                  className="a3-input a3-num"
+                  style={DRAWER_INPUT_STYLE}
                   disabled={!canWrite}
                   value={draft.budgetReservationUsd}
                   onChange={(e) => onDraft({ budgetReservationUsd: e.target.value })}
@@ -350,9 +395,10 @@ export function AppCallerConfigDrawer({
                 />
               </label>
               <label className="a3-field is-full">
-                <span>每分钟请求上限（RPM）</span>
+                <span>每分钟请求上限（次/分钟）</span>
                 <input
-                  className="a3-input"
+                  className="a3-input a3-num"
+                  style={DRAWER_INPUT_STYLE}
                   disabled={!canWrite}
                   value={draft.rateLimitPerMinute}
                   onChange={(e) => onDraft({ rateLimitPerMinute: e.target.value })}
@@ -386,14 +432,14 @@ export function AppCallerConfigDrawer({
             <dl className="a3-kv">
               <dt>当前默认模型</dt>
               <dd>
-                <strong>{defaultModelName || '未配置默认模型'}</strong>
+                <strong style={{ fontWeight: 600 }}>{defaultModelName || '未配置默认模型'}</strong>
                 {defaultModelSource === 'caller' ? '（此调用方专属默认）' : defaultModelSource === 'type' ? '（沿用用途默认）' : ''}
                 {defaultModelAllowed === false ? <div className="a3-warn a3-small">模型白名单未允许此调用方</div> : null}
               </dd>
               <dt>参数策略</dt>
               <dd>{callerParamPolicyLabel(item.parameterPolicy || 'default-drop')}</dd>
               <dt>观察到的协议</dt>
-              <dd>{observedIngressProtocols.length ? observedIngressProtocols.join('、') : '未观察到协议'}</dd>
+              <dd>{observedIngressProtocols.length ? observedIngressProtocols.map((p) => callerProtocolLabel(p)).join('、') : '未观察到协议'}</dd>
             </dl>
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, marginTop: 12 }}>
               <Link

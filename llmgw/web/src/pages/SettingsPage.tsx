@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Monitor, Moon, Sun } from 'lucide-react';
 import { getUnpricedModels } from '@/lib/api';
+import type { UnpricedModelsResponse } from '@/lib/types';
 import { PageHead, useQuery } from '@/components/a3/kit';
 import { BarkAlertCenterCard, type BarkAlertCenterHandle } from '@/components/a3/BarkAlertCenterCard';
 import {
@@ -11,8 +12,9 @@ import {
 import { useAuth } from '@/lib/auth';
 import { canUseCapability } from '@/lib/access';
 import { useThemePreference, type ThemePreference } from '@/lib/theme';
-import './SettingsPage.css';
+import { invalidateViewCache, readViewCache, writeViewCache } from '@/lib/viewCache';
 import '@/components/a3/proactive.css';
+import './SettingsPage.css';
 
 type SettingsTab = 'alerts' | 'pricing' | 'appearance';
 
@@ -28,63 +30,111 @@ function resolveTab(raw: string | null): SettingsTab {
   return 'alerts';
 }
 
+function summarizeUnpriced(data: UnpricedModelsResponse | null, error: string | null, loading: boolean): QuickPricingFillMeta {
+  if (!data || error) {
+    return {
+      loaded: !loading && !error && data !== null,
+      hasError: Boolean(error),
+      busy: false,
+      remainingCount: 0,
+      batchCount: 0,
+      coveragePercent: 0,
+    };
+  }
+  const items = Array.isArray(data.items) ? data.items : [];
+  const batchCount = items.filter(
+    (item) => item.canApplyDirectly && item.modelId && item.suggestedInputPricePerMillion != null && item.suggestedOutputPricePerMillion != null,
+  ).length;
+  return {
+    loaded: true,
+    hasError: false,
+    busy: false,
+    remainingCount: items.length,
+    batchCount,
+    coveragePercent: Math.min(100, Math.max(0, data.coveragePercent ?? 0)),
+  };
+}
+
 export function SettingsPage() {
   let canWrite = true;
+  let tenantId: string | undefined;
   try {
     const { tenant } = useAuth();
     canWrite = canUseCapability(tenant?.role, 'configWrite');
+    tenantId = tenant?.id;
   } catch {
     canWrite = true;
+    tenantId = undefined;
   }
 
+  const unpricedCacheKey = `unpriced-models:${tenantId ?? 'default'}`;
   const q = useQuery();
   const tab = resolveTab(q.get('tab'));
   const { preference, resolved, setPreference } = useThemePreference();
 
   const barkRef = useRef<BarkAlertCenterHandle>(null);
   const pricingRef = useRef<QuickPricingFillHandle>(null);
-  const [barkBusy, setBarkBusy] = useState(false);
-  const [pricingMeta, setPricingMeta] = useState<QuickPricingFillMeta>({
-    loaded: false,
-    hasError: false,
-    busy: false,
-    remainingCount: 0,
-    batchCount: 0,
-    coveragePercent: 0,
-  });
+  const unpricedSeq = useRef(0);
 
-  // 默认停在「手机提醒（Bark）」页签时也预取一次缺价数量，避免「补齐模型单价」页签角标在点开前一直为空
-  useEffect(() => {
-    if (tab === 'pricing') return;
-    let alive = true;
-    void getUnpricedModels()
-      .then((res) => {
-        if (!alive || !res.success || !res.data || !Array.isArray(res.data.items)) return;
-        const items = res.data.items;
-        const batchCount = items.filter(
-          (item) => item.canApplyDirectly && item.modelId && item.suggestedInputPricePerMillion != null && item.suggestedOutputPricePerMillion != null,
-        ).length;
-        setPricingMeta((prev) => ({
-          ...prev,
-          loaded: true,
-          hasError: false,
-          remainingCount: items.length,
-          batchCount,
-          coveragePercent: Math.min(100, Math.max(0, res.data.coveragePercent ?? 0)),
-        }));
-      })
-      .catch(() => {
-        /* 静默降级：切到补价页签时由 QuickPricingFillPanel 给出可恢复报错 */
+  const [barkBusy, setBarkBusy] = useState(false);
+  const [unpricedData, setUnpricedData] = useState<UnpricedModelsResponse | null>(
+    () => readViewCache<UnpricedModelsResponse>(unpricedCacheKey)?.value ?? null,
+  );
+  const [unpricedLoading, setUnpricedLoading] = useState(() => !readViewCache<UnpricedModelsResponse>(unpricedCacheKey));
+  const [unpricedRefreshing, setUnpricedRefreshing] = useState(false);
+  const [unpricedError, setUnpricedError] = useState<string | null>(null);
+  const [pricingMeta, setPricingMeta] = useState<QuickPricingFillMeta>(() =>
+    summarizeUnpriced(readViewCache<UnpricedModelsResponse>(unpricedCacheKey)?.value ?? null, null, !readViewCache<UnpricedModelsResponse>(unpricedCacheKey)),
+  );
+
+  // 统一在页级获取一次缺价模型清单，页签间切来切去直接复用，不再重复发起二次请求
+  const loadUnpriced = useCallback(async () => {
+    const seq = ++unpricedSeq.current;
+    setUnpricedRefreshing(true);
+    setUnpricedError(null);
+    const res = await getUnpricedModels().catch(() => ({
+      success: false as const,
+      data: null,
+      error: { code: 'NETWORK_ERROR', message: '缺价模型读取中断，请稍后重试' },
+    }));
+    if (unpricedSeq.current !== seq) return;
+    setUnpricedLoading(false);
+    setUnpricedRefreshing(false);
+    if (!res.success || !res.data || !Array.isArray(res.data.items)) {
+      const msg = res.error?.message || '缺价模型加载失败';
+      invalidateViewCache(unpricedCacheKey);
+      setUnpricedData(null);
+      setUnpricedError(msg);
+      setPricingMeta({
+        loaded: false,
+        hasError: true,
+        busy: false,
+        remainingCount: 0,
+        batchCount: 0,
+        coveragePercent: 0,
       });
+      return;
+    }
+    writeViewCache(unpricedCacheKey, res.data);
+    setUnpricedData(res.data);
+    setUnpricedError(null);
+    setPricingMeta((prev) => ({
+      ...summarizeUnpriced(res.data, null, false),
+      busy: prev.busy,
+    }));
+  }, [unpricedCacheKey]);
+
+  useEffect(() => {
+    void loadUnpriced();
     return () => {
-      alive = false;
+      unpricedSeq.current += 1;
     };
-  }, [tab]);
+  }, [loadUnpriced]);
 
   const pageMarker = tab === 'pricing' ? 'pricing-page' : tab === 'appearance' ? 'appearance-page' : 'alerts-page';
 
   return (
-    <div className="a3-page lg-theme-settings" data-a3={pageMarker} data-ready="true">
+    <div className="a3-page" data-a3={pageMarker} data-ready="true">
       <PageHead
         title="提醒与费用校准"
         meta={<span>常用规则已按推荐值配好，打开开关或点一下即可用</span>}
@@ -104,7 +154,7 @@ export function SettingsPage() {
               type="button"
               className="a3-btn is-primary"
               data-a3="fill-all-prices-btn"
-              disabled={pricingMeta.busy || pricingMeta.batchCount === 0}
+              disabled={pricingMeta.busy || pricingMeta.hasError || pricingMeta.batchCount === 0}
               onClick={() => void pricingRef.current?.applyAll()}
             >
               {pricingMeta.loaded && !pricingMeta.hasError && pricingMeta.remainingCount === 0 ? '已全部填好' : '按参考价一键填好'}
@@ -156,6 +206,13 @@ export function SettingsPage() {
             flat
             showWhenComplete
             hideHeaderAction
+            external={{
+              data: unpricedData,
+              loading: unpricedLoading,
+              refreshing: unpricedRefreshing,
+              error: unpricedError,
+              reload: loadUnpriced,
+            }}
             onMetaChange={setPricingMeta}
           />
         ) : (
@@ -164,7 +221,7 @@ export function SettingsPage() {
               <h2>界面外观</h2>
               <span className="a3-small a3-t2">当前显示为{resolved === 'light' ? '浅色' : '深色'}，仅影响当前浏览器</span>
             </div>
-            <div className="pg-theme-list lg-theme-options" role="radiogroup" aria-label="界面主题">
+            <div className="pg-theme-list" role="radiogroup" aria-label="界面主题">
               {THEME_OPTIONS.map((option) => {
                 const Icon = option.icon;
                 return (
@@ -179,7 +236,7 @@ export function SettingsPage() {
                       checked={preference === option.value}
                       onChange={() => setPreference(option.value)}
                     />
-                    <Icon size={18} />
+                    <Icon size={18} aria-hidden="true" />
                     <span>
                       <strong>{option.label}</strong>
                       <small>{option.description}</small>

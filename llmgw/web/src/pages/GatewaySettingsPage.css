@@ -1,20 +1,274 @@
-.lg-gateway-settings .lg-gws-card {
-  padding: 16px 0 !important;
-  border: 0 !important;
-  border-top: 1px solid var(--border-subtle) !important;
-  border-radius: 0 !important;
-  background: transparent !important;
-  box-shadow: none !important;
+/* 服务网关设置（/gateway-settings · A3 安静精密两栏布局）。
+ * 复用 theme.css 与 a3.css 语义令牌：零 !important、零死选择器、零硬编码字号与色值。 */
+
+.lg-gateway-settings .a3-notice.is-ok {
+  background: color-mix(in srgb, var(--ok) 10%, var(--bg-surface));
+  color: var(--ok);
 }
-.lg-gateway-settings .lg-gws-sources { gap: 8px 20px; margin-top: 12px; }
-.lg-gateway-settings .lg-gws-sources label { display: flex; gap: 10px; padding-block: 8px; min-height: 44px; cursor: pointer; align-items: flex-start; }
-.lg-gateway-settings .lg-gws-sources input[type='radio'] { margin-top: 5px; accent-color: var(--accent); }
-.lg-gateway-settings .lg-gws-sources strong { font-size: var(--fs-body); font-weight: 600; }
-.lg-gateway-settings .lg-gws-sources small { display: block; color: var(--text-secondary); line-height: 1.6; margin-top: 4px; }
-.lg-gateway-settings .lg-gws-sources .is-active strong { color: var(--accent); }
-.lg-gateway-settings .lg-gws-facts { margin-top: 16px; gap: 20px; }
-.lg-gateway-settings .lg-gws-facts > div { padding: 0; background: transparent !important; border: 0; box-shadow: none; }
-.lg-gws-impact { padding-top: 16px; margin-top: 16px; border-top: 1px solid var(--border-subtle); color: var(--text-primary); }
-.lg-gws-current-state, .lg-gws-save-feedback { margin-top: 8px; color: var(--text-secondary); font-size: var(--fs-secondary); }
-.lg-gateway-settings .lg-gws-actions { padding-top: 12px; margin-top: 12px; }
-.lg-gws-test-cost { margin-top: 12px; color: var(--text-secondary); font-size: var(--fs-secondary); }
+
+.lg-gateway-settings .gws-inline-notice {
+  margin: 16px 0 0;
+}
+
+.lg-gateway-settings .gws-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.55fr) minmax(260px, 1fr);
+  gap: 36px;
+  padding: 22px 32px 36px;
+  margin-top: 18px;
+  border-top: 1px solid var(--a3-line-soft);
+  align-items: start;
+}
+
+.lg-gateway-settings .gws-main {
+  min-width: 0;
+}
+
+.lg-gateway-settings .gws-aside {
+  min-width: 0;
+  border-left: 1px solid var(--a3-line-soft);
+  padding-left: 28px;
+}
+
+.lg-gateway-settings .gws-sec-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.lg-gateway-settings .gws-sec-head h2 {
+  margin: 0;
+  font-size: var(--fs-heading);
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.lg-gateway-settings .gws-sec-sub {
+  margin: 4px 0 0;
+  font-size: var(--fs-secondary);
+  color: var(--a3-t2);
+  line-height: 1.55;
+}
+
+.lg-gateway-settings .gws-mode-cards {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 14px;
+}
+
+.lg-gateway-settings .gws-mode-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--a3-line);
+  border-radius: var(--radius);
+  background: var(--bg-page);
+  cursor: pointer;
+  transition: border-color 0.12s ease, background 0.12s ease;
+}
+
+.lg-gateway-settings .gws-mode-card:hover {
+  border-color: var(--border-strong);
+}
+
+.lg-gateway-settings .gws-mode-card.is-active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.lg-gateway-settings .gws-mode-card input[type='radio'] {
+  margin-top: 3px;
+  accent-color: var(--accent);
+  flex-shrink: 0;
+}
+
+.lg-gateway-settings .gws-mode-text {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.lg-gateway-settings .gws-mode-text strong {
+  font-size: var(--fs-secondary);
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.lg-gateway-settings .gws-mode-card.is-active .gws-mode-text strong {
+  color: var(--accent);
+}
+
+.lg-gateway-settings .gws-mode-text small {
+  font-size: var(--fs-secondary);
+  color: var(--a3-t2);
+  line-height: 1.45;
+}
+
+.lg-gateway-settings .gws-model-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr);
+  gap: 12px;
+  margin-top: 16px;
+}
+
+.lg-gateway-settings .gws-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.lg-gateway-settings .gws-field > span {
+  font-size: var(--fs-secondary);
+  font-weight: 500;
+  color: var(--a3-t2);
+}
+
+.lg-gateway-settings .gws-control {
+  width: 100%;
+  min-width: 0;
+  height: var(--control-h);
+  padding: 0 10px;
+  border: 1px solid var(--a3-line);
+  border-radius: var(--radius);
+  background: var(--bg-input);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: var(--fs-secondary);
+}
+
+.lg-gateway-settings .gws-control:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--a3-sel);
+}
+
+.lg-gateway-settings .gws-control:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.lg-gateway-settings .gws-field-hint {
+  margin: 8px 0 0;
+  font-size: var(--fs-secondary);
+  color: var(--a3-t2);
+  line-height: 1.5;
+}
+
+.lg-gateway-settings .gws-compat-box {
+  margin-top: 14px;
+  padding: 12px 14px;
+  border-radius: var(--radius);
+  background: var(--bg-page);
+  border: 1px solid var(--a3-line-soft);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.lg-gateway-settings .gws-compat-val {
+  font-size: var(--fs-body);
+  font-weight: 500;
+  color: var(--text-primary);
+}
+
+.lg-gateway-settings .gws-consumers-block {
+  margin-top: 24px;
+}
+
+.lg-gateway-settings .gws-impact-line {
+  margin: 6px 0 0;
+  font-size: var(--fs-secondary);
+  color: var(--a3-t2);
+  line-height: 1.55;
+}
+
+.lg-gateway-settings .gws-line-list {
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
+  border-top: 1px solid var(--a3-line-soft);
+}
+
+.lg-gateway-settings .gws-line-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--a3-line-soft);
+  font-size: var(--fs-secondary);
+}
+
+.lg-gateway-settings .gws-line-row > span {
+  color: var(--text-primary);
+  font-weight: 500;
+}
+
+.lg-gateway-settings .gws-kv {
+  display: grid;
+  grid-template-columns: 104px minmax(0, 1fr);
+  row-gap: 14px;
+  column-gap: 12px;
+  margin: 14px 0 0;
+  font-size: var(--fs-secondary);
+}
+
+.lg-gateway-settings .gws-kv dt {
+  color: var(--a3-t2);
+  padding-top: 1px;
+}
+
+.lg-gateway-settings .gws-kv dd {
+  margin: 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.lg-gateway-settings .gws-kv dd > small {
+  color: var(--a3-t3);
+  font-size: var(--fs-secondary);
+  line-height: 1.5;
+}
+
+.lg-gateway-settings .gws-help-list {
+  display: grid;
+  gap: 8px;
+  font-size: var(--fs-secondary);
+  line-height: 1.55;
+}
+
+.lg-gateway-settings .gws-help-list p {
+  margin: 0;
+}
+
+@media (max-width: 860px) {
+  .lg-gateway-settings .gws-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 24px;
+    padding: 16px 16px 28px;
+    margin-top: 14px;
+  }
+
+  .lg-gateway-settings .gws-aside {
+    border-left: 0;
+    border-top: 1px solid var(--a3-line-soft);
+    padding-left: 0;
+    padding-top: 20px;
+  }
+
+  .lg-gateway-settings .gws-mode-cards,
+  .lg-gateway-settings .gws-model-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

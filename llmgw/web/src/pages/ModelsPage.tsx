@@ -683,10 +683,24 @@ export function ModelsPage() {
     });
   }
 
-  // 初次读取与读取失败态（A-06：不白屏、保留 URL 参数可重试）
+  // 初次读取与读取失败态（A-06：保留页头与页签稳住壳体坐标，只在表区渲染骨架或失败重试）
   if (!models) {
     return (
       <div className="a3-page" data-a3="models-page">
+        <PageHead
+          title="上游模型"
+          actions={canWrite ? (
+            <>
+              <button type="button" className="a3-btn" disabled>
+                <Download className="a3-ic-sm" />从上游导入
+              </button>
+              <button type="button" className="a3-btn is-primary" data-a3="add-model" disabled>
+                <Plus className="a3-ic-sm" />添加模型
+              </button>
+            </>
+          ) : undefined}
+        />
+        <UpstreamTabs active="models" />
         <LoadState error={loadError} onRetry={loadError ? () => reloadAll() : undefined} variant="table" columns={6} />
       </div>
     );

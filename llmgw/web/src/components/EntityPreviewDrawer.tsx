@@ -164,7 +164,7 @@ const triggerStyle: React.CSSProperties = {
 const portalStyle: React.CSSProperties = {
   position: 'fixed',
   inset: 0,
-  zIndex: 1200,
+  zIndex: 'var(--z-preview-drawer)' as unknown as number,
   display: 'flex',
   justifyContent: 'flex-end',
 };
@@ -317,9 +317,9 @@ const securityStyle: React.CSSProperties = {
 
 function statusStyle(tone: 'neutral' | 'good' | 'warning' = 'neutral'): React.CSSProperties {
   const colors = tone === 'good'
-    ? { color: '#3fb950', background: 'rgba(63,185,80,0.14)' }
+    ? { color: 'var(--ok)', background: 'var(--ok-bg)' }
     : tone === 'warning'
-      ? { color: '#d29922', background: 'rgba(210,153,34,0.14)' }
+      ? { color: 'var(--warn-text)', background: 'var(--warn-bg)' }
       : { color: 'var(--text-secondary)', background: 'var(--bg-surface)' };
   return {
     ...colors,

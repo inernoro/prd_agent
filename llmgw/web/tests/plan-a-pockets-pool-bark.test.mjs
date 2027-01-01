@@ -318,9 +318,10 @@ test('方案A前端闭环：三口袋组抽屉、扁平四策略模型池、调�
     await act(async () => rrCard.click());
     assert.equal(state.updatedStrategy, 'round_robin');
 
-    const quickRmBtns = [...document.querySelectorAll('button')].filter((b) => b.textContent.includes('快速移除'));
-    assert.ok(quickRmBtns.length >= 2);
-    await act(async () => quickRmBtns[1].click());
+    assert.equal(document.querySelectorAll('.lg-logical-model-route-detail').length, 2, '上游线路应只渲染一次、不再重复绘制两遍');
+    const rmBtns = [...document.querySelectorAll('button')].filter((b) => b.textContent.trim() === '删除线路');
+    assert.ok(rmBtns.length >= 2);
+    await act(async () => rmBtns[1].click());
     const confirmDelBtn = [...document.querySelectorAll('button')].find((b) => b.textContent.trim() === '确认删除');
     assert.ok(confirmDelBtn, '应打开 SmartDeleteDialog 确认删除');
     await act(async () => confirmDelBtn.click());

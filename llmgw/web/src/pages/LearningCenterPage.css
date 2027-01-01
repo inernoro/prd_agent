@@ -1,3 +1,13 @@
+/* 学习中心（/learn · A3 扁平风格）。
+ * 仅保留活跃规则，零死选择器，严格复用 --radius-md / --fs-* 与 400/500/600 字重。 */
+
+.lg-learn-page .lg-learn-body {
+  padding: 20px 32px 36px;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
 .lg-learn-page .lg-story-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -10,8 +20,8 @@
   gap: 10px;
   min-width: 0;
   padding: 14px;
-  background: var(--bg-surface);
-  border: 1px solid var(--border-subtle);
+  background: var(--bg-page);
+  border: 1px solid var(--a3-line);
   border-radius: var(--radius-md);
 }
 
@@ -30,7 +40,7 @@
   min-width: 0;
   color: var(--text-primary);
   font-size: var(--fs-body);
-  font-weight: 650;
+  font-weight: 600;
 }
 
 .lg-learn-page .lg-story-card-icon {
@@ -41,7 +51,8 @@
   height: 28px;
   flex: 0 0 auto;
   border-radius: var(--radius-sm);
-  background: var(--bg-elevated);
+  background: var(--bg-surface);
+  border: 1px solid var(--a3-line-soft);
   color: var(--text-secondary);
 }
 
@@ -72,8 +83,8 @@
 }
 
 .lg-learn-page #first-request {
-  border-bottom: 1px solid var(--border-subtle);
-  padding-bottom: 16px;
+  border-bottom: 1px solid var(--a3-line-soft);
+  padding-bottom: 18px;
 }
 
 .lg-learn-page .lg-topic-grid {
@@ -81,7 +92,7 @@
 }
 
 .lg-learn-page .lg-topic-grid a:hover {
-  background: var(--bg-elevated);
+  background: var(--a3-hover);
 }
 
 .lg-learn-page .lg-topic-grid :target {
@@ -92,6 +103,12 @@
 .lg-learn-page .lg-topic-grid a:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 4px;
+}
+
+@media (max-width: 860px) {
+  .lg-learn-page .lg-learn-body {
+    padding: 16px 16px 28px;
+  }
 }
 
 @media (max-width: 760px) {

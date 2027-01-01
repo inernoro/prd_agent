@@ -90,6 +90,7 @@ import {
   useQuery,
 } from '@/components/a3/kit';
 import { KeyTestDrawer, ReplaceKeyDrawer, RotationDrawer, keyPrimaryLabel, type KeyTarget } from '@/components/a3/KeyFlow';
+import { InlineRefreshBadge } from '@/components/a3/PageSkeleton';
 import {
   ProviderBulkMaintenance,
   ProviderCreateDrawer,
@@ -162,6 +163,16 @@ function platformTypeLabel(value: string) {
   return ({ openai: 'OpenAI 兼容', claude: 'Claude 兼容' } as Record<string, string>)[value] || value || '未配置';
 }
 
+type PlatformsViewCache = {
+  items?: PlatformItem[];
+  overview?: Array<[string, ProviderKeyOverview]>;
+  revealFp?: boolean;
+  ownedModels?: ModelItem[];
+  logicalModels?: LogicalModelItem[];
+  pocketGroups?: PocketGroupItem[];
+  barkSummary?: BarkAlertSettings | null;
+};
+
 export function PlatformsPage({ section = 'provider' }: { section?: PlatformSection }) {
   const { tenant, user } = useAuth();
   const canWrite = canUseCapability(tenant?.role, 'configWrite');
@@ -170,17 +181,16 @@ export function PlatformsPage({ section = 'provider' }: { section?: PlatformSect
   const q = useQuery();
 
   const cacheKey = `platforms:${tenant?.id ?? 'default'}:${tenant?.role ?? ''}:${user?.username ?? ''}`;
-  const cachedView = useMemo(() => readViewCache<{
-    items: PlatformItem[];
-    overview?: Array<[string, ProviderKeyOverview]>;
-    revealFp?: boolean;
-    ownedModels?: ModelItem[];
-    logicalModels?: LogicalModelItem[];
-    pocketGroups?: PocketGroupItem[];
-  }>(cacheKey)?.value ?? null, [cacheKey]);
+  const cachedView = useMemo(() => readViewCache<PlatformsViewCache>(cacheKey)?.value ?? null, [cacheKey]);
+
+  const patchCache = useCallback((patch: Partial<PlatformsViewCache>) => {
+    const prev = readViewCache<PlatformsViewCache>(cacheKey)?.value ?? {};
+    writeViewCache<PlatformsViewCache>(cacheKey, { ...prev, ...patch });
+  }, [cacheKey]);
 
   const [items, setItems] = useState<PlatformItem[] | null>(() => cachedView?.items ?? null);
   const [error, setError] = useState<string | null>(null);
+  const [revalidating, setRevalidating] = useState(false);
   const [overviewMap, setOverviewMap] = useState<Map<string, ProviderKeyOverview>>(
     () => new Map(cachedView?.overview ?? []),
   );
@@ -192,7 +202,7 @@ export function PlatformsPage({ section = 'provider' }: { section?: PlatformSect
   );
   const [logicalModels, setLogicalModels] = useState<LogicalModelItem[]>(() => cachedView?.logicalModels ?? []);
   const [pocketGroups, setPocketGroups] = useState<PocketGroupItem[]>(() => cachedView?.pocketGroups ?? []);
-  const [barkSummary, setBarkSummary] = useState<BarkAlertSettings | null>(null);
+  const [barkSummary, setBarkSummary] = useState<BarkAlertSettings | null>(() => cachedView?.barkSummary ?? null);
 
   const [busyId, setBusyId] = useState<string | null>(null);
   const [verifyingAll, setVerifyingAll] = useState(false);
@@ -217,16 +227,19 @@ export function PlatformsPage({ section = 'provider' }: { section?: PlatformSect
       const res = await getProviderKeyOverview();
       if (!isAlive()) return;
       if (res.success && res.data && Array.isArray(res.data.items)) {
-        setOverviewMap(new Map(res.data.items.map((item) => [item.platformId, item])));
-        setRevealFp(res.data.revealFingerprint !== false);
+        const entries: Array<[string, ProviderKeyOverview]> = res.data.items.map((item) => [item.platformId, item]);
+        const nextReveal = res.data.revealFingerprint !== false;
+        setOverviewMap(new Map(entries));
+        setRevealFp(nextReveal);
+        patchCache({ overview: entries, revealFp: nextReveal });
       }
     } catch {
       /* getProviderKeyOverview 失败时优雅降级为仅用 getPlatforms() 数据（A-06） */
     }
-  }, []);
+  }, [patchCache]);
 
   const refreshOwnedModels = useCallback(async (isAlive: () => boolean = () => true) => {
-    setModelsState('loading');
+    setModelsState((prev) => (prev === 'ready' ? 'ready' : 'loading'));
     try {
       const [models, logical] = await Promise.all([getModels(), getLogicalModels()]);
       if (!isAlive()) return;
@@ -237,33 +250,37 @@ export function PlatformsPage({ section = 'provider' }: { section?: PlatformSect
       setOwnedModels(models.data.items);
       setLogicalModels(logical.data.items);
       setModelsState('ready');
+      patchCache({ ownedModels: models.data.items, logicalModels: logical.data.items });
     } catch {
       if (isAlive()) setModelsState('error');
     }
-  }, []);
+  }, [patchCache]);
 
   const reloadPlatforms = useCallback(async (isAlive: () => boolean = () => true) => {
     setError(null);
+    setRevalidating(true);
     try {
       const res = await getPlatforms();
       if (!isAlive()) return;
       if (res.success) {
         setItems(res.data.items);
-        const prev = readViewCache<Record<string, unknown>>(cacheKey)?.value ?? {};
-        writeViewCache(cacheKey, { ...prev, items: res.data.items });
+        patchCache({ items: res.data.items });
       } else {
         setError(res.error?.message || '读取供应方列表没有成功');
       }
     } catch {
       if (isAlive()) setError('读取供应方列表时网络中断');
+    } finally {
+      if (isAlive()) setRevalidating(false);
     }
-  }, [cacheKey]);
+  }, [patchCache]);
 
   const loadPocketAndBark = useCallback(async (isAlive: () => boolean = () => true) => {
     try {
       const pgRes = await getPocketGroups();
       if (isAlive() && pgRes.success && Array.isArray(pgRes.data?.items)) {
         setPocketGroups(pgRes.data.items);
+        patchCache({ pocketGroups: pgRes.data.items });
       }
     } catch { /* ignore */ }
     if (canWrite) {
@@ -271,10 +288,11 @@ export function PlatformsPage({ section = 'provider' }: { section?: PlatformSect
         const bRes = await getBarkAlertSettings();
         if (isAlive() && bRes.success && Array.isArray(bRes.data?.devices)) {
           setBarkSummary(bRes.data);
+          patchCache({ barkSummary: bRes.data });
         }
       } catch { /* ignore */ }
     }
-  }, [canWrite]);
+  }, [canWrite, patchCache]);
 
   const reloadAll = useCallback(() => {
     void reloadPlatforms();
@@ -294,7 +312,7 @@ export function PlatformsPage({ section = 'provider' }: { section?: PlatformSect
       if (alive && res?.success) setPresets(res.data.items);
     });
     return () => { alive = false; };
-  }, [reloadPlatforms, loadKeyOverview, refreshOwnedModels]);
+  }, [reloadPlatforms, loadKeyOverview, refreshOwnedModels, loadPocketAndBark]);
 
   // 兼容旧深链 ?providerId=<id>&providerTab=connection|models|activity
   const expandedModelsFor = useMemo(() => {
@@ -415,8 +433,11 @@ export function PlatformsPage({ section = 'provider' }: { section?: PlatformSect
     try {
       const res = await verifyProviderKeys();
       if (res.success && res.data && Array.isArray(res.data.items)) {
-        setOverviewMap(new Map(res.data.items.map((item) => [item.platformId, item])));
-        setRevealFp(res.data.revealFingerprint !== false);
+        const entries: Array<[string, ProviderKeyOverview]> = res.data.items.map((item) => [item.platformId, item]);
+        const nextReveal = res.data.revealFingerprint !== false;
+        setOverviewMap(new Map(entries));
+        setRevealFp(nextReveal);
+        patchCache({ overview: entries, revealFp: nextReveal });
         setToast(`已完成 ${res.data.items.length} 个供应方的密钥鉴权验证`);
       } else {
         setToast((!res.success && res.error?.message) || '批量验证密钥未成功，请稍后重试');
@@ -480,7 +501,11 @@ export function PlatformsPage({ section = 'provider' }: { section?: PlatformSect
   }
 
   async function handleCreatedProvider(created: PlatformItem) {
-    setItems((prev) => [...(prev || []), created]);
+    setItems((prev) => {
+      const next = [...(prev || []), created];
+      patchCache({ items: next });
+      return next;
+    });
     closeDrawer();
     setToast(`供应方「${created.name}」已保存，正在测试连接…`);
     void loadKeyOverview();
@@ -506,7 +531,11 @@ export function PlatformsPage({ section = 'provider' }: { section?: PlatformSect
     const res = await setPlatformEnabled(p.id, enabled);
     setBusyId(null);
     if (res.success) {
-      setItems((prev) => (prev ? prev.map((x) => (x.id === p.id ? res.data : x)) : prev));
+      setItems((prev) => {
+        const next = prev ? prev.map((x) => (x.id === p.id ? res.data : x)) : prev;
+        if (next) patchCache({ items: next });
+        return next;
+      });
       setToast(`已${res.data.enabled ? '启用' : '停用'}平台「${res.data.name}」`);
     } else {
       setToast(res.error?.message || '操作失败');
@@ -519,7 +548,11 @@ export function PlatformsPage({ section = 'provider' }: { section?: PlatformSect
     const res = await claimPlatformToGateway(p.id);
     setBusyId(null);
     if (res.success) {
-      setItems((prev) => (prev ? prev.map((x) => (x.id === res.data.id ? res.data : x)) : prev));
+      setItems((prev) => {
+        const next = prev ? prev.map((x) => (x.id === res.data.id ? res.data : x)) : prev;
+        if (next) patchCache({ items: next });
+        return next;
+      });
       setToast(`已将「${res.data.name}」认领到网关配置`);
       void loadKeyOverview();
     } else {
@@ -536,7 +569,11 @@ export function PlatformsPage({ section = 'provider' }: { section?: PlatformSect
     const res = await deletePlatformApiKey(p.id);
     setBusyId(null);
     if (res.success) {
-      setItems((prev) => (prev ? prev.map((x) => (x.id === res.data.id ? res.data : x)) : prev));
+      setItems((prev) => {
+        const next = prev ? prev.map((x) => (x.id === res.data.id ? res.data : x)) : prev;
+        if (next) patchCache({ items: next });
+        return next;
+      });
       setToast(`已删除「${res.data.name}」的通讯密钥`);
       void loadKeyOverview();
     } else {
@@ -579,7 +616,11 @@ export function PlatformsPage({ section = 'provider' }: { section?: PlatformSect
     const res = await updatePlatform(p.id, payload);
     setBusyId(null);
     if (res.success) {
-      setItems((prev) => (prev ? prev.map((x) => (x.id === res.data.id ? res.data : x)) : prev));
+      setItems((prev) => {
+        const next = prev ? prev.map((x) => (x.id === res.data.id ? res.data : x)) : prev;
+        if (next) patchCache({ items: next });
+        return next;
+      });
       setEditId(null);
       setToast(`已保存「${res.data.name}」`);
     } else {
@@ -727,6 +768,7 @@ export function PlatformsPage({ section = 'provider' }: { section?: PlatformSect
               <b style={attnRows.length > 0 ? { color: 'inherit' } : undefined}>{attnRows.length}</b> 把需要处理
             </span>
             <span>每 30 分钟自动验证</span>
+            {revalidating ? <InlineRefreshBadge label="正在同步供应方数据" /> : null}
           </>
         }
         actions={
@@ -1072,7 +1114,11 @@ export function PlatformsPage({ section = 'provider' }: { section?: PlatformSect
         hasProviders={mergedRows.length > 0}
         onToast={setToast}
         onDone={(onlyMissing) => {
-          setItems((prev) => (prev ? prev.map((p) => (p.authority === 'llm_gateway' && (!onlyMissing || !p.hasKey) ? { ...p, hasKey: true } : p)) : prev));
+          setItems((prev) => {
+            const next = prev ? prev.map((p) => (p.authority === 'llm_gateway' && (!onlyMissing || !p.hasKey) ? { ...p, hasKey: true } : p)) : prev;
+            if (next) patchCache({ items: next });
+            return next;
+          });
           void loadKeyOverview();
         }}
       />
@@ -1121,7 +1167,11 @@ export function PlatformsPage({ section = 'provider' }: { section?: PlatformSect
                 onSave={async (proxy) => {
                   const res = await updatePlatform(p.id, { proxy });
                   if (res.success) {
-                    setItems((cur) => cur?.map((item) => (item.id === p.id ? res.data : item)) ?? cur);
+                    setItems((cur) => {
+                      const next = cur?.map((item) => (item.id === p.id ? res.data : item)) ?? cur;
+                      if (next) patchCache({ items: next });
+                      return next;
+                    });
                     setToast(`已更新「${p.name}」的连接方式`);
                   }
                   return res;
@@ -1347,7 +1397,11 @@ export function PlatformsPage({ section = 'provider' }: { section?: PlatformSect
             provider={row.p}
             onClose={closeDrawer}
             onSaved={(updated) => {
-              setItems((prev) => (prev ? prev.map((x) => (x.id === updated.id ? updated : x)) : prev));
+              setItems((prev) => {
+                const next = prev ? prev.map((x) => (x.id === updated.id ? updated : x)) : prev;
+                if (next) patchCache({ items: next });
+                return next;
+              });
               setToast(`已更新「${updated.name}」的连接方式`);
               closeDrawer();
             }}
@@ -1364,7 +1418,11 @@ export function PlatformsPage({ section = 'provider' }: { section?: PlatformSect
             fallbackName={row.p.name}
             onClose={closeDrawer}
             onDeleted={(result) => {
-              setItems((prev) => (prev ? prev.filter((x) => x.id !== row.p.id) : prev));
+              setItems((prev) => {
+                const next = prev ? prev.filter((x) => x.id !== row.p.id) : prev;
+                if (next) patchCache({ items: next });
+                return next;
+              });
               setTestResult((prev) => {
                 const next = { ...prev };
                 delete next[row.p.id];

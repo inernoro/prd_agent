@@ -2,7 +2,7 @@
   供应方页配套功能抽屉（添加供应方、网络诊断、出口线路设置、删除供应方）。
   视觉规则遵循 A3：只用 theme.css 七档字阶与令牌，字重 400 / 600，写操作带单次锁。
 */
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { Link } from 'react-router-dom';
 import { Activity, AlertTriangle, Download, Globe, KeyRound, Layers, Loader2, Pencil, Power, RotateCw, Server, ShieldCheck, Trash2, X } from 'lucide-react';
 import { bulkRotateApiKeys, createPlatform, deletePlatform, listRotationTests, testUpstreamNetwork, updatePlatform } from '@/lib/api';
@@ -22,6 +22,11 @@ import { useDialogs } from '@/components/ConfirmDialog';
 import { useToolbarPopover } from '@/lib/toolbarPopover';
 import { Dot, Drawer, Menu, Sec, Tag, fmtWhen } from './kit';
 import { keyPrimaryLabel } from './KeyFlow';
+
+const DRAWER_INPUT_STYLE: CSSProperties = {
+  minHeight: 'var(--control-h)',
+  height: 'var(--control-h)',
+};
 
 export function ProviderCreateDrawer({
   presets,
@@ -155,6 +160,7 @@ export function ProviderCreateDrawer({
               <span>名称</span>
               <input
                 className="a3-input"
+                style={DRAWER_INPUT_STYLE}
                 required
                 aria-label="新建供应方名称"
                 value={draft.name}
@@ -166,6 +172,7 @@ export function ProviderCreateDrawer({
               <span>接口类型</span>
               <select
                 className="a3-input"
+                style={DRAWER_INPUT_STYLE}
                 aria-label="新建接口类型"
                 value={draft.platformType}
                 onChange={(e) => setDraft((v) => ({ ...v, platformType: e.target.value as CreatePlatformRequest['platformType'] }))}
@@ -178,6 +185,7 @@ export function ProviderCreateDrawer({
               <span>API 地址</span>
               <input
                 className="a3-input a3-mono-main"
+                style={DRAWER_INPUT_STYLE}
                 required
                 type="url"
                 aria-label="新建 API 地址"
@@ -189,7 +197,8 @@ export function ProviderCreateDrawer({
             <label className="a3-field">
               <span>最大并发</span>
               <input
-                className="a3-input"
+                className="a3-input a3-num"
+                style={DRAWER_INPUT_STYLE}
                 required
                 type="number"
                 min={1}
@@ -203,6 +212,7 @@ export function ProviderCreateDrawer({
               <span>供应方标识（可选）</span>
               <input
                 className="a3-input"
+                style={DRAWER_INPUT_STYLE}
                 aria-label="新建供应方标识"
                 value={draft.providerId || ''}
                 onChange={(e) => setDraft((v) => ({ ...v, providerId: e.target.value }))}
@@ -213,6 +223,7 @@ export function ProviderCreateDrawer({
               <span>备注（可选）</span>
               <input
                 className="a3-input"
+                style={DRAWER_INPUT_STYLE}
                 aria-label="新建备注"
                 value={draft.remark || ''}
                 onChange={(e) => setDraft((v) => ({ ...v, remark: e.target.value }))}
@@ -306,7 +317,15 @@ export function ProviderNetworkDiagDrawer({
             const canTest = p.authority === 'llm_gateway' && !!p.apiUrl;
             return (
               <div className="a3-line-item" key={p.id}>
-                <Dot tone={!p.enabled ? 'off' : st?.error ? 'err' : st?.result ? (st.result.successCount === st.result.sampleCount ? 'ok' : 'warn') : 'off'} />
+                {!p.enabled ? (
+                  <Dot tone="off" />
+                ) : st?.error ? (
+                  <Dot tone="err" />
+                ) : st?.result && st.result.successCount < st.result.sampleCount ? (
+                  <Dot tone="warn" />
+                ) : (
+                  <Dot tone="off" />
+                )}
                 <span className="a3-grow">
                   <span>{p.name}</span>
                   <span className="a3-gap" />
@@ -324,7 +343,7 @@ export function ProviderNetworkDiagDrawer({
                   <Tag tone="warn">{p.authority !== 'llm_gateway' ? '待认领' : '缺地址'}</Tag>
                 ) : null}
                 {canTest ? (
-                  <button type="button" className="a3-btn is-sm is-ghost" disabled={st?.busy} onClick={() => void probeOne(p)}>
+                  <button type="button" className="a3-btn is-ghost" disabled={st?.busy} onClick={() => void probeOne(p)}>
                     <Globe className="a3-ic-sm" />采样
                   </button>
                 ) : null}
@@ -487,6 +506,7 @@ export function ProviderDeleteDrawer({
           <span>请输入「{provider.name}」确认删除</span>
           <input
             className="a3-input"
+            style={DRAWER_INPUT_STYLE}
             aria-label="确认请输入平台名"
             value={typed}
             disabled={busy}
@@ -693,25 +713,34 @@ export function ProviderKeyTabContent({
       >
         <dl className="a3-kv">
           <dt>指纹</dt>
-          <dd className="a3-mono-main">{fingerprintText}</dd>
+          <dd className="a3-code">{fingerprintText}</dd>
           <dt>录入</dt>
-          <dd>{keyRecordedAt ? `${fmtWhen(keyRecordedAt)}${keyRecordedBy ? ` · ${keyRecordedBy}` : ''}` : '—'}</dd>
+          <dd className="a3-num">{keyRecordedAt ? `${fmtWhen(keyRecordedAt)}${keyRecordedBy ? ` · ${keyRecordedBy}` : ''}` : '—'}</dd>
           <dt>最近验证</dt>
           <dd>
-            <span className="a3-st"><Dot tone={VERIFY_TONE_MAP[verify.state]} />{verify.text}</span>
-            {verify.at ? <><span className="a3-gap" /><span className="a3-t3 a3-small">{fmtWhen(verify.at)}</span></> : null}
+            {verify.state === 'ok' ? (
+              <span className="a3-t2">{verify.text}</span>
+            ) : (
+              <span className="a3-st">
+                <Dot tone={VERIFY_TONE_MAP[verify.state]} />
+                <span className={verify.state === 'missing' ? 'a3-warn' : verify.state === 'unknown' ? 'a3-t2' : 'a3-err'}>
+                  {verify.text}
+                </span>
+              </span>
+            )}
+            {verify.at ? <><span className="a3-gap" /><span className="a3-t3 a3-small a3-num">{fmtWhen(verify.at)}</span></> : null}
           </dd>
           <dt>影响范围</dt>
-          <dd>{inheritCount} 个型号继承此密钥{ownKeyCount ? `，${ownKeyCount} 个用专属密钥` : ''}</dd>
+          <dd className="a3-num">{inheritCount} 个型号继承此密钥{ownKeyCount ? `，${ownKeyCount} 个用专属密钥` : ''}</dd>
         </dl>
       </Sec>
       <Sec title="轮换记录" action={<Link className="a3-link is-accent" to={`/audits?search=${encodeURIComponent(provider.id)}`}>操作审计</Link>}>
         {keyHistory.length ? (
           keyHistory.map((h, idx) => (
             <div className="a3-line-item" key={`${h.at}-${idx}`}>
-              <Dot tone={idx === 0 && h.action !== 'delete' ? 'ok' : 'off'} />
+              <Dot tone="off" />
               <span className="a3-grow">
-                <span className="a3-mono">{h.fingerprint ?? (h.action === 'delete' ? '已清除' : '—')}</span>
+                <span className={h.fingerprint ? 'a3-code' : 'a3-t3'}>{h.fingerprint ?? (h.action === 'delete' ? '已清除' : '—')}</span>
                 {h.testSummary ? <><span className="a3-gap" /><span className="a3-t2">{h.testSummary}</span></> : null}
                 {h.actor ? <><span className="a3-gap" /><span className="a3-t3">{h.actor}</span></> : null}
               </span>
@@ -720,7 +749,7 @@ export function ProviderKeyTabContent({
                   查看测试
                 </button>
               ) : null}
-              <span className="a3-t3 a3-small">{fmtWhen(h.at)}</span>
+              <span className="a3-t3 a3-small a3-num">{fmtWhen(h.at)}</span>
             </div>
           ))
         ) : (
@@ -734,7 +763,7 @@ export function ProviderKeyTabContent({
             const running = rt.status === 'queued' || rt.status === 'running';
             return (
               <div className="a3-line-item" key={rt.id}>
-                <Dot tone={running ? 'acc' : rt.failed > 0 ? 'warn' : 'ok'} />
+                <Dot tone={running ? 'acc' : rt.failed > 0 ? 'warn' : 'off'} />
                 <span className="a3-grow">
                   <span>{rt.trigger === 'manual' ? '手动批量测试' : '换密钥自动测试'}</span>
                   <span className="a3-gap" />
@@ -745,13 +774,13 @@ export function ProviderKeyTabContent({
                 <button type="button" className="a3-link is-accent a3-small" onClick={() => onOpenRotation(rt.id)}>
                   {running ? '查看进度' : '查看结果'}
                 </button>
-                <span className="a3-t3 a3-small">{fmtWhen(rt.startedAt)}</span>
+                <span className="a3-t3 a3-small a3-num">{fmtWhen(rt.startedAt)}</span>
               </div>
             );
           })}
         </Sec>
       ) : null}
-      <Sec title="定时验证" action={<Tag tone={schedule.enabled ? 'ok' : undefined}>{schedule.enabled ? '已开启' : '未开启'}</Tag>}>
+      <Sec title="定时验证" action={<Tag>{schedule.enabled ? '已开启' : '未开启'}</Tag>}>
         <dl className="a3-kv">
           <dt>频率</dt>
           <dd>每 {schedule.intervalMinutes} 分钟验证一次鉴权与额度（不产生模型调用费用）</dd>
@@ -846,7 +875,7 @@ export function ProviderBulkMaintenance({
               <input
                 type="password"
                 className="a3-input"
-                style={{ maxWidth: 220 }}
+                style={{ ...DRAWER_INPUT_STYLE, maxWidth: 220, fontFamily: 'var(--font-mono)' }}
                 autoComplete="new-password"
                 value={bulkKeyValue}
                 onChange={(e) => setBulkKeyValue(e.target.value)}
@@ -858,7 +887,7 @@ export function ProviderBulkMaintenance({
               <label className="a3-st a3-small">
                 <input type="checkbox" checked={bulkConfirm} onChange={(e) => setBulkConfirm(e.target.checked)} />确认应用全部供应方（不随清单筛选）
               </label>
-              <button type="button" className="a3-btn is-sm" disabled={busy} onClick={() => void applyBulk()}>
+              <button type="button" className="a3-btn" disabled={busy} onClick={() => void applyBulk()}>
                 {busy ? '处理中…' : '批量轮换密钥'}
               </button>
             </div>

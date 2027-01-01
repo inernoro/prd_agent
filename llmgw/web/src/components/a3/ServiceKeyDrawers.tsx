@@ -1,5 +1,5 @@
 // 接入密钥页配套抽屉、菜单与折叠治理面板（设计稿 DSN-7D11579A · F13）。
-import type { ReactNode, RefObject } from 'react';
+import type { CSSProperties, ReactNode, RefObject } from 'react';
 import {
   Activity,
   Check,
@@ -46,8 +46,13 @@ export const FEATURE_PRESETS: Array<{ value: string; label: string }> = [
   { value: 'testing', label: '联调测试' },
 ];
 
+const DRAWER_INPUT_STYLE: CSSProperties = {
+  minHeight: 'var(--control-h)',
+  height: 'var(--control-h)',
+};
+
 export const PURPOSE_LABELS: Record<ServiceKeyItem['purpose'], string> = {
-  runtime: 'runtime',
+  runtime: '运行时',
   'release-gate': '发布 Gate',
   canary: 'Canary',
   'external-platform': '外部平台',
@@ -171,12 +176,12 @@ export function ServiceKeyLegacyPanel({
           <span className="a3-gap" />
           <span className="a3-t2">
             替代密钥已观测{' '}
-            <b style={{ color: 'var(--text-primary)' }}>
+            <b style={{ color: 'var(--text-primary)', fontWeight: 600 }}>
               {legacy.successorObservedCount} / {legacy.requiredSuccessorObservations}
             </b>
             {legacy.usage.length ? (
               <>
-                {' · '}还有 <b style={{ color: 'var(--text-primary)' }}>{legacy.usage.length}</b> 个调用方记录
+                {' · '}还有 <b style={{ color: 'var(--text-primary)', fontWeight: 600 }}>{legacy.usage.length}</b> 个调用方记录
               </>
             ) : null}
             {legacy.status !== 'revoked'
@@ -218,7 +223,7 @@ export function ServiceKeyLegacyPanel({
               {legacy.allowedAppCallerCodes.length ? legacy.allowedAppCallerCodes.join(', ') : '尚未盘点'}
             </dd>
             <dt>后继密钥</dt>
-            <dd className="a3-mono">
+            <dd className="a3-code">
               {legacy.successorServiceKeyIds.length
                 ? legacy.successorServiceKeyIds
                     .map((id) => items?.find((k) => k.id === id)?.keyPrefix || id)
@@ -254,7 +259,7 @@ export function ServiceKeyLegacyPanel({
               {legacyUnknown || legacyReceipt ? (
                 <button
                   type="button"
-                  className="a3-btn is-sm"
+                  className="a3-btn"
                   disabled={legacyBusy || legacyChecking}
                   onClick={() => onReadLegacyPolicy(false)}
                 >
@@ -264,7 +269,7 @@ export function ServiceKeyLegacyPanel({
               {legacyConflict || (legacyUnknown && legacy.policyRevision > legacyUnknown.expectedPolicyRevision) ? (
                 <button
                   type="button"
-                  className="a3-btn is-sm"
+                  className="a3-btn"
                   disabled={legacyChecking}
                   onClick={() => onReadLegacyPolicy(true)}
                 >
@@ -282,6 +287,7 @@ export function ServiceKeyLegacyPanel({
                   ref={legacyDeadlineInputRef}
                   type="datetime-local"
                   className="a3-input"
+                  style={DRAWER_INPUT_STYLE}
                   value={legacyDeadline}
                   onChange={(e) => onChangeDeadline(e.target.value)}
                 />
@@ -290,6 +296,7 @@ export function ServiceKeyLegacyPanel({
                 <span>状态</span>
                 <select
                   className="a3-input"
+                  style={DRAWER_INPUT_STYLE}
                   value={legacyStatus}
                   onChange={(e) => onChangeStatus(e.target.value as 'observing' | 'ready' | 'revoked')}
                 >
@@ -306,6 +313,7 @@ export function ServiceKeyLegacyPanel({
                 <span>允许的 appCaller 清单</span>
                 <input
                   className="a3-input"
+                  style={DRAWER_INPUT_STYLE}
                   value={legacyAllowedCallers}
                   onChange={(e) => onChangeAllowedCallers(e.target.value)}
                   placeholder="逗号分隔；空表示先盘点"
@@ -315,6 +323,7 @@ export function ServiceKeyLegacyPanel({
                 <span>后继 scoped key IDs</span>
                 <input
                   className="a3-input"
+                  style={DRAWER_INPUT_STYLE}
                   value={legacySuccessorIds}
                   onChange={(e) => onChangeSuccessorIds(e.target.value)}
                   placeholder="逗号分隔"
@@ -324,7 +333,8 @@ export function ServiceKeyLegacyPanel({
                 <span>最低观测次数</span>
                 <input
                   type="number"
-                  className="a3-input"
+                  className="a3-input a3-num"
+                  style={DRAWER_INPUT_STYLE}
                   value={legacyRequired}
                   onChange={(e) => onChangeRequired(e.target.value)}
                   placeholder="1"
@@ -368,7 +378,7 @@ export function ServiceKeyLegacyPanel({
                       </td>
                       <td>
                         {item.lastDecision === 'allowed' || inAllowed ? (
-                          <Tag tone="ok">允许 ({item.allowedCount})</Tag>
+                          <Tag>允许 ({item.allowedCount})</Tag>
                         ) : item.rejectedCount > 0 ? (
                           <Tag tone="warn">拒绝 ({item.rejectedCount})</Tag>
                         ) : (
@@ -856,6 +866,7 @@ export function ServiceKeyCreateDrawer({
                   <span>密钥名称</span>
                   <input
                     className="a3-input"
+                    style={DRAWER_INPUT_STYLE}
                     value={name}
                     onChange={(e) => onUpdateName(e.target.value)}
                     placeholder="例如 cherry-studio"
@@ -871,6 +882,7 @@ export function ServiceKeyCreateDrawer({
                       </span>
                       <input
                         className="a3-input"
+                        style={DRAWER_INPUT_STYLE}
                         list="llmgw-app-caller-features"
                         value={appCallerFeature}
                         onChange={(e) => onSetAppCallerFeature(e.target.value)}
@@ -882,6 +894,7 @@ export function ServiceKeyCreateDrawer({
                       <span>调用类型</span>
                       <select
                         className="a3-input"
+                        style={DRAWER_INPUT_STYLE}
                         aria-label="调用类型"
                         value={appCallerRequestType}
                         onChange={(e) => onSetAppCallerRequestType(e.target.value as SelfServiceRequestType)}
@@ -898,6 +911,7 @@ export function ServiceKeyCreateDrawer({
                         <span>调用身份的英文标识</span>
                         <input
                           className="a3-input"
+                          style={DRAWER_INPUT_STYLE}
                           value={identitySlug}
                           onChange={(e) => onSetIdentitySlug(e.target.value)}
                           placeholder="例如 desktop-client"
@@ -914,6 +928,7 @@ export function ServiceKeyCreateDrawer({
                     </span>
                     <input
                       className="a3-input"
+                      style={DRAWER_INPUT_STYLE}
                       list="llmgw-app-callers"
                       value={appCallerCodes}
                       onChange={(e) => onSetAppCallerCodes(e.target.value)}
@@ -928,6 +943,7 @@ export function ServiceKeyCreateDrawer({
                   <span>环境</span>
                   <select
                     className="a3-input"
+                    style={DRAWER_INPUT_STYLE}
                     value={environment}
                     onChange={(e) => onSetEnvironment(e.target.value)}
                   >
@@ -942,6 +958,7 @@ export function ServiceKeyCreateDrawer({
                   <span>团队</span>
                   <select
                     className="a3-input"
+                    style={DRAWER_INPUT_STYLE}
                     value={teamId}
                     onChange={(e) => onSetTeamId(e.target.value)}
                   >
@@ -958,6 +975,7 @@ export function ServiceKeyCreateDrawer({
                   <span>过期策略</span>
                   <select
                     className="a3-input"
+                    style={DRAWER_INPUT_STYLE}
                     value={expiresPreset}
                     onChange={(e) => onUpdateExpiresPreset(e.target.value as typeof expiresPreset)}
                   >
@@ -973,6 +991,7 @@ export function ServiceKeyCreateDrawer({
                   <input
                     type="datetime-local"
                     className="a3-input"
+                    style={DRAWER_INPUT_STYLE}
                     value={expiresAt}
                     onChange={(e) => {
                       onSetExpiresAt(e.target.value);
@@ -1048,6 +1067,7 @@ export function ServiceKeyCreateDrawer({
                       <span>来源系统</span>
                       <input
                         className="a3-input"
+                        style={DRAWER_INPUT_STYLE}
                         value={sourceSystem}
                         onChange={(e) => onUpdateSourceSystem(e.target.value)}
                         placeholder="external；内部 MAP 填 map"
@@ -1056,13 +1076,14 @@ export function ServiceKeyCreateDrawer({
                   ) : (
                     <label className="a3-field">
                       <span>来源系统</span>
-                      <input className="a3-input" aria-label="来源系统" value="external" readOnly />
+                      <input className="a3-input" style={DRAWER_INPUT_STYLE} aria-label="来源系统" value="external" readOnly />
                     </label>
                   )}
                   <label className="a3-field">
                     <span>客户端标识 clientCode</span>
                     <input
                       className="a3-input"
+                      style={DRAWER_INPUT_STYLE}
                       value={clientCode}
                       onChange={(e) => onSetClientCode(e.target.value)}
                       placeholder="例如 content-agent"
@@ -1073,10 +1094,11 @@ export function ServiceKeyCreateDrawer({
                       <span>内部用途分类</span>
                       <select
                         className="a3-input"
+                        style={DRAWER_INPUT_STYLE}
                         value={purpose}
                         onChange={(e) => onSetPurpose(e.target.value as ServiceKeyItem['purpose'])}
                       >
-                        <option value="runtime">MAP runtime</option>
+                        <option value="runtime">MAP 运行时</option>
                         <option value="release-gate">发布 Gate</option>
                         <option value="canary">Canary</option>
                         <option value="external-platform">外部平台</option>
@@ -1085,14 +1107,15 @@ export function ServiceKeyCreateDrawer({
                   ) : (
                     <label className="a3-field">
                       <span>用途分类</span>
-                      <input className="a3-input" aria-label="用途" value="external-platform" readOnly />
+                      <input className="a3-input" style={DRAWER_INPUT_STYLE} aria-label="用途" value="external-platform" readOnly />
                     </label>
                   )}
                   <label className="a3-field">
-                    <span>每分钟上限 RPM（可选）</span>
+                    <span>每分钟上限（次/分钟，可选）</span>
                     <input
                       type="number"
-                      className="a3-input"
+                      className="a3-input a3-num"
+                      style={DRAWER_INPUT_STYLE}
                       value={rateLimitPerMinute}
                       onChange={(e) => onSetRateLimitPerMinute(e.target.value)}
                       placeholder="例如 60"
@@ -1102,6 +1125,7 @@ export function ServiceKeyCreateDrawer({
                     <span>接入协议</span>
                     <input
                       className="a3-input"
+                      style={DRAWER_INPUT_STYLE}
                       value={ingressProtocols}
                       onChange={(e) => onSetIngressProtocols(e.target.value)}
                       placeholder="openai-compatible"
@@ -1111,6 +1135,7 @@ export function ServiceKeyCreateDrawer({
                     <span>权限范围 Scopes</span>
                     <input
                       className="a3-input"
+                      style={DRAWER_INPUT_STYLE}
                       value={scopes}
                       onChange={(e) => onSetScopes(e.target.value)}
                       placeholder={scopePlaceholder}
@@ -1120,6 +1145,7 @@ export function ServiceKeyCreateDrawer({
                     <span>IP 白名单 CIDR（可选）</span>
                     <input
                       className="a3-input"
+                      style={DRAWER_INPUT_STYLE}
                       value={allowedCidrs}
                       onChange={(e) => onSetAllowedCidrs(e.target.value)}
                       placeholder="10.20.0.0/16, 2001:db8::/32"
@@ -1156,6 +1182,7 @@ export function ServiceKeyCreateDrawer({
                   <span>选择要轮换的密钥</span>
                   <select
                     className="a3-input"
+                    style={DRAWER_INPUT_STYLE}
                     value={rotatesKeyId || ''}
                     onChange={(e) => {
                       const target = rotatableKeys.find((k) => k.id === e.target.value);
@@ -1173,6 +1200,7 @@ export function ServiceKeyCreateDrawer({
                   <span>后继密钥名称</span>
                   <input
                     className="a3-input"
+                    style={DRAWER_INPUT_STYLE}
                     value={name}
                     onChange={(e) => onSetName(e.target.value)}
                     placeholder="后继密钥名称"
@@ -1183,15 +1211,17 @@ export function ServiceKeyCreateDrawer({
                   <input
                     type="datetime-local"
                     className="a3-input"
+                    style={DRAWER_INPUT_STYLE}
                     value={expiresAt}
                     onChange={(e) => onSetExpiresAt(e.target.value)}
                   />
                 </label>
                 <label className="a3-field">
-                  <span>每分钟上限 RPM（可选）</span>
+                  <span>每分钟上限（次/分钟，可选）</span>
                   <input
                     type="number"
-                    className="a3-input"
+                    className="a3-input a3-num"
+                    style={DRAWER_INPUT_STYLE}
                     value={rateLimitPerMinute}
                     onChange={(e) => onSetRateLimitPerMinute(e.target.value)}
                     placeholder="不限速"
@@ -1201,6 +1231,7 @@ export function ServiceKeyCreateDrawer({
                   <span>IP 白名单 CIDR（可选）</span>
                   <input
                     className="a3-input"
+                    style={DRAWER_INPUT_STYLE}
                     value={allowedCidrs}
                     onChange={(e) => onSetAllowedCidrs(e.target.value)}
                     placeholder="不限 CIDR"
@@ -1247,7 +1278,7 @@ export function ServiceKeyCreateDrawer({
               onChange={(e) => onSetConfirmWildcardRisk(e.target.checked)}
             />
             <span>
-              <b>确认创建通配密钥</b>：来源、appCaller、协议或 scope 含通配符，权限范围扩大。
+              <b style={{ fontWeight: 600 }}>确认创建通配密钥</b>：来源、appCaller、协议或 scope 含通配符，权限范围扩大。
             </span>
           </label>
         ) : null}
@@ -1333,7 +1364,7 @@ export function KeyDetailDrawer({
       badge={badge}
       idline={
         <>
-          <span className="a3-mono">{k.keyPrefix}</span>
+          <span className="a3-code">{k.keyPrefix}</span>
           <button
             type="button"
             className="a3-iconbtn is-sm"
@@ -1470,6 +1501,7 @@ export function KeyDetailDrawer({
               <div style={{ marginBottom: 10 }}>
                 <input
                   className="a3-input"
+                  style={DRAWER_INPUT_STYLE}
                   value={callerQuery}
                   onChange={(e) => onCallerQuery(e.target.value)}
                   placeholder="搜索 appCaller 标识"
@@ -1535,10 +1567,10 @@ export function KeyDetailDrawer({
                           className="a3-link is-accent"
                           onClick={() => onSelectRelated(successor.id)}
                         >
-                          {successor.name}（<span className="a3-mono">{successor.keyPrefix}</span>）
+                          {successor.name}（<span className="a3-code">{successor.keyPrefix}</span>）
                         </button>
                       ) : (
-                        <span className="a3-mono">{k.rotatedByKeyId}</span>
+                        <span className="a3-code">{k.rotatedByKeyId}</span>
                       )}
                     </dd>
                   </>
@@ -1553,10 +1585,10 @@ export function KeyDetailDrawer({
                           className="a3-link is-accent"
                           onClick={() => onSelectRelated(predecessor.id)}
                         >
-                          {predecessor.name}（<span className="a3-mono">{predecessor.keyPrefix}</span>）
+                          {predecessor.name}（<span className="a3-code">{predecessor.keyPrefix}</span>）
                         </button>
                       ) : (
-                        <span className="a3-mono">{k.rotatesKeyId}</span>
+                        <span className="a3-code">{k.rotatesKeyId}</span>
                       )}
                     </dd>
                   </>
@@ -1568,7 +1600,7 @@ export function KeyDetailDrawer({
           <Sec title="使用与元信息">
             <dl className="a3-kv">
               <dt>密钥 ID</dt>
-              <dd className="a3-mono">{k.id}</dd>
+              <dd className="a3-code">{k.id}</dd>
               <dt>创建人</dt>
               <dd>{k.createdByUsername || '历史密钥'}</dd>
               <dt>创建时间</dt>

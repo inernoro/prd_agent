@@ -1,12 +1,26 @@
-/* 预算与用量页（A3 安静精密重构）：补齐 --a3-* 表格与细线令牌，用 4 栏竖细线 KPI 与纯平分区替代裸 HTML 排版。 */
-.lg-usage-page {
-  --a3-t2: color-mix(in srgb, var(--text-secondary) 82%, var(--bg-surface));
-  --a3-t3: color-mix(in srgb, var(--text-secondary) 56%, var(--bg-surface));
-  --a3-line: var(--border-subtle);
-  --a3-line-soft: color-mix(in srgb, var(--border-subtle) 65%, var(--bg-surface));
-  --a3-hover: color-mix(in srgb, var(--text-primary) 4%, transparent);
-  --a3-press: color-mix(in srgb, var(--text-primary) 6%, transparent);
-  --a3-sel: color-mix(in srgb, var(--accent) 9%, transparent);
+/* 预算与用量页（A3 安静精密）：复用 theme.css 全局 --a3-* 语义令牌，纯平贴边表与 4 栏竖细线 KPI。 */
+
+.lg-usage-body {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  padding: 18px 32px 32px;
+  min-width: 0;
+}
+
+.lg-usage-window-range.lg-page-heading {
+  display: inline;
+  gap: 0;
+  flex-direction: row;
+  align-items: baseline;
+}
+
+.lg-usage-inline-notice {
+  margin: 0 !important;
+}
+
+.lg-usage-drawer-notice {
+  margin: 0 0 12px !important;
 }
 
 .lg-usage-finance,
@@ -28,7 +42,20 @@
   justify-content: space-between;
   gap: 12px;
   flex-wrap: wrap;
-  margin-bottom: 14px;
+  margin-bottom: 12px;
+}
+
+.lg-usage-sec-head h2 {
+  margin: 0;
+  font-size: var(--fs-heading);
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.lg-usage-sec-meta {
+  color: var(--a3-t3);
+  font-size: var(--fs-secondary);
+  font-variant-numeric: tabular-nums;
 }
 
 .lg-usage-kpis {
@@ -68,11 +95,14 @@
 
 .lg-usage-kpi > strong {
   font-size: var(--fs-title);
-  font-weight: 650;
+  font-weight: 600;
   line-height: 1.25;
   color: var(--text-primary);
   font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
+  min-height: 26px;
+  display: flex;
+  align-items: center;
 }
 
 .lg-usage-kpi-sub {
@@ -93,7 +123,7 @@
 
 .lg-usage-anchors a {
   font-size: var(--fs-secondary);
-  color: var(--text-secondary);
+  color: var(--a3-t2);
   text-decoration: none;
   padding: 2px 0;
 }
@@ -102,10 +132,20 @@
   color: var(--accent);
 }
 
-/* 压缩补齐单价的进度条为 4px 极细线并赋予表行 A3 呼吸感 */
+/* 压缩补齐单价进度条为 4px 极细线，贴边对齐本页正文 */
 .lg-usage-page .a3-meter {
   height: 4px !important;
   border-radius: var(--radius-pill);
+}
+
+.lg-usage-page .a3-table th:first-child,
+.lg-usage-page .a3-table td:first-child {
+  padding-left: 4px;
+}
+
+.lg-usage-page .a3-table th:last-child,
+.lg-usage-page .a3-table td:last-child {
+  padding-right: 4px;
 }
 
 .lg-usage-page .pg-table-price th {
@@ -128,27 +168,33 @@
 }
 
 .lg-usage-flat-sec {
-  padding: 16px 0;
+  padding: 0 0 18px;
   border-bottom: 1px solid var(--border-subtle);
 }
 
-.lg-usage-unpriced-list {
+.lg-usage-filters {
   display: flex;
-  flex-direction: column;
-  border-top: 1px solid var(--a3-line-soft);
+  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
 }
 
-.lg-usage-unpriced-row {
-  display: flex;
-  align-items: center;
-  gap: 16px;
-  padding: 11px 4px;
-  border-bottom: 1px solid var(--a3-line-soft);
+.lg-usage-select {
+  height: var(--control-h-sm);
+  padding: 0 10px;
+  border: 1px solid var(--a3-line);
+  border-radius: var(--radius);
+  background: var(--bg-input);
+  color: var(--text-primary);
+  font-family: inherit;
   font-size: var(--fs-secondary);
 }
 
-.lg-usage-unpriced-row:hover {
-  background: var(--a3-hover);
+.lg-usage-tags {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
 }
 
 .lg-usage-budget {
@@ -187,6 +233,9 @@
   font-weight: 600;
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
+  min-height: 24px;
+  display: flex;
+  align-items: center;
 }
 
 .lg-usage-limit-facts span {
@@ -195,55 +244,48 @@
   color: var(--text-muted);
 }
 
-.lg-usage-page .lg-reconciliation-metrics > div { padding: 0; border: 0; border-radius: 0; background: transparent; }
-.lg-usage-page .lg-reconciliation-metrics { gap: 16px; }
-.lg-usage-page .lg-reconciliation-metrics small, .lg-usage-page .lg-reconciliation-metrics span, .lg-usage-page .lg-reconciliation-match, .lg-usage-page .lg-reconciliation-card-head > div span { font-size: var(--fs-secondary); }
-.lg-usage-page .lg-reconciliation-metrics strong { font-size: var(--fs-body); }
-.lg-usage-page .lg-reconciliation-metrics strong, .lg-usage-page .lg-reconciliation-match strong, .lg-usage-page .lg-reconciliation-card-head > div span { overflow: visible; white-space: normal; text-overflow: clip; overflow-wrap: anywhere; }
-
-.lg-usage-last-read { margin-left: 6px; color: var(--warn-text); font-size: var(--fs-caption); font-weight: 500; }
-
-.lg-usage-page .lg-reconciliation-card-head { align-items: flex-start; flex-direction: row; }
-.lg-usage-page .lg-reconciliation-card-head > div { flex: 1; overflow-wrap: anywhere; }
-.lg-usage-page .lg-reconciliation-status { font-size: var(--fs-secondary); max-width: 45%; overflow-wrap: anywhere; }
-
-@media (max-width: 960px) {
-  .lg-usage-kpis {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    row-gap: 16px;
-  }
-  .lg-usage-kpi:nth-child(odd) {
-    padding-left: 0;
-    border-left: 0;
-  }
+.lg-usage-last-read {
+  margin-left: 6px;
+  color: var(--warn-text);
+  font-size: var(--fs-caption);
+  font-weight: 500;
 }
 
-@media (max-width: 680px) {
-  .lg-usage-kpis,
-  .lg-usage-limit-facts {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 14px;
-  }
-  .lg-usage-kpi,
-  .lg-usage-limit-facts > div {
-    padding: 0;
-    border-left: 0 !important;
-  }
-  .lg-usage-page .lg-reconciliation-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .lg-usage-page .lg-reconciliation-footer { align-items: flex-start; flex-direction: column; }
-  .lg-usage-page .lg-page-actions > a { min-height: 44px; }
-  .lg-usage-unpriced-row { flex-wrap: wrap; gap: 6px 12px; }
+.lg-usage-recon-table td {
+  height: auto;
+  padding-top: 11px;
+  padding-bottom: 11px;
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  vertical-align: top;
 }
 
-/* ---------- 双层治理（平台级全景 / 用户与团队治理） ---------- */
-.lg-usage-seg-bar {
+.lg-usage-recon-row.is-selected td {
+  background: var(--a3-sel);
+}
+
+.lg-usage-recon-cell {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  flex-wrap: wrap;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
 }
 
+.lg-usage-recon-cell strong {
+  font-weight: 600;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.lg-usage-recon-cell small {
+  font-size: var(--fs-caption);
+  line-height: 1.35;
+  color: var(--a3-t3);
+  overflow-wrap: anywhere;
+}
+
+/* ---------- 团队级治理 ---------- */
 .lg-team-gov {
   display: flex;
   flex-direction: column;
@@ -270,75 +312,44 @@
   font-size: var(--fs-secondary);
 }
 
-.lg-team-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px 24px;
-}
-
-.lg-team-card {
-  padding: 14px 2px;
-  border: 0;
-  border-top: 1px solid var(--border-subtle);
-  border-radius: 0;
-  background: transparent;
-  display: grid;
-  gap: 10px;
+.lg-team-spend-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
   min-width: 0;
 }
 
-.lg-team-card-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  flex-wrap: wrap;
-  font-size: var(--fs-heading);
-}
-
-.lg-team-card-spend {
+.lg-team-spend-nums {
   display: flex;
   align-items: baseline;
-  gap: 8px;
+  gap: 6px;
   flex-wrap: wrap;
 }
 
-.lg-team-budget-edit {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
-  gap: 8px;
-  align-items: center;
-}
-
-.lg-req-list,
-.lg-panorama-list {
-  display: flex;
-  flex-direction: column;
-  border-top: 1px solid var(--a3-line-soft);
-}
-
-.lg-req-row,
-.lg-panorama-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 11px 4px;
-  border-bottom: 1px solid var(--a3-line-soft);
-  flex-wrap: wrap;
+.lg-team-inline-input {
+  width: 100%;
+  max-width: 120px;
+  height: 30px;
+  padding: 0 8px;
+  border: 1px solid var(--a3-line);
+  border-radius: var(--radius-sm);
+  background: var(--bg-input);
+  color: var(--text-primary);
+  font-family: inherit;
   font-size: var(--fs-secondary);
+  font-variant-numeric: tabular-nums;
 }
 
-.lg-panorama-metrics {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  flex-wrap: wrap;
-  font-size: var(--fs-secondary);
+.lg-team-table td {
+  height: auto;
+  padding-top: 10px;
+  padding-bottom: 10px;
+  white-space: normal;
+  overflow: visible;
 }
 
 .lg-mcp-card {
-  padding: 16px 0;
+  padding: 16px 0 0;
   border: 0;
   border-top: 1px solid var(--border-subtle);
   border-radius: 0;
@@ -356,12 +367,18 @@
   flex-wrap: wrap;
 }
 
+.lg-mcp-card-head h2 {
+  margin: 0;
+  font-size: var(--fs-heading);
+  font-weight: 600;
+}
+
 .lg-mcp-pre {
   margin: 0;
   padding: 10px 12px;
   border-radius: var(--radius-sm);
   border: 1px solid var(--border-subtle);
-  background: var(--bg-surface);
+  background: var(--bg-page);
   color: var(--text-secondary);
   font-family: var(--font-mono);
   font-size: var(--fs-caption);
@@ -371,11 +388,60 @@
   word-break: break-word;
 }
 
-@media (max-width: 768px) {
-  .lg-team-grid {
-    grid-template-columns: minmax(0, 1fr);
+.lg-usage-drawer-form {
+  display: grid;
+  gap: 12px;
+  padding-top: 14px;
+}
+
+.lg-usage-checkbox-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--fs-secondary);
+  color: var(--text-primary);
+  cursor: pointer;
+}
+
+.lg-usage-req-actions {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+@media (max-width: 960px) {
+  .lg-usage-kpis {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    row-gap: 16px;
   }
-  .lg-team-budget-edit {
+
+  .lg-usage-kpi:nth-child(odd) {
+    padding-left: 0;
+    border-left: 0;
+  }
+}
+
+@media (max-width: 860px) {
+  .lg-usage-body {
+    padding: 14px 16px 24px;
+  }
+}
+
+@media (max-width: 680px) {
+  .lg-usage-kpis,
+  .lg-usage-limit-facts {
     grid-template-columns: minmax(0, 1fr);
+    gap: 14px;
+  }
+
+  .lg-usage-kpi,
+  .lg-usage-limit-facts > div {
+    padding: 0;
+    border-left: 0 !important;
+  }
+
+  .lg-team-inline-input {
+    max-width: none;
   }
 }

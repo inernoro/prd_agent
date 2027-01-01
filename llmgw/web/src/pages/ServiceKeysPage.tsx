@@ -105,7 +105,8 @@ export function ServiceKeysPage() {
   const contextClient = (q.get('client') || '').trim();
   const contextCaller = (q.get('appCaller') || '').trim();
   const hasContext = Boolean(contextClient || contextCaller);
-  const openParam = q.get('open');
+  const searchParam = q.get('search') ?? '';
+  const openParam = (q.get('open') || '').trim() || null;
   const rawTab = q.get('tab');
   const detailTab = rawTab === 'rot' || rawTab === 'usage' ? 'rot' : rawTab === 'net' ? 'net' : 'scope';
 
@@ -147,12 +148,31 @@ export function ServiceKeysPage() {
   const [listError, setListError] = useState<string | null>(null);
   const [legacyReadError, setLegacyReadError] = useState<string | null>(null);
 
-  // 搜索、筛选、排序与分页
-  const [search, setSearch] = useState('');
-  const [statusFilter, setStatusFilter] = useState<StatusSegKey>(() => (hasContext ? 'context' : 'active'));
+  // 搜索、筛选、排序与分页（支持 ?search=... 与 ?open=<keyId> 深链）
+  const [search, setSearch] = useState(() => searchParam);
+  const prevSearchParamRef = useRef(searchParam);
+  const [statusFilter, setStatusFilter] = useState<StatusSegKey>(() =>
+    hasContext ? 'context' : searchParam.trim() ? 'all' : 'active',
+  );
   useEffect(() => {
-    setStatusFilter(hasContext ? 'context' : 'active');
+    setStatusFilter(hasContext ? 'context' : searchParam.trim() ? 'all' : 'active');
   }, [contextClient, contextCaller, hasContext]);
+  useEffect(() => {
+    if (prevSearchParamRef.current === searchParam) return;
+    prevSearchParamRef.current = searchParam;
+    setSearch(searchParam);
+    if (searchParam.trim() && !hasContext) {
+      setStatusFilter('all');
+    }
+  }, [searchParam, hasContext]);
+  const handleSearchChange = useCallback(
+    (value: string) => {
+      setSearch(value);
+      prevSearchParamRef.current = value;
+      q.set({ search: value ? value : null });
+    },
+    [q],
+  );
   const [envFilter, setEnvFilter] = useState<string>('all');
   const [teamFilter, setTeamFilter] = useState<string>('all');
   const [sourceFilter, setSourceFilter] = useState<string>('all');
@@ -420,10 +440,13 @@ export function ServiceKeysPage() {
   }, [accessScope, resetCreationDraft, q]);
 
   const isCreateOpen = openParam === 'create';
-  const selectedKey = useMemo(
-    () => (openParam && openParam !== 'create' ? items?.find((item) => item.id === openParam) ?? null : null),
-    [items, openParam],
-  );
+  const selectedKey = useMemo(() => {
+    if (!openParam || openParam === 'create' || !items) return null;
+    const exact = items.find((item) => item.id === openParam);
+    if (exact) return exact;
+    const prefixMatches = items.filter((item) => item.keyPrefix === openParam);
+    return prefixMatches.length === 1 ? prefixMatches[0] : null;
+  }, [items, openParam]);
 
   useEffect(() => {
     if (hasContext && openParam && openParam !== 'create') {
@@ -1943,7 +1966,7 @@ export function ServiceKeysPage() {
           <div className="a3-toolbar">
             <SearchBox
               value={search}
-              onChange={setSearch}
+              onChange={handleSearchChange}
               placeholder="搜索名称、前缀、客户端或调用用途"
               label="搜索密钥名称、客户端或调用用途"
               testid="key-search"
@@ -2052,7 +2075,7 @@ export function ServiceKeysPage() {
                   type="button"
                   className="a3-link"
                   onClick={() => {
-                    setSearch('');
+                    handleSearchChange('');
                     setStatusFilter('all');
                     setEnvFilter('all');
                     setTeamFilter('all');
@@ -2266,7 +2289,7 @@ export function ServiceKeysPage() {
                   type="button"
                   className="a3-link"
                   onClick={() => {
-                    setSearch('');
+                    handleSearchChange('');
                     setStatusFilter('all');
                     setEnvFilter('all');
                     setTeamFilter('all');
@@ -2567,7 +2590,7 @@ export function ServiceKeysPage() {
             onClose={() => setLegacyDrawerOpen(false)}
             testid="legacy-drawer"
           >
-            <div className="lg-collection-key-legacy">
+            <div className="lg-legacy-drawer-body lg-collection-key-legacy">
               {legacyDrawerTab === 'policy' ? (
                 <Sec title="收口进度与策略配置">
                   <div className="lg-legacy-steps" role="list" aria-label="旧共享密钥收口阶段">

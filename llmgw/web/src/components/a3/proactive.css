@@ -5,14 +5,16 @@
   padding: 20px 32px 36px;
 }
 
+.pg-wrap .a3-notice {
+  margin: 0;
+}
+
+.a3-notice.is-ok {
+  background: color-mix(in srgb, var(--ok) 10%, var(--bg-surface));
+  color: var(--ok);
+}
+
 .pg-failover-section {
-  --a3-t2: color-mix(in srgb, var(--text-secondary) 82%, var(--bg-surface));
-  --a3-t3: color-mix(in srgb, var(--text-secondary) 56%, var(--bg-surface));
-  --a3-line: var(--border-subtle);
-  --a3-line-soft: color-mix(in srgb, var(--border-subtle) 60%, var(--bg-surface));
-  --a3-hover: color-mix(in srgb, var(--text-primary) 4%, transparent);
-  --a3-press: color-mix(in srgb, var(--text-primary) 6%, transparent);
-  --a3-sel: color-mix(in srgb, var(--accent) 9%, transparent);
   border-bottom: 1px solid var(--border-subtle);
   padding-bottom: var(--space-6);
 }
@@ -164,16 +166,43 @@
 
 /* ---------- 手机提醒 2 列布局 + 紫胶囊开关 + 手机实时预览 ---------- */
 .pg-alerts-root {
-  --a3-t2: color-mix(in srgb, var(--text-secondary) 82%, var(--bg-surface));
-  --a3-t3: color-mix(in srgb, var(--text-secondary) 56%, var(--bg-surface));
-  --a3-line: var(--border-subtle);
-  --a3-line-soft: color-mix(in srgb, var(--border-subtle) 60%, var(--bg-surface));
-  --a3-hover: color-mix(in srgb, var(--text-primary) 4%, transparent);
-  --a3-press: color-mix(in srgb, var(--text-primary) 6%, transparent);
-  --a3-sel: color-mix(in srgb, var(--accent) 9%, transparent);
   display: flex;
   flex-direction: column;
   gap: 16px;
+}
+
+.pg-alerts-flat-card {
+  padding: 16px 0;
+  border-top: 1px solid var(--a3-line-soft);
+}
+
+.pg-alerts-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.pg-alerts-head-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--fs-heading);
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.pg-adv-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.pg-adv-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 12px;
 }
 
 .pg-alerts-grid {
@@ -515,57 +544,6 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* ---------- 外观主题纯平单选列表 ---------- */
-.pg-theme-list {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 12px;
-  max-width: 760px;
-}
-
-.pg-theme-option {
-  display: flex;
-  align-items: flex-start;
-  gap: 12px;
-  padding: 14px 16px;
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius);
-  background: var(--bg-page);
-  cursor: pointer;
-  transition: border-color 0.12s ease, background 0.12s ease;
-}
-
-.pg-theme-option:hover {
-  border-color: var(--border-strong);
-}
-
-.pg-theme-option.is-active {
-  border-color: var(--accent);
-  background: var(--accent-soft);
-}
-
-.pg-theme-option input {
-  accent-color: var(--accent);
-  margin-top: 3px;
-}
-
-.pg-theme-option span {
-  display: grid;
-  gap: 3px;
-  min-width: 0;
-}
-
-.pg-theme-option strong {
-  font-size: var(--fs-body);
-  font-weight: 600;
-  color: var(--text-primary);
-}
-
-.pg-theme-option small {
-  font-size: var(--fs-secondary);
-  color: var(--text-secondary);
-}
-
 @media (max-width: 959px) {
   .pg-split {
     flex-direction: column;
@@ -586,10 +564,6 @@
   .pg-alerts-grid {
     grid-template-columns: minmax(0, 1fr);
     gap: 24px;
-  }
-
-  .pg-theme-list {
-    grid-template-columns: minmax(0, 1fr);
   }
 }
 

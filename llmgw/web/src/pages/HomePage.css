@@ -1,5 +1,21 @@
 /* 概览页（A3）补充布局：仅补齐标题刷新指示、柱图下钻归因面板、最近请求防粘连与 390px 移动双行遥测行。
  * 字阶与色彩全部沿用 a3.css 与 theme.css。 */
+.a3-page[data-a3='overview-page'] b,
+.a3-page[data-a3='overview-page'] strong {
+  font-weight: 600;
+}
+
+.a3-page[data-a3='overview-page'] .lg-help-popover > summary {
+  font-weight: 600;
+  border-color: var(--a3-line);
+  color: var(--a3-t2);
+}
+
+.a3-page[data-a3='overview-page'] .lg-explainer > summary {
+  font-weight: 500;
+  color: var(--a3-t2);
+}
+
 .a3-ov-title-row {
   display: inline-flex;
   align-items: center;
@@ -9,7 +25,11 @@
 .a3-ov-refreshing {
   display: inline-flex;
   align-items: center;
-  color: var(--accent);
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  line-height: 1;
+  color: var(--a3-t2);
 }
 
 @keyframes a3-ov-spin-anim {

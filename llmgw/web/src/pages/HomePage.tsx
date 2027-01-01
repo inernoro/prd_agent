@@ -71,6 +71,17 @@ function normalizeRange(raw: string | null): OverviewConsoleRange {
   return '24h';
 }
 
+function normalizeRangeCopy(text?: string | null): string {
+  if (!text) return '';
+  return text
+    .replace(/前\s*24h\b/gi, '前 24 小时')
+    .replace(/前\s*7d\b/gi, '前 7 天')
+    .replace(/前\s*30d\b/gi, '前 30 天')
+    .replace(/(?:近\s*)?24h\b/gi, '近 24 小时')
+    .replace(/(?:近\s*)?7d\b/gi, '近 7 天')
+    .replace(/(?:近\s*)?30d\b/gi, '近 30 天');
+}
+
 function formatRangeMeta(fromIso: string, toIso: string, isFixedWindow: boolean): string {
   const fromMs = Date.parse(fromIso);
   if (!Number.isFinite(fromMs)) return '最近统计区间';
@@ -397,9 +408,9 @@ export function OverviewPage() {
       value={range}
       onChange={v => q.set({ range: v === '24h' ? null : v, from: null, to: null })}
       items={[
-        { key: '24h', label: '24 小时' },
-        { key: '7d', label: '7 天' },
-        { key: '30d', label: '30 天' },
+        { key: '24h', label: '近 24 小时' },
+        { key: '7d', label: '近 7 天' },
+        { key: '30d', label: '近 30 天' },
       ]}
     />
   );
@@ -470,7 +481,7 @@ export function OverviewPage() {
           <p className="a3-meta">
             <span>{tenant?.name || data.tenantName || '当前租户'}</span>
             <span>{formatRangeMeta(data.from ?? '', data.to ?? '', hasCustomWindow)}</span>
-            <span className={health.ok ? 'a3-ok' : 'a3-warn'}>{health.statusText}</span>
+            <span className={health.ok ? 'a3-t2' : 'a3-warn'}>{health.statusText}</span>
             {error ? (
               <span className="a3-warn" data-testid="overview-stale-error">
                 更新失败，展示上次结果
@@ -497,8 +508,8 @@ export function OverviewPage() {
         >
           <Dot tone={anomalyBanner.ownerTone === 'err' ? 'err' : 'warn'} />
           <span className="a3-grow">
-            <strong>{anomalyBanner.headline}</strong>
-            <span> · {anomalyBanner.detail}</span>
+            <strong>{normalizeRangeCopy(anomalyBanner.headline)}</strong>
+            <span> · {normalizeRangeCopy(anomalyBanner.detail)}</span>
           </span>
           {canReadLogs ? (
             <Link className="a3-link" to={anomalyBanner.logsHref}>查看原因</Link>
@@ -526,8 +537,8 @@ export function OverviewPage() {
               <strong>{k.value}</strong>
               {k.unit ? <span>{k.unit}</span> : null}
             </div>
-            <div className={`a3-delta${k.tone === 'err' ? ' a3-err' : k.tone === 'ok' ? ' a3-ok' : k.tone === 'warn' ? ' a3-warn' : ''}`}>
-              {k.delta}
+            <div className={`a3-delta${k.tone === 'err' ? ' a3-err' : k.tone === 'warn' ? ' a3-warn' : ''}`}>
+              {normalizeRangeCopy(k.delta)}
             </div>
             <Spark values={k.series} />
           </div>
@@ -713,19 +724,19 @@ export function OverviewPage() {
                   <Link key={t.title} to={t.to}>
                     <Dot tone={t.tone} />
                     <span className="a3-body">
-                      <span className="a3-ttl">{t.title}</span>
-                      <span className="a3-desc">{t.desc}</span>
+                      <span className="a3-ttl">{normalizeRangeCopy(t.title)}</span>
+                      <span className="a3-desc">{normalizeRangeCopy(t.desc)}</span>
                     </span>
-                    <span className="a3-when">{t.when}</span>
+                    <span className="a3-when">{normalizeRangeCopy(t.when)}</span>
                   </Link>
                 ) : (
                   <div key={t.title} className="a3-todo-ro">
                     <Dot tone={t.tone} />
                     <span className="a3-body">
-                      <span className="a3-ttl">{t.title}</span>
-                      <span className="a3-desc">{t.desc}</span>
+                      <span className="a3-ttl">{normalizeRangeCopy(t.title)}</span>
+                      <span className="a3-desc">{normalizeRangeCopy(t.desc)}</span>
                     </span>
-                    <span className="a3-when">{t.when}</span>
+                    <span className="a3-when">{normalizeRangeCopy(t.when)}</span>
                   </div>
                 ),
               )}
@@ -811,15 +822,15 @@ export function OverviewPage() {
                         title={r.callerCode && r.callerCode !== r.caller ? `${r.caller} (${r.callerCode})` : r.caller}
                       >
                         <span className="a3-ov-m-dot" aria-hidden="true">
-                          <Dot tone={r.ok ? 'ok' : 'err'} />
+                          <Dot tone={r.ok ? undefined : 'err'} />
                         </span>
                         <span className="a3-ov-caller-txt">{r.caller}</span>
                       </td>
                       <td className="a3-mono-main a3-t2 a3-ov-td-model" title={r.model}>{r.model}</td>
                       <td className="a3-ov-td-result" title={r.result}>
                         <span className="a3-st">
-                          <Dot tone={r.ok ? 'ok' : 'err'} />
-                          <span className={r.ok ? 'a3-ov-res-txt' : 'a3-err a3-ov-res-txt'}>{r.result}</span>
+                          {r.ok ? null : <Dot tone="err" />}
+                          <span className={r.ok ? 'a3-t2 a3-ov-res-txt' : 'a3-err a3-ov-res-txt'}>{r.result}</span>
                         </span>
                       </td>
                       <td className="a3-r a3-num a3-t2 a3-ov-td-ms">{r.ms}</td>
@@ -905,16 +916,28 @@ export function OverviewPage() {
           </div>
           <dl className="a3-kv">
             <dt>服务连通</dt>
-            <dd><span className="a3-st"><Dot tone="ok" />可连接 · 延迟 {health.latencyMs} ms</span></dd>
+            <dd>
+              {health.ok ? (
+                <span className="a3-t2 a3-num">可连接 · 延迟 {health.latencyMs} ms</span>
+              ) : (
+                <span className="a3-st"><Dot tone="warn" /><span className="a3-warn a3-num">状态待确认 · 延迟 {health.latencyMs} ms</span></span>
+              )}
+            </dd>
             <dt>运行版本</dt>
-            <dd className="a3-mono a3-t2">{health.version}</dd>
+            <dd className="a3-code a3-t2">{health.version}</dd>
             <dt>上游</dt>
             <dd>
               {upstreams.length > 0 ? (
                 upstreams.map(u => (
-                  <span key={u.id} className="a3-st" style={{ marginRight: 12 }}>
-                    <Dot tone={u.ok ? 'ok' : 'err'} />{u.name}
-                  </span>
+                  u.ok ? (
+                    <span key={u.id} className="a3-t2" style={{ marginRight: 12 }}>
+                      {u.name}
+                    </span>
+                  ) : (
+                    <span key={u.id} className="a3-st" style={{ marginRight: 12 }}>
+                      <Dot tone="err" /><span className="a3-err">{u.name}</span>
+                    </span>
+                  )
                 ))
               ) : (
                 <span className="a3-t3">暂无启用供应方</span>

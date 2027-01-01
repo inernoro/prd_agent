@@ -145,8 +145,8 @@ function GovernanceIcons({ item }: { item: GatewayAppCaller }) {
       </span>
       <span
         className={`lg-caller-gov-ic${hasRate ? ' is-set' : ''}`}
-        title={hasRate ? `速率限制：${item.rateLimitPerMinute} RPM` : '速率限制未设置'}
-        aria-label={hasRate ? `速率限制：${item.rateLimitPerMinute} RPM` : '速率限制未设置'}
+        title={hasRate ? `速率限制：${item.rateLimitPerMinute} 次/分钟` : '速率限制未设置'}
+        aria-label={hasRate ? `速率限制：${item.rateLimitPerMinute} 次/分钟` : '速率限制未设置'}
       >
         <Gauge size={14} aria-hidden="true" />
       </span>
@@ -528,13 +528,14 @@ export function AppCallersPage() {
     search, status, sourceSystem, ingressProtocol, requestType, drift, modelPoolId,
   }).toString();
   const selectStyle: React.CSSProperties = {
-    height: 36,
-    borderRadius: 'var(--radius-sm)',
-    border: '1px solid var(--border-subtle)',
+    height: 'var(--control-h)',
+    borderRadius: 'var(--radius)',
+    border: '1px solid var(--a3-line)',
     background: 'var(--bg-input)',
     color: 'var(--text-primary)',
     padding: '0 10px',
     fontSize: 'var(--fs-secondary)',
+    fontWeight: 400,
   };
 
   if (!data) {
@@ -543,7 +544,7 @@ export function AppCallersPage() {
         <header className="lg-app-caller-header">
           <div>
             <h1>调用方</h1>
-            <p>点击任意一行打开右侧抽屉，配置默认模型、预算限额、提示词策略与最近调用；鼠标悬停名称查看 appCallerCode。</p>
+            <p>点击任意一行打开右侧抽屉，配置默认模型、预算限额、提示词策略与最近调用；悬停名称查看调用方标识。</p>
           </div>
         </header>
         {error ? (
@@ -618,16 +619,16 @@ export function AppCallersPage() {
 
   const removeItem = async (item: GatewayAppCaller) => {
     const typed = await promptText({
-      title: `删除 appCaller「${item.appCallerCode}」`,
+      title: `删除调用方「${item.appCallerCode}」`,
       description: '它的注册与治理配置（模型池绑定、预算、限流）一并消失，名下的提示词策略版本也会一起删掉。\n这只是被动发现的登记，下一次同名调用会重新出现，但配置不会回来。',
-      inputLabel: '确认请输入 appCallerCode',
+      inputLabel: '确认请输入调用方标识',
       requireExact: item.appCallerCode,
       tone: 'danger',
       confirmLabel: '删除',
     });
     if (typed === null) return;
     if (typed.trim() !== item.appCallerCode) {
-      setActionError('输入的 appCallerCode 不一致，已取消删除');
+      setActionError('输入的调用方标识不一致，已取消删除');
       return;
     }
     setSavingId(item.id);
@@ -643,14 +644,14 @@ export function AppCallersPage() {
     setData((prev) => (prev ? { ...prev, items: prev.items.filter((x) => x.id !== item.id), total: Math.max(0, prev.total - 1) } : prev));
     const policies = res.data?.promptPolicyVersionsDeleted ?? 0;
     setActionNotice(
-      `已删除 appCaller「${item.appCallerCode}」`
+      `已删除调用方「${item.appCallerCode}」`
       + (policies > 0 ? `，连带删除提示词策略 ${policies} 版` : ''),
     );
   };
 
   const applyBulkGovernance = async () => {
     if (!hasBulkFilter || !hasBulkUpdate || bulkSaving || loadingList || error) return;
-    const confirmed = await confirm({ title: `按当前筛选批量更新 ${data.total} 个 appCaller？`, description: '范围内每一条的治理配置都会被改写。', tone: 'danger', confirmLabel: '批量更新' });
+    const confirmed = await confirm({ title: `按当前筛选批量更新 ${data.total} 个调用方？`, description: '范围内每一条的治理配置都会被改写。', tone: 'danger', confirmLabel: '批量更新' });
     if (!confirmed) return;
     setBulkSaving(true);
     setActionError(null);
@@ -704,7 +705,7 @@ export function AppCallersPage() {
       <header className="lg-app-caller-header">
         <div>
           <h1>调用方</h1>
-          <p>点击任意一行打开右侧抽屉，配置默认模型、预算限额、提示词策略与最近调用；鼠标悬停名称查看 appCallerCode。</p>
+          <p>点击任意一行打开右侧抽屉，配置默认模型、预算限额、提示词策略与最近调用；悬停名称查看调用方标识。</p>
         </div>
         <span className="lg-app-caller-header-meta a3-num">
           {loadingList ? <InlineRefreshBadge label="正在同步调用方列表" /> : null}
@@ -719,17 +720,17 @@ export function AppCallersPage() {
         <input
           value={search}
           onChange={(e) => setSearch(e.target.value)}
-          placeholder="搜索中文名称、appCallerCode 或 requestId"
-          aria-label="搜索 appCaller"
+          placeholder="搜索调用方名称、标识或请求编号"
+          aria-label="搜索调用方"
         />
         {modelPoolId ? <div className="lg-app-caller-active-filter"><span>模型池</span><strong title={modelPoolId}>{activePoolName}</strong><button type="button" onClick={() => setModelPoolId('')}>移除</button></div> : null}
         <details className="lg-app-caller-filters">
           <summary>筛选{hasBulkFilter ? '（已启用）' : ''}</summary>
           <div>
-            <FilterSelect label="全部状态" value={status} options={data.statuses} onChange={setStatus} style={selectStyle} />
-            <FilterSelect label="全部来源" value={sourceSystem} options={data.sourceSystems} onChange={setSourceSystem} style={selectStyle} />
-            <FilterSelect label="全部入口" value={ingressProtocol} options={data.ingressProtocols} onChange={setIngressProtocol} style={selectStyle} />
-            <FilterSelect label="全部类型" value={requestType} options={data.requestTypes} onChange={setRequestType} style={selectStyle} />
+            <FilterSelect label="全部状态" value={status} options={data.statuses} format={statusLabel} onChange={setStatus} style={selectStyle} />
+            <FilterSelect label="全部来源" value={sourceSystem} options={data.sourceSystems} format={sourceBadgeLabel} onChange={setSourceSystem} style={selectStyle} />
+            <FilterSelect label="全部入口" value={ingressProtocol} options={data.ingressProtocols} format={(v) => shortProtocol(v) || v} onChange={setIngressProtocol} style={selectStyle} />
+            <FilterSelect label="全部类型" value={requestType} options={data.requestTypes} format={(v) => requestTypeShort(v).label} onChange={setRequestType} style={selectStyle} />
             <select value={drift} onChange={(e) => setDrift(e.target.value)} style={selectStyle}><option value="">全部漂移</option>{DRIFT_FILTERS.map((x) => <option key={x.value} value={x.value}>{x.label}</option>)}</select>
             {hasBulkFilter ? <Button size="sm" variant="ghost" onClick={() => { setSearch(''); setStatus(''); setSourceSystem(''); setIngressProtocol(''); setRequestType(''); setDrift(''); setModelPoolId(''); }}>清除筛选</Button> : null}
           </div>
@@ -744,7 +745,7 @@ export function AppCallersPage() {
             <input value={bulkDraft.owner} onChange={(e) => setBulkDraft((prev) => ({ ...prev, owner: e.target.value }))} placeholder="负责人" aria-label="批量负责人" />
             <input value={bulkDraft.monthlyBudgetUsd} onChange={(e) => setBulkDraft((prev) => ({ ...prev, monthlyBudgetUsd: e.target.value }))} placeholder="预算 USD/月" inputMode="decimal" aria-label="批量月预算 USD" />
             <input value={bulkDraft.budgetReservationUsd} onChange={(e) => setBulkDraft((prev) => ({ ...prev, budgetReservationUsd: e.target.value }))} placeholder="单次预占 USD" inputMode="decimal" aria-label="批量单次预算预占 USD" />
-            <input value={bulkDraft.rateLimitPerMinute} onChange={(e) => setBulkDraft((prev) => ({ ...prev, rateLimitPerMinute: e.target.value }))} placeholder="RPM" inputMode="numeric" aria-label="批量每分钟限流" />
+            <input value={bulkDraft.rateLimitPerMinute} onChange={(e) => setBulkDraft((prev) => ({ ...prev, rateLimitPerMinute: e.target.value }))} placeholder="每分钟上限" inputMode="numeric" aria-label="批量每分钟限流" />
             <Button size="sm" variant="secondary" disabled={!hasBulkFilter || !hasBulkUpdate || bulkSaving || data.total === 0} onClick={() => void applyBulkGovernance()}>{bulkSaving ? '应用中' : `应用到 ${data.total} 个`}</Button>
           </div>
         </details> : <ReadOnlyNotice>当前角色可查看调用方配置，不可修改治理。</ReadOnlyNotice>}
@@ -895,7 +896,7 @@ export function AppCallersPage() {
                     <button
                       type="button"
                       className="lg-caller-num-btn"
-                      title="点击查看最近 requestId / sessionId / runId"
+                      title="点击查看最近调用与关联请求标识"
                       onClick={(e) => {
                         e.stopPropagation();
                         openCaller(item, 'recent');
@@ -909,7 +910,7 @@ export function AppCallersPage() {
                     <button
                       type="button"
                       className="lg-caller-num-btn"
-                      title="点击查看最近 requestId / sessionId / runId"
+                      title="点击查看最近调用与关联请求标识"
                       onClick={(e) => {
                         e.stopPropagation();
                         openCaller(item, 'recent');
@@ -1001,11 +1002,11 @@ export function AppCallersPage() {
   );
 }
 
-function FilterSelect({ label, value, options, onChange, style }: { label: string; value: string; options: string[]; onChange: (v: string) => void; style: React.CSSProperties }) {
+function FilterSelect({ label, value, options, format, onChange, style }: { label: string; value: string; options: string[]; format?: (v: string) => string; onChange: (v: string) => void; style: React.CSSProperties }) {
   return (
     <select value={value} onChange={(e) => onChange(e.target.value)} style={style}>
       <option value="">{label}</option>
-      {options.map((x) => <option key={x} value={x}>{x}</option>)}
+      {options.map((x) => <option key={x} value={x}>{format ? format(x) : x}</option>)}
     </select>
   );
 }

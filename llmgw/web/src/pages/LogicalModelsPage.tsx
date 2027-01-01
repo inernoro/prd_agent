@@ -46,7 +46,7 @@ import type {
   ModelOfferingItem,
   PoolRoutingStrategy,
 } from '@/lib/types';
-import { Button, Card, Chip, InlineAlert, ReadOnlyNotice, SectionLoader } from '@/components/ui';
+import { Button, Card, Chip, InlineAlert, ReadOnlyNotice } from '@/components/ui';
 import { FormGrid, HelpPopover, PageBody, PageHeader, PageShell, Prose } from '@/components/PageShell';
 import { InlineRefreshBadge, TableSkeleton } from '@/components/a3/PageSkeleton';
 import { readViewCache, writeViewCache } from '@/lib/viewCache';
@@ -69,17 +69,19 @@ import { BatchReplaceUpstreamPanel } from '@/components/a3/BatchReplaceUpstreamP
 import { ModelContractSnippetPanel } from '@/components/a3/ModelContractSnippetPanel';
 import { CleanupDisabledDialog, PinnedSyncDialog, SmartDeleteDialog } from '@/components/a3/SmartDeleteDialog';
 import { formatRelativeTimeZh, previewCleanupDisabled, previewPinnedModelSync, resolveRouteBadgeClass, type PinnedSyncPreview } from '@/lib/lifecycleApi';
-import { Sparkles, Trash2 } from 'lucide-react';
+import { Loader2, Sparkles, Trash2 } from 'lucide-react';
 
 const inputStyle: React.CSSProperties = {
   ...FIELD_INPUT,
 };
 const labelStyle: React.CSSProperties = FIELD_LABEL;
 export function LogicalModelsPage() {
-  const [taskParams] = useSearchParams();
+  const [taskParams, setTaskParams] = useSearchParams();
   const taskCaller = (taskParams.get('caller') || '').trim();
   const taskType = (taskParams.get('requestType') || '').trim();
   const requestedPublicId = (taskParams.get('publicId') || '').trim();
+  const requestedOpen = (taskParams.get('open') || taskParams.get('model') || '').trim();
+  const requestedTab = (taskParams.get('tab') || '').trim();
   const taskOpened = useRef('');
   const reloadSerial = useRef(0);
   const { tenant } = useAuth();
@@ -162,7 +164,7 @@ export function LogicalModelsPage() {
     setModelTypes(nextModelTypes);
     setModelTypesError(metaRes.success && metaRes.data.modelTypes.length > 0 ? null : '模型用途目录暂不可用，请刷新后再创建。');
     if (!logicalRes.success) {
-      setError(logicalRes.error?.message || '加载逻辑模型失败');
+      setError(logicalRes.error?.message || '加载公开模型失败');
       return;
     }
     setItems(logicalRes.data.items);
@@ -212,14 +214,93 @@ export function LogicalModelsPage() {
 
   useEffect(() => { void reload(); }, []);
 
+  type DetailTab = 'routes' | 'config' | 'contract' | 'trace' | 'upgrade';
+  function syncDrawerUrl(nextId: string | null, nextTab: DetailTab = 'routes') {
+    setTaskParams((prev) => {
+      const next = new URLSearchParams(prev);
+      if (nextId) {
+        next.set('open', nextId);
+        next.delete('model');
+        if (nextTab === 'routes') next.delete('tab');
+        else next.set('tab', nextTab);
+      } else {
+        next.delete('open');
+        next.delete('model');
+        next.delete('publicId');
+        next.delete('tab');
+      }
+      return next;
+    }, { replace: true });
+  }
+
+  function openDetail(itemId: string, nextTab: DetailTab = 'routes') {
+    setExpanded(nextTab === 'routes' || nextTab === 'config' ? itemId : null);
+    setConfigurationOpen(nextTab === 'config');
+    setContractFor(nextTab === 'contract' ? itemId : null);
+    setTraceFor(nextTab === 'trace' ? itemId : null);
+    setUpgradeFor(nextTab === 'upgrade' ? itemId : null);
+    syncDrawerUrl(itemId, nextTab);
+  }
+
+  function closeDetail() {
+    setExpanded(null);
+    setConfigurationOpen(false);
+    setTraceFor(null);
+    setUpgradeFor(null);
+    setContractFor(null);
+    setOfferingFor(null);
+    setEditingOfferingId(null);
+    setTestingOfferingId(null);
+    syncDrawerUrl(null);
+  }
+
   useEffect(() => {
-    if (!items || (!requestedPublicId && (!taskCaller || !taskType))) return;
-    const taskKey = requestedPublicId ? `public:${requestedPublicId}` : `${taskCaller}:${taskType}`;
+    if (!items || (!requestedOpen && !requestedPublicId && (!taskCaller || !taskType))) return;
+    const taskKey = requestedOpen
+      ? `open:${requestedOpen}:${requestedTab}`
+      : requestedPublicId
+        ? `public:${requestedPublicId}:${requestedTab}`
+        : `${taskCaller}:${taskType}`;
     if (taskOpened.current === taskKey) return;
     taskOpened.current = taskKey;
-    const current = requestedPublicId ? items.find(item => item.publicId === requestedPublicId) : appCallerDefaultModel(items, taskCaller, taskType).model;
-    if (current) { setExpanded(current.id); setConfigurationOpen(true); }
-  }, [items, taskCaller, taskType, requestedPublicId]);
+    const current = requestedOpen
+      ? items.find((item) => item.id === requestedOpen || item.publicId === requestedOpen)
+      : requestedPublicId
+        ? items.find((item) => item.publicId === requestedPublicId)
+        : appCallerDefaultModel(items, taskCaller, taskType).model;
+    if (!current) return;
+    if (requestedTab === 'config' || (!requestedOpen && !requestedPublicId && Boolean(taskCaller && taskType))) {
+      setExpanded(current.id);
+      setConfigurationOpen(true);
+      setTraceFor(null);
+      setUpgradeFor(null);
+      setContractFor(null);
+    } else if (requestedTab === 'contract') {
+      setExpanded(null);
+      setConfigurationOpen(false);
+      setTraceFor(null);
+      setUpgradeFor(null);
+      setContractFor(current.id);
+    } else if (requestedTab === 'trace') {
+      setExpanded(null);
+      setConfigurationOpen(false);
+      setTraceFor(current.id);
+      setUpgradeFor(null);
+      setContractFor(null);
+    } else if (requestedTab === 'upgrade' && current.identityKind === 'stable') {
+      setExpanded(null);
+      setConfigurationOpen(false);
+      setTraceFor(null);
+      setUpgradeFor(current.id);
+      setContractFor(null);
+    } else {
+      setExpanded(current.id);
+      setConfigurationOpen(false);
+      setTraceFor(null);
+      setUpgradeFor(null);
+      setContractFor(null);
+    }
+  }, [items, taskCaller, taskType, requestedPublicId, requestedOpen, requestedTab]);
 
   useEffect(() => { setSelectedIds(new Set()); }, [taskCaller, taskType]);
 
@@ -238,7 +319,7 @@ export function LogicalModelsPage() {
           rateLimitPerMinute: offeringDraft.rateLimitPerMinute ?? 0,
         })
       : await createModelOffering(logical.id, offeringDraft);
-    if (!res.success) { setBusy(null); failNotice(res.error?.message || '添加 Offering 失败'); return; }
+    if (!res.success) { setBusy(null); failNotice(res.error?.message || '添加上游线路失败'); return; }
     const refreshed = await refreshRoutes();
     setBusy(null);
     setOfferingFor(null);
@@ -654,111 +735,124 @@ export function LogicalModelsPage() {
                       ) : null}
 
                       </div>
-                      {!configurationOpen ? (
-                        <>
-                          <FlatPoolWorkbench
-                            logical={item}
-                            models={models}
-                            platforms={platforms}
-                            canWrite={canWrite}
-                            busy={busy}
-                            onChangeStrategy={(st) => changeStrategy(item, st)}
-                            onRefreshRoutes={refreshRoutes}
-                            onLogicalUpdated={(updated, claimedCodes) => {
-                              setItems((prev) => prev?.map((x) => {
-                                if (x.id === item.id) return updated;
-                                if (!claimedCodes || x.modelType.toLowerCase() !== item.modelType.toLowerCase()) return x;
-                                const claimedLower = new Set(claimedCodes.map((c) => c.toLowerCase()));
-                                const kept = x.defaultForAppCallerCodes.filter((c) => !claimedLower.has(c.toLowerCase()));
-                                return kept.length === x.defaultForAppCallerCodes.length ? x : { ...x, defaultForAppCallerCodes: kept };
-                              }) || null);
-                            }}
-                            onOkNotice={okNotice}
-                            onFailNotice={failNotice}
-                          />
-                          <div className="lg-collection-subhead"><Chip label={`${routes.length} 条线路`} color="var(--accent)" bg="var(--accent-soft)" /><span style={HINT_TEXT}>{formatStrategyLabel(item.routingStrategy)}</span><span style={{flex:1}} />{canWrite ? <Button size="sm" variant="ghost" onClick={() => openNewOffering(item.id)}>添加上游</Button> : null}</div>
-                        </>
-                      ) : null}
-                      {offeringFor === item.id && canWrite ? (
-                        <form onSubmit={(e) => submitOffering(e, item)} style={INSET_BLOCK}>
-                          <FormGrid>
-                            <label style={labelStyle}>
-                              <span>上游类型</span>
-                              <select disabled={editingOfferingId !== null} value={offeringDraft.targetKind} onChange={(e) => setOfferingDraft((x) => ({ ...x, targetKind: e.target.value as 'model' | 'exchange', targetId: '' }))} style={inputStyle}>
-                                <option value="model">Provider 模型</option>
-                                <option value="exchange">协议适配器（fal 等）</option>
-                              </select>
-                            </label>
-                            <label style={labelStyle}>
-                              <span>上游及实际型号</span>
-                              <select disabled={editingOfferingId !== null} required value={offeringDraft.targetId} onChange={(e) => setOfferingDraft((x) => ({ ...x, targetId: e.target.value }))} style={inputStyle}>
-                                <option value="">请选择</option>
-                                {targets.map((x) => <option key={x.id} value={x.id}>{x.label}</option>)}
-                              </select>
-                            </label>
-                            <label style={labelStyle}>
-                              <span>
-                                上游模型标识
-                                <HelpPopover label="上游模型标识">
-                                  留空就沿用上面所选目标自己登记的模型名；只有同一个上游要用另一个模型名时才在这里覆盖。
-                                  协议与 Endpoint path 两栏同理，填了才覆盖。
-                                </HelpPopover>
-                              </span>
-                              <input value={offeringDraft.upstreamModelId || ''} onChange={(e) => setOfferingDraft((x) => ({ ...x, upstreamModelId: e.target.value }))} style={inputStyle} />
-                            </label>
-                            <label style={labelStyle}>
-                              <span>调用协议<HelpPopover label="调用协议">留空继承上游；OpenRouter 的兼容接口使用 OpenAI 协议。fal 等使用已配置的协议适配器，不能仅换模型名称代替格式转换。保存后按实际线路核对。</HelpPopover></span>
-                              <select aria-label="调用协议" value={offeringDraft.protocol || ''} onChange={event => setOfferingDraft(value => ({...value, protocol:event.target.value || undefined}))} style={inputStyle}>
-                                <option value="">继承上游协议</option><option value="openai">OpenAI 兼容（含 OpenRouter）</option><option value="claude">Anthropic Messages</option>{offeringDraft.targetKind === 'exchange' ? <option value="exchange">已配置的协议适配器</option> : null}{offeringDraft.protocol && !['openai','claude','exchange'].includes(offeringDraft.protocol) ? <option value={offeringDraft.protocol}>当前：{offeringDraft.protocol}</option> : null}
-                              </select>
-                            </label>
-                            <label style={labelStyle}>
-                              <span>请求路径<HelpPopover label="请求路径">留空沿用上游与用途的标准路径；只有上游要求其他路径时才覆盖。修改协议和路径不会自动改变请求体格式，特殊格式请选用已配置适配器。</HelpPopover></span>
-                              <input value={offeringDraft.endpointPath || ''} onChange={(e) => setOfferingDraft((x) => ({ ...x, endpointPath: e.target.value }))} placeholder="留空使用标准路径" style={inputStyle} />
-                            </label>
-                            <label style={labelStyle}>
-                              <span>优先级</span>
-                              <input type="number" min={0} value={offeringDraft.priority ?? 100} onChange={(e) => setOfferingDraft((x) => ({ ...x, priority: Number(e.target.value) }))} style={inputStyle} />
-                            </label>
-                            <label style={labelStyle}>
-                              <span>权重</span>
-                              <input type="number" min={0} value={offeringDraft.weight ?? 100} onChange={(e) => setOfferingDraft((x) => ({ ...x, weight: Number(e.target.value) }))} style={inputStyle} />
-                            </label>
-                            <label style={labelStyle}>
-                              <span>
-                                最大并发
-                                <HelpPopover label="最大并发">
-                                  留空表示继承上游自己的并发上限；每分钟速率留空表示这一层不额外限流。
-                                  两栏都填时，本条上游与上游本身的限制同时生效，任一层触顶都会让请求切到下一个上游。
-                                </HelpPopover>
-                              </span>
-                              <input type="number" min={1} max={10000} value={offeringDraft.maxConcurrency ?? ''} onChange={(e) => setOfferingDraft((x) => ({ ...x, maxConcurrency: e.target.value ? Number(e.target.value) : undefined }))} style={inputStyle} />
-                            </label>
-                            <label style={labelStyle}>
-                              <span>每分钟速率</span>
-                              <input type="number" min={1} max={1000000} value={offeringDraft.rateLimitPerMinute ?? ''} onChange={(e) => setOfferingDraft((x) => ({ ...x, rateLimitPerMinute: e.target.value ? Number(e.target.value) : undefined }))} style={inputStyle} />
-                            </label>
-                            <label style={labelStyle}>
-                              <span>运维备注</span>
-                              <input value={offeringDraft.notes || ''} onChange={(e) => setOfferingDraft((x) => ({ ...x, notes: e.target.value }))} style={inputStyle} />
-                            </label>
-                            <Button type="submit" variant="primary" size="sm" disabled={busy === `offering:${item.id}`}>{busy === `offering:${item.id}` ? '保存中' : editingOfferingId ? '保存修改' : '保存绑定'}</Button>
-                            {editingOfferingId ? <Button type="button" size="sm" variant="ghost" onClick={() => openNewOffering(item.id)}>取消编辑</Button> : null}
-                          </FormGrid>
-                        </form>
-                      ) : null}
+                      <FlatPoolWorkbench
+                        logical={item}
+                        models={models}
+                        platforms={platforms}
+                        canWrite={canWrite}
+                        busy={busy}
+                        hideControls={configurationOpen}
+                        onChangeStrategy={(st) => changeStrategy(item, st)}
+                        onRefreshRoutes={refreshRoutes}
+                        onLogicalUpdated={(updated, claimedCodes) => {
+                          setItems((prev) => prev?.map((x) => {
+                            if (x.id === item.id) return updated;
+                            if (!claimedCodes || x.modelType.toLowerCase() !== item.modelType.toLowerCase()) return x;
+                            const claimedLower = new Set(claimedCodes.map((c) => c.toLowerCase()));
+                            const kept = x.defaultForAppCallerCodes.filter((c) => !claimedLower.has(c.toLowerCase()));
+                            return kept.length === x.defaultForAppCallerCodes.length ? x : { ...x, defaultForAppCallerCodes: kept };
+                          }) || null);
+                        }}
+                        onOkNotice={okNotice}
+                        onFailNotice={failNotice}
+                      >
+                        {(poolControls) => (
+                          <>
+                            {!configurationOpen ? (
+                              <div className="lg-collection-subhead">
+                                <Chip label={`${routes.length} 条线路`} color="var(--accent)" bg="var(--accent-soft)" />
+                                <span style={HINT_TEXT}>{formatStrategyLabel(item.routingStrategy)}</span>
+                                <span style={{ flex: 1 }} />
+                                {canWrite ? <Button size="sm" variant="ghost" onClick={() => openNewOffering(item.id)}>添加上游</Button> : null}
+                              </div>
+                            ) : null}
+                            {offeringFor === item.id && canWrite ? (
+                              <form onSubmit={(e) => submitOffering(e, item)} style={INSET_BLOCK}>
+                                <FormGrid>
+                                  <label style={labelStyle}>
+                                    <span>上游类型</span>
+                                    <select disabled={editingOfferingId !== null} value={offeringDraft.targetKind} onChange={(e) => setOfferingDraft((x) => ({ ...x, targetKind: e.target.value as 'model' | 'exchange', targetId: '' }))} style={inputStyle}>
+                                      <option value="model">供应方模型</option>
+                                      <option value="exchange">转接上游（协议适配器）</option>
+                                    </select>
+                                  </label>
+                                  <label style={labelStyle}>
+                                    <span>上游及实际型号</span>
+                                    <select disabled={editingOfferingId !== null} required value={offeringDraft.targetId} onChange={(e) => setOfferingDraft((x) => ({ ...x, targetId: e.target.value }))} style={inputStyle}>
+                                      <option value="">请选择</option>
+                                      {targets.map((x) => <option key={x.id} value={x.id}>{x.label}</option>)}
+                                    </select>
+                                  </label>
+                                  <label style={labelStyle}>
+                                    <span>
+                                      上游模型标识
+                                      <HelpPopover label="上游模型标识">
+                                        留空就沿用上面所选目标自己登记的模型名；只有同一个上游要用另一个模型名时才在这里覆盖。
+                                        协议与请求路径两栏同理，填了才覆盖。
+                                      </HelpPopover>
+                                    </span>
+                                    <input value={offeringDraft.upstreamModelId || ''} onChange={(e) => setOfferingDraft((x) => ({ ...x, upstreamModelId: e.target.value }))} style={inputStyle} />
+                                  </label>
+                                  <label style={labelStyle}>
+                                    <span>调用协议<HelpPopover label="调用协议">留空继承上游；OpenRouter 的兼容接口使用 OpenAI 协议。fal 等使用已配置的协议适配器，不能仅换模型名称代替格式转换。保存后按实际线路核对。</HelpPopover></span>
+                                    <select aria-label="调用协议" value={offeringDraft.protocol || ''} onChange={event => setOfferingDraft(value => ({...value, protocol:event.target.value || undefined}))} style={inputStyle}>
+                                      <option value="">继承上游协议</option><option value="openai">OpenAI 兼容（含 OpenRouter）</option><option value="claude">Anthropic Messages</option>{offeringDraft.targetKind === 'exchange' ? <option value="exchange">已配置的协议适配器</option> : null}{offeringDraft.protocol && !['openai','claude','exchange'].includes(offeringDraft.protocol) ? <option value={offeringDraft.protocol}>当前：{offeringDraft.protocol}</option> : null}
+                                    </select>
+                                  </label>
+                                  <label style={labelStyle}>
+                                    <span>请求路径<HelpPopover label="请求路径">留空沿用上游与用途的标准路径；只有上游要求其他路径时才覆盖。修改协议和路径不会自动改变请求体格式，特殊格式请选用已配置适配器。</HelpPopover></span>
+                                    <input value={offeringDraft.endpointPath || ''} onChange={(e) => setOfferingDraft((x) => ({ ...x, endpointPath: e.target.value }))} placeholder="留空使用标准路径" style={inputStyle} />
+                                  </label>
+                                  <label style={labelStyle}>
+                                    <span>优先级</span>
+                                    <input type="number" min={0} value={offeringDraft.priority ?? 100} onChange={(e) => setOfferingDraft((x) => ({ ...x, priority: Number(e.target.value) }))} style={inputStyle} />
+                                  </label>
+                                  <label style={labelStyle}>
+                                    <span>权重</span>
+                                    <input type="number" min={0} value={offeringDraft.weight ?? 100} onChange={(e) => setOfferingDraft((x) => ({ ...x, weight: Number(e.target.value) }))} style={inputStyle} />
+                                  </label>
+                                  <label style={labelStyle}>
+                                    <span>
+                                      最大并发
+                                      <HelpPopover label="最大并发">
+                                        留空表示继承上游自己的并发上限；每分钟速率留空表示这一层不额外限流。
+                                        两栏都填时，本条上游与上游本身的限制同时生效，任一层触顶都会让请求切到下一个上游。
+                                      </HelpPopover>
+                                    </span>
+                                    <input type="number" min={1} max={10000} value={offeringDraft.maxConcurrency ?? ''} onChange={(e) => setOfferingDraft((x) => ({ ...x, maxConcurrency: e.target.value ? Number(e.target.value) : undefined }))} style={inputStyle} />
+                                  </label>
+                                  <label style={labelStyle}>
+                                    <span>每分钟速率</span>
+                                    <input type="number" min={1} max={1000000} value={offeringDraft.rateLimitPerMinute ?? ''} onChange={(e) => setOfferingDraft((x) => ({ ...x, rateLimitPerMinute: e.target.value ? Number(e.target.value) : undefined }))} style={inputStyle} />
+                                  </label>
+                                  <label style={labelStyle}>
+                                    <span>运维备注</span>
+                                    <input value={offeringDraft.notes || ''} onChange={(e) => setOfferingDraft((x) => ({ ...x, notes: e.target.value }))} style={inputStyle} />
+                                  </label>
+                                  <Button type="submit" variant="primary" size="sm" disabled={busy === `offering:${item.id}`}>{busy === `offering:${item.id}` ? '保存中' : editingOfferingId ? '保存修改' : '保存绑定'}</Button>
+                                  {editingOfferingId ? <Button type="button" size="sm" variant="ghost" onClick={() => openNewOffering(item.id)}>取消编辑</Button> : null}
+                                </FormGrid>
+                              </form>
+                            ) : null}
 
-                      <CollectionView continuous className={configurationOpen ? "lg-collection-hidden" : "lg-collection-route-list"} filters={[{value: "enabled", label: "线路启用", matches: (route) => route.offering.enabled}, {value: "disabled", label: "线路停用", matches: (route) => !route.offering.enabled}]} allFilterLabel="全部线路" items={routes} placeholder="搜索上游模型、供应方或备注" searchText={(route) => [route.label, route.upstreamModelId, route.providerName, route.offering.targetName, route.offering.notes, route.protocol].filter(Boolean).join(' ')}>
-                        {(pageRoutes) => <>{pageRoutes.map((route) => (
-                        <div className="lg-logical-model-route-detail" key={`detail-${route.id}`}>
-                          <div className="lg-collection-route-heading"><strong title={route.upstreamModelId || route.offering.targetName || route.label}>{route.upstreamModelId || route.offering.targetName || route.label}</strong><span className={resolveRouteBadgeClass(route.health)}>{route.roleLabel}</span></div>
-                          <div className="lg-collection-route-meta"><span title={route.label}>{route.providerName || route.label} · 优先级 {route.priority}</span><span title={route.priceOrigin}>{route.price}</span></div>
-                          <div className="lg-collection-route-actions"><RouteDot health={route.health} /><span style={HINT_TEXT}>{route.protocol}</span><span style={{flex:1}} />{canWrite ? <><Button size="sm" variant="ghost" onClick={() => setTestingOfferingId(value => value === route.id ? null : route.id)}>{testingOfferingId === route.id ? '收起测试' : '测试'}</Button><Button size="sm" variant="ghost" disabled={busy !== null} onClick={() => openOfferingEditor(item.id, route.offering)}>编辑</Button>{route.health === 'down' ? <Button size="sm" variant="ghost" disabled={busy !== null} onClick={() => void recoverOffering(item, route.id)}>手动恢复</Button> : null}<Button size="sm" variant="ghost" disabled={busy !== null} onClick={() => void toggleOffering(item, route.id, route.offering.enabled)}>{route.offering.enabled ? '停用' : '启用'}</Button><Button size="sm" variant="ghost" disabled={busy !== null} title={route.offering.enabled ? '点击将预览并可一键停用后移除' : '删除此线路，保留公开模型与 MAP 配置'} onClick={() => void removeOffering(item, route.offering)}>删除线路</Button></> : null}</div>
-                          {canWrite && testingOfferingId === route.id ? <ModelOfferingTestPanel key={route.id} logical={item} offering={route.offering} providerId={models.find(model => model.id === route.offering.targetId)?.platformId}/> : null}
-                          <details className="lg-collection-route-properties"><summary>线路参数</summary><div>{route.label} · {route.priceOrigin}<br />优先级 {route.priority} · 权重 {route.weight} · {route.governance}</div></details>
-                        </div>
-                      ))}</>}
-                      </CollectionView>
+                            <CollectionView continuous className={configurationOpen ? 'lg-collection-hidden' : 'lg-collection-route-list'} filters={[{ value: 'enabled', label: '线路启用', matches: (route) => route.offering.enabled }, { value: 'disabled', label: '线路停用', matches: (route) => !route.offering.enabled }]} allFilterLabel="全部线路" items={routes} placeholder="搜索上游模型、供应方或备注" searchText={(route) => [route.label, route.upstreamModelId, route.providerName, route.offering.targetName, route.offering.notes, route.protocol].filter(Boolean).join(' ')}>
+                              {(pageRoutes) => <>{pageRoutes.map((route) => {
+                                const quick = poolControls.describeRoute(route.offering);
+                                return (
+                                  <div className="lg-logical-model-route-detail" key={`detail-${route.id}`}>
+                                    <div className="lg-collection-route-heading"><strong title={route.upstreamModelId || route.offering.targetName || route.label}>{route.upstreamModelId || route.offering.targetName || route.label}</strong><span className={resolveRouteBadgeClass(route.health, quick.isZeroStandby)}>{route.roleLabel}</span></div>
+                                    <div className="lg-collection-route-meta"><span title={route.label}>{route.providerName || route.label} · 优先级 {route.priority}</span><span title={route.priceOrigin}>{route.price}</span></div>
+                                    {poolControls.renderQuickBar(route.offering)}
+                                    <div className="lg-collection-route-actions"><RouteDot health={route.health} /><span style={HINT_TEXT}>{route.protocol}</span><span style={{ flex: 1 }} />{canWrite ? <><Button size="sm" variant="ghost" onClick={() => setTestingOfferingId(value => value === route.id ? null : route.id)}>{testingOfferingId === route.id ? '收起测试' : '测试'}</Button><Button size="sm" variant="ghost" disabled={busy !== null} onClick={() => openOfferingEditor(item.id, route.offering)}>编辑</Button>{route.health === 'down' ? <Button size="sm" variant="ghost" disabled={busy !== null} onClick={() => void recoverOffering(item, route.id)}>手动恢复</Button> : null}<Button size="sm" variant="ghost" disabled={busy !== null} onClick={() => void toggleOffering(item, route.id, route.offering.enabled)}>{route.offering.enabled ? '停用' : '启用'}</Button><Button size="sm" variant="ghost" disabled={busy !== null} title={route.offering.enabled ? '点击将预览并可一键停用后移除' : '删除此线路，保留公开模型与上游配置'} onClick={() => void removeOffering(item, route.offering)}>删除线路</Button></> : null}</div>
+                                    {canWrite && testingOfferingId === route.id ? <ModelOfferingTestPanel key={route.id} logical={item} offering={route.offering} providerId={models.find(model => model.id === route.offering.targetId)?.platformId}/> : null}
+                                    <details className="lg-collection-route-properties"><summary>线路参数</summary><div>{route.label} · {route.priceOrigin}<br />优先级 {route.priority} · 权重 {route.weight} · {route.governance}</div></details>
+                                  </div>
+                                );
+                              })}</>}
+                            </CollectionView>
+                          </>
+                        )}
+                      </FlatPoolWorkbench>
                     </div>
                   ) : null}
     </>;
@@ -788,7 +882,8 @@ export function LogicalModelsPage() {
           {modelTypesError ? <InlineAlert tone="error">{modelTypesError}</InlineAlert> : null}
           <ModelCreationPanel models={models} exchanges={exchanges} modelTypes={modelTypes} onCancel={() => setCreateOpen(false)} onCreated={(item, needsBinding) => {
             setItems(previous => [...(previous ?? []).filter(existing => existing.id !== item.id), item]);
-            setCreateOpen(false); setTraceFor(null); setUpgradeFor(null); setContractFor(null); setExpanded(item.id); setConfigurationOpen(false);
+            setCreateOpen(false);
+            openDetail(item.id, 'routes');
             if (needsBinding) openNewOffering(item.id);
             okNotice(needsBinding ? `「${item.name}」已创建，请绑定上游。` : `「${item.name}」已登记并绑定上游。`);
             void reload();
@@ -815,11 +910,11 @@ export function LogicalModelsPage() {
           />
         ) : null}
 
-        {items === null && !error ? <TableSkeleton rows={8} columns={5} withToolbar label="正在加载逻辑模型目录" /> : null}
+        {items === null && !error ? <TableSkeleton rows={8} columns={5} withToolbar label="正在加载公开模型目录" /> : null}
 
         {items !== null && items.length === 0 ? (
           <Card style={{ ...CARD_BODY, flex: 1, display: 'grid', placeItems: 'center', textAlign: 'center' }}>
-            <Prose>尚无逻辑模型。先创建模型，再把一个或多个上游模型或 Exchange 绑定为 Offering。</Prose>
+            <Prose>尚无公开模型。先新建模型，再把一个或多个上游模型或转接上游绑定为线路。</Prose>
           </Card>
         ) : null}
 
@@ -897,7 +992,20 @@ export function LogicalModelsPage() {
                     ) : null}
                   </div>
                 ) : null}
-                {canWrite && !taskCaller && selectedIds.size > 0 ? <div className="lg-model-batch-actions"><span style={HINT_TEXT}>已选 {selectedIds.size} 项</span>{batchProgress ? <SectionLoader text={batchProgress}/> : null}<Button size="sm" variant="ghost" disabled={busy !== null} onClick={() => setReplaceOpen(true)}>一键替换对照模型</Button><Button size="sm" disabled={busy !== null || !selectedIds.size} onClick={() => void removeSelected()}>删除所选</Button>{selectedIds.size ? <Button size="sm" variant="ghost" onClick={() => setSelectedIds(new Set())}>取消选择</Button> : null}</div> : null}
+                {canWrite && !taskCaller && selectedIds.size > 0 ? (
+                  <div className="lg-model-batch-actions">
+                    <span style={HINT_TEXT}>已选 {selectedIds.size} 项</span>
+                    {batchProgress ? (
+                      <span className="lg-model-batch-progress" role="status" aria-live="polite">
+                        <Loader2 size={13} className="lg-model-batch-spin" aria-hidden="true" />
+                        <span>{batchProgress}</span>
+                      </span>
+                    ) : null}
+                    <Button size="sm" variant="ghost" disabled={busy !== null} onClick={() => setReplaceOpen(true)}>一键替换对照模型</Button>
+                    <Button size="sm" disabled={busy !== null || !selectedIds.size} onClick={() => void removeSelected()}>删除所选</Button>
+                    {selectedIds.size ? <Button size="sm" variant="ghost" onClick={() => setSelectedIds(new Set())}>取消选择</Button> : null}
+                  </div>
+                ) : null}
               </>}
               items={visibleCatalogItems}
               placeholder="搜索模型名称或公开标识"
@@ -933,11 +1041,7 @@ export function LogicalModelsPage() {
                 ? `${formatCount(stat.totalCalls)} 次${stat.unpricedCalls > 0 ? ` · ${formatCount(stat.unpricedCalls)} 未计价` : ''}`
                 : '';
               const openModelRow = () => {
-                setConfigurationOpen(false);
-                setTraceFor(null);
-                setUpgradeFor(null);
-                setContractFor(null);
-                setExpanded((x) => (x === item.id ? null : item.id));
+                openDetail(item.id, 'routes');
               };
               const isRowOpen = selectedItem?.id === item.id;
               return (
@@ -975,7 +1079,7 @@ export function LogicalModelsPage() {
                           />
                           {item.isDefaultForType ? <Chip label="默认" color="var(--accent)" bg="var(--accent-soft)" title="没点名时用它" /> : null}
                           {item.deprecated ? <Chip label="旧版" color="var(--warn)" bg="var(--warn-bg)" title={item.fallbackTargetPublicId ? `回退至 ${item.fallbackTargetPublicId}` : '已标记旧版'} /> : null}
-                          {!item.isDefaultForType && !item.deprecated && item.defaultForAppCallerCodes.length ? <Chip label={`指定 ${item.defaultForAppCallerCodes.length}`} color="var(--ok)" bg="var(--ok-bg)" title={item.defaultForAppCallerCodes.join('\n')} /> : null}
+                          {!item.isDefaultForType && !item.deprecated && item.defaultForAppCallerCodes.length ? <Chip label={`指定 ${item.defaultForAppCallerCodes.length}`} color="var(--text-secondary)" bg="var(--bg-elevated)" title={item.defaultForAppCallerCodes.join('\n')} /> : null}
                         </span>
                         <span
                           className="lg-collection-model-identity lg-lm-secondary-row"
@@ -1005,8 +1109,24 @@ export function LogicalModelsPage() {
                     </span>
 
                     <span className="lg-lm-status-cell" title={health.text}>
-                      <span aria-hidden style={{ width: 7, height: 7, borderRadius: 999, flexShrink: 0, background: health.dot }} />
-                      <span className="lg-lm-status-text" style={{ fontSize: 'var(--fs-secondary)', color: health.tone === 'warn' ? 'var(--warn)' : 'var(--text-secondary)' }}>{health.text}</span>
+                      {health.tone === 'warn' ? (
+                        <span aria-hidden style={{ width: 6, height: 6, borderRadius: 999, flexShrink: 0, background: health.dot }} />
+                      ) : !item.enabled ? (
+                        <span aria-hidden className="lg-lm-status-off-dot" />
+                      ) : null}
+                      <span
+                        className="lg-lm-status-text"
+                        style={{
+                          fontSize: 'var(--fs-secondary)',
+                          color: health.tone === 'warn'
+                            ? (health.dot === 'var(--err)' ? 'var(--err)' : 'var(--warn-text)')
+                            : !item.enabled
+                              ? 'var(--text-muted)'
+                              : 'var(--text-secondary)',
+                        }}
+                      >
+                        {health.text}
+                      </span>
                     </span>
 
                     <span
@@ -1016,8 +1136,8 @@ export function LogicalModelsPage() {
                     >
                       {/* 整行可直接点击打开右侧滑出抽屉，快捷按钮仅在悬停/聚焦时显露，与调用方/接入密钥/上游模型完全统一。 */}
                       <Button size="sm" variant="ghost" aria-expanded={open} onClick={openModelRow}>
-                        <span style={{ whiteSpace: 'nowrap' }}>{open ? '收起' : '查看'}</span>
-                      </Button>{canWrite ? <><Button size="sm" variant="ghost" onClick={() => { setTraceFor(null); setUpgradeFor(null); setContractFor(null); setExpanded(item.id); setConfigurationOpen(false); openNewOffering(item.id); }}>绑定上游</Button><Button size="sm" variant="ghost" disabled={!item.offerings.some(offering => offering.enabled)} onClick={() => { setTraceFor(null); setUpgradeFor(null); setContractFor(null); setExpanded(item.id); setConfigurationOpen(false); setOfferingFor(null); setEditingOfferingId(null); setTestingOfferingId(item.offerings.find(offering => offering.enabled)?.id || null); }}>测试</Button><Button size="sm" variant="ghost" disabled={busy !== null} onClick={() => void removeLogical(item)}>删除</Button></> : null}
+                        <span style={{ whiteSpace: 'nowrap' }}>查看</span>
+                      </Button>{canWrite ? <><Button size="sm" variant="ghost" onClick={() => { openDetail(item.id, 'routes'); openNewOffering(item.id); }}>绑定上游</Button><Button size="sm" variant="ghost" disabled={!item.offerings.some(offering => offering.enabled)} onClick={() => { openDetail(item.id, 'routes'); setOfferingFor(null); setEditingOfferingId(null); setTestingOfferingId(item.offerings.find(offering => offering.enabled)?.id || null); }}>测试</Button><Button size="sm" variant="ghost" disabled={busy !== null} onClick={() => void removeLogical(item)}>删除</Button></> : null}
                     </span>
                   </div>
 
@@ -1028,7 +1148,7 @@ export function LogicalModelsPage() {
             </>}
             </CollectionView>
           </div>
-          {selectedItem ? <CollectionDetailPane key={selectedItem.id} title={selectedItem.name} identifier={selectedItem.publicId} onClose={() => { setExpanded(null); setTraceFor(null); setUpgradeFor(null); setContractFor(null); setOfferingFor(null); setEditingOfferingId(null); setTestingOfferingId(null); }} tabs={<><CollectionPaneTab active={Boolean(expanded) && !configurationOpen} onClick={() => {setConfigurationOpen(false);setTraceFor(null);setUpgradeFor(null);setContractFor(null);setExpanded(selectedItem.id);}}>上游线路</CollectionPaneTab><CollectionPaneTab active={Boolean(expanded) && configurationOpen} onClick={() => {setConfigurationOpen(true);setTraceFor(null);setUpgradeFor(null);setContractFor(null);setExpanded(selectedItem.id);}}>模型配置</CollectionPaneTab><CollectionPaneTab active={Boolean(contractFor)} onClick={() => {setExpanded(null);setTraceFor(null);setUpgradeFor(null);setContractFor(selectedItem.id);}}>调用契约</CollectionPaneTab><CollectionPaneTab active={Boolean(traceFor)} onClick={() => {setExpanded(null);setUpgradeFor(null);setContractFor(null);setTraceFor(selectedItem.id);}}>调用全貌</CollectionPaneTab>{selectedItem.identityKind === 'stable' ? <CollectionPaneTab active={upgradeFor === selectedItem.id} onClick={() => {setExpanded(null);setTraceFor(null);setContractFor(null);setUpgradeFor(selectedItem.id);}}>升级策略</CollectionPaneTab> : null}</>}>
+          {selectedItem ? <CollectionDetailPane key={selectedItem.id} title={selectedItem.name} identifier={selectedItem.publicId} onClose={closeDetail} tabs={<><CollectionPaneTab active={Boolean(expanded) && !configurationOpen} onClick={() => openDetail(selectedItem.id, 'routes')}>上游线路</CollectionPaneTab><CollectionPaneTab active={Boolean(expanded) && configurationOpen} onClick={() => openDetail(selectedItem.id, 'config')}>模型配置</CollectionPaneTab><CollectionPaneTab active={Boolean(contractFor)} onClick={() => openDetail(selectedItem.id, 'contract')}>调用契约</CollectionPaneTab><CollectionPaneTab active={Boolean(traceFor)} onClick={() => openDetail(selectedItem.id, 'trace')}>调用全貌</CollectionPaneTab>{selectedItem.identityKind === 'stable' ? <CollectionPaneTab active={upgradeFor === selectedItem.id} onClick={() => openDetail(selectedItem.id, 'upgrade')}>升级策略</CollectionPaneTab> : null}</>}>
             {renderSelectedDetails()}
           </CollectionDetailPane> : null}
           </div>
@@ -1050,7 +1170,7 @@ export function LogicalModelsPage() {
                 failNotice(res.error?.message || '删除失败');
                 return false;
               }
-              okNotice(`已删除「${target.name}」，连带 ${res.data.offeringsDeleted} 条 Offering`);
+              okNotice(`已删除「${target.name}」，连带 ${res.data.offeringsDeleted} 条上游线路`);
               return true;
             }
             if (smartDeleteTarget.entityType === 'offering' && smartDeleteTarget.logical && smartDeleteTarget.offering) {
@@ -1068,7 +1188,7 @@ export function LogicalModelsPage() {
             setSmartDeleteTarget(null);
             if (target.entityType === 'logical_model') {
               setItems((prev) => prev?.filter((x) => x.id !== target.id) || null);
-              if (expanded === target.id) setExpanded(null);
+              if (expanded === target.id || selectedItem?.id === target.id) closeDetail();
               if (result.detachedSummary.length > 0) {
                 okNotice(`已删除「${target.name}」：${result.detachedSummary.join('；')}`);
               }

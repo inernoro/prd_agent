@@ -60,6 +60,15 @@
   white-space: nowrap;
 }
 
+/* 旧共享密钥宽抽屉正文：解除 CollectionView 折叠容器 220px 限高，由抽屉 .a3-dr-body 完整舒展并自然滚动 */
+[data-a3="legacy-drawer"] .lg-legacy-drawer-body,
+[data-a3="legacy-drawer"] .lg-collection-key-legacy,
+.a3-drawer .lg-legacy-drawer-body {
+  max-height: none;
+  flex-shrink: 1;
+  overflow: visible;
+}
+
 /* 抽屉内三段式进度条（彻底避免与文字下划线或边框重叠） */
 .lg-legacy-steps {
   display: grid;

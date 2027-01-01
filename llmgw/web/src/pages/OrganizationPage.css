@@ -1,13 +1,22 @@
+/* 团队与成员页（A3 安静精密）：复用 theme.css 全局 --a3-* 语义令牌，去除双层行边框与多余绿点噪音。 */
+
+.lg-org-body {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  padding: 18px 32px 32px;
+  min-width: 0;
+}
+
 .lg-org-flat-section {
-  --a3-t2: color-mix(in srgb, var(--text-secondary) 82%, var(--bg-surface));
-  --a3-t3: color-mix(in srgb, var(--text-secondary) 56%, var(--bg-surface));
-  --a3-line: var(--border-subtle);
-  --a3-line-soft: color-mix(in srgb, var(--border-subtle) 65%, var(--bg-surface));
-  --a3-hover: color-mix(in srgb, var(--text-primary) 4%, transparent);
-  --a3-press: color-mix(in srgb, var(--text-primary) 6%, transparent);
-  --a3-sel: color-mix(in srgb, var(--accent) 9%, transparent);
   padding-top: 16px;
   border-top: 1px solid var(--border-subtle);
+  min-width: 0;
+}
+
+.lg-org-flat-section:first-of-type {
+  padding-top: 0;
+  border-top: 0;
 }
 
 .lg-org-flat-section .a3-table th:first-child,
@@ -20,9 +29,10 @@
   padding-right: 0;
 }
 
-.lg-org-flat-section:first-of-type {
-  padding-top: 0;
-  border-top: 0;
+.lg-org-flat-section .a3-table td {
+  height: auto;
+  padding-top: 10px;
+  padding-bottom: 10px;
 }
 
 .lg-org-toolbar {
@@ -131,6 +141,39 @@
   color: var(--text-muted);
 }
 
+.lg-org-row-actions {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+}
+
+.lg-org-drawer-icon {
+  width: 28px;
+  height: 28px;
+  flex: 0 0 28px;
+  display: inline-grid;
+  place-items: center;
+  border-radius: var(--radius-sm);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.lg-org-drawer-form {
+  display: grid;
+  gap: 14px;
+  padding-top: 14px;
+}
+
+/* 兜底兼容：防止任何残留 .lg-side-drawer 出现页脚按钮贴死或硬编码蓝图标 */
+.lg-side-drawer-footer {
+  gap: 8px;
+}
+
+.lg-side-drawer-icon {
+  color: var(--accent);
+}
+
 .lg-members-mobile {
   display: none;
 }
@@ -142,24 +185,122 @@
   flex-wrap: wrap;
 }
 
-@media (max-width: 680px) {
-  .lg-members-desktop { display: none; }
-  .lg-members-mobile { display: grid; }
-  .lg-member-search { max-width: none; width: 100%; }
-  .lg-org-toolbar-end { margin-left: 0; }
-  .lg-members-mobile article { display: grid; gap: 8px; padding-block: 12px; border-bottom: 1px solid var(--border-subtle); overflow-wrap: anywhere; }
-  .lg-members-mobile article:last-child { border-bottom: 0; }
-  .lg-member-heading { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
-  .lg-member-actions { display: flex; gap: 8px; align-items: center; }
-  .lg-member-actions a { color: var(--accent); min-height: 36px; display: inline-flex; align-items: center; }
+.lg-team-list {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px 20px;
+  margin-bottom: 16px;
 }
 
-.lg-team-list { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px 20px; margin-bottom: 16px; }
-.lg-team-item { display: flex; align-items: center; min-width: 0; justify-content: space-between; border-bottom: 1px solid var(--border-subtle); }
-.lg-team-rename { min-width: 0; min-height: 36px; display: inline-flex; align-items: center; gap: 8px; border: 0; background: transparent; color: var(--text-primary); font: inherit; text-align: left; cursor: pointer; padding: 4px 0; }
-.lg-team-rename span { overflow-wrap: anywhere; }
-.lg-team-rename svg { flex-shrink: 0; color: var(--text-muted); }
-.lg-team-rename:hover { color: var(--accent); }
-.lg-team-rename:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-@media (max-width: 1100px) { .lg-team-list { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-@media (max-width: 680px) { .lg-team-list { grid-template-columns: minmax(0, 1fr); } .lg-team-rename, .lg-team-item > button { min-height: 44px !important; } }
+.lg-team-item {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  justify-content: space-between;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.lg-team-rename {
+  min-width: 0;
+  min-height: 36px;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  border: 0;
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  padding: 4px 0;
+}
+
+.lg-team-rename span {
+  overflow-wrap: anywhere;
+}
+
+.lg-team-rename svg {
+  flex-shrink: 0;
+  color: var(--text-muted);
+}
+
+.lg-team-rename:hover {
+  color: var(--accent);
+}
+
+.lg-team-rename:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+@media (max-width: 1100px) {
+  .lg-team-list {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 860px) {
+  .lg-org-body {
+    padding: 14px 16px 24px;
+  }
+}
+
+@media (max-width: 680px) {
+  .lg-members-desktop {
+    display: none;
+  }
+
+  .lg-members-mobile {
+    display: grid;
+  }
+
+  .lg-member-search {
+    max-width: none;
+    width: 100%;
+  }
+
+  .lg-org-toolbar-end {
+    margin-left: 0;
+  }
+
+  .lg-members-mobile article {
+    display: grid;
+    gap: 8px;
+    padding-block: 12px;
+    border-bottom: 1px solid var(--border-subtle);
+    overflow-wrap: anywhere;
+  }
+
+  .lg-members-mobile article:last-child {
+    border-bottom: 0;
+  }
+
+  .lg-member-heading {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+  }
+
+  .lg-member-actions {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+  }
+
+  .lg-member-actions a {
+    color: var(--accent);
+    min-height: 36px;
+    display: inline-flex;
+    align-items: center;
+  }
+
+  .lg-team-list {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .lg-team-rename,
+  .lg-team-item > button {
+    min-height: 44px !important;
+  }
+}

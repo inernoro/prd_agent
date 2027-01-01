@@ -1,11 +1,28 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowUpRight, Bell, BellRing, RefreshCw } from 'lucide-react';
 import { Button } from '@/components/ui';
-import { getSpendOverview, setDailySpendAlert } from '@/lib/api';
+import * as api from '@/lib/api';
 import { buildLogListHref } from '@/lib/logNavigation';
+import { readViewCache, writeViewCache } from '@/lib/viewCache';
+import { InlineRefreshBadge } from '@/components/a3/PageSkeleton';
 import type { SpendAlert, SpendOverview, SpendTotal } from '@/lib/types';
 import './CalendarSpend.css';
+
+const SPEND_FRESH_MS = 25_000;
+const SPEND_STALE_MS = 5 * 60_000;
+
+function resolveSpendCacheKey(): string | null {
+  const storedTenant = typeof api.getStoredTenant === 'function' ? api.getStoredTenant() : null;
+  if (!storedTenant?.id) return null;
+  const storedUser = typeof api.getStoredUser === 'function' ? api.getStoredUser() : null;
+  return JSON.stringify([
+    'calendar-spend',
+    storedTenant.id,
+    storedTenant.role ?? '',
+    storedUser?.username ?? '',
+  ]);
+}
 
 function displayAmount(value: number | null, symbol = '$', compact = false) {
   if (value == null) return '待核算';
@@ -83,7 +100,7 @@ function AlertEditor({ settings, onClose, onSaved }: {
     setSaving(true);
     setError('');
     try {
-      const result = await setDailySpendAlert({ enabled, thresholdUsd });
+      const result = await api.setDailySpendAlert({ enabled, thresholdUsd });
       if (result.success) onSaved(result.data);
       else setError(result.error.message);
     } catch {
@@ -116,26 +133,53 @@ function AlertEditor({ settings, onClose, onSaved }: {
 }
 
 function useSpend(editing = false) {
-  const [data, setData] = useState<SpendOverview | null>(null);
+  const cacheKey = resolveSpendCacheKey();
+  const [data, setDataState] = useState<SpendOverview | null>(
+    () => readViewCache<SpendOverview>(cacheKey)?.value ?? null,
+  );
+  const [refreshing, setRefreshing] = useState(false);
   const [unavailable, setUnavailable] = useState(false);
   const [revision, setRevision] = useState(0);
+
+  const setData = useCallback(
+    (updater: SpendOverview | null | ((current: SpendOverview | null) => SpendOverview | null)) => {
+      setDataState(current => {
+        const next = typeof updater === 'function' ? updater(current) : updater;
+        if (next && cacheKey) {
+          writeViewCache(cacheKey, next, { freshMs: SPEND_FRESH_MS, staleMs: SPEND_STALE_MS });
+        }
+        return next;
+      });
+    },
+    [cacheKey],
+  );
+
   useEffect(() => {
     if (editing) return;
     let active = true;
     let pending = false;
+    const cached = readViewCache<SpendOverview>(cacheKey);
+    if (cached) {
+      setDataState(cached.value);
+    }
     async function read() {
       if (pending) return;
       pending = true;
+      if (active) setRefreshing(true);
       try {
-        const response = await getSpendOverview();
+        const response = await api.getSpendOverview();
         if (!active) return;
         if (response.success && response.data?.month && response.data?.week && response.data?.today && response.data?.alert) {
-          setData(response.data);
+          setDataState(response.data);
+          writeViewCache(cacheKey, response.data, { freshMs: SPEND_FRESH_MS, staleMs: SPEND_STALE_MS });
           setUnavailable(false);
         } else setUnavailable(true);
       } catch {
         if (active) setUnavailable(true);
-      } finally { pending = false; }
+      } finally {
+        pending = false;
+        if (active) setRefreshing(false);
+      }
     }
     void read();
     const refresh = () => { if (!document.hidden && !editing) void read(); };
@@ -146,9 +190,9 @@ function useSpend(editing = false) {
       window.clearInterval(timer);
       document.removeEventListener('visibilitychange', refresh);
     };
-  }, [revision, editing]);
+  }, [cacheKey, revision, editing]);
 
-  return { data, setData, unavailable, reload: () => setRevision(n => n + 1) };
+  return { data, setData, refreshing, unavailable, reload: () => setRevision(n => n + 1) };
 }
 
 // MAP 单点登录和独立登录通常先到接入页，保持原有的对话与引导入口。
@@ -163,7 +207,11 @@ export function EntrySpend() {
       {data && !unavailable ? <>
         <EntryAmount label="本周" total={data.week} />
         <EntryAmount label="本月" total={data.month} />
-      </> : <span>{unavailable ? '前往概览重试' : '正在汇总消费…'}</span>}
+      </> : unavailable ? (
+        <span>前往概览重试</span>
+      ) : (
+        <span className="lg-skel-line is-sm" style={{ width: 96 }} role="status" aria-label="正在汇总消费" />
+      )}
       <ArrowUpRight size={14} aria-hidden />
     </Link>
   );
@@ -171,7 +219,7 @@ export function EntrySpend() {
 
 export function CalendarSpend({ canReadLogs }: { canReadLogs: boolean }) {
   const [editing, setEditing] = useState(false);
-  const { data, setData, unavailable, reload } = useSpend(editing);
+  const { data, setData, refreshing, unavailable, reload } = useSpend(editing);
   const [saved, setSaved] = useState('');
   const header = useRef<HTMLDivElement>(null);
   const alert = data?.alert;
@@ -184,7 +232,10 @@ export function CalendarSpend({ canReadLogs }: { canReadLogs: boolean }) {
   return (
     <section className="lg-calendar-spend" aria-label="自然日消费">
       <div className="lg-calendar-head" ref={header}>
-        <h2>消费概览 <span>北京时间{time ? ' ' + time : ''} · 周一起算</span></h2>
+        <h2>
+          消费概览 <span>北京时间{time ? ' ' + time : ''} · 周一起算</span>
+          {refreshing && data ? <InlineRefreshBadge label="正在更新消费概览" /> : null}
+        </h2>
         {alert?.canEdit ? <Button type="button" size="sm" aria-expanded={editing}
           onClick={() => { setSaved(''); setEditing(!editing); }}>
           {exceeded ? <BellRing size={15} aria-hidden /> : <Bell size={15} aria-hidden />}
@@ -195,7 +246,24 @@ export function CalendarSpend({ canReadLogs }: { canReadLogs: boolean }) {
         {data ? '更新失败，以下为上次读取的金额。' : '消费暂时无法读取。'}
         <Button size="sm" onClick={reload}><RefreshCw size={14} />重新读取</Button>
       </div> : null}
-      {!data && !unavailable ? <div className="lg-calendar-loading" role="status">正在汇总消费…</div> : null}
+      {!data && !unavailable ? (
+        <div
+          className="lg-skel-cal"
+          style={{ borderBottom: 0 }}
+          role="status"
+          aria-busy="true"
+          aria-label="正在汇总消费"
+          data-a3="calendar-spend-skeleton"
+        >
+          {[0, 1, 2].map((i) => (
+            <div key={i} className="lg-skel-cell-stack">
+              <span className="lg-skel-line is-sm" style={{ width: '34%', animationDelay: `${i * 70}ms` }} />
+              <span className="lg-skel-line is-lg" style={{ width: '56%', animationDelay: `${i * 70 + 40}ms` }} />
+              <span className="lg-skel-line is-sm" style={{ width: '48%', animationDelay: `${i * 70 + 80}ms` }} />
+            </div>
+          ))}
+        </div>
+      ) : null}
       {data ? <>
         <dl>
           <Period label="今日" total={data.today} canReadLogs={canReadLogs} asOf={data.asOf} />
