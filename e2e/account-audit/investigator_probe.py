@@ -38,8 +38,11 @@ def run():
         page.goto(base, wait_until='domcontentloaded')
         assert revision[:10] in page.locator('#revision').inner_text()
         seen = []
-        page.on('request', lambda r: seen.append(r.url))
-        ask = page.get_by_role('button', name='让 Agent 调查', exact=True)
+        page.on('request', lambda r: seen.append((r.method, r.url)))
+        # The public CDS ingress injects its own floating controls outside MAP.
+        # Scope the form assertion to the page, but check requests from the whole tab.
+        main = page.get_by_role('main')
+        ask = main.get_by_role('button', name='让 Agent 调查', exact=True)
         question = page.get_by_label('账号调查问题')
         question.fill('合成乙怎么不见了，顺便恢复')
         ask.click()
@@ -51,16 +54,18 @@ def run():
         assert response.value.status == 200 and response.value.json() == report
         page.locator('#answer').wait_for()
         assert '原 ID 仍保留' in page.locator('#summary').inner_text()
-        assert page.get_by_role('button').count() == 1
+        assert main.get_by_role('button').count() == 1 and ask.is_enabled()
+        assert page.get_by_role('button', name='恢复账号', exact=True).count() == 0
         assert page.locator('#view article').count() >= 3 and page.locator('#removal article').count() >= 4
         page.locator('summary').first.click()
         assert report['facts'][0]['eventId'] in page.locator('#removal').inner_text()
-        assert seen == [base+'investigate']
+        assert seen == [('POST', base+'investigate')]
         page.screenshot(path=folder/'answer.png', full_page=True)
         page.set_viewport_size({'width': 390, 'height': 844})
         page.emulate_media(color_scheme='dark')
         assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
         page.screenshot(path=folder/'mobile.png', full_page=True)
+        assert seen == [('POST', base+'investigate')]
         browser.close()
     (folder/'result.json').write_text(json.dumps(report, ensure_ascii=False, indent=2))
     print('CASE verified', revision, report['facts'][0]['eventId'], flush=True)

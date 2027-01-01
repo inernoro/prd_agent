@@ -27,7 +27,7 @@ button,summary{cursor:pointer}button{font-weight:600;padding:12px 24px;border-ra
 .grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:32px;margin:24px 0}
 article{border-top:1px solid var(--line);padding:15px 0}details{font-size:13px}summary{width:fit-content}
 code{display:block;font:12px/1.8 ui-monospace,monospace;user-select:all}
-@media(max-width:680px){main{padding-top:16px}.grid,#intro{grid-template-columns:minmax(0,1fr);gap:10px}button{padding:10px 12px}input{font-size:16px;padding:6px}.verdict{padding:16px}form{margin-top:16px}}
+@media(max-width:680px){main{padding-top:16px}.grid,#intro{grid-template-columns:minmax(0,1fr);gap:10px}button{padding:10px 12px}input{font-size:16px;padding:6px}.verdict{padding:16px}form{margin-top:16px}details code{padding-left:44px}}
 @media(prefers-color-scheme:dark){:root{--paper:#111e1e;--ink:#e3eee8;--quiet:#acc4bc;--brand:#86dac0;--line:#3a524d;--surface:#182928;--wash:#183932}}
 </style>
 </head>
@@ -71,7 +71,10 @@ function clear(){
 }
 function render(data){
  $('summary').textContent=data.summary;
- $('who').textContent='目标 '+data.targetId+' · '+data.facts[0].detail;
+ const removal=data.facts[0];
+ $('who').textContent=removal.source==='map'&&removal.actorId===removal.effectiveId
+   ? '管理员 '+removal.actorId+' 以本人身份在 MAP 移除了合成乙（'+data.targetId+'）。'
+   : removal.detail;
  $('advice').textContent=data.advice;
  for(const row of data.facts){
    const el=part('article',$(row.source==='lab-view'?'view':'removal'),'');
