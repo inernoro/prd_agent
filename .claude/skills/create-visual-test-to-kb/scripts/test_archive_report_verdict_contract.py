@@ -1420,6 +1420,8 @@ class VideoAttachmentTests(unittest.TestCase):
         self.assertIn("--vw-pinned-offset", html_out)
         self.assertIn("@media(min-width:781px){.dc-tabbar{position:sticky;top:var(--vw-pinned-offset,0px);z-index:40}}", html_out)
         self.assertIn(".vw-scrubber-meta,.vw-vtools{flex:1 1 100%;width:100%;max-width:100%;min-width:0;margin-left:0;flex-wrap:wrap;justify-content:flex-start}", html_out)
+        self.assertIn(".vw-steps-menu{position:static}", html_out)
+        self.assertIn(".vw-steps-pop{left:8px;right:8px;width:auto;max-width:none}", html_out)
         self.assertIn(".vw-video-shell.is-pinned .vw-steps-pop,.vw-video-shell.is-pinned .vw-seg-tooltip{top:calc(100% + 8px);bottom:auto}", html_out)
         self.assertIn("overflow:visible;background:var(--dw-pane)", html_out)
 

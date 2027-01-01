@@ -473,6 +473,8 @@ html.video-expanded,html.video-expanded body{overflow:hidden}
 }
 @media(max-width:640px){
   .vw-scrubber-meta,.vw-vtools{flex:1 1 100%;width:100%;max-width:100%;min-width:0;margin-left:0;flex-wrap:wrap;justify-content:flex-start}
+  .vw-steps-menu{position:static}
+  .vw-steps-pop{left:8px;right:8px;width:auto;max-width:none}
   .viewer[data-stage-mode="video"] .vw-video-shell:not(.is-expanded):not(.is-pinned) .vw-stage-deck{
     height:auto;min-height:200px;max-height:min(460px,52dvh);aspect-ratio:var(--recording-ratio,16/10)
   }
