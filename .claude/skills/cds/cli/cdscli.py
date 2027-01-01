@@ -88,10 +88,8 @@ _GENERIC_WORKSPACE_SLUGS = {
 _DNS_LABEL_MAX_LENGTH = 63
 _PREVIEW_SLUG_HASH_LENGTH = 8
 _LOCAL_CREDENTIALS_RELATIVE_PATH = os.path.join(".cds", "credentials.json")
-_EXPLICIT_CREDENTIAL_ENV = {
-    key: os.environ.get(key, "").strip()
-    for key in ("CDS_HOST", "CDS_PROJECT_ID", "CDS_PROJECT_KEY", "AI_ACCESS_KEY")
-}
+_AUTH_ENV_KEYS = ("CDS_HOST", "CDS_PROJECT_ID", "CDS_PROJECT_KEY", "AI_ACCESS_KEY")
+_EXPLICIT_CREDENTIAL_ENV = {key: os.environ.get(key, "").strip() for key in _AUTH_ENV_KEYS}
 
 
 def _is_git_workspace(directory: str | Path) -> bool:
@@ -10147,15 +10145,25 @@ def _connect_original_identity(args: argparse.Namespace, host: str, repository: 
         def reuse_saved_receipt() -> bool:
             local = _read_local_credentials_file()
             key = str(local.get("projectKey") or "")
-            user = _project_user_credential(host, str(body.get("receivedProjectId") or ""), repository, expected)
             if (not body.get("receivedProjectId") or local.get("host") != host
                     or local.get("projectId") != body["receivedProjectId"]
-                    or hashlib.sha256(key.encode()).hexdigest() != body.get("projectKeyHash")
-                    or hashlib.sha256(user.encode()).hexdigest() != body.get("userKeyHash")):
+                    or hashlib.sha256(key.encode()).hexdigest() != body.get("projectKeyHash")):
+                return False
+            if personal:
+                if not local.get("principalId"):
+                    return False
+                device = _saved_device(host, repository, local["projectId"], expected,
+                                       bound_principal=local["principalId"])
+                user = device.get("credential", "")
+            else:
+                user = _project_user_credential(host, local["projectId"], repository, expected)
+            if not user or hashlib.sha256(user.encode()).hexdigest() != body.get("userKeyHash"):
                 return False
             status, actual, _ = _request("GET", "/api/projects/" + urllib.parse.quote(local["projectId"]),
-                timeout=10, extra_headers={"X-AI-Access-Key": key}, fatal_network_errors=False)
-            if status != 200 or not isinstance(actual, dict) or actual.get("project", actual).get("id") != local["projectId"]:
+                timeout=10, extra_headers={"X-AI-Access-Key": key}, fatal_network_errors=False, follow_redirects=False)
+            project = actual.get("project", actual) if isinstance(actual, dict) else None
+            if (status != 200 or not isinstance(project, dict) or project.get("id") != local["projectId"]
+                    or (personal and _project_repository(project) != _repository_target(repository))):
                 return False
             clear_ticket()
             ok({"projectId": local["projectId"], "reused": True, "verified": True}, note="原身份交接已完成，已复用保存的原项目连接。")
@@ -17924,6 +17932,18 @@ def _refresh_installed_skills(args: argparse.Namespace) -> None:
 
 
 def main(argv: list[str] | None = None) -> None:
+    # Embedded callers can run several commands in one process. Restore both
+    # views even when instance verification exits before the command runs.
+    previous = {key: os.environ.get(key) for key in _AUTH_ENV_KEYS}
+    explicit = _EXPLICIT_CREDENTIAL_ENV.copy()
+    try:
+        _dispatch_cli(argv)
+    finally:
+        _EXPLICIT_CREDENTIAL_ENV.update(explicit)
+        _restore_auth_env(previous)
+
+
+def _dispatch_cli(argv: list[str] | None) -> None:
     global _TRACE_ID, _HUMAN
     _LOAD_NOTICES.clear()
     parser = _build_parser()
@@ -17950,8 +17970,6 @@ def main(argv: list[str] | None = None) -> None:
     # Discovery and connection must work even if the selected host is unavailable or unconfigured.
     if args.cmd in ("instance", "connect") and args.instance:
         parser.error("接入请用 instance connect <实例ID> 或 connect --host <站点>，不与全局 --instance 混用")
-    previous = None
-    previous_explicit = None
     if args.workspace_credential:
         if args.instance:
             parser.error("--workspace-credential 使用当前工作区绑定，不能同时指定其他 --instance")
@@ -17962,7 +17980,6 @@ def main(argv: list[str] | None = None) -> None:
                 or (func is cmd_connect and args.design_access)
                 or (func in (cmd_design_workspace, cmd_design_board) and not args.as_user)):
             parser.error("--workspace-credential 适用于项目自检、设计、db preview-data、db status/wait 和 operator capabilities/mine")
-        previous = {key: os.environ.get(key) for key in _EXPLICIT_CREDENTIAL_ENV}
         args.workspace_binding = _bind_workspace_credential(args)
     else:
         if func is cmd_design_preview or (func is cmd_scan and args.signals_only):
@@ -17986,9 +18003,6 @@ def main(argv: list[str] | None = None) -> None:
                 if args.instance:
                     # Scoped selection must prove project identity before any existing command can mutate.
                     _check_instance(entry)
-                # A selected instance is scoped to this invocation. An embedded
-                # caller may next run a different command in the same process.
-                previous_explicit = _EXPLICIT_CREDENTIAL_ENV.copy()
                 for key in _EXPLICIT_CREDENTIAL_ENV:
                     _EXPLICIT_CREDENTIAL_ENV[key] = os.environ.get(key, "")
     try:
@@ -18000,11 +18014,6 @@ def main(argv: list[str] | None = None) -> None:
             # instance choice must not override that newly reported connection.
             _private_instance_file("active-instance.json").unlink(missing_ok=True)
         raise
-    finally:
-        if previous_explicit is not None:
-            _EXPLICIT_CREDENTIAL_ENV.update(previous_explicit)
-        if previous is not None:
-            _restore_auth_env(previous)
 
 
 def _follow_managed_entry() -> None:

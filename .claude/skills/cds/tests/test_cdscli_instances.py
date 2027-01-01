@@ -108,16 +108,44 @@ def test_strict_inspection_uses_selected_store_not_legacy_pointer(workspace, mon
     assert 'cdsp_primary_private' not in output and 'cdsp_standby_private' not in output
 
 
-def test_selected_bootstrap_inspection_cannot_reload_primary_project_key(workspace):
+@pytest.mark.parametrize("offline", [False, True])
+def test_embedded_instance_restores_the_callers_environment(workspace, monkeypatch, offline):
+    save("https://standby.example", "b", "cdsp_standby_private")
+    save("https://primary.example", "a", "cdsp_primary_private")
+    monkeypatch.setenv("CDS_HOST", "https://primary.example")
+    monkeypatch.setenv("CDS_PROJECT_KEY", "cdsp_primary_private")
+    original = {key: os.environ.get(key) for key in cli._EXPLICIT_CREDENTIAL_ENV}
+    explicit = cli._EXPLICIT_CREDENTIAL_ENV.copy()
+    monkeypatch.setattr(cli, "_request", (lambda *a, **kw: (0, {}, {})) if offline else ready)
+    code, _ = run("--instance", "standby", "auth", "inspect", "--strict")
+    assert (code != 0) == offline
+    assert original == {key: os.environ.get(key) for key in original}
+    assert explicit == cli._EXPLICIT_CREDENTIAL_ENV
+    status, output = run("auth", "inspect", "--strict")
+    assert status == 0 and json.loads(output)["data"]["projectId"] == "a"
+    assert original == {key: os.environ.get(key) for key in original}
+
+
+def test_selected_bootstrap_inspection_cannot_reload_primary_project_key(workspace, monkeypatch):
     root, _ = workspace
     cli._save_local_credentials(host='https://standby.example', bootstrap_key='cdsg_standby_private')
     save('https://primary.example', 'a', 'cdsp_primary_private')
     cli._write_instance_private('active-instance.json', {'id': 'standby'})
+    summarize = cli._credential_summary
+    checked = []
+    def observe(*args, **kwargs):
+        summary = summarize(*args, **kwargs)
+        assert cli._auth_headers()['X-AI-Access-Key'] == 'cdsg_standby_private'
+        assert not os.environ.get('CDS_PROJECT_KEY') and not os.environ.get('CDS_PROJECT_ID')
+        checked.append(summary['host'])
+        return summary
+    monkeypatch.setattr(cli, '_credential_summary', observe)
     status, output = run('auth', 'inspect', '--strict')
     assert status == 0, output
-    assert cli._auth_headers()['X-AI-Access-Key'] == 'cdsg_standby_private'
-    assert not os.environ.get('CDS_PROJECT_KEY') and not os.environ.get('CDS_PROJECT_ID')
+    assert checked == ['https://standby.example']
     assert json.loads(output)['data']['workspaceCredentials']['host'] == 'https://standby.example'
+    assert 'X-AI-Access-Key' not in cli._auth_headers()
+    assert all(os.environ.get(key) is None for key in cli._EXPLICIT_CREDENTIAL_ENV)
 
 
 @pytest.mark.parametrize('response', [

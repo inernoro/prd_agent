@@ -354,17 +354,25 @@ def test_project_page_and_global_connect_share_the_same_device_lock(device, monk
         assert not active
 
 
-def test_first_personal_connection_and_pending_ticket_stay_outside_checkout(device, monkeypatch):
+@pytest.mark.parametrize("interrupted", [False, True])
+def test_first_personal_connection_and_pending_ticket_stay_outside_checkout(device, monkeypatch, interrupted):
     checkout = device("new-checkout")
     ticket = Path(cli._identity_ticket_path(True))
+    acknowledged = False
+    starts = 0
     def request(method, path, body=None, **kwargs):
+        nonlocal acknowledged, starts
         if path == "/api/identity-connections":
+            starts += 1
             assert body["projectId"] == PROJECT and body["requireProjectId"] is True
             return 201, {"requestId": "ic_new", "pollToken": "fixture-ticket"}, {}
         if path.endswith("/ack"):
             assert cli._workspace_pointer().is_file()
-            return 200, {"delivered": True}, {}
+            acknowledged = True
+            return (0, {}, {}) if interrupted else (200, {"delivered": True}, {})
         if path == "/api/identity-connections/ic_new":
+            if acknowledged:
+                return 200, {"status": "delivered"}, {}
             assert ticket.stat().st_mode & 0o777 == 0o600
             assert not (checkout / ".cds/identity-recovery.json").exists()
             return 200, dict(status="approved", projectId=PROJECT, principalId=ACCOUNT,
@@ -374,6 +382,14 @@ def test_first_personal_connection_and_pending_ticket_stay_outside_checkout(devi
     monkeypatch.setattr(cli, "_request", request)
     code, result = run("connect", "--host", HOST, "--from-repository", "--project", PROJECT, "--device-code")
     assert code == 0 and result["data"]["projectId"] == PROJECT
+    if interrupted:
+        assert ticket.exists()
+        cli.save_user_credential(HOST, "cdsu_fixture_second", update_default=False, device=dict(
+            principalId="human:second", projectId=PROJECT, projectSlug=PROJECT,
+            repository=cli._repository_identity(REPO), projectKey="cdsp_fixture_second"))
+        code, result = run("connect", "--host", HOST, "--from-repository", "--recover")
+        assert code == 0 and result["data"]["reused"]
+    assert starts == 1
     assert not ticket.exists()
     assert cli._workspace_pointer().stat().st_mode & 0o777 == 0o600
     assert not (checkout / ".cds/credentials.json").exists()
