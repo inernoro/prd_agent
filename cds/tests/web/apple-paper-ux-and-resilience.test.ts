@@ -48,11 +48,16 @@ describe('CDS Apple 物理纸张悬浮、导航历史确定性、壳层自愈与
     expect(canvas).toContain('const wx = (svgX - m.ox) / m.scale');
     expect(canvas).not.toContain('Math.max(8, f.width * scale)');
 
-    // Geometry undo/redo stack + Ctrl+Z + floating Undo HUD + dock button
+    // Geometry undo/redo stack + Ctrl+Z + floating Undo HUD + dock button + review fixes
     expect(canvas).toContain('pushGeometryUndo');
     expect(canvas).toContain('handleUndoGeometry');
     expect(canvas).toContain('handleRedoGeometry');
     expect(canvas).toContain("event.code === 'KeyZ'");
+    expect(canvas).toContain('target?.isContentEditable');
+    expect(canvas).toContain('restoredBoard.defaultLayout = snap.defaultLayout');
+    expect(canvas).toContain('restoredBoard.deviceHint = snap.deviceHint');
+    expect(canvas).toContain('savePreferredBoardLayout(snap.preferredLayout)');
+    expect(canvas).toContain('evaluateBoardCameraVisibility');
     expect(canvas).toContain('data-testid="board-undo-toast"');
     expect(canvas).toContain('data-testid="board-dock-undo-btn"');
     expect(css).toContain('.db-minimap-viewport');
@@ -79,6 +84,7 @@ describe('CDS Apple 物理纸张悬浮、导航历史确定性、壳层自愈与
     expect(canvas).toContain('{frameOrderLabel}');
     expect(canvas).not.toContain('cdscli design draft sheet-list');
     expect(allArtifacts).toContain('className="db-all-frame-index"');
+    expect(allArtifacts).toContain('sheet.frames.findIndex(sf => sf.id === frame.id)');
     expect(allArtifacts).not.toContain('<code>{frame.code}</code>');
 
     // Borderless focal-first modals for Sheet Manager, New Draft, and Publish Design

@@ -617,7 +617,8 @@ export function BoardAllArtifactsView({
                         const comments = frame.comments?.length ?? 0;
                         const isPortrait = frame.width <= 440 && frame.height >= 620;
                         const label = cleanFrameLabel(frame.code, frame.title);
-                        const orderLabel = String(frameIndex + 1).padStart(2, '0');
+                        const sheetFrameIdx = sheet.frames.findIndex(sf => sf.id === frame.id);
+                        const orderLabel = String((sheetFrameIdx >= 0 ? sheetFrameIdx : frameIndex) + 1).padStart(2, '0');
                         return (
                           <article
                             key={`${sheet.id}:${frame.id}`}

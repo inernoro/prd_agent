@@ -296,6 +296,48 @@ describe('真实 Chromium E2E：左轨 502 自愈、演示零历史污染与确�
       await page.keyboard.press('Control+z');
       await expect.poll(async () => frame1.evaluate(el => ({ left: el.style.left, top: el.style.top }))).toEqual(origPos);
 
+      // 5. Verify Ctrl+Z inside a contenteditable element does NOT hijack canvas undo
+      await page.mouse.move(hBox.x + hBox.width / 2, hBox.y + hBox.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(hBox.x + hBox.width / 2 + 90, hBox.y + hBox.height / 2 + 40, { steps: 4 });
+      await page.mouse.up();
+      const movedPos2 = await frame1.evaluate(el => ({ left: el.style.left, top: el.style.top }));
+      expect(movedPos2.left).not.toBe(origPos.left);
+      await page.evaluate(() => {
+        const ce = document.createElement('div');
+        ce.id = 'e2e-ce-test';
+        ce.contentEditable = 'true';
+        ce.textContent = 'editing';
+        document.body.appendChild(ce);
+        ce.focus();
+      });
+      await page.keyboard.press('Control+z');
+      await page.waitForTimeout(80);
+      expect(await frame1.evaluate(el => ({ left: el.style.left, top: el.style.top }))).toEqual(movedPos2);
+      await page.evaluate(() => document.getElementById('e2e-ce-test')?.remove());
+
+      // 6. Auto-layout then Undo restores layout preference & keeps frames visible in viewport
+      await page.getByTestId('board-layout-menu-trigger').click();
+      await page.getByTestId('layout-preset-row').click();
+      await page.waitForTimeout(200);
+      await page.keyboard.press('Control+z');
+      await page.waitForTimeout(260);
+      const visibleAfterLayoutUndo = await page.evaluate(() =>
+        Array.from(document.querySelectorAll<HTMLElement>('.db-frame-node')).some(el => {
+          const r = el.getBoundingClientRect();
+          return r.right > 20 && r.left < window.innerWidth - 20 && r.bottom > 20 && r.top < window.innerHeight - 20;
+        }),
+      );
+      expect(visibleAfterLayoutUndo).toBe(true);
+
+      // 7. Filtered All-Artifacts overview keeps canonical sheet index ("03", NOT renumbered to "01")
+      await page.getByTestId('board-all-artifacts-btn').click();
+      await page.getByTestId('all-artifacts-search').fill('深色现状');
+      const filteredBadge = await page
+        .locator('[data-testid="all-artifacts-card-sheet-1-03-dark-before"] .db-all-frame-index')
+        .textContent();
+      expect(filteredBadge?.trim()).toBe('03');
+
       expect(pageErrors).toEqual([]);
     } finally {
       await browser.close();

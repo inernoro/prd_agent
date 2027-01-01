@@ -254,9 +254,7 @@ interface WebKitGestureEvent extends Event {
   readonly clientY?: number;
 }
 
-export function readPreferredBoardLayout(
-  fallback: DesignBoardLayoutMode = 'grid',
-): DesignBoardLayoutMode {
+function readStoredPreferredBoardLayout(): DesignBoardLayoutMode | null {
   try {
     if (typeof window !== 'undefined' && window.localStorage) {
       const saved =
@@ -269,14 +267,25 @@ export function readPreferredBoardLayout(
   } catch {
     /* ignore storage access restriction */
   }
-  return fallback || 'grid';
+  return null;
 }
 
-function savePreferredBoardLayout(mode: DesignBoardLayoutMode): void {
+export function readPreferredBoardLayout(
+  fallback: DesignBoardLayoutMode = 'grid',
+): DesignBoardLayoutMode {
+  return readStoredPreferredBoardLayout() ?? (fallback || 'grid');
+}
+
+function savePreferredBoardLayout(mode: DesignBoardLayoutMode | null): void {
   try {
     if (typeof window !== 'undefined' && window.localStorage) {
-      window.localStorage.setItem(PREFERRED_LAYOUT_STORAGE_KEY, mode);
-      window.localStorage.setItem('cds.design.board.preferred-layout', mode);
+      if (mode) {
+        window.localStorage.setItem(PREFERRED_LAYOUT_STORAGE_KEY, mode);
+        window.localStorage.setItem('cds.design.board.preferred-layout', mode);
+      } else {
+        window.localStorage.removeItem(PREFERRED_LAYOUT_STORAGE_KEY);
+        window.localStorage.removeItem('cds.design.board.preferred-layout');
+      }
     }
   } catch {
     /* ignore storage access restriction */
@@ -1000,6 +1009,8 @@ export function DesignBoardCanvas({
   const [layoutMode, setLayoutMode] = useState<DesignBoardLayoutMode>(() =>
     activeBoard.defaultLayout || readPreferredBoardLayout('grid'),
   );
+  const layoutModeRef = useRef<DesignBoardLayoutMode>(layoutMode);
+  layoutModeRef.current = layoutMode;
   const [toolMode, setToolMode] = useState<'select' | 'hand' | 'connect'>('select');
   const [connectSourceId, setConnectSourceId] = useState<string | null>(null);
   const [spaceHeld, setSpaceHeld] = useState(false);
@@ -1063,7 +1074,12 @@ export function DesignBoardCanvas({
   // Geometry Undo / Redo Stack (frame move, resize, auto-layout)
   type GeometrySnapshot = {
     label: string;
-    defaultLayout?: DesignBoardLayoutMode;
+    defaultLayout: DesignBoardLayoutMode | undefined;
+    layoutMode: DesignBoardLayoutMode;
+    preferredLayout: DesignBoardLayoutMode | null;
+    deviceHint: string | undefined;
+    camera?: { x: number; y: number; zoom: number };
+    restoreCamera?: boolean;
     frames: Array<{ id: string; x: number; y: number; width: number; height: number; manualPos?: boolean }>;
     notes?: Array<{ id: string; x: number; y: number }>;
   };
@@ -1074,9 +1090,14 @@ export function DesignBoardCanvas({
   const undoToastTimerRef = useRef<number | null>(null);
 
   const captureGeometrySnapshot = useCallback(
-    (board: DesignBoardEntry, label: string): GeometrySnapshot => ({
+    (board: DesignBoardEntry, label: string, opts?: { restoreCamera?: boolean }): GeometrySnapshot => ({
       label,
       defaultLayout: board.defaultLayout,
+      layoutMode: layoutModeRef.current,
+      preferredLayout: readStoredPreferredBoardLayout(),
+      deviceHint: board.deviceHint,
+      camera: { ...cameraRef.current },
+      restoreCamera: Boolean(opts?.restoreCamera),
       frames: board.frames.map(f => ({
         id: f.id,
         x: f.x,
@@ -1091,8 +1112,8 @@ export function DesignBoardCanvas({
   );
 
   const pushGeometryUndo = useCallback(
-    (board: DesignBoardEntry, label: string) => {
-      const snap = captureGeometrySnapshot(board, label);
+    (board: DesignBoardEntry, label: string, opts?: { restoreCamera?: boolean }) => {
+      const snap = captureGeometrySnapshot(board, label, opts);
       undoStackRef.current = [...undoStackRef.current.slice(-29), snap];
       redoStackRef.current = [];
       setUndoDepth(undoStackRef.current.length);
@@ -1124,16 +1145,56 @@ export function DesignBoardCanvas({
         return prev ? { ...n, x: prev.x, y: prev.y } : n;
       });
       setManuallyPositionedFrameIds(new Set(restoredFrames.filter(f => f.manualPos).map(f => f.id)));
-      if (snap.defaultLayout) setLayoutMode(snap.defaultLayout);
-      gestureCtxRef.current.onUpdateBoard(
-        {
-          ...curBoard,
-          ...(snap.defaultLayout ? { defaultLayout: snap.defaultLayout } : {}),
-          frames: restoredFrames,
-          ...(restoredNotes ? { notes: restoredNotes } : {}),
-        },
-        { immediate: true },
-      );
+      setLayoutMode(snap.layoutMode);
+      if (snap.restoreCamera) {
+        savePreferredBoardLayout(snap.preferredLayout);
+      }
+      const restoredBoard: DesignBoardEntry = {
+        ...curBoard,
+        frames: restoredFrames,
+        ...(restoredNotes ? { notes: restoredNotes } : {}),
+      };
+      if (snap.defaultLayout !== undefined) {
+        restoredBoard.defaultLayout = snap.defaultLayout;
+      } else {
+        delete (restoredBoard as Partial<DesignBoardEntry>).defaultLayout;
+      }
+      if (snap.deviceHint !== undefined) {
+        restoredBoard.deviceHint = snap.deviceHint;
+      } else {
+        delete (restoredBoard as Partial<DesignBoardEntry>).deviceHint;
+      }
+      gestureCtxRef.current.onUpdateBoard(restoredBoard, { immediate: true });
+      if (typeof window !== 'undefined') {
+        window.requestAnimationFrame(() => {
+          const stageEl = stageRef.current;
+          const stageW = stageEl ? stageEl.clientWidth || stageEl.getBoundingClientRect().width : 0;
+          const stageH = stageEl ? stageEl.clientHeight || stageEl.getBoundingClientRect().height : 0;
+          const visibleNotes = notesVisibleRef.current ? restoredNotes : undefined;
+          if (stageW >= 120 && stageH >= 120) {
+            if (
+              snap.restoreCamera &&
+              snap.camera &&
+              evaluateBoardCameraVisibility(snap.camera, stageW, stageH, restoredFrames, visibleNotes).hasVisibleFrame
+            ) {
+              animateCameraTo(snap.camera.x, snap.camera.y, snap.camera.zoom);
+              return;
+            }
+            const curVis = evaluateBoardCameraVisibility(
+              cameraRef.current,
+              stageW,
+              stageH,
+              restoredFrames,
+              visibleNotes,
+            );
+            if (!curVis.hasVisibleFrame && (restoredFrames.length > 0 || (visibleNotes?.length ?? 0) > 0)) {
+              fitAllFrames(restoredFrames, restoredNotes);
+              return;
+            }
+          }
+          syncMinimapViewportDom(cameraRef.current.x, cameraRef.current.y, cameraRef.current.zoom);
+        });
+      }
       flashHud(verb, snap.label);
       announce(`${verb}：${snap.label}`);
     },
@@ -1147,7 +1208,9 @@ export function DesignBoardCanvas({
     undoStackRef.current = stack.slice(0, -1);
     redoStackRef.current = [
       ...redoStackRef.current.slice(-29),
-      captureGeometrySnapshot(gestureCtxRef.current.activeBoard, prev.label),
+      captureGeometrySnapshot(gestureCtxRef.current.activeBoard, prev.label, {
+        restoreCamera: prev.restoreCamera,
+      }),
     ];
     setUndoDepth(undoStackRef.current.length);
     setUndoToast(null);
@@ -1165,7 +1228,9 @@ export function DesignBoardCanvas({
     redoStackRef.current = stack.slice(0, -1);
     undoStackRef.current = [
       ...undoStackRef.current.slice(-29),
-      captureGeometrySnapshot(gestureCtxRef.current.activeBoard, next.label),
+      captureGeometrySnapshot(gestureCtxRef.current.activeBoard, next.label, {
+        restoreCamera: next.restoreCamera,
+      }),
     ];
     setUndoDepth(undoStackRef.current.length);
     applyGeometrySnapshot(next, '已重做');
@@ -3630,7 +3695,13 @@ export function DesignBoardCanvas({
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null;
-      if (target?.matches('input, textarea, select')) return;
+      if (
+        target?.matches('input, textarea, select') ||
+        target?.isContentEditable ||
+        Boolean(target?.closest('[contenteditable="true"], [contenteditable=""]'))
+      ) {
+        return;
+      }
       const modalVisible =
         typeof document !== 'undefined' &&
         [...document.querySelectorAll('[role="dialog"]')].some(
@@ -3897,7 +3968,7 @@ export function DesignBoardCanvas({
   );
 
   const applyPresetLayout = (mode: DesignBoardLayoutMode) => {
-    pushGeometryUndo(activeBoard, `已切换排布 · ${describeBoardLayoutMode(mode)}`);
+    pushGeometryUndo(activeBoard, `已切换排布 · ${describeBoardLayoutMode(mode)}`, { restoreCamera: true });
     setManuallyPositionedFrameIds(prev => (prev.size > 0 ? new Set() : prev));
     setLayoutMode(mode);
     savePreferredBoardLayout(mode);
