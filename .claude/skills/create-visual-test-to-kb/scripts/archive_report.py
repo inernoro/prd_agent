@@ -3268,7 +3268,8 @@ def build_interactive_html(
                 else max(est_total_dur, t_sec + 4.0)
             )
             seg_end = max(t_sec + 0.5, next_t)
-            seg_dur = seg_end - t_sec
+            track_start = 0.0 if idx == 0 else t_sec
+            seg_dur = max(0.5, seg_end - track_start)
             raw_lbl = raw_labels[idx]
             if raw_lbl in dup_labels:
                 prefix = _chapter_viewport_prefix(ch, raw_lbl)
@@ -3288,10 +3289,10 @@ def build_interactive_html(
             )
             fast_ticks = []
             for fseg in normalized_speed_segs:
-                ov_s = max(t_sec, fseg["startSec"])
+                ov_s = max(track_start, fseg["startSec"])
                 ov_e = min(seg_end, fseg["endSec"])
                 if ov_e > ov_s:
-                    lp = (ov_s - t_sec) / seg_dur * 100.0
+                    lp = (ov_s - track_start) / seg_dur * 100.0
                     wp = max(3.0, (ov_e - ov_s) / seg_dur * 100.0)
                     r_txt = f"{fseg['rate']:g}x"
                     fast_ticks.append(
@@ -3300,7 +3301,7 @@ def build_interactive_html(
                     )
             chapter_btns.append(
                 f'<button type="button" class="vw-chapter vw-seg{" is-active" if idx == 0 else ""}{seg_status_cls}" '
-                f'data-vw-seek="{t_sec:.2f}" data-seg-start="{t_sec:.2f}" data-seg-end="{seg_end:.2f}" '
+                f'data-vw-seek="{t_sec:.2f}" data-seg-start="{track_start:.2f}" data-seg-end="{seg_end:.2f}" '
                 f'data-seg-idx="{idx}" data-seg-label="{html.escape(raw_lbl, quote=True)}"'
                 f'{ch_shot_attr}{ch_thumb_attr} style="flex-grow:{max(2.0, seg_dur):.2f}" '
                 f'title="{idx + 1} · {html.escape(raw_lbl, quote=True)} ({_fmt_mmss(t_sec)})">'
@@ -4682,7 +4683,7 @@ def build_interactive_html(
         if(!chapterBtns.length) return;
         var safeIdx=Math.max(0,Math.min(chapterBtns.length-1,idx));
         var btn=chapterBtns[safeIdx];
-        var s0=parseFloat(btn.getAttribute('data-seg-start')||btn.getAttribute('data-vw-seek')||'0')||0;
+        var s0=parseFloat(btn.getAttribute('data-vw-seek')||btn.getAttribute('data-seg-start')||'0')||0;
         setStageMode('video');
         lastVideoTime=s0;
         try{{accVideo.currentTime=s0;}}catch(err){{}}
@@ -4718,7 +4719,7 @@ def build_interactive_html(
         if(!chapterBtns.length) return;
         var activeIdx=0;
         for(var i=0;i<chapterBtns.length;i+=1){{
-          var st=parseFloat(chapterBtns[i].getAttribute('data-seg-start')||chapterBtns[i].getAttribute('data-vw-seek')||'0')||0;
+          var st=parseFloat(chapterBtns[i].getAttribute('data-vw-seek')||chapterBtns[i].getAttribute('data-seg-start')||'0')||0;
           if(t+0.15>=st) activeIdx=i;
         }}
         currentSegIdx=activeIdx;
@@ -4884,12 +4885,13 @@ def build_interactive_html(
       chapterBtns.forEach(function(btn,idx){{
         btn.addEventListener('click',function(ev){{
           setStageMode('video');
+          var seekSec=parseFloat(btn.getAttribute('data-vw-seek')||btn.getAttribute('data-seg-start')||'0')||0;
           var s0=parseFloat(btn.getAttribute('data-seg-start')||btn.getAttribute('data-vw-seek')||'0')||0;
           var s1=parseFloat(btn.getAttribute('data-seg-end')||'0')||s0;
           if(idx===chapterBtns.length-1&&accVideo.duration&&isFinite(accVideo.duration)&&accVideo.duration>s0){{
             s1=accVideo.duration;
           }}
-          var targetSec=s0;
+          var targetSec=seekSec;
           var trackEl=ev.target&&ev.target.closest?ev.target.closest('.vw-seg-track'):null;
           if(trackEl&&s1>s0){{
             var tr=trackEl.getBoundingClientRect();
@@ -4909,7 +4911,7 @@ def build_interactive_html(
         }});
         if(segTooltip&&scrubberEl){{
           btn.addEventListener('mouseenter',function(){{
-            var s0=parseFloat(btn.getAttribute('data-seg-start')||btn.getAttribute('data-vw-seek')||'0')||0;
+            var s0=parseFloat(btn.getAttribute('data-vw-seek')||btn.getAttribute('data-seg-start')||'0')||0;
             var lbl=btn.getAttribute('data-seg-label')||'';
             var thumb=btn.getAttribute('data-seg-thumb')||'';
             if(tipMeta) tipMeta.textContent='步骤 '+(idx+1)+' · '+fmtMmSs(s0);

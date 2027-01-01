@@ -1424,6 +1424,23 @@ class VideoAttachmentTests(unittest.TestCase):
         self.assertIn(".vw-steps-pop{left:8px;right:8px;width:auto;max-width:none}", html_out)
         self.assertIn(".vw-video-shell.is-pinned .vw-steps-pop,.vw-video-shell.is-pinned .vw-seg-tooltip{top:calc(100% + 8px);bottom:auto}", html_out)
         self.assertIn("overflow:visible;background:var(--dw-pane)", html_out)
+        # 6) 首个章节起点 > 0（例如带显式开场卡或前置过渡）时，首段进度轨仍从 0.00 起覆盖全片，确保 0..first_chapter 可回拖定位
+        html_offset = archive_report.build_interactive_html(
+            "功能验收 · 首章偏移全时长回拖 · 2027-01-02",
+            "pass",
+            md,
+            manifest,
+            figure_srcs={
+                "fig-01-open": "https://assets.example.test/01.png",
+                "fig-02-done": "https://assets.example.test/02.png",
+            },
+            video_src="data:video/mp4;base64,AAAAGGZ0eXBtcDQyAAAAAG1wNDI=",
+            video_chapters=[
+                {"name": "01-open", "label": "进入首页", "timeSec": 5.0},
+                {"name": "02-done", "label": "提交核验", "timeSec": 10.0},
+            ],
+        )
+        self.assertIn('data-vw-seek="5.00" data-seg-start="0.00" data-seg-end="10.00"', html_offset)
 
 
 if __name__ == "__main__":
