@@ -1,3 +1,7 @@
+import { useFollowAnswer } from '@/components/streaming/useFollowAnswer';
+import { AiPending } from '@/components/streaming/AiPending';
+import { StreamingText } from '@/components/streaming/StreamingText';
+import { AiComposer, AiSubmitButton } from '@/components/design/AiComposer';
 import { MapSectionLoader } from '@/components/ui/VideoLoader';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ModelTypePicker } from '@/components/model/ModelTypePicker';
@@ -11,7 +15,7 @@ import { Dialog } from '@/components/ui/Dialog';
 import { readSseStream } from '@/lib/sse';
 import { useAuthStore } from '@/stores/authStore';
 import { SystemPromptsPanel } from '@/components/skills/SystemPromptsPanel';
-import { ArrowLeft, Copy, PanelLeftClose, PanelLeftOpen, Plus, Save, Sparkles, Square, Trash2 } from 'lucide-react';
+import { ArrowLeft, Copy, PanelLeftClose, PanelLeftOpen, Plus, Save, Trash2 } from 'lucide-react';
 import {
   listAdminSkills,
   createAdminSkill,
@@ -262,6 +266,9 @@ export default function SkillsPage() {
   const [optText, setOptText] = useState('');
   const [optOriginal, setOptOriginal] = useState('');
   const optAbortRef = useRef<AbortController | null>(null);
+  const optViewport = useRef<HTMLDivElement>(null);
+  useFollowAnswer(optViewport, optOpen ? 'optimize' : undefined);
+  useEffect(() => () => optAbortRef.current?.abort(), []);
 
   // ━━━ 拖拽排序 ━━━
 
@@ -457,42 +464,36 @@ export default function SkillsPage() {
     setOptText('');
     setOptOriginal(pt);
 
-    let res: Response;
     try {
       const url = joinUrl(getApiBaseUrl(), '/api/prompts/optimize/stream');
-      res = await fetch(url, {
+      const res = await fetch(url, {
         method: 'POST',
         headers: { Accept: 'text/event-stream', 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
         body: JSON.stringify({ promptTemplate: pt, title, mode: 'strict' }),
         signal: ac.signal,
       });
-    } catch (e) {
-      setOptBusy(false);
-      optAbortRef.current = null;
-      setOptError(`请求失败：${e instanceof Error ? e.message : '网络错误'}`);
-      return;
-    }
-
-    if (!res.ok) {
-      setOptBusy(false);
-      optAbortRef.current = null;
-      const t = await res.text().catch(() => '');
-      setOptError(t || `HTTP ${res.status} ${res.statusText}`);
-      return;
-    }
-
-    try {
-      await readSseStream(res, (evt) => {
-        if (!evt.data) return;
+      if (!res.ok) {
+        const reason = await res.text().catch(() => '');
+        throw new Error(reason || `HTTP ${res.status} ${res.statusText}`);
+      }
+      let ended = false;
+      await readSseStream(res, evt => {
+        if (ended || ac.signal.aborted || !evt.data) return;
         try {
           const obj = JSON.parse(evt.data) as PromptOptimizeStreamEvent;
-          if (obj.type === 'delta' && obj.content) setOptText((prev) => prev + obj.content);
-          else if (obj.type === 'error') { setOptError(obj.errorMessage || '优化失败'); setOptBusy(false); optAbortRef.current = null; }
-          else if (obj.type === 'done') { setOptBusy(false); optAbortRef.current = null; }
-        } catch { /* ignore */ }
+          if (obj.type === 'delta' && obj.content) setOptText(prev => prev + obj.content);
+          if (obj.type === 'error') setOptError(obj.errorMessage || '优化失败');
+          ended = obj.type === 'done' || obj.type === 'error';
+        } catch { /* 跳过非 JSON 心跳 */ }
       }, ac.signal);
+      if (!ended && !ac.signal.aborted) setOptError('连接中断，已保留收到的内容');
+    } catch (e) {
+      if (!ac.signal.aborted) setOptError(`请求失败：${e instanceof Error ? e.message : '网络错误'}`);
     } finally {
-      if (ac.signal.aborted) { setOptBusy(false); optAbortRef.current = null; }
+      if (optAbortRef.current === ac) {
+        setOptBusy(false);
+        optAbortRef.current = null;
+      }
     }
   }, [token, promptTemplate, title, cancelOptimize]);
 
@@ -737,30 +738,17 @@ export default function SkillsPage() {
                     </div>
 
                     <Field label="提示词模板">
-                      <div className="relative">
-                        <textarea value={promptTemplate} onChange={e => setPromptTemplate(e.target.value)}
-                          className="field-input min-h-[200px] font-mono text-xs pr-12" placeholder="支持 {{userInput}} 占位符" />
-                        <button
-                          type="button"
-                          onClick={() => {
-                            if (optBusy) { cancelOptimize(); return; }
-                            setOptOriginal(promptTemplate.trim());
-                            setOptText('');
-                            setOptError(null);
-                            setOptOpen(true);
-                            void startOptimize();
-                          }}
-                          className="absolute bottom-2 right-2 h-8 w-8 inline-flex items-center justify-center rounded-lg transition-colors"
-                          style={{
-                            background: optBusy ? 'rgba(239,68,68,0.12)' : 'var(--nested-block-bg)',
-                            border: optBusy ? '1px solid rgba(239,68,68,0.28)' : '1px solid var(--border-subtle)',
-                            color: optBusy ? 'rgba(239,68,68,0.95)' : 'var(--text-secondary)',
-                          }}
-                          title={optBusy ? '停止优化' : '魔法棒：优化提示词（大模型）'}
-                        >
-                          {optBusy ? <Square size={14} /> : <Sparkles size={14} />}
-                        </button>
-                      </div>
+                      <AiComposer manuscript multilineOnly showLabel label="提示词模板"
+                        value={promptTemplate} onChange={setPromptTemplate} placeholder="支持 {{userInput}} 占位符"
+                        disabled={!promptTemplate.trim()} busy={optBusy} sendLabel="优化提示词"
+                        onStop={cancelOptimize} stopLabel="停止优化"
+                        onSubmit={() => {
+                          setOptOriginal(promptTemplate.trim());
+                          setOptText('');
+                          setOptError(null);
+                          setOptOpen(true);
+                          void startOptimize();
+                        }} />
                     </Field>
 
                     <div className="flex items-center gap-3 flex-wrap">
@@ -941,32 +929,32 @@ export default function SkillsPage() {
                 技能：{title || '—'}
               </div>
               <div className="flex items-center gap-2">
-                {optBusy
-                  ? <Button size="sm" onClick={cancelOptimize}><Square size={13} />停止</Button>
-                  : <Button size="sm" onClick={() => void startOptimize()}><Sparkles size={13} />重新优化</Button>}
+                <AiSubmitButton showLabel sendLabel="重新优化" onSubmit={startOptimize} busy={optBusy}
+                  onStop={cancelOptimize} stopLabel="停止优化" />
                 <Button size="sm" disabled={optBusy || !optText.trim()} onClick={async () => {
                   try { await navigator.clipboard.writeText(optText.trim()); setMsg({ type: 'ok', text: '已复制优化结果' }); } catch { /* 剪贴板不可用时保留原文供手动复制 */ }
                 }}><Copy size={13} />复制</Button>
                 <Button size="sm" variant="primary" onClick={applyOptimized} disabled={optBusy || !optText.trim()}><Save size={13} />用这一版</Button>
               </div>
             </div>
-            <div className="grid gap-4 min-h-0" style={{ gridTemplateColumns: isMobile ? '1fr' : '1fr 1fr' }}>
+            <div className="grid gap-4 min-h-0" style={{ gridTemplateColumns: isMobile ? 'minmax(0, 1fr)' : 'repeat(2, minmax(0, 1fr))' }}>
               <GlassCard className="p-4 min-h-0 flex flex-col">
                 <div className="text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>原文</div>
-                <textarea value={optOriginal} readOnly
+                <textarea aria-label="优化前的提示词" value={optOriginal} readOnly
                   className="mt-3 flex-1 min-h-[360px] w-full rounded-xl px-3 py-3 text-sm outline-none resize-none"
                   style={{ border: '1px solid transparent', background: 'var(--nested-block-bg)', color: 'var(--text-primary)', lineHeight: 1.6,
                     fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace' }} />
               </GlassCard>
               <GlassCard className="p-4 min-h-0 flex flex-col">
                 <div className="flex items-center justify-between gap-2">
-                  <div className="text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>优化结果（流式）</div>
+                  <div className="text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>优化结果</div>
                   <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>字符：{optText.length.toLocaleString()}</div>
                 </div>
-                <textarea value={optText} readOnly
-                  className="mt-3 flex-1 min-h-[360px] w-full rounded-xl px-3 py-3 text-sm outline-none resize-none"
-                  style={{ border: '1px solid transparent', background: 'var(--nested-block-bg)', color: 'var(--text-primary)', lineHeight: 1.6,
-                    fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace' }} />
+                <div ref={optViewport} className="mt-3 min-w-0 min-h-0 h-[360px] w-full overflow-y-auto overscroll-contain text-sm leading-relaxed font-mono"
+                  role="region" aria-label="优化后的提示词" tabIndex={0} style={{ overflowWrap: 'anywhere' }}>
+                  {optBusy && !optText && <AiPending label="正在优化" />}
+                  <div className="whitespace-pre-wrap"><StreamingText text={optText} streaming={optBusy} /></div>
+                </div>
               </GlassCard>
             </div>
           </div>

@@ -59,7 +59,9 @@ public sealed class ChatAgentOptions
     ///
     /// 2026-11-12 用户明确要求知识入库到原文引用闭环，据此新增第八把 kb_index，限明确指定的单篇索引；不允许自动全库重建。
     /// </summary>
-    public List<string> Tools { get; set; } = new()
+    public List<string> Tools { get; set; } = new(SupportedTools);
+
+    private static readonly string[] SupportedTools =
     {
         "chat_generate_image",
         "chat_save_note",
@@ -70,4 +72,8 @@ public sealed class ChatAgentOptions
         "agent_defect_extract",
         "agent_prd_analyze",
     };
+
+    internal static bool Allows(string name, string? sessionId) =>
+        SupportedTools.Contains(name, StringComparer.Ordinal) &&
+        (name != "kb_index" || !string.IsNullOrWhiteSpace(sessionId));
 }

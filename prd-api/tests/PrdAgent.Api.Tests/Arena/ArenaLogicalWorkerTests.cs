@@ -49,6 +49,25 @@ public class ArenaLogicalWorkerTests
         client.VerifyAll();
     }
 
+    [Fact]
+    public async Task StopBeforeDispatchTerminatesTheRunWithoutSendingAnyPrompts()
+    {
+        var store = new Mock<IRunEventStore>(MockBehavior.Strict);
+        var run = new RunMeta { RunId = "cancelled", Kind = RunKinds.Arena, CancelRequested = true };
+        store.Setup(x => x.GetRunAsync(RunKinds.Arena, run.RunId, default)).ReturnsAsync(run);
+        store.Setup(x => x.SetRunAsync(RunKinds.Arena, run, It.IsAny<TimeSpan?>(), default)).Returns(Task.CompletedTask);
+        store.Setup(x => x.AppendEventAsync(RunKinds.Arena, run.RunId, "run", It.IsAny<object>(), It.IsAny<TimeSpan?>(), default))
+            .ReturnsAsync(1);
+        using var services = new ServiceCollection().BuildServiceProvider();
+        var worker = new ArenaRunWorker(services.GetRequiredService<IServiceScopeFactory>(), Mock.Of<IRunQueue>(), store.Object,
+            new ConfigurationBuilder().Build(), NullLogger<ArenaRunWorker>.Instance);
+        var process = typeof(ArenaRunWorker).GetMethod("ProcessRunAsync", BindingFlags.NonPublic | BindingFlags.Instance)!;
+        await (Task)process.Invoke(worker, [run.RunId, CancellationToken.None])!;
+        Assert.Equal(RunStatuses.Cancelled, run.Status);
+        Assert.NotNull(run.EndedAt);
+        store.VerifyAll();
+    }
+
     private static async IAsyncEnumerable<LLMStreamChunk> Chunks(string kind)
     {
         await Task.CompletedTask;

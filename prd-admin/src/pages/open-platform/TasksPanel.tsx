@@ -151,9 +151,9 @@ export default function TasksPanel({ onActionsReady }: TasksPanelProps) {
           {stats && (
             <details className="op-task-counts md:hidden">
               <summary>
-                今日任务 <strong>{stats.todayTotal}</strong>　待处理 <strong>{stats.pending}</strong>　失败 <strong>{stats.failed}</strong>
+                今日任务 <strong>{stats.todayTotal}</strong>&#x3000;待处理 <strong>{stats.pending}</strong>&#x3000;失败 <strong>{stats.failed}</strong>
               </summary>
-              <p>处理中 {stats.processing}　已完成 {stats.completed}</p>
+              <p>处理中 {stats.processing}&#x3000;已完成 {stats.completed}</p>
             </details>
           )}
           {/* 统计卡片 */}

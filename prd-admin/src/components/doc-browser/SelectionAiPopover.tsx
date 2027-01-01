@@ -1,6 +1,7 @@
+import { AiComposer } from '@/components/design/AiComposer';
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
-import { X, Sparkles, Replace, ListPlus, Copy, RotateCcw, Quote, Diff, Send } from 'lucide-react';
+import { X, Sparkles, Replace, ListPlus, Copy, RotateCcw, Quote, Diff } from 'lucide-react';
 import { MapSpinner } from '@/components/ui/VideoLoader';
 import { StreamingText } from '@/components/streaming';
 import { toast } from '@/lib/toast';
@@ -11,7 +12,6 @@ import { stripOuterFence } from './selectionEdit';
 import { useSelectionRewriteActions } from './useSelectionRewriteActions';
 import {
   SELECTION_OVERLAY_CHIP,
-  SELECTION_OVERLAY_FIELD,
   SELECTION_OVERLAY_LABEL,
   SELECTION_OVERLAY_PANEL,
   SELECTION_OVERLAY_PRIMARY,
@@ -98,7 +98,8 @@ export function SelectionAiPopover({
     setShowDiff(false);
     let acc = '';
     let thinkAcc = '';
-    abortRef.current = streamSelectionRewrite(entryId, {
+    let active = true;
+    const abort = streamSelectionRewrite(entryId, {
       selectedText: anchor.selectedText,
       contextBefore: anchor.contextBefore,
       contextAfter: anchor.contextAfter,
@@ -108,11 +109,12 @@ export function SelectionAiPopover({
       occurrenceTotal: anchor.domOccurrenceTotal,
       actionKey,
       instruction,
-      onStart: (info) => setModel(info.model ?? ''),
-      onThinking: (c) => { thinkAcc += c; setThinking(thinkAcc); },
-      onText: (c) => { acc += c; setOutput(acc); },
-      onError: (msg) => { setErrorMsg(msg); setPhase('error'); },
+      onStart: (info) => active && setModel(info.model ?? ''),
+      onThinking: (c) => { if (!active) return; thinkAcc += c; setThinking(thinkAcc); },
+      onText: (c) => { if (!active) return; acc += c; setOutput(acc); },
+      onError: (msg) => { if (!active) return; setErrorMsg(msg); setPhase('error'); },
       onDone: () => {
+        if (!active) return;
         // 模型偶发用代码围栏包整段输出，剥掉再进 diff/替换
         const cleaned = stripOuterFence(acc).trim();
         acc = cleaned;
@@ -121,6 +123,7 @@ export function SelectionAiPopover({
         if (!cleaned) setErrorMsg('模型没有返回内容，请重试');
       },
     });
+    abortRef.current = () => { active = false; abort(); };
   }, [entryId, anchor]);
 
   const handleApply = useCallback(async (mode: 'replace' | 'insert-after') => {
@@ -134,7 +137,7 @@ export function SelectionAiPopover({
     }
   }, [output, applying, onApply, onClose]);
 
-  const width = 420;
+  const width = Math.min(440, window.innerWidth - 24);
   const belowTop = anchorRect.top + anchorRect.height + 8;
   const estHeight = 360;
   const wouldOverflow = belowTop + estHeight > window.innerHeight;
@@ -222,31 +225,10 @@ export function SelectionAiPopover({
           );
         })}
       </div>
-      <div className="flex items-center gap-1.5 mb-2 shrink-0">
-        <input
-          value={customInstruction}
-          onChange={(e) => setCustomInstruction(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' && customInstruction.trim() && !busy) {
-              e.preventDefault();
-              run('custom', customInstruction.trim());
-            }
-          }}
-          disabled={busy}
-          placeholder="或输入自定义指令，如：改成表格 / 翻译成英文…"
-          className="flex-1 h-7 px-2.5 rounded-md text-[12px] outline-none"
-          style={SELECTION_OVERLAY_FIELD}
-        />
-        <button
-          onClick={() => customInstruction.trim() && run('custom', customInstruction.trim())}
-          disabled={busy || !customInstruction.trim()}
-          className="h-7 w-7 rounded-md flex items-center justify-center cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
-          style={SELECTION_OVERLAY_PRIMARY}
-          title="执行自定义指令"
-        >
-          <Send size={12} />
-        </button>
-      </div>
+      <AiComposer className="mb-2" value={customInstruction} onChange={setCustomInstruction}
+        placeholder="想怎么改？例如改成表格" disabled={!customInstruction.trim() || !!applying}
+        busy={busy} stopLabel="停止改写" onSubmit={() => run('custom', customInstruction.trim())}
+        onStop={() => { abortRef.current?.(); setPhase('pick'); setThinking(''); setOutput(''); }} />
 
       {/* 结果区：流式输出 / diff 预览 / 错误。flex-1 + min-h-0 承担滚动 */}
       {(phase !== 'pick') && (

@@ -1535,6 +1535,9 @@ builder.Services.AddSingleton<PrdAgent.Core.Interfaces.IChatAgentTurnQueue,
 // Scoped 的话回调那一侧永远拿到一个空台账，工具会全部因「没有用户身份」而拒绝执行。
 builder.Services.AddSingleton<PrdAgent.Core.Interfaces.IChatAgentOneOffRunRegistry,
     PrdAgent.Infrastructure.Services.ChatAgent.ChatAgentOneOffRunRegistry>();
+builder.Services.AddSingleton<PrdAgent.Infrastructure.Services.ChatAgent.ChatAgentActiveRuns>();
+builder.Services.AddScoped<PrdAgent.Infrastructure.Services.ChatAgent.IChatAgentRuntime,
+    PrdAgent.Infrastructure.Services.ChatAgent.GatewayChatRuntime>();
 builder.Services.AddScoped<PrdAgent.Core.Interfaces.IChatAgentService,
     PrdAgent.Infrastructure.Services.ChatAgent.ChatAgentService>();
 builder.Services.AddHostedService<PrdAgent.Api.Services.ChatAgentTurnWorker>();

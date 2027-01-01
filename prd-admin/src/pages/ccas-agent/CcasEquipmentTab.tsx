@@ -1,5 +1,6 @@
+import { AiComposer } from '@/components/design/AiComposer';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Sparkles, Loader2, Star, Trash2, RefreshCw, AlertCircle, Plus, Upload } from 'lucide-react';
+import { Loader2, Star, Trash2, RefreshCw, AlertCircle, Plus, Upload } from 'lucide-react';
 import { Button } from '@/components/design/Button';
 import {
   generateCcasEquipment,
@@ -183,21 +184,10 @@ export function CcasEquipmentTab({ meta }: Props) {
           </div>
 
           <label className="block text-xs text-token-secondary mb-1">额外提示词（可选）</label>
-          <textarea
-            value={extraPrompt}
-            onChange={(e) => setExtraPrompt(e.target.value)}
-            rows={3}
-            placeholder="如：白色机身、银色金属支架、配 4 个相机头"
-            className="w-full mb-3 rounded-md bg-token-nested border border-token-subtle px-3 py-1.5 text-sm text-token-primary placeholder-token-muted focus:outline-none focus:border-amber-400/60"
-          />
-
-          <Button onClick={onGenerate} disabled={generating || !equipmentType.trim()} className="!h-9 !w-full !text-xs">
-            {generating ? (
-              <><Loader2 className="w-3.5 h-3.5 animate-spin mr-1" /> 生成中…</>
-            ) : (
-              <><Sparkles className="w-3.5 h-3.5 mr-1" /> 生成</>
-            )}
-          </Button>
+          <AiComposer value={extraPrompt} onChange={setExtraPrompt} label="额外提示词"
+            placeholder="如白色机身、银色支架和 4 个相机头"
+            onSubmit={onGenerate} showLabel sendLabel="生成" busyLabel="生成中"
+            busy={generating} blocked={generating} disabled={!equipmentType.trim()} />
 
           {error && (
             <div className="mt-2 text-xs text-[color:var(--accent-fg-danger)] flex items-center gap-1.5">

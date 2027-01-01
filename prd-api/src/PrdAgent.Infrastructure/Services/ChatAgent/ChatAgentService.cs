@@ -23,7 +23,7 @@ public sealed class ChatAgentService : IChatAgentService
     private static readonly JsonSerializerOptions JsonOpts = new(JsonSerializerDefaults.Web);
 
     private readonly MongoDbContext _db;
-    private readonly IClaudeSidecarRouter _runtime;
+    private readonly IChatAgentRuntime _runtime;
     private readonly IAgentToolRegistry _tools;
     private readonly IChatAgentTurnQueue _queue;
     private readonly IChatAgentOneOffRunRegistry _oneOffRuns;
@@ -32,7 +32,7 @@ public sealed class ChatAgentService : IChatAgentService
 
     public ChatAgentService(
         MongoDbContext db,
-        IClaudeSidecarRouter runtime,
+        IChatAgentRuntime runtime,
         IAgentToolRegistry tools,
         IChatAgentTurnQueue queue,
         IChatAgentOneOffRunRegistry oneOffRuns,
@@ -136,7 +136,57 @@ public sealed class ChatAgentService : IChatAgentService
         // 倒序取最近 N 条再翻回来，得到按 (CreatedAt, Ordinal) 升序的一页
         items.Reverse();
 
-        return items.Select(ToView).ToList();
+        // 执行中的轮次从起点续订。其余轮次只取实际模型和已完成的工具展示事件，不回传参数、检索片段或模型上下文。
+        var turns = items.Where(m => m.Role == ChatAgentRoles.Assistant && m.Status != ChatAgentMessageStatus.Running)
+            .Select(m => m.TurnId).ToList();
+        ChatAgentMessageView View(ChatAgentMessage m)
+        {
+            var view = ToView(m);
+            if (m != items[^1]) return view;
+            var cursor = m.Status == ChatAgentMessageStatus.Running && m.TurnId == session.RunningTurnId
+                ? session.RunningTurnStartSeq ?? session.EventSeq : session.EventSeq;
+            return view with { ResumeAfterSeq = cursor };
+        }
+        if (turns.Count == 0) return items.Select(View).ToList();
+
+        var completed = await _db.ChatAgentEvents
+            .Find(e => e.SessionId == sessionId && turns.Contains(e.TurnId)
+                && (e.Type == ChatAgentEventTypes.ToolFinished || e.Type == ChatAgentEventTypes.Model))
+            .SortBy(e => e.Seq)
+            .Project(e => new { e.TurnId, e.Type, e.PayloadJson })
+            .ToListAsync(ct);
+        var models = new Dictionary<string, ChatAgentModelView>();
+        var tools = new Dictionary<string, List<ChatAgentToolView>>();
+        foreach (var item in completed)
+        {
+            try
+            {
+                if (item.Type == ChatAgentEventTypes.Model)
+                {
+                    // 一轮工具调用可能多次请求模型。历史展示最后实际提供结果的线路。
+                    var model = JsonSerializer.Deserialize<ChatAgentModelView>(item.PayloadJson, JsonOpts);
+                    if (!string.IsNullOrWhiteSpace(model?.Model)) models[item.TurnId] = model;
+                    continue;
+                }
+                var card = JsonSerializer.Deserialize<ChatAgentToolPresentation.ToolCardPayload>(item.PayloadJson, JsonOpts);
+                if (card?.ToolUseId == null || card.Tool == null) continue;
+                if (!tools.TryGetValue(item.TurnId, out var list)) tools[item.TurnId] = list = new();
+                list.Add(new ChatAgentToolView(card.ToolUseId, card.Tool, card.Label,
+                    ChatAgentToolPresentation.ToolSteps(card.Tool), card.Ok ? "done" : "failed",
+                    card.Message, card.ImageUrl, card.EntryId, card.StoreName, card.Title, card.OpenPath));
+            }
+            catch (JsonException)
+            {
+                _logger.LogWarning("[ChatAgent] 历史模型或工具展示记录不完整 turn={TurnId}", item.TurnId);
+            }
+        }
+        return items.Select(m => m.Role == ChatAgentRoles.Assistant
+            ? View(m) with
+            {
+                Tools = tools.GetValueOrDefault(m.TurnId),
+                ResolvedModel = models.GetValueOrDefault(m.TurnId),
+            }
+            : View(m)).ToList();
     }
 
     public async Task<ChatAgentTurnAccepted> SendMessageAsync(
@@ -179,8 +229,6 @@ public sealed class ChatAgentService : IChatAgentService
             DeploymentSlug = scope,
         };
         // 服务端权威：接单这几步一旦开始就必须整体落地，客户端断开不许把它撕成半截。
-        await _db.ChatAgentMessages.InsertManyAsync(new[] { userMessage, assistantMessage }, cancellationToken: CancellationToken.None);
-
         // 首条用户消息顺手把会话标题定下来，省得列表里一排「新会话」。
         var titleUpdate = Builders<ChatAgentSession>.Update
             .Set(s => s.RunningTurnId, turnId)
@@ -192,26 +240,69 @@ public sealed class ChatAgentService : IChatAgentService
                 : trimmed;
             titleUpdate = titleUpdate.Set(s => s.Title, title);
         }
-        await _db.ChatAgentSessions.UpdateOneAsync(
-            Builders<ChatAgentSession>.Filter.Eq(s => s.Id, sessionId), titleUpdate, cancellationToken: CancellationToken.None);
+        // 两个标签页可能同时通过上面的预检。先原子占用这一轮，再创建消息，避免双写与重复调用工具。
+        var claim = await _db.ChatAgentSessions.UpdateOneAsync(
+            s => s.Id == sessionId && s.UserId == userId && (s.RunningTurnId == null || s.RunningTurnId == ""),
+            titleUpdate, cancellationToken: ct);
+        if (claim.MatchedCount == 0)
+            throw new InvalidOperationException("这个会话还有一轮没跑完，等它结束再发");
 
-        var seq = await AppendEventAsync(sessionId, turnId, ChatAgentEventTypes.TurnStarted, new
+        try
         {
-            turnId,
-            userMessageId = userMessage.Id,
-            assistantMessageId = assistantMessage.Id,
-        }, CancellationToken.None);
+            await _db.ChatAgentMessages.InsertManyAsync(new[] { userMessage, assistantMessage }, cancellationToken: CancellationToken.None);
+            var seq = await AppendEventAsync(sessionId, turnId, ChatAgentEventTypes.TurnStarted, new
+            {
+                turnId,
+                userMessageId = userMessage.Id,
+                assistantMessageId = assistantMessage.Id,
+            }, CancellationToken.None);
 
-        // 记下本轮起始序号，断线重连据此精确补齐本轮增量。
-        await _db.ChatAgentSessions.UpdateOneAsync(
-            Builders<ChatAgentSession>.Filter.Eq(s => s.Id, sessionId),
-            Builders<ChatAgentSession>.Update.Set(s => s.RunningTurnStartSeq, seq),
-            cancellationToken: CancellationToken.None);
+            // 记下本轮起始序号，断线重连据此精确补齐本轮增量。
+            await _db.ChatAgentSessions.UpdateOneAsync(
+                s => s.Id == sessionId && s.RunningTurnId == turnId,
+                Builders<ChatAgentSession>.Update.Set(s => s.RunningTurnStartSeq, seq),
+                cancellationToken: CancellationToken.None);
 
-        // 入队后立刻返回：这一轮的生命周期与 HTTP 请求解绑，客户端断开不取消它。
-        await _queue.EnqueueAsync(new ChatAgentTurnJob(sessionId, turnId) { TaskPermitId = userMessage.TaskPermitId }, CancellationToken.None);
+            // 入队后立刻返回：这一轮的生命周期与 HTTP 请求解绑，客户端断开不取消它。
+            await _queue.EnqueueAsync(new ChatAgentTurnJob(sessionId, turnId) { TaskPermitId = userMessage.TaskPermitId }, CancellationToken.None);
 
-        return new ChatAgentTurnAccepted(turnId, userMessage.Id, assistantMessage.Id, seq);
+            return new ChatAgentTurnAccepted(turnId, userMessage.Id, assistantMessage.Id, seq);
+        }
+        catch
+        {
+            try
+            {
+                await FailTurnAsync(sessionId, turnId, "", "enqueue_failed", "本轮对话未能开始。", CancellationToken.None);
+            }
+            finally
+            {
+                await ClearRunningAsync(sessionId, turnId, CancellationToken.None);
+            }
+            throw;
+        }
+    }
+
+    public async Task<bool> StopTurnAsync(string userId, string sessionId, string turnId, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(turnId)) return false;
+        var session = await LoadOwnedAsync(userId, sessionId, ct);
+        if (session?.RunningTurnId != turnId) return false;
+
+        // 锁定当前部署的本轮助手消息。旧标签页和其他预览不能停止后来发出的轮次。
+        var running = AssistantOfTurn(sessionId, turnId)
+            & Builders<ChatAgentMessage>.Filter.Eq(m => m.DeploymentSlug, DeploymentScope.Current)
+            & Builders<ChatAgentMessage>.Filter.Eq(m => m.Status, ChatAgentMessageStatus.Running);
+        if (!await _db.ChatAgentMessages.Find(running).AnyAsync(ct)) return false;
+        if (_queue.FindDispatch(sessionId, turnId) is { } dispatch)
+        {
+            if (dispatch.TryStopBeforeDispatch()) return true;
+            // HTTP 派发途中不要抢先调用 cancel。请求方即使断连，也要完成已提交的停止操作。
+            if (!await dispatch.Acceptance) return false;
+        }
+
+        // 确认接收取消请求后仍由运行时的终态事件结算，避免截断已生成内容。
+        var result = await _runtime.CancelRunAsync(turnId, CancellationToken.None);
+        return result.Cancelled;
     }
 
     // ──────────────────────────────────────────────────────────────
@@ -242,6 +333,7 @@ public sealed class ChatAgentService : IChatAgentService
         var request = new SidecarRunRequest
         {
             RunId = turnId,
+            DispatchGate = _queue.FindDispatch(sessionId, turnId),
             SubjectUserId = session.UserId,
             Model = string.IsNullOrWhiteSpace(session.Model) ? opts.Model : session.Model!,
             SystemPrompt = opts.SystemPrompt,
@@ -266,6 +358,12 @@ public sealed class ChatAgentService : IChatAgentService
         var finished = false;
         var toolNames = new Dictionary<string, string>(StringComparer.Ordinal);
 
+        if (request.DispatchGate?.StopRequested == true)
+        {
+            await CompleteTurnAsync(sessionId, turnId, string.Empty, null, null, CancellationToken.None, stopped: true);
+            return;
+        }
+
         try
         {
             await foreach (var evt in _runtime.RunStreamAsync(request, ct))
@@ -273,6 +371,10 @@ public sealed class ChatAgentService : IChatAgentService
                 var eventTool = ChatAgentToolPresentation.TrackToolName(toolNames, evt.ToolName, evt.ToolUseId);
                 switch (evt.Type)
                 {
+                    case SidecarEventType.Model when !string.IsNullOrWhiteSpace(evt.Model):
+                        await AppendEventAsync(sessionId, turnId, ChatAgentEventTypes.Model,
+                            new ChatAgentModelView(evt.Model, evt.Platform), ct);
+                        break;
                     case SidecarEventType.TextDelta:
                         if (string.IsNullOrEmpty(evt.Text)) break;
                         text.Append(evt.Text);
@@ -303,6 +405,11 @@ public sealed class ChatAgentService : IChatAgentService
                         inputTokens = evt.InputTokens ?? inputTokens;
                         outputTokens = evt.OutputTokens ?? outputTokens;
                         await CompleteTurnAsync(sessionId, turnId, text.ToString(), inputTokens, outputTokens, ct);
+                        finished = true;
+                        break;
+
+                    case SidecarEventType.Error when evt.ErrorCode == "cancelled":
+                        await CompleteTurnAsync(sessionId, turnId, text.ToString(), inputTokens, outputTokens, CancellationToken.None, stopped: true);
                         finished = true;
                         break;
 
@@ -350,7 +457,7 @@ public sealed class ChatAgentService : IChatAgentService
         {
             _logger.LogError(ex, "[ChatAgent] 轮次执行失败 session={SessionId} turn={TurnId}", sessionId, turnId);
             await FailTurnAsync(sessionId, turnId, text.ToString(),
-                "adapter_error", "转发给运行时时出错了：" + ex.Message, CancellationToken.None);
+                "adapter_error", "本轮对话未完成，已保留收到的内容。", CancellationToken.None);
             return;
         }
 
@@ -453,11 +560,10 @@ public sealed class ChatAgentService : IChatAgentService
 
     public ChatAgentRuntimeStatus GetRuntimeStatus()
     {
-        // 真探测，不是常量：对话运行时是外部 sidecar，没配就是真的没有。
-        if (!_runtime.IsConfigured)
-            return new ChatAgentRuntimeStatus(false, "对话运行时还没配置，管理员启用后才能用通用智能体。");
-        if (_runtime.HealthyCount == 0)
-            return new ChatAgentRuntimeStatus(false, "对话运行时暂时不可用（没有健康实例），稍后再试。");
+        var opts = _options.CurrentValue;
+        if (opts.MaxTokens < 1 || opts.MaxTurns < 1 || opts.TimeoutSeconds < 1 || opts.HistoryLimit < 1)
+            return new ChatAgentRuntimeStatus(false, "通用对话参数配置无效，请联系管理员。");
+        // 运行时随 API 进程启动。模型与额度由网关按用户和会话在发送时核验。
         return new ChatAgentRuntimeStatus(true, null);
     }
 
@@ -607,12 +713,20 @@ public sealed class ChatAgentService : IChatAgentService
 
     public static List<SidecarChatMessage> BuildCurrentHistory(
         IEnumerable<ChatAgentMessage> items, string turnId, bool usedKnowledge)
-        => items
-            .Where(m => m.Content.Length > 0)
+    {
+        var history = items.ToList();
+        // 用户手动停止、超时或未执行的指令不应随下一句再次送入模型。
+        var interrupted = history
+            .Where(m => m.Role == ChatAgentRoles.Assistant &&
+                m.Status is ChatAgentMessageStatus.Stopped or ChatAgentMessageStatus.Failed)
+            .Select(m => m.TurnId).ToHashSet(StringComparer.Ordinal);
+        return history
+            .Where(m => m.Content.Length > 0 && !interrupted.Contains(m.TurnId))
             .Where(m => !usedKnowledge || m.Role != ChatAgentRoles.Assistant)
             .Where(m => !(m.TurnId == turnId && m.Role == ChatAgentRoles.Assistant))
             .Select(m => new SidecarChatMessage { Role = m.Role, Content = m.Content })
             .ToList();
+    }
 
     /// <summary>
     /// 取号并落事件。序号来自会话文档的原子自增，保证同一会话内单调递增，
@@ -646,20 +760,20 @@ public sealed class ChatAgentService : IChatAgentService
     }
 
     private async Task CompleteTurnAsync(
-        string sessionId, string turnId, string content, long? inputTokens, long? outputTokens, CancellationToken ct)
+        string sessionId, string turnId, string content, long? inputTokens, long? outputTokens, CancellationToken ct, bool stopped = false)
     {
         await _db.ChatAgentMessages.UpdateOneAsync(
             AssistantOfTurn(sessionId, turnId),
             Builders<ChatAgentMessage>.Update
                 .Set(m => m.Content, content)
-                .Set(m => m.Status, ChatAgentMessageStatus.Completed)
+                .Set(m => m.Status, stopped ? ChatAgentMessageStatus.Stopped : ChatAgentMessageStatus.Completed)
                 .Set(m => m.InputTokens, inputTokens)
                 .Set(m => m.OutputTokens, outputTokens)
                 .Set(m => m.CompletedAt, DateTime.UtcNow),
             cancellationToken: ct);
 
         await AppendEventAsync(sessionId, turnId, ChatAgentEventTypes.Done,
-            new { text = content, inputTokens, outputTokens }, ct);
+            new { text = content, inputTokens, outputTokens, stopped }, ct);
 
         await ClearRunningAsync(sessionId, turnId, ct);
     }

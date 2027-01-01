@@ -94,9 +94,12 @@ public sealed class RedisRunEventStore : IRunEventStore, IDisposable
             new("status", meta.Status ?? RunStatuses.Queued),
             new("taskPermitId", meta.TaskPermitId ?? string.Empty),
             new("lastSeq", meta.LastSeq),
-            new("cancelRequested", meta.CancelRequested ? "true" : "false"),
             new("createdAt", meta.CreatedAt.ToString("O")),
         };
+        // 竞技场从排队切至运行时，旧快照不能覆盖刚刚在另一请求中写入的取消标志。
+        // 缺省值按 false 读取；每一轮均有独立 runId。
+        if (kind != RunKinds.Arena || meta.CancelRequested)
+            entries.Add(new("cancelRequested", meta.CancelRequested ? "true" : "false"));
         if (!string.IsNullOrWhiteSpace(meta.GroupId)) entries.Add(new("groupId", meta.GroupId));
         if (!string.IsNullOrWhiteSpace(meta.SessionId)) entries.Add(new("sessionId", meta.SessionId));
         if (!string.IsNullOrWhiteSpace(meta.CreatedByUserId)) entries.Add(new("createdByUserId", meta.CreatedByUserId));

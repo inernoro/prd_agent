@@ -1,3 +1,4 @@
+import { AiComposer } from '@/components/design/AiComposer';
 import { PageHeader } from '@/components/design/PageHeader';
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
 import {
@@ -108,6 +109,7 @@ export function TechDocFormatAgentPage() {
   const [errorMsg, setErrorMsg] = useState('');
   const [modelInfo, setModelInfo] = useState<{ model?: string; platform?: string } | null>(null);
   const [elapsedSec, setElapsedSec] = useState(0);
+  const promptVersion = useRef(0);
   const abortRef = useRef<(() => void) | null>(null);
   const pollTimerRef = useRef<number | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -136,12 +138,18 @@ export function TechDocFormatAgentPage() {
     return () => window.clearInterval(timer);
   }, [phase]);
 
+  const cancelPrompt = useCallback(() => {
+    promptVersion.current++;
+    abortRef.current?.();
+    abortRef.current = null;
+  }, []);
+
   useEffect(() => {
     return () => {
-      abortRef.current?.();
+      cancelPrompt();
       if (pollTimerRef.current) window.clearTimeout(pollTimerRef.current);
     };
-  }, []);
+  }, [cancelPrompt]);
 
   const loadGitHubAuthStatus = useCallback(async () => {
     setGithubAuthLoading(true);
@@ -340,6 +348,7 @@ export function TechDocFormatAgentPage() {
   }, [generationInput]);
 
   const runPrompt = useCallback((prompt: string) => {
+    const version = ++promptVersion.current;
     abortRef.current?.();
     setGeneratedDoc('');
     setErrorMsg('');
@@ -349,16 +358,21 @@ export function TechDocFormatAgentPage() {
     abortRef.current = streamDirectChat({
       message: prompt,
       onStart: (info) => {
+        if (version !== promptVersion.current) return;
         setModelInfo(info);
       },
       onText: (chunk) => {
+        if (version !== promptVersion.current) return;
         setGeneratedDoc((prev) => prev + chunk);
       },
       onError: (message) => {
+        if (version !== promptVersion.current) return;
+        abortRef.current = null;
         setPhase('error');
         setErrorMsg(message || '生成失败');
       },
       onDone: () => {
+        if (version !== promptVersion.current) return;
         setPhase('done');
         abortRef.current = null;
       },
@@ -387,11 +401,10 @@ export function TechDocFormatAgentPage() {
   }, [generatedCombinedValidation.issues, generatedDoc, runPrompt]);
 
   const handleStop = useCallback(() => {
-    abortRef.current?.();
-    abortRef.current = null;
+    cancelPrompt();
     setPhase('idle');
-    toast.info('已停止生成');
-  }, []);
+    toast.info('已停止接收，保留当前内容');
+  }, [cancelPrompt]);
 
   const handleFileChange = useCallback(async (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
@@ -769,30 +782,21 @@ export function TechDocFormatAgentPage() {
                 <input className={inputClass} value={form.testCaseLink} onChange={(e) => updateForm('testCaseLink', e.target.value)} placeholder="可选" />
               </label>
 
-              <label className="block space-y-1 text-xs text-[color:var(--text-secondary)]">
-                功能与需求说明
-                <textarea
-                  className={`${inputClass} min-h-[180px] resize-y`}
-                  value={form.requirementText}
-                  onChange={(e) => updateForm('requirementText', e.target.value)}
+              <div className="space-y-1">
+                <label htmlFor="tech-doc-requirements" className="text-xs text-token-secondary">功能与需求说明</label>
+                <AiComposer id="tech-doc-requirements" manuscript multilineOnly showLabel
+                  value={form.requirementText} onChange={value => updateForm('requirementText', value)}
                   placeholder="描述要分析的功能、输入输出、接口、前端交互、排期约束等"
-                />
-              </label>
+                  onSubmit={handleAiGenerate} sendLabel="AI 生成并校验"
+                  busy={phase === 'streaming'} onStop={handleStop} stopLabel="停止接收"
+                  disabled={!canGenerate} title={canGenerate ? undefined : '填写功能说明、上传需求或选择 GitHub 项目即可生成'} />
+              </div>
             </div>
             <div className="shrink-0 flex flex-wrap gap-2">
-              <Button variant="secondary" size="sm" onClick={handleBuildDraft}>
+              <Button variant="secondary" size="sm" onClick={handleBuildDraft} disabled={phase === 'streaming'}>
                 <FileText size={14} />
                 生成底稿
               </Button>
-              <Button variant="primary" size="sm" onClick={handleAiGenerate} disabled={phase === 'streaming'}>
-                {phase === 'streaming' ? <MapSpinner size={14} /> : <Wand2 size={14} />}
-                AI 生成并校验
-              </Button>
-              {phase === 'streaming' && (
-                <Button variant="danger" size="sm" onClick={handleStop}>
-                  停止
-                </Button>
-              )}
             </div>
           </section>
 
@@ -853,7 +857,6 @@ export function TechDocFormatAgentPage() {
                 <StreamingText
                   text={generatedDoc}
                   streaming={phase === 'streaming'}
-                  mode="blur"
                   className="whitespace-pre-wrap max-xl:[overflow-wrap:anywhere] font-mono text-xs leading-relaxed text-[color:var(--text-primary)]"
                 />
               ) : (

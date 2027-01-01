@@ -214,7 +214,8 @@ function EditorInner({
       },
       insertText: (text: string) => {
         editor.update(() => {
-          const selection = $getSelection();
+          // 模板或画布菜单获得了焦点；没有旧光标时追加，不覆盖已有引用。
+          const selection = $getSelection() ?? $getRoot().selectEnd();
           if ($isRangeSelection(selection)) {
             for (const segment of parseComposerImageReferences(text, imageOptions)) {
               if (segment.type === 'text') selection.insertText(segment.text);
@@ -383,9 +384,14 @@ function EditorInner({
     return editor.registerCommand(
       KEY_ENTER_COMMAND,
       (event: KeyboardEvent | null) => {
-        if (event?.shiftKey) {
-          // Shift+Enter 换行，不拦截
+        if (event?.isComposing || event?.keyCode === 229 || event?.shiftKey || event?.altKey
+          || (!event?.ctrlKey && !event?.metaKey && event?.view?.matchMedia?.('(pointer: coarse)').matches)) {
+          // 选字、触屏回车和手动换行不触发图片确认或提交。
           return false;
+        }
+        if (event?.repeat) {
+          event.preventDefault();
+          return true;
         }
         // Enter 发送
         if (onSubmit?.()) {
@@ -415,6 +421,8 @@ function EditorInner({
         contentEditable={
           <ContentEditable
             ref={contentEditableRef}
+            aria-label={placeholder}
+            aria-multiline="true"
             className={className}
             onPaste={handlePaste}
             style={{

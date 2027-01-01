@@ -502,7 +502,7 @@ public sealed class ArenaController : ControllerBase
         if (string.IsNullOrWhiteSpace(rid))
             return BadRequest(ApiResponse<object>.Fail(ErrorCodes.INVALID_FORMAT, "runId 不能为空"));
         var meta = await _runStore.GetRunAsync(RunKinds.Arena, rid, ct);
-        if (meta == null)
+        if (meta?.CreatedByUserId != GetUserId())
             return NotFound(ApiResponse<object>.Fail("RUN_NOT_FOUND", "run 不存在或已过期"));
         return Ok(ApiResponse<object>.Ok(meta));
     }
@@ -516,8 +516,13 @@ public sealed class ArenaController : ControllerBase
         var rid = (runId ?? "").Trim();
         if (string.IsNullOrWhiteSpace(rid))
             return BadRequest(ApiResponse<object>.Fail(ErrorCodes.INVALID_FORMAT, "runId 不能为空"));
-        await _runStore.TryMarkCancelRequestedAsync(RunKinds.Arena, rid, ct);
-        return Ok(ApiResponse<object>.Ok(new { runId = rid, cancelRequested = true }));
+        var meta = await _runStore.GetRunAsync(RunKinds.Arena, rid, ct);
+        if (meta?.CreatedByUserId != GetUserId())
+            return NotFound(ApiResponse<object>.Fail("RUN_NOT_FOUND", "run 不存在或已过期"));
+        var cancelRequested = meta.Status == RunStatuses.Cancelled ||
+            (meta.Status is RunStatuses.Queued or RunStatuses.Running &&
+                await _runStore.TryMarkCancelRequestedAsync(RunKinds.Arena, rid, CancellationToken.None));
+        return Ok(ApiResponse<object>.Ok(new { runId = rid, cancelRequested }));
     }
 
     /// <summary>
@@ -535,6 +540,13 @@ public sealed class ArenaController : ControllerBase
         if (string.IsNullOrWhiteSpace(rid))
         {
             await Response.WriteAsync("event: error\ndata: {\"errorCode\":\"INVALID_FORMAT\",\"errorMessage\":\"runId 不能为空\"}\n\n", cancellationToken);
+            return;
+        }
+
+        var target = await _runStore.GetRunAsync(RunKinds.Arena, rid, cancellationToken);
+        if (target?.CreatedByUserId != GetUserId())
+        {
+            Response.StatusCode = StatusCodes.Status404NotFound;
             return;
         }
 

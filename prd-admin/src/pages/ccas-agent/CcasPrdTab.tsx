@@ -1,7 +1,10 @@
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { AiPending } from '@/components/streaming/AiPending';
+import { useFollowAnswer } from '@/components/streaming/useFollowAnswer';
+import { AiComposer, AiSubmitButton } from '@/components/design/AiComposer';
+import { AiAnswer } from '@/components/streaming/AiAnswer';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Sparkles, RefreshCw, StopCircle, FileDown, CheckCircle2, AlertCircle, Loader2,
-  Upload, BookOpen, X, LayoutList, FileStack,
+  RefreshCw, FileDown, AlertCircle, Upload, BookOpen, X, LayoutList, FileStack,
 } from 'lucide-react';
 import { connectSse } from '@/lib/useSseStream';
 import { CCAS_PRD_STREAM_URL } from '@/services';
@@ -48,6 +51,11 @@ export function CcasPrdTab({ meta }: Props) {
   const [model, setModel] = useState<{ name?: string; platform?: string }>({});
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
+  const firstPreview = useRef<HTMLDivElement>(null);
+  const secondPreview = useRef<HTMLDivElement>(null);
+  useFollowAnswer(firstPreview, 'A');
+  useFollowAnswer(secondPreview, 'B');
+  useEffect(() => () => abortRef.current?.abort(), []);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   // 知识库引用
@@ -57,6 +65,9 @@ export function CcasPrdTab({ meta }: Props) {
   const [previewMode, setPreviewMode] = useState<'split' | 'merged'>('split');
   const [reviseChatKey, setReviseChatKey] = useState(0);
   const [reviseBusy, setReviseBusy] = useState(false);
+  // 生成中的内容仅供预览。直到本轮收到 done 才提交，两部分原文在断流、停止时保持完整。
+  const [revision, setRevision] = useState('');
+  const showingPreview = reviseBusy && !!revision;
   const hadPartBRef = useRef(false);
 
   // 关联模式标签（透传给抽屉做高亮提示）
@@ -139,6 +150,7 @@ export function CcasPrdTab({ meta }: Props) {
       };
 
       const setText = target === 'A' ? setPartA : setPartB;
+      let ended = false;
 
       const { success, errorMessage } = await connectSse({
         url: CCAS_PRD_STREAM_URL,
@@ -146,6 +158,7 @@ export function CcasPrdTab({ meta }: Props) {
         body,
         signal: ac.signal,
         onEvent: (evt) => {
+          if (ended || ac.signal.aborted) return;
           const data = evt.data ? safeJson(evt.data) : null;
           if (!data) return;
           switch (evt.event) {
@@ -175,29 +188,35 @@ export function CcasPrdTab({ meta }: Props) {
               }
               break;
             case 'done':
+              ended = true;
               setPhase(target === 'A' ? 'A-done' : 'B-done');
               setPhaseMsg('完成');
               break;
             case 'error':
-              setPhase('error');
+              ended = true;
+              setPhaseMsg('生成中断');
+              setPhase(target === 'B' ? 'A-done' : 'error');
               setErrorMsg(typeof data.message === 'string' ? data.message : '生成失败');
               break;
           }
         },
       });
 
-      if (!success && phase !== 'error') {
-        setPhase('error');
-        setErrorMsg(errorMessage || '连接失败');
+      if (ac.signal.aborted) return;
+      abortRef.current = null;
+      if (!ended) {
+        setPhaseMsg('生成中断');
+        setPhase(target === 'B' ? 'A-done' : 'error');
+        setErrorMsg(errorMessage || (success ? '未收到完成确认，已保留收到的内容' : '连接失败'));
       }
     },
-    [templateKey, input, existingMarkdown, partA, phase, referenceSelected]
+    [templateKey, input, existingMarkdown, partA, referenceSelected]
   );
 
   const abort = useCallback(() => {
     abortRef.current?.abort();
-    setPhase('idle');
-    setPhaseMsg('已中止');
+    setPhase(previous => previous === 'B-streaming' ? 'A-done' : 'idle');
+    setPhaseMsg('已停止');
   }, []);
 
   const reset = useCallback(() => {
@@ -288,13 +307,12 @@ export function CcasPrdTab({ meta }: Props) {
 
         <section className="rounded-xl bg-token-nested p-4">
           <h2 className="text-sm font-medium text-token-primary mb-3">2. 填写产品/项目描述</h2>
-          <textarea
-            value={input}
-            onChange={(e) => setInput(e.target.value)}
-            placeholder="例：产品母体「品牌商后台基础」T6.12.0；本次新增「赋码采集关联系统」模块；产线设备：裹包机、龙门架、工业相机×4、工控机、共享屏幕、箱码垛工位；关联模式：瓶箱垛；目标：实现 NC 剔除 + 实时关联校验…"
-            rows={8}
-            className="w-full rounded-md bg-token-nested border border-token-subtle px-3 py-2 text-sm text-token-primary placeholder-token-muted focus:outline-none focus:border-amber-400/60"
-          />
+          <AiComposer value={input} onChange={setInput} manuscript multilineOnly showLabel label="产品或项目描述"
+            placeholder="描述产品、设备和目标。如用工业相机核对瓶箱关联，剔除异常包装。"
+            onSubmit={() => streamPart('A')} disabled={isStreaming || reviseBusy || !input.trim()}
+            blocked={isStreaming || reviseBusy} busy={phase === 'A-streaming'} onStop={abort}
+            sendLabel={partA && phase !== 'A-streaming' ? '重写价值层' : '生成价值层'} stopLabel="停止生成" />
+          {phase === 'A-streaming' && <AiPending label={phaseMsg || '正在生成价值层'} />}
         </section>
 
         <section className="rounded-xl bg-token-nested p-4">
@@ -318,13 +336,9 @@ export function CcasPrdTab({ meta }: Props) {
               className="hidden"
             />
           </div>
-          <textarea
-            value={existingMarkdown}
-            onChange={(e) => setExistingMarkdown(e.target.value)}
-            placeholder="把已有 PRD/设计文档粘贴在这里，或点上方「上传 .md/.txt」直接读入。AI 会保留关键信息、补全缺失章节、优化表达。"
-            rows={6}
-            className="w-full rounded-md bg-token-nested border border-token-subtle px-3 py-2 text-sm text-token-primary placeholder-token-muted focus:outline-none focus:border-amber-400/60 font-mono"
-          />
+          <AiComposer value={existingMarkdown} onChange={setExistingMarkdown} manuscript multilineOnly hideSend
+            label="已有 Markdown" placeholder="粘贴已有文档，或上传 .md、.txt。将保留关键信息并补全章节。"
+            blocked={isStreaming || reviseBusy} onSubmit={() => streamPart('A')} />
           {existingMarkdown && (
             <div className="mt-1 text-[10px] text-token-muted flex items-center justify-between">
               <span>已读入 {existingMarkdown.length.toLocaleString()} 字符</span>
@@ -389,32 +403,12 @@ export function CcasPrdTab({ meta }: Props) {
         </section>
 
         <section className="rounded-xl bg-token-nested p-4 flex flex-col gap-2">
-          <h2 className="text-sm font-medium text-token-primary">5. 生成</h2>
-          <div className="flex flex-wrap gap-2">
-            <Button
-              onClick={() => streamPart('A')}
-              disabled={isStreaming || reviseBusy || !input.trim()}
-              className="!h-9 !px-3 !text-xs"
-            >
-              {phase === 'A-streaming' ? <Loader2 className="w-3.5 h-3.5 animate-spin mr-1" /> : <Sparkles className="w-3.5 h-3.5 mr-1" />}
-              生成 Part A（价值层）
-            </Button>
-            <Button
-              variant="primary"
-              onClick={() => streamPart('B')}
+          <h2 className="text-sm font-medium text-token-primary">5. 确认价值层后生成设计层</h2>
+          <div className="flex flex-wrap items-center gap-2">
+            <AiSubmitButton showLabel sendLabel="确认生成设计层" onSubmit={() => streamPart('B')}
               disabled={isStreaming || reviseBusy || phase !== 'A-done' || !partA.trim()}
-              className="!h-9 !px-3 !text-xs"
-              title={phase !== 'A-done' ? '先完成并确认 Part A' : '继续生成 Part B'}
-            >
-              {phase === 'B-streaming' ? <Loader2 className="w-3.5 h-3.5 animate-spin mr-1" /> : <CheckCircle2 className="w-3.5 h-3.5 mr-1" />}
-              确认并生成 Part B（设计层）
-            </Button>
-            {isStreaming && (
-              <Button variant="ghost" onClick={abort} className="!h-9 !px-3 !text-xs">
-                <StopCircle className="w-3.5 h-3.5 mr-1" />
-                中止
-              </Button>
-            )}
+              busy={phase === 'B-streaming'} onStop={abort} stopLabel="停止生成"
+              title={phase !== 'A-done' ? '先完成并确认 Part A' : '继续生成 Part B'} />
             <Button variant="ghost" onClick={reset} className="!h-9 !px-3 !text-xs">
               <RefreshCw className="w-3.5 h-3.5 mr-1" />
               重置
@@ -452,9 +446,9 @@ export function CcasPrdTab({ meta }: Props) {
       <div className="flex flex-col gap-3 min-h-0">
         <div className="shrink-0 flex items-center justify-between gap-2 px-0.5">
           <div className="text-[11px] text-token-muted">
-            {canRevise ? '初稿生成后可使用底部改稿助手多轮调整' : '生成 Part A 后解锁改稿'}
+            {reviseBusy ? '停止改稿会保留原文' : canRevise ? '可在下方继续改稿' : '生成 Part A 后解锁改稿'}
           </div>
-          {partA.trim() && (
+          {partA.trim() && !reviseBusy && (
             <div className="flex rounded-md border border-token-subtle overflow-hidden text-[10px]">
               <button
                 type="button"
@@ -480,19 +474,19 @@ export function CcasPrdTab({ meta }: Props) {
           )}
         </div>
 
-        {previewMode === 'merged' ? (
+        {showingPreview || previewMode === 'merged' ? (
           <section className="flex-1 min-h-0 flex flex-col">
             <div className="shrink-0 py-2 flex items-center justify-between">
-              <h2 className="text-sm font-medium text-token-primary">整篇文档</h2>
+              <h2 className="text-sm font-medium text-token-primary">{showingPreview ? '改稿预览' : '整篇文档'}</h2>
               <div className="text-[11px] text-token-muted">
-                {mergedMarkdown.length.toLocaleString()} 字
+                {(showingPreview ? revision : mergedMarkdown).length.toLocaleString()} 字
               </div>
             </div>
             <div
-              className="flex-1 px-4 py-3 text-sm text-token-primary font-mono leading-relaxed whitespace-pre-wrap"
+              className="flex-1 px-4 py-3 text-sm text-token-primary min-w-0"
               style={{ minHeight: 0, overflowY: 'auto', overscrollBehavior: 'contain' }}
             >
-              {mergedMarkdown || <span className="text-token-muted">点击左侧生成 Part A 开始</span>}
+              {mergedMarkdown ? <AiAnswer text={showingPreview ? revision : mergedMarkdown} streaming={showingPreview || isStreaming} /> : <span className="text-token-muted">点击左侧生成 Part A 开始</span>}
             </div>
           </section>
         ) : (
@@ -505,11 +499,11 @@ export function CcasPrdTab({ meta }: Props) {
                   {phase === 'A-done' && '完成'}
                 </div>
               </div>
-              <div
-                className="flex-1 px-4 py-3 text-sm text-token-primary font-mono leading-relaxed whitespace-pre-wrap"
+              <div ref={firstPreview}
+                className="flex-1 px-4 py-3 text-sm text-token-primary min-w-0"
                 style={{ minHeight: 0, overflowY: 'auto', overscrollBehavior: 'contain' }}
               >
-                {partA || <span className="text-token-muted">点击左侧"生成 Part A"开始</span>}
+                {partA ? <AiAnswer text={partA} streaming={phase === 'A-streaming'} /> : <span className="text-token-muted">填写描述后，点击「生成价值层」</span>}
               </div>
             </section>
             <section className="flex-1 min-h-0 flex flex-col">
@@ -520,11 +514,11 @@ export function CcasPrdTab({ meta }: Props) {
                   {phase === 'B-done' && '完成'}
                 </div>
               </div>
-              <div
-                className="flex-1 px-4 py-3 text-sm text-token-primary font-mono leading-relaxed whitespace-pre-wrap"
+              <div ref={secondPreview}
+                className="flex-1 px-4 py-3 text-sm text-token-primary min-w-0"
                 style={{ minHeight: 0, overflowY: 'auto', overscrollBehavior: 'contain' }}
               >
-                {partB || <span className="text-token-muted">Part A 完成并确认后生成</span>}
+                {partB ? <AiAnswer text={partB} streaming={phase === 'B-streaming'} /> : <span className="text-token-muted">Part A 完成并确认后生成</span>}
               </div>
             </section>
           </>
@@ -537,6 +531,7 @@ export function CcasPrdTab({ meta }: Props) {
           originalInput={input}
           referenceSelected={referenceSelected}
           onDocumentChange={handleReviseDocumentChange}
+          onPreview={setRevision}
           enabled={!!partA.trim() && !isStreaming}
           onBusyChange={setReviseBusy}
         />

@@ -61,7 +61,8 @@ public sealed class MapModelEgressHandler(string clientName, Uri gatewayBase) : 
         {
             if (IsReadOnlyGatewayRoute(request)) return;
             if (string.Equals(clientName, AuthorizedGatewayRequest.HttpClientName, StringComparison.Ordinal)
-                && AuthorizedGatewayRequest.WasAuthorized(request)) return;
+                && (AuthorizedGatewayRequest.WasAuthorized(request)
+                    || AuthorizedGatewayRequest.IsAuthorizedChatCancellation(request))) return;
             throw Denied();
         }
         // 网关内部凭据不能被带往其它目的地；HTTP 自报许可不会放开供应商直连。

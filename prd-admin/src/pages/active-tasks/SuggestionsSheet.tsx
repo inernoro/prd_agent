@@ -11,6 +11,7 @@
  * 也能把一条建议拿去涌现：那条建议当种子建一棵涌现树，用来派生更多可能，
  * 而不是当场变成一条待办。
  */
+import { AiComposer } from '@/components/design/AiComposer';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Sparkles } from 'lucide-react';
@@ -111,20 +112,17 @@ export function SuggestionsSheet({ onClose, onCreated }: SuggestionsSheetProps) 
   }, [busy, abort, onClose]);
 
   const onConfirm = useCallback(async () => {
-    // 按钮已经禁用了，这里是第二道 —— 禁用状态被别的改动碰掉时不至于直接丢数据
+    // 残缺的草稿不能结清全部来源。
     if (streaming) return;
+    if (hasDrafts && phase !== 'done') return;
     if (!hasDrafts) { onAbsorb(); return; }
     if (picked.length === 0) { onAbsorb(); return; }
     setBusy(true);
-    // 已建成的 id 跨重试累积（doneIds 存在组件上）：第一次建成了 A、B 留待重试，
-    // 第二次只会产出 B。若只拿这一趟的结果去 markSuggestionsAbsorbed，
-    // A 与这些建议的来源链接就永久断了。
+    // 跨重试保留已经建成的任务 ID，最后一次性关联来源。
     const created: string[] = [...doneIds.current];
     const failed: typeof picked = [];
 
-    // 只重建**还没建成的**那几条。上一趟建成的行 key 记在 builtKeys 里 ——
-    // 少了这一步，「任务全建成了但标记已吸取失败」之后再点一次确认，
-    // 会把已经进队列的那几条原样再建一遍（重复任务），然后才去重试标记。
+    // 标记失败后只重试标记，不要重复建已落库的行。
     const todo = picked.filter((r) => !builtKeys.current.has(r.key));
     for (const r of todo) {
       const res = await createActiveTask({ title: r.title.trim(), dueAt: r.dueAt ?? null });
@@ -168,7 +166,7 @@ export function SuggestionsSheet({ onClose, onCreated }: SuggestionsSheetProps) 
     toast.success(`吸取了 ${created.length} 件`);
     onCreated();
     onClose();
-  }, [streaming, hasDrafts, picked, checked, onAbsorb, onCreated, onClose]);
+  }, [streaming, phase, hasDrafts, picked, checked, onAbsorb, onCreated, onClose]);
 
   const onDismiss = useCallback(async (id: string) => {
     setBusy(true);
@@ -213,10 +211,17 @@ export function SuggestionsSheet({ onClose, onCreated }: SuggestionsSheetProps) 
     <TaskSheet
       title={hasDrafts ? '整理成了这些' : '别人的建议'}
       confirmLabel={confirmLabel}
+      composer={(!hasDrafts || streaming) && items.length > 0 && (
+        <AiComposer value={hint} onChange={setHint} label="额外要求"
+          placeholder="额外要求（可选），如每件事半天内能做完"
+          onSubmit={onAbsorb} showLabel sendLabel="整理建议" disabled={busy || loading || !checked.length}
+          busy={streaming} blocked={streaming}
+          onStop={() => { abort(); setRows([]); setSkipped(null); }} stopLabel="停止整理" />
+      )}
       // 流还没完就不许确认：点下去只会把「已经到的那几条」建成任务，却把全部选中的建议
       // 都标记成已吸取、顺手 abort 掉剩下的流 —— 后面才生成的那几条从此找不回来，
       // 它们的来源建议也一并从收件箱消失。ImportSheet 那边同理。
-      confirmDisabled={busy || loading || streaming || (!hasDrafts && checked.length === 0)}
+      confirmDisabled={busy || loading || streaming || (hasDrafts ? phase !== 'done' : checked.length === 0)}
       onConfirm={() => void onConfirm()}
       onClose={onRequestClose}
     >
@@ -230,12 +235,13 @@ export function SuggestionsSheet({ onClose, onCreated }: SuggestionsSheetProps) 
             onRename={(k, title) => setRows((p) => p.map((r) => (r.key === k ? { ...r, title } : r)))}
           />
           {skipped && <span className="atb-sheet__hint">没转成任务的：{skipped}</span>}
-          <button className="atb-link atb-link--quiet" style={{ alignSelf: 'flex-start' }} onClick={() => { setRows([]); setSkipped(null); }}>
+          {phase === 'error' && <span role="status" className="atb-sheet__hint">整理中断，建议尚未标记。请回去重选。</span>}
+          <button disabled={busy || streaming} className="atb-link atb-link--quiet" style={{ alignSelf: 'flex-start' }} onClick={() => { setRows([]); setSkipped(null); }}>
             回去重选
           </button>
         </>
       ) : (
-        <>
+        <fieldset disabled={streaming} className="flex flex-col gap-3 min-w-0">
           {!loading && items.length === 0 && <div className="atb-empty">没有建议</div>}
 
           {items.length > 0 && (
@@ -299,18 +305,10 @@ export function SuggestionsSheet({ onClose, onCreated }: SuggestionsSheetProps) 
                 </div>
               </div>
 
-              <input
-                className="atb-input"
-                placeholder="还有什么要求？（可不填，例如：都拆成半天能做完的）"
-                aria-label="额外要求"
-                value={hint}
-                onChange={(e) => setHint(e.target.value)}
-              />
-
               {streaming && <span className="atb-sheet__hint">正在整理{model ? ` · ${model}` : ''}</span>}
             </>
           )}
-        </>
+        </fieldset>
       )}
     </TaskSheet>
   );

@@ -1,10 +1,15 @@
+import { useReaderSidebar } from '@/components/context-ask/ReaderSidebar';
+import { useBreakpoint } from '@/hooks/useBreakpoint';
+import { SidebarResizeHandle } from '@/components/ui/SidebarResizeHandle';
+import { AiPending } from '@/components/streaming/AiPending';
+import { AiAnswer } from '@/components/streaming/AiAnswer';
+import { AiComposer } from '@/components/design/AiComposer';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Sparkles, X, Wand2, PenLine, Copy, Check, Loader2, StopCircle } from 'lucide-react';
+import { Sparkles, X, Wand2, PenLine, Copy, Check } from 'lucide-react';
 import { connectSse } from '@/lib/useSseStream';
 import { EMAIL_DRAFT_STREAM_URL, EMAIL_POLISH_STREAM_URL } from '@/services';
 import type { EmailTemplate } from '@/services';
-import { Button } from '@/components/design/Button';
 import { copyToClipboard } from './emailTemplateUtils';
 import { toast } from '@/lib/toast';
 
@@ -41,19 +46,28 @@ export function EmailAiDrawer({ open, onClose, initialMode = 'draft', initialCon
   const [instruction, setInstruction] = useState('');
   const [output, setOutput] = useState('');
   const [streaming, setStreaming] = useState(false);
+  const [complete, setComplete] = useState(false);
   const [model, setModel] = useState<{ name?: string; platform?: string } | null>(null);
   const [phaseMsg, setPhaseMsg] = useState('');
   const [copied, setCopied] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
+  const { isMobile } = useBreakpoint();
+  const sidebar = useReaderSidebar(undefined, 150, 520);
 
   useEffect(() => {
     if (open) {
+      setStreaming(false);
+      setComplete(false);
       setMode(initialMode);
       setContent(initialContent ?? '');
       setOutput('');
       setModel(null);
       setPhaseMsg('');
     }
+    return () => {
+      abortRef.current?.abort();
+      abortRef.current = null;
+    };
   }, [open, initialMode, initialContent]);
 
   useEffect(() => {
@@ -86,6 +100,8 @@ export function EmailAiDrawer({ open, onClose, initialMode = 'draft', initialCon
     abortRef.current = ac;
 
     setStreaming(true);
+    setComplete(false);
+    setCopied(false);
     setOutput('');
     setModel(null);
     setPhaseMsg('连接中…');
@@ -102,6 +118,7 @@ export function EmailAiDrawer({ open, onClose, initialMode = 'draft', initialCon
       body,
       signal: ac.signal,
       onEvent: (evt) => {
+        if (ac.signal.aborted || abortRef.current !== ac) return;
         const data = evt.data ? safeJson(evt.data) : null;
         if (!data) return;
         switch (evt.event) {
@@ -118,6 +135,7 @@ export function EmailAiDrawer({ open, onClose, initialMode = 'draft', initialCon
             if (typeof data.text === 'string') setOutput((prev) => prev + data.text);
             break;
           case 'done':
+            setComplete(true);
             setStreaming(false);
             setPhaseMsg('完成');
             break;
@@ -130,8 +148,10 @@ export function EmailAiDrawer({ open, onClose, initialMode = 'draft', initialCon
       },
     });
 
+    if (ac.signal.aborted || abortRef.current !== ac) return;
+    abortRef.current = null;
     setStreaming(false);
-    if (!success && !ac.signal.aborted) {
+    if (!success) {
       toast.error('生成失败', errorMessage);
     }
   }, [mode, scenario, tone, baseTemplate, content, instruction]);
@@ -152,16 +172,18 @@ export function EmailAiDrawer({ open, onClose, initialMode = 'draft', initialCon
   const drawer = (
     <div className="fixed inset-0 z-[100] flex justify-end" style={{ background: 'var(--modal-overlay)' }} onClick={onClose}>
       <aside
-        className="surface-tone-dark h-full border-l border-token-subtle bg-[#0f1014] shadow-2xl flex flex-col"
-        style={{ width: 'min(94vw, 620px)', maxHeight: '100vh' }}
+        aria-label="AI 邮件助手"
+        className="relative flex h-full min-w-0 max-w-full flex-col bg-token-dialog text-token-primary shadow-2xl"
+        style={{ width: isMobile ? '100%' : sidebar.width, maxHeight: '100dvh' }}
         onClick={(e) => e.stopPropagation()}
       >
+        {!isMobile && <SidebarResizeHandle {...sidebar} className="reader-resize-handle !-left-2" label="调整邮件助手宽度" />}
         <header className="shrink-0 px-5 py-4 border-b border-token-subtle flex items-center justify-between gap-3">
           <div className="flex items-center gap-2">
             <Sparkles className="w-4 h-4 text-[color:var(--accent-fg-blue)]" />
             <h2 className="text-base font-semibold text-token-primary">AI 邮件助手</h2>
           </div>
-          <button type="button" onClick={onClose} className="p-1.5 rounded-lg hover-bg-soft text-token-secondary">
+          <button type="button" aria-label="关闭邮件助手" onClick={onClose} className="p-1.5 rounded-lg hover-bg-soft text-token-secondary">
             <X className="w-4 h-4" />
           </button>
         </header>
@@ -171,18 +193,20 @@ export function EmailAiDrawer({ open, onClose, initialMode = 'draft', initialCon
           <div className="inline-flex rounded-lg border border-token-subtle bg-token-nested p-0.5">
             <button
               type="button"
-              onClick={() => setMode('draft')}
+              aria-pressed={mode === 'draft'} disabled={streaming}
+                onClick={() => { if (mode !== 'draft') { setMode('draft'); setOutput(''); } }}
               className={`h-8 px-3 rounded-md text-xs inline-flex items-center gap-1.5 transition ${
-                mode === 'draft' ? 'bg-indigo-500/25 text-white' : 'text-token-secondary hover-text-primary'
+                mode === 'draft' ? 'bg-token-nested text-token-primary font-semibold' : 'text-token-secondary hover-text-primary'
               }`}
             >
               <Wand2 className="w-3.5 h-3.5" /> 一句话起草
             </button>
             <button
               type="button"
-              onClick={() => setMode('polish')}
+              aria-pressed={mode === 'polish'} disabled={streaming}
+                onClick={() => { if (mode !== 'polish') { setMode('polish'); setOutput(''); } }}
               className={`h-8 px-3 rounded-md text-xs inline-flex items-center gap-1.5 transition ${
-                mode === 'polish' ? 'bg-indigo-500/25 text-white' : 'text-token-secondary hover-text-primary'
+                mode === 'polish' ? 'bg-token-nested text-token-primary font-semibold' : 'text-token-secondary hover-text-primary'
               }`}
             >
               <PenLine className="w-3.5 h-3.5" /> 润色现有内容
@@ -197,16 +221,6 @@ export function EmailAiDrawer({ open, onClose, initialMode = 'draft', initialCon
           {mode === 'draft' ? (
             <>
               <div>
-                <label className="block text-xs text-token-secondary mb-1.5">场景描述</label>
-                <textarea
-                  value={scenario}
-                  onChange={(e) => setScenario(e.target.value)}
-                  placeholder="例：向主管申请下周三请一天年假，抄送人事，语气正式一点"
-                  rows={4}
-                  className="w-full rounded-lg border border-token-subtle bg-token-nested px-3 py-2 text-sm text-token-primary placeholder-token-muted outline-none focus:border-indigo-400/40 resize-y"
-                />
-              </div>
-              <div>
                 <label className="block text-xs text-token-secondary mb-1.5">语气偏好（可选）</label>
                 <div className="flex flex-wrap gap-1.5">
                   {TONES.map((t) => (
@@ -216,7 +230,7 @@ export function EmailAiDrawer({ open, onClose, initialMode = 'draft', initialCon
                       onClick={() => setTone(tone === t ? '' : t)}
                       className={`h-7 px-2.5 rounded-full text-xs border transition ${
                         tone === t
-                          ? 'border-indigo-400/50 bg-indigo-500/20 text-white'
+                          ? 'border-[var(--text-primary)] bg-token-nested text-token-primary font-medium'
                           : 'border-token-subtle bg-token-nested text-token-secondary hover-text-primary'
                       }`}
                     >
@@ -234,16 +248,6 @@ export function EmailAiDrawer({ open, onClose, initialMode = 'draft', initialCon
           ) : (
             <>
               <div>
-                <label className="block text-xs text-token-secondary mb-1.5">待润色内容</label>
-                <textarea
-                  value={content}
-                  onChange={(e) => setContent(e.target.value)}
-                  placeholder="粘贴或填写要润色的邮件正文"
-                  rows={6}
-                  className="w-full rounded-lg border border-token-subtle bg-token-nested px-3 py-2 text-sm text-token-primary placeholder-token-muted outline-none focus:border-indigo-400/40 resize-y"
-                />
-              </div>
-              <div>
                 <label className="block text-xs text-token-secondary mb-1.5">润色指令（可选）</label>
                 <input
                   value={instruction}
@@ -255,26 +259,9 @@ export function EmailAiDrawer({ open, onClose, initialMode = 'draft', initialCon
             </>
           )}
 
-          <div className="flex items-center gap-2">
-            {streaming ? (
-              <Button variant="secondary" size="sm" onClick={stop}>
-                <StopCircle className="w-3.5 h-3.5" /> 停止
-              </Button>
-            ) : (
-              <Button variant="primary" size="sm" onClick={run}>
-                <Sparkles className="w-3.5 h-3.5" /> {mode === 'draft' ? '生成邮件' : '开始润色'}
-              </Button>
-            )}
-            {streaming && (
-              <span className="text-[11px] text-token-muted inline-flex items-center gap-1.5">
-                <Loader2 className="w-3 h-3 animate-spin" /> {phaseMsg || '生成中…'}
-              </span>
-            )}
-          </div>
-
           {/* 输出区 */}
           {(output || streaming) && (
-            <div className="rounded-xl border border-token-subtle bg-token-nested overflow-hidden">
+            <div className="min-w-0">
               <div className="px-3 py-2 border-b border-token-subtle flex items-center justify-between gap-2">
                 {model?.name ? (
                   <span className="text-[11px] text-token-muted font-mono truncate">
@@ -300,7 +287,7 @@ export function EmailAiDrawer({ open, onClose, initialMode = 'draft', initialCon
                         onApply(output);
                         toast.success('已应用到正文');
                       }}
-                      disabled={!output}
+                      disabled={!complete || !output || streaming}
                       className="h-7 px-2 rounded-md text-[11px] text-[color:var(--accent-fg-blue)] hover:bg-indigo-500/15 inline-flex items-center gap-1 disabled:opacity-40"
                     >
                       应用到正文
@@ -308,12 +295,19 @@ export function EmailAiDrawer({ open, onClose, initialMode = 'draft', initialCon
                   )}
                 </div>
               </div>
-              <pre className="px-3 py-3 text-sm text-token-primary whitespace-pre-wrap break-words font-sans leading-relaxed">
-                {output}
-                {streaming && <span className="inline-block w-1.5 h-4 bg-indigo-300/70 align-text-bottom animate-pulse ml-0.5" />}
-              </pre>
+              {output && !streaming && !complete &&
+                <p role="status" className="text-xs text-token-secondary">这封邮件还没写完，已保留收到的内容。</p>}
+              {output ? <AiAnswer text={output} streaming={streaming} /> : <AiPending label={phaseMsg || '正在生成邮件'} />}
             </div>
           )}
+        </div>
+        <div className="shrink-0 px-4 pt-1 pb-[max(1rem,env(safe-area-inset-bottom))]">
+          <AiComposer value={mode === 'draft' ? scenario : content}
+            onChange={mode === 'draft' ? setScenario : setContent}
+            placeholder={mode === 'draft' ? '描述要写给谁、说什么' : '粘贴或填写要润色的正文'}
+            onSubmit={run} busy={streaming} onStop={stop} stopLabel="停止接收"
+            manuscript={mode === 'polish'} multilineOnly={mode === 'polish'} showLabel sendLabel={mode === 'draft' ? '生成邮件' : '开始润色'}
+            disabled={!(mode === 'draft' ? scenario : content).trim()} blocked={streaming} />
         </div>
       </aside>
     </div>

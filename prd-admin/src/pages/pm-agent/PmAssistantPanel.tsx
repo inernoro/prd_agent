@@ -6,19 +6,18 @@
  * 对话保存在 sessionStorage（用户级），切 tab / 刷新不丢，支持手动清除。
  * 结构参考 product-agent/ProductAssistantPanel（蓝色强调）。
  */
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Sparkles, Send, Copy, Check, Trash2, Mic, MicOff, ExternalLink, CircleAlert, FileText } from 'lucide-react';
-import { MapSpinner } from '@/components/ui/VideoLoader';
-import { StreamingText } from '@/components/streaming/StreamingText';
+import { Sparkles, Trash2, ExternalLink, CircleAlert } from 'lucide-react';
+import { useFollowAnswer } from '@/components/streaming/useFollowAnswer';
+import { AssistantComposer, AiRow, UserRow } from '@/components/assistant/AssistantConversation';
 import { useSseStream } from '@/lib/useSseStream';
 import { useSpeechInput } from '@/lib/useSpeechInput';
 import { useAuthStore } from '@/stores/authStore';
 import { resolveAvatarUrl } from '@/lib/avatar';
-import { stripMarkdown } from '@/lib/stripMarkdown';
 import { toast } from '@/lib/toast';
 import { api } from '@/services/api';
-import { AttachmentUploadButton, AttachmentChips, type AssistantAttachment } from '@/components/assistant/AssistantAttachments';
+import type { AssistantAttachment } from '@/components/assistant/AssistantAttachments';
 
 const PRESETS = ['我的任务概览', '哪个项目风险最高', '本周到期的里程碑和逾期任务'];
 
@@ -57,6 +56,7 @@ export function PmAssistantPanel({ prefill }: { prefill?: { text: string; nonce:
   const [pendingQ, setPendingQ] = useState<string | null>(null);
   const [liveAnswer, setLiveAnswer] = useState('');
   const [liveActions, setLiveActions] = useState<PmAssistantActionResult[]>([]);
+  const [uploading, setUploading] = useState(false);
   const [input, setInput] = useState('');
   // 附件作为上下文（md/pdf，先经后端提取为纯文本驻留前端，随提问回传）
   const [files, setFiles] = useState<AssistantAttachment[]>([]);
@@ -113,7 +113,7 @@ export function PmAssistantPanel({ prefill }: { prefill?: { text: string; nonce:
         setLiveActions(actionsRef.current);
       },
     },
-    onDone: () => finalize(stripMarkdown(answerRef.current) || '（无内容）'),
+    onDone: () => finalize(answerRef.current || '暂未生成内容'),
     onError: (m) => finalize(`出错：${m}`),
   });
 
@@ -130,7 +130,7 @@ export function PmAssistantPanel({ prefill }: { prefill?: { text: string; nonce:
 
   const ask = (q: string) => {
     const text = q.trim();
-    if (!text || sse.isStreaming) return;
+    if (!text || uploading || sse.isStreaming) return;
     if (speech.listening) speech.cancel();
     speechBaseRef.current = '';
     answerRef.current = '';
@@ -150,7 +150,7 @@ export function PmAssistantPanel({ prefill }: { prefill?: { text: string; nonce:
   };
 
   const clearAll = () => {
-    sse.abort();
+    sse.reset();
     pendingRef.current = null;
     answerRef.current = '';
     actionsRef.current = [];
@@ -168,12 +168,12 @@ export function PmAssistantPanel({ prefill }: { prefill?: { text: string; nonce:
     }
   };
 
-  // 新内容自动滚到底
-  useEffect(() => {
-    scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: 'smooth' });
-  }, [history, liveAnswer, pendingQ]);
+  useFollowAnswer(scrollRef, history.length + (pendingQ ? 1 : 0));
 
-  const connecting = sse.phase === 'connecting' || (sse.isStreaming && !liveAnswer);
+  const stopReceiving = () => {
+    sse.reset();
+    finalize([answerRef.current, '已停止接收，已提交的操作仍可能继续。'].filter(Boolean).join('\n\n'));
+  };
 
   return (
     <div className="h-full min-h-0 flex flex-col">
@@ -215,35 +215,27 @@ export function PmAssistantPanel({ prefill }: { prefill?: { text: string; nonce:
           </div>
         )}
         {history.map((m, i) => (
-          <div key={i} className="space-y-2.5">
+          <div key={i} className="ai-conversation-width space-y-2.5">
             <UserRow text={m.q} avatar={myAvatar} files={m.files} />
             <AiRow text={m.a} />
             {m.actions && m.actions.length > 0 && <ActionResults items={m.actions} />}
           </div>
         ))}
         {pendingQ && (
-          <div className="space-y-2.5">
+          <div className="ai-conversation-width space-y-2.5">
             <UserRow text={pendingQ} avatar={myAvatar} files={pendingFiles} />
-            <AiRow streaming>
-              {connecting ? (
-                <span className="inline-flex items-center gap-2 text-token-secondary text-[12px]">
-                  <MapSpinner size={14} /> {sse.phaseMessage || '思考中…'}
-                </span>
-              ) : (
-                <StreamingText text={stripMarkdown(liveAnswer)} streaming />
-              )}
-            </AiRow>
+            <AiRow text={liveAnswer} streaming phase={sse.phaseMessage} />
             {liveActions.length > 0 && <ActionResults items={liveActions} />}
           </div>
         )}
       </div>
 
       {/* 快捷问题 */}
-      <div className="shrink-0 px-5 pt-2 flex md:flex-wrap max-md:overflow-x-auto max-md:whitespace-nowrap gap-1.5">
+      <div className="ai-conversation-width shrink-0 px-3 md:px-5 pt-2 flex md:flex-wrap max-md:overflow-x-auto max-md:whitespace-nowrap gap-1.5">
         {PRESETS.map((p) => (
           <button
             key={p}
-            disabled={sse.isStreaming}
+            disabled={sse.isStreaming || uploading}
             onClick={() => ask(p)}
             className="mobile-tap-compact max-md:shrink-0 max-md:text-[13px] text-[12px] px-2.5 py-1 rounded-full text-[color:var(--accent-fg-blue)] bg-blue-500/10 hover:bg-blue-500/20 disabled:opacity-40"
           >
@@ -252,71 +244,11 @@ export function PmAssistantPanel({ prefill }: { prefill?: { text: string; nonce:
         ))}
       </div>
 
-      {/* 输入区（大输入框 + 底部操作行，语音/发送在框内右下） */}
-      <div className="shrink-0 px-5 py-3">
-        <div
-          className={`rounded-xl border bg-token-nested flex flex-col transition-colors ${
-            speech.listening ? 'border-red-400/50' : 'border-token-subtle focus-within:border-blue-500/40'
-          }`}
-        >
-          {files.length > 0 && (
-            <div className="px-3 pt-2.5">
-              <AttachmentChips items={files} onRemove={(i) => setFiles((p) => p.filter((_, idx) => idx !== i))} accent="#3B82F6" />
-            </div>
-          )}
-          <textarea
-            ref={inputRef}
-            value={input}
-            onChange={(e) => setInput(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' && !e.shiftKey) {
-                e.preventDefault();
-                ask(input);
-              }
-            }}
-            rows={3}
-            placeholder={speech.listening ? '正在聆听，直接说出你的问题…' : '输入问题，Enter 发送，Shift+Enter 换行…'}
-            className="no-focus-ring w-full resize-none bg-transparent px-3.5 pt-3 text-[13px] text-token-primary outline-none placeholder-token-muted"
-            style={{ minHeight: 84, maxHeight: 200, overflowY: 'auto' }}
-          />
-          <div className="flex items-center gap-1.5 px-2.5 pb-2.5">
-            <AttachmentUploadButton
-              extractUrl={api.pm.assistantAttachments()}
-              attachments={files}
-              onAdd={(f) => setFiles((p) => [...p, f])}
-              disabled={sse.isStreaming}
-            />
-            {speech.listening && (
-              <span className="flex items-center gap-1.5 text-[11px] text-red-300">
-                <span className="w-1.5 h-1.5 rounded-full bg-red-400 animate-pulse" />
-                正在聆听…再点麦克风结束
-              </span>
-            )}
-            <div className="ml-auto flex items-center gap-1.5">
-              {speech.supported && (
-                <button
-                  onClick={toggleVoice}
-                  className={`mobile-tap-target flex items-center justify-center w-8 h-8 rounded-lg border text-sm transition-colors ${
-                    speech.listening
-                      ? 'bg-red-500/20 text-red-300 border-red-400/40 hover:bg-red-500/30'
-                      : 'bg-token-nested text-token-secondary border-token-subtle hover-text-primary hover-bg-soft'
-                  }`}
-                  title={speech.listening ? '停止语音输入' : '语音输入（说话转文字）'}
-                >
-                  {speech.listening ? <MicOff size={15} /> : <Mic size={15} />}
-                </button>
-              )}
-              <button
-                onClick={() => ask(input)}
-                disabled={!input.trim() || sse.isStreaming}
-                className="mobile-tap-target flex items-center justify-center w-8 h-8 rounded-lg bg-blue-500/20 text-[color:var(--accent-fg-blue)] text-sm hover:bg-blue-500/30 disabled:opacity-40"
-                title="发送"
-              >
-                {sse.isStreaming ? <MapSpinner size={14} /> : <Send size={14} />}
-              </button>
-            </div>
-          </div>
-        </div>
+      <div className="ai-conversation-width shrink-0 px-3 md:px-5 py-3">
+        <AssistantComposer inputRef={inputRef} value={input} onChange={setInput} onSubmit={() => ask(input)}
+          busy={sse.isStreaming} onStop={stopReceiving} files={files} setFiles={setFiles}
+          uploading={uploading} onUploadChange={setUploading} speech={speech} onToggleVoice={toggleVoice}
+          extractUrl={api.pm.assistantAttachments()} />
       </div>
     </div>
   );
@@ -370,58 +302,6 @@ function ActionResults({ items }: { items: PmAssistantActionResult[] }) {
           </button>
         );
       })}
-    </div>
-  );
-}
-
-/** 用户消息行：头像在右，气泡右对齐；携带附件时在正文上方显示文件名胶囊。 */
-function UserRow({ text, avatar, files }: { text: string; avatar: string; files?: string[] }) {
-  return (
-    <div className="flex items-start gap-2 justify-end">
-      <div className="max-w-[80%] text-[13px] text-[color:var(--accent-fg-blue)] bg-blue-500/15 rounded-2xl rounded-tr-sm px-3 py-2 whitespace-pre-wrap leading-relaxed">
-        {files && files.length > 0 && (
-          <div className="flex flex-wrap gap-1 mb-1.5">
-            {files.map((f, i) => (
-              <span key={i} className="inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded bg-blue-500/20 text-[color:var(--accent-fg-blue)]">
-                <FileText size={10} /> {f}
-              </span>
-            ))}
-          </div>
-        )}
-        {text}
-      </div>
-      <img src={avatar} alt="" referrerPolicy="no-referrer" className="w-7 h-7 rounded-full object-cover shrink-0 mt-0.5" />
-    </div>
-  );
-}
-
-/** AI 消息行：头像在左，气泡带底色+边框，hover 出现复制按钮（已完成的回答 text 传入）。 */
-function AiRow({ text, streaming, children }: { text?: string; streaming?: boolean; children?: ReactNode }) {
-  const [copied, setCopied] = useState(false);
-  const copy = () => {
-    if (!text) return;
-    void navigator.clipboard?.writeText(text).then(() => {
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1500);
-    });
-  };
-  return (
-    <div className="flex items-start gap-2">
-      <div className="w-7 h-7 rounded-full shrink-0 flex items-center justify-center bg-blue-500/15 mt-0.5">
-        <Sparkles size={14} className="text-token-secondary" />
-      </div>
-      <div className="group relative max-w-[85%] text-[13px] text-token-primary bg-token-nested border border-token-subtle rounded-2xl rounded-tl-sm px-3 py-2 leading-relaxed whitespace-pre-wrap">
-        {children ?? text}
-        {!streaming && text && (
-          <button
-            onClick={copy}
-            className="surface-tone-dark absolute -bottom-2.5 right-1 flex items-center gap-0.5 text-[10px] px-1.5 py-0.5 rounded bg-[#1a1c22] border border-token-subtle text-token-secondary hover-text-primary opacity-0 group-hover:opacity-100 transition-opacity"
-            title="复制内容"
-          >
-            {copied ? <Check size={11} /> : <Copy size={11} />} {copied ? '已复制' : '复制'}
-          </button>
-        )}
-      </div>
     </div>
   );
 }

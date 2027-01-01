@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import { X, RotateCw, Check, Brain, ChevronDown, ChevronRight, AlertTriangle } from 'lucide-react';
 import { Button } from '@/components/design/Button';
 import { MapSpinner } from '@/components/ui/VideoLoader';
-import { StreamingText, MapCursor } from '@/components/streaming';
+import { StreamingText } from './StreamingText';
 import type { AiPreviewModel } from '@/lib/useAiPreviewStream';
 
 export interface AiPreviewModalProps {
@@ -25,7 +25,7 @@ export interface AiPreviewModalProps {
   title?: string;
   /** 副标题 (可选) */
   subtitle?: string;
-  /** 是否按 markdown 渲染最终结果 (流式期间仍走纯文本动画) */
+  /** 是否按 Markdown 渲染回答 */
   markdown?: boolean;
   /** 自定义 markdown 渲染器 */
   renderMarkdown?: (content: string) => ReactNode;
@@ -51,9 +51,9 @@ export interface AiPreviewModalProps {
  * - ESC + 点蒙版关闭
  *
  * 动效约束 (遵守 doc/rule.frontend.streaming-text.md):
- * - 流式主体用 <StreamingText> Blur focus
+ * - 流式主体用 <StreamingText> 短句渐显
  * - 思考块用 <StreamingText> + 折叠面板, 禁裸文本
- * - 流式期间纯文本词级动画, 完成后切 markdown (markdown=true)
+ * - 流式与完成态沿用同一份 Markdown 排版
  */
 export function AiPreviewModal({
   open,
@@ -170,7 +170,6 @@ export function AiPreviewModal({
                   <StreamingText
                     text={thinking}
                     streaming={streaming && !text}
-                    cursorContent={<MapCursor size={11} />}
                   />
                 </pre>
               )}
@@ -185,7 +184,6 @@ export function AiPreviewModal({
                 streaming={streaming}
                 markdown={markdown}
                 renderMarkdown={renderMarkdown}
-                cursorContent={<MapCursor size={12} />}
               />
             ) : streaming ? (
               <div className="flex items-center gap-2 text-[12px] opacity-60">

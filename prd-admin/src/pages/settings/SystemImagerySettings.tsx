@@ -1,3 +1,4 @@
+import { AiComposer } from '@/components/design/AiComposer';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useIsMobile } from '@/hooks/useBreakpoint';
 import './settings-mobile.css';
@@ -760,27 +761,16 @@ export default function SystemImagerySettings() {
         content={
           editing ? (
             <div className="flex flex-col gap-3">
-              <textarea
-                value={editing.prompt}
-                onChange={(e) => setEditing({ ...editing, prompt: e.target.value })}
-                spellCheck={false}
-                style={{
-                  width: '100%',
-                  height: '300px',
-                  minHeight: 0,
-                  resize: 'vertical',
-                  padding: '12px',
-                  borderRadius: 'var(--radius-control)',
-                  border: '1px solid transparent',
-                  background: 'var(--bg-secondary)',
-                  color: 'var(--text-primary)',
-                  fontSize: '12.5px',
-                  lineHeight: 1.7,
-                  fontFamily: 'var(--font-mono, ui-monospace, monospace)',
-                  overflowY: 'auto',
-                  overscrollBehavior: 'contain',
-                }}
-              />
+              <AiComposer manuscript multilineOnly showLabel value={editing.prompt} label="配图提示词"
+                onChange={prompt => setEditing({ ...editing, prompt })}
+                textareaProps={{ spellCheck: false }} placeholder="描述画面与风格"
+                disabled={!editing.prompt.trim()} sendLabel="开始生成"
+                onSubmit={() => {
+                  const target = { slot: editing.slot, prompt: editing.prompt.trim() };
+                  if (!target.prompt) return;
+                  setEditing(null);
+                  void generate([target]);
+                }} />
               <p className="text-[11px]" style={{ color: 'var(--text-muted)', lineHeight: 1.7 }}>
                 前半段是当前「拍法」的风格约束（现在是{editingStyle?.label}：{editingStyle?.hint}），
                 这一组图共用，改它这一张就和同组别的不成套了；后半段是这张自己的画面描述，通常只需要改这里。
@@ -795,22 +785,6 @@ export default function SystemImagerySettings() {
                 >
                   <RotateCcw size={13} />
                   恢复默认提示词
-                </Button>
-                <Button
-                  variant="primary"
-                  className="ml-auto"
-                  onClick={() => {
-                    const target = { slot: editing.slot, prompt: editing.prompt.trim() };
-                    setEditing(null);
-                    if (!target.prompt) {
-                      toast.error('提示词不能为空');
-                      return;
-                    }
-                    void generate([target]);
-                  }}
-                >
-                  <Sparkles size={14} />
-                  开始生成
                 </Button>
               </div>
             </div>
