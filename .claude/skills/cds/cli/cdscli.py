@@ -3694,7 +3694,8 @@ def _device_store() -> dict[str, Any]:
     die("无法读取本机的设备连接记录。已保留原文件，未覆盖或重复申请。", code=2)
 
 
-def _saved_device(host: str, repository: str, project_id: str = "", expected_id: str = "") -> dict[str, Any]:
+def _saved_device(host: str, repository: str, project_id: str = "", expected_id: str = "",
+                  *, bound_principal: str = "") -> dict[str, Any]:
     """Look up an existing connection, never infer ownership from an Agent or device name."""
     origin = _setup_origin(host)
     repo = _repository_identity(repository)
@@ -3705,13 +3706,20 @@ def _saved_device(host: str, repository: str, project_id: str = "", expected_id:
             and (not project_id or project_id in (r.get("projectId"), r.get("projectSlug")))]
     if expected_id:
         rows = [r for r in rows if r.get("principalId") == "human:" + expected_id]
+    if bound_principal:
+        # The private checkout pointer binds an exact ID and principal. It can
+        # narrow candidates, never override the current account or --user-id.
+        rows = [r for r in rows if r["principalId"] == bound_principal and r["projectId"] == project_id]
+        if not rows:
+            die("本机账号或项目和工作区记录不一致，已保留原连接。", code=2,
+                extra={"reason": "workspace_binding_changed"})
     if len(rows) > 1:
         die("同一仓库有多个接入记录。请从已有项目链接核对项目和本人账号，未新签或覆盖凭据。", code=2,
             extra={"reason": "ambiguous_device", "projects": sorted({r["projectId"] for r in rows})})
     if not rows:
         return {}
     current = data.get("hosts", {}).get(_normalize_host_key(host), {})
-    if not expected_id and current.get("principalId") != rows[0].get("principalId"):
+    if (bound_principal or not expected_id) and current.get("principalId") != rows[0].get("principalId"):
         die("本机默认账号已变化，请核实本人身份后再继续。未切换项目或重新申请。", code=2,
             extra={"reason": "device_account_changed"})
     return rows[0]
@@ -3744,7 +3752,7 @@ def _personal_workspace_connection() -> dict[str, Any]:
                         or (configured.get("CDS_PROJECT_ID") and configured["CDS_PROJECT_ID"] != ref["projectId"])):
                     die("运行时配置与本机项目连接不一致，未发送凭据。", code=2, extra={"reason": "credential_conflict"})
                 return {"host": ref["host"], "repository": origin, "projectId": ref["projectId"]}
-            row = _saved_device(ref["host"], repository, ref["projectId"])
+            row = _saved_device(ref["host"], repository, ref["projectId"], bound_principal=ref["principalId"])
             if (row and row["projectId"] == ref["projectId"] and row["principalId"] == ref["principalId"]
                     and row["origin"] == ref["host"]):
                 if ((configured.get("CDS_HOST") and _setup_origin(configured["CDS_HOST"]) != ref["host"])
@@ -10356,7 +10364,7 @@ def _connect_locked(args: argparse.Namespace) -> None:
             args.verify_repository = True
             cmd_setup_check(args)
             return
-        device = _saved_device(host, repo, target_id, expected_id)
+        device = _saved_device(host, repo, target_id, expected_id, bound_principal=local.get("principalId", ""))
         if device:
             if target_id and device["projectId"] != target_id:
                 die("项目 ID 与设备绑定不一致，未切换。", code=2)

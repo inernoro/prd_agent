@@ -303,6 +303,31 @@ def test_repository_connection_reuses_user_store_without_copying_key(device, mon
     assert run("auth", "inspect")[0] != 0
 
 
+def test_bound_personal_account_disambiguates_only_its_own_checkout(device, monkeypatch):
+    def save_second():
+        cli.save_user_credential(HOST, "cdsu_fixture_second", device=dict(
+            principalId="human:second", projectId=PROJECT, projectSlug=PROJECT,
+            repository=cli._repository_identity(REPO), projectKey="cdsp_fixture_second"))
+
+    save_second()
+    save()
+    calls = mock_site(monkeypatch)
+    args = ("connect", "--host", HOST, "--from-repository", "--recover")
+    # Multiple devices on a new checkout still require an explicit identity.
+    assert run(*args)[0] == 2 and not calls
+    cli._remember_device(HOST, PROJECT, ACCOUNT, REPO)
+    pointer = cli._workspace_pointer().read_bytes()
+    assert run("auth", "inspect", "--strict")[0] == 0
+    assert run(*args)[0] == 0
+    assert len(calls) == 3 and all(method == "GET" for method, _ in calls)
+    calls.clear()
+    assert run(*args, "--user-id", "second")[0] == 2 and not calls
+    save_second()
+    assert run("auth", "inspect", "--strict")[0] == 2
+    assert run(*args)[0] == 2 and not calls
+    assert cli._workspace_pointer().read_bytes() == pointer
+
+
 def test_project_page_and_global_connect_share_the_same_device_lock(device, monkeypatch):
     save()
     mock_site(monkeypatch)
