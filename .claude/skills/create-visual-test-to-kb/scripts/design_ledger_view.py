@@ -262,7 +262,7 @@ html[data-title-masked="true"] .hero-title-wrap{position:absolute;width:1px;heig
 .vw-mode-btn.active,.vw-rate-group button.active{background:var(--dw-pane);color:var(--dw-ink);box-shadow:0 1px 2px rgba(0,0,0,.1)}
 .vw-mode-btn small{font-size:11px;font-variant-numeric:tabular-nums;color:var(--dw-muted)}
 .vw-vnote{color:var(--dw-muted);font-size:12px;min-width:0;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.vw-vtools{display:inline-flex;align-items:center;gap:5px;margin-left:auto;flex-shrink:0}
+.vw-vtools{display:inline-flex;align-items:center;gap:5px;margin-left:auto;flex:0 1 auto;min-width:0;max-width:100%}
 .vw-vtools>button{display:inline-flex;align-items:center;justify-content:center;height:26px;padding:0 8px;border-radius:6px;border:0;background:var(--dw-sunken);color:var(--dw-muted);font-size:12px;font-weight:500;line-height:1;white-space:nowrap}
 .vw-vtools>button:hover{color:var(--dw-ink);background:var(--soft-2)}
 .vw-vtools>button.active{background:color-mix(in srgb,var(--dw-primary) 16%,var(--dw-sunken));color:var(--dw-ink)}
@@ -325,7 +325,7 @@ html[data-title-masked="true"] .vw-stage-deck{height:clamp(300px,calc(100vh - 13
 .vw-scrubber-now{display:inline-flex;align-items:center;gap:6px;min-width:0;color:var(--dw-ink);font-weight:500}
 .vw-scrubber-now b{display:inline-flex;align-items:center;justify-content:center;padding:1px 6px;border-radius:4px;background:color-mix(in srgb,var(--dw-primary) 14%,transparent);color:var(--dw-primary);font-family:var(--mono);font-size:11px;font-weight:700;flex-shrink:0}
 .vw-scrubber-now span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.vw-scrubber-meta{display:inline-flex;align-items:center;gap:5px;flex-shrink:0;flex-wrap:wrap;justify-content:flex-end}
+.vw-scrubber-meta{display:inline-flex;align-items:center;gap:5px;flex:0 1 auto;min-width:0;max-width:100%;flex-wrap:wrap;justify-content:flex-end}
 .vw-scrubber-fast-pill{display:inline-flex;align-items:center;gap:4px;padding:1px 7px;border-radius:999px;background:var(--dw-sunken);color:var(--dw-muted);font-size:11px;font-weight:500;white-space:nowrap}
 .vw-scrubber-time{font-family:var(--mono);font-size:11.5px;color:var(--dw-muted);font-variant-numeric:tabular-nums;white-space:nowrap;margin-right:2px}
 .vw-steps-menu{position:relative;flex-shrink:0}
@@ -472,7 +472,7 @@ html.video-expanded,html.video-expanded body{overflow:hidden}
   }
 }
 @media(max-width:640px){
-  .vw-vtools{flex-wrap:wrap}
+  .vw-scrubber-meta,.vw-vtools{flex:1 1 100%;width:100%;max-width:100%;min-width:0;margin-left:0;flex-wrap:wrap;justify-content:flex-start}
   .viewer[data-stage-mode="video"] .vw-video-shell:not(.is-expanded):not(.is-pinned) .vw-stage-deck{
     height:auto;min-height:200px;max-height:min(460px,52dvh);aspect-ratio:var(--recording-ratio,16/10)
   }
