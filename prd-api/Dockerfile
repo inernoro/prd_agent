@@ -35,6 +35,7 @@ RUN --mount=type=cache,id=nuget,target=/root/.nuget/packages \
     dotnet /app/publish/PrdAgent.Api.dll --verify-quick-creation-resources
 
 FROM base AS final
+LABEL org.map.release.handoff="1"
 WORKDIR /app
 RUN apt-get update \
     && apt-get install -y --no-install-recommends curl ca-certificates \

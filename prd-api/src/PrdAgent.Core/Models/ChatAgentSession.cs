@@ -32,6 +32,10 @@ public class ChatAgentSession
     /// </summary>
     public string? RunningTurnId { get; set; }
 
+    /// <summary>临时发布组接单时与轮次一起写入。常驻组和存量会话无此字段。</summary>
+    [BsonIgnoreIfNull]
+    public string? RunningTurnRelayId { get; set; }
+
     /// <summary>
     /// 当前这一轮的起始事件序号（turn_started 那条的 Seq）。
     /// 断线重连时前端从这里起订，正好补齐本轮增量：
