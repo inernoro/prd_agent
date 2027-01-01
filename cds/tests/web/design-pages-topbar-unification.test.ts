@@ -83,11 +83,21 @@ describe('4 个同类设计页大小窗口顶栏统一收口与 375 P0 防回归
     expect(cdsRules).toContain('### R-17');
     expect(cdsRules).toContain('### R-18');
     expect(contrastSkill).toContain('四视口全检');
-    // 盲测断点 1 守卫：既有页面改版评审首轮默认直出可视化对照，禁止只交纯文字或提供跳过对照选项
-    expect(craftRule).toContain('UI 改版评审默认首轮直出可视化对照');
+    // 盲测断点 1 & 二阶断点守卫：既有页面改版评审首轮默认直出线上 CDS BRD-* 可视化对照，独立 worktree 复用原授权主工作区发稿不降级本地 HTML
+    expect(craftRule).toContain('UI 改版评审默认首轮直出线上可视化对照');
     expect(craftRule).toContain('跳过对照直接改码');
+    expect(craftRule).toContain('missing_workspace_credential');
     expect(contrastSkill).toContain('既有页面全面体检与改版拍板（默认直出）');
     expect(contrastSkill).toContain('跳过对照直接改码');
+    expect(contrastSkill).toContain('missing_workspace_credential');
+    expect(contrastSkill).toContain('严禁偷懒降级为本地离线');
+    expect(contrastSkill).toContain('--workspace-credential design draft list');
+    expect(contrastSkill).toContain('绝对路径');
+    expect(contrastSkill).toContain('.cds/active-draft.json');
+    expect(contrastSkill).toContain('实例级环境凭据');
+    expect(contrastSkill).toContain('严禁在含凭据的工作目录里执行');
+    expect(contrastSkill).toContain('design board list / create / put-frame');
+    expect(contrastSkill).toContain('cdscli update');
 
     // 凋零计划（生生不息）与 /game-over 协同及冷启动/安全回收边界守卫
     const sunsetRule = readFileSync(path.join(repoRoot, '.claude/rules/sunset-and-continuity.md'), 'utf8');
@@ -97,6 +107,8 @@ describe('4 个同类设计页大小窗口顶栏统一收口与 375 P0 防回归
     expect(agents).toContain('.claude/skills/sunset-plan/SKILL.md');
     expect(sunsetRule).toContain('允许一切过程归零，但不让每一次成长归零');
     expect(sunsetRule).toContain('--remember-reader');
+    expect(sunsetRule).toContain('missing_workspace_credential');
+    expect(sunsetRule).toContain('严禁在含凭据的工作目录里执行');
     expect(sunsetRule).toContain('HUB_WINDOW_REQUIRED');
     expect(sunsetRule).toContain('SUPERVISING');
     expect(sunsetSkill).toContain('name: sunset-plan');
