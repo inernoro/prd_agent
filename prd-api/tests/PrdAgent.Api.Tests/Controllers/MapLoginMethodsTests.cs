@@ -46,6 +46,7 @@ public sealed class MapLoginMethodsTests
     private bool _readyTimeout;
     private bool _providerEnabled = true;
     private HttpStatusCode _readyStatus = HttpStatusCode.OK;
+    private string? _readyBody;
     private readonly TestClock _clock = new();
     private sealed class TestClock : TimeProvider
     {
@@ -116,7 +117,10 @@ public sealed class MapLoginMethodsTests
                 Assert.Equal(Origin + MapLoginSettings.GoogleCallback, query["redirect_uri"]);
                 if (owner._readyTimeout) await Task.Delay(Timeout.Infinite, ct);
                 return new HttpResponseMessage(owner._readyStatus)
-                    { Content = JsonContent.Create(new { enabled = owner._providerEnabled }) };
+                {
+                    Content = owner._readyBody is { } readyBody ? new StringContent(readyBody)
+                        : JsonContent.Create(new { enabled = owner._providerEnabled })
+                };
             }
             Assert.Equal("/api/hosted-sso/google/exchange", uri.AbsolutePath);
             Assert.Equal(HttpMethod.Post, req.Method);
@@ -404,6 +408,27 @@ public sealed class MapLoginMethodsTests
         Assert.IsType<NotFoundResult>(await _controller.StartGoogle(new("/")));
         Assert.False(await _google.IsAvailableAsync(_policy, Ct));
         Assert.Equal((1L, 1), _google.ReadinessStats);
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.GatewayTimeout, "<html>gateway error private@example.net</html>", true)]
+    [InlineData(HttpStatusCode.RequestTimeout, "", true)]
+    [InlineData(HttpStatusCode.GatewayTimeout, "[]", true)]
+    [InlineData(HttpStatusCode.NotFound, "<html>missing</html>", false)]
+    [InlineData(HttpStatusCode.OK, "[]", false)]
+    public async Task GoogleReadinessUsesHttpStatusEvenWithUnexpectedBody(HttpStatusCode status, string content, bool offered)
+    {
+        _policy.Page = new() { MethodOrder = [MapLoginSettings.Google] };
+        _readyStatus = status;
+        _readyBody = content;
+        var result = await _controller.StartGoogle(new("/"));
+        if (offered) Assert.IsType<OkObjectResult>(result);
+        else Assert.IsType<NotFoundResult>(result);
+        var entry = Assert.Single(_audit);
+        Assert.Equal((int)status, entry.StatusCode);
+        Assert.Equal("invalid_json", entry.ErrorCode);
+        Assert.DoesNotContain("private@example.net", entry.ResponseBody);
+        Assert.Equal((1L, offered ? 1 : 0), _google.ReadinessStats);
     }
 
     [Fact]
