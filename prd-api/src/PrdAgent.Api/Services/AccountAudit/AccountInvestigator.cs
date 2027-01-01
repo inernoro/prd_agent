@@ -35,16 +35,15 @@ public sealed class AccountInvestigator(IAccountLedger ledger)
             limits.Add("目标历史仅查到部分记录，早期操作须另行翻页。");
         var recent = history.Events.FirstOrDefault(e => IsRemoval(e, target));
         var operation = removal ?? recent?.OperationId;
-        var page = anchor != null ? await PagesAsync(new("eventId", anchor), 32, ct)
+        var page = anchor != null ? await PagesAsync(new("eventId", anchor), 32, ct,
+                rows => rows.Any(e => e.EventId == anchor && !IsRemoval(e, target)))
             : operation != null ? await PagesAsync(new("operationId", operation), 32, ct) : null;
         var removed = page?.Events.FirstOrDefault(e => IsRemoval(e, target) &&
             (anchor != null ? e.EventId == anchor : e.OperationId == operation));
+        // An anchor must be proven in the inspected pages. A different event type, target
+        // or an exhausted scan rejects the binding. Only transport failures signal an outage.
+        if (anchor != null && removed == null) return null;
         if (page?.Next != null) limits.Add("该批次超出本次核对范围，仍有更早的原始记录。");
-        if (anchor != null && removed == null)
-        {
-            if (page?.Next != null) throw new LedgerUnavailableException();
-            return null;
-        }
         var current = removed != null && removal == removed.OperationId && revision == removal;
         var verified = false;
         if (removed != null && page != null)

@@ -56,6 +56,7 @@ export function AccountInvestigation({ anchor, openEvidence, reviewRestore }: {
       <div><h3 className="text-base font-semibold">{report.summary}</h3>
         <div className="mt-1 text-token-secondary">目标 {report.targetId} · 未修改账号</div></div>
       <p><strong className="mr-2">恢复建议</strong>{report.advice}</p>
+      <div className="space-y-1 text-xs text-token-secondary">{report.limits.map(line => <p key={line}>{line}</p>)}</div>
       <ol className="divide-y divide-[var(--border-subtle)]">
         {report.findings.map(({ title, detail, evidence }) => <li key={evidence.eventId} className="py-2">
           <div className="flex flex-wrap items-baseline justify-between gap-1">
@@ -72,7 +73,6 @@ export function AccountInvestigation({ anchor, openEvidence, reviewRestore }: {
           </details>
         </li>)}
       </ol>
-      <div className="space-y-1 text-xs text-token-secondary">{report.limits.map(line => <p key={line}>{line}</p>)}</div>
       {canRestore && report.canReview &&
         <Button variant="secondary" size="sm" onClick={() => reviewRestore(report.targetId)}>核对并恢复</Button>}
     </section>}

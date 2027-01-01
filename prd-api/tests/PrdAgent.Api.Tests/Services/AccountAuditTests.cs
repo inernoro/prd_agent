@@ -88,6 +88,12 @@ public sealed class AccountAuditTests
         Assert.False((await Trace(pending: true))!.CanReview);
         page = page with { Gaps = ["partial"], Next = 2 };
         Assert.False((await Trace())!.CanReview);
+        Assert.Null(await Trace(receipt.EventId));
+        var unrelated = removed with { TargetId = "different-member" };
+        page = new([unrelated], 7, 4, ["partial"]);
+        Assert.Null(await Trace(unrelated.EventId));
+        read.Verify(x => x.ReadAsync(It.Is<AuditQuery>(q => q.Field == "eventId" && q.Cursor != null),
+            It.IsAny<CancellationToken>()), Times.Never);
         page = new(events.Where(e => e != receipt).ToArray(), 7, null, []);
         Assert.False((await Trace())!.CanReview);
         page = new(events.Select(e => e == work ? work with { Identity = Admin with { ActorId = "other" } } : e).ToArray(), 7, null, []);

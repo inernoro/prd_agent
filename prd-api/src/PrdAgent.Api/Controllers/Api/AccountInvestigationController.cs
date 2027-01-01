@@ -55,7 +55,7 @@ public sealed class AccountInvestigationController(MongoDbContext db, IAccountLe
         var report = await agent.TraceAsync(target, input.EventId, match?.Removal?.OperationId, match?.AccountRevision,
             match?.Status.ToString(), match?.PendingAccountAudit != null, ct);
         if (report == null)
-            return Conflict(ApiResponse<object>.Fail("EVENT_MISMATCH", "无法核实这条移除记录与目标的关系，请重新选择。"));
+            return Conflict(ApiResponse<object>.Fail("EVENT_MISMATCH", "在已查记录中无法确认该事件是此账号的移除结果，请核对事件和目标。"));
         // Do not let a concurrent restore, new removal or rename turn an old receipt into current advice.
         var current = await db.Users.Find(query).Limit(2).Project(projection).ToListAsync(ct);
         if (!matches.SequenceEqual(current))
