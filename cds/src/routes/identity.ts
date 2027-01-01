@@ -199,7 +199,12 @@ export function createIdentityRouter(deps: IdentityRouterDeps): Router {
       const visible = (list: PrincipalCredentialView[]) => list.filter(c => c.kind === 'user').map(c => ({
         id: c.id, kind: c.kind, label: deviceMetadata(c.label).deviceLabel, createdAt: c.createdAt,
         expiresAt: c.expiresAt, lastUsedAt: latest.get(c.id) || c.lastUsedAt, status: c.status, projectIds: c.projectIds,
-        downstream: c.downstream?.map(({ projectId, keyId }) => ({ projectId, keyId, projectName: names.get(projectId) || projectId })),
+        downstream: c.downstream?.map(({ projectId, keyId }) => {
+          const key = children.find(item => item.projectId === projectId && item.id === keyId);
+          return { projectId, keyId, projectName: names.get(projectId) || projectId,
+            ...(key?.setupRead && names.has(projectId) && stateService.agentKeyUsability(projectId, key).usable
+              ? { setupRead: key.setupRead } : {}) };
+        }),
       }));
       res.json({ rows: [{ principal: { id: principalId, name: account.username || account.githubLogin || account.name },
         grants: [...names].map(([projectId, projectName]) => ({ projectId, projectName })),

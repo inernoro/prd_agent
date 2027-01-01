@@ -44,7 +44,7 @@ const review = {
   accountId: 'account', accountName: '小林', projectId: 'p1', projectName: '活动中心', repository: 'example/activity-center',
 };
 async function fixture(page: Page, options: {
-  theme: string; extend?: boolean; local?: boolean; first?: boolean; collaboration?: boolean; loginFailure?: boolean; unknown?: boolean;
+  theme: string; multiple?: boolean; extend?: boolean; local?: boolean; first?: boolean; collaboration?: boolean; loginFailure?: boolean; unknown?: boolean;
 }) {
   page.setDefaultTimeout(10_000);
   const posts: object[] = [];
@@ -58,6 +58,11 @@ async function fixture(page: Page, options: {
     if (pathname === endpoint && req.method() === 'POST') {
       const body = req.postDataJSON();
       posts.push(body);
+      if (options.multiple && !body.projectId) {
+        return route.fulfill({ json: { repository: review.repository, choices: [
+          { id: 'p2', name: '第二项目', slug: 'other' }, { id: 'p1', name: '活动中心', slug: 'events' },
+        ] } });
+      }
       if (body.approve) return route.fulfill({ json: options.unknown ? {} : { approved: true, ...(options.local ? { callback } : {}) } });
       return route.fulfill({ json: {
         ...review,
@@ -73,6 +78,30 @@ async function fixture(page: Page, options: {
   await page.addScriptTag({ content: script });
   return posts;
 }
+
+it.each([true, false])('多项目必须主动选择，复核后单独确认，浏览器回调 %s', async local => {
+  const page = await browser.newPage({ viewport: { width: 375, height: 720 } });
+  try {
+    const posts = await fixture(page, { theme: 'dark', local, multiple: true });
+    const proof = local ? {} : { code: 'abcd1234abcd1234' };
+    if (!local) {
+      await page.getByRole('textbox').fill('ABCD 1234 ABCD 1234');
+      await page.getByRole('button', { name: '核对接入信息' }).click();
+    }
+    const choice = page.getByRole('button', { name: /活动中心/ });
+    await choice.waitFor();
+    expect(posts).toEqual([proof]);
+    expect((await page.evaluate(MOBILE_AESTHETIC_FN, 'body')).issues).toEqual([]);
+    await choice.click();
+    const approve = page.getByRole('button', { name: '确认接入这台设备' });
+    await approve.waitFor();
+    expect(posts).toEqual([proof, { ...proof, projectId: 'p1' }]);
+    await approve.click();
+    if (local) await page.waitForURL(callback);
+    else await page.getByText(/无需转发 Key/).waitFor();
+    expect(posts[2]).toEqual({ ...proof, accountId: 'account', projectId: 'p1', approve: true });
+  } finally { await page.close(); }
+}, 45000);
 
 it.each([
   [320, 'light', false], [375, 'light', true], [375, 'dark', true],

@@ -471,6 +471,17 @@ def test_plain_connect_reconciles_selection_only_after_success_across_processes(
         server.shutdown(); server.server_close(); thread.join()
 
 
+def test_implicit_cloud_setup_stops_before_using_the_selected_instance(workspace, monkeypatch):
+    save('https://primary.example', 'a', 'cdsp_primary')
+    cli._write_instance_private('active-instance.json', {'id': 'primary'})
+    monkeypatch.setitem(cli._EXPLICIT_CREDENTIAL_ENV, 'CDS_HOST', 'https://standby.example')
+    monkeypatch.setitem(cli._EXPLICIT_CREDENTIAL_ENV, 'CDS_PROJECT_KEY', 'cdsp_standby')
+    monkeypatch.setattr(cli, '_request', lambda *a, **kw: pytest.fail('must not change hosts'))
+    code, output = run('setup-check')
+    assert code != 0 and 'credential_conflict' in output
+    assert 'cdsp_' not in output
+
+
 def test_explicit_scoped_init_keeps_previous_default_selection(workspace, monkeypatch):
     root, _ = workspace
     save('https://primary.example', 'a', 'cdsp_primary')

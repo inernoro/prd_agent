@@ -42,6 +42,21 @@ describe('Agent public bootstrap through the real auth gate', () => {
     await new Promise<void>((resolve) => server.close(() => resolve()));
   });
 
+  it('仓库接入口令不带项目猜测。指定目标时本地和云端均锁定同一 ID', async () => {
+    const url = origin + '/api/agent/setup.md?target=repository&skills=cds';
+    const automatic = await (await fetch(url)).text();
+    expect(automatic).toContain('--from-repository --recover');
+    expect(automatic).not.toContain('--expected-project');
+    const pinned = await (await fetch(url + '&project=project-two')).text();
+    expect(pinned).toContain("--expected-project 'project-two'");
+    expect(pinned).toContain("--from-repository --project 'project-two'");
+    expect(pinned).toContain('--verify-repository');
+    for (const extra of ['&mission=maintenance', '&project=a&project=b', '&project=', '&stage=task']) {
+      expect((await fetch(url + extra)).status).toBe(400);
+    }
+    expect(validateSession).not.toHaveBeenCalled();
+  });
+
   it('follows the copied short prompt anonymously and loads only the task skills', async () => {
     const prompt = buildCdsAgentPrompt({ cdsOrigin: origin, target: { kind: 'existing', projectId: 'proj-a' }, context: createAgentMissionContext('log-diagnostics', 'proj-a') });
     const url = prompt.match(/https?:\/\/[^，]+/)![0];

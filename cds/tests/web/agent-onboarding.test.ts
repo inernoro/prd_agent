@@ -12,6 +12,8 @@ import {
   CDS_AGENT_SKILL_DEFINITIONS,
   buildCdsAgentPrompt,
   chooseAgentProjectId,
+  launcherTarget,
+  repositoryPrompt,
   createAgentMissionContext,
   getAgentCapabilitiesForMission,
   getAgentMissionCategoriesForScope,
@@ -435,7 +437,7 @@ describe('CDS Agent 接入口令', () => {
     expect(chooseAgentProjectId(projects, reportContext)).toBe('other');
     expect(chooseAgentProjectId(projects, requestsContext)).toBe('other');
     expect(chooseAgentProjectId(projects, legacyBranchContext)).toBe('other');
-    expect(chooseAgentProjectId(projects)).toBe('prd-agent');
+    expect(chooseAgentProjectId(projects)).toBe('');
     expect(chooseAgentProjectId(
       projects.filter((project) => project.id !== 'cds-self'),
       authContext,
@@ -466,5 +468,26 @@ describe('CDS Agent 接入口令', () => {
       { agent: 'Codex / 通用 Agent Skills', path: '.agents/skills' },
       { agent: 'Claude Code', path: '.claude/skills' },
     ]);
+  });
+});
+
+describe('接入 Agent 的项目来源', () => {
+  const projects = [{ id: 'first', slug: 'one' }, { id: 'second', slug: 'two' }];
+  it('全站入口不按列表顺序、仅有的项目或显示名选项目', () => {
+    for (const visible of [projects, projects.slice(0, 1), []]) {
+      expect(launcherTarget(visible, '/projects')).toEqual({ kind: 'repository' });
+      expect(chooseAgentProjectId(visible)).toBe('');
+    }
+    const prompt = repositoryPrompt('https://cds.example.test');
+    expect(prompt).toContain('target=repository');
+    expect(prompt).not.toContain('project=');
+  });
+  it('校验所有页面标识且只接受同一可见项目', () => {
+    expect(launcherTarget(projects, '/branches/two?project=second')).toEqual({ kind: 'project', projectId: 'second' });
+    expect(repositoryPrompt('https://cds.example.test', 'second')).toContain('project=second');
+    for (const url of ['/branches/one?projectId=second', '/?project=missing', '/?project=one&project=two', '/?project=']) {
+      expect(launcherTarget(projects, url)).toEqual({ kind: 'conflict' });
+    }
+    expect(launcherTarget([...projects, { id: 'two' }], '/branches/two')).toEqual({ kind: 'conflict' });
   });
 });

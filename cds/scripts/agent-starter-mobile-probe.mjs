@@ -200,6 +200,7 @@ async function main() {
       const page = await ctx.newPage();
       await page.goto(`${server.url}/probe.html`, { waitUntil: 'domcontentloaded', timeout: 45000 });
       const dialog = page.getByRole('dialog');
+      await dialog.getByRole('button', { name: '更多工具', exact: true }).click();
       await dialog.getByRole('button', { name: '上手助手', exact: true }).click();
       // 首次选择才下载向导。等实际内容出现后再量尺寸，不能用加载占位作为就绪信号。
       await dialog.getByRole('heading', { name: STEPS[0].heading, exact: true })

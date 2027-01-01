@@ -366,7 +366,7 @@ export function catalogHeadline(entries: AgentKeyCatalogEntry[]): string {
 /** 交给 Agent 或脚本用的环境变量，变量名与 cdscli 读取的一致。 */
 export function agentKeyEnv({ host, plaintext, projectId }: { host: string; plaintext: string; projectId?: string }): string {
   return (projectId
-    ? [`CDS_HOST=${host}`, `CDS_PROJECT_ID=${projectId}`, `CDS_PROJECT_KEY=${plaintext}`]
+    ? [`CDS_HOST=${host}`, `CDS_PROJECT_KEY=${plaintext}`]
     : [`CDS_HOST=${host}`, `AI_ACCESS_KEY=${plaintext}`]).join('\n');
 }
 

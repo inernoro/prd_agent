@@ -84,6 +84,9 @@ describe('personal device management', () => {
   });
 
   it('returns only the signed-in member’s devices and minimal IDs for lost access', async () => {
+    expect(state.recordProjectSetupRead('one', 'primary', 'local')).toBe(true);
+    expect(state.recordProjectSetupRead('two', 'expired', 'local')).toBe(false);
+    expect(state.recordProjectSetupRead('one', 'not-mine', 'cloud')).toBe(true);
     const result = await send(path + '?accountId=other');
     expect(result.status).toBe(200);
     expect(result.cache).toContain('no-store');
@@ -91,9 +94,9 @@ describe('personal device management', () => {
     expect(result.body.rows[0]).toMatchObject({ principal: { id: 'human:member' },
       grants: [{ projectId: 'one', projectName: '本人项目' }],
       activeCredentials: [{ id: mine, label: '本机', lastUsedAt: later, downstream: [
-        { ...targets[0], projectName: '本人项目' }, { ...targets[1], projectName: 'two' },
+        { ...targets[0], projectName: '本人项目', setupRead: { environment: 'local' } }, { ...targets[1], projectName: 'two' },
       ] }] });
-    expect(JSON.stringify(result.body)).not.toMatch(/private-|授权已收回的内部名称|other|别人的机器|not-mine/);
+    expect(JSON.stringify(result.body)).not.toMatch(/private-|授权已收回的内部名称|other|别人的机器|not-mine|cloud/);
     expect((await send('/api/identity/overview')).status).toBe(403);
     expect((await send('/api/identity/user-credentials/' + mine + '/revoke', {})).status).toBe(403);
   });

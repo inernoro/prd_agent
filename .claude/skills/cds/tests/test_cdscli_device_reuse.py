@@ -284,3 +284,57 @@ def test_unwritable_device_home_stops_before_creating_a_ticket(device, monkeypat
     code, result = run("connect", "--host", HOST, "--recover", "--device-code")
     assert code == 2 and result["reason"] == "device_store_unwritable"
     assert not calls and blocked.read_text() == "preserve"
+
+def test_repository_connection_reuses_user_store_without_copying_key(device, monkeypatch):
+    save()
+    root = device("other-clone", "https://github.com/ORG/repo-a")
+    calls = mock_site(monkeypatch)
+    code, result = run("connect", "--host", HOST, "--recover", "--from-repository")
+    assert code == 0 and result["data"]["projectId"] == PROJECT
+    assert not (root / ".cds/credentials.json").exists()
+    assert not (root / ".cds/instance-credentials.json").exists()
+    assert "cdsp_" not in cli._workspace_pointer().read_text()
+    assert cli._read_local_credentials_file()["projectId"] == PROJECT
+    assert all(m == "GET" for m, path in calls)
+    count = len(calls)
+    assert run("connect", "--host", HOST, "--project", "different", "--from-repository")[0] != 0
+    assert len(calls) == count
+    subprocess.run(["git", "remote", "set-url", "origin", "git@github.com:another/repo-a"], check=True)
+    assert run("auth", "inspect")[0] != 0
+
+
+def test_first_personal_connection_and_pending_ticket_stay_outside_checkout(device, monkeypatch):
+    checkout = device("new-checkout")
+    ticket = Path(cli._identity_ticket_path(True))
+    def request(method, path, body=None, **kwargs):
+        if path == "/api/identity-connections":
+            assert body["projectId"] == PROJECT and body["requireProjectId"] is True
+            return 201, {"requestId": "ic_new", "pollToken": "fixture-ticket"}, {}
+        if path.endswith("/ack"):
+            assert cli._workspace_pointer().is_file()
+            return 200, {"delivered": True}, {}
+        if path == "/api/identity-connections/ic_new":
+            assert ticket.stat().st_mode & 0o777 == 0o600
+            assert not (checkout / ".cds/identity-recovery.json").exists()
+            return 200, dict(status="approved", projectId=PROJECT, principalId=ACCOUNT,
+                             authorizationKey="cdsp_fixture_new", userCredential="cdsu_fixture_new"), {}
+        assert path == "/api/projects/" + PROJECT
+        return 200, dict(id=PROJECT, gitRepoUrl=REPO), {}
+    monkeypatch.setattr(cli, "_request", request)
+    code, result = run("connect", "--host", HOST, "--from-repository", "--project", PROJECT, "--device-code")
+    assert code == 0 and result["data"]["projectId"] == PROJECT
+    assert not ticket.exists()
+    assert cli._workspace_pointer().stat().st_mode & 0o777 == 0o600
+    assert not (checkout / ".cds/credentials.json").exists()
+    assert cli._read_local_credentials_file()["projectId"] == PROJECT
+
+
+def test_repository_setup_never_uses_bootstrap_and_rejects_conflicting_host(device, monkeypatch):
+    def unexpected(*args, **kwargs):
+        pytest.fail("unexpected request")
+    monkeypatch.setattr(cli, "_request", unexpected)
+    monkeypatch.setenv("AI_ACCESS_KEY", "unused")
+    assert run("setup-check", "--host", HOST, "--project", PROJECT, "--verify-repository")[0] != 0
+    monkeypatch.setattr(cli, "_EXPLICIT_CREDENTIAL_ENV", {"CDS_HOST": "https://other.example"})
+    assert run("connect", "--host", HOST, "--recover", "--from-repository")[0] != 0
+    assert not cli._project_repository(dict(gitRepoUrl=REPO, githubRepoFullName="other/repo-a"))

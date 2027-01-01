@@ -4690,6 +4690,8 @@ export type NotificationKeyRef = { kind: 'project'; projectId: string; id: strin
   | { kind: 'global' | 'user'; id: string };
 
 export interface AgentKey extends ProjectAgentKeyPermissions, KeyNotificationMetadata {
+  /** Most recent repository-aware CLI read. Display evidence only, never a grant. */
+  setupRead?: { at: string; environment: 'local' | 'cloud' };
   /** Random 8-hex id, used for revocation by keyId. */
   id: string;
   /** 明确人工核对的历史凭据归属审计，不按名称推断。 */
@@ -4787,6 +4789,8 @@ interface StoredIdentityConnection {
   accountProposals?: boolean;
   repository: string;
   projectHint?: string;
+  /** A current page supplies a concrete id, never a slug fallback. */
+  requireProjectId?: true;
   agentName: string;
   pollTokenHash: string;
   confirmationCodeHash?: string;

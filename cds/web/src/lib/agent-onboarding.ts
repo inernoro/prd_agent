@@ -136,6 +136,28 @@ function agentPageProjectReference(context: AgentPageContext): string | undefine
   try { return decodeURIComponent(match[1]); } catch { return match[1]; }
 }
 
+/** A global launcher cannot know the Agent's checkout. Preserve explicit conflicts
+ * instead of falling back to a list item, a recently used project, or CDS Self. */
+export function launcherTarget(projects: AgentProjectIdentity[], pagePath: string):
+  { kind: 'repository' } | { kind: 'project'; projectId: string } | { kind: 'conflict' } {
+  const url = new URL(pagePath || '/', 'https://cds.invalid');
+  const refs = [...url.searchParams.getAll('project'), ...url.searchParams.getAll('projectId')];
+  const segment = url.pathname.match(/^\/(?:branches|settings|agent-requests)\/([^/]+)/);
+  if (segment) {
+    try { refs.push(decodeURIComponent(segment[1])); } catch { return { kind: 'conflict' }; }
+  }
+  if (!refs.length) return { kind: 'repository' };
+  const matches = refs.map(ref => projects.filter(p => p.id === ref || p.slug === ref));
+  const projectId = matches[0]?.[0]?.id;
+  return projectId && matches.every(rows => rows.length === 1 && rows[0].id === projectId)
+    ? { kind: 'project', projectId } : { kind: 'conflict' };
+}
+
+export function repositoryPrompt(origin: string, projectId?: string): string {
+  const url = buildAgentSetupUrl(origin, { kind: 'repository', projectId }, ['cds']);
+  return `请读取 ${url}，核对当前 Git 仓库与本人项目授权，仅在目标唯一且项目可读后继续。不要新建项目、切换管理员或输出密钥。`;
+}
+
 export function initialAgentConnectSelection(projects: AgentProjectIdentity[], context: AgentPageContext): AgentConnectSelection {
   // Project onboarding must still be able to start without an existing project or key.
   if (context.id === 'projects' || context.id === 'project-onboarding') return { kind: 'new' };
@@ -179,7 +201,8 @@ export function chooseAgentProjectId(
   if (context?.scope === 'project') {
     const reference = agentPageProjectReference(context);
     if (reference !== undefined) {
-      return projects.find((project) => project.id === reference || project.slug === reference)?.id || '';
+      const target = launcherTarget(projects, context.pagePath);
+      return target.kind === 'project' ? target.projectId : '';
     }
   }
   if (context?.scope === 'system') {
@@ -191,7 +214,7 @@ export function chooseAgentProjectId(
     if (cdsSelf) return cdsSelf.id;
     return '';
   }
-  return projects[0].id;
+  return '';
 }
 
 export function resolveAgentMissionContextForTarget(

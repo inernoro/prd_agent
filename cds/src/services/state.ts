@@ -4284,6 +4284,15 @@ if(this.profileStorageDrafts.size){
     return null;
   }
 
+  /** 只记录已通过项目访问检查的凭据。普通接口调用、心跳和签发不算接入。 */
+  recordProjectSetupRead(projectId: string, keyId: string, environment: 'local' | 'cloud'): boolean {
+    const key = this.getAgentKeys(projectId).find(item => item.id === keyId);
+    if (!key || !this.agentKeyUsability(projectId, key).usable) return false;
+    key.setupRead = { at: new Date().toISOString(), environment };
+    this.save([{ kind: 'projects', id: projectId }]);
+    return true;
+  }
+
   /** Best-effort lastUsedAt stamp. Silent on unknown ids — not worth throwing. */
   touchAgentKeyLastUsed(projectId: string, keyId: string): void {
     const project = (this.state.projects || []).find((p) => p.id === projectId);

@@ -10,6 +10,12 @@
 
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import express from 'express';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { createBootstrapRouter } from '../../src/routes/bootstrap.js';
+import { createCredentialSelfCheckRouter } from '../../src/routes/credential-self-check.js';
+import type { SkillProxy } from '../../src/services/skill-proxy.js';
+import { cloudInstallTemplate } from '../../web/src/lib/cloud-install-template.js';
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -94,6 +100,7 @@ describe('Agent Keys (project-scoped)', () => {
       id: 'alt-proj-id',
       slug: 'alt-project-abc',
       name: 'Alt Project',
+      gitRepoUrl: 'https://github.com/fixture/workspace.git',
       kind: 'git',
       dockerNetwork: 'cds-proj-alt',
       legacyFlag: false,
@@ -117,6 +124,8 @@ describe('Agent Keys (project-scoped)', () => {
       }
       next();
     });
+    app.use('/api', createBootstrapRouter({ repoRoot: path.resolve(process.cwd(), '..'), cdsUpstream: '', skillProxy: {} as SkillProxy }));
+    app.use('/api', createCredentialSelfCheckRouter({ stateService }));
     app.use('/api', createProjectsRouter({ stateService, shell }));
 
     server = app.listen(0);
@@ -127,6 +136,52 @@ describe('Agent Keys (project-scoped)', () => {
     await new Promise<void>((resolve) => server.close(() => resolve()));
     fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   });
+
+  it('installs the public bundle and verifies a fresh cloud checkout with only the host and project key', async () => {
+    const execute = promisify(execFile);
+    const origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+    const cwd = path.join(tmpDir, 'checkout');
+    fs.mkdirSync(cwd);
+    const env = { PATH: process.env.PATH, HOME: tmpDir, PYTHONDONTWRITEBYTECODE: '1' };
+    const run = (cmd: string, args: string[]) => execute(cmd, args, { cwd, env });
+    await run('git', ['init', '-q']);
+    const remote = (owner: string) => `git@github.com:${owner}/workspace.git`;
+    await run('git', ['remote', 'add', 'origin', remote('another-org')]);
+    const install = () => run('sh', ['-c', cloudInstallTemplate(origin)]);
+    await install();
+    await install(); // idempotent on a persisted cloud image
+    const cli = path.join(tmpDir, '.agents/skills/cds/cli/cdscli.py');
+    const keys = '/api/projects/alt-proj-id/agent-keys';
+    const signed = await request(server, 'POST', keys, { projectAccess: 'rw', label: 'cloud test' });
+    expect(signed.status).toBe(201);
+    const key = signed.body.plaintext;
+    const receipt = '?view=agent-setup&environment=cloud';
+    const scoped = { 'X-AI-Access-Key': key };
+    expect((await request(server, 'GET', '/api/projects/default' + receipt, undefined, scoped)).status).toBe(403);
+    expect((await request(server, 'GET', '/api/projects/alt-proj-id' + receipt)).status).toBe(403);
+    const unknown = await request(server, 'GET', '/api/projects/alt-proj-id' + receipt, undefined, scoped);
+    expect(unknown.status).toBe(409);
+    expect(unknown.body).toEqual({ error: 'repository_mismatch' });
+    const check = async (...extra: string[]) => {
+      const child = await execute('python3', [cli, 'setup-check', ...extra], {
+        cwd, env: { ...env, CDS_HOST: origin, CDS_PROJECT_KEY: key },
+      }).catch(e => e as { stdout: string; stderr: string });
+      expect((child.stdout + child.stderr).includes(key)).toBe(false);
+      return JSON.parse(child.stdout);
+    };
+    const list = async () => (await request(server, 'GET', keys)).body.keys;
+    expect(JSON.stringify(await check())).toContain('repository_mismatch');
+    expect((await list())[0].setupRead).toBeUndefined();
+    await run('git', ['remote', 'set-url', 'origin', remote('Fixture')]);
+    expect(JSON.stringify(await check('--expected-project', 'default'))).toContain('project_mismatch');
+    expect((await list())[0].setupRead).toBeUndefined();
+    expect(await check()).toMatchObject({ ok: true, data: { connected: true, projectId: 'alt-proj-id' } });
+    expect(await list()).toMatchObject([{ id: signed.body.keyId, usable: true, setupRead: { environment: 'cloud' } }]);
+    expect(fs.existsSync(path.join(cwd, '.cds'))).toBe(false);
+    expect((await request(server, 'DELETE', keys + '/' + signed.body.keyId)).status).toBe(200);
+    expect((await check()).ok).toBe(false);
+    expect(await list()).toMatchObject([{ usable: false }]);
+  }, 60000);
 
   it('sign + list + revoke happy path', async () => {
     // Sign
