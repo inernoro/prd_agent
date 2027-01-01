@@ -1,0 +1,18 @@
+[Unit]
+Description=Reclaim duplicate MAP static asset blocks without expiring URLs
+After=local-fs.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/prd-agent-static-retention --execute
+SuccessExitStatus=75
+Nice=15
+IOSchedulingClass=idle
+CPUQuota=35%
+MemoryMax=256M
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ReadWritePaths=/root/inernoro/prd_agent/deploy/web/dist
+TimeoutStartSec=1h
