@@ -143,6 +143,8 @@ import { evaluateBuildGateHealth } from './services/build-gate-health.js';
 import { updateEnvFile, defaultEnvFilePath } from './services/env-file.js';
 import { getCdsAiAccessKey } from './config/known-env-keys.js';
 import { createGracefulShutdownController } from './services/graceful-shutdown.js';
+import { PreviewCacheSync } from './services/preview-cache-sync.js';
+import { readPreviewManifest } from './services/preview-cache-manifest.js';
 import { ForwarderRoutePublisher } from './services/forwarder-route-publisher.js';
 import { PreviewCanaryService, type PreviewCanaryTarget, branchProbeTarget, selectCanaryTargets } from './services/preview-canary.js';
 import { syncAllSystemdUnits } from './services/systemd-sync.js';
@@ -3076,7 +3078,21 @@ const dockerEventMonitor = new DockerEventMonitor(shell, activeServerEventLogSto
   });
 }, eventStreams);
 const systemLogMonitor = new SystemLogMonitor(shell, activeServerEventLogStore, undefined, journalStreams);
-const proxyService = new ProxyService(stateService, config);
+const previewCacheSync = config.mode === 'executor' || isPreviewInstance() ? undefined : new PreviewCacheSync(
+  stateService, (rule, runtime) => readPreviewManifest(rule, runtime, computeCdsInstanceId(config.repoRoot)),
+  (projectId, status, rule, count, container) => {
+    const ok = status === 'synced';
+    const message = ok ? '预览静态资源清单已同步' : '预览静态资源保持重验，请核对项目规则、接流容器和构建清单';
+    if (!ok) console.warn('[preview-cache]', projectId, rule?.branchId, rule?.profileId, status, message);
+    activeServerEventLogStore?.record({
+      category: 'system', severity: ok ? 'info' : 'warn', source: 'preview-cache',
+      action: ok ? 'preview.cache.synced' : 'preview.cache.degraded', message, status, operationId: crypto.randomUUID(),
+      projectId, branchId: rule?.branchId, profileId: rule?.profileId, details: { host: rule?.host, count, container },
+    });
+  },
+);
+previewCacheSync?.start();
+const proxyService = new ProxyService(stateService, config, previewCacheSync?.lookup);
 proxyService.setWorktreeService(worktreeService);
 proxyService.setHttpLogStore(activeHttpLogStore);
 const bridgeService = new BridgeService();
@@ -3100,6 +3116,7 @@ if (process.env.CDS_USE_FORWARDER === '1') {
       process.env.CDS_FORWARDER_ROUTES_JSON ??
       path.join(config.repoRoot, 'cds', '.cds', 'forwarder-routes.json');
     forwarderRoutePublisher = new ForwarderRoutePublisher({
+      manifestLookup: previewCacheSync?.lookup,
       state: stateService,
       outputPath,
       rootDomains: rootDomainsForPublisher,
@@ -5115,6 +5132,7 @@ janitorService.setRemoveFn(async id => {
     stopAutoRestartLoop();
     infraFlapWatchdog.stop();
     void infraLifecycleWatcher.stop().catch(() => console.warn('[observation] 基础设施事件清理未确认。'));
+    previewCacheSync?.stop();
     forwarderRoutePublisher?.stop();
     previewCanaryService?.stop();
   }
@@ -5181,6 +5199,7 @@ async function shutdown(signal: string): Promise<void> {
   await systemLogMonitor.stop().catch(() => console.warn('[shutdown] 系统日志清理未确认；继续关键状态保存。'));
   schedulerService.stop();
   janitorService.stop();
+  previewCacheSync?.stop();
   forwarderRoutePublisher?.stop();
   previewCanaryService?.stop();
   // 2026-05-14 Cursor Bugbot Medium 修复：shutdown() 直接逐个 stop，
@@ -6649,7 +6668,10 @@ ${masterUrl ? `<a class="btn" href="${escHtmlSafe(masterUrl)}" target="_blank" r
   };
   const notificationReports = new NotificationReportRecorder(stateService);
   const uptimeMonitor = new UptimeMonitorService({
-    observeScheduledJobs: () => observeScheduledJobs(stateService, (type, data) => { cdsEventsBus.publish(type, data); }),
+    observeScheduledJobs: () => {
+      previewCacheSync?.observeHealth(dispatchMonitorAlarm);
+      observeScheduledJobs(stateService, (type, data) => { cdsEventsBus.publish(type, data); });
+    },
     state: {
       getAllBranches: () => stateService.getAllBranches(),
       getProject: (projectId: string) => stateService.getProject(projectId),

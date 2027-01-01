@@ -14,7 +14,7 @@ import { servingRuntime } from './service-runtime.js';
 import type { WorktreeService } from './worktree.js';
 import type { SchedulerService } from './scheduler.js';
 import { isPreviewWidgetNavigation } from '../widget-script.js';
-import { applyPreviewCachePolicy, previewCacheScope, type PreviewCacheRoute } from './preview-cache-policy.js';
+import { applyPreviewCachePolicy, previewCacheScope, type ManifestLookup, type PreviewCacheRoute } from './preview-cache-policy.js';
 import { buildPreviewWidgetTag, previewLoginDocument, servePageSpeed, servePreviewWidgetAsset } from './preview-widget-asset.js';
 import { previewLoginHint } from './hosted-sso.js';
 import { profileHostsPreviewInstance } from './preview-instance.js';
@@ -144,6 +144,7 @@ export class ProxyService {
   constructor(
     private readonly stateService: StateService,
     private readonly config?: CdsConfig,
+    private readonly manifestLookup?: ManifestLookup,
   ) {}
 
   /**
@@ -866,9 +867,10 @@ export class ProxyService {
       try { this.scheduler.touch(branch.id); } catch { /* ignore */ }
     }
     const branchCtx = { projectId: branch.projectId, branchId: branch.id, host: req.headers.host,
+      upstreamPort: Number(/^http:\/\/127\.0\.0\.1:(\d+)$/.exec(upstream)?.[1]) || undefined,
       branchName: branchRef, trackAccess: !isProbeRequest, profileId, site };
     const previewCache = req.url?.includes('?') && this.isStaticAssetRequest(req.url)
-      ? previewCacheScope(this.stateService.getProject?.(branch.projectId), branchCtx) : undefined;
+      ? previewCacheScope(this.stateService.getProject?.(branch.projectId), branchCtx, this.manifestLookup) : undefined;
     this.proxyRequest(req, res, upstream, { ...branchCtx, previewCache });
   }
 
