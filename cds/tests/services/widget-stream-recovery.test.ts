@@ -25,7 +25,7 @@ function client(bootFromActualEntry = false) {
     syncState: { visible: true, phase: 'syncing', progress: 34, stepsSeen: {} },
     profiles: [], commitSha: '', commitMsg: '', branchInfoFetchSequence: 0,
     initialBranchPending: bootFromActualEntry, branchStreamInterrupted: false, getPreviewDelivery: () => null, AbortController,
-    EventSource: Source, setTimeout, clearTimeout,
+    EventSource: Source, setTimeout, clearTimeout, Date,
     render: () => { terminal.push(state.syncState.phase); },
     unwatchTitle: () => {},
     fetch: async (url: string) => ({ ok: true, json: async () => url.split('?')[0].endsWith('/branches')
@@ -222,6 +222,63 @@ it('重复错误只安排一个重连，替换后的旧流不能改写当前分�
   old.emit('branch.status', { branchId: 'owned', status: 'error' });
   expect(state.branchStatus).toBe('running');
   expect(old.closed).toBe(true);
+});
+
+it.each([0, 0.999999])('连续断开保留两次快速重连，再分散重试并封顶（随机值 %s）', async random => {
+  const { state } = client();
+  vm.runInContext(`Math.random = () => ${random}`, state);
+  for (const [i, limit] of [3000, 3000, 6000, 12000, 24000, 48000, 60000, 60000].entries()) {
+    const source = Source.instances[i];
+    source.onerror?.();
+    source.onerror?.();
+    expect(source.closed).toBe(true);
+    expect(state.branchConnectionState).toBe(i < 2 ? 'reconnecting' : 'unavailable');
+    const delay = i < 2 ? limit : Math.round(limit * (0.8 + random * 0.2));
+    await vi.advanceTimersByTimeAsync(delay - 1);
+    expect(Source.instances).toHaveLength(i + 1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(Source.instances).toHaveLength(i + 2);
+  }
+});
+
+it.each(['forbidden', 'missing', 'unavailable'])('慢速重试保留 %s，手动重读立即生效并撤销旧计时器', async reason => {
+  const { state } = client();
+  state.branchConnectionState = reason;
+  for (let i = 0; i < 3; i++) {
+    Source.instances[i].onerror?.();
+    expect(state.branchConnectionState).toBe(reason);
+    if (i < 2) await vi.advanceTimersByTimeAsync(3000);
+  }
+  const retired = Source.instances[2];
+  retired.emit('snapshot', {});
+  await vi.advanceTimersByTimeAsync(1);
+  expect(state.branchConnectionState).toBe(reason);
+  state.initBranchStream();
+  expect(Source.instances).toHaveLength(4);
+  Source.instances[3].emit('snapshot', {});
+  await vi.advanceTimersByTimeAsync(7000);
+  expect(state.branchConnectionState).toBe('connected');
+  expect(Source.instances).toHaveLength(4);
+});
+
+it.each(['no-snapshot', 'failed-read', 'brief', 'stable'])('只在流稳定且分支补读通过后重置重试间隔（%s）', async mode => {
+  const { state } = client();
+  for (let i = 0; i < 2; i++) {
+    Source.instances[i].onerror?.();
+    await vi.advanceTimersByTimeAsync(3000);
+  }
+  const replacement = Source.instances[2];
+  replacement.emit('cds.transport', { state: 'connected' });
+  if (mode === 'failed-read') state.fetch = async () => ({ ok: false, status: 403 });
+  if (mode !== 'no-snapshot') replacement.emit('snapshot', {});
+  else state.fetchBranchInfo();
+  await vi.advanceTimersByTimeAsync(mode === 'brief' ? 1000 : 30000);
+  replacement.onerror?.();
+  if (mode === 'failed-read') expect(state.branchConnectionState).toBe('forbidden');
+  await vi.advanceTimersByTimeAsync(3000);
+  expect(Source.instances).toHaveLength(mode === 'stable' ? 4 : 3);
+  await vi.advanceTimersByTimeAsync(3000);
+  expect(Source.instances).toHaveLength(4);
 });
 
 it('Bridge关闭时不订阅没有消费者的AI活动流，启用后保留该能力', () => {
