@@ -183,7 +183,7 @@ export function EmailAgentPage() {
                 <Mail className="w-8 h-8 text-token-muted-faint" />
                 <p className="text-sm text-token-muted">没有匹配的模板</p>
                 {mobile && (
-                  <Button variant="secondary" size="sm" onClick={() => setAiOpen(true)}>
+                  <Button variant="secondary" size="sm" onClick={() => setAiMode('draft')}>
                     <Sparkles className="w-3.5 h-3.5" /> 让 AI 起草
                   </Button>
                 )}
