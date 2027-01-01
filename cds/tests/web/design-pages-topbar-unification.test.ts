@@ -96,6 +96,8 @@ describe('4 个同类设计页大小窗口顶栏统一收口与 375 P0 防回归
     expect(contrastSkill).toContain('.cds/active-draft.json');
     expect(contrastSkill).toContain('实例级环境凭据');
     expect(contrastSkill).toContain('严禁在含凭据的工作目录里执行');
+    expect(contrastSkill).toContain('design board list / create / put-frame');
+    expect(contrastSkill).toContain('cdscli update');
 
     // 凋零计划（生生不息）与 /game-over 协同及冷启动/安全回收边界守卫
     const sunsetRule = readFileSync(path.join(repoRoot, '.claude/rules/sunset-and-continuity.md'), 'utf8');
