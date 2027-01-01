@@ -1,4 +1,7 @@
+using System.Net;
+using System.Text;
 using System.Runtime.CompilerServices;
+using GatewayImpl = PrdAgent.Infrastructure.LlmGateway.LlmGateway;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -69,6 +72,145 @@ public class ChatAgentGatewayRuntimeTests
 
     private static GatewayStreamChunk Done(string reason = "stop") =>
         new() { Type = GatewayChunkType.Done, FinishReason = reason, TokenUsage = new() { InputTokens = 4, OutputTokens = 2 } };
+
+
+    // 真实 SDK 和网关，只在 HTTP 边界代替上游。任何多发的 Chat Completions 请求都应使测试失败。
+    private sealed class AstraUpstream(params string[] responses) : HttpMessageHandler, IHttpClientFactory
+    {
+        public readonly List<(string Path, JsonObject Body)> Sent = new();
+        public HttpClient CreateClient(string name) => new(this, disposeHandler: false);
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            var body = JsonNode.Parse(await request.Content!.ReadAsStringAsync(ct))!.AsObject();
+            Sent.Add((request.RequestUri!.AbsolutePath, body));
+            if (Sent.Count > responses.Length)
+                return new HttpResponseMessage(HttpStatusCode.BadRequest);
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(responses[Sent.Count - 1], Encoding.UTF8, "text/event-stream"),
+            };
+        }
+    }
+
+    private GatewayChatRuntime AstraRuntime(AstraUpstream http, string? path = null, bool supportsTools = true)
+    {
+        var resolver = new Mock<IModelResolver>();
+        resolver.Setup(r => r.ResolveAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string?>(),
+            It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ModelResolutionResult
+            {
+                Success = true, ActualModel = "gpt-6.3-astra", ActualPlatformId = "local", ActualPlatformName = "OpenAI",
+                PlatformType = "openai", Protocol = "openai", ResolutionType = "Pinned",
+                ApiUrl = "https://example.invalid/v1", ApiKey = "synthetic", MaxTokens = 1024,
+                SupportsFunctionCalling = supportsTools, OfferingEndpointPath = path,
+            });
+        var gateway = new GatewayImpl(resolver.Object, http, NullLogger<GatewayImpl>.Instance);
+        return new GatewayChatRuntime(gateway, Mock.Of<ILLMRequestContextAccessor>(),
+            _tools.Object, _active, NullLogger<GatewayChatRuntime>.Instance);
+    }
+
+    private const string FunctionFrames =
+        """
+        data: {"type":"response.output_item.added","output_index":1,"item":{"type":"function_call","name":"kb_search","call_id":"call_1","arguments":""}}
+
+        data: {"type":"response.function_call_arguments.delta","output_index":1,"delta":"{\"query\":"}
+
+        data: {"type":"response.function_call_arguments.delta","output_index":1,"delta":"\"山茶花\"}"}
+
+        data: {"type":"response.output_item.done","output_index":1,"item":{"type":"function_call","status":"completed","call_id":"call_1","name":"kb_search","arguments":"{\"query\":\"山茶花\"}"}}
+
+        """ + "\n";
+
+    private const string FunctionCompleted =
+        """
+        data: {"type":"response.completed","response":{"status":"completed","output":[{"type":"reasoning"},{"type":"function_call","call_id":"call_1","status":"completed","name":"kb_search","arguments":"{\"query\":\"山茶花\"}"}],"usage":{"input_tokens":9,"output_tokens":3}}}
+
+        """ + "\n";
+
+    private const string TextCompleted =
+        """
+        data: {"type":"response.output_text.delta","delta":"春"}
+
+        data: {"type":"response.output_text.delta","delta":"季"}
+
+        data: {"type":"response.completed","response":{"status":"completed","output":[{"type":"message","content":[{"type":"output_text","text":"春季"}]}],"usage":{"input_tokens":11,"output_tokens":2}}}
+
+        """ + "\n";
+
+    [Fact]
+    public async Task AstraFunctionCallsUseStatelessResponsesFromTheFirstRequest()
+    {
+        var http = new AstraUpstream(FunctionFrames + FunctionCompleted + FunctionCompleted, TextCompleted);
+        _tools.Setup(t => t.InvokeAsync("kb_search", It.Is<JsonElement>(j => j.GetProperty("query").GetString() == "山茶花"),
+            It.Is<AgentToolInvocationContext>(a => a.UserId == "owner"), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(AgentToolInvokeResult.Ok("entry-07"));
+
+        var events = await Collect(AstraRuntime(http), Run());
+        Assert.Equal(2, http.Sent.Count);
+        Assert.All(http.Sent, v =>
+        {
+            Assert.Equal("/v1/responses", v.Path);
+            Assert.Equal("gpt-6.3-astra", v.Body["model"]!.GetValue<string>());
+            Assert.True(v.Body["stream"]!.GetValue<bool>());
+            Assert.False(v.Body["store"]!.GetValue<bool>());
+            Assert.False(v.Body["parallel_tool_calls"]!.GetValue<bool>());
+            Assert.Equal(1024, v.Body["max_output_tokens"]!.GetValue<int>());
+            foreach (var key in new[] { "reasoning_effort", "reasoning", "messages", "max_tokens", "max_completion_tokens",
+                "stream_options", "previous_response_id", "conversation" })
+                Assert.False(v.Body.ContainsKey(key), key);
+            var tool = v.Body["tools"]![0]!;
+            Assert.Equal("function", tool["type"]!.GetValue<string>());
+            Assert.Equal("kb_search", tool["name"]!.GetValue<string>());
+            Assert.False(tool["strict"]!.GetValue<bool>());
+            Assert.Null(tool["function"]);
+            Assert.Equal("花期是春季", v.Body["input"]![2]!["content"]!.GetValue<string>());
+        });
+        Assert.Equal(4, http.Sent[0].Body["input"]!.AsArray().Count);
+        var items = http.Sent[1].Body["input"]!.AsArray();
+        Assert.Equal(6, items.Count);
+        Assert.Equal("function_call", items[4]!["type"]!.GetValue<string>());
+        Assert.Equal("function_call_output", items[5]!["type"]!.GetValue<string>());
+        Assert.Equal("call_1", items[4]!["call_id"]!.GetValue<string>());
+        Assert.Equal("call_1", items[5]!["call_id"]!.GetValue<string>());
+        Assert.Contains("entry-07", items[5]!["output"]!.GetValue<string>());
+        Assert.Single(_tools.Invocations);
+        Assert.Equal(2, events.Count(e => e.Type == SidecarEventType.Model));
+        Assert.Single(events, e => e.Type == SidecarEventType.ToolResult);
+        Assert.Equal("春季", string.Concat(events.Select(e => e.Text)));
+        Assert.Equal(SidecarEventType.Done, events.Last().Type);
+        Assert.Equal(20, events.Last().InputTokens);
+        Assert.Equal(5, events.Last().OutputTokens);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("[DONE]")]
+    [InlineData("wrong-json")]
+    [InlineData("{\"type\":\"response.incomplete\"}")]
+    [InlineData("{\"type\":\"response.failed\"}")]
+    [InlineData("{\"type\":\"response.completed\",\"response\":{\"status\":\"incomplete\"}}")]
+    [InlineData("{\"type\":\"response.completed\",\"response\":{\"status\":\"completed\",\"output\":[{\"type\":\"function_call\",\"status\":\"in_progress\"}]}}")]
+    public async Task AstraNeverExecutesUnconfirmedToolsOrRetries(string last)
+    {
+        var http = new AstraUpstream(FunctionFrames + (last.Length == 0 ? "" : $"data: {last}\n\n"));
+        var events = await Collect(AstraRuntime(http), Run());
+        Assert.Single(http.Sent);
+        Assert.Empty(_tools.Invocations);
+        Assert.Equal(SidecarEventType.Error, events.Last().Type);
+        Assert.DoesNotContain(events, e => e.Type == SidecarEventType.Done);
+    }
+
+    [Theory]
+    [InlineData("/v1/chat/completions", true)]
+    [InlineData(null, false)]
+    public async Task AstraRespectsOfferingPathAndToolCapability(string? path, bool tools)
+    {
+        var http = new AstraUpstream(TextCompleted);
+        var events = await Collect(AstraRuntime(http, path, tools), Run());
+        Assert.Empty(http.Sent);
+        Assert.Empty(_tools.Invocations);
+        Assert.Equal(SidecarEventType.Error, events.Last().Type);
+    }
 
     [Fact]
     public async Task SendsActualModelAndPlatformBeforeAnyText()

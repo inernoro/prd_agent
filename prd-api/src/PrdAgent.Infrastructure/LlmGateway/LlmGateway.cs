@@ -955,6 +955,7 @@ public partial class LlmGateway : ILlmGateway, CoreGateway.ILlmGateway
             var httpClient = outboundClients.Get(resolution, request.TimeoutSeconds);
             HttpResponseMessage? rawResponse = null;
             IGatewayAdapter? adapter = null;
+            var nativeToolStream = false;
             string? terminalError = null;
             string? terminalErrorCode = null;
             int? terminalStatusCode = null;
@@ -997,7 +998,9 @@ public partial class LlmGateway : ILlmGateway, CoreGateway.ILlmGateway
                         request.AppCallerCode, resolution.ActualModel, cappedMaxTokens.Value);
                 }
 
-                if (TryBuildCapabilityFailure(request, resolution, requestBody, out var capabilityError, suppliedParameterNames))
+                nativeToolStream = NeedsChatAgentResponses(request, resolution, requestBody);
+                if (TryBuildCapabilityFailure(request, resolution, requestBody, out var capabilityError, suppliedParameterNames)
+                    || (nativeToolStream && !TryPrepareChatAgentResponses(resolution, requestBody, out capabilityError)))
                 {
                     terminalError = capabilityError!.ErrorMessage ?? "模型能力不匹配";
                     terminalErrorCode = capabilityError.ErrorCode;
@@ -1028,11 +1031,15 @@ public partial class LlmGateway : ILlmGateway, CoreGateway.ILlmGateway
                 }
                 providerLease = concurrency.Lease;
 
-                var endpoint = string.IsNullOrWhiteSpace(resolution.OfferingEndpointPath)
-                    ? adapter.BuildEndpoint(resolution.ApiUrl!, request.ModelType)
-                    : BuildOfferingEndpoint(resolution.ApiUrl!, resolution.OfferingEndpointPath);
-                var httpRequest = adapter.BuildHttpRequest(endpoint, resolution.ApiKey, requestBody, request.EnablePromptCache,
-                    IsThinkingEffective(request.IncludeThinking, request.ModelType));
+                var endpoint = nativeToolStream
+                    ? BuildEndpointFromPath(resolution.ApiUrl!, "/v1/responses")
+                    : string.IsNullOrWhiteSpace(resolution.OfferingEndpointPath)
+                        ? adapter.BuildEndpoint(resolution.ApiUrl!, request.ModelType)
+                        : BuildOfferingEndpoint(resolution.ApiUrl!, resolution.OfferingEndpointPath);
+                var httpRequest = nativeToolStream
+                    ? CreateNativeResponsesMessage(endpoint, requestBody, resolution)
+                    : adapter.BuildHttpRequest(endpoint, resolution.ApiKey, requestBody, request.EnablePromptCache,
+                        IsThinkingEffective(request.IncludeThinking, request.ModelType));
                 ApplyOpenRouterAttribution(httpRequest, resolution.ApiUrl, request.AppCallerCode);
 
                 if (admit is not null)
@@ -1357,13 +1364,24 @@ public partial class LlmGateway : ILlmGateway, CoreGateway.ILlmGateway
 
                 // 解析 SSE 数据
                 GatewayStreamChunk? chunk;
+                JsonArray? completedCalls = null;
                 try
                 {
-                    chunk = adapter!.ParseStreamChunk(data);
+                    chunk = nativeToolStream
+                        ? ReadChatAgentResponseEvent(data, out completedCalls)
+                        : adapter!.ParseStreamChunk(data);
                     serviceTier = LlmCostEvidence.ReadServiceTier(data) ?? serviceTier;
                 }
                 catch (Exception parseEx)
                 {
+                    // Responses 以完整终帧为执行工具的依据，不能跳过无法验证的事件。
+                    if (nativeToolStream)
+                    {
+                        streamAborted = true;
+                        streamAbortMsg = "Responses 事件格式无效";
+                        streamAbortCode = 502;
+                        break;
+                    }
                     // Adapter 解析失败（JSON 异常等），记录错误但不中断流
                     var dataPreview = data.Length > 200 ? data[..200] + "..." : data;
                     _logger.LogWarning(parseEx, "[LlmGateway] ParseStreamChunk 异常, data: {DataPreview}", dataPreview);
@@ -1380,6 +1398,11 @@ public partial class LlmGateway : ILlmGateway, CoreGateway.ILlmGateway
                     streamAbortMsg = chunk.Error ?? "上游流返回错误";
                     streamAbortCode = 502;
                     break;
+                }
+                if (completedCalls is { Count: > 0 })
+                {
+                    AccumulateToolCallDeltas(toolCallAccum, completedCalls);
+                    yield return GatewayStreamChunk.ToolCallChunk(completedCalls);
                 }
                 if (chunk.Type == GatewayChunkType.Done) protocolCompleted = true;
 
@@ -1484,7 +1507,7 @@ public partial class LlmGateway : ILlmGateway, CoreGateway.ILlmGateway
                 // 否则进入有界 drain：拿到 usage/[DONE]/EOF 就结束，超时也按成功收口。
                 if (!string.IsNullOrEmpty(finishReason))
                 {
-                    if (tokenUsage != null)
+                    if (nativeToolStream || tokenUsage != null)
                     {
                         break;
                     }
@@ -1495,7 +1518,8 @@ public partial class LlmGateway : ILlmGateway, CoreGateway.ILlmGateway
             }
 
             // EOF/空响应不是成功证据。未收到协议终止帧时即使 0 token 也不能重放。
-            if (!streamAborted && string.IsNullOrEmpty(finishReason) && !protocolCompleted && !sseReader.Completed)
+            if (!streamAborted && !protocolCompleted
+                && (nativeToolStream || (string.IsNullOrEmpty(finishReason) && !sseReader.Completed)))
             {
                 streamAborted = true;
                 streamAbortMsg = "上游流在完成信号前结束";
@@ -4648,11 +4672,8 @@ public partial class LlmGateway : ILlmGateway, CoreGateway.ILlmGateway
         if (!UsesOpenAiProtocol(resolution) || requestBody["messages"] is not JsonArray)
             return;
 
-        // Astra 的 Chat Completions 带工具时默认推理与函数调用冲突，连普通首问也会 400。
-        // 仅在真实线路确定后补缺省值。无工具的 Astra 保留默认推理，显式意图交能力闸裁决。
-        if (!requestBody.ContainsKey("reasoning_effort")
-            && (IsGpt56FamilyModel(resolution.ActualModel)
-                || (IsAstra(resolution.ActualModel) && RequestHasTools(requestBody))))
+        // reasoning_effort: "none" 只有 5.6 认，别往 5.0–5.5 上塞。
+        if (IsGpt56FamilyModel(resolution.ActualModel) && !requestBody.ContainsKey("reasoning_effort"))
             requestBody["reasoning_effort"] = "none";
 
         // 普通业务客户端带有默认采样参数；o 系列不接受这些参数。
@@ -4697,7 +4718,7 @@ public partial class LlmGateway : ILlmGateway, CoreGateway.ILlmGateway
     /// 与 <see cref="IsGpt56FamilyModel"/> 分开是因为两件事的适用范围本来就不同：
     /// `max_tokens` → `max_completion_tokens` 是**整个 GPT-5 家族**都要求的（OpenAI 对
     /// 全家族都返回 "Unsupported parameter: 'max_tokens' is not supported with this model"），
-    /// 而在 GPT-5 家族中只为 5.6 注入 `reasoning_effort: "none"`。此前两件事共用 5.6 那一个判据，
+    /// 而注入 `reasoning_effort: "none"` 只有 5.6 认。此前两件事共用 5.6 那一个判据，
     /// 于是 5.0–5.5 全部拿着 max_tokens 发出去，逐个 400——实测对话默认池里有 18 个成员
     /// 因此永远调不通，而「向我提问」恰恰固定发 max_tokens=2048。
     /// </summary>
@@ -4769,15 +4790,19 @@ public partial class LlmGateway : ILlmGateway, CoreGateway.ILlmGateway
         => !string.IsNullOrWhiteSpace(endpointPath)
            && endpointPath.Contains("chat/completions", StringComparison.OrdinalIgnoreCase);
 
-    private static string? IncompatibleChatToolReasoningCode(JsonObject requestBody, ModelResolutionResult resolution)
+    private static bool HasIncompatibleGpt56ToolReasoning(JsonObject requestBody, ModelResolutionResult resolution)
     {
-        if (!UsesOpenAiProtocol(resolution) || !RequestHasTools(requestBody)) return null;
-        if (requestBody["reasoning_effort"] is JsonValue effort
-            && effort.TryGetValue<string>(out var text)
-            && string.Equals(text, "none", StringComparison.OrdinalIgnoreCase)) return null;
+        if (!UsesOpenAiProtocol(resolution)
+            || !IsGpt56FamilyModel(resolution.ActualModel)
+            || !RequestHasTools(requestBody))
+        {
+            return false;
+        }
 
-        if (IsGpt56FamilyModel(resolution.ActualModel)) return "GPT56_TOOLS_REQUIRE_REASONING_NONE";
-        return IsAstra(resolution.ActualModel) ? "GPT63_ASTRA_TOOLS_REQUIRE_REASONING_NONE" : null;
+        return !requestBody.TryGetPropertyValue("reasoning_effort", out var effort)
+               || effort is not JsonValue effortValue
+               || !effortValue.TryGetValue<string>(out var effortText)
+               || !string.Equals(effortText, "none", StringComparison.OrdinalIgnoreCase);
     }
 
     private static bool TryBuildCapabilityFailure(GatewayRequest request, ModelResolutionResult resolution, JsonObject requestBody, out GatewayResponse? error, IReadOnlySet<string>? suppliedParameterNames = null)
@@ -4804,10 +4829,10 @@ public partial class LlmGateway : ILlmGateway, CoreGateway.ILlmGateway
             return true;
         }
 
-        if (IncompatibleChatToolReasoningCode(requestBody, resolution) is { } toolReasoningCode)
+        if (HasIncompatibleGpt56ToolReasoning(requestBody, resolution))
         {
             error = GatewayResponse.Fail(
-                toolReasoningCode,
+                "GPT56_TOOLS_REQUIRE_REASONING_NONE",
                 $"模型 {resolution.ActualModel} 通过 Chat Completions 调用函数工具时 reasoning_effort 必须为 none；需要推理与工具并用时请改用 Responses API。",
                 400);
             return true;
@@ -4918,10 +4943,10 @@ public partial class LlmGateway : ILlmGateway, CoreGateway.ILlmGateway
         }
 
         if (IsChatCompletionsEndpoint(request.EndpointPath)
-            && requestBody is not null && IncompatibleChatToolReasoningCode(requestBody, resolution) is { } toolReasoningCode)
+            && requestBody is not null && HasIncompatibleGpt56ToolReasoning(requestBody, resolution))
         {
             error = GatewayRawResponse.Fail(
-                toolReasoningCode,
+                "GPT56_TOOLS_REQUIRE_REASONING_NONE",
                 $"模型 {resolution.ActualModel} 通过 Chat Completions 调用函数工具时 reasoning_effort 必须为 none；需要推理与工具并用时请改用 Responses API。",
                 400);
             return true;
