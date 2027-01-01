@@ -111,8 +111,9 @@ class StreamTests(unittest.TestCase):
         for seconds in [90, 30]:
             size = int.from_bytes(wire.getvalue()[:4], 'big')
             payload = gzip.decompress(wire.getvalue()[4:4 + size])
-            self.assertIn(('timeout --kill-after=5s ' + str(seconds) + ' bash -c ' + rpc.MEMORY_WATCH
-                           + ' backup-guard nice -n 19 ionice -c 3 mongodump').encode(), payload)
+            self.assertIn(('timeout --foreground --kill-after=5s ' + str(seconds) + ' bash -c ' + rpc.MEMORY_WATCH
+                           + ' backup-guard setpriv --pdeathsig KILL -- nice -n 19 ionice -c 3 mongodump').encode(),
+                          payload)
             wire = io.BytesIO(wire.getvalue()[size + 8:])
 
     def test_memory_gate_refuses_pressure_and_missing_telemetry_before_dump(self):
@@ -136,8 +137,7 @@ class StreamTests(unittest.TestCase):
 
     def test_monitor_stops_only_its_child_even_with_a_blocked_output_pipe(self):
         marker = self.root / 'child'
-        command = ['timeout', '--kill-after=5s', '15', *rpc.guarded_command([
-            'bash', '-c', 'echo $$ > "$1"; exec yes backup', 'dump', str(marker)])]
+        command = rpc.timed_export(['bash', '-c', 'echo $$ > "$1"; exec yes backup', 'dump', str(marker)], 15)
         with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as child:
             for _ in range(150):
                 if marker.is_file() and marker.stat().st_size:
@@ -166,10 +166,12 @@ sleep() {
     rm tick
 }
 '''
-        dump = ('import pathlib, time, os\nos.write(1, bytes([0]))\npathlib.Path("ready").touch()\n'
+        dump = ('import pathlib, time, os, signal\nsignal.signal(signal.SIGTERM, signal.SIG_IGN)\n'
+                'signal.signal(signal.SIGCONT, lambda *_: pathlib.Path("continued").touch())\n'
+                'os.write(1, bytes([0]))\npathlib.Path("ready").touch()\n'
                 'while not pathlib.Path("done").exists(): time.sleep(.01)\nos.write(1, bytes([255]))')
         with patch.object(rpc, 'MEMORY_WATCH', driver + rpc.MEMORY_WATCH):
-            cmd = ['timeout', '--kill-after=5s', budget, *rpc.guarded_command([os.sys.executable, '-c', dump])]
+            cmd = rpc.timed_export([os.sys.executable, '-c', dump], budget)
         proc = subprocess.Popen(cmd, cwd=self.root, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         self.addCleanup(proc.communicate, timeout=22)
         self.await_step()
@@ -211,6 +213,7 @@ sleep() {
         self.advance('0.99')
         out, err = proc.communicate(timeout=5)
         self.assertEqual((proc.returncode, out), (0, b'\x00\xff'))
+        self.assertTrue((self.root / 'continued').is_file())
         self.assertEqual(err.count(b'paused this export'), 1)
         self.assertEqual(err.count(b'resumed this export'), 1)
 
@@ -225,6 +228,7 @@ sleep() {
             self.assertIn(b'memory-guard: stopping', err)
             self.assertNotIn(b'resumed', err)
             self.assertNotIn(b'\xff', out)
+            self.assertFalse((self.root / 'continued').exists())
             with self.assertRaises(ProcessLookupError):
                 os.kill(self.pid, 0)
             (self.root / 'ready').unlink()
@@ -233,13 +237,13 @@ sleep() {
         proc = self.paused_dump('3')
         proc.communicate(timeout=10)
         self.assertEqual(proc.returncode, 124)
+        self.assertFalse((self.root / 'continued').exists())
         with self.assertRaises(ProcessLookupError):
             os.kill(self.pid, 0)
 
     def test_monitored_pipe_preserves_binary_output_and_failure_code(self):
         for code in [0, 17]:
-            cmd = ['timeout', '--kill-after=5s', '10', *rpc.guarded_command([
-                'bash', '-c', r'printf "\\000\\377"; exit "$1"', 'dump', str(code)])]
+            cmd = rpc.timed_export(['bash', '-c', r'printf "\\000\\377"; exit "$1"', 'dump', str(code)], 10)
             proc = subprocess.run(cmd, capture_output=True, timeout=7)
             self.assertEqual(proc.returncode, code)
             self.assertEqual(proc.stdout, bytes([0, 255]))

@@ -158,6 +158,13 @@ def guarded_command(command):
     return ['bash', '-c', MEMORY_WATCH, 'backup-guard', *command]
 
 
+def timed_export(command, seconds):
+    # GNU timeout normally sends CONT to the entire group on expiry. Signal
+    # the guard alone, and kill the exporter even if the guard itself dies.
+    return ['timeout', '--foreground', '--kill-after=5s', str(seconds),
+            *guarded_command(['setpriv', '--pdeathsig', 'KILL', '--', *command])]
+
+
 def require_memory():
     if subprocess.run(guarded_command([]), stdin=subprocess.DEVNULL, timeout=5).returncode:
         raise MemoryError('Backup admission refused')
@@ -184,8 +191,7 @@ def stream_snapshot(root, output):
                 selection = [] if label in DATABASES else ['--collection', 'log_archive_batches']
                 dump = ['nice', '-n', '19', 'ionice', '-c', '3', 'mongodump',
                         '--numParallelCollections=1', '--db', database, *selection, '--archive', '--gzip']
-                cmd = ['docker', 'exec', 'prdagent-mongodb', 'timeout', '--kill-after=5s',
-                       str(remaining), *guarded_command(dump)]
+                cmd = ['docker', 'exec', 'prdagent-mongodb', *timed_export(dump, remaining)]
                 (root / (label + '.started')).write_text(dt.datetime.now(dt.timezone.utc).isoformat())
                 h, total = hashlib.sha256(), 0
                 with (root / (label + '.dump.log')).open('xb') as log:
