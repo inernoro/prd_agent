@@ -125,6 +125,9 @@ public abstract class OidcAuditHandler(IMiduoPlanetSsoAuditWriter auditWriter, I
             stage = audit.ResponseBodyTruncated ? "response_too_large" : ex is OperationCanceledException ? "cancelled_or_timed_out"
                 : ex is JsonException ? "invalid_json" : response is null ? "no_response" : "response_read_failed";
             response?.Dispose();
+            // 就绪检查的网关错误可能没有 JSON 正文。保留脱敏解析证据，并把 HTTP 状态交给调用方判断。
+            if (provider == "google" && request.Method == HttpMethod.Get && response is { IsSuccessStatusCode: false })
+                throw new HttpRequestException("Google readiness request failed.", ex, response.StatusCode);
             throw;
         }
         finally

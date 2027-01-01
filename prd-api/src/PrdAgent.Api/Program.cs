@@ -1860,6 +1860,7 @@ static IResult HealthCheck()
 static async Task<IResult> DeepHealth(
     HttpContext context,
     PrdAgent.Api.Middleware.ApiFaultTracker faults,
+    GoogleLoginClient googleLogin,
     PrdAgent.Api.Controllers.Api.MarketplaceSkills.MarketplaceArchiveReader skillArchives,
     PrdAgent.Infrastructure.Database.MongoDbContext db,
     PrdAgent.Infrastructure.Database.LlmGatewayDataContext gatewayDb,
@@ -1919,6 +1920,7 @@ static async Task<IResult> DeepHealth(
     }
     var faultCount = faults.CountWithinWindow();
     var requests = faults.RequestsWithinWindow();
+    var googleChecks = googleLogin.ReadinessStats;
     var deploymentIdentity = ReadBuildIdentity();
     // 开发机直接 dotnet run 时可能没有部署目标；生产环境必须同时取得两端并严格对账。
     // 预览和正式容器都以 Production 启动，因此缺证据同样会被挡住。
@@ -2124,6 +2126,32 @@ static async Task<IResult> DeepHealth(
                 },
             },
             ["api:log-refresh"] = new object[] { ApiLogQueries.RefreshHealth(now) },
+            ["auth:google-readiness"] = new object[]
+            {
+                new Dictionary<string, object?>
+                {
+                    ["componentId"] = "auth.google-readiness-timeouts",
+                    ["componentType"] = "service", ["observedValue"] = googleChecks.Timeouts,
+                    ["observedUnit"] = "count", ["time"] = now.ToString("o"),
+                    ["status"] = googleChecks.Timeouts > 0 || googleChecks.Attempts == 0 ? "warn" : "pass",
+                    ["output"] = googleChecks.Timeouts > 0
+                        ? "Google 登录状态检查超时，入口沿用已知配置。请查看 CDSIdentity 的响应时间。"
+                        : googleChecks.Attempts == 0 ? "近六小时没有 Google 登录状态检查" : "近六小时 Google 登录状态检查未超时",
+                    ["cds:monitor"] = new
+                    {
+                        name = "MAP Google 登录状态检查超时", field = "observedValue", op = "eq", value = 0,
+                        intervalSeconds = 21600, failuresToAlarm = 1, severity = "P2",
+                        observeMode = "passive", sampleComponentId = "auth.google-readiness-attempts"
+                    },
+                },
+                new Dictionary<string, object?>
+                {
+                    ["componentId"] = "auth.google-readiness-attempts",
+                    ["componentType"] = "service", ["observedValue"] = googleChecks.Attempts,
+                    ["observedUnit"] = "count", ["time"] = now.ToString("o"),
+                    ["status"] = googleChecks.Attempts > 0 ? "pass" : "warn",
+                },
+            },
             ["marketplace:archive"] = new object[]
             {
                 new Dictionary<string, object?>
