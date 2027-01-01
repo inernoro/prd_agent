@@ -24,7 +24,7 @@ public class DataMigrationController : ControllerBase
 {
     private static readonly HashSet<string> ProtectedCollections = new(StringComparer.OrdinalIgnoreCase)
     {
-        "users", "llmplatforms", "llmmodels", "system_roles"
+        "users", "llmplatforms", "llmmodels", "system_roles", "deployment_login_policies", "map_login_bindings"
     };
 
     private const string AppKey = "data-migration-agent";

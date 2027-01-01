@@ -38,3 +38,24 @@ export function deriveContentTitle(summary: string | null | undefined, filenameB
   const cleaned = stripFilenamePrefix(raw, filenameBare);
   return cleaned || null;
 }
+
+type TitledEntry = {
+  id: string;
+  title: string;
+  isFolder: boolean;
+  metadata?: Record<string, string>;
+};
+
+/** 对话笔记的标题独立于正文。未切换显示方式时逐篇决定，混合目录里其他文档仍显示正文标题。 */
+export function usesContentTitle(entry: TitledEntry | undefined, preference: boolean | undefined): boolean {
+  return preference ?? (entry?.metadata?.kind !== 'chat-note' || !entry.title.trim());
+}
+
+export function resolveEntryTitle(
+  entry: TitledEntry,
+  preference: boolean | undefined,
+  contentFirstLines: ReadonlyMap<string, string>,
+): string {
+  if (entry.isFolder || !usesContentTitle(entry, preference)) return entry.title;
+  return contentFirstLines.get(entry.id) || entry.title;
+}

@@ -10,21 +10,29 @@ import type { StateService } from '../../src/services/state.js';
 import type { IdentityConnection, UserCredential, AgentKey } from '../../src/types.js';
 
 describe('device confirmation for an existing project member', () => {
-  it.each(['device-code', 'local'] as const)('requires a personal session and existing project grant in %s mode', async mode => {
+  it.each(['device-code', 'local', 'isAdministrator', 'isSystemOwner'] as const)('requires a personal session and existing project grant in %s mode', async mode => {
     const origin = new URL('https://cds.example.test');
     const auth = new AuthService({ store: new MemoryAuthStore(), github: null, config: {} });
     const member = await auth.createLocalUser({ username: 'fixture-member', password: 'test-member-password' });
     const outsider = await auth.createLocalUser({ username: 'fixture-outsider', password: 'test-other-password' });
+    const admin = mode === 'isSystemOwner' || mode === 'isAdministrator';
+    if (admin) {
+      Object.assign(member, { [mode]: true });
+      const lookup = auth.findUserById.bind(auth);
+      auth.findUserById = async id => id === member.id ? member : lookup(id);
+    }
     const sessions = new Map([
       ['member', { cdsUser: member, cdsSession: await auth.createSessionForUser(member.id, { userAgent: null, ipAddress: null }) }],
       ['outsider', { cdsUser: outsider, cdsSession: await auth.createSessionForUser(outsider.id, { userAgent: null, ipAddress: null }) }],
     ]);
-    const project = { id: 'project-1', slug: 'project-1', name: 'Project 1', gitRepoUrl: 'https://github.com/fixture/one.git' };
+    const project = { kind: 'git', id: 'project-1', slug: 'project-1', name: 'Project 1', agentKeyCollaboration: mode === 'isAdministrator', gitRepoUrl: 'https://github.com/fixture/one.git' };
     const connections: IdentityConnection[] = [];
     const credentials: UserCredential[] = [];
     const keys: AgentKey[] = [];
     const principal = { id: 'human:' + member.id, status: 'active' };
-    const grants = [{ principalId: principal.id, projectId: project.id }];
+    const grants: Array<{ principalId: string; projectId: string; revokedAt?: string }> = admin ? [] : [{ principalId: principal.id, projectId: project.id }];
+    const principals = admin ? [] : [principal];
+    const recovery: Record<string, unknown> = {};
     const state = {
       getProjects: () => [project],
       getProject: () => project,
@@ -32,12 +40,21 @@ describe('device confirmation for an existing project member', () => {
       addIdentityConnection: (value: IdentityConnection) => connections.push(value),
       updateIdentityConnection: (id: string, updates: Partial<IdentityConnection>) => Object.assign(connections.find(row => row.id === id)!, updates),
       getProjectGrants: () => grants,
-      getPrincipal: () => principal,
-      getHumanAccessRecoveries: () => ({}),
+      getPrincipal: (id: string) => principals.find(p => p.id === id),
+      getPrincipals: () => principals,
+      addPrincipal: (p: typeof principal) => principals.push(p),
+      addProjectGrant: (g: typeof grants[number]) => grants.push(g),
+      getHumanAccessRecoveries: () => recovery,
+      setHumanAccessRecovery: (id: string, record: unknown) => { recovery[id] = record; },
+      save: () => {},
       addUserCredential: (credential: UserCredential) => credentials.push(credential),
       getUserCredentials: () => credentials,
       addAgentKey: (_id: string, key: AgentKey) => keys.push(key),
       getAgentKeys: () => keys,
+      findAgentKeyForAuth: (value: string) => {
+        const key = keys.find(k => k.hash === createHash('sha256').update(value).digest('hex') && !k.revokedAt);
+        return key && { keyId: key.id, projectId: project.id, memberPrincipalId: principal.id };
+      },
       flush: async () => {},
     } as unknown as StateService;
     const app = express();
@@ -61,6 +78,37 @@ describe('device confirmation for an existing project member', () => {
         req.end(payload && JSON.stringify(payload));
       });
     try {
+      if (admin) {
+        const label = '办公笔记本 · 1234ab';
+        const created = await request('/api/identity-connections', { repository: project.gitRepoUrl, selfService: true, deviceLabel: label });
+        const { requestId, confirmationCode: code } = created.json;
+        const confirmation = '/api/identity/connections/' + requestId + '/self-confirm';
+        const headers = { 'x-test-session': 'member' };
+        const review = await request(confirmation, { code }, headers);
+        expect(review.json).toMatchObject({ deviceLabel: label, createProjectGrant: true, projectId: project.id });
+        expect(grants).toHaveLength(0);
+        expect(Boolean(review.json.projectCollaboration)).toBe(project.agentKeyCollaboration);
+        const approve = { code, approve: true, accountId: member.id, projectId: project.id,
+          projectCollaboration: review.json.projectCollaboration };
+        if (!project.agentKeyCollaboration) {
+          expect((await request(confirmation, { ...approve, createProjectGrant: true, projectCollaboration: true }, headers)).status).toBe(409);
+        }
+        expect((await request(confirmation, approve, headers)).status).toBe(409);
+        expect(grants).toHaveLength(0);
+        expect((await request(confirmation, { ...approve, createProjectGrant: true }, headers)).status).toBe(200);
+        const delivered = await request('/api/identity-connections/' + requestId, undefined, { 'x-poll-token': String(created.json.pollToken) });
+        expect(delivered.json).toMatchObject({ status: 'approved', principalId: principal.id, deviceLabel: label });
+        expect(credentials[0]).toMatchObject({ memberScoped: true, projectIds: [project.id], label });
+        expect(Boolean(credentials[0].projectCollaboration)).toBe(project.agentKeyCollaboration);
+        expect(grants).toHaveLength(1);
+        grants[0].revokedAt = new Date().toISOString();
+        const second = await request('/api/identity-connections', { repository: project.gitRepoUrl, selfService: true });
+        const denied = await request('/api/identity/connections/' + second.json.requestId + '/self-confirm',
+          { ...approve, createProjectGrant: true, code: second.json.confirmationCode }, headers);
+        expect(denied.status).toBe(403);
+        expect(grants).toHaveLength(1);
+        return;
+      }
       if (mode === 'local') {
         const verifier = 'v'.repeat(43);
         const callbackState = 's'.repeat(43);
@@ -125,11 +173,53 @@ describe('device confirmation for an existing project member', () => {
       expect(connections[0].accountProposals).toBeUndefined();
       expect((await request(statusPath, undefined, { 'x-poll-token': String(confirmationCode) })).status).toBe(403);
       const pollHeaders = { 'x-poll-token': String(pollToken) };
-      expect((await request(statusPath, undefined, pollHeaders)).json).toMatchObject({ status: 'approved', projectId: project.id });
+      const initial = (await request(statusPath, undefined, pollHeaders)).json;
+      expect(initial).toMatchObject({ status: 'approved', projectId: project.id });
       expect(credentials[0].projectIds).toEqual([project.id]);
       expect((await request(statusPath + '/ack', {}, pollHeaders)).json).toEqual({ delivered: true });
       expect((await request(confirmPath, approve, memberHeaders)).status).toBe(409);
       expect(connections[0].envelope).toBeUndefined();
+
+      // Reconfirm a legacy preview connection. Its name, project and account come from the original credential.
+      const access = { 'x-ai-access-key': String(initial.authorizationKey) };
+      const extension = { repository: project.gitRepoUrl, deviceLabel: 'different', projectId: project.id, extendCollaboration: true };
+      expect((await request('/api/identity-connections', extension, access)).status).toBe(409);
+      project.agentKeyCollaboration = true;
+      expect((await request('/api/identity-connections', extension)).status).toBe(409);
+      const ticket = await request('/api/identity-connections', extension, access);
+      expect(ticket.status).toBe(201);
+      const url = '/api/identity/connections/' + ticket.json.requestId + '/self-confirm';
+      const body = { code: ticket.json.confirmationCode };
+      expect((await request(url, body, { 'x-test-session': 'outsider' })).status).toBe(403);
+      expect((await request(url, body, memberHeaders)).json).toMatchObject({
+        deviceLabel: credentials[0].label, projectCollaboration: true, extendCollaboration: true,
+      });
+      const decision = { ...approve, ...body, projectCollaboration: true };
+      expect((await request(url, decision, memberHeaders)).status).toBe(409);
+      expect((await request(url, { ...decision, extendCollaboration: true }, memberHeaders)).status).toBe(200);
+      const progress = () => request('/api/identity-connections/' + ticket.json.requestId, undefined,
+        { 'x-poll-token': String(ticket.json.pollToken) });
+      project.agentKeyCollaboration = false;
+      expect((await progress()).status).toBe(409);
+      project.agentKeyCollaboration = true;
+      credentials[0].revokedAt = new Date().toISOString();
+      expect((await progress()).status).toBe(409);
+      delete credentials[0].revokedAt;
+      keys.push({ ...keys[0], id: 'another-active-child' });
+      expect((await progress()).status).toBe(409);
+      keys.pop();
+      expect(credentials[0].projectCollaboration).toBeUndefined();
+      for (let retry = 0; retry < 2; retry++) {
+        expect((await progress()).json).toEqual({ status: 'scope-confirmed', projectId: project.id });
+      }
+      expect(credentials[0].projectCollaboration).toBe(true);
+      expect(credentials).toHaveLength(1);
+      expect(keys).toHaveLength(1);
+      project.agentKeyCollaboration = false;
+      expect((await progress()).status).toBe(409);
+      project.agentKeyCollaboration = true;
+      credentials[0].revokedAt = new Date().toISOString();
+      expect((await progress()).status).toBe(409);
     } finally {
       await new Promise<void>(resolve => server.close(() => resolve()));
     }

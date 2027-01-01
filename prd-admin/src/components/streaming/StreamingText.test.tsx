@@ -7,12 +7,12 @@ describe('StreamingText maxTailChars (尾部窗口 + 绝对 offset key 不闪烁
     return (html.match(/streaming-u/g) || []).length;
   }
 
-  it('text 短于 maxTailChars 时, 渲染全部 token span', () => {
+  it('text 短于 maxTailChars 时, 首帧不拆开同一短语', () => {
     const html = renderToStaticMarkup(
       <StreamingText text="hello world" streaming maxTailChars={100} cursor={false} />,
     );
-    // "hello" + "world" = 2 word spans (中间空格 ws 不算)
-    expect(countTokenSpans(html)).toBe(2);
+    expect(countTokenSpans(html)).toBe(1);
+    expect(html).toContain('hello world');
   });
 
   it('text 远大于 maxTailChars 时, span 数量被 cap 住 (防爆炸)', () => {
@@ -36,23 +36,22 @@ describe('StreamingText maxTailChars (尾部窗口 + 绝对 offset key 不闪烁
     expect(html).toContain('…');
   });
 
-  it('未传 maxTailChars 时, 全文 token 都渲染', () => {
+  it('未传 maxTailChars 时保留全文', () => {
     const text = 'word '.repeat(50).trim();
     const html = renderToStaticMarkup(
       <StreamingText text={text} streaming cursor={false} />,
     );
-    expect(countTokenSpans(html)).toBe(50);
+    expect(html.replace(/<[^>]+>/g, '')).toBe(text);
+    expect(countTokenSpans(html)).toBe(1);
   });
 
-  it('CJK 单字切分 + maxTailChars 配合', () => {
+  it('CJK 以短句显示，尾部窗口不逐字创建节点', () => {
     const text = '一二三四五六七八九十一二三四五六七八九十一二三四五六七八九十一二三四五六七八九十';
     const html = renderToStaticMarkup(
       <StreamingText text={text} streaming maxTailChars={10} cursor={false} />,
     );
-    // 末尾 10 个 CJK 单字 → 10 个 span (省略符 '…' 在 ws 之外)
-    const count = countTokenSpans(html);
-    expect(count).toBeLessThanOrEqual(11);
-    expect(count).toBeGreaterThan(5);
+    expect(html.replace(/<[^>]+>/g, '')).toBe('…一二三四五六七八九十');
+    expect(countTokenSpans(html)).toBe(1);
   });
 
   it('animateTailChars 不截断全文, 但只对尾部生成动画 span', () => {

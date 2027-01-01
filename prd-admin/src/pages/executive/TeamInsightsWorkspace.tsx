@@ -1,6 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, ArrowUpRight, ChevronDown, ChevronRight, Eye, EyeOff, Info, LayoutGrid, Search, Users } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
+import { Button } from '@/components/design/Button';
+import { MobileBottomSheet } from '@/components/mobile/MobileBottomSheet';
+import { useIsMobile } from '@/hooks/useBreakpoint';
 import { SegmentPills } from '@/components/design/SegmentPills';
 import { MapSectionLoader } from '@/components/ui/VideoLoader';
 import { getRoleMeta } from '@/lib/roleConfig';
@@ -48,6 +51,8 @@ function MemberTile({ member, masked, seriesLabel, onOpen, anchor }: { member: E
 
 export default function TeamInsightsWorkspace({ data: sourceData, loading, onOpenTab }: { data: TeamInsights | null; loading: boolean; onOpenTab?: (key: string) => void }) {
   const navigate = useNavigate();
+  const mobile = useIsMobile();
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const [density, setDensity] = useState<Density>('auto');
   const [filter, setFilter] = useState<RecordFilter>('all');
   const [search, setSearch] = useState('');
@@ -239,12 +244,25 @@ export default function TeamInsightsWorkspace({ data: sourceData, loading, onOpe
   const notes = () => <div className="exec-category"><div className="exec-view-heading"><div><p>{windowLabel} · 数据来源与范围</p><h2>数据口径</h2></div></div><div className="exec-note-grid"><section className="exec-detail-card"><h3>团队与成员</h3><p>{sourceNote}</p><p className="exec-hint">“有记录”指本窗存在可统计产出或模型调用。暂无记录不表示系统异常，也不是绩效判断。</p></section><section className="exec-detail-card"><h3>每日产出</h3><p>{seriesLabel}。按文档创建、站点创建、周报提交、完成的生图任务与缺陷解决逐日计数。</p><p className="exec-hint">长窗口仅显示末尾最多 30 天的日序列，卡片累计值仍按完整统计窗口。</p></section><section className="exec-detail-card"><h3>尚未纳入的指标</h3>{data.meta.unavailable.map(item => <p key={item.metric}><b>{item.metric}：</b>{item.reason}</p>)}</section><section className="exec-detail-card"><h3>成本覆盖</h3><p>{data.workspace ? `${data.workspace.costCoverage.totalCalls.toLocaleString()} 条调用中，有 ${data.workspace.costCoverage.pricedCalls.toLocaleString()} 条可按已配置单价估算。` : '当前接口未提供完整定价覆盖情况。'}</p><p>缺失定价不显示为零成本。</p></section>{data.meta.sources.map(source => <section className="exec-detail-card" key={source.metric}><h3>{source.metric}</h3><p>{source.source}</p></section>)}</div></div>;
   const views = { root, group: () => place.kind === 'group' && groupView(place.id), member: () => place.kind === 'member' && memberView(place.id), attention: () => place.kind === 'attention' && attentionView(place.key), caller: () => place.kind === 'caller' && callerView(place.name), report: () => <div className="exec-report"><TeamInsightsPanel data={data} loading={loading} masked={masked} onMaskedChange={changeMask} /></div>, notes };
 
-  return <div className={`exec-workspace exec-density-${density} h-full min-h-0 flex flex-col`} aria-busy={loading}>
-    <div className="exec-workspace-toolbar"><label className="exec-search"><Search size={16} /><input type="search" aria-label="搜索成员或团队" placeholder="搜索成员、团队" value={search} onChange={event => { setSearch(event.target.value); setStack([{ kind: 'root' }]); }} /></label><SegmentPills ariaLabel="成员记录筛选" value={filter} onChange={next => { setFilter(next); setStack([{ kind: 'root' }]); }} options={[
+  const memberOptions = <><SegmentPills ariaLabel="成员记录筛选" value={filter} onChange={next => { setFilter(next); setStack([{ kind: 'root' }]); }} options={[
       { value: 'all', label: '成员', badge: data.meta.totalMembers },
       { value: 'record', label: '有记录', badge: recordedCount },
       { value: 'none', label: '暂无', badge: unavailableCount ?? '—', title: data.workspace ? '本窗没有可统计产出或模型调用' : '当前接口未提供无记录成员资料' },
-    ]} /><button className="exec-report-link" aria-label="匿名展示" aria-pressed={masked} onClick={() => changeMask(!masked)}>{masked ? <EyeOff size={14} /> : <Eye size={14} />}{masked ? '匿名' : '明文'}</button><div className="exec-density"><span>密度</span><SegmentPills ariaLabel="显示密度" options={DENSITIES.map(option => ({ value: option.key, label: option.label }))} value={density} onChange={setDensity} /></div></div>
+    ]} /><button className="exec-report-link" aria-label="匿名展示" aria-pressed={masked} onClick={() => changeMask(!masked)}>{masked ? <EyeOff size={14} /> : <Eye size={14} />}{masked ? '匿名' : '明文'}</button><div className="exec-density">{!mobile && <span>密度</span>}<SegmentPills ariaLabel="显示密度" options={DENSITIES.map(option => ({ value: option.key, label: option.label }))} value={density} onChange={setDensity} /></div></>;
+  return <div className={`exec-workspace exec-density-${density} h-full min-h-0 flex flex-col`} aria-busy={loading}>
+    <div className="exec-workspace-toolbar"><label className="exec-search"><Search size={16} /><input type="search" aria-label="搜索成员或团队" placeholder="搜索成员、团队" value={search} onChange={event => { setSearch(event.target.value); setStack([{ kind: 'root' }]); }} /></label>
+      {mobile ? <>
+        <button type="button" aria-haspopup="dialog" aria-expanded={filtersOpen} className="min-h-11 shrink-0 px-2 text-sm font-semibold text-token-primary" onClick={() => setFiltersOpen(true)}>
+          {filter === 'record' ? '有记录' : filter === 'none' ? '暂无记录' : '筛选'}{masked ? ' · 匿名' : ''}
+        </button>
+        <MobileBottomSheet title="筛选与显示" open={filtersOpen} onClose={() => setFiltersOpen(false)}>
+          <div className="flex flex-col items-start gap-3 px-4 pb-3 [&_button]:min-h-11">
+            {memberOptions}
+            <Button variant="primary" className="w-full" onClick={() => setFiltersOpen(false)}>查看成员</Button>
+          </div>
+        </MobileBottomSheet>
+      </> : memberOptions}
+    </div>
     <div className="exec-workspace-layout"><section className="exec-canvas-panel"><nav className="exec-crumbs" aria-label="团队洞察导航">{/* 在最外层没有地方可返回，就不摆一颗灰掉的返回 */}{currentStack.length > 1 && <button onClick={() => back()}><ArrowLeft size={15} />返回</button>}{currentStack.map((entry, index) => <span className="exec-crumb-item" key={`${entry.kind}:${index}`}>{currentStack.length > 1 && <span>/</span>}{index === currentStack.length - 1 ? <strong title={labelFor(entry)}>{avatarFor(entry)}{labelFor(entry)}</strong> : <button onClick={() => back(index)}>{avatarFor(entry)}{labelFor(entry)}</button>}</span>)}<span className="exec-canvas-window" title={`${data.meta.from ?? '历史起点'} 至 ${data.meta.to}`}>{windowLabel}</span><button className="exec-report-link" onClick={() => open({ kind: 'report' })}><LayoutGrid size={13} />完整分析</button></nav><div className="exec-canvas" ref={canvas} key={windowKey} style={{ overscrollBehavior: 'contain' }}><div className="exec-view" key={`${place.kind}:${labelFor(place)}`}>{views[place.kind]()}</div></div></section>
       <aside className={`exec-attention-rail ${railOpen ? 'open' : ''}`}><button className="exec-rail-heading" onClick={() => setRailOpen(previous => !previous)} aria-expanded={railOpen}><h2>需要查看</h2><span className="failed">{criticalCount} 项待处理</span><span className="backlog">{attention.length - criticalCount} 项观察</span><ChevronDown size={15} /></button><section className="exec-participation"><header><b>参与概览</b><span>当前窗口</span></header><div className="exec-participation-row"><span /><span>有记录</span><span>暂无</span></div>{groups.map(group => <button className="exec-participation-row" key={group.id} onClick={() => open({ kind: 'group', id: group.id })}><span>{group.name}</span><b>{group.activeMembers}</b><span className="exec-no-record-count">{group.totalMembers - group.activeMembers}</span></button>)}<p>成员可属于多个团队，分类人数不直接相加。</p></section><div className="exec-attention-list" style={{ overscrollBehavior: 'contain' }}>{attention.map(item => <button key={item.key} className={`exec-attention ${SEVERITY[item.severity].className} ${place.kind === 'attention' && place.key === item.key ? 'selected' : ''}`} onClick={() => open({ kind: 'attention', key: item.key })}><span><span className={`exec-glyph ${SEVERITY[item.severity].className}`} /><strong>{item.title}</strong></span>{peopleChips(attentionPeople(item))}<p>{masked ? '包含成员信息，展开详情查看；分享前请核对。' : item.evidence}</p><small>查看依据与下一步<ChevronRight size={12} /></small></button>)}{!attention.length && <div className="exec-rail-empty">当前窗口未触发关注规则。</div>}</div><footer className="exec-rail-foot"><Info size={14} /><p>所有数字来自实际统计。缺失项保留“—”，暂无产出或调用不标成异常。</p><button onClick={() => open({ kind: 'notes' })}>查看口径</button></footer></aside>
     </div>

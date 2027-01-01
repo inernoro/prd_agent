@@ -455,7 +455,7 @@ function TypingPanel({ text }: { text: string }) {
     <div className="mb-6 rounded-[14px] bg-token-nested p-4">
       <p className="mb-2 text-[12px] text-token-muted">正在写，已有 {text.length} 字</p>
       <div className="whitespace-pre-wrap break-words text-[13px] leading-6 text-token-secondary">
-        <StreamingText text={tailLines} streaming mode="blur" cursor={false} />
+        <StreamingText text={tailLines} streaming cursor={false} />
       </div>
     </div>
   );

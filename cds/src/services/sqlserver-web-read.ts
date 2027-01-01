@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import type { IShellExecutor } from '../types.js';
 import { webReadLimits, webReadMinutes, type SqlWebAccess, type SqlWebRows, type SqlWebTable } from '../shared/sqlserver-web-read.js';
+import { isSensitiveKey, looksLikeSecretBearingValue, maskSecrets } from './secret-masker.js';
 import { sqlServerClient, validatedName } from './sqlserver-database-approval.js';
 import type { previewReadGrants } from './sqlserver-preview.js';
 
@@ -126,6 +127,18 @@ IF @cols IS NULL THROW 51000, 'No supported columns', 1;
 DECLARE @query nvarchar(max) = N'SET @rows = (SELECT TOP (@n) ' + @cols + N' FROM ' + @table + N' FOR JSON PATH, INCLUDE_NULL_VALUES)';
 EXEC sys.sp_executesql @query, N'@n int, @rows nvarchar(max) OUTPUT', @n = ${limit}, @rows = @rows OUTPUT;
 SET @result = (SELECT JSON_QUERY(@names) AS columns, JSON_QUERY(COALESCE(@rows, N'[]')) AS rows FOR JSON PATH, WITHOUT_ARRAY_WRAPPER);`;
+}
+
+/** Extra redaction for samples delivered to an agent. Browser access keeps its own response contract. */
+export function maskedTaskSample(result: SqlWebRows, limit: number): SqlWebRows {
+  const personal = /phone|mobile|e[_-]?mail|address|passport|id[_-]?card|real[_-]?name|身份证|姓名|住址|地址|手机|电话|邮箱/i;
+  const hidden = result.columns.map(name => isSensitiveKey(name) || personal.test(name));
+  const rows = result.rows.slice(0, limit).map(row => row.map((value, i) => {
+    if (value == null) return null;
+    if (hidden[i] || looksLikeSecretBearingValue(value)) return '***';
+    return maskSecrets(value);
+  }));
+  return { columns: result.columns.map(name => maskSecrets(name)), rows };
 }
 
 type Access = SqlWebAccess & {

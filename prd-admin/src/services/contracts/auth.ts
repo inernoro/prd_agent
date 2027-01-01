@@ -30,7 +30,17 @@ export type SsoLoginOption = {
   redirectUri: string;
 };
 
+export type LoginMethod = 'miduo-planet' | 'passkey' | 'google' | 'cds';
+
+export type LoginPageSettings = {
+  title: string;
+  notice: string;
+  methodOrder: LoginMethod[];
+  methodLabels?: Partial<Record<LoginMethod, string>>;
+};
+
 export type SsoOptionsResponse = {
+  loginPage?: LoginPageSettings | null;
   items: SsoLoginOption[];
   passwordLoginDisabled: boolean;
   passkeyEnabled?: boolean;

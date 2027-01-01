@@ -21,6 +21,23 @@ beforeEach(() => { auth.isAuthenticated = true; auth.isRoot = false; auth.permis
 afterEach(async () => { if (root) await act(async () => root.unmount()); container?.remove(); });
 
 describe('公开库原生阅读与已发布阅读的连续性', () => {
+  it('对话笔记打开时沿用保存的标题，显式选择正文后才展示首行', async () => {
+    const note = { ...fixture(false), title: '骑行清单', metadata: { kind: 'chat-note' }, summary: '集合点：青松桥\n人数：30' };
+    container = document.createElement('div'); document.body.appendChild(container); root = createRoot(container);
+    await act(async () => root.render(<MemoryRouter><LibraryDocReader entries={[note]} primaryEntryId="doc"
+      loadContent={async () => ({ text: note.summary, fileUrl: null, contentType: 'text/markdown' })} /></MemoryRouter>));
+    const labels = () => [...container.querySelectorAll('button')].map(b => b.textContent).join(' ');
+    const mode = () => container.querySelector<HTMLButtonElement>('button[title*="点击切换"]')!;
+    expect(labels()).toContain('骑行清单');
+    expect(labels()).not.toContain('集合点');
+    expect(mode().title).toContain('当前：文件名');
+    await act(async () => mode().click());
+    expect(labels()).toContain('集合点：青松桥');
+    expect(mode().title).toContain('当前：正文标题');
+    await act(async () => mode().click());
+    expect(labels()).toContain('骑行清单');
+  });
+
   it('深层主文档位于后续根批次和子批次时，祖先与选中行仍会挂载', async () => {
     const roots = Array.from({ length: 220 }, (_, i) => ({ ...fixture(false), id: `r${i}`, title: `根${String(i).padStart(3, '0')}`, isFolder: true }));
     const folders = Array.from({ length: 220 }, (_, i) => ({ ...fixture(false), id: `f${i}`, title: `子${String(i).padStart(3, '0')}`, parentId: 'r219', isFolder: true }));

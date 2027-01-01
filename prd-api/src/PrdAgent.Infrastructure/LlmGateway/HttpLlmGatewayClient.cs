@@ -177,7 +177,10 @@ public sealed class HttpLlmGatewayClient
         [EnumeratorCancellation] CancellationToken ct = default)
     {
         request = TagHttpTransport(request);
-        HttpClient http = CreateHttp(infiniteTimeout: true);
+        using var http = CreateHttp(infiniteTimeout: true);
+        using var reqMsg = new HttpRequestMessage(HttpMethod.Post, $"{_baseUrl}/gw/v1/stream");
+        var dispatched = false;
+        var terminal = false;
         HttpResponseMessage? resp = null;
         Stream? stream = null;
         StreamReader? reader = null;
@@ -185,13 +188,14 @@ public sealed class HttpLlmGatewayClient
         string? earlyErrorCode = null;
         try
         {
-            using var reqMsg = new HttpRequestMessage(HttpMethod.Post, $"{_baseUrl}/gw/v1/stream");
             reqMsg.Headers.Remove("X-Gateway-Key");
             reqMsg.Headers.Add("X-Gateway-Key", _gatewayKey);
             ApplyRoutingHeaders(reqMsg, request.AppCallerCode, request.Context);
             await AuthorizedGatewayRequest.PrepareAsync(reqMsg, _taskAuthorizer, request.AppCallerCode, request.Context, ct);
             reqMsg.Content = JsonBody(request);
 
+            ct.ThrowIfCancellationRequested();
+            dispatched = true;
             resp = await http.SendAsync(reqMsg, HttpCompletionOption.ResponseHeadersRead, ct);
             if (!resp.IsSuccessStatusCode)
             {
@@ -203,6 +207,14 @@ public sealed class HttpLlmGatewayClient
                 stream = await resp.Content.ReadAsStreamAsync(ct);
                 reader = new StreamReader(stream, Encoding.UTF8);
             }
+        }
+        catch (Exception) when (ct.IsCancellationRequested && request.AppCallerCode == AppCallerRegistry.ChatAgent.Conversation)
+        {
+            reader?.Dispose();
+            stream?.Dispose();
+            resp?.Dispose();
+            if (dispatched) await CancelChatStreamAsync(http, reqMsg);
+            throw new OperationCanceledException(ct);
         }
         catch (TaskExecutionAdmissionException ex)
         {
@@ -227,7 +239,6 @@ public sealed class HttpLlmGatewayClient
             reader?.Dispose();
             stream?.Dispose();
             resp?.Dispose();
-            http.Dispose();
             yield return GatewayStreamChunk.Fail(earlyError, earlyErrorCode);
             yield break;
         }
@@ -251,6 +262,7 @@ public sealed class HttpLlmGatewayClient
                 }
                 if (chunk != null)
                 {
+                    terminal |= chunk.Type is GatewayChunkType.Done or GatewayChunkType.Error;
                     if (chunk.Type == GatewayChunkType.Error || chunk.Resolution?.BillingAlerts?.Count > 0)
                     {
                         await GatewayQuotaAlertPolicy.NotifyIfNeededAsync(
@@ -271,7 +283,30 @@ public sealed class HttpLlmGatewayClient
             reader?.Dispose();
             stream?.Dispose();
             resp?.Dispose();
-            http.Dispose();
+            // 前端断开只取消订阅。这里的 ct 属于后台轮次，只有主动停止或轮次终止才会触发。
+            if (!terminal && ct.IsCancellationRequested) await CancelChatStreamAsync(http, reqMsg);
+        }
+    }
+
+    private async Task CancelChatStreamAsync(HttpClient http, HttpRequestMessage stream)
+    {
+        using var cancel = AuthorizedGatewayRequest.CreateChatCancellation(stream);
+        if (cancel is null) return;
+        var requestId = cancel.Headers.GetValues("X-Request-Id").Single();
+        try
+        {
+            // 原 token 已取消。给独立的控制请求一个短时限，不重发模型请求。
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+            using var response = await http.SendAsync(cancel, HttpCompletionOption.ResponseHeadersRead, deadline.Token);
+            if (response.StatusCode == System.Net.HttpStatusCode.Accepted)
+                _logger.LogInformation("对话网关已接收停止指令 requestId={RequestId}", requestId);
+            else if (response.StatusCode != System.Net.HttpStatusCode.NotFound)
+                _logger.LogWarning("对话网关未接收停止指令 requestId={RequestId} status={Status}", requestId, (int)response.StatusCode);
+        }
+        catch (Exception ex)
+        {
+            // 避免控制请求的异常把用户主动停止变成模型失败。
+            _logger.LogWarning(ex, "对话网关停止指令发送失败 requestId={RequestId}", requestId);
         }
     }
 

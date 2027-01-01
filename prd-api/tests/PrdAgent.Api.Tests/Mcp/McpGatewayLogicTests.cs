@@ -239,6 +239,40 @@ public class McpGatewayLogicTests
     }
 
     [Fact]
+    public void PublisherRetireNode_RequiresSnapshotAndRespectsDeleteProtection()
+    {
+        var tool = McpBuiltinTools.All.Single(t => t.Name == "map_kb_publisher_retire_node");
+        tool.RequiredScope.ShouldBe(McpCapabilityCatalog.ScopeDocStoreWrite);
+        tool.Method.ShouldBe("POST");
+        McpDestructiveActions.IsBlockedUnderReadOnly(tool.Method, tool.PathTemplate).ShouldBeTrue();
+        McpDestructiveActions.IsBlockedUnderNoDelete(tool.Method, tool.PathTemplate).ShouldBeTrue();
+
+        var snapshot = new JsonObject
+        {
+            ["publisher"] = "manual", ["runId"] = "run-1", ["expectedUpdatedAt"] = "2026-12-01T00:00:00Z",
+            ["expectedSha256"] = new string('a', 64), ["expectedMetadataSha256"] = new string('b', 64),
+            ["expectedLastAppliedSha256"] = new string('a', 64)
+        };
+        var args = snapshot.DeepClone().AsObject();
+        args["storeId"] = "store-1";
+        args["sourceId"] = "chapter-1";
+        var (path, body, err) = McpGatewayController.BuildBuiltinRequest(tool, args);
+        err.ShouldBeNull();
+        path.ShouldBe("/api/open/document-store/publisher/stores/store-1/nodes/chapter-1/retire");
+        JsonNode.DeepEquals(snapshot, body).ShouldBeTrue();
+        McpDestructiveActions.IsBlockedUnderNoDelete(tool.Method, path).ShouldBeTrue();
+        McpDestructiveActions.IsBlockedUnderNoDelete(tool.Method, "/api/open/other/retire").ShouldBeFalse();
+        foreach (var field in args)
+        {
+            var incomplete = args.DeepClone().AsObject();
+            incomplete.Remove(field.Key);
+            McpGatewayController.BuildBuiltinRequest(tool, incomplete).err.ShouldNotBeNull();
+        }
+        args["force"] = true;
+        McpGatewayController.BuildBuiltinRequest(tool, args).err.ShouldNotBeNull();
+    }
+
+    [Fact]
     public void BuildBuiltinRequest_MissingRequiredParam_ReturnsError()
     {
         var tool = McpBuiltinTools.All.First(t => t.Name == "knowledge_base_read_entry");

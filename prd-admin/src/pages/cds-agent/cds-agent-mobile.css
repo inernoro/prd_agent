@@ -1,0 +1,52 @@
+/* 会话、消息和进展各用同一块空间。键盘或长提示压缩可用高度时允许把输入区滚进来。 */
+@media (max-width: 767px) {
+  .agent-simple { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+  .agent-mobile-nav { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .agent-mobile-nav > button, .agent-simple summary {
+    min-height: 44px; min-width: 44px; font-size: 13px; font-weight: 600; color: var(--text-secondary);
+  }
+  .agent-simple .agent-panes {
+    display: flex; flex: 1; flex-direction: column; min-width: 0; gap: 0; overflow: hidden;
+  }
+  .agent-panes > :is(main, aside) { width: 100%; min-width: 0; height: 100%; overflow: auto; overflow-wrap: anywhere; }
+  .agent-simple:not([data-pane="sessions"]) .agent-panes > aside:first-child,
+  .agent-simple:not([data-pane="progress"]) .agent-panes > aside:last-child,
+  .agent-simple:not([data-pane="chat"]) .agent-panes > main { display: none; }
+  .agent-panes > aside:first-child :is(label, button) { min-height: 44px; min-width: 44px; }
+  .agent-chat-heading { flex-wrap: nowrap; flex: none; gap: 6px; padding-bottom: 0; }
+  .agent-chat-heading > :first-child { flex: 1; }
+  .agent-chat-heading h1 { font-size: 14px; }
+  .agent-chat-heading > :last-child { flex: none; gap: 4px; }
+  .agent-chat-heading button { min-width: 44px; min-height: 44px; }
+  .agent-conversation { min-height: 88px; margin: 0 auto; padding: 10px 2px; }
+  .agent-conversation > .h-full { height: auto; min-height: 100%; gap: 8px; }
+  .agent-conversation h2 { font-size: 16px; }
+  .agent-compose { position: relative; padding: 0 0 4px; }
+  .agent-compose > .mx-auto { padding: 10px; }
+  .agent-compose textarea { display: block; scroll-margin-block: 64px; }
+  .agent-compose summary { line-height: 44px; cursor: pointer; }
+  .agent-suggestions { width: fit-content; max-width: 100%; }
+  .agent-suggestions button { min-height: 44px; text-align: left; }
+  .agent-lite { color: var(--text-secondary); font-size: 13px; line-height: 1.55; }
+  .agent-lite p { margin-bottom: 8px; }
+  .agent-suggestions:not([open]) + div .agent-lite:not([open]) summary {
+    position: absolute; top: 0; right: 4px;
+  }
+  .agent-compose-tools { display: flex; flex-wrap: wrap; gap: 6px; }
+  .agent-compose-tools > :first-child { padding: 0; }
+  .agent-compose-tools > :first-child button { min-width: 44px; min-height: 44px; font-size: 13px; padding-inline: 7px; }
+  .agent-compose-tools > button { min-width: 44px; min-height: 44px; margin-inline-start: auto; }
+  .agent-compose-tools > button + button { margin-inline-start: 0; }
+  .agent-compose-space { display: none; }
+  .agent-compose-tools > :is(input, select, span) {
+    display: inline-flex; height: 44px; min-width: 0; max-width: 100%; flex: 1 0 100%; order: -1;
+    font-size: 14px; align-items: center;
+  }
+  .agent-compose-tools > input { font-size: 16px; }
+  .agent-compose-tools > select:disabled { display: none; }
+}
+@media (max-width: 767px) and (max-height: 640px) {
+  .agent-conversation { min-height: 64px; padding-block: 4px; }
+  .agent-chat-heading { margin-block: 0; }
+  .agent-compose > .mx-auto { padding-block: 6px; }
+}

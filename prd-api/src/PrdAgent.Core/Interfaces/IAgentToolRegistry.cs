@@ -54,6 +54,10 @@ public interface IAgentToolRegistry
 /// <summary>工具被调用时的上下文（runId / appCallerCode / 调用源 sidecar 名等）。</summary>
 public sealed class AgentToolInvocationContext
 {
+    /// <summary>仅由进程内会话执行器提供。HTTP 回调断开不代表用户要求停止。</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public CancellationToken TurnCancellation { get; init; }
+
     public string RunId { get; init; } = string.Empty;
     public string? AppCallerCode { get; init; }
     public string? SidecarName { get; init; }

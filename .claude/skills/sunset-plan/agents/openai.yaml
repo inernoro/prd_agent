@@ -1,0 +1,4 @@
+interface:
+  display_name: "Sunset Plan · 凋零计划（生生不息）"
+  short_description: "让过程自然凋零、价值持续沉淀、能力不断生长：凋零体检、经验入仓、零历史接力盲测与受控收尾"
+  default_prompt: "使用 $sunset-plan 对当前会话或阶段执行只读凋零体检：对照五原则与红黄灯盘点待沉淀经验、过时约定与临时资源归属依赖，给出最小沉淀与零历史接力方案待确认。"

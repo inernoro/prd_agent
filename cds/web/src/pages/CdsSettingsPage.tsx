@@ -6,8 +6,9 @@ import { useSearchParams } from 'react-router-dom';
 import { SettingsLoadingContext, SettingsPageSkeleton, SystemSettingsContentSkeleton } from '@/components/skeletons/SettingsSkeleton';
 import { Activity, BellRing, Boxes, Database, Github, History, KeyRound, Monitor, Network, Plug, Save, ServerCog, Settings, ShieldAlert, ShieldCheck, TerminalSquare, Timer, Users, Wrench } from 'lucide-react';
 
-import { AppShell, ConsoleAuthContext, Crumb, TopBar, Workspace, canManageSystemSettings, type ShellAuthStatus } from '@/components/layout/AppShell';
+import { AppShell, ConsoleAuthContext, Crumb, TopBar, Workspace, canManageSystemSettings, useShellPhone, type ShellAuthStatus } from '@/components/layout/AppShell';
 import { DisclosurePanel } from '@/components/ui/disclosure-panel';
+import './cds-settings/agent-keys-mobile.css';
 import { ButtonSizeProvider } from '@/components/ui/button';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { fetchAuthPublicStatus, type CdsAuthPublicStatus } from '@/lib/api';
@@ -310,6 +311,8 @@ export function CdsSettingsPage(): JSX.Element {
   const { status: viewerStatus, pending: viewerPending, retry: retryViewer } = useContext(ConsoleAuthContext);
   const canManageSettings = canManageSystemSettings(viewerStatus);
   const activeTab = settingsTabForViewer(requestedTab, canManageSettings);
+  const phoneKeys = useShellPhone() && activeTab === 'access-keys';
+  const [keyActions, setKeyActions] = useState<HTMLDivElement | null>(null);
   const tabsListRef = useSettingsTabVisibility(activeTab);
   const [toast, setToast] = useState('');
   // null = 探测中;'probe-failed' = 没问出来。**探测失败不等于「认证未启用」**:
@@ -352,6 +355,9 @@ export function CdsSettingsPage(): JSX.Element {
     { label: '接入', items: tabs.filter(tab => tab.value === 'my-account') },
     { label: '观测', items: tabs.filter(tab => tab.value === 'activity') },
   ] satisfies TabGroup[];
+  const directory = <SettingsDirectory groups={visibleTabGroups} value={activeTab} label="CDS 系统设置目录"
+    compact={phoneKeys} minHeight={['users', 'auth', 'my-account', 'activity'].includes(activeTab) ? 52 : undefined}
+    onChange={value => setActiveTab(value as TabValue)} />;
 
   useEffect(() => {
     if (!viewerStatus) return;
@@ -375,7 +381,8 @@ export function CdsSettingsPage(): JSX.Element {
       active="cds-settings"
       topbar={
         <TopBar
-          left={
+          mobilePrimary={phoneKeys ? <div className="ak-actions" ref={setKeyActions} /> : undefined}
+          left={phoneKeys ? directory :
             <Crumb
               items={[
                 { label: 'CDS', href: '/project-list' },
@@ -412,10 +419,8 @@ export function CdsSettingsPage(): JSX.Element {
           onValueChange={(value) => setActiveTab(value as TabValue)}
           className="cds-settings-shell"
         >
-          <div className="cds-settings-layout">
-            <SettingsDirectory groups={visibleTabGroups} value={activeTab} label="CDS 系统设置目录"
-              minHeight={['users', 'auth', 'my-account', 'activity'].includes(activeTab) ? 52 : undefined}
-              onChange={value => setActiveTab(value as TabValue)} />
+          <div className={phoneKeys ? 'cds-settings-layout ak-phone-layout' : 'cds-settings-layout'}>
+            {phoneKeys ? null : directory}
               <div className="cds-settings-desktop-directory">
               <TabsList ref={tabsListRef} aria-label="CDS 系统设置分区" className="cds-settings-nav cds-settings-rail">
               <div className="cds-settings-rail-head">
@@ -497,7 +502,7 @@ export function CdsSettingsPage(): JSX.Element {
                   )}
                 </TabsContent>
                 <TabsContent value="access-keys">
-                  {activeTab === 'access-keys' ? <AccessKeysTab onToast={setToast} /> : null}
+                  {activeTab === 'access-keys' ? <AccessKeysTab onToast={setToast} mobileActions={phoneKeys ? keyActions : null} /> : null}
                 </TabsContent>
                 <TabsContent value="identity">
                   {activeTab === 'identity' ? <IdentityTab onToast={setToast} /> : null}

@@ -520,12 +520,20 @@ public sealed class AdminPushNotificationService
             var canReceiveGateway = _audience is not null && await _audience.CanReceiveGatewayAsync(userId, ct);
             while (await candidateCursor.MoveNextAsync(ct))
             {
-                foreach (var candidate in candidateCursor.Current)
+                var eligible = candidateCursor.Current.Where(candidate =>
+                    (canReceiveAdmin || AdminNotificationSourceCatalog.ResolveSection(
+                        candidate.Source, candidate.Section, candidate.TargetUserId) != AdminNotificationSections.Admin)
+                    && (canReceiveGateway || !AdminNotificationAudience.RequiresGatewayObjectPermission(candidate))
+                    && subscriptions.Any(subscription => MatchesTopic(subscription.TopicKey, candidate))).ToList();
+                var faultDeliveryKeys = await LoadDeliveredFaultKeysAsync(userId, eligible, ct);
+                foreach (var candidate in eligible)
                 {
-                    if (!canReceiveAdmin && AdminNotificationSourceCatalog.ResolveSection(candidate.Source, candidate.Section, candidate.TargetUserId) == AdminNotificationSections.Admin)
+                    // 单独保留恢复事实。外发需要当前收件人这一轮失联的实际成功回执。
+                    if (RequiresDeliveredFault(candidate)
+                        && (candidate.RecoveryOfNotificationId is not { Length: > 0 } faultId
+                            || candidate.RecoveryOfPushEpisode is not long faultEpisode
+                            || !faultDeliveryKeys.Contains(DeliveryKey(faultId, faultEpisode))))
                         continue;
-                    if (!canReceiveGateway && AdminNotificationAudience.RequiresGatewayObjectPermission(candidate)) continue;
-                    if (!subscriptions.Any(subscription => MatchesTopic(subscription.TopicKey, candidate))) continue;
                     if (candidates.Count < MaxCandidateNotificationsPerRecipient) candidates.Add(candidate);
                     else if (IsFreshUrgent(candidate, budget))
                     {
@@ -656,7 +664,44 @@ public sealed class AdminPushNotificationService
                 Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new[] { notice.Source, notice.Id }))))));
 
     private static string DeliveryKey(AdminNotification notification)
-        => $"{notification.Id}:episode:{notification.PushEpisode.ToString(System.Globalization.CultureInfo.InvariantCulture)}";
+        => DeliveryKey(notification.Id, notification.PushEpisode);
+
+    private static string DeliveryKey(string notificationId, long episode)
+        => $"{notificationId}:episode:{episode.ToString(System.Globalization.CultureInfo.InvariantCulture)}";
+
+    // 两个来源的 success 都是恢复，旧记录可能没有 IncidentState，不能因此绕过配对。
+    private static bool RequiresDeliveredFault(AdminNotification notice)
+        => notice.Level == "success" && notice.Source is "gateway-alert" or "model-pool-probe";
+
+    private async Task<HashSet<string>> LoadDeliveredFaultKeysAsync(
+        string userId, List<AdminNotification> notices, CancellationToken ct)
+    {
+        var faults = notices.Where(n => RequiresDeliveredFault(n)
+            && !string.IsNullOrWhiteSpace(n.RecoveryOfNotificationId)
+            && n.RecoveryOfPushEpisode is >= 0).ToList();
+        if (faults.Count == 0) return [];
+
+        // 仅查本页关联的故障轮次。旧回执没有轮次键，只能为第 0 轮作证。
+        var keys = faults.Select(n => DeliveryKey(n.RecoveryOfNotificationId!, n.RecoveryOfPushEpisode!.Value))
+            .ToHashSet(StringComparer.Ordinal);
+        var legacyIds = faults.Where(n => n.RecoveryOfPushEpisode == 0)
+            .Select(n => n.RecoveryOfNotificationId!).Distinct().ToList();
+        var filter = Builders<AdminPushDeliveryLog>.Filter;
+        var matches = filter.AnyIn(l => l.CoveredNotificationDeliveryKeys, keys);
+        if (legacyIds.Count > 0)
+            matches |= filter.Exists($"{nameof(AdminPushDeliveryLog.CoveredNotificationDeliveryKeys)}.0", false)
+                & (filter.In(l => l.NotificationId, legacyIds) | filter.AnyIn(l => l.CoveredNotificationIds, legacyIds));
+        var receipts = await _db.AdminPushDeliveryLogs
+            .Find(filter.Where(l => l.UserId == userId && l.Success && l.Method != "BASELINE") & matches)
+            .Project<AdminPushDeliveryLog>(Builders<AdminPushDeliveryLog>.Projection
+                .Include(l => l.NotificationId).Include(l => l.CoveredNotificationIds)
+                .Include(l => l.CoveredNotificationDeliveryKeys))
+            .ToListAsync(ct);
+        return receipts.SelectMany(log => log.CoveredNotificationDeliveryKeys is { Count: > 0 }
+                ? log.CoveredNotificationDeliveryKeys
+                : (log.CoveredNotificationIds ?? []).Append(log.NotificationId).Select(id => DeliveryKey(id, 0)))
+            .Where(keys.Contains).ToHashSet(StringComparer.Ordinal);
+    }
 
     private static bool CoversDelivery(AdminPushDeliveryLog log, AdminNotification notification)
         => log.CoveredNotificationDeliveryKeys is { Count: > 0 }

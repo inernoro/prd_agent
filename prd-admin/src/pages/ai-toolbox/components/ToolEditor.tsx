@@ -1,6 +1,7 @@
 import { useShallow } from 'zustand/react/shallow';
 import { useState, useMemo, useEffect, useRef } from 'react';
 import { TabBar } from '@/components/design/TabBar';
+import { AiComposer } from '@/components/design/AiComposer';
 import { Button } from '@/components/design/Button';
 import { Surface } from '@/components/design/Surface';
 import { useToolboxStore } from '@/stores/toolboxStore';
@@ -22,7 +23,6 @@ import {
   User,
   Zap,
   Settings,
-  Send,
   FileText,
   Palette,
   PenTool,
@@ -1134,7 +1134,7 @@ export function ToolEditor() {
                   <div className="flex flex-wrap gap-2">
                     {form.conversationStarters.filter(Boolean).map((starter, i) => (
                       <button
-                        key={i}
+                        key={i} type="button" onClick={() => setPreviewInput(starter)}
                         className="px-3 py-1.5 rounded-full text-[11px] transition-all hover:scale-105"
                         style={{
                           background: `linear-gradient(135deg, hsla(${currentIconHue}, 70%, 50%, 0.12) 0%, hsla(${currentIconHue}, 70%, 30%, 0.08) 100%)`,
@@ -1152,21 +1152,9 @@ export function ToolEditor() {
 
             {/* 预览输入框 */}
             <div className="bg-token-nested border-t border-token-subtle p-3">
-              <div className="surface-inset flex items-center gap-2 px-3 py-2.5 rounded-xl">
-                <input
-                  type="text"
-                  value={previewInput}
-                  onChange={(e) => setPreviewInput(e.target.value)}
-                  placeholder="输入消息..."
-                  className="text-token-primary flex-1 bg-transparent text-[12px] outline-none"
-                />
-                <button
-                  className="p-1.5 rounded-lg transition-all hover-bg-soft"
-                  style={{ color: 'var(--accent-primary)' }}
-                >
-                  <Send size={14} />
-                </button>
-              </div>
+              <AiComposer value={previewInput} onChange={setPreviewInput} label="工具输入预览"
+                placeholder="仅预览，不会发送" disabled multilineOnly onSubmit={() => {}}
+                title="保存后可进入工具对话" />
             </div>
           </Surface>
         </div>

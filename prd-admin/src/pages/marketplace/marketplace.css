@@ -107,6 +107,11 @@
 }
 @media (max-width: 767px) {
   .marketplace-mobile-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 8px 0; }
+  .marketplace-primary-actions .marketplace-connect-button,
+  .marketplace-workspace-toolbar button[aria-expanded] {
+    min-height: var(--mobile-min-touch);
+    min-width: var(--mobile-min-touch);
+  }
   .marketplace-workspace-toolbar { flex-wrap: nowrap; gap: 6px; padding: 8px; }
   .marketplace-workspace-search { order: 0; flex: 1 1 0; }
   .marketplace-workspace-toolbar > button { padding-right: 9px; padding-left: 9px; }

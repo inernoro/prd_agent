@@ -111,10 +111,14 @@ import { SqlConsoleExecutionError, type SqlConsoleResult } from '../services/sql
 import { executeSqlConsole, type SqlConsoleOptions } from '../services/sql-console-executor.js';
 import { RESOURCE_TCP_PROXY_SCRIPT, resourceTcpAccessConfig } from '../services/resource-tcp-access.js';
 import { databaseApprovalBinding } from '../services/database-approval-binding.js';
+import { mongoMemorySample, mongoMemoryScript, mongoOffset, mongoPage, mongoPageScript } from '../services/mongo-read.js';
 import { UnsupportedDatabaseApproval } from '../services/operator-approval.js';
 import { DatabaseApprovalError } from '../services/operator-receipt.js';
-import { SqlServerWebReads, WebReadError } from '../services/sqlserver-web-read.js';
-import { previewReadGrants, attachSqlServerPreview, requiresLocalSqlServerPreview, sqlServerPreviewOperation, sqlServerUpgradeOperation, previewSchema } from '../services/sqlserver-preview.js';
+import { taskCheck } from './task-access.js';
+import { PlanningError } from '../services/engineering-planning-input.js';
+import { webReadLimits } from '../shared/sqlserver-web-read.js';
+import { maskedTaskSample, SqlServerWebReads, WebReadError } from '../services/sqlserver-web-read.js';
+import { previewReadGrants, attachSqlServerPreview, requiresLocalSqlServerPreview, sqlServerPreviewOperation, sqlServerMaintenanceOperations, sqlServerUpgradeOperation, previewSchema } from '../services/sqlserver-preview.js';
 import { inspectSqlServerTarget, createSqlServerDatabase, resolveSqlServerCreation } from '../services/sqlserver-database-approval.js';
 import { operatorOpRegistry } from '../services/operator-console.js';
 import { explainMissingTable, foreignSchemaRefusal } from '../services/db-error-explain.js';
@@ -235,7 +239,8 @@ import { DeploymentRunService, type BeginDeploymentRunInput } from '../services/
 import { DEPLOYMENT_RUN_TERMINAL_STATUSES } from '../services/deployment-run.js';
 import type { DeploymentVersionService } from '../services/deployment-version.js';
 import type { ManagedProjectPlan, ManagedProjectService } from '../services/managed-project.js';
-import { classifyDeploymentFailure, collectEvidenceRefs, storageDeclarationFailureByCode, storageDeclarationReason } from '../services/deployment-failure-classifier.js';
+import { classifyDeploymentFailure, collectEvidenceRefs, sqlServerUpgradeFailure, storageDeclarationFailureByCode, storageDeclarationReason } from '../services/deployment-failure-classifier.js';
+import { sqlServerUpgradeReview } from '../shared/healing.js';
 import type { DeploymentFailure, DeploymentRun, DeploymentRunStatus, DeploymentRunTrigger } from '../types.js';
 import {
   buildSecureMongoDockerInvocation,
@@ -3096,10 +3101,18 @@ export function createBranchRouter(deps: RouterDeps): Router {
     stateService.save([{ kind: 'branches', id }, { kind: 'global' }]);
   }
 
-  function failDeploymentRun(runId: string | undefined, message: string | DeploymentFailure, phase: string, error?: unknown): void {
+  function failDeploymentRun(runId: string | undefined, message: string | DeploymentFailure, phase: string,
+    error?: unknown, upgradeProfileId?: string): void {
     if (!deploymentRunService || !runId) return;
     const run = deploymentRunService.get(runId);
     if (!run || run.status === 'running' || run.status === 'failed' || run.status === 'cancelled') return;
+    // A sibling timeout or a later finalization error cannot make a migration safe to repeat.
+    if (upgradeProfileId || (error instanceof DatabaseApprovalError && error.code === sqlServerUpgradeReview.code)) {
+      const profile = upgradeProfileId || run.profileId;
+      deploymentRunService.fail(runId, { ...sqlServerUpgradeFailure(phase, profile),
+        evidenceRefs: collectEvidenceRefs(run, profile ? [`service:${run.branchId}:${profile}`] : []) });
+      return;
+    }
     if (error instanceof DeploymentPhaseTimeout) {
       deploymentRunService.fail(runId, { ...error.failure, evidenceRefs: collectEvidenceRefs(run) });
       return;
@@ -8522,7 +8535,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
   ]);
 
   // 解析 Mongo Console 命令：只读 find 免权限，受控写需 data-write，灾难操作一律禁止。
-  function normalizeMongoConsoleCommand(commandInput: unknown): { collection: string; verb: string; isWrite: boolean; script: string } {
+  function normalizeMongoConsoleCommand(commandInput: unknown, offset?: number): { collection: string; verb: string; isWrite: boolean; script: string; limit?: number } {
     const command = String(commandInput || '').trim();
     if (!command) throw new Error('MongoDB 命令不能为空');
     if (command.length > 20_000) throw new Error('MongoDB 命令过长（上限 20KB）');
@@ -8594,9 +8607,16 @@ export function createBranchRouter(deps: RouterDeps): Router {
       if (!Number.isFinite(limitRaw) || limitRaw < 1 || limitRaw > 100) {
         throw new Error('MongoDB limit 必须在 1-100 之间');
       }
+      if (offset !== undefined && !/\.skip\s*\(/.test(codeSkeleton)) {
+        const find = withoutTrailing.replace(/\.limit\s*\(\s*\d{1,3}\s*\)\s*$/, '');
+        const cursor = /\.sort\s*\(/.test(codeSkeleton) ? find : find + '.sort({_id: 1})';
+        return { collection, verb, isWrite: false, limit: limitRaw, script: mongoPageScript(cursor, limitRaw, offset) };
+      }
+      if (offset) throw new Error('请移除命令中的 skip 后再使用翻页起点。');
       return { collection, verb, isWrite: false, script: `JSON.stringify((${withoutTrailing}).toArray())` };
     }
 
+    if (offset) throw new Error('只有 find 查询支持翻页。');
     // findOne/countDocuments/estimatedDocumentCount/distinct：返回值可直接 JSON 序列化
     return { collection, verb, isWrite: false, script: `JSON.stringify((${withoutTrailing}))` };
   }
@@ -11237,6 +11257,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
 
   operatorOpRegistry.register(sqlServerPreviewOperation({ shell, config, stateService }));
   operatorOpRegistry.register(sqlServerUpgradeOperation({ shell, config, stateService }));
+  for (const operation of sqlServerMaintenanceOperations({ shell, config, stateService })) operatorOpRegistry.register(operation);
 
   operatorOpRegistry.register({
     id: 'database.sql',
@@ -11501,14 +11522,16 @@ export function createBranchRouter(deps: RouterDeps): Router {
       res.status(403).json({ error: '请使用本项目凭据或系统管理员账号核验预览库。' });
       return;
     }
-    const { profile, database } = req.query;
-    if (typeof profile !== 'string' || typeof database !== 'string' || Object.keys(req.query).length !== 2) {
+    const { profile, database, columns } = req.query;
+    if (typeof profile !== 'string' || typeof database !== 'string' ||
+        (columns !== undefined && (typeof columns !== 'string' || !columns || columns.length > 4300)) ||
+        Object.keys(req.query).some(k => !['profile', 'database', 'columns'].includes(k))) {
       res.status(400).json({ error: '请指定已绑定的服务和预览库。' });
       return;
     }
     try {
       const result = await previewSchema({ shell, config, stateService }, { projectId: branch.projectId, branchId: branch.id,
-        profileId: profile, database, resourceId: decodeResourceId(req.params.resourceId) });
+        profileId: profile, database, resourceId: decodeResourceId(req.params.resourceId) }, columns?.split(','));
       res.json(result);
     } catch (error) {
       if (error instanceof DatabaseApprovalError) res.status(409).json({ code: error.code, error: error.message });
@@ -11516,7 +11539,93 @@ export function createBranchRouter(deps: RouterDeps): Router {
     }
   });
 
+  async function readTarget(ctx: NonNullable<Awaited<ReturnType<typeof resolveResourceForRequest>>>,
+    scope: string, admin: boolean, hasProjectAccess: () => boolean) {
+    const { branch, projectId, resource, resourceId } = ctx;
+    const service = structuredClone(getUnifiedResourceInternalRaw(resource) as InfraService);
+    if (service.projectId !== projectId || resourceId !== 'infra:' + service.id) throw new WebReadError(403, '目标实例不属于当前项目。');
+    const grants = admin ? null : previewReadGrants(stateService, branch, resourceId);
+    if (grants && !grants.length) throw new WebReadError(403, '此分支暂无有效的预览库读表授权，请联系项目管理员核对迁移和授权状态。');
+    const project = stateService.getProject(projectId);
+    const branchName = branch.branch;
+    const repoRoot = stateService.getProjectSourceRoot(projectId, config.repoRoot);
+    const gitProject = project?.kind === 'git';
+    const verifyBranch = !admin && gitProject ? () => verifyWebReadBranch(branchName, repoRoot) : undefined;
+    const check = () => {
+      const current = stateService.getBranch(branch.id);
+      const currentProject = stateService.getProject(projectId);
+      if (!hasProjectAccess() || !current || current.projectId !== projectId || current.archive || current.deleting || current.mirror
+          || current.branch !== branchName
+          || (!admin && (isProductionLikeResource(current, resource) || gitProject !== (currentProject?.kind === 'git')
+            || repoRoot !== stateService.getProjectSourceRoot(projectId, config.repoRoot)))
+          || isRemoteExecutorOwned(current.executorId) || !isDeepStrictEqual(service, stateService.getInfraServiceForProjectAndId(projectId, service.id))
+          || (grants && !isDeepStrictEqual(grants, previewReadGrants(stateService, current, resourceId)))) {
+        throw new WebReadError(410, '实例或授权已变化，请重新打开数据库。');
+      }
+    };
+    const containerId = await inspectSqlServerTarget(shell, service, computeCdsInstanceId(config.repoRoot));
+    check();
+    if (verifyBranch) {
+      await verifyBranch();
+      check();
+    }
+    return { shell, containerId, scope, check, grants, verifyBranch };
+  }
+
   const webReads = new SqlServerWebReads();
+  // Use a short-lived server-side read only for the selected table. The browser
+  // session and database credentials never cross the agent API boundary.
+  router.post('/branches/:id/resources/:resourceId/data/sqlserver-sample', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const { database, table, limit } = req.body || {};
+    if (!isDeepStrictEqual(Object.keys(req.body || {}).sort(), ['database', 'limit', 'table'])
+        || !webReadLimits.some(n => n === limit) || Object.keys(req.query).length) {
+      res.status(400).json({ error: 'invalid_sample', message: '只接受指定库表的预设行数，不接受 SQL 或其他参数。' });
+      return;
+    }
+    const branch = stateService.getBranch(req.params.id);
+    const projectId = branch?.projectId;
+    if (!projectId) { res.status(403).json({ error: 'task_unavailable' }); return; }
+    const verify = taskCheck(req, stateService, projectId, 'table-read');
+    let audit: ((result: 'success' | 'failed') => void) | undefined;
+    try {
+      const { id, target } = verify();
+      if (target.kind !== 'table-read' || target.branchId !== req.params.id || target.resourceId !== decodeResourceId(req.params.resourceId)
+          || target.database !== database || target.table !== table) {
+        res.status(403).json({ error: 'task_scope', message: '只能查询获批的预览表。' });
+        return;
+      }
+      const ctx = await resolveResourceForRequest(req, res);
+      if (!ctx) return;
+      if (ctx.projectId !== projectId || ctx.resource.source !== 'infra' || ctx.resource.runtime !== 'SQL Server'
+          || isProductionLikeResource(ctx.branch, ctx.resource)) {
+        res.status(403).json({ error: 'preview_required', message: '只允许查看本项目的 SQL Server 预览库。' });
+        return;
+      }
+      audit = result => recordReadQuery(req, { ...ctx, resourceName: ctx.resource.displayName }, result,
+        '任务只读查表 · ' + id + ' · ' + database + '.' + table);
+      const current = await readTarget(ctx, 'task:' + id, false, () => { verify(); return true; });
+      const allowed = current.grants?.filter(g => g.database === database && g.tables.includes(table));
+      if (allowed?.length !== 1) throw new WebReadError(403, '原读表授权已失效。');
+      const bound = { ...current, grants: [{ ...allowed[0], tables: [table] }] };
+      const access = await webReads.open(bound, database, target.minutes);
+      try {
+        const selected = access.tables.filter(t => t.schema + '.' + t.name === table);
+        if (selected.length !== 1) throw new WebReadError(409, '未能核对预览表。');
+        const result = await webReads.read(bound, access.id, selected[0].id, limit);
+        bound.check();
+        const sample = maskedTaskSample(result, limit);
+        audit('success');
+        res.json({ projectId, branchId: branch.id, resourceId: ctx.resourceId, database, table, ...sample, masked: true });
+      } finally { webReads.close(bound.scope, access.id); }
+    } catch (error) {
+      audit?.('failed');
+      const expected = error instanceof WebReadError || error instanceof PlanningError;
+      res.status(expected ? error.status : 409).json({ error: 'sample_unavailable',
+        message: expected ? error.message : '未能核对预览库及读表授权。未执行其他查询。' });
+    }
+  });
+
   router.post('/branches/:id/resources/:resourceId/data/sqlserver-read', async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     const user = (req as HumanAuthContext).cdsUser;
@@ -11565,34 +11674,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
         res.json(result);
         return;
       }
-      const service = structuredClone(getUnifiedResourceInternalRaw(resource) as InfraService);
-      if (service.projectId !== projectId || resourceId !== 'infra:' + service.id) throw new WebReadError(403, '目标实例不属于当前项目。');
-      const grants = admin ? null : previewReadGrants(stateService, branch, resourceId);
-      if (grants && !grants.length) throw new WebReadError(403, '此分支暂无有效的预览库读表授权，请联系项目管理员核对迁移和授权状态。');
-      const project = stateService.getProject(projectId);
-      const branchName = branch.branch;
-      const repoRoot = stateService.getProjectSourceRoot(projectId, config.repoRoot);
-      const gitProject = project?.kind === 'git';
-      const verifyBranch = !admin && gitProject ? () => verifyWebReadBranch(branchName, repoRoot) : undefined;
-      const check = () => {
-        const current = stateService.getBranch(branch.id);
-        const currentProject = stateService.getProject(projectId);
-        if (!hasProjectAccess() || !current || current.projectId !== projectId || current.archive || current.deleting || current.mirror
-            || current.branch !== branchName
-            || (!admin && (isProductionLikeResource(current, resource) || gitProject !== (currentProject?.kind === 'git')
-              || repoRoot !== stateService.getProjectSourceRoot(projectId, config.repoRoot)))
-            || isRemoteExecutorOwned(current.executorId) || !isDeepStrictEqual(service, stateService.getInfraServiceForProjectAndId(projectId, service.id))
-            || (grants && !isDeepStrictEqual(grants, previewReadGrants(stateService, current, resourceId)))) {
-          throw new WebReadError(410, '实例或授权已变化，请重新打开数据库。');
-        }
-      };
-      const containerId = await inspectSqlServerTarget(shell, service, computeCdsInstanceId(config.repoRoot));
-      check();
-      if (verifyBranch) {
-        await verifyBranch();
-        check();
-      }
-      const target = { shell, containerId, scope, check, grants, verifyBranch };
+      const target = await readTarget(ctx, scope, admin, hasProjectAccess);
       const result = action === 'catalog' ? await webReads.catalog(target)
         : action === 'open' ? await webReads.open(target, body.database, body.minutes)
         : await webReads.read(target, body.id, body.tableId, body.limit);
@@ -11837,12 +11919,44 @@ export function createBranchRouter(deps: RouterDeps): Router {
     }
   });
 
+  router.get('/branches/:id/resources/:resourceId/data/mongo/memory', async (req, res) => {
+    const ctx = await resolveMongoDataResourceForRequest(req, res);
+    if (!ctx) return;
+    res.set('Cache-Control', 'private, no-store');
+    if (ctx.service.status !== 'running') {
+      recordReadQuery(req, ctx, 'failed', 'MongoDB 未运行，无法读取内存');
+      res.status(409).json({ error: 'MongoDB 实例未运行，请核对资源状态。' });
+      return;
+    }
+    try {
+      // Branch users only have readWrite on their own database. This fixed, instance-level
+      // probe uses the managed service connection, never a caller-selected database or command.
+      const managed = mongoAdminUri(ctx.service);
+      const data = await runMongoJson(ctx.service, ctx.branch, mongoMemoryScript, 'admin', 12_000, true, {
+        user: managed.rootUser, password: managed.rootPassword, authDatabase: 'admin',
+        database: 'admin', secrets: managed.secrets,
+      });
+      const sample = mongoMemorySample(data);
+      if (!sample) throw new Error('No memory sample');
+      recordReadQuery(req, ctx, 'success', sample.partial ? 'MongoDB 实例内存指标不完整' : '读取 MongoDB 实例内存');
+      res.json({ branchId: ctx.branch.id, resourceId: ctx.resourceId, ...sample });
+    } catch (error) {
+      const denied = /unauthorized|not authorized|requires authentication|authentication failed/i.test((error as Error).message);
+      const message = denied ? '当前 MongoDB 连接无法读取 serverStatus，请管理员核对实例的只读监控权限。'
+        : '未取得 MongoDB 内存指标，请检查实例状态和监控支持后再试。';
+      recordReadQuery(req, ctx, 'failed', message);
+      res.status(denied ? 403 : 502).json({ error: message });
+    }
+  });
+
   router.get('/branches/:id/resources/:resourceId/data/mongo/documents', async (req, res) => {
     const ctx = await resolveMongoDataResourceForRequest(req, res);
     if (!ctx) return;
     let collection = '';
+    let offset: number;
     try {
       collection = mongoCollectionFromRequest(req.query.collection);
+      offset = mongoOffset(req.query.offset ?? 0);
     } catch (err) {
       res.status(400).json({ error: (err as Error).message });
       return;
@@ -11851,9 +11965,9 @@ export function createBranchRouter(deps: RouterDeps): Router {
     const limit = Number.isFinite(limitRaw) ? Math.min(Math.max(Math.floor(limitRaw), 1), 100) : 50;
     try {
       const database = mongoDatabaseFromRequest(req.query.database, mongoDatabaseForBranch(ctx.service, ctx.branch));
-      const script = `JSON.stringify(db.getCollection(${mongoSafeJson(collection)}).find({}).limit(${limit}).toArray())`;
+      const script = mongoPageScript(`db.getCollection(${mongoSafeJson(collection)}).find({}).sort({_id: 1})`, limit, offset);
       const data = await runMongoJson(ctx.service, ctx.branch, script, database);
-      res.json({ branchId: ctx.branch.id, resourceId: ctx.resourceId, database, collection, limit, documents: Array.isArray(data) ? data : [] });
+      res.json({ branchId: ctx.branch.id, resourceId: ctx.resourceId, database, collection, ...mongoPage(data, limit, offset) });
     } catch (err) {
       res.status(500).json({ error: (err as Error).message });
     }
@@ -11864,17 +11978,21 @@ export function createBranchRouter(deps: RouterDeps): Router {
     if (!ctx) return;
     res.locals.cdsIncidentTarget = { projectId: ctx.projectId, branchId: ctx.branch.id };
     let database = '';
-    let command: { collection: string; verb: string; isWrite: boolean; script: string };
+    let command: ReturnType<typeof normalizeMongoConsoleCommand>;
+    let offset: number | undefined;
     try {
       database = mongoDatabaseFromRequest(req.body?.database, mongoDatabaseForBranch(ctx.service, ctx.branch));
       // 命令行只跑只读查询（normalizeMongoConsoleCommand 拒绝一切写）；写操作走 /data/mongo/write 结构化端点。
-      command = normalizeMongoConsoleCommand(req.body?.command);
+      offset = req.body?.offset === undefined ? undefined : mongoOffset(req.body.offset);
+      command = normalizeMongoConsoleCommand(req.body?.command, offset);
     } catch (err) {
       res.status(400).json({ error: (err as Error).message });
       return;
     }
     try {
       const data = await runMongoJson(ctx.service, ctx.branch, command.script, database);
+      const page = command.limit === undefined ? { documents: Array.isArray(data) ? data : data == null ? [] : [data] }
+        : mongoPage(data, command.limit, offset ?? 0);
       recordReadQuery(req, ctx, 'success', `${ctx.resourceName} 执行 MongoDB ${command.verb}：${database}.${command.collection}`);
       res.json({
         branchId: ctx.branch.id,
@@ -11883,7 +12001,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
         collection: command.collection,
         verb: command.verb,
         kind: 'documents',
-        documents: Array.isArray(data) ? data : data == null ? [] : [data],
+        ...page,
       });
     } catch (err) {
       recordReadQuery(req, ctx, 'failed', `${ctx.resourceName} MongoDB command 失败：${(err as Error).message}`);
@@ -11904,7 +12022,9 @@ export function createBranchRouter(deps: RouterDeps): Router {
     let filter: Record<string, unknown>;
     let projection: Record<string, unknown>;
     let sort: Record<string, unknown>;
+    let offset: number | undefined;
     try {
+      offset = req.body?.offset === undefined ? undefined : mongoOffset(req.body.offset);
       collection = mongoCollectionFromRequest(req.body?.collection);
       mongoDatabaseFromRequest(req.body?.database, mongoDatabaseForBranch(ctx.service, ctx.branch));
       filter = mongoJsonObject(req.body?.filter, 'filter');
@@ -11918,13 +12038,13 @@ export function createBranchRouter(deps: RouterDeps): Router {
     const limit = Number.isFinite(limitRaw) ? Math.min(Math.max(Math.floor(limitRaw), 1), 100) : 50;
     try {
       const database = mongoDatabaseFromRequest(req.body?.database, mongoDatabaseForBranch(ctx.service, ctx.branch));
-      const script = [
-        `const cursor = db.getCollection(${mongoSafeJson(collection)}).find(${mongoSafeJson(filter)}, ${mongoSafeJson(projection)}).sort(${mongoSafeJson(sort)}).limit(${limit});`,
-        'JSON.stringify(cursor.toArray())',
-      ].join(' ');
+      const order = offset !== undefined && !Object.keys(sort).length ? { _id: 1 } : sort;
+      const cursor = `db.getCollection(${mongoSafeJson(collection)}).find(${mongoSafeJson(filter)}, ${mongoSafeJson(projection)}).sort(${mongoSafeJson(order)})`;
+      const script = offset === undefined ? `JSON.stringify(${cursor}.limit(${limit}).toArray())` : mongoPageScript(cursor, limit, offset);
       const data = await runMongoJson(ctx.service, ctx.branch, script, database);
+      const page = offset === undefined ? { documents: Array.isArray(data) ? data : [] } : mongoPage(data, limit, offset);
       recordReadQuery(req, ctx, 'success', `${ctx.resourceName} 查询 MongoDB collection：${collection}`);
-      res.json({ branchId: ctx.branch.id, resourceId: ctx.resourceId, database, collection, filter, projection, sort, limit, documents: Array.isArray(data) ? data : [] });
+      res.json({ branchId: ctx.branch.id, resourceId: ctx.resourceId, database, collection, filter, projection, sort: order, limit, ...page });
     } catch (err) {
       recordReadQuery(req, ctx, 'failed', `${ctx.resourceName} MongoDB 查询失败：${(err as Error).message}`);
       res.status(500).json({ error: (err as Error).message });
@@ -15024,6 +15144,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
     const deploymentRun = admission.run;
     const branchOperationLease = admission.lease;
     const serviceWaitErrors = new DeploymentAdmissionFailures();
+    let upgradeProfileId: string | undefined;
     if (managedPlan && deploymentRun) managedProjectService?.persistPlan(managedPlan);
 
     // 记一次构建活动。**必须在拿到分支操作租约之后**——这个账本同时喂着资源面板的
@@ -16082,6 +16203,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
             svc.status = 'error';
             svc.errorMessage = (err as Error).message;
             serviceWaitErrors.record(profile.id, err);
+            if (err instanceof DatabaseApprovalError && err.code === sqlServerUpgradeReview.code) upgradeProfileId ??= profile.id;
             const elapsed = Date.now() - serviceStartTime;
             logEvent({
               step: `build-${profile.id}`,
@@ -16394,7 +16516,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
           detail: { result: flushResult },
           timestamp: new Date().toISOString(),
         });
-        failDeploymentRun(deploymentRun?.id, message, 'state-flush');
+        failDeploymentRun(deploymentRun?.id, message, 'state-flush', undefined, upgradeProfileId);
         sendSSE(res, 'error', { message, stateFlush: flushResult });
         return;
       }
@@ -16448,7 +16570,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
         ? `${completeMsg} | 冒烟 ${smokeOk ? '通过' : '失败'} pass=${smokeResult.passedCount} fail=${smokeResult.failedCount} (${smokeResult.elapsedSec}s)`
         : completeMsg;
       if (hasError) {
-        failDeploymentRun(deploymentRun?.id, entry.errorMessage || completeMsg, 'ready', serviceWaitErrors.get(failedNames[0]));
+        failDeploymentRun(deploymentRun?.id, entry.errorMessage || completeMsg, 'ready', serviceWaitErrors.get(failedNames[0]), upgradeProfileId);
       } else {
         advanceDeploymentRun(deploymentRun?.id, 'running', {
           phase: 'complete',
@@ -16552,7 +16674,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
         log: errStack ? `${errMsg}\n${errStack}` : errMsg,
         timestamp: new Date().toISOString(),
       });
-      failDeploymentRun(deploymentRun?.id, errMsg, 'deploy', err);
+      failDeploymentRun(deploymentRun?.id, errMsg, 'deploy', err, upgradeProfileId);
       entry.status = 'error';
       entry.errorMessage = errMsg;
       opLog.status = 'error';
@@ -16618,7 +16740,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
         if (branchOperationFinalStatus === 'cancelled') {
           cancelDeploymentRun(deploymentRun?.id, '部署操作已取消');
         } else if (branchOperationFinalStatus === 'failed') {
-          failDeploymentRun(deploymentRun?.id, entry.errorMessage || '部署未能完成', remainingRun.phase);
+          failDeploymentRun(deploymentRun?.id, entry.errorMessage || '部署未能完成', remainingRun.phase, undefined, upgradeProfileId);
         }
       }
       // 排队快照兜底清理：部署中途 throw / cancel 也不许在卡片上留下「排队中」残影。
@@ -16727,6 +16849,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
     if (!admission.started) return;
     const deploymentRun = admission.run;
     const branchOperationLease = admission.lease;
+    let upgradeProfileId: string | undefined;
     let branchOperationFinalStatus: 'completed' | 'failed' | 'cancelled' = 'completed';
     advanceDeploymentRun(deploymentRun?.id, 'preparing', {
       phase: 'prepare',
@@ -17170,6 +17293,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
         svc.status = 'error';
         svc.errorMessage = (err as Error).message;
         if (err instanceof DeploymentPhaseTimeout) serviceWaitError = err;
+        if (err instanceof DatabaseApprovalError && err.code === sqlServerUpgradeReview.code) upgradeProfileId = profile.id;
         logEvent({
           step: `build-${profile.id}`,
           status: 'error',
@@ -17282,7 +17406,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
       if (flushResult !== 'flushed') {
         branchOperationFinalStatus = 'failed';
         const flushMessage = branchStateFlushFailureMessage(flushResult, completeMsg);
-        failDeploymentRun(deploymentRun?.id, flushMessage, 'state-flush');
+        failDeploymentRun(deploymentRun?.id, flushMessage, 'state-flush', undefined, upgradeProfileId);
         // 落盘失败也要推一条结束事件：前面已经推过 starting，不推的话已打开的列表会一直停在「就绪探测」，
         // 而调用方（如引用面板）并不会回头刷新列表。事件带上 stateFlushFailed，卡片离开部署阶段、显示
         // 容器的真实状态，但不播「部署成功」——接口这次报的是失败（Codex P2 两条，PR #1646）。
@@ -17314,7 +17438,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
           detail: { profileId, hostPort: svc.hostPort },
         });
       } else {
-        failDeploymentRun(deploymentRun?.id, svc.errorMessage || completeMsg, 'ready', serviceWaitError);
+        failDeploymentRun(deploymentRun?.id, svc.errorMessage || completeMsg, 'ready', serviceWaitError, upgradeProfileId);
       }
     } catch (err) {
       branchOperationFinalStatus = err instanceof BranchOperationSupersededError ? 'cancelled' : 'failed';
@@ -17344,7 +17468,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
       }
       entry.status = 'error';
       entry.errorMessage = (err as Error).message;
-      failDeploymentRun(deploymentRun?.id, entry.errorMessage, 'deploy-profile', err);
+      failDeploymentRun(deploymentRun?.id, entry.errorMessage, 'deploy-profile', err, upgradeProfileId);
       opLog.status = 'error';
       opLog.finishedAt = new Date().toISOString();
       opLog.containerLogSnapshots ||= await captureContainerLogSnapshots(entry, 'deploy-error', new Set([profile.id]));
@@ -17380,7 +17504,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
         if (branchOperationFinalStatus === 'cancelled') {
           cancelDeploymentRun(deploymentRun?.id, '单服务部署已取消');
         } else if (branchOperationFinalStatus === 'failed') {
-          failDeploymentRun(deploymentRun?.id, entry.errorMessage || '单服务部署未能完成', remainingRun.phase);
+          failDeploymentRun(deploymentRun?.id, entry.errorMessage || '单服务部署未能完成', remainingRun.phase, undefined, upgradeProfileId);
         }
       }
       completeBranchOperation(branchOperationLease, branchOperationFinalStatus);
@@ -19638,6 +19762,21 @@ export function createBranchRouter(deps: RouterDeps): Router {
       return;
     }
 
+    const task = req.get('x-cds-task-request') ? taskCheck(req, stateService, entry.projectId || 'default', 'preview-logs') : null;
+    if (task) {
+      res.setHeader('Cache-Control', 'no-store');
+      try {
+        const { target } = task();
+        if (target.kind !== 'preview-logs' || target.branchId !== id || target.profileId !== profileId
+            || Object.keys(req.query).length || !isDeepStrictEqual(Object.keys(req.body), ['profileId'])) {
+          res.status(403).json({ error: 'task_scope', message: '仅可查看获批服务的脱敏日志。' });
+          return;
+        }
+      } catch {
+        res.status(403).json({ error: 'task_unavailable', message: '日志授权已结束或服务已切换。' });
+        return;
+      }
+    }
     // 复制集成员容器日志（2026-07-25，debt #4 偿还）：memberId 指定时按成员容器取日志，
     // 复用主容器同一条归档/掩码/事件链路（合成 svc 形状即可）。
     let svc = profileId ? entry.services[profileId] : Object.values(entry.services)[0];
@@ -19736,7 +19875,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
       const masked = maskSecretsText(logs, { mask: true });
       const tail = new BoundedLogTail();
       tail.append(masked);
-      const persisted = tail.text();
+      const persisted = tail.text(task ? 500 : undefined);
       tail.clear();
       stage = 'archive';
       const archived = archiveLogView(stateService, id, viewTarget, containerId, {
@@ -19750,6 +19889,14 @@ export function createBranchRouter(deps: RouterDeps): Router {
         ...(!archived.reused ? { logs: normalizeLogText(persisted, 500) } : {}),
         details: { masked: true, hostPort, ...archived, bytes: Buffer.byteLength(logs), elapsedMs: Date.now() - started },
       });
+      if (task) {
+        try { task(); } catch {
+          res.status(403).json({ error: 'task_unavailable', message: '授权或服务已变化，已丢弃日志。' });
+          return;
+        }
+        res.json({ projectId, branchId: id, profileId, logs: persisted, masked: true });
+        return;
+      }
       res.json(logPayloadForHumanView(req, { logs: shouldMask(req) ? masked : logs }));
     } catch (error) {
       const cause = (error as NodeJS.ErrnoException | null)?.code;

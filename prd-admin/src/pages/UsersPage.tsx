@@ -1,13 +1,16 @@
 import { AccountSafetyDialog, type SafetyMode } from './AccountSafetyDialog';
+import { LoginPageEditor } from './LoginPageEditor';
+import type { LoginPageUpdate, MiduoSsoConfig } from '@/services/contracts/adminUsers';
 import { MapSectionLoader } from '@/components/ui/VideoLoader';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Button } from '@/components/design/Button';
 import { TipsEntryButton } from '@/components/daily-tips/TipsEntryButton';
 import { Select } from '@/components/design/Select';
+import './users-mobile.css';
 import { useBreakpoint } from '@/hooks/useBreakpoint';
 import { MobileBottomSheet } from '@/components/mobile/MobileBottomSheet';
 import { Dialog } from '@/components/ui/Dialog';
-import { getUsers, createUser, updateUserPassword, updateUserRole, updateUserStatus, unlockUser, unlockEmergencyPassword, forceExpireUser, forceExpireAll, updateUserDisplayName, getSystemRoles, getUserAuthz, updateUserAuthz, getAdminPermissionCatalog, getUserRateLimit, updateUserRateLimit, getMiduoSsoConfig, importMiduoSsoBindings, updateMiduoSsoConfig } from '@/services';
+import { getUsers, createUser, updateUserPassword, updateUserRole, updateUserStatus, unlockUser, unlockEmergencyPassword, forceExpireUser, forceExpireAll, updateUserDisplayName, getSystemRoles, getUserAuthz, updateUserAuthz, getAdminPermissionCatalog, getUserRateLimit, updateUserRateLimit, getMiduoSsoConfig, updateLoginPage, importMiduoSsoBindings, updateMiduoSsoConfig } from '@/services';
 import { SlidersHorizontal, MoreVertical, Pencil, Search, UserCog, Gauge, Trash2, FolderOpen, Image, Bug, Zap, Link2, RefreshCw } from 'lucide-react';
 import { getRoleMeta, ALL_ROLES } from '@/lib/roleConfig';
 import { AvatarEditDialog } from '@/components/ui/AvatarEditDialog';
@@ -123,8 +126,8 @@ export default function UsersPage() {
   const [miduoHasSecret, setMiduoHasSecret] = useState(false);
   const [miduoRedirectUri, setMiduoRedirectUri] = useState('');
   const [miduoLabel, setMiduoLabel] = useState('米多星球');
-  const [passwordLoginDisabled, setPasswordLoginDisabled] = useState(false);
-  const [passwordLoginBreakGlassEnabled, setPasswordLoginBreakGlassEnabled] = useState(false);
+  const [loginConfig, setLoginConfig] = useState<MiduoSsoConfig | null>(null);
+  const [editingPage, setEditingPage] = useState(true);
   const [miduoConfigError, setMiduoConfigError] = useState<string | null>(null);
   const [miduoHandoffText, setMiduoHandoffText] = useState('');
 
@@ -194,6 +197,7 @@ export default function UsersPage() {
   const [rateLimitGlobalMaxConcurrent, setRateLimitGlobalMaxConcurrent] = useState(100);
 
   // 批量操作
+  const [expandedUserId, setExpandedUserId] = useState<string | null>(null);
   const [selectedUserIds, setSelectedUserIds] = useState<Set<string>>(new Set());
   const currentUserId = useAuthStore((s) => s.user?.userId);
 
@@ -260,6 +264,8 @@ export default function UsersPage() {
   const openMiduoConfig = async () => {
     const seq = miduoConfigLoadSeqRef.current + 1;
     miduoConfigLoadSeqRef.current = seq;
+    setEditingPage(true);
+    setLoginConfig(null);
     setMiduoConfigOpen(true);
     setMiduoConfigLoading(true);
     setMiduoConfigError(null);
@@ -277,8 +283,7 @@ export default function UsersPage() {
       setMiduoHasSecret(res.data.hasAppSecret);
       setMiduoRedirectUri(res.data.redirectUri || '');
       setMiduoLabel(res.data.label || '米多星球');
-      setPasswordLoginDisabled(res.data.passwordLoginDisabled);
-      setPasswordLoginBreakGlassEnabled(Boolean(res.data.passwordLoginBreakGlassEnabled));
+      setLoginConfig(res.data);
     } finally {
       if (seq === miduoConfigLoadSeqRef.current) setMiduoConfigLoading(false);
     }
@@ -338,7 +343,24 @@ export default function UsersPage() {
     toast.success('已识别交接信息', '请确认后保存配置');
   };
 
+  const saveLoginPage = async (update: LoginPageUpdate) => {
+    setMiduoConfigSaving(true);
+    setMiduoConfigError(null);
+    try {
+      const result = await updateLoginPage(update);
+      if (!result.success) {
+        setMiduoConfigError(result.error?.message || '登录页未保存，请稍后重试。');
+        return;
+      }
+      setMiduoConfigOpen(false);
+      toast.success('登录页已保存', '仅当前部署生效，已有账号绑定保持不变。');
+    } finally {
+      setMiduoConfigSaving(false);
+    }
+  };
+
   const saveMiduoConfig = async () => {
+    if (!loginConfig) return;
     setMiduoConfigSaving(true);
     setMiduoConfigError(null);
     try {
@@ -350,7 +372,8 @@ export default function UsersPage() {
         redirectUri: miduoRedirectUri.trim(),
         label: miduoLabel.trim() || '米多星球',
         subjectType: 'mobile',
-        passwordLoginDisabled,
+        // Older servers still require this field when saving the provider during a rolling upgrade.
+        passwordLoginDisabled: loginConfig.passwordLoginDisabled,
         hasAppSecret: miduoHasSecret,
       });
       if (!res.success) {
@@ -358,8 +381,7 @@ export default function UsersPage() {
         return;
       }
       setMiduoHasSecret(res.data.hasAppSecret);
-      setPasswordLoginDisabled(res.data.passwordLoginDisabled);
-      setPasswordLoginBreakGlassEnabled(Boolean(res.data.passwordLoginBreakGlassEnabled));
+      setLoginConfig(res.data);
       setMiduoAppSecret('');
       setMiduoConfigOpen(false);
       toast.success('米多星球 SSO 配置已保存');
@@ -1025,18 +1047,20 @@ export default function UsersPage() {
             </div>
           ) : (
             <div className="overflow-x-auto">
-              <table className="w-full min-w-[1100px] text-[12px]">
+              <table className="users-directory w-full min-w-[1100px] text-[12px]">
                 <thead>
                   <tr style={{ borderBottom: '1px solid var(--border-primary)' }}>
                     <th className="text-left py-2 px-2 font-medium w-8" style={{ color: 'var(--text-tertiary)' }}>
-                      <input
-                        type="checkbox"
-                        checked={items.filter(selectable).length > 0 && items.filter(selectable).every((u) => selectedUserIds.has(u.userId))}
-                        aria-label="选择本页可移除的账号"
-                        disabled={!canRemove || !canManagePassword || !items.some(selectable)}
-                        onChange={toggleSelectAll}
-                        className="accent-[var(--accent-gold)]"
-                      />
+                      <label className="contents max-md:inline-flex max-md:size-11 max-md:items-center max-md:justify-center">
+                        <input
+                          type="checkbox"
+                          aria-label="选择本页可移除的账号"
+                          checked={items.some(selectable) && items.filter(selectable).every((u) => selectedUserIds.has(u.userId))}
+                          disabled={!items.some(selectable)}
+                          onChange={toggleSelectAll}
+                          className="accent-[var(--accent-gold)]"
+                        />
+                      </label>
                     </th>
                     <th className="text-left py-2 px-2 font-medium" style={{ color: 'var(--text-tertiary)' }}>用户</th>
                     <th className="text-center py-2 px-2 font-medium" style={{ color: 'var(--text-tertiary)' }}>角色</th>
@@ -1070,24 +1094,27 @@ export default function UsersPage() {
                     return (
                       <tr
                         key={u.userId}
+                        data-expanded={expandedUserId === u.userId}
                         className="group transition-colors hover-bg-soft/[0.03]"
                         style={{ borderBottom: '1px solid var(--border-primary)' }}
                       >
                         {/* 选择框 */}
-                        <td className="py-2 px-2">
+                        <td data-field="选择" className="py-2 px-2">
                           {selectable(u) ? (
-                            <input
-                              type="checkbox"
-                              aria-label={`选择 ${displayName}`}
-                              checked={selectedUserIds.has(u.userId)}
-                              onChange={() => toggleUserSelection(u.userId)}
-                              className="accent-[var(--accent-gold)] cursor-pointer"
-                            />
+                            <label className="contents max-md:inline-flex max-md:size-11 max-md:items-center max-md:justify-center">
+                              <input
+                                type="checkbox"
+                                aria-label={`选择 ${displayName}`}
+                                checked={selectedUserIds.has(u.userId)}
+                                onChange={() => toggleUserSelection(u.userId)}
+                                className="accent-[var(--accent-gold)] cursor-pointer"
+                              />
+                            </label>
                           ) : <span className="inline-block w-[13px]" />}
                         </td>
 
                         {/* 用户信息：头像 + 名称 + 用户名 */}
-                        <td className="py-2 px-2">
+                        <td data-field="用户" className="py-2 px-2">
                           <div className="flex items-center gap-2.5">
                             <UserProfilePopover
                               userId={u.userId}
@@ -1124,7 +1151,19 @@ export default function UsersPage() {
                                 )}
                               </div>
                             </UserProfilePopover>
-                            <div className="min-w-0">
+                            {isMobile ? (
+                              <button type="button" className="min-h-11 min-w-0 flex-1 text-left"
+                                aria-expanded={expandedUserId === u.userId}
+                                aria-label={`${displayName} 的账号详情`}
+                                onClick={() => setExpandedUserId(prev => prev === u.userId ? null : u.userId)}>
+                                <span className="block text-sm font-semibold text-token-primary">
+                                  {displayName}{isBot && ' · BOT'}
+                                </span>
+                                <span className="block text-xs text-token-secondary">@{u.username}</span>
+                                <span className="text-xs font-medium text-token-secondary">{expandedUserId === u.userId ? '收起详情' : '展开详情'}</span>
+                              </button>
+                            ) : (
+                              <div className="min-w-0">
                               <div className="flex items-center gap-1.5">
                                 <span className="text-[12px] font-semibold truncate max-w-[140px] text-token-primary" title={displayName}>
                                   {displayName}
@@ -1139,11 +1178,12 @@ export default function UsersPage() {
                                 @{u.username}
                               </div>
                             </div>
+                            )}
                           </div>
                         </td>
 
                         {/* 角色 */}
-                        <td className="py-2 px-2 text-center whitespace-nowrap">
+                        <td data-field="角色" className="py-2 px-2 text-center whitespace-nowrap">
                           <span
                             className="inline-flex items-center gap-0.5 text-[10px] font-bold px-1.5 py-0.5 rounded"
                             style={{ background: rm.bg, border: `1px solid ${rm.border}`, color: rm.color }}
@@ -1154,7 +1194,7 @@ export default function UsersPage() {
                         </td>
 
                         {/* 权限（systemRoleKey）*/}
-                        <td className="py-2 px-2 text-center whitespace-nowrap">
+                        <td data-field="权限" className="py-2 px-2 text-center whitespace-nowrap">
                           {u.systemRoleKey ? (
                             <span
                               className="inline-block text-[10px] font-mono px-1.5 py-0.5 rounded"
@@ -1175,7 +1215,7 @@ export default function UsersPage() {
                         </td>
 
                         {/* 米多 SSO */}
-                        <td className="py-2 px-2 text-center whitespace-nowrap">
+                        <td data-field="米多 SSO" className="py-2 px-2 text-center whitespace-nowrap">
                           {u.miduoSsoSubjectMasked ? (
                             <span
                               className="inline-flex items-center gap-1 text-[10px] font-mono px-1.5 py-0.5 rounded"
@@ -1190,7 +1230,7 @@ export default function UsersPage() {
                         </td>
 
                         {/* 账户启用状态独立于临时登录限制；两者可以同时存在。 */}
-                        <td className="py-2 px-2 text-center whitespace-nowrap">
+                        <td data-field="状态" className="py-2 px-2 text-center whitespace-nowrap">
                           {u.status === 'Active' ? (
                             <span className="inline-block text-[10px] font-medium px-1.5 py-0.5 rounded" style={{ background: 'rgba(34,197,94,0.12)', color: 'var(--semantic-success-text)' }}>
                               已启用
@@ -1211,39 +1251,39 @@ export default function UsersPage() {
                         </td>
 
                         {/* 群组数 */}
-                        <td className="py-2 px-2 text-center">
+                        <td data-field="群组" className="py-2 px-2 text-center">
                           <StatCell icon={FolderOpen} value={u.groupCount} />
                         </td>
 
                         {/* 任务数 (30d) */}
-                        <td className="py-2 px-2 text-center">
+                        <td data-field="任务（30 天）" className="py-2 px-2 text-center">
                           <StatCell icon={Zap} value={u.totalRunCount} />
                         </td>
 
                         {/* 图片数 (30d) */}
-                        <td className="py-2 px-2 text-center">
+                        <td data-field="图片（30 天）" className="py-2 px-2 text-center">
                           <StatCell icon={Image} value={u.totalImageCount} />
                         </td>
 
                         {/* 缺陷数 (30d) */}
-                        <td className="py-2 px-2 text-center">
+                        <td data-field="缺陷（30 天）" className="py-2 px-2 text-center">
                           <StatCell icon={Bug} value={u.defectCount} />
                         </td>
 
                         {/* 最后活跃 */}
-                        <td className="py-2 px-2 whitespace-nowrap text-token-muted">
+                        <td data-field="最后活跃" className="py-2 px-2 whitespace-nowrap text-token-muted">
                           {fmtRelativeTime(u.lastActiveAt || u.lastLoginAt) || (
                             <span style={{ color: 'var(--text-tertiary)' }}>-</span>
                           )}
                         </td>
 
                         {/* 创建时间 */}
-                        <td className="py-2 px-2 whitespace-nowrap text-token-muted">
+                        <td data-field="创建时间" className="py-2 px-2 whitespace-nowrap text-token-muted">
                           {u.createdAt ? new Date(u.createdAt).toLocaleDateString() : '-'}
                         </td>
 
                         {/* 操作 */}
-                        <td className="py-2 px-2 text-right">
+                        <td data-field="操作" className="py-2 px-2 text-right">
                           <DropdownMenu.Root>
                             <DropdownMenu.Trigger asChild>
                               <button
@@ -1259,7 +1299,7 @@ export default function UsersPage() {
                                 side="bottom"
                                 align="end"
                                 sideOffset={4}
-                                className="rounded-lg p-1 min-w-[160px]"
+                                className="users-row-menu rounded-lg p-1 min-w-[160px]"
                                 style={{ zIndex: 90, ...glassPanel }}
                               >
                                 <DropdownMenu.Item
@@ -1644,9 +1684,8 @@ export default function UsersPage() {
 
       <Dialog
         open={miduoConfigOpen}
-        onOpenChange={setMiduoConfigOpen}
+        onOpenChange={open => { if (!miduoConfigSaving && !miduoImportSubmitting) setMiduoConfigOpen(open); }}
         title="SSO 接入"
-        description="粘贴米多交接信息自动识别配置，再生成绑定模板补手机号"
         maxWidth={820}
         content={
           <div className="space-y-4">
@@ -1654,6 +1693,21 @@ export default function UsersPage() {
               <MapSectionLoader />
             ) : (
               <>
+                {loginConfig?.availableMethods && canManagePassword && (
+                  <>
+                    <div className="flex gap-2" role="group" aria-label="登录设置">
+                      <Button size="sm" variant={editingPage ? 'primary' : 'secondary'} aria-pressed={editingPage}
+                        disabled={miduoConfigSaving || miduoImportSubmitting} onClick={() => { setEditingPage(true); setMiduoConfigError(null); }}>登录页</Button>
+                      <Button size="sm" variant={!editingPage ? 'primary' : 'secondary'} aria-pressed={!editingPage}
+                        disabled={miduoConfigSaving || miduoImportSubmitting} onClick={() => { setEditingPage(false); setMiduoConfigError(null); }}>企业接入与绑定</Button>
+                    </div>
+                    <div hidden={!editingPage}>
+                      <LoginPageEditor config={loginConfig} saving={miduoConfigSaving} onSave={saveLoginPage} />
+                    </div>
+                  </>
+                )}
+                {miduoConfigError && <p role="alert" className="text-sm text-token-primary">{miduoConfigError}</p>}
+                <div className="space-y-4" hidden={!loginConfig || (!!loginConfig.availableMethods && canManagePassword && editingPage)}>
                 <div className="rounded-lg p-3 bg-token-nested border border-token-subtle">
                   <div className="flex items-center justify-between gap-2">
                     <div>
@@ -1680,27 +1734,8 @@ export default function UsersPage() {
                     onChange={(e) => setMiduoEnabled(e.target.checked)}
                     className="accent-[var(--accent-gold)]"
                   />
-                  启用登录页米多星球 SSO
+                  启用米多星球 SSO 接入
                 </label>
-                <label className="flex items-start gap-2 text-sm text-token-primary">
-                  <input
-                    type="checkbox"
-                    checked={passwordLoginDisabled}
-                    onChange={(e) => setPasswordLoginDisabled(e.target.checked)}
-                    className="mt-1 accent-[var(--accent-gold)]"
-                  />
-                  <span>
-                    <span className="block">禁用常规密码登录</span>
-                    <span className="mt-0.5 block text-[12px] text-token-muted">
-                      平时只显示单点登录。星球验证通过但手机号为空且无法用已绑定的用户 ID 登录时，符合条件的账号可应急登录 3 次。
-                    </span>
-                  </span>
-                </label>
-                {passwordLoginBreakGlassEnabled && (
-                  <div className="rounded-lg px-3 py-2 text-[12px]" style={{ background: 'rgba(245,158,11,0.10)', border: '1px solid rgba(245,158,11,0.28)', color: 'rgba(252,211,77,0.95)' }}>
-                    当前已启用破窗环境变量，密码登录入口会临时显示。
-                  </div>
-                )}
                 <div className="grid grid-cols-2 gap-3">
                   <div>
                     <div className="text-sm font-semibold text-token-secondary">Base URL</div>
@@ -1752,11 +1787,6 @@ export default function UsersPage() {
                     placeholder="米多星球"
                   />
                 </div>
-                {miduoConfigError && (
-                  <div className="rounded-lg px-3 py-2 text-sm" style={{ background: 'rgba(239,68,68,0.10)', border: '1px solid rgba(239,68,68,0.28)', color: 'var(--accent-fg-danger)' }}>
-                    {miduoConfigError}
-                  </div>
-                )}
                 <div className="flex items-center justify-end gap-2 border-b border-token-subtle pb-4">
                   <Button variant="primary" size="sm" onClick={saveMiduoConfig} disabled={miduoConfigSaving}>
                     {miduoConfigSaving ? '保存中...' : '保存配置'}
@@ -1797,6 +1827,7 @@ export default function UsersPage() {
                       {miduoImportSubmitting ? '导入中...' : '导入绑定'}
                     </Button>
                   </div>
+                </div>
                 </div>
               </>
             )}

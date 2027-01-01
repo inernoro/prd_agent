@@ -1,3 +1,4 @@
+import { AiComposer } from '@/components/design/AiComposer';
 import { toast } from '@/lib/toast';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -19,7 +20,6 @@ import {
   Trash2,
 } from 'lucide-react';
 import { Button } from '@/components/design/Button';
-import { MapSpinner } from '@/components/ui/VideoLoader';
 import type {
   VideoGenRunListItem,
   VideoModelOption,
@@ -357,44 +357,43 @@ export const VideoProjectStudio: React.FC<VideoProjectStudioProps> = ({
             </div>
 
             <div className="video-create-composer">
-                <input
-                  className="video-create-title"
-                  value={title}
-                  onChange={(event) => setTitle(event.target.value)}
-                  placeholder="作品名称（可选）"
-                  aria-label="项目名称"
-                />
-                <textarea
-                  value={sourceMarkdown}
-                  onChange={(event) => setSourceMarkdown(event.target.value)}
-                  placeholder={creationMode === 'storyboard' ? '粘贴小说、散文、故事或脚本' : '描述主体、动作、环境和镜头运动'}
-                  aria-label="文学稿内容"
-                />
-
-                {assets.length > 0 && (
-                  <div className="video-create-reference-chips" aria-label="已选参考素材">
-                    {assets.map((asset) => (
-                      <div key={asset.id} className="video-create-reference-chip">
-                        {asset.type === 'audio' ? <AudioLines size={13} /> : asset.url ? <img src={asset.url} alt="" /> : <ImageIcon size={13} />}
-                        <span>{asset.name}</span>
-                        <button onClick={() => setAssets((current) => current.filter((item) => item.id !== asset.id))} aria-label={`移除${asset.name}`}><Trash2 size={11} /></button>
+              <AiComposer manuscript multilineOnly showLabel
+                value={sourceMarkdown} onChange={setSourceMarkdown}
+                placeholder={creationMode === 'storyboard' ? '粘贴小说、散文、故事或脚本' : '描述主体、动作、环境和镜头运动'}
+                label="文学稿内容" sendLabel={actionLabel} busyLabel="正在提交"
+                onSubmit={() => void submitCreation()} disabled={!sourceMarkdown.trim() || !model} busy={busy} blocked={busy}
+                context={
+                  <>
+                    <input
+                      className="video-create-title"
+                      value={title}
+                      onChange={(event) => setTitle(event.target.value)}
+                      placeholder="作品名称（可选）"
+                      aria-label="项目名称"
+                    />
+                    {assets.length > 0 && (
+                      <div className="video-create-reference-chips" aria-label="已选参考素材">
+                        {assets.map((asset) => (
+                          <div key={asset.id} className="video-create-reference-chip">
+                            {asset.type === 'audio' ? <AudioLines size={13} /> : asset.url ? <img src={asset.url} alt="" /> : <ImageIcon size={13} />}
+                            <span>{asset.name}</span>
+                            <button onClick={() => setAssets((current) => current.filter((item) => item.id !== asset.id))} aria-label={`移除${asset.name}`}><Trash2 size={11} /></button>
+                          </div>
+                        ))}
                       </div>
-                    ))}
-                  </div>
-                )}
+                    )}
 
-                <div className="video-create-composer-toolbar">
-                  <div>
-                    <button className="video-create-tool" onClick={() => fileInputRef.current?.click()} title="上传文稿"><Paperclip size={16} /><span>文稿</span></button>
-                    <input ref={fileInputRef} type="file" accept={ACCEPT_TEXT} hidden onChange={(event) => { const file = event.target.files?.[0]; if (file) void readFile(file); event.target.value = ''; }} />
-                    <button className={`video-create-tool ${referencesOpen ? 'is-active' : ''}`} onClick={() => setReferencesOpen((value) => !value)}><ImagePlus size={16} /><span>参考</span></button>
-                    <button className={`video-create-tool ${settingsOpen ? 'is-active' : ''}`} onClick={() => setSettingsOpen((value) => !value)}><Settings2 size={16} /><span>设置</span></button>
-                  </div>
-                  <Button className="video-create-primary-action" variant="primary" onClick={() => void submitCreation()} disabled={busy || !sourceMarkdown.trim() || !model}>
-                    {busy ? <MapSpinner size={15} /> : <Sparkles size={15} />}
-                    {actionLabel}
-                  </Button>
-                </div>
+                    <div className="video-create-composer-toolbar">
+                      <div>
+                        <button className="video-create-tool" onClick={() => fileInputRef.current?.click()} title="上传文稿"><Paperclip size={16} /><span>文稿</span></button>
+                        <input ref={fileInputRef} type="file" accept={ACCEPT_TEXT} hidden onChange={(event) => { const file = event.target.files?.[0]; if (file) void readFile(file); event.target.value = ''; }} />
+                        <button className={`video-create-tool ${referencesOpen ? 'is-active' : ''}`} onClick={() => setReferencesOpen((value) => !value)}><ImagePlus size={16} /><span>参考</span></button>
+                        <button className={`video-create-tool ${settingsOpen ? 'is-active' : ''}`} onClick={() => setSettingsOpen((value) => !value)}><Settings2 size={16} /><span>设置</span></button>
+                      </div>
+                    </div>
+                  </>
+                }
+              />
             </div>
 
             <div className="video-create-presets" aria-label="视觉风格">

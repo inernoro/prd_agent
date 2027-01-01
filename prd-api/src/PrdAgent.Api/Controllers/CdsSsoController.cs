@@ -3,6 +3,8 @@ using System.Text.Json;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.Controllers;
+using Microsoft.AspNetCore.Mvc.Filters;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.IdentityModel.Tokens;
 using PrdAgent.Api.Authentication;
@@ -22,8 +24,27 @@ namespace PrdAgent.Api.Controllers;
 public sealed partial class CdsSsoController(
     CdsSsoSettings settings, CdsSsoClient client, CdsSsoSessions sessions, IDataProtectionProvider protection,
     IUserService users, IJwtService jwt, IAuthSessionService localSessions, IConfiguration config,
-    ILogger<CdsSsoController> logger) : ControllerBase
+    ILogger<CdsSsoController> logger, IDeploymentLoginPolicies policies) : ControllerBase, IAsyncActionFilter
 {
+    // MAP、配对网关和项目状态查询都走这个控制器。每次请求重查，覆盖授权期间的变更。
+    // 已有会话的检查、取消待绑定操作仍由各自原有的身份检查处理。
+    async Task IAsyncActionFilter.OnActionExecutionAsync(ActionExecutingContext context, ActionExecutionDelegate next)
+    {
+        if (context.ActionDescriptor is ControllerActionDescriptor action
+            && action.MethodInfo.Name is nameof(CheckGateway) or nameof(CancelBinding))
+        {
+            await next();
+            return;
+        }
+        if (!settings.IsForRequest(Request) ||
+            !(await policies.ReadAsync(HttpContext.RequestAborted)).Allows(DeploymentLoginPolicies.Cds))
+        {
+            context.Result = NotFound();
+            return;
+        }
+        await next();
+    }
+
     private const string FlowCookie = "__Host-map-cds-flow";
     private const string ReadyCookie = "__Host-map-cds-ready";
 

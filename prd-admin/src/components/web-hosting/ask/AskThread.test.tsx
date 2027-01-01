@@ -198,16 +198,15 @@ describe('评分、表格和公共流式状态', () => {
     expect(region.querySelector('[data-citation-badge]')).not.toBeNull();
   });
 
-  it('等待与输出保留单个品牌光标，正文和思考即时清晰，停止可用', () => {
+  it('等待与输出不插入闪烁字符，正文和思考按短句显示，停止可用', () => {
     render({ isBusy: true, phaseMessage: '正在读取页面内容…', elapsedSeconds: 3 });
     expect(container.querySelector('[role="status"]')?.textContent).toContain('正在读取页面内容… · 已等待 3 秒');
     render({ isBusy: true, phaseMessage: '正在回答…', messages: [messages[0], { ...messages[1], content: '**要点', thinking: '核对 7.1 分', streaming: true }] });
     expect(container.querySelector('strong')?.textContent).toContain('要点');
     expect(container.querySelector('.streaming-text--blur .streaming-u')).toBeNull();
-    expect(container.querySelector('strong .streaming-text--typewriter .streaming-u')).not.toBeNull();
-    expect(container.querySelector('.ask-thinking .streaming-text--typewriter')?.textContent).toContain('7.1');
-    expect(container.querySelectorAll('.streaming-text-caret--custom')).toHaveLength(1);
-    expect(container.querySelector('.streaming-text-caret--custom')?.textContent).toBe('M');
+    expect(container.querySelector('strong .streaming-text--phrase .streaming-u')).not.toBeNull();
+    expect(container.querySelector('.ask-thinking .streaming-text--phrase')?.textContent).toContain('7.1');
+    expect(container.querySelector('.streaming-text-caret')).toBeNull();
     expect(container.textContent).not.toContain('▌');
     expect(container.querySelector('[role="status"]')?.textContent).toContain('正在回答…');
     expect(container.querySelector('[role="status"] .rounded-lg')).toBeNull();
@@ -215,14 +214,14 @@ describe('评分、表格和公共流式状态', () => {
     expect(props.onCancel).toHaveBeenCalled();
   });
 
-  it('回答生成中的列表、表格和思考内容不用模糊或淡入动画，数字立即可读', () => {
+  it('回答生成中的列表、表格和思考内容按短句显现，数字和单位保留', () => {
     render({ isBusy: true, messages: [messages[0], { ...messages[1], content: '', thinking: '比较 7.1 分和 8.7 分', streaming: true }] });
-    expect(container.querySelector('.ask-thinking .streaming-text--typewriter')?.textContent).toContain('8.7');
+    expect(container.querySelector('.ask-thinking .streaming-text--phrase')?.textContent).toContain('8.7');
     render({ isBusy: true, messages: [messages[0], {
       ...messages[1], content: '- 预留 **5** 人\n\n| 剩余 |\n| --- |\n| 69 |', streaming: true,
     }] });
-    expect(container.querySelector('li strong .streaming-text--typewriter')?.textContent).toContain('5');
-    expect(container.querySelector('td .streaming-text--typewriter')?.textContent).toContain('69');
+    expect(container.querySelector('li strong .streaming-text--phrase')?.textContent).toContain('5');
+    expect(container.querySelector('td .streaming-text--phrase')?.textContent).toContain('69');
     expect(container.querySelector('.streaming-text--blur .streaming-u')).toBeNull();
   });
 
@@ -233,7 +232,7 @@ describe('评分、表格和公共流式状态', () => {
     for (const suffix of ['[', '[引', '[引用', '[引用:', '[引用:1', '[引用:1]']) {
       streaming(`**风险评分**分三维${suffix}`);
       expect(container.querySelector('strong .streaming-u')).toBe(firstWord);
-      expect(container.querySelector('.ask-md')?.textContent).toBe('风险评分分三维M');
+      expect(container.querySelector('.ask-md')?.textContent).toBe('风险评分分三维');
     }
     streaming('**风险评分**分三维[引用:1]。后续说明');
     expect(container.querySelector('strong .streaming-u')).toBe(firstWord);

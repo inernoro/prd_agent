@@ -53,6 +53,7 @@ class SetupCheckTests(unittest.TestCase):
         self.bundle_manifest = self.cli.with_name("cds-skill-manifest.json")
         self.write_bundle_manifest()
         self.project_status = 200
+        self.project_collaboration = None
         self.project_error = None
         self.returned_project = "proj-a"
         self.design_manifest = {"target": {"kind": "existing", "projectId": "proj-a"},
@@ -116,6 +117,9 @@ class SetupCheckTests(unittest.TestCase):
                     if test.kind == "project":
                         body["projectId"] = "proj-a"
                     body.update(test.identity_metadata)
+                elif self.path == "/api/projects/proj-a/access-status?include=device":
+                    body = {"projectId": "proj-a", "state": "ready", "deviceScope": "preview",
+                            "canConfirmCollaboration": test.can_confirm_collaboration}
                 elif self.path == DESIGN_INTAKE:
                     key = self.headers.get("X-AI-Access-Key")
                     if key in (DESIGN_APPROVAL_KEYS["read"], DESIGN_APPROVAL_KEYS["feedback"]):
@@ -139,6 +143,8 @@ class SetupCheckTests(unittest.TestCase):
                 elif self.path == "/api/projects/proj-a":
                     status = test.project_status
                     body = {"project": {"id": test.returned_project}, "secret": SECRET}
+                    if test.project_collaboration is not None:
+                        body["project"]["agentKeyCollaboration"] = test.project_collaboration
                     if test.project_error:
                         body = {"error": test.project_error}
                 elif self.path == "/api/global-agent-keys":
@@ -738,6 +744,18 @@ class SetupCheckTests(unittest.TestCase):
         self.assertTrue(payload["data"]["connected"])
         self.assertEqual(payload["data"]["checks"][1]["stage"], "skills")
 
+    def test_preview_device_scope_only_suggests_extension_when_explicitly_supported(self):
+        self.design_result = {"error": "device_key_scope"}
+        self.design_intake_status = 403
+        for available in (False, True):
+            self.can_confirm_collaboration = available
+            result, body = self.run_build_check()
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("device_key_scope", str(body))
+            self.assertEqual("--recover --collaboration" in str(body), available)
+            self.assertEqual(self.requests[-1], ("/api/projects/proj-a/access-status?include=device", SECRET))
+            self.assertNotIn(SECRET, str(body))
+
     def test_build_skill_reuses_existing_project_binding_and_reads_intake(self):
         self.design_result['permissions'] = {'write': False}
         setup, checked = self.run_build_check(skills="cds, cds-build")
@@ -807,10 +825,93 @@ class SetupCheckTests(unittest.TestCase):
                                  [BUILD_SETUP, "/api/credentials/self-check", DESIGN_INTAKE])
         self.assertEqual(self.design_requests, [])
 
+    def test_implementation_requires_an_explicit_capability_and_never_opens_an_approval(self):
+        before = self.credentials.read_bytes()
+        for flag in (None, False, "true", 1, True):
+            with self.subTest(flag=flag):
+                self.requests.clear()
+                caps = {"write": True, "feedback": True, "extra": SECRET}
+                if flag is not None:
+                    caps["implementation"] = flag
+                self.design_result["permissions"] = caps
+                result, payload = self.run_build_check("implementation")
+                self.assertEqual(result.returncode, 0 if flag is True else 2, payload)
+                evidence = payload["data"] if flag is True else payload["data"]["checks"][-1]
+                self.assertEqual(evidence["permissions"], {"feedback": True, "write": True, "implementation": flag is True})
+                if flag is True:
+                    self.assertEqual(evidence["scope"], "design-implementation")
+                else:
+                    self.assertEqual(evidence["reason"], "implementation_required")
+                self.assertEqual([path for path, _ in self.requests], [BUILD_SETUP, "/api/credentials/self-check", DESIGN_INTAKE])
+                self.assertNotIn(SECRET, result.stdout + result.stderr)
+        self.assertEqual(self.design_requests, [])
+        self.assertEqual(self.credentials.read_bytes(), before)
+
+    def test_missing_design_identity_only_suggests_project_access_for_confirmed_collaboration(self):
+        self.identity_metadata.update(kind="static", projectId=None)
+        self.request_ids[DESIGN_INTAKE] = "eeb3d12e"
+        self.design_intake_status = 403
+        self.design_result = {"error": "design_project_credential_required"}
+        for project, flag, expected in (("proj-a", True, True), ("proj-a", False, False),
+                                        ("proj-a", "true", None), ("other", True, None)):
+            with self.subTest(project=project, flag=flag):
+                self.returned_project = project
+                self.project_collaboration = flag
+                self.requests.clear()
+                result, payload = self.run_build_check("implementation")
+                self.assertEqual(result.returncode, 2)
+                error = payload["data"]["checks"][-1]
+                self.assertEqual(error["requestId"], "eeb3d12e")
+                self.assertIs(error["projectCollaboration"], expected)
+                self.assertEqual("一次申请" in error["nextStep"], expected is True)
+                self.assertNotIn(SECRET, result.stdout + result.stderr)
+                self.assertEqual([path for path, _ in self.requests],
+                                 [BUILD_SETUP, "/api/credentials/self-check", DESIGN_INTAKE, "/api/projects/proj-a"])
+        self.assertEqual(self.design_requests, [])
+
+    def test_capture_route_is_independent_from_authorization_and_never_opened(self):
+        self.design_result["permissions"] = {"implementation": True}
+        self.build_manifest["designCapture"] = {"paths": ["/design"]}
+        cmd = ("setup-check", "--host", self.host, "--project", "proj-a",
+               "--skills", "cds-build", "--design-access", "implementation", "--capture-route")
+        for route in ("/design", "/release-center", "/design/settings"):
+            with self.subTest(route=route):
+                self.requests.clear()
+                result, payload = self.run_cli(*cmd, route)
+                self.assertEqual(result.returncode, 0, payload)
+                self.assertIs(payload["data"]["capture"]["routeSupported"], route == "/design")
+                self.assertEqual([path for path, _ in self.requests], [BUILD_SETUP, "/api/credentials/self-check", DESIGN_INTAKE])
+        self.design_intake_status = 403
+        self.identity_metadata.update(kind="static", projectId=None)
+        self.design_result = {"error": "design_project_credential_required"}
+        result, payload = self.run_cli(*cmd, "/release-center")
+        error = payload["data"]["checks"][-1]
+        self.assertEqual(result.returncode, 2)
+        self.assertEqual(error["reason"], "design_project_credential_required")
+        self.assertIs(error["capture"]["routeSupported"], False)
+        self.build_manifest["designCapture"]["paths"].append("/release-center")
+        result, payload = self.run_cli(*cmd, "/release-center")
+        error = payload["data"]["checks"][-1]
+        self.assertEqual(error["reason"], "design_project_credential_required")
+        self.assertIs(error["capture"]["routeSupported"], True)
+        del self.build_manifest["designCapture"]
+        self.design_intake_status = 404
+        result, payload = self.run_cli(*cmd, "/design")
+        error = payload["data"]["checks"][-1]
+        self.assertEqual(error["reason"], "implementation_unverified")
+        self.assertIsNone(error["capture"]["routeSupported"])
+        self.requests.clear()
+        for route in ("https://other.test/design", "/design?secret=" + SECRET, "/../design", "//other", ""):
+            result, payload = self.run_cli(*cmd, route)
+            self.assertEqual(payload["data"]["checks"][-1]["reason"], "invalid_capture_route")
+            self.assertNotIn(SECRET, result.stdout + result.stderr)
+        self.assertEqual(self.requests, [])
+        self.assertEqual(self.design_requests, [])
+
     def test_revoked_build_key_returns_to_the_original_project_workflow(self):
         self.status = "revoked"
         before = self.credentials.read_bytes()
-        for scope in ("read", "feedback"):
+        for scope in ("read", "feedback", "implementation"):
             with self.subTest(scope=scope):
                 self.requests.clear()
                 result, checked = self.run_build_check(scope)

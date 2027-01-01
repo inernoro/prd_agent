@@ -43,9 +43,11 @@ export const DialogContent = React.forwardRef<
      * 底栏跟着长内容一起滚走，用户要「使劲拉下去才能看到下一步操作」）。
      */
     frame?: boolean;
+    /** 贴合可视视口底边，软键盘展开后仍能点到底部动作。 */
+    sheet?: boolean;
     overlayClassName?: string;
   }
->(({ className, children, style, frame, overlayClassName, ...props }, ref) => {
+>(({ className, children, style, frame, sheet, overlayClassName, ...props }, ref) => {
   const viewport = useVisualViewport();
   const origin = React.useRef<HTMLElement | null>(null);
   const container = React.useRef<HTMLElement | null>(null);
@@ -57,15 +59,16 @@ export const DialogContent = React.forwardRef<
         className={cn(
           'fixed left-[50%] top-[50%] z-50 flex w-full max-w-lg translate-x-[-50%] translate-y-[-50%] flex-col border border-border bg-card shadow-lg duration-200 data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 rounded-[0.8rem]',
           frame && 'overflow-hidden',
+          sheet && 'cds-bottom-sheet',
           className
         )}
         // 布局关键尺寸走 inline style：frontend-modal.md 明确 Tailwind arbitrary value(h-[90vh]) 在 v4 下不可靠。
         // 高内容弹窗(如「一键部署项目」含 12 个基建预设)在此 cap 90vh + 内层滚动，杜绝内容飞出视口顶部。
         style={{
           ...style,
-          top: viewport.top + viewport.height / 2,
-          left: viewport.left + viewport.width / 2,
-          width: `min(${typeof style?.width === 'number' ? `${style.width}px` : style?.width || '100%'}, ${Math.max(0, viewport.width - 16)}px)`,
+          top: viewport.top + (sheet ? viewport.height : viewport.height / 2),
+          left: sheet ? viewport.left : viewport.left + viewport.width / 2,
+          width: sheet ? viewport.width : `min(${typeof style?.width === 'number' ? `${style.width}px` : style?.width || '100%'}, ${Math.max(0, viewport.width - 16)}px)`,
           maxHeight: `min(${typeof style?.maxHeight === 'number' ? `${style.maxHeight}px` : style?.maxHeight || '90dvh'}, ${Math.max(0, viewport.height - 16)}px)`,
         }}
         {...props}

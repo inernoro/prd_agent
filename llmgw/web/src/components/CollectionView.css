@@ -226,7 +226,7 @@
 .lg-collection-key-permission-summary h3 { font-size: var(--fs-secondary); margin-bottom: 6px; }
 .lg-collection-key-permission-summary p { display: flex; flex-wrap: wrap; gap: 6px; }
 .lg-collection-key-actions { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-@media (min-width: 1001px) and (max-width: 1450px) { .lg-console-body:has(.lg-collection-page, .lg-entity-detail-bounded) > .lg-console-sidebar { width: 188px; flex-basis: 188px; } .lg-collection-key-workspace .lg-collection-pane { width: 370px; } }
+@media (min-width: 861px) and (max-width: 1450px) { .lg-console-body:has(.lg-collection-page, .lg-entity-detail-bounded) > .lg-console-sidebar { width: 188px; flex-basis: 188px; } .lg-collection-key-workspace .lg-collection-pane { width: 370px; } }
 @media (max-width:1000px) { .lg-collection-key-workspace .lg-collection-pane { width: 100%; } .lg-collection-entity-extras { grid-template-columns: minmax(0,1fr); } }
 
 .lg-collection-facts > div { display: grid; grid-template-columns: 100px minmax(0,1fr); gap: 10px; }
@@ -235,7 +235,7 @@
 
 .lg-collection-provider-edit { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .lg-collection-provider-edit input { min-width: 0; max-width: 320px; }
-@media (min-width: 1001px) and (max-width: 1450px) { .lg-console-content:has(.lg-collection-page, .lg-entity-detail-bounded) { padding: 20px; } }
+@media (min-width: 861px) and (max-width: 1450px) { .lg-console-content:has(.lg-collection-page, .lg-entity-detail-bounded) { padding: 16px 20px; } }
 
 .lg-collection-provider-row .lg-row-actions { flex-wrap: nowrap; gap: 4px; }
 .lg-collection-key-row td:nth-child(3) button { height: 24px !important; }
@@ -246,7 +246,7 @@
 .lg-service-key-table th:last-child, .lg-collection-key-row td:last-child { padding-inline: 2px !important; }
 .lg-collection-key-row td > .lg-collection-key-status { overflow: visible; }
 .lg-collection-key-status button { flex-shrink: 0; }
-@media (min-width: 1001px) and (max-width: 1450px) {
+@media (min-width: 861px) and (max-width: 1450px) {
   .lg-console-body:has(.lg-collection-page, .lg-entity-detail-bounded) .lg-sidebar-footer button { padding-inline: 4px; gap: 4px; }
   .lg-console-body:has(.lg-collection-page, .lg-entity-detail-bounded) .lg-sidebar-footer button > span { white-space: nowrap; flex-shrink: 0; font-size: var(--fs-secondary); }
   .lg-console-body:has(.lg-collection-page, .lg-entity-detail-bounded) .lg-sidebar-footer svg { flex-shrink: 0; }

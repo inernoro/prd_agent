@@ -1,9 +1,11 @@
-import { useState, useRef, useCallback, useEffect, type KeyboardEvent } from 'react';
+import { AiPending } from '@/components/streaming/AiPending';
+import { AiAnswer } from '@/components/streaming/AiAnswer';
+import { AiComposer } from '@/components/design/AiComposer';
+import { useState, useRef, useCallback, useEffect } from 'react';
 import {
   PenTool,
   Eraser,
   RotateCcw,
-  Send,
   ImagePlus,
   Check,
   Minus,
@@ -16,7 +18,11 @@ import { useAuthStore } from '@/stores/authStore';
 import { api } from '@/services/api';
 import { toast } from '@/lib/toast';
 import { ASPECT_OPTIONS, type AspectOptionId } from '@/lib/imageAspectOptions';
-import { MapSpinner } from '@/components/ui/VideoLoader';
+import { AiTranscript } from '@/components/streaming/AiTranscript';
+import { readSseStream } from '@/lib/sse';
+import { useBreakpoint } from '@/hooks/useBreakpoint';
+import { useReaderSidebar } from '@/components/context-ask/ReaderSidebar';
+import { SidebarResizeHandle } from '@/components/ui/SidebarResizeHandle';
 
 // ─── Types ────────────────────────────────────────────
 
@@ -104,7 +110,10 @@ export function DrawingBoardDialog({
   const [inputText, setInputText] = useState('');
   const [streaming, setStreaming] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
-  const chatEndRef = useRef<HTMLDivElement>(null);
+  const { width } = useBreakpoint();
+  const sidebar = useReaderSidebar(Math.min(width - 72, 1100), 470, 340);
+  const [showChat, setShowChat] = useState(false);
+  const compact = width < 900;
 
   const brushSize = BRUSH_SIZES[brushIdx];
 
@@ -124,11 +133,6 @@ export function DrawingBoardDialog({
     }, 50);
     return () => clearTimeout(timer);
   }, [open, canvasDims.w, canvasDims.h]);
-
-  // ── Auto-scroll chat ──
-  useEffect(() => {
-    chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages]);
 
   // ── Drawing helpers ──
   const getPos = useCallback((e: React.MouseEvent | React.TouchEvent) => {
@@ -278,7 +282,7 @@ export function DrawingBoardDialog({
   // ── Chat: send message via SSE ──
   const sendMessage = useCallback(async () => {
     const text = inputText.trim();
-    if (!text || streaming) return;
+    if (!text || streaming || abortRef.current) return;
     setInputText('');
 
     const userMsg: ChatMsg = {
@@ -329,65 +333,38 @@ export function DrawingBoardDialog({
         throw new Error(errText || `HTTP ${res.status}`);
       }
 
-      const reader = res.body?.getReader();
-      if (!reader) throw new Error('No response body');
-      const decoder = new TextDecoder();
-      let accumulated = '';
-
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        const chunk = decoder.decode(value, { stream: true });
-        const lines = chunk.split('\n');
-
-        for (const line of lines) {
-          if (!line.startsWith('data: ')) continue;
-          const payload = line.slice(6).trim();
-          if (payload === '[DONE]') continue;
-
-          try {
-            const parsed = JSON.parse(payload) as { type: string; content: string };
-            if (parsed.type === 'text') {
-              accumulated += parsed.content;
-              setMessages(prev => {
-                const copy = [...prev];
-                const last = copy[copy.length - 1];
-                if (last?.role === 'assistant') {
-                  copy[copy.length - 1] = { ...last, content: accumulated };
-                }
-                return copy;
-              });
-            } else if (parsed.type === 'error') {
-              toast.error(parsed.content);
-            }
-          } catch {
-            // Ignore parse errors for partial chunks
-          }
-        }
-      }
+      if (!res.body) throw new Error('未收到回答');
+      let received = false;
+      // 网络分片不等于事件边界。一段字符画可能跨多个数据包。
+      await readSseStream(res, ({ data }) => {
+        if (!data || data === '[DONE]' || abort.signal.aborted || abortRef.current !== abort) return;
+        const event = JSON.parse(data) as { type: string; content?: string };
+        if (event.type === 'error') throw new Error(event.content || '未完成回答');
+        const delta = event.content;
+        if (event.type !== 'text' || !delta) return;
+        received = true;
+        setMessages(prev => prev.map(m => m.id === assistantMsg.id ? { ...m, content: m.content + delta } : m));
+      }, abort.signal);
+      if (!received && !abort.signal.aborted) throw new Error('未收到回答');
     } catch (err) {
-      if ((err as Error).name === 'AbortError') return;
-      toast.error(`对话失败: ${(err as Error).message}`);
-      // Remove empty assistant message on error
-      setMessages(prev => {
-        const last = prev[prev.length - 1];
-        if (last?.role === 'assistant' && !last.content) {
-          return prev.slice(0, -1);
-        }
-        return prev;
-      });
+      if (abort.signal.aborted || abortRef.current !== abort) return;
+      toast.error('对话失败', (err as Error).message);
+      setMessages(prev => prev.filter(m => m.id !== assistantMsg.id || m.content));
+      setInputText(existing => existing || text);
     } finally {
-      setStreaming(false);
-      abortRef.current = null;
+      if (abortRef.current === abort) {
+        setStreaming(false);
+        abortRef.current = null;
+      }
     }
   }, [inputText, streaming, messages]);
 
-  const handleKeyDown = useCallback((e: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.key === 'Enter' && !e.shiftKey) {
-      e.preventDefault();
-      void sendMessage();
-    }
-  }, [sendMessage]);
+  const stopAnswer = () => {
+    abortRef.current?.abort();
+    abortRef.current = null;
+    setStreaming(false);
+    setMessages(prev => prev.filter(m => m.role !== 'assistant' || m.content));
+  };
 
   // ── Confirm: export canvas ──
   const handleConfirm = useCallback(() => {
@@ -405,17 +382,23 @@ export function DrawingBoardDialog({
   useEffect(() => {
     if (!open) {
       abortRef.current?.abort();
+      abortRef.current = null;
+      setShowChat(false);
       setMessages([]);
       setInputText('');
       setStreaming(false);
     }
   }, [open]);
 
+  useEffect(() => () => abortRef.current?.abort(), []);
+
   // ── Render ──
   const content = (
-    <div className="flex gap-4 h-full min-h-0">
+    <div className="relative flex gap-4 h-full min-h-0 max-[899px]:flex-col">
+      {compact && <button type="button" className="h-11 shrink-0 self-end text-sm text-token-primary"
+        onClick={() => setShowChat(v => !v)}>{showChat ? '返回画布' : '手绘助手'}</button>}
       {/* ══ Left: Drawing Canvas ══ */}
-      <div className="flex-1 min-w-0 flex flex-col gap-2">
+      <div className={`flex-1 min-w-0 min-h-0 flex-col gap-2 ${compact && showChat ? 'hidden' : 'flex'}`}>
         {/* Toolbar */}
         <div
           className="flex items-center gap-2 px-3 py-2 rounded-xl"
@@ -601,61 +584,25 @@ export function DrawingBoardDialog({
         </button>
       </div>
 
-      {/* ══ Right: AI Chat ══ */}
-      <div
-        className="flex flex-col"
-        style={{ width: 340, minWidth: 300 }}
-      >
-        {/* Chat header */}
-        <div
-          className="px-3 py-2 rounded-t-xl text-xs font-medium"
-          style={{
-            background: 'rgba(255,255,255,0.05)',
-            borderBottom: '1px solid rgba(255,255,255,0.08)',
-            color: 'rgba(255,255,255,0.7)',
-          }}
-        >
-          AI 手绘助手 — 描述你想画的内容，AI 生成字符画参考
-        </div>
-
-        {/* Messages */}
-        <div
-          className="flex-1 min-h-0 overflow-y-auto px-3 py-2 space-y-3"
-          style={{ background: 'rgba(0,0,0,0.15)' }}
-        >
+      <div className={`relative min-h-0 min-w-0 flex-col ${compact ? showChat ? 'flex flex-1' : 'hidden' : 'flex'}`}
+        style={{ width: compact ? '100%' : sidebar.width }}>
+        {!compact && <SidebarResizeHandle {...sidebar} className="reader-resize-handle !-left-3" label="调整手绘助手宽度" />}
+        {!compact && <div className="pb-3 text-sm font-semibold text-token-primary">手绘助手</div>}
+        <AiTranscript resetKey={messages.length} className="flex-1 min-h-0 overflow-y-auto py-2 space-y-3">
           {messages.length === 0 && (
-            <div className="text-center py-8 space-y-2">
-              <div className="text-xs" style={{ color: 'rgba(255,255,255,0.35)' }}>
-                描述你想创建的草图，AI 会生成字符画参考
-              </div>
-              <div className="text-[10px]" style={{ color: 'rgba(255,255,255,0.25)' }}>
-                例如："画一只猫坐在窗台上" / "一棵大树，树下有人"
-              </div>
+            <div className="space-y-2 py-6 text-center text-sm text-token-secondary">
+              <p>说说想画什么，生成的草图可以直接放到画布上。</p>
+              <button type="button" className="min-h-11 hover:text-token-primary"
+                onClick={() => setInputText('画一只坐在窗台上的猫')}>画一只坐在窗台上的猫</button>
             </div>
           )}
 
           {messages.map(msg => (
-            <div key={msg.id} className={`flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}>
-              <div
-                className="max-w-[90%] rounded-xl px-3 py-2 text-xs leading-relaxed"
-                style={{
-                  background: msg.role === 'user'
-                    ? 'rgba(59,130,246,0.2)'
-                    : 'rgba(255,255,255,0.06)',
-                  border: msg.role === 'user'
-                    ? '1px solid rgba(59,130,246,0.25)'
-                    : '1px solid rgba(255,255,255,0.08)',
-                  color: 'rgba(255,255,255,0.85)',
-                  whiteSpace: 'pre-wrap',
-                  wordBreak: 'break-word',
-                }}
-              >
-                {msg.content || (
-                  <span className="inline-flex items-center gap-1" style={{ color: 'rgba(255,255,255,0.4)' }}>
-                    <MapSpinner size={12} />
-                    思考中...
-                  </span>
-                )}
+            <div key={msg.id}>
+              <div className={msg.role === 'user' ? 'ai-question' : 'min-w-0'}>
+                {msg.role === 'user' ? msg.content : msg.content
+                  ? <AiAnswer text={msg.content} streaming={streaming && msg === messages.at(-1)} />
+                  : <AiPending label="正在画草图" />}
                 {/* Render-to-canvas button for ASCII blocks */}
                 {msg.role === 'assistant' && msg.content && extractAsciiBlocks(msg.content).length > 0 && (
                   <div className="mt-2 pt-2" style={{ borderTop: '1px solid rgba(255,255,255,0.1)' }}>
@@ -669,7 +616,7 @@ export function DrawingBoardDialog({
                           border: '1px solid rgba(34,197,94,0.25)',
                           background: 'rgba(34,197,94,0.08)',
                         }}
-                        onClick={() => renderAsciiOnCanvas(block)}
+                        onClick={() => { renderAsciiOnCanvas(block); setShowChat(false); }}
                       >
                         <Square size={10} />
                         渲染到画布{extractAsciiBlocks(msg.content).length > 1 ? ` #${idx + 1}` : ''}
@@ -680,45 +627,9 @@ export function DrawingBoardDialog({
               </div>
             </div>
           ))}
-          <div ref={chatEndRef} />
-        </div>
-
-        {/* Input */}
-        <div
-          className="px-3 py-2 rounded-b-xl"
-          style={{
-            background: 'rgba(255,255,255,0.04)',
-            borderTop: '1px solid rgba(255,255,255,0.08)',
-          }}
-        >
-          <div className="flex items-end gap-2">
-            <textarea
-              className="flex-1 resize-none bg-transparent text-xs leading-relaxed outline-none placeholder:text-white/25"
-              style={{ color: 'rgba(255,255,255,0.85)', minHeight: 36, maxHeight: 100 }}
-              placeholder="描述你想画的内容... (Enter 发送)"
-              value={inputText}
-              onChange={e => setInputText(e.target.value)}
-              onKeyDown={handleKeyDown}
-              rows={2}
-            />
-            <button
-              type="button"
-              className="flex items-center justify-center w-7 h-7 rounded-lg transition-all shrink-0"
-              style={{
-                background: inputText.trim() && !streaming
-                  ? 'rgba(59,130,246,0.3)'
-                  : 'rgba(255,255,255,0.06)',
-                color: inputText.trim() && !streaming
-                  ? '#93c5fd'
-                  : 'rgba(255,255,255,0.25)',
-              }}
-              disabled={!inputText.trim() || streaming}
-              onClick={() => void sendMessage()}
-            >
-              {streaming ? <MapSpinner size={13} /> : <Send size={13} />}
-            </button>
-          </div>
-        </div>
+        </AiTranscript>
+        <AiComposer value={inputText} onChange={setInputText} onSubmit={sendMessage} placeholder="描述想画的内容"
+          disabled={!inputText.trim()} busy={streaming} onStop={stopAnswer} stopLabel="停止接收" />
       </div>
     </div>
   );

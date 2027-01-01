@@ -1,0 +1,64 @@
+@media (max-width: 767px) {
+  .pm-reports, .pm-projects { min-width: 0; gap: 8px; }
+  .pm-reports .grid.shrink-0 { grid-template-columns: minmax(0, 1fr) !important; }
+  .pm-reports .grid.pm-execution-summary { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; }
+  .pm-reports .pa-card, .pm-projects .pa-card {
+    min-width: 0;
+    border: 0;
+    padding: 8px 0;
+    background: transparent !important;
+    box-shadow: none;
+  }
+  .pm-execution-summary .pa-card > div { color: var(--text-primary) !important; }
+  .pm-execution-summary .pa-card > div:not(:nth-child(2)) { font-size: 13px; color: var(--text-secondary) !important; }
+  .pm-execution-summary svg { display: none; }
+  .pm-reports .pa-row { min-height: 44px; border: 0; padding-inline: 0; }
+  .pm-projects button { min-height: 44px; min-width: 44px; }
+  .pm-detail { min-width: 0; padding: 4px 12px max(12px, env(safe-area-inset-bottom)); gap: 4px; }
+  .pm-options {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    padding: 4px 16px 20px;
+    overflow-wrap: anywhere;
+    color: var(--text-primary);
+  }
+  .pm-options :is(input, select, button) { min-height: 44px; max-width: 100%; font-size: 14px; }
+  .pm-options .map-btn { white-space: nowrap; }
+  .pm-options :is(select, input) { min-width: 0; font-size: 16px; }
+
+  /* 详情页原有左右列共享一条滚动轴，标题和描述之后先安排可操作的属性。 */
+  .pm-task-page { height: 100dvh; padding-top: env(safe-area-inset-top); }
+  .pm-task-page > :first-child, .pm-task-drawer > :first-child {
+    min-width: 0;
+    padding: 6px 12px;
+    gap: 6px;
+    border: 0;
+  }
+  .pm-task-drawer > :first-child { flex-wrap: wrap; }
+  .pm-task-drawer > :last-child { padding: 4px 12px max(8px, env(safe-area-inset-bottom)); }
+  .pm-task-fields {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    padding: 12px 16px max(24px, env(safe-area-inset-bottom));
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    overflow-wrap: anywhere;
+  }
+  .pm-task-text, .pm-task-props { display: contents; }
+  .pm-task-text > div, .pm-task-props > div { flex: none; min-width: 0; }
+  .pm-task-text > :nth-child(n+3) { order: 1; border: 0; padding: 4px 0; background: transparent !important; }
+  .pm-task-drawer > .flex-1 { padding: 12px 16px; overflow-wrap: anywhere; }
+  :is(.pm-task-page, .pm-task-drawer) button { min-width: 44px; min-height: 44px; }
+  :is(.pm-task-page, .pm-task-drawer) label { font-size: 14px; font-weight: 600; }
+  :is(.pm-task-page, .pm-task-drawer) :is(input:not([type=checkbox]), textarea, select) {
+    min-width: 0;
+    max-width: 100%;
+    min-height: 44px;
+    font-size: 16px;
+  }
+  :is(.pm-task-page, .pm-task-drawer) .grid-cols-3 { grid-template-columns: minmax(0, 1fr); }
+  :is(.pm-task-page, .pm-task-drawer) .grid-cols-2 > div { min-width: 0; }
+  :is(.pm-task-page, .pm-task-drawer) input[type=date] { display: block; width: 100%; }
+}

@@ -400,6 +400,8 @@ function ShellChrome({ active, children }: { active: AppNavKey; children: ReactN
   const [authStatus, setAuthStatus] = useState<ShellAuthStatus | null>(null);
   const [authPending, setAuthPending] = useState(true);
   const [authAttempt, setAuthAttempt] = useState(0);
+  const [authNeedsRecovery, setAuthNeedsRecovery] = useState(false);
+  const authRetryCountRef = useRef(0);
   const canManageSettings = canManageSystemSettings(authStatus);
   const canPollOperatorApprovals = canReadApproval(authStatus?.approvalCapabilities, 'operator');
   const canReadAccessRequests = canReadApproval(authStatus?.approvalCapabilities, 'accessRequests');
@@ -467,6 +469,7 @@ function ShellChrome({ active, children }: { active: AppNavKey; children: ReactN
   useEffect(() => {
     const ctrl = new AbortController();
     let cancelled = false;
+    let retryTimer: number | undefined;
     const timer = window.setTimeout(() => ctrl.abort(), 15_000);
     setAuthPending(true);
     fetch(apiUrl('/api/auth/status'), {
@@ -474,27 +477,95 @@ function ShellChrome({ active, children }: { active: AppNavKey; children: ReactN
       headers: { Accept: 'application/json' },
       signal: ctrl.signal,
     })
-      .then((res) => {
-        if (res.status === 401 || res.status === 403) clearRailContour();
-        return res.ok ? res.json() as Promise<ShellAuthStatus> : null;
+      .then(async (res) => {
+        if (res.status === 401 || res.status === 403) {
+          clearRailContour();
+          return { kind: 'unauthorized' as const, data: null };
+        }
+        if (!res.ok) {
+          return { kind: 'transient' as const, data: null };
+        }
+        const data = (await res.json()) as ShellAuthStatus;
+        return { kind: 'ok' as const, data };
       })
-      .then((data) => {
+      .then((result) => {
         if (cancelled) return;
-        if (data?.user || data?.enabled === false) rememberProjectActionsContour(canShowProjectActions(data));
-        rememberRailContour(data);
-        setHealingEndpoint(data?.healingObservations ? apiUrl('/api/healing/observations') : null);
-        setAuthStatus(data);
+        if (result.kind === 'ok' && result.data) {
+          authRetryCountRef.current = 0;
+          setAuthNeedsRecovery(false);
+          if (result.data.user || result.data.enabled === false) {
+            rememberProjectActionsContour(canShowProjectActions(result.data));
+          }
+          rememberRailContour(result.data);
+          setHealingEndpoint(result.data.healingObservations ? apiUrl('/api/healing/observations') : null);
+          setAuthStatus(result.data);
+          setAuthPending(false);
+          return;
+        }
+        setHealingEndpoint(null);
+        setAuthStatus(null);
         setAuthPending(false);
+        if (result.kind === 'transient') {
+          setAuthNeedsRecovery(true);
+          if (authRetryCountRef.current < 5) {
+            const delayMs = Math.min(12_000, 1200 * Math.pow(2, authRetryCountRef.current));
+            authRetryCountRef.current += 1;
+            retryTimer = window.setTimeout(() => {
+              if (!cancelled) setAuthAttempt(value => value + 1);
+            }, delayMs);
+          }
+        } else {
+          authRetryCountRef.current = 0;
+          setAuthNeedsRecovery(false);
+        }
       })
       .catch(() => {
         if (cancelled) return;
         setHealingEndpoint(null);
         setAuthStatus(null);
         setAuthPending(false);
+        setAuthNeedsRecovery(true);
+        if (authRetryCountRef.current < 5) {
+          const delayMs = Math.min(12_000, 1200 * Math.pow(2, authRetryCountRef.current));
+          authRetryCountRef.current += 1;
+          retryTimer = window.setTimeout(() => {
+            if (!cancelled) setAuthAttempt(value => value + 1);
+          }, delayMs);
+        }
       })
       .finally(() => window.clearTimeout(timer));
-    return () => { cancelled = true; window.clearTimeout(timer); ctrl.abort(); };
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+      if (retryTimer !== undefined) window.clearTimeout(retryTimer);
+      ctrl.abort();
+    };
   }, [authAttempt]);
+
+  // 瞬态失败（如 CDS 自更新重启窗口或短暂断网）导致 authStatus 为空时，
+  // 切回标签页、恢复联网或切换控制台路由时自动重试一次，避免左轨菜单永久失踪。
+  useEffect(() => {
+    if (!authNeedsRecovery || authStatus !== null) return undefined;
+    const recover = () => {
+      if (document.visibilityState === 'hidden') return;
+      authRetryCountRef.current = 0;
+      setAuthAttempt(value => value + 1);
+    };
+    window.addEventListener('online', recover);
+    window.addEventListener('focus', recover);
+    document.addEventListener('visibilitychange', recover);
+    return () => {
+      window.removeEventListener('online', recover);
+      window.removeEventListener('focus', recover);
+      document.removeEventListener('visibilitychange', recover);
+    };
+  }, [authNeedsRecovery, authStatus]);
+
+  useEffect(() => {
+    if (!authNeedsRecovery || authStatus !== null || authPending) return;
+    authRetryCountRef.current = 0;
+    setAuthAttempt(value => value + 1);
+  }, [routerLocation.pathname, routerLocation.search]);
 
   // 抽屉打开时锁住页面滚动,否则触屏下背景工作区仍能滚动,与模态行为冲突
   // (Bugbot #741 Medium「Drawer open background scrolls」)。关闭时还原原值。
@@ -678,6 +749,9 @@ function subscribeRailWidth(listener: () => void) {
   return () => media.removeEventListener('change', listener);
 }
 const mobileWidth = () => window.matchMedia(railPhoneQuery).matches;
+export function useShellPhone(): boolean {
+  return useSyncExternalStore(subscribeRailWidth, mobileWidth, () => false);
+}
 
 /** 缓存只用于占位。确认身份前不挂载上一账号的链接、预加载或操作。 */
 function railPlaceholders(count: number) {
@@ -708,7 +782,7 @@ function RailNav({
   const showMemberNav = canManageSettings || Boolean(status?.user?.id);
   const showAdminNav = canManageSettings;
   const showImprovementNav = Boolean(status?.user?.id || status?.improvementAccess);
-  const mobile = useSyncExternalStore(subscribeRailWidth, mobileWidth, () => false);
+  const mobile = useShellPhone();
   const showUtilities = mobile === Boolean(onNavigate);
   return (
     <>

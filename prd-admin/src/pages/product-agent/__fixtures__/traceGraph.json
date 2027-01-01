@@ -1,0 +1,16 @@
+{
+  "nodes": [
+    { "id": "product:sample", "type": "product", "label": "示例商城", "sub": "APP-01", "productId": "sample" },
+    { "id": "version:v1", "type": "version", "label": "订单版本", "sub": "V1.0", "productId": "sample" },
+    { "id": "requirement:r1", "type": "requirement", "label": "订单状态通知", "sub": "REQ-01", "productId": "sample" },
+    { "id": "customer:c1", "type": "customer", "label": "示例门店", "sub": "东区", "productId": "sample" },
+    { "id": "defect:d1", "type": "defect", "label": "未收到通知", "sub": "BUG-01", "productId": "sample" },
+    { "id": "product:other", "type": "product", "label": "其他产品", "sub": "APP-02", "productId": "other" }
+  ],
+  "edges": [
+    { "id": "e1", "source": "product:sample", "target": "version:v1", "type": "contains" },
+    { "id": "e2", "source": "version:v1", "target": "requirement:r1", "type": "includes" },
+    { "id": "e3", "source": "requirement:r1", "target": "customer:c1", "type": "from-customer" },
+    { "id": "e4", "source": "defect:d1", "target": "requirement:r1", "type": "traces" }
+  ]
+}

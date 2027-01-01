@@ -8,6 +8,7 @@ import { defaultLocalhostDeploy } from '../../src/routes/github-webhook.js';
 
 const now = Date.parse('2026-09-20T15:00:00Z');
 const iso = (minutes: number) => new Date(now + minutes * 60_000).toISOString();
+const archive = { archivedAt: iso(-1), retireAt: iso(30), reason: '合并后归档', actor: 'test' };
 function fixture() {
   const branch = { id: 'b', projectId: 'p', githubCommitSha: 'abc', lastDeployDispatchCommitSha: 'abc',
     lastDeployDispatchAt: iso(-5), lastDeployDispatchSource: 'webhook', lastDeployDispatchStatus: 'failed',
@@ -18,6 +19,38 @@ function fixture() {
   return { branch, state, deps };
 }
 describe('自更新明确拒绝后的有界补发', () => {
+  it('已归档的历史失败和过期队列不计入待处理，仍保留活跃分支的失败', () => {
+    const archived = fixture().branch;
+    archived.archive = archive;
+    archived.maintenanceDeferredDeploy!.createdAt = new Date(Date.now() - 31 * 60_000).toISOString();
+    const active = { ...fixture().branch, id: 'active', archive: null, maintenanceDeferredDeploy: undefined };
+    expect(unresolvedWebhookDispatches([archived, active])).toBe(1);
+    archived.maintenanceDeferredDeploy = undefined;
+    expect(unresolvedWebhookDispatches([archived])).toBe(0);
+    expect(archived.lastDeployDispatchStatus).toBe('failed');
+  });
+  it('已经归档的分支既不领取也不补发，原等待记录不变', async () => {
+    const { branch, state, deps } = fixture();
+    branch.archive = archive;
+    const before = structuredClone(branch);
+    await resumeMaintenanceDeploys(state, deps);
+    expect(deps.dispatch).not.toHaveBeenCalled();
+    expect(state.save).not.toHaveBeenCalled();
+    expect(branch).toEqual(before);
+  });
+  it('领取落盘时分支归档，归还原领取且不消耗次数，恢复后同一队列只发一次', async () => {
+    const { branch, state, deps } = fixture();
+    state.flush.mockImplementationOnce(async () => { branch.archive = archive; });
+    await resumeMaintenanceDeploys(state, deps);
+    expect(deps.dispatch).not.toHaveBeenCalled();
+    expect(state.flush).toHaveBeenCalledTimes(2);
+    expect(branch.maintenanceDeferredDeploy).toMatchObject({ claimed: false, attempts: 0 });
+    branch.archive = null;
+    await resumeMaintenanceDeploys(state, deps);
+    await resumeMaintenanceDeploys(state, deps);
+    expect(deps.dispatch).toHaveBeenCalledTimes(1);
+    expect(branch.lastDeployDispatchStatus).toBe('accepted');
+  });
   it('排队超过派发巡检阈值，旧巡检不判中断也不触发另一条补发路径', async () => {
     const { state, branch, deps } = fixture();
     branch.lastDeployDispatchStatus = 'queued';

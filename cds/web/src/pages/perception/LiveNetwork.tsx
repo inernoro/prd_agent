@@ -11,9 +11,9 @@ function sourceFor(key: PointName, s: Live) {
     poll: ['GET /', timeOf(logs?.lastAt), (logs?.polls ?? 0) + ' 次探活 · ' + (logs?.minutes ?? '—') + ' 分钟窗口'],
     ready: ['/api/health/ready', timeOf(s.ready?.at), s.ready?.ok ? 'healthy' : '未确认就绪'],
     traffic: [
-      '/api/literary-agent · /api/open/literary',
+      '文学接口 · 包含查询、刷新和生成配图标记',
       timeOf(logs?.at),
-      logs ? logs.literary + ' 次完成 · ' + logs.errors + ' 次服务端错误' : '尚无读数',
+      logs ? logs.literary + ' 次 HTTP 请求结束 · ' + logs.errors + ' 次 5xx，生成和保存另行核验' : '尚无读数',
     ],
     catalog: [
       '/api/healthz/deep',

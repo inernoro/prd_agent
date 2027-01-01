@@ -326,7 +326,13 @@ describe('独立草稿顶栏减法、稿纸新旧与 Agent 改动感知，以及
       defaultLayout: 'compare-2',
       referencedByDesignId: 'DSN-9662CF0F',
       frames: [
-        { code: '01-home-before', title: '首页现状', width: 1440, height: 900, html: '<!doctype html><html><body><h1>Home Before</h1></body></html>' },
+        {
+          code: '01-home-before',
+          title: '首页现状',
+          width: 1440,
+          height: 900,
+          html: '<!doctype html><html><body style="margin:0;padding:40px;font-family:sans-serif"><h1>Home Before</h1><button id="demo-toggle" type="button" style="padding:18px 28px;font-size:20px" onclick="var c=(Number(this.dataset.c||0)+1);this.dataset.c=c;this.textContent=\'已交互 \'+c+\' 次\'">未点击</button></body></html>',
+        },
         { code: '02-home-after', title: '首页改版', width: 1440, height: 900, html: '<!doctype html><html><body><h1>Home After</h1></body></html>' },
       ],
       notes: [
@@ -521,6 +527,139 @@ describe('独立草稿顶栏减法、稿纸新旧与 Agent 改动感知，以及
       await page.getByTestId('board-canvas-topbar').waitFor();
       await page.getByTestId('board-frame-01-home-before').waitFor();
 
+      // 0. Desktop topbar CTA hierarchy: 「演示」 is sole far-right primary button, 「导出」 lives inside '...' popover
+      const ctaAudit = await page.evaluate(() => {
+        const presentBtn = document.querySelector<HTMLElement>('[data-testid="board-open-present-btn"]')!;
+        const moreTrigger = document.querySelector<HTMLElement>('[data-testid="board-more-tools-trigger"]')!;
+        const exportBtn = document.querySelector<HTMLElement>('[data-testid="board-open-export-btn"]')!;
+        const inPopover = Boolean(exportBtn.closest('[data-testid="board-more-tools-popover"]'));
+        return {
+          presentPrimary: presentBtn.classList.contains('db-u-btn--primary'),
+          presentText: presentBtn.textContent?.trim() ?? '',
+          moreVisible: window.getComputedStyle(moreTrigger).display !== 'none' && moreTrigger.getBoundingClientRect().width > 0,
+          exportInPopover: inPopover,
+          exportHiddenBeforeOpen: exportBtn.getBoundingClientRect().width === 0,
+          presentToRightOfMore: presentBtn.getBoundingClientRect().left >= moreTrigger.getBoundingClientRect().right - 1,
+        };
+      });
+      expect(ctaAudit).toEqual({
+        presentPrimary: true,
+        presentText: '演示',
+        moreVisible: true,
+        exportInPopover: true,
+        exportHiddenBeforeOpen: true,
+        presentToRightOfMore: true,
+      });
+      await page.getByTestId('board-more-tools-trigger').click();
+      await page.getByTestId('board-open-export-btn').waitFor({ state: 'visible' });
+      await page.keyboard.press('Escape');
+      await page.getByTestId('board-open-export-btn').waitFor({ state: 'hidden' });
+
+      // 0b. 2D Canvas gesture vs single-click interaction:
+      // Dragging on frame shield pans canvas WITHOUT activating frame interaction;
+      // single-clicking frame shield activates interaction immediately so inner iframe button works!
+      const f1Shield = page.locator('[data-testid="board-frame-01-home-before"] .db-frame-hit-shield');
+      await f1Shield.waitFor({ state: 'visible' });
+      const shieldBox = (await f1Shield.boundingBox())!;
+      const startX = shieldBox.x + shieldBox.width * 0.5;
+      const startY = shieldBox.y + shieldBox.height * 0.5;
+      await page.mouse.move(startX, startY);
+      await page.mouse.down();
+      await page.mouse.move(startX + 36, startY + 20, { steps: 4 });
+      await page.mouse.up();
+      await page.waitForTimeout(80);
+      expect(await page.getByTestId('board-frame-01-home-before').getAttribute('data-interactive')).toBeNull();
+      expect(await page.getByTestId('board-interact-banner').count()).toBe(0);
+
+      // Single-click (no drag) immediately right after inertia pan clears data-moving & activates single-frame interaction
+      const shieldBox2 = (await f1Shield.boundingBox())!;
+      await page.mouse.click(shieldBox2.x + shieldBox2.width * 0.5, shieldBox2.y + shieldBox2.height * 0.5);
+      await page.getByTestId('board-interact-banner').waitFor({ state: 'visible' });
+      expect(await page.getByTestId('board-frame-01-home-before').getAttribute('data-interactive')).toBe('true');
+      expect(await f1Shield.count()).toBe(0);
+      const afterActivateMetrics = await page.evaluate(() => {
+        const st = document.querySelector<HTMLElement>('.db-canvas-stage')!;
+        const ifr = document.querySelector<HTMLIFrameElement>('[data-testid="board-frame-01-home-before"] iframe.db-frame-iframe')!;
+        return {
+          stageMoving: st.getAttribute('data-moving'),
+          iframePointerEvents: getComputedStyle(ifr).pointerEvents,
+        };
+      });
+      expect(afterActivateMetrics).toEqual({
+        stageMoving: null,
+        iframePointerEvents: 'auto',
+      });
+      // Click actual rendered pixel coordinates of #demo-toggle inside the CSS-scaled iframe (real mouse hit-test)
+      const clickInsideScaledIframe = async (iframeSelector: string, innerSelector: string) => {
+        const frameLoc = page.frameLocator(iframeSelector);
+        await frameLoc.locator(innerSelector).waitFor({ state: 'visible' });
+        await page.evaluate(
+          () => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))),
+        );
+        const localRect = await frameLoc.locator(innerSelector).evaluate(el => {
+          const r = el.getBoundingClientRect();
+          return { left: r.left, top: r.top, width: r.width, height: r.height };
+        });
+        const pt = await page.evaluate(
+          ({ sel, lr }) => {
+            const ifr = document.querySelector<HTMLIFrameElement>(sel)!;
+            const ir = ifr.getBoundingClientRect();
+            const scaleX = ir.width / Math.max(1, ifr.clientWidth);
+            const scaleY = ir.height / Math.max(1, ifr.clientHeight);
+            return {
+              x: ir.left + (lr.left + lr.width / 2) * scaleX,
+              y: ir.top + (lr.top + lr.height / 2) * scaleY,
+            };
+          },
+          { sel: iframeSelector, lr: localRect },
+        );
+        await page.mouse.click(pt.x, pt.y);
+      };
+      const canvasFrameLoc = page.frameLocator('[data-testid="board-frame-01-home-before"] iframe.db-frame-iframe');
+      // Regression (Bugbot 5117215379 & 5117215383): clicking inside an interactive iframe closes an open '...' tools menu,
+      // and iframe-forwarded Escape closes the open '...' menu first without prematurely exiting frame interaction!
+      await page.getByTestId('board-more-tools-trigger').click();
+      await page.getByTestId('board-open-export-btn').waitFor({ state: 'visible' });
+      await clickInsideScaledIframe('[data-testid="board-frame-01-home-before"] iframe.db-frame-iframe', '#demo-toggle');
+      await expect.poll(() => canvasFrameLoc.locator('#demo-toggle').textContent()).toBe('已交互 1 次');
+      await page.getByTestId('board-open-export-btn').waitFor({ state: 'hidden' });
+
+      await page.getByTestId('board-more-tools-trigger').click();
+      await page.getByTestId('board-open-export-btn').waitFor({ state: 'visible' });
+      await page.evaluate(() => {
+        window.postMessage({ __cdsBoardBridge: true, kind: 'escape' }, '*');
+      });
+      await page.getByTestId('board-open-export-btn').waitFor({ state: 'hidden' });
+      expect(await page.getByTestId('board-frame-01-home-before').getAttribute('data-interactive')).toBe('true');
+
+      // Next Escape exits canvas interaction cleanly and restores hit shield
+      await page.keyboard.press('Escape');
+      await page.getByTestId('board-interact-banner').waitFor({ state: 'detached' });
+      await f1Shield.waitFor({ state: 'visible' });
+
+      // 0c. Enter Present mode from topbar primary CTA: 「退出演示」 primary label + immediate first-click interactivity!
+      await page.getByTestId('board-open-present-btn').click();
+      await page.getByTestId('present-desktop-topbar').waitFor();
+      expect((await page.getByTestId('present-exit-btn').textContent())?.trim()).toBe('退出演示');
+      expect(await page.locator('.db-present-theater .db-frame-hit-shield').count()).toBe(0);
+      const presentFrameLoc = page.frameLocator('.db-present-theater iframe.db-frame-iframe');
+      await clickInsideScaledIframe('.db-present-theater iframe.db-frame-iframe', '#demo-toggle');
+      await expect.poll(() => presentFrameLoc.locator('#demo-toggle').textContent()).toBe('已交互 1 次');
+      // Also verify 960px Present topbar fits 「退出演示」 with zero horizontal overflow
+      await page.setViewportSize({ width: 960, height: 760 });
+      await page.waitForTimeout(80);
+      const present960 = await page.evaluate(() => ({
+        overflowX: document.documentElement.scrollWidth > window.innerWidth,
+        exitText: document.querySelector('[data-testid="present-exit-btn"]')?.textContent?.trim() ?? '',
+      }));
+      expect(present960).toEqual({ overflowX: false, exitText: '退出演示' });
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await page.waitForTimeout(60);
+      // Exit Present via primary 「退出演示」 button -> back to 2D canvas cleanly
+      await page.getByTestId('present-exit-btn').click();
+      await page.getByTestId('board-canvas-topbar').waitFor();
+      await page.getByTestId('board-frame-01-home-before').waitFor();
+
       // 1. No redundant first draft-switcher dropdown; calm static title supports inline rename
       expect(await page.getByTestId('board-switcher').count()).toBe(0);
       expect(await page.getByTestId('board-static-title').textContent()).toContain('CDS 无横线重构总草稿');
@@ -684,16 +823,62 @@ describe('独立草稿顶栏减法、稿纸新旧与 Agent 改动感知，以及
       expect(await page.getByTestId('present-frame-counter').textContent()).toContain('2 / 7');
       await page.getByTestId('present-next-btn').click();
       expect(await page.getByTestId('present-frame-counter').textContent()).toContain('3 / 7');
-      expect(await page.getByTestId('present-sheet-switcher').inputValue()).toBe(sheet2.sheet.id);
+      expect(await page.getByTestId('present-sheet-switcher').getAttribute('data-sheet-id')).toBe(sheet2.sheet.id);
+      // The desktop picker stays anchored outside the filtered header and above the stage.
+      await page.getByTestId('present-sheet-switcher').click();
+      const sheetPopover = page.getByTestId('present-sheet-popover');
+      await sheetPopover.getByRole('option').first().click({ trial: true });
+      const sheetGeometry = await sheetPopover.evaluate(panel => {
+        const rect = panel.getBoundingClientRect();
+        const anchor = document.querySelector('[data-testid="present-sheet-switcher"]')!.getBoundingClientRect();
+        return {
+          fixed: getComputedStyle(panel).position === 'fixed',
+          below: rect.top >= anchor.bottom,
+          inside: rect.bottom <= innerHeight && rect.left >= 0 && rect.right <= innerWidth,
+          centered: Math.abs((rect.left + rect.right - anchor.left - anchor.right) / 2) <= 1,
+        };
+      });
+      expect(sheetGeometry).toEqual({ fixed: true, below: true, inside: true, centered: true });
+      await page.keyboard.press('Escape');
+      expect(await page.getByTestId('present-sheet-popover').count()).toBe(0);
+      await page.getByTestId('present-sheet-switcher').click();
+      await page.getByTestId(`present-sheet-option-${sheet3.sheet.id}`).click();
+      expect(await page.getByTestId('present-frame-counter').textContent()).toContain('7 / 7');
+      await page.getByTestId('present-sheet-switcher').click();
+      await page.getByTestId(`present-sheet-option-${sheet2.sheet.id}`).click();
+      expect(await page.getByTestId('present-frame-counter').textContent()).toContain('3 / 7');
       await page.getByTestId('present-next-btn').click();
       expect(await page.getByTestId('present-frame-counter').textContent()).toContain('4 / 7');
-      // Narrow from 「全部」 to 「本纸」 while on sheet-2's 2nd frame (sheet-2 has 4 frames) -> must stay on 2 / 4 (NOT jump back to entry frame!)
+      // Natural Chinese label 「当前」 (no awkward 「本纸」) + zero scrollbar height jump on scope toggle
+      expect((await page.getByTestId('present-scope-sheet').textContent())?.trim()).toBe('当前');
+      const reelMetricsAll = await page.evaluate(() => {
+        const dock = document.querySelector<HTMLElement>('[data-testid="present-filmstrip"]');
+        const track = dock?.querySelector<HTMLElement>('.db-present-reel-track');
+        const sepLabel = dock?.querySelector<HTMLElement>('.db-present-reel-sheet-sep-label');
+        const sepStyle = sepLabel ? getComputedStyle(sepLabel) : null;
+        return {
+          dockHeight: dock ? dock.getBoundingClientRect().height : 0,
+          scrollbarThickness: track ? track.offsetHeight - track.clientHeight : -1,
+          sepDisplay: sepStyle?.display ?? '',
+          sepEllipsis: sepStyle?.textOverflow ?? '',
+        };
+      });
+      expect(reelMetricsAll.scrollbarThickness).toBe(0);
+      expect(reelMetricsAll.sepDisplay).toBe('block');
+      expect(reelMetricsAll.sepEllipsis).toBe('ellipsis');
+
+      // Narrow from 「全部」 to 「当前」 while on sheet-2's 2nd frame (sheet-2 has 4 frames) -> must stay on 2 / 4 & zero height bounce!
       await page.getByTestId('present-scope-sheet').click();
       await page.waitForFunction(() => {
         const btn = document.querySelector('[data-testid="present-scope-sheet"]');
         const counter = document.querySelector('[data-testid="present-frame-counter"]');
         return btn?.getAttribute('aria-pressed') === 'true' && (counter?.textContent ?? '').includes('2 / 4');
       });
+      const reelHeightSheet = await page.evaluate(() => {
+        const dock = document.querySelector<HTMLElement>('[data-testid="present-filmstrip"]');
+        return dock ? dock.getBoundingClientRect().height : 0;
+      });
+      expect(Math.abs(reelMetricsAll.dockHeight - reelHeightSheet)).toBeLessThanOrEqual(0.5);
       // Bridge message arrow-step from focused iframe must update activePresentKey cleanly (2 / 4 -> 1 / 4)
       await page.evaluate(() => {
         window.postMessage({ __cdsBoardBridge: true, kind: 'arrow-step', key: 'ArrowLeft' }, '*');
@@ -712,15 +897,39 @@ describe('独立草稿顶栏减法、稿纸新旧与 Agent 改动感知，以及
       await page.getByTestId('present-exit-btn').click();
       await page.getByTestId('board-all-artifacts-view').waitFor();
 
-      // Search -> button count matches actual cross-sheet playback total (7), and clicking card jumps straight to sheet-3's frame!
+      // Search -> single deduplicated topbar present button reflects total cross-sheet frames (7) AND launches from the filtered match (7 / 7, sheet-3)!
       await page.getByTestId('all-artifacts-search').fill('移动端首屏');
       expect(await page.locator('[data-testid^="all-artifacts-card-"]').count()).toBe(1);
-      expect(await page.getByTestId('all-artifacts-present-btn').textContent()).toContain('7 屏');
+      expect(await page.getByTestId('all-artifacts-present-btn').count()).toBe(0);
+      expect(await page.getByTestId('board-open-present-btn').textContent()).toContain('7 屏');
+      await page.getByTestId('board-open-present-btn').click();
+      await page.getByTestId('present-frame-counter').waitFor();
+      expect(await page.getByTestId('present-frame-counter').textContent()).toContain('7 / 7');
+      expect(await page.getByTestId('present-sheet-switcher').getAttribute('data-sheet-id')).toBe(sheet3.sheet.id);
+      await page.getByTestId('present-exit-btn').click();
+      await page.getByTestId('board-all-artifacts-view').waitFor();
+      await page.getByTestId('all-artifacts-search').fill('移动端首屏');
       await page.getByTestId(`all-artifacts-card-${sheet3.sheet.id}-01-mob`).click();
       await page.getByTestId('board-frame-01-mob').waitFor();
       expect(await page.getByTestId('board-all-artifacts-view').count()).toBe(0);
 
-      // 5. Narrow folded (680x900) & Mobile (375x812): zero redundant dropdown, zero horizontal overflow, overview works!
+      // 4b. Narrow desktop (960x760): overflow '...' collapses low-freq tools so draft title stays readable (never collapsed to 2 chars!)
+      await page.setViewportSize({ width: 960, height: 760 });
+      await page.waitForTimeout(100);
+      const narrow960 = await page.evaluate(() => {
+        const titleEl = document.querySelector<HTMLElement>('[data-testid="board-static-title"]')!;
+        const moreEl = document.querySelector<HTMLElement>('[data-testid="board-more-tools-trigger"]')!;
+        return {
+          titleWidth: Math.round(titleEl.getBoundingClientRect().width),
+          moreVisible: window.getComputedStyle(moreEl).display !== 'none' && moreEl.getBoundingClientRect().width > 0,
+          overflowX: document.documentElement.scrollWidth > window.innerWidth,
+        };
+      });
+      expect(narrow960.overflowX).toBe(false);
+      expect(narrow960.moreVisible).toBe(true);
+      expect(narrow960.titleWidth).toBeGreaterThan(100);
+
+      // 5. Mobile (375x812): zero redundant dropdown, zero horizontal overflow, clean 2-row topbar + single-row non-overlapping Present header!
       await page.setViewportSize({ width: 375, height: 812 });
       await page.getByTestId('board-mobile-topbar').waitFor();
       await page.waitForTimeout(120);
@@ -729,13 +938,59 @@ describe('独立草稿顶栏减法、稿纸新旧与 Agent 改动感知，以及
         overflowX: document.documentElement.scrollWidth > window.innerWidth,
         hasAllBtn: document.querySelectorAll('[data-testid="board-all-artifacts-btn"]').length === 1,
         hasSheetBtn: document.querySelectorAll('[data-testid="board-sheet-switcher"]').length === 1,
+        hasMoreBtn: document.querySelectorAll('[data-testid="board-mobile-more-btn"]').length === 1,
       }));
       expect(mobileCheck).toEqual({
         hasOldDraftDropdown: false,
         overflowX: false,
         hasAllBtn: true,
         hasSheetBtn: true,
+        hasMoreBtn: true,
       });
+
+      // Verify Mobile Present mode header has zero physical overlap and opens Bottom Sheet on center pill tap
+      await page.getByTestId('board-open-present-btn').click();
+      await page.getByTestId('present-mobile-topbar').waitFor();
+      const mobilePresentAudit = await page.evaluate(() => {
+        const hdr = document.querySelector<HTMLElement>('[data-testid="present-mobile-topbar"]')!;
+        const exitRect = hdr.querySelector<HTMLElement>('[data-testid="present-exit-btn"]')!.getBoundingClientRect();
+        const centerRect = hdr.querySelector<HTMLElement>('[data-testid="present-sheet-switcher"]')!.getBoundingClientRect();
+        const voteRect = hdr.querySelector<HTMLElement>('[data-testid="present-vote-btn"]')!.getBoundingClientRect();
+        return {
+          hdrHeight: Math.round(hdr.getBoundingClientRect().height),
+          noOverlapLeftCenter: exitRect.right <= centerRect.left + 1,
+          noOverlapCenterRight: centerRect.right <= voteRect.left + 1,
+          overflowX: document.documentElement.scrollWidth > window.innerWidth,
+        };
+      });
+      expect(mobilePresentAudit).toEqual({
+        hdrHeight: expect.any(Number),
+        noOverlapLeftCenter: true,
+        noOverlapCenterRight: true,
+        overflowX: false,
+      });
+      expect(mobilePresentAudit.hdrHeight).toBeLessThanOrEqual(54);
+      // Verify clicking controls INSIDE mobile present bottom sheet actually fires (not dismissed early by desktop mousedown listener!)
+      await page.getByTestId('present-sheet-switcher').click();
+      await page.getByTestId('present-mobile-sheet').waitFor();
+      expect(await page.getByTestId('present-mobile-sheet').getByRole('listbox').evaluate(list =>
+        list.parentElement?.classList.contains('db-mobile-bottom-sheet') &&
+        getComputedStyle(list).position === 'static' && list.scrollWidth <= list.clientWidth,
+      )).toBe(true);
+      await page.getByTestId('present-scope-all').click();
+      await page.waitForFunction(() =>
+        (document.querySelector('[data-testid="present-scope-all"]')?.getAttribute('aria-pressed') ?? '') === 'true',
+      );
+      expect(await page.getByTestId('present-frame-counter').textContent()).toContain('7 / 7');
+      await page.locator('[data-testid="present-mobile-sheet"] [role="option"]').first().click();
+      expect(await page.getByTestId('present-mobile-sheet').count()).toBe(0);
+      expect(await page.getByTestId('present-frame-counter').textContent()).toContain('1 / 7');
+      await page.getByTestId('present-sheet-switcher').click();
+      await page.getByTestId('present-mobile-sheet').waitFor();
+      await page.keyboard.press('Escape');
+      expect(await page.getByTestId('present-mobile-sheet').count()).toBe(0);
+      await page.getByTestId('present-exit-btn').click();
+      await page.getByTestId('board-mobile-topbar').waitFor();
 
       await page.locator('html').evaluate(el => el.setAttribute('data-theme', 'dark'));
       await page.getByTestId('board-sheet-switcher').click();

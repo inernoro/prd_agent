@@ -556,22 +556,26 @@ public class ImageGenConfigOverrideGuardTests
     }
 
     /// <summary>
-    /// 教程里那几章「第一步就点左侧模型池」的，页面已经没了，必须当面说清而不是让人卡住。
+    /// 「模型池」页面已并入「公开模型」。教程必须带读者去现在的入口，不能再让人去点已经没有的导航。
+    /// 扫描全部教程而不写死章节名，章节合并或改名后仍然有效。
     /// </summary>
     [Fact]
-    public void 教程里走不通的章节写明了待重拍()
+    public void 教程只指向现有的公开模型入口()
     {
-        foreach (var chapter in new[]
-                 {
-                     "llmgw/tutorial/chapters/08-default-pools.md",
-                     "llmgw/tutorial/chapters/17-pool-members.md",
-                     "llmgw/tutorial/chapters/18-health-priority-fallback.md",
-                 })
-        {
-            var text = Read(chapter);
-            Assert.Contains("本章待重拍", text);
-            // 光说「走不通」不够，要给新位置——拒绝没有下一步等于把问题丢回给读者。
-            Assert.Contains("模型", text);
-        }
+        var root = Path.Combine(RepoRoot(), "llmgw/tutorial");
+        var lines = Directory.GetFiles(root, "*.md", SearchOption.AllDirectories)
+            .SelectMany(file => File.ReadLines(file).Select(line => (File: Path.GetRelativePath(root, file), Line: line)))
+            .ToArray();
+
+        Assert.Contains(lines, x => x.Line.Contains("左侧") && x.Line.Contains("公开模型"));
+        // 入口可能嵌在分组导航中。只匹配当前操作短句，历史说明不算导航指令。
+        static bool Retired(string line) => Regex.IsMatch(line,
+            @"(?:进入|点击|打开|选择|点开)[^。，；！？（）\r\n]*?(?:[“「]|→)\s*模型池\s*[”」]");
+        Assert.True(Retired("打开「模型池」"));
+        Assert.True(Retired("点击左侧“路由”下的“模型池”"));
+        Assert.True(Retired("进入左侧“路由 → 模型池”"));
+        Assert.False(Retired("进入左侧“路由 → 公开模型”（原“模型池”已合并）"));
+        var retired = lines.Where(x => Retired(x.Line)).Select(x => x.File).Distinct().ToArray();
+        Assert.True(retired.Length == 0, $"这些教程还在让读者去已下线的「模型池」入口：{string.Join("、", retired)}");
     }
 }

@@ -14,6 +14,8 @@ import { MapSectionLoader } from '@/components/ui/VideoLoader';
 import { useApplyDocumentTheme } from '@/hooks/useApplyDocumentTheme';
 import { AgentFullscreenLayout, type NavItem } from '@/components/agent-shell/AgentFullscreenLayout';
 import '@/components/agent-shell/agent-cards.css';
+import './pm-mobile.css';
+import { systemDialog } from '@/lib/systemDialog';
 import { toast } from '@/lib/toast';
 import { useAuthStore } from '@/stores/authStore';
 import { listPmProjects, deletePmProject } from '@/services';
@@ -136,7 +138,7 @@ export function PmAgentPage() {
           </aside>
         </div>
       ) : (
-        <div className="flex-1 min-h-0 flex flex-col p-5">
+        <div className="flex-1 min-h-0 flex flex-col p-5 max-md:min-w-0 max-md:px-4 max-md:pt-1 max-md:pb-3">
           {active === 'projects' && <ProjectsSection onOpen={(id) => navigate(`/pm-agent/p/${id}`)} />}
           {active === 'reports' && <PmReportsSection />}
           {active === 'global' && canViewGlobal && <GlobalView onOpen={(id) => navigate(`/pm-agent/p/${id}`)} />}
@@ -161,8 +163,9 @@ function ProjectsSection({ onOpen }: { onOpen: (id: string) => void }) {
   const [loading, setLoading] = useState(true);
   const [showCreate, setShowCreate] = useState(false);
   const [scope, setScope] = useState<PmProjectScope>('managed');
-  const [guideOpen, setGuideOpen] = useState(() => sessionStorage.getItem('pm-guide-collapsed') !== '1');
-  const toggleGuide = () => setGuideOpen((v) => { sessionStorage.setItem('pm-guide-collapsed', v ? '1' : '0'); return !v; });
+  const mobile = useIsMobile();
+  const [guideOpen, setGuideOpen] = useState(() => !mobile && sessionStorage.getItem('pm-guide-collapsed') !== '1');
+  const toggleGuide = () => setGuideOpen((v) => { if (!mobile) sessionStorage.setItem('pm-guide-collapsed', v ? '1' : '0'); return !v; });
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -176,18 +179,24 @@ function ProjectsSection({ onOpen }: { onOpen: (id: string) => void }) {
 
   const handleDelete = async (id: string, e: React.MouseEvent) => {
     e.stopPropagation();
+    if (mobile && !await systemDialog.confirm({
+      title: '删除项目',
+      message: `确定删除「${projects.find(project => project.id === id)?.title ?? '此项目'}」吗？`,
+      tone: 'danger',
+      confirmText: '确认删除',
+    })) return;
     const res = await deletePmProject(id);
     if (res.success) { setProjects((prev) => prev.filter((p) => p.id !== id)); toast.success('已删除', ''); }
     else toast.error('删除失败', res.error?.message || '');
   };
 
   return (
-    <div className="flex flex-col gap-4 h-full min-h-0">
+    <div className="pm-projects flex flex-col gap-4 h-full min-h-0">
       {/* 头部 */}
       <div className="shrink-0 flex items-center gap-3">
         <div className="flex-1 min-w-0">
           <h1 className="text-[18px] font-semibold" style={{ color: 'var(--text-primary)' }}>项目</h1>
-          <p className="text-[12px]" style={{ color: 'var(--text-muted)' }}>把「有明确目标、有起止时间」的临时性工作当作项目来管</p>
+          <p className="text-[12px] max-md:hidden" style={{ color: 'var(--text-muted)' }}>把「有明确目标、有起止时间」的临时性工作当作项目来管</p>
         </div>
         <TipsEntryButton compact />
         <button type="button" onClick={toggleGuide} aria-expanded={guideOpen} className="hover-bg-soft flex items-center gap-1 rounded-md px-2 py-1 text-[12px] text-token-secondary" title="使用说明">
@@ -198,7 +207,7 @@ function ProjectsSection({ onOpen }: { onOpen: (id: string) => void }) {
 
       {/* 使用说明（引导区） */}
       {guideOpen && (
-        <div className="shrink-0 rounded-xl border border-token-subtle bg-token-nested p-4">
+        <div className="shrink-0 rounded-xl border border-token-subtle bg-token-nested p-4 max-md:max-h-[40dvh] max-md:overflow-y-auto">
           <div className="flex items-start gap-2">
             <Lightbulb size={16} className="mt-0.5 shrink-0 text-token-warning" />
             <div className="flex-1 min-w-0">
@@ -246,7 +255,7 @@ function ProjectsSection({ onOpen }: { onOpen: (id: string) => void }) {
         </div>
       ) : (
         <div className="flex-1 min-h-0 overflow-y-auto" style={{ overscrollBehavior: 'contain' }}>
-          <div className="grid gap-3" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(300px, 1fr))' }}>
+          <div className="grid gap-3" style={{ gridTemplateColumns: mobile ? 'minmax(0, 1fr)' : 'repeat(auto-fill, minmax(300px, 1fr))' }}>
             {projects.map((p) => {
               const typeMeta = PROJECT_TYPE_REGISTRY[p.projectType];
               const lifeMeta = LIFECYCLE_REGISTRY[p.lifecycle];
@@ -261,7 +270,7 @@ function ProjectsSection({ onOpen }: { onOpen: (id: string) => void }) {
                   <div className="flex items-center gap-2">
                     <span className="text-[11px] px-1.5 py-0.5 rounded font-semibold shrink-0" style={{ background: `${typeMeta.color}22`, color: typeMeta.color }}>{typeMeta.short}</span>
                     <span className="text-[14px] font-semibold flex-1 min-w-0 truncate" style={{ color: 'var(--text-primary)' }}>{p.title}</span>
-                    <button onClick={(e) => handleDelete(p.id, e)} className="opacity-0 group-hover:opacity-100 p-0.5 shrink-0" style={{ color: 'var(--text-muted)' }}><Trash2 size={14} /></button>
+                    <button aria-label={`删除项目 ${p.title}`} onClick={(e) => handleDelete(p.id, e)} className="opacity-0 group-hover:opacity-100 max-md:opacity-100 p-0.5 shrink-0" style={{ color: 'var(--text-muted)' }}><Trash2 size={14} /></button>
                   </div>
                   <div className="text-[11px] mt-1.5 line-clamp-2" style={{ color: 'var(--text-muted)' }}>{p.businessGoal}</div>
                   <div className="flex items-center gap-2 mt-3">
