@@ -14,7 +14,7 @@ internal static class ChatNoteRequest
 
     private const RegexOptions Options = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking;
     private static readonly Regex Quoted = new(
-        """```[\s\S]*?```|`[^`]*`|「[^」]*」|『[^』]*』|“[^”]*”|"[^"]*"|^\s*>[^\n]*""", Options | RegexOptions.Multiline);
+        """```[\s\S]*?```|`[^`]*`|「[^」]*」|『[^』]*』|“[^”]*”|"[^"]*"|(?:^|\\n)[ \t]*>[^\n]*""", Options | RegexOptions.Multiline);
     private static readonly Regex Action = new(
         @"(?:保存|存入|存到|存进|存为|存一份|存一下|存起来|存成|记下来|记一下|记到|记入|入库|归档|收录|写入|写进|写到|录入|添加到|加入|放进|放到|添加至|收进)", Options);
     private static readonly Regex Refusal = new(
@@ -22,9 +22,9 @@ internal static class ChatNoteRequest
     private static readonly Regex Request = new(
         @"^(?:请|请你|帮我|帮忙|帮我把|替我|给我|为我|麻烦你|麻烦|能否|你能|可以|我想|我需要|我希望|我要|先|再|然后|并|并且|也|直接|现在|重新|另|顺便|继续|同时|另外|一起|就|试着|\s)*(?:(?:把|将)[^，,。！？!?；;\n]*?)?$", Options);
     private static readonly Regex Conjunction = new(
-        @"(?:并且?|一并|然后|接着|随后|同时|顺便|之后|完后|再|以及|还要|另外|帮我|替我|为我)\s*", Options);
+        @"(?:并且?|一并|然后|接着|随后|同时|顺便|之后|完后|再|以及|还要|另外)\s*", Options);
     private static readonly Regex Indirect = new(
-        @"(?:怎么|如何|怎样|为什么|示范|举例|示例|解释|意思|不要|不许|不用|不必|无需|请勿|禁止|不能|不再|不希望|不想|别)", Options);
+        @"(?:[>：:]|怎么|如何|怎样|为什么|示范|举例|示例|解释|意思|不要|不许|不用|不必|无需|请勿|禁止|不能|不再|不希望|不想|别)", Options);
     private static readonly Regex English = new(
         @"^(?:please\s+|(?:can|could|would) you\s+|also\s+|and\s+)*(?:save|store|record|note down)\s+(?:this|it|that|these|a note|the (?:plan|above|answer|result|summary|note))\b", Options);
 
