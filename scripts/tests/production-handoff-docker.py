@@ -52,6 +52,8 @@ server {{
         slow.write_bytes(b"x" * 6144)
     services = {key: {"image": IMAGE, "networks": [NETWORK]} for key in [*APPS, "gateway", "redis", "mongodb"]}
     services["mongodb"]["image"] = MONGO
+    if revision == NEW:
+        services["api"]["image"] = RUN + "-api"
     for key in APPS:
         services[key]["volumes"] = [f"{path}:/etc/nginx/conf.d/default.conf:ro"]
     services["llmgw-web"] = {"image": RUN + "-web", "networks": [NETWORK], "depends_on": ["llmgw"]}
@@ -114,7 +116,15 @@ def exercise():
     with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
         traffic = pool.submit(sample)
         try:
-            handoff("start", data=compose("config", "--format", "json"))
+            desired = compose("config", "--format", "json")
+            old = json.loads(desired)
+            old["services"]["api"]["image"] = IMAGE
+            refused = subprocess.run(["python3", SCRIPT, "start", RELAY, gateway, conf, Path.cwd(), NEW,
+                                      "--compose", "docker compose"], input=json.dumps(old),
+                                     capture_output=True, text=True)
+            assert refused.returncode != 0 and "不支持并行发布" in refused.stderr
+            assert not execute("docker", "ps", "-aq", "--filter", "label=com.docker.compose.project=" + RELAY)
+            handoff("start", data=desired)
             assert get("/api/version")["actualCommit"] == OLD
             result = subprocess.run(["python3", SCRIPT, "check-relay", RELAY, gateway, conf, Path.cwd(), OLD])
             assert result.returncode != 0 and get("/api/version")["actualCommit"] == OLD
@@ -171,6 +181,10 @@ with tempfile.TemporaryDirectory() as root:
     Path("deploy/nginx/conf.d/branches").mkdir(parents=True)
     shutil.copy(ROOT / "deploy/nginx/conf.d/branches/_standalone.conf", "deploy/nginx/conf.d/branches/")
     shutil.copy(ROOT / "llmgw/web/nginx.conf", "web.conf")
+    protocol = next(line for line in (ROOT / "prd-api/Dockerfile").read_text().splitlines()
+                    if line.startswith("LABEL org.map.release.handoff="))
+    Path("Dockerfile").write_text("FROM " + IMAGE + "\n" + protocol + "\n")
+    execute("docker", "build", "-q", "-t", RUN + "-api", ".")
     Path("Dockerfile").write_text("FROM " + IMAGE + "\nCOPY web.conf /etc/nginx/conf.d/default.conf\n")
     execute("docker", "build", "-q", "-t", RUN + "-web", ".")
     execute("docker", "network", "create", RUN)
@@ -184,4 +198,4 @@ with tempfile.TemporaryDirectory() as root:
         if Path("test.json").exists():
             compose("down", "-v")
         execute("docker", "network", "rm", RUN)
-        execute("docker", "image", "rm", RUN + "-web")
+        execute("docker", "image", "rm", RUN + "-web", RUN + "-api")

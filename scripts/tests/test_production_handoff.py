@@ -29,6 +29,17 @@ def model():
 
 
 class ReleaseWiring(unittest.TestCase):
+    def test_only_compatible_immutable_images_can_start_before_cutover(self):
+        final = (ROOT / "prd-api/Dockerfile").read_text().split("FROM base AS final")[1]
+        self.assertIn('LABEL ' + roll.PROTOCOL + '="1"', final)
+        with TemporaryDirectory() as root, patch.object(roll, "check_infrastructure"), \
+                patch.object(roll, "command") as compose, patch.object(roll.json, "load", return_value=model()), \
+                patch.object(roll, "docker", side_effect=[""] + ["sha256:old"] * 6 + ["{}"]), \
+                patch.object(Path, "read_text", side_effect=['{"gateway":{"id":"gw"}}', "MemAvailable: 4000000"]):
+            with self.assertRaisesRegex(RuntimeError, "不支持并行发布"):
+                roll.start(SimpleNamespace(checkpoint=Path(root), gateway="gw", relay=RELAY))
+            compose.assert_not_called()
+
     def test_live_release_warms_and_drains_before_replacing_only_applications(self):
         live = DEPLOY[DEPLOY.index("\n  capture_production_runtime\n"):]
         self.assertNotIn("compose_services_without_gateway", live)

@@ -13,6 +13,7 @@ import time
 APPS = ("api", "llmgw", "llmgw-serve", "llmgw-serve-b", "llmgw-web", "design-opendesign")
 DATA = ("mongodb", "redis")
 OWNER = "org.map.release.relay"
+PROTOCOL = "org.map.release.handoff"
 NETWORK = "prdagent-network"
 # CDS bounds the entire release command to 30 minutes. Keep time for a reverse
 # cutover. A timeout cancels replacement, it never authorizes killing a stream.
@@ -134,6 +135,12 @@ def start(args):
     # interpolation disabled. Always use the exact local images selected by the release.
     for name, service in desired["services"].items():
         service["image"] = docker("image", "inspect", "--format", "{{.Id}}", service["image"])
+    # An older API could reconcile live turns before responding to its first
+    # health probe. Check the immutable image itself before creating anything.
+    api_image = desired["services"][args.relay + "-api"]["image"]
+    labels = json.loads(docker("image", "inspect", "--format", "{{json .Config.Labels}}", api_image))
+    require((labels or {}).get(PROTOCOL) == "1",
+            "目标 API 镜像不支持并行发布，保留在线版本。历史版本须使用其原发布记录恢复")
     config = relay_config(Path("deploy/nginx/conf.d/branches/_standalone.conf").read_text(), args.relay)
     with args.config.open("x") as target:
         target.write(config)
