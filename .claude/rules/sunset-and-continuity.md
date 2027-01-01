@@ -35,7 +35,7 @@ paths:
 
 1. **基线新鲜度核对**：开启新会话或跨长周期继续任务时，先核对当前工作区分支是否落后于最新默认分支（`origin/main`）；主工作区停留在旧分支或有未提交改动时，必须在仓库外基于最新 `origin/main` 建独立隔离工作树，并阅读该最新工作树内的 `AGENTS.md` 与规则，杜绝旧分支注入陈旧规范。
 2. **严格 4 要素接力票**：向零历史新会话交接只提供「最新基线指令 + 业务目标 + 真实入口 + 明确授权边界」，禁止复制原聊天记录或点名暗示内部规则/技能文件名；盲测暴露漏项一律反哺修补仓库载体，而非靠口头提醒补救。
-3. **独立 worktree 读取受控链接与发布 CDS 草稿的安全边界**：新工作树通过 `resume.mjs` 读取 CDS 稿件链接遇到未绑定读取入口时，须在原授权工作区用同一链接执行一次 `--remember-reader` 登记同仓只读映射；若需发布线上 `BRD-*` 对照草稿，先核对同仓是否存在 `.cds/credentials.json`——存在且新 worktree 报 `missing_workspace_credential` 时，保持源码与临时 HTML 留在独立 worktree，切工作目录至原授权主工作区调用最新 `cdscli.py --workspace-credential design draft ...`（`--file`/`--html` 传绝对路径；优先复用同主题已有 `BRD-*` 避免刷新主工作区未跟踪的 `.cds/active-draft.json`）直发线上 `BRD-*`（不动主工作区 Git 跟踪文件或分支）；若本机无任何工作区绑定而仅有实例级环境凭据，则保留默认 CLI（不传 `--workspace-credential`）的单份草稿接入路径；均不偷懒降级成本地离线 HTML，**严禁私自复制 `.cds/credentials.json` 到新工作树，也严禁绕过权限边界枚举其他目录凭据**。
+3. **独立 worktree 读取受控链接与发布 CDS 草稿的安全边界**：新工作树通过 `resume.mjs` 读取 CDS 稿件链接遇到未绑定读取入口时，须在原授权工作区用同一链接执行一次 `--remember-reader` 登记同仓只读映射；若需发布线上 `BRD-*` 对照草稿，先核对同仓是否存在 `.cds/credentials.json`——存在且新 worktree 报 `missing_workspace_credential` 时，保持源码与临时 HTML 留在独立 worktree，切工作目录至原授权主工作区并只执行该主工作区自身受信任的 `.claude/skills/cds/cli/cdscli.py --workspace-credential design draft ...`（**严禁在含凭据的工作目录里执行来自其他 worktree 的 `cdscli.py`**；`--file`/`--html` 传绝对路径；优先复用同主题已有 `BRD-*` 避免刷新主工作区未跟踪的 `.cds/active-draft.json`）直发线上 `BRD-*`（不动主工作区 Git 跟踪文件或分支）；若本机无任何工作区绑定而仅有实例级环境凭据，则保留默认 CLI（不传 `--workspace-credential`）的单份草稿接入路径；均不偷懒降级成本地离线 HTML，**严禁私自复制 `.cds/credentials.json` 到新工作树，也严禁绕过权限边界枚举其他目录凭据**。
 4. **后台无 Hub 窗口时的取证纪律**：通过接口后台创建且尚未在界面打开的会话调用内置 `webview_browser` 若报 `HUB_WINDOW_REQUIRED`，应诚实披露环境限制，在授权只读范围内用无头浏览器/只读接口取证并剔除代理噪声，或请用户打开窗口后再验真，严禁伪造线上实拍结论。
 
 ## 四、评审五问（方案与功能交付自查）

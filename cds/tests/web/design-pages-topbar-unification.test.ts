@@ -95,6 +95,7 @@ describe('4 个同类设计页大小窗口顶栏统一收口与 375 P0 防回归
     expect(contrastSkill).toContain('绝对路径');
     expect(contrastSkill).toContain('.cds/active-draft.json');
     expect(contrastSkill).toContain('实例级环境凭据');
+    expect(contrastSkill).toContain('严禁在含凭据的工作目录里执行');
 
     // 凋零计划（生生不息）与 /game-over 协同及冷启动/安全回收边界守卫
     const sunsetRule = readFileSync(path.join(repoRoot, '.claude/rules/sunset-and-continuity.md'), 'utf8');
@@ -105,6 +106,7 @@ describe('4 个同类设计页大小窗口顶栏统一收口与 375 P0 防回归
     expect(sunsetRule).toContain('允许一切过程归零，但不让每一次成长归零');
     expect(sunsetRule).toContain('--remember-reader');
     expect(sunsetRule).toContain('missing_workspace_credential');
+    expect(sunsetRule).toContain('严禁在含凭据的工作目录里执行');
     expect(sunsetRule).toContain('HUB_WINDOW_REQUIRED');
     expect(sunsetRule).toContain('SUPERVISING');
     expect(sunsetSkill).toContain('name: sunset-plan');
