@@ -1,0 +1,304 @@
+import { readFile } from 'node:fs/promises';
+import path from 'node:path';
+import { build } from 'esbuild';
+import { chromium } from 'playwright';
+import { describe, expect, it } from 'vitest';
+import { DesignBoardService, InMemoryBoardRevisionStore } from '../../src/services/design-board.js';
+import type { DesignActor } from '../../src/services/design-workspace.js';
+
+const projectId = 'prd-agent';
+const humanActor: DesignActor = {
+  id: 'basic:admin',
+  label: '管理员',
+  kind: 'human',
+  steward: true,
+  permissions: ['read', 'write', 'propose', 'review', 'feedback', 'implementation'],
+};
+
+describe('真实 Chromium E2E：左轨 502 自愈、演示零历史污染与确定返回、小地图视口拖拽与 Ctrl+Z 撤销', () => {
+  it('覆盖 4 项功能闭环与数字序号/左栏视觉回归', async () => {
+    const svc = new DesignBoardService(new InMemoryBoardRevisionStore());
+    await svc.create(projectId, humanActor, {
+      id: 'BRD-E2E901',
+      title: 'Apple 纸张悬浮与交互 E2E 校验',
+      defaultLayout: 'compare-2',
+      frames: [
+        { code: '01-canvas-before', title: '01 浅色现状 Before', width: 1440, height: 900, x: 40, y: 56, html: '<!doctype html><html><body><h1>Frame 1</h1></body></html>' },
+        { code: '02-canvas-after', title: '02 浅色改版 After', width: 1440, height: 900, x: 1560, y: 56, html: '<!doctype html><html><body><h1>Frame 2</h1></body></html>' },
+        { code: '03-dark-before', title: '03 深色现状 Before', width: 1440, height: 900, x: 40, y: 1080, html: '<!doctype html><html><body><h1>Frame 3</h1></body></html>' },
+        { code: '04-dark-after', title: '04 深色改版 After', width: 375, height: 812, x: 1560, y: 1080, html: '<!doctype html><html><body><h1>Frame 4</h1></body></html>' },
+      ],
+    });
+
+    const css = (
+      await Promise.all(
+        [
+          'web/src/index.css',
+          'web/src/pages/engineering-planning/planning.css',
+          'web/src/pages/design-workspace/design.css',
+          'web/src/pages/design-workspace/design-library-layout.css',
+          'web/src/pages/design-workspace/design-board.css',
+        ].map(f => readFile(path.resolve(f), 'utf8')),
+      )
+    )
+      .join('\n')
+      .replace(/@tailwind\s+\w+;/g, '');
+
+    const bundle = await build({
+      stdin: {
+        resolveDir: path.resolve('web'),
+        loader: 'tsx',
+        contents: `
+          import { createRoot } from 'react-dom/client';
+          import { Route, Routes } from 'react-router-dom';
+          import { SurfaceRouter } from './src/components/layout/RouteMotion';
+          import { ConsoleLayout } from './src/components/layout/AppShell';
+          import { DesignWorkspacePage } from './src/pages/DesignWorkspacePage';
+          createRoot(document.getElementById('root')!).render(
+            <SurfaceRouter>
+              <Routes>
+                <Route element={<ConsoleLayout />}>
+                  <Route path="/design" element={<DesignWorkspacePage />} />
+                </Route>
+              </Routes>
+            </SurfaceRouter>
+          );
+        `,
+      },
+      alias: { '@': path.resolve('web/src') },
+      define: { 'process.env.NODE_ENV': '"production"', 'import.meta.env': '{}' },
+      loader: { '.css': 'empty', '.svg': 'dataurl' },
+      jsx: 'automatic',
+      bundle: true,
+      write: false,
+      format: 'esm',
+      splitting: true,
+      outdir: 'fixture',
+      entryNames: 'app',
+      chunkNames: '[name]-[hash]',
+    });
+    const scripts = new Map(bundle.outputFiles.map(file => ['/' + path.basename(file.path), file.contents]));
+
+    const browser = await chromium.launch(
+      process.env.CDS_CHROMIUM_PATH ? { executablePath: process.env.CDS_CHROMIUM_PATH } : { channel: 'chrome' },
+    );
+    try {
+      const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+      const page = await context.newPage();
+      page.setDefaultTimeout(12_000);
+      const pageErrors: string[] = [];
+      page.on('pageerror', err => pageErrors.push(err.message));
+
+      let authCalls = 0;
+
+      await page.route('**/*', async route => {
+        const req = route.request();
+        const url = new URL(req.url());
+        const pathname = url.pathname.replace(/^\/_cds\/api\//, '/api/');
+
+        if (pathname === '/api/auth/status') {
+          authCalls += 1;
+          // First request fails with 502 (simulating CDS restart window); second recovers with full owner session
+          if (authCalls === 1) {
+            return route.fulfill({ status: 502, contentType: 'application/json', body: JSON.stringify({ error: 'restarting' }) });
+          }
+          return route.fulfill({
+            status: 200,
+            contentType: 'application/json',
+            body: JSON.stringify({
+              enabled: true,
+              mode: 'local',
+              logoutEndpoint: '/api/auth/logout',
+              user: { id: 'owner-1', username: 'inernoro', name: 'inernoro', isSystemOwner: true },
+              improvementAccess: true,
+            }),
+          });
+        }
+        if (pathname === '/api/instance-mode') {
+          return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ previewInstance: false }) });
+        }
+        if (pathname === '/api/projects') {
+          return route.fulfill({
+            status: 200,
+            contentType: 'application/json',
+            body: JSON.stringify({ projects: [{ id: projectId, name: 'MAP 平台' }] }),
+          });
+        }
+        if (pathname === `/api/projects/${projectId}/design`) {
+          const boards = await svc.list(projectId, humanActor, { summary: true });
+          return route.fulfill({
+            status: 200,
+            contentType: 'application/json',
+            body: JSON.stringify({
+              projectId,
+              revision: 1,
+              permissions: {
+                actorId: humanActor.id,
+                read: true,
+                write: true,
+                review: true,
+                feedback: true,
+                implementation: true,
+                steward: true,
+              },
+              designs: [],
+              frameworks: [],
+              requirements: [],
+              ways: [],
+              boards,
+            }),
+          });
+        }
+        if (pathname === `/api/projects/${projectId}/design/boards`) {
+          const boards = await svc.list(projectId, humanActor, { summary: url.searchParams.get('view') === 'summary' });
+          return route.fulfill({
+            status: 200,
+            contentType: 'application/json',
+            body: JSON.stringify({ projectId, boards }),
+          });
+        }
+        if (pathname === `/api/projects/${projectId}/design/boards/BRD-E2E901`) {
+          if (req.method() === 'GET') {
+            const board = await svc.get(projectId, humanActor, 'BRD-E2E901');
+            return route.fulfill({
+              status: 200,
+              contentType: 'application/json',
+              body: JSON.stringify({
+                projectId,
+                board,
+                actor: { actorId: humanActor.id, actorLabel: humanActor.label, human: true, steward: true, write: true },
+              }),
+            });
+          }
+          if (req.method() === 'PUT') {
+            const updated = await svc.update(projectId, humanActor, 'BRD-E2E901', JSON.parse(req.postData() ?? '{}'));
+            return route.fulfill({
+              status: 200,
+              contentType: 'application/json',
+              body: JSON.stringify({ projectId, board: updated.board }),
+            });
+          }
+        }
+        if (scripts.has(url.pathname)) {
+          return route.fulfill({
+            status: 200,
+            contentType: 'application/javascript; charset=utf-8',
+            body: Buffer.from(scripts.get(url.pathname)!),
+          });
+        }
+        if (url.pathname === '/design') {
+          return route.fulfill({
+            status: 200,
+            contentType: 'text/html; charset=utf-8',
+            body: `<!doctype html><html data-theme="light"><head><style>${css}</style></head><body><div id="root"></div><script type="module" src="/app.js"></script></body></html>`,
+          });
+        }
+        return route.fulfill({ status: 200, contentType: 'application/json', body: '{}' });
+      });
+
+      // 1. Open Design Library: first /api/auth/status returns 502 -> ShellChrome auto-retries and self-heals left rail!
+      await page.goto(`http://127.0.0.1/design?project=${projectId}`);
+      await page.locator('.db-library-rail').waitFor();
+
+      await expect.poll(() => authCalls, { timeout: 5000 }).toBeGreaterThanOrEqual(2);
+      await page.locator('.cds-rail a[aria-label="发布中心"]').waitFor({ timeout: 5000 });
+      await page.locator('.cds-rail a[aria-label="感知"]').waitFor({ timeout: 5000 });
+      await page.locator('.cds-rail a[aria-label="CDS 系统设置"]').waitFor({ timeout: 5000 });
+
+      // Verify upgraded left rail geometry (232px column, >= 36px rows)
+      const railBox = await page.locator('.db-library-rail').boundingBox();
+      const railItemBox = await page.locator('.db-library-rail .db-rail-item').first().boundingBox();
+      expect(railBox!.width).toBeGreaterThanOrEqual(220);
+      expect(railItemBox!.height).toBeGreaterThanOrEqual(34);
+
+      // 2. Click into draft BRD-E2E901 -> enter Present -> switch slides twice -> exit Present -> click < 返回
+      await page.locator('[data-surface-card="board:BRD-E2E901"]').click();
+      await page.getByTestId('board-frame-01-canvas-before').waitFor();
+
+      // Verify human numeric index ("01", NOT raw slug "01-canvas-before")
+      const badgeText = await page.locator('[data-testid="board-frame-01-canvas-before"] .db-frame-code').textContent();
+      const badgeCodeAttr = await page.locator('[data-testid="board-frame-01-canvas-before"] .db-frame-code').getAttribute('data-frame-code');
+      const titleText = await page.locator('[data-testid="board-frame-01-canvas-before"] .db-frame-title').textContent();
+      expect(badgeText?.trim()).toBe('01');
+      expect(badgeCodeAttr).toBe('01-canvas-before');
+      expect(titleText?.trim()).toBe('浅色现状 Before');
+
+      const histBeforePresent = await page.evaluate(() => window.history.length);
+      await page.getByTestId('board-open-present-btn').click();
+      await page.getByTestId('present-next-btn').waitFor();
+      await page.getByTestId('present-next-btn').click();
+      await page.waitForTimeout(80);
+      await page.getByTestId('present-next-btn').click();
+      await page.waitForTimeout(80);
+      const histAfterSlides = await page.evaluate(() => window.history.length);
+      // Zero zombie history entries from slide switching or Present toggle!
+      expect(histAfterSlides).toBe(histBeforePresent);
+
+      // Exit Present -> click top-left < 返回 -> MUST land on Design Library, NEVER back in Present!
+      await page.getByTestId('present-exit-btn').click();
+      await page.getByTestId('board-back-library-btn').waitFor();
+      await page.getByTestId('board-back-library-btn').click();
+      await page.locator('.db-library-rail').waitFor();
+      expect(page.url()).not.toContain('mode=present');
+      expect(page.url()).not.toContain('board=BRD-E2E901');
+
+      // 3. Re-enter board -> test Minimap live viewport indicator & continuous pointer drag
+      await page.locator('[data-surface-card="board:BRD-E2E901"]').click();
+      await page.getByTestId('board-frame-01-canvas-before').waitFor();
+
+      await page.getByTestId('board-minimap-toggle').click();
+      const mmPanel = page.getByTestId('board-minimap-panel');
+      const mmViewport = page.getByTestId('board-minimap-viewport');
+      await mmViewport.waitFor();
+
+      // Zoom to 100% via Ctrl+0 so viewport box is smaller than whole world
+      await page.keyboard.press('Control+0');
+      await page.waitForTimeout(260);
+      const vpBeforeDrag = await mmViewport.evaluate(el => ({
+        x: Number(el.getAttribute('x')),
+        y: Number(el.getAttribute('y')),
+      }));
+      const worldBeforeDrag = await page.locator('.db-canvas-world').evaluate(el => el.style.transform);
+
+      // Drag continuously across minimap from top-left toward bottom-right
+      const mmBox = (await mmPanel.boundingBox())!;
+      await page.mouse.move(mmBox.x + 28, mmBox.y + 24);
+      await page.mouse.down();
+      await page.mouse.move(mmBox.x + mmBox.width - 28, mmBox.y + mmBox.height - 22, { steps: 6 });
+      const worldMidDrag = await page.locator('.db-canvas-world').evaluate(el => el.style.transform);
+      const vpMidDrag = await mmViewport.evaluate(el => ({
+        x: Number(el.getAttribute('x')),
+        y: Number(el.getAttribute('y')),
+      }));
+      await page.mouse.up();
+
+      // Camera & minimap viewport indicator MUST move mid-drag (not wait for mouseup!)
+      expect(worldMidDrag).not.toBe(worldBeforeDrag);
+      expect(Math.hypot(vpMidDrag.x - vpBeforeDrag.x, vpMidDrag.y - vpBeforeDrag.y)).toBeGreaterThan(10);
+
+      // 4. Accidental frame drag -> floating Undo HUD + Ctrl+Z exact coordinate restore!
+      await page.keyboard.press('Shift+1');
+      await page.waitForTimeout(260);
+      const frame1 = page.getByTestId('board-frame-01-canvas-before');
+      const origPos = await frame1.evaluate(el => ({ left: el.style.left, top: el.style.top }));
+      const hBox = (await frame1.locator('.db-frame-handle').boundingBox())!;
+      await page.mouse.move(hBox.x + hBox.width / 2, hBox.y + hBox.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(hBox.x + hBox.width / 2 + 120, hBox.y + hBox.height / 2 + 80, { steps: 5 });
+      await page.mouse.up();
+
+      await page.getByTestId('board-undo-toast').waitFor();
+      await page.getByTestId('board-dock-undo-btn').waitFor();
+      const movedPos = await frame1.evaluate(el => ({ left: el.style.left, top: el.style.top }));
+      expect(movedPos.left).not.toBe(origPos.left);
+
+      // Press Ctrl+Z -> snaps straight back to exact original (left, top)!
+      await page.keyboard.press('Control+z');
+      await expect.poll(async () => frame1.evaluate(el => ({ left: el.style.left, top: el.style.top }))).toEqual(origPos);
+
+      expect(pageErrors).toEqual([]);
+    } finally {
+      await browser.close();
+    }
+  }, 45_000);
+});

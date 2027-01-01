@@ -609,7 +609,7 @@ export function BoardAllArtifactsView({
                     </header>
 
                     <div className="db-all-frames-grid">
-                      {frames.map(frame => {
+                      {frames.map((frame, frameIndex) => {
                         const meta = extractBoardFramePreviewMeta(frame);
                         const freshBadge = frameFreshBadge(sheet, frame);
                         const isWin = sheet.winnerFrameId === frame.id;
@@ -617,6 +617,7 @@ export function BoardAllArtifactsView({
                         const comments = frame.comments?.length ?? 0;
                         const isPortrait = frame.width <= 440 && frame.height >= 620;
                         const label = cleanFrameLabel(frame.code, frame.title);
+                        const orderLabel = String(frameIndex + 1).padStart(2, '0');
                         return (
                           <article
                             key={`${sheet.id}:${frame.id}`}
@@ -668,7 +669,13 @@ export function BoardAllArtifactsView({
                                 {label}
                               </div>
                               <div className="db-all-frame-meta">
-                                <code>{frame.code}</code>
+                                <span
+                                  className="db-all-frame-index"
+                                  data-frame-code={frame.code}
+                                  title={`画框编号 ${orderLabel}（内部代号：${frame.code}）`}
+                                >
+                                  {orderLabel}
+                                </span>
                                 <span>
                                   {votes > 0 || comments > 0
                                     ? `${votes > 0 ? `${votes} 赞同` : ''}${votes > 0 && comments > 0 ? ' · ' : ''}${comments > 0 ? `${comments} 评` : ''}`

@@ -2826,7 +2826,7 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
                 onClick={() => onChange({ focus: activeFocusFilter === 'mine' ? '' : 'mine', ...(query.view === 'folders' ? { view: '' } : {}) })}
                 title="查看指派给我评审、待我接手实施、反馈待我回复或分配给我的需求"
               >
-                <Bell size={13} className="db-rail-icon" />
+                <Bell size={16} className="db-rail-icon" />
                 <span className="db-rail-item-name">谁找我 · 待处理</span>
                 <span className={`db-rail-count${whoNeedsMeTotal > 0 ? ' db-rail-count--alert' : ''}`}>{whoNeedsMeTotal}</span>
               </button>
@@ -2838,7 +2838,7 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
                 onClick={() => onChange({ focus: activeFocusFilter === 'changes' ? '' : 'changes', ...(query.view === 'folders' ? { view: '' } : {}) })}
                 title="查看版本升级、提请评审、验收结论、交接状态变更、新讨论及草稿更新"
               >
-                <Sparkles size={13} className="db-rail-icon" />
+                <Sparkles size={16} className="db-rail-icon" />
                 <span className="db-rail-item-name">状态变更 · 新动态</span>
                 <span className={`db-rail-count${statusChangesTotal > 0 ? ' db-rail-count--change' : ''}`}>{statusChangesTotal}</span>
               </button>
@@ -2850,7 +2850,7 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
                 onClick={() => onChange({ focus: activeFocusFilter === 'today' ? '' : 'today', ...(query.view === 'folders' ? { view: '' } : {}) })}
                 title="仅看今天（北京时间）有新推进或新发布的稿件与草稿"
               >
-                <Activity size={13} className="db-rail-icon" />
+                <Activity size={16} className="db-rail-icon" />
                 <span className="db-rail-item-name">今天更新</span>
                 <span className={`db-rail-count${todayTotalCount > 0 ? ' db-rail-count--today' : ''}`}>{todayTotalCount}</span>
               </button>
@@ -2895,7 +2895,7 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
                         }
                         title={`查看 ${sysRow.name} 系统下的全部类型与稿件（${sysTotal} 项）`}
                       >
-                        <Layers size={13} className="db-rail-icon" />
+                        <Layers size={16} className="db-rail-icon" />
                         <span className="db-rail-item-name">{sysRow.name}</span>
                         <span className="db-rail-count">{sysTotal}</span>
                       </button>
@@ -3036,7 +3036,7 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
                   onDrop={canHumanOrganize ? handleDropOnOuterRoot : undefined}
                   title="点击筛选未归入任何文件夹的外层内容；将卡片拖到此处即可移出文件夹"
                 >
-                  <ArrowUpLeft size={13} className="db-rail-icon" />
+                  <ArrowUpLeft size={16} className="db-rail-icon" />
                   <span className="db-rail-item-name">未归档（外层根）</span>
                   {dropTargetId === 'drop:outer-root' ? (
                     <span className="db-rail-drop-hint">松开移出</span>
@@ -3110,7 +3110,7 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
                       onDrop={canHumanOrganize ? handleDropOnFolder(key, folder.name, folder.scope) : undefined}
                       title={`点击仅看「${folder.name}」（再次点击返回全部平铺）；将卡片拖到此处即可归入该文件夹`}
                     >
-                      <Folder size={13} className="db-rail-icon" />
+                      <Folder size={16} className="db-rail-icon" />
                       <span className="db-rail-item-name">{folder.name}</span>
                       {dropTargetId === dropKey ? (
                         <span className="db-rail-drop-hint">松开移入</span>
@@ -3191,7 +3191,7 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
                       onClick={() => onChange({ tag: isActiveRailTag ? '' : item.tag, ...(query.view === 'folders' ? { view: '' } : {}) })}
                       title={`#${item.tag}（${item.count} 项）`}
                     >
-                      <Hash size={12} className="db-rail-icon" />
+                      <Hash size={15} className="db-rail-icon" />
                       <span className="db-rail-item-name">{item.tag}</span>
                       <span className="db-rail-count">{item.count}</span>
                     </button>

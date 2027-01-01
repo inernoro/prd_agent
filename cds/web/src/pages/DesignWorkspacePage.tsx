@@ -2,14 +2,14 @@ import { DesignRelations } from './design-workspace/DesignRelations';
 import { useExperienceReady } from '@/lib/experience-diagnostics';
 import { useCallback, useEffect, useRef, useState, type DragEvent as ReactDragEvent, type FormEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { Link, useLocation, useSearchParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { Bell, Check, ChevronDown, ChevronLeft, Layers, Link2, Maximize, MoreHorizontal, PanelRightOpen, Upload, X } from 'lucide-react';
 import { AppShell, TopBar, Workspace } from '@/components/layout/AppShell';
 import { TopBarProjectSwitcher } from '@/components/layout/TopBarProjectSwitcher';
 import { resolveScopedProjectId, useGlobalProjectScope } from '@/lib/globalProjectScope';
 import { useAllProjectsDesign } from './design-workspace/useAllProjectsDesign';
 import { CdsGem } from '@/components/brand/CdsGem';
-import { MotionLink, RouteMotionCommit, rememberRouteFocus, useCardOrigin, useCardGroupOrigin, useSurfaceNavigate } from '@/components/layout/RouteMotion';
+import { MotionLink, RouteMotionCommit, rememberRouteFocus, setLastReturnedSurfaceCard, useCardOrigin, useCardGroupOrigin } from '@/components/layout/RouteMotion';
 import { cardSnapshot } from '@/components/layout/CardVisit';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import { ContentLoading } from '@/components/skeletons/ContentLoading';
@@ -232,7 +232,7 @@ export function DesignWorkspacePage() {
   const panels = useDesignPanelStatus(params, libraryFilter);
   const query = { search, group, tag, status, system, module, framework: frameworkFilter, view: viewParam, team, focus };
 
-  const surfaceNavigate = useSurfaceNavigate();
+  const rawNavigate = useNavigate();
   const globalProjectScope = useGlobalProjectScope();
   const previousList = designList.usePrevious();
   const projects = usePlanningRead<WorkspaceProjectList>('/api/projects?view=workspace-picker', 0, previousList?.projects);
@@ -1979,8 +1979,11 @@ export function DesignWorkspacePage() {
     requirementKey ? `brief:${requirementKey}` : undefined) ?? frameworkOrigin;
   const libraryPath = sourceList ?? scopePath(project || options[0]?.id || effectiveBoardProject);
   const backFromBoard = useCallback(() => {
-    surfaceNavigate(libraryPath);
-  }, [libraryPath, surfaceNavigate]);
+    // 左上角「返回」始终明确回到上级《设计》列表，绝不依赖脆弱的 history.go(-n) 步数，
+    // 防止在演示/画布切换后退回演示页或一次跨越多个上级目录；同时保留卡片返回微高亮。
+    if (boardId) setLastReturnedSurfaceCard(`board:${boardId}`);
+    rawNavigate(libraryPath);
+  }, [boardId, libraryPath, rawNavigate]);
   const [isMobileViewport, setIsMobileViewport] = useState(() => typeof window !== 'undefined' && window.innerWidth < 768);
   useEffect(() => {
     const sync = () => setIsMobileViewport(window.innerWidth < 768);
@@ -2590,7 +2593,7 @@ export function DesignWorkspacePage() {
               scope: nextPresent && opts?.scope === 'all' ? 'all' : '',
               from: nextPresent && opts?.fromOverview ? 'all' : '',
               ...(nextSheetId ? { sheet: nextSheetId } : {}),
-            })
+            }, true)
           }
           onOpenDesign={designId => selectEntry(designId)}
           onUpdateBoard={next => {
@@ -2645,7 +2648,7 @@ export function DesignWorkspacePage() {
                 scope: opts?.scope === 'all' ? 'all' : '',
                 from: opts?.fromOverview ? 'all' : '',
                 ...(nextSheetId ? { sheet: nextSheetId } : {}),
-              });
+              }, true);
             } else {
               const returnOverview = opts?.fromOverview ?? params.get('from') === 'all';
               onChange({
@@ -2656,7 +2659,7 @@ export function DesignWorkspacePage() {
                 overview: returnOverview ? '1' : '',
                 ...(frameCode !== undefined ? { frame: frameCode } : {}),
                 ...(nextSheetId ? { sheet: nextSheetId } : {}),
-              });
+              }, true);
             }
           }}
           onBackToLibrary={backFromBoard}
@@ -2752,7 +2755,7 @@ export function DesignWorkspacePage() {
                 scope: opts?.scope === 'all' ? 'all' : '',
                 from: opts?.fromOverview ? 'all' : '',
                 ...(nextSheetId ? { sheet: nextSheetId } : {}),
-              });
+              }, true);
             } else {
               const returnOverview = opts?.fromOverview ?? params.get('from') === 'all';
               onChange({
@@ -2763,7 +2766,7 @@ export function DesignWorkspacePage() {
                 overview: returnOverview ? '1' : '',
                 ...(frameCode !== undefined ? { frame: frameCode } : {}),
                 ...(nextSheetId ? { sheet: nextSheetId } : {}),
-              });
+              }, true);
             }
           }}
           onBackToLibrary={backFromBoard}
@@ -3409,42 +3412,33 @@ function DesignUpload({ project, entries, existingBoardIds = [], actorId = 'memb
 
   return (
     <Dialog open onOpenChange={open => { if (!open && !busy) close(); }}>
-      <DialogContent className="ep-dialog dw-board-dialog dw-upload-dialog" data-testid="design-upload-dialog">
-        <div className="dw-row gap-2">
+      <DialogContent className="ep-dialog dw-board-dialog dw-upload-dialog db-modal-paper" data-testid="design-upload-dialog">
+        <div className="dw-row gap-2.5">
           <CdsGem mode="brand" detail="simple" className="db-brand-gem--sm" aria-hidden />
-          <DialogTitle>发布设计稿件</DialogTitle>
+          <div className="min-w-0">
+            <DialogTitle>发布设计稿件</DialogTitle>
+            <DialogDescription>
+              拖入 HTML 或正式稿件包 (.zip) 一步预览发布，名称可留空自动识别。
+            </DialogDescription>
+          </div>
         </div>
-        <DialogDescription>
-          只有一个名字和一个 HTML 文件即可一步发布预览；含 design.json 与验收清单的正式版本包 (.zip) 展开高级选项即可校验上传。
-        </DialogDescription>
-        <form className="space-y-3 pt-1" onSubmit={submit}>
-          {!useFormalZipPublish && (
-            <label className="block space-y-1">
-              <span className="font-semibold">名称</span>
-              <input
-                type="text"
-                data-testid="upload-design-title-input"
-                className="w-full"
-                placeholder="输入名称（留空自动取 HTML 标题或文件名）"
-                value={title}
-                onChange={event => setTitle(event.target.value)}
-              />
-            </label>
-          )}
-
+        <form className="space-y-3.5 pt-1" onSubmit={submit}>
           <label
-            className="db-dropzone cursor-pointer"
+            className="db-dropzone db-dropzone--hero cursor-pointer"
             data-testid="upload-design-dropzone"
             data-active={dragActive || undefined}
             onDragOver={event => { event.preventDefault(); setDragActive(true); }}
             onDragLeave={() => setDragActive(false)}
             onDrop={handleDrop}
           >
-            <span className="font-semibold">
+            <span className="db-dropzone-badge" aria-hidden="true">
+              <Upload size={18} />
+            </span>
+            <strong className="db-dropzone-title">
               {files.length > 0
                 ? `已选择：${files.map(f => f.name).join('、')}`
-                : '拖入或点击选择 HTML 文件（支持 .html / .dc.html / 稿件 .zip）'}
-            </span>
+                : '拖入或点击选择 HTML / 稿件 .zip 文件'}
+            </strong>
             <small className="dw-muted">
               {useFormalZipPublish
                 ? files.length > 0 && !isSingleZip
@@ -3454,7 +3448,7 @@ function DesignUpload({ project, entries, existingBoardIds = [], actorId = 'memb
                   : '已启用正式版本包 (.zip) 校验发布，请核对下方 Git 提交哈希后发布'
                 : files.length > 0
                   ? '可直接一步发布并进入全屏画布预览（免填 Git 哈希与目录配置）'
-                  : '单文件或数张 HTML 一步直出预览；复杂打包与验收门禁也可直接交给下方 Agent 代办'}
+                  : '单文件或数张 HTML 一步直出预览；复杂打包也可直接交由下方 Agent 代办'}
             </small>
             <input
               type="file"
@@ -3469,6 +3463,20 @@ function DesignUpload({ project, entries, existingBoardIds = [], actorId = 'memb
               }}
             />
           </label>
+
+          {!useFormalZipPublish && (
+            <label className="block space-y-1">
+              <span className="db-modal-label">名称（可选）</span>
+              <input
+                type="text"
+                data-testid="upload-design-title-input"
+                className="w-full"
+                placeholder="输入名称（留空自动取 HTML 标题或文件名）"
+                value={title}
+                onChange={event => setTitle(event.target.value)}
+              />
+            </label>
+          )}
 
           {useFormalZipPublish && (
             <label className="block space-y-1">
