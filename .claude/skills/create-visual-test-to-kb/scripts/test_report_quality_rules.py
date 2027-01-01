@@ -1127,13 +1127,33 @@ class SkillVersionBindingAndCohortAuditTests(unittest.TestCase):
             video_src="data:video/mp4;base64,AAAA",
             video_chapters=[{"name": "01-open", "label": "进入页面", "timeSec": 0.0}],
             video_subtitles=[
-                {"startSec": 0.0, "endSec": 1.4, "phase": "intent", "badge": "即将操作", "text": "点击提交按钮"},
-                {"startSec": 1.4, "endSec": 3.5, "phase": "verify", "badge": "通过", "text": "保存成功提示出现"},
+                # 回归保护（PR #2921 评审）：0 秒直开播的首步操作字幕持续 4 秒（>3 秒）绝不能误报为静态开场卡
+                {"startSec": 0.0, "endSec": 4.0, "phase": "intent", "badge": "即将操作", "text": "等待接口加载后点击提交按钮", "stepNo": 1},
+                {"startSec": 4.0, "endSec": 7.0, "phase": "verify", "badge": "通过", "text": "保存成功提示出现", "shotName": "01-open", "stepNo": 1},
             ],
         )
         clean_res = qr.audit_report_html(clean_html, verdict="pass", metadata={"branch": "main"})
         self.assertTrue(clean_res["ok"], f"expected clean pass, got errors={clean_res['errors']}")
         self.assertFalse(any(w["ruleId"] in ("VR-11", "VR-12") for w in clean_res["warnings"]), clean_res["warnings"])
+
+        # 3) 显式标记 isCard=True 且超过 3 秒的开场卡经 _normalize_video_subtitles 后仍被 VR-12 准确拦截
+        card_html = archive_report.build_interactive_html(
+            "功能验收 · VR-12 显式开场卡告警 · 2027-01-02",
+            "pass",
+            clean_md,
+            manifest,
+            figure_srcs={"fig-01-open": "https://cdn.example.test/01.png"},
+            video_src="data:video/mp4;base64,AAAA",
+            video_chapters=[{"name": "01-open", "label": "进入页面", "timeSec": 5.0}],
+            video_subtitles=[
+                {"startSec": 0.0, "endSec": 5.0, "phase": "verify", "badge": "验收范围", "text": "五秒静态开场卡", "isCard": True},
+                {"startSec": 5.0, "endSec": 8.0, "phase": "intent", "badge": "即将操作", "text": "点击提交", "stepNo": 1},
+            ],
+        )
+        card_res = qr.audit_report_html(card_html, verdict="pass", metadata={"branch": "main"})
+        self.assertTrue(card_res["ok"])
+        card_vr12 = [w for w in card_res["warnings"] if w["ruleId"] == "VR-12"]
+        self.assertEqual(len(card_vr12), 1, f"expected VR-12 on explicit isCard opening, got {card_res['warnings']}")
 
 
 if __name__ == "__main__":

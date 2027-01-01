@@ -228,19 +228,42 @@ async function auditStage(frame) {
   const links = frame.locator('.evidence-nav a[data-stage-link]');
   const count = await links.count();
   if (!count) return [];
+  // 有视频桌面报告默认收起侧栏，核验前先临时展开侧栏并切至截图页签，完成后恢复折叠态
+  let expandedForAudit = false;
+  const railToggle = frame.locator('[data-rail-toggle]');
+  if (!(await links.first().isVisible()) && await railToggle.count() && await railToggle.first().isVisible()) {
+    await railToggle.first().click({ timeout: 5000 });
+    await sleep(80);
+    expandedForAudit = true;
+    const evTab = frame.locator('button[data-side-tab="evidence"]');
+    if (await evTab.count() && await evTab.first().isVisible()) {
+      await evTab.first().click({ timeout: 5000 }).catch(() => {});
+      await sleep(40);
+    }
+  }
   // 窄屏把这一列收在「展开导航」里；放大看时大图一样能换，只在这一列看得见时逐张点
-  if (!(await links.first().isVisible())) return [];
+  if (!(await links.first().isVisible())) {
+    if (expandedForAudit) await railToggle.first().click({ timeout: 5000 }).catch(() => {});
+    return [];
+  }
   const image = frame.locator('[data-viewer] [data-vw-image]');
   const errors = [];
-  for (let index = 0; index < count; index += 1) {
-    const link = links.nth(index);
-    const label = (await link.getAttribute('href')) || `第 ${index + 1} 张`;
-    try {
-      const expected = await readEvidenceImageSource(link.locator('img'), '导航缩略图');
-      await clickEvidenceLink(link);
-      if (await readEvidenceImageSource(image, '首屏大图') !== expected) throw new Error('首屏大图没有换成这一张');
-    } catch (error) {
-      errors.push(`${label}: ${String(error.message || error).split('\n')[0]}`);
+  try {
+    for (let index = 0; index < count; index += 1) {
+      const link = links.nth(index);
+      const label = (await link.getAttribute('href')) || `第 ${index + 1} 张`;
+      try {
+        const expected = await readEvidenceImageSource(link.locator('img'), '导航缩略图');
+        await clickEvidenceLink(link);
+        if (await readEvidenceImageSource(image, '首屏大图') !== expected) throw new Error('首屏大图没有换成这一张');
+      } catch (error) {
+        errors.push(`${label}: ${String(error.message || error).split('\n')[0]}`);
+      }
+    }
+  } finally {
+    if (expandedForAudit) {
+      await railToggle.first().click({ timeout: 5000 }).catch(() => {});
+      await sleep(60);
     }
   }
   return errors;
@@ -348,6 +371,28 @@ async function auditVideo(frame) {
     await frame.evaluate(() => window.scrollTo(0, 0));
     if (pinOccludesTabs) {
       throw new Error('向下滚动后常驻吸顶播放器遮挡了下方验收账本页签栏');
+    }
+    const pinnedStepsTrigger = frame.locator('[data-vw-steps-menu] > summary');
+    if (await pinnedStepsTrigger.count()) {
+      await ledgerTabbar.first().scrollIntoViewIfNeeded({ timeout: 5000 }).catch(() => {});
+      await sleep(150);
+      if (await pinnedStepsTrigger.first().isVisible()) {
+        await pinnedStepsTrigger.first().click({ timeout: 5000 });
+        await sleep(80);
+        const popOnScreen = await frame.evaluate(() => {
+          const pop = document.querySelector('[data-vw-video-shell].is-pinned .vw-steps-pop');
+          if (!pop) return true;
+          const r = pop.getBoundingClientRect();
+          return r.width > 0 && r.height > 0 && r.top >= 0 && r.bottom <= window.innerHeight + 2;
+        });
+        await pinnedStepsTrigger.first().click({ timeout: 5000 }).catch(() => {});
+        await frame.evaluate(() => window.scrollTo(0, 0));
+        if (!popOnScreen) {
+          throw new Error('吸顶播放器的全部步骤菜单向顶部展开被视口裁切');
+        }
+      } else {
+        await frame.evaluate(() => window.scrollTo(0, 0));
+      }
     }
   }
   return true;

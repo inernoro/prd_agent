@@ -234,7 +234,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text"
             if len(lines) != 3 or len(plan[key]) != 3 or sum(map(len, lines)) > card_char_budget:
                 raise ValueError("首尾各用三行，须在卡片时长内读完")
             card = dict(startSec=offset, endSec=round(offset + card_sec, 3), phase="verify", badge=verdict,
-                        text=" · ".join(lines), status="fail" if issues else "observe")
+                        text=" · ".join(lines), status="fail" if issues else "observe", isCard=True)
             cards.append(card)
             draw(card, 94, round(284 * y_scale), 41, verdict, danger if issues else accent, bold=1)
             width = 1440 - 2 * 94

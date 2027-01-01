@@ -375,7 +375,8 @@ html[data-title-masked="true"] .vw-stage-deck{height:clamp(300px,calc(100vh - 13
 .vw-seg-tip-copy b{font-family:var(--mono);font-size:11px;font-weight:700;color:var(--dw-primary)}
 .vw-seg-tip-copy span{font-size:12px;line-height:1.35;color:var(--dw-ink);display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
 /* 紧凑无遮挡顶部常驻小窗（高 80px；下方的账本页签按 --vw-pinned-offset 自动让位，零覆盖） */
-.vw-video-shell.is-pinned{grid-template-columns:128px minmax(0,1fr);grid-template-rows:auto auto;gap:4px 12px;padding:6px 10px;background:var(--dw-pane);backdrop-filter:none;border-color:var(--dw-line);box-shadow:var(--shade);transform:translateZ(0)}
+.vw-video-shell.is-pinned{grid-template-columns:128px minmax(0,1fr);grid-template-rows:auto auto;gap:4px 12px;padding:6px 10px;overflow:visible;background:var(--dw-pane);backdrop-filter:none;border-color:var(--dw-line);box-shadow:var(--shade);transform:translateZ(0)}
+.vw-video-shell.is-pinned .vw-steps-pop,.vw-video-shell.is-pinned .vw-seg-tooltip{top:calc(100% + 8px);bottom:auto}
 .vw-video-shell.is-pinned .vw-vhead{display:none}
 .vw-video-shell.is-pinned .vw-stage-deck{grid-column:1;grid-row:1 / 3;height:72px;border-radius:7px;overflow:hidden}
 .vw-video-shell.is-pinned .vw-vmedia,.vw-video-shell.is-pinned .vw-vmedia video{height:72px;max-height:72px}

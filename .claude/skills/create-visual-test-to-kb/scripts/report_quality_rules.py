@@ -712,11 +712,19 @@ def audit_report_html(
                     first_cue = sub_list[0]
                     first_start = float(first_cue.get("startSec") or 0.0)
                     first_end = float(first_cue.get("endSec") or 0.0)
-                    is_static_card = (
-                        not first_cue.get("device")
+                    first_badge = str(first_cue.get("badge") or "").strip()
+                    is_explicit_card = first_cue.get("isCard") is True
+                    is_legacy_card = (
+                        first_cue.get("phase") == "verify"
+                        and not first_cue.get("shotName")
+                        and not first_cue.get("device")
                         and not first_cue.get("stepNo")
-                        and first_start <= 0.05
+                        and (first_badge == "验收范围" or first_badge.endswith("警告"))
+                    )
+                    is_static_card = (
+                        first_start <= 0.05
                         and first_end > 3.0
+                        and (is_explicit_card or is_legacy_card)
                     )
                     if is_static_card:
                         add_finding(

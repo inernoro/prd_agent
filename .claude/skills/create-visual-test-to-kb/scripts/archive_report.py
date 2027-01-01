@@ -2940,6 +2940,10 @@ def _normalize_video_subtitles(video_subtitles, video_chapters, manifest):
             "shotName": shot_name,
             "status": status or "pass",
         }
+        if raw.get("isCard") is True:
+            item["isCard"] = True
+        if isinstance(raw.get("stepNo"), int) and not isinstance(raw.get("stepNo"), bool):
+            item["stepNo"] = raw["stepNo"]
         # prepare_walkthrough 将实录等比放入 1440×900，顶部 180 像素是另有文字轨的字幕。
         # 只为能核对来源取景的硬字幕场次计算留白。片头、片尾、无取景或另有标记的片段保持全画幅。
         box = raw.get("crop")
