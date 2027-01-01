@@ -13,7 +13,7 @@ import { hasEffectivePermission } from '@/lib/permissionAccess';
 export type SafetyMode = { action: AccountAction; ids: string[] } | { action: 'audit'; target?: string };
 const titles = { 'account.remove': '核对移除名单', 'account.switch': '切换查看身份', 'account.restore': '核对恢复账号', audit: '账号操作审计' };
 const descriptions = {
-  'account.remove': '移除后立即停止登录，保留原账号 ID、权限和业务关联。可在操作审计中恢复。',
+  'account.remove': '移除后立即停止登录，保留原账号 ID、权限和业务关联。请保留回执中的用户 ID，供有权限的管理员恢复。',
   'account.switch': '按对方权限只读查看群组，最长 15 分钟。退出后需重新登录本人账号。',
   'account.restore': '按原 ID 恢复移除前的状态、角色和权限。原会话不会重新生效。',
   audit: '不知道账号 ID 时，先查移除记录，再点「查看整次操作」核对名单和发起人。',
@@ -72,7 +72,11 @@ function AuditHistory({ initial, restore }: { initial?: { field: string; value: 
       const response = await queryAccounts(by, term, cursor);
       if (request !== seq.current) return;
       if (!response.success) setError(response.error?.message || '审计查询未完成，请重试。');
-      else setData(prev => cursor == null ? response.data : { ...response.data, events: [...(prev?.events ?? []), ...response.data.events] });
+      else setData(prev => cursor == null || !prev ? response.data : {
+        ...response.data,
+        events: [...prev.events, ...response.data.events],
+        gaps: [...new Set([...prev.gaps, ...response.data.gaps])],
+      });
     } catch {
       if (request === seq.current) setError('暂时无法查询，请稍后重试。');
     } finally {
@@ -143,6 +147,9 @@ export function AccountSafetyDialog({ mode, onClose, onChanged }: {
   mode: SafetyMode; onClose: () => void; onChanged: () => void;
 }) {
   const [action, setAction] = useState(mode);
+  const [restoreId, setRestoreId] = useState('');
+  const byId = action.action === 'account.restore' && action.ids.length === 0;
+  const validRestoreId = /^[a-zA-Z0-9_-]{1,96}$/.test(restoreId.trim());
   const [plan, setPlan] = useState<AccountPlan>();
   const [receipt, setReceipt] = useState<BulkDeleteUsersResponse>();
   const [confirmation, setConfirmation] = useState('');
@@ -153,7 +160,7 @@ export function AccountSafetyDialog({ mode, onClose, onChanged }: {
   const navigate = useNavigate();
   const canRead = useAuthStore(s => hasEffectivePermission(s.permissions, 'users.audit.read', s.isRoot));
   useEffect(() => {
-    if (action.action === 'audit') return;
+    if (action.action === 'audit' || byId) return;
     let current = true;
     setPlan(undefined);
     setReceipt(undefined);
@@ -165,7 +172,7 @@ export function AccountSafetyDialog({ mode, onClose, onChanged }: {
       else setError(res.error?.message || '无法核对账号，未执行操作。');
     }).catch(() => { if (current) setError('无法获取名单，未执行操作。'); });
     return () => { current = false; };
-  }, [action]);
+  }, [action, byId]);
 
   async function confirm() {
     if (!plan || pending.current || action.action === 'audit' || confirmation !== plan.confirmation) return;
@@ -203,7 +210,12 @@ export function AccountSafetyDialog({ mode, onClose, onChanged }: {
       ? <AuditHistory initial={auditId ? { field: 'operationId', value: auditId } : action.target ? { field: 'targetId', value: action.target } : undefined}
           restore={id => { setAuditId(''); setAction({ action: 'account.restore', ids: [id] }); }} />
       : <div className="flex min-h-0 flex-col gap-3 text-[13px] text-token-primary">
-          {!plan && !error && <div role="status" className="flex items-center gap-2"><MapSpinner size={16} />正在核对账号与权限</div>}
+          {byId ? <label className="flex flex-col gap-2">移除回执中的用户 ID
+            <input className={fieldClass} value={restoreId} autoComplete="off" placeholder="粘贴完整用户 ID"
+              onChange={e => setRestoreId(e.target.value)} />
+            {restoreId.trim() && !validRestoreId &&
+              <span role="alert">请核对用户 ID，只能包含字母、数字、下划线和短横线，最长 96 位。</span>}
+          </label> : !plan && !error && <div role="status" className="flex items-center gap-2"><MapSpinner size={16} />正在核对账号与权限</div>}
           {plan && <>
             <div className="text-xs text-token-secondary break-all">操作号 {plan.operationId}</div>
             <div className="min-h-0 overflow-y-auto" style={{ maxHeight: '36dvh' }}>
@@ -224,6 +236,8 @@ export function AccountSafetyDialog({ mode, onClose, onChanged }: {
         </div>}
     actions={!audit && <>
       <Button size="sm" variant="secondary" disabled={busy} onClick={onClose}>{receipt ? '完成' : '取消'}</Button>
+      {byId && <Button size="sm" disabled={!validRestoreId}
+        onClick={() => setAction({ action: 'account.restore', ids: [restoreId.trim()] })}>核对账号</Button>}
       {canRead && plan && (receipt || error) && <Button size="sm" variant="secondary" onClick={() => {
         setAuditId(plan.operationId); setAction({ action: 'audit' });
       }}>查看整次操作</Button>}
