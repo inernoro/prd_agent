@@ -14,13 +14,15 @@ namespace PrdAgent.Api.Tests.Controllers;
 public class DeploymentLoginPolicyTests
 {
     [Theory]
-    [InlineData(false, true, true)]
-    [InlineData(false, false, false)]
-    [InlineData(true, false, true)]
+    [InlineData(true, false, true, true)]
+    [InlineData(true, false, false, false)]
+    [InlineData(true, true, false, true)]
+    [InlineData(null, false, true, true)]
+    [InlineData(false, true, true, false)]
     public async Task SharedEnterpriseSwitchProtectsOtherDeploymentsAndInheritedDefaults(
-        bool legacyDisabled, bool otherDisabled, bool mustKeepEnterprise)
+        bool? currentlyEnabled, bool legacyDisabled, bool otherDisabled, bool mustKeepEnterprise)
     {
-        var defaults = new AppSettings { PasswordLoginDisabled = legacyDisabled };
+        var defaults = new AppSettings { MiduoSsoEnabled = currentlyEnabled, PasswordLoginDisabled = legacyDisabled };
         var current = new DeploymentLoginPolicy { Id = "map:current", PasswordLoginDisabled = false };
         var other = new DeploymentLoginPolicy { Id = "map:other", PasswordLoginDisabled = otherDisabled };
         Assert.False(current.PasswordDisabled(defaults));
@@ -33,7 +35,7 @@ public class DeploymentLoginPolicyTests
                 return Task.FromResult(new[] { current, other }.LongCount(match));
             });
         Assert.Equal(mustKeepEnterprise,
-            await DeploymentLoginPolicies.AnyRequiresEnterpriseAsync(policies.Object, defaults, default));
+            await DeploymentLoginPolicies.WouldDisableRequiredEnterpriseAsync(policies.Object, defaults, default));
     }
 
     [Fact]

@@ -83,6 +83,11 @@
 .login-help summary:hover, .login-back:hover { color: var(--text-primary); }
 .login-help p { margin-top: 8px; line-height: 1.7; }
 .login-back { display: block; margin: 0 auto; padding: 6px 10px; color: var(--text-secondary); font-size: 13px; }
+@media (max-width: 1023px) {
+  .login-back { display: flex; align-items: center; min-height: 44px; }
+  .login-eye { width: 44px; height: 44px; margin-right: 1px; }
+  .login-sso { gap: 6px; padding-inline: 6px; }
+}
 .login-rules { display: grid; gap: 6px; color: var(--text-muted); font-size: 13px; }
 .login-rules li { display: flex; align-items: center; gap: 8px; }
 .login-rules li[data-state='pass'] { color: var(--accent-fg-success); }

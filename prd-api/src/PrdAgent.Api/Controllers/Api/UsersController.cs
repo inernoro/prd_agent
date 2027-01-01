@@ -1558,13 +1558,13 @@ public class UsersController : ControllerBase
             if (string.IsNullOrWhiteSpace(redirectUri))
                 return BadRequest(ApiResponse<object>.Fail(ErrorCodes.INVALID_FORMAT, "回调地址必须是有效的 http(s) 地址"));
         }
-        await using var change = request.Enabled ? null : await _policies.TryLockSignInChangeAsync(ct);
-        if (!request.Enabled && change is null) return LoginSettingsBusy();
+        await using var change = await _policies.TryLockSignInChangeAsync(ct);
+        if (change is null) return LoginSettingsBusy();
         var existing = await _db.AppSettings.Find(x => x.Id == "global").FirstOrDefaultAsync(ct);
         var policy = await _policies.ReadAsync(ct);
         if (request.PasswordLoginDisabled is { } disabled && disabled != policy.PasswordDisabled(existing))
             return Conflict(ApiResponse<object>.Fail(ErrorCodes.INVALID_FORMAT, "密码策略已移到登录页设置，请刷新后在登录页中修改。"));
-        if (!request.Enabled && await _policies.AnyRequiresEnterpriseAsync(existing, ct))
+        if (!request.Enabled && await _policies.WouldDisableRequiredEnterpriseAsync(existing, ct))
             return BadRequest(ApiResponse<object>.Fail(ErrorCodes.INVALID_FORMAT,
                 "部分部署或默认设置已关闭常规密码登录。请先恢复密码登录，再停用共享企业接入。若只想隐藏本站入口，请在「登录页」中允许常规密码登录并取消勾选企业登录。"));
 
