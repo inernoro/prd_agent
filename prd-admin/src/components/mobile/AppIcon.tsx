@@ -23,7 +23,7 @@ export function AppIcon({ Icon, hue, size = 58, inCard = false }: {
 const art: Record<string, string> = {
   'document-store': 'knowledge', 'report-agent': 'report', 'visual-agent': 'image',
   'defect-agent': 'defect', 'literary-agent': 'writing', marketplace: 'market',
-  'daily-post': 'news', bookshelf: 'library', changelog: 'updates', 'my-assets': 'files',
+  'daily-post': 'news', bookshelf: 'library', changelog: 'updates', 'my-assets': 'files', 'chat-agent': 'chat',
   'web-pages': 'slides', record: 'record', doc: 'knowledge', image: 'image',
   article: 'writing', defect: 'defect', 'daily-log': 'report', web: 'slides',
 };

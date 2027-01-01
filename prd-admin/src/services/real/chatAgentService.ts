@@ -31,6 +31,8 @@ export interface ChatMessage {
   role: 'user' | 'assistant';
   content: string;
   status: ChatMessageStatus;
+  tools?: ChatToolCard[] | null;
+  resumeAfterSeq?: number | null;
   error: string | null;
   errorCode: string | null;
   inputTokens: number | null;

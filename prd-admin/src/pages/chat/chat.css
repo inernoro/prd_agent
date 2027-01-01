@@ -154,8 +154,7 @@
   font-size: 13px;
 }
 .chat-unavailable > span { flex: 1; min-width: 0; }
-.chat-head > .chat-mode:last-child { margin-left: auto; }
-.chat-mode, .chat-recheck {
+.chat-recheck {
   flex: none;
   min-height: 44px;
   font-size: 13px;
@@ -164,8 +163,6 @@
   justify-content: center;
   color: var(--text-primary);
 }
-.chat-mode { font-weight: 600; padding: 0 4px; }
-.chat-mode:hover { text-decoration: underline; }
 .chat-recheck { width: 44px; }
 .chat-composer > .chat-hint { padding: 4px 0 8px; }
 .chat-notice {

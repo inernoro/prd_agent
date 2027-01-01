@@ -61,7 +61,7 @@ describe('通用对话的运行条件', () => {
     vi.unstubAllGlobals();
   });
 
-  it('故障时保留历史和草稿。主动切换不发请求，发送时只含新问题，中止的半轮不进入后续历史', async () => {
+  it('故障时保留历史和草稿，恢复后不自动发送或借用百宝箱', async () => {
     const t = await mount();
     try {
       expect(t.page.textContent).toContain('不能发到百宝箱的旧问题');
@@ -70,48 +70,23 @@ describe('通用对话的运行条件', () => {
       await t.enter('这是一份草稿');
       expect(t.button('发送')?.disabled).toBe(true);
       await act(async () => { t.field().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); });
-      await t.click('用临时文本对话');
-      expect(t.field().value).toBe('这是一份草稿');
-      expect(t.page.textContent).not.toContain('不能发到百宝箱的旧问题');
-      expect(t.field().closest('footer')?.textContent).toContain('刷新或离开后清空');
-      expect(capabilities.streamCapabilityChat).not.toHaveBeenCalled();
-      const send = t.button('发送');
-      await t.click('发送');
-      expect(t.button('停止接收')).toBe(send);
-      const [key, a] = capabilities.streamCapabilityChat.mock.calls[0];
-      expect(key).toBe('text-gen');
-      expect(a).toMatchObject({ message: '这是一份草稿', history: [] });
-      await act(async () => { a.onText('还没有讲完'); });
-      await t.click('停止接收');
-      expect(capabilities.abort).toHaveBeenCalledOnce();
-      await act(async () => { a.onText('过期数据'); a.onDone(); });
-      expect(t.page.textContent).toContain('还没有讲完');
-      expect(t.page.textContent).not.toContain('过期数据');
-      await t.enter('重新问');
-      await t.click('发送');
-      const b = capabilities.streamCapabilityChat.mock.calls[1][1];
-      expect(b.history).toEqual([]);
-      await act(async () => { b.onText('完整回答'); b.onDone(); });
-      await t.enter('追问');
-      await t.click('发送');
-      expect(capabilities.streamCapabilityChat.mock.calls[2][1].history).toMatchObject([
-        { role: 'user', content: '重新问' }, { role: 'assistant', content: '完整回答' },
-      ]);
-      await t.click('返回历史');
-      expect(t.page.textContent).toContain('不能发到百宝箱的旧问题');
-      await t.click('继续临时对话');
-      expect(t.page.textContent).toContain('完整回答');
+      expect(t.button('用临时文本对话')).toBeUndefined();
       expect(service.sendChatMessage).not.toHaveBeenCalled();
-      expect(service.createChatSession).not.toHaveBeenCalled();
+      service.listChatSessions.mockResolvedValue(list(true));
+      await t.click('重新检查通用对话');
+      expect(t.field().value).toBe('这是一份草稿');
+      expect(t.button('发送')?.disabled).toBe(false);
+      expect(service.sendChatMessage).not.toHaveBeenCalled();
+      expect(capabilities.streamCapabilityChat).not.toHaveBeenCalled();
     } finally { await t.close(); }
   });
 
-  it('缺少百宝箱权限时仅允许查看历史。服务恢复后原入口可以继续发送', async () => {
+  it('通用对话独立于百宝箱权限。服务恢复后原入口可以继续发送', async () => {
     useAuthStore.setState({ permissions: ['chat-agent.use'] });
     const t = await mount();
     try {
       expect(t.button('用临时文本对话')).toBeUndefined();
-      expect(t.field().disabled).toBe(true);
+      expect(t.button('发送')?.disabled).toBe(true);
       service.listChatSessions.mockResolvedValue(list(true));
       await t.click('重新检查通用对话');
       expect(t.field().disabled).toBe(false);
@@ -135,7 +110,8 @@ describe('通用对话的运行条件', () => {
       expect(t.field().value).toBe('保留输入');
       expect(t.page.querySelectorAll('.chat-msg')).toHaveLength(1);
       expect(t.page.textContent).toContain('不能发到百宝箱的旧问题');
-      expect(t.button('用临时文本对话')).toBeDefined();
+      expect(t.button('用临时文本对话')).toBeUndefined();
+      expect(t.button('重新检查通用对话')).toBeDefined();
       expect(capabilities.streamCapabilityChat).not.toHaveBeenCalled();
     } finally { await t.close(); }
   });

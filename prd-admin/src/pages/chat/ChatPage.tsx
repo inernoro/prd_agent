@@ -8,9 +8,6 @@
  * 断线恢复：事件流按 afterSeq 续订。刷新页面、切走再回来、换设备登录，
  * 都从上次收到的序号接着补，内容不丢。
  */
-import { useAuthStore } from '@/stores/authStore';
-import { hasEffectivePermission } from '@/lib/permissionAccess';
-import { CapabilityRows, useCapabilityChat } from '@/pages/ai-toolbox/components/CapabilityConversation';
 import { AiPending } from '@/components/streaming/AiPending';
 import { AiAnswer } from '@/components/streaming/AiAnswer';
 import { useFollowAnswer } from '@/components/streaming/useFollowAnswer';
@@ -57,17 +54,6 @@ export function ChatPage() {
   const sidebar = useHistorySidebar();
   const [unavailable, setUnavailable] = useState('');
   const [checking, setChecking] = useState(false);
-  const [usingText, setUsingText] = useState(false);
-  const canUseText = useAuthStore(s => hasEffectivePermission(s.permissions, 'ai-toolbox.use', s.isRoot));
-  // 只有用户主动切换，才用百宝箱的文本生成。保留输入框，历史、权限和请求互相独立。
-  const text = useCapabilityChat('text-gen');
-  const temporary = usingText && canUseText;
-  const textStream = useRef<HTMLDivElement>(null);
-  useFollowAnswer(textStream, text.exchanges.length);
-
-  /** 本轮的工具卡。按 toolUseId 收敛，开始时进来，结束时更新为产物或失败。 */
-  const [toolCards, setToolCards] = useState<ChatToolCard[]>([]);
-
   const seqRef = useRef(0);
   const abortRef = useRef<AbortController | null>(null);
   const streamRef = useRef<HTMLDivElement | null>(null);
@@ -126,7 +112,6 @@ export function ChatPage() {
     abortRef.current?.abort();
     abortRef.current = null;
     setMessages([]);
-    setToolCards([]);
     setRunning(false);
     setSending(false);
     setTurn('');
@@ -154,13 +139,10 @@ export function ChatPage() {
       const isRunning = pending?.role === 'assistant' ? pending.status === 'running' : !!session?.running;
       setTurn(isRunning ? pending?.turnId ?? '' : '');
       setRunning(isRunning);
-      // 历史正文已经由消息接口给全了，事件流只需要补「还没落进消息里的增量」。
-      // 在跑：从本轮起始序号起订，正好补齐这一轮（不漏长回答的前半段，
-      // 也不会把上一轮的增量灌进来）。空闲：从当前水位起订，立刻收到 idle 收流。
-      seqRef.current = isRunning
-        ? (session?.runningTurnStartSeq ?? session?.eventSeq ?? 0)
-        : (session?.eventSeq ?? 0);
-      openStream(activeId);
+      // 列表可能比消息旧。只回放正在执行的这一轮，避免把已保存的回答和工具卡再播一遍。
+      const cursor = pending?.resumeAfterSeq;
+      seqRef.current = cursor ?? (isRunning ? session?.runningTurnStartSeq ?? session?.eventSeq ?? 0 : session?.eventSeq ?? 0);
+      if (isRunning || cursor == null) openStream(activeId);
     })();
 
     return () => { cancelled = true; abortRef.current?.abort(); };
@@ -178,13 +160,14 @@ export function ChatPage() {
       setRunning(false);
       setTurn('');
       setStopping('');
-      setToolCards(cards => cards.filter(c => c.status !== 'running'));
+      setMessages(prev => updateToolCards(prev, cards => cards.filter(c => c.status !== 'running')));
       setSessions(items => items.map(item => item.id === sessionId && item.running
         ? { ...item, running: false, runningTurnStartSeq: null } : item));
     };
 
     void streamChatEvents(sessionId, seqRef.current, (evt) => {
       if (ctrl.signal.aborted || activeIdRef.current !== sessionId) return;
+      if (evt.seq <= seqRef.current && evt.type !== 'idle' && evt.type !== 'error') return;
       if (evt.seq > seqRef.current) seqRef.current = evt.seq;
 
       switch (evt.type) {
@@ -193,7 +176,6 @@ export function ChatPage() {
           const started = String(evt.payload.turnId ?? '');
           setTurn(started);
           setStopping(current => current === started ? current : '');
-          setToolCards([]);
           break;
         }
         case 'tool_started': {
@@ -204,13 +186,14 @@ export function ChatPage() {
             steps: Array.isArray(evt.payload.steps) ? (evt.payload.steps as string[]) : ['执行'],
             status: 'running',
           };
-          setToolCards((prev) => (prev.some((c) => c.toolUseId === card.toolUseId) ? prev : [...prev, card]));
+          setMessages(prev => updateToolCards(prev, cards =>
+            cards.some(c => c.toolUseId === card.toolUseId) ? cards : [...cards, card]));
           break;
         }
         case 'tool_finished': {
           const id = String(evt.payload.toolUseId ?? '');
           const ok = evt.payload.ok !== false;
-          setToolCards((prev) => prev.map((c) => (c.toolUseId !== id ? c : {
+          setMessages(prev => updateToolCards(prev, cards => cards.map(c => c.toolUseId !== id ? c : {
             ...c,
             status: ok ? 'done' : 'failed',
             message: (evt.payload.message as string) ?? null,
@@ -325,7 +308,6 @@ export function ChatPage() {
     setStopping('');
     setInterrupted(false);
     abortRef.current?.abort();
-    setToolCards([]);
 
     const res = await sendChatMessage(sessionId, content).catch(() => null);
     if (version !== historyVersionRef.current || activeIdRef.current !== sessionId) return;
@@ -376,7 +358,6 @@ export function ChatPage() {
   }, [renameDraft]);
 
   const selectHistory = (sessionId: string) => {
-    setUsingText(false);
     setActiveId(sessionId);
     setShowHistory(false);
   };
@@ -394,7 +375,7 @@ export function ChatPage() {
       <aside className="chat-sidebar" aria-label="对话历史">
         <SidebarResizeHandle {...sidebar} side="left" label="调整对话历史宽度" className="reader-resize-handle" />
         <button type="button" className="chat-history-action" onClick={() => setShowHistory(false)} aria-label="返回对话"><X size={18} /></button>
-        {unavailable || temporary ? <span className="chat-hint">对话历史</span> :
+        {unavailable ? <span className="chat-hint">对话历史</span> :
           <button type="button" className="chat-new mobile-touch" disabled={loading} onClick={() => void handleCreate()}>
             <Plus size={14} /> 新建会话
           </button>}
@@ -407,7 +388,7 @@ export function ChatPage() {
           {sessions.map((s) => (
             <div
               key={s.id}
-              className={`chat-session${!temporary && s.id === activeId ? ' is-active' : ''}`}
+              className={`chat-session${s.id === activeId ? ' is-active' : ''}`}
               onClick={() => { selectHistory(s.id); }}
               role="button"
               tabIndex={0}
@@ -462,31 +443,10 @@ export function ChatPage() {
             <History size={19} />
           </button>
           <MessageSquare size={16} />
-          <span className="chat-title">{temporary ? '临时文本对话' : activeSession?.title ?? '通用对话'}</span>
-          {temporary ? <>
-            {text.model && <span className="chat-model">{text.model}</span>}
-            <button type="button" className="chat-mode" onClick={() => setUsingText(false)}>返回历史</button>
-          </> : !unavailable && <span className="chat-model">模型：{activeSession?.effectiveModel ?? '跟随平台默认'}</span>}
+          <span className="chat-title">{activeSession?.title ?? '通用对话'}</span>
+          {!unavailable && <span className="chat-model">模型：{activeSession?.effectiveModel ?? '跟随平台默认'}</span>}
         </header>
 
-        {temporary ? <>
-          <div className="chat-stream" ref={textStream}>
-            {text.exchanges.length === 0 ? <div className="chat-empty">
-              <b>在这里继续提问</b>
-              <p>使用百宝箱的文本生成。只发送你接下来输入的内容，不读取历史会话或调用工具。</p>
-            </div> : <div className="ai-conversation-width space-y-4">
-              <CapabilityRows exchanges={text.exchanges} />
-            </div>}
-          </div>
-          <footer className="chat-composer ai-conversation-width">
-            <div className="chat-hint">仅在本页保留，刷新或离开后清空</div>
-            <AiComposer value={input} onChange={setInput}
-              placeholder={text.exchanges.length ? '继续追问' : '想聊什么？'}
-              onSubmit={() => void text.send(input, () => setInput(''))}
-              busy={text.busy} onStop={text.stopAnswer} stopLabel="停止接收"
-              disabled={!input.trim()} blocked={!!text.preparing} />
-          </footer>
-        </> : <>
           {notice && (
             <div className="chat-notice">
               <AlertTriangle size={14} />
@@ -503,7 +463,7 @@ export function ChatPage() {
             {messages.length === 0 && !running && !historyLoading && !loading && (unavailable ?
               <div className="chat-empty">
                 <b>已有会话仍可查看</b>
-                <p>{canUseText ? '切换到临时文本对话可保留输入框里的草稿。' : unavailable}</p>
+                <p>{unavailable}</p>
               </div> :
               <div className="chat-empty">
                 <Sparkles size={22} />
@@ -520,6 +480,40 @@ export function ChatPage() {
             {messages.map((m, i) => (
               <div key={m.id || `${m.role}-${i}`} className={`chat-msg is-${m.role}`}>
                 <div className="chat-body">
+                  {m.tools?.map((c) => (
+                    <div key={c.toolUseId} className={`chat-tool is-${c.status}`}>
+                      <div className="chat-tool-head">
+                        <Wrench size={13} />
+                        <b>{c.label}</b>
+                        <span className="chat-tool-state">
+                          {c.status === 'running' ? '执行中' : c.status === 'done' ? '完成' : '失败'}
+                        </span>
+                      </div>
+                      <div className="chat-tool-steps">
+                        {c.steps.map((st, i) => (
+                          <s key={st} className={c.status === 'running' ? (i === 0 ? 'on' : '') : 'ok'}>{st}</s>
+                        ))}
+                      </div>
+                      {c.status === 'running' && <div className="chat-tool-bar"><i /></div>}
+                      {c.status === 'done' && c.imageUrl && (
+                        <img className="chat-tool-image" src={c.imageUrl} alt={c.title ?? '生成的图片'} />
+                      )}
+                      {c.status === 'done' && c.openPath && (
+                        <div className="chat-tool-link">
+                          <span>{c.tool === 'kb_read' ? '已核对' : c.tool === 'kb_index' ? '已索引' : '已写入'}{c.storeName ? ` ${c.storeName}` : ''}{c.title ? ` / ${c.title}` : ''}</span>
+                          <a href={c.openPath} target="_blank" rel="noreferrer">
+                            打开这篇 <ExternalLink size={11} />
+                          </a>
+                        </div>
+                      )}
+                      {c.status === 'done' && !c.imageUrl && !c.openPath && c.message && (
+                        <div className="chat-tool-note">{c.message}</div>
+                      )}
+                      {c.status === 'failed' && (
+                        <div className="chat-tool-note is-bad">{c.message ?? '这一步没成功'}</div>
+                      )}
+                    </div>
+                  ))}
                   {m.content && (m.role === 'user'
                     ? <div className="ai-question">{m.content}</div>
                     : <AiAnswer text={m.content} streaming={m.status === 'running'} breaks={false} />)}
@@ -541,49 +535,7 @@ export function ChatPage() {
               </div>
             ))}
 
-            {toolCards.length > 0 && (
-              <div className="chat-msg is-assistant">
-                <div className="chat-avatar">AI</div>
-                <div className="chat-body">
-                  {toolCards.map((c) => (
-                    <div key={c.toolUseId} className={`chat-tool is-${c.status}`}>
-                      <div className="chat-tool-head">
-                        <Wrench size={13} />
-                        <b>{c.label}</b>
-                        <span className="chat-tool-state">
-                          {c.status === 'running' ? '执行中' : c.status === 'done' ? '完成' : '失败'}
-                        </span>
-                      </div>
-                      <div className="chat-tool-steps">
-                        {c.steps.map((st, i) => (
-                          <s key={st} className={c.status === 'running' ? (i === 0 ? 'on' : '') : 'ok'}>{st}</s>
-                        ))}
-                      </div>
-                      {c.status === 'running' && <div className="chat-tool-bar"><i /></div>}
-                      {c.status === 'done' && c.imageUrl && (
-                        <img className="chat-tool-image" src={c.imageUrl} alt={c.title ?? '生成的图片'} />
-                      )}
-                      {c.status === 'done' && c.openPath && (
-                        <div className="chat-tool-link">
-                          <span>已写入{c.storeName ? ` ${c.storeName}` : ''}{c.title ? ` / ${c.title}` : ''}</span>
-                          <a href={c.openPath} target="_blank" rel="noreferrer">
-                            打开这篇 <ExternalLink size={11} />
-                          </a>
-                        </div>
-                      )}
-                      {c.status === 'done' && !c.imageUrl && !c.openPath && c.message && (
-                        <div className="chat-tool-note">{c.message}</div>
-                      )}
-                      {c.status === 'failed' && (
-                        <div className="chat-tool-note is-bad">{c.message ?? '这一步没成功'}</div>
-                      )}
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            {running && !interrupted && lastAssistantIsEmpty(messages) && toolCards.length === 0 && (
+            {running && !interrupted && lastAssistantIsEmpty(messages) && !messages.at(-1)?.tools?.length && (
               <div className="ai-conversation-width"><AiPending /></div>
             )}
           </div>
@@ -597,26 +549,32 @@ export function ChatPage() {
           <footer className="chat-composer ai-conversation-width">
             {unavailable && !running && !sending && <div className="chat-unavailable" role="status">
               <span title={unavailable}>通用对话暂不可用</span>
-              {canUseText && <button className="chat-mode" type="button" onClick={() => setUsingText(true)}>
-                {text.exchanges.length ? '继续临时对话' : '用临时文本对话'}
-              </button>}
               <button type="button" className="chat-recheck" aria-label="重新检查通用对话" title="重新检查通用对话"
                 disabled={checking} onClick={() => void recheck()}><RotateCcw size={16} /></button>
             </div>}
             <AiComposer value={input} onChange={setInput} onSubmit={handleSend}
-              placeholder={historyLoading ? '正在加载历史消息' : running ? '正在回答…' : unavailable ? (canUseText ? '可以先写下问题' : '当前仅可查看历史') : messages.length ? '继续追问' : '想聊什么？'}
-              blocked={running || historyLoading || sending || (!!unavailable && !canUseText)}
+              placeholder={historyLoading ? '正在加载历史消息' : running ? '正在回答…' : unavailable ? '可以先写下问题' : messages.length ? '继续追问' : '想聊什么？'}
+              blocked={running || historyLoading || sending}
               disabled={!input.trim() || !!unavailable || loading} title={unavailable || undefined}
               busy={running || sending} busyLabel="正在发送" stopPending={!!turn && stopping === turn}
               onStop={turn ? handleStop : undefined} />
           </footer>
-        </>}
       </section>
     </div>
   );
 }
 
 // ── 纯函数：消息列表的局部更新 ─────────────────────────────
+
+/** 工具卡跟随触发它的回答，后续追问和切换会话都不应该清空旧卡片。 */
+function updateToolCards(messages: ChatMessage[], update: (cards: ChatToolCard[]) => ChatToolCard[]) {
+  const index = lastAssistantIndex(messages);
+  if (index < 0) return messages;
+  const current = messages[index];
+  const tools = update(current.tools ?? []);
+  if (!tools.length && !current.tools?.length) return messages;
+  return messages.map((item, i) => i === index ? { ...item, tools } : item);
+}
 
 function makeLocal(role: 'user' | 'assistant', content: string, now: string): ChatMessage {
   return {

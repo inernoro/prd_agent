@@ -27,6 +27,7 @@ export const MOBILE_COMPAT_REGISTRY: Record<string, MobileCompatEntry> = {
   '/my-assets':               { level: 'full' },
   '/document-store':          { level: 'full', note: '阅读/管理/上传录音转笔记正常，长文编辑建议 PC' },
   '/ai-toolbox':              { level: 'full' },
+  '/chat':                    { level: 'full' },
   // 注：/prd-agent Web 端已下线，不参与移动兼容性矩阵
   '/defect-agent':            { level: 'full' },
   '/report-agent':            { level: 'full' },

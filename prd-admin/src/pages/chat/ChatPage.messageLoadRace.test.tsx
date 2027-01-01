@@ -38,6 +38,56 @@ describe('ChatPage pending history response ownership', () => {
   });
   afterEach(() => { vi.clearAllMocks(); vi.unstubAllGlobals(); });
 
+  it('reopens finished turns without replay, keeps tool cards on their own answer and deduplicates stream events', async () => {
+    const history: ChatMessage = {
+      id: 'answer', turnId: 'old', role: 'assistant', content: '上轮已核对', status: 'completed',
+      error: null, errorCode: null, inputTokens: null, outputTokens: null, createdAt: '', completedAt: '',
+      resumeAfterSeq: 7, tools: [{ toolUseId: 'id', tool: 'kb_read', label: '核对原文', steps: ['读取'], status: 'done' }],
+    };
+    service.listChatMessages.mockResolvedValue(wire({ items: [history] }));
+    const streams: ((event: ChatStreamEvent) => void)[] = [];
+    service.streamChatEvents.mockImplementation((_id, _cursor, emit) => {
+      streams.push(emit);
+      return new Promise<void>(() => {});
+    });
+    const container = document.createElement('div');
+    const root = createRoot(container);
+    try {
+      await act(async () => { root.render(<ChatPage />); });
+      expect(streams).toHaveLength(0);
+      expect(container.querySelector('.chat-tool')?.textContent).toContain('核对原文');
+      await act(async () => { enterText(container.querySelector('textarea')!, '看看别的资料'); });
+      await act(async () => { (container.querySelector('[aria-label="发送"]') as HTMLButtonElement).click(); });
+      expect(streams).toHaveLength(1);
+      await act(async () => {
+        streams[0]({ seq: 9, type: 'tool_started', payload: { toolUseId: 'id', tool: 'kb_search', label: '查找资料' } });
+        streams[0]({ seq: 10, type: 'tool_finished', payload: { toolUseId: 'id', ok: true } });
+        streams[0]({ seq: 11, type: 'text_delta', payload: { text: '检索结果' } });
+        streams[0]({ seq: 11, type: 'text_delta', payload: { text: '重放不应追加' } });
+        streams[0]({ seq: 12, type: 'done', payload: {} });
+      });
+      const answers = container.querySelectorAll('.chat-msg.is-assistant');
+      expect(answers).toHaveLength(2);
+      expect(answers[0].querySelector('.chat-tool.is-done')?.textContent).toContain('核对原文');
+      expect(answers[1].querySelector('.chat-tool.is-done')?.textContent).toContain('查找资料');
+      expect(answers[1].textContent).toContain('检索结果');
+      expect(container.textContent).not.toContain('重放不应追加');
+    } finally { await act(async () => { root.unmount(); }); }
+  });
+
+  it('uses the current turn cursor from history when returning mid-answer with a stale sidebar', async () => {
+    service.listChatMessages.mockResolvedValue(wire({ items: [{
+      id: 'running', role: 'assistant', turnId: 'turn', status: 'running', resumeAfterSeq: 22, content: '',
+    }] }));
+    service.streamChatEvents.mockResolvedValue(undefined);
+    const container = document.createElement('div');
+    const root = createRoot(container);
+    try {
+      await act(async () => { root.render(<ChatPage />); });
+      expect(service.streamChatEvents).toHaveBeenCalledWith('session', 22, expect.any(Function), expect.anything());
+    } finally { await act(async () => { root.unmount(); }); }
+  });
+
   it.each(['before-acceptance', 'running', 'runtime-error'] as const)('blocks sending until nonempty history is visible, then preserves history and the new stream: %s', async (phase) => {
     const history = deferred<ReturnType<typeof wire<{ items: ChatMessage[] }>>>();
     service.listChatMessages.mockReturnValue(history.promise);
