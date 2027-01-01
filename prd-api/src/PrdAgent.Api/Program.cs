@@ -916,6 +916,7 @@ var jwtAudience = builder.Configuration["Jwt:Audience"] ?? "prdagent";
 
 builder.Services.AddSingleton(CdsSsoSettings.Read(builder.Configuration));
 builder.Services.AddSingleton<MapLoginSettings>();
+builder.Services.AddScoped<IDeploymentLoginPolicies, DeploymentLoginPolicies>();
 builder.Services.AddSingleton<MapLoginProof>();
 builder.Services.AddSingleton<IMapLoginStore, MapLoginStore>();
 builder.Services.AddSingleton(sp => new LoginChallenges(

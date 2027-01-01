@@ -79,6 +79,7 @@ export const api = {
     unlockEmergencyPassword: (userId: string) => `/api/users/${encodeURIComponent(userId)}/emergency-password/unlock`,
     forceExpire: (userId: string) => `/api/users/${userId}/force-expire`,
     forceExpireAll: () => '/api/users/force-expire-all',
+    loginPage: () => '/api/users/login-page',
     miduoSsoConfig: () => '/api/users/miduo-sso/config',
     miduoSsoImport: () => '/api/users/miduo-sso/bindings/import',
     inviteCodes: () => '/api/users/invite-codes',

@@ -12,7 +12,7 @@ import { toast } from '@/lib/toast';
 import { beginGoogle, cancelPasskey, googleError, loginGoogle, loginPasskey, supportsPasskeys } from '@/services/real/loginMethods';
 import { completeCdsLogin, getAdminAuthzMe, getSsoOptions, login, loginWithMiduoPlanetToken, resetPassword } from '@/services';
 import { api } from '@/services/api';
-import type { SsoLoginOption } from '@/services/contracts/auth';
+import type { LoginMethod, LoginPageSettings, SsoLoginOption } from '@/services/contracts/auth';
 import { ConsciousnessScene, markConsciousnessArrival } from '@/components/effects/ConsciousnessScene';
 import { prepareEntryScene, profileEntryMotion } from '@/components/effects/entryMotion';
 import { useApplyDocumentTheme } from '@/hooks/useApplyDocumentTheme';
@@ -157,6 +157,7 @@ export default function LoginPage() {
   });
   const defaultUsername = useRef(!rememberUsername && !verifyingBinding);
   const [error, setError] = useState<string | null>(null);
+  const [loginPage, setLoginPage] = useState<LoginPageSettings | null>(null);
   const [ssoOptions, setSsoOptions] = useState<SsoLoginOption[]>([]);
   const [ssoLoading, setSsoLoading] = useState(false);
   const [emergency, setEmergency] = useState(false);
@@ -195,15 +196,18 @@ export default function LoginPage() {
     getSsoOptions()
       .then((res) => {
         if (!alive) return;
-        setSsoOptions(res.success ? res.data.items : []);
-        setPasswordLoginDisabled(res.success ? res.data.passwordLoginDisabled : false);
         const options = res.success ? res.data : null;
-        setGoogleEnabled(options?.googleEnabled === true);
-        const canAutofill = options?.passkeyEnabled === true && supportsPasskeys();
+        const page = options?.loginPage ?? null;
+        const allowed = (method: LoginMethod) => !page || page.methodOrder.includes(method);
+        setLoginPage(page);
+        setSsoOptions(options?.items.filter(option => !page || page.methodOrder.some(id => id === option.provider)) ?? []);
+        setPasswordLoginDisabled(options?.passwordLoginDisabled === true);
+        setGoogleEnabled(allowed('google') && options?.googleEnabled === true);
+        const canAutofill = allowed('passkey') && options?.passkeyEnabled === true && supportsPasskeys();
         setPasskeyEnabled(canAutofill);
         if (canAutofill && defaultUsername.current)
           setUsername(value => value === 'admin' ? '' : value);
-        return getCdsHostedLoginStatus(options?.cdsEnabled === true, options?.cdsProjectStatusUrl).then(({ enabled: ready, panelBinding }) => {
+        return getCdsHostedLoginStatus(allowed('cds') && options?.cdsEnabled === true, options?.cdsProjectStatusUrl).then(({ enabled: ready, panelBinding }) => {
           if (!alive) return;
           setCdsPanelBinding(panelBinding);
           setProjectLogin(Boolean(options?.cdsProjectStatusUrl) && !panelBinding);
@@ -643,6 +647,7 @@ export default function LoginPage() {
             loading={loading}
             canSubmit={canSubmit}
             rememberUsername={rememberUsername}
+            loginPage={loginPage}
             ssoOptions={ssoOptions}
             passkeyEnabled={canUseMethods && passkeyEnabled}
             googleEnabled={canUseMethods && googleEnabled}
@@ -778,6 +783,7 @@ interface LoginCardProps {
   loading: boolean;
   canSubmit: boolean;
   rememberUsername: boolean;
+  loginPage: LoginPageSettings | null;
   ssoOptions: SsoLoginOption[];
   passkeyEnabled: boolean;
   googleEnabled: boolean;
@@ -807,6 +813,7 @@ function LoginCard({
   loading,
   canSubmit,
   rememberUsername,
+  loginPage,
   ssoOptions,
   passkeyEnabled,
   googleEnabled,
@@ -830,7 +837,8 @@ function LoginCard({
 }: LoginCardProps) {
   const [showPassword, setShowPassword] = useState(false);
   const [capsLockOn, setCapsLockOn] = useState(false);
-  const panelOwnsCdsLogin = cdsEnabled && !cdsRejection && cdsPanelBinding && !passwordLoginDisabled;
+  // 旧站点继续由浮窗提供入口。显式排序的登录页由页面自己展示已选的 CDS 按钮。
+  const panelOwnsCdsLogin = cdsEnabled && !cdsRejection && cdsPanelBinding && !passwordLoginDisabled && !loginPage;
   const [panelBinding, setPanelBinding] = useState<string | null>(null);
   useEffect(() => {
     if (!cdsPanelBinding) return;
@@ -857,6 +865,8 @@ function LoginCard({
     </a>
   );
   const recovery = !error && reason;
+  const page = emergency || onCancelVerification ? null : loginPage;
+  const labels = page?.methodLabels;
   const hasSso = googleEnabled || passkeyEnabled || showCdsLogin || (canSwitchCds && !recovery) || ssoOptions.length > 0;
   const buildSsoHref = (option: SsoLoginOption) => {
     if (!option.baseUrl || !option.appCode || !option.redirectUri) return '#';
@@ -887,14 +897,80 @@ function LoginCard({
       onError('米多星球登录地址无效，请联系管理员检查 SSO 配置');
     }
   };
+  const renderSsoLink = (option: SsoLoginOption, className: string) => {
+    const label = option.provider === 'miduo-planet' ? labels?.['miduo-planet'] || option.label : option.label;
+    const disabled = !option.baseUrl || !option.appCode || !option.redirectUri || !normalizeAbsoluteHttpUrl(option.baseUrl, true) || ssoLoading;
+    return (
+      <a
+        key={option.provider}
+        href={disabled ? undefined : '#'}
+        onClick={disabled ? undefined : (event) => handleSsoClick(event, option)}
+        aria-disabled={disabled}
+        title={disabled ? '未配置登录地址' : label}
+        className={className}
+      >
+        <Lock className="h-4 w-4" />
+        {ssoLoading ? '正在登录' : label}
+      </a>
+    );
+  };
+  // Use DOM order for both keyboard and visual navigation. Only rank entries the server and browser offer.
+  const entries = new Map<string, (className: string) => React.ReactNode>();
+  if (passkeyEnabled) entries.set('passkey', className => (
+    <button key="passkey" type="button" className={className} disabled={ssoLoading} onClick={() => onSignIn('passkey')}>
+      <Fingerprint size={17} aria-hidden />{labels?.passkey || '通行密钥'}
+    </button>
+  ));
+  if (googleEnabled) entries.set('google', className => (
+    <button key="google" type="button" className={className} disabled={ssoLoading} onClick={() => onSignIn('google')}>
+      {labels?.google || 'Google 登录'}
+    </button>
+  ));
+  for (const option of ssoOptions) entries.set(option.provider, className => renderSsoLink(option, className));
+  if (showCdsLogin) entries.set('cds', className => (
+    <a key="cds" href={ssoLoading ? undefined : cdsHref} data-cds-login-entry data-cds-project-account-selector data-cds-identity={identity}
+      data-cds-binding-check={cdsPreviewBindingCheck ? api.auth.cdsBindingStatus() : undefined} aria-disabled={ssoLoading} className={className}>
+      <Lock className="h-4 w-4" /> {labels?.cds || 'CDS 一键登录'}
+    </a>
+  ));
+  const order = page ? page.methodOrder.filter(method => entries.has(method)) : [...entries.keys()];
+  const preferSso = Boolean(page && order.length);
+  const divider = !passwordLoginDisabled && <p className="text-center text-[12px] text-token-muted">或</p>;
+  const methods = hasSso && (
+    <div className="grid gap-2">
+      {!preferSso && divider}
+      <div className="login-methods grid grid-cols-2 gap-2">
+        {order.map((method, position) => {
+          const primary = preferSso && position === 0;
+          const secondaryCount = order.length - Number(preferSso);
+          const fullWidth = page
+            ? position === order.length - 1 && secondaryCount % 2 === 1
+            : (method !== 'passkey' && method !== 'google') || !(passkeyEnabled && googleEnabled);
+          const className = primary ? 'login-sso login-sso-primary col-span-2'
+            : fullWidth ? 'login-sso col-span-2' : 'login-sso';
+          return entries.get(method)?.(className);
+        })}
+      </div>
+      {googleEnabled && (
+        <p className="flex flex-wrap items-center justify-center gap-x-2 text-xs text-token-secondary">
+          Google 登录仅限已绑定的 MAP 账号
+          <GooglePrivacyLink />
+        </p>
+      )}
+      {!recovery && switchCds}
+      {preferSso && divider}
+    </div>
+  );
   return (
-    <LoginForm title={emergency ? '应急密码登录' : onCancelVerification ? '验证当前 MAP 账号' : '登录 MAP'}>
+    <LoginForm title={emergency ? '应急密码登录' : onCancelVerification ? '验证当前 MAP 账号' : page?.title || '登录 MAP'}>
       {emergency ? (
         <p className="cinema-form-description" role="status">
           米多星球未返回手机号。请在 5 分钟内使用 MAP 账号密码登录。每个账号可成功登录 3 次，用完后需管理员解锁。没有密码请联系管理员设置临时密码。
         </p>
+      ) : page?.notice ? (
+        <p className="cinema-form-description whitespace-pre-line">{page.notice}</p>
       ) : passwordLoginDisabled && <p className="cinema-form-description">
-        {passkeyEnabled || googleEnabled ? '使用已绑定的登录方式' : '使用企业单点登录'}
+        {(passkeyEnabled || googleEnabled) ? '使用已绑定的登录方式' : '使用企业单点登录'}
       </p>}
       {panelOwnsCdsLogin && !ssoLoading && (
         <a hidden href={cdsHref} data-cds-login-entry data-cds-project-account-selector data-cds-identity={identity}
@@ -903,6 +979,7 @@ function LoginCard({
 
       {/* Form */}
       <div className="mt-7 grid gap-4">
+        {preferSso && methods}
         {(!passwordLoginDisabled || emergency) && (
           <>
             <div>
@@ -999,56 +1076,7 @@ function LoginCard({
           </div>
         )}
 
-        {hasSso && (
-          <div>
-            <div className="grid gap-2">
-              {!passwordLoginDisabled && <p className="text-center text-[12px] text-token-muted">或</p>}
-              {(passkeyEnabled || googleEnabled) && (
-                <div className="login-methods grid grid-flow-col auto-cols-fr gap-2">
-                  {passkeyEnabled && (
-                    <button type="button" className="login-sso" disabled={ssoLoading} onClick={() => onSignIn('passkey')}>
-                      <Fingerprint size={17} aria-hidden />通行密钥
-                    </button>
-                  )}
-                  {googleEnabled && (
-                    <button type="button" className="login-sso" disabled={ssoLoading} onClick={() => onSignIn('google')}>
-                      Google 登录
-                    </button>
-                  )}
-                </div>
-              )}
-              {googleEnabled && (
-                <p className="flex flex-wrap items-center justify-center gap-x-2 text-xs text-token-secondary">
-                  Google 登录仅限已绑定的 MAP 账号
-                  <GooglePrivacyLink />
-                </p>
-              )}
-              {ssoOptions.map((option) => {
-                const disabled = !option.baseUrl || !option.appCode || !option.redirectUri || !normalizeAbsoluteHttpUrl(option.baseUrl, true) || ssoLoading;
-                return (
-                  <a
-                    key={option.provider}
-                    href={disabled ? undefined : '#'}
-                    onClick={disabled ? undefined : (event) => handleSsoClick(event, option)}
-                    aria-disabled={disabled}
-                    title={disabled ? '未配置登录地址' : option.label}
-                    className="login-sso"
-                  >
-                    <Lock className="h-4 w-4" />
-                    {ssoLoading ? '正在登录' : option.label}
-                  </a>
-                );
-              })}
-              {showCdsLogin && (
-                <a href={ssoLoading ? undefined : cdsHref} data-cds-login-entry data-cds-project-account-selector data-cds-identity={identity}
-                  data-cds-binding-check={cdsPreviewBindingCheck ? api.auth.cdsBindingStatus() : undefined} aria-disabled={ssoLoading} className="login-sso">
-                  <Lock className="h-4 w-4" /> CDS 一键登录
-                </a>
-              )}
-              {!recovery && switchCds}
-            </div>
-          </div>
-        )}
+        {!preferSso && methods}
 
         {passwordLoginDisabled && !emergency && !hasSso && !canSwitchCds && (
           <div>

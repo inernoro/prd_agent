@@ -417,6 +417,7 @@ public static class DataSyncScope
         ["chat_agent_sessions"] = "运行时会话/缓存/派生数据：跨实例没有意义，重新跑一次即可",
         ["console_sso_tickets"] = "凭据/票据/分享令牌：跨实例复制等于复制访问权",
         ["map_login_bindings"] = "MAP 通行密钥和 Google 绑定仅对本站有效，不随用户资料跨实例迁移",
+        ["deployment_login_policies"] = "登录入口和密码策略只属于当前部署，跨实例同步会覆盖目标商户的登录限制",
         ["cds_sso_sessions"] = "CDS 委托登录凭据，绑定本部署的站点、签发方和本地会话",
         ["cds_sso_account_bindings"] = "CDS 登录账号绑定仅在当前站点和签发方范围有效，不随跨实例数据同步",
         ["defect_automation_runs"] = "运行时会话/缓存/派生数据：跨实例没有意义，重新跑一次即可",
