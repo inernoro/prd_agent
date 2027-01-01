@@ -23,14 +23,14 @@ internal static partial class ApiLogQueries
         public long KeyFloor => (long)Int128.Max(long.MinValue, (Int128)EarliestMillis * 2 - Keys[0].Millis);
 
         // 采样到首屏查询开始之间可能已有请求结束。小尾段必须从刚复核的最新键开始，
-        // 与首屏逐键连续相交直至旧采样边界，且交叠的新增行都不曾计入首屏。
-        public (BsonValue Key, int Captured)? OriginalAnchor(List<BsonDocument> rows, BsonValue latest)
+        // 与首屏逐键连续相交直至旧采样边界。沿用旧锚点时交叠的新增行必须未计入首屏。
+        public (BsonValue Key, int Captured)? OriginalAnchor(List<BsonDocument> rows, BsonValue latest, bool advancing = false)
         {
             if (rows.Count == 0 || rows[0]["_id"] != latest) return null;
             var head = ReverseIds[0].ToString("N");
             var start = rows.FindIndex(row => row["_id"] == head);
             var overlap = rows.Count - 1 - start;
-            if (start < 0 || overlap >= ReverseIds.Length || overlap > 0 && Counts[overlap - 1] != 0) return null;
+            if (start < 0 || overlap >= ReverseIds.Length || !advancing && overlap > 0 && Counts[overlap - 1] != 0) return null;
             for (var i = 0; i <= overlap; i++)
                 if (rows[start + i]["_id"] != ReverseIds[i].ToString("N")) return null;
             return (rows[^1]["_id"], overlap);
@@ -168,6 +168,28 @@ internal static partial class ApiLogQueries
             DefaultPaths(filter, cutoff) is not { } paths || tail.Stamp.Running != stamp.Running) return null;
         var observed = new List<BsonDocument>();
         var original = await VerifyAppendsAsync(logs, tail.Stamp, stamp, anchor, cutoff, started, ct, observed, tail);
+        // 截止前已完成的请求可能在首屏采样后才落库。仅在旧锚点不能沿用且能证明纯追加时，
+        // 用原可见性条件复核这几条，推进至新锚点。已读入首屏的交叠部分绝不能再次计入。
+        BsonDocument[] unseen = [];
+        var checkpointStamp = tail.Stamp;
+        if (original == null && tail.Stamp.AppendLength(stamp) is int n and > 0 and <= 64)
+        {
+            var projection = SizeProjection().Add("StartedAt", 1).Add("visible", DefaultVisibility(paths, cutoff));
+            var rows = await logs.Aggregate(new AggregateOptions
+                {
+                    Hint = new BsonDocument("$natural", -1), AllowDiskUse = false,
+                    MaxTime = HistoryStageLimit(Stopwatch.GetElapsedTime(started), TimeLimit)
+                }).Limit(n + 1).AppendStage<BsonDocument>(new BsonDocument("$project", projection)).ToListAsync(ct);
+            if (tail.OriginalAnchor(rows, anchor, advancing: true) is { } edge &&
+                TailMatches(rows, edge.Key, n, stamp.Bytes - tail.Stamp.Bytes) &&
+                stamp == await ReadStampAsync(logs, started, ct))
+            {
+                unseen = rows.Take(n - edge.Captured).ToArray();
+                observed.AddRange(rows.Take(n));
+                original = (anchor, edge.Captured);
+                checkpointStamp = stamp;
+            }
+        }
         if (original == null)
         {
             Serilog.Log.Information("API 日志需完整统计 Probe=PreviewAnchor");
@@ -210,12 +232,25 @@ internal static partial class ApiLogQueries
             return null;
         }
 
-        // 选项按集合合并，交集无需扣减。核对凭据止于首屏锚点，追加项留待下次复核。
+        var window = (Keys: tail.Keys, Count: total.Value, Bytes: 32L * tail.Keys.Length);
+        var deferred = tail.Deferred;
+        if (unseen.Length > 0)
+        {
+            var fresh = unseen.Where(row => row["visible"] == true).ToList();
+            if (fresh.Count > 0)
+            {
+                if (MergeAdditions(tail.Keys, total.Value, fresh, tail.Keys.Length) is not { } merged) return null;
+                window = merged;
+            }
+            deferred = new BsonArray(deferred.Concat(unseen.Where(row => row["visible"] == false).Select(row => row["_id"])));
+            if (deferred.Count > MaxDeferred) return null;
+        }
+        // 选项按集合合并。核对凭据止于已逐键验证的锚点，其后写入的记录留给下次刷新。
         var options = groups.Select(g => g["_id"].AsBsonDocument);
         Metadata.GetValue(logs.Database, _ => new()).Publish(CollectOptions(options.Concat(observed), tail.Options.Values),
-            tail.Stamp, CollectOptions(options.Where(x => x["state"] != "running").Concat(observed.Where(Finished)), tail.Options.Completed));
-        Serilog.Log.Information("API 日志分段统计 CutoffMs={CutoffMs} Prefix={Prefix} Tail={Tail} Captured={Captured} NoRunning={NoRunning} Extended={Extended} ElapsedMs={ElapsedMs}",
-            BsonUtils.ToMillisecondsSinceEpoch(cutoff.At!.Value), limit, tail.ReverseIds.Length, overlap, noRunning, gap, Stopwatch.GetElapsedTime(started).TotalMilliseconds);
-        return new((tail.Keys, total.Value, 32L * tail.Keys.Length), new Checkpoint(tail.Stamp, key, tail.Deferred, running, source));
+            checkpointStamp, CollectOptions(options.Where(x => x["state"] != "running").Concat(observed.Where(Finished)), tail.Options.Completed));
+        Serilog.Log.Information("API 日志分段统计 CutoffMs={CutoffMs} Prefix={Prefix} Tail={Tail} Captured={Captured} Advanced={Advanced} NoRunning={NoRunning} Extended={Extended} ElapsedMs={ElapsedMs}",
+            BsonUtils.ToMillisecondsSinceEpoch(cutoff.At!.Value), limit, tail.ReverseIds.Length, overlap, checkpointStamp != tail.Stamp, noRunning, gap, Stopwatch.GetElapsedTime(started).TotalMilliseconds);
+        return new(window, new Checkpoint(checkpointStamp, key, deferred, running, source));
     }
 }

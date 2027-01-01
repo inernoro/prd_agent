@@ -1507,6 +1507,8 @@ public class ApiLogQueriesTests
     [InlineData("partition-other-index", 1, 1_094_899)]
     [InlineData("partition-gap", 1, 1_094_900)]
     [InlineData("partition-captured", 1, 1_094_900)]
+    [InlineData("partition-visible", 1, 1_094_900)]
+    [InlineData("partition-pending", 1, 1_094_900)]
     [InlineData("partition-gap-older", 2, 1_103_702)]
     [InlineData("partition-gap-moved", 2, 1_103_702)]
     [InlineData("partition-gap-newer", 2, 1_103_702)]
@@ -1583,7 +1585,8 @@ public class ApiLogQueriesTests
         var resume = scenario.StartsWith("resume", StringComparison.Ordinal);
         var recovering = scenario is "combined-recover" or "combined-no-proof";
         var partition = scenario.StartsWith("partition", StringComparison.Ordinal);
-        var captured = scenario == "partition-captured";
+        var advance = scenario is "partition-visible" or "partition-pending";
+        var captured = advance || scenario == "partition-captured";
         var joined = captured || scenario is "partition" or "partition-empty" or "partition-other-index" or "partition-gap";
         var pendingId = captured ? 37000.ToString("D32") : "noise";
         var reopening = false;
@@ -1708,7 +1711,7 @@ public class ApiLogQueriesTests
                         if (captured)
                         {
                             keys.RemoveAt(keys.Count - 2);
-                            keys.Insert(0, new BsonArray { pendingId, new BsonDateTime(2000), false });
+                            keys.Insert(0, new BsonArray { pendingId, new BsonDateTime(advance ? 1000 : 2000), advance });
                         }
                         if (!previewing)
                         {
@@ -1753,6 +1756,17 @@ public class ApiLogQueriesTests
                 if (stages[1].Contains("$project"))
                 {
                     var edge = new BsonDocument { { "_id", partition ? positions[0][1] : "anchor" }, { "bytes", 123 } };
+                    if (advance && stages[1]["$project"].AsBsonDocument.TryGetValue("visible", out var predicate))
+                    {
+                        Assert.Equal(3, stages[0]["$limit"].ToInt32());
+                        Assert.Contains("$Path", predicate.ToJson());
+                        Assert.Contains("$EndedAt", predicate.ToJson());
+                        BsonDocument Recent(string id, bool visible) => new()
+                        {
+                            { "_id", id }, { "bytes", 123 }, { "StartedAt", new BsonDateTime(1000) }, { "visible", visible }
+                        };
+                        return Result(Recent("z", scenario == "partition-visible"), Recent(pendingId, true), edge);
+                    }
                     if (stages[1]["$project"].AsBsonDocument.Contains("EndedAt"))
                     {
                         if (captured)
@@ -1937,6 +1951,7 @@ public class ApiLogQueriesTests
             Assert.Equal(match["StartedAt"], match["EndedAt"]);
             var reopened = scenario == "reopen" && stats >= 4;
             if (reopened) Assert.Equal(new BsonArray { "later", "noise" }, match["_id"]["$in"]);
+            else if (advance) Assert.Equal(new BsonArray { "z" }, match["_id"]["$in"]);
             else if (joined) Assert.Equal(new BsonArray { "z", pendingId }, match["_id"]["$in"]);
             else Assert.Contains(new BsonString("elapsed"), match["_id"]["$in"].AsBsonArray);
             Assert.Equal(1, opt.Hint!["_id"].AsInt32);
@@ -1951,7 +1966,7 @@ public class ApiLogQueriesTests
                     { { "_id", id }, { "StartedAt", new BsonDateTime(1000) } }).ToArray()));
             }
             var eligible = reopened ? new[] { "later", "noise" } :
-                joined ? new[] { "z", pendingId } :
+                advance ? new[] { "z" } : joined ? new[] { "z", pendingId } :
                 scenario == "unchanged" ? new[] { "elapsed" } : new[] { "elapsed", "z" };
             return Task.FromResult(Cursor(eligible.Select(id => new BsonDocument
                 { { "_id", id }, { "StartedAt", new BsonDateTime(1000) } }).ToArray()));
@@ -1987,7 +2002,12 @@ public class ApiLogQueriesTests
         var first = await Open();
         reopening = true;
         if (changedPreview) Assert.Equal(2, previewReads);
-        Assert.Equal(joined ? total - 2 : 1103700, first.Total);
+        Assert.Equal(advance ? total - (scenario == "partition-visible" ? 0 : 1) : joined ? total - 2 : 1103700, first.Total);
+        if (advance)
+        {
+            Assert.Equal(scenario == "partition-visible", first.ReplacePage);
+            if (first.ReplacePage) Assert.Equal("z", first.Items[0].Id);
+        }
         Assert.Equal(scenario.StartsWith("partition-gap", StringComparison.Ordinal) || scenario == "partition-no-boundary" ? 1 : 0, extended);
         if (withOptions)
         {
@@ -2123,7 +2143,12 @@ public class ApiLogQueriesTests
             Assert.Equal(0, monitor.GetProperty("value").GetInt32());
             Assert.Equal(1, monitor.GetProperty("failuresToAlarm").GetInt32());
         }
-        if (scans == 1) Assert.Equal(scenario == "append-during-read" ? 4 : 2, changes);
+        if (scans == 1) Assert.Equal(scenario switch
+        {
+            "append-during-read" => 4,
+            "partition-visible" => 0, // 两条都已计入新锚点，刷新无需再按主键读取。
+            _ => 2
+        }, changes);
         if (scenario == "continuous") Assert.Equal(4, changes);
     }
 
