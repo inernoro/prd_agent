@@ -352,6 +352,25 @@ describe('真实 Chromium E2E：左轨 502 自愈、演示零历史污染与确�
       );
       expect(visibleAfterLayoutUndo).toBe(true);
 
+      // 6b. External board update while unmounted MUST invalidate stale undo history (never overwrite newer coordinates!)
+      // First push a fresh undo item via drag/layout, then return to library and mutate the board externally.
+      await page.getByTestId('board-layout-menu-trigger').click();
+      await page.getByTestId('layout-preset-row').click();
+      await page.waitForTimeout(200);
+      await page.getByTestId('board-back-library-btn').click();
+      await page.locator('.db-library-rail').waitFor();
+      const latestBoard = await svc.get(projectId, humanActor, 'BRD-E2E901');
+      await svc.update(projectId, humanActor, 'BRD-E2E901', {
+        expectedRevision: latestBoard.revision,
+        frames: latestBoard.frames.map((f, idx) => (idx === 0 ? { ...f, x: 777, y: 222, manualPos: true } : f)),
+      });
+      await page.locator('[data-surface-card="board:BRD-E2E901"]').click();
+      await page.getByTestId('board-frame-01-canvas-before').waitFor();
+      await expect.poll(async () => frame1.evaluate(el => el.style.left)).toBe('777px');
+      await page.keyboard.press('Control+z');
+      await page.waitForTimeout(160);
+      expect(await frame1.evaluate(el => el.style.left)).toBe('777px');
+
       // 7. Filtered All-Artifacts overview keeps canonical sheet index ("03", NOT renumbered to "01")
       await page.getByTestId('board-all-artifacts-btn').click();
       await page.getByTestId('all-artifacts-search').fill('深色现状');
