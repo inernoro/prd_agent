@@ -1916,6 +1916,14 @@ main.cds-main {
   opacity: 0.8;
 }
 
+@media (max-width: 767px) {
+  .db-undo-toast {
+    position: fixed;
+    bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+    max-width: calc(100vw - 24px);
+  }
+}
+
 /* Collapsible Bottom-Right Radar Minimap */
 .db-minimap-dock {
   display: flex;

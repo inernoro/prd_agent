@@ -648,6 +648,39 @@ export type BoardGeometryHistoryState = {
   redo: BoardGeometrySnapshot[];
 };
 
+function hasBoardGeometryChange(
+  prev: Pick<DesignBoardEntry, 'defaultLayout' | 'frames' | 'notes'>,
+  next: Pick<DesignBoardEntry, 'defaultLayout' | 'frames' | 'notes'>,
+): boolean {
+  if ((prev.defaultLayout ?? '') !== (next.defaultLayout ?? '')) return true;
+  if (prev.frames.length !== next.frames.length) return true;
+  for (let i = 0; i < prev.frames.length; i += 1) {
+    const a = prev.frames[i]!;
+    const b = next.frames[i]!;
+    if (
+      a.id !== b.id ||
+      Math.round(a.x) !== Math.round(b.x) ||
+      Math.round(a.y) !== Math.round(b.y) ||
+      Math.round(a.width) !== Math.round(b.width) ||
+      Math.round(a.height) !== Math.round(b.height) ||
+      Boolean(a.manualPos) !== Boolean(b.manualPos)
+    ) {
+      return true;
+    }
+  }
+  const prevNotes = prev.notes ?? [];
+  const nextNotes = next.notes ?? [];
+  if (prevNotes.length !== nextNotes.length) return true;
+  for (let i = 0; i < prevNotes.length; i += 1) {
+    const a = prevNotes[i]!;
+    const b = nextNotes[i]!;
+    if (a.id !== b.id || Math.round(a.x) !== Math.round(b.x) || Math.round(a.y) !== Math.round(b.y)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function cleanFrameDisplayTitle(code: string, rawTitle: string, orderIndex?: number): string {
   const trimmed = rawTitle.trim();
   let next = trimmed;
@@ -869,8 +902,22 @@ export function DesignBoardCanvas({
     };
   }, [rawActiveBoard, manuallyPositionedFrameIds]);
 
+  const activeBoardRef = useRef(activeBoard);
+  activeBoardRef.current = activeBoard;
+  const invalidateGeometryHistoryRef = useRef<() => void>(() => {});
+
+  const commitGeometryBoardUpdate = useCallback(
+    (updated: DesignBoardEntry, options?: BoardUpdateOptions) => {
+      rawOnUpdateBoard(syncBoardSheetsFromActiveRoot(updated), options);
+    },
+    [rawOnUpdateBoard],
+  );
+
   const onUpdateBoard = useCallback(
     (updated: DesignBoardEntry, options?: BoardUpdateOptions) => {
+      if (hasBoardGeometryChange(activeBoardRef.current, updated)) {
+        invalidateGeometryHistoryRef.current();
+      }
       rawOnUpdateBoard(syncBoardSheetsFromActiveRoot(updated), options);
     },
     [rawOnUpdateBoard],
@@ -1130,6 +1177,15 @@ export function DesignBoardCanvas({
   });
   const [undoToast, setUndoToast] = useState<{ label: string } | null>(null);
   const undoToastTimerRef = useRef<number | null>(null);
+  invalidateGeometryHistoryRef.current = () => {
+    geometryHistoryHolderRef.current.current = null;
+    setUndoDepth(0);
+    setUndoToast(null);
+    if (undoToastTimerRef.current !== null && typeof window !== 'undefined') {
+      window.clearTimeout(undoToastTimerRef.current);
+      undoToastTimerRef.current = null;
+    }
+  };
 
   const captureGeometrySnapshot = useCallback(
     (board: DesignBoardEntry, label: string, opts?: { restoreCamera?: boolean }): BoardGeometrySnapshot => ({
@@ -1211,7 +1267,7 @@ export function DesignBoardCanvas({
       } else {
         delete (restoredBoard as Partial<DesignBoardEntry>).deviceHint;
       }
-      gestureCtxRef.current.onUpdateBoard(restoredBoard, { immediate: true });
+      gestureCtxRef.current.onCommitGeometryBoard(restoredBoard, { immediate: true });
       if (typeof window !== 'undefined') {
         window.requestAnimationFrame(() => {
           const stageEl = stageRef.current;
@@ -1873,6 +1929,7 @@ export function DesignBoardCanvas({
     multiSelectedIds,
     interactiveFrameId,
     onUpdateBoard,
+    onCommitGeometryBoard: commitGeometryBoardUpdate,
     onTogglePresent,
   });
   gestureCtxRef.current = {
@@ -1893,6 +1950,7 @@ export function DesignBoardCanvas({
     multiSelectedIds,
     interactiveFrameId,
     onUpdateBoard,
+    onCommitGeometryBoard: commitGeometryBoardUpdate,
     onTogglePresent,
   };
 
@@ -3474,7 +3532,7 @@ export function DesignBoardCanvas({
           ctx.activeBoard,
           dragState.kind === 'resize-frame' ? '已调整画框尺寸' : '已移动画框',
         );
-        ctx.onUpdateBoard(nextBoardPayload, { immediate: true });
+        ctx.onCommitGeometryBoard(nextBoardPayload, { immediate: true });
       }
     };
 
@@ -4052,7 +4110,7 @@ export function DesignBoardCanvas({
     setManuallyPositionedFrameIds(prev => (prev.size > 0 ? new Set() : prev));
     setLayoutMode(mode);
     savePreferredBoardLayout(mode);
-    onUpdateBoard(nextBoardPayload, { immediate: true });
+    commitGeometryBoardUpdate(nextBoardPayload, { immediate: true });
     announce(`已按「${describeBoardLayoutMode(mode)}」顺序重排全部 HTML 画面并立即保存`);
     window.requestAnimationFrame(() => fitAllFrames(arrangedFrames, arrangedNotes));
   };
@@ -8485,7 +8543,7 @@ export function DesignBoardCanvas({
           </div>
         )}
 
-        {!isMobile && undoToast && canWrite && !embedMode && undoDepth > 0 && (
+        {undoToast && canWrite && !embedMode && undoDepth > 0 && (
           <div className="db-undo-toast" data-testid="board-undo-toast" role="status" aria-live="polite">
             <span>{undoToast.label}</span>
             <button
@@ -8496,7 +8554,7 @@ export function DesignBoardCanvas({
             >
               <Undo2 size={13} />
               <span>撤销</span>
-              <kbd>{isMacPlatformRef.current ? 'Cmd+Z' : 'Ctrl+Z'}</kbd>
+              {!isMobile && <kbd>{isMacPlatformRef.current ? 'Cmd+Z' : 'Ctrl+Z'}</kbd>}
             </button>
           </div>
         )}

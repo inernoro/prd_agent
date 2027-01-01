@@ -1302,7 +1302,9 @@ export function DesignWorkspacePage() {
     if (demo || !effectiveBoardProject || !activeBoard || isIsolatedOfflineCapture()) return undefined;
     const targetProject = effectiveBoardProject;
     const activeKey = boardStateKey(targetProject, activeBoard.id);
+    let cancelled = false;
     const pollOnce = () => {
+      if (cancelled) return;
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
         return;
       }
@@ -1319,9 +1321,17 @@ export function DesignWorkspacePage() {
         { headers: { 'x-cds-poll': 'true' } },
       )
         .then(res => {
+          if (cancelled || !res?.board) return;
+          const latestKnownRev = Math.max(
+            activeBoard.revision ?? 0,
+            latestServerRevisionRef.current[activeKey] ?? 0,
+          );
+          const isNewerRevision =
+            typeof res.board.revision === 'number'
+              ? res.board.revision > latestKnownRev
+              : res.board.updatedAt > activeBoard.updatedAt;
           if (
-            res?.board &&
-            ((res.board.revision ?? 0) > (activeBoard.revision ?? 0) || res.board.updatedAt > activeBoard.updatedAt) &&
+            isNewerRevision &&
             !boardSaveTimersRef.current[activeKey] &&
             !boardSaveInFlightRef.current[activeKey] &&
             !pendingBoardDraftRef.current[activeKey] &&
@@ -1342,6 +1352,7 @@ export function DesignWorkspacePage() {
     };
     document.addEventListener('visibilitychange', onVisibility);
     return () => {
+      cancelled = true;
       window.clearInterval(timer);
       document.removeEventListener('visibilitychange', onVisibility);
     };
