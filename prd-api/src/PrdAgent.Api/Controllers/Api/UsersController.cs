@@ -1474,8 +1474,10 @@ public class UsersController : ControllerBase
             return BadRequest(ApiResponse<object>.Fail(ErrorCodes.INVALID_FORMAT, error));
 
         var actor = GetAdminId();
+        await using var change = request.PasswordLoginDisabled ? await _policies.TryLockSignInChangeAsync(ct) : null;
         if (request.PasswordLoginDisabled)
         {
+            if (change is null) return LoginSettingsBusy();
             var settings = await _db.AppSettings.Find(x => x.Id == "global").FirstOrDefaultAsync(ct);
             if (!MiduoPlanetSsoController.ResolveOptions(settings, _cfg, new()).Enabled)
                 return BadRequest(ApiResponse<object>.Fail(ErrorCodes.INVALID_FORMAT,
@@ -1489,6 +1491,9 @@ public class UsersController : ControllerBase
             _policies.Deployment, actor, request.Page.MethodOrder, request.PasswordLoginDisabled);
         return Ok(ApiResponse<UpdateLoginPageRequest>.Ok(request));
     }
+
+    private IActionResult LoginSettingsBusy() => Conflict(ApiResponse<object>.Fail(
+        "LOGIN_SETTINGS_BUSY", "正在保存其他登录设置，本次未保存。请稍后刷新页面重试。"));
 
     private async Task<List<string>> AvailableMethodsAsync(AppSettings? settings, CancellationToken ct)
     {
@@ -1553,12 +1558,15 @@ public class UsersController : ControllerBase
             if (string.IsNullOrWhiteSpace(redirectUri))
                 return BadRequest(ApiResponse<object>.Fail(ErrorCodes.INVALID_FORMAT, "回调地址必须是有效的 http(s) 地址"));
         }
+        await using var change = request.Enabled ? null : await _policies.TryLockSignInChangeAsync(ct);
+        if (!request.Enabled && change is null) return LoginSettingsBusy();
         var existing = await _db.AppSettings.Find(x => x.Id == "global").FirstOrDefaultAsync(ct);
         var policy = await _policies.ReadAsync(ct);
         if (request.PasswordLoginDisabled is { } disabled && disabled != policy.PasswordDisabled(existing))
             return Conflict(ApiResponse<object>.Fail(ErrorCodes.INVALID_FORMAT, "密码策略已移到登录页设置，请刷新后在登录页中修改。"));
-        if (policy.PasswordDisabled(existing) && policy.Allows(DeploymentLoginPolicies.Planet) && !request.Enabled)
-            return BadRequest(ApiResponse<object>.Fail(ErrorCodes.INVALID_FORMAT, "请先在登录页中启用其他方式，并取消企业登录。"));
+        if (!request.Enabled && await _policies.AnyRequiresEnterpriseAsync(existing, ct))
+            return BadRequest(ApiResponse<object>.Fail(ErrorCodes.INVALID_FORMAT,
+                "部分部署或默认设置已关闭常规密码登录。请先恢复密码登录，再停用共享企业接入。若只想隐藏本站入口，请在「登录页」中允许常规密码登录并取消勾选企业登录。"));
 
         var secretToSave = !string.IsNullOrWhiteSpace(appSecret)
             ? appSecret

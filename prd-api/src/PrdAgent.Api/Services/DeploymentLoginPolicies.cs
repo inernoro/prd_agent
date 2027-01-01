@@ -7,6 +7,8 @@ namespace PrdAgent.Api.Services;
 public interface IDeploymentLoginPolicies
 {
     Task<DeploymentLoginPolicy> ReadAsync(CancellationToken ct);
+    Task<IAsyncDisposable?> TryLockSignInChangeAsync(CancellationToken ct);
+    Task<bool> AnyRequiresEnterpriseAsync(AppSettings? defaults, CancellationToken ct);
     Task SaveAsync(LoginPageSettings page, bool passwordDisabled, string actor, CancellationToken ct);
     string Deployment { get; }
 }
@@ -24,6 +26,43 @@ public sealed class DeploymentLoginPolicies(MongoDbContext db, IConfiguration co
     public async Task<DeploymentLoginPolicy> ReadAsync(CancellationToken ct)
         => await db.DeploymentLoginPolicies.Find(x => x.Id == Deployment).FirstOrDefaultAsync(ct)
             ?? new DeploymentLoginPolicy { Id = Deployment };
+
+    public Task<bool> AnyRequiresEnterpriseAsync(AppSettings? defaults, CancellationToken ct)
+        => AnyRequiresEnterpriseAsync(db.DeploymentLoginPolicies, defaults, ct);
+
+    internal static async Task<bool> AnyRequiresEnterpriseAsync(
+        IMongoCollection<DeploymentLoginPolicy> policies, AppSettings? defaults, CancellationToken ct)
+        // 未配置的部署继续继承旧设置。共享接入的停用检查不得按当前部署过滤。
+        => defaults?.PasswordLoginDisabled == true
+            || await policies.CountDocumentsAsync(x => x.PasswordLoginDisabled == true, new CountOptions { Limit = 1 }, ct) > 0;
+
+    // 同库的两个管理员同时关闭密码和企业接入时，必须串行校验和写入。
+    // 保留键不属于 map: / cds: 部署。进程退出后可回收，旧持有者不能删除新租约。
+    private const string ChangeKey = "guard:sign-in";
+    public async Task<IAsyncDisposable?> TryLockSignInChangeAsync(CancellationToken ct)
+    {
+        var policies = db.DeploymentLoginPolicies;
+        var owner = Guid.NewGuid().ToString("N");
+        var now = DateTime.UtcNow;
+        var stale = now.AddMinutes(-2);
+        try
+        {
+            await policies.UpdateOneAsync(x => x.Id == ChangeKey && x.UpdatedAt < stale,
+                Builders<DeploymentLoginPolicy>.Update.Set(x => x.UpdatedBy, owner).Set(x => x.UpdatedAt, now),
+                new UpdateOptions { IsUpsert = true }, ct);
+            return new ChangeLease(policies, owner);
+        }
+        catch (MongoWriteException ex) when (ex.WriteError?.Category == ServerErrorCategory.DuplicateKey)
+        {
+            return null;
+        }
+    }
+
+    private sealed class ChangeLease(IMongoCollection<DeploymentLoginPolicy> policies, string owner) : IAsyncDisposable
+    {
+        public async ValueTask DisposeAsync() =>
+            await policies.DeleteOneAsync(x => x.Id == ChangeKey && x.UpdatedBy == owner, CancellationToken.None);
+    }
 
     public Task SaveAsync(LoginPageSettings page, bool passwordDisabled, string actor, CancellationToken ct)
         => db.DeploymentLoginPolicies.UpdateOneAsync(x => x.Id == Deployment,

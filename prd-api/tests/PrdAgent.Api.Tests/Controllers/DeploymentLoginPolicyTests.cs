@@ -2,6 +2,8 @@ using System.Text.Json;
 using Microsoft.Extensions.Configuration;
 using MongoDB.Bson;
 using MongoDB.Bson.Serialization;
+using MongoDB.Driver;
+using Moq;
 using PrdAgent.Api.Controllers;
 using PrdAgent.Api.Services;
 using PrdAgent.Core.Models;
@@ -11,6 +13,29 @@ namespace PrdAgent.Api.Tests.Controllers;
 
 public class DeploymentLoginPolicyTests
 {
+    [Theory]
+    [InlineData(false, true, true)]
+    [InlineData(false, false, false)]
+    [InlineData(true, false, true)]
+    public async Task SharedEnterpriseSwitchProtectsOtherDeploymentsAndInheritedDefaults(
+        bool legacyDisabled, bool otherDisabled, bool mustKeepEnterprise)
+    {
+        var defaults = new AppSettings { PasswordLoginDisabled = legacyDisabled };
+        var current = new DeploymentLoginPolicy { Id = "map:current", PasswordLoginDisabled = false };
+        var other = new DeploymentLoginPolicy { Id = "map:other", PasswordLoginDisabled = otherDisabled };
+        Assert.False(current.PasswordDisabled(defaults));
+        var policies = new Mock<IMongoCollection<DeploymentLoginPolicy>>(MockBehavior.Strict);
+        policies.Setup(p => p.CountDocumentsAsync(It.IsAny<FilterDefinition<DeploymentLoginPolicy>>(),
+                It.Is<CountOptions>(o => o.Limit == 1), It.IsAny<CancellationToken>()))
+            .Returns((FilterDefinition<DeploymentLoginPolicy> f, CountOptions _, CancellationToken _) =>
+            {
+                var match = Assert.IsType<ExpressionFilterDefinition<DeploymentLoginPolicy>>(f).Expression.Compile();
+                return Task.FromResult(new[] { current, other }.LongCount(match));
+            });
+        Assert.Equal(mustKeepEnterprise,
+            await DeploymentLoginPolicies.AnyRequiresEnterpriseAsync(policies.Object, defaults, default));
+    }
+
     [Fact]
     public void ScopeSurvivesUpgradesAndSeparatesDeploymentsAndBranches()
     {
