@@ -2576,8 +2576,11 @@ public class ImageMasterController : ControllerBase
                 catch (Exception ex) when (ex.InnerException is OperationCanceledException) { clientDisconnected = true; }
             }
 
+            var preview = HttpContext.RequestServices?.GetService<PrdAgent.Api.Services.PerceptionHealth>();
+            using var evidence = preview?.Recovery.Begin(userModelId);
             await foreach (var chunk in client.StreamGenerateAsync(systemPrompt, messages, false, CancellationToken.None))
             {
+                evidence?.Read(chunk);
                 // 思考过程：实时推送给前端展示
                 if (chunk.Type == "thinking" && !string.IsNullOrEmpty(chunk.Content))
                 {
@@ -2818,6 +2821,7 @@ public class ImageMasterController : ControllerBase
             // 重置 images 进度。旧配图不再删除：落库成功后盖上旧版本号归入「历史配图」。
             await PrdAgent.Api.Services.LiteraryIllustrationArchive.StampUnversionedAsync(_db, wid, ws.ArticleWorkflow?.Version ?? 0);
 
+            evidence?.Saved(extractedMarkers.Count, fallbackCount);
             _logger.LogInformation("GenerateArticleMarkers completed for workspace {WorkspaceId}, request {RequestId}, mode {Mode}, markers {MarkerCount}, source fallbacks {FallbackCount}, clientDisconnected {ClientDisconnected}",
                 wid, requestId, insertionMode, extractedMarkers.Count, fallbackCount, clientDisconnected);
 

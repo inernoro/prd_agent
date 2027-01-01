@@ -15,8 +15,10 @@ import { createHealingPreview } from './services/healing-preview.js';
 import { LocalHealingStore, MongoHealingStore } from './services/healing-store.js';
 import { healingSources } from './services/healing-sources.js';
 import { healingDayReader, relatedDeployments, type HealingLogStatus } from './services/healing-day.js';
+import { configuredInvestigations } from './services/healing-investigations.js';
 import { platformTasks } from './services/platform-tasks.js';
 import { canInspectHealing, createHealingRouter } from './routes/healing.js';
+import { createPerceptionRouter, perceptionGuard } from './routes/perception.js';
 import { isHostedSitePreviewRequest, omitHostedSitePreviewBody, redactHostedSitePreviewLog, registryCredentialLogPath } from './services/hosted-site-preview-log-policy.js';
 import { describeRestartWait, getRestartWait, resolveRestartStatus } from './services/self-restart-wait.js';
 import crypto from 'node:crypto';
@@ -39,9 +41,11 @@ import { computeCdsInstanceId } from './services/orphan-container-reaper.js';
 import { setReplicaMemberDeathListener } from './services/infra-lifecycle-watcher.js';
 import { createManagedProjectsRouter } from './routes/managed-projects.js';
 import { createCdsEventsRouter, subscribeOwnerCdsEvents, type CdsEventOptions } from './routes/cds-events.js';
-import { createOperatorConsoleRouter, isOperatorSubmission } from './routes/operator-console.js';
+import { createOperatorConsoleRouter, isOperatorSubmission, isProjectMongoApprovalRoute } from './routes/operator-console.js';
 import { createBridgeRouter } from './routes/bridge.js';
 import { createProjectsRouter, assertProjectAccess, isBranchGroupsSaveRequest } from './routes/projects.js';
+import { SELF_PROJECT_ID } from './services/self-monitoring-bootstrap.js';
+import { separateSites } from './services/web-entry.js';
 import { createRegistryCredentialsRouter } from './routes/registry-credentials.js';
 import { registryStore } from './services/registry-access.js';
 import { createPendingImportRouter } from './routes/pending-import.js';
@@ -50,6 +54,7 @@ import { createBootstrapRouter } from './routes/bootstrap.js';
 import { isPublicAgentSetupRoute } from './shared/agent-setup.js';
 import { isMonitorOnboardingAgentRoute } from './shared/monitor-onboarding.js';
 import { SkillProxy } from './services/skill-proxy.js';
+import { draftTaskActor, feedbackTaskActor, restrictTaskRoute } from './routes/task-access.js';
 import { createAccessRequestsRouter } from './routes/access-requests.js';
 import { isAuthenticatedHuman, isHumanSystemOwner, verifiedHumanAccountId } from './services/human-auth.js';
 import { humanPrincipalId, isHumanProjectGrantUpdatePending, supportsHumanProjectGrant } from './services/human-project-access.js';
@@ -72,7 +77,7 @@ import { createMongoIndexRouter } from './routes/mongo-indexes.js';
 import { createDbLedgerRouter } from './routes/db-ledger.js';
 import { createCacheRouter } from './routes/cache.js';
 import { createScheduledJobsRouter } from './routes/scheduled-jobs.js';
-import { createReportsRouter, createPublicReportShareRouter } from './routes/reports.js';
+import { createReportsRouter, createPublicReportShareRouter, registerReportVideoCheck } from './routes/reports.js';
 import { createCodeReviewsRouter } from './routes/code-reviews.js';
 import { createImprovementAccess, createImprovementsRouter } from './routes/improvements.js';
 import { ImprovementsService, type ImprovementCommit } from './services/improvements.js';
@@ -144,6 +149,13 @@ import { createSnapshotsRouter } from './routes/snapshots.js';
 import { createRemoteHostsRouter } from './routes/remote-hosts.js';
 import { createReleasesRouter } from './routes/releases.js';
 import { createReleaseGovernanceRouter } from './routes/release-governance.js';
+import { createReleaseHubRouter } from './routes/release-hub.js';
+import { ReleaseOrderService } from './services/release-order-service.js';
+import { openLocalReleaseOrderStore, type ReleaseOrderStore } from './services/release-order-store.js';
+import { ReleaseLogArchive } from './services/release-log-archive.js';
+import { ReleaseCommitClock } from './services/release-commit-clock.js';
+import { ReleaseCommitRailReader } from './services/release-commit-rail.js';
+import { ReleaseVersionReader } from './services/release-version-reader.js';
 import { ReleaseGovernanceService } from './services/release-governance.js';
 import { ReleaseGovernanceGit, governanceGitRunner, resolveReleaseProjectRepository } from './services/release-governance-git.js';
 import { releaseMergeBackReader } from './services/release-merge-back.js';
@@ -178,7 +190,7 @@ import { createLegacyCleanupRouter } from './routes/legacy-cleanup.js';
 import { createStorageModeRouter, type StorageModeContext } from './routes/storage-mode.js';
 import { createCommentTemplateRouter } from './routes/comment-template.js';
 import { createGithubOAuthRouter } from './routes/github-oauth.js';
-import { createGithubWebhookRouter, getWebhookNoiseStats } from './routes/github-webhook.js';
+import { defaultLocalhostDeploy, createGithubWebhookRouter, getWebhookNoiseStats, isCountedCiAck } from './routes/github-webhook.js';
 import { buildGateStatus } from './services/build-gate.js';
 import { getEventLoopLag } from './services/event-loop-lag.js';
 import { getWorkloadCgroupStatus } from './services/workload-cgroup.js';
@@ -186,6 +198,7 @@ import { collectControlPlanePressure } from './services/control-plane-pressure.j
 import type { UptimeCycleHealth, UptimeMonitorService } from './services/uptime-monitor.js';
 import type { OffHostAuditBreakerState } from './services/offhost-audit-log.js';
 import { GitHubAppClient } from './services/github-app-client.js';
+import { mapReleaseEvidence } from './services/map-release-evidence.js';
 import { verifyProjectReleaseCI } from './services/project-release-ci.js';
 import { CheckRunRunner } from './services/check-run-runner.js';
 import { resolveGitAuthEnv } from './services/git-auth-env.js';
@@ -653,6 +666,8 @@ async function collectActiveHttpRequests(
 }
 
 export interface ServerDeps {
+  /** 发布单存储。Mongo 模式由启动流程先打开再传进来，缺省用状态目录下的本地文件。 */
+  releaseOrderStore?: ReleaseOrderStore;
   hostCapacityObservation?: HostCapacityObservationService;
   backupRetentionService?: import('./services/backup-retention.js').BackupRetentionService;
   ownedResourceLifecycle?: import('./services/owned-resource-task.js').OwnedResourceLifecycle;
@@ -769,6 +784,7 @@ function tokenMatches(actual: string | undefined, expected: string): boolean {
 
 function isAccountCredentialRequest(req: express.Request): boolean {
   const path = req.path.replace(/^\/_cds\/api\//i, '/api/');
+  if (/^\/api\/me\/devices(?:\/[^/]+\/revoke)?\/?$/i.test(path)) return true;
   if (/^\/api\/(?:identity-connections(?:\/|$)|identity\/connections\/[^/]+\/self-confirm\/?$)/i.test(path)) return true;
   if (/^\/api\/auth\/(?:recovery-requests|account-action-audit|my-sessions|account-proposals|key-notification-owners|external\/(?:github|google))(?:\/|$)/i.test(path)) return true;
   if (req.method !== 'POST' && req.method !== 'PATCH') return false;
@@ -853,7 +869,7 @@ function requiresSensitivePasskey(method: string, rawPath: string): boolean {
   }
   if (method === 'PUT') return /^\/api\/auth\/users\/[^/]+\/projects$/.test(path);
   if (method === 'PATCH') return /^\/api\/auth\/users\/[^/]+$/.test(path);
-  return method === 'POST' && /^\/api\/releases\/(branches\/[^/]+\/runs|runs\/[^/]+\/(retry|rollback)|batches\/[^/]+\/(start|targets\/[^/]+\/(retry|rollback)))$/.test(path);
+  return method === 'POST' && /^\/api\/releases\/(branches\/[^/]+\/runs|runs\/[^/]+\/(retry|rollback)|orders|orders\/[^/]+\/items\/[^/]+\/retry|environments\/[^/]+\/rollback|batches\/[^/]+\/(start|targets\/[^/]+\/(retry|rollback)))$/.test(path);
 }
 
 function requestHeadersForLogs(req: express.Request, res: express.Response): Record<string, string> {
@@ -1122,6 +1138,7 @@ function buildApiLabelIndex() {
     'GET /janitor/tasks/images': '预览镜像回收',
     'GET /janitor/tasks/images/state': '查询镜像回收',
     'GET /janitor/tasks/images/owners': '查询镜像归属',
+    'POST /janitor/tasks/images/adopt/preview': '预检镜像归属',
     'POST /janitor/tasks/images/adopt': '登记镜像归属',
     'POST /janitor/tasks/images/reconcile': '执行镜像回收',
     'POST /janitor/tasks/images/cancel': '停止镜像回收',
@@ -1213,6 +1230,19 @@ function buildApiLabelIndex() {
     'POST /releases/batches/:id/targets/:targetId/retry': '重试失败目标',
     'POST /releases/batches/:id/targets/:targetId/rollback': '恢复目标原版',
     'GET /releases/center': '查看发布中心',
+    'GET /releases/hub': '查看发布总览',
+    'GET /releases/history': '查询发布历史',
+    'GET /releases/runs/:id/logs': '查看完整发布输出',
+    'GET /releases/targets/:id/preview': '对比上线差异',
+    'GET /releases/orders': '列出发布单',
+    'POST /releases/orders': '创建发布单',
+    'POST /releases/orders/preflight': '发布单发布前检查',
+    'POST /releases/orders/:id/approve': '批准发布单环境',
+    'POST /releases/orders/:id/reject': '驳回发布单环境',
+    'POST /releases/orders/:id/cancel': '取消发布单',
+    'POST /releases/orders/:id/items/:targetId/retry': '重发单个环境',
+    'POST /releases/environments/:id/rollback': '回滚环境版本',
+    'POST /releases/environments/:id/index-recheck': '重新检查环境',
     'GET /releases/governance': '查看发布审批',
     'GET /releases/approval-inbox': '查看环境审批列表',
     'GET /releases/authorizations/:id': '查看单笔发布审批',
@@ -1282,6 +1312,8 @@ function buildApiLabelIndex() {
     'POST /build-profiles/bulk-set-modes': '批量设置部署命令',
     'GET /export-config': '导出配置',
     'GET /reports': '列出验收报告',
+    'GET /reports/video-backfill': '统计视频标记',
+    'POST /reports/video-backfill': '补齐视频标记',
     'GET /reports/overview': '验收主页聚合',
       'GET /reports/pipeline': '验收流水线总览',
     'POST /reports': '创建验收报告',
@@ -1412,6 +1444,7 @@ function buildApiLabelIndex() {
     'POST /auth/account-proposals': '登记智能体账号提案',
     // 用户 / 系统基础信息
     'GET /me': '获取当前用户',
+    'GET /me/devices': '查看本人设备',
     'GET /status': '获取系统状态',
     'GET /healthz': '健康检查',
     'GET /self-check': 'CDS 自检',
@@ -1426,6 +1459,7 @@ function buildApiLabelIndex() {
     'POST /client-performance': '页面性能观测',
     'POST /healing/observations': '上报页面异常',
     'GET /healing/live': '查看实时感知',
+    'GET /perception/live': '查看 MAP 感知与自愈回执',
     'GET /healing/issues': '查看自愈问题池',
     'GET /healing/issues/:id': '查看只读诊断记录',
     'POST /cds-system/diagnostics/cpu-profile': '采样主线程CPU',
@@ -1669,6 +1703,14 @@ function buildApiLabelIndex() {
     [/^POST \/releases\/runs\/[^/]+\/cancel$/, '取消进行中发布'],
     [/^GET \/releases\/runs\/[^/]+\/stream$/, '订阅发布日志流'],
     [/^GET \/releases\/runs\/[^/]+$/, '查看发布记录'],
+    [/^GET \/releases\/runs\/[^/]+\/logs$/, '查看完整发布输出'],
+    [/^GET \/releases\/targets\/[^/]+\/preview$/, '对比上线差异'],
+    [/^POST \/releases\/orders\/[^/]+\/approve$/, '批准发布单环境'],
+    [/^POST \/releases\/orders\/[^/]+\/reject$/, '驳回发布单环境'],
+    [/^POST \/releases\/orders\/[^/]+\/cancel$/, '取消发布单'],
+    [/^POST \/releases\/orders\/[^/]+\/items\/[^/]+\/retry$/, '重发单个环境'],
+    [/^POST \/releases\/environments\/[^/]+\/rollback$/, '回滚环境版本'],
+    [/^POST \/releases\/environments\/[^/]+\/index-recheck$/, '重新检查环境'],
     [/^GET \/releases\/authorizations\/[^/]+$/, '查看单笔发布审批'],
     [/^POST \/releases\/targets\/[^/]+\/archive$/, '归档发布目标并保留审计证据'],
     [/^GET \/releases\/targets\/[^/]+\/changes$/, '查看发布目标变更历史'],
@@ -1712,6 +1754,7 @@ function buildApiLabelIndex() {
     [/^(GET|PUT) \/auth\/users\/[^/]+\/projects$/, '管理用户项目授权'],
     [/^GET \/cds-system\/operator\/requests\/(.+)$/, '查询运维审批请求'],
     [/^POST \/cds-system\/operator\/requests\/(.+)\/approve$/, '批准运维操作'],
+    [/^POST \/cds-system\/operator\/grants\/[^/]+\/revoke$/, '撤销运维操作授权'],
     [/^POST \/cds-system\/operator\/requests\/(.+)\/reject$/, '拒绝运维操作'],
     [/^GET \/reports\/(.+)\/raw$/, '查看验收报告内容'],
     [/^GET \/reports\/(.+)\/download$/, '下载验收报告压缩包'],
@@ -1810,6 +1853,7 @@ function buildApiLabelIndex() {
     [/^GET \/projects\/[^/]+\/backup-health$/, '查看周期备份'],
     [/^POST \/infra\/(.+)\/query$/, '查询数据库'],
     [/^POST \/identity\/connections\/[^/]+\/self-confirm$/, '确认本人设备'],
+    [/^POST \/me\/devices\/[^/]+\/revoke$/, '断开本人设备'],
     [/^POST \/identity-connections\/[^/]+\/cancel$/, '取消设备接入'],
     [/^GET \/hosted-sso\/google\/settings\/[^/]+\/[^/]+$/, '读取 Google 登录配置'],
     [/^PUT \/hosted-sso\/google\/settings\/[^/]+\/[^/]+$/, '保存 Google 登录配置'],
@@ -1894,6 +1938,14 @@ function buildApiLabelIndex() {
     [/^POST \/pending-imports\/(.+)\/approve$/, '批准导入'],
     [/^POST \/pending-imports\/(.+)\/reject$/, '拒绝导入'],
     [/^GET \/projects\/[^/]+\/access-status$/, '核对原项目访问恢复状态'],
+    [/^POST \/projects\/[^/]+\/task-access-requests$/, '申请单项任务授权'],
+    [/^GET \/projects\/[^/]+\/task-access-requests\/[^/]+$/, '核对任务授权'],
+    [/^POST \/projects\/[^/]+\/task-access-requests\/[^/]+\/finish$/, '结束任务授权'],
+    [/^POST \/branches\/[^/]+\/resources\/[^/]+\/data\/sqlserver-sample$/, '按授权查看预览表样本'],
+    [/^POST \/projects\/[^/]+\/draft-access-requests$/, '申请草稿授权'],
+    [/^GET \/projects\/[^/]+\/draft-access-requests\/[^/]+$/, '核对草稿授权'],
+    [/^POST \/projects\/[^/]+\/draft-access-requests\/[^/]+\/finish$/, '结束草稿授权'],
+    [/^POST \/access-requests\/[^/]+\/revoke$/, '收回任务授权'],
     [/^POST \/projects\/[^/]+\/access-requests$/, '发起授权申请'],
     [/^GET \/projects\/[^/]+\/access-requests\/[^/]+$/, '轮询授权结果'],
     [/^POST \/bootstrap-access-requests$/, '发起新项目接入申请'],
@@ -2022,6 +2074,7 @@ function buildApiLabelIndex() {
     [/^GET \/branches\/[^/]+\/resources\/[^/]+\/data\/redis\/memory$/, '查看分支 Redis 内存占用'],
     [/^GET \/branches\/[^/]+\/resources\/[^/]+\/data\/mongo\/databases$/, '列出分支 MongoDB 数据库'],
     [/^GET \/branches\/[^/]+\/resources\/[^/]+\/data\/mongo\/collections$/, '列出分支 MongoDB 集合'],
+    [/^GET \/branches\/[^/]+\/resources\/[^/]+\/data\/mongo\/memory$/, '读取 MongoDB 实例内存'],
     [/^GET \/branches\/[^/]+\/resources\/[^/]+\/data\/mongo\/documents$/, '读取分支 MongoDB 文档'],
     [/^POST \/branches\/[^/]+\/resources\/[^/]+\/data\/mongo\/command$/, '执行分支 MongoDB 命令'],
     [/^POST \/branches\/[^/]+\/resources\/[^/]+\/data\/mongo\/query$/, '查询分支 MongoDB'],
@@ -2175,6 +2228,19 @@ export function projectKeyAllowsRequest(
     // A device key cannot delegate to another node or acquire a separate machine capability.
     const url = req.path.replace(/\/+$/, '');
     if (member || !dtsCredentialAllowed(state, { kind: 'project-key', id: key.keyId }, key.projectId)) return false;
+    // The scoped human middleware still validates each project, command and payload.
+    // Existing preview-only devices do not gain access when the project setting changes.
+    if (req.method === 'POST' && url === '/api/identity-connections') return true;
+    const collaborationPath = /^\/api\/projects\/([^/]+)\/(design|planning)(?:\/|$)/.exec(url);
+    const taskRead = req.method === 'GET' && /^\/api\/acceptance\/tasks\/[^/]+$/.test(url);
+    if (collaborationPath || taskRead) {
+      if (collaborationPath && collaborationPath[1] !== key.projectId) return false;
+      const project = state.getProject(key.projectId);
+      if (!project?.agentKeyCollaboration || project.mirror) return false;
+      const source = state.getAgentKeys(key.projectId).find(k => k.id === key.keyId)?.issuedByCredentialId;
+      if (!source || !state.getUserCredentials().some(c => c.id === source && c.memberScoped && c.projectCollaboration)) return false;
+      return taskRead || ['GET', 'HEAD', 'POST', 'PUT'].includes(req.method);
+    }
     return req.method === 'GET' && (
       /^\/api\/(?:config|credentials\/self-check|remote-branches|build-profiles)$/i.test(url)
       || /^\/api\/projects(?:\/[^/]+(?:\/(?:access-status|preview-mode))?)?$/i.test(url)
@@ -2235,6 +2301,9 @@ export function projectKeyAllowsRequest(
     if (!isGlobalDraftMcp && [req.query.project, req.query.projectId].some(target => target !== undefined
       && (typeof target !== 'string' || !matchesTargetOrJointBoard(target)))) return false;
     if (!projectPath) {
+      // The submission body is parsed only after authentication. The operator router
+      // binds the proposal and receipts to this credential, project and MongoDB.
+      if (!member && (hasProjectAccess || legacy) && isProjectMongoApprovalRoute(req.method, req.path)) return true;
       if (isGlobalDraftMcp) {
         return Boolean(key.designAccess) || Boolean(key.planningAccess) || hasProjectAccess || legacy;
       }
@@ -2726,7 +2795,7 @@ export function createServer(deps: ServerDeps): express.Express {
     ? new HealingService(planningMongoUri
       ? new MongoHealingStore(planningMongoUri, process.env.CDS_MONGO_DB || 'cds_state_db')
       : new LocalHealingStore(path.join(workspaceStateDirectory, 'healing', 'issues.json')),
-    { paused: process.env.CDS_HEALING_AGENT === '0',
+    { paused: process.env.CDS_HEALING_AGENT === '0', investigations: configuredInvestigations,
       related: (task, at, day) => relatedDeployments(deps.stateService, task, at, day) }) : undefined);
   const observations = healing && healingSources(healing, deps.stateService);
   if (healing && observations) {
@@ -2841,9 +2910,9 @@ export function createServer(deps: ServerDeps): express.Express {
   // 把「CDS 重启导致执行体丢失」的在途发布收敛成失败并释放在途守卫。
   const releaseHistory = new ReleaseTargetHistoryStore({ storePath: path.join(deps.config.repoRoot, '.cds', 'release-target-history.json') });
   const resolveReleaseRepository = (projectId: string) => resolveReleaseProjectRepository(deps.stateService, projectId, deps.config.repoRoot);
-  const releaseGovernance = new ReleaseGovernanceService(deps.stateService,
-    new ReleaseGovernanceGit(resolveReleaseRepository, projectId => deps.stateService.getProject(projectId)?.gitDefaultBranch || 'main',
-      governanceGitRunner(deps.shell, repoRoot => resolveGitAuthEnv({repoRoot, config:deps.config, stateService:deps.stateService, githubApp:githubAppClient}),deps.serverEventLogStore)),
+  const releaseGit = new ReleaseGovernanceGit(resolveReleaseRepository, projectId => deps.stateService.getProject(projectId)?.gitDefaultBranch || 'main',
+    governanceGitRunner(deps.shell, repoRoot => resolveGitAuthEnv({repoRoot, config:deps.config, stateService:deps.stateService, githubApp:githubAppClient}),deps.serverEventLogStore));
+  const releaseGovernance = new ReleaseGovernanceService(deps.stateService, releaseGit,
     (projectId, number) => releaseMergeBackReader(deps.stateService, githubAppClient, fetch, deps.serverEventLogStore)(projectId, number), undefined, releaseHistory);
   const releaseService = new ReleaseService(deps.stateService, {
     verifyProjectCI: (branch, sha, strategy, event) => verifyProjectReleaseCI(deps.stateService.getProject(branch.projectId), githubAppClient, branch, sha, strategy, undefined, event),
@@ -2851,6 +2920,19 @@ export function createServer(deps: ServerDeps): express.Express {
     resolveProjectRepository: resolveReleaseRepository,
   });
   const releaseReconciler: ReleaseRunReconciler = releaseService;
+  // 发布单只编排顺序，执行仍走上面这同一个 releaseService；归档旁听发布事件，留住完整输出。
+  const releaseOrderStore = deps.releaseOrderStore ?? openLocalReleaseOrderStore(path.join(workspaceStateDirectory, 'release-orders.json'));
+  deps.stateService.attachReleaseOrders(projectId => releaseOrderStore.list(projectId));
+  const releaseOrders = new ReleaseOrderService(deps.stateService, releaseOrderStore, releaseService, releaseGovernance, deps.config);
+  releaseOrders.start();
+  deps.registerResourceShutdown?.(async () => { await releaseOrders.stop(); await releaseOrderStore.close(); });
+  const releaseLogArchive = new ReleaseLogArchive(path.join(deps.config.repoRoot, '.cds', 'release-archive'), runId => {
+    const id = releaseOrderStore.orderIdOfRun(runId);
+    const order = id ? releaseOrderStore.get(id) : undefined;
+    return order && { id: order.id, number: order.number };
+  });
+  const releaseCommitClock = new ReleaseCommitClock({ shell: deps.shell, storePath: path.join(deps.config.repoRoot, '.cds', 'release-commit-times.json'),
+    logger: { warn: (m) => console.warn(m) } });
   startReleaseRunReaper({ service: releaseReconciler });
   // 远端现场巡检（阶段三 · 记账）：另起一个 starter 而不塞进上面的收割器 —— 收割器
   // 是纯内存状态机、从不外呼，混进 SSH 巡检后一台目标机器不通就会把它拖住，所有目标
@@ -2932,6 +3014,8 @@ export function createServer(deps: ServerDeps): express.Express {
     // 路由侧曾经自建过第二个（debt #6），2026-07-29 已改为共用本实例 —— 这条不变式
     // 现在由 tests/services/release-service-single-instance.test.ts 守住。
     release: releaseService,
+    mapMain: mapReleaseEvidence(deps.stateService, releaseGit, () => githubAppClient, deps.serverEventLogStore,
+      defaultLocalhostDeploy(deps.config, deps.stateService)),
     // 治理事件（待人工确认 / 自动停用）走同一条总线 → 站内信账本，
     // 不另造通知路径（否则会长出「定时发布一套、发布一套」两条分发逻辑）。
     publishEvent: (type, data) => { cdsEventsBus.publish(type, data); },
@@ -3006,10 +3090,13 @@ export function createServer(deps: ServerDeps): express.Express {
     if (match && !match.memberPrincipalId && req.method === 'POST' && req.path === '/api/cluster/identity/resolve'
       && clusterIdentity.memberOf(req)) return next();
     if (match && !projectKeyAllowsRequest(req, match, deps.stateService)) {
-      const error = match.projectAccess || (match.planningAccess && match.designAccess) ? 'project_key_scope'
+      const error = match.memberPrincipalId ? 'device_key_scope'
+        : match.projectAccess || (match.planningAccess && match.designAccess) ? 'project_key_scope'
         : match.designAccess ? 'design_key_scope' : 'planning_key_scope';
       res.status(403).set('Cache-Control', 'private, no-store').json({
-        error, message: '当前凭据没有此操作权限，请联系项目负责人签发所需权限的项目密钥。',
+        error, message: match.memberPrincipalId
+          ? '当前设备尚未获准此操作。请让智能体核对项目协作范围，只申请缺少的权限。'
+          : '当前项目凭据不含此操作。请让智能体核对原申请并按任务补齐所需范围，无需转发 Key。',
       });
       return;
     }
@@ -5135,7 +5222,10 @@ export function createServer(deps: ServerDeps): express.Express {
   app.use((req, _res, next) => {
     const h = trustedClusterIdentity(req) ? undefined : presentedAiAccessKey(req);
     // Even on an open controller receipts and approval grants belong to a verified caller.
-    if (authMode === 'disabled' && isOperatorTraffic(req.path) && !isAuthenticatedHuman(req) && !trustedClusterIdentity(req)) {
+    const taskTraffic = req.get('x-cds-task-request') !== undefined || req.get('x-cds-draft-request') !== undefined
+      || /^\/api\/projects\/[^/]+\/(?:(?:draft|task)-access-requests|design\/(?:boards|feedback))(?:\/|$)/.test(req.path);
+    if (authMode === 'disabled' && (isOperatorTraffic(req.path) || taskTraffic)
+        && !isAuthenticatedHuman(req) && !trustedClusterIdentity(req)) {
       const session = resolveAiSession(req, deps.stateService);
       if (session) Object.assign(req, { _aiSession: session });
     }
@@ -5219,6 +5309,8 @@ export function createServer(deps: ServerDeps): express.Express {
     }
     next();
   });
+
+  app.use('/api', restrictTaskRoute);
 
   // ── /api/self-status: 注册在 auth middleware 之后 + 所有 /api router 之前 ──
   //
@@ -5961,7 +6053,13 @@ export function createServer(deps: ServerDeps): express.Express {
       (res.locals as { cdsSuppressRequestDetails?: boolean }).cdsSuppressRequestDetails,
     );
     const actor = privatePlanningPath ? undefined : suppressRequestDetails ? 'human-admin' : resolveActorFromRequest(req);
+    // Match while Express still exposes the /api-relative path. All other
+    // mutation routes keep their normal audit unconditionally.
+    const webhookDelivery = req.method === 'POST' && req.path === '/github/webhook';
     res.on('finish', () => {
+      // Signed CI notifications with no dispatch already feed the webhook
+      // counter. Keep individual audits for all failures and possible writes.
+      if (webhookDelivery && isCountedCiAck(res)) return;
       const status = res.statusCode || 200;
       const severity: ServerEventSeverity = status >= 500 ? 'error' : status >= 400 ? 'warn' : 'info';
       const fullPath = privatePlanningPath ?? redactHostedSitePreviewLog(`/api${req.path}`);
@@ -6190,7 +6288,7 @@ export function createServer(deps: ServerDeps): express.Express {
   app.use('/api', createCredentialSelfCheckRouter({ stateService: deps.stateService }));
 
   // 身份层：主体 / 用户级凭证 / 项目授权 / 权限总览。
-  app.use('/api', createIdentityRouter({ stateService: deps.stateService, authService: authService ?? undefined }));
+  app.use('/api', createIdentityRouter({ stateService: deps.stateService, authService: authService ?? undefined, publicOrigin: passkeyOrigin }));
   if (authService) app.use('/api', createIdentityConnectionsRouter({ stateService: deps.stateService, authService, publicOrigin: passkeyOrigin }));
   // 项目初始化 —— 匿名可访问（客户拿到任何凭据之前就要能装技能）。
   // 放行清单同步在 github-auth.ts PUBLIC_PATHS 与 isPublicAccessRequestRoute。
@@ -6218,6 +6316,8 @@ export function createServer(deps: ServerDeps): express.Express {
   // 被动授权 — agent 免密发起授权申请 + 用户右下角一键批准签发授权密钥。
   // 注意 发起/轮询两个端点的 public 放行在上面的全局认证中间件里(搜 access-requests)。
   app.use('/api', createAccessRequestsRouter({
+    resolveFeedbackTarget: (projectId, id, version) => designWorkspace.feedbackTarget(projectId, id, version),
+    resolveDraftTarget: (projectId, topic, title) => designBoards.draftTarget(projectId, topic, title),
     stateService: deps.stateService,
     authMode,
     isSsoEnabled: () => publicTicketSsoConfig(resolveSsoConfig()).enabled,
@@ -6309,6 +6409,9 @@ export function createServer(deps: ServerDeps): express.Express {
     res.status(503).json({ error: 'self_update_draining', message: draining });
   });
 
+  const releaseSourceRoot = (projectId: string): string | undefined => {
+    try { return deps.stateService.getProjectSourceRoot(projectId, deps.config.repoRoot)?.trim() || undefined; } catch { return undefined; }
+  };
   app.use('/api', createReleaseGovernanceRouter(deps.stateService, releaseGovernance));
   app.use('/api', createReleasesRouter({
     history: releaseHistory,
@@ -6318,6 +6421,13 @@ export function createServer(deps: ServerDeps): express.Express {
     // 与定时调度器共用同一个实例：settling 期的在途句柄只存在于实例内存里，
     // 分两个实例等于两侧互相看不见对方的在途发布。见 ReleasesRouterDeps.releaseService。
     releaseService,
+    commitClock: releaseCommitClock,
+    orderStore: releaseOrderStore,
+  }));
+  app.use('/api', createReleaseHubRouter({
+    state: deps.stateService, orders: releaseOrders, releases: releaseService, governance: releaseGovernance, archive: releaseLogArchive, clock: releaseCommitClock,
+    rail: new ReleaseCommitRailReader({ repoRootResolver: releaseSourceRoot, shell: deps.shell }),
+    versions: new ReleaseVersionReader(releaseSourceRoot, deps.shell), previewConfig: deps.config,
   }));
   // CDS 配对连接（系统级），见 routes/cds-system-connections.ts。
   app.use('/api', createCdsSystemConnectionsRouter({
@@ -6420,6 +6530,15 @@ export function createServer(deps: ServerDeps): express.Express {
     masterPort: deps.config.masterPort,
   });
   app.use('/api', createCdsSystemTopologyRouter({ aggregator: topologyAggregator }));
+  app.use('/api', createPerceptionRouter(workspaceStateDirectory, authMode !== 'disabled'));
+  const perception = process.env.CDS_PERCEPTION_TARGET && authMode !== 'disabled' ? perceptionGuard({
+    directory: workspaceStateDirectory, target: process.env.CDS_PERCEPTION_TARGET, preview: isPreviewInstance(),
+    notify: () => { cdsEventsBus.publish('notice.created', {}); }, outbound: getNoticeOutbound,
+  }) : undefined;
+  if (perception) {
+    perception.monitor.start();
+    deps.registerResourceShutdown?.(() => perception.monitor.stop());
+  }
   app.use('/api', createHealingRouter(healing, authMode !== 'disabled', (req, candidate) => {
     const project = deps.stateService.getProject(candidate);
     return project && clusterHumanProjectAccess(req, deps.stateService, project.id) ? project.id : undefined;
@@ -6539,6 +6658,7 @@ export function createServer(deps: ServerDeps): express.Express {
 
   // CDS 自托管验收报告（HTML / Markdown）。挂在全局认证网关之后，CDS 登录态即可访问。
   // githubApp 用于 E4「验收回写 PR」（check-run / PR 评论）；未配置时回写端点返回 503。
+  registerReportVideoCheck(app, deps.stateService);
   app.use('/api', createReportsRouter({ stateService: deps.stateService, githubApp: githubAppClient }));
   const reviews = new CodeReviewService({
     state: deps.stateService, inputs: createCodeReviewInputs(),
@@ -6588,10 +6708,13 @@ export function createServer(deps: ServerDeps): express.Express {
 
   // 持续优化：转发时自动计时，所有项目、所有分支默认都有，不需要任何配置。
   const speedStore = deps.speedStore ?? new MemorySpeedStore(false);
-  const speedBranches = () => deps.stateService.getAllBranches().filter(b => !b.mirror)
+  // CDS 自己也当一个系统记，每次更新重启就是一次新部署。
+  const selfSpeed = { projectId: SELF_PROJECT_ID, branch: 'main', deployedAt: Math.round(Date.now() - process.uptime() * 1000) };
+  const speedBranches = () => [{ id: SELF_PROJECT_ID, ...selfSpeed }, ...deps.stateService.getAllBranches().filter(b => !b.mirror)
     .map(b => ({ id: b.id, projectId: b.projectId || 'default', branch: b.branch, ...(b.githubCommitSha ? { commit: b.githubCommitSha } : {}),
-      ...(b.lastDeployAt ? { deployedAt: Date.parse(b.lastDeployAt) || 0 } : {}) }));
+      ...(b.lastDeployAt ? { deployedAt: Date.parse(b.lastDeployAt) || 0 } : {}) }))];
   speedStore.branchInfo = id => {
+    if (id === SELF_PROJECT_ID) return selfSpeed;
     const b = deps.stateService.getBranch(id);
     return b && !b.mirror ? { projectId: b.projectId || 'default', branch: b.branch, ...(b.githubCommitSha ? { commit: b.githubCommitSha } : {}) } : undefined;
   };
@@ -6604,8 +6727,12 @@ export function createServer(deps: ServerDeps): express.Express {
   const speedAccess = (req: express.Request, projectId: string) => {
     const project = deps.stateService.getProject(projectId);
     const actor = authMode === 'disabled' ? undefined : resolveEngineeringPlanningAccess(req, deps.stateService, projectId);
-    if (!project || project.mirror || (authMode !== 'disabled' && !actor?.permissions.includes('read'))) return { read: null, write: false };
-    return { read: { id: project.id, name: project.aliasName || project.name }, write: authMode === 'disabled' || actor?.kind === 'human' };
+    // 全局钥匙和其他只读接口一样，按它的项目范围放行，智能体拿哪把钥匙都能读报告；改归类仍只有人能做。
+    const auth = req as express.Request & { cdsAccess?: { keyId: string; access: AgentKeyAccess }; _aiSession?: { id?: string } };
+    const machine = !!(auth.cdsAccess || auth._aiSession?.id === 'static') && !assertProjectAccess(auth, projectId);
+    if (!project || project.mirror || (authMode !== 'disabled' && !machine && !actor?.permissions.includes('read'))) return { read: null, write: false };
+    const sites = [...separateSites(deps.stateService.getBuildProfilesForProject(project.id)).values()];
+    return { read: { id: project.id, name: project.aliasName || project.name, ...(sites.length ? { sites } : {}) }, write: authMode === 'disabled' || actor?.kind === 'human' };
   };
   const reports = monitorMemoryReport(
     (projects, includeHost, global, period) => readMemoryProgress(projects,includeHost,global,
@@ -6873,8 +7000,10 @@ export function createServer(deps: ServerDeps): express.Express {
     },
     resolveAccess: (req, projectId) => {
       if ((req as express.Request & { _aiSession?: ApprovedAiSession })._aiSession?.id === 'static') {
+        if (req.get('x-cds-task-request')) return feedbackTaskActor(req, deps.stateService, projectId);
+        if (req.get('x-cds-draft-request')) return draftTaskActor(req, deps.stateService, projectId);
         return rejectPlanning(403, 'design_project_credential_required',
-          'CDS 收到的是实例凭据。请核对工作区自检回显的凭据类型，并检查网络代理是否替换了已获项目授权的凭据。');
+          '已连接 CDS，当前身份没有项目设计权限。助手可以为单份草稿或指定版本的反馈申请授权。');
       }
       const actor = resolveEngineeringPlanningAccess(req, deps.stateService, projectId, 'design');
       const administrator = isHumanSystemOwner(req);
@@ -7080,6 +7209,7 @@ export function createServer(deps: ServerDeps): express.Express {
   app.use('/api', createHostCapacitySamplingRouter(hostCapacitySampling));
   app.use('/api', createNoticesRouter({
     ledger: noticeLedger,
+    privateLedger: req => canInspectHealing(req) ? perception?.ledger : undefined,
     getOutboundStatus: () => {
       try { return getNoticeOutbound() ? { configured: true } : { configured: false, reason: '未连接 MAP，通知仅保存在 CDS' }; }
       catch { return { configured: false, reason: 'MAP 通知配置读取失败，请检查服务端接入配置' }; }

@@ -30,7 +30,7 @@ export function DesignArchive({ entry, version, onOriginal, onScreen, evidence, 
   const colors = colorsOf(version.spec ?? {});
   const type = typeOf(version.spec ?? {});
   const original = (thread: { id: string; from: number }, text: string) => onOriginal
-    ? <button className="da-link" onClick={() => onOriginal('f:' + thread.id, thread.from)}>{text}<ChevronRight /></button> : text;
+    ? <button className="da-link" onClick={() => onOriginal('f:' + thread.id, thread.from)}><span title={text.length > 24 ? text : undefined}>{text}</span><ChevronRight /></button> : text;
   return <div className="da">
     <div className="da-meta">V{archive.version} · {archive.screens.length} 个画面
       {archive.framework && <span>{archive.framework}{archive.frameworkVersion && ' v' + archive.frameworkVersion}</span>}
@@ -38,10 +38,10 @@ export function DesignArchive({ entry, version, onOriginal, onScreen, evidence, 
     <DesignLinks entry={entry} />
     {archive.latestVersion !== archive.version && <div className="da-warning">正在查历史版本。续稿前先对照 V{archive.latestVersion} 的同页更新。</div>}
     {archive.reason && <div className="da-reason">{archive.reason}</div>}
-    {!!archive.intent.length && <details><summary>目标与完成条件 {archive.intent.length}</summary>
+    {!!archive.intent.length && <details><summary><ChevronRight aria-hidden />目标与完成条件 {archive.intent.length}</summary>
       {archive.intent.map((g, i) => <div key={i}><b>{g.goal}</b>　{g.done}</div>)}</details>}
     <details className="da-material">
-      <summary>设计依据 · {archive.rules.length ? archive.rules.length + ' 条规范' : '未附规则'}{colors.length > 0 && ' · ' + colors.length + ' 组配色'}</summary>
+      <summary><ChevronRight aria-hidden />设计依据 · {archive.rules.length ? archive.rules.length + ' 条规范' : '未附规则'}{colors.length > 0 && ' · ' + colors.length + ' 组配色'}</summary>
       {colors.length > 0 && <div className="da-colors">{colors.map((c, i) =>
         <span key={i} title={c.light + ' / ' + c.dark}><i style={{ backgroundColor: c.light }} /><i style={{ backgroundColor: c.dark }} />{c.name}</span>)}</div>}
       {type.map((row, i) => <div key={i}>{row.use} · {row.size}px · {row.weight}</div>)}
@@ -64,7 +64,7 @@ export function DesignArchive({ entry, version, onOriginal, onScreen, evidence, 
           <div className="da-meta">{screen.views.map(v => slotNames[v.slot]).join('、')} · 尚缺同版取证</div>
           : <div className="da-meta">{screen.views.map(v => <span key={v.slot}>{slotNames[v.slot]} · {viewLabels[v.status]}</span>)}</div>}
         {screen.views.some(v => v.reference || v.image) && <details>
-          <summary>查看设计图与实拍</summary>
+          <summary><ChevronRight aria-hidden />查看设计图与实拍</summary>
           {screen.views.map(v => <div key={v.slot} className="da-images">
             {v.reference ? picture(v.reference, slotNames[v.slot] + ' · 设计图') : <span>{slotNames[v.slot]}缺设计图</span>}
             {v.image ? picture(v.image, slotNames[v.slot] + ' · 实拍') : <span>未取得本轮实拍</span>}
@@ -80,7 +80,7 @@ export function DesignArchive({ entry, version, onOriginal, onScreen, evidence, 
         {!!screen.comments && <div>{screen.comments} 条画面评论未解决</div>}
         {!screen.bound && <div>尚未绑定实现地址</div>}
         {!!screen.failed.length && <div className="da-warning">未通过 · {screen.failed.join('、')}</div>}
-        {!!screen.checks.length && <details><summary>本画面检查项 {screen.checks.length}{!!screen.missing && ' · ' + screen.missing + ' 个检查位缺证'}</summary>
+        {!!screen.checks.length && <details><summary><ChevronRight aria-hidden />本画面检查项 {screen.checks.length}{!!screen.missing && ' · ' + screen.missing + ' 个检查位缺证'}</summary>
           {screen.checks.map(c => <div key={c.id}><b>{c.id} · {methods[c.how]}</b>　{c.text}</div>)}</details>}
         {!screen.checks.length && <div>本画面没有单独列出的检查项。</div>}
         <div className="rt-links">
@@ -91,8 +91,8 @@ export function DesignArchive({ entry, version, onOriginal, onScreen, evidence, 
     </> : <div>本版尚未声明画面，请先核对交付清单。</div>}
     {archive.runId ? <div className="da-meta">运行 {archive.runId} · {archive.commit?.slice(0, 9)}</div>
       : <div className="da-meta">{archive.invalidEvidence ? '本轮证据的提交、演示数据或复验结果不一致。' : archive.deployment === 'changed' ? '部署已变化，历史图证只供追溯。' : '暂无与本版和当前部署匹配的验收运行。'}</div>}
-    {!!archive.sharedChecks.length && <details><summary>跨画面检查项 {archive.sharedChecks.length}</summary>{archive.sharedChecks.join('、')}</details>}
-    {!!archive.general.length && <details><summary>其他未结反馈 {archive.general.length}</summary>
+    {!!archive.sharedChecks.length && <details><summary><ChevronRight aria-hidden />跨画面检查项 {archive.sharedChecks.length}</summary>{archive.sharedChecks.join('、')}</details>}
+    {!!archive.general.length && <details><summary><ChevronRight aria-hidden />其他未结反馈 {archive.general.length}</summary>
       {archive.general.map(t => <div key={t.id}>{original(t, 'V' + t.from + ' · ' + t.title)}</div>)}</details>}
   </div>;
 }

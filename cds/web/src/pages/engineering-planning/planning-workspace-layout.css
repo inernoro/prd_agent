@@ -13,6 +13,10 @@
   display: grid; grid-template-columns: auto minmax(110px, 160px) auto minmax(0, 1fr);
   align-items: center; column-gap: 10px; height: 42px; min-height: 42px; padding: 0; border-bottom: 0;
 }
+/* 项目选择器移入顶栏后，分区紧接标题，不能继续挤在原选择器的窄列里。 */
+.ep-workspace .ep-workhead.ep-workhead--v1:has(> h1 + .ep-level-tabs) {
+  grid-template-columns: auto auto minmax(0, 1fr);
+}
 .ep-workhead--v1 > * { min-width: 0; }
 .ep-workspace .ep-workhead--v1 .ep-level-tabs {
   align-self: center; display: flex; align-items: stretch; gap: 2px; padding: 3px;
@@ -31,14 +35,28 @@
 
 @media (max-width: 680px) {
   .cds-workspace.ep-workspace:not(:where(.dw-workspace)) {
-    --ep-workspace-gap: 12px;
-    padding: max(0px, calc(16px - var(--cds-main-pt, 0px))) max(0px, calc(16px - var(--cds-main-px, 0px))) 18px;
+    --ep-workspace-gap: 0.75rem;
+    padding: 0 0 1.125rem;
   }
-  .ep-workspace .ep-workhead.ep-workhead--v1 { height: auto; display: flex; flex-wrap: wrap; gap: 8px 10px; }
+  .ep-workspace .ep-workhead.ep-workhead--v1 {
+    min-height: 0;
+    height: auto;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem 0.625rem;
+  }
   .ep-workspace .ep-workhead--v1 .ep-project-picker { flex: 1 1 0; min-width: 0; max-width: none; }
   .ep-workspace .ep-workhead--v1 .ep-level-tabs { flex: 1 1 100%; }
   .ep-workspace .ep-workhead--v1 .ep-page-actions { flex: 1 1 100%; justify-content: start; }
-  .ep-workspace .ep-contextbar { height: auto; flex-direction: column; align-items: stretch; gap: 6px; padding: 6px 0 8px; }
+  .ep-workspace .ep-workhead--v1 .ep-page-actions:has(> .ep-icon-button:only-child) {
+    flex: none;
+    width: auto;
+    margin-left: auto;
+    justify-content: flex-end;
+  }
+  .ep-workspace .ep-contextbar { height: auto; flex-direction: column; align-items: stretch; gap: 0.375rem; padding: 0.375rem 0 0.5rem; }
   [data-planning-skeleton] :is(.ep-project-picker, .ep-page-actions) > .cds-loading-skeleton-panel { height: 2.25rem; }
   [data-planning-skeleton] .ep-level-tabs > .cds-loading-skeleton-panel { flex: 1; }
 }

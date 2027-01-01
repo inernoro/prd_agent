@@ -43,13 +43,16 @@ def site(tmp_path, monkeypatch, capsys):
             if status == 0:  # accepted then disconnected before issuing a receipt
                 self.close_connection = True
                 return
-            self.send_response(status)
+            if any(k.lower() == 'server' for k, _ in headers):
+                self.send_response_only(status)
+            else:
+                self.send_response(status)
             for key, value in headers:
                 self.send_header(key, value)
             if status == 302:
                 self.send_header("Location", "/must-not-follow")
             self.end_headers()
-            self.wfile.write(json.dumps(payload).encode())
+            self.wfile.write(payload if isinstance(payload, bytes) else json.dumps(payload).encode())
 
         do_GET = serve
         do_POST = serve
@@ -84,6 +87,39 @@ def site(tmp_path, monkeypatch, capsys):
         server.shutdown()
         server.server_close()
         thread.join()
+
+
+def test_approval_reason_is_separate_from_executable_arguments(site):
+    args = ("operator", "request", "shell.run", "--args-file", str(site.file))
+    site.file.write_text(json.dumps({"command": "df -h /"}))
+    assert site.run(2, *args)["code"] == "invalid_request"
+    assert site.run(2, *args, "--purpose", "token=" + PRIVATE)["code"] == "invalid_request"
+    assert not site.calls
+    site.replies.extend([(200, {"ops": [{**OP, "id": "shell.run", "requiredArgs": ["command"]}], "ok": True}),
+                         (202, {"ok": True, "receipt": receipt("pending", opId="shell.run")})])
+    site.run(3, *args, "--purpose", "确认构建失败是否由磁盘余量不足引起")
+    assert site.calls[-1][2] == {"opId": "shell.run", "args": {"command": "df -h /"},
+                                 "purpose": "确认构建失败是否由磁盘余量不足引起"}
+
+
+def test_memory_and_paginated_mongo_reads_do_not_submit_operations(site):
+    target = ("b", "infra:mongodb", "--project", "p")
+    branch = (200, {"branch": {"projectId": "p"}})
+    resource = {"branchId": "b", "resourceId": "infra:mongodb"}
+    site.replies.extend([branch, (200, {**resource, "scope": "instance", "rssMiB": 183, "wiredTiger": {"dirtyBytes": 0}})])
+    assert site.run(0, "db", "mongo-memory", *target)["rssMiB"] == 183
+    assert site.calls[-1] == ("GET", "/api/branches/b/resources/infra%3Amongodb/data/mongo/memory", {})
+    args = ("db", "mongo-query", *target, "--database", "demo", "--input-file", str(site.file), "--pages", "3")
+    site.file.write_text("db.tasks.find({}).limit(100)")
+    page = {**resource, "database": "demo", "limit": 100}
+    site.replies.extend([branch, (200, {**page, "offset": 0, "documents": list(range(100)), "nextOffset": 100}),
+                         (200, {**page, "offset": 100, "documents": [100], "nextOffset": None})])
+    result = site.run(0, *args)
+    assert result["documents"] == list(range(101)) and result["pagesRead"] == 2
+    assert [data["offset"] for method, _, data in site.calls if method == "POST"] == [0, 100]
+    site.replies.extend([branch, (200, {**page, "documents": [0]})])
+    assert "未返回分页信息" in site.run(2, "--human", *args, "--offset", "100")
+    assert not any("/operator/" in url for _, url, _ in site.calls)
 
 
 def test_dynamic_discovery_and_exactly_one_submission(site):
@@ -196,6 +232,99 @@ def test_upgrade_plan_only_inspects_approved_metadata(site):
     assert result["tableCount"] == result["columnCount"] == 1
     assert result["history"] == ["20261224065337_Initial"]
     assert site.calls[-1][1] == "/api/branches/b/resources/infra%3Asql/data/sqlserver-schema?profile=api&database=trial"
+    assert all(method == "GET" for method, *_ in site.calls)
+
+
+def test_preview_data_workspace_does_not_use_inherited_global_access(site, monkeypatch):
+    credential = Path(cdscli._credentials_path())
+    credential.parent.mkdir(exist_ok=True)
+    credential.write_text(json.dumps({"host": cdscli.os.environ["CDS_HOST"], "projectId": "p", "projectKey": "cdsp_" + PRIVATE}))
+    credential.chmod(0o600)
+    before = credential.read_bytes()
+    monkeypatch.delenv("CDS_PROJECT_KEY")
+    monkeypatch.setenv("AI_ACCESS_KEY", "global-fixture")
+    monkeypatch.setenv("CDS_PROJECT_ID", "unrelated")
+    cmd = ("--workspace-credential", "db", "preview-data", "inspect", "--branch", "b")
+    assert "项目" in site.run(2, "--human", *cmd, "--project", "other")
+    assert not site.calls
+    upgrade_site(site, capabilities=False)
+    assert site.run(0, *cmd, "--project", "p")["projectId"] == "p"
+    site.replies.append((200, CATALOG))
+    site.run(0, "--workspace-credential", "operator", "capabilities")
+    site.replies.append((200, {"receipt": receipt("completed", opId="database.sqlserver-reads",
+                             verification={"kind": "sqlserver_reads", "added": 1})}))
+    site.run(0, "--workspace-credential", "db", "wait", "req-1", "--timeout", "10")
+    assert cdscli.os.environ["AI_ACCESS_KEY"] == "global-fixture" and cdscli.os.environ["CDS_PROJECT_ID"] == "unrelated"
+    assert credential.read_bytes() == before
+    n = len(site.calls)
+    credential.unlink()
+    assert "连接" in site.run(2, "--human", *cmd)
+    assert len(site.calls) == n
+
+
+def test_preview_data_inspection_never_returns_expressions_or_rows(site):
+    upgrade_site(site, tables={"dbo.Activity": ["Msg"]}, capabilities=False)
+    site.replies[-1][1]["inspection"] = {"databaseCollation": "Chinese_PRC_CI_AS",
+        "columns": [{"name": "dbo.Activity.Msg", "type": "varchar", "maxBytes": 80, "encoding": "western",
+                     "collation": "SQL_Latin1_General_CP1_CI_AS", "codePage": 1252, "defaultKind": "question-mark",
+                     "defaultText": "????", "expression": PRIVATE}]}
+    info = site.run(0, "db", "preview-data", "inspect", "--branch", "b", "--column", "dbo.Activity.Msg")
+    assert info["inspection"]["columns"][0]["defaultText"] == "????"
+    assert site.calls[-1][1].endswith("columns=dbo.Activity.Msg")
+    assert all(method == "GET" for method, *_ in site.calls)
+
+
+@pytest.mark.parametrize("action,flags,extra,proof", [
+    ("retire", [], {"startedAt": 1}, {"kind": "sqlserver_example_retired", "revoked": True}),
+    ("close", ["--failed-run", "dr_" + "d"*24], {"failedRunId": "dr_" + "d"*24, "backupId": "e"*32},
+     {"kind": "sqlserver_failed_closed", "closedFailed": True}),
+    ("reads", ["--table", "dbo.Activity", "--table", "dbo.Prize"], {"readTables": ["dbo.Prize"]},
+     {"kind": "sqlserver_reads", "added": 1}),
+    ("examples", ["--table", "dbo.Prize", "--expected-rows", "33"], {"insertTables": ["dbo.Prize"], "expectedRows": 33, "toolBuild": None},
+     {"kind": "sqlserver_examples", "rows": 33, "revoked": True}),
+    ("examples", ["--table", "dbo.Prize", "--expected-rows", "33", "--tool-digest", "sha256:" + "b"*64,
+                  "--tool-dll", "Demo.PreviewData.dll"],
+     {"insertTables": ["dbo.Prize"], "expectedRows": 33, "toolBuild": {"digest": "sha256:" + "b"*64, "dll": "Demo.PreviewData.dll"}},
+     {"kind": "sqlserver_examples", "rows": 33, "revoked": True}),
+])
+def test_preview_data_separate_requests_and_receipts(site, action, flags, extra, proof):
+    name = "database.sqlserver-" + action
+    def prepare():
+        upgrade_site(site, phase="verify" if action == "close" else "initialized",
+                     tables={"dbo.Activity": ["Id"], "dbo.Prize": ["Id"]}, capabilities=False)
+        if action == "retire":
+            site.replies[-1][1]["example"] = {"status": "verify", "commitSha": "c"*40, "startedAt": 1}
+        if action == "close":
+            site.replies[-1][1]["upgrade"] = {"expires": 1, "backupId": "e"*32, "commitSha": "c"*40}
+        fields = ["projectId", "branchId", "resourceId", "database", "profileId", "commitSha", *extra]
+        site.replies.append((200, {"ok": True, "ops": [{**DB, "id": name, "requiredArgs": fields}]}))
+    cmd = ("db", "preview-data", action, "--branch", "b", *flags)
+    prepare()
+    plan = site.run(0, *cmd)
+    assert plan["operation"] == name
+    assert all(method == "GET" for method, *_ in site.calls)
+    prepare()
+    site.replies.append((200, {"receipt": receipt("completed", opId=name, verification={**proof, "private": PRIVATE})}))
+    done = site.run(0, *cmd, "--submit", "--purpose", "保留原样本，已核对预览库")
+    assert done["verification"] == proof
+    posts = [payload for method, _, payload in site.calls if method == "POST"]
+    assert len(posts) == 1 and posts[0]["opId"] == name
+    assert posts[0]["args"] == plan["proposed"]
+    assert all(posts[0]["args"][k] == v for k, v in extra.items())
+
+
+def test_preview_examples_cannot_succeed_without_revocation_proof(site):
+    site.replies.append((200, {"receipt": receipt("completed", opId="database.sqlserver-examples",
+                            verification={"kind": "sqlserver_examples", "rows": 33, "revoked": False})}))
+    assert site.run(3, "db", "status", "req-1")["status"] == "unknown"
+
+
+def test_no_empty_migration_or_repeat_after_uncertain_result(site):
+    upgrade_site(site, capabilities=False)
+    site.run(0, "db", "preview-data", "reads", "--branch", "b", "--table", "dbo.Activity", "--submit")
+    upgrade_site(site, phase="verify", capabilities=False)
+    result = site.run(2, "db", "preview-data", "examples", "--branch", "b", "--table", "dbo.Activity", "--expected-rows", "33", "--submit")
+    assert result["code"] == "sqlserver_upgrade_active"
     assert all(method == "GET" for method, *_ in site.calls)
 
 
@@ -514,6 +643,52 @@ def test_status_and_write_are_always_single_attempt(site, pauses):
     data = site.run(3, "operator", "request", "host.stats", "--args-file", str(site.file), "--wait", "60")
     assert data["code"] == "response_unknown" and "operator mine" in data["message"] and not data["retryable"]
     assert [c[0] for c in site.calls] == ["GET", "GET", "POST"] and not pauses
+
+
+EMPTY_GATEWAY = (400, b"", ("Server", "envoy"))
+
+
+@pytest.mark.parametrize("command,op", [("db", "database.mongo"), ("operator", "host.stats")])
+def test_empty_gateway_wait_keeps_reading_same_receipt(site, pauses, command, op):
+    site.replies.extend([(200, {"receipt": receipt("approved", opId=op)}),
+                         (*EMPTY_GATEWAY, ("Retry-After", "4")),
+                         (200, {"receipt": receipt("completed", opId=op)})])
+    data = site.run(0, command, "wait", "req-1")
+    assert data["id"] == "req-1" and data["opId"] == op and data["status"] == "completed"
+    assert data["interruptedReads"] == 1 and data["lastReadError"] == "gateway_empty_400"
+    assert pauses == [2, 4]
+    assert site.calls == [("GET", BASE + "/requests/req-1", {})] * 3
+
+
+def test_empty_gateway_timeout_preserves_unknown_and_original_deadline(site, pauses):
+    site.replies.extend([(200, CATALOG), (202, {"receipt": receipt("pending")}),
+                         EMPTY_GATEWAY, EMPTY_GATEWAY, (*EMPTY_GATEWAY, ("Retry-After", "60"))])
+    data = site.run(3, "operator", "request", "host.stats", "--args-file", str(site.file), "--wait", "5")
+    assert data["id"] == "req-1" and data["timedOut"] and data["lastKnownStatus"] == "pending"
+    assert data["status"] == "unknown" and not data["retryable"] and data["nextAction"] == "verify_result"
+    assert data["interruptedReads"] == 3 and pauses == [1, 2, 2]
+    assert [c[0] for c in site.calls] == ["GET", "POST", "GET", "GET", "GET"]
+
+
+def test_empty_gateway_status_and_write_do_not_retry_or_claim_rejection(site, pauses):
+    site.replies.extend([EMPTY_GATEWAY, (200, CATALOG), EMPTY_GATEWAY])
+    query = site.run(3, "db", "status", "req-1")
+    assert query["id"] == "req-1" and query["nextAction"] == "verify_result"
+    submit = site.run(3, "operator", "request", "host.stats", "--args-file", str(site.file), "--wait", "60")
+    assert submit["status"] == "unknown" and not submit["retryable"] and "operator mine" in submit["message"]
+    assert [c[0] for c in site.calls] == ["GET", "GET", "POST"] and not pauses
+
+
+@pytest.mark.parametrize("response", [
+    (400, b""), (400, b"", ("Server", "other")),
+    (*EMPTY_GATEWAY, ("X-CDS-Request-ID", "receipt")), (*EMPTY_GATEWAY, ("Content-Type", "application/json")),
+    (400, {}, ("Server", "envoy")), (400, "", ("Server", "envoy")), (400, PRIVATE, ("Server", "envoy")),
+])
+def test_empty_gateway_does_not_swallow_application_400(site, pauses, response):
+    site.replies.append(response)
+    data = site.run(2, "operator", "wait", "req-1")
+    assert data["code"] == "invalid_request" and data["nextAction"] == "fix_request"
+    assert len(site.calls) == 1 and not pauses
 
 
 def test_gateway_delay_honored_within_original_wait_budget(site, pauses):

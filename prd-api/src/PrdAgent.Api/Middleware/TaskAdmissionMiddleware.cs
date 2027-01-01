@@ -26,6 +26,8 @@ public sealed class TaskAdmissionMiddleware(RequestDelegate next)
             var identity = await admission.AdmitRequestAsync(http, CancellationToken.None);
             using var execution = TaskExecutionContext.Enter(identity);
             await next(http);
+            // 处理器已正常返回。后续回执保存或释放资源失败时，不能诱导客户端重做已完成的写操作。
+            if (original is ApiLogResponseStream response) response.HandlerReturned = true;
             var state = TaskAdmissionRequestState.Get(http);
             if (state.Identity is { } accepted)
             {

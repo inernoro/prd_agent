@@ -187,6 +187,75 @@ select.cds-bl-fill {
 }
 
 /* 6. 移动端触控与窄屏防溢出底线 (< 768px) */
+/* 外观与热区严格分离（Apple HIG x FW-CDS-UI R-07）：
+   行内与分页按钮保持 2rem-2.25rem（32-36）轻盈视觉高度，由 ::after 透明伪元素按当前根字号尺度
+   补偿外扩至 >= 44x44 CSS 像素标准触控热区（85% 尺度 3.25rem = 44.2；80% 尺度 3.4375rem = 44；
+   100% 尺度 2.75rem = 44），禁止把次级按钮拉成 48 肥方块。 */
+:root {
+  --cds-touch-min: 3.25rem;
+}
+
+html[data-ui-scale='80'] {
+  --cds-touch-min: 3.4375rem;
+}
+
+html[data-ui-scale='100'] {
+  --cds-touch-min: 2.75rem;
+}
+
+/* 零权重兜底定位，确保 Tailwind 的 absolute / fixed / sticky 等定位类始终优先生效 */
+:where(.cds-touch-target) {
+  position: relative;
+}
+
+.cds-touch-target::after {
+  content: '';
+  position: absolute;
+  inset: 50% auto auto 50%;
+  transform: translate(-50%, -50%);
+  min-width: var(--cds-touch-min, 3.25rem);
+  min-height: var(--cds-touch-min, 3.25rem);
+  width: 100%;
+  height: 100%;
+  border-radius: 0.625rem;
+}
+
+/* 手机抽屉沿用现有导航与工具顺序。每格预留独立触区，避免窄屏下相邻图标互相截获点击。 */
+.cds-mobile-drawer-panel .cds-rail-dock {
+  grid-template-columns: repeat(auto-fit, minmax(46px, 1fr));
+}
+
+.cds-mobile-drawer-panel :is(.cds-rail-section, .cds-rail-dock) {
+  row-gap: 12px;
+  flex-shrink: 0;
+}
+
+.cds-mobile-drawer-panel :is(.cds-mobile-drawer-head .cds-icon-button, .cds-rail-item, .cds-site-notice-trigger) {
+  position: relative;
+  height: 34px;
+  flex-shrink: 0;
+  font-size: 13px;
+}
+
+.cds-mobile-drawer-panel :is(.cds-mobile-drawer-head .cds-icon-button, .cds-rail-dock .cds-rail-item, .cds-site-notice-trigger) {
+  width: 34px;
+}
+
+.cds-mobile-drawer-panel :is(.cds-mobile-drawer-head .cds-icon-button, .cds-rail-item, .cds-site-notice-trigger)::after {
+  content: '';
+  position: absolute;
+  inset: -6px;
+}
+
+.cds-touch-target:is(:disabled, [aria-disabled='true'])::after {
+  pointer-events: none;
+}
+
+[data-cds-mobile-inspect='true'] .cds-touch-target::after {
+  border: 1.5px dashed hsl(var(--ok));
+  background: hsl(var(--ok) / 0.12);
+}
+
 @media (max-width: 767px) {
   .cds-bl-fill,
   .cds-bl-rail-item {
@@ -194,5 +263,208 @@ select.cds-bl-fill {
   }
   .cds-bl-compact-row {
     padding: 0.5rem;
+  }
+}
+
+/* 横向单行页签容器隐藏桌面粗滚动条（移动端保持惯性横向滑动，零「◀ ━━ ▶」视觉噪音） */
+.cds-hscroll-clean {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.cds-hscroll-clean::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+/*
+ * 全站动态滚动边缘隐没阴影（由 lib/scrollEdgeFade.ts 实时驱动）。
+ * 仅在对应方向确实仍有未展示内容时显示 3 段柔和隐没（mask-image，自适应任意浅/深色/毛玻璃表面），
+ * 滚到尽头或无溢出时完全不遮挡内容。
+ */
+[data-cds-fade-x='right']:not([data-cds-fade-y]) {
+  -webkit-mask-image: linear-gradient(
+    to right,
+    #000 0,
+    #000 calc(100% - var(--cds-fade-x-size, 2.5rem)),
+    rgb(0 0 0 / 0.52) calc(100% - calc(var(--cds-fade-x-size, 2.5rem) * 0.36)),
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to right,
+    #000 0,
+    #000 calc(100% - var(--cds-fade-x-size, 2.5rem)),
+    rgb(0 0 0 / 0.52) calc(100% - calc(var(--cds-fade-x-size, 2.5rem) * 0.36)),
+    transparent 100%
+  );
+}
+
+[data-cds-fade-x='left']:not([data-cds-fade-y]) {
+  -webkit-mask-image: linear-gradient(
+    to right,
+    transparent 0,
+    rgb(0 0 0 / 0.52) calc(var(--cds-fade-x-size, 2.5rem) * 0.36),
+    #000 var(--cds-fade-x-size, 2.5rem),
+    #000 100%
+  );
+  mask-image: linear-gradient(
+    to right,
+    transparent 0,
+    rgb(0 0 0 / 0.52) calc(var(--cds-fade-x-size, 2.5rem) * 0.36),
+    #000 var(--cds-fade-x-size, 2.5rem),
+    #000 100%
+  );
+}
+
+[data-cds-fade-x='both']:not([data-cds-fade-y]) {
+  -webkit-mask-image: linear-gradient(
+    to right,
+    transparent 0,
+    rgb(0 0 0 / 0.52) calc(var(--cds-fade-x-size, 2.5rem) * 0.36),
+    #000 var(--cds-fade-x-size, 2.5rem),
+    #000 calc(100% - var(--cds-fade-x-size, 2.5rem)),
+    rgb(0 0 0 / 0.52) calc(100% - calc(var(--cds-fade-x-size, 2.5rem) * 0.36)),
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to right,
+    transparent 0,
+    rgb(0 0 0 / 0.52) calc(var(--cds-fade-x-size, 2.5rem) * 0.36),
+    #000 var(--cds-fade-x-size, 2.5rem),
+    #000 calc(100% - var(--cds-fade-x-size, 2.5rem)),
+    rgb(0 0 0 / 0.52) calc(100% - calc(var(--cds-fade-x-size, 2.5rem) * 0.36)),
+    transparent 100%
+  );
+}
+
+[data-cds-fade-y='bottom']:not([data-cds-fade-x]) {
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    #000 0,
+    #000 calc(100% - var(--cds-fade-y-size, 1.875rem)),
+    rgb(0 0 0 / 0.58) calc(100% - calc(var(--cds-fade-y-size, 1.875rem) * 0.36)),
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to bottom,
+    #000 0,
+    #000 calc(100% - var(--cds-fade-y-size, 1.875rem)),
+    rgb(0 0 0 / 0.58) calc(100% - calc(var(--cds-fade-y-size, 1.875rem) * 0.36)),
+    transparent 100%
+  );
+}
+
+[data-cds-fade-y='top']:not([data-cds-fade-x]) {
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    transparent 0,
+    rgb(0 0 0 / 0.58) calc(var(--cds-fade-y-size, 1.875rem) * 0.36),
+    #000 var(--cds-fade-y-size, 1.875rem),
+    #000 100%
+  );
+  mask-image: linear-gradient(
+    to bottom,
+    transparent 0,
+    rgb(0 0 0 / 0.58) calc(var(--cds-fade-y-size, 1.875rem) * 0.36),
+    #000 var(--cds-fade-y-size, 1.875rem),
+    #000 100%
+  );
+}
+
+[data-cds-fade-y='both']:not([data-cds-fade-x]) {
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    transparent 0,
+    rgb(0 0 0 / 0.58) calc(var(--cds-fade-y-size, 1.875rem) * 0.36),
+    #000 var(--cds-fade-y-size, 1.875rem),
+    #000 calc(100% - var(--cds-fade-y-size, 1.875rem)),
+    rgb(0 0 0 / 0.58) calc(100% - calc(var(--cds-fade-y-size, 1.875rem) * 0.36)),
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to bottom,
+    transparent 0,
+    rgb(0 0 0 / 0.58) calc(var(--cds-fade-y-size, 1.875rem) * 0.36),
+    #000 var(--cds-fade-y-size, 1.875rem),
+    #000 calc(100% - var(--cds-fade-y-size, 1.875rem)),
+    rgb(0 0 0 / 0.58) calc(100% - calc(var(--cds-fade-y-size, 1.875rem) * 0.36)),
+    transparent 100%
+  );
+}
+
+/* 横纵同时溢出时使用双层相交遮罩 */
+[data-cds-fade-x][data-cds-fade-y] {
+  --cds-mx: linear-gradient(#000, #000);
+  --cds-my: linear-gradient(#000, #000);
+  -webkit-mask-image: var(--cds-mx), var(--cds-my);
+  mask-image: var(--cds-mx), var(--cds-my);
+  -webkit-mask-composite: source-in;
+  mask-composite: intersect;
+}
+
+[data-cds-fade-x='right'][data-cds-fade-y] {
+  --cds-mx: linear-gradient(to right, #000 0, #000 calc(100% - var(--cds-fade-x-size, 2.5rem)), transparent 100%);
+}
+
+[data-cds-fade-x='left'][data-cds-fade-y] {
+  --cds-mx: linear-gradient(to right, transparent 0, #000 var(--cds-fade-x-size, 2.5rem), #000 100%);
+}
+
+[data-cds-fade-x='both'][data-cds-fade-y] {
+  --cds-mx: linear-gradient(to right, transparent 0, #000 var(--cds-fade-x-size, 2.5rem), #000 calc(100% - var(--cds-fade-x-size, 2.5rem)), transparent 100%);
+}
+
+[data-cds-fade-x][data-cds-fade-y='bottom'] {
+  --cds-my: linear-gradient(to bottom, #000 0, #000 calc(100% - var(--cds-fade-y-size, 1.875rem)), transparent 100%);
+}
+
+[data-cds-fade-x][data-cds-fade-y='top'] {
+  --cds-my: linear-gradient(to bottom, transparent 0, #000 var(--cds-fade-y-size, 1.875rem), #000 100%);
+}
+
+[data-cds-fade-x][data-cds-fade-y='both'] {
+  --cds-my: linear-gradient(to bottom, transparent 0, #000 var(--cds-fade-y-size, 1.875rem), #000 calc(100% - var(--cds-fade-y-size, 1.875rem)), transparent 100%);
+}
+
+/*
+ * 顶层主内容区（.cds-main）不直接加 mask-image，避免裁切页面树内未 portal 的全屏 fixed 浮层
+ * （如 MonitoringDialog）；改由外壳网格第 2 行第 2 列的 ::after 渲染柔和底部渐隐提示。
+ */
+.cds-app-shell::after {
+  content: '';
+  grid-column: 2;
+  grid-row: 2;
+  align-self: end;
+  height: 2.25rem;
+  margin: 0 0.84rem 0.84rem 0;
+  border-radius: 0 0 1.15rem 1.15rem;
+  pointer-events: none;
+  z-index: 15;
+  opacity: 0;
+  background: linear-gradient(
+    to top,
+    hsl(var(--surface-base)) 0%,
+    hsl(var(--surface-base) / 0.72) 45%,
+    transparent 100%
+  );
+  transition: opacity 160ms ease;
+}
+
+.cds-app-shell[data-main-fade-bottom='true']::after {
+  opacity: 1;
+}
+
+@media (max-width: 767px) {
+  .cds-app-shell::after {
+    grid-column: 1 / -1;
+    margin: 0 0.46rem 0.84rem;
+    border-radius: 0 0 0.84rem 0.84rem;
+  }
+}
+
+@media (max-width: 359px) {
+  .cds-app-shell::after {
+    margin-inline: 0;
   }
 }

@@ -5,6 +5,17 @@ import { fileURLToPath } from 'node:url';
 import ts from '../web/node_modules/typescript/lib/typescript.js';
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'../web/src');
 const controls=[],floats=[],errors=[];
+// The mobile sheet picker scrolls in the bottom dialog. Only classify this exact
+// list in its container, never all menus in the board (including the desktop picker).
+function isInlineBoardList(node, relative, role, attrs) {
+  if (relative !== 'pages/design-workspace/DesignBoardCanvas.tsx' || role !== 'listbox' ||
+      attrs.get('className') !== '"db-mobile-sheet-list"' || attrs.has('style')) return false;
+  let parent = node.parent.parent;
+  while (parent && !ts.isJsxElement(parent)) parent = parent.parent;
+  return !!parent?.openingElement.attributes.properties.some(attr =>
+    ts.isJsxAttribute(attr) && attr.name.getText() === 'className' &&
+    attr.initializer && ts.isStringLiteral(attr.initializer) && attr.initializer.text === 'db-mobile-bottom-sheet');
+}
 function scan(dir){for(const entry of fs.readdirSync(dir,{withFileTypes:true})){
  const file=path.join(dir,entry.name);if(entry.isDirectory()){scan(file);continue;}if(!file.endsWith('.tsx'))continue;
  const source=fs.readFileSync(file,'utf8'),ast=ts.createSourceFile(file,source,ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX),relative=path.relative(root,file).replaceAll('\\','/');
@@ -24,7 +35,8 @@ function scan(dir){for(const entry of fs.readdirSync(dir,{withFileTypes:true})){
     while(parent){if(ts.isJsxElement(parent)&&parent.openingElement.tagName.getText(ast)==='AnchoredPopover')shared=true;parent=parent.parent;}
     const style=(attrs.get('style')||'').replace(/^\{|\}$/g,'').trim();
     if(boundStyles.has(style))shared=true;
-    const inFlow=relative==='components/AgentAccessMap.tsx';
+    const inFlow=['components/AgentAccessMap.tsx','pages/release-hub/QuickRelease.tsx'].includes(relative) ||
+      isInlineBoardList(node, relative, role, attrs);
     const type=role==='combobox'?'search-trigger':inFlow?'in-flow-selection':shared?'shared-floating':'unregistered-floating';
     floats.push({file:relative,line,tag,role:role||undefined,type});
     if(type==='unregistered-floating')errors.push(`${relative}:${line}: ${role} needs shared floating geometry or an explicit in-flow classification`);

@@ -38,7 +38,7 @@ PRD Agent / MAP 的共用规则在这里维护，根 `CLAUDE.md` 直接导入。
 - 明确目标和验证方式后，完成授权内的实现、回归与交付。正常等待和可自行修复的失败继续推进，不逐步请示。计划、状态和交接共用同一份证据。
 - 请求外援前核对[授权与能力边界](.claude/rules/self-imposed-blockers.md)，反复受阻时读[阻塞处理](.claude/rules/blocked-state-circuit-breaker.md)。保留原定栏目，给出证据、最小缺口和续接点，继续独立工作。用户暂停或取消即停。
 - 交付前亲查最终产物、真实路径和遗留风险，安全清理归属明确的本任务临时资源，保留用户改动、共享资源及诊断证据。不得把自测转交用户。
-- 3 个以上文件、端点或页面按 [交接清单](.claude/skills/task-handoff-checklist/SKILL.md) 自查并交付一屏摘要。与 PR 收尾合并。
+- 3 个以上文件、端点或页面按 [交接清单](.claude/skills/task-handoff-checklist/SKILL.md) 自查并交付一屏摘要，与 PR 收尾合并；长会话沉淀、零历史接力与受控退场读[生生不息与凋零](.claude/rules/sunset-and-continuity.md)并用 [sunset-plan](.claude/skills/sunset-plan/SKILL.md)。
 
 ### 4. 变更与关键决策
 普通变更由 Git 和 PR 记录，禁止新增碎片或手改 CHANGELOG.md。用户明确要求记录，或已定取舍会长期改变后续做法时，由 Agent 按 [CDS 工程规划](.claude/skills/cds/SKILL.md#工程规划与债务登记) 查重，用日常语言写结论和原因，由有权成员确认。页面仅供回顾。版本范围与用户说明按 [release-version](.claude/skills/release-version/SKILL.md) 核实。
@@ -88,7 +88,7 @@ PRD Agent / MAP 的共用规则在这里维护，根 `CLAUDE.md` 直接导入。
 - 第三方调用、回调、解析或日志变更先读[响应审计](.claude/rules/external-response-audit.md)，转化结果前持久化与请求关联的脱敏响应证据，覆盖异常。
 
 ## 按任务读取规则与技能
-- MAP 界面先按[设计规范](.design/map-admin/rules.md)用 [map-design](.claude/skills/map-design/SKILL.md)。CDS 导航读[切换动效](.claude/rules/cds-page-motion.md)。
+- MAP 界面先按[设计规范](.design/map-admin/rules.md)用 [map-design](.claude/skills/map-design/SKILL.md)。CDS 导航读[切换动效](.claude/rules/cds-page-motion.md)。全站前端改版与自审遵循[前端工艺与免提醒审查](.claude/rules/proactive-ui-craftsmanship.md)、[米多审查镜头](.claude/rules/miduo-review-lens.md)与[移动端公约](.claude/rules/mobile-first-density.md)。
 - 演示与多方案探索按 [cds-design](.claude/skills/cds-design/SKILL.md)、[cds-demo](.claude/skills/cds-demo/SKILL.md) 按主题共用一份草稿，逐轮增纸，既有界面改版按 [cds-contrast](.claude/skills/cds-contrast/SKILL.md) 做同纸双列对照，批准后再动源码。草稿不授予正式设计或转需求的 design-publish 权限。
 - Codex 连调、视觉修复、接口排查读 [.Codex/rules/local-debugging.md](.Codex/rules/local-debugging.md)，修改错误提示读 [.Codex/rules/user-readable-errors.md](.Codex/rules/user-readable-errors.md)。
 - 改发布脚本、nginx、compose 或发布 workflow 前，必读 [.Codex/rules/production-release-safety.md](.Codex/rules/production-release-safety.md)，再读其指向的生产安全合同。公网 HTML 与入口资源可用才算发布完成。

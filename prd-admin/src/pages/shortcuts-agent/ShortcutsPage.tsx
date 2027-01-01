@@ -183,7 +183,7 @@ function ICloudTemplatePanel() {
   // 已配置 iCloud 模板 — 显示紧凑状态
   if (template) {
     return (
-      <div style={{
+      <div className="mobile-tap-row" style={{
         display: 'flex', alignItems: 'center', gap: 10, minHeight: 34,
       }}>
         <Cloud size={15} style={{ color: 'var(--accent-fg-success)', flexShrink: 0 }} />

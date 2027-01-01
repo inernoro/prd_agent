@@ -23,7 +23,7 @@ public static class LlmTransportModelMetadata
 /// </summary>
 public class OpenAIClient : ILLMClient
 {
-    private const string DefaultModel = "gpt-5.6-sol";
+    private const string DefaultModel = "gpt-6.3-astra";
 
     private readonly HttpClient _httpClient;
     private readonly string _apiKey;

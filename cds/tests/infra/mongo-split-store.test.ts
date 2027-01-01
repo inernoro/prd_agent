@@ -8,8 +8,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { AcceptanceTaskService } from '../../src/services/acceptance-tasks.js';
+import { ReportVideoBackfill, videoInventory } from '../../src/services/report-video-backfill.js';
 import { describe, expect, it, vi } from 'vitest';
 import { MongoSplitStateBackingStore, type GlobalUpdate, type ISplitMongoHandle } from '../../src/infra/state-store/mongo-split-store.js';
+import { StateHistory } from '../../src/infra/state-store/state-history.js';
 import type { BranchEntry, CdsState, DeploymentRun, DeploymentVersion, GithubWebhookDelivery, Project, ProjectActivityLog, SelfUpdateRecord, PersistedDeploymentIntent } from '../../src/types.js';
 import { getExperienceSamples } from '../../src/services/experience-diagnostics.js';
 import { MAX_DEPLOYMENT_RUNS_PER_PROJECT, StateService } from '../../src/services/state.js';
@@ -453,6 +455,213 @@ async function globalFixture() {
 }
 
 describe('global 文档按确认过的根字段写入', () => {
+  const firstSeen = '2026-01-01T10:00:00.000Z';
+  const extended = '2027-04-04T10:00:00.000Z';
+
+  async function accessFixture() {
+    const handle = new WindowHandle();
+    const store = new MongoSplitStateBackingStore(handle);
+    await store.init();
+    const state = new StateService('/unused/state.json', undefined, store);
+    state.load();
+    state.addPrincipal({ id: 'human', kind: 'human', name: 'one', status: 'active', createdAt: firstSeen, lastSeenAt: firstSeen });
+    state.addUserCredential({ id: 'cred', principalId: 'human', hash: 'fixture', createdAt: firstSeen, expiresAt: firstSeen, lastUsedAt: firstSeen });
+    state.addGlobalAgentKey({ id: 'global', label: 'test', scope: 'rw', hash: 'fixture', createdAt: firstSeen, lastUsedAt: firstSeen });
+    state.getState().acceptanceReports = [{ id: 'r', title: '旧验收', format: 'html', storage: 'object',
+      objectKey: 'r.html', sizeBytes: 123, createdAt: firstSeen, updatedAt: firstSeen, verdict: 'pass' }];
+    state.save([{ kind: 'global' }]);
+    await state.flush();
+    handle.updates = [];
+    return { handle, store, state };
+  }
+
+  it('已确认的同长访问续期不投影无关历史，合批后冷读主体、用户凭据、全局密钥均为新值', async () => {
+    const { handle, store, state } = await accessFixture();
+    const project = vi.spyOn(StateHistory.prototype, 'project');
+    try {
+      state.touchPrincipalSeen('human');
+      state.touchUserCredential('cred', extended);
+      state.touchGlobalAgentKeyLastUsed('global');
+      await state.flush();
+      expect(project).not.toHaveBeenCalled();
+      expect(handle.updates).toHaveLength(1);
+      expect(Object.keys(handle.updates[0].$set).sort()).toEqual(['state.globalAgentKeys', 'state.principals', 'state.userCredentials', 'updatedAt']);
+      const read = await coldState(handle);
+      expect(read.principals).toEqual(state.getState().principals);
+      expect(read.userCredentials).toEqual(state.getState().userCredentials);
+      expect(read.globalAgentKeys).toEqual(state.getState().globalAgentKeys);
+      expect(read.acceptanceReports).toEqual(state.getState().acceptanceReports);
+      expect(read.userCredentials?.[0].expiresAt).toBe(extended);
+      expect(read.principals?.[0].lastSeenAt).not.toBe(firstSeen);
+      expect(read.globalAgentKeys?.[0].lastUsedAt).not.toBe(firstSeen);
+    } finally { project.mockRestore(); await store.close(); }
+  });
+
+  it.each(['first', 'last', 'full'])('访问时间和历史原地修改同批时，%s 普通写声明优先', async order => {
+    const { handle, store, state } = await accessFixture();
+    if (order === 'last') state.touchUserCredential('cred', extended);
+    state.getState().acceptanceReports![0].title = '同一对象的新内容';
+    state.save(order === 'full' ? undefined : [{ kind: 'global' }]);
+    if (order !== 'last') state.touchUserCredential('cred', extended);
+    await state.flush();
+    const read = await coldState(handle);
+    expect(read.acceptanceReports?.[0].title).toBe('同一对象的新内容');
+    expect(read.userCredentials?.[0].expiresAt).toBe(extended);
+    await store.close();
+  });
+
+  it('新增时间戳会改变字节预算，必须走正常全局投影', async () => {
+    const { store, state } = await accessFixture();
+    state.addPrincipal({ id: 'new', kind: 'human', name: 'two', status: 'active', createdAt: firstSeen });
+    await state.flush();
+    const project = vi.spyOn(StateHistory.prototype, 'project');
+    try {
+      state.touchPrincipalSeen('new');
+      await state.flush();
+      expect(project).toHaveBeenCalledOnce();
+    } finally { project.mockRestore(); await store.close(); }
+  });
+
+  it('访问写在途时回到旧值仍持久化，回执丢失后重新对账', async () => {
+    const { state, store, handle } = await accessFixture();
+    let resume!: () => void;
+    handle.waitForUpdate = new Promise(resolve => { resume = resolve; });
+    state.touchUserCredential('cred', extended);
+    const first = state.flush();
+    state.touchUserCredential('cred', firstSeen);
+    const second = state.flush();
+    resume();
+    await Promise.all([first, second]);
+    expect(handle.updates[0].$set['state.userCredentials']).toMatchObject([{ expiresAt: extended }]);
+    expect((await coldState(handle)).userCredentials?.[0].expiresAt).toBe(firstSeen);
+    handle.loseReceipt = true;
+    state.touchUserCredential('cred', extended);
+    await expect(state.flush()).rejects.toThrow('lost acknowledgement');
+    handle.loseReceipt = false;
+    state.touchUserCredential('cred', firstSeen);
+    await state.flush();
+    expect((await coldState(handle)).userCredentials?.[0].expiresAt).toBe(firstSeen);
+    await store.close();
+  });
+
+  it.each([false, true])('慢全局保存只记录触发最宽范围的调用位置，普通写在前为 %s', async first => {
+    const { state, store } = await accessFixture();
+    const before = new Set(getExperienceSamples());
+    const clock = vi.spyOn(performance, 'now');
+    let t = performance.now();
+    clock.mockImplementation(() => t += 60);
+    try {
+      const general = () => state.addPrincipal({ id: 'opaque-id', kind: 'human', name: 'SENSITIVE_TEST_NAME', status: 'active', createdAt: firstSeen });
+      Object.assign(state.getState(), { opaqueFieldName: 'opaque-value' });
+      if (first) general();
+      state.touchPrincipalSeen('human');
+      state.recordDeployDuration('opaque-project', 'release', 1250);
+      if (!first) general();
+      await state.flush();
+      state.recordDeployDuration('opaque-project', 'release', 1300);
+      await state.flush();
+      state.touchUserCredential('cred', extended);
+      await state.flush();
+    } finally { clock.mockRestore(); await store.close(); }
+    const added = getExperienceSamples().filter(x => !before.has(x));
+    const samples = added.filter(x => x.kind === 'global-snapshot');
+    expect(samples.map(x => [x.scope, x.projection, x.outcome])).toEqual([
+      ['general', 'rebuild', 'patch'], ['runtime', 'reuse-eligible', 'patch'], ['accessTimes', 'timestamps', 'patch'],
+    ]);
+    expect(samples[0].caller.join(' ')).toContain('addPrincipal');
+    expect(samples[1].caller).toEqual([]);
+    expect(samples[2].caller).toEqual([]);
+    expect([...samples[0].groups].sort()).toEqual(['access', 'other']);
+    expect(samples[2].groups).toEqual(['access']);
+    expect(samples.every(x => x.cloneMs >= 50)).toBe(true);
+    expect(JSON.stringify(samples)).not.toMatch(/opaque|SENSITIVE_TEST_NAME|fixture|[\\/]/);
+    expect(added.filter(x => x.kind === 'state-snapshot')).toHaveLength(0);
+  });
+
+  it('运行记录重用多页验收报告，后续普通更新仍逐页落库并保留未变的内容', async () => {
+    const { state, store, handle } = await accessFixture();
+    const reports = state.getState().acceptanceReports!;
+    reports[0].title = '跨页正文'.repeat(80000);
+    reports.push({ ...reports[0], id: 'b', title: '未改动' });
+    state.save([{ kind: 'global' }]);
+    await state.flush();
+    const reads = vi.spyOn(reports, Symbol.iterator);
+    try {
+      state.recordDeployDuration('p', 'release', 1250);
+      state.touchPrincipalSeen('human');
+      await state.flush();
+      expect(reads).not.toHaveBeenCalled();
+      const read = await coldState(handle);
+      expect(read.acceptanceReports?.[0].title).toBe(reports[0].title);
+      expect(read.deployDurationSamples).toEqual(state.getState().deployDurationSamples);
+      expect(read.principals).toEqual(state.getState().principals);
+    } finally { reads.mockRestore(); }
+    reports[0].title = '已更新';
+    state.recordDeployDuration('p', 'release', 1130);
+    state.save([{ kind: 'global' }]);
+    await state.flush();
+    expect((await coldState(handle)).acceptanceReports).toEqual(reports);
+    await store.close();
+  });
+
+  it('尚未到攒批阈值的发布尾部不能在访问时间更新中丢失', async () => {
+    const { state, store, handle } = await accessFixture();
+    state.addReleaseRun({ releaseId: 'r', projectId: 'p', branchId: 'unused', commitSha: 'a'.repeat(40),
+      artifact: { type: 'branch-preview', commitSha: 'a'.repeat(40), branchId: 'unused', branchName: 'main' },
+      targetId: 'target', planId: 'plan', status: 'running', startedAt: firstSeen, logs: [], seq: 0 });
+    state.appendReleaseRunLog('r', { level: 'info', message: 'first', at: firstSeen });
+    await state.flush();
+    state.appendReleaseRunLog('r', { level: 'info', message: 'pending', at: '2026-01-01T10:00:00.100Z' });
+    state.touchUserCredential('cred', extended);
+    await state.flush();
+    const read = await coldState(handle);
+    expect(read.releaseRuns?.r.logs.map(x => x.message)).toEqual(['first', 'pending']);
+    expect(read.userCredentials?.[0].expiresAt).toBe(extended);
+    await store.close();
+  });
+
+  it('验收报告视频标记经版本检查落库，冷读仅多出 hasVideo，已有报告和其他字段不变', async () => {
+    const handle = new PatchHandle();
+    const store = new MongoSplitStateBackingStore(handle);
+    await store.init();
+    const at = '2026-11-10T06:02:03.000Z';
+    const body = '<video src="walkthrough.webm"></video>';
+    const report = { id: 'legacy', title: '旧验收', format: 'html' as const, storage: 'object' as const,
+      objectKey: 'legacy.html', sizeBytes: Buffer.byteLength(body), createdAt: at, updatedAt: at, verdict: 'pass' as const };
+    const known = { ...report, id: 'existing', objectKey: 'existing.html', hasVideo: false };
+    store.save({ ...emptyState(), acceptanceReports: structuredClone([report, known]) });
+    await store.flush();
+    const state = new StateService('/unused/state.json', undefined, store);
+    state.load();
+    state.setReportObjectStore({ isConfigured: () => true, get: async () => body, put: vi.fn(), remove: vi.fn() });
+    state.save();
+    await state.flush();
+    handle.updates.length = 0;
+    const replaced = handle.global.replaceWrites.length;
+    const stored = handle.global.docs.get('global')!.state;
+    expect(stored).not.toHaveProperty('acceptanceReports');
+    const history = structuredClone((stored as { historyV1: Record<string, string> }).historyV1);
+    expect(history.acceptanceReports).toMatch(/^[a-f0-9]{64}$/);
+    const readback = new MongoSplitStateBackingStore(handle);
+    try {
+      const plan = videoInventory(state, null, '', 1);
+      expect(plan.missing).toBe(1);
+      await new ReportVideoBackfill(state).apply(null, plan.candidates, new AbortController().signal);
+      expect(handle.global.replaceWrites).toHaveLength(replaced);
+      expect(handle.updates).toHaveLength(1);
+      const patch = handle.updates[0].$set;
+      expect(Object.keys(patch).sort()).toEqual(['state.historyV1', 'updatedAt']);
+      expect(patch['state.historyV1']).toStrictEqual({ ...history, acceptanceReports: expect.stringMatching(/^[a-f0-9]{64}$/) });
+      expect(patch['state.historyV1']).not.toEqual(history);
+      expect(handle.updates[0].$unset).toBeUndefined();
+      await readback.init();
+      expect(readback.load()!.acceptanceReports).toStrictEqual([{ ...report, hasVideo: true }, known]);
+    } finally {
+      await readback.close();
+      await store.close();
+    }
+  });
+
   it('只发变化字段，删除使用 unset，更新与旧值都不受异步期间的 live 变化影响', async () => {
     const { handle, state, save, doc } = await globalFixture();
     await save();
@@ -712,7 +921,8 @@ describe('MongoSplitStateBackingStore', () => {
         expect(claims).toEqual(sends ? [{ commitSha: 'abc', createdAt, attempts: 1, claimed: true }] : []);
         const durable = await readDurable();
         const branch = durable.branches.b;
-        expect(branch.lastDeployDispatchStatus).toBe(mode === 'accepted' || mode === 'pending-full' ? 'accepted' : 'failed');
+        expect(branch.lastDeployDispatchStatus).toBe(mode === 'accepted' || mode === 'pending-full' ? 'accepted'
+          : mode === 'deferred' ? 'queued' : mode === 'obsolete' ? undefined : 'failed');
         expect(branch.maintenanceDeferredDeploy).toEqual(mode === 'deferred'
           ? { commitSha: 'abc', createdAt, attempts: 1, claimed: false } : undefined);
         expect(durable.branches.other.status).toBe('running');

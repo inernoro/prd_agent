@@ -14,7 +14,7 @@
 //   PageShell / PageBody / PageHeader 必须**透明、无边框**。
 //   e2e/llmgw-layout-drift.mjs 的 headingBoxed 会从 h1 向上走 4 层，命中任何边框或非透明
 //   底色就判定「标题被卡片包住」——给这几个容器加一句 background 会让 8 条被测路由同时漂移。
-import { useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { CSSProperties, ReactNode } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { useAuth } from '@/lib/auth';
@@ -80,19 +80,32 @@ export function FormGrid({ children, style }: { children: ReactNode; style?: CSS
 }
 
 /**
- * 最近的滚动裁剪框：气泡是 absolute 定位，真正裁掉它的是最近的 overflow 祖先
- * （`.lg-page-body` / `.lg-side-drawer-body` 都是 `overflow-y:auto`），不是视口。
- * 找不到（页面本身滚动）时退回视口。
+ * 最近的滚动/裁剪框：气泡是 absolute 定位，真正裁掉它的是最近的 overflow 祖先
+ * （`.lg-page-shell` / `.lg-page-body` / `.lg-side-drawer-body`）以及视口边缘。
+ * 纵横两向均与视口求交集，确保气泡无论贴右、贴左或贴底都不会被裁切。
  */
-function nearestClipRect(node: HTMLElement): { top: number; bottom: number } {
+function nearestClipRect(node: HTMLElement): { top: number; bottom: number; left: number; right: number } {
+  let top = 0;
+  let bottom = window.innerHeight;
+  let left = 0;
+  let right = window.innerWidth;
   for (let el = node.parentElement; el; el = el.parentElement) {
-    const overflowY = getComputedStyle(el).overflowY;
-    if (overflowY === 'auto' || overflowY === 'scroll' || overflowY === 'hidden') {
+    const cs = getComputedStyle(el);
+    const clipsY = cs.overflowY === 'auto' || cs.overflowY === 'scroll' || cs.overflowY === 'hidden' || cs.overflowY === 'clip';
+    const clipsX = cs.overflowX === 'auto' || cs.overflowX === 'scroll' || cs.overflowX === 'hidden' || cs.overflowX === 'clip';
+    if (clipsY || clipsX) {
       const r = el.getBoundingClientRect();
-      return { top: r.top, bottom: r.bottom };
+      if (clipsY) {
+        top = Math.max(top, r.top);
+        bottom = Math.min(bottom, r.bottom);
+      }
+      if (clipsX) {
+        left = Math.max(left, r.left);
+        right = Math.min(right, r.right);
+      }
     }
   }
-  return { top: 0, bottom: window.innerHeight };
+  return { top, bottom, left, right };
 }
 
 /**
@@ -111,10 +124,78 @@ export function shouldFlipHelpUp(opts: {
 }
 
 /**
+ * 横向贴边保护：优先遵循 preferred，但若该侧会越过裁剪框或视口边界且另一侧更宽裕，
+ * 自动翻转（桌面右上角 ? 向左展开防右侧裁切，移动端折行到左上角时自动向右展开防左侧裁切）。
+ */
+export function resolveHelpAlign(opts: {
+  preferred: 'start' | 'end';
+  triggerLeft: number; triggerRight: number;
+  clipLeft: number; clipRight: number;
+  panelWidth: number; offset?: number;
+}): 'start' | 'end' {
+  const pad = opts.offset ?? 8;
+  const startFits = opts.triggerLeft - pad >= opts.clipLeft && opts.triggerLeft - pad + opts.panelWidth <= opts.clipRight;
+  const endFits = opts.triggerRight + pad <= opts.clipRight && opts.triggerRight + pad - opts.panelWidth >= opts.clipLeft;
+  if (opts.preferred === 'end') {
+    if (endFits) return 'end';
+    if (startFits) return 'start';
+    return (opts.triggerRight - opts.clipLeft) >= (opts.clipRight - opts.triggerLeft) ? 'end' : 'start';
+  }
+  if (startFits) return 'start';
+  if (endFits) return 'end';
+  return (opts.clipRight - opts.triggerLeft) >= (opts.triggerRight - opts.clipLeft) ? 'start' : 'end';
+}
+
+/**
+ * 计算 fixed 定位的视口安全坐标：无论触发点贴右、贴左、居中于窄屏（如 390px 手机）
+ * 或嵌套在 overflow:hidden / container-type 卡片内，都严格钳制在视口安全边距内。
+ */
+export function computeHelpPopoverPosition(opts: {
+  preferred: 'start' | 'end';
+  triggerLeft: number;
+  triggerRight: number;
+  triggerTop: number;
+  triggerBottom: number;
+  viewportWidth: number;
+  viewportHeight: number;
+  panelWidth: number;
+  panelHeight: number;
+  margin?: number;
+  gap?: number;
+  offset?: number;
+}): { left: number; top: number; width: number; up: boolean } {
+  const margin = opts.margin ?? 12;
+  const gap = opts.gap ?? 6;
+  const offset = opts.offset ?? 8;
+  const vw = Math.max(240, opts.viewportWidth || 1024);
+  const vh = Math.max(240, opts.viewportHeight || 768);
+  const width = Math.min(opts.panelWidth || 288, Math.max(180, vw - margin * 2));
+  const preferredLeft = opts.preferred === 'end'
+    ? opts.triggerRight + offset - width
+    : opts.triggerLeft - offset;
+  const left = Math.round(Math.max(margin, Math.min(preferredLeft, vw - width - margin)));
+  const panelHeight = Math.min(opts.panelHeight || 160, Math.max(100, vh - margin * 2));
+  const up = shouldFlipHelpUp({
+    triggerTop: opts.triggerTop,
+    triggerBottom: opts.triggerBottom,
+    clipTop: margin,
+    clipBottom: vh - margin,
+    panelHeight,
+    gap,
+  });
+  const rawTop = up
+    ? opts.triggerTop - gap - panelHeight
+    : opts.triggerBottom + gap;
+  const top = Math.round(Math.max(margin, Math.min(rawTop, vh - panelHeight - margin)));
+  return { left, top, width, up };
+}
+
+/**
  * 出口一：字段旁的 ?。用来收纳「这个字段怎么填 / 这几个选项什么区别」。
  *
- * `align` 决定浮层往哪边展开：触发点靠近容器右缘时必须用 'end'，
- * 否则 288px 的浮层会越过右边界被祖先的 overflow 裁掉（实测右侧文字被切）。
+ * 采用视口钳制的 fixed 浮层定位：不受祖先 overflow / container 裁剪，
+ * 无论桌面宽屏、笔记本分屏还是 390px 手机屏幕居中触发都不会出界；
+ * 同时支持点击外部与 Escape 自动关闭。
  */
 export function HelpPopover({ label, align = 'start', children }: {
   label: string;
@@ -122,23 +203,87 @@ export function HelpPopover({ label, align = 'start', children }: {
   children: ReactNode;
 }) {
   const ref = useRef<HTMLDetailsElement>(null);
+  const [open, setOpen] = useState(false);
   const [up, setUp] = useState(false);
-  // 靠近滚动容器底部时向上展开。气泡是 absolute，既被 overflow 裁掉、又因为不参与
-  // 布局而没法靠滚动够到——长表单末尾那几个字段说明因此整块读不到（Codex P2）。
-  // 横向已有 align='end' 处理，这里补纵向。
-  const onToggle = () => {
+  const [resolvedAlign, setResolvedAlign] = useState<'start' | 'end'>(align);
+  const [panelPos, setPanelPos] = useState<{ left: number; top: number; width: number } | null>(null);
+
+  const reposition = useCallback(() => {
     const el = ref.current;
-    if (!el?.open) { setUp(false); return; }
+    if (!el?.open) return;
     const trigger = el.querySelector('summary');
-    const panel = el.querySelector('div');
+    const panel = el.querySelector('.lg-help-popover__panel') as HTMLElement | null;
     if (!trigger || !panel) return;
     const t = trigger.getBoundingClientRect();
+    const vw = window.innerWidth || 1024;
+    const vh = window.innerHeight || 768;
     const clip = nearestClipRect(el);
-    setUp(shouldFlipHelpUp({
-      triggerTop: t.top, triggerBottom: t.bottom,
-      clipTop: clip.top, clipBottom: clip.bottom,
-      panelHeight: (panel as HTMLElement).offsetHeight,
+    const panelWidth = panel.offsetWidth || 288;
+    const panelHeight = panel.offsetHeight || 160;
+    const nextPos = computeHelpPopoverPosition({
+      preferred: align,
+      triggerLeft: t.left,
+      triggerRight: t.right,
+      triggerTop: t.top,
+      triggerBottom: t.bottom,
+      viewportWidth: vw,
+      viewportHeight: vh,
+      panelWidth,
+      panelHeight,
+    });
+    setUp(nextPos.up);
+    setResolvedAlign(resolveHelpAlign({
+      preferred: align,
+      triggerLeft: t.left, triggerRight: t.right,
+      clipLeft: clip.left, clipRight: clip.right,
+      panelWidth,
     }));
+    setPanelPos({ left: nextPos.left, top: nextPos.top, width: nextPos.width });
+  }, [align]);
+
+  useEffect(() => {
+    if (!open) return;
+    const raf = window.requestAnimationFrame(reposition);
+    const onPointerDown = (event: PointerEvent) => {
+      const el = ref.current;
+      if (el && event.target instanceof Node && !el.contains(event.target)) {
+        el.open = false;
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      const el = ref.current;
+      if (el?.open) {
+        event.preventDefault();
+        el.open = false;
+        (el.querySelector('summary') as HTMLElement | null)?.focus();
+      }
+    };
+    const onViewportChange = () => reposition();
+    document.addEventListener('pointerdown', onPointerDown, true);
+    document.addEventListener('keydown', onKeyDown);
+    window.addEventListener('resize', onViewportChange);
+    window.addEventListener('scroll', onViewportChange, true);
+    return () => {
+      window.cancelAnimationFrame(raf);
+      document.removeEventListener('pointerdown', onPointerDown, true);
+      document.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('resize', onViewportChange);
+      window.removeEventListener('scroll', onViewportChange, true);
+    };
+  }, [open, reposition]);
+
+  const onToggle = () => {
+    const el = ref.current;
+    if (!el?.open) {
+      setOpen(false);
+      setUp(false);
+      setResolvedAlign(align);
+      setPanelPos(null);
+      return;
+    }
+    setOpen(true);
+    reposition();
   };
   return (
     <details
@@ -146,12 +291,18 @@ export function HelpPopover({ label, align = 'start', children }: {
       onToggle={onToggle}
       className={cx(
         'lg-help-popover',
-        align === 'end' && 'lg-help-popover--end',
+        resolvedAlign === 'end' && 'lg-help-popover--end',
         up && 'lg-help-popover--up',
       )}
     >
       <summary aria-label={`${label}说明`}>?</summary>
-      <div role="note">{children}</div>
+      <div
+        role="note"
+        className="lg-help-popover__panel"
+        style={panelPos ? { left: panelPos.left, top: panelPos.top, width: panelPos.width, right: 'auto', bottom: 'auto' } : undefined}
+      >
+        {children}
+      </div>
     </details>
   );
 }

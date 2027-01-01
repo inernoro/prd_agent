@@ -1,12 +1,15 @@
-import { mix, clamp, ease, stageTimes, build, type ReadingFrame, type Replay } from './story';
-type Bundle = { a: number[]; b: number[]; a1: number[]; b1: number[]; ch: number; idx: number; kind: number; peer: number };
+import { mix, clamp } from './ink';
+type Bundle = {
+  a: number[];
+  b: number[];
+  a1: number[];
+  b1: number[];
+  ch: number;
+  idx: number;
+  kind: number;
+  peer: number;
+};
 type Rail = { top: number[]; bot: number[]; ch: number; i: number };
-export function createNetwork(id: number) {
-  const replay = build(id);
-  return { ...replay, graph: wires(replay) };
-}
-export type Network = ReturnType<typeof createNetwork>;
-
 // 世界坐标不随采样数量漂移，镜头只跟随播放阶段或用户选择的触手。
 export const roots = [
   [346, 391, 15],
@@ -24,7 +27,7 @@ export const src = [
   [213, 609, -7],
 ];
 export const rear = ['QUEUE', 'CDS', 'STATE', 'LEDGER', 'CLOCK'];
-const view = [
+export const view = [
   [1, 500, 390, 0, 0],
   [1.62, 359, 388, 0.16, -0.05],
   [1.67, 575, 189, -0.29, 0.08],
@@ -81,32 +84,10 @@ const endpoints = [
     [844, 524],
   ],
 ];
-export function camera(
-  model: Replay,
-  state: ReadingFrame,
-  pin: number | null,
-  zoom: number,
-  shift: number[],
-  reduce = false,
-) {
-  const { t, stage } = state;
-  const f = (i: number) => (i > 0 && i < 9 ? model.sequence[i - 1] + 1 : 0);
-  const phase = pin === null ? f(stage) : pin + 1;
-  const dest = view[phase],
-    prev = view[pin === null ? f(stage - 1) : phase];
-  const k = reduce ? 1 : ease((t - stageTimes[stage]) / (stage === 9 ? 1.24 : 1.08));
-  let [scale, x, y, az, el] = dest.map((v, j) => mix(prev[j], v, k));
-  if (!reduce) {
-    const w = phase ? 0.032 : 0.016;
-    az += Math.sin(t * 0.9) * w;
-    el += Math.cos(t * 0.8) * w * 0.55;
-    x += Math.sin(t * 0.88) * (phase ? 6 : 3);
-    y += Math.cos(t * 0.83) * 3.5;
-    scale *= 1 + Math.sin(t * 0.82) * 0.012;
-  }
-  return { scale: scale * zoom, x: x - shift[0] / zoom, y: y - shift[1] / zoom, az, el };
-}
-export function projection(cam: ReturnType<typeof camera>, w: number, h: number) {
+export type Camera = { scale: number; x: number; y: number; az: number; el: number };
+export type FieldPoint = { ch: number; key: string; row: number; svc: number; seed?: number };
+export type FieldGraph = ReturnType<typeof wires>;
+export function projection(cam: Camera, w: number, h: number) {
   const s = cam.scale,
     ca = Math.cos(cam.az),
     sa = Math.sin(cam.az),
@@ -138,7 +119,8 @@ function point(a: number[], b: number[], t: number, dx: number, dy: number, dz: 
     k = Math.sin(t * Math.PI);
   return [r[0] + dx * k, r[1] + dy * k, r[2] + dz * k];
 }
-function wires(model: Replay) {
+// 两种数据源使用同一投影与布线。实时页传入业务关联，不继承部署回放的判定顺序。
+export function wires(model: { facts: FieldPoint[]; samples: readonly unknown[] }, links?: [number, number][]) {
   const { facts, samples } = model,
     keyMap = new Map<string, number[]>();
   const anchors: number[][] = [];
@@ -192,7 +174,7 @@ function wires(model: Replay) {
   for (let ch = 0; ch < 6; ch++) {
     const a = roots[ch],
       b = roots[(ch + 1) % 6];
-    if (ch !== 5) trace(a, b, ch, 8, 26, [-42, 12, -12, 24, -27, 10][ch], 1, -1, (ch + 1) % 6);
+    if (!links && ch !== 5) trace(a, b, ch, 8, 26, [-42, 12, -12, 24, -27, 10][ch], 1, -1, (ch + 1) % 6);
     tips[ch].forEach((p, i) => {
       const start = roots[ch];
       const d = ch === 1 ? -1 : ch === 3 ? 1 : ch === 0 ? -1 : ch === 5 ? 0.2 : 0;
@@ -207,13 +189,22 @@ function wires(model: Replay) {
       }
     });
   }
-  trace(src[0], roots[0], 0, 9, 38, 0, 1, -1, 0);
-  trace(src[1], log, 4, 8, 27, 0, 1, -1, 4);
-  trace(src[3], roots[4], 4, 7, 22, -13, 1, -1, 4);
-  trace(roots[0], roots[3], 3, 7, 50, 49, 1, -1, 3);
-  trace(roots[2], roots[5], 5, 5, 24, 9, 1, -1, 2);
-  trace(roots[3], roots[5], 5, 4, 20, 26, 1, -1, 3);
-  trace(roots[1], roots[5], 1, 4, 25, -48, 1, -1, 5);
+  if (links) {
+    for (const [ch, peer] of links) {
+      trace(roots[ch], roots[peer], ch, 10, 37, ch < peer ? -24 : 24, 1, -1, peer);
+    }
+    trace(src[0], roots[0], 0, 12, 36, 0, 1, -1, 0);
+    trace(src[2], roots[2], 2, 8, 37, -20, 1, -1, 2);
+    trace(src[3], roots[1], 1, 8, 44, -32, 1, -1, 1);
+  } else {
+    trace(src[0], roots[0], 0, 9, 38, 0, 1, -1, 0);
+    trace(src[1], log, 4, 8, 27, 0, 1, -1, 4);
+    trace(src[3], roots[4], 4, 7, 22, -13, 1, -1, 4);
+    trace(roots[0], roots[3], 3, 7, 50, 49, 1, -1, 3);
+    trace(roots[2], roots[5], 5, 5, 24, 9, 1, -1, 2);
+    trace(roots[3], roots[5], 5, 4, 20, 26, 1, -1, 3);
+    trace(roots[1], roots[5], 1, 4, 25, -48, 1, -1, 5);
+  }
   for (let i = 0; i < 4; i++) add(src[i], src[i + 1], -1, -6, 8, 10, 0);
   add(src[1], src[3], -1, 1, 9, 7, 0);
   add(src[3], roots[3], 3, 0, 65, 28, 0);
@@ -236,12 +227,12 @@ function wires(model: Replay) {
     ];
     anchors.push(a);
     if (i % 5 === 0) add(src[0], a, 0, (random(i + 90) - 0.5) * 25, (random(i + 410) - 0.45) * 85, -13, 3, i);
-    if (i % 3 === 0) add(a, roots[5], 5, 12, (random(i * 60 + 31) - 0.52) * 64, 22, 3, i);
+    if (!links && i % 3 === 0) add(a, roots[5], 5, 12, (random(i * 60 + 31) - 0.52) * 64, 22, 3, i);
   }
   for (let i = 0; i < facts.length; i++) {
     const f = facts[i],
       ch = f.ch;
-    let id = i * 373 + 6091;
+    let id = (f.seed ?? i) * 373 + 6091;
     function rnd() {
       id += 79;
       return random(id);
@@ -257,7 +248,30 @@ function wires(model: Replay) {
       start = a,
       shape;
     const dist = () => 0.03 + 0.94 * rnd();
-    if (ch === 0) {
+    if (links) {
+      // 同一标记沿数据源、采样总线、触手分三段。节点位置由字段或原始事件决定，
+      // 窗口计数增加不会将其他触手洗牌。每根线上的刻度不代表新的探测器。
+      const input = [src[0], src[3], src[2], src[3], roots[1], roots[4]][ch];
+      const envelope = [385 + scatter() * 90, 402 + scatter() * 89, scatter() * 180];
+      start = f.row >= 0 ? pivot : input;
+      target = a;
+      if (ch === 0 && u < 0.39) {
+        shape = point(input, envelope, dist(), scatter() * 27, scatter() * 51, scatter() * 148);
+      } else if (u < 0.5) {
+        shape = point(envelope, a, dist(), scatter() * 102, scatter() * 91, scatter() * 188);
+      } else if (u < 0.69 && f.svc >= 0) {
+        shape = point(a, tips[ch][tag], dist(), scatter() * 46, scatter() * 42, scatter() * 121);
+        start = envelope;
+      } else if (u < 0.86) {
+        shape = [a[0] + scatter() * 115, a[1] + scatter() * 93, scatter() * 165];
+        start = envelope;
+      } else if (ch === 0 || ch === 3) {
+        start = ch === 0 ? rail.top : rail.bot;
+        shape = point(start, envelope, dist(), scatter() * 7, scatter() * 16, scatter() * 77);
+      } else {
+        shape = envelope;
+      }
+    } else if (ch === 0) {
       if (u < 0.59) {
         start = src[v < 0.52 ? 0 : 1];
         target = pivot;
@@ -352,9 +366,9 @@ function wires(model: Replay) {
     }
     let strength = rnd(),
       size = (0.69 + Math.pow(strength, 5) * 2.16) * (f.ch === 5 ? 1.35 : 1);
-    const source = rnd() < 0.66 ? start : target;
+    const source = links ? start : rnd() < 0.66 ? start : target;
     const connect = rnd() < (ch === 2 ? 0.66 : 0.76);
-    const via = f.row < 0 || rnd() < 0.21;
+    const via = !!links || f.row < 0 || rnd() < 0.21;
     atoms.push({
       ch,
       loc: shape,

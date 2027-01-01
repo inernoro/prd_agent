@@ -710,7 +710,8 @@ public partial class LlmGateway : ILlmGateway, CoreGateway.ILlmGateway
                     ? null
                     : TryExtractErrorMessage(responseBody) ?? $"HTTP {(int)response.StatusCode}";
                 CaptureBillingAlert(billingAlerts, activeResolution, (int)response.StatusCode, responseBody);
-                CompleteLastSendAttempt(providerAttempts, (int)response.StatusCode, attemptDurationMs, attemptError);
+                CompleteLastSendAttempt(providerAttempts, (int)response.StatusCode, attemptDurationMs, attemptError,
+                    billing: response.IsSuccessStatusCode ? null : GatewayBillingFailure.Classify((int)response.StatusCode, responseBody));
 
                 if (response.IsSuccessStatusCode)
                 {
@@ -1160,10 +1161,11 @@ public partial class LlmGateway : ILlmGateway, CoreGateway.ILlmGateway
                 }
                 var errorMsg = TryExtractErrorMessage(errorBody) ?? $"HTTP {(int)rawResponse.StatusCode}";
                 CaptureBillingAlert(billingAlerts, resolution, (int)rawResponse.StatusCode, errorBody);
-                terminalError = GatewayBillingFailure.Classify((int)rawResponse.StatusCode, errorBody)?.UserMessage ?? errorMsg;
-                terminalErrorCode = GatewayBillingFailure.Classify((int)rawResponse.StatusCode, errorBody)?.Code ?? (IsAmbiguousProviderStatus((int)rawResponse.StatusCode) ? OutcomeUnknownErrorCode : "LLM_ERROR");
+                var streamBilling = GatewayBillingFailure.Classify((int)rawResponse.StatusCode, errorBody);
+                terminalError = streamBilling?.UserMessage ?? errorMsg;
+                terminalErrorCode = streamBilling?.Code ?? (IsAmbiguousProviderStatus((int)rawResponse.StatusCode) ? OutcomeUnknownErrorCode : "LLM_ERROR");
                 terminalStatusCode = (int)rawResponse.StatusCode;
-                CompleteLastSendAttempt(providerAttempts, (int)rawResponse.StatusCode, attemptDurationMs, errorMsg);
+                CompleteLastSendAttempt(providerAttempts, (int)rawResponse.StatusCode, attemptDurationMs, errorMsg, billing: streamBilling);
 
                 if (!ct.IsCancellationRequested && !firstByteDeadline.IsCancellationRequested
                     && await TryFailoverPocketOnBillingFailureAsync(
@@ -3702,6 +3704,8 @@ public partial class LlmGateway : ILlmGateway, CoreGateway.ILlmGateway
                     ["media_omitted"] = true,
                     ["truncated"] = exceeded,
                 };
+                if (request.RequestBody?["input"] is JsonValue inputVal && inputVal.TryGetValue<string>(out var inputStr) && inputStr.Length > 0)
+                    audit["input_chars"] = inputStr.Length;
                 if (exceeded)
                 {
                     audit["truncation_reason"] = "response_byte_limit";
@@ -4181,20 +4185,33 @@ public partial class LlmGateway : ILlmGateway, CoreGateway.ILlmGateway
             segments.Add(segment);
         }
 
-        var root = new JsonObject
+        var audioInfo = result.Diagnostic?.Audio;
+        long? audioDurationMs = null;
+        if (audioInfo is { PcmBytes: > 0, SampleRate: > 0, Channels: > 0, BitsPerSample: >= 8 })
         {
-            ["text"] = text ?? "",
-            ["segments"] = segments,
-            ["language"] = "zh",
-            ["gateway"] = new JsonObject
-            {
-                ["provider"] = "doubao",
-                ["protocol"] = "websocket",
-                ["success"] = result.Success,
-                ["error"] = result.Error,
-                ["diagnostic"] = JsonSerializer.SerializeToNode(result.Diagnostic),
-            },
+            var bytesPerSec = (double)audioInfo.SampleRate * audioInfo.Channels * (audioInfo.BitsPerSample / 8.0);
+            if (bytesPerSec > 0)
+                audioDurationMs = Math.Max(1L, (long)Math.Round(audioInfo.PcmBytes * 1000.0 / bytesPerSec));
+        }
+
+        var gatewayNode = new JsonObject
+        {
+            ["provider"] = "doubao",
+            ["protocol"] = "websocket",
+            ["success"] = result.Success,
+            ["error"] = result.Error,
+            ["diagnostic"] = JsonSerializer.SerializeToNode(result.Diagnostic),
         };
+        if (audioDurationMs.HasValue)
+            gatewayNode["audio_duration_ms"] = audioDurationMs.Value;
+
+        var root = new JsonObject();
+        if (audioDurationMs.HasValue)
+            root["audio_duration_ms"] = audioDurationMs.Value;
+        root["text"] = text ?? "";
+        root["segments"] = segments;
+        root["language"] = "zh";
+        root["gateway"] = gatewayNode;
 
         return root.ToJsonString();
     }
@@ -6187,7 +6204,8 @@ public partial class LlmGateway : ILlmGateway, CoreGateway.ILlmGateway
         int statusCode,
         long durationMs,
         string? error,
-        bool forceFailure = false)
+        bool forceFailure = false,
+        GatewayBillingFailure? billing = null)
     {
         var attempt = attempts.LastOrDefault(x => string.Equals(x.Stage, "send", StringComparison.OrdinalIgnoreCase))
                       ?? attempts.LastOrDefault();
@@ -6198,6 +6216,7 @@ public partial class LlmGateway : ILlmGateway, CoreGateway.ILlmGateway
         attempt.DurationMs = durationMs;
         attempt.EndedAt = DateTime.UtcNow;
         attempt.Error = string.IsNullOrWhiteSpace(error) ? null : error;
+        attempt.BillingErrorCode = billing?.Code;
         attempt.Status = !forceFailure && statusCode >= 200 && statusCode < 300 ? "succeeded" : "failed";
         var outcome = attempt.ReachedProvider != true ? "not_sent"
             : statusCode is >= 200 and < 300 ? "succeeded"

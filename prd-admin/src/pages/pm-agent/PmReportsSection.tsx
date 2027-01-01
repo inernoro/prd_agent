@@ -8,6 +8,8 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { BarChart3, CalendarClock, ShieldAlert, Milestone, ListChecks, FolderKanban } from 'lucide-react';
+import { useIsMobile } from '@/hooks/useBreakpoint';
+import { SegmentPills } from '@/components/design/SegmentPills';
 import { MapSectionLoader } from '@/components/ui/VideoLoader';
 import { toast } from '@/lib/toast';
 import { getPmReportSummary } from '@/services';
@@ -26,6 +28,7 @@ const RISK_LEVELS: PmRiskLevel[] = ['high', 'medium', 'low'];
 
 export function PmReportsSection() {
   const navigate = useNavigate();
+  const mobile = useIsMobile();
   const [scope, setScope] = useState<PmProjectScope>('all');
   const [data, setData] = useState<PmReportSummary | null>(null);
   const [loading, setLoading] = useState(true);
@@ -41,8 +44,12 @@ export function PmReportsSection() {
   useEffect(() => { load(); }, [load]);
 
   return (
-    <div className="flex flex-col gap-4 h-full min-h-0">
+    <div className="pm-reports flex flex-col gap-4 h-full min-h-0">
       {/* 头部 + 范围分段 */}
+      {mobile ? (
+        <SegmentPills ariaLabel="报表范围" value={scope} onChange={setScope}
+          options={SCOPES.map(({ key, label }) => ({ value: key, label }))} />
+      ) : (
       <div className="shrink-0 flex items-center gap-3 flex-wrap">
         <div className="flex-1 min-w-0">
           <h1 className="text-[18px] font-semibold flex items-center gap-2" style={{ color: 'var(--text-primary)' }}>
@@ -63,6 +70,7 @@ export function PmReportsSection() {
           ))}
         </div>
       </div>
+      )}
 
       {loading || !data ? (
         <div className="flex-1 min-h-0 flex items-center justify-center"><MapSectionLoader text="正在汇总执行数据…" /></div>
@@ -74,8 +82,13 @@ export function PmReportsSection() {
         </div>
       ) : (
         <div className="flex-1 min-h-0 overflow-y-auto flex flex-col gap-4" style={{ overscrollBehavior: 'contain' }}>
+          {mobile && (
+            <p className="text-[15px] font-semibold text-token-primary">
+              {data.projectTotal} 个项目，{data.tasks.overdue ? `${data.tasks.overdue} 项任务已逾期` : '暂无逾期任务'}
+            </p>
+          )}
           {/* 指标卡 */}
-          <div className="shrink-0 grid gap-3" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))' }}>
+          <div className="pm-execution-summary shrink-0 grid gap-3" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))' }}>
             <StatCard icon={FolderKanban} label="项目数" value={String(data.projectTotal)} color="#3B82F6" />
             <StatCard icon={ListChecks} label="任务完成率" value={`${data.tasks.completionRate}%`} sub={`${data.tasks.done}/${data.tasks.total} 完成`} color="#10B981" />
             <StatCard icon={CalendarClock} label="逾期任务" value={String(data.tasks.overdue)} color={data.tasks.overdue > 0 ? '#EF4444' : '#10B981'} />

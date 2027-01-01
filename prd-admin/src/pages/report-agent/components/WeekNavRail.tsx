@@ -314,15 +314,14 @@ export function WeekNavRail({
               type="button"
               onClick={() => setMobileTreeOpen((v) => !v)}
               aria-expanded={mobileTreeOpen}
-              className="ml-auto inline-flex items-center gap-1 text-[12px] rounded-lg px-2 h-9 surface-inset"
-              style={{ color: 'var(--text-muted)', border: '1px solid var(--border-primary)' }}
+              className="ml-auto inline-flex min-h-11 items-center gap-1 rounded-lg px-2 text-sm font-medium text-token-secondary"
             >
               周列表
               {mobileTreeOpen ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
             </button>
           ) : null}
         </div>
-        <div className="flex items-center gap-1.5 max-md:min-w-0 max-md:flex-1 max-md:[&>select]:h-9">
+        <div className="flex items-center gap-1.5 max-md:min-w-0 max-md:flex-1 max-md:[&>select]:min-h-11 max-md:[&>select]:min-w-0 max-md:[&>select]:text-base max-md:[&>select]:border-0! max-md:[&>select]:bg-transparent! max-md:[&>select]:shadow-none!">
           <select
             aria-label="年份"
             value={jumpYear}
@@ -365,7 +364,7 @@ export function WeekNavRail({
               <button
                 type="button"
                 onClick={() => toggleYearExpanded(group.year)}
-                className="w-full flex items-center gap-1.5 px-2 py-2 rounded-lg text-left hover-bg-soft"
+                className="w-full flex items-center gap-1.5 px-2 py-2 rounded-lg text-left hover-bg-soft max-md:min-h-11 max-md:text-sm"
                 style={{ background: 'transparent' }}
               >
                 {isYearExpanded ? (
@@ -407,7 +406,7 @@ export function WeekNavRail({
                           )}
                           <div className="flex-1 min-w-0">
                             <div
-                              className="text-[12px] font-medium flex items-center gap-1.5"
+                              className="text-[12px] font-medium flex items-center gap-1.5 max-md:text-[15px]"
                               style={{ color: isSelected ? (isLight ? 'rgba(29,78,216,1)' : 'rgba(59,130,246,.95)') : 'var(--text-primary)' }}
                             >
                               <span className="truncate">{week.chineseName}</span>
@@ -420,7 +419,7 @@ export function WeekNavRail({
                                 </span>
                               )}
                             </div>
-                            <div className="text-[10px] mt-0.5" style={{ color: 'var(--text-muted)' }}>
+                            <div className="text-[10px] mt-0.5 max-md:text-[13px]" style={{ color: 'var(--text-muted)' }}>
                               {formatDateShort(week.periodStart)} - {formatDateShort(week.periodEnd)}
                             </div>
                           </div>
@@ -455,7 +454,7 @@ export function WeekNavRail({
                                     key={member.userId}
                                     type="button"
                                     onClick={() => onSelectMember(member)}
-                                    className="w-full flex items-start gap-1.5 px-2 py-1.5 rounded-lg text-left hover-bg-soft"
+                                    className="w-full flex items-start gap-1.5 px-2 py-1.5 rounded-lg text-left hover-bg-soft max-md:min-h-11"
                                     style={{
                                       background: isMemberSelected ? (isLight ? 'rgba(126,34,206,.14)' : 'rgba(168,85,247,.14)') : 'transparent',
                                       border: isMemberSelected ? '1px solid rgba(168,85,247,.35)' : '1px solid transparent',
@@ -492,7 +491,7 @@ export function WeekNavRail({
         <button
           type="button"
           onClick={() => setVisibleCount((c) => c + LOAD_MORE_STEP)}
-          className="w-full mt-2 py-2 rounded-lg text-[11px] surface-inset hover-bg-soft"
+          className="w-full mt-2 py-2 rounded-lg text-[11px] surface-inset hover-bg-soft max-md:min-h-11 max-md:text-sm"
           style={{ color: 'var(--text-secondary)' }}
         >
           加载更早 {LOAD_MORE_STEP} 周

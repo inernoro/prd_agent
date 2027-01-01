@@ -6,6 +6,7 @@
 ## 路径
 
 - [核心分组速查](#核心分组速查)
+- [按任务申请临时权限](#按任务申请临时权限)
 - [AI 配对](#ai-配对)
 - [项目](#项目)
 - [工程规划](#工程规划)
@@ -66,6 +67,22 @@
 归档走已有 `POST /api/reports`，携带任务 `sourceId`；规范正文与结果不一致时拒绝归档。
 `acceptance archive-report` 顺序执行报告源、归档、绑定。绑定成功只代表持久化关联，线上打开仍为待验证，不能自动放行发布。
 
+## 按任务申请临时权限
+
+优先用[公共 CLI 的任务流程](auth.md#按任务申请临时权限)。只有初始实例身份时，CLI 自动保存本工作区的私有申请凭证。申请状态和操作都绑定原身份及本地凭证，不签发或替换项目 Key。不要手工复制请求头。仅有项目权限时不能批准，系统管理员可在信息中心处理。关闭登录的开发环境只支持直连本机回环地址的同源页面决定，不接受机器凭据、代理转发或公开预览。
+
+| 操作 | API | 约束 |
+| --- | --- | --- |
+| 申请一份草稿 | `POST /api/projects/:id/draft-access-requests` | 标题、稳定主题、具体用途 |
+| 申请一项临时任务 | `POST /api/projects/:id/task-access-requests` | 仅 `purpose` 和 `target`，使用项目 ID |
+| 核对申请 | `GET <上述申请路径>/:requestId` | 获批后核对目标、状态及到期时间 |
+| 撤回或结束 | `POST <上述申请路径>/:requestId/finish` | 原申请者操作，重复调用不重发 |
+| 受限读取 | `POST /api/branches/:id/container-logs` | `preview-logs` 限 `branchId` 和 `profileId`，只返回脱敏日志 |
+| 临时查表 | `POST /api/branches/:id/resources/:resourceId/data/sqlserver-sample` | `table-read` 限 `branchId`、`resourceId`、`database`、`table`、`minutes`。执行只接收 `database`、`table`、`limit` |
+| 实施反馈 | `POST /api/projects/:id/design/feedback` | `design-feedback` 限 `designId` 和 `version`，仅新增或普通回复 |
+
+管理员决定时由 CDS 页面提交原申请编号和任务类型，草稿核对草稿编号。重试必须沿用原申请凭证。遇到服务切换、原读表授权变化、版本不符或授权收回立即停止，禁止回退到范围更大的操作。
+
 ## AI 配对
 
 | 方法 | 路径 | 用途 | 认证 |
@@ -97,15 +114,15 @@
 | GET | `/api/projects/:id/planning?view=history` | 回顾已确认的决定，按决定日、确认日或录入日倒序，标明日期来源，不含提案、计划或债务 |
 | GET | `/api/projects/:id/planning/decisions` | `decision search` 按日常说法、适用对象查找已有记录，含提议中记录 |
 | GET | `/api/projects/:id/planning/capabilities` | `planning capabilities` |
-| POST | `/api/projects/:id/planning/decision-confirmations` | Agent 用 `decision request-confirmation` 提交提案编号与版本，获得一次性链接和请求编号 |
-| GET | `/api/projects/:id/planning/decision-confirmations/:proposalId?requestId=...` | 发起者用 `decision wait-confirmation` 查询原请求，无需链接票据 |
+| POST | `/api/projects/:id/planning/decision-confirmations` | Agent 用 `decision request-confirmation` 加 `--no-wait`，立即回复一次性链接并结束本轮 |
+| GET | `/api/projects/:id/planning/decision-confirmations/:proposalId?requestId=...` | 用户回复「可以了」后，发起者用 `decision wait-confirmation` 加 `--timeout 2` 查询原请求，无需链接票据 |
 | POST | `/api/projects/:id/planning/decision-confirmations/review` | 登录成员核对提案和当前身份，无写入 |
 | POST | `/api/projects/:id/planning/decision-confirmations/confirm` | 成员主动确认，服务端复核身份、项目、票据和版本，原子保存决定与确认结果 |
 | GET | `/api/projects/:id/planning/duplicates?title=...` | `debt duplicates --title` |
 | GET | `/api/projects/:id/planning/checkup` | `debt checkup` |
 | POST | `/api/projects/:id/planning/commands` | `planning submit --file`、`proposal create`、`debt create` |
 
-确认链接使用当前项目绑定的 CDS 主站。发起只传 `proposalId` 和 `expectedVersion`。`ticket` 只用于成员页核对和确认，不能代替登录。链接 15 分钟有效，同一提案再次发起会替换旧链接。等待用原 `requestId`，只有 `confirmed` 且回读到 `decisionId` 才代表此次确认成功。`handled` 表示已由其他路径处理，应核对原记录。
+确认链接使用当前项目绑定的 CDS 主站。发起只传 `proposalId` 和 `expectedVersion`。`ticket` 只用于成员页核对和确认，不能代替登录。链接 15 分钟有效，同一提案再次发起会替换旧链接。按[对话确认流程](../SKILL.md#在对话中确认决策)用原 `requestId` 回读，只有 `confirmed` 且回读到 `decisionId` 才代表此次确认成功。`handled` 表示已由其他路径处理，应核对原记录。
 
 项目内的技能可以提交结构化 `proposal.submit`。`skill`、`confidence` 和 `source.excerpt` 为可选字段，提案身份由 CDS 授权确定。同一来源编号和标题的同类新提案返回原有记录。待确认的债务提案可能含有 CDS 查出的 `suggest.dupOf`。
 
@@ -154,18 +171,27 @@ Agent 用 `decision record --title <结论> --why <原因> --ref <稳定来源>`
 | GET | `/api/infra/:id/logs` | 日志 |
 | GET | `/api/infra/:id/health` | 健康 |
 
+## MongoDB 只读排查
+
+以 `/api/branches/:branchId/resources/:resourceId/data/mongo` 为入口。先在目标项目执行 `db resources` 核对分支和资源。网页入口为「数据库 → 操作面板」。
+
+- `GET /memory` 对应 `db mongo-memory <branchId> <resourceId> --project <projectId>`。读取整个实例的进程 RSS（`serverStatus.mem.resident`，MiB 近似值），以及 WiredTiger 缓存的 `usedBytes`、`maxBytes`、`dirtyBytes` 和累计读写页数。核对 `sampledAt` 与 `partial`。缺项不当零，不把缓存与 RSS 相加，不归因到单个库。无监控权限时报告缺项，不索要 SSH。
+- `GET /documents`、`POST /command` 的 find 和 `POST /query` 支持 `offset`（0 至 100000）。每页 1 至 100 条，按 `nextOffset` 续读。`capped=true` 应缩小范围。`db mongo-query <branchId> <resourceId> --project <projectId> --database <db> --input-file read.mongo --pages 3` 最多读三页，默认一页，最多十页。可传 `--offset` 续读。find 必须有 limit，勿混用 skip。默认按 _id 排序，自订排序建议追加唯一字段。数据持续变化时分页不保证快照一致。
+
 ## 运维申请与本人回执
+
+申请时参照[审批提示模板](approval-prompts.md)。管理员在信息中心按到期时间和原申请编号撤销一笔有效授权，使用 `POST /api/cds-system/operator/grants/:id/revoke`。智能体不能代用户决定。
 
 | 方法 | 路径 | CLI 等价 |
 |------|------|----------|
 | GET | `/api/cds-system/operator/capabilities` | `operator capabilities` |
-| POST | `/api/cds-system/operator/request` | `operator request <opId> --args-file <私有参数文件.json> --wait 60`、`db execute`、`db mongo-write` |
+| POST | `/api/cds-system/operator/request` | `operator request <opId> --args-file <私有参数文件.json> --purpose "<用途及预期>" --wait 60`、`db execute`、`db mongo-write` |
 | GET | `/api/cds-system/operator/requests/:id` | `operator status <id>`、`operator wait <id> --timeout 60`。数据库也支持 `db status` 和 `db wait`。`shell.run` 的 `verification.stderrPresent=true` 仅表明有标准错误输出，按 `verify_result` 回读目标，勿重放 |
 | GET | `/api/cds-system/operator/mine?limit=20` | `operator mine --limit 20`，取本人最近 1 至 100 笔回执 |
 
-按当前凭据的 `ops[].requestable` 和参数清单选择操作。文件只含参数对象，CLI 组装 `{opId,args}`。数据库用目标项目凭据，绑定项目、分支、资源和具体操作。受管 SQL Server 的 `database.sql` 仅允许单次审批建库。`database.sqlserver-preview` 独立审批，适用于下述预览服务。
+按当前凭据的 `ops[].requestable` 和参数清单选择操作。文件只含参数对象，CLI 组装 `{opId,args,purpose}`。说明与执行参数分开，旧版可省略说明，公共 CLI 的 Shell 申请必填。数据库用目标项目凭据，绑定项目、分支、资源和具体操作。受管 SQL Server 的 `database.sql` 仅允许单次审批建库。`database.sqlserver-preview` 独立审批，适用于下述预览服务。
 
-HTTP 受理与业务执行分开判断。CLI 从服务端 `receipt` 提取安全字段，旧版从 `request` 判断。仅 `completed` 报执行成功。待批和执行中继续按编号查询，回执不明时查本人记录，勿重放。详细恢复动作见[授权运维与审批回执](../SKILL.md#授权运维与审批回执)。机器无审批权限。
+HTTP 受理与业务执行分开判断。CLI 从服务端 `receipt` 提取安全字段，旧版从 `request` 判断。仅 `completed` 报执行成功。待批和执行中继续按编号查询，回执不明时查本人记录，勿重放。若等待期间记录 `gateway_empty_400`，CLI 只在原期限内续查同一编号。单次查询或申请遇到该信号返回 `response_unknown`，仍须在原站点用原凭据核对。详细恢复动作见[授权运维与审批回执](../SKILL.md#授权运维与审批回执)。机器无审批权限。
 
 ### SQL Server 网页临时只读
 
@@ -174,6 +200,25 @@ HTTP 受理与业务执行分开判断。CLI 从服务端 `receipt` 提取安全
 - 此入口仅限登录的个人账号，在原站访问由主控托管的 SQL Server。系统管理员可选该项目实例中在线的业务库。项目成员需有个人项目授权和当前预览分支有效的已授权预览记录，仅可查询已批准的表。主分支和生产相关资源仅限系统管理员。Git 项目的成员查表时，CDS 会读取仓库远端的默认分支。无法核实时暂停成员查询，仍可结束访问。网页查表不要求外部连接权限。记录到期、未完成迁移授权或实例变更时不会自动扩大权限。
 - 共享实例可能有多个业务库。核对目标库后再查看。仅支持由英文字母或下划线开头、含英文数字下划线的库名。结果仅预览前 50 个受支持的普通列，每格最多 256 个字符。空表、无权访问和当前无表是不同结果。
 - 不支持任意 T-SQL、写入、导出完整数据或 SQL Server 原生客户端通行证。网页访问不依赖公网直连，不会生成登录凭据。不要用项目密钥替代个人登录，也不要将查表需求转交建库审批。
+
+### SQL Server 预览库维护
+
+从原仓库运行 `cdscli db preview-data inspect`。默认识别项目、分支和已绑定的预览库。若有多项，智能体用 `--project`、`--branch`、`--profile` 消除歧义。项目 Key 核对结构无需审批。若环境里另有全站 Key，先核实目标站点和工作区绑定，使用 `cdscli --workspace-credential db preview-data inspect`。同一个全局选项适用于 `db status`、`db wait`、`operator capabilities` 和 `operator mine`。项目不符或本机缺少连接时停止，勿借用他人项目凭据、Cookie 或全站权限。
+
+| 当前需要 | 命令（接在 `db preview-data` 后） | 审核人核对 | 完成凭证 |
+| --- | --- | --- | --- |
+| 中文兼容性 | `inspect --column dbo.Activity.Name` | 不发申请。列可重复，最多 16 个。只读系统目录，不读业务行 | `inspection` 含库默认排序、列类型、最大字节数、排序规则、代码页及可安全显示的中文默认值 |
+| 已过期且仍在 verify 的失败单 | `close --failed-run <原失败部署 ID>` | 原备份、未完成事务、旧版结果、原样本、业务读权。仅按失败收尾 | `sqlserver_failed_closed` 且 `closedFailed=true`，回查 `failedUpgrade` |
+| 单独追加业务查询权 | `reads --table dbo.Prize` | 已有读表保留。新增表逐项核对，合计最多 16 张。持续生效，不增加网页查表范围和期限 | `sqlserver_reads` 和新增数，回查实际读表和绑定记录一致 |
+| 独立样本 | `examples --table dbo.Activity --table dbo.Prize --expected-rows 12` | 仅当前运行提交的工具，逐表 SELECT、INSERT，1 至 16 张，预计追加 1 至 1000 行 | `sqlserver_examples`，实际增量和 `revoked=true`。仍要核对原数据、中文和业务接口 |
+| 上次任务中断、撤权回执不明 | `retire` | 先对照原回执和样本。任务开始满 5 分钟后，仅回收原单记录的临时身份 | `sqlserver_example_retired` 和 `revoked=true`。不证明写入成功，不重放同一提交 |
+
+1. 由智能体查原请求、部署与项目版本。先不加 `--submit` 核对计划。仅当用户委托具体变更、站点支持且部署与原库匹配时，给所选命令追加 `--purpose "用途、证据和影响"`、`--submit --wait 60`。每个变更单独由系统管理员批准本次。多张表合在同一请求。超时或连接中断只用 `db status <原申请编号>` 或 `db wait <原申请编号>` 回读。不得通过空迁移、任意命令、重置登录或建库绕行。
+2. 收尾只接受原部署确实失败且交付窗口已结束的记录。CDS 核对原库身份、备份出处及校验和、无迁移会话和未结束的写事务，核对原有 EF 历史、表列和直接 SELECT 基线，重新轮换迁移密码。不会恢复备份或把部署改成成功。结构相同不能证明业务行没变，审批人应先确认原样本和写入结果。缺证据就保留旧单。
+3. `defaultKind=question-mark` 表示发现问号，`undisclosed` 表示表达式或文本未展示。nchar、nvarchar 用 Unicode，即使排序规则关联 1252 也以实际类型为准。varchar 的 1252 无法无损保存中文。还要核对长度、客户端参数和回读。发现异常先停止导入，改结构另走评审。
+4. 独立工具必须与当前服务镜像 `仓库:sha-<40位提交>` 同仓库、同提交。工具用 `仓库:preview-data-<40位提交>`，镜像声明 `org.opencontainers.image.revision` 为完整提交，入口为 `["dotnet","项目名.PreviewData.dll"]`，不声明卷。有可用的 `/bin/sh`，支持非 root、只读文件系统和临时目录。预置审核过的非敏感合成分表配置，禁止内置凭据。若应用使用 CNB，由项目 CI 推送工具到原仓库，智能体从构建结果读出推送摘要，附 `--tool-digest sha256:<64位小写十六进制> --tool-dll 项目名.PreviewData.dll`。只使用推送返回的仓库摘要。系统管理员核对后，CDS 通过项目仓库权限拉取固定标签，核验摘要、提交和入口后才签发临时身份。无法核实时不会换用缓存。其他镜像仓库只支持主控上已准备的同版本工具。禁止给用户转发 Docker 登录信息或索要 SSH。
+5. 仅运行 `dotnet 项目名.PreviewData.dll examples`。CDS 连接独立内部网络，向独立进程注入 `PreviewData__ConnectionString`、`PreviewData__Server` 和原分支归属。API 的迁移和种子开关保持关闭。工具应在同一事务核对归属、原样本、冲突、中文回读并提交，返回零和一行 `Goose AssemblyVersion=主.次.修订.构建 examples 已提交`。任务结束或失败均回收独立账号，核对用户、登录和会话。工具限时最多 75 秒，数据库容器另安排一次延后回收。回执缺失或数量不一致时保留待核实，禁止盲目重试。撤权不回滚已提交的数据。
+6. 业务 API 通过 `reads` 仅获得指定表的查询权。当前没有给业务登录临时开放 INSERT、UPDATE、DELETE 的正式入口。不要拿样本账号给 API 用，也不要给用户制造一张无法执行的审批。后续正向写入要另行落实可清理样本、单项动作、时限和撤权证明。
 
 ### SQL Server 原库增量升级
 

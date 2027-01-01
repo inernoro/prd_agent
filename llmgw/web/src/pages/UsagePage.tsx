@@ -6,14 +6,14 @@ import { Link, useLocation } from 'react-router-dom';
 import { buildLogRequestHref } from '@/lib/logNavigation';
 import { getCostReconciliations, getLogsSummary, getTenantGovernance, importCostReconciliation, updateTenantGovernance } from '@/lib/api';
 import type { CostReconciliationItem, CostReconciliationSummary, LogsSummaryData, TenantGovernanceData } from '@/lib/types';
-import { Button, Card, InlineAlert, ReadOnlyNotice, SectionLoader } from '@/components/ui';
+import { Button, InlineAlert, ReadOnlyNotice, SectionLoader } from '@/components/ui';
 import { DetailsBlock, FormGrid, HelpPopover, PageBody, PageHeader, PageShell, Prose, TutorialLink } from '@/components/PageShell';
 import { QuickPricingFillPanel } from '@/components/a3/QuickPricingFillPanel';
 import { fmtCost, fmtCompact, fmtShortTime } from '@/lib/logsHelpers';
 import { useAuth } from '@/lib/auth';
 import { useDialogFocus } from '@/lib/useDialogFocus';
 import { canUseCapability } from '@/lib/access';
-import { CARD_BODY, GAP } from '@/lib/surface';
+import { GAP } from '@/lib/surface';
 import { FIELD_INPUT, FIELD_LABEL, SECTION_TITLE } from '@/lib/typography';
 import './UsagePage.css';
 
@@ -239,6 +239,16 @@ export function UsagePage() {
     </>
   );
 
+  const primaryCost = summary?.estimatedCosts?.find((c) => c.currency === 'USD') ?? summary?.estimatedCosts?.[0] ?? null;
+  const secondaryCosts = (summary?.estimatedCosts ?? []).filter((c) => primaryCost && c.currency !== primaryCost.currency);
+  const primaryBill = reconciliation?.providerActualCosts?.find((c) => c.currency === 'USD')
+    ?? reconciliation?.providerActualCosts?.[0]
+    ?? null;
+  const secondaryBills = (reconciliation?.providerActualCosts ?? []).filter(
+    (c) => primaryBill && c.currency !== primaryBill.currency,
+  );
+  const pendingPriceCount = summary ? Math.max(0, summary.unknownCostRequests - (summary.noUsageRequests ?? 0)) : null;
+
   return (
     <PageShell className="lg-usage-page">
       <PageHeader
@@ -249,54 +259,121 @@ export function UsagePage() {
           <>
             {canReadLogs ? <Link className="lg-text-link" to="/logs">请求记录 <ArrowRight size={14} /></Link> : null}
             <a className="lg-text-link" href="#tenant-governance-title" onClick={() => document.getElementById('tenant-governance-title')?.focus({ preventScroll: true })}>租户限制</a>
-            {canImportActual ? <Button size="sm" variant="secondary" data-import-billing onClick={openImport}>{importUncertain ? '核对未确认账单' : '导入供应商账单'}</Button> : null}
+            {canImportActual ? <Button size="sm" variant="primary" data-import-billing onClick={openImport}>{importUncertain ? '核对未确认账单' : '导入供应商账单'}</Button> : null}
           </>
         )}
       />
       <PageBody>
       {error ? <InlineAlert tone="error">用量暂不可用：{error} <Button size="sm" variant="ghost" onClick={() => setRefresh(value => value + 1)}>重新读取用量</Button></InlineAlert> : null}
+
       <section className="lg-usage-finance" aria-labelledby="usage-finance-title">
-        <div style={cardHeadStyle}><h2 id="usage-finance-title" style={SECTION_TITLE}>费用</h2><span style={countStyle}>分币种展示，估算与账单不相加</span></div>
-        <div className="lg-usage-amounts">
-          <div><h3>业务消费 · 请求时间</h3><dl>{!summary ? <div><dt>金额</dt><dd>{summaryLoading ? '正在读取' : '未知'}</dd></div> : summary.estimatedCosts?.length ? summary.estimatedCosts.map(item => <div key={item.currency}><dt>{item.currency} · {fmtCompact(item.requests)} 个业务请求</dt><dd>{fmtCost(item.amount, item.currency)}</dd></div>) : <div><dt>金额</dt><dd>{summary.total ? '未返回估算金额' : '暂无业务请求'}</dd></div>}</dl><div className="lg-usage-amount-note">Token {summary ? fmtCompact(summary.totalTokens) : summaryLoading ? '正在读取' : '未知'}{summary?.cacheSavingsUsd != null ? <span> · 缓存节省 {fmtCost(summary.cacheSavingsUsd, 'USD')}<HelpPopover label="缓存节省">按记录的缓存命中价格与输入全价差额估算，不是供应商结算折扣。</HelpPopover></span> : null}</div></div>
-          <div><h3>供应商账单 · 账单时间{importUncertain ? <small className="lg-usage-last-read">上次读取 · 待核实</small> : null}</h3><dl>{reconciliationLoading ? <div><dt>金额</dt><dd>正在读取</dd></div> : reconciliationError || !reconciliation ? <div><dt>金额</dt><dd>未知</dd></div> : reconciliation.providerActualCosts?.length ? reconciliation.providerActualCosts.map(item => <div key={item.currency}><dt>{item.currency} · {fmtCompact(item.requests)} 条账单记录</dt><dd>{fmtCost(item.amount, item.currency)}</dd></div>) : <div><dt>金额</dt><dd>{reconciliation.totalRecords ? '未返回账单金额' : '尚无账单'}</dd></div>}</dl></div>
+        <div className="lg-usage-sec-head">
+          <h2 id="usage-finance-title" style={SECTION_TITLE}>费用概览</h2>
+          <span style={countStyle}>
+            分币种展示，估算与账单不相加
+            <HelpPopover label="金额证据四状态" align="end">
+              <dl>
+                <dt>可估算</dt><dd>优先使用上游回报金额，其余采用请求时估算或适用的公开价。</dd>
+                <dt>供应商实际</dt><dd>来自供应商响应或账单导入，不覆盖估算；本页账单金额统计已导入记录。</dd>
+                <dt>估算未知</dt><dd>缺 token 或价格保持未知，不显示为金额 0。</dd>
+                <dt>已对账</dt><dd>同币种或具备明确 FX 凭证才计算差额。</dd>
+              </dl>
+            </HelpPopover>
+          </span>
         </div>
-        <div className="lg-usage-evidence-heading"><strong>费用证据</strong><HelpPopover label="金额证据四状态"><dl><dt>可估算</dt><dd>优先使用上游回报金额，其余采用请求时估算或适用的公开价。</dd><dt>供应商实际</dt><dd>可来自供应商响应或账单导入，不覆盖估算；本页账单金额统计已导入记录。</dd><dt>估算未知</dt><dd>缺 token 或价格保持未知，不显示为金额 0。</dd><dt>已对账</dt><dd>同币种或具备明确 FX 凭证才计算差额。</dd></dl></HelpPopover></div>
-        <dl className="lg-usage-evidence"><div><dt>已计价业务请求</dt><dd>{!summary ? (summaryLoading ? '正在读取' : '未知') : fmtCompact(summary.pricedRequests)}</dd></div><div><dt>待计价或待核对</dt><dd>{!summary ? (summaryLoading ? '正在读取' : '未知') : fmtCompact(summary.unknownCostRequests - (summary.noUsageRequests ?? 0))}</dd></div><div><dt>无可计费用量</dt><dd>{!summary || summary.noUsageRequests == null ? '—' : fmtCompact(summary.noUsageRequests)}</dd></div><div><dt>已计价占全部请求</dt><dd>{!summary ? (summaryLoading ? '正在读取' : '未知') : summary.total ? `${summary.priceCoveragePercent}%` : '暂无请求'}</dd></div><div><dt>可比较账单</dt><dd>{reconciliationStateValue(reconciliation, reconciliationLoading, reconciliationError, () => reconciledCount)}</dd></div></dl>
+
+        <div className="lg-usage-kpis" data-a3="usage-kpis">
+          <div className="lg-usage-kpi">
+            <small>业务消费估算{primaryCost ? `（${primaryCost.currency}）` : ''}</small>
+            <strong className="a3-mono">
+              {!summary ? (summaryLoading ? '正在读取' : '未知') : primaryCost ? fmtCost(primaryCost.amount, primaryCost.currency) : summary.total ? '未返回金额' : '暂无请求'}
+            </strong>
+            <div className="lg-usage-kpi-sub">
+              {primaryCost ? `${fmtCompact(primaryCost.requests)} 次请求` : '按模型单价估算'}
+              {secondaryCosts.map((item) => ` · 另有 ${item.currency} ${fmtCost(item.amount, item.currency)}`).join('')}
+            </div>
+          </div>
+
+          <div className="lg-usage-kpi">
+            <small>单价计价覆盖率</small>
+            <strong className="a3-mono">
+              {!summary ? (summaryLoading ? '正在读取' : '未知') : summary.total ? `${summary.priceCoveragePercent}%` : '暂无请求'}
+            </strong>
+            <div className="lg-usage-kpi-sub">
+              {summary ? (
+                <>
+                  已计价 {fmtCompact(summary.pricedRequests)}
+                  {pendingPriceCount ? <> · <span className="a3-warn">{fmtCompact(pendingPriceCount)} 次待补价</span></> : null}
+                  {summary.noUsageRequests != null ? ` · 无用量 ${fmtCompact(summary.noUsageRequests)}` : ''}
+                </>
+              ) : '按已登记单价统计'}
+            </div>
+          </div>
+
+          <div className="lg-usage-kpi">
+            <small>
+              提示词缓存节省
+              <HelpPopover label="缓存节省">按记录的缓存命中价格与输入全价差额估算，不是供应商结算折扣。</HelpPopover>
+            </small>
+            <strong className="a3-mono">
+              {!summary ? (summaryLoading ? '正在读取' : '未知') : summary.cacheSavingsUsd != null ? fmtCost(summary.cacheSavingsUsd, 'USD') : '—'}
+            </strong>
+            <div className="lg-usage-kpi-sub">
+              累计 Token {summary ? fmtCompact(summary.totalTokens) : summaryLoading ? '正在读取' : '未知'}
+            </div>
+          </div>
+
+          <div className="lg-usage-kpi">
+            <small>
+              供应商实付账单{primaryBill ? `（${primaryBill.currency}）` : ''}
+              {importUncertain ? <span className="lg-usage-last-read">上次读取</span> : null}
+            </small>
+            <strong className="a3-mono">
+              {reconciliationLoading ? '正在读取' : reconciliationError || !reconciliation ? '未知' : primaryBill ? fmtCost(primaryBill.amount, primaryBill.currency) : reconciliation.totalRecords ? '未返回金额' : '尚无账单'}
+            </strong>
+            <div className="lg-usage-kpi-sub">
+              可比较账单 {reconciliationStateValue(reconciliation, reconciliationLoading, reconciliationError, () => reconciledCount)}
+              {secondaryBills.map((item) => ` · 另有 ${item.currency} ${fmtCost(item.amount, item.currency)}`).join('')}
+            </div>
+          </div>
+        </div>
       </section>
+
+      <nav className="lg-usage-anchors" aria-label="本页区块跳转">
+        <a href="#unpriced-fill">补齐模型单价</a>
+        {(summary?.topUnpricedModels?.length ?? 0) > 0 ? <a href="#unpriced-title">待补价调用</a> : null}
+        <a href="#reconciliation-title">最近对账记录</a>
+        <a href="#tenant-governance-title">租户硬限制</a>
+      </nav>
+
       <QuickPricingFillPanel onApplied={() => setRefresh((value) => value + 1)} />
+
       {(summary?.topUnpricedModels?.length ?? 0) > 0 ? (
-        <Card style={CARD_BODY} aria-labelledby="unpriced-title">
+        <section className="lg-usage-flat-sec" aria-labelledby="unpriced-title">
           <div style={cardHeadStyle}>
             <h2 id="unpriced-title" style={SECTION_TITLE}>待补价调用</h2>
             <span style={countStyle}>
               {fmtCompact(summary?.unpricedRequests)} 次缺价 · {fmtCompact(summary?.staleCurrencyRequests)} 次币种待换算
             </span>
           </div>
-          <p style={{ margin: 0, color: 'var(--text-muted)', fontSize: 'var(--fs-secondary)', lineHeight: 'var(--lh-body)' }}>
-            以下请求缺少单价或美元依据。
-          </p>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: GAP.tight, marginTop: GAP.normal }}>
+          <div className="lg-usage-unpriced-list">
             {(summary?.topUnpricedModels ?? []).map((item) => (
-              <div key={`${item.model}:${item.provider ?? ''}:${item.status}`} style={unpricedRowStyle}>
-                <span style={{ flex: 1, minWidth: 0 }}>
-                  <span style={{ display: 'block' }}>{item.model}</span>
-                  <span style={{ color: 'var(--text-muted)', fontSize: 'var(--fs-caption)' }}>
-                    {item.provider || '未知 Provider'}
+              <div key={`${item.model}:${item.provider ?? ''}:${item.status}`} className="lg-usage-unpriced-row">
+                <div className="a3-vcell" style={{ flex: 1, minWidth: 0 }}>
+                  <strong>{item.model}</strong>
+                  <small>
+                    {item.provider || '未知供应方'}
                     {item.reason ? ` · ${item.reason}` : ''}
-                  </span>
-                </span>
-                <span style={{ display: 'inline-flex', alignItems: 'center', gap: GAP.tight, flexWrap: 'nowrap' }}>
-                  <span style={{ color: 'var(--text-secondary)' }}>{fmtCompact(item.requests)} 次</span>
-                  <Link to={`/models?${new URLSearchParams({ search: item.model })}`} style={{ color: 'var(--accent)', textDecoration: 'none', whiteSpace: 'nowrap' }}>
-                    查找上游模型
-                    <ArrowRight size={13} style={{ verticalAlign: 'middle', marginLeft: 3 }} />
-                  </Link>
-                </span>
+                  </small>
+                </div>
+                <span className="a3-mono a3-t2" style={{ whiteSpace: 'nowrap' }}>{fmtCompact(item.requests)} 次</span>
+                <Link to={`/models?${new URLSearchParams({ search: item.model })}`} className="a3-link is-accent" style={{ whiteSpace: 'nowrap' }}>
+                  查找上游模型 <ArrowRight size={13} style={{ verticalAlign: 'middle' }} />
+                </Link>
               </div>
             ))}
           </div>
-        </Card>
+        </section>
       ) : null}
       {importUncertain && !showImport ? <InlineAlert tone="info">导入结果未确认，提交内容已保留。<Button size="sm" variant="ghost" onClick={() => setShowImport(true)}>继续核对账单</Button></InlineAlert> : null}
       {importNotice && !showImport ? <div role="status">{importNotice}</div> : null}
@@ -362,7 +439,7 @@ export function UsagePage() {
           消费优先计入上游金额，其余按请求单价或公开价估算。账单单独保留。
           缺价格保持“未知”，不会显示成 0；CNY 与 USD 只有在提供汇率凭证编号和明确汇率时才计算差额。
         </Prose>
-        <TutorialLink chapter="chapter-23">查看教程：第 23 章 费用与对账</TutorialLink>
+        <TutorialLink chapter="daily-04-budget-pricing-and-billing">查看教程：查成本、补价与月底对账</TutorialLink>
       </DetailsBlock>
       </PageBody>
 
@@ -509,16 +586,6 @@ function reconciliationStatusMeta(status: string) {
 
 const labelStyle: React.CSSProperties = FIELD_LABEL;
 const inputStyle: React.CSSProperties = FIELD_INPUT;
-
-const unpricedRowStyle: React.CSSProperties = {
-  display: 'flex',
-  alignItems: 'center',
-  gap: GAP.normal,
-  padding: 10,
-  borderRadius: 'var(--radius-sm)',
-  background: 'var(--bg-elevated)',
-  fontSize: 'var(--fs-body)',
-};
 
 // These input/scope rejections occur before writes in the import endpoint. Unfamiliar errors
 // (including network errors and post-write failures) never prove the bill was not recorded.

@@ -57,7 +57,7 @@ async function fixture({ width = 1440, theme = 'light', count = 2, reviews = 2, 
     const reports = (state.decisionRows ? makeDecisionReports().map((report, i) => state.decisionRows === 'long' && i === 0
       ? { ...report, title: longReportTitle, branch: longReportBranch }
       : state.decisionRows === 'mixed' && i === 1 ? { ...report, projectId: 'fixture-other' } : report) : makeReports(state.count).map(report => unrecorded ? { ...report, defectCounts: undefined } : report))
-      .map(report => ({ ...report, projectId: state.reportProjects[report.id] ?? report.projectId })).concat(state.events ?? []);
+      .map(report => ({ ...report, projectId: state.reportProjects[report.id] ?? report.projectId, ...state.reportFlags?.[report.id] })).concat(state.events ?? []);
     if (pathname === '/api/reports') {
       state.reportReads.push({ projectId: url.searchParams.get('projectId'), status: state.failReports ? (typeof state.failReports === 'number' ? state.failReports : 500) : 200 });
       return state.failReports ? error(typeof state.failReports === 'number' ? state.failReports : 500) : route.fulfill({ json: { reports: url.searchParams.has('projectId') ? reports.filter(report => report.projectId === url.searchParams.get('projectId')) : reports } });
@@ -111,6 +111,16 @@ async function fixture({ width = 1440, theme = 'light', count = 2, reviews = 2, 
 async function settled(page) {
   await page.evaluate(async () => { await document.fonts.ready; await new Promise(requestAnimationFrame); await new Promise(requestAnimationFrame); });
 }
+async function dismissReportMenu(page) {
+  // 等菜单接管键盘及指针事件后再按 Esc，避免在浮层注册完成前发键。
+  await page.waitForFunction(() => {
+    const menu = document.activeElement?.closest('[role="menu"]');
+    return menu && getComputedStyle(document.body).pointerEvents === 'none' && getComputedStyle(menu).pointerEvents === 'auto';
+  });
+  await settled(page);
+  await page.keyboard.press('Escape');
+  await page.getByRole('menu').waitFor({ state: 'hidden' });
+}
 async function shot(page, name) { await settled(page); await page.screenshot({ path: path.join(out, name + '.png') }); }
 async function check(name, run) {
   if (process.env.CDS_REPORTS_CASE && !process.env.CDS_REPORTS_CASE.split('|').some(filter => name.includes(filter))) return;
@@ -132,6 +142,32 @@ async function reportBody(page, report) {
   assert.equal(await page.locator('iframe').getAttribute('title'), report.title, 'reader metadata and body identify the same report');
 }
 try {
+  for (const [width, theme] of [[1440, 'light'], [390, 'dark']]) {
+    await check(`report-video-badge-${width}-${theme}`, async () => {
+      const { page, context, state } = await fixture({ width, theme, count: 3 });
+      try {
+        state.reportFlags = { r0: { hasVideo: true }, r1: { hasVideo: false } };
+        await page.goto(server.url + '/reports?project=fixture-project');
+        const record = id => page.locator(`[data-report-id="${id}"]`);
+        const badge = id => record(id).getByTitle('含视频', { exact: true });
+        await badge('r0').waitFor();
+        assert.match(await record('r0').getAttribute('aria-label'), /含视频/);
+        for (const id of ['r1', 'r2']) {
+          await record(id).waitFor();
+          assert.equal(await badge(id).count(), 0, 'false and missing flags have no camera');
+        }
+        await shot(page, `report-video-badge-${width}-${theme}`);
+        await badge('r0').click();
+        await reportBody(page, makeReports(1)[0]);
+        state.reportFlags = { r0: { hasVideo: false }, r1: { hasVideo: true } };
+        await page.goto(server.url + '/reports?project=fixture-project');
+        await badge('r1').waitFor();
+        await record('r0').waitFor();
+        assert.equal(await badge('r0').count(), 0, 'a removed video clears the camera');
+      } finally { await context.close(); }
+    });
+  }
+
   await check('direct-report-metadata-503-has-real-retry', async () => {
     const report = { ...makeReports(1)[0], id: 'archived-retry', title: '新归档报告 · 重读样例', folderId: null };
     const { page, context, state } = await fixture({ count: 0, directReports: [report], failDirectReports: [report.id] });
@@ -432,7 +468,7 @@ try {
         await record.getByRole('button', { name: '打开报告操作菜单' }).click();
         await page.getByRole('menu').waitFor();
         assert.equal(await page.locator('iframe:visible').count(), 0, 'More does not accidentally open the report');
-        await page.keyboard.press('Escape'); await page.getByRole('menu').waitFor({ state: 'hidden' });
+        await dismissReportMenu(page);
         metrics.push({ case: `mobile-ledger-long-${width}-${theme}`, titleBox, branchBox, pointerClicksToRead: 1, wheelGestures: 0, actualScrollBefore: before, actualScrollAfter: after, keyboardOpen: ['Enter', 'Space'], moreDoesNotOpenReader: true });
         assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
       } finally { await context.close(); }
@@ -494,8 +530,21 @@ try {
         if (width === 390) {
           const title = await row(page).getByText('功能验收 · 阅读对象00 · 2026-11-15', { exact: true }).boundingBox();
           assert(title.x >= 0 && title.x + title.width <= width, 'report title needs horizontal scrolling');
-          const action = await row(page).getByRole('button', { name: '打开报告操作菜单' }).boundingBox();
+          const trigger = row(page).getByRole('button', { name: '打开报告操作菜单' });
+          const action = await trigger.boundingBox();
           assert(action.x >= 0 && action.x + action.width <= width && action.width >= 44 && action.height >= 44, 'record action target visible and usable: ' + JSON.stringify(action));
+          // Click outside the small glyph, close the menu, and stay on this list.
+          await trigger.click({ position: { x: 3, y: action.height / 2 } });
+          await page.getByRole('menuitem', { name: '打开报告', exact: true }).waitFor();
+          await dismissReportMenu(page);
+          assert(await row(page).isVisible(), 'edge click must not open the report');
+          // Standard (85%) was measured above with no scale attribute.
+          for (const scale of ['80', '100']) {
+            await page.evaluate(value => { document.documentElement.dataset.uiScale = value; }, scale);
+            const target = await trigger.boundingBox();
+            assert(target.width >= 44 && target.height >= 44 && target.x >= 0 && target.x + target.width <= width,
+              `menu target at ${scale}%: ${JSON.stringify(target)}`);
+          }
         }
         assert.equal(await page.getByRole('button', { name: '上一页', exact: true }).count(), 0, 'two records do not need pagination');
       } finally { await context.close(); }
@@ -547,7 +596,7 @@ try {
       await row(page).waitFor(); await row(page).getByRole('button', { name: '打开报告操作菜单' }).click();
       const menu = page.getByRole('menu');
       assert.equal(await menu.getByRole('menuitem', { name: '未归类', exact: true }).isEnabled(), false, 'unconfirmed directory cannot mutate');
-      await page.keyboard.press('Escape'); await shot(page, 'reports-folder-error');
+      await dismissReportMenu(page); await shot(page, 'reports-folder-error');
       state.failFolders = false; await page.getByRole('button', { name: '重试读取目录' }).click();
       await page.getByText('目录信息未确认', { exact: false }).waitFor({ state: 'hidden' });
       await row(page).waitFor();
@@ -595,10 +644,11 @@ try {
       const records = directory.locator('[aria-label^="打开报告："]');
       const boxes = await records.evaluateAll(rows => rows.map(row => {
         const r = row.getBoundingClientRect(), menu = row.querySelector('button[aria-label="打开报告操作菜单"]')?.getBoundingClientRect();
-        return { y: r.y, bottom: r.bottom, height: r.height, menu: menu ? { y: menu.y, bottom: menu.bottom, height: menu.height } : null };
+        return { y: r.y, bottom: r.bottom, height: r.height, menu: menu ? { y: menu.y, bottom: menu.bottom, width: menu.width, height: menu.height } : null };
       }));
       for (let i = 0; i < boxes.length; i++) {
         const item = boxes[i]; assert(item.menu && item.menu.height >= 44 && item.menu.y >= item.y - 1 && item.menu.bottom <= item.bottom + 1, 'menu target fits its own report row');
+        assert(item.menu.width >= 44, 'directory menu keeps mobile target width');
         if (i + 1 < boxes.length) assert(item.menu.bottom <= boxes[i + 1].y + 1, 'neighboring report targets do not overlap');
       }
       const otherReport = directory.locator('[aria-label^="打开报告：功能验收 · 阅读对象00 · 2026-11-15"]');
@@ -717,10 +767,10 @@ try {
       const download = await downloadEvent; assert.equal(download.suggestedFilename(), 'fixture.txt'); assert.equal(await download.failure(), null);
       await page.getByRole('menu').waitFor({ state: 'hidden' }); await unlocked();
       await open();
-      const popupEvent = context.waitForEvent('page'); await page.getByRole('menuitem', { name: '同页目标', exact: true }).click({ modifiers: ['Control'] });
+      const popupEvent = context.waitForEvent('page'); await page.getByRole('menuitem', { name: '同页目标', exact: true }).click({ modifiers: ['ControlOrMeta'] });
       const popup = await popupEvent; await popup.waitForURL('**/reports?fixture=one&folder=f1'); await popup.close();
       await page.getByRole('menu').waitFor({ state: 'hidden' }); await unlocked();
-      assert.equal(await page.evaluate(() => window.__dropdownContract.routes.length), 2, 'Ctrl click keeps the current route unchanged');
+      assert.equal(await page.evaluate(() => window.__dropdownContract.routes.length), 2, 'opening a new tab keeps the current route unchanged');
       await open(); await page.evaluate(() => window.__setDropdownBusy(true));
       await page.getByRole('menu').waitFor({ state: 'hidden' }); assert(await trigger.isDisabled()); await unlocked();
       await page.evaluate(() => window.__setDropdownBusy(false)); assert.equal(await page.getByRole('menu').count(), 0, 're-enabling never reopens a stale menu');

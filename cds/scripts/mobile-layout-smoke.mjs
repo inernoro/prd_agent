@@ -363,10 +363,12 @@ async function runViewport(browser, project, viewport) {
     // 取 /api/self-branches 里的分支名。原来用的「Docker 网络容量」是这一页
     // 硬编码的小标题，响应挂掉照样能过，等于没有锚点。
     ['cds-settings', `${baseUrl}/cds-settings#maintenance`, 'fixture-self-branch'],
-    // 取 /api/releases/center 里的发布目标名。原来用的项目名加 slug 是从
+    // 首页取 /api/releases/hub 里的环境名，规则与配置取 /api/releases/center 里的发布目标名。原来用的项目名加 slug 是从
     // /api/projects **列表**渲染出来的（项目下拉选项），center 响应整个是空的
     // 也照样能过——那个锚点连「这一页自己的请求成功」都证明不了。
-    ['release-center', `${baseUrl}/release-center?project=${encodeURIComponent(projectId)}`, 'fixture-release-target'],
+    ['release-center', `${baseUrl}/release-center?project=${encodeURIComponent(projectId)}`, 'fixture-hub-environment'],
+    ['release-center-envs', `${baseUrl}/release-center?project=${encodeURIComponent(projectId)}&view=environments`, 'fixture-hub-environment'],
+    ['release-center-advanced', `${baseUrl}/release-center/advanced?project=${encodeURIComponent(projectId)}`, 'fixture-release-target'],
   ];
 
   for (const [label, url, anchor] of pages) {
@@ -639,6 +641,8 @@ async function checkNonOwnerProjectSkeleton(browser, ticketSso = false) {
   const context = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
   try {
     await installFixtures(context);
+    const theme = ticketSso ? 'light' : 'dark';
+    await context.addInitScript(value => localStorage.setItem('cds_theme', value), theme);
     const auth = resolveFixture('/api/auth/status');
     const projectResult = { ...resolveFixture('/api/projects'), canManageProjects: ticketSso };
     const label = ticketSso ? 'ticket-sso' : 'member';
@@ -648,9 +652,33 @@ async function checkNonOwnerProjectSkeleton(browser, ticketSso = false) {
     const page = await context.newPage(); await page.goto(`${baseUrl}/project-list`);
     await page.locator('.cds-project-card[data-project-id]').first().waitFor();
     assertOk(await page.locator('.cds-project-inventory-actions').count() === (ticketSso ? 1 : 0), `${label}: 项目管理操作必须匹配既有权限`);
+    const heading = page.locator('.cds-project-inventory-heading');
+    await heading.getByText('管理项目、分支环境与部署。', { exact: true }).waitFor();
+    await page.evaluate(() => document.fonts.ready);
+    for (const width of [375, 640, 390]) {
+      await page.setViewportSize({ width, height: 844 });
+      const metrics = await heading.evaluate(header => {
+        const box = header.getBoundingClientRect();
+        const title = header.querySelector('h1').getBoundingClientRect();
+        const actions = header.querySelector('.cds-project-inventory-actions')?.getBoundingClientRect();
+        const sub = header.querySelector('p').getBoundingClientRect();
+        return {
+          theme: document.documentElement.dataset.theme,
+          width: sub.width, height: sub.height,
+          below: sub.top >= Math.max(title.bottom, actions?.bottom ?? 0),
+          full: Math.abs(sub.left - box.left) <= 1 && Math.abs(sub.right - box.right) <= 1,
+          fits: box.left >= 0 && box.right <= window.innerWidth + 1,
+        };
+      });
+      assertOk(metrics.theme === theme && metrics.width > 300 && metrics.height > 0 && metrics.below && metrics.full && metrics.fits,
+        `${label}: ${width}px 项目副标题应在标题和操作下方独占整行`, metrics);
+      console.log(`PASS ${label} ${theme} ${width}px 项目副标题宽 ${metrics.width}px`);
+    }
     for (const view of ['列表视图', '卡片视图']) {
       await page.getByRole('button', { name: view, exact: true }).click();
       await checkProjectSkeletonAlignment(page, `${label}:${view}`, projectResult);
+      assertOk(await page.locator('.cds-project-inventory--list').count() === (view === '列表视图' ? 1 : 0),
+        `${label}: 刷新后应保留${view}`);
     }
     console.log(`PASS ${label}-project-skeleton: 代码、数据等待和正文管理能力一致且保持对齐`);
   } finally { await context.close(); }

@@ -229,6 +229,7 @@ public class ArenaLeaderboardFetcher : IModelLeaderboardFetcher
         => ex is HttpRequestException
            or TimeoutException
            or InvalidOperationException
+           or IOException
            || ex is TaskCanceledException && !ct.IsCancellationRequested;
 
     private sealed class MirrorSnapshot

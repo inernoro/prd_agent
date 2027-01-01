@@ -65,7 +65,7 @@ function Home({ userId }: { userId: string }) {
   const agents = useMemo(
     () => BUILTIN_TOOLS.filter((t) => !t.wip && t.routePath && hasAgentCardArtwork(t.agentKey)
       && resolveMobileCompat(t.routePath)?.level !== 'pc-only' && canOpen(t.routePath)
-      && !HOME_APPS.some((a) => a.route === t.routePath)
+      && !HOME_APPS.some((a) => a.route.split('?')[0] === t.routePath)
       && !MORE_ROWS.some((row) => row.route === t.routePath)).slice(0, 6),
     [canOpen],
   );
@@ -160,11 +160,14 @@ function Home({ userId }: { userId: string }) {
           <AppGrid illustrated items={apps.more} onOpen={openApp} unread={data.changelogUnread} />
         </Section>}
 
-        {(colleagueWorks === null || colleagueWorks.length > 0) && (
-          <Section title="大家最近做的" action={{ label: '作品广场', onClick: () => openRoute('/showcase') }}>
-            {colleagueWorks ? <ColleagueWorks items={colleagueWorks} /> : <p className="mh-note">正在看看大家在做什么…</p>}
-          </Section>
-        )}
+        {/* 作品详情独立于列表加载，刷新、前进时即使列表为空也能恢复。 */}
+        <ColleagueWorks items={colleagueWorks ?? []} renderList={(list) => (
+          colleagueWorks?.length === 0 ? null : (
+            <Section title="大家最近做的" action={{ label: '作品广场', onClick: () => openRoute('/showcase') }}>
+              {colleagueWorks ? list : <p className="mh-note">正在看看大家在做什么…</p>}
+            </Section>
+          )
+        )} />
         <VideoShelf scope="showcase" compact hideWhenEmpty className="mh-section" />
 
         {agents.length > 0 && (

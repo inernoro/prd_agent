@@ -355,16 +355,13 @@ body:has([role='dialog'][data-state='open'], dialog[open], [aria-modal='true']) 
   }
 
   /*
-   * 全局常驻可见滚动条(2026-06-23,治用户反馈「进度条默认隐藏 / 看起来滑不动」)。
-   * CDS 控制台之前没有任何全局滚动条样式 → 走 OS 默认,macOS 上是 overlay
-   * 滚动条(默认隐藏、滚动时才淡出),长页(如 系统设置→更新与重启)滚动条看不见,
-   * 用户以为「滑不动」。webkit 一旦自定义 ::-webkit-scrollbar 即变非 overlay、
-   * 常驻占位;firefox 用 scrollbar-width:thin。颜色走 token,双主题自动翻转。
-   * 个别有意隐藏滚动条的横向 tab 条(.cds-settings-nav 等)用更高特异性自隐,不受影响。
+   * 全站隐藏原生滚动条占位与 Windows 灰箭头轨（2026-12-31）：
+   * 改为由 lib/scrollEdgeFade.ts 统一提供末尾/双侧柔和隐没阴影提示可滚动，
+   * 彻底消除切换内容时滚动条显隐导致的容器忽高忽低与视觉噪音。
    */
   * {
-    scrollbar-width: thin;
-    scrollbar-color: hsl(var(--muted-foreground) / 0.45) transparent;
+    scrollbar-width: none;
+    -ms-overflow-style: none;
   }
   :where(select) {
     min-width: 0;
@@ -381,22 +378,10 @@ body:has([role='dialog'][data-state='open'], dialog[open], [aria-modal='true']) 
     background-color: hsl(var(--card));
     color: hsl(var(--foreground));
   }
-  ::-webkit-scrollbar {
-    width: 0.75rem;
-    height: 0.75rem;
-  }
-  ::-webkit-scrollbar-track {
-    background: transparent;
-  }
-  ::-webkit-scrollbar-thumb {
-    background: hsl(var(--muted-foreground) / 0.45);
-    border-radius: 0.4375rem;
-    border: 3px solid transparent;
-    background-clip: content-box;
-  }
-  ::-webkit-scrollbar-thumb:hover {
-    background: hsl(var(--muted-foreground) / 0.7);
-    background-clip: content-box;
+  *::-webkit-scrollbar {
+    display: none;
+    width: 0;
+    height: 0;
   }
 
   body {
@@ -821,10 +806,6 @@ html select:not([multiple]):not([size]):not(.appearance-none):dir(rtl) {
       overscroll-behavior-x: contain;
       scrollbar-width: none;
       -webkit-overflow-scrolling: touch;
-      /* Right-edge fade hints the tab strip is horizontally scrollable instead
-         of hard-clipping the next tab (mobile-layout-fallback.md §6 cue). */
-      -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 1.375rem), transparent);
-      mask-image: linear-gradient(to right, #000 calc(100% - 1.375rem), transparent);
     }
 
     .cds-settings-nav::-webkit-scrollbar {
@@ -2102,7 +2083,7 @@ html select:not([multiple]):not([size]):not(.appearance-none):dir(rtl) {
     gap: 0.5rem;
     overflow-x: auto;
     padding: 0.1rem 0.1rem 0.35rem;
-    scrollbar-width: thin;
+    scrollbar-width: none;
     overscroll-behavior-x: contain;
   }
 
@@ -3397,12 +3378,13 @@ html select:not([multiple]):not([size]):not(.appearance-none):dir(rtl) {
     overscroll-behavior-y: contain;
     background-color: hsl(var(--surface-sunken));
     border-right: 1px solid hsl(var(--hairline));
-    box-shadow: 0 0.75rem 2.5rem hsl(var(--foreground) / 0.18);
     transform: translateX(-100%);
     transition: transform 240ms cubic-bezier(0.16, 1, 0.3, 1);
   }
 
+  /* 阴影只在打开时有：收起后面板虽移出屏幕，阴影仍会在左缘露出一条灰影 */
   .cds-mobile-drawer.is-open .cds-mobile-drawer-panel {
+    box-shadow: 0 0.75rem 2.5rem hsl(var(--foreground) / 0.18);
     transform: translateX(0);
   }
 
@@ -3594,7 +3576,7 @@ html select:not([multiple]):not([size]):not(.appearance-none):dir(rtl) {
     flex: 1 1 auto;
     min-height: 0;
     overflow-y: auto;
-    scrollbar-gutter: stable;
+    scrollbar-gutter: auto;
   }
 
   @media (min-width: 1536px) {
@@ -3924,6 +3906,7 @@ html select:not([multiple]):not([size]):not(.appearance-none):dir(rtl) {
   .cds-project-inventory-search input { min-width: 0; width: 100%; border: 0; outline: 0; background: transparent; color: hsl(var(--foreground)); font-size: 0.8125rem; }
   .cds-project-inventory-tools select { height: 2.25rem; min-width: 0; max-width: 12rem; border: 1px solid hsl(var(--hairline)); border-radius: 0.3125rem; padding: 0 0.5rem; background: hsl(var(--surface-raised)); color: hsl(var(--foreground-muted)); font-size: 0.8125rem; }
   .cds-project-inventory-tools select:disabled { opacity: 0.65; }
+  .cds-project-mobile-view { display: none; }
   .cds-project-view-switch { display: inline-flex; height: 2.25rem; padding: 0.125rem; flex-shrink: 0; border: 1px solid hsl(var(--hairline)); border-radius: 0.3125rem; }
   .cds-project-view-switch button { display: grid; place-items: center; width: 2rem; border-radius: 0.1875rem; color: hsl(var(--muted-foreground)); }
   .cds-project-view-switch button svg { width: 1.1875rem; height: 1.1875rem; }
@@ -3958,20 +3941,24 @@ html select:not([multiple]):not([size]):not(.appearance-none):dir(rtl) {
     .cds-project-inventory--list .cds-project-card-link { grid-template-columns: 1fr 1fr; gap: 0.75rem; }
   }
   @media (max-width: 640px) {
-    .cds-project-inventory-heading { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 0.375rem 0.625rem; margin-bottom: 1rem; }
+    .cds-project-inventory-heading { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 0.375rem 0.625rem; margin-bottom: 0.625rem; }
     .cds-project-inventory-heading-main { display: contents; }
     .cds-project-inventory-title { grid-column: 1; grid-row: 1; }
-    .cds-project-inventory-title h1 { font-size: 1.5rem; }
-    .cds-project-inventory-heading p { grid-column: 1 / -1; grid-row: 2; max-width: none; margin: 0; font-size: 0.8125rem; line-height: 1.5; }
+    .cds-project-inventory-title h1 { font-size: 1.375rem; }
+    .cds-project-inventory-heading p { grid-column: 1 / -1; grid-row: 2; min-width: 0; margin: 0; font-size: 0.8125rem; line-height: 1.5; }
     .cds-project-inventory-actions { grid-column: 2; grid-row: 1; gap: 0.375rem; }
     .cds-project-inventory-actions button { padding-inline: 0.625rem; }
-    .cds-project-status-filters { width: 100%; min-width: 0; overflow-x: auto; gap: 1.25rem; padding-bottom: 0.25rem; }
+    .cds-project-status-filters { width: 100%; min-width: 0; overflow-x: auto; gap: 1.125rem; padding-bottom: 0.25rem; scrollbar-width: none; }
+    .cds-project-status-filters::-webkit-scrollbar { display: none; }
     .cds-project-status-filters > button { font-size: 0.8125rem; }
     .cds-project-status-filters > button[aria-pressed='true']::after { bottom: 0; }
-    .cds-project-inventory-toolbar { gap: 0.5rem; margin-bottom: 1rem; }
+    .cds-project-inventory-toolbar { gap: 0.5rem; margin-bottom: 0.75rem; }
     .cds-project-inventory-tools { flex-wrap: wrap; gap: 0.5rem; }
     .cds-project-inventory-search { flex-basis: 100%; width: 100%; }
     .cds-project-inventory-tools select { flex: 1; max-width: none; }
+    /* 单列时只显示切换到另一种视图的操作，列表仍可收起服务详情。 */
+    .cds-project-view-switch { display: none; }
+    .cds-project-mobile-view { display: inline-flex; flex: none; }
     .cds-project-repository-import { flex-wrap: wrap; }
     .cds-project-repository-import > div { flex-basis: 100%; }
     .cds-project-inventory--list .cds-project-services { display: none; }
@@ -4012,7 +3999,7 @@ html select:not([multiple]):not([size]):not(.appearance-none):dir(rtl) {
   .cds-project-service-copy small { color: hsl(var(--muted-foreground)); font-size: 0.6875rem; }
   .cds-project-service-glyph { display: grid; place-items: center; flex-shrink: 0; width: 2rem; height: 2rem; color: hsl(var(--muted-foreground)); }
   .cds-project-node-icon { width: 100%; height: 100%; object-fit: contain; }
-  .cds-project-service-list { display: grid; grid-auto-rows: minmax(1.625rem, 1fr); gap: 0.25rem; min-width: 0; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+  .cds-project-service-list { display: grid; grid-auto-rows: minmax(1.625rem, 1fr); gap: 0.25rem; min-width: 0; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none; }
   .cds-project-service-item { display: flex; align-items: center; gap: 0.5rem; min-width: 0; padding: 0.25rem 0.625rem; border-radius: 0.25rem; background: hsl(var(--surface-sunken) / 0.65); color: hsl(var(--foreground-muted)); font-size: 0.75rem; }
   .cds-project-service-item .cds-project-service-glyph { width: 1.1875rem; height: 1.1875rem; }
   .cds-project-service-dot { width: 0.25rem; height: 0.25rem; margin-left: auto; flex-shrink: 0; border-radius: 50%; }
@@ -4215,6 +4202,88 @@ html select:not([multiple]):not([size]):not(.appearance-none):dir(rtl) {
     color: hsl(var(--foreground));
   }
   .cds-crumb :is(a, button):hover { color: hsl(var(--primary-ink)); }
+  /* 全站统一顶栏暖石无描边项目胶囊下拉（R-01 / R-15） */
+  .cds-topbar-project-pill {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    min-width: 0;
+    max-width: min(13.5rem, 46vw);
+    min-height: 1.75rem;
+    border-radius: 0.4375rem;
+    background: hsl(var(--foreground) / .055);
+    color: hsl(var(--foreground));
+    font-size: 0.84rem;
+    font-weight: 600;
+    line-height: 1.25;
+    letter-spacing: -0.01em;
+    transition: background-color .14s ease, box-shadow .14s ease;
+  }
+  .cds-topbar-project-pill:hover:not([data-disabled]) {
+    background: hsl(var(--foreground) / .09);
+  }
+  .cds-topbar-project-pill:focus-within {
+    background: hsl(var(--surface-raised));
+    box-shadow: inset 0 0 0 1px hsl(var(--primary) / .48), 0 0 0 3px hsl(var(--primary) / .12);
+  }
+  .cds-topbar-project-pill[data-pinned="true"] {
+    background: hsl(var(--foreground) / .075);
+  }
+  .cds-topbar-project-pill[data-disabled] {
+    opacity: .6;
+  }
+  .cds-topbar-project-pill-display {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    min-width: 0;
+    width: 100%;
+    padding: 0.18rem 0.5rem 0.18rem 0.625rem;
+    pointer-events: none;
+  }
+  .cds-topbar-project-dot {
+    width: 0.375rem;
+    height: 0.375rem;
+    border-radius: 50%;
+    background: hsl(var(--primary));
+    flex: none;
+  }
+  .cds-topbar-project-pill-text {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .cds-topbar-project-pill-chevron {
+    width: 0.85rem;
+    height: 0.85rem;
+    flex: none;
+    color: hsl(var(--muted-foreground));
+  }
+  .cds-topbar-project-pill-native {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    opacity: 0;
+    cursor: pointer;
+    font-size: inherit;
+    color: hsl(var(--foreground));
+    background: hsl(var(--surface-raised));
+  }
+  .cds-topbar-project-pill-native:disabled {
+    cursor: not-allowed;
+  }
+  .cds-topbar-project-skeleton {
+    display: inline-block;
+    height: 1.75rem;
+    width: 6.75rem;
+    max-width: 36vw;
+    border-radius: 0.4375rem;
+  }
   @media (max-width: 359px) {
     .cds-app-shell .cds-main { margin-inline: 0; }
   }
@@ -6261,7 +6330,7 @@ html select:not([multiple]):not([size]):not(.appearance-none):dir(rtl) {
   overflow-x: auto;
   overscroll-behavior-x: contain;
   padding: 0.55rem 0.1rem 0.15rem;
-  scrollbar-width: thin;
+  scrollbar-width: none;
 }
 
 .cds-agent-mission-categories button {
@@ -6334,7 +6403,7 @@ html select:not([multiple]):not([size]):not(.appearance-none):dir(rtl) {
   overflow-x: auto;
   overscroll-behavior-x: contain;
   padding: 0.65rem 0.1rem 0.15rem;
-  scrollbar-width: thin;
+  scrollbar-width: none;
   scroll-snap-type: x proximity;
 }
 

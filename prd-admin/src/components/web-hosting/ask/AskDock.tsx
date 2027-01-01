@@ -447,7 +447,7 @@ export default function AskDock({
         }}
       >
         {state === 'chat' && !isMobile && !moving && <AskResizeHandle
-          width={askDockGeometry('chat', viewport).width} viewportWidth={viewport.width} onWidth={setChatWidth} />}
+          width={askDockGeometry('chat', viewport).width} viewportWidth={viewport.width} onWidth={setChatWidth} onReset={() => setChatWidth()} />}
         {/* ── 收起：胶囊 ── */}
         <button
           type="button"

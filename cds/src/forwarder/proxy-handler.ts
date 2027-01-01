@@ -196,7 +196,7 @@ export class ProxyHandler {
   ): Promise<void> {
     if (refusePublicApiDocs(req.url, res)) return;
     if (servePreviewWidgetAsset(req, res)) return;
-    if (servePageSpeed(req, res, raw => { if (route?.branchId) this.opts.httpLogStore?.speed?.page(route.branchId, raw); })) return;
+    if (servePageSpeed(req, res, raw => { if (route?.branchId) this.opts.httpLogStore?.speed?.page(route.branchId, raw, route.site); })) return;
     const t0 = Date.now();
     const host = (req.headers.host ?? '').split(':')[0];
     const requestId = String(req.headers['x-cds-request-id'] || '').trim() || createRequestId();
@@ -410,6 +410,7 @@ export class ProxyHandler {
           || (req.headers['x-forwarded-for'] as string)?.split(',')[0]?.trim()
           || req.socket?.remoteAddress,
         branchId: route.branchId ?? null,
+        ...(route.site ? { site: route.site } : {}),
         upstream: `${upstreamHost}:${upstreamPort}${outgoingPath !== originalUrl ? redactHostedSitePreviewLog(outgoingPath) : ''}`,
         request: {
           headers: redactHeaders(req.headers),
@@ -588,7 +589,6 @@ export class ProxyHandler {
             delete respHeaders['x-cds-replica'];
             delete respHeaders['x-cds-replica-group'];
           }
-          applyPreviewCachePolicy(req, respHeaders, !!route.branchId && this.isStaticAssetRequest(originalUrl));
           // 复制集粘性 cookie 合并（Codex P1，2026-07-26）：forwarder-main 在代理前用
           // res.setHeader 种 cds_rs，但 writeHead 的同名头会覆盖 setHeader——上游响应
           // 自己也带 Set-Cookie（登录/会话端点必带）时，浏览器只收到应用 cookie、
@@ -603,6 +603,8 @@ export class ProxyHandler {
               respHeaders['set-cookie'] = [...upstreamArr, ...ownArr];
             }
           }
+
+          applyPreviewCachePolicy(req, respHeaders, !!route.branchId && this.isStaticAssetRequest(originalUrl), status);
 
           // Widget injection 条件:HTML 200 + route 带 branchId+branchName(对齐
           // master ProxyService.proxyRequest 行为,2026-05-08 用户反馈预览左下角

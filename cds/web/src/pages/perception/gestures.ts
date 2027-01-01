@@ -1,11 +1,22 @@
-import { clamp, time } from './story';
+import { clamp, type Layout } from './ink';
 import type { Target } from './ink';
 import type { SignalPlayer } from './player';
 
 type Point = { x: number; y: number };
 type Drag = { start: Point; last: Point; mark?: Target; fact: number; moved: boolean };
 
-export function attachGestures(player: SignalPlayer, signal: AbortSignal) {
+type GestureHost = Pick<
+  SignalPlayer,
+  'canvas' | 'tooltip' | 'ink' | 'pan' | 'zoom' | 'activate' | 'fact' | 'toggle' | 'factLabel'
+> & {
+  ui: { paused: boolean };
+  state: { inGap: boolean };
+  drawing: { hits: [number, number, number][] };
+  panel?: unknown;
+  scrub?: (target: Target, x: number) => void;
+};
+
+export function attachGestures(player: GestureHost, signal: AbortSignal) {
   const { canvas, tooltip, ui } = player;
   const pointers = new Map<number, Point>();
   let drag: Drag | undefined;
@@ -52,8 +63,7 @@ export function attachGestures(player: SignalPlayer, signal: AbortSignal) {
       tooltip.hidden = true;
       return;
     }
-    const field = player.model.facts[index];
-    tooltip.textContent = field ? time(field.at, true) + '  ' + field.key + '  ' + field.value : (q?.name ?? '');
+    tooltip.textContent = index >= 0 ? player.factLabel(index) : (q?.name ?? '');
     tooltip.hidden = false;
     const r = canvas.getBoundingClientRect();
     const x = event.clientX - r.left,
@@ -99,7 +109,7 @@ export function attachGestures(player: SignalPlayer, signal: AbortSignal) {
         if (!drag.moved && Math.hypot(p.x - drag.start.x, p.y - drag.start.y) < 6) return;
         drag.moved = true;
         const { mark, last } = drag;
-        if (mark && ['scrub', 'samples', 'step'].includes(mark.kind)) player.scrub(mark, p.x);
+        if (mark && ['scrub', 'samples', 'step'].includes(mark.kind)) player.scrub?.(mark, p.x);
         else if (onGraph(drag.start)) player.pan(p.x - last.x, p.y - last.y);
         drag.last = p;
       } else if (event.pointerType !== 'touch') hover(event, p);
@@ -143,4 +153,19 @@ export function attachGestures(player: SignalPlayer, signal: AbortSignal) {
     },
     { passive: false, signal },
   );
+}
+
+export function panField(
+  ui: { zoom: number; shift: [number, number] },
+  cam: { scale: number; x: number; y: number },
+  size: Layout,
+  dx: number,
+  dy: number,
+) {
+  const move = (mid: number, prev: number, distance: number, extent: number, world: number) => {
+    const lo = (mid - world * 1.12) * ui.zoom + prev,
+      hi = (mid + world * 0.12) * ui.zoom + prev;
+    return clamp(prev + (((distance * ui.zoom) / cam.scale) * world) / extent, lo, hi);
+  };
+  ui.shift = [move(cam.x, ui.shift[0], dx, size.gw, 1000), move(cam.y, ui.shift[1], dy, size.gh, 780)];
 }

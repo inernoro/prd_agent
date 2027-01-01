@@ -1276,6 +1276,15 @@ describe('V17 交付工作区', () => {
           const markup = design(details + tab, input);
           await page.locator('#root').evaluate((scope, html) => { scope.innerHTML = html; }, markup);
           const current = await layout(width);
+          if (width < 768 && tab === 'delivery') {
+            const copy = page.getByRole('button', { name: '复制实现提示词', exact: true });
+            const box = (await copy.boundingBox())!;
+            const last = current.tabBoxes.at(-1)!;
+            expect(box.x).toBeGreaterThanOrEqual(last.x + last.width);
+            expect(box.x + box.width).toBeLessThanOrEqual(current.headerBox.x + current.headerBox.width);
+            expect(Math.abs(box.y + box.height / 2 - last.y - last.height / 2)).toBeLessThanOrEqual(1);
+            await copy.click({ trial: true });
+          }
           if (initial) expect(current, `${width}px ${tab} 页头控件位置`).toEqual(initial);
           else initial = current;
         }
@@ -1461,7 +1470,7 @@ describe('已发布的演示、评论和交付布局', () => {
     const markup = design('&' + new URLSearchParams(params), input);
     await withDesignBrowser(() => input, async page => {
       await page.goto(browserDesignUrl(params));
-      await applyFixtureStyles(page, await layoutStyles(markup, draftHeaderStyles));
+      await applyFixtureStyles(page, await layoutStyles(markup, [...draftHeaderStyles, 'web/src/pages/design-workspace/record-timeline.css']));
       const list = page.getByLabel('反馈列表');
       const detail = page.locator('.dw-dl-detail');
       await list.waitFor();
@@ -1469,7 +1478,9 @@ describe('已发布的演示、评论和交付布局', () => {
         const box = (selector: string) => workspace.querySelector(selector)!.getBoundingClientRect();
         const panel = workspace.querySelector('.dr-delivery')!;
         const activeTab = workspace.querySelector<HTMLElement>('.dw-tab[aria-current=true]')!;
-        return { height: box('.dw-head--draft').height, actions: box('.dw-draft-bar').height,
+        const actions = document.querySelector('.dw-draft-bar')!.getBoundingClientRect();
+        const header = box('.dw-head--draft');
+        return { height: header.height, actions: actions.height, bottom: header.bottom, actionBottom: actions.bottom, top: header.top,
           tabs: box('.dw-draft-tabbar').height, scrolls: panel.scrollHeight > panel.clientHeight,
           gap: box('.dr-views').top - box('.dw-head--draft').bottom, underline: getComputedStyle(activeTab).borderBottomWidth,
           overflow: document.documentElement.scrollWidth - innerWidth };
@@ -1477,7 +1488,10 @@ describe('已发布的演示、评论和交付布局', () => {
       const mobile = await measure();
       expect(mobile.scrolls).toBe(true);
       expect(mobile.overflow).toBe(0);
-      expect(mobile.height).toBe(mobile.actions + mobile.tabs + 1);
+      expect(mobile.actions).toBe(48);
+      expect(mobile.top).toBeGreaterThanOrEqual(mobile.actionBottom - 1);
+      expect(mobile.height).toBe(mobile.tabs + 1);
+      expect(mobile.bottom).toBeLessThanOrEqual(112);
       expect(mobile.underline).toBe('2px');
       expect(mobile.gap).toBe(10);
       const draftTabs = await page.getByRole('navigation', { name: '稿件标签' }).getByRole('button').all();
@@ -1490,6 +1504,8 @@ describe('已发布的演示、评论和交付布局', () => {
       await list.waitFor();
 
       await page.setViewportSize({ width: 1280, height: 800 });
+      // 宽度改变时 CSS 先切到桌面，操作栏要等 resize 后才从移动顶栏移回稿件页头。
+      await page.locator('.dw-head--draft > .dw-draft-bar').waitFor({ state: 'visible' });
       const desktop = await measure();
       expect(desktop.overflow).toBe(0);
       expect(desktop.height).toBe(desktop.actions + 1);
@@ -1598,7 +1614,9 @@ describe('已发布的演示、评论和交付布局', () => {
       expect(await now.innerText()).toContain(draft.versions[0].note);
       expect(await page.locator('.rt footer').innerText()).toContain('当前 3 组 · 共 4 条记录');
       expect(await rows.first().locator('[data-expand]').innerText()).toContain('提议与回复');
-      expect(await rows.first().locator('[data-fork]').innerText()).toContain('2 条后续提议 · 1 条回复');
+      const branchLabel = '2 条后续提议 · 1 条回复';
+      expect(await rows.first().locator('.rt-fork').innerText()).toContain(branchLabel);
+      expect(await rows.first().getByRole('button', { name: branchLabel }).count()).toBe(1);
       expect(await page.locator('[data-future]').innerText()).toContain(width === 375 ? '下拉看计划' : '向上看计划');
       expect(await rows.first().locator('h2').innerText()).toBe(title);
       expect(await rows.first().locator(':scope > small .rt-role[data-role="实现"]').innerText()).toBe('实现人员');
@@ -1666,8 +1684,12 @@ describe('已发布的演示、评论和交付布局', () => {
       expect(await graph.locator('section h3').first().innerText()).toBe(root.start.lead);
       const children = graph.locator('[data-causal-branch] button');
       expect(await children.count()).toBe(2);
-      expect(await children.first().innerText()).toContain('09:00');
-      expect(await children.last().innerText()).toContain('10:00');
+      const replies = graph.locator('[data-causal-branch] .rt-row');
+      expect(await replies.first().innerText()).toContain('09:00');
+      expect(await replies.last().innerText()).toContain('10:00');
+      for (const time of ['09:00', '10:00']) {
+        expect(await graph.locator('[data-causal-branch]').getByRole('button', { name: new RegExp(time) }).count()).toBe(1);
+      }
       expect(await graph.locator('section').first().innerText()).toContain(title);
       const late = graph.locator('.rt-row').filter({ hasText: title });
       expect(await late.innerText()).not.toContain(body);
@@ -1684,7 +1706,10 @@ describe('已发布的演示、评论和交付布局', () => {
       await page.getByText('返回事件关系').click();
       await graph.getByRole('button', { name: '关闭' }).click();
       const nav = page.locator('.rt aside');
-      if (width === 375) await page.getByRole('button', { name: '时间导航' }).click();
+      if (width === 375) {
+        await page.getByRole('button', { name: '更多记录工具' }).click();
+        await page.getByRole('button', { name: '时间导航' }).click();
+      }
       await page.getByRole('button', { name: '查看 12/03 08:00 原提议' }).click();
       await page.getByText('定位到该事件').click();
       expect(await rows.count()).toBe(4);
@@ -1704,7 +1729,10 @@ describe('已发布的演示、评论和交付布局', () => {
       expect(await detail.innerText()).toContain('旧方案无需再验');
       expect(await detail.innerText()).not.toContain('待验收');
       await page.getByRole('dialog').getByRole('button', { name: '关闭' }).click();
-      if (width === 375) await page.getByRole('button', { name: '时间导航' }).click();
+      if (width === 375) {
+        await page.getByRole('button', { name: '更多记录工具' }).click();
+        await page.getByRole('button', { name: '时间导航' }).click();
+      }
       await page.getByRole('button', { name: new RegExp('^' + title + '\\s*12/04 11:00$') }).click();
       await expect.poll(() => scroll.evaluate(el => el.querySelector('[data-node="0"]')!.getBoundingClientRect().top - el.getBoundingClientRect().top),
         { timeout: 4000 }).toBeGreaterThan(1);
@@ -1831,6 +1859,16 @@ describe('已发布的演示、评论和交付布局', () => {
       expect(await dialog.locator('h2').allInnerTexts()).toEqual([currentScreen.name + ' · 返回区', currentScreen.name + ' · 页头']);
       const region = dialog.locator('.rt-coedit-group').first();
       expect(await region.innerText()).not.toContain('尚有冲突');
+      if (width === 320) {
+        const discussion = region.getByRole('button', { name: '打开原讨论' }).first();
+        await discussion.evaluate(el => el.scrollIntoView({ block: 'center' }));
+        const edges = await discussion.evaluate(el => {
+          const r = el.getBoundingClientRect();
+          return [-21.5, 21.5].map(dy =>
+            el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2 + dy)));
+        });
+        expect(edges).toEqual([true, true]);
+      }
       for (const title of ['原话 1', '原话 2', '查看附图', '此前记录']) {
         await region.locator('summary').filter({ hasText: title }).first().click();
       }
@@ -1842,6 +1880,95 @@ describe('已发布的演示、评论和交付布局', () => {
       expect(await dialog.count()).toBe(0);
       expect(commands.filter(c => c.type.startsWith('feedback.'))).toHaveLength(0);
     }, { viewport: { width, height: 812 } });
+  }, 30_000);
+
+  it.each([375, 1280])('记录 %i 宽从计划打开同轮图证，关闭后只恢复一次计划入口焦点', async width => {
+    const run: DesignRun = { id: 'RUN-plan', version: 2, createdAt: at, commit: second.sourceCommit,
+      taskId: 'task-plan', upgradeId: 'upgrade-plan', previewUrl: 'https://example.invalid', cells: [], verdict: 'failed',
+      issues: {}, visual: { 'page/phone-light': { imageId: 'actual', referenceImageId: 'design', checks: {}, by: author.id, at } } };
+    const draft = { ...historyDraft, frozen: 2, runs: [run], versions: [first, { ...second, acceptanceMode: 'objective' as const,
+      screens: [historyScreen('page', '核对计划')] }], recordSnapshot: {
+      projectId, designId: historyDraft.id, version: run.version, upgradeId: run.upgradeId, runId: run.id, taskId: run.taskId,
+      commit: run.commit, pairs: ['page/phone-light'], imageId: 'actual', referenceImageId: 'design',
+    } };
+    const input = { ...historyWorkspace, designs: [draft], permissions: { ...workspace.permissions, write: false } };
+    const css = await layoutStyles(design(`&design=${draft.id}&version=2&tab=log`, input),
+      [...draftHeaderStyles, 'web/src/pages/design-workspace/record-timeline.css']);
+    await withDesignBrowser(() => input, async page => {
+      await page.goto(browserDesignUrl({ design: draft.id, version: '2', tab: 'log' }));
+      await applyFixtureStyles(page, css);
+      const enter = page.locator('[data-accept-link]');
+      const proof = page.getByRole('dialog', { name: '同轮图证' });
+      await page.locator('[data-next]').click();
+      await enter.click();
+      await page.locator('[data-back-plan]').click();
+      expect(await enter.evaluate(el => el === document.activeElement)).toBe(true);
+      for (const exit of ['关闭', 'Escape', '返回后续计划', ...(width === 375 ? ['下拉'] : [])]) {
+        await enter.click();
+        await page.locator('[data-snapshot-proof]').click();
+        await proof.waitFor();
+        if (exit === '关闭') {
+          if (width === 375) {
+            const title = proof.locator('header > b');
+            const titlePixels = () => title.screenshot({ animations: 'disabled' });
+            const initial = await titlePixels();
+            const header = proof.locator('header');
+            const sheet = await header.evaluate(el => {
+              const rect = el.closest('dialog')!.getBoundingClientRect();
+              const handle = getComputedStyle(el, '::before');
+              return [rect.width, rect.bottom, el.getBoundingClientRect().height, handle.width, handle.height];
+            });
+            expect(sheet).toEqual([375, 812, 48, '36px', '4px']);
+            await header.evaluate(el => { el.style.willChange = 'transform'; });
+            try {
+              expect((await titlePixels()).equals(initial), '手机图证标题独立合成后字形位置应一致').toBe(true);
+            } finally {
+              await header.evaluate(el => { el.style.removeProperty('will-change'); });
+            }
+          }
+          // 原型把规划样式打进同一文件，正式站则可能在设计样式之后才加载它。
+          const appearance = () => page.evaluate(() => ({
+            title: getComputedStyle(document.querySelector('.dw-draft-heading h1')!).letterSpacing,
+            radius: getComputedStyle(document.querySelector('dialog[open] select')!).borderRadius,
+          }));
+          const before = await appearance();
+          await applyFixtureStyles(page, await readFile('web/src/pages/engineering-planning/planning.css', 'utf8'));
+          const after = await appearance();
+          if (width === 375) expect(after.title).toBe(before.title);
+          expect(after.radius).toBe(before.radius);
+        }
+        if (exit === 'Escape') await page.keyboard.press('Escape');
+        else if (exit === '下拉') {
+          const header = proof.locator('header');
+          const point = (await header.boundingBox())!;
+          const drag = async (distance: number) => {
+            await page.mouse.move(point.x + point.width / 2, point.y + 6);
+            await page.mouse.down();
+            await page.mouse.move(point.x + point.width / 2, point.y + 6 + distance, { steps: 5 });
+            await page.mouse.up();
+          };
+          await drag(30);
+          expect((await header.boundingBox())?.y).toBe(point.y);
+          await drag(90);
+        } else await proof.getByRole('button', { name: exit, exact: true }).click();
+        await proof.waitFor({ state: 'hidden' });
+        await expect.poll(() => new URL(page.url()).searchParams.get('recordProof'), { timeout: 1500 }).toBeNull();
+        expect(await enter.evaluate(el => el === document.activeElement), exit).toBe(true);
+        expect(await page.locator('.rt-scroll').evaluate(el => el.scrollTop)).toBeLessThanOrEqual(1);
+      }
+      await page.reload();
+      await applyFixtureStyles(page, css);
+      await enter.waitFor();
+      expect(await proof.count()).toBe(0);
+      expect(new URL(page.url()).searchParams.get('version')).toBe('2');
+      expect(await enter.evaluate(el => el === document.activeElement)).toBe(true);
+      await page.locator('[data-future]').click();
+      const search = page.locator('[data-search]');
+      await search.click();
+      await page.keyboard.press('Escape');
+      await page.getByRole('dialog').waitFor({ state: 'hidden' });
+      expect(await search.evaluate(el => el === document.activeElement)).toBe(true);
+    }, { viewport: { width, height: 812 }, reducedMotion: 'reduce' });
   }, 30_000);
 
   it.each([375, 1280])('记录 %i 宽从图证和判定依据查原话，保留原轮次与选中的画面', async width => {
@@ -1879,12 +2006,22 @@ describe('已发布的演示、评论和交付布局', () => {
       expect(await dialog.locator('.rt-body > .rt-text').innerText()).toContain('返回失去筛选');
       expect(await dialog.locator('.rt-role').innerText()).toBe('实现智能体');
       expect(await dialog.innerText()).not.toContain('首次复验不符');
-      await dialog.getByText('看前后文', { exact: true }).click();
+      const context = dialog.getByText('看前后文', { exact: true });
+      if (width === 375) {
+        await context.evaluate(el => el.scrollIntoView({ block: 'center' }));
+        const center = await context.evaluate(el => {
+          const r = el.getBoundingClientRect();
+          return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
+        });
+        await page.mouse.click(center.x, center.y + 21);
+        expect(await context.evaluate(el => el.closest('details')?.open)).toBe(true);
+      } else await context.click();
       expect(await dialog.innerText()).toContain('其他轮次');
       expect(await dialog.innerText()).toContain('下一步保留筛选');
       expect(await dialog.evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0);
       await button('返回同轮图证').click();
       expect(await dialog.locator('select').inputValue()).toBe('page/phone-light');
+      await dialog.locator('p').filter({ hasText: longName }).waitFor({ state: 'visible' });
       expect(await dialog.locator('select option:checked').innerText()).toMatch(/^手机浅色/);
       expect(await dialog.locator('p').filter({ hasText: longName }).isVisible()).toBe(true);
       expect(await dialog.evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0);
@@ -1987,11 +2124,13 @@ describe('已发布的演示、评论和交付布局', () => {
       await applyFixtureStyles(page, css);
       const scroll = page.locator('.rt-scroll');
       await scroll.waitFor();
+      if (width === 375) await page.getByRole('button', { name: '更多记录工具' }).click();
       await page.locator('[data-home]').click();
       await expect.poll(() => scroll.evaluate(el => el.scrollTop)).toBeGreaterThan(50);
       expect(await scroll.evaluate(el => el.clientWidth >= el.scrollWidth)).toBe(true);
       expect(await scroll.innerText()).not.toContain(currentComment.body);
       if (width === 375) {
+        await page.getByRole('button', { name: '更多记录工具' }).click();
         await page.getByRole('button', { name: '时间导航' }).click();
         const map = page.getByRole('dialog', { name: '时间导航' });
         expect(await map.getByText('时间导航', { exact: true }).count()).toBe(1);
@@ -2000,11 +2139,12 @@ describe('已发布的演示、评论和交付布局', () => {
       }
       await page.locator('[data-next]').click();
       await expect.poll(() => scroll.evaluate(el => el.scrollTop)).toBeLessThan(50);
+      if (width === 375) await page.getByRole('button', { name: '更多记录工具' }).click();
       await page.locator('[data-home]').click();
       await page.locator('[data-graph]').click();
       const branches = page.locator('.rt-lanes[data-causal-branch] button');
       expect(await branches.count()).toBe(2);
-      expect(await branches.first().innerText()).toContain('第一项调整');
+      expect(await branches.first().evaluate(button => (button.closest('.rt-excerpt') ?? button).textContent)).toContain('第一项调整');
       await branches.last().click();
       expect(await page.locator('dialog h3').first().innerText()).toBe('第二项调整');
       expect(await page.locator('dialog').innerText()).toContain(currentFeedback.body);
@@ -2255,6 +2395,66 @@ describe('已发布的演示、评论和交付布局', () => {
     });
   });
 
+  it('画板和无图稿件按可见区域绘制，离屏仍保留标题、打开链接及尺寸', async () => {
+    const frames = Array.from({ length: 4 }, (_, i) => ({
+      id: 'frame-' + i, code: 'A-' + i, title: '屏幕 ' + i, file: 'screen-' + i + '.html',
+      x: 900 * i, y: 0, width: 800, height: 600,
+    }));
+    const library: DesignWorkspace = {
+      ...workspace,
+      designs: Array.from({ length: 19 }, (_, i) => ({
+        id: 'DSN-art-' + i, projectId, comments: [], runs: [],
+        versions: [{ ...first, title: '无图稿件 ' + i, screens: [currentScreen], renders: undefined,
+          createdAt: new Date(Date.parse(at) - i * 2000).toISOString() }],
+      })),
+      boards: Array.from({ length: 19 }, (_, i) => ({
+        id: 'BRD-art-' + i, projectId, title: '设计画板 ' + i, author, visibility: 'team',
+        defaultLayout: 'row', deviceHint: '', frames, createdAt: at,
+        updatedAt: new Date(Date.parse(at) - i * 2000 - 1000).toISOString(),
+      })),
+    };
+    const css = await layoutStyles(design('', library), [...draftHeaderStyles, 'web/src/pages/design-workspace/design-board.css']);
+    for (const [width, observer] of [[1280, true], [390, true], [850, false]] as const) {
+      await withDesignBrowser(() => library, async (page, commands) => {
+        await page.route(url => url.pathname === '/design', route => route.fulfill({ contentType: 'text/html', body:
+          '<!doctype html><html data-theme="light"><head><meta charset="UTF-8"><style>' + css + '</style></head>' +
+          '<body><div id="root"></div><script src="/fixture-design.js"></script></body></html>',
+        }));
+        if (!observer) await page.addInitScript(() => Object.defineProperty(window, 'IntersectionObserver', { value: undefined }));
+        await page.goto(browserDesignUrl());
+        const art = page.locator('.dw-thumb svg:is(.db-board-svg-thumb,.db-doc-svg-thumb)');
+        await art.first().waitFor();
+        expect(await art.count()).toBe(38);
+        const firstArt = art.first(), lastArt = art.last();
+        await expect.poll(() => firstArt.locator('rect').count()).toBeGreaterThan(0);
+        const firstKind = await firstArt.getAttribute('class');
+        const lastKind = await lastArt.getAttribute('class');
+        expect(firstKind).not.toBe(lastKind);
+        const lastCard = page.locator('.dw-design-card').filter({ has: page.locator('svg.' + lastKind) }).last();
+        const href = await lastCard.locator('.dw-card-cover').getAttribute('href');
+        expect(href).toBeTruthy();
+        expect(await lastCard.locator('.dw-card-title').textContent()).toBeTruthy();
+        const size = () => lastArt.evaluate(el => [el.clientWidth, el.clientHeight]);
+        const before = await size();
+        expect(Math.min(...before)).toBeGreaterThan(0);
+        if (observer) expect(await lastArt.locator('*').count()).toBe(0);
+        else expect(await lastArt.locator('rect').count()).toBeGreaterThan(0);
+        await lastArt.scrollIntoViewIfNeeded();
+        const rect = lastArt.locator('rect').first();
+        await rect.waitFor({ state: 'attached' });
+        expect(await size()).toEqual(before);
+        expect(await lastCard.locator('.dw-card-cover').getAttribute('href')).toBe(href);
+        const fill = await rect.getAttribute('fill');
+        await page.evaluate(() => { document.documentElement.dataset.theme = 'dark'; });
+        await expect.poll(() => rect.getAttribute('fill')).not.toBe(fill);
+        await firstArt.scrollIntoViewIfNeeded();
+        expect(await firstArt.locator('rect').count()).toBeGreaterThan(0);
+        expect(await lastArt.locator('rect').count()).toBeGreaterThan(0);
+        expect(commands).toHaveLength(0);
+      }, { viewport: { width, height: 600 } });
+    }
+  }, 45_000);
+
   it('稿件封面只加载到邻近区域，跳到末尾能看到正确图片，往返与缺少观察器都可用', async () => {
     const drafts: DesignEntry[] = Array.from({ length: 24 }, (_, i) => ({
       id: 'DSN-cover-' + i, projectId, comments: [], runs: [], versions: [{
@@ -2285,16 +2485,31 @@ describe('已发布的演示、评论和交付布局', () => {
         const firstImage = images.first(), lastImage = images.last();
         const ready = (img: typeof firstImage) => img.evaluate((el: HTMLImageElement) => el.complete && el.naturalWidth > 0);
         await firstImage.scrollIntoViewIfNeeded();
-        await expect.poll(() => ready(firstImage)).toBe(true);
+        // 首图可能在滚动前已预取。滚动后新进入视口的卡片要等下一批观察器通知。
+        // 在原有等待窗口内检查首图和所有可见封面，布局变化也不能漏掉已见过的卡片。
+        const required = new Set<string>();
+        await expect.poll(async () => {
+          const covers = await images.evaluateAll(rows => rows.map(node => {
+            const img = node as HTMLImageElement;
+            const frame = img.closest('.cds-main')!.getBoundingClientRect();
+            const bounds = img.getBoundingClientRect();
+            return {
+              id: img.closest('[data-testid^="design-card-DSN-cover-"]')!.getAttribute('data-testid')!.split('-').pop()!,
+              visible: bounds.top < frame.bottom && bounds.bottom > frame.top,
+              src: img.getAttribute('src'),
+              loaded: img.complete && img.naturalWidth > 0,
+            };
+          }));
+          for (const cover of covers) if (cover.visible) required.add(cover.id);
+          return {
+            count: covers.length,
+            visible: covers.some(cover => cover.visible),
+            pending: covers.filter((cover, index) => (index === 0 || required.has(cover.id))
+              && (!cover.loaded || !cover.src?.endsWith('/cover-light-' + cover.id))),
+          };
+        }, { message: `${width}px 可见稿件应各自加载对应的浅色封面` }).toEqual({ count: drafts.length, visible: true, pending: [] });
         const lastId = (await cards.last().getAttribute('data-testid'))!.split('-').pop();
         const expected = 'cover-light-' + lastId;
-        const near = await images.evaluateAll(rows => rows.filter(img => {
-          const frame = img.closest('.cds-main')!.getBoundingClientRect();
-          const bounds = img.getBoundingClientRect();
-          return bounds.top < frame.bottom && bounds.bottom > frame.top;
-        }).map(img => img.getAttribute('src')));
-        expect(near.length).toBeGreaterThan(0);
-        expect(near.every(url => url?.includes('/cover-light-'))).toBe(true);
         if (observer) {
           expect(await lastImage.getAttribute('src')).toBeNull();
           expect(reads).not.toContain(expected);
@@ -2543,6 +2758,111 @@ describe('设计的导航与状态', () => {
     });
   });
 
+  it('记录原话的多列表格在手机逐行可读，桌面保留表头和原链接', async () => {
+    const body = ['请复核日期', '', '| 现在 | 改成 | 例外 | **怎么查** |', '| --- | --- | --- | --- |',
+      '| 确认后仍待复看 | 回到同一条记录 | 暂无结论的画面 | [查看依据](/design?topic=proof) |',
+      '| 窄屏 | 保留原文 | 调整为长标题时也应能读到末尾 | 一条足够长的文字用于复核长内容 |'].join('\n');
+    const draft = { ...historyDraft, feedback: [{ ...currentFeedback, body }] };
+    const input = { ...historyWorkspace, designs: [draft] };
+    const params = { design: draft.id, version: '2', tab: 'log' };
+    const css = await layoutStyles(design('&' + new URLSearchParams(params), input),
+      [...draftHeaderStyles, 'web/src/lib/markdown-table.css', 'web/src/pages/design-workspace/record-timeline.css']);
+    await withDesignBrowser(() => input, async page => {
+      await page.goto(browserDesignUrl(params));
+      await applyFixtureStyles(page, css);
+      await page.locator('[data-search]').click();
+      await page.getByRole('searchbox').fill('复核日期');
+      await page.locator('dialog [data-row]').first().click();
+      const table = page.locator('dialog .markdown-table-scroll');
+      await table.waitFor();
+      expect(await table.locator('th').allTextContents()).toEqual(['现在', '改成', '例外', '怎么查']);
+      expect(await table.locator('tbody td').count()).toBe(8);
+      for (const width of [320, 375, 1280]) {
+        await page.setViewportSize({ width, height: 812 });
+        const layout = await table.evaluate(el => {
+          const [first, last] = [el.querySelector('td')!, el.querySelector('td:last-child')!].map(cell => cell.getBoundingClientRect());
+          const box = el.closest('.rt-body')!.getBoundingClientRect();
+          return { fits: el.scrollWidth <= el.clientWidth + 1 && last.right <= box.right + 1 && first.left >= box.left - 1,
+            stacked: last.top >= first.bottom,
+            label: getComputedStyle(el.querySelector('td:last-child')!, '::before').content };
+        });
+        expect.soft(layout.fits, String(width)).toBe(true);
+        expect.soft(layout.stacked).toBe(width < 768);
+        if (width < 768) expect.soft(layout.label).toContain('怎么查');
+        const link = table.getByRole('link', { name: '查看依据' });
+        expect(await link.getAttribute('href')).toBe('/design?topic=proof');
+        await link.click({ trial: true });
+      }
+    }, { viewport: { width: 375, height: 812 } });
+  }, 30_000);
+
+  it('手机从记录打开导航与设计延续档案，44 像素触区的边缘仍命中原操作', async () => {
+    const longTitle = '切换稿件后仍需保留上个版本的反馈记录和来源，能从原来的位置读到完整的长标题、处理进展和下一步';
+    const general = { ...currentFeedback, screenId: undefined, id: 'FDB-fixture-general', title: longTitle };
+    const input = { ...historyWorkspace, designs: [{ ...historyDraft, feedback: [...(historyDraft.feedback ?? []), general] }] };
+    const params = { design: historyDraft.id, version: '2', tab: 'log' };
+    const css = await layoutStyles(design('&' + new URLSearchParams(params), input),
+      [...draftHeaderStyles, 'web/src/styles/cds-borderless-surface.css', 'web/src/pages/design-workspace/design-control.css',
+        'web/src/pages/design-workspace/design-archive.css', 'web/src/pages/design-workspace/record-timeline.css']);
+    await withDesignBrowser(() => input, async page => {
+      await page.goto(browserDesignUrl(params));
+      await applyFixtureStyles(page, css);
+      // 手指落在按钮旁边时浏览器可能吸附到最近按钮，直接核对落点并用精确指针触发。
+      const checkTargets = async (selector: string) => {
+        const nodes = page.locator(selector);
+        expect(await nodes.count(), selector).toBeGreaterThan(0);
+        for (const node of await nodes.all()) {
+          await node.evaluate(el => el.scrollIntoView({ block: 'center' }));
+          const target = await node.evaluate(el => {
+            const r = el.getBoundingClientRect();
+            const x = r.x + r.width / 2, y = r.y + r.height / 2;
+            const hits = [-21.5, 0, 21.5].every(dx => [-21.5, 0, 21.5].every(dy =>
+              el.contains(document.elementFromPoint(x + dx, y + dy))));
+            return { name: el.getAttribute('aria-label') || el.id || el.textContent, hits };
+          });
+          expect.soft(target.hits, String(target.name)).toBe(true);
+        }
+      };
+      await page.locator('.cds-topbar-burger').click();
+      const close = page.getByRole('button', { name: '关闭导航' });
+      await close.click({ trial: true });
+      await checkTargets('.cds-mobile-drawer-panel :is(.cds-rail-item, .cds-site-notice-trigger)');
+      await checkTargets('.cds-mobile-drawer-head .cds-icon-button');
+      const corner = await close.boundingBox();
+      await page.mouse.click(corner!.x + corner!.width / 2 + 21, corner!.y + corner!.height / 2 + 21);
+      await page.locator('.cds-mobile-drawer.is-open').waitFor({ state: 'detached' });
+
+      await page.locator('[data-archive]').click();
+      const details = page.locator('dialog .da-material');
+      await details.waitFor();
+      await checkTargets('dialog .da summary:visible');
+      await checkTargets('dialog #da-screen');
+      const summary = details.locator('summary');
+      await summary.scrollIntoViewIfNeeded();
+      const box = await summary.boundingBox();
+      await page.mouse.click(box!.x + box!.width / 2, box!.y + box!.height / 2 - 21);
+      expect(await details.evaluate(node => node.hasAttribute('open'))).toBe(true);
+      await checkTargets('dialog .da-material button.da-link');
+      expect(await page.locator('#da-screen').evaluate(node => node.getBoundingClientRect().height)).toBeGreaterThanOrEqual(44);
+
+      await page.setViewportSize({ width: 320, height: 640 });
+      await page.locator('dialog .da summary').filter({ hasText: '其他未结反馈' }).click();
+      const title = page.locator('dialog .da-link').filter({ hasText: longTitle });
+      expect(await title.locator('span').getAttribute('title')).toContain(longTitle);
+      expect(await title.evaluate(el => el.getBoundingClientRect().height)).toBeLessThanOrEqual(36);
+      await checkTargets('dialog .da details:last-child button.da-link');
+      await page.locator('dialog [data-close]').click();
+      await page.locator('[data-all]').click();
+      await page.locator('[data-record-menu]').click();
+      await page.locator('dialog [data-time-index]').click();
+      const jump = page.locator('dialog [data-jump]').filter({ hasText: longTitle.slice(0, 10) });
+      expect(await jump.locator('span').getAttribute('title')).toContain(longTitle);
+      expect(await jump.evaluate(el => el.getBoundingClientRect().height)).toBeLessThanOrEqual(36);
+      expect(await jump.locator('small').isVisible()).toBe(true);
+      await checkTargets('dialog nav [data-jump]');
+    }, { viewport: { width: 375, height: 812 }, hasTouch: true, isMobile: true, reducedMotion: 'reduce' });
+  }, 30_000);
+
   it('记录工具复用稿件页头，手机和桌面都能切换记录、打开旧入口和选版', async () => {
     const input = { ...historyWorkspace, designs: [historyDraft] };
     const params = { design: historyDraft.id, version: '2', tab: 'log' };
@@ -2555,9 +2875,66 @@ describe('设计的导航与状态', () => {
       await tools.waitFor();
       expect(await page.locator('.rt .rt-top').count()).toBe(0);
       expect(await page.getByRole('combobox', { name: '稿件版本' }).count()).toBe(1);
-      for (const width of [320, 375, 768, 853, 1024, 1280, 1440]) {
+      for (const width of [320, 360, 375, 390, 430, 640, 736, 767, 768, 853, 1024, 1280, 1440]) {
         await page.setViewportSize({ width, height: 800 });
-        if (width <= 375) expect.soft((await tools.boundingBox())?.height, String(width)).toBeLessThanOrEqual(44);
+        await expect.poll(() => tools.locator('[data-record-menu]').count()).toBe(width < 768 ? 1 : 0);
+        if (width < 768) expect.soft((await tools.boundingBox())?.height, String(width)).toBeLessThanOrEqual(44);
+        const sizes = await tools.locator('button').evaluateAll(nodes => nodes.map(node => {
+          const { top, bottom, height } = node.getBoundingClientRect();
+          return { top, bottom, height };
+        }).filter(rect => rect.height > 0));
+        expect(sizes.length).toBeGreaterThan(2);
+        for (const key of ['top', 'bottom', 'height'] as const) {
+          const edges = sizes.map(rect => rect[key]);
+          expect.soft(Math.max(...edges) - Math.min(...edges), width + ' ' + key).toBeLessThanOrEqual(1);
+        }
+        if (width < 768) {
+          expect.soft(sizes.every(rect => rect.height >= 34 && rect.height <= 36)).toBe(true);
+          const tabs = await page.locator('.rt-bar .dw-tab').evaluateAll(nodes => nodes.map(node => {
+            const rect = node.getBoundingClientRect();
+            const badge = node.querySelector('.dw-tab-todo');
+            return { center: rect.y + rect.height / 2,
+              clipped: badge && (badge.scrollWidth > badge.clientWidth + 1 || badge.getBoundingClientRect().right > rect.right + 1) };
+          }));
+          expect.soft(tabs.length).toBeGreaterThan(0);
+          for (const tab of tabs) {
+            expect.soft(Math.abs(tab.center - (sizes[0].top + sizes[0].bottom) / 2), String(width)).toBeLessThanOrEqual(1);
+            expect.soft(tab.clipped, String(width)).toBeFalsy();
+          }
+          const misses = await page.locator('.rt-tools button, .rt-bar .dw-tab').evaluateAll(nodes => nodes.filter(node => {
+            const r = node.getBoundingClientRect();
+            if (!r.width) return false;
+            const x = r.x + r.width / 2, y = r.y + r.height / 2;
+            return [-21, 0, 21].some(dx => [-21, 0, 21].some(dy => !node.contains(document.elementFromPoint(x + dx, y + dy))));
+          }).map(node => node.getAttribute('aria-label')));
+          expect.soft(misses, String(width)).toEqual([]);
+          const top = await page.locator('.cds-topbar .dw-mobile-draft').evaluate(bar => {
+            const shell = bar.closest('.cds-topbar')!;
+            const bottom = document.querySelector('.rt-bar')!.getBoundingClientRect().bottom;
+            const misses = [...shell.querySelectorAll<HTMLElement>(
+              '.cds-topbar-burger, .dw-crumb a, .dw-crumb select, select.dw-version-select, .dw-draft-actions > button, .dw-info > summary'
+            )].filter(el => {
+              const box = el.getBoundingClientRect();
+              if (!box.width) return false;
+              return [-21.5, 0, 21.5].some(dx => [-21.5, 0, 21.5].some(dy =>
+                !el.contains(document.elementFromPoint(box.x + box.width / 2 + dx, box.y + box.height / 2 + dy))));
+            }).map(el => el.getAttribute('aria-label'));
+            const select = bar.querySelector('select.dw-version-select')!;
+            const hit = select.getBoundingClientRect();
+            const frame = select.closest('.dw-version-select-shell')!.getBoundingClientRect();
+            const status = bar.querySelector('.dw-draft-heading .dw-status')!;
+            return { bottom, misses, center: Math.abs(hit.y + hit.height / 2 - frame.y - frame.height / 2), height: hit.height,
+              statusSize: parseFloat(getComputedStyle(status).fontSize) };
+          });
+          expect.soft(top.bottom, String(width)).toBeLessThanOrEqual(112);
+          expect.soft(await page.locator('.cds-topbar .dw-crumb-mobile:visible').count(), String(width)).toBe(width < 640 ? 1 : 0);
+          expect.soft(await page.locator('.rt article > time:visible').count(), String(width)).toBe(0);
+          expect.soft(await page.locator('.rt article > small > .rt-mobile:visible').count(), String(width)).toBeGreaterThan(0);
+          expect.soft(top.misses, String(width)).toEqual([]);
+          expect.soft(top.statusSize, String(width)).toBeGreaterThanOrEqual(12);
+          expect.soft(top.height, String(width)).toBeGreaterThanOrEqual(44);
+          expect.soft(top.center, String(width)).toBeLessThanOrEqual(1);
+        }
         const result = await page.locator('.rt-bar').evaluate(head => {
           const bounds = head.getBoundingClientRect();
           const rects = [...head.querySelectorAll('button,select,summary')].map(el => el.getBoundingClientRect())
@@ -2574,16 +2951,31 @@ describe('设计的导航与状态', () => {
         expect.soft(result.obscured, String(width)).toBe(false);
         expect.soft(result.overlap, String(width)).toBe(false);
         expect.soft(result.overflow, String(width)).toBe(false);
-        expect.soft(result.height, String(width)).toBeLessThanOrEqual(width >= 1021 ? 48 : width >= 768 ? 92 : 162);
+        expect.soft(result.height, String(width)).toBeLessThanOrEqual(width >= 1021 ? 48 : width >= 768 ? 92 : 112);
       }
       await page.setViewportSize({ width: 375, height: 812 });
+      await page.getByLabel('更多稿件操作', { exact: true }).click();
+      const info = page.getByRole('dialog', { name: '稿件信息和操作' });
+      await info.waitFor();
+      expect(await info.evaluate(el => {
+        const { x, y, width } = el.getBoundingClientRect();
+        return el.contains(document.elementFromPoint(x + width / 2, y + 30))
+          && getComputedStyle(el).backgroundColor !== 'rgba(0, 0, 0, 0)' && el.scrollWidth <= el.clientWidth + 1;
+      })).toBe(true);
+      await page.getByLabel('更多稿件操作', { exact: true }).click();
       await tools.locator('[data-all]').click();
       expect(await page.locator('.rt-scroll').getAttribute('data-view')).toBe('all');
       await tools.locator('[data-key]').click();
-      await tools.getByRole('button', { name: '按版本' }).click();
+      const menu = tools.getByRole('button', { name: '更多记录工具' });
+      await menu.click();
+      await page.keyboard.press('Escape');
+      await expect.poll(() => menu.evaluate(el => el === document.activeElement)).toBe(true);
+      await menu.click();
+      await page.getByRole('dialog', { name: '记录工具' }).getByRole('button', { name: '按版本' }).click();
       await page.waitForURL(url => url.searchParams.get('log') === 'versions');
       await page.getByRole('tablist', { name: '记录' }).getByRole('tab', { name: '关键决策' }).click();
-      await tools.getByRole('button', { name: '反馈和资料' }).click();
+      await menu.click();
+      await page.getByRole('dialog', { name: '记录工具' }).getByRole('button', { name: '反馈和资料' }).click();
       await page.waitForURL(url => url.searchParams.get('log') === 'delivery');
     });
   }, 30_000);
@@ -2642,8 +3034,12 @@ describe('设计的导航与状态', () => {
     const holder = { id: 'art', label: '设计', kind: 'design-agent' as const };
     const from = { id: 'build', label: '实现', kind: 'impl-agent' as const };
     draft.recordDeployment = { ...draft.recordDeployment!, version: 1, target: 'installed', status: 'changed', runId: 'old' };
-    const next = () => text(design(`&design=${draft.id}&version=1&tab=log`, { ...workspace, designs: [draft] })
-      .split('data-node="-1"')[1].split('data-next')[1].split('</button>')[0]);
+    const next = () => {
+      const card = design(`&design=${draft.id}&version=1&tab=log`, { ...workspace, designs: [draft] })
+        .split('data-node="-1"')[1].split('class="rt-next"')[1].split('</div>')[0];
+      expect(card).toContain('data-next');
+      return text(card);
+    };
     draft.control = { state: 'waiting', control: { id: 'turn', givenAt: at, holder, from, note: '旧提交直接签收' },
       text: '', events: [], needsAttention: false };
     expect(next()).toMatch(/设计智能体.*先接收.*实现智能体.*仅重查变化项/);
@@ -2995,7 +3391,9 @@ it('多人追加画框后演示仍能直达最后一帧，切换和变宽变窄�
       projectId, ...(new URL(route.request().url()).pathname.endsWith('/boards') ? { boards: [list] } : { board }),
     } }));
     await page.goto(browserDesignUrl({ board: board.id, frame: 'E40', mode: 'present' }));
-    await page.getByTestId('present-board-heading').waitFor();
+    await page.getByTestId('present-mobile-topbar').waitFor();
+    const switcher = page.getByTestId('present-sheet-switcher');
+    expect(await switcher.innerText()).toContain(board.title);
     await applyFixtureStyles(page, css);
     const check = async (code: string) => {
       const tab = page.getByTestId('present-tab-' + code);
@@ -3036,15 +3434,38 @@ it('多人追加画框后演示仍能直达最后一帧，切换和变宽变窄�
       });
     };
     await check('E40');
+    // 跨屏首尾切换不得先展示选中态，再用多帧动画穿越整条胶片。
+    await page.getByTestId('present-tab-E1').evaluate(tab => {
+      const observer = new MutationObserver(() => {
+        if (tab.getAttribute('aria-pressed') !== 'true') return;
+        const track = tab.parentElement!.getBoundingClientRect();
+        const active = tab.getBoundingClientRect();
+        tab.dataset.visibleOnSelection = String(active.left >= track.left - 2 && active.right <= track.right + 2);
+        observer.disconnect();
+      });
+      observer.observe(tab, { attributes: true, attributeFilter: ['aria-pressed'] });
+    });
     await page.getByTestId('present-next-btn').click();
     await check('E1');
+    expect(await page.getByTestId('present-tab-E1').getAttribute('data-visible-on-selection')).toBe('true');
     await page.getByTestId('present-prev-btn').click();
     await check('E40');
     for (const width of [1440, 1181, 820, 320]) {
       await page.setViewportSize({ width, height: 812 });
+      if (width === 1440) {
+        expect(await page.getByTestId('present-board-heading').innerText()).toBe(board.title);
+      }
       await check('E40');
     }
-    await page.getByTestId('present-fit-toggle-btn').click();
+    // 320 px 时缩放入口在手机顶栏的切换面板内。
+    await switcher.click();
+    const sheet = page.getByTestId('present-mobile-sheet');
+    await sheet.waitFor();
+    expect(await switcher.getAttribute('aria-expanded')).toBe('true');
+    await sheet.getByTestId('present-fit-toggle-btn').click();
+    await sheet.getByRole('button', { name: '关闭', exact: true }).click();
+    await sheet.waitFor({ state: 'hidden' });
+    expect(await switcher.getAttribute('aria-expanded')).toBe('false');
     await expect.poll(() => page.locator('.db-present-stage-box').evaluate(box =>
       box.getBoundingClientRect().left >= 0 && box.getBoundingClientRect().height === 812)).toBe(true);
   }, { viewport: { width: 375, height: 812 } });
@@ -4122,6 +4543,115 @@ describe('工程规划与设计 V2 前端回归', () => {
     expect(html).toContain('实施基线');
     expect(html).toContain(unboundTitle);
   });
+
+  it('框架历史按版本说明中的完整视口宽度标注窄屏，避免匹配更大宽度的尾数', () => {
+    const input = structuredClone(workspace);
+    const tags = (note: string) => {
+      input.frameworks[0].versions[1].note = note;
+      return design(`&framework=${frameworkId}&version=2&tab=history`, input).includes('>窄屏可达</span>');
+    };
+    expect(tags('适配 375px 手机')).toBe(true);
+    expect(tags('适配 375 px 手机')).toBe(true);
+    expect(tags('支持窄屏和触控')).toBe(true);
+    expect(tags('桌面 1375px，间距 1.375px')).toBe(false);
+  });
+
+  it('框架更多工具随触发按钮避边，缩放后可键盘返回且点击菜单项不被外部关闭拦截', async () => {
+    await withDesignBrowser(() => workspace, async (page, commands) => {
+      await page.goto(browserDesignUrl({ framework: frameworkId, version: '2' }));
+      const trigger = page.getByRole('button', { name: '更多工具' });
+      await trigger.waitFor();
+      await applyFixtureStyles(page, await layoutStyles(await page.content(), [
+        ...draftStyles, 'web/src/pages/design-workspace/design-framework-v2.css',
+      ]));
+      const menu = page.getByRole('menu');
+      const scaffold = menu.getByRole('menuitem', { name: /生成脚手架/ });
+      await trigger.click();
+      await scaffold.waitFor();
+      for (const [width, height, theme] of [[1440, 900, 'dark'], [340, 600, 'light']] as const) {
+        await page.setViewportSize({ width, height });
+        await page.evaluate(value => { document.documentElement.dataset.theme = value; }, theme);
+        await trigger.scrollIntoViewIfNeeded();
+        await expect.poll(() => menu.evaluate(node => {
+          const rect = node.getBoundingClientRect();
+          return rect.left >= 7 && rect.right <= innerWidth - 7 && rect.top >= 7 && rect.bottom <= innerHeight - 7
+            && node.scrollWidth <= node.clientWidth + 1
+            && node.contains(document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2));
+        })).toBe(true);
+        if (process.env.CDS_FRAMEWORK_EVIDENCE_DIR) await page.screenshot({
+          path: path.join(process.env.CDS_FRAMEWORK_EVIDENCE_DIR, 'framework-more-' + theme + '.png'),
+        });
+      }
+      await page.keyboard.press('Home');
+      expect(await menu.getByRole('menuitem').first().evaluate(el => document.activeElement === el)).toBe(true);
+      await page.keyboard.press('Escape');
+      await menu.waitFor({ state: 'detached' });
+      expect(await trigger.evaluate(el => document.activeElement === el)).toBe(true);
+      await trigger.click();
+      await scaffold.click();
+      await page.getByTestId('copy-framework-mcp-template').waitFor();
+      expect(await menu.count()).toBe(0);
+      expect(commands).toHaveLength(0);
+    }, { viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' });
+  }, 25_000);
+
+  it('采用页缩到窄屏收起框架工具时同时关闭浮层，再次展开不残留旧菜单', async () => {
+    await withDesignBrowser(() => workspace, async (page, commands) => {
+      await page.goto(browserDesignUrl({ framework: frameworkId, version: '2', tab: 'adoption' }));
+      const trigger = page.getByRole('button', { name: '更多工具' });
+      const menu = page.getByRole('menu', { name: '更多工具' });
+      await trigger.waitFor();
+      await applyFixtureStyles(page, await layoutStyles(await page.content(), [
+        ...draftStyles, 'web/src/pages/design-workspace/design-framework-v2.css',
+      ]));
+      await trigger.click();
+      await menu.waitFor();
+      await page.setViewportSize({ width: 375, height: 812 });
+      await trigger.waitFor({ state: 'hidden' });
+      await expect.poll(() => menu.count()).toBe(0);
+      await page.getByRole('button', { name: '框架工具', exact: true }).click();
+      await trigger.waitFor();
+      expect(await trigger.getAttribute('aria-expanded')).toBe('false');
+      expect(commands).toHaveLength(0);
+    }, { viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' });
+  }, 25_000);
+
+  it('全屏框架切换菜单在矮屏内可滚动，退出恢复焦点，切换清除旧版本', async () => {
+    const input = structuredClone(workspace);
+    input.frameworks.push(...Array.from({ length: 16 }, (_, i) => ({
+      ...input.frameworks[0], id: 'FW-option-' + i,
+      versions: input.frameworks[0].versions.map(v => ({ ...v, title: '项目框架 ' + i })),
+    })));
+    await withDesignBrowser(() => input, async (page, commands) => {
+      await page.goto(browserDesignUrl({ mode: 'canvas', framework: frameworkId, version: '1' }));
+      const trigger = page.getByTestId('canvas-fw-switcher');
+      await trigger.waitFor();
+      await applyFixtureStyles(page, await layoutStyles(await page.content(), [
+        ...draftStyles, 'web/src/pages/design-workspace/design-framework-v2.css',
+      ]));
+      const menu = page.getByRole('menu', { name: '切换系统设计框架' });
+      await trigger.click();
+      await menu.waitFor();
+      expect(await menu.getByRole('menuitem').count()).toBe(input.frameworks.length);
+      await expect.poll(() => menu.evaluate(node => {
+        const box = node.getBoundingClientRect();
+        return node.hasAttribute('data-cds-anchored-popover') && box.left >= 7 && box.right <= innerWidth - 7 &&
+          box.top >= 7 && box.bottom <= innerHeight - 7 && node.scrollHeight > node.clientHeight;
+      })).toBe(true);
+      await page.keyboard.press('Tab');
+      expect(await menu.getByRole('menuitem').first().evaluate(el => el === document.activeElement)).toBe(true);
+      await page.keyboard.press('Escape');
+      await menu.waitFor({ state: 'detached' });
+      expect(await trigger.evaluate(el => el === document.activeElement)).toBe(true);
+      await trigger.click();
+      await menu.getByTestId('canvas-sys-FW-option-15').click();
+      await menu.waitFor({ state: 'detached' });
+      await expect.poll(() => new URL(page.url()).searchParams.get('framework')).toBe('FW-option-15');
+      expect(new URL(page.url()).searchParams.has('version')).toBe(false);
+      expect(await trigger.innerText()).toContain('项目框架 15');
+      expect(commands).toHaveLength(0);
+    }, { viewport: { width: 1366, height: 320 }, reducedMotion: 'reduce' });
+  }, 25_000);
 
   it('已发布框架待采用时可读，保留模块默认和稿件绑定，成员采用后才提示升级', async () => {
     const input = structuredClone(workspace);

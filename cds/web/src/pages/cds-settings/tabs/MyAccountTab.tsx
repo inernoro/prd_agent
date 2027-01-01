@@ -3,6 +3,7 @@ import { Github, KeyRound, ShieldCheck } from 'lucide-react';
 import { MyAccountSkeleton } from '@/components/skeletons/SettingsCatalogSkeletons';
 
 import { Button } from '@/components/ui/button';
+import { MotionLink } from '@/components/layout/RouteMotion';
 import { ConfirmAction } from '@/components/ui/confirm-action';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { apiRequest, apiUrl, changeMyPassword, listUsers, type CdsAuthPublicStatus, type CdsPublicUser } from '@/lib/api';
@@ -125,7 +126,11 @@ export function MyAccountTab({ loginMethods, accountProviders }: {
   }
   return (
     <div className="space-y-6">
-      <Section title="我的账号">
+      <Section title="我的账号" actions={user.authProvider !== 'legacy' && (
+        <Button asChild variant="outline" className="cds-touch-target">
+          <MotionLink to="/personal-settings">我的设备</MotionLink>
+        </Button>
+      )}>
         {activated ? <p role="status" className="mb-3 text-sm text-ok-ink">账号已激活。下次可使用 {bindingLabel} 登录。</p> : null}
         <div className="flex min-w-0 flex-wrap items-start gap-3 rounded-lg border border-border bg-card p-4">
           <span className="grid size-10 shrink-0 place-items-center rounded-full bg-accent text-foreground" aria-hidden="true">{Array.from(user.name || handle)[0]}</span>

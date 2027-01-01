@@ -8,7 +8,8 @@
  *   4. 目标忙 / 版本没变被记成 failed，把连续失败计数推向自动停用（见 skip 用例）。
  * 每条都配了反向断言：把判据改掉用例必须变红，否则它是空跑的绿灯。
  */
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import type { MapMainEvidence } from '../../src/services/map-main-release.js';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -178,6 +179,319 @@ describe('定时发布 · release 动作', () => {
     targetId: 'target-prod',
     source: { kind: 'branch', branchId: 'b1' },
     ...extra,
+  });
+
+  describe('MAP 主线累计核对', () => {
+    const action = { type: 'release', source: { kind: 'branch', branchId: 'b1' }, targetId: 'target-prod' } as const;
+    const schedule = { type: 'interval', intervalMinutes: 5 } as const;
+    const head = 'c'.repeat(40);
+    const repository = 'inernoro/prd_agent';
+    const tip = { sha: head, paths: ['prd-admin/src/mobile.ts', 'cds/src/server.ts'], message: '只修复 CDS 检查' };
+    const deploy = vi.fn(async () => {});
+    const version = vi.fn(async () => true);
+    const git = { mainAdvance: vi.fn(async () => tip), includes: vi.fn(async () => true) };
+    const workflow = vi.fn(async (_branch: unknown, _sha: string, file: string) => ({ ok: true, message: file, runId: 123 }));
+    const evidence: MapMainEvidence = { git, version, workflow, deployPreview: deploy };
+    const branch = () => stateService.getBranch('b1')!;
+    const target = () => stateService.getReleaseTarget('target-prod')!;
+    const runtime = (sha: string) => {
+      branch().services = { web: { status: 'running', deployedImage: 'web:sha-' + sha, profileId: 'web' } } as never;
+    };
+    const tick = async () => {
+      const job = stateService.getScheduledJob('job_release')!;
+      await service.tick(new Date(job.nextRunAt!));
+      return stateService.getScheduledJob(job.id)!.lastScheduledRun;
+    };
+
+    beforeEach(() => {
+      vi.clearAllMocks();
+      Object.assign(stateService.getProject('demo')!, { gitDefaultBranch: 'main', githubRepoFullName: repository,
+        githubInstallationId: 3, githubAutoDeploy: true });
+      Object.assign(branch(), { pinnedCommit: undefined, githubCommitSha: COMMIT_B, githubRepoFullName: repository,
+        githubInstallationId: 3, ciImageStatus: 'ready', ciTargetSha: COMMIT_B });
+      runtime(COMMIT_B);
+      Object.assign(target(), { environment: 'production', isCanonical: true, projectIdentity: { repository } });
+      target().ssh!.healthcheckUrl = 'https://map.example.com/api/version';
+      const profiles = [{ id: 'web', buildScope: ['prd-admin/**'], activeDeployMode: 'ci', deployModes: { ci: { prebuilt: true } } }];
+      vi.spyOn(stateService, 'getBuildProfilesForProject').mockReturnValue(profiles as never);
+      vi.spyOn(stateService, 'getEffectiveProfilesForBranch').mockReturnValue(profiles as never);
+      vi.spyOn(stateService, 'getPreviewModeFor').mockReturnValue('multi');
+      seedSuccessfulRun('target-prod', COMMIT_A, 'rel_formal');
+      service = new ScheduledJobService({
+        stateService, shell: new MockShellExecutor(), release, mapMain: evidence,
+        publishEvent: (type, data) => { events.push({ type, data }); },
+        config: { masterPort: 9900, repoRoot: tmpDir, previewDomain: 'preview.test' }, releasePollIntervalMs: 1,
+      });
+      makeJob(action, { schedule });
+    });
+
+    it('MAP 改动时主线红灯，后续仅 CDS 修复后绿灯，先跟进预览再发布一次同 SHA', async () => {
+      workflow.mockResolvedValueOnce({ ok: false, message: 'ci.yml failed', runId: 42 });
+      await tick();
+      expect(deploy).not.toHaveBeenCalled();
+      expect(release.calls.startRelease).toHaveLength(0);
+      await tick();
+      expect(git.mainAdvance).toHaveBeenCalledWith('demo', COMMIT_A);
+      expect(workflow.mock.calls.slice(-3).map(([, sha, file]) => [sha, file]))
+        .toEqual(['ci.yml', 'branch-image.yml', 'web-latest-pages.yml'].map(file => [head, file]));
+      expect(deploy).toHaveBeenCalledWith('b1', head);
+      expect(branch().githubCommitSha).toBe(head);
+      expect(branch().ciWorkflowRunUrl).toBe('https://github.com/inernoro/prd_agent/actions/runs/123');
+      await tick();
+      expect(release.calls.startRelease).toHaveLength(0);
+      expect(deploy).toHaveBeenCalledTimes(1);
+      branch().lastDeployDispatchAt = '2026-01-01T00:00:00Z';
+      runtime(head);
+      await tick();
+      expect(release.calls.startRelease).toHaveLength(1);
+      const input = release.calls.startRelease[0];
+      expect(input).toMatchObject({ branchId: 'b1', expectedCommitSha: head, operator: scheduledReleaseOperator('job_release') });
+      expect(input.assertDispatchAllowed).not.toThrow();
+      branch().pinnedCommit = COMMIT_B;
+      expect(input.assertDispatchAllowed).toThrow();
+      branch().pinnedCommit = undefined;
+      seedSuccessfulRun('target-prod', head, 'rel_formal_new');
+      await tick();
+      expect(release.calls.startRelease).toHaveLength(1);
+    });
+
+    const diskFailure = () => {
+      const baseline = stateService.getReleaseRun('rel_formal')!;
+      baseline.finishedAt = '2026-07-29T00:01:00.000Z';
+      return stateService.addReleaseRun({
+        ...baseline, releaseId: 'rel_disk', previousReleaseId: baseline.releaseId, commitSha: COMMIT_B,
+        artifact: { ...baseline.artifact, commitSha: COMMIT_B }, status: 'failed',
+        startedAt: '2026-07-29T00:02:00.000Z', finishedAt: '2026-07-29T00:03:00.000Z',
+        failure: { phase: 'deploy', code: 'runtime.process.crashed', retryable: false,
+          owner: 'unknown', summary: 'ssh exec exit=1', evidenceRefs: [] },
+        logs: [{ level: 'info', phase: 'deploy', at: '2026-07-29T00:02:15.000Z', seq: 1,
+          message: 'ERROR: production release requires at least 4096MB free on /; available=3805MB target=.' }],
+      });
+    };
+
+    it('磁盘拦截后从线上成功版计算差异，待新提交预览就绪再走完整预检，保留原失败记录', async () => {
+      const failed = diskFailure();
+      await tick();
+      expect(git.mainAdvance).toHaveBeenCalledWith('demo', COMMIT_A);
+      expect(git.includes).toHaveBeenCalledWith('demo', COMMIT_A, COMMIT_B);
+      expect(git.includes).toHaveBeenCalledWith('demo', COMMIT_B, head);
+      expect(version).toHaveBeenCalledWith('demo', COMMIT_A, 'https://map.example.com/api/version');
+      expect(deploy).toHaveBeenCalledWith('b1', head);
+      expect(release.calls.startRelease).toHaveLength(0);
+      branch().lastDeployDispatchAt = '2026-01-01T00:00:00Z';
+      runtime(head);
+      await tick();
+      expect(release.calls.startRelease).toHaveLength(1);
+      const input = release.calls.startRelease[0];
+      expect(input).toMatchObject({ recoveryDiskMb: 4096, expectedCommitSha: head });
+      expect(input.assertDispatchAllowed).not.toThrow();
+      expect(failed.status).toBe('failed');
+      failed.previousReleaseId = 'wrong';
+      expect(input.assertDispatchAllowed).toThrow();
+      failed.previousReleaseId = 'rel_formal';
+      stateService.addReleaseRun({ ...failed, releaseId: 'rel_intervening', status: 'running',
+        startedAt: '2026-07-29T00:04:00.000Z', finishedAt: undefined });
+      expect(input.assertDispatchAllowed).toThrow();
+    });
+
+    it('不重发磁盘失败的原提交，不跨分叉、红灯、版本不符、审批或预览未就绪自动发布', async () => {
+      diskFailure();
+      git.mainAdvance.mockResolvedValueOnce({ ...tip, sha: COMMIT_B });
+      await tick();
+      git.includes.mockResolvedValueOnce(false);
+      await tick();
+      workflow.mockResolvedValueOnce({ ok: false, message: 'ci.yml failed', runId: 42 });
+      await tick();
+      version.mockResolvedValueOnce(false);
+      await tick();
+      expect(deploy).not.toHaveBeenCalled();
+      Object.assign(branch(), { githubCommitSha: head, ciTargetSha: head });
+      runtime(head);
+      target().governance = { required: true, enabledAt: '2026-12-01', enabledBy: 'owner' };
+      await tick();
+      expect(release.calls.preflight.at(-1)).toMatchObject({ recoveryDiskMb: 4096 });
+      expect(release.calls.startRelease).toHaveLength(0);
+    });
+
+    it('失败原因、回滚、时序、分支或前序回执无法确认时不自动恢复', async () => {
+      const failed = diskFailure();
+      const original = { ...failed };
+      const cases: Partial<ReleaseRun>[] = [
+        { previousReleaseId: undefined }, { previousReleaseId: 'other' }, { logs: [] }, { failure: undefined },
+        { rollbackOf: 'rel_formal' }, { autoRestoreStartedAt: failed.startedAt }, { status: 'rollback_failed' },
+        { branchId: 'other' }, { batchId: 'batch' }, { artifact: { ...failed.artifact, commitSha: COMMIT_A } },
+        { finishedAt: undefined }, { startedAt: '2026-07-29T00:00:30.000Z' },
+      ];
+      for (const change of cases) {
+        Object.assign(failed, change);
+        await tick();
+        for (const key of Object.keys(change) as (keyof ReleaseRun)[]) Object.assign(failed, { [key]: original[key] });
+      }
+      expect(git.mainAdvance).not.toHaveBeenCalled();
+      expect(deploy).not.toHaveBeenCalled();
+      expect(release.calls.startRelease).toHaveLength(0);
+    });
+
+    it('仅 CDS 净改动、已撤销或提交要求跳过时不推进预览', async () => {
+      for (const change of [{ paths: ['cds/src/server.ts'] }, { paths: ['prd-admin/README.md'] }, { paths: [] }, { message: '[skip cds]' }]) {
+        git.mainAdvance.mockResolvedValueOnce({ ...tip, ...change });
+        await tick();
+      }
+      expect(workflow).not.toHaveBeenCalled();
+      expect(deploy).not.toHaveBeenCalled();
+      expect(release.calls.startRelease).toHaveLength(0);
+    });
+
+    it('B 镜像构建失败时 A 仍在运行，后续主线 C 全绿时可恢复，失败的预览派发也能再试', async () => {
+      runtime(COMMIT_A);
+      branch().ciImageStatus = 'failed';
+      deploy.mockRejectedValueOnce(new Error('503'));
+      await tick();
+      expect(deploy).toHaveBeenCalledWith('b1', head);
+      expect(branch().lastDeployDispatchStatus).toBe('failed');
+      await tick();
+      expect(deploy).toHaveBeenCalledTimes(2);
+      expect(branch().lastDeployDispatchStatus).toBe('accepted');
+      branch().lastDeploymentRunId = 'deploy';
+      const run = { branchId: 'b1', projectId: 'demo', status: 'building', commitSha: head };
+      vi.spyOn(stateService, 'getDeploymentRun').mockImplementation(() => run as never);
+      branch().lastDeployDispatchAt = '2026-01-01T00:00:00Z';
+      await tick();
+      expect(deploy).toHaveBeenCalledTimes(2);
+      run.status = 'failed';
+      branch().status = 'error';
+      await tick();
+      expect(deploy).toHaveBeenCalledTimes(3);
+      expect(release.calls.startRelease).toHaveLength(0);
+      run.status = 'running';
+      branch().status = 'running';
+      branch().lastDeployDispatchAt = '2026-01-01T00:00:00Z';
+      runtime(head);
+      await tick();
+      expect(release.calls.startRelease).toHaveLength(1);
+      expect(release.calls.startRelease[0].expectedCommitSha).toBe(head);
+    });
+
+    it('文档推进展示提交但保留旧 CI 目标时，独立核实祖先，拒绝分叉后再同步预览', async () => {
+      branch().githubCommitSha = head;
+      runtime(COMMIT_A);
+      git.includes.mockResolvedValueOnce(false);
+      await tick();
+      expect(git.includes).toHaveBeenCalledWith('demo', COMMIT_B, head);
+      expect(deploy).not.toHaveBeenCalled();
+      await tick();
+      expect(git.includes).toHaveBeenCalledWith('demo', COMMIT_A, head);
+      expect(deploy).toHaveBeenCalledWith('b1', head);
+      expect(release.calls.startRelease).toHaveLength(0);
+    });
+
+    it('上次部署失败后新提交第一次派发又遭拒绝，旧记录仍可证明是同分支的可恢复失败', async () => {
+      branch().status = 'error';
+      branch().services = {};
+      branch().lastDeploymentRunId = 'failed-b';
+      vi.spyOn(stateService, 'getDeploymentRun').mockReturnValue({
+        branchId: 'b1', projectId: 'demo', status: 'failed', commitSha: COMMIT_B,
+      } as never);
+      deploy.mockRejectedValueOnce(new Error('503'));
+      await tick();
+      expect(branch().githubCommitSha).toBe(head);
+      expect(branch().lastDeployDispatchStatus).toBe('failed');
+      await tick();
+      expect(git.includes).toHaveBeenCalledWith('demo', COMMIT_B, head);
+      expect(deploy).toHaveBeenCalledTimes(2);
+      expect(release.calls.startRelease).toHaveLength(0);
+    });
+
+    it('人工确认规则先恢复预览，再通知审批人，始终不自动发正式', async () => {
+      makeJob({ ...action, requireApproval: true }, { schedule });
+      await tick();
+      expect(deploy).toHaveBeenCalledWith('b1', head);
+      expect(events).toHaveLength(0);
+      runtime(head);
+      branch().lastDeployDispatchAt = '2026-01-01T00:00:00Z';
+      await tick();
+      expect(events).toContainEqual({ type: 'release.schedule.approval-required', data: expect.objectContaining({ commitSha: head }) });
+      expect(release.calls.startRelease).toHaveLength(0);
+    });
+
+    it('试跑、人工触发、正式版本不符、预览分叉或核对期间主线前进均不发', async () => {
+      await service.checkTarget(action, 30);
+      await service.runJob('job_release', 'manual');
+      makeJob({ ...action, dryRun: true }, { schedule });
+      await tick();
+      makeJob(action, { schedule });
+      version.mockResolvedValueOnce(false);
+      await tick();
+      git.includes.mockResolvedValueOnce(false);
+      await tick();
+      git.mainAdvance.mockResolvedValueOnce(tip).mockResolvedValueOnce({ ...tip, sha: 'd'.repeat(40) });
+      await tick();
+      expect(deploy).not.toHaveBeenCalled();
+      expect(release.calls.startRelease).toHaveLength(0);
+    });
+
+    it('未声明环境的旧正式目标与缺少仓库快照的旧项目都不能退回普通定时发布', async () => {
+      delete target().environment;
+      expect((await tick())?.status).toBe('skipped');
+      delete target().projectIdentity;
+      expect((await tick())?.status).toBe('skipped');
+      target().environment = 'production';
+      expect((await tick())?.status).toBe('skipped');
+      expect(version).not.toHaveBeenCalled();
+      expect(deploy).not.toHaveBeenCalled();
+      expect(release.calls.startRelease).toHaveLength(0);
+    });
+
+    it('以正式目标为准，拒绝不合规探针、核对期间的目标变更', async () => {
+      for (const bad of ['invalid', 'http://map.example.com/api/version', 'https://map.example.com/',
+        'https://user@map.example.com/api/version', 'https://map.example.com/api/version?branch=other']) {
+        target().ssh!.healthcheckUrl = bad;
+        await tick();
+      }
+      expect(version).not.toHaveBeenCalled();
+      target().ssh!.healthcheckUrl = 'https://production.example.com/api/version';
+      version.mockImplementationOnce(async () => {
+        target().ssh!.healthcheckUrl = 'https://changed.example.com/api/version';
+        return true;
+      });
+      await tick();
+      expect(version).toHaveBeenCalledWith('demo', COMMIT_A, 'https://production.example.com/api/version');
+      expect(deploy).not.toHaveBeenCalled();
+      expect(release.calls.startRelease).toHaveLength(0);
+    });
+
+    it('目标级审批预检失败时记为失败并通知，不能以跳过清零', async () => {
+      Object.assign(branch(), { githubCommitSha: head, ciTargetSha: head });
+      runtime(head);
+      target().governance = { required: true, enabledAt: '2026-12-01', enabledBy: 'owner' };
+      release.preflightResult = { ok: false, checks: [{ id: 'branch', label: '预览', status: 'fail', message: '未通过', blocking: true }] };
+      expect((await tick())?.status).toBe('failed');
+      expect(events).toContainEqual({ type: 'release.schedule.approval-required', data: expect.objectContaining({ commitSha: head }) });
+      expect(release.calls.startRelease).toHaveLength(0);
+      expect(stateService.getScheduledJob('job_release')?.actions?.[0]).not.toHaveProperty('requireApproval', true);
+    });
+
+    it('预览已对齐也尊重目标审批、规则停用、失败与回滚', async () => {
+      Object.assign(branch(), { githubCommitSha: head, ciTargetSha: head });
+      runtime(head);
+      target().governance = { required: true, enabledAt: '2026-12-01', enabledBy: 'owner' };
+      await tick();
+      target().governance = undefined;
+      const baseline = stateService.getReleaseRun('rel_formal')!;
+      baseline.rollbackOf = 'rel_previous';
+      await tick();
+      baseline.rollbackOf = undefined;
+      baseline.status = 'failed';
+      await tick();
+      baseline.status = 'success';
+      version.mockImplementationOnce(async () => {
+        stateService.upsertScheduledJob({ ...stateService.getScheduledJob('job_release')!, enabled: false });
+        return true;
+      });
+      await tick();
+      expect(deploy).not.toHaveBeenCalled();
+      expect(release.calls.startRelease).toHaveLength(0);
+    });
   });
 
   describe('正常发布', () => {

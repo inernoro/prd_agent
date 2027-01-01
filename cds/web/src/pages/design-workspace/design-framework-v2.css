@@ -6,7 +6,8 @@
 .fw2-shell :is(button, a, select, input, textarea, summary):is(:focus, :focus-visible),
 .fw2-root :is(button, a, select, input, textarea, summary):is(:focus, :focus-visible),
 .fw2-modal-box :is(button, a, select, input, textarea, summary):is(:focus, :focus-visible),
-.fw2-meta-modal :is(button, a, select, input, textarea, summary):is(:focus, :focus-visible) {
+.fw2-meta-modal :is(button, a, select, input, textarea, summary):is(:focus, :focus-visible),
+.fw2-mobile-sheet :is(button, a, select, input, textarea, summary):is(:focus, :focus-visible) {
   outline: none !important;
   box-shadow: inset 0 0 0 2px hsl(var(--primary)) !important;
   scroll-margin: 0.875rem;
@@ -24,7 +25,8 @@
 .fw2-shell,
 .fw2-root,
 .fw2-modal-box,
-.fw2-meta-modal {
+.fw2-meta-modal,
+.fw2-mobile-sheet {
   --dw-ink: hsl(var(--foreground));
   --dw-pane: hsl(var(--card));
   --dw-line: hsl(var(--hairline));
@@ -77,27 +79,225 @@
   background-image: radial-gradient(hsl(var(--foreground) / 0.07) 1px, transparent 1px);
 }
 
-/* 顶部纤薄黑胶/白瓷悬浮工作台栏（参照 CDS「单屏/全部 N 屏 + 适应」与 Claude Design 顶栏） */
+/* 顶部三段单行工作台栏（960/1440/1920 严守单行 3rem 零折行零断带；375 手机收敛为 3rem 单行 + 贴底 Bottom Sheet） */
 .fw2-studio-bar {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
   align-items: center;
-  justify-content: space-between;
-  gap: 0.5rem 0.875rem;
-  padding: 0.5rem 1.25rem;
+  gap: 0.5rem 0.75rem;
+  min-height: 3rem;
+  padding: 0.375rem 1rem;
   background: hsl(var(--surface-raised) / 0.94);
   border-bottom: 1px solid hsl(var(--hairline));
   min-width: 0;
   z-index: 6;
 }
 
-.fw2-studio-left,
+.fw2-studio-left {
+  display: flex;
+  align-items: center;
+  gap: 0.4375rem;
+  min-width: 0;
+  justify-self: start;
+}
+
+.fw2-studio-center {
+  display: flex;
+  align-items: center;
+  gap: 0.4375rem;
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
+  justify-self: center;
+}
+
+.fw2-studio-center > .fw2-seg {
+  flex: none;
+  flex-wrap: nowrap;
+}
+
 .fw2-studio-right {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  gap: 0.5rem;
+  gap: 0.4375rem;
   min-width: 0;
+  justify-self: end;
+}
+
+.fw2-studio-bar .ep-button,
+.fw2-studio-bar .fw2-constraint-btn {
+  height: 2rem;
+  min-height: 2rem;
+  padding: 0 0.625rem;
+  border-radius: 0.5rem;
+  border-color: transparent;
+  background: hsl(var(--surface-sunken));
+  color: hsl(var(--foreground));
+  font-size: 0.7813rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.fw2-studio-bar .ep-button:hover:not(:disabled),
+.fw2-studio-bar .fw2-constraint-btn:hover:not(:disabled) {
+  background: hsl(var(--accent) / 0.78);
+}
+
+.fw2-studio-icon-btn {
+  width: 2rem;
+  padding: 0 !important;
+  justify-content: center;
+}
+
+.fw2-studio-fw-trigger {
+  max-width: 14rem;
+}
+
+.fw2-studio-fw-trigger > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fw2-studio-fw-ver {
+  font-size: 0.6875rem;
+  color: var(--dw-muted);
+  font-weight: 550;
+}
+
+.fw2-studio-bar--mobile {
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  padding: 0.375rem 0.625rem;
+  gap: 0.5rem;
+}
+
+.fw2-studio-mobile-picker {
+  width: 100%;
+  min-width: 0;
+  justify-content: center;
+}
+
+.fw2-studio-mobile-picker-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fw2-mobile-sheet-overlay {
+  z-index: 55 !important;
+}
+
+.fw2-mobile-sheet {
+  position: fixed !important;
+  left: 0 !important;
+  right: 0 !important;
+  max-width: 100vw !important;
+  width: 100% !important;
+  max-height: 78dvh !important;
+  --tw-translate-x: 0;
+  --tw-translate-y: -100%;
+  transform: translate(0, -100%) !important;
+  animation: none !important;
+  z-index: 60 !important;
+  overflow-y: auto;
+  scrollbar-width: none;
+  padding: 0.625rem 1rem 1.25rem !important;
+  border: 0 !important;
+  border-radius: 1rem 1rem 0 0 !important;
+  background: hsl(var(--surface-raised)) !important;
+  color: hsl(var(--foreground)) !important;
+  box-shadow: 0 -0.5rem 2rem rgb(0 0 0 / 0.25) !important;
+  display: grid !important;
+  gap: 0.875rem;
+}
+
+.fw2-mobile-sheet-handle {
+  width: 2.25rem;
+  height: 0.25rem;
+  border-radius: 999rem;
+  background: hsl(var(--hairline-strong));
+  margin: 0 auto;
+}
+
+.fw2-mobile-sheet-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-right: 2rem;
+  font-size: 0.9375rem;
+}
+
+.fw2-mobile-sheet-head h2 {
+  margin: 0;
+  font-size: 0.9375rem;
+  font-weight: 700;
+}
+
+.fw2-mobile-sheet-group {
+  display: grid;
+  gap: 0.4375rem;
+}
+
+.fw2-mobile-sheet-label {
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--dw-muted);
+}
+
+.fw2-mobile-sheet-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4375rem;
+}
+
+.fw2-mobile-sheet-chips .ep-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3125rem;
+  height: 2.25rem;
+  min-height: 2.25rem;
+  padding: 0 0.6875rem;
+  border: 1px solid transparent;
+  background: hsl(var(--surface-sunken));
+  color: hsl(var(--foreground));
+  font-size: 0.8125rem;
+  font-weight: 550;
+  border-radius: 0.5rem;
+  cursor: pointer;
+}
+
+.fw2-mobile-sheet-chips .ep-button[data-active='true'],
+.fw2-mobile-sheet-chips .ep-button[aria-pressed='true'] {
+  background: hsl(var(--primary-soft));
+  color: hsl(var(--primary-ink));
+  box-shadow: inset 0 0 0 1px hsl(var(--primary) / 0.35);
+}
+
+.fw2-more-item[data-active='true'] {
+  background: hsl(var(--primary-soft));
+  color: hsl(var(--primary-ink));
+  font-weight: 650;
+}
+
+.fw2-studio-dropdown[hidden] {
+  display: none !important;
+}
+
+@media (max-width: 1120px) {
+  .fw2-studio-bar--desktop {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+  }
+  .fw2-studio-back-btn > span {
+    display: none;
+  }
+  .fw2-studio-back-btn {
+    width: 2rem;
+    padding: 0 !important;
+    justify-content: center;
+  }
 }
 
 /* 显式展示当前约束状态的胶囊按钮：「约束机制 · 当前【宽松】」 */
@@ -113,6 +313,8 @@
   color: hsl(var(--foreground));
   font-size: 0.7813rem;
   font-weight: 600;
+  line-height: normal;
+  vertical-align: middle;
   cursor: pointer;
   white-space: nowrap;
 }
@@ -749,7 +951,7 @@
   .fw-adopt-overview, .fw-adopt-compact { grid-template-columns: minmax(0, 1fr); gap: .875rem; }
   .fw-adopt-action { border-inline-start: 0; padding-inline-start: 0; }
   .fw-adopt-details li { grid-template-columns: minmax(0, 1fr); gap: .25rem; }
-  .fw-adopt-details summary, .fw-adopt-copy, .fw2-head-title .fw-adopt-open { min-height: 44px; }
+  .fw-adopt-details summary, .fw-adopt-copy { min-height: 2.75rem; }
 }
 @media (max-width: 767px) {
   .fw2-shell[data-reviewing] .fw2-head-sub { font-size: .75rem; }
@@ -1396,7 +1598,7 @@
   width: 100%;
   max-width: 3.5rem;
   height: 2.5rem;
-  background: var(--fw-stage-card);
+  background: hsl(var(--surface-sunken));
   border: 1.5px solid var(--fw-brand);
 }
 
@@ -5497,31 +5699,75 @@
   max-width: 28ch;
 }
 
-/* 框架页签栏：去通栏底线，改用浅底胶囊激活态与柔和呼吸感 */
+/* 框架页签栏（方案 A）：显式覆写 .dw-tabrow 的 space-between，改用紧凑左对齐双区暖石分段槽与炽橙微点激活态 */
+.fw2-shell .fw2-tabs.dw-tabrow,
 .fw2-shell .fw2-tabs {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  flex-wrap: nowrap;
   border-bottom: 0;
-  gap: 0.25rem;
-  padding: 0.25rem 0;
+  gap: 0.625rem;
+  padding: 0.125rem 0;
+  min-height: auto;
+  max-width: 100%;
+  overflow-x: auto;
   scroll-padding-inline: 0.75rem;
+}
+
+.fw2-shell .fw2-tab-track {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  gap: 0.125rem;
+  padding: 0.25rem;
+  border-radius: 0.625rem;
+  background: hsl(var(--surface-sunken));
 }
 
 .fw2-shell .fw2-tab {
   border-bottom: 0;
-  border-radius: 0.5rem;
-  min-height: 2.125rem;
-  padding: 0.3125rem 0.75rem;
-  transition: background-color 150ms ease, color 150ms ease;
+  border-radius: 0.4375rem;
+  height: 1.9375rem;
+  min-height: 1.9375rem;
+  padding: 0 0.75rem;
+  gap: 0.375rem;
+  font-size: 0.8125rem;
+  font-weight: 550;
+  color: var(--dw-muted);
+  transition: background-color 150ms ease, color 150ms ease, box-shadow 150ms ease;
 }
 
 .fw2-shell .fw2-tab:hover {
-  background: hsl(var(--surface-sunken) / 0.72);
+  background: hsl(var(--surface-raised) / 0.55);
+  color: hsl(var(--foreground));
 }
 
 .fw2-shell .fw2-tab[aria-current='true'] {
   background: hsl(var(--surface-raised));
   color: hsl(var(--foreground));
   font-weight: 650;
-  box-shadow: 0 1px 2px hsl(var(--foreground) / 0.06);
+  box-shadow: 0 1px 3px hsl(var(--foreground) / 0.09);
+}
+
+.fw2-shell .fw2-tab[aria-current='true']::before {
+  content: '';
+  width: 0.375rem;
+  height: 0.375rem;
+  border-radius: 62.4375rem;
+  background: hsl(var(--primary));
+  flex: none;
+}
+
+.fw2-shell .fw2-tab[aria-current='true'] .fw2-tab-count {
+  background: hsl(var(--primary) / 0.14);
+  color: var(--dw-link-ink);
+}
+
+[data-theme='dark'] .fw2-shell .fw2-tab[aria-current='true'] {
+  box-shadow:
+    0 1px 3px hsl(0 0% 0% / 0.35),
+    inset 0 1px 0 hsl(0 0% 100% / 0.06);
 }
 
 /* 顶部次级动作收口下拉菜单（更多工具） */
@@ -5547,10 +5793,7 @@
 }
 
 .fw2-more-popover {
-  position: absolute;
-  right: 0;
-  top: calc(100% + 0.375rem);
-  min-width: 12.5rem;
+  box-sizing: border-box;
   padding: 0.3125rem;
   border-radius: 0.625rem;
   background: hsl(var(--surface-raised));
@@ -5558,7 +5801,7 @@
   box-shadow: 0 0.625rem 1.75rem hsl(var(--foreground) / 0.14);
   display: grid;
   gap: 0.125rem;
-  z-index: 30;
+  z-index: 60;
 }
 
 [data-theme='dark'] .fw2-more-popover {
@@ -5579,10 +5822,16 @@
   font-size: 0.8125rem;
   text-align: left;
   cursor: pointer;
-  white-space: nowrap;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  white-space: normal;
 }
 
-.fw2-more-item:hover:not(:disabled) {
+.fw2-more-item > svg {
+  flex-shrink: 0;
+}
+
+.fw2-more-item:is(:hover, :focus-visible):not(:disabled) {
   background: hsl(var(--surface-sunken));
 }
 
@@ -6176,11 +6425,6 @@
     font-size: 1.0625rem;
   }
 
-  .fw2-more-popover {
-    left: 0;
-    right: auto;
-  }
-
   .fw2-adopt-summary {
     padding: 0.75rem;
     gap: 0.5rem;
@@ -6270,6 +6514,7 @@
   .fw2-table--responsive tbody tr[data-current='true'] td,
   .fw2-table--responsive tbody tr:hover td {
     display: grid;
+    justify-items: start;
     gap: 0.1875rem;
     padding: 0;
     background: transparent;
@@ -6292,6 +6537,793 @@
 
   .fw2-table--responsive .fw2-nowrap {
     white-space: normal;
+  }
+}
+
+/* ============================================================================
+ * 第 6.5 波 · 顶栏控件高度圆角统一、去文字墙渐进披露、深色缩略图与四页签补齐
+ * 严格遵循零十六进制色值与双主题根语义令牌约定
+ * ============================================================================ */
+
+/* 左标题内联框架切换器与版本变更主按钮：与右侧三控件严格锁死同一 2rem 高度基线，杜绝 24/27/32/44 参差锯齿 */
+.fw2-shell .fw2-title-switcher {
+  -webkit-appearance: none;
+  -moz-appearance: none;
+  appearance: none;
+  height: 2rem;
+  min-height: 2rem;
+  max-width: 15.5rem;
+  padding: 0 1.6875rem 0 0.625rem;
+  border: 1px solid transparent;
+  border-radius: 0.5rem;
+  background-color: hsl(var(--surface-sunken));
+  background-image: var(--cds-select-arrow);
+  background-repeat: no-repeat;
+  background-position: right 0.45rem center;
+  background-size: 0.875rem 0.875rem;
+  color: hsl(var(--foreground));
+  font-size: 0.7813rem;
+  font-weight: 600;
+  line-height: normal;
+  vertical-align: middle;
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fw2-head-title .fw-adopt-open {
+  height: 2rem;
+  min-height: 2rem;
+  padding: 0 0.75rem;
+  border-radius: 0.5rem;
+  font-size: 0.7813rem;
+  font-weight: 650;
+  line-height: 1;
+}
+
+.fw2-shell .fw2-title-switcher:hover:not(:disabled) {
+  background-color: hsl(var(--accent) / 0.75);
+  color: hsl(var(--foreground));
+}
+
+/* 顶栏右侧三控件严格统一：height 2rem / radius 0.5rem / font 0.7813rem / weight 600 */
+.fw2-head-actions .fw2-constraint-btn[data-compact='true'],
+.fw2-head-actions .ep-button {
+  height: 2rem;
+  min-height: 2rem;
+  padding: 0 0.75rem;
+  border-radius: 0.5rem;
+  font-size: 0.7813rem;
+  font-weight: 600;
+  line-height: 1;
+}
+
+.fw2-head-actions .fw2-constraint-btn[data-compact='true'] {
+  border: 1px solid transparent;
+  background: hsl(var(--surface-sunken));
+  color: hsl(var(--foreground));
+  gap: 0.4375rem;
+}
+
+.fw2-head-actions .fw2-constraint-btn[data-compact='true']:hover {
+  background: hsl(var(--accent) / 0.75);
+}
+
+.fw2-tier-dot {
+  width: 0.4375rem;
+  height: 0.4375rem;
+  border-radius: 50%;
+  flex: none;
+  background: hsl(var(--info));
+}
+
+.fw2-tier-dot[data-tier='strict'] {
+  background: hsl(var(--destructive));
+}
+
+.fw2-tier-dot[data-tier='standard'] {
+  background: hsl(var(--ok));
+}
+
+.fw2-tier-dot[data-tier='loose'] {
+  background: hsl(var(--info));
+}
+
+/* 裸材料框架独立画板去重壳：消除五层描边套娃 */
+.fw2-shell .fw2-paper--flat {
+  border: 0;
+  padding: 1.25rem 1.375rem 1.5rem;
+  box-shadow: 0 1px 2px hsl(var(--foreground) / 0.04);
+}
+
+/* 00 画板：全宽骨架预览 + 2x2 均衡 Charter + 折叠规则源码/智能体契约 */
+.fw2-skeleton-stage--full {
+  width: 100%;
+  padding: 0.75rem;
+}
+
+.fw2-home-contract-stack {
+  display: grid;
+  gap: 1rem;
+  min-width: 0;
+}
+
+.fw2-charter-grid-2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.75rem;
+}
+
+.fw2-charter-card {
+  display: grid;
+  align-content: start;
+  gap: 0.375rem;
+  padding: 0.875rem 1rem;
+  border-radius: 0.6875rem;
+  background: hsl(var(--surface-sunken) / 0.52);
+  min-width: 0;
+}
+
+.fw2-charter-k {
+  font-size: 0.75rem;
+  font-weight: 700;
+  color: var(--dw-muted);
+}
+
+.fw2-charter-card p {
+  margin: 0;
+  font-size: 0.8125rem;
+  line-height: 1.58;
+  color: hsl(var(--foreground));
+}
+
+.fw2-charter-ul {
+  margin: 0;
+  padding-left: 1.125rem;
+  display: grid;
+  gap: 0.3125rem;
+  font-size: 0.8125rem;
+  line-height: 1.55;
+}
+
+.fw2-fold-panel {
+  display: grid;
+  gap: 0.625rem;
+  padding: 0.875rem 1rem;
+  border-radius: 0.75rem;
+  background: hsl(var(--surface-sunken) / 0.48);
+  min-width: 0;
+}
+
+.fw2-fold-bar-wrap {
+  display: grid;
+  gap: 0.625rem;
+  min-width: 0;
+}
+
+.fw2-fold-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 0.75rem;
+  padding: 0.625rem 0.875rem;
+  border-radius: 0.6875rem;
+  background: hsl(var(--surface-sunken) / 0.6);
+  font-size: 0.8125rem;
+}
+
+.fw2-fold-bar--surface {
+  background: hsl(var(--surface-raised));
+  padding: 0.8125rem 1rem;
+  border-radius: 0.875rem;
+  box-shadow: 0 1px 2px hsl(var(--foreground) / 0.04);
+}
+
+/* 01 交互原则：1 句人话结论 + 关键词胶囊 + 按需展开工程细则 */
+.fw2-rule-card-head {
+  justify-content: space-between;
+}
+
+.fw2-rule-card-title-group {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+}
+
+.fw2-rule-toggle {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  height: 1.625rem;
+  padding: 0 0.5rem;
+  border: 0;
+  border-radius: 0.375rem;
+  background: hsl(var(--surface-raised));
+  color: var(--dw-muted);
+  font: inherit;
+  font-size: 0.75rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.fw2-rule-toggle:hover {
+  color: hsl(var(--foreground));
+  background: hsl(var(--accent) / 0.75);
+}
+
+.fw2-rule-summary {
+  display: grid;
+  gap: 0.5rem;
+}
+
+.fw2-rule-lead {
+  margin: 0;
+  font-size: 0.8125rem;
+  line-height: 1.6;
+  color: hsl(var(--foreground) / 0.88);
+}
+
+.fw2-rule-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.375rem;
+}
+
+.fw2-rule-pill {
+  display: inline-flex;
+  align-items: center;
+  height: 1.375rem;
+  padding: 0 0.4375rem;
+  border-radius: 0.3125rem;
+  background: hsl(var(--surface-raised));
+  color: var(--dw-muted);
+  font-size: 0.75rem;
+}
+
+/* 02 设计规范：右侧字体/圆角/尺度视觉化卡片 */
+.fw2-spec-single {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1.25rem;
+}
+
+.fw2-token-mini-stack {
+  display: grid;
+  gap: 1rem;
+  align-content: start;
+}
+
+.fw2-token-mini-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.625rem;
+}
+
+.fw2-token-mini-card {
+  display: grid;
+  gap: 0.25rem;
+  padding: 0.75rem 0.875rem;
+  border-radius: 0.625rem;
+  background: hsl(var(--surface-sunken) / 0.55);
+  min-width: 0;
+}
+
+.fw2-token-aa {
+  font-size: 1.25rem;
+  font-weight: 700;
+  color: var(--fw-brand-ink);
+  line-height: 1.2;
+}
+
+.fw2-token-mini-card strong {
+  font-size: 0.7813rem;
+}
+
+.fw2-token-mini-card small {
+  font-size: 0.75rem;
+  line-height: 1.45;
+}
+
+.fw2-token-kv-list {
+  margin: 0;
+  display: grid;
+  gap: 0.4375rem;
+}
+
+.fw2-token-kv-row {
+  display: grid;
+  grid-template-columns: 6.25rem minmax(0, 1fr);
+  gap: 0.5rem;
+  padding: 0.4375rem 0.625rem;
+  border-radius: 0.5rem;
+  background: hsl(var(--surface-sunken) / 0.48);
+  font-size: 0.7813rem;
+}
+
+.fw2-token-kv-row dt {
+  font-weight: 650;
+  color: hsl(var(--foreground));
+}
+
+.fw2-token-kv-row dd {
+  margin: 0;
+  color: var(--dw-muted);
+}
+
+/* 提议与版本：0 提议单行收敛 + 极简高可读版本时间轴 */
+.fw2-inline-proposal-bar {
+  padding: 0.75rem 1rem;
+  border-radius: 0.875rem;
+  background: hsl(var(--surface-raised));
+  box-shadow: 0 1px 2px hsl(var(--foreground) / 0.04);
+}
+
+.fw2-ver-list {
+  display: grid;
+  gap: 0.375rem;
+  padding: 0.625rem 0.75rem;
+  border-radius: 0.875rem;
+  background: hsl(var(--surface-raised));
+  min-width: 0;
+}
+
+.fw2-ver-row {
+  display: grid;
+  grid-template-columns: 3rem minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 0.75rem 0.875rem;
+  padding: 0.75rem 0.875rem;
+  border-radius: 0.6875rem;
+  transition: background-color 140ms ease;
+  min-width: 0;
+}
+
+.fw2-ver-row:hover {
+  background: hsl(var(--surface-sunken) / 0.6);
+}
+
+.fw2-ver-row[data-current='true'] {
+  background: hsl(var(--ok) / 0.08);
+}
+
+.fw2-ver-badge {
+  display: inline-grid;
+  place-items: center;
+  min-width: 2.5rem;
+  height: 1.625rem;
+  padding: 0 0.4375rem;
+  border-radius: 0.4375rem;
+  background: hsl(var(--surface-sunken));
+  color: hsl(var(--foreground));
+  font-size: 0.7813rem;
+  font-weight: 700;
+}
+
+.fw2-ver-badge[data-current='true'] {
+  background: hsl(var(--ok) / 0.18);
+  color: var(--dw-ok-ink);
+}
+
+.fw2-ver-main {
+  display: grid;
+  gap: 0.3125rem;
+  min-width: 0;
+}
+
+.fw2-ver-head-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.375rem 0.5rem;
+  min-width: 0;
+}
+
+.fw2-ver-headline {
+  font-size: 0.8438rem;
+  font-weight: 600;
+  color: hsl(var(--foreground));
+  line-height: 1.5;
+}
+
+.fw2-ver-tags {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 0.3125rem;
+}
+
+.fw2-ver-tag {
+  display: inline-flex;
+  align-items: center;
+  height: 1.25rem;
+  padding: 0 0.4375rem;
+  border-radius: 0.3125rem;
+  background: hsl(var(--surface-sunken));
+  color: var(--dw-muted);
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+
+.fw2-ver-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.3125rem 0.4375rem;
+  font-size: 0.75rem;
+  color: var(--dw-muted);
+}
+
+.fw2-ver-meta code {
+  font-size: 0.75rem;
+  padding: 0 0.3125rem;
+  border-radius: 0.25rem;
+  background: hsl(var(--surface-sunken));
+}
+
+.fw2-ver-expand-btn {
+  border: 0;
+  padding: 0 0.375rem;
+  background: transparent;
+  color: var(--dw-link-ink);
+  font: inherit;
+  font-size: 0.75rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.fw2-ver-expand-btn:hover {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.fw2-ver-status {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  padding-top: 0.0625rem;
+}
+
+/* 框架总览：三系统 3 列身份卡（替代 45 格常驻对照文字墙） */
+.fw2-sys-trio {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.875rem;
+}
+
+.fw2-sys-card {
+  display: grid;
+  align-content: start;
+  gap: 0.5rem;
+  padding: 1rem 1.0625rem;
+  border-radius: 0.8125rem;
+  background: hsl(var(--surface-raised));
+  box-shadow: 0 1px 2px hsl(var(--foreground) / 0.04);
+  border-top: 2px solid hsl(var(--primary) / 0.55);
+  min-width: 0;
+}
+
+.fw2-sys-card[data-sys='map'] {
+  border-top-color: hsl(142 32% 38%);
+}
+
+.fw2-sys-card[data-sys='cds'] {
+  border-top-color: hsl(var(--primary));
+}
+
+.fw2-sys-card[data-sys='llmgw'] {
+  border-top-color: hsl(263 72% 58%);
+}
+
+.fw2-sys-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.375rem;
+}
+
+.fw2-sys-card-head strong {
+  font-size: 0.9063rem;
+  font-weight: 700;
+}
+
+.fw2-sys-card-head code {
+  font-size: 0.75rem;
+  padding: 0.0625rem 0.375rem;
+  border-radius: 0.3125rem;
+  background: hsl(var(--surface-sunken));
+  color: var(--dw-muted);
+}
+
+.fw2-sys-tagline {
+  margin: 0;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: hsl(var(--foreground) / 0.9);
+}
+
+.fw2-sys-dl {
+  margin: 0;
+  display: grid;
+  gap: 0.375rem;
+  font-size: 0.7813rem;
+  line-height: 1.5;
+}
+
+.fw2-sys-dl > div {
+  display: grid;
+  grid-template-columns: 2.375rem minmax(0, 1fr);
+  gap: 0.375rem;
+}
+
+.fw2-sys-dl dt {
+  color: var(--dw-muted);
+  font-weight: 600;
+}
+
+.fw2-sys-dl dd {
+  margin: 0;
+  color: var(--dw-muted);
+}
+
+/* 深色模式下统一修复 Hub 全部紧凑系统缩略图（消除 MAP / LLMGW 刺眼白卡片） */
+[data-theme='dark'] .fw2-map-paper-shell[data-compact='true'] {
+  --fw-map-rail-bg: hsl(var(--surface-base));
+  --fw-map-well-bg: hsl(var(--surface-sunken));
+  --fw-stage-bg: hsl(var(--surface-base));
+  --fw-stage-card: hsl(var(--surface-raised));
+  --fw-stage-ink: hsl(var(--foreground));
+  --fw-stage-sub: hsl(var(--foreground) / 0.82);
+  --fw-stage-muted: hsl(var(--muted-foreground));
+  --fw-stage-line: hsl(var(--hairline));
+  --fw-brand: hsl(18 76% 62%);
+  --fw-on-brand: hsl(222 18% 10%);
+}
+
+[data-theme='dark'] .fw2-lg-real-shell[data-compact='true'] {
+  --fw-lg-page: hsl(var(--surface-base));
+  --fw-lg-surface: hsl(var(--surface-raised));
+  --fw-lg-code: hsl(var(--surface-sunken));
+  --fw-lg-ink: hsl(var(--foreground));
+  --fw-lg-sub: hsl(var(--foreground) / 0.84);
+  --fw-lg-muted: hsl(var(--muted-foreground));
+  --fw-lg-line: hsl(var(--hairline));
+  --fw-lg-soft: hsl(263 85% 76% / 0.16);
+  --fw-brand: hsl(263 85% 76%);
+}
+
+[data-theme='dark'] .fw2-mobile-compact-stage {
+  --fw-stage-bg: hsl(var(--surface-base));
+  --fw-stage-card: hsl(var(--surface-raised));
+  --fw-stage-ink: hsl(var(--foreground));
+  --fw-stage-sub: hsl(var(--foreground) / 0.82);
+  --fw-stage-muted: hsl(var(--muted-foreground));
+  --fw-stage-line: hsl(var(--hairline));
+}
+
+/* 移动端硬刻度与热区标尺可视化标本（Artboard 02 · FW-CDS-UI R-07） */
+.fw2-mobile-ruler-panel {
+  gap: 0.875rem;
+}
+
+.fw2-mobile-ruler-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.75rem;
+}
+
+.fw2-mobile-ruler-card {
+  position: relative;
+  display: grid;
+  align-content: start;
+  gap: 0.5rem;
+  padding: 0.75rem 0.875rem;
+  border-radius: 0.625rem;
+  background: hsl(var(--surface-raised));
+  box-shadow: 0 0 0 1px hsl(var(--foreground) / 0.06);
+  min-width: 0;
+}
+
+.fw2-mobile-ruler-card-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.5rem;
+  font-size: 0.8125rem;
+}
+
+.fw2-mobile-anatomy-stage {
+  display: grid;
+  gap: 0.5rem;
+}
+
+.fw2-mobile-anatomy-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.5625rem 0.625rem;
+  border-radius: 0.5rem;
+  background: hsl(var(--surface-sunken) / 0.6);
+  font-size: 0.75rem;
+}
+
+.fw2-mobile-demo-cta {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.3125rem;
+  height: 2.125rem;
+  padding: 0 0.75rem;
+  border: 0;
+  border-radius: 0.5rem;
+  background: hsl(var(--primary));
+  color: hsl(var(--primary-foreground));
+  font-size: 0.8125rem;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.fw2-mobile-demo-cta svg {
+  width: 1.1875rem;
+  height: 1.1875rem;
+  flex-shrink: 0;
+}
+
+.fw2-mobile-demo-pager {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  font-size: 0.75rem;
+}
+
+.fw2-mobile-demo-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2rem;
+  height: 2rem;
+  border: 0;
+  border-radius: 0.5rem;
+  background: hsl(var(--surface-raised));
+  color: hsl(var(--foreground));
+  box-shadow: 0 0 0 1px hsl(var(--foreground) / 0.08);
+  cursor: pointer;
+}
+
+.fw2-mobile-demo-icon svg {
+  width: 1.25rem;
+  height: 1.25rem;
+  flex-shrink: 0;
+}
+
+.fw2-mobile-type-stack {
+  position: relative;
+  display: grid;
+  gap: 0.3125rem;
+}
+
+[data-cds-mobile-inspect='true'] .fw2-mobile-type-stack::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  border-left: 1.5px dashed hsl(var(--info));
+  pointer-events: none;
+}
+
+.fw2-mobile-type-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.3125rem 0.5rem;
+  border-radius: 0.4375rem;
+  background: hsl(var(--surface-sunken) / 0.52);
+}
+
+.fw2-mobile-type-h1 { font-size: 1rem; font-weight: 650; line-height: 1.3; }
+.fw2-mobile-type-h2 { font-size: 0.875rem; font-weight: 650; line-height: 1.35; }
+.fw2-mobile-type-body { font-size: 0.8125rem; font-weight: 500; line-height: 1.4; }
+.fw2-mobile-type-meta { font-size: 0.71875rem; color: var(--dw-muted); line-height: 1.4; }
+
+.fw2-mobile-budget-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3125rem;
+}
+
+.fw2-mobile-split-list {
+  display: grid;
+  gap: 0.3125rem;
+}
+
+.fw2-mobile-split-item {
+  display: grid;
+  gap: 0.125rem;
+  padding: 0.4375rem 0.5625rem;
+  border-radius: 0.5rem;
+  background: hsl(var(--surface-sunken) / 0.52);
+  font-size: 0.75rem;
+}
+
+.fw2-mobile-split-item strong {
+  font-weight: 650;
+  color: hsl(var(--foreground));
+}
+
+@media (max-width: 1080px) {
+  .fw2-mobile-ruler-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 960px) {
+  .fw2-sys-trio,
+  .fw2-charter-grid-2,
+  .fw2-token-mini-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 767px) {
+  .fw2-shell {
+    max-width: 100%;
+    min-width: 0;
+    overflow-x: clip;
+  }
+
+  .fw2-shell .fw2-tabs.dw-tabrow,
+  .fw2-shell .fw2-tabs {
+    max-width: 100%;
+    min-width: 0;
+    overflow-x: auto;
+    flex-wrap: nowrap;
+    scrollbar-width: none;
+  }
+
+  .fw2-canvas-page[data-mobile='true'],
+  .fw2-studio-stage[data-mobile-single='true'] {
+    max-width: 100vw;
+    min-width: 0;
+    overflow-x: hidden;
+  }
+
+  .fw2-studio-stage[data-mobile-single='true'] .fw2-single-track,
+  .fw2-studio-stage[data-mobile-single='true'] .fw2-scroll-track,
+  .fw2-studio-stage[data-mobile-single='true'] .fw2-artboard-col,
+  .fw2-studio-stage[data-mobile-single='true'] .fw2-artboard-card {
+    max-width: 100%;
+    min-width: 0;
+  }
+
+  .fw2-shell .fw2-tab {
+    height: 2.25rem;
+    min-height: 2.25rem;
+    padding: 0 0.6875rem;
+  }
+
+  .fw2-title-switcher {
+    max-width: 100%;
+  }
+
+  .fw2-ver-row {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+
+  .fw2-ver-status {
+    grid-column: 1 / -1;
+    justify-content: flex-start;
+  }
+
+  .fw2-token-kv-row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.1875rem;
   }
 }
 

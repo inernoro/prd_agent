@@ -2,12 +2,13 @@
   "$schema": "https://xunit.net/schema/current/xunit.runner.schema.json",
   "parallelizeAssembly": false,
   "parallelizeTestCollections": true,
+  "parallelAlgorithm": "conservative",
   "maxParallelThreads": 4,
-  "diagnosticMessages": false,
+  "diagnosticMessages": true,
   "internalDiagnosticMessages": false,
   "stopOnFail": false,
   "longRunningTestSeconds": 30,
   "methodDisplay": "classAndMethod",
-  "methodDisplayOptions": "all",
+  "methodDisplayOptions": "none",
   "preEnumerateTheories": true
 }

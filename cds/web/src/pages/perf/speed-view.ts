@@ -1,7 +1,8 @@
-import { speedKindName } from '../../../../src/shared/speed';
+import { MIN_SAMPLES, okPercent, speedKindName, splitKey, type SpeedItem } from '../../../../src/shared/speed';
 
 /** 接口名拆成路径和一个短标签：页面写「打开页面」，GET 不写，其余写方法。 */
-export function nameOf(key: string): { path: string; tag: string } {
+export function nameOf(id: string): { path: string; tag: string } {
+  const key = splitKey(id)?.key ?? id;
   const cut = key.indexOf(' ');
   const method = key.slice(0, cut), path = key.slice(cut + 1);
   return { path, tag: method === 'PAGE' ? speedKindName('page') : method === 'GET' ? '' : method };
@@ -25,6 +26,20 @@ export function overBar(ratios: readonly number[]): { width: (ratio: number) => 
 
 /** 超了多少：不到 2 倍说百分之几，再往上说几倍。 */
 export const overText = (ratio: number): string => ratio >= 2 ? `标准的 ${ratio.toFixed(1)} 倍` : `超 ${Math.max(1, Math.round((ratio - 1) * 100))}%`;
+
+/** 改好以后快了百分之几。 */
+export const fasterBy = (i: SpeedItem): number => i.was ? Math.max(0, Math.round((1 - i.now.p75 / i.was) * 100)) : 0;
+/** 一个慢接口改到标准以内，会带动哪两个达标率：它那一类，和当前页面的总数。 */
+export function impactOf(item: SpeedItem, scope: { name: string; items: readonly SpeedItem[] }): { name: string; from: number; to: number }[] {
+  return [{ name: speedKindName(item.kind), list: scope.items.filter(i => i.kind === item.kind) }, { name: scope.name, list: scope.items }].flatMap(({ name, list }) => {
+    const slow = list.filter(i => i.state === 'slow').length, ok = list.filter(i => i.state !== 'few').length - slow;
+    const from = okPercent({ ok, slow }), to = okPercent({ ok: ok + 1, slow: slow - 1 });
+    return slow && from !== null && to !== null ? [{ name, from, to }] : [];
+  });
+}
+/** 时间按看页面的人所在地显示。 */
+export const clock = (at: number): string => new Date(at).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false });
+export const pips = (seen: number): boolean[] => Array.from({ length: MIN_SAMPLES }, (_, i) => i < seen);
 
 /** 泳道横轴：耗时是标准的几倍，按对数铺开，标准线在七成处，两头封顶。 */
 const LOW = 0.006, HIGH = 8;

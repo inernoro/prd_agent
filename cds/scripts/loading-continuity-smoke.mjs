@@ -28,7 +28,7 @@ const scenes = JSON.parse(await fs.readFile(path.join(here, '../web/src/componen
 const selectors = {
   projects: '[aria-label="加载项目列表"]', branches: '[aria-label="加载项目与本地分支列表"]',
   'branch-detail': '[aria-label^="加载分支详情"]', relations: '[data-branch-relations-skeleton]',
-  'agent-table': '[data-agent-requests-skeleton]', 'topology': '[data-topology-page-skeleton]', 'release-center': '[data-release-center-skeleton]', monitor: '[aria-label="正在读取监控数据"]',
+  'agent-table': '[data-agent-requests-skeleton]', 'topology': '[data-topology-page-skeleton]', 'release-center': '[data-release-center-skeleton]', 'release-hub': '[data-release-hub-skeleton]', monitor: '[aria-label="正在读取监控数据"]',
   settings: '[data-settings-content-skeleton]', 'project-settings': '[data-settings-page-skeleton]',
   'personal-settings': '[data-personal-settings-skeleton]',
   'release-console': '[data-release-console-skeleton]', rows: '[role="status"][aria-busy="true"]',
@@ -43,9 +43,16 @@ const gate = () => { let release; const promise = new Promise(r => release = r);
 const browser = await chromium.launch({ headless: true, executablePath: process.env.CDS_CHROMIUM_PATH || undefined });
 const results = [];
 try {
-  for (const scene of scenes.filter(s => s.scope !== 'standalone' && s.route !== '/branch-panel' && (!only || only.includes(s.route)))) {
+  // 实时视图必须等摘要，历史视图在接口被阻塞时仍可操作。
+  const routes = scenes.flatMap(s => s.kind === 'perception' ? [s, { ...s, history: true }] : [s]);
+  for (const scene of routes.filter(s => s.scope !== 'standalone' && s.route !== '/branch-panel' && (!only || only.includes(s.route)))) {
     const context = await browser.newContext({ viewport: { width: 1440, height: 940 } });
-    const code = gate(), data = gate();
+    const code = gate(), data = gate(), historyChunk = gate();
+    const localReplay = scene.history === true;
+    const asset = '**/assets/PerceptionHistory-*.js';
+    if (localReplay) {
+      await context.route(asset, async route => { await historyChunk.promise; await route.continue(); });
+    }
     const errors = [], requests = [];
     let authRequests = 0;
     const chunk = path.basename(scene.page, '.tsx');
@@ -67,6 +74,7 @@ try {
       }
       if (!p.startsWith('/api/auth/')) { requests.push(p); await data.promise; }
       let payload = resolveFixture(p) ?? {};
+      if (p === '/api/perception/live') payload = { status: 'idle' };
       // Older controllers can return HTTP 200 with no memory contract. Exercise the
       // degraded path explicitly instead of racing the assertion with React's render.
       if (p === '/api/speed/memory') payload = requestUrl.searchParams.get('period') === '1h'
@@ -91,9 +99,11 @@ try {
     const page = await context.newPage(); page.on('pageerror', e => {if(errors.length<10) errors.push(e.message);}); page.on('console', m => { if(errors.length<10 && m.type()==='error' && !m.text().startsWith('Failed to load resource:')) errors.push(m.text().slice(0,2000)); });
     let route = scene.route.replace(':projectId', 'fixture-project').replace(':branchId', 'fixture-branch-alpha');
     if (scene.kind === 'settings') route += '#auth';
+    if (localReplay) route += '?view=history';
     if (route === '/branch-list') route += '?project=fixture-project';
     if (route === '/branch-topology') route += '?project=fixture-project';
     if (route === '/release-center/approval/:authorizationId?') route = '/release-center/approval?project=fixture-project&target=fixture-release-target';
+    if (scene.kind === 'release-hub') route += '?project=fixture-project';
     if (route === '/dts') route += '?project=fixture-project';
     const selector = selectors[scene.kind];
     assert(Object.hasOwn(selectors, scene.kind), `${route}: missing loading selector for ${scene.kind}`);
@@ -122,7 +132,6 @@ try {
       if (scene.kind !== 'personal-settings') await page.locator('a.cds-rail-item[aria-label="发布中心"]').first().waitFor({ state: 'attached' });
       result.code = await inspect('code');
       // 感知回放的采样随代码包加载。把接口继续拦住，验证不用等接口也能打开记录。
-      const localReplay = scene.kind === 'perception';
       async function verifyViewport() {
         if (!before) {
           await page.emulateMedia({reducedMotion:'reduce'});
@@ -141,16 +150,28 @@ try {
         assert(result.code.width > 0 && result.code.height > 0, 'the replay skeleton must be visible');
         await verifyViewport();
       }
+      const readingHistory = localReplay ? page.waitForRequest(asset) : undefined;
       code.release();
       await page.getByRole('status', { name: '页面加载中', exact: true }).waitFor({ state: 'hidden' });
       if (localReplay) {
-        const canvas = page.locator('main .cds-workspace canvas[role="group"]');
+        await readingHistory;
+        const pending = await inspect('history');
+        assert(result.code.present && pending.present && result.code.shape === pending.shape, 'history skeleton mismatch');
+        const delta = Math.max(...['x', 'y', 'width', 'height'].map(k => Math.abs(result.code[k] - pending[k])));
+        assert(delta < 1, 'history skeleton moved ' + delta);
+        result.history = pending;
+        result.maxGeometryDelta = delta;
+        historyChunk.release();
+        const canvas = page.getByRole('group', { name: 'MAP 测试部署信号网络', exact: true });
         await canvas.waitFor();
         await page.locator(`main .cds-workspace ${selector}`).waitFor({ state: 'hidden' });
         await page.getByRole('navigation', { name: '感知回放操作', exact: true }).waitFor({ state: 'attached' });
         await canvas.press('m');
         const records = page.getByRole('dialog', { name: '部署记录', exact: true });
         await records.waitFor();
+        const speeds = records.getByRole('group', { name: '播放速度', exact: true });
+        assert.equal(await speeds.getByRole('button', { pressed: true }).count(), 1);
+        assert(await speeds.evaluate(el => el.classList.contains('cds-bl-fill')), 'playback should reuse the CDS segmented control');
         await records.getByRole('button', { name: '关闭', exact: true }).click();
         await records.waitFor({ state: 'hidden' });
         result.interactiveBeforeData = true;
@@ -167,10 +188,14 @@ try {
         result.maxGeometryDelta = result.code.present && result.data.present ? Math.max(...['x', 'y', 'width', 'height'].map(k => Math.abs(result.code[k] - result.data[k]))) : null;
         if (!before) {
           assert(result.sameShape, `${route}: code/data shape mismatch`);
+          if (scene.kind === 'project-settings' || scene.kind === 'monitor') {
+            // 两次快照都已经被首帧渐隐改写时，只比较相等仍会漏报。
+            assert.doesNotMatch(result.code.shape, /\bdata-cds-fade-[xy]=/, `${route}: scroll fade on loading placeholder`);
+          }
           // 复杂页面内有固定筛选/说明区；这里只对整页专用轮廓断言无位移。
           if (['settings', 'project-settings', 'personal-settings', 'release-console', 'release-approval', 'project-monitor', 'projects',
-            'branches', 'topology', 'release-center', 'agent-table', 'monitor', 'relations', 'rows', 'branch-detail',
-            'code-reviews', 'engineering-planning', 'design', 'dts'].includes(scene.kind)) {
+            'branches', 'topology', 'release-center', 'release-hub', 'agent-table', 'monitor', 'relations', 'rows', 'branch-detail',
+            'code-reviews', 'engineering-planning', 'design', 'dts', 'perception'].includes(scene.kind)) {
             assert(result.maxGeometryDelta < 1, `${route}: initial skeleton moved ${result.maxGeometryDelta}`);
           }
         }
@@ -178,8 +203,27 @@ try {
       }
       data.release();
       await page.locator(`main .cds-workspace ${selector}`).first().waitFor({ state: 'hidden', timeout: 15000 });
-      if (localReplay) result.codeReplacedSkeleton = true;
-      else result.dataReplacedSkeleton = true;
+      if (localReplay) {
+        result.codeReplacedSkeleton = true;
+        assert(!requests.includes('/api/perception/live'), 'replay must not poll live data');
+      } else {
+        result.dataReplacedSkeleton = true;
+        if (scene.kind === 'perception') {
+          assert(requests.includes('/api/perception/live'), 'live view must read the independent observer');
+          await page.getByRole('heading', { name: '等待感知进程', level: 1 }).waitFor();
+          const retry = page.getByRole('button', { name: '重新读取', exact: true });
+          const history = page.getByRole('link', { name: '查看部署回放', exact: true });
+          assert(await retry.evaluate(el => el.classList.contains('bg-primary')), 'retry must be the primary action');
+          assert(await history.evaluate(el => el.classList.contains('cds-bl-fill')), 'history is a secondary action');
+          assert.equal(await page.getByRole('group', { name: 'MAP 测试部署信号网络' }).count(), 0);
+        }
+      }
+      if (scene.kind === 'perception') {
+        const tabs = page.getByRole('navigation', { name: '感知数据来源', exact: true });
+        assert(await tabs.evaluate(el => el.classList.contains('monitor-view-nav')), 'use the shared CDS module navigation');
+        assert.equal(await tabs.getByRole('link').count(), 2);
+        assert.equal(await tabs.locator('[aria-current="page"]').innerText(), localReplay ? '部署回放' : '实时感知');
+      }
       if (!before && scene.route === '/improvements') {
         // 旧地址转到 /perf，并读取接口快慢。
         assert(new URL(page.url()).pathname === '/perf', 'improvements must redirect to /perf');
@@ -203,10 +247,19 @@ try {
         const localMethod = page.getByRole('listitem').filter({ hasText: '个人口令' });
         assert(await localMethod.getByText('可用', { exact: true }).isVisible(), 'older basic mode must still show password login as available');
       }
+      if (!before && scene.kind === 'release-hub') {
+        assert(requests.includes('/api/releases/hub'), 'the hub must read its own overview');
+        await page.getByRole('button', { name: '发布', exact: true }).first().waitFor();
+        await page.getByText('fixture-hub-environment').first().waitFor();
+      }
       if (!before && scene.kind === 'release-center') {
+        await page.getByRole('heading', { name: '全部项目环境矩阵', exact: true }).waitFor();
+        await page.getByRole('combobox', { name: '项目', exact: true }).selectOption(FIXTURE_PROJECT_ID);
         await page.getByRole('heading', { name: '没有发布环境', exact: true }).waitFor();
       }
       if (!before && scene.kind === 'engineering-planning') {
+        await page.getByRole('heading', { name: '活跃工程规划项目', exact: true }).waitFor();
+        await page.getByRole('combobox', { name: '选择项目', exact: true }).selectOption(FIXTURE_PROJECT_ID);
         const history = page.getByRole('region', { name: '决策回顾', exact: true });
         await history.getByText('还没有确认过的决定。', { exact: true }).waitFor();
         const levels = page.getByRole('navigation', { name: '工程规划分区', exact: true });
@@ -263,7 +316,7 @@ try {
       }
       assert.deepEqual(errors, []);
     } catch (e) { await page.screenshot({path:path.join(out,`failure-${scene.kind}.jpg`)}); result.failure = String(e); result.requests = [...new Set(requests)]; await fs.writeFile(path.join(out, `failed-${scene.kind}.html`), await page.content()); }
-    finally { code.release(); data.release(); await context.close(); }
+    finally { code.release(); historyChunk.release(); data.release(); await context.close(); }
     results.push(result);
     if (result.interactiveBeforeData && !result.failure) console.log(`PASS ${route} interactive while data pending`);
     else console.log(`${result.failure ? 'FAIL' : 'PASS'} ${route} same=${result.sameShape} geometry=${result.maxGeometryDelta}`);

@@ -1784,6 +1784,7 @@ public class DefectAgentController : ControllerBase
             .Find(x => x.UserId == userId && x.ClientId == clientId && x.StartedAt >= tenMinutesAgo)
             .SortByDescending(x => x.StartedAt)
             .Limit(20)
+            .Project(x => new { x.StartedAt, x.Method, x.Path, x.StatusCode, x.DurationMs, x.ErrorCode, x.ApiSummary })
             .ToListAsync(ct);
 
         // 过滤错误日志
@@ -5921,6 +5922,7 @@ public class DefectAgentController : ControllerBase
                 .Find(x => x.UserId == userId && x.ClientId == clientId && x.StartedAt >= tenMinutesAgo)
                 .SortByDescending(x => x.StartedAt)
                 .Limit(20)
+                .Project<ApiRequestLog>(ApiLogQueries.ReplayProjection())
                 .ToListAsync(ct);
 
             if (!recentLogs.Any())
@@ -6001,9 +6003,10 @@ public class DefectAgentController : ControllerBase
                 sb.AppendLine($"Query: {log.Query}");
             }
 
-            if (!string.IsNullOrEmpty(log.Curl))
+            var curl = ApiLogReplay.Curl(log);
+            if (!string.IsNullOrEmpty(curl))
             {
-                sb.AppendLine($"Curl: {log.Curl}");
+                sb.AppendLine($"Curl: {curl}");
             }
 
             if (!string.IsNullOrEmpty(log.RequestBody))

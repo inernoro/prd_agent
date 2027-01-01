@@ -64,6 +64,17 @@ export function normalizePath(raw: string): string | null {
   return /^[A-Za-z0-9/:._~@-]+$/.test(out) && out.length <= 160 ? out : null;
 }
 
+/**
+ * 一个项目可以有好几个网站（例如主应用和它的网关控制台）。接入时声明了独立入口的，接口名前面带上入口，
+ * 各算各的；没声明的不带，整个项目当一个网站。
+ */
+const KEY = /^(?:([A-Za-z0-9][A-Za-z0-9._-]{0,62}) )?((?:GET|POST|PUT|PATCH|DELETE|PAGE) \/[A-Za-z0-9/:._~@-]{0,160})$/;
+export const siteKey = (site: string | undefined, key: string): string => site ? `${site} ${key}` : key;
+export function splitKey(id: string): { site?: string; key: string } | null {
+  const m = KEY.exec(id);
+  return m && { ...(m[1] ? { site: m[1] } : {}), key: m[2] };
+}
+
 export interface RequestFacts {
   method: string;
   path: string;
@@ -134,9 +145,10 @@ export interface SpeedStat {
   reqs: number;
 }
 export const emptyStat = (): SpeedStat => ({ n: 0, err: 0, h: {}, bytes: 0, ttfb: 0, kb: 0, reqs: 0 });
-export function addStat(a: SpeedStat, b: SpeedStat): SpeedStat {
+/** b 可以没有直方图：当天只有报错的接口，数据库里那一行不带 h。 */
+export function addStat(a: SpeedStat, b: Omit<SpeedStat, 'h'> & { h?: Hist }): SpeedStat {
   for (const k of ['n', 'err', 'bytes', 'ttfb', 'kb', 'reqs'] as const) a[k] += b[k] || 0;
-  for (const [i, c] of Object.entries(b.h)) a.h[i] = (a.h[i] ?? 0) + c;
+  for (const [i, c] of Object.entries(b.h ?? {})) a.h[i] = (a.h[i] ?? 0) + c;
   return a;
 }
 /** 分位数，格内按比例取，误差不超过一格。 */
@@ -167,8 +179,14 @@ export const reading = (s: SpeedStat): Reading => ({ n: s.n, p50: quantile(s.h, 
 export type SpeedState = 'slow' | 'fixed' | 'ok' | 'few';
 export interface DayReading { n: number; p50: number; p75: number }
 
+/** 分支部署了新版本，还没攒够访问：seen 是新版本已有的访问次数，满 MIN_SAMPLES 次就换成新结果。 */
+export interface Pending { branch: string; seen: number; at: number }
+
 export interface SpeedItem {
   projectId: string;
+  /** 哪个网站；项目只有一个网站时没有。 */
+  site?: string;
+  /** 接口，项目有多个网站时前面带网站。 */
   key: string;
   kind: SpeedKind;
   std: number;
@@ -178,6 +196,8 @@ export interface SpeedItem {
   was?: number;
   /** slow：从哪天起慢；fixed：哪天变快。近 30 天一直慢时不给日期。 */
   since?: string;
+  /** slow：已经有新版本，正在等访问。 */
+  pending?: Pending;
 }
 
 /** 一次访问：什么时候、多少毫秒。 */
@@ -256,7 +276,8 @@ export function curve(rows: readonly { std: number; days: readonly (DayReading |
 
 /* ---------- 建议：慢在哪，先改什么 ---------- */
 
-export interface BranchReading { branch: string; n: number; p75: number }
+/** fresh：新版本还没满 MIN_SAMPLES 次访问，p75 仍是上一版的。 */
+export interface BranchReading { branch: string; n: number; p75: number; fresh?: number }
 export interface SpeedCase {
   item: SpeedItem;
   stat: SpeedStat;
@@ -299,23 +320,43 @@ export function diagnose(c: SpeedCase): Finding[] {
 }
 
 /** 给智能体的话。页面「交给智能体」与 /speed/report 用同一份。 */
-export function agentBrief(project: { id: string; name: string }, cases: readonly SpeedCase[], host: string): string {
+export function agentBrief(project: SpeedProject, cases: readonly SpeedCase[], host: string): string {
   if (!cases.length) return `「${project.name}」目前没有慢的接口。`;
   const lines = [`在「${project.name}」里把下面 ${cases.length} 个慢接口改快。数据是 CDS 在真实访问中记下的。`, ''];
   cases.forEach((c, i) => {
     const { item } = c;
-    lines.push(`${i + 1}. ${item.key}`, `   现在 ${fmtMs(item.now.p75)}，标准 ${fmtMs(item.std)}（${speedKindName(item.kind)}）`);
+    const id = splitKey(item.key), site = project.sites?.find(s => s.id === id?.site)?.name ?? id?.site;
+    lines.push(`${i + 1}. ${id?.key ?? item.key}${site ? `（网站：${site}）` : ''}`, `   现在 ${fmtMs(item.now.p75)}，标准 ${fmtMs(item.std)}（${speedKindName(item.kind)}）`);
     for (const f of diagnose(c)) lines.push(`   - ${f.fact}。${f.todo}`);
   });
   lines.push('', '做法：先在代码里找到接口，确认真正耗时的一步再改，不要只加缓存盖住。功能和返回内容保持不变。',
-    `改完推送到分支。新版本部署后被访问 ${MIN_SAMPLES} 次，这条分支的新耗时就会出现在页面上，不用上传数据。`,
+    `改完推送到分支。新版本部署后被访问 ${MIN_SAMPLES} 次，约 1 分钟内这条分支的新耗时就会出现在页面上，不用上传数据。`,
+    `核对结果：GET ${host}/api/projects/${encodeURIComponent(project.id)}/speed/endpoint?key=${encodeURIComponent(cases[0].item.key)}，branches 里低于标准就是改好了。`,
     `查看结果：${host}/perf?project=${encodeURIComponent(project.id)}`);
   return lines.join('\n');
 }
 
 /* ---------- 接口响应 ---------- */
 
-export interface SpeedProject { id: string; name: string }
+export interface SpeedProject {
+  id: string;
+  name: string;
+  /** 接入时声明了独立入口的网站，不含主站。 */
+  sites?: { id: string; name: string }[];
+}
+/** 页面上的一个系统：一个网站。项目没声明多个网站时就是项目本身。 */
+export interface SpeedSystem {
+  id: string;
+  projectId: string;
+  site?: string;
+  name: string;
+  curve: CurvePoint[];
+  /** 近 30 天记到的访问次数。 */
+  visits: number;
+  /** 访问太少、还没有结论的接口个数。 */
+  few: number;
+}
+export const systemId = (projectId: string, site?: string): string => site ? `${projectId}~${site}` : projectId;
 export interface SpeedOverview {
   /** 这台 CDS 能不能记录访问。 */
   recording: boolean;
@@ -328,8 +369,10 @@ export interface SpeedOverview {
   /** 访问太少、还没有结论的接口个数，不逐条返回。 */
   few: number;
   curve: CurvePoint[];
-  /** 有结论的系统和各类标准，各自的走势。 */
-  systems: { id: string; curve: CurvePoint[] }[];
+  /** 近 30 天记到的访问次数。 */
+  visits: number;
+  /** 每个系统，没人访问的也在；各类标准只有有结论的。 */
+  systems: SpeedSystem[];
   kinds: { kind: SpeedKind; curve: CurvePoint[] }[];
 }
 export interface SpeedDetail {

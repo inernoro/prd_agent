@@ -20,11 +20,13 @@ description: 实现 CDS 中获准的设计稿。用户说「/cds-build 帮我实
 
 - 从输入提取稿件编号和可选版本。稿件链接用于定位既有 CDS 实例、项目和固定版，编号或项目冲突时先核对。只有编号时使用当前仓库已绑定的 CDS 项目。
 - 加载同一技能包的 `cds` 技能。直接从仓库加载时，核心说明在 `.claude/skills/cds`。根据稿件所属实例和项目打开 `<CDS 地址>/api/agent/setup.md?target=existing&project=<项目 ID>&skills=cds-build`。缺少技能或版本过旧时，按接入说明下载、校验完整归档并安装到当前工作区。
-- 在当前工作区用 `cdscli --workspace-credential setup-check --host <CDS 地址> --project <项目 ID> --skills cds-build --design-access read` 自检。已有该项目的设计只读权限时直接继续。缺少所需权限时，运行 `cdscli --workspace-credential connect --host <CDS 地址> --project <项目 ID> --design-access read --agent <智能体名称>`。系统所有者在项目列表右下角「授权申请」核对项目与智能体，点击「批准设计只读」。等待中断时，在同一工作区重跑原接入命令继续领取，保存后再次自检。
+- 先按[项目接入](../cds/reference/project-lifecycle.md#项目接入)为本次目标做一次只读检查。工作区已有项目授权时带 `--workspace-credential`。仅当前进程有已验证的同站身份时，省略此选项自检，后续复用自检通过的来源。
+- 只读交付资料用 `cdscli --workspace-credential setup-check --host <CDS 地址> --project <项目 ID> --skills cds-build --design-access read`。仅在明确委托接入且确实缺少只读能力时，才用 `cdscli --workspace-credential connect --host <CDS 地址> --project <项目 ID> --design-access read --agent <智能体名称>`。单独收到稿件链接不发起申请。
+- 要回填实施反馈就直接按第三节检查反馈。要登记实施版本、切换目标或绑定画面就直接用 `cdscli --workspace-credential setup-check --host <CDS 地址> --project <项目 ID> --skills cds-build --design-access implementation`。同时需要内置取证时可加 `--capture-route /release-center`，路径取自实际画面。只有 `permissions.implementation` 明确为真才按智能体身份登记。无需依次申请读稿、反馈、发布。
 - 主机绑定冲突时，用 `cdscli auth inspect --strict` 脱敏核对凭据来源、主机和项目。目标是另一台 CDS 时，保留原绑定，在目标仓库的独立工作区按该实例的说明继续。
 - 当前工作区已有可用的普通项目绑定但缺少设计权限时，保留原绑定，在同一仓库的独立工作区自检并按需申请。
-- 凭据已吊销时停止申请，请系统所有者在「项目列表 → 项目操作 → Agent Key → 已签发密钥」核对原项目的撤销记录。仍获授权的项目成员可在原稿同版「记录 → 反馈和资料」接续。
-- 用 `cdscli --workspace-credential design intake --project <项目>` 或已确认绑定同一凭据的 MCP 查找精确 `designId`。后续的 CLI 读稿和反馈命令均带 `--workspace-credential`，继续使用已通过自检的工作区绑定。
+- 凭据已吊销时停止申请，请系统管理员在「项目列表 → 项目操作 → Agent Key → 已签发密钥」核对原项目的撤销记录。仍获授权的项目成员可在原稿同版「记录 → 反馈和资料」接续。
+- 用 `cdscli --workspace-credential design intake --project <项目>` 或已确认绑定同一凭据的 MCP 查找精确 `designId`。后续命令沿用通过自检的凭据来源。下文示例以工作区绑定为例。
 
 ## 2. 固定实施目标
 
@@ -39,8 +41,8 @@ description: 实现 CDS 中获准的设计稿。用户说「/cds-build 帮我实
 
 - 开始改页和交付前按[同页协作](../cds/reference/design-loop.md#同页协作)核对正式站、主线和同页在途修改。用联合测试证明双方行为都保留，在原线程回写涉及的画面、变更来源和结果。
 
-- 首次写实施反馈（包括交接阻塞说明）前，用 `cdscli --workspace-credential setup-check --host <CDS 地址> --project <项目 ID> --skills cds-build --design-access feedback` 核对同一项目的反馈权限。自检通过就复用现有授权。确认缺少反馈权限（`design_scope_required`）时，运行 `cdscli --workspace-credential connect --host <CDS 地址> --project <项目 ID> --design-access feedback --agent <智能体名称>`。若原工作区有可用的普通项目绑定，按第一节在独立工作区接入。
-- 系统所有者在项目列表右下角「授权申请」核对项目与智能体，点击「批准实施反馈」。等待中断时重跑同一条 connect 继续原申请。领取后再次用 `--design-access feedback` 自检。
+- 已在同次自检中核实 `permissions.feedback` 时直接复用。只需反馈时用 `cdscli --workspace-credential setup-check --host <CDS 地址> --project <项目 ID> --skills cds-build --design-access feedback`。只处理一版时优先[按任务申请临时权限](../cds/reference/auth.md#按任务申请临时权限)。持续反馈确实缺权且已核实 `design_scope_required` 原因时，才用 `cdscli --workspace-credential connect --host <CDS 地址> --project <项目 ID> --design-access feedback --agent <智能体名称>`。
+- 仅该反馈申请需要系统管理员在「授权申请」点击「批准实施反馈」。等待中断时重跑同一命令，沿用原申请。领取后复检。登记实施缺权不能靠反复申请反馈解决。
 - 实现方不发稿件版本。要改稿就写实施反馈，由设计方并进下一版。你发了新版本，设计方手上会缺这一版的稿件，后面的版本就发不出去。设计方确实不在、用户明确让你代发时，先用 `release.mjs sync` 对齐再发，并在反馈里说明发了哪一版、改了什么。
 - 已有同版实施反馈就回原线程。首次登记用 `cdscli --workspace-credential design feedback-create <稿件编号> --version <目标版> --category implementation --title "<标题>" --body "<反馈内容>"`，回读回执的稿件编号、版本和反馈编号。
 - 先按 [CDS 设计闭环](../cds/reference/design-loop.md#六实现方按交接清单实现) 在同版反馈里回复验收项、做法和待澄清点。**先打通最短的一条真实路径**（真实接口、真实模型、预览地址上从入口走到结果），再按项目规则写测试和铺开，真实走查不留到最后。每做完一段用 `states.mjs --page <预览地址>` 查画面。发现不兼容的差异时，把文件和理由写回同一线程。
@@ -50,6 +52,7 @@ description: 实现 CDS 中获准的设计稿。用户说「/cds-build 帮我实
 - 分开读程序失败、待核对规则和操作场景。对照 `result.json` 里的检查编号、测量依据和两张图。原稿与协作者已经上线的行为冲突时，在原反馈说明差异和要保留的行为，请设计方复核，不为消除图差回退线上入口。修复后逐张核对，按授权部署并请求正式取证。试查结果不作为验收证据。
 - 实现方负责对照和视觉验收所需的实拍。核对画面的实际地址和可验证的就绪状态，需要补充时用 `design bind <稿件> --version <目标> --file <页面绑定.json>`。把已部署的实现提交锁进验收运行。
 - **真实预览页面自动保真与实拍回填（避免「只验草稿/设计稿、真页面走样」）**：部署到真实分支预览后，必须对**真实预览地址**运行 `node <技能根>/cds/scripts/design/fidelity.mjs --dir <稿件目录> --live-url <真实预览地址> --all-screens [--storage-state <登录态.json>] [--themes light,dark] --upload-visual --design <稿件编号> --run <验收运行编号> --commit <实现提交SHA>`。脚本会在同视口（桌面 `1280×800` / 手机 `375×812`）逐屏对比真实部署页面与正式稿/源草稿的 DOM 结构、配色、溢出、暗色遮罩与像素相似度，生成 `checks/real-page-fidelity.json`，并自动通过 `cdscli design visual` 回填实拍 PNG 与 `V-01..V-10` 实测证据，直接点亮 CDS 验收页的「并排 / 卷帘拉杆 / 叠加」对比器。真页面保真未过线或未回填实拍前，不得宣称实现已完成。
+- **先合主干再更新线上与框架反哺闭环**：代码交付严格按「本地构建单测 -> PR 且 CI 全绿 -> **先合并到 `main` 主干再更新线上** -> 桌面浅色/深色与 `375px` 窄屏真机复验」执行；若本轮落地提炼出新的跨页视觉或交互规律（如无横线表面层次、同排控件统一、渐进披露或深色同步规则），同步更新仓库 `.design/` 规范并按 `cds-design` 发布新版框架，交付 `adoptionUrl` 由项目成员点击「确认采用」（详见 [视觉协作方法论](../cds/reference/visual-contrast-workflow.md#四拍板落地与框架同步闭环)）。
 - 用项目已有的验收写权限按[取证步骤](../cds/reference/design-loop.md#六实现方按交接清单实现)逐画面回读实拍、视口、主题和结论，确认稿件的对比可打开。把运行编号和实现提交留在稿件里，请设计方独立复核。
 - 新式验收轮次按 [CDS 验收检查项](../cds/reference/design-intake.md#验收检查项)执行。先锁定部署和检查项，主动请求 CDS 重放能运行的检查项。遇到「查 <稿件> V<版本> 还没查的检查项」（旧说法「答 … 没答的题」同样处理）时，从该稿件的运行回读 `taskId`，用验收中心领取并逐项提交证据。圈注和截图附在对应断言上。由 CDS 或另一身份判定。原型自检、旧运行和不同提交的实拍按各自来源回读。
 - 同页多人联测前先读[同一画面多人取证](../cds/reference/acceptance-reports.md#同一画面多人取证)。按已锁定的检查项和断言保存对应截图与圈注，缺哪项只补哪项。

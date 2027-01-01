@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  classifyDeploymentFailure, deploymentRunForDisplay, storageDeclarationFailure,
+  classifyDeploymentFailure, deploymentRunForDisplay, diagnosticCodeForRun, storageDeclarationFailure,
   storageDeclarationFailureByCode, storageDeclarationReason,
 } from '../../src/services/deployment-failure-classifier.js';
 import { UnsafeDeploymentStorageError } from '../../src/services/deployment-storage-plan.js';
@@ -18,6 +18,82 @@ function runWithError(message: string, detail?: Record<string, unknown>): Deploy
 }
 
 describe('classifyDeploymentFailure', () => {
+  it('reclassifies only a known terminal upgrade receipt, never a log or unrelated profile', () => {
+    const message = '升级结果未确认。请核实备份、迁移历史和授权，勿重复执行。';
+    const old = runWithError(message);
+    old.status = 'failed';
+    old.phase = 'ready';
+    old.failure = { code: 'deploy.unknown', owner: 'unknown', retryable: true, serviceId: 'api',
+      summary: message, evidenceRefs: ['service:b1:api'] };
+    expect(diagnosticCodeForRun(old)).toBe('sqlserver_upgrade_unknown');
+    expect(deploymentRunForDisplay(old).failure).toMatchObject({ code: 'sqlserver_upgrade_unknown', retryable: false });
+    for (const summary of ['其他错误', 'web: ' + message, '业务输出 ' + message, message + ' extra']) {
+      const unrelated = { ...old, failure: { ...old.failure, summary } };
+      expect(deploymentRunForDisplay(unrelated)).toBe(unrelated);
+      expect(diagnosticCodeForRun(unrelated)).toBe('deploy.unknown');
+    }
+    expect(diagnosticCodeForRun({ ...old, phase: 'build' })).toBe('deploy.unknown');
+    expect(diagnosticCodeForRun({ ...old, failure: { ...old.failure, code: 'build.compile.csharp' } }))
+      .toBe('build.compile.csharp');
+    expect(classifyDeploymentFailure({ phase: 'ready', message: 'unrelated', run: old }).code).toBe('deploy.unknown');
+  });
+
+  it('requires matching service evidence before interpreting an old multi-service rollup', () => {
+    const message = '升级结果未确认。请核实备份、迁移历史和授权，勿重复执行。';
+    const old = runWithError('other error');
+    old.status = 'failed';
+    old.phase = 'ready';
+    old.failure = { code: 'deploy.unknown', owner: 'unknown', retryable: true, serviceId: 'web',
+      summary: 'web: 启动失败\napi: ' + message, evidenceRefs: ['service:b1:web', 'service:b1:api'] };
+    expect(deploymentRunForDisplay(old).failure).toMatchObject({
+      code: 'sqlserver_upgrade_unknown', retryable: false, serviceId: 'api',
+    });
+    expect(deploymentRunForDisplay({ ...old, failure: { ...old.failure, evidenceRefs: ['service:b1:web'] } })
+      .failure?.code).toBe('deploy.unknown');
+    for (const summary of ['日志\napi: ' + message, 'web: 业务输出\nweb: ' + message]) {
+      expect(diagnosticCodeForRun({ ...old, failure: { ...old.failure, summary } })).toBe('deploy.unknown');
+    }
+  });
+
+  it('部署任务繁忙与 MongoDB 未运行、普通脚本错误、之前的执行日志分开', () => {
+    const message = '任务执行繁忙，请稍后重试。';
+    const prior = runWithError(message);
+    const failure = classifyDeploymentFailure({ message, phase: 'deploy' });
+    expect(failure).toMatchObject({ code: 'cds.operation.busy', owner: 'cds', summary: message });
+    expect(failure.suggestedAction).toContain('不要重放命令');
+    for (const other of ['MongoDB 服务当前未运行（status=error）', '脚本失败 ' + message, '任务执行超时，请核对实际结果后再继续。']) {
+      expect(classifyDeploymentFailure({ message: other, phase: 'deploy', run: prior }).code).not.toBe('cds.operation.busy');
+    }
+    expect(classifyDeploymentFailure({ message, phase: 'build' }).code).not.toBe('cds.operation.busy');
+  });
+
+  const network = '旧服务网络关系无法确认，保持旧入口';
+  it.each(['deploy', 'deploy-profile'])('旧服务主网络不明时给出明确核对步骤，不能靠重试放行 %s', phase => {
+    const failure = classifyDeploymentFailure({ phase, message: network, run: runWithError('error TS2307') });
+    expect(failure).toMatchObject({ code: 'runtime.network.unconfirmed', owner: 'cds', retryable: false, phase });
+    expect(failure.suggestedAction).toMatch(/归属.*别名/);
+    expect(failure.evidenceRefs).toContain('container:b1:api');
+  });
+  it('旧部署只读纠正终态分类，保留事件和证据，忽略中途日志及带前缀的业务消息', () => {
+    const old = runWithError(network);
+    old.phase = 'deploy';
+    old.status = 'failed';
+    old.failure = { code: 'deploy.unknown', owner: 'unknown', retryable: true, summary: network,
+      serviceId: 'api', evidenceRefs: ['old-ref'] };
+    const before = structuredClone(old);
+    const result = deploymentRunForDisplay(old);
+    expect(result.failure).toMatchObject({ code: 'runtime.network.unconfirmed', retryable: false,
+      serviceId: 'api', evidenceRefs: ['old-ref'] });
+    expect(result.events).toEqual(before.events);
+    expect(old).toEqual(before);
+    for (const message of ['其他错误', 'app: ' + network, network + ' · more']) {
+      expect(classifyDeploymentFailure({ phase: 'deploy', run: old, message }).code).toBe('deploy.unknown');
+    }
+    expect(classifyDeploymentFailure({ phase: 'build', message: network }).code).toBe('deploy.unknown');
+    expect(deploymentRunForDisplay({ ...old, failure: { ...old.failure, code: 'build.compile.csharp' } }).failure?.code)
+      .toBe('build.compile.csharp');
+  });
+
   it.each([
     ['storage-bind-pin-required', 'config.storage.bind_pin_required'],
     ['storage-contract-required', 'config.storage.contract_required'],

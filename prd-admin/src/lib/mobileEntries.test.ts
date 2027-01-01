@@ -39,6 +39,11 @@ describe('手机入口', () => {
     expect(new Set(HOME_APPS.map((app) => app.key)).size).toBe(12);
   });
 
+  it('周报和快速记日报直达各自的内容，避免被默认团队页截走', () => {
+    expect(HOME_APPS.find((app) => app.key === 'report-agent')?.route).toBe('/report-agent?tab=report');
+    expect(MOBILE_CREATE.find((app) => app.key === 'daily-log')?.route).toBe('/report-agent?tab=dailyLog');
+  });
+
   it('两处都刚好两行，不重复', () => {
     for (const list of [MOBILE_APPS, MOBILE_CREATE]) {
       expect(list).toHaveLength(8);

@@ -23,6 +23,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Plus, RefreshCw, Rocket } from 'lucide-react';
 import { AppShell, Crumb, PaletteHint, TopBar, Workspace, useCanManageConsole } from '@/components/layout/AppShell';
+import { TopBarProjectSwitcher } from '@/components/layout/TopBarProjectSwitcher';
+import { resolveScopedProjectId, useGlobalProjectScope } from '@/lib/globalProjectScope';
+import { ReleaseAllProjectsView } from '@/pages/release-center/ReleaseAllProjectsView';
 import { Button } from '@/components/ui/button';
 import { ApiError, apiRequest } from '@/lib/api';
 import { useMeasuredWide } from '@/hooks/useMeasuredWide';
@@ -34,7 +37,6 @@ import {
   normalizeProductionOrigin,
   rememberReleaseCenterProject,
   resolveReleaseProject,
-  resolveInitialReleaseProject,
 } from '@/lib/releaseCenter';
 import type { ReleaseCenterSection } from '@/lib/releaseCenter';
 import {
@@ -95,8 +97,8 @@ import { isReleaseTerminal } from '@/pages/release-center/types';
 
 type LoadState =
   | { status: 'loading' }
-  | { status: 'error'; message: string }
-  | { status: 'ok'; center: CenterResponse; hosts: RemoteHostOption[] };
+  | { status: 'error'; message: string; projectId?: string }
+  | { status: 'ok'; projectId: string; center: CenterResponse; hosts: RemoteHostOption[] };
 
 /**
  * 分区。第一屏横着比所有环境，下面接全部环境的最近发布和自动发布（一套系统常要发给
@@ -107,17 +109,20 @@ type CenterSection = ReleaseCenterSection;
 export function ReleaseCenterPage(): JSX.Element {
   const canManageConsole = useCanManageConsole();
   const [searchParams, setSearchParams] = useSearchParams();
-  const initialProject = initialReleaseCenterProject(
-    searchParams,
-    typeof window === 'undefined' ? undefined : window.localStorage,
-  );
-  const [projectId, setProjectId] = useState(initialProject);
+  const globalProjectScope = useGlobalProjectScope();
+  const urlProjectParam = searchParams.get('project');
+  // 保留链接或全局选择的原始项目。失效 ID 仍有明确指向，不能变成「全部项目」。
+  const requestedProject = urlProjectParam?.trim() ? initialReleaseCenterProject(searchParams) : urlProjectParam;
+  const projectId = resolveScopedProjectId(requestedProject, globalProjectScope);
   const [projects, setProjects] = useState<ProjectLite[]>([]);
   const [projectsLoaded, setProjectsLoaded] = useState(false);
   const [projectListAttempt, setProjectListAttempt] = useState(0);
+  const allProjectsMode = projectsLoaded && !projectId && projects.length > 0;
   const projectAvailable = projectsLoaded && Boolean(resolveReleaseProject(projectId, projects));
-  const [state, setState] = useState<LoadState>({ status: 'loading' });
-  const loadedScope = useRef(projectId);
+  const [result, setState] = useState<LoadState>({ status: 'loading' });
+  // 切换后的首帧也必须使用新项目的加载状态，不能用上一项目的结果判断空态。
+  const state: LoadState = result.status !== 'loading' && result.projectId !== undefined && result.projectId !== projectId
+    ? { status: 'loading' } : result;
   const [refreshing, setRefreshing] = useState(false);
   const [sectionRefresh, setSectionRefresh] = useState(0);
   const [refreshError, setRefreshError] = useState('');
@@ -146,7 +151,7 @@ export function ReleaseCenterPage(): JSX.Element {
   const [historyFilter, setHistoryFilter] = useState<TimelineFilter>('all');
   const [toast, setToast] = useState('');
 
-  const [draft, setDraft] = useState<SiteDraft>(() => emptySiteDraft(initialProject));
+  const [draft, setDraft] = useState<SiteDraft>(() => emptySiteDraft(projectId));
   const [wizardStep, setWizardStep] = useState<WizardStep>('server');
   const [wizardOpen, setWizardOpen] = useState(false);
   const [savingSite, setSavingSite] = useState(false);
@@ -193,7 +198,7 @@ export function ReleaseCenterPage(): JSX.Element {
     const controller = new AbortController();
     request.current = controller;
     // silent：后台轮询用——不闪 loading 骨架，数据到了原地替换（变化可感知但不清屏）。
-    if (!opts?.silent) setState(previous => previous.status === 'ok' && loadedScope.current === projectId ? previous : { status: 'loading' });
+    if (!opts?.silent) setState(previous => previous.status === 'ok' && previous.projectId === projectId ? previous : { status: 'loading' });
     if (!opts?.silent) setSectionRefresh(value => value + 1);
     if (!opts?.silent) setRefreshError('');
     // 后台轮询不能禁用手动刷新；用户可以取消卡住的静默请求。
@@ -204,15 +209,14 @@ export function ReleaseCenterPage(): JSX.Element {
         apiRequest<TargetsResponse>(`/api/releases/targets?project=${encodeURIComponent(projectId)}`, {signal:controller.signal}),
       ]);
       if (controller.signal.aborted) return;
-      loadedScope.current = projectId;
-      setState({ status: 'ok', center, hosts: targets.remoteHosts || [] });
+      setState({ status: 'ok', projectId, center, hosts: targets.remoteHosts || [] });
       setArchivedTargets(targets.archivedTargets || []);
     } catch (err) {
       if (controller.signal.aborted) return;
       if (!opts?.silent) {
         const message = err instanceof ApiError ? err.message : String(err);
         setRefreshError(message);
-        setState(previous => previous.status === 'ok' && loadedScope.current === projectId ? previous : {status:'error',message});
+        setState(previous => previous.status === 'ok' && previous.projectId === projectId ? previous : { status: 'error', projectId, message });
       }
     } finally {
       if (request.current === controller) { request.current = null; setRefreshing(false); }
@@ -220,6 +224,10 @@ export function ReleaseCenterPage(): JSX.Element {
   }, [projectId, projectAvailable]);
 
   const refreshProjectData = (): void => {
+    if (allProjectsMode) {
+      setSectionRefresh((value) => value + 1);
+      return;
+    }
     if (!projectAvailable) {
       setState({ status: 'loading' });
       setProjectsLoaded(false);
@@ -234,6 +242,14 @@ export function ReleaseCenterPage(): JSX.Element {
     if (!projectAvailable) return;
     rememberReleaseCenterProject(projectId, typeof window === 'undefined' ? undefined : window.localStorage);
   }, [projectId, projectAvailable]);
+
+  const previousProject = useRef(projectId);
+  useEffect(() => {
+    if (previousProject.current === projectId) return;
+    previousProject.current = projectId;
+    setSelectedTargetId('');
+    setDraft((current) => ({ ...current, projectId }));
+  }, [projectId]);
 
   // 当前分区回写 URL，「我在看这一屏」就能整条链接发给别人（设计稿 Interactions）。
   // replace 而不是 push：切分区不是导航，不该在浏览器后退键上堆五层历史。
@@ -255,14 +271,7 @@ export function ReleaseCenterPage(): JSX.Element {
     apiRequest<{ projects?: ProjectLite[] }>('/api/projects')
       .then((res) => {
         if (cancelled) return;
-        const list = res.projects ?? [];
-        setProjects(list);
-        const resolved = resolveInitialReleaseProject(searchParams, window.localStorage, list);
-        if (resolved !== projectId) {
-          setProjectId(resolved);
-          setSelectedTargetId('');
-          setDraft((current) => ({ ...current, projectId: resolved }));
-        }
+        setProjects(res.projects ?? []);
       })
       .catch((error) => { if (!cancelled) { setProjects([]); setState({ status: 'error', message: error instanceof Error ? error.message : '项目列表读取失败' }); } })
       .finally(() => { if (!cancelled) setProjectsLoaded(true); });
@@ -305,7 +314,7 @@ export function ReleaseCenterPage(): JSX.Element {
     return () => controller.abort();
   }, [projectId, projectAvailable, section, sectionRefresh]);
 
-  const center = state.status === 'ok' ? state.center : undefined;
+  const center = projectAvailable && state.status === 'ok' ? state.center : undefined;
   const rows = useMemo(() => center?.rows ?? [], [center]);
   const runs = useMemo(() => center?.runs ?? [], [center]);
   const commitMeta = useMemo(() => center?.commitMeta ?? {}, [center]);
@@ -672,30 +681,34 @@ export function ReleaseCenterPage(): JSX.Element {
       topbar={(
         <TopBar
           left={(
-            <span className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1">
-              <Crumb items={[{ label: 'CDS', href: '/project-list' }, { label: '发布中心' }]} />
-              {/* 项目胶囊：这一页所有数字都在某个项目的语境里，项目必须一眼可见可换。 */}
-              {projects.length > 0 ? (
-                <select
-                  value={projectAvailable ? projectId : ''}
-                  aria-label="项目"
-                  onChange={(event) => {
-                    const next = event.target.value.trim();
-                    setProjectId(next);
-                    setSelectedTargetId('');
-                    setDraft((current) => ({ ...current, projectId: next }));
-                  }}
-                  className="h-7 max-w-[13.75rem] rounded-full border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))] px-3 text-[0.7812rem] outline-none focus:border-[hsl(var(--hairline-strong))]"
-                >
-                  <option value="" disabled>请选择当前实例中的项目</option>
-                  {projects.map((project) => (
-                    <option key={project.id} value={project.id}>
-                      {project.name && project.name !== project.id ? `${project.name}（${project.id}）` : project.id}
-                    </option>
-                  ))}
-                </select>
-              ) : !projectsLoaded ? <span className="cds-loading-skeleton-panel h-7 w-[12.75rem] max-w-full rounded-full" aria-hidden="true" /> : null}
-            </span>
+            <Crumb
+              items={[
+                { label: 'CDS', href: '/project-list' },
+                { label: '发布中心', href: projectAvailable ? `/release-center?project=${encodeURIComponent(projectId)}` : '/release-center' },
+                { label: '规则与配置' },
+                {
+                  label: '',
+                  dropdown: (
+                    <TopBarProjectSwitcher
+                      ariaLabel="项目"
+                      value={projectAvailable ? projectId : ''}
+                      projects={projects}
+                      loading={!projectsLoaded}
+                      unavailableValue={projectsLoaded && Boolean(projectId) && !projectAvailable}
+                      placeholderLabel="请选择当前实例中的项目"
+                      onChange={(next) => {
+                        setSearchParams((current) => {
+                          const updated = new URLSearchParams(current);
+                          if (next) updated.set('project', next);
+                          else updated.delete('project');
+                          return updated;
+                        }, { replace: true });
+                      }}
+                    />
+                  ),
+                },
+              ]}
+            />
           )}
           right={(
             <>
@@ -725,7 +738,26 @@ export function ReleaseCenterPage(): JSX.Element {
     >
       <Workspace fluid className="cds-workspace--fill cds-workspace--bleed">
         <div ref={rootRef} className="flex h-full min-h-0 flex-col">
-          {!projectsLoaded || projectAvailable && state.status === 'loading' ? <ReleaseCenterSkeleton section={section} /> : <>
+          {!projectsLoaded || (projectAvailable && state.status === 'loading') ? <ReleaseCenterSkeleton section={section} /> : allProjectsMode ? (
+            <div ref={bodyRef} className={RELEASE_CENTER_BODY_CLASS}>
+              <ReleaseAllProjectsView
+                projects={projects}
+                refreshToken={sectionRefresh}
+                onRetry={() => setSectionRefresh((value) => value + 1)}
+                onSelectProject={(nextId, nextSection) => {
+                  if (nextSection) setSection(nextSection);
+                  setSearchParams((current) => {
+                    const updated = new URLSearchParams(current);
+                    updated.set('project', nextId);
+                    if (nextSection && nextSection !== 'fleet') updated.set('section', nextSection);
+                    else updated.delete('section');
+                    return updated;
+                  }, { replace: true });
+                }}
+                onOpenLogs={setLogRun}
+              />
+            </div>
+          ) : <>
           {/* 分区导航。设计稿是 sticky；这一页在 CDS 里是固定外壳 + 内容区内滚，
               导航天然常驻，效果相同而且不会在滚动时抖。 */}
           <ReleaseCenterNavigation section={section} badgeFor={sectionBadge} onSelect={setSection} />
@@ -739,7 +771,7 @@ export function ReleaseCenterPage(): JSX.Element {
 
             {state.status === 'error' ? <ErrorBlock message={state.message} /> : null}
             {projectAvailable ? <PendingIndexReminder projectId={projectId} /> : null}
-            {projectsLoaded && !projectAvailable && state.status !== 'error' ? <div role="alert" className="rounded-md border border-warn/30 bg-warn-soft p-5 text-sm">{projects.length ? '当前链接或上次选择的项目不在此实例中，请从上方重新选择项目。' : '当前实例还没有可用项目，请先创建项目。'}</div> : null}
+            {projectsLoaded && !projectAvailable && !allProjectsMode && state.status !== 'error' ? <div role="alert" className="rounded-md border border-warn/30 bg-warn-soft p-5 text-sm">{projects.length ? '当前链接或上次选择的项目不在此实例中，请从上方重新选择项目。' : '当前实例还没有可用项目，请先创建项目。'}</div> : null}
             {state.status === 'ok' && refreshError ? <div role="alert" className="mb-4 space-y-2 rounded-md border border-destructive/30 p-3 text-sm">
               <p>刷新失败，保留上次结果：{refreshError}</p>
               <Button variant="outline" size="sm" disabled={refreshing} onClick={refreshProjectData}>重试</Button>

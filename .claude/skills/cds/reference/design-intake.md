@@ -16,12 +16,16 @@
 4. 写入前再查最新版本、同页更新、工作区与主线的变化。基于最新内容合并，版本已变就重算净变化。保留未触及区，已有问题单独修复。用同数据、视口、主题、入口拍修改前、候选与上线结果，比较改动和保护区。实拍只证明看到什么，签收仍按原流程。
 5. 交付时在原稿原讨论记录本轮取舍、保留边界、实现补充、证据和下一手。沿用同页改动的来源与起点。需要转交时读回正式交接记录核对接收者，避免给项目负责人留下代领任务。
 
+## 仅在一版稿件上提反馈
+
+已有权限就直接用。只有初始实例 Key 时，按[临时反馈流程](auth.md#按任务申请临时权限)携带稿件编号和原版本提交或回复。CLI 在收到明确的缺权提示后才申请。只为反馈不必做发布接入。不要在临时反馈里指定交接人、关闭反馈、补发修订或上传附件。
+
 ## 接入与出稿
 
 从 CDS「设计」页的「接入 Agent」复制标准口令，再交办「请按说明接入并提交当前设计稿」。接入链接使用 `target=existing`、项目 ID、`skills=cds` 和 `mission=design-publish`。交付者和接收者通过项目里的私有稿件、版本和回执协作。
 
 > **权限与防打扰边界（自由画板 vs 正式设计稿）**：
-> - **自由画板（`BRD-*`，Demo 与前端探索首选）**：**免申请 `design-publish` 权限**。任何项目成员登录态或常规项目级凭据（`cdsp_`，无需绑定 `designAccess: "publish"`）均可直接调用 `/api/projects/:projectId/design/boards*` 与 MCP `/api/projects/:projectId/design/boards-mcp`（含 `cds_framework_list`、`cds_framework_get_template`、`cds_framework_validate`、`cds_board_create`、`cds_board_put_frame`）。新建画板默认 `visibility: "personal"`（属于个人工作区，不出现在团队共享《设计》主页或其他同事列表，绝不干扰他人；直达链接仍可只读预览或一键复制为个人副本；需要协同时可一键「共享到团队」，并预留 `teamId` 多团队隔离）。
+> - **自由画板（`BRD-*`，Demo 与前端探索首选）**：**免申请 `design-publish` 权限**。任何项目成员登录态或常规项目级凭据（`cdsp_`，无需绑定 `designAccess: "publish"`）均可直接调用 `/api/projects/:projectId/design/boards*` 与 MCP `/api/projects/:projectId/design/boards-mcp`（含 `cds_framework_list`、`cds_framework_get_template`、`cds_framework_validate`、`cds_board_create`、`cds_board_put_frame`）。草稿按项目共享，同仓联合项目按现有规则可见。只有初始实例 Key 时按[单份草稿接入](auth.md#单份草稿接入)使用 CLI，单稿授权不能用于项目 MCP 或正式发布。
 > - **正式设计稿（`DSN-*`，实施基线与客观验收）**：发布正式稿件包（`/packages`）、发布框架（`/frameworks/publish`）、程序交接检查与把画板胜出画框转为正式设计需求（`promote-requirement`）**必须具备 `design-publish` 权限**，按下方流程自检或申请。
 
 > 多方修改同页时先读[画框协作步骤](design-loop.md#多人续改同一画框)。画板按原修订号写入，正式稿按原版本续版。已交付的改动、批注与原型需要一起核对。
@@ -29,6 +33,8 @@
 ## 开工前
 
 `connect`、`setup-check` 和 `design intake` 中的 `actor` 给出当前工作区角色。`design-agent` 负责设计，`impl-agent` 负责实现，`person` 是成员，`agent` 的具体分工待核对。`scope` 是本次检查的范围，`credential.designAccess` 和 `permissions` 表示可用能力。两方都可发布时也按实际角色工作。
+
+涉及登记实施、切换实施目标或绑定实现画面，先按[项目接入](project-lifecycle.md#项目接入)一次核实 `permissions.implementation`。需要内置取证时同时核对页面路径。读取、反馈、发稿和实施管理分别判断，角色名称与历史回执均不能替代当次检查。
 
 用 `design control <稿件编号>` 或 MCP `cds_design_read` 的 `{"view":"control","id":"<稿件编号>"}` 只读核对 `continuation.actor`、`holder`、`action`、`next`。旧实例缺少角色或回执不一致时优先重读原稿。保留原授权和现有指派，勿按项目写权限或智能体名称猜测角色。正式接收仍按下文「从稿件链接接续」办理。
 

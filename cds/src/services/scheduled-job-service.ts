@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { needsMapMainCheck, pendingMapRelease, type MapMainEvidence } from './map-main-release.js';
 import type { StateService } from './state.js';
 import type {
   BranchEntry,
@@ -50,6 +51,7 @@ export interface ScheduledJobServiceDeps {
    * 静默退化成一种永远失败的动作类型 —— 这正是本仓库反复栽的「链路只建到一半」。
    */
   release: ScheduledJobReleasePort;
+  mapMain?: MapMainEvidence;
   /** 事件出口（晚绑定）。server.ts 传 cdsEventsBus.publish；不传则治理事件无人接收。 */
   publishEvent?: (type: CdsEventType, data: unknown) => void;
   /** 轮询发布终态的间隔，测试注入小值。 */
@@ -78,6 +80,8 @@ export interface ScheduledJobTargetCheckResult {
 
 /** 一次动作执行的语境。check = 试运行（安全红线：release 只跑预检，绝不真发）。 */
 interface ScheduledJobExecutionContext {
+  trigger?: ScheduledJobRun['trigger'];
+  interval?: boolean;
   mode: 'run' | 'check';
   jobId?: string;
   runId?: string;
@@ -402,6 +406,7 @@ export class ScheduledJobService {
         options.overrideBranchId,
         options.overrideCommitSha,
         run.id,
+        trigger,
       );
       run.exitCode = result.exitCode;
       run.httpStatus = result.httpStatus;
@@ -699,6 +704,7 @@ export class ScheduledJobService {
     overrideBranchId?: string,
     overrideCommitSha?: string,
     runId?: string,
+    trigger?: ScheduledJobRun['trigger'],
   ): Promise<ScheduledJobTargetCheckResult> {
     const actions = normalizeActions(job.actions, job.target);
     if (actions.length === 0) {
@@ -734,6 +740,8 @@ export class ScheduledJobService {
           action, deadlineMs, sandboxKey, retryCount,
           {
             mode: 'run',
+            trigger,
+            interval: job.schedule.type === 'interval',
             jobId: job.id,
             runId,
             ...(overrideBranchId ? { overrideBranchId } : {}),
@@ -920,7 +928,19 @@ export class ScheduledJobService {
     const releaseTarget = this.deps.stateService.getReleaseTarget(target.targetId);
     if (!releaseTarget) return fail(`发布目标不存在：${target.targetId}`);
 
-    const source = this.resolveReleaseSource(target, context.overrideBranchId, context.overrideCommitSha);
+    // 复用已绑定的间隔任务，不增加可扩展的全局存储项。普通推送、环境提升和其他项目不受影响。
+    const isMain = (context.interval || context.mode === 'check') && target.source.kind === 'branch'
+      && needsMapMainCheck(releaseTarget, this.deps.stateService.getProject(releaseTarget.projectId)?.githubRepoFullName);
+    if (isMain && !this.deps.mapMain) return fail('主线核对服务未接入，禁止发布。');
+    const checked = isMain && this.deps.mapMain
+      ? await pendingMapRelease(this.deps.stateService, this.deps.mapMain, releaseTarget, target,
+        context.jobId, context.trigger === 'schedule', () => Date.now() >= deadlineMs || this.deps.release.isTargetBusy(target.targetId).busy)
+      : undefined;
+    if (checked && 'skip' in checked) return skip(checked.skip);
+    const source = checked ? {
+      branchId: checked.branch.id, previewUrl: this.derivePreviewUrl(checked.branch),
+      expectedCommitSha: checked.sha, candidateCommitSha: checked.sha, summary: checked.summary,
+    } : this.resolveReleaseSource(target, context.overrideBranchId, context.overrideCommitSha);
     if ('error' in source) return fail(source.error);
     logs.push(source.summary);
 
@@ -931,10 +951,15 @@ export class ScheduledJobService {
       previewUrl: source.previewUrl,
       operator,
       ...(source.expectedCommitSha ? { expectedCommitSha: source.expectedCommitSha } : {}),
+      ...(checked?.recoveryDiskMb ? { recoveryDiskMb: checked.recoveryDiskMb } : {}),
+      ...(checked ? { assertDispatchAllowed: () => {
+        if (Date.now() >= deadlineMs) throw new Error('本轮核对超时，未发布');
+        checked.assertDispatchAllowed();
+      } } : {}),
     };
 
     // b) 试运行：这是「点一下测试」的路径，绝不允许它变成一次真发布。
-    if (context.mode === 'check') return this.runReleasePreflight(startInput, logs);
+    if (context.mode === 'check' || (checked && context.trigger !== 'schedule')) return this.runReleasePreflight(startInput, logs);
 
     // c) 版本没变：目标已经跑着这个 commit，再发一次纯属拿生产做无用功。
     if (target.skipWhenUnchanged && source.candidateCommitSha) {
@@ -949,6 +974,8 @@ export class ScheduledJobService {
     if (busy.busy) return skip(`${busy.reason || '发布目标正忙'}，本次按并发策略跳过。`, busy.releaseId);
 
     // e) 需要人工确认：永不自动发布，只把结论摆出来 + 叫醒人。
+    // 目标级审批只会加强本轮要求，沿用规则的预检、通知和失败处理，不改存储配置。
+    if (checked && releaseTarget.governance?.required) target = { ...target, requireApproval: true };
     if (target.requireApproval) {
       logs.push('该规则要求人工确认，已跑完发布前检查但不会自动发布。');
       const preflight = await this.runReleasePreflight(startInput, logs);

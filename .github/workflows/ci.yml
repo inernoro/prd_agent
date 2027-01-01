@@ -46,6 +46,9 @@ jobs:
       admin: ${{ steps.baseline.outputs.full == 'true' || steps.filter.outputs.admin == 'true' }}
       cds: ${{ steps.baseline.outputs.full == 'true' || steps.filter.outputs.cds == 'true' }}
       cds_framework: ${{ steps.filter.outputs.cds_framework }}
+      cds_project_inventory: ${{ steps.filter.outputs.cds_project_inventory }}
+      cds_report_actions: ${{ steps.filter.outputs.cds_report_actions }}
+      cds_design_covers: ${{ steps.filter.outputs.cds_design_covers }}
       docs: ${{ steps.baseline.outputs.full == 'true' || steps.filter.outputs.docs == 'true' }}
       release_scripts: ${{ steps.baseline.outputs.full == 'true' || steps.filter.outputs.release_scripts == 'true' }}
       playwright_checks: ${{ steps.baseline.outputs.full == 'true' || steps.filter.outputs.playwright_checks == 'true' }}
@@ -149,7 +152,37 @@ jobs:
               - 'scripts/fixtures/generated-html-normalization-v1.json'
               - 'scripts/fixtures/opendesign-task-v1.json'
               - 'scripts/fixtures/opendesign-task-v1-direction.json'
+            cds_project_inventory:
+              - 'cds/web/src/index.css'
+              - 'cds/web/src/components/project/ProjectInventory*.tsx'
+              - 'cds/web/src/components/skeletons/PageSkeletons.tsx'
+              - 'cds/web/src/pages/ProjectListPage.tsx'
+              - 'cds/scripts/mobile-layout-smoke.mjs'
+              - 'cds/tests/web/wave4-darkmode-and-contrast-guard.test.ts'
+              - 'cds/tests/web/cds-mobile-rollout-contract.test.ts'
+              - '.github/workflows/ci.yml'
+            cds_report_actions:
+              - 'cds/web/src/index.css'
+              - 'cds/web/src/pages/ReportsPage.tsx'
+              - 'cds/web/src/components/skeletons/ReportsSkeleton.tsx'
+              - 'cds/web/src/components/ui/button.tsx'
+              - 'cds/web/src/styles/cds-borderless-surface.css'
+              - 'cds/scripts/reports-workflow-smoke.mjs'
+              - '.github/workflows/ci.yml'
+            cds_design_covers:
+              - 'cds/web/src/index.css'
+              - 'cds/web/src/pages/DesignWorkspacePage.tsx'
+              - 'cds/web/src/pages/design-workspace/DesignBoardCanvas.tsx'
+              - 'cds/web/src/pages/design-workspace/design-board.css'
+              - 'cds/web/src/pages/design-workspace/filmstripSmoothScroll.ts'
+              - 'cds/web/src/pages/design-workspace/LibraryCoverImage.tsx'
+              - 'cds/web/src/pages/design-workspace/DesignLibrary.tsx'
+              - 'cds/web/src/pages/design-workspace/design-library-layout.css'
+              - 'cds/web/src/pages/design-workspace/design.css'
+              - 'cds/tests/web/design-v2-workspace.test.ts'
+              - '.github/workflows/ci.yml'
             cds_framework:
+              - 'scripts/ci/normalize-ubuntu-apt-sources.py'
               - 'cds/web/src/pages/design-workspace/*Framework*.tsx'
               - 'cds/web/src/pages/design-workspace/design-framework*.css'
               - 'cds/web/src/pages/DesignWorkspacePage.tsx'
@@ -157,6 +190,7 @@ jobs:
               - 'cds/tests/web/design-v2-workspace.test.ts'
             cds:
               - 'cds/**'
+              - 'perception/**'
               - 'cds-instances.json'
               - 'scripts/mongodb-indexes.js'
               - 'scripts/ci/normalize-ubuntu-apt-sources.py'
@@ -766,11 +800,18 @@ jobs:
       - name: Run tests (exclude integration and manual tests)
         run: |
           set -o pipefail
-          dotnet test PrdAgent.sln -c Release --no-build --verbosity detailed \
+          cmp tests/PrdAgent.Api.Tests/xunit.runner.json tests/PrdAgent.Api.Tests/bin/Release/net8.0/xunit.runner.json
+          # 两个测试项目依次运行，项目内部仍并行。报告写入各自的 TestResults。
+          # 60 秒没有测试进展就记录在途用例并失败，留出诊断时间，不生成内存转储。
+          dotnet test PrdAgent.sln -c Release --no-build --verbosity detailed -m:1 \
             --filter "Category!=Integration&Category!=Manual" \
             --logger "trx;LogFileName=test-results.trx" \
             --logger "console;verbosity=detailed" \
-            --results-directory ./TestResults 2>&1 | tee dotnet-test.log
+            --blame-hang-timeout 60s --blame-hang-dump-type none \
+            -- RunConfiguration.TreatNoTestsAsError=true 2>&1 | tee dotnet-test.log
+          for suite in PrdAgent.Tests PrdAgent.Api.Tests; do
+            test -s "tests/$suite/TestResults/test-results.trx" || { echo "::error::Missing test receipt for $suite"; exit 1; }
+          done
         shell: bash
 
       # 失败兜底诊断 —— xunit 失败默认不上 annotation panel,WebFetch 读 HTML 也看不到 raw log,
@@ -1077,9 +1118,11 @@ jobs:
       - name: Install Chromium for CDS browser tests
         run: pnpm exec playwright install chromium
 
-      - name: Type check
+      - name: Build and test the independent perception process
         if: matrix.shard == 1
-        run: pnpm exec tsc --noEmit
+        run: |
+          pnpm build
+          node --test ../perception/tests/*.test.mjs
 
       - name: Start isolated loopback OpenSSH for release lifecycle tests
         timeout-minutes: 3
@@ -1165,9 +1208,19 @@ jobs:
         run: pnpm install --frozen-lockfile && pnpm run install:web
       - name: Compile and run repository and release contract tests
         run: |
-          pnpm exec tsc --noEmit
+          pnpm build
+          node --test ../perception/tests/*.test.mjs
           pnpm exec vitest run tests/lint \
+            tests/routes/perception.test.ts tests/routes/notices-scope.test.ts \
+            tests/web/perception.test.ts tests/web/perception-live.test.ts \
+            tests/web/release-center-handoff-parity.test.ts \
+            tests/web/rem-scale-guard.test.ts tests/web/button-icon-size-guard.test.ts \
             tests/services/release-run-lifecycle.test.ts tests/services/release-governance.test.ts \
+            tests/services/scheduled-job-release-action.test.ts tests/services/scheduled-job-push-commit-pin.test.ts \
+            tests/services/release-preflight-reuse.test.ts tests/services/cds-menu-routes.test.ts \
+            tests/web/scroll-fade-and-filmstrip-smooth.test.ts \
+            tests/routes/scheduled-jobs-release.test.ts tests/services/map-main-release.test.ts \
+            tests/services/runtime-domain-config.test.ts tests/web/release-center-deeplink.test.ts \
             tests/routes/release-governance.test.ts \
             tests/routes/acceptance-task-reports.test.ts tests/services/acceptance-design-task.test.ts \
             tests/web/acceptance-check-item-words.test.ts \
@@ -1179,15 +1232,67 @@ jobs:
             tests/services/identity-quorum.test.ts tests/services/preview-instance.test.ts \
             tests/services/registry-credentials.test.ts tests/services/registry-access.test.ts \
             tests/web/agent-onboarding.test.ts tests/web/auth-sso-readback.test.ts tests/web/settings-taxonomy-guard.test.ts
-      - name: Check framework adoption in desktop and mobile Chrome
-        if: needs.changes.outputs.cds_framework == 'true'
-        env:
-          CDS_FRAMEWORK_EVIDENCE_DIR: ${{ runner.temp }}/framework-adoption
+      - name: Check CDS project inventory in mobile Chrome
+        if: needs.changes.outputs.cds_project_inventory == 'true'
+        run: |
+          CDS_CHROMIUM_PATH="$(command -v google-chrome)"
+          export CDS_CHROMIUM_PATH
+          pnpm exec vitest run tests/web/wave4-darkmode-and-contrast-guard.test.ts \
+            tests/web/cds-mobile-rollout-contract.test.ts tests/web/project-inventory-header.test.ts
+          CDS_SMOKE_ONLY=project-inventory pnpm run smoke:mobile-layout:offline
+      - name: Check report menu targets in desktop and mobile Chrome
+        if: needs.changes.outputs.cds_report_actions == 'true'
+        run: |
+          CDS_CHROMIUM_PATH="$(command -v google-chrome)"
+          export CDS_CHROMIUM_PATH
+          pnpm run smoke:reports-workflow
+      - name: Check on-demand design covers and presentation navigation in Chrome
+        if: needs.changes.outputs.cds_design_covers == 'true'
+        run: |
+          CDS_CHROMIUM_PATH="$(command -v google-chrome)"
+          export CDS_CHROMIUM_PATH
+          pnpm exec vitest run tests/web/design-v2-workspace.test.ts -t '稿件封面只加载到邻近区域|多人追加画框后演示仍能直达最后一帧'
+  # 中文字体准备与其他浏览器检查并行，不让镜像下载占用报告与画板的检查时间。
+  cds-framework-checks:
+    name: CDS Framework Checks
+    needs: changes
+    if: needs.changes.outputs.cds == 'true' && needs.changes.outputs.main_full != 'true' && needs.changes.outputs.cds_framework == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    defaults:
+      run:
+        working-directory: cds
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install CDS framework browser fonts
+        timeout-minutes: 3
         run: |
           if [[ -z "$(fc-list :lang=zh)" ]]; then
+            sudo python3 "${{ github.workspace }}/scripts/ci/normalize-ubuntu-apt-sources.py" --root / --mirror canonical
             sudo apt-get update -qq
             sudo apt-get install -y --no-install-recommends fonts-noto-cjk
           fi
+          [[ -n "$(fc-list :lang=zh)" ]]
+      - uses: pnpm/action-setup@v4
+        with:
+          version: ${{ env.PNPM_VERSION }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: pnpm
+          cache-dependency-path: cds/pnpm-lock.yaml
+      - name: Install locked dependencies
+        run: pnpm install --frozen-lockfile && pnpm run install:web
+      - name: Check floating inventory, framework scope and browser test coverage
+        run: |
+          node scripts/dropdown-inventory.mjs
+          pnpm exec vitest run tests/lint/cds-web-smoke-scope.test.ts tests/services/cds-prebuilt-publish.test.ts \
+            tests/routes/design-framework-v3-system.test.ts tests/web/design-pages-topbar-unification.test.ts
+          pnpm exec vitest run tests/web/design-v2-workspace.test.ts -t '全屏框架切换菜单'
+      - name: Check framework adoption in desktop and mobile Chrome
+        env:
+          CDS_FRAMEWORK_EVIDENCE_DIR: ${{ runner.temp }}/framework-adoption
+        run: |
           pnpm exec vitest run tests/web/design-v2-workspace.test.ts -t '已发布框架待采用时|框架采用页'
       - name: Keep framework adoption screenshots
         if: always() && needs.changes.outputs.cds_framework == 'true'
@@ -1199,7 +1304,7 @@ jobs:
 
   cds-build:
     name: CDS Build & Test
-    needs: [changes, cds-tests, cds-branch-checks]
+    needs: [changes, cds-tests, cds-branch-checks, cds-framework-checks]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 1
@@ -1212,6 +1317,9 @@ jobs:
               [[ "${{ needs.cds-tests.result }}" == success ]]
             else
               [[ "${{ needs.cds-branch-checks.result }}" == success ]]
+              if [[ "${{ needs.changes.outputs.cds_framework }}" == true ]]; then
+                [[ "${{ needs.cds-framework-checks.result }}" == success ]]
+              fi
             fi
           fi
 

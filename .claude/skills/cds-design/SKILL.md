@@ -1,6 +1,6 @@
 ---
 name: cds-design
-description: "用于 /cds-design、项目设计草稿（亦可直接用指向性快捷技能 /cds-demo、/cds-draft、/cds-draw、「画一下」）、交互 Demo、前端方案探索、CDS 私有设计稿、同稿续版、框架发布、首次采用与系统默认绑定。优先用设计草稿 BRD-* 做探索（免申权，草稿权限默认随项目走，同仓联合项目共享一份存储；同一对话或主题只用一份草稿，通过新增「纸张」承载多轮演进），锁定实施与验收基线时使用需 design-publish 权限的 DSN-*。只收稿件链接时先只读核实，实施交给 cds-build。"
+description: "用于 /cds-design、项目设计草稿（亦可直接用指向性快捷技能 /cds-demo、/cds-draft、/cds-draw、「画一下」）、交互 Demo、前端方案探索、CDS 私有设计稿、同稿续版、框架发布、首次采用与系统默认绑定。优先用设计草稿 BRD-* 做探索（无需发布权限，已有权限可复用，只有初始实例 Key 时可申请单份草稿，同仓联合项目共享一份存储；同一对话或主题只用一份草稿，通过新增「纸张」承载多轮演进），锁定实施与验收基线时使用需 design-publish 权限的 DSN-*。只收稿件链接时先只读核实，实施交给 cds-build。"
 ---
 
 # CDS 设计（`/cds-design`）
@@ -22,10 +22,11 @@ description: "用于 /cds-design、项目设计草稿（亦可直接用指向性
 
 接手主稿或专项稿时，检查 control 的 `continuation.relations`，按[主稿和专项稿](../cds/reference/design-intake.md#主稿和专项稿)核对双方最新同页改动、框架和各自目标。只接正式指派给自己的任务，保留对方更新，不跨稿复制签收或替换基线。
 
-## 零、先选对轨道：设计草稿优先（免申权 · 单草稿多纸张） vs 正式设计稿（需申权 · 客观验收）
+## 零、先选对轨道：设计草稿优先（无需发布权限 · 单草稿多纸张） vs 正式设计稿（需申权 · 客观验收）
 
-| 轨道 | 适用场景 | 权限要求 | 归属与纸张存取规则 | 交付方式 |
+| **轨道** | **适用场景** | **权限要求** | **归属与纸张存取规则** | **交付方式** |
 | --- | --- | --- | --- | --- |
+| **已有页面改版 · 1:1 前后对照草稿（`BRD-*` 具名纸张，详见 [视觉对照方法论](../cds/reference/visual-contrast-workflow.md)）** | 凡对 **线上或本地已有页面做体验升级、去横线降噪、控件统一、防回归改版**，一律先读真实页面并产出严格 `N 行 x 2 列` 左现状 Before / 右改造后 After 同壳对照纸张（右上角内置「隐去红/绿标」与「切换深浅主题」双开关，支持演示模式键盘原地翻页），经智能体自审与人类拍板后再动业务源码 | **免申请 `design-publish` 权限**（同普通草稿，项目成员共享） | 复用同对话唯一 `BRD-*` 草稿，用 `sheet-create` 新建业务命名纸张（如 `框架详情·注意力收敛对照`），`--layout compare-2` 自动排布双列矩阵；**拍板前不动正式源码** | `cdscli design draft validate --strict` -> `sheet-create --layout compare-2` -> `put-frame --order <N>` -> 浏览器自审通过后交付直达链接 + 三条审阅 Tips |
 | **设计草稿（`草稿` / `BRD-*`，类 Figma Pages 多纸张 2D 画布，前端与 Demo 默认首选；可直接用指向性技能 [`/cds-demo`](../cds-demo/SKILL.md) 或别名 `/cds-draft`、`/cds-draw`、「画一下」触发）** | 凡与 **Demo 演示、前端新页面/组件探索、多方案对比（如基准 + 2–4 个方向）、视觉样张预演** 有关的任务（**即使用户完全没提「草稿」二字**），**一律优先做设计草稿** | **免申请 `design-publish` 权限** —— 默认使用 CDS 项目权限：拥有该项目（或同仓联合项目）权限的成员与项目凭据（`cdsp_`）均共享查看与编辑；同仓联合项目共用同一草稿池、仅占一份存储槽位 | **单对话单草稿 + 多张「纸张」（去掉旧版本机制）**：(1) **同一对话或同一功能主题只允许使用一份草稿**（传入稳定 `topicKey` / `--topic` 自动复用）；(2) 草稿内每张「纸张」（Sheet）就是一块独立 2D 草稿画布（最多 24 张纸 × 每张 40 帧），同屏小改复用原 `code` 原地覆盖，新一轮多屏改版或新探索方向必须调用 `cds_draft_sheet_create` / `sheet-create` **在同一份草稿内新增纸张**，**严禁另建第二份 `BRD-*` 草稿，也严禁把新旧两轮画面混堆在同一张纸上**；(3) 严禁擅自新增 `group` 文件夹；(4) 用 `order`（1, 2, 3...）规定顺序，桌面 `1280x800` / 移动 `9:16`（`390x844`）成组排列 | CLI：`cdscli design draft frameworks` → `template --framework <FW-ID> --out ...` → `validate --file ... --strict` → `create --topic <主题> --layout grid --empty` + `put-frame --order <N>`（新一轮新增纸张用 `sheet-create`，改标题用 `update`，删多余框用 `delete-frame`，合并重复草稿用 `merge`）；MCP：`cds_framework_list` → `cds_framework_get_template` → `cds_framework_validate` → `cds_draft_create` / `cds_draft_update` / `cds_draft_delete` / `cds_draft_merge` / `cds_draft_sheet_create` / `cds_draft_sheet_update` / `cds_draft_sheet_delete` / `cds_draft_put_frame` / `cds_draft_replace_frames` / `cds_draft_delete_frame` |
 | **正式设计稿（`设计稿` / `DSN-*`，基线与验收专用）** | 仅用于**大型新模块 / 跨多页正式交付**（方案拍板后需锁定实施基线、生成正式 `交接清单.md` 并走 15 道门禁与 7 种客观验收闭环）。**中小规模已有页面改版 / 去横线样式优化**：拍板草稿并冻结源锚点（`sourceAnchor`）后直接改业务源码 + 实景卷帘对照，不再绕道建一次性 `DSN-*` 壳层二翻 | **必须具备 `design-publish` 权限**（缺权限时先发起 `design-publish` 审批） | 纳入项目共享《设计》主页、模块文件夹、版本记录与评审流转；若从草稿转入，须在 `src/overrides/` 按可复用正式 React 组件架构编写，并通过 **G-15 源草稿保真门禁** | `prototype-build.mjs` + `fidelity.mjs` + `release.mjs check` + `cdscli design publish --private` + `release.mjs register` |
 
@@ -38,7 +39,9 @@ description: "用于 /cds-design、项目设计草稿（亦可直接用指向性
    - 通过「接入 CDS」安装的技能不在 git 里时，它对照 CDS 上的技能包版本。
    - 仓库里的 CLI 比线上 CDS 旧时也会报出来（设计发布自检会拒绝）：先改用仓库里更新的技能（main 或技能 PR 分支，用 `git archive` 取到仓库外的临时目录，不改当前分支）；需要更新技能包时，使用当前 CDS 接入说明提供的公开归档。
 2. **按轨道核对工作区授权**：
-   - **做设计草稿（`BRD-*`，Demo / 前端方案探索首选，用户未提「草稿」亦默认走此轨道）**：**无需申请 `design-publish` 权限**，草稿权限默认随 CDS 项目走（同仓联合项目共享同一草稿池），同一对话或主题只用一份草稿并通过新增「纸张」迭代；直接复用当前工作区已有的项目级凭据运行 `cdscli design draft frameworks|template|validate|create|sheet-create|put-frame|update|delete|export`（详见 [设计闭环 §零](../cds/reference/design-loop.md#零demo-与前端探索免申权直落个人自由画板)），或调用 MCP `/api/projects/<项目 ID>/design/boards-mcp`。
+   - **仅提意见或回复**。先沿用已有授权。只有初始实例 Key 时按[临时反馈流程](../cds/reference/auth.md#按任务申请临时权限)用原稿编号和版本申请，获批后自动继续。仅反馈无需用户配置项目凭据或申请发布权限。
+   - **只有初始实例 Key 时做草稿**。执行[单份草稿接入](../cds/reference/auth.md#单份草稿接入)。使用已核实的本地框架与规范，以业务标题、稳定主题和具体用途运行 `cdscli design draft create`。由 CLI 申请并等待，获批后续改原稿，回读确认后交付链接。不要以目录、MCP 或正式发布自检代替这份草稿的授权判断。仅日常查询时不发申请。
+   - **做设计草稿（`BRD-*`，Demo / 前端方案探索首选，用户未提「草稿」亦默认走此轨道）**：**无需申请 `design-publish` 权限**，草稿权限默认随 CDS 项目走（同仓联合项目共享同一草稿池），同一对话或主题只用一份草稿并通过新增「纸张」迭代；直接复用当前工作区已有的项目级凭据运行 `cdscli design draft frameworks|template|validate|create|sheet-create|put-frame|update|delete|export`（详见 [设计闭环 §零](../cds/reference/design-loop.md#零demo-与前端探索按主题使用项目草稿)），或调用 MCP `/api/projects/<项目 ID>/design/boards-mcp`。
    - **发正式设计稿（`DSN-*`）或发布框架**：运行 `cdscli --workspace-credential setup-check --host <CDS 地址> --project <项目 ID> --design-access publish`。
      - 自检通过后复用同一工作区授权。每次用项目凭据执行设计读取、同稿发布、反馈或框架命令时，把 `--workspace-credential` 放在子命令前。MCP 已核对绑定同一项目凭据时可复用。
      - 已有设计授权仅来自进程环境时，用默认 CLI 自检，通过后在同一环境继续使用该凭据。
@@ -61,7 +64,7 @@ description: "用于 /cds-design、项目设计草稿（亦可直接用指向性
 
 ## 发布框架
 
-**首次接入和每次更新都执行[发布与采用核对](../cds/reference/design-intake.md#发布框架)。** 适用于所有项目。仓库规范变更、CDS 发布和项目采用分别记录。
+**首次接入、每次规范更新以及任意 UI 改版沉淀出跨页规律后，都执行[发布与采用核对](../cds/reference/design-intake.md#发布框架)。** 适用于所有项目。仓库规范变更、CDS 发布和项目采用分别记录。凡通过对照草稿拍板落地的新通用界面规律（如无横线层次、同排控件统一、注意力保护、深色与窄屏规范），在合入主干后同步更新 `.design/` 并发布新版框架，确保团队成员与后续智能体自动继承最新基准。
 
 1. 读 `design intake`，核对项目、框架编号、已采用版 `adoptedVersion` 和最新发布版 `latestVersion`。首发用稳定编号和 `expectedVersion=0`，续版沿用原编号和刚读到的最新版本。已发布同一材料时直接交接原版。
 2. 对比已采用版，写清新增、调整、移除和对使用者的影响。仅在授权范围内用 `cdscli --workspace-credential framework publish --note` 或 MCP `cds_design_framework_publish` 的 `note` 发布，按固定版回读材料、来源提交及项目。

@@ -163,8 +163,9 @@ type CapabilitySeed = readonly [
 const CDS_AGENT_CAPABILITY_SEEDS = [
   ['dts', '数据传输与账号资料同步', 'dts.ts', 'project', 'project', 'write', 'direct', 'cds', 'dts', '项目内批准连接的版本与容量比较、只追加和选定账号字段校准；SeaTunnel 原生传输后独立对账；MCP 与 CLI 共用项目权限，连接与引擎仅系统管理员配置；暂停取消须确认终态，未知结果保留写入保护，不支持未经验证的连接器写入'],
   ['host-capacity-sampling', '只读容量采样', 'host-capacity-sampling.ts', 'system', 'human-only', 'write', 'guided', 'cds', '', '仅正常系统管理员可显式启用/暂停或立即采样；固定已知CDS目录，历史有界，不接受任意路径或命令，不执行清理，机器与项目凭据均不可配置'],
-  ['speed', '接口快慢与提速建议', 'speed.ts', 'mixed', 'project', 'read-only', 'direct', 'cds', '', '项目 Agent Key 可读本项目的慢接口报告与慢因，数据由 CDS 转发时自动记下，不接受上传；接口归类仅限项目成员本人，全局标准仅限系统管理员。'],
+  ['speed', '接口快慢与提速建议', 'speed.ts', 'mixed', 'project', 'read-only', 'direct', 'cds', '', '项目 Agent Key 可读本项目、全局 Key 可读其范围内项目的慢接口报告与慢因，数据由 CDS 转发时自动记下，不接受上传；接口归类仅限项目成员本人，全局标准仅限系统管理员。'],
   ['improvements', '持续优化报告', 'improvements.ts', 'system', 'human-only', 'write', 'guided', 'cds', '', '主站活跃成员可查看已发布的脱敏汇总，系统管理员可在原站发布。机器凭据和预览身份不可用。'],
+  ['perception', '感知', 'perception.ts', 'system', 'human-only', 'read-only', 'internal-only', 'cds', '', '仅启用身份认证时，系统所有者本人可查看 MAP 文学创作的实时摘要与自愈回执。读取不触发探测、生成或修复，不向机器凭据开放。'],
   ['healing', '自愈中心', 'healing.ts', 'system', 'human-only', 'write', 'internal-only', 'cds', '', '控制台仅上报脱敏分类，真实问题池仅系统管理员可读。隔离预览仅读样例。诊断任务由服务端内部领取，机器凭据不能读写队列或触发修复。'],
   ['host-capacity-observation', '宿主容量来源与增长', 'host-capacity-observation.ts', 'system', 'human-only', 'read-only', 'guided', 'cds', '', '仅正常系统管理员可查看宿主报告；项目凭据、普通成员、SSO及机器身份不能读取。只读缓存，不执行采集、清理或变更保留策略'],
   ['janitor-observation', '部署源码回收候选与保护原因', 'janitor-observation.ts', 'mixed', 'project', 'read-only', 'direct', 'cds', 'disk', '只读预览，不签发删除许可；项目 Key 只能盘点本项目，完整宿主盘点由系统管理员或既有全局只读授权执行；未知引用保持保护，分配块估计不代表实际释放'],
@@ -173,6 +174,7 @@ const CDS_AGENT_CAPABILITY_SEEDS = [
   ['identity-connections', '原账号设备接入与恢复', 'identity-connections.ts', 'mixed', 'public', 'write', 'direct', 'cds', 'connect --recover', '已获项目授权的用户可在 CDS 登录后自助确认本人设备；旧申请和历史匿名凭据由系统管理员核对'],
   ['code-reviews', '代码审查任务与报告上传', 'code-reviews.ts', 'mixed', 'project', 'write', 'direct', 'cds', 'code-review', 'ZIP/GitHub/CDS 项目分支固定快照；list 可附带当前项目分支 ID，submit 三选一且复用项目仓库授权；四个本地 stdio MCP 工具仅限项目任务与报告，复用项目权限，get 可分页读取已保存的问题、覆盖说明和报告链接，不触发分析；settings 仅限无项目作用域的管理员或 bootstrap 配置引擎引用，不暴露 settings MCP 工具；取消可停止任务，报告上传按内容去重，邮件仅在提交者指定时发送'],
   ['instance-catalog', '主备 CDS 实例目录', 'instance-catalog.ts', 'mixed', 'project', 'read-only', 'direct', 'cds', 'instance', '只读公共地址；已登记集群成员沿用统一授权，切换不迁移数据库或接管流量'],
+  ['task-access', '按任务申请临时权限', 'task-access.ts', 'project', 'system', 'write', 'guided', 'cds', 'task', '原工作区按需申请一份草稿、一个服务的日志、一张预览表或一版稿件的反馈。系统管理员批准后生效，结束、收回或到期即失效。'],
   ['access-requests', 'Agent 项目授权申请', 'access-requests.ts', 'mixed', 'public', 'write', 'direct', 'cds', 'connect', '发起申请可免密，批准和拒绝必须由人类页面完成'],
   ['auth-local', '本地账号与用户管理', 'auth-local.ts', 'system', 'human-only', 'write', 'guided', 'cds', '', '密码和用户管理不得经对话或普通 Agent 工具传递'],
   ['account-identities', '账号登录方式与邀请激活', 'account-identities.ts', 'system', 'human-only', 'protocol', 'protocol-only', 'cds', '', '本人通过 CDS 页面使用 GitHub、Google 或有效邀请。绑定和解绑须验证本人会话，解绑后须保留可用登录方式。'],
@@ -229,6 +231,7 @@ const CDS_AGENT_CAPABILITY_SEEDS = [
   ['project-storage', '项目存储占用', 'project-storage.ts', 'project', 'project', 'read-only', 'direct', 'cds', '', '只读容量检查可直接执行，清理必须转入对应破坏性能力'],
   ['projects', '项目、环境变量与 Agent Key', 'projects.ts', 'mixed', 'project', 'write', 'direct', 'cds', 'project / env / key', '所有命令都必须锁定项目 ID，机器凭据不得自行提权'],
   ['releases', '正式发布控制面', 'releases.ts', 'project', 'project', 'destructive', 'direct', 'cds-release', '', '发现、预检、发布、验证、回滚和归档必须形成完整证据链'],
+  ['release-hub', '发布中心总览、发布单与发布历史', 'release-hub.ts', 'project', 'project', 'destructive', 'direct', 'cds-release', '', '发布单按波次调用同一套发布执行；预检、审批和回滚规则与正式发布控制面一致，批准仍由另一位成员完成'],
   ['release-governance', '发布审批与回并', 'release-governance.ts', 'project', 'project', 'destructive', 'direct', 'cds-release', 'release-target', '执行凭据申请、人类独立批准；连续调试受范围、主干、基线和有效期约束'],
   ['replica-sets', '复制集成员、隔离库与执行计划', 'replica-sets.ts', 'project', 'project', 'destructive', 'direct', 'cds-deploy-pipeline', '', '加副本/调权重可逆；解散、隔离库、回切涉及数据库克隆与容器拆除，执行前必须锁定分支与服务'],
   ['remote-hosts', '远程主机、Sidecar 与 Agent 会话', 'remote-hosts.ts', 'mixed', 'system', 'destructive', 'guided', 'cds', '', '主机密钥、工具审批和会话停止需要人类边界'],
@@ -276,6 +279,7 @@ const MCP_TOOLS_BY_CAPABILITY: Readonly<Partial<Record<string, readonly string[]
 };
 
 const CAPABILITIES_WITHOUT_MCP = new Set([
+  'task-access',
   'registry-credentials',
   'improvements',
   'host-capacity-observation',
@@ -319,7 +323,7 @@ export const CDS_AGENT_CAPABILITY_DEFINITIONS: readonly CdsAgentCapabilityDefini
   });
 
 export const AGENT_MISSION_CAPABILITY_BINDINGS: Record<AgentPageContextId, readonly string[]> = {
-  'agent-access': ['access-requests', 'projects', 'operator-console'],
+  'agent-access': ['access-requests', 'task-access', 'projects', 'operator-console'],
   auth: ['auth-local', 'auth-session', 'ticket-sso', 'user-project-access'],
   github: ['github-oauth', 'github-webhook'],
   projects: ['projects', 'managed-projects', 'workspaces', 'project-activity'],
@@ -356,7 +360,7 @@ export function getAgentCapabilitiesForMission(
 
 const READ_STARTUP_DEPENDENCIES = '先运行 cdscli scan --signals-only，再读启动源码和已有 Compose，沿配置源、命名空间、键名核对间接依赖（如 Apollo → Redis），只回报脱敏摘要';
 const DECLARE_PREVIEW_DEPENDENCIES = '按 cds-project-scan 声明依赖和隔离范围，确认同项目信任边界后才可使用项目私网专属依赖，预览用分支覆盖，禁止自动改动生产配置';
-const OPERATOR_FOLLOWUP = '如任务需要运维操作，先用 cdscli operator capabilities 核对当前凭据可申请的操作与参数。用户已授权的操作用 operator request <opId> --args-file <私有文件> --wait 60 提交一次。待批或执行中用 operator wait <原编号> 继续，断线缺编号先用 operator mine 查回执。未受理或失败按 code 与 nextAction 处理，结果未知先核实，禁止重复提交。只有 completed 且业务验收通过才算完成。';
+const OPERATOR_FOLLOWUP = '如任务需要运维操作，先用 cdscli operator capabilities 核对当前凭据可申请的操作与参数。先按 approval-prompts.md 说明目标和影响。用户已授权的操作用 operator request <opId> --args-file <私有文件> --purpose "<本次用途及预期>" --wait 60 提交一次。待批或执行中用 operator wait <原编号> 继续，断线缺编号先用 operator mine 查回执。未受理或失败按 code 与 nextAction 处理，结果未知先核实，禁止重复提交。只有 completed 且业务验收通过才算完成。';
 const VERIFY_PREVIEW_DEPENDENCIES = '固定提交验收冷启动、健康检查、实际依赖访问与预览入口，核对运行版本';
 
 /**
@@ -379,7 +383,9 @@ export const AGENT_MISSION_DEFINITIONS: Record<AgentPageContextId, AgentMissionD
     steps: [
       '运行 cdscli auth check，再用 cdscli project show <projectId> 验证目标项目权限',
       '同一 CDS 主机和目标项目都验证通过时直接继续，不要求用户重复认证',
-      '缺少目标项目权限时才运行 connect --project <projectId> 并等待页面批准',
+      '仅做草稿且只有初始实例凭据时，用 design draft create --title <标题> --topic <主题> --purpose <业务用途> 申请单份草稿。按稿名核对回执中的 taskId，用 design draft finish <申请编号> 撤回待审申请或结束该稿授权',
+      '已有日志权限就直接查。按任务限定容器用 branch logs --task，抽查一张已授权的 SQL Server 预览表用 db table-read，反馈用 design feedback-create 或 feedback-reply 带原版本。按 task status 核对，任务完成后用 task finish 收回',
+      '任务确实需要项目读写时才运行 connect --project <projectId> --purpose <业务用途>。等待中断后继续原申请',
       '确需长期跨项目时，引导用户在 CDS 系统设置的 Agent Key 中明确选择授权范围',
     ],
     checks: [
@@ -391,7 +397,7 @@ export const AGENT_MISSION_DEFINITIONS: Record<AgentPageContextId, AgentMissionD
     completion: [
       '目标项目的只读检查通过',
       '实际权限范围与用户预期一致',
-      '本地凭据只保存在当前仓库的 .cds/credentials.json 且不进入 Git',
+      '项目凭据保存在当前仓库的 .cds/credentials.json。任务授权独立保存在本机，不替换项目绑定。两者均不提交',
     ],
     pagePath: () => '/cds-settings#access-keys',
   },
@@ -611,6 +617,7 @@ export const AGENT_MISSION_DEFINITIONS: Record<AgentPageContextId, AgentMissionD
     goal: '交付设计稿件或框架版本，返回编号、版本和服务端回执。',
     requiredSkills: ['cds-design'],
     steps: ['读取 cds-design 技能，运行 cds/scripts/skill-fresh.mjs 检查版本，读取当前项目设计接入清单，缺发布授权时先申请',
+      '已有页面改版或视觉体验优化优先按 cds/reference/visual-contrast-workflow.md 在同主题设计草稿（BRD-*）新增 1:1 左旧右新对照纸张（附右上角红绿标显隐与深浅主题开关），自审并获拍板后再动业务源码或转正式稿',
       '发布框架时使用已有本项目设计发布授权，调用 cdscli --workspace-credential framework publish 或已确认使用同一凭据的 cds_design_framework_publish，按最新版本续发并回读回执',
       '框架首发和更新必读 cds-design 的「发布框架」。对比 adoptedVersion 写变更说明，沿用原框架编号，以 latestVersion 防止覆盖他人更新。交付 adoptionUrl 前用 design intake --check-default <系统编号> <框架编号> 核对目标系统',
       '首次采用且系统未绑定时，随链接询问是否一起设为系统默认，说明变化和新旧稿影响。成员确认采用后，仅在用户明确同意且回读仍未绑定时设置。已有默认不覆盖，模块单独设置优先。仅发布框架时转入完成核对，跳过出稿步骤',
@@ -774,6 +781,7 @@ export const AGENT_MISSION_DEFINITIONS: Record<AgentPageContextId, AgentMissionD
     goal: '为目标项目接入真实依赖服务，建立连接、健康和隔离验证。',
     steps: [READ_STARTUP_DEPENDENCIES, '查询 CDS 当前项目可用资源与连接元数据', DECLARE_PREVIEW_DEPENDENCIES,
       '选择复用、创建或外部接入方案，运行 cdscli verify',
+      '查 MongoDB 实例内存用 db mongo-memory，读多页用 db mongo-query --pages。复用项目读权限，无需申请主机命令。',
       '数据库写入须用目标项目凭据。db execute 申请后用 db wait <原编号> 跟进。受管 SQL Server 的 db execute 只支持单条 CREATE DATABASE。独占空库的 EF Core 预览服务可查 database.sqlserver-preview，按 api.md 的 SQL Server 预览库初始化合同申请，迁移与样本由应用执行。已有预览库先用 db upgrade-plan 只读核验，按 api.md 的原库增量升级流程比较目标提交，仅获授权时提交一次升级审批。',
       OPERATOR_FOLLOWUP, VERIFY_PREVIEW_DEPENDENCIES],
     checks: ['不假定不存在的服务已经提供', '连接信息和密钥不进入对话', '项目级与共享资源作用域必须明确'],

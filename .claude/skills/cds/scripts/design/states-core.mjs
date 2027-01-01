@@ -350,3 +350,391 @@ export const PRINT_FN = (scope) => {
   for (const sheet of document.styleSheets) { try { read(sheet.cssRules, ''); } catch { /* 读不到的外部样式 */ } }
   return [...document.querySelectorAll(scope)].map((el) => el.outerHTML).join('').replace(/\s(data-edge)="\d+"/g, '').replace(/[:«_]r[0-9a-z]+[:»_]/g, '') + rules.join('');
 };
+
+/**
+ * 375px 移动端美学比例硬公约机检（全仓公共底座 .design/mobile-common · M-01 ~ M-11 · Apple HIG 对齐）。
+ * 整段可送进页面执行（不引用外部变量），量出九项客观比例与秩序指标：
+ * 1. 顶部栏 + 工具条总高 <= 112；
+ * 2. 行内/分页/工具栏按钮视觉高度 <= 38（豁免底部全宽主 CTA）；
+ * 3. 字阶单调性（禁止正文字号/指标字号反超同区块标题）；
+ * 4. 首屏上部（y <= 220）禁止出现重复图标按钮（如双刷新图标）；
+ * 5. 禁止裸露原生字符三角 ▶/▼/▸/▾（统一使用线性 SVG 图标）；
+ * 6. 单左对齐基线收敛（375 视口内顶级块左边界漂移档数 <= 3）；
+ * 7. 单搜索铁律（375 首屏可见搜索/过滤输入框 <= 1，禁双搜索框套娃）；
+ * 8. 多页签禁折行（[role="tablist"] 内页签不得折出 >= 2 行）；
+ * 9. 单屏实心主 CTA <= 1（禁止卡片列表重复堆砌多颗高饱和主按钮）。
+ */
+export const MOBILE_AESTHETIC_FN = (scope = 'body', opts = {}) => {
+  const maxHeaderBudget = Number(opts.maxHeaderBudget ?? 112);
+  const maxInlineButtonHeight = Number(opts.maxInlineButtonHeight ?? 38);
+  const maxBottomCtaHeight = Number(opts.maxBottomCtaHeight ?? 48);
+  const fullWidthRatio = Number(opts.fullWidthRatio ?? 0.72);
+  const topBandMaxY = Number(opts.topBandMaxY ?? 220);
+  const maxBaselineBuckets = Number(opts.maxBaselineBuckets ?? 3);
+  const maxPrimaryCtas = Number(opts.maxPrimaryCtas ?? 1);
+
+  const root = typeof scope === 'string' ? document.querySelector(scope) : scope;
+  if (!root) {
+    return {
+      passed: false,
+      status: 'missing_target',
+      score: 0,
+      total: 9,
+      metrics: { targetFound: false, scope: typeof scope === 'string' ? scope : null },
+      issues: [{
+        ruleId: 'M-00-MISSING-TARGET',
+        severity: 'error',
+        summary: `未找到移动端审计目标容器（${typeof scope === 'string' ? scope : 'element'}），已按未通过处理以防止静默放行`,
+      }],
+    };
+  }
+
+  const num = (v) => parseFloat(v) || 0;
+  const visible = (el) => {
+    for (let at = el; at && at !== document.documentElement; at = at.parentElement) {
+      if (at.hidden || at.getAttribute?.('aria-hidden') === 'true') return false;
+      const s = getComputedStyle(at);
+      if (s.display === 'none' || s.visibility === 'hidden' || num(s.opacity) < 0.05) return false;
+    }
+    const r = el.getBoundingClientRect();
+    return r.width > 1 && r.height > 1;
+  };
+  const isVisuallyHidden = (el) => {
+    if (!el || el.nodeType !== 1) return false;
+    const cls = typeof el.getAttribute === 'function' ? (el.getAttribute('class') || '') : '';
+    if (/\bsr-only\b|\bvisually-hidden\b/.test(cls)) return true;
+    const s = getComputedStyle(el);
+    if (s.display === 'none' || s.visibility === 'hidden' || num(s.opacity) < 0.05) return true;
+    if (s.position === 'absolute' && (num(s.width) <= 1 || num(s.height) <= 1)) return true;
+    return false;
+  };
+  const visibleText = (el) => {
+    let acc = '';
+    const walk = (n) => {
+      for (const c of n.childNodes || []) {
+        if (c.nodeType === 3) {
+          acc += c.textContent || '';
+        } else if (c.nodeType === 1) {
+          const tag = c.tagName.toLowerCase();
+          if (tag === 'svg' || tag === 'title' || tag === 'desc' || c.hidden || c.getAttribute?.('aria-hidden') === 'true' || isVisuallyHidden(c)) continue;
+          walk(c);
+        }
+      }
+    };
+    walk(el);
+    return acc.trim();
+  };
+  const label = (el) => {
+    const id = el.getAttribute?.('data-testid') || el.getAttribute?.('aria-label') || '';
+    const txt = (el.textContent || '').trim().replace(/\s+/g, ' ').slice(0, 20);
+    return `${el.tagName.toLowerCase()}${id ? `[${id}]` : ''}${txt ? `(${txt})` : ''}`;
+  };
+
+  const rootRect = root.getBoundingClientRect();
+  const winW = typeof innerWidth === 'number' && innerWidth > 0 ? innerWidth : 375;
+  const winH = typeof innerHeight === 'number' && innerHeight > 0 ? innerHeight : 812;
+  const vpW = rootRect.width > 0 ? Math.min(rootRect.width, winW) : winW;
+  const vpH = rootRect.height > 0 ? Math.min(rootRect.height, winH) : winH;
+  const rootTop = Math.max(rootRect.top || 0, 0);
+  const issues = [];
+
+  // 1. 顶栏与工具条总高预算（<= 112），区分页面级顶栏与区块内标题栏，仅统计顶部连续叠层栏栈
+  const isExplicitPageChrome = (el) =>
+    Boolean(
+      el.hasAttribute?.('data-mobile-header') ||
+      el.hasAttribute?.('data-mobile-toolbar') ||
+      el.getAttribute?.('role') === 'banner' ||
+      (el.getAttribute?.('class') || '').split(/\s+/).includes('cds-topbar'),
+    );
+  const candidateHeaders = [...root.querySelectorAll('header, [role="banner"], .cds-topbar, [data-mobile-header], [data-mobile-toolbar], [role="tablist"], [role="toolbar"]')].filter((el) => {
+    if (!visible(el)) return false;
+    const anc = el.closest?.('section, article, main, [role="tabpanel"]');
+    if (!isExplicitPageChrome(el) && anc && anc !== root && root.contains(anc)) return false;
+    const r = el.getBoundingClientRect();
+    return (r.top - rootTop) <= maxHeaderBudget + 80 && r.height > 0;
+  }).sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top);
+  const headerEls = [];
+  let stackBottom = rootTop;
+  for (const el of candidateHeaders) {
+    const r = el.getBoundingClientRect();
+    if (headerEls.length === 0) {
+      headerEls.push(el);
+      stackBottom = r.bottom;
+    } else if (r.top <= stackBottom + 16) {
+      headerEls.push(el);
+      stackBottom = Math.max(stackBottom, r.bottom);
+    }
+  }
+  if (headerEls.length > 0) {
+    let grew = true;
+    while (grew) {
+      grew = false;
+      for (const el of root.querySelectorAll('div, nav')) {
+        if (headerEls.includes(el) || !visible(el)) continue;
+        if (headerEls.some((h) => h.contains(el) || el.contains(h))) continue;
+        const anc = el.closest?.('section, article, form, table, ul, ol');
+        if (anc && anc !== root && root.contains(anc)) continue;
+        const r = el.getBoundingClientRect();
+        const isAdjacent = r.top >= stackBottom - 2 && r.top <= stackBottom + 8;
+        const isBarSized = r.width >= vpW * 0.8 && r.height >= 28 && r.height <= 88;
+        const hasBarHint = Boolean(el.querySelector('button, [role="button"], select, input')) || num(getComputedStyle(el).borderBottomWidth) > 0;
+        if (isAdjacent && isBarSized && hasBarHint) {
+          headerEls.push(el);
+          stackBottom = Math.max(stackBottom, r.bottom);
+          grew = true;
+        }
+      }
+    }
+  }
+  let headerStackHeight = 0;
+  if (headerEls.length > 0) {
+    const minTop = Math.min(...headerEls.map((el) => el.getBoundingClientRect().top));
+    const maxBottom = Math.max(...headerEls.map((el) => el.getBoundingClientRect().bottom));
+    headerStackHeight = Math.round(maxBottom - minTop);
+    if (headerStackHeight > maxHeaderBudget) {
+      issues.push({
+        ruleId: 'M-02-HEADER-BUDGET',
+        rule: '顶部栏与工具条叠层过高',
+        measured: headerStackHeight,
+        limit: maxHeaderBudget,
+        what: headerEls.map(label).slice(0, 4).join(' + '),
+      });
+    }
+  }
+
+  // 2. 行内/分页/工具栏按钮视觉高度（<= 38）：仅豁免位于屏幕下半区（或显式标记 data-mobile-primary-cta）
+  //    且高度 <= 48、非页头/工具栏内的底部全宽主 CTA，严禁任意宽按钮或超高按钮绕过拦截。
+  const bloatedButtons = [];
+  for (const btn of root.querySelectorAll('button, [role="button"]')) {
+    if (!visible(btn) || btn.hasAttribute('data-allow-tall-cta')) continue;
+    if (btn.closest('[role="listbox"], [role="menu"], [data-mobile-sheet-list]')) continue;
+    const r = btn.getBoundingClientRect();
+    const inHeaderChrome = Boolean(btn.closest('header, [role="banner"], .cds-topbar, [data-mobile-header], [data-mobile-toolbar], [role="toolbar"]'));
+    const isBottomFullWidthCta =
+      !inHeaderChrome &&
+      r.width >= vpW * fullWidthRatio &&
+      r.height <= maxBottomCtaHeight &&
+      ((r.top - rootTop) >= vpH * 0.55 || btn.hasAttribute('data-mobile-primary-cta'));
+    if (!isBottomFullWidthCta && r.height > maxInlineButtonHeight) {
+      bloatedButtons.push({ what: label(btn), height: Math.round(r.height), width: Math.round(r.width) });
+    }
+  }
+  if (bloatedButtons.length > 0) {
+    issues.push({
+      ruleId: 'M-03-BLOATED-BUTTON',
+      rule: '行内或次级按钮视觉高度超标（应 32-36 外观 + 44 透明触区）',
+      measured: Math.max(...bloatedButtons.map((b) => b.height)),
+      limit: maxInlineButtonHeight,
+      what: bloatedButtons.slice(0, 4).map((b) => `${b.what}=${b.height}`).join(', '),
+    });
+  }
+
+  // 3. 字阶单调性：同时扫描根容器直属内容与每个独立 section/article，按最近所属容器划分标题与正文，
+  //    避免新增合规子区块屏蔽根容器倒挂，也不受嵌套 h4/h5/h6 微标题误伤。
+  const typeInversions = [];
+  const containers = [...root.querySelectorAll('section, article, [data-mobile-section]')].filter(visible);
+  const scanContainers = containers.includes(root) ? containers : [root, ...containers];
+  const nearestSection = (el) => {
+    for (let at = el.parentElement; at && at !== root; at = at.parentElement) {
+      if (containers.includes(at)) return at;
+    }
+    return root;
+  };
+  for (const sec of scanContainers) {
+    const ownedHeadings = [...sec.querySelectorAll('h1, h2, h3, [data-section-title]')].filter(
+      (h) => visible(h) && nearestSection(h) === sec,
+    );
+    if (ownedHeadings.length === 0) continue;
+    const ownerHeadingSize = Math.max(...ownedHeadings.map((h) => num(getComputedStyle(h).fontSize)));
+    if (ownerHeadingSize <= 0) continue;
+    for (const child of sec.querySelectorAll('p, span, div, button, li')) {
+      if (!visible(child) || nearestSection(child) !== sec) continue;
+      if (ownedHeadings.some((h) => h === child || h.contains(child) || child.contains(h))) continue;
+      const directText = [...child.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim().length > 0);
+      if (!directText) continue;
+      const fs = num(getComputedStyle(child).fontSize);
+      if (fs > ownerHeadingSize + 1.5) {
+        typeInversions.push({ what: label(child), bodySize: Math.round(fs * 10) / 10, headingSize: Math.round(ownerHeadingSize * 10) / 10 });
+      }
+    }
+  }
+  if (typeInversions.length > 0) {
+    issues.push({
+      ruleId: 'M-04-TYPE-INVERSION',
+      rule: '正文字号或按钮字号反超所属区块标题（字阶倒挂）',
+      measured: typeInversions.length,
+      limit: 0,
+      what: typeInversions.slice(0, 4).map((t) => `${t.what}:${t.bodySize}>${t.headingSize}`).join(', '),
+    });
+  }
+
+  // 4. 首屏上部重复动作图标（如上下双刷新图标）：使用可见文本判定，不被 sr-only 或 SVG <title> 蒙蔽
+  const topIconSigs = new Map();
+  const duplicateIcons = [];
+  for (const btn of root.querySelectorAll('button, [role="button"]')) {
+    if (!visible(btn)) continue;
+    const r = btn.getBoundingClientRect();
+    if ((r.top - rootTop) > topBandMaxY) continue;
+    const txt = visibleText(btn);
+    const svg = btn.querySelector('svg');
+    if (txt.length > 0 || !svg) continue;
+    const sig = btn.getAttribute('data-icon-name') || [...svg.querySelectorAll('path, circle, line, polyline, polygon, rect, ellipse')].map((p) => {
+      const tag = p.tagName.toLowerCase();
+      const attrs = ['d', 'points', 'cx', 'cy', 'r', 'rx', 'ry', 'x', 'y', 'x1', 'y1', 'x2', 'y2', 'width', 'height']
+        .map((k) => {
+          const v = p.getAttribute(k);
+          return v != null ? `${k}=${v}` : '';
+        })
+        .filter(Boolean)
+        .join(',');
+      return attrs ? `${tag}(${attrs})` : tag;
+    }).join('|');
+    if (!sig) continue;
+    const prev = topIconSigs.get(sig);
+    if (prev) duplicateIcons.push(`${prev} <-> ${label(btn)}`);
+    else topIconSigs.set(sig, label(btn));
+  }
+  if (duplicateIcons.length > 0) {
+    issues.push({
+      ruleId: 'M-02-DUPLICATE-ICON',
+      rule: '首屏上部出现重复动作图标',
+      measured: duplicateIcons.length,
+      limit: 0,
+      what: duplicateIcons.slice(0, 3).join('; '),
+    });
+  }
+
+  // 5. 裸露原生字符三角 ▶ / ▼ / ▸ / ▾
+  const rawTriHits = [];
+  const rawTriRe = /[▶▼▸▾►◄]/;
+  for (const el of root.querySelectorAll('summary, button, span, div, p, a')) {
+    if (!visible(el)) continue;
+    const directText = [...el.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join('');
+    if (rawTriRe.test(directText)) rawTriHits.push(label(el));
+  }
+  if (rawTriHits.length > 0) {
+    issues.push({
+      ruleId: 'M-06-RAW-TRIANGLE',
+      rule: '混用原生字符三角（应统一使用 Lucide Chevron 线性图标）',
+      measured: rawTriHits.length,
+      limit: 0,
+      what: rawTriHits.slice(0, 4).join(', '),
+    });
+  }
+
+  // 6. 左对齐基线漂移档数（375 视口顶级区块左缘按 4px 桶聚类，超过 3 档即漂移）
+  const leftBuckets = new Set();
+  for (const el of root.querySelectorAll('header, section, article, h1, h2, h3, [data-mobile-header], [data-mobile-toolbar], [data-mobile-block]')) {
+    if (!visible(el)) continue;
+    const r = el.getBoundingClientRect();
+    if (r.width < vpW * 0.45) continue;
+    const relLeft = Math.round((r.left - rootRect.left) / 4) * 4;
+    if (relLeft >= 0 && relLeft <= vpW * 0.3) leftBuckets.add(relLeft);
+  }
+  if (leftBuckets.size > maxBaselineBuckets) {
+    issues.push({
+      ruleId: 'M-05-BASELINE-DRIFT',
+      rule: '同屏左对齐基线漂移过多',
+      measured: leftBuckets.size,
+      limit: maxBaselineBuckets,
+      what: `left buckets: ${[...leftBuckets].sort((a, b) => a - b).join(', ')}`,
+    });
+  }
+
+  // 7. 单搜索铁律（M-07）：首屏可视范围内严禁出现 >= 2 个搜索或过滤输入框
+  const searchInputs = [];
+  const searchHintRe = /搜|过滤|search|filter/i;
+  for (const el of root.querySelectorAll('input, [role="searchbox"]')) {
+    if (!visible(el)) continue;
+    const r = el.getBoundingClientRect();
+    if (r.bottom <= rootTop || r.top >= rootTop + vpH) continue;
+    const typ = (el.getAttribute('type') || '').toLowerCase();
+    if (typ === 'hidden' || typ === 'checkbox' || typ === 'radio' || typ === 'submit' || typ === 'button') continue;
+    const isSearch =
+      typ === 'search' ||
+      el.getAttribute('role') === 'searchbox' ||
+      searchHintRe.test(`${el.getAttribute('placeholder') || ''} ${el.getAttribute('aria-label') || ''}`);
+    if (isSearch) searchInputs.push(label(el));
+  }
+  if (searchInputs.length > 1) {
+    issues.push({
+      ruleId: 'M-07-DOUBLE-SEARCH',
+      rule: '同屏出现多个搜索或过滤输入框（375 移动端只允许唯一搜索入口）',
+      measured: searchInputs.length,
+      limit: 1,
+      what: searchInputs.slice(0, 4).join(', '),
+    });
+  }
+
+  // 8. 多页签禁折行（M-08）：横向 [role="tablist"] / [data-mobile-tabs] 内部页签不得换行成 >= 2 行；
+  //    显式纵向导航（aria-orientation="vertical" / flex-direction: column / 单列垂直排列）不误报。
+  const wrappedTablists = [];
+  for (const list of root.querySelectorAll('[role="tablist"], [data-mobile-tabs]')) {
+    if (!visible(list)) continue;
+    if (list.getAttribute('aria-orientation') === 'vertical') continue;
+    const listStyle = getComputedStyle(list);
+    if ((listStyle.flexDirection || '').startsWith('column')) continue;
+    const tabs = [...list.querySelectorAll('[role="tab"], button, a')].filter(visible);
+    if (tabs.length < 2) continue;
+    const tops = tabs.map((t) => Math.round(t.getBoundingClientRect().top));
+    if (Math.max(...tops) - Math.min(...tops) >= 20) {
+      wrappedTablists.push(`${label(list)}(${tabs.length}项折行)`);
+    }
+  }
+  if (wrappedTablists.length > 0) {
+    issues.push({
+      ruleId: 'M-08-WRAPPED-TABS',
+      rule: '移动端页签栏折成多行（超过 4 项须单行无滚条横滑，严禁折行吃首屏）',
+      measured: wrappedTablists.length,
+      limit: 0,
+      what: wrappedTablists.slice(0, 3).join(', '),
+    });
+  }
+
+  // 9. 单屏实心主 CTA <= 1（M-09）：覆盖 CDS/MAP/LLMGW 真实主按钮类（含 bg-primary / ep-button--primary /
+  //    cr-button-primary / map-btn-primary / is-primary 等），严格排除 bg-primary/10 等半透明软底变体。
+  const primaryCtas = [];
+  const primaryClassRe = /(?:^|\s)(?:bg-primary|ep-button--primary|ep-button-primary|cr-button-primary|map-btn-primary|btn-primary|is-primary|cds-btn-primary|primary-cta)(?:\s|$)/;
+  for (const el of root.querySelectorAll('button, a, [role="button"]')) {
+    if (!visible(el)) continue;
+    const r = el.getBoundingClientRect();
+    if (r.bottom <= rootTop || r.top >= rootTop + vpH) continue;
+    const cls = el.getAttribute('class') || '';
+    const isPrimary =
+      el.hasAttribute('data-primary-cta') ||
+      el.hasAttribute('data-mobile-primary-cta') ||
+      el.getAttribute('data-variant') === 'primary' ||
+      el.getAttribute('data-tone') === 'primary' ||
+      primaryClassRe.test(cls);
+    if (isPrimary) primaryCtas.push(label(el));
+  }
+  if (primaryCtas.length > maxPrimaryCtas) {
+    issues.push({
+      ruleId: 'M-09-MULTI-PRIMARY-CTA',
+      rule: '首屏出现多颗实心主操作按钮（列表内按钮应降级浅底或轻描边）',
+      measured: primaryCtas.length,
+      limit: maxPrimaryCtas,
+      what: primaryCtas.slice(0, 4).join(', '),
+    });
+  }
+
+  const total = 9;
+  const score = Math.max(0, total - issues.length);
+  return {
+    passed: issues.length === 0,
+    score,
+    total,
+    metrics: {
+      headerStackHeight,
+      bloatedButtonCount: bloatedButtons.length,
+      typeInversionCount: typeInversions.length,
+      duplicateIconCount: duplicateIcons.length,
+      rawTriangleCount: rawTriHits.length,
+      leftBaselineBucketCount: leftBuckets.size,
+      searchInputCount: searchInputs.length,
+      wrappedTablistCount: wrappedTablists.length,
+      primaryCtaCount: primaryCtas.length,
+    },
+    issues,
+  };
+};

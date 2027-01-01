@@ -55,6 +55,7 @@
 .duration-scale button { flex: 1; height: 34px; border-radius: 999px; white-space: nowrap }
 .duration-scale button[aria-pressed=true] { background: var(--bg-card); color: var(--text-primary); font-weight: 600 }
 @media (max-width: 767px) {
+  .compact .duration-summary { min-height: var(--mobile-min-touch) }
   .duration-scale button { height: 44px }
   .duration-track { margin-block: 6px }
 }

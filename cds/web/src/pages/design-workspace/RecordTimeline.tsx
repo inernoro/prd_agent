@@ -1,9 +1,9 @@
 import { recordSnapshot } from './record-snapshot';
-import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { useLocation } from 'react-router-dom';
+import { useId, useLayoutEffect, useMemo, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from 'react';
+import { useLocation, useSearchParams } from 'react-router-dom';
 import { flushSync } from 'react-dom';
 import { Archive, ArrowRight, ArrowUp, BookOpen, ChevronDown, ChevronRight, CircleCheck, CircleDashed, CircleX, Clock3, Code2, CornerUpLeft, Diamond,
-  GitBranch, GitFork, History, Images, Layers, List, Map as MapIcon, MessagesSquare, Network, PenTool, ScanEye, Search, ShieldCheck, Target, User, X } from 'lucide-react';
+  GitBranch, GitFork, History, Images, Layers, List, Map as MapIcon, MessagesSquare, Network, PenTool, ScanEye, Search, ShieldCheck, SlidersHorizontal, Target, User, X } from 'lucide-react';
 import type { DesignEntry, DesignRequirement, DesignRun, DesignVersion } from '../../../../src/shared/design-workspace';
 import type { RecordProgress, RecordTrace } from '../../../../src/shared/design-record';
 import { coeditOutcomes } from '../../../../src/shared/design-feedback';
@@ -119,15 +119,53 @@ function TraceDetail({ link, entry, open }: {
   </section>;
 }
 
+// 窄屏把长篇记录与操作分开。按钮以原文为无障碍名称，点整条内容也可查看。
+function RecordExcerpt({ narrowRecord, className = '', children, ...props }: ButtonHTMLAttributes<HTMLButtonElement> & { narrowRecord: boolean }) {
+  const id = useId();
+  if (!narrowRecord) return <button {...props} className={className}>{children}</button>;
+  return <span className={`rt-excerpt ${className}`}>
+    <span className="rt-copy" id={id}>{children}</span>
+    <button {...props} type="button" aria-labelledby={id}>
+      {className === 'rt-row' ? '原话' : <ChevronRight aria-hidden />}
+    </button>
+  </span>;
+}
+
 function Modal({ title, close, children }: { title: string; close: () => void; children: ReactNode }) {
   const el = useRef<HTMLDialogElement>(null);
+  const pull = useRef<{ id: number; y: number } | null>(null);
   useLayoutEffect(() => {
     const dialog = el.current!;
     dialog.showModal();
     return () => dialog.close();
   }, []);
   return <dialog role="dialog" aria-modal="true" ref={el} aria-label={title} onCancel={close} onClick={event => { if (event.target === event.currentTarget) close(); }}>
-    <section><header><b>{title}</b><button aria-label="关闭" data-close onClick={close}><X /></button></header>
+    <section><header
+      onPointerDown={event => {
+        if (!event.isPrimary || event.button !== 0 || (event.target as Element).closest('button')
+          || !window.matchMedia('(max-width: 47.9375rem)').matches) return;
+        pull.current = { id: event.pointerId, y: event.clientY };
+        event.currentTarget.setPointerCapture(event.pointerId);
+      }}
+      onPointerMove={event => {
+        const from = pull.current;
+        if (from?.id === event.pointerId && el.current) {
+          el.current.style.translate = `0 ${Math.max(0, event.clientY - from.y)}px`;
+        }
+      }}
+      onLostPointerCapture={event => {
+        if (pull.current?.id !== event.pointerId) return;
+        pull.current = null;
+        el.current?.style.removeProperty('translate');
+      }}
+      onPointerUp={event => {
+        const from = pull.current;
+        if (from?.id !== event.pointerId) return;
+        pull.current = null;
+        el.current?.style.removeProperty('translate');
+        if (event.clientY - from.y >= 72) close();
+      }}
+    ><b>{title}</b><button aria-label="关闭" data-close onClick={close}><X /></button></header>
       <div className="rt-body">{children}</div></section>
   </dialog>;
 }
@@ -255,6 +293,15 @@ type Props = {
 
 export function RecordTimeline({ renderHeader, entry, version, requirement, onView, onAccept, onOriginal, onScreen, initialProof, onProofVersion }: Props) {
   const location = useLocation();
+  const [, setParams] = useSearchParams();
+  const mobile = useMemo(() => typeof window === 'undefined' ? undefined : window.matchMedia?.('(max-width: 47.9375rem)'), []);
+  const [narrowRecord, setNarrowRecord] = useState(mobile?.matches ?? false);
+  useLayoutEffect(() => {
+    if (!mobile) return;
+    const sync = () => setNarrowRecord(mobile.matches);
+    mobile.addEventListener('change', sync);
+    return () => mobile.removeEventListener('change', sync);
+  }, [mobile]);
   const wideMap = useMemo(() => typeof window === 'undefined' ? undefined : window.matchMedia?.('(min-width: 63.8125rem) and (min-height: 41.3125rem)'), []);
   const [sidebar, setSidebar] = useState(wideMap?.matches ?? false);
   useLayoutEffect(() => {
@@ -362,7 +409,8 @@ export function RecordTimeline({ renderHeader, entry, version, requirement, onVi
     const box = scroll.current, target = node(n);
     if (!box || !target) return;
     const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches || document.documentElement.dataset.motion === 'reduced';
-    const top = box.scrollTop + target.getBoundingClientRect().top - box.getBoundingClientRect().top - (n === -1 ? 42 : 4);
+    const planOffset = parseFloat(getComputedStyle(box).getPropertyValue('--rt-plan-offset')) || 42;
+    const top = box.scrollTop + target.getBoundingClientRect().top - box.getBoundingClientRect().top - (n === -1 ? planOffset : 4);
     const limit = box.scrollHeight - box.clientHeight;
     // 页尾可能有多个节点无法滚到顶部。保留选中项直至离开页尾，避免末帧取整或布局变化误选上一条。
     bottomJump.current = top > limit
@@ -370,10 +418,25 @@ export function RecordTimeline({ renderHeader, entry, version, requirement, onVi
     box.scrollTo({ top, behavior: instant || reduce ? 'instant' : 'smooth' });
     setActive(n);
   }
+  // 跨页打开图证时，浏览器记住的原按钮已卸载。等整组弹窗退出后只还原一次焦点。
+  const restorePlanFocus = useRef(Boolean(fromPlan));
   useLayoutEffect(() => {
     go(fromPlan ? -2 : -1, true);
-    if (fromPlan && !initialProof) scroll.current?.querySelector<HTMLButtonElement>('[data-accept-link]')?.focus({ preventScroll: true });
   }, []);
+  useLayoutEffect(() => {
+    if (panel) return;
+    // 只在退出整组图证对话框后消费深链。保留记录版次与计划位置，刷新不再重开刚关闭的图证。
+    if (initialProof) {
+      setParams(current => {
+        const next = new URLSearchParams(current);
+        next.delete('recordProof');
+        return next;
+      }, { replace: true, state: location.state, preventScrollReset: true });
+    }
+    if (!restorePlanFocus.current) return;
+    restorePlanFocus.current = false;
+    scroll.current?.querySelector<HTMLButtonElement>('[data-accept-link]')?.focus({ preventScroll: true });
+  }, [panel, initialProof, location.state, setParams]);
   function locate() {
     const box = scroll.current!;
     const jump = bottomJump.current;
@@ -501,8 +564,8 @@ export function RecordTimeline({ renderHeader, entry, version, requirement, onVi
   const traceButton = (line: Line) => line.traces && <button className="rt-trace-link" onClick={() => show(line)}>
     <ShieldCheck /><span><TraceSummary line={line} /></span><ChevronRight />
   </button>;
-  const lineButton = (line: Line) => <button className="rt-row" key={line.id} data-row={line.at} data-index={line.index} onClick={() => show(line)}>
-    <Role who={line.who} /><span>{line.fact?.change && <b>{line.fact.change.type ?? '调整'}原计划 · </b>}{line.fact?.kind === '提议' ? heading(line.topic, brief(line.text)) : brief(line.text)}<TraceSummary line={line} /></span><small>{lateNote(line) && <>{lateNote(line)} · </>}V{line.version} · {date(line.at)}</small><ChevronRight /></button>;
+  const lineButton = (line: Line) => <RecordExcerpt narrowRecord={narrowRecord} className="rt-row" key={line.id} data-row={line.at} data-index={line.index} onClick={() => show(line)}>
+    <Role who={line.who} /><span>{line.fact?.change && <b>{line.fact.change.type ?? '调整'}原计划 · </b>}{line.fact?.kind === '提议' ? heading(line.topic, brief(line.text)) : brief(line.text)}<TraceSummary line={line} /></span><small>{lateNote(line) && <>{lateNote(line)} · </>}V{line.version} · {date(line.at)}</small><ChevronRight /></RecordExcerpt>;
   const timeline = expanded ? all : rows.map(row =>
     !opened.includes(row.key) && !crossVersion(row.lines[0]) && row.decision ? row.decision : row.lines[0]);
   const titleFor = (line: Line) => expanded && !lateNote(line) && !crossVersion(line) && line !== source(topics.get(line.topic)!)
@@ -522,8 +585,10 @@ export function RecordTimeline({ renderHeader, entry, version, requirement, onVi
     const index = j - 2, line = timeline[index], row = rows[index];
     if (!expanded && row && !visible(row)) return null;
     const origin = !expanded && row && originTime(row);
+    const label = name.length > 24 && prefixes.get(name.slice(0, 24)) === 1 ? name.slice(0, 24) + '…' : name;
     return <div key={j} className={origin ? 'rt-nav-group' : undefined}>
-      <button onClick={() => go(index)} aria-current={active === index} data-jump={index}><i />{name.length > 24 && prefixes.get(name.slice(0, 24)) === 1 ? name.slice(0, 24) + '…' : name}
+      <button onClick={() => go(index)} aria-current={active === index} data-jump={index}><i />
+        {narrowRecord ? <span title={name.length > 24 ? name : undefined}>{label}</span> : label}
         {line && <small>{expanded ? date(line.at) : date(line.at).slice(0, 5)}</small>}</button>
       {origin && <button className="rt-origin" onClick={() => show(source(row))}>查看 {origin} 原提议</button>}
     </div>;
@@ -554,18 +619,25 @@ export function RecordTimeline({ renderHeader, entry, version, requirement, onVi
     const [id, slot] = key.split('/');
     return { key, name: proofVersion.screens.find(screen => screen.id === id)?.name ?? id, theme: slotNames[slot] ?? slot };
   };
-  const tools = <>
-    <button data-search aria-label="搜索原话" title="搜索原话" onClick={() => setPanel('搜索原话')}><Search /></button>
-    {onView && <>
+  const views = onView && <>
       <button data-log="versions" aria-label="按版本" title="按版本" onClick={() => onView('versions')}><History /><span>按版本</span></button>
       <button data-log="delivery" aria-label="反馈和资料" title="反馈和资料" onClick={() => onView('delivery')}><MessagesSquare /><span>反馈和资料</span></button>
-    </>}
-    <div className="rt-switch">
-      <button data-key aria-pressed={!expanded} onClick={() => expanded ? change() : setOpen([])}><Diamond />关键决策</button>
-      <button data-all aria-pressed={expanded} onClick={() => !expanded && change()}><List />全部记录 <small>{all.length}</small></button>
-    </div>
-    <button data-time-index={!sidebar || undefined} className="rt-mobile" aria-label="时间导航" title="时间导航" onClick={() => setPanel('时间导航')}><MapIcon /></button>
+    </>;
+  const locateTools = <>
+    <button data-time-index={!sidebar || undefined} className="rt-mobile" aria-label="时间导航" title="时间导航" onClick={() => setPanel('时间导航')}><MapIcon /><span>时间导航</span></button>
     <button data-home aria-label="回到现在" title="回到现在" onClick={() => go(-1)}><Target /><span>回到现在</span></button>
+  </>;
+  const tools = <>
+    <button data-search aria-label="搜索原话" title="搜索原话" onClick={() => setPanel('搜索原话')}><Search /></button>
+    {!narrowRecord && views}
+    <div className="rt-switch">
+      <button data-key aria-label="关键决策" aria-pressed={!expanded} onClick={() => expanded ? change() : setOpen([])}>
+        <Diamond />{narrowRecord ? '关键' : '关键决策'}</button>
+      <button data-all aria-label="全部记录" aria-pressed={expanded} onClick={() => !expanded && change()}>
+        <List />{narrowRecord ? '全部' : <>全部记录 <small>{all.length}</small></>}</button>
+    </div>
+    {narrowRecord ? <button data-record-menu aria-label="更多记录工具" aria-haspopup="dialog" onClick={() => setPanel('记录工具')}>
+      <SlidersHorizontal /></button> : locateTools}
   </>;
   return <>
     {renderHeader?.(<div className="rt-tools" role="group" aria-label="记录工具">{tools}</div>)}
@@ -619,10 +691,11 @@ export function RecordTimeline({ renderHeader, entry, version, requirement, onVi
           {!followup && summary && <p><b>{version.note?.trim() ? '本版改动' : '改动原因'}　</b>{summary}</p>}
           {current && !deployment && <div className="rt-counts">画面复验<span>{counts.reviewed} 组一致</span>{counts.failed > 0 && <strong>{counts.failed} 组重拍不符</strong>}
             {counts.missing > 0 && <span>{counts.missing} 组待复验</span>}</div>}
-          {latest && latest !== replacement && latest !== tracked && <button className="rt-report" onClick={() => show(latest)}><Role who={latest.who} />{brief(latest.text)}<small>{date(latest.at)}</small><ChevronRight /></button>}
-          <button className="rt-next" data-next onClick={() => go(-2)}><b>查看<span>下一步</span></b>
+          {latest && latest !== replacement && latest !== tracked && <RecordExcerpt narrowRecord={narrowRecord} className="rt-report" onClick={() => show(latest)}><Role who={latest.who} />{brief(latest.text)}<small>{date(latest.at)}</small><ChevronRight /></RecordExcerpt>}
+          <div className="rt-next">
+            <button data-next onClick={() => go(-2)}><b>查看<span>下一步</span></b></button>
             <span><Role who={plan.first} /><small>{plan.action}</small></span><ArrowRight />
-            <span><Role who={plan.next} /><small>{plan.after}</small></span><ChevronRight /></button>
+            <span><Role who={plan.next} /><small>{plan.after}</small></span><ChevronRight /></div>
           {followup && summary && <p><b>{version.note?.trim() ? '本版改动' : '改动原因'}　</b>{summary}</p>}
           {proposals > 0 && <small>{all.length - proposals} 条发言 · {proposals} 条提议</small>}
         </>}
@@ -650,12 +723,12 @@ export function RecordTimeline({ renderHeader, entry, version, requirement, onVi
           <i>{line === first ? <GitFork /> : <MessagesSquare />}</i>
           <time>{date(line.at).slice(0, 5)}<br />{date(line.at).slice(-5)}</time>
           <small>V{line.version} · {line.author} · {line.action}　<span className="rt-mobile">{date(line.at)}</span></small>
-          <h2><button onClick={() => show(line)}>{titleFor(line)}</button></h2>
+          <h2><RecordExcerpt narrowRecord={narrowRecord} onClick={() => show(line)}>{titleFor(line)}</RecordExcerpt></h2>
           {supplement && continuity(line)}
           {traceButton(line)}
-          {line !== first && <button className="rt-report" onClick={() => locateLine(first)}>
-            <span>关联 {date(first.at)} {event ? '原提议' : '原讨论'} · {supplement ? heading(row.key, row.title) : plain(row.title)}</span><ChevronRight /></button>}
-          {line.fact?.change && <button className="rt-diff" onClick={() => showChange(row)}>查看计划变更<ChevronRight /></button>}
+          {line !== first && <RecordExcerpt narrowRecord={narrowRecord} className="rt-report" onClick={() => locateLine(first)}>
+            <span>关联 {date(first.at)} {event ? '原提议' : '原讨论'} · {supplement ? heading(row.key, row.title) : plain(row.title)}</span><ChevronRight /></RecordExcerpt>}
+          {line.fact?.change && <RecordExcerpt narrowRecord={narrowRecord} className="rt-diff" onClick={() => showChange(row)}>查看计划变更<ChevronRight /></RecordExcerpt>}
           <div className="rt-links"><Role who={line.who} />
             <button data-row={line.at} data-index={line.index} onClick={() => show(line)}>查看原文<ChevronRight /></button>
             {event && line === first && !!event.next.length &&
@@ -665,20 +738,20 @@ export function RecordTimeline({ renderHeader, entry, version, requirement, onVi
         return <article key={row.key} data-node={i}><i>{event ? <GitFork /> : <MessagesSquare />}</i>
           <time>{date(line.at).slice(0, 5)}<br />{date(line.at).slice(-5)}</time>
           <small>{supplement ? <><Role who={line.who} /> 补充 · V{line.version}</> : cross ? '原讨论始于 V' + line.raisedIn : 'V' + line.version + ' · ' + (event ? '提议 · ' + event.start.goal : '原始讨论')}　<span className="rt-mobile">{date(line.at)}</span></small>
-          <h2><button aria-expanded={open} onClick={() => change(i)}>{progress(line)}</button></h2>
+          <h2><RecordExcerpt narrowRecord={narrowRecord} aria-expanded={open} onClick={() => change(i)}>{progress(line)}</RecordExcerpt></h2>
           {supplement && continuity(line)}
           {(supplement || cross || line === first) && traceButton(line)}
-          {supplement && <button className="rt-report" onClick={() => show(first)}>
-            <span>{first.who}原提议 · {date(first.at)} · {heading(row.key, row.title)}</span><ChevronRight /></button>}
-          {revision && <button className="rt-diff" onClick={() => showChange(revision)}>
-            <span><b>{supplement ? date(revision.event!.start.at) + ' · ' : '后续'}{revision.event!.start.change!.type ?? '调整'}</b>　{supplement && selectedFor(line) ? '查看变更' : revision.title}</span><ChevronRight /></button>}
-          {!supplement && !cross && line.text !== row.title && <button className="rt-report" onClick={() => show(line)}>{brief(line.text)}<ChevronRight /></button>}
+          {supplement && <RecordExcerpt narrowRecord={narrowRecord} className="rt-report" onClick={() => show(first)}>
+            <span>{first.who}原提议 · {date(first.at)} · {heading(row.key, row.title)}</span><ChevronRight /></RecordExcerpt>}
+          {revision && <RecordExcerpt narrowRecord={narrowRecord} className="rt-diff" onClick={() => showChange(revision)}>
+            <span><b>{supplement ? date(revision.event!.start.at) + ' · ' : '后续'}{revision.event!.start.change!.type ?? '调整'}</b>　{supplement && selectedFor(line) ? '查看变更' : revision.title}</span><ChevronRight /></RecordExcerpt>}
+          {!supplement && !cross && line.text !== row.title && <RecordExcerpt narrowRecord={narrowRecord} className="rt-report" onClick={() => show(line)}>{brief(line.text)}<ChevronRight /></RecordExcerpt>}
           {!supplement && !cross && line !== first && traceButton(line)}
-          {cross && <button className="rt-report" onClick={() => show(source(row))}>查看原话 · {row.title}<ChevronRight /></button>}
-          {event?.start.change && <button data-diff className="rt-diff" onClick={() => showChange(row)}>
-            <span>原方案　{brief(event.start.change.before)}</span><ArrowRight /><b>{event.start.change.type ?? '调整'}后　{brief(event.start.lead)}</b><ChevronRight /></button>}
-          {!!event?.next.length && <button data-fork className="rt-fork" onClick={() => graph(row.key)}><GitFork />
-            <span>{originTime(row) && <><time>{originTime(row)}</time> 原提议的 </>}{branchSummary(row)}</span></button>}
+          {cross && <RecordExcerpt narrowRecord={narrowRecord} className="rt-report" onClick={() => show(source(row))}>查看原话 · {row.title}<ChevronRight /></RecordExcerpt>}
+          {event?.start.change && <RecordExcerpt narrowRecord={narrowRecord} data-diff className="rt-diff" onClick={() => showChange(row)}>
+            <span>原方案　{brief(event.start.change.before)}</span><ArrowRight /><b>{event.start.change.type ?? '调整'}后　{brief(event.start.lead)}</b><ChevronRight /></RecordExcerpt>}
+          {!!event?.next.length && <RecordExcerpt narrowRecord={narrowRecord} data-fork className="rt-fork" onClick={() => graph(row.key)}><GitFork />
+            <span>{originTime(row) && <><time>{originTime(row)}</time> 原提议的 </>}{branchSummary(row)}</span></RecordExcerpt>}
           <div className="rt-links">{!supplement && [...new Set(row.lines.map(item => item.who))].map(who => <Role key={who} who={who} />)}
             <button data-expand={i} aria-expanded={open} onClick={() => change(i)}>{open ? '收起 ' : ''}{event && row.lines.length > 1 && row.lines.slice(0, -1).every(item => item.action === '回复')
               ? '提议与回复 · ' + row.lines.length + ' 条' : row.lines.length + ' 条记录'}<ChevronDown /></button>
@@ -701,6 +774,10 @@ export function RecordTimeline({ renderHeader, entry, version, requirement, onVi
       {panel === '设计延续档案' && <DesignArchive entry={entry} version={version} onOriginal={onOriginal} onScreen={onScreen}
         materials={onView && (() => { setPanel(''); onView('delivery'); })} coedits={() => setPanel('同页改动')}
         evidence={current && (() => openRun(current, '同轮图证'))} />}
+      {panel === '记录工具' && <nav className="rt-actions" aria-label="记录工具">
+        {views}
+        {locateTools}
+      </nav>}
       {panel === '时间导航' && <nav>{expanded ? jumps : <>
         {jumps.slice(0, 2)}
         <h3>提议与变更</h3>{jumps.filter(link => link && rows[Number(link.key) - 2]?.event)}
@@ -807,16 +884,20 @@ export function RecordTimeline({ renderHeader, entry, version, requirement, onVi
           <p>{pair[1].dataset && '数据集 ' + pair[1].dataset}</p>
           {sources.some(src => src && unavailable.includes(src)) && <div className="rt-warning">这组图片未能加载。请切换画面，或稍后重新打开图证。</div>}
           <div className="rt-pair">{sources.map((src, i) => src && !unavailable.includes(src) ?
-            <button key={i} className="rt-photo" data-image={i} onClick={() => { setPic(i); setPanel('查看大图'); }}>
-              <img src={src} onError={() => setUnavailable(old => [...old, src])} alt={i ? '实拍' : '设计图'} />{i ? '同轮实拍' : '同轮设计图'}</button> :
+            <figure key={i} className="rt-photo">
+              <img src={src} onError={() => setUnavailable(old => [...old, src])} alt={i ? '实拍' : '设计图'} />
+              <figcaption><button data-image={i} onClick={() => { setPic(i); setPanel('查看大图'); }}>
+                {i ? '同轮实拍' : '同轮设计图'}<ScanEye aria-hidden />
+              </button></figcaption>
+            </figure> :
             <p key={i}>缺少{i ? '实拍' : '设计图'}</p>)}</div>
           <p>这里对照设计图与真实页面实拍。独立重拍的结果请查判定依据。</p></> : <p>{snapshot ? '快照未收录这轮图证，请在原稿查看。' : '本轮还没有可打开的图证。'}</p>}
         <div className="rt-links">{proofOrigin && <button onClick={() => { setMsg(proofOrigin.line); setPanel('记录原文'); }}><CornerUpLeft />返回原话</button>}
           {quoteLinks}
           {fromPlan && <button data-return-plan onClick={() => {
             go(-2, true);
-            flushSync(() => setPanel(''));
-            scroll.current?.querySelector<HTMLButtonElement>('[data-accept-link]')?.focus({ preventScroll: true });
+            restorePlanFocus.current = true;
+            setPanel('');
           }}>返回后续计划</button>}
           {run && run.version !== version.version
             ? <button onClick={() => onProofVersion?.(run)}>前往 V{run.version} 查看本轮记录</button>

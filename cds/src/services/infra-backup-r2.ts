@@ -273,6 +273,7 @@ export async function fetchR2ObjectBuffer(opts: {
   purpose?: 'report';
   config: R2BackupConfig;
   objectKey: string;
+  signal?: AbortSignal;
   now?: Date;
   fetchImpl?: typeof fetch;
 }): Promise<Buffer | null> {
@@ -282,6 +283,7 @@ export async function fetchR2ObjectBuffer(opts: {
   const emptyHash = crypto.createHash('sha256').update('').digest('hex');
   const get = await fetchImpl(url, {
     method: 'GET',
+    signal: opts.signal,
     headers: signedHeaders({ config: opts.config, method: 'GET', url, payloadHash: emptyHash, now }),
   });
   if (get.status === 404) return null;

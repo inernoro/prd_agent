@@ -136,7 +136,7 @@ export function FailoverReadinessPanel({ embedded = false }: { embedded?: boolea
 
           <div className="a3-notice is-neutral" role="note" style={{ margin: '14px 0 0' }}>
             <span className="a3-grow">
-              点右上角「测一下备用方案」只会发轻量连通测试，<strong>不会改动正在运行的配置，也不会影响线上业务</strong>。
+              点击「测一下备用方案」只会发轻量连通测试，<strong>不会改动正在运行的配置，也不会影响线上业务</strong>。
             </span>
           </div>
 
@@ -151,87 +151,130 @@ export function FailoverReadinessPanel({ embedded = false }: { embedded?: boolea
           ) : data && data.items.length === 0 ? (
             <p className="a3-t2 a3-small" style={{ marginTop: 14 }}>当前还没有近 7 天活跃调用方或已登记业务，接入后会自动出现在这里。</p>
           ) : data ? (
-            <div className="a3-table-wrap" style={{ marginTop: 14 }}>
-              <table className="a3-table a3-mini pg-table-gov">
-                <colgroup>
-                  <col style={{ width: '28%' }} />
-                  <col style={{ width: '16%' }} />
-                  <col />
-                  <col style={{ width: 124 }} />
-                </colgroup>
-                <thead>
-                  <tr>
-                    <th>常用业务（按近 7 天使用排序）</th>
-                    <th>近 7 天调用</th>
-                    <th>防中断状态</th>
-                    <th className="a3-r">下一步</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {data.items.map((item) => {
-                    const tone = statusTone(item);
-                    const isOpen = paneOpen && activeCallerCode === item.callerCode;
-                    const fixHref = normalizeTarget(item.actionTo, '/platforms');
-                    return (
-                      <tr
-                        key={item.callerCode}
-                        className={`a3-row${isOpen ? ' is-open' : ''}`}
-                        data-a3="readiness-row"
-                        data-id={item.callerCode}
-                        onClick={() => {
-                          if (item.status === 'ready') {
-                            if (canWrite) void startDrill(item.callerCode, item.displayName);
-                          } else {
-                            navigate(fixHref);
-                          }
-                        }}
-                      >
-                        <td title={item.callerCode}>
-                          <strong style={{ fontWeight: 600 }}>{item.displayName}</strong>
-                        </td>
-                        <td className="a3-num a3-t2">{item.calls7d > 0 ? `${fmtCalls(item.calls7d)} 次` : '暂无调用'}</td>
-                        <td title={item.statusText}>
-                          <span className="a3-st">
-                            <Dot tone={tone} />
-                            <span className={tone === 'ok' ? 'a3-t2' : tone === 'warn' ? 'a3-warn' : 'a3-err'}>
-                              {item.statusText}
+            <>
+              <div className="a3-table-wrap lg-desktop-only-table" style={{ marginTop: 14 }}>
+                <table className="a3-table a3-mini pg-table-gov">
+                  <colgroup>
+                    <col style={{ width: '28%' }} />
+                    <col style={{ width: '16%' }} />
+                    <col />
+                    <col style={{ width: 124 }} />
+                  </colgroup>
+                  <thead>
+                    <tr>
+                      <th>常用业务（按近 7 天使用排序）</th>
+                      <th>近 7 天调用</th>
+                      <th>防中断状态</th>
+                      <th className="a3-r">下一步</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {data.items.map((item) => {
+                      const tone = statusTone(item);
+                      const isOpen = paneOpen && activeCallerCode === item.callerCode;
+                      const fixHref = normalizeTarget(item.actionTo, '/platforms');
+                      return (
+                        <tr
+                          key={item.callerCode}
+                          className={`a3-row${isOpen ? ' is-open' : ''}`}
+                          data-a3="readiness-row"
+                          data-id={item.callerCode}
+                          onClick={() => {
+                            if (item.status === 'ready') {
+                              if (canWrite) void startDrill(item.callerCode, item.displayName);
+                            } else {
+                              navigate(fixHref);
+                            }
+                          }}
+                        >
+                          <td title={item.callerCode}>
+                            <strong style={{ fontWeight: 600 }}>{item.displayName}</strong>
+                          </td>
+                          <td className="a3-num a3-t2">{item.calls7d > 0 ? `${fmtCalls(item.calls7d)} 次` : '暂无调用'}</td>
+                          <td title={item.statusText}>
+                            <span className="a3-st">
+                              <Dot tone={tone} />
+                              <span className={tone === 'ok' ? 'a3-t2' : tone === 'warn' ? 'a3-warn' : 'a3-err'}>
+                                {item.statusText}
+                              </span>
                             </span>
-                          </span>
-                        </td>
-                        <td className="a3-r">
-                          {item.status === 'ready' ? (
-                            canWrite ? (
-                              <button
-                                type="button"
-                                className="a3-link is-sub"
-                                data-a3={`drill-row-${item.callerCode}`}
-                                disabled={drillingCaller !== null}
-                                onClick={(event) => {
-                                  event.stopPropagation();
-                                  void startDrill(item.callerCode, item.displayName);
-                                }}
-                              >
-                                测一下
-                              </button>
+                          </td>
+                          <td className="a3-r">
+                            {item.status === 'ready' ? (
+                              canWrite ? (
+                                <button
+                                  type="button"
+                                  className="a3-link is-sub"
+                                  data-a3={`drill-row-${item.callerCode}`}
+                                  disabled={drillingCaller !== null}
+                                  onClick={(event) => {
+                                    event.stopPropagation();
+                                    void startDrill(item.callerCode, item.displayName);
+                                  }}
+                                >
+                                  测一下
+                                </button>
+                              ) : (
+                                <span className="a3-t3 a3-small">已就绪</span>
+                              )
                             ) : (
-                              <span className="a3-t3 a3-small">已就绪</span>
-                            )
-                          ) : (
-                            <Link
-                              className="a3-link is-accent"
-                              to={fixHref}
-                              onClick={(event) => event.stopPropagation()}
-                            >
-                              {item.actionLabel || '去补上'}
-                            </Link>
-                          )}
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
+                              <Link
+                                className="a3-link is-accent"
+                                to={fixHref}
+                                onClick={(event) => event.stopPropagation()}
+                              >
+                                {item.actionLabel || '去补上'}
+                              </Link>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+
+              <div className="lg-mobile-only-list is-flush" style={{ marginTop: 14 }} data-a3="readiness-mobile-list">
+                {data.items.map((item) => {
+                  const tone = statusTone(item);
+                  const fixHref = normalizeTarget(item.actionTo, '/platforms');
+                  return (
+                    <article key={item.callerCode} className="pg-gov-mobile-card" data-a3="readiness-mobile-card">
+                      <div className="pg-gov-mobile-main">
+                        <div className="pg-gov-mobile-top">
+                          <span className="pg-gov-mobile-name" title={item.callerCode}>{item.displayName}</span>
+                          <span className="pg-gov-mobile-calls">{item.calls7d > 0 ? `7天 ${fmtCalls(item.calls7d)} 次` : '暂无调用'}</span>
+                        </div>
+                        <span className="a3-st a3-small">
+                          <Dot tone={tone} />
+                          <span className={tone === 'ok' ? 'a3-t2' : tone === 'warn' ? 'a3-warn' : 'a3-err'}>
+                            {item.statusText}
+                          </span>
+                        </span>
+                      </div>
+                      {item.status === 'ready' ? (
+                        canWrite ? (
+                          <button
+                            type="button"
+                            className="pg-gov-mobile-action"
+                            disabled={drillingCaller !== null}
+                            onClick={() => void startDrill(item.callerCode, item.displayName)}
+                          >
+                            测一下
+                          </button>
+                        ) : (
+                          <span className="a3-t3 a3-small">已就绪</span>
+                        )
+                      ) : (
+                        <Link className="pg-gov-mobile-action" to={fixHref}>
+                          {item.actionLabel || '去补上'}
+                        </Link>
+                      )}
+                    </article>
+                  );
+                })}
+              </div>
+            </>
           ) : null}
         </div>
 

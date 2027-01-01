@@ -107,9 +107,9 @@
     "prd-api/src/PrdAgent.Api/Controllers/Api/MarketplaceSkills/MarketplaceSkillArchive.cs": {
       "calls": {
         "call:CreateClient:3d53ce9546498494b30e4d4b": 1,
-        "call:GetAsync:f70ebf7fc8aaef5ea809b13a": 1
+        "call:GetAsync:02efcf5ce813d6a7db71ff08": 1
       },
-      "purpose": "技能市场预览与阅读问答共用公开技能包下载。仅 SafeOutbound 对已发布记录的 HTTPS 对象地址执行 GET，校验条目路径、大小与超时，禁止重定向，不发送模型请求、凭据或问答正文。"
+      "purpose": "技能市场预览、下载与阅读问答共用公开技能包。仅在跨站取包时由 SafeOutbound 对已发布记录中校验过路径的 HTTPS 对象执行 GET。先读响应头，再限量读取正文，共用 20 秒时限和 20 MiB 上限。禁止重定向，不发送模型请求、凭据或问答正文。"
     },
     "prd-api/src/PrdAgent.Api/Controllers/Api/ModelsController.cs": {
       "calls": {

@@ -63,17 +63,24 @@ function combinesShownTopics(next: Topic, groups: Topic[][]) {
     && group.some(t => t.numbers === next.numbers && !t.periods.length && t.normalized.includes(next.outcome)));
 }
 
-function refersToAnswer(question: string, source: string) {
+function refersToAnswer(question: string, source: string, topic?: string) {
   const tokens = question.toLowerCase().match(/[a-z0-9]+|[\p{Script=Han}]{2,}/gu) ?? [];
-  return tokens.some(token => {
-    if (/^[a-z0-9]/.test(token)) return token.length > 1 && source.includes(token);
+  const matches = new Set<string>();
+  for (const token of tokens) {
+    if (/^[a-z0-9]/.test(token)) {
+      if (token.length > 1 && source.includes(token)) matches.add(token);
+      continue;
+    }
     for (let i = 0; i < token.length - 1; i++) {
       const pair = token.slice(i, i + 2);
       if (!/哪些|什么|怎么|如何|为何|这个|这些|原文|页面|本页|可以|是否|还有|没有|提到|回答|内容|文档|说明|需要|如果|因为|所以/.test(pair)
-        && source.includes(pair)) return true;
+        && source.includes(pair)) matches.add(pair);
     }
-    return false;
-  });
+  }
+  if (topic === undefined) return matches.size > 0;
+  // 仅月份相同、或只与结论碰巧重合一个词的长示例，都不足以支持推荐。
+  const clues = [...matches].filter(word => !/^\d+$/.test(word));
+  return clues.length > 0 && clues.filter(word => topic.includes(word)).length * 2 >= clues.length;
 }
 
 // 只拦截正文（含可见引文）已明确给值的简单问句。保留不同对象、未给值和询问做法的建议。
@@ -102,19 +109,29 @@ function alreadyStatesValue(question: string, answer: string) {
   });
 }
 
+// 技能结果可能附带很长的示例。按共用的「先给结论」约定取首段，再纳入读者明确指定的细节。
+// 去掉 Markdown 标题，避免把报告名、项目名和日期当成这次任务的主题。
+function skillTopic(request: AskMessage | undefined, body: string) {
+  if (!request?.skill) return;
+  const [lead] = body.replace(/^#{1,6}[ \t]+.*$/gm, '').trimStart().split(/\r?\n\s*\r?\n/, 1);
+  return `${key(request.content)}\n${key(lead)}`;
+}
+
 /** 按顺序还原每轮能展示的建议，过滤已答事实和重复问题，未入选的候选不占名额。 */
 function suggestions(messages: AskMessage[], answer?: AskMessage, allowed?: Set<string>) {
   const displayed: string[] = [];
   const seen: Topic[] = [];
   const groups: Topic[][] = [];
+  let request: AskMessage | undefined;
   const select = (message: AskMessage) => {
     if (!seen.length || !message.followUps?.length || message.streaming || message.error) return [];
     const body = copyableAskAnswer(message.content).replace(/\[引用:\d+\]/g, '');
     const source = key(body);
+    const topic = skillTopic(request, body);
     const result: string[] = [];
     const topics: Topic[] = [];
     for (const q of message.followUps) {
-      if (typeof q !== 'string' || q.length > 100 || /[\r\n]/.test(q) || !refersToAnswer(q, source) || alreadyStatesValue(q, body)) continue;
+      if (typeof q !== 'string' || q.length > 100 || /[\r\n]/.test(q) || !refersToAnswer(q, source, topic) || alreadyStatesValue(q, body)) continue;
       const proposal = subject(q);
       if (seen.some(other => isRewording(proposal, other)) || combinesShownTopics(proposal, groups)) continue;
       result.push(q.trim());
@@ -127,8 +144,10 @@ function suggestions(messages: AskMessage[], answer?: AskMessage, allowed?: Set<
   };
   for (const message of messages) {
     if (message.id === answer?.id) break;
-    if (message.role === 'user') seen.push(subject(message.content));
-    else {
+    if (message.role === 'user') {
+      request = message;
+      seen.push(subject(message.content));
+    } else {
       const items = select(message);
       if (!answer && (!allowed || allowed.has(message.id))) displayed.push(...items);
     }

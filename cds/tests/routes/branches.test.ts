@@ -27,6 +27,7 @@ import { DeploymentRunService } from '../../src/services/deployment-run.js';
 import { ExecutorRegistry } from '../../src/scheduler/executor-registry.js';
 import { deploymentPhaseBudget, setDeploymentPhaseMemoryProvider } from '../../src/services/deployment-phase-budget.js';
 import { DeploymentPhaseTimeout } from '../../src/services/deployment-admission.js';
+import { DatabaseApprovalError } from '../../src/services/operator-receipt.js';
 import { commitServiceReplacements } from '../../src/services/service-replacement.js';
 import { ObservationExecutionError } from '../../src/services/isolated-shell-executor.js';
 import { branchAppNetworkName } from '../../src/services/branch-network.js';
@@ -5509,6 +5510,42 @@ describe('Branch Routes', () => {
   });
 
   describe('structured deployment diagnosis', () => {
+    it.each([['deploy', false], ['deploy/api', false], ['deploy', true]] as const)(
+      'keeps SQL Server upgrade uncertainty non-retryable after %s settles (sibling timeout %s)', async (route, sibling) => {
+      if (sibling) await request(server, 'POST', '/api/build-profiles', {
+        id: 'web', name: 'Web', dockerImage: 'node:22', command: 'pnpm start', workDir: '.', containerPort: 4000,
+      });
+      await request(server, 'POST', '/api/build-profiles', {
+        id: 'api', name: 'API', dockerImage: 'node:22', command: 'pnpm start', workDir: '.', containerPort: 3000,
+      });
+      stateService.addBranch({ id: 'upgrade-proof', projectId: 'default', branch: 'feature/upgrade-proof',
+        worktreePath: path.join(tmpDir, 'worktrees', 'upgrade-proof'), status: 'idle',
+        createdAt: new Date().toISOString(), services: {} });
+      stateService.save();
+      const error = new DatabaseApprovalError('sqlserver_upgrade_unknown');
+      // A later wording change must not make the deployment retryable again.
+      error.message = 'SQL Server 升级需要核查';
+      const launch = vi.spyOn(containerService, 'runService').mockImplementation(async (_, profile) => {
+        if (profile.id === 'web') throw new DeploymentPhaseTimeout('start', {
+          profileId: 'web', reason: 'phase-capacity', enqueuedAt: 0,
+        }, 1200001);
+        throw error;
+      });
+      try {
+        const response = await request(server, 'POST', '/api/branches/upgrade-proof/' + route);
+        const id = String(response.headers['x-cds-deployment-run-id']);
+        const run = deploymentRunService.get(id);
+        expect(launch).toHaveBeenCalledTimes(sibling ? 2 : 1);
+        expect(run).toMatchObject({ status: 'failed', phase: 'ready', failure: {
+          code: 'sqlserver_upgrade_unknown', retryable: false, owner: 'unknown', serviceId: 'api',
+          suggestedAction: expect.stringMatching(/只读.*备份.*迁移历史.*授权/),
+        } });
+        expect(run?.failure?.evidenceRefs).toEqual(expect.arrayContaining([
+          `deployment-run:${id}`, 'service:upgrade-proof:api',
+        ]));
+      } finally { launch.mockRestore(); }
+    });
+
     it.each([
       ['deploy', 'launch'], ['deploy/api', 'launch'], ['deploy', 'source'], ['deploy/api', 'source'],
     ])('preserves the admission phase and evidence after %s settles (%s)', async (route, phase) => {
@@ -7361,6 +7398,42 @@ describe('Branch Routes', () => {
         expect(mock.commands.some(command => /^git fetch|^docker (run|create)/.test(command))).toBe(false);
         expect(deploymentRunService.get(String(response.headers['x-cds-deployment-run-id']))?.status).not.toBe('running');
       } finally { release(); await requestArtifactWaitRefresh(branchOperationCoordinator); }
+    });
+
+    it('同批后项仍在核验时，已就绪项已由分支路由交回原入口', async () => {
+      const first = 'a'.repeat(40), second = 'b'.repeat(40);
+      for (const [id, sha] of [['handoff-first', first], ['handoff-second', second]]) {
+        stateService.addBranch({ id, projectId: 'default', branch: id, worktreePath: path.join(tmpDir, id),
+          status: 'idle', createdAt: new Date().toISOString(), githubCommitSha: sha, ciTargetSha: sha, services: {} });
+        const pending = branchOperationCoordinator.begin({ branchId: id, projectId: 'default', kind: 'deploy',
+          trigger: 'manual', source: 'api.deploy-branch', commitSha: sha, commitPinned: true, configHash: 'cfg' },
+        { waitForArtifacts: true });
+        branchOperationCoordinator.rememberDeploymentInput(pending.operationId, pending.generation, {
+          profiles: [{ id: 'api', name: 'API', dockerImage: 'ghcr.io/owned/api:sha-' + sha, prebuiltImage: true,
+            workDir: '.', command: '', containerPort: 3000 }],
+          profileOverrides: undefined, configuredEnv: {}, targetCommitSha: sha, ciTargetSha: sha, configHash: 'cfg',
+          artifactAdmission: { state: 'waiting', targetCommitSha: sha, checkedAt: '', reason: 'missing', artifacts: [] },
+        });
+      }
+      const sent: string[] = [];
+      let beforeSecondFinished: string[] = [];
+      const post = vi.spyOn(globalThis, 'fetch').mockImplementation(async url => {
+        sent.push(new URL(String(url)).pathname);
+        return new Response(null, { status: 200 });
+      });
+      const inspect = vi.spyOn(containerService, 'inspectDeploymentArtifacts').mockImplementation(async (_profiles, sha) => {
+        if (sha === second) {
+          await new Promise<void>(resolve => setImmediate(resolve));
+          beforeSecondFinished = [...sent];
+        }
+        return { state: 'ready', targetCommitSha: sha, checkedAt: new Date().toISOString(), artifacts: [] };
+      });
+      try {
+        await requestArtifactWaitRefresh(branchOperationCoordinator);
+        expect(sent).toEqual(['/api/branches/handoff-first/deploy', '/api/branches/handoff-second/deploy']);
+        expect(beforeSecondFinished).toEqual(sent.slice(0, 1));
+        expect(branchOperationCoordinator.drainReady()).toEqual([]);
+      } finally { inspect.mockRestore(); post.mockRestore(); }
     });
 
     it.each(['/deploy', '/deploy/api'])('增量镜像%s从真实准入入口复用A而原任务/版本仍锁定B', async endpoint => {

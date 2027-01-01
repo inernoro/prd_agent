@@ -128,7 +128,7 @@ export default function PublicProfilePage() {
           <div className="text-sm text-token-secondary">{error || '找不到这个用户'}</div>
           <a
             href="/"
-            className="mt-2 inline-flex items-center gap-1.5 rounded-lg border border-token-subtle bg-token-nested px-3 py-1.5 text-xs text-token-secondary hover-text-primary hover-bg-soft"
+            className="mobile-tap-target mt-2 inline-flex items-center gap-1.5 rounded-lg border border-token-subtle bg-token-nested px-3 py-1.5 text-xs text-token-secondary hover-text-primary hover-bg-soft"
           >
             回到首页
           </a>
@@ -164,30 +164,32 @@ export default function PublicProfilePage() {
       <div className="relative z-[1]">
       <div className="relative overflow-hidden border-b border-token-subtle">
         <div className="absolute inset-0" style={{ background: theme.banner, opacity: 0.9 }} />
-        <div className="relative mx-auto flex max-w-5xl items-start gap-5 px-6 py-10">
-          <div className="flex h-20 w-20 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-sky-500/30 to-violet-500/20 text-2xl font-bold text-token-primary ring-1 ring-inset ring-white/15">
+        <div className="relative mx-auto flex max-w-5xl items-start gap-5 px-6 py-10 max-md:grid max-md:grid-cols-[auto_minmax(0,1fr)_auto] max-md:gap-3 max-md:px-4 max-md:py-5">
+          <div className="flex h-20 w-20 shrink-0 max-md:size-12 items-center justify-center rounded-2xl bg-gradient-to-br from-sky-500/30 to-violet-500/20 text-2xl font-bold text-token-primary ring-1 ring-inset ring-white/15">
             {user.displayName?.[0]?.toUpperCase() || user.username[0]?.toUpperCase() || '?'}
           </div>
-          <div className="min-w-0 flex-1">
-            <div className="flex items-center gap-2 text-sm text-token-secondary">
-              <Globe size={14} />
-              <span>公开主页</span>
-              {isSelf && (
-                <span className="rounded-full bg-sky-500/20 px-2 py-0.5 text-[10px] text-[color:var(--accent-fg-blue)] ring-1 ring-inset ring-sky-400/40">
-                  这是你
-                </span>
-              )}
+          <div className="min-w-0 flex-1 max-md:contents">
+            <div className="max-md:min-w-0 md:contents">
+              <div className="flex items-center gap-2 max-md:flex-wrap max-md:gap-1.5 max-md:whitespace-nowrap text-sm text-token-secondary">
+                <Globe size={14} />
+                <span>公开主页</span>
+                {isSelf && (
+                  <span className="rounded-full max-md:shrink-0 bg-sky-500/20 px-2 py-0.5 text-[10px] text-[color:var(--accent-fg-blue)] ring-1 ring-inset ring-sky-400/40">
+                    这是你
+                  </span>
+                )}
+              </div>
+              <h1 className="mt-1 truncate text-2xl max-md:text-xl font-semibold tracking-tight">
+                {user.displayName}
+              </h1>
+              <div className="mt-1 max-md:[overflow-wrap:anywhere] text-sm text-token-secondary">@{user.username}</div>
             </div>
-            <h1 className="mt-1 truncate text-2xl font-semibold tracking-tight">
-              {user.displayName}
-            </h1>
-            <div className="mt-1 text-sm text-token-secondary">@{user.username}</div>
             {user.bio && (
-              <p className="mt-3 max-w-2xl whitespace-pre-line text-[13px] leading-relaxed text-token-secondary">
+              <p className="mt-3 max-w-2xl max-md:col-span-full max-md:mt-0 max-md:[overflow-wrap:anywhere] whitespace-pre-line text-[13px] leading-relaxed text-token-secondary">
                 {user.bio}
               </p>
             )}
-            <div className="mt-3 flex flex-wrap items-center gap-3 text-xs text-token-secondary">
+            <div className="mt-3 flex flex-wrap items-center gap-3 text-xs text-token-secondary max-md:col-span-full max-md:mt-0 max-md:gap-2 max-md:text-sm">
               <span className="inline-flex items-center gap-1">
                 <Inbox size={12} />
                 共 {totalPublic} 个公开资源
@@ -200,7 +202,7 @@ export default function PublicProfilePage() {
             </div>
           </div>
           {isSelf && (
-            <div className="shrink-0">
+            <div className="shrink-0 max-md:contents">
               <OwnerDecorator
                 initialBio={user.bio}
                 initialBackground={user.profileBackground}
@@ -239,7 +241,7 @@ export default function PublicProfilePage() {
                   key={t.key}
                   onClick={() => setActiveTab(t.key)}
                   className={[
-                    'group inline-flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-1.5 transition-all',
+                    'mobile-tap-target group inline-flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-1.5 transition-all max-md:text-sm max-md:font-medium',
                     isActive
                       ? 'bg-token-nested text-token-primary shadow-[inset_0_0_0_1px_rgba(255,255,255,0.15)]'
                       : 'text-token-secondary hover-bg-soft hover-text-primary',
@@ -262,7 +264,7 @@ export default function PublicProfilePage() {
         </div>
       )}
 
-      <div className="mx-auto max-w-5xl px-6 py-8">
+      <div className="mx-auto max-w-5xl px-6 py-8 max-md:p-4">
         {totalPublic === 0 ? (
           <EmptyState />
         ) : activeTab === 'sites' ? (
@@ -462,7 +464,7 @@ function SkillsGrid({
               />
             </div>
           )}
-          <div className="mb-2 flex items-start gap-3">
+          <div className={`mb-2 flex items-start gap-3${isSelf ? ' max-md:pr-20' : ''}`}>
             <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-violet-500/30 to-fuchsia-500/20 text-xl ring-1 ring-inset ring-white/10">
               {s.icon || '✨'}
             </div>

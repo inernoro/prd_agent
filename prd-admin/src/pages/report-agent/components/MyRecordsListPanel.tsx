@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { MobileBottomSheet } from '@/components/mobile/MobileBottomSheet';
+import { useCallback, useEffect, useId, useMemo, useState } from 'react';
 import {
   Search, Calendar, ChevronLeft, ChevronRight, RefreshCw, Inbox,
   Tag, Code2, Users, MessageCircle, FileText, TestTube, Check, MoreHorizontal,
@@ -107,7 +108,9 @@ function buildCategoryConfig(isLight: boolean): Record<string, { label: string; 
   };
 }
 
-export function MyRecordsListPanel() {
+export function MyRecordsListPanel({ onToday }: { onToday?: () => void }) {
+  const searchFormId = useId();
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const dataTheme = useDataTheme();
   const isLight = dataTheme === 'light';
   const CATEGORY_CONFIG = useMemo(() => buildCategoryConfig(isLight), [isLight]);
@@ -177,6 +180,7 @@ export function MyRecordsListPanel() {
   const onKeywordSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     setKeyword(keywordInput.trim());
+    setFiltersOpen(false);
     setPage(1);
   };
 
@@ -227,16 +231,14 @@ export function MyRecordsListPanel() {
     setCollapsedDays((prev) => ({ ...prev, [date]: !prev[date] }));
   };
 
-  return (
-    <div className="flex flex-col gap-3 h-full min-h-0">
-      {/* ── Filter bar ── */}
-      <GlassCard variant="subtle" className="px-4 py-3">
-        <div className="flex flex-col gap-3">
+  const filters = (
+      <GlassCard mobileFlush variant="subtle" className="px-4 py-3 max-md:px-1!">
+        <div className="flex flex-col gap-3 max-md:[&_button]:min-h-11 max-md:[&_button]:min-w-11">
           {/* 搜索 + 时间范围 */}
           <div className="flex items-center gap-2 flex-wrap">
-            <form onSubmit={onKeywordSubmit} className="flex items-center gap-1.5 flex-1 min-w-[240px]">
+            <form id={searchFormId} onSubmit={onKeywordSubmit} className="flex items-center gap-1.5 flex-1 min-w-[240px] max-md:min-w-0 max-md:basis-full max-md:[&>div]:border-0!">
               <div
-                className="flex items-center gap-2 flex-1 px-3 py-1.5 rounded-lg"
+                className="flex items-center gap-2 flex-1 min-w-0 px-3 py-1.5 rounded-lg"
                 style={{
                   background: 'var(--bg-secondary)',
                   border: '1px solid var(--border-primary)',
@@ -248,27 +250,27 @@ export function MyRecordsListPanel() {
                   value={keywordInput}
                   onChange={(e) => setKeywordInput(e.target.value)}
                   placeholder="搜索工作内容或标签..."
-                  className="flex-1 bg-transparent outline-none text-[13px]"
+                  className="min-w-0 flex-1 bg-transparent outline-none text-[13px] max-md:text-base max-md:placeholder:text-[color:var(--text-secondary)] max-md:placeholder:opacity-100"
                   style={{ color: 'var(--text-primary)' }}
                 />
                 {keywordInput && (
                   <button
                     type="button"
                     onClick={onClearKeyword}
-                    className="opacity-60 hover:opacity-100"
+                    aria-label="清空搜索" className="opacity-60 hover:opacity-100 max-md:grid max-md:place-items-center max-md:opacity-100"
                     style={{ color: 'var(--text-muted)' }}
                   >
                     <X size={13} />
                   </button>
                 )}
               </div>
-              <Button type="submit" variant="primary" size="sm" disabled={loading}>
+              {!onToday && <Button type="submit" variant="primary" size="sm" disabled={loading}>
                 搜索
-              </Button>
+              </Button>}
             </form>
 
             <div
-              className="inline-flex items-center p-0.5 rounded-lg"
+              className="inline-flex items-center p-0.5 rounded-lg max-md:flex-wrap max-md:bg-transparent! max-md:border-0!"
               style={{
                 background: isLight ? 'rgba(15, 23, 42, 0.05)' : 'var(--bg-tertiary)',
                 border: isLight ? '1px solid var(--hairline)' : '1px solid var(--border-primary)',
@@ -279,8 +281,9 @@ export function MyRecordsListPanel() {
                 return (
                   <button
                     key={p}
+                    aria-pressed={active}
                     type="button"
-                    className="whitespace-nowrap px-2.5 py-1 rounded-md text-[12px] font-medium transition-all duration-200"
+                    className="whitespace-nowrap px-2.5 py-1 rounded-md text-[12px] font-medium transition-all duration-200 max-md:text-sm max-md:aria-pressed:font-semibold max-md:shadow-none!"
                     style={{
                       color: active ? 'var(--text-primary)' : 'var(--text-muted)',
                       background: active
@@ -301,13 +304,13 @@ export function MyRecordsListPanel() {
           {datePreset === 'custom' && (
             <div className="flex items-center gap-2 flex-wrap">
               <div
-                className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg"
+                className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg max-md:flex-wrap max-md:[&_input]:min-h-11"
                 style={{ background: 'var(--bg-secondary)', border: '1px solid var(--border-primary)' }}
               >
                 <Calendar size={13} style={{ color: 'var(--text-muted)' }} />
                 <input
                   type="date"
-                  value={customStart}
+                  value={customStart} aria-label="开始日期"
                   onChange={(e) => { setCustomStart(e.target.value); setPage(1); }}
                   className="text-[12px] bg-transparent outline-none"
                   style={{ color: 'var(--text-primary)' }}
@@ -315,7 +318,7 @@ export function MyRecordsListPanel() {
                 <span className="text-[12px]" style={{ color: 'var(--text-muted)' }}>至</span>
                 <input
                   type="date"
-                  value={customEnd}
+                  value={customEnd} aria-label="结束日期"
                   onChange={(e) => { setCustomEnd(e.target.value); setPage(1); }}
                   className="text-[12px] bg-transparent outline-none"
                   style={{ color: 'var(--text-primary)' }}
@@ -326,7 +329,7 @@ export function MyRecordsListPanel() {
 
           {/* 系统分类筛选 */}
           <div className="flex items-center gap-1.5 flex-wrap">
-            <span className="text-[11px] mr-1" style={{ color: 'var(--text-muted)' }}>分类</span>
+            <span className="text-[11px] mr-1 max-md:text-sm max-md:font-medium" style={{ color: 'var(--text-muted)' }}>分类</span>
             {SYSTEM_CATEGORIES.map((cat) => {
               const cfg = CATEGORY_CONFIG[cat];
               const Icon = cfg.icon;
@@ -335,7 +338,7 @@ export function MyRecordsListPanel() {
                 <button
                   key={cat}
                   type="button"
-                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11.5px] font-medium transition-all"
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11.5px] font-medium transition-all max-md:text-sm max-md:border-0! max-md:text-[color:var(--text-secondary)]! max-md:aria-pressed:font-semibold max-md:aria-pressed:text-[color:var(--text-primary)]!" aria-pressed={active}
                   style={{
                     color: active ? cfg.color : 'var(--text-muted)',
                     background: active ? cfg.bg : 'transparent',
@@ -353,14 +356,14 @@ export function MyRecordsListPanel() {
           {/* 自定义标签筛选 */}
           {availableTags.length > 0 && (
             <div className="flex items-center gap-1.5 flex-wrap">
-              <span className="text-[11px] mr-1" style={{ color: 'var(--text-muted)' }}>标签</span>
+              <span className="text-[11px] mr-1 max-md:text-sm max-md:font-medium" style={{ color: 'var(--text-muted)' }}>标签</span>
               {availableTags.map((tag) => {
                 const active = selectedTags.includes(tag);
                 return (
                   <button
                     key={tag}
                     type="button"
-                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11.5px] font-medium transition-all"
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11.5px] font-medium transition-all max-md:text-sm max-md:border-0! max-md:text-[color:var(--text-secondary)]! max-md:aria-pressed:font-semibold max-md:aria-pressed:text-[color:var(--text-primary)]!" aria-pressed={active}
                     style={{
                       color: active ? 'var(--text-primary)' : 'var(--text-muted)',
                       background: active
@@ -400,9 +403,34 @@ export function MyRecordsListPanel() {
           </div>
         </div>
       </GlassCard>
+  );
+
+  return (
+    <div className="flex flex-col gap-3 h-full min-h-0 max-md:h-auto">
+      {/* ── Filter bar ── */}
+      {onToday ? (
+        <>
+          <div className="flex items-center gap-2 px-2">
+            <button type="button" onClick={onToday} className="flex min-h-11 min-w-11 items-center gap-1 text-sm font-medium text-token-primary">
+              <ChevronLeft size={16} />今日打点
+            </button>
+            <button type="button" aria-label="搜索和筛选记录" aria-haspopup="dialog" onClick={() => setFiltersOpen(true)}
+              className="ml-auto flex min-h-11 min-w-11 min-w-0 max-w-[64%] items-center gap-1.5 text-sm text-token-secondary">
+              <Search size={16} className="shrink-0" />{keyword && <span className="truncate font-medium text-token-primary">{keyword}</span>}
+              <span className="shrink-0">{DATE_RANGE_LABELS[datePreset]}</span>
+              {hasActiveFilter && <Check size={15} className="shrink-0" />}
+            </button>
+          </div>
+          <MobileBottomSheet open={filtersOpen} title="搜索和筛选记录" onClose={() => setFiltersOpen(false)}>
+            <div className="px-4 pb-5">{filters}
+              <Button type="submit" form={searchFormId} variant="primary" className="mt-3 min-h-11 w-full text-[15px] font-semibold shadow-none!">查看记录</Button>
+            </div>
+          </MobileBottomSheet>
+        </>
+      ) : filters}
 
       {/* ── List ── */}
-      <div className="flex-1 min-h-0 overflow-y-auto pr-1" style={{ overscrollBehavior: 'contain', scrollbarWidth: 'thin' }}>
+      <div className="flex-1 min-h-0 overflow-y-auto pr-1 max-md:flex-none max-md:overflow-visible" style={{ overscrollBehavior: 'contain', scrollbarWidth: 'thin' }}>
         {error && (
           <GlassCard variant="subtle" className="px-4 py-3 mb-3">
             <div className="flex items-center justify-between">
@@ -421,18 +449,18 @@ export function MyRecordsListPanel() {
         )}
 
         {!loading && logs.length === 0 && !error && (
-          <div className="flex flex-col items-center justify-center py-16 gap-3">
+          <div className="flex flex-col items-center justify-center py-16 gap-3 max-md:[&>div]:bg-transparent!">
             <div
               className="w-14 h-14 rounded-2xl flex items-center justify-center"
               style={{ background: 'var(--bg-tertiary)' }}
             >
               <Inbox size={26} style={{ color: 'var(--text-muted)', opacity: 0.5 }} />
             </div>
-            <div className="text-[13px]" style={{ color: 'var(--text-secondary)' }}>
+            <div className="text-[13px] max-md:font-semibold max-md:text-base max-md:text-[color:var(--text-primary)]!" style={{ color: 'var(--text-secondary)' }}>
               {hasActiveFilter ? '没有匹配的记录' : '当前时间范围内还没有日常记录'}
             </div>
             {hasActiveFilter && (
-              <Button variant="secondary" size="sm" onClick={onResetFilters}>
+              <Button variant="secondary" size="sm" className="max-md:min-h-11 max-md:text-sm max-md:shadow-none!" onClick={onResetFilters}>
                 清除筛选
               </Button>
             )}

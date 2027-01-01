@@ -10,6 +10,7 @@
   --db-glass-float: rgba(255, 255, 255, 0.93);
   --db-card-bg: #ffffff;
   --db-card-alt: #f4f2ec;
+  --db-inset: #ebe7de;
   --db-paper-warm: #faf9f5;
   --db-ink: #1c1917;
   --db-sub: #44403c;
@@ -37,6 +38,7 @@
   --db-glass-float: rgba(24, 25, 30, 0.92);
   --db-card-bg: #181a1f;
   --db-card-alt: #21242b;
+  --db-inset: #282c36;
   --db-paper-warm: #1b1d23;
   --db-ink: #f4f4f5;
   --db-sub: #d4d4d8;
@@ -2089,24 +2091,103 @@ main.cds-main {
   cursor: default;
 }
 
-/* Bottom Projector-Reel Filmstrip Minimap (已放映 / 当前放映 / 待放映) */
+/* Bottom Projector-Reel Filmstrip Minimap (已放映 / 放映中 / 待放映)
+ * 隐藏原生横向滚动条避免切换「全部/当前」时轨道忽高忽低，改由动态末尾渐变隐没与双侧环境阴影提示可滑。 */
 .db-present-reel-dock {
+  position: relative;
   flex: none;
-  padding: 7px 14px 9px;
+  padding: 8px 14px;
   background: var(--db-glass-float);
   border-top: 1px solid var(--db-line-strong);
   backdrop-filter: blur(14px);
 }
 
+.db-present-reel-dock::before,
+.db-present-reel-dock::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2.75rem;
+  pointer-events: none;
+  z-index: 4;
+  opacity: 0;
+  transition: opacity 0.18s ease;
+}
+
+.db-present-reel-dock::before {
+  left: 0;
+  background: linear-gradient(
+    to right,
+    var(--db-glass-float) 0%,
+    color-mix(in srgb, var(--db-ink) 7%, transparent) 38%,
+    transparent 100%
+  );
+}
+
+.db-present-reel-dock::after {
+  right: 0;
+  background: linear-gradient(
+    to left,
+    var(--db-glass-float) 0%,
+    color-mix(in srgb, var(--db-ink) 7%, transparent) 38%,
+    transparent 100%
+  );
+}
+
+.db-present-reel-dock[data-fade-left='true']::before,
+.db-present-reel-dock[data-fade-right='true']::after {
+  opacity: 1;
+}
+
+[data-theme='dark'] .db-present-reel-dock::before {
+  background: linear-gradient(
+    to right,
+    var(--db-glass-float) 0%,
+    rgba(0, 0, 0, 0.34) 42%,
+    transparent 100%
+  );
+}
+
+[data-theme='dark'] .db-present-reel-dock::after {
+  background: linear-gradient(
+    to left,
+    var(--db-glass-float) 0%,
+    rgba(0, 0, 0, 0.34) 42%,
+    transparent 100%
+  );
+}
+
 .db-present-reel-track {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 8px;
   overflow-x: auto;
   overflow-y: hidden;
+  overflow-anchor: none;
   overscroll-behavior-x: contain;
-  scrollbar-width: thin;
+  scroll-behavior: auto;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
   padding: 2px 4px;
+  will-change: scroll-position;
+  --cds-fade-x-size: 3rem;
+}
+
+.db-present-reel-track::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+.db-present-reel-track[data-cds-fade-x] {
+  cursor: grab;
+}
+
+.db-present-reel-track[data-dragging='true'] {
+  cursor: grabbing;
+  user-select: none;
 }
 
 .db-present-reel-card {
@@ -2124,7 +2205,18 @@ main.cds-main {
   gap: 8px;
   text-align: left;
   cursor: pointer;
-  transition: transform 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease, opacity 0.16s ease;
+  overflow: hidden;
+  scroll-margin: 0;
+  contain: layout style paint;
+  transition: border-color 0.24s ease, box-shadow 0.24s ease, opacity 0.24s ease, background-color 0.24s ease;
+}
+
+.db-present-theater .db-present-reel-card:focus:not(:focus-visible) {
+  box-shadow: none !important;
+}
+
+.db-present-theater .db-present-reel-card[data-reel-state='current']:focus:not(:focus-visible) {
+  box-shadow: 0 0 0 1.5px hsl(var(--primary) / 0.28), 0 4px 12px -6px rgba(28, 25, 23, 0.2) !important;
 }
 
 .db-present-reel-card[data-reel-state='past'] {
@@ -2139,8 +2231,7 @@ main.cds-main {
 .db-present-reel-card[data-reel-state='current'] {
   opacity: 1;
   border-color: hsl(var(--primary));
-  box-shadow: 0 0 0 1.5px hsl(var(--primary) / 0.28), 0 6px 16px -8px rgba(28, 25, 23, 0.22);
-  transform: translateY(-1px);
+  box-shadow: 0 0 0 1.5px hsl(var(--primary) / 0.28), 0 4px 12px -6px rgba(28, 25, 23, 0.2);
 }
 
 .db-present-reel-card[data-reel-state='upcoming'] {
@@ -2154,15 +2245,12 @@ main.cds-main {
 .db-present-reel-thumb {
   position: relative;
   flex: none;
-  width: 46px;
+  width: 54px;
   height: 36px;
   border-radius: 6px;
   border: 1px solid var(--db-line);
   overflow: hidden;
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  padding: 4px;
+  display: block;
 }
 
 .db-present-reel-thumb-bar {
@@ -2178,6 +2266,112 @@ main.cds-main {
   flex: 1;
   border-radius: 3px;
   opacity: 0.92;
+}
+
+.db-present-scope-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 0.5rem;
+  background: var(--db-inset);
+  flex: none;
+}
+
+.db-present-scope-btn {
+  height: 1.75rem;
+  padding: 0 0.5625rem;
+  border: 0;
+  border-radius: 0.375rem;
+  background: transparent;
+  color: var(--db-muted);
+  font-size: 0.75rem;
+  font-weight: 550;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+
+.db-present-scope-btn[aria-pressed='true'] {
+  background: var(--db-card-bg);
+  color: var(--db-ink);
+  font-weight: 650;
+  box-shadow: 0 1px 2px rgba(28, 25, 23, 0.08);
+}
+
+.db-present-theater .db-present-reel-sheet-sep {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  height: 1.75rem;
+  margin-inline-start: 0.25rem;
+  padding: 0 0.625rem;
+  border-radius: 999px;
+  background: var(--db-inset);
+  color: var(--db-muted);
+  font-size: 0.75rem;
+  font-weight: 600;
+  max-width: 10.5rem;
+  overflow: hidden;
+}
+
+.db-present-theater .db-present-reel-sheet-sep-label {
+  display: block;
+  min-width: 0;
+  font-size: 0.75rem;
+  line-height: 1.25;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 真实 HTML 微缩缩略图（全部稿件全景卡 + 演示底部放映小地图共用） */
+.db-live-thumb {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+}
+
+.db-live-thumb-fallback {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  pointer-events: none;
+  transition: opacity 0.18s ease;
+}
+
+.db-live-thumb--card .db-live-thumb-fallback {
+  padding: 0.625rem;
+  gap: 0.4375rem;
+}
+
+.db-live-thumb--reel .db-live-thumb-fallback {
+  padding: 0.25rem;
+  gap: 0.1875rem;
+}
+
+.db-live-thumb[data-thumb-loaded='true'] .db-live-thumb-fallback {
+  opacity: 0;
+}
+
+.db-live-thumb-iframe {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: calc(var(--db-thumb-fw, 1280) * 1px);
+  height: calc(var(--db-thumb-fh, 800) * 1px);
+  transform: scale(var(--db-thumb-scale, 0.2));
+  transform-origin: top left;
+  border: 0;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.16s ease;
+}
+
+.db-live-thumb-iframe[data-loaded='true'] {
+  opacity: 1;
 }
 
 .db-present-reel-copy {
@@ -2873,8 +3067,14 @@ main.cds-main {
   }
 
   .db-present-reel-card {
-    width: 132px;
+    width: 136px;
     height: 44px;
+    gap: 6px;
+  }
+
+  .db-present-reel-thumb {
+    width: 46px;
+    height: 32px;
   }
 
   .db-present-id,
@@ -3519,14 +3719,15 @@ main.cds-main {
   display: inline-flex;
   align-items: center;
   gap: 0.1875rem;
+  height: 2.25rem;
   padding: 0.1875rem;
-  border-radius: 0.625rem;
+  border-radius: 0.5625rem;
   background: var(--db-card-alt);
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
 }
 
 .db-all-tab {
-  height: 1.9375rem;
+  height: 1.875rem;
   padding: 0 0.6875rem;
   border: 0;
   border-radius: 0.4375rem;
@@ -3577,7 +3778,7 @@ main.cds-main {
 }
 
 .db-all-search-input {
-  height: 2.125rem;
+  height: 2.25rem;
   width: min(17rem, 62vw);
   padding: 0 1.875rem 0 2.0625rem;
   border-radius: 0.5625rem;
@@ -3760,11 +3961,10 @@ main.cds-main {
 .db-all-frame-thumb {
   position: relative;
   aspect-ratio: 16 / 10;
-  padding: 0.625rem;
-  display: flex;
-  flex-direction: column;
-  gap: 0.4375rem;
+  padding: 0;
+  display: block;
   overflow: hidden;
+  border-bottom: 1px solid var(--db-line);
 }
 
 .db-all-mini-chrome {
@@ -3824,6 +4024,7 @@ main.cds-main {
   position: absolute;
   right: 0.5rem;
   top: 0.5rem;
+  z-index: 2;
   display: inline-flex;
   align-items: center;
   gap: 0.25rem;
@@ -3833,6 +4034,7 @@ main.cds-main {
   position: absolute;
   right: 0.5rem;
   bottom: 0.5rem;
+  z-index: 2;
   height: 1.625rem;
   padding: 0 0.5rem;
   border: 0;
@@ -4673,23 +4875,43 @@ button.db-folder-chip:hover {
 
 .db-rail-mode-segments {
   width: 100%;
-  display: flex !important;
-  flex-wrap: wrap;
+  display: grid !important;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
   gap: 2px;
 }
 
-.db-rail-mode-segments > button {
-  flex: 1 1 auto;
+.dw-segments.db-rail-mode-segments > button {
+  min-width: 0;
   justify-content: center;
-  font-size: 0.735rem;
-  padding-inline: 0.3125rem;
+  font-size: 0.72rem;
+  padding: 0.25rem 0.35rem;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.db-project-chip {
+  display: inline-flex;
+  align-items: center;
+  max-width: 6.5rem;
+  padding: 0.0625rem 0.375rem;
+  border-radius: 0.3125rem;
+  background: hsl(var(--foreground) / .06);
+  color: hsl(var(--foreground-muted));
+  font-size: 0.6875rem;
+  font-weight: 600;
+  line-height: 1.35;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  flex-shrink: 0;
 }
 
 @media (max-width: 959px) {
   .db-rail-mode-segments {
     width: auto;
-    display: inline-flex !important;
+    display: inline-grid !important;
+    grid-template-columns: auto auto;
   }
 }
 
@@ -5352,4 +5574,689 @@ button.db-folder-chip:hover {
   border-radius: 999px;
   background: hsl(var(--primary));
   flex: none;
+}
+
+/* =========================================================================
+   DRAFT WORKSPACE TOPBAR REDESIGN (Approved BRD-F3FAA1 sheet-12)
+   Unified 2.25rem borderless controls on PC, 3-zone Present bar, bottom-dock
+   layout switcher, 960px progressive collapse, & 375px zero-overlap mobile
+   ========================================================================= */
+
+.db-u-btn {
+  height: 2.25rem;
+  min-height: 2.25rem;
+  padding: 0 0.6875rem;
+  border: 0;
+  border-radius: 0.5rem;
+  background: transparent;
+  color: var(--db-ink);
+  font-family: var(--db-font-sans);
+  font-size: 0.8125rem;
+  font-weight: 560;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.3125rem;
+  white-space: nowrap;
+  cursor: pointer;
+  flex: none;
+  transition: background-color 0.14s ease, color 0.14s ease, opacity 0.14s ease;
+}
+
+.db-u-btn:hover {
+  background: var(--db-card-alt);
+}
+
+.db-u-btn--soft {
+  background: var(--db-card-alt);
+}
+
+.db-u-btn--soft:hover {
+  background: var(--db-inset);
+}
+
+.db-u-btn--icon {
+  width: 2.25rem;
+  min-width: 2.25rem;
+  padding: 0;
+}
+
+.db-u-btn--primary {
+  background: var(--db-active-bg);
+  color: var(--db-active-ink);
+  font-weight: 650;
+  padding: 0 0.75rem;
+}
+
+.db-u-btn--primary:hover {
+  background: var(--db-active-bg);
+  opacity: 0.9;
+}
+
+.db-u-btn--accent {
+  background: hsl(var(--primary));
+  color: hsl(var(--primary-foreground, 222 24% 8%));
+  font-weight: 650;
+  padding: 0 0.75rem;
+}
+
+.db-u-btn--accent:hover {
+  background: hsl(var(--primary));
+  opacity: 0.92;
+}
+
+.db-u-btn[aria-pressed='true']:not(.db-dock-btn--winner):not(.db-present-fit-btn) {
+  background: var(--db-seg-on-bg);
+  box-shadow: inset 0 0 0 1px var(--db-line-strong);
+  font-weight: 650;
+}
+
+/* Desktop Studio Topbar: unified borderless nav segment + right-zone tightening */
+.db-canvas-topbar--studio {
+  min-height: 3.125rem;
+  padding: 0.4375rem 0.875rem;
+  gap: 0.625rem;
+}
+
+.db-canvas-topbar-group--actions {
+  gap: 0.375rem;
+}
+
+.db-topbar-nav-seg {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.1875rem;
+  height: 2.25rem;
+  padding: 0.1875rem;
+  border-radius: 0.5625rem;
+  background: var(--db-card-alt);
+  min-width: 0;
+  flex: 0 1 auto;
+}
+
+.db-topbar-nav-seg > .db-sheet-popover-anchor {
+  max-width: min(19rem, 26vw);
+  height: 100%;
+}
+
+.db-topbar-nav-item {
+  height: 1.875rem;
+  min-height: 1.875rem;
+  padding: 0 0.5625rem;
+  border: 0;
+  border-radius: 0.4375rem;
+  background: transparent;
+  color: var(--db-sub);
+  font-family: var(--db-font-sans);
+  font-size: 0.8125rem;
+  font-weight: 560;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  white-space: nowrap;
+  cursor: pointer;
+  max-width: 100%;
+  overflow: hidden;
+  transition: background-color 0.14s ease, color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.db-topbar-nav-item:hover {
+  color: var(--db-ink);
+}
+
+.db-topbar-nav-item--on {
+  background: var(--db-card-bg);
+  color: var(--db-ink);
+  font-weight: 650;
+  box-shadow: 0 1px 2px rgba(28, 25, 23, 0.08);
+}
+
+.db-topbar-more-menu {
+  position: relative;
+  display: none;
+}
+
+.db-topbar-more-menu > summary {
+  list-style: none;
+}
+
+.db-topbar-more-menu > summary::-webkit-details-marker {
+  display: none;
+}
+
+.db-topbar-more-popover {
+  position: absolute;
+  top: calc(100% + 0.5rem);
+  right: 0;
+  z-index: 80;
+  min-width: 13.5rem;
+  padding: 0.375rem;
+  border-radius: 0.75rem;
+  background: var(--db-card-bg);
+  border: 1px solid var(--db-line);
+  box-shadow: var(--db-float-shadow);
+  display: flex;
+  flex-direction: column;
+  gap: 0.125rem;
+}
+
+/* Narrow Desktop (768..1279px): hide inline BRD ID; <1100px collapse low-freq tools into ... */
+@media (max-width: 1279px) {
+  .db-static-draft-id {
+    display: none;
+  }
+}
+
+@media (max-width: 1099px) {
+  .db-topbar-wide-only,
+  .db-topbar-back-label {
+    display: none !important;
+  }
+
+  .db-topbar-back-v2 {
+    width: 2.25rem;
+    min-width: 2.25rem;
+    padding: 0;
+  }
+
+  .db-topbar-more-menu {
+    display: inline-flex;
+  }
+}
+
+/* Bottom Floating Dock Layout Switcher */
+.db-layout-menu-trigger {
+  gap: 0.3125rem;
+  padding: 0 0.5625rem;
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
+
+@media (max-width: 960px) {
+  .db-layout-menu-trigger > span {
+    display: none;
+  }
+}
+
+.db-layout-popover {
+  min-width: 14.5rem;
+}
+
+/* Desktop Present 3-Zone Header (zero native <select>, uniform 2.25rem height) */
+.db-present-header--desktop {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 0.75rem;
+  min-height: 3.125rem;
+  padding: 0.4375rem 0.875rem;
+  border-bottom: 1px solid var(--db-line);
+}
+
+.db-present-zone {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  min-width: 0;
+  white-space: nowrap;
+}
+
+.db-present-zone--lead {
+  justify-self: start;
+  max-width: 100%;
+  overflow: hidden;
+}
+
+.db-present-zone--center {
+  justify-self: center;
+}
+
+.db-present-zone--actions {
+  justify-self: end;
+}
+
+.db-present-title {
+  font-family: var(--db-font-sans);
+  font-size: 0.875rem;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+  color: var(--db-ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.db-present-header--desktop .db-present-scope-switch {
+  height: 2.25rem;
+  padding: 0.1875rem;
+  border-radius: 0.5625rem;
+  background: var(--db-card-alt);
+  gap: 0.125rem;
+}
+
+.db-present-header--desktop .db-present-scope-btn {
+  height: 1.875rem;
+  padding: 0 0.5625rem;
+  border-radius: 0.4375rem;
+  font-size: 0.8125rem;
+}
+
+.db-present-sheet-anchor {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.db-present-sheet-trigger {
+  height: 2.25rem;
+  min-height: 2.25rem;
+  max-width: min(17rem, 26vw);
+  padding: 0 0.5625rem 0 0.6875rem;
+  border: 0;
+  border-radius: 0.5625rem;
+  background: var(--db-card-alt);
+  color: var(--db-ink);
+  font-family: var(--db-font-sans);
+  font-size: 0.8125rem;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  transition: background-color 0.14s ease;
+}
+
+.db-present-sheet-trigger:hover {
+  background: var(--db-inset);
+}
+
+.db-present-sheet-trigger-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.db-present-sheet-popover {
+  z-index: 90;
+  box-sizing: border-box;
+  padding: 0.5rem;
+  border-radius: 0.875rem;
+  background: var(--db-card-bg);
+  border: 1px solid var(--db-line);
+  box-shadow: var(--db-float-shadow);
+  display: flex;
+  flex-direction: column;
+  gap: 0.375rem;
+}
+
+.db-present-sheet-popover-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.1875rem 0.5rem 0.25rem;
+  font-size: 0.75rem;
+  font-weight: 650;
+  color: var(--db-muted);
+}
+
+.db-present-sheet-popover-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.125rem;
+  max-height: 18rem;
+  overflow-y: auto;
+}
+
+.db-present-sheet-option {
+  width: 100%;
+  min-height: 2.25rem;
+  padding: 0.375rem 0.5625rem;
+  border: 0;
+  border-radius: 0.5rem;
+  background: transparent;
+  color: var(--db-ink);
+  font-family: var(--db-font-sans);
+  font-size: 0.8125rem;
+  font-weight: 540;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.625rem;
+  text-align: left;
+  cursor: pointer;
+}
+
+.db-present-sheet-option:hover {
+  background: var(--db-card-alt);
+}
+
+.db-present-sheet-option--on {
+  background: var(--db-card-alt);
+  font-weight: 660;
+}
+
+.db-present-sheet-option-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.db-present-counter {
+  height: 2.25rem;
+  padding: 0 0.4375rem;
+  display: inline-flex;
+  align-items: center;
+  font-family: var(--db-font-mono);
+  font-size: 0.8125rem;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  color: var(--db-ink);
+  white-space: nowrap;
+}
+
+.db-present-count-num {
+  font-family: var(--db-font-mono);
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.db-present-fit-btn {
+  font-family: var(--db-font-mono);
+  font-size: 0.8125rem;
+  font-variant-numeric: tabular-nums;
+  padding: 0 0.5rem;
+}
+
+@media (max-width: 1099px) {
+  .db-present-header--desktop {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    gap: 0.5rem;
+  }
+
+  .db-present-title {
+    max-width: 9rem;
+  }
+
+  .db-present-sheet-trigger {
+    max-width: 11rem;
+  }
+}
+
+/* All-Artifacts Overview Sort Segmented Control: locked to exact 2.25rem */
+.db-all-sort-seg {
+  height: 2.25rem;
+  padding: 0.1875rem;
+  border-radius: 0.5625rem;
+  background: var(--db-card-alt);
+  display: inline-flex;
+  align-items: center;
+  gap: 0.125rem;
+}
+
+.db-all-sort-btn {
+  height: 1.875rem;
+  padding: 0 0.625rem;
+  border: 0;
+  border-radius: 0.4375rem;
+  background: transparent;
+  color: var(--db-sub);
+  font-family: var(--db-font-sans);
+  font-size: 0.8125rem;
+  font-weight: 560;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.db-all-sort-btn--on {
+  background: var(--db-card-bg);
+  color: var(--db-ink);
+  font-weight: 650;
+  box-shadow: 0 1px 2px rgba(28, 25, 23, 0.08);
+}
+
+/* Mobile 375px Canvas (88px dual-row) + Present (48px single-row) + Bottom Sheets */
+.db-m-btn {
+  position: relative;
+  height: 2.375rem;
+  min-height: 2.375rem;
+  padding: 0 0.6875rem;
+  border: 0;
+  border-radius: 0.5rem;
+  background: var(--db-card-alt);
+  color: var(--db-ink);
+  font-family: var(--db-font-sans);
+  font-size: 0.8125rem;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.25rem;
+  white-space: nowrap;
+  flex: none;
+  cursor: pointer;
+}
+
+.db-m-btn::after {
+  content: '';
+  position: absolute;
+  inset: -0.375rem;
+}
+
+.db-m-btn--icon {
+  width: 2.375rem;
+  min-width: 2.375rem;
+  padding: 0;
+}
+
+.db-m-btn--ghost {
+  background: transparent;
+}
+
+.db-m-btn--primary {
+  background: var(--db-active-bg);
+  color: var(--db-active-ink);
+  font-weight: 650;
+}
+
+.db-m-btn--active {
+  background: var(--db-card-bg);
+  box-shadow: 0 1px 2px rgba(28, 25, 23, 0.08), 0 0 0 1px var(--db-line-strong);
+  font-weight: 660;
+}
+
+.db-mobile-flow-bar--v2 {
+  padding: 0.3125rem 0.625rem 0.4375rem;
+  gap: 0.375rem;
+  background: color-mix(in srgb, var(--db-canvas-bg) 94%, transparent);
+  border-bottom: 0;
+}
+
+.db-mobile-flow-bar--v2 .db-mobile-flow-row--primary {
+  min-height: 2.5rem;
+  gap: 0.375rem;
+}
+
+.db-mobile-flow-bar--v2 .db-mobile-flow-row--secondary {
+  min-height: 2.375rem;
+  gap: 0.5rem;
+}
+
+.db-m-sheet-trigger {
+  height: 2.375rem;
+  min-height: 2.375rem;
+  border-radius: 0.5rem;
+  background: var(--db-card-alt);
+  box-shadow: none;
+}
+
+.db-present-header--mobile {
+  height: 3.125rem;
+  min-height: 3.125rem;
+  padding: 0 0.5rem;
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.375rem;
+  border-bottom: 1px solid var(--db-line);
+}
+
+.db-m-present-center-btn {
+  flex: 1 1 0%;
+  min-width: 0;
+  justify-content: center;
+  padding: 0 0.5625rem;
+  gap: 0.375rem;
+  overflow: hidden;
+}
+
+.db-m-present-center-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.db-present-counter-inline {
+  font-family: var(--db-font-mono);
+  font-size: 0.75rem;
+  font-weight: 650;
+  color: var(--db-muted);
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
+
+.db-m-present-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  flex: none;
+}
+
+.db-m-present-actions > .db-m-btn::after {
+  inset: -0.375rem -0.125rem;
+}
+
+.db-mobile-sheet-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 120;
+  background: rgba(15, 13, 11, 0.42);
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+}
+
+.db-mobile-bottom-sheet {
+  width: 100%;
+  max-width: 32rem;
+  max-height: 78vh;
+  overflow-y: auto;
+  border-radius: 1rem 1rem 0 0;
+  background: var(--db-card-bg);
+  color: var(--db-ink);
+  box-shadow: 0 -0.75rem 2rem -0.5rem rgba(15, 13, 11, 0.28);
+  padding: 0.5rem 0.875rem calc(1rem + env(safe-area-inset-bottom, 0px));
+  display: flex;
+  flex-direction: column;
+  gap: 0.625rem;
+}
+
+.db-mobile-sheet-grab {
+  width: 2.25rem;
+  height: 0.25rem;
+  border-radius: 999px;
+  background: var(--db-line-strong);
+  align-self: center;
+}
+
+.db-mobile-sheet-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 0.9375rem;
+}
+
+.db-present-scope-switch--full {
+  width: 100%;
+  height: 2.375rem;
+  padding: 0.1875rem;
+  background: var(--db-card-alt);
+  border-radius: 0.5625rem;
+}
+
+.db-present-scope-switch--full > .db-present-scope-btn {
+  flex: 1 1 0%;
+  height: 2rem;
+  font-size: 0.8125rem;
+}
+
+.db-mobile-sheet-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.1875rem;
+}
+
+.db-mobile-sheet-item-lead {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+}
+
+.db-mobile-sheet-foot-actions {
+  display: flex;
+  gap: 0.5rem;
+  padding-top: 0.25rem;
+}
+
+.db-mobile-sheet-foot-actions > .db-m-btn {
+  flex: 1 1 0%;
+}
+
+/* Filmstrip copy clip guard (prevents "01 当前放映" overflowing card on 375px) */
+.db-present-reel-copy {
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+}
+
+.db-present-reel-meta {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+@media (max-width: 767px) {
+  .db-all-overview {
+    padding: 0.75rem 0.75rem 2.5rem;
+  }
+
+  .db-all-tabs {
+    max-width: 100%;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .db-all-tabs::-webkit-scrollbar {
+    display: none;
+  }
+
+  .db-all-toolbar-right {
+    width: 100%;
+  }
+
+  .db-all-search-wrap {
+    flex: 1 1 10rem;
+    min-width: 0;
+  }
+
+  .db-all-search-input {
+    width: 100%;
+  }
 }

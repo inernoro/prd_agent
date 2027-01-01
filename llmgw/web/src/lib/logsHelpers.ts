@@ -100,7 +100,9 @@ export function spendEvidence(spend?: RequestSpend | null) {
   switch (spend.source) {
     case 'reference': label = '公开价估算'; break;
     case 'channel_reference': label = '模型参考价'; break;
-    case 'speech_reference': label = '按字符估算'; break;
+    case 'speech_reference':
+      label = spend.reason && /(每小时|分钟)/.test(spend.reason) ? '按时长估算' : '按字符估算';
+      break;
     case 'speech_pending': label = '待核对用量'; break;
     case 'reference_upper': label = '按较高价估算'; break;
     case 'reported': label = '上游金额'; break;
@@ -113,7 +115,11 @@ export function spendEvidence(spend?: RequestSpend | null) {
   }
   const unit = spend.usd != null ? 'USD' : 'CNY';
   const value = spend.usd ?? spend.cny;
-  const schedule = spend.source === 'speech_reference' ? '豆包语音按量价' : 'OpenAI Standard';
+  const schedule = spend.source === 'speech_reference'
+    ? (spend.usd != null ? 'OpenAI 语音参考价' : '豆包语音按量价')
+    : spend.usd == null && spend.cny != null
+      ? '厂商公开价'
+      : 'OpenAI Standard';
   return {
     label,
     title: [spend.reason, spend.referenceDate && schedule + ' · ' + spend.referenceDate,
@@ -247,25 +253,32 @@ export interface ColumnDef {
   width: string;
   align?: 'left' | 'right' | 'center';
   tip?: string;
+  tipIcon?: 'i' | '?';
   required?: boolean;
   defaultVisible?: boolean;
 }
 
 export const GENERATIONS_COLUMNS: ColumnDef[] = [
-  // 任务与单条共用列宽。优先展示调用方，长标识通过悬停或展开查看。
-  { key: 'date', label: '时间', width: 'minmax(92px, 0.92fr)', required: true },
-  { key: 'generation', label: '请求 ID', width: 'minmax(150px, 1.5fr)', defaultVisible: false },
-  { key: 'app', label: '调用方', width: 'minmax(214px, 2.14fr)', tip: '点击查看 appCaller 摘要与治理入口' },
-  { key: 'model', label: '模型', width: 'minmax(160px, 1.6fr)' },
-  { key: 'provider', label: '供应商', width: 'minmax(100px, 1fr)' },
-  { key: 'input', label: '输入', width: 'minmax(60px, 0.6fr)' },
-  { key: 'output', label: '输出', width: 'minmax(64px, 0.64fr)' },
-  { key: 'cost', label: '金额', width: 'minmax(112px, 1.12fr)' },
-  { key: 'usage', label: '用途', width: 'minmax(84px, 0.84fr)', defaultVisible: false },
-  { key: 'speed', label: '速度 / 耗时', width: 'minmax(88px, 0.88fr)' },
-  { key: 'finish', label: '结束原因', width: 'minmax(88px, 0.88fr)', defaultVisible: false },
-  { key: 'user', label: '客户端用户', width: 'minmax(120px, 1.2fr)', defaultVisible: false },
-  { key: 'status', label: '状态', width: 'minmax(136px, 1.36fr)', align: 'left', required: true },
+  // 任务与单条共用列宽。优先展示调用方，长标识通过悬停或展开查看；列下限兼顾 1280/1440 桌面无横滚。
+  { key: 'date', label: '时间', width: 'minmax(84px, 0.9fr)', required: true },
+  { key: 'generation', label: '请求 ID', width: 'minmax(140px, 1.4fr)', defaultVisible: false },
+  { key: 'app', label: '调用方', width: 'minmax(156px, 2fr)', tip: '点击查看 appCaller 摘要与治理入口' },
+  { key: 'model', label: '模型', width: 'minmax(132px, 1.6fr)' },
+  { key: 'provider', label: '供应商', width: 'minmax(86px, 1fr)' },
+  { key: 'input', label: '输入', width: 'minmax(54px, 0.6fr)' },
+  { key: 'output', label: '输出', width: 'minmax(58px, 0.64fr)' },
+  {
+    key: 'cost',
+    label: '金额',
+    width: 'minmax(96px, 1.1fr)',
+    tip: '默认按公开价估算（有上游回报金额时优先显示上游金额）；仅未计价、无用量或待核对行会单独标出，悬停或点开详情可查看完整计价口径。',
+    tipIcon: '?',
+  },
+  { key: 'usage', label: '用途', width: 'minmax(80px, 0.84fr)', defaultVisible: false },
+  { key: 'speed', label: '速度 / 耗时', width: 'minmax(78px, 0.88fr)' },
+  { key: 'finish', label: '结束原因', width: 'minmax(84px, 0.88fr)', defaultVisible: false },
+  { key: 'user', label: '客户端用户', width: 'minmax(112px, 1.2fr)', defaultVisible: false },
+  { key: 'status', label: '状态', width: 'minmax(112px, 1.25fr)', align: 'left', required: true },
 ];
 
 export const UPSTREAM_COLUMNS: ColumnDef[] = [
@@ -341,6 +354,116 @@ export function resolveLogTableColumns(columns: ColumnDef[], preferences: LogTab
     .filter((key) => preferences.visibleKeys.includes(key))
     .map((key) => byKey.get(key))
     .filter((column): column is ColumnDef => Boolean(column));
+}
+
+export type LogViewportTier = 'wide' | 'compact' | 'tight' | 'narrow';
+
+/** 中窄视口下默认收起的次级列，避免 1120/900px 窗口里金额与状态列被挤出或被设置齿轮遮挡。 */
+export function tierDefaultHiddenColumnKeys(tableKey: LogsSubTab, tier: LogViewportTier): string[] {
+  if (tableKey === 'generations') {
+    if (tier === 'narrow') return ['status', 'input', 'output', 'provider', 'speed'];
+    if (tier === 'tight') return ['input', 'output', 'provider', 'speed'];
+    if (tier === 'compact') return ['input', 'output'];
+    return [];
+  }
+  if (tier === 'narrow' && tableKey !== 'sessions') return ['status'];
+  return [];
+}
+
+/** 结合当前视口档位与用户在齿轮中手动显露的列，给出表格与设置面板共用的有效可见偏好。 */
+export function effectiveLogTablePreferences(
+  preferences: LogTablePreferences,
+  tableKey: LogsSubTab,
+  tier: LogViewportTier,
+  tierRevealedKeys: string[],
+): LogTablePreferences {
+  const revealed = new Set(tierRevealedKeys);
+  const hidden = new Set(
+    tierDefaultHiddenColumnKeys(tableKey, tier).filter((key) => !revealed.has(key)),
+  );
+  if (hidden.size === 0) return preferences;
+  return {
+    ...preferences,
+    visibleKeys: preferences.visibleKeys.filter((key) => !hidden.has(key)),
+  };
+}
+
+/**
+ * 将用户在齿轮面板中的增量变更同步到持久化偏好与当前档位显露集合：
+ * - 在中窄屏重新勾选被档位默认隐藏的列时，立即显露该列并保留持久化；
+ * - 取消勾选其它列时，不误删当前档位未展开列的宽屏持久化状态。
+ */
+export function applyResponsiveLogTablePreferenceChange(
+  columns: ColumnDef[],
+  persisted: LogTablePreferences,
+  effectiveBefore: LogTablePreferences,
+  nextFromSettings: LogTablePreferences,
+  tableKey: LogsSubTab,
+  tier: LogViewportTier,
+  tierRevealedKeys: string[],
+): { persisted: LogTablePreferences; tierRevealedKeys: string[] } {
+  const tierOverrideable = new Set(tierDefaultHiddenColumnKeys(tableKey, tier));
+  const beforeSet = new Set(effectiveBefore.visibleKeys);
+  const afterSet = new Set(nextFromSettings.visibleKeys);
+  const added = nextFromSettings.visibleKeys.filter((key) => !beforeSet.has(key));
+  const removed = effectiveBefore.visibleKeys.filter((key) => !afterSet.has(key));
+
+  const nextRevealed = new Set(tierRevealedKeys);
+  for (const key of added) {
+    if (tierOverrideable.has(key)) nextRevealed.add(key);
+  }
+  for (const key of removed) {
+    nextRevealed.delete(key);
+  }
+
+  const nextPersistedVisible = new Set(persisted.visibleKeys);
+  for (const key of added) nextPersistedVisible.add(key);
+  for (const key of removed) nextPersistedVisible.delete(key);
+
+  return {
+    persisted: normalizeLogTablePreferences(columns, {
+      ...nextFromSettings,
+      visibleKeys: Array.from(nextPersistedVisible),
+    }),
+    tierRevealedKeys: Array.from(nextRevealed),
+  };
+}
+
+/**
+ * 计算日志筛选浮层的视口与内容区安全坐标（fixed）：
+ * 桌面端右缘对齐整个操作组并严格钳制在可见内容区内，防止 900–1120px 展开侧栏时左侧越界或被 .lg-console-content 裁切；
+ * 移动端（< 768px）占满安全边距内视口宽度。
+ */
+export function computeLogsFilterPanelPosition(opts: {
+  triggerBottom: number;
+  anchorRight: number;
+  viewportWidth: number;
+  viewportHeight: number;
+  contentLeft?: number;
+  contentRight?: number;
+  margin?: number;
+  maxWidth?: number;
+}): { top: number; left: number; width: number; maxHeight: number } {
+  const margin = opts.margin ?? 12;
+  const maxWidth = opts.maxWidth ?? 720;
+  const vw = Math.max(280, opts.viewportWidth || 1024);
+  const vh = Math.max(320, opts.viewportHeight || 768);
+  const isDesktop = vw >= 768;
+  const safeLeft = isDesktop && opts.contentLeft != null
+    ? Math.max(margin, Math.round(opts.contentLeft) + 8)
+    : margin;
+  const safeRight = isDesktop && opts.contentRight != null
+    ? Math.min(vw - margin, Math.round(opts.contentRight) - 8)
+    : vw - margin;
+  const availableWidth = Math.max(240, safeRight - safeLeft);
+  const width = Math.min(maxWidth, availableWidth);
+  const targetRight = isDesktop
+    ? Math.min(safeRight, Math.max(safeLeft + width, Math.round(opts.anchorRight)))
+    : safeRight;
+  const left = Math.round(Math.max(safeLeft, Math.min(targetRight - width, safeRight - width)));
+  const top = Math.round(Math.max(margin, Math.min(opts.triggerBottom + 8, vh - 200)));
+  const maxHeight = Math.max(180, Math.min(Math.round(vh * 0.65), vh - top - margin));
+  return { top, left, width, maxHeight };
 }
 
 export function userLabel(it: LlmLogListItem): string {

@@ -1,6 +1,10 @@
+import { MobileBottomSheet } from '@/components/mobile/MobileBottomSheet';
+import { useBreakpoint, useIsMobile } from '@/hooks/useBreakpoint';
+import { ReportChoice } from './MobileReportControls';
+import { MobileReportRows } from './MobileReportRows';
 import { useShallow } from 'zustand/react/shallow';
 import { useState, useEffect, useCallback, useRef, type ClipboardEvent, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react';
-import { ArrowLeft, Save, Send, Plus, Trash2, Sparkles, FileText, Check, AlertCircle, Upload, GripVertical } from 'lucide-react';
+import { Ellipsis, ArrowLeft, Save, Send, Plus, Trash2, Sparkles, FileText, Check, AlertCircle, Upload, GripVertical } from 'lucide-react';
 import { formatWeekDateRange } from '../utils/weekRange';
 import { MapSpinner } from '@/components/ui/VideoLoader';
 import { GlassCard } from '@/components/design/GlassCard';
@@ -354,6 +358,7 @@ function TableSectionEditor({
     fontSize: 13,
     lineHeight: 1.5,
   };
+  const { isMobile: mobile, width: viewportWidth } = useBreakpoint();
   const rowLimitReached = maxItems != null && rows.length >= maxItems;
 
   // 列宽：0 = 自动。任一列被手动调宽后整表切 fixed 布局，宽度可被精确控制
@@ -384,6 +389,54 @@ function TableSectionEditor({
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
   };
+
+  if (mobile) {
+    return (
+      <div className="min-w-0 px-1 pb-2">
+        <MobileReportRows
+          columns={columns}
+          rows={rows.map((item) => normalizeRowCells(item, columns.length))}
+          renderCell={canEdit ? (value, row, column, label) => (
+            <AutoGrowCellTextarea
+              style={{ ...inputStyle, fontSize: 16, minHeight: 44, borderRadius: 'var(--radius-control)', background: 'var(--bg-tertiary)' }}
+              value={value}
+              reflowKey={String(viewportWidth)}
+              placeholder={`填写${label}`}
+              ariaLabel={`第 ${row + 1} 行 ${label}`}
+              onChange={(next) => onCellChange(row, column, next)}
+            />
+          ) : undefined}
+          actions={canEdit ? (row) => (
+            <Button size="sm" variant="ghost" aria-label={`删除第 ${row + 1} 行`} onClick={() => onRemoveRow(row)}>
+              <Trash2 size={14} /> 删除行
+            </Button>
+          ) : undefined}
+        />
+        {canEdit && (
+          <div className="mt-3">
+            <Button size="sm" variant="secondary" className="min-h-10" disabled={rowLimitReached} onClick={onAddRow}>
+              <Plus size={14} /> {rowLimitReached ? `最多 ${maxItems} 行` : '添加行'}
+            </Button>
+            <details className="mt-2 text-[13px] text-token-secondary">
+              <summary className="cursor-pointer py-3">编辑列</summary>
+              {columns.map((column, i) => (
+                <div key={i} className="mb-2 flex items-center gap-2">
+                  <input className="surface-inset h-11 min-w-0 flex-1 rounded-lg px-3 text-base" value={column}
+                    aria-label={`列名 ${i + 1}`} onChange={(event) => onRenameColumn(i, event.target.value)}
+                    onBlur={(event) => { if (!event.target.value.trim()) onRenameColumn(i, `列${i + 1}`); }} />
+                  <Button variant="ghost" size="sm" className="min-h-10" disabled={columns.length <= 1}
+                    aria-label={`删除列 ${column || i + 1}`} onClick={() => onRemoveColumn(i)}><Trash2 size={15} /></Button>
+                </div>
+              ))}
+              <Button size="sm" variant="secondary" className="min-h-10" disabled={columns.length >= MAX_TABLE_COLUMNS} onClick={onAddColumn}>
+                <Plus size={14} /> 添加列
+              </Button>
+            </details>
+          </div>
+        )}
+      </div>
+    );
+  }
 
   return (
     <div className="px-2 py-1.5">
@@ -523,6 +576,8 @@ function TableSectionEditor({
 }
 
 export function ReportEditor({ reportId, weekYear, weekNumber, onClose }: Props) {
+  const mobile = useIsMobile();
+  const [actionsOpen, setActionsOpen] = useState(false);
   const { teams, templates, updateReportInList, addReportToList, removeReportFromList } = useReportAgentStore(useShallow((s) => ({ teams: s.teams, templates: s.templates, updateReportInList: s.updateReportInList, addReportToList: s.addReportToList, removeReportFromList: s.removeReportFromList })));
   const [report, setReport] = useState<WeeklyReport | null>(null);
   const [sections, setSections] = useState<SectionDraft[]>([]);
@@ -1140,11 +1195,16 @@ export function ReportEditor({ reportId, weekYear, weekNumber, onClose }: Props)
 
   // Create flow
   if (isNew && !report) {
+    const templateChoices = templates.map(t => {
+      const suffix = teamDefaultTemplateId === t.id ? ' (团队默认)'
+        : myDefaultTemplateId === t.id ? ' (我的默认)' : t.isDefault && t.isSystem ? ' (系统默认)' : '';
+      return { key: t.id, label: t.name + suffix };
+    });
     return (
-      <div className="flex flex-col gap-6">
+      <div className="flex flex-col gap-6 max-md:gap-3 max-md:pb-5 max-md:px-2 max-md:[&_button]:min-h-11 max-md:[&_button]:min-w-11">
         {/* Back + title */}
         <div className="flex items-center gap-3">
-          <Button variant="ghost" size="sm" onClick={onClose}>
+          <Button variant="ghost" size="sm" aria-label="返回周报列表" onClick={onClose}>
             <ArrowLeft size={16} />
           </Button>
           <div>
@@ -1157,16 +1217,16 @@ export function ReportEditor({ reportId, weekYear, weekNumber, onClose }: Props)
             >
               创建周报
             </div>
-            <div className="text-[12px] mt-1" style={{ color: 'var(--text-muted)' }}>
-              {formatWeekDateRange({ weekYear, weekNumber })} · W{String(weekNumber).padStart(2, '0')}
+            <div className="text-[12px] mt-1 max-md:text-sm" style={{ color: 'var(--text-muted)' }}>
+              {formatWeekDateRange({ weekYear, weekNumber })}{mobile ? ` · 第 ${weekNumber} 周` : ` · W${String(weekNumber).padStart(2, '0')}`}
             </div>
           </div>
         </div>
 
         {/* Create card */}
-        <div className="max-w-lg">
-          <GlassCard className="p-6">
-            <div className="flex items-center gap-3 mb-5">
+        <div className="min-w-0 max-w-lg">
+          <GlassCard mobileFlush className="p-6 max-md:py-3!">
+            <div className="flex items-center gap-3 mb-5 max-md:hidden">
               <div
                 className="w-10 h-10 rounded-xl flex items-center justify-center"
                 style={{ background: isLight ? 'var(--accent-claude-soft)' : 'rgba(59, 130, 246, 0.08)' }}
@@ -1179,44 +1239,54 @@ export function ReportEditor({ reportId, weekYear, weekNumber, onClose }: Props)
               </div>
             </div>
             <div className="flex flex-col gap-4">
-              <div>
-                <label className="text-[12px] font-medium mb-2 block" style={{ color: 'var(--text-secondary)' }}>所属团队</label>
-                <select
-                  className="w-full px-3.5 py-2.5 rounded-xl text-[13px]"
-                  style={{ background: 'var(--bg-secondary)', color: 'var(--text-primary)', border: '1px solid var(--border-primary)' }}
-                  value={selectedTeamId}
-                  onChange={(e) => setSelectedTeamId(e.target.value)}
-                >
-                  <option value="">请选择团队</option>
-                  {teams.map((t) => (
-                    <option key={t.id} value={t.id}>{t.name}</option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label className="text-[12px] font-medium mb-2 block" style={{ color: 'var(--text-secondary)' }}>周报模板</label>
-                <select
-                  className="w-full px-3.5 py-2.5 rounded-xl text-[13px]"
-                  style={{ background: 'var(--bg-secondary)', color: 'var(--text-primary)', border: '1px solid var(--border-primary)' }}
-                  value={selectedTemplateId}
-                  onChange={(e) => setSelectedTemplateId(e.target.value)}
-                >
-                  <option value="">请选择模板</option>
-                  {templates.map((t) => {
-                    const suffix = teamDefaultTemplateId === t.id
-                      ? ' (团队默认)'
-                      : myDefaultTemplateId === t.id
-                        ? ' (我的默认)'
-                        : t.isDefault && t.isSystem
-                          ? ' (系统默认)'
-                          : '';
-                    return (
-                      <option key={t.id} value={t.id}>{t.name}{suffix}</option>
-                    );
-                  })}
-                </select>
-              </div>
-              <div className="grid grid-cols-2 gap-2 mt-1">
+              {mobile ? (
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between gap-4">
+                    <span className="shrink-0 text-sm text-token-secondary">所属团队</span>
+                    <ReportChoice title="所属团队" value={selectedTeamId} onChange={setSelectedTeamId}
+                      className="text-base! font-semibold text-token-primary" items={teams.map(t => ({ key: t.id, label: t.name }))}>
+                      {teams.find(t => t.id === selectedTeamId)?.name || '请选择团队'}
+                    </ReportChoice>
+                  </div>
+                  <div className="flex items-center justify-between gap-4">
+                    <span className="shrink-0 text-sm text-token-secondary">周报模板</span>
+                    <ReportChoice title="周报模板" value={selectedTemplateId} onChange={setSelectedTemplateId}
+                      className="text-base! font-semibold text-token-primary" items={templateChoices}>
+                      {templates.find(t => t.id === selectedTemplateId)?.name || '请选择模板'}
+                    </ReportChoice>
+                  </div>
+                </div>
+              ) : (
+                <>
+                  <div>
+                    <label className="text-[12px] font-medium mb-2 block" style={{ color: 'var(--text-secondary)' }}>所属团队</label>
+                    <select aria-label="所属团队"
+                      className="w-full px-3.5 py-2.5 rounded-xl text-[13px] max-md:min-h-11 max-md:text-[15px] max-md:border-0! max-md:bg-token-card!"
+                      style={{ background: 'var(--bg-secondary)', color: 'var(--text-primary)', border: '1px solid var(--border-primary)' }}
+                      value={selectedTeamId}
+                      onChange={(e) => setSelectedTeamId(e.target.value)}
+                    >
+                      <option value="">请选择团队</option>
+                      {teams.map((t) => (
+                        <option key={t.id} value={t.id}>{t.name}</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="text-[12px] font-medium mb-2 block" style={{ color: 'var(--text-secondary)' }}>周报模板</label>
+                    <select aria-label="周报模板"
+                      className="w-full px-3.5 py-2.5 rounded-xl text-[13px] max-md:min-h-11 max-md:text-[15px] max-md:border-0! max-md:bg-token-card!"
+                      style={{ background: 'var(--bg-secondary)', color: 'var(--text-primary)', border: '1px solid var(--border-primary)' }}
+                      value={selectedTemplateId}
+                      onChange={(e) => setSelectedTemplateId(e.target.value)}
+                    >
+                      <option value="">请选择模板</option>
+                      {templateChoices.map(t => <option key={t.key} value={t.key}>{t.label}</option>)}
+                    </select>
+                  </div>
+                </>
+              )}
+              <div className="grid grid-cols-2 gap-2 mt-1 max-md:[&_button]:px-1! max-md:[&_button]:shadow-none!">
                 <Button
                   variant="secondary"
                   onClick={() => { void handleCreate(WeeklyReportCreationMode.Manual); }}
@@ -1239,22 +1309,34 @@ export function ReportEditor({ reportId, weekYear, weekNumber, onClose }: Props)
                 </Button>
               </div>
               {/* 次级入口：从 Markdown 文件导入 —— 不分散主推的 AI 草稿 */}
-              <button
-                type="button"
-                onClick={() => {
-                  if (!selectedTeamId || !selectedTemplateId) {
-                    toast.error('请先选择团队和模板');
-                    return;
-                  }
-                  setShowMarkdownImport(true);
-                }}
-                disabled={!!createModeLoading || !selectedTeamId || !selectedTemplateId}
-                className="text-[12px] mt-2 inline-flex items-center gap-1.5 self-center opacity-80 hover:opacity-100 disabled:opacity-40 disabled:cursor-not-allowed transition"
-                style={{ color: 'var(--text-secondary)' }}
-              >
-                <Upload size={12} />
-                或 从 Markdown 文件导入
-              </button>
+              {mobile ? (
+                <button type="button" className="inline-flex items-center justify-center gap-1.5 self-center text-sm text-token-secondary"
+                  aria-haspopup="dialog" onClick={() => setActionsOpen(true)}><Ellipsis size={18} />更多</button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!selectedTeamId || !selectedTemplateId) {
+                      toast.error('请先选择团队和模板');
+                      return;
+                    }
+                    setShowMarkdownImport(true);
+                  }}
+                  disabled={!!createModeLoading || !selectedTeamId || !selectedTemplateId}
+                  className="text-[12px] mt-2 inline-flex items-center gap-1.5 self-center opacity-80 hover:opacity-100 disabled:opacity-40 disabled:cursor-not-allowed transition"
+                  style={{ color: 'var(--text-secondary)' }}
+                >
+                  <Upload size={12} />
+                  或 从 Markdown 文件导入
+                </button>
+              )}
+              {mobile && <MobileBottomSheet open={actionsOpen} title="更多创建方式" onClose={() => setActionsOpen(false)}>
+                <button type="button" className="flex min-h-12 w-full items-center gap-3 px-5 text-left text-base font-medium text-token-primary disabled:opacity-50"
+                  disabled={!!createModeLoading || !selectedTeamId || !selectedTemplateId}
+                  onClick={() => { setActionsOpen(false); setShowMarkdownImport(true); }}>
+                  <Upload size={16} />从 Markdown 文件导入
+                </button>
+              </MobileBottomSheet>}
             </div>
           </GlassCard>
         </div>
@@ -1332,10 +1414,47 @@ export function ReportEditor({ reportId, weekYear, weekNumber, onClose }: Props)
   const progress = totalItems > 0 ? Math.round((filledItems / totalItems) * 100) : 0;
 
   return (
-    // 手机只保留一层纵向滚动，让提示、工具和正文一起移动，表格仅拦截横向滚动。
+    // 手机只保留一层纵向滚动，提示、工具和正文一起移动。
     <div className="flex flex-col gap-2 md:gap-5 h-full min-h-0 max-md:overflow-y-auto max-md:overscroll-y-contain max-md:[&>*]:shrink-0">
-      {/* Header toolbar — now in a card */}
-      <GlassCard variant="subtle" className="px-5 py-3 max-md:!px-1 max-md:!py-1 max-md:shrink-0">
+      {mobile ? (
+        <>
+          <div className="flex items-center gap-1">
+            <button type="button" className="grid size-11 shrink-0 place-items-center text-token-primary" onClick={onClose} aria-label="返回周报列表"><ArrowLeft size={18} /></button>
+            <div className="min-w-0 flex-1">
+              <h2 className="truncate text-base font-semibold text-token-primary">{report.teamName}</h2>
+              <p className="truncate text-[13px] text-token-secondary">
+                {formatWeekDateRange({ weekYear: report.weekYear, weekNumber: report.weekNumber })}
+              </p>
+            </div>
+            {canEdit && <button type="button" className="min-h-11 min-w-11 text-sm text-token-secondary disabled:opacity-50"
+              disabled={saving || generating || deleting} onClick={handleSave}>{saving ? '保存中' : '保存'}</button>}
+            {canSubmit && <Button variant="primary" size="sm" className="min-h-11 min-w-11 shrink-0 px-3! text-sm shadow-none!"
+              disabled={saving || generating || deleting} onClick={handleSubmit}>提交</Button>}
+            {(canGenerate || canDelete) && <button type="button" className="grid size-11 shrink-0 place-items-center" aria-haspopup="dialog"
+              aria-label="周报更多" onClick={() => setActionsOpen(true)}><Ellipsis size={20} /></button>}
+          </div>
+          <div className="flex flex-wrap items-center gap-2 px-2 text-sm text-token-secondary empty:hidden" role="status">
+            {canEdit && totalItems > 0 && <span className="font-medium text-token-primary">已填 {filledItems} 条</span>}
+            {generating && <span className="flex items-center gap-1"><MapSpinner size={13} /> 正在生成草稿</span>}
+            {usedRuleFallback ? <span><strong className="font-semibold text-token-primary">提交前请核对草稿</strong>。{fallbackReasonLabel}，已按规则生成。</span>
+              : report.autoGeneratedAt && <span>AI 草稿 · {generationModelLabel}</span>}
+            {canEdit && <AutosaveIndicator status={autosave.status} lastSavedAt={autosave.lastSavedAt}
+              lastError={autosave.lastError} onRetry={() => { void autosave.flush(); }} />}
+          </div>
+          <MobileBottomSheet open={actionsOpen} title="周报操作" onClose={() => setActionsOpen(false)}>
+            <div className="flex flex-col px-5 pb-4 text-[15px]">
+              {canGenerate && <button type="button" className="flex min-h-12 items-center gap-3 disabled:opacity-50"
+                onClick={() => { setActionsOpen(false); void handleGenerate(); }} disabled={generating || saving || deleting}>
+                <Sparkles size={17} />AI 重新生成草稿
+              </button>}
+              {canDelete && <button type="button" className="flex min-h-12 items-center gap-3 text-[color:var(--accent-fg-danger)] disabled:opacity-50"
+                onClick={() => { setActionsOpen(false); void handleDelete(); }} disabled={generating || saving || deleting}>
+                <Trash2 size={17} />删除周报
+              </button>}
+            </div>
+          </MobileBottomSheet>
+        </>
+      ) : <GlassCard variant="subtle" className="px-5 py-3 max-md:!px-1 max-md:!py-1 max-md:shrink-0">
         {/* flex-wrap + gap-3:窄屏 / zoom 放大 / 多按钮场景下,「提交」按钮不再被挤出可视区 */}
         <div className="flex items-center justify-between gap-3 flex-wrap">
           <div className="flex items-center gap-3 min-w-0">
@@ -1385,10 +1504,10 @@ export function ReportEditor({ reportId, weekYear, weekNumber, onClose }: Props)
             </div>
           </div>
           {(canEdit || canSubmit || canGenerate || canDelete) && (
-            <div className="flex max-w-full min-w-0 items-center gap-2 flex-wrap ml-auto max-md:gap-1 max-md:justify-end">
+            <div className="flex max-w-full min-w-0 items-center gap-2 flex-wrap ml-auto max-md:w-full max-md:gap-1 max-md:justify-end max-md:[&>button]:min-h-10 max-md:[&>button]:px-2!">
               {report.autoGeneratedAt && (
                 <span
-                  className="inline-flex max-w-full items-center gap-1 text-[11px] px-2 py-0.5 rounded-full whitespace-nowrap"
+                  className="inline-flex max-w-full items-center gap-1 max-md:order-last text-[11px] px-2 py-0.5 rounded-full whitespace-nowrap"
                   style={{
                     color: usedRuleFallback
                       ? (isLight ? 'rgba(180, 83, 9, 0.95)' : 'rgba(251, 191, 36, 0.95)')
@@ -1443,9 +1562,9 @@ export function ReportEditor({ reportId, weekYear, weekNumber, onClose }: Props)
             </div>
           )}
         </div>
-      </GlassCard>
+      </GlassCard>}
 
-      {usedRuleFallback && (
+      {!mobile && usedRuleFallback && (
         <div
           className="flex items-start gap-2.5 text-[12px] px-4 py-3 rounded-xl"
           style={{
@@ -1493,7 +1612,7 @@ export function ReportEditor({ reportId, weekYear, weekNumber, onClose }: Props)
 
       {/* Sections（参考 Notion / Linear / Craft：清晰层级 + 可见 bullet + inline source + hover row + 左侧 sticky 大纲） */}
       <div ref={scrollContainerRef} className="md:flex-1 md:min-h-0 md:overflow-auto">
-        <div className="max-w-[1200px] mx-auto px-2 pb-12 flex gap-8">
+        <div className="max-w-[1200px] mx-auto px-2 pb-12 flex gap-8 max-md:px-0">
           {/* 左侧大纲 - 仅桌面 lg+ 且章节数 ≥3 时显示 */}
           {report.sections.length >= 3 && (
             <aside className="hidden lg:block flex-shrink-0" style={{ width: 200 }}>
@@ -1564,8 +1683,8 @@ export function ReportEditor({ reportId, weekYear, weekNumber, onClose }: Props)
               <section
                 key={sIdx}
                 ref={(el) => { sectionRefs.current[sIdx] = el; }}
-                className="relative rounded-2xl overflow-hidden scroll-mt-3"
-                style={{
+                className="relative rounded-2xl overflow-hidden scroll-mt-3 max-md:rounded-none"
+                style={mobile ? undefined : {
                   // 提高卡片与主背景对比：暗色稍微亮一档，浅色保持纯白
                   background: isLight ? 'var(--bg-card)' : 'var(--nested-block-bg)',
                   border: `1px solid ${isLight ? 'var(--hairline)' : 'rgba(148, 163, 184, 0.16)'}`,
@@ -1577,7 +1696,7 @@ export function ReportEditor({ reportId, weekYear, weekNumber, onClose }: Props)
                 }}
               >
                 {/* Section header — 编号 pill + 标题 + 描述 + 右上计数 */}
-                <header className="px-6 pt-5 pb-4">
+                <header className="px-6 pt-5 pb-4 max-md:px-2 max-md:pt-3 max-md:pb-1">
                   <div className="flex items-start gap-3">
                     {/* 编号 pill：mono 数字嵌在 28×24 圆角矩形里，灰底克制配色 */}
                     <span
@@ -1610,7 +1729,7 @@ export function ReportEditor({ reportId, weekYear, weekNumber, onClose }: Props)
                         </h3>
                         {required && (
                           <span
-                            className="text-[10px] px-1.5 py-[2px] rounded font-medium uppercase tracking-wider"
+                            className="text-[10px] px-1.5 py-[2px] rounded font-medium uppercase tracking-wider max-md:text-[13px] max-md:font-semibold max-md:bg-transparent! max-md:px-0 max-md:text-[color:var(--accent-fg-warning)]!"
                             style={{
                               color: isLight ? 'rgba(154, 52, 18, 0.95)' : 'rgba(251, 146, 60, 0.9)',
                               background: isLight ? 'rgba(249, 115, 22, 0.08)' : 'rgba(249, 115, 22, 0.12)',
@@ -1623,14 +1742,14 @@ export function ReportEditor({ reportId, weekYear, weekNumber, onClose }: Props)
                           </span>
                         )}
                         <span
-                          className="ml-auto text-[11px] font-mono tabular-nums flex-shrink-0"
+                          className="ml-auto text-[11px] font-mono tabular-nums flex-shrink-0 max-md:hidden"
                           style={{ color: 'var(--text-muted)' }}
                         >
                           {filledCount}/{totalCount}
                         </span>
                       </div>
                       {section.templateSection.description && (
-                        <p className="text-[12.5px] mt-1.5 leading-relaxed" style={{ color: 'var(--text-muted)' }}>
+                        <p className="text-[12.5px] mt-1.5 leading-relaxed max-md:text-sm max-md:text-[color:var(--text-secondary)]!" style={{ color: 'var(--text-muted)' }}>
                           {section.templateSection.description}
                         </p>
                       )}
@@ -1639,12 +1758,12 @@ export function ReportEditor({ reportId, weekYear, weekNumber, onClose }: Props)
                 </header>
 
                 {/* Header 与 items 之间的细分隔线 */}
-                <div
+                <div className="max-md:hidden"
                   style={{ borderTop: `1px solid ${isLight ? 'var(--hairline)' : 'rgba(148, 163, 184, 0.10)'}` }}
                 />
 
                 {/* Items */}
-                <div className="px-3 py-2 flex flex-col">
+                <div className="px-3 py-2 flex flex-col max-md:px-2">
                   {section.templateSection.inputType === ReportInputType.Table ? (
                     <TableSectionEditor
                       columns={sections[sIdx]?.tableColumns ?? DEFAULT_TABLE_COLUMNS}
@@ -1725,7 +1844,7 @@ export function ReportEditor({ reportId, weekYear, weekNumber, onClose }: Props)
                           <button
                             type="button"
                             draggable
-                            className="opacity-0 group-hover:opacity-100 transition-opacity p-1 rounded"
+                            className="opacity-0 max-md:opacity-100 group-hover:opacity-100 transition-opacity p-1 rounded"
                             style={{ cursor: isDragging ? 'grabbing' : 'grab' }}
                             title="拖动调整该章节内顺序"
                             aria-label="拖动调整顺序"
@@ -1823,7 +1942,8 @@ export function ReportEditor({ reportId, weekYear, weekNumber, onClose }: Props)
                       {renderSourceBadge(item.source)}
                       {canEdit && sections[sIdx]?.items.length > 1 && (
                         <button
-                          className="p-1.5 rounded-lg opacity-0 group-hover:opacity-100 hover:bg-[rgba(239,68,68,0.08)] transition-all self-center"
+                          aria-label={`删除第 ${iIdx + 1} 条`}
+                          className="p-1.5 rounded-lg opacity-0 max-md:opacity-100 group-hover:opacity-100 hover:bg-[rgba(239,68,68,0.08)] transition-all self-center"
                           onClick={() => removeItem(sIdx, iIdx)}
                         >
                           <Trash2 size={13} style={{ color: 'var(--text-muted)' }} />

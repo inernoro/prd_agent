@@ -160,6 +160,7 @@ export async function collectContainerDiagnostics(
   containerRef: string,
   tailLines = 200,
   signal?: AbortSignal,
+  expectedId?: string,
 ): Promise<{
   inspect?: Record<string, unknown>;
   logs?: ReturnType<typeof normalizeLogText>;
@@ -170,10 +171,19 @@ export async function collectContainerDiagnostics(
 
   let inspect: Record<string, unknown> | undefined;
   const inspectResult = await shell.exec(`docker inspect ${shellQuote(safe)}`, { timeout: 5000, executionLane: 'observation', signal });
+  if (expectedId && inspectResult.exitCode === 1 && ['', '[]'].includes(inspectResult.stdout.trim())
+    && ['no such object', 'no such container'].some(reason => inspectResult.stderr.trim().toLowerCase() === 'error: ' + reason + ': ' + expectedId)) {
+    return { error: { message: '事件对应的容器已不存在，无法读取其日志。' } };
+  }
   if (inspectResult.exitCode === 0 && inspectResult.stdout.trim()) {
     try {
-      inspect = summarizeDockerInspect(JSON.parse(inspectResult.stdout));
+      const raw = JSON.parse(inspectResult.stdout);
+      if (expectedId && (!Array.isArray(raw) || raw.length !== 1 || raw[0]?.Id !== expectedId)) {
+        return { error: { message: '容器运行身份与事件不符，已保留原始事件。' } };
+      }
+      inspect = summarizeDockerInspect(raw);
     } catch {
+      if (expectedId) return { error: { message: '无法核实容器身份，已保留原始事件。' } };
       inspect = { parseError: inspectResult.stdout.slice(0, 2000) };
     }
   }
@@ -192,10 +202,15 @@ export async function collectContainerDiagnostics(
   };
 }
 
+function abnormalHealth(action: string): boolean {
+  // An unhealthy status also ends with the word "healthy".
+  return action.startsWith('health_status') && !/^health_status:\s*(?:healthy|starting)\s*$/.test(action);
+}
+
 function eventSeverity(action: string, attrs: Record<string, string>): ServerEventSeverity {
   const normalized = action.toLowerCase();
   if (normalized.includes('oom') || normalized === 'die' || normalized === 'kill' || normalized === 'destroy') return 'error';
-  if (normalized.startsWith('health_status') && !normalized.includes('healthy')) return 'error';
+  if (abnormalHealth(normalized)) return 'error';
   if (normalized === 'stop' || normalized === 'restart') return 'warn';
   const exitCode = attrs.exitCode || attrs.exitcode;
   if (exitCode && exitCode !== '0') return 'error';
@@ -229,7 +244,7 @@ function shouldCaptureDiagnostics(action: string): boolean {
     || normalized === 'stop'
     || normalized === 'destroy'
     || normalized === 'restart'
-    || (normalized.startsWith('health_status') && !normalized.includes('healthy'));
+    || abnormalHealth(normalized);
 }
 
 function shouldRecordDockerEvent(action: string): boolean {
@@ -311,19 +326,30 @@ export class DockerEventMonitor {
     const profileId = attrs['cds.profile.id'];
     const serviceId = attrs['cds.service.id'];
     const severity = eventSeverity(action, attrs);
-    const ref = containerName || evt.id || evt.Actor?.ID;
-    const diagnostics = ref && shouldCaptureDiagnostics(action)
-      ? await collectContainerDiagnostics(this.shell, ref, 300, signal)
+    // A queued event can outlive its container. By then another generation
+    // may already own its name. Prefer the immutable id in both event formats.
+    const ids = [evt.Actor?.ID, evt.id].filter((v): v is string => typeof v === 'string' && !!v);
+    const fullId = ids.find(v => /^[a-f0-9]{64}$/.test(v));
+    const conflict = fullId && ids.some(v => !fullId.startsWith(v));
+    const eventId = fullId || ids[0];
+    const skip = conflict ? 'conflicting-identity' : action.toLowerCase() === 'destroy' ? 'container-destroyed' : undefined;
+    const ref = fullId || containerName || eventId;
+    const diagnostics = !skip && ref && shouldCaptureDiagnostics(action)
+      ? await collectContainerDiagnostics(this.shell, ref, 300, signal, fullId)
       : {};
     if (signal?.aborted) return;
     const state = diagnostics.inspect?.state as Record<string, unknown> | undefined;
     // 原地重启用不可变 CID 执行；Docker 事件同时携带名字和完整 ID。
-    const candidateIntent = findRecentContainerLifecycleIntent(evt.Actor?.ID || evt.id)
-      || findRecentContainerLifecycleIntent(containerName);
+    const candidateIntent = conflict ? undefined
+      : findRecentContainerLifecycleIntent(eventId) || findRecentContainerLifecycleIntent(containerName);
     // 纳秒 epoch 超过 JS 安全整数；先归一为整数微秒，避免浮点毫秒把边界后的事件舍入到窗口内。
     const eventTimeMicros = Math.round(Number(evt.timeNano) / 1_000);
     // 仅关联重启命令执行窗口里的事件；启动后再次崩溃不能被旧重启意图掩盖。
-    const lifecycleIntent = candidateIntent?.kind !== 'cds-restart' ? candidateIntent
+    // A later operation registered while an older event waited in the
+    // stream cannot explain that event, even if it has the same name.
+    const predatesIntent = fullId && candidateIntent && Number.isFinite(eventTimeMicros)
+      && eventTimeMicros > 0 && eventTimeMicros < Date.parse(candidateIntent.requestedAt) * 1_000;
+    const lifecycleIntent = predatesIntent ? undefined : candidateIntent?.kind !== 'cds-restart' ? candidateIntent
       : Number.isFinite(eventTimeMicros) && eventTimeMicros >= Date.parse(candidateIntent.requestedAt) * 1_000
         && (!candidateIntent.completedAt || eventTimeMicros < (Date.parse(candidateIntent.completedAt) + 1) * 1_000)
         ? candidateIntent : undefined;
@@ -352,7 +378,7 @@ export class DockerEventMonitor {
 
     this.store.record({
       category: 'docker',
-      severity: recordedSeverity,
+      severity: conflict ? 'error' : recordedSeverity,
       source: 'docker-events',
       action,
       // 展示面必须看得见结论。infra 容器不带 cds.branch.id / cds.profile.id，index.ts 的
@@ -380,7 +406,7 @@ export class DockerEventMonitor {
       exitCode,
       oomKilled,
       docker: {
-        id: evt.id || evt.Actor?.ID,
+        id: conflict ? undefined : eventId,
         type: evt.Type,
         action,
         from: evt.from,
@@ -392,6 +418,7 @@ export class DockerEventMonitor {
       logs: diagnostics.logs,
       error: diagnostics.error,
       details: {
+        ...(skip ? { diagnosticsSkipped: skip } : {}),
         ...(lifecycleIntent ? { lifecycleIntent } : {}),
         ...(classification ? {
           classification: {
@@ -406,10 +433,11 @@ export class DockerEventMonitor {
       },
     });
 
+    if (conflict) return;
     try {
       await this.onManagedEvent?.({
         action,
-        containerId: evt.Actor?.ID || evt.id,
+        containerId: eventId,
         containerName,
         branchId,
         profileId,

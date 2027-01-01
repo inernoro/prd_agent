@@ -2015,7 +2015,7 @@ export function ServiceKeysPage() {
             </span>
           </div>
 
-          <div className="a3-table-wrap lg-collection-list" style={{ overflowX: 'auto', overflowY: 'visible' }}>
+          <div className="a3-table-wrap lg-collection-list lg-desktop-only-table" style={{ overflowX: 'auto', overflowY: 'visible' }}>
             {shownKeys.length === 0 ? (
               <div className="a3-notice is-neutral" style={{ margin: '8px 32px 16px' }}>
                 <span className="a3-grow">当前筛选条件下没有匹配的接入密钥。</span>
@@ -2229,6 +2229,104 @@ export function ServiceKeysPage() {
             )}
           </div>
 
+          <div className="lg-mobile-only-list" data-a3="keys-mobile-list">
+            {shownKeys.length === 0 ? (
+              <div className="a3-notice is-neutral" style={{ margin: 0 }}>
+                <span className="a3-grow">当前筛选条件下没有匹配的接入密钥。</span>
+                <button
+                  type="button"
+                  className="a3-link"
+                  onClick={() => {
+                    setSearch('');
+                    setStatusFilter('all');
+                    setEnvFilter('all');
+                    setTeamFilter('all');
+                    setSourceFilter('all');
+                  }}
+                >
+                  显示全部
+                </button>
+              </div>
+            ) : (
+              shownKeys.map((k) => {
+                const teamDisplay = resolveTeamDisplay(k, teams);
+                const isOpen = selectedKey?.id === k.id;
+                return (
+                  <article
+                    key={k.id}
+                    className={`lg-mcard${isOpen ? ' is-open' : ''}`}
+                    data-a3="key-mobile-card"
+                    data-id={k.id}
+                    tabIndex={0}
+                    aria-label={k.name}
+                    aria-expanded={isOpen}
+                    onClick={(e) => {
+                      e.currentTarget.focus({ preventScroll: true });
+                      openDetailDrawer(k.id);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
+                        e.preventDefault();
+                        openDetailDrawer(k.id);
+                      }
+                    }}
+                  >
+                    <div className="lg-mcard-head">
+                      <input
+                        type="checkbox"
+                        className="a3-cb"
+                        aria-label={`选择 ${k.name}`}
+                        checked={picked.has(k.id)}
+                        onClick={(e) => e.stopPropagation()}
+                        onChange={() =>
+                          setPicked((prev) => {
+                            const next = new Set(prev);
+                            if (next.has(k.id)) next.delete(k.id);
+                            else next.add(k.id);
+                            return next;
+                          })
+                        }
+                      />
+                      <div className="lg-mcard-title-col">
+                        <span className="lg-mcard-title">{k.name}</span>
+                        <span className="lg-mcard-sub a3-mono">
+                          {k.keyPrefix}
+                          {k.environment && k.environment !== 'unknown' ? ` · ${ENV_LABELS[k.environment] || k.environment}` : ''}
+                          {teamDisplay ? ` · ${teamDisplay}` : ''}
+                        </span>
+                      </div>
+                      <span className="lg-collection-key-status">{renderStatusCell(k)}</span>
+                      <button
+                        type="button"
+                        className="a3-iconbtn is-sm"
+                        aria-label="更多操作"
+                        data-a3="mobile-key-more"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setRowMenu({ el: e.currentTarget, k });
+                        }}
+                      >
+                        <MoreHorizontal className="a3-ic-sm" />
+                      </button>
+                    </div>
+                    <div className="lg-mcard-meta">
+                      <span>
+                        {k.appCallerCodes.length === 0
+                          ? '用途未限定'
+                          : k.appCallerCodes.length === 1
+                            ? k.appCallerCodes[0]
+                            : `${k.appCallerCodes.length} 个调用用途`}
+                      </span>
+                      <span className="a3-t3 a3-num">
+                        {k.lastUsedAt ? `最近使用 ${fmtWhen(k.lastUsedAt)}` : '从未使用'}
+                      </span>
+                    </div>
+                  </article>
+                );
+              })
+            )}
+          </div>
+
           <div className="a3-toolbar" style={{ paddingTop: 14 }}>
             <span className="a3-t3 a3-small a3-num">
               显示 {shownKeys.length} / {filteredKeys.length}（共 {items.length} 把）
@@ -2254,7 +2352,7 @@ export function ServiceKeysPage() {
             MAP 等平台内部服务使用部署级内部身份，不属于当前租户的外部密钥，既不出现在本列表，也不能交给外部系统。
             轮换期间新旧密钥并行有效，只有确认客户端全部切换后才允许撤销旧密钥，避免调用中断。
           </p>
-          <TutorialLink chapter="chapter-15">查看教程：第 15 章 接入密钥</TutorialLink>
+          <TutorialLink chapter="team-02-env-keys-and-rotation">查看教程：分环境授权与密钥零中断轮换</TutorialLink>
         </DetailsBlock>
       </div>
 

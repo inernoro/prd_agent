@@ -35,9 +35,14 @@ import {
 import { computeReleaseDora, clampDoraWindowDays, DEFAULT_DORA_WINDOW_DAYS } from '../services/release-dora.js';
 import { isSuccessfulReleaseRun, KEEP_SUCCESSFUL_RELEASE_RUNS } from '../services/release-retention.js';
 import { buildReleaseLogSnapshot } from '../services/release-log-buffer.js';
+import type { ReleaseEnvironmentNote, ReleaseOrderStore } from '../services/release-order-store.js';
 import { assertProjectAccess } from './projects.js';
 
 export interface ReleasesRouterDeps {
+  /** 环境简称和归组存在这里；没给就不保存这两项。 */
+  orderStore?: ReleaseOrderStore;
+  /** 与发布中心总览共用一份提交台账；同一个文件只能有一个写入者。 */
+  commitClock?: ReleaseCommitClock;
   history?: ReleaseTargetHistoryStore;
   stateService: StateService;
   shell?: IShellExecutor;
@@ -78,7 +83,7 @@ export function createReleasesRouter(deps: ReleasesRouterDeps): Router {
     storePath: stateRoot ? path.join(stateRoot, '.cds', 'release-target-history.json') : undefined,
     logger: { warn: (m) => console.warn(m) },
   });
-  const commitClock = new ReleaseCommitClock({
+  const commitClock = deps.commitClock ?? new ReleaseCommitClock({
     shell: deps.shell,
     storePath: stateRoot ? path.join(stateRoot, '.cds', 'release-commit-times.json') : undefined,
     logger: { warn: (m) => console.warn(m) },
@@ -120,6 +125,10 @@ export function createReleasesRouter(deps: ReleasesRouterDeps): Router {
   // 自动发布的 commit 永远进不了台账，DORA 只统计人手点的那些（Codex review P2）。
   // 路由与调度器共用同一个 ReleaseService 实例，所以挂一次两边都覆盖。
   service.onRunStarted(rememberCommitTime);
+  const noteDisplay = (target: ReleaseTarget, body: Record<string, unknown>): void => {
+    const fields = parseDisplayFields(body);
+    if (Object.keys(fields).length) deps.orderStore?.patchEnvironment(target, fields);
+  };
 
   const batchProject = (req: Request, res: Response): string | false => {
     const projectId = typeof req.query.projectId === 'string' ? req.query.projectId : requestProjectKey(req)?.projectId;
@@ -284,13 +293,13 @@ export function createReleasesRouter(deps: ReleasesRouterDeps): Router {
     };
     try {
       service.ensureDefaultPlans(target.projectId);
-      res.status(201).json({
-        target: recordReleaseTargetUpsert(
-          { state: deps.stateService, history },
-          target,
-          { actor: resolveActorFromRequest(req) },
-        ),
-      });
+      const saved = recordReleaseTargetUpsert(
+        { state: deps.stateService, history },
+        target,
+        { actor: resolveActorFromRequest(req) },
+      );
+      noteDisplay(saved, body);
+      res.status(201).json({ target: saved });
     } catch (err) {
       res.status(409).json({ error: (err as Error).message });
     }
@@ -467,13 +476,13 @@ export function createReleasesRouter(deps: ReleasesRouterDeps): Router {
       },
     };
     try {
-      res.json({
-        target: recordReleaseTargetUpsert(
-          { state: deps.stateService, history },
-          updated,
-          { actor: resolveActorFromRequest(req) },
-        ),
-      });
+      const saved = recordReleaseTargetUpsert(
+        { state: deps.stateService, history },
+        updated,
+        { actor: resolveActorFromRequest(req) },
+      );
+      noteDisplay(saved, body);
+      res.json({ target: saved });
     } catch (err) {
       res.status(409).json({ error: (err as Error).message });
     }
@@ -1144,7 +1153,7 @@ function requestProjectKey(req: Request): { projectId: string; keyId: string } |
   return (req as unknown as { cdsProjectKey?: { projectId: string; keyId: string } }).cdsProjectKey;
 }
 
-function rejectProjectMismatch(req: Request, res: Response, projectId: string | undefined): boolean {
+export function rejectProjectMismatch(req: Request, res: Response, projectId: string | undefined): boolean {
   const mismatch = assertProjectAccess(req as unknown as { cdsProjectKey?: { projectId: string; keyId: string } }, projectId);
   if (!mismatch) return false;
   res.status(mismatch.status).json(mismatch.body);
@@ -1157,7 +1166,7 @@ function rejectProjectMismatch(req: Request, res: Response, projectId: string | 
  * 除配置类端点外，执行类端点（发起发布 / 回滚 / 重试 / 取消）同样必须过这道门：
  * 它们能直接改动生产，权限不该比改一行发布目标配置还松。
  */
-function rejectUnscopedAiMutation(req: Request, res: Response): boolean {
+export function rejectUnscopedAiMutation(req: Request, res: Response): boolean {
   const authenticatedUser = (req as Request & { cdsUser?: { id?: string } }).cdsUser;
   if (authenticatedUser?.id || requestProjectKey(req)) return false;
   // trigger / impersonate 都是调用方声明，不能覆盖凭据类型而绕过项目作用域。
@@ -1238,6 +1247,14 @@ function validateSshTargetBody(body: Record<string, unknown>, allowExisting: boo
     return 'id must match [A-Za-z0-9_-]{2,80}';
   }
   return null;
+}
+
+/** 只影响显示的字段：简称和归到内部还是客户。没传就不动原值。存在发布单存储里，不进发布目标本身。 */
+function parseDisplayFields(body: Record<string, unknown>): Pick<ReleaseEnvironmentNote, 'shortName' | 'audience'> {
+  return {
+    ...(typeof body.shortName === 'string' ? { shortName: body.shortName.trim().slice(0, 6) || undefined } : {}),
+    ...(body.audience === 'internal' || body.audience === 'customer' ? { audience: body.audience } : {}),
+  };
 }
 
 function parseReleaseStrategy(body: Record<string, unknown>): ReleaseStrategy {

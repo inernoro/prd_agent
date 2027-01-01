@@ -73,6 +73,7 @@ const INCLUDE = new Set([
   'create-visual-test-to-kb',// 通用视觉验收（含首屏常驻录屏、双主题截图与报告归档）
   'task-handoff-checklist',  // 通用交接清单
   'game-over',               // 通用 PR 评审、修复、验证与交付闭环
+  'sunset-plan',             // 凋零计划（生生不息）：凋零体检、经验入仓、零历史接力与受控退场
   'work-budget',             // 通用开工估算与预算跟踪
   'kill-debt',               // 通用债务核实、目标任务发收
   'create-debt',             // 通用债务记录与关闭标准
@@ -85,6 +86,7 @@ const INCLUDE = new Set([
 const DISPLAY_NAME = {
   'map-agent': 'MAP 技能',
   'game-over': 'game-over · PR 交付闭环',
+  'sunset-plan': 'sunset-plan · 凋零计划（生生不息）',
   'work-budget': 'work-budget · 开工预算与估算',
   'kill-debt': 'kill-debt · 债务核实与发收',
   'create-debt': 'create-debt · 债务入账',
@@ -125,6 +127,7 @@ const DISPLAY_NAME = {
 const DISPLAY_SUMMARY = {
   'map-agent': '一次接入 MAP MCP，管理缺陷、任务、知识库、创作、模型、技能和网站',
   'game-over': '提交当前任务，持续跟踪 PR 的 CI 和评审，修复后复检并合并',
+  'sunset-plan': '让过程自然凋零、价值持续沉淀：只读凋零体检、经验回写既有载体、零历史接力盲测与受控收尾',
   'work-budget': '开工前估算成果与投入，执行中跟踪预算，估时失准后校准方法',
   'kill-debt': '先核实债务是否仍成立，再生成目标任务并按交付证据收账',
   'create-debt': '去重记录重要但暂不紧急的问题，明确证据、影响与关闭条件',
@@ -176,6 +179,7 @@ const TAG_RULES = [
 // 手工覆盖：key → tags（命中即用，跳过启发式）。允许多标签。
 const TAG_OVERRIDE = {
   'game-over': ['工具'],
+  'sunset-plan': ['工具', '分析'],
   'work-budget': ['工具'],
   'kill-debt': ['工具'],
   'create-debt': ['文档'],

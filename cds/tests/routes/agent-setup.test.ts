@@ -12,6 +12,7 @@ import type { AuthService } from '../../src/services/auth-service.js';
 import type { SkillProxy } from '../../src/services/skill-proxy.js';
 import { buildCdsAgentPrompt, createAgentMissionContext } from '../../web/src/lib/agent-onboarding.js';
 import { isPublicAgentSetupRoute } from '../../src/shared/agent-setup.js';
+import { AGENT_APPROVAL_POLICY, agentApprovalPrompt } from '../../src/shared/agent-approval-policy.js';
 import { AGENT_MISSION_DEFINITIONS, getAgentCapabilitiesForMission } from '../../src/shared/agent-mission-registry.js';
 
 const shippedCliVersion = fs.readFileSync(
@@ -61,7 +62,32 @@ describe('Agent public bootstrap through the real auth gate', () => {
     expect(guide).not.toContain('--design-access');
     expect(guide).toContain('prebuiltCoverage=all');
     expect(guide).toContain('previewUrl / previewUrls');
+    expect(guide).toContain('cds/reference/visual-contrast-workflow.md');
     expect(guide).not.toContain('sk-ak-');
+  });
+
+  it('已有项目先复用或由本人确认设备，仅首次缺少授权时请管理员批准', async () => {
+    bootstrapDeps.publicBaseUrl = 'https://cds.example.test/';
+    const response = await fetch(`${origin}/api/agent/setup.md?target=existing&project=proj-a&skills=cds`);
+    expect(response.status).toBe(200);
+    const guide = await response.text();
+    const [beforeRequest, firstRequest] = guide.split('### 首次申请项目权限');
+    const command = "connect --host 'https://cds.example.test' --project 'proj-a'";
+    const recovery = command + ' --device-code';
+    expect(beforeRequest).toContain("setup-check --host 'https://cds.example.test' --project 'proj-a'");
+    expect(beforeRequest).toContain(recovery);
+    expect(beforeRequest.indexOf(recovery)).toBeGreaterThan(beforeRequest.indexOf('setup-check --host'));
+    expect(beforeRequest).toContain('直接复用原 Key');
+    expect(beforeRequest).toContain('新设备沿用原项目授权');
+    expect(beforeRequest).toContain('无需复制 Key');
+    expect(beforeRequest).toContain('设备已断开、账号停用、授权被收回或申请被拒时停止');
+    expect(beforeRequest).toContain('不能转为首次申请');
+    expect(beforeRequest).toMatch(/canConfirmCollaboration 为 true[^\n]*--recover --collaboration/);
+    expect(beforeRequest).not.toMatch(/--project 'proj-a'[^\n]*--recover|--reconnect|让系统管理员打开/);
+    expect(firstRequest).toContain('本人从未获该项目授权、没有待处理申请');
+    expect(firstRequest).toContain(command + ' --agent');
+    expect(firstRequest).toContain('让系统管理员打开 https://cds.example.test/project-list');
+    expect(firstRequest).not.toContain('--device-code');
   });
 
   it('exposes version and selection, never resolves project data or mints credentials', async () => {
@@ -76,6 +102,31 @@ describe('Agent public bootstrap through the real auth gate', () => {
     expect((await fetch(`${origin}/api/private`)).status).toBe(401);
   });
 
+  it('Agent Key 复制的入口可匿名读取同一审批顺序，接入和任务说明都能发现它', async () => {
+    const url = agentApprovalPrompt(origin).match(/https?:\/\/\S+/)![0];
+    expect(url).toBe(`${origin}/api/agent/setup.json`);
+    const response = await fetch(url);
+    expect(response.status).toBe(200);
+    expect(response.headers.get('cache-control')).toBe('no-store');
+    const { approvalPolicy } = await response.json();
+    expect(approvalPolicy).toEqual(AGENT_APPROVAL_POLICY);
+    const offline = 'reference/approval-policy.json';
+    const snapshot = fs.readFileSync(path.resolve('../.claude/skills/cds', offline), 'utf8');
+    expect(JSON.parse(snapshot), '请运行 pnpm exec tsx scripts/sync-cds-menu-routes.ts 更新审批说明').toEqual(approvalPolicy);
+    expect(agentApprovalPrompt(origin)).toContain(offline);
+    expect(approvalPolicy).toMatchObject({ version: 'cds-agent-approval.v1', match: 'first', fallback: 'stop' });
+    expect(approvalPolicy.rules.map((rule: { id: string }) => rule.id))
+      .toEqual(['stop', 'reuse', 'resume', 'system', 'separate', 'task', 'project']);
+    for (const query of ['target=system', 'target=new&stage=task', 'target=existing&project=proj-a&mission=log-diagnostics&stage=task']) {
+      const guide = await (await fetch(`${origin}/api/agent/setup.md?${query}`)).text();
+      expect(guide).toContain('approvalPolicy');
+      expect(guide).toContain(offline);
+      const manifest = await (await fetch(`${url}?${query}`)).json();
+      expect(manifest.approvalPolicy).toEqual(approvalPolicy);
+      expect(JSON.stringify(manifest.approvalPolicy)).not.toContain('proj-a');
+    }
+  });
+
   it('匿名设计发布引导先自检并申请同项目设计发布权限，再进入设计接入清单', async () => {
     const query = 'target=existing&project=proj-a&mission=design-publish';
     const response = await fetch(`${origin}/api/agent/setup.md?${query}`);
@@ -83,6 +134,7 @@ describe('Agent public bootstrap through the real auth gate', () => {
     const guide = await response.text();
     expect(guide).toMatch(/setup-check[^\n]*--project 'proj-a'[^\n]*--design-access publish/);
     expect(guide).toContain('cdscli.py --workspace-credential setup-check');
+    expect(guide).not.toMatch(/--device-code|--recover|--collaboration/);
     const command = guide.split('\n').find(line => line.includes('cdscli.py --workspace-credential connect') && line.includes('--design-access'));
     expect(command).toContain("--project 'proj-a'");
     expect(command).toMatch(/--design-access (?:publish|'publish'|"publish")(?=\s|$)/);
@@ -131,16 +183,20 @@ describe('Agent public bootstrap through the real auth gate', () => {
     expect(instructions).not.toMatch(/git push|推送[^。]*稿件/);
   });
 
-  it('已有项目的实施技能先验证设计只读权限，仅缺权限时申请同范围授权', async () => {
+  it('按实施委托区分登记能力、读稿与取证入口，单独读稿仍沿用原有只读授权', async () => {
     const query = 'target=existing&project=proj-a&skills=cds-build';
     const response = await fetch(`${origin}/api/agent/setup.md?${query}`);
     expect(response.status).toBe(200);
     const guide = await response.text();
     expect(guide).toContain(`setup-check --host '${origin}' --project 'proj-a' --skills 'cds-build' --design-access read`);
     expect(guide).toContain(`connect --host '${origin}' --project 'proj-a' --design-access read`);
+    expect(guide).not.toMatch(/--device-code|--recover|--collaboration/);
     expect(guide).toContain(`${origin}/api/skills/cds-pack/download`);
     expect(guide).not.toContain('/api/bootstrap/cds-only');
     expect(guide).toContain('已有该项目的设计只读权限时直接复用');
+    expect(guide).toContain('--design-access implementation');
+    expect(guide).toContain('涉及实施登记或反馈时跳过下方只读申请');
+    expect(guide).not.toMatch(/connect --host .*--design-access implementation/);
     expect(guide).toContain('仅在自检明确报告当前没有可复用凭据或缺少设计只读权限时');
     expect(guide).toContain('批准设计只读');
     expect(guide).toContain('等待中断时，运行同一条命令继续领取原申请');
@@ -161,7 +217,8 @@ describe('Agent public bootstrap through the real auth gate', () => {
     expect(metadata.status).toBe(200);
     const receipt = await metadata.json();
     expect(receipt).toMatchObject({ target: { kind: 'existing', projectId: 'proj-a' }, designAccess: 'read',
-      minCliVersion: '0.26.30', cliVersion: shippedCliVersion, skills: ['cds-build'] });
+      minCliVersion: '0.26.30', cliVersion: shippedCliVersion, skills: ['cds-build'],
+      designCapture: { paths: ['/design', '/release-center'] } });
     expect([...receipt.installedSkills].sort()).toEqual([...distributedSkills].sort());
     expect(receipt).not.toHaveProperty('authorizationKey');
   });
@@ -198,7 +255,7 @@ describe('Agent public bootstrap through the real auth gate', () => {
     }
     expect(manifest.files['cds/cli/cdscli.py']).toMatch(/^[0-9a-f]{64}$/);
     expect(manifest.files['cds/reference/api.md']).toMatch(/^[0-9a-f]{64}$/);
-    for (const file of ['cds/cli/preview_apollo.py', 'cds/cli/preview_apollo.cjs', 'cds/reference/preview-apollo.md']) {
+    for (const file of ['cds/cli/preview_apollo.py', 'cds/cli/preview_apollo.cjs', 'cds/reference/preview-apollo.md', 'cds/reference/visual-contrast-workflow.md']) {
       const content = execFileSync('tar', ['-xzOf', '-', `skills/${file}`], { input: archive });
       expect(manifest.files[file]).toBe(createHash('sha256').update(content).digest('hex'));
     }
@@ -216,6 +273,11 @@ describe('Agent public bootstrap through the real auth gate', () => {
     expect(instructions).toMatch(/setup-check[^\n]*--skills cds-build --design-access feedback/);
     expect(instructions).toMatch(/connect[^\n]*--design-access feedback/);
     expect(instructions).toContain('批准实施反馈');
+    expect(instructions).toMatch(/setup-check[^\n]*--design-access implementation/);
+    expect(instructions).toContain('permissions.implementation');
+    const lifecycle = execFileSync('tar', ['-xzOf', '-', 'skills/cds/reference/project-lifecycle.md'], { input: archive, encoding: 'utf8' });
+    expect(lifecycle).toContain('capture.routeSupported');
+    expect(lifecycle).toContain('不要把菜单里的所有功能都申请一遍');
     expect(instructions).toContain('design_scope_required');
     expect(instructions).toContain('凭据已吊销时停止申请');
     expect(instructions).toContain('验收写权限');
@@ -284,6 +346,7 @@ describe('Agent public bootstrap through the real auth gate', () => {
     const guide = await (await fetch(`${origin}/api/agent/setup.md?target=new&skills=cds-project-scan`)).text();
     expect(guide).toContain('connect --host');
     expect(guide).toContain('--new-project --create-project');
+    expect(guide).not.toMatch(/--device-code|--recover|--collaboration/);
     expect(guide).toContain('返回的 projectId 再次执行自检');
   });
 

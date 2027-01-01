@@ -19,6 +19,7 @@ import fs from 'node:fs';
 import { worktreePathActivity } from './worktree-path-activity.js';
 import { serviceRuntimeRefs } from './service-runtime.js';
 import { customProbeTargetId } from './uptime-custom-monitor.js';
+import type { ReleaseOrder } from '../domain/release-order.js';
 import type {
   DbLedgerEntry,
   CdsState,
@@ -42,6 +43,8 @@ import type {
   UserCredential,
   ProjectGrant,
   AccessRequest,
+  AccessInboxItem,
+  TaskAccessRequest,
   IdentityConnection,
   CustomEnvStore,
   ConfigSnapshot,
@@ -85,6 +88,7 @@ import { sealToken, unsealToken, isSealedSecret } from '../infra/secret-seal.js'
 import { pruneWebhookDeliveries, WEBHOOK_DELIVERY_GLOBAL_MAX } from './webhook-delivery-retention.js';
 import { sanitizeProfileOverride, resolveEffectiveProfile } from './container.js';
 import { normalizeCacheHostPath, resolveCacheBase } from './cache-paths.js';
+import { reportHasVideo, reportHasVideoAsync } from './report-video.js';
 import { createReportObjectStore, type ReportObjectStore } from './report-object-store.js';
 import { retireGeneratedCatalogCaches, mergeRetiredCatalogCaches } from './cache-catalog.js';
 import { isLegacySelfCache } from './legacy-self-cache.js';
@@ -116,7 +120,7 @@ import {
   selectReleasePreflightsToPrune,
   selectReleaseRunsToPrune,
 } from './release-retention.js';
-import { credentialUsability, hasProjectKeyGrant, slideExpiry, PROJECT_CREDENTIAL_TTL_DAYS } from './identity.js';
+import { credentialUsability, hasProjectKeyGrant, slideExpiry, PROJECT_CREDENTIAL_TTL_DAYS, USER_CREDENTIAL_TTL_DAYS } from './identity.js';
 import { isHumanProjectGrantUpdatePending, recoverInterruptedHumanAccessUpdates, supportsHumanProjectGrant } from './human-project-access.js';
 import { deriveInfraCredentialEnv } from './infra-credential-env.js';
 import { resolveEnvTemplates, resolveCommandTemplate } from './compose-parser.js';
@@ -173,6 +177,9 @@ const SYSTEM_PROJECT_ID = '__system__';
  * 只在「本方法确定只改了 global rest」的 mutator 上使用。
  */
 const HINT_GLOBAL: StateSaveHint[] = [{ kind: 'global' }];
+// 仅运行状态变化可复用已确认的验收报告、评审和配置快照，未知范围仍用 HINT_GLOBAL。
+const HINT_RUNTIME: StateSaveHint[] = [{ kind: 'global', globalChange: 'runtime' }];
+const HINT_ACCESS_TIMES: StateSaveHint[] = [{ kind: 'global', globalChange: 'accessTimes' }];
 const HINT_SELF_UPDATE_HISTORY: StateSaveHint[] = [{ kind: 'selfUpdateHistory' }];
 
 /**
@@ -437,6 +444,16 @@ export class StateService {
    * 幽灵报告。未配置对象存储时它 isConfigured()=false，写入方如实标 storage='local'。
    */
   private reportObjects: ReportObjectStore = createReportObjectStore();
+  private readonly reportWrites = new Map<string, Promise<void>>();
+  private lastVideoDetectionFailure?: number;
+
+  reportVideoDetectionFailedSince(since: number): boolean {
+    return this.lastVideoDetectionFailure !== undefined && this.lastVideoDetectionFailure >= since;
+  }
+
+  isReportWritePending(id: string): boolean {
+    return this.reportWrites.has(id);
+  }
   /** Project slug derived from repoRoot directory name, used for cache isolation */
   readonly projectSlug: string;
   /**
@@ -1137,8 +1154,11 @@ export class StateService {
     // mongo-split 后端据此只克隆/diff 被点名的实体。**hint 必须完整覆盖本次
     // save 前的全部变更**，拿不准就不传（退化为全量快照，永远安全）。
     // 未到日志批次阈值的发布尾部仍在内存；一次实体级保存不能把它误当已落盘。
-    let completeHints = this.pendingReleaseLogLines > 0 && hints?.length && !hints.some(hint => hint.kind === 'global')
-      ? [...hints, ...HINT_GLOBAL] : hints;
+    const hasDrafts = this.profileStorageDrafts.size > 0 || this.storageProvisionDrafts.size > 0;
+    // 正在提交的存储声明须和其他变更一起保存，即使本次仅更新访问时间。
+    let completeHints = hints;
+    if (hints?.length && hasDrafts) completeHints = [...hints, ...HINT_GLOBAL];
+    else if (hints?.length && this.pendingReleaseLogLines > 0) completeHints = [...hints, ...HINT_RUNTIME];
     let snapshot = this.state;
     if (this.storageProvisionDrafts.size) {
       const publications = {...snapshot.storageProvisionPublications}, births = {...snapshot.storageBirths};
@@ -1161,8 +1181,6 @@ if(this.profileStorageDrafts.size){
  }
  snapshot={...snapshot,profileStorageBindings:bindings,profileStoragePublications:publications,storageBirths:births};
 }
-// In-flight storage projections must accompany unrelated entity snapshots.
-if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeHints?.length&&!completeHints.some(h=>h.kind==='global'))completeHints=[...completeHints,...HINT_GLOBAL];
 
     this.backingStore.save(snapshot, completeHints);
     // 这一次物理写已经把内存里攒着的发布日志一并带出去了，攒批计数必须在这里归零。
@@ -1463,7 +1481,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     const idx = this.state.scheduledJobs.findIndex((item) => item.id === job.id);
     if (idx >= 0) this.state.scheduledJobs[idx] = job;
     else this.state.scheduledJobs.push(job);
-    this.save(HINT_GLOBAL);
+    this.save(HINT_RUNTIME);
     return job;
   }
 
@@ -1472,7 +1490,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     const before = this.state.scheduledJobs.length;
     this.state.scheduledJobs = this.state.scheduledJobs.filter((job) => job.id !== id);
     if (before === this.state.scheduledJobs.length) return false;
-    this.save(HINT_GLOBAL);
+    this.save(HINT_RUNTIME);
     return true;
   }
 
@@ -1590,7 +1608,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     if (fill(keptLive)) fill(keptOrphan);
     this.state.scheduledJobRuns = bounded
       .sort((a, b) => Date.parse(b.queuedAt) - Date.parse(a.queuedAt));
-    this.save(HINT_GLOBAL);
+    this.save(HINT_RUNTIME);
     return run;
   }
 
@@ -3370,7 +3388,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
   addServiceDeployment(deployment: ServiceDeployment): void {
     if (!this.state.serviceDeployments) this.state.serviceDeployments = {};
     this.state.serviceDeployments[deployment.id] = deployment;
-    this.save(HINT_GLOBAL);
+    this.save(HINT_RUNTIME);
   }
 
   /**
@@ -3391,7 +3409,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
       phase: entry.phase,
     });
     dep.seq = (dep.seq || 0) + 1;
-    this.save(HINT_GLOBAL);
+    this.save(HINT_RUNTIME);
     return dep;
   }
 
@@ -3401,7 +3419,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     if (!dep) throw new Error(`ServiceDeployment not found: ${id}`);
     const merged = { ...dep, ...fields, id, logs: dep.logs };
     this.state.serviceDeployments[id] = merged;
-    this.save(HINT_GLOBAL);
+    this.save(HINT_RUNTIME);
     return merged;
   }
 
@@ -3480,7 +3498,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     const kept = [observation, ...(monitor.observations || [])].slice(0, MAX_OBSERVATIONS);
     monitor.observations = kept;
     monitor.updatedAt = new Date().toISOString();
-    this.save(HINT_GLOBAL);
+    this.save(HINT_RUNTIME);
   }
 
   getMonitorSubscriptions(): NonNullable<CdsState['monitorSubscriptions']> {
@@ -3505,7 +3523,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
 
   setMonitorNotifications(settings: import('./alarm-route.js').MonitorNotificationSettings): void {
     this.state.monitorNotifications = structuredClone(settings);
-    this.save(HINT_GLOBAL);
+    this.save(HINT_RUNTIME);
   }
 
   async recordMcpMonitorAudit(evidence: import('./mcp-monitor.js').McpCallEvidence): Promise<void> {
@@ -3565,13 +3583,13 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     if (!existing) (this.state.monitorSubscriptions ??= {})[customProbeTargetId(saved)] ??= {
       subscribed: saved.enabled !== false, updatedAt: now, updatedBy: saved.createdBy || 'registered-monitor',
     };
-    this.save(HINT_GLOBAL);
+    this.save(HINT_RUNTIME);
     return saved;
   }
 
   removeUptimeMonitor(id: string): boolean {
     if (!this.deleteUptimeMonitorState(id)) return false;
-    this.save(HINT_GLOBAL);
+    this.save(HINT_RUNTIME);
     return true;
   }
 
@@ -3625,8 +3643,13 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
   saveReleaseBatch(batch: import('../domain/release-batch.js').ReleaseBatch): void {
     this.state.releaseBatches ||= {};
     this.state.releaseBatches[batch.id] = structuredClone(batch);
-    this.save(HINT_GLOBAL);
+    this.save(HINT_RUNTIME);
   }
+
+  /** 发布单存在自己的集合里，这里只接一个读口，给分支保护判断用。 */
+  private releaseOrderSource?: (projectId?: string) => ReleaseOrder[];
+  attachReleaseOrders(source: (projectId?: string) => ReleaseOrder[]): void { this.releaseOrderSource = source; }
+  getReleaseOrders(projectId?: string): ReleaseOrder[] { return this.releaseOrderSource?.(projectId) ?? []; }
 
   getReleaseGovernance(): import('../domain/release-governance.js').ReleaseGovernanceState {
     return structuredClone(this.state.releaseGovernance || { authorizations: {}, attempts: [], mergeBacks: {} });
@@ -3664,7 +3687,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     };
     this.state.releaseRuns[run.releaseId] = enriched;
     this.pruneReleaseRuns(enriched.targetId);
-    this.save(HINT_GLOBAL);
+    this.save(HINT_RUNTIME);
     return enriched;
   }
 
@@ -3683,7 +3706,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
       firstEventSeq: current.firstEventSeq,
     };
     this.state.releaseRuns[id] = merged;
-    this.save(HINT_GLOBAL);
+    this.save(HINT_RUNTIME);
     return merged;
   }
 
@@ -3720,7 +3743,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     })) {
       this.lastReleaseLogSaveAtMs = nowMs;
       // hint 让 mongo-split 免于克隆 branches/deploymentRuns 等大 kind。
-      this.save(HINT_GLOBAL);
+      this.save(HINT_RUNTIME);
     } else {
       this.scheduleReleaseLogFlush();
     }
@@ -3749,7 +3772,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     }
     if (this.pendingReleaseLogLines <= 0) return;
     this.lastReleaseLogSaveAtMs = Date.now();
-    this.save(HINT_GLOBAL);
+    this.save(HINT_RUNTIME);
   }
 
   /**
@@ -3791,7 +3814,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     if (!this.state.releasePreflights) this.state.releasePreflights = {};
     this.state.releasePreflights[record.id] = record;
     this.pruneReleasePreflights(record.targetId);
-    this.save(HINT_GLOBAL);
+    this.save(HINT_RUNTIME);
     return record;
   }
 
@@ -4018,7 +4041,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     const entry = (this.state.principals || []).find((p) => p.id === id);
     if (!entry) return;
     entry.lastSeenAt = new Date().toISOString();
-    try { this.save(HINT_GLOBAL); } catch { /* best-effort */ }
+    try { this.save(HINT_ACCESS_TIMES); } catch { /* best-effort */ }
   }
 
   getUserCredentials(): UserCredential[] {
@@ -4059,7 +4082,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     if (!entry) return;
     entry.lastUsedAt = new Date().toISOString();
     if (newExpiresAt) entry.expiresAt = newExpiresAt;
-    try { this.save(HINT_GLOBAL); } catch { /* best-effort */ }
+    try { this.save(HINT_ACCESS_TIMES); } catch { /* best-effort */ }
   }
 
   /** 记一次签发（签发留痕：留痕是这套设计唯一的安全收益，看不见就等于没留）。 */
@@ -4193,6 +4216,18 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
         return { usable: false, reason: principalCheck.reason === 'principal-missing' ? 'principal-missing' : principalCheck.reason === 'principal-disabled' ? 'principal-disabled' : principalCheck.reason === 'revoked' ? 'revoked' : 'expired' };
       }
       if (!hasProjectKeyGrant(this.state.projectGrants || [], entry, projectId)) return { usable: false, reason: 'grant-revoked' };
+      // The user's device may have been disconnected before the child keys were persisted.
+      if (entry.issuedByCredentialId) {
+        const device = this.getUserCredentials().find(c => c.id === entry.issuedByCredentialId);
+        if (!device && entry.issuedVia === 'device-recovery') return { usable: false, reason: 'revoked' };
+        if (device?.memberScoped) {
+          if (device.principalId !== entry.principalId || !device.projectIds?.includes(projectId)) {
+            return { usable: false, reason: 'grant-revoked' };
+          }
+          const parent = credentialUsability(device, principal, now, true);
+          if (!parent.usable) return parent;
+        }
+      }
     }
     return { usable: true };
   }
@@ -4254,8 +4289,19 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     const project = (this.state.projects || []).find((p) => p.id === projectId);
     const entry = project?.agentKeys?.find((k) => k.id === keyId);
     if (!entry) return;
+    const now = Date.now();
+    // 成员日常只用项目 Key，这也算原设备活跃。只更新该连接，不续签普通用户级凭据。
+    const device = entry.principalId && entry.issuedByCredentialId
+      ? this.getUserCredentials().find(c => c.id === entry.issuedByCredentialId && c.memberScoped)
+      : undefined;
+    if (device && !this.agentKeyUsability(projectId, entry, now).usable) return;
     const previousExpiry = entry.expiresAt;
-    entry.lastUsedAt = new Date().toISOString();
+    entry.lastUsedAt = new Date(now).toISOString();
+    if (device) {
+      device.lastUsedAt = entry.lastUsedAt;
+      const next = slideExpiry(device.expiresAt, USER_CREDENTIAL_TTL_DAYS, now);
+      if (next) device.expiresAt = next;
+    }
     // 「用即续」必须在这里兑现：只更新 lastUsedAt 而不推 expiresAt，一直在干活的
     // Agent 也会在第 30 天被锁在门外，而文档与界面都写着用一次就续期。
     // 存量密钥没有 expiresAt —— 不给它凭空造一个，否则等于给永不过期的密钥
@@ -4263,12 +4309,15 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     // 用户签发时选定的固定到期日（expiryMode='fixed'）不续期：那是用户的明确
     // 决定，续期等于让「7 天后失效」在每次使用后又推迟 30 天，永远不会失效。
     if (entry.expiresAt && entry.expiryMode !== 'fixed') {
-      const next = slideExpiry(entry.expiresAt, PROJECT_CREDENTIAL_TTL_DAYS);
+      const next = slideExpiry(entry.expiresAt, PROJECT_CREDENTIAL_TTL_DAYS, now);
       if (next) entry.expiresAt = next;
     }
     // Save is best-effort — a failed save here shouldn't block the request.
     try {
-      this.save([{ kind: 'projects', id: projectId, ...(previousExpiry === entry.expiresAt ? { projectKeyUsed: keyId } : {}) }]);
+      this.save([
+        { kind: 'projects', id: projectId, ...(previousExpiry === entry.expiresAt ? { projectKeyUsed: keyId } : {}) },
+        ...(device ? HINT_ACCESS_TIMES : []),
+      ]);
     } catch { /* ignore */ }
   }
 
@@ -4303,9 +4352,20 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     this.save(HINT_GLOBAL);
   }
 
-  /** 申请者离线后仍关闭过期审批与未领取的一次授权，清除待交付明文。 */
+  addTaskAccessRequest(item: TaskAccessRequest): void {
+    (this.state.taskAccessRequests ??= []).push(item);
+    this.save(HINT_GLOBAL);
+  }
+
+  /** 申请者离线后仍关闭过期任务和一次建项目授权，清除待交付明文。 */
   expireBootstrapAccessRequests(now = Date.now()): void {
     const expiredIds: string[] = [];
+    for (const item of this.state.taskAccessRequests || []) {
+      if (!['pending', 'approved'].includes(item.status) || Date.parse(item.expiresAt || '') > now) continue;
+      item.status = 'expired';
+      item.decidedAt ??= new Date(now).toISOString();
+      expiredIds.push(item.id);
+    }
     for (const item of this.state.accessRequests || []) {
       if (item.kind !== 'bootstrap' || item.createdProject
         || !['pending', 'approved'].includes(item.status)) continue;
@@ -4329,22 +4389,34 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     }
   }
 
-  listAccessRequests(): AccessRequest[] {
-    return this.state.accessRequests || [];
+  listAccessRequests(): AccessInboxItem[] {
+    const legacy = this.state.accessRequests || [];
+    const tasks = this.state.taskAccessRequests || [];
+    return tasks.length ? [...legacy, ...tasks].sort((a, b) => a.createdAt.localeCompare(b.createdAt)) : legacy;
   }
 
   /** 某项目当前 pending 的授权申请数,用于免密发起的限量防刷。 */
   countPendingAccessRequests(projectId: string): number {
-    return (this.state.accessRequests || []).filter(
-      (r) => r.projectId === projectId && r.status === 'pending',
-    ).length;
+    const pending = (r: AccessRequest) => r.projectId === projectId && r.status === 'pending';
+    return (this.state.accessRequests || []).filter(pending).length
+      + (this.state.taskAccessRequests || []).filter(pending).length;
   }
 
-  getAccessRequest(id: string): AccessRequest | undefined {
-    return (this.state.accessRequests || []).find((r) => r.id === id);
+  getAccessRequest(id: string): AccessInboxItem | undefined {
+    return this.state.accessRequests?.find(r => r.id === id) ?? this.state.taskAccessRequests?.find(r => r.id === id);
   }
 
-  updateAccessRequest(id: string, updates: Partial<AccessRequest>): void {
+  updateAccessRequest(id: string, updates: Partial<AccessInboxItem>): void {
+    const task = this.state.taskAccessRequests?.find(r => r.id === id);
+    if (task) {
+      // A decision may update lifecycle fields only. The target, proof and original purpose are immutable.
+      const allowed = ['status', 'decidedAt', 'decidedBy', 'approvedByAccountId', 'expiresAt', 'deliveredAt',
+        'closedAt', 'closedBy', 'rejectReason'];
+      if (Object.keys(updates).some(k => !allowed.includes(k))) throw new Error('Invalid task authorization update');
+      Object.assign(task, updates);
+      this.save(HINT_GLOBAL);
+      return;
+    }
     const list = this.state.accessRequests || [];
     const idx = list.findIndex((r) => r.id === id);
     if (idx === -1) throw new Error(`Access request '${id}' not found`);
@@ -4354,17 +4426,19 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
 
   /** Drop decided access requests older than olderThanMs. Returns dropped count. */
   pruneAccessRequests(olderThanMs: number): number {
-    const list = this.state.accessRequests;
-    if (!list || list.length === 0) return 0;
     const now = Date.now();
-    const kept = list.filter((r) => {
-      if (r.status === 'pending') return true;
-      if (!r.decidedAt) return true;
-      return now - new Date(r.decidedAt).getTime() < olderThanMs;
-    });
-    const dropped = list.length - kept.length;
+    const keep = (r: AccessRequest) => r.status === 'pending' || !r.decidedAt
+      || now - new Date(r.decidedAt).getTime() < olderThanMs;
+    const legacy = this.state.accessRequests;
+    const tasks = this.state.taskAccessRequests;
+    const keptLegacy = legacy?.filter(keep);
+    const keptTasks = tasks?.filter(keep);
+    const dropped = (legacy?.length ?? 0) - (keptLegacy?.length ?? 0)
+      + (tasks?.length ?? 0) - (keptTasks?.length ?? 0);
     if (dropped > 0) {
-      this.state.accessRequests = kept;
+      if (keptLegacy) this.state.accessRequests = keptLegacy;
+      if (keptTasks?.length) this.state.taskAccessRequests = keptTasks;
+      else delete this.state.taskAccessRequests;
       this.save(HINT_GLOBAL);
     }
     return dropped;
@@ -4453,7 +4527,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     const entry = (this.state.globalAgentKeys || []).find((k) => k.id === keyId);
     if (!entry) return;
     entry.lastUsedAt = new Date().toISOString();
-    try { this.save(HINT_GLOBAL); } catch { /* ignore */ }
+    try { this.save(HINT_ACCESS_TIMES); } catch { /* ignore */ }
   }
 
   // ── Pending imports (agent-submitted CDS compose awaiting approval) ──
@@ -5679,7 +5753,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     while (list.length > StateService.AGENT_REQUEST_HISTORY_MAX) list.shift();
     this.state.agentRequestHistory = list;
     try {
-      this.save(HINT_GLOBAL);
+      this.save(HINT_RUNTIME);
     } catch (err) {
       console.warn('[state] recordAgentRequest save failed:', (err as Error).message);
     }
@@ -5702,7 +5776,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     for (const stale of overflow) delete reservations[stale.id];
     this.state.agentSessionReservations = reservations;
     try {
-      this.save(HINT_GLOBAL);
+      this.save(HINT_RUNTIME);
     } catch (error) {
       this.state.agentSessionReservations = previous;
       throw error;
@@ -5716,7 +5790,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     delete reservations[id];
     this.state.agentSessionReservations = reservations;
     try {
-      this.save(HINT_GLOBAL);
+      this.save(HINT_RUNTIME);
     } catch (error) {
       this.state.agentSessionReservations = previous;
       throw error;
@@ -5871,7 +5945,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     store.buckets[key] = next;
     this.state.deployDurationSamples = store;
     try {
-      this.save(HINT_GLOBAL);
+      this.save(HINT_RUNTIME);
     } catch (err) {
       console.warn('[state] recordDeployDuration save failed:', (err as Error).message);
     }
@@ -5934,7 +6008,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     store.buckets[key] = next;
     this.state.releaseDurationSamples = store;
     try {
-      this.save(HINT_GLOBAL);
+      this.save(HINT_RUNTIME);
     } catch (err) {
       console.warn('[state] recordReleaseDuration save failed:', (err as Error).message);
     }
@@ -6350,7 +6424,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
       if (existing) existing.lastObservedAt = date;
       else this.state.legacyDataCases.push({ ...observation, id, firstObservedAt: date, lastObservedAt: date, status: 'needs-owner' });
     }
-    if (observations.length) this.save(HINT_GLOBAL);
+    if (observations.length) this.save(HINT_RUNTIME);
   }
 
   confirmLegacyDataCase(id: string, disposition: 'business-data' | 'ephemeral-test' | 'unknown', confirmedBy: string, note: string) {
@@ -7100,6 +7174,14 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     }
   }
 
+  /** 回填只读权威正文。对象读取失败不能用过期缓存代替，也不创建或刷新缓存。 */
+  async readReportForVideoBackfill(meta: AcceptanceReportMeta, signal: AbortSignal): Promise<string | undefined> {
+    if (meta.storage === 'object' || meta.objectKey) {
+      return meta.objectKey ? (await this.reportObjects.get(meta.objectKey, signal)) ?? undefined : undefined;
+    }
+    return fs.promises.readFile(this.reportFilePath(meta), { encoding: 'utf8', signal });
+  }
+
   /**
    * Async variant of readAcceptanceReportContent — offloads disk I/O to the
    * libuv threadpool instead of blocking the event loop. peer-sync export builds
@@ -7328,7 +7410,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
      */
     createdAt?: string;
   }): AcceptanceReportMeta {
-    const meta = this.buildAcceptanceReportMeta(input);
+    const meta = this.buildAcceptanceReportMeta(input, reportHasVideo(input.content, input.format));
     fs.mkdirSync(this.getReportsBase(), { recursive: true });
     fs.writeFileSync(this.reportFilePath(meta), input.content, 'utf-8');
     // 同步路径只剩首启种子数据在用（对象存储是异步的，塞不进同步签名）。
@@ -7340,6 +7422,17 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     return meta;
   }
 
+  /** 识别结果独立于正文是否成功归档。null 表示识别失败，不能写成 false。 */
+  private async videoForReportWrite(content: string, format: 'html' | 'md'): Promise<boolean | null> {
+    try {
+      return await reportHasVideoAsync(content, format);
+    } catch {
+      this.lastVideoDetectionFailure = Date.now();
+      console.warn('[reports] 视频识别失败，标记留空。请检查解析线程并在恢复后重新统计缺失标记。');
+      return null;
+    }
+  }
+
   /**
    * Async variant of createAcceptanceReport — HTTP 请求路径必须用这个
    * （报告 HTML 可达 MB 级，同步写会阻塞单进程服务器）。
@@ -7347,7 +7440,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
   async createAcceptanceReportAsync(
     input: Parameters<StateService['createAcceptanceReport']>[0],
   ): Promise<AcceptanceReportMeta> {
-    const meta = this.buildAcceptanceReportMeta(input);
+    const meta = this.buildAcceptanceReportMeta(input, await this.videoForReportWrite(input.content, input.format));
     // 顺序是有讲究的：先把正文写进对象存储，成功了才落元数据。
     // 反过来（先落元数据后传正文）一旦上传失败，就又造出一条点不开的幽灵记录——
     // 正是这次要根除的形状。上传抛错就整个归档失败，让调用方知道没存上。
@@ -7409,6 +7502,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
   /** create 的元数据构建（sync/async 变体共享，无 IO）。 */
   private buildAcceptanceReportMeta(
     input: Parameters<StateService['createAcceptanceReport']>[0],
+    hasVideo: boolean | null,
   ): AcceptanceReportMeta {
     if (!this.state.acceptanceReports) this.state.acceptanceReports = [];
     const now = new Date().toISOString();
@@ -7430,6 +7524,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
       branchId: input.branchId ?? null,
       folderId,
       sizeBytes: Buffer.byteLength(input.content, 'utf8'),
+      ...(hasVideo === null ? {} : { hasVideo }),
       verdict: input.verdict ?? null,
       tier: input.tier ?? null,
       defectCounts: input.defectCounts ?? null,
@@ -7478,6 +7573,11 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     const meta = this.getAcceptanceReport(id);
     if (!meta) return null;
     const previousPath = this.reportFilePath(meta);
+    let hasVideo: boolean | null | undefined;
+    if (updates.content !== undefined || (updates.format !== undefined && updates.format !== meta.format)) {
+      const source = updates.content ?? this.readAcceptanceReportContent(id);
+      hasVideo = source === undefined ? null : reportHasVideo(source, updates.format ?? meta.format);
+    }
     if (typeof updates.title === 'string') meta.title = updates.title;
     let formatChanged = false;
     if (updates.format !== undefined && updates.format !== meta.format) {
@@ -7506,7 +7606,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
         fs.renameSync(previousPath, nextPath);
       }
     }
-    this.applyAcceptanceReportFieldUpdates(meta, updates);
+    this.applyAcceptanceReportFieldUpdates(meta, updates, hasVideo);
     this.save(HINT_GLOBAL);
     return meta;
   }
@@ -7519,29 +7619,51 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     id: string,
     updates: Parameters<StateService['updateAcceptanceReport']>[1],
   ): Promise<AcceptanceReportMeta | null> {
-    const meta = this.getAcceptanceReport(id);
-    if (!meta) return null;
-    const previousPath = this.reportFilePath(meta);
-    /*
-     * meta 就是 state 里那个**活对象**。下面任何一步抛出，路由会回 500 且不 save()，
-     * 但内存里的它已经被改过了：同一个进程里后续的列表与详情会读到那个被拒绝的标题；
-     * 格式更糟，reportFilePath 跟着扩展名走，本地缓存会去找另一个扩展名的文件、
-     * 或者拿旧对象配上新 MIME 端出去（Codex review 抓到）。
-     * 所以先拍一张快照，IO 段失败就整组回滚，让内存回到这次 PATCH 之前。
-     */
-    const before = {
-      title: meta.title, format: meta.format,
-      objectKey: meta.objectKey, storage: meta.storage, sizeBytes: meta.sizeBytes,
-    };
+    // 同一报告从取当前格式到保存标记都要按序执行。后续请求只等待完成，不继承前次错误。
+    const previous = this.reportWrites.get(id);
+    let release!: () => void;
+    const pending = new Promise<void>(resolve => { release = resolve; });
+    this.reportWrites.set(id, pending);
     try {
-      await this.rewriteAcceptanceReportPayloadAsync(meta, updates, previousPath);
-    } catch (err) {
-      Object.assign(meta, before);
-      throw err;
+      if (previous) await previous;
+      const meta = this.getAcceptanceReport(id);
+      if (!meta) return null;
+      const previousPath = this.reportFilePath(meta);
+      let hasVideo: boolean | null | undefined;
+      // 同一段代码在 HTML 中是播放器，在 Markdown 代码围栏里则只是示例。
+      if (updates.content !== undefined || (updates.format !== undefined && updates.format !== meta.format)) {
+        // 仅改格式时，补读正文只用于识别视频，读取失败不应阻止保存格式。
+        const source = updates.content ?? await this.readAcceptanceReportContentAsync(id).catch(() => {
+          this.lastVideoDetectionFailure = Date.now();
+          console.warn('[reports] 切换格式时未能读取正文，视频标记留空。请检查对象存储并在恢复后重新统计缺失标记。');
+          return undefined;
+        });
+        hasVideo = source === undefined ? null : await this.videoForReportWrite(source, updates.format ?? meta.format);
+      }
+      /*
+       * meta 就是 state 里那个**活对象**。下面任何一步抛出，路由会回 500 且不 save()，
+       * 但内存里的它已经被改过了：同一个进程里后续的列表与详情会读到那个被拒绝的标题；
+       * 格式更糟，reportFilePath 跟着扩展名走，本地缓存会去找另一个扩展名的文件、
+       * 或者拿旧对象配上新 MIME 端出去（Codex review 抓到）。
+       * 所以先拍一张快照，IO 段失败就整组回滚，让内存回到这次 PATCH 之前。
+       */
+      const before = {
+        title: meta.title, format: meta.format,
+        objectKey: meta.objectKey, storage: meta.storage, sizeBytes: meta.sizeBytes,
+      };
+      try {
+        await this.rewriteAcceptanceReportPayloadAsync(meta, updates, previousPath);
+      } catch (err) {
+        Object.assign(meta, before);
+        throw err;
+      }
+      this.applyAcceptanceReportFieldUpdates(meta, updates, hasVideo);
+      this.save(HINT_GLOBAL);
+      return meta;
+    } finally {
+      release();
+      if (this.reportWrites.get(id) === pending) this.reportWrites.delete(id);
     }
-    this.applyAcceptanceReportFieldUpdates(meta, updates);
-    this.save(HINT_GLOBAL);
-    return meta;
   }
 
   /** 异步更新的 IO 段：改标题/格式、重写正文、清理旧对象与旧缓存。抛出即由调用方回滚。 */
@@ -7599,7 +7721,10 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
   private applyAcceptanceReportFieldUpdates(
     meta: AcceptanceReportMeta,
     updates: Parameters<StateService['updateAcceptanceReport']>[1],
+    hasVideo: boolean | null | undefined,
   ): void {
+    if (hasVideo === null) delete meta.hasVideo;
+    else if (hasVideo !== undefined) meta.hasVideo = hasVideo;
     if (updates.classification !== undefined) meta.classification = updates.classification;
     if (updates.monitorEvent !== undefined) meta.monitorEvent = updates.monitorEvent;
     if (updates.verdict !== undefined) meta.verdict = updates.verdict;

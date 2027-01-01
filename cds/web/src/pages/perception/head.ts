@@ -1,6 +1,7 @@
+import { fieldCaption } from './meters';
 import type { ReadingFrame, Playback, Replay } from './story';
 import type { Paint } from './ink';
-import type { Drawing } from './network';
+import type { Drawing } from './replayNetwork';
 import { PI } from './ink';
 import { time, clamp, pad, ease, duration, stageTimes, fmt } from './story';
 export function header(P: Paint, model: Replay, state: ReadingFrame, ui: Playback, draw: Drawing) {
@@ -113,54 +114,22 @@ export function header(P: Paint, model: Replay, state: ReadingFrame, ui: Playbac
   line(m, top, w - m, top, hair, 1, 1.32);
 }
 export function caption(P: Paint, model: Replay, state: ReadingFrame, ui: Playback, draw: Drawing) {
-  const { c, L, rect, line, label, ink, bg, mute, text, cl, active, measure } = P;
-  const { pad: m, top, w, gw, gh, phone, desk } = L;
+  const { L, rect, line, mute, cl } = P;
+  const { pad: m, top, gw, gh } = L;
   const { t, stage, title, badge, sub, note, focus, inGap } = state;
-  const hi = focus >= 0 ? focus : state.accent;
-  const bar = inGap ? mute : active[hi],
-    cap = inGap ? mute : text[hi];
-  const z = desk ? 0.89 : phone ? 1.03 : 1;
-  const x = m + 2,
-    y = top + 26 * z,
-    body = note ? 130 * z : 100 * z;
-  const fs = (title.length > 7 ? 35 : 42) * z,
-    ss = (phone ? 18.5 : 17) * z;
-  const field = Math.max(
-    measure(title, fs, 680),
-    measure(badge, 15 * z, 600, true),
-    measure(sub, ss, 500),
-    measure(note, 16 * z, 630, true) + 22 * z,
-  );
-  const width = field + 32 * z,
-    safe = Math.min(gw * 0.7, width + 48);
-  const fade = c.createLinearGradient(x, y, x + safe, y);
-  fade.addColorStop(0, bg);
-  fade.addColorStop(0.84, bg + 'f3');
-  fade.addColorStop(1, bg + '00');
-  rect(x - 1, y - 5, safe, body + 7, fade, 0.98);
-  rect(x, y, 3.6 * z, body, bar);
   const shift = ui.reduce ? 0 : 6 * (1 - ease((t - stageTimes[stage]) / 0.35));
-  label(badge, x + 15 * z, y + 12 * z, 15 * z, cap, 680, 'left', true);
-  label(title, x + 14 * z + shift, y + 52 * z, fs, ink, 705);
-  label(sub, x + 15 * z, y + 87 * z, ss, mute, 510);
-  if (note) {
-    const a = 16.1 * z;
-    const wid = measure(note, a, 620, true) + 24 * z;
-    rect(x, y + 102 * z, wid, 29 * z, bar);
-    label(note, x + 11 * z, y + 116 * z, a, P.reverse, 620, 'left', true);
-  }
-  const az = (draw.cam.az * 180) / PI;
-  const f = desk ? 12.5 : phone ? 15.7 : 14.2;
-  const ax = w - m - 9,
-    ay = top + 32 * z;
-  const info = draw.cam.scale.toFixed(2) + '×';
-  label('ZOOM  ' + info, ax, ay, f, mute, 510, 'right', true, 0.92);
-  label('AZ ' + (az >= 0 ? '+' : '') + az.toFixed(1) + '°', ax, ay + 20 * z, f, mute, 510, 'right', true, 0.92);
-  if (ui.pin !== null || ui.zoom !== 1 || ui.shift[0] || ui.shift[1]) {
-    rect(ax - 118, ay + 39 * z, 119, 31 * z, bg, 0.92);
-    label('回到全景 ↗', ax, ay + 54 * z, 15 * z, ink, 620, 'right');
-    P.target('回到全景', ax - 125, ay + 31 * z, 134, 43 * z, 'reset');
-  }
+  const hi = focus >= 0 ? focus : state.accent;
+  fieldCaption(P, {
+    title,
+    badge,
+    sub,
+    note,
+    hi,
+    inGap,
+    shift,
+    cam: draw.cam,
+    canReset: ui.pin !== null || ui.zoom !== 1 || !!ui.shift[0] || !!ui.shift[1],
+  });
   // Sampled memory and service counts drive the two perimeter strips.
   const { samples, max, deployment } = model;
   const N = 237;

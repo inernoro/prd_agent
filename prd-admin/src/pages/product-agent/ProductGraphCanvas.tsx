@@ -11,6 +11,8 @@
  *
  * 数据来自 GET /products/{id}/graph 的全量 nodes/edges，过滤/折叠/追溯均在前端计算。
  */
+import { useIsMobile } from '@/hooks/useBreakpoint';
+import { MobileBottomSheet } from '@/components/mobile/MobileBottomSheet';
 import { useEffect, useMemo, useRef, useState, useCallback, type CSSProperties, type MouseEvent as ReactMouseEvent } from 'react';
 import {
   ReactFlow,
@@ -22,10 +24,14 @@ import {
   Handle,
   Position,
   MarkerType,
+  useNodesInitialized,
   useNodesState,
   useEdgesState,
+  useReactFlow,
+  useStore,
   type Node,
   type Edge,
+  type FitViewOptions,
   type NodeProps,
   type ReactFlowInstance,
 } from '@xyflow/react';
@@ -58,6 +64,8 @@ import {
 } from '@/services/real/productAgent';
 import { defectSeverityTierLabel } from './types';
 import { resolveRequirementStateLabel } from './requirementWorkflowUtils';
+import { activeGraphVersion, mobileGraphRelations, traceTargetY } from './mobileGraphRelations';
+import { arrangeTrace, traceGroup } from './traceLayout';
 
 type NodeType = GraphNode['type'];
 
@@ -73,6 +81,7 @@ const ALL_TYPES = Object.keys(TYPE_META) as NodeType[];
 
 /** 边类型 → 中文关系描述（画在连线中间） */
 const EDGE_LABEL: Record<string, string> = {
+  ownership: '产品归属',
   contains: '包含',
   includes: '关联需求',
   'feature-in-version': '纳入功能',
@@ -192,6 +201,7 @@ function scatterLayout(nodes: LayoutNode[], edges: LayoutEdge[], view: 'card' | 
 /** 定义生成树父子关系的边类型（用于展开/收起）：parent = source，child = target；traces 反向（缺陷是子） */
 function parentChildFromEdge(e: GraphEdge): { parent: string; child: string } | null {
   switch (e.type) {
+    case 'ownership':
     case 'contains':
     case 'includes':
     case 'feature-in-version':
@@ -208,11 +218,38 @@ function idType(id: string): NodeType {
   return id.split(':', 1)[0] as NodeType;
 }
 
+// 320×568 下画布高约 480px，底部需避开工具和自动展开的预览状态条。
+const MOBILE_TRACE_PADDING = { x: 0.12, top: '12px', bottom: '24%' } as const;
+
+// 等画布量完节点再定位，之后由用户自由缩放。
+function TraceFocus({ options }: { options: FitViewOptions }) {
+  const flow = useReactFlow();
+  const measured = useNodesInitialized();
+  const width = useStore(state => state.width);
+  const height = useStore(state => state.height);
+  useEffect(() => {
+    if (!measured || !width || !height || !flow.viewportInitialized) return;
+    const frame = requestAnimationFrame(() => { void flow.fitView(options); });
+    return () => cancelAnimationFrame(frame);
+  }, [flow, options, measured, width, height]);
+  return null;
+}
+
 function ProductGraphInner({ productId, overview, focusNodeId }: { productId?: string; overview?: boolean; focusNodeId?: string }) {
   const [raw, setRaw] = useState<{ nodes: GraphNode[]; edges: GraphEdge[] } | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [selected, setSelected] = useState<GraphNode | null>(null);
+  const [selected, setActiveNode] = useState<GraphNode | null>(null);
+  const [drawerFolded, setDrawerFolded] = useState(false);
+  const setSelected = useCallback((node: GraphNode | null) => {
+    setActiveNode(node);
+    setDrawerFolded(false);
+  }, []);
+  const mobile = useIsMobile();
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [showMap, setShowMap] = useState(Boolean(focusNodeId));
+  const drawing = !mobile || showMap;
+  const [nearby, setNearby] = useState<string | null>(null);
 
   // 布局模式：tidy=按类型分列「整理」 / scatter=力导向「离散」(参考 Obsidian)
   const [layout, setLayout] = useState<'tidy' | 'scatter'>('tidy');
@@ -263,7 +300,13 @@ function ProductGraphInner({ productId, overview, focusNodeId }: { productId?: s
     setMode('trace');
     setTraceAnchor(focusNodeId);
     setSelected(target);
-  }, [raw, focusNodeId]);
+  }, [raw, focusNodeId, setSelected]);
+
+  const scopedVersion = activeGraphVersion(versionFilter, keyword);
+  const displayEdges = useMemo(() => {
+    if (!raw) return [];
+    return mobile ? mobileGraphRelations(raw.nodes, raw.edges, overview ? undefined : productId, scopedVersion) : raw.edges;
+  }, [raw, mobile, overview, productId, scopedVersion]);
 
   // ── 派生：邻接表、生成树父子、后代计数 ──
   const derived = useMemo(() => {
@@ -276,7 +319,7 @@ function ProductGraphInner({ productId, overview, focusNodeId }: { productId?: s
         nodeById.set(n.id, n);
         adj.set(n.id, new Set());
       }
-      for (const e of raw.edges) {
+      for (const e of displayEdges) {
         adj.get(e.source)?.add(e.target);
         adj.get(e.target)?.add(e.source);
         const pc = parentChildFromEdge(e);
@@ -296,10 +339,10 @@ function ProductGraphInner({ productId, overview, focusNodeId }: { productId?: s
     };
     for (const id of nodeById.keys()) countDesc(id);
     return { adj, parentOf, childrenOf, descCount, nodeById };
-  }, [raw]);
+  }, [raw, displayEdges]);
 
   // ── 派生：可见集合（折叠 + 过滤）；搜索匹配集合 ──
-  const { visibleIds, matchIds } = useMemo(() => {
+  const { visibleIds: filteredIds, matchIds } = useMemo(() => {
     const vis = new Set<string>();
     const match = new Set<string>();
     if (!raw) return { visibleIds: vis, matchIds: match };
@@ -332,10 +375,10 @@ function ProductGraphInner({ productId, overview, focusNodeId }: { productId?: s
 
     // 版本过滤：以版本为中心 2 跳可达 + 产品根
     let versionScope: Set<string> | null = null;
-    if (versionFilter) {
-      versionScope = new Set<string>([versionFilter]);
+    if (scopedVersion) {
+      versionScope = new Set<string>([scopedVersion]);
       if (effectiveProductId) versionScope.add(`product:${effectiveProductId}`);
-      let frontier = [versionFilter];
+      let frontier = [scopedVersion];
       for (let hop = 0; hop < 2; hop++) {
         const next: string[] = [];
         for (const id of frontier)
@@ -369,11 +412,11 @@ function ProductGraphInner({ productId, overview, focusNodeId }: { productId?: s
       vis.add(n.id);
     }
     return { visibleIds: vis, matchIds: match };
-  }, [raw, derived, typeOn, stateFilter, productFilter, versionFilter, keyword, productId, overview]);
+  }, [raw, derived, typeOn, stateFilter, productFilter, scopedVersion, keyword, productId, overview]);
 
   // ── 追溯集合：从锚点沿关系路径(无向)可达 ──
+  const anchor = traceAnchor ?? hoverAnchor;
   const traceIds = useMemo(() => {
-    const anchor = traceAnchor ?? hoverAnchor; // 固定锚点优先，否则用悬停锚点
     if (!anchor || !raw) return null;
     const reached = new Set<string>([anchor]);
     const queue = [anchor];
@@ -387,20 +430,77 @@ function ProductGraphInner({ productId, overview, focusNodeId }: { productId?: s
       }
     }
     return reached;
-  }, [traceAnchor, hoverAnchor, raw, derived]);
+  }, [anchor, raw, derived]);
+
+  // 手机搜索结果能打开不匹配关键词的关联项。只在看路径时补齐这条关系网，
+  // 返回详情或列表后继续使用原来的搜索范围，不改关键词和筛选条件。
+  const visibleIds = useMemo(() => {
+    if (!mobile || !showMap || !drawerFolded || !keyword.trim() || !traceAnchor || !traceIds) {
+      return filteredIds;
+    }
+    return new Set([...filteredIds, ...traceIds]);
+  }, [mobile, showMap, drawerFolded, keyword, traceAnchor, traceIds, filteredIds]);
 
   // 可见集合 key（仅成员变化才重排版）
   const visibleKey = useMemo(() => Array.from(visibleIds).sort().join('|'), [visibleIds]);
+  const mobileTrace = mobile && drawerFolded && traceAnchor && visibleIds.has(traceAnchor) ? traceAnchor : null;
+  const mobileLayout = mobile ? layout : null;
+  // 只有两个关联节点时，无论切换哪种视图都让两端同时入镜。
+  const tracePair = mobileTrace && traceIds?.size === 2
+    ? displayEdges.find(e => traceIds.has(e.source) && traceIds.has(e.target) && visibleIds.has(e.source) && visibleIds.has(e.target))
+    : undefined;
+  // 悬停只高亮。用户主动追溯时，整理视图按层阅读，离散视图仍能自由探索。
+  const group = layout === 'tidy' ? traceGroup(mobile ? mobileTrace : traceAnchor, traceIds, visibleIds) : undefined;
+  const desktopDrawer = !mobile && !!selected;
+  const focusOptions = useMemo<FitViewOptions | undefined>(() => {
+    if (group) return {
+      nodes: Array.from(group, id => ({ id })),
+      padding: mobile ? { ...MOBILE_TRACE_PADDING, x: '8px' } : desktopDrawer ? { x: 0.1, y: 0.12, right: '320px' } : 0.14,
+      maxZoom: 1.25,
+    };
+    if (mobileTrace) return {
+      nodes: tracePair ? [{ id: tracePair.source }, { id: tracePair.target }] : [{ id: mobileTrace }],
+      padding: MOBILE_TRACE_PADDING, maxZoom: tracePair ? 1.1 : 1.25,
+    };
+  }, [group, desktopDrawer, mobile, mobileTrace, tracePair]);
+  const traceDragged = useRef(false);
+  // 在受控节点收到尺寸时一次更新位置。用户接手后，旋转和缩放不再重排这两个节点。
+  const onTraceNodesChange = useCallback<typeof onNodesChange>((changes) => {
+    onNodesChange(changes);
+    if (traceDragged.current) return;
+    if (group && changes.some(c => c.type === 'dimensions' && group.has(c.id))) {
+      setNodes(current => arrangeTrace(current, displayEdges, group));
+    }
+    if (!tracePair) return;
+    const change = changes.find(c => c.type === 'dimensions' && c.id === tracePair.source);
+    if (change?.type !== 'dimensions' || !change.dimensions) return;
+    const height = change.dimensions.height;
+    setNodes(current => {
+      const target = current.find(n => n.id === tracePair.target);
+      if (!target) return current;
+      const y = traceTargetY(0, height, target.position.y);
+      if (y === target.position.y) return current;
+      return current.map(n => n === target ? { ...n, position: { ...n.position, y } } : n);
+    });
+  }, [group, displayEdges, tracePair, onNodesChange, setNodes]);
 
   // ── 成员/布局：可见集合 / 视图 / 布局模式变化时重建节点与边 ──
   useEffect(() => {
-    if (!raw) return;
+    if (!raw || !drawing) return;
     const visNodes = raw.nodes.filter((n) => visibleIds.has(n.id));
-    const visEdges = raw.edges.filter((e) => visibleIds.has(e.source) && visibleIds.has(e.target));
+    const visEdges = displayEdges.filter((e) => visibleIds.has(e.source) && visibleIds.has(e.target));
     // 位置：整理=按类型分列；离散=力导向有机散布
     const pos = layout === 'scatter'
       ? scatterLayout(visNodes, visEdges, view)
       : tidyLayout(visNodes, view);
+    if (tracePair) {
+      // 离散布局可能在负坐标。把追溯对放在其余节点左侧，略微错开，拖动仍由力导向接管。
+      let left = 0;
+      for (const point of pos.values()) left = Math.min(left, point.x);
+      const offset = layout === 'scatter' ? 32 : 0;
+      pos.set(tracePair.source, { x: left - COL_GAP - offset, y: 0 });
+      pos.set(tracePair.target, { x: left - COL_GAP, y: 2 * ROW_GAP + offset });
+    }
     const rfNodes: Node[] = visNodes.map((n) => {
       const meta = TYPE_META[n.type];
       const desc = derived.descCount.get(n.id) ?? 0;
@@ -410,7 +510,8 @@ function ProductGraphInner({ productId, overview, focusNodeId }: { productId?: s
         // 圆点视图：大小随后代数（重要度），颜色随类型，名称在圆点下方。
         // 缩小整体尺寸（原 16+desc*4 偏大），delay 让各点呼吸错峰、更像活的星图。
         const size = 9 + Math.min(desc, 10) * 2;
-        return { id: n.id, type: 'dot', position: p, data: { label, color: meta.color, size, delay: hashSeed(n.id) * 2.4 }, style: {} };
+        const vertical = group?.has(n.id) || tracePair?.source === n.id || tracePair?.target === n.id;
+        return { id: n.id, type: 'dot', position: p, data: { label, vertical, color: meta.color, size, delay: hashSeed(n.id) * 2.4 }, style: {} };
       }
       return { id: n.id, position: p, data: { label }, style: baseStyle(meta.color) };
     });
@@ -427,15 +528,20 @@ function ProductGraphInner({ productId, overview, focusNodeId }: { productId?: s
         markerEnd: { type: MarkerType.ArrowClosed, width: 11, height: 11, color: 'rgba(255,255,255,0.25)' },
         style: { stroke: 'rgba(255,255,255,0.10)', strokeWidth: 0.8 },
       }));
+    traceDragged.current = false;
     setNodes(rfNodes);
     setEdges(rfEdges);
     // 重排后重新居中适配
-    requestAnimationFrame(() => rfRef.current?.fitView({ duration: 400, padding: 0.2 }));
+    if (!focusOptions) {
+      const frame = requestAnimationFrame(() => rfRef.current?.fitView({ duration: 400, padding: 0.2 }));
+      return () => cancelAnimationFrame(frame);
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [visibleKey, view, layout]);
+  }, [visibleKey, view, layout, drawing, displayEdges, tracePair, group, mobileLayout]);
 
   // ── 样式：搜索/追溯变化时只改样式，不重排版（拖拽位置得以保留）──
   useEffect(() => {
+    if (!drawing) return;
     const kw = keyword.trim();
     const selId = selected?.id ?? null;
     setNodes((ns) =>
@@ -484,7 +590,7 @@ function ProductGraphInner({ productId, overview, focusNodeId }: { productId?: s
       }),
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [traceAnchor, hoverAnchor, traceIds, keyword, matchIds, visibleKey, view, selected]);
+  }, [traceAnchor, hoverAnchor, traceIds, keyword, matchIds, visibleKey, view, layout, selected, drawing, mobileLayout, tracePair, group]);
 
   const onNodeMouseEnter = useCallback((_e: ReactMouseEvent, node: Node) => { setHoverAnchor(node.id); }, []);
   const onNodeMouseLeave = useCallback(() => { setHoverAnchor(null); }, []);
@@ -501,17 +607,23 @@ function ProductGraphInner({ productId, overview, focusNodeId }: { productId?: s
   // 关系分析用：从锚点沿关系(无向)收集整条链的节点 + 边（带关系类型），交给后端补全字段后做 AI 分析
   const buildChain = useCallback((anchorId: string) => {
     if (!raw) return { nodes: [], edges: [] };
+    // 分析沿用服务端关系，不把手机列表补显的产品归属发送给模型。
+    const neighbors = new Map(raw.nodes.map(n => [n.id, new Set<string>()]));
+    for (const edge of raw.edges) {
+      neighbors.get(edge.source)?.add(edge.target);
+      neighbors.get(edge.target)?.add(edge.source);
+    }
     const reached = new Set<string>([anchorId]);
     const q = [anchorId];
     while (q.length) {
       const cur = q.shift()!;
-      for (const nb of derived.adj.get(cur) ?? []) { if (!reached.has(nb)) { reached.add(nb); q.push(nb); } }
+      for (const nb of neighbors.get(cur) ?? []) { if (!reached.has(nb)) { reached.add(nb); q.push(nb); } }
     }
     return {
       nodes: raw.nodes.filter((n) => reached.has(n.id)).map((n) => ({ id: n.id, type: n.type, label: n.label, sub: n.sub ?? null })),
       edges: raw.edges.filter((e) => reached.has(e.source) && reached.has(e.target)).map((e) => ({ source: e.source, target: e.target, type: e.type })),
     };
-  }, [raw, derived]);
+  }, [raw]);
 
   // ── 实时拖拽力导向（离散布局）：拖一个点，关联点经弹簧丝滑跟随（Obsidian 关系图谱效果）──
   const simTick = useCallback(() => {
@@ -568,6 +680,7 @@ function ProductGraphInner({ productId, overview, focusNodeId }: { productId?: s
   }, [setNodes]);
 
   const onNodeDragStart = useCallback((_e: ReactMouseEvent, node: Node) => {
+    traceDragged.current = true;
     if (layout !== 'scatter') return; // 仅离散布局启用力导向跟随；整理布局走普通拖拽
     const pos = new Map<string, SimNode>();
     for (const nd of nodesRef.current) pos.set(nd.id, { x: nd.position.x, y: nd.position.y, vx: 0, vy: 0 });
@@ -599,7 +712,7 @@ function ProductGraphInner({ productId, overview, focusNodeId }: { productId?: s
   useEffect(() => {
     if (simRef.current?.raf) cancelAnimationFrame(simRef.current.raf);
     simRef.current = null;
-  }, [visibleKey, view, layout]);
+  }, [visibleKey, view, layout, drawing, tracePair]);
 
   // 距离过滤选项
   const stateOptions = useMemo(() => {
@@ -635,16 +748,25 @@ function ProductGraphInner({ productId, overview, focusNodeId }: { productId?: s
     );
   }
 
-  return (
-    <div className="h-full min-h-0 flex flex-col px-4 pt-3">
-      <style>{GRAPH_FX_CSS}</style>
-      {/* 控制栏 */}
-      <div className="shrink-0 flex flex-wrap items-center gap-2 px-1 pb-3">
+  const search = (
+        <div className="flex items-center gap-1 px-2 py-1 rounded-md bg-token-nested border border-token-subtle">
+          <Search size={12} className="text-white/40 pa-light-text-secondary" />
+          <input
+            value={keyword}
+            onChange={(e) => setKeyword(e.target.value)}
+            placeholder="搜索定位节点"
+            className="bg-transparent text-[11px] text-white pa-light-text-primary outline-none w-28"
+          />
+        </div>
+  );
+  const controls = (
+      <div className="pa-graph-options shrink-0 flex flex-wrap items-center gap-2 px-1 pb-3">
         {/* 类型过滤 */}
         <div className="flex items-center gap-1">
           {ALL_TYPES.map((t) => (
             <button
               key={t}
+              aria-pressed={typeOn[t]}
               onClick={() => setTypeOn((prev) => ({ ...prev, [t]: !prev[t] }))}
               className="flex items-center gap-1 px-2 py-1 rounded-md text-[11px] border transition-colors"
               style={{
@@ -703,57 +825,94 @@ function ProductGraphInner({ productId, overview, focusNodeId }: { productId?: s
             ))}
           </select>
         )}
-        {/* 搜索 */}
-        <div className="flex items-center gap-1 px-2 py-1 rounded-md bg-token-nested border border-token-subtle">
-          <Search size={12} className="text-white/40 pa-light-text-secondary" />
-          <input
-            value={keyword}
-            onChange={(e) => setKeyword(e.target.value)}
-            placeholder="搜索定位节点"
-            className="bg-transparent text-[11px] text-white pa-light-text-primary outline-none w-28"
-          />
-        </div>
-        {/* 模式切换 */}
-        <button
-          onClick={() => {
-            setMode((m) => (m === 'trace' ? 'collapse' : 'trace'));
-            setTraceAnchor(null);
-          }}
-          className={`flex items-center gap-1 px-2 py-1 rounded-md text-[11px] border ${
-            mode === 'trace' ? 'border-amber-400/60 text-amber-300 bg-amber-400/10' : 'border-token-subtle text-white/50 pa-light-text-secondary hover-bg-soft'
-          }`}
-          title="追溯模式下，点击节点沿关系路径高亮"
-        >
-          <GitFork size={12} /> 追溯模式
-        </button>
-        {/* 视图切换：卡片 / 圆点 */}
-        <div className="flex rounded-md border border-token-subtle overflow-hidden">
-          <button onClick={() => setView('card')} className={`px-2 py-1 text-[11px] ${view === 'card' ? 'bg-token-nested text-white pa-light-text-primary' : 'text-white/45 pa-light-text-secondary hover-bg-soft'}`}>卡片</button>
-          <button onClick={() => setView('dot')} className={`px-2 py-1 text-[11px] ${view === 'dot' ? 'bg-token-nested text-white pa-light-text-primary' : 'text-white/45 pa-light-text-secondary hover-bg-soft'}`}>圆点</button>
-        </div>
-        {/* 布局切换：整理（按类型分列）/ 离散（力导向有机散布） */}
-        <div className="flex rounded-md border border-token-subtle overflow-hidden">
-          <button onClick={() => setLayout('tidy')} className={`px-2 py-1 text-[11px] ${layout === 'tidy' ? 'bg-token-nested text-white pa-light-text-primary' : 'text-white/45 pa-light-text-secondary hover-bg-soft'}`} title="按类型分列排好">整理</button>
-          <button onClick={() => setLayout('scatter')} className={`px-2 py-1 text-[11px] ${layout === 'scatter' ? 'bg-token-nested text-white pa-light-text-primary' : 'text-white/45 pa-light-text-secondary hover-bg-soft'}`} title="力导向有机散布（参考 Obsidian）">离散</button>
-        </div>
-        {/* 追溯中提示 */}
-        {traceAnchor && (
-          <span className="flex items-center gap-1 px-2 py-1 rounded-md text-[11px] text-[color:var(--accent-fg-amber)] bg-amber-400/10 border border-amber-400/30">
-            追溯中
-            <button onClick={() => setTraceAnchor(null)} className="hover:text-white">
-              <X size={11} />
-            </button>
-          </span>
-        )}
+        {!mobile && search}
+        {drawing && <>
+          {/* 模式切换 */}
+          <button
+            onClick={() => {
+              setMode((m) => (m === 'trace' ? 'collapse' : 'trace'));
+              setTraceAnchor(null);
+            }}
+            className={`flex items-center gap-1 px-2 py-1 rounded-md text-[11px] border ${
+              mode === 'trace' ? 'border-amber-400/60 text-amber-300 bg-amber-400/10' : 'border-token-subtle text-white/50 pa-light-text-secondary hover-bg-soft'
+            }`}
+            title="追溯模式下，点击节点沿关系路径高亮"
+          >
+            <GitFork size={12} /> 追溯模式
+          </button>
+          {/* 视图切换：卡片 / 圆点 */}
+          <div className="flex rounded-md border border-token-subtle overflow-hidden">
+            <button onClick={() => setView('card')} className={`px-2 py-1 text-[11px] ${view === 'card' ? 'bg-token-nested text-white pa-light-text-primary' : 'text-white/45 pa-light-text-secondary hover-bg-soft'}`}>卡片</button>
+            <button onClick={() => setView('dot')} className={`px-2 py-1 text-[11px] ${view === 'dot' ? 'bg-token-nested text-white pa-light-text-primary' : 'text-white/45 pa-light-text-secondary hover-bg-soft'}`}>圆点</button>
+          </div>
+          {/* 布局切换：整理（按类型分列）/ 离散（力导向有机散布） */}
+          <div className="flex rounded-md border border-token-subtle overflow-hidden">
+            <button onClick={() => setLayout('tidy')} className={`px-2 py-1 text-[11px] ${layout === 'tidy' ? 'bg-token-nested text-white pa-light-text-primary' : 'text-white/45 pa-light-text-secondary hover-bg-soft'}`} title="按类型分列排好">整理</button>
+            <button onClick={() => setLayout('scatter')} className={`px-2 py-1 text-[11px] ${layout === 'scatter' ? 'bg-token-nested text-white pa-light-text-primary' : 'text-white/45 pa-light-text-secondary hover-bg-soft'}`} title="力导向有机散布（参考 Obsidian）">离散</button>
+          </div>
+          {/* 追溯中提示 */}
+          {traceAnchor && (
+            <span className="flex items-center gap-1 px-2 py-1 rounded-md text-[11px] text-[color:var(--accent-fg-amber)] bg-amber-400/10 border border-amber-400/30">
+              追溯中
+              <button onClick={() => setTraceAnchor(null)} className="hover:text-white">
+                <X size={11} />
+              </button>
+            </span>
+          )}
+        </>}
       </div>
-
+  );
+  return (
+    <div className="pa-graph h-full min-h-0 flex flex-col px-4 pt-3">
+      <style>{GRAPH_FX_CSS}</style>
+      {mobile ? (
+        <div className="pa-graph-nav">
+          {search}
+          <button type="button" aria-label="图例与筛选" aria-expanded={filtersOpen} onClick={() => setFiltersOpen(true)}>图例与筛选</button>
+          <button type="button" onClick={() => { setSelected(null); setShowMap(!showMap); }}>{showMap ? '列表' : '原图'}</button>
+          <MobileBottomSheet open={filtersOpen} title="图例与筛选" onClose={() => setFiltersOpen(false)}>
+            {controls}
+            <button type="button" className="min-h-11 w-full text-sm font-semibold text-token-primary" onClick={() => setFiltersOpen(false)}>完成</button>
+          </MobileBottomSheet>
+        </div>
+      ) : controls}
       {/* 画布 */}
       <div className="flex-1 min-h-0 relative">
+        {mobile && !showMap ? (
+          <div className="pa-graph-list h-full overflow-y-auto overscroll-contain">
+            {visibleIds.size === 0 && <p className="py-6 text-sm text-token-secondary">没有匹配的节点</p>}
+            {raw?.nodes.filter(node => (keyword.trim() ? matchIds : visibleIds).has(node.id)).map(node => {
+              const related = [...(derived.adj.get(node.id) ?? [])].filter(id => keyword.trim() || visibleIds.has(id));
+              return (
+                <details key={node.id} open={nearby === node.id}>
+                  <summary onClick={e => { e.preventDefault(); setNearby(nearby === node.id ? null : node.id); }}>
+                    <span>{TYPE_META[node.type].label}</span>
+                    <strong>{node.label}</strong>
+                    <span>{related.length} 个关联</span>
+                  </summary>
+                  {nearby === node.id && (
+                    <div className="pb-3 pl-3">
+                      {node.sub && <p className="text-sm text-token-secondary">{node.sub}</p>}
+                      <button type="button" onClick={() => setSelected(node)}>查看详情</button>
+                      {related.map(id => {
+                        const target = derived.nodeById.get(id);
+                        return target && <button key={id} type="button" onClick={() => setSelected(target)}>
+                          {TYPE_META[target.type].label} · {target.label}
+                        </button>;
+                      })}
+                    </div>
+                  )}
+                </details>
+              );
+            })}
+          </div>
+        ) : (
         <ReactFlow
+          className={group ? 'pa-trace-group' : undefined}
           nodes={nodes}
           edges={edges}
           onInit={(inst) => { rfRef.current = inst; }}
-          onNodesChange={onNodesChange}
+          onNodesChange={tracePair || group ? onTraceNodesChange : onNodesChange}
           onEdgesChange={onEdgesChange}
           onNodeClick={onNodeClick}
           onNodeMouseEnter={onNodeMouseEnter}
@@ -762,7 +921,13 @@ function ProductGraphInner({ productId, overview, focusNodeId }: { productId?: s
           onNodeDrag={onNodeDrag}
           onNodeDragStop={onNodeDragStop}
           nodeTypes={NODE_TYPES}
-          fitView
+          ariaLabelConfig={{
+            'controls.ariaLabel': '图谱缩放',
+            'controls.zoomIn.ariaLabel': '放大',
+            'controls.zoomOut.ariaLabel': '缩小',
+            'controls.fitView.ariaLabel': '适应画布',
+          }}
+          fitView={!focusOptions}
           fitViewOptions={{ padding: 0.25 }}
           minZoom={0.12}
           maxZoom={2}
@@ -781,6 +946,7 @@ function ProductGraphInner({ productId, overview, focusNodeId }: { productId?: s
           panActivationKeyCode="Space"
           selectionOnDrag={false}
         >
+          {focusOptions && <TraceFocus key={`${layout}:${view}:${scopedVersion}:${visibleKey}`} options={focusOptions} />}
           <Background variant={BackgroundVariant.Dots} gap={20} size={1} color="var(--product-graph-dot, rgba(255,255,255,0.04))" />
           <MiniMap
             style={{ background: 'var(--product-graph-minimap, rgba(0,0,0,0.4))', borderRadius: 'var(--radius-control)', border: '1px solid var(--product-graph-dot, rgba(255,255,255,0.08))' }}
@@ -789,9 +955,15 @@ function ProductGraphInner({ productId, overview, focusNodeId }: { productId?: s
             pannable
             zoomable={false}
           />
-          <Controls showInteractive={false} />
+          <Controls showInteractive={false} fitViewOptions={group ? focusOptions : mobileTrace ? { padding: MOBILE_TRACE_PADDING } : undefined} />
         </ReactFlow>
-        <div className="product-graph-hint absolute bottom-3 left-3 text-[10px] text-white/35 pa-light-text-secondary bg-black/40 border border-token-subtle rounded-md px-2 py-1">
+        )}
+        {mobileTrace && !derived.adj.get(mobileTrace)?.size && (
+          <div role="status" className="pointer-events-none absolute inset-x-0 top-3 text-center text-sm font-medium text-token-secondary">
+            该节点暂无关联
+          </div>
+        )}
+        <div className="product-graph-hint">
           {mode === 'trace' ? '点击节点：高亮其关系路径' : '点击节点：查看详情'}
         </div>
 
@@ -802,7 +974,13 @@ function ProductGraphInner({ productId, overview, focusNodeId }: { productId?: s
             productId={selected.productId ?? productId ?? ''}
             buildChain={buildChain}
             onClose={() => setSelected(null)}
-            onTrace={() => {
+            onRestore={mobile && drawerFolded ? () => setDrawerFolded(false) : undefined}
+            onTrace={(source) => {
+              if (mobile) {
+                setShowMap(true);
+                // 看路径只收起详情，保留当前节点、分析流和已生成的结果。
+                setDrawerFolded(source === 'path');
+              }
               setTraceAnchor(selected.id);
             }}
             onOpenDetail={() => {
@@ -822,6 +1000,7 @@ function NodeDrawer({
   productId,
   buildChain,
   onClose,
+  onRestore,
   onTrace,
   onOpenDetail,
 }: {
@@ -829,7 +1008,8 @@ function NodeDrawer({
   productId: string;
   buildChain: (anchorId: string) => { nodes: { id: string; type: string; label: string; sub: string | null }[]; edges: { source: string; target: string; type: string }[] };
   onClose: () => void;
-  onTrace: () => void;
+  onRestore?: () => void;
+  onTrace: (source: 'path' | 'analysis') => void;
   onOpenDetail: () => void;
 }) {
   const meta = TYPE_META[idType(node.id)];
@@ -858,7 +1038,7 @@ function NodeDrawer({
     });
   };
   const runAnalysis = () => {
-    onTrace(); // 同时点亮整条追溯链
+    onTrace('analysis'); // 同时点亮整条追溯链
     setAnalysisStarted(true);
     const chain = buildChain(node.id);
     void analysis.start({ body: { productId, anchorId: node.id, nodes: chain.nodes, edges: chain.edges } });
@@ -936,6 +1116,14 @@ function NodeDrawer({
     return () => { alive = false; };
   }, [node.id, productId, type, rawId]);
 
+  if (onRestore) {
+    return (
+      <button type="button" onClick={onRestore} className="absolute bottom-3 right-3 z-20 min-h-11 rounded-full bg-[var(--bg-elevated)] px-4 text-sm font-semibold text-token-primary shadow-md">
+        {analysisStarted ? '返回分析' : '返回详情'}
+      </button>
+    );
+  }
+
   return (
     <div className="surface-tone-dark absolute top-0 right-0 h-full w-80 max-w-[80%] bg-[#16181d] border-l border-token-subtle flex flex-col shadow-2xl" style={{ zIndex: 20 }}>
       <div className="flex items-center justify-between px-4 py-3 border-b border-token-subtle shrink-0">
@@ -943,17 +1131,17 @@ function NodeDrawer({
           <span className="w-2.5 h-2.5 rounded-sm" style={{ background: meta?.color ?? '#888' }} />
           {meta?.label ?? '节点'}详情
         </span>
-        <button onClick={onClose} className="text-white/40 pa-light-text-secondary hover:text-white"><X size={16} /></button>
+        <button onClick={onClose} aria-label="关闭节点详情" className="text-white/40 pa-light-text-secondary hover:text-white"><X size={16} /></button>
       </div>
       <div className="flex-1 min-h-0 overflow-y-auto p-4 flex flex-col gap-3" style={{ overscrollBehavior: 'contain' }}>
         {/* 操作 */}
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 max-md:[&>button]:min-h-11">
           {canOpen && (
             <button onClick={onOpenDetail} className="flex-1 flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg bg-cyan-500/20 text-[color:var(--accent-fg-blue)] border border-cyan-500/40 text-sm">
               <ExternalLink size={13} /> 查看详情
             </button>
           )}
-          <button onClick={onTrace} className="flex-1 px-3 py-1.5 rounded-lg border border-amber-400/30 text-[color:var(--accent-fg-amber)] hover:bg-amber-400/10 text-sm">
+          <button onClick={() => onTrace('path')} className="flex-1 px-3 py-1.5 rounded-lg border border-amber-400/30 text-[color:var(--accent-fg-amber)] hover:bg-amber-400/10 text-sm">
             追溯关系路径
           </button>
         </div>
@@ -1064,10 +1252,10 @@ function DrawerRow({ label, value }: { label: string; value: string }) {
 
 /** 圆点视图自定义节点：彩色圆点(大小随重要度) + 下方名称；选中时圆点外圈白色光环。 */
 function DotNode({ data }: NodeProps) {
-  const d = data as { label: string; color: string; size: number; selected?: boolean; delay?: number };
+  const d = data as { label: string; color: string; size: number; selected?: boolean; delay?: number; vertical?: boolean };
   return (
     <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', width: 130 }}>
-      <Handle type="target" position={Position.Left} style={{ opacity: 0 }} />
+      <Handle type="target" position={d.vertical ? Position.Top : Position.Left} style={{ opacity: 0 }} />
       <div
         className={`pa-dot${d.selected ? ' sel' : ''}`}
         style={{
@@ -1081,10 +1269,10 @@ function DotNode({ data }: NodeProps) {
           animationDelay: `${d.delay ?? 0}s`,
         }}
       />
-      <div style={{ marginTop: 6, fontSize: 10, color: d.selected ? '#fff' : 'rgba(255,255,255,0.78)', textAlign: 'center', whiteSpace: 'pre-line', lineHeight: 1.25 }}>
+      <div className="pa-graph-dot-label" style={{ marginTop: 6, fontSize: 10, color: d.selected ? '#fff' : 'rgba(255,255,255,0.78)', textAlign: 'center', whiteSpace: 'pre-line', lineHeight: 1.25 }}>
         {d.label}
       </div>
-      <Handle type="source" position={Position.Right} style={{ opacity: 0 }} />
+      <Handle type="source" position={d.vertical ? Position.Bottom : Position.Right} style={{ opacity: 0 }} />
     </div>
   );
 }

@@ -741,6 +741,14 @@ export function createLogicalModel(req: CreateLogicalModelRequest): Promise<ApiR
 export function updateLogicalModel(id: string, req: UpdateLogicalModelRequest): Promise<ApiResponse<LogicalModelItem>> {
   return apiRequest<LogicalModelItem>(`/logical-models/${encodeURIComponent(id)}`, { method: 'PUT', body: req });
 }
+export function batchReplaceLogicalModelUpstream(
+  req: import('./types').BatchReplaceUpstreamRequest,
+): Promise<ApiResponse<import('./types').BatchReplaceUpstreamResult>> {
+  return apiRequest<import('./types').BatchReplaceUpstreamResult>('/logical-models/batch-replace-upstream', {
+    method: 'POST',
+    body: req,
+  });
+}
 export function createModelOffering(logicalModelId: string, req: CreateModelOfferingRequest): Promise<ApiResponse<ModelOfferingItem>> {
   return apiRequest<ModelOfferingItem>(`/logical-models/${encodeURIComponent(logicalModelId)}/offerings`, { method: 'POST', body: req });
 }
@@ -976,6 +984,7 @@ export function getOperationAudits(params?: {
   success?: boolean;
   search?: string;
   sinceHours?: number;
+  includeSystem?: boolean;
 }): Promise<ApiResponse<OperationAuditsData>> {
   return apiRequest<OperationAuditsData>('/audits', {
     query: {
@@ -987,6 +996,7 @@ export function getOperationAudits(params?: {
       success: params?.success === undefined ? undefined : String(params.success),
       search: params?.search,
       sinceHours: params?.sinceHours,
+      includeSystem: params?.includeSystem === undefined ? undefined : String(params.includeSystem),
     },
   });
 }

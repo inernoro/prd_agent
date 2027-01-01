@@ -1,25 +1,277 @@
 .lg-logical-model-list {
   container-type: inline-size;
+  box-sizing: border-box;
+  max-width: 100%;
+  overflow-x: clip;
 }
 
 .lg-logical-model-grid {
-  grid-template-columns: minmax(210px, 2.1fr) minmax(240px, 2.4fr) minmax(120px, 1.2fr) minmax(116px, 1.15fr) minmax(228px, auto);
+  grid-template-columns: minmax(204px, 2.5fr) minmax(180px, 2.2fr) minmax(128px, 1.25fr) minmax(76px, 0.8fr) 244px;
 }
 
-/* 依据卡片可用宽度切换，侧栏宽度和窗口大小不必同步猜断点。 */
-@container (max-width: 1000px) {
+/* 桌面端及常见笔记本/分屏宽（width > 640px 容器）严格锁定单行等高（68px），消除过早塌陷成堆叠卡片与行高起伏。 */
+@container (width > 640px) {
+  .lg-collection-list .lg-logical-model-grid:not(.lg-logical-model-heading) {
+    height: 68px;
+    min-height: 68px;
+    max-height: 68px;
+    box-sizing: border-box;
+    overflow: hidden;
+    padding: 0 12px !important;
+    align-items: center;
+  }
+
+  .lg-lm-primary-row {
+    flex-wrap: nowrap;
+    overflow: hidden;
+  }
+
+  .lg-lm-primary-row > strong {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    min-width: 0;
+  }
+
+  .lg-lm-secondary-row,
+  .lg-logical-model-routes > span,
+  .lg-lm-usage-text > span,
+  .lg-lm-status-text {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    min-width: 0;
+  }
+
+  .lg-lm-usage-cell {
+    flex-wrap: nowrap;
+    overflow: hidden;
+  }
+
+  .lg-logical-model-actions {
+    flex-wrap: nowrap !important;
+  }
+}
+
+/* 笔记本中宽档（820px < width <= 960px，如 1120px 窗口展开侧栏）：隐藏装饰迷你图、压缩操作按钮内边距，
+   固定 176px 操作列轨道（与空表头对齐且下限总宽 770px <= 800px，预留 20px 经典滚动条余量、绝不压盖状态列）。 */
+@container (width > 820px) and (width <= 960px) {
+  .lg-logical-model-grid {
+    grid-template-columns: minmax(224px, 2.8fr) minmax(160px, 2.0fr) minmax(100px, 1.0fr) minmax(58px, 0.65fr) 176px;
+    gap: 8px !important;
+  }
+
+  .lg-collection-list .lg-logical-model-grid:not(.lg-logical-model-heading),
+  .lg-collection-list .lg-logical-model-heading {
+    padding: 0 10px !important;
+  }
+
+  .lg-lm-primary-row {
+    gap: 4px !important;
+  }
+
+  .lg-lm-primary-row > :not(strong) {
+    padding: 0 5px !important;
+  }
+
+  .lg-lm-usage-cell svg {
+    display: none !important;
+  }
+
+  .lg-collection-list .lg-logical-model-actions {
+    gap: 2px !important;
+  }
+
+  .lg-collection-list .lg-logical-model-actions button {
+    padding: 0 5px !important;
+    min-height: 28px !important;
+    font-size: var(--fs-caption) !important;
+  }
+}
+
+/* 分屏窄桌面档（640px < width <= 820px，如 900px 窗口展开侧栏）：隐藏次级 30 天用量列，
+   固定 176px 操作列轨道（下限总宽 596px <= 620px，预留 20px 经典滚动条余量），表头与数据列严格对齐、按钮不压盖状态列。 */
+@container (width > 640px) and (width <= 820px) {
+  .lg-logical-model-grid {
+    grid-template-columns: minmax(180px, 2.6fr) minmax(140px, 1.9fr) minmax(56px, 0.65fr) 176px;
+    gap: 8px !important;
+  }
+
+  .lg-collection-list .lg-logical-model-grid:not(.lg-logical-model-heading),
+  .lg-collection-list .lg-logical-model-heading {
+    padding: 0 10px !important;
+  }
+
+  .lg-lm-usage-col,
+  .lg-lm-usage-cell {
+    display: none !important;
+  }
+
+  .lg-lm-primary-row {
+    gap: 4px !important;
+  }
+
+  .lg-lm-primary-row > :not(strong) {
+    padding: 0 5px !important;
+  }
+
+  .lg-collection-list .lg-logical-model-actions {
+    gap: 2px !important;
+  }
+
+  .lg-collection-list .lg-logical-model-actions button {
+    padding: 0 5px !important;
+    min-height: 28px !important;
+    font-size: var(--fs-caption) !important;
+  }
+}
+
+.lg-lm-primary-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.lg-lm-primary-row > :not(strong) {
+  flex-shrink: 0;
+}
+
+.lg-lm-secondary-row {
+  font-family: var(--font-sans);
+  font-size: var(--fs-caption);
+  color: var(--text-muted);
+  min-width: 0;
+}
+
+.lg-lm-usage-cell {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.lg-lm-usage-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1 1 0;
+}
+
+.lg-lm-status-cell {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.lg-lm-tier-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+}
+
+.lg-lm-tier-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.lg-lm-tier-tab {
+  min-height: 28px;
+  padding: 0 10px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: var(--fs-caption);
+  font-weight: var(--fw-medium);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.lg-lm-tier-tab:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.lg-lm-tier-tab.is-active {
+  background: var(--accent-soft);
+  border-color: color-mix(in srgb, var(--accent) 32%, transparent);
+  color: var(--accent);
+}
+
+.lg-lm-type-select {
+  min-height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--bg-base);
+  color: var(--text-primary);
+  font-size: var(--fs-caption);
+}
+
+/* 真正窄容器（width <= 640px，手机端或打开右侧分栏详情）才切干净卡片：状态贴首行右侧，不再悬空在留白中间。 */
+@container (width <= 640px) {
   .lg-logical-model-heading {
     display: none !important;
   }
 
-  .lg-logical-model-grid:not(.lg-logical-model-heading) {
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  .lg-collection-list .lg-logical-model-grid:not(.lg-logical-model-heading) {
+    grid-template-columns: minmax(0, 1fr) auto;
+    row-gap: 8px;
+    column-gap: 8px;
+    height: auto;
+    min-height: 60px;
+    max-height: none;
+    overflow: visible;
+    padding: 12px !important;
   }
 
-  .lg-logical-model-grid > :first-child,
-  .lg-logical-model-routes,
+  .lg-logical-model-grid > :first-child {
+    grid-column: 1;
+    grid-row: 1;
+  }
+
+  .lg-lm-status-cell {
+    grid-column: 2;
+    grid-row: 1;
+    align-self: start;
+    justify-self: end;
+    white-space: nowrap;
+    padding-top: 2px;
+  }
+
+  .lg-logical-model-routes {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+
+  .lg-lm-usage-cell {
+    grid-column: 1 / -1;
+    grid-row: 3;
+    flex-wrap: wrap;
+    justify-content: flex-start;
+  }
+
   .lg-logical-model-actions {
     grid-column: 1 / -1;
+    grid-row: 4;
+    flex-wrap: wrap;
+    justify-content: flex-end !important;
+    padding-top: 8px;
+    border-top: 1px solid var(--border-subtle);
+  }
+
+  .lg-lm-primary-row {
+    flex-wrap: wrap;
   }
 
   .lg-logical-model-detail {
@@ -33,17 +285,32 @@
   }
 }
 
-@container (max-width: 600px) {
-  .lg-logical-model-grid:not(.lg-logical-model-heading) {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
+@container (max-width: 480px) {
   .lg-logical-model-route-info {
     flex-basis: 100% !important;
   }
 
   .lg-logical-model-list button {
-    min-height: 44px;
+    min-height: 36px;
+  }
+}
+
+.lg-batch-replace-row {
+  display: grid;
+  grid-template-columns: minmax(140px, 1.3fr) minmax(180px, 2fr) auto;
+  gap: 8px;
+  align-items: center;
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  font-size: var(--fs-caption);
+}
+
+@media (max-width: 640px) {
+  .lg-batch-replace-row {
+    grid-template-columns: minmax(0, 1fr);
+    align-items: start;
   }
 }
 
@@ -60,6 +327,6 @@
 .lg-logical-model-grid > * { min-width: 0; overflow-wrap: anywhere; }
 .lg-logical-model-grid [aria-label="近 30 天用量"] > span { min-width: 0; overflow-wrap: anywhere; }
 .lg-logical-model-field-label { display: none; }
-@container (max-width: 1000px) {
-  .lg-logical-model-field-label { display: block; flex-basis: 100%; color: var(--text-muted); font-size: var(--fs-secondary); }
+@container (width <= 640px) {
+  .lg-logical-model-field-label { display: inline-block; color: var(--text-muted); font-size: var(--fs-caption); flex-shrink: 0; }
 }

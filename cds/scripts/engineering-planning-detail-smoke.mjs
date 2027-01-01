@@ -79,6 +79,7 @@ async function runWithDebtList(browser, base, mobile, run, initialDebt = active,
     await page.goto(base + '/project-list');
     if (mobile) await button(page, '打开导航菜单').tap();
     await page.getByRole('link', { name: '工程规划', exact: true }).click();
+    await page.getByRole('combobox', { name: '选择项目', exact: true }).selectOption(projectId);
     await page.getByRole('region', { name: '决策回顾', exact: true }).waitFor();
     const debtBranch = page.getByRole('button', { name: '工程债务', exact: true });
     if (mobile) await debtBranch.tap();

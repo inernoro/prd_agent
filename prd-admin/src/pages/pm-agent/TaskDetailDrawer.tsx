@@ -242,7 +242,7 @@ export function TaskDetailDrawer({ task, allTasks, milestones = [], goals = [], 
     <div className="fixed inset-0 z-[100] flex justify-end" onClick={onClose}>
       <div className="surface-backdrop absolute inset-0" />
       <div
-        className="relative flex flex-col border-l h-full"
+        className="pm-task-drawer relative flex flex-col border-l h-full"
         style={{ width: 'min(480px, 100vw)', background: 'var(--bg-elevated)', borderColor: 'var(--border-subtle)' }}
         onClick={(e) => e.stopPropagation()}
       >
@@ -252,7 +252,7 @@ export function TaskDetailDrawer({ task, allTasks, milestones = [], goals = [], 
           {task.source === 'ai_decompose' && <span className="text-[10px] px-1.5 py-0.5 rounded" style={{ background: 'rgba(168,85,247,0.15)', color: '#A855F7' }}>AI 拆解</span>}
           <button onClick={() => navigate(`/pm-agent/p/${task.projectId}/task/${task.id}`)} className="ml-auto inline-flex items-center gap-1 text-[11px] px-2 py-1 rounded hover:opacity-70 border" style={{ color: 'var(--text-secondary)', borderColor: 'var(--border-subtle)' }} title="打开独立详情页"><ExternalLink size={12} />详情页</button>
           <button onClick={remove} className="p-1 rounded hover:opacity-70" style={{ color: '#EF4444' }} title="删除任务"><Trash2 size={16} /></button>
-          <button onClick={onClose} className="p-1 rounded hover:opacity-70" style={{ color: 'var(--text-muted)' }}><X size={18} /></button>
+          <button onClick={onClose} aria-label="关闭任务" className="p-1 rounded hover:opacity-70" style={{ color: 'var(--text-muted)' }}><X size={18} /></button>
         </div>
 
         {/* Body */}

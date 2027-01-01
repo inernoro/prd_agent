@@ -3,6 +3,7 @@ import { pageSkeletonForPath } from '@/components/skeletons/PageSkeletons';
 import { Component, lazy, Suspense, useContext, useEffect, type ErrorInfo, type ReactNode } from 'react';
 import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { SurfaceRouter } from '@/components/layout/RouteMotion';
+import { isDynamicImportFailure, shouldAutoReloadAfterChunkFailure } from '@/lib/chunkReload';
 import { createPortal } from 'react-dom';
 import { reportDashboardRenderError } from '@/lib/client-diagnostics';
 import { ContentLoading } from '@/components/skeletons/ContentLoading';
@@ -56,6 +57,7 @@ const ProjectListPage = lazy(() => import('@/pages/ProjectListPage').then((m) =>
 const PublicStatusPage = lazy(() => import('@/pages/PublicStatusPage').then((m) => ({ default: m.PublicStatusPage })));
 const ProjectSettingsPage = lazy(() => import('@/pages/ProjectSettingsPage').then((m) => ({ default: m.ProjectSettingsPage })));
 const ReleaseApprovalPage = lazy(() => import('@/pages/release-center/ReleaseApprovalPage').then(m => ({ default: m.ReleaseApprovalPage })));
+const ReleaseHubPage = lazy(() => import('@/pages/release-hub/ReleaseHubPage').then((m) => ({ default: m.ReleaseHubPage })));
 const ReleaseCenterPage = lazy(() => import('@/pages/ReleaseCenterPage').then((m) => ({ default: m.ReleaseCenterPage })));
 const ReleaseConsolePage = lazy(() => import('@/pages/ReleaseConsolePage').then((m) => ({ default: m.ReleaseConsolePage })));
 const ReportsPage = lazy(() => import('@/pages/ReportsPage').then((m) => ({ default: m.ReportsPage })));
@@ -247,26 +249,6 @@ function ErrorToastPortal({
   return createPortal(toast, document.body);
 }
 
-function isDynamicImportFailure(error: unknown): boolean {
-  const message = error instanceof Error ? error.message : String(error);
-  return /Failed to fetch dynamically imported module|error loading dynamically imported module|Importing a module script failed|ChunkLoadError|Loading chunk \d+ failed/i
-    .test(message);
-}
-
-function shouldAutoReloadAfterChunkFailure(): boolean {
-  // 2026-05-28 改:60s → 5s。chunk-load 失败的根因是部署后旧 SPA 引用了
-  // 不存在的 chunk hash,reload 加载新 HTML + 新 chunks 后就好。
-  // 60s 冷却太长 → 部署当下 5-10s 内必出 reload 风暴误报,误把用户暴露给大红面板。
-  // 改 5s 后:正常部署只会 reload 一次(因为 reload 后 SPA 拿到的就是新代码),
-  // 5s 内连发两次基本只可能是真的网络问题,这时候 toast 提示就够了。
-  const key = 'cds:chunk-load-reload-at';
-  const now = Date.now();
-  const last = Number(window.sessionStorage.getItem(key) || '0');
-  if (Number.isFinite(last) && now - last < 5_000) return false;
-  window.sessionStorage.setItem(key, String(now));
-  return true;
-}
-
 /*
  * Router root for the React-based CDS Dashboard.
  *
@@ -331,7 +313,8 @@ export function App(): JSX.Element {
               <Route path="/perf" element={<PerfPage />} />
               <Route path="/release-center/approval/:authorizationId?" element={<ReleaseApprovalPage />} />
               <Route element={<ProjectConsoleRoute area="release-center" />}>
-                <Route path="/release-center" element={<ReleaseCenterPage />} />
+                <Route path="/release-center" element={<ReleaseHubPage />} />
+                <Route path="/release-center/advanced" element={<ReleaseCenterPage />} />
               </Route>
               <Route element={<ProjectConsoleRoute area="task-schedule" />}>
                 <Route path="/task-schedule" element={<TaskSchedulePage />} />

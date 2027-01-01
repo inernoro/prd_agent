@@ -721,7 +721,7 @@ export function ModelsPage() {
           <>
             <button
               type="button"
-              className="a3-btn is-ghost"
+              className="a3-btn is-ghost lg-mobile-hide-secondary"
               disabled={reloading}
               onClick={() => reloadAll()}
             >
@@ -850,18 +850,18 @@ export function ModelsPage() {
         ) : null}
       </div>
 
-      <div className="a3-table-wrap">
+      <div className="a3-table-wrap lg-desktop-only-table">
         <table className="a3-table">
           <colgroup>
-            <col style={{ width: 56 }} />
+            <col style={{ width: 48 }} />
             <col style={{ width: '25%' }} />
+            <col className="a3-col-m-caps" style={{ width: '16%' }} />
+            <col className="a3-col-m-proto" style={{ width: '8%' }} />
             <col style={{ width: '16%' }} />
-            <col style={{ width: '8%' }} />
-            <col style={{ width: '15%' }} />
+            <col className="a3-col-m-key" style={{ width: '11%' }} />
+            <col className="a3-col-m-calls" style={{ width: '8%' }} />
             <col style={{ width: '11%' }} />
-            <col style={{ width: '8%' }} />
-            <col style={{ width: '11%' }} />
-            <col style={{ width: 112 }} />
+            <col style={{ width: 100 }} />
           </colgroup>
           <thead>
             <tr>
@@ -876,11 +876,11 @@ export function ModelsPage() {
                 />
               </th>
               <th>型号</th>
-              <th>能力</th>
-              <th>协议</th>
+              <th className="a3-col-m-caps">能力</th>
+              <th className="a3-col-m-proto">协议</th>
               <th>价格 · 每百万 tokens</th>
-              <th>密钥</th>
-              <th className="a3-r">7 天调用</th>
+              <th className="a3-col-m-key">密钥</th>
+              <th className="a3-r a3-col-m-calls">7 天调用</th>
               <th>状态</th>
               <th />
             </tr>
@@ -987,7 +987,7 @@ export function ModelsPage() {
                             {row.pending ? <Tag tone="warn">待导入</Tag> : null}
                           </div>
                         </td>
-                        <td className="a3-t2" title={row.caps.length > 0 ? row.caps.map(capDisplayLabel).join('、') : undefined}>
+                        <td className="a3-t2 a3-col-m-caps" title={row.caps.length > 0 ? row.caps.map(capDisplayLabel).join('、') : undefined}>
                           {row.caps.length > 0 ? (
                             <span className="a3-caps-cell">
                               <span className="a3-caps-list">{row.caps.slice(0, 3).map(capDisplayLabel).join('、')}</span>
@@ -997,7 +997,7 @@ export function ModelsPage() {
                             <span className="a3-t3">—</span>
                           )}
                         </td>
-                        <td>
+                        <td className="a3-col-m-proto">
                           {m.protocol && m.protocol !== 'inherit'
                             ? protocolLabel(m.protocol)
                             : <span className="a3-t3">继承</span>}
@@ -1005,10 +1005,10 @@ export function ModelsPage() {
                         <td className="a3-keep">
                           <PriceCell row={row} canWrite={canWrite} onFill={() => openPricing(m.id)} />
                         </td>
-                        <td className="a3-keep">
+                        <td className="a3-keep a3-col-m-key">
                           <KeyCell row={row} showFingerprint={showFingerprint} />
                         </td>
-                        <td className="a3-r a3-num a3-keep">{fmtCalls(row.usage?.calls7d)}</td>
+                        <td className="a3-r a3-num a3-keep a3-col-m-calls">{fmtCalls(row.usage?.calls7d)}</td>
                         <td className="a3-keep">
                           <StatusCell row={row} />
                         </td>
@@ -1093,6 +1093,91 @@ export function ModelsPage() {
             ) : null}
           </tbody>
         </table>
+      </div>
+
+      <div className="lg-mobile-only-list" data-a3="models-mobile-list">
+        {visibleRows.length === 0 ? (
+          <div className="a3-notice is-neutral" style={{ margin: 0 }}>
+            <span className="a3-grow">
+              {counts.all === 0 && !hasActiveFilters ? '还没有登记任何上游模型。' : '没有符合条件的型号。'}
+            </span>
+            {hasActiveFilters ? (
+              <button type="button" className="a3-link" onClick={clearFilters}>清除筛选</button>
+            ) : null}
+          </div>
+        ) : (
+          groups.map((g) => {
+            const showAll = normalizedSearch.length > 0 || expandedAllGroups.has(g.key);
+            const hiddenCount = !showAll && g.visibleRows.length > GROUP_DEFAULT_LIMIT
+              ? g.visibleRows.length - GROUP_DEFAULT_LIMIT
+              : 0;
+            const displayedRows = hiddenCount > 0 ? g.visibleRows.slice(0, GROUP_DEFAULT_LIMIT) : g.visibleRows;
+            return (
+              <div key={`${g.key}-mobile`} style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, paddingTop: 4 }}>
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+                    <span className={`a3-pv is-${g.tone}`}>{g.letter}</span>
+                    <strong style={{ fontSize: 'var(--fs-body)' }}>{g.name}</strong>
+                  </span>
+                  <span className="a3-t3 a3-small a3-num">{g.visibleRows.length} 个型号</span>
+                </div>
+                {displayedRows.map((row) => {
+                  const m = row.model;
+                  return (
+                    <article
+                      key={`${m.id}-mobile`}
+                      className="lg-mcard"
+                      data-a3="model-mobile-card"
+                      onClick={() => openModel(m.id)}
+                    >
+                      <div className="lg-mcard-head">
+                        {canWrite ? (
+                          <input
+                            type="checkbox"
+                            className="a3-cb"
+                            aria-label={`选择 ${m.modelName}`}
+                            checked={picked.has(m.id)}
+                            onClick={(e) => e.stopPropagation()}
+                            onChange={() => togglePick(m.id)}
+                          />
+                        ) : null}
+                        <div className="lg-mcard-title-col">
+                          <span className="lg-mcard-title a3-mono-main">{m.name && m.name !== m.modelName ? m.name : m.modelName}</span>
+                          <span className="lg-mcard-sub">
+                            {row.caps.length > 0 ? row.caps.slice(0, 3).map(capDisplayLabel).join(' · ') : '未标注能力'}
+                            {row.usage?.calls7d ? ` · 7天 ${fmtCalls(row.usage.calls7d)} 次` : ''}
+                          </span>
+                        </div>
+                        <StatusCell row={row} />
+                        <button
+                          type="button"
+                          className="a3-iconbtn is-sm"
+                          aria-label="更多操作"
+                          data-a3="mobile-model-more"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setMenu({ el: e.currentTarget, row });
+                          }}
+                        >
+                          <MoreHorizontal className="a3-ic-sm" />
+                        </button>
+                      </div>
+                      <div className="lg-mcard-meta" onClick={(e) => e.stopPropagation()}>
+                        <PriceCell row={row} canWrite={canWrite} onFill={() => openPricing(m.id)} />
+                        <KeyCell row={row} showFingerprint={showFingerprint} />
+                      </div>
+                    </article>
+                  );
+                })}
+                {hiddenCount > 0 ? (
+                  <button type="button" className="a3-btn is-sm" onClick={() => toggleGroupShowAll(g.key)}>
+                    显示其余 {hiddenCount} 个型号
+                  </button>
+                ) : null}
+              </div>
+            );
+          })
+        )}
       </div>
 
       {picked.size > 0 ? <div style={{ height: 84 }} aria-hidden="true" /> : null}

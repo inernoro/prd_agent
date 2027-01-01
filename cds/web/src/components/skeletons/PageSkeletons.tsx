@@ -26,6 +26,7 @@ import { readStatusLocation } from '@/lib/statusHome';
 import { releaseCenterSection } from '@/lib/releaseCenter';
 import { resolveProjectSettingsTab } from '@/lib/settingsSearchIndex';
 import { ReleaseCenterSkeleton } from './ReleaseCenterSkeleton';
+import { ReleaseHubSkeleton } from './ReleaseHubSkeleton';
 import { DesignWorkspaceSkeleton, EngineeringPlanningSkeleton } from './MenuWorkspaceSkeletons';
 import { PreviewAccessSkeleton } from '@/components/layout/PreviewAccessFrame';
 import { readAccountView } from '@/pages/cds-settings/accountAccess';
@@ -293,6 +294,7 @@ export function pageSkeletonForPath(pathname: string, capabilities: { canManageP
     case 'relations': return <BranchRelationsSkeleton />;
     case 'agent-table': return <AgentRequestsSkeleton />;
     case 'topology': return <TopologyPageSkeleton />;
+    case 'release-hub': return <div className="flex min-w-0 flex-col gap-3 px-3 py-3 sm:px-5 max-sm:px-4 max-sm:py-4"><ReleaseHubSkeleton /></div>;
     case 'release-center': return <ReleaseCenterSkeleton section={releaseCenterSection(new URLSearchParams(capabilities.search))} />;
     case 'release-approval': {
       const params = new URLSearchParams(capabilities.search);

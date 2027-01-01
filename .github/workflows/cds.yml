@@ -7,6 +7,7 @@ on:
     branches: [main]
     paths:
       - 'cds/**'
+      - 'perception/**'
       - 'cds-instances.json'
       - 'scripts/mongodb-indexes.js'
       - '.github/workflows/cds.yml'
@@ -53,6 +54,7 @@ jobs:
           filters: |
             cds:
               - 'cds/**'
+              - 'perception/**'
               - 'cds-instances.json'
               - 'scripts/mongodb-indexes.js'
               - '.github/workflows/cds.yml'
@@ -80,6 +82,7 @@ jobs:
               - 'cds/src/services/healing-queue.ts'
               - 'cds/src/services/healing-sources.ts'
               - 'cds/src/services/healing-store.ts'
+              - 'cds/src/services/release-order-store.ts'
               - 'cds/src/services/api-incidents.ts'
               - 'cds/src/services/deployment-failure-classifier.ts'
               - 'cds/src/services/human-auth.ts'
@@ -124,7 +127,7 @@ jobs:
       - name: Read and write records against a real MongoDB
         env:
           CDS_TEST_MONGO_URI: mongodb://127.0.0.1:27017/?directConnection=true
-        run: pnpm -C cds exec vitest run tests/integration/agent-activity-mongo.test.ts tests/integration/healing-mongo.test.ts
+        run: pnpm -C cds exec vitest run tests/integration/agent-activity-mongo.test.ts tests/integration/healing-mongo.test.ts tests/integration/speed-mongo.test.ts tests/integration/release-orders-mongo.test.ts
 
   build-and-test:
     name: Build & Smoke
@@ -182,6 +185,9 @@ jobs:
       - name: Type check
         run: pnpm build
 
+      - name: Test the independent perception process against the CDS build
+        run: node --test ../perception/tests/*.test.mjs
+
       - name: CDS UI regression audit
         run: pnpm run audit:ui
 
@@ -231,7 +237,7 @@ jobs:
 
   # 主干上只有浏览器布局相关输入变化才会自动运行。
   web-smoke:
-    name: Browser Layout Smoke (${{ matrix.part }}/3)
+    name: Browser Layout Smoke (${{ matrix.part }}/4)
     needs: changes
     if: needs.changes.outputs.web == 'true' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
@@ -239,8 +245,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # 分开执行移动布局、浮层与报告、整站导航，避免串行构建挤占检查时间。
-        part: [1, 2, 3]
+        # 任务与接入、浮层与报告、整站导航、完整移动布局各占一片，保留每片八分钟限制。
+        part: [1, 2, 3, 4]
     defaults:
       run:
         working-directory: cds
@@ -320,7 +326,7 @@ jobs:
       # 依赖换成合成 fixture，判据本身原样跑：三档窄屏 × 六个页面，外加桌面四档的
       # 任务调度主操作可见性。
       - name: Mobile layout smoke (offline)
-        if: matrix.part == 1
+        if: matrix.part == 4
         run: pnpm run smoke:mobile-layout:offline
 
       - name: Build web and check healing diagnostics (offline)

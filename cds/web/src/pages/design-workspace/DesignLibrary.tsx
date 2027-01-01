@@ -4,9 +4,9 @@ import { MotionLink as Link, useLastReturnedSurfaceCard } from '@/components/lay
 import { cardSnapshot } from '@/components/layout/CardVisit';
 import { SurfaceCard } from '@/components/layout/SurfaceCard';
 import { useEffect, useRef, useState, type DragEvent as ReactDragEvent, type ReactNode } from 'react';
-import type { DesignComment, DesignEntry, DesignModuleRef, DesignTheme, DesignVersion, DesignViewerState, DesignWorkspace } from '../../../../src/shared/design-workspace';
+import type { DesignComment, DesignEntry, DesignModuleRef, DesignRequirement, DesignTheme, DesignVersion, DesignViewerState, DesignWorkspace } from '../../../../src/shared/design-workspace';
 import { charterOf, FrameworkBadge, FrameworkPreview, FrameworkStatus, frameworkTabs, frameworkUses } from './DesignFrameworkCards';
-import { LibraryCoverImage } from './LibraryCoverImage';
+import { LibraryCoverImage, LibraryCoverSvg } from './LibraryCoverImage';
 import { DesignFrameworkHub } from './DesignPanels';
 import { DesignRequirementList } from './DesignRequirements';
 import { designWayLibraryPath } from './DesignQuestionView';
@@ -480,7 +480,17 @@ function usePageTheme(): DesignTheme {
   return theme;
 }
 
-function DesignMicroCoverSvg({ entry, version, theme }: { entry?: DesignEntry; version: DesignVersion; theme: DesignTheme }) {
+type DesignArtworkProps = { entry?: DesignEntry; version: DesignVersion; theme: DesignTheme };
+
+function DesignMicroCoverSvg({ folder, ...props }: DesignArtworkProps & { folder?: boolean }) {
+  return (
+    <LibraryCoverSvg folder={folder} className="db-doc-svg-thumb" viewBox="0 0 240 142" preserveAspectRatio="xMidYMid meet">
+      <DesignArtwork {...props} />
+    </LibraryCoverSvg>
+  );
+}
+
+function DesignArtwork({ entry, version, theme }: DesignArtworkProps) {
   const key = `${entry?.designKey ?? ''} ${version.framework ?? ''} ${entry?.scope?.moduleId ?? ''}`.toLowerCase();
   const isSplit = key.includes('record') || key.includes('visual');
   const isMobile = key.includes('mobile') || key.includes('field');
@@ -496,7 +506,7 @@ function DesignMicroCoverSvg({ entry, version, theme }: { entry?: DesignEntry; v
   const cta = '#e05d26';
 
   return (
-    <svg className="db-doc-svg-thumb" viewBox="0 0 240 142" preserveAspectRatio="xMidYMid meet" aria-hidden="true">
+    <>
       <rect x="0.5" y="0.5" width="239" height="141" rx="4.5" fill={pageBg} stroke={pageBorder} strokeWidth="1" />
       <rect x="1" y="1" width="238" height="22" rx="4" fill={pageHead} />
       <line x1="1" y1="23" x2="239" y2="23" stroke={pageBorder} strokeWidth="1" />
@@ -544,7 +554,7 @@ function DesignMicroCoverSvg({ entry, version, theme }: { entry?: DesignEntry; v
       <text x="228" y="135" textAnchor="end" fill={inkMuted} fontSize="7.5" fontFamily="var(--cds-font-mono)">
         V{version.version}
       </text>
-    </svg>
+    </>
   );
 }
 
@@ -565,7 +575,7 @@ function DesignCover({ projectId, entry, version, theme, pending, richFallback, 
         onError={!folder && richFallback ? () => setFailedSrc(src) : undefined} />;
     }
   }
-  if (richFallback) return <DesignMicroCoverSvg entry={entry} version={version} theme={theme} />;
+  if (richFallback) return <DesignMicroCoverSvg folder={folder} entry={entry} version={version} theme={theme} />;
   return <span className="dw-mini-empty" aria-hidden>{pending ? '封面生成中' : <Layers size={16} />}</span>;
 }
 
@@ -611,7 +621,17 @@ function resolveBoardBrandKind(board: DesignBoardEntry): 'cds' | 'map' | 'llmgw'
   return detectExplicitBoardBrandKind(board) ?? 'cds';
 }
 
-function BoardMiniThumbnail({ board, theme }: { board: DesignBoardEntry; theme: DesignTheme }) {
+type BoardArtworkProps = { board: DesignBoardEntry; theme: DesignTheme };
+
+function BoardMiniThumbnail({ folder, ...props }: BoardArtworkProps & { folder?: boolean }) {
+  return (
+    <LibraryCoverSvg folder={folder} className="db-board-svg-thumb" viewBox="0 0 260 150" preserveAspectRatio="xMidYMid slice">
+      <BoardArtwork {...props} />
+    </LibraryCoverSvg>
+  );
+}
+
+function BoardArtwork({ board, theme }: BoardArtworkProps) {
   const frames = board.frames;
   const count = frames.length;
   const patternId = `dots-${board.id.replace(/[^a-zA-Z0-9_-]/g, '')}-${theme}`;
@@ -743,12 +763,7 @@ function BoardMiniThumbnail({ board, theme }: { board: DesignBoardEntry; theme: 
   };
 
   return (
-    <svg
-      className="db-board-svg-thumb"
-      viewBox="0 0 260 150"
-      preserveAspectRatio="xMidYMid slice"
-      aria-hidden="true"
-    >
+    <>
       <defs>
         <pattern id={patternId} width="10" height="10" patternUnits="userSpaceOnUse">
           <circle cx="3" cy="3" r="1.15" fill={dotFill} />
@@ -844,12 +859,14 @@ function BoardMiniThumbnail({ board, theme }: { board: DesignBoardEntry; theme: 
           });
         })()
       )}
-    </svg>
+    </>
   );
 }
 
 type CardProps = {
   entry: DesignEntry; workspace: DesignWorkspace; viewer: DesignViewerState; theme: DesignTheme; href: string;
+  ownerProjectId?: string;
+  projectName?: string;
   onLarge: (entry: DesignEntry, version: DesignVersion) => void;
   task?: CardTask;
   whoNeedsMe?: WhoNeedsMeCue;
@@ -875,6 +892,8 @@ function DesignCard({
   viewer,
   theme,
   href,
+  ownerProjectId,
+  projectName,
   onLarge,
   task,
   whoNeedsMe,
@@ -924,6 +943,7 @@ function DesignCard({
       changeSummary.badge &&
       (!hasDistinctMentionPill || Boolean(unread)),
   );
+  const effectiveProjectId = ownerProjectId || workspace.projectId;
   return <SurfaceCard
     surfaceId={`design:${entry.id}`}
     detailHref={target}
@@ -937,7 +957,7 @@ function DesignCard({
     onDragEnd={allowDrag ? onDragEndItem : undefined}
   >
     <div className="dw-thumb">
-      <DesignCover projectId={workspace.projectId} entry={entry} version={version} theme={theme} pending={workspace.coverPending} richFallback={showKindBadge || isPrototypeBuild()} />
+      <DesignCover projectId={effectiveProjectId} entry={entry} version={version} theme={theme} pending={workspace.coverPending} richFallback={showKindBadge || isPrototypeBuild()} />
       {action && 'open' in action
         ? <button className="dw-card-cover" type="button" aria-label={'打开稿件 ' + version.title} aria-description={action.label} onClick={action.open} />
         : <Link className="dw-card-cover" to={target}
@@ -1037,6 +1057,11 @@ function DesignCard({
       </div>
       <div className="dw-card-meta">
         <span className="db-card-meta-lead">
+          {projectName && (
+            <span className="db-project-chip" title={`所属项目：${projectName}`}>
+              {projectName}
+            </span>
+          )}
           <span className="dw-status" data-state={status} title={changeSummary.detail}>
             {entry.readOnlyDemo
               ? '只读演示'
@@ -1071,7 +1096,7 @@ function DesignCard({
               data-testid={`ref-board-chip-${entry.id}`}
               title={`引自草稿 ${refBoardId}`}
               aria-label={`引自草稿 ${refBoardId}`}
-              to={'/design?' + new URLSearchParams({ project: workspace.projectId, board: refBoardId })}
+              to={'/design?' + new URLSearchParams({ project: effectiveProjectId, board: refBoardId })}
             >
               <Link2 size={11} />
               <span className="db-list-only-text">引自草稿 {refBoardId}</span>
@@ -1136,6 +1161,7 @@ function DesignCard({
 function DesignBoardCard({
   board,
   projectId,
+  projectName,
   theme,
   folderName,
   onOpenFolder,
@@ -1156,6 +1182,7 @@ function DesignBoardCard({
 }: {
   board: DesignBoardEntry;
   projectId: string;
+  projectName?: string;
   theme: DesignTheme;
   folderName?: string;
   onOpenFolder?: () => void;
@@ -1592,6 +1619,11 @@ function DesignBoardCard({
         </div>
         <div className="dw-card-meta">
           <span className="db-card-meta-lead">
+            {projectName && (
+              <span className="db-project-chip" title={`所属项目：${projectName}`}>
+                {projectName}
+              </span>
+            )}
             {folderName && folderName !== '未分组' ? (
               <>
                 {onOpenFolder ? (
@@ -1669,7 +1701,7 @@ function DesignBoardCard({
 
 const frameworkDrawer = cardSnapshot<string>();
 
-export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', query, onChange, mode, viewer, viewedBoards, dismissedStatusMap, onMarkAllChangesRead, frameworkList, onFramework, onReview, onLarge, headerActions, command, onPatchBoard, onMergeBoard, onDeleteBoard, onOpenTutorial }: {
+export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', query, onChange, mode, viewer, viewedBoards, dismissedStatusMap, onMarkAllChangesRead, frameworkList, onFramework, onReview, onLarge, headerActions, command, onPatchBoard, onMergeBoard, onDeleteBoard, onOpenTutorial, allProjectsMode = false, entryProjectByRef, briefProjectByRef, entryProjectMap, projectNamesById }: {
   workspace: DesignWorkspace;
   boards?: DesignBoardEntry[];
   kindFilter?: LibraryKindFilter;
@@ -1687,6 +1719,11 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
   onMergeBoard?: (sourceBoardId: string, targetBoardId: string) => void | boolean | Promise<void | boolean>;
   onDeleteBoard?: (boardId: string) => void | boolean | Promise<void | boolean>;
   onOpenTutorial?: () => void;
+  allProjectsMode?: boolean;
+  entryProjectByRef?: WeakMap<DesignEntry, { id: string; name: string }>;
+  briefProjectByRef?: WeakMap<DesignRequirement, { id: string; name: string }>;
+  entryProjectMap?: Readonly<Record<string, { id: string; name: string }>>;
+  projectNamesById?: Readonly<Record<string, string>>;
 }) {
   const theme = usePageTheme();
   const { cardId: returnedSurfaceId, pulsing: returnedPulsing } = useLastReturnedSurfaceCard();
@@ -1696,10 +1733,12 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
   const org = workspace.libraryOrganization;
   const folderAliases = org?.folderAliases ?? {};
   const canHumanOrganize = Boolean(
-    permissions.human !== false &&
+    !allProjectsMode &&
+      permissions.human !== false &&
       (permissions.write || permissions.steward) &&
       (command || onPatchBoard),
   );
+  const ownerOfDesign = (entry: DesignEntry) => entryProjectByRef?.get(entry) ?? entryProjectMap?.[entry.id];
 
   const [creatingFolder, setCreatingFolder] = useState(false);
   const [newFolderName, setNewFolderName] = useState('');
@@ -2233,7 +2272,8 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
     sections.get(key)!.push(row);
   }
   function draftHref(entry: DesignEntry) {
-    const params = new URLSearchParams({ project: projectId, design: entry.id });
+    const ownerProject = ownerOfDesign(entry)?.id || projectId;
+    const params = new URLSearchParams({ project: ownerProject, design: entry.id });
     if (query.system && query.module) { params.set('system', query.system); params.set('module', query.module); }
     else if (query.group && query.group !== '__root__') params.set('group', query.group);
     return '/design?' + params;
@@ -2381,11 +2421,14 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
     const fKey = folderOf(entry);
     const fName = folderTitle(fKey);
     const showFolderChip = !isInsideNamedFolder && fName !== '未分组';
+    const entryOwner = ownerOfDesign(entry);
     return (
       <DesignCard
-        key={entry.id}
+        key={`${entryOwner?.id ?? projectId}:${entry.id}`}
         entry={entry}
         workspace={workspace}
+        ownerProjectId={entryOwner?.id ?? projectId}
+        projectName={allProjectsMode ? entryOwner?.name : undefined}
         theme={theme}
         viewer={viewer}
         href={draftHref(entry)}
@@ -2425,11 +2468,13 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
         return compareTimestampsDesc(a.updatedAt, b.updatedAt) || a.id.localeCompare(b.id);
       })
       .map(other => ({ id: other.id, title: other.title }));
+    const boardOwnerId = board.projectId || projectId;
     return (
       <DesignBoardCard
-        key={board.id}
+        key={`${boardOwnerId}:${board.id}`}
         board={board}
-        projectId={projectId}
+        projectId={boardOwnerId}
+        projectName={allProjectsMode ? projectNamesById?.[boardOwnerId] : undefined}
         theme={theme}
         folderName={showFolderChip ? fName : undefined}
         onOpenFolder={showFolderChip ? () => openFolder(fKey, folders.get(fKey)?.scope ?? board.scope) : undefined}
@@ -2453,24 +2498,34 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
       />
     );
   };
-  const renderBriefCard = (brief: typeof requirements[number]) => (
-    <SurfaceCard asChild key={brief.designKey} surfaceId={`brief:${brief.designKey}`}>
-      <Link
-        className="dw-design-card dw-brief-card"
-        to={'/design?' + new URLSearchParams({ project: projectId, brief: brief.designKey })}
-      >
-        <span className="dw-thumb">
-          {isNewDesignRequirement(brief, viewer) && <small className="dw-card-new">新需求</small>}
-          <Folder size={24} aria-hidden />
-        </span>
-        <footer>
-          <div className="dw-card-heading"><strong className="dw-card-title">{brief.title}</strong></div>
-          <div className="dw-card-meta"><span className="db-card-meta-lead"><span className="dw-status">待出稿</span></span><time className="db-card-time" dateTime={brief.sharedAt}>{designUpdatedTimeLabel(brief.sharedAt)}</time></div>
-          <div className="dw-card-provenance"><small className="dw-card-framework">{brief.assignee?.label ?? '等设计方认领'}</small></div>
-        </footer>
-      </Link>
-    </SurfaceCard>
-  );
+  const renderBriefCard = (brief: typeof requirements[number]) => {
+    const briefOwner = briefProjectByRef?.get(brief);
+    const briefProjectId = briefOwner?.id || projectId;
+    return (
+      <SurfaceCard asChild key={`${briefProjectId}:${brief.designKey}`} surfaceId={`brief:${brief.designKey}`}>
+        <Link
+          className="dw-design-card dw-brief-card"
+          to={'/design?' + new URLSearchParams({ project: briefProjectId, brief: brief.designKey })}
+        >
+          <span className="dw-thumb">
+            {isNewDesignRequirement(brief, viewer) && <small className="dw-card-new">新需求</small>}
+            <Folder size={24} aria-hidden />
+          </span>
+          <footer>
+            <div className="dw-card-heading"><strong className="dw-card-title">{brief.title}</strong></div>
+            <div className="dw-card-meta">
+              <span className="db-card-meta-lead">
+                {allProjectsMode && briefOwner?.name ? <span className="db-project-chip">{briefOwner.name}</span> : null}
+                <span className="dw-status">待出稿</span>
+              </span>
+              <time className="db-card-time" dateTime={brief.sharedAt}>{designUpdatedTimeLabel(brief.sharedAt)}</time>
+            </div>
+            <div className="dw-card-provenance"><small className="dw-card-framework">{brief.assignee?.label ?? '等设计方认领'}</small></div>
+          </footer>
+        </Link>
+      </SurfaceCard>
+    );
+  };
   const cardGrid = (rows: DesignEntry[]) => <div className={layout}>{rows.map(renderCard)}</div>;
   const focusLabels: Record<'mine' | 'changes' | 'today', string> = {
     mine: '谁找我 · 待处理',
@@ -2687,7 +2742,7 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
           <button aria-pressed={mode === 'cards'} type="button" onClick={() => onChange({ mode: '' })} aria-label="卡片墙"><Grid2X2 /></button>
           <button aria-pressed={mode === 'list'} type="button" onClick={() => onChange({ mode: 'list' })} aria-label="列表"><List /></button>
         </div>
-        {<button type="button" className="ep-button dw-fw-open" data-action="frameworks" aria-expanded={frameworksOpen}
+        {<button type="button" className="ep-button dw-fw-open cds-touch-target" data-action="frameworks" aria-expanded={frameworksOpen}
           aria-label={`框架 ${visibleFrameworks.length}`}
           onClick={() => setFrameworksOpen(true)}><Layers />框架<small>{visibleFrameworks.length}</small></button>}
         {headerActions}
@@ -2733,21 +2788,21 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
                 onClick={() => onChange({ view: 'folders', group: '', module: '', focus: '', q: '', tag: '', status: '', filter: '', team: '', framework: '', frameworkFilter: '' })}
                 title="切换到文件夹卡片墙视图管理目录"
               >
-                文件夹视图 {populatedFolders.length}
+                文件夹 {populatedFolders.length}
               </button>
             </div>
             <button
               type="button"
-              className="db-rail-mobile-toggle"
+              className="db-rail-mobile-toggle cds-touch-target"
               aria-expanded={mobileRailExpanded}
               onClick={() => setMobileRailExpanded(v => !v)}
             >
-              目录与标签{tags.length > 0 ? ` · ${tags.length}` : ''}
+              目录与动态{whoNeedsMeTotal + statusChangesTotal > 0 ? ` · ${whoNeedsMeTotal + statusChangesTotal}` : tags.length > 0 ? ` · ${tags.length}` : ''}
             </button>
           </div>
 
-          {/* 关注与提醒（置顶注意力中心：谁找我、状态变更了什么、今天更新、全部时间流） */}
-          <div className="db-rail-section" data-testid="rail-attention-section">
+          {/* 关注与提醒（置顶注意力中心：谁找我、状态变更了什么、今天更新、全部时间流；窄屏默认收折进「目录与动态」抽屉，避免挤占首屏卡片） */}
+          <div className="db-rail-section db-rail-collapsible" data-testid="rail-attention-section">
             <div className="db-rail-heading">
               <span>关注与提醒</span>
               {activeFocusFilter && (
@@ -2802,9 +2857,9 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
             </div>
           </div>
 
-          {/* 系统归类（自动识别显式归属与框架 / designKey / 分组前缀，完整呈现 MAP / CDS / LLMGW 及其子模块类型） */}
+          {/* 系统归类（自动识别显式归属与框架 / designKey / 分组前缀，完整呈现 MAP / CDS / LLMGW 及其子模块类型；窄屏默认收折） */}
           {effectiveSystems.length >= 2 && (
-            <div className="db-rail-section" data-testid="rail-systems-section">
+            <div className="db-rail-section db-rail-collapsible" data-testid="rail-systems-section">
               <div className="db-rail-heading">
                 <span>系统归类</span>
                 {query.system && (
@@ -3279,7 +3334,7 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
           </section>}
           {attentionOnly && !pendingTotal && <p className="dw-placeholder">当前范围没有等你处理的事项。</p>}
           {teamOnly && (teamBriefs.length
-            ? <DesignRequirementList workspace={workspace} viewer={viewer} requirements={teamBriefs} />
+            ? <DesignRequirementList workspace={workspace} viewer={viewer} requirements={teamBriefs} briefProjectByRef={briefProjectByRef} />
             : <p className="dw-placeholder">当前范围没有待认领的需求。</p>)}
 
           {/* 分支 A（全局默认）：非文件夹 · 全部最新更新时间结构流（一次性看全部，按真实最新更新时间倒序与时间轴分段，绝不把最近更新藏进文件夹） */}
@@ -3345,7 +3400,7 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
           {isInsideNamedFolder && !attentionOnly && !teamOnly && (
             <>
               {module?.note && <p className="dw-muted">{module.note}</p>}
-              {folderBriefs.length > 0 && <DesignRequirementList workspace={workspace} viewer={viewer} requirements={folderBriefs} />}
+              {folderBriefs.length > 0 && <DesignRequirementList workspace={workspace} viewer={viewer} requirements={folderBriefs} briefProjectByRef={briefProjectByRef} />}
               {!selected.length && !filteredTabBoards.length && !folderBriefs.length && (
                 <p className="dw-placeholder">{hasAnyBoards ? '这个文件夹还没有匹配的设计稿或草稿。' : '这个范围没有匹配的稿件。'}</p>
               )}
@@ -3426,7 +3481,7 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
                           <span className="dw-folder-art" data-count={previews.length + folderBoards.length}>
                             {previews.map(row => <span key={row.id}><DesignCover folder projectId={projectId} entry={row} version={latestDesign(row)}
                               theme={theme} pending={workspace.coverPending} richFallback={hasAnyBoards || isPrototypeBuild()} /></span>)}
-                            {folderBoards.map(board => <span key={board.id}><BoardMiniThumbnail board={board} theme={theme} /></span>)}
+                            {folderBoards.map(board => <span key={board.id}><BoardMiniThumbnail folder board={board} theme={theme} /></span>)}
                             {previews.length + folderBoards.length === 0 && (
                               <span className="dw-mini-empty"><Folder size={20} /></span>
                             )}

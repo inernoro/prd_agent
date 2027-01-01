@@ -4903,25 +4903,20 @@ public class GatewayDataDomainGuardTests
     [Fact]
     public void 控制台启动只查索引不建索引()
     {
-        /*
-          `no-auto-index` 在控制台这一侧的落地。本 PR 引入的四条唯一索引改成启动只查、缺了报警；
-          存量那批（启动时还在建）没动，已记债。
-
-          判据两条，缺一不可：
-          ① 这四条索引的名字只许出现在巡检调用里，不许再出现在 CreateIndexModel 里；
-          ② 建索引的处数是棘轮，只降不升——不写这一条的话，下一个人照着存量那批的样子
-             再加一条就又是「合规」的，而本 PR 修的正是这种「照着旧的抄一条」。
-        */
+        // 总数只降不升。即使以后移除其他旧索引，也不能把已交给运维的索引移回启动路径。
         var console = ReadRepoFile("llmgw/console-api/Program.cs");
-        string[] introducedHere =
+        string[] advisoryIndexes =
         [
             "uniq_llmgw_logical_default_per_type",
             "uniq_llmgw_logical_claim_per_type",
             "uniq_llmgw_catalog_entry_key",
             "uniq_llmgw_imagegen_tenant_pattern",
+            "idx_llmgw_logs_tenant_started_id",
+            "idx_llmgw_logs_tenant_operation_started",
+            "idx_llmgw_audits_tenant_action_created",
         ];
         var guide = ReadRepoFile("doc/guide.platform.mongodb-indexes.md");
-        foreach (var name in introducedHere)
+        foreach (var name in advisoryIndexes)
         {
             // `Name = "..."` 是 CreateIndexOptions 的写法：它出现就说明又在代码里建索引了。
             // 索引名本身可以多处出现（撞键异常要按名字分辨撞的是哪一条），所以判的不是次数。
@@ -6799,8 +6794,8 @@ public class GatewayDataDomainGuardTests
         // 覆盖与否必须问鉴权那一份（它认 `*`），在这里逐字比会把通配 key 判成越权
         Assert.Contains("GatewayScopedKeyAuthorizer.ListCoversValue(", endpoints, StringComparison.Ordinal);
         Assert.Contains("private static bool CatalogCallerDenied(", endpoints, StringComparison.Ordinal);
-        // 清单、单模型详情与淘汰建议都必须过同一道调用方权限门。
-        Assert.Equal(3, CountOccurrences(endpoints, "CatalogCallerDenied(http, out"));
+        // 清单、最新推荐与契约、单模型详情与淘汰建议都必须过同一道调用方权限门。
+        Assert.Equal(4, CountOccurrences(endpoints, "CatalogCallerDenied(http, out"));
         // 不许再有绕过这道门、直接把请求头喂进构造的写法
         Assert.Equal(0, CountOccurrences(
             endpoints,

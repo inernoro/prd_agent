@@ -88,7 +88,7 @@ try {
   await notification.getByText('通知由当前实例发送。', { exact: true }).waitFor();
   assert.equal(await notification.getByRole('status', { name: '读取通知发送方式', exact: true }).count(), 0, 'the confirmed sending mode replaces its own wait');
   await notification.getByRole('textbox', { name: '实例名称（必填）', exact: true }).waitFor();
-  await page.goto(base + '/release-center');
+  await page.goto(base + '/release-center/advanced?project=fixture-project');
   await page.getByRole('button', { name: /健康监测/ }).click();
   await page.getByRole('status', { name: '读取发布健康数据', exact: true }).waitFor();
   assert.equal(await page.getByText('未配置健康检查地址，趋势不可绘制。', { exact: true }).count(), 0);

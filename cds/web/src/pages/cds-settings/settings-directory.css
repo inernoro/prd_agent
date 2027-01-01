@@ -11,5 +11,11 @@
     padding: .5rem .75rem .25rem;
     background: hsl(var(--surface-base));
   }
+  .cds-settings-mobile-directory select {
+    display: block;
+    height: 2.5rem;
+    padding-block: 0;
+    line-height: normal;
+  }
   .cds-settings-desktop-directory { display: none; }
 }

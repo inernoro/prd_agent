@@ -1,3 +1,4 @@
+import type { TaskTarget } from './shared/task-access.js';
 import type { EnvAuditFact } from './shared/engineering-planning.js';
 import type { ProjectInspection } from './shared/project-inspections.js';
 import type { ProjectAgentKeyIssuer, ProjectAgentKeyPermissions } from './shared/project-agent-key.js';
@@ -1185,8 +1186,8 @@ export interface BranchEntry {
   lastDeployDispatchCommitSha?: string;
   /** Source that created the last deploy dispatch request. */
   lastDeployDispatchSource?: 'webhook' | 'manual' | 'system';
-  /** Whether the last deploy dispatch was accepted by the deploy endpoint. */
-  lastDeployDispatchStatus?: 'dispatching' | 'accepted' | 'failed' | 'interrupted';
+  /** queued 表示自更新暂缓，部署端尚未接收。 */
+  lastDeployDispatchStatus?: 'dispatching' | 'queued' | 'accepted' | 'failed' | 'interrupted';
   /** Failure reason when the deploy dispatch itself failed before deployment started. */
   lastDeployDispatchError?: string;
   /** 自更新入口明确返回 503 后的持久化补发；最多 3 次/30 分钟。 */
@@ -2516,7 +2517,7 @@ export interface CdsState {
   /** 身份层：主体表。缺省为空 = 尚未有任何主体，一切按存量行为走。 */
   principals?: Principal[];
   /** 身份层：用户级凭证（「发钥匙的钥匙」）。 */
-  userCredentials?: UserCredential[];
+  userCredentials?: StoredUserCredential[];
   /** 身份层：项目授权表，「要不要再批一次」的唯一判据。 */
   projectGrants?: ProjectGrant[];
   /** 与授权同属global原子快照；未确认写入重启时先恢复安全快照。 */
@@ -2555,9 +2556,13 @@ export interface CdsState {
    * 记录上供发起方凭 pollToken 轮询一次取走(取走即清空明文,一次性交付)。拒绝 →
    * 标记 rejected。与 pendingImports 平级放顶层,审批盒一次列出所有项目的待批申请。
    */
-  accessRequests?: AccessRequest[];
+  accessRequests?: StoredAccessRequest[];
+  /** 设备附加信息单独分页。全局文档保留旧的身份投影，不把交付信封、密钥或摘要写入历史。 */
+  deviceBindings?: DeviceBinding[];
+  /** Paged separately from legacy requests, which can hold an undelivered project credential. */
+  taskAccessRequests?: TaskAccessRequest[];
   /** 批准式设备接入/全失联恢复；凭据交付信封由发起方票据加密。 */
-  identityConnections?: IdentityConnection[];
+  identityConnections?: StoredIdentityConnection[];
   /**
    * FU-04 — worktree directory layout version.
    *
@@ -3056,6 +3061,8 @@ export interface PeerPairingCode {
  * 存储位置，可选地通过 projectId 关联到某个项目以便过滤）。
  */
 export interface AcceptanceReportMeta {
+  /** 正文含带视频源的播放器。旧报告可能尚未识别。 */
+  hasVideo?: boolean;
   scheduledJobRunId?: string;
   classification?: import('./shared/notification-templates.js').ReportClassification;
   monitorEvent?: import('./shared/notification-templates.js').ReportMonitorEvent;
@@ -3567,8 +3574,8 @@ export interface GithubWebhookDelivery {
   githubWhitelistCommentPosted?: boolean;
   /** HMAC 验签是否通过。失败的也记录下来,便于排查"GitHub webhook secret 漂移" */
   signatureValid: boolean;
-  /** dispatcher 实际做了啥:branch-created / deploy / skipped / ignored / error */
-  dispatchAction: 'branch-created' | 'deploy' | 'skipped' | 'ignored' | 'error';
+  /** 本次投递的处理结果。queued 仅表示已加入自更新等待队列。 */
+  dispatchAction: 'branch-created' | 'deploy' | 'queued' | 'skipped' | 'ignored' | 'error';
   /** dispatch 决策的简短原因,展示在列表行 */
   dispatchReason?: string;
   /** dispatcher 解析出的 CDS branchId。用于分支详情抽屉按分支过滤 webhook 触发日志。 */
@@ -4750,7 +4757,31 @@ export interface AgentKey extends ProjectAgentKeyPermissions, KeyNotificationMet
  * 批准时把全权项目 AgentKey 的**明文**临时挂在 issuedKeyPlaintext 上,发起方凭
  * pollToken 轮询取走一次;取走后明文清空、deliveredAt 落时间戳(一次性交付)。
  */
-export interface IdentityConnection {
+interface ConnectionBinding {
+  deviceLabel?: string;
+  projectCollaboration?: true;
+  /** 仅扩展已确认的原连接，不再签发凭据。 */
+  extendDevice?: { credentialId: string; keyId: string };
+}
+
+interface AccessBinding {
+  deviceLabel?: string;
+  sourceCredentialId?: string;
+}
+
+interface CredentialBinding {
+  projectCollaboration?: true;
+}
+
+/** 同一份快照中的关联。编号与位置同时匹配才恢复，避免错配到别的账号。 */
+export type DeviceBinding = { index: number; id: string } & (
+  | ({ kind: 'identityConnections' } & ConnectionBinding)
+  | ({ kind: 'accessRequests' } & AccessBinding)
+  | ({ kind: 'userCredentials' } & CredentialBinding)
+);
+
+export interface IdentityConnection extends StoredIdentityConnection, ConnectionBinding {}
+interface StoredIdentityConnection {
   id: string;
   approvedByAccountId?: string;
   accountProposals?: boolean;
@@ -4777,7 +4808,33 @@ export interface IdentityConnection {
   envelope?: { iv: string; tag: string; ciphertext: string };
 }
 
-export interface AccessRequest {
+export interface DraftTask {
+  title: string;
+  topicKey: string;
+  boardId: string;
+  /** A pre-existing board is bound to its original creation, even if someone reuses its ID. */
+  existing?: { title: string; createdAt: string };
+}
+
+export type { TaskTarget } from './shared/task-access.js';
+export type ResolvedTask = { target: TaskTarget; label: string; binding: string; validUntil?: number };
+
+export interface AccessInboxItem extends AccessRequest {
+  task?: ResolvedTask;
+  draftTask?: DraftTask;
+  closedAt?: string;
+  closedBy?: string;
+}
+
+/** Task grants never issue project keys or change project membership. */
+export type TaskAccessRequest = AccessInboxItem & {
+  kind: 'project';
+  issuedKeyPlaintext?: never;
+  issuedKeyId?: never;
+} & ({ draftTask: DraftTask; task?: never } | { task: ResolvedTask; draftTask?: never });
+
+export interface AccessRequest extends StoredAccessRequest, AccessBinding {}
+interface StoredAccessRequest {
   /** Random 12-hex id. */
   id: string;
   /** 授权类型；存量记录缺省为 project。 */
@@ -4901,7 +4958,8 @@ export interface Principal {
  * 一步），而是**每一次签发都必然留痕** + **一处可一键切断的总闸**。所以有效期与
  * 级联撤销不是可选项，是这套设计成立的前提。
  */
-export interface UserCredential extends KeyNotificationMetadata {
+export interface UserCredential extends StoredUserCredential, CredentialBinding {}
+interface StoredUserCredential extends KeyNotificationMetadata {
   /** `uc_` + 12 hex */
   id: string;
   principalId: string;

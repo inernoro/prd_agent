@@ -510,6 +510,7 @@ public static class GatewayHttpEndpoints
                 : "pinned";
             var strict = runtimeGrant?.RequireDeclaredParameters ?? ReadProviderRequireParameters(nativeBody);
             var runId = runtimeGrant?.RunId ?? ResolveCompatRunId(http, nativeBody);
+            var allowVersionFallback = runtimeGrant is null && ResolveCompatAllowVersionFallback(http, nativeBody);
             StripGatewayRoutingFields(nativeBody);
             // provider 是本网关的路由信封，不属于原生 OpenAI JSON；未知选项不可悄悄丢弃。
             if (nativeBody["provider"] is JsonObject provider)
@@ -549,6 +550,7 @@ public static class GatewayHttpEndpoints
                     SessionId = ResolveHeader(http, "X-Gateway-Session-Id"),
                     UserId = runtimeGrant?.UserId ?? ResolveHeader(http, "X-Gateway-User-Id"),
                     GatewayTransport = GatewayTransports.Http,
+                    AllowVersionFallback = allowVersionFallback,
                 },
             };
             if (string.IsNullOrWhiteSpace(ingress.AppCallerCode))
@@ -578,6 +580,7 @@ public static class GatewayHttpEndpoints
             {
                 var resolution = await gateway.ResolveModelAsync(request.AppCallerCode, request.ModelType,
                     request.ExpectedModel, request.PinnedPlatformId, request.PinnedModelId, token);
+                ApplyFallbackResponseHeaders(http, request.ExpectedModel, resolution);
                 Func<GatewayNativeAdmissionContext, CancellationToken, Task<GatewayRawResponse?>>? admit = null;
                 IGatewayRuntimeGrantCallCounter? runtimeCounter = null;
                 if (runtimeGrant is not null)
@@ -691,6 +694,82 @@ public static class GatewayHttpEndpoints
                 "application/json; charset=utf-8");
         });
 
+        // 最新模型推荐与强类型请求契约查询（必须在 /v1/models/{**modelId} 捕获路由之前注册）。
+        // 与 GET /v1/models 共用同一份授权、能力、名录门与健康判据，支持按用途、分层筛选并返回禁止参数与版本回退指引。
+        async Task<IResult> HandleModelRecommendationsAsync(
+            HttpContext http,
+            string? modelType,
+            string? classification,
+            bool? includeDeprecated,
+            IServiceProvider services,
+            CancellationToken ct)
+        {
+            if (CatalogCallerDenied(http, out var catalogCaller))
+            {
+                return Results.Json(new
+                {
+                    error = new
+                    {
+                        code = "APP_CALLER_NOT_AUTHORIZED",
+                        message = "X-Gateway-App-Caller 指定的调用方不在这把 key 的授权范围内，"
+                            + "去掉这个请求头按 key 自己的身份查，或换一把授权了这个调用方的 key。",
+                    },
+                }, jsonOpts, statusCode: 403);
+            }
+            if (!string.IsNullOrWhiteSpace(classification)
+                && GatewayModelCatalogPolicy.NormalizeTier(classification) is null)
+            {
+                return Results.Json(new
+                {
+                    error = new
+                    {
+                        code = "INVALID_CLASSIFICATION",
+                        message = "classification 仅支持 builtin_service（系统内置标准服务）或 pinned_model（对外原始型号）。",
+                    },
+                }, jsonOpts, statusCode: 400);
+            }
+            var data = services.GetService<LlmGatewayDataContext>();
+            if (data is null)
+            {
+                return Results.Json(new
+                {
+                    error = new
+                    {
+                        code = "GATEWAY_CONFIG_UNAVAILABLE",
+                        message = "模型目录配置库暂不可用，请稍后重试。",
+                    },
+                }, jsonOpts, statusCode: 503);
+            }
+            var recommendations = await GatewayModelCatalogEndpoint.BuildRecommendationsAsync(
+                data,
+                app.Configuration,
+                GetVerifiedTenantId(http),
+                catalogCaller,
+                modelType,
+                classification,
+                includeDeprecated == true,
+                ct);
+            return Results.Content(
+                GatewayModelCatalogEndpoint.Serialize(recommendations, jsonOpts),
+                "application/json; charset=utf-8");
+        }
+
+        app.MapGet(GatewayModelCatalogPolicy.RecommendationsPath, (
+            HttpContext http,
+            string? modelType,
+            string? classification,
+            bool? includeDeprecated,
+            [Microsoft.AspNetCore.Mvc.FromServices] IServiceProvider services,
+            CancellationToken ct) => HandleModelRecommendationsAsync(http, modelType, classification, includeDeprecated, services, ct));
+
+        app.MapGet(GatewayModelCatalogPolicy.GwRecommendationsPath, (
+            HttpContext http,
+            string? modelType,
+            string? classification,
+            bool? includeDeprecated,
+            [Microsoft.AspNetCore.Mvc.FromServices] IServiceProvider services,
+            CancellationToken ct) => HandleModelRecommendationsAsync(http, modelType, classification, includeDeprecated, services, ct));
+
         // 单个模型。OpenAI SDK 的 client.models.retrieve(id) 走这里；
         // 名单外一律 404，这就是白名单那道门在对外接口上的样子。
         //
@@ -766,13 +845,14 @@ public static class GatewayHttpEndpoints
             }
             // pin 已在上面被拒，这里恒为「没有 pin」——不留两个恒 null 的中间变量当死枝。
             var modelPolicy = ResolveCompatModelPolicy(http, body, requestedModel, null, null);
+            var allowVersionFallback = ResolveCompatAllowVersionFallback(http, body);
             var stream = ReadBool(body, "stream");
             StripGatewayRoutingFields(body);
             var droppedParameters = FindDroppedParameters(
                 body,
                 "model", "input", "instructions", "max_output_tokens", "temperature", "top_p",
                 "stream", "tools", "tool_choice", "metadata", "reasoning", "logprobs", "top_logprobs", "parallel_tool_calls",
-                "provider", "model_policy", "modelPolicy", "model_pool_id", "modelPoolId",
+                "provider", "model_policy", "modelPolicy", "model_pool_id", "modelPoolId", "model_fallback", "modelFallback",
                 "pinned_platform_id", "pinnedPlatformId", "pinned_model_id", "pinnedModelId");
             var openAiBody = ConvertOpenAiResponsesToChatBody(body);
             var requestType = ContainsOpenAiImageInput(openAiBody) ? ModelTypes.Vision : ModelTypes.Chat;
@@ -803,6 +883,7 @@ public static class GatewayHttpEndpoints
                     UserId = ResolveHeader(http, "X-Gateway-User-Id"),
                     QuestionText = ExtractQuestionText(openAiBody),
                     GatewayTransport = GatewayTransports.Http,
+                    AllowVersionFallback = allowVersionFallback,
                 },
             };
 
@@ -851,6 +932,7 @@ public static class GatewayHttpEndpoints
             }
             // pin 已在上面被拒，这里恒为「没有 pin」——不留两个恒 null 的中间变量当死枝。
             var modelPolicy = ResolveCompatModelPolicy(http, body, requestedModel, null, null);
+            var allowVersionFallback = ResolveCompatAllowVersionFallback(http, body);
             body.Remove("model");
             StripGatewayRoutingFields(body);
 
@@ -872,7 +954,7 @@ public static class GatewayHttpEndpoints
                 DroppedParameters = FindDroppedParameters(
                     body,
                     "prompt", "n", "size", "quality", "style", "response_format", "user",
-                    "provider", "model_policy", "modelPolicy", "model_pool_id", "modelPoolId",
+                    "provider", "model_policy", "modelPolicy", "model_pool_id", "modelPoolId", "model_fallback", "modelFallback",
                     "pinned_platform_id", "pinnedPlatformId", "pinned_model_id", "pinnedModelId"),
                 Context = new GatewayRequestContext
                 {
@@ -881,6 +963,7 @@ public static class GatewayHttpEndpoints
                     UserId = ResolveHeader(http, "X-Gateway-User-Id"),
                     QuestionText = ReadString(body, "prompt"),
                     GatewayTransport = GatewayTransports.Http,
+                    AllowVersionFallback = allowVersionFallback,
                 },
             };
 
@@ -931,6 +1014,9 @@ public static class GatewayHttpEndpoints
             }
             // pin 已在上面被拒，这里恒为「没有 pin」——不留两个恒 null 的中间变量当死枝。
             var modelPolicy = ResolveCompatModelPolicy(http, multipartFields, requestedModel, null, null);
+            var allowVersionFallback = GetVerifiedRuntimeGrant(http) is null
+                && GatewayModelCatalogPolicy.IsAutoFallbackRequested(
+                    ResolveHeader(http, GatewayModelCatalogPolicy.FallbackHeaderName));
             var ingress = new GatewayIngressRequest
             {
                 RequestId = requestId,
@@ -957,6 +1043,7 @@ public static class GatewayHttpEndpoints
                     UserId = ResolveHeader(http, "X-Gateway-User-Id"),
                     QuestionText = parsed.Prompt,
                     GatewayTransport = GatewayTransports.Http,
+                    AllowVersionFallback = allowVersionFallback,
                 },
             };
 
@@ -1022,12 +1109,13 @@ public static class GatewayHttpEndpoints
             }
             // pin 已在上面被拒，这里恒为「没有 pin」——不留两个恒 null 的中间变量当死枝。
             var modelPolicy = ResolveCompatModelPolicy(http, body, requestedModel, null, null);
+            var allowVersionFallback = ResolveCompatAllowVersionFallback(http, body);
             var stream = ReadBool(body, "stream");
             StripGatewayRoutingFields(body);
             var droppedParameters = FindDroppedParameters(
                 body,
                 "model", "system", "messages", "max_tokens", "temperature", "top_p", "top_k",
-                "stream", "tools", "tool_choice", "stop_sequences", "model_policy", "modelPolicy", "model_pool_id", "modelPoolId",
+                "stream", "tools", "tool_choice", "stop_sequences", "model_policy", "modelPolicy", "model_pool_id", "modelPoolId", "model_fallback", "modelFallback",
                 "pinned_platform_id", "pinnedPlatformId", "pinned_model_id", "pinnedModelId");
             var openAiBody = ConvertClaudeMessagesToOpenAiBody(body);
             openAiBody.Remove("model");
@@ -1059,6 +1147,7 @@ public static class GatewayHttpEndpoints
                     UserId = ResolveHeader(http, "X-Gateway-User-Id"),
                     QuestionText = ExtractQuestionText(openAiBody),
                     GatewayTransport = GatewayTransports.Http,
+                    AllowVersionFallback = allowVersionFallback,
                 },
             };
 
@@ -1153,13 +1242,14 @@ public static class GatewayHttpEndpoints
             }
             // pin 已在上面被拒，这里恒为「没有 pin」——不留两个恒 null 的中间变量当死枝。
             var modelPolicy = ResolveCompatModelPolicy(http, body, requestedModel, null, null);
+            var allowVersionFallback = ResolveCompatAllowVersionFallback(http, body);
             StripGatewayRoutingFields(body);
             var droppedParameters = FindDroppedParameters(
                 body,
                 // "model"：Gemini 原生把模型放路由段，但带斜杠的名字放不进去，我们接住 body 里那个，
                 // 所以它是**被消费的路由字段**，不能再算成被丢弃的参数（严格调用方会因此被拒）。
                 "contents", "systemInstruction", "generationConfig", "tools", "toolConfig", "model",
-                "model_policy", "modelPolicy", "model_pool_id", "modelPoolId",
+                "model_policy", "modelPolicy", "model_pool_id", "modelPoolId", "model_fallback", "modelFallback",
                 "pinned_platform_id", "pinnedPlatformId", "pinned_model_id", "pinnedModelId");
             var openAiBody = ConvertGeminiGenerateContentToOpenAiBody(body);
             var requestType = ContainsOpenAiImageInput(openAiBody) ? ModelTypes.Vision : ModelTypes.Chat;
@@ -1190,6 +1280,7 @@ public static class GatewayHttpEndpoints
                     UserId = ResolveHeader(http, "X-Gateway-User-Id"),
                     QuestionText = ExtractQuestionText(openAiBody),
                     GatewayTransport = GatewayTransports.Http,
+                    AllowVersionFallback = allowVersionFallback,
                 },
             };
 
@@ -1251,6 +1342,9 @@ public static class GatewayHttpEndpoints
                                    ?? ResolveHeader(http, "X-Gateway-Source")
                                    ?? "map",
                     GatewayTransport = GatewayTransports.Http,
+                    AllowVersionFallback = GetVerifiedRuntimeGrant(http) is null
+                        && (body.Context?.AllowVersionFallback == true
+                            || GatewayModelCatalogPolicy.IsAutoFallbackRequested(ResolveHeader(http, GatewayModelCatalogPolicy.FallbackHeaderName))),
                 },
             };
             var resolveAuthorization = http.Items["llmgw.key.authorization"] as GatewayKeyAuthorization;
@@ -1285,6 +1379,7 @@ public static class GatewayHttpEndpoints
             if (metadataOnly)
                 http.Response.Headers[PrdAgent.Core.LlmGateway.ILlmGateway.MetadataResolutionPurposeHeader]
                     = PrdAgent.Core.LlmGateway.ILlmGateway.ReadOnlyMetadataPurpose;
+            ApplyFallbackResponseHeaders(http, ingress.ExpectedModel, resolution);
             return Results.Json(resolution, jsonOpts);
         });
 
@@ -1296,6 +1391,15 @@ public static class GatewayHttpEndpoints
             [Microsoft.AspNetCore.Mvc.FromServices] IServiceProvider services)
         {
             var ingress = ToIngress(request, "gw-native", "map");
+            if (GetVerifiedRuntimeGrant(http) is not null)
+            {
+                if (ingress.Context is not null) ingress.Context.AllowVersionFallback = false;
+            }
+            else if (GatewayModelCatalogPolicy.IsAutoFallbackRequested(ResolveHeader(http, GatewayModelCatalogPolicy.FallbackHeaderName)))
+            {
+                ingress.Context ??= new GatewayRequestContext { RequestId = ingress.RequestId };
+                ingress.Context.AllowVersionFallback = true;
+            }
             TrackGatewayRequestId(http, ingress.RequestId);
             var governance = await RecordAndCheckAppCallerGovernanceAsync(http, services, ingress, CancellationToken.None);
             var governanceResult = GovernanceResult(http, governance, jsonOpts);
@@ -1310,6 +1414,7 @@ public static class GatewayHttpEndpoints
             {
                 cancellation = services.GetService<GatewayCancellationRegistry>()?.Register(GetVerifiedTenantId(http), ingress.AppCallerCode, ingress.RequestId);
                 var response = await gateway.SendAsync(routedRequest, cancellation?.Token ?? CancellationToken.None);
+                ApplyFallbackResponseHeaders(http, routedRequest.ExpectedModel, response.Resolution);
                 return GatewayResponseResult(response, jsonOpts);
             }
             catch (InvalidOperationException)
@@ -1396,6 +1501,15 @@ public static class GatewayHttpEndpoints
             [Microsoft.AspNetCore.Mvc.FromServices] IServiceProvider services) =>
         {
             var ingress = ToIngress(request, "gw-native", "map");
+            if (GetVerifiedRuntimeGrant(http) is not null)
+            {
+                if (ingress.Context is not null) ingress.Context.AllowVersionFallback = false;
+            }
+            else if (GatewayModelCatalogPolicy.IsAutoFallbackRequested(ResolveHeader(http, GatewayModelCatalogPolicy.FallbackHeaderName)))
+            {
+                ingress.Context ??= new GatewayRequestContext { RequestId = ingress.RequestId };
+                ingress.Context.AllowVersionFallback = true;
+            }
             TrackGatewayRequestId(http, ingress.RequestId);
             var governance = await RecordAndCheckAppCallerGovernanceAsync(http, services, ingress, CancellationToken.None);
             if (await TryWriteGovernanceErrorAsync(http, governance)) return;
@@ -1469,6 +1583,8 @@ public static class GatewayHttpEndpoints
                         cancellation?.Token ?? CancellationToken.None);
                 await foreach (var chunk in stream)
                 {
+                    if (chunk.Type == GatewayChunkType.Start && chunk.Resolution is not null)
+                        ApplyFallbackResponseHeaders(http, routedRequest.ExpectedModel, chunk.Resolution);
                     if (chunk.Type == GatewayChunkType.Done)
                     {
                         taskUsage = chunk.TokenUsage;
@@ -1538,6 +1654,7 @@ public static class GatewayHttpEndpoints
                 if (execution.State == GatewayExecutionBeginState.Replay)
                 {
                     var replay = JsonSerializer.Deserialize<GatewayRawResponse>(execution.ResponseJson!, jsonOpts);
+                    ApplyFallbackResponseHeaders(http, request.ExpectedModel ?? replay?.Resolution?.ExpectedModel, replay?.Resolution);
                     return Results.Json(replay, jsonOpts, statusCode: replay?.StatusCode is >= 400 and <= 599 ? replay.StatusCode : 200);
                 }
                 if (execution.State != GatewayExecutionBeginState.Started)
@@ -1606,6 +1723,7 @@ public static class GatewayHttpEndpoints
                         routedRequest.RequiredOfferingId,
                         token);
                 var raw = await gateway.SendRawWithResolutionAsync(routedRequest, res, token);
+                ApplyFallbackResponseHeaders(http, routedRequest.ExpectedModel, raw.Resolution ?? res);
                 if (!res.Success && !raw.Success)
                     http.Items["llmgw.route.failure-code"] = raw.ErrorCode;
                 if (canonicalOnly)
@@ -1857,7 +1975,7 @@ public static class GatewayHttpEndpoints
                                    body.EnablePromptCache,
                                    cancellation?.Token ?? CancellationToken.None))
                 {
-                    var data = "data: " + JsonSerializer.Serialize(chunk, jsonOpts) + "\n\n";
+                    var data = "data: " + GatewayClientStreamProtocol.Encode(chunk, jsonOpts) + "\n\n";
                     await http.Response.WriteAsync(data);
                     await http.Response.Body.FlushAsync();
                 }
@@ -2242,6 +2360,7 @@ public static class GatewayHttpEndpoints
         if (body is null || string.IsNullOrWhiteSpace(grant.Model) || ReadString(body, "model") != grant.Model
             || declaredPolicy is not null && declaredPolicy != expectedPolicy
             || declaredPool is not null && declaredPool != grant.ModelPoolId
+            || HasClientVersionFallbackOptIn(http, body)
             || body is not null && RejectClientSuppliedPinnedTarget(http, body) is not null)
             return GatewayTaskAdmissionDecision.Deny("GATEWAY_RUNTIME_GRANT_MODEL_DENIED",
                 "当前任务的模型选择超出已批准范围，已停止调用；请回到任务入口重新选择后发起。");
@@ -2252,6 +2371,12 @@ public static class GatewayHttpEndpoints
     {
         var grant = GetVerifiedRuntimeGrant(http);
         if (!GatewayRuntimeGrantPurposePolicy.IsTaskSidecar(grant)) return ingress;
+        // 运行时签发许可锁定已批准的模型与供给，禁止任何版本回退（含管理员配置的继任回退与 auto 回退）。
+        if (ingress.Context is not null)
+        {
+            ingress.Context.AllowVersionFallback = false;
+            ingress.Context.ForbidVersionFallback = true;
+        }
         return new GatewayIngressRequest
         {
             RequestId = ingress.RequestId, SourceSystem = "map", IngressProtocol = ingress.IngressProtocol,
@@ -2437,7 +2562,8 @@ public static class GatewayHttpEndpoints
         // 取详情时会被子串判成 raw:invoke——一把只有 route:read 的发现型 key 列得出它、
         // 却取不到它的详情。这与上面 requestId 那条是同一个道理：用户输入不许参与子串匹配。
         if (path.Equals("/v1/models", StringComparison.OrdinalIgnoreCase)
-            || path.StartsWith("/v1/models/", StringComparison.OrdinalIgnoreCase)) return "route:read";
+            || path.StartsWith("/v1/models/", StringComparison.OrdinalIgnoreCase)
+            || path.Equals(GatewayModelCatalogPolicy.GwRecommendationsPath, StringComparison.OrdinalIgnoreCase)) return "route:read";
         if (path.Contains("/raw", StringComparison.OrdinalIgnoreCase)
             || path.Contains("/images/", StringComparison.OrdinalIgnoreCase)) return "raw:invoke";
         if (path.Equals("/gw/v1/stream", StringComparison.OrdinalIgnoreCase)
@@ -2890,6 +3016,7 @@ public static class GatewayHttpEndpoints
                 return;
             }
             var modelPolicy = ResolveCompatModelPolicy(http, body, requestedModel, surfacePinPlatform, surfacePinModel);
+            var allowVersionFallback = ResolveCompatAllowVersionFallback(http, body);
             var stream = ReadBool(body, "stream");
             body.Remove("model");
             StripGatewayRoutingFields(body);
@@ -2897,7 +3024,7 @@ public static class GatewayHttpEndpoints
                 body,
                 "messages", "max_tokens", "max_completion_tokens", "n", "temperature", "top_p", "reasoning_effort", "stream",
                 "tools", "tool_choice", "response_format", "metadata", "reasoning", "logprobs", "top_logprobs", "parallel_tool_calls",
-                "provider", "model_policy", "modelPolicy", "model_pool_id", "modelPoolId",
+                "provider", "model_policy", "modelPolicy", "model_pool_id", "modelPoolId", "model_fallback", "modelFallback",
                 "pinned_platform_id", "pinnedPlatformId", "pinned_model_id", "pinnedModelId");
 
             var ingress = new GatewayIngressRequest
@@ -2923,6 +3050,7 @@ public static class GatewayHttpEndpoints
                     UserId = userId,
                     QuestionText = ExtractQuestionText(body),
                     GatewayTransport = GatewayTransports.Http,
+                    AllowVersionFallback = allowVersionFallback,
                 }
             };
 
@@ -3232,12 +3360,66 @@ public static class GatewayHttpEndpoints
         }
     }
 
+    private static bool HasClientVersionFallbackOptIn(HttpContext http, JsonObject? body)
+    {
+        if (GatewayModelCatalogPolicy.IsAutoFallbackRequested(ResolveHeader(http, GatewayModelCatalogPolicy.FallbackHeaderName)))
+            return true;
+        if (body is not null)
+        {
+            if (GatewayModelCatalogPolicy.IsAutoFallbackRequested(ReadString(body, "model_fallback"))
+                || GatewayModelCatalogPolicy.IsAutoFallbackRequested(ReadString(body, "modelFallback")))
+                return true;
+        }
+        return false;
+    }
+
+    private static bool ResolveCompatAllowVersionFallback(HttpContext http, JsonObject? body)
+        => GetVerifiedRuntimeGrant(http) is null && HasClientVersionFallbackOptIn(http, body);
+
+    private static string SanitizeAsciiHeaderValue(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return string.Empty;
+        var trimmed = raw.Trim();
+        var sb = new System.Text.StringBuilder(trimmed.Length);
+        foreach (var rune in trimmed.EnumerateRunes())
+        {
+            if (rune.Value is >= 0x20 and <= 0x7E)
+                sb.Append((char)rune.Value);
+            else if (!System.Text.Rune.IsControl(rune))
+                sb.Append(Uri.EscapeDataString(rune.ToString()));
+        }
+        return sb.ToString();
+    }
+
+    private static void ApplyFallbackResponseHeaders(
+        HttpContext http,
+        string? requestedModel,
+        GatewayModelResolution? resolution)
+    {
+        if (resolution is null || !resolution.IsFallback || http.Response.HasStarted)
+            return;
+        http.Response.Headers[GatewayModelCatalogPolicy.FallbackAppliedHeader] = "true";
+        var req = SanitizeAsciiHeaderValue(!string.IsNullOrWhiteSpace(requestedModel) ? requestedModel : resolution.ExpectedModel);
+        if (req.Length > 0)
+            http.Response.Headers[GatewayModelCatalogPolicy.RequestedModelHeader] = req;
+        var actual = SanitizeAsciiHeaderValue(!string.IsNullOrWhiteSpace(resolution.LogicalModelPublicId)
+            ? resolution.LogicalModelPublicId
+            : resolution.ActualModel);
+        if (actual.Length > 0)
+            http.Response.Headers[GatewayModelCatalogPolicy.ActualModelHeader] = actual;
+        var reason = SanitizeAsciiHeaderValue(resolution.FallbackReason);
+        if (reason.Length > 0)
+            http.Response.Headers[GatewayModelCatalogPolicy.FallbackReasonHeader] = reason;
+    }
+
     private static readonly string[] GatewayRoutingFieldNames =
     [
         "model_policy",
         "modelPolicy",
         "model_pool_id",
         "modelPoolId",
+        "model_fallback",
+        "modelFallback",
         "pinned_platform_id",
         "pinnedPlatformId",
         "pinned_model_id",
@@ -3391,6 +3573,8 @@ public static class GatewayHttpEndpoints
             UserId = http.Items[GatewayTaskAdmission.HttpContextSubjectKey] as string,
             RunId = authorization.RuntimeGrant?.RunId ?? source.RunId ?? http.Items[GatewayTaskAdmission.HttpContextRunIdKey] as string,
             IsHealthProbe = false,
+            AllowVersionFallback = authorization.RuntimeGrant is not null ? false : source.AllowVersionFallback,
+            ForbidVersionFallback = authorization.RuntimeGrant is not null || source.ForbidVersionFallback == true,
         };
     }
 
@@ -4720,6 +4904,7 @@ public static class GatewayHttpEndpoints
             {
                 var replay = JsonSerializer.Deserialize<GatewayRawResponse>(execution.ResponseJson!, JsonSerializerOptions.Default)
                              ?? GatewayRawResponse.Fail("GATEWAY_REPLAY_INVALID", "已保存的幂等响应无法反序列化", 500);
+                ApplyFallbackResponseHeaders(http, request.ExpectedModel ?? replay.Resolution?.ExpectedModel, replay.Resolution);
                 await WriteOpenAiRawCompatAsync(http, replay);
                 return;
             }
@@ -4760,6 +4945,7 @@ public static class GatewayHttpEndpoints
                     request.PinnedPlatformId,
                     request.PinnedModelId,
                     ct);
+                ApplyFallbackResponseHeaders(http, request.ExpectedModel, resolution);
                 var raw = await gateway.SendRawWithResolutionAsync(request, resolution, ct);
                 if (!resolution.Success && !raw.Success)
                     http.Items["llmgw.route.failure-code"] = raw.ErrorCode;
@@ -4798,6 +4984,7 @@ public static class GatewayHttpEndpoints
         CancellationToken ct)
     {
         var response = await gateway.SendAsync(request, ct);
+        ApplyFallbackResponseHeaders(http, requestedModel, response.Resolution);
         var model = response.Resolution?.ActualModel ?? requestedModel ?? "auto";
         if (!response.Success)
         {
@@ -4886,6 +5073,7 @@ public static class GatewayHttpEndpoints
             {
                 if (chunk.Type == GatewayChunkType.Start && chunk.Resolution != null)
                 {
+                    ApplyFallbackResponseHeaders(http, requestedModel, chunk.Resolution);
                     model = chunk.Resolution.ActualModel ?? model;
                 }
                 else if (chunk.Type == GatewayChunkType.Text && !string.IsNullOrEmpty(chunk.Content))
@@ -4979,6 +5167,7 @@ public static class GatewayHttpEndpoints
         CancellationToken ct)
     {
         var response = await gateway.SendAsync(request, ct);
+        ApplyFallbackResponseHeaders(http, requestedModel, response.Resolution);
         var model = response.Resolution?.ActualModel ?? requestedModel ?? "auto";
         if (!response.Success)
         {
@@ -5166,6 +5355,13 @@ public static class GatewayHttpEndpoints
         {
             await foreach (var chunk in gateway.StreamAsync(request, ct))
             {
+                if (chunk.Type == GatewayChunkType.Start && chunk.Resolution != null)
+                {
+                    // 必须在首次 WriteEventAsync 刷出响应头之前设置回退响应头并更新 model。
+                    ApplyFallbackResponseHeaders(http, requestedModel, chunk.Resolution);
+                    model = chunk.Resolution.ActualModel ?? model;
+                }
+
                 if (!started)
                 {
                     started = true;
@@ -5176,9 +5372,9 @@ public static class GatewayHttpEndpoints
                     });
                 }
 
-                if (chunk.Type == GatewayChunkType.Start && chunk.Resolution != null)
+                if (chunk.Type == GatewayChunkType.Start)
                 {
-                    model = chunk.Resolution.ActualModel ?? model;
+                    continue;
                 }
                 else if ((chunk.Type == GatewayChunkType.Text || chunk.Type == GatewayChunkType.Thinking)
                          && !string.IsNullOrEmpty(chunk.Content))
@@ -5291,6 +5487,8 @@ public static class GatewayHttpEndpoints
                 AppCallerTitle = ingress.AppCallerTitle,
                 ModelPolicy = ingress.ModelPolicy,
                 ModelPoolId = ingress.ModelPoolId,
+                AllowVersionFallback = ingress.Context?.AllowVersionFallback,
+                ForbidVersionFallback = ingress.Context?.ForbidVersionFallback,
                 ParameterPolicy = ingress.ParameterPolicy,
                 DroppedParameters = ingress.DroppedParameters,
             },
@@ -5465,6 +5663,7 @@ public static class GatewayHttpEndpoints
         CancellationToken ct)
     {
         var response = await gateway.SendAsync(request, ct);
+        ApplyFallbackResponseHeaders(http, requestedModel, response.Resolution);
         var model = response.Resolution?.ActualModel ?? requestedModel ?? "auto";
         if (!response.Success)
         {
@@ -5645,6 +5844,13 @@ public static class GatewayHttpEndpoints
         {
             await foreach (var chunk in gateway.StreamAsync(request, ct))
             {
+                if (chunk.Type == GatewayChunkType.Start && chunk.Resolution != null)
+                {
+                    // 必须在首次 WriteEventAsync 刷出响应头之前设置回退响应头，并让 message_start 携带实际模型名。
+                    ApplyFallbackResponseHeaders(http, requestedModel, chunk.Resolution);
+                    model = chunk.Resolution.ActualModel ?? model;
+                }
+
                 if (!started)
                 {
                     started = true;
@@ -5661,9 +5867,9 @@ public static class GatewayHttpEndpoints
                     });
                 }
 
-                if (chunk.Type == GatewayChunkType.Start && chunk.Resolution != null)
+                if (chunk.Type == GatewayChunkType.Start)
                 {
-                    model = chunk.Resolution.ActualModel ?? model;
+                    continue;
                 }
                 else if ((chunk.Type == GatewayChunkType.Text || chunk.Type == GatewayChunkType.Thinking)
                          && !string.IsNullOrEmpty(chunk.Content))
@@ -5725,6 +5931,7 @@ public static class GatewayHttpEndpoints
         CancellationToken ct)
     {
         var response = await gateway.SendAsync(request, ct);
+        ApplyFallbackResponseHeaders(http, requestedModel, response.Resolution);
         var model = response.Resolution?.ActualModel ?? requestedModel ?? "auto";
         if (!response.Success)
         {
@@ -5790,6 +5997,7 @@ public static class GatewayHttpEndpoints
             {
                 if (chunk.Type == GatewayChunkType.Start && chunk.Resolution != null)
                 {
+                    ApplyFallbackResponseHeaders(http, requestedModel, chunk.Resolution);
                     model = chunk.Resolution.ActualModel ?? model;
                 }
                 else if ((chunk.Type == GatewayChunkType.Text || chunk.Type == GatewayChunkType.Thinking)
@@ -5979,7 +6187,9 @@ public static class GatewayHttpEndpoints
             SourceDeployment: ctx?.SourceDeployment,
             SourceTask: ctx?.SourceTask,
             TriggerActorUserId: ctx?.TriggerActorUserId,
-            SourceSystem: ctx?.SourceSystem));
+            SourceSystem: ctx?.SourceSystem,
+            AllowVersionFallback: ctx?.AllowVersionFallback == true,
+            ForbidVersionFallback: ctx?.ForbidVersionFallback == true));
     }
 
     private static GatewayIngressRequest ToIngress(GatewayRequest request, string ingressProtocol, string sourceSystem)
@@ -6069,6 +6279,8 @@ public static class GatewayHttpEndpoints
                 AppCallerTitle = ingress.AppCallerTitle,
                 ModelPolicy = ingress.ModelPolicy,
                 ModelPoolId = ingress.ModelPoolId,
+                AllowVersionFallback = ingress.Context?.AllowVersionFallback,
+                ForbidVersionFallback = ingress.Context?.ForbidVersionFallback,
                 ParameterPolicy = ingress.ParameterPolicy,
                 DroppedParameters = ingress.DroppedParameters,
                 IsHealthProbe = ingress.Context?.IsHealthProbe,
@@ -6137,6 +6349,8 @@ public static class GatewayHttpEndpoints
                 AppCallerTitle = ingress.AppCallerTitle,
                 ModelPolicy = ingress.ModelPolicy,
                 ModelPoolId = ingress.ModelPoolId,
+                AllowVersionFallback = ingress.Context?.AllowVersionFallback,
+                ForbidVersionFallback = ingress.Context?.ForbidVersionFallback,
                 ParameterPolicy = ingress.ParameterPolicy,
                 DroppedParameters = ingress.DroppedParameters,
                 IsHealthProbe = ingress.Context?.IsHealthProbe,
@@ -6152,6 +6366,13 @@ public static class GatewayHttpEndpoints
         ingress.Context ??= new GatewayRequestContext { RequestId = ingress.RequestId };
         ingress.Context.TenantId = GetVerifiedTenantId(http);
         ingress.Context.TeamId = GetVerifiedTeamId(http);
+        if (GetVerifiedRuntimeGrant(http) is not null)
+        {
+            ingress.Context.AllowVersionFallback = false;
+            ingress.Context.ForbidVersionFallback = true;
+        }
+        else if (GatewayModelCatalogPolicy.IsAutoFallbackRequested(ResolveHeader(http, GatewayModelCatalogPolicy.FallbackHeaderName)))
+            ingress.Context.AllowVersionFallback = true;
         return ApplyIngressRouting(request, ingress);
     }
 

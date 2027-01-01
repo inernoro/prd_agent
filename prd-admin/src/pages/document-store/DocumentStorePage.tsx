@@ -232,6 +232,7 @@ import { KnowledgeMatches } from './KnowledgeMatches';
 import './knowledgeScope.css';
 import { hasEffectivePermission } from '@/lib/permissionAccess';
 import { Sparkles } from 'lucide-react';
+import { useReaderSidebar } from '@/components/context-ask/ReaderSidebar';
 import { ReprocessChatDrawer, saveActiveShortVideoRun, type ReadingDraft } from './ReprocessChatDrawer';
 import { ShortVideoRunIndicator } from './ShortVideoRunIndicator';
 import { ViewersDrawer } from './ViewersDrawer';
@@ -1387,6 +1388,7 @@ function StoreDetailView({ storeId, onBack, onOpenLibrary, onOpenLegacySyncPanel
   // 草稿只在本次知识库阅读期间保留，按账号、文档隔离。文档切换后不能继续操作上一篇。
   const [readingDrafts] = useState(() => new Map<string, ReadingDraft>());
   const { width: readerWidth } = useBreakpoint();
+  const askSidebar = useReaderSidebar(readerWidth, 680);
   const dockAsk = !!reprocessTarget?.id && reprocessTarget.id === selectedEntryId
     && !reprocessTarget.sourceVisible && !reprocessTarget.selection && reprocessTarget.mode !== 'short-video' && readerWidth >= 1200;
   useEffect(() => {
@@ -2552,7 +2554,8 @@ function StoreDetailView({ storeId, onBack, onOpenLibrary, onOpenLegacySyncPanel
       )}
 
       {/* 左右分栏文档浏览器。桌面贴满主区（edgeToEdgeMain），外面不再套圆角框 */}
-      <div className={`flex-1 min-h-0 flex flex-col ${isMobile ? 'pt-3' : ''} ${dockAsk ? 'reader-ask-room' : ''}`}>
+      <div className={`flex-1 min-h-0 flex flex-col ${isMobile ? 'pt-3' : ''} ${dockAsk ? 'reader-ask-room' : ''}`}
+        style={dockAsk ? { '--reader-width': askSidebar.width + 'px' } as React.CSSProperties : undefined}>
         {/* 空库与首次加载时左栏还没挂出来，库头与动作得自己站一行，否则这一屏连返回都没有 */}
         {!isMobile && (loading || entries.length === 0) && (
           <div className="flex h-14 shrink-0 items-center gap-2 px-4" style={{ borderBottom: '1px solid var(--border-subtle)' }}>
@@ -2598,6 +2601,7 @@ function StoreDetailView({ storeId, onBack, onOpenLibrary, onOpenLegacySyncPanel
           immersiveOnMobile
           sidebarHeader={isMobile ? undefined : storeHeader}
           unifiedHeader={isMobile ? undefined : {
+            dockedAsk: dockAsk,
             meta: currentEntry && (
               <>
                 <span className="shrink-0">{entrySourceLabel(currentEntry)}</span>
@@ -4809,7 +4813,7 @@ export function DocumentStorePage() {
               // 置顶的图钉是状态，常显；没置顶时它是动作，和「更多」一起悬停才展开
               const pinButton = (
                 <button
-                  className={`h-7 w-7 rounded-md flex items-center justify-center cursor-pointer hover-bg-soft`}
+                  className={`h-7 w-7 max-md:size-11 rounded-md flex items-center justify-center cursor-pointer hover-bg-soft`}
                   title={isPinned ? '取消置顶' : '置顶到最前'}
                   aria-label={isPinned ? '取消置顶' : '置顶'}
                   onClick={(e) => { e.stopPropagation(); handleTogglePin(s.id); }}
@@ -4906,7 +4910,8 @@ export function DocumentStorePage() {
                         {canManage && (
                           <div className="relative">
                             <button
-                              className={`h-7 w-7 rounded-md flex items-center justify-center cursor-pointer hover-bg-soft`}
+                              className={`h-7 w-7 max-md:size-11 rounded-md flex items-center justify-center cursor-pointer hover-bg-soft`}
+                              aria-label="更多操作"
                               title="更多操作（也可直接右键卡片）"
                               onClick={(e) => { e.stopPropagation(); const box = e.currentTarget.getBoundingClientRect(); setCardCtxMenu({ x: box.left, y: box.bottom + 4, storeId: s.id }); }}
                               style={{ color: 'var(--text-muted)' }}>

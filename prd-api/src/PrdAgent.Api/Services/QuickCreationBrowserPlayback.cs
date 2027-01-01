@@ -341,6 +341,32 @@ internal static class QuickCreationBrowserPlayback
         .control-row button:disabled{opacity:.4;cursor:default}
         .control-row button:hover,.control-row button[aria-pressed="true"]{background:#ffffff24}
         #elapsed{margin-right:auto;font-variant-numeric:tabular-nums}
+
+        /* 画面宽度取视口宽和高度 × 9/16 的较小值。触屏或画面小于 320px 时，时间与进度同排。 */
+        @media(pointer:coarse),(max-width:319px),(max-height:568px){
+          main:not(.capture) .portrait{
+            --bar-width:min(100vw,28rem);
+            --bar-bottom:max(4px,env(safe-area-inset-bottom,0px));
+            --bar-height:88px;
+          }
+          main:not(.capture) .portrait .controls{
+            left:50%;right:auto;transform:translateX(-50%);width:var(--bar-width);box-sizing:border-box;
+            padding:0 8px var(--bar-bottom);background:linear-gradient(transparent,#131416db 28%,#131416f5)
+          }
+          main:not(.capture) .portrait .controls input{height:44px;width:calc(100% - 6rem);margin:0}
+          main:not(.capture) .portrait #elapsed{position:absolute;right:8px;top:22px;transform:translateY(-50%);font-size:12px;line-height:1.5;white-space:nowrap}
+          main:not(.capture) .portrait .control-row{gap:0;justify-content:space-between}
+          main:not(.capture) .portrait .control-row button{min-width:44px;min-height:44px;white-space:nowrap;padding:0}
+          main:not(.capture) .portrait:has(.controls:not([hidden])) figcaption{
+            left:50%;right:auto;transform:translateX(-50%);width:calc(var(--bar-width) - 24px);
+            bottom:calc(var(--bar-height) + var(--bar-bottom) + 6px);line-height:1.55
+          }
+          main:not(.capture) .portrait figcaption span{display:inline-block;overflow-wrap:anywhere}
+        }
+        @media(max-width:279px){
+          main:not(.capture) .portrait{--bar-height:132px}
+          main:not(.capture) .portrait .control-row{display:grid;grid-template-columns:repeat(3,1fr)}
+        }
         #status{margin:0}
         #status:not(:empty){padding:0 .6rem .55rem}
         </style></head>

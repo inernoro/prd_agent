@@ -4,13 +4,12 @@ import {
   Layers,
   Link2,
   Maximize2,
-  Play,
   Search,
   Share2,
   StickyNote,
   X,
 } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   cleanBoardSheetTitle,
   extractBoardFramePreviewMeta,
@@ -19,6 +18,7 @@ import {
   type DesignBoardNote,
   type DesignBoardSheet,
 } from '../../../../src/shared/design-board';
+import { BoardFrameThumb } from './BoardFrameThumb';
 import { isBoardFrameFresh, type SheetFreshnessMeta } from './boardSheetFreshness';
 
 export interface LinkedDesignBriefItem {
@@ -61,6 +61,7 @@ export function BoardAllArtifactsView({
   onOpenBrief,
   onOpenSharePanel,
   onCloseOverview,
+  onStartTargetChange,
 }: {
   board: DesignBoardEntry;
   sheets: DesignBoardSheet[];
@@ -70,11 +71,12 @@ export function BoardAllArtifactsView({
   linkedDesigns?: LinkedDesignBriefItem[];
   linkedRequirement?: LinkedRequirementBriefItem;
   onOpenSheet: (sheetId: string, focusFrameCode?: string) => void;
-  onPresentFrame: (sheetId: string, frameCode: string) => void;
+  onPresentFrame: (sheetId: string, frameCode: string, scope?: 'all' | 'sheet') => void;
   onOpenDesign: (designId: string) => void;
   onOpenBrief?: (designKey: string) => void;
   onOpenSharePanel: () => void;
   onCloseOverview: () => void;
+  onStartTargetChange?: (target: { sheetId: string; frameCode: string } | null) => void;
 }) {
   const [activeTab, setActiveTab] = useState<OverviewTab>('all');
   const [sortMode, setSortMode] = useState<OverviewSort>('recent');
@@ -221,8 +223,23 @@ export function BoardAllArtifactsView({
     );
   }, [stats.allNotes, normalizedQuery]);
 
-  const firstVisibleFrame = filteredSections[0]?.frames[0];
-  const firstVisibleSheetId = filteredSections[0]?.sheet.id ?? activeSheetId;
+  const deckFirstSheet = sheets.find(s => s.frames.length > 0);
+  const filteredFirstSection = filteredSections[0];
+  const filteredFirstFrame = filteredFirstSection?.frames[0];
+  const startSheetId =
+    !normalizedQuery && activeTab === 'all' && deckFirstSheet
+      ? deckFirstSheet.id
+      : (filteredFirstSection?.sheet.id ?? deckFirstSheet?.id ?? activeSheetId);
+  const startFrameCode =
+    !normalizedQuery && activeTab === 'all' && deckFirstSheet
+      ? (deckFirstSheet.frames[0]?.code ?? '')
+      : (filteredFirstFrame?.code ?? deckFirstSheet?.frames[0]?.code ?? '');
+
+  useEffect(() => {
+    if (!onStartTargetChange) return undefined;
+    onStartTargetChange(startSheetId && startFrameCode ? { sheetId: startSheetId, frameCode: startFrameCode } : null);
+    return () => onStartTargetChange(null);
+  }, [onStartTargetChange, startSheetId, startFrameCode]);
 
   return (
     <div
@@ -335,18 +352,6 @@ export function BoardAllArtifactsView({
                   按稿纸顺序
                 </button>
               </div>
-            )}
-
-            {firstVisibleFrame && (
-              <button
-                type="button"
-                className="db-dock-btn db-dock-btn--outline db-mobile-fill-ctrl"
-                data-testid="all-artifacts-present-btn"
-                onClick={() => onPresentFrame(firstVisibleSheetId, firstVisibleFrame.code)}
-              >
-                <Play size={14} />
-                <span>演示首屏</span>
-              </button>
             )}
           </div>
         </div>
@@ -623,38 +628,13 @@ export function BoardAllArtifactsView({
                               className="db-all-frame-thumb"
                               data-dark={meta.dark ? 'true' : undefined}
                               data-portrait={isPortrait ? 'true' : undefined}
-                              style={{ background: meta.bg }}
                             >
-                              <div
-                                className="db-all-mini-chrome"
-                                style={{ background: meta.surface }}
-                              >
-                                <span
-                                  className="db-all-mini-dot"
-                                  style={{ background: meta.accent }}
-                                />
-                                <span
-                                  className="db-all-mini-line"
-                                  style={{ background: meta.ink, opacity: 0.24, width: '48%' }}
-                                />
-                              </div>
-                              <div className="db-all-mini-body">
-                                <div
-                                  className="db-all-mini-card"
-                                  style={{ background: meta.surface }}
-                                >
-                                  <span
-                                    className="db-all-mini-heading"
-                                    style={{ color: meta.ink }}
-                                  >
-                                    {meta.headings?.[0] || label}
-                                  </span>
-                                  <span
-                                    className="db-all-mini-bar"
-                                    style={{ background: meta.accent, opacity: 0.78 }}
-                                  />
-                                </div>
-                              </div>
+                              <BoardFrameThumb
+                                frame={frame}
+                                meta={meta}
+                                variant="card"
+                                fallbackTitle={label}
+                              />
 
                               <div className="db-all-frame-badges">
                                 {freshBadge && (
@@ -672,10 +652,10 @@ export function BoardAllArtifactsView({
                                 type="button"
                                 className="db-all-frame-present-btn"
                                 data-testid={`all-artifacts-present-${sheet.id}-${frame.code}`}
-                                title="全屏演示查看此画面"
+                                title="全屏演示查看此画面（支持跨纸连播）"
                                 onClick={event => {
                                   event.stopPropagation();
-                                  onPresentFrame(sheet.id, frame.code);
+                                  onPresentFrame(sheet.id, frame.code, sheets.length > 1 ? 'all' : 'sheet');
                                 }}
                               >
                                 <Maximize2 size={13} />

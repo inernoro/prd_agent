@@ -57,7 +57,7 @@ public class MarketplaceSkillsController : ControllerBase
     private readonly IAssetStorage _assetStorage;
     private readonly SkillZipMetadataExtractor _zipExtractor;
     private readonly IConfiguration _config;
-    private readonly IHttpClientFactory _httpClientFactory;
+    private readonly MarketplaceArchiveReader _archives;
     private readonly ILogger<MarketplaceSkillsController> _logger;
     private readonly IMemoryCache _cache;
 
@@ -68,7 +68,7 @@ public class MarketplaceSkillsController : ControllerBase
         IAssetStorage assetStorage,
         SkillZipMetadataExtractor zipExtractor,
         IConfiguration config,
-        IHttpClientFactory httpClientFactory,
+        MarketplaceArchiveReader archives,
         ILogger<MarketplaceSkillsController> logger,
         IMemoryCache cache)
     {
@@ -78,7 +78,7 @@ public class MarketplaceSkillsController : ControllerBase
         _assetStorage = assetStorage;
         _zipExtractor = zipExtractor;
         _config = config;
-        _httpClientFactory = httpClientFactory;
+        _archives = archives;
         _logger = logger;
         _cache = cache;
     }
@@ -349,7 +349,7 @@ public class MarketplaceSkillsController : ControllerBase
     {
         try
         {
-            var bytes = await MarketplaceSkillArchive.ReadAsync(skill, _assetStorage, _httpClientFactory, ct);
+            var bytes = await _archives.ReadAsync(skill, ct);
             var fileName = string.IsNullOrWhiteSpace(skill.OriginalFileName) ? "skill.zip" : skill.OriginalFileName;
             return File(bytes, "application/zip", fileName, enableRangeProcessing: false);
         }
@@ -694,6 +694,7 @@ public class MarketplaceSkillsController : ControllerBase
             UpdatedAt = DateTime.UtcNow
         };
         await _db.MarketplaceSkills.InsertOneAsync(skill, cancellationToken: ct);
+        await _archives.PrimeAsync(skill, bytes);
 
         return Ok(ApiResponse<object>.Ok(new { item = ToDto(skill, userId, 0) }));
     }

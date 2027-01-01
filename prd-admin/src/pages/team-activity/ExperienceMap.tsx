@@ -119,6 +119,7 @@ export function ExperienceMap({
   loading,
   onSelectTarget,
   fullscreen = false,
+  initialMode = 'all',
   onRequestFullscreen,
   onExitFullscreen,
   headerExtra,
@@ -128,6 +129,7 @@ export function ExperienceMap({
   onSelectTarget?: (target: string, fallback: { label: string; metric: string; kind?: string }) => void;
   /** 全屏态：放大视口 + 显示更多标签层级（块更大、标签阈值放宽） */
   fullscreen?: boolean;
+  initialMode?: 'all' | 'pain';
   /** 非全屏时点右上角「全屏」按钮触发（父组件挂全屏浮层） */
   onRequestFullscreen?: () => void;
   /** 全屏态点「退出全屏」按钮触发 */
@@ -137,7 +139,7 @@ export function ExperienceMap({
 }) {
   // 两个范围模式：all=全域(全部端点按访问量) / pain=痛点(只看病灶，按问题严重度放大)
   const isMobile = useIsMobile();
-  const [mode, setMode] = useState<'all' | 'pain'>('all');
+  const [mode, setMode] = useState(initialMode);
   // aspect-aware：量出 SVG 容器真实像素宽高比，让 treemap 布局高度跟容器同比例铺满，消除上下 letterbox 空白。
   // ResizeObserver 量到前用回退值（避免 SSR/首帧白屏）。
   const [boxDims, setBoxDims] = useState<{ w: number; h: number } | null>(null);
@@ -222,7 +224,7 @@ export function ExperienceMap({
             实时扫描中 chip 与图例手机端隐藏——小屏寸土寸金，颜色语义由块色自明。 */}
         <div className="flex flex-row items-center gap-2 overflow-x-auto sm:overflow-visible sm:justify-between px-3 sm:px-4 pt-3 pb-2 shrink-0" style={{ overscrollBehavior: 'contain' }}>
           <span className="text-[13px] font-semibold text-token-primary inline-flex items-center gap-2.5 shrink-0 sm:min-w-0 sm:flex-wrap">
-            <span className="whitespace-nowrap">体验全景热力图</span>
+            <span className="whitespace-nowrap">{isMobile && fullscreen ? '热力图' : '体验全景热力图'}</span>
             <span className="hidden sm:inline text-[11px] text-token-muted font-normal whitespace-nowrap">
               {mode === 'all' ? '面积是访问量，有颜色的要处理' : '面积是严重程度，点一块看明细'}
             </span>
@@ -248,6 +250,8 @@ export function ExperienceMap({
                   type="button"
                   onClick={onExitFullscreen}
                   title="退出全屏（ESC）"
+                  aria-label="退出全屏"
+                  style={isMobile ? { width: 44, height: 44 } : undefined}
                   className="inline-flex items-center justify-center w-7 h-7 rounded-md bg-token-nested text-token-secondary hover-text-primary transition-colors cursor-pointer"
                 >
                   <Minimize2 size={14} />

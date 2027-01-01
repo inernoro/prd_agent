@@ -15,8 +15,11 @@
   .dw-copy-build-label { display: none; }
 }
 @media (min-width: 768px) and (max-width: 1023px) {
-  .dw-head--v18:has(.dw-ctl) .dw-draft-actions .dw-copy-build { width: 34px; padding-inline: 0; justify-content: center; }
-  .dw-head--v18:has(.dw-ctl) .dw-copy-build :is(.dw-copy-build-label, small) { display: none; }
+  /* 960 窄窗保留「提示词 V7」自然语序，不压成谁也猜不出的无字图标；同时略收版本下拉宽度与同行 2rem 等高对齐 */
+  .dw-head--v18:has(.dw-ctl) .dw-draft-actions .dw-copy-build { width: auto; padding-inline: 0.5rem; gap: 0.25rem; }
+  .dw-head--v18:has(.dw-ctl) .dw-copy-build .dw-copy-build-label { font-size: 0; line-height: 1; }
+  .dw-head--v18:has(.dw-ctl) .dw-copy-build .dw-copy-build-label::after { content: '提示词'; font-size: 0.75rem; font-weight: 600; }
+  .dw-head--v18:has(.dw-ctl) .dw-draft-actions .dw-version-select-shell { width: 9.25rem; }
 }
 .dw-crumb-draft .dw-status { flex: none; }
 .dw-workspace--canvas > .dw-deliver[data-guided=true] { grid-template-columns: minmax(0, 1fr) min(300px, 30%); gap: 10px; }
@@ -102,7 +105,7 @@
   .dw-sp-thumbs li { flex: 0 0 42%; scroll-snap-align: start; }
 }
 @media (max-width: 640px) {
-  .dw-card-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  /* 窄屏卡片网格由 design-library-layout.css 统一收敛为单列图文卡（BRD-F7D9AE 06 标杆），避免双列挤压横向卡片截断标题 */
   .dw-fw-strip > div { grid-template-columns: minmax(0, 1fr); }
   .dw-deliver[data-guided=true] .dw-canvas .dw-single[data-viewport=phone] { height: min(68dvh, 560px); }
   .dw-deliver[data-guided=true] .dw-canvas:has(.dw-single[data-viewport=phone]) {

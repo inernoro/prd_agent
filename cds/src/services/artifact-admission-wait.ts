@@ -42,6 +42,8 @@ export function refreshArtifactWaiters(options: {
   getBranch: (id: string) => BranchEntry | undefined;
   inspect?: (pending: PendingWebhookDeploy, input: DeploymentInputSnapshot, branch: BranchEntry, assertCurrent: () => void,
     fresh: boolean, roundPulls: Map<string, string>) => Promise<ArtifactAdmission>;
+  /** 同步交给现有派发器。已交接的请求不再出现在本轮返回值里。 */
+  onReady?: (pending: PendingWebhookDeploy) => void;
   onChecked?: (pending: PendingWebhookDeploy, previous: ArtifactAdmission, result: ArtifactAdmission) => void;
   now?: () => number;
   targetKeys?: ReadonlySet<string>;
@@ -69,8 +71,10 @@ export function refreshArtifactWaiters(options: {
     // later refresh (including a new producer notification for the same SHA).
     const byProject = new Map<string, Map<string, string>>();
     let verified = false;
+    let remaining = limit;
     for (let offset = 0; offset < waiters.length; offset++) {
       const item = waiters[offset];
+      let ready = false;
       const key = keyOf(item.pending);
       if (isSelfUpdateDraining(Date.now())) return [];
       // Skip the whole round (Docker, Git, cache reservations and probe logs)
@@ -105,7 +109,10 @@ export function refreshArtifactWaiters(options: {
         assertCurrent();
         if (isSelfUpdateDraining(Date.now())) return [];
         if (coordinator.updateArtifactWaiter(item.pending, result)) {
-          if (result.state === 'ready') verified = true;
+          if (result.state === 'ready') {
+            verified = true;
+            ready = true;
+          }
           options.onChecked?.(item.pending, previous, result);
           // 缺失或核验暂不可用时只补查一次。权限、预算及版本不匹配仍由原巡检退避。
           if (!previous.checkedAt && result.state === 'waiting'
@@ -118,9 +125,24 @@ export function refreshArtifactWaiters(options: {
       } catch {
         // 资格变化不恢复旧任务；读取错误保留原等待，不能猜成ready或启动源码编译。
       }
+      // 不等下一次网络核验。仍从全局队首领取，不能按分支插队或绕过互斥与排空。
+      if (ready && options.onReady) {
+        while (remaining > 0 && !isSelfUpdateDraining(Date.now())) {
+          const [claim] = coordinator.drainReady(undefined, undefined, 1);
+          if (!claim) break;
+          remaining--;
+          try {
+            options.onReady(claim);
+          } catch {
+            // 同步派发异常仅结束这一笔领取，不连带领取后续任务。
+            coordinator.failPendingReplay(claim, 'pending dispatch failed');
+          }
+          if (keyOf(claim) === key) break;
+        }
+      }
     }
-    if (isSelfUpdateDraining(Date.now()) || (targetKeys && !verified)) return [];
-    return coordinator.drainReady(undefined, undefined, limit);
+    if (remaining <= 0 || isSelfUpdateDraining(Date.now()) || (targetKeys && !verified)) return [];
+    return coordinator.drainReady(undefined, undefined, remaining);
   })();
   round.running = promise;
   const clear = () => { if (round.running === promise) round.running = undefined; };
