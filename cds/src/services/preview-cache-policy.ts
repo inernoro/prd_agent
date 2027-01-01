@@ -1,23 +1,87 @@
 import type { IncomingHttpHeaders, IncomingMessage } from 'node:http';
 
-// 参数名、摘要是否匹配和冲突状态由应用决定。代理只透传明确允许缓存的精确版本，
+/** Only the matching public URLs may travel with a published route. Never serialize project env. */
+interface PreviewCacheScope {
+  projectId: string;
+  branchId: string;
+  profileId: string;
+  host: string;
+  urls: string[];
+}
+
+export interface PreviewCacheRoute {
+  projectId?: string;
+  branchId?: string;
+  profileId?: string;
+  host?: string;
+  previewCache?: PreviewCacheScope;
+}
+
+const identityHeaders = ['X-Api-Key', 'X-AI-Access-Key', 'AI-Access-Key', 'X-CDS-AI-Token', 'X-CDS-Token'];
+const assetUrl = /^\/(?:[\w@~.-]+\/)*[\w@~.-]+\.(?:m?js|css|svg)\?[a-z_][\w.-]*=([a-f0-9]{64})$/i;
+
+function publicVersion(url: string): string | undefined {
+  const digest = assetUrl.exec(url)?.[1];
+  if (!digest || /^0+$/.test(digest) || /\/\.{1,2}\//.test(url)
+    || /^\/(?:api|_cds|@vite|node_modules|__vite)(?:\/|$)/i.test(url)
+    || /\/runtime-config[^/]*\?/i.test(url)) return;
+  return digest;
+}
+
+/** 项目环境变量 CDS_PREVIEW_CACHE_RULES 是有序数组。只读项目自身的值，不继承全局或分支变量。
+ * 每项有唯一 id、项目/分支/服务 ID、精确主机和公开的完整相对版本 URL。无配置或配置有误均不放宽。
+ */
+export function previewCacheScope(
+  project: { id: string; customEnv?: Record<string, string> } | undefined,
+  route: PreviewCacheRoute,
+): PreviewCacheScope | undefined {
+  const { projectId, branchId, profileId } = route;
+  const host = route.host?.toLowerCase();
+  if (!project || !projectId || project.id !== projectId || !branchId || !profileId || !host) return;
+  const raw = project.customEnv?.CDS_PREVIEW_CACHE_RULES;
+  if (!raw) return;
+  let rules: unknown;
+  try { rules = JSON.parse(raw); } catch { return; }
+  if (!Array.isArray(rules)) return;
+  const ids = new Set<string>();
+  const urls = new Set<string>();
+  for (const rule of rules) {
+    if (!rule || typeof rule.id !== 'string' || !rule.id.trim() || ids.has(rule.id)
+      || rule.projectId !== projectId || typeof rule.branchId !== 'string' || !rule.branchId
+      || typeof rule.profileId !== 'string' || !rule.profileId
+      || typeof rule.host !== 'string' || !/^[a-z0-9.-]+(?::\d{1,5})?$/.test(rule.host)
+      || !Array.isArray(rule.urls) || !rule.urls.length) return;
+    ids.add(rule.id);
+    for (const url of rule.urls) {
+      if (typeof url !== 'string' || !publicVersion(url)) return;
+      if (rule.host === host && rule.branchId === branchId && rule.profileId === profileId) urls.add(url);
+    }
+  }
+  if (urls.size) return { projectId, branchId, profileId, host, urls: [...urls] };
+}
+
+// 版本字段和冲突状态由应用决定。代理只透传明确允许缓存的精确版本，
 // 不缓存整个响应计算摘要，也不拿 CDN-Cache-Control 推导浏览器的有效期。
-function versionedAsset(req: IncomingMessage, headers: IncomingHttpHeaders, policy: string, status: number): boolean {
+function versionedAsset(req: IncomingMessage, headers: IncomingHttpHeaders, policy: string, status: number,
+  route?: PreviewCacheRoute): boolean {
+  const scope = route?.previewCache;
+  const url = req.url ?? '';
+  if (!scope || !route.projectId || !route.branchId || !route.profileId || !route.host
+    || scope.projectId !== route.projectId || scope.branchId !== route.branchId || scope.profileId !== route.profileId
+    || scope.host !== route.host.toLowerCase() || scope.host !== req.headers.host?.toLowerCase()
+    || !Array.isArray(scope.urls) || !scope.urls.includes(url)) return false;
   if (status !== 200 && status !== 304) return false;
-  if ((req.method !== 'GET' && req.method !== 'HEAD') || req.headers.range || req.headers['x-branch']
+  if ((req.method !== 'GET' && req.method !== 'HEAD') || req.headers.range != null || req.headers['x-branch'] != null
+    || req.headers.cookie != null || req.headers.authorization != null
+    || identityHeaders.some(name => req.headers[name.toLowerCase()] != null)
     || headers['content-range'] || headers.pragma || !/\bimmutable\b/i.test(policy)) return false;
   const directives = policy.toLowerCase().split(',').map(d => d.trim());
   if (directives.length !== 3 || !directives.includes('public') || !directives.includes('immutable')
     || !directives.some(d => /^max-age=[1-9]\d{0,8}$/.test(d))) return false;
 
-  const url = req.url ?? '';
-  const query = url.indexOf('?');
-  if (query < 1) return false;
-  const path = url.slice(0, query).toLowerCase();
-  if (/^\/(?:api|_cds|@vite|node_modules|__vite)(?:\/|$)/.test(path) || /\/runtime-config[^/]*$/.test(path)) return false;
-  // 直接检查原查询串，不折叠重复参数。只认可单个完整 SHA-256，短哈希不放宽。
-  const digest = /^[a-z_][\w.-]*=([a-f0-9]{64})$/i.exec(url.slice(query + 1))?.[1];
-  if (!digest || /^0+$/.test(digest)) return false;
+  const digest = publicVersion(url);
+  if (!digest) return false;
+  const path = url.slice(0, url.indexOf('?')).toLowerCase();
   // ETag 是可选的、不透明的校验器。能识别出明确的摘要且与 URL 矛盾时收紧。
   const tag = /^"(?:sha256[-:])?([a-f0-9]{64})"$/i.exec(headers.etag ?? '')?.[1];
   if (tag && tag.toLowerCase() !== digest.toLowerCase()) return false;
@@ -44,6 +108,7 @@ function addVary(headers: IncomingHttpHeaders, ...names: string[]): void {
 /** Unversioned application URLs can be reused by a later build, even on a dedicated branch host. */
 export function applyPreviewCachePolicy(
   req: IncomingMessage, headers: IncomingHttpHeaders, staticAsset: boolean, status: number,
+  route?: PreviewCacheRoute,
 ): void {
   if (req.headers.cookie?.includes('cds_branch')) {
     headers['cache-control'] = 'no-store, must-revalidate';
@@ -60,9 +125,9 @@ export function applyPreviewCachePolicy(
   }
   const personalized = req.headers.cookie || req.headers.authorization || headers['set-cookie']
     || /\bprivate\b/i.test(originPolicy) || /(?:\*|cookie|authorization)/i.test(String(headers.vary || ''));
-  if (!personalized && versionedAsset(req, headers, originPolicy, status)) {
+  if (!personalized && versionedAsset(req, headers, originPolicy, status, route)) {
     // 匿名缓存不能在登录、切分支后遮住下一次请求。
-    addVary(headers, 'Cookie', 'Authorization', 'X-Branch');
+    addVary(headers, 'Cookie', 'Authorization', 'X-Branch', ...identityHeaders);
     return;
   }
   headers['cache-control'] = personalized ? 'private, no-cache, must-revalidate' : 'no-cache, must-revalidate';

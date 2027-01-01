@@ -5,6 +5,8 @@
  * 所有 forwarder 子模块共享这里定义的类型,不依赖外部 cds/src/types.ts(避免与 admin daemon 强耦合)。
  */
 
+import type { PreviewCacheRoute } from '../services/preview-cache-policy.js';
+
 /** 路由记录健康状态:running 命中转发;unhealthy upstream 暂时不可达;unknown 初始/未探测。 */
 export type RouteHealthState = 'running' | 'unhealthy' | 'unknown';
 
@@ -24,7 +26,7 @@ export type RouteDataSource = 'mongo' | 'json-fallback';
  * 字段保持与 doc/design.cds.control-data-split.md 6.1 节一致,_id 用 string,
  * 测试里可以是任意可比较字符串(uuid / mongo ObjectId hex / 自增字符串)。
  */
-export interface RouteRecord {
+export interface RouteRecord extends PreviewCacheRoute {
   /** 主键(mongo _id 字符串化形式) */
   _id: string;
   /** 精确域名（如 demo.example.com）或通配根域 */

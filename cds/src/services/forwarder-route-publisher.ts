@@ -30,6 +30,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { StateService } from './state.js';
 import { servingRuntime } from './service-runtime.js';
+import { previewCacheScope } from './preview-cache-policy.js';
 import { previewLoginHint } from './hosted-sso.js';
 import type { BranchEntry, BuildProfile } from '../types.js';
 import { resolveEffectiveProfile } from './container.js';
@@ -331,6 +332,9 @@ export class ForwarderRoutePublisher {
         ): void => {
           // 每条路由都带上它把流量交给谁：响应头 X-CDS-Profile 与路由判定查询据此回答「落到了谁」
           base = { ...base, profileId };
+          const projectId = branch.projectId;
+          const previewCache = previewCacheScope(project, { projectId, branchId: branch.id, profileId, host: base.host });
+          if (previewCache) base = { ...base, projectId, previewCache };
           if (login?.host === base.host && !override && !replicaByProfile.has(profileId)
             && (!base.pathPrefix || base.pathPrefix === '/')) base.previewLoginIssuer = login.issuer;
           if (override) {
