@@ -84,11 +84,12 @@ def check_reserve():
 
 
 # Run next to the exporter, not in the pipe reader: a slow offsite connection
-# can block stdout indefinitely. Only this invocation's timeout process owns
-# the dump. It forwards TERM to its group and escalates after five seconds.
+# can block stdout indefinitely. The outer timeout stays live while the
+# guard stops only its own direct child (nice and ionice both exec the dump).
 MEMORY_WATCH = r"""
 set -eu
 export LC_ALL=C
+psi=0
 check_memory() {
     local key value unit rest avg available='' swap='' pressure=''
     while read -r key value unit rest; do
@@ -102,23 +103,53 @@ check_memory() {
     done < /proc/pressure/memory || return 1
     [[ $available =~ ^[0-9]+$ && $swap =~ ^[0-9]+$ && $pressure =~ ^[0-9]+([.][0-9]+)?$ ]] || return 1
     # Swap is extra insurance. It cannot substitute for physical memory.
-    (( available >= $1 * 1024 && available + swap >= $2 * 1024 && 10#${pressure%%.*} < 2 ))
+    (( available >= $1 * 1024 && available + swap >= $2 * 1024 )) || return 1
+    psi=$((10#${pressure%%.*}))
+    if (( psi >= 2 )); then return 2; fi
+    return 0
 }
 if ! check_memory 384 1280; then
     echo 'memory-guard: admission refused' >&2
     exit 75
 fi
 if (( $# == 0 )); then exit 0; fi
+abort_export() {
+    echo 'memory-guard: stopping this export' >&2
+    exit 75
+}
+paused=0
+stable=0
 "$@" </dev/null &
 child=$!
+# On a hard limit or interruption, never resume a stopped exporter just to
+# terminate it. Only this disposable read-only process can be signalled here.
+trap 'kill -KILL "$child" 2>/dev/null || true; wait "$child" 2>/dev/null || true' EXIT
+trap 'exit 75' HUP INT TERM
 while kill -0 "$child" 2>/dev/null; do
-    if ! sleep 2 || ! check_memory 256 768; then
-        echo 'memory-guard: stopping this export' >&2
-        kill -TERM "$child" 2>/dev/null || true
-        wait "$child" || true
-        exit 75
+    sleep 2 || abort_export
+    kill -0 "$child" 2>/dev/null || break
+    result=0
+    check_memory 256 768 || result=$?
+    if (( result != 0 && result != 2 )); then abort_export; fi
+    if (( paused == 0 && result == 2 )); then
+        kill -STOP "$child" 2>/dev/null || abort_export
+        echo 'memory-guard: paused this export' >&2
+        paused=1
+        deadline=$((SECONDS + 60))
+        stable=0
+    elif (( paused )); then
+        if (( SECONDS >= deadline )); then abort_export; fi
+        # Five consecutive two-second samples below 1%. A rebound resets
+        # the streak but never extends the pause or the overall dump budget.
+        if (( psi < 1 )); then stable=$((stable + 1)); else stable=0; fi
+        if (( stable >= 5 )); then
+            kill -CONT "$child" 2>/dev/null || abort_export
+            echo 'memory-guard: resumed this export' >&2
+            paused=0
+        fi
     fi
 done
+trap - EXIT
 wait "$child"
 """
 
@@ -151,10 +182,10 @@ def stream_snapshot(root, output):
                 database = label if label in DATABASES else 'prdagent'
                 # The archive catalogue must be captured last, after every hot-log pointer.
                 selection = [] if label in DATABASES else ['--collection', 'log_archive_batches']
-                dump = ['timeout', '--kill-after=5s', str(remaining), 'mongodump',
+                dump = ['nice', '-n', '19', 'ionice', '-c', '3', 'mongodump',
                         '--numParallelCollections=1', '--db', database, *selection, '--archive', '--gzip']
-                cmd = ['docker', 'exec', 'prdagent-mongodb',
-                       *guarded_command(['nice', '-n', '19', 'ionice', '-c', '3', *dump])]
+                cmd = ['docker', 'exec', 'prdagent-mongodb', 'timeout', '--kill-after=5s',
+                       str(remaining), *guarded_command(dump)]
                 (root / (label + '.started')).write_text(dt.datetime.now(dt.timezone.utc).isoformat())
                 h, total = hashlib.sha256(), 0
                 with (root / (label + '.dump.log')).open('xb') as log:
