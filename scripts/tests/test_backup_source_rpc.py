@@ -105,24 +105,50 @@ class StreamTests(unittest.TestCase):
             self.assertIn(('timeout ' + str(seconds) + ' mongodump').encode(), payload)
             wire = io.BytesIO(wire.getvalue()[size + 8:])
 
-    def test_pending_synchronous_stream_retires_only_with_idle_source(self):
-        stamp = offsite.dt.datetime.now(offsite.dt.timezone.utc).strftime('%Y%m%dT%H%M%SZ')
+    def test_absent_stream_retires_after_grace_without_contending_with_queued_job(self):
+        now = offsite.dt.datetime.now(offsite.dt.timezone.utc)
+        stamp = (now - offsite.dt.timedelta(hours=23)).strftime('%Y%m%dT%H%M%SZ')
         active = self.root / 'active.json'
         def status(value):
             with patch.dict(os.environ, SSH_ORIGINAL_COMMAND='status ' + value), \
+                    patch.object(rpc.fcntl, 'flock', side_effect=AssertionError('status must not lock')), \
                     patch('sys.stdout', new_callable=io.StringIO) as out:
                 rpc.main()
                 return json.loads(out.getvalue())
         active.write_text(json.dumps(dict(sourceHost='fixture', stamp=stamp)))
         with self.assertRaises(RuntimeError):
             offsite.inspect_active(active, 'fixture', status)
+        active.write_text(json.dumps(dict(sourceHost='fixture', stamp=now.strftime('%Y%m%dT%H%M%SZ'), stream=True)))
+        with self.assertRaises(RuntimeError):
+            offsite.inspect_active(active, 'fixture', status)
         active.write_text(json.dumps(dict(sourceHost='fixture', stamp=stamp, stream=True)))
-        with self.lock.open('a') as lock, self.assertRaises(RuntimeError):
-            rpc.fcntl.flock(lock, rpc.fcntl.LOCK_EX)
+        (self.root / stamp).mkdir()
+        with self.assertRaises(RuntimeError):
             offsite.inspect_active(active, 'fixture', status)
         self.assertTrue(active.exists())
+        (self.root / stamp).rmdir()
         self.assertIsNone(offsite.inspect_active(active, 'fixture', status))
         self.assertFalse(active.exists())
+
+    def test_retry_measures_free_space_after_releasing_incomplete_catalogue(self):
+        path = self.backup / 'log-archive-index.archive.gz'
+        data = gzip.compress(b'complete archive index')
+        meta = dict(bytes=len(data), sha256=hashlib.sha256(data).hexdigest())
+        path.write_bytes(data[:-1])
+        def space(parent):
+            self.assertEqual(parent, self.backup)
+            self.assertEqual(path.stat().st_size, 0)
+            return type('Usage', (), dict(free=100 + len(data)))
+        def fetch(command, stdout, timeout):
+            self.assertEqual(command, 'read stamp log-archive-index.archive.gz 0')
+            stdout.write(data)
+        with patch.object(offsite.shutil, 'disk_usage', space):
+            offsite.receive_catalogue(path, meta, 'stamp', 100, fetch)
+            offsite.receive_catalogue(path, meta, 'stamp', 101, self.fail)
+            self.assertEqual(path.read_bytes(), data)
+            path.write_bytes(data[:-1])
+            with self.assertRaises(RuntimeError):
+                offsite.receive_catalogue(path, meta, 'stamp', 101, self.fail)
 
     def test_failed_active_is_retired_without_overwriting_prior_data(self):
         stamp = offsite.dt.datetime.now(offsite.dt.timezone.utc).strftime('%Y%m%dT%H%M%SZ')

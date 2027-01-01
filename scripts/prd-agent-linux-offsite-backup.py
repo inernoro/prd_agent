@@ -42,11 +42,13 @@ def inspect_active(active, host, status):
         raise ValueError('Invalid active backup identity')
     source = status(stamp)
     state = source['status']
-    # Disk jobs can be queued asynchronously. A synchronous stream with no
-    # source directory and an idle source lock never started a dump.
-    idle_stream = current.get('stream') and state == 'pending' and source.get('streamIdle') is True
+    # A stream is synchronous under the client's exclusive backup lock.
+    # Allow for a lost handshake, but never treat a queued disk job this way.
     started = dt.datetime.strptime(stamp, '%Y%m%dT%H%M%SZ').replace(tzinfo=dt.timezone.utc)
-    expired = state == 'pending' and dt.datetime.now(dt.timezone.utc) - started > dt.timedelta(days=1)
+    age = dt.datetime.now(dt.timezone.utc) - started
+    idle_stream = (current.get('stream') and state == 'pending' and source.get('sourceAbsent') is True
+                   and age > dt.timedelta(minutes=5))
+    expired = state == 'pending' and age > dt.timedelta(days=1)
     if state == 'failed' or expired or idle_stream or (current.get('stream') and state == 'streamed'):
         # A stream cannot be resumed at an arbitrary offset. Its files and all
         # evidence survive this rotation, including any unacknowledged receipt.
@@ -137,6 +139,17 @@ def receive_spooled(database, backup, stamp, reserve, status, rpc):
             pass
     partial.replace(backup / name)
     return row
+
+
+def receive_catalogue(path, supplement, stamp, reserve, rpc):
+    if path.is_file() and digest(path) == supplement['sha256']:
+        return
+    # A prior interrupted write is not a usable catalogue. Reclaim that file
+    # before measuring the actual remaining capacity, never a verified copy.
+    with path.open('wb') as out:
+        if shutil.disk_usage(path.parent).free < reserve + supplement['bytes']:
+            raise RuntimeError('Offsite reserve would be exceeded')
+        rpc('read ' + stamp + ' ' + path.name + ' 0', stdout=out, timeout=600)
 
 
 def main():
@@ -245,11 +258,8 @@ def main():
         if not supplement.get('sha256'):
             raise RuntimeError('Post-dump archive directory snapshot is required')
         catalogue = backup / supplement_name
-        if not streaming and not (catalogue.is_file() and digest(catalogue) == supplement['sha256']):
-            if shutil.disk_usage(backup).free < reserve + supplement['bytes']:
-                raise RuntimeError('Offsite reserve would be exceeded')
-            with catalogue.open('wb') as out:
-                rpc('read ' + stamp + ' ' + supplement_name + ' 0', stdout=out, timeout=600)
+        if not streaming:
+            receive_catalogue(catalogue, supplement, stamp, reserve, rpc)
         if digest(catalogue) != supplement['sha256']:
             raise RuntimeError('Archive directory checksum mismatch')
         with gzip.open(backup / supplement_name, 'rb') as stream:

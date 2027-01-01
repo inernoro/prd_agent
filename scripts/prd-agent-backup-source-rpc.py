@@ -189,7 +189,10 @@ def main():
         status = root / 'status'
         if status.is_file() and not status.is_symlink():
             result['status'] = status.read_text().strip()
-        if result['status'] in ('streaming', 'pending'):
+        if result['status'] == 'pending':
+            # Never contend with a queued disk job's nonblocking startup lock.
+            result['sourceAbsent'] = not root.exists()
+        elif result['status'] == 'streaming':
             # Only a process holding the source lock may publish 'streaming'.
             # A killed sender must not leave a permanently busy marker.
             with SOURCE_LOCK.open('a') as lock:
@@ -198,11 +201,8 @@ def main():
                 except BlockingIOError:
                     pass
                 else:
-                    if not root.exists():
-                        result['streamIdle'] = True
-                    elif status.is_file() and not status.is_symlink():
-                        value = status.read_text().strip()
-                        result['status'] = 'failed' if value == 'streaming' else value
+                    value = status.read_text().strip()
+                    result['status'] = 'failed' if value == 'streaming' else value
         if result['status'] == 'streamed':
             result['stream'] = json.loads((root / 'stream.json').read_text())
         for name in FILES:
