@@ -6668,7 +6668,10 @@ ${masterUrl ? `<a class="btn" href="${escHtmlSafe(masterUrl)}" target="_blank" r
   };
   const notificationReports = new NotificationReportRecorder(stateService);
   const uptimeMonitor = new UptimeMonitorService({
-    observeScheduledJobs: () => observeScheduledJobs(stateService, (type, data) => { cdsEventsBus.publish(type, data); }),
+    observeScheduledJobs: () => {
+      previewCacheSync?.observeHealth(dispatchMonitorAlarm);
+      observeScheduledJobs(stateService, (type, data) => { cdsEventsBus.publish(type, data); });
+    },
     state: {
       getAllBranches: () => stateService.getAllBranches(),
       getProject: (projectId: string) => stateService.getProject(projectId),

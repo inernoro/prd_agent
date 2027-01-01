@@ -145,9 +145,45 @@ describe('自动预览清单', () => {
     expect(read).toHaveBeenCalledTimes(3);
   });
 
+  it('常设监控按项目与入口报告降级和恢复，同一故障不重复投递', async () => {
+    vi.useFakeTimers();
+    const notify = vi.fn(async () => {});
+    const read = vi.fn(async () => ({ urls, containerId })).mockRejectedValueOnce(Error('private'));
+    const { service, sync, config } = setup(read);
+    const observe = () => sync.observeHealth(notify);
+    await sync.reconcile();
+    observe();
+    observe();
+    expect(notify).toHaveBeenCalledTimes(1);
+    expect(notify).toHaveBeenCalledWith('uptime.target.down', expect.objectContaining({
+      projectId: rule.projectId, branchId: rule.branchId, source: 'branch', notificationEnvironment: 'preview',
+    }));
+    vi.advanceTimersByTime(10_001);
+    await sync.reconcile();
+    observe();
+    observe();
+    service.status = 'stopped';
+    await sync.reconcile();
+    observe();
+    service.status = 'running';
+    await sync.reconcile();
+    observe();
+    expect(notify.mock.calls.map(c => c[0])).toEqual([
+      'uptime.target.down', 'uptime.target.recovered', 'uptime.target.down', 'uptime.target.recovered',
+    ]);
+    expect(new Set(notify.mock.calls.map(c => c[1].targetId)).size).toBe(1);
+    expect(JSON.stringify(notify.mock.calls)).not.toContain('private');
+    config.customEnv.CDS_PREVIEW_CACHE_RULES = '{';
+    observe();
+    Object.assign(config, project(rule));
+    observe();
+    expect(notify.mock.calls.slice(4).map(c => c[0])).toEqual(['uptime.target.down', 'uptime.target.recovered']);
+  });
+
   it('主进程启动同步，主代理和独立路由发布器共用查询入口', () => {
     const source = readFileSync(new URL('../../src/index.ts', import.meta.url), 'utf8');
     expect(source).toContain('previewCacheSync?.start()');
+    expect(source).toMatch(/new UptimeMonitorService\(\{\s*observeScheduledJobs: [^}]+previewCacheSync\?\.observeHealth\(dispatchMonitorAlarm\)/);
     expect(source).toMatch(/new ProxyService\([^)]*previewCacheSync\?\.lookup/);
     expect(source).toMatch(/new ForwarderRoutePublisher\(\{[^}]*previewCacheSync\?\.lookup/);
   });

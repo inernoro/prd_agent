@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+import type { UptimeAlertEventData, UptimeAlertEventType } from './uptime-monitor.js';
 import type { ServiceRuntimeRef } from '../types.js';
 import type { StateService } from './state.js';
 import { isRemoteExecutorOwned } from './executor-ownership.js';
@@ -32,6 +34,8 @@ export class PreviewCacheSync {
   private timer?: NodeJS.Timeout;
   private scheduled?: NodeJS.Immediate;
   private pending = 0;
+  private alerted = new Set<string>();
+  private waiting = new Set<string>();
 
   constructor(private state: State, private read: Reader, private report: Report) {}
 
@@ -71,6 +75,45 @@ export class PreviewCacheSync {
     if (entry?.snapshot && entry.snapshot.expiresAt > Date.now() && runtime?.hostPort === port
       && matches(entry, runtime)) return entry.snapshot;
   };
+
+  /** 仅在现有存活监控轮次检查。首次同步给一轮宽限，故障和恢复各发一次。 */
+  observeHealth(notify: (type: UptimeAlertEventType, data: UptimeAlertEventData) => Promise<void>) {
+    const live = new Set<string>();
+    const check = (projectId: string, rule: ManifestRule | undefined, ok: boolean, pending = false) => {
+      const identity = JSON.stringify([projectId, rule?.branchId, rule?.profileId, rule?.host]);
+      const targetId = 'preview-cache/' + createHash('sha256').update(identity).digest('hex');
+      live.add(targetId);
+      if (pending && !this.waiting.has(targetId)) {
+        this.waiting.add(targetId);
+        return;
+      }
+      if (!pending) this.waiting.delete(targetId);
+      if (ok !== this.alerted.has(targetId)) return;
+      if (ok) this.alerted.delete(targetId);
+      else this.alerted.add(targetId);
+      const subject = rule ? '预览静态资源清单' : '预览缓存规则';
+      void notify(ok ? 'uptime.target.recovered' : 'uptime.target.down', {
+        targetId, projectId, branchId: rule?.branchId ?? '', source: 'branch', probeKind: 'container',
+        notificationEnvironment: 'preview', urgency: 'normal', detectedAt: new Date().toISOString(),
+        targetName: rule ? subject + ' ' + rule.host + ' / ' + rule.profileId : subject,
+        consecutiveFailures: ok ? 0 : 1,
+        message: ok ? subject + '已恢复' : subject + '未通过核对，静态资源保持重验。请检查服务器事件 preview-cache。',
+      }).catch(() => console.warn('[preview-cache] 监控通知投递未确认', targetId));
+    };
+    for (const project of this.state.getProjects()) {
+      if (!project.customEnv?.CDS_PREVIEW_CACHE_RULES) continue;
+      const rules = previewCacheRules(project);
+      check(project.id, undefined, !!rules);
+      for (const rule of rules ?? []) {
+        if (!('manifest' in rule)) continue;
+        const entry = this.entries.get(JSON.stringify(rule));
+        const active = this.active(rule);
+        const ok = !!active && !!this.lookup(rule, active.hostPort);
+        check(project.id, rule, ok, !ok && !!active && !entry?.status);
+      }
+    }
+    for (const set of [this.alerted, this.waiting]) for (const id of set) if (!live.has(id)) set.delete(id);
+  }
 
   async reconcile() {
     const keep = new Set<string>();
