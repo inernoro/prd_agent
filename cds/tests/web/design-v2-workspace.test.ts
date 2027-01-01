@@ -1504,6 +1504,8 @@ describe('已发布的演示、评论和交付布局', () => {
       await list.waitFor();
 
       await page.setViewportSize({ width: 1280, height: 800 });
+      // 宽度改变时 CSS 先切到桌面，操作栏要等 resize 后才从移动顶栏移回稿件页头。
+      await page.locator('.dw-head--draft > .dw-draft-bar').waitFor({ state: 'visible' });
       const desktop = await measure();
       expect(desktop.overflow).toBe(0);
       expect(desktop.height).toBe(desktop.actions + 1);
@@ -2392,6 +2394,66 @@ describe('已发布的演示、评论和交付布局', () => {
       expect(await folder.locator('strong').evaluate(el => getComputedStyle(el).whiteSpace)).toBe('nowrap');
     });
   });
+
+  it('画板和无图稿件按可见区域绘制，离屏仍保留标题、打开链接及尺寸', async () => {
+    const frames = Array.from({ length: 4 }, (_, i) => ({
+      id: 'frame-' + i, code: 'A-' + i, title: '屏幕 ' + i, file: 'screen-' + i + '.html',
+      x: 900 * i, y: 0, width: 800, height: 600,
+    }));
+    const library: DesignWorkspace = {
+      ...workspace,
+      designs: Array.from({ length: 19 }, (_, i) => ({
+        id: 'DSN-art-' + i, projectId, comments: [], runs: [],
+        versions: [{ ...first, title: '无图稿件 ' + i, screens: [currentScreen], renders: undefined,
+          createdAt: new Date(Date.parse(at) - i * 2000).toISOString() }],
+      })),
+      boards: Array.from({ length: 19 }, (_, i) => ({
+        id: 'BRD-art-' + i, projectId, title: '设计画板 ' + i, author, visibility: 'team',
+        defaultLayout: 'row', deviceHint: '', frames, createdAt: at,
+        updatedAt: new Date(Date.parse(at) - i * 2000 - 1000).toISOString(),
+      })),
+    };
+    const css = await layoutStyles(design('', library), [...draftHeaderStyles, 'web/src/pages/design-workspace/design-board.css']);
+    for (const [width, observer] of [[1280, true], [390, true], [850, false]] as const) {
+      await withDesignBrowser(() => library, async (page, commands) => {
+        await page.route(url => url.pathname === '/design', route => route.fulfill({ contentType: 'text/html', body:
+          '<!doctype html><html data-theme="light"><head><meta charset="UTF-8"><style>' + css + '</style></head>' +
+          '<body><div id="root"></div><script src="/fixture-design.js"></script></body></html>',
+        }));
+        if (!observer) await page.addInitScript(() => Object.defineProperty(window, 'IntersectionObserver', { value: undefined }));
+        await page.goto(browserDesignUrl());
+        const art = page.locator('.dw-thumb svg:is(.db-board-svg-thumb,.db-doc-svg-thumb)');
+        await art.first().waitFor();
+        expect(await art.count()).toBe(38);
+        const firstArt = art.first(), lastArt = art.last();
+        await expect.poll(() => firstArt.locator('rect').count()).toBeGreaterThan(0);
+        const firstKind = await firstArt.getAttribute('class');
+        const lastKind = await lastArt.getAttribute('class');
+        expect(firstKind).not.toBe(lastKind);
+        const lastCard = page.locator('.dw-design-card').filter({ has: page.locator('svg.' + lastKind) }).last();
+        const href = await lastCard.locator('.dw-card-cover').getAttribute('href');
+        expect(href).toBeTruthy();
+        expect(await lastCard.locator('.dw-card-title').textContent()).toBeTruthy();
+        const size = () => lastArt.evaluate(el => [el.clientWidth, el.clientHeight]);
+        const before = await size();
+        expect(Math.min(...before)).toBeGreaterThan(0);
+        if (observer) expect(await lastArt.locator('*').count()).toBe(0);
+        else expect(await lastArt.locator('rect').count()).toBeGreaterThan(0);
+        await lastArt.scrollIntoViewIfNeeded();
+        const rect = lastArt.locator('rect').first();
+        await rect.waitFor({ state: 'attached' });
+        expect(await size()).toEqual(before);
+        expect(await lastCard.locator('.dw-card-cover').getAttribute('href')).toBe(href);
+        const fill = await rect.getAttribute('fill');
+        await page.evaluate(() => { document.documentElement.dataset.theme = 'dark'; });
+        await expect.poll(() => rect.getAttribute('fill')).not.toBe(fill);
+        await firstArt.scrollIntoViewIfNeeded();
+        expect(await firstArt.locator('rect').count()).toBeGreaterThan(0);
+        expect(await lastArt.locator('rect').count()).toBeGreaterThan(0);
+        expect(commands).toHaveLength(0);
+      }, { viewport: { width, height: 600 } });
+    }
+  }, 45_000);
 
   it('稿件封面只加载到邻近区域，跳到末尾能看到正确图片，往返与缺少观察器都可用', async () => {
     const drafts: DesignEntry[] = Array.from({ length: 24 }, (_, i) => ({
