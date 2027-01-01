@@ -55,6 +55,12 @@ class ArtifactRetentionTests(unittest.TestCase):
         self.assertTrue(m.contains_live_path(candidate, {candidate/'deploy/web/dist'}))
         self.assertFalse(m.contains_live_path(candidate, {Path('/root/releases/version-other')}))
 
+    def test_bind_of_parent_or_nested_folder_blocks_pressure_reclamation(self):
+        p = Path(tempfile.gettempdir()).resolve() / 'retention-fixture/release'
+        for source in (p.parent, p, p / 'deploy'):
+            with self.subTest(source=source):
+                self.assertTrue(m.in_use(p, [{'Config': {}, 'Mounts': [{'Type': 'bind', 'Source': str(source)}]}]))
+
 
 class SourcePressureTests(unittest.TestCase):
     """Real detached Git worktrees and symlinks; production evidence and Docker are fixtures."""
@@ -166,11 +172,26 @@ class SourcePressureTests(unittest.TestCase):
 
     def test_actual_removal_stops_at_two_rollbacks_and_preserves_static(self):
         before = sorted(self.static.rglob('*'))
+        (self.evidence / 'gateway-recurrence-cache-candidates.json').write_text(json.dumps([
+            {'image': 'fixture', 'size': 123, 'created': 'old', 'tags': []}]))
+        (self.evidence / 'gateway-recurrence-verified-image-cache.json').write_text(json.dumps([
+            {'image': 'fixture', 'revision': self.revs[0], 'imageId': 'unused'}]))
         with patch.object(m, 'free_mib', return_value=3100):
             report = m.pressure_worktrees(self.repo, self.evidence, True)
         self.assertEqual(report['removedWorktrees'], self.revs[:2])
         self.assertTrue(all(p.is_dir() for p in self.paths[-3:]))
         self.assertEqual(sorted(self.static.rglob('*')), before)
+
+    def test_unrecognized_list_or_partial_receipt_stops_before_cleanup(self):
+        for name, record in [('receipt.json', []), ('partial.json', {'releaseRef': 'sha-' + self.revs[0]}),
+                             ('gateway-recurrence-cache-candidates.json', [{'status': 'success'}])]:
+            with self.subTest(name=name), patch.object(m, 'free_mib', return_value=3100):
+                path = self.evidence / name
+                path.write_text(json.dumps(record))
+                with self.assertRaises(ValueError):
+                    self.cli('--execute')
+                self.assertTrue(all(p.is_dir() for p in self.paths))
+                path.unlink()
 
     def test_local_changes_ignored_file_lock_and_modified_marker_are_untouched(self):
         a, b = self.paths[:2]

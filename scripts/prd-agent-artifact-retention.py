@@ -24,6 +24,12 @@ INTENT = '.prd-agent-release-intent.env'
 NGINX = 'deploy/nginx/conf.d/default.conf'
 STANDALONE = 'branches/_standalone.conf'
 DISCONNECTED = 'branches/_disconnected.conf'
+# Gateway maintenance shares the evidence directory. These two inventories
+# describe images, not deployments; no other array may stand in for a receipt.
+IMAGE_INVENTORIES = {
+    'gateway-recurrence-verified-image-cache.json': {'image', 'imageId', 'revision'},
+    'gateway-recurrence-cache-candidates.json': {'created', 'image', 'size', 'tags'},
+}
 
 
 def run(*args, timeout=120):
@@ -99,9 +105,14 @@ def read_evidence(evidence_dir, *, strict=False):
         try:
             record = json.loads(p.read_text())
             if isinstance(record, dict):
+                if strict and 'releaseRef' in record and record.get('status') not in ('success', 'failed'):
+                    raise ValueError('Unknown release status')
                 evidence.append(record)
             elif strict:
-                raise ValueError('Invalid release evidence')
+                keys = IMAGE_INVENTORIES.get(p.name)
+                if not keys or not isinstance(record, list) or not all(
+                        isinstance(row, dict) and set(row) == keys for row in record):
+                    raise ValueError('Invalid release evidence')
         except (ValueError, OSError):
             if strict:
                 raise
