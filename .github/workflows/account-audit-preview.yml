@@ -1,7 +1,7 @@
 name: Isolated MAP account recovery
 on:
   push:
-    branches: [codex/map-account-audit, codex/map-account-delivery, codex/map-recovery-custody]
+    branches: [codex/map-account-audit, codex/map-account-delivery, codex/map-recovery-custody, codex/map-investigate]
   workflow_dispatch:
 permissions:
   contents: read
@@ -10,7 +10,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   delivery-contracts:
-    if: github.repository == 'inernoro/prd_agent' && github.ref == 'refs/heads/codex/map-account-delivery'
+    if: github.repository == 'inernoro/prd_agent' && (github.ref == 'refs/heads/codex/map-account-delivery' || github.ref == 'refs/heads/codex/map-investigate')
     runs-on: ubuntu-22.04
     timeout-minutes: 14
     services:
@@ -40,9 +40,9 @@ jobs:
           dotnet restore PrdAgent.sln
           dotnet build PrdAgent.sln -c Release --no-restore
           dotnet test tests/PrdAgent.Api.Tests/PrdAgent.Api.Tests.csproj -c Release --no-build --no-restore \
-            --filter 'FullyQualifiedName=PrdAgent.Api.Tests.Services.AccountAuditTests.PendingWorkHonorsLeaseScopeAndIsolatesUnconfirmedTargets|FullyQualifiedName=PrdAgent.Api.Tests.Services.AccountAuditTests.RemovalRestoreAndRedeliveryKeepTheSameIdentityAndLaterBusinessData|FullyQualifiedName=PrdAgent.Api.Tests.Services.AccountRouteTests.UsersRoutesPreserveVerifiedOriginAndRefuseUnconfirmedActions' \
+            --filter 'FullyQualifiedName=PrdAgent.Api.Tests.Services.AccountAuditTests.InvestigatorRequiresExactEvidenceAndNeverWrites|FullyQualifiedName=PrdAgent.Api.Tests.Services.AccountAuditTests.PendingWorkHonorsLeaseScopeAndIsolatesUnconfirmedTargets|FullyQualifiedName=PrdAgent.Api.Tests.Services.AccountAuditTests.RemovalRestoreAndRedeliveryKeepTheSameIdentityAndLaterBusinessData|FullyQualifiedName=PrdAgent.Api.Tests.Services.AccountRouteTests.UsersRoutesPreserveVerifiedOriginAndRefuseUnconfirmedActions' \
             --logger 'console;verbosity=normal' --logger 'trx;LogFileName=delivery.trx' --results-directory "$RUNNER_TEMP/receipts"
-          grep -q '<Counters total="3" executed="3" passed="3"' "$RUNNER_TEMP/receipts/delivery.trx"
+          grep -q '<Counters total="4" executed="4" passed="4"' "$RUNNER_TEMP/receipts/delivery.trx"
       - uses: pnpm/action-setup@v4
         with:
           version: '9'
@@ -54,7 +54,7 @@ jobs:
         run: |
           pnpm install --frozen-lockfile
           pnpm tsc --noEmit
-          pnpm exec eslint src/pages/AccountSafetyDialog.tsx src/pages/UsersPage.audit.test.tsx
+          pnpm exec eslint src/pages/AccountInvestigation.tsx src/pages/AccountSafetyDialog.tsx src/pages/UsersPage.audit.test.tsx
           pnpm test src/pages/UsersPage.audit.test.tsx src/pages/UsersPage.loginStatus.test.tsx
   preview:
     if: github.repository == 'inernoro/prd_agent' && (github.ref == 'refs/heads/codex/map-account-audit' || github.ref == 'refs/heads/codex/map-account-delivery')

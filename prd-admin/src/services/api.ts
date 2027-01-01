@@ -86,6 +86,7 @@ export const api = {
     prepare: () => '/api/users/safety/prepare',
     restore: () => '/api/users/safety/restore',
     audit: () => '/api/users/safety/audit',
+    investigate: () => '/api/users/safety/investigate',
     endView: () => '/api/v1/auth/end-view',
     endSession: () => '/api/v1/auth/end-session',
     bulk: () => '/api/users/bulk',

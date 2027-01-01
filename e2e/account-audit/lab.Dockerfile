@@ -1,5 +1,7 @@
 FROM map-drill:base
 COPY lab.py lab.html probe.py /drill/
+COPY investigator.py investigator.html investigator_probe.py /drill/
+COPY map-investigate/ /drill/map-investigate/
 ARG PULL
 ARG LAB_REVISION
 ARG MAP_REVISION

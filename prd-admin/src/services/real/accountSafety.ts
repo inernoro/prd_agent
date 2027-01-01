@@ -17,6 +17,14 @@ export type AccountEvent = {
 };
 export type AuditPage = { events: AccountEvent[]; head: number; next?: number; gaps: string[] };
 
+export type InvestigationAnchor = { targetId: string; eventId?: string };
+export type InvestigationReport = {
+  targetId: string; summary: string; advice: string; canReview: boolean; limits: string[];
+  findings: { title: string; detail: string; evidence: AccountEvent }[];
+};
+export const investigateAccount = (body: InvestigationAnchor | { question: string }) =>
+  apiRequest<InvestigationReport>(api.users.investigate(), { method: 'POST', body, timeoutMs: 45000 });
+
 export const prepareAccounts = (action: AccountAction, userIds: string[]) =>
   apiRequest<AccountPlan>(api.users.prepare(), { method: 'POST', body: { action, userIds } });
 

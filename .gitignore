@@ -123,6 +123,7 @@ cds/branch-claim-entry-output/
 !.agents/skills/first-principles
 !.agents/skills/cds-skeleton-review
 !.agents/skills/create-visual-test-to-kb
+!.agents/skills/map-investigate
 # 项目级原型导出技能由仓库维护，统一源头剪枝与上传前预检
 !.agents/skills/prototype-export/
 !.agents/skills/prototype-export/**

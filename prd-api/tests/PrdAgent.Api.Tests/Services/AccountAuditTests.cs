@@ -62,6 +62,39 @@ public sealed class AccountAuditTests
             => throw new NotSupportedException();
     }
 
+    [Fact]
+    public async Task InvestigatorRequiresExactEvidenceAndNeverWrites()
+    {
+        Assert.Equal("合成乙", AccountInvestigator.Subject(" 合成乙怎么不见了？"));
+        Assert.Equal("user2", AccountInvestigator.Subject("user2"));
+        Assert.Null(AccountInvestigator.Subject("怎么不见了"));
+        Assert.Null(AccountInvestigator.Subject("甲\n乙"));
+        var request = Request(AccountChanges.Remove) with { Permission = AdminPermissionCatalog.AccountRemove };
+        var scope = request.Child("scope", "confirmed") with { Targets = ["member"] };
+        var intent = scope.Child("intent", "confirmed", "member");
+        var work = intent.Child("work", "persisted");
+        var removed = work.Child("completion", "removed");
+        var receipt = removed.Child("delivery", "witnessed");
+        var events = new[] { request.Child("response", "accepted"), receipt, removed, work, intent, scope, request };
+        var read = new Mock<IAccountLedger>(MockBehavior.Strict);
+        AuditPage page = new(events, 7, null, []);
+        read.Setup(x => x.ReadAsync(It.IsAny<AuditQuery>(), It.IsAny<CancellationToken>()))
+            .Returns(() => Task.FromResult(page));
+        var agent = new AccountInvestigator(read.Object);
+        Task<InvestigationReport?> Trace(string? anchor = null, bool pending = false) => agent.TraceAsync("member",
+            anchor, request.OperationId, request.OperationId, "Disabled", pending, default);
+        Assert.True((await Trace())!.CanReview);
+        Assert.Null(await Trace(receipt.EventId));
+        Assert.False((await Trace(pending: true))!.CanReview);
+        page = page with { Gaps = ["partial"], Next = 2 };
+        Assert.False((await Trace())!.CanReview);
+        page = new(events.Where(e => e != receipt).ToArray(), 7, null, []);
+        Assert.False((await Trace())!.CanReview);
+        page = new(events.Select(e => e == work ? work with { Identity = Admin with { ActorId = "other" } } : e).ToArray(), 7, null, []);
+        Assert.False((await Trace())!.CanReview);
+        read.Verify(x => x.AppendAsync(It.IsAny<AccountAuditEvent>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
     private static Mock<ICacheManager> Cache()
     {
         var cache = new Mock<ICacheManager>();

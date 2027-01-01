@@ -11,7 +11,7 @@ import UsersPage from './UsersPage';
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const mocks = vi.hoisted(() => ({
   getUsers: vi.fn(), bulkDeleteUsers: vi.fn(), prepareAccounts: vi.fn(), queryAccounts: vi.fn(), restoreAccounts: vi.fn(),
-  getAdminAuthzMe: vi.fn(), getAdminGroups: vi.fn(), endView: vi.fn(),
+  getAdminAuthzMe: vi.fn(), getAdminGroups: vi.fn(), endView: vi.fn(), investigateAccount: vi.fn(),
 }));
 vi.mock('@/services', () => mocks);
 vi.mock('@/services/real/accountSafety', () => mocks);
@@ -39,6 +39,25 @@ afterEach(async () => {
   useAuthStore.setState({ permissions: [] });
   host.remove();
   vi.unstubAllGlobals();
+});
+
+it('审计员从移除事件进入只读调查，不能触发恢复或预申请', async () => {
+  useAuthStore.setState({ permissions: ['users.read', 'users.audit.read'] });
+  const event = { eventId: 'evt', targetId: 'b', operationId: 'op', stage: 'completion', action: 'account.remove',
+    result: 'removed', at: '2026-01-01', identity: { actorId: 'a', effectiveId: 'a', source: 'map', sessionRef: 'r' } };
+  mocks.queryAccounts.mockResolvedValue({ success: true, data: { head: 1, gaps: [], events: [event] } });
+  mocks.investigateAccount.mockResolvedValue({ success: true, data: {
+    targetId: 'b', summary: '原 ID 仍保留', advice: '需单独确认', canReview: true, limits: [], findings: [],
+  } });
+  await act(async () => root.render(<MemoryRouter><UsersPage /></MemoryRouter>));
+  await act(async () => button('操作审计').click());
+  const investigate = [...document.querySelectorAll('article button')].find(b => b.textContent === '让 Agent 调查') as HTMLButtonElement;
+  await act(async () => investigate.click());
+  expect(mocks.investigateAccount).toHaveBeenCalledWith({ targetId: 'b', eventId: 'evt' });
+  expect(document.body.textContent).toContain('原 ID 仍保留');
+  expect(button('核对并恢复')).toBeUndefined();
+  expect(mocks.prepareAccounts).not.toHaveBeenCalled();
+  expect(mocks.restoreAccounts).not.toHaveBeenCalled();
 });
 
 it('无须记住内部编号即可查找移除记录和登录方式变更', async () => {

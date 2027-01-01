@@ -920,6 +920,9 @@ export default function UsersPage() {
   const management = (
     <>
       {canAudit && <Button variant="secondary" size={isMobile ? 'sm' : 'xs'} onClick={() => {
+        setToolsOpen(false); setSafety({ action: 'audit', investigation: true });
+      }}>让 Agent 调查</Button>}
+      {canAudit && <Button variant="secondary" size={isMobile ? 'sm' : 'xs'} onClick={() => {
         setToolsOpen(false); setSafety({ action: 'audit' });
       }}>操作审计</Button>}
       {canRestore && !canAudit && <Button variant="secondary" size={isMobile ? 'sm' : 'xs'} onClick={() => {
@@ -1414,6 +1417,10 @@ export default function UsersPage() {
                                   className="flex cursor-pointer items-center gap-2 rounded px-2.5 py-1.5 text-[12px] hover-bg-soft text-token-primary"
                                   onSelect={() => setSafety({ action: 'audit', target: u.userId })}
                                 >操作审计</DropdownMenu.Item>}
+                                {canAudit && <DropdownMenu.Item
+                                  className="flex cursor-pointer items-center gap-2 rounded px-2.5 py-1.5 text-[12px] hover-bg-soft text-token-primary"
+                                  onSelect={() => setSafety({ action: 'audit', investigation: { targetId: u.userId } })}
+                                >让 Agent 调查</DropdownMenu.Item>}
                                 {canSwitch && u.userId !== currentUserId && u.status === 'Active' && u.role !== 'ADMIN' && isHumanUser(u) && <DropdownMenu.Item
                                   className="flex cursor-pointer items-center gap-2 rounded px-2.5 py-1.5 text-[12px] hover-bg-soft text-token-primary"
                                   onSelect={() => setSafety({ action: 'account.switch', ids: [u.userId] })}
