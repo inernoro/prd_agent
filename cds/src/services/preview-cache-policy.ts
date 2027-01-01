@@ -7,6 +7,9 @@ interface PreviewCacheScope {
   profileId: string;
   host: string;
   urls: string[];
+  // 自动清单只对一起发布的上游有效。控制面停更时，转发器自行收紧。
+  upstreamPort?: number;
+  expiresAt?: number;
 }
 
 export interface PreviewCacheRoute {
@@ -14,6 +17,7 @@ export interface PreviewCacheRoute {
   branchId?: string;
   profileId?: string;
   host?: string;
+  upstreamPort?: number;
   previewCache?: PreviewCacheScope;
 }
 
@@ -35,34 +39,66 @@ function publicVersion(url: string): string | undefined {
   return digest;
 }
 
-/** 项目环境变量 CDS_PREVIEW_CACHE_RULES 是有序数组。只读项目自身的值，不继承全局或分支变量。
- * 每项有唯一 id、项目/分支/服务 ID、精确主机和公开的完整相对版本 URL。无配置或配置有误均不放宽。
- */
-export function previewCacheScope(
-  project: { id: string; customEnv?: Record<string, string> } | undefined,
-  route: PreviewCacheRoute,
-): PreviewCacheScope | undefined {
-  const { projectId, branchId, profileId } = route;
-  const host = previewHostname(route.host);
-  if (!project || !projectId || project.id !== projectId || !branchId || !profileId || !host) return;
+type Project = { id: string; customEnv?: Record<string, string> };
+type Target = Pick<PreviewCacheScope, 'projectId' | 'branchId' | 'profileId' | 'host'> & { id: string };
+export type ManifestRule = Target & { manifest: { path: string; key: string; overrides?: Record<string, string> } };
+type Rule = ManifestRule | (Target & { urls: string[] });
+export type ManifestLookup = (rule: ManifestRule, port: number) => { urls: string[]; expiresAt: number } | undefined;
+
+export function publicAssetUrl(path: string, key: string, digest: string): string | undefined {
+  const url = path + '?' + key + '=' + digest;
+  return publicVersion(url) === digest ? url : undefined;
+}
+
+export function assetMimeMatches(path: string, mime: string): boolean {
+  return (/\.m?js$/i.test(path) && /^(?:application|text)\/(?:x-)?javascript$/i.test(mime))
+    || (/\.css$/i.test(path) && mime === 'text/css') || (/\.svg$/i.test(path) && mime === 'image/svg+xml');
+}
+
+/** 只读项目自身的有序数组，不继承全局或分支变量。同一入口不能混用固定地址和自动清单。 */
+export function previewCacheRules(project: Project): Rule[] | undefined {
   const raw = project.customEnv?.CDS_PREVIEW_CACHE_RULES;
-  if (!raw) return;
+  if (!raw) return [];
   let rules: unknown;
   try { rules = JSON.parse(raw); } catch { return; }
   if (!Array.isArray(rules)) return;
   const ids = new Set<string>();
-  const urls = new Set<string>();
+  const targets = new Map<string, boolean>();
   for (const rule of rules) {
     if (!rule || typeof rule.id !== 'string' || !rule.id.trim() || ids.has(rule.id)
-      || rule.projectId !== projectId || typeof rule.branchId !== 'string' || !rule.branchId
+      || rule.projectId !== project.id || typeof rule.branchId !== 'string' || !rule.branchId
       || typeof rule.profileId !== 'string' || !rule.profileId
-      || typeof rule.host !== 'string' || rule.host !== previewHostname(rule.host)
-      || !Array.isArray(rule.urls) || !rule.urls.length) return;
+      || typeof rule.host !== 'string' || rule.host !== previewHostname(rule.host)) return;
     ids.add(rule.id);
-    for (const url of rule.urls) {
-      if (typeof url !== 'string' || !publicVersion(url)) return;
-      if (rule.host === host && rule.branchId === branchId && rule.profileId === profileId) urls.add(url);
+    const target = JSON.stringify([rule.branchId, rule.profileId, rule.host]);
+    if (targets.get(target) || (targets.has(target) && 'manifest' in rule)) return;
+    targets.set(target, 'manifest' in rule);
+    if ('manifest' in rule) {
+      const m = rule.manifest;
+      const validKey = (key: unknown) => typeof key === 'string' && /^[a-z_][\w.-]*$/i.test(key);
+      if ('urls' in rule || !m || typeof m.path !== 'string' || !/^\/(?:[\w@~.-]+\/)*[\w@~.-]+\.json$/.test(m.path)
+        || /\/\.{1,2}\//.test(m.path) || !validKey(m.key)) return;
+      if ('overrides' in m && (!m.overrides || typeof m.overrides !== 'object' || Array.isArray(m.overrides)
+        || Object.entries(m.overrides).some(([path, key]) => !validKey(key) || !publicAssetUrl(path, String(key), 'a'.repeat(64))))) return;
+    } else if (!Array.isArray(rule.urls) || !rule.urls.length
+      || rule.urls.some((url: unknown) => typeof url !== 'string' || !publicVersion(url))) return;
+  }
+  return rules;
+}
+
+export function previewCacheScope(project: Project | undefined, route: PreviewCacheRoute, lookup?: ManifestLookup): PreviewCacheScope | undefined {
+  const { projectId, branchId, profileId, upstreamPort } = route;
+  const host = previewHostname(route.host);
+  if (!project || !projectId || project.id !== projectId || !branchId || !profileId || !host) return;
+  const urls = new Set<string>();
+  for (const rule of previewCacheRules(project) ?? []) {
+    if (rule.host !== host || rule.branchId !== branchId || rule.profileId !== profileId) continue;
+    if ('manifest' in rule) {
+      const snapshot = upstreamPort ? lookup?.(rule, upstreamPort) : undefined;
+      if (snapshot?.urls.length) return { projectId, branchId, profileId, host, upstreamPort, ...snapshot };
+      return;
     }
+    for (const url of rule.urls) urls.add(url);
   }
   if (urls.size) return { projectId, branchId, profileId, host, urls: [...urls] };
 }
@@ -76,6 +112,7 @@ function versionedAsset(req: IncomingMessage, headers: IncomingHttpHeaders, poli
   if (!scope || !route.projectId || !route.branchId || !route.profileId || !route.host
     || scope.projectId !== route.projectId || scope.branchId !== route.branchId || scope.profileId !== route.profileId
     || !scope.host || scope.host !== previewHostname(route.host) || scope.host !== previewHostname(req.headers.host)
+    || (scope.expiresAt !== undefined && (!(scope.expiresAt > Date.now()) || scope.upstreamPort !== route.upstreamPort))
     || !Array.isArray(scope.urls) || !scope.urls.includes(url)) return false;
   if (status !== 200 && status !== 304) return false;
   if ((req.method !== 'GET' && req.method !== 'HEAD') || req.headers.range != null || req.headers['x-branch'] != null
@@ -99,8 +136,7 @@ function versionedAsset(req: IncomingMessage, headers: IncomingHttpHeaders, poli
     if (!headers['content-type']) return /\.(?:m?js|css|svg)$/.test(path);
   }
   const mime = headers['content-type']?.split(';', 1)[0].trim().toLowerCase();
-  return (/\.m?js$/.test(path) && /^(?:application|text)\/(?:x-)?javascript$/.test(mime ?? ''))
-    || (path.endsWith('.css') && mime === 'text/css') || (path.endsWith('.svg') && mime === 'image/svg+xml');
+  return assetMimeMatches(path, mime ?? '');
 }
 
 function addVary(headers: IncomingHttpHeaders, ...names: string[]): void {
