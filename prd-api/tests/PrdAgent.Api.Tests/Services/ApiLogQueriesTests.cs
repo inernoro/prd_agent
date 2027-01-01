@@ -1419,6 +1419,32 @@ public class ApiLogQueriesTests
     }
 
     [Fact]
+    public void ColdCountKeepsTheWholeUnsortedTailIncludingHiddenRowsWhenMaskingOldKeys()
+    {
+        var stamp = ApiLogQueries.ParseStamp(StoreStats(0, 40), ObjectId.GenerateNewId())!;
+        var ids = Enumerable.Range(1, 5).Select(i => i.ToString("D32")).ToArray();
+        BsonArray Row(int i, long ms, BsonValue visible) => new() { ids[i], new BsonDateTime(ms), visible };
+        var data = new BsonArray { Row(0, 120, true), Row(1, 110, true), Row(2, 70, BsonNull.Value),
+            Row(3, 90, "running"), Row(4, 100, false) };
+        var tail = ApiLogQueries.ParseTail(TailColumns(data), stamp, 2)!;
+        Assert.Equal(70, tail.EarliestMillis);
+        Assert.Equal(20, tail.KeyFloor);
+        var group = ApiLogQueries.PrefixGroup(true, tail.KeyFloor)["$group"];
+        var mask = group["last"]["$last"]["$cond"];
+        Assert.Equal(new BsonArray { "$StartedAt", new BsonDateTime(20) }, mask[0]["$lt"]);
+        Assert.True(mask[1].IsBsonNull);
+        Assert.Equal("$_id", mask[2]);
+        BsonDocument Part(BsonValue state, BsonValue last, long n) => new()
+            { { "_id", new BsonDocument("state", state) }, { "last", last }, { "total", n } };
+        var older = Part(true, BsonNull.Value, 1000);
+        Assert.Equal(1002, ApiLogQueries.JoinedTotal(tail, [older, Part(BsonNull.Value, ids[2], 1)], 1001, out _));
+        Assert.Null(ApiLogQueries.JoinedTotal(tail, [older], 1000, out var gap));
+        Assert.True(gap);
+        data[2] = Row(2, long.MinValue + 1, BsonNull.Value);
+        Assert.Equal(long.MinValue, ApiLogQueries.ParseTail(TailColumns(data), stamp, 2)!.KeyFloor);
+    }
+
+    [Fact]
     public void AppendsDuringPreviewMustFormAnUncountedContiguousPrefixThroughTheOriginalAnchor()
     {
         var ids = Enumerable.Range(0, 5).Select(i => i.ToString("D32")).ToArray();
@@ -1476,11 +1502,12 @@ public class ApiLogQueriesTests
 
     [Theory]
     [InlineData("valid", 1, 1_103_702)]
-    [InlineData("partition", 1, 1_095_027)]
-    [InlineData("partition-empty", 1, 1_095_027)]
-    [InlineData("partition-other-index", 1, 1_095_027)]
-    [InlineData("partition-gap", 1, 1_095_028)]
-    [InlineData("partition-captured", 1, 1_095_028)]
+    [InlineData("partition", 1, 1_094_899)]
+    [InlineData("partition-empty", 1, 1_094_899)]
+    [InlineData("partition-other-index", 1, 1_094_899)]
+    [InlineData("partition-gap", 1, 1_094_900)]
+    [InlineData("partition-captured", 1, 1_094_900)]
+    [InlineData("partition-gap-older", 2, 1_103_702)]
     [InlineData("partition-gap-moved", 2, 1_103_702)]
     [InlineData("partition-gap-newer", 2, 1_103_702)]
     [InlineData("partition-no-boundary", 2, 1_103_702)]
@@ -1687,7 +1714,13 @@ public class ApiLogQueriesTests
                         {
                             extended++;
                             if (scenario == "partition-gap-moved") (keys[0], keys[1]) = (keys[1], keys[0]);
-                            keys.Add(new BsonArray { 36000.ToString("D32"), new BsonDateTime(scenario == "partition-gap-newer" ? 2000 : 10), true });
+                            var extraTime = scenario switch
+                            {
+                                "partition-gap-newer" => 2000,
+                                "partition-gap-older" => -981,
+                                _ => -980
+                            };
+                            keys.Add(new BsonArray { 36000.ToString("D32"), new BsonDateTime(extraTime), true });
                             keys.Add(new BsonArray { 36001.ToString("D32"), new BsonDateTime(10), true });
                         }
                         return Result(TailColumns(keys));
@@ -1696,7 +1729,11 @@ public class ApiLogQueriesTests
                     reads++;
                     Assert.Equal(1, options.Hint!["$natural"].AsInt32);
                     var limit = stages[0]["$limit"].ToInt64();
-                    Assert.Equal(1100000 - 36000 + 1024 + (captured ? 1 : 0), limit);
+                    Assert.Equal(1100000 - 36000 + 896 + (captured ? 1 : 0), limit);
+                    var mask = stages[1]["$group"]["last"]["$last"]["$cond"];
+                    Assert.Equal(new BsonArray { "$StartedAt", new BsonDateTime(-980) }, mask[0]["$lt"]);
+                    Assert.True(mask[1].IsBsonNull);
+                    Assert.Equal("$_id", mask[2]);
                     var rule = stages[1]["$group"]["_id"]["state"];
                     Assert.Equal(scenario != "partition-empty", rule.ToJson().Contains("$Status"));
                     var path = scenario == "partition-empty" ? rule : rule["$cond"][2];
@@ -2074,7 +2111,7 @@ public class ApiLogQueriesTests
         {
             "stats-timeout" or "index-timeout" or "no-stats" or "combined-no-stats" => 2L,
             "second-stamp" or "memory-limit" or "resume-redis-corrupt" or "resume-redis-down" or
-                "combined-recover" or "combined-no-proof" => 1L,
+                "combined-recover" or "combined-no-proof" or "partition-gap-older" => 1L,
             _ => 0L
         }, failures);
         if (failures > 0)

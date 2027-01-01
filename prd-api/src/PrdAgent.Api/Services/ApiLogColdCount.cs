@@ -10,12 +10,17 @@ internal static partial class ApiLogQueries
     // 只在完全冷启动时复用本次首屏的有限逆序读取。每行仅保存物理顺序、可见性和排序键。
     // 集合行数可能漂移，只用作正向读取的终点提示。两端必须在真实主键上相遇。
     private const int TailLimit = 36_000;
-    private const int OverlapAllowance = 1024;
+    // CDS 的行数估值曾少 844 条，按 64 条向上取整。偏差更大时仍按实键扩读。
+    private const int OverlapAllowance = 896;
     private const int ExtendedTailLimit = TailLimit + 4096;
     internal sealed record PreviewTail(WriteStamp Stamp, Guid[] ReverseIds, int[] Counts, Position[] Keys,
-        BsonArray Deferred, MetadataCache.Options Options)
+        BsonArray Deferred, MetadataCache.Options Options, long EarliestMillis)
     {
         public long Bytes => 20L * ReverseIds.Length + 32L * Keys.Length + 128L * 1024;
+
+        // 仅限制分组末键的复制，绝不裁掉计数或筛选项。覆盖整个尾段（含排除行和乱序行），
+        // 再向过去多留一个尾段的时间跨度，给可能的扩读留余量。扩读后仍须验证真实下界。
+        public long KeyFloor => (long)Int128.Max(long.MinValue, (Int128)EarliestMillis * 2 - Keys[0].Millis);
 
         // 采样到首屏查询开始之间可能已有请求结束。小尾段必须从刚复核的最新键开始，
         // 与首屏逐键连续相交直至旧采样边界，且交叠的新增行都不曾计入首屏。
@@ -93,11 +98,13 @@ internal static partial class ApiLogQueries
         var seen = new HashSet<Guid>(records.Count);
         var visible = new List<Position>(records.Count);
         var later = new BsonArray();
+        var earliest = long.MaxValue;
         for (var i = 0; i < records.Count; i++)
         {
             var key = Position.From(records[i], times[i]);
             // 只在可无损还原、排序与简单 BSON 字符串排序相同时复用。
             if (key.Original != null || key.Time == null || !seen.Add(key.Packed)) return null;
+            earliest = Math.Min(earliest, key.Millis);
             ids[i] = key.Packed;
             if (states[i] == true) visible.Add(key);
             else if (states[i] == false) later.Add(records[i]);
@@ -114,20 +121,25 @@ internal static partial class ApiLogQueries
         if (all.Values.Concat(done.Values).Any(v => v is not BsonArray { Count: <= 512 }) ||
             all.ToBson().Length + done.ToBson().Length > 128 * 1024) return null;
         return new(stamp, ids, counts, visible.Take(take).ToArray(), later,
-            new(CollectOptions([], all), CollectOptions([], done)));
+            new(CollectOptions([], all), CollectOptions([], done)), earliest);
     }
 
-    internal static BsonDocument PrefixGroup(BsonValue visible) => new("$group", new BsonDocument
+    internal static BsonDocument PrefixGroup(BsonValue visible, long keyFloor) => new("$group", new BsonDocument
     {
         { "_id", new BsonDocument { { "state", visible }, { "AppName", "$AppName" }, { "ClientType", "$ClientType" } } },
         { "total", new BsonDocument("$sum", 1) },
-        { "last", new BsonDocument("$last", "$_id") }
+        { "last", new BsonDocument("$last", new BsonDocument("$cond", new BsonArray
+            {
+                new BsonDocument("$lt", new BsonArray { "$StartedAt", new BsonDateTime(keyFloor) }),
+                BsonNull.Value, "$_id"
+            })) }
     });
 
     internal static long? JoinedTotal(PreviewTail tail, List<BsonDocument> groups, long limit, out bool gap)
     {
         gap = false;
-        // 正向读到的最后一行必然是某组的末行。逆序首次遇到的组末键就是唯一交界。
+        // 若两段相交，正向最后一行必在尾段内，时间不低于末键下界，必然保留主键。
+        // 正向读到的最后一行是某组的末行。逆序首次遇到的组末键就是唯一交界。
         // 若正向末行落在逆序范围以外，则任何组的末行都不可能命中。
         if (groups.Sum(g => g["total"].ToInt64()) != limit) return null;
         var ends = new HashSet<Guid>();
@@ -166,13 +178,13 @@ internal static partial class ApiLogQueries
         // 空范围探测和索引定义缺一不可。前后采样仍须证明没有替换、删除或索引重建。
         var noRunning = running is { Ids.Count: 0 };
         var visible = DefaultVisibility(paths, cutoff, before, noRunning);
-        // 已拿到实际尾段长度，按它安排交界。CDS 估值曾偏低 844 条，留出有限重叠。
+        var keyFloor = tail.KeyFloor;
         var limit = tail.Stamp.Records + overlap - tail.ReverseIds.Length + OverlapAllowance;
         var groups = await logs.Aggregate(new AggregateOptions
             {
                 Hint = new BsonDocument("$natural", 1), AllowDiskUse = false,
                 MaxTime = HistoryStageLimit(Stopwatch.GetElapsedTime(started), RequestLimit)
-            }).Limit(limit).AppendStage<BsonDocument>(PrefixGroup(visible)).Limit(513).ToListAsync(ct);
+            }).Limit(limit).AppendStage<BsonDocument>(PrefixGroup(visible, keyFloor)).Limit(513).ToListAsync(ct);
         var total = JoinedTotal(tail, groups, limit, out var gap);
         if (gap)
         {
@@ -180,6 +192,13 @@ internal static partial class ApiLogQueries
             var extended = await ReadTailAsync(logs, paths, cutoff, tail.Stamp, tail.Keys.Length, ExtendedTailLimit, started, ct);
             if (extended == null || !extended.ReverseIds.AsSpan().StartsWith(tail.ReverseIds) ||
                 !extended.Keys.AsSpan().SequenceEqual(tail.Keys)) return null;
+            // 乱序行越过下界时，真正的交界可能被置空。不能拿更早的同组或异组末键代替。
+            if (extended.EarliestMillis < keyFloor)
+            {
+                ProbeFailures.Record();
+                Serilog.Log.Warning("API 日志扩读超出分组末键覆盖范围，按完整条件统计。");
+                return null;
+            }
             tail = extended;
             total = JoinedTotal(tail, groups, limit, out _);
         }
