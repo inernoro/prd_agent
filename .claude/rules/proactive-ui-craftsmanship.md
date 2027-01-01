@@ -12,7 +12,7 @@ paths:
 **一句话**：将按钮尺度、纯图标白名单、无滚动条边缘渐隐、弹簧物理动效、四视口双主题自审、动效录屏自验与「修一处扫同类」固化为项目级自动工程能力，确保任何零历史新会话开箱即拥有同等审美与工程闭环水准。
 **什么时候撞上**：改动任意前端界面、顶栏工具条、弹窗/抽屉、列表/画布、动效交互，或执行视觉走查与对照改造时。
 
-> 本规则与 [米多审查镜头](miduo-review-lens.md)、[全仓移动端公共公约](mobile-first-density.md)、[CDS 规范 R-01..R-18](../../.design/cds-public-v3/rules.md) 及 [`/cds-contrast`](../skills/cds-contrast/SKILL.md) 构成闭环，直接由根 `AGENTS.md` 索引并按文件路径自动加载，不依赖历史会话记忆。
+> 本规则与 [米多审查镜头](miduo-review-lens.md)、[全仓移动端公共公约](mobile-first-density.md)、[CDS 规范 R-01..R-22](../../.design/cds-public-v3/rules.md) 及 [`/cds-contrast`](../skills/cds-contrast/SKILL.md) 构成闭环，直接由根 `AGENTS.md` 索引并按文件路径自动加载，不依赖历史会话记忆。
 
 ---
 
@@ -80,5 +80,5 @@ paths:
 当用户开启一个全新会话且不复述过往工作方式时，新会话只需按仓库既有链路即可 100% 复现上述能力：
 1. **读根契约**：遵循 `AGENTS.md`（禁止 Emoji、先合并再更新线上、真机证据闭环）；
 2. **自动挂载工艺与审查规则**：本文件 + `miduo-review-lens.md` + `mobile-first-density.md`；
-3. **对齐系统框架权威与活体标杆**：读 `.design/cds-public-v3/rules.md`（`R-01..R-18`）、`.design/mobile-common/rules.md`（`M-01..M-11`）、对应系统框架（`FW-CDS-UI` / `FW-MAP-ADMIN` / `FW-LLMGW`）及现网对照标杆草稿（`BRD-F3FAA1`、`BRD-F7D9AE`）；
+3. **对齐系统框架权威与活体标杆**：读 `.design/cds-public-v3/rules.md`（`R-01..R-22`，含双主题 Apple HIG 物理纸张悬浮、数字序号去 Slug、无框焦点弹窗、232px/36px 圆润左栏与导航/撤销工程底线）、`.design/mobile-common/rules.md`（`M-01..M-11`）、对应系统框架（`FW-CDS-UI` / `FW-MAP-ADMIN` / `FW-LLMGW`）及现网对照标杆草稿（`BRD-F3FAA1`、`BRD-F7D9AE`、`BRD-4AD04D`）；
 4. **成熟页改造走标准闭环**：只要用户要求体检并评审既有页面改版方案，首轮默认直出 `/cds-contrast` 线上可视化对照（四视口体检 -> 1:1 双列对照纸张发布至 CDS `BRD-*` 并附可点击深链，独立 worktree 切至原授权主工作区目录执行该主工作区自身受信任 `cdscli.py` 发稿不降级本地 HTML -> 两轮肉眼自审 -> 交付链接待用户拍板，绝不退回纯文字方案）-> 拍板后在独立工作树落地源码与机械守卫 -> 本地构建测试 -> PR 全部 CI 与双审查（Codex / Bugbot）全绿后合并主干 -> 线上自更新 -> 真机四视口复验交付。
