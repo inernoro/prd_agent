@@ -1419,6 +1419,7 @@ class VideoAttachmentTests(unittest.TestCase):
         # 5) 紧凑 80px 吸顶条 + 桌面端账本页签栏 sticky top:var(--vw-pinned-offset,0px) 零遮挡（移动端不吸顶避免覆盖导航）+ 吸顶步骤菜单向下展开不被裁切
         self.assertIn("--vw-pinned-offset", html_out)
         self.assertIn("@media(min-width:781px){.dc-tabbar{position:sticky;top:var(--vw-pinned-offset,0px);z-index:40}}", html_out)
+        self.assertIn(".vw-vtools{display:inline-flex;flex-wrap:wrap;align-items:center;gap:5px;margin-left:auto;flex:0 1 auto;min-width:0;max-width:100%}", html_out)
         self.assertIn(".vw-scrubber-meta,.vw-vtools{flex:1 1 100%;width:100%;max-width:100%;min-width:0;margin-left:0;flex-wrap:wrap;justify-content:flex-start}", html_out)
         self.assertIn(".vw-steps-menu{position:static}", html_out)
         self.assertIn(".vw-steps-pop{left:8px;right:8px;width:auto;max-width:none}", html_out)

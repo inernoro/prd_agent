@@ -262,7 +262,7 @@ html[data-title-masked="true"] .hero-title-wrap{position:absolute;width:1px;heig
 .vw-mode-btn.active,.vw-rate-group button.active{background:var(--dw-pane);color:var(--dw-ink);box-shadow:0 1px 2px rgba(0,0,0,.1)}
 .vw-mode-btn small{font-size:11px;font-variant-numeric:tabular-nums;color:var(--dw-muted)}
 .vw-vnote{color:var(--dw-muted);font-size:12px;min-width:0;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.vw-vtools{display:inline-flex;align-items:center;gap:5px;margin-left:auto;flex:0 1 auto;min-width:0;max-width:100%}
+.vw-vtools{display:inline-flex;flex-wrap:wrap;align-items:center;gap:5px;margin-left:auto;flex:0 1 auto;min-width:0;max-width:100%}
 .vw-vtools>button{display:inline-flex;align-items:center;justify-content:center;height:26px;padding:0 8px;border-radius:6px;border:0;background:var(--dw-sunken);color:var(--dw-muted);font-size:12px;font-weight:500;line-height:1;white-space:nowrap}
 .vw-vtools>button:hover{color:var(--dw-ink);background:var(--soft-2)}
 .vw-vtools>button.active{background:color-mix(in srgb,var(--dw-primary) 16%,var(--dw-sunken));color:var(--dw-ink)}
