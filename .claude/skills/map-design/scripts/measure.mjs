@@ -4,13 +4,14 @@
 //   node measure.mjs --page <网址或 dist/index.html> [--screens list,detail] [--out <截图目录>]
 //                    [--source <页面源码目录>] [--result <checks/result.json>]
 //
-// 每个画面量四次：电脑 1280×800 和手机 375×812，各看浅色和深色。有一项不过就以退出码 1 结束。
+// 每个画面量八次：电脑和三种手机尺寸，各看浅色和深色。有一项不过就以退出码 1 结束。
 // --source 另外扫描源码里写死的颜色（R-02）。--result 把量到的结论写回稿件自检里同编号的项，量不了的规则保持未验证，由人看过再填。
 // 量的是规则，不是好不好看：布局对不对、主次清不清楚，要看 --out 的截图。
 // 需要 playwright：默认用仓库 e2e 里装好的，也可用 CDS_PLAYWRIGHT 指向 playwright 或 playwright-core 目录。
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { probeMobileReadability } from './mobile-readability.mjs';
 
 const argv = process.argv.slice(2);
 const opt = (name) => { const at = argv.indexOf(`--${name}`); return at >= 0 ? argv[at + 1] : undefined; };
@@ -85,9 +86,14 @@ function probe() {
       }
     }
     if (el.matches('button, a[href], select, textarea, input:not([type="checkbox"], [type="radio"], [type="file"]), [role="button"]') && style.display !== 'inline') {
-      /* 共用控件沿用正式尺寸；自己新画的在手机上要够手指点 */
+      // 只在实际命中上下边缘时承认扩展触区，屏外、被挡和无法测量时保留原有尺寸检查。
       const shared = el.closest('header') || el.matches('.map-btn, .surface-segment, .side-nav-item, .toolbar-fill, .list-row') || el.parentElement?.querySelector(':scope > .toolbar-fill');
-      if (box.height < (shared ? 23.5 : innerWidth < 768 ? 43.5 : 23.5)) touch.push(`${name(el)} ${Math.round(box.height)}px`);
+      const min = !shared && innerWidth < 768 ? 43.5 : 23.5;
+      if (box.height < min) {
+        const expanded = min === 43.5 && [-21.5, 0, 21.5].every(dy =>
+          el.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2 + dy)));
+        if (!expanded) touch.push(`${name(el)} ${Math.round(box.height)}px`);
+      }
     }
   }
   const header = scope.querySelector('header, .surface-nav-bar, [data-page-header]');
@@ -135,7 +141,7 @@ function probe() {
     overflow: Math.max(document.documentElement.scrollWidth - innerWidth, ...[scope, ...scope.querySelectorAll('*')]
       .filter((el) => el.clientWidth > innerWidth * 0.85 && el.scrollWidth > el.clientWidth + 1 && /auto|scroll/.test(getComputedStyle(el).overflowX) && getComputedStyle(el).overflowY !== 'hidden' && el.clientHeight > innerHeight * 0.4)
       .map((el) => el.scrollWidth - el.clientWidth)),
-    texts,
+    texts, layoutWidth: innerWidth,
     emoji: [...scope.innerText.matchAll(/\p{Emoji_Presentation}/gu)].length,
     text: scope.innerText.trim().length,
   };
@@ -146,17 +152,22 @@ const CHECKS = [
   ['R-03', '文字对比度不低于 4.5', (m) => m.texts ? m.contrast.slice(0, 4).join('；') : '没有量到任何文字'],
   ['R-04', '没有 emoji', (m) => m.emoji ? `${m.emoji} 个` : ''],
   ['R-05', '一屏最多一个主按钮', (m) => m.primary > 1 ? `${m.primary} 个` : ''],
-  ['R-06', '没有整页横向溢出，可点区域够大', (m) => [m.overflow > 0 ? `横向超出 ${m.overflow}px` : '', ...m.touch.slice(0, 4), ...m.typing.slice(0, 2)].filter(Boolean).join('；')],
+  ['R-06', '没有整页横向溢出，可点区域够大', (m) => [m.layoutWidth > m.width + 1 ? `布局视口 ${m.layoutWidth}px，预期 ${m.width}px` : '', m.overflow > 0 ? `横向超出 ${m.overflow}px` : '', ...m.touch.slice(0, 4), ...m.typing.slice(0, 2)].filter(Boolean).join('；')],
   ['R-11', '从外到内最多一圈边框', (m) => m.nested.slice(0, 4).join('；')],
   ['R-12', '页头一行里的控件等高', (m) => m.phone || m.barHeights.length < 2 ? '' : m.barHeights.join(' / ')],
   ['R-21', '右下角最多一颗按钮', (m) => m.corner.length > 1 ? m.corner.join('、') : ''],
   ['R-27', '手机上没有鼠标和键盘的说法', (m) => m.mouse.join('、')],
   ['R-34', '手机底栏的入口顺序和触区尺寸', (m) => m.dockErrors.join('、'), (m) => m.phone && m.dockErrors !== null],
+  ['R-41', '局部控件可见且能点准', (m) => m.mobile.controls.slice(0, 6).join('；'), (m) => m.mobile?.tested > 0],
+  ['R-42', '图内数据格能辨认和点选', (m) => m.mobile.charts.slice(0, 4).join('；'), (m) => m.mobile?.cells > 0],
   ['R-17', '停着不动时不重绘', (m) => m.frames > 6 ? `2 秒画了 ${m.frames} 帧` : ''],
 ];
 const results = [];
-for (const screen of screens) for (const phone of [false, true]) for (const theme of ['light', 'dark']) {
-  const context = await browser.newContext({ viewport: phone ? { width: 375, height: 812 } : { width: 1280, height: 800 }, isMobile: phone, hasTouch: phone, colorScheme: theme });
+// 保留原有两种截图的文件名，避免旧对照引用失效。
+const sizes = [[1280, 800, 'desktop'], [375, 812, 'phone'], [320, 568, 'phone-320'], [390, 844, 'phone-390']];
+for (const screen of screens) for (const [width, height, suffix] of sizes) for (const theme of ['light', 'dark']) {
+  const phone = width < 768;
+  const context = await browser.newContext({ viewport: { width, height }, isMobile: phone, hasTouch: phone, colorScheme: theme });
   await context.addInitScript(() => {
     window.__frames = 0;
     const raf = window.requestAnimationFrame.bind(window);
@@ -171,16 +182,18 @@ for (const screen of screens) for (const phone of [false, true]) for (const them
   const before = await tab.evaluate(() => window.__frames);
   await tab.waitForTimeout(2000);
   const frames = await tab.evaluate(() => window.__frames) - before;
-  const measured = { ...await tab.evaluate(probe), frames, phone };
-  const label = `${screen || 'page'} ${phone ? '手机' : '电脑'} ${theme === 'light' ? '浅色' : '深色'}`;
-  if (out) await tab.screenshot({ path: path.join(out, `${(screen || 'page').replace(/[^\w-]+/g, '-').replace(/^-|-$/g, '')}-${phone ? 'phone' : 'desktop'}-${theme}.png`) });
+  const mobile = phone ? await tab.evaluate(probeMobileReadability) : null;
+  const measured = { ...await tab.evaluate(probe), frames, phone, mobile, width };
+  const label = `${screen || 'page'} ${phone ? '手机' : '电脑'} ${width}×${height} ${theme === 'light' ? '浅色' : '深色'}`;
+  if (out) await tab.screenshot({ path: path.join(out, `${(screen || 'page').replace(/[^\w-]+/g, '-').replace(/^-|-$/g, '')}-${suffix}-${theme}.png`) });
   const items = CHECKS.filter(([, , , applies]) => !applies || applies(measured)).map(([ruleId, title, check]) => {
     const detail = check(measured);
     return { ruleId, name: `${ruleId} ${title}`, pass: !detail, ...(detail ? { detail } : {}) };
   });
   if (errors.length) items.push({ ruleId: 'R-01', name: '页面没有脚本报错', pass: false, detail: errors[0] });
-  results.push({ screen: label, borders: measured.borders, items });
-  console.log(`${items.every((item) => item.pass) ? '通过' : '没过'}  ${label}（边框 ${measured.borders}）`);
+  results.push({ screen: label, route: screen, phone, borders: measured.borders, items });
+  const sample = mobile ? `，局部元素 ${mobile.tested}，滚动后复查 ${mobile.deferred.length}，SVG 数据格 ${mobile.cells}，无样本的项未验证` : '';
+  console.log(`${items.every((item) => item.pass) ? '已测项通过' : '没过'}  ${label}（边框 ${measured.borders}${sample}）`);
   for (const item of items.filter((row) => !row.pass)) console.log(`      ${item.name}：${item.detail}`);
   await context.close();
 }
@@ -204,8 +217,24 @@ if (opt('result')) {
   const report = JSON.parse(readFileSync(opt('result'), 'utf8'));
   for (const row of report.items) {
     const measured = results.flatMap((screen) => screen.items.filter((item) => item.ruleId === row.ruleId).map((item) => ({ ...item, screen: screen.screen })));
-    if (!measured.length) continue;
+    if (!measured.length) {
+      if (['R-41', 'R-42'].includes(row.ruleId)) {
+        row.pass = false; row.status = 'unverified'; row.evidence = '未量到适用对象，需在有数据的对应状态复查';
+      }
+      continue;
+    }
     const failed = measured.filter((item) => !item.pass);
+    // 同一画面已有样本，但某个手机尺寸或主题没有，不能用其余组合的通过覆盖这个缺口。
+    if (!failed.length && ['R-41', 'R-42'].includes(row.ruleId)) {
+      const hasSample = (screen) => screen.items.some(item => item.ruleId === row.ruleId);
+      const sampledRoutes = new Set(results.filter(hasSample).map(screen => screen.route));
+      const gaps = results.filter(screen => screen.phone && sampledRoutes.has(screen.route) && !hasSample(screen));
+      if (gaps.length) {
+        row.pass = false; row.status = 'unverified';
+        row.evidence = `下列组合缺少可测样本，需复核：${gaps.map(screen => screen.screen).join('、')}`.slice(0, 500);
+        continue;
+      }
+    }
     row.pass = !failed.length; row.status = failed.length ? 'failed' : 'passed';
     row.evidence = failed.length ? failed.map((item) => `${item.screen}：${item.detail}`).join('；').slice(0, 500) : `measure.mjs 实测 ${measured.length} 次都通过`;
   }

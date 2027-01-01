@@ -25,6 +25,7 @@
     { "rule": "R-31 到 R-34", "from": "山野版双端改版 #2524 确认首页纸白、工作区暖灰白卡、单行顶栏与中央加号独立的镜片底栏", "evidence": "prd-admin/src/pages/mobile-home/mobile-home.css、prd-admin/src/components/ui/MobileTabBar.css 与 .claude/skills/map-design/scripts/measure.mjs" },
     { "rule": "R-35 到 R-38", "from": "同次改版中对网页托管、知识库、审查、请求日志和录音的窄屏操作复核", "evidence": "prd-admin/src/components/web-hosting/mobileWebHostingLayout.test.ts、prd-admin/src/pages/mcp-console/__tests__/mobileScrollContract.test.ts 与 changelogs/2026-12-16_mobile-home-shanye.md" },
     { "rule": "R-39", "from": "2026-12-29 网页托管与知识库阅读反馈，长内容折叠时用户需要自己调宽侧栏", "evidence": "prd-admin/src/components/context-ask/ReaderSidebar.test.tsx" },
+    { "rule": "R-40 到 R-42", "from": "团队动态热力图能放进手机，异常却难辨认和点选。表单、菜单与弹层也可能在局部被裁切或遮挡", "evidence": ".claude/skills/map-design/scripts/mobile-readability.mjs 与 scripts/tests/map-mobile-readability.test.mjs" },
     { "rule": "R-19 到 R-23", "from": "2026-12-04 知识库目录、菜单和通知改版，用户要求分清重点、次重点和冷门工具", "evidence": "prd-admin/src/components/ui/__tests__/ContextMenu.test.tsx 与 docBrowserRow.test.ts" },
     { "rule": "R-17", "from": "闲置重绘实测，两页停着不动每秒仍画 64 帧", "evidence": "prd-admin/src/lib/__tests__/pageSurfaceGuard.test.ts" },
     { "rule": "R-01 到 R-10", "from": "FW-MAP-ADMIN v1", "evidence": "编号和含义沿用，R-05、R-06 写得更具体" },

@@ -51,7 +51,7 @@ const corrections = table(components, '## 常见的错和改法');
 const mobileBoard = {
   no: '05', shortTitle: '移动端规范', eyebrow: '公共底座 M-01~M-11 × MAP 山野',
   headline: '公共硬公约打底，保留 MAP 山野首页与工作区特色',
-  lead: '无条件继承全仓公共移动端公约（.design/mobile-common/rules.md · M-01~M-11，标杆库 BRD-F7D9AE），本页仅定义 MAP 专属的山野纸面、五槽镜片底栏、中央加号与 AI 流式任务特性。',
+  lead: '继承全仓公共移动端公约（.design/mobile-common/rules.md · M-01~M-11，标杆库 BRD-F7D9AE）。沿用山野纸面与五槽镜片底栏，检查密集数据能否辨认、控件能否点准、返回后能否继续。',
   brief: {
     definition: '适用于 MAP 手机页面和电脑工作区的窄屏适配。',
     howTo: '选一个同类页面，确定入口和返回去向，复用组件，按末尾的清单实际操作。',
@@ -111,6 +111,7 @@ const tokens = {
         'R-06、R-27 手机宽 375px 时整页无横向溢出，不依赖鼠标和快捷键',
         'R-34 标准手机底栏只显示五个入口，触区至少 44 × 44px',
         'R-35 实际滑到末尾并打开键盘，确认最后一项和提交可点',
+        'R-40 至 R-42 窄屏用真实密集数据定位异常、点开核对再返回，检查局部裁切、触区和图内文字',
       ],
     },
     brandNote: '保留 MAP 品牌与明暗配色，首页和阅读用山野白，工作区用浅暖灰和白卡。',
