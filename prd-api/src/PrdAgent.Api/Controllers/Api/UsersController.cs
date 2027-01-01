@@ -1364,7 +1364,8 @@ public class UsersController : ControllerBase
 
     // 展示配置独立保存，浏览器不能指定部署或修改企业凭据。
     [HttpPut("login-page")]
-    public async Task<IActionResult> UpdateLoginPage([FromBody] UpdateLoginPageRequest request, CancellationToken ct)
+    public async Task<IActionResult> UpdateLoginPage([FromBody] UpdateLoginPageRequest request,
+        [FromServices] LoginPolicyChanges changes, CancellationToken ct)
     {
         if (request.Page is null)
             return BadRequest(ApiResponse<object>.Fail(ErrorCodes.INVALID_FORMAT, "请先填写登录页设置。"));
@@ -1384,7 +1385,10 @@ public class UsersController : ControllerBase
 
         request.Page.Title = request.Page.Title.Trim();
         request.Page.Notice = request.Page.Notice.Trim();
-        await _policies.SaveAsync(request.Page, request.PasswordLoginDisabled, actor, ct);
+        if (HttpContext.Features.Get<AccountAuditEvent>() is not { } audit || audit.Identity.ActorId != actor)
+            throw new LedgerUnavailableException();
+        if (!await changes.ApplyAsync(audit, request.Page, request.PasswordLoginDisabled, ct))
+            return LoginSettingsBusy();
         _logger.LogInformation("Login page updated. deployment={Deployment} actor={Actor} methods={Methods} passwordDisabled={Disabled}",
             _policies.Deployment, actor, request.Page.MethodOrder, request.PasswordLoginDisabled);
         return Ok(ApiResponse<UpdateLoginPageRequest>.Ok(request));

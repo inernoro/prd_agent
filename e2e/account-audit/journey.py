@@ -136,7 +136,7 @@ def authenticate(page, user):
 
 def login(page):
     page.goto(FRONT + '/login', wait_until='domcontentloaded')
-    page.locator('input[autocomplete="username"]').first.fill(ACTOR)
+    page.locator('input[autocomplete~="username"]').first.fill(ACTOR)
     page.locator('input[type="password"]').first.fill(PASS[ACTOR])
     with page.expect_response(lambda r: urlsplit(r.url).path == '/api/v1/auth/login') as login_response:
         page.get_by_role('button', name=re.compile('^(进入控制台|开始身份确认)$')).click()

@@ -41,6 +41,22 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
+it('无须记住内部编号即可查找移除记录和登录方式变更', async () => {
+  mocks.queryAccounts.mockResolvedValue({ success: true, data: { head: 3, gaps: [], events: [] } });
+  await act(async () => root.render(<MemoryRouter><UsersPage /></MemoryRouter>));
+  await act(async () => button('操作审计').click());
+  await act(async () => button('移除账号记录').click());
+  expect(mocks.queryAccounts).toHaveBeenLastCalledWith('action', 'account.remove', undefined);
+  mocks.queryAccounts.mockResolvedValue({ success: true, data: { head: 4, gaps: [], events: [
+    { eventId: 'event', operationId: 'op', action: 'login.configure', stage: 'completion', result: 'saved',
+      targetId: 'login-id', before: 'password.inherit.methods.inherit', after: 'password.on.methods.passkey.google',
+      identity: { actorId: 'actor-a', effectiveId: 'actor-a', source: 'map', sessionRef: 'ref' }, at: '2026-01-01' },
+  ] } });
+  await act(async () => button('修改登录方式记录').click());
+  expect(mocks.queryAccounts).toHaveBeenLastCalledWith('action', 'login.configure', undefined);
+  expect(document.body.textContent).toContain('密码登录开启，其他入口通行密钥、Google');
+});
+
 it('从用户管理选人、核对名单、输入确认、查看回执并展开关联事件', async () => {
   const review = { operationId: 'operation', confirmation: '移除 1 个账号' };
   mocks.prepareAccounts.mockResolvedValue({ success: true, data: { ...review, items: [{ ...target, state: 'Active.QA' }] } });

@@ -20,6 +20,7 @@ public sealed class AccountAuditMiddleware(RequestDelegate next, ILogger<Account
         ("Auth", "EndView") => "account.exit",
         ("Auth", "EndSession") => "account.logout",
         ("Users", "BulkDeleteUsers") => "account.remove",
+        ("Users", "UpdateLoginPage") => LoginPolicyChanges.Action,
         ("Users", "InitializeUsers") or ("Data", "PurgeUsers") => "account.purge",
         ("Users", "UpdateStatus" or "UpdateRole" or "UpdatePassword" or "UnlockEmergencyPassword"
             or "UnlockUser" or "UpdateMiduoSsoConfig" or "ImportMiduoSsoBindings") => "users." + action,
@@ -72,6 +73,8 @@ public sealed class AccountAuditMiddleware(RequestDelegate next, ILogger<Account
             http.Request.RouteValues["documentId"] ?? http.Request.RouteValues["collectionName"] ??
             http.Request.RouteValues["appName"])?.ToString();
         if (!AccountChanges.ValidId(id)) id = null;
+        if (action == LoginPolicyChanges.Action)
+            id = http.RequestServices.GetRequiredService<LoginPolicyChanges>().Target;
         var header = http.Request.Headers["X-Account-Operation"].ToString();
         var plan = Guid.TryParseExact(header, "N", out _)
             ? await cache.GetAsync<AccountPlan>(AccountChanges.PlanKey(header)) : null;

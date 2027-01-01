@@ -560,6 +560,7 @@ builder.Services.AddHttpClient(nameof(AccountLedger), client => client.Timeout =
 builder.Services.AddSingleton<IAccountLedger, AccountLedger>();
 builder.Services.AddScoped<AuditSessions>();
 builder.Services.AddScoped<AccountChanges>();
+builder.Services.AddScoped<LoginPolicyChanges>();
 builder.Services.AddHostedService<AccountAuditDelivery>();
 builder.Services.AddHttpClient("DocStoreAgent");
 // MCP 连接器网关：回环转发当前 sk-ak Bearer 到自身真实接口（McpGatewayController）。

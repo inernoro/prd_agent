@@ -311,6 +311,8 @@ public sealed class AccountRouteTests
         services.AddSingleton(Mock.Of<IGroupMessageSeqService>());
         services.AddScoped<AuditSessions>();
         services.AddScoped<AccountChanges>();
+        services.AddScoped<IDeploymentLoginPolicies, DeploymentLoginPolicies>();
+        services.AddScoped<LoginPolicyChanges>();
         services.AddControllers().AddApplicationPart(typeof(UsersController).Assembly)
             .ConfigureApplicationPartManager(m => m.FeatureProviders.Add(new Controllers()));
         services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer(options =>
@@ -363,6 +365,31 @@ public sealed class AccountRouteTests
             new { userId = actor.UserId, clientType = "admin", sessionKey = session, refreshToken = refresh }));
         SignIn(renewed.AccessToken);
         Assert.StartsWith(AuthRefreshSession.DirectAdminPrefix, session);
+        const string loginPath = "/api/users/login-page";
+        var settings = new { passwordLoginDisabled = false,
+            page = new { title = "private-title", notice = "private-notice", methodOrder = new[] { "passkey", "google" } } };
+        using var policyScope = app.Services.CreateScope();
+        var policies = policyScope.ServiceProvider.GetRequiredService<IDeploymentLoginPolicies>();
+        receipts.OfflineAt = "intent";
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, (await client.PutAsJsonAsync(loginPath, settings)).StatusCode);
+        Assert.Null((await policies.ReadAsync(default)).Page);
+        receipts.OfflineAt = "completion";
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, (await client.PutAsJsonAsync(loginPath, settings)).StatusCode);
+        var changed = await policies.ReadAsync(default);
+        var awaiting = Assert.IsType<AccountAuditEvent>(changed.PendingLoginAudit);
+        Assert.Equal(actor.UserId, awaiting.Identity.ActorId);
+        Assert.Equal("login-" + AuditSessions.Ref(policies.Deployment), awaiting.TargetId);
+        Assert.Equal("password.inherit.methods.inherit", awaiting.Before);
+        Assert.Equal("password.on.methods.passkey.google", awaiting.After);
+        Assert.Equal(changed.AuditRevision, awaiting.OperationId);
+        receipts.OfflineAt = null;
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, (await client.PutAsJsonAsync(loginPath, settings)).StatusCode);
+        await policyScope.ServiceProvider.GetRequiredService<LoginPolicyChanges>().DrainAsync(default);
+        Assert.Null((await policies.ReadAsync(default)).PendingLoginAudit);
+        Assert.Single(receipts.Events, e => e.EventId == awaiting.EventId && e.ParentId == awaiting.ParentId);
+        Assert.Equal(HttpStatusCode.OK, (await client.PutAsJsonAsync(loginPath, settings)).StatusCode);
+        Assert.DoesNotContain("private-", JsonSerializer.Serialize(receipts.Events));
+        var finalRevision = (await policies.ReadAsync(default)).AuditRevision;
         Assert.Equal(actor.UserId, (await cache.Object.GetAsync<AuthRefreshSession>(
             CacheKeys.ForAuthRefresh(actor.UserId, "admin", session)))!.OriginUserId);
         var legacy = await client.PostAsJsonAsync(remove, new { userIds = ids });
@@ -377,6 +404,10 @@ public sealed class AccountRouteTests
         var view = await Read<AdminImpersonateResponse>(await Confirm("/api/lab/impersonate", plan));
         Assert.Equal(actor.UserId, view.ActorId);
         SignIn(view.AccessToken);
+        Assert.Equal(HttpStatusCode.Forbidden, (await client.PutAsJsonAsync(loginPath, settings)).StatusCode);
+        Assert.Equal(finalRevision, (await policies.ReadAsync(default)).AuditRevision);
+        Assert.Contains(receipts.Events, e => e.Action == LoginPolicyChanges.Action && e.Result == "denied"
+            && e.Identity.ActorId == actor.UserId && e.Identity.EffectiveId == member.UserId);
         Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/api/authz/me")).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/api/groups")).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync("/api/users")).StatusCode);

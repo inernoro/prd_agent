@@ -8,6 +8,8 @@ public sealed class DeploymentLoginPolicy
     public bool? PasswordLoginDisabled { get; set; }
     public DateTime UpdatedAt { get; set; }
     public string UpdatedBy { get; set; } = "";
+    public string? AuditRevision { get; set; }
+    public AccountAuditEvent? PendingLoginAudit { get; set; }
 
     public bool Allows(string method) => Page is null || Page.MethodOrder.Contains(method, StringComparer.Ordinal);
     public DateTime? Version(AppSettings? legacy) =>

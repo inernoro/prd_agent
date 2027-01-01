@@ -233,6 +233,15 @@ public sealed class AccountAuditDelivery(IServiceScopeFactory scopes, IConfigura
             {
                 logger.LogCritical("Account audit delivery interrupted {Failure}", ex.GetType().Name);
             }
+            try
+            {
+                using var scope = scopes.CreateScope();
+                await scope.ServiceProvider.GetRequiredService<LoginPolicyChanges>().DrainAsync(stoppingToken);
+            }
+            catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
+            {
+                logger.LogCritical("Login policy audit delivery interrupted {Failure}", ex.GetType().Name);
+            }
         }
     }
 }

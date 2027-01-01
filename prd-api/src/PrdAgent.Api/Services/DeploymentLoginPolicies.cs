@@ -9,7 +9,6 @@ public interface IDeploymentLoginPolicies
     Task<DeploymentLoginPolicy> ReadAsync(CancellationToken ct);
     Task<IAsyncDisposable?> TryLockSignInChangeAsync(CancellationToken ct);
     Task<bool> WouldDisableRequiredEnterpriseAsync(AppSettings? defaults, CancellationToken ct);
-    Task SaveAsync(LoginPageSettings page, bool passwordDisabled, string actor, CancellationToken ct);
     string Deployment { get; }
 }
 
@@ -64,15 +63,6 @@ public sealed class DeploymentLoginPolicies(MongoDbContext db, IConfiguration co
         public async ValueTask DisposeAsync() =>
             await policies.DeleteOneAsync(x => x.Id == ChangeKey && x.UpdatedBy == owner, CancellationToken.None);
     }
-
-    public Task SaveAsync(LoginPageSettings page, bool passwordDisabled, string actor, CancellationToken ct)
-        => db.DeploymentLoginPolicies.UpdateOneAsync(x => x.Id == Deployment,
-            Builders<DeploymentLoginPolicy>.Update
-                .Set(x => x.Page, page)
-                .Set(x => x.PasswordLoginDisabled, passwordDisabled)
-                .Set(x => x.UpdatedBy, actor)
-                .Set(x => x.UpdatedAt, DateTime.UtcNow),
-            new UpdateOptions { IsUpsert = true }, ct);
 
     private static bool Known(string id) => id is Planet or Cds or MapLoginSettings.Google or MapLoginSettings.Passkey;
 
