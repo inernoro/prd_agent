@@ -279,6 +279,17 @@ describe('真实 Chromium E2E：左轨 502 自愈、演示零历史污染与确�
         .poll(async () => (await page.getByTestId('frame-viewport-btn-01-canvas-before').textContent())?.trim())
         .toBe('1440×900');
 
+      // 2c. Edit modal restore button appears immediately when editing width on a pristine frame (before save!)
+      await page.locator('[data-testid="board-frame-02-canvas-after"] .db-frame-handle').hover();
+      await page.getByTestId('frame-edit-btn-02-canvas-after').click();
+      const widthInput = page.locator('[role="dialog"] input[type="number"]').first();
+      await widthInput.fill('900');
+      await page.getByTestId('edit-modal-reset-size-btn').waitFor();
+      await page.getByTestId('edit-modal-reset-size-btn').click();
+      expect(await widthInput.inputValue()).toBe('1440');
+      await page.keyboard.press('Escape');
+      await page.waitForTimeout(80);
+
       const histBeforePresent = await page.evaluate(() => window.history.length);
       await page.getByTestId('board-open-present-btn').click();
       await page.getByTestId('present-next-btn').waitFor();

@@ -10492,7 +10492,8 @@ export function DesignBoardCanvas({
                 </label>
               </div>
               {(() => {
-                const initSz = getFrameInitialSize(editingFrame);
+                const savedFrame = activeBoard.frames.find(f => f.id === editingFrame.id) ?? editingFrame;
+                const initSz = getFrameInitialSize(savedFrame);
                 if (editingFrame.width === initSz.width && editingFrame.height === initSz.height) {
                   return null;
                 }

@@ -1160,8 +1160,12 @@ main.cds-main {
   .db-frame-handle-actions::after {
     content: '';
     position: absolute;
-    inset: -6px -4px -10px -8px;
+    inset: -6px -4px -4px -8px;
     z-index: -1;
+  }
+
+  .db-frame-node[data-narrow-frame='true'] .db-frame-handle-actions::after {
+    inset: -6px -4px -8px -8px;
   }
 
   .db-frame-node:hover .db-frame-handle-actions,
