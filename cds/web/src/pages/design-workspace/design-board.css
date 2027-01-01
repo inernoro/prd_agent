@@ -1125,64 +1125,43 @@ main.cds-main {
   gap: calc(0.3125rem * var(--hbs, 1));
 }
 
-.db-frame-dot {
-  display: none;
-  width: 0.48em;
-  height: 0.48em;
-  border-radius: 999px;
-  background: var(--db-muted);
-  flex: none;
-  transition: background 0.15s ease, opacity 0.15s ease, transform 0.15s ease;
-}
-
-.db-frame-node[data-winner='true'] .db-frame-dot {
-  display: inline-block;
-  background: var(--db-ok-dot);
-}
-
-.db-frame-node[data-interactive='true'] .db-frame-dot {
-  display: inline-block;
-  background: hsl(var(--primary));
-  transform: scale(1.1);
-}
-
-.db-frame-node[data-tweaking='true'] .db-frame-dot {
-  display: inline-block;
-  background: hsl(var(--info));
-  transform: scale(1.1);
-}
-
 .db-frame-handle-actions {
   font-size: calc(0.84375rem * var(--hbs, 1));
-  transition: opacity 0.16s ease 0.24s, transform 0.16s ease 0.24s;
+  transition: opacity 0.16s ease 0.22s, transform 0.16s ease 0.22s;
 }
 
 @media (hover: hover) and (pointer: fine) {
+  /* 标准桌面画框：工具胶囊底边齐平标题行、右对齐卡边，零高空悬浮且任意缩放不遮挡卡片 */
   .db-frame-handle-actions {
     position: absolute;
     right: 0;
     top: auto;
-    bottom: calc(100% + 0.34em);
+    bottom: 0;
     z-index: 14;
     opacity: 0;
     pointer-events: none;
-    transform: translateY(4px);
-    padding: 0.22em 0.42em;
+    transform: translateX(3px);
+    padding: 0.18em 0.3em;
     border-radius: 999px;
-    border: 1px solid var(--db-line);
+    border: 0;
     background: var(--db-glass-float);
     box-shadow: var(--db-float-shadow);
-    -webkit-backdrop-filter: blur(12px);
-    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(14px) saturate(1.25);
+    backdrop-filter: blur(14px) saturate(1.25);
+  }
+
+  /* 窄屏（如 375 / 430 手机画框）：紧贴标题行上方 4px，避免遮挡短标题也绝不高悬 */
+  .db-frame-node[data-narrow-frame='true'] .db-frame-handle-actions {
+    top: auto;
+    bottom: calc(100% + 4px);
+    transform: translateY(3px);
   }
 
   .db-frame-handle-actions::after {
     content: '';
     position: absolute;
-    left: 0;
-    right: 0;
-    top: 100%;
-    height: 0.6em;
+    inset: -6px -4px -10px -8px;
+    z-index: -1;
   }
 
   .db-frame-node:hover .db-frame-handle-actions,
@@ -1192,8 +1171,16 @@ main.cds-main {
   .db-frame-node[data-interactive='true'] .db-frame-handle-actions {
     opacity: 1;
     pointer-events: auto;
-    transform: translateY(0);
+    transform: translateX(0);
     transition-delay: 0s;
+  }
+
+  .db-frame-node[data-narrow-frame='true']:hover .db-frame-handle-actions,
+  .db-frame-node[data-narrow-frame='true'] .db-frame-handle-actions:hover,
+  .db-frame-node[data-narrow-frame='true']:focus-within .db-frame-handle-actions,
+  .db-frame-node[data-narrow-frame='true'][data-selected='true'] .db-frame-handle-actions,
+  .db-frame-node[data-narrow-frame='true'][data-interactive='true'] .db-frame-handle-actions {
+    transform: translateY(0);
   }
 }
 
@@ -1231,9 +1218,20 @@ main.cds-main {
 }
 
 .db-frame-node:hover .db-frame-code,
-.db-frame-node[data-selected='true'] .db-frame-code {
+.db-frame-node[data-selected='true'] .db-frame-code,
+.db-frame-node[data-interactive='true'] .db-frame-code {
   background: hsl(var(--primary-soft));
   color: hsl(var(--primary-ink));
+}
+
+.db-frame-node[data-tweaking='true'] .db-frame-code {
+  background: hsl(var(--info-soft));
+  color: hsl(var(--info));
+}
+
+.db-frame-node[data-winner='true'] .db-frame-code {
+  background: hsl(var(--ok-soft));
+  color: hsl(var(--ok-ink));
 }
 
 .db-all-frame-index {
@@ -1272,24 +1270,74 @@ main.cds-main {
 }
 
 .db-frame-mini-btn {
-  min-height: 2.05em;
-  padding: 0.26em 0.82em;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.3em;
+  min-height: 1.95em;
+  padding: 0.22em 0.68em;
   border-radius: 999px;
-  border: 1.2px solid var(--db-line-strong);
-  background: var(--db-card-bg);
-  color: var(--db-ink);
-  font-size: 0.96em;
-  font-weight: 650;
+  border: 0;
+  background: transparent;
+  color: var(--db-sub);
+  font-size: 0.94em;
+  font-weight: 620;
   white-space: nowrap;
   cursor: pointer;
-  box-shadow: 0 2px 8px rgba(28, 25, 23, 0.08);
-  transition: background 0.14s ease, border-color 0.14s ease, transform 0.12s ease;
+  box-shadow: none;
+  transition: background-color 0.14s ease, color 0.14s ease, transform 0.12s ease;
 }
 
 .db-frame-mini-btn:hover {
   color: var(--db-ink);
-  border-color: var(--db-ink);
-  background: var(--db-card-alt);
+  background: hsl(var(--foreground) / 0.08);
+}
+
+.db-frame-mini-btn--icon {
+  min-width: 1.95em;
+  padding: 0.22em 0.42em;
+}
+
+.db-frame-mini-btn--dims {
+  font-family: var(--db-font-mono);
+  font-size: 0.86em;
+  font-variant-numeric: tabular-nums;
+  padding: 0.22em 0.56em;
+  color: var(--db-ink);
+}
+
+.db-frame-dims-static {
+  font-family: var(--db-font-mono);
+  font-size: 0.86em;
+  font-variant-numeric: tabular-nums;
+  padding: 0 0.45em;
+  color: var(--db-sub);
+}
+
+.db-frame-mini-btn--restore {
+  color: hsl(var(--primary-ink));
+  background: hsl(var(--primary-soft));
+}
+
+.db-frame-mini-btn--restore:hover {
+  background: hsl(var(--primary) / 0.2);
+  color: hsl(var(--primary-ink));
+}
+
+.db-frame-mini-btn--cta {
+  padding: 0.22em 0.72em;
+  color: var(--db-ink);
+  background: hsl(var(--foreground) / 0.06);
+}
+
+.db-frame-mini-btn--cta:hover {
+  background: hsl(var(--foreground) / 0.12);
+}
+
+.db-frame-btn-count {
+  font-size: 0.88em;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
 }
 
 .db-frame-viewport {
@@ -1630,12 +1678,13 @@ main.cds-main {
 /* Frame-level voting, 1-line comment, winner badge & requirement promotion strip (zero dead-zone hit bridge + 260ms hover-out grace period so sliding the mouse to click NEVER drops the panel) */
 .db-frame-decision {
   min-height: calc(1.85rem * var(--hbs, 1));
-  padding: calc(0.18rem * var(--hbs, 1)) calc(0.45rem * var(--hbs, 1));
+  padding: calc(0.18rem * var(--hbs, 1)) calc(0.32rem * var(--hbs, 1));
   border-radius: 999px;
-  background: var(--db-card-bg);
-  border: 1.2px solid var(--db-line-strong);
+  background: var(--db-glass-float);
+  border: 0;
   box-shadow: var(--db-float-shadow);
-  backdrop-filter: blur(12px);
+  backdrop-filter: blur(14px) saturate(1.25);
+  -webkit-backdrop-filter: blur(14px) saturate(1.25);
   display: flex;
   flex-wrap: nowrap;
   align-items: center;
@@ -1714,17 +1763,20 @@ main.cds-main {
 }
 
 .db-frame-mini-btn[data-active='true'] {
-  background: var(--db-seg-on-bg);
-  border-color: var(--db-seg-on-line);
-  color: var(--db-ink);
-  font-weight: 600;
+  background: hsl(var(--primary-soft));
+  color: hsl(var(--primary-ink));
+  font-weight: 620;
 }
 
 .db-frame-mini-btn--winner {
-  background: var(--db-card-bg);
-  border-color: var(--db-line-strong);
-  color: var(--db-ink);
-  font-weight: 600;
+  background: hsl(var(--ok-soft));
+  color: hsl(var(--ok-ink));
+  font-weight: 650;
+}
+
+.db-frame-mini-btn--winner:hover {
+  background: hsl(var(--ok) / 0.22);
+  color: hsl(var(--ok-ink));
 }
 
 /* Claude-Design-style quiet warm-paper sticky notes (JSON Canvas 1.0 type: "text") */

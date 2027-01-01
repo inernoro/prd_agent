@@ -24,10 +24,13 @@ import {
   Minus,
   MoreHorizontal,
   MousePointer,
+  MousePointerClick,
   Play,
   Plus,
+  RotateCcw,
   Rows3,
   Share2,
+  SlidersHorizontal,
   StickyNote,
   ThumbsUp,
   Trash2,
@@ -646,6 +649,7 @@ export type BoardGeometryHistoryState = {
   key: string;
   undo: BoardGeometrySnapshot[];
   redo: BoardGeometrySnapshot[];
+  initialSizes?: Record<string, { width: number; height: number }>;
 };
 
 function hasBoardGeometryChange(
@@ -679,6 +683,17 @@ function hasBoardGeometryChange(
     }
   }
   return false;
+}
+
+function buildViewportWidthPresets(frame: DesignBoardFrame, initialWidth?: number): number[] {
+  const base = initialWidth ?? frame.width;
+  const raw =
+    base >= 900
+      ? [base, 768, 375]
+      : base >= 560
+        ? [base, 1440, 375]
+        : [base, 430, 768, 1440];
+  return Array.from(new Set(raw.filter(w => w >= 240 && w <= 2560)));
 }
 
 function cleanFrameDisplayTitle(code: string, rawTitle: string, orderIndex?: number): string {
@@ -1186,6 +1201,30 @@ export function DesignBoardCanvas({
       undoToastTimerRef.current = null;
     }
   };
+
+  // Remember each frame's initial (width, height) in session geometry history so 1-click restore survives Present toggles
+  // and resets cleanly whenever leaving the board/sheet or receiving external updates.
+  const recordFrameInitialSize = useCallback(
+    (frame: Pick<DesignBoardFrame, 'id' | 'width' | 'height'>) => {
+      const bucket = ensureActiveHistoryState();
+      if (!bucket.initialSizes) bucket.initialSizes = {};
+      if (!bucket.initialSizes[frame.id]) {
+        bucket.initialSizes[frame.id] = { width: frame.width, height: frame.height };
+      }
+    },
+    [ensureActiveHistoryState],
+  );
+
+  const getFrameInitialSize = useCallback(
+    (frame: Pick<DesignBoardFrame, 'id' | 'width' | 'height'>): { width: number; height: number } => {
+      const cur = geometryHistoryHolderRef.current.current;
+      if (cur && cur.key === geometryHistoryKeyRef.current && cur.initialSizes?.[frame.id]) {
+        return cur.initialSizes[frame.id]!;
+      }
+      return { width: frame.width, height: frame.height };
+    },
+    [],
+  );
 
   const captureGeometrySnapshot = useCallback(
     (board: DesignBoardEntry, label: string, opts?: { restoreCamera?: boolean }): BoardGeometrySnapshot => ({
@@ -3528,6 +3567,12 @@ export function DesignBoardCanvas({
           frames: nextFrames,
           ...(nextNotes ? { notes: nextNotes } : {}),
         };
+        if (dragState.kind === 'resize-frame') {
+          for (const fid of pendingGeo.frames.keys()) {
+            const origFrame = ctx.activeBoard.frames.find(f => f.id === fid);
+            if (origFrame) recordFrameInitialSize(origFrame);
+          }
+        }
         pushGeometryUndo(
           ctx.activeBoard,
           dragState.kind === 'resize-frame' ? '已调整画框尺寸' : '已移动画框',
@@ -4577,17 +4622,43 @@ export function DesignBoardCanvas({
   };
 
   const cycleViewportWidth = (frame: DesignBoardFrame) => {
-    const presets = frame.height >= 600 ? [375, 430] : [560, 760, 920];
-    const nextWidth = presets[(presets.indexOf(frame.width) + 1) % presets.length] ?? presets[0];
+    const orig = getFrameInitialSize(frame);
+    const presets = buildViewportWidthPresets(frame, orig.width);
+    const idx = presets.indexOf(frame.width);
+    const nextWidth = idx >= 0 ? presets[(idx + 1) % presets.length]! : presets[0]!;
+    if (nextWidth === frame.width) return;
+    recordFrameInitialSize(frame);
+    pushGeometryUndo(activeBoard, '已切换视口宽度');
     const nextFrames = activeBoard.frames.map(f =>
       f.id === frame.id ? { ...f, width: nextWidth } : f,
     );
-    onUpdateBoard({
-      ...activeBoard,
-      deviceHint: summarizeBoardDeviceHint(nextFrames),
-      frames: nextFrames,
-    });
-    announce(`已将画框 ${frame.code} 切换至标准响应式视口宽度 ${nextWidth}px`);
+    commitGeometryBoardUpdate(
+      {
+        ...activeBoard,
+        deviceHint: summarizeBoardDeviceHint(nextFrames),
+        frames: nextFrames,
+      },
+      { immediate: true },
+    );
+    announce(`已将画框 ${frame.code} 切换至视口宽度 ${nextWidth}px（可一键复原或按 Ctrl+Z 撤销）`);
+  };
+
+  const restoreFrameInitialSize = (frame: DesignBoardFrame) => {
+    const orig = getFrameInitialSize(frame);
+    if (frame.width === orig.width && frame.height === orig.height) return;
+    pushGeometryUndo(activeBoard, '已复原画框尺寸');
+    const nextFrames = activeBoard.frames.map(f =>
+      f.id === frame.id ? { ...f, width: orig.width, height: orig.height } : f,
+    );
+    commitGeometryBoardUpdate(
+      {
+        ...activeBoard,
+        deviceHint: summarizeBoardDeviceHint(nextFrames),
+        frames: nextFrames,
+      },
+      { immediate: true },
+    );
+    announce(`已将画框 ${frame.code} 复原为原始尺寸 ${orig.width}×${orig.height}`);
   };
 
   const copyFrameDeepLink = (frame: DesignBoardFrame) => {
@@ -4711,23 +4782,34 @@ export function DesignBoardCanvas({
   // Single-Frame Edit / Duplicate / Delete
   const saveEditingFrame = () => {
     if (!editingFrame) return;
+    const prevFrame = activeBoard.frames.find(f => f.id === editingFrame.id);
+    const clampedW = Math.min(2560, Math.max(240, Math.round(editingFrame.width)));
+    const clampedH = Math.min(2400, Math.max(240, Math.round(editingFrame.height)));
+    const sizeChanged = Boolean(prevFrame && (prevFrame.width !== clampedW || prevFrame.height !== clampedH));
     const nextFrames = activeBoard.frames.map(f =>
       f.id === editingFrame.id
         ? {
             ...f,
             code: editingFrame.code.trim() || f.code,
             title: editingFrame.title.trim() || f.title,
-            width: Math.min(1600, Math.max(240, Math.round(editingFrame.width))),
-            height: Math.min(1600, Math.max(240, Math.round(editingFrame.height))),
+            width: clampedW,
+            height: clampedH,
           }
         : f,
     );
-    onUpdateBoard({
+    const nextBoardPayload: DesignBoardEntry = {
       ...activeBoard,
       updatedAt: new Date().toISOString(),
       deviceHint: summarizeBoardDeviceHint(nextFrames),
       frames: nextFrames,
-    });
+    };
+    if (sizeChanged && prevFrame) {
+      recordFrameInitialSize(prevFrame);
+      pushGeometryUndo(activeBoard, '已调整画框尺寸');
+      commitGeometryBoardUpdate(nextBoardPayload, { immediate: true });
+    } else {
+      onUpdateBoard(nextBoardPayload);
+    }
     setEditingFrame(null);
     if (panel === 'frame-edit') onOpenPanel('');
     announce(`已更新画框 ${editingFrame.code} 标题与视口尺寸`);
@@ -8212,12 +8294,18 @@ export function DesignBoardCanvas({
                 ? '1.75rem'
                 : '1.125rem';
 
+            const origSize = getFrameInitialSize(frame);
+            const isSizeModified =
+              frame.width !== origSize.width || frame.height !== origSize.height;
+            const isNarrowFrame = !isMobile && frameW < 560;
+
             return (
               <article
                 key={frame.id}
                 className="db-frame-node"
                 data-frame-id={frame.id}
                 data-testid={`board-frame-${frame.code}`}
+                data-narrow-frame={isNarrowFrame ? 'true' : undefined}
                 data-selected={
                   frame.id === selectedFrameId || isConnectSource ? 'true' : undefined
                 }
@@ -8246,7 +8334,6 @@ export function DesignBoardCanvas({
                   title={isMobile ? '双击全屏查看该画面' : '按住顶栏拖拽摆位，双击居中聚焦'}
                 >
                   <div className="dw-row min-w-0 gap-1.5">
-                    <span className="db-frame-dot" aria-hidden="true" />
                     <span
                       className="db-frame-code"
                       data-frame-code={frame.code}
@@ -8285,36 +8372,56 @@ export function DesignBoardCanvas({
                     ) : (
                       <>
                         {!embedMode && canWrite ? (
-                          <button
-                            type="button"
-                            data-testid={`frame-viewport-btn-${frame.code}`}
-                            className="db-frame-mini-btn"
-                            onClick={() => cycleViewportWidth(frame)}
-                            title="切换标准响应式视口断点宽度"
-                          >
-                            {frame.width}×{frame.height}
-                          </button>
+                          <>
+                            <button
+                              type="button"
+                              data-testid={`frame-viewport-btn-${frame.code}`}
+                              className="db-frame-mini-btn db-frame-mini-btn--dims"
+                              onClick={() => cycleViewportWidth(frame)}
+                              title={`切换响应式视口宽度（原始 ${origSize.width}×${origSize.height}，支持 Ctrl+Z 撤销）`}
+                              aria-label={`切换视口宽度，当前 ${frame.width}×${frame.height}`}
+                            >
+                              {frame.width}×{frame.height}
+                            </button>
+                            {isSizeModified && (
+                              <button
+                                type="button"
+                                data-testid={`frame-reset-size-btn-${frame.code}`}
+                                className="db-frame-mini-btn db-frame-mini-btn--icon db-frame-mini-btn--restore"
+                                onClick={() => restoreFrameInitialSize(frame)}
+                                title={`复原原始尺寸 ${origSize.width}×${origSize.height}`}
+                                aria-label={`复原原始尺寸 ${origSize.width}×${origSize.height}`}
+                              >
+                                <RotateCcw size="1.05em" />
+                              </button>
+                            )}
+                          </>
                         ) : (
-                          <code>
+                          <code className="db-frame-dims-static">
                             {frame.width}×{frame.height}
                           </code>
                         )}
                         <button
                           type="button"
                           data-testid={`frame-tweak-btn-${frame.code}`}
-                          className="db-frame-mini-btn"
+                          className="db-frame-mini-btn db-frame-mini-btn--icon"
                           data-active={tweakFrameId === frame.id ? 'true' : undefined}
                           onClick={() =>
                             toggleFrameTweakMode(tweakFrameId === frame.id ? null : frame.id)
                           }
-                          title="点选画面内任意元素进行 200% 精修微调并生成智能体补丁"
+                          aria-label={tweakFrameId === frame.id ? '退出微调' : '微调'}
+                          title={
+                            tweakFrameId === frame.id
+                              ? '退出画面精修微调'
+                              : '点选画面内任意元素进行 200% 精修微调并生成智能体补丁'
+                          }
                         >
-                          {tweakFrameId === frame.id ? '退出微调' : '微调'}
+                          <SlidersHorizontal size="1.05em" />
                         </button>
                         <button
                           type="button"
                           data-testid={`frame-interact-btn-${frame.code}`}
-                          className="db-frame-mini-btn"
+                          className="db-frame-mini-btn db-frame-mini-btn--icon"
                           data-active={
                             interactiveFrameId === frame.id && tweakFrameId !== frame.id
                               ? 'true'
@@ -8332,29 +8439,38 @@ export function DesignBoardCanvas({
                               );
                             }
                           }}
-                          title="开启或退出画面内部 DOM 交互（亦可直接单击画面）"
+                          aria-label={
+                            interactiveFrameId === frame.id && tweakFrameId !== frame.id
+                              ? '退出交互'
+                              : '交互'
+                          }
+                          title={
+                            interactiveFrameId === frame.id && tweakFrameId !== frame.id
+                              ? '退出画面内部交互（Esc）'
+                              : '开启画面内部 DOM 交互（亦可直接单击画面）'
+                          }
                         >
-                          {interactiveFrameId === frame.id && tweakFrameId !== frame.id
-                            ? '退出交互'
-                            : '交互'}
+                          <MousePointerClick size="1.05em" />
                         </button>
                         <button
                           type="button"
                           data-testid={`frame-link-btn-${frame.code}`}
-                          className="db-frame-mini-btn"
+                          className="db-frame-mini-btn db-frame-mini-btn--icon"
                           onClick={() => copyFrameDeepLink(frame)}
+                          aria-label="复制直达深链"
                           title="复制该画框直达深链 (Ctrl+L)"
                         >
-                          深链
+                          <Link2 size="1.05em" />
                         </button>
                         <button
                           type="button"
                           data-testid={`frame-focus-btn-${frame.code}`}
-                          className="db-frame-mini-btn"
+                          className="db-frame-mini-btn db-frame-mini-btn--icon"
                           onClick={() => focusSingleFrame(frame.id)}
+                          aria-label="居中聚焦"
                           title="居中聚焦该画框 (Shift+2)"
                         >
-                          聚焦
+                          <Maximize2 size="1.05em" />
                         </button>
                       </>
                     )}
@@ -8436,35 +8552,40 @@ export function DesignBoardCanvas({
                     <div className="dw-row gap-1">
                       <button
                         type="button"
-                        className="db-frame-mini-btn"
+                        className="db-frame-mini-btn db-frame-mini-btn--icon"
                         data-testid={`frame-vote-btn-${frame.code}`}
                         data-active={votedByMe ? 'true' : undefined}
                         onClick={() => void executeFrameDecision(frame, { action: 'vote' })}
-                        title="为该方案投赞同票"
+                        aria-label={voteCount > 0 ? `赞同 ${voteCount}` : '赞同'}
+                        title={votedByMe ? '已赞同此方案（点击取消）' : '为该方案投赞同票'}
                       >
-                        赞同{voteCount > 0 ? ` ${voteCount}` : ''}
+                        <ThumbsUp size="1.02em" />
+                        {voteCount > 0 && <span className="db-frame-btn-count">{voteCount}</span>}
                       </button>
                       <button
                         type="button"
-                        className="db-frame-mini-btn"
+                        className="db-frame-mini-btn db-frame-mini-btn--icon"
                         data-testid={`frame-comment-btn-${frame.code}`}
                         onClick={() => {
                           setReviewingFrameId(frame.id);
                           setCommentDraft('');
                         }}
+                        aria-label={commentCount > 0 ? `评审简评 ${commentCount}` : '评审简评'}
                         title="查看或填写一句话评审简评"
                       >
-                        评{commentCount > 0 ? ` ${commentCount}` : ''}
+                        <MessageSquare size="1.02em" />
+                        {commentCount > 0 && <span className="db-frame-btn-count">{commentCount}</span>}
                       </button>
                       {canWrite && (
                         <button
                           type="button"
                           data-testid={`frame-edit-btn-${frame.code}`}
-                          className="db-frame-mini-btn"
+                          className="db-frame-mini-btn db-frame-mini-btn--icon"
                           onClick={() => setEditingFrame({ ...frame })}
+                          aria-label="编辑画框"
                           title="单帧改名、复制变体或调整尺寸"
                         >
-                          编辑
+                          <Edit3 size="1.02em" />
                         </button>
                       )}
                     </div>
@@ -8473,7 +8594,7 @@ export function DesignBoardCanvas({
                       {canWrite ? (
                         <button
                           type="button"
-                          className={`db-frame-mini-btn ${isWinner ? 'db-frame-mini-btn--winner' : ''}`}
+                          className={`db-frame-mini-btn db-frame-mini-btn--cta ${isWinner ? 'db-frame-mini-btn--winner' : ''}`}
                           data-testid={`frame-winner-btn-${frame.code}`}
                           onClick={() =>
                             void executeFrameDecision(frame, {
@@ -8481,11 +8602,18 @@ export function DesignBoardCanvas({
                               winner: !isWinner,
                             })
                           }
+                          title={isWinner ? '已定版拍板（点击取消）' : '拍板选定该方案'}
                         >
-                          {isWinner ? '已拍板' : '拍板'}
+                          {isWinner ? <Check size="1em" /> : <Award size="1em" />}
+                          <span>{isWinner ? '已拍板' : '拍板'}</span>
                         </button>
                       ) : (
-                        isWinner && <span className="db-winner-pill">已拍板</span>
+                        isWinner && (
+                          <span className="db-winner-pill">
+                            <Check size="1em" />
+                            <span>已拍板</span>
+                          </span>
+                        )
                       )}
 
                       {isWinner && (
@@ -10341,7 +10469,7 @@ export function DesignBoardCanvas({
                   <input
                     type="number"
                     min={240}
-                    max={1600}
+                    max={2560}
                     className="w-full"
                     value={editingFrame.width}
                     onChange={e =>
@@ -10354,7 +10482,7 @@ export function DesignBoardCanvas({
                   <input
                     type="number"
                     min={240}
-                    max={1600}
+                    max={2400}
                     className="w-full"
                     value={editingFrame.height}
                     onChange={e =>
@@ -10363,6 +10491,31 @@ export function DesignBoardCanvas({
                   />
                 </label>
               </div>
+              {(() => {
+                const initSz = getFrameInitialSize(editingFrame);
+                if (editingFrame.width === initSz.width && editingFrame.height === initSz.height) {
+                  return null;
+                }
+                return (
+                  <div className="dw-row justify-end">
+                    <button
+                      type="button"
+                      className="ep-button"
+                      data-testid="edit-modal-reset-size-btn"
+                      onClick={() =>
+                        setEditingFrame({
+                          ...editingFrame,
+                          width: initSz.width,
+                          height: initSz.height,
+                        })
+                      }
+                    >
+                      <RotateCcw size={13} />
+                      还原原始尺寸（{initSz.width}×{initSz.height}）
+                    </button>
+                  </div>
+                );
+              })()}
             </div>
             <footer className="dw-row justify-between pt-2 flex-wrap gap-2">
               <div className="dw-row gap-2">
