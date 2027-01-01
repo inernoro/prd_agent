@@ -1131,17 +1131,14 @@ main.cds-main {
 }
 
 @media (hover: hover) and (pointer: fine) {
-  /* 标准桌面画框：工具胶囊底边齐平标题行、右对齐卡边，零高空悬浮且任意缩放不遮挡卡片 */
+  /* 标准桌面画框：工具胶囊留在标题行 flex 布局内，仅做透明度浮现，标题与微调徽章自动在右侧留空截断，零遮挡零抖动 */
   .db-frame-handle-actions {
-    position: absolute;
-    right: 0;
-    top: auto;
-    bottom: 0;
+    position: relative;
     z-index: 14;
     opacity: 0;
     pointer-events: none;
     transform: translateX(3px);
-    padding: 0.18em 0.3em;
+    padding: 0.16em 0.28em;
     border-radius: 999px;
     border: 0;
     background: var(--db-glass-float);
@@ -1150,22 +1147,20 @@ main.cds-main {
     backdrop-filter: blur(14px) saturate(1.25);
   }
 
-  /* 窄屏（如 375 / 430 手机画框）：紧贴标题行上方 4px，避免遮挡短标题也绝不高悬 */
+  /* 窄屏（如 375 / 430 手机画框）：脱离行内紧贴标题上方 4px，让短标题保有完整宽度也绝不高悬 */
   .db-frame-node[data-narrow-frame='true'] .db-frame-handle-actions {
+    position: absolute;
+    right: 0;
     top: auto;
     bottom: calc(100% + 4px);
     transform: translateY(3px);
   }
 
-  .db-frame-handle-actions::after {
+  .db-frame-node[data-narrow-frame='true'] .db-frame-handle-actions::after {
     content: '';
     position: absolute;
-    inset: -6px -4px -4px -8px;
-    z-index: -1;
-  }
-
-  .db-frame-node[data-narrow-frame='true'] .db-frame-handle-actions::after {
     inset: -6px -4px -8px -8px;
+    z-index: -1;
   }
 
   .db-frame-node:hover .db-frame-handle-actions,

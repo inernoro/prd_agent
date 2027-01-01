@@ -240,13 +240,15 @@ describe('真实 Chromium E2E：左轨 502 自愈、演示零历史污染与确�
       await page.keyboard.press('Escape');
       await page.waitForTimeout(60);
 
-      // Verify top-right action bar is inline with header on 1440px desktop frame (center Y within 8px)
+      // Verify top-right action bar is inline in flex flow (aligned vertically AND never overlaps title container!)
       await frame1Handle.hover();
       const handleBox = (await frame1Handle.boundingBox())!;
+      const titleGroupBox = (await frame1Handle.locator('> .dw-row').first().boundingBox())!;
       const actionsBox = (await frame1Handle.locator('.db-frame-handle-actions').boundingBox())!;
       const handleCenterY = handleBox.y + handleBox.height / 2;
       const actionsCenterY = actionsBox.y + actionsBox.height / 2;
       expect(Math.abs(actionsCenterY - handleCenterY)).toBeLessThan(8);
+      expect(titleGroupBox.x + titleGroupBox.width).toBeLessThanOrEqual(actionsBox.x + 1);
 
       // Verify universal buttons are icon-only (zero Chinese label clutter) while 拍板 CTA keeps icon + label
       expect((await page.getByTestId('frame-tweak-btn-01-canvas-before').textContent())?.trim()).toBe('');
