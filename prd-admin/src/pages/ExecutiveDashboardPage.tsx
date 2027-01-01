@@ -195,7 +195,7 @@ export default function ExecutiveDashboardPage() {
             disabled={loading}
             title="刷新数据"
           >
-            {loading ? <MapSpinner size={13} /> : <RefreshCw size={13} />}刷新
+            {loading ? <MapSpinner size={13} /> : <RefreshCw size={13} />}<span className="max-md:sr-only">刷新</span>
           </button>
         </div>
       </header>

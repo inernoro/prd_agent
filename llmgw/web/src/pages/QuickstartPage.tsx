@@ -1581,7 +1581,7 @@ export function QuickstartPage() {
                   <RouteRow name="安全连通" text="发送 X-Gateway-Dry-Run: quickstart，在模型解析、预算预占和上游发送前结束；HTTP 成功、返回 requestId 且 upstreamCalled=false 才算通过。" />
                   <RouteRow name="401 / 403" text="401 是密钥错误、过期或已撤销；403 是团队、appCaller、协议、scope 或来源范围不匹配。失败时下一屏会直接指出坏在哪一环。" />
                 </dl>
-                <TutorialLink chapter="chapter-11">查看教程：第 11 章 自助接入</TutorialLink>
+                <TutorialLink chapter="init-04-first-key-bark-and-verify">查看教程：一键生成密钥、安全测试与 Bark</TutorialLink>
               </DetailsBlock>
             </div>}
           </div>

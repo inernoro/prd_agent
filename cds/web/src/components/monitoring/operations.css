@@ -30,7 +30,7 @@
 .ops-title > span:last-child { border-left:1px solid var(--ops-line); padding-left:12px; font-size:14px; color:var(--ops-muted); }
 .ops-root .ops-menu {
   flex-direction:row; flex:none; gap:16px; overflow:auto; padding:0 var(--ops-pad);
-  border-bottom:1px solid var(--ops-line); background:var(--ops-face); scrollbar-width:thin;
+  border-bottom:1px solid var(--ops-line); background:var(--ops-face); scrollbar-width:none;
 }
 .ops-menu [role=tab] {
   background:transparent; padding:12px 5px; width:auto; flex:none; border-radius:0; gap:7px;

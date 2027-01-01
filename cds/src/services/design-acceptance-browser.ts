@@ -2,11 +2,12 @@ import { createHash } from 'node:crypto';
 import { readFile, readdir, realpath } from 'node:fs/promises';
 import { extname, resolve, sep } from 'node:path';
 import type { Browser, Page, Route } from 'playwright';
+import { scrollEdgeScanDelayMs } from '../shared/scroll-edge.js';
 import { designPixelDifference } from '../shared/design-pixels.js';
 import { runDesignHandoffSteps } from './design-handoff-browser.js';
 import type { DesignHandoffCase, DesignHandoffCaseResult } from '../shared/design-handoff.js';
 import previewContract from '../shared/design-preview-contract.json' with { type: 'json' };
-import { designSmokeFailures, designViewports, isDesignRecordDelivery, type DesignRule, type DesignScreen,
+import { DESIGN_CAPTURE_PATHS, RELEASE_CAPTURE_PATH, designSmokeFailures, designViewports, isDesignRecordDelivery, type DesignRule, type DesignScreen,
   type DesignSmokeEnvironment, type DesignSmokeFailure, type DesignTheme } from '../shared/design-workspace.js';
 import { designBrowserPath, designPrototypePageTimeoutMs, launchDesignBrowser, readPrototypeScreen } from './design-framework-browser.js';
 import { designDigest, localDesignPath } from './design-package.js';
@@ -107,6 +108,23 @@ function sameAcceptanceScene(target: URL, bound: URL, recordDelivery: boolean) {
     && (!recordDelivery || target.hash === bound.hash);
 }
 
+// Limit release evidence to the three read-only project views. A deep link
+// opening an operation, a different environment or an order is a different scene.
+function releaseView(url: URL) {
+  const query = url.searchParams;
+  if (url.hash || query.getAll('project').length !== 1 || query.getAll('view').length > 1
+    || [...query.keys()].some(key => key !== 'project' && key !== 'view')) return;
+  const view = query.get('view') ?? 'versions';
+  return view === 'versions' || view === 'environments' || view === 'orders' ? view : undefined;
+}
+
+function hubReadySelector(target: URL) {
+  return `[data-hub-root][data-hub-ready="${releaseView(target)}"]:not([aria-busy="true"])`;
+}
+
+const hubPath = '/api/releases/hub';
+const hubFixturePath = (project: string) => hubPath + '?project=' + encodeURIComponent(project);
+
 function recordDeliveryReady(target: URL) {
   const panel = '.dr-delivery .dw-delivery-panel';
   const part = target.searchParams.get('part');
@@ -120,7 +138,7 @@ export async function takeScreenshot(page: Page) {
     return box.height > 0 && box.width > 0 && box.top < innerHeight && box.bottom > 0
       && getComputedStyle(element).visibility === 'visible';
   }), undefined, { timeout: captureTimeout });
-  await page.evaluate(async () => {
+  await page.evaluate(async scanDelayMs => {
     await document.fonts.ready;
     const images = Array.from(document.images).filter(image => {
       const box = image.getBoundingClientRect();
@@ -132,13 +150,18 @@ export async function takeScreenshot(page: Page) {
       if (image.loading === 'lazy') image.loading = 'eager';
     }
     await Promise.all(images.map(image => image.decode().catch(() => undefined)));
+    // Give load/mutation listeners a frame to queue the scroll-edge scan. Its timer
+    // can outlast two fast frames. Let the scan and the following paint finish on
+    // both sides of the comparison, without changing the page or masking pixels.
+    await new Promise(resolve => requestAnimationFrame(resolve));
+    await new Promise(resolve => setTimeout(resolve, scanDelayMs));
     await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-  });
+  }, scrollEdgeScanDelayMs);
   return page.screenshot(screenshotOptions);
 }
 
-async function readDemoFixtures(page: Page, project: string): Promise<FixtureSnapshot> {
-  return page.evaluate(async ({ project, snapshotLimit }) => {
+async function readDemoFixtures(page: Page, project: string, release: boolean): Promise<FixtureSnapshot> {
+  return page.evaluate(async ({ project, snapshotLimit, hub }) => {
     const base = '/api/projects/' + project + '/design';
     const reader = {
       async read(path: string) {
@@ -151,9 +174,24 @@ async function readDemoFixtures(page: Page, project: string): Promise<FixtureSna
     };
     const paths = ['/api/auth/status', '/api/auth/public-status', '/api/instance-mode',
       '/api/cluster/identity/status', '/api/self-status', '/api/projects', '/api/design-review-notices',
-      '/api/preview-access/notices', '/cds-instances.json', base, base + '/reviewers', base + '/intake', base + '/boards'];
+      '/api/preview-access/notices', '/cds-instances.json',
+      ...(hub ? [hub] : [base, base + '/reviewers', base + '/intake', base + '/boards'])];
     const responses = (await Promise.all(paths.map(async path => [path, await reader.read(path)] as [string, unknown])))
       .filter(([, value]) => value !== undefined);
+    if (hub) {
+      const data = responses.find(([path]) => path === hub)?.[1] as {
+        project?: { id?: string }; environments?: unknown[]; versions?: unknown[]; orders?: unknown[];
+      } | undefined;
+      const projects = (responses.find(([path]) => path === '/api/projects')?.[1] as { projects?: { id?: string }[] } | undefined)?.projects;
+      const auth = responses.find(([path]) => path === '/api/auth/status')?.[1] as { authenticated?: boolean; user?: unknown } | undefined;
+      // The real CDS shell represents a signed-in session by user, while older demo fixtures use authenticated.
+      const signedIn = auth?.user === undefined ? auth?.authenticated === true
+        : auth.authenticated !== false && !!auth.user && typeof auth.user === 'object' && !Array.isArray(auth.user);
+      if (!signedIn || !Array.isArray(projects) || projects.filter(p => p?.id === project).length !== 1
+        || data?.project?.id !== project || ![data.versions, data.environments, data.orders].every(Array.isArray)
+        || JSON.stringify(responses).length > snapshotLimit) throw new Error('Release fixture unavailable');
+      return { responses, artifacts: {} };
+    }
     const artifacts = (window as { __CDS_ARTIFACTS__?: Record<string, string> }).__CDS_ARTIFACTS__ ?? {};
     const workspace = responses.find(([path]) => path === base)?.[1] as {
       projectId?: string;
@@ -177,7 +215,7 @@ async function readDemoFixtures(page: Page, project: string): Promise<FixtureSna
       throw new Error('Fixture exceeds size limit');
     }
     return snapshot;
-  }, { project, snapshotLimit });
+  }, { project, snapshotLimit, hub: release ? hubFixturePath(project) : undefined });
 }
 
 function fixtureAsset(value: unknown): { body: string; contentType: string } | undefined {
@@ -271,6 +309,7 @@ function isPlaywrightServiceWorkerBlockError(error: Error) {
 export function designImplementationReadySelector(target: URL,
   screen: Pick<DesignScreen, 'readySelector' | 'entryReadySelector'>): string {
   if (screen.readySelector != null) return screen.readySelector;
+  if (target.pathname === RELEASE_CAPTURE_PATH) return hubReadySelector(target);
   if (screen.entryReadySelector && !screen.entryReadySelector.startsWith('[data-cds-design-ready=')) {
     return screen.entryReadySelector;
   }
@@ -295,7 +334,9 @@ async function readImplementation(browser: Browser, build: DesignBuild, target: 
   onFailure: (message: string, smokeFailure?: DesignSmokeFailure) => void) {
   const { screen, theme } = runtime;
   const original = fixtures;
-  const implementation = prepareDesignFixtureSnapshot(fixtures, project);
+  const release = target.pathname === RELEASE_CAPTURE_PATH;
+  const implementation = release ? fixtures : prepareDesignFixtureSnapshot(fixtures, project);
+  const hub = release ? fixtures.responses.find(([path]) => path === hubFixturePath(project)) : undefined;
   const context = await browser.newContext({
     viewport: designViewports[screen.viewport], hasTouch: screen.viewport === 'phone', colorScheme: theme,
     locale: 'zh-CN', timezoneId: 'Asia/Shanghai', reducedMotion: 'reduce',
@@ -308,18 +349,34 @@ async function readImplementation(browser: Browser, build: DesignBuild, target: 
   const unavailable = (smokeFailure?: DesignSmokeFailure) => { onFailure(problem, smokeFailure); return undefined; };
   try {
     let blockedMutation = false;
+    let readHub = false;
+    let unavailableReleaseData = false;
     await context.route('**/*', route => {
       const request = route.request();
       const method = request.method();
+      const url = new URL(request.url());
+      const path = url.pathname.replace(/^\/_cds(?=\/api\/)/, '');
       if (method !== 'GET') {
-        const url = new URL(request.url());
-        const path = url.pathname.replace(/^\/_cds(?=\/api\/)/, '');
-        if (method === 'POST' && url.origin === renderOrigin && !url.search && path === `/api/projects/${project}/design/viewed`) {
+        if (!release && method === 'POST' && url.origin === renderOrigin && !url.search && path === `/api/projects/${project}/design/viewed`) {
           // Acknowledge the read marker inside the isolated browser without storing it.
           return route.fulfill({ status: 204 });
         }
         blockedMutation = true;
         return route.abort();
+      }
+      // Never drop the project query for a release read. A periodic refresh
+      // may send the ETag with "since", but it still uses the same snapshot.
+      if (release && path.startsWith('/api/releases/')) {
+        const query = url.searchParams;
+        if (!hub || url.origin !== renderOrigin || path !== hubPath || request.frame() !== page?.mainFrame()
+          || !['fetch', 'xhr'].includes(request.resourceType()) || query.get('project') !== project
+          || query.getAll('project').length !== 1 || query.getAll('since').length > 1
+          || [...query.keys()].some(k => k !== 'project' && k !== 'since')) {
+          unavailableReleaseData = true;
+          return route.abort();
+        }
+        readHub = true;
+        return route.fulfill({ json: hub[1] });
       }
       return serveImplementation(route, target, build, project, implementation).catch(() => route.abort());
     });
@@ -408,6 +465,12 @@ async function readImplementation(browser: Browser, build: DesignBuild, target: 
         await page.locator('.dw-vc').waitFor({ state: 'visible', timeout: remaining() });
       }
     }
+    // A custom selector can narrow a view, but cannot replace its readiness,
+    // project identity and fixture checks with a generic shell element.
+    if (release) {
+      problem = '发布中心未就绪。请核对当前提交的发布中心页面、演示项目和所选视图。';
+      await page.locator(hubReadySelector(target)).waitFor({ state: 'visible', timeout: remaining() });
+    }
     const ready = recordDestination ? screen.entryReadySelector! : designImplementationReadySelector(target, screen);
     problem = '实现页面在稿件的进入时限内未显示声明的就绪状态。';
     await page.locator('css=' + ready).first().waitFor({ state: 'visible', timeout: remaining() });
@@ -432,6 +495,13 @@ async function readImplementation(browser: Browser, build: DesignBuild, target: 
     };
     problem = '实现页面的实际地址或预览状态与稿件声明的画面不一致。';
     if (!samePage() || await page.locator('.dw-frame[data-preview-state="failed"]').count()) return unavailable('content');
+    const releaseReady = async () => readHub && !blockedMutation && !unavailableReleaseData
+      && await implementationPage.locator(hubReadySelector(target)).isVisible()
+      && !await implementationPage.locator('[data-hub-error],[data-project-missing]').count();
+    if (release && !await releaseReady()) {
+      problem = '发布中心未按演示项目读取只读数据，或出现未提供的发布操作。请核对稿件中的发布中心数据。';
+      return unavailable('content');
+    }
     mainPending = false;
     const readyMs = Math.round(performance.now() - loadStarted);
     problem = '已进入目标实现画面，截图或测量未完成。';
@@ -450,13 +520,13 @@ async function readImplementation(browser: Browser, build: DesignBuild, target: 
       }).catch(() => undefined);
       if (measured) comparisons[source] = measured.area;
     }
-    if (!samePage()) return unavailable();
+    if (!samePage() || (release && !await releaseReady())) return unavailable();
     const smokeFailure = scriptError ? 'script' as const : undefined;
     let played: ProgramCapture['played'];
     if (runtime.programCase) {
       blockedMutation = false;
       const outcome = await runDesignHandoffSteps(page, page.mainFrame(), runtime.programCase);
-      const result = blockedMutation ? { caseId: runtime.programCase.id, status: 'unavailable' as const, code: 'host-capability' as const } : outcome;
+      const result = blockedMutation || unavailableReleaseData ? { caseId: runtime.programCase.id, status: 'unavailable' as const, code: 'host-capability' as const } : outcome;
       const screenshot = await takeScreenshot(page).catch(() => undefined);
       if (screenshot && screenshot.length <= 1536 * 1024) played = { result, image: screenshot.toString('base64') };
     }
@@ -487,12 +557,22 @@ export function createDesignAcceptanceBrowser(webDist: string, executablePath?: 
     const target = new URL(demoPath, renderOrigin);
     const project = target.searchParams.get('project') ?? '';
     const bound = new URL(screen.impl, renderOrigin);
-    if (target.pathname !== '/design' || bound.pathname !== target.pathname || bound.origin !== renderOrigin
+    const release = target.pathname === RELEASE_CAPTURE_PATH;
+    if (!DESIGN_CAPTURE_PATHS.includes(target.pathname) || target.origin !== renderOrigin
+      || bound.pathname !== target.pathname || bound.origin !== renderOrigin
       || project === projectId || !/^[a-z0-9-]{1,100}$/.test(project)) {
       return rejectPlanning(422, 'design_capture_invalid_scene', '设计方需提供不同于实际项目的演示场景，且与实现绑定使用同一入口。');
     }
-    const recordDelivery = isDesignRecordDelivery(target.searchParams, target.hash);
-    if (bound.href !== target.href && (bound.searchParams.get('project') !== projectId
+    const recordDelivery = !release && isDesignRecordDelivery(target.searchParams, target.hash);
+    if (release) {
+      if (!releaseView(target)) {
+        return rejectPlanning(422, 'design_capture_invalid_scene', '发布中心演示须指向一个虚构项目的版本、环境或发布单视图。');
+      }
+      if (!screen.impl.startsWith(RELEASE_CAPTURE_PATH + '?') || bound.searchParams.get('project') !== projectId
+        || releaseView(bound) !== releaseView(target)) {
+        return rejectPlanning(422, 'design_capture_binding_mismatch', '发布中心须显式绑定当前项目的同一视图。');
+      }
+    } else if (bound.href !== target.href && (bound.searchParams.get('project') !== projectId
       || !sameAcceptanceScene(target, bound, recordDelivery))) {
       return rejectPlanning(422, 'design_capture_binding_mismatch', '实现方需核对绑定的页签或面板，与稿件演示场景对齐后再运行。');
     }
@@ -508,12 +588,18 @@ export function createDesignAcceptanceBrowser(webDist: string, executablePath?: 
     try {
       let referenceFailure = '原型未到达声明画面。';
       let referenceTimedOut = false;
+      let missingHub = false;
       const prior = await readPrototypeScreen(browser, decorateDesignPrototype(prototype.toString('utf8')), screen, theme,
         async page => {
-          const fixtures = await readDemoFixtures(page, project);
+          missingHub = release;
+          const fixtures = await readDemoFixtures(page, project, release);
+          missingHub = false;
           const image = await takeScreenshot(page);
           return { fixtures, observed: await measureDesignPage(page), image };
         }, date, (message, timedOut) => { referenceFailure = message; referenceTimedOut = timedOut; });
+      if (!prior && missingHub) {
+        return rejectPlanning(422, 'design_capture_missing_fixture', '请在原型中提供同一虚构项目的登录状态、项目列表和发布中心只读数据（/api/releases/hub）。');
+      }
       if (!prior) return rejectPlanning(422, referenceTimedOut ? 'design_capture_reference_timeout'
         : 'design_capture_reference_unavailable', referenceFailure);
       // An explicit record entry must render the embedded panel. Older bindings can still use the original overlay.

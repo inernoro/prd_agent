@@ -7,7 +7,7 @@
  * 数据按可访问范围（admin 看全部），后端 /api/product/overview/*。
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { useIsMobile } from '@/hooks/useBreakpoint';
 import { useProductListScope } from '@/lib/productListScope';
 import {
@@ -185,7 +185,7 @@ export function OverviewShell({ sectionOverride, children }: { sectionOverride?:
       )}
       {active === 'features' && (
         <div className="flex h-full min-h-0 flex-col">
-          <div className="shrink-0 border-b border-token-subtle px-6 py-3">
+          <div className="shrink-0 border-b border-token-subtle px-6 py-3 max-md:hidden">
             <h2 className="text-base font-semibold text-token-primary">功能</h2>
             <p className="mt-0.5 text-xs text-token-muted">按产品查看功能目录；功能清单归属正式版本。管理员可先选择产品与正式版本，再导入目录结构或新建功能。</p>
           </div>
@@ -216,7 +216,7 @@ export function OverviewShell({ sectionOverride, children }: { sectionOverride?:
       )}
       {active === 'graph' && (
         <div className="h-full min-h-0 flex flex-col">
-          <div className="shrink-0 px-6 py-3 border-b border-token-subtle">
+          <div className="shrink-0 px-6 py-3 border-b border-token-subtle max-md:hidden">
             <h2 className="text-base font-semibold text-token-primary">图谱</h2>
             <p className="text-xs text-token-muted mt-0.5">跨全部产品的完整关系图（产品/版本/需求/功能/缺陷/客户 + 全部关系，点对象看详情、点产品可下钻）</p>
           </div>
@@ -475,15 +475,16 @@ function OverviewFeaturesPanel({
   products: Product[];
   isAdmin: boolean;
 }) {
+  const mobile = useIsMobile();
+  const previousId = useLocation().state?.featureCatalog?.productId;
   const [productId, setProductId] = useState('');
 
   useEffect(() => {
-    if (products.length === 0) {
-      setProductId('');
-      return;
-    }
-    setProductId((prev) => (prev && products.some((p) => p.id === prev) ? prev : products[0].id));
-  }, [products]);
+    setProductId((current) => {
+      const requested = current || (mobile ? previousId : '');
+      return products.find((p) => p.id === requested)?.id ?? products[0]?.id ?? '';
+    });
+  }, [mobile, previousId, products]);
 
   if (products.length === 0) {
     return <div className="text-center text-token-muted text-sm py-12">还没有可查看的产品，请先在「产品」中创建。</div>;

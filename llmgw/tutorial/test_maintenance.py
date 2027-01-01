@@ -63,10 +63,10 @@ class TutorialMaintenanceTests(unittest.TestCase):
 
         self.assertEqual("review_required", report["status"])
         self.assertEqual(["exchanges"], [item["surface"] for item in report["affectedTutorials"]])
-        self.assertIn("chapter-19", report["affectedTutorials"][0]["tutorialSourceIds"])
+        self.assertIn("daily-02-routing-and-protocols", report["affectedTutorials"][0]["tutorialSourceIds"])
 
     def test_changed_tutorial_reverse_links_to_surfaces(self) -> None:
-        report = self.run_scan(["llmgw/tutorial/chapters/21-requests-and-sessions.md"])
+        report = self.run_scan(["llmgw/tutorial/stories/daily/03-logs-tasks-and-speech.md"])
 
         self.assertEqual("review_required", report["status"])
         self.assertEqual(
@@ -94,10 +94,10 @@ class TutorialMaintenanceTests(unittest.TestCase):
         self.assertEqual("drift", report["status"])
         self.assertTrue(any("截图证据未注册" in item["message"] for item in report["findings"]))
 
-    def test_evidence_from_another_chapter_is_p1(self) -> None:
+    def test_evidence_from_another_story_is_p1(self) -> None:
         mapping = copy.deepcopy(self.mapping)
         logs = next(item for item in mapping["surfaces"] if item["id"] == "logs")
-        logs["tutorialLinks"][0]["evidenceIds"] = [self.evidence["chapters"]["05"][0]]
+        logs["tutorialLinks"][0]["evidenceIds"] = [self.evidence["chapters"]["team-01-tenants-roles-and-audit"][0]]
 
         report = self.run_scan([], mapping=mapping, force_audit=True)
 
@@ -123,12 +123,17 @@ class TutorialMaintenanceTests(unittest.TestCase):
     def test_reverse_link_gap_is_p1(self) -> None:
         mapping = copy.deepcopy(self.mapping)
         learning = next(item for item in mapping["surfaces"] if item["id"] == "learning-center")
-        learning["tutorialSourceIds"].remove("chapter-01")
+        learning["tutorialSourceIds"].remove("ref-02-glossary-and-migration")
+        for surface in mapping["surfaces"]:
+            if surface["id"] in ("logical-models", "upstreams", "settings"):
+                surface["tutorialSourceIds"] = [
+                    sid for sid in surface["tutorialSourceIds"] if sid != "ref-02-glossary-and-migration"
+                ]
 
         report = self.run_scan([], mapping=mapping, force_audit=True)
 
         self.assertEqual("drift", report["status"])
-        self.assertTrue(any(item["surface"] == "chapter-01" for item in report["findings"]))
+        self.assertTrue(any(item["surface"] == "ref-02-glossary-and-migration" for item in report["findings"]))
 
     def test_unmapped_page_is_p1(self) -> None:
         """在册却没登记教程的页面必须报 P1。
@@ -187,7 +192,17 @@ class TutorialMaintenanceTests(unittest.TestCase):
         mutations.append(("invalid-route", bad_route))
 
         no_reverse = copy.deepcopy(self.mapping)
-        next(item for item in no_reverse["surfaces"] if item["id"] == "usage")["tutorialSourceIds"] = ["chapter-22", "chapter-23"]
+        for surface in no_reverse["surfaces"]:
+            if surface["id"] in ("usage", "governance", "team-03"):
+                surface["tutorialSourceIds"] = [
+                    sid for sid in surface["tutorialSourceIds"] if sid != "daily-04-budget-pricing-and-billing"
+                ]
+        next(item for item in no_reverse["surfaces"] if item["id"] == "settings")["tutorialSourceIds"] = [
+            sid
+            for sid in next(item for item in no_reverse["surfaces"] if item["id"] == "settings")["tutorialSourceIds"]
+            if sid != "daily-04-budget-pricing-and-billing"
+        ]
+        next(item for item in no_reverse["surfaces"] if item["id"] == "governance")["tutorialLinks"] = []
         mutations.append(("orphan-tutorial", no_reverse))
 
         for name, mapping in mutations:
@@ -254,6 +269,26 @@ class TutorialMaintenanceTests(unittest.TestCase):
             with self.subTest(name=name):
                 with self.assertRaises(MaintenanceError):
                     self.run_scan([], mapping=mapping, force_audit=True, seed=f"embedded-{name}")
+
+    def test_every_frontend_tutorial_link_is_registered_on_its_surface(self) -> None:
+        """每个页面里的 TutorialLink 目标都必须登记在该页面对应的 tutorialSourceIds 中，否则 MAP 解析会静默落回第一篇。"""
+        import re
+
+        by_page = {s["pagePath"]: s for s in self.mapping["surfaces"]}
+        pages_dir = REPO_ROOT / "llmgw" / "web" / "src" / "pages"
+        for page in sorted(pages_dir.glob("*.tsx")):
+            text = page.read_text(encoding="utf-8")
+            rel = page.relative_to(REPO_ROOT).as_posix()
+            links = set(re.findall(r'TutorialLink\s+chapter="([^"]+)"', text))
+            if page.name == "LearningCenterPage.tsx":
+                links.update(re.findall(r"chapter:\s*'([^']+)'", text))
+            if not links:
+                continue
+            surface = by_page.get(rel)
+            self.assertIsNotNone(surface, f"{rel} 使用了 TutorialLink 但未在 maintenance-map.json 登记")
+            registered = set(surface.get("tutorialSourceIds", []))
+            missing = sorted(links - registered)
+            self.assertEqual([], missing, f"{rel} 存在未登记到 {surface['id']}.tutorialSourceIds 的教程目标: {missing}")
 
 
 if __name__ == "__main__":

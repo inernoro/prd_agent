@@ -457,7 +457,8 @@ describe('CDS 设计草稿结构化排布预设、人类坐标原位刷新与永
 
       await expect.poll(countFramesInViewport).toBeGreaterThan(0);
 
-      // 2. Click "4×4" layout preset -> immediately sends lightweight (< 15 KB instead of 6.4 MB!) PUT, then page.reload() keeps 4x4 grid!
+      // 2. Open bottom-dock layout menu and click "4×4" -> immediately sends lightweight (< 15 KB instead of 6.4 MB!) PUT, then page.reload() keeps 4x4 grid!
+      await page.getByTestId('board-layout-menu-trigger').click();
       await page.getByTestId('layout-preset-grid-4').click();
       await expect.poll(() => putPayloadSizes.length).toBeGreaterThanOrEqual(1);
       expect(putPayloadSizes[0]!).toBeLessThan(15_000);
@@ -584,6 +585,7 @@ describe('CDS 设计草稿结构化排布预设、人类坐标原位刷新与永
       await page.clock.resume();
 
       // 4b. Clicking "2×2" after manual drag explicitly clears manualPos on the server and persists after reload
+      await page.getByTestId('board-layout-menu-trigger').click();
       await page.getByTestId('layout-preset-compare-2').click();
       await expect.poll(async () => (await svc.get(projectId, humanActor, 'BRD-1EAC59')).defaultLayout).toBe('compare-2');
       const savedAfterReformat = await svc.get(projectId, humanActor, 'BRD-1EAC59');
@@ -622,12 +624,14 @@ describe('CDS 设计草稿结构化排布预设、人类坐标原位刷新与永
       const foldedAudit = await page.evaluate(() => {
         const bar = document.querySelector<HTMLElement>('[data-testid="board-mobile-topbar"]')!;
         const barStyle = window.getComputedStyle(bar);
-        const importBtn = bar.querySelector<HTMLElement>('[data-testid="board-import-html-btn"]')!;
         const presentBtn = bar.querySelector<HTMLElement>('[data-testid="board-open-present-btn"]')!;
-        const exportBtn = bar.querySelector<HTMLElement>('[data-testid="board-open-export-btn"]')!;
-        const rImp = importBtn.getBoundingClientRect();
+        const moreBtn = bar.querySelector<HTMLElement>('[data-testid="board-mobile-more-btn"]')!;
+        const sheetBtn = bar.querySelector<HTMLElement>('[data-testid="board-sheet-switcher"]')!;
+        const allBtn = bar.querySelector<HTMLElement>('[data-testid="board-all-artifacts-btn"]')!;
         const rPre = presentBtn.getBoundingClientRect();
-        const rExp = exportBtn.getBoundingClientRect();
+        const rMore = moreBtn.getBoundingClientRect();
+        const rSheet = sheetBtn.getBoundingClientRect();
+        const rAll = allBtn.getBoundingClientRect();
 
         const stage = document.querySelector<HTMLElement>('.db-canvas-stage')!;
         const stageRect = stage.getBoundingClientRect();
@@ -648,8 +652,8 @@ describe('CDS 设计草稿结构化排布预设、人类坐标原位刷新与永
         return {
           barBorderBottom: barStyle.borderBottomWidth,
           actionsSameRow:
-            Math.abs(rImp.top - rPre.top) <= 2 && Math.abs(rPre.top - rExp.top) <= 2,
-          actionsRightEdge: Math.round(rExp.right),
+            Math.abs(rPre.top - rMore.top) <= 2 && Math.abs(rSheet.top - rAll.top) <= 2,
+          actionsRightEdge: Math.round(Math.max(rMore.right, rAll.right)),
           docOverflowX: document.documentElement.scrollWidth > window.innerWidth,
           f5aHandleFontPx: parseFloat(window.getComputedStyle(f5aHandle).fontSize),
           f5aVpW: Math.round(f5aVpRect.width),
@@ -715,9 +719,10 @@ describe('CDS 设计草稿结构化排布预设、人类坐标原位刷新与永
       await page.waitForTimeout(160);
       const phoneAudit = await page.evaluate(() => {
         const bar = document.querySelector<HTMLElement>('[data-testid="board-mobile-topbar"]')!;
-        const rImp = bar.querySelector<HTMLElement>('[data-testid="board-import-html-btn"]')!.getBoundingClientRect();
         const rPre = bar.querySelector<HTMLElement>('[data-testid="board-open-present-btn"]')!.getBoundingClientRect();
-        const rExp = bar.querySelector<HTMLElement>('[data-testid="board-open-export-btn"]')!.getBoundingClientRect();
+        const rMore = bar.querySelector<HTMLElement>('[data-testid="board-mobile-more-btn"]')!.getBoundingClientRect();
+        const rSheet = bar.querySelector<HTMLElement>('[data-testid="board-sheet-switcher"]')!.getBoundingClientRect();
+        const rAll = bar.querySelector<HTMLElement>('[data-testid="board-all-artifacts-btn"]')!.getBoundingClientRect();
         const f5aVp = document
           .querySelector<HTMLElement>('[data-testid="board-frame-5a"] .db-frame-viewport--mobile-scaled')!
           .getBoundingClientRect();
@@ -730,8 +735,8 @@ describe('CDS 设计草稿结构化排布预设、人类坐标原位刷新与永
         return {
           docOverflowX: document.documentElement.scrollWidth > window.innerWidth,
           actionsSameRow:
-            Math.abs(rImp.top - rPre.top) <= 2 && Math.abs(rPre.top - rExp.top) <= 2,
-          actionsRightEdge: Math.round(rExp.right),
+            Math.abs(rPre.top - rMore.top) <= 2 && Math.abs(rSheet.top - rAll.top) <= 2,
+          actionsRightEdge: Math.round(Math.max(rMore.right, rAll.right)),
           f5aVpW: Math.round(f5aVp.width),
           f5aRatio: f5aVp.height / Math.max(1, f5aVp.width),
           f5mVpW: Math.round(f5mVp.width),

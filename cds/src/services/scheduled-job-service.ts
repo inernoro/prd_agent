@@ -951,6 +951,7 @@ export class ScheduledJobService {
       previewUrl: source.previewUrl,
       operator,
       ...(source.expectedCommitSha ? { expectedCommitSha: source.expectedCommitSha } : {}),
+      ...(checked?.recoveryDiskMb ? { recoveryDiskMb: checked.recoveryDiskMb } : {}),
       ...(checked ? { assertDispatchAllowed: () => {
         if (Date.now() >= deadlineMs) throw new Error('本轮核对超时，未发布');
         checked.assertDispatchAllowed();

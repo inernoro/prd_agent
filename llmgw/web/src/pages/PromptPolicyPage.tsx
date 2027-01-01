@@ -319,7 +319,7 @@ export function PromptPolicyPage() {
               <Prose>
                 策略正文不会写入请求日志；日志只记录策略 id、版本和 hash，便于确认当时用了哪一版。
               </Prose>
-              <TutorialLink chapter="chapter-20">查看教程：第 20 章 提示词策略</TutorialLink>
+              <TutorialLink chapter="daily-02-routing-and-protocols">查看教程：PromptPolicy 策略与协议转接</TutorialLink>
             </DetailsBlock>
           </>
         )}

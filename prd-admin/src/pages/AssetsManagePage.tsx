@@ -594,7 +594,7 @@ function HomepageAssetsSection({
                       <button
                         type="button"
                         onClick={() => toggleQuickLink(card.id)}
-                        className="rounded-md px-2 py-1 text-[11px] text-token-muted transition-colors hover-bg-soft hover:text-token-primary"
+                        className="mobile-tap-target rounded-md px-2 py-1 text-[11px] max-md:text-[13px] text-token-muted transition-colors hover-bg-soft hover:text-token-primary"
                       >
                         移除
                       </button>
@@ -604,7 +604,7 @@ function HomepageAssetsSection({
                           onClick={() => moveQuickLink(card.id, -1)}
                           disabled={index === 0}
                           className={cn(
-                            'inline-flex h-7 w-8 items-center justify-center rounded-md transition-colors',
+                            'mobile-tap-target inline-flex h-7 w-8 items-center justify-center rounded-md transition-colors',
                             index === 0 ? 'cursor-not-allowed opacity-35' : 'hover-bg-soft'
                           )}
                           aria-label={`${card.label} 上移`}
@@ -616,7 +616,7 @@ function HomepageAssetsSection({
                           onClick={() => moveQuickLink(card.id, 1)}
                           disabled={index === selectedQuickLinks.length - 1}
                           className={cn(
-                            'inline-flex h-7 w-8 items-center justify-center rounded-md transition-colors',
+                            'mobile-tap-target inline-flex h-7 w-8 items-center justify-center rounded-md transition-colors',
                             index === selectedQuickLinks.length - 1 ? 'cursor-not-allowed opacity-35' : 'hover-bg-soft'
                           )}
                           aria-label={`${card.label} 下移`}

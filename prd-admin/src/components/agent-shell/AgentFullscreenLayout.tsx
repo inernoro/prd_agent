@@ -6,7 +6,9 @@
  */
 import { useState, type ReactNode } from 'react';
 import { formatListSectionTitle } from '@/lib/listSectionTitle';
-import { PanelLeftClose, PanelLeftOpen, type LucideIcon } from 'lucide-react';
+import { ChevronDown, PanelLeftClose, PanelLeftOpen, type LucideIcon } from 'lucide-react';
+import { MobileBottomSheet } from '@/components/mobile/MobileBottomSheet';
+import { useIsMobile } from '@/hooks/useBreakpoint';
 import { SystemDialogHost } from '@/components/ui/SystemDialogHost';
 
 export interface NavItem<K extends string = string> {
@@ -37,11 +39,12 @@ export function AgentFullscreenLayout<K extends string>({
   onSelect: (key: K) => void;
   children: ReactNode;
 }) {
-  // 左侧导航可收起（释放横向空间）；纯 UI 偏好，sessionStorage 持久化（遵守 no-localstorage）
+  const mobile = useIsMobile();
+  const [navOpen, setNavOpen] = useState(false);
+  // 手机分区菜单不读写桌面侧栏的开合偏好。
   const [collapsed, setCollapsed] = useState(() => {
     const saved = sessionStorage.getItem('agent-nav-collapsed');
-    // 手机上默认收成图标条，不然导航占掉半屏
-    return saved === null ? window.innerWidth < 768 : saved === '1';
+    return saved === '1';
   });
   const toggleCollapsed = () => setCollapsed((v) => {
     const next = !v;
@@ -50,9 +53,32 @@ export function AgentFullscreenLayout<K extends string>({
   });
 
   return (
-    <div className="h-screen min-h-0 flex bg-[var(--bg-base)]">
-      {/* 左侧导航（可收起为图标条） */}
-      <aside className={`app-rail relative z-10 ${collapsed ? 'w-14' : 'w-52'} shrink-0 flex flex-col transition-[width] duration-150`}>
+    <div className="h-screen min-h-0 flex bg-[var(--bg-base)] max-md:h-dvh max-md:flex-col">
+      {mobile ? (
+        <header className="flex shrink-0 items-center gap-3 px-3 pt-[env(safe-area-inset-top)]">
+          <div className="shrink-0 [&>div]:mb-0 [&_button]:min-h-11 [&_button]:min-w-11 [&_button]:text-[13px]">{topSlot}</div>
+          <button type="button" aria-label="切换工作分区" aria-expanded={navOpen} aria-haspopup="dialog"
+            className="ml-auto flex min-h-11 min-w-0 items-center gap-1 text-[15px] font-semibold text-token-primary"
+            onClick={() => setNavOpen(true)}>
+            <span className="truncate">{items.find(item => item.key === active && !item.hidden)?.label || title}</span>
+            <ChevronDown size={16} className="shrink-0" />
+          </button>
+          <MobileBottomSheet title={title} note={subtitle} open={navOpen} onClose={() => setNavOpen(false)}>
+            <nav className="px-4 pb-2" aria-label="工作分区">
+              {items.filter(it => !it.hidden).map(({ key, label, groupLabel, icon: Icon }) => (
+                <div key={key}>
+                  {groupLabel && <p className="pt-2 text-[13px] text-token-secondary">{groupLabel}</p>}
+                  <button type="button" aria-current={key === active ? 'page' : undefined}
+                    className="flex min-h-11 w-full items-center gap-3 text-left text-[15px] text-token-primary aria-[current=page]:font-bold"
+                    onClick={() => { setNavOpen(false); onSelect(key); }}>
+                    <Icon size={18} aria-hidden />{label}
+                  </button>
+                </div>
+              ))}
+            </nav>
+          </MobileBottomSheet>
+        </header>
+      ) : <aside className={`app-rail relative z-10 ${collapsed ? 'w-14' : 'w-52'} shrink-0 flex flex-col transition-[width] duration-150`}>
         <div className={`${collapsed ? 'px-2' : 'px-4'} pb-2 pt-4 shrink-0`}>
           {!collapsed && topSlot}
           <div className={`flex items-center ${collapsed ? 'justify-center' : 'justify-between gap-2'}`}>
@@ -100,10 +126,10 @@ export function AgentFullscreenLayout<K extends string>({
               );
             })}
         </nav>
-      </aside>
+      </aside>}
 
       {/* 主内容 */}
-      <main className="flex-1 min-h-0 flex flex-col overflow-hidden">{children}</main>
+      <main className="flex-1 min-h-0 flex flex-col overflow-hidden max-md:min-w-0 max-md:pb-[env(safe-area-inset-bottom)]">{children}</main>
 
       {/* 全屏布局不经 AppShell，需自挂确认/提示弹窗宿主（systemDialog 才能在本页生效） */}
       <SystemDialogHost />
@@ -129,14 +155,14 @@ export function SectionShell({
   const displayTitle = count == null ? title : formatListSectionTitle(title, count);
   return (
     <div className="flex flex-col h-full min-h-0">
-      <div className="shrink-0 flex items-center justify-between gap-3 px-6 pb-1 pt-4">
+      <div className="shrink-0 flex items-center justify-between gap-3 px-6 pb-1 pt-4 max-md:flex-wrap max-md:gap-1 max-md:px-3 max-md:pt-1 max-md:[&>*]:max-w-full">
         <div>
           <h2 className="text-base font-semibold text-token-primary">{displayTitle}</h2>
           {desc && <p className="text-xs text-token-muted mt-0.5">{desc}</p>}
         </div>
         {actions}
       </div>
-      <div className="flex-1 min-h-0 overflow-y-auto p-6" style={{ overscrollBehavior: 'contain' }}>
+      <div className="flex-1 min-h-0 overflow-y-auto p-6 max-md:p-3" style={{ overscrollBehavior: 'contain' }}>
         {children}
       </div>
     </div>

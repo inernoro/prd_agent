@@ -9,8 +9,17 @@ export type BrowserFailure = typeof BROWSER_FAILURES[number];
 export const BROWSER_AREAS = ['projects', 'branches', 'branch-detail', 'status', 'design', 'deployments', 'settings', 'other'] as const;
 export type BrowserArea = typeof BROWSER_AREAS[number];
 
+/** This is a verification hold, not a failed migration or permission to replay it. */
+export const sqlServerUpgradeReview = {
+  code: 'sqlserver_upgrade_unknown',
+  title: 'SQL Server 预览库升级结果待核实',
+  finding: '本次部署未能确认原库升级的结果。迁移可能已经执行。',
+  nextStep: '请先在原项目按部署提交只读核对原申请、备份、迁移历史、原样本和表授权。核实前请勿重新部署、重复申请或重放迁移。',
+} as const;
+
 /** Only explicitly recognized reasons are suitable for comparison between branches. */
-const deploymentReasons = new Map([
+const deploymentReasons = new Map<string, { title: string; finding: string; nextStep: string }>([
+  [sqlServerUpgradeReview.code, sqlServerUpgradeReview],
   ['cds.start.memory_timeout', {
     title: '启动等待内存超时',
     finding: '启动排队超时，末次检查时可用内存低于启动预算。',

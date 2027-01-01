@@ -30,7 +30,7 @@ export function DesignArchive({ entry, version, onOriginal, onScreen, evidence, 
   const colors = colorsOf(version.spec ?? {});
   const type = typeOf(version.spec ?? {});
   const original = (thread: { id: string; from: number }, text: string) => onOriginal
-    ? <button className="da-link" onClick={() => onOriginal('f:' + thread.id, thread.from)}>{text}<ChevronRight /></button> : text;
+    ? <button className="da-link" onClick={() => onOriginal('f:' + thread.id, thread.from)}><span title={text.length > 24 ? text : undefined}>{text}</span><ChevronRight /></button> : text;
   return <div className="da">
     <div className="da-meta">V{archive.version} · {archive.screens.length} 个画面
       {archive.framework && <span>{archive.framework}{archive.frameworkVersion && ' v' + archive.frameworkVersion}</span>}

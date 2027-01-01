@@ -349,7 +349,7 @@ export function HeroStage({ t: controlledT, onGetStarted, skin = HERO_SKIN_DEFAU
               onClick={onGetStarted}
               aria-label={hero.primaryCta}
               title={hero.primaryCta}
-              className="shrink-0 grid place-items-center rounded-full transition-transform duration-200 hover:scale-[1.06] active:scale-[0.96]"
+              className="mobile-tap-target shrink-0 grid place-items-center rounded-full transition-transform duration-200 hover:scale-[1.06] active:scale-[0.96]"
               style={{
                 width: compact ? 42 : 52,
                 height: compact ? 42 : 52,
@@ -386,7 +386,7 @@ export function HeroStage({ t: controlledT, onGetStarted, skin = HERO_SKIN_DEFAU
       <button
         type="button"
         onClick={requestFilmPlay}
-        className="absolute inline-flex items-center whitespace-nowrap transition-transform duration-200 hover:scale-[1.03]"
+        className="mobile-tap-target absolute inline-flex items-center whitespace-nowrap transition-transform duration-200 hover:scale-[1.03]"
         style={{
           // 手机上居中（底部已经有输入框，右下角再挂一颗会显得歪）
           ...(compact ? { left: '50%', translate: '-50% 0' } : { right: short ? 24 : 36 }),

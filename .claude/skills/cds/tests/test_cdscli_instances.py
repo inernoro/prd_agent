@@ -31,6 +31,7 @@ def workspace(tmp_path, monkeypatch):
     subprocess.run(['git', 'init', '-q', str(tmp_path)], check=True)
     subprocess.run(['git', '-C', str(tmp_path), 'remote', 'add', 'origin', 'https://github.com/acme/app.git'], check=True)
     monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(cli, '_USER_CREDENTIALS_PATH', str(tmp_path / 'personal' / 'connections.json'))
     for key in cli._EXPLICIT_CREDENTIAL_ENV:
         monkeypatch.delenv(key, raising=False)
         monkeypatch.setitem(cli._EXPLICIT_CREDENTIAL_ENV, key, '')

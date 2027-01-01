@@ -60,6 +60,7 @@ export interface AgentKeyCatalogEntry {
     grants: ProjectAgentKeyPermissions;
     /** 签发时还没有权限字段的存量 Key，鉴权按完整权限解析；如实告诉用户。 */
     legacyFullAccess?: true;
+    deviceAccess?: 'preview' | 'collaboration';
     /** 项目开了凭据共享：本项目任何一把 Key 都能读写项目、工程规划和设计，不受 grants 限制。 */
     shared?: true;
     /** 一次性建项目授权：建成首个项目后自动吊销。 */
@@ -109,6 +110,7 @@ export function deriveAgentKeySource(
         type: 'agent', via: 'access-request', ...withName,
         ...(entry.createdBy ? { approvedBy: entry.createdBy } : {}),
         ...(entry.accessRequestId ? { requestId: entry.accessRequestId } : {}),
+        ...(entry.issuedByCredentialId ? { credentialId: entry.issuedByCredentialId } : {}),
       };
     case 'self-service':
       return {
@@ -187,6 +189,8 @@ function projectEntry(
   principals: readonly Principal[],
   now: number,
 ): AgentKeyCatalogEntry {
+  const device = entry.issuedByCredentialId
+    ? state.getUserCredentials().find(c => c.id === entry.issuedByCredentialId && c.memberScoped) : undefined;
   return {
     id: entry.id,
     kind: 'project',
@@ -197,8 +201,11 @@ function projectEntry(
       projects: [{ id: project.id, name: projectName(project) }],
       canCreateProjects: false,
       grants: grantsOf(entry),
-      ...(isLegacyProjectAgentKey(entry) ? { legacyFullAccess: true as const } : {}),
-      ...(project.agentKeyCollaboration ? { shared: true as const } : {}),
+      ...(device ? { deviceAccess: device.projectCollaboration && project.agentKeyCollaboration && !project.mirror
+        ? 'collaboration' as const : 'preview' as const } : {
+        ...(isLegacyProjectAgentKey(entry) ? { legacyFullAccess: true as const } : {}),
+        ...(project.agentKeyCollaboration ? { shared: true as const } : {}),
+      }),
     },
     createdAt: entry.createdAt,
     ...(entry.createdBy ? { createdBy: entry.createdBy } : {}),

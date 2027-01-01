@@ -148,6 +148,26 @@
   }
 }
 
+/* 窄屏预览给收起的 CDS 挂件留一个独立落点。定位盒下沿对齐底栏，
+   让浮球远离滚动正文；留出 58px 后，320px 下四个去向仍各有 48px。
+   只在挂件实际挂载时生效，不改正式站底栏或页面的可滚动高度。 */
+@media (min-width: 320px) and (max-width: 640px) {
+  body:has(.mobile-dock):has(> #cds-widget[data-cds-widget-root] > #cds-v13-widget) {
+    --preview-dock-slot: 58px;
+  }
+  body:has(> #cds-widget[data-cds-widget-root] > #cds-v13-widget) .mobile-dock {
+    inset-inline-start: var(--preview-dock-slot);
+    padding-inline-start: 0;
+  }
+  body:has(.mobile-dock) > #cds-widget[data-cds-widget-root]:has(> #cds-v13-widget) {
+    --preview-inset: calc(4px + min(env(safe-area-inset-bottom, 0px), 8px));
+    --dock-top: calc(100% + var(--preview-inset) - var(--mobile-tab-height, 70px) - env(safe-area-inset-bottom, 0px));
+    bottom: var(--preview-inset);
+    /* 挂件展开时会自行上移。收起后透明的 SVG 仍能接收触摸，裁掉底栏内的命中区域。 */
+    clip-path: polygon(0 0, 100% 0, 100% var(--dock-top), var(--preview-dock-slot) var(--dock-top), var(--preview-dock-slot) 100%, 0 100%);
+  }
+}
+
 .mh-overlay { position: fixed; inset: 0; z-index: 2000; background: var(--modal-overlay); touch-action: none; }
 .mh-sheet {
   position: fixed;

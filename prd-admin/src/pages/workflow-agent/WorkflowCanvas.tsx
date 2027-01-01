@@ -35,6 +35,8 @@ import { getIconForCapsule, getEmojiForCapsule, getCategoryEmoji } from './capsu
 import { MapSpinner } from '@/components/ui/VideoLoader';
 import { Button } from '@/components/design/Button';
 import { TabBar } from '@/components/design/TabBar';
+import { useIsMobile } from '@/hooks/useBreakpoint';
+import { MobileBottomSheet } from '@/components/mobile/MobileBottomSheet';
 import { Dialog } from '@/components/ui/Dialog';
 import { listCapsuleTypes, updateWorkflow, executeWorkflow, getExecution, cancelExecution, testRunCapsule } from '@/services';
 import { replayNode } from '@/services/real/workflowAgent';
@@ -219,6 +221,8 @@ function CanvasInner({
   const [capsuleTypes, setCapsuleTypes] = useState<CapsuleTypeMeta[]>([]);
   const [categories, setCategories] = useState<CapsuleCategoryInfo[]>([]);
   const [paletteOpen, setPaletteOpen] = useState(true);
+  const phone = useIsMobile();
+  const [paletteSheet, setPaletteSheet] = useState(false);
 
   // 节点编辑面板
   const [editingNodeId, setEditingNodeId] = useState<string | null>(null);
@@ -896,20 +900,9 @@ function CanvasInner({
     e.dataTransfer.dropEffect = 'move';
   }, []);
 
-  const onDrop = useCallback(
-    (e: React.DragEvent) => {
-      e.preventDefault();
-      const typeKey = e.dataTransfer.getData('application/capsule-type');
-      if (!typeKey) return;
-
-      const meta = capsuleTypes.find((t) => t.typeKey === typeKey);
-      if (!meta) return;
-
-      const position = reactFlowInstance.screenToFlowPosition({
-        x: e.clientX,
-        y: e.clientY,
-      });
-
+  const addCapsule = useCallback(
+    (meta: CapsuleTypeMeta, point: { x: number; y: number }) => {
+      const position = reactFlowInstance.screenToFlowPosition(point);
       const newNode: Node<CapsuleNodeData> = {
         id: makeNodeId(),
         type: 'capsule',
@@ -930,8 +923,15 @@ function CanvasInner({
       setDirty(true);
       pushHistory();
     },
-    [capsuleTypes, reactFlowInstance, setNodes, pushHistory],
+    [reactFlowInstance, setNodes, pushHistory],
   );
+
+  const onDrop = useCallback((e: React.DragEvent) => {
+    e.preventDefault();
+    const typeKey = e.dataTransfer.getData('application/capsule-type');
+    const meta = typeKey && capsuleTypes.find(t => t.typeKey === typeKey);
+    if (meta) addCapsule(meta, { x: e.clientX, y: e.clientY });
+  }, [capsuleTypes, addCapsule]);
 
   // ─── 删除选中节点 ───
   function handleDeleteSelected() {
@@ -1026,13 +1026,13 @@ function CanvasInner({
   }, [categories, capsuleTypes]);
 
   return (
-    <div className="h-full flex flex-col">
+    <div className="workflow-studio h-full flex flex-col">
       {/* 顶部标题栏 */}
       <TabBar
         title={workflow.name || '编排画布'}
         icon={<span>{workflow.icon || 'WF'}</span>}
         actions={
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 max-md:[&>button]:min-h-11">
             {hasSelected && (
               <Button variant="danger" size="xs" onClick={handleDeleteSelected}>
                 <Trash2 className="w-3 h-3" />
@@ -1088,7 +1088,7 @@ function CanvasInner({
               {saving ? <MapSpinner size={14} /> : <Save className="w-3.5 h-3.5" />}
               {dirty ? '保存*' : '已保存'}
             </Button>
-            <Button variant="ghost" size="xs" onClick={onBack}>
+            <Button variant="ghost" size="xs" className="max-md:order-first" onClick={onBack}>
               <ArrowLeft className="w-3.5 h-3.5" />
               返回
             </Button>
@@ -1097,9 +1097,32 @@ function CanvasInner({
       />
 
       {/* 画布 + 面板 */}
-      <div className="flex-1 flex min-h-0">
+      <div className="workflow-stage flex-1 flex min-h-0 max-md:relative">
         {/* 左侧舱目录面板 */}
-        {paletteOpen && (
+        {phone ? (
+          <MobileBottomSheet open={paletteSheet} title="添加到画布" onClose={() => setPaletteSheet(false)}>
+            <div className="px-4 pb-4">
+              {categories.map(cat => {
+                const types = (grouped[cat.key] || []).filter(meta => !meta.disabledReason);
+                if (!types.length) return null;
+                return <section key={cat.key} className="mb-3">
+                  <h3 className="text-[13px] font-semibold text-token-secondary">{cat.label}</h3>
+                  {types.map(meta => (
+                    <button key={meta.typeKey} type="button" className="flex w-full min-h-11 items-center text-left text-[15px] font-medium text-token-primary"
+                      onClick={() => {
+                        const box = reactFlowWrapper.current?.getBoundingClientRect();
+                        if (!box) return;
+                        addCapsule(meta, { x: box.left + box.width / 3, y: box.top + box.height / 2 });
+                        setPaletteSheet(false);
+                      }}>
+                      {meta.name}
+                    </button>
+                  ))}
+                </section>;
+              })}
+            </div>
+          </MobileBottomSheet>
+        ) : paletteOpen && (
           <div
             className="workflow-side-panel w-56 flex-shrink-0 overflow-y-auto border-r"
           >
@@ -1171,19 +1194,19 @@ function CanvasInner({
               size={0.8}
               color="rgba(255,255,255,0.04)"
             />
-            <MiniMap
+            {!phone && <MiniMap
               className="border border-token-subtle" style={{ background: 'rgba(0,0,0,0.3)', borderRadius: 'var(--radius-control)' }}
               maskColor="rgba(0,0,0,0.5)"
               nodeColor={(n) => `hsla(${(n.data as unknown as CapsuleNodeData)?.accentHue ?? 210}, 50%, 50%, 0.4)`}
-            />
+            />}
             {/* 面板切换按钮 */}
             <Panel position="top-left">
               <button
-                onClick={() => setPaletteOpen((v) => !v)}
+                onClick={() => phone ? setPaletteSheet(true) : setPaletteOpen((v) => !v)}
                 className="surface-action p-1.5 rounded-lg transition-colors"
-                title={paletteOpen ? '收起舱目录' : '展开舱目录'}
+                title={phone ? '添加到画布' : paletteOpen ? '收起舱目录' : '展开舱目录'}
               >
-                <Plus className={`w-4 h-4 transition-transform ${paletteOpen ? 'rotate-45' : ''}`} />
+                <Plus className={`w-4 h-4 transition-transform ${!phone && paletteOpen ? 'rotate-45' : ''}`} />
               </button>
             </Panel>
           </ReactFlow>
@@ -1509,7 +1532,7 @@ function CanvasToolbar({
   const btnClass = 'workflow-toolbar-button w-7 h-7 flex items-center justify-center rounded-full transition-colors';
 
   return (
-    <div className="absolute top-3 left-1/2 -translate-x-1/2 z-20">
+    <div className="workflow-zoom absolute top-3 left-1/2 -translate-x-1/2 z-20">
       <div
         className="workflow-toolbar-shell h-9 rounded-full px-1.5 inline-flex items-center gap-0.5 whitespace-nowrap"
       >

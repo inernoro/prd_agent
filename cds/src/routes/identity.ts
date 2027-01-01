@@ -18,18 +18,23 @@
  * 有效期、级联撤销是这套设计成立的前提，不是装饰。
  */
 
-import { Router } from 'express';
+import { bootstrapRepository } from '../services/bootstrap-target.js';
+import { Router, type Request, type Response } from 'express';
 import crypto from 'node:crypto';
 import type { StateService } from '../services/state.js';
 import type { AuthService } from '../services/auth-service.js';
-import { verifiedHumanAccountId } from '../services/human-auth.js';
+import { verifiedHumanAccountId, type HumanAuthContext } from '../services/human-auth.js';
+import { trustedClusterIdentity } from '../services/cluster-identity-context.js';
+import { deviceMetadata } from '../services/device-label.js';
 import { assertNotMachineAgentKey } from './projects.js';
-import { isHumanProjectGrantUpdatePending, beginHumanProjectGrantUpdate, type FinishHumanAccessUpdate } from '../services/human-project-access.js';
+import { isHumanProjectGrantUpdatePending, beginHumanProjectGrantUpdate, canHumanAccessProject,
+  humanPrincipalId, memberDeviceScope, type FinishHumanAccessUpdate } from '../services/human-project-access.js';
 import type { AgentKey, Principal, ProjectGrant, UserCredential } from '../types.js';
 import {
   buildPrincipalOverview,
   cascadeRevokeTargets,
   credentialUsability,
+  type PrincipalCredentialView,
   daysFromNow,
   decideProjectCredentialIssue,
   PROJECT_CREDENTIAL_TTL_DAYS,
@@ -40,6 +45,7 @@ import {
 export interface IdentityRouterDeps {
   stateService: StateService;
   authService?: AuthService;
+  publicOrigin?: URL | null;
   /** disabled 模式（本地 dev 全站无鉴权）下 dashboard 用户即管理员。 */
   authMode?: 'disabled' | 'basic' | 'github';
 }
@@ -125,6 +131,97 @@ export function createIdentityRouter(deps: IdentityRouterDeps): Router {
     }
     return out;
   }
+
+  // Resolve the human and all downstream effects from server state, never from an account selector.
+  async function personalDevices(req: Request, res: Response) {
+    res.set('Cache-Control', 'private, no-store');
+    const id = verifiedHumanAccountId(req);
+    const { publicOrigin, authService } = deps;
+    const session = req as Request & HumanAuthContext & { cdsSession?: { userId?: string };
+      cdsPrincipal?: unknown; _aiSession?: unknown; cdsProjectKey?: unknown; cdsAccess?: unknown };
+    if (!id || session.cdsSession?.userId !== id || session.cdsUser?.authProvider === 'sso' || !authService) {
+      res.status(401).json({ error: 'personal_account_required' }); return;
+    }
+    if (!publicOrigin || req.get('host')?.toLowerCase() !== publicOrigin.host ||
+        ((req.method !== 'GET' || req.get('origin')) && req.get('origin') !== publicOrigin.origin) ||
+        req.get('x-cds-internal') === '1' || req.get('x-cds-source-host') || trustedClusterIdentity(req) ||
+        memberDeviceScope(req) || session.cdsPrincipal || session._aiSession || assertNotMachineAgentKey(session)) {
+      res.status(403).json({ error: 'control_origin_required' }); return;
+    }
+    const account = await authService.findUserById(id);
+    const principalId = humanPrincipalId(id);
+    const principal = stateService.getPrincipal(principalId);
+    if (account?.id !== id || account.status !== 'active' ||
+        (principal && (principal.kind !== 'human' || principal.status !== 'active'))) {
+      res.status(403).json({ error: 'personal_account_required' }); return;
+    }
+    if (isHumanProjectGrantUpdatePending(stateService, principalId)) {
+      res.status(409).json({ error: 'access_update_pending' }); return;
+    }
+    // Only project-bound connections are devices. Never let a mismatched descendant
+    // make another account's Key visible or revocable through this endpoint.
+    const devices = new Map(stateService.getUserCredentials().filter(c =>
+      principal && c.principalId === principalId && c.projectIds?.length).map(c => [c.id, c]));
+    const keys = stateService.getAllAgentKeysWithProject();
+    const latest = new Map<string, string>();
+    for (const key of keys) {
+      const source = key.issuedByCredentialId && devices.get(key.issuedByCredentialId);
+      if (!source) continue;
+      if (key.principalId !== principalId || !source.projectIds?.includes(key.projectId)) {
+        if (!key.revokedAt) devices.delete(source.id);
+        continue;
+      }
+      const previous = latest.get(source.id) || source.lastUsedAt;
+      if (key.lastUsedAt && (!previous || Date.parse(key.lastUsedAt) > Date.parse(previous))) {
+        latest.set(source.id, key.lastUsedAt);
+      }
+    }
+    return { principal, principalId, devices, keys, account, latest };
+  }
+
+  router.get('/me/devices', async (req, res, next) => {
+    try {
+      const mine = await personalDevices(req, res);
+      if (!mine) return;
+      const { principal, principalId, devices, keys, account, latest } = mine;
+      if (!principal || !devices.size) { res.json({ rows: [], unclaimed: [] }); return; }
+      const credentials = [...devices.values()];
+      const projects = new Set(credentials.flatMap(c => c.projectIds ?? []));
+      const grants = stateService.getProjectGrants().filter(g => g.principalId === principalId && !g.revokedAt &&
+        projects.has(g.projectId) && canHumanAccessProject(req, stateService, g.projectId));
+      const names = new Map(grants.map(g => {
+        const p = stateService.getProject(g.projectId);
+        return [g.projectId, p?.aliasName || p?.name || g.projectId] as const;
+      }));
+      const children = keys.filter(k => k.principalId === principalId && k.issuedByCredentialId && devices.has(k.issuedByCredentialId));
+      const [row] = buildPrincipalOverview({ principals: [principal], grants, userCredentials: credentials,
+        projectCredentials: children }).rows;
+      const visible = (list: PrincipalCredentialView[]) => list.filter(c => c.kind === 'user').map(c => ({
+        id: c.id, kind: c.kind, label: deviceMetadata(c.label).deviceLabel, createdAt: c.createdAt,
+        expiresAt: c.expiresAt, lastUsedAt: latest.get(c.id) || c.lastUsedAt, status: c.status, projectIds: c.projectIds,
+        downstream: c.downstream?.map(({ projectId, keyId }) => ({ projectId, keyId, projectName: names.get(projectId) || projectId })),
+      }));
+      res.json({ rows: [{ principal: { id: principalId, name: account.username || account.githubLogin || account.name },
+        grants: [...names].map(([projectId, projectName]) => ({ projectId, projectName })),
+        activeCredentials: visible(row.activeCredentials), retiredCredentials: visible(row.retiredCredentials) }], unclaimed: [] });
+    } catch (error) { next(error); }
+  });
+
+  router.post('/me/devices/:id/revoke', async (req, res, next) => {
+    try {
+      const mine = await personalDevices(req, res);
+      if (!mine) return;
+      const credential = mine.devices.get(req.params.id);
+      if (!credential) { res.status(404).json({ error: 'device_not_found' }); return; }
+      if (credential.revokedAt || !Array.isArray(req.body?.expectedTargets)) {
+        res.status(409).json({ error: 'impact_changed' }); return;
+      }
+      const result = disconnect(req, res);
+      if (!result) return;
+      await stateService.flush();
+      res.json({ ok: true, revoked: result.revoked, cascadedCount: result.cascadedCount });
+    } catch (error) { next(error); }
+  });
 
   // ── 权限总览：按主体聚合，不按钥匙平铺 ──────────────────────────
   router.get('/identity/overview', (req, res) => {
@@ -226,7 +323,11 @@ export function createIdentityRouter(deps: IdentityRouterDeps): Router {
       return;
     }
     const sourceCredential = stateService.getUserCredentials().find(c => c.id === principalId.credentialId);
-    const allowedProjects = sourceCredential?.projectIds;
+    if (!sourceCredential || sourceCredential.principalId !== principalId.principalId ||
+        !credentialUsability(sourceCredential, stateService.getPrincipal(principalId.principalId), Date.now(), true).usable) {
+      res.status(403).json({ error: 'device_unavailable', message: '设备连接已失效，请重新核对本机身份。' }); return;
+    }
+    const allowedProjects = sourceCredential.projectIds;
     if (allowedProjects && !allowedProjects.includes(projectId)) {
       res.status(403).json({ error: 'recovery_credential_project_only', message: '此恢复凭据只能补回原项目权限。' }); return;
     }
@@ -268,6 +369,9 @@ export function createIdentityRouter(deps: IdentityRouterDeps): Router {
       credential: { id: key.id, expiresAt: key.expiresAt },
       plaintext,
       grantOrigin: decision.grant.origin,
+      principalId: principalId.principalId,
+      deviceLabel: sourceCredential.label,
+      repository: bootstrapRepository(project.gitRepoUrl),
     });
   });
 
@@ -284,26 +388,42 @@ export function createIdentityRouter(deps: IdentityRouterDeps): Router {
     const grants = stateService.getProjectGrants()
       .filter((g) => g.principalId === ctx.principalId && !g.revokedAt && (!allowedProjects || allowedProjects.includes(g.projectId)))
       .map((g) => ({ projectId: g.projectId, projectName: names[g.projectId], origin: g.origin }));
-    res.json({ ok: true, principal, grants });
+    res.set('Cache-Control', 'private, no-store').json({ ok: true, principal, credentialId: ctx.credentialId, grants });
   });
 
   // ── 撤销用户级凭证（级联撤下游）──────────────────────────────────
   router.post('/identity/user-credentials/:id/revoke', (req, res) => {
     const admin = requireAdmin(req);
     if (!admin.ok) { res.status(403).json(admin.body); return; }
+    const result = disconnect(req, res);
+    if (result) res.json(result);
+  });
+
+  function disconnect(req: Request, res: Response) {
     const { id } = req.params;
     const actor = actorOf(req);
+    const targets = cascadeRevokeTargets(stateService.getAllAgentKeysWithProject(), id);
+    // Older clients submit an empty body. New clients confirm the exact visible descendants.
+    const expected: unknown = req.body?.expectedTargets;
+    if (expected !== undefined) {
+      const actual = new Set(targets.map(t => JSON.stringify([t.projectId, t.keyId])));
+      if (!Array.isArray(expected) || expected.length !== targets.length ||
+          !expected.every(t => t && typeof t.projectId === 'string' && typeof t.keyId === 'string' &&
+            actual.delete(JSON.stringify([t.projectId, t.keyId]))) || actual.size) {
+        res.status(409).json({ error: 'impact_changed', message: '这台设备关联的项目凭据已变化。请刷新核对，尚未断开。' });
+        return;
+      }
+    }
     if (!stateService.revokeUserCredential(id, actor)) {
       res.status(404).json({ error: 'not_found', message: `凭证 ${id} 不存在` });
       return;
     }
     // 级联：撤了源头却留着下游，等于撤了个寂寞。
-    const targets = cascadeRevokeTargets(stateService.getAllAgentKeysWithProject(), id);
     for (const target of targets) {
       if (target.projectId) stateService.revokeAgentKey(target.projectId, target.keyId);
     }
-    res.json({ ok: true, revoked: id, cascadedCount: targets.length, cascaded: targets });
-  });
+    return { ok: true, revoked: id, cascadedCount: targets.length, cascaded: targets };
+  }
 
   // ── 停用 / 恢复主体 ─────────────────────────────────────────────
   router.post('/identity/principals/:id/status', async (req, res, next) => {

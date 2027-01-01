@@ -172,6 +172,9 @@ jobs:
             cds_design_covers:
               - 'cds/web/src/index.css'
               - 'cds/web/src/pages/DesignWorkspacePage.tsx'
+              - 'cds/web/src/pages/design-workspace/DesignBoardCanvas.tsx'
+              - 'cds/web/src/pages/design-workspace/design-board.css'
+              - 'cds/web/src/pages/design-workspace/filmstripSmoothScroll.ts'
               - 'cds/web/src/pages/design-workspace/LibraryCoverImage.tsx'
               - 'cds/web/src/pages/design-workspace/DesignLibrary.tsx'
               - 'cds/web/src/pages/design-workspace/design-library-layout.css'
@@ -179,6 +182,7 @@ jobs:
               - 'cds/tests/web/design-v2-workspace.test.ts'
               - '.github/workflows/ci.yml'
             cds_framework:
+              - 'scripts/ci/normalize-ubuntu-apt-sources.py'
               - 'cds/web/src/pages/design-workspace/*Framework*.tsx'
               - 'cds/web/src/pages/design-workspace/design-framework*.css'
               - 'cds/web/src/pages/DesignWorkspacePage.tsx'
@@ -1215,6 +1219,8 @@ jobs:
             tests/web/rem-scale-guard.test.ts tests/web/button-icon-size-guard.test.ts \
             tests/services/release-run-lifecycle.test.ts tests/services/release-governance.test.ts \
             tests/services/scheduled-job-release-action.test.ts tests/services/scheduled-job-push-commit-pin.test.ts \
+            tests/services/release-preflight-reuse.test.ts tests/services/cds-menu-routes.test.ts \
+            tests/web/scroll-fade-and-filmstrip-smooth.test.ts \
             tests/routes/scheduled-jobs-release.test.ts tests/services/map-main-release.test.ts \
             tests/services/runtime-domain-config.test.ts tests/web/release-center-deeplink.test.ts \
             tests/routes/release-governance.test.ts \
@@ -1242,21 +1248,53 @@ jobs:
           CDS_CHROMIUM_PATH="$(command -v google-chrome)"
           export CDS_CHROMIUM_PATH
           pnpm run smoke:reports-workflow
-      - name: Check on-demand design covers in Chrome
+      - name: Check on-demand design covers and presentation navigation in Chrome
         if: needs.changes.outputs.cds_design_covers == 'true'
         run: |
           CDS_CHROMIUM_PATH="$(command -v google-chrome)"
           export CDS_CHROMIUM_PATH
-          pnpm exec vitest run tests/web/design-v2-workspace.test.ts -t '稿件封面只加载到邻近区域'
-      - name: Check framework adoption in desktop and mobile Chrome
-        if: needs.changes.outputs.cds_framework == 'true'
-        env:
-          CDS_FRAMEWORK_EVIDENCE_DIR: ${{ runner.temp }}/framework-adoption
+          pnpm exec vitest run tests/web/design-v2-workspace.test.ts -t '稿件封面只加载到邻近区域|多人追加画框后演示仍能直达最后一帧'
+  # 中文字体准备与其他浏览器检查并行，不让镜像下载占用报告与画板的检查时间。
+  cds-framework-checks:
+    name: CDS Framework Checks
+    needs: changes
+    if: needs.changes.outputs.cds == 'true' && needs.changes.outputs.main_full != 'true' && needs.changes.outputs.cds_framework == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    defaults:
+      run:
+        working-directory: cds
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install CDS framework browser fonts
+        timeout-minutes: 3
         run: |
           if [[ -z "$(fc-list :lang=zh)" ]]; then
+            sudo python3 "${{ github.workspace }}/scripts/ci/normalize-ubuntu-apt-sources.py" --root / --mirror canonical
             sudo apt-get update -qq
             sudo apt-get install -y --no-install-recommends fonts-noto-cjk
           fi
+          [[ -n "$(fc-list :lang=zh)" ]]
+      - uses: pnpm/action-setup@v4
+        with:
+          version: ${{ env.PNPM_VERSION }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: pnpm
+          cache-dependency-path: cds/pnpm-lock.yaml
+      - name: Install locked dependencies
+        run: pnpm install --frozen-lockfile && pnpm run install:web
+      - name: Check floating inventory, framework scope and browser test coverage
+        run: |
+          node scripts/dropdown-inventory.mjs
+          pnpm exec vitest run tests/lint/cds-web-smoke-scope.test.ts tests/services/cds-prebuilt-publish.test.ts \
+            tests/routes/design-framework-v3-system.test.ts tests/web/design-pages-topbar-unification.test.ts
+          pnpm exec vitest run tests/web/design-v2-workspace.test.ts -t '全屏框架切换菜单'
+      - name: Check framework adoption in desktop and mobile Chrome
+        env:
+          CDS_FRAMEWORK_EVIDENCE_DIR: ${{ runner.temp }}/framework-adoption
+        run: |
           pnpm exec vitest run tests/web/design-v2-workspace.test.ts -t '已发布框架待采用时|框架采用页'
       - name: Keep framework adoption screenshots
         if: always() && needs.changes.outputs.cds_framework == 'true'
@@ -1268,7 +1306,7 @@ jobs:
 
   cds-build:
     name: CDS Build & Test
-    needs: [changes, cds-tests, cds-branch-checks]
+    needs: [changes, cds-tests, cds-branch-checks, cds-framework-checks]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 1
@@ -1281,6 +1319,9 @@ jobs:
               [[ "${{ needs.cds-tests.result }}" == success ]]
             else
               [[ "${{ needs.cds-branch-checks.result }}" == success ]]
+              if [[ "${{ needs.changes.outputs.cds_framework }}" == true ]]; then
+                [[ "${{ needs.cds-framework-checks.result }}" == success ]]
+              fi
             fi
           fi
 

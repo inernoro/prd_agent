@@ -102,6 +102,42 @@ describe('operator-console 人类鉴权门', () => {
   const MEMBER = { 'x-test-member': '1' };
   const AGENT = { 'x-test-caller': 'first-agent' };
   const base = '/api/cds-system/operator';
+
+  it('相同只读申请复用待批编号，发起凭据不同仍隔离', async () => {
+    const read = { opId: 'host.stats', purpose: '核对预览主机负载' };
+    const submit = (headers = AGENT) => request(server, 'POST', base + '/request', read, headers);
+    const first = await submit();
+    expect((await submit()).body.receipt.id).toBe(first.body.receipt.id);
+    expect((await submit({ 'x-test-caller': 'second-agent' })).body.receipt.id).not.toBe(first.body.receipt.id);
+    const bad = await request(server, 'POST', base + '/request', { ...read, purpose: 'password=private-value' }, AGENT);
+    expect(bad.status).toBe(400);
+    expect(JSON.stringify(bad.body)).not.toContain('private-value');
+  });
+
+  it('理由不改变精确授权。不同命令要重批，只有管理员可撤销一笔有效授权', async () => {
+    const command = 'df -h /';
+    shell.addResponse(command, { stdout: 'ok', stderr: '', exitCode: 0 });
+    const submit = (purpose: string, cmd = command) => request(server, 'POST', base + '/request',
+      { opId: 'shell.run', args: { command: cmd }, purpose }, AGENT);
+    const inbox = async () => (await request(server, 'GET', base + '/requests?view=inbox', undefined, OWNER)).body;
+    const first = await submit('核对根分区余量');
+    const id = first.body.receipt.id;
+    expect((await inbox()).pending[0]).toMatchObject({ id, purpose: '核对根分区余量', args: { command } });
+    await request(server, 'POST', base + '/requests/' + id + '/approve', { scope: 'session' }, OWNER);
+    expect((await submit('再次核对')).body.request.approvedScope).toBe('session');
+    const changed = await submit('换一条', 'tool --password private-value');
+    expect(changed.status).toBe(202);
+    const review = await inbox();
+    expect(review.pending[0].reuseNotice).toContain('命令或参数');
+    expect(JSON.stringify(review)).not.toMatch(/private-value|callerKey|argsHash/);
+    expect(review.grants[0]).toMatchObject({ requestId: id, purpose: '核对根分区余量', autoApprovals: 1 });
+    expect(JSON.stringify(review.grants)).not.toContain(command);
+    const url = base + '/grants/' + review.grants[0].id + '/revoke';
+    for (const caller of [AGENT, MEMBER]) expect((await request(server, 'POST', url, {}, caller)).status).toBe(403);
+    expect((await request(server, 'POST', url, {}, OWNER)).status).toBe(200);
+    expect((await submit('已撤销')).status).toBe(202);
+    expect((await inbox()).grants).toBeUndefined();
+  });
   it('发布清单单项只接受系统级提议，禁止直接执行，只有人类所有者可逐笔批准', async () => {
     const opId = 'maintenance.build-index';
     const args = {projectId:'prd-agent',branchId:'prd-agent-main',indexId:'logs.lookup'};

@@ -385,6 +385,11 @@ public class AgentApiKeysController : ControllerBase
         if (key == null || key.OwnerUserId != userId)
             return NotFound(ApiResponse<object>.Fail(ErrorCodes.DOCUMENT_NOT_FOUND, "Key 不存在或无权访问"));
 
+        // 长期额度与临时放行使用同一身份边界，避免自动化凭据通过通用编辑接口调高上限。
+        if ((req.McpDailyWriteQuota.HasValue || req.McpDailyImageQuota.HasValue || req.McpRateLimitPerMin.HasValue)
+            && !McpReliefPolicy.IsOwnerSession(key, User, userId))
+            return Forbid();
+
         // 切回自动：清单作废（服务层会一并清空），也就没有 scope 要校验。
         // 顺序在 scope 校验之前 —— 否则「既传 scopeMode=auto 又带着一串旧 scope」的请求
         // 会拿一份马上要被丢掉的清单去撞校验，报一个用户根本无从理解的错。
@@ -510,6 +515,9 @@ public class AgentApiKeysController : ControllerBase
         if (req.ReadOnly.HasValue && req.ReadOnly.Value != key.ReadOnly)
             events.Add(McpReliefPolicy.Stamp(key, User, now,
                 req.ReadOnly.Value ? "read-only-on" : "read-only-off", "permission"));
+        if (key.McpRelief?.VoiceGrants?.Count > 0 && (req.IsActive == false ||
+            (req.Scopes != null && !McpCapabilityCatalog.ScopeSatisfies(req.Scopes, McpCapabilityCatalog.ScopeSpeechGenerate))))
+            events.Add(McpReliefPolicy.Stamp(key, User, now, "voice-disabled", "permission"));
         var patch = new AgentApiKeyQuotaPatch(req.McpDailyImageQuota, req.McpDailyWriteQuota, req.McpRateLimitPerMin)
         {
             ExpectedReliefRevision = key.McpRelief?.Revision,
