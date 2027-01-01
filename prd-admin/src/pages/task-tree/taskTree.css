@@ -162,3 +162,8 @@
   .tt-wallhead { gap: 10px; }
   .tt-wallgrid { grid-template-columns: minmax(0, 1fr); }
 }
+
+@media (max-width: 767px) {
+  .tt-chatrow .tt-btn, .tt-chatrow input { min-height: var(--mobile-min-touch); }
+  .tt-chatrow input { font-size: 16px; }
+}

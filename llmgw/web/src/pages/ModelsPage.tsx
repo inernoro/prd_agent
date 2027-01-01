@@ -853,15 +853,15 @@ export function ModelsPage() {
       <div className="a3-table-wrap lg-desktop-only-table">
         <table className="a3-table">
           <colgroup>
-            <col style={{ width: 56 }} />
+            <col style={{ width: 48 }} />
             <col style={{ width: '25%' }} />
+            <col className="a3-col-m-caps" style={{ width: '16%' }} />
+            <col className="a3-col-m-proto" style={{ width: '8%' }} />
             <col style={{ width: '16%' }} />
-            <col style={{ width: '8%' }} />
-            <col style={{ width: '15%' }} />
+            <col className="a3-col-m-key" style={{ width: '11%' }} />
+            <col className="a3-col-m-calls" style={{ width: '8%' }} />
             <col style={{ width: '11%' }} />
-            <col style={{ width: '8%' }} />
-            <col style={{ width: '11%' }} />
-            <col style={{ width: 112 }} />
+            <col style={{ width: 100 }} />
           </colgroup>
           <thead>
             <tr>
@@ -876,11 +876,11 @@ export function ModelsPage() {
                 />
               </th>
               <th>型号</th>
-              <th>能力</th>
-              <th>协议</th>
+              <th className="a3-col-m-caps">能力</th>
+              <th className="a3-col-m-proto">协议</th>
               <th>价格 · 每百万 tokens</th>
-              <th>密钥</th>
-              <th className="a3-r">7 天调用</th>
+              <th className="a3-col-m-key">密钥</th>
+              <th className="a3-r a3-col-m-calls">7 天调用</th>
               <th>状态</th>
               <th />
             </tr>
@@ -987,7 +987,7 @@ export function ModelsPage() {
                             {row.pending ? <Tag tone="warn">待导入</Tag> : null}
                           </div>
                         </td>
-                        <td className="a3-t2" title={row.caps.length > 0 ? row.caps.map(capDisplayLabel).join('、') : undefined}>
+                        <td className="a3-t2 a3-col-m-caps" title={row.caps.length > 0 ? row.caps.map(capDisplayLabel).join('、') : undefined}>
                           {row.caps.length > 0 ? (
                             <span className="a3-caps-cell">
                               <span className="a3-caps-list">{row.caps.slice(0, 3).map(capDisplayLabel).join('、')}</span>
@@ -997,7 +997,7 @@ export function ModelsPage() {
                             <span className="a3-t3">—</span>
                           )}
                         </td>
-                        <td>
+                        <td className="a3-col-m-proto">
                           {m.protocol && m.protocol !== 'inherit'
                             ? protocolLabel(m.protocol)
                             : <span className="a3-t3">继承</span>}
@@ -1005,10 +1005,10 @@ export function ModelsPage() {
                         <td className="a3-keep">
                           <PriceCell row={row} canWrite={canWrite} onFill={() => openPricing(m.id)} />
                         </td>
-                        <td className="a3-keep">
+                        <td className="a3-keep a3-col-m-key">
                           <KeyCell row={row} showFingerprint={showFingerprint} />
                         </td>
-                        <td className="a3-r a3-num a3-keep">{fmtCalls(row.usage?.calls7d)}</td>
+                        <td className="a3-r a3-num a3-keep a3-col-m-calls">{fmtCalls(row.usage?.calls7d)}</td>
                         <td className="a3-keep">
                           <StatusCell row={row} />
                         </td>

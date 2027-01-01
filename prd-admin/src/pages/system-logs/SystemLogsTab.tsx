@@ -500,7 +500,7 @@ export default function SystemLogsTab() {
     <div className="h-full min-h-0 flex flex-col gap-4 max-md:gap-2 max-md:overflow-y-auto max-md:overscroll-contain">
       {isMobile && (
         <div className="flex shrink-0 items-center gap-2 pl-1">
-          <button type="button" className="inline-flex h-10 items-center gap-1.5 text-sm font-medium text-token-primary" aria-expanded={filtersOpen} onClick={() => setFiltersOpen((open) => !open)}>
+          <button type="button" className="mobile-tap-target inline-flex h-10 items-center gap-1.5 text-sm font-medium text-token-primary" aria-expanded={filtersOpen} onClick={() => setFiltersOpen((open) => !open)}>
             <Filter size={15} />{filtersOpen ? '收起筛选' : '筛选日志'}
           </button>
           <span className="ml-auto text-xs tabular-nums text-token-secondary">

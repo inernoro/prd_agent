@@ -22,6 +22,7 @@ import { ContainerService } from '../../src/services/container.js';
 import { executeSqlConsole } from '../../src/services/sql-console-executor.js';
 import { SqlConsoleExecutionError, type SqlConsoleResult } from '../../src/services/sql-console-results.js';
 import { operatorOpRegistry } from '../../src/services/operator-console.js';
+import { OperationExecutionError } from '../../src/services/isolated-shell-executor.js';
 import { operatorReview } from '../../src/shared/operator-review.js';
 import { operatorApprovalService } from '../../src/services/operator-approval.js';
 import { computeCdsInstanceId } from '../../src/services/orphan-container-reaper.js';
@@ -232,9 +233,9 @@ describe('resource database access', () => {
       expect(catalog).toContain('| ' + op.id + ' ');
       return cases.map(args => operatorReview(op.id, args));
     });
-    expect(variants).toHaveLength(20);
+    expect(variants).toHaveLength(24);
     expect(variants.every(item => item.known && item.impact)).toBe(true);
-    expect(variants.filter(item => item.once)).toHaveLength(6);
+    expect(variants.filter(item => item.once)).toHaveLength(10);
     expect(variants.filter(item => item.read)).toHaveLength(3);
     expect(operatorReview('database.mongo', { write: { action: 'updateMany', filter: {} } }).impact).toContain('整个集合');
   });
@@ -1229,6 +1230,273 @@ describe('resource database access', () => {
         h.create.mockClear();
         return { ...h, status };
       }
+
+      const library = { projectId: args.projectId, branchId: args.branchId, resourceId: args.resourceId,
+        database: args.database, profileId: args.profileId, commitSha: sha };
+      function running(h: Awaited<ReturnType<typeof initialized>>, image = 'registry/api:sha-' + sha, commitSha = sha) {
+        h.entry.status = 'running';
+        h.entry.currentVersionId = 'dv_' + '9'.repeat(24);
+        vi.spyOn(h.stateService, 'getDeploymentVersion').mockReturnValue({
+          ...library, commitSha, id: h.entry.currentVersionId, profiles: [{ profileId: args.profileId, artifactKind: 'prebuilt-image', artifactImage: image + '@sha256:' + '9'.repeat(64) }],
+        } as never);
+      }
+      const maintain = (action: 'close' | 'reads' | 'examples' | 'retire', params: Record<string, unknown>, headers = project) =>
+        request(server!, 'POST', endpoint, { opId: 'database.sqlserver-' + action, purpose: '核对失败记录并按已确认的范围维护原库', args: { ...library, ...params } }, headers);
+
+      it('按项目核对列的编码和默认问号，拒绝任意列、其他项目和 SQL', async () => {
+        const h = await initialized();
+        const original = h.create.getMockImplementation()!;
+        h.create.mockImplementation(input => input.includes('CDS_COLUMNS_OK') ? { exitCode: 0, stderr: '',
+          stdout: 'CDS_COLLATION:Chinese_PRC_CI_AS\nCDS_COLUMN:0:varchar:80:SQL_Latin1_General_CP1_CI_AS:1252:280027003F003F0027002900\nCDS_COLUMNS_OK' }
+          : original(input));
+        const inspect = (name: string, headers = project) => request(server!, 'GET', schemaUrl + '&columns=' + encodeURIComponent(name), undefined, headers);
+        expect((await inspect('dbo.Activity.Id', badProject)).status).toBe(403);
+        for (const name of ['dbo.Activity.Unbound', 'dbo.Activity.Id; SELECT 1', 'dbo.__EFMigrationsHistory.MigrationId']) {
+          expect((await inspect(name)).status).not.toBe(200);
+        }
+        expect(h.sql()).not.toContain('CDS_COLUMNS_OK');
+        const result = await inspect('dbo.Activity.Id');
+        expect(result.body.inspection).toMatchObject({ databaseCollation: 'Chinese_PRC_CI_AS', columns: [
+          { name: 'dbo.Activity.Id', encoding: 'western', defaultKind: 'question-mark', defaultText: '??' }] });
+        expect(h.sql()).not.toMatch(/ALTER |GRANT |CREATE |BACKUP /);
+      });
+
+      it('已过期的 verify 只凭失败部署、完整原基线和有效备份按失败收尾，不重放、不改写历史', async () => {
+        const h = await initialized();
+        const original = h.create.getMockImplementation()!;
+        let verified = false;
+        h.create.mockImplementation(input => input.includes('CDS_RECOVERY_VERIFIED')
+          ? { exitCode: verified ? 0 : 1, stdout: 'CDS_RECOVERY_VERIFIED', stderr: '' } : original(input));
+        await approve((await upgrade()).body.request.id);
+        h.env.DatabaseMigration__Enabled = 'true';
+        const finish = await h.attach(h.runtime());
+        await finish!.abort!();
+        h.env.DatabaseMigration__Enabled = 'false';
+        const current = () => request(server!, 'GET', schemaUrl, undefined, project);
+        const { backupId, expires } = (await current()).body.upgrade;
+        const failedRunId = 'dr_' + '3'.repeat(24);
+        const when = new Date().toISOString();
+        const run = { ...library, id: failedRunId, status: 'failed', startedAt: when, finishedAt: when };
+        vi.spyOn(h.stateService, 'getDeploymentRun').mockImplementation(id => id === failedRunId ? run as never : undefined);
+        const close = () => maintain('close', { backupId, failedRunId });
+        expect((await close()).body.receipt.status).toBe('not_accepted');
+        vi.useFakeTimers({ toFake: ['Date'], now: expires + 5000 });
+        try {
+          h.create.mockClear();
+          expect((await close()).body.receipt.status).toBe('not_accepted');
+          verified = true;
+          expect((await maintain('close', { backupId, failedRunId }, badProject)).status).toBe(403);
+          expect((await maintain('close', { backupId: '0'.repeat(32), failedRunId })).body.receipt.status).toBe('not_accepted');
+          run.status = 'running';
+          expect((await close()).body.receipt.status).toBe('not_accepted');
+          run.status = 'failed';
+          h.status.history.push('New');
+          expect((await close()).body.receipt.status).toBe('not_accepted');
+          h.status.history.pop();
+          const stale = await close();
+          verified = false;
+          expect((await approve(stale.body.request.id)).request.status).toBe('failed');
+          expect((await current()).body.status).toBe('verify');
+          expect(h.sql()).not.toContain('ALTER LOGIN');
+          verified = true;
+          const submitted = await close();
+          expect(submitted.body.receipt.status).toBe('pending');
+          const done = await approve(submitted.body.request.id, 'session');
+          expect(done.request.approvedScope).toBe('once');
+          expect(done.receipt.verification).toMatchObject({ kind: 'sqlserver_failed_closed', closedFailed: true });
+          expect(run.status).toBe('failed');
+          expect(h.sql().match(/ALTER LOGIN/g)).toHaveLength(1);
+          expect(h.sql()).not.toMatch(/RESTORE DATABASE|BACKUP DATABASE|GRANT SELECT|INSERT INTO/);
+          const after = (await current()).body;
+          expect(after.failedUpgrade).toMatchObject({ failedRunId, backupId });
+          expect(after.upgrade).toBeUndefined();
+          expect(after.lastUpgrade).toBeUndefined();
+          expect((await close()).body.receipt.status).toBe('not_accepted');
+          expect((await upgrade()).body.receipt.status).toBe('pending');
+        } finally { vi.useRealTimers(); }
+      });
+
+      it('没有新迁移时单独补业务 SELECT，保留原网页读表范围，不能附带写权或重放', async () => {
+        const h = await initialized();
+        const original = h.create.getMockImplementation()!;
+        running(h);
+        let applied = false;
+        h.create.mockImplementation(input => {
+          if (input.includes('CDS_BUSINESS_READS_OK')) { applied = true; return { exitCode: 0, stdout: 'CDS_BUSINESS_READS_OK', stderr: '' }; }
+          const r = original(input);
+          if (input.includes('CDS_SCHEMA_OK')) r.stdout = 'CDS_C:Prize:Id\n' + (applied ? 'CDS_R:Prize\n' : '') + r.stdout;
+          return r;
+        });
+        const before = previewReadGrants(h.stateService, h.entry, args.resourceId);
+        const action = { readTables: ['dbo.Prize'] };
+        expect((await maintain('reads', action, badProject)).status).toBe(403);
+        for (const input of [{ ...action, sql: 'GRANT' }, { readTables: ['dbo.Activity'] }, { readTables: ['dbo.Unknown'] },
+          { readTables: ['dbo.Prize; DELETE'] }, { ...action, commitSha: 'f'.repeat(40) }]) {
+          expect((await maintain('reads', input)).body.receipt.status).toBe('not_accepted');
+        }
+        const submitted = await maintain('reads', action);
+        expect(submitted.body.receipt.status).toBe('pending');
+        expect(applied).toBe(false);
+        const done = await approve(submitted.body.request.id, 'session');
+        expect(done.request.approvedScope).toBe('once');
+        expect(done.receipt.verification).toEqual({ kind: 'sqlserver_reads', added: 1 });
+        expect(previewReadGrants(h.stateService, h.entry, args.resourceId)).toEqual(before);
+        expect(h.sql()).toContain('GRANT SELECT ON OBJECT::[dbo].[Prize]');
+        expect(h.sql()).not.toMatch(/GRANT (UPDATE|INSERT|DELETE)|ALTER LOGIN|CREATE LOGIN/);
+        const read = await request(server!, 'GET', schemaUrl, undefined, project);
+        expect(read.body.authorizedTables).toEqual([...args.readTables, 'dbo.Prize']);
+        expect((await maintain('reads', action)).body.receipt.status).toBe('not_accepted');
+      });
+
+      it.each(['通过', '清理槽占满通过', '慢清理通过', '回收定时器失败', '清理失败', '镜像切换', 'CNB 通过', 'CNB 摘要不符', 'CNB 无权读取'])('独立样本工具%s，批准只生效一次，按真实撤权和数量回执', async mode => {
+        const h = await initialized();
+        const cnb = mode.startsWith('CNB');
+        const repository = 'docker.cnb.cool/team/demo/api';
+        const digest = 'sha256:' + 'c'.repeat(64);
+        const app = (cnb ? repository : 'registry/api') + ':sha-' + sha;
+        if (cnb) h.entry.profileOverrides = { [args.profileId]: { dockerImage: app } };
+        running(h, app);
+        const original = h.create.getMockImplementation()!;
+        let rows = 1, launched = 0, pulls = 0, image = imageId, canRevoke = mode !== '清理失败';
+        const response = (stdout = '') => ({ exitCode: 0, stdout, stderr: '' });
+        h.shell.addResponsePattern(/^docker image inspect .* 'registry\/api:preview-data-d{40}'$/, () =>
+          response(JSON.stringify([image, ['dotnet', 'Demo.PreviewData.dll'], sha, null])));
+        if (cnb) {
+          h.shell.addResponsePattern(/^docker image inspect .* 'docker\.cnb\.cool\/team\/demo\/api:sha-d{40}'$/, () => response(imageId));
+          h.shell.addResponsePattern(/^docker image inspect .* 'docker\.cnb\.cool\/team\/demo\/api:preview-data-d{40}'$/, () =>
+            response(JSON.stringify([image, ['dotnet', 'Demo.PreviewData.dll'], sha, null,
+              [repository + '@' + (mode === 'CNB 摘要不符' ? imageId : digest)]])));
+          h.shell.addResponsePatternFirst(/^python3 -c .*manifest/s, (_, opts) => {
+            const input = JSON.parse(String(opts?.stdin));
+            if (input.image !== repository + ':preview-data-' + sha || input.auth !== null) throw Error('Unexpected registry scope');
+            if (input.pull) pulls++;
+            return response(JSON.stringify({ code: mode === 'CNB 无权读取' ? 'registry_denied' : 'registry_ok', bytes: 1, sha256: 'c'.repeat(64) }));
+          });
+        }
+        h.shell.addResponsePattern(/^docker network create --internal cds-example-/, () => response('8'.repeat(64)));
+        const cleanups: string[] = [];
+        let exhausted = 0;
+        h.shell.addResponsePattern(/^docker network (connect|disconnect|rm) /, (match, opts) => {
+          if (match[1] === 'connect') return opts?.beforeStart ? response() : { ...response(), exitCode: 1 };
+          if (mode === '清理槽占满通过') {
+            if (opts?.executionPurpose === 'temporary-cleanup') {
+              exhausted++;
+              throw new OperationExecutionError(match[1] === 'disconnect' ? 'capacity' : 'deadline');
+            }
+            if (!opts?.beforeStart) return { ...response(), exitCode: 1 };
+          } else if (opts?.executionPurpose !== 'temporary-cleanup') return { ...response(), exitCode: 1 };
+          if (mode === '慢清理通过' && match[1] === 'disconnect') vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 121000 });
+          cleanups.push(match[1]);
+          return response();
+        });
+        h.shell.addResponsePattern(/^docker run --rm -i --pull=never /, (match, opts) => {
+          const cmd = match.input || '';
+          if (!cmd.includes('dotnet Demo.PreviewData.dll examples') || cmd.includes('Password=')
+              || !opts?.stdin?.includes('User ID=cds_example_') || opts.stdin.includes('cds_migrate_')) return { ...response(), exitCode: 1 };
+          launched++;
+          rows += 33;
+          return response('Goose AssemblyVersion=1.2.3.4 examples 已提交');
+        });
+        h.create.mockImplementation(input => {
+          if (input.includes('CDS_EXAMPLE_TIMER')) return response(mode === '回收定时器失败' ? '' : 'CDS_EXAMPLE_TIMER');
+          if (input.includes('CDS_EXAMPLE_COUNT:')) return response('CDS_EXAMPLE_COUNT:' + rows);
+          if (input.includes('CDS_EXAMPLE_GRANTED')) return response('CDS_EXAMPLE_GRANTED');
+          if (input.includes('CDS_EXAMPLE_REVOKED')) return response(canRevoke ? 'CDS_EXAMPLE_REVOKED' : '');
+          return original(input);
+        });
+        const submit = () => maintain('examples', { insertTables: ['dbo.Activity'], expectedRows: 33,
+          toolBuild: cnb ? { digest, dll: 'Demo.PreviewData.dll' } : null });
+        const requested = await submit();
+        expect(requested.body.receipt.status).toBe('pending');
+        expect(launched).toBe(0);
+        expect(pulls).toBe(0);
+        if (mode === '镜像切换') image = 'sha256:' + '4'.repeat(64);
+        const done = await approve(requested.body.request.id, 'session').finally(() => {
+          if (mode === '慢清理通过') vi.useRealTimers();
+        });
+        expect(done.request.approvedScope).toBe('once');
+        expect(h.stored()).not.toContain('Sp9!');
+        if (mode === '回收定时器失败') {
+          expect(done.receipt.code).toBe('sqlserver_examples_timer');
+          expect(launched).toBe(0);
+          expect(h.sql()).not.toContain('CREATE LOGIN');
+          expect((await request(server!, 'GET', schemaUrl, undefined, project)).body.example).toBeUndefined();
+          expect((await submit()).body.receipt.status).toBe('pending');
+          return;
+        }
+        if (cnb && mode !== 'CNB 通过') {
+          expect(done.request.status).toBe('failed');
+          expect(h.sql()).not.toContain('GRANT SELECT, INSERT');
+          expect(launched).toBe(0);
+          expect((await request(server!, 'GET', schemaUrl, undefined, project)).body.example).toBeUndefined();
+          return;
+        }
+        expect(pulls).toBe(cnb ? 1 : 0);
+        if (mode === '镜像切换') {
+          expect(launched).toBe(0);
+          expect(done.request.status).toBe('failed');
+          return;
+        }
+        expect(launched).toBe(1);
+        expect(h.sql()).toContain('GRANT SELECT, INSERT ON OBJECT::[dbo].[Activity]');
+        expect(h.sql()).not.toContain('GRANT SELECT, INSERT ON OBJECT::[dbo].[Extend]');
+        expect(h.sql()).toContain('DROP LOGIN');
+        if (mode.endsWith('通过')) expect(done.receipt.verification).toEqual({ kind: 'sqlserver_examples', rows: 33, revoked: true });
+        else expect(done.receipt.status).toBe('unknown');
+        expect((await submit()).body.receipt.code).toBe('sqlserver_examples_pending');
+        if (mode === '清理失败') {
+          const { startedAt } = (await request(server!, 'GET', schemaUrl, undefined, project)).body.example;
+          const retire = () => maintain('retire', { startedAt });
+          expect((await retire()).body.receipt.status).toBe('not_accepted');
+          vi.useFakeTimers({ toFake: ['Date'], now: startedAt + 301000 });
+          try {
+            canRevoke = true;
+            const cleaned = await approve((await retire()).body.request.id);
+            expect(cleaned.receipt.verification).toEqual({ kind: 'sqlserver_example_retired', revoked: true });
+            expect((await submit()).body.receipt.code).toBe('sqlserver_examples_pending');
+            expect((await upgrade()).body.receipt.status).toBe('pending');
+          } finally { vi.useRealTimers(); }
+        }
+        expect(launched).toBe(1);
+        expect(cleanups).toEqual(['disconnect', 'rm']);
+        if (mode === '清理槽占满通过') expect(exhausted).toBe(2);
+        if (cnb || mode === '慢清理通过' || mode === '清理槽占满通过') return;
+        // A -> B -> A must not replay either a completed or a retired attempt.
+        const next = 'f'.repeat(40);
+        const imageB = 'registry/api:sha-' + next;
+        h.entry.profileOverrides = { [args.profileId]: { dockerImage: imageB } };
+        running(h, imageB, next);
+        h.shell.addResponsePattern(/^docker image inspect .* 'registry\/api:sha-f{40}'$/, () => response(imageId));
+        h.shell.addResponsePattern(/^docker image inspect .* 'registry\/api:preview-data-f{40}'$/, () =>
+          response(JSON.stringify([imageId, ['dotnet', 'Demo.PreviewData.dll'], next, null])));
+        const b = await maintain('examples', { commitSha: next, insertTables: ['dbo.Activity'], expectedRows: 33, toolBuild: null });
+        expect(b.body.receipt.status).toBe('pending');
+        expect((await approve(b.body.request.id)).receipt.verification?.rows).toBe(33);
+        h.entry.profileOverrides = {};
+        running(h);
+        expect((await submit()).body.receipt.code).toBe('sqlserver_examples_pending');
+        expect((await request(server!, 'GET', schemaUrl, undefined, project)).body.example).toMatchObject({
+          commitSha: sha, status: mode === '清理失败' ? 'retired' : 'completed',
+        });
+        expect(launched).toBe(2);
+      });
+
+      it('样本申请禁止自带镜像、命令、全库写或复用迁移账号，缺少工具不能发单', async () => {
+        const h = await initialized();
+        const params = { insertTables: ['dbo.Activity'], expectedRows: 33, toolBuild: null };
+        expect((await request(server!, 'POST', endpoint, {
+          opId: 'database.sqlserver-examples', args: { ...library, ...params },
+        }, project)).status).toBe(400);
+        expect((await maintain('examples', params)).body.receipt.code).toBe('sqlserver_target_changed');
+        running(h);
+        expect((await maintain('examples', params, badProject)).status).toBe(403);
+        for (const extra of [{ image: 'image' }, { command: 'pilot' }, { expectedRows: 0 }, { insertTables: ['dbo.*'] },
+          { login: 'migration' }, { insertTables: ['dbo.__EFMigrationsHistory'] }]) {
+          expect((await maintain('examples', { ...params, ...extra })).body.receipt.status).toBe('not_accepted');
+        }
+        expect((await maintain('examples', params)).body.receipt.code).toBe('sqlserver_examples_unavailable');
+        expect(h.sql()).not.toMatch(/CREATE LOGIN|ALTER LOGIN|GRANT |BACKUP /);
+      });
 
       it('已绑定库增量：只读核验限定项目和库，不返回行、密码、登录 SID 或私有记录', async () => {
         const h = await initialized();

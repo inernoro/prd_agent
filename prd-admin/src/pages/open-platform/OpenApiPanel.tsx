@@ -97,7 +97,7 @@ export default function OpenApiPanel({ onActionsReady }: { onActionsReady?: (a: 
     <div data-tour-id="open-api-root" className="h-full min-h-0 flex flex-col gap-4" style={{ overflowY: 'auto', overscrollBehavior: 'contain' }}>
       {/* 概览：说明 + 指标 */}
       <div className="flex flex-col lg:flex-row gap-3">
-        <GlassCard className="p-4 flex items-start gap-3 flex-1">
+        <GlassCard className="p-4 flex items-start gap-3 flex-1 max-md:py-1">
           <Plug size={18} className="text-token-secondary mt-0.5 shrink-0" />
           <div className="text-[13px] text-token-secondary leading-relaxed">
             <div className="font-medium text-token-primary mb-1">开放接口 · OpenAI 兼容对外网关</div>
@@ -123,7 +123,7 @@ export default function OpenApiPanel({ onActionsReady }: { onActionsReady?: (a: 
       ) : (
         <>
           <div className="flex items-center gap-2">
-            <div className="relative flex-1 max-w-xs">
+            <div className="relative flex-1 max-w-xs min-w-0">
               <Search size={14} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-token-muted" />
               <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="搜索 Key / 客户…"
                 className="w-full bg-token-nested border border-token-subtle rounded-lg pl-8 pr-3 py-1.5 text-xs text-token-primary focus:outline-none focus:border-[var(--border-hover)]" />
@@ -131,7 +131,7 @@ export default function OpenApiPanel({ onActionsReady }: { onActionsReady?: (a: 
             <span className="text-token-muted text-xs">{filtered.length} / {rows.length}</span>
           </div>
 
-          <div className="grid gap-3" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(330px, 1fr))' }}>
+          <div className="grid gap-3" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(min(330px, 100%), 1fr))' }}>
             {filtered.map((r) => <KeyCard key={r.keyId} r={r} onManage={() => setDetail(r)} />)}
           </div>
         </>
@@ -167,7 +167,7 @@ function KeyCard({ r, onManage }: { r: BindingRow; onManage: () => void }) {
   const extra = Math.max(0, r.chatModels.length - 1);
   const quotaPct = r.dailyTokenQuota ? Math.min(100, Math.round((r.todayTokens / r.dailyTokenQuota) * 100)) : null;
   return (
-    <GlassCard className="p-4 flex flex-col gap-3 transition-colors hover-border-token">
+    <GlassCard className="p-4 flex flex-col gap-3 transition-colors hover-border-token max-md:px-0">
       <div className="flex items-center gap-2.5">
         <div className="w-8 h-8 rounded-lg flex items-center justify-center text-[13px] font-semibold shrink-0"
           style={{ background: `${color}26`, color }}>{(r.name || '?').slice(0, 1).toUpperCase()}</div>
@@ -290,7 +290,7 @@ function KeyDetailDrawer({ row, chatOptions, imageOptions, onClose, onSaved }: {
               <span className="text-token-muted">今日 {totalToday}</span>
             </div>
           </div>
-          <button className="text-token-muted hover-text-primary -mr-1 mt-0.5" onClick={onClose}><X size={18} /></button>
+          <button className="text-token-muted hover-text-primary -mr-1 mt-0.5 max-md:grid max-md:size-11 max-md:place-items-center max-md:shrink-0" aria-label="关闭" onClick={onClose}><X size={18} /></button>
         </div>
 
         {/* Segmented tabs */}
@@ -324,7 +324,7 @@ function KeyDetailDrawer({ row, chatOptions, imageOptions, onClose, onSaved }: {
               </Section>
 
               <Section title="调用限额" hint="留空 = 不限。超限返回 429 + Retry-After / X-RateLimit-*">
-                <div className="grid grid-cols-3 gap-3">
+                <div className="grid md:grid-cols-3 gap-3">
                   <NumField label="每分钟" unit="次" value={rate} onChange={setRate} />
                   <NumField label="每日请求" unit="次" value={dayReq} onChange={setDayReq} />
                   <NumField label="每日 token" unit="tok" value={dayTok} onChange={setDayTok} />

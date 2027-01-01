@@ -113,7 +113,7 @@ jobs:
 
   # 验证与打包并行，任何一个失败 publish 都不会运行，也就不会有可部署的 sha 镜像。
   tests:
-    name: Test CDS (${{ matrix.shard }}/5)
+    name: Test CDS (${{ matrix.shard }})
     needs: prepare
     if: needs.prepare.outputs.reuse != 'true'
     runs-on: ubuntu-24.04
@@ -123,7 +123,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5]
+        # 设计工作台的整套浏览器用例独占一个必过任务，其余用例继续分五片。
+        shard: [1, 2, 3, 4, 5, workspace]
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -171,7 +172,15 @@ jobs:
           time timeout 120 google-chrome --headless=new --no-sandbox --disable-gpu --dump-dom about:blank > /dev/null
 
       - name: Test CDS before publishing executable artifacts
-        run: pnpm -C cds exec vitest run --shard=${{ matrix.shard }}/5
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          workspace=tests/web/design-v2-workspace.test.ts
+          if [[ "$SHARD" == workspace ]]; then
+            pnpm -C cds exec vitest run "$workspace"
+          else
+            pnpm -C cds exec vitest run --shard="$SHARD/5" --exclude="$workspace"
+          fi
 
   web-verification:
     name: Type-check CDS and web

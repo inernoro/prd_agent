@@ -829,18 +829,18 @@ export function PlatformsPage({ section = 'provider' }: { section?: PlatformSect
               <col style={{ width: '21%' }} />
               <col style={{ width: '18%' }} />
               <col style={{ width: '16%' }} />
-              <col style={{ width: '10%' }} />
-              <col style={{ width: '11%' }} />
+              <col className="a3-col-pv-models" style={{ width: '10%' }} />
+              <col className="a3-col-pv-calls" style={{ width: '11%' }} />
               <col style={{ width: '7%' }} />
-              <col style={{ width: 224 }} />
+              <col style={{ width: 200 }} />
             </colgroup>
             <thead>
               <tr>
                 <th>供应方</th>
                 <th>当前生效密钥</th>
                 <th>最近验证</th>
-                <th>型号</th>
-                <th className="a3-r">24 小时调用</th>
+                <th className="a3-col-pv-models">型号</th>
+                <th className="a3-r a3-col-pv-calls">24 小时调用</th>
                 <th>状态</th>
                 <th />
               </tr>
@@ -920,7 +920,7 @@ export function PlatformsPage({ section = 'provider' }: { section?: PlatformSect
                             {verifyMeta ? <small>{verifyMeta}</small> : null}
                           </div>
                         </td>
-                        <td>
+                        <td className="a3-col-pv-models">
                           {!row.ov && modelsState === 'error' ? (
                             <span className="a3-err a3-small">模型信息加载失败</span>
                           ) : !row.ov && modelsState === 'loading' ? (
@@ -934,7 +934,7 @@ export function PlatformsPage({ section = 'provider' }: { section?: PlatformSect
                             <span className="a3-num">{row.modelCount} 个型号</span>
                           )}
                         </td>
-                        <td className="a3-r a3-keep">
+                        <td className="a3-r a3-keep a3-col-pv-calls">
                           {row.calls24h && row.calls24h > 0 ? (
                             <div className="a3-vcell">
                               <span className="a3-num">{fmtCalls(row.calls24h)} 次</span>

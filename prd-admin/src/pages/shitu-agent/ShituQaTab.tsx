@@ -4,6 +4,7 @@ import {
   AlertCircle, Loader2,
 } from 'lucide-react';
 import { connectSse } from '@/lib/useSseStream';
+import { useIsMobile } from '@/hooks/useBreakpoint';
 import { SHITU_QA_STREAM_URL } from '@/services';
 import type { ShituCategoryKey, ShituQaReferencePayload } from '@/services';
 import { Button } from '@/components/design/Button';
@@ -28,6 +29,7 @@ interface ChatMessage {
 }
 
 export function ShituQaTab({ categoryKey, categoryLabel, storeId, exampleQuestions, onModelChange }: Props) {
+  const mobile = useIsMobile();
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [input, setInput] = useState('');
   const [phaseHint, setPhaseHint] = useState<string | null>(null);
@@ -175,7 +177,7 @@ export function ShituQaTab({ categoryKey, categoryLabel, storeId, exampleQuestio
 
   return (
     <div className="flex-1 min-h-0 flex flex-col">
-      <div className="shrink-0 py-2 flex items-center gap-2 text-[11px] text-token-secondary">
+      <div className="shrink-0 py-2 max-md:py-0 flex items-center gap-2 text-[11px] max-md:text-xs text-token-secondary">
         <Sparkles className="w-3.5 h-3.5 text-token-muted" />
         <span>{categoryLabel} · 严格 RAG 问答</span>
         {phaseHint && (
@@ -188,14 +190,14 @@ export function ShituQaTab({ categoryKey, categoryLabel, storeId, exampleQuestio
           </>
         )}
         <div className="flex-1" />
-        <Button variant="ghost" onClick={startNewSession} className="!h-6 !px-2 !text-[11px]" disabled={isStreaming}>
+        <Button variant="ghost" onClick={startNewSession} className="mobile-tap-target !h-6 !px-2 md:!text-[11px] max-md:!text-[13px]" disabled={isStreaming}>
           <MessageSquarePlus className="w-3 h-3 mr-1" /> 新对话
         </Button>
       </div>
 
       <div
         ref={scrollRef}
-        className="flex-1 px-4 py-4 flex flex-col gap-4"
+        className="flex-1 px-4 py-4 max-md:px-1 max-md:py-2 flex flex-col gap-4"
         style={{ minHeight: 0, overflowY: 'auto', overscrollBehavior: 'contain' }}
       >
         {messages.length === 0 ? (
@@ -211,20 +213,21 @@ export function ShituQaTab({ categoryKey, categoryLabel, storeId, exampleQuestio
             value={input}
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={onComposerKeydown}
-            rows={3}
-            placeholder={`就「${categoryLabel}」提问…（Cmd/Ctrl+Enter 发送）`}
-            className="w-full bg-transparent border-0 px-3 py-2.5 text-sm text-token-primary placeholder-token-muted focus:outline-none resize-none"
+            rows={mobile ? 2 : 3}
+            aria-label={`就「${categoryLabel}」提问`}
+            placeholder={mobile ? `就「${categoryLabel}」提问…` : `就「${categoryLabel}」提问…（Cmd/Ctrl+Enter 发送）`}
+            className="w-full bg-transparent border-0 px-3 py-2.5 text-sm max-md:text-base text-token-primary placeholder-token-muted focus:outline-none resize-none"
             disabled={isStreaming}
           />
           <div className="flex items-center gap-2 px-2 py-2 border-t border-token-subtle">
-            <span className="text-[10px] text-token-muted flex-1">自动挂载当前分类知识库，知识库无内容时会明确告知</span>
+            <span className="text-[10px] text-token-muted flex-1 max-md:text-xs max-md:text-token-secondary">{mobile ? '仅查当前分类的知识库' : '自动挂载当前分类知识库，知识库无内容时会明确告知'}</span>
             {isStreaming ? (
-              <Button onClick={abort} variant="ghost" className="!h-7 !px-2.5 !text-[11px]">
+              <Button onClick={abort} variant="ghost" className="mobile-tap-compact md:!h-7 max-md:!h-[34px] !px-2.5 md:!text-[11px] max-md:!text-[13px]">
                 <StopCircle className="w-3 h-3 mr-1" />
                 中止
               </Button>
             ) : (
-              <Button onClick={() => void send()} disabled={!input.trim()} variant="primary" className="!h-7 !px-3 !text-[11px]">
+              <Button onClick={() => void send()} disabled={!input.trim()} variant="primary" className="mobile-tap-compact md:!h-7 max-md:!h-[34px] !px-3 md:!text-[11px] max-md:!text-[13px]">
                 <Send className="w-3 h-3 mr-1" /> 发送
               </Button>
             )}
@@ -246,12 +249,12 @@ function Welcome({
 }) {
   const samples = exampleQuestions.length > 0 ? exampleQuestions : [`${categoryLabel}有哪些要点？`];
   return (
-    <div className="flex-1 flex flex-col items-center justify-center text-center max-w-xl mx-auto px-4 py-8">
-      <div className="w-12 h-12 rounded-full bg-sky-500/10 flex items-center justify-center mb-4">
+    <div className="flex-1 flex flex-col items-center justify-center text-center max-w-xl mx-auto px-4 py-8 max-md:w-full max-md:px-2 max-md:py-2">
+      <div className="w-12 h-12 rounded-full bg-sky-500/10 flex items-center justify-center mb-4 max-md:[@media(max-height:640px)]:hidden">
         <Sparkles className="w-6 h-6 text-[color:var(--accent-fg-blue)]" />
       </div>
       <h2 className="text-lg font-semibold text-token-primary mb-1.5">识途 · {categoryLabel}</h2>
-      <p className="text-sm text-token-secondary mb-6 leading-relaxed">
+      <p className="text-sm text-token-secondary mb-6 leading-relaxed max-md:mb-3">
         基于当前分类知识库的严格 RAG 问答。只回答资料覆盖到的内容；没有就明说，不杜撰。
       </p>
       <div className="w-full grid grid-cols-1 sm:grid-cols-2 gap-2">
@@ -260,7 +263,7 @@ function Welcome({
             key={q}
             type="button"
             onClick={() => onPick(q)}
-            className="text-left rounded-xl bg-token-nested hover-bg-soft hover-border-token transition px-3 py-2.5"
+            className="mobile-tap-target text-left rounded-xl bg-token-nested hover-bg-soft hover-border-token transition px-3 py-2.5"
           >
             <div className="text-[12px] text-token-primary line-clamp-2">{q}</div>
           </button>

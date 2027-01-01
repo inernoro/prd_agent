@@ -5,6 +5,13 @@
   gap: 16px;
   padding: 20px 32px 32px;
   min-width: 0;
+  max-width: 100%;
+  overflow-x: hidden;
+}
+
+.a3-subpage-body > * {
+  min-width: 0;
+  max-width: 100%;
 }
 
 .a3-provider-maint {

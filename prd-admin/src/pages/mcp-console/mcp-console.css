@@ -229,12 +229,22 @@ button.mcp-client-activity:hover { color: var(--accent-primary); text-decoration
 }
 @media (max-width: 767px) {
   .mcp-console { padding: 0 6px 20px; gap: 10px; }
-  .mcp-status-strip { padding: 10px 12px; }
+  .mcp-status-strip { padding: 0; background: transparent; gap: 0; }
+  .mcp-status-metrics { gap: 12px; font-size: 13px; }
+  .mcp-status-metrics button, .mcp-client-col-right button.mcp-client-activity {
+    min-height: 44px; min-width: 44px; font-size: 13px;
+  }
+  .mcp-strip-copy { min-height: 44px; background: transparent; font-size: 13px; }
   .mcp-status-endpoint code { max-width: 190px; }
-  .mcp-list-toolbar { gap: 8px; }
+  .mcp-list-toolbar { gap: 4px; }
+  .mcp-list-toolbar .mcp-select-all { min-height: 44px; padding: 0 2px 0 16px; }
   .mcp-search { min-width: 0; width: auto; max-width: none; flex: 1; border-radius: var(--radius-control); }
-  .mcp-search input { height: 42px; font-size: 16px; }
+  .mcp-search input { height: 44px; font-size: 16px; }
   .mcp-search input::placeholder { font-size: 14px; }
+  @media (max-width: 389px) {
+    .mcp-list-toolbar .mcp-search { flex: 1 0 100%; order: -1; }
+    .mcp-list-toolbar .mcp-select-all { margin-right: auto; }
+  }
   .mcp-mobile-filters { display: grid; gap: 12px; padding: 0 20px 20px; }
   .mcp-mobile-filters .mcp-filter-pills { width: 100%; justify-content: space-between; }
   .mcp-mobile-filters .mcp-filter-pill { flex: 1; justify-content: center; min-height: 40px; font-size: 13px; }
@@ -243,9 +253,10 @@ button.mcp-client-activity:hover { color: var(--accent-primary); text-decoration
   .mcp-client-row { padding: 12px 4px; border-radius: 0; }
   .mcp-client-row[data-selected=true] { padding-inline: 8px; border-radius: var(--radius-item); }
   .mcp-client-grid { grid-template-columns: minmax(0, 1fr); gap: 6px; }
-  .mcp-client-col-scope { grid-column: 1; padding-left: 26px; }
-  .mcp-client-col-right { grid-column: 1; grid-row: auto; justify-content: space-between; padding-left: 26px; }
-  .mcp-row-actions button { min-height: 36px; font-size: 13px; }
+  .mcp-client-col-main { gap: 6px; }
+  .mcp-client-col-scope { grid-column: 1; padding-left: 50px; }
+  .mcp-client-col-right { grid-column: 1; grid-row: auto; justify-content: space-between; padding-left: 50px; flex-wrap: wrap; }
+  .mcp-row-actions button { min-height: 36px; min-width: 44px; font-size: 13px; }
   .mcp-client-heading strong { font-size: 14.5px; line-height: 1.4; }
   .mcp-bulk-bar { flex-direction: column; align-items: stretch; }
   .mcp-bulk-actions { margin-left: 0; justify-content: flex-end; }
