@@ -263,6 +263,8 @@ jobs:
               - '.github/workflows/web-latest-pages.yml'
               - 'scripts/lib/release-artifacts.py'
               - 'scripts/lib/static-release.sh'
+              - 'scripts/lib/static-asset-retention.py'
+              - 'scripts/tests/test_static_asset_retention.py'
               - 'scripts/lib/gateway-bind-mount.sh'
               - 'scripts/lib/production-runtime-rollback.py'
               - 'scripts/prd-agent-public-surface-smoke.py'
@@ -527,6 +529,24 @@ jobs:
 
       - name: Static release layout
         run: sh scripts/tests/static-release-layout.test.sh
+
+      - name: Static compatibility window and XFS reclamation
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/tests/test_static_asset_retention.py
+          if ! command -v mkfs.xfs >/dev/null; then
+            sudo apt-get -q update
+            sudo apt-get -q install -y --no-install-recommends xfsprogs
+          fi
+          work="$(mktemp -d "$RUNNER_TEMP/map-static.XXXXXXXX")"
+          mkdir "$work/fs"
+          trap 'if mountpoint -q "$work/fs"; then sudo umount "$work/fs"; fi; rm -f "$work/xfs.img"; rmdir "$work/fs" "$work"' EXIT
+          truncate -s 512M "$work/xfs.img"
+          mkfs.xfs -q -m reflink=1 "$work/xfs.img"
+          sudo mount -t xfs -o loop,nodev,nosuid,noexec "$work/xfs.img" "$work/fs"
+          sudo chown "$(id -u):$(id -g)" "$work/fs"
+          STATIC_TEST_XFS="$work/fs" python3 scripts/tests/prd-agent-static-retention.test.py
 
       - name: Production disk governance regression
         run: |
