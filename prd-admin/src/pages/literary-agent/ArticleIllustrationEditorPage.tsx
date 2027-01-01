@@ -982,9 +982,10 @@ export default function ArticleIllustrationEditorPage({ workspaceId }: { workspa
   // 所有提示词（只有用户模板）
   const allPrompts = userPrompts;
 
-  // 自动保存：3秒防抖（仅在允许编辑时启用；当前页面已移除手动编辑入口，保留逻辑以兼容未来扩展）
+  // 详情回填和上传都会改变页面正文，只有与服务端确认值不同的编辑才需要自动保存。
   const debouncedArticleContent = useDebounce(articleContent, 3000);
-  const pendingArticleSave = useRef(Promise.resolve());
+  const confirmedArticleRef = useRef<string>();
+  const pendingArticleSave = useRef(Promise.resolve(true));
 
   // 加载工作空间数据
   useEffect(() => {
@@ -1268,6 +1269,7 @@ export default function ArticleIllustrationEditorPage({ workspaceId }: { workspa
           return;
         }
         const content = ws.articleContent || '';
+        confirmedArticleRef.current = content;
         setArticleContent(content);
         setArticleWithMarkers(ws.articleContentWithMarkers || '');
         setArticleWithImages('');
@@ -1451,52 +1453,62 @@ export default function ArticleIllustrationEditorPage({ workspaceId }: { workspa
 
   const isBusy = generating || markerStreaming;
 
+  const saveArticle = useCallback((text: string, upload = false) => {
+    const revision = articleMutationVersionRef.current;
+    // 排到队首才比较。前一笔上传可能刚得到确认，或用户在等待期间又撤销了编辑。
+    const pending = pendingArticleSave.current.then(async () => {
+      if (!upload && (revision !== articleMutationVersionRef.current || text === confirmedArticleRef.current)) return true;
+      try {
+        const result = await updateVisualAgentWorkspace({
+          id: workspaceId,
+          articleContent: text,
+          idempotencyKey: `${upload ? 'upload' : 'save'}-article-${workspaceId}-${Date.now()}`,
+        });
+        const saved = result.success && result.data?.workspace;
+        if (saved && saved.id === workspaceId && saved.articleContent === text) {
+          confirmedArticleRef.current = text;
+          return true;
+        }
+      } catch {
+        // 请求中断时也无法确认是否已写入，按未确认处理。
+      }
+      confirmedArticleRef.current = undefined;
+      toast.error('草稿保存未确认', '请保留原文，核对网络后重试。');
+      return false;
+    });
+    pendingArticleSave.current = pending;
+    return pending;
+  }, [workspaceId]);
+
   useEffect(() => {
     if (!debouncedArticleContent || debouncedArticleContent !== articleContent || !workspaceId || phase !== 1 || isBusy) return;
-    pendingArticleSave.current = pendingArticleSave.current.then(async () => {
-      try {
-        await updateVisualAgentWorkspace({
-          id: workspaceId,
-          articleContent: debouncedArticleContent,
-          idempotencyKey: `save-article-${workspaceId}-${Date.now()}`,
-        });
-      } catch (error) {
-        console.error('自动保存失败:', error);
-      }
-    });
-  }, [articleContent, debouncedArticleContent, isBusy, phase, workspaceId]);
+    void saveArticle(debouncedArticleContent);
+  }, [articleContent, debouncedArticleContent, isBusy, phase, saveArticle, workspaceId]);
 
-  // 文件上传处理
+  const uploadArticle = useCallback(async (file: File) => {
+    let text: string;
+    try {
+      text = await file.text();
+    } catch {
+      toast.error('文件读取失败');
+      return;
+    }
+    articleMutationVersionRef.current += 1;
+    setArticleContent(text);
+    setUploadedFileName(file.name);
+    if (await saveArticle(text, true)) setPhase(1);
+  }, [saveArticle]);
+
   const handleFileUpload = useCallback(async (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     if (!file) return;
-
-    const fileName = file.name;
-
-    try {
-      const text = await file.text();
-      articleMutationVersionRef.current += 1;
-      setArticleContent(text);
-      setUploadedFileName(fileName);
-
-      // 保存到后端（提交型操作：会触发 version++，清空后续阶段）
-      await updateVisualAgentWorkspace({
-        id: workspaceId,
-        articleContent: text,
-        idempotencyKey: `upload-article-${workspaceId}-${Date.now()}`,
-      });
-
-      // 上传后直接进入编辑模式并启用预览
-      setPhase(1); // Editing
-    } catch {
-      toast.error('文件读取失败');
-    }
+    await uploadArticle(file);
 
     // 重置 input，允许重新上传同一文件
     if (fileInputRef.current) {
       fileInputRef.current.value = '';
     }
-  }, [workspaceId]);
+  }, [uploadArticle]);
 
   // 点击上传按钮
   const handleUploadClick = useCallback(() => {
@@ -1531,25 +1543,8 @@ export default function ArticleIllustrationEditorPage({ workspaceId }: { workspa
       return;
     }
 
-    try {
-      const text = await file.text();
-      articleMutationVersionRef.current += 1;
-      setArticleContent(text);
-      setUploadedFileName(file.name);
-
-      // 保存到后端
-      await updateVisualAgentWorkspace({
-        id: workspaceId,
-        articleContent: text,
-        idempotencyKey: `upload-article-${workspaceId}-${Date.now()}`,
-      });
-
-      // 上传后直接进入编辑模式
-      setPhase(1); // Editing
-    } catch {
-      toast.error('文件读取失败');
-    }
-  }, [workspaceId]);
+    await uploadArticle(file);
+  }, [uploadArticle]);
 
   // 进入预览阶段（保留 phase=editing，表示“已上传可生成标记”）
   const handleEnterPreview = useCallback(() => {
@@ -1644,6 +1639,7 @@ export default function ArticleIllustrationEditorPage({ workspaceId }: { workspa
         } else if (chunk.type === 'finalizing') {
           setRawMarkerOutput(prev => prev + '\n\n标记生成完成，正在保存…');
         } else if (chunk.type === 'done' && chunk.fullText) {
+          confirmedArticleRef.current = articleContent;
           const extracted = extractMarkers(chunk.fullText);
           setArticleWithMarkers(chunk.fullText);
           setMarkers(extracted);

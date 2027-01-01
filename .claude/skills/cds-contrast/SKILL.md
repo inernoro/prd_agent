@@ -1,7 +1,7 @@
 ---
 name: cds-contrast
-version: 1.6.0
-description: "视觉对照先行界面改造技能（主命令 /cds-contrast，别名：/cds-compare、/cds-before-after、「对照改造」、「先对照再改」、「出对照组草稿」、「去横线改造」、「全面体检页面并给改造方案待拍板」）。凡用户要求体检既有页面并给出改造方案待审阅拍板（或拍板前不改正式前端源码），首轮默认直接走本技能产出可打开的「左现状 Before / 右改造后 After」1:1 同壳双列可视化对照画布，严禁用纯文字 Markdown 方案替代或诱导跳过对照直接改码。先对真实线上或本地页面做四视口（375x812 移动 / 960x720 窄桌面 / 1440x900 标准桌面 / 1920x1080 超宽屏）浅深双主题与同类兄弟页只读体验走查，把发现的边框套娃、横竖分割线、顶栏高度/纯图标失衡、滚动条跳变与交互缺陷绘制成严格 1:1 双列对照画布，内置右下安全区「隐去问题红标 / 隐去改版绿标」与「切换深浅主题」双开关（Reviewer Tips），经智能体两轮肉眼自审与人类拍板后再动业务源码。支持 CDS 设计草稿纸张（BRD-*）与离线单文件双列对照 HTML 双模式，外部无 CDS 项目同样开箱可用。"
+version: 1.7.0
+description: "视觉对照先行界面改造技能（主命令 /cds-contrast，别名：/cds-compare、/cds-before-after、「对照改造」、「先对照再改」、「出对照组草稿」、「去横线改造」、「全面体检页面并给改造方案待拍板」）。凡用户要求体检既有页面并给出改造方案待审阅拍板（或拍板前不改正式前端源码），首轮默认直接走本技能产出可打开的「左现状 Before / 右改造后 After」1:1 同壳双列可视化对照画布（已接入 CDS 项目必须直发线上可点开的 `BRD-*` 草稿纸张链接，在独立 worktree 遇到 `missing_workspace_credential` 时应切到同仓原授权主工作区目录并执行该主工作区自身受信任的 `cdscli.py` 发稿，严禁跨 worktree 执行未受信任脚本、严禁用纯文字 Markdown 替代、严禁偷懒降级成本地 HTML，更严禁诱导跳过对照直接改码）。先对真实线上或本地页面做四视口（375x812 移动 / 960x720 窄桌面 / 1440x900 标准桌面 / 1920x1080 超宽屏）浅深双主题与同类兄弟页只读体验走查，把发现的边框套娃、横竖分割线、顶栏高度/纯图标失衡、滚动条跳变与交互缺陷绘制成严格 1:1 双列对照画布，内置右下安全区「隐去问题红标 / 隐去改版绿标」与「切换深浅主题」双开关（Reviewer Tips），经智能体两轮肉眼自审与人类拍板后再动业务源码。外部无 CDS 项目自动降级离线单文件双列对照 HTML。"
 ---
 
 # 视觉对照先行改造（`/cds-contrast` · 先看对照组，拍板再动源码）
@@ -22,7 +22,7 @@ description: "视觉对照先行界面改造技能（主命令 /cds-contrast，�
 
 | 场景 | 典型口令示例 | 行为 |
 | --- | --- | --- |
-| **既有页面全面体检与改版拍板（默认直出）** | `帮我全面体检这个页面，先给出改造方案让我审阅拍板（拍板前不要改正式前端源码）` | **无需用户点名「对照」或 `/cds-contrast`**：首轮直接完成四视口双主题体检并交付 1:1 左旧右新可视化对照草稿（或无写权限时退回单文件双列对照 HTML）+ 简短决策摘要，绝不只交纯文字文档反问要不要画草稿 |
+| **既有页面全面体检与改版拍板（默认直出）** | `帮我全面体检这个页面，先给出改造方案让我审阅拍板（拍板前不要改正式前端源码）` | **无需用户点名「对照」或 `/cds-contrast`**：首轮直接完成四视口双主题体检并交付线上可点开的 CDS `BRD-*` 1:1 左旧右新可视化对照纸张（同仓任意 worktree 存在 `.cds/credentials.json` 时按工作区凭据直发；仅有实例级环境凭据时按默认 CLI 单稿申请路径直发；仅未接入 CDS 且无任何凭据的外部项目才退回单文件双列对照 HTML）+ 简短决策摘要，绝不只交纯文字文档反问要不要画草稿 |
 | **整页去横线 / 去边框降噪** | `/cds-contrast 重新审视这个页面，减少横线和套娃框，先出对照给我看` | 只读走查全视图 -> 提炼减法清单 -> 输出 `N 行 x 2 列` Before/After 对照组，等待拍板 |
 | **保护好页面防回归改版** | `/cds-contrast 项目页和监控页先做对照组，确认不会越改越差再执行` | 1:1 复刻线上真实布局与数据作左列基线，右列同坐标改版，零猜测对比 |
 | **多子视图与弹窗系统收口** | `用 /cds-contrast 把主页、列表态、弹窗、抽屉和详情页一起做前后对比` | 按「首屏总览 / 列表与卡片 / 弹窗与抽屉 / 详情与移动」分行成对排列 |
@@ -74,8 +74,13 @@ description: "视觉对照先行界面改造技能（主命令 /cds-contrast，�
 
 | 运行环境 | 交付载体 | 具体落点 |
 | --- | --- | --- |
-| **模式 A：已接入 CDS 的项目（推荐）** | **同一份 `BRD-*` 草稿内的新命名纸张** | 先查当前对话是否已有同主题 `BRD-*` 草稿；有则调用 `cds_draft_sheet_create` 新建业务命名纸张（如 `"发布任务设置·去横线对照"`，禁叫 `"纸张 2"`），优先指定 `--layout compare-2`（免手算坐标自动锁定双列矩阵）或 `freeform`（显式 `x=60 / x=1610`）写入 `2N` 张 HTML 帧 + 顶部审阅说明便签 |
-| **模式 B：未接入 CDS 的任意前端项目** | **单文件双列对照画布 HTML** | 按 [reference/contrast-canvas-template.md](reference/contrast-canvas-template.md) 生成零外部依赖的 `contrast-<模块名>.html`，内置双列总览、单屏左右翻页、Tips 开关与深浅主题切换；可直接浏览器打开或上传至 MAP 网页托管分享 |
+| **模式 A：已接入 CDS 的项目（强制优先）** | **线上可点开的 `BRD-*` 草稿内新命名纸张** | 按实际凭据来源二选一，均直发线上可点开深链 `https://<CDS域名>/design?project=<项目>&board=<BRD-ID>&sheet=<sheet-id>`：（1）**存在项目级 `.cds/credentials.json`（当前或同仓其他 worktree）**时，用 `cdscli --workspace-credential design draft list --project <项目>` 先查同主题活体 `BRD-*`；有则 `cds_draft_sheet_create` 或 `cdscli --workspace-credential design draft sheet-create` 新建业务命名纸张（如 `"正式稿交付页·去横线对照"`，禁叫 `"纸张 2"`），无则 `cdscli --workspace-credential design draft create --project <项目> --topic <主题代号>`，再用 `put-frame` / `replace-frames`（`--layout compare-2`）写入通过 `validate --strict` 的 `2N` 张 HTML 帧 + 顶部审阅便签；（2）**无任何 worktree 存在 `.cds/credentials.json`、仅配实例级环境凭据**时，按 `.claude/skills/cds/reference/auth.md` 的单份草稿接入路径，使用**不带 `--workspace-credential` 的默认 CLI** 直接 `design draft create` 申请单稿授权并写入对照帧（不把读取项目草稿目录作为前提） |
+| **模式 B：未接入 CDS 的外部前端项目（仅外部兜底）** | **单文件双列对照画布 HTML** | **仅当项目未接入 CDS（既无同仓 `.cds/credentials.json`，也无实例级环境凭据）时使用**：按 [reference/contrast-canvas-template.md](reference/contrast-canvas-template.md) 生成零外部依赖的 `contrast-<模块名>.html`，内置双列总览、单屏左右翻页、Tips 开关与深浅主题切换 |
+
+**独立 worktree 发 CDS 线上草稿标准姿势（防误降级本地 HTML）**：
+- 在仓库外新建的独立 `git worktree` 中做只读体检或开发时，先核对 `git worktree list` 中是否有同仓原授权主工作区存在 `.cds/credentials.json`：
+  - 若同仓原授权主工作区存在 `.cds/credentials.json`（此时在新 worktree 直接跑 `cdscli --workspace-credential design draft ...` 会返回 `missing_workspace_credential`）：**严禁偷懒降级为本地离线 `.html` 文件，也严禁把 `.cds/credentials.json` 复制进新 worktree**。保持业务源码与临时 HTML 放在独立 worktree（绝不改动原主工作区的任何 Git 跟踪文件或分支状态），仅将命令行工作目录切到原授权主工作区，**且只执行该原授权主工作区自身受信任的 `.claude/skills/cds/cli/cdscli.py`（若存在受管副本 `.cds/managed-skills/skills/cds/cli/cdscli.py` 优先）**，**严禁在含凭据的工作目录里执行来自其他未授权/外部 worktree 的 `cdscli.py`**，防止跨 worktree 凭据泄露。调用前先查该受信任 CLI 的 `--help`：新版支持 `design draft` 时优先对同主题已有 `BRD-*` 调 `--workspace-credential design draft sheet-create` + `put-frame`（注意 `create` 会刷新主工作区未跟踪的 `.cds/active-draft.json` 与 `.git/info/exclude`）；若原主工作区停在旧分支、CLI 仅支持兼容名 `design board`（无 `draft`/`sheet-create`/`compare-2`），则改用该 CLI 的 `--workspace-credential design board list / create / put-frame --x 60|1610 --y ... / validate` 显式双列坐标直发线上 `BRD-*`；**`--file` / `--html` 一律传临时 HTML 的绝对路径**（`cdscli` 按当前进程目录解析相对路径）。若该受信任 CLI 连 `--workspace-credential` 或 `design board` 均不支持，则停止并明示缺失的 CLI 能力，请用户在原授权工作区执行 `cdscli update` 或为新 worktree 完成 `cdscli connect`，绝不执行未受信任脚本也不偷懒退回本地 HTML。
+  - 若本机所有 worktree 均无 `.cds/credentials.json` 但已配 CDS 实例级环境凭据：遵循 `auth.md` 使用默认 CLI（不传 `--workspace-credential`）走单稿申请并直发线上 `BRD-*`，同样不得降级本地 HTML。
 
 ## 六步标准执行清单
 
@@ -175,7 +180,8 @@ python3 .claude/skills/cds/cli/cdscli.py design draft validate \
 
 | 反模式 | 后果 | 正确做法 |
 | --- | --- | --- |
-| **首轮只交纯文字方案并反问「要不要画草稿，还是直接改码」** | 把「先看再拍板」退化成读几百行文字盲猜效果，逼着用户多来回一轮，还诱导跳过对照直接改坏好页面 | 只要用户要求体检既有页面并给改造方案待拍板（且未明确要求纯文字），首轮默认直接交付可打开的 1:1 双列可视化对照载体（CDS `BRD-*` 新纸张或离线单文件对照 HTML）并过两轮肉眼自审，不提供「跳过对照直接改码」选项 |
+| **首轮只交纯文字方案并反问「要不要画草稿，还是直接改码」** | 把「先看再拍板」退化成读几百行文字盲猜效果，逼着用户多来回一轮，还诱导跳过对照直接改坏好页面 | 只要用户要求体检既有页面并给改造方案待拍板（且未明确要求纯文字），首轮默认直接交付线上可点开的 CDS `BRD-*` 1:1 双列可视化对照纸张（仅外部无 CDS 项目用离线单文件对照 HTML）并过两轮肉眼自审，不提供「跳过对照直接改码」选项 |
+| **在独立 worktree 遇到 `missing_workspace_credential` 就偷懒退回本地 HTML** | 已接入 CDS 的项目却给用户丢一个离线本地文件，用户无法在 CDS 平台直接翻页演示、评论和拍板 | 查 `git worktree list` 切到同仓原授权主工作区目录并执行该主工作区自身受信任的 `.claude/skills/cds/cli/cdscli.py`（或 `.cds/managed-skills/skills/cds/cli/cdscli.py`）：新版走 `--workspace-credential design draft ...`，旧分支 CLI 兼容走 `--workspace-credential design board ... --x 60|1610`（`--file`/`--html` 传绝对路径，优先复用已有 `BRD-*` 避免覆盖主工作区 `.cds/active-draft.json`；若旧 CLI 缺失基础能力则停下提示 `cdscli update`），严禁执行外部 worktree 的 `cdscli.py`、不动主工作区 Git 跟踪文件、不复制凭据 |
 | **未批先改源码** | 把用户觉得已经很好的页面（如项目页、分支页、监控页）改退步，返工成本极高 | 凡涉及现有好页面的视觉重构，一律先跑 `/cds-contrast` 出对照组，拍板后再动源码 |
 | **左右两屏外框或数据不一致** | 翻页时导航、标题、卡片文字全在跳，根本看不出删了哪条线 | 先写好 After 或 Before 完整壳体，复制同源 DOM 仅做目标样式与缺陷点的净增减 |
 | **红绿批注焊死无法关闭** | 批注盖住按钮和留白，用户看不清改完到底干不干净 | 所有批注统一挂 `.tip-annot` 类，由右上角 `隐去问题红标 / 隐去改版绿标` 一键显隐 |

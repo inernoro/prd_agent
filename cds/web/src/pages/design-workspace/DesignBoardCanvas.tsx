@@ -665,7 +665,6 @@ const MemoBoardFrameIframe = memo(
         title={`${frame.code} ${frame.title}`}
         sandbox="allow-scripts"
         referrerPolicy="no-referrer"
-        scrolling={interactive ? 'auto' : 'no'}
         srcDoc={srcDoc}
         style={{ pointerEvents: interactive ? 'auto' : 'none' }}
       />
@@ -1497,6 +1496,9 @@ export function DesignBoardCanvas({
   // Keep active drag state & latest gesture inputs in refs so mid-drag state updates
   // never reinstall listeners, drop gestures, or fire mid-drag HTTP PUTs
   const boardRootRef = useRef<HTMLElement | null>(null);
+  const moreToolsRef = useRef<HTMLDetailsElement | null>(null);
+  const presentSheetMenuOpenRef = useRef<boolean>(false);
+  presentSheetMenuOpenRef.current = presentSheetMenuOpen;
   const [inputMode, setInputMode] = useState<DesignBoardInputMode>(() => readPreferredBoardInputMode());
   const inputModeRef = useRef<DesignBoardInputMode>(inputMode);
   inputModeRef.current = inputMode;
@@ -1511,6 +1513,7 @@ export function DesignBoardCanvas({
         origX: number;
         origY: number;
         selectCandidateFrameId?: string;
+        handStarted?: boolean;
         moved: boolean;
         startedWithButtons?: boolean;
         samples: Array<{ x: number; y: number; t: number }>;
@@ -1593,14 +1596,19 @@ export function DesignBoardCanvas({
 
   const cancelCameraAnim = useCallback(() => {
     if (typeof window !== 'undefined') {
+      let stopped = false;
       if (camAnimRafRef.current !== null) {
         window.cancelAnimationFrame(camAnimRafRef.current);
         camAnimRafRef.current = null;
-        stageRef.current?.removeAttribute('data-moving');
+        stopped = true;
       }
       if (inertiaRafRef.current !== null) {
         window.cancelAnimationFrame(inertiaRafRef.current);
         inertiaRafRef.current = null;
+        stopped = true;
+      }
+      if (stopped) {
+        stageRef.current?.removeAttribute('data-moving');
       }
     }
   }, []);
@@ -1641,7 +1649,11 @@ export function DesignBoardCanvas({
   // 用户手势接管时，屏幕上的位置就是这次动画的终点。替换动画和卸载时只取消，
   // 不向新画板或新纸张提交旧镜头。
   const stopCameraAnim = useCallback(() => {
-    const interrupted = camAnimRafRef.current !== null && stageRef.current?.hasAttribute('data-moving');
+    const interrupted =
+      camAnimRafRef.current !== null ||
+      inertiaRafRef.current !== null ||
+      camSettleTimerRef.current !== null ||
+      Boolean(stageRef.current?.hasAttribute('data-moving'));
     cancelCameraAnim();
     if (interrupted) flushCameraReactState();
   }, [cancelCameraAnim, flushCameraReactState]);
@@ -2249,8 +2261,20 @@ export function DesignBoardCanvas({
         if (tweakFrameIdRef.current === data.frameId) {
           postFrameBridgeCmd(data.frameId, { cmd: 'set-inspect', enabled: true });
         }
+      } else if (data.kind === 'frame-pointerdown') {
+        if (moreToolsRef.current?.open) {
+          moreToolsRef.current.open = false;
+        }
       } else if (data.kind === 'escape') {
+        if (moreToolsRef.current?.open) {
+          moreToolsRef.current.open = false;
+          return;
+        }
         if (gestureCtxRef.current.presentMode) {
+          if (presentSheetMenuOpenRef.current) {
+            setPresentSheetMenuOpen(false);
+            return;
+          }
           const curItem = gestureCtxRef.current.activePresentItem;
           gestureCtxRef.current.onTogglePresent(false, curItem?.frame.code, curItem?.sheet.id, {
             fromOverview: gestureCtxRef.current.presentReturnToOverview,
@@ -2915,6 +2939,7 @@ export function DesignBoardCanvas({
           origX: cur.x,
           origY: cur.y,
           selectCandidateFrameId: shield?.dataset.frameShield,
+          handStarted: handActive,
           moved: false,
           startedWithButtons,
           samples: [{ x: event.clientX, y: event.clientY, t: performance.now() }],
@@ -3062,8 +3087,18 @@ export function DesignBoardCanvas({
       stopCameraAnim();
 
       if (dragState.kind === 'pan') {
-        if (!dragState.moved && dragState.selectCandidateFrameId) {
+        if (!dragState.moved && dragState.selectCandidateFrameId && event?.type === 'pointerup') {
           setSelectedFrameId(dragState.selectCandidateFrameId);
+          if (!dragState.handStarted && ctx.toolMode === 'select' && !ctx.spaceHeld) {
+            clearTweakSession(false);
+            setInteractiveFrameId(dragState.selectCandidateFrameId);
+            const hitFrame = ctx.activeBoard.frames.find(f => f.id === dragState.selectCandidateFrameId);
+            if (hitFrame) {
+              announce(
+                `已激活「${hitFrame.code}」帧内交互，可直接点击画面内部控件（点空白处或按 Esc 返回画布）`,
+              );
+            }
+          }
         } else if (dragState.moved && dragState.samples.length >= 2) {
           const reducedMotion = Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
           const first = dragState.samples[0];
@@ -3105,6 +3140,10 @@ export function DesignBoardCanvas({
         dragState.moved &&
         pendingGeo
       ) {
+        if (ctx.interactiveFrameId) {
+          clearTweakSession(false);
+          setInteractiveFrameId(null);
+        }
         if (pendingGeo.frames.size > 0) {
           setManuallyPositionedFrameIds(prev => {
             const next = new Set(prev);
@@ -3370,6 +3409,35 @@ export function DesignBoardCanvas({
     };
   }, [presentMode, isFullscreen, activeBoard.id, applyCameraDom, flushCameraReactState, cancelCameraAnim, stopCameraAnim]);
 
+  // Close desktop '...' popover when clicking outside and clear canvas interactive frame upon entering Present mode
+  useEffect(() => {
+    if (presentMode) {
+      clearTweakSession(false);
+      setInteractiveFrameId(null);
+    }
+  }, [presentMode, clearTweakSession]);
+
+  useEffect(() => {
+    const onDocPointerDown = (event: PointerEvent) => {
+      const det = moreToolsRef.current;
+      if (!det || !det.open) return;
+      const target = event.target as Node | null;
+      if (!target || !det.contains(target)) {
+        det.open = false;
+      }
+    };
+    const onWinBlur = () => {
+      const det = moreToolsRef.current;
+      if (det && det.open) det.open = false;
+    };
+    document.addEventListener('pointerdown', onDocPointerDown);
+    window.addEventListener('blur', onWinBlur);
+    return () => {
+      document.removeEventListener('pointerdown', onDocPointerDown);
+      window.removeEventListener('blur', onWinBlur);
+    };
+  }, []);
+
   // International FigJam / Claude Design Keyboard Shortcuts
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -3381,6 +3449,10 @@ export function DesignBoardCanvas({
           dialog => !dialog.closest('details:not([open])') && dialog.getClientRects().length > 0,
         );
       if (event.key === 'Escape') {
+        if (moreToolsRef.current?.open) {
+          moreToolsRef.current.open = false;
+          return;
+        }
         if (presentSheetMenuOpen) {
           setPresentSheetMenuOpen(false);
           return;
@@ -5275,7 +5347,7 @@ export function DesignBoardCanvas({
                 onClick={handleExitPresent}
               >
                 <X size={15} />
-                <span>退出</span>
+                <span>退出演示</span>
               </button>
             </div>
           </header>
@@ -7077,16 +7149,30 @@ export function DesignBoardCanvas({
               <Share2 size={16} />
             </button>
 
-            <details className="db-topbar-more-menu">
+            <details ref={moreToolsRef} className="db-topbar-more-menu">
               <summary
                 className="db-u-btn db-u-btn--icon db-u-btn--soft"
                 data-testid="board-more-tools-trigger"
                 aria-label="更多草稿工具"
-                title="导入 / 迷你设计规范 / 深链与只读分享"
+                title="导出 / 导入 / 迷你设计规范 / 深链与只读分享"
               >
                 <MoreHorizontal size={16} />
               </summary>
               <div className="db-topbar-more-popover" data-testid="board-more-tools-popover">
+                <button
+                  type="button"
+                  className="db-zoom-pop-item"
+                  data-testid="board-open-export-btn"
+                  title="导出 .dc.html / .zip / 2x PNG / PDF 与 MCP 交接 (Ctrl+Shift+E)"
+                  onClick={event => {
+                    const det = event.currentTarget.closest('details');
+                    if (det) det.open = false;
+                    onOpenPanel('export');
+                  }}
+                >
+                  <span className="db-mobile-sheet-item-lead"><Download size={14} /><span>导出 HTML / ZIP / 图片</span></span>
+                  <small className="db-sheet-index-hint">Ctrl+Shift+E</small>
+                </button>
                 {canWrite && (
                   <button
                     type="button"
@@ -7140,12 +7226,12 @@ export function DesignBoardCanvas({
 
             <button
               type="button"
-              className={`db-u-btn ${allArtifactsOpen ? 'db-u-btn--accent' : 'db-u-btn--soft'}`}
+              className="db-u-btn db-u-btn--primary"
               data-testid="board-open-present-btn"
               title={
                 allArtifactsOpen && boardSheets.length > 1
                   ? `跨全部 ${boardSheets.length} 张纸连续演示共 ${totalBoardFrameCount} 屏 (Alt+P)`
-                  : '全屏逐帧交互演示 (Alt+P)'
+                  : '全屏逐帧默认可交互演示 (Alt+P)'
               }
               onClick={handleEnterPresentFromTopbar}
             >
@@ -7155,17 +7241,6 @@ export function DesignBoardCanvas({
                   ? `演示全部 ${totalBoardFrameCount} 屏`
                   : '演示'}
               </span>
-            </button>
-
-            <button
-              type="button"
-              className={`db-u-btn ${allArtifactsOpen ? 'db-u-btn--soft' : 'db-u-btn--primary'}`}
-              data-testid="board-open-export-btn"
-              title="导出 .dc.html / .zip / 2x PNG / PDF 与 MCP 交接 (Ctrl+Shift+E)"
-              onClick={() => onOpenPanel('export')}
-            >
-              <Download size={14} />
-              <span>导出</span>
             </button>
           </div>
         </header>
@@ -7228,7 +7303,7 @@ export function DesignBoardCanvas({
         {!isMobile && activeInteractiveFrame && !activeTweakFrame && (
           <div className="db-interact-banner" role="status" data-testid="board-interact-banner">
             <span>
-              {`正在「${activeInteractiveFrame.code}」帧内交互 · 可直接操作画面按钮与输入`}
+              {`正在「${activeInteractiveFrame.code}」内交互 · 点空白处或按 Esc 返回画布`}
             </span>
             <button
               type="button"
@@ -7849,7 +7924,7 @@ export function DesignBoardCanvas({
                               );
                             }
                           }}
-                          title="开启或退出画面内部 DOM 交互（亦可直接双击画面）"
+                          title="开启或退出画面内部 DOM 交互（亦可直接单击画面）"
                         >
                           {interactiveFrameId === frame.id && tweakFrameId !== frame.id
                             ? '退出交互'
@@ -7926,7 +8001,7 @@ export function DesignBoardCanvas({
                           `已开启「${frame.code}」帧内交互模式，可直接点击画面内部按钮（按 Esc 返回画布平移）`,
                         );
                       }}
-                      title="拖拽或滚轮可自由平移缩放画布；双击进入画面内部点击交互"
+                      title="单击激活画面内部交互；拖拽或滚轮可自由平移缩放画布"
                     />
                   )}
                   {!isMobile && !embedMode && canWrite && (
@@ -8068,7 +8143,7 @@ export function DesignBoardCanvas({
                 type="button"
                 className="db-dock-btn"
                 aria-label="交互与摆位"
-                title="选择模式（拖拽摆位，双击进入画面交互）"
+                title="选择模式（单击画框交互，拖拽顶栏摆位，拖拽画面平移）"
                 aria-pressed={toolMode === 'select'}
                 onClick={() => {
                   setToolMode('select');

@@ -313,7 +313,9 @@ public class PoolFailoverNotifier : IPoolFailoverNotifier
             if (recoveryFacts != null)
                 update = update.Set(n => n.OccurrenceCount, recoveryFacts.OccurrenceCount)
                     .Set(n => n.FirstOccurredAt, recoveryFacts.FirstOccurredAt)
-                    .Set(n => n.LastOccurredAt, recoveryFacts.LastOccurredAt);
+                    .Set(n => n.LastOccurredAt, recoveryFacts.LastOccurredAt)
+                    .Set(n => n.RecoveryOfNotificationId, recoveryFacts.Id)
+                    .Set(n => n.RecoveryOfPushEpisode, recoveryFacts.PushEpisode);
             if (string.IsNullOrWhiteSpace(targetUserId) && actionUrl != null)
                 update = update.Set(n => n.ActionUrl, actionUrl).Set(n => n.ActionLabel, "查看线路日志")
                     .Set(n => n.ActionKind, "llm-gateway");
@@ -342,6 +344,8 @@ public class PoolFailoverNotifier : IPoolFailoverNotifier
                 FirstOccurredAt = recoveryFacts?.FirstOccurredAt ?? (incidentId != null && incidentState == "active" ? eventAt : null),
                 LastOccurredAt = recoveryFacts?.LastOccurredAt ?? (incidentId != null && incidentState == "active" ? eventAt : null),
                 RecoveredAt = incidentState == "recovered" ? eventAt : null,
+                RecoveryOfNotificationId = recoveryFacts?.Id,
+                RecoveryOfPushEpisode = recoveryFacts?.PushEpisode,
                 ActionUrl = string.IsNullOrWhiteSpace(targetUserId) ? actionUrl : null,
                 ActionLabel = string.IsNullOrWhiteSpace(targetUserId) && actionUrl != null ? "查看线路日志" : null,
                 ActionKind = string.IsNullOrWhiteSpace(targetUserId) && actionUrl != null ? "llm-gateway" : null,
