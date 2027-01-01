@@ -357,9 +357,9 @@
     "prd-api/src/PrdAgent.Api/Services/HistoricalAssetUrlResolver.cs": {
       "calls": {
         "call:CreateClient:efd694db8d145e7518fe6ef0": 1,
-        "call:SendAsync:a3851ba27f5f964ceb55f063": 1
+        "call:SendAsync:80673f264b873bb2a072f6bd": 1
       },
-      "purpose": "主干历史附件兼容：只对管理员配置的HTTPS COS公域及固定业务key作有时限HEAD探测，禁重定向并校验长度、目标与审计；无模型发送。"
+      "purpose": "历史附件兼容仅向已配置的 HTTPS COS 公域发送固定业务路径的 HEAD 请求。列表共用整页时限，单张独立限时。禁止重定向，校验目标与长度并记录审计。"
     },
     "prd-api/src/PrdAgent.Api/Services/HomepageAssetCopier.cs": {
       "calls": {
