@@ -58,6 +58,7 @@ public enum SidecarEventType
     Done,
     Error,
     Keepalive,
+    Model,
 }
 
 /// <summary>sidecar SSE 事件载荷</summary>
@@ -65,6 +66,8 @@ public sealed class SidecarEvent
 {
     public SidecarEventType Type { get; init; } = SidecarEventType.Unknown;
     public string? RawType { get; init; }
+    public string? Model { get; init; }
+    public string? Platform { get; init; }
     public string? Text { get; init; }
     public string? ToolName { get; init; }
     public string? ToolUseId { get; init; }

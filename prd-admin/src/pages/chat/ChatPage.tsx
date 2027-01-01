@@ -75,6 +75,14 @@ export function ChatPage() {
     [sessions, activeId],
   );
 
+  const modelLabel = useMemo(() => {
+    for (let i = messages.length - 1; i >= 0; i--) {
+      const actual = messages[i].resolvedModel;
+      if (actual?.model) return [actual.model, actual.platform].filter(Boolean).join(' · ');
+    }
+    return activeSession?.model || '跟随平台默认';
+  }, [messages, activeSession]);
+
   // ── 会话列表 ────────────────────────────────────────────
   const loadSessions = useCallback(async (selectFirst: boolean) => {
     const res = await listChatSessions().catch(() => null);
@@ -176,6 +184,17 @@ export function ChatPage() {
           const started = String(evt.payload.turnId ?? '');
           setTurn(started);
           setStopping(current => current === started ? current : '');
+          break;
+        }
+        case 'model': {
+          const { model, platform } = evt.payload;
+          if (typeof model !== 'string' || !model.trim()) break;
+          setMessages(prev => {
+            const index = lastAssistantIndex(prev);
+            if (index < 0) return prev;
+            const resolvedModel = { model, platform: typeof platform === 'string' ? platform : null };
+            return prev.map((item, i) => i === index ? { ...item, resolvedModel } : item);
+          });
           break;
         }
         case 'tool_started': {
@@ -444,7 +463,7 @@ export function ChatPage() {
           </button>
           <MessageSquare size={16} />
           <span className="chat-title">{activeSession?.title ?? '通用对话'}</span>
-          {!unavailable && <span className="chat-model">模型：{activeSession?.effectiveModel ?? '跟随平台默认'}</span>}
+          {!unavailable && <span className="chat-model" title={modelLabel}>{modelLabel}</span>}
         </header>
 
           {notice && (

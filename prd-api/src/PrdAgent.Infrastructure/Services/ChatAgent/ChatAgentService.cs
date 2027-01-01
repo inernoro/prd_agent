@@ -136,7 +136,7 @@ public sealed class ChatAgentService : IChatAgentService
         // 倒序取最近 N 条再翻回来，得到按 (CreatedAt, Ordinal) 升序的一页
         items.Reverse();
 
-        // 执行中的轮次从起点续订。其余轮次只取已完成的工具展示事件，不回传参数、检索片段或模型上下文。
+        // 执行中的轮次从起点续订。其余轮次只取实际模型和已完成的工具展示事件，不回传参数、检索片段或模型上下文。
         var turns = items.Where(m => m.Role == ChatAgentRoles.Assistant && m.Status != ChatAgentMessageStatus.Running)
             .Select(m => m.TurnId).ToList();
         ChatAgentMessageView View(ChatAgentMessage m)
@@ -150,15 +150,24 @@ public sealed class ChatAgentService : IChatAgentService
         if (turns.Count == 0) return items.Select(View).ToList();
 
         var completed = await _db.ChatAgentEvents
-            .Find(e => e.SessionId == sessionId && e.Type == ChatAgentEventTypes.ToolFinished && turns.Contains(e.TurnId))
+            .Find(e => e.SessionId == sessionId && turns.Contains(e.TurnId)
+                && (e.Type == ChatAgentEventTypes.ToolFinished || e.Type == ChatAgentEventTypes.Model))
             .SortBy(e => e.Seq)
-            .Project(e => new { e.TurnId, e.PayloadJson })
+            .Project(e => new { e.TurnId, e.Type, e.PayloadJson })
             .ToListAsync(ct);
+        var models = new Dictionary<string, ChatAgentModelView>();
         var tools = new Dictionary<string, List<ChatAgentToolView>>();
         foreach (var item in completed)
         {
             try
             {
+                if (item.Type == ChatAgentEventTypes.Model)
+                {
+                    // 一轮工具调用可能多次请求模型。历史展示最后实际提供结果的线路。
+                    var model = JsonSerializer.Deserialize<ChatAgentModelView>(item.PayloadJson, JsonOpts);
+                    if (!string.IsNullOrWhiteSpace(model?.Model)) models[item.TurnId] = model;
+                    continue;
+                }
                 var card = JsonSerializer.Deserialize<ChatAgentToolPresentation.ToolCardPayload>(item.PayloadJson, JsonOpts);
                 if (card?.ToolUseId == null || card.Tool == null) continue;
                 if (!tools.TryGetValue(item.TurnId, out var list)) tools[item.TurnId] = list = new();
@@ -168,11 +177,15 @@ public sealed class ChatAgentService : IChatAgentService
             }
             catch (JsonException)
             {
-                _logger.LogWarning("[ChatAgent] 历史工具展示记录不完整 turn={TurnId}", item.TurnId);
+                _logger.LogWarning("[ChatAgent] 历史模型或工具展示记录不完整 turn={TurnId}", item.TurnId);
             }
         }
-        return items.Select(m => m.Role == ChatAgentRoles.Assistant && tools.TryGetValue(m.TurnId, out var cards)
-            ? View(m) with { Tools = cards }
+        return items.Select(m => m.Role == ChatAgentRoles.Assistant
+            ? View(m) with
+            {
+                Tools = tools.GetValueOrDefault(m.TurnId),
+                ResolvedModel = models.GetValueOrDefault(m.TurnId),
+            }
             : View(m)).ToList();
     }
 
@@ -358,6 +371,10 @@ public sealed class ChatAgentService : IChatAgentService
                 var eventTool = ChatAgentToolPresentation.TrackToolName(toolNames, evt.ToolName, evt.ToolUseId);
                 switch (evt.Type)
                 {
+                    case SidecarEventType.Model when !string.IsNullOrWhiteSpace(evt.Model):
+                        await AppendEventAsync(sessionId, turnId, ChatAgentEventTypes.Model,
+                            new ChatAgentModelView(evt.Model, evt.Platform), ct);
+                        break;
                     case SidecarEventType.TextDelta:
                         if (string.IsNullOrEmpty(evt.Text)) break;
                         text.Append(evt.Text);

@@ -108,7 +108,7 @@ public sealed class GatewayChatRuntime(
                 Tools = request.Tools.Where(t => ChatAgentOptions.Allows(t.Name, request.MapSessionId))
                     .Select(t => (AITool)new ChatTool(t, request, tools, events)).ToList(),
             };
-            var transport = new GatewayChatClient(gateway, context, request);
+            var transport = new GatewayChatClient(gateway, context, request, events.WriteAsync);
             using var client = new FunctionInvokingChatClient(transport)
             {
                 AllowConcurrentInvocation = false,

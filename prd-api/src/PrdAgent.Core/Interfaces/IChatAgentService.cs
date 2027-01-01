@@ -113,7 +113,11 @@ public sealed record ChatAgentMessageView(
     DateTime CreatedAt,
     DateTime? CompletedAt,
     IReadOnlyList<ChatAgentToolView>? Tools = null,
-    long? ResumeAfterSeq = null);
+    long? ResumeAfterSeq = null,
+    ChatAgentModelView? ResolvedModel = null);
+
+/// <summary>网关实际接单的模型和平台，仅包含界面展示字段。</summary>
+public sealed record ChatAgentModelView(string Model, string? Platform);
 
 public sealed record ChatAgentToolView(
     string ToolUseId, string Tool, string Label, string[] Steps, string Status, string? Message,

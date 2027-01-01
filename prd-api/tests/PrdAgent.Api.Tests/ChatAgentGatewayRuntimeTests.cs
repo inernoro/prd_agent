@@ -71,6 +71,22 @@ public class ChatAgentGatewayRuntimeTests
         new() { Type = GatewayChunkType.Done, FinishReason = reason, TokenUsage = new() { InputTokens = 4, OutputTokens = 2 } };
 
     [Fact]
+    public async Task SendsActualModelAndPlatformBeforeAnyText()
+    {
+        var runtime = Runtime((_, _) => Stream(
+            GatewayStreamChunk.Start(new GatewayModelResolution
+            {
+                ActualModel = "model-live", ActualPlatformName = "platform-live", LogicalModelPublicId = "route-alias",
+            }),
+            GatewayStreamChunk.Text("结果"), Done()));
+        var events = await Collect(runtime, Run());
+        Assert.Equal(SidecarEventType.Model, events[0].Type);
+        Assert.Equal("model-live", events[0].Model);
+        Assert.Equal("platform-live", events[0].Platform);
+        Assert.Equal(SidecarEventType.TextDelta, events[1].Type);
+    }
+
+    [Fact]
     public async Task SdkInvokesFragmentedCallsWithOwnerAndFeedsBackResultsExactlyOnce()
     {
         var invocations = new List<(string Name, JsonElement Input, AgentToolInvocationContext Actor)>();

@@ -163,6 +163,9 @@ public class ChatAgentTurnStopTests
             Assert.Equal(4, messages.Count);
             Assert.Equal("已查阅", messages[1].Content);
             Assert.Null(messages[0].Tools);
+            Assert.Null(messages[0].ResolvedModel);
+            Assert.Equal("selected-model", messages[1].ResolvedModel?.Model);
+            Assert.Equal("test-platform", messages[1].ResolvedModel?.Platform);
             var card = Assert.Single(messages[1].Tools!);
             Assert.Equal("kb_search", card.Tool);
             Assert.Equal("done", card.Status);
@@ -177,6 +180,8 @@ public class ChatAgentTurnStopTests
         static async IAsyncEnumerable<SidecarEvent> Respond()
         {
             await Task.Yield();
+            yield return new SidecarEvent { Type = SidecarEventType.Model, Model = "first-model" };
+            yield return new SidecarEvent { Type = SidecarEventType.Model, Model = "selected-model", Platform = "test-platform" };
             yield return new SidecarEvent { Type = SidecarEventType.ToolUse, ToolName = "kb_search", ToolUseId = "id" };
             yield return new SidecarEvent { Type = SidecarEventType.ToolResult, ToolUseId = "id", Content = "{}" };
             yield return new SidecarEvent { Type = SidecarEventType.Done, FinalText = "已查阅" };

@@ -33,6 +33,7 @@ export interface ChatMessage {
   status: ChatMessageStatus;
   tools?: ChatToolCard[] | null;
   resumeAfterSeq?: number | null;
+  resolvedModel?: { model: string; platform?: string | null } | null;
   error: string | null;
   errorCode: string | null;
   inputTokens: number | null;
@@ -52,7 +53,7 @@ export interface ChatTurnAccepted {
 export interface ChatStreamEvent {
   seq: number;
   type:
-    | 'turn_started' | 'text_delta' | 'thinking' | 'usage'
+    | 'turn_started' | 'model' | 'text_delta' | 'thinking' | 'usage'
     | 'tool_started' | 'tool_finished'
     | 'done' | 'error' | 'log' | 'idle';
   payload: Record<string, unknown>;

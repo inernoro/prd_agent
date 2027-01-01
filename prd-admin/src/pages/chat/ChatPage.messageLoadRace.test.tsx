@@ -42,6 +42,7 @@ describe('ChatPage pending history response ownership', () => {
     const history: ChatMessage = {
       id: 'answer', turnId: 'old', role: 'assistant', content: '上轮已核对', status: 'completed',
       error: null, errorCode: null, inputTokens: null, outputTokens: null, createdAt: '', completedAt: '',
+      resolvedModel: { model: '此前模型', platform: '历史平台' },
       resumeAfterSeq: 7, tools: [{ toolUseId: 'id', tool: 'kb_read', label: '核对原文', steps: ['读取'], status: 'done' }],
     };
     service.listChatMessages.mockResolvedValue(wire({ items: [history] }));
@@ -55,16 +56,21 @@ describe('ChatPage pending history response ownership', () => {
     try {
       await act(async () => { root.render(<ChatPage />); });
       expect(streams).toHaveLength(0);
+      expect(container.querySelector('.chat-model')?.textContent).toBe('此前模型 · 历史平台');
       expect(container.querySelector('.chat-tool')?.textContent).toContain('核对原文');
       await act(async () => { enterText(container.querySelector('textarea')!, '看看别的资料'); });
       await act(async () => { (container.querySelector('[aria-label="发送"]') as HTMLButtonElement).click(); });
       expect(streams).toHaveLength(1);
       await act(async () => {
-        streams[0]({ seq: 9, type: 'tool_started', payload: { toolUseId: 'id', tool: 'kb_search', label: '查找资料' } });
-        streams[0]({ seq: 10, type: 'tool_finished', payload: { toolUseId: 'id', ok: true } });
-        streams[0]({ seq: 11, type: 'text_delta', payload: { text: '检索结果' } });
-        streams[0]({ seq: 11, type: 'text_delta', payload: { text: '重放不应追加' } });
-        streams[0]({ seq: 12, type: 'done', payload: {} });
+        streams[0]({ seq: 9, type: 'model', payload: { model: '本轮模型', platform: '实际平台' } });
+      });
+      expect(container.querySelector('.chat-model')?.textContent).toBe('本轮模型 · 实际平台');
+      await act(async () => {
+        streams[0]({ seq: 10, type: 'tool_started', payload: { toolUseId: 'id', tool: 'kb_search', label: '查找资料' } });
+        streams[0]({ seq: 11, type: 'tool_finished', payload: { toolUseId: 'id', ok: true } });
+        streams[0]({ seq: 12, type: 'text_delta', payload: { text: '检索结果' } });
+        streams[0]({ seq: 12, type: 'text_delta', payload: { text: '重放不应追加' } });
+        streams[0]({ seq: 13, type: 'done', payload: {} });
       });
       const answers = container.querySelectorAll('.chat-msg.is-assistant');
       expect(answers).toHaveLength(2);

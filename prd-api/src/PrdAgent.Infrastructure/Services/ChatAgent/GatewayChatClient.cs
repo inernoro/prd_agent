@@ -20,7 +20,8 @@ internal sealed class ChatGatewayException(string code, string message) : Except
 /// 不接触供应商地址或密钥，不把思维链、工具参数或原始上游错误推给浏览器。
 /// </summary>
 internal sealed class GatewayChatClient(
-    ILlmGateway gateway, ILLMRequestContextAccessor context, SidecarRunRequest run) : IChatClient
+    ILlmGateway gateway, ILLMRequestContextAccessor context, SidecarRunRequest run,
+    Func<SidecarEvent, CancellationToken, ValueTask> publish) : IChatClient
 {
     internal bool Finished { get; private set; }
     internal long? InputTokens { get; private set; }
@@ -90,6 +91,14 @@ internal sealed class GatewayChatClient(
             cancellationToken.ThrowIfCancellationRequested();
             switch (chunk.Type)
             {
+                case GatewayChunkType.Start when chunk.Resolution is { } route && !string.IsNullOrWhiteSpace(route.ActualModel):
+                    // 只向会话传递展示名。完整路由中还含有内部供应商、计费和授权信息。
+                    await publish(new SidecarEvent
+                    {
+                        Type = SidecarEventType.Model, Model = route.ActualModel,
+                        Platform = string.IsNullOrWhiteSpace(route.ActualPlatformName) ? route.PlatformType : route.ActualPlatformName,
+                    }, cancellationToken);
+                    break;
                 case GatewayChunkType.Text when !string.IsNullOrEmpty(chunk.Content):
                     hasText |= !string.IsNullOrWhiteSpace(chunk.Content);
                     yield return new ChatResponseUpdate(ChatRole.Assistant, chunk.Content);
