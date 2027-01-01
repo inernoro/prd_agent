@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>误删账号后如何找回 · MAP 隔离演练</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f5f5f1;color:#1b302e;font:15px/1.6 system-ui,"PingFang SC",sans-serif}
+main{width:min(1240px,94%);margin:auto;padding:32px 0}header,.bar{display:flex;align-items:center;justify-content:space-between;gap:12px}
+header{border-bottom:1px solid #b8c8c3;padding-bottom:16px}b{font-weight:650}small,#revision,footer{color:#546d68;font-size:13px}
+#revision{font-family:monospace}h1{font-size:clamp(26px,3.2vw,40px);line-height:1.3;letter-spacing:-.03em;margin:30px 0 8px}p{margin:0 0 20px}
+section{border:1px solid #d8e1dc;border-radius:16px;padding:22px;background:#fff}
+.grid{display:grid;grid-template-columns:minmax(310px,32%) minmax(0,1fr);gap:20px;align-items:start;margin:24px 0}
+h2{margin:18px 0 10px;font-size:22px}#step{color:#006e60;font-weight:650}progress{width:58%;height:7px;accent-color:#087464}
+button,input{font:inherit;width:100%;padding:12px 14px;border:0;border-radius:9px}input{margin:8px 0 14px;border:1px solid #97aaa4;background:transparent;color:inherit}
+button{font-weight:650;text-align:center;background:#07695d;color:white;cursor:pointer}button:hover{background:#005448}
+button:disabled{opacity:.56;cursor:default}button.danger{background:#a63221}button:focus-visible,input:focus-visible{outline:3px solid #d89b33;outline-offset:3px}
+#message{font-size:14px;color:#735223;margin-top:10px}#message:empty{display:none}#message.working:before{content:"";display:inline-block;border:2px solid #c5d8d0;border-top-color:#087464;border-radius:50%;width:12px;height:12px;margin-right:6px;animation:spin 1s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}dl{display:grid;gap:10px;margin:16px 0 0;border-top:1px solid #d8e1dc;padding-top:16px}dt{font-size:13px;color:#546d68}dd{font:13px/1.5 ui-monospace,monospace;overflow-wrap:anywhere;margin:0;user-select:all}
+#preview{display:block;padding:0;overflow:hidden;margin-top:14px;background:transparent;cursor:zoom-in}#preview[hidden],#welcome[hidden]{display:none}
+img{width:100%;display:block;border-radius:10px}dialog{max-width:97vw;padding:6px;border:0;border-radius:12px}dialog::backdrop{background:#001915db}
+#large{height:min(87vh,68vw);object-fit:contain}#close{margin-top:6px}
+#welcome{padding:clamp(18px,6vw,74px) 5%;background:#edf4f0;border-radius:12px;margin-top:14px}
+ol{padding:0;list-style:none;counter-reset:item;margin:0}li{display:flex;gap:14px;align-items:center;padding:16px 0;border-bottom:1px solid #cbded4}li:last-child{border:none}
+li:before{counter-increment:item;content:counter(item,decimal-leading-zero);font:600 14px monospace;color:#087464}li span{display:block;font-size:14px;color:#526863}
+footer{border-top:1px solid #b8c8c3;padding-top:16px}#facts:empty{display:none}
+@media(max-width:800px){main{padding:16px 0}.grid{grid-template-columns:1fr;gap:12px}section{padding:16px}#facts{max-height:185px;overflow:auto}.bar{flex-wrap:wrap}header{flex-wrap:wrap}h1{margin-top:18px}}
+@media(prefers-color-scheme:dark){body{background:#10201e;color:#ecf4ef}section,dialog{background:#182e2b;border-color:#3c514f}
+ small,#revision,footer,dt,li span{color:#bed0ca}#step,li:before{color:#78ddc3}#welcome{background:#102522}#message{color:#ffcb87}button{background:#127868}}
+</style>
+</head>
+<body>
+<main>
+<header><b>MAP　/　账号安全演练</b><span id="revision">正在连接隔离环境</span></header>
+<h1>误删账号后，如何找回？</h1>
+<p>扮演管理员，亲自移除并找回「合成乙」。每一步都会在远端的 MAP 用户管理页执行，只影响练习账号。</p>
+<div class="grid">
+<section aria-label="操作">
+<div class="bar"><span id="step">准备中</span><progress max="7" value="0"></progress></div>
+<h2 id="title"></h2><p id="hint"></p>
+<label hidden id="question">请输入「<b id="phrase"></b>」确认<input id="confirm" autocomplete="off" spellcheck="false"></label>
+<button type="button" id="next" disabled>连接中</button>
+<div role="status" id="message"></div>
+<dl id="facts"></dl>
+</section>
+<section aria-label="实况">
+<div class="bar"><b id="caption">你将验证的四件事</b><small id="zoom"></small></div>
+<div id="welcome">
+<ol>
+<li><div><b>切换后，谁在操作？</b><span>保留发起人，验证只读身份无法移除账号。</span></div></li>
+<li><div><b>哪些人会受影响？</b><span>重新登录，核对唯一目标，再确认移除。</span></div></li>
+<li><div><b>用户不在列表里，怎么查？</b><span>从移除记录找到目标，再按用户 ID 追溯同一次操作。</span></div></li>
+<li><div><b>能恢复到什么程度？</b><span>验证原 ID、权限、项目成员关系和移除后的项目更新。</span></div></li>
+</ol>
+</div>
+<button id="preview" type="button" hidden aria-label="放大 MAP 页面"><img id="screen" alt="远端 MAP 当前步骤截图"></button>
+</section>
+</div>
+<footer><span id="until"></span>每次只允许一人操作，闲置 5 分钟后其他人可接续。双份审计记录在同一演练主机内，未接入生产或 R2。</footer>
+</main>
+<dialog><img id="large" alt="放大的远端 MAP 页面"><button type="button" id="close">关闭大图</button></dialog>
+<script>
+const steps = [
+ ['从用户管理开始','系统会为你登录隔离管理员，并准备合成乙和一个关联项目。无需输入任何账号密码。','开始演练'],
+ ['先切换为合成乙','在合成乙一行打开「更多操作」，选择「切换查看」。确认后会尝试移除，预期被拒绝。','切换并验证只读','切换查看'],
+ ['查看身份无法移除账号','页面同时显示发起人和当前身份。退出查看后，旧查看会话应失效，管理员需要重新登录。','退出查看并重新登录'],
+ ['仅选中合成乙','管理员已重新登录，刚才的拒绝记录已核对。现在从用户列表勾选合成乙，打开移除名单。','核对移除名单'],
+ ['核对目标，再确认移除','只移除名单中的 1 个合成账号。演练会检查旧会话失效，并模拟此后项目更名。','移除合成乙','移除 1 个账号'],
+ ['已移除，去哪里查？','打开「操作审计」中的「移除账号记录」，按目标用户 ID 复查，再点「查看整次操作」。','追溯这次移除'],
+ ['确认执行人和移除结果','已核对移除事件与请求、目标、回执的关系。下面从移除记录选择「核对并恢复」，找回同一账号。','恢复合成乙','恢复账号'],
+ ['已找回原账号','合成乙已重新登录。原 ID、权限、成员关系和移除后的项目新名称均已核对，旧会话仍失效。可选中下方编号复制。','再练一次']
+];
+const $ = id => document.getElementById(id);
+const client = sessionStorage.practiceId ||= [...crypto.getRandomValues(new Uint8Array(16))].map(x=>x.toString(16).padStart(2,'0')).join('');
+let state, working=false;
+function refreshButton(){
+ const phrase=steps[state.step][3];
+ $('next').disabled=working||!!phrase && $('confirm').value!==phrase;
+}
+function render(data){
+ state=data;
+ const [title,hint,button,phrase]=steps[data.step];
+ $('revision').textContent='#'+data.pull+' · '+data.revision.slice(0,10);
+ $('until').textContent='本轮演练开放至北京时间 '+new Date(data.until*1000).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false})+'。';
+ $('step').textContent='进度 '+data.step+' / 7';
+ document.querySelector('progress').value=data.step;
+ $('title').textContent=title; $('hint').textContent=hint;
+ $('question').hidden=!phrase; $('phrase').textContent=phrase||''; $('confirm').value='';
+ $('next').textContent=button; $('next').className=data.step===4?'danger':'';
+ $('welcome').hidden=!!data.image; $('preview').hidden=!data.image;
+ if(data.image){
+   $('screen').src='data:image/jpeg;base64,'+data.image;
+   $('caption').textContent='远端 MAP · 第 '+data.step+' 步完成';
+   $('zoom').textContent='点击截图放大，操作请用步骤按钮';
+ }
+ $('facts').replaceChildren(...Object.entries(data.facts).reverse().map(([k,v])=>{
+    const pair=document.createElement('div'), dt=document.createElement('dt'), dd=document.createElement('dd');
+    dt.textContent=k; dd.textContent=v; pair.append(dt,dd); return pair;
+ }));
+ document.body.dataset.step=data.step;
+}
+async function send(kind){
+ if(working)return;
+ working=true; $('next').disabled=true; $('message').className='working';
+ $('message').textContent='正在核对远端结果，通常需要几秒钟。';
+ try{
+   let deadline;
+   do{
+     const res=await fetch('/account-drill/step',{method:'POST',headers:{'Content-Type':'application/json','X-Practice':'map'},
+       body:JSON.stringify({client,kind,ticket:state?.ticket,confirm:$('confirm').value}),signal:AbortSignal.timeout(15000)});
+     if(res.status===409)throw Error('进度已变化或有人正在操作。请稍后刷新查看，闲置 5 分钟后可接续。');
+     if(!res.ok)throw Error('暂时无法核实操作结果，请刷新查看进度。');
+     const data=await res.json();
+     if(!data.busy){render(data);$('message').textContent='';working=false;refreshButton();return;}
+     deadline??=performance.now()+data.waitSeconds*1000;
+     kind='read'; await new Promise(resolve=>setTimeout(resolve,450));
+   }while(performance.now()<deadline);
+   throw Error('核对超时，请刷新获取进度。');
+ }catch(err){$('message').textContent=err.name==='Error'?err.message:'连接中断，请刷新核实本次结果。';}
+ finally{$('message').className='';}
+}
+$('confirm').oninput=refreshButton; $('next').onclick=()=>send('next');
+$('preview').onclick=()=>{$('large').src=$('screen').src; document.querySelector('dialog').showModal();};
+$('close').onclick=()=>document.querySelector('dialog').close();
+send('read');
+</script>
+</body>
+</html>
