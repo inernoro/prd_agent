@@ -255,7 +255,8 @@ def recover(page, db, target, baseline, group='Later', label='restored', enrollm
     assert fresh['user']['userId'] == target
     rights = api(page, 'authz/me', fresh['accessToken'])['effectivePermissions']
     assert set(RIGHTS).issubset(rights) and sorted(rights) == baseline
-    assert group in json.dumps(api(page, 'groups', fresh['accessToken']))
+    projects = api(page, 'groups', fresh['accessToken'])['items']
+    assert [g['groupName'] for g in projects if g['groupId'] == PROJECT] == [group]
     assert db.groupmembers.find_one({'GroupId': PROJECT, 'UserId': target})
     assert db.groups.find_one({'_id':PROJECT, 'OwnerId':target})['GroupName']==group
     check_policy(db, target)
