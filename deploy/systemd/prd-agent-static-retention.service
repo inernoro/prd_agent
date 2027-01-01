@@ -4,7 +4,7 @@ After=local-fs.target
 
 [Service]
 Type=oneshot
-ExecStart=/usr/local/sbin/prd-agent-static-retention --execute
+ExecStart=/usr/local/sbin/prd-agent-static-retention --root /root/inernoro/prd_agent/deploy/web/dist --execute
 SuccessExitStatus=75
 Nice=15
 IOSchedulingClass=idle

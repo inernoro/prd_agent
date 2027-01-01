@@ -21,7 +21,6 @@ import sys
 import time
 
 
-ROOT = Path('/root/inernoro/prd_agent/deploy/web/dist')
 LOCK = Path('/run/lock/prd-agent-production.lock')
 RELEASE = re.compile(r'\.releases/sha-[0-9a-f]{40}-[0-9]{8}T[0-9]{6}Z-[0-9]+')
 # Only the flat Vite assets/[name]-[hash]-[buildId][extname] output.
@@ -247,22 +246,26 @@ def process(root, lock, apply, report):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--root', type=Path, required=True,
+                        help='Absolute gateway static bind root containing current and previous')
     parser.add_argument('--execute', action='store_true')
     args = parser.parse_args()
+    if not args.root.is_absolute() or args.root.resolve(strict=True) != args.root:
+        parser.error('requires an absolute static root without symlinks')
     if sys.platform != 'linux' or platform.machine() not in ('x86_64', 'aarch64'):
         parser.error('unsupported ioctl ABI')
     report = dict(execute=args.execute, scannedFiles=0, excluded=0, alreadySharedBytes=0,
                   candidateBytes=0, matchedBytes=0, verifiedFiles=0, status='failed')
     start = time.monotonic()
-    before = os.statvfs(ROOT)
+    before = os.statvfs(args.root)
     try:
-        process(ROOT, LOCK, args.execute, report)
+        process(args.root, LOCK, args.execute, report)
         report['status'] = 'complete'
     except Busy as e:
         report.update(status='deferred', reason=str(e))
         return 75
     finally:
-        after = os.statvfs(ROOT)
+        after = os.statvfs(args.root)
         report['filesystemAvailableChange'] = (after.f_bavail - before.f_bavail) * before.f_frsize
         report['seconds'] = round(time.monotonic() - start, 2)
         print(json.dumps(report), flush=True)

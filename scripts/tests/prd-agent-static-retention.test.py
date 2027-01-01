@@ -5,6 +5,7 @@ import fcntl
 import hashlib
 import importlib.util
 import os
+import sys
 from pathlib import Path
 import subprocess
 import tempfile
@@ -141,8 +142,14 @@ class Reclamation(unittest.TestCase):
         units = REPO / 'deploy/systemd'
         service = (units / (NAME + '.service')).read_text()
         timer = (units / (NAME + '.timer')).read_text()
-        self.assertIn('ExecStart=/usr/local/sbin/' + NAME + ' --execute', service)
-        self.assertIn('ReadWritePaths=' + str(job.ROOT), service)
+        unit_root = next(line.split('=', 1)[1] for line in service.splitlines()
+                         if line.startswith('ReadWritePaths='))
+        self.assertTrue(Path(unit_root).is_absolute())
+        self.assertTrue(unit_root.endswith('/deploy/web/dist'))
+        self.assertIn('ExecStart=/usr/local/sbin/' + NAME + ' --root ' + unit_root + ' --execute', service)
+        with patch.object(sys, 'argv', [NAME, '--root', str(self.root)]), patch.object(job, 'LOCK', self.lock):
+            self.assertEqual(job.main(), 0)
+        self.assertGreater(self.sweep(False)['candidateBytes'], 0)
         self.assertIn('SuccessExitStatus=75', service)
         self.assertIn('OnCalendar=', timer)
         self.assertIn('Persistent=true', timer)
