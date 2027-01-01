@@ -61,7 +61,7 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any, NoReturn, Optional
 
-VERSION = "0.27.56"  # ← bundled cli 变更时 bump；服务端自动读这一行
+VERSION = "0.27.57"  # ← bundled cli 变更时 bump；服务端自动读这一行
 
 CDS_SKILLS = ("cds", "cds-design", "cds-build", "cds-project-scan", "cds-deploy-pipeline", "cds-release", "preview-url")
 
@@ -1743,7 +1743,8 @@ def cmd_branch_status(args: argparse.Namespace) -> None:
 
 
 _OPERATOR_BASE = "/api/cds-system/operator"
-_DB_OPS = ("database.sql", "database.mongo", "database.sqlserver-preview", "database.sqlserver-upgrade")
+_MAINTENANCE_OPS = ("database.sqlserver-retire", "database.sqlserver-close", "database.sqlserver-reads", "database.sqlserver-examples")
+_DB_OPS = ("database.sql", "database.mongo", "database.sqlserver-preview", "database.sqlserver-upgrade", *_MAINTENANCE_OPS)
 _REQUEST_ID = re.compile(r"[A-Za-z0-9_-]{1,128}")
 _OP_ID = re.compile(r"[a-z][a-z0-9_-]*(?:\.[a-z0-9_-]+)+")
 # 旧站的 error、args、result 可能包含 SQL、凭据和原始输出。只解释已知的结构化状态。
@@ -1764,6 +1765,11 @@ _OPERATOR_REASONS = {
     "unknown_operation": "请用 operator capabilities 核对当前站点支持的操作。",
     "operator_queue_full": "审批队列已满，请等待队列释放。",
     "database_engine_unsupported": "当前站点不支持该数据库操作。SQL Server 建库需要支持此能力的控制面。",
+    "sqlserver_review_required": "保留原单，核对旧部署、备份、事务、原样本和业务读权。",
+    "sqlserver_maintenance_unknown": "执行或回收结果未确认。请核对原单和实际授权，禁止重放。",
+    "sqlserver_examples_timer": "未能安排临时账号自动回收。未创建账号或写入样本，修复回收服务后可重新申请。",
+    "sqlserver_examples_unavailable": "请核对同提交独立工具的入口、仓库读权和镜像。CNB 请从构建结果指定 --tool-digest 和 --tool-dll。",
+    "sqlserver_examples_pending": "同一提交已执行或上次结果未确认。请核对原单，禁止重放。",
     "sqlserver_upgrade_binding": "请核对已初始化的原库绑定和服务，不要重建。",
     "sqlserver_upgrade_drift": "请核对 EF 历史、结构清单和已授权表，保留原数据。",
     "sqlserver_upgrade_active": "原升级待执行或待核实，请核对原回执和部署，勿重提。",
@@ -1851,6 +1857,19 @@ def _operator_verification(raw, status, code):
     """Only these non-sensitive fields can cross the receipt boundary."""
     proof = raw.get("verification")
     if not isinstance(proof, dict) or status not in ("completed", "failed"):
+        return None
+    if status == "completed" and raw["opId"] in _MAINTENANCE_OPS:
+        kind = proof.get("kind")
+        if raw["opId"] == "database.sqlserver-retire" and kind == "sqlserver_example_retired" and proof.get("revoked") is True:
+            return {"kind": kind, "revoked": True}
+        if raw["opId"] == "database.sqlserver-close" and kind == "sqlserver_failed_closed" and proof.get("closedFailed") is True:
+            return {"kind": kind, "closedFailed": True}
+        if (raw["opId"] == "database.sqlserver-reads" and kind == "sqlserver_reads"
+                and type(proof.get("added")) is int and 1 <= proof["added"] <= 16):
+            return {"kind": kind, "added": proof["added"]}
+        if (raw["opId"] == "database.sqlserver-examples" and kind == "sqlserver_examples"
+                and type(proof.get("rows")) is int and 1 <= proof["rows"] <= 1000 and proof.get("revoked") is True):
+            return {"kind": kind, "rows": proof["rows"], "revoked": True}
         return None
     if (raw["opId"] == "database.sqlserver-upgrade" and status == "completed"
             and proof.get("kind") == "sqlserver_upgrade" and proof.get("prepared") is True):
@@ -1942,7 +1961,7 @@ def _operator_receipt(payload: Any, *, expected_op: str | None = None, expected_
             "nextAction": action, "message": message,
             "retryable": modern and raw.get("retryable") is True and status in ("expired", "not_accepted")}
     if ((modern and "verification" in raw and op in ("shell.run", "host.stats") and status in ("completed", "failed"))
-            or (op in ("shell.run", "release.restore-logs", "database.sqlserver-preview", "database.sqlserver-upgrade") and status == "completed")):
+            or (op in ("shell.run", "release.restore-logs", "database.sqlserver-preview", "database.sqlserver-upgrade", *_MAINTENANCE_OPS) and status == "completed")):
         proof = _operator_verification(raw, status, code)
         if op == "shell.run" and legacy_exit == 0 and (not modern or "verification" not in raw):
             proof = {"kind": "process_exit", "exitCode": 0}
@@ -2287,6 +2306,108 @@ def _upgrade_baseline(args, commit):
     return history, tables
 
 
+def _inspect_sql_columns(raw, requested):
+    def valid(value):
+        return isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9_]{1,128}", value)
+
+    def invalid():
+        _preview_block("当前站点未返回完整的列检查结果。不要凭列名推断中文兼容性。", "check_unavailable")
+
+    if not isinstance(raw, dict) or not valid(raw.get("databaseCollation")):
+        invalid()
+    rows = raw.get("columns")
+    if not isinstance(rows, list) or len(rows) != len(requested):
+        invalid()
+    safe = []
+    for name, row in zip(requested, rows):
+        if (not isinstance(row, dict) or row.get("name") != name or not valid(row.get("type"))
+                or not (row.get("collation") is None or valid(row.get("collation")))
+                or row.get("encoding") not in ("unicode", "utf8", "gbk", "western", "unknown")
+                or type(row.get("maxBytes")) is not int or row.get("maxBytes") < -1
+                or not (row.get("codePage") is None or type(row.get("codePage")) is int)
+                or row.get("defaultKind") not in ("none", "undisclosed", "text", "question-mark")):
+            invalid()
+        fact = {k: row.get(k) for k in ("name", "type", "maxBytes", "collation", "codePage", "encoding", "defaultKind")}
+        if row["defaultKind"] in ("text", "question-mark"):
+            text = row.get("defaultText")
+            if not isinstance(text, str) or not re.fullmatch(r"[一-鿿，。！？、? …]{0,128}", text):
+                invalid()
+            fact["defaultText"] = text
+        safe.append(fact)
+    return {"databaseCollation": raw["databaseCollation"], "columns": safe}
+
+
+def _preview_data(args, result, target, env, timeout):
+    """Recovery, additive API reads and one-shot imports have separate approvals."""
+    action = args.data_action
+    build = None
+    if args.tool_digest is not None or args.tool_dll is not None:
+        if (action != "examples" or not re.fullmatch(r"sha256:[a-f0-9]{64}", args.tool_digest or "")
+                or not re.fullmatch(r"[A-Za-z][A-Za-z0-9_.]{0,100}\.PreviewData\.dll", args.tool_dll or "")):
+            _preview_block("仅 examples 可同时指定独立工具的构建摘要和入口 DLL 文件名。")
+        build = {"digest": args.tool_digest, "dll": args.tool_dll}
+    if action == "inspect":
+        if args.submit or args.table or args.failed_run or args.expected_rows is not None:
+            _preview_block("inspect 只核验结构和列信息，不提交操作。")
+        ok(result, note="已核对原库绑定与结构。列编码不保证应用参数、长度和业务行回读正确。")
+    if args.column or (action != "examples" and args.expected_rows is not None) or (action != "close" and args.failed_run):
+        _preview_block("请分开核验列、收尾失败部署、追加读权和写入样本。")
+    if any(env.get("DatabaseMigration__" + k) != "false" for k in ("Enabled", "SeedEnabled")):
+        _preview_block("先核对迁移和种子开关均已关闭。")
+    if set(result["readTables"]) != set(result["authorizedTables"]):
+        _preview_block("业务读权与签名记录不一致，请核实原授权。", "sqlserver_upgrade_drift")
+    op = "database.sqlserver-" + action
+    params = dict(target, commitSha=result["commitSha"])
+    sample = result.get("example", {})
+    if action != "retire" and sample.get("status") == "verify":
+        _preview_block("样本结果待核实。先查原回执和业务行，确认后用 retire 回收原账号。", "sqlserver_examples_pending")
+    if action == "retire":
+        if args.table or sample.get("status") != "verify" or sample.get("startedAt", 0) > time.time() * 1000 - 300_000:
+            _preview_block("只有样本结果未确认且已满 5 分钟才能复核并回收原账号。")
+        params.update(startedAt=sample["startedAt"])
+    elif action == "close":
+        old = result.get("upgrade", {})
+        if (result["status"] != "verify" or not old.get("backupId") or old.get("expires", 0) > time.time() * 1000
+                or args.table or not re.fullmatch(r"dr_[0-9a-f]{24}", args.failed_run or "")):
+            _preview_block("仅可核实已过期且有备份的失败单。请指定原失败部署 --failed-run。", "sqlserver_review_required")
+        params.update(failedRunId=args.failed_run, backupId=old["backupId"])
+    else:
+        if result["status"] in ("approved", "verify"):
+            _preview_block("原升级尚未收尾，请先核对原单。", "sqlserver_upgrade_active")
+        if not 1 <= len(args.table) <= 16 or any(t not in result["tables"] for t in args.table) or len(set(t.lower() for t in args.table)) != len(args.table):
+            _preview_block("请逐项指定原库中 1 至 16 张不同的 dbo 业务表。")
+        if action == "reads":
+            new = [t for t in args.table if t not in result["authorizedTables"]]
+            if not new:
+                ok(result, note="这些表已有业务查询权限，未提交申请。")
+            if len(new) + len(result["authorizedTables"]) > 16:
+                _preview_block("含现有读权最多允许 16 张表。")
+            params.update(readTables=new)
+        else:
+            if not args.expected_rows or not 1 <= args.expected_rows <= 1000:
+                _preview_block("请通过 --expected-rows 指明预计追加的总行数，范围为 1 至 1000。")
+            if result.get("example", {}).get("commitSha") == result["commitSha"]:
+                _preview_block("同一提交已有样本任务，请核对原申请。", "sqlserver_examples_pending")
+            params.update(insertTables=args.table, expectedRows=args.expected_rows, toolBuild=build)
+    capability = next((item for item in _operator_capabilities() if item["id"] == op), None)
+    if not capability or not capability["requiresProjectKey"] or set(capability["requiredArgs"]) != set(params):
+        _preview_block("当前站点未提供此操作，不得改用初始化、空迁移或任意 SQL。", "unsupported")
+    if not args.submit:
+        ok(dict(result, operation=op, proposed=params, requestable=capability["requestable"]),
+           note="仅核对绑定和目标。提交时平台还会校验备份或工具镜像，未发起申请。")
+    if not capability["requestable"]:
+        _preview_block("请复用目标项目身份提交。", "database_project_key_required")
+    if not args.purpose:
+        _preview_block("请由智能体说明目的、核对依据和预期影响。")
+    payload = _operator_http("POST", _OPERATOR_BASE + "/request", timeout=90,
+                             body={"opId": op, "args": params, **_approval_purpose(args)})
+    receipt = _operator_receipt(payload, expected_op=op, db=True)
+    if timeout and receipt["status"] in ("pending", "approved"):
+        print(f"[WAIT] 原请求编号 {receipt['id']}，正在查询执行结果。", file=sys.stderr, flush=True)
+        _operator_status(receipt["id"], timeout, op=op, db=True, last_status=receipt["status"])
+    _operator_finish(receipt, db=True)
+
+
 def cmd_db_upgrade_plan(args: argparse.Namespace) -> None:
     timeout = _operator_timeout(args)
     project, branch, _ = _preview_target(args)
@@ -2304,6 +2425,12 @@ def cmd_db_upgrade_plan(args: argparse.Namespace) -> None:
         _preview_block("项目、服务与预览库绑定不一致。")
     target = dict(projectId=project, branchId=branch, profileId=profile["profileId"], resourceId=resource, database=database)
     query = urllib.parse.urlencode({"profile": target["profileId"], "database": database})
+    requested = getattr(args, "column", [])
+    if requested:
+        if (len(requested) > 16 or len(set(requested)) != len(requested)
+                or not all(re.fullmatch(r"dbo\.[A-Za-z_][A-Za-z0-9_]{0,127}\.[A-Za-z_][A-Za-z0-9_]{0,127}", v) for v in requested)):
+            _preview_block("请逐项指定最多 16 个不同的 dbo.表名.列名。")
+        query += "&" + urllib.parse.urlencode({"columns": ",".join(requested)})
     route = f"/api/branches/{branch}/resources/{urllib.parse.quote(resource, safe='')}/data/sqlserver-schema?{query}"
     actual = _preview_read(route)
     if any(actual.get(k) != v for k, v in target.items()):
@@ -2331,6 +2458,21 @@ def cmd_db_upgrade_plan(args: argparse.Namespace) -> None:
             result[key] = {name: proof[name] for name in ("commitSha", timestamp)}
             if isinstance(proof.get("backupId"), str) and re.fullmatch("[a-f0-9]{32}", proof["backupId"]):
                 result[key]["backupId"] = proof["backupId"]
+    for key, timestamp in (("failedUpgrade", "closedAt"), ("example", "startedAt")):
+        info = actual.get(key)
+        if (isinstance(info, dict) and type(info.get(timestamp)) is int and isinstance(info.get("commitSha"), str)
+                and re.fullmatch("[a-f0-9]{40}", info["commitSha"])):
+            if key == "failedUpgrade" and re.fullmatch(r"dr_[a-f0-9]{24}", str(info.get("failedRunId", ""))):
+                result[key] = {k: info[k] for k in ("commitSha", "closedAt", "failedRunId")}
+            if key == "example" and info.get("status") in ("verify", "completed", "retired"):
+                result[key] = {k: info[k] for k in ("commitSha", "startedAt", "status")}
+                if type(info.get("rows")) is int:
+                    result[key]["rows"] = info["rows"]
+    if requested:
+        result["inspection"] = _inspect_sql_columns(actual.get("inspection"), requested)
+    if hasattr(args, "data_action"):
+        _preview_data(args, result, target, env, timeout)
+        return
     if not args.migrations and not args.baseline and not args.submit and not args.read_table:
         ok(result, note=f"已核对 {database} 的 {len(history)} 条迁移记录和 {len(tables)} 张业务表。未提交申请。")
     if not args.migrations or not args.baseline:
@@ -16547,7 +16689,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p.add_argument("--version", action="version", version=f"cdscli {VERSION}")
     p.add_argument("--instance", help="仅本次命令使用指定 CDS 节点；已注册集群成员复用统一授权")
     p.add_argument("--workspace-credential", action="store_true",
-                   help="项目自检或设计操作使用当前工作区保存的授权，忽略进程传入的凭据")
+                   help="项目自检、设计、预览库维护或回执查询使用已绑定的工作区授权，忽略进程传入的凭据")
     sub = p.add_subparsers(dest="cmd", required=True)
     release_targets = sub.add_parser("release-target", help="Agent 接入发布环境，供分支卡片选择").add_subparsers(dest="release_target_cmd", required=True)
     for command, handler in (("list", cmd_release_target_list), ("register", cmd_release_target_register)):
@@ -16688,6 +16830,21 @@ def _build_parser() -> argparse.ArgumentParser:
     upgrade.add_argument("--wait", type=int, dest="timeout", help="等待本次审批的秒数")
     upgrade.add_argument("--purpose", help="提交时由智能体说明用途和预期结果，不含凭据")
     upgrade.set_defaults(func=cmd_db_upgrade_plan)
+    data = db.add_parser("preview-data", help="原库列检查、失败收尾、业务表只读授权或独立样本导入")
+    data.add_argument("data_action", choices=["inspect", "close", "reads", "examples", "retire"], nargs="?", default="inspect")
+    data.add_argument("--project")
+    data.add_argument("--branch")
+    data.add_argument("--profile")
+    data.add_argument("--column", action="append", default=[], help="inspect 检查的 dbo.表名.列名，可重复")
+    data.add_argument("--failed-run", help="close 对应的原失败部署编号")
+    data.add_argument("--table", action="append", default=[], help="reads 或 examples 使用的 dbo.表名，可重复")
+    data.add_argument("--expected-rows", type=int, help="examples 预期追加总行数")
+    data.add_argument("--tool-digest", help="CNB 独立工具在 CI 推送时返回的 sha256 镜像摘要")
+    data.add_argument("--tool-dll", help="与构建摘要一起指定工具入口，如 Demo.PreviewData.dll")
+    data.add_argument("--submit", action="store_true", help="提交本次申请，默认仅核对")
+    data.add_argument("--purpose", help="用途、证据与影响，不含凭据")
+    data.add_argument("--wait", type=int, dest="timeout")
+    data.set_defaults(func=cmd_db_upgrade_plan)
     for action in ("resources", "tables", "query", "execute"):
         command = db.add_parser(action)
         command.add_argument("branch", help="CDS canonical branch id")
@@ -17482,6 +17639,8 @@ def _bind_workspace_credential(args: argparse.Namespace) -> dict[str, Any]:
         fail("credentials", "design_scope_mismatch", "当前工作区已有其他设计范围的申请，请用原接入命令继续领取。")
     if not (host and project and project_key.startswith("cdsp_")):
         if not connecting or local or os.path.lexists(_credentials_path()):
+            if args.func in (cmd_db_upgrade_plan, cmd_db, cmd_operator):
+                fail("credentials", "missing_workspace_credential", "当前工作区没有完整的项目连接。请从目标仓库恢复本人已有的项目授权。")
             fail("credentials", "missing_workspace_credential",
                  "当前工作区没有完整的项目凭据。若已有环境来源的设计授权，用默认 CLI 自检并复用。也可以在原工作区继续领取授权。")
     for field in _EXPLICIT_CREDENTIAL_ENV:
@@ -17565,9 +17724,12 @@ def main(argv: list[str] | None = None) -> None:
         if args.instance:
             parser.error("--workspace-credential 使用当前工作区绑定，不能同时指定其他 --instance")
         if not ((func is cmd_setup_check and args.project is not None)
+                or (func is cmd_db_upgrade_plan and args.db_action == "preview-data")
+                or (func is cmd_db and args.db_action in ("status", "wait"))
+                or (func is cmd_operator and args.operator_action in ("capabilities", "mine"))
                 or (func is cmd_connect and args.design_access)
                 or (func in (cmd_design_workspace, cmd_design_board) and not args.as_user)):
-            parser.error("--workspace-credential 用于项目接入自检、设计接入或使用项目凭据的设计操作")
+            parser.error("--workspace-credential 适用于项目自检、设计、db preview-data、db status/wait 和 operator capabilities/mine")
         previous = {key: os.environ.get(key) for key in _EXPLICIT_CREDENTIAL_ENV}
         args.workspace_binding = _bind_workspace_credential(args)
     else:

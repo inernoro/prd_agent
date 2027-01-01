@@ -103,9 +103,9 @@
 .a3-drop b { font-weight: 400; color: var(--text-primary); }
 .a3-toolbar .a3-end { margin-left: auto; display: flex; align-items: center; gap: 4px; color: var(--a3-t3); font-size: var(--fs-secondary); white-space: nowrap; }
 
-/* ---------- 表格（贴边、无卡片阴影） ---------- */
-.a3-table-wrap { overflow-x: auto; }
-.a3-table { width: 100%; min-width: 1120px; border-collapse: separate; border-spacing: 0; table-layout: fixed; }
+/* ---------- 表格（贴边、无卡片阴影，按可用宽度自适应不强撑横向滚动） ---------- */
+.a3-table-wrap { overflow-x: auto; max-width: 100%; }
+.a3-table { width: 100%; min-width: 0; border-collapse: separate; border-spacing: 0; table-layout: fixed; }
 .a3-table th { height: 36px; padding: 0 12px; text-align: left; white-space: nowrap; font-size: var(--fs-caption); font-weight: 400; color: var(--a3-t3); background: var(--bg-surface); box-shadow: inset 0 -1px 0 var(--a3-line); }
 .a3-table td { height: 48px; padding: 0 12px; border-bottom: 1px solid var(--a3-line-soft); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; vertical-align: middle; }
 .a3-table th.a3-keep, .a3-table td.a3-keep { overflow: visible; text-overflow: clip; }
@@ -200,6 +200,7 @@
 .a3-sec-h { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0 0 12px; }
 .a3-sec-h h3 { margin: 0; font-size: var(--fs-secondary); font-weight: 600; }
 .a3-kv { display: grid; grid-template-columns: 112px minmax(0, 1fr); row-gap: 10px; column-gap: 16px; margin: 0; font-size: var(--fs-secondary); }
+.a3-kv.a3-kv-inline { grid-template-columns: auto minmax(0, 1fr) auto minmax(0, 1fr) auto minmax(0, 1fr); column-gap: 10px; }
 .a3-kv dt { color: var(--a3-t2); }
 .a3-kv dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
 .a3-route { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 14px; }
@@ -332,14 +333,22 @@ textarea.a3-input { min-height: 64px; padding: 8px 10px; resize: vertical; }
   .a3-mini { min-width: 460px; }
 }
 @media (max-width: 1280px) {
-  .a3-table.a3-keys-table { min-width: 820px; }
+  .a3-table th, .a3-table td { padding: 0 8px; }
+  .a3-table th:first-child, .a3-table td:first-child { padding-left: 20px; }
+  .a3-table th:last-child, .a3-table td:last-child { padding-right: 16px; }
+  .a3-table.a3-keys-table { min-width: 0; }
   .a3-col-key-client, .a3-col-key-env { display: none; }
+  .a3-col-m-proto, .a3-col-m-key { display: none; }
+  .a3-col-pv-calls { display: none; }
   .a3-keys-table td { height: 56px; }
   .a3-key-compact-meta { display: block; color: var(--a3-t3); font-size: var(--fs-caption); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 }
 @media (max-width: 1100px) {
-  .a3-table.a3-keys-table { min-width: 720px; }
+  .a3-table.a3-keys-table { min-width: 0; }
   .a3-col-key-team { display: none; }
+  .a3-col-pv-models { display: none; }
+  .a3-col-m-caps, .a3-col-m-calls { display: none; }
+  .a3-col-org-team { display: none; }
   .a3-key-compact-team { display: inline; }
   .a3-kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); row-gap: 20px; }
   .a3-kpi:nth-child(4) { padding-left: 0; border-left: 0; }
@@ -349,6 +358,10 @@ textarea.a3-input { min-height: 64px; padding: 8px 10px; resize: vertical; }
 @media (max-width: 640px) {
   .a3-col-ov-cost { display: none; }
   .a3-mini { min-width: 460px; }
+  .a3-tabs { gap: 14px; padding: 0 12px; }
+  .a3-seg { max-width: 100%; overflow-x: auto; }
+  .a3-seg button { padding: 0 7px; gap: 4px; font-size: var(--fs-caption); flex-shrink: 0; }
+  .a3-kv.a3-kv-inline { grid-template-columns: auto minmax(0, 1fr); }
 }
 @media (max-width: 860px) {
   .a3-page { margin: -16px; }

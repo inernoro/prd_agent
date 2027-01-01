@@ -237,7 +237,7 @@ export function PmAssistantPanel({ prefill }: { prefill?: { text: string; nonce:
             key={p}
             disabled={sse.isStreaming || uploading}
             onClick={() => ask(p)}
-            className="text-[12px] px-2.5 py-1 rounded-full text-[color:var(--accent-fg-blue)] bg-blue-500/10 hover:bg-blue-500/20 disabled:opacity-40"
+            className="mobile-tap-compact max-md:shrink-0 max-md:text-[13px] text-[12px] px-2.5 py-1 rounded-full text-[color:var(--accent-fg-blue)] bg-blue-500/10 hover:bg-blue-500/20 disabled:opacity-40"
           >
             {p}
           </button>

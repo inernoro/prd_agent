@@ -1,3 +1,11 @@
+/* 审批与签发共用居中弹窗。缩放期间保留 DialogContent 的位移，避免底栏滑出视口。 */
+.ak-dialog[role='dialog'][data-state]:not(.cds-bottom-sheet) {
+  --tw-enter-translate-x: var(--tw-translate-x);
+  --tw-enter-translate-y: var(--tw-translate-y);
+  --tw-exit-translate-x: var(--tw-translate-x);
+  --tw-exit-translate-y: var(--tw-translate-y);
+}
+
 /* R-07 · 只接管 Agent Key 的手机布局。菜单与顶栏保留在原 AppShell。 */
 @media (width < 48rem) {
   /* 控件按 CDS 根字号缩放，触区沿用系统三档补偿。 */

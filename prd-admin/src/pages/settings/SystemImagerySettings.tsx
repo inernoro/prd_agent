@@ -1,5 +1,7 @@
 import { AiComposer } from '@/components/design/AiComposer';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useIsMobile } from '@/hooks/useBreakpoint';
+import './settings-mobile.css';
 import { Image as ImageIcon, Maximize2, RefreshCw, RotateCcw, Sparkles, Trash2 } from 'lucide-react';
 import {
   adoptHomepageAssetFromRun,
@@ -95,6 +97,17 @@ type Target = { slot: ImagerySlot; prompt: string };
  */
 const HATCH =
   'repeating-linear-gradient(45deg, var(--bg-tertiary) 0 12px, transparent 12px 24px)';
+
+function BatchOptions({ title, children }: { title: string; children: React.ReactNode }) {
+  const mobile = useIsMobile();
+  if (!mobile) return <>{children}</>;
+  return (
+    <details className="imagery-batch">
+      <summary>{title}</summary>
+      {children}
+    </details>
+  );
+}
 
 export default function SystemImagerySettings() {
   const [assets, setAssets] = useState<Record<string, HomepageAssetDto>>({});
@@ -460,9 +473,9 @@ export default function SystemImagerySettings() {
   const editingStyle = editing ? imageryStyle(styleByModule[editing.module.id]) : null;
 
   return (
-    <div className="flex flex-col gap-4">
+    <div className="imagery-settings flex flex-col gap-4">
       {/* 顶部：先给判断，再给数字（conclusion-before-numbers） */}
-      <div className="flex items-center gap-3 flex-wrap">
+      <div className="imagery-setup flex items-center gap-3 flex-wrap">
         <div className="min-w-0 flex-1">
           <div className="text-sm" style={{ color: 'var(--text-primary)' }}>
             {stats.missing === 0
@@ -478,8 +491,9 @@ export default function SystemImagerySettings() {
 
         {/* 一个模型也没有时不摆选择器；有多个时让人能钉住起点（失败仍会自动往下试） */}
         {modelChain.length > 1 && (
-          <div className="shrink-0" style={{ minWidth: '220px' }}>
+          <div className="shrink-0 max-md:min-w-0!" style={{ minWidth: '220px' }}>
             <Select
+              aria-label="配图模型"
               value={selectedModelKey ?? modelChain[0]?.key ?? ''}
               onChange={(e) => setSelectedModelKey(e.target.value)}
               uiSize="sm"
@@ -494,6 +508,7 @@ export default function SystemImagerySettings() {
           </div>
         )}
 
+        <BatchOptions title="批量生成">
         <Button
           variant="primary"
           onClick={() => void generate(missingTargets)}
@@ -503,6 +518,7 @@ export default function SystemImagerySettings() {
           {anyRunning ? <MapSpinner size={14} /> : <Sparkles size={14} />}
           生成缺失的 {missingTargets.length} 张
         </Button>
+        </BatchOptions>
       </div>
 
       {!hasModel && (
@@ -533,6 +549,7 @@ export default function SystemImagerySettings() {
         return (
           <div
             key={module.id}
+            className="imagery-group"
             style={{
               borderRadius: 'var(--radius-control)',
               border: '1px solid transparent',
@@ -542,7 +559,7 @@ export default function SystemImagerySettings() {
           >
             {/* 组头 */}
             <div
-              className="flex items-center gap-2 flex-wrap"
+              className="imagery-heading flex items-center gap-2 flex-wrap"
               style={{ padding: '10px 12px', borderBottom: '1px solid var(--border-secondary)' }}
             >
               <span className="text-sm" style={{ color: 'var(--text-primary)' }}>{module.label}</span>
@@ -566,10 +583,12 @@ export default function SystemImagerySettings() {
               </span>
               <span className="text-[11px] min-w-0 truncate" style={{ color: 'var(--text-muted)' }}>{module.hint}</span>
 
+              <BatchOptions title="拍法与整组操作">
               <div className="ml-auto flex items-center gap-2 shrink-0">
                 {/* 拍法：换一档，下次生成的画面不变、观感全变 */}
                 <div style={{ minWidth: '160px' }}>
                   <Select
+                    aria-label={`${module.label}拍法`}
                     value={style}
                     onChange={(e) =>
                       setStyleByModule((prev) => ({ ...prev, [module.id]: e.target.value as ImageryStyleKey }))
@@ -593,6 +612,7 @@ export default function SystemImagerySettings() {
                   整组重生成
                 </Button>
               </div>
+              </BatchOptions>
             </div>
 
             {/*
@@ -613,7 +633,7 @@ export default function SystemImagerySettings() {
                 return (
                   <div
                     key={slot.slot}
-                    className="flex items-center gap-3 overflow-hidden"
+                    className="imagery-slot flex items-center gap-3 overflow-hidden"
                     style={{ padding: '8px 12px', borderTop: '1px solid var(--border-secondary)' }}
                   >
                     {/* 缩略图：3:2 的一小条，固定宽高，出图时不跳版 */}
@@ -675,7 +695,7 @@ export default function SystemImagerySettings() {
                       )}
                     </div>
 
-                    <div className="flex items-center gap-1.5 shrink-0">
+                    <div className="imagery-actions flex items-center gap-1.5 shrink-0">
                       <Button
                         variant="secondary"
                         size="sm"

@@ -688,10 +688,10 @@ export function QuickCreationAgentPage() {
       <Popover.Trigger asChild>
         <button type="button" data-qc="output-chip" data-output={kind} data-duration={kind === 'video' ? String(duration) : undefined} data-aspect={kind === 'video' ? aspect : undefined}
           aria-label={`做成${OUTPUT_LABEL[kind]}${kind === 'video' ? `，${durationLabel}` : ''}，点此更换`}
-          className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-2 text-[13px] text-token-primary hover-bg-soft max-md:h-11 max-md:px-1">
-          {kind === 'video' ? <Video size={15} className="text-token-muted" aria-hidden /> : <Globe size={15} className="text-token-muted" aria-hidden />}
+          className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-2 text-[13px] text-token-primary hover-bg-soft max-md:h-11 max-md:px-1 max-md:gap-1">
+          {kind === 'video' ? <Video size={15} className="text-token-muted max-[360px]:hidden" aria-hidden /> : <Globe size={15} className="text-token-muted" aria-hidden />}
           {OUTPUT_LABEL[kind]}{kind === 'video' && <span className="text-token-muted">{durationLabel.replace(/^约 /, '')}{aspect === 'portrait' && <span> · 竖屏</span>}</span>}
-          <ChevronDown size={13} className="text-token-muted" aria-hidden />
+          <ChevronDown size={13} className="text-token-muted max-[360px]:hidden" aria-hidden />
         </button>
       </Popover.Trigger>
       <Popover.Portal>

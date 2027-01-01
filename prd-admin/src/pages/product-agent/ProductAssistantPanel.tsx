@@ -235,13 +235,13 @@ export function ProductAssistantPanel({ productId, productName }: { productId: s
       </div>
 
       {/* 快捷问题 */}
-      <div className="shrink-0 px-5 pt-2 flex flex-wrap gap-1.5">
+      <div className="pa-presets shrink-0 px-5 pt-2 flex flex-wrap gap-1.5">
         {PRESETS.map((p) => (
           <button
             key={p}
             disabled={sse.isStreaming || uploading}
             onClick={() => ask(p)}
-            className="text-[12px] px-2.5 py-1 rounded-full border border-cyan-500/30 text-[color:var(--accent-fg-blue)] bg-cyan-500/10 hover:bg-cyan-500/20 disabled:opacity-40"
+            className="mobile-tap-compact max-md:shrink-0 max-md:text-[13px] text-[12px] px-2.5 py-1 rounded-full border border-cyan-500/30 text-[color:var(--accent-fg-blue)] bg-cyan-500/10 hover:bg-cyan-500/20 disabled:opacity-40"
           >
             {p}
           </button>

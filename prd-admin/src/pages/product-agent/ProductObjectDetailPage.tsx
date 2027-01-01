@@ -157,7 +157,7 @@ export function ProductObjectDetailPage() {
 
   if (kind === 'release') {
     return (
-      <div className="h-screen min-h-0 flex flex-col bg-token-card">
+      <div className="pa-object-detail h-screen min-h-0 flex flex-col bg-token-card">
         <div className="shrink-0 flex items-center gap-3 px-5 py-3 border-b border-token-subtle">
           <button onClick={back} className="flex h-8 w-8 items-center justify-center rounded-lg border border-token-subtle text-token-secondary hover-bg-soft hover-text-primary shrink-0" title="返回">
             <ArrowLeft size={16} />
@@ -176,7 +176,7 @@ export function ProductObjectDetailPage() {
 
   if (kind === 'initiation') {
     return (
-      <div className="h-screen min-h-0 flex flex-col bg-token-card">
+      <div className="pa-object-detail h-screen min-h-0 flex flex-col bg-token-card">
         <div className="shrink-0 flex items-center gap-3 px-5 py-3 border-b border-token-subtle">
           <button onClick={back} className="flex h-8 w-8 items-center justify-center rounded-lg border border-token-subtle text-token-secondary hover-bg-soft hover-text-primary shrink-0" title="返回">
             <ArrowLeft size={16} />
@@ -194,7 +194,7 @@ export function ProductObjectDetailPage() {
   }
 
   return (
-    <div className="h-screen min-h-0 flex flex-col bg-token-card">
+    <div className="pa-object-detail h-screen min-h-0 flex flex-col bg-token-card">
       <div className="shrink-0 flex items-center gap-3 px-5 py-3 border-b border-token-subtle">
         <button
           onClick={back}
@@ -345,7 +345,7 @@ function DetailScaffold({
   return (
     <div className="flex flex-col gap-4">
       {/* 头部 */}
-      <div className="rounded-xl border border-token-subtle bg-token-nested">
+      <div className="pa-object-title rounded-xl border border-token-subtle bg-token-nested">
         <div className="flex items-center gap-2 px-4 pt-3">
           <span className="text-[11px] font-mono text-token-muted">{no}</span>
           <span className="text-[10px] px-1.5 py-0.5 rounded" style={{ color: kindColor, background: `${kindColor}1a` }}>{kindLabel}</span>
@@ -407,7 +407,7 @@ function DetailScaffold({
 
 function Card({ title, action, children, dense }: { title?: string; action?: React.ReactNode; children: React.ReactNode; dense?: boolean }) {
   return (
-    <div className={`rounded-xl border border-token-subtle bg-token-nested ${dense ? 'p-3.5' : 'p-4'}`}>
+    <div className={`pa-object-section rounded-xl border border-token-subtle bg-token-nested ${dense ? 'p-3.5' : 'p-4'}`}>
       {(title || action) && (
         <div className="flex items-center justify-between mb-3">
           {title && <div className="text-xs font-semibold text-token-secondary">{title}</div>}

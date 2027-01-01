@@ -41,6 +41,7 @@ import {
   X,
 } from 'lucide-react';
 import { useBreakpoint } from '@/hooks/useBreakpoint';
+import './visual-home-mobile.css';
 import { useAuthStore } from '@/stores/authStore';
 import { useGlobalDefectStore } from '@/stores/globalDefectStore';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -316,7 +317,7 @@ function ModelPickerButton(props: {
         onClick={(e) => { e.stopPropagation(); setOpen((v) => !v); }}
       >
         <VisualModelIcon model={current} size={15} />
-        <span className="truncate" style={{ maxWidth: 120, whiteSpace: 'nowrap' }}>
+        <span className={isMobile ? 'visual-model-name' : 'truncate'} style={isMobile ? undefined : { maxWidth: 120, whiteSpace: 'nowrap' }}>
           {current?.name || current?.modelName || '选择模型'}
         </span>
         <span className="text-[9px]" style={{ color: 'var(--text-muted)' }}>▾</span>
@@ -578,7 +579,7 @@ function QuickInputBox(props: {
   const canSubmit = !!value.trim() && !loading && (!selectedImage || !!selectedImage.size);
 
   return (
-    <div className="w-full mx-auto mt-5" style={{ width: 'min(880px, 100%)' }}>
+    <div className="visual-compose w-full mx-auto mt-5" style={{ width: 'min(880px, 100%)' }}>
       <div className="relative" onPaste={handlePaste} onDrop={handleDrop} onDragOver={handleDragOver} onDragLeave={handleDragLeave}>
         <AiComposer value={value} onChange={onChange} inputRef={textareaRef}
           placeholder={selectedImage ? '描述要怎么改这张图' : '描述想生成的画面'}
@@ -1562,7 +1563,7 @@ export default function VisualAgentWorkspaceListPage(props: { fullscreenMode?: b
           <div className="wake-veil" />
         </div>
       )}
-      <div className="h-full min-h-0 flex flex-col overflow-auto relative" style={{ zIndex: 1 }}>
+      <div className="visual-home h-full min-h-0 flex flex-col overflow-auto relative" style={{ zIndex: 1 }}>
 
       {/* 顶栏：品牌 + 创作/作品 + 右侧动作，与视频创作同结构。
           旧版这里只有一个孤零零的返回箭头和一枚教程胶囊，页面没有身份。 */}
@@ -1645,7 +1646,7 @@ export default function VisualAgentWorkspaceListPage(props: { fullscreenMode?: b
 
       {/* 顶部居中区域。8vh 换成固定 52px：旧版 hero 自带 260px 高度，靠 vh 顶下来才不至于贴顶；
           现在标题区是内容高度，再按视口比例留白会在大屏上空出一大块。52px 取自视频创作的舞台节奏。 */}
-      <div className="flex flex-col items-center justify-center pt-[52px] pb-4 relative z-10 px-5">
+      <div className="visual-intro flex flex-col items-center justify-center pt-[52px] pb-4 relative z-10 px-5">
         {/* Hero 区域 */}
         <div {...rise(570)}><HeroSection /></div>
         {/* main 并行落的「模型设置」：管理员配「哪些模型对客户开放、默认哪个」，

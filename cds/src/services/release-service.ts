@@ -115,6 +115,8 @@ export interface ReleasePreflightResult {
 }
 
 export interface ReleaseStartInput {
+  /** 仅供主线自动核对。上次被脚本磁盘门槛拦下时，必须拿到本次同一门槛的通过结果。 */
+  recoveryDiskMb?: number;
   forceReason?: string;
   /** History retries keep hotfix approval even when they use ordinary readiness checks. */
   retryHotfix?: boolean;
@@ -908,6 +910,11 @@ export class ReleaseService {
       push({ id: 'scripts', label: '发布脚本可执行', status: 'fail', message: '站点发布目标缺少服务器凭据，无法检查脚本', blocking: true });
     }
 
+    if (input.recoveryDiskMb !== undefined && (lastDiskShortfall?.requiredMb !== input.recoveryDiskMb
+      || !checks.some(check => check.id === 'disk' && check.status === 'pass'))) {
+      push({ id: 'disk-recovery', label: '自动恢复磁盘复查', status: 'fail',
+        message: '本次未能确认磁盘已满足上次发布脚本的要求，停止自动恢复。', blocking: true });
+    }
     if (previousRelease) {
       push({ id: 'rollback-version', label: '可回滚版本', status: 'pass', message: `${previousRelease.commitSha.slice(0, 12)} (${previousRelease.releaseId})`, blocking: false });
     } else {
@@ -965,7 +972,7 @@ export class ReleaseService {
    * 而用户据以决策的是第一份；两份不一致时用户完全无从察觉。
    */
   private async resolvePreflight(input: ReleaseStartInput): Promise<ReleasePreflightResult> {
-    if (input.forceReason) return this.preflight(input);
+    if (input.forceReason || input.recoveryDiskMb !== undefined) return this.preflight(input);
     return this.findReusablePreflight(input) ?? this.preflight(input);
   }
 
@@ -1112,6 +1119,10 @@ export class ReleaseService {
         run.governance = await this.governance.authorize(governanceInput).catch(rejectBeforeReleaseStart);
         if (releaseTargetConfigFingerprint(this.stateService.getReleaseTarget(run.targetId)) !== acceptedFingerprint) throw new ReleaseNotStartedError('发布环境配置已变化，请重新预检后再发布');
         run.previousReleaseId = run.governance?.baselineReleaseId || undefined;
+        // 审批异步等待期间发布单可能已取消。先复核，再同步登记并关联执行。
+        if (input.orderId) {
+          try { input.assertDispatchAllowed?.(); } catch (error) { rejectBeforeReleaseStart(error); }
+        }
       }
       const execution = buildReleaseExecution(preflight.target, run);
       run.executionSnapshot = {
@@ -1173,7 +1184,8 @@ export class ReleaseService {
   }
 
   async startRollback(releaseId: string, operator?: string, targetReleaseId?: string,
-    batch?: { id: string; attemptId: string; assertDispatchAllowed: () => void }, authorizationId?: string, orderId?: string): Promise<ReleaseRun> {
+    batch?: { id: string; attemptId: string; assertDispatchAllowed: () => void }, authorizationId?: string, orderId?: string,
+    assertOrderDispatchAllowed?: () => void): Promise<ReleaseRun> {
     const current = this.stateService.getReleaseRun(releaseId);
     if (!current) throw new ReleaseNotStartedError(`ReleaseRun not found: ${releaseId}`);
     const target = this.stateService.getReleaseTarget(current.targetId);
@@ -1237,6 +1249,8 @@ export class ReleaseService {
         run.governance = await this.governance.authorize(governanceInput).catch(rejectBeforeReleaseStart);
         run.previousReleaseId = run.governance?.baselineReleaseId || current.releaseId;
       }
+      // 不能等 startRollback 返回才取消，那时执行器可能已经开始向目标写入。
+      try { assertOrderDispatchAllowed?.(); } catch (error) { rejectBeforeReleaseStart(error); }
       const rollbackStrategy = previous.executionSnapshot?.strategy || effectiveReleaseStrategy(target);
       const rollbackExecution = buildReleaseExecution({ ...target, strategy: rollbackStrategy }, run);
       run.executionSnapshot = {
@@ -1260,8 +1274,8 @@ export class ReleaseService {
       releaseEvents.emitEvent({ type: 'release.status', payload: { releaseId: rollbackId, run: persisted } });
       this.emitLog(rollbackId, 'info', `rollback queued to ${previous.releaseId} via ${strategy}`, 'rollback');
       await this.stateService.flush(run.projectId);
-      if (batch) {
-        try { batch.assertDispatchAllowed(); }
+      if (batch || assertOrderDispatchAllowed) {
+        try { batch?.assertDispatchAllowed(); assertOrderDispatchAllowed?.(); }
         catch (error) { this.cancelRelease(rollbackId, operator || 'user'); throw error; }
       }
       if (run.governance) {

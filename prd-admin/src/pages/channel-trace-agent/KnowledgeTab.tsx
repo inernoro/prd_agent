@@ -236,7 +236,7 @@ export function KnowledgeTab() {
           <button
             onClick={() => setImportPwOpen(true)}
             disabled={importing}
-            className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-token-nested border border-token-subtle text-sm text-token-primary hover-bg-soft disabled:opacity-40"
+            className="mobile-tap-compact shrink-0 inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-token-nested border border-token-subtle text-sm text-token-primary hover-bg-soft disabled:opacity-40"
             title="导入文件形成知识（需口令）"
           >
             {importing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Upload className="w-3.5 h-3.5" />}
@@ -247,7 +247,7 @@ export function KnowledgeTab() {
               setEditing(null);
               setEditorOpen(true);
             }}
-            className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-token-nested border border-token-subtle text-sm text-token-primary hover-bg-soft"
+            className="mobile-tap-compact shrink-0 inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-token-nested border border-token-subtle text-sm text-token-primary hover-bg-soft"
           >
             <Plus className="w-3.5 h-3.5" />
             新增

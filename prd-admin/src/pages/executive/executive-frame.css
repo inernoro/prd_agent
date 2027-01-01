@@ -70,3 +70,20 @@
   font-size: 12px !important;
   color: var(--exec-muted);
 }
+
+@media (max-width: 767px) {
+  .executive-dashboard :is(.exec-report-link, .exec-headline, .exec-rail-heading, .exec-group-head, .exec-team-preview) {
+    min-height: var(--mobile-min-touch);
+  }
+  .executive-dashboard .exec-page-header { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px; }
+  .executive-dashboard .exec-page-tabs { max-width: 100%; min-width: 0; overflow-x: auto; }
+  .executive-dashboard .exec-page-tabs .surface-segment { padding-inline: 7px; }
+  .executive-dashboard .exec-page-tabs .surface-segment svg,
+  .executive-dashboard .exec-page-actions .exec-range-control svg { display: none; }
+  .executive-dashboard .exec-page-actions { gap: 0; }
+  .executive-dashboard .exec-range-control, .executive-dashboard .exec-range-control select { height: 44px; }
+  .executive-dashboard .exec-page-actions button { width: 44px; height: 44px; padding: 0; justify-content: center; }
+  .executive-dashboard .exec-workspace-toolbar { flex-wrap: nowrap; gap: 6px; margin-bottom: 4px; }
+  .executive-dashboard .exec-workspace-toolbar .exec-search { flex: 1 1 0; min-width: 0; height: 44px; }
+  .executive-dashboard .exec-workspace-toolbar .exec-search input { font-size: 16px; }
+}

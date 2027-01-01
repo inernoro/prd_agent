@@ -13,6 +13,7 @@ import {
   SlidersHorizontal,
 } from 'lucide-react';
 import { Dialog } from '@/components/ui/Dialog';
+import { useIsMobile } from '@/hooks/useBreakpoint';
 import { createAgentApiKey } from '@/services';
 import { deleteMcpClients } from '@/services/real/mcpConsole';
 import type { McpCapabilityDto } from '@/services/contracts/mcpConsole';
@@ -89,6 +90,7 @@ export function ConnectAgentDialog({
   shareUrl?: string;
 }) {
   const [clientName, setClientName] = useState('我的办公智能体');
+  const mobile = useIsMobile();
   const [preset, setPreset] = useState<PermissionPreset>('no-delete');
   const [selectedModules, setSelectedModules] = useState<string[]>([]);
   const [customBlockDestructive, setCustomBlockDestructive] = useState(true);
@@ -410,7 +412,7 @@ export function ConnectAgentDialog({
           <span>{shareUrl ? '临时分享接入' : '接入智能体'}</span>
         </span>
       }
-      titleAction={
+      titleAction={mobile ? undefined :
         <span
           className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium"
           style={{ background: 'var(--bg-secondary)', color: 'var(--text-secondary)' }}
@@ -422,12 +424,16 @@ export function ConnectAgentDialog({
       maxWidth={520}
       content={
         <div className="flex flex-col gap-4">
+          {mobile && <p className="flex items-center gap-2 text-[13px] font-medium text-token-secondary">
+            <Clock3 size={14} aria-hidden />
+            {shareUrl ? '1 天内有效' : '2 天内有效 · 未连自动清理'}
+          </p>}
           <label className="flex flex-col gap-1.5">
             <span className="text-[12px] font-medium" style={{ color: 'var(--text-secondary)' }}>
               备注名称
             </span>
             <div
-              className="flex h-[40px] items-center gap-2 rounded-lg px-3"
+              className="flex h-[40px] items-center gap-2 rounded-lg px-3 max-md:h-11"
               style={{ background: 'var(--bg-secondary)' }}
             >
               <Bot size={15} aria-hidden style={{ color: 'var(--text-muted)', flexShrink: 0 }} />
@@ -436,7 +442,7 @@ export function ConnectAgentDialog({
                 disabled={creating}
                 onChange={(e) => setClientName(e.target.value)}
                 placeholder="例如：我的办公智能体"
-                className="min-w-0 flex-1 bg-transparent text-[13.5px] outline-none disabled:opacity-60"
+                className="min-w-0 flex-1 bg-transparent text-[13.5px] outline-none disabled:opacity-60 max-md:h-11 max-md:text-base"
                 style={{ color: 'var(--text-primary)' }}
               />
             </div>
@@ -444,7 +450,7 @@ export function ConnectAgentDialog({
 
           {!shareUrl && (
             <div className="flex flex-col gap-2">
-              <div className="flex items-center justify-between gap-2 text-[12px]">
+              <div className="flex items-center justify-between gap-2 text-[12px] max-md:flex-col max-md:items-start max-md:gap-1 max-md:[&>span]:text-[13px]">
                 <span className="font-medium" style={{ color: 'var(--text-secondary)' }}>
                   权限范围（防破坏保护）
                 </span>
@@ -470,7 +476,7 @@ export function ConnectAgentDialog({
                       aria-checked={active}
                       disabled={creating}
                       onClick={() => setPreset(item.key)}
-                      className="flex min-h-[34px] items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 text-[12.5px] font-medium transition-colors"
+                      className="flex min-h-[34px] items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 text-[12.5px] font-medium transition-colors max-md:min-h-11 max-md:text-sm"
                       style={active
                         ? {
                             background: isDanger ? 'var(--semantic-warning-soft)' : 'var(--bg-card)',

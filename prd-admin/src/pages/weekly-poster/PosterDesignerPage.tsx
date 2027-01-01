@@ -578,7 +578,7 @@ export default function PosterDesignerPage() {
                   type="button"
                   onClick={() => void refreshList(poster?.id)}
                   aria-label="刷新列表"
-                  className="w-8 h-8 rounded-lg inline-flex items-center justify-center text-token-secondary hover-bg-soft"
+                  className="mobile-tap-target w-8 h-8 rounded-lg inline-flex items-center justify-center text-token-secondary hover-bg-soft"
                 >
                   <RefreshCw size={14} className={loadingList ? 'animate-spin' : ''} />
                 </button>
@@ -588,7 +588,7 @@ export default function PosterDesignerPage() {
                 <button
                   type="button"
                   onClick={handleOpenBatchGenerator}
-                  className="h-9 rounded-xl inline-flex items-center justify-center gap-1.5 text-[12px] font-medium text-white"
+                  className="mobile-tap-compact h-9 rounded-xl inline-flex items-center justify-center gap-1.5 text-[12px] font-medium text-white"
                   style={{
                     background: 'var(--button-primary-bg)',
           color: 'var(--button-primary-fg)',
@@ -602,7 +602,7 @@ export default function PosterDesignerPage() {
                   type="button"
                   onClick={openManualCreator}
                   disabled={createOpen}
-                  className="h-9 rounded-xl inline-flex items-center justify-center gap-1.5 text-[12px] font-medium text-token-primary disabled:opacity-40"
+                  className="mobile-tap-compact h-9 rounded-xl inline-flex items-center justify-center gap-1.5 text-[12px] font-medium text-token-primary disabled:opacity-40"
                   style={glassButtonStyle}
                 >
                   <Plus size={14} />
@@ -2599,7 +2599,7 @@ function EmptyDesignerState({ loading, onCreate }: { loading: boolean; onCreate:
           <button
             type="button"
             onClick={onCreate}
-            className="mt-4 h-10 px-4 rounded-xl inline-flex items-center gap-2 text-[13px] font-medium text-token-primary hover-bg-soft"
+            className="mobile-touch mt-4 h-10 px-4 rounded-xl inline-flex items-center gap-2 text-[13px] font-medium text-token-primary hover-bg-soft"
             style={{ background: 'rgba(255,255,255,0.1)', border: '1px solid rgba(255,255,255,0.18)' }}
           >
             <Plus size={14} /> 新建海报

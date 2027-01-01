@@ -477,7 +477,8 @@ export function ExperienceDrill({
           type="button"
           onClick={onClose}
           title="关闭"
-          className="inline-flex items-center justify-center w-7 h-7 rounded-md text-token-muted hover-text-primary hover-bg-soft transition-colors cursor-pointer"
+          aria-label="关闭详情"
+          className="inline-flex items-center justify-center w-7 h-7 max-md:size-11 rounded-md text-token-muted hover-text-primary hover-bg-soft transition-colors cursor-pointer"
         >
           <X size={16} />
         </button>

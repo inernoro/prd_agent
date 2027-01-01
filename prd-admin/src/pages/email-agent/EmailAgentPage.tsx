@@ -1,5 +1,6 @@
 import { SearchField } from '@/components/design/ListPage';
 import { PageHeader } from '@/components/design/PageHeader';
+import { useIsMobile } from '@/hooks/useBreakpoint';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Mail, User, Plus, Copy, Check, Sparkles, Pencil, Trash2, Files,
@@ -22,6 +23,8 @@ import { EmailAiDrawer } from './EmailAiDrawer';
 import { composeEmail, formatRecipients, renderText, copyToClipboard } from './emailTemplateUtils';
 
 export function EmailAgentPage() {
+  const mobile = useIsMobile();
+  const [detailOpen, setDetailOpen] = useState(false);
   const [meta, setMeta] = useState<EmailAgentMeta | null>(null);
   const [templates, setTemplates] = useState<EmailTemplate[]>([]);
   const [loading, setLoading] = useState(true);
@@ -39,6 +42,7 @@ export function EmailAgentPage() {
   const [aiMode, setAiMode] = useState<'draft' | 'polish' | null>(null);
 
   const selected = useMemo(() => templates.find((t) => t.id === selectedId) ?? null, [templates, selectedId]);
+  const showDetail = mobile && detailOpen && selected !== null;
 
   const loadMeta = useCallback(async () => {
     const res = await getEmailAgentMeta();
@@ -105,6 +109,7 @@ export function EmailAgentPage() {
     const res = await deleteEmailTemplate(tpl.id);
     if (res.success) {
       toast.success('已删除');
+      setDetailOpen(false);
       setSelectedId(null);
       void loadTemplates();
     } else {
@@ -118,6 +123,7 @@ export function EmailAgentPage() {
       toast.success('已另存为副本，可编辑');
       await loadTemplates({ keepSelection: true });
       setSelectedId(res.data.template.id);
+      setDetailOpen(mobile);
     } else {
       toast.error('操作失败', res.error?.message);
     }
@@ -126,14 +132,17 @@ export function EmailAgentPage() {
   const onSaved = async (tpl: EmailTemplate) => {
     await loadTemplates({ keepSelection: true });
     setSelectedId(tpl.id);
+    setDetailOpen(mobile);
   };
 
   return (
     <div className="flex h-full min-h-0 flex-col gap-4">
       <PageHeader
         title="邮件模板"
+        onBack={showDetail ? () => setDetailOpen(false) : undefined}
+        backLabel="返回模板列表"
         description={`填几个变量就能用，也可以让 AI 起草润色${meta?.authorName ? `。作者 ${meta.authorName}` : ''}`}
-        actions={(
+        actions={!showDetail && (
           <>
             <Button variant="secondary" size="sm" onClick={() => setHelpOpen(true)}><HelpCircle size={14} />使用帮助</Button>
             <Button variant="secondary" size="sm" onClick={() => setAiMode('draft')}><Sparkles size={14} />让 AI 起草</Button>
@@ -141,11 +150,12 @@ export function EmailAgentPage() {
           </>
         )}
       />
-      <div className="flex min-h-0 flex-1 flex-col gap-8 overflow-y-auto md:flex-row md:overflow-hidden">
-        <div className="flex w-full shrink-0 flex-col gap-3 md:min-h-0 md:w-[300px]">
+      <div className="flex min-h-0 flex-1 flex-col gap-8 overflow-hidden md:flex-row">
+        {/* 手机保留列表和筛选，只让当前一栏占用高度。 */}
+        <div className={showDetail ? 'hidden' : 'flex w-full min-h-0 shrink-0 flex-col gap-3 max-md:flex-1 md:w-[300px]'}>
           <SearchField value={keyword} onChange={setKeyword} placeholder="搜索模板" className="sm:w-full" />
           {categories.length > 0 && (
-            <select aria-label="模板分类" value={category} onChange={(e) => setCategory(e.target.value)} className="toolbar-fill h-[34px] px-3 text-[13px] text-token-primary">
+            <select aria-label="模板分类" value={category} onChange={(e) => setCategory(e.target.value)} className="toolbar-fill h-[34px] max-md:min-h-11 px-3 text-[13px] text-token-primary">
               <option value="">全部分类</option>
               {categories.map((c) => <option key={c.key} value={c.key}>{c.label}</option>)}
             </select>
@@ -153,14 +163,30 @@ export function EmailAgentPage() {
           <div className="min-h-0 flex-1 overflow-auto">
             {loading ? (
               <div className="h-full flex items-center justify-center"><MapSectionLoader /></div>
+            ) : error && mobile ? (
+              <div className="flex flex-col items-center gap-3 px-4 py-5 text-center text-sm text-token-secondary">
+                <p role="alert">模板列表没有更新，请重试。</p>
+                <Button variant="secondary" size="sm" className="min-h-11" onClick={() => void loadTemplates()}>重试</Button>
+                {selected && (
+                  <button type="button" className="min-h-11 max-w-full break-words font-semibold text-token-primary"
+                    onClick={() => setDetailOpen(true)}>
+                    查看上次加载的模板「{selected.title}」
+                  </button>
+                )}
+              </div>
             ) : error ? (
               <div className="h-full flex items-center justify-center text-sm text-red-300/80 px-4 text-center">
                 <AlertCircle className="w-4 h-4 mr-1.5" /> {error}
               </div>
             ) : templates.length === 0 ? (
-              <div className="h-full flex flex-col items-center justify-center text-center px-4 gap-2">
+              <div className="h-full flex flex-col items-center justify-center text-center px-4 gap-2 max-md:h-auto max-md:min-h-full max-md:py-4 max-md:[&_button]:min-h-11">
                 <Mail className="w-8 h-8 text-token-muted-faint" />
                 <p className="text-sm text-token-muted">没有匹配的模板</p>
+                {mobile && (
+                  <Button variant="secondary" size="sm" onClick={() => setAiOpen(true)}>
+                    <Sparkles className="w-3.5 h-3.5" /> 让 AI 起草
+                  </Button>
+                )}
                 <Button variant="secondary" size="sm" onClick={() => { setEditing(null); setEditorOpen(true); }}>
                   <Plus className="w-3.5 h-3.5" /> 新建模板
                 </Button>
@@ -171,9 +197,9 @@ export function EmailAgentPage() {
                   <li key={t.id}>
                     <button
                       type="button"
-                      onClick={() => setSelectedId(t.id)}
+                      onClick={() => { setSelectedId(t.id); setDetailOpen(mobile); }}
                       aria-pressed={selectedId === t.id}
-                      className="side-nav-item !block !h-auto py-2"
+                      className="side-nav-item !block !h-auto py-2 max-md:min-h-11"
                     >
                       <div className="flex items-center gap-2">
                         <span className="text-sm text-token-primary truncate flex-1">{t.title}</span>
@@ -181,8 +207,8 @@ export function EmailAgentPage() {
                           <span className="shrink-0 text-[10px] px-1.5 py-0.5 rounded bg-token-nested text-token-secondary">预置</span>
                         )}
                       </div>
-                      <div className="mt-1 flex items-center gap-2 text-[11px] text-token-muted">
-                        <span>{catLabel(t.category)}</span>
+                      <div className="mt-1 flex items-center gap-2 text-[11px] text-token-muted max-md:text-xs max-md:text-token-secondary">
+                        <span className="max-md:shrink-0">{catLabel(t.category)}</span>
                         {t.usageCount > 0 && (
                           <span className="inline-flex items-center gap-0.5"><Star className="w-2.5 h-2.5" /> {t.usageCount}</span>
                         )}
@@ -197,7 +223,7 @@ export function EmailAgentPage() {
         </div>
 
         {/* 右侧：详情 */}
-        <div className="min-h-0 flex-1 overflow-auto">
+        <div key={mobile ? selectedId : 'desktop'} className={mobile && !showDetail ? 'hidden' : 'min-h-0 flex-1 overflow-auto'}>
           {selected ? (
             <EmailTemplateDetail
               tpl={selected}
@@ -279,9 +305,9 @@ function EmailTemplateDetail({
   const fullEmail = composeEmail(tpl, subject, body);
 
   return (
-    <div className="p-5 space-y-4">
+    <div className="p-5 space-y-4 max-md:px-1 max-md:pt-0 max-md:pb-6 max-md:[overflow-wrap:anywhere] max-md:[&_button]:min-h-11 max-md:[&_button]:min-w-11">
       {/* 标题行 + 操作 */}
-      <div className="flex items-start gap-3">
+      <div className="flex items-start gap-3 max-md:flex-col">
         <div className="flex-1 min-w-0">
           <div className="flex items-center gap-2 flex-wrap">
             <h2 className="text-lg font-semibold text-token-primary">{tpl.title}</h2>
@@ -305,10 +331,10 @@ function EmailTemplateDetail({
               <Button variant="secondary" size="sm" onClick={onEdit}>
                 <Pencil className="w-3.5 h-3.5" /> 编辑
               </Button>
-              <Button variant="secondary" size="sm" onClick={onDuplicate}>
+              <Button variant="secondary" size="sm" onClick={onDuplicate} aria-label="另存为">
                 <Files className="w-3.5 h-3.5" />
               </Button>
-              <button type="button" onClick={onDelete} className="h-[28px] px-2 rounded-md text-token-muted hover:text-red-300 hover-bg-soft inline-flex items-center">
+              <button type="button" onClick={onDelete} aria-label="删除模板" className="h-[28px] px-2 rounded-md text-token-muted hover:text-red-300 hover-bg-soft inline-flex items-center">
                 <Trash2 className="w-3.5 h-3.5" />
               </button>
             </>
@@ -323,15 +349,15 @@ function EmailTemplateDetail({
       </div>
 
       {/* 可编辑邮件内容：直接改，改完复制。主题 + 正文两个可编辑框 */}
-      <div className="rounded-xl border border-token-subtle bg-token-nested overflow-hidden">
-        <div className="px-3 py-2 border-b border-token-subtle flex items-center justify-between gap-2">
-          <span className="text-[11px] text-token-muted">邮件内容（可直接修改后复制）</span>
+      <div className="rounded-xl border border-token-subtle bg-token-nested overflow-hidden max-md:rounded-none max-md:border-0 max-md:bg-transparent">
+        <div className="px-3 py-2 border-b border-token-subtle flex items-center justify-between gap-2 max-md:flex-col max-md:items-start max-md:px-0 max-md:border-0">
+          <span className="text-[11px] text-token-muted max-md:text-sm max-md:font-semibold max-md:text-token-primary">邮件内容（可直接修改后复制）</span>
           <div className="flex items-center gap-1.5">
             <CopyBtn label="复制主题" active={copiedKey === 'subject'} onClick={() => onCopy(subject, 'subject', tpl)} />
             <CopyBtn label="复制正文" active={copiedKey === 'body'} onClick={() => onCopy(body, 'body', tpl)} />
           </div>
         </div>
-        <div className="px-3 py-3 space-y-3">
+        <div className="px-3 py-3 space-y-3 max-md:px-0 max-md:pt-0 max-md:[&_label]:text-sm max-md:[&_input]:min-h-11 max-md:[&_input]:text-base max-md:[&_textarea]:text-base max-md:[&_textarea]:max-h-[40dvh]">
           <div>
             <label className="block text-[11px] text-token-muted mb-1">主题</label>
             <input
@@ -390,7 +416,7 @@ function RecipientsBlock({ title, list }: { title: string; list: EmailTemplate['
 
 function CopyBtn({ label, active, onClick }: { label: string; active: boolean; onClick: () => void }) {
   return (
-    <button type="button" onClick={onClick} className="h-7 px-2 rounded-md text-[11px] text-token-secondary hover-bg-soft inline-flex items-center gap-1">
+    <button type="button" onClick={onClick} className="h-7 px-2 rounded-md text-[11px] text-token-secondary hover-bg-soft inline-flex items-center gap-1 max-md:whitespace-nowrap max-md:text-sm max-md:font-semibold">
       {active ? <Check className="w-3 h-3 text-emerald-300" /> : <Copy className="w-3 h-3" />} {label}
     </button>
   );

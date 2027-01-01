@@ -91,7 +91,7 @@ export function AuthorizationTable({ items, onValidate, onEdit, onRevoke }: Auth
               <span className="mr-2 md:hidden">过期时间</span>{it.expiresAt ? formatTime(it.expiresAt) : '-'}
             </td>
             <td className="py-3 px-3 text-right max-md:col-span-full">
-              <div className="inline-flex items-center gap-1 max-md:[&>button]:p-3">
+              <div className="inline-flex items-center gap-1 max-md:[&>button]:size-11 max-md:[&>button]:grid max-md:[&>button]:place-items-center">
                 {!it.readOnly && (
                   <button
                     onClick={() => onValidate(it.id)}

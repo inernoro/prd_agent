@@ -1039,7 +1039,7 @@ function SkillListItem({ skill, active, onClick, dragOver, onDragStart, onDragOv
       onDrop={onDrop}
       onClick={onClick}
       title="拖动可以调整顺序"
-      className="side-nav-item w-full"
+      className="mobile-tap-target side-nav-item w-full"
       data-active={active || dragOver || undefined}
     >
       <span className={`min-w-0 flex-1 truncate text-left ${skill.isEnabled ? '' : 'opacity-55'}`}>{skill.title || '未命名'}</span>

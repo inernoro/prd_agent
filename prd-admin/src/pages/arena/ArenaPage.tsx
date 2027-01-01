@@ -1287,7 +1287,7 @@ export function ArenaPage() {
                 onClick={() => { setGroupDropdownOpen(!groupDropdownOpen); if (!groupDropdownOpen && manageMode) loadAdminGroups(); }}
                 disabled={lineupLoading || isStreaming}
                 className={cn(
-                  'toolbar-fill flex items-center gap-2 h-[34px] px-3 text-[13px] text-token-primary',
+                  'mobile-tap-compact toolbar-fill flex items-center gap-2 h-[34px] px-3 text-[13px] text-token-primary',
                   'disabled:opacity-50 disabled:cursor-not-allowed'
                 )}
               >

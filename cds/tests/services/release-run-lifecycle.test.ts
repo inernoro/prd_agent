@@ -17,6 +17,8 @@ import {
   type ReleaseSshExecutor,
 } from '../../src/services/release-service.js';
 import { ReleaseGovernanceService } from '../../src/services/release-governance.js';
+import { ReleaseOrderService } from '../../src/services/release-order-service.js';
+import { openLocalReleaseOrderStore } from '../../src/services/release-order-store.js';
 import { ReleaseGovernanceGit } from '../../src/services/release-governance-git.js';
 import { StateService } from '../../src/services/state.js';
 import type { ReleaseRun, ReleaseRunStatus, ReleaseTarget } from '../../src/types.js';
@@ -195,6 +197,56 @@ describe('ReleaseService 阶段一止血', () => {
       expect(runId).toBeTruthy();
       expect(calls.filter(req => isDeployCommand(req.command) || req.command.includes('./rollback.sh'))).toEqual([]);
     } finally { gate.mockRestore(); }
+  });
+
+  it.each([
+    ['发布', false], ['发布', true], ['回滚', false], ['回滚', true],
+  ] as const)('%s 记录已关联、仍在落盘时取消，是否一起停为 %s', async (action, alsoRunning) => {
+    const { service, calls } = createService(async () => 'deployed');
+    const target = releaseTarget(healthUrl);
+    target.ssh!.rollbackCommand = './rollback.sh';
+    stateService.upsertReleaseTarget(target);
+    const sha = 'a'.repeat(40);
+    seedRun({ releaseId: 'previous', status: 'success', startedAt: '2026-01-01T00:00:00Z' });
+    seedRun({ releaseId: 'current', status: 'success', previousReleaseId: 'previous', commitSha: 'b'.repeat(40),
+      artifact: { type: 'branch-preview', commitSha: 'b'.repeat(40), branchId: 'b1', branchName: 'main', previewUrl: 'https://preview.example.test' } });
+    const store = openLocalReleaseOrderStore(path.join(stateDir, 'orders.json'));
+    const orders = new ReleaseOrderService(stateService, store, service, undefined);
+    const advance = vi.spyOn(orders, 'advance');
+    const cancel = vi.spyOn(service, 'cancelRelease');
+    let resume = () => {};
+    const saved = new Promise<void>(resolve => { resume = resolve; });
+    const flush = stateService.flush.bind(stateService);
+    let saving = false;
+    service.onRunStarted(() => {
+      vi.spyOn(stateService, 'flush').mockImplementationOnce(async id => {
+        saving = true;
+        await saved;
+        return flush(id);
+      });
+    });
+    try {
+      const order = action === '回滚'
+        ? await orders.createRollback({ targetId: target.id, commitSha: sha, operator: 'tester' })
+        : await orders.create({ projectId: 'p1', commitSha: sha, waves: [[target.id]], observeMin: 0, trigger: 'manual', operator: 'tester' });
+      const current = () => orders.get(order.id).waves[0].items[0];
+      await waitFor(() => saving || !!current().error);
+      expect(current().error).toBeUndefined();
+      expect(current().runId).toBeTruthy();
+      expect(current().state).toBe('starting');
+      await orders.cancel(order.id, 'user:2:wu', alsoRunning);
+      expect(current().state).toBe(alsoRunning ? 'cancelled' : 'starting');
+      resume();
+      await advance.mock.results[0].value;
+      await waitFor(() => isReleaseRunTerminal(stateService.getReleaseRun(current().runId!)!.status));
+      expect(cancel).toHaveBeenCalledTimes(alsoRunning ? 1 : 0);
+      if (alsoRunning) expect(cancel).toHaveBeenCalledWith(current().runId, 'user:2:wu');
+      expect(calls.filter(req => isDeployCommand(req.command) || req.command.includes('./rollback.sh'))).toHaveLength(alsoRunning ? 0 : 1);
+    } finally {
+      resume();
+      await orders.stop();
+      await store.close();
+    }
   });
 
   it('生产入口已有 503 时允许发布，并保留故障证据', async () => {

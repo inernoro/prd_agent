@@ -1,9 +1,11 @@
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Mvc;
 using MongoDB.Driver;
 using PrdAgent.Api.Extensions;
 using PrdAgent.Api.Services;
 using PrdAgent.Core.Attributes;
+using PrdAgent.Core.Interfaces;
 using PrdAgent.Core.Models;
 using PrdAgent.Infrastructure.Database;
 using System.Text.RegularExpressions;
@@ -25,13 +27,18 @@ public class ApiLogsController : ControllerBase
     private readonly PrdAgent.Infrastructure.Services.LogArchiveService _archives;
     private readonly IConfiguration _config;
     private readonly ILogger<ApiLogsController>? _logger;
+    private readonly IDataProtectionProvider? _protection;
+    private readonly ICacheManager? _cache;
 
-    public ApiLogsController(MongoDbContext db, PrdAgent.Infrastructure.Services.LogArchiveService archives, IConfiguration config, ILogger<ApiLogsController>? logger = null)
+    public ApiLogsController(MongoDbContext db, PrdAgent.Infrastructure.Services.LogArchiveService archives, IConfiguration config,
+        ILogger<ApiLogsController>? logger = null, IDataProtectionProvider? protection = null, ICacheManager? cache = null)
     {
         _db = db;
         _archives = archives;
         _config = config;
         _logger = logger;
+        _protection = protection;
+        _cache = cache;
     }
 
     private sealed class MetaUser
@@ -211,11 +218,14 @@ public class ApiLogsController : ControllerBase
         }
         else if (page == 1 && status != "running")
         {
+            var resume = _protection == null ? null : new ApiLogQueries.ResumeCache(_protection, HttpContext,
+                cache: _cache, project: _config["CDS_PROJECT_ID"]);
             if (phase == "page")
                 history = await ApiLogQueries.FirstPageAsync(logs, filter, range, targeted, pageSize, this.GetRequiredUserId(), ct,
-                    previousKey: previewKey, excludeRunning: excludeRunning);
+                    previousKey: previewKey, excludeRunning: excludeRunning, resume: resume);
             else if (phase == "total")
-                history = await ApiLogQueries.TotalAsync(logs, filter, range, targeted, pageSize, previewKey, this.GetRequiredUserId(), ct);
+                history = await ApiLogQueries.TotalAsync(logs, filter, range, targeted, pageSize, previewKey,
+                    this.GetRequiredUserId(), ct, resume);
         }
         (List<ApiRequestLog> rawItems, long? total) = history != null
             ? (history.Items, history.Total)

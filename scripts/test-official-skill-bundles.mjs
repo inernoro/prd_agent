@@ -48,6 +48,7 @@ const skillByKey = new Map(catalog.skills.map((s) => [s.key, s]));
 console.log('[2a] 目标交付技能的官方分发');
 const deliverySkills = {
   'game-over': ['references/behavior-cases.md'],
+  'sunset-plan': ['references/behavior-cases.md', 'references/relay-and-audit-templates.md'],
   'work-budget': ['references/estimate-and-calibrate.md'],
   'kill-debt': ['references/goal-prompts.md'],
   'create-debt': [],

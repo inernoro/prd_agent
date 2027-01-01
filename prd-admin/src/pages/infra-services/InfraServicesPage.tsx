@@ -658,7 +658,7 @@ export default function InfraServicesPage() {
               type="button"
               onClick={() => void onProbe(c.id)}
               disabled={busyId === c.id}
-              className="inline-flex items-center gap-1 rounded-md px-2.5 py-1.5 text-xs transition-colors"
+              className="mobile-tap-compact inline-flex items-center gap-1 rounded-md px-2.5 py-1.5 text-xs transition-colors"
               style={{
                 background: 'var(--bg-card-hover)',
                 border: '1px solid transparent',
@@ -672,7 +672,7 @@ export default function InfraServicesPage() {
             type="button"
             onClick={() => void onDelete(c.id, c.partnerName || c.partnerId)}
             disabled={busyId === c.id}
-            className="inline-flex items-center gap-1 rounded-md px-2.5 py-1.5 text-xs transition-colors"
+            className="mobile-tap-compact inline-flex items-center gap-1 rounded-md px-2.5 py-1.5 text-xs transition-colors"
             style={{
               background: 'rgba(239,68,68,0.08)',
               border: '1px solid transparent',

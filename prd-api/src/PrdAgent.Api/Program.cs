@@ -1083,6 +1083,9 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
     .AddScheme<PrdAgent.Api.Authentication.AiAccessKeyAuthenticationOptions, PrdAgent.Api.Authentication.AiAccessKeyAuthenticationHandler>(
         PrdAgent.Api.Authentication.AiAccessKeyAuthenticationHandler.SchemeName,
         options => { })
+    // 只在独立额度接口按名称使用，不能加入默认授权策略。
+    .AddScheme<Microsoft.AspNetCore.Authentication.AuthenticationSchemeOptions, PrdAgent.Api.Authentication.VoiceWriteAuthenticationHandler>(
+        PrdAgent.Api.Authentication.VoiceWriteAuthenticationHandler.SchemeName, _ => { })
     .AddScheme<PrdAgent.Api.Authentication.StableSmokeAuthenticationOptions, PrdAgent.Api.Authentication.StableSmokeAuthenticationHandler>(
         PrdAgent.Api.Authentication.StableSmokeAuthenticationHandler.SchemeName,
         options => { });
@@ -2136,6 +2139,7 @@ static async Task<IResult> DeepHealth(
                     },
                 },
             },
+            ["api:log-refresh"] = new object[] { ApiLogQueries.RefreshHealth(now) },
             ["marketplace:archive"] = new object[]
             {
                 new Dictionary<string, object?>

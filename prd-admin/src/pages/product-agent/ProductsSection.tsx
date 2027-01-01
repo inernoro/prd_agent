@@ -3,6 +3,8 @@
  * 嵌在 SectionShell 内（自带标题与滚动），点产品进单产品视图 /product-agent/p/:id。
  */
 import { useCallback, useEffect, useState } from 'react';
+import { MobileBottomSheet } from '@/components/mobile/MobileBottomSheet';
+import { useIsMobile } from '@/hooks/useBreakpoint';
 import { useNavigate } from 'react-router-dom';
 import { Plus, Search, Pencil, Trash2, Upload, Star, LayoutGrid, List } from 'lucide-react';
 import { MapSectionLoader, MapSpinner } from '@/components/ui/VideoLoader';
@@ -49,6 +51,8 @@ export function ProductsSection() {
   const [loading, setLoading] = useState(true);
   const [keyword, setKeyword] = useState('');
   const [gradeFilter, setGradeFilter] = useState<ProductGrade | ''>('');
+  const mobile = useIsMobile();
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const [favoritesOnly, setFavoritesOnly] = useState(false);
   const [favoriteIds, setFavoriteIds] = useState<Set<string>>(() => readFavoriteProductIds());
   const [editing, setEditing] = useState<Product | 'new' | null>(null);
@@ -79,6 +83,7 @@ export function ProductsSection() {
   };
 
   const changeViewMode = (mode: ProductViewMode) => {
+    setFiltersOpen(false);
     setViewMode(mode);
     writeProductViewMode(mode);
   };
@@ -114,8 +119,57 @@ export function ProductsSection() {
     ],
   });
 
+  const filters = (
+    <>
+      <button
+        type="button"
+        onClick={() => { setFavoritesOnly(false); setGradeFilter(''); setFiltersOpen(false); }}
+        className={`px-2.5 py-1 rounded-md text-xs border ${!favoritesOnly && gradeFilter === '' ? 'bg-token-nested text-token-primary border-token-subtle' : 'text-token-secondary border-token-subtle hover-bg-soft'}`}
+      >
+        全部
+      </button>
+      <button
+        type="button"
+        onClick={() => { setFavoritesOnly(true); setGradeFilter(''); setFiltersOpen(false); }}
+        className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs border ${
+          favoritesOnly ? 'bg-amber-500/15 text-amber-200 border-amber-500/35' : 'text-token-secondary border-token-subtle hover-bg-soft'
+        }`}
+      >
+        <Star size={12} className={favoritesOnly ? 'fill-amber-300 text-amber-300' : ''} />
+        收藏
+      </button>
+      {categories.map((c) => (
+        <button
+          key={c.id}
+          onClick={() => { setGradeFilter(c.id); setFavoritesOnly(false); setFiltersOpen(false); }}
+          className="px-2.5 py-1 rounded-md text-xs border"
+          style={{
+            borderColor: gradeFilter === c.id ? c.color : 'var(--border-subtle)',
+            color: gradeFilter === c.id ? c.color : 'var(--text-secondary)',
+            background: gradeFilter === c.id ? 'var(--nested-block-bg)' : 'transparent',
+          }}
+        >
+          {c.name}
+        </button>
+      ))}
+    </>
+  );
+  const displayActions = (
+    <>
+      <ProductViewToggle viewMode={viewMode} onChange={changeViewMode} />
+      {canImport && (
+        <button
+          onClick={() => { setFiltersOpen(false); setImportOpen(true); }}
+          className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-token-subtle bg-token-nested text-token-secondary hover-bg-soft text-sm"
+        >
+          <Upload size={15} /> 导入产品
+        </button>
+      )}
+    </>
+  );
+
   return (
-    <div className="flex flex-col gap-4">
+    <div className="pa-products flex flex-col gap-4">
       <div className="flex items-center justify-between gap-3 flex-wrap">
         <div className="flex min-w-0 flex-1 items-center gap-2 flex-wrap">
           <label className={SEARCH_BOX}>
@@ -123,52 +177,27 @@ export function ProductsSection() {
             <input
               value={keyword}
               onChange={(e) => setKeyword(e.target.value)}
-              placeholder="搜索产品名 / 编号"
+              placeholder="搜索产品名 / 编号" aria-label="搜索产品名或编号"
               className="no-focus-ring min-w-0 flex-1 bg-transparent text-sm text-token-primary outline-none placeholder-token-muted"
             />
           </label>
-          <button
-            type="button"
-            onClick={() => { setFavoritesOnly(false); setGradeFilter(''); }}
-            className={`px-2.5 py-1 rounded-md text-xs border ${!favoritesOnly && gradeFilter === '' ? 'bg-token-nested text-token-primary border-token-subtle' : 'text-token-secondary border-token-subtle hover-bg-soft'}`}
-          >
-            全部
-          </button>
-          <button
-            type="button"
-            onClick={() => { setFavoritesOnly(true); setGradeFilter(''); }}
-            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs border ${
-              favoritesOnly ? 'bg-amber-500/15 text-amber-200 border-amber-500/35' : 'text-token-secondary border-token-subtle hover-bg-soft'
-            }`}
-          >
-            <Star size={12} className={favoritesOnly ? 'fill-amber-300 text-amber-300' : ''} />
-            收藏
-          </button>
-          {categories.map((c) => (
-            <button
-              key={c.id}
-              onClick={() => { setGradeFilter(c.id); setFavoritesOnly(false); }}
-              className="px-2.5 py-1 rounded-md text-xs border"
-              style={{
-                borderColor: gradeFilter === c.id ? c.color : 'var(--border-subtle)',
-                color: gradeFilter === c.id ? c.color : 'var(--text-secondary)',
-                background: gradeFilter === c.id ? 'var(--nested-block-bg)' : 'transparent',
-              }}
-            >
-              {c.name}
-            </button>
-          ))}
+          {mobile ? (
+            <>
+              <button type="button" aria-label="筛选与视图" aria-expanded={filtersOpen}
+                onClick={() => setFiltersOpen(true)} className="min-h-11 min-w-11 shrink-0 text-sm font-semibold text-token-primary">
+                {favoritesOnly || gradeFilter ? '已筛选' : '筛选'}
+              </button>
+              <MobileBottomSheet open={filtersOpen} title="筛选与视图" onClose={() => setFiltersOpen(false)}>
+                <div className="pa-product-options">
+                  <div>{filters}</div>
+                  <div>{displayActions}</div>
+                </div>
+              </MobileBottomSheet>
+            </>
+          ) : filters}
         </div>
         <div className="flex items-center gap-2">
-          <ProductViewToggle viewMode={viewMode} onChange={changeViewMode} />
-          {canImport && (
-            <button
-              onClick={() => setImportOpen(true)}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-token-subtle bg-token-nested text-token-secondary hover-bg-soft text-sm"
-            >
-              <Upload size={15} /> 导入产品
-            </button>
-          )}
+          {!mobile && displayActions}
           <button
             onClick={() => setEditing('new')}
             className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-cyan-500/15 text-[color:var(--accent-fg-blue)] border border-cyan-500/30 hover:bg-cyan-500/25 text-sm"
@@ -481,7 +510,7 @@ function ProductEditModal({
 
   return (
     <div className="fixed inset-0 z-[100] flex items-center justify-center bg-[var(--modal-overlay)]" onClick={onClose}>
-      <div className="w-[440px] rounded-3xl border border-token-subtle bg-token-dialog p-5 flex flex-col gap-3" onClick={(e) => e.stopPropagation()}>
+      <div className="w-[440px] max-md:max-h-[90dvh] max-md:max-w-[calc(100%-24px)] max-md:overflow-y-auto rounded-3xl border border-token-subtle bg-token-dialog p-5 flex flex-col gap-3" onClick={(e) => e.stopPropagation()}>
         <h2 className="text-sm font-semibold text-token-primary">{isNew ? '新建产品' : '修改产品'}</h2>
         <div className="flex flex-col gap-1">
           <label className="text-xs text-token-secondary">产品名称</label>

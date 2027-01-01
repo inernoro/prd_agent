@@ -422,6 +422,33 @@
   .chat-title { flex: 1; }
   .chat-model { max-width: 48%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 }
+
+@media (max-width: 767px) {
+  .chat-new { font-size: 14px; }
+  .chat-starters button, .chat-session-rename input {
+    min-height: var(--mobile-min-touch);
+    font-size: 14px;
+  }
+  .chat-session { min-height: var(--mobile-min-touch); padding-block: 4px; }
+  .chat-session-rename { min-width: 0; }
+  .chat-session-main b { font-size: 14px; font-weight: 600; }
+  .chat-session-main span { font-size: 12px; }
+  .chat-session-ops button, .chat-session-rename button {
+    min-width: var(--mobile-min-touch);
+    min-height: var(--mobile-min-touch);
+  }
+  .chat-session-ops svg, .chat-session-rename svg { width: 16px; height: 16px; }
+  .chat-session-rename input, .chat-composer textarea {
+    min-width: 0;
+    font-size: 16px;
+  }
+}
+
+@media (max-width: 767px) and (max-height: 640px) {
+  .chat-head { padding-bottom: 4px; }
+  .chat-stream, .chat-composer { padding-top: 6px; }
+  .chat-empty > svg { display: none; }
+}
 @media (prefers-reduced-motion: reduce) {
   .chat-dots i, .chat-tool-bar i, .chat-tool-image { animation: none; }
 }

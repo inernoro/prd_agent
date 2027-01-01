@@ -5559,7 +5559,7 @@ function ResourceConsole({
         <div
           ref={chipScrollerRef}
           onScroll={updateChipScrollHint}
-          className="flex gap-3 overflow-x-auto px-1 pb-2 pt-2 [scrollbar-width:thin]"
+          className="cds-hscroll-clean flex gap-3 overflow-x-auto px-1 pb-2 pt-2"
         >
           {groups.map((group) => (
             <div key={group.kind} className="flex shrink-0 items-center gap-2 pr-1">

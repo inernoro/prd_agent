@@ -395,7 +395,7 @@ export function ChatPage() {
         <SidebarResizeHandle {...sidebar} side="left" label="调整对话历史宽度" className="reader-resize-handle" />
         <button type="button" className="chat-history-action" onClick={() => setShowHistory(false)} aria-label="返回对话"><X size={18} /></button>
         {unavailable || temporary ? <span className="chat-hint">对话历史</span> :
-          <button type="button" className="chat-new" disabled={loading} onClick={() => void handleCreate()}>
+          <button type="button" className="chat-new mobile-touch" disabled={loading} onClick={() => void handleCreate()}>
             <Plus size={14} /> 新建会话
           </button>}
 

@@ -23,8 +23,13 @@ import { useAuthStore } from '@/stores/authStore';
 import { glassPopoverCompact } from '@/lib/glassStyles';
 import { PermissionMatrix } from './authz/PermissionMatrix';
 import { MenuPermissionDialog } from './authz/MenuPermissionDialog';
+import { useIsMobile } from '@/hooks/useBreakpoint';
+import { MobileBottomSheet } from '@/components/mobile/MobileBottomSheet';
+import './settings/settings-mobile.css';
 
 export default function AuthzPage() {
+  const mobile = useIsMobile();
+  const [actionsOpen, setActionsOpen] = useState(false);
   const navigate = useNavigate();
   const setPermissions = useAuthStore((s) => s.setPermissions);
 
@@ -219,7 +224,7 @@ export default function AuthzPage() {
   const UserSelectButton = (
     <button
       type="button"
-      onClick={() => setUserDropdownOpen(true)}
+      onClick={() => { setActionsOpen(false); setUserDropdownOpen(true); }}
       className="h-7 flex items-center gap-1.5 px-2.5 rounded-lg text-xs font-medium transition-colors"
       style={{
         background: activeUser ? 'rgba(99, 102, 241, 0.15)' : 'var(--bg-input-hover)',
@@ -229,7 +234,7 @@ export default function AuthzPage() {
     >
       <User size={12} />
       <span>{activeUser ? activeUser.displayName || activeUser.username : '选择用户'}</span>
-      {activeUser ? (
+      {activeUser && !mobile ? (
         <button
           type="button"
           onClick={(e) => {
@@ -254,7 +259,7 @@ export default function AuthzPage() {
       {/* 新增角色 */}
       <button
         type="button"
-        onClick={() => setCreateOpen(true)}
+        onClick={() => { setActionsOpen(false); setCreateOpen(true); }}
         className="h-7 flex items-center gap-1.5 px-2.5 rounded-lg text-xs font-medium transition-colors hover-bg-soft"
         style={{
           background: 'var(--bg-input-hover)',
@@ -270,6 +275,7 @@ export default function AuthzPage() {
       <button
         type="button"
         onClick={() => {
+          setActionsOpen(false);
           if (activeUser) {
             setAssignRoleOpen(true);
           } else {
@@ -290,7 +296,8 @@ export default function AuthzPage() {
       {/* 刷新 */}
       <button
         type="button"
-        onClick={resetBuiltIns}
+        aria-label="刷新角色列表"
+        onClick={() => { setActionsOpen(false); void resetBuiltIns(); }}
         disabled={resetSubmitting}
         className="h-7 w-7 flex items-center justify-center rounded-lg transition-colors hover-bg-soft disabled:opacity-50"
         style={{
@@ -300,14 +307,30 @@ export default function AuthzPage() {
         }}
       >
         {resetSubmitting ? <MapSpinner size={12} /> : <RefreshCw size={12} />}
+        {mobile && <span>刷新角色列表</span>}
       </button>
     </div>
   );
 
   return (
-    <div className="h-full min-h-0 flex flex-col gap-4 overflow-hidden">
+    <div className="role-settings h-full min-h-0 flex flex-col gap-4 overflow-hidden max-md:gap-1 max-md:px-1">
       {/* 顶部工具栏 - TabBar 全宽，包含右侧按钮 */}
-      <TabBar title="权限管理" icon={<Shield size={16} />} actions={tabBarActions} />
+      {mobile ? (
+        <div className="flex min-w-0 shrink-0 items-center justify-between gap-2">
+          <span className="min-w-0 truncate text-[15px] font-semibold text-token-primary">
+            {activeUser ? `${activeUser.displayName || activeUser.username} 的角色` : '角色权限'}
+          </span>
+          <button type="button" aria-expanded={actionsOpen} className="min-h-11 shrink-0 text-sm font-semibold text-token-secondary" onClick={() => setActionsOpen(true)}>
+            用户与角色管理
+          </button>
+          <MobileBottomSheet title="用户与角色管理" open={actionsOpen} onClose={() => setActionsOpen(false)}>
+            <div className="role-actions">
+              {tabBarActions}
+              {activeUser && <button type="button" onClick={() => { setActionsOpen(false); setSelectedUserId(null); }}>取消用户筛选</button>}
+            </div>
+          </MobileBottomSheet>
+        </div>
+      ) : <TabBar title="权限管理" icon={<Shield size={16} />} actions={tabBarActions} />}
 
       {/* 权限矩阵 - 占满剩余高度 */}
       <div className="flex-1 min-h-0 overflow-hidden">

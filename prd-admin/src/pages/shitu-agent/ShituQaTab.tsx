@@ -68,12 +68,12 @@ function Welcome({
 }) {
   const samples = exampleQuestions.length > 0 ? exampleQuestions : [`${categoryLabel}有哪些要点？`];
   return (
-    <div className="flex-1 flex flex-col items-center justify-center text-center max-w-xl mx-auto px-4 py-8">
-      <div className="w-12 h-12 rounded-full bg-sky-500/10 flex items-center justify-center mb-4">
+    <div className="flex-1 flex flex-col items-center justify-center text-center max-w-xl mx-auto px-4 py-8 max-md:w-full max-md:px-2 max-md:py-2">
+      <div className="w-12 h-12 rounded-full bg-sky-500/10 flex items-center justify-center mb-4 max-md:[@media(max-height:640px)]:hidden">
         <Sparkles className="w-6 h-6 text-[color:var(--accent-fg-blue)]" />
       </div>
       <h2 className="text-lg font-semibold text-token-primary mb-1.5">识途 · {categoryLabel}</h2>
-      <p className="text-sm text-token-secondary mb-6 leading-relaxed">
+      <p className="text-sm text-token-secondary mb-6 leading-relaxed max-md:mb-3">
         基于当前分类知识库回答问题。只回答资料覆盖到的内容；没有就明说，不杜撰。
       </p>
       <div className="w-full grid grid-cols-1 sm:grid-cols-2 gap-2">
@@ -82,7 +82,7 @@ function Welcome({
             key={q}
             type="button"
             onClick={() => onPick(q)}
-            className="text-left rounded-xl bg-token-nested hover-bg-soft hover-border-token transition px-3 py-2.5"
+            className="mobile-tap-target text-left rounded-xl bg-token-nested hover-bg-soft hover-border-token transition px-3 py-2.5"
           >
             <div className="text-[12px] text-token-primary line-clamp-2">{q}</div>
           </button>

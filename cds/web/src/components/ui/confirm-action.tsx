@@ -90,7 +90,7 @@ export function ConfirmAction({
   const popover = open
     ? (
       <DialogPrimitive.Portal>
-        {sheet && <DialogPrimitive.Overlay className="fixed inset-0 z-[199] bg-black/45" />}
+        {sheet && <DialogPrimitive.Overlay className="fixed inset-0 z-[199] bg-[hsl(var(--scrim)/0.45)]" />}
         {/* CDS surface tokens are opaque in both themes; the confirmation stays above its workspace. */}
         <DialogPrimitive.Content
           ref={setPopoverNode}

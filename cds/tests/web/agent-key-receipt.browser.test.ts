@@ -89,9 +89,9 @@ it('签发回执不确定时弹窗关闭仍展示核对入口，换页不能隐�
     await pending.waitFor();
     expect(await button('签发待核对').isDisabled()).toBe(true);
     await button('审批方式').click();
-    await page.getByRole('dialog', { name: '审批方式' }).waitFor();
-    await page.keyboard.press('Escape');
-    await page.getByRole('dialog').waitFor({ state: 'hidden' });
+    const guide = page.getByRole('dialog', { name: '审批方式' });
+    await guide.getByRole('button', { name: '关闭', exact: true }).click();
+    await guide.waitFor({ state: 'detached' });
     expect(await pending.isVisible()).toBe(true);
     expect(await button('签发待核对').isDisabled()).toBe(true);
     const refresh = page.waitForResponse(r => r.url().endsWith('/global-agent-keys/catalog'));
@@ -148,10 +148,20 @@ it.each([1366, 320])('%ipx 页头展示同源审批方式，复制不带项目�
         return [-21, 21].every(dy => document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2 + dy)?.closest('button') === el);
       })).toBe(true);
     }
+    // 固定桌面入场首帧，避免快慢不同的浏览器恰好错过弹窗偏离视口的时刻。
+    const pause = compact ? null : await page.addStyleTag({
+      content: '[role="dialog"][data-state="open"] { animation-play-state: paused !important; }',
+    });
     await trigger.click();
     const dialog = page.getByRole('dialog', { name: '审批方式' });
     const body = dialog.getByRole('region');
     await body.waitFor();
+    if (pause) {
+      const panel = (await dialog.boundingBox())!;
+      expect(panel.x + panel.width / 2).toBeCloseTo(width / 2, 0);
+      expect(panel.y + panel.height / 2).toBeCloseTo(height / 2, 0);
+      await pause.evaluate(el => el.remove());
+    }
     if (compact) {
       const sheet = (await dialog.boundingBox())!;
       expect(sheet.width).toEqual(width);

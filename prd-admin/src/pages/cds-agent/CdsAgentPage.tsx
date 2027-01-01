@@ -1,5 +1,7 @@
 import { AiComposer } from '@/components/design/AiComposer';
 import { PageHeader } from '@/components/design/PageHeader';
+import { useIsMobile } from '@/hooks/useBreakpoint';
+import './cds-agent-mobile.css';
 import { SegmentPills } from '@/components/design/SegmentPills';
 import { Button } from '@/components/design/Button';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -925,6 +927,7 @@ function summarizeProcessEvents(items: InfraAgentEventView[]): {
 }
 
 export default function CdsAgentPage() {
+  const mobile = useIsMobile();
   const [connections, setConnections] = useState<InfraConnectionPublicView[]>([]);
   const [profiles, setProfiles] = useState<InfraAgentRuntimeProfileView[]>([]);
   const [profileTemplates, setProfileTemplates] = useState<InfraAgentRuntimeProfileTemplateView[]>([]);
@@ -2339,7 +2342,7 @@ export default function CdsAgentPage() {
     if (autoScrollPaused) return;
     const el = timelineRef.current;
     if (el) el.scrollTop = el.scrollHeight;
-  }, [viewMode, activeSessionId, messages.length, localMessages.length, events.length, autoScrollPaused]);
+  }, [viewMode, activeSessionId, messages.length, localMessages.length, events.length, autoScrollPaused, pane]);
 
   // 运行中自动刷新会话元数据；事件优先走 SSE afterSeq 续读，异常时由 refreshDetail 兜底。
   const activeSessionForPoll = sessions.find((item) => item.id === activeSessionId) ?? null;
@@ -2718,6 +2721,7 @@ export default function CdsAgentPage() {
         return;
       }
       upsertSession(res.data.item);
+      setPane('chat');
       toast.success('远程会话已创建');
     } catch (err) {
       toast.error('新建会话失败', err instanceof Error ? err.message : '请检查 CDS 连接和模型配置');
@@ -3568,7 +3572,7 @@ export default function CdsAgentPage() {
     return <AiComposer value={prompt} onChange={setPrompt} disabled={disabled}
       placeholder={manual ? '记录人工操作' : live ? '补充要求' : simple && simpleTaskMode === 'chat'
         ? '输入你的问题' : '希望 Agent 做什么？'}
-      textareaProps={{ autoFocus: simple }}
+      textareaProps={{ autoFocus: simple && !mobile }}
       onSubmit={submit} sendLabel={manual ? '记录' : live ? '补充要求' : '发送'}
       blocked={busy || stopping} busy={busy || canStop} stopPending={stopping}
       onStop={canStop && !busy ? stopSession : undefined} stopLabel="停止任务"
@@ -3576,7 +3580,7 @@ export default function CdsAgentPage() {
   };
 
   if (viewMode === 'simple') {
-    const backToChat = narrow && <button type="button" onClick={() => setPane('chat')}
+    const backToChat = narrow && !mobile && <button type="button" onClick={() => setPane('chat')}
       className="flex h-11 items-center gap-2 text-sm text-token-primary">
       <ArrowLeft size={16} /> 返回对话
     </button>;
@@ -3833,7 +3837,13 @@ export default function CdsAgentPage() {
 	    const liteModeActive = Boolean(runtimeStatus?.liteReviewAvailable && !officialPoolReady);
 	    const simpleComposer = (
       <div className="ai-conversation-width">
-          {liteModeActive && (
+          {liteModeActive && mobile && (
+            <details className="agent-lite">
+              <summary>Lite 预览 · 只读审查</summary>
+              <p>当前使用已有模型预览，不修改文件、不执行命令。配置官方服务后会自动切换。</p>
+            </details>
+          )}
+          {liteModeActive && !mobile && (
             <div className="mb-2 rounded-lg px-3 py-2 text-[11px] leading-relaxed text-[color:var(--accent-fg-blue)]" style={{ background: 'rgba(59,130,246,0.1)', border: '1px solid transparent' }}>
               当前为 <strong>Lite 预览模式</strong>：尚未配置 Claude/Anthropic provider，系统改用现有模型做<strong>只读</strong>代码审查（不修改文件、不执行命令、无需审批）。结果为预览级，配置官方 provider 后自动升级为商业级审查。
             </div>
@@ -3942,8 +3952,19 @@ export default function CdsAgentPage() {
       setAutoScrollPaused(false);
     };
 	    return (
-	      <div className="h-full min-h-0 text-token-primary">
-        <div className="grid h-full min-h-0 gap-8 overflow-hidden" style={{
+	      <div className="agent-simple h-full min-h-0 text-token-primary" data-pane={pane === 'history' ? 'sessions' : pane}>
+          {mobile && (
+            <div className="agent-mobile-nav">
+              <SegmentPills
+                ariaLabel="任务工作区"
+                options={[{ value: 'history', label: '会话' }, { value: 'chat', label: '对话' }, { value: 'progress', label: '进展' }]}
+                value={pane}
+                onChange={setPane}
+              />
+              <button type="button" onClick={() => setViewMode('pro')}>专业</button>
+            </div>
+          )}
+        <div className="agent-panes grid h-full min-h-0 gap-8 overflow-hidden" style={{
           gridTemplateColumns: narrow ? 'minmax(0,1fr)' : `${historySize.width}px minmax(0,1fr)${rightPanelCollapsed ? '' : ' ' + progressSize.width + 'px'}`,
           gridTemplateRows: 'minmax(0,1fr)',
         }} onKeyDown={event => { if (event.key === 'Escape') setPane('chat'); }}>
@@ -4037,7 +4058,7 @@ export default function CdsAgentPage() {
             </div>
           </aside>
           <main className={`relative min-h-0 min-w-0 flex-col overflow-hidden ${narrow && pane !== 'chat' ? 'hidden' : 'flex'}`}>
-	            <div className="flex flex-wrap items-center justify-between gap-3 pb-2">
+	            <div className="agent-chat-heading flex flex-wrap items-center justify-between gap-3 pb-2">
 	              <div className="min-w-0">
 	                <div className="flex items-center gap-2">
 	                  <span className={`h-2.5 w-2.5 rounded-full ${isLiveStatus ? 'animate-pulse bg-sky-400' : activeSession ? 'bg-token-muted' : 'bg-amber-300/80'}`} />
@@ -4048,7 +4069,7 @@ export default function CdsAgentPage() {
 	                </div>
 	              </div>
 	              <div className="flex items-center gap-2">
-                  {narrow && <>
+                  {narrow && !mobile && <>
                     <button type="button" className="grid h-11 w-11 place-items-center" onClick={() => setPane('history')} aria-label="任务历史">
                       <History size={18} />
                     </button>
@@ -4056,7 +4077,7 @@ export default function CdsAgentPage() {
                       <ListChecks size={18} />
                     </button>
                   </>}
-                  {viewToggle}
+                  {!mobile && viewToggle}
 	                <button
 	                  type="button"
 	                  onClick={() => void loadAll()}
@@ -4090,7 +4111,7 @@ export default function CdsAgentPage() {
 	              </div>
 	            </div>
 
-	            <div ref={timelineRef} onScroll={handleTimelineScroll} className="ai-conversation-width mt-2 min-h-0 flex-1 space-y-3 overflow-y-auto pb-5 pt-4" style={{ overscrollBehavior: 'contain' }}>
+	            <div ref={timelineRef} onScroll={handleTimelineScroll} className="agent-conversation ai-conversation-width mt-2 min-h-0 flex-1 space-y-3 overflow-y-auto pb-5 pt-4" style={{ overscrollBehavior: 'contain' }}>
 	              {bootLoading && messages.length === 0 && visibleLocalMessages.length === 0 ? (
 	                <div className="flex h-full min-h-[360px] items-center justify-center">
 	                  <MapSectionLoader text="正在加载会话…" />
@@ -4105,7 +4126,7 @@ export default function CdsAgentPage() {
                           : '可以先直接对话；需要仓库、测试或 PR 建议时再切到「代码」模式。'}
                       </div>
 	                  </div>
-	                  {simplePromptPresetRow}
+	                  {!mobile && simplePromptPresetRow}
 	                </div>
 	              ) : (
 	                timelineBlocks.map((block) => {
@@ -4184,7 +4205,7 @@ export default function CdsAgentPage() {
                             return next;
                           })}
                           disabled={forcedOpen}
-	                          className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs text-token-secondary disabled:cursor-default"
+	                          className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs text-token-secondary disabled:cursor-default max-md:min-h-11 max-md:flex-wrap"
 	                        >
 	                          <Terminal size={12} className="shrink-0" />
 	                          <span className="shrink-0 font-semibold">
@@ -4271,7 +4292,9 @@ export default function CdsAgentPage() {
                 <button
                   type="button"
                   onClick={jumpToTimelineBottom}
-                  className="absolute bottom-[142px] left-1/2 z-10 -translate-x-1/2 rounded-full px-3 py-1.5 text-xs font-semibold text-token-secondary shadow-lg"
+                  className={mobile
+                    ? 'min-h-11 shrink-0 self-center px-3 text-[13px] font-semibold text-token-secondary'
+                    : 'absolute bottom-[142px] left-1/2 z-10 -translate-x-1/2 rounded-full px-3 py-1.5 text-xs font-semibold text-token-secondary shadow-lg'}
                   style={{ background: 'var(--bg-elevated)', border: '1px solid transparent' }}
                 >
                   有新内容，回到底部
@@ -4280,8 +4303,15 @@ export default function CdsAgentPage() {
 
 	            {/* 输入区永远停在底部：空状态也在底部，发送后不再从中间跳到底部（修复输入框位置跳变）。
 	                预设提示仅在已有对话时贴在输入框上方；空状态的预设由中间引导区承载，避免重复。 */}
-	            <div className="shrink-0 pb-1 pt-3">
-	              {hasConversation && <div className="mb-3">{simplePromptPresetRow}</div>}
+	            <div className="agent-compose shrink-0 pb-1 pt-3">
+	              {mobile ? (
+	                <details className="agent-suggestions" onClick={(event) => {
+	                  if ((event.target as Element).closest('button')) event.currentTarget.open = false;
+	                }}>
+	                  <summary>常用提问</summary>
+	                  {simplePromptPresetRow}
+	                </details>
+	              ) : hasConversation && <div className="mb-3">{simplePromptPresetRow}</div>}
 	              {simpleComposer}
 	            </div>
 	          </main>
