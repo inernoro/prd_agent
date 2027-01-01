@@ -15,6 +15,29 @@ namespace PrdAgent.Api.Tests.Services;
 public class BackgroundTaskAdmissionTests
 {
     [Fact]
+    public async Task Rollback_OnlyResumesNewClaimsAfterLegacyWorkerStartup()
+    {
+        var temp = Directory.CreateTempSubdirectory();
+        try
+        {
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            var gate = Path.Combine(temp.FullName, "map-restore-pending");
+            using (await ChatAgentService.BeginRelayClaimAsync(temp.FullName, deadline.Token))
+            {
+                File.WriteAllText(gate, "");
+                temp.GetFiles("map-claim-*").Length.ShouldBe(1);
+            }
+            temp.GetFiles("map-claim-*").ShouldBeEmpty();
+            var next = ChatAgentService.BeginRelayClaimAsync(temp.FullName, deadline.Token);
+            next.IsCompleted.ShouldBeFalse();
+            File.Delete(gate);
+            using var resumed = await next;
+            temp.GetFiles("map-claim-*").Length.ShouldBe(1);
+        }
+        finally { temp.Delete(true); }
+    }
+
+    [Fact]
     public void Handoff_LegacyAndPermanentTurnsDoNotClaimRelayOwnership()
     {
         var session = new PrdAgent.Core.Models.ChatAgentSession { RunningTurnId = "queued" };

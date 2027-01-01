@@ -259,6 +259,29 @@ def rotate(gateway, expected, commit, checkpoint=None, relay=None):
     print(f"Nginx 已切换到 {expected}，待退出的 {len(retired)} 个工作进程均已排空")
 
 
+def legacy_rollback(args, pause):
+    # The pre-handoff API reconciles every running turn on startup. Fence
+    # acceptance before taking the last snapshot, then reopen after readiness.
+    api = json.loads((args.checkpoint / "containers.json").read_text())["api"]
+    model = json.loads((args.checkpoint / api["compose"]).read_text())
+    if model["services"]["api"]["environment"].get("Deployment__HandoffDirectory"):
+        return
+    container = args.relay + "-api"
+    if not docker("ps", "-q", "--filter", f"label={OWNER}={args.relay}",
+                  "--filter", f"name=^/{container}$"):
+        return
+    if not pause:
+        docker("exec", container, "rm", "-f", "/tmp/map-restore-pending")
+        print("旧版恢复检查结束，已开放临时组对话接单")
+        return
+    print("旧版无交接锁，等待临时组对话完成后再恢复", flush=True)
+    docker("exec", container, "sh", "-ec",
+           "touch /tmp/map-restore-pending; "
+           "while :; do set -- /tmp/map-claim-*; [ -e \"$1\" ] || break; sleep 1; done",
+           timeout=90)
+    wait_turns(args.checkpoint, time.monotonic() + DRAIN_SECONDS, args.relay, False)
+
+
 def cleanup(args):
     ids = docker("ps", "-aq", "--filter", f"label=com.docker.compose.project={args.relay}",
                  "--filter", f"label={OWNER}={args.relay}").split()
@@ -271,7 +294,8 @@ def cleanup(args):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("action", choices=["start", "check-relay", "ready", "rotate", "verify", "cleanup"])
+    parser.add_argument("action", choices=["start", "check-relay", "ready", "rotate", "verify", "cleanup",
+                                           "pause-legacy", "resume-legacy"])
     parser.add_argument("relay")
     parser.add_argument("gateway")
     parser.add_argument("root", type=Path)
@@ -296,6 +320,8 @@ def main():
         rotate(args.gateway, expected, args.commit, args.checkpoint, args.relay)
     elif args.action == "verify":
         verify_preserved(args.checkpoint)
+    elif args.action in ("pause-legacy", "resume-legacy"):
+        legacy_rollback(args, args.action == "pause-legacy")
     else:
         cleanup(args)
 

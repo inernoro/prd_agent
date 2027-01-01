@@ -162,6 +162,20 @@ restore_production_runtime
             with self.assertRaisesRegex(RuntimeError, "设计"):
                 roll.probe("gateway", "", "new", "existing-fault")
 
+    def test_legacy_rollback_always_resumes_even_when_restore_fails(self):
+        restore = DEPLOY[DEPLOY.index("restore_production_runtime() {"):DEPLOY.index("write_static_only_rollback_evidence() {")]
+        with TemporaryDirectory() as root:
+            result = subprocess.run(["sh", "-eu"], input=restore + r"""
+release_relay=relay apps_replaced=1 relay_serving=1 relay_drained=0
+runtime_rollback_dir=. active_nginx_conf_root=. compose_dotenv_file=./test.env
+STATIC_RELEASE_SWITCH_PERFORMED=0 compose_project_name=app gateway_service=gateway COMPOSE=compose
+handoff() { echo "$1"; }
+python3() { echo "$2"; return 1; }
+restore_production_runtime
+""", cwd=root, capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(result.stdout.splitlines(), ["pause-legacy", "restore", "resume-legacy"])
+
     def test_do_not_cut_over_on_an_old_commit_or_failed_business_path(self):
         for replies in (['{"actualCommit":"old"}'], ['{"actualCommit":"new"}', '{"success":false}']):
             with patch.object(roll, "fetch", side_effect=replies):

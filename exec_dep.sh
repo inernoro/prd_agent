@@ -1214,11 +1214,17 @@ restore_production_runtime() {
     fi
   done
   if [ "$apps_replaced" = 1 ]; then
-    python3 scripts/lib/production-runtime-rollback.py restore "$compose_project_name" "$gateway_service" "$runtime_rollback_dir" \
-      --compose "$COMPOSE" || return 1
-    if [ -n "$release_relay" ]; then
-      handoff ready "$rollback_runtime_identity" || return 1
-    fi
+    (
+      if [ -n "$release_relay" ] && [ "$relay_drained" = 0 ]; then
+        trap 'handoff resume-legacy || exit 1' EXIT
+        handoff pause-legacy || exit 1
+      fi
+      python3 scripts/lib/production-runtime-rollback.py restore "$compose_project_name" "$gateway_service" "$runtime_rollback_dir" \
+        --compose "$COMPOSE" || exit 1
+      if [ -n "$release_relay" ]; then
+        handoff ready "$rollback_runtime_identity" || exit 1
+      fi
+    ) || return 1
   fi
   if [ -n "$gateway_container_id" ] && [ -n "$(compose_run ps -q "$gateway_service")" ]; then
     if [ "$relay_drained" = 0 ]; then

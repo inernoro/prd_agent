@@ -78,7 +78,10 @@ def exercise():
     compose("up", "-d", "--pull", "never", *APPS, "mongodb", "redis")
     compose("up", "-d", "--no-deps", "gateway")
     ids = {name: compose("ps", "-q", name) for name in ("gateway", "mongodb", "redis")}
-    Path("containers.json").write_text(json.dumps({name: {"id": cid, "running": True} for name, cid in ids.items()}))
+    snapshot = {name: {"id": cid, "running": True} for name, cid in ids.items()}
+    snapshot["api"] = {"compose": "old.json"}
+    Path("old.json").write_text(json.dumps({"services": {"api": {"environment": {}}}}))
+    Path("containers.json").write_text(json.dumps(snapshot))
     gateway = ids["gateway"]
     http, web = [compose("port", "gateway", str(port)) for port in (80, 8081)]
     configure(NEW)
@@ -123,6 +126,10 @@ def exercise():
                 handoff("rotate", destination="relay")
                 assert time.monotonic() - before > 2, "Nginx returned before the old worker drained"
                 assert response.read() == b"x" * 6143
+            handoff("pause-legacy")
+            execute("docker", "exec", RELAY + "-api", "sh", "-ec", "[ -e /tmp/map-restore-pending ]")
+            handoff("resume-legacy")
+            execute("docker", "exec", RELAY + "-api", "sh", "-ec", "[ ! -e /tmp/map-restore-pending ]")
             switch("_standalone.conf")
             handoff("rotate", OLD)
             assert get("/api/version")["actualCommit"] == OLD
