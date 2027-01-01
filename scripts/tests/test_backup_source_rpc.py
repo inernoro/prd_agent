@@ -1,17 +1,252 @@
 #!/usr/bin/env python3
 """Reject SSH escape paths before any production-side operation is possible."""
 import importlib.util
+import gzip
+import hashlib
+import io
 import json
 import os
 import shutil
 from pathlib import Path
 import subprocess
 import tempfile
+import time
 import unittest
+from unittest.mock import patch
 
 spec = importlib.util.spec_from_file_location('source_rpc', Path(__file__).resolve().parents[1] / 'prd-agent-backup-source-rpc.py')
 rpc = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(rpc)
+client_spec = importlib.util.spec_from_file_location('offsite', Path(rpc.__file__).with_name('prd-agent-linux-offsite-backup.py'))
+offsite = importlib.util.module_from_spec(client_spec)
+client_spec.loader.exec_module(offsite)
+
+
+class StreamTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.backup = self.root / 'mirror'
+        self.backup.mkdir()
+        self.source = self.root / 'source'
+        self.lock = self.root / 'source.lock'
+        self.mem = self.root / 'meminfo'
+        self.psi = self.root / 'pressure'
+        self.mem.write_text('MemAvailable: 524288 kB\nSwapFree: 1048576 kB\n')
+        self.psi.write_text('some avg10=5.01 avg60=4.91\nfull avg10=0.03 avg60=0.01\n')
+        monitor = rpc.MEMORY_WATCH.replace('/proc/meminfo', str(self.mem)).replace('/proc/pressure/memory', str(self.psi))
+        for setting, value in [('BASE', self.root), ('SOURCE_LOCK', self.lock), ('MEMORY_WATCH', monitor)]:
+            arg = patch.object(rpc, setting, value)
+            arg.start()
+            self.addCleanup(arg.stop)
+        # Stub only Docker. Exercise the sender, framing and receiver with real pipes.
+        docker = self.root / 'docker'
+        docker.write_text('#!' + os.sys.executable + '\nimport sys,gzip\n'
+                          'if "mongosh" in sys.argv: print(\'{"admin":[],"llm_gateway":[],"prdagent":[]}\')\n'
+                          'else: sys.stdout.buffer.write(gzip.compress(" ".join(sys.argv).encode()))\n')
+        docker.chmod(0o700)
+        env = patch.dict(os.environ, PATH=str(self.root) + os.pathsep + os.environ['PATH'])
+        env.start()
+        self.addCleanup(env.stop)
+        alert = patch.object(rpc.syslog, 'syslog')
+        self.alert = alert.start()
+        self.addCleanup(alert.stop)
+
+    def send(self):
+        out = io.BytesIO()
+        with patch.object(rpc, 'RESERVE', 0):
+            rpc.stream_snapshot(self.source, out)
+        state = {'status': (self.source / 'status').read_text().strip(),
+                 'stream': json.loads((self.source / 'stream.json').read_text())}
+        return out.getvalue(), state
+
+    def test_real_frames_verify_independent_digests_and_no_production_archive(self):
+        wire, state = self.send()
+        sizes = offsite.receive_stream(io.BytesIO(wire), self.backup, 0)
+        expected = offsite.check_stream(self.backup, state, sizes)
+        self.assertEqual(len(expected), 4)
+        self.assertFalse(list(self.source.glob('*.gz*')))
+        for name in rpc.STREAM_ORDER:
+            contents = gzip.decompress((self.backup / (name + '.archive.gz')).read_bytes())
+            self.assertIn(b'--numParallelCollections=1', contents)
+            self.assertIn(b'--collection log_archive_batches' if name == 'log-archive-index'
+                          else ('--db ' + name).encode(), contents)
+        rows = [dict(file=name, **details, gzipVerified=True) for name, details in expected.items()]
+        receipt = dict(restoreStatus='passed', archives=rows[:-1], archiveMetadataSupplement=rows[-1],
+                       coldArchiveReferencesVerified=True, restoreReportSha256='a' * 64)
+        for bad in [dict(restoreStatus='failed'), dict(coldArchiveReferencesVerified=False),
+                    dict(archives=rows[:2]), dict(archiveMetadataSupplement=dict(rows[-1], bytes=0))]:
+            with self.assertRaises(ValueError):
+                rpc.stream_receipt(self.source, {**receipt, **bad})
+        self.assertFalse((self.source / 'offsite-restored.json').exists())
+        rpc.stream_receipt(self.source, receipt)
+        self.assertEqual(json.loads((self.source / 'offsite-restored.json').read_text()), receipt)
+
+    def test_guard_stops_before_writing_and_detects_corruption(self):
+        with patch.object(rpc, 'RESERVE', 1 << 62), self.assertRaises(RuntimeError):
+            rpc.stream_snapshot(self.root / 'low', io.BytesIO())
+        self.assertEqual((self.root / 'low/status').read_text().strip(), 'failed')
+        wire, state = self.send()
+        for n, (data, reserve) in enumerate([(wire[:-1], 0), (wire + b'extra', 0), (wire, 1 << 62)]):
+            dest = self.root / str(n)
+            dest.mkdir()
+            with self.assertRaises((EOFError, RuntimeError)):
+                offsite.receive_stream(io.BytesIO(data), dest, reserve)
+        sizes = offsite.receive_stream(io.BytesIO(wire), self.backup, 0)
+        (self.backup / 'prdagent.archive.gz.partial').write_bytes(b'wrong')
+        with self.assertRaises(ValueError):
+            offsite.check_stream(self.backup, state, sizes)
+
+    def test_serial_dumps_share_one_budget_and_cannot_overrun_the_receiver(self):
+        self.assertLess(rpc.STREAM_DUMP_BUDGET + 120, 12 * 3600)
+        with patch.object(rpc, 'RESERVE', 0), patch.object(rpc, 'STREAM_DUMP_BUDGET', 100), \
+                patch.object(rpc, 'time') as timer:
+            timer.monotonic.side_effect = [0, 10, 70, 100]
+            wire = io.BytesIO()
+            with self.assertRaises(TimeoutError):
+                rpc.stream_snapshot(self.source, wire)
+        self.assertEqual((self.source / 'status').read_text().strip(), 'failed')
+        self.assertFalse((self.source / 'stream.json').exists())
+        for seconds in [90, 30]:
+            size = int.from_bytes(wire.getvalue()[:4], 'big')
+            payload = gzip.decompress(wire.getvalue()[4:4 + size])
+            self.assertIn(('timeout --kill-after=5s ' + str(seconds) + ' mongodump').encode(), payload)
+            wire = io.BytesIO(wire.getvalue()[size + 8:])
+
+    def test_memory_gate_refuses_pressure_and_missing_telemetry_before_dump(self):
+        self.mem.write_text('MemTotal:  3745456 kB\nMemAvailable:   393216 kB\nSwapFree:     917504 kB\n')
+        rpc.require_memory()
+        for n, (available, swap, pressure) in enumerate([
+                ('350000', '2097152', '0.10'), ('524288', '0', '0.10'),
+                ('524288', '1048576', '2.01'), ('?', '1048576', '0.00'),
+                ('524288', '1048576', 'n/a')]):
+            self.mem.write_text(f'MemAvailable: {available} kB\nSwapFree: {swap} kB\n')
+            self.psi.write_text(f'full avg10={pressure} avg60=0.50\n')
+            target = self.root / str(n)
+            with self.assertRaises(MemoryError):
+                rpc.stream_snapshot(target, io.BytesIO())
+            self.assertEqual((target / 'failure').read_text(), 'memory-guard\n')
+            self.assertEqual((target / 'status').read_text(), 'failed\n')
+            self.assertFalse(list(target.glob('*.started')))
+            self.assertFalse((target / 'offsite-restored.json').exists())
+        self.assertEqual(self.alert.call_count, 5)
+        self.assertIn('memory-guard', self.alert.call_args.args[1])
+
+    def test_monitor_stops_only_its_child_even_with_a_blocked_output_pipe(self):
+        marker = self.root / 'child'
+        command = rpc.guarded_command(['timeout', '--kill-after=5s', '15', 'bash', '-c',
+            'echo $$ > "$1"; exec yes backup', 'dump', str(marker)])
+        with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as child:
+            for _ in range(150):
+                if marker.is_file() and marker.stat().st_size:
+                    break
+                time.sleep(.02)
+            pid = int(marker.read_text())
+            self.mem.write_text('MemAvailable: 200000 kB\nSwapFree: 2000000 kB\n')
+            self.assertEqual(child.wait(timeout=11), 75)
+            self.assertIn(b'memory-guard: stopping', child.stderr.read())
+            with self.assertRaises(ProcessLookupError):
+                os.kill(pid, 0)
+
+    def test_monitored_pipe_preserves_binary_output_and_failure_code(self):
+        for code in [0, 17]:
+            cmd = rpc.guarded_command(['timeout', '--kill-after=5s', '10', 'bash', '-c',
+                                       r'printf "\\000\\377"; exit "$1"', 'dump', str(code)])
+            proc = subprocess.run(cmd, capture_output=True, timeout=7)
+            self.assertEqual(proc.returncode, code)
+            self.assertEqual(proc.stdout, bytes([0, 255]))
+
+    def test_absent_stream_retires_after_grace_without_contending_with_queued_job(self):
+        now = offsite.dt.datetime.now(offsite.dt.timezone.utc)
+        stamp = (now - offsite.dt.timedelta(hours=23)).strftime('%Y%m%dT%H%M%SZ')
+        active = self.root / 'active.json'
+        def status(value):
+            with patch.dict(os.environ, SSH_ORIGINAL_COMMAND='status ' + value), \
+                    patch.object(rpc.fcntl, 'flock', side_effect=AssertionError('status must not lock')), \
+                    patch('sys.stdout', new_callable=io.StringIO) as out:
+                rpc.main()
+                return json.loads(out.getvalue())
+        active.write_text(json.dumps(dict(sourceHost='fixture', stamp=stamp)))
+        with self.assertRaises(RuntimeError):
+            offsite.inspect_active(active, 'fixture', status)
+        active.write_text(json.dumps(dict(sourceHost='fixture', stamp=now.strftime('%Y%m%dT%H%M%SZ'), stream=True)))
+        with self.assertRaises(RuntimeError):
+            offsite.inspect_active(active, 'fixture', status)
+        active.write_text(json.dumps(dict(sourceHost='fixture', stamp=stamp, stream=True)))
+        (self.root / stamp).mkdir()
+        with self.assertRaises(RuntimeError):
+            offsite.inspect_active(active, 'fixture', status)
+        self.assertTrue(active.exists())
+        (self.root / stamp).rmdir()
+        self.assertIsNone(offsite.inspect_active(active, 'fixture', status))
+        self.assertFalse(active.exists())
+
+    def test_retry_measures_free_space_after_releasing_incomplete_catalogue(self):
+        path = self.backup / 'log-archive-index.archive.gz'
+        data = gzip.compress(b'complete archive index')
+        meta = dict(bytes=len(data), sha256=hashlib.sha256(data).hexdigest())
+        path.write_bytes(data[:-1])
+        def space(parent):
+            self.assertEqual(parent, self.backup)
+            self.assertEqual(path.stat().st_size, 0)
+            return type('Usage', (), dict(free=100 + len(data)))
+        def fetch(command, stdout, timeout):
+            self.assertEqual(command, 'read stamp log-archive-index.archive.gz 0')
+            stdout.write(data)
+        with patch.object(offsite.shutil, 'disk_usage', space):
+            offsite.receive_catalogue(path, meta, 'stamp', 100, fetch)
+            offsite.receive_catalogue(path, meta, 'stamp', 101, self.fail)
+            self.assertEqual(path.read_bytes(), data)
+            path.write_bytes(data[:-1])
+            with self.assertRaises(RuntimeError):
+                offsite.receive_catalogue(path, meta, 'stamp', 101, self.fail)
+
+    def test_failed_active_is_retired_without_overwriting_prior_data(self):
+        stamp = offsite.dt.datetime.now(offsite.dt.timezone.utc).strftime('%Y%m%dT%H%M%SZ')
+        active = self.root / 'active.json'
+        active.write_text(json.dumps({'sourceHost': 'fixture', 'stamp': stamp}))
+        directory = self.root / stamp
+        directory.mkdir()
+        partial = directory / 'archive.partial'
+        partial.write_text('preserve')
+        for state in ['pending', 'streaming', 'unavailable']:
+            with self.assertRaises(RuntimeError):
+                offsite.inspect_active(active, 'fixture', lambda _: {'status': state})
+        for state in ['running', 'completed']:
+            self.assertEqual(offsite.inspect_active(active, 'fixture', lambda _: {'status': state}), stamp)
+        with self.assertRaises(ValueError):
+            offsite.inspect_active(active, 'another-host', lambda _: {'status': 'failed'})
+        self.assertIsNone(offsite.inspect_active(active, 'fixture', lambda _: {'status': 'failed'}))
+        self.assertFalse(active.exists())
+        self.assertTrue((self.root / ('retired-' + stamp + '.json')).is_file())
+        self.assertEqual(partial.read_text(), 'preserve')
+
+    def test_disk_snapshot_resume_still_verifies_prefix_and_checksum(self):
+        data = gzip.compress(b'previous disk snapshot')
+        meta = dict(bytes=len(data), sha256=hashlib.sha256(data).hexdigest())
+        filename = 'prdagent.archive.gz'
+        (self.backup / (filename + '.partial')).write_bytes(data[:5])
+        def transfer(command, stdout, timeout):
+            self.assertEqual(command, 'read example prdagent.archive.gz 5')
+            stdout.write(data[5:])
+        row = offsite.receive_spooled('prdagent', self.backup, 'example', 0,
+                                      lambda _: {'files': {filename: meta}}, transfer)
+        self.assertEqual(row, meta)
+        self.assertEqual((self.backup / filename).read_bytes(), data)
+
+    def test_only_remaining_spool_bytes_require_reserve(self):
+        data = gzip.compress(b'fully downloaded')
+        meta = dict(bytes=len(data), sha256=hashlib.sha256(data).hexdigest())
+        partial = self.backup / 'prdagent.archive.gz.partial'
+        def resume():
+            return offsite.receive_spooled('prdagent', self.backup, 'example', 1 << 62,
+                lambda _: {'files': {'prdagent.archive.gz': meta}}, self.fail)
+        partial.write_bytes(data[:-1])
+        with self.assertRaises(RuntimeError):
+            resume()
+        partial.write_bytes(data)
+        self.assertEqual(resume(), meta)
 
 
 class SourceBoundaryTests(unittest.TestCase):

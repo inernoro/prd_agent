@@ -52,11 +52,11 @@ describe('真实提问入口的拼音与侧栏调宽', () => {
     if (mode !== 'panel') {
       act(() => (mode === 'chat' ? document.querySelector<HTMLButtonElement>('.share-assistant-trigger')! : container.querySelector<HTMLButtonElement>('button[aria-label="向我提问"]')!).click());
       if (mode === 'chat') {
-        inputValue(container.querySelector('input')!, '进入对话');
-        enter(container.querySelector('input')!); state.ask.mockClear();
+        inputValue(container.querySelector<HTMLTextAreaElement>('[aria-label="就这一页提个问题"]')!, '进入对话');
+        enter(container.querySelector<HTMLTextAreaElement>('[aria-label="就这一页提个问题"]')!); state.ask.mockClear();
       }
     }
-    const input = container.querySelector<HTMLInputElement | HTMLTextAreaElement>(mode === 'bar' ? 'input' : 'textarea')!;
+    const input = container.querySelector<HTMLInputElement | HTMLTextAreaElement>(mode === 'bar' ? '[aria-label="就这一页提个问题"]' : mode === 'chat' ? '[aria-label="接着问"]' : 'textarea')!;
     inputValue(input, 'fengxian');
     act(() => input.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true })));
     enter(input); enter(input, { isComposing: true }); enter(input, { keyCode: 229 });
@@ -79,8 +79,8 @@ describe('真实提问入口的拼音与侧栏调宽', () => {
     const render = (isMobile = false) => act(() => root.render(<ShareAssistantLauncher><AskDock {...common} isMobile={isMobile} /></ShareAssistantLauncher>));
     await render();
     act(() => document.querySelector<HTMLButtonElement>('.share-assistant-trigger')!.click());
-    inputValue(container.querySelector('input')!, '进入对话');
-    enter(container.querySelector('input')!);
+    inputValue(container.querySelector<HTMLTextAreaElement>('[aria-label="就这一页提个问题"]')!, '进入对话');
+    enter(container.querySelector<HTMLTextAreaElement>('[aria-label="就这一页提个问题"]')!);
     const handle = () => container.querySelector<HTMLElement>('[role="separator"]')!;
     const dock = () => container.querySelector<HTMLElement>('.ask-dock')!;
     expect(dock().style.width).toBe('480px');

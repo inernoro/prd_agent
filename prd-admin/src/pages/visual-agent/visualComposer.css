@@ -1,0 +1,21 @@
+/* 参考图和反馈保留图标与读屏名称，尺寸始终可读，模型名独占剩余空间。 */
+.visual-composer-tools { container-type: inline-size; }
+@container (max-width: 460px) {
+  .visual-composer-tools button {
+    justify-content: center;
+    gap: 4px;
+    min-height: 44px !important;
+    padding-inline: 4px !important;
+  }
+  .visual-composer-tools > div > button { width: 44px; }
+  .visual-composer-tools > div > button > svg { width: 17px; height: 17px; }
+  .visual-composer-tools > div > button > span { display: none; }
+  .visual-composer-tools .visual-size-slot > button { min-width: 76px; }
+  .visual-composer-tools .visual-size-slot svg { display: none; }
+  .visual-composer-tools .visual-model-slot { flex: 1 1 0; min-width: 76px; }
+  .visual-model-slot > button { width: 100%; min-width: 0; overflow: hidden; }
+  .visual-model-slot .truncate { min-width: 0; }
+}
+@container (max-width: 290px) {
+  .visual-composer-tools .visual-model-slot > button > :first-child { display: none; }
+}

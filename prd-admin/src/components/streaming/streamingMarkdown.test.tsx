@@ -85,8 +85,9 @@ describe('StreamingText：流式期也渲染 markdown', () => {
     expect(html).not.toContain('**');
   });
 
-  it('流式期末尾有光标，完成后没有', () => {
-    expect(render({ text: '一段正文', streaming: true })).toContain(MARKDOWN_STREAM_CARET);
+  it('默认不干扰阅读，仅按显式配置显示光标，完成后移除', () => {
+    expect(render({ text: '一段正文', streaming: true })).not.toContain(MARKDOWN_STREAM_CARET);
+    expect(render({ text: '一段正文', streaming: true, cursor: true })).toContain(MARKDOWN_STREAM_CARET);
     expect(render({ text: '一段正文', streaming: false })).not.toContain(MARKDOWN_STREAM_CARET);
     // cursor={false} 时也不加
     expect(render({ text: '一段正文', streaming: true, cursor: false })).not.toContain(MARKDOWN_STREAM_CARET);

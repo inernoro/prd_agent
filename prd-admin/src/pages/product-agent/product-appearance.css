@@ -56,6 +56,50 @@ html[data-product-agent-appearance][data-theme="light"] .pa-light-text-primary {
   color: var(--text-primary);
 }
 
-html[data-product-agent-appearance][data-theme="light"] .product-graph-hint {
-  background-color: var(--panel-solid);
+.pa-graph .react-flow__controls {
+  --xy-controls-button-background-color: var(--panel-solid);
+  --xy-controls-button-background-color-hover: color-mix(in srgb, var(--panel-solid), var(--text-primary) 10%);
+  --xy-controls-button-color: var(--text-primary);
+  --xy-controls-button-color-hover: var(--text-primary);
+  --xy-controls-button-border-color: var(--border-subtle);
+  --xy-controls-box-shadow: none;
+  border-radius: var(--radius-control);
+  overflow: hidden;
+}
+
+@media (min-width: 768px) {
+  .pa-graph {
+    --graph-button-size: 32px;
+    --graph-inset: 12px;
+  }
+  .pa-graph .react-flow__controls { margin: var(--graph-inset); }
+  .pa-graph .react-flow__controls-button {
+    box-sizing: border-box;
+    width: var(--graph-button-size);
+    height: var(--graph-button-size);
+  }
+  .pa-graph .react-flow__controls-button svg { max-width: 14px; max-height: 14px; }
+  /* 说明随工具宽度避让，不能拦截「适应画布」或画布手势。 */
+  .pa-graph .product-graph-hint {
+    position: absolute;
+    left: calc(var(--graph-inset) + var(--graph-button-size) + 8px);
+    bottom: var(--graph-inset);
+    pointer-events: none;
+    color: var(--text-secondary);
+    background: var(--panel-solid);
+    border-radius: var(--radius-item);
+    padding-inline: 10px;
+    line-height: var(--graph-button-size);
+    font-size: 12px;
+  }
+}
+
+.pa-graph .react-flow__edge.animated .react-flow__edge-text {
+  fill: var(--text-primary) !important;
+  font-size: 12px !important;
+  font-weight: 600;
+}
+.pa-graph .react-flow__edge.animated .react-flow__edge-textbg {
+  fill: var(--panel-solid) !important;
+  fill-opacity: 1 !important;
 }

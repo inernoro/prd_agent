@@ -585,8 +585,10 @@ export function RecordTimeline({ renderHeader, entry, version, requirement, onVi
     const index = j - 2, line = timeline[index], row = rows[index];
     if (!expanded && row && !visible(row)) return null;
     const origin = !expanded && row && originTime(row);
+    const label = name.length > 24 && prefixes.get(name.slice(0, 24)) === 1 ? name.slice(0, 24) + '…' : name;
     return <div key={j} className={origin ? 'rt-nav-group' : undefined}>
-      <button onClick={() => go(index)} aria-current={active === index} data-jump={index}><i />{name.length > 24 && prefixes.get(name.slice(0, 24)) === 1 ? name.slice(0, 24) + '…' : name}
+      <button onClick={() => go(index)} aria-current={active === index} data-jump={index}><i />
+        {narrowRecord ? <span title={name.length > 24 ? name : undefined}>{label}</span> : label}
         {line && <small>{expanded ? date(line.at) : date(line.at).slice(0, 5)}</small>}</button>
       {origin && <button className="rt-origin" onClick={() => show(source(row))}>查看 {origin} 原提议</button>}
     </div>;

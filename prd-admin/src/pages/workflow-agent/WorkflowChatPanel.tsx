@@ -1,10 +1,14 @@
-import { useState, useRef, useEffect, useCallback, useMemo, type KeyboardEvent, type CSSProperties } from 'react';
-import { Send, X, Code, CheckCircle2, Wand2, AlertTriangle, GitBranch, KeyRound, ListChecks } from 'lucide-react';
-import { MapSpinner } from '@/components/ui/VideoLoader';
+import { AiSidebar } from '@/components/design/AiSidebar';
+import { AskHeading } from '@/components/context-ask/AskHeading';
+import { useFollowAnswer } from '@/components/streaming/useFollowAnswer';
+import { AiPending } from '@/components/streaming/AiPending';
+import { AiAnswer } from '@/components/streaming/AiAnswer';
+import { AiComposer } from '@/components/design/AiComposer';
+import { useState, useRef, useEffect, useCallback, useMemo, type CSSProperties } from 'react';
+import { X, Code, CheckCircle2, Wand2, AlertTriangle, GitBranch, KeyRound, ListChecks } from 'lucide-react';
 import { Button } from '@/components/design/Button';
 import { useSseStream } from '@/lib/useSseStream';
 import { SsePhaseBar } from '@/components/sse/SsePhaseBar';
-import { StreamingText } from '@/components/streaming';
 import { getChatHistory } from '@/services';
 import { api } from '@/services/api';
 import type { WorkflowChatGenerated, WorkflowValidationResult, WorkflowRequiredInput } from '@/services/contracts/workflowAgent';
@@ -76,7 +80,7 @@ export function WorkflowChatPanel({ workflowId, onApplyWorkflow, onClose, initia
     [],
   );
 
-  const { phase, phaseMessage, isStreaming, start, abort } = useSseStream({
+  const { phase, phaseMessage, isStreaming, start, reset } = useSseStream({
     url: sseUrl,
     method: 'POST',
     onTyping: (text) => {
@@ -173,11 +177,7 @@ export function WorkflowChatPanel({ workflowId, onApplyWorkflow, onClose, initia
   }, [workflowId]);
 
   // 自动滚动到底部
-  useEffect(() => {
-    if (scrollRef.current) {
-      scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
-    }
-  }, [messages]);
+  useFollowAnswer(scrollRef, messages.length);
 
   // stream 结束后确保 isStreaming 标记清除
   useEffect(() => {
@@ -245,46 +245,21 @@ export function WorkflowChatPanel({ workflowId, onApplyWorkflow, onClose, initia
     }
   }, [initialInput, autoSend, isStreaming, onInitialInputConsumed, doSend]);
 
-  const handleKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.key === 'Enter' && !e.shiftKey) {
-      e.preventDefault();
-      handleSend();
-    }
-  };
-
   const handleStop = () => {
-    abort();
+    reset();
+    const id = assistantMsgIdRef.current;
+    if (id) setMessages(prev => prev.map(m => m.id === id
+      ? { ...m, isStreaming: false, content: m.content || '已停止接收' } : m));
+    assistantMsgIdRef.current = '';
   };
 
   return (
-    <div
-      className="surface-tone-dark border-l border-l-token-subtle" style={{ width: 420, height: '100%', display: 'flex', flexDirection: 'column', background: 'rgba(18, 18, 24, 0.94)', backdropFilter: 'blur(20px)', WebkitBackdropFilter: 'blur(20px)' }}
-    >
-      {/* Header */}
-      <div
-        className="border-b border-b-token-subtle" style={{ padding: '12px 16px', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}
-      >
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          <Wand2 size={16} style={{ color: 'rgba(139,92,246,0.9)' }} />
-          <span style={{ fontSize: 14, fontWeight: 600, color: 'var(--text-primary)' }}>
-            工作流助手
-          </span>
-        </div>
-        <button
-          onClick={onClose}
-          style={{
-            background: 'none',
-            border: 'none',
-            cursor: 'pointer',
-            color: 'var(--text-muted)',
-            padding: 4,
-          }}
-        >
-          <X size={16} />
+    <AiSidebar label="工作流助手">
+      <AskHeading source="工作流助手" subtitle="" icon={<Wand2 size={16} />}>
+        <button type="button" aria-label="关闭工作流助手" className="h-11 w-11 flex items-center justify-center text-token-secondary" onClick={onClose}>
+          <X size={17} />
         </button>
-      </div>
-
-      {/* SSE Phase Bar */}
+      </AskHeading>
       {isStreaming && (
         <div style={{ padding: '8px 16px 0' }}>
           <SsePhaseBar phase={phase} message={phaseMessage} />
@@ -352,95 +327,27 @@ export function WorkflowChatPanel({ workflowId, onApplyWorkflow, onClose, initia
               width: '100%',
               height: 100,
               resize: 'vertical',
-              background: 'rgba(0,0,0,0.3)',
+              background: 'var(--nested-block-bg)',
               border: '1px solid var(--border-subtle)',
               borderRadius: 'var(--radius-item)',
               padding: 10,
               fontSize: 12,
               fontFamily: 'monospace',
-              color: 'rgba(255,255,255,0.8)',
+              color: 'var(--text-primary)',
               outline: 'none',
             }}
           />
         </div>
       )}
 
-      {/* Input Area */}
-      <div
-        className="border-t border-t-token-subtle" style={{ padding: '8px 16px 12px', display: 'flex', flexDirection: 'column', gap: 8 }}
-      >
-        <div style={{ display: 'flex', alignItems: 'flex-end', gap: 8 }}>
-          <button
-            onClick={() => setShowCodeInput((v) => !v)}
-            title="粘贴代码"
-            style={{
-              background: showCodeInput ? 'rgba(139,92,246,0.2)' : 'none',
-              border: '1px solid var(--border-subtle)',
-              borderRadius: 'var(--radius-item)',
-              padding: '6px 8px',
-              cursor: 'pointer',
-              color: showCodeInput ? 'rgba(139,92,246,0.9)' : 'var(--text-muted)',
-              flexShrink: 0,
-            }}
-          >
-            <Code size={16} />
-          </button>
-          <textarea
-            ref={inputRef}
-            value={input}
-            onChange={(e) => setInput(e.target.value)}
-            onKeyDown={handleKeyDown}
-            placeholder="描述你想要的工作流..."
-            rows={1}
-            style={{
-              flex: 1,
-              resize: 'none',
-              background: 'var(--nested-block-bg)',
-              border: '1px solid transparent',
-              borderRadius: 'var(--radius-item)',
-              padding: '8px 12px',
-              fontSize: 13,
-              color: 'var(--text-primary)',
-              outline: 'none',
-              maxHeight: 100,
-              lineHeight: 1.5,
-            }}
-          />
-          {isStreaming ? (
-            <button
-              onClick={handleStop}
-              style={{
-                background: 'rgba(239,68,68,0.2)',
-                border: '1px solid rgba(239,68,68,0.3)',
-                borderRadius: 'var(--radius-item)',
-                padding: '6px 8px',
-                cursor: 'pointer',
-                color: 'var(--accent-fg-danger)',
-                flexShrink: 0,
-              }}
-            >
-              <X size={16} />
-            </button>
-          ) : (
-            <button
-              onClick={handleSend}
-              disabled={!input.trim()}
-              style={{
-                background: input.trim() ? 'rgba(139,92,246,0.3)' : 'var(--nested-block-bg)',
-                border: '1px solid rgba(139,92,246,0.3)',
-                borderRadius: 'var(--radius-item)',
-                padding: '6px 8px',
-                cursor: input.trim() ? 'pointer' : 'default',
-                color: input.trim() ? 'rgba(139,92,246,0.9)' : 'var(--text-muted)',
-                flexShrink: 0,
-              }}
-            >
-              <Send size={16} />
-            </button>
-          )}
-        </div>
+      <div className="px-3 py-3 shrink-0">
+        <AiComposer inputRef={inputRef} value={input} onChange={setInput} placeholder="描述你想要的工作流"
+          disabled={!input.trim()} onSubmit={() => void handleSend()} busy={isStreaming}
+          onStop={handleStop} stopLabel="停止接收"
+          leading={<button type="button" className="ai-tool" onClick={() => setShowCodeInput(v => !v)}
+            title="粘贴代码" aria-label="粘贴代码" aria-expanded={showCodeInput}><Code size={17} /></button>} />
       </div>
-    </div>
+    </AiSidebar>
   );
 }
 
@@ -456,45 +363,11 @@ function ChatMessage({
   const isUser = message.role === 'user';
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-      {/* Role label */}
-      <div
-        style={{
-          fontSize: 11,
-          color: isUser ? 'rgba(59,130,246,0.7)' : 'rgba(139,92,246,0.7)',
-          fontWeight: 500,
-        }}
-      >
-        {isUser ? '你' : 'AI 助手'}
-      </div>
+    <div className="min-w-0 shrink-0">
+      {isUser ? <div className="ai-question">{message.content}</div>
+        : message.isStreaming && !message.content ? <AiPending />
+        : <AiAnswer text={message.content} streaming={message.isStreaming} />}
 
-      {/* Bubble */}
-      <div
-        style={{
-          background: isUser ? 'rgba(59,130,246,0.1)' : 'var(--nested-block-bg)',
-          border: `1px solid ${isUser ? 'rgba(59,130,246,0.15)' : 'var(--border-subtle)'}`,
-          borderRadius: 'var(--radius-control)',
-          padding: '10px 12px',
-          fontSize: 13,
-          lineHeight: 1.7,
-          color: 'var(--text-primary)',
-          whiteSpace: 'pre-wrap',
-          wordBreak: 'break-word',
-        }}
-      >
-        {isUser ? (
-          message.content
-        ) : (
-          <StreamingText text={message.content} streaming={!!message.isStreaming} />
-        )}
-        {message.isStreaming && !message.content && (
-          <span style={{ display: 'inline-block', marginLeft: 4 }}>
-            <MapSpinner size={12} />
-          </span>
-        )}
-      </div>
-
-      {/* Generated workflow card */}
       {message.generated && (
         <div
           style={{

@@ -1,0 +1,133 @@
+/* 只布局开放平台。分区和操作共一行，正文沿用工作区的纸面。 */
+@media (max-width: 767px) {
+  .open-platform .surface-nav-actions {
+    mask-image: none;
+    max-width: none;
+    overflow: visible;
+  }
+  .open-platform .surface-nav-tabs > button > svg { display: none; }
+  .open-platform .surface-nav-tabs > .surface-segment { padding-inline: 7px; }
+  .open-platform :is(.op-history, .op-mail, .op-webhook, .op-apps) {
+    padding-inline: 8px;
+    padding-bottom: 24px;
+    overflow-wrap: anywhere;
+  }
+  .open-platform :is(input:not([type=checkbox]), textarea) {
+    min-width: 0;
+    min-height: 44px;
+    font-size: 16px;
+  }
+  .open-platform button[role=switch]::after {
+    content: "";
+    position: absolute;
+    inset: -9px 0;
+  }
+  .open-platform button[aria-haspopup=menu],
+  .op-app-menu [role=menuitem] {
+    min-width: 44px;
+    min-height: 44px;
+    font-size: 14px;
+  }
+  .open-platform button[aria-haspopup=menu] { display: grid; place-items: center; }
+  .op-app-menu { max-height: var(--radix-dropdown-menu-content-available-height); overflow-y: auto; }
+
+  /* 两种协议各占一段。端口和 SSL 同行，地址、账号、密码各占一行。 */
+  .op-mail :is(.op-mail-settings, .op-mail-tools, .op-mail-entries) { border: 0; padding: 12px 0; }
+  .op-mail-entries { order: 1; }
+  .op-mail :is(.op-mail-settings, .op-mail-tools) > .border-t { display: none; }
+  .op-mail-settings section:nth-of-type(3) button { min-height: 44px; }
+  .op-mail-settings input:not([type=checkbox]) { border-color: transparent; }
+  .op-mail-settings label { font-size: 13px; color: var(--text-secondary); }
+  .op-mail-settings label:has(input[type=checkbox]) { min-height: 46px; padding-inline: 18px; }
+  .op-mail-settings .relative > input { padding-right: 44px; }
+  .op-mail-settings .relative > button { display: grid; place-items: center; width: 44px; height: 44px; right: 0; }
+  .op-mail-settings .relative > button svg { width: 16px; height: 16px; }
+  .op-mail-settings section > div:first-child span:first-of-type,
+  .op-mail-entries h3 { font-size: 16px; font-weight: 650; color: var(--text-primary); }
+  .op-mail-tools section:first-child button { min-height: 44px; font-size: 13px; }
+  .op-mail-tools .text-\[10px\] { font-size: 12px; }
+  .op-mail-entries .space-y-2 > div { padding: 6px 0; border: none !important; }
+
+  /* 筛选项收进底部面板，搜索框跟随剩余宽度。 */
+  .op-history-tools h3, .op-webhook-filters h3, .op-app-header h3 { display: none; }
+  :is(.op-history-tools, .op-webhook-filters, .op-app-header) > div:last-child { flex: 1; min-width: 0; }
+  :is(.op-history-tools, .op-webhook-filters, .op-app-header) .relative:has(input) {
+    flex: 1; min-width: 0;
+  }
+  :is(.op-history-tools, .op-webhook-filters, .op-app-header) input { width: 100% !important; }
+  .op-history-tools { margin-bottom: 8px; }
+  .op-filter-sheet [role=combobox] { width: 100%; min-height: 44px; font-size: 15px; }
+  .op-task-counts { font-size: 13px; color: var(--text-secondary); }
+  .op-task-counts summary { padding-block: 12px; min-height: 44px; cursor: pointer; }
+  .op-task-counts strong { color: var(--text-primary); }
+  .op-task-counts p { margin-bottom: 10px; }
+
+  .op-history-row, .op-app-row, .op-webhook-row {
+    padding: 12px 0;
+    border: none !important;
+    background: transparent !important;
+  }
+  .op-history-row > div, .op-webhook-row, .op-webhook-row > div:first-child {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+  }
+  .op-history-row > div > div:first-child { gap: 10px; }
+  .op-history-row > div > div:first-child > code,
+  .op-webhook-row .w-9, .op-app-row .w-9 { display: none; }
+  .op-history-row :is(.gap-2, .gap-3), .op-webhook-row :is(.gap-2, .gap-3) { flex-wrap: wrap; }
+  .op-history-row code.truncate { white-space: normal; }
+  .op-history-status, .op-webhook-row > div:last-child {
+    margin-left: 0;
+    flex-wrap: wrap;
+    gap: 8px;
+    justify-content: flex-end;
+  }
+  .op-history-status > div { width: auto; }
+  .op-history-status > div:first-child { margin-right: auto; }
+  .op-history-status .map-btn { min-height: 44px; }
+  .op-webhook section > .p-4 { padding: 8px 0; border: 0 !important; background: none !important; }
+  .op-webhook section .w-12 { display: none; }
+  .op-webhook .border-t { display: none; }
+  .op-webhook-filters { margin-block: 8px; }
+
+  .op-app-header { padding: 0; border: 0; gap: 6px; flex-wrap: wrap; }
+  .op-app-header > div:first-child:has(.map-btn) { width: 100%; }
+  :is(.op-app-row, .op-app-header) button[aria-pressed] { width: 44px; height: 44px; display: grid; place-items: center; }
+  .op-app-summary { display: flex; flex-wrap: wrap; gap: 6px 12px; padding-block: 12px; font-size: 13px; color: var(--text-secondary); }
+  .op-app-row { display: grid; grid-template-columns: 44px minmax(0, 1fr); gap: 4px; }
+  .op-app-row button[aria-pressed] { align-self: start; }
+  .op-app-description > div { flex-wrap: wrap; gap: 4px 10px; }
+  .op-app-description > div:first-child span:first-child { font-size: 15px; font-weight: 600; }
+  .op-app-key, .op-app-actions { grid-column: 2; text-align: left; }
+  .op-app-actions { justify-content: space-between; }
+
+  /* 同一个编辑器在助手和预览之间切换，不卸载输入和消息。 */
+  .op-compose { flex-direction: column; gap: 4px; }
+  .op-compose[hidden],
+  .op-compose[data-pane=preview] .op-mail-assistant,
+  .op-compose[data-pane=compose] .op-mail-preview,
+  .op-mail-assistant > div:first-child:not(:has(button)),
+  .op-mail-preview > div:first-child:not(:has(button)) { display: none; }
+  .op-mail-assistant { width: 100%; min-height: 0; flex: 1; }
+  .op-mail-assistant > div:first-child, .op-mail-assistant > div:last-child { padding: 4px 8px; border: 0 !important; }
+  .op-tutorial :is(button[title], button[aria-label="发送给邮件助手"]) {
+    display: grid;
+    place-items: center;
+    min-width: 44px;
+    min-height: 44px;
+  }
+  .op-tutorial .op-messages { padding: 8px; overflow-wrap: anywhere; }
+  .op-messages button { min-height: 44px; font-size: 14px; }
+  .op-mail-preview { min-height: 0; overflow-y: auto; }
+  .op-send-mail { flex-wrap: wrap; }
+  .op-send-mail > input { width: 100%; flex: none; }
+  .op-send-mail > label { flex: 1; min-height: 44px; padding-inline-start: 16px; }
+  .op-tutorial > .overflow-y-auto { overflow-wrap: anywhere; }
+  .op-tutorial > .overflow-y-auto button { min-width: 44px; min-height: 44px; }
+  .op-tutorial > .overflow-y-auto .justify-between { flex-wrap: wrap; gap: 8px; }
+  .open-platform [data-tour-id="open-api-root"] > div { flex-shrink: 0; }
+  .open-platform [data-tour-id="open-api-root"] { gap: 8px; overflow-wrap: anywhere; }
+  .open-platform [data-tour-id="open-api-stats"] > div { padding: 6px 0; }
+  .open-platform [data-tour-id="open-api-stats"] > div > div:last-child { font-size: 12px; white-space: normal; }
+}

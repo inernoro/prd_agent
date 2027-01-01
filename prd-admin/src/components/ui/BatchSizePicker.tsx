@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import * as Popover from '@radix-ui/react-popover';
+import * as Popover from '@/components/design/AiComposerPopover';
 import { Maximize2 } from 'lucide-react';
 import { glassPanel } from '@/lib/glassStyles';
 import { Button } from '@/components/design/Button';
@@ -41,7 +41,7 @@ export function BatchSizePicker({ sizesByResolution, disabled, onApply }: BatchS
   if (availableTiers.length === 0) return null;
 
   return (
-    <Popover.Root open={open} onOpenChange={(o) => { if (!disabled) setOpen(o); }}>
+    <Popover.Root open={open} onOpenChange={(o) => { if (!o || !disabled) setOpen(o); }}>
       <Popover.Trigger asChild>
         <Button
           size="xs"
@@ -55,7 +55,7 @@ export function BatchSizePicker({ sizesByResolution, disabled, onApply }: BatchS
         </Button>
       </Popover.Trigger>
       <Popover.Portal>
-        <Popover.Content
+        <Popover.SizeContent
           side="bottom"
           align="end"
           sideOffset={6}
@@ -64,9 +64,6 @@ export function BatchSizePicker({ sizesByResolution, disabled, onApply }: BatchS
             ...glassPanel,
             width: 280,
           }}
-          onPointerDownOutside={(e) => e.preventDefault()}
-          onInteractOutside={(e) => e.preventDefault()}
-          onFocusOutside={(e) => e.preventDefault()}
         >
           <div className="text-[11px] font-semibold mb-2" style={{ color: 'var(--text-muted)' }}>
             批量修改所有配图尺寸
@@ -134,7 +131,7 @@ export function BatchSizePicker({ sizesByResolution, disabled, onApply }: BatchS
               });
             })()}
           </div>
-        </Popover.Content>
+        </Popover.SizeContent>
       </Popover.Portal>
     </Popover.Root>
   );

@@ -2,14 +2,14 @@ import { DesignRelations } from './design-workspace/DesignRelations';
 import { useExperienceReady } from '@/lib/experience-diagnostics';
 import { useCallback, useEffect, useRef, useState, type DragEvent as ReactDragEvent, type FormEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { Link, useLocation, useSearchParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { Bell, Check, ChevronDown, ChevronLeft, Layers, Link2, Maximize, MoreHorizontal, PanelRightOpen, Upload, X } from 'lucide-react';
 import { AppShell, TopBar, Workspace } from '@/components/layout/AppShell';
 import { TopBarProjectSwitcher } from '@/components/layout/TopBarProjectSwitcher';
 import { resolveScopedProjectId, useGlobalProjectScope } from '@/lib/globalProjectScope';
 import { useAllProjectsDesign } from './design-workspace/useAllProjectsDesign';
 import { CdsGem } from '@/components/brand/CdsGem';
-import { MotionLink, RouteMotionCommit, rememberRouteFocus, useCardOrigin, useCardGroupOrigin, useSurfaceNavigate } from '@/components/layout/RouteMotion';
+import { MotionLink, RouteMotionCommit, rememberRouteFocus, setLastReturnedSurfaceCard, useCardOrigin, useCardGroupOrigin } from '@/components/layout/RouteMotion';
 import { cardSnapshot } from '@/components/layout/CardVisit';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import { ContentLoading } from '@/components/skeletons/ContentLoading';
@@ -64,6 +64,7 @@ import {
   DesignAcceptancePanel, DesignBoardCanvas, DesignBoardCreateDialog, DesignCanvas, DesignDeliveryPanel,
   DesignFrameworkView, DesignRecord, DesignReviewDialog, FrameworkFullscreenCanvas, RecordTimeline, useDesignPanelStatus,
 } from './design-workspace/DesignPanels';
+import type { BoardGeometryHistoryState } from './design-workspace/DesignBoardCanvas';
 import { CopyDesignBuildPrompt, designBuildPrompt, DesignDemoOnboardingTutorial, DesignSkillsMenu, SkillGuide } from './design-workspace/SkillGuide';
 import { defaultDesignScreen, designDate, designDetailPath, designFeedbackAwaitsViewer, designPath, designPublisherLabel, designSourceNames, designStatus, effectiveDesignFeedbackAt, emptyDesignViewer, failedBaseline, latestDesign, legacyRequirementGroup, materialNames, openReviews, scopePath, statusNames, type DesignCommand } from './design-workspace/design-ui';
 import './engineering-planning/planning.css';
@@ -232,7 +233,7 @@ export function DesignWorkspacePage() {
   const panels = useDesignPanelStatus(params, libraryFilter);
   const query = { search, group, tag, status, system, module, framework: frameworkFilter, view: viewParam, team, focus };
 
-  const surfaceNavigate = useSurfaceNavigate();
+  const rawNavigate = useNavigate();
   const globalProjectScope = useGlobalProjectScope();
   const previousList = designList.usePrevious();
   const projects = usePlanningRead<WorkspaceProjectList>('/api/projects?view=workspace-picker', 0, previousList?.projects);
@@ -269,6 +270,14 @@ export function DesignWorkspacePage() {
     ? `/api/projects/${encodeURIComponent(selector)}` : null, reload);
   const [boardEdits, setBoardEdits] = useState<Record<string, DesignBoardEntry>>({});
   const [createdBoards, setCreatedBoards] = useState<DesignBoardEntry[]>([]);
+  const boardGeometryHistoryRef = useRef<BoardGeometryHistoryState | null>(null);
+  const [boardGeometryHistoryResetSeq, setBoardGeometryHistoryResetSeq] = useState(0);
+  const clearBoardGeometryHistory = useCallback(() => {
+    if (boardGeometryHistoryRef.current !== null) {
+      boardGeometryHistoryRef.current = null;
+      setBoardGeometryHistoryResetSeq(seq => seq + 1);
+    }
+  }, []);
   const isIsolatedOfflineCapture = () =>
     typeof window !== 'undefined' && (
       Boolean(window.location?.hostname?.endsWith('.invalid')) ||
@@ -479,6 +488,20 @@ export function DesignWorkspacePage() {
       }
     }
     if (fullUpdates.size > 0 || staleSummaryKeys.size > 0) {
+      if (
+        activeBoardKey &&
+        !dirtyBoardRef.current[activeBoardKey] &&
+        !pendingBoardDraftRef.current[activeBoardKey] &&
+        (fullUpdates.has(activeBoardKey) || staleSummaryKeys.has(activeBoardKey))
+      ) {
+        const incomingRev =
+          fullUpdates.get(activeBoardKey)?.revision ??
+          candidates.find(item => boardStateKey(effectiveBoardProject, item.id) === activeBoardKey)?.revision ??
+          0;
+        if (cachedActiveEdit && incomingRev > (cachedActiveEdit.revision ?? 0)) {
+          clearBoardGeometryHistory();
+        }
+      }
       setBoardEdits(prev => {
         let mutated = false;
         const next = { ...prev };
@@ -511,7 +534,7 @@ export function DesignWorkspacePage() {
         return mutated ? next : prev;
       });
     }
-  }, [effectiveBoardProject, hydratedDetail, rawBoards]);
+  }, [activeBoardKey, cachedActiveEdit, clearBoardGeometryHistory, effectiveBoardProject, hydratedDetail, rawBoards]);
   const boards: DesignBoardEntry[] = attachBoardDesignReferences(
     (hydratedDetail && !rawBoards.some(item => item.id === hydratedDetail.id)
       ? [hydratedDetail, ...rawBoards]
@@ -535,6 +558,15 @@ export function DesignWorkspacePage() {
       ? projectBoardSheetView(rawActiveBoard, sheetParam)
       : rawActiveBoard;
   const activeBoardReady = Boolean(activeBoard && isFullBoardSnapshot(activeBoard));
+  const activeGeometrySessionKey =
+    activeBoardReady && activeBoard
+      ? `${workspace?.projectId ?? effectiveBoardProject}:${activeBoard.id}:${activeBoard.viewedSheetId ?? activeBoard.sheetId ?? activeBoard.activeSheetId ?? ''}`
+      : '';
+  useEffect(() => {
+    if (!activeGeometrySessionKey || boardGeometryHistoryRef.current?.key !== activeGeometrySessionKey) {
+      clearBoardGeometryHistory();
+    }
+  }, [activeGeometrySessionKey, clearBoardGeometryHistory]);
   const initialWorkspaceError = !workspace ? (projects.error || (authorized && source.error)) : undefined;
   const boardDeepLinkLoading = Boolean(
     !draftId &&
@@ -716,6 +748,7 @@ export function DesignWorkspacePage() {
         const currentPending = pendingBoardDraftRef.current[bKey];
         if (err instanceof ApiError && err.status === 409) {
           delete pendingBoardDraftRef.current[bKey];
+          clearBoardGeometryHistory();
           setIssue(err.message || '草稿已由其他成员或智能体更新，本地修改已保留；请先导出备份后刷新页面同步最新内容');
         } else {
           if (!currentPending || currentPending === snapshot) {
@@ -744,7 +777,7 @@ export function DesignWorkspacePage() {
       return flushBoardSave(targetProject, targetBoardId);
     }
     return succeeded && !dirtyBoardRef.current[bKey];
-  }, [buildDeltaSavePayloadForKey, recordSyncedBoardHtml]);
+  }, [buildDeltaSavePayloadForKey, clearBoardGeometryHistory, recordSyncedBoardHtml]);
   flushBoardSaveRef.current = flushBoardSave;
 
   useEffect(() => {
@@ -1206,6 +1239,7 @@ export function DesignWorkspacePage() {
         }
         delete pendingBoardDraftRef.current[bKey];
         delete dirtyBoardRef.current[bKey];
+        clearBoardGeometryHistory();
         setBoardEdits(prev => {
           const next = { ...prev, [bKey]: res.board };
           if (res.deletedSourceBoardId) {
@@ -1224,7 +1258,7 @@ export function DesignWorkspacePage() {
     } finally {
       releaseSideMutationLock(lockKey);
     }
-  }, [acquireSideMutationLock, activeBoard, clearSheetUrlParam, effectiveBoardProject, ensureCleanBoardBeforeSideAction, refreshWorkspace, releaseSideMutationLock]);
+  }, [acquireSideMutationLock, activeBoard, clearBoardGeometryHistory, clearSheetUrlParam, effectiveBoardProject, ensureCleanBoardBeforeSideAction, refreshWorkspace, releaseSideMutationLock]);
 
   const importBoardFromMap = useCallback(async (payload: Record<string, unknown>) => {
     if (!effectiveBoardProject) throw new Error('尚未选定目标项目');
@@ -1250,6 +1284,9 @@ export function DesignWorkspacePage() {
         }
         delete pendingBoardDraftRef.current[bKey];
         delete dirtyBoardRef.current[bKey];
+        if (updatedBoard.id === activeBoard?.id) {
+          clearBoardGeometryHistory();
+        }
         setBoardEdits(prev => ({ ...prev, [bKey]: updatedBoard }));
         refreshWorkspace();
         return { ...(res ?? {}), board: updatedBoard };
@@ -1258,14 +1295,16 @@ export function DesignWorkspacePage() {
     } finally {
       if (lockKey) releaseSideMutationLock(lockKey);
     }
-  }, [acquireSideMutationLock, effectiveBoardProject, ensureCleanBoardBeforeSideAction, refreshWorkspace, releaseSideMutationLock]);
+  }, [acquireSideMutationLock, activeBoard?.id, clearBoardGeometryHistory, effectiveBoardProject, ensureCleanBoardBeforeSideAction, refreshWorkspace, releaseSideMutationLock]);
 
   // Silent incremental board revision sync (replaces heavy WebSocket when external Agent pushes frames)
   useEffect(() => {
     if (demo || !effectiveBoardProject || !activeBoard || isIsolatedOfflineCapture()) return undefined;
     const targetProject = effectiveBoardProject;
     const activeKey = boardStateKey(targetProject, activeBoard.id);
+    let cancelled = false;
     const pollOnce = () => {
+      if (cancelled) return;
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
         return;
       }
@@ -1282,9 +1321,17 @@ export function DesignWorkspacePage() {
         { headers: { 'x-cds-poll': 'true' } },
       )
         .then(res => {
+          if (cancelled || !res?.board) return;
+          const latestKnownRev = Math.max(
+            activeBoard.revision ?? 0,
+            latestServerRevisionRef.current[activeKey] ?? 0,
+          );
+          const isNewerRevision =
+            typeof res.board.revision === 'number'
+              ? res.board.revision > latestKnownRev
+              : res.board.updatedAt > activeBoard.updatedAt;
           if (
-            res?.board &&
-            ((res.board.revision ?? 0) > (activeBoard.revision ?? 0) || res.board.updatedAt > activeBoard.updatedAt) &&
+            isNewerRevision &&
             !boardSaveTimersRef.current[activeKey] &&
             !boardSaveInFlightRef.current[activeKey] &&
             !pendingBoardDraftRef.current[activeKey] &&
@@ -1293,6 +1340,7 @@ export function DesignWorkspacePage() {
             if (typeof res.board.revision === 'number') {
               latestServerRevisionRef.current[activeKey] = res.board.revision;
             }
+            clearBoardGeometryHistory();
             setBoardEdits(prev => ({ ...prev, [activeKey]: res.board }));
           }
         })
@@ -1304,10 +1352,11 @@ export function DesignWorkspacePage() {
     };
     document.addEventListener('visibilitychange', onVisibility);
     return () => {
+      cancelled = true;
       window.clearInterval(timer);
       document.removeEventListener('visibilitychange', onVisibility);
     };
-  }, [demo, activeBoard?.id, activeBoard?.revision, activeBoard?.updatedAt, effectiveBoardProject]);
+  }, [demo, activeBoard?.id, activeBoard?.revision, activeBoard?.updatedAt, clearBoardGeometryHistory, effectiveBoardProject]);
   useExperienceReady('design', `${params.get('project') ?? ''}:${draftId ?? (boardId || 'workspace')}`,
     Boolean(workspace || activeBoardReady) && !boardDeepLinkLoading && panels.ready, panels.failed);
   const coverPending = !draftId && workspace?.coverPending;
@@ -1767,11 +1816,17 @@ export function DesignWorkspacePage() {
   const reviewVersion = modalEntry?.versions.find(item => item.version === review?.version);
   const largeEntry = (largeSource.data ?? workspace)?.designs.find(item => item.id === large?.entryId);
   const largeVersion = largeEntry?.versions.find(item => item.version === large?.version);
-  /* 大屏里标题、工具和画面列表浮在画面上，2.5 秒不动就收起；动鼠标、按键、点一下就回来 */
+  /* 桌面端大屏里标题、工具和画面列表浮在画面上，2.5 秒不动就收起；动鼠标、按键、点一下就回来；移动端/窄屏禁止自动藏栏，确保退出按钮永驻可点 */
   const largeFull = useRef(false), largeTimer = useRef<number>();
   const [largeIdle, setLargeIdle] = useState(false);
   const wakeLarge = useCallback(() => {
-    setLargeIdle(false); window.clearTimeout(largeTimer.current);
+    setLargeIdle(false);
+    window.clearTimeout(largeTimer.current);
+    const isNarrowOrTouch =
+      typeof window !== 'undefined' &&
+      (window.innerWidth < 768 ||
+        (typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches));
+    if (isNarrowOrTouch) return;
     largeTimer.current = window.setTimeout(() => setLargeIdle(true), 2500);
   }, []);
   const largeOpen = Boolean(large);
@@ -1973,8 +2028,11 @@ export function DesignWorkspacePage() {
     requirementKey ? `brief:${requirementKey}` : undefined) ?? frameworkOrigin;
   const libraryPath = sourceList ?? scopePath(project || options[0]?.id || effectiveBoardProject);
   const backFromBoard = useCallback(() => {
-    surfaceNavigate(libraryPath);
-  }, [libraryPath, surfaceNavigate]);
+    // 左上角「返回」始终明确回到上级《设计》列表，绝不依赖脆弱的 history.go(-n) 步数，
+    // 防止在演示/画布切换后退回演示页或一次跨越多个上级目录；同时保留卡片返回微高亮。
+    if (boardId) setLastReturnedSurfaceCard(`board:${boardId}`);
+    rawNavigate(libraryPath);
+  }, [boardId, libraryPath, rawNavigate]);
   const [isMobileViewport, setIsMobileViewport] = useState(() => typeof window !== 'undefined' && window.innerWidth < 768);
   useEffect(() => {
     const sync = () => setIsMobileViewport(window.innerWidth < 768);
@@ -2019,7 +2077,7 @@ export function DesignWorkspacePage() {
       </span>
       {inDetail ? <MotionLink to={libraryPath}>设计</MotionLink> : <span className={!projectSwitcher ? 'cds-crumb-active' : undefined}>设计</span>}
       {projectSwitcher && <><span aria-hidden="true" className="cds-crumb-divider" />{projectSwitcher}</>}
-      {parent && <><span aria-hidden="true" className="cds-crumb-divider" /><MotionLink className="dw-crumb-parent" to={parent.href}>{parent.name}</MotionLink></>}
+      {parent && parent.name !== '设计' && <><span aria-hidden="true" className="cds-crumb-divider" /><MotionLink className="dw-crumb-parent" to={parent.href}>{parent.name}</MotionLink></>}
       {waysLibrary && <><span aria-hidden="true" className="cds-crumb-divider" /><span className="cds-crumb-active" aria-current="page">验收方式</span></>}
       {activeBoard && !draftVisible && <>
         <span aria-hidden="true" className="cds-crumb-divider" />
@@ -2584,7 +2642,7 @@ export function DesignWorkspacePage() {
               scope: nextPresent && opts?.scope === 'all' ? 'all' : '',
               from: nextPresent && opts?.fromOverview ? 'all' : '',
               ...(nextSheetId ? { sheet: nextSheetId } : {}),
-            })
+            }, true)
           }
           onOpenDesign={designId => selectEntry(designId)}
           onUpdateBoard={next => {
@@ -2639,7 +2697,7 @@ export function DesignWorkspacePage() {
                 scope: opts?.scope === 'all' ? 'all' : '',
                 from: opts?.fromOverview ? 'all' : '',
                 ...(nextSheetId ? { sheet: nextSheetId } : {}),
-              });
+              }, true);
             } else {
               const returnOverview = opts?.fromOverview ?? params.get('from') === 'all';
               onChange({
@@ -2650,7 +2708,7 @@ export function DesignWorkspacePage() {
                 overview: returnOverview ? '1' : '',
                 ...(frameCode !== undefined ? { frame: frameCode } : {}),
                 ...(nextSheetId ? { sheet: nextSheetId } : {}),
-              });
+              }, true);
             }
           }}
           onBackToLibrary={backFromBoard}
@@ -2669,6 +2727,8 @@ export function DesignWorkspacePage() {
           onMergeDraft={mergeIntoActiveBoard}
           onDeleteBoard={deleteBoardById}
           onImportFromMap={importBoardFromMap}
+          geometryHistoryRef={boardGeometryHistoryRef}
+          geometryHistoryResetSeq={boardGeometryHistoryResetSeq}
         />
       );
     }
@@ -2746,7 +2806,7 @@ export function DesignWorkspacePage() {
                 scope: opts?.scope === 'all' ? 'all' : '',
                 from: opts?.fromOverview ? 'all' : '',
                 ...(nextSheetId ? { sheet: nextSheetId } : {}),
-              });
+              }, true);
             } else {
               const returnOverview = opts?.fromOverview ?? params.get('from') === 'all';
               onChange({
@@ -2757,7 +2817,7 @@ export function DesignWorkspacePage() {
                 overview: returnOverview ? '1' : '',
                 ...(frameCode !== undefined ? { frame: frameCode } : {}),
                 ...(nextSheetId ? { sheet: nextSheetId } : {}),
-              });
+              }, true);
             }
           }}
           onBackToLibrary={backFromBoard}
@@ -2776,6 +2836,8 @@ export function DesignWorkspacePage() {
           onMergeDraft={mergeIntoActiveBoard}
           onDeleteBoard={deleteBoardById}
           onImportFromMap={importBoardFromMap}
+          geometryHistoryRef={boardGeometryHistoryRef}
+          geometryHistoryResetSeq={boardGeometryHistoryResetSeq}
         />
       </main>
     );
@@ -3403,42 +3465,33 @@ function DesignUpload({ project, entries, existingBoardIds = [], actorId = 'memb
 
   return (
     <Dialog open onOpenChange={open => { if (!open && !busy) close(); }}>
-      <DialogContent className="ep-dialog dw-board-dialog dw-upload-dialog" data-testid="design-upload-dialog">
-        <div className="dw-row gap-2">
+      <DialogContent className="ep-dialog dw-board-dialog dw-upload-dialog db-modal-paper" data-testid="design-upload-dialog">
+        <div className="dw-row gap-2.5">
           <CdsGem mode="brand" detail="simple" className="db-brand-gem--sm" aria-hidden />
-          <DialogTitle>发布设计稿件</DialogTitle>
+          <div className="min-w-0">
+            <DialogTitle>发布设计稿件</DialogTitle>
+            <DialogDescription>
+              拖入 HTML 或正式稿件包 (.zip) 一步预览发布，名称可留空自动识别。
+            </DialogDescription>
+          </div>
         </div>
-        <DialogDescription>
-          只有一个名字和一个 HTML 文件即可一步发布预览；含 design.json 与验收清单的正式版本包 (.zip) 展开高级选项即可校验上传。
-        </DialogDescription>
-        <form className="space-y-3 pt-1" onSubmit={submit}>
-          {!useFormalZipPublish && (
-            <label className="block space-y-1">
-              <span className="font-semibold">名称</span>
-              <input
-                type="text"
-                data-testid="upload-design-title-input"
-                className="w-full"
-                placeholder="输入名称（留空自动取 HTML 标题或文件名）"
-                value={title}
-                onChange={event => setTitle(event.target.value)}
-              />
-            </label>
-          )}
-
+        <form className="space-y-3.5 pt-1" onSubmit={submit}>
           <label
-            className="db-dropzone cursor-pointer"
+            className="db-dropzone db-dropzone--hero cursor-pointer"
             data-testid="upload-design-dropzone"
             data-active={dragActive || undefined}
             onDragOver={event => { event.preventDefault(); setDragActive(true); }}
             onDragLeave={() => setDragActive(false)}
             onDrop={handleDrop}
           >
-            <span className="font-semibold">
+            <span className="db-dropzone-badge" aria-hidden="true">
+              <Upload size={18} />
+            </span>
+            <strong className="db-dropzone-title">
               {files.length > 0
                 ? `已选择：${files.map(f => f.name).join('、')}`
-                : '拖入或点击选择 HTML 文件（支持 .html / .dc.html / 稿件 .zip）'}
-            </span>
+                : '拖入或点击选择 HTML / 稿件 .zip 文件'}
+            </strong>
             <small className="dw-muted">
               {useFormalZipPublish
                 ? files.length > 0 && !isSingleZip
@@ -3448,7 +3501,7 @@ function DesignUpload({ project, entries, existingBoardIds = [], actorId = 'memb
                   : '已启用正式版本包 (.zip) 校验发布，请核对下方 Git 提交哈希后发布'
                 : files.length > 0
                   ? '可直接一步发布并进入全屏画布预览（免填 Git 哈希与目录配置）'
-                  : '单文件或数张 HTML 一步直出预览；复杂打包与验收门禁也可直接交给下方 Agent 代办'}
+                  : '单文件或数张 HTML 一步直出预览；复杂打包也可直接交由下方 Agent 代办'}
             </small>
             <input
               type="file"
@@ -3463,6 +3516,20 @@ function DesignUpload({ project, entries, existingBoardIds = [], actorId = 'memb
               }}
             />
           </label>
+
+          {!useFormalZipPublish && (
+            <label className="block space-y-1">
+              <span className="db-modal-label">名称（可选）</span>
+              <input
+                type="text"
+                data-testid="upload-design-title-input"
+                className="w-full"
+                placeholder="输入名称（留空自动取 HTML 标题或文件名）"
+                value={title}
+                onChange={event => setTitle(event.target.value)}
+              />
+            </label>
+          )}
 
           {useFormalZipPublish && (
             <label className="block space-y-1">

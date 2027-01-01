@@ -9,6 +9,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
+  ChevronLeft,
   ShieldCheck,
   Boxes,
   ListChecks,
@@ -70,10 +71,18 @@ export function ProductSettingsHub() {
   const categories = CATS.filter((category) => category.key !== 'webhook' || isMapAdmin);
   const activeCat = categories.find((category) => category.key === params.get('settingsCat')) ?? CATS[0];
   const cat = activeCat.key;
+  const editing = params.get('settingsCat') === cat;
+  const showCategories = () => {
+    const next = new URLSearchParams(params);
+    next.delete('settingsCat');
+    setParams(next, { replace: true });
+  };
 
   return (
-    <div className="flex h-full min-h-0 flex-col">
-      <div className="shrink-0 border-b border-token-subtle px-6 py-4">
+    <div className="pa-settings flex h-full min-h-0 flex-col" data-editing={editing}>
+      {editing && <button type="button" className="flex min-h-11 shrink-0 items-center gap-1 px-3 text-sm font-semibold text-token-primary md:hidden"
+        aria-label="返回设置分类" onClick={showCategories}><ChevronLeft size={16} />{activeCat.label}设置</button>}
+      <div className="shrink-0 border-b border-token-subtle px-6 py-4 max-md:hidden">
         <h2 className="text-base font-semibold text-token-primary">设置</h2>
         <p className="mt-0.5 text-xs text-token-muted">{activeCat.desc}</p>
       </div>
@@ -90,13 +99,14 @@ export function ProductSettingsHub() {
                 className={`mb-1 flex w-full items-center gap-2 rounded-lg px-3 py-2 text-sm ${on ? 'bg-cyan-500/15 text-cyan-200' : 'text-token-secondary hover-bg-soft hover-text-primary'}`}
               >
                 <Icon size={15} className="shrink-0" />
-                {c.label}
+                <span className="max-md:font-semibold">{c.label}</span>
+                <span className="min-w-0 flex-1 text-right text-[13px] font-normal text-token-secondary md:hidden">{c.desc}</span>
               </button>
             );
           })}
         </nav>
         {/* 右侧内容 */}
-        <div className="min-h-0 flex-1 overflow-y-auto p-6" style={{ overscrollBehavior: 'contain' }}>
+        <div className="pa-settings-body min-h-0 flex-1 overflow-y-auto p-6" style={{ overscrollBehavior: 'contain' }}>
           {cat === 'product' && <CategoryManager />}
           {(cat === 'requirement' || cat === 'feature' || cat === 'defect' || cat === 'customer') && (
             <EntitySettingsPanel key={cat} entityType={cat} products={products} />
@@ -446,7 +456,7 @@ function KbEntryViewModal({ entryId, onClose }: { entryId: string; onClose: () =
 
   return createPortal(
     <div className="fixed inset-0 z-[10000] flex items-center justify-center bg-[var(--modal-overlay)] p-4" onClick={onClose}>
-      <div className="flex w-full max-w-3xl flex-col rounded-3xl border border-token-subtle bg-token-card" style={{ height: '86vh', maxHeight: '86vh' }} onClick={(e) => e.stopPropagation()}>
+      <div className="flex w-full max-w-3xl flex-col rounded-3xl border border-token-subtle bg-token-dialog" style={{ height: '86vh', maxHeight: '86vh' }} onClick={(e) => e.stopPropagation()}>
         <div className="flex shrink-0 items-center justify-between border-b border-token-subtle px-5 py-3">
           <h3 className="truncate text-sm font-semibold text-token-primary">{data?.title ?? '加载中…'}</h3>
           <button onClick={onClose} className="text-token-muted hover-text-primary"><X size={18} /></button>
@@ -476,7 +486,7 @@ function KbAddModal({ onClose, onAdded }: { onClose: () => void; onAdded: () => 
 
   return createPortal(
     <div className="fixed inset-0 z-[10000] flex items-center justify-center bg-[var(--modal-overlay)] p-4" onClick={onClose}>
-      <div className="flex w-full max-w-2xl flex-col rounded-3xl border border-token-subtle bg-token-card" style={{ maxHeight: '88vh' }} onClick={(e) => e.stopPropagation()}>
+      <div className="flex w-full max-w-2xl flex-col rounded-3xl border border-token-subtle bg-token-dialog" style={{ maxHeight: '88vh' }} onClick={(e) => e.stopPropagation()}>
         <div className="flex shrink-0 items-center justify-between border-b border-token-subtle px-5 py-3">
           <h3 className="text-sm font-semibold text-token-primary">添加问策资料</h3>
           <button onClick={onClose} className="text-token-muted hover-text-primary"><X size={18} /></button>

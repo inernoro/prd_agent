@@ -92,7 +92,10 @@ def digest(data):
 
 def workspace():
     cwd = Path.cwd().resolve()
-    return next((p for p in (cwd, *cwd.parents) if (p / ".git").exists()), cwd)
+    # Keep the standalone updater aligned with the CLI. A sandbox can mount
+    # an empty .git on the parent of several independent project folders.
+    return next((p for p in (cwd, *cwd.parents)
+                 if (p / ".git").is_file() or (p / ".git" / "HEAD").is_file()), cwd)
 
 
 def canonical_origin(value):

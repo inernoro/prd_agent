@@ -16,7 +16,7 @@ const descriptions = {
   'account.remove': '移除后立即停止登录，保留原账号 ID、权限和业务关联。可在操作审计中恢复。',
   'account.switch': '按对方权限只读查看群组，最长 15 分钟。退出后需重新登录本人账号。',
   'account.restore': '按原 ID 恢复移除前的状态、角色和权限。原会话不会重新生效。',
-  audit: '按内部编号查询。展开一条记录可核对同一次操作的其他事件。',
+  audit: '不知道账号 ID 时，先查移除记录，再点「查看整次操作」核对名单和发起人。',
 };
 const labels: Record<string, string> = {
   self: '不能操作本人', missing: '账号不存在', pending: '变更已提交，审计待确认', protected: '受保护的账号',
@@ -32,12 +32,22 @@ const labels: Record<string, string> = {
   legacy: '旧会话', unverified: '未验证', 'account.remove': '移除账号', 'account.restore': '恢复账号',
   'account.switch': '切换查看', 'account.exit': '退出查看', 'account.prepare': '核对名单',
   'account.query': '查询审计', 'view.blocked': '查看身份受限', 'account.purge': '永久清理',
+  'login.configure': '修改登录方式', saved: '已保存',
 };
 const fields = {
   recent: '最近记录', targetId: '目标用户 ID', actorId: '原操作者 ID', effectiveId: '执行身份 ID',
   action: '操作名称', operationId: '操作号', requestId: '请求号', sessionRef: '会话指纹', grantId: '委托编号', eventId: '事件编号',
 };
 const label = (value: string) => labels[value] ?? value;
+const methods: Record<string, string> = {
+  on: '开启', off: '关闭', inherit: '继承默认值', enterprise: '企业登录', passkey: '通行密钥',
+  google: 'Google', cds: 'CDS', none: '未配置', unknown: '未知',
+};
+function stateLabel(value: string) {
+  const match = /^password\.(on|off|inherit)\.methods\.([a-z.]+)$/.exec(value);
+  if (!match) return label(value);
+  return `密码登录${methods[match[1]]}，其他入口${match[2].split('.').map(key => methods[key] ?? '未知').join('、')}`;
+}
 const fieldClass = 'prd-field h-10 min-w-0 flex-1 px-3 text-sm text-token-primary';
 
 function AuditHistory({ initial, restore }: { initial?: { field: string; value: string }; restore: (id: string) => void }) {
@@ -81,6 +91,12 @@ function AuditHistory({ initial, restore }: { initial?: { field: string; value: 
   const waiting = new Set(data?.gaps.filter(g => g.startsWith('delivery:')).map(g => g.slice(9)));
   const deliveries = new Set(data?.events.filter(e => e.stage === 'delivery').map(e => e.parentId));
   return <div className="flex min-h-0 flex-col gap-3" style={{ height: 'min(60dvh, 570px)' }}>
+    <div className="flex flex-wrap gap-2" aria-label="按操作快速查询" role="group">
+      {(['account.remove', 'account.restore', 'account.switch', 'login.configure'] as const).map(action =>
+        <Button key={action} variant="secondary" size="sm" disabled={busy}
+          aria-pressed={query.field === 'action' && query.value === action}
+          onClick={() => void search('action', action)}>{label(action)}记录</Button>)}
+    </div>
     <form className="flex flex-wrap items-center gap-2" onSubmit={e => { e.preventDefault(); void search(field, value.trim()); }}>
       <Select aria-label="查询条件" value={field} onChange={e => { setField(e.target.value); setValue(''); }}>
         {Object.entries(fields).map(([key, name]) => <option key={key} value={key}>{name}</option>)}
@@ -114,7 +130,7 @@ function AuditHistory({ initial, restore }: { initial?: { field: string; value: 
             <time className="text-xs text-token-secondary">{new Date(event.at).toLocaleString()}</time>
           </div>
           <div>发起人 {label(who.actorId)} · 执行身份 {label(who.effectiveId)} · 来源 {label(who.source)}</div>
-          {event.targetId && <div>目标 {event.targetId} {event.before && label(event.before)}{event.after && ' → ' + label(event.after)}</div>}
+          {event.targetId && <div>{event.action === 'login.configure' ? '部署' : '目标'} {event.targetId} {event.before && stateLabel(event.before)}{event.after && ' → ' + stateLabel(event.after)}</div>}
           {event.targets && <details><summary className="cursor-pointer">{event.stage === 'skipped' ? '未尝试' : '已确认'} {event.targets.length} 个目标</summary>
             {event.targets.join('、')}</details>}
           <details className="text-xs text-token-secondary">

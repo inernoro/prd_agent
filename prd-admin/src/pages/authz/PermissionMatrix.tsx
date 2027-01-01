@@ -1,3 +1,4 @@
+import { useIsMobile } from '@/hooks/useBreakpoint';
 import { MapSectionLoader } from '@/components/ui/VideoLoader';
 import { useMemo, useState } from 'react';
 import {
@@ -21,7 +22,7 @@ import {
   ShieldCheck,
   type LucideIcon,
 } from 'lucide-react';
-import { menuList, type MenuDef } from '@/lib/authzMenuMapping';
+import { getPermissionDef, menuList, type MenuDef } from '@/lib/authzMenuMapping';
 import type { SystemRoleDto } from '@/services/contracts/authz';
 import { PermissionCell } from './PermissionCell';
 import { PermissionPopover } from './PermissionPopover';
@@ -68,6 +69,12 @@ export function PermissionMatrix({
   saving,
   readOnly,
 }: PermissionMatrixProps) {
+  const mobile = useIsMobile();
+  const [roleKey, setRoleKey] = useState('');
+  const currentRole = readOnly
+    ? roles.find(role => role.key === highlightRoleKey)
+    : roles.find(role => role.key === roleKey) ?? roles[0];
+
   // 当前编辑的单元格 { roleKey, menuAppKey }
   const [editingCell, setEditingCell] = useState<{ roleKey: string; menuAppKey: string } | null>(null);
   // 当前悬停的行
@@ -139,7 +146,50 @@ export function PermissionMatrix({
   }
 
   return (
-    <div className="h-full flex flex-col overflow-hidden rounded-2xl">
+    <div className="h-full flex flex-col overflow-hidden rounded-2xl max-md:rounded-none">
+      {mobile ? (
+        <div className="flex min-h-0 flex-1 flex-col gap-2">
+          {currentRole ? <>
+            {readOnly ? (
+              <p className="break-words text-sm font-semibold text-token-primary">{currentRole.name} · 只读</p>
+            ) : (
+              <select aria-label="查看角色权限" className="min-h-11 w-full shrink-0 rounded-lg bg-token-nested px-3 text-base font-medium text-token-primary"
+                value={currentRole.key} onChange={e => setRoleKey(e.target.value)}>
+                {roles.map(role => <option key={role.key} value={role.key}>
+                  {role.name}{role.isBuiltIn ? ' · 内置' : ''} · {role.permissions?.length || 0} 项
+                </option>)}
+              </select>
+            )}
+            <div key={currentRole.key} className="min-h-0 flex-1 overflow-y-auto overscroll-contain pb-4">
+              {menuList.map(menu => {
+                const status = getCellStatus(currentRole, menu);
+                return (
+                  <details key={menu.appKey} className="role-permission">
+                    <summary>
+                      <span className="min-w-0 flex-1 font-semibold">{menu.label}</span>
+                      <span className={status === 'full' ? 'text-token-success' : 'text-token-secondary'}>
+                        {{ full: '完全访问', partial: '部分访问', none: '无权限' }[status]}
+                      </span>
+                    </summary>
+                    {menu.permissions.map(key => (
+                      <div className="flex gap-3 py-1.5 text-[13px] leading-5 text-token-secondary" key={key}>
+                        <span className="min-w-0 flex-1">{getPermissionDef(key)?.label ?? key}</span>
+                        <span>{currentRole.permissions?.includes(key) ? '已勾选' : '未勾选'}</span>
+                      </div>
+                    ))}
+                    <div className="flex justify-between gap-2 text-sm font-semibold text-token-primary">
+                      <button type="button" className="min-h-11" onClick={() => onMenuClick?.(menu.appKey)}>查看说明</button>
+                      {!readOnly && !currentRole.isBuiltIn && (
+                        <button type="button" className="min-h-11" disabled={saving} onClick={() => handleCellClick(currentRole.key, menu.appKey)}>编辑权限</button>
+                      )}
+                    </div>
+                  </details>
+                );
+              })}
+            </div>
+          </> : <p role="status" className="text-sm text-token-secondary">{readOnly ? '该用户没有匹配的系统角色' : '暂无系统角色'}</p>}
+        </div>
+      ) : <>
       {/* 表格区域 */}
       <div className="flex-1 min-h-0 overflow-auto rounded-t-2xl">
       <table className="w-full border-collapse text-sm">
@@ -334,6 +384,8 @@ export function PermissionMatrix({
         </span>
         <span className="opacity-40 ml-auto text-[11px]">点击菜单名称查看权限详情，点击单元格编辑权限</span>
       </div>
+
+      </>}
 
       {/* 权限编辑 Popover */}
       {editingCell && editingRole && editingMenu && (

@@ -1,3 +1,4 @@
+import { readSseStream } from '@/lib/sse';
 import { apiRequest } from '@/services/real/apiClient';
 import { api } from '@/services/api';
 import { useAuthStore } from '@/stores/authStore';
@@ -692,230 +693,89 @@ export interface TokenInfo {
   totalTokens?: number;
 }
 
-/**
- * 直接对话 SSE 流式调用
- * 用于普通版 Agent 和自定义智能体
- */
-export function streamDirectChat(
-  options: {
-    message: string;
-    readingSkill?: { kind: 'market' | 'quick' | 'toolbox'; id: string };
-    onFollowUps?: (questions: string[]) => void;
-    seenFollowUps?: string[];
-    agentKey?: string;
-    itemId?: string;
-    sessionId?: string;
-    history?: DirectChatMessage[];
-    attachmentIds?: string[];
-    onText: (content: string) => void;
-    onThinking?: (content: string) => void;
-    onStart?: (info: { model?: string; platform?: string }) => void;
-    onError?: (error: string) => void;
-    onDone?: (tokenInfo?: TokenInfo) => void;
-  }
-): () => void {
-  const token = useAuthStore.getState().token;
-  const url = api.aiToolbox.directChat();
-  const abortController = new AbortController();
-
-  (async () => {
-    try {
-      const headers: Record<string, string> = {
-        'Content-Type': 'application/json',
-        Accept: 'text/event-stream',
-      };
-      if (token) {
-        headers.Authorization = `Bearer ${token}`;
-      }
-
-      const response = await fetch(url, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({
-          message: options.message,
-          readingSkill: options.readingSkill,
-          includeFollowUps: options.onFollowUps ? true : undefined,
-          seenFollowUps: options.onFollowUps ? options.seenFollowUps : undefined,
-          agentKey: options.agentKey,
-          itemId: options.itemId,
-          sessionId: options.sessionId,
-          history: options.history,
-          attachmentIds: options.attachmentIds,
-        }),
-        signal: abortController.signal,
-      });
-
-      if (!response.ok) {
-        throw new Error(`HTTP ${response.status}`);
-      }
-
-      const reader = response.body?.getReader();
-      if (!reader) {
-        throw new Error('No response body');
-      }
-
-      const decoder = new TextDecoder();
-      let buffer = '';
-      let currentEvent = '';
-      let currentData = '';
-
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-
-        buffer += decoder.decode(value, { stream: true });
-        const lines = buffer.split('\n');
-        buffer = lines.pop() || '';
-
-        for (const line of lines) {
-          if (line.startsWith('event:')) {
-            currentEvent = line.slice(6).trim();
-          } else if (line.startsWith('data:')) {
-            currentData = line.slice(5).trim();
-          } else if (line === '' && currentEvent && currentData) {
-            try {
-              const data = JSON.parse(currentData);
-              if (currentEvent === 'start') {
-                options.onStart?.({ model: data.model, platform: data.platform });
-              } else if (currentEvent === 'thinking' && data.content) {
-                options.onThinking?.(data.content);
-              } else if (currentEvent === 'text' && data.content) {
-                options.onText(data.content);
-              } else if (currentEvent === 'error') {
-                options.onError?.(data.message || '调用失败');
-                return;
-              } else if (currentEvent === 'done') {
-                if (Array.isArray(data.followUps)) options.onFollowUps?.(data.followUps);
-                const tokenInfo: TokenInfo | undefined =
-                  data.totalTokens != null
-                    ? {
-                        promptTokens: data.promptTokens,
-                        completionTokens: data.completionTokens,
-                        totalTokens: data.totalTokens,
-                      }
-                    : undefined;
-                options.onDone?.(tokenInfo);
-                return;
-              }
-            } catch (e) {
-              console.error('解析 SSE 事件失败:', e);
-            }
-            currentEvent = '';
-            currentData = '';
-          }
-        }
-      }
-
-      if (options.onFollowUps) options.onError?.('回答中断，请重试。');
-      else options.onDone?.();
-    } catch (e) {
-      if ((e as Error).name !== 'AbortError') {
-        console.error('Direct chat SSE error:', e);
-        options.onError?.((e as Error).message);
-      }
-    }
-  })();
-
-  return () => {
-    abortController.abort();
-  };
+interface ToolboxAnswer {
+  message: string;
+  history?: DirectChatMessage[];
+  attachmentIds?: string[];
+  onText: (content: string) => void;
+  onStart?: (info: { model?: string; platform?: string }) => void;
+  onError?: (message: string) => void;
+  onDone?: (usage?: TokenInfo) => void;
 }
 
-/**
- * 基础能力对话 SSE 流式调用
- */
-export function streamCapabilityChat(
-  capabilityKey: string,
-  options: {
-    message: string;
-    history?: DirectChatMessage[];
-    onText: (content: string) => void;
-    onError?: (error: string) => void;
-    onDone?: () => void;
-  }
-): () => void {
+interface DirectAnswer extends ToolboxAnswer {
+  agentKey?: string;
+  itemId?: string;
+  sessionId?: string;
+  readingSkill?: { kind: 'market' | 'quick' | 'toolbox'; id: string };
+  onFollowUps?: (questions: string[]) => void;
+  seenFollowUps?: string[];
+  onThinking?: (content: string) => void;
+}
+
+/** Both toolbox endpoints use the same business events. EOF alone never confirms success. */
+function streamToolboxAnswer(url: string, options: DirectAnswer, extra: Record<string, unknown>) {
+  const { message, history, attachmentIds } = options;
   const token = useAuthStore.getState().token;
-  const url = api.aiToolbox.capabilityChat(capabilityKey);
-  const abortController = new AbortController();
-
-  (async () => {
-    try {
-      const headers: Record<string, string> = {
-        'Content-Type': 'application/json',
-        Accept: 'text/event-stream',
-      };
-      if (token) {
-        headers.Authorization = `Bearer ${token}`;
-      }
-
-      const response = await fetch(url, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({
-          message: options.message,
-          history: options.history,
-        }),
-        signal: abortController.signal,
-      });
-
-      if (!response.ok) {
-        throw new Error(`HTTP ${response.status}`);
-      }
-
-      const reader = response.body?.getReader();
-      if (!reader) {
-        throw new Error('No response body');
-      }
-
-      const decoder = new TextDecoder();
-      let buffer = '';
-      let currentEvent = '';
-      let currentData = '';
-
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-
-        buffer += decoder.decode(value, { stream: true });
-        const lines = buffer.split('\n');
-        buffer = lines.pop() || '';
-
-        for (const line of lines) {
-          if (line.startsWith('event:')) {
-            currentEvent = line.slice(6).trim();
-          } else if (line.startsWith('data:')) {
-            currentData = line.slice(5).trim();
-          } else if (line === '' && currentEvent && currentData) {
-            try {
-              const data = JSON.parse(currentData);
-              if (currentEvent === 'text' && data.content) {
-                options.onText(data.content);
-              } else if (currentEvent === 'error') {
-                options.onError?.(data.message || '调用失败');
-                return;
-              } else if (currentEvent === 'done') {
-                options.onDone?.();
-                return;
-              }
-            } catch (e) {
-              console.error('解析 SSE 事件失败:', e);
-            }
-            currentEvent = '';
-            currentData = '';
-          }
+  const controller = new AbortController();
+  const { signal } = controller;
+  let settled = false;
+  const receive = async () => {
+    const response = await fetch(url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json', Accept: 'text/event-stream',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      body: JSON.stringify({ message, history, attachmentIds, ...extra }),
+      signal,
+    });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    await readSseStream(response, ({ event, data }) => {
+      if (signal.aborted || settled || !event || !data) return;
+      if (!['start', 'thinking', 'text', 'error', 'done'].includes(event)) return;
+      const result = JSON.parse(data);
+      switch (event) {
+        case 'start':
+          options.onStart?.({ model: result.model, platform: result.platform });
+          break;
+        case 'thinking':
+          if (result.content) options.onThinking?.(result.content);
+          break;
+        case 'text':
+          if (result.content) options.onText(result.content);
+          break;
+        case 'error':
+          settled = true;
+          options.onError?.(result.message || '调用失败');
+          break;
+        case 'done': {
+          settled = true;
+          if (Array.isArray(result.followUps)) options.onFollowUps?.(result.followUps);
+          const { promptTokens, completionTokens, totalTokens } = result;
+          if (!signal.aborted) options.onDone?.(totalTokens == null ? undefined : { promptTokens, completionTokens, totalTokens });
+          break;
         }
       }
-
-      options.onDone?.();
-    } catch (e) {
-      if ((e as Error).name !== 'AbortError') {
-        console.error('Capability chat SSE error:', e);
-        options.onError?.((e as Error).message);
-      }
-    }
-  })();
-
-  return () => {
-    abortController.abort();
+    }, signal);
+    if (!settled && !signal.aborted) options.onError?.('回答中断，请重试。');
   };
+  void receive().catch((error: unknown) => {
+    if (settled || signal.aborted) return;
+    options.onError?.(error instanceof Error && !(error instanceof SyntaxError) ? error.message : '回答中断，请重试。');
+  });
+  return () => controller.abort();
+}
+
+export function streamDirectChat(options: DirectAnswer): () => void {
+  const { agentKey, itemId, sessionId, readingSkill, onFollowUps, seenFollowUps } = options;
+  return streamToolboxAnswer(api.aiToolbox.directChat(), options, {
+    agentKey, itemId, sessionId, readingSkill,
+    includeFollowUps: onFollowUps ? true : undefined,
+    seenFollowUps: onFollowUps ? seenFollowUps : undefined,
+  });
+}
+
+export function streamCapabilityChat(capabilityKey: string, options: ToolboxAnswer): () => void {
+  return streamToolboxAnswer(api.aiToolbox.capabilityChat(capabilityKey), options, {});
 }

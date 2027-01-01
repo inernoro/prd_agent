@@ -685,6 +685,9 @@
 
 @media (max-width: 767px) {
   .home-desk-inner { padding: 12px 12px 40px; }
+  .home-desk-quick-item, .home-desk-more, .home-desk-expand {
+    min-height: var(--mobile-min-touch);
+  }
   .home-launcher-color-field { height: 200px; }
   .home-desk-greet-row { flex-direction: column; align-items: flex-start; gap: 2px; }
   .home-desk-tips { width: 100%; }

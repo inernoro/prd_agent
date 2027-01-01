@@ -19,6 +19,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it, vi } from 'vitest';
 
 import { discoverMonitors } from '../../src/services/monitor-discovery.js';
+import { evaluateHealthJson } from '../../src/services/uptime-custom-monitor.js';
 import {
   buildSelfCheck,
   readSelfCheckRuntimeStatus,
@@ -75,6 +76,20 @@ function healthyDeps(overrides: Partial<SelfCheckDeps> = {}): SelfCheckDeps {
 
 const URL_ = selfCheckUrl(7000);
 
+it('正式变更记录写入或挂载不可用时自动告警，未接源的实例不报红', async () => {
+  const id = 'release.change-journal';
+  expect((await buildSelfCheck(healthyDeps())).checks[id]).toBeUndefined();
+  const check = async (check: () => Promise<boolean>) =>
+    (await buildSelfCheck(healthyDeps({ changeJournal: check }))).checks[id];
+  expect(await check(async () => true)).toMatchObject({ status: 'pass', observedValue: 0 });
+  for (const probe of [async () => false, async () => { throw new Error('private'); }]) {
+    const entry = await check(probe);
+    expect(entry).toMatchObject({ status: 'fail', observedValue: 1,
+      'cds:monitor': { op: 'eq', value: 0, intervalSeconds: 60, failuresToAlarm: 1, severity: 'P1' } });
+    expect(JSON.stringify(entry)).not.toContain('private');
+  }
+});
+
 describe('资源采样探针', () => {
   const id = 'host.resource-sample';
   const ready = { sampledAt: NOW - 1000, intervalMs: 30_000 };
@@ -126,7 +141,7 @@ it('流恢复的200不抵消原上游失败，声明六小时常设监控且未�
 });
 
 describe('协议一致性：自检文档喂给 CDS 自己的解析器', () => {
-  it('15 条监控一条不落、零拒收，且全部落在 production', async () => {
+  it('16 条监控一条不落、零拒收，且全部落在 production', async () => {
     const doc = await buildSelfCheck(healthyDeps());
     const { monitors, rejected } = discoverMonitors(doc, URL_);
     expect(rejected).toEqual([]);
@@ -140,6 +155,7 @@ describe('协议一致性：自检文档喂给 CDS 自己的解析器', () => {
       'deploy.artifact-verification-stalled',
       'deploy.failure-rate-24h',
       'deploy.stuck',
+      'host.disk-sample',
       'host.disk-used-percent',
       'host.docker-ping-ms',
       'prober.since-last-cycle-seconds',
@@ -280,6 +296,53 @@ describe('部署 / 构建 / 页面', () => {
 });
 
 describe('量不到就说量不到（三个哨兵）', () => {
+  it('常设判据单独抓住盘点缺口，仍能同时判定已知的磁盘冻结', async () => {
+    const healthy = { totalBytes: 100, freeBytes: 75 };
+    const full = { totalBytes: 100, freeBytes: 4 };
+    const evaluate = async (overrides: Partial<SelfCheckDeps>, missing: boolean, frozen: boolean) => {
+      const doc = await buildSelfCheck(healthyDeps(overrides));
+      const { monitors, rejected } = discoverMonitors(doc, URL_);
+      expect(rejected).toEqual([]);
+      for (const [id, problem] of [['host.disk-sample', missing], ['host.disk-used-percent', frozen]] as const) {
+        const m = monitors.find(v => v.componentId === id);
+        expect(m).toBeDefined();
+        const result = evaluateHealthJson(JSON.stringify(doc), id, m!.field, m!.op, String(m!.value));
+        expect(result.ok, id).toBe(!problem);
+      }
+    };
+    await evaluate({ deploymentDiskUsage: () => [healthy, healthy] }, false, false);
+    await evaluate({ diskUsage: () => null, deploymentDiskUsage: () => [healthy, healthy] }, true, false);
+    await evaluate({ deploymentDiskUsage: () => [null, healthy] }, true, false);
+    await evaluate({ deploymentDiskUsage: () => [full, null] }, true, true);
+    await evaluate({ deploymentDiskUsage: () => [full, healthy] }, false, true);
+    await evaluate({ deploymentDiskUsage: () => [] }, true, false);
+    await evaluate({ deploymentDiskUsage: () => { throw new Error('IO'); } }, true, false);
+    await evaluate({ diskUsage: () => { throw new Error('IO'); }, deploymentDiskUsage: () => [full, healthy] }, true, true);
+    await evaluate({ deploymentDiskUsage: () => [healthy, { totalBytes: Number.NaN, freeBytes: 1 }] }, true, false);
+  });
+
+  it('仓库仍绿时也能读到工作盘与 Docker 盘，并沿用部署保护的取整边界', async () => {
+    const withDisks = (work: number, images: number) => buildSelfCheck(healthyDeps({
+      deploymentDiskUsage: () => [{ totalBytes: 1000, freeBytes: work }, { totalBytes: 1000, freeBytes: images }],
+    }));
+    expect((await withDisks(600, 50)).checks['host.disk-used-percent']).toMatchObject({ observedValue: 95, status: 'fail' });
+    expect((await withDisks(105, 300)).checks['host.disk-used-percent']).toMatchObject({ observedValue: 90, status: 'fail' });
+    expect((await withDisks(106, 300)).checks['host.disk-used-percent']).toMatchObject({ observedValue: 89, status: 'pass' });
+    expect((await withDisks(900, 910)).checks['host.disk-used-percent']).toMatchObject({ observedValue: 40, status: 'pass' });
+  });
+
+  it('部分盘点保留可证实的危险，缺少读数不伪装成全盘健康', async () => {
+    const probe = (freeBytes: number) => buildSelfCheck(healthyDeps({
+      deploymentDiskUsage: () => [null, { totalBytes: 100, freeBytes }],
+    }));
+    expect((await probe(4)).checks['host.disk-used-percent']).toMatchObject({ observedValue: 96, status: 'fail' });
+    expect((await probe(45)).checks['host.disk-used-percent']).toMatchObject({ observedValue: 55, status: 'warn' });
+    const missing = await buildSelfCheck(healthyDeps({
+      diskUsage: () => null, deploymentDiskUsage: () => [null, { totalBytes: 0, freeBytes: 0 }],
+    }));
+    expect(missing.checks['host.disk-used-percent']).toMatchObject({ observedValue: null, status: 'fail' });
+  });
+
   it('磁盘读不到：observedValue 是 null 且 fail，绝不是 0%', async () => {
     const doc = await buildSelfCheck(healthyDeps({ diskUsage: () => null }));
     expect(doc.checks['host.disk-used-percent']).toMatchObject({ observedValue: null, status: 'fail' });

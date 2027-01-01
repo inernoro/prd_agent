@@ -67,7 +67,7 @@ export default function MySharesPage() {
       <PageHeader
         title="我的分享"
         actions={(
-          <label className="flex cursor-pointer items-center gap-2 text-[13px] text-token-secondary">
+          <label className="flex cursor-pointer items-center gap-2 text-[13px] text-token-secondary max-md:min-h-11 max-md:pl-4">
             <input type="checkbox" checked={showRevoked} onChange={event => setShowRevoked(event.target.checked)} />
             包括已撤销的
           </label>
@@ -120,7 +120,7 @@ function ShareRow({ share }: { share: MyShareItem }) {
         { key: 'unified', label: '复制不带分类的长链', icon: <Copy size={14} />, onClick: () => void copy(`${origin}/s/${share.token}`) },
       ]
     : [];
-  const iconButton = 'inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg text-token-muted hover-bg-soft hover-text-primary';
+  const iconButton = 'mobile-tap-target inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg text-token-muted hover-bg-soft hover-text-primary';
 
   return (
     <>

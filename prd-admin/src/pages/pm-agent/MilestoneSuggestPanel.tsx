@@ -111,8 +111,8 @@ export function MilestoneSuggestPanel({ projectId, businessGoal, onClose, onCrea
           {phase === 'streaming' && (
             <div className="flex flex-col gap-2">
               <div className="flex items-center gap-2 text-[12px]" style={{ color: '#A855F7' }}><MapSpinner size={14} /> {stageMsg}</div>
-              {thinking && <div className="rounded-lg px-3 py-2 text-[12px]" style={{ background: 'var(--bg-base)', color: 'var(--text-muted)', maxHeight: 120, overflowY: 'auto' }}><StreamingText text={thinking} streaming mode="blur" /></div>}
-              {typing && !thinking && <div className="rounded-lg px-3 py-2 text-[12px] font-mono" style={{ background: 'var(--bg-base)', color: 'var(--text-secondary)', maxHeight: 120, overflowY: 'auto' }}><StreamingText text={typing} streaming mode="blur" /></div>}
+              {thinking && <div className="rounded-lg px-3 py-2 text-[12px]" style={{ background: 'var(--bg-base)', color: 'var(--text-muted)', maxHeight: 120, overflowY: 'auto' }}><StreamingText text={thinking} streaming /></div>}
+              {typing && !thinking && <div className="rounded-lg px-3 py-2 text-[12px] font-mono" style={{ background: 'var(--bg-base)', color: 'var(--text-secondary)', maxHeight: 120, overflowY: 'auto' }}><StreamingText text={typing} streaming /></div>}
             </div>
           )}
 

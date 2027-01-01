@@ -1,6 +1,7 @@
+import { AiComposer } from '@/components/design/AiComposer';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Check, ImageOff, Images, Sparkles, Trash2, Settings2, X } from 'lucide-react';
+import { Check, ImageOff, Images, Trash2, Settings2, X } from 'lucide-react';
 import {
   ROTATION_DAYS,
   daysUntilRotation,
@@ -385,30 +386,15 @@ export function BackdropSettings(props: {
               <div className="mb-1.5" style={{ color: 'var(--text-muted)', fontSize: 10 }}>
                 想要别的？描述一句氛围，让它画一张
               </div>
-              <textarea
-                value={mood}
-                onChange={(e) => setMood(e.target.value)}
-                rows={2}
-                disabled={!!progress}
-                data-testid="backdrop-mood-input"
-                className="w-full resize-none"
-                style={{
-                  padding: '7px 9px',
-                  borderRadius: 6,
-                  border: '1px solid var(--border-subtle)',
-                  background: 'var(--bg-secondary)',
-                  color: 'var(--text-primary)',
-                  fontSize: 10,
-                  lineHeight: 1.6,
-                  outline: 'none',
-                }}
-              />
-              {/* 「近黑、无主体、大量负空间」是不给改的硬约束——改掉它出来的就不是背景图了。 */}
+              <AiComposer value={mood} onChange={setMood} label="背景氛围" placeholder="描述想要的氛围"
+                textareaProps={{ 'data-testid': 'backdrop-mood-input' }}
+                testId="backdrop-generate" onSubmit={runGenerate} showLabel sendLabel="生成一张"
+                busy={!!progress} busyLabel="生成中" blocked={!!progress} />
               <div className="mt-1" style={{ color: 'var(--text-muted)', fontSize: 9, lineHeight: 1.6 }}>
                 近黑底色、没有主体物、大量负空间这几条是固定的，只有氛围这句跟着你写。
               </div>
 
-              {progress ? (
+              {progress && (
                 <div
                   data-testid="backdrop-gen-progress"
                   className="mt-2 flex items-center gap-2"
@@ -417,27 +403,6 @@ export function BackdropSettings(props: {
                   <MapSpinner size={14} />
                   {genPhaseText(progress)}
                 </div>
-              ) : (
-                <button
-                  type="button"
-                  onClick={runGenerate}
-                  data-testid="backdrop-generate"
-                  className="mt-2 inline-flex items-center gap-1.5"
-                  style={{
-                    minHeight: 30,
-                    padding: '0 11px',
-                    borderRadius: 6,
-                    border: 0,
-                    cursor: 'pointer',
-                    background: 'var(--text-primary)',
-                    color: 'var(--bg-base)',
-                    fontSize: 10,
-                    fontWeight: 600,
-                  }}
-                >
-                  <Sparkles size={11} />
-                  生成一张
-                </button>
               )}
               {genError && (
                 <div data-testid="backdrop-gen-error" className="mt-2" style={{ color: 'var(--semantic-danger-text)', fontSize: 10, lineHeight: 1.6 }}>

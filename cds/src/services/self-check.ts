@@ -31,6 +31,7 @@ import type { selfStatusCache } from './self-status-cache.js';
 import type { HealingService } from './healing.js';
 import type { UptimeMonitorConfig } from './uptime-monitor.js';
 import { SELF_CHECK_PATH } from './self-check-path.js';
+import { DEFAULT_DISK_TIERS, diskUsedPercent, type DiskUsageProbe } from './disk-guard.js';
 import type { SchedulerService, PreviewActivityStatus } from './scheduler.js';
 import type { ServerEventLogSink } from './server-event-log-store.js';
 import type { HttpLogSink } from './http-log-store.js';
@@ -67,7 +68,7 @@ export const API_ERROR_RATE_MAX_PERCENT = 5;
 /** 探测器上一轮距今上限（秒）。轮次 60 秒，3 轮没完成就是停摆。 */
 export const PROBER_STALE_AFTER_SECONDS = 180;
 /** 磁盘占用上限（百分比）。与 disk-guard 的 freeze 档一致：到这里部署会被冻结。 */
-export const DISK_USED_MAX_PERCENT = 90;
+export const DISK_USED_MAX_PERCENT = DEFAULT_DISK_TIERS.freeze;
 /** Docker daemon 响应上限（毫秒）。 */
 export const DOCKER_PING_MAX_MS = 3000;
 /** 读不到 Docker 时写进 observedValue 的哨兵值——它必须落在阈值之外，而不是缺省成 0。 */
@@ -116,6 +117,7 @@ export interface SelfCheckDeps {
   deploymentRuns: () => ReadonlyArray<{ status: string; startedAt: string; finishedAt?: string; heartbeatAt?: string; updatedAt?: string }
     & Partial<Pick<DeploymentRun, 'phase' | 'events' | 'failure'>>>;
   unresolvedWebhookDispatches: () => number;
+  changeJournal?: () => Promise<boolean>;
   webhookDeliveries: (limit: number) => ReadonlyArray<{ receivedAt: string; signatureValid: boolean; dispatchAction: string }>;
   buildGate: () => { active: number; queued: number; max: number; waiters: ReadonlyArray<{ enqueuedAt: string }> };
   /**
@@ -131,6 +133,7 @@ export interface SelfCheckDeps {
   /** Only the real collector registers this synchronous, storage-independent snapshot. */
   healingHealth?: { read: HealingService['health']; config: Pick<UptimeMonitorConfig, 'intervalMs' | 'failureThreshold'> };
   diskUsage: () => { totalBytes: number; freeBytes: number } | null;
+  deploymentDiskUsage?: DiskUsageProbe;
   dockerPing: () => Promise<{ ok: boolean; ms: number; detail?: string }>;
   /** 最近一段时间主进程的请求统计。没有日志存储时返回 null。 */
   httpStats: (sinceMs: number) => Promise<{ requests: number; serverErrors: number; branchesP95Ms: number | null; branchesRequests: number; widgetStreamFailures?: number } | null>;
@@ -296,6 +299,7 @@ export async function buildSelfCheck(deps: SelfCheckDeps): Promise<SelfCheckDoc>
   const httpRead = boundedSelfRead(() => deps.httpStats(now - HALF_HOUR_MS), null);
   const dockerRead = boundedSelfRead(() => deps.dockerPing(), { ok: false, ms: 3000, detail: 'Docker 检查超时或读取失败' });
   const selfRead = boundedSelfRead(() => deps.selfStatus(), null);
+  const journalRead = deps.changeJournal ? boundedSelfRead(deps.changeJournal, false) : null;
   // Overlap the existing probes. A missing read is never a healthy zero.
   const historyRead = deps.opsHistory
     ? boundedSelfRead(() => deps.opsHistory!(now - 10 * 60_000), null) : null;
@@ -584,6 +588,16 @@ export async function buildSelfCheck(deps: SelfCheckDeps): Promise<SelfCheckDoc>
       status: 'pass',
       output: `近 24 小时有 ${dispatchErrors} 条历史派发失败；是否仍需处理见当前未解决项`, time,
   });
+  if (journalRead) {
+    const healthy = await journalRead;
+    checks.push(monitored({
+      componentId: 'release.change-journal', componentType: 'self', observedUnit: 'flag',
+      observedValue: healthy ? 0 : 1, status: healthy ? 'pass' : 'fail',
+      output: healthy ? '正式变更记录目录可写，未发现积压或丢失'
+        : '正式变更日志不可写、记录不完整、写入积压或队列溢出。请核对挂载、发布单和启动记录，不能据此认定已通知。',
+    }, { name: 'CDS · 正式变更记录', op: 'eq', value: 0, intervalSeconds: 60,
+      failuresToAlarm: 1, severity: 'P1' }, time));
+  }
   const unresolvedDispatches = deps.unresolvedWebhookDispatches();
   checks.push(monitored({
     componentId: 'webhook.dispatch-unresolved', componentType: 'github',
@@ -596,16 +610,37 @@ export async function buildSelfCheck(deps: SelfCheckDeps): Promise<SelfCheckDoc>
   ));
 
   // ── 宿主 ───────────────────────────────────────────────────────────
-  const disk = deps.diskUsage();
-  const usedPercent = disk ? Math.round(((disk.totalBytes - disk.freeBytes) / disk.totalBytes) * 100) : null;
+  // 保留仓库盘，另外纳入部署闸门实际读取的工作盘和 Docker 数据盘。
+  // 自检不触碰闸门状态或有效期，缺盘时仍保留已经观察到的高占用。
+  const readDisks = (probe: DiskUsageProbe) => {
+    try {
+      const sample = probe();
+      return Array.isArray(sample) ? (sample.length ? sample : [null]) : [sample];
+    } catch { return [null]; }
+  };
+  const readings = [...readDisks(deps.diskUsage), ...(deps.deploymentDiskUsage ? readDisks(deps.deploymentDiskUsage) : [])];
+  const values = readings.map(diskUsedPercent).filter((n): n is number => n !== null);
+  const usedPercent = values.length ? Math.max(...values) : null;
+  const partial = values.length !== readings.length;
+  // 常设监控实际判定 observedValue。读到的最高值只代表已知的盘，不能代替完整性判定。
+  checks.push(monitored({
+    componentId: 'host.disk-sample', componentType: 'host',
+    observedValue: readings.length - values.length, observedUnit: 'count',
+    status: partial ? 'fail' : 'pass',
+    output: partial ? `仅取得 ${values.length}/${readings.length} 个磁盘读数，请检查仓库、工作目录与 Docker 数据目录的挂载和读取权限。`
+      : `${values.length} 个磁盘读数均有效`,
+    publicMessage: '部分磁盘读数缺失，暂时无法确认部署空间是否充足。',
+  }, { name: 'CDS · 磁盘采样完整性', publicName: '部署空间检查', op: 'eq', value: 0,
+    failuresToAlarm: 1, severity: 'P1' }, time));
   checks.push(monitored(
     {
       componentId: 'host.disk-used-percent', componentType: 'host',
       publicMessage: `磁盘已使用 ${usedPercent ?? '未知'}%，请检查并清理无用构建产物。`,
       // 读不到就是 null + fail，不写 0：0% 会被读成一块全空的盘。
       observedValue: usedPercent, observedUnit: 'percent',
-      status: usedPercent === null ? 'fail' : usedPercent < DISK_USED_MAX_PERCENT ? 'pass' : 'fail',
-      output: usedPercent === null ? '读不到磁盘占用' : `磁盘已用 ${usedPercent}%${usedPercent >= DISK_USED_MAX_PERCENT ? ' —— 到这里部署会被冻结' : ''}`,
+      status: usedPercent === null || usedPercent >= DISK_USED_MAX_PERCENT ? 'fail' : partial ? 'warn' : 'pass',
+      output: usedPercent === null ? '读不到磁盘占用'
+        : `最高磁盘占用 ${usedPercent}%${partial ? '，部分挂载点缺少读数' : ''}${usedPercent >= DISK_USED_MAX_PERCENT ? '，达到部署冻结线，请核对受影响的挂载点' : ''}`,
     },
     { name: 'CDS · 磁盘占用', publicName: '部署平台磁盘空间', op: 'lt', value: DISK_USED_MAX_PERCENT, failuresToAlarm: 1, severity: 'P0' },
     time,

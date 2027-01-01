@@ -316,12 +316,12 @@ export function LlmGenerationsView() {
           <select aria-label="日志视图" className="toolbar-fill h-9 min-w-0 flex-1 px-2 text-sm font-medium text-token-primary" value={subtab} onChange={(e) => setSubtab(e.target.value as LogsSubTab)}>
             {LOGS_SUBTABS.map((tab) => <option key={tab.key} value={tab.key}>{tab.label}</option>)}
           </select>
-          <button type="button" aria-label="筛选日志" onClick={() => setFiltersOpen(true)} className="inline-flex h-10 items-center gap-1.5 px-2 text-[13px] text-token-secondary">
+          <button type="button" aria-label="筛选日志" onClick={() => setFiltersOpen(true)} className="mobile-tap-target inline-flex h-10 items-center gap-1.5 px-2 text-[13px] text-token-secondary">
             <SlidersHorizontal size={15} />
             {TIME_RANGE_PRESETS.find((p) => p.key === presetKey)?.label}
             {filterCount > 0 && <span className="font-semibold text-token-primary">+{filterCount}</span>}
           </button>
-          <button type="button" aria-label="刷新" onClick={refresh} disabled={busy} className="grid h-10 w-10 place-items-center rounded-lg text-token-secondary active:bg-token-nested">
+          <button type="button" aria-label="刷新" onClick={refresh} disabled={busy} className="mobile-tap-target grid h-10 w-10 place-items-center rounded-lg text-token-secondary active:bg-token-nested">
             <RefreshCw size={16} className={busy ? 'animate-spin motion-reduce:animate-none' : ''} />
           </button>
         </div>

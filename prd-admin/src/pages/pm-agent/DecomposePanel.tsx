@@ -1,6 +1,7 @@
-import { useRef, useState } from 'react';
+import { AiComposer } from '@/components/design/AiComposer';
+import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { X, Sparkles, Trash2, Square } from 'lucide-react';
+import { X, Sparkles, Trash2 } from 'lucide-react';
 import { Button } from '@/components/design/Button';
 import { MapSpinner } from '@/components/ui/VideoLoader';
 import { StreamingText } from '@/components/streaming/StreamingText';
@@ -35,7 +36,10 @@ export function DecomposePanel({ projectId, businessGoal, onClose, onCreated }: 
   const [saving, setSaving] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
 
+  useEffect(() => () => { abortRef.current?.abort(); }, []);
+
   const start = async () => {
+    if (abortRef.current) return;
     setPhase('streaming');
     setThinking('');
     setTyping('');
@@ -45,13 +49,13 @@ export function DecomposePanel({ projectId, businessGoal, onClose, onCreated }: 
     abortRef.current = controller;
     const collected: PmTaskDraft[] = [];
     try {
-      await connectSse({
+      const result = await connectSse({
         url: api.pm.projects.decompose(encodeURIComponent(projectId)),
         method: 'POST',
         body: requirement.trim() ? { requirementText: requirement.trim() } : undefined,
         signal: controller.signal,
         onEvent: (evt) => {
-          if (!evt.data) return;
+          if (controller.signal.aborted || !evt.data) return;
           try {
             const data = JSON.parse(evt.data);
             if (evt.event === 'stage') setStageMsg((data as { message?: string }).message || '');
@@ -67,7 +71,11 @@ export function DecomposePanel({ projectId, businessGoal, onClose, onCreated }: 
           } catch { /* ignore */ }
         },
       });
-    } catch { /* aborted or network */ }
+      if (!controller.signal.aborted && result && !result.success) toast.error('拆解中断', result.errorMessage || '请检查网络后重试');
+    } catch {
+      if (!controller.signal.aborted) toast.error('拆解中断', '请检查网络后重试');
+    }
+    if (controller.signal.aborted) return;
     abortRef.current = null;
     setPhase(collected.length > 0 ? 'review' : 'idle');
   };
@@ -106,14 +114,14 @@ export function DecomposePanel({ projectId, businessGoal, onClose, onCreated }: 
     <div className="surface-backdrop fixed inset-0 z-[100] flex items-center justify-center p-4" onClick={phase === 'streaming' ? undefined : onClose}>
       <div
         className="rounded-xl border flex flex-col w-full"
-        style={{ maxWidth: 720, height: '86vh', maxHeight: '86vh', background: 'var(--bg-elevated)', borderColor: 'var(--border-subtle)' }}
+        style={{ maxWidth: 720, height: '86dvh', maxHeight: '86dvh', background: 'var(--bg-elevated)', borderColor: 'var(--border-subtle)' }}
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
         <div className="flex items-center gap-2 px-5 py-4 shrink-0 border-b" style={{ borderColor: 'var(--border-subtle)' }}>
-          <Sparkles size={17} style={{ color: '#A855F7' }} />
+          <Sparkles size={17} style={{ color: 'var(--accent-primary)' }} />
           <div className="text-[15px] font-semibold" style={{ color: 'var(--text-primary)' }}>AI 需求拆解</div>
-          <button onClick={onClose} className="ml-auto p-1 rounded hover:opacity-70" style={{ color: 'var(--text-muted)' }}><X size={18} /></button>
+          <button aria-label="关闭需求拆解" onClick={onClose} className="ml-auto p-1 rounded hover:opacity-70" style={{ color: 'var(--text-muted)' }}><X size={18} /></button>
         </div>
 
         {/* Body */}
@@ -122,32 +130,20 @@ export function DecomposePanel({ projectId, businessGoal, onClose, onCreated }: 
             业务目标：{businessGoal}
           </div>
 
-          {phase === 'idle' && (
-            <>
-              <label className="text-[12px] font-medium" style={{ color: 'var(--text-secondary)' }}>需求文档 / 补充材料（可选，粘贴更详细的需求让拆解更准）</label>
-              <textarea
-                className="w-full rounded-lg px-3 py-2 text-[13px] outline-none border"
-                style={{ background: 'var(--bg-input)', borderColor: 'var(--border-subtle)', color: 'var(--text-primary)', minHeight: 120, resize: 'vertical' }}
-                value={requirement}
-                onChange={(e) => setRequirement(e.target.value)}
-                placeholder="可粘贴 PRD / 需求清单 / 范围说明…（留空则仅依据业务目标拆解）"
-              />
-            </>
-          )}
-
+          {phase === 'idle' && <p className="text-xs text-token-muted">可补充需求文档或范围说明。留空时只依据业务目标拆解。</p>}
           {phase === 'streaming' && (
             <div className="flex flex-col gap-2">
-              <div className="flex items-center gap-2 text-[12px]" style={{ color: '#A855F7' }}>
+              <div className="flex items-center gap-2 text-[12px]" style={{ color: 'var(--accent-primary)' }}>
                 <MapSpinner size={14} /> {stageMsg}
               </div>
               {thinking && (
                 <div className="rounded-lg px-3 py-2 text-[12px]" style={{ background: 'var(--bg-base)', color: 'var(--text-muted)', maxHeight: 120, overflowY: 'auto' }}>
-                  <StreamingText text={thinking} streaming mode="blur" />
+                  <StreamingText text={thinking} streaming />
                 </div>
               )}
               {typing && !thinking && (
                 <div className="rounded-lg px-3 py-2 text-[12px] font-mono" style={{ background: 'var(--bg-base)', color: 'var(--text-secondary)', maxHeight: 120, overflowY: 'auto' }}>
-                  <StreamingText text={typing} streaming mode="blur" />
+                  <StreamingText text={typing} streaming />
                 </div>
               )}
             </div>
@@ -195,18 +191,16 @@ export function DecomposePanel({ projectId, businessGoal, onClose, onCreated }: 
 
         {/* Footer */}
         <div className="flex justify-end gap-2 px-5 py-3.5 shrink-0 border-t" style={{ borderColor: 'var(--border-subtle)' }}>
-          {phase === 'idle' && (
-            <>
-              <Button variant="ghost" onClick={onClose}>取消</Button>
-              <Button variant="primary" onClick={start}><Sparkles size={14} />开始拆解</Button>
-            </>
-          )}
-          {phase === 'streaming' && (
-            <Button variant="secondary" onClick={stop}><Square size={13} />停止</Button>
+          {phase !== 'review' && (
+            <AiComposer manuscript multilineOnly showLabel value={requirement} onChange={setRequirement}
+              label="需求文档或补充材料" placeholder="补充需求或粘贴 PRD（可选）"
+              onSubmit={start} sendLabel="开始拆解" busy={phase === 'streaming'} blocked={phase === 'streaming'}
+              onStop={stop} stopLabel="停止拆解" />
           )}
           {phase === 'review' && (
             <>
-              <Button variant="ghost" onClick={() => setPhase('idle')}>重新拆解</Button>
+              <Button variant="ghost" onClick={onClose}>取消</Button>
+              <Button variant="ghost" onClick={() => { setDrafts([]); setPhase('idle'); }}>重新拆解</Button>
               <Button variant="primary" onClick={confirm} disabled={saving || drafts.length === 0}>
                 {saving ? <MapSpinner size={14} /> : null}
                 确认创建 {drafts.length} 个任务

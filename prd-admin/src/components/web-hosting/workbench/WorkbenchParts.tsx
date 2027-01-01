@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { AiComposer } from '@/components/design/AiComposer';
+import { useState, type ReactNode } from 'react';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
-import { ArrowUp, Circle, CircleCheck, Clock3, Plus, RefreshCw, Square, X, type LucideIcon } from 'lucide-react';
+import { Circle, CircleCheck, Clock3, Plus, RefreshCw, X, type LucideIcon } from 'lucide-react';
 import { MapSpinner } from '@/components/ui/VideoLoader';
 import type { DesignAttachmentItem } from '../designAttachments';
 import { WorkbenchAttachments } from './WorkbenchAttachments';
@@ -231,15 +232,6 @@ export function composerState({ disabled, sendDisabled, value, chipCount }: {
 const COMPOSER_MAX_LENGTH = 4000;
 /** 接近上限才出现字数，平时不打扰。 */
 const COMPOSER_COUNTER_FROM = 3500;
-const COMPOSER_MIN_HEIGHT = 50;
-const COMPOSER_MAX_HEIGHT = 160;
-
-/** 按当前宽度下的内容高度设输入框高度，夹在上下限之间。 */
-export function fitComposerHeight(element: HTMLTextAreaElement) {
-  element.style.height = 'auto';
-  element.style.height = `${Math.min(Math.max(element.scrollHeight, COMPOSER_MIN_HEIGHT), COMPOSER_MAX_HEIGHT)}px`;
-}
-
 /**
  * 底部唯一的输入框：一张卡片，输入区占满，左下角是「+」和已放入的资料（引用），右下角是小小的发送按钮。
  * 「+」加资料（知识库、上传、粘贴纪要、截图）是叠加动作不是二选一。
@@ -281,37 +273,15 @@ export function WorkbenchComposer({
   stopDisabled?: boolean;
 }) {
   const [plusOpen, setPlusOpen] = useState(false);
-  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const state = composerState({ disabled, sendDisabled, value, chipCount: chips.length });
   const canSend = state === 'ready' || state === 'idle';
-
-  // 输入框随内容长高，到上限后内部滚动；不让一大段要求把选项和发送挤出视野。
-  // 宽度变了（窗口缩放、栏宽变化）文字会重新折行，也要重算，否则会提前出滚动条或留出空白。
-  useEffect(() => {
-    const element = textareaRef.current;
-    if (element) fitComposerHeight(element);
-  }, [disabled, value]);
-  useEffect(() => {
-    const element = textareaRef.current;
-    if (!element || typeof ResizeObserver === 'undefined') return;
-    let lastWidth = element.clientWidth;
-    const observer = new ResizeObserver(() => {
-      // 只认宽度变化：高度是本函数自己设的，跟着高度回调会自我触发。
-      if (element.clientWidth === lastWidth) return;
-      lastWidth = element.clientWidth;
-      fitComposerHeight(element);
-    });
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, []);
 
   const plusMenu = (
     <DropdownMenu.Root modal={false} open={plusOpen && !disabled} onOpenChange={setPlusOpen}>
       <DropdownMenu.Trigger
         aria-label="添加资料"
         disabled={disabled}
-        className="flex h-8 w-8 items-center justify-center rounded-lg transition-colors hover-bg-soft disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset"
-        style={{ color: 'var(--text-primary)', background: plusOpen ? 'var(--bg-tertiary)' : undefined }}
+        className="ai-tool"
       >
         <Plus size={18} />
       </DropdownMenu.Trigger>
@@ -347,108 +317,67 @@ export function WorkbenchComposer({
     </DropdownMenu.Root>
   );
 
-  const sendTitle = canSend ? `${sendLabel}（Ctrl/⌘ + Enter）` : sendDisabledReason || sendLabel;
+  const sendTitle = canSend ? sendLabel : sendDisabledReason || sendLabel;
 
   return (
-    <div
-      data-composer-state={state}
-      className="flex flex-col rounded-2xl transition-shadow focus-within:ring-inset focus-within:ring-2 focus-within:ring-[color:var(--accent-primary)]"
-      style={{ background: 'var(--nested-block-bg)' }}
-    >
-      {!disabled && attachments && attachments.items.length > 0 && (
-        <div className="max-h-[min(30dvh,244px)] overflow-y-auto px-3 pt-3">
-          <WorkbenchAttachments {...attachments} />
-        </div>
-      )}
-      {!disabled && chips.length > 0 && (
-        <ul className="flex flex-wrap gap-1.5 px-3 pt-2.5" aria-label="已放入的资料">
-          {chips.map((chip) => (
-            <li key={chip.key} className="flex h-6 max-w-full items-center gap-1.5 rounded-md border border-[color:var(--border-subtle)] px-1.5 text-[11px]" style={{ background: 'var(--selection-bg)' }}>
-              {chip.icon && <chip.icon size={13} className="shrink-0 text-token-secondary" aria-hidden />}
-              {chip.tone === 'busy' && <MapSpinner size={11} />}
-              <span className="truncate text-token-primary" title={chip.label}>{chip.label}</span>
-              {chip.status && <span className="shrink-0 text-token-muted">{chip.status}</span>}
-              {chip.onRemove && (
-                <button type="button" aria-label={`移除 ${chip.label}`} onClick={chip.onRemove} className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-token-muted hover-bg-soft">
-                  <X size={11} />
-                </button>
-              )}
-            </li>
-          ))}
-        </ul>
-      )}
-      <label htmlFor={id} className="sr-only">要求</label>
-      <textarea
-        ref={textareaRef}
-        id={id}
-        value={disabled ? '' : value}
-        onChange={(event) => onChange(event.target.value)}
-        onPaste={onPaste}
-        onKeyDown={(event) => {
-          if (event.key === 'Enter' && (event.metaKey || event.ctrlKey) && canSend) {
-            event.preventDefault();
-            onSend();
-          }
-        }}
-        disabled={disabled}
-        rows={2}
-        maxLength={COMPOSER_MAX_LENGTH}
-        placeholder={placeholder}
-        style={{ minHeight: COMPOSER_MIN_HEIGHT, maxHeight: COMPOSER_MAX_HEIGHT }}
-        className="w-full resize-none overflow-y-auto bg-transparent px-3 pb-1 pt-2 text-base leading-relaxed text-token-primary outline-none placeholder:text-token-muted disabled:opacity-60 sm:text-[14px]"
-      />
-      <div className="flex items-end gap-2 px-2 pb-2 pt-1">
-        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
-          {plusMenu}
-        </div>
-        <div className="flex min-w-0 shrink-0 items-center gap-2">
-          {value.length >= COMPOSER_COUNTER_FROM && (
-            <span className="text-[11px] tabular-nums text-token-muted" aria-live="polite">{value.length}/{COMPOSER_MAX_LENGTH}</span>
-          )}
-          {modelPicker && (
-            <div className="flex min-w-0 items-center gap-1">
-              <select
-                aria-label="选择模型"
-                value={modelPicker.value}
-                onChange={(event) => modelPicker.setValue(event.target.value)}
-                disabled={disabled || modelPicker.status === 'loading'}
-                className="h-[34px] max-w-[min(38vw,168px)] cursor-pointer truncate rounded-md bg-[var(--bg-input)] px-1 text-[12px] text-token-secondary hover-bg-soft focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset"
-              >
-                <option value="">{modelPicker.status === 'loading' ? '读取模型…' : '默认模型'}</option>
-                {modelPicker.value && !modelPicker.items.some((item) => item.id === modelPicker.value) && (
-                  <option value={modelPicker.value} disabled>{modelPicker.value}（暂不可用）</option>
-                )}
-                {modelPicker.items.map((item) => <option value={item.id} key={item.id}>{item.label}</option>)}
-              </select>
-              {modelPicker.status === 'failed' && !disabled && (
-                <button type="button" onClick={modelPicker.retry} aria-label="重新加载模型" title="模型列表读取失败，点击重试"
-                  className="flex h-8 w-8 items-center justify-center rounded-md text-token-secondary hover-bg-soft">
-                  <RefreshCw size={13} aria-hidden />
-                </button>
-              )}
+    <div data-composer-state={state}>
+      <AiComposer id={id} label="要求" value={disabled ? '' : value} onChange={onChange}
+        maxLength={COMPOSER_MAX_LENGTH} placeholder={placeholder} textareaProps={{ onPaste }}
+        onSubmit={onSend} title={sendTitle} sendLabel={sendLabel} disabled={!canSend}
+        busy={disabled} busyLabel={sendLabel} blocked={disabled} onStop={onStop} stopLabel="停止生成"
+        stopPending={stopDisabled && !!onStop} leading={plusMenu}
+        context={<>
+          {!disabled && attachments && attachments.items.length > 0 && (
+            <div className="max-h-[min(30dvh,244px)] overflow-y-auto px-3 pt-3">
+              <WorkbenchAttachments {...attachments} />
             </div>
           )}
-          {disabled && onStop ? (
-            <button type="button" onClick={onStop} disabled={stopDisabled} aria-label="停止生成" title="停止生成" className="flex h-[34px] w-[34px] items-center justify-center rounded-md bg-[var(--accent-primary)] text-[var(--accent-on-primary)] disabled:opacity-50">
-              {stopDisabled ? <MapSpinner size={13} /> : <Square size={13} fill="currentColor" aria-hidden />}
-            </button>
-          ) : <button
-            type="button"
-            onClick={onSend}
-            disabled={!canSend}
-            aria-label={sendLabel}
-            title={sendTitle}
-            className="flex h-[34px] w-[34px] items-center justify-center rounded-md transition-colors disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset"
-            style={state === 'ready'
-              ? { background: 'var(--accent-primary)', color: 'var(--accent-on-primary)' }
-              : state === 'idle'
-                ? { background: 'var(--text-primary)', color: 'var(--bg-input)' }
-                : { background: 'var(--bg-tertiary)', color: 'var(--text-muted)' }}
-          >
-            {state === 'busy' ? <MapSpinner size={15} /> : <ArrowUp size={17} strokeWidth={2.4} />}
-          </button>}
-        </div>
-      </div>
+          {!disabled && chips.length > 0 && (
+            <ul className="flex flex-wrap gap-1.5 px-3 pt-2.5" aria-label="已放入的资料">
+              {chips.map((chip) => (
+                <li key={chip.key} className="flex h-6 max-w-full items-center gap-1.5 rounded-md border border-[color:var(--border-subtle)] px-1.5 text-[11px]" style={{ background: 'var(--selection-bg)' }}>
+                  {chip.icon && <chip.icon size={13} className="shrink-0 text-token-secondary" aria-hidden />}
+                  {chip.tone === 'busy' && <MapSpinner size={11} />}
+                  <span className="truncate text-token-primary" title={chip.label}>{chip.label}</span>
+                  {chip.status && <span className="shrink-0 text-token-muted">{chip.status}</span>}
+                  {chip.onRemove && (
+                    <button type="button" aria-label={`移除 ${chip.label}`} onClick={chip.onRemove} className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-token-muted hover-bg-soft">
+                      <X size={11} />
+                    </button>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
+          <div className="ai-composer-context justify-end">
+            {value.length >= COMPOSER_COUNTER_FROM && (
+              <span className="text-[11px] tabular-nums text-token-muted" aria-live="polite">{value.length}/{COMPOSER_MAX_LENGTH}</span>
+            )}
+            {modelPicker && (
+              <div className="flex min-w-0 items-center gap-1">
+                <select
+                  aria-label="选择模型"
+                  value={modelPicker.value}
+                  onChange={(event) => modelPicker.setValue(event.target.value)}
+                  disabled={disabled || modelPicker.status === 'loading'}
+                  className="h-[34px] max-w-[min(38vw,168px)] cursor-pointer truncate rounded-md bg-[var(--bg-input)] px-1 text-[12px] text-token-secondary hover-bg-soft focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset"
+                >
+                  <option value="">{modelPicker.status === 'loading' ? '读取模型…' : '默认模型'}</option>
+                  {modelPicker.value && !modelPicker.items.some((item) => item.id === modelPicker.value) && (
+                    <option value={modelPicker.value} disabled>{modelPicker.value}（暂不可用）</option>
+                  )}
+                  {modelPicker.items.map((item) => <option value={item.id} key={item.id}>{item.label}</option>)}
+                </select>
+                {modelPicker.status === 'failed' && !disabled && (
+                  <button type="button" onClick={modelPicker.retry} aria-label="重新加载模型" title="模型列表读取失败，点击重试"
+                    className="flex h-8 w-8 items-center justify-center rounded-md text-token-secondary hover-bg-soft">
+                    <RefreshCw size={13} aria-hidden />
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+        </>} />
     </div>
   );
 }

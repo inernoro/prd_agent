@@ -28,6 +28,7 @@ public class ChatAgentResponseEnvelopeTests
     [InlineData(4, "deleted")]
     [InlineData(5, "items")]
     [InlineData(6, "turnId")]
+    [InlineData(7, "accepted")]
     public async Task OrdinarySuccessResponsesKeepClientEnvelopeAndDataShape(int action, string dataKey)
     {
         var service = Service();
@@ -40,6 +41,7 @@ public class ChatAgentResponseEnvelopeTests
             3 => await controller.RenameSession("session", new("重命名"), default),
             4 => await controller.DeleteSession("session", default),
             5 => await controller.ListMessages("session", 200, default),
+            7 => await controller.StopTurn("session", "turn", default),
             _ => await controller.SendMessage("session", new("测试消息"), default),
         };
         var (status, wire) = await Format(result, controller.HttpContext);
@@ -50,7 +52,7 @@ public class ChatAgentResponseEnvelopeTests
         Assert.True(data.TryGetProperty(dataKey, out var value));
         if (dataKey == "item") Assert.Equal("session", value.GetProperty("id").GetString());
         if (dataKey == "items") Assert.Equal(JsonValueKind.Array, value.ValueKind);
-        if (dataKey == "deleted") Assert.True(value.GetBoolean());
+        if (dataKey is "deleted" or "accepted") Assert.True(value.GetBoolean());
         if (dataKey == "turnId")
         {
             Assert.Equal("turn", value.GetString());
@@ -105,6 +107,28 @@ public class ChatAgentResponseEnvelopeTests
         Assert.StartsWith("text/event-stream", controller.Response.ContentType);
     }
 
+    [Fact]
+    public async Task UnavailableRuntimeKeepsHistoryReadableAndRejectsBeforeEnqueue()
+    {
+        var service = Service();
+        service.Setup(x => x.GetRuntimeStatus()).Returns(new ChatAgentRuntimeStatus(false, "通用对话暂未启用"));
+        var listing = Controller(service.Object);
+        var (status, wire) = await Format(await listing.ListSessions(default), listing.HttpContext);
+        Assert.Equal(200, status);
+        AssertClientEnvelope(wire, true);
+        var data = wire.GetProperty("data");
+        Assert.Equal("session", data.GetProperty("items")[0].GetProperty("id").GetString());
+        Assert.False(data.GetProperty("runtime").GetProperty("available").GetBoolean());
+        var sending = Controller(service.Object);
+        var (code, error) = await Format(
+            await sending.SendMessage("session", new("保留我的草稿"), default), sending.HttpContext);
+        Assert.Equal(400, code);
+        AssertClientEnvelope(error, false);
+        Assert.Equal("CHAT_RUNTIME_UNAVAILABLE", error.GetProperty("error").GetProperty("code").GetString());
+        service.Verify(x => x.SendMessageAsync(It.IsAny<string>(), It.IsAny<string>(),
+            It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
     private static void AssertClientEnvelope(JsonElement wire, bool success)
     {
         // Same three-field boundary used by the real frontend apiClient.isApiResponseLike.
@@ -116,6 +140,7 @@ public class ChatAgentResponseEnvelopeTests
     private static Mock<IChatAgentService> Service()
     {
         var service = new Mock<IChatAgentService>();
+        service.Setup(x => x.GetRuntimeStatus()).Returns(new ChatAgentRuntimeStatus(true, null));
         var view = new ChatAgentSessionView("session", "测试会话", null, "default", false, 0, null,
             DateTime.UnixEpoch, DateTime.UnixEpoch);
         service.Setup(x => x.ListSessionsAsync("user", It.IsAny<CancellationToken>()))
@@ -130,6 +155,7 @@ public class ChatAgentResponseEnvelopeTests
             .ReturnsAsync(Array.Empty<ChatAgentMessageView>());
         service.Setup(x => x.SendMessageAsync("user", "session", It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new ChatAgentTurnAccepted("turn", "user-message", "assistant-message", 3));
+        service.Setup(x => x.StopTurnAsync("user", "session", "turn", It.IsAny<CancellationToken>())).ReturnsAsync(true);
         return service;
     }
 

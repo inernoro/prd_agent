@@ -737,9 +737,10 @@ public class DataController : ControllerBase
             var delDisabledModels = await _db.LLMModels.DeleteManyAsync(x => !x.Enabled);
             payload.DisabledModelsDeleted = delDisabledModels.DeletedCount;
 
-            // 2) 动态获取所有集合并清理（排除保留的3个集合）
+            // 不得清除在用的授权、登录绑定、登录策略及其待送回执。
             var keepCollections = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
             {
+                "deployment_login_policies", "map_login_bindings", "system_roles",
                 "users",           // 保留用户
                 "llmplatforms",    // 保留平台
                 "llmmodels"        // 保留模型（已删除未启用的）

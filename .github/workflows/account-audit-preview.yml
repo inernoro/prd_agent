@@ -55,7 +55,7 @@ jobs:
           pnpm install --frozen-lockfile
           pnpm tsc --noEmit
           pnpm exec eslint src/pages/AccountSafetyDialog.tsx src/pages/UsersPage.audit.test.tsx
-          pnpm test src/pages/UsersPage.audit.test.tsx
+          pnpm test src/pages/UsersPage.audit.test.tsx src/pages/UsersPage.loginStatus.test.tsx
   preview:
     if: github.repository == 'inernoro/prd_agent' && (github.ref == 'refs/heads/codex/map-account-audit' || github.ref == 'refs/heads/codex/map-account-delivery')
     runs-on: ubuntu-24.04

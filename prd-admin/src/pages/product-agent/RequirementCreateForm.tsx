@@ -1,6 +1,8 @@
 import { useSmartBack } from '@/hooks/useSmartBack';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { FileText, Mic, MicOff, Save, Sparkles } from 'lucide-react';
+import { FileText, Mic, MicOff, Save } from 'lucide-react';
+import { AiComposer } from '@/components/design/AiComposer';
+import { StreamingText } from '@/components/streaming';
 import { MapSpinner } from '@/components/ui/VideoLoader';
 import { ItemSearchSelect } from '@/components/ItemSearchSelect';
 import { ProductAssigneePicker } from './ProductAssigneePicker';
@@ -95,38 +97,24 @@ function AiFillBar({ productId, templateId, onFill }: { productId: string; templ
   };
 
   return (
-    <div className={`rounded-lg border px-3 py-2.5 ${speech.listening ? 'border-red-400/40 bg-red-500/[0.04]' : 'border-cyan-500/20 bg-cyan-500/[0.04]'}`}>
-      <div className="flex flex-col gap-2 sm:flex-row sm:items-start">
-        <textarea
-          value={text}
-          onChange={(e) => setText(e.target.value)}
-          rows={3}
-          placeholder={speech.listening ? '正在聆听，说出需求背景、客户、要改的功能模块…' : '粘贴或语音输入原始需求，AI 自动拆解并回填标题、来源、客户、父需求、关联功能等字段…'}
-          className="flex-1 min-w-0 bg-token-nested border border-token-subtle rounded-md px-2.5 py-2 text-[13px] text-token-primary outline-none focus:border-cyan-500/40 resize-none placeholder-token-muted"
-        />
-        <div className="flex items-center gap-2 shrink-0">
-          {speech.supported && !isStreaming && (
-            <button
-              type="button"
-              onClick={toggleVoice}
-              title={speech.listening ? '停止语音输入' : '语音输入'}
-              className={`flex items-center justify-center w-8 h-8 rounded-md border text-xs ${speech.listening ? 'border-red-400/50 text-red-200 bg-red-500/10' : 'border-token-subtle text-token-secondary hover-bg-soft'}`}
-            >
-              {speech.listening ? <MicOff size={14} /> : <Mic size={14} />}
-            </button>
-          )}
-          {isStreaming ? (
-            <button type="button" onClick={abort} className="flex items-center gap-1 px-2.5 py-1.5 rounded-md border border-token-subtle text-token-secondary text-xs"><MapSpinner size={13} /> 停止</button>
-          ) : (
-            <button type="button" onClick={runFill} disabled={!text.trim()} className="flex items-center gap-1 px-2.5 py-1.5 rounded-md bg-cyan-500/20 text-[color:var(--accent-fg-blue)] border border-cyan-500/40 text-xs disabled:opacity-40">
-              <Sparkles size={13} /> 智能填充
-            </button>
-          )}
-        </div>
-      </div>
-      {speech.listening && <div className="mt-1.5 text-[11px] text-red-200/80">正在录音，说完点麦克风停止或直接智能填充</div>}
-      {phase !== 'idle' && <div className={`mt-1.5 text-[11px] ${phase === 'error' ? 'text-red-300/80' : 'text-token-muted'}`}>{phaseMessage}</div>}
-      {isStreaming && typing && <div className="mt-1.5 text-[11px] text-token-muted font-mono max-h-16 overflow-y-auto whitespace-pre-wrap">{typing}</div>}
+    <div>
+      <AiComposer
+        value={text} onChange={setText} label="原始需求"
+        placeholder={speech.listening ? '正在聆听…' : '粘贴或说出需求，填入下方表单'}
+        onSubmit={runFill} onStop={abort} busy={isStreaming} disabled={!text.trim()}
+        sendLabel="智能填充" stopLabel="停止填充" showLabel multilineOnly
+        leading={speech.supported && (
+          <button type="button" className="ai-tool" onClick={toggleVoice} disabled={isStreaming}
+            aria-label={speech.listening ? '停止语音输入' : '语音输入'}
+            title={speech.listening ? '停止语音输入' : '语音输入'} aria-pressed={speech.listening}>
+            {speech.listening ? <MicOff size={17} className="text-red-500" /> : <Mic size={17} />}
+          </button>
+        )} />
+      {speech.listening && <div className="mt-1.5 text-xs text-token-secondary" role="status">正在录音，点麦克风停止或直接智能填充</div>}
+      {phase !== 'idle' && <div role="status" className={`mt-1.5 text-xs ${phase === 'error' ? 'text-red-500' : 'text-token-secondary'}`}>{phaseMessage}</div>}
+      {isStreaming && typing && <div className="mt-1.5 text-xs text-token-secondary max-h-16 overflow-y-auto whitespace-pre-wrap">
+        <StreamingText text={typing} streaming cursor={false} />
+      </div>}
     </div>
   );
 }

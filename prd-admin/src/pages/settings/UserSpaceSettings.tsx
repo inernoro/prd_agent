@@ -350,7 +350,7 @@ export function UserSpaceSettings() {
                 </div>
               </div>
 
-              <div className="flex flex-wrap items-center gap-2">
+              <div className="mobile-tap-row flex flex-wrap items-center gap-2 max-md:gap-y-3.5">
                 <Button
                   variant="primary"
                   size="sm"

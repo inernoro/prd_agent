@@ -3,7 +3,11 @@ using System.Net;
 using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text.Json;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Configuration;
@@ -48,7 +52,39 @@ public sealed class CdsSsoTests
         return config;
     }
 
-    private static CdsSsoController GatewayController(IConfiguration config)
+    private static IDeploymentLoginPolicies LoginPolicies(DeploymentLoginPolicy? policy = null)
+    {
+        var policies = new Mock<IDeploymentLoginPolicies>();
+        policies.Setup(p => p.ReadAsync(It.IsAny<CancellationToken>())).ReturnsAsync(policy ?? new());
+        return policies.Object;
+    }
+
+    [Fact]
+    public async Task MapAndPairedGatewayShareDeploymentPolicyAcrossRequests()
+    {
+        var policy = new DeploymentLoginPolicy();
+        using var server = new TestServer(new WebHostBuilder()
+            .ConfigureServices(services =>
+            {
+                services.AddControllers().AddApplicationPart(typeof(CdsSsoController).Assembly).AddControllersAsServices();
+                services.AddTransient(_ => GatewayController(GatewayPreview(), policy));
+            })
+            .Configure(app => app.UseRouting().UseAuthorization().UseEndpoints(routes => routes.MapControllers())));
+        using var client = server.CreateClient();
+        client.BaseAddress = new Uri("https://one.shared.test" + CdsSsoSettings.AuthPath + "/");
+        client.DefaultRequestHeaders.Add("Origin", "https://gateway.shared.test");
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("gateway/status")).StatusCode);
+        policy.Page = new() { MethodOrder = [MapLoginSettings.Google] };
+        foreach (var path in new[] { "start", "status/start", "gateway/status", "callback?state=gw-" + new string('a', 43) })
+            Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync(path)).StatusCode);
+        using var form = new FormUrlEncodedContent(new Dictionary<string, string> { ["returnTo"] = "/" });
+        Assert.Equal(HttpStatusCode.NotFound, (await client.PostAsync("gateway/start", form)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await client.PostAsync("complete", null)).StatusCode);
+        policy.Page.MethodOrder = [DeploymentLoginPolicies.Cds];
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("gateway/status")).StatusCode);
+    }
+
+    private static CdsSsoController GatewayController(IConfiguration config, DeploymentLoginPolicy? policy = null)
     {
         var settings = CdsSsoSettings.Read(config);
         var factory = new Mock<IHttpClientFactory>();
@@ -62,7 +98,7 @@ public sealed class CdsSsoTests
         context.Request.Scheme = "https";
         context.Request.Headers.Origin = "https://gateway.shared.test";
         return new CdsSsoController(settings, new CdsSsoClient(settings, factory.Object), null!,
-            new EphemeralDataProtectionProvider(), null!, null!, null!, config, NullLogger<CdsSsoController>.Instance)
+            new EphemeralDataProtectionProvider(), null!, null!, null!, config, NullLogger<CdsSsoController>.Instance, LoginPolicies(policy))
             { ControllerContext = new() { HttpContext = context } };
     }
 
@@ -747,7 +783,7 @@ public sealed class CdsSsoTests
             new Claim("sessionKey", CdsSsoSessions.SessionKey("fixture-login"))], "jwt"));
         context.Features.Set(new CdsSsoSessions.VerifiedLogin("fixture", first.LocalAccount, DateTime.UtcNow.AddMinutes(2)));
         var controller = new CdsSsoController(settings, client, sessions, protection, null!, null!, null!,
-            Configuration(ReturnUri), NullLogger<CdsSsoController>.Instance) { ControllerContext = new() { HttpContext = context } };
+            Configuration(ReturnUri), NullLogger<CdsSsoController>.Instance, LoginPolicies()) { ControllerContext = new() { HttpContext = context } };
         var panel = Assert.IsType<OkObjectResult>(await controller.Binding(ct, panel: true));
         var data = JsonSerializer.SerializeToElement(panel.Value, new JsonSerializerOptions(JsonSerializerDefaults.Web)).GetProperty("data");
         Assert.True(data.GetProperty("linked").GetBoolean());

@@ -1,3 +1,4 @@
+import type { LoginMethod, LoginPageSettings } from './auth';
 import type { ApiResponse } from '@/types/api';
 import type { AdminUser, PagedResult, UserRole, UserStatus } from '@/types/admin';
 
@@ -121,7 +122,13 @@ export type BulkDeleteUsersResponse = {
 
 export type BulkDeleteUsersContract = (userIds: string[], review: AccountConfirmation) => Promise<ApiResponse<BulkDeleteUsersResponse>>;
 
+export type LoginPageUpdate = { page: LoginPageSettings; passwordLoginDisabled: boolean };
+export type UpdateLoginPageContract = (input: LoginPageUpdate) => Promise<ApiResponse<LoginPageUpdate>>;
+
 export type MiduoSsoConfig = {
+  deployment: string;
+  loginPage?: LoginPageSettings | null;
+  availableMethods: LoginMethod[];
   enabled: boolean;
   baseUrl: string;
   appCode: string;
@@ -133,7 +140,7 @@ export type MiduoSsoConfig = {
   passwordLoginBreakGlassEnabled?: boolean;
 };
 
-export type UpdateMiduoSsoConfigInput = MiduoSsoConfig & {
+export type UpdateMiduoSsoConfigInput = Omit<MiduoSsoConfig, 'deployment' | 'loginPage' | 'availableMethods' | 'passwordLoginBreakGlassEnabled'> & {
   appSecret?: string;
 };
 

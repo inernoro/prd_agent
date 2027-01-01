@@ -1,5 +1,5 @@
 import {
-  BookOpen, Bug, CalendarCheck, Clapperboard, Feather, FileText, FilePlus, Globe, Image, FolderOpen, Library, Megaphone, Mic, Newspaper, Store,
+  BookOpen, Bug, CalendarCheck, Clapperboard, Feather, FileText, FilePlus, Globe, Image, FolderOpen, Library, Megaphone, MessageSquare, Mic, Newspaper, Store,
   type LucideIcon,
 } from 'lucide-react';
 import { INK_HUES } from '@/lib/tileAccent';
@@ -48,6 +48,7 @@ export const HOME_APPS: MobileEntry[] = [
   { ...MOBILE_CREATE.find((entry) => entry.key === 'record')!, title: '快速录音' },
   { key: 'web-pages', title: '网页托管', route: '/web-pages', Icon: Globe, hue: INK_HUES.steel },
   { key: 'my-assets', title: '我的资产', route: '/my-assets', Icon: FolderOpen, hue: INK_HUES.amber },
+  { key: 'chat-agent', title: '通用对话', route: '/chat', Icon: MessageSquare, hue: INK_HUES.clay },
 ];
 
 export const MAX_HOME_APPS = 8;

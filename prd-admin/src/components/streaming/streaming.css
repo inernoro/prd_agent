@@ -1,19 +1,5 @@
-/**
- * 流式文本动效基础设施样式
- *
- * 设计来源: Claude Design - Streaming text 10 patterns (2026-05-13)
- * 默认 mode 为 blur (Blur focus), 与设计稿保持一致。
- *
- * 每个 `streaming-u` span 通过 CSS @keyframes 在 mount 时执行一次入场动画
- * (animation-fill-mode: forwards), 所以已经动画完的词会保持终态; React 通过
- * 稳定 offset key 复用 DOM, 避免重复触发。
- */
-
-.streaming-text {
-  /* 保持 inline 流式排版, 不破坏外部 typography */
-  display: inline;
-}
-
+/* 新到的短句独立渐显。使用原生行内换行，数字、单位和标点不会各自跳动。 */
+.streaming-text, .streaming-text .streaming-u { display: inline; }
 .streaming-text--block {
   display: block;
   min-width: 0;
@@ -21,16 +7,15 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
-
-.streaming-text .streaming-u {
-  display: inline-block;
-  /* 防止 inline-block 之间的 baseline 漂移 */
-  vertical-align: baseline;
-  /* 性能: 提示浏览器 transform/filter 会变化 */
-  will-change: opacity, filter, transform;
+.streaming-text--phrase .streaming-u {
+  animation: streaming-phrase-in 320ms cubic-bezier(.2,.6,.25,1);
+}
+@keyframes streaming-phrase-in {
+  from { opacity: .42; }
+  to { opacity: 1; }
 }
 
-/* ============== Mode: Blur focus (default) ============== */
+/* 显式指定动效的演示组件保留旧选项。 */
 .streaming-text--blur .streaming-u {
   animation: streaming-blur-in 0.55s ease forwards;
   opacity: 0;

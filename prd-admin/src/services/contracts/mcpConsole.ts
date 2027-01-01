@@ -45,7 +45,10 @@ export interface McpLimitState {
 export interface McpReliefEvent {
   id: string;
   kind: McpLimitKind | 'permission';
-  action: 'boost' | 'restore' | 'settings' | 'authorize' | 'auto' | 'manual';
+  action: 'boost' | 'restore' | 'settings' | 'authorize' | 'auto' | 'manual'
+    | 'voice-grant' | 'voice-revoke' | 'voice-disabled' | 'read-only-on' | 'read-only-off'
+    | 'block-destructive-on' | 'block-destructive-off';
+  voiceGrantId?: string | null;
   actorName: string;
   at: string;
   expiresAt?: string | null;
@@ -60,6 +63,8 @@ export interface McpClientDto {
   limits?: McpLimitState[] | null;
   rateBlockedUntil?: string | null;
   reliefRevision?: string | null;
+  canGrantVoice?: boolean;
+  voiceGrant?: { id: string; grantedAt: string; expiresAt?: string | null } | null;
   dayUtc?: string;
   reliefHistory?: McpReliefEvent[] | null;
   keyId: string;
