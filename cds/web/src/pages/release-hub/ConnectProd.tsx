@@ -15,7 +15,7 @@ import { InlineHostCreator } from '@/pages/release-center/InlineHostCreator';
 import type { ReleaseStrategy, RemoteHostOption, TargetsResponse } from '@/pages/release-center/types';
 import { DialogFoot, DialogHead, PADX, SHEET, TXT, calmOpen } from './dialogKit';
 import { cleanHealthUrl, urlProblem, type EnvPayload } from './EnvWizard';
-import { mainCandidate, type HubData, type PreflightEnv } from './hubModel';
+import { errorText, mainCandidate, type HubData, type PreflightEnv } from './hubModel';
 import { ReleaseMethod } from './ReleaseMethod';
 
 type Item = PreflightEnv['items'][number];
@@ -87,7 +87,7 @@ export function ConnectProd({ data, onSave, onClose, onRelease }: {
         if (!alive) return;
         const list = [...new Map([...res.remoteHosts, ...every].map((h) => [h.id, h])).values()].filter((h) => h.isEnabled);
         setHosts(list); if (list.length === 1) setHostRef((had) => had || list[0].id);
-      } catch (err) { if (alive) { setHosts([]); setError(`读不到服务器：${err instanceof Error ? err.message : String(err)}`); } }
+      } catch (err) { if (alive) { setHosts([]); setError(`读不到服务器：${errorText(err)}`); } }
     })();
     return () => { alive = false; };
   }, [project.id, owner]);
@@ -101,7 +101,7 @@ export function ConnectProd({ data, onSave, onClose, onRelease }: {
     try {
       const res = await apiRequest<{ environments: PreflightEnv[] }>('/api/releases/orders/preflight', { method: 'POST', body: { projectId: project.id, commit, envIds: [id] } });
       setChecks(connectChecks(res.environments[0]?.items ?? [], { branch: project.mainBranch, repo: project.repo, dir }));
-    } catch (err) { setChecks([]); setError(err instanceof Error ? err.message : String(err)); }
+    } catch (err) { setChecks([]); setError(errorText(err)); }
   }, [commit, dir, project.id, project.mainBranch, project.repo]);
 
   const save = async () => {
@@ -113,18 +113,18 @@ export function ConnectProd({ data, onSave, onClose, onRelease }: {
         privateKeyRef: host.id, host: host.host, port: host.sshPort, user: host.sshUser, appPath: dir.trim(), healthcheckUrl: health, strategy,
       }, envId || undefined);
       setEnvId(id); setPage('checks'); await check(id);
-    } catch (err) { setError(err instanceof Error ? err.message : String(err)); }
+    } catch (err) { setError(errorText(err)); }
     setBusy(false);
   };
   const bad = checks?.filter((c) => c.state === 'bad') ?? [];
   const passed = Boolean(checks?.length) && !bad.length;
-  const field = 'h-10 w-full rounded-md border border-input bg-background px-3 text-sm max-sm:h-[3.25rem] max-sm:text-[1.1765rem]';
-  const big = 'max-sm:h-[3.25rem] max-sm:flex-1 max-sm:rounded-xl max-sm:text-[1.1rem]';
+  const field = 'h-10 w-full rounded-md cds-bl-fill px-3 text-sm';
+  const big = ' max-sm:flex-1 max-sm:rounded-xl';
 
   return (
     <Dialog open onOpenChange={(open) => { if (!open) onClose(); }}>
       <DialogContent frame aria-describedby={undefined} onOpenAutoFocus={page === 'form' ? undefined : calmOpen}
-        className={`${SHEET} cds-surface-raised cds-hairline max-w-lg outline-none sm:!top-[8dvh] sm:!translate-y-0`} style={{ width: 'calc(100% - 1rem)', maxHeight: 'round(down, min(88dvh, 48rem), 1px)' }} data-connect-prod={page}>
+        className={`${SHEET} cds-surface-raised max-w-lg outline-none md:!top-[8dvh] md:!translate-y-0`} style={{ width: 'calc(100% - 1rem)', maxHeight: 'round(down, min(88dvh, 48rem), 1px)' }} data-connect-prod={page}>
         {page === 'form' ? (
           <>
             <DialogHead title="接上正式环境" desc={`接一次，以后点一下就能把 ${project.mainBranch} 发过去。`} />
@@ -150,7 +150,7 @@ export function ConnectProd({ data, onSave, onClose, onRelease }: {
             </DialogBody>
             <DialogFoot>
               <span className={`min-w-0 text-muted-foreground ${TXT.meta}`} role="status">{problem}</span>
-              <span className="flex gap-2 max-sm:w-full"><Button variant="ghost" className="max-sm:h-[3.25rem]" onClick={onClose}>取消</Button>
+              <span className="flex gap-2 max-sm:w-full"><Button variant="ghost" onClick={onClose}>取消</Button>
                 <Button className={big} disabled={Boolean(problem) || busy} onClick={() => void save()} data-action="connect-save">{busy ? <CircleDot className="animate-spin [animation-timing-function:steps(12,end)]" /> : <Plug />}接上并检查</Button></span>
             </DialogFoot>
           </>
@@ -158,7 +158,7 @@ export function ConnectProd({ data, onSave, onClose, onRelease }: {
           <>
             <DialogHead title={!checks ? '正在连正式环境' : passed ? '接上了' : '还差一点'} desc={!checks ? '登录服务器看一遍，不会改任何东西。' : passed ? `可以把 ${project.mainBranch} 发过去了。` : `已经保存。补好下面 ${bad.length || 1} 项再检查一次就能发。`} />
             <DialogBody className={`flex flex-col gap-4 py-4 ${PADX}`}>
-              <ul className="flex flex-col divide-y divide-[hsl(var(--hairline))]" aria-busy={!checks}>
+              <ul className="flex flex-col gap-0.5" aria-busy={!checks}>
                 {(checks ?? connectChecks([], { branch: project.mainBranch, repo: '', dir })).map((c) => (
                   <li key={c.id} className="flex min-w-0 items-start gap-3 py-3" data-connect-check={checks ? c.state : 'loading'} data-check-id={c.id}>
                     <span className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full [&>svg]:h-3 [&>svg]:w-3 ${!checks || c.state === 'skip' ? 'bg-[hsl(var(--surface-sunken))] text-muted-foreground' : c.state === 'ok' ? 'bg-ok-soft text-ok' : 'bg-bad-soft text-bad'}`} aria-hidden>
@@ -168,20 +168,20 @@ export function ConnectProd({ data, onSave, onClose, onRelease }: {
                       {checks && c.text ? <span className={`break-words ${c.state === 'bad' ? '' : 'text-muted-foreground'} ${TXT.meta}`}>{c.text}</span> : null}
                       {c.command ? (
                         <span className="flex min-w-0 flex-col gap-1"><span className={`text-muted-foreground ${TXT.meta}`}>目录还没有的话，在服务器上跑一次：</span>
-                          <span className="flex min-w-0 items-center gap-2 rounded-md bg-[hsl(var(--surface-sunken))] py-1 pl-3 pr-1"><code className="min-w-0 flex-1 break-all text-xs max-sm:text-[0.875rem]">{c.command}</code>
-                            <Button variant="ghost" size="sm" className="max-sm:h-11" onClick={() => { void navigator.clipboard?.writeText(c.command!).then(() => { setCopied(true); window.setTimeout(() => setCopied(false), 2000); }).catch(() => undefined); }}><Copy />{copied ? '已复制' : '复制'}</Button></span></span>
+                          <span className="flex min-w-0 items-center gap-2 rounded-md bg-[hsl(var(--surface-sunken))] py-1 pl-3 pr-1"><code className="min-w-0 flex-1 break-all text-xs">{c.command}</code>
+                            <Button variant="ghost" size="sm" onClick={() => { void navigator.clipboard?.writeText(c.command!).then(() => { setCopied(true); window.setTimeout(() => setCopied(false), 2000); }).catch(() => undefined); }}><Copy />{copied ? '已复制' : '复制'}</Button></span></span>
                       ) : null}
                     </span>
                   </li>
                 ))}
               </ul>
               {error ? <p role="alert" className={`text-bad ${TXT.meta}`}>检查没跑完：{error}</p> : null}
-              {passed ? <p className={`rounded-xl bg-[hsl(var(--surface-sunken))] px-3.5 py-3 ${TXT.meta}`} data-connect-approval>正式环境每次发布都要另一位成员批准：你点发布，对方在这一页批准，然后才开始。</p> : null}
+              {passed ? <p className={`rounded-xl bg-[hsl(var(--surface-sunken)/0.6)] px-3.5 py-3 ${TXT.meta}`} data-connect-approval>正式环境每次发布都要另一位成员批准：你点发布，对方在这一页批准，然后才开始。</p> : null}
             </DialogBody>
             <DialogFoot>
-              <Button variant="ghost" className="max-sm:h-[3.25rem]" disabled={!checks} onClick={() => setPage('form')} data-action="connect-back">改设置</Button>
+              <Button variant="ghost" disabled={!checks} onClick={() => setPage('form')} data-action="connect-back">改设置</Button>
               <span className="flex gap-2 max-sm:flex-1">
-                {passed ? <><Button variant="ghost" className="max-sm:h-[3.25rem]" onClick={onClose}>先不发</Button><Button className={big} onClick={() => onRelease(envId, commit)} data-action="connect-release"><Rocket />发布 {project.mainBranch}</Button></>
+                {passed ? <><Button variant="ghost" onClick={onClose}>先不发</Button><Button className={big} onClick={() => onRelease(envId, commit)} data-action="connect-release"><Rocket />发布 {project.mainBranch}</Button></>
                   : <Button className={big} disabled={!checks} onClick={() => void check(envId)} data-action="connect-recheck">再检查一次</Button>}
               </span>
             </DialogFoot>

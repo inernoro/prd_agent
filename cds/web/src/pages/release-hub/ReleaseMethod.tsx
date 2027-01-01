@@ -4,6 +4,7 @@
  * 以前加环境固定用仓库里的 cds-release.sh，仓库没有这个文件就永远过不了检查，也不告诉人还有别的办法。
  * 现在先看 main 上真有什么：有项目自己的脚本就先选好；只有 Compose 或静态站时列出来，由人点了才用（CDS 不替人决定部署方式）。
  */
+import { errorText } from './hubModel';
 import { useEffect, useState } from 'react';
 import { apiRequest } from '@/lib/api';
 import type { ReleaseStrategy, ReleaseStrategyDiscovery } from '@/pages/release-center/types';
@@ -29,19 +30,19 @@ export function ReleaseMethod({ projectId, branch, value, onChange }: { projectI
     let alive = true;
     apiRequest<ReleaseStrategyDiscovery>(`/api/releases/projects/${encodeURIComponent(projectId)}/discover`, { method: 'POST', body: {} })
       .then((r) => { if (!alive) return; setFound(r); const first = methodOptions(r)[0]; if (!value && first?.auto) onChange(first.strategy); })
-      .catch((err) => { if (alive) setError(err instanceof Error ? err.message : String(err)); });
+      .catch((err) => { if (alive) setError(errorText(err)); });
     return () => { alive = false; };
   }, [projectId]); // eslint-disable-line react-hooks/exhaustive-deps
   const options = found ? methodOptions(found) : [];
   const picked = options.findIndex((o) => JSON.stringify(o.strategy) === JSON.stringify(value));
   /* 脚本不在认得的几个名字里：自己写路径 */
   const own = value?.mode === 'project-script' && picked < 0;
-  const row = 'flex min-w-0 cursor-pointer items-start gap-3 px-3.5 py-2.5 max-sm:min-h-[3.25rem] max-sm:py-3';
+  const row = 'flex min-w-0 cursor-pointer items-start gap-3 px-3.5 py-2.5 max-sm:py-3';
   return (
     <fieldset className="flex min-w-0 flex-col gap-1.5" data-release-method={value?.mode ?? 'none'}>
       <legend className={`mb-1.5 ${TXT.label}`}>怎么发布</legend>
       {!found && !error ? <p className={`${TXT.meta} text-muted-foreground`}>正在看 {branch} 的仓库里有什么…</p> : (
-        <div className="flex min-w-0 flex-col divide-y divide-[hsl(var(--hairline))] rounded-xl border border-[hsl(var(--hairline))]">
+        <div className="flex min-w-0 flex-col gap-0.5 rounded-xl bg-[hsl(var(--surface-sunken)/0.6)]">
           {options.map((o, i) => (
             <label key={o.title} className={row}>
               <input type="radio" name="release-method" className="mt-1 accent-[hsl(var(--primary))]" checked={picked === i} onChange={() => onChange(o.strategy)} data-method={o.strategy.mode} />
@@ -52,7 +53,7 @@ export function ReleaseMethod({ projectId, branch, value, onChange }: { projectI
             <input type="radio" name="release-method" className="mt-1 accent-[hsl(var(--primary))]" checked={own} onChange={() => onChange({ mode: 'project-script', scriptFile: file.trim() || DEFAULT_RELEASE_SCRIPT_FILE })} data-method="own" />
             <span className="flex min-w-0 flex-1 flex-col gap-1.5"><span className={TXT.body}>{options.length ? '别的脚本' : '自己写一个发布脚本'}</span>
               {own ? <>
-                <input className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm cds-ident max-sm:h-[3.25rem] max-sm:text-[1.1765rem]" aria-label="脚本在仓库里的路径" value={file || value.scriptFile || ''} autoCapitalize="none" spellCheck={false}
+                <input className="h-9 w-full rounded-md cds-bl-fill px-3 text-sm cds-ident" aria-label="脚本在仓库里的路径" value={file || value.scriptFile || ''} autoCapitalize="none" spellCheck={false}
                   onChange={(e) => { setFile(e.target.value); onChange({ mode: 'project-script', scriptFile: e.target.value }); }} />
                 <span className={`${TXT.meta} text-muted-foreground`}>脚本要先提交到仓库。发布时 CDS 会带上版本号，在服务器上执行它。</span>
               </> : null}

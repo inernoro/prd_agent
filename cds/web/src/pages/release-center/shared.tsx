@@ -32,7 +32,7 @@ const LED_CLASS: Record<Tone, string> = {
 
 export function Chip({ tone = 'muted', children }: { tone?: Tone; children: ReactNode }): JSX.Element {
   return (
-    <span className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-medium ${TONE_CLASS[tone]}`}>
+    <span className={`inline-flex shrink-0 items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-medium ${TONE_CLASS[tone]}`}>
       {children}
     </span>
   );

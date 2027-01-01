@@ -7,6 +7,7 @@
  *   - 服务器只能从已登记的里选（连接密钥由 CDS 保管，不在这里填）；管理员可以就地登记一台。
  *   - 新环境一律要另一位成员批准才能发，这条不能在这里关。
  */
+import { errorText } from './hubModel';
 import { useEffect, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { CircleDot } from 'lucide-react';
@@ -102,7 +103,7 @@ export function EnvWizard({ data, env, onClose, onSave }: { data: HubData; env?:
         setHosts((had) => [...new Map([...list, ...(had ?? [])].map((h) => [h.id, h])).values()]);
         setTarget(res.targets.find((t) => t.id === editId));
         setDraft((d) => (d.hostRef || list.length !== 1 ? d : { ...d, hostRef: list[0].id }));
-      } catch (err) { if (alive) { setHosts([]); setHostError(err instanceof Error ? err.message : String(err)); } }
+      } catch (err) { if (alive) { setHosts([]); setHostError(errorText(err)); } }
     })();
     return () => { alive = false; };
   }, [projectId, editId, owner, env?.hostRef]);
@@ -119,7 +120,7 @@ export function EnvWizard({ data, env, onClose, onSave }: { data: HubData; env?:
     !url ? '先填健康检查地址' : urlProblem(url),
   ];
   const stepProblem = problems[step];
-  const field = 'h-9 w-full rounded-md border border-input bg-background px-3 text-sm max-sm:h-[3.25rem] max-sm:text-[1.1765rem]';
+  const field = 'h-9 w-full rounded-md cds-bl-fill px-3 text-sm';
   const kindTaken = draft.group === 'internal' && (!editing || draft.kind !== env!.environment) && hasPrimary(draft.kind);
   const sections = [
     <div key="0" className="flex flex-col gap-4">
@@ -168,7 +169,7 @@ export function EnvWizard({ data, env, onClose, onSave }: { data: HubData; env?:
         {/^http:\/\//.test(url) ? (
           <span className="flex flex-wrap items-center gap-2">
             <Hint tone="warn">http 不加密，只建议内网用</Hint>
-            <Button variant="outline" size="sm" className="h-7 max-sm:h-11" onClick={() => set('url', url.replace(/^http:/, 'https:'))} data-action="wizard-fix-url">改成 https://</Button>
+            <Button variant="soft" size="sm" className="h-7" onClick={() => set('url', url.replace(/^http:/, 'https:'))} data-action="wizard-fix-url">改成 https://</Button>
           </span>
         ) : null}
       </label>
@@ -189,14 +190,14 @@ export function EnvWizard({ data, env, onClose, onSave }: { data: HubData; env?:
         : scriptEditable && draft.script.trim() !== env!.script ? { strategy: { ...target?.strategy, mode: 'project-script', scriptFile: draft.script.trim() } } : {}),
     };
     try { await onSave(payload); }
-    catch (err) { setError(err instanceof Error ? err.message : String(err)); setSaving(false); }
+    catch (err) { setError(errorText(err)); setSaving(false); }
   };
   /* 底栏左边：只写「为什么不能下一步」，灰字；填了用不了的原因已经写在输入框下面 */
   const footNote = error || (editing ? problems.find(Boolean) : stepProblem) || '';
   return (
     <Dialog open onOpenChange={(open) => { if (!open) onClose(); }}>
       <DialogContent frame aria-describedby={undefined} onOpenAutoFocus={editing ? calmOpen : undefined}
-        className={`${SHEET} cds-surface-raised cds-hairline outline-none max-w-lg sm:!top-[10dvh] sm:!translate-y-0`} style={{ width: 'calc(100% - 1rem)', maxHeight: 'round(down, min(88dvh, 44rem), 1px)' }}>
+        className={`${SHEET} cds-surface-raised outline-none max-w-lg md:!top-[10dvh] md:!translate-y-0`} style={{ width: 'calc(100% - 1rem)', maxHeight: 'round(down, min(88dvh, 44rem), 1px)' }}>
         <DialogHead title={editing ? `修改配置 · ${env!.name}` : '加环境'}
           desc={editing ? undefined : `第 ${step + 1} 步，共 3 步 · ${titles[step]}`}
           sub={editing ? undefined : (
@@ -210,9 +211,9 @@ export function EnvWizard({ data, env, onClose, onSave }: { data: HubData; env?:
         <DialogFoot>
           <span className={`min-w-0 ${TXT.meta} ${error ? 'text-bad' : 'text-muted-foreground'}`} role="status">{footNote}</span>
           <span className="flex gap-2 max-sm:w-full">
-            {!editing && step > 0 ? <Button variant="ghost" className="max-sm:h-[3.25rem]" onClick={() => setStep(step - 1)}>上一步</Button> : <Button variant="ghost" className="max-sm:h-[3.25rem]" onClick={onClose}>取消</Button>}
-            {!editing && step < 2 ? <Button className="max-sm:h-[3.25rem] max-sm:flex-1 max-sm:rounded-xl max-sm:text-[1.1rem]" disabled={Boolean(stepProblem)} onClick={() => setStep(step + 1)} data-action="wizard-next">下一步</Button>
-              : <Button className="max-sm:h-[3.25rem] max-sm:flex-1 max-sm:rounded-xl max-sm:text-[1.1rem]" disabled={saving || problems.some(Boolean)} onClick={() => void save()} data-action="wizard-save">
+            {!editing && step > 0 ? <Button variant="ghost" onClick={() => setStep(step - 1)}>上一步</Button> : <Button variant="ghost" onClick={onClose}>取消</Button>}
+            {!editing && step < 2 ? <Button className=" max-sm:flex-1 max-sm:rounded-xl" disabled={Boolean(stepProblem)} onClick={() => setStep(step + 1)} data-action="wizard-next">下一步</Button>
+              : <Button className=" max-sm:flex-1 max-sm:rounded-xl" disabled={saving || problems.some(Boolean)} onClick={() => void save()} data-action="wizard-save">
                 {saving ? <><CircleDot className="animate-spin [animation-timing-function:steps(12,end)]" />{editing ? '正在保存…' : '正在加入…'}</> : editing ? '保存' : '加入'}
               </Button>}
           </span>

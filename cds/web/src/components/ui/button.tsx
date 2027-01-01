@@ -12,6 +12,9 @@ const buttonVariants = cva(
         destructive: 'bg-destructive text-destructive-foreground hover:bg-destructive-hover',
         outline: 'border border-input bg-background hover:bg-accent hover:text-accent-foreground',
         secondary: 'bg-secondary text-secondary-foreground hover:bg-secondary/80',
+        /* 次要动作：浅底无描边（规范 R-06）；列表里每行一个的主动作用 tint，整屏只留一个实心橙（R-07、M-09） */
+        soft: 'cds-bl-fill',
+        tint: 'bg-primary/10 text-primary hover:bg-primary/[0.16]',
         ghost: 'hover:bg-accent hover:text-accent-foreground',
         link: 'text-primary underline-offset-4 hover:underline',
       },

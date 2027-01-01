@@ -106,7 +106,7 @@ export function useReleaseHub(projectId: string): {
       setError('');
       if ('unchanged' in res) setData((had) => (had && had.now.slice(0, 16) !== res.now.slice(0, 16) ? { ...had, now: res.now } : had));
       else { last.current = res.etag; setData(res); }
-    } catch (err) { if (fresh()) { seq.current.seen = mine; setError(err instanceof Error ? err.message : String(err)); } }
+    } catch (err) { if (fresh()) { seq.current.seen = mine; setError(errorText(err)); } }
   }, [projectId]);
   useEffect(() => {
     last.current = '';
@@ -280,6 +280,15 @@ export function attentionTitle(data: HubData, a: HubAttention): string {
 }
 export function attentionDetail(a: HubAttention): string { return a.detail; }
 /** 待处理的去处：一个动词 */
+/** 接口报错只留服务端说的那句话：「POST /api/… 失败：」「(HTTP 409) · requestId=…」是给开发者看的，控制台里有 */
+export function errorText(err: unknown): string {
+  const raw = err instanceof Error ? err.message : String(err);
+  return raw.replace(/^(?:GET|POST|PUT|PATCH|DELETE) \S+ 失败：/, '').replace(/ \(HTTP \d+\)(?: · requestId=\S+)?$/, '') || raw;
+}
+
+/** 失败信息里拼着的整段脚本输出切掉，只留前面那句人话；原文在执行过程里 */
+export function briefError(text: string): string { const t = text.split(/\s*-{3}\s/)[0].trim(); return t.length > 160 ? `${t.slice(0, 160)}…` : t; }
+
 export function attentionAction(a: HubData['attention'][number]): string { return a.action.kind === 'approve' ? '去审批' : a.action.kind === 'diagnose' ? '看原因' : '查看'; }
 /** 先看失败的，再看要审批、变慢的 */
 export function attentionSorted(data: HubData): HubData['attention'] { return [...data.attention].sort((x, y) => (x.tone === 'bad' ? 0 : 1) - (y.tone === 'bad' ? 0 : 1)); }

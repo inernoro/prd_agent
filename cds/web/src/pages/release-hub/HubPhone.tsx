@@ -1,21 +1,13 @@
 /**
- * 手机首页：管住注意力。
- *
- * 手机上打开发布中心的人（项目负责人、值班的开发，不在电脑前）想知道的只有三件事：
- *   1. main 现在是哪一版、正式环境是哪一版、好不好；
- *   2. 有没有事在等我（审批、失败、变慢）；
- *   3. 有没有正在发的。
- * 要做的事只有一件：发布（默认 main 最新到生产）。
- * 所以首页只放这些，主按钮（发布 / 接上正式环境 / 看过程，跟着现状变）放在拇指够得着的底部。一版一版的提交历史（大多写着「没有环境在跑」）、近 30 天统计、
- * 三种看法的切换、筛选、加环境都往后放：收成下面四行入口，点进去还在，什么功能都没删。电脑上不用这一页。
+ * 手机概览：管住注意力。拿着手机打开的人只想知道三件事：main 和正式环境各是哪一版、有没有事在等我、有没有正在发的；
+ * 要做的只有一件：发布。所以就放这些，主按钮（跟着现状变）固定在拇指够得着的底部。
+ * 版本、环境、发布单在顶上那排切换里，发布记录和规则在右上角菜单里，这里不再各放一行入口。
  */
 import { useState, type ReactNode } from 'react';
-import { ChevronLeft, ChevronRight, CircleDot, ShieldCheck, AlertTriangle } from 'lucide-react';
+import { AlertTriangle, ChevronRight, CircleDot, ShieldCheck } from 'lucide-react';
+import { PANEL } from './HubParts';
 import { MainToProd, NextButton } from './MainToProd';
 import { actorName, attentionAction, attentionDetail, attentionSorted, attentionTitle, envName, failing, nextStep, productionEnv, stepTitle, versionName, type ComposerIntent, type HubData, type HubEnvironment, type HubRecentRun } from './hubModel';
-
-export type PhonePage = 'home' | 'versions' | 'environments' | 'orders';
-const PAGE_TITLE: Record<Exclude<PhonePage, 'home'>, string> = { versions: '全部版本', environments: '环境', orders: '发布单' };
 
 /** 这个环境有没有要人管的事：上次失败没处理、变慢 / 不可用、等审批 */
 function troubled(data: HubData, e: HubEnvironment): boolean {
@@ -26,18 +18,15 @@ function troubled(data: HubData, e: HubEnvironment): boolean {
 
 const FIRST = 3;
 
-export function PhoneHome({ data, onAttention, onOpenLive, onGo, onHistory, onRelease, onConnect, onOpenEnv, onOpenOrder }: {
+export function PhoneHome({ data, onAttention, onOpenLive, onEnvironments, onRelease, onConnect, onOpenEnv, onOpenOrder }: {
   data: HubData;
   onAttention: (a: HubData['attention'][number]) => void;
   onOpenLive: (run: HubRecentRun) => void;
-  onGo: (page: Exclude<PhonePage, 'home'>) => void;
-  onHistory: () => void;
+  onEnvironments: () => void;
   onRelease: (intent: ComposerIntent) => void; onConnect: () => void; onOpenEnv: (id: string) => void; onOpenOrder: (id: string) => void;
 }): JSX.Element {
   const [showAll, setShowAll] = useState(false);
   const main = productionEnv(data);
-  const latest = data.versions.find((v) => v.onMain);
-  const branch = data.project.mainBranch;
   const others = data.environments.filter((e) => e.id !== main?.id);
   /* 正式环境的失败主卡片里已经说了，这里不重复 */
   const todo = attentionSorted(data).filter((a) => !(nextStep(data).kind === 'retry' && a.action.kind === 'diagnose' && a.action.envId === main?.id));
@@ -48,90 +37,71 @@ export function PhoneHome({ data, onAttention, onOpenLive, onGo, onHistory, onRe
   const fine = others.filter((e) => !troubled(data, e) && !(e.activity && e.activity.state !== 'scheduled') && e.health.status === 'healthy').length;
   const unknown = others.length - flying - trouble - fine;
   const running = data.recent.filter((r) => r.status === 'running');
-  const openOrders = data.orders.filter((o) => o.status === 'running' || o.status === 'awaiting-approval' || o.status === 'scheduled').length;
   /* 有事可做才固定底部按钮；没有要发的就不占地方 */
   const bar = nextStep(data).kind !== 'none';
 
+  const row = 'rh-row flex min-h-[3.25rem] min-w-0 items-center gap-3 px-3 py-2';
+
   return (
-    <div className="flex min-w-0 flex-col gap-6" data-phone-home data-hub-view="versions">
-      <h1 className="text-[1.75rem] font-semibold leading-9 tracking-tight">{data.project.name}</h1>
-
-      {/* 1. main → 正式环境：最大的一块，一眼看清两边各是哪一版、差多少 */}
+    <div className="flex min-w-0 flex-col gap-3" data-phone-home data-hub-view="home">
+      {/* 1. main → 正式环境 */}
       <MainToProd data={data} bare onRelease={onRelease} onConnect={onConnect} onOpenEnv={onOpenEnv} onOpenOrder={onOpenOrder} />
-      {others.length ? (
-        <button type="button" onClick={() => onGo('environments')} className="flex min-h-[3.25rem] items-center gap-3 rounded-2xl border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-raised))] px-4 text-left text-[0.9375rem] outline-none active:bg-[hsl(var(--surface-sunken))] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/60">
-          <span className="min-w-0 flex-1">其他 {others.length} 个环境</span>
-          <span className="flex shrink-0 items-center gap-3 text-muted-foreground">
-            {fine ? <Dot tone="ok">{fine}</Dot> : null}
-            {flying ? <Dot tone="warn" ring>{flying}</Dot> : null}
-            {trouble ? <Dot tone="bad">{trouble}</Dot> : null}
-            {unknown ? <Dot tone="muted">{unknown}</Dot> : null}
-          </span>
-          <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground/70" aria-hidden />
-        </button>
-      ) : null}
 
-      {/* 2. 等你处理的：有才出现，直接摊开（这是这页最该看的），每条一个去处 */}
+      {/* 2. 等你处理的：有才出现 */}
       {todo.length ? (
-        <Group title="要你处理" aside={`${todo.length} 件`} label="要你处理">
+        <Group title="要你处理">
           {todo.slice(0, showAll ? undefined : FIRST).map((a) => (
-            <button key={a.id} type="button" onClick={() => onAttention(a)} data-attention-item={a.action.kind}
-              className="flex min-h-[3.75rem] w-full min-w-0 items-start gap-3 px-4 py-3 text-left outline-none active:bg-[hsl(var(--surface-sunken))] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/60">
-              <span className={`mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full ${a.tone === 'bad' ? 'bg-bad/10 text-bad' : 'bg-warn/10 text-warn'}`} aria-hidden>
-                {a.action.kind === 'approve' ? <ShieldCheck className="h-4 w-4" /> : <AlertTriangle className="h-4 w-4" />}
+            <li key={a.id} className={row} data-attention-item={a.action.kind}>
+              <span className={a.tone === 'bad' ? 'text-bad' : 'text-warn'} aria-hidden>{a.action.kind === 'approve' ? <ShieldCheck className="h-4 w-4" /> : <AlertTriangle className="h-4 w-4" />}</span>
+              <span className="flex min-w-0 flex-1 flex-col">
+                <button type="button" onClick={() => onAttention(a)} className="rh-hit truncate text-sm font-medium">{attentionTitle(data, a)}</button>
+                <span className="truncate text-xs text-muted-foreground">{attentionDetail(a)}</span>
               </span>
-              <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                <span className="text-[1.1rem] font-medium leading-6">{attentionTitle(data, a)}</span>
-                <span className="line-clamp-2 text-[0.9375rem] leading-5 text-muted-foreground">{attentionDetail(a)}</span>
-              </span>
-              {/* 去处用灰字加箭头：整页只有底部「发布」是橙色，不和它抢 */}
-              <span className="mt-0.5 flex shrink-0 items-center gap-0.5 text-[0.9375rem] text-muted-foreground">{attentionAction(a)}<ChevronRight className="h-4 w-4 text-muted-foreground/70" aria-hidden /></span>
-            </button>
+              <span className="flex shrink-0 items-center gap-0.5 text-xs text-muted-foreground">{attentionAction(a)}<ChevronRight className="h-4 w-4" aria-hidden /></span>
+            </li>
           ))}
-          {/* 一次最多摊开 3 件，再多先收起来：人一眼看得过来的就这么多 */}
-          {todo.length > FIRST && !showAll ? (
-            <button type="button" onClick={() => setShowAll(true)} data-attention-more={todo.length - FIRST}
-              className="flex min-h-[3.25rem] w-full items-center justify-center text-[0.9375rem] text-muted-foreground outline-none active:bg-[hsl(var(--surface-sunken))] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/60">
-              还有 {todo.length - FIRST} 件
-            </button>
-          ) : null}
+          {todo.length > FIRST && !showAll ? <li className="px-3 py-1.5"><button type="button" onClick={() => setShowAll(true)} data-attention-more={todo.length - FIRST} className="rh-link text-xs text-muted-foreground">还有 {todo.length - FIRST} 件</button></li> : null}
         </Group>
       ) : null}
 
       {/* 3. 正在发的：一行一个，带进度；点开看实时输出 */}
       {running.length ? (
-        <Group title="正在发" aside={`${running.length} 个`} label="正在发">
+        <Group title="正在发">
           {running.map((r) => {
-            const env = data.environments.find((e) => e.id === r.targetId);
-            const p = env?.activity?.progress;
+            const p = data.environments.find((e) => e.id === r.targetId)?.activity?.progress;
             return (
-              <button key={r.releaseId} type="button" onClick={() => onOpenLive(r)} data-recent-run={r.releaseId} data-state={r.status}
-                className="flex min-h-[3.75rem] w-full min-w-0 flex-col gap-1.5 px-4 py-3 text-left outline-none active:bg-[hsl(var(--surface-sunken))] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/60">
-                <span className="flex w-full min-w-0 items-center gap-2">
-                  <CircleDot className="h-4 w-4 shrink-0 animate-spin text-warn [animation-timing-function:steps(12,end)]" aria-hidden />
-                  <span className="min-w-0 flex-1 truncate text-[1.1rem] font-medium">{envName(data, r.targetId)} <span className="font-mono font-normal text-muted-foreground">{versionName(data, r.commitSha)}</span></span>
-                  <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground/70" aria-hidden />
+              <li key={r.releaseId} className={row}>
+                <CircleDot className="h-4 w-4 shrink-0 animate-spin text-warn [animation-timing-function:steps(12,end)]" aria-hidden />
+                <span className="flex min-w-0 flex-1 flex-col">
+                  <button type="button" onClick={() => onOpenLive(r)} data-recent-run={r.releaseId} data-state={r.status} className="rh-hit truncate text-sm font-medium">{envName(data, r.targetId)} <span className="font-mono font-normal text-muted-foreground">{versionName(data, r.commitSha)}</span></button>
+                  <span className="truncate text-xs text-muted-foreground">{p ? `${p.done}/${p.total} · ` : ''}{p?.label || stepTitle(r.step)} · {actorName(r.actor)}</span>
+                  {p ? <span className="mt-1 h-1 overflow-hidden rounded-full bg-[hsl(var(--surface-sunken))]" aria-hidden><span className="block h-full rounded-full bg-warn" style={{ width: `${Math.round((p.done / p.total) * 100)}%` }} /></span> : null}
                 </span>
-                <span className="pl-6 text-[0.9375rem] text-muted-foreground">{p ? `${p.done}/${p.total} · ` : ''}{p?.label || stepTitle(r.step)} · {actorName(r.actor)}</span>
-                {p ? <span className="ml-6 h-1 overflow-hidden rounded-full bg-[hsl(var(--surface-sunken))]" aria-hidden><span className="block h-full rounded-full bg-warn" style={{ width: `${Math.round((p.done / p.total) * 100)}%` }} /></span> : null}
-              </button>
+                <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
+              </li>
             );
           })}
         </Group>
       ) : null}
 
-      {/* 4. 其余的都往后放：四行入口，点进去还在 */}
-      <Group label="更多">
-        <Entry title="全部版本" detail={`${data.versions.length} 个${latest ? ` · ${branch} 最新 ${latest.tag ?? latest.short}` : ''}`} onClick={() => onGo('versions')} go="versions" />
-        <Entry title="环境" detail={`${data.environments.length} 个${trouble ? ` · ${trouble} 个要看` : ''}`} onClick={() => onGo('environments')} go="environments" />
-        <Entry title="发布单" detail={openOrders ? `${openOrders} 张没完成` : '都完成了'} onClick={() => onGo('orders')} go="orders" />
-        <Entry title="发布记录" detail={`近 ${data.stats.windowDays} 天 ${data.stats.total} 次`} onClick={onHistory} go="history" />
-      </Group>
+      {/* 4. 其余环境一行带过 */}
+      {others.length ? (
+        <ul className={`${PANEL} p-2`}><li className={row}>
+          <button type="button" onClick={onEnvironments} className="rh-hit min-w-0 flex-1 text-sm" data-phone-go="environments">其他 {others.length} 个环境</button>
+          <span className="flex shrink-0 items-center gap-2.5 text-xs text-muted-foreground">
+            {fine ? <Dot tone="ok">{fine}</Dot> : null}
+            {flying ? <Dot tone="warn" ring>{flying}</Dot> : null}
+            {trouble ? <Dot tone="bad">{trouble}</Dot> : null}
+            {unknown ? <Dot tone="muted">{unknown}</Dot> : null}
+          </span>
+          <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
+        </li></ul>
+      ) : null}
 
-      {/* 主按钮固定在屏幕底部，拇指够得着；下面留出安全区。页面最后留一段同样高的空白，最后一行不会被它盖住 */}
+      {/* 主按钮固定在屏幕底部，拇指够得着；页面最后留一段同样高的空白，最后一行不会被它盖住 */}
       {bar ? <>
-        <div aria-hidden className="h-[calc(3.25rem+env(safe-area-inset-bottom))] shrink-0" />
-        <div className="fixed inset-x-0 bottom-0 z-20 border-t border-[hsl(var(--hairline))] bg-[hsl(var(--surface-base)/0.92)] px-4 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-3 backdrop-blur" data-phone-bar>
+        <div aria-hidden className="h-[calc(3.5rem+env(safe-area-inset-bottom))] shrink-0" />
+        <div className="fixed inset-x-0 bottom-0 z-20 bg-[hsl(var(--surface-base)/0.92)] px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-2.5 backdrop-blur" data-phone-bar>
           <NextButton data={data} wide onRelease={onRelease} onConnect={onConnect} onOpenOrder={onOpenOrder} onOpenEnv={onOpenEnv} />
         </div>
       </> : null}
@@ -139,36 +109,12 @@ export function PhoneHome({ data, onAttention, onOpenLive, onGo, onHistory, onRe
   );
 }
 
-/** 手机二级页的顶栏：返回 + 标题（右边可放一个操作） */
-export function PhoneBack({ page, onBack, right }: { page: Exclude<PhonePage, 'home'>; onBack: () => void; right?: ReactNode }): JSX.Element {
+function Group({ title, children }: { title: string; children: ReactNode }): JSX.Element {
   return (
-    <div className="-mx-1 flex min-h-[3.25rem] items-center gap-1" data-phone-page={page}>
-      <button type="button" onClick={onBack} className="flex min-h-[3.25rem] items-center gap-0.5 rounded-lg pl-1 pr-2 text-[1.1rem] text-primary outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/60" data-action="phone-back">
-        <ChevronLeft className="h-5 w-5" aria-hidden />发布中心
-      </button>
-      <h1 className="min-w-0 flex-1 truncate text-center text-[1.1rem] font-semibold">{PAGE_TITLE[page]}</h1>
-      <span className="flex min-w-[6.5rem] justify-end">{right}</span>
-    </div>
-  );
-}
-
-function Group({ title, aside, label, children }: { title?: string; aside?: string; label: string; children: ReactNode }): JSX.Element {
-  return (
-    <section aria-label={label} className="flex flex-col gap-2">
-      {title ? <h2 className="flex items-baseline justify-between px-1 text-[0.9375rem] font-medium text-muted-foreground">{title}{aside ? <span className="font-normal">{aside}</span> : null}</h2> : null}
-      <div className="flex flex-col divide-y divide-[hsl(var(--hairline))] overflow-hidden rounded-2xl border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-raised))]">{children}</div>
+    <section aria-label={title} className={`${PANEL} p-2`}>
+      <h2 className="mx-3 pb-0.5 pt-1.5 text-sm font-semibold">{title}</h2>
+      <ul className="flex flex-col gap-0.5">{children}</ul>
     </section>
-  );
-}
-
-function Entry({ title, detail, onClick, go }: { title: string; detail: string; onClick: () => void; go: string }): JSX.Element {
-  return (
-    <button type="button" onClick={onClick} data-phone-go={go}
-      className="flex min-h-[3.25rem] w-full items-center gap-3 px-4 text-left outline-none active:bg-[hsl(var(--surface-sunken))] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/60">
-      <span className="min-w-0 flex-1 text-[1.1rem]">{title}</span>
-      <span className="min-w-0 truncate text-[0.9375rem] text-muted-foreground">{detail}</span>
-      <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground/70" aria-hidden />
-    </button>
   );
 }
 

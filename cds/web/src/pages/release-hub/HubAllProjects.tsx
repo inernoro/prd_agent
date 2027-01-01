@@ -5,12 +5,13 @@
  * 现在只回答「哪个项目该发了、哪个出事了、哪个还没接上」，按这个顺序排；没接上的收在下面，不占地方。
  */
 import { useCallback, useEffect, useState } from 'react';
-import { ArrowRight, ChevronRight, RefreshCw } from 'lucide-react';
+import { ArrowRight, CheckCircle2, ChevronRight, CircleDot, MinusCircle, RefreshCw, XCircle } from 'lucide-react';
 import { ReleaseHubSkeleton } from '@/components/skeletons/ReleaseHubSkeleton';
 import { Button } from '@/components/ui/button';
 import { apiRequest } from '@/lib/api';
 import { Pill } from './dialogKit';
-import { relTime } from './hubModel';
+import { errorText, relTime } from './hubModel';
+import { PANEL } from './HubParts';
 import { mainState } from './MainToProd';
 
 type State = 'failed' | 'down' | 'approval' | 'running' | 'behind' | 'first' | 'differs' | 'current' | 'no-main' | 'unconnected';
@@ -49,13 +50,13 @@ export function HubAllProjects({ onEnter }: { onEnter: (projectId: string, extra
   const [data, setData] = useState<Overview | null>(null);
   const [error, setError] = useState('');
   const [showOff, setShowOff] = useState(false);
-  const load = useCallback(() => apiRequest<Overview>('/api/releases/overview').then((r) => { setData(r); setError(''); }).catch((err) => setError(err instanceof Error ? err.message : String(err))), []);
+  const load = useCallback(() => apiRequest<Overview>('/api/releases/overview').then((r) => { setData(r); setError(''); }).catch((err) => setError(errorText(err))), []);
   useEffect(() => {
     void load();
     const timer = window.setInterval(() => { if (!document.hidden) void load(); }, 15_000);
     return () => window.clearInterval(timer);
   }, [load]);
-  if (!data) return error ? <p role="alert" className="flex flex-wrap items-center gap-2 text-sm text-bad">读不到各项目的发布状态：{error}<Button size="sm" variant="outline" onClick={() => void load()}><RefreshCw />重试</Button></p> : <ReleaseHubSkeleton />;
+  if (!data) return error ? <p role="alert" className="flex flex-wrap items-center gap-2 text-sm text-bad">读不到各项目的发布状态：{error}<Button size="sm" variant="soft" onClick={() => void load()}><RefreshCw />重试</Button></p> : <ReleaseHubSkeleton />;
 
   const on = data.projects.filter((p) => p.state !== 'unconnected'); const off = data.projects.filter((p) => p.state === 'unconnected');
   const count = (...states: State[]) => on.filter((p) => states.includes(p.state)).length;
@@ -66,80 +67,98 @@ export function HubAllProjects({ onEnter }: { onEnter: (projectId: string, extra
   const now = Date.parse(data.now);
 
   return (
-    <div className="flex min-w-0 flex-col gap-6" data-hub-all={data.projects.length}>
-      <header className="flex flex-col gap-1">
-        <h1 className="text-[1.375rem] font-semibold leading-8 tracking-tight max-sm:text-[1.75rem] max-sm:leading-9">把 main 发布到正式环境</h1>
+    <div className="flex min-w-0 flex-col gap-3" data-hub-all={data.projects.length}>
+      <header className="flex min-h-8 min-w-0 flex-wrap items-baseline gap-x-3 gap-y-0.5">
+        <h1 className="text-lg font-semibold tracking-tight">把 main 发布到正式环境</h1>
         <p className="text-sm text-muted-foreground" data-hub-summary>{on.length ? summary || '各项目的正式环境都是最新的' : '还没有项目接上正式环境。挑一个，接一次就能发。'}</p>
       </header>
       {error ? <p role="alert" className="text-sm text-bad">刷新失败，下面是上一次读到的：{error}</p> : null}
-      {data.unreadable.length ? <p role="alert" className="rounded-xl border border-warn/30 bg-warn-soft px-4 py-2.5 text-sm">{data.unreadable.map((p) => p.name).join('、')} 的发布状态没读到，下面没有列。<button type="button" className="ml-2 underline" onClick={() => void load()}>重试</button></p> : null}
+      {data.unreadable.length ? <p role="alert" className="rounded-xl bg-warn-soft px-4 py-2.5 text-sm">{data.unreadable.map((p) => p.name).join('、')} 的发布状态没读到，下面没有列。<button type="button" className="rh-link ml-2 underline" onClick={() => void load()}>重试</button></p> : null}
 
-      {on.length ? (
-        <section aria-label="已接上的项目" className="overflow-hidden rounded-2xl border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-raised))]">
-          <div className={`${COLS} border-b border-[hsl(var(--hairline))] py-2 pl-5 pr-3 text-xs text-muted-foreground max-lg:hidden`} aria-hidden><span>项目</span><span>main 环境</span><span /><span>正式环境</span><span /></div>
-          <ul className="divide-y divide-[hsl(var(--hairline))]">{on.map((p) => <ProjectRow key={p.id} p={p} now={now} onEnter={onEnter} />)}</ul>
-        </section>
-      ) : null}
+      <div className={`grid min-w-0 items-start gap-3 ${data.recent.length ? 'xl:grid-cols-[minmax(0,1fr)_22rem]' : ''}`}>
+        <div className="flex min-w-0 flex-col gap-3">
+          {on.length ? (
+            <section aria-label="已接上的项目" className={`${PANEL} p-2`}>
+              <div className={`${COLS} px-3 pb-1 pt-1.5 text-xs text-muted-foreground max-lg:hidden`} aria-hidden><span>项目</span><span>main 环境</span><span /><span>正式环境</span><span /></div>
+              <ul className="flex flex-col gap-0.5">{on.map((p) => <ProjectRow key={p.id} p={p} now={now} onEnter={onEnter} />)}</ul>
+            </section>
+          ) : null}
+          {off.length ? (
+            <section aria-label="还没接正式环境的项目" className={`${PANEL} p-2`} data-hub-off={off.length}>
+              <h2 className="px-3 pb-1 pt-1.5 text-sm font-semibold">{on.length && off.length > FEW
+                ? <button type="button" aria-expanded={openOff} onClick={() => setShowOff((v) => !v)} className="rh-link inline-flex items-center gap-1.5"><ChevronRight className={`h-4 w-4 transition-transform ${openOff ? 'rotate-90' : ''}`} aria-hidden />还有 {off.length} 个项目没接正式环境</button>
+                : '还没接正式环境'}</h2>
+              {openOff ? (
+                <ul className="grid gap-0.5 md:grid-cols-2">
+                  {off.map((p) => (
+                    <li key={p.id} className="rh-row flex min-h-[3.125rem] min-w-0 items-center gap-3 py-1.5 pl-3 pr-2">
+                      <button type="button" onClick={() => onEnter(p.id)} className="rh-hit min-w-0 flex-1 truncate text-sm font-medium">{p.name}{p.others ? <span className="ml-2 text-xs font-normal text-muted-foreground">有 {p.others} 个其他环境</span> : null}</button>
+                      <Button size="sm" variant="soft" className="min-w-[4.5rem]" onClick={() => onEnter(p.id, { connect: '1' })} data-action="row-connect">接上</Button>
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
+            </section>
+          ) : null}
+        </div>
 
-      {off.length ? (
-        <section aria-label="还没接正式环境的项目" className="flex flex-col gap-2" data-hub-off={off.length}>
-          {!on.length ? null : off.length <= FEW ? <h2 className="text-sm font-semibold">还没接正式环境</h2> : <button type="button" aria-expanded={openOff} onClick={() => setShowOff((v) => !v)} className="flex items-center gap-1.5 self-start rounded text-sm text-muted-foreground hover:text-foreground max-sm:min-h-11"><ChevronRight className={`h-4 w-4 transition-transform ${openOff ? 'rotate-90' : ''}`} aria-hidden />还有 {off.length} 个项目没接正式环境</button>}
-          {openOff ? (
-            <ul className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
-              {off.map((p) => (
-                <li key={p.id} className="flex min-w-0 items-center gap-3 rounded-xl border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-raised))] py-2.5 pl-4 pr-3">
-                  <button type="button" onClick={() => onEnter(p.id)} className="min-w-0 flex-1 truncate rounded text-left text-sm font-medium hover:underline max-sm:min-h-11">{p.name}{p.others ? <span className="ml-2 text-xs font-normal text-muted-foreground">有 {p.others} 个其他环境</span> : null}</button>
-                  <Button size="sm" variant="outline" className="max-sm:h-11 max-sm:text-[1rem]" onClick={() => onEnter(p.id, { connect: '1' })} data-action="row-connect">接上</Button>
+        {data.recent.length ? (
+          <section aria-label="最近发布" className={`${PANEL} p-2`}>
+            <h2 className="px-3 pb-1 pt-1.5 text-sm font-semibold">最近发布</h2>
+            <ul className="flex flex-col gap-0.5">
+              {data.recent.map((r) => (
+                <li key={r.runId} className="rh-row flex min-h-[3.125rem] min-w-0 items-center gap-3 px-3 py-1.5">
+                  <RunDot status={r.status} />
+                  <span className="flex min-w-0 flex-1 flex-col">
+                    <button type="button" onClick={() => onEnter(r.projectId, { run: r.runId })} className="rh-hit min-w-0 truncate text-sm">{r.project}<span className="text-muted-foreground"> · {r.env}</span></button>
+                    <span className="truncate text-xs text-muted-foreground"><span className="font-mono">{r.short}</span> · {r.by} · {relTime(r.at, now)}</span>
+                  </span>
+                  {r.status === 'success' ? null : <Pill tone={RUN[r.status][0]}>{RUN[r.status][1]}</Pill>}
                 </li>
               ))}
             </ul>
-          ) : null}
-        </section>
-      ) : null}
-
-      {data.recent.length ? (
-        <section aria-label="最近发布" className="flex flex-col gap-1">
-          <h2 className="text-sm font-semibold">最近发布</h2>
-          <ul className="flex flex-col">
-            {data.recent.map((r) => (
-              <li key={r.runId}><button type="button" onClick={() => onEnter(r.projectId, { run: r.runId })} className="flex w-full min-w-0 items-center gap-3 rounded py-1.5 text-left text-xs outline-none hover:bg-[hsl(var(--surface-sunken))] focus-visible:ring-2 focus-visible:ring-primary/60 max-sm:min-h-[3.25rem] max-sm:flex-wrap max-sm:gap-y-0.5">
-                <Pill tone={RUN[r.status][0]}>{RUN[r.status][1]}</Pill>
-                <span className="min-w-0 truncate"><span className="text-foreground">{r.project}</span><span className="text-muted-foreground"> · {r.env} </span><span className="font-mono text-muted-foreground">{r.short}</span></span>
-                <span className="ml-auto shrink-0 text-muted-foreground">{r.by} · {relTime(r.at, now)}</span>
-              </button></li>
-            ))}
-          </ul>
-        </section>
-      ) : null}
+          </section>
+        ) : null}
+      </div>
     </div>
   );
 }
 
 /** 没接上的不超过这么多就直接摊开 */
 const FEW = 6;
-const COLS = 'lg:grid lg:grid-cols-[minmax(8rem,0.8fr)_minmax(10rem,1.2fr)_1.25rem_minmax(10rem,1.2fr)_minmax(15rem,auto)] lg:items-center lg:gap-4';
+const COLS = 'lg:grid lg:grid-cols-[minmax(6.5rem,0.7fr)_minmax(9rem,1.2fr)_1.25rem_minmax(9rem,1.2fr)_minmax(12rem,auto)] lg:items-center lg:gap-4';
+
+/** 成功是常态，只给一个小绿勾；不一样的那个才带文字小标 */
+export function RunDot({ status }: { status: string }): JSX.Element {
+  const Icon = status === 'success' ? CheckCircle2 : status === 'failed' ? XCircle : status === 'running' ? CircleDot : MinusCircle;
+  return <span role="img" aria-label={RUN[status as keyof typeof RUN]?.[1] ?? status} className={`shrink-0 ${status === 'success' ? 'text-ok' : status === 'failed' ? 'text-bad' : status === 'running' ? 'text-warn' : 'text-muted-foreground'}`}><Icon className="h-4 w-4" aria-hidden /></span>;
+}
 
 function ProjectRow({ p, now, onEnter }: { p: OverviewProject; now: number; onEnter: (id: string, extra?: EnterWith) => void }): JSX.Element {
   const act = rowAction(p); const prod = p.production; const [, mainText] = mainState(p.main?.status);
   return (
-    <li className={`flex min-w-0 flex-col gap-2.5 py-3 pl-5 pr-3 max-sm:px-4 max-sm:py-4 ${COLS}`} data-overview-project={p.id} data-state={p.state}>
-      <button type="button" onClick={() => onEnter(p.id)} className="min-w-0 truncate rounded text-left text-sm font-semibold outline-none hover:underline focus-visible:ring-2 focus-visible:ring-primary/60 max-sm:text-[1.1rem]">{p.name}</button>
-      <Ver label={p.mainBranch} v={p.main?.version} empty="没部署过" meta={p.main?.status === 'running' ? (p.main.deployedAt ? `${relTime(p.main.deployedAt, now)} 部署` : mainText) : mainText} />
+    <li className={`rh-row flex min-h-[3.75rem] min-w-0 items-center gap-3 py-2 pl-3 pr-2 ${COLS}`} data-overview-project={p.id} data-state={p.state}>
+      <span className="flex min-w-0 flex-1 flex-col">
+        <button type="button" onClick={() => onEnter(p.id)} className="rh-hit min-w-0 truncate text-sm font-semibold">{p.name}</button>
+        {/* 手机、窄窗：两行，第二行写从哪一版到哪一版，差多少 */}
+        <span className="truncate text-xs text-muted-foreground lg:hidden"><span className="font-mono">{p.main?.version?.short ?? '-'}</span> → <span className="font-mono">{prod?.version?.short ?? '没发过'}</span> · <span className={act.tone === 'bad' ? 'text-bad' : act.tone === 'ok' ? 'text-ok' : ''}>{act.text}</span></span>
+      </span>
+      <Ver v={p.main?.version} empty="没部署过" meta={p.main?.status === 'running' ? (p.main.deployedAt ? `${relTime(p.main.deployedAt, now)} 部署` : mainText) : mainText} />
       <ArrowRight className="h-4 w-4 text-muted-foreground max-lg:hidden" aria-label="发到" />
-      <Ver label={prod?.name ?? '正式环境'} v={prod?.version} empty="还没发过" meta={prod?.version ? `${relTime(prod.releasedAt, now)} ${prod.releasedBy ?? ''}` : ''} />
-      <span className="flex min-w-0 items-center justify-between gap-3 lg:justify-end">
-        <span className={`line-clamp-2 min-w-0 text-xs max-sm:text-[0.9375rem] ${act.tone === 'bad' ? 'text-bad' : act.tone === 'ok' ? 'text-ok' : 'text-muted-foreground'}`} title={act.text}>{act.text}</span>
-        <Button size="sm" variant={act.primary ? 'default' : 'outline'} className="min-w-[4.5rem] shrink-0 max-sm:h-11 max-sm:text-[1rem]" onClick={() => onEnter(p.id, act.go)} data-action={`row-${p.state}`}>{act.button}</Button>
+      <Ver v={prod?.version} empty="还没发过" meta={prod?.version ? `${relTime(prod.releasedAt, now)} ${prod.releasedBy ?? ''}` : ''} />
+      <span className="flex min-w-0 shrink-0 items-center justify-end gap-3">
+        <span className={`line-clamp-2 min-w-0 text-xs max-lg:hidden ${act.tone === 'bad' ? 'text-bad' : act.tone === 'ok' ? 'text-ok' : 'text-muted-foreground'}`} title={act.text}>{act.text}</span>
+        <Button size="sm" variant={act.primary ? 'tint' : 'soft'} className="min-w-[4.5rem] shrink-0" onClick={() => onEnter(p.id, act.go)} data-action={`row-${p.state}`}>{act.button}</Button>
       </span>
     </li>
   );
 }
 
-function Ver({ label, v, empty, meta }: { label: string; v?: Version; empty: string; meta: string }): JSX.Element {
+function Ver({ v, empty, meta }: { v?: Version; empty: string; meta: string }): JSX.Element {
   return (
-    <span className="flex min-w-0 flex-col text-sm">
-      <span className="flex min-w-0 items-baseline gap-2"><span className="shrink-0 text-xs text-muted-foreground lg:hidden">{label}</span><span className={`shrink-0 text-xs ${v ? 'font-mono' : 'text-muted-foreground'}`}>{v?.short ?? empty}</span><span className="min-w-0 truncate">{v?.subject}</span></span>
-      {meta ? <span className="truncate text-xs text-muted-foreground">{meta}</span> : null}
+    <span className="hidden min-w-0 flex-col lg:flex">
+      <span className="truncate text-sm">{v?.subject ?? empty}</span>
+      <span className="truncate text-xs text-muted-foreground">{v ? <span className="font-mono">{v.short}</span> : null}{v && meta ? ' · ' : ''}{meta}</span>
     </span>
   );
 }
