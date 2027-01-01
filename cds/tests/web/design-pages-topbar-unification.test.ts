@@ -63,6 +63,27 @@ describe('4 个同类设计页大小窗口顶栏统一收口与 375 P0 防回归
     expect(fwCss).toMatch(/\.fw2-more-popover\s*\{[\s\S]*z-index:\s*60;/);
   });
 
+  it('设计草稿页：桌面右上角主按钮对称收敛为「演示 / 退出演示」（导出收进 ...），单击画框激活交互且不改写 scrolling 属性', () => {
+    const boardTsx = read('pages/design-workspace/DesignBoardCanvas.tsx');
+    const boardCss = read('pages/design-workspace/design-board.css');
+    const sharedTs = readFileSync(path.resolve(__dirname, '../../src/shared/design-board.ts'), 'utf8');
+
+    // Desktop Canvas & All-Artifacts topbar: Present is the sole primary CTA, Export lives inside '...' popover
+    expect(boardTsx).toMatch(
+      /data-testid="board-more-tools-popover"[\s\S]*?data-testid="board-open-export-btn"[\s\S]*?<\/details>\s*<button[\s\S]*?className="db-u-btn db-u-btn--primary"\s*data-testid="board-open-present-btn"/,
+    );
+    // Desktop Present topbar: primary exit CTA explicitly reads 「退出演示」
+    expect(boardTsx).toMatch(
+      /data-testid="present-exit-btn"[\s\S]*?<span>退出演示<\/span>/,
+    );
+    // '...' overflow menu stays mounted on all desktop widths so Export is always reachable
+    expect(boardCss).toMatch(/\.db-topbar-more-menu\s*\{\s*position:\s*relative;\s*display:\s*inline-flex;\s*\}/);
+    // Iframe keeps strict sandbox="allow-scripts" without mutating legacy scrolling attribute on interactive toggle
+    expect(boardTsx).toContain('sandbox="allow-scripts"');
+    expect(boardTsx).not.toContain("scrolling={interactive ? 'auto' : 'no'}");
+    expect(sharedTs).toContain('scrollbar-width:none');
+  });
+
   it('项目级零历史新会话工程化能力链路（AGENTS -> 规则 -> 框架 -> 技能）完整接线', () => {
     const repoRoot = path.resolve(__dirname, '../../..');
     const agents = readFileSync(path.join(repoRoot, 'AGENTS.md'), 'utf8');

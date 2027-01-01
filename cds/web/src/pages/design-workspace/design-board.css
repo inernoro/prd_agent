@@ -5713,7 +5713,7 @@ button.db-folder-chip:hover {
 
 .db-topbar-more-menu {
   position: relative;
-  display: none;
+  display: inline-flex;
 }
 
 .db-topbar-more-menu > summary {
@@ -5729,7 +5729,7 @@ button.db-folder-chip:hover {
   top: calc(100% + 0.5rem);
   right: 0;
   z-index: 80;
-  min-width: 13.5rem;
+  min-width: 15.5rem;
   padding: 0.375rem;
   border-radius: 0.75rem;
   background: var(--db-card-bg);
