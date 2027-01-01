@@ -10,6 +10,7 @@ import shutil
 from pathlib import Path
 import subprocess
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
@@ -30,7 +31,12 @@ class StreamTests(unittest.TestCase):
         self.backup.mkdir()
         self.source = self.root / 'source'
         self.lock = self.root / 'source.lock'
-        for setting, value in [('BASE', self.root), ('SOURCE_LOCK', self.lock)]:
+        self.mem = self.root / 'meminfo'
+        self.psi = self.root / 'pressure'
+        self.mem.write_text('MemAvailable: 524288 kB\nSwapFree: 1048576 kB\n')
+        self.psi.write_text('some avg10=5.01 avg60=4.91\nfull avg10=0.03 avg60=0.01\n')
+        monitor = rpc.MEMORY_WATCH.replace('/proc/meminfo', str(self.mem)).replace('/proc/pressure/memory', str(self.psi))
+        for setting, value in [('BASE', self.root), ('SOURCE_LOCK', self.lock), ('MEMORY_WATCH', monitor)]:
             arg = patch.object(rpc, setting, value)
             arg.start()
             self.addCleanup(arg.stop)
@@ -43,6 +49,9 @@ class StreamTests(unittest.TestCase):
         env = patch.dict(os.environ, PATH=str(self.root) + os.pathsep + os.environ['PATH'])
         env.start()
         self.addCleanup(env.stop)
+        alert = patch.object(rpc.syslog, 'syslog')
+        self.alert = alert.start()
+        self.addCleanup(alert.stop)
 
     def send(self):
         out = io.BytesIO()
@@ -102,8 +111,49 @@ class StreamTests(unittest.TestCase):
         for seconds in [90, 30]:
             size = int.from_bytes(wire.getvalue()[:4], 'big')
             payload = gzip.decompress(wire.getvalue()[4:4 + size])
-            self.assertIn(('timeout ' + str(seconds) + ' mongodump').encode(), payload)
+            self.assertIn(('timeout --kill-after=5s ' + str(seconds) + ' mongodump').encode(), payload)
             wire = io.BytesIO(wire.getvalue()[size + 8:])
+
+    def test_memory_gate_refuses_pressure_and_missing_telemetry_before_dump(self):
+        for n, (available, swap, pressure) in enumerate([
+                ('350000', '2097152', '0.10'), ('524288', '0', '0.10'),
+                ('524288', '1048576', '2.01'), ('?', '1048576', '0.00'),
+                ('524288', '1048576', 'n/a')]):
+            self.mem.write_text(f'MemAvailable: {available} kB\nSwapFree: {swap} kB\n')
+            self.psi.write_text(f'full avg10={pressure} avg60=0.50\n')
+            target = self.root / str(n)
+            with self.assertRaises(MemoryError):
+                rpc.stream_snapshot(target, io.BytesIO())
+            self.assertEqual((target / 'failure').read_text(), 'memory-guard\n')
+            self.assertEqual((target / 'status').read_text(), 'failed\n')
+            self.assertFalse(list(target.glob('*.started')))
+            self.assertFalse((target / 'offsite-restored.json').exists())
+        self.assertEqual(self.alert.call_count, 5)
+        self.assertIn('memory-guard', self.alert.call_args.args[1])
+
+    def test_monitor_stops_only_its_child_even_with_a_blocked_output_pipe(self):
+        marker = self.root / 'child'
+        command = rpc.guarded_command(['timeout', '--kill-after=5s', '15', 'bash', '-c',
+            'echo $$ > "$1"; exec yes backup', 'dump', str(marker)])
+        with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as child:
+            for _ in range(150):
+                if marker.is_file() and marker.stat().st_size:
+                    break
+                time.sleep(.02)
+            pid = int(marker.read_text())
+            self.mem.write_text('MemAvailable: 200000 kB\nSwapFree: 2000000 kB\n')
+            self.assertEqual(child.wait(timeout=11), 75)
+            self.assertIn(b'memory-guard: stopping', child.stderr.read())
+            with self.assertRaises(ProcessLookupError):
+                os.kill(pid, 0)
+
+    def test_monitored_pipe_preserves_binary_output_and_failure_code(self):
+        for code in [0, 17]:
+            cmd = rpc.guarded_command(['timeout', '--kill-after=5s', '10', 'bash', '-c',
+                                       r'printf "\\000\\377"; exit "$1"', 'dump', str(code)])
+            proc = subprocess.run(cmd, capture_output=True, timeout=7)
+            self.assertEqual(proc.returncode, code)
+            self.assertEqual(proc.stdout, bytes([0, 255]))
 
     def test_absent_stream_retires_after_grace_without_contending_with_queued_job(self):
         now = offsite.dt.datetime.now(offsite.dt.timezone.utc)
