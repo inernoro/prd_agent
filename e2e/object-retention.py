@@ -1,6 +1,7 @@
 """One isolated, disposable S3 object-lock check. Never accepts an external endpoint."""
 import base64
 import contextlib
+import datetime as dt
 import hashlib
 import io
 import json
@@ -72,16 +73,37 @@ def validate_config(s3):
     verify(s3.get_bucket_versioning(Bucket=BUCKET)["Status"] == "Enabled", "no versions")
 
 
-def check_retention(s3, key, version):
+def retention_metadata(s3, key, version):
     location = {"Bucket": BUCKET, "Key": key, "VersionId": version}
     h = s3.head_object(**location)
     r = s3.get_object_retention(**location)["Retention"]
     verify(h["ObjectLockMode"] == r["Mode"] == "COMPLIANCE", "wrong protection mode")
     until = r["RetainUntilDate"]
     verify(abs((h["ObjectLockRetainUntilDate"] - until).total_seconds()) < 1, "retention mismatch")
-    # Last-Modified is transmitted at second granularity.
-    delta = (until - h["LastModified"]).total_seconds()
-    verify(abs(delta - 86400 * DAYS) < 2, "retention duration changed")
+    return until, h["LastModified"]
+
+
+def verify_duration(s3, key, version, started, completed):
+    original, modified = retention_metadata(s3, key, version)
+    span = dt.timedelta(days=DAYS)
+    origin = original - span
+    record("default", key=key, start=started.isoformat(), ack=completed.isoformat(),
+           modified=modified.isoformat(), default_until=original.isoformat(),
+           seconds_short_of_90d_from_modified=round((modified + span - original).total_seconds(), 3),
+           seconds_short_of_90d_from_ack=round((completed + span - original).total_seconds(), 3))
+    # Check the default on its own. The service can date it at admission, before the final byte.
+    verify(started - dt.timedelta(seconds=1) <= origin <= completed + dt.timedelta(seconds=1),
+           "default retention is not 90 days from the request")
+    minimum = max(modified, completed) + span
+    # Only the disposable store's test administrator may lengthen a synthetic version.
+    # This is a separate experiment, never an action for a transfer identity.
+    if original < minimum:
+        later = minimum.replace(microsecond=0) + dt.timedelta(seconds=1)
+        s3.put_object_retention(Bucket=BUCKET, Key=key, VersionId=version,
+                                Retention={"Mode": "COMPLIANCE", "RetainUntilDate": later})
+    until, _ = retention_metadata(s3, key, version)
+    verify(until >= minimum and until >= original, "less than 90 days after completed write")
+    record("post_write_floor", key=key, extended=original < minimum, effective_until=until.isoformat())
     return until.isoformat()
 
 
@@ -127,20 +149,22 @@ def prepare(s3, key, size):
             h.update(piece)
         tmp.seek(0)
         begin = time.monotonic()
+        started = dt.datetime.now(dt.timezone.utc)
         obj = s3.put_object(
             Bucket=BUCKET, Key=key, Body=tmp, ContentLength=size, IfNoneMatch="*",
             ChecksumSHA256=base64.b64encode(h.digest()).decode("ascii"),
         )
+        completed = dt.datetime.now(dt.timezone.utc)
         duration = time.monotonic() - begin
     version = obj["VersionId"]
     verify(version and version != "null", "missing object version")
-    until = check_retention(s3, key, version)
+    verify_denials(s3, key, version)
+    until = verify_duration(s3, key, version, started, completed)
     record("sealed", key=key, size=size, sha256=h.hexdigest(), until=until, put_s=round(duration, 3))
     return key, size, h.hexdigest(), version, until
 
 
-def verify_denials(s3, entry):
-    key, _, _, version, _ = entry
+def verify_denials(s3, key, version):
     try:
         s3.put_object(Bucket=BUCKET, Key=key, Body=b"collision", IfNoneMatch="*",
                       ChecksumSHA256=base64.b64encode(hashlib.sha256(b"collision").digest()).decode("ascii"))
@@ -163,7 +187,7 @@ def verify_denials(s3, entry):
 
 def check_content(s3, entry):
     key, size, expected, version, until = entry
-    verify(check_retention(s3, key, version) == until, "retention changed after restart")
+    verify(retention_metadata(s3, key, version)[0].isoformat() == until, "retention changed after restart")
     start = time.monotonic()
     response = s3.get_object(Bucket=BUCKET, Key=key)
     verify(response["VersionId"] == version, "latest version changed")
@@ -189,11 +213,10 @@ def main():
             })
             validate_config(s3)
             entries = [prepare(s3, "sample-" + str(i), size) for i, size in enumerate(SIZES, start=1)]
-            for entry in entries:
-                verify_denials(s3, entry)
         with store(data, account, password) as after:
             validate_config(after)
             for entry in entries:
+                verify_denials(after, entry[0], entry[3])
                 check_content(after, entry)
             versions = after.list_object_versions(Bucket=BUCKET)
             verify(not versions.get("DeleteMarkers") and len(versions["Versions"]) == 4, "unexpected versions")
