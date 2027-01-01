@@ -116,6 +116,8 @@ def exercise():
             result = subprocess.run(["python3", SCRIPT, "check-relay", RELAY, gateway, conf, Path.cwd(), OLD])
             assert result.returncode != 0 and get("/api/version")["actualCommit"] == OLD
             handoff("check-relay")
+            # A destination turn must not block retirement of the old pool.
+            mongo(f"db.chat_agent_sessions.insertOne({{RunningTurnId:'queued', RunningTurnRelayId:'{RELAY}'}})")
             with urllib.request.urlopen("http://" + http + "/api/slow", timeout=15) as response:
                 assert response.read(1) == b"x"
                 switch(RELAY + ".conf")
@@ -126,7 +128,7 @@ def exercise():
             assert get("/api/version")["actualCommit"] == NEW
             compose("up", "-d", "--force-recreate", "--no-deps", *APPS)
             handoff("ready")
-            mongo("db.chat_agent_sessions.insertOne({DeploymentSlug:null, RunningTurnId:'queued'})")
+            mongo("db.chat_agent_sessions.insertOne({DeploymentSlug:null, RunningTurnId:'new-permanent'})")
             switch("_standalone.conf")
             with concurrent.futures.ThreadPoolExecutor() as retiring:
                 pending = retiring.submit(handoff, "rotate")

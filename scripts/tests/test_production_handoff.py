@@ -60,6 +60,7 @@ class ReleaseWiring(unittest.TestCase):
         env = new["services"][RELAY + "-api"]["environment"]
         self.assertEqual(env["Deployment__SharedScheduledWorkEnabled"], "false")
         self.assertEqual(env["Deployment__ReleaseRelay"], "true")
+        self.assertEqual(env["Deployment__ReleaseRelayId"], RELAY)
         self.assertEqual(env["DesignRuntime__OpenDesign__BaseUrl"], f"http://{RELAY}-design-opendesign:8093")
         for name in ["llmgw-serve", "llmgw-serve-b"]:
             self.assertEqual(new["services"][f"{RELAY}-{name}"]["environment"]
@@ -124,11 +125,13 @@ class ReleaseWiring(unittest.TestCase):
             (Path(root) / "containers.json").write_text(json.dumps({"mongodb": {"id": "data"}}))
             mongo = Mock(side_effect=results)
             script.return_value = {"run_mongosh": mongo, "resolve_connection": Mock(), "default_runner": Mock()}
-            roll.wait_turns(Path(root), 10)
+            roll.wait_turns(Path(root), 10, None)
             self.assertIn("DeploymentSlug:null", mongo.call_args.args[1][1])
+            self.assertIn("RunningTurnRelayId:null", mongo.call_args.args[1][1])
             for _ in range(3):
                 with self.assertRaisesRegex(RuntimeError, "对话"):
-                    roll.wait_turns(Path(root), 10)
+                    roll.wait_turns(Path(root), 10, RELAY)
+                self.assertIn('RunningTurnRelayId:"' + RELAY + '"', mongo.call_args.args[1][1])
 
     def test_failed_new_relay_cannot_veto_restoring_the_last_good_version(self):
         route = DEPLOY[DEPLOY.index("route_to_relay() {"):DEPLOY.index("reload_active_gateway() {")]

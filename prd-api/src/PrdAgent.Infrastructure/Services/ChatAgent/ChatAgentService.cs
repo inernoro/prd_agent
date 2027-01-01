@@ -1,6 +1,7 @@
 using PrdAgent.Core.Security;
 using System.Text;
 using System.Text.Json;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using MongoDB.Driver;
@@ -29,6 +30,7 @@ public sealed class ChatAgentService : IChatAgentService
     private readonly IChatAgentOneOffRunRegistry _oneOffRuns;
     private readonly IOptionsMonitor<ChatAgentOptions> _options;
     private readonly ILogger<ChatAgentService> _logger;
+    private readonly string? _releaseRelayId;
 
     public ChatAgentService(
         MongoDbContext db,
@@ -38,7 +40,8 @@ public sealed class ChatAgentService : IChatAgentService
         IChatAgentOneOffRunRegistry oneOffRuns,
         IOptionsMonitor<ChatAgentOptions> options,
         ILogger<ChatAgentService> logger,
-        PrdAgent.Core.Interfaces.ITaskExecutionCoordinator? taskExecutions = null)
+        PrdAgent.Core.Interfaces.ITaskExecutionCoordinator? taskExecutions = null,
+        IConfiguration? configuration = null)
     {
         _taskExecutions = taskExecutions;
         _db = db;
@@ -48,6 +51,7 @@ public sealed class ChatAgentService : IChatAgentService
         _oneOffRuns = oneOffRuns;
         _options = options;
         _logger = logger;
+        _releaseRelayId = configuration?["Deployment:ReleaseRelayId"];
     }
 
     // ──────────────────────────────────────────────────────────────
@@ -233,6 +237,11 @@ public sealed class ChatAgentService : IChatAgentService
         var titleUpdate = Builders<ChatAgentSession>.Update
             .Set(s => s.RunningTurnId, turnId)
             .Set(s => s.UpdatedAt, DateTime.UtcNow);
+        // 与占用轮次在同一条原子更新里写入，排空不会把新组刚接到的对话算给旧组。
+        if (scope == null)
+            titleUpdate = string.IsNullOrEmpty(_releaseRelayId)
+                ? titleUpdate.Unset(s => s.RunningTurnRelayId)
+                : titleUpdate.Set(s => s.RunningTurnRelayId, _releaseRelayId);
         if (session.Title == "新会话")
         {
             var title = trimmed.Length > _options.CurrentValue.TitleLength
@@ -807,6 +816,7 @@ public sealed class ChatAgentService : IChatAgentService
             & Builders<ChatAgentSession>.Filter.Eq(s => s.RunningTurnId, turnId),
             Builders<ChatAgentSession>.Update
                 .Set(s => s.RunningTurnId, (string?)null)
+                .Unset(s => s.RunningTurnRelayId)
                 .Set(s => s.RunningTurnStartSeq, (long?)null)
                 .Set(s => s.UpdatedAt, DateTime.UtcNow),
             cancellationToken: ct);

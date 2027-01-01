@@ -15,6 +15,17 @@ namespace PrdAgent.Api.Tests.Services;
 public class BackgroundTaskAdmissionTests
 {
     [Fact]
+    public void Handoff_LegacyAndPermanentTurnsDoNotClaimRelayOwnership()
+    {
+        var session = new PrdAgent.Core.Models.ChatAgentSession { RunningTurnId = "queued" };
+        session.ToBsonDocument().Contains("RunningTurnRelayId").ShouldBeFalse();
+        session.RunningTurnRelayId = "maprelay-0123456789abcdef";
+        var document = session.ToBsonDocument();
+        document["RunningTurnRelayId"].AsString.ShouldBe(session.RunningTurnRelayId);
+        document["RunningTurnId"].AsString.ShouldBe("queued");
+    }
+
+    [Fact]
     public void ReleaseRelay_DoesNotClaimSharedRunsOrReconcileTheActiveServersTurns()
     {
         var config = new ConfigurationBuilder().AddInMemoryCollection().Build();
