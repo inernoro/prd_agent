@@ -1419,10 +1419,11 @@ class VideoAttachmentTests(unittest.TestCase):
         # 5) 紧凑 80px 吸顶条 + 桌面端账本页签栏 sticky top:var(--vw-pinned-offset,0px) 零遮挡（移动端不吸顶避免覆盖导航）+ 吸顶步骤菜单向下展开不被裁切
         self.assertIn("--vw-pinned-offset", html_out)
         self.assertIn("@media(min-width:781px){.dc-tabbar{position:sticky;top:var(--vw-pinned-offset,0px);z-index:40}}", html_out)
+        self.assertIn(".hero-top .metric-grid{display:flex;flex-wrap:wrap;gap:4px;margin:0;align-items:center;flex:0 1 auto;min-width:0;max-width:100%}", html_out)
         self.assertIn(".vw-vtools{display:inline-flex;flex-wrap:wrap;align-items:center;gap:5px;margin-left:auto;flex:0 1 auto;min-width:0;max-width:100%}", html_out)
         self.assertIn(".vw-scrubber-meta,.vw-vtools{flex:1 1 100%;width:100%;max-width:100%;min-width:0;margin-left:0;flex-wrap:wrap;justify-content:flex-start}", html_out)
-        self.assertIn(".vw-steps-menu{position:static}", html_out)
-        self.assertIn(".vw-steps-pop{left:8px;right:8px;width:auto;max-width:none}", html_out)
+        self.assertIn(".vw-steps-menu{position:static;flex-shrink:0}", html_out)
+        self.assertIn(".vw-steps-pop{position:absolute;right:8px;left:auto;bottom:calc(100% + 8px);z-index:95;width:min(340px,calc(100% - 16px))", html_out)
         self.assertIn(".vw-video-shell.is-pinned .vw-steps-pop,.vw-video-shell.is-pinned .vw-seg-tooltip{top:calc(100% + 8px);bottom:auto}", html_out)
         self.assertIn("overflow:visible;background:var(--dw-pane)", html_out)
         # 6) 首个章节起点 > 0（例如带显式开场卡或前置过渡）时，首段进度轨仍从 0.00 起覆盖全片，确保 0..first_chapter 可回拖定位
