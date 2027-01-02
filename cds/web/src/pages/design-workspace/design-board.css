@@ -7532,7 +7532,7 @@ button.db-folder-chip:hover {
 }
 
 .db-curtain-pair-track {
-  justify-content: center;
+  justify-content: safe center;
 }
 
 .db-curtain-pair-card {

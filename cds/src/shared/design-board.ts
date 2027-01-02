@@ -5464,14 +5464,23 @@ export function renderBoardReviewDocumentHtml(
     const coverH = 500;
     const target = pickBoardCoverTarget(board);
     if (target.kind === 'pair') {
-      const fw = Math.max(200, Math.round(target.after.width || target.before.width || 1440));
-      const fh = Math.max(200, Math.round(target.after.height || target.before.height || 900));
-      const isPhone = fw <= 480;
-      const scale = isPhone
+      const beforeW = Math.max(200, Math.round(target.before.width || 1440));
+      const beforeH = Math.max(200, Math.round(target.before.height || 900));
+      const afterW = Math.max(200, Math.round(target.after.width || 1440));
+      const afterH = Math.max(200, Math.round(target.after.height || 900));
+      const fw = Math.max(beforeW, afterW);
+      const fh = Math.max(
+        Math.ceil(beforeH * (fw / beforeW)),
+        Math.ceil(afterH * (fw / afterW)),
+      );
+      const isPhone = beforeW <= 480 && afterW <= 480;
+      const boxScale = isPhone
         ? Math.min((coverH - 36) / fh, (coverW - 120) / fw)
         : coverW / fw;
-      const scaledW = Math.max(1, Math.round(fw * scale));
-      const scaledH = Math.max(1, Math.round(fh * scale));
+      const scaledW = isPhone ? Math.max(1, Math.round(fw * boxScale)) : coverW;
+      const scaledH = isPhone ? Math.max(1, Math.round(fh * boxScale)) : coverH;
+      const beforeScale = scaledW / beforeW;
+      const afterScale = scaledW / afterW;
       const beforeSrc = escapeHtmlAttr(resolveBoardFrameSrcDoc(target.before));
       const afterSrc = escapeHtmlAttr(resolveBoardFrameSrcDoc(target.after));
       const darkBackdrop = Boolean(extractBoardFramePreviewMeta(target.after).dark);
@@ -5479,14 +5488,15 @@ export function renderBoardReviewDocumentHtml(
       const frameBoxStyle = isPhone
         ? `position:relative;width:${scaledW}px;height:${scaledH}px;border-radius:18px;overflow:hidden;box-shadow:0 10px 28px rgba(0,0,0,${darkBackdrop ? '0.52' : '0.16'}),0 0 0 1px rgba(${darkBackdrop ? '255,255,255,0.14' : '28,25,23,0.12'});`
         : `position:relative;width:${coverW}px;height:${coverH}px;overflow:hidden;`;
-      const iframeStyle = `position:absolute;top:0;left:0;width:${fw}px;height:${fh}px;border:0;transform:scale(${Number(scale.toFixed(6))});transform-origin:0 0;background:${darkBackdrop ? '#12151d' : '#ffffff'};`;
+      const beforeIframeStyle = `position:absolute;top:0;left:0;width:${beforeW}px;height:${beforeH}px;border:0;transform:scale(${Number(beforeScale.toFixed(6))});transform-origin:0 0;background:${darkBackdrop ? '#12151d' : '#ffffff'};`;
+      const afterIframeStyle = `position:absolute;top:0;left:0;width:${afterW}px;height:${afterH}px;border:0;transform:scale(${Number(afterScale.toFixed(6))});transform-origin:0 0;background:${darkBackdrop ? '#12151d' : '#ffffff'};`;
       return {
         width: coverW,
         height: coverH,
         html: `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"/><style>*{box-sizing:border-box}html,body{margin:0;width:${coverW}px;height:${coverH}px;overflow:hidden;background:${outerBg};display:flex;align-items:${isPhone ? 'center' : 'flex-start'};justify-content:center;}</style></head><body>
           <div style="${frameBoxStyle}">
-            <div style="position:absolute;inset:0;clip-path:inset(0 50% 0 0);"><iframe sandbox="allow-scripts" referrerpolicy="no-referrer" scrolling="no" srcdoc="${beforeSrc}" style="${iframeStyle}"></iframe></div>
-            <div style="position:absolute;inset:0;clip-path:inset(0 0 0 50%);"><iframe sandbox="allow-scripts" referrerpolicy="no-referrer" scrolling="no" srcdoc="${afterSrc}" style="${iframeStyle}"></iframe></div>
+            <div style="position:absolute;inset:0;clip-path:inset(0 50% 0 0);"><iframe sandbox="allow-scripts" referrerpolicy="no-referrer" scrolling="no" srcdoc="${beforeSrc}" style="${beforeIframeStyle}"></iframe></div>
+            <div style="position:absolute;inset:0;clip-path:inset(0 0 0 50%);"><iframe sandbox="allow-scripts" referrerpolicy="no-referrer" scrolling="no" srcdoc="${afterSrc}" style="${afterIframeStyle}"></iframe></div>
             <div style="position:absolute;top:0;bottom:0;left:50%;width:2px;margin-left:-1px;background:#e05d26;box-shadow:0 0 0 1px rgba(255,255,255,0.72),0 2px 10px rgba(0,0,0,0.28);z-index:5;"></div>
           </div>
         </body></html>`,
