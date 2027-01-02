@@ -170,7 +170,7 @@ export function nextStep(data: HubData): { kind: NextKind; tone: Tone; text: str
   }
   const pick = mainCandidate(data);
   if (!pick) return { kind: 'deploy-main', tone: 'warn', text: `${branch} 还没在 CDS 上跑起来。先部署它，跑起来的那一版才能发。`, button: `去部署 ${branch}` };
-  if (prod.commit === pick.sha) return { kind: 'none', tone: 'ok', text: `正式环境和 ${branch} 现在是同一版，没有要发的。`, button: '', commit: pick.sha, ahead: 0 };
+  if (prod.commit === pick.sha) return { kind: 'none', tone: 'ok', text: data.main?.commit === pick.sha ? `正式环境和 ${branch} 现在是同一版，没有要发的。` : `正式环境已经是能发的最新一版。${branch} ${data.main?.commit ? '现在跑的那版还发不了' : '还没在 CDS 上跑起来'}。`, button: '', commit: pick.sha, ahead: 0 };
   const ahead = newerBy(data, pick.sha, prod.commit);
   if (failing(prod) && prod.lastFailure!.commit === pick.sha) return { kind: 'retry', tone: 'bad', text: `上次没发成：${prod.lastFailure!.reason}。${prod.commit ? '正式环境还是旧版。' : ''}`, button: '再发一次', commit: pick.sha, ahead };
   const text = !prod.commit ? '已经接上，这是第一次发布。' : ahead === undefined ? '两边不是同一版，算不出差几个提交。' : ahead > 0 ? `有 ${ahead} 个提交还没到正式环境。` : `正式环境比 ${branch} 现在跑的还新，发过去会退回 ${-ahead} 个提交。`;

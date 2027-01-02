@@ -523,6 +523,24 @@ for (const width of [1440, 390]) {
     expect(fixture.writes).toEqual([]);
   });
 
+  test(`${width} 发布中心首页：总览返回不完整时给出重试，不让整页崩掉`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await installOperationsFixtures(page);
+    let reads = 0;
+    await page.route('**/api/releases/overview', async route => {
+      reads++;
+      if (reads === 1) await route.fulfill({ json: {} });
+      else await route.fallback();
+    });
+    await page.goto('http://127.0.0.1:5273/release-center');
+    const failure = page.getByRole('alert').filter({ hasText: '读不到各项目的发布状态' });
+    await expect(failure).toContainText('返回的内容不完整');
+    await expect(page.getByRole('combobox', { name: '项目', exact: true })).toBeVisible();
+    await failure.getByRole('button', { name: '重试', exact: true }).click();
+    await expect(page.locator(`[data-overview-project="${target.projectId}"]`)).toBeVisible();
+    await expect(failure).toHaveCount(0);
+  });
+
   test(`${width} 发布中心首页：项目列表失败后重试在原页面恢复`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 });
     const fixture = await installOperationsFixtures(page);
@@ -554,9 +572,8 @@ for (const width of [1440, 390]) {
 
 async function openProjectReleaseConsole(page: Page) {
   await expect(page).toHaveURL(/\/release-center/);
-  const matrix = page.locator('section').filter({ has: page.getByRole('heading', { name: '全部项目环境矩阵', exact: true }) });
-  await expect(matrix).toBeVisible();
-  await matrix.getByRole('button').filter({ has: page.getByText(targetName, { exact: true }) }).click();
+  await expect(page.getByRole('heading', { name: '把 main 发布到正式环境', exact: true })).toBeVisible();
+  await page.locator(`[data-overview-project="${target.projectId}"]`).getByRole('button', { name: '窄屏样例项目', exact: true }).click();
   await expect.poll(() => new URL(page.url()).searchParams.get('project')).toBe(target.projectId);
   await openReleaseSettings(page);
   await expect(page.getByRole('region', { name: '全部环境', exact: true })).toBeVisible();

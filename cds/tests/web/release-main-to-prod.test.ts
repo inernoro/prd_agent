@@ -27,6 +27,13 @@ describe('main → 正式环境：现在该做什么', () => {
     expect(nextStep(hub([prod()], { main: { branchId: 'b', status: 'building', commit: sha('c') }, versions: [version('c', false), version('b'), version('a')] }))).toMatchObject({ kind: 'release', commit: sha('b'), ahead: 1 });
     expect(nextStep(hub([prod()], { main: undefined, versions: [version('c', false)] })).kind).toBe('deploy-main');
   });
+  it('main 没跑起来时不说「和 main 是同一版」', () => {
+    const idle = nextStep(hub([prod({ commit: sha('c') })], { main: undefined }));
+    expect(idle).toMatchObject({ kind: 'none', text: expect.stringContaining('还没在 CDS 上跑起来') });
+    expect(idle.text).not.toContain('同一版');
+    const broken = nextStep(hub([prod({ commit: sha('b') })], { main: { branchId: 'b', status: 'error', commit: sha('c') }, versions: [version('c', false), version('b')] }));
+    expect(broken.text).toContain('现在跑的那版还发不了');
+  });
   it('在发、等批准、上次失败，各有各的动作；计划中的不挡着现在发', () => {
     const activity = (state: string) => ({ activity: { state, orderId: 'o', by: 'user:1:lin', commit: sha('c'), wave: 1, waveCount: 1 } });
     expect(nextStep(hub([prod(activity('running'))])).kind).toBe('watch');

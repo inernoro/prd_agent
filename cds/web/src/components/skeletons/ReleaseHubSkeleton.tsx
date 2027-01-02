@@ -1,3 +1,6 @@
+/** 页面正文的外层留白。代码包加载、数据加载、真实内容三段共用，少一处就会左右跳一下 */
+export const RELEASE_HUB_ROOT = 'flex min-w-0 flex-col gap-3 px-[var(--cds-main-px)] pb-4 pt-[var(--cds-main-pt)]';
+
 /** 发布中心的骨架：和加载完成后的概览一致（一排切换、左边主卡片、右边环境列表；手机上是主卡片加一组行）。 */
 export function ReleaseHubSkeleton(): JSX.Element {
   const card = 'cds-bl-card min-w-0 rounded-[0.875rem] p-4';

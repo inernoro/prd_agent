@@ -301,6 +301,16 @@ const EXACT = {
     branches: [], orders: [], rules: [], attention: [], recent: [],
     stats: { windowDays: 30, total: 0, failed: 0, ratio: null, recoveryP50Ms: null },
   },
+  // 发布中心「全部项目」（GET /api/releases/overview）。形状以 src/services/release-overview.ts 为准。
+  '/api/releases/overview': {
+    now: '2026-01-01T00:00:00.000Z', unreadable: [],
+    projects: [{
+      id: PROJECT_ID, name: project.name, mainBranch: 'main', state: 'behind', others: 0,
+      main: { status: 'running', deployedAt: '2026-01-01T00:00:00.000Z', releasable: true, version: { sha: '1'.repeat(40), short: '1111111', subject: '合成新版本' } },
+      production: { id: 'fixture-hub-target', name: 'fixture-hub-environment', health: 'healthy', version: { sha: '0'.repeat(40), short: '0000000', subject: '合成版本' }, releasedAt: '2026-01-01T00:00:00.000Z', releasedBy: 'fixture', behind: 1 },
+    }],
+    recent: [{ runId: 'fixture-hub-run', projectId: PROJECT_ID, project: project.name, env: 'fixture-hub-environment', short: '0000000', at: '2026-01-01T00:00:00.000Z', by: 'fixture', status: 'success' }],
+  },
   '/api/deployment-runs': { runs: [] },
   '/api/deployment-versions': { versions: [] },
 };
