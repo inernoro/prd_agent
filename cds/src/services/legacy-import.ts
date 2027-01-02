@@ -114,12 +114,13 @@ function inventory(): Physical[] {
   return all;
 }
 
-export function importLegacyData(action: string, owner: ImportOwner, repo: string, source: string, target: string, token?: string) {
+export function importLegacyData(action: string, owner: ImportOwner, repo: string, source: string, target: string, token?: string, runtimeRepo = repo) {
   requireFact(process.getuid?.() === 0 && process.platform === 'linux', '请由 Linux 宿主机管理员在维护窗口执行');
   requireFact(['plan','apply','verify','rollback'].includes(action) &&
     Object.values(owner).every(k => /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/.test(k)) &&
     /^\/[\w./-]+$/.test(target) && path.resolve(target) === target, '请核对动作、归属和容器路径');
   directory(repo);
+  directory(runtimeRepo);
   requireFact(legacySource(repo, source), '只接受平台缓存根下独立的旧业务目录');
   requireFact(!CACHE_CATALOG.some(c => c.hostSubdir === path.basename(source) || c.containerPath === target),
     '构建缓存不可作为持久数据导入，请核对目录用途');
@@ -161,7 +162,7 @@ export function importLegacyData(action: string, owner: ImportOwner, repo: strin
       return v.CreatedAt as string;
     };
     const fence = () => {
-      const owners = checkConsumers(inventory(), owner, computeCdsInstanceId(repo), source, target, action === 'apply' && !row || action === 'rollback', name, !!row);
+      const owners = checkConsumers(inventory(), owner, computeCdsInstanceId(runtimeRepo), source, target, action === 'apply' && !row || action === 'rollback', name, !!row);
       requireFact(!fs.readFileSync('/proc/self/mountinfo','utf8').split('\n').some(line => {
         const m = line.split(' ')[4]?.replace(/\\([0-7]{3})/g, (_,digits) => String.fromCharCode(parseInt(digits,8)));
         return m === source || m?.startsWith(source + '/') || m === mountpoint || m?.startsWith(mountpoint + '/');
@@ -170,7 +171,7 @@ export function importLegacyData(action: string, owner: ImportOwner, repo: strin
     };
     const consumers = fence();
     const original = scanData(source);
-    const confirmation = fingerprint([owner, repo, source, target, daemonId, original, consumers]);
+    const confirmation = fingerprint([owner, repo, runtimeRepo, source, target, daemonId, original, consumers]);
     const evidence = { ...original, confirmation, scope: binding.scope, volume: name };
     if (action === 'plan') return { ...evidence, volume: row?.name, active: !!row };
     if (row) {

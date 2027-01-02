@@ -45,6 +45,7 @@ function fixture(repoRoot='/controller') {
       ...(i ? {lastStopSource:'cds',lastStoppedAt:new Date(Date.now()-120_000).toISOString()}
         : {ciImageStatus:'failed',ciTargetSha:sha})};
   });
+  let exit = 255;
   const apps = native.filter(n=>n.labels['cds.type']==='app');
   let durable = '', busy = false, dbReady = true;
   const ok = (stdout:string) => ({exitCode:0,stdout,stderr:''});
@@ -55,11 +56,11 @@ function fixture(repoRoot='/controller') {
         return ok(native.filter(n=>n.labels['cds.type']===(app?'app':'infra')).map(n=>
           [n.Name.slice(1),n.status,Object.entries(n.labels).map(k=>k.join('=')).join(','),n.Id].join('|')).join('\n'));
       }
-      if (cmd.includes('.Name}}|{{.State.ExitCode')) return ok(apps.filter(n=>n.status==='exited').map(n=>n.Name+'|255|false|'+finished).join('\n'));
+      if (cmd.includes('.Name}}|{{.State.ExitCode')) return ok(apps.filter(n=>n.status==='exited').map(n=>n.Name+'|'+exit+'|false|'+finished).join('\n'));
       const n = native.find(n=>cmd.endsWith(' '+n.Id) || cmd.endsWith(' '+n.Name.slice(1)));
       if (!n) throw Error(cmd);
       if (cmd.startsWith('docker container inspect')) return ok(JSON.stringify(n));
-      return ok([n.Id,n.Name,n.status,255,false,finished,...['managed','type','instance','project.id','branch.id','profile.id'].map(k=>n.labels['cds.'+k])].join('|'));
+      return ok([n.Id,n.Name,n.status,exit,false,finished,...['managed','type','instance','project.id','branch.id','profile.id'].map(k=>n.labels['cds.'+k])].join('|'));
     },
     async execOwnedOperation(cmd:string,{beforeStart}:any) {
       beforeStart();
@@ -70,7 +71,7 @@ function fixture(repoRoot='/controller') {
     },
   };
   const stateService = {
-    getAllBranches:()=>branches, getBranch:(id:string)=>branches.find(b=>b.id===id),
+    getCacheRepoRoot:()=>repoRoot,getAllBranches:()=>branches, getBranch:(id:string)=>branches.find(b=>b.id===id),
     getProject:(id:string)=>projects.find(p=>p.id===id),getProjects:()=>projects,
     getInfraServices:()=>infra,getInfraServicesForProject:(id:string)=>infra.filter(d=>d.projectId===id),
     getEffectiveProfilesForBranch:(b:any)=>profiles.map(p=>({...p,projectId:b.projectId})),
@@ -83,7 +84,7 @@ function fixture(repoRoot='/controller') {
     reconcileHostRebootBranch,shouldPruneDeletedBranchStartupResidue,os:{uptime:()=>Math.max(0,(Date.now()-boot)/1000)},
     containerService:Object.assign(Object.create(ContainerService.prototype),{shell,
       waitForReadiness:async(port:number)=>dbReady || !infra.some(d=>d.hostPort===port)}),
-    config:{mode:'scheduler',repoRoot},shutdownInProgress:false,isSelfUpdateDraining:()=>false,
+    config:{mode:'scheduler',repoRoot:'/runtime-override'},shutdownInProgress:false,isSelfUpdateDraining:()=>false,
     isPreviewInstance:()=>false,migratedProfile:(p:any)=>p,computeCdsInstanceId:()=>'host',DEPLOYMENT_RUN_TERMINAL_STATUSES:new Set(),
     branchOperationCoordinator:{getActiveOperations:()=>[]},beginBackgroundBranchOperation:()=>({assertCurrent:vi.fn()}),
     completeBackgroundBranchOperation:vi.fn(),activeServerEventLogStore:{record:vi.fn()},branchEvents:{emitEvent:vi.fn()},
@@ -93,11 +94,12 @@ function fixture(repoRoot='/controller') {
   const worker = () => new Function(...Object.keys(deps),script)(...Object.values(deps));
   return {apps,starts,projects,get branches(){return branches;},boot,worker,
     busy:(value:boolean)=>busy=value,db:(value:boolean)=>dbReady=value,
-    async reboot() {
+    async reboot(crashOnly=false) {
       await worker().tick();
       await worker().tick();
       branches=JSON.parse(durable);
-      for (const n of apps) n.status='exited';
+      if (crashOnly) { exit=1; apps[1].status='exited'; }
+      else for (const n of apps) n.status='exited';
       vi.spyOn(Date,'now').mockReturnValue(boot+45_000);
       await worker().boot();
     }};
@@ -118,7 +120,19 @@ describe('持久化运行证据与主机重启恢复',()=>{
       expect(t.branches.map(b=>b.status)).toEqual(['running','running']);
     } finally {vi.restoreAllMocks();}
   });
-  it('旧目录只允许精确目录表或原业务声明，部分替换后的在役兄弟服务也可登记',async()=>{
+  it('已登记服务普通崩溃后重启控制面，保留原崩溃归因与自动恢复',async()=>{
+    const t=fixture();
+    try {
+      await t.reboot(true);
+      expect(t.branches[0].lastStopSource).toBe('crash');
+      await t.worker().tick();
+      await t.worker().tick();
+      expect(t.starts).toEqual(['/cds-alpha-main-api']);
+      expect(t.branches[0].services.api.previewRecovery.phase).toBe('observing');
+      expect(t.branches[0].status).toBe('running');
+    } finally {vi.restoreAllMocks();}
+  });
+  it('运行仓库根覆盖不改变缓存根，旧目录只允许精确目录表或原业务声明，部分替换后的在役兄弟服务也可登记',async()=>{
     const root=fs.mkdtempSync(path.join(fs.realpathSync(process.cwd()),'.boot-test-'));
     try {
       const repo=path.join(root,'Demo_Host'),base=path.join(repo,'.cds-cache','demo-host');

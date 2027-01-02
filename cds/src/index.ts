@@ -205,7 +205,7 @@ import { pendingDeployRoute, pendingDeployBody } from './services/branch-operati
 import './load-env.js';
 import { parseCsv } from './util/parse-csv.js';
 import type { BranchEntry, BuildProfile } from './types.js';
-import { bootExit, enrolled, enrollMain, mainCandidate, mainOrder, proofFor, verifyMainStart } from './services/main-recovery.js';
+import { bootExit, enrolled, enrollMain, mainCandidate, mainOrder, proofFor, verifyCrashRuntime, verifyMainStart } from './services/main-recovery.js';
 import { combinedOutput } from './types.js';
 import { backfillReportReadScope } from './services/connection/pairing-service.js';
 import { withAlarmDeliveryHistory } from './services/alarm-delivery-history.js';
@@ -4850,7 +4850,7 @@ janitorService.setRemoveFn(async id => {
         return migratedProfile(stateService.resolvePublishedProfileStorage(branch,p),branch,config.storageInstanceId);
       });
       const host = () => ({ shell, instance, network:stateService.getProject(branch.projectId)?.dockerNetwork || config.dockerNetwork,
-        repo:config.repoRoot, storageInstanceId:config.storageInstanceId, births: stateService.storageBirthRequirements.bind(stateService) });
+        repo:stateService.getCacheRepoRoot(), storageInstanceId:config.storageInstanceId, births: stateService.storageBirthRequirements.bind(stateService) });
       const probe = (port:number, p?:BuildProfile) => containerService.waitForReadiness(port,
         { ...(p ? p.readinessProbe : {noHttp:true}), timeoutSeconds:3, intervalSeconds:1 });
       const services = main ? mainOrder(branch,stateService.getEffectiveProfilesForBranch(branch).map(p => resolveEffectiveProfile(p,branch)))
@@ -4879,7 +4879,9 @@ janitorService.setRemoveFn(async id => {
             }
             continue;
           }
-          const proof = main && proofFor(branch,svc);
+          const registered = main && proofFor(branch,svc);
+          const ordinaryCrash = registered && (safeExit(found) || (found.running && branch.lastStopSource === 'crash'));
+          const proof = !ordinaryCrash && registered;
           const verified = () => {
             if (!proof || proofFor(branch,svc)?.proof !== proof.proof || !available()) return false;
             const p = profiles().find(a => a.id === profileId);
@@ -4887,7 +4889,7 @@ janitorService.setRemoveFn(async id => {
           };
           const boot = proof && Date.now() - os.uptime() * 1000;
           await healPreviewService(branch, svc, found, {
-            eligible: proof ? verified : eligible,
+            eligible: proof ? verified : main ? available : eligible,
             bootExit: proof && boot ? row => bootExit(row,boot,proof.at) : undefined,
             acquire: () => beginBackgroundBranchOperation({
               branchId: branch.id, kind: 'auto-restart', trigger: 'system', actor: 'auto-restart',
@@ -4934,7 +4936,11 @@ janitorService.setRemoveFn(async id => {
             inspect: id => inspectOwnedRuntime(cmd => shell.exec(cmd, { timeout: 5000, executionLane: 'observation' }),
               id, branch, profileId, instance),
             start: async (id, beforeStart) => {
-              if (proof) {
+              if (ordinaryCrash) {
+                const p = profiles().find(a => a.id === profileId);
+                if (!p || !await verifyCrashRuntime(host(),branch,svc,p)) throw Error('main-runtime-unconfirmed');
+                beforeStart();
+              } else if (proof) {
                 const current = profiles();
                 const p = current.find(a => a.id === profileId);
                 if (!p || !await verifyMainStart(host(),branch,svc,p,current,

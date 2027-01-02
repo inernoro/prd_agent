@@ -4,7 +4,8 @@ import { Router } from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { StateService } from '../services/state.js';
-import type { IShellExecutor } from '../types.js';
+import type { BuildProfile, IShellExecutor } from '../types.js';
+import { activeImports } from '../services/legacy-data.js';
 import { combinedOutput } from '../types.js';
 import { retireGeneratedCatalogCaches, mergeRetiredCatalogCaches } from '../services/cache-catalog.js';
 
@@ -67,8 +68,18 @@ function cacheNameFromPath(hostPath: string): string {
 export function createCacheRouter(deps: CacheRouterDeps): Router {
   const { stateService, shell } = deps;
   const router = Router();
-  const retainedNames = () => new Set(stateService.getBuildProfiles().flatMap(p =>
-    (p.cacheMounts || []).filter(m => !m.storage && m.hostPath).map(m => path.basename(m.hostPath))));
+  const retainedNames = () => {
+    const state = stateService.getState?.();
+    const profiles: Partial<BuildProfile>[] = [...stateService.getBuildProfiles()];
+    for (const branch of Object.values(state?.branches || {})) {
+      profiles.push(...(branch.extraProfiles || []), ...Object.values(branch.profileOverrides || {}));
+    }
+    const names = new Set(activeImports(state?.storageInstanceId).map(row => path.basename(row.source)));
+    for (const p of profiles) for (const m of p.cacheMounts || []) {
+      if (!m.storage && m.hostPath) names.add(path.basename(m.hostPath));
+    }
+    return names;
+  };
   const retained = (name: string) => retainedNames().has(name);
 
   /**

@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
+import { createCacheRouter } from '../../src/routes/cache.js';
 import { computeCdsInstanceId } from '../../src/services/orphan-container-reaper.js';
 import { checkConsumers, importLegacyData, scanData } from '../../src/services/legacy-import.js';
 import { activeImports, legacySource, migratedProfile, type ImportOwner } from '../../src/services/legacy-data.js';
@@ -73,6 +74,27 @@ afterEach(()=>{
 });
 
 describe('管理员离线导入旧目录',()=>{
+  it('运行根只控制实例标签，缓存目录仍由原始仓库根确定',()=>{
+    const runtime=path.join(root,'runtime');
+    fs.mkdirSync(runtime);
+    labels['cds.instance']=computeCdsInstanceId(runtime);
+    expect(()=>run('plan')).toThrow();
+    expect(importLegacyData('plan',owner,repo,source,target,undefined,runtime)).toMatchObject({files:1,active:false});
+  });
+  it('分支独有服务与覆盖声明阻止缓存清理、导出和导入，无需监听端口',async()=>{
+    const stateService={getBuildProfiles:()=>[],getState:()=>({branches:{
+      demo:{extraProfiles:[{cacheMounts:[{hostPath:source}]}],profileOverrides:{api:{cacheMounts:[{hostPath:'other'}]}}}
+    }})};
+    const shell={exec:vi.fn()};
+    const router=createCacheRouter({stateService,shell} as any);
+    for (const name of ['payload','other']) for (const op of ['purge','export','import']) {
+      const handle=router.stack.find(layer=>layer.route?.path==='/cache/'+op)!.route!.stack[0].handle;
+      const res={status:vi.fn().mockReturnThis(),json:vi.fn()};
+      await handle({query:{name},pause:vi.fn(),resume:vi.fn()} as any,res as any,vi.fn());
+      expect(res.status).toHaveBeenCalledWith(409);
+    }
+    expect(shell.exec).not.toHaveBeenCalled();
+  });
   it('先拒绝挂载，停写后复制，两个分支复用一个卷，跨项目拒绝，重复验证并回退',async()=>{
     expect(()=>plan('one')).toThrow();
     const {confirmation}=run('plan');

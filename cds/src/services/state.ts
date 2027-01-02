@@ -531,6 +531,11 @@ export class StateService {
     return this.backingStore;
   }
 
+  /** Same root used to derive projectSlug, before runtime repository overrides. */
+  getCacheRepoRoot(): string {
+    return this.repoRoot || path.dirname(path.dirname(this.filePath));
+  }
+
   getCacheBase(): string {
     return resolveCacheBase(this.projectSlug, this.repoRoot);
   }

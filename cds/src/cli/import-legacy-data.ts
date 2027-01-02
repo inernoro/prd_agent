@@ -6,7 +6,7 @@ try {
     throw Error('参数应为 plan|apply|verify|rollback REPO INSTANCE PROJECT PROFILE shared|branch:ID SOURCE TARGET [CONFIRMATION]');
   }
   const result = importLegacyData(action, { instanceId, projectId, serviceId,
-    ...(scope === 'shared' ? {} : { branchId: scope.slice(7) }) }, repo, source, target, token);
+    ...(scope === 'shared' ? {} : { branchId: scope.slice(7) }) }, repo, source, target, token, process.env.CDS_REPO_ROOT || repo);
   console.log(JSON.stringify(result));
   if ('unchanged' in result && !result.unchanged) process.exitCode = 2;
 } catch (err) {

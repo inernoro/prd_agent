@@ -46,7 +46,7 @@ export function mainCandidate(b: BranchEntry, s: ServiceState) {
   // An older CI failure does not veto an already serving, SHA-confirmed release.
   if (b.ciImageStatus === 'failed' && (!b.ciTargetSha || !/^[a-f0-9]{40}$/i.test(b.ciTargetSha)
     || s.deployedImage.match(/:sha-([a-f0-9]{40})(?:@sha256:[a-f0-9]+)?$/i)?.[1] !== b.ciTargetSha)) return false;
-  if (b.lastStopSource && b.lastStopSource !== 'cds'
+  if (b.lastStopSource && b.lastStopSource !== 'cds' && b.lastStopSource !== 'crash'
     && !(Date.parse(b.lastReadyAt || '') > Date.parse(b.lastStoppedAt || ''))) return false;
   return true;
 }
@@ -97,7 +97,7 @@ async function runtimeProof(host: Host, b: BranchEntry, s: ServiceState, p: Buil
     || !owned(host,n,b.projectId,s.containerName,s.hostPort,p.containerPort)
     || l['cds.type'] !== 'app' || l['cds.branch.id'] !== b.id || l['cds.profile.id'] !== s.profileId
     || !/^sha256:[0-9a-f]{64}$/.test(n.Image) || (n.ref !== s.deployedImage && n.ref !== n.Image)
-    || !(Date.parse(n.started) > 0) || (b.lastStopSource && !partial && !(Date.parse(n.started) > stopped))) {
+    || !(Date.parse(n.started) > 0) || (b.lastStopSource && b.lastStopSource !== 'crash' && !partial && !(Date.parse(n.started) > stopped))) {
     throw Error('runtime-ownership-unconfirmed');
   }
   if (n.ref === n.Image && n.ref !== s.deployedImage) {
@@ -158,6 +158,13 @@ export async function enrollMain(host: Host,b: BranchEntry,s: ServiceState,p: Bu
   s.containerId = id;
   if (s.servingRuntime) s.servingRuntime.containerId = id;
   return true;
+}
+
+// A regular crash rewrites the branch stop stamp. Verify physical storage and
+// runtime identity independently, leaving crash attribution and budgets intact.
+export async function verifyCrashRuntime(host: Host,b: BranchEntry,s: ServiceState,p: BuildProfile) {
+  const proof = proofFor(b,s);
+  return !!proof && await runtimeProof(host,b,s,p,proof.id,false) === proof.proof;
 }
 
 export async function verifyMainStart(host: Host,b: BranchEntry,s: ServiceState,p: BuildProfile,
