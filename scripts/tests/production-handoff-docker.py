@@ -136,6 +136,23 @@ def exercise():
 
     done, commits = threading.Event(), set()
     handoff("ready", OLD)
+    # Real Docker connection tuples, without publishing any addresses. A
+    # second request must veto the first-upgrade path even on the same API.
+    api = compose("ps", "-q", "api")
+    with urllib.request.urlopen("http://" + http + "/api/slow", timeout=30) as first:
+        assert first.read(1) == b"x"
+        pair = release.legacy_pair(gateway, api)
+        assert pair and len(pair[0]) == 1
+        with urllib.request.urlopen("http://" + http + "/api/slow", timeout=30) as second:
+            assert second.read(1) == b"x"
+            assert release.legacy_pair(gateway, api) is None
+            assert first.read() == second.read() == b"x" * 12287
+    assert release.film_queue_empty(Path.cwd())
+    mongo("db.design_artifact_runs_v2.insertOne({BrowserFilmExport:{Status:'queued'}})")
+    assert not release.film_queue_empty(Path.cwd())
+    mongo("db.design_artifact_runs_v2.updateOne({},{$set:{'BrowserFilmExport.Status':'done'}})")
+    assert release.film_queue_empty(Path.cwd())
+    print("PASS: live proxy socket correlation, concurrent request veto and film queue guard")
     mongo("db.chat_agent_sessions.insertMany([{DeploymentSlug:'preview', RunningTurnId:'keep'},"
           "{DeploymentSlug:null, RunningTurnId:null}])")
     mongo("""

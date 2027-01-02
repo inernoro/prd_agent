@@ -126,6 +126,106 @@ class ReleaseWiring(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "唯一"):
                 roll.renew_subscriptions("gateway", {"123"}, RELAY, True)
 
+    def test_last_legacy_socket_requires_matching_proxy_ends_and_no_extra_requests(self):
+        header = "sl local_address remote_address st\n"
+        client = "0: 01010101:0050 01010102:AAAA 01 x x x x x 23\n"
+        upstream = "1: 01010101:BBBB 01010103:1F90 01 x x x x x 24\n"
+        api = "2: 0000000000000000FFFF000001010103:1F90 0000000000000000FFFF000001010101:BBBB 01 x x x x x 25\n"
+        for view, valid in [(api, True), (api + api.replace("25", "26"), False),
+                            (api.replace("BBBB", "ABCD"), False), (api.replace(" 01 ", " 08 "), False)]:
+            with patch.object(roll, "docker", side_effect=[header + client + upstream + header, header * 2 + view]):
+                self.assertEqual(roll.legacy_pair("gw", "api"), ({"23"}, ("25", "24")) if valid else None)
+        with patch.object(roll, "docker", return_value=header):
+            with self.assertRaisesRegex(RuntimeError, "全部 TCP"):
+                roll.legacy_pair("gw", "api")
+
+    def test_idle_proof_rejects_uploads_swapped_sockets_and_unverified_or_busy_renderer(self):
+        initial = ({"film", "upload"}, ("a", "g"))
+        health = dict(ready=True, idle=True, dispatch=True, transport="cos")
+        for clients, sockets, changes, valid in [
+            ({"film", "new"}, ("a", "g"), {}, True),
+            ({"film", "upload"}, ("a", "g"), {}, False),
+            ({"new"}, ("a", "g"), {}, False),
+            ({"film"}, ("b", "g"), {}, False),
+            ({"film"}, ("a", "b"), {}, False),
+            ({"film"}, ("a", "g"), {"ready": False}, False),
+            ({"film"}, ("a", "g"), {"idle": False}, False),
+            ({"film"}, ("a", "g"), {"dispatch": False}, False),
+        ]:
+            with patch.object(roll, "legacy_pair", return_value=(clients, sockets)), \
+                    patch.object(roll, "docker", return_value=json.dumps({**health, **changes})):
+                self.assertEqual(roll.legacy_idle("gw", "api", initial, "worker"), valid)
+        for error in [RuntimeError("503"), subprocess.TimeoutExpired("probe", 4), "invalid"]:
+            with patch.object(roll, "docker", side_effect=[error]):
+                self.assertFalse(roll.legacy_idle("gw", "api", initial, "worker"))
+
+    def test_clients_on_new_worker_do_not_pin_the_old_worker(self):
+        with patch.object(Path, "read_text", return_value="nginx\n"), \
+                patch.object(Path, "iterdir", return_value=["socket:[1]", "socket:[2]", "pipe:[3]"]), \
+                patch.object(roll.os, "readlink", side_effect=lambda path: path):
+            self.assertTrue(roll.sole_client("123", "1", {"2", "3"}))
+            self.assertFalse(roll.sole_client("123", "8", {"2", "3"}))
+            self.assertFalse(roll.sole_client("123", "1", {"3", "4"}))
+        with patch.object(Path, "read_text", side_effect=PermissionError):
+            self.assertFalse(roll.sole_client("123", "1", {"2", "3"}))
+
+    def test_rollback_to_unchanged_api_does_not_wait_for_its_own_renderer(self):
+        with TemporaryDirectory() as root, patch.object(roll, "workers") as workers, \
+                patch.object(roll, "wait_renderer") as renderer, patch.object(roll, "probe"):
+            directory = Path(root)
+            (directory / "containers.json").write_text('{"api":{"compose":"old.json"}}')
+            (directory / "old.json").write_text('{"services":{"api":{"environment":{"Deployment__HandoffDirectory":"dir"}}}}')
+            record = directory / "draining.json"
+            record.write_text('{"workers":["old"],"idleRenderer":true}')
+            args = SimpleNamespace(checkpoint=directory, gateway="gw", warmup_seconds=30, commit="o", design="required")
+            roll.legacy_rollback(args, True)
+            roll.ready(args, "")
+            workers.assert_not_called()
+            renderer.assert_not_called()
+            self.assertTrue(record.exists())
+
+    def test_legacy_idle_must_still_hold_after_chat_drain_and_confirm_reconnect_after_replacement(self):
+        destination = f"branches/{RELAY}.conf"
+        for final, enabled in ((False, True), (True, True), (True, False)):
+            with TemporaryDirectory() as root, patch.object(roll, "docker", return_value=destination), \
+                    patch.object(roll, "workers", return_value={"old", "new"}) as workers, \
+                    patch.object(roll, "renew_subscriptions", return_value="original"), \
+                    patch.object(roll, "legacy_pair", return_value=({"client"}, ("a", "g"))), \
+                    patch.object(roll, "legacy_idle", side_effect=[True, final]), \
+                    patch.object(roll, "film_queue_empty", return_value=True), \
+                    patch.object(roll, "wait_turns") as turns, patch.object(roll, "wait_renderer") as renderer, \
+                    patch.object(roll, "fetch", side_effect=['{"actualCommit":"n"}', "ok"]), \
+                    patch.object(roll.time, "monotonic", side_effect=[0, 4, 16, 541]), patch.object(roll.time, "sleep"):
+                directory = Path(root)
+                (directory / "film-original").touch()
+                if enabled:
+                    (directory / "film-target").touch()
+                (directory / "containers.json").write_text('{"api":{"id":"original"}}')
+                workers.side_effect = [{"old"}, {"old", "new"}, {"old", "new"}, {"old", "new"}]
+                if not final:
+                    with self.assertRaisesRegex(RuntimeError, "尚未排空"):
+                        roll.rotate("gw", destination, "n", directory, RELAY)
+                else:
+                    roll.rotate("gw", destination, "n", directory, RELAY)
+                turns.assert_called_once()
+                renderer.assert_not_called()
+                record = directory / "draining.json"
+                self.assertEqual(bool(json.loads(record.read_text()).get("idleRenderer")), final)
+                if final:
+                    workers.side_effect = [{"old", "new"}, {"new"}]
+                    roll.time.monotonic.side_effect = [20, 21]
+                    with patch.object(roll, "probe"):
+                        roll.ready(SimpleNamespace(checkpoint=directory, gateway="gw", warmup_seconds=30,
+                                                   commit="n", design="required"), "")
+                    self.assertEqual(renderer.call_count, int(enabled))
+                    self.assertFalse(record.exists())
+
+    def test_renderer_repair_rejects_standby_or_disconnected(self):
+        with patch.object(roll.time, "monotonic", side_effect=[0, 1, 76]), patch.object(roll.time, "sleep"), \
+                patch.object(roll, "fetch", side_effect=[RuntimeError(), '{"ready":true,"dispatch":false}']):
+            with self.assertRaisesRegex(RuntimeError, "配对"):
+                roll.wait_renderer("gw", 100)
+
     def test_notification_creates_and_replaces_file_without_following_links(self):
         def local(*args):
             self.assertEqual(args[:2], ("exec", "api"))
