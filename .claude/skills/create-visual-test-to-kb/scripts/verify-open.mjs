@@ -310,10 +310,27 @@ async function auditVideo(frame) {
   }
   const playBtn = frame.locator('[data-vw-play-btn]');
   if (await playBtn.count() && await playBtn.first().isVisible()) {
+    await video.evaluate((v) => {
+      v.muted = true;
+      v.pause();
+      if (v.ended || (Number.isFinite(v.duration) && v.duration > 0.5 && v.currentTime > v.duration - 0.3)) {
+        v.currentTime = 0;
+      }
+    });
     await playBtn.first().click({ timeout: 5000 });
-    await sleep(120);
+    await frame.waitForFunction(() => {
+      const v = document.querySelector('video[data-acceptance-video]');
+      return Boolean(v && !v.paused);
+    }, null, { timeout: 5000 }).catch(() => {
+      throw new Error('点击自定义播放按钮后视频未进入播放状态');
+    });
     await playBtn.first().click({ timeout: 5000 });
-    await video.evaluate((v) => { v.pause(); });
+    await frame.waitForFunction(() => {
+      const v = document.querySelector('video[data-acceptance-video]');
+      return Boolean(v && v.paused);
+    }, null, { timeout: 5000 }).catch(() => {
+      throw new Error('再次点击自定义播放按钮后视频未恢复暂停状态');
+    });
   }
   // 兼容历史归档。新模板必须可从播放器本身进入放大并原位返回，包括禁止浏览器全屏的嵌入页。
   const expand = frame.locator('[data-vw-expand]');
