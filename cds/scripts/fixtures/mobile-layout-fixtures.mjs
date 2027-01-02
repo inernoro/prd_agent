@@ -226,6 +226,7 @@ const EXACT = {
     canEditStandards: false,
     items: [],
     few: 0,
+    pendingSamples: [],
     visits: 0,
     curve: [],
     systems: [],

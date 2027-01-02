@@ -1,4 +1,4 @@
-import { MIN_SAMPLES, okPercent, speedKindName, splitKey, type SpeedItem } from '../../../../src/shared/speed';
+import { MIN_SAMPLES, fmtDay, impactScore, okPercent, speedKindName, splitKey, type CurvePoint, type SpeedItem } from '../../../../src/shared/speed';
 
 /** 接口名拆成路径和一个短标签：页面写「打开页面」，GET 不写，其余写方法。 */
 export function nameOf(id: string): { path: string; tag: string } {
@@ -29,9 +29,55 @@ export const overText = (ratio: number): string => ratio >= 2 ? `标准的 ${rat
 
 /** 改好以后快了百分之几。 */
 export const fasterBy = (i: SpeedItem): number => i.was ? Math.max(0, Math.round((1 - i.now.p75 / i.was) * 100)) : 0;
-/** 一个慢接口改到标准以内，会带动哪两个达标率：它那一类，和当前页面的总数。 */
-export function impactOf(item: SpeedItem, scope: { name: string; items: readonly SpeedItem[] }): { name: string; from: number; to: number }[] {
-  return [{ name: speedKindName(item.kind), list: scope.items.filter(i => i.kind === item.kind) }, { name: scope.name, list: scope.items }].flatMap(({ name, list }) => {
+
+/** 友好的访问量格式（纯数值+单位拆分，供大字指标与正文复用）。 */
+export const fmtVisits = (n: number): string => n >= 10_000 ? `${(n / 10_000).toFixed(n >= 100_000 ? 0 : 1)} 万` : n.toLocaleString('zh-CN');
+export const fmtVisitsParts = (n: number): { value: string; unit: string } => n >= 10_000
+  ? { value: (n / 10_000).toFixed(n >= 100_000 ? 0 : 1), unit: '万次' }
+  : { value: n.toLocaleString('zh-CN'), unit: '次' };
+export const fmtVisitsCount = (n: number): string => {
+  const { value, unit } = fmtVisitsParts(n);
+  return `${value} ${unit}`;
+};
+
+/** 走势相比起点（最多看近 7 天）的变化幅度。 */
+export function trendDelta(points: readonly CurvePoint[]): { delta: number; label: string; tone: 'up' | 'down' | 'flat' } | null {
+  const valid = points.map(p => ({ day: p.day, pct: okPercent(p) })).filter((p): p is { day: string; pct: number } => p.pct !== null);
+  if (valid.length < 2) return null;
+  const latest = valid.at(-1)!;
+  const lookback = valid.length >= 8 ? valid[valid.length - 8] : valid[0];
+  const delta = latest.pct - lookback.pct;
+  const ref = valid.length >= 8 ? '近 7 天' : `较 ${fmtDay(lookback.day)}`;
+  if (delta > 0) return { delta, label: `${ref} +${delta}%`, tone: 'up' };
+  if (delta < 0) return { delta, label: `${ref} ${delta}%`, tone: 'down' };
+  return { delta: 0, label: `${ref}持平`, tone: 'flat' };
+}
+
+export type SlowSortMode = 'impact' | 'ratio' | 'recent' | 'visits';
+
+/** 按用户选择的视角排慢接口。 */
+export function sortSlowItems(items: readonly SpeedItem[], mode: SlowSortMode): SpeedItem[] {
+  const copy = [...items];
+  if (mode === 'ratio') {
+    return copy.sort((a, b) => b.now.p75 / b.std - a.now.p75 / a.std || impactScore(b) - impactScore(a));
+  }
+  if (mode === 'recent') {
+    return copy.sort((a, b) => (b.since ?? '').localeCompare(a.since ?? '') || impactScore(b) - impactScore(a));
+  }
+  if (mode === 'visits') {
+    return copy.sort((a, b) => (b.visits30d ?? b.now.n) - (a.visits30d ?? a.now.n) || b.now.p75 / b.std - a.now.p75 / a.std);
+  }
+  return copy.sort((a, b) => impactScore(b) - impactScore(a) || b.now.p75 / b.std - a.now.p75 / a.std);
+}
+
+/** 一个慢接口改到标准以内，会带动哪几个达标率：它那一类，和当前页面的总数（可选再带全局）。 */
+export function impactOf(item: SpeedItem, scope: { name: string; items: readonly SpeedItem[] }, globalScope?: { name: string; items: readonly SpeedItem[] }): { name: string; from: number; to: number }[] {
+  const buckets = [
+    { name: speedKindName(item.kind), list: scope.items.filter(i => i.kind === item.kind) },
+    { name: scope.name, list: scope.items },
+    ...(globalScope && globalScope.name !== scope.name ? [{ name: globalScope.name, list: globalScope.items }] : []),
+  ];
+  return buckets.flatMap(({ name, list }) => {
     const slow = list.filter(i => i.state === 'slow').length, ok = list.filter(i => i.state !== 'few').length - slow;
     const from = okPercent({ ok, slow }), to = okPercent({ ok: ok + 1, slow: slow - 1 });
     return slow && from !== null && to !== null ? [{ name, from, to }] : [];

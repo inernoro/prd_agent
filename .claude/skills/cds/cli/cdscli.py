@@ -9733,6 +9733,233 @@ def cmd_key_list(args: argparse.Namespace) -> None:
     ok(body)
 
 
+_SPEED_KIND_NAMES = {
+    "page": "打开页面",
+    "login": "登录",
+    "read": "加载数据",
+    "write": "保存提交",
+    "doc": "网页响应",
+    "heavy": "下载与生成",
+}
+
+
+def _speed_project(args: argparse.Namespace, *, required: bool = True) -> str:
+    project = (getattr(args, "project", None) or os.environ.get("CDS_PROJECT_ID", "")).strip()
+    if required and not project:
+        die("需要 --project 或 CDS_PROJECT_ID（先运行 cdscli setup-check 绑定当前项目）", code=1)
+    return project
+
+
+def _speed_fmt_ms(ms: float) -> str:
+    if ms < 1000:
+        return f"{round(ms)} ms"
+    return f"{ms / 1000:.1f} s" if ms < 10_000 else f"{round(ms / 1000)} s"
+
+
+def _speed_ok_percent(ok_count: int, slow_count: int) -> int | None:
+    total = ok_count + slow_count
+    return None if total == 0 else (100 * ok_count) // total
+
+
+def _speed_current_git_branch() -> str:
+    try:
+        r = subprocess.run(["git", "rev-parse", "--abbrev-ref", "HEAD"], capture_output=True, text=True, timeout=5)
+        name = (r.stdout or "").strip()
+        return "" if name == "HEAD" else name
+    except Exception:
+        return ""
+
+
+def _speed_impact_score(item: dict[str, Any]) -> int:
+    std = max(1, int(item.get("std") or 1))
+    now = item.get("now") or {}
+    p75 = float(now.get("p75") or 0)
+    excess = max(0.0, p75 - std)
+    if excess <= 0:
+        return 0
+    visits = max(int(now.get("n") or 0), int(item.get("visits30d") or 0))
+    ratio = p75 / std
+    import math
+    return round(excess * math.log2(visits + 1) * (1 + min(4.0, max(0.0, ratio - 1.0)) * 0.25))
+
+
+def cmd_speed_overview(args: argparse.Namespace) -> None:
+    project = _speed_project(args, required=False)
+    if project:
+        path = f"/api/projects/{urllib.parse.quote(project)}/speed/overview"
+        body = _call("GET", path, quiet=True)
+        if isinstance(body, dict) and body.get("__error__") and body.get("status") == 404:
+            body = _call("GET", f"/api/speed?project={urllib.parse.quote(project)}")
+        elif isinstance(body, dict) and body.get("__error__"):
+            die(f"HTTP {body.get('status')}: {body.get('body')}", code=2)
+    else:
+        body = _call("GET", "/api/speed")
+    if not isinstance(body, dict):
+        die("返回的性能总览格式无效", code=3)
+    items = body.get("items") or []
+    site = getattr(args, "site", None)
+    if site:
+        items = [it for it in items if (it.get("site") or "-") == site]
+    slow = [it for it in items if it.get("state") == "slow"]
+    fixed = [it for it in items if it.get("state") == "fixed"]
+    ok_items = [it for it in items if it.get("state") == "ok"]
+    pending = [it for it in slow if it.get("pending")]
+    pct = _speed_ok_percent(len(ok_items) + len(fixed), len(slow))
+    standards = body.get("standards") or {}
+    categories = []
+    for k, label in _SPEED_KIND_NAMES.items():
+        mine = [it for it in items if it.get("kind") == k]
+        bad = sum(1 for it in mine if it.get("state") == "slow")
+        kpct = _speed_ok_percent(len(mine) - bad, bad)
+        categories.append({
+            "kind": k,
+            "name": label,
+            "standardMs": standards.get(k),
+            "total": len(mine),
+            "slow": bad,
+            "passRate": kpct,
+            "meetsGoal": kpct is not None and kpct >= 95,
+        })
+    top_slow = sorted(slow, key=lambda it: (-_speed_impact_score(it), -((it.get("now") or {}).get("p75", 0) / max(1, it.get("std") or 1))))[:10]
+    summary = {
+        "recording": bool(body.get("recording")),
+        "project": project or "all",
+        "site": site or "all",
+        "systemsCount": len(body.get("systems") or []),
+        "passRate": pct,
+        "goal": 95,
+        "gap": 0 if pct is None else max(0, 95 - pct),
+        "totalEvaluated": len(items),
+        "slow": len(slow),
+        "fixed": len(fixed),
+        "ok": len(ok_items),
+        "few": body.get("few", 0),
+        "visits30d": body.get("visits", 0),
+        "pendingVerifications": [
+            {"key": it.get("key"), "branch": (it.get("pending") or {}).get("branch"), "seen": (it.get("pending") or {}).get("seen"), "need": 5}
+            for it in pending
+        ],
+        "categories": categories,
+        "topSlow": [
+            {
+                "key": it.get("key"),
+                "projectId": it.get("projectId"),
+                "site": it.get("site"),
+                "kind": it.get("kind"),
+                "p50Ms": (it.get("now") or {}).get("p50"),
+                "p75Ms": (it.get("now") or {}).get("p75"),
+                "stdMs": it.get("std"),
+                "visits30d": it.get("visits30d"),
+                "causeTag": it.get("causeTag"),
+                "since": it.get("since"),
+            }
+            for it in top_slow
+        ],
+        "cycle": body.get("cycle") or {
+            "slowQuantile": 0.75, "healthGoal": 95, "nowSamples": 20, "verifySamples": 5, "carryDays": 7, "curveDays": 30, "refreshMinutes": 1,
+        },
+    }
+    note = (
+        f"达标率 {pct}%（目标 95%，慢接口 {len(slow)}/{len(items)}）"
+        if pct is not None else "当前范围内尚无满 5 次访问的评估结论"
+    )
+    ok(summary, note=note)
+
+
+def cmd_speed_report(args: argparse.Namespace) -> None:
+    project = _speed_project(args, required=True)
+    params: dict[str, str] = {}
+    if getattr(args, "site", None):
+        params["site"] = args.site
+    if getattr(args, "kind", None):
+        params["kind"] = args.kind
+    fmt = getattr(args, "format", "text") or "text"
+    if fmt == "json":
+        params["format"] = "json"
+    qs = f"?{urllib.parse.urlencode(params)}" if params else ""
+    body = _call("GET", f"/api/projects/{urllib.parse.quote(project)}/speed/report{qs}")
+    if fmt == "json" and isinstance(body, dict):
+        ok(body, note=f"{project} 性能分析报告（慢接口 {body.get('summary', {}).get('slow', 0)} 个）")
+        return
+    text = body if isinstance(body, str) else json.dumps(body, ensure_ascii=False)
+    ok({"project": project, "report": text}, note=f"{project} 性能分析报告")
+
+
+def cmd_speed_endpoint(args: argparse.Namespace) -> None:
+    project = _speed_project(args, required=True)
+    qs = urllib.parse.urlencode({"key": args.key})
+    body = _call("GET", f"/api/projects/{urllib.parse.quote(project)}/speed/endpoint?{qs}")
+    item = (body or {}).get("item") if isinstance(body, dict) else None
+    note = (
+        f"{args.key} · P75 {_speed_fmt_ms((item.get('now') or {}).get('p75', 0))} / 标准 {_speed_fmt_ms(item.get('std', 0))}（{item.get('state')}）"
+        if isinstance(item, dict) else args.key
+    )
+    ok(body, note=note)
+
+
+def cmd_speed_verify(args: argparse.Namespace) -> None:
+    project = _speed_project(args, required=True)
+    branch = (getattr(args, "branch", None) or _speed_current_git_branch()).strip()
+    qs = urllib.parse.urlencode({"key": args.key})
+    detail = _call("GET", f"/api/projects/{urllib.parse.quote(project)}/speed/endpoint?{qs}")
+    if not isinstance(detail, dict) or not isinstance(detail.get("item"), dict):
+        die("接口详情返回格式异常", code=3)
+    item = detail["item"]
+    std = int(item.get("std") or 1)
+    branches = detail.get("branches") or []
+    matched = next((b for b in branches if branch and b.get("branch") == branch), None) or (branches[0] if branches else None)
+    cycle = detail.get("cycle") or {
+        "slowQuantile": 0.75, "healthGoal": 95, "nowSamples": 20, "verifySamples": 5, "carryDays": 7, "curveDays": 30, "refreshMinutes": 1,
+    }
+    min_samples = int(cycle.get("verifySamples") or 5)
+    if matched and matched.get("fresh") is not None:
+        seen = int(matched.get("fresh") or 0)
+        verdict = "pending"
+        status_text = f"分支 {matched.get('branch')} 新版本已收集 {seen}/{min_samples} 次访问，还差 {max(1, min_samples - seen)} 次真实访问（满后约 1 分钟刷新）"
+    elif matched and int(matched.get("p75") or 0) <= std:
+        verdict = "improved"
+        status_text = f"分支 {matched.get('branch')} 已达标：P75 {_speed_fmt_ms(matched.get('p75', 0))} <= 标准 {_speed_fmt_ms(std)}"
+    elif item.get("state") in ("ok", "fixed"):
+        verdict = "improved"
+        status_text = f"整体已达标：P75 {_speed_fmt_ms((item.get('now') or {}).get('p75', 0))} <= 标准 {_speed_fmt_ms(std)}"
+    else:
+        verdict = "still_slow"
+        cur_p75 = (matched or {}).get("p75") if matched else (item.get("now") or {}).get("p75", 0)
+        status_text = f"仍超标：P75 {_speed_fmt_ms(cur_p75)} > 标准 {_speed_fmt_ms(std)}"
+
+    host = os.environ.get("CDS_HOST", "").strip().rstrip("/")
+    if host and not host.startswith("http"):
+        host = "https://" + host
+    q_proj = urllib.parse.quote(project, safe="")
+    q_key = urllib.parse.quote(args.key, safe="")
+    perf_url = f"{host}/perf?project={q_proj}&api={q_key}" if host else f"/perf?project={q_proj}&api={q_key}"
+    kind_name = _SPEED_KIND_NAMES.get(item.get("kind", ""), str(item.get("kind", "")))
+
+    result = {
+        "project": project,
+        "key": args.key,
+        "branch": matched.get("branch") if matched else (branch or None),
+        "verdict": verdict,
+        "summary": status_text,
+        "standardMs": std,
+        "kind": item.get("kind"),
+        "kindName": kind_name,
+        "overallState": item.get("state"),
+        "overallNow": item.get("now"),
+        "wasMs": item.get("was"),
+        "branchReading": matched,
+        "findings": detail.get("findings") or [],
+        "perfUrl": perf_url,
+        "reportToUser": {
+            "affectedMetrics": f"本接口 P75 与「{kind_name}」大类达标率、所属网站/项目达标率及全局达标率",
+            "whenVisible": f"分支预览满 {min_samples} 次真实访问后约 {cycle.get('refreshMinutes', 1)} 分钟更新分支读数；合并到主分支并替换旧分支流量后，整体状态自动移入「已改好」",
+            "howDisplayed": f"单接口 30 天耗时走势回落至标准虚线以下 → 进入「已改好」灰绿前后对比榜 → 拉升系统与全局 30 天达标率曲线（直达：{perf_url}）",
+            "statsCycle": f"P75 判定（每 4 次有 1 次超标即慢）；当前值取近 2 天最近 {cycle.get('nowSamples', 20)} 次访问；新版本满 {min_samples} 次生效；曲线按北京时间每日 00:00 汇总保留 {cycle.get('curveDays', 30)} 天；{cycle.get('carryDays', 7)} 天无访问退出活跃统计",
+        },
+    }
+    ok(result, note=status_text)
+
+
 def cmd_diagnose(args: argparse.Namespace) -> None:
     """一键诊断：状态 + 容器日志 + env + 最近 history。
     取代技能里"场景 2"的 5-6 条 curl，避免跨 Bash 调用变量丢失。
@@ -17686,6 +17913,31 @@ def _build_parser() -> argparse.ArgumentParser:
     dp.add_argument("--timeout", type=int, default=300)
     dp.add_argument("--no-smoke", action="store_true")
     dp.set_defaults(func=cmd_deploy)
+
+    # ── 持续优化（性能慢点与验证） ──
+    spd = sub.add_parser("speed", help="持续优化：查看慢接口、读取优化报告、核对改后提速效果").add_subparsers(dest="sub", required=True)
+    sp_ov = spd.add_parser("overview", help="查看项目或全局性能达标率、六类标准与最急需慢接口")
+    sp_ov.add_argument("--project", help="项目 ID（默认取已绑定项目）")
+    sp_ov.add_argument("--site", help="仅看指定独立网站（主站用 -）")
+    sp_ov.set_defaults(func=cmd_speed_overview)
+
+    sp_rp = spd.add_parser("report", help="读取项目的慢接口分析报告与修复建议")
+    sp_rp.add_argument("--project", help="项目 ID（默认取已绑定项目）")
+    sp_rp.add_argument("--site", help="仅看指定独立网站（主站用 -）")
+    sp_rp.add_argument("--kind", choices=["page", "login", "read", "write", "doc", "heavy"], help="仅看指定性能大类")
+    sp_rp.add_argument("--format", choices=["text", "json"], default="text", help="报告输出格式（默认 text）")
+    sp_rp.set_defaults(func=cmd_speed_report)
+
+    sp_ep = spd.add_parser("endpoint", help="查看单个接口的 P50/P75/P95、30 天走势、慢因与分支对比")
+    sp_ep.add_argument("key", help='接口键（如 "GET /api/orders" 或 "llmgw GET /gw/logs"）')
+    sp_ep.add_argument("--project", help="项目 ID（默认取已绑定项目）")
+    sp_ep.set_defaults(func=cmd_speed_endpoint)
+
+    sp_vf = spd.add_parser("verify", help="验证优化部署后的真实提速结果，并生成汇报用户的四要素摘要")
+    sp_vf.add_argument("key", help='接口键（如 "GET /api/orders" 或 "llmgw GET /gw/logs"）')
+    sp_vf.add_argument("--project", help="项目 ID（默认取已绑定项目）")
+    sp_vf.add_argument("--branch", help="待核对分支名（默认取当前 git 分支）")
+    sp_vf.set_defaults(func=cmd_speed_verify)
 
     # ── 技能自身生命周期 ──
     ver = sub.add_parser("version", help="显示本地 VERSION + 对比服务端最新版")

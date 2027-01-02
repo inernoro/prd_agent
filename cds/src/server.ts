@@ -1649,6 +1649,7 @@ function buildApiLabelIndex() {
     [/^GET \/uptime\/incidents\/[^/]+$/, '查看故障通知上下文'],
     [/^GET \/code-reviews\/[^/]+\/usage$/, '查询审查用量'],
     [/^GET \/projects\/[^/]+\/planning$/, '查看工程规划'],
+    [/^GET \/projects\/[^/]+\/speed\/overview$/, '读取项目性能总览'],
     [/^GET \/projects\/[^/]+\/speed\/endpoint$/, '查看接口慢因'],
     [/^GET \/projects\/[^/]+\/speed\/report$/, '读取提速建议'],
     [/^PUT \/projects\/[^/]+\/speed\/kind$/, '修改接口归类'],
@@ -2420,8 +2421,8 @@ export function projectKeyAllowsRequest(
     return key.projectAccess === 'admin' && (read || method === 'DELETE');
   }
   if (suffix === '' && method === 'DELETE') return key.projectAccess === 'admin';
-  // 提速建议是给智能体读的，任何绑定本项目的凭据都能读。
-  if (read && isSameBoundProject && /^\/speed\/(?:endpoint|report)$/.test(suffix)) return true;
+  // 提速建议与项目性能总览是给智能体读的，任何绑定本项目的凭据都能读。
+  if (read && isSameBoundProject && /^\/speed\/(?:overview|endpoint|report)$/.test(suffix)) return true;
   return hasProjectAccess;
 }
 

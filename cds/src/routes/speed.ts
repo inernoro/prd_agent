@@ -1,7 +1,7 @@
 import express, { type Request, type Response, type Router } from 'express';
 import { SpeedInputError, type SpeedService } from '../services/speed.js';
 import type { MemoryPeriod, readMemoryProgress } from '../services/memory-progress.js';
-import type { SpeedProject } from '../shared/speed.js';
+import { isSpeedKind, type SpeedKind, type SpeedProject } from '../shared/speed.js';
 
 export interface SpeedAccess { read: SpeedProject | null; write: boolean }
 
@@ -53,12 +53,24 @@ export function createSpeedRouter(deps: {
     if (!deps.canEditStandards(req)) throw new SpeedInputError(403, 'forbidden', '标准对所有项目生效，只有系统管理员能改');
     res.json({ standards: await deps.service.setStandards(req.body) });
   }));
+  router.get('/projects/:projectId/speed/overview', handle(async (req, res) => {
+    const a = project(req);
+    res.json(await deps.service.overview([a.project], deps.canEditStandards(req)));
+  }));
   router.get('/projects/:projectId/speed/endpoint', handle(async (req, res) => {
     const a = project(req);
     res.json(await deps.service.detail(a.project, String(req.query.key ?? ''), a.write, deps.host(req)));
   }));
   router.get('/projects/:projectId/speed/report', handle(async (req, res) => {
-    res.type('text/plain; charset=utf-8').send(await deps.service.report(project(req).project, deps.host(req)));
+    const rawSite = typeof req.query.site === 'string' && req.query.site ? req.query.site : undefined;
+    const rawKind = typeof req.query.kind === 'string' && req.query.kind ? req.query.kind : undefined;
+    if (rawKind && !isSpeedKind(rawKind)) throw new SpeedInputError(400, 'invalid_kind', '请指定有效的性能标准大类');
+    const filter = (rawSite || rawKind) ? { ...(rawSite ? { site: rawSite } : {}), ...(rawKind ? { kind: rawKind as SpeedKind } : {}) } : undefined;
+    if (req.query.format === 'json') {
+      res.json(await deps.service.reportData(project(req).project, deps.host(req), filter));
+      return;
+    }
+    res.type('text/plain; charset=utf-8').send(await deps.service.report(project(req).project, deps.host(req), filter));
   }));
   router.put('/projects/:projectId/speed/kind', express.json({ limit: '2kb' }), handle(async (req, res) => {
     await deps.service.setKind(project(req, true).project.id, req.body?.key, req.body?.kind);

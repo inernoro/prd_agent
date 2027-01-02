@@ -49,7 +49,7 @@ export interface SpeedStore extends SpeedSink {
 const idOf = (r: SpeedRow): string => `${r.day}:${r.branchId}:${r.key}`;
 const owner = (b: BranchInfo) => ({ p: b.projectId, bn: b.branch, ...(b.commit ? { c: b.commit } : {}) });
 const FIELDS: Record<'hist' | 'last', Document> = {
-  hist: { at: 1, b: 1, p: 1, k: 1, kind: 1, n: 1, h: 1 },
+  hist: { at: 1, b: 1, p: 1, k: 1, kind: 1, n: 1, err: 1, h: 1 },
   last: { at: 1, b: 1, p: 1, k: 1, kind: 1, last: 1 },
 };
 
