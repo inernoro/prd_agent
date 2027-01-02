@@ -1618,6 +1618,7 @@ function buildApiLabelIndex() {
     [/^POST \/projects\/[^/]+\/design\/(?:boards|drafts)\/[^/]+\/frames\/[^/]+\/decide$/, '拍板草稿方案'],
     [/^POST \/projects\/[^/]+\/design\/(?:boards|drafts)\/[^/]+\/shares$/, '创建草稿分享'],
     [/^DELETE \/projects\/[^/]+\/design\/(?:boards|drafts)\/[^/]+\/shares\/[^/]+$/, '吊销草稿分享'],
+    [/^GET \/projects\/[^/]+\/design\/(?:boards|drafts)\/[^/]+\/cover$/, '获取草稿封面'],
     [/^GET \/projects\/[^/]+\/design\/(?:boards|drafts)\/[^/]+\/export$/, '导出设计草稿'],
     [/^POST \/projects\/[^/]+\/design\/(?:(?:boards|drafts)-mcp|mcp)$/, '调用草稿 MCP'],
     [/^POST \/design\/mcp$/, '调用草稿 MCP'],
@@ -2272,6 +2273,7 @@ export function projectKeyAllowsRequest(
       || normDesignPath === `${designRouteBase}/boards/:boardId/fidelity-check`
       || normDesignPath === `${designRouteBase}/boards/:boardId/sheets`
       || normDesignPath === `${designRouteBase}/boards/:boardId/sheets/:sheetId`
+      || normDesignPath === `${designRouteBase}/boards/:boardId/cover`
       || normDesignPath === `${designRouteBase}/boards/:boardId/export`
       || normDesignPath === `${designRouteBase}/boards/:boardId/frames`
       || normDesignPath === `${designRouteBase}/boards/:boardId/frames/:frameId`
@@ -2382,8 +2384,8 @@ export function projectKeyAllowsRequest(
     // 设计草稿（BRD-*）随项目走、同仓联合项目共享且免申请 design-publish 权限：任何有效的项目级凭据均可直接管理草稿；正式设计稿（DSN-*）仍严格要求目标项目 designAccess。
     if (isBoardRoute && (Boolean(key.designAccess) || Boolean(key.planningAccess) || hasProjectAccess || legacy)) {
       return (read && (path === `${route}/boards` || path === `${route}/boards/:boardId`
-          || path === `${route}/boards/:boardId/export` || path === `${route}/boards/:boardId/versions`
-          || path === `${route}/boards/:boardId/sheets`))
+          || path === `${route}/boards/:boardId/cover` || path === `${route}/boards/:boardId/export`
+          || path === `${route}/boards/:boardId/versions` || path === `${route}/boards/:boardId/sheets`))
         || (method === 'POST' && (path === `${route}/boards-mcp` || path === `${route}/boards` || path === `${route}/boards/map-import`
           || path === `${route}/boards/:boardId/merge` || path === `${route}/boards/:boardId/fidelity-check` || path === `${route}/boards/:boardId/sheets`
           || path === `${route}/boards/:boardId/frames` || path === `${route}/boards/:boardId/frames/:frameId/decide`
@@ -6833,6 +6835,10 @@ export function createServer(deps: ServerDeps): express.Express {
     knownProjects: () => deps.stateService.getProjects().map(project => project.id),
     resolveJointProjectIds: projectId => resolveJointBoardStorageSlots(deps.stateService, projectId),
     promoteBrief: (projectId, actor, input) => designWorkspace.promoteBoardFrameBrief(projectId, actor, input),
+    coverCacheDir: path.join(
+      path.dirname(deps.stateFile ?? path.join(deps.config.repoRoot, '.cds', 'state.json')),
+      'design-board-covers',
+    ),
     ...(isolatedDesignBrowser ? { renderSnapshot: createDesignBoardSnapshotContainer(deps.shell, resolveDesignBrowserImage) } : {}),
   });
   const siteContains = new Map<string, ReturnType<typeof createCommitContainment>>();

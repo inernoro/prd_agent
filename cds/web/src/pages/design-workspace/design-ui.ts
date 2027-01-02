@@ -11,6 +11,10 @@ export function designDetailPath(projectId: string, designId: string, version?: 
   return designPath(projectId) + '?' + query;
 }
 export const designArtifact = (projectId: string, artifactId: string) => apiUrl(`${designPath(projectId)}/artifacts/${encodeURIComponent(artifactId)}`);
+export const designBoardCover = (projectId: string, boardId: string, coverDigest?: string) => {
+  const base = apiUrl(`${designPath(projectId)}/boards/${encodeURIComponent(boardId)}/cover`);
+  return coverDigest ? `${base}?v=${encodeURIComponent(coverDigest)}` : base;
+};
 export const latestDesign = (entry: DesignEntry): DesignVersion => entry.versions[entry.versions.length - 1];
 export const isDesignPhoneViewport = () => typeof window !== 'undefined'
   && window.matchMedia?.('(max-width: 40rem)').matches === true;

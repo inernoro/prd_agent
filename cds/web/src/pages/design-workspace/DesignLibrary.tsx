@@ -1,9 +1,9 @@
-import { Activity, AlertCircle, ArrowUpLeft, Bell, Check, Clock, Edit3, Folder, FolderPlus, GitMerge, Grid2X2, Hash, Layers, LayoutGrid, Link2, List, Maximize, MessageSquare, MoreHorizontal, Plus, Search, Sparkles, Trash2, X } from 'lucide-react';
+import { Activity, AlertCircle, ArrowUpLeft, Bell, Check, Clock, Columns2, Edit3, Folder, FolderPlus, GitMerge, Grid2X2, Hash, Layers, LayoutGrid, Link2, List, Maximize, MessageSquare, MoreHorizontal, Plus, Search, Sparkles, Trash2, X } from 'lucide-react';
 import { CdsGem } from '@/components/brand/CdsGem';
 import { MotionLink as Link, useLastReturnedSurfaceCard } from '@/components/layout/RouteMotion';
 import { cardSnapshot } from '@/components/layout/CardVisit';
 import { SurfaceCard } from '@/components/layout/SurfaceCard';
-import { useEffect, useRef, useState, type DragEvent as ReactDragEvent, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type CSSProperties, type DragEvent as ReactDragEvent, type ReactNode } from 'react';
 import type { DesignComment, DesignEntry, DesignModuleRef, DesignRequirement, DesignTheme, DesignVersion, DesignViewerState, DesignWorkspace } from '../../../../src/shared/design-workspace';
 import { charterOf, FrameworkBadge, FrameworkPreview, FrameworkStatus, frameworkTabs, frameworkUses } from './DesignFrameworkCards';
 import { LibraryCoverImage, LibraryCoverSvg } from './LibraryCoverImage';
@@ -12,14 +12,18 @@ import { DesignRequirementList } from './DesignRequirements';
 import { designWayLibraryPath } from './DesignQuestionView';
 import { controlShort } from './DesignControl';
 import { adoptedFrameworkVersion, latestDesignRecordAt } from '../../../../src/shared/design-workspace';
-import { designArtifact, designDate, designFeedbackAwaitsViewer, designPublisherLabel, designStatus, failedBaseline, isNewDesignRequirement, latestDesign, legacyRequirementGroup, newDesignLabel, openReviews, scopeKey, statusNames, type DesignCommand } from './design-ui';
+import { designArtifact, designBoardCover, designDate, designFeedbackAwaitsViewer, designPublisherLabel, designStatus, failedBaseline, isNewDesignRequirement, latestDesign, legacyRequirementGroup, newDesignLabel, openReviews, scopeKey, statusNames, type DesignCommand } from './design-ui';
 import {
   canActorMutateBoard,
   extractBoardFramePreviewMeta,
   MAX_BOARD_TAGS,
   normalizeBoardTagToken,
+  pickBoardCoverTarget,
+  resolveBoardComparePairs,
   sourceBoardIdOfVersion,
+  stripDuplicateFrameCodePrefix,
   type DesignBoardEntry,
+  type DesignBoardFrame,
 } from '../../../../src/shared/design-board';
 
 export const libraryStatuses = [
@@ -621,245 +625,215 @@ function resolveBoardBrandKind(board: DesignBoardEntry): 'cds' | 'map' | 'llmgw'
   return detectExplicitBoardBrandKind(board) ?? 'cds';
 }
 
-type BoardArtworkProps = { board: DesignBoardEntry; theme: DesignTheme };
+type BoardArtworkProps = { board: DesignBoardEntry; theme: DesignTheme; projectId?: string };
 
-function BoardMiniThumbnail({ folder, ...props }: BoardArtworkProps & { folder?: boolean }) {
+function formatEditorialTitle(frame: DesignBoardFrame): string {
+  const cleaned = stripDuplicateFrameCodePrefix(frame.code, frame.title).trim();
+  return cleaned || frame.title || frame.code;
+}
+
+function BoardEditorialFace({
+  board,
+  theme,
+  compact,
+}: {
+  board: DesignBoardEntry;
+  theme: DesignTheme;
+  compact?: boolean;
+}) {
+  const target = pickBoardCoverTarget(board);
+  const brandKind = resolveBoardBrandKind(board);
+  const brandAccent =
+    brandKind === 'cds' ? '#e05d26' : brandKind === 'llmgw' ? '#7c65f6' : '#c96f4a';
+
+  if (target.kind === 'pair') {
+    const beforeMeta = extractBoardFramePreviewMeta(target.before);
+    const afterMeta = extractBoardFramePreviewMeta(target.after);
+    const isDarkFace = Boolean(afterMeta.dark ?? beforeMeta.dark ?? theme === 'dark');
+    const accent = afterMeta.accent || brandAccent;
+    const beforeHeading = beforeMeta.headings?.[0] || formatEditorialTitle(target.before);
+    const afterHeading = afterMeta.headings?.[0] || formatEditorialTitle(target.after);
+    return (
+      <div
+        className="db-editorial-face db-editorial-face--split"
+        data-face-theme={isDarkFace ? 'dark' : 'light'}
+        data-compact={compact ? 'true' : undefined}
+        style={{ '--db-face-accent': accent } as CSSProperties}
+      >
+        <div className="db-editorial-pane db-editorial-pane--before">
+          <span className="db-editorial-role">旧版</span>
+          <strong className="db-editorial-headline">{beforeHeading}</strong>
+          {!compact && beforeMeta.headings?.[1] && (
+            <span className="db-editorial-sub">{beforeMeta.headings[1]}</span>
+          )}
+        </div>
+        <span className="db-editorial-split-needle" aria-hidden="true" />
+        <div className="db-editorial-pane db-editorial-pane--after">
+          <span className="db-editorial-role db-editorial-role--after">新版</span>
+          <strong className="db-editorial-headline">{afterHeading}</strong>
+          {!compact && afterMeta.headings?.[1] && (
+            <span className="db-editorial-sub">{afterMeta.headings[1]}</span>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  if (target.kind === 'single') {
+    const frame = target.frame;
+    const meta = extractBoardFramePreviewMeta(frame);
+    const isDarkFace = Boolean(meta.dark ?? (theme === 'dark' && !meta.bg));
+    const accent = meta.accent || brandAccent;
+    const primaryTitle = meta.headings?.[0] || formatEditorialTitle(frame);
+    const secondaryLine =
+      meta.headings?.[1] ||
+      (primaryTitle !== formatEditorialTitle(frame) ? formatEditorialTitle(frame) : '');
+    const sheetTitles = (board.sheetSummaries ?? [])
+      .map(s => s.title)
+      .filter(Boolean)
+      .slice(0, 2);
+    const swatches = [meta.bg, meta.surface, meta.accent].filter(
+      (c): c is string => Boolean(c && /^#[0-9a-f]{3,8}$/i.test(c)),
+    );
+    return (
+      <div
+        className="db-editorial-face"
+        data-face-theme={isDarkFace ? 'dark' : 'light'}
+        data-compact={compact ? 'true' : undefined}
+        style={{ '--db-face-accent': accent } as CSSProperties}
+      >
+        <div className="db-editorial-top">
+          <span className="db-editorial-dot" aria-hidden="true" />
+          <span className="db-editorial-eyebrow">
+            {frame.width <= 480 ? '移动端' : '桌面端'} · {Math.round(frame.width)}×{Math.round(frame.height)}
+          </span>
+          {!compact && swatches.length > 0 && (
+            <span className="db-editorial-swatches" aria-hidden="true">
+              {swatches.slice(0, 3).map((hex, idx) => (
+                <i key={`${hex}-${idx}`} style={{ backgroundColor: hex }} />
+              ))}
+            </span>
+          )}
+        </div>
+        <strong className="db-editorial-headline">{primaryTitle}</strong>
+        {!compact && secondaryLine && <span className="db-editorial-sub">{secondaryLine}</span>}
+        {!compact && sheetTitles.length > 0 && (
+          <div className="db-editorial-sheets">
+            {sheetTitles.map((title, idx) => (
+              <span key={`${title}-${idx}`} className="db-editorial-sheet-pill">
+                {title}
+              </span>
+            ))}
+          </div>
+        )}
+      </div>
+    );
+  }
+
   return (
-    <LibraryCoverSvg folder={folder} className="db-board-svg-thumb" viewBox="0 0 260 150" preserveAspectRatio="xMidYMid slice">
-      <BoardArtwork {...props} />
-    </LibraryCoverSvg>
+    <div className="db-editorial-face db-editorial-face--empty" data-face-theme={theme}>
+      <span className="db-editorial-sub">空白草稿</span>
+    </div>
   );
 }
 
-function BoardArtwork({ board, theme }: BoardArtworkProps) {
-  const frames = board.frames;
-  const count = frames.length;
-  const patternId = `dots-${board.id.replace(/[^a-zA-Z0-9_-]/g, '')}-${theme}`;
-  const dark = theme === 'dark';
-  const brandKind = resolveBoardBrandKind(board);
+function BoardRealCoverOverlay({
+  projectId,
+  board,
+  folder,
+}: {
+  projectId?: string;
+  board: DesignBoardEntry;
+  folder?: boolean;
+}) {
+  const [loadedSrc, setLoadedSrc] = useState<string | null>(null);
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
 
-  // 波点草稿纸缩略图：加深圆点矩阵辨识度并提亮迷你画框层次，一眼区分「草稿画布」与「正式设计单图」且能看清每屏结构细节
-  const canvasBg = dark ? '#12141a' : '#eae5da';
-  const dotFill = dark ? 'rgba(255, 255, 255, 0.31)' : 'rgba(28, 25, 23, 0.36)';
-  const cardBg = dark ? '#1e222b' : '#ffffff';
-  const cardAlt = dark ? '#262b36' : '#f3f0e8';
-  const cardShadow = dark ? 'rgba(0, 0, 0, 0.48)' : 'rgba(28, 25, 23, 0.12)';
-  const border = dark ? 'rgba(255, 255, 255, 0.2)' : 'rgba(28, 25, 23, 0.22)';
-  const darkSurfaceBorder = dark ? 'rgba(255, 255, 255, 0.22)' : 'rgba(28, 25, 23, 0.34)';
-  const ink = dark ? '#e4e4e7' : '#292524';
-  const sub = dark ? '#a1a1aa' : '#78716c';
-  const defaultBlock = dark ? '#2f3543' : '#dfd9cd';
-  const brandAccent =
-    brandKind === 'cds' ? '#d97757' : brandKind === 'llmgw' ? '#8b5cf6' : '#c97a5e';
-
-  const useTwoRowMatrix =
-    count >= 3 && (board.defaultLayout === 'grid' || frames.some(f => f.y > (frames[0]?.y ?? 0) + 180));
-  const previewFrames = frames.slice(0, useTwoRowMatrix ? 4 : frames.some(f => f.width >= 720) ? 3 : 4);
-
-  const renderArchetypeBody = (
-    meta: ReturnType<typeof extractBoardFramePreviewMeta>,
-    w: number,
-    h: number,
-    accent: string,
-    labelFill: string,
-    innerBlock: string,
-    compactRow: boolean,
-  ) => {
-    const pad = w <= 56 ? 4.5 : 6.5;
-    const topY = compactRow ? 12.5 : 14.5;
-    const availW = Math.max(14, w - pad * 2);
-    const availH = Math.max(12, h - topY - 4);
-    const heading = meta.headings?.[0]?.slice(0, Math.max(4, Math.floor(availW / 6.5))) ?? '';
-
-    if (meta.archetype === 'mobile-cards') {
-      return (
-        <g transform={`translate(${pad}, ${topY})`}>
-          {heading && availH >= 34 && (
-            <text x="0" y="5.8" fill={labelFill} fillOpacity="0.78" fontSize="5.5" fontWeight="600" fontFamily="Inter, system-ui, sans-serif">
-              {heading}
-            </text>
-          )}
-          <rect x="0" y={heading ? 8.5 : 2} width={availW} height={Math.min(18, availH * 0.34)} rx="2.5" fill={accent} fillOpacity="0.2" stroke={accent} strokeOpacity="0.36" strokeWidth="0.55" />
-          <rect x="0" y={(heading ? 11.5 : 5) + Math.min(18, availH * 0.34)} width={availW} height={Math.min(14, availH * 0.25)} rx="2" fill={innerBlock} fillOpacity="0.88" />
-          {availH >= 48 && (
-            <rect x="0" y={availH - 9} width={availW} height="5.5" rx="2.5" fill={accent} fillOpacity="0.58" />
-          )}
-        </g>
-      );
-    }
-
-    if (meta.archetype === 'kpi-dashboard') {
-      const kpiW = Math.max(8, (availW - 6) / 3);
-      return (
-        <g transform={`translate(${pad}, ${topY})`}>
-          {[0, 1, 2].map(k => (
-            <rect
-              key={k}
-              x={k * (kpiW + 3)}
-              y="0"
-              width={kpiW}
-              height={Math.min(13, availH * 0.3)}
-              rx="2"
-              fill={k === 0 ? accent : innerBlock}
-              fillOpacity={k === 0 ? 0.22 : 0.86}
-              stroke={k === 0 ? accent : 'none'}
-              strokeOpacity={k === 0 ? 0.38 : 0}
-              strokeWidth="0.55"
-            />
-          ))}
-          <rect x="0" y={Math.min(16, availH * 0.37)} width={availW} height={Math.max(10, availH - Math.min(18, availH * 0.4))} rx="2.5" fill={innerBlock} fillOpacity="0.76" />
-          <polyline
-            points={`3,${availH - 6} ${availW * 0.3},${availH - 11} ${availW * 0.58},${availH - 8.5} ${availW - 3},${availH - 14}`}
-            fill="none"
-            stroke={accent}
-            strokeOpacity="0.85"
-            strokeWidth="1.25"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          />
-        </g>
-      );
-    }
-
-    if (meta.archetype === 'split-drawer') {
-      const mainW = Math.max(10, availW * 0.62);
-      const sideW = Math.max(8, availW - mainW - 3);
-      return (
-        <g transform={`translate(${pad}, ${topY})`}>
-          <rect x="0" y="0" width={mainW} height={availH} rx="2" fill={innerBlock} fillOpacity="0.76" />
-          <rect x="3" y="4" width={Math.max(6, mainW * 0.55)} height="2.8" rx="1.2" fill={labelFill} fillOpacity="0.58" />
-          <rect x="3" y="9.5" width={Math.max(6, mainW - 6)} height={Math.max(6, availH * 0.32)} rx="1.8" fill={accent} fillOpacity="0.2" />
-          <rect x={mainW + 3} y="0" width={sideW} height={availH} rx="2" fill={accent} fillOpacity="0.16" stroke={accent} strokeOpacity="0.38" strokeWidth="0.65" />
-        </g>
-      );
-    }
-
-    const railW = availW >= 54 ? 6.5 : 0;
-    const bodyX = railW ? railW + 3.5 : 0;
-    const bodyW = Math.max(10, availW - bodyX);
-    const rowCount = compactRow ? 2 : 3;
-    return (
-      <g transform={`translate(${pad}, ${topY})`}>
-        {railW > 0 && <rect x="0" y="0" width={railW} height={availH} rx="1.8" fill={innerBlock} fillOpacity="0.88" />}
-        {heading ? (
-          <text x={bodyX} y="5.5" fill={labelFill} fillOpacity="0.78" fontSize="5.3" fontWeight="600" fontFamily="Inter, system-ui, sans-serif">
-            {heading}
-          </text>
-        ) : (
-          <rect x={bodyX} y="1" width={bodyW * 0.5} height="3" rx="1.3" fill={labelFill} fillOpacity="0.55" />
-        )}
-        {Array.from({ length: rowCount }).map((_, rIdx) => {
-          const ry = 8.5 + rIdx * (compactRow ? 8.5 : 11);
-          if (ry + 6 > availH) return null;
-          return (
-            <g key={rIdx}>
-              <rect x={bodyX} y={ry} width={bodyW} height={compactRow ? 5.8 : 7.5} rx="1.8" fill={rIdx === 0 ? accent : innerBlock} fillOpacity={rIdx === 0 ? 0.2 : 0.84} />
-              <rect x={bodyX + 3} y={ry + 1.8} width={bodyW * (rIdx % 2 === 0 ? 0.46 : 0.36)} height="2.1" rx="1" fill={labelFill} fillOpacity="0.5" />
-            </g>
-          );
-        })}
-      </g>
-    );
-  };
+  if (!projectId || !board.coverDigest || isPrototypeBuild()) return null;
+  const src = designBoardCover(projectId, board.id, board.coverDigest);
+  if (failedSrc === src) return null;
 
   return (
-    <>
-      <defs>
-        <pattern id={patternId} width="10" height="10" patternUnits="userSpaceOnUse">
-          <circle cx="3" cy="3" r="1.15" fill={dotFill} />
-        </pattern>
-      </defs>
-      <rect width="260" height="150" fill={canvasBg} />
-      <rect width="260" height="150" fill={`url(#${patternId})`} />
+    <LibraryCoverImage
+      key={src}
+      src={src}
+      folder={folder}
+      className={`db-paper-cover-img${loadedSrc === src ? ' is-loaded' : ''}`}
+      onLoad={() => setLoadedSrc(src)}
+      onError={() => setFailedSrc(src)}
+    />
+  );
+}
 
-      {previewFrames.length === 0 ? (
-        <g transform="translate(74, 42)">
-          <rect width="112" height="66" rx="7" fill={cardBg} fillOpacity="0.88" stroke={border} strokeWidth="1" strokeDasharray="3.5 2.5" />
-          <text x="56" y="36" textAnchor="middle" fill={sub} fontSize="8.2" fontWeight="550" fontFamily="Inter, system-ui, sans-serif">空白草稿</text>
-        </g>
-      ) : useTwoRowMatrix ? (
-        (() => {
-          const cols = 2;
-          const gapX = 9;
-          const gapY = 8;
-          const cardW = Math.floor((260 - 28 - gapX) / cols);
-          const cardH = 54;
-          return previewFrames.map((f, idx) => {
-            const col = idx % cols;
-            const row = Math.floor(idx / cols);
-            const x = 14 + col * (cardW + gapX);
-            const y = 17 + row * (cardH + gapY);
-            const meta = extractBoardFramePreviewMeta(f);
-            const fDark = Boolean(meta.dark);
-            const surface = fDark ? '#181b22' : cardBg;
-            const topStrip = fDark ? '#222631' : cardAlt;
-            const innerBlock = fDark ? '#2d3342' : defaultBlock;
-            const labelFill = fDark ? '#f4f4f5' : ink;
-            const frameStroke = fDark ? darkSurfaceBorder : border;
-            const dividerStroke = fDark ? 'rgba(255, 255, 255, 0.13)' : border;
-            const accent = meta.accent ?? brandAccent;
-            return (
-              <g key={f.id} transform={`translate(${x}, ${y})`}>
-                <rect x="0.6" y="1.4" width={cardW} height={cardH} rx="5" fill={cardShadow} />
-                <rect width={cardW} height={cardH} rx="5" fill={surface} stroke={frameStroke} strokeWidth="0.95" />
-                <rect x="0.6" y="0.6" width={cardW - 1.2} height="9.8" rx="4.2" fill={topStrip} />
-                <line x1="0.8" y1="10.4" x2={cardW - 0.8} y2="10.4" stroke={dividerStroke} strokeWidth="0.65" />
-                <circle cx="6" cy="5.5" r="1.75" fill={accent} fillOpacity="0.88" />
-                <text x="10.4" y="7.6" fill={labelFill} fillOpacity="0.84" fontSize="5.9" fontWeight="600" fontFamily="var(--cds-font-mono)">
-                  {f.code.slice(0, 5)}
-                </text>
-                <text x={cardW - 5} y="7.5" textAnchor="end" fill={labelFill} fillOpacity="0.66" fontSize="5.3" fontWeight="500" fontFamily="Inter, system-ui, sans-serif">
-                  {f.title.slice(0, 8)}
-                </text>
-                {renderArchetypeBody(meta, cardW, cardH, accent, labelFill, innerBlock, true)}
-              </g>
-            );
-          });
-        })()
-      ) : (
-        (() => {
-          const cols = previewFrames.length;
-          const gap = cols === 1 ? 0 : 9;
-          const hasWide = previewFrames.some(f => f.width >= 720);
-          const cardW = hasWide
-            ? Math.floor((260 - 28 - gap * (cols - 1)) / cols)
-            : Math.min(56, Math.floor((232 - gap * (cols - 1)) / cols));
-          const startX = hasWide ? 14 : Math.round((260 - (cardW * cols + gap * (cols - 1))) / 2);
-          const frameH = 108;
-          return previewFrames.map(f => {
-            const idx = previewFrames.indexOf(f);
-            const x = startX + idx * (cardW + gap);
-            const meta = extractBoardFramePreviewMeta(f);
-            const fDark = Boolean(meta.dark);
-            const surface = fDark ? '#181b22' : cardBg;
-            const topStrip = fDark ? '#222631' : cardAlt;
-            const innerBlock = fDark ? '#2d3342' : defaultBlock;
-            const labelFill = fDark ? '#f4f4f5' : ink;
-            const frameStroke = fDark ? darkSurfaceBorder : border;
-            const dividerStroke = fDark ? 'rgba(255, 255, 255, 0.13)' : border;
-            const accent = meta.accent ?? brandAccent;
-            return (
-              <g key={f.id} transform={`translate(${x}, 21)`}>
-                <rect x="0.6" y="1.5" width={cardW} height={frameH} rx="5.5" fill={cardShadow} />
-                <rect width={cardW} height={frameH} rx="5.5" fill={surface} stroke={frameStroke} strokeWidth="0.95" />
-                <rect x="0.6" y="0.6" width={cardW - 1.2} height="10.4" rx="4.6" fill={topStrip} />
-                <line x1="0.8" y1="11" x2={cardW - 0.8} y2="11" stroke={dividerStroke} strokeWidth="0.65" />
-                <circle cx="6.2" cy="5.8" r="1.8" fill={accent} fillOpacity="0.88" />
-                <text x="10.8" y="8" fill={labelFill} fillOpacity="0.84" fontSize="6.1" fontWeight="600" fontFamily="var(--cds-font-mono)">
-                  {f.code.slice(0, 5)}
-                </text>
-                {cardW >= 82 && (
-                  <text x={cardW - 5} y="7.9" textAnchor="end" fill={labelFill} fillOpacity="0.66" fontSize="5.5" fontWeight="500" fontFamily="Inter, system-ui, sans-serif">
-                    {f.title.slice(0, 10)}
-                  </text>
-                )}
-                {renderArchetypeBody(meta, cardW, frameH, accent, labelFill, innerBlock, false)}
-              </g>
-            );
-          });
-        })()
+function BoardMiniThumbnail({
+  folder,
+  board,
+  theme,
+  projectId,
+  comparePairCount,
+}: BoardArtworkProps & { folder?: boolean; comparePairCount?: number }) {
+  const frames = board.frames ?? [];
+  const sheetCount = Math.max(1, board.sheetCount ?? board.sheets?.length ?? 1);
+  const frameTotal = board.totalFrameCount ?? frames.length;
+  const isEmpty = frames.length === 0 && frameTotal === 0;
+
+  if (folder) {
+    return (
+      <div
+        className="db-folder-board-cover"
+        data-empty={isEmpty ? 'true' : undefined}
+        data-testid={`board-folder-cover-${board.id}`}
+      >
+        <BoardEditorialFace board={board} theme={theme} compact />
+        {!isEmpty && <BoardRealCoverOverlay projectId={projectId} board={board} folder />}
+      </div>
+    );
+  }
+
+  if (isEmpty) {
+    return (
+      <div className="db-stack-stage db-stack-stage--blank" data-testid={`board-stack-thumb-${board.id}`}>
+        <div className="db-blank-sheet">
+          <span>空白草稿</span>
+        </div>
+      </div>
+    );
+  }
+
+  const pairsCount = comparePairCount ?? resolveBoardComparePairs(frames).length;
+  const isMobileDeck = frames.length > 0 && frames.every(f => f.width <= 480);
+  const stackLayers = sheetCount >= 2 || frameTotal >= 2 ? '2' : '1';
+  const countLabel = sheetCount > 1 ? `${sheetCount} 张纸 · ${frameTotal} 屏` : `${frameTotal} 屏`;
+
+  return (
+    <div
+      className="db-stack-stage"
+      data-device={isMobileDeck ? 'mobile' : 'desktop'}
+      data-contrast={pairsCount > 0 ? 'true' : undefined}
+      data-testid={`board-stack-thumb-${board.id}`}
+    >
+      <div className="db-paper-deck" data-layers={stackLayers} data-device={isMobileDeck ? 'mobile' : 'desktop'}>
+        {stackLayers === '2' && <span className="db-paper-layer db-paper-layer--back2" aria-hidden="true" />}
+        <span className="db-paper-layer db-paper-layer--back1" aria-hidden="true" />
+        <div className="db-paper-front">
+          <BoardEditorialFace board={board} theme={theme} compact={isMobileDeck} />
+          <BoardRealCoverOverlay projectId={projectId} board={board} />
+        </div>
+      </div>
+      {pairsCount > 0 && (
+        <span
+          className="db-thumb-contrast-pill"
+          data-testid={`board-contrast-pill-${board.id}`}
+          title={`包含 ${pairsCount} 组新旧对照，打开草稿可一键卷帘对比`}
+        >
+          <Columns2 size={11} />
+          <span>卷帘对比 · {pairsCount} 组</span>
+        </span>
       )}
-    </>
+      <span className="db-thumb-count-pill" data-testid={`board-count-pill-${board.id}`}>
+        {countLabel}
+      </span>
+    </div>
   );
 }
 
@@ -1241,6 +1215,7 @@ function DesignBoardCard({
   const boardHref = '/design?' + new URLSearchParams({ project: projectId, board: board.id });
   const sheetCount = Math.max(1, board.sheetCount ?? board.sheets?.length ?? 1);
   const frameTotal = board.totalFrameCount ?? board.frames.length;
+  const comparePairCount = resolveBoardComparePairs(board.frames).length;
   const specSummary = board.promotedDesignKey
     ? '已转需求'
     : sheetCount > 1
@@ -1328,7 +1303,12 @@ function DesignBoardCard({
       onDragEnd={allowDrag ? onDragEndItem : undefined}
     >
       <div className="dw-thumb">
-        <BoardMiniThumbnail board={board} theme={theme} />
+        <BoardMiniThumbnail
+          board={board}
+          theme={theme}
+          projectId={projectId}
+          comparePairCount={comparePairCount}
+        />
         <Link className="dw-card-cover" to={boardHref} aria-label={'打开草稿 ' + board.title} />
         {dynamicSummary?.hasTransition && dynamicSummary.badge && (
           <span
@@ -1624,32 +1604,38 @@ function DesignBoardCard({
                 {projectName}
               </span>
             )}
+            <span
+              className="db-draft-kind-chip"
+              data-contrast={comparePairCount > 0 ? 'true' : undefined}
+              title={comparePairCount > 0 ? `对照草稿 · ${comparePairCount} 组可卷帘对比` : boardChangeSummary.detail}
+            >
+              {comparePairCount > 0 ? '对照草稿' : '草稿'}
+            </span>
             {folderName && folderName !== '未分组' ? (
-              <>
-                {onOpenFolder ? (
-                  <button
-                    type="button"
-                    className="db-folder-chip"
-                    data-testid={`board-folder-chip-${board.id}`}
-                    title={`所属文件夹：${folderName}（点击仅看该文件夹）`}
-                    onClick={onOpenFolder}
-                  >
-                    <Folder size={11} />
-                    <span>{folderName}</span>
-                  </button>
-                ) : (
-                  <span className="db-folder-chip" title={`所属文件夹：${folderName}`}>
-                    <Folder size={11} />
-                    <span>{folderName}</span>
-                  </span>
-                )}
-                <span className="db-figma-meta-sub" title={boardChangeSummary.detail}>
-                  · {specSummary}
+              onOpenFolder ? (
+                <button
+                  type="button"
+                  className="db-folder-chip"
+                  data-testid={`board-folder-chip-${board.id}`}
+                  title={`所属文件夹：${folderName}（点击仅看该文件夹）`}
+                  onClick={onOpenFolder}
+                >
+                  <Folder size={11} />
+                  <span>{folderName}</span>
+                </button>
+              ) : (
+                <span className="db-folder-chip" title={`所属文件夹：${folderName}`}>
+                  <Folder size={11} />
+                  <span>{folderName}</span>
                 </span>
-              </>
-            ) : (
+              )
+            ) : board.promotedDesignKey ? (
               <span className="db-figma-meta-sub" title={boardChangeSummary.detail}>
-                草稿 · {specSummary}
+                已转需求
+              </span>
+            ) : (
+              <span className="db-figma-meta-sub db-list-only-text" title={boardChangeSummary.detail}>
+                {specSummary}
               </span>
             )}
             {board.referencedByDesignId && (
@@ -3481,7 +3467,7 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
                           <span className="dw-folder-art" data-count={previews.length + folderBoards.length}>
                             {previews.map(row => <span key={row.id}><DesignCover folder projectId={projectId} entry={row} version={latestDesign(row)}
                               theme={theme} pending={workspace.coverPending} richFallback={hasAnyBoards || isPrototypeBuild()} /></span>)}
-                            {folderBoards.map(board => <span key={board.id}><BoardMiniThumbnail folder board={board} theme={theme} /></span>)}
+                            {folderBoards.map(board => <span key={board.id}><BoardMiniThumbnail folder projectId={board.projectId || projectId} board={board} theme={theme} /></span>)}
                             {previews.length + folderBoards.length === 0 && (
                               <span className="dw-mini-empty"><Folder size={20} /></span>
                             )}

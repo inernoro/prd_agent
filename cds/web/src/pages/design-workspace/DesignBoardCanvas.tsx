@@ -6,6 +6,7 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  Columns2,
   Compass,
   Copy,
   Download,
@@ -177,6 +178,7 @@ import {
   mergeParsedPortableBoards,
   parseBoardZipBytes,
   parsePortableDcHtml,
+  resolveBoardComparePairs,
   resolveBoardFrameSrcDoc,
   resolveBoardSiblingFrameTarget,
   sanitizeBoardTags,
@@ -187,6 +189,7 @@ import {
   type BoardPickedElementSnapshot,
   type BoardProtoNavInput,
   type BoardVisualTweakItem,
+  type DesignBoardComparePair,
   type DesignBoardEdge,
   type DesignBoardEntry,
   type DesignBoardFrame,
@@ -795,6 +798,7 @@ export function DesignBoardCanvas({
   initialAllArtifactsOpen = false,
   onOverviewOpenChange,
   initialPresentScope = 'sheet',
+  initialPresentView = 'slides',
   presentReturnToOverview = false,
   presentMode,
   fullscreenMode = true,
@@ -841,6 +845,7 @@ export function DesignBoardCanvas({
   initialAllArtifactsOpen?: boolean;
   onOverviewOpenChange?: (open: boolean) => void;
   initialPresentScope?: 'all' | 'sheet';
+  initialPresentView?: 'slides' | 'curtain';
   presentReturnToOverview?: boolean;
   presentMode: boolean;
   fullscreenMode?: boolean;
@@ -857,7 +862,7 @@ export function DesignBoardCanvas({
     present: boolean,
     frameCode?: string,
     sheetId?: string,
-    opts?: { scope?: 'all' | 'sheet'; fromOverview?: boolean },
+    opts?: { scope?: 'all' | 'sheet'; fromOverview?: boolean; view?: 'slides' | 'curtain' },
   ) => void;
   onToggleFullscreen?: (fullscreen: boolean) => void;
   onBackToLibrary?: () => void;
@@ -1798,6 +1803,161 @@ export function DesignBoardCanvas({
     [presentPlaylist, activePresentKey],
   );
 
+  // 新旧对照配对（支持显式 compareGroup/compareRole 与旧版 *-before/*-after 自动识别）
+  const activeSheetComparePairs = useMemo(
+    () => resolveBoardComparePairs(activeBoard.frames),
+    [activeBoard.frames],
+  );
+  const frameComparePairMap = useMemo(() => {
+    const map = new Map<string, { pair: DesignBoardComparePair; role: 'before' | 'after' }>();
+    for (const pair of activeSheetComparePairs) {
+      map.set(pair.before.id, { pair, role: 'before' });
+      map.set(pair.after.id, { pair, role: 'after' });
+    }
+    return map;
+  }, [activeSheetComparePairs]);
+
+  const presentComparePairs = useMemo(() => {
+    const out: Array<{
+      key: string;
+      sheet: DesignBoardSheet;
+      sheetIndex: number;
+      sheetTitle: string;
+      pair: DesignBoardComparePair;
+    }> = [];
+    const targetSheets =
+      effectivePresentScope === 'all'
+        ? presentSheets.map((sheet, sheetIndex) => ({ sheet, sheetIndex }))
+        : (() => {
+            const idx = Math.max(
+              0,
+              presentSheets.findIndex(s => s.id === displayedSheetId),
+            );
+            const cur = presentSheets[idx];
+            return cur ? [{ sheet: cur, sheetIndex: idx }] : [];
+          })();
+    for (const { sheet, sheetIndex } of targetSheets) {
+      const sheetTitle = cleanBoardSheetTitle(sheet.title, sheetIndex);
+      const pairs = resolveBoardComparePairs(sheet.frames);
+      for (const pair of pairs) {
+        out.push({
+          key: `${sheet.id}::${pair.id}`,
+          sheet,
+          sheetIndex,
+          sheetTitle,
+          pair,
+        });
+      }
+    }
+    return out;
+  }, [effectivePresentScope, presentSheets, displayedSheetId]);
+
+  const [presentViewMode, setPresentViewMode] = useState<'slides' | 'curtain'>(() =>
+    initialPresentView === 'curtain' ? 'curtain' : 'slides',
+  );
+  const [curtainPairKey, setCurtainPairKey] = useState<string>('');
+  const [curtainPct, setCurtainPct] = useState<number>(50);
+  const [curtainDragging, setCurtainDragging] = useState<boolean>(false);
+  const curtainViewportRef = useRef<HTMLDivElement | null>(null);
+  const pendingEnterCurtainRef = useRef<{ pairKey?: string } | null>(null);
+
+  useEffect(() => {
+    if (!presentMode) {
+      setPresentViewMode('slides');
+      setCurtainDragging(false);
+      return;
+    }
+    const pending = pendingEnterCurtainRef.current;
+    if (pending) {
+      pendingEnterCurtainRef.current = null;
+      if (presentComparePairs.length > 0) {
+        setPresentViewMode('curtain');
+        setCurtainPct(50);
+        const match = pending.pairKey
+          ? presentComparePairs.find(item => item.key === pending.pairKey)
+          : undefined;
+        setCurtainPairKey(match?.key ?? presentComparePairs[0]!.key);
+      } else {
+        setPresentViewMode('slides');
+      }
+      return;
+    }
+    if (initialPresentView === 'curtain' && presentComparePairs.length > 0) {
+      setPresentViewMode('curtain');
+      const matched = initialFrameCode
+        ? presentComparePairs.find(
+            item =>
+              item.pair.after.code.toLowerCase() === initialFrameCode.toLowerCase() ||
+              item.pair.before.code.toLowerCase() === initialFrameCode.toLowerCase(),
+          )
+        : undefined;
+      setCurtainPairKey(prev => matched?.key ?? (prev && presentComparePairs.some(item => item.key === prev) ? prev : presentComparePairs[0]!.key));
+    }
+  }, [presentMode, initialPresentView, initialFrameCode, presentComparePairs]);
+
+  useEffect(() => {
+    if (!presentMode) return;
+    if (presentViewMode === 'curtain' && presentComparePairs.length === 0) {
+      setPresentViewMode('slides');
+      return;
+    }
+    if (
+      presentComparePairs.length > 0 &&
+      (!curtainPairKey || !presentComparePairs.some(item => item.key === curtainPairKey))
+    ) {
+      setCurtainPairKey(presentComparePairs[0]!.key);
+    }
+  }, [presentMode, presentViewMode, presentComparePairs, curtainPairKey]);
+
+  const activeCurtainItem = useMemo(
+    () =>
+      presentComparePairs.find(item => item.key === curtainPairKey) ??
+      presentComparePairs[0] ??
+      null,
+    [presentComparePairs, curtainPairKey],
+  );
+  const isCurtainActive =
+    presentMode && presentViewMode === 'curtain' && Boolean(activeCurtainItem);
+
+  const openCurtainCompare = useCallback(
+    (explicitPair?: DesignBoardComparePair, explicitSheetId?: string) => {
+      const sheetId = explicitSheetId ?? displayedSheetId ?? presentSheets[0]?.id ?? 'sheet-1';
+      const pair =
+        explicitPair ??
+        (selectedFrame ? frameComparePairMap.get(selectedFrame.id)?.pair : undefined) ??
+        activeSheetComparePairs[0];
+      if (!pair) return;
+      const targetKey = `${sheetId}::${pair.id}`;
+      setCurtainPct(50);
+      setCurtainPairKey(targetKey);
+      if (presentMode) {
+        setPresentViewMode('curtain');
+        return;
+      }
+      pendingEnterCurtainRef.current = { pairKey: targetKey };
+      onTogglePresent(true, pair.after.code, sheetId, { view: 'curtain' });
+    },
+    [
+      activeSheetComparePairs,
+      displayedSheetId,
+      frameComparePairMap,
+      onTogglePresent,
+      presentMode,
+      presentSheets,
+      selectedFrame,
+    ],
+  );
+
+  const updateCurtainPctFromClientX = useCallback((clientX: number) => {
+    const el = curtainViewportRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    if (rect.width <= 0) return;
+    const raw = ((clientX - rect.left) / rect.width) * 100;
+    const clamped = Math.max(0, Math.min(100, Math.round(raw * 2) / 2));
+    setCurtainPct(clamped);
+  }, []);
+
   const reviewingFrameEntry = useMemo(() => {
     if (!reviewingFrameId) return null;
     if (reviewingSheetId) {
@@ -1958,6 +2118,7 @@ export function DesignBoardCanvas({
     activeBoard,
     displayedSheetId,
     presentMode,
+    isCurtainActive,
     presentPlaylist,
     activePresentItem,
     presentReturnToOverview,
@@ -1979,6 +2140,7 @@ export function DesignBoardCanvas({
     activeBoard,
     displayedSheetId,
     presentMode,
+    isCurtainActive,
     presentPlaylist,
     activePresentItem,
     presentReturnToOverview,
@@ -2687,6 +2849,12 @@ export function DesignBoardCanvas({
         (data.key === 'ArrowLeft' || data.key === 'ArrowRight') &&
         gestureCtxRef.current.presentMode
       ) {
+        if (gestureCtxRef.current.isCurtainActive) {
+          setCurtainPct(prev =>
+            Math.max(0, Math.min(100, prev + (data.key === 'ArrowRight' ? 5 : -5))),
+          );
+          return;
+        }
         const list = gestureCtxRef.current.presentPlaylist;
         if (!list.length) return;
         const curKey = gestureCtxRef.current.activePresentItem?.key ?? list[0].key;
@@ -3879,6 +4047,56 @@ export function DesignBoardCanvas({
       if (modalVisible) return;
 
       if (presentMode) {
+        if (isCurtainActive && activeCurtainItem) {
+          const step = event.shiftKey ? 1 : 5;
+          if (event.key === 'ArrowLeft') {
+            event.preventDefault();
+            setCurtainPct(prev => Math.max(0, Math.round((prev - step) * 2) / 2));
+            return;
+          }
+          if (event.key === 'ArrowRight') {
+            event.preventDefault();
+            setCurtainPct(prev => Math.min(100, Math.round((prev + step) * 2) / 2));
+            return;
+          }
+          if (event.key === 'Home') {
+            event.preventDefault();
+            setCurtainPct(0);
+            return;
+          }
+          if (event.key === 'End') {
+            event.preventDefault();
+            setCurtainPct(100);
+            return;
+          }
+          if ((event.key === '[' || event.key === 'ArrowUp') && presentComparePairs.length > 1) {
+            event.preventDefault();
+            const cIdx = Math.max(0, presentComparePairs.findIndex(p => p.key === activeCurtainItem.key));
+            const prevPair = presentComparePairs[(cIdx - 1 + presentComparePairs.length) % presentComparePairs.length];
+            if (prevPair) setCurtainPairKey(prevPair.key);
+            return;
+          }
+          if ((event.key === ']' || event.key === 'ArrowDown') && presentComparePairs.length > 1) {
+            event.preventDefault();
+            const cIdx = Math.max(0, presentComparePairs.findIndex(p => p.key === activeCurtainItem.key));
+            const nextPair = presentComparePairs[(cIdx + 1) % presentComparePairs.length];
+            if (nextPair) setCurtainPairKey(nextPair.key);
+            return;
+          }
+          if (event.key === 'Escape') {
+            if (presentSheetMenuOpen) {
+              setPresentSheetMenuOpen(false);
+              return;
+            }
+            onTogglePresent(
+              false,
+              activeCurtainItem.pair.after.code,
+              activeCurtainItem.sheet.id,
+              { fromOverview: presentReturnToOverview },
+            );
+          }
+          return;
+        }
         if (!presentPlaylist.length) {
           if (event.key === 'Escape') {
             onTogglePresent(false, undefined, undefined, { fromOverview: presentReturnToOverview });
@@ -5356,13 +5574,62 @@ export function DesignBoardCanvas({
   // FULL-VIEWPORT IMMERSIVE THEATER PRESENT MODE (CLAUDE DESIGN / FIGMA PRESENT)
   // =========================================================================
   if (presentMode && activePresentItem) {
-    const currentPresentSheet = activePresentItem.sheet;
-    const currentPresentFrame = activePresentItem.frame;
+    const curtainPairItem = isCurtainActive ? activeCurtainItem : null;
+    const currentPresentSheet = curtainPairItem ? curtainPairItem.sheet : activePresentItem.sheet;
+    const currentPresentFrame = curtainPairItem ? curtainPairItem.pair.after : activePresentItem.frame;
     const currentIndex = Math.max(
       0,
       presentPlaylist.findIndex(item => item.key === activePresentItem.key),
     );
     const frameTotal = presentPlaylist.length;
+    const curtainPairIdx = curtainPairItem
+      ? Math.max(0, presentComparePairs.findIndex(item => item.key === curtainPairItem.key))
+      : 0;
+    const prevCurtainItem =
+      curtainPairItem && presentComparePairs.length > 1
+        ? presentComparePairs[(curtainPairIdx - 1 + presentComparePairs.length) % presentComparePairs.length]
+        : undefined;
+    const nextCurtainItem =
+      curtainPairItem && presentComparePairs.length > 1
+        ? presentComparePairs[(curtainPairIdx + 1) % presentComparePairs.length]
+        : undefined;
+    const handleSwitchPresentView = (nextView: 'slides' | 'curtain') => {
+      if (nextView === 'curtain') {
+        if (!presentComparePairs.length) return;
+        const matched = presentComparePairs.find(
+          item =>
+            item.sheet.id === activePresentItem.sheet.id &&
+            (item.pair.before.id === activePresentItem.frame.id ||
+              item.pair.after.id === activePresentItem.frame.id),
+        );
+        const target = matched ?? presentComparePairs[0]!;
+        setCurtainPairKey(target.key);
+        setCurtainPct(50);
+        setPresentViewMode('curtain');
+        onTogglePresent(true, target.pair.after.code, target.sheet.id, {
+          scope: effectivePresentScope,
+          fromOverview: presentReturnToOverview,
+          view: 'curtain',
+        });
+        return;
+      }
+      let nextFrameCode = currentPresentFrame.code;
+      let nextSheetId = currentPresentSheet.id;
+      if (curtainPairItem) {
+        const afterKey = `${curtainPairItem.sheet.id}::${curtainPairItem.pair.after.id}`;
+        if (presentPlaylist.some(item => item.key === afterKey)) {
+          setActivePresentKey(afterKey);
+        }
+        nextFrameCode = curtainPairItem.pair.after.code;
+        nextSheetId = curtainPairItem.sheet.id;
+      }
+      setPresentViewMode('slides');
+      onTogglePresent(true, nextFrameCode, nextSheetId, {
+        scope: effectivePresentScope,
+        fromOverview: presentReturnToOverview,
+        view: 'slides',
+      });
+    };
     const prevItem =
       frameTotal > 1
         ? presentPlaylist[(currentIndex - 1 + frameTotal) % frameTotal]
@@ -5379,7 +5646,13 @@ export function DesignBoardCanvas({
       }
     };
     const availPresentW = Math.max(120, presentStageSize.w - (isMobile ? 24 : 128));
-    const availPresentH = Math.max(120, presentStageSize.h - 24);
+    const availPresentH = Math.max(120, presentStageSize.h - (curtainPairItem ? (isMobile ? 74 : 78) : 24));
+    const stageTargetW = curtainPairItem
+      ? Math.max(curtainPairItem.pair.before.width, curtainPairItem.pair.after.width)
+      : currentPresentFrame.width;
+    const stageTargetH = curtainPairItem
+      ? Math.max(curtainPairItem.pair.before.height, curtainPairItem.pair.after.height)
+      : currentPresentFrame.height;
     const presentScale =
       presentFit === 'fit'
         ? Number(
@@ -5388,16 +5661,16 @@ export function DesignBoardCanvas({
               Math.max(
                 0.08,
                 Math.min(
-                  availPresentW / currentPresentFrame.width,
-                  availPresentH / currentPresentFrame.height,
+                  availPresentW / stageTargetW,
+                  availPresentH / stageTargetH,
                 ),
               ),
             ).toFixed(4),
           )
         : 1;
     const effectivePresentScale = Number((presentScale * presentZoom).toFixed(4));
-    const scaledPresentW = Math.floor(currentPresentFrame.width * effectivePresentScale);
-    const scaledPresentH = Math.floor(currentPresentFrame.height * effectivePresentScale);
+    const scaledPresentW = Math.floor(stageTargetW * effectivePresentScale);
+    const scaledPresentH = Math.floor(stageTargetH * effectivePresentScale);
     const cleanSelectedTitle = cleanFrameDisplayTitle(
       currentPresentFrame.code,
       currentPresentFrame.title,
@@ -5480,11 +5753,12 @@ export function DesignBoardCanvas({
     };
     const handleCopyPresentLink = () => {
       const scopeSuffix = effectivePresentScope === 'all' ? '&scope=all' : '';
+      const viewSuffix = curtainPairItem ? '&pview=curtain' : '';
       const sheetSuffix = presentSheets.length > 1 ? `&sheet=${encodeURIComponent(currentPresentSheet.id)}` : '';
-      const link = `${shareOrigin}/design?project=${encodeURIComponent(projectId)}&board=${encodeURIComponent(activeBoard.id)}&mode=present${sheetSuffix}&frame=${encodeURIComponent(currentPresentFrame.code)}${scopeSuffix}`;
+      const link = `${shareOrigin}/design?project=${encodeURIComponent(projectId)}&board=${encodeURIComponent(activeBoard.id)}&mode=present${viewSuffix}${sheetSuffix}&frame=${encodeURIComponent(currentPresentFrame.code)}${scopeSuffix}`;
       void copyToClipboard(link);
       announce(
-        `已复制演示链接：/design?project=${projectId}&board=${activeBoard.id}&mode=present${sheetSuffix}&frame=${currentPresentFrame.code}${scopeSuffix}`,
+        `已复制演示链接：/design?project=${projectId}&board=${activeBoard.id}&mode=present${viewSuffix}${sheetSuffix}&frame=${currentPresentFrame.code}${scopeSuffix}`,
       );
     };
     const handleExitPresent = () =>
@@ -5525,13 +5799,33 @@ export function DesignBoardCanvas({
               title="切换演示范围、纸张、缩放或复制演示链接"
             >
               <span className="db-m-present-center-title" data-testid="present-board-heading">
-                {presentSheets.length > 1 ? currentPresentSheetTitle : activeBoard.title}
+                {curtainPairItem
+                  ? curtainPairItem.pair.label
+                  : presentSheets.length > 1
+                    ? currentPresentSheetTitle
+                    : activeBoard.title}
               </span>
               <code className="db-present-counter-inline" data-testid="present-frame-counter">
-                {currentIndex + 1} / {frameTotal}
+                {curtainPairItem
+                  ? `${curtainPairIdx + 1} / ${presentComparePairs.length}`
+                  : `${currentIndex + 1} / ${frameTotal}`}
               </code>
               <ChevronDown size={13} className="shrink-0" />
             </button>
+
+            {presentComparePairs.length > 0 && (
+              <button
+                type="button"
+                className={`db-m-btn db-m-btn--icon${curtainPairItem ? ' db-m-btn--active' : ''}`}
+                data-testid="present-mode-curtain-mobile"
+                aria-label={curtainPairItem ? '切回逐屏放映' : '切换卷帘对比'}
+                aria-pressed={Boolean(curtainPairItem)}
+                title={curtainPairItem ? '切回逐屏放映' : '切换卷帘滑动针对比'}
+                onClick={() => handleSwitchPresentView(curtainPairItem ? 'slides' : 'curtain')}
+              >
+                <Columns2 size={15} />
+              </button>
+            )}
 
             {!embedMode && (
               <div className="db-m-present-actions" role="group" aria-label="演示评审">
@@ -5598,6 +5892,76 @@ export function DesignBoardCanvas({
             </div>
 
             <div className="db-present-zone db-present-zone--center">
+              {presentComparePairs.length > 0 && (
+                <div
+                  className="db-present-mode-switch"
+                  data-testid="present-mode-switch"
+                  role="group"
+                  aria-label="演示视图模式"
+                >
+                  <button
+                    type="button"
+                    className="db-present-scope-btn"
+                    data-testid="present-mode-slides"
+                    aria-pressed={!curtainPairItem}
+                    onClick={() => handleSwitchPresentView('slides')}
+                  >
+                    逐屏放映
+                  </button>
+                  <button
+                    type="button"
+                    className="db-present-scope-btn db-present-scope-btn--curtain"
+                    data-testid="present-mode-curtain"
+                    aria-pressed={Boolean(curtainPairItem)}
+                    title={`卷帘滑动针对比（${presentComparePairs.length} 组新旧对照）`}
+                    onClick={() => handleSwitchPresentView('curtain')}
+                  >
+                    <Columns2 size={13} />
+                    <span>卷帘对比</span>
+                  </button>
+                </div>
+              )}
+
+              {curtainPairItem && (
+                <div
+                  className="db-curtain-preset-group"
+                  data-testid="curtain-preset-group"
+                  role="group"
+                  aria-label="卷帘快捷位置"
+                >
+                  <button
+                    type="button"
+                    className="db-curtain-preset-btn"
+                    data-testid="curtain-preset-before"
+                    aria-pressed={Math.round(curtainPct) >= 99}
+                    onClick={() => setCurtainPct(100)}
+                    title="显示 100% 旧版 Before（End）"
+                  >
+                    全旧
+                  </button>
+                  <button
+                    type="button"
+                    className="db-curtain-preset-btn"
+                    data-testid="curtain-preset-half"
+                    aria-pressed={Math.abs(curtainPct - 50) <= 1}
+                    onClick={() => setCurtainPct(50)}
+                    title="复位 50% 对半对比"
+                  >
+                    对半
+                  </button>
+                  <button
+                    type="button"
+                    className="db-curtain-preset-btn"
+                    data-testid="curtain-preset-after"
+                    aria-pressed={Math.round(curtainPct) <= 1}
+                    onClick={() => setCurtainPct(0)}
+                    title="显示 100% 新版 After（Home）"
+                  >
+                    全新
+                  </button>
+                </div>
+              )}
+
               {presentSheets.length > 1 && (
                 <>
                   <div className="db-present-scope-switch" role="group" aria-label="演示范围">
@@ -5689,9 +6053,11 @@ export function DesignBoardCanvas({
               <code
                 className="db-present-counter"
                 data-testid="present-frame-counter"
-                title={cleanSelectedTitle}
+                title={curtainPairItem ? curtainPairItem.pair.label : cleanSelectedTitle}
               >
-                {currentIndex + 1} / {frameTotal}
+                {curtainPairItem
+                  ? `${curtainPairIdx + 1} / ${presentComparePairs.length} 组`
+                  : `${currentIndex + 1} / ${frameTotal}`}
               </code>
               {presentIsWinner && <span className="db-winner-pill">已拍板</span>}
             </div>
@@ -5967,69 +6333,322 @@ export function DesignBoardCanvas({
         )}
 
         <div ref={presentSpotlightRef} className="db-present-spotlight">
-          <button
-            type="button"
-            className="db-present-nav-arrow db-present-nav-arrow--prev"
-            data-testid="present-prev-btn"
-            aria-label="上一画面"
-            disabled={frameTotal <= 1}
-            title={
-              prevItem
-                ? `上一画面：${cleanFrameDisplayTitle(prevItem.frame.code, prevItem.frame.title)}（左方向键）`
-                : '当前仅一屏'
-            }
-            onClick={() => {
-              if (prevItem) jumpToPresentItem(prevItem);
-            }}
-          >
-            <ChevronLeft size={isMobile ? 20 : 24} />
-          </button>
+          {curtainPairItem ? (
+            <>
+              <button
+                type="button"
+                className="db-present-nav-arrow db-present-nav-arrow--prev"
+                data-testid="present-prev-btn"
+                aria-label="上一组对比"
+                disabled={presentComparePairs.length <= 1}
+                title={prevCurtainItem ? `上一组：${prevCurtainItem.pair.label}（[ 键）` : '当前仅一组对比'}
+                onClick={() => {
+                  if (prevCurtainItem) {
+                    setCurtainPairKey(prevCurtainItem.key);
+                    setCurtainPct(50);
+                  }
+                }}
+              >
+                <ChevronLeft size={isMobile ? 20 : 24} />
+              </button>
 
-          <div
-            className="db-present-stage-box"
-            style={{
-              width: `${scaledPresentW}px`,
-              height: `${scaledPresentH}px`,
-            }}
-          >
-            <div
-              className="db-frame-viewport"
-              data-selected="true"
-              style={{
-                width: `${currentPresentFrame.width}px`,
-                height: `${currentPresentFrame.height}px`,
-                transform: effectivePresentScale !== 1 ? `scale(${effectivePresentScale})` : undefined,
-              }}
-            >
-              <MemoBoardFrameIframe key={currentPresentFrame.id} frame={currentPresentFrame} interactive />
-            </div>
-          </div>
+              <div className="db-curtain-column" data-testid="board-curtain-stage">
+                <div
+                  className="db-curtain-orient-bar"
+                  data-testid="curtain-orient-bar"
+                  style={{
+                    width: `${Math.max(isMobile ? 276 : 360, scaledPresentW)}px`,
+                  }}
+                >
+                  <button
+                    type="button"
+                    className="db-curtain-orient-side db-curtain-orient-side--before"
+                    data-testid="curtain-orient-before"
+                    onClick={() => setCurtainPct(100)}
+                    title="点击拉到 100% 旧版 Before"
+                  >
+                    <span className="db-curtain-role-pill">旧版 Before</span>
+                    <span className="db-curtain-side-title">
+                      {cleanFrameDisplayTitle(
+                        curtainPairItem.pair.before.code,
+                        curtainPairItem.pair.before.title,
+                      )}
+                    </span>
+                  </button>
+                  <code className="db-curtain-pct-readout" data-testid="curtain-pct-readout">
+                    旧 {Math.round(curtainPct)}% / 新 {Math.round(100 - curtainPct)}%
+                  </code>
+                  <button
+                    type="button"
+                    className="db-curtain-orient-side db-curtain-orient-side--after"
+                    data-testid="curtain-orient-after"
+                    onClick={() => setCurtainPct(0)}
+                    title="点击拉到 100% 新版 After"
+                  >
+                    <span className="db-curtain-side-title">
+                      {cleanFrameDisplayTitle(
+                        curtainPairItem.pair.after.code,
+                        curtainPairItem.pair.after.title,
+                      )}
+                    </span>
+                    <span className="db-curtain-role-pill db-curtain-role-pill--after">新版 After</span>
+                  </button>
+                </div>
 
-          <button
-            type="button"
-            className="db-present-nav-arrow db-present-nav-arrow--next"
-            data-testid="present-next-btn"
-            aria-label="下一画面"
-            disabled={frameTotal <= 1}
-            title={
-              nextItem
-                ? `下一画面：${cleanFrameDisplayTitle(nextItem.frame.code, nextItem.frame.title)}（右方向键）`
-                : '当前仅一屏'
-            }
-            onClick={() => {
-              if (nextItem) jumpToPresentItem(nextItem);
-            }}
-          >
-            <ChevronRight size={isMobile ? 20 : 24} />
-          </button>
+                <div
+                  ref={curtainViewportRef}
+                  className="db-curtain-viewport"
+                  data-dragging={curtainDragging ? 'true' : undefined}
+                  data-mobile-frame={stageTargetW <= 480 ? 'true' : undefined}
+                  style={{
+                    width: `${scaledPresentW}px`,
+                    height: `${scaledPresentH}px`,
+                  }}
+                >
+                  <div className="db-curtain-clip-box">
+                    <div
+                      className="db-curtain-layer db-curtain-layer--before"
+                      data-testid="curtain-before-layer"
+                    >
+                      <div
+                        className="db-curtain-frame-scaler"
+                        style={{
+                          width: `${curtainPairItem.pair.before.width}px`,
+                          height: `${curtainPairItem.pair.before.height}px`,
+                          transform: `scale(${Number((scaledPresentW / Math.max(1, curtainPairItem.pair.before.width)).toFixed(5))})`,
+                        }}
+                      >
+                        <MemoBoardFrameIframe
+                          key={`curtain-before-${curtainPairItem.pair.before.id}`}
+                          frame={curtainPairItem.pair.before}
+                          interactive={!curtainDragging}
+                        />
+                      </div>
+                    </div>
+
+                    <div
+                      className="db-curtain-layer db-curtain-layer--after"
+                      data-testid="curtain-after-layer"
+                      style={{
+                        clipPath: `inset(0 0 0 ${curtainPct}%)`,
+                      }}
+                    >
+                      <div
+                        className="db-curtain-frame-scaler"
+                        style={{
+                          width: `${curtainPairItem.pair.after.width}px`,
+                          height: `${curtainPairItem.pair.after.height}px`,
+                          transform: `scale(${Number((scaledPresentW / Math.max(1, curtainPairItem.pair.after.width)).toFixed(5))})`,
+                        }}
+                      >
+                        <MemoBoardFrameIframe
+                          key={`curtain-after-${curtainPairItem.pair.after.id}`}
+                          frame={curtainPairItem.pair.after}
+                          interactive={!curtainDragging}
+                        />
+                      </div>
+                    </div>
+
+                    {curtainDragging && (
+                      <div className="db-curtain-drag-shield" aria-hidden="true" />
+                    )}
+                  </div>
+
+                  {/* Sibling outside .db-curtain-clip-box so the 42px knob NEVER clips at 0% or 100% edges */}
+                  <div
+                    className="db-curtain-needle"
+                    data-testid="board-curtain-needle"
+                    style={{ left: `${curtainPct}%` }}
+                    onPointerDown={event => {
+                      event.preventDefault();
+                      event.stopPropagation();
+                      event.currentTarget.setPointerCapture(event.pointerId);
+                      setCurtainDragging(true);
+                      updateCurtainPctFromClientX(event.clientX);
+                    }}
+                    onPointerMove={event => {
+                      if (!curtainDragging) return;
+                      updateCurtainPctFromClientX(event.clientX);
+                    }}
+                    onPointerUp={event => {
+                      if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+                        event.currentTarget.releasePointerCapture(event.pointerId);
+                      }
+                      setCurtainDragging(false);
+                    }}
+                    onPointerCancel={event => {
+                      if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+                        event.currentTarget.releasePointerCapture(event.pointerId);
+                      }
+                      setCurtainDragging(false);
+                    }}
+                    onDoubleClick={() => setCurtainPct(50)}
+                  >
+                    <span className="db-curtain-needle-line" aria-hidden="true" />
+                    <button
+                      type="button"
+                      role="slider"
+                      className="db-curtain-knob"
+                      data-testid="board-curtain-knob"
+                      aria-label="左右拖动对比旧版与新版（双击复位 50%）"
+                      aria-valuemin={0}
+                      aria-valuemax={100}
+                      aria-valuenow={Math.round(curtainPct)}
+                      aria-valuetext={`旧版 ${Math.round(curtainPct)}%，新版 ${Math.round(100 - curtainPct)}%`}
+                      title="左右拖动卷帘对比，双击复位 50%（键盘方向键微调）"
+                      onKeyDown={event => {
+                        const step = event.shiftKey ? 1 : 5;
+                        if (event.key === 'ArrowLeft') {
+                          event.preventDefault();
+                          event.stopPropagation();
+                          setCurtainPct(prev => Math.max(0, Math.round((prev - step) * 2) / 2));
+                        } else if (event.key === 'ArrowRight') {
+                          event.preventDefault();
+                          event.stopPropagation();
+                          setCurtainPct(prev => Math.min(100, Math.round((prev + step) * 2) / 2));
+                        } else if (event.key === 'Home') {
+                          event.preventDefault();
+                          event.stopPropagation();
+                          setCurtainPct(0);
+                        } else if (event.key === 'End') {
+                          event.preventDefault();
+                          event.stopPropagation();
+                          setCurtainPct(100);
+                        }
+                      }}
+                    >
+                      <ChevronLeft size={14} />
+                      <ChevronRight size={14} />
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                className="db-present-nav-arrow db-present-nav-arrow--next"
+                data-testid="present-next-btn"
+                aria-label="下一组对比"
+                disabled={presentComparePairs.length <= 1}
+                title={nextCurtainItem ? `下一组：${nextCurtainItem.pair.label}（] 键）` : '当前仅一组对比'}
+                onClick={() => {
+                  if (nextCurtainItem) {
+                    setCurtainPairKey(nextCurtainItem.key);
+                    setCurtainPct(50);
+                  }
+                }}
+              >
+                <ChevronRight size={isMobile ? 20 : 24} />
+              </button>
+            </>
+          ) : (
+            <>
+              <button
+                type="button"
+                className="db-present-nav-arrow db-present-nav-arrow--prev"
+                data-testid="present-prev-btn"
+                aria-label="上一画面"
+                disabled={frameTotal <= 1}
+                title={
+                  prevItem
+                    ? `上一画面：${cleanFrameDisplayTitle(prevItem.frame.code, prevItem.frame.title)}（左方向键）`
+                    : '当前仅一屏'
+                }
+                onClick={() => {
+                  if (prevItem) jumpToPresentItem(prevItem);
+                }}
+              >
+                <ChevronLeft size={isMobile ? 20 : 24} />
+              </button>
+
+              <div
+                className="db-present-stage-box"
+                style={{
+                  width: `${scaledPresentW}px`,
+                  height: `${scaledPresentH}px`,
+                }}
+              >
+                <div
+                  className="db-frame-viewport"
+                  data-selected="true"
+                  style={{
+                    width: `${currentPresentFrame.width}px`,
+                    height: `${currentPresentFrame.height}px`,
+                    transform: effectivePresentScale !== 1 ? `scale(${effectivePresentScale})` : undefined,
+                  }}
+                >
+                  <MemoBoardFrameIframe key={currentPresentFrame.id} frame={currentPresentFrame} interactive />
+                </div>
+              </div>
+
+              <button
+                type="button"
+                className="db-present-nav-arrow db-present-nav-arrow--next"
+                data-testid="present-next-btn"
+                aria-label="下一画面"
+                disabled={frameTotal <= 1}
+                title={
+                  nextItem
+                    ? `下一画面：${cleanFrameDisplayTitle(nextItem.frame.code, nextItem.frame.title)}（右方向键）`
+                    : '当前仅一屏'
+                }
+                onClick={() => {
+                  if (nextItem) jumpToPresentItem(nextItem);
+                }}
+              >
+                <ChevronRight size={isMobile ? 20 : 24} />
+              </button>
+            </>
+          )}
         </div>
 
         <footer
           className="db-present-reel-dock"
-          data-testid="present-filmstrip"
+          data-testid={curtainPairItem ? 'curtain-pair-reel' : 'present-filmstrip'}
           data-cds-fade-host="true"
-          aria-label="放映滚轮小地图"
+          aria-label={curtainPairItem ? '卷帘对比分组列表' : '放映滚轮小地图'}
         >
+          {curtainPairItem ? (
+            <div
+              className="db-present-reel-track db-curtain-pair-track"
+              data-cds-scroll-fade="true"
+              data-cds-fade-host-target="true"
+              data-cds-own-wheel="true"
+              role="tablist"
+              aria-label="切换卷帘对比组"
+            >
+              {presentComparePairs.map((item, idx) => {
+                const isCurrentPair = item.key === curtainPairItem.key;
+                const pairWinner = item.sheet.winnerFrameId === item.pair.after.id;
+                return (
+                  <button
+                    key={item.key}
+                    type="button"
+                    className="db-present-reel-card db-curtain-pair-card"
+                    data-testid={`curtain-pair-tab-${idx + 1}`}
+                    data-reel-state={isCurrentPair ? 'current' : 'upcoming'}
+                    aria-pressed={isCurrentPair}
+                    onClick={() => {
+                      setCurtainPairKey(item.key);
+                      setCurtainPct(50);
+                    }}
+                  >
+                    <span className="db-curtain-pair-glyph" aria-hidden="true">
+                      <Columns2 size={15} />
+                    </span>
+                    <span className="db-present-reel-copy">
+                      <span className="db-present-reel-meta">
+                        <code>{String(idx + 1).padStart(2, '0')}</code>
+                        <span>{isCurrentPair ? '对比中' : '旧 vs 新'}</span>
+                        {pairWinner && <span className="db-present-reel-winner">已拍板</span>}
+                      </span>
+                      <span className="db-present-reel-title">{item.pair.label}</span>
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          ) : (
           <div
             ref={presentReelTrackRef}
             className="db-present-reel-track"
@@ -6111,6 +6730,7 @@ export function DesignBoardCanvas({
               );
             })}
           </div>
+          )}
           <span className="sr-only" data-testid="present-status-tip">
             {statusMessage}
           </span>
@@ -7203,6 +7823,18 @@ export function DesignBoardCanvas({
               >
                 <span className="db-static-draft-name">{activeBoard.title}</span>
               </div>
+              {activeSheetComparePairs.length > 0 && (
+                <button
+                  type="button"
+                  className="db-m-btn db-m-btn--curtain"
+                  data-testid="board-curtain-compare-btn"
+                  title={`卷帘对比（${activeSheetComparePairs.length} 组新旧对照）`}
+                  onClick={() => openCurtainCompare()}
+                >
+                  <Columns2 size={14} />
+                  <span>对比</span>
+                </button>
+              )}
               <button
                 type="button"
                 className="db-m-btn db-m-btn--primary"
@@ -7426,6 +8058,17 @@ export function DesignBoardCanvas({
             )}
           </div>
           <div className="db-canvas-topbar-group" role="toolbar" aria-label="只读嵌入操作">
+            {activeSheetComparePairs.length > 0 && (
+              <button
+                type="button"
+                className="db-dock-btn db-dock-btn--outline"
+                data-testid="board-curtain-compare-btn"
+                onClick={() => openCurtainCompare()}
+              >
+                <Columns2 size={15} />
+                卷帘对比
+              </button>
+            )}
             <button
               type="button"
               className="db-dock-btn db-dock-btn--outline"
@@ -7706,6 +8349,20 @@ export function DesignBoardCanvas({
                 </button>
               </div>
             </details>
+
+            {activeSheetComparePairs.length > 0 && !allArtifactsOpen && (
+              <button
+                type="button"
+                className="db-u-btn db-u-btn--curtain"
+                data-testid="board-curtain-compare-btn"
+                title={`一键开启卷帘滑动针对比（当前纸张含 ${activeSheetComparePairs.length} 组新旧对照）`}
+                onClick={() => openCurtainCompare()}
+              >
+                <Columns2 size={14} />
+                <span>卷帘对比</span>
+                <small className="db-curtain-btn-count">{activeSheetComparePairs.length}</small>
+              </button>
+            )}
 
             <button
               type="button"
@@ -8301,6 +8958,7 @@ export function DesignBoardCanvas({
             const isSizeModified =
               frame.width !== origSize.width || frame.height !== origSize.height;
             const isNarrowFrame = !isMobile && frameW < 560;
+            const pairedCompare = frameComparePairMap.get(frame.id);
 
             return (
               <article
@@ -8347,6 +9005,16 @@ export function DesignBoardCanvas({
                     <span className="db-frame-title" title={`${frame.title} (${frame.code})`}>
                       {cleanTitle}
                     </span>
+                    {pairedCompare && (
+                      <span
+                        className="db-frame-meta-chip db-frame-meta-chip--compare"
+                        data-role={pairedCompare.role}
+                        data-testid={`frame-compare-role-${frame.code}`}
+                        title={`对照分组：${pairedCompare.pair.label}`}
+                      >
+                        {pairedCompare.role === 'before' ? '旧版' : '新版'}
+                      </span>
+                    )}
                     {frameTweaks.length > 0 && (
                       <span
                         className="db-frame-meta-chip db-frame-meta-chip--tweak"
@@ -8362,6 +9030,17 @@ export function DesignBoardCanvas({
                         <span className="db-frame-mobile-dims" aria-label={`原始尺寸 ${frameW}×${frameH}`}>
                           {frameW}×{frameH}
                         </span>
+                        {pairedCompare && (
+                          <button
+                            type="button"
+                            data-testid={`frame-curtain-compare-btn-${frame.code}`}
+                            className="db-frame-mini-btn db-frame-mini-btn--compare"
+                            onClick={() => openCurtainCompare(pairedCompare.pair, displayedSheetId)}
+                            title={`一键卷帘对比：${pairedCompare.pair.label}`}
+                          >
+                            对比
+                          </button>
+                        )}
                         <button
                           type="button"
                           data-testid={`frame-present-btn-${frame.code}`}
@@ -8403,6 +9082,18 @@ export function DesignBoardCanvas({
                           <code className="db-frame-dims-static">
                             {frame.width}×{frame.height}
                           </code>
+                        )}
+                        {pairedCompare && (
+                          <button
+                            type="button"
+                            data-testid={`frame-curtain-compare-btn-${frame.code}`}
+                            className="db-frame-mini-btn db-frame-mini-btn--icon db-frame-mini-btn--compare"
+                            onClick={() => openCurtainCompare(pairedCompare.pair, displayedSheetId)}
+                            aria-label={`卷帘对比 ${pairedCompare.pair.label}`}
+                            title={`一键卷帘滑动对比这一组（${pairedCompare.pair.label}）`}
+                          >
+                            <Columns2 size="1.05em" />
+                          </button>
                         )}
                         <button
                           type="button"

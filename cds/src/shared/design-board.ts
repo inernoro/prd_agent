@@ -61,6 +61,18 @@ export interface DesignBoardFramePreviewMeta {
   headings?: string[];
 }
 
+export type DesignBoardCompareRole = 'before' | 'after';
+
+export interface DesignBoardComparePair {
+  id: string;
+  group: string;
+  label: string;
+  before: DesignBoardFrame;
+  after: DesignBoardFrame;
+  source: 'explicit' | 'inferred';
+  index: number;
+}
+
 export interface DesignBoardFrame {
   id: string;
   code: string;
@@ -77,6 +89,12 @@ export interface DesignBoardFrame {
   html?: string;
   /** 人类在画布上显式拖拽摆位或调宽后持久化的锁定标记；刷新页面绝不因自动行高净空校正而篡改原位 */
   manualPos?: boolean;
+  /** 可选：对照草稿分组标识（如 "home"、"cards"），同组 before/after 自动配成卷帘滑动对比组 */
+  compareGroup?: string;
+  /** 可选：对照关系角色（before 现状旧版 / after 改造新版） */
+  compareRole?: DesignBoardCompareRole;
+  /** 可选：对照场景中文标题（供顶栏与底部组条清晰标明对比目标） */
+  compareLabel?: string;
   /** 列表摘要投影省去大体积 HTML 时的字节数、省略标记与真实视觉骨架摘要 */
   htmlBytes?: number;
   htmlOmitted?: boolean;
@@ -272,7 +290,240 @@ export interface DesignBoardEntry {
   sheetSummaries?: DesignBoardSheetSummary[];
   /** 标记当前对象是否为省去完整纸张与内联 HTML 的列表摘要投影 */
   summaryProjection?: boolean;
+  /** 活跃纸张主封面摘要哈希（供前端不可变缓存请求 /boards/:boardId/cover?v=<coverDigest>） */
+  coverDigest?: string;
   frames: DesignBoardFrame[];
+}
+
+export function normalizeCompareGroup(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const cleaned = raw
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9\u4e00-\u9fff._-]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 64);
+  return cleaned || undefined;
+}
+
+export function normalizeCompareRole(raw: unknown): DesignBoardCompareRole | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const lower = raw.trim().toLowerCase();
+  if (lower === 'before' || lower === 'old' || lower === '现状' || lower === '旧版') return 'before';
+  if (lower === 'after' || lower === 'new' || lower === '改版' || lower === '改造后' || lower === '新版') return 'after';
+  return undefined;
+}
+
+export function normalizeCompareLabel(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const cleaned = raw.replace(/\s+/g, ' ').trim().slice(0, 80);
+  return cleaned || undefined;
+}
+
+function compareReadingOrder(a: DesignBoardFrame, b: DesignBoardFrame, indexMap: Map<string, number>): number {
+  const ao = a.order ?? Number.POSITIVE_INFINITY;
+  const bo = b.order ?? Number.POSITIVE_INFINITY;
+  if (ao !== bo) return ao - bo;
+  if (Math.abs(a.y - b.y) > 120) return a.y - b.y;
+  if (a.x !== b.x) return a.x - b.x;
+  return (indexMap.get(a.id) ?? 0) - (indexMap.get(b.id) ?? 0);
+}
+
+function deriveComparePairLabel(before: DesignBoardFrame, after: DesignBoardFrame, fallbackGroup: string): string {
+  const explicit = after.compareLabel?.trim() || before.compareLabel?.trim();
+  if (explicit) return explicit;
+  const cleanTitle = (raw: string) =>
+    raw
+      .replace(/^\s*\d+\s*[-._·\s]*/, '')
+      .replace(/\s*[·\-—(（]\s*(?:现状|旧版|改造后|改版后|新版|before|after)[^)）]*[)）]?\s*$/i, '')
+      .replace(/\b(?:before|after)\b/gi, '')
+      .replace(/(?:现状|旧版|改造后|改版后|新版)/g, '')
+      .replace(/[·\-—]+$/g, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+  const candidate = cleanTitle(after.title) || cleanTitle(before.title);
+  return candidate || fallbackGroup;
+}
+
+function parseImplicitCompareCode(code: string): { baseKey: string; role: DesignBoardCompareRole } | null {
+  const trimmed = code.trim().toLowerCase();
+  const named = trimmed.match(/^(?:\d+[-_.])?(.+?)[-_](before|after)$/);
+  if (named) {
+    const baseKey = named[1].replace(/^[-_.]+|[-_.]+$/g, '');
+    if (baseKey) return { baseKey, role: named[2] as DesignBoardCompareRole };
+  }
+  const bare = trimmed.match(/^(?:\d+[-_.])?(before|after)$/);
+  if (bare) {
+    return { baseKey: '', role: bare[1] as DesignBoardCompareRole };
+  }
+  return null;
+}
+
+function inferTitleCompareRole(title: string): DesignBoardCompareRole | null {
+  const hasBefore = /(?:现状|旧版|\bbefore\b)/i.test(title);
+  const hasAfter = /(?:改造后|改版后|新版|\bafter\b)/i.test(title);
+  if (hasBefore && !hasAfter) return 'before';
+  if (hasAfter && !hasBefore) return 'after';
+  return null;
+}
+
+/**
+ * 解析一张草稿纸中的「旧版 Before vs 新版 After」卷帘对比组。
+ * 优先级：
+ * 1. 智能体或前端显式声明的 compareGroup + compareRole（最权威，与坐标和命名无关）；
+ * 2. 向下兼容既有 /cds-contrast 历史草稿的 *-before / *-after 代号配对，以及同行相邻的「现状 Before / 改造后 After」标题配对。
+ * 普通非对比草稿返回空数组，绝不误报。
+ */
+export function resolveBoardComparePairs(frames: readonly DesignBoardFrame[]): DesignBoardComparePair[] {
+  if (frames.length < 2) return [];
+  const indexMap = new Map<string, number>();
+  frames.forEach((f, i) => indexMap.set(f.id, i));
+  const ordered = [...frames].sort((a, b) => compareReadingOrder(a, b, indexMap));
+  const usedIds = new Set<string>();
+  const pairs: DesignBoardComparePair[] = [];
+
+  // Pass 1: Explicit compareGroup + compareRole pairs
+  const explicitGroups = new Map<string, { befores: DesignBoardFrame[]; afters: DesignBoardFrame[]; firstOrder: number }>();
+  for (let i = 0; i < ordered.length; i += 1) {
+    const f = ordered[i];
+    const group = normalizeCompareGroup(f.compareGroup);
+    const role = normalizeCompareRole(f.compareRole);
+    if (!group || !role) continue;
+    let bucket = explicitGroups.get(group);
+    if (!bucket) {
+      bucket = { befores: [], afters: [], firstOrder: i };
+      explicitGroups.set(group, bucket);
+    }
+    if (role === 'before') bucket.befores.push(f);
+    else bucket.afters.push(f);
+  }
+  const sortedExplicit = [...explicitGroups.entries()].sort((a, b) => a[1].firstOrder - b[1].firstOrder);
+  for (const [group, bucket] of sortedExplicit) {
+    const count = Math.min(bucket.befores.length, bucket.afters.length);
+    for (let k = 0; k < count; k += 1) {
+      const before = bucket.befores[k];
+      const after = bucket.afters[k];
+      usedIds.add(before.id);
+      usedIds.add(after.id);
+      pairs.push({
+        id: `pair-${pairs.length + 1}-${group}`,
+        group,
+        label: deriveComparePairLabel(before, after, group),
+        before,
+        after,
+        source: 'explicit',
+        index: pairs.length,
+      });
+    }
+  }
+
+  // Pass 2: Backward-compatible *-before / *-after code pairs on remaining frames
+  const remaining = ordered.filter(f => !usedIds.has(f.id) && !normalizeCompareGroup(f.compareGroup));
+  const namedBuckets = new Map<string, { befores: DesignBoardFrame[]; afters: DesignBoardFrame[]; firstOrder: number }>();
+  for (let i = 0; i < remaining.length; i += 1) {
+    const f = remaining[i];
+    const parsed = parseImplicitCompareCode(f.code);
+    if (!parsed || !parsed.baseKey) continue;
+    let bucket = namedBuckets.get(parsed.baseKey);
+    if (!bucket) {
+      bucket = { befores: [], afters: [], firstOrder: i };
+      namedBuckets.set(parsed.baseKey, bucket);
+    }
+    if (parsed.role === 'before') bucket.befores.push(f);
+    else bucket.afters.push(f);
+  }
+  const sortedNamed = [...namedBuckets.entries()].sort((a, b) => a[1].firstOrder - b[1].firstOrder);
+  for (const [baseKey, bucket] of sortedNamed) {
+    const count = Math.min(bucket.befores.length, bucket.afters.length);
+    for (let k = 0; k < count; k += 1) {
+      const before = bucket.befores[k];
+      const after = bucket.afters[k];
+      usedIds.add(before.id);
+      usedIds.add(after.id);
+      pairs.push({
+        id: `pair-${pairs.length + 1}-${baseKey}`,
+        group: baseKey,
+        label: deriveComparePairLabel(before, after, baseKey),
+        before,
+        after,
+        source: 'inferred',
+        index: pairs.length,
+      });
+    }
+  }
+
+  // Pass 3: Same-row adjacent bare before/after code or Before/After title pair fallback
+  const stillLeft = remaining.filter(f => !usedIds.has(f.id));
+  for (let i = 0; i < stillLeft.length - 1; i += 1) {
+    const a = stillLeft[i];
+    const b = stillLeft[i + 1];
+    if (usedIds.has(a.id) || usedIds.has(b.id)) continue;
+    const roleA = parseImplicitCompareCode(a.code)?.role ?? inferTitleCompareRole(a.title);
+    const roleB = parseImplicitCompareCode(b.code)?.role ?? inferTitleCompareRole(b.title);
+    const sameRow = Math.abs(a.y - b.y) <= 140 && a.x < b.x;
+    if (roleA === 'before' && roleB === 'after' && sameRow) {
+      usedIds.add(a.id);
+      usedIds.add(b.id);
+      const group = `row-${pairs.length + 1}`;
+      pairs.push({
+        id: `pair-${pairs.length + 1}-${group}`,
+        group,
+        label: deriveComparePairLabel(a, b, `对比组 ${pairs.length + 1}`),
+        before: a,
+        after: b,
+        source: 'inferred',
+        index: pairs.length,
+      });
+      i += 1;
+    }
+  }
+
+  return pairs.map((pair, idx) => ({ ...pair, index: idx }));
+}
+
+export type BoardCoverTarget =
+  | { kind: 'pair'; before: DesignBoardFrame; after: DesignBoardFrame; pairCount: number }
+  | { kind: 'single'; frame: DesignBoardFrame; pairCount: number }
+  | { kind: 'empty'; pairCount: 0 };
+
+/** 选择草稿库卡片真实封面的目标画面（胜出帧优先 -> 首组 Before/After 对照 -> 首屏主画面）。 */
+export function pickBoardCoverTarget(
+  board: Pick<DesignBoardEntry, 'frames' | 'winnerFrameId' | 'sheets' | 'activeSheetId'>,
+): BoardCoverTarget {
+  const activeSheet =
+    !board.frames?.length && Array.isArray(board.sheets) && board.sheets.length > 0
+      ? (board.sheets.find(s => s.id === board.activeSheetId) ?? board.sheets[0])
+      : undefined;
+  let frames = activeSheet ? activeSheet.frames : (board.frames ?? []);
+  let winnerFrameId = activeSheet ? activeSheet.winnerFrameId : board.winnerFrameId;
+  if (
+    !frames.some(f => Boolean(f.html || f.template || f.htmlBytes)) &&
+    Array.isArray(board.sheets) &&
+    board.sheets.length > 0
+  ) {
+    const nonEmpty = board.sheets.find(s => (s.frames ?? []).some(f => Boolean(f.html || f.template || f.htmlBytes)));
+    if (nonEmpty) {
+      frames = nonEmpty.frames;
+      winnerFrameId = nonEmpty.winnerFrameId;
+    }
+  }
+  const renderable = frames.filter(f => Boolean(f.html || f.template || f.htmlBytes));
+  if (!renderable.length) return { kind: 'empty', pairCount: 0 };
+  const pairs = resolveBoardComparePairs(frames);
+  if (winnerFrameId) {
+    const winner = renderable.find(f => f.id === winnerFrameId);
+    if (winner) return { kind: 'single', frame: winner, pairCount: pairs.length };
+  }
+  const firstPair = pairs.find(
+    p =>
+      Boolean(p.before.html || p.before.template || p.before.htmlBytes) &&
+      Boolean(p.after.html || p.after.template || p.after.htmlBytes) &&
+      (p.before.width <= 480) === (p.after.width <= 480),
+  );
+  if (firstPair) {
+    return { kind: 'pair', before: firstPair.before, after: firstPair.after, pairCount: pairs.length };
+  }
+  return { kind: 'single', frame: renderable[0], pairCount: pairs.length };
 }
 
 /**
@@ -5170,8 +5421,68 @@ export async function parseBoardZipBytes(
  */
 export function renderBoardReviewDocumentHtml(
   board: DesignBoardEntry,
-  options: { format: 'png' | 'pdf'; background?: 'dots' | 'solid'; frameSelector?: string },
+  options: { format: 'png' | 'pdf'; background?: 'dots' | 'solid'; frameSelector?: string; coverMode?: boolean },
 ): { html: string; width: number; height: number } {
+  if (options.format === 'png' && options.coverMode) {
+    const coverW = 800;
+    const coverH = 500;
+    const target = pickBoardCoverTarget(board);
+    if (target.kind === 'pair') {
+      const fw = Math.max(200, Math.round(target.after.width || target.before.width || 1440));
+      const fh = Math.max(200, Math.round(target.after.height || target.before.height || 900));
+      const isPhone = fw <= 480;
+      const scale = isPhone
+        ? Math.min((coverH - 36) / fh, (coverW - 120) / fw)
+        : coverW / fw;
+      const scaledW = Math.max(1, Math.round(fw * scale));
+      const scaledH = Math.max(1, Math.round(fh * scale));
+      const beforeSrc = escapeHtmlAttr(resolveBoardFrameSrcDoc(target.before));
+      const afterSrc = escapeHtmlAttr(resolveBoardFrameSrcDoc(target.after));
+      const darkBackdrop = Boolean(extractBoardFramePreviewMeta(target.after).dark);
+      const outerBg = darkBackdrop ? '#12151d' : '#ede9df';
+      const frameBoxStyle = isPhone
+        ? `position:relative;width:${scaledW}px;height:${scaledH}px;border-radius:18px;overflow:hidden;box-shadow:0 10px 28px rgba(0,0,0,${darkBackdrop ? '0.52' : '0.16'}),0 0 0 1px rgba(${darkBackdrop ? '255,255,255,0.14' : '28,25,23,0.12'});`
+        : `position:relative;width:${coverW}px;height:${coverH}px;overflow:hidden;`;
+      const iframeStyle = `position:absolute;top:0;left:0;width:${fw}px;height:${fh}px;border:0;transform:scale(${Number(scale.toFixed(6))});transform-origin:0 0;background:${darkBackdrop ? '#12151d' : '#ffffff'};`;
+      return {
+        width: coverW,
+        height: coverH,
+        html: `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"/><style>*{box-sizing:border-box}html,body{margin:0;width:${coverW}px;height:${coverH}px;overflow:hidden;background:${outerBg};display:flex;align-items:${isPhone ? 'center' : 'flex-start'};justify-content:center;}</style></head><body>
+          <div style="${frameBoxStyle}">
+            <div style="position:absolute;inset:0;clip-path:inset(0 50% 0 0);"><iframe sandbox="allow-scripts" referrerpolicy="no-referrer" scrolling="no" srcdoc="${beforeSrc}" style="${iframeStyle}"></iframe></div>
+            <div style="position:absolute;inset:0;clip-path:inset(0 0 0 50%);"><iframe sandbox="allow-scripts" referrerpolicy="no-referrer" scrolling="no" srcdoc="${afterSrc}" style="${iframeStyle}"></iframe></div>
+            <div style="position:absolute;top:0;bottom:0;left:50%;width:2px;margin-left:-1px;background:#e05d26;box-shadow:0 0 0 1px rgba(255,255,255,0.72),0 2px 10px rgba(0,0,0,0.28);z-index:5;"></div>
+          </div>
+        </body></html>`,
+      };
+    }
+    if (target.kind === 'single') {
+      const f = target.frame;
+      const fw = Math.max(200, Math.round(f.width || 1440));
+      const fh = Math.max(200, Math.round(f.height || 900));
+      const isPhone = fw <= 480;
+      const scale = isPhone
+        ? Math.min((coverH - 36) / fh, (coverW - 120) / fw)
+        : coverW / fw;
+      const scaledW = Math.max(1, Math.round(fw * scale));
+      const scaledH = Math.max(1, Math.round(fh * scale));
+      const src = escapeHtmlAttr(resolveBoardFrameSrcDoc(f));
+      const darkBackdrop = Boolean(extractBoardFramePreviewMeta(f).dark);
+      const outerBg = darkBackdrop ? '#12151d' : '#ede9df';
+      const boxStyle = isPhone
+        ? `position:relative;width:${scaledW}px;height:${scaledH}px;border-radius:18px;overflow:hidden;box-shadow:0 10px 28px rgba(0,0,0,${darkBackdrop ? '0.52' : '0.16'}),0 0 0 1px rgba(${darkBackdrop ? '255,255,255,0.14' : '28,25,23,0.12'});`
+        : `position:relative;width:${coverW}px;height:${coverH}px;overflow:hidden;`;
+      const iframeStyle = `position:absolute;top:0;left:0;width:${fw}px;height:${fh}px;border:0;transform:scale(${Number(scale.toFixed(6))});transform-origin:0 0;background:${darkBackdrop ? '#12151d' : '#ffffff'};`;
+      return {
+        width: coverW,
+        height: coverH,
+        html: `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"/><style>*{box-sizing:border-box}html,body{margin:0;width:${coverW}px;height:${coverH}px;overflow:hidden;background:${outerBg};display:flex;align-items:${isPhone ? 'center' : 'flex-start'};justify-content:center;}</style></head><body>
+          <div style="${boxStyle}"><iframe sandbox="allow-scripts" referrerpolicy="no-referrer" scrolling="no" srcdoc="${src}" style="${iframeStyle}"></iframe></div>
+        </body></html>`,
+      };
+    }
+  }
+
   const selector = options.frameSelector?.trim().toLowerCase();
   const targetFrames = selector
     ? board.frames.filter(
