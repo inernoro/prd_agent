@@ -6,7 +6,7 @@ import { SurfaceCard } from '@/components/layout/SurfaceCard';
 import { useEffect, useRef, useState, type CSSProperties, type DragEvent as ReactDragEvent, type ReactNode } from 'react';
 import type { DesignComment, DesignEntry, DesignModuleRef, DesignRequirement, DesignTheme, DesignVersion, DesignViewerState, DesignWorkspace } from '../../../../src/shared/design-workspace';
 import { charterOf, FrameworkBadge, FrameworkPreview, FrameworkStatus, frameworkTabs, frameworkUses } from './DesignFrameworkCards';
-import { LibraryCoverImage, LibraryCoverSvg } from './LibraryCoverImage';
+import { LibraryCoverImage, LibraryCoverStage, LibraryCoverSvg } from './LibraryCoverImage';
 import { DesignFrameworkHub } from './DesignPanels';
 import { DesignRequirementList } from './DesignRequirements';
 import { designWayLibraryPath } from './DesignQuestionView';
@@ -865,24 +865,25 @@ function BoardMiniThumbnail({
 
   if (folder) {
     return (
-      <div
+      <LibraryCoverStage
+        folder
         className="db-folder-board-cover"
         data-empty={isEmpty ? 'true' : undefined}
         data-testid={`board-folder-cover-${board.id}`}
       >
         <BoardEditorialFace board={board} theme={theme} compact />
         {!isEmpty && <BoardRealCoverOverlay projectId={projectId} board={board} folder />}
-      </div>
+      </LibraryCoverStage>
     );
   }
 
   if (isEmpty) {
     return (
-      <div className="db-stack-stage db-stack-stage--blank" data-testid={`board-stack-thumb-${board.id}`}>
+      <LibraryCoverStage className="db-stack-stage db-stack-stage--blank" data-testid={`board-stack-thumb-${board.id}`}>
         <div className="db-blank-sheet">
           <span>空白草稿</span>
         </div>
-      </div>
+      </LibraryCoverStage>
     );
   }
 
@@ -892,7 +893,7 @@ function BoardMiniThumbnail({
   const countLabel = sheetCount > 1 ? `${sheetCount} 张纸 · ${frameTotal} 屏` : `${frameTotal} 屏`;
 
   return (
-    <div
+    <LibraryCoverStage
       className="db-stack-stage"
       data-device={isMobileDeck ? 'mobile' : 'desktop'}
       data-contrast={pairsCount > 0 ? 'true' : undefined}
@@ -919,7 +920,7 @@ function BoardMiniThumbnail({
       <span className="db-thumb-count-pill" data-testid={`board-count-pill-${board.id}`}>
         {countLabel}
       </span>
-    </div>
+    </LibraryCoverStage>
   );
 }
 
