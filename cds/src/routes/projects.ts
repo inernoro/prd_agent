@@ -1938,6 +1938,34 @@ export function createProjectsRouter(deps: ProjectsRouterDeps): Router {
         });
         return;
       }
+      if (req.query.view === 'agent-setup') {
+        const key = (req as typeof req & { cdsProjectKey?: { projectId: string; keyId: string } }).cdsProjectKey;
+        const environment = req.query.environment;
+        res.set('Cache-Control', 'private, no-store');
+        if (!key || key.projectId !== project.id || (environment !== 'local' && environment !== 'cloud')) {
+          res.status(403).json({ error: 'project_key_required' });
+          return;
+        }
+        // The digest is a consistency check, never a credential. Do not send
+        // repository names, project details or settings to a mismatched checkout.
+        const declared = project.githubRepoFullName
+          ? bootstrapRepository('https://github.com/' + project.githubRepoFullName) : null;
+        const repository = project.gitRepoUrl ? bootstrapRepository(project.gitRepoUrl) : declared;
+        if (!repository || (project.githubRepoFullName && declared !== repository)) {
+          res.status(409).json({ error: 'repository_unavailable' });
+          return;
+        }
+        if (req.query.repositoryHash !== createHash('sha256').update(repository).digest('hex')) {
+          res.status(409).json({ error: 'repository_mismatch' });
+          return;
+        }
+        if (!stateService.recordProjectSetupRead(project.id, key.keyId, environment)) {
+          res.status(403).json({ error: 'project_key_required' });
+          return;
+        }
+        res.json({ id: project.id, verified: true });
+        return;
+      }
       // 保留原项目详情的权限检查和旧客户端协议。页头只读列表需要的字段，
       // 不组装环境变量、图标、服务明细、仓库共享关系或全站用量。
       const branchPreview = req.query.view === 'branch-list' && config ? {
@@ -4826,6 +4854,8 @@ export function createProjectsRouter(deps: ProjectsRouterDeps): Router {
         planningAccess: e.planningAccess,
         designAccess: e.designAccess,
         designApproval: designApprovalReceipt(stateService, project.id, e),
+        setupRead: stateService.projectSetupRead(project.id, e),
+        usable: stateService.agentKeyUsability(project.id, e).usable,
         createdAt: e.createdAt,
         createdBy: e.createdBy,
         issuer: deriveAgentKeySource(e).type,

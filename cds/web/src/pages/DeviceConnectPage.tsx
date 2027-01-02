@@ -3,6 +3,7 @@ import { CheckCircle2, Laptop, Loader2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { ApiError } from '@/lib/api';
 
+type ProjectChoices = { repository: string; choices: { id: string; name: string; slug: string }[] };
 type Review = { extendCollaboration?: true; projectCollaboration?: true; createProjectGrant?: true; deviceLabel?: string; accountId: string; accountName: string; projectId: string; projectName: string; repository: string };
 
 // Browser proofs must stay on this control origin. Widget passthrough strips
@@ -28,7 +29,7 @@ function recoveryHint(error: unknown): string {
       case 'request_unavailable': return '这次接入已处理或过期。先查看发起接入的终端，仅在确认已过期后重新接入。';
       case 'control_origin_required': return '请直接打开终端给出的 CDS 站点链接，再核对这台设备。';
       case 'access_update_pending': return '项目授权正在保存，请稍后重新核对。';
-      case 'device_project_access_required': return '未找到唯一可接入的项目。请核对当前账号与原项目。一个仓库有多个项目时，可让 Agent 指定原项目后再接入。';
+      case 'device_project_access_required': return '当前账号没有可接入的匹配项目。请核对登录账号与仓库，已有权限发生变化时请重新核对授权。';
       case 'device_account_mismatch': return '当前登录的 CDS 账号与接入命令指定的账号不同。请切换账号后重新打开此页。';
       case 'personal_device_login_required': return '当前登录为共享系统账号。请从头像菜单退出登录，切换到原项目的个人账号后重新打开此页。';
       case 'device_confirmation_changed': return '接入条件已变化。请让智能体核对设备是否已断开、项目是否仍开放协作，以及原连接关联的 Key。';
@@ -64,6 +65,30 @@ export function DeviceConnectPage(): JSX.Element {
   const title = useRef<HTMLHeadingElement>(null);
   const [code, setCode] = useState('');
   const [review, setReview] = useState<Review>();
+  const [choices, setChoices] = useState<ProjectChoices>();
+  function receive(value: Review | ProjectChoices): void {
+    if ('choices' in value) {
+      if (!value.choices?.length) throw new Error('no eligible project');
+      setChoices(value);
+      return;
+    }
+    setReview(checkedReview(value));
+    setChoices(undefined);
+  }
+  async function chooseProject(projectId: string): Promise<void> {
+    if (busy || submitting.current) return;
+    submitting.current = true;
+    setBusy(true);
+    setHint('');
+    try {
+      receive(await confirmDevice<Review>(path, { ...(local ? {} : { code }), projectId }));
+    } catch (error) {
+      setHint(recoveryHint(error));
+    } finally {
+      submitting.current = false;
+      setBusy(false);
+    }
+  }
   const [done, setDone] = useState(false);
   const [busy, setBusy] = useState(false);
   const [hint, setHint] = useState('');
@@ -88,8 +113,8 @@ export function DeviceConnectPage(): JSX.Element {
   useEffect(() => {
     if (!local || signedIn !== true) return;
     const controller = new AbortController();
-    void confirmDevice<Review>(path, {}, controller.signal)
-      .then(value => { if (!controller.signal.aborted) setReview(checkedReview(value)); })
+    void confirmDevice<Review | ProjectChoices>(path, {}, controller.signal)
+      .then(value => { if (!controller.signal.aborted) receive(value); })
       .catch(error => {
         if (controller.signal.aborted) return;
         if (error instanceof ApiError && error.status === 401) setSignedIn(false);
@@ -127,7 +152,7 @@ export function DeviceConnectPage(): JSX.Element {
         setDone(true);
         setCode('');
       } else {
-        setReview(checkedReview(await confirmDevice<Review>(path, { code })));
+        receive(await confirmDevice<Review | ProjectChoices>(path, { code }));
       }
     } catch (error) {
       if (review && isTemporaryFailure(error)) {
@@ -175,7 +200,14 @@ export function DeviceConnectPage(): JSX.Element {
             </> : !signedIn ? <>
               <p>请用自己的 CDS 账号登录，再核对设备和项目。登录后会回到这一步。</p>
               <Button className={buttonStyle} asChild><a href={loginUrl}>登录 CDS</a></Button>
-            </> : local && !review ? (hint ? <div className="space-y-3">
+            </> : choices ? <div className="space-y-3">
+              <p className="text-sm">同一仓库关联了多个项目。请选择这台设备要接入的项目。</p>
+              <p className="break-all font-mono text-sm text-muted-foreground">{choices.repository}</p>
+              {choices.choices.map(project => <Button key={project.id} type="button" variant="outline"
+                disabled={busy} className="cds-touch-target h-auto w-full justify-start whitespace-normal break-all text-left"
+                onClick={() => void chooseProject(project.id)}>{project.name} · {project.slug}</Button>)}
+              {hint && <p role="alert">{hint}</p>}
+            </div> : local && !review ? (hint ? <div className="space-y-3">
               <p role="alert">{hint}</p>
               {canRetryReview ? <Button className={buttonStyle} type="button" onClick={() => {
                 setHint('');

@@ -19,6 +19,25 @@ const upgradeExisting = [
 /** Connection guide only. Task instructions remain in the canonical installed SKILL.md files. */
 export function buildAgentSetupGuide(origin: string, selection: AgentSetupSelection): string {
   const { target, skills } = selection;
+  if (target.kind === 'repository') {
+    const cli = 'python3 <技能根>/cds/cli/cdscli.py';
+    return [
+      '# 按当前 Git 仓库接入 CDS',
+      '本说明只用于接入已有项目。仓库地址只定位候选项目，不能授予权限。勿展示或转发凭据。',
+      '先核实当前工作目录与 Git origin，去掉用户名、令牌、查询和片段。核对主机、组织和完整路径，不凭目录名或列表顺序选项目。',
+      '复用本机完整的公共技能包。需要安装或升级时，先核对同站 setup.json 的 cliVersion 与 skillUpdate.sha256。最低 CLI 0.27.58。',
+      `从可信站点 ${origin}/api/skills/cds-pack/download 匿名下载完整归档，不跟随跳转。核对摘要、文件路径和清单后安装到当前用户技能目录，不覆盖个人定制。`,
+      '以下两种方式只执行匹配的一种。云工作区已有 CDS_HOST 和 CDS_PROJECT_KEY 时，仅运行云端自检。缺运行时变量请先核对注入阶段，不改用其他身份。',
+      '```sh', cli + ' setup-check --host ' + quote(origin) + (target.projectId ? ' --expected-project ' + quote(target.projectId) : ''), '```',
+      target.projectId ? '只允许回执中的项目 ID 为 ' + target.projectId + '。不一致时停止。' : '使用回执的 projectId，不向用户索要项目 ID。',
+      '本地开发时，在原仓库执行下列命令。优先复用已确认设备的项目授权，缺少连接才打开本人确认页。同仓多项目由本人选择，等待中断时续办原单。',
+      '```sh',
+      cli + ' connect --host ' + quote(origin) + ' --from-repository ' + (target.projectId ? '--project ' + quote(target.projectId) : '--recover'),
+      cli + ' setup-check --host ' + quote(origin) + ' --project ' + (target.projectId ? quote(target.projectId) : '<上一条回执中的 projectId>') + ' --verify-repository',
+      '```',
+      '未收到 connected=true 时，报告失败阶段和建议动作，不改用管理员密钥。只有项目可读且仓库一致后才继续原任务。后续命令显式沿用该 projectId。',
+    ].join('\n');
+  }
   const designAccess = getAgentSetupDesignAccess(selection);
   const designPublish = designAccess === 'publish';
   const designRead = designAccess === 'read';

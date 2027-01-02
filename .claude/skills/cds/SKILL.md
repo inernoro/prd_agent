@@ -2,7 +2,7 @@
 name: cds
 description: "CDS (Cloud Dev Space) 的唯一入口：用户说「/cds <一句话>」，按 CDS 左侧菜单路由到对应任务，例如 /cds 建项目、/cds 部署这个分支、/cds 发布到 xx 环境、/cds 回滚、/cds 添加一个任务调度、/cds 加一个 xx 的监控、/cds 审查这次改动、/cds 记下这个决策、确认这条决策、/cds 记一笔债、/cds 改 xx 模块的设计、/cds 领一个验收任务、/cds 给智能体授权、/cds 更新 CDS。本对话发过决策确认链接后，用户回复「可以了」时回读原请求。也用于“帮我初始化预览库”、CDS 授权接入、cdscli 命令、预览地址、部署记录和版本回滚。页面验收和验收报告的取证仍用 create-visual-test-to-kb；报告上传只是传输，不等于验收执行。"
 metadata:
-  version: 0.27.57
+  version: 0.27.58
 ---
 
 # CDS — 核心技能：安全接入 / cdscli / 托管交付 / self-update / 分诊器
@@ -11,12 +11,19 @@ metadata:
 
 接续设计时，先核对回执里的 `archive`（稿件「记录 → 设计延续档案」）。按画面回读原依据、同页取舍和证据缺口，见[设计接入](reference/design-intake.md#设计延续档案)。实施目标与最新稿可能不同。
 
-> **版本**：v0.27.57 | **状态**：已落地 | **触发**：`/cds <一句话>`（按菜单路由，见下表）、`/cds`、`/cds-auth`、"接入 CDS"、"CDS 授权"、"部署记录"、"版本回滚"、"预览地址"、"工程规划"、"CDS 设计接入"
+> **版本**：v0.27.58 | **状态**：已落地 | **触发**：`/cds <一句话>`（按菜单路由，见下表）、`/cds`、`/cds-auth`、"接入 CDS"、"CDS 授权"、"部署记录"、"版本回滚"、"预览地址"、"工程规划"、"CDS 设计接入"
 
 > **冷热分离**：
 > - 接入新项目、生成 compose、上传 YAML → **`cds-project-scan`**（冷路径）
 > - 部署 / 调试 / 看日志 / 冒烟 → **`cds-deploy-pipeline`**（热路径）
 > - 认证、env、Key、CDS 服务自更新、SSOT 公式 → **本技能**
+
+## 本地和云端接入（先核对目标）
+
+- 全站入口没有默认项目。完整 Git origin（主机、端口、组织、仓库）仅用于匹配。GitHub 同仓 SSH 和 HTTPS 可互认。不能按目录名、slug、同名仓库、最近访问或列表首项选项目。
+- 云端任务在运行阶段读取 `CDS_HOST` 与受保护的 `CDS_PROJECT_KEY`。首次使用新工作区先在仓库运行 `python3 <技能根>/cds/cli/cdscli.py setup-check`。无需用户填写项目 ID。只使用服务端确认的项目身份，检查真实项目读取与当前仓库是否相符。已有明确页面项目时加 `--expected-project <真实ID>`。核对 `connected=true` 和回执 `projectId` 后，后续命令由 Agent 使用 `--project` 或仅向该子进程传入同一 `CDS_PROJECT_ID`。
+- 云工作区未注入密钥就停在环境配置步骤，提示启动新任务并核对运行时注入。仅安装期可用时不要写入普通变量、配置文件或聊天，不换全站 Key，不重发申请。
+- 本地在仓库执行 `connect --host <已确认站点> --from-repository --recover`。页面明确项目时用 `--project <真实ID>` 替代 `--recover`。成功后 `setup-check --host <站点> --project <回执ID> --verify-repository`。新连接只保存到当前用户私有目录。多项目或多账号需要本人消歧。无匹配不新建、不同项目不复用、撤权不补签。额外权限按已有审批方式处理。
 
 ## /cds 一句话（按 CDS 菜单）
 

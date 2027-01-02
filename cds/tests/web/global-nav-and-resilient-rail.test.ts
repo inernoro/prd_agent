@@ -182,6 +182,7 @@ describe('左轨加载轮廓（防重载瞬时塌缩且不授予权限）', () =
     expect(failedAuthHtml).not.toContain('href="/release-center"');
     expect(failedAuthHtml).not.toContain('href="/perception"');
     expect(failedAuthHtml).not.toContain('CDS 系统设置');
+    expect(failedAuthHtml).not.toContain('cds-agent-access-entry');
     expect(failedAuthHtml).not.toContain('data-rail-placeholder');
 
     // 认证明确返回未登录或普通成员时绝不复用管理员轮廓
@@ -209,6 +210,9 @@ describe('左轨加载轮廓（防重载瞬时塌缩且不授予权限）', () =
     expect(resolvedMemberHtml).toContain('href="/release-center"');
     expect(resolvedMemberHtml).not.toContain('href="/perception"');
     expect(resolvedMemberHtml).not.toContain('CDS 系统设置');
+    expect(resolvedMemberHtml.match(/aria-label="接入 Agent"/g)).toHaveLength(1);
+    expect(resolvedMemberHtml).toContain('data-agent-action="connect"');
+    expect(resolvedMemberHtml).not.toContain('cds-bug-report-entry');
 
     clearRailContour(store);
     expect(readRailContour(store)).toBeNull();

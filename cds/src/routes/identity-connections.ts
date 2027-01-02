@@ -62,8 +62,12 @@ export function createIdentityConnectionsRouter({ stateService: state, authServi
     if (!live(r)) { res.status(410).json({ error: 'request_expired', message: '接入申请已过期，未扩大任何权限，请重新发起。' }); return; }
     return { r, token };
   }
-  const candidates = (r: IdentityConnection) => state.getProjects().filter(p => bootstrapRepository(p.gitRepoUrl) === r.repository
-    && (!r.projectHint || p.id === r.projectHint || p.slug === r.projectHint));
+  const candidates = (r: IdentityConnection) => {
+    const projects = state.getProjects();
+    const exact = r.requireProjectId || r.projectHint && projects.some(p => p.id === r.projectHint);
+    return projects.filter(p => bootstrapRepository(p.gitRepoUrl) === r.repository
+      && (!r.projectHint || p.id === r.projectHint || (!exact && p.slug === r.projectHint)));
+  };
   async function block(r: IdentityConnection): Promise<string | undefined> {
     const user = r.userId && await auth.findUserById(r.userId);
     if (!user || user.status !== 'active') return 'account-disabled';
@@ -127,7 +131,23 @@ export function createIdentityConnectionsRouter({ stateService: state, authServi
       const grants = state.getProjectGrants();
       const matches = candidates(r).filter(project => hasActiveGrant(grants, principalId, project.id)
         || (isAdmin && supportsHumanProjectGrant(project) && !project.mirror));
-      const project = matches.length === 1 ? matches[0] : undefined;
+      // Only a signed-in person with the original ticket may disambiguate.
+      // Re-evaluate repository and live grants on both selection and confirmation.
+      const selected = typeof req.body?.projectId === 'string' ? req.body.projectId : undefined;
+      if (r.status === 'approved' && r.projectId !== selected) {
+        res.status(409).json({ error: 'device_confirmation_changed' }); return;
+      }
+      if (matches.length > 1 && !selected && !approving && !r.extendDevice && account?.status === 'active') {
+        const choices = matches.filter(p => !principalRecoveryBlock(state, principalId, p.id));
+        if (!choices.length) {
+          res.status(403).json({ error: 'device_project_access_required' }); return;
+        }
+        res.json({ repository: r.repository, choices: choices.map(p => ({
+          id: p.id, name: p.aliasName || p.name, slug: p.slug,
+        })) });
+        return;
+      }
+      const project = selected ? matches.find(p => p.id === selected) : matches.length === 1 ? matches[0] : undefined;
       const firstGrant = project && !hasActiveGrant(grants, principalId, project.id);
       const canDelegate = isAdmin && firstGrant && project && !project.mirror && supportsHumanProjectGrant(project)
         && !grants.some(g => g.principalId === principalId && g.projectId === project.id)
@@ -244,6 +264,10 @@ export function createIdentityConnectionsRouter({ stateService: state, authServi
         || typeof local.challenge !== 'string' || !proofPattern.test(local.challenge)))) {
       res.status(400).json({ error: 'invalid_device_request', message: '设备接入参数无效，请重新运行接入命令。' }); return;
     }
+    if (req.body?.requireProjectId === true && (typeof req.body.projectId !== 'string'
+        || !/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(req.body.projectId))) {
+      res.status(400).json({ error: 'invalid_device_request' }); return;
+    }
     const active = state.getIdentityConnections().filter(live);
     if (active.length >= 100 || active.filter(r => r.status === 'pending').length >= 32
       || active.filter(r => r.repository === repository && r.status === 'pending').length >= 3) {
@@ -254,7 +278,8 @@ export function createIdentityConnectionsRouter({ stateService: state, authServi
     const confirmationUrl = publicOrigin && new URL('/connect-device', publicOrigin);
     const now = Date.now();
     const r: IdentityConnection = { id: id('ic_'), repository, ...deviceMetadata(label), ...(extendDevice ? { extendDevice } : {}), agentName: String(req.body?.agentName || 'Agent').slice(0, 100),
-      ...(typeof req.body?.projectId === 'string' ? { projectHint: req.body.projectId.slice(0, 100) } : {}),
+      ...(req.body?.requireProjectId === true ? { projectHint: req.body.projectId, requireProjectId: true as const }
+        : typeof req.body?.projectId === 'string' ? { projectHint: req.body.projectId.slice(0, 100) } : {}),
       ...(local ? { loopback: { port: local.port, state: local.state, challenge: local.challenge } } : {}),
       ...(expectedAccountId ? { expectedAccountId } : {}),
       ...(selfService ? { selfService } : {}),
