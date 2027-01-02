@@ -51,10 +51,10 @@
     "owner": "cds/services/main-recovery",
     "location": "document",
     "growth": "current",
-    "maxBytes": 32768,
+    "maxBytes": 49152,
     "retentionDays": "while-current",
     "overflow": "reject-before-change",
-    "evidence": "只保留当前最多 128 个主干原容器的固定长度指纹和确认时间，写入前验证总字节数，不累计历史。",
+    "evidence": "只保留当前最多 128 个主干原容器的固定长度指纹、独立停机标记和确认时间，写入前验证总字节数，不累计历史。",
     "shape": "151bd067f1c607bc83654ef20e91cf7587d948b616194c46634aae0cc6401c3f"
   },
   "BranchEntry.lastDeployDispatchStatus": {

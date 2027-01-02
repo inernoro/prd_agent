@@ -77,7 +77,7 @@ function fixture(repoRoot='/controller') {
     getEffectiveProfilesForBranch:(b:any)=>profiles.map(p=>({...p,projectId:b.projectId})),
     resolvePublishedProfileStorage:(_:any,p:any)=>p,storageBirthRequirements:()=>({}),
     getDeploymentRuns:()=>busy?[{status:'running'}]:[],getReleaseRuns:()=>[],
-    save:vi.fn(),flush:async()=>{durable=JSON.stringify(branches);},appendActivityLog:vi.fn(),
+    incrementBranchStat:vi.fn(),save:vi.fn(),flush:async()=>{durable=JSON.stringify(branches);},appendActivityLog:vi.fn(),
   };
   const deps = {
     ...main,...healing,shell,stateService,resolveEffectiveProfile,servingRuntime,isRemoteExecutorOwned,
@@ -88,12 +88,13 @@ function fixture(repoRoot='/controller') {
     isPreviewInstance:()=>false,migratedProfile:(p:any)=>p,computeCdsInstanceId:()=>'host',DEPLOYMENT_RUN_TERMINAL_STATUSES:new Set(),
     branchOperationCoordinator:{getActiveOperations:()=>[]},beginBackgroundBranchOperation:()=>({assertCurrent:vi.fn()}),
     completeBackgroundBranchOperation:vi.fn(),activeServerEventLogStore:{record:vi.fn()},branchEvents:{emitEvent:vi.fn()},
-    nowIso:()=>new Date().toISOString(),logStartupStage:vi.fn(),reconcileStaleDeployDispatches:()=>[],
+    archiveBranchContainerLogs:vi.fn(),saveBranchStop:vi.fn(),nowIso:()=>new Date().toISOString(),logStartupStage:vi.fn(),reconcileStaleDeployDispatches:()=>[],
     dispatchRecoveredWebhookDeploys:vi.fn(),lastSuccessfulStartMs:new Map(),console:{log:vi.fn(),error:vi.fn(),warn:vi.fn()},
   };
   const worker = () => new Function(...Object.keys(deps),script)(...Object.values(deps));
   return {apps,starts,projects,get branches(){return branches;},boot,worker,
     busy:(value:boolean)=>busy=value,db:(value:boolean)=>dbReady=value,
+    exitCode:(code:number)=>exit=code,
     async reboot(crashOnly=false) {
       await worker().tick();
       await worker().tick();
@@ -130,6 +131,34 @@ describe('持久化运行证据与主机重启恢复',()=>{
       expect(t.starts).toEqual(['/cds-alpha-main-api']);
       expect(t.branches[0].services.api.previewRecovery.phase).toBe('observing');
       expect(t.branches[0].status).toBe('running');
+    } finally {vi.restoreAllMocks();}
+  });
+  it('兄弟服务崩溃改写停止时间后，未重新登记也能跨主机重启恢复',async()=>{
+    const t=fixture();
+    try {
+      await t.reboot(true);
+      expect(t.branches[0].lastStopSource).toBe('crash');
+      t.exitCode(255);
+      for (const n of t.apps.slice(0,3)) n.status='exited';
+      await t.worker().boot();
+      await t.worker().tick();
+      expect(t.starts).toEqual(['api','web','worker'].map(p=>'/cds-alpha-main-'+p));
+    } finally {vi.restoreAllMocks();}
+  });
+  it('主机恢复后应用再次崩溃，依赖不可用时禁止重启，恢复后才可重试',async()=>{
+    const t=fixture();
+    try {
+      await t.reboot();
+      await t.worker().tick();
+      expect(t.starts).toHaveLength(6);
+      t.exitCode(1); t.apps[1].status='exited'; t.db(false);
+      await t.worker().tick();
+      expect(t.starts).toHaveLength(6);
+      expect(t.branches[0].services.api.previewRecovery.phase).toBe('backoff');
+      t.db(true);
+      vi.spyOn(Date,'now').mockReturnValue(t.boot+150_000);
+      await t.worker().tick();
+      expect(t.starts.slice(6)).toEqual(['/cds-alpha-main-api']);
     } finally {vi.restoreAllMocks();}
   });
   it('运行仓库根覆盖不改变缓存根，旧目录只允许精确目录表或原业务声明，部分替换后的在役兄弟服务也可登记',async()=>{

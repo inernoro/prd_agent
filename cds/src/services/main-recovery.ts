@@ -51,13 +51,13 @@ export function mainCandidate(b: BranchEntry, s: ServiceState) {
   return true;
 }
 
-type Proof = { id:string; intent:string; proof:string; at:number };
+type Proof = { id:string; stop:string; intent:string; proof:string; at:number };
 function proofs(b: BranchEntry): Proof[] {
   if (!b.mainBootProofs) return [];
-  if (Buffer.byteLength(b.mainBootProofs) > 32_700) throw Error('main-proof-capacity');
+  if (Buffer.byteLength(b.mainBootProofs) > 49_000) throw Error('main-proof-capacity');
   const rows: Proof[] = JSON.parse(b.mainBootProofs);
   if (!Array.isArray(rows) || rows.length > 128 || !rows.every(row =>
-    [row.id,row.intent,row.proof].every(value => /^[a-f0-9]{64}$/.test(value)) && Number.isSafeInteger(row.at))) {
+    [row.id,row.stop,row.intent,row.proof].every(value => /^[a-f0-9]{64}$/.test(value)) && Number.isSafeInteger(row.at))) {
     throw Error('main-proof-invalid');
   }
   return rows;
@@ -67,13 +67,18 @@ export function proofFor(b: BranchEntry,s: ServiceState) {
   return proofs(b).find(row => row.id === s.containerId);
 }
 
+// Crash attribution is shared by all siblings. It does not revoke the healthy
+// observations of unrelated services. Every other stop must still match exactly.
+const stopStamp = (b: BranchEntry) => fingerprint([b.lastStoppedAt,b.lastStopSource]);
 function intent(b: BranchEntry, s: ServiceState, p: BuildProfile) {
-  return fingerprint([b.projectId,b.id,b.branch,b.executorId,b.lastStoppedAt,b.lastStopSource,b.lastDeploymentRunId,
+  return fingerprint([b.projectId,b.id,b.branch,b.executorId,b.lastDeploymentRunId,
     s.profileId,s.containerName,s.hostPort,s.deployedImage,s.deployedMode,p.containerPort,p.dependsOn,p.cacheMounts]);
 }
 
 export function enrolled(b: BranchEntry, s: ServiceState, p: BuildProfile) {
-  return mainCandidate(b,s) && !!s.containerId && proofFor(b,s)?.intent === intent(b,s,p);
+  const row = proofFor(b,s);
+  return !!row && mainCandidate(b,s) && row.intent === intent(b,s,p)
+    && (b.lastStopSource === 'crash' || row.stop === stopStamp(b));
 }
 
 export function bootExit(found: ObservedContainer, boot: number, since: number) {
@@ -140,10 +145,10 @@ async function runtimeProof(host: Host, b: BranchEntry, s: ServiceState, p: Buil
 export async function enrollMain(host: Host,b: BranchEntry,s: ServiceState,p: BuildProfile,found: ObservedContainer,
   eligible: () => boolean, ready: () => Promise<boolean>) {
   const id = found.containerId;
-  const snapshot = intent(b,s,p);
+  const snapshot = intent(b,s,p), stop = stopStamp(b);
   const current = () => eligible() && mainCandidate(b,s) && b.status === 'running' && s.status === 'running'
     && (!s.previewRecovery || s.previewRecovery.phase === 'observing')
-    && (!s.containerId || s.containerId === id) && found.containerName === s.containerName && snapshot === intent(b,s,p)
+    && (!s.containerId || s.containerId === id) && found.containerName === s.containerName && stop === stopStamp(b) && snapshot === intent(b,s,p)
     && (!s.servingRuntime || ((!s.servingRuntime.containerId || s.servingRuntime.containerId === id)
       && s.servingRuntime.containerName === s.containerName && s.servingRuntime.hostPort === s.hostPort));
   if (!found.running || !id || !/^[a-f0-9]{64}$/.test(id) || !current() || enrolled(b,s,p)) return false;
@@ -152,19 +157,12 @@ export async function enrollMain(host: Host,b: BranchEntry,s: ServiceState,p: Bu
   const active = new Set(Object.values(b.services).filter(other => other !== s).map(other => other.containerId));
   const rows = proofs(b).filter(row => active.has(row.id));
   if (rows.length >= 128 || active.has(id)) throw Error('main-proof-capacity');
-  const next = JSON.stringify([...rows,{id,intent:snapshot,proof,at:Date.now()}]);
-  if (Buffer.byteLength(next) > 32_700) throw Error('main-proof-capacity');
+  const next = JSON.stringify([...rows,{id,stop,intent:snapshot,proof,at:Date.now()}]);
+  if (Buffer.byteLength(next) > 49_000) throw Error('main-proof-capacity');
   b.mainBootProofs = next;
   s.containerId = id;
   if (s.servingRuntime) s.servingRuntime.containerId = id;
   return true;
-}
-
-// A regular crash rewrites the branch stop stamp. Verify physical storage and
-// runtime identity independently, leaving crash attribution and budgets intact.
-export async function verifyCrashRuntime(host: Host,b: BranchEntry,s: ServiceState,p: BuildProfile) {
-  const proof = proofFor(b,s);
-  return !!proof && await runtimeProof(host,b,s,p,proof.id,false) === proof.proof;
 }
 
 export async function verifyMainStart(host: Host,b: BranchEntry,s: ServiceState,p: BuildProfile,

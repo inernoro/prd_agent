@@ -205,7 +205,7 @@ import { pendingDeployRoute, pendingDeployBody } from './services/branch-operati
 import './load-env.js';
 import { parseCsv } from './util/parse-csv.js';
 import type { BranchEntry, BuildProfile } from './types.js';
-import { bootExit, enrolled, enrollMain, mainCandidate, mainOrder, proofFor, verifyCrashRuntime, verifyMainStart } from './services/main-recovery.js';
+import { bootExit, enrolled, enrollMain, mainCandidate, mainOrder, proofFor, verifyMainStart } from './services/main-recovery.js';
 import { combinedOutput } from './types.js';
 import { backfillReportReadScope } from './services/connection/pairing-service.js';
 import { withAlarmDeliveryHistory } from './services/alarm-delivery-history.js';
@@ -4879,9 +4879,7 @@ janitorService.setRemoveFn(async id => {
             }
             continue;
           }
-          const registered = main && proofFor(branch,svc);
-          const ordinaryCrash = registered && (safeExit(found) || (found.running && branch.lastStopSource === 'crash'));
-          const proof = !ordinaryCrash && registered;
+          const proof = main && proofFor(branch,svc);
           const verified = () => {
             if (!proof || proofFor(branch,svc)?.proof !== proof.proof || !available()) return false;
             const p = profiles().find(a => a.id === profileId);
@@ -4897,7 +4895,7 @@ janitorService.setRemoveFn(async id => {
             }),
             release: completeBackgroundBranchOperation,
             missedCrash() {
-              if (recorded || proof) return;
+              if (recorded) return;
               recorded = archive = true;
               const reason = '预览服务意外退出，准备核对原容器';
               branch.lastStoppedAt = nowIso();
@@ -4936,11 +4934,7 @@ janitorService.setRemoveFn(async id => {
             inspect: id => inspectOwnedRuntime(cmd => shell.exec(cmd, { timeout: 5000, executionLane: 'observation' }),
               id, branch, profileId, instance),
             start: async (id, beforeStart) => {
-              if (ordinaryCrash) {
-                const p = profiles().find(a => a.id === profileId);
-                if (!p || !await verifyCrashRuntime(host(),branch,svc,p)) throw Error('main-runtime-unconfirmed');
-                beforeStart();
-              } else if (proof) {
+              if (proof) {
                 const current = profiles();
                 const p = current.find(a => a.id === profileId);
                 if (!p || !await verifyMainStart(host(),branch,svc,p,current,

@@ -120,7 +120,8 @@ export function importLegacyData(action: string, owner: ImportOwner, repo: strin
     Object.values(owner).every(k => /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/.test(k)) &&
     /^\/[\w./-]+$/.test(target) && path.resolve(target) === target, '请核对动作、归属和容器路径');
   directory(repo);
-  directory(runtimeRepo);
+  // The runtime path is opaque label input, not a path the host may access.
+  requireFact(path.isAbsolute(runtimeRepo) && !/[\r\n\0]/.test(runtimeRepo), '请核对运行实例的仓库根标识');
   requireFact(legacySource(repo, source), '只接受平台缓存根下独立的旧业务目录');
   requireFact(!CACHE_CATALOG.some(c => c.hostSubdir === path.basename(source) || c.containerPath === target),
     '构建缓存不可作为持久数据导入，请核对目录用途');

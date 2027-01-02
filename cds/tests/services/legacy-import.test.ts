@@ -76,7 +76,7 @@ afterEach(()=>{
 describe('管理员离线导入旧目录',()=>{
   it('运行根只控制实例标签，缓存目录仍由原始仓库根确定',()=>{
     const runtime=path.join(root,'runtime');
-    fs.mkdirSync(runtime);
+    expect(fs.existsSync(runtime)).toBe(false);
     labels['cds.instance']=computeCdsInstanceId(runtime);
     expect(()=>run('plan')).toThrow();
     expect(importLegacyData('plan',owner,repo,source,target,undefined,runtime)).toMatchObject({files:1,active:false});
