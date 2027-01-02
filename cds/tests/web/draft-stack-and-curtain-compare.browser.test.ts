@@ -81,6 +81,36 @@ describe('真实 Chromium E2E：方案 A+ 叠纸草稿卡、真实封面与新�
         },
       ],
     });
+    const sheet2Res = await svc.createSheet(projectId, humanActor, 'BRD-CNT001', {
+      title: '更多页面 · AI 输入实景长标题对比',
+    });
+    await svc.upsertFrame(projectId, humanActor, 'BRD-CNT001', {
+      sheetId: sheet2Res.sheet.id,
+      code: '05-ai-before',
+      title: 'AI 输入现状',
+      width: 1440,
+      height: 900,
+      x: 60,
+      y: 80,
+      compareGroup: 'ai-input',
+      compareRole: 'before',
+      compareLabel: 'AI 输入实景对比',
+      html: '<!doctype html><html><body style="margin:0;background:#f4f2ee;padding:24px"><h1>AI 输入现状</h1></body></html>',
+    });
+    await svc.upsertFrame(projectId, humanActor, 'BRD-CNT001', {
+      sheetId: sheet2Res.sheet.id,
+      code: '06-ai-after',
+      title: 'AI 输入改造后',
+      width: 1440,
+      height: 900,
+      x: 1610,
+      y: 80,
+      compareGroup: 'ai-input',
+      compareRole: 'after',
+      compareLabel: 'AI 输入实景对比',
+      html: '<!doctype html><html><body style="margin:0;background:#faf8f4;padding:24px"><h1>AI 输入改造后</h1></body></html>',
+    });
+    await svc.update(projectId, humanActor, 'BRD-CNT001', { activeSheetId: 'sheet-1' });
 
     // 2. 普通非对照草稿（2 个独立方案 -> 不应显示卷帘对比按钮）
     await svc.create(projectId, humanActor, {
@@ -284,7 +314,7 @@ describe('真实 Chromium E2E：方案 A+ 叠纸草稿卡、真实封面与新�
         return Boolean(img && img.classList.contains('is-loaded') && img.naturalWidth > 0);
       });
       expect(await page.getByTestId('board-contrast-pill-BRD-CNT001').textContent()).toContain('卷帘对比 · 2 组');
-      expect(await page.getByTestId('board-count-pill-BRD-CNT001').textContent()).toContain('4 屏');
+      expect(await page.getByTestId('board-count-pill-BRD-CNT001').textContent()).toContain('2 张纸 · 6 屏');
 
       // 普通草稿：封面 404 时无破图，直接呈现中文 Editorial Sheet 标题，且无卷帘对比胶囊
       expect(await page.getByTestId('board-contrast-pill-BRD-REG002').count()).toBe(0);
@@ -324,6 +354,9 @@ describe('真实 Chromium E2E：方案 A+ 叠纸草稿卡、真实封面与新�
         const ids = [
           'present-mode-slides',
           'present-mode-curtain',
+          'present-scope-all',
+          'present-scope-sheet',
+          'present-sheet-switcher',
           'present-frame-counter',
           'present-vote-btn',
           'present-comment-btn',
@@ -354,6 +387,16 @@ describe('真实 Chromium E2E：方案 A+ 叠纸草稿卡、真实封面与新�
       await page.getByTestId('present-fit-toggle-btn').click();
       await page.getByTestId('present-mode-curtain').click();
       await page.getByTestId('board-curtain-stage').waitFor({ state: 'visible' });
+      // 切换到长标题纸张 2，校验纸张切换器定宽锁位、全部 11 个按钮横坐标仍 <= 0.5px
+      await page.getByTestId('present-sheet-switcher').click();
+      await page.getByTestId(`present-sheet-option-${sheet2Res.sheet.id}`).click();
+      const sheet2TopbarX = await measureTopbarX();
+      for (const [id, xBefore] of Object.entries(curtainTopbarX)) {
+        expect(Math.abs(sheet2TopbarX[id]! - xBefore), `切纸后按钮 ${id} 发生横向位移`).toBeLessThanOrEqual(0.5);
+      }
+      // 切回纸张 1 继续后续验证
+      await page.getByTestId('present-sheet-switcher').click();
+      await page.getByTestId('present-sheet-option-sheet-1').click();
 
       // 校验方向标识条严格在视口正上方，零遮挡
       const orientBox = await page.getByTestId('curtain-orient-bar').boundingBox();
@@ -401,6 +444,28 @@ describe('真实 Chromium E2E：方案 A+ 叠纸草稿卡、真实封面与新�
       // 一键切换回「逐屏放映」再退出演示
       await page.getByTestId('present-mode-slides').click();
       expect(await page.getByTestId('board-curtain-stage').count()).toBe(0);
+
+      // 窄桌面 960x720 + 100% 宽松尺度（16px 根字号）校验顶栏三区绝不重叠、不溢出
+      await page.getByTestId('present-mode-curtain').click();
+      await page.getByTestId('board-curtain-stage').waitFor({ state: 'visible' });
+      await page.setViewportSize({ width: 960, height: 720 });
+      await page.evaluate(() => {
+        document.documentElement.style.fontSize = '16px';
+      });
+      const leadBox960 = await page.locator('.db-present-zone--lead').boundingBox();
+      const centerBox960 = await page.locator('.db-present-zone--center').boundingBox();
+      const actionsBox960 = await page.locator('.db-present-zone--actions').boundingBox();
+      expect(leadBox960).not.toBeNull();
+      expect(centerBox960).not.toBeNull();
+      expect(actionsBox960).not.toBeNull();
+      expect(leadBox960!.x + leadBox960!.width).toBeLessThanOrEqual(centerBox960!.x + 1);
+      expect(centerBox960!.x + centerBox960!.width).toBeLessThanOrEqual(actionsBox960!.x + 1);
+      expect(actionsBox960!.x + actionsBox960!.width).toBeLessThanOrEqual(960 + 1);
+      await page.evaluate(() => {
+        document.documentElement.style.fontSize = '';
+      });
+      await page.setViewportSize({ width: 1440, height: 900 });
+
       await page.keyboard.press('Escape');
       await page.getByTestId('board-curtain-compare-btn').waitFor({ state: 'visible' });
 
