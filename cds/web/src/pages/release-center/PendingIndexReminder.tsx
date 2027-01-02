@@ -25,7 +25,7 @@ export function PendingIndexReminder({ projectId }: { projectId: string }): JSX.
   if (rows.length === 0) return null;
   const totalMissing = rows.reduce((sum, item) => sum + item.missing, 0);
   return (
-    <div role="status" className="mb-3 rounded-md border border-warn/30 bg-warn-soft px-3 py-2 text-sm sm:mb-4 sm:px-3.5 sm:py-2.5" data-pending-index-reminder>
+    <div role="status" className="mb-3 rounded-xl bg-warn-soft px-3 py-2 text-sm sm:mb-4 sm:px-3.5 sm:py-2.5" data-pending-index-reminder>
       {/* 手机默认收敛为单行紧凑提示，避免 6 行告警墙挤压环境卡片；桌面保持完整展开 */}
       <button
         type="button"

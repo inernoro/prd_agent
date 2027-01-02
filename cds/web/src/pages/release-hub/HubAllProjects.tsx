@@ -25,6 +25,8 @@ interface Overview {
   now: string; projects: OverviewProject[]; unreadable: Array<{ id: string; name: string }>;
   recent: Array<{ runId: string; projectId: string; project: string; env: string; short: string; at: string; by: string; status: 'running' | 'success' | 'failed' | 'cancelled' }>;
 }
+/** 前后端版本短暂不一致时会拿到空对象：当成没读到，给出重试，不让整页崩掉 */
+const complete = (r: Partial<Overview> | null | undefined): r is Overview => Array.isArray(r?.projects) && Array.isArray(r?.unreadable) && Array.isArray(r?.recent);
 /** 进项目时要接着做的事，写进链接 */
 export type EnterWith = Record<string, string>;
 
@@ -50,7 +52,7 @@ export function HubAllProjects({ onEnter }: { onEnter: (projectId: string, extra
   const [data, setData] = useState<Overview | null>(null);
   const [error, setError] = useState('');
   const [showOff, setShowOff] = useState(false);
-  const load = useCallback(() => apiRequest<Overview>('/api/releases/overview').then((r) => { setData(r); setError(''); }).catch((err) => setError(errorText(err))), []);
+  const load = useCallback(() => apiRequest<Overview>('/api/releases/overview').then((r) => { if (!complete(r)) throw new Error('服务端返回的内容不完整，可能正在更新'); setData(r); setError(''); }).catch((err) => setError(errorText(err))), []);
   useEffect(() => {
     void load();
     const timer = window.setInterval(() => { if (!document.hidden) void load(); }, 15_000);

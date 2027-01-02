@@ -11,7 +11,7 @@ import { Link, Navigate, useSearchParams } from 'react-router-dom';
 import { CheckCircle2, History, Plus, Rocket, SlidersHorizontal, X, XCircle } from 'lucide-react';
 import { AppShell, ConsoleAuthContext, Crumb, TopBar, Workspace } from '@/components/layout/AppShell';
 import { TopBarProjectSwitcher } from '@/components/layout/TopBarProjectSwitcher';
-import { ReleaseHubSkeleton } from '@/components/skeletons/ReleaseHubSkeleton';
+import { RELEASE_HUB_ROOT, ReleaseHubSkeleton } from '@/components/skeletons/ReleaseHubSkeleton';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogBody, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import { apiRequest } from '@/lib/api';
@@ -38,7 +38,7 @@ import { QuickRelease, type QuickWatch } from './QuickRelease';
 import { errorText, envName, nextStep, productionEnv, useReleaseHub, versionName, type ComposerIntent, type CreatedOrder, type HubEnvironment, type HubOrder, type HubRecentRun } from './hubModel';
 
 /** 页边距用全站的刻度（R-13）；.rh 是本模块字号和控件尺寸的作用范围 */
-const ROOT = 'rh flex min-w-0 flex-col gap-3 px-[var(--cds-main-px)] pb-4 pt-[var(--cds-main-pt)]';
+const ROOT = `rh ${RELEASE_HUB_ROOT}`;
 
 /** 顶栏和右上角菜单在 .rh 外面，窄屏上按钮自带的小字只有 10 像素，单独放大 */
 const BARTXT = 'max-xl:text-[1.03rem]';
@@ -231,18 +231,21 @@ function ReleaseHub({ projectId, crumb, onProject }: { projectId: string; crumb:
 
   /* 勾了几个环境时，底下的「发布到这些环境」才是主按钮，顶栏这个让位 */
   const releaseButton = (variant: 'default' | 'soft') => <Button size="sm" variant={variant} className={BARTXT} onClick={() => setQuick({})} disabled={!data?.environments.length} data-action="new-release"><Rocket />发布</Button>;
+  /* 概览主卡片已经给了「发布到正式环境」时顶栏不重复；卡片没有发布可点时（已是最新、main 没跑起来、没接正式环境），
+     顶栏留一个浅色的「发布」，随时能挑别的版本或环境发 */
+  const cardReleases = Boolean(data && ['release', 'retry'].includes(nextStep(data).kind));
+  const barRelease = view !== 'home' ? releaseButton(picking ? 'soft' : 'default') : data?.environments.length && !cardReleases ? releaseButton('soft') : null;
   /** 正式环境以外还有几个环境 */
   const others = data ? data.environments.filter((e) => e.id !== productionEnv(data)?.id).length : 0;
   const topbar = (
     <TopBar
       left={crumb}
-      mobilePrimary={view !== 'home' ? releaseButton(picking ? 'soft' : 'default') : undefined}
+      mobilePrimary={barRelease ?? undefined}
       right={<>
         <Button variant="ghost" size="sm" className={BARTXT} onClick={() => setHistory({})} disabled={!data} data-action="open-history"><History />发布记录</Button>
         <Button variant="ghost" size="sm" className={BARTXT} asChild><Link to={`/release-center/advanced?${new URLSearchParams({ project: projectId, section: 'rules' })}`} data-action="open-advanced"><SlidersHorizontal />规则与配置</Link></Button>
-        {/* 概览页主卡片里已经有「发布到正式环境」，不放两个橙色按钮抢 */}
         {/* 窄屏时它已经单独露在菜单旁边，菜单里不再放一个 */}
-        {view !== 'home' ? <span className="hidden xl:inline-flex">{releaseButton(picking ? 'soft' : 'default')}</span> : null}
+        {barRelease ? <span className="hidden xl:inline-flex">{barRelease}</span> : null}
       </>}
     />
   );
