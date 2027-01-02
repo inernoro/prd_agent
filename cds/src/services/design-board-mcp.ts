@@ -48,7 +48,7 @@ const FRAME_ITEM_SCHEMA = {
     html: { type: 'string' },
     compareGroup: {
       type: 'string',
-      description: '可选：前后对照分组标识（如 home、cards、mobile），同组内 before 与 after 画框自动配对开启「卷帘滑动针对比」',
+      description: '可选：前后对照分组标识（如 home、cards、mobile），同组内 before 与 after 画框自动配对开启「卷帘滑动针对比」（建议同组保持相同 width×height 与同尺度取景，避免一边局部放大、一边整页全屏造成卷帘视觉错愕）',
     },
     compareRole: {
       type: 'string',
@@ -298,7 +298,7 @@ export const DESIGN_BOARD_MCP_TOOLS = [
         html: { type: 'string', description: '完整自包含 HTML5 源码（不含任何密钥）' },
         compareGroup: {
           type: 'string',
-          description: '可选：前后对照分组标识（如 home、cards、mobile），同组 before/after 自动生成卷帘滑动针对比组',
+          description: '可选：前后对照分组标识（如 home、cards、mobile），同组 before/after 自动生成卷帘滑动针对比组（建议同组保持相同 width×height 与同尺度取景，避免一边局部放大、一边整页全屏造成卷帘视觉错愕）',
         },
         compareRole: {
           type: 'string',
