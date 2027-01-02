@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.Mvc;
 using MongoDB.Driver;
 using PrdAgent.Api.Json;
 using PrdAgent.Api.Models.Requests;
+using PrdAgent.Api.Services.Streaming;
 using PrdAgent.Core.Interfaces;
 using PrdAgent.Core.Models;
 using PrdAgent.Infrastructure.Database;
@@ -395,6 +396,7 @@ public class ChatRunsController : ControllerBase
             if (long.TryParse(last, out var parsed) && parsed > 0) afterSeq = parsed;
         }
 
+        var release = new ReleaseSubscription();
         // 1) snapshot
         var snap = await _runStore.GetSnapshotAsync(RunKinds.Chat, rid, cancellationToken);
         if (snap != null && snap.Seq > afterSeq)
@@ -412,6 +414,7 @@ public class ChatRunsController : ControllerBase
         {
             if ((DateTime.UtcNow - lastKeepAliveAt).TotalSeconds >= 10)
             {
+                if (release.ShouldReconnect) return;
                 await Response.WriteAsync(": keepalive\n\n", cancellationToken);
                 await Response.Body.FlushAsync(cancellationToken);
                 lastKeepAliveAt = DateTime.UtcNow;
